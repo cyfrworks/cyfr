@@ -6,13 +6,15 @@ defmodule Cyfr.Test.StepBench do
   The per-step latency of a turn's model step, measured in one BEAM
   against the real host path.
 
-  An athanor is laid whose soul's model is `catalyst:local.step-stub`
-  (`test_wasm/step_stub/`): a `model/chat@1` catalyst that reads no
-  credential, emits a few `text.delta` events and answers one text block
-  at once, so the time measured is the host's and not a provider's. Each
+  An athanor is laid whose soul's brain is the step stub
+  (`test_wasm/step_stub/`), laid as `r:local.openai` since Aqua's brains
+  are a fixed list of names: a reagent exporting `model:chat/chat@1.0.0`
+  that reads no credential, emits a few `text.delta` events and answers
+  one text block at once, so the time measured is the host's and not a
+  provider's. Each
   step is one turn run by `Aqua.Loop` on a thread of its own: the loop
   claims the root, records and dispatches the chat step, and runs the
-  catalyst as a child through `Opus.run_child/5` — the chain's
+  stub as a child through `Opus.run_child/5` — the chain's
   transition and invoke charge, admission with its hold and step barriers,
   the slot, the WASM runtime, the emit path and the terminal write.
 
@@ -43,9 +45,9 @@ defmodule Cyfr.Test.StepBench do
   alias Aqua.Tape
   alias Sanctum.Consent.{Bootstrap, Commit, Plan}
 
-  @stub_wasm Path.expand("test_wasm/step_stub/step_stub.wasm", __DIR__)
+  # The model the stub answers as.
   @stub_name "step-stub"
-  @stub "catalyst:local.#{@stub_name}"
+  @stub "r:local.openai"
   @stub_version "0.1.0"
   @soul "agent:local.aqua"
   @key_field "STUB_API_KEY"
@@ -316,11 +318,14 @@ defmodule Cyfr.Test.StepBench do
   # The athanor
   # ---------------------------------------------------------------------------
 
-  # A seed tree with the stub catalyst and a soul that runs on it.
+  # A seed tree with the stub and a soul that runs on it.
   defp lay_seed!(seed) do
-    unit = Path.join([seed, "components", "catalysts", "local", @stub_name, @stub_version])
-    File.mkdir_p!(unit)
-    File.cp!(@stub_wasm, Path.join(unit, "catalyst.wasm"))
+    unit =
+      Cyfr.Test.Guests.lay!(
+        Path.join([seed, "entries", "local", "r", "openai", @stub_version]),
+        :step_stub
+      )
+
     File.write!(Path.join(unit, "cyfr-manifest.json"), Jason.encode!(stub_manifest()))
 
     File.mkdir_p!(Path.join(seed, "aqua"))
@@ -333,7 +338,7 @@ defmodule Cyfr.Test.StepBench do
     You answer the person.
     """)
 
-    Cyfr.Test.SeedBundle.seat!(seed, member: "stub", catalyst_ref: @stub, model: @stub_name)
+    Cyfr.Test.SeedBundle.seat!(seed, member: "stub", brain_ref: @stub, model: @stub_name)
 
     seed
   end
@@ -342,12 +347,11 @@ defmodule Cyfr.Test.StepBench do
   # host, and the egress that reaches it.
   defp stub_manifest do
     %{
-      "name" => @stub_name,
-      "type" => "catalyst",
+      "name" => "openai",
       "version" => @stub_version,
       "publisher" => "local",
-      "description" => "A model/chat@1 catalyst that streams a few deltas and answers at once",
-      "contracts" => [Prima.Model.chat_contract()],
+      "description" =>
+        "The step stub: a model reagent that streams a few deltas and answers at once",
       "needs" => %{
         @connection => %{
           "type" => "api_key:step-stub",
@@ -534,7 +538,7 @@ defmodule Cyfr.Test.StepBench do
     end)
   end
 
-  # The turn's other children (the catalyst's `describe`) are not the step.
+  # The turn's other children (the brain's `describe`) are not the step.
   defp discard_spans do
     receive do
       {:step_span, _execution_id, _event, _duration} -> discard_spans()

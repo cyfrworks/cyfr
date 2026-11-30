@@ -4,11 +4,13 @@
 defmodule Cyfr.Test.ChatFixture do
   @moduledoc """
   What a test needs to drive a turn on the chat fixture
-  (`test_wasm/chat_fixture/`), a `model/chat@1` catalyst the runtime
-  runs for real, which plays the script the turn's message carries and
-  answers what it was given.
+  (`test_wasm/chat_fixture/`), a reagent exporting `model:chat/chat@1.0.0`
+  the runtime runs for real, which plays the script the turn's message
+  carries and reports what it was given. Aqua's brains are a fixed list of
+  names, so the fixture is laid as `r:local.openai` at a test version
+  (`ref/0`, `version/0`), and is the only model reagent its athanor has.
 
-  - The athanor: `lay_seed!/2` lays a seed whose only catalyst is the
+  - The athanor: `lay_seed!/2` lays a seed whose only reagent is the
     fixture, in the mode the test names, and whose soul runs on it with a
     small tool policy of catalog operations; `athanor!/0` fills a fresh
     person's own athanor from the configured seed as their first sign-in
@@ -22,29 +24,36 @@ defmodule Cyfr.Test.ChatFixture do
     to that upstream, which the person's first sign-in binds.
   - The script: `message/2` is the line a person sends, the script in a
     fenced block of it; `text/1`, `call_start/3`, `call_delta/2`,
-    `call_end/1`, `usage/1`, `stop/1` and `error/2` are the contract's
-    seven stream events; `key/0`, `key/2`, `fill/2` and `repeat/2` are the
-    fixture's own words, and `attached_request/3` a step's attached
-    request to the upstream (see its README).
+    `call_end/1`, `usage/1`, `stop/1` and `declined/2` are the seven
+    stream events of `Prima.Model`'s grammar; `answer/3`, `text_block/1`,
+    `call_block/3` and `decline/2` are a step's answer and decline in
+    `model:chat`'s JSON form; `key/0`, `key/2`, `fill/2` and `repeat/2`
+    are the fixture's own words, and `attached_request/3` a step's
+    attached request to the upstream (see its README).
   - Watching: `observe!/2` starts a viewer that holds no handle on the
     engine — it keeps what the thread's topic carries and, for every
     execution the athanor's execution topic announces, what that
     execution's event stream carries in the order it arrives, caught up
     from the replay window so nothing emitted before it subscribed is
     missed. `seen/1` answers both.
-  - Reading: `report/2` is what the fixture answered about a chat step
-    (the request it received, the host's reply to each emit and, in attach
-    mode, the attached request's answer), read from the step's retained
-    result; `upstream_request!/1` is the next request the upstream
+  - Reading: `report/2` is what the fixture reported about a chat step
+    (the request it received, CYFR's answer to each emit and, in attach
+    mode, the attached request's answer), read from the step's last
+    event, or from its answer's text for a step that asks for it there
+    (`"report" => "answer"`); `emitted/1` leaves the report out of a
+    stream's events; `upstream_request!/1` is the next request the upstream
     received; `leaks/2` names every place a credential shows: a column of
     any table, a file under the base path, or a term the caller passes.
   """
 
-  @wasm Path.expand("test_wasm/chat_fixture/chat_fixture.wasm", __DIR__)
   @readme Path.expand("test_wasm/chat_fixture/README.md", __DIR__)
+  # The name and model the fixture answers as, and its provider's name.
   @name "chat-fixture"
-  @ref "catalyst:local.#{@name}"
+  # A brain Aqua offers, by name; the version is the suite's own.
+  @entry "openai"
+  @ref "r:local.#{@entry}"
   @version "0.1.0"
+  @report "fixture.report"
   @key_field "FIXTURE_API_KEY"
   @fence "```"
 
@@ -70,13 +79,17 @@ defmodule Cyfr.Test.ChatFixture do
   # each other, and a write.
   @tools ~w(notes.keep notes.list notes.read notes.search system.status)
 
-  @doc "The fixture's name-level reference."
+  @doc "The fixture's name-level reference: a brain Aqua offers."
   @spec ref() :: String.t()
   def ref, do: @ref
 
-  @doc "The fixture's checked-in binary."
-  @spec wasm_path() :: Path.t()
-  def wasm_path, do: @wasm
+  @doc "The version the fixture is laid at."
+  @spec version() :: String.t()
+  def version, do: @version
+
+  @doc "The model the fixture answers as."
+  @spec model() :: String.t()
+  def model, do: @name
 
   @doc "The fixture's README, which records its digests."
   @spec readme_path() :: Path.t()
@@ -87,7 +100,7 @@ defmodule Cyfr.Test.ChatFixture do
   # ---------------------------------------------------------------------------
 
   @doc """
-  Lay a seed at `seed` whose catalyst is the fixture and whose soul runs on
+  Lay a seed at `seed` whose one reagent is the fixture and whose soul runs on
   it, and answer `seed`. `opts[:mode]` is required: `:disclosed`, the need
   declaring no attach rule, so the fixture reads the key bound to it; or
   `:attach`, the need attaching the key as `x-api-key` to the loopback
@@ -100,15 +113,18 @@ defmodule Cyfr.Test.ChatFixture do
   """
   @spec lay_seed!(Path.t(), keyword()) :: Path.t()
   def lay_seed!(seed, opts) do
-    unit = Path.join([seed, "components", "catalysts", "local", @name, @version])
-    File.mkdir_p!(unit)
-    File.cp!(@wasm, Path.join(unit, "catalyst.wasm"))
+    unit =
+      Cyfr.Test.Guests.lay!(
+        Path.join([seed, "entries", "local", "r", @entry, @version]),
+        :chat_fixture
+      )
+
     limits = Map.merge(@limits, Keyword.get(opts, :limits, %{}))
 
     {need, caps} =
       case Keyword.fetch!(opts, :mode) do
         :disclosed ->
-          {%{"reason" => "to read a key as a model catalyst does", "hosts" => [@disclosed_host]},
+          {%{"reason" => "to read a key as a model reagent does", "hosts" => [@disclosed_host]},
            %{"egress" => %{"domains" => [@disclosed_host]}, "limits" => limits}}
 
         :attach ->
@@ -129,12 +145,11 @@ defmodule Cyfr.Test.ChatFixture do
       end
 
     manifest = %{
-      "name" => @name,
-      "type" => "catalyst",
+      "name" => @entry,
       "version" => @version,
       "publisher" => "local",
-      "description" => "A model/chat@1 catalyst that plays the script its request carries",
-      "contracts" => [Prima.Model.chat_contract()],
+      "description" =>
+        "The chat fixture: a model reagent that plays the script its request carries",
       "needs" => %{
         "api_key" =>
           Map.merge(
@@ -161,7 +176,7 @@ defmodule Cyfr.Test.ChatFixture do
     """)
 
     if Keyword.get(opts, :seated, true),
-      do: Cyfr.Test.SeedBundle.seat!(seed, member: "fixture", catalyst_ref: @ref, model: @name)
+      do: Cyfr.Test.SeedBundle.seat!(seed, member: "fixture", brain_ref: @ref, model: @name)
 
     seed
   end
@@ -358,28 +373,57 @@ defmodule Cyfr.Test.ChatFixture do
   @doc "A `stop` event."
   def stop(reason), do: %{"type" => "stop", "stop_reason" => reason}
 
-  @doc "An `error` event."
-  def error(type, message),
-    do: %{"type" => "error", "error" => %{"type" => type, "message" => message}}
+  @doc "A `declined` event: the `declined` record's JSON form, as `decline/2` writes it."
+  def declined(kind, message), do: %{"type" => "declined", "declined" => decline(kind, message)}
 
-  @doc "The contract's usage map."
+  @doc "A `usage` event's token counts, in `Prima.Model`'s grammar."
   def tokens(input, output), do: %{"input_tokens" => input, "output_tokens" => output}
 
-  @doc "A `text` content block."
-  def text_block(text), do: %{"type" => "text", "text" => text}
+  @doc "A `text` block of an answer, in `model:chat`'s JSON form."
+  def text_block(text), do: %{"text" => text}
 
-  @doc "A `tool_call` content block."
-  def call_block(id, name, arguments),
-    do: %{"type" => "tool_call", "id" => id, "name" => name, "arguments" => arguments}
+  @doc """
+  A `tool-call` block of an answer, in `model:chat`'s JSON form: its
+  `arguments` are JSON text, encoded here when given as a map.
+  """
+  def call_block(id, name, arguments) do
+    arguments = if is_binary(arguments), do: arguments, else: Jason.encode!(arguments)
 
-  @doc "A contract response."
+    %{
+      "tool-call" => %{
+        "id" => id,
+        "name" => name,
+        "arguments" => arguments,
+        "provider-data" => nil
+      }
+    }
+  end
+
+  @doc """
+  A step's `answer`, `model:chat`'s `response` in its JSON form, as the
+  fixture's model: `stop_reason` and `usage` are given in `Prima.Model`'s
+  grammar (`"end_turn"`, `tokens/2`), as the stream's events spell them,
+  and written in the interface's (`"end-turn"`, every count named).
+  """
   def answer(content, stop_reason, usage),
     do: %{
       "model" => @name,
       "content" => content,
-      "stop_reason" => stop_reason,
-      "usage" => usage
+      "stop-reason" => String.replace(stop_reason, "_", "-"),
+      "usage" => %{
+        "input-tokens" => Map.get(usage, "input_tokens", 0),
+        "output-tokens" => Map.get(usage, "output_tokens", 0),
+        "cache-read-tokens" => Map.get(usage, "cache_read_tokens", 0),
+        "cache-write-tokens" => Map.get(usage, "cache_write_tokens", 0)
+      }
     }
+
+  @doc """
+  A step's `decline`, `model:chat`'s `declined` in its JSON form: `kind` is
+  one of its decline kinds (`"rate-limited"`), and the provider gives no
+  account of its own.
+  """
+  def decline(kind, message), do: %{"kind" => kind, "message" => message, "provider" => nil}
 
   @doc "The bound key, as a script names it without holding it."
   def key, do: "{{key}}"
@@ -408,7 +452,7 @@ defmodule Cyfr.Test.ChatFixture do
 
   @doc """
   `text` cut at the byte offsets `at`, each of which must fall between two
-  characters: what a catalyst can hand `emit`, whose events are JSON text.
+  characters: what a reagent can hand `emit`, whose events are JSON text.
   """
   @spec fragments(String.t(), [non_neg_integer()]) :: [String.t()]
   def fragments(text, at) do
@@ -506,27 +550,45 @@ defmodule Cyfr.Test.ChatFixture do
         }
   def seen(observer), do: GenServer.call(observer, :seen, 30_000)
 
-  @doc "The guest's events of one stream: the `data` of each `emit`, in order."
+  @doc """
+  The guest's events of one stream: the `data` of each `emit`, in order,
+  the fixture's own report left out.
+  """
   @spec emitted([map()]) :: [map()]
-  def emitted(stream), do: for(%{type: "emit", data: data} <- stream, do: data)
+  def emitted(stream),
+    do: for(%{type: "emit", data: data} <- stream, data["type"] != @report, do: data)
 
   # ---------------------------------------------------------------------------
   # Reading
   # ---------------------------------------------------------------------------
 
   @doc """
-  What the fixture answered about the chat step run as `execution_id`: the
-  step it played, the request it received, the host's reply to each emit
-  and, in attach mode, the attached request's answer, read from the
-  execution's retained result.
+  What the fixture reported about the chat step run as `execution_id`: the
+  step it played, the request it received in its JSON form, CYFR's answer
+  to each emit and, in attach mode, the attached request's answer. It is
+  read from the run's last `fixture.report` event, or, for a step that
+  asked for it as its answer (`"report" => "answer"`), from the answer's
+  text in the execution's retained result. The event's own `type` is left
+  out, so both read the same.
   """
   @spec report(Sanctum.Context.t(), String.t()) :: map()
   def report(ctx, execution_id) do
-    {:ok, _row, bytes} =
-      Arca.ExecutionPayloads.get(Sanctum.Context.actor(ctx), execution_id, "result")
+    reported =
+      for %{type: "emit", data: %{"type" => @report} = data} <-
+            Opus.events_since(execution_id, {0, 0}, ctx.athanor_id),
+          do: Map.delete(data, "type")
 
-    %{"data" => %{"fixture" => report}} = Jason.decode!(bytes)
-    report
+    case List.last(reported) do
+      nil ->
+        {:ok, _row, bytes} =
+          Arca.ExecutionPayloads.get(Sanctum.Context.actor(ctx), execution_id, "result")
+
+        %{"ok" => %{"content" => [%{"text" => report}]}} = Jason.decode!(bytes)
+        Jason.decode!(report)
+
+      report ->
+        report
+    end
   end
 
   @doc """
