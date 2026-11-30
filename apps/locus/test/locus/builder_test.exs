@@ -220,14 +220,101 @@ defmodule Locus.BuilderTest do
       on_exit(fn -> File.rm_rf!(libdir) end)
       stub_rust!(libdir, ~w(cargo rustc node npm))
 
-      assert {:ok, component} = Builder.prepare(rust(%{"src/lib.rs" => "pub fn f() {}"}))
+      assert {:ok, reagent} = Builder.prepare(rust(%{"src/lib.rs" => "pub fn f() {}"}))
 
       assert {:ok, tincture} =
                Builder.prepare(tincture(%{"package.json" => "{}", "package-lock.json" => "{}"}))
 
-      assert Enum.at(component.argv, 2) == File.read!(Path.join(@scripts, "component.sh"))
+      assert Enum.at(reagent.argv, 2) == File.read!(Path.join(@scripts, "component.sh"))
       assert Enum.at(tincture.argv, 2) == File.read!(Path.join(@scripts, "tincture.sh"))
       assert Enum.at(tincture.argv, 4) == File.read!(Path.join(@scripts, "notices.js"))
+    end
+  end
+
+  describe "CYFR's WIT in a reagent's sources" do
+    # A stand-in cargo that prints the digest and path of every file under
+    # the build's `wit/` to its log and fails, so the build's log shows the
+    # folder it compiled against.
+    setup do
+      dir = stub_rust!(System.tmp_dir!())
+
+      File.write!(Path.join(dir, "cargo"), """
+      #!/bin/sh
+      find wit -type f | LC_ALL=C sort | while read -r f; do sha256sum "$f" >&2; done
+      exit 3
+      """)
+
+      Prima.Test.Env.put_system_env("PATH", dir <> ":/usr/bin:/bin")
+      :ok
+    end
+
+    defp wit_seen(sources) do
+      {on_progress, progress} = collecting()
+
+      assert {:error, {:failed, {:status, 3}}} =
+               build(rust(sources), on_progress: on_progress)
+
+      for {:output, line} <- progress.(), into: %{} do
+        [digest, path] = String.split(line, ~r/\s+/, parts: 2)
+        {path, digest}
+      end
+    end
+
+    defp sha256(bytes), do: Base.encode16(:crypto.hash(:sha256, bytes), case: :lower)
+
+    test "is placed in wit/deps/cyfr-host/ beside the reagent's own world" do
+      world = "package a:b;\nworld reagent { include cyfr:host/reagent@1.0.0; }\n"
+
+      expected =
+        Map.new(Prima.WIT.files(), fn {segments, content} ->
+          {Path.join(["wit" | Prima.WIT.deps_dir()] ++ segments), sha256(content)}
+        end)
+        |> Map.put("wit/world.wit", sha256(world))
+
+      assert wit_seen(%{"src/lib.rs" => "", "wit/world.wit" => world}) == expected
+    end
+
+    test "is not placed where the sources carry that folder themselves: theirs is built" do
+      own = "package cyfr:host@1.0.0;\n"
+
+      assert wit_seen(%{"src/lib.rs" => "", "wit/deps/cyfr-host/host.wit" => own}) ==
+               %{"wit/deps/cyfr-host/host.wit" => sha256(own)}
+    end
+  end
+
+  describe "a reagent's outputs" do
+    # A stand-in cargo that writes the crate's WebAssembly file and leaves
+    # a file under wit/ that is no WIT, so a build runs the shared script
+    # to its output archive without a Rust toolchain.
+    setup do
+      dir = stub_rust!(System.tmp_dir!())
+
+      File.write!(Path.join(dir, "cargo"), """
+      #!/bin/sh
+      mkdir -p target/wasm32-wasip2/release
+      printf '\\000asm' > target/wasm32-wasip2/release/cyfr_reagent.wasm
+      echo notes > wit/notes.txt
+      """)
+
+      Prima.Test.Env.put_system_env("PATH", dir <> ":/usr/bin:/bin")
+      :ok
+    end
+
+    test "are reagent.wasm and the WIT folder it was built against, nothing else under wit/" do
+      world = "package a:b;\nworld reagent { include cyfr:host/reagent@1.0.0; }\n"
+
+      assert {:ok, %{language: :rust, target_type: :reagent, outputs: outputs}} =
+               build(rust(%{"src/lib.rs" => "", "wit/world.wit" => world}))
+
+      host_wit =
+        Map.new(Prima.WIT.files(), fn {segments, content} ->
+          {Path.join(["wit" | Prima.WIT.deps_dir()] ++ segments), content}
+        end)
+
+      assert outputs ==
+               host_wit
+               |> Map.put("wit/world.wit", world)
+               |> Map.put(BuilderProtocol.reagent_wasm(), "\0asm")
     end
   end
 
@@ -580,7 +667,7 @@ defmodule Locus.BuilderTest do
     end
   end
 
-  describe "a rust component" do
+  describe "a reagent" do
     @describetag :requires_rust
     @describetag timeout: 900_000
 
@@ -593,30 +680,54 @@ defmodule Locus.BuilderTest do
       :ok = Prima.ComponentFeatures.install!()
     end
 
+    # A reagent's own world, which includes CYFR's and exports one
+    # function; the builder supplies `wit/deps/cyfr-host/`.
+    @world_wit """
+    package test:echo@0.1.0;
+
+    world reagent {
+        include cyfr:host/reagent@1.0.0;
+
+        /// Answers what it is given.
+        export api: interface {
+            echo: async func(input: string) -> string;
+        }
+    }
+    """
+
     @lib_rs """
-    wit_bindgen::generate!({ path: "wit", world: "reagent" });
+    wit_bindgen::generate!({ path: "wit", world: "reagent", generate_all });
 
-    use exports::cyfr::reagent::compute::Guest;
+    struct Echo;
+    export!(Echo);
 
-    struct MyReagent;
-    export!(MyReagent);
-
-    impl Guest for MyReagent {
-        fn compute(input: String) -> String {
+    impl exports::api::Guest for Echo {
+        async fn echo(input: String) -> String {
             input
         }
     }
     """
 
-    test "builds to a validated component and the lock it resolved, and builds locked to it" do
+    @sources %{"src/lib.rs" => @lib_rs, "wit/world.wit" => @world_wit}
+
+    test "builds to a validated reagent.wasm, its WIT folder and the lock it resolved, and builds locked to it" do
       {on_progress, progress} = collecting()
 
       assert {:ok, %{language: :rust, target_type: :reagent, outputs: outputs}} =
-               build(rust(%{"src/lib.rs" => @lib_rs}), on_progress: on_progress)
+               build(rust(@sources), on_progress: on_progress)
 
-      wasm = BuilderProtocol.component_wasm()
-      lock = BuilderProtocol.component_lockfile()
-      assert Map.keys(outputs) |> Enum.sort() == Enum.sort([wasm, lock])
+      wasm = BuilderProtocol.reagent_wasm()
+      lock = BuilderProtocol.reagent_lockfile()
+      assert wasm == "reagent.wasm"
+
+      # The WIT folder the build compiled against: the reagent's own world
+      # and CYFR's, as the builder placed it.
+      host_wit =
+        Map.new(Prima.WIT.files(), fn {segments, content} ->
+          {Path.join(["wit" | Prima.WIT.deps_dir()] ++ segments), content}
+        end)
+
+      assert Map.drop(outputs, [wasm, lock]) == Map.put(host_wit, "wit/world.wit", @world_wit)
       assert {:ok, _} = Prima.Wasm.validate(outputs[wasm])
       assert outputs[lock] =~ ~s(name = "wit-bindgen"\nversion = "0.63.0"\n)
 
@@ -634,11 +745,7 @@ defmodule Locus.BuilderTest do
           "[dependencies]\nsmallvec = \"1\"\n"
         )
 
-      sources = %{
-        "src/lib.rs" => @lib_rs,
-        "Cargo.toml" => cargo_toml,
-        "Cargo.lock" => outputs[lock]
-      }
+      sources = Map.merge(@sources, %{"Cargo.toml" => cargo_toml, "Cargo.lock" => outputs[lock]})
 
       {on_progress, progress} = collecting()
 
