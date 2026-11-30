@@ -315,6 +315,7 @@ impl Engine {
         let func = instance
             .get_func(&mut store, export.index)
             .ok_or_else(|| Failure::Refused(words::no_function(&function)))?;
+        let mut args = args;
         let mut results = vec![Val::Bool(false); export.ty.results().len()];
         let called = store
             .run_concurrent(async |accessor| {
@@ -322,6 +323,11 @@ impl Engine {
             })
             .await
             .and_then(|called| called);
+        // The arguments may carry what the reagent fetches with: the
+        // runner's own built values are wiped once the call is over. The
+        // copy Wasmtime makes of them at the call is its own, freed
+        // unwiped, as a value lowered into a guest is.
+        wipe(&mut args);
         if let Err(error) = called {
             let guest = store.data();
             let refused = guest
@@ -331,6 +337,29 @@ impl Engine {
         }
         drop(store);
         crate::boundary::result(&export, &results, OUTPUT_ROOM).map_err(refused)
+    }
+}
+
+/// Wipe every string and byte of `values` in place.
+fn wipe(values: &mut [Val]) {
+    use zeroize::Zeroize as _;
+    for value in values {
+        match value {
+            Val::String(text) => text.zeroize(),
+            Val::U8(byte) => *byte = 0,
+            Val::List(items) | Val::Tuple(items) => wipe(items),
+            Val::Record(fields) => {
+                for (_, value) in fields {
+                    wipe(std::slice::from_mut(value));
+                }
+            }
+            Val::Variant(_, Some(payload))
+            | Val::Option(Some(payload))
+            | Val::Result(Ok(Some(payload)) | Err(Some(payload))) => {
+                wipe(std::slice::from_mut(payload.as_mut()));
+            }
+            _ => {}
+        }
     }
 }
 
