@@ -1302,13 +1302,13 @@ defmodule PrismWeb.AquaPanelLiveTest do
 
     # The files rode the model request on the task: text files the brain
     # does not take inline (it takes PNG and PDF) as text blocks under
-    # their names.
+    # their names, each block in model:chat's JSON form, keyed by its case.
     [request] = model_requests()
     blocks = Enum.flat_map(request["messages"], & &1["content"])
 
-    assert %{"type" => "text", "text" => "The attached file note.txt:\n\nhi there"} in blocks
-    assert %{"type" => "text", "text" => "The attached file plan.md:\n\nsecond"} in blocks
-    refute Enum.any?(blocks, &(&1["type"] == "document"))
+    assert %{"text" => "The attached file note.txt:\n\nhi there"} in blocks
+    assert %{"text" => "The attached file plan.md:\n\nsecond"} in blocks
+    refute Enum.any?(blocks, &Map.has_key?(&1, "document"))
 
     [msg | _] = Threads.messages(Sanctum.Context.actor(me), thread.id)
     refs = msg |> Aqua.attachment_refs() |> Enum.sort_by(& &1["filename"])
