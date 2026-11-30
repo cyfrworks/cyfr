@@ -203,6 +203,41 @@ defmodule Opus.Programs.DiskRemovalTest do
                Sanctum.Consent.confirm_disk_removal(confirmed, change)
     end
 
+    test "with a confirmation given on a paired device, consumed only while the store reads the mark, and then once",
+         %{ops: ops, mira: mira, nell: nell, who: who} do
+      deny!(mira)
+      %{ctx: device} = Sanctum.Test.Devices.paired!(ops.id)
+
+      change = %{
+        operation: "mcp_servers.remove_disk",
+        arguments: %{"person" => mira.id},
+        resource: who,
+        details: %{"name" => who}
+      }
+
+      confirmed = Sanctum.TestContext.confirmed(device, :disk_removal, change)
+      assert is_binary(confirmed.confirmation_id)
+
+      {:ok, _} = Sanctum.TestContext.ensure_platform(nell.id)
+      {:ok, ops_row} = Users.get(ops.id)
+      {:ok, _} = Users.clear_platform_admin(ops_row, nell.id)
+
+      # The device's context still carries the mark it was connected with.
+      assert confirmed.platform_admin
+
+      assert {:error, :platform_admin_required} =
+               Sanctum.Consent.confirm_disk_removal(confirmed, change)
+
+      # The proof was left unspent: the mark given back lets it be used once.
+      {:ok, _} = Users.mark_platform_admin(ops_row, nell.id)
+      assert :ok = Sanctum.Consent.confirm_disk_removal(confirmed, change)
+
+      assert {:error, {:confirmation_required, _}} =
+               Sanctum.Consent.confirm_disk_removal(confirmed, change)
+
+      refute_receive {:control, "remove_disk", _message, _fields}, 300
+    end
+
     test "with what goes in the preview the confirmation stores, which every surface that confirms draws",
          %{admin: admin, ops: ops, mira: mira, who: who} do
       deny!(mira)

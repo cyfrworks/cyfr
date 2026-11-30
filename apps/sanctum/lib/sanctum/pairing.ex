@@ -109,8 +109,12 @@ defmodule Sanctum.Pairing do
   asked through `Sanctum.Consent.confirm_disk_removal/2`.
 
   The platform administrator's rows (`administrators_only?/1`) stand only
-  while the person confirming still carries the mark, read again as the
-  confirmation is consumed, never from a mark a context carried in.
+  while the person confirming can still act as one, read from the store
+  in the transaction that consumes the confirmation, under the
+  administrators' lock (`Arca.PendingConfirmations.consume/4`), never
+  from a mark a context carried in. Each is decided with
+  `Sanctum.Consent.Authz.confirm/3`, whose consumption is that
+  transaction alone.
 
   `sensitive?/1` is what the deciding sites ask
   (`Sanctum.Consent.Authz.confirm/3`): the table's answer, so a sensitive
@@ -742,9 +746,8 @@ defmodule Sanctum.Pairing do
 
   @doc """
   Whether the table names `action` the platform administrator's: a fresh
-  confirmation that stands only while the person who gives it still
-  carries the mark, read again as it is consumed
-  (`Sanctum.Consent.Authz`).
+  confirmation that stands only while the person who gives it can still
+  act as one, read as it is consumed (`Sanctum.Consent.Authz`).
   """
   @spec administrators_only?(action()) :: boolean()
   def administrators_only?(action) when is_map_key(@table, action),
