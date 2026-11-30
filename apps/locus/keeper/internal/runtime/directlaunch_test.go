@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/cyfr/locus/keeper/internal/directchild"
+	"github.com/cyfr/locus/keeper/internal/directchild/directchildtest"
 	"github.com/cyfr/locus/keeper/internal/frame"
 	"github.com/cyfr/locus/keeper/internal/keeperclient"
 	"github.com/cyfr/locus/keeper/internal/protocol"
@@ -79,10 +80,11 @@ func TestAStartInFlightWhenTheLauncherClosesLeavesNoRunner(t *testing.T) {
 func TestARunnerThatLeavesItsGroupIsEndedByClose(t *testing.T) {
 	d := NewDirectLauncher(runnerPath)
 	t.Cleanup(d.Close)
-	// It joins this test's own group, which is in its session, says so, and
-	// waits until it is ended.
+	// It joins a group the test makes for it, says so, and waits until it is
+	// ended.
+	group := directchildtest.Group(t)
 	script := "import os, signal, sys\nos.setpgid(0, int(sys.argv[1]))\nos.write(3, b'moved\\n')\nwhile True:\n    signal.pause()\n"
-	sp, err := d.Spawn(protocol.Request{Argv: []string{"python3", "-c", script, strconv.Itoa(syscall.Getpgrp())}})
+	sp, err := d.Spawn(protocol.Request{Argv: []string{"python3", "-c", script, strconv.Itoa(group)}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -102,8 +104,8 @@ func TestARunnerThatLeavesItsGroupIsEndedByClose(t *testing.T) {
 			s.Taken()
 		}
 	}
-	if pgid, err := syscall.Getpgid(s.child.Pid()); err != nil || pgid != syscall.Getpgrp() {
-		t.Fatalf("the runner's group is %d (%v); this test's is %d", pgid, err, syscall.Getpgrp())
+	if pgid, err := syscall.Getpgid(s.child.Pid()); err != nil || pgid != group {
+		t.Fatalf("the runner's group is %d (%v); the helper's is %d", pgid, err, group)
 	}
 	closed := make(chan struct{})
 	go func() { d.Close(); close(closed) }()

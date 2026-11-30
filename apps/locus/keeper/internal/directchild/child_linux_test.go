@@ -16,6 +16,8 @@ import (
 	"time"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/cyfr/locus/keeper/internal/directchild/directchildtest"
 )
 
 const bounded = 10 * time.Second
@@ -308,19 +310,8 @@ func TestAKillEndsALeaderThatLeftItsGroup(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer out.Close()
-	// The group it joins is one the test makes for it: a helper that leads
-	// a group of its own, so the group's number is the helper's pid, 2 or
-	// more wherever the test runs (this test binary's own group is 1 when
-	// it runs as a container's first process). The helper is in this
-	// test's session, as the child is, and is ended by its own pid, or
-	// with this test binary should it die first.
-	helper := exec.Command("/bin/sh", "-c", "exec sleep 60")
-	helper.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Pdeathsig: syscall.SIGKILL}
-	if err := helper.Start(); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = helper.Process.Kill(); _ = helper.Wait() })
-	group := helper.Process.Pid
+	// It joins a group the test makes for it.
+	group := directchildtest.Group(t)
 	cmd := exec.Command(os.Args[0])
 	cmd.Env = []string{leaveGroup + "=" + strconv.Itoa(group)}
 	cmd.Stdout = w
