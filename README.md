@@ -291,7 +291,7 @@ cyfr new reagent my-api
 cyfr build compile r:local.my-api:0.1.0
 
 # Run one of its functions
-cyfr run r:local.my-api api#run --args '{}'
+cyfr run r:local.my-api api#greet --args '{"name": "world"}'
 ```
 
 The development loop is: **edit source → `cyfr build compile <ref>` → `cyfr run <ref> <function>`**. A reagent is a plain Cargo crate for `wasm32-wasip2` that imports what it uses of `cyfr:host` and exports typed functions of its own; each compile saves `reagent.wasm` with the crate's `wit/` folder, auto-registers the reagent with its functions, cleans build artifacts, and pulls any missing dependencies. A Rust build is locked to the reagent's `Cargo.lock` after its first build; compile with `--resolve` after changing a dependency.
