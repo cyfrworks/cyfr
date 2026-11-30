@@ -78,7 +78,7 @@ handoff	update-proof-test	-	600	-	tests/update-proof/**	bash tests/update-proof/
 handoff	tailnet-guard-tests	-	600	-	tests/tailnet-real/**,docker-compose.yml	bash tests/tailnet-real/guard-test.sh && bash tests/tailnet-real/predicates-test.sh
 handoff	dev-stack-test	1	600	dev	docker-compose.dev.yml,docker-compose.yml,scripts/dev-stack.sh,apps/cyfr/lib/mix/tasks/cyfr.locus.dev_stack.ex,tests/dev-stack/**	bash tests/dev-stack/compose-test.sh
 handoff	prebuilt-binaries-test	1	600	-	scripts/fetch-prebuilt-binaries.sh,mix.lock,tests/fetch-prebuilt-binaries-test.sh	bash tests/fetch-prebuilt-binaries-test.sh
-handoff	ci-guards-test	1	600	-	scripts/ci/**,scripts/release.sh,tests/ci-guards-test.sh,.github/workflows/rerun.yml,.github/workflows/test.yml,tests/test-partitioned-test.sh,apps/cyfr/test/cluster/**,apps/codex/cmd/release_proof.go,apps/codex/internal/holder/cheap.go	bash tests/ci-guards-test.sh
+handoff	ci-guards-test	1	600	-	scripts/ci/**,scripts/release.sh,scripts/build-seed-guest.sh,tests/ci-guards-test.sh,.github/workflows/rerun.yml,.github/workflows/test.yml,tests/test-partitioned-test.sh,apps/cyfr/test/cluster/**,apps/codex/cmd/release_proof.go,apps/codex/internal/holder/cheap.go	bash tests/ci-guards-test.sh
 handoff	containerd-store-test	-	600	-	scripts/ci/containerd-image-store.sh,tests/containerd-image-store-test.sh	bash tests/containerd-image-store-test.sh
 handoff	release-graph	1	600	-	.github/workflows/**,.github/actions/**,Dockerfile,Dockerfile.locus,apps/codex/.goreleaser.yml,scripts/release.sh,scripts/ci/homebrew-cask.sh,tests/desktop-proof/native/installed-version.sh,tests/desktop-proof/native/installed-machine.sh,tests/ci-release-graph.py	python3 -I tests/ci-release-graph.py
 handoff	security-scan-test	-	600	-	scripts/security-scan.sh,tests/security-scan-test.sh	bash tests/security-scan-test.sh
@@ -100,7 +100,7 @@ handoff	go-keeper	1	1200	-	apps/locus/keeper/**,tests/fixtures/keeper_protocol.j
 # toolchain CONTRIBUTING.md names. The test WASM fixtures' Rust recipes compile the umbrella under
 # MIX_ENV=test (build-fixture.sh), so that row runs in the test folder; it
 # runs for every .wasm, seed/'s too, which the check passes over.
-handoff	catalysts	1	900	-	seed/components/catalysts/*/*/*/src/**,scripts/test-catalysts.sh,rust-toolchain.toml	env PATH="${CARGO_HOME:-$HOME/.cargo}/bin:$PATH" TMPDIR="$STAGE_LOGDIR" scripts/test-catalysts.sh
+handoff	catalysts	1	900	-	seed/entries/local/r/*/*/src/**,scripts/test-catalysts.sh,rust-toolchain.toml	env PATH="${CARGO_HOME:-$HOME/.cargo}/bin:$PATH" TMPDIR="$STAGE_LOGDIR" scripts/test-catalysts.sh
 # The WASM runner's crate: its format, lints and tests, which read the
 # vector files it holds its wires to, the validator's pin, the test
 # WASM and the seed's components, each named here.
