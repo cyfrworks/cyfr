@@ -24,8 +24,8 @@ defmodule Opus.TinctureTest do
   alias Prima.Test.AuthorityFixtures
   alias Sanctum.Test.ConsentFixtures
 
-  @dep "reagent:local.tinc-dep"
-  @dep_ref "reagent:local.tinc-dep:0.1.0"
+  @dep "r:local.tinc-dep"
+  @dep_ref "r:local.tinc-dep:0.1.0"
   # `Sanctum.TestContext.athanor!/0`'s route slug.
   @address "@test"
 
@@ -84,7 +84,7 @@ defmodule Opus.TinctureTest do
         id: "cmp_#{name}_#{System.unique_integer([:positive])}",
         name: name,
         version: "1.0.0",
-        component_type: "tincture",
+        kind: "t",
         description: name,
         tags: "[]",
         digest: digest,
@@ -100,7 +100,7 @@ defmodule Opus.TinctureTest do
         updated_at: now
       })
 
-    "tincture:local.#{name}"
+    "t:local.#{name}"
   end
 
   # A profile of `kind` for the tincture `node`, with a head consent that
@@ -148,7 +148,8 @@ defmodule Opus.TinctureTest do
       "publisher" => "local",
       "tincture_name" => name,
       "reference" => @dep_ref,
-      "input" => %{"x" => 1}
+      "function" => "api#run",
+      "args" => %{}
     }
 
     if route == :public, do: Map.put(base, "athanor", @address), else: base
@@ -418,7 +419,7 @@ defmodule Opus.TinctureTest do
 
         # On the public route the address and the public profile resolve
         # first; on either route the version cannot be read.
-        Arca.Repo.query!("ALTER TABLE components RENAME TO components_unavailable")
+        Arca.Repo.query!("ALTER TABLE entries RENAME TO entries_unavailable")
 
         assert {:error, %Prima.Refusal{class: :unavailable, reason: :unavailable}} =
                  Opus.Tincture.invoke(ctx, args("tinc-facts-out", unquote(route)), unquote(route))
