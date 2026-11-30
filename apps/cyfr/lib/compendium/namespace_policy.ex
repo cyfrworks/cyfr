@@ -36,9 +36,9 @@ defmodule Compendium.NamespacePolicy do
   def refuse_remote_ingress(publisher_or_namespace) do
     if ComponentPath.local_publisher?(publisher_or_namespace) do
       {:error,
-       "Cannot pull local components — the local namespace is registered " <>
+       "Cannot pull local entries — the local namespace is registered " <>
          "from the filesystem, never pulled. Use `cyfr register` to index " <>
-         "local components."}
+         "local entries."}
     else
       :ok
     end
@@ -65,7 +65,7 @@ defmodule Compendium.NamespacePolicy do
   @spec refuse_local_fork_source(String.t() | nil) :: :ok | {:error, String.t()}
   def refuse_local_fork_source(namespace) do
     if ComponentPath.local_publisher?(namespace) do
-      {:error, "Cannot fork a local component. Use 'new' to create a fresh component."}
+      {:error, "Cannot fork a local entry. Use 'new' to create a fresh entry."}
     else
       :ok
     end
@@ -75,7 +75,7 @@ defmodule Compendium.NamespacePolicy do
   Require the `local` namespace for a build — `Locus` reads source from
   and writes artifacts into the tree the scanner indexes, so a reference
   naming any other namespace would resolve that namespace's version and
-  then overwrite `local/{name}` with a different component's build.
+  then overwrite `local/{name}` with a different entry's build.
   Refused, never silently renamespaced.
   """
   @spec require_local_build(String.t() | nil) :: :ok | {:error, String.t()}
@@ -85,7 +85,7 @@ defmodule Compendium.NamespacePolicy do
     else
       {:error,
        "build.compile builds only the local namespace, got: #{namespace}. " <>
-         "Fork the component into local/ first, then build."}
+         "Fork the entry into local/ first, then build."}
     end
   end
 end

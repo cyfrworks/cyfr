@@ -3,14 +3,15 @@
 
 defmodule Compendium.Providers.SourceTest do
   @moduledoc """
-  The `source` tool: an agent's `files(path: "components/…")` call routes
-  here, host-side, and reads and edits a local component version's own
+  The `source` tool: an agent's `files(path: "entries/…")` call routes
+  here, host-side, and reads and edits a local entry version's own
   source — never its version directory whole, its manifest, or what a
-  build writes, at any spelling of their paths — and nothing the layout's
-  one grammar (`Compendium.ComponentPath.parse/1`) does not read as a
-  local component version. What that grammar refuses, every door refuses
-  and the launch rule counts as no component; a pulled component is
-  fork-to-modify at every door.
+  build writes (a reagent's `reagent.wasm` and `wit/`, a tincture's
+  `dist/`), at any spelling of their paths — and nothing the layout's one
+  grammar (`Compendium.ComponentPath.parse/1`) does not read as a local
+  entry version. What that grammar refuses, every door refuses and the
+  launch rule counts as no entry; a pulled entry is fork-to-modify at
+  every door.
   """
   use ExUnit.Case, async: false
 
@@ -19,31 +20,33 @@ defmodule Compendium.Providers.SourceTest do
   alias Opus.GuestStorage
   alias Prima.Authority.Blob.Edge
 
-  @dir "components/catalysts/local/widget/0.1.0"
+  @dir "entries/local/r/widget/0.1.0"
   @manifest_segments String.split(@dir, "/") ++ ["cyfr-manifest.json"]
   @actions ["tree", "read", "grep", "write", "edit", "delete"]
   @mutations ["write", "edit", "delete"]
   @guest_mutations [:write, :append, :delete]
 
-  # A pulled component: another publisher's version, which no door edits.
-  @pulled "components/catalysts/acme/thing/1.0.0"
+  # A pulled entry: another publisher's version, which no door edits.
+  @pulled "entries/acme/r/thing/1.0.0"
 
-  # Files under `components/` the layout's grammar does not read as a
-  # component version, each for one reason.
+  # Files under `entries/` the layout's grammar does not read as an
+  # entry's version, each for one reason.
   @off_grammar [
     # no version directory
-    "components/catalysts/local/widget/src/lib.rs",
-    "components/catalysts/local/notes.txt",
+    "entries/local/r/widget/src/lib.rs",
+    "entries/local/r/notes.txt",
     # a version that is not semver
-    "components/catalysts/local/widget/latest/src/lib.rs",
-    # a plural no component type has, or no plural at all
-    "components/widgets/local/widget/0.1.0/src/lib.rs",
-    "components/catalyst/local/widget/0.1.0/src/lib.rs",
-    "components/Catalysts/local/widget/0.1.0/src/lib.rs",
+    "entries/local/r/widget/latest/src/lib.rs",
+    # a letter no kind has, a kind's long word, a capital, or the letter
+    # kept for scrolls
+    "entries/local/x/widget/0.1.0/src/lib.rs",
+    "entries/local/reagent/widget/0.1.0/src/lib.rs",
+    "entries/local/R/widget/0.1.0/src/lib.rs",
+    "entries/local/s/widget/0.1.0/src/lib.rs",
     # a publisher or a name the reference grammar refuses
-    "components/catalysts/Local/widget/0.1.0/src/lib.rs",
-    "components/catalysts/local/Widget/0.1.0/src/lib.rs",
-    "components/catalysts/local/wid_get/0.1.0/src/lib.rs"
+    "entries/Local/r/widget/0.1.0/src/lib.rs",
+    "entries/local/r/Widget/0.1.0/src/lib.rs",
+    "entries/local/r/wid_get/0.1.0/src/lib.rs"
   ]
 
   # One call of `action` at `path`, carrying what every action needs.
@@ -57,12 +60,12 @@ defmodule Compendium.Providers.SourceTest do
     }
   end
 
-  # A guest's `op` at `path`, granted every write under `components/`; the
+  # A guest's `op` at `path`, granted every write under `entries/`; the
   # hold runs the store call, which a refused write never reaches.
   defp guest(ctx, op, path) do
     scope = %{
       ctx: ctx,
-      edge: %Edge{storage: %{paths: ["components/"], actions: ["write", "append", "delete"]}},
+      edge: %Edge{storage: %{paths: ["entries/"], actions: ["write", "append", "delete"]}},
       limits: Prima.Limits.defaults(:reagent),
       quota: nil,
       hold: fn %{io: io} ->
@@ -108,7 +111,7 @@ defmodule Compendium.Providers.SourceTest do
   end
 
   describe "routing" do
-    test "a files call on a component path is canonicalised to the host-side source tool" do
+    test "a files call on an entry path is canonicalised to the host-side source tool" do
       assert {:ok, %{tool: "source", action: "read"}} =
                Hands.canonical_files("read", %{"path" => "#{@dir}/src/lib.rs"})
 
@@ -116,7 +119,7 @@ defmodule Compendium.Providers.SourceTest do
                Hands.canonical_files("write", %{"path" => "#{@dir}/src/lib.rs"})
     end
 
-    test "a files call on data/ is still the files catalyst" do
+    test "a files call on data/ is still the files reagent" do
       assert {:ok, %{tool: "files"}} =
                Hands.canonical_files("read", %{"path" => "data/notes.txt"})
     end
@@ -128,7 +131,7 @@ defmodule Compendium.Providers.SourceTest do
   end
 
   describe "scope" do
-    test "another publisher's component is not yours to read or edit", %{ctx: ctx} do
+    test "another publisher's entry is not yours to read or edit", %{ctx: ctx} do
       actor = Sanctum.Context.actor(ctx)
 
       Arca.Test.UnitFixtures.lay_unit!(ctx, String.split(@pulled, "/"), [
@@ -145,31 +148,31 @@ defmodule Compendium.Providers.SourceTest do
                  Source.handle("source", ctx, mutation(action, path)),
                "#{action} #{path} was not refused"
 
-        assert msg =~ "'acme' is another publisher's component"
+        assert msg =~ "'acme' is another publisher's entry"
       end
 
       assert {:ok, "fn theirs() {}"} =
                Arca.get(actor, String.split(@pulled, "/") ++ ["src", "lib.rs"])
     end
 
-    test "a path the layout's grammar does not read as a component version refuses in words",
+    test "a path the layout's grammar does not read as an entry version refuses in words",
          %{ctx: ctx} do
       for path <- @off_grammar, action <- @actions do
         assert {:error, {:invalid_argument, msg}} =
                  Source.handle("source", ctx, mutation(action, path)),
                "#{action} #{path} was not refused"
 
-        assert msg =~ "'#{path}' is not a component version's own source"
+        assert msg =~ "'#{path}' is not an entry version's own source"
       end
 
-      # Nothing landed in the component the refused spellings resemble.
+      # Nothing landed in the entry the refused spellings resemble.
       assert {:ok, %{files: files}} =
                Source.handle("source", ctx, %{"action" => "tree", "path" => @dir})
 
       assert Enum.sort(files) == ["cyfr-manifest.json", "src/lib.rs"]
     end
 
-    test "above a version directory, only tree reads a component's name directory",
+    test "above a version directory, only tree reads an entry's name directory",
          %{ctx: ctx} do
       name_dir = Path.dirname(@dir)
 
@@ -183,22 +186,22 @@ defmodule Compendium.Providers.SourceTest do
                  Source.handle("source", ctx, mutation(action, name_dir)),
                "#{action} #{name_dir} was not refused"
 
-        assert msg =~ "not a component version's own source"
+        assert msg =~ "not an entry version's own source"
       end
 
       for path <- [
-            "components",
-            "components/catalysts",
-            "components/catalysts/local",
-            "components/widgets/local/widget",
-            "components/catalysts/local/Widget"
+            "entries",
+            "entries/local",
+            "entries/local/r",
+            "entries/local/x/widget",
+            "entries/local/r/Widget"
           ],
           action <- @actions do
         assert {:error, {:invalid_argument, msg}} =
                  Source.handle("source", ctx, mutation(action, path)),
                "#{action} #{path} was not refused"
 
-        assert msg =~ "not a component version's own source"
+        assert msg =~ "not an entry version's own source"
       end
     end
 
@@ -211,7 +214,7 @@ defmodule Compendium.Providers.SourceTest do
 
     test "the compiled artifact is written by a build, not by hand, at any spelling",
          %{ctx: ctx} do
-      for name <- ["catalyst.wasm", "CATALYST.WASM", "Catalyst.Wasm"], action <- @actions do
+      for name <- ["reagent.wasm", "REAGENT.WASM", "Reagent.Wasm"], action <- @actions do
         assert {:error, {:invalid_argument, msg}} =
                  Source.handle("source", ctx, mutation(action, "#{@dir}/#{name}")),
                "#{action} #{name} was not refused"
@@ -220,9 +223,26 @@ defmodule Compendium.Providers.SourceTest do
       end
     end
 
+    test "a reagent's wit/ is the WIT a build compiled against: read here, written by a build",
+         %{ctx: ctx} do
+      for wit <- ["wit", "WIT", "Wit"], action <- @mutations do
+        path = "#{@dir}/#{wit}/world.wit"
+
+        assert {:error, {:invalid_argument, msg}} =
+                 Source.handle("source", ctx, mutation(action, path)),
+               "#{action} #{path} was not refused"
+
+        assert msg =~ "edit src/wit/ and compile"
+      end
+
+      # The crate's own WIT is its source.
+      assert {:ok, _} =
+               Source.handle("source", ctx, mutation("write", "#{@dir}/src/wit/world.wit"))
+    end
+
     test "a tincture's dist/ is a build's output, at any spelling", %{ctx: ctx} do
       for dist <- ["dist", "DIST", "Dist"], action <- @actions do
-        path = "components/tinctures/local/panel/0.1.0/#{dist}/index.html"
+        path = "entries/local/t/panel/0.1.0/#{dist}/index.html"
 
         assert {:error, {:invalid_argument, msg}} =
                  Source.handle("source", ctx, mutation(action, path)),
@@ -301,11 +321,11 @@ defmodule Compendium.Providers.SourceTest do
                Arca.get(Sanctum.Context.actor(ctx), @manifest_segments)
     end
 
-    test "a path outside a component version refuses in words", %{ctx: ctx} do
+    test "a path outside an entry version refuses in words", %{ctx: ctx} do
       assert {:error, {:invalid_argument, msg}} =
                Source.handle("source", ctx, %{"action" => "read", "path" => "data/x.txt"})
 
-      assert msg =~ "not a component version's own source"
+      assert msg =~ "not an entry version's own source"
     end
   end
 
@@ -444,7 +464,7 @@ defmodule Compendium.Providers.SourceTest do
     end
   end
 
-  # The other doors a component path reaches: the athanor's files and a
+  # The other doors an entry path reaches: the athanor's files and a
   # guest's storage.
   describe "one grammar at every door" do
     test "a path the grammar reads as a local version is written at every door",
@@ -463,8 +483,8 @@ defmodule Compendium.Providers.SourceTest do
       file = String.split(@dir, "/") ++ ["src", "lib.rs"]
 
       for path <- [
-            "components//catalysts/local/widget/0.1.0/src/lib.rs",
-            "/components/catalysts/local/widget/0.1.0/src/lib.rs"
+            "entries//local/r/widget/0.1.0/src/lib.rs",
+            "/entries/local/r/widget/0.1.0/src/lib.rs"
           ] do
         content = "fn written_at(#{inspect(path)}) {}"
 
@@ -488,11 +508,11 @@ defmodule Compendium.Providers.SourceTest do
           assert {:error, {:invalid_argument, msg}} =
                    Source.handle("source", ctx, mutation(action, path))
 
-          assert msg =~ "not a component version's own source"
+          assert msg =~ "not an entry version's own source"
         end
 
         assert {:error, {:invalid_argument, msg}} = Arca.Files.write(actor, path, "{}")
-        assert msg =~ "'#{path}' is outside any component"
+        assert msg =~ "'#{path}' is outside any entry"
 
         for op <- @guest_mutations do
           assert {:error, {:guest_error, "storage_path_denied", msg}} = guest(ctx, op, path),
@@ -508,7 +528,7 @@ defmodule Compendium.Providers.SourceTest do
       assert Enum.sort(files) == ["cyfr-manifest.json", "src/lib.rs"]
     end
 
-    test "a pulled component is fork-to-modify at every door", %{ctx: ctx} do
+    test "a pulled entry is fork-to-modify at every door", %{ctx: ctx} do
       actor = Sanctum.Context.actor(ctx)
       file = "#{@pulled}/src/lib.rs"
 

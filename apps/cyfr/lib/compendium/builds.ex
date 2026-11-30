@@ -3,12 +3,13 @@
 
 defmodule Compendium.Builds do
   @moduledoc """
-  Building a component of the local namespace: its sources are read from
-  the athanor's components tree, built on the Locus builds service
+  Building an entry of the local namespace: its sources are read from
+  the athanor's entry tree, built on the Locus builds service
   (`Compendium.Builds.Client`), and the verified result is published back
-  into the unit — a component's WASM beside its sources, with the
-  `Cargo.lock` the build used, or a tincture's `dist/` — before the
-  component is registered.
+  into the unit — a reagent's `reagent.wasm` beside its sources, with the
+  WIT its crate was built against as the unit's `wit/` folder, which
+  registration compares with the bytes, and the `Cargo.lock` the build
+  used; or a tincture's `dist/` — before the entry is registered.
 
   A tincture with a package manifest builds only from its lockfile: one
   whose `package.json` ships without it is refused here before any request
@@ -82,7 +83,7 @@ defmodule Compendium.Builds do
 
   @typedoc """
   `:build_id`, the caller's own id for the build (minted when absent);
-  `:resolve`, resolve a Rust component's crates afresh and keep the new
+  `:resolve`, resolve a reagent's crates afresh and keep the new
   `Cargo.lock`; `:on_progress`, called with each `t:progress/0`;
   `:budget_ms`, the build's budget in place of the default.
   """
@@ -93,7 +94,7 @@ defmodule Compendium.Builds do
           | {:budget_ms, pos_integer()}
 
   @doc """
-  Build `reference` (a local component, its version resolved when absent),
+  Build `reference` (a local entry, its version resolved when absent),
   publish its output and start its registration.
 
   Answers the operation's result — `status`, `reference`, `digest`,
@@ -133,7 +134,7 @@ defmodule Compendium.Builds do
   killed while the builder works takes the request with it
   (`Compendium.Builds.Client`).
 
-  `opts`: `:reference`, the component the build is for, in the build's
+  `opts`: `:reference`, the entry the build is for, in the build's
   telemetry; `:on_progress` and `:budget_ms` as `t:option/0` says.
   """
   @spec build_staged(Context.t(), %{String.t() => binary()}, [option() | {:reference, String.t()}]) ::
@@ -152,7 +153,7 @@ defmodule Compendium.Builds do
       }
 
       instrumented(build, fn build ->
-        with {:ok, built} <- build(build, %{type: "tincture", sources: sources}) do
+        with {:ok, built} <- build(build, %{kind: "t", sources: sources}) do
           {:ok, %{files: built.output_files, digest: built.digest, size: built.size}}
         end
       end)
@@ -385,10 +386,10 @@ defmodule Compendium.Builds do
   end
 
   defp build_and_publish(%{ctx: ctx, reference: reference} = build) do
-    with {:ok, type, name, version} <- parse_reference(reference),
+    with {:ok, kind, name, version} <- parse_reference(reference),
          {:ok, version} <- resolve_version(ctx, reference, version),
-         {:ok, sources} <- read_sources(ctx, type, name, version) do
-      unit = %{type: type, name: name, version: version, sources: sources}
+         {:ok, sources} <- read_sources(ctx, kind, name, version) do
+      unit = %{kind: kind, name: name, version: version, sources: sources}
 
       with {:ok, built} <- build(build, unit),
            :ok <- publish(ctx, unit, built) do
@@ -438,20 +439,20 @@ defmodule Compendium.Builds do
   # Sources
   # ---------------------------------------------------------------------------
 
-  # `Prima.ComponentRef.parse/1` gates the type and the namespace policy the
+  # `Prima.ComponentRef.parse/1` and the entry kinds gate the kind (a grant
+  # source's `agent:` is no entry to build) and the namespace policy the
   # namespace. Sources, version resolution and the published artifact all
   # use the local publisher, so a reference of another namespace is refused
   # rather than renamespaced.
   defp parse_reference(reference) do
-    case Prima.ComponentRef.parse(reference) do
-      {:ok, ref} ->
-        case Compendium.NamespacePolicy.require_local_build(ref.namespace) do
-          :ok -> {:ok, ref.type, ref.name, ref.version}
-          {:error, _} = refusal -> refusal
-        end
-
-      {:error, reason} ->
-        {:error, {:invalid_argument, "Invalid reference: #{reason}"}}
+    with {:ok, ref} <- Prima.ComponentRef.parse(reference),
+         :ok <- Prima.ComponentRef.validate_kind(ref.kind) do
+      case Compendium.NamespacePolicy.require_local_build(ref.namespace) do
+        :ok -> {:ok, ref.kind, ref.name, ref.version}
+        {:error, _} = refusal -> refusal
+      end
+    else
+      {:error, reason} -> {:error, {:invalid_argument, "Invalid reference: #{reason}"}}
     end
   end
 
@@ -482,8 +483,8 @@ defmodule Compendium.Builds do
   @spec package_manifest([String.t()]) :: [String.t()]
   def package_manifest(base) when is_list(base), do: base ++ ["package.json"]
 
-  defp read_sources(ctx, "tincture", name, version) do
-    base = ComponentPath.version_dir("tincture", publisher(), name, version)
+  defp read_sources(ctx, "t", name, version) do
+    base = ComponentPath.version_dir("t", publisher(), name, version)
     package = package_manifest(base)
 
     case Arca.get(Sanctum.Context.actor(ctx), package) do
@@ -503,8 +504,8 @@ defmodule Compendium.Builds do
     end
   end
 
-  defp read_sources(ctx, type, name, version) do
-    base = ComponentPath.version_dir(type, publisher(), name, version) ++ ["src"]
+  defp read_sources(ctx, "r", name, version) do
+    base = ComponentPath.version_dir("r", publisher(), name, version) ++ ["src"]
     lib_rs = base ++ ["src", "lib.rs"]
 
     case Arca.get(Sanctum.Context.actor(ctx), lib_rs) do
@@ -514,7 +515,7 @@ defmodule Compendium.Builds do
       {:error, _} ->
         {:error,
          "Source not found at #{Enum.join(lib_rs, "/")}. " <>
-           "Use component.new to scaffold the project first."}
+           "Use the entry tool's create action to scaffold the reagent first."}
     end
   end
 
@@ -550,7 +551,7 @@ defmodule Compendium.Builds do
   defp build(%{ctx: ctx, resolve?: resolve?, budget_ms: budget_ms} = build, unit) do
     request = %{
       athanor_id: ctx.athanor_id,
-      target_type: String.to_existing_atom(unit.type),
+      target_type: target_type(unit.kind),
       resolve: resolve?,
       sources: unit.sources
     }
@@ -566,12 +567,16 @@ defmodule Compendium.Builds do
     end
   end
 
+  # The build target of an entry's kind (`Prima.BuilderProtocol`).
+  defp target_type("r"), do: :reagent
+  defp target_type("t"), do: :tincture
+
   defp refusal(:not_configured),
     do: "builds are disabled on this server: no builds service is configured"
 
   defp refusal({:sources, error}) do
     {:invalid_argument,
-     "The component's sources cannot be sent to the builder: " <> BuilderProtocol.describe(error)}
+     "The entry's sources cannot be sent to the builder: " <> BuilderProtocol.describe(error)}
   end
 
   defp refusal(:unreachable) do
@@ -622,7 +627,7 @@ defmodule Compendium.Builds do
   defp refusal({:protocol_mismatch, builder, client}),
     do: "Builder: " <> BuilderProtocol.describe_refusal({:protocol_mismatch, builder, client})
 
-  # A component too large for a runner to fetch is refused in `Prima.Refusal`'s
+  # A reagent too large for a runner to fetch is refused in `Prima.Refusal`'s
   # sentence, as registration refuses it.
   defp refusal({:too_large, _size, _max} = too_large), do: too_large
 
@@ -644,16 +649,21 @@ defmodule Compendium.Builds do
 
   defp publish(ctx, unit, %{output_files: files}) do
     ctx
-    |> store_tincture_output(unit.type, publisher(), unit.name, unit.version, files)
+    |> store_output(unit, [@dist], files)
     |> published()
   end
 
-  # The tenant's storage cap applies to the artifact as to any write.
-  defp publish(ctx, unit, %{wasm_bytes: wasm_bytes} = built) do
-    wasm_path = ComponentPath.wasm_path(unit.type, publisher(), unit.name, unit.version)
+  # The WIT folder the build compiled against replaces the unit's `wit/`
+  # whole, as a tincture's `dist/` is replaced, so a file the crate no
+  # longer has does not stay to disagree with the bytes; then the bytes.
+  # Registration, after this, compares the two. The tenant's storage cap
+  # applies to the artifact as to any write.
+  defp publish(ctx, unit, %{wasm_bytes: wasm_bytes, wit_files: wit_files} = built) do
+    wasm_path = ComponentPath.wasm_path(publisher(), unit.name, unit.version)
 
     published(
-      with :ok <- Arca.put(Sanctum.Context.actor(ctx), wasm_path, wasm_bytes),
+      with :ok <- store_output(ctx, unit, [ComponentPath.wit_name()], wit_files),
+           :ok <- Arca.put(Sanctum.Context.actor(ctx), wasm_path, wasm_bytes),
            do: keep_lockfile(ctx, unit, built)
     )
   end
@@ -672,31 +682,31 @@ defmodule Compendium.Builds do
     if Map.get(unit.sources, "Cargo.lock") == lockfile do
       :ok
     else
-      path = ComponentPath.version_dir(unit.type, publisher(), unit.name, unit.version)
+      path = ComponentPath.version_dir(unit.kind, publisher(), unit.name, unit.version)
       Arca.put(Sanctum.Context.actor(ctx), path ++ ["src", "Cargo.lock"], lockfile)
     end
   end
 
   defp keep_lockfile(_ctx, _unit, _built), do: :ok
 
-  # Publish a tincture build into its version directory: the build replaces
-  # the unit's `dist/` whole, as a new revision of the unit
-  # (`Arca.Overlay.replace_subtree/5`). The revision's row commit publishes
+  # Publish a build's output folder into its version directory, a
+  # tincture's `dist/` or a reagent's `wit/`: the build replaces it whole,
+  # as a new revision of the unit (`Arca.Overlay.replace_subtree/5`). The revision's row commit publishes
   # it, and the rest of the unit — its manifest, its source and its other
   # files — is carried over as it is. A version with no manifest
   # publishes nothing (`{:error, :not_found}`), and a commit that landed on
   # the unit meanwhile refuses this one (`{:error, :stale_revision}`).
   #
   # What a reader sees while the new revision is moved into place is the
-  # adapter's (`Arca.Overlay`): on a filesystem, the previous `dist/` whole
+  # adapter's (`Arca.Overlay`): on a filesystem, the previous folder whole
   # and then the new one; on an object store, which has no rename, some
   # files of each until the move finishes.
-  defp store_tincture_output(%Context{} = ctx, type, publisher, name, version, output_files) do
-    unit = ComponentPath.version_dir(type, publisher, name, version)
+  defp store_output(%Context{} = ctx, unit, subtree, output_files) do
+    dir = ComponentPath.version_dir(unit.kind, publisher(), unit.name, unit.version)
     files = Enum.map(output_files, fn {rel, content} -> {Path.split(rel), content} end)
     total_bytes = Enum.reduce(files, 0, fn {_segs, content}, acc -> acc + byte_size(content) end)
 
-    Arca.Overlay.replace_subtree(Sanctum.Context.actor(ctx), unit, [@dist], files,
+    Arca.Overlay.replace_subtree(Sanctum.Context.actor(ctx), dir, subtree, files,
       cap: {:checked, total_bytes}
     )
   end
@@ -718,7 +728,7 @@ defmodule Compendium.Builds do
         Prima.LoggerContext.restore(logger_metadata)
 
         outcome =
-          case Sanctum.Gate.call_external("component", ctx, %{"action" => "register"}) do
+          case Sanctum.Gate.call_external("entry", ctx, %{"action" => "register"}) do
             {:ok, _} ->
               "done"
 

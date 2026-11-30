@@ -4,8 +4,8 @@
 defmodule Compendium.Catalogue do
   @moduledoc """
   The read-side shaping of catalogue rows for display surfaces: group the
-  flat version rows the registry and the merged search return into
-  per-component entries, newest first, with remote-only versions folded
+  flat version rows the registry and the merged search return into one
+  item per entry, newest first, with remote-only versions folded
   in. This is catalogue domain logic — semver ordering, remote merging,
   status defaulting — and it lives here so the console renders what the
   registry means rather than re-deriving it.
@@ -15,14 +15,14 @@ defmodule Compendium.Catalogue do
   `publisher` alike.
   """
 
-  # A component reference from its parts:
-  # `("catalyst", "alice", "api", "1.0.0")` → `"catalyst:alice.api:1.0.0"`,
+  # An entry's reference from its parts:
+  # `("r", "alice", "api", "1.0.0")` → `"r:alice.api:1.0.0"`,
   # through the one constructor (`Prima.ComponentRef.build/4`). An absent
   # publisher normalizes to `local`, since the parser refuses a ref with
   # no namespace.
-  defp build_ref(type, publisher, name, version) do
+  defp build_ref(kind, publisher, name, version) do
     Prima.ComponentRef.build(
-      type,
+      kind,
       Compendium.ComponentPath.normalize_publisher(presence(publisher)),
       name,
       version
@@ -33,17 +33,17 @@ defmodule Compendium.Catalogue do
   defp presence(value), do: value
 
   @doc """
-  Group merged-search rows by `{name, publisher, type}`: one entry per
-  component, all versions under it. The search response carries only the
-  latest row per component plus its `remote_versions` list, so versions
+  Group merged-search rows by `{name, publisher, kind}`: one item per
+  entry, all versions under it. The search response carries only the
+  latest row per entry plus its `remote_versions` list, so versions
   not held locally are folded in as `%{remote_only: true}` stubs.
   """
   def group_search_results(rows) do
     rows
     |> Enum.group_by(fn row ->
-      {row[:name], row[:publisher], row[:component_type]}
+      {row[:name], row[:publisher], row[:kind]}
     end)
-    |> Enum.map(fn {{name, publisher, type}, local_versions} ->
+    |> Enum.map(fn {{name, publisher, kind}, local_versions} ->
       sorted = Compendium.Semver.sort_desc_by(local_versions, &(&1[:version] || "0.0.0"))
       latest = hd(sorted)
 
@@ -54,7 +54,7 @@ defmodule Compendium.Catalogue do
         remote_vs
         |> Enum.reject(&MapSet.member?(local_vs, &1))
         |> Enum.map(fn v ->
-          %{version: v, component_ref: build_ref(type, publisher, name, v), remote_only: true}
+          %{version: v, entry_ref: build_ref(kind, publisher, name, v), remote_only: true}
         end)
 
       all_versions =
@@ -63,7 +63,7 @@ defmodule Compendium.Catalogue do
       %{
         name: name,
         publisher: Compendium.ComponentPath.normalize_publisher(publisher),
-        component_type: type,
+        kind: kind,
         description: latest[:description],
         latest: latest,
         versions: all_versions,
@@ -80,12 +80,12 @@ defmodule Compendium.Catalogue do
 
   @doc """
   Group locally installed rows by their name ref (the versionless
-  spelling): one entry per component, versions newest first.
+  spelling): one item per entry, versions newest first.
   """
   def group_by_component(rows) do
     rows
     |> Enum.group_by(fn row ->
-      ref = row[:component_ref] || row[:id] || "-"
+      ref = row[:entry_ref] || row[:id] || "-"
 
       case Prima.ComponentRef.to_name_ref(ref) do
         {:ok, nr} -> nr
@@ -101,7 +101,7 @@ defmodule Compendium.Catalogue do
         latest: latest,
         versions: sorted,
         version_count: length(sorted),
-        component_type: latest[:component_type] || "unknown",
+        kind: latest[:kind],
         description: latest[:description]
       }
     end)

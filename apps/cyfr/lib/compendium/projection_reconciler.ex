@@ -3,8 +3,8 @@
 
 defmodule Compendium.ProjectionReconciler do
   @moduledoc """
-  Keeps the component domain's projections of the seeded roots — the
-  component registry of `components/`, the agent index of `aqua/` — in
+  Keeps the Compendium's projections of the seeded roots — the entry
+  registry of `entries/`, the agent index of `aqua/` — in
   step with the units under them, and holds every facade read of them to
   that: a read observes the rows the tree derives, or
   `{:error, :projection_unavailable}`, never a silently stale index.
@@ -49,7 +49,7 @@ defmodule Compendium.ProjectionReconciler do
   the athanor are swept, and a change touching `tinctures/` is announced
   on the athanor's tinctures topic.
 
-  The component registry is replaced unit by unit
+  The entry registry is replaced unit by unit
   (`Compendium.Registry.projection_plan/3`); the agent index is a whole
   rewrite from the tree (`Compendium.AgentIndex.derive/1`), so a unit
   pending under `aqua/` holds the whole rewrite back.
@@ -83,7 +83,7 @@ defmodule Compendium.ProjectionReconciler do
   alias Arca.{StorageProjectionChanges, StorageProjectionRoots}
   alias Sanctum.Context
 
-  @roots ~w(components aqua)
+  @roots ~w(entries aqua)
   @conflicts 3
   @reconciling {__MODULE__, :reconciling}
 
@@ -242,7 +242,7 @@ defmodule Compendium.ProjectionReconciler do
     end)
   end
 
-  defp project(ctx, "components", token, opts) do
+  defp project(ctx, "entries", token, opts) do
     with {:ok, plan} <- Compendium.Registry.projection_plan(ctx, token, opts),
          {:ok, %{deleted: removed}} <-
            Arca.ComponentStorage.replace_projection(Context.actor(ctx), token, %{
@@ -276,8 +276,9 @@ defmodule Compendium.ProjectionReconciler do
       Enum.any?(plan.changed, &tincture_key?/1)
   end
 
-  defp tincture_key?(key),
-    do: String.starts_with?(key, Compendium.ComponentPath.type_plural("tincture") <> "/")
+  # A unit key is a version directory under the root,
+  # `{publisher}/{kind}/{name}/{version}` (`Prima.ComponentPath`).
+  defp tincture_key?(key), do: match?([_publisher, "t" | _], String.split(key, "/"))
 
   # After the replacement committed: the console's tincture cache re-reads.
   defp announce_tinctures(%Context{} = ctx) do

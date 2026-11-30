@@ -5,7 +5,7 @@ defmodule Compendium.Builds.Provider do
   @moduledoc """
   The `build` tool (`Prima.Provider`), under the `compendium` service label:
 
-  - `compile` — build a component by reference on the builds service,
+  - `compile` — build an entry by reference on the builds service,
     publish its output and register it (`Compendium.Builds.compile/3`);
     with `async`, answer a build id at once and carry the outcome on the
     build's row (`Compendium.Builds.start/3`)
@@ -42,7 +42,7 @@ defmodule Compendium.Builds.Provider do
               Arg.new("reference", :string,
                 required: true,
                 description:
-                  "Component reference to compile, e.g. 'catalyst:local.my-api:0.1.0' (compile action)"
+                  "The reference of the entry to compile, a reagent or a built tincture, e.g. 'r:local.my-api:0.1.0' (compile action)"
               ),
               Arg.new("async", :boolean,
                 description:
@@ -54,7 +54,7 @@ defmodule Compendium.Builds.Provider do
               ),
               Arg.new("resolve", :boolean,
                 description:
-                  "compile only, Rust: resolve the crates afresh and keep the new Cargo.lock — needed after a dependency changes; otherwise a component with a Cargo.lock builds locked to it"
+                  "compile only, a reagent: resolve the crates afresh and keep the new Cargo.lock — needed after a dependency changes; otherwise a reagent with a Cargo.lock builds locked to it"
               )
             ],
             kind: :execute,
@@ -95,7 +95,7 @@ defmodule Compendium.Builds.Provider do
             permission: :execute
           )
         ],
-        description: "Compile components by reference and manage build toolchains",
+        description: "Compile entries by reference and manage build toolchains",
         title: "Build"
       )
     ]
@@ -155,8 +155,7 @@ defmodule Compendium.Builds.Provider do
                  valid: true,
                  digest: meta.digest,
                  size: meta.size,
-                 exports: meta.exports,
-                 suggested_type: to_string(meta.suggested_type)
+                 exports: meta.exports
                }}
 
             {:error, reason} ->
