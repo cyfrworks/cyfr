@@ -136,10 +136,12 @@ defmodule Cyfr.Test.SeedBundle do
   ships and the bootstrap vouches for it. `opts`: `:title` (the name),
   `:description` (the brain it answers on), `:avoid` (none), the brain,
   `:brain_ref` (`r:local.openai`) or `:program`, `:model`
-  (`claude-sonnet-5-5`) and `:mode` (`auto`).
+  (`claude-sonnet-5-5`) and `:mode` (`auto`). Any other option raises, so
+  a caller naming the brain by another key is not seated on the default.
   """
   @spec member!(Path.t(), String.t(), keyword()) :: :ok
   def member!(dir, name, opts \\ []) do
+    opts = Keyword.validate!(opts, ~w(title description avoid brain_ref program model mode)a)
     program = Keyword.get(opts, :program)
     brain = if program, do: nil, else: Keyword.get(opts, :brain_ref, @brain_ref)
 
