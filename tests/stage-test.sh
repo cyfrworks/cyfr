@@ -1632,7 +1632,7 @@ catalysts cats-pass
   fail "a passing run exited $rc after: $(tr '\n' ';' <"$S/cargo-calls")"
 [ "$(ls -A "$S/catalysts-tmp")" = kept ] || fail "the passing run left or removed: $(ls -A "$S/catalysts-tmp")"
 CARGO_EXIT=3 catalysts cats-fail
-[ "$rc" = 3 ] && [ "$(wc -l <"$S/cargo-calls")" = 1 ] && grep -qF 'a/1.0.0/src failed' "$S/cats-fail.err" ||
+[ "$rc" = 3 ] && [ "$(wc -l <"$S/cargo-calls")" = 1 ] && grep -qF 'a/1.0.0/src with one failed' "$S/cats-fail.err" ||
   fail "a failing crate gave $rc after: $(tr '\n' ';' <"$S/cargo-calls") $(cat "$S/cats-fail.err")"
 [ "$(ls -A "$S/catalysts-tmp")" = kept ] || fail "the failing run left or removed: $(ls -A "$S/catalysts-tmp")"
 catalysts cats-usage "$S/catalysts-tmp/kept"

@@ -241,7 +241,7 @@ jobs:
       # refuse a download that does not match its checksum or pin.
       - name: The prebuilt binary fetch lays down what the deps' own downloads name
         run: bash tests/fetch-prebuilt-binaries-test.sh
-      # The pinned validator every component passes (scripts/wasm-tools.sh),
+      # The pinned validator every reagent passes (scripts/wasm-tools.sh),
       # at `_tools/wasm-tools`, where the test configuration names it.
       - name: Install the pinned wasm-tools
         run: scripts/wasm-tools.sh install _tools
@@ -397,7 +397,7 @@ jobs:
         run: |
           scripts/ci/retry.sh mix deps.get
           scripts/fetch-prebuilt-binaries.sh
-      # The pinned validator every component passes (scripts/wasm-tools.sh),
+      # The pinned validator every reagent passes (scripts/wasm-tools.sh),
       # at `_tools/wasm-tools`, where the test configuration names it: the
       # plants' `mix test` starts Prima, which refuses to start without it.
       - name: Install the pinned wasm-tools
@@ -618,7 +618,7 @@ jobs:
           arch: amd64
       # The compile-path tests, Locus's own and the control plane's build
       # over the wire to the real builds service (test/integration/locus),
-      # build real components with plain Cargo: they are tagged
+      # build real reagents with plain Cargo: they are tagged
       # :requires_rust and excluded where rustup's default toolchain lacks
       # the wasm target (Locus.Builder), so it is installed here and
       # they actually run. The runner ships rustup. A
@@ -648,7 +648,7 @@ jobs:
         run: |
           scripts/ci/retry.sh mix deps.get
           scripts/fetch-prebuilt-binaries.sh
-      # The pinned validator every component passes (scripts/wasm-tools.sh),
+      # The pinned validator every reagent passes (scripts/wasm-tools.sh),
       # at `_tools/wasm-tools`, where the test configuration names it.
       - name: Install the pinned wasm-tools
         run: scripts/wasm-tools.sh install _tools
@@ -938,16 +938,16 @@ jobs:
         run: |
           scripts/ci/retry.sh mix deps.get
           scripts/fetch-prebuilt-binaries.sh
-      # The pinned validator every component passes (scripts/wasm-tools.sh),
+      # The pinned validator every reagent passes (scripts/wasm-tools.sh),
       # at `_tools/wasm-tools`, which the island copies.
       - name: Install the pinned wasm-tools
         run: scripts/wasm-tools.sh install _tools
       # The shared contracts depend on no other application: a checkout
       # holding only the lock, Prima, the fetched deps, the WIT tree
       # (`Prima.WIT` embeds it), the protocol vectors, the shipped
-      # components the Wasm validator's suite reads, the guests
+      # reagents the Wasm validator's suite reads, the guests
       # component_features.json names and the pinned wasm-tools the
-      # component validator runs compiles it with warnings as errors and
+      # validator runs compiles it with warnings as errors and
       # runs its suite. Standalone, the application loads only its own
       # empty configuration.
       - name: Compile and test Prima alone
@@ -1471,7 +1471,7 @@ jobs:
       # for the image and a loopback port), every request signed on the build wire
       # under a key of the run's own. Builds fetch from crates.io and the
       # npm registry.
-      - name: Build a component through its lock lifecycle, and a tincture
+      - name: Build a reagent through its lock lifecycle, and a tincture
         run: python3 scripts/builder-smoke.py cyfr-locus:smoke
 
       # Under the same settings: cyfr-locus holds exactly SETUID|SETGID|KILL
@@ -1595,7 +1595,7 @@ jobs:
       # control plane stops answering, a tainted runner never reassigned,
       # and the queue age of a fresh runner; and memory (memory.py's cases):
       # every runner in a cgroup of its own at half of a pool's work the
-      # suite sizes, a formula's children each holding the 64 MiB the
+      # suite sizes, a reagent's children each holding the 64 MiB the
       # engine lets it have, together past the bound in their runner,
       # ended with it at exactly that bound while the container's limit is
       # untouched, the
@@ -1618,7 +1618,7 @@ jobs:
       - name: The credential canary's own checks
         run: python3 -I tests/locus-runtime-image/canary_test.py
       # The credential canary (tests/locus-runtime-image/canary.py): a hostile
-      # catalyst names its connection on a request to an upstream that
+      # reagent names its connection on a request to an upstream that
       # reflects it, and the scripted control plane attaches a canary value;
       # with the attempt's close held, the runner's and the service's process
       # memory, the runner's home, the container's log, the exit report, the
@@ -2011,7 +2011,7 @@ jobs:
       # and starts the home, data/ the image's user's again and the config
       # files the person's. runtime: the shipped
       # locus service's runtime role, on the Locus image above, runs a seed
-      # catalyst for a signed-in person, cyfr dispatching to the worker URL
+      # reagent for a signed-in person, cyfr dispatching to the worker URL
       # and the runtime calling the host API the shipped file names under
       # the keys `cyfr init` wrote, the devices `cyfr init` found on the
       # runner given to Locus and the keeper's start line saying what they
@@ -2655,7 +2655,7 @@ jobs:
       # Require new version directories for seed changes; existing bundle
       # versions are immutable (scripts/ci/seed-guard.sh says what it
       # refuses).
-      - name: Existing seed component versions are unmodified
+      - name: Existing seed entry versions are unmodified
         env:
           EVENT_NAME: ${{ github.event_name }}
           BASE_REF: ${{ github.base_ref }}
