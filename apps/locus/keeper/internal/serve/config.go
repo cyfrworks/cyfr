@@ -660,14 +660,10 @@ func RunnerProcessors(environ []string, r RoleSpec, workCPU uint64, machine int)
 	return processors, nil
 }
 
-// DefaultRunners is the floor's role's runners where its LOCUS_<NAME>_RUNNERS
-// is absent or empty, or its pool's range where that holds fewer.
-const DefaultRunners = 8
-
 // Runners answers c with the pool of its floor's role narrowed to that
 // role's runners, the first LOCUS_<NAME>_RUNNERS uids of the range its
 // --pool names: a whole number from 1 to the range's size, absent or empty
-// DefaultRunners. Each runner holds a uid of its own, so the count is how
+// admission.DefaultRunners, or the range where that holds fewer. Each runner holds a uid of its own, so the count is how
 // many runners, the warm one among them, are at once; the role's pool reads
 // it as its pool's size, and no uid past it is the keeper's. Anything else
 // is refused by its name and the range, never its value. A config with no
@@ -681,7 +677,7 @@ func (c Config) Runners(environ []string) (Config, error) {
 	p := slices.IndexFunc(c.Pools, func(s pool.Spec) bool { return s.Name == r.Pool })
 	spec := c.Pools[p]
 	name := r.envPrefix() + runnersEnv
-	runners := min(DefaultRunners, spec.Size())
+	runners := min(admission.DefaultRunners, spec.Size())
 	for _, kv := range environ {
 		key, value, _ := strings.Cut(kv, "=")
 		if value == "" || key != name {

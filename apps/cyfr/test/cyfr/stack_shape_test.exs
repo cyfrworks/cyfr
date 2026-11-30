@@ -96,7 +96,7 @@ defmodule Cyfr.StackShapeTest do
   @runner_processors "LOCUS_RUNTIME_RUNNER_PROCESSORS"
 
   # The count of runners, which compose forwards with no default of its
-  # own either: the keeper's default (`serve.DefaultRunners`), which
+  # own either: the keeper's default (`admission.DefaultRunners`), which
   # .env.example spells.
   @runners {"LOCUS_RUNTIME_RUNNERS", "8"}
 

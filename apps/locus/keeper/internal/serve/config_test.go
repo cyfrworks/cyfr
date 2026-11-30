@@ -365,7 +365,7 @@ func TestTheRunnersAreTheFirstUidsOfTheFloorsPoolUpToItsRange(t *testing.T) {
 	read := func(environ ...string) (Config, error) {
 		return cfg.Runners(append(environ, "LOCUS_BUILDS_RUNNERS=nonsense"))
 	}
-	for value, want := range map[string]int{"": DefaultRunners, "1": 1, "8": 8, "33": 33, "64": 64} {
+	for value, want := range map[string]int{"": admission.DefaultRunners, "1": 1, "8": 8, "33": 33, "64": 64} {
 		got, err := read("LOCUS_RUNTIME_RUNNERS=" + value)
 		if err != nil {
 			t.Fatalf("%q: %v", value, err)
