@@ -90,14 +90,6 @@ defmodule Aqua.Launch do
   @launch_actions ~w(run run_stream)
 
   @doc """
-  Whether `tool.action` launches what it names when that is a reagent:
-  `execution.run` and `execution.run_stream`.
-  """
-  @spec launch_action?(String.t(), String.t()) :: boolean()
-  def launch_action?("execution", action), do: action in @launch_actions
-  def launch_action?(_tool, _action), do: false
-
-  @doc """
   Run a launch: what `decided` read is what runs, as the turn's person,
   on whatever grant the root loads. A step
   with no decision runs nothing (`{:refused, :not_approved}`). Answers

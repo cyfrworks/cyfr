@@ -42,6 +42,8 @@ defmodule Prism.AquaTemplatePolicyTest do
 
     # ...and nothing the chain would refuse at the call.
     refute Enum.any?(catalog["execution"] || [], &(elem(&1, 0) == "status"))
+    # The one launch the page offers is `run`, as it was before.
+    refute Enum.any?(catalog["execution"] || [], &(elem(&1, 0) == "run_stream"))
     refute Map.has_key?(catalog, "door")
     refute Map.has_key?(catalog, "member")
   end

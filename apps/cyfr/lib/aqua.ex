@@ -135,14 +135,16 @@ defmodule Aqua do
   end
 
   @doc """
-  Whether a turn can run `tool.action`, which is what Aqua may be offered:
-  a launch, which the loop hands to `Aqua.Launch` to run outside the
-  chain, or an action a running chain reaches
-  (`Sanctum.Catalog.chain_reachable?/2`).
+  Whether a turn is offered `tool.action`, which is what the Aqua page
+  lists for Aqua: an action a running chain reaches
+  (`Sanctum.Catalog.chain_reachable?/2`), or `execution.run`, the launch
+  the loop hands to `Aqua.Launch` to run outside the chain. The loop
+  launches `execution.run_stream` too when a soul's own file names it, but
+  it is not offered.
   """
   @spec turn_reachable?(String.t(), String.t()) :: boolean()
-  def turn_reachable?(tool, action),
-    do: Aqua.Launch.launch_action?(tool, action) or Sanctum.Catalog.chain_reachable?(tool, action)
+  def turn_reachable?("execution", "run"), do: true
+  def turn_reachable?(tool, action), do: Sanctum.Catalog.chain_reachable?(tool, action)
 
   defp declared_words(tool, action) do
     case Sanctum.Catalog.operations() do
