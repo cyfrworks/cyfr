@@ -431,8 +431,21 @@ defmodule PrismWeb.SettingsLive do
         &{:noreply, disk_removed(&1, person, result)}
       )
 
-  # Only the node's shutdown stops it (`PrismWeb.Ops.run_to_end/1`).
-  def handle_async(:remove_disk, {:exit, _reason}, socket), do: {:noreply, socket}
+  # A call that ended before its answer reached the page leaves the
+  # outcome unknown: the row is let go and says so, as the operation does.
+  def handle_async(:remove_disk, {:exit, _reason}, socket) do
+    person = socket.assigns.removing_disk
+    {:uncertain, unknown} = Opus.Programs.unknown_removal(denied_name(socket, person))
+
+    {:noreply, socket |> assign(:removing_disk, nil) |> put_flash(:warning, unknown)}
+  end
+
+  defp denied_name(socket, person) do
+    Enum.find_value(socket.assigns.door_entries, fn
+      %{person: ^person, name: name} -> "@" <> name
+      _entry -> nil
+    end)
+  end
 
   @impl true
   def handle_info(:load, socket) do

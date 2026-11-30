@@ -174,5 +174,39 @@ defmodule PrismWeb.SettingsDiskRemovalTest do
 
     assert flash(view, "info") == nil
     assert flash(view, "error") == nil
+
+    # The open sheet says the same, never that the change was refused.
+    status = view |> element(~s([data-test="confirmation-status"])) |> render()
+    assert status =~ ~s(data-status="uncertain")
+    refute status =~ "Refused"
+
+    assert status |> LazyHTML.from_fragment() |> LazyHTML.text() |> String.trim() ==
+             "CYFR did not hear back, so it cannot say whether #{who}'s disk is removed. If " <>
+               "the removal began, it finishes by itself. Ask again to find out: asking again " <>
+               "removes what is left, or says it is removed."
+  end
+
+  test "a call that ended before its answer reached the page lets the row go and says the outcome is unknown",
+       %{mira: mira, who: who} do
+    socket = %Phoenix.LiveView.Socket{
+      assigns: %{
+        __changed__: %{},
+        flash: %{},
+        removing_disk: mira.user_id,
+        door_entries: [
+          %{kind: "person", value: mira.user_id, person: mira.user_id, name: mira.namespace}
+        ]
+      }
+    }
+
+    assert {:noreply, socket} =
+             PrismWeb.SettingsLive.handle_async(:remove_disk, {:exit, :killed}, socket)
+
+    assert socket.assigns.removing_disk == nil
+
+    assert socket.assigns.flash["warning"] ==
+             "CYFR did not hear back, so it cannot say whether #{who}'s disk is removed. If " <>
+               "the removal began, it finishes by itself. Ask again to find out: asking again " <>
+               "removes what is left, or says it is removed."
   end
 end

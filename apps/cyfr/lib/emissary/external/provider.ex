@@ -1324,12 +1324,7 @@ defmodule Emissary.External.Provider do
        "Nothing was removed: something of #{whose(name, :mid)} is still starting or changing, " <>
          "or their disk is already being removed. Ask again in a minute."}
 
-  defp disk_refusal({:unanswered, name}),
-    do:
-      {:uncertain,
-       "CYFR did not hear back, so it cannot say whether #{whose(name, :mid)} disk is " <>
-         "removed. If the removal began, it finishes by itself. Ask again to find out: asking " <>
-         "again removes what is left, or says it is removed."}
+  defp disk_refusal({:unanswered, name}), do: Opus.Programs.unknown_removal(name)
 
   defp disk_refusal(:backends_not_configured),
     do: {:conflict, "This CYFR runs no programs, so it holds no disk to remove."}

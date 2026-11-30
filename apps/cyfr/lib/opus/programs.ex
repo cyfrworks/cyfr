@@ -339,6 +339,22 @@ defmodule Opus.Programs do
     end
   end
 
+  @doc """
+  The answer to a removal of the disk of the person `name` (`@name`, or
+  nil) whose outcome is unknown: sent, and no answer said what became of
+  the disk. It is `mcp_servers.remove_disk`'s, and a page's whose call
+  ended before any answer reached it, so both say the same.
+  """
+  @spec unknown_removal(String.t() | nil) :: {:uncertain, String.t()}
+  def unknown_removal(name) do
+    whose = if is_binary(name), do: name <> "'s", else: "the person's"
+
+    {:uncertain,
+     "CYFR did not hear back, so it cannot say whether #{whose} disk is removed. If the " <>
+       "removal began, it finishes by itself. Ask again to find out: asking again removes " <>
+       "what is left, or says it is removed."}
+  end
+
   # The caller's standing as it is now, never a mark the context carried
   # in: another administrator may have taken it away since.
   defp administering(ctx) do
