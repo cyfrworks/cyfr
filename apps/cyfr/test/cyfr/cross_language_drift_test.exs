@@ -586,6 +586,7 @@ defmodule Cyfr.CrossLanguageDriftTest do
       {"apps/cyfr/test/opus/programs/definition_test.exs",
        ~w(reserved_env_prefixes request_bounds)},
       {"apps/cyfr/test/opus/programs/session_test.exs", ~w(pack_waits)},
+      {"apps/locus/keeper/internal/builds/spawnline_test.go", ~w(valid_requests)},
       {"apps/locus/keeper/internal/protocol/protocol_test.go",
        ~w(reserved_env_prefixes reserved_env signals bounds request_bounds rlimits kept_unbounded_rlimits frames control_frames relay_frames valid_requests invalid_requests home_requests replies home_replies home_elsewhere packs_requests packs_replies invalid_replies athanor_ids)},
       {"apps/locus/keeper/internal/packview/packview_test.go",

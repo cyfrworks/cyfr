@@ -1546,7 +1546,7 @@ mkdir -p "$real/scripts"
 cp "$ROOT/scripts/stage.sh" "$ROOT/scripts/stages.tsv" "$real/scripts/"
 git -C "$real" add -A
 git -C "$real" -c user.name=test -c user.email=test@invalid commit -q -m 'the real table'
-new_rows='go-codex go-keeper js desktop-js catalysts test-wasm link-proof-build'
+new_rows='go-codex go-keeper js desktop-js catalysts test-wasm link-proof-build builds-launch'
 for spec in \
   'apps/codex/cmd/x.go|go-codex' \
   'apps/codex/desktop/src/app.js|go-codex desktop-js' \
@@ -1560,7 +1560,8 @@ for spec in \
   'apps/cyfr/lib/emissary/web/controllers/canvas_controller.ex|' \
   'apps/cyfr/assets/account/sign_in.js|go-codex js desktop-js' \
   'seed/aqua/aqua.md|go-codex js' \
-  'apps/locus/keeper/internal/builds/scripts/tincture.sh|go-keeper js' \
+  'apps/locus/keeper/internal/builds/scripts/tincture.sh|go-keeper js builds-launch' \
+  'apps/locus/keeper/internal/builds/run.go|go-keeper builds-launch' \
   'scripts/check-seed-canvas.sh|js' \
   'apps/locus/keeper/main.go|go-keeper' \
   'tests/fixtures/residue-canary.go|go-codex go-keeper' \
@@ -1569,8 +1570,8 @@ for spec in \
   'stray.wasm|test-wasm' \
   'seed/components/catalysts/local/claude/1.4.3/src/src/chat.rs|js catalysts' \
   'apps/cyfr/test/support/test_wasm/chat_fixture/chat_fixture.wasm|test-wasm' \
-  'apps/prima/lib/prima/cargo_toml.ex|test-wasm' \
-  'wit/catalyst/world.wit|test-wasm' \
+  'apps/prima/lib/prima/cargo_toml.ex|test-wasm builds-launch' \
+  'wit/catalyst/world.wit|test-wasm builds-launch' \
   'config/locus_runtime.exs|' \
   'scripts/locus-island.sh|' \
   'scripts/test-catalysts.sh|catalysts' \

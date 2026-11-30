@@ -1,0 +1,395 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+//go:build directlaunch
+
+package builds
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"sort"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/cyfr/locus/keeper/internal/frame"
+	"github.com/cyfr/locus/keeper/internal/keeperclient"
+	"github.com/cyfr/locus/keeper/internal/protocol"
+	"github.com/cyfr/locus/keeper/internal/wire/builderprotocol"
+)
+
+// The direct launcher's run face (direct_launcher_test.exs:77-154), and real
+// builds through it with this machine's toolchains, each skipped by name
+// where its toolchain is absent, as Locus.Builder's own check answers.
+
+// launched is what one direct spawn wrote and how it ended.
+type launched struct {
+	stdout, stderr string
+	exit           protocol.Exited
+}
+
+// launch runs argv under d with env and stdin, its stdin ended, and
+// answers what it wrote and its exit.
+func launch(t *testing.T, d *DirectLauncher, argv []string, env map[string]string, stdin []byte) launched {
+	t.Helper()
+	sp, err := d.Spawn(protocol.Request{Argv: argv, Env: env})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	go func() {
+		for len(stdin) > 0 {
+			n := min(len(stdin), frame.MaxPayload)
+			if sp.Write(ctx, frame.StreamStdin, stdin[:n]) != nil {
+				return
+			}
+			stdin = stdin[n:]
+		}
+		_ = sp.EndStdin(ctx)
+	}()
+	var l launched
+	for {
+		e, err := sp.Next(ctx)
+		if errors.Is(err, keeperclient.ErrSpawnDone) {
+			return l
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		switch e.Kind {
+		case keeperclient.EventData:
+			if e.Stream == frame.StreamStdout {
+				l.stdout += string(e.Data)
+			} else {
+				l.stderr += string(e.Data)
+			}
+			sp.Taken()
+		case keeperclient.EventExited:
+			l.exit = e.Exit
+		}
+	}
+}
+
+// A build sees exactly the launcher's HOME, TMPDIR, USER, LOGNAME and PATH
+// and its spawn's environment, nothing of this process's, and a home of
+// its own under the launcher's root, gone once it ends
+// (direct_launcher_test.exs:92, :110; builder_env_test.exs:94).
+func TestADirectBuildSeesItsEnvironmentAloneAndAHomeOfItsOwn(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("DL_ROLE_SECRET", "not for a build")
+	d := NewDirectLauncher(root)
+	l := launch(t, d, []string{"/bin/sh", "-c", "env; echo HOME_IS=$HOME; ls -ld $HOME"}, map[string]string{"GIVEN": "1"}, nil)
+	var names []string
+	home := ""
+	for _, line := range strings.Split(strings.TrimSpace(l.stdout), "\n") {
+		if v, ok := strings.CutPrefix(line, "HOME_IS="); ok {
+			home = v
+			continue
+		}
+		if name, _, ok := strings.Cut(line, "="); ok && name != "PWD" && name != "SHLVL" && name != "_" && name != "OLDPWD" {
+			names = append(names, name)
+		}
+	}
+	sort.Strings(names)
+	if want := []string{"GIVEN", "HOME", "LOGNAME", "PATH", "TMPDIR", "USER"}; !slices.Equal(names, want) {
+		t.Fatalf("the build saw %q", names)
+	}
+	if strings.Contains(l.stdout, "not for a build") || !strings.Contains(l.stdout, "drwx------") {
+		t.Fatalf("the build saw %q", l.stdout)
+	}
+	userHome, _ := os.UserHomeDir()
+	if filepath.Dir(home) != root || home == userHome {
+		t.Fatalf("its home %q, under %q", home, root)
+	}
+	if _, err := os.Stat(home); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("its home outlived it: %v", err)
+	}
+}
+
+// A run delivers stdin, answers stdout and the exit status, and the log
+// (direct_launcher_test.exs:77).
+func TestADirectBuildTakesItsStdinAndAnswersItsExit(t *testing.T) {
+	d := NewDirectLauncher(t.TempDir())
+	l := launch(t, d, []string{"/bin/sh", "-c", "wc -c; printf 'hello\\npartial' >&2; exit 3"}, nil, bytes.Repeat([]byte("s"), 200_000))
+	if strings.TrimSpace(l.stdout) != "200000" || l.stderr != "hello\npartial" || l.exit.Code == nil || *l.exit.Code != 3 {
+		t.Fatalf("%+v", l)
+	}
+}
+
+// A release with no grace kills the build's whole group, its children
+// among them, before its exit is told (direct_launcher_test.exs:122, :134).
+func TestADirectReleaseKillsTheBuildsGroup(t *testing.T) {
+	d := NewDirectLauncher(t.TempDir())
+	sp, err := d.Spawn(protocol.Request{Argv: []string{"/bin/sh", "-c", "sleep 30 & echo $!; sleep 30"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	child := 0
+	var exit protocol.Exited
+	start := time.Now()
+	for {
+		e, err := sp.Next(ctx)
+		if errors.Is(err, keeperclient.ErrSpawnDone) {
+			break
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		switch e.Kind {
+		case keeperclient.EventData:
+			if child == 0 {
+				child, _ = strconv.Atoi(strings.TrimSpace(string(e.Data)))
+				sp.Release(0)
+			}
+			sp.Taken()
+		case keeperclient.EventExited:
+			exit = e.Exit
+		}
+	}
+	if exit.Signal == nil || *exit.Signal != "SIGKILL" || time.Since(start) > 10*time.Second {
+		t.Fatalf("exit %+v after %v", exit, time.Since(start))
+	}
+	if child < 2 {
+		t.Fatalf("no child's pid: %d", child)
+	}
+	// Killed is gone or a zombie not yet reaped: whoever reaps an orphan
+	// does so in its own time, which this test does not hold.
+	if !deadWithin(child, 5*time.Second) {
+		t.Fatalf("the build's child %d outlived its group's kill", child)
+	}
+}
+
+// deadWithin is whether pid is gone, or a zombie, within d.
+func deadWithin(pid int, d time.Duration) bool {
+	for end := time.Now().Add(d); ; {
+		stat, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
+		if err != nil {
+			return true
+		}
+		// The state follows the command's closing parenthesis.
+		if i := bytes.LastIndexByte(stat, ')'); i > 0 && i+2 < len(stat) && stat[i+2] == 'Z' {
+			return true
+		}
+		if time.Now().After(end) {
+			return false
+		}
+		time.Sleep(20 * time.Millisecond) // sleep-ok: a bounded check of another process's state
+	}
+}
+
+// directRun runs plan through Run under a direct launcher, answering what
+// it built, its error and the files its output lines carried.
+func directRun(t *testing.T, plan *Plan, deadline time.Duration) (Built, error, map[string]string) {
+	t.Helper()
+	var lines []string
+	built, err := Run(context.Background(), NewDirectLauncher(t.TempDir()), plan, RunOptions{Place: "build-direct",
+		Deadline: time.Now().Add(deadline), BudgetMs: uint64(deadline.Milliseconds()), Cap: 2, Log: &testLog{},
+		Hand: func(line []byte) error {
+			if strings.Contains(string(line), `"type":"output"`) {
+				lines = append(lines, string(line))
+			}
+			return nil
+		}})
+	return built, err, carried(t, lines)
+}
+
+// A build past its deadline has its group killed and answers timeout,
+// within a bound (direct_launcher_test.exs:122).
+func TestADirectBuildPastItsDeadlineIsKilledAndATimeout(t *testing.T) {
+	start := time.Now()
+	plan := &Plan{language: "javascript", targetType: "tincture", argv: []string{"/bin/sh", "-c", "exec sleep 30"}}
+	_, err, _ := directRun(t, plan, 300*time.Millisecond)
+	refusalIs(t, err, builderprotocol.Timeout(300))
+	if took := time.Since(start); took > 10*time.Second {
+		t.Fatalf("answered after %v", took)
+	}
+}
+
+// A tincture builds for real, from its lockfile, with npm, its dist/ its
+// outputs and its build's environment holding no credential of the role's
+// (builder_test.exs:303, :487; builder_env_test.exs:69).
+func TestATinctureBuildsWithNpm(t *testing.T) {
+	if !available("javascript") {
+		t.Skip("the javascript toolchain is not here: node and npm are not both on PATH")
+	}
+	t.Setenv("LOCUS_BUILDS_KEY", "a-builds-key")
+	t.Setenv("NPM_TOKEN", "an-npm-token")
+	manifest := `{"name":"t","version":"1.0.0","scripts":{"build":"mkdir -p dist && echo hi > dist/index.html && env > dist/env.txt"}}`
+	lock := `{"name":"t","version":"1.0.0","lockfileVersion":3,"requires":true,"packages":{"":{"name":"t","version":"1.0.0"}}}`
+	plan, err := Prepare(request("javascript", "tincture", false, "package.json", manifest, "package-lock.json", lock), Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	built, err, files := directRun(t, plan, 5*time.Minute)
+	if err != nil {
+		t.Fatalf("%v: %v", err, built)
+	}
+	if files["index.html"] != "hi\n" || !strings.Contains(files["env.txt"], "HOME=") ||
+		strings.Contains(files["env.txt"], "a-builds-key") || strings.Contains(files["env.txt"], "an-npm-token") ||
+		strings.Contains(files["env.txt"], "LOCUS_BUILDS_KEY") {
+		t.Fatalf("built %v; env %q", built.Outputs, files["env.txt"])
+	}
+}
+
+// A Rust component builds for real with plain Cargo for wasm32-wasip2, from
+// the template and the host's WIT, answering its component and the lock it
+// resolved (builder_test.exs:589).
+func TestARustComponentBuildsWithCargo(t *testing.T) {
+	if !available("rust") {
+		t.Skip("the rust toolchain is not here: cargo and rustc with the wasm32-wasip2 target")
+	}
+	lib := `wit_bindgen::generate!({ path: "wit", world: "reagent" });
+
+use exports::cyfr::reagent::compute::Guest;
+
+struct MyReagent;
+export!(MyReagent);
+
+impl Guest for MyReagent {
+    fn compute(input: String) -> String {
+        input
+    }
+}
+`
+	plan, err := Prepare(request("rust", "reagent", false, "src/lib.rs", lib), Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	built, err, files := directRun(t, plan, 15*time.Minute)
+	if err != nil {
+		t.Fatalf("%v", err)
+	}
+	paths := []string{}
+	for _, o := range built.Outputs {
+		paths = append(paths, o.Path)
+	}
+	// A component's preamble: the WASM magic and the component layer.
+	if !slices.Equal(paths, []string{"component.wasm", "Cargo.lock"}) ||
+		!strings.HasPrefix(files["component.wasm"], "\x00asm\x0d\x00\x01\x00") ||
+		!strings.Contains(files["Cargo.lock"], "name = \"wit-bindgen\"\nversion = \"0.63.0\"\n") {
+		t.Fatalf("built %v, a component of %d bytes", paths, len(files["component.wasm"]))
+	}
+}
+
+// Two builds' homes, Cargo homes and npm caches are each their own, under
+// the launcher's root, and go with their build: a stub cargo, the first
+// program the real component script runs once its sources are extracted,
+// says them and leaves a file in its home (builder_env_test.exs:94).
+func TestTwoBuildsHomesCargoHomesAndNpmCachesAreTheirOwnAndGoWithThem(t *testing.T) {
+	stubs := t.TempDir()
+	libdir := t.TempDir()
+	for name, body := range map[string]string{"cargo": "env >&2\ntouch \"$HOME/left-behind\"\nexit 1\n", "rustc": "echo " + libdir + "\n"} {
+		if err := os.WriteFile(filepath.Join(stubs, name), []byte("#!/bin/sh\n"+body), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", stubs+":/usr/bin:/bin")
+	root := t.TempDir()
+	d := NewDirectLauncher(root)
+	names := []string{"HOME", "CARGO_HOME", "npm_config_cache"}
+	var builds []map[string]string
+	for range 2 {
+		plan, err := Prepare(request("rust", "reagent", false, "src/lib.rs", "pub fn f() {}"), Options{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := map[string]string{}
+		_, err = Run(context.Background(), d, plan, RunOptions{Place: "build-direct",
+			Deadline: time.Now().Add(time.Minute), BudgetMs: 60_000, Cap: 2, Log: &testLog{},
+			Hand: func(line []byte) error {
+				var p struct {
+					Stage   string `json:"stage"`
+					Message string `json:"message"`
+				}
+				if json.Unmarshal(line, &p) == nil && p.Stage == "output" {
+					if name, value, ok := strings.Cut(p.Message, "="); ok && slices.Contains(names, name) {
+						got[name] = filepath.Clean(value)
+					}
+				}
+				return nil
+			}})
+		refusalIs(t, err, builderprotocol.FailedStatus(1))
+		builds = append(builds, got)
+	}
+	userHome, _ := os.UserHomeDir()
+	for _, name := range names {
+		first, second := builds[0][name], builds[1][name]
+		if first == "" || first == second || !strings.HasPrefix(first, root+"/") || !strings.HasPrefix(second, root+"/") {
+			t.Fatalf("%s: %q, then %q, under %q", name, first, second, root)
+		}
+		for _, dir := range []string{first, second} {
+			if _, err := os.Stat(dir); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("%s %q outlived its build: %v", name, dir, err)
+			}
+		}
+	}
+	if builds[0]["HOME"] == userHome {
+		t.Fatalf("a build's home is this process's: %q", userHome)
+	}
+}
+
+// The environment a launched build received is the keeper's five names and
+// the build's three of the role's, nothing else of the role's: a stub
+// cargo, the first program the real component script runs after it has
+// extracted its sources, says what it was given (builder_env_test.exs:69).
+func TestALaunchedBuildReceivesTheThreeNamesAndNoOther(t *testing.T) {
+	stubs := t.TempDir()
+	libdir := t.TempDir()
+	for name, body := range map[string]string{"cargo": "env >&2\nexit 1\n", "rustc": "echo " + libdir + "\n"} {
+		if err := os.WriteFile(filepath.Join(stubs, name), []byte("#!/bin/sh\n"+body), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", stubs+":/usr/bin:/bin")
+	t.Setenv("RUSTUP_HOME", "/opt/rustup")
+	t.Setenv("LANG", "C.UTF-8")
+	t.Setenv("LC_ALL", "C.UTF-8")
+	t.Setenv("LC_CTYPE", "C.UTF-8")
+	t.Setenv("HTTP_PROXY", "http://proxy.invalid")
+	t.Setenv("LOCUS_BUILDS_KEY", "a-builds-key")
+	plan, err := Prepare(request("rust", "reagent", false, "src/lib.rs", "pub fn f() {}"), Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var said []string
+	_, err = Run(context.Background(), NewDirectLauncher(t.TempDir()), plan, RunOptions{Place: "build-direct",
+		Deadline: time.Now().Add(time.Minute), BudgetMs: 60_000, Cap: 2, Log: &testLog{},
+		Hand: func(line []byte) error {
+			var p struct {
+				Stage   string `json:"stage"`
+				Message string `json:"message"`
+			}
+			if json.Unmarshal(line, &p) == nil && p.Stage == "output" {
+				said = append(said, p.Message)
+			}
+			return nil
+		}})
+	refusalIs(t, err, builderprotocol.FailedStatus(1))
+	got := map[string]string{}
+	for _, line := range said {
+		if name, value, ok := strings.Cut(line, "="); ok {
+			got[name] = value
+		}
+	}
+	for _, name := range []string{"PWD", "SHLVL", "_", "OLDPWD"} {
+		delete(got, name)
+	}
+	names := slices.Sorted(maps.Keys(got))
+	// HOME, TMPDIR, USER, LOGNAME and PATH are the keeper's; CARGO_HOME
+	// and npm_config_cache the script's own; the three are the role's.
+	want := []string{"CARGO_HOME", "HOME", "LANG", "LC_ALL", "LOGNAME", "PATH", "RUSTUP_HOME", "TMPDIR", "USER", "npm_config_cache"}
+	if !slices.Equal(names, want) || got["RUSTUP_HOME"] != "/opt/rustup" || got["LANG"] != "C.UTF-8" {
+		t.Fatalf("the build received %v", got)
+	}
+}

@@ -74,12 +74,15 @@ type clientKeeper struct {
 // that uid, attach there.
 func newClientKeeper(t *testing.T, routed bool) *clientKeeper {
 	t.Helper()
-	var k *keeper
 	if routed {
-		k = routedKeeper(t)
-	} else {
-		k = boundedKeeper(t)
+		return clientKeeperOf(t, routedKeeper(t))
 	}
+	return clientKeeperOf(t, boundedKeeper(t))
+}
+
+// clientKeeperOf is k serving a Go role's client, as newClientKeeper's.
+func clientKeeperOf(t *testing.T, k *keeper) *clientKeeper {
+	t.Helper()
 	boundAt(t, 64<<20)
 	fds, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_STREAM|unix.SOCK_CLOEXEC, 0)
 	if err != nil {

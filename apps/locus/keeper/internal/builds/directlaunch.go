@@ -1,0 +1,347 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+//go:build directlaunch
+
+package builds
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"sync"
+	"syscall"
+	"time"
+
+	"github.com/cyfr/locus/keeper/internal/frame"
+	"github.com/cyfr/locus/keeper/internal/keeperclient"
+	"github.com/cyfr/locus/keeper/internal/protocol"
+)
+
+// DirectLauncher is the test build's keeper of builds, for a machine
+// without the keeper: it isolates and bounds nothing. Each build is a plain
+// child of this process, as this process's own user, in a process group of
+// its own, with a home of its own under its root (0700, its TMPDIR inside
+// it), removed at its release. It sees HOME, TMPDIR, USER, LOGNAME and PATH,
+// as the keeper gives them, and its spawn's environment, and nothing else of
+// this process's. Its standard input is a pipe its writes feed and EndStdin
+// closes, and its standard output and error are read a read at a time, each
+// owed its owner's word before the next. It places every build at once, with
+// no memory bound.
+//
+// It is compiled only with the directlaunch build tag: the shipped binary
+// has none of it.
+type DirectLauncher struct {
+	root string
+	mu   sync.Mutex
+	seq  int
+}
+
+// NewDirectLauncher runs builds with their homes under root.
+func NewDirectLauncher(root string) *DirectLauncher { return &DirectLauncher{root: root} }
+
+// Place places every build at once, with no memory bound.
+func (d *DirectLauncher) Place(ctx context.Context, _ protocol.Request) (Placed, error) {
+	if err := ctx.Err(); err != nil {
+		return Placed{}, err
+	}
+	return Placed{}, nil
+}
+
+// Drop has nothing to free: no place is held.
+func (d *DirectLauncher) Drop(string) {}
+
+// Spawn starts req's build and answers its handle.
+func (d *DirectLauncher) Spawn(req protocol.Request) (Spawn, error) {
+	if len(req.Argv) == 0 {
+		return nil, errors.New("builds: a spawn names no program")
+	}
+	d.mu.Lock()
+	d.seq++
+	id := "direct-" + strconv.Itoa(d.seq)
+	d.mu.Unlock()
+	return startDirect(id, d.root, req.Argv, req.Env)
+}
+
+// directSpawn is one build the direct launcher started. Its events come in
+// the keeper client's order: spawned, attached, the streams' data, the
+// exit, the release last.
+type directSpawn struct {
+	id    string
+	pid   int
+	home  string
+	stdin *os.File
+
+	mu       sync.Mutex
+	cond     *sync.Cond
+	events   []keeperclient.Event
+	done     bool
+	owed     int
+	ended    bool // EndStdin closed stdin
+	exited   bool
+	released bool
+}
+
+func startDirect(id, root string, argv []string, env map[string]string) (*directSpawn, error) {
+	home, err := os.MkdirTemp(root, "locus-build-")
+	if err != nil {
+		return nil, err
+	}
+	if err := os.Mkdir(filepath.Join(home, "tmp"), 0o700); err != nil {
+		os.RemoveAll(home)
+		return nil, err
+	}
+	stdinChild, stdin, err := os.Pipe()
+	if err != nil {
+		os.RemoveAll(home)
+		return nil, err
+	}
+	stdout, stdoutChild, err := os.Pipe()
+	if err != nil {
+		closeAll(stdinChild, stdin)
+		os.RemoveAll(home)
+		return nil, err
+	}
+	stderr, stderrChild, err := os.Pipe()
+	if err != nil {
+		closeAll(stdinChild, stdin, stdout, stdoutChild)
+		os.RemoveAll(home)
+		return nil, err
+	}
+	user := os.Getenv("USER")
+	if user == "" {
+		user = "build"
+	}
+	path := os.Getenv("PATH")
+	if path == "" {
+		path = "/usr/local/bin:/usr/bin:/bin"
+	}
+	cmd := exec.Command(argv[0], argv[1:]...)
+	cmd.Env = []string{"HOME=" + home, "TMPDIR=" + filepath.Join(home, "tmp"), "USER=" + user, "LOGNAME=" + user, "PATH=" + path}
+	for k, v := range env {
+		cmd.Env = append(cmd.Env, k+"="+v)
+	}
+	cmd.Dir = home
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = stdinChild, stdoutChild, stderrChild
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Pdeathsig: syscall.SIGKILL}
+	err = cmd.Start()
+	closeAll(stdinChild, stdoutChild, stderrChild)
+	if err != nil {
+		closeAll(stdin, stdout, stderr)
+		os.RemoveAll(home)
+		return nil, err
+	}
+	s := &directSpawn{id: id, pid: cmd.Process.Pid, home: home, stdin: stdin}
+	s.cond = sync.NewCond(&s.mu)
+	s.push(keeperclient.Event{Kind: keeperclient.EventSpawned, SpawnID: id, PID: s.pid})
+	s.push(keeperclient.Event{Kind: keeperclient.EventAttached, SpawnID: id})
+	var readers sync.WaitGroup
+	readers.Add(2)
+	go s.read(&readers, stdout, frame.StreamStdout)
+	go s.read(&readers, stderr, frame.StreamStderr)
+	go s.wait(cmd, &readers)
+	return s, nil
+}
+
+func closeAll(files ...*os.File) {
+	for _, f := range files {
+		f.Close()
+	}
+}
+
+// read hands what r carries as data events of stream, one read at a time,
+// each read again only once its owner took every event it owes.
+func (s *directSpawn) read(readers *sync.WaitGroup, r io.ReadCloser, stream byte) {
+	defer readers.Done()
+	defer r.Close()
+	buf := make([]byte, frame.MaxPayload)
+	for {
+		n, err := r.Read(buf)
+		if n > 0 {
+			s.mu.Lock()
+			s.owed++
+			s.pushLocked(keeperclient.Event{Kind: keeperclient.EventData, SpawnID: s.id, Stream: stream,
+				Data: append([]byte(nil), buf[:n]...)})
+			for s.owed > 0 && !s.done {
+				s.cond.Wait()
+			}
+			s.mu.Unlock()
+		}
+		if err != nil {
+			return
+		}
+	}
+}
+
+// wait hears the build's end: what is left of its group is killed, the
+// exit is told once its streams have been read to their ends, and the
+// release follows, its home removed, as the keeper retires a leader that
+// exited without a request.
+func (s *directSpawn) wait(cmd *exec.Cmd, readers *sync.WaitGroup) {
+	_ = cmd.Wait()
+	s.killGroup(syscall.SIGKILL)
+	readers.Wait()
+	s.stdin.Close()
+	exit := exitOf(s.id, cmd.ProcessState)
+	os.RemoveAll(s.home)
+	s.mu.Lock()
+	s.exited = true
+	s.pushLocked(keeperclient.Event{Kind: keeperclient.EventExited, SpawnID: s.id, Exit: exit})
+	s.released = true
+	s.pushLocked(keeperclient.Event{Kind: keeperclient.EventReleased, SpawnID: s.id})
+	s.done = true
+	s.cond.Broadcast()
+	s.mu.Unlock()
+}
+
+// killGroup signals the build's process group. A pid below 2 names no
+// group of the build's: kill(0) is this process's own group and kill(-1)
+// every process this user may signal, so neither is ever sent.
+func (s *directSpawn) killGroup(sig syscall.Signal) {
+	if s.pid < 2 {
+		return
+	}
+	_ = syscall.Kill(-s.pid, sig)
+}
+
+// exitOf is the keeper's `exited` of a process's state: its code, or the
+// signal that ended it.
+func exitOf(id string, state *os.ProcessState) protocol.Exited {
+	if ws, ok := state.Sys().(syscall.WaitStatus); ok && ws.Signaled() {
+		name := signalName(ws.Signal())
+		return protocol.NewExited(id, nil, &name, nil)
+	}
+	code := state.ExitCode()
+	return protocol.NewExited(id, &code, nil, nil)
+}
+
+// signalName is a signal's name as the keeper spells it.
+func signalName(sig syscall.Signal) string {
+	names := map[syscall.Signal]string{
+		syscall.SIGKILL: "SIGKILL", syscall.SIGTERM: "SIGTERM", syscall.SIGSEGV: "SIGSEGV",
+		syscall.SIGABRT: "SIGABRT", syscall.SIGINT: "SIGINT", syscall.SIGBUS: "SIGBUS",
+		syscall.SIGILL: "SIGILL", syscall.SIGHUP: "SIGHUP", syscall.SIGPIPE: "SIGPIPE",
+		syscall.SIGSYS: "SIGSYS", syscall.SIGTRAP: "SIGTRAP", syscall.SIGFPE: "SIGFPE",
+	}
+	if name, ok := names[sig]; ok {
+		return name
+	}
+	return "SIG" + strconv.Itoa(int(sig))
+}
+
+func (s *directSpawn) push(e keeperclient.Event) {
+	s.mu.Lock()
+	s.pushLocked(e)
+	s.mu.Unlock()
+}
+
+func (s *directSpawn) pushLocked(e keeperclient.Event) {
+	if s.done {
+		return
+	}
+	s.events = append(s.events, e)
+	s.cond.Broadcast()
+}
+
+func (s *directSpawn) String() string { return "direct spawn " + s.id }
+
+// Format is String under every verb.
+func (s *directSpawn) Format(f fmt.State, _ rune) { _, _ = io.WriteString(f, s.String()) }
+
+func (s *directSpawn) Next(ctx context.Context) (keeperclient.Event, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	stop := context.AfterFunc(ctx, func() {
+		s.mu.Lock()
+		s.cond.Broadcast()
+		s.mu.Unlock()
+	})
+	defer stop()
+	for len(s.events) == 0 {
+		if s.done {
+			return keeperclient.Event{}, keeperclient.ErrSpawnDone
+		}
+		if err := ctx.Err(); err != nil {
+			return keeperclient.Event{}, err
+		}
+		s.cond.Wait()
+	}
+	e := s.events[0]
+	s.events[0] = keeperclient.Event{}
+	s.events = s.events[1:]
+	return e, nil
+}
+
+func (s *directSpawn) Taken() {
+	s.mu.Lock()
+	if s.owed > 0 {
+		s.owed--
+	}
+	s.cond.Broadcast()
+	s.mu.Unlock()
+}
+
+// Write writes data to the build's standard input within
+// keeperclient.WriteBound, its failure's cause kept under
+// keeperclient.ErrStdinClosed, as the keeper's client keeps it.
+func (s *directSpawn) Write(ctx context.Context, stream byte, data []byte) error {
+	if stream != frame.StreamStdin {
+		return frame.ErrUnknownStream
+	}
+	s.mu.Lock()
+	gone := s.ended || s.exited
+	s.mu.Unlock()
+	if gone {
+		return keeperclient.ErrStdinClosed
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	deadline := time.Now().Add(keeperclient.WriteBound)
+	if d, ok := ctx.Deadline(); ok && d.Before(deadline) {
+		deadline = d
+	}
+	_ = s.stdin.SetWriteDeadline(deadline)
+	if _, err := s.stdin.Write(data); err != nil {
+		return fmt.Errorf("%w: %w", keeperclient.ErrStdinClosed, err)
+	}
+	return nil
+}
+
+// EndStdin closes the build's standard input.
+func (s *directSpawn) EndStdin(ctx context.Context) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.ended {
+		return keeperclient.ErrStdinClosed
+	}
+	s.ended = true
+	return s.stdin.Close()
+}
+
+// Release ends the build: a term signal to its group, then the kill once
+// graceMs pass, or the kill at once; its release is told once it has
+// exited.
+func (s *directSpawn) Release(graceMs int64) {
+	s.mu.Lock()
+	exited := s.exited
+	s.mu.Unlock()
+	// An exited build's group is gone, and its pid may name another's.
+	if exited {
+		return
+	}
+	if graceMs <= 0 {
+		s.killGroup(syscall.SIGKILL)
+		return
+	}
+	s.killGroup(syscall.SIGTERM)
+	time.AfterFunc(time.Duration(graceMs)*time.Millisecond, func() { s.killGroup(syscall.SIGKILL) })
+}
+
+// Cut is false: no connection is closed under a direct build's reader.
+func (s *directSpawn) Cut() bool { return false }
