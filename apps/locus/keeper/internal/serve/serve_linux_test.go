@@ -900,6 +900,28 @@ func TestServeRefusesRunnersProcessorsPastTheCeiling(t *testing.T) {
 	if code != ExitConfig || !strings.Contains(logged, ceiling) || strings.Contains(logged, "four") {
 		t.Fatalf("unreadable runners' processors: exit %d, logged %q", code, logged)
 	}
+	// The ceiling is the floor's role's work rounded down, never under 1.
+	// A bound of 2.5 leaves its runners 1.5, its service taking one: 2
+	// processors a runner are refused there, as they were not while the
+	// service took half of one. At 1.5 the work is 0.75, and 1 is taken:
+	// the boot goes on to the next check, the missing key.
+	if runtime.NumCPU() >= 2 {
+		t.Setenv("LOCUS_RUNTIME_CPU_LIMIT", "2.5")
+		t.Setenv("LOCUS_RUNTIME_RUNNER_PROCESSORS", "2")
+		code, logged = mainLogs(t, args)
+		fractional := "role runtime: LOCUS_RUNTIME_RUNNER_PROCESSORS is not a whole number from 1 to 1, the processors a runner may have here: "
+		if code != ExitConfig || !strings.Contains(logged, "refusing to start: "+fractional) {
+			t.Fatalf("2 processors a runner at a bound of 2.5: exit %d, logged %q", code, logged)
+		}
+	}
+	t.Setenv("LOCUS_RUNTIME_KEY", "")
+	t.Setenv("LOCUS_RUNTIME_CPU_LIMIT", "1.5")
+	t.Setenv("LOCUS_RUNTIME_RUNNER_PROCESSORS", "1")
+	if code, logged = mainLogs(t, args); code != ExitConfig || !strings.Contains(logged, "no role's key is set") || strings.Contains(logged, "RUNNER_PROCESSORS") {
+		t.Fatalf("1 processor a runner at a bound of 1.5: exit %d, logged %q", code, logged)
+	}
+	t.Setenv("LOCUS_RUNTIME_KEY", "secret-key")
+	t.Setenv("LOCUS_RUNTIME_CPU_LIMIT", "4")
 	// Read past every role, the boot stops at the missing key, the next
 	// check, and not at the builds role's variable.
 	t.Setenv("LOCUS_RUNTIME_KEY", "")
