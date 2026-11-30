@@ -1043,7 +1043,7 @@ defmodule Compendium.Tincture.RulesTest do
             {"nothing.here", "which no provider declares"},
             {"profile.commit", walk},
             {"profile.grant", walk},
-            {"component.register", walk},
+            {"entry.register", walk},
             {"settings.set", "which is an administrator's"},
             {"key.create", "which is an administrator's"},
             {"source.write", "which runs only inside a run"},

@@ -504,7 +504,7 @@ defmodule Opus.TurnRootTest do
     assert roots() == before + 1
 
     # The attempt is retired underneath the holder.
-    {:ok, _} =
+    :ok =
       ExecutionAttempts.close(
         Sanctum.Context.actor(ctx),
         claim.attempt,
@@ -552,7 +552,7 @@ defmodule Opus.TurnRootTest do
     assert_receive {:resumed, resumed}, 10_000
     assert roots() == before + 1
 
-    {:ok, _} =
+    :ok =
       ExecutionAttempts.close(
         Sanctum.Context.actor(ctx),
         resumed.attempt,

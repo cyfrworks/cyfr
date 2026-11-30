@@ -112,6 +112,7 @@ defmodule Compendium.RegistryRemoveCascadeTest do
         name: "cascade-hook",
         replay_protection: "none",
         target_ref: "r:local.cascade-hooked:1.0.0",
+        function: "api#run",
         profile_id: profile
       })
 

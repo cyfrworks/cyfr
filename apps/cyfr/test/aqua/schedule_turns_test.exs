@@ -1442,7 +1442,7 @@ defmodule Aqua.ScheduleTurnsTest do
         {"a key's chain", %{chain | api_key_id: "key_x"}, own, :schedule_turn_not_yours},
         {"a frame's chain", %{chain | auth_method: :tincture, frame: %{ref: "tincture:local.x"}},
          own, :schedule_turn_not_yours},
-        {"a reagent's call", chain, component, :schedule_by_component},
+        {"a reagent's call", chain, component, :schedule_by_reagent},
         {"a turn neither the person nor a schedule started", chain, unattended,
          :schedule_turn_not_yours}
       ]
@@ -1505,7 +1505,7 @@ defmodule Aqua.ScheduleTurnsTest do
             Map.merge(args, %{lineage | "parent_execution_id" => "exec_child"}),
             args
           ] do
-        assert {:error, :schedule_by_component} = refused = create(chain, component)
+        assert {:error, :schedule_by_reagent} = refused = create(chain, component)
 
         assert Aqua.Ops.render_refusal(elem(refused, 1)) ==
                  "A reagent cannot make or change a schedule; Aqua or one of its members does, in its own turn"
@@ -1879,7 +1879,7 @@ defmodule Aqua.ScheduleTurnsTest do
         {"a turn in work a key began", :in_chain, chain, unattended,
          Map.new(lines, &{&1, :schedule_turn_not_yours})},
         {"a reagent's call", :in_chain, chain, component,
-         Map.new(lines, &{&1, :schedule_by_component})},
+         Map.new(lines, &{&1, :schedule_by_reagent})},
         {"a page's call through the turn", :in_chain, chain, page,
          Map.new(lines, &{&1, :schedule_by_page})}
       ]

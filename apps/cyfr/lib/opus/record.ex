@@ -1283,9 +1283,10 @@ defmodule Opus.Record do
         encode_json(Enum.map(posts, &%{"op" => &1.op, "key" => &1.key}))
       )
 
+  # A string is a JSON string: a reagent's result of type string is kept
+  # encoded, so a read decodes it back to that string, never to the
+  # document its text may spell.
   defp encode_json(nil), do: nil
-  defp encode_json(value) when is_binary(value), do: value
-
   defp encode_json(value), do: Prima.Json.safe_encode(value)
 
   # What the row keeps of the input: enough to say what ran and to tell

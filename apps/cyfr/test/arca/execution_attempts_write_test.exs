@@ -337,8 +337,7 @@ defmodule Arca.ExecutionAttemptsWriteTest do
     test "a lapse between the intent and the settlement is uncertain", test do
       io = fn ->
         lease = attempt_row(test).lease_until
-        assert {:ok, ran} = ExecutionAttempts.lapse(test.attempt, lease, Arca.Test.Actor.stored())
-        assert is_integer(ran)
+        assert {:ok, 1} = ExecutionAttempts.lapse(test.attempt, lease, Arca.Test.Actor.stored())
         put(test).()
       end
 
