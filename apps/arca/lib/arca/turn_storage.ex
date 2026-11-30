@@ -2736,9 +2736,8 @@ defmodule Arca.TurnStorage do
   @doc """
   A running turn a dead runner left holding an unacknowledged
   uncertainty is set down as paused `uncertain`, resumable: the
-  predecessor attempt is retired with its running interval bounded by
-  its lease (as a takeover does) and a successor is opened already
-  paused, without counting a recovery; every dispatched step is settled
+  predecessor attempt is retired (as a takeover does) and a successor
+  is opened already paused, without counting a recovery; every dispatched step is settled
   by `TurnStep.unresolved/1`, every proposed step skipped, and — when an
   `uncertain` step is not yet covered — a covering `turn_aborted` row
   appended and the boundary moved to it. `attrs`: `:fence` (the one the
@@ -6480,9 +6479,8 @@ defmodule Arca.TurnStorage do
   defp pause_owner!(_athanor_id, %Turn{attempt: nil}), do: :ok
 
   defp pause_owner!(athanor_id, %Turn{attempt: attempt}) do
-    _ =
-      Arca.ExecutionAttempts.pause!(Prima.Actor.in_athanor(athanor_id), attempt) ||
-        Arca.Repo.rollback(:attempt_not_owner)
+    if Arca.ExecutionAttempts.pause!(Prima.Actor.in_athanor(athanor_id), attempt) == 0,
+      do: Arca.Repo.rollback(:attempt_not_owner)
 
     :ok
   end

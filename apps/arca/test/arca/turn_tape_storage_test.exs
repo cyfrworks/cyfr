@@ -792,8 +792,7 @@ defmodule Arca.TurnTapeStorageTest do
 
       assert resumed.status == "running" and is_nil(resumed.paused_reason)
 
-      assert %{state: "running", running_since: %DateTime{}} =
-               ExecutionAttempts.get(actor, root.attempt.attempt)
+      assert %{state: "running"} = ExecutionAttempts.get(actor, root.attempt.attempt)
 
       assert execution(root.execution.id).status == "running"
     end
@@ -1569,7 +1568,7 @@ defmodule Arca.TurnTapeStorageTest do
       {1, _} =
         Arca.Repo.update_all(
           from(a in Arca.Schemas.ExecutionAttempt, where: a.attempt == ^root.attempt.attempt),
-          set: [state: "lapsed", outcome: "uncertain", running_since: nil]
+          set: [state: "lapsed", outcome: "uncertain"]
         )
 
       {1, _} =

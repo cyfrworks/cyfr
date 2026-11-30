@@ -412,8 +412,7 @@ defmodule Cyfr.WorkerServiceWireTest do
       wait_until(fn -> attempt_row(fixture.ctx, id).state != "running" end, 10_000)
       assert %{status: "failed", error_message: @untaken} = row(id)
 
-      assert %{state: "failed", outcome: "error", claimed_by: nil, running_since: nil} =
-               attempt_row(fixture.ctx, id)
+      assert %{state: "failed", outcome: "error", claimed_by: nil} = attempt_row(fixture.ctx, id)
 
       assert event_types(fixture.ctx, id) == ["execution.started", "execution.failed"]
       wait_until(fn -> Attempt.whereis(id) == nil end)
