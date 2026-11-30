@@ -33,8 +33,7 @@ defmodule Prima.AuthorityTest do
         "max_request_size" => 1_048_576,
         "max_response_size" => 5_242_880,
         "rate_limit" => %{"requests" => 100, "window" => "1m"},
-        "max_concurrent_tasks" => 30,
-        "batch_timeout" => "5m"
+        "max_concurrent_tasks" => 30
       },
       overrides
     )
@@ -513,10 +512,7 @@ defmodule Prima.AuthorityTest do
       assert Enum.any?(cases, fn %{"limits" => limits} ->
                Enum.all?(limits, fn {field, value} ->
                  value != defaults[field] and
-                   Enum.all?(
-                     ~w(reagent tincture agent)a,
-                     &(value != Prima.Limits.to_map(Prima.Limits.defaults(&1))[field])
-                   )
+                   value != Prima.Limits.to_map(Prima.Limits.defaults())[field]
                end)
              end)
 

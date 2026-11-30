@@ -17,6 +17,10 @@ defmodule Compendium.AgentSource do
 
   What the projection carries, and what it leaves out:
 
+    * An empty `agent` block, which declares the manifest's kind
+      (`Prima.Manifest.kind/1`), so the tools only an agent may ask for
+      (`Prima.Manifest.Caps.agent_only_tools/0`) validate in its caps
+      and consent reads it as an agent's.
     * `caps.tools` are Aqua's `tools`, the tools every crew member is
       offered (`Compendium.AquaAgent.under_soul/2`), that name tool
       actions (`tool.action`, one action an entry), which consent expands
@@ -110,6 +114,7 @@ defmodule Compendium.AgentSource do
       "version" => "",
       "publisher" => @publisher,
       "description" => soul.description || "",
+      "agent" => %{},
       "caps" => %{"tools" => Enum.sort(tools)},
       "dependencies" => %{"static" => dependencies}
     }

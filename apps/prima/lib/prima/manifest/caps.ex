@@ -64,7 +64,7 @@ defmodule Prima.Manifest.Caps do
   # clamped limit that this roster does not admit would be refused at
   # publish while downstream accepts it.
   @limit_int_keys ~w(max_memory_bytes max_request_size max_response_size max_concurrent_tasks)
-  @limit_duration_keys ~w(timeout batch_timeout)
+  @limit_duration_keys ~w(timeout)
   # Accept unit-suffixed durations or bare integer seconds, matching
   # Prima.Limits.parse_duration/1. Anchor the whole input to reject newlines.
   @duration_re ~r/\A\d+(ms|s|m|h)?\z/

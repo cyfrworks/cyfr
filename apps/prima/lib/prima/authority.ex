@@ -25,9 +25,9 @@ defmodule Prima.Authority do
   `zero/0` is the authority of code with no applicable profile: no
   resources, no control-plane access, only inert invocation, under the
   `zero_limits/0` constants. Their byte ceilings and rate limit are the
-  shared `Prima.Limits` defaults; the other three fields (timeout,
-  batch_timeout, max_concurrent_tasks) are deliberately tighter than
-  `Prima.Limits.defaults/1`, so they are never derived from it.
+  shared `Prima.Limits` defaults; the other two fields (timeout and
+  max_concurrent_tasks) are deliberately tighter than
+  `Prima.Limits.defaults/0`, so they are never derived from it.
 
   ## Root budget
 
@@ -108,16 +108,15 @@ defmodule Prima.Authority do
   # self-deadlock a tenant. Asserted against live config in the runtime's suite.
   @depth_cap 8
 
-  # ZeroAuthority limits (see moduledoc): the timeouts and the task bound
-  # stay tighter than any type default.
+  # ZeroAuthority limits (see moduledoc): the timeout and the task bound
+  # stay tighter than the defaults.
   @zero_limits %Limits{
     timeout: "30s",
     max_memory_bytes: Limits.default_max_memory_bytes(),
     max_request_size: Limits.default_max_request_size(),
     max_response_size: Limits.default_max_response_size(),
     rate_limit: Limits.default_rate_limit(),
-    max_concurrent_tasks: 1,
-    batch_timeout: "30s"
+    max_concurrent_tasks: 1
   }
 
   @valid_kinds [:owner, :public]

@@ -145,7 +145,7 @@ defmodule PrismWeb.CanvasLiveTest do
         "tincture" => "t:local.markets",
         "postures" => %{
           "desk" => %{
-            "apps" => [
+            "tinctures" => [
               app("t:local.slot-dash", "window", 0),
               app("t:local.icon-dash", "full", 1, true),
               app("t:acme.gone", "window", 2),
@@ -153,7 +153,7 @@ defmodule PrismWeb.CanvasLiveTest do
               app("t:local.hidden-dash", "window", 4, true)
             ]
           },
-          "hand" => %{"apps" => [app("t:local.icon-dash", "window", 0)]}
+          "hand" => %{"tinctures" => [app("t:local.icon-dash", "window", 0)]}
         }
       },
       %{"id" => "work", "tincture" => "t:local.notes-canvas", "postures" => %{}}
@@ -375,7 +375,7 @@ defmodule PrismWeb.CanvasLiveTest do
     [main, work] = canvases()
 
     main =
-      update_in(main, ["postures", "desk", "apps"], fn apps ->
+      update_in(main, ["postures", "desk", "tinctures"], fn apps ->
         Enum.reject(apps, &(&1["tincture"] == "t:local.tile-dash"))
       end)
 
@@ -572,7 +572,7 @@ defmodule PrismWeb.CanvasLiveTest do
         "id" => "main",
         "tincture" => "t:local.markets",
         "postures" => %{
-          "desk" => %{"apps" => [app("t:local.notes-canvas", "tile", 0)]}
+          "desk" => %{"tinctures" => [app("t:local.notes-canvas", "tile", 0)]}
         }
       }
     ])

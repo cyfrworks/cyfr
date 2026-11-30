@@ -165,7 +165,7 @@ defmodule PrismWeb.ShellCanvasTest do
 
   # The shipped canvas: the newest version the seed holds.
   defp seed,
-    do: Path.join(@seed_canvas, Cyfr.Test.SeedBundle.local_unit!("tinctures", "canvas").version)
+    do: Path.join(@seed_canvas, Cyfr.Test.SeedBundle.local_unit!("t", "canvas").version)
 
   defp seed_manifest,
     do: seed() |> Path.join("cyfr-manifest.json") |> File.read!() |> Jason.decode!()
@@ -225,7 +225,7 @@ defmodule PrismWeb.ShellCanvasTest do
   defp entry(id, tincture, postures \\ %{}),
     do: %{"id" => id, "tincture" => tincture, "postures" => postures}
 
-  defp posture(apps), do: %{"apps" => apps}
+  defp posture(apps), do: %{"tinctures" => apps}
 
   defp app(tincture, placement, order \\ 0, minimised \\ false) do
     %{
@@ -470,11 +470,11 @@ defmodule PrismWeb.ShellCanvasTest do
       Path.join(System.tmp_dir!(), "shell_canvas_seed_#{System.unique_integer([:positive])}")
 
     on_exit(fn -> File.rm_rf(seed) end)
-    File.mkdir_p!(Path.join(seed, "components/tinctures/local/canvas"))
+    File.mkdir_p!(Path.join(seed, "entries/local/t/canvas"))
 
     File.cp_r!(
       seed(),
-      Path.join(seed, "components/tinctures/local/canvas/#{Path.basename(seed())}")
+      Path.join(seed, "entries/local/t/canvas/#{Path.basename(seed())}")
     )
 
     Prima.Test.Env.put_app_env(:arca, :seed_path, seed)

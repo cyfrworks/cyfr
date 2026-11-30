@@ -12,15 +12,22 @@ defmodule Prima.WasmTest do
   # Valid Component Model binary (magic + component preamble)
   @valid_component <<0x00, 0x61, 0x73, 0x6D, 0x0D, 0x00, 0x01, 0x00>>
 
-  # A reagent built against cyfr:host: the shipped files reagent's WIT
-  # folder, made into a component around a placeholder core module
-  # (wasm-tools 1.263.0: `component embed --dummy
-  # seed/entries/local/r/files/1.0.0/src/wit --world reagent`, then
-  # `component new`). Its exports are async, so it needs `cm-async`.
-  @reagent Path.expand("../support/fixtures/components/files_dummy.wasm", __DIR__)
+  # A reagent built against cyfr:host: the shipped files reagent, a
+  # version that never changes, built from its source as its stamp says.
+  # Its exports are async, so it needs `cm-async`.
+  @reagent Path.expand("../../../../seed/entries/local/r/files/1.0.0/reagent.wasm", __DIR__)
 
-  @host_imports for i <- ~w(types http storage secrets events ask invoke clock),
-                    do: "cyfr:host/#{i}@1.0.0"
+  # What it imports: the two cyfr:host interfaces it calls, and the WASI
+  # interfaces Rust's standard library brings.
+  @reagent_imports ["cyfr:host/types@1.0.0", "cyfr:host/storage@1.0.0"] ++
+                     for(
+                       i <-
+                         ~w(io/poll clocks/monotonic-clock io/error io/streams cli/stdout
+                            cli/stderr cli/stdin cli/environment cli/exit cli/terminal-input
+                            cli/terminal-output cli/terminal-stdin cli/terminal-stdout
+                            cli/terminal-stderr),
+                       do: "wasi:#{i}@0.2.12"
+                     )
 
   # A core module exporting a function named "run": the magic and
   # version 1, a type section of one () -> (), a function section of one
@@ -83,7 +90,7 @@ defmodule Prima.WasmTest do
       {:ok, result} = Wasm.validate(File.read!(@reagent))
 
       assert result.exports == ["api"]
-      assert result.imports == @host_imports
+      assert result.imports == @reagent_imports
       assert result.complete == true
     end
 

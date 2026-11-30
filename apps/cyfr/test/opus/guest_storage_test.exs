@@ -63,7 +63,7 @@ defmodule Opus.GuestStorageTest do
     scope = %{
       ctx: ctx,
       edge: edge,
-      limits: Keyword.get_lazy(opts, :limits, fn -> Prima.Limits.defaults(:reagent) end),
+      limits: Keyword.get_lazy(opts, :limits, fn -> Prima.Limits.defaults() end),
       quota: Keyword.get(opts, :quota),
       hold: Keyword.get(opts, :hold, &held(ctx, &1))
     }
@@ -670,7 +670,7 @@ defmodule Opus.GuestStorageTest do
       actor = Sanctum.Context.actor(ctx)
       n = largest_whole_read("data/at.bin")
       refute whole_read?("data/up.bin", n + 1)
-      limits = %{Prima.Limits.defaults(:reagent) | max_response_size: n + 1}
+      limits = %{Prima.Limits.defaults() | max_response_size: n + 1}
 
       :ok = Arca.put(actor, ["data", "at.bin"], :binary.copy("y", n))
       :ok = Arca.put(actor, ["data", "up.bin"], :binary.copy("y", n + 1))
@@ -857,12 +857,12 @@ defmodule Opus.GuestStorageTest do
       public = %{Authority.zero() | profile_kind: :public}
 
       assert %{quota: quota} =
-               GuestStorage.scope(ctx, public, Prima.Limits.defaults(:reagent), hold)
+               GuestStorage.scope(ctx, public, Prima.Limits.defaults(), hold)
 
       assert quota == Application.fetch_env!(:cyfr, :public_storage_quota)
 
       assert %{quota: nil, edge: nil} =
-               GuestStorage.scope(ctx, Authority.zero(), Prima.Limits.defaults(:reagent), hold)
+               GuestStorage.scope(ctx, Authority.zero(), Prima.Limits.defaults(), hold)
     end
   end
 

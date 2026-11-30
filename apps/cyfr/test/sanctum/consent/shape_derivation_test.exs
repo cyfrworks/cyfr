@@ -679,7 +679,7 @@ defmodule Sanctum.Consent.ShapeDerivationTest do
     test "a fixed manifest's shape digest is stable", %{ctx: ctx} do
       publish!(ctx, "shape-pinned", "1.0.0", %{manifest: Jason.encode!(@pinned_manifest)})
 
-      assert {:ok, "sha256:499655ff5e0f68dae995bd802d00f4b71828008fdb87cf601aa592ac53f85657"} =
+      assert {:ok, "sha256:2b78ef424cd74b5bf285236aebd4ac2197cb7dc3bbfbeef57691f4de97021ecd"} =
                ShapeDerivation.live_digest(ctx, "r:local.shape-pinned")
     end
 

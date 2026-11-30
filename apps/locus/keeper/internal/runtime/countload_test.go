@@ -19,6 +19,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cyfr/locus/keeper/internal/admission"
 	"github.com/cyfr/locus/keeper/internal/runtime/runtimetest"
 	"github.com/cyfr/locus/keeper/internal/wire/wirejson"
 	"github.com/cyfr/locus/keeper/internal/wire/workerwire"
@@ -140,9 +141,10 @@ func (g *fetchGate) openLocked(reached bool) {
 	}
 }
 
-// startLoad starts a service whose pool holds runners, with a loopback
-// upstream that holds its first fetches until figure are held at once and
-// then answers each fetch after upstreamThinks.
+// startLoad starts a service whose pool holds runners, and the warm
+// floor's beside them, with a loopback upstream that holds its first
+// fetches until figure are held at once and then answers each fetch after
+// upstreamThinks.
 func startLoad(t *testing.T, runners int, figure int64) *loadRig {
 	t.Helper()
 	ln, err := net.Listen("tcp4", "127.0.0.1:0")
@@ -172,7 +174,10 @@ func startLoad(t *testing.T, runners int, figure int64) *loadRig {
 
 	var count *Count
 	r := startService(t, realRunners, func(o *ServiceOptions) {
-		o.Keeper.(*poolKeeper).uids = runners
+		// The floor is counted beside the loops' runners, or each refill of it
+		// has a kept runner give way and most runs start on a fresh runner
+		// that compiles its reagent anew.
+		o.Keeper.(*poolKeeper).uids = runners + admission.FloorRunners
 		count = o.Count
 	})
 	lr.serviceRig, lr.count = r, count

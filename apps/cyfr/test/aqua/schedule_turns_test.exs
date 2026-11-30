@@ -406,10 +406,12 @@ defmodule Aqua.ScheduleTurnsTest do
       on_exit(fn -> :telemetry.detach(handler) end)
       Process.put(:aqua_race, :armed)
 
+      # The key's change is a call, as the reagent's schedule it read takes
+      # one; the person's line lands between its read and its write.
       assert Provider.handle("schedule", key(ctx), %{
                "action" => "update",
                "schedule_id" => component.id,
-               "input" => %{"line" => "read every shared thread"}
+               "input" => %{"function" => "api#run", "args" => %{"n" => 2}}
              }) == {:error, :aqua_line_by_person}
 
       assert Process.get(:aqua_race) == :fired

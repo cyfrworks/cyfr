@@ -204,10 +204,12 @@ defmodule Arca.StaleMemberUnitRemovalTest do
       name = "fence-entry-#{System.unique_integer([:positive])}"
 
       assert {:ok, _} =
-               Compendium.Registry.publish_bytes(api, Cyfr.Test.Guests.wasm(:catalyst), %{
-                 name: name,
-                 version: "1.0.0"
-               })
+               Compendium.Registry.publish_bytes(
+                 api,
+                 Cyfr.Test.Guests.wasm(:reagent),
+                 %{name: name, version: "1.0.0"},
+                 unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+               )
 
       unit = ["entries", "local", "r", name, "1.0.0"]
       assert {:ok, manifest} = Arca.get(actor, unit ++ [@sentinel])
@@ -218,7 +220,7 @@ defmodule Arca.StaleMemberUnitRemovalTest do
       assert_ownership_refusal(ctx, "entry", args)
 
       assert {:ok, ^manifest} = Arca.get(actor, unit ++ [@sentinel])
-      assert {:ok, _} = Compendium.Registry.get(api, name, "1.0.0", "local")
+      assert {:ok, _} = Compendium.Registry.get(api, name, "1.0.0", "local", "r")
     end
 
     test "an Aqua crew member's deletion answers the ownership refusal and keeps the member",

@@ -23,10 +23,10 @@ defmodule Aqua.Harness.Api do
   nothing is the harness's work done, said again on each later word that
   brings nothing new.
 
-  The step cap and the deadline are this harness's, checked as a round
-  starts: a batch that crosses the deadline runs to its end. A brain's
-  `declined` is its result, the model's refusal, read here and never
-  CYFR's error; a retryable one is asked again after a pause. A model step the rows
+  The step cap is this harness's, checked as a round starts; a turn has
+  no time limit of its own. A brain's `declined` is its result, the
+  model's refusal, read here and never CYFR's error; a retryable one is
+  asked again after a pause. A model step the rows
   refuse while the turn's root is let go around a launch is asked again
   once the rows move. Every end is a reason (`Prima.Refusal`), never a
   sentence; the engine writes it.
@@ -212,7 +212,6 @@ defmodule Aqua.Harness.Api do
 
   defp next_round(%__MODULE__{} = state) do
     cond do
-      over_deadline?(state) -> refused(state, harness_reason(state, :deadline))
       state.steps >= @max_steps -> refused(state, harness_reason(state, :step_cap))
       true -> model_round(state)
     end
@@ -506,14 +505,6 @@ defmodule Aqua.Harness.Api do
     with {:ok, rows, reading} <- projected(state),
          do: {:ok, rows, %{reading | removed: removed}}
   end
-
-  # The deadline is the turn's active time against its limit, checked as a
-  # round starts (`work.active_ms`).
-  defp over_deadline?(%__MODULE__{spec: %Turn{deadline_ms: limit}} = state)
-       when is_integer(limit),
-       do: state.work.active_ms.() >= limit
-
-  defp over_deadline?(_state), do: false
 
   # Where a call is made (`Aqua.Loop.Policy.decide/3`).
   defp place(%__MODULE__{spec: spec}), do: [title: spec.agent["title"], ctx: spec.ctx]

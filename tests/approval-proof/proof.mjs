@@ -595,6 +595,7 @@ function sheet(page) {
         : null,
       accounts: [...el.querySelectorAll(':scope > [data-test="grant-account"]')].map((a) => ({
         account: a.getAttribute("data-account"),
+        text: text(a),
         fixed: !!a.querySelector('span[data-test="grant-account-name"]'),
         picks: [...a.querySelectorAll('[data-test="grant-account-pick"]')].map(pick),
         lifetimes: lifetimes(a.querySelector('[data-test="grant-account-lifetime"]') || a),
@@ -794,7 +795,7 @@ async function createOnVault(page, spec) {
 // The grant committed: confirmed, and the prompt gone.
 async function confirmGrant(page) {
   await page.locator(`${layer} [data-test="prompt-confirm"]`).click({ timeout: 30_000 });
-  return page.waitForFunction(() => !document.getElementById("system-layer-dialog")?.open, null, {
+  return page.waitForFunction((dialog) => !document.querySelector(dialog)?.open, layer, {
     timeout: 60_000,
   }).then(() => true).catch(() => false);
 }
@@ -1288,6 +1289,14 @@ async function main() {
     const accountRow = `${ownSelector("openai")} [data-test="grant-account"][data-account="${ACCOUNT}"]`;
     await page.locator(`${accountRow} [data-test="grant-account-pick"][phx-value-entry_id="${ids[HOME.name]}"]`)
       .click({ timeout: 30_000 });
+    // The account row once its pick is answered, or as it stands when no
+    // answer presses it: a refused preview puts the row back as it was and
+    // says why beside it.
+    const afterPick = await settled(page, (s) => (ownNeed(s, "openai")?.accounts || [])
+      .some((a) => a.account === ACCOUNT && a.picks.some((p) => p.pressed)), "the account's pick pressed", 10_000)
+      .catch(() => sheet(page)).then((s) => ({
+        account: ownNeed(s, "openai")?.accounts?.find((a) => a.account === ACCOUNT), refusals: s.refusals,
+      })).catch(() => null);
     await page.locator(`${accountRow} [data-test="grant-account-lifetime"] button[data-lifetime="standing"]`)
       .click({ timeout: 30_000 });
     await page.locator(`${ownSelector("openai")} > [data-test="grant-lifetime-pending"] ` +
@@ -1301,6 +1310,14 @@ async function main() {
       openai_egress: egressOf(namedReady, OPENAI),
       removed: namedReady.removed,
     };
+    // What the sheet showed when it did not settle: its account row and
+    // credential rows, in the record a failed run leaves.
+    const namedLast = namedReady ? null : await sheet(page).then((s) => ({
+      account: ownNeed(s, "openai")?.accounts,
+      credentials: s.credentials,
+      refusals: s.refusals,
+      confirmable: s.confirmable,
+    })).catch(() => null);
     const committed4 = await confirmGrant(page);
     // The pane offers her line again: the bar's sentence and its two
     // controls, the flash beside it, and not the ended-turn sentence. The
@@ -1346,7 +1363,8 @@ async function main() {
     const namedState = await stateHolds();
     const chatHtml = await page.content();
     record.named_prompt = {
-      thread, said, line_shown: lineShown, announced, opened_on: openedOn, shown: namedShown, committed: committed4,
+      thread, said, line_shown: lineShown, announced, opened_on: openedOn, shown: namedShown, after_pick: afterPick,
+      last: namedLast, committed: committed4,
       retold, admitted: admitted4, resolved, state: namedState.compared,
     };
     if (!row("named_prompt",
@@ -1371,7 +1389,8 @@ async function main() {
         "with no turn, opens on the head's GET only and the lapsed default with no lifetime, and binds OpenAI Home " +
         "under that name and OpenAI Work until revoked; the new revision holds both, still GET only, the pane " +
         "offers her line again as a new turn, and no turn or execution exists; the whole state is the model",
-      { line_shown: lineShown, announced, opened_on: openedOn, shown: namedShown, retold, resolved,
+      { line_shown: lineShown, announced, opened_on: openedOn, shown: namedShown, after_pick: afterPick, last: namedLast,
+        retold, resolved,
         state: namedState.compared })) return;
 
     // -----------------------------------------------------------------------

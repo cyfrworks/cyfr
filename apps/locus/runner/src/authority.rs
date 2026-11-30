@@ -26,7 +26,6 @@ use crate::wire::{Integer, Json, MAX_INTEGER, integer};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Limits {
     pub timeout: String,
-    pub batch_timeout: String,
     pub max_memory_bytes: u64,
     pub max_request_size: u64,
     pub max_response_size: u64,
@@ -54,7 +53,6 @@ impl Limits {
     pub fn zero() -> Limits {
         Limits {
             timeout: "30s".to_owned(),
-            batch_timeout: "30s".to_owned(),
             max_memory_bytes: 67_108_864,
             max_request_size: 1_048_576,
             max_response_size: 5_242_880,
@@ -110,7 +108,7 @@ pub fn read(authority: &Json) -> Result<Authority, Refused> {
     })
 }
 
-// A node's limits as `Prima.Limits.new/1` reads them: exactly the seven
+// A node's limits as `Prima.Limits.new/1` reads them: exactly the six
 // members; each count a whole number from zero to 2^53 - 1, the bound of
 // every integer a canonical blob holds; each duration one
 // Prima's parser reads, not negative; and a rate limit of exactly its
@@ -119,8 +117,7 @@ fn limits(limits: &Value) -> Result<Limits, Refused> {
     let Value::Object(limits) = limits else {
         return Err(Refused("limits"));
     };
-    const MEMBERS: [&str; 7] = [
-        "batch_timeout",
+    const MEMBERS: [&str; 6] = [
         "max_concurrent_tasks",
         "max_memory_bytes",
         "max_request_size",
@@ -158,7 +155,6 @@ fn limits(limits: &Value) -> Result<Limits, Refused> {
     };
     Ok(Limits {
         timeout: timed("timeout")?,
-        batch_timeout: timed("batch_timeout")?,
         max_memory_bytes: count("max_memory_bytes")?,
         max_request_size: count("max_request_size")?,
         max_response_size: count("max_response_size")?,
