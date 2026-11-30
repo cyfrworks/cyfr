@@ -1211,8 +1211,9 @@ defmodule PrismWeb.SystemLayerTest do
       prompt(view, grant)
       assert has_element?(view, ~s([data-test="grant-lifetime-pending"]))
 
-      # The account's entry is revoked, then its map answered: the first
-      # preview is refused.
+      # The account's entry is revoked, then its map answered: the account
+      # waits for the default's lifetime, with nothing previewed or refused,
+      # and Grant waits.
       {:ok, _} = Sanctum.Vault.revoke(local, b.id)
 
       view
@@ -1223,9 +1224,10 @@ defmodule PrismWeb.SystemLayerTest do
       |> render_change()
 
       render(view)
-      assert has_element?(view, ~s([data-test="grant-refusal"]))
+      refute has_element?(view, ~s([data-test="grant-refusal"]))
+      assert has_element?(view, ~s(button[phx-click="confirm"][disabled]))
 
-      # Choosing the default's lifetime is refused again, and said.
+      # Choosing the default's lifetime previews both, is refused, and said.
       click(view, ~s([data-test="grant-lifetime-pending"] [data-lifetime="standing"]))
       refute has_element?(view, ~s([data-test="grant-lifetime-pending"]))
 
@@ -2310,7 +2312,10 @@ defmodule PrismWeb.SystemLayerTest do
         assert has_element?(view, ~s([data-test="grant-lifetime-pending"]), "has passed")
 
         personal = account("@ingress", "Personal")
-        picked = personal <> ~s( [data-test="grant-account-pick"][phx-value-entry_id="#{second.id}"])
+
+        picked =
+          personal <> ~s( [data-test="grant-account-pick"][phx-value-entry_id="#{second.id}"])
+
         pick = fn -> click(view, picked) end
 
         lifetime = fn ->
