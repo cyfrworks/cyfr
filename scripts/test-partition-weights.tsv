@@ -557,7 +557,7 @@
 0.1	apps/cyfr/test/prism/consent_choices_test.exs
 0.0	apps/cyfr/test/prism/fallback_test.exs
 0.1	apps/cyfr/test/prism/frames_test.exs
-0.0	apps/cyfr/test/prism/labels_test.exs
+0.0	apps/cyfr/test/prism/mode_test.exs
 32.7	apps/cyfr/test/prism/tincture_registry_test.exs
 0.1	apps/cyfr/test/prism_web/athanors_test.exs
 0.6	apps/cyfr/test/prism_web/controllers/device_unlock_controller_test.exs

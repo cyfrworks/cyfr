@@ -152,7 +152,7 @@ defmodule PrismWeb.SettingsLive do
       |> assign(:settings_revision, nil)
       |> assign(:settings_members, [])
       |> assign(:settings_ttl_ms, nil)
-      |> assign(:mode, Prism.Labels.default(socket.assigns.context))
+      |> assign(:mode, Prism.Mode.default(socket.assigns.context))
       |> assign(:loading, true)
       |> assign(:identifier, nil)
       |> assign(:name, socket.assigns.context.namespace)
@@ -798,7 +798,7 @@ defmodule PrismWeb.SettingsLive do
 
     case Sanctum.Tenancy.Users.get(ctx.user_id) do
       {:ok, user} ->
-        assign(socket, :mode, Prism.Labels.mode(Sanctum.Tenancy.Users.prefs(user)["mode"], ctx))
+        assign(socket, :mode, Prism.Mode.mode(Sanctum.Tenancy.Users.prefs(user)["mode"], ctx))
 
       _ ->
         socket
@@ -999,7 +999,7 @@ defmodule PrismWeb.SettingsLive do
           <section id="request-stats">
             <h3 class="text-sm font-medium text-gray-400 mb-1">Your requests, last hour</h3>
             <p class="text-xs text-gray-500 mb-4">
-              The calls made in your own athanor in the last hour, by you, your apps, schedules
+              The calls made in your own athanor in the last hour, by you, your tinctures, schedules
               and API keys, and how many failed. Each call, a failed one with its reason, is on
               <.link
                 navigate={PrismWeb.Focus.path(assigns[:athanor_route], "/activities")}

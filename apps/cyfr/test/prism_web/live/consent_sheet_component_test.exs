@@ -363,7 +363,7 @@ defmodule PrismWeb.ConsentSheetComponentTest do
     slot = need_html(html, "@ingress")
     assert picks(slot) == ["vlt_d"] and pressed(slot, ~s([data-test="grant-pick"])) == []
 
-    refute html =~ "This app asks for no credentials"
+    refute html =~ "This tincture asks for no credentials"
   end
 
   test "a dependency's need: its suggestion, a profile that lends, or the publisher's " <>
@@ -437,11 +437,11 @@ defmodule PrismWeb.ConsentSheetComponentTest do
 
     tiles = need_html(html, "tiles")
     assert tiles =~ ~s(data-test="grant-provided")
-    assert tiles =~ "Provided by local, the app&#39;s public configuration"
+    assert tiles =~ "Provided by local as public configuration"
     assert tiles =~ "https://tiles.maps.example"
     assert picks(tiles) == []
     refute tiles =~ ~s(data-test="grant-change")
-    refute html =~ "This app asks for no credentials"
+    refute html =~ "This tincture asks for no credentials"
   end
 
   test "a need nothing can meet: an API key is connected, another kind is added in the " <>
@@ -1169,7 +1169,7 @@ defmodule PrismWeb.ConsentSheetComponentTest do
     end
   end
 
-  test "\"This app asks for no credentials\" only when neither the app nor a dependency " <>
+  test "\"This tincture asks for no credentials\" only when neither the app nor a dependency " <>
          "declares one, the undeclared slot still listed" do
     undeclared = %{
       need: "@ingress",
@@ -1186,7 +1186,7 @@ defmodule PrismWeb.ConsentSheetComponentTest do
     }
 
     html = sheet(%{candidates: [], dependency_needs: [], needs: [undeclared]})
-    assert html =~ "This app asks for no credentials."
+    assert html =~ "This tincture asks for no credentials."
     assert need_html(html, "@ingress") =~ "credentials this component may use when invoked"
 
     with_dep =
@@ -1203,7 +1203,7 @@ defmodule PrismWeb.ConsentSheetComponentTest do
         ]
       })
 
-    refute with_dep =~ "This app asks for no credentials"
+    refute with_dep =~ "This tincture asks for no credentials"
   end
 
   # ---------------------------------------------------------------------------
@@ -1722,8 +1722,8 @@ defmodule PrismWeb.ConsentSheetComponentTest do
     assert Enum.sort(adds) == Enum.sort(["@ingress", dep])
   end
 
-  test "a catalyst asking for other methods offers GET and HEAD only, named by its methods; " <>
-         "no control reads \"read only\"" do
+  test "a node asking for other methods offers GET and HEAD only, named by its methods, " <>
+         "whatever its kind; no control reads \"read only\"" do
     ask = fn node, methods ->
       %{
         "kind" => "egress",
@@ -1741,7 +1741,8 @@ defmodule PrismWeb.ConsentSheetComponentTest do
     rows = [
       ask.("catalyst:local.sheet-mail", ["GET", "HEAD", "POST"]),
       ask.("catalyst:local.sheet-feed", ["GET"]),
-      ask.("reagent:local.sheet-parse", ["GET", "PUT"])
+      ask.("reagent:local.sheet-parse", ["GET", "PUT"]),
+      ask.("tincture:local.sheet-net", ["GET", "HEAD", "DELETE"])
     ]
 
     html =
@@ -1768,7 +1769,12 @@ defmodule PrismWeb.ConsentSheetComponentTest do
       |> LazyHTML.query(~s([data-test="grant-get-head-only"]))
       |> Enum.map(&{LazyHTML.attribute(&1, "phx-value-node"), String.trim(LazyHTML.text(&1))})
 
-    assert narrowings == [{["catalyst:local.sheet-mail"], "GET and HEAD only"}]
+    assert narrowings == [
+             {["catalyst:local.sheet-mail"], "GET and HEAD only"},
+             {["reagent:local.sheet-parse"], "GET only"},
+             {["tincture:local.sheet-net"], "GET and HEAD only"}
+           ]
+
     refute String.downcase(html) =~ "read only"
     refute String.downcase(html) =~ "read-only"
   end
@@ -1858,7 +1864,7 @@ defmodule PrismWeb.ConsentSheetComponentTest do
 
     assert groups == [
              {[app], "", ["send an email"]},
-             {[dep], "#{dep}, which this app uses",
+             {[dep], "#{dep}, which this formula uses",
               ["delete a table", "delete rows from a table"]}
            ]
 
@@ -2307,7 +2313,7 @@ defmodule PrismWeb.ConsentSheetComponentTest do
     untold = removed.("name:Personal", "vlt_p", nil) |> Map.put("need", nil) |> Map.delete("name")
 
     assert removals.(sheet(plan, preview: Map.put(preview, :removed, [untold]))) == [
-             "Removes a binding of this app's calls account 'Personal': vlt_p"
+             "Removes a binding of this tincture's calls account 'Personal': vlt_p"
            ]
 
     # A preview that removes nothing lists nothing.

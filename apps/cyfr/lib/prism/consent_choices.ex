@@ -898,7 +898,7 @@ defmodule Prism.ConsentChoices do
 
         cond do
           provided_edge?(row) ->
-            no_place(name, "this app provides #{dep}'s credential")
+            no_place(name, "#{from} provides #{dep}'s credential")
 
           is_binary(need) and not Enum.any?(needs, &(field(&1, :need) == need)) ->
             no_place(name, "#{dep} declares no credential need #{need}")

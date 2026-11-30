@@ -514,11 +514,11 @@ defmodule PrismWeb.SystemLayerQuestionTest do
             {"person", "you", nil, nil, "You are trying to use tables to delete a table", known},
             {"agent:aqua", "the assistant aqua", "aqua", "aqua",
              "aqua is trying to use tables to delete a table", known},
-            {"tincture:local.board", "the app local.board", "board", "board",
+            {"tincture:local.board", "the tincture local.board", "board", "board",
              "board is trying to use tables to delete a table", known},
             # A publisher may hold dots; the app's own name never does.
-            {"tincture:stripe.com.q-asker", "the app stripe.com.q-asker", "q-asker", "q-asker",
-             "q-asker is trying to use tables to delete a table", known},
+            {"tincture:stripe.com.q-asker", "the tincture stripe.com.q-asker", "q-asker",
+             "q-asker", "q-asker is trying to use tables to delete a table", known},
             {"device:pcl_0123456789abcdef", "a paired device (…abcdef)",
              "A paired device (…abcdef)", "a paired device (…abcdef)",
              "A paired device (…abcdef) is trying to use tables to delete a table", known},
@@ -555,6 +555,17 @@ defmodule PrismWeb.SystemLayerQuestionTest do
         assert LazyHTML.text(component) == "tables"
         [started_by] = find(html, ~s([data-test="question-started-by"]))
         assert String.trim(LazyHTML.text(started_by)) == words
+
+        # A tincture that started it is met with the word's plain sentence.
+        assert Enum.map(
+                 find(html, ~s([data-test="question"] [data-glossary="tincture"])),
+                 &String.trim(LazyHTML.text(&1))
+               ) ==
+                 if(String.starts_with?(caller, "tincture:"),
+                   do: [Prima.Glossary.sentence(:tincture)],
+                   else: []
+                 )
+
         assert has_element?(view, ~s([data-test="question-component"]), "local.tables")
         # The row is a group named by its heading, holding the row's
         # buttons and not the answer for anyone below it.

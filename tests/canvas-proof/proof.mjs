@@ -1014,7 +1014,7 @@ async function stepAppOverCanvas(page, name) {
   const place = '[data-canvas-place="full"][data-canvas-shown="true"]';
   const area = await boxesOn(page, {
     top_bar: "#chrome-top", frames: "#canvas-frames", shelf: "#canvas-shelf", full: place,
-    capsule: `${place} [role="toolbar"][aria-label="App controls"]`,
+    capsule: `${place} [role="toolbar"][aria-label="Tincture controls"]`,
   });
   const b = (area && area.boxes) || {};
   const fills = !!(b.top_bar && b.frames && b.shelf && b.full) &&

@@ -487,6 +487,7 @@ defmodule PrismWeb.AquaLive.ScrollsComponent do
         left_out={assigns[:left_out] || %{actions: [], hands: %{}}}
         target={@target}
         details_id="aqua-scrolls"
+        sentence={Prima.Glossary.sentence(:scroll)}
         open={@editor != nil or @bring != nil}
       >
         <div class="space-y-2 px-3">

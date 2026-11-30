@@ -64,7 +64,7 @@ defmodule PrismWeb.CommandPaletteTest do
 
     assert has_element?(
              view,
-             ~s|#command-palette input[placeholder="Search pages, apps, threads…  (Esc to close)"]|
+             ~s|#command-palette input[placeholder="Search pages, tinctures, threads…  (Esc to close)"]|
            )
   end
 
@@ -101,7 +101,8 @@ defmodule PrismWeb.CommandPaletteTest do
     refute has_element?(view, ~s(#command-palette [phx-value-to*="/tinctures"]))
   end
 
-  test "an app is named an app: its hint, its kind and the word that finds it", %{conn: conn} do
+  test "a tincture is named a tincture: its hint, its kind and the word that finds it",
+       %{conn: conn} do
     user = test_user()
     conn = log_in_user(conn, user)
     athanor = seated_athanor()
@@ -122,14 +123,14 @@ defmodule PrismWeb.CommandPaletteTest do
 
     {view, _html} = mount_athanor(conn, "/settings")
     view |> with_target("#command-palette") |> render_click("toggle", %{})
-    view |> element("#command-palette input") |> render_keyup(%{"value" => "app"})
+    view |> element("#command-palette input") |> render_keyup(%{"value" => "tincture"})
 
     item = ~s(#command-palette [phx-value-to="/?publisher=local&tincture_name=palette-word"])
-    assert has_element?(view, item, "App")
-    assert view |> element(item) |> render() =~ ~r{>\s*app\s*</span>}
-    refute view |> element(item) |> render() =~ ~r{>\s*tincture\s*<}i
+    assert has_element?(view, item, "Tincture")
+    assert view |> element(item) |> render() =~ ~r{>\s*tincture\s*</span>}
+    refute view |> element(item) |> render() =~ ~r{>\s*app\s*<}i
 
-    html = view |> element("#command-palette input") |> render_keyup(%{"value" => "tincture"})
+    html = view |> element("#command-palette input") |> render_keyup(%{"value" => "app"})
     refute html =~ "palette-word"
   end
 
@@ -316,7 +317,7 @@ defmodule PrismWeb.CommandPaletteTest do
     refute has_element?(view, ~s(#command-palette [phx-value-to*="catalyst:local.http"]))
   end
 
-  test "an installed component's row in Dev mode names an app an app, another kind by its own word",
+  test "an installed component's row in Dev mode names each kind by its own word",
        %{conn: conn} do
     user = test_user()
     conn = log_in_user(conn, user)
@@ -341,8 +342,8 @@ defmodule PrismWeb.CommandPaletteTest do
 
     app = ~s(#command-palette [phx-value-to="/components/tincture:local.hinted-app:0.1.0"])
     cat = ~s(#command-palette [phx-value-to="/components/catalyst:local.hinted-cat:0.1.0"])
-    assert view |> element(app) |> render() =~ ~r{>\s*app\s*</span>}
-    refute view |> element(app) |> render() =~ ~r{>\s*tincture\s*</span>}
+    assert view |> element(app) |> render() =~ ~r{>\s*tincture\s*</span>}
+    refute view |> element(app) |> render() =~ ~r{>\s*app\s*</span>}
     assert view |> element(cat) |> render() =~ ~r{>\s*catalyst\s*</span>}
   end
 

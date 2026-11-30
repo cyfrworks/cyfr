@@ -2723,6 +2723,8 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
   attr :open, :boolean, default: false
   attr :switch, :map, default: nil
   attr :athanor, :any, default: nil
+  # The plain sentence of the word the group's title is, shown beside it.
+  attr :sentence, :string, default: nil
   slot :inner_block
 
   def group(assigns) do
@@ -2766,6 +2768,13 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
           </span>
           <span class="min-w-0 flex-1">
             <span class="text-xs font-medium text-gray-200">{@group.title}</span>
+            <span
+              :if={@sentence}
+              data-glossary-summary
+              class="block text-[11px] text-gray-500"
+            >
+              {@sentence}
+            </span>
             <span class={[
               "ml-1 text-[11px] tabular-nums",
               if(@group.state in [:silent, :gone, :unread] or @switch[:missing],
