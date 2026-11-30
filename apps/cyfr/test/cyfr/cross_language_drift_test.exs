@@ -419,7 +419,8 @@ defmodule Cyfr.CrossLanguageDriftTest do
       {"apps/locus/runner/tests/process.rs", ~w(read)},
       {"apps/prima/test/prima/authority_test.exs",
        ~w(version read refused durations egress ceiling)},
-      {"tests/locus-runtime-image/memory.py", ~w(ceiling)}
+      {"tests/locus-runtime-image/memory.py", ~w(ceiling)},
+      {"tests/locus-runtime-image/runners.py", ~w(read)}
     ],
     "brain_wire.json" => [
       {"apps/cyfr/test/opus/brain/wire_test.exs",
