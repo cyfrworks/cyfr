@@ -148,7 +148,7 @@ func TestAtTheCapABuildIsRefusedCapacityAndNothingIsQueued(t *testing.T) {
 	if c.resp.StatusCode != 429 || string(b) != refusalBytes(t, builderprotocol.Capacity(2))+"\n" {
 		t.Fatalf("the third build was answered %d %s", c.resp.StatusCode, b)
 	}
-	places, drops := r.k.asked()
+	places, drops := r.k.dropped(t, 1)
 	if len(places) != 3 || len(drops) != 1 || drops[0] != places[2].ID {
 		t.Fatalf("placed %v, dropped %v", places, drops)
 	}
@@ -393,7 +393,7 @@ func TestABuildsPlaceIsMadeForItsAthanorBeforeItIsPreparedAndNamedByItsSpawn(t *
 			t.Errorf("%s: answered %s", c.why, b)
 		}
 	}
-	places, drops := r.k.asked()
+	places, drops := r.k.dropped(t, 2)
 	if len(places) != 3 || len(drops) != 2 || drops[0] != places[1].ID || drops[1] != places[2].ID {
 		t.Fatalf("placed %v, dropped %v", places, drops)
 	}

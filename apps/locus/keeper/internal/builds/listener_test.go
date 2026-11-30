@@ -316,7 +316,7 @@ func TestEveryListenerCaseOfTheVectorsIsAnsweredAsItSays(t *testing.T) {
 					placing++
 				}
 			}
-			if places, drops := r.k.asked(); len(places) != placing || len(drops) != placing {
+			if places, drops := r.k.dropped(t, placing); len(places) != placing || len(drops) != placing {
 				t.Fatalf("the keeper was asked %d places and %d drops, want %d", len(places), len(drops), placing)
 			}
 			health := []byte(`{"version":4}`)
@@ -349,7 +349,7 @@ func TestTheVectorsRequestIsAnsweredItsLineThenReplayed(t *testing.T) {
 	if status, answer := post(t, r.addr, builderprotocol.BuildRoute, []byte(v.Request.Body), v.Request.Header); status != 401 || answer != want["unauthorized"]+"\n" {
 		t.Fatalf("the request again was answered %d %s", status, answer)
 	}
-	if places, drops := r.k.asked(); len(places) != 1 || len(drops) != 1 || drops[0] != places[0].ID {
+	if places, drops := r.k.dropped(t, 1); len(places) != 1 || len(drops) != 1 || drops[0] != places[0].ID {
 		t.Fatalf("placed %v, dropped %v", places, drops)
 	}
 }

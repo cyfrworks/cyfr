@@ -106,6 +106,15 @@ func (k *buildKeeper) asked() ([]protocol.Request, []string) {
 	return append([]protocol.Request(nil), k.places...), append([]string(nil), k.drops...)
 }
 
+// dropped waits for the keeper to have been asked n drops, and answers
+// its places and its drops: a refused build's place is dropped once its
+// refusal is written, as Locus.BuilderService drops it.
+func (k *buildKeeper) dropped(t *testing.T, n int) ([]protocol.Request, []string) {
+	t.Helper()
+	waitFor(t, fmt.Sprintf("%d drops", n), func() bool { _, drops := k.asked(); return len(drops) >= n })
+	return k.asked()
+}
+
 // spawned is the keeper's next spawn, bounded.
 func (k *buildKeeper) spawned(t *testing.T) keptSpawn {
 	t.Helper()
