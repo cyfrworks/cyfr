@@ -215,7 +215,8 @@ def main():
                and theirs["home"] == home_of(NEIGHBOUR, THEIRS),
                "another person's kept program runs on a disk of their own, under another uid", [a, theirs])
         apart_from = sh(c, NEIGHBOUR, f'command -v their-tool || echo none; '
-                                      f'if w=$(ls -A /work); then printf "%s" "$w" | grep -c .; else echo unread; fi; '
+                                      f'if n=$(find /work -mindepth 1 -maxdepth 1 -exec printf x \\;); then echo ${{#n}}; '
+                                      f'else echo unread; fi; '
                                       f'for p in "{a["home"]}/kept.txt" "{disk_of(OWNER)}/work" "{KEPT_ROOT}/.disks"; do '
                                       f'cat "$p" >/dev/null 2>&1 || ls "$p" >/dev/null 2>&1 && echo "reached $p" || echo "no $p"; done',
                         program="kept", key="t", home_id=THEIRS)
@@ -364,8 +365,8 @@ def main():
             status, retired, _ = c.home(OWNER["athanor"], row, "retire")
             expect((status, retired["state"]) == (200, "absent"), f"{row}'s home is retired", retired)
         eventually(lambda: not stack.under_uid(a["uid"]), f"no process of uid {a['uid']} once every row is retired")
-        expect(stack.observe(f"test -d {disk_of(OWNER)}/work && p=$(ls -A {disk_of(OWNER)}/programs) "
-                             f"&& printf '%s' \"$p\" | grep -c .").stdout
+        expect(stack.observe(f"test -d {disk_of(OWNER)}/work && n=$(find {disk_of(OWNER)}/programs -mindepth 1 "
+                             f"-maxdepth 1 -exec printf x \\;) && echo ${{#n}}").stdout
                == "0\n", "the disk holds no home and keeps its work folder")
         # The service's sweep runs every second and the keeper's sweeper with it: a few of them pass.
         time.sleep(3)  # sleep-ok: the sweeps tick each second, and nothing observable says one has passed
