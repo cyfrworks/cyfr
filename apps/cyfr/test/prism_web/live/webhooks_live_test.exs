@@ -15,6 +15,9 @@ defmodule PrismWeb.WebhooksLiveTest do
 
   use PrismWeb.ConnCase, async: false
 
+  # The test guest's WIT folder, as a publish carries it beside the binary.
+  @wit for {rel, bytes} <- Cyfr.Test.Guests.wit_files(), do: {Path.split(rel), bytes}
+
   import Phoenix.LiveViewTest
   import Prima.Test.Wait
 
@@ -36,17 +39,16 @@ defmodule PrismWeb.WebhooksLiveTest do
           user_id: user.user_id
       }
 
-      wasm = Cyfr.Test.Guests.wasm(:reagent)
+      wasm = Cyfr.Test.Guests.wasm()
 
       {:ok, _} =
         Compendium.Registry.publish_bytes(ctx, wasm, %{
           name: "hook-target",
           version: "0.1.0",
-          type: "reagent",
           description: "webhook target"
-        })
+        }, unit_files: @wit)
 
-      profile_id = Sanctum.Test.ConsentFixtures.bindable_profile(ctx, "reagent:local.hook-target")
+      profile_id = Sanctum.Test.ConsentFixtures.bindable_profile(ctx, "r:local.hook-target")
 
       {view, _html} = mount_athanor(conn, "/webhooks")
       {:ok, view: view, profile_id: profile_id, ctx: ctx}
@@ -60,10 +62,11 @@ defmodule PrismWeb.WebhooksLiveTest do
 
       render_submit(view, "submit", %{
         "name" => name,
-        "target_ref" => "reagent:local.hook-target",
+        "target_ref" => "r:local.hook-target",
         "profile_id" => profile_id,
         "accept_replays" => "on",
-        "input_template" => "{}"
+        "function" => "api#run",
+        "args_template" => "{}"
       })
 
       # Past the replay decision, the create waits on its record, shown as
@@ -99,15 +102,46 @@ defmodule PrismWeb.WebhooksLiveTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
+    # The template's text first enters CYFR here, as raw text: a repeated
+    # member is refused with its path, and a template naming `webhook`,
+    # the parameter a delivery fills, is refused; nothing is asked or made.
+    test "an arguments template that repeats a member or names webhook is refused",
+         %{view: view, profile_id: profile_id, ctx: ctx} do
+      render_click(view, "toggle_create")
+
+      for {template, said} <- [
+            {~s({"trap": false, "trap": true}), "repeated member at /trap"},
+            {~s({"webhook": {}}), "may not name webhook"}
+          ] do
+        name = "template-#{System.unique_integer([:positive])}"
+
+        render_submit(view, "submit", %{
+          "name" => name,
+          "target_ref" => "r:local.hook-target",
+          "function" => "api#run",
+          "profile_id" => profile_id,
+          "accept_replays" => "on",
+          "args_template" => template
+        })
+
+        assert :sys.get_state(view.pid).socket.assigns.form_error =~ said
+        assert {:error, :not_found} = Sanctum.Webhook.get(ctx, name)
+      end
+
+      assert {:ok, []} =
+               Arca.PendingConfirmations.list_open(Sanctum.Context.actor(ctx), ctx.user_id)
+    end
+
     test "leaving it unticked refuses, and says which decision is missing",
          %{view: view, profile_id: profile_id} do
       render_click(view, "toggle_create")
 
       render_submit(view, "submit", %{
         "name" => "console-hook-refused-#{System.unique_integer([:positive])}",
-        "target_ref" => "reagent:local.hook-target",
+        "target_ref" => "r:local.hook-target",
         "profile_id" => profile_id,
-        "input_template" => "{}"
+        "function" => "api#run",
+        "args_template" => "{}"
       })
 
       error = :sys.get_state(view.pid).socket.assigns.form_error
@@ -130,7 +164,7 @@ defmodule PrismWeb.WebhooksLiveTest do
       render_click(view, "toggle_create")
 
       view
-      |> form("#webhook-form", %{"target_ref" => "reagent:local.hook-target"})
+      |> form("#webhook-form", %{"target_ref" => "r:local.hook-target"})
       |> render_change()
 
       assert options(view) == [{"", "No grant to choose"}]
@@ -138,14 +172,15 @@ defmodule PrismWeb.WebhooksLiveTest do
 
       render_submit(view, "submit", %{
         "name" => name,
-        "target_ref" => "reagent:local.hook-target",
+        "target_ref" => "r:local.hook-target",
         "profile_id" => profile_id,
         "accept_replays" => "on",
-        "input_template" => "{}"
+        "function" => "api#run",
+        "args_template" => "{}"
       })
 
       assert :sys.get_state(view.pid).socket.assigns.form_error ==
-               "Choose one of the target component's grants."
+               "Choose one of the target reagent's grants."
 
       assert {:ok, []} =
                Arca.PendingConfirmations.list_open(Sanctum.Context.actor(ctx), ctx.user_id)
@@ -153,7 +188,7 @@ defmodule PrismWeb.WebhooksLiveTest do
       assert {:error, :not_found} = Sanctum.Webhook.get(ctx, name)
     end
 
-    test "the profile is picked from the target component's grants",
+    test "the profile is picked from the target reagent's grants",
          %{view: view, profile_id: profile_id} do
       render_click(view, "toggle_create")
 
@@ -161,13 +196,13 @@ defmodule PrismWeb.WebhooksLiveTest do
       refute has_element?(view, ~s(#webhook-form input[name="profile_id"]))
 
       view
-      |> form("#webhook-form", %{"target_ref" => "reagent:local.hook-target"})
+      |> form("#webhook-form", %{"target_ref" => "r:local.hook-target"})
       |> render_change()
 
       assert options(view) == [{"", "Choose a grant"}, {profile_id, "default (#{profile_id})"}]
 
       view
-      |> form("#webhook-form", %{"target_ref" => "reagent:local.not-installed"})
+      |> form("#webhook-form", %{"target_ref" => "r:local.not-installed"})
       |> render_change()
 
       assert options(view) == [{"", "No grant to choose"}]
@@ -186,22 +221,22 @@ defmodule PrismWeb.WebhooksLiveTest do
       }
 
       {:ok, _} =
-        Compendium.Registry.publish_bytes(ctx, Cyfr.Test.Guests.wasm(:reagent), %{
+        Compendium.Registry.publish_bytes(ctx, Cyfr.Test.Guests.wasm(), %{
           name: "listed-target",
           version: "0.1.0",
-          type: "reagent",
           description: "webhook target"
-        })
+        }, unit_files: @wit)
 
       profile_id =
-        Sanctum.Test.ConsentFixtures.bindable_profile(ctx, "reagent:local.listed-target")
+        Sanctum.Test.ConsentFixtures.bindable_profile(ctx, "r:local.listed-target")
 
       name = "listed-hook-#{System.unique_integer([:positive])}"
 
       {:ok, _} =
         Sanctum.TestContext.create_webhook(ctx, %{
           name: name,
-          target_ref: "reagent:local.listed-target",
+          target_ref: "r:local.listed-target",
+          function: "api#run",
           profile_id: profile_id,
           timestamp_header: "x-cyfr-timestamp",
           idempotency_key_header: "x-cyfr-delivery"

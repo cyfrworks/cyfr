@@ -8,8 +8,8 @@ defmodule PrismWeb.VaultLiveTest do
   operator OAuth client credentials on the Vault page.
 
   The create form makes an entry of whatever the person names, with no
-  component installed: a kind it makes, an optional label the installed
-  components' providers suggest, fields under any name, and a destination.
+  entry installed: a kind it makes, an optional label the installed
+  entries' providers suggest, fields under any name, and a destination.
   A needs list that cannot be read suggests less and blocks nothing. Each
   row names the grants that bind its entry, or says nothing uses it, and
   says once when those grants cannot be read.
@@ -25,27 +25,27 @@ defmodule PrismWeb.VaultLiveTest do
 
   import Prima.Test.Wait
 
-  # A component of the seated athanor naming `needs` (need name => type),
+  # A reagent of the seated athanor naming `needs` (need name => type),
   # registered as an installed one is.
-  defp install_needs!(name, needs), do: register!("reagent", name, "1.0.0", needs(needs))
+  defp install_needs!(name, needs), do: register!(name, "1.0.0", needs(needs))
 
-  # A component release registered in the seated athanor as an installed
+  # A reagent release registered in the seated athanor as an installed
   # one is, its manifest naming itself.
-  defp register!(type, name, version, manifest) do
+  defp register!(name, version, manifest) do
     Cyfr.Test.SeedBundle.isolate!()
 
     manifest =
       Map.merge(manifest, %{
         "name" => name,
-        "type" => type,
         "version" => version,
         "publisher" => "local"
       })
 
     {:ok, _} =
-      Arca.Test.UnitFixtures.ship_and_register!(seed_ctx(), type, "local", name, version,
+      Arca.Test.UnitFixtures.ship_and_register!(seed_ctx(), "r", "local", name, version,
         manifest: manifest,
-        wasm: Cyfr.Test.Guests.wasm(type)
+        wasm: Cyfr.Test.Guests.wasm(),
+        files: Cyfr.Test.Guests.wit_files()
       )
 
     :ok
@@ -215,7 +215,7 @@ defmodule PrismWeb.VaultLiveTest do
     render_click(view, "show_add", %{"mode" => "fields"})
 
     # The person types the destination: no host is offered, and a
-    # component reading the value is off until they turn it on.
+    # reagent reading the value is off until they turn it on.
     hosts = ~s(#vault-create-form input[name="destination_hosts"])
     assert has_element?(view, hosts <> "[required]")
     refute view |> element(hosts) |> render() =~ ~r/value="[^"]+"/
@@ -259,11 +259,11 @@ defmodule PrismWeb.VaultLiveTest do
 
     assert disclosed.attach_only == false
 
-    # Each row says where its entry goes, and whether components may read it.
+    # Each row says where its entry goes, and whether reagents may read it.
     html = render(view)
     assert html =~ "https://api.example.com · /v1/"
     assert html =~ "https://db.example.com:8443"
-    assert has_element?(view, ~s([data-test="entry-disclosure"]), "never handed to a component")
+    assert has_element?(view, ~s([data-test="entry-disclosure"]), "never handed to a reagent")
 
     # An attach-only entry's row, and the form's disclosure choice, say what
     # happens to the value instead: CYFR attaches it.
@@ -278,17 +278,17 @@ defmodule PrismWeb.VaultLiveTest do
     assert view |> element("#vault-create-form") |> render() =~
              "CYFR attaches it to requests bound for the entry&#39;s destination"
 
-    assert has_element?(view, ~s([data-test="entry-disclosure"]), "disclosed: components read it")
+    assert has_element?(view, ~s([data-test="entry-disclosure"]), "disclosed: reagents read it")
     Cyfr.Test.Sandbox.end_views()
   end
 
   describe "the create form" do
-    test "the form creates an entry with no component installed", %{conn: conn} do
+    test "the form creates an entry with no reagent installed", %{conn: conn} do
       Cyfr.Test.SeedBundle.isolate!()
       user = test_user()
       conn = log_in_user(conn, user)
       ctx = seated_ctx(user)
-      assert {:ok, %{components: []}} = PrismWeb.Ops.call_tool(ctx, "component/list", %{})
+      assert {:ok, %{entries: []}} = PrismWeb.Ops.call_tool(ctx, "entry/list", %{})
 
       {view, _html} = mount_athanor(conn, "/vault")
       render_click(view, "show_add", %{"mode" => "fields"})
@@ -326,7 +326,7 @@ defmodule PrismWeb.VaultLiveTest do
       assert render(view) =~ "Entry created."
     end
 
-    test "the label is optional and suggests the installed components' providers",
+    test "the label is optional and suggests the installed entries' providers",
          %{conn: conn} do
       user = test_user()
       conn = log_in_user(conn, user)
@@ -407,9 +407,9 @@ defmodule PrismWeb.VaultLiveTest do
       ctx = seated_ctx(user)
       {view, _html} = mount_athanor(conn, "/vault")
 
-      # The component list cannot be read, then the plans meet a store that
+      # The entry list cannot be read, then the plans meet a store that
       # cannot answer: the form is drawn whole each time, suggesting nothing.
-      for table <- ~w(components vault_entries) do
+      for table <- ~w(entries vault_entries) do
         {_html, _log} =
           ExUnit.CaptureLog.with_log(fn ->
             hide_table!(table)
@@ -426,14 +426,14 @@ defmodule PrismWeb.VaultLiveTest do
       end
 
       # An entry is made from the form drawn while nothing could be read.
-      hide_table!("components")
+      hide_table!("entries")
 
       {_html, _log} =
         ExUnit.CaptureLog.with_log(fn ->
           render_click(view, "show_add", %{"mode" => "fields"})
         end)
 
-      restore_table!("components")
+      restore_table!("entries")
 
       made =
         create_confirmed!(view, ctx, %{
@@ -604,11 +604,11 @@ defmodule PrismWeb.VaultLiveTest do
       ctx = seated_ctx(user)
       grok = entry!(ctx, "My xAI key")
       other = entry!(ctx, "Spare xAI key")
-      grant!(ctx, grok, "catalyst:local.grok", "default")
-      grant!(ctx, grok, "catalyst:local.grok", "work")
-      grant!(ctx, grok, "reagent:local.chat", "default")
-      grant!(ctx, grok, "reagent:local.gone", "default", "revoked")
-      grant!(ctx, other, "reagent:local.waiting", "default", "needs_consent")
+      grant!(ctx, grok, "r:local.grok", "default")
+      grant!(ctx, grok, "r:local.grok", "work")
+      grant!(ctx, grok, "r:local.chat", "default")
+      grant!(ctx, grok, "r:local.gone", "default", "revoked")
+      grant!(ctx, other, "r:local.waiting", "default", "needs_consent")
 
       {view, _html} = mount_athanor(conn, "/vault")
 
@@ -652,7 +652,7 @@ defmodule PrismWeb.VaultLiveTest do
       ctx = seated_ctx(user)
       bound = entry!(ctx, "Bound key")
       unused = entry!(ctx, "Unused key")
-      grant!(ctx, bound, "catalyst:local.grok", "default")
+      grant!(ctx, bound, "r:local.grok", "default")
       {view, _html} = mount_athanor(conn, "/vault")
       assert texts(view, row(bound) <> ~s( [data-test="entry-use"])) == ["Used by grok"]
 

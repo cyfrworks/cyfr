@@ -19,8 +19,14 @@ defmodule PrismWeb.WebhooksLive do
   own, and the page repeats the change once its record is confirmed,
   wherever the person proved it.
 
-  The form picks that profile from the target component's own grants
+  The form picks that profile from the target reagent's own grants
   (`profile.list`), so the person never types an id.
+
+  A webhook calls one function of its target reagent: the form names the
+  function and the arguments template, a JSON object read strictly as the
+  text first enters CYFR (`PrismWeb.Ops.read_call/2`). A function with a
+  parameter named `webhook` receives the delivery there, so the template
+  may not name it; one that names it is refused here and saves nothing.
 
   A delivery's run stands on the grant of the profile the webhook names:
   creating the webhook on this page is the person's decision that
@@ -68,7 +74,8 @@ defmodule PrismWeb.WebhooksLive do
      |> assign(:form_accept_replays, false)
      |> assign(:form_description, "")
      |> assign(:form_rate_limit, "")
-     |> assign(:form_input_template, "{}")
+     |> assign(:form_function, "")
+     |> assign(:form_args_template, "{}")
      |> assign(:form_error, nil)
      |> assign(:new_secret, nil)}
   end
@@ -148,7 +155,8 @@ defmodule PrismWeb.WebhooksLive do
          )
          |> assign(:form_description, hook[:description] || "")
          |> assign(:form_rate_limit, hook[:rate_limit] || "")
-         |> assign(:form_input_template, encode_template_for_form(hook[:input_template]))
+         |> assign(:form_function, hook[:function] || "")
+         |> assign(:form_args_template, encode_template_for_form(hook[:args_template]))
          |> assign(:form_error, nil)
          |> assign(:new_secret, nil)}
     end
@@ -186,14 +194,15 @@ defmodule PrismWeb.WebhooksLive do
      |> assign(:form_accept_replays, params["accept_replays"] == "on")
      |> assign(:form_description, params["description"] || socket.assigns.form_description)
      |> assign(:form_rate_limit, params["rate_limit"] || socket.assigns.form_rate_limit)
+     |> assign(:form_function, params["function"] || socket.assigns.form_function)
      |> assign(
-       :form_input_template,
-       params["input_template"] || socket.assigns.form_input_template
+       :form_args_template,
+       params["args_template"] || socket.assigns.form_args_template
      )}
   end
 
   def handle_event("submit", params, socket) do
-    with {:ok, template_map} <- decode_template_param(params["input_template"]),
+    with {:ok, template_map} <- args_template(params),
          :ok <- offered_profile(socket, params) do
       if socket.assigns.editing_name do
         submit_update(socket, params, template_map)
@@ -295,8 +304,9 @@ defmodule PrismWeb.WebhooksLive do
     %{
       "name" => params["name"],
       "target_ref" => params["target_ref"],
+      "function" => params["function"],
       "profile_id" => default_or_value(params["profile_id"]),
-      "input_template" => template_map,
+      "args_template" => template_map,
       "signature_header" => default_or_value(params["signature_header"]),
       "timestamp_header" => default_or_value(params["timestamp_header"]),
       "idempotency_key_header" => default_or_value(params["idempotency_key_header"]),
@@ -333,27 +343,28 @@ defmodule PrismWeb.WebhooksLive do
     |> assign(:form_accept_replays, false)
     |> assign(:form_description, "")
     |> assign(:form_rate_limit, "")
-    |> assign(:form_input_template, "{}")
+    |> assign(:form_function, "")
+    |> assign(:form_args_template, "{}")
     |> assign(:form_error, nil)
   end
 
   defp blank?(value), do: is_nil(value) or value == ""
 
-  defp decode_template_param(nil), do: {:ok, %{}}
-  defp decode_template_param(""), do: {:ok, %{}}
+  # The function and its arguments template as a call names them, read
+  # strictly; the template may not name `webhook`, the parameter a
+  # delivery fills.
+  defp args_template(params) do
+    case read_call(params["function"], params["args_template"] || "") do
+      {:ok, %{"args" => %{"webhook" => _}}} ->
+        {:error,
+         "The arguments template may not name webhook: a function with that parameter " <>
+           "receives the delivery there."}
 
-  defp decode_template_param(json) when is_binary(json) do
-    case Jason.decode(json) do
-      {:ok, %{} = map} ->
-        if Map.has_key?(map, "_webhook"),
-          do: {:error, "input_template must not contain reserved key '_webhook'"},
-          else: {:ok, map}
+      {:ok, %{"args" => args}} ->
+        {:ok, args}
 
-      {:ok, _} ->
-        {:error, "input_template must be a JSON object"}
-
-      {:error, _} ->
-        {:error, "input_template is not valid JSON"}
+      {:error, _sentence} = refused ->
+        refused
     end
   end
 
@@ -362,9 +373,9 @@ defmodule PrismWeb.WebhooksLive do
   defp encode_template_for_form(other) when is_binary(other), do: other
   defp encode_template_for_form(_), do: "{}"
 
-  # The target component's grants a delivery can stand on: its active
+  # The target reagent's grants a delivery can stand on: its active
   # profiles, read when the target is named. A target that names no
-  # component, or one never granted, offers none.
+  # reagent, or one never granted, offers none.
   defp load_profiles(socket, target_ref),
     do: assign(socket, :profiles, offered_profiles(socket, target_ref))
 
@@ -384,7 +395,7 @@ defmodule PrismWeb.WebhooksLive do
 
     if params["profile_id"] in offered,
       do: :ok,
-      else: {:error, "Choose one of the target component's grants."}
+      else: {:error, "Choose one of the target reagent's grants."}
   end
 
   defp profile_option(%{label: label, id: id}) when is_binary(label) and label != "",
@@ -487,14 +498,25 @@ defmodule PrismWeb.WebhooksLive do
               />
             </div>
             <div>
-              <label class="block text-xs text-gray-500 uppercase mb-1">Target component</label>
+              <label class="block text-xs text-gray-500 uppercase mb-1">Target reagent</label>
               <.input
                 name="target_ref"
                 value={@form_target_ref}
                 required
-                placeholder="f:local.handle-github-push"
+                placeholder="r:local.handle-github-push"
               />
             </div>
+          </div>
+
+          <div>
+            <label class="block text-xs text-gray-500 uppercase mb-1">Function</label>
+            <.input
+              name="function"
+              value={@form_function}
+              required
+              placeholder="api#on-push"
+              class="font-mono"
+            />
           </div>
 
           <div>
@@ -516,8 +538,8 @@ defmodule PrismWeb.WebhooksLive do
               </option>
             </select>
             <p class="text-xs text-gray-600 mt-1">
-              Deliveries run under this grant of the target component. Name the target first;
-              a component never granted has none, so grant it from its page.
+              Deliveries run under this grant of the target reagent. Name the target first;
+              a reagent never granted has none, so grant it from its page.
             </p>
           </div>
 
@@ -593,14 +615,15 @@ defmodule PrismWeb.WebhooksLive do
 
           <div>
             <label class="block text-xs text-gray-500 uppercase mb-1">
-              Input template (JSON object) — merged into the component invocation alongside the request envelope under the reserved key <code>_webhook</code>.
+              Arguments template (JSON object) — the function's arguments for every delivery. A function with a parameter named <code>webhook</code>
+              receives the delivery there, so the template may not name it.
             </label>
             <textarea
-              name="input_template"
+              name="args_template"
               rows="6"
               class="w-full rounded-lg bg-gray-800 border border-gray-700 px-4 py-2 text-sm text-white font-mono focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
               phx-debounce="250"
-            >{@form_input_template}</textarea>
+            >{@form_args_template}</textarea>
           </div>
 
           <.button type="submit">
@@ -619,6 +642,7 @@ defmodule PrismWeb.WebhooksLive do
           <:col :let={hook} label="Name">{hook[:name] || "-"}</:col>
           <:col :let={hook} label="Target">
             <code class="text-xs text-gray-300">{hook[:target_ref] || "-"}</code>
+            <code :if={hook[:function]} class="block text-xs text-gray-500">{hook[:function]}</code>
           </:col>
           <:col :let={hook} label="URL">
             <code class="text-xs text-blue-300 break-all">{display_url(hook)}</code>

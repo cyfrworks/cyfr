@@ -39,12 +39,14 @@ defmodule PrismWeb.ApiKeysLiveTest do
     refute html =~ "Grant all"
     refute has_element?(view, ~s(select[name="type"]))
 
-    assert checked(view) == ["execute", "component_read", "storage_read"]
+    assert checked(view) == ["execute", "entry_read", "storage_read"]
 
-    view |> element(~s(button[phx-value-preset="Build components"])) |> render_click()
+    # The preset that builds: Sanctum's own name for it.
+    [_run, {build, _scopes} | _rest] = Sanctum.ApiKey.presets()
+    view |> element(~s(button[phx-value-preset="#{build}"])) |> render_click()
 
     assert checked(view) ==
-             ["execute", "component_read", "storage_read", "component_manage", "storage_write"]
+             ["execute", "entry_read", "storage_read", "entry_manage", "storage_write"]
 
     view |> element(~s(button[phx-value-preset="Manage keys and webhooks"])) |> render_click()
     assert checked(view) == ["admin"]
@@ -52,7 +54,7 @@ defmodule PrismWeb.ApiKeysLiveTest do
     view |> element(~s(input[phx-value-scope="execute"])) |> render_click()
     assert checked(view) == ["execute", "admin"]
 
-    render_submit(view, "create", %{"name" => "narrow", "tools" => "c:local.ship, r:local.fetch"})
+    render_submit(view, "create", %{"name" => "narrow", "tools" => "r:local.ship, t:local.fetch"})
 
     assert [%{ref: ref, operation: "key.create"}] =
              Arca.PendingConfirmations.list_open(Sanctum.Context.actor(ctx), ctx.user_id)
@@ -67,11 +69,11 @@ defmodule PrismWeb.ApiKeysLiveTest do
     )
 
     assert {:ok,
-            %{scope: ["execute", "admin"], tools: ["catalyst:local.ship", "reagent:local.fetch"]}} =
+            %{scope: ["execute", "admin"], tools: ["r:local.ship", "t:local.fetch"]}} =
              Sanctum.ApiKey.get(ctx, "narrow")
 
     wait_until(
-      fn -> render(view) =~ "catalyst:local.ship, reagent:local.fetch" end,
+      fn -> render(view) =~ "r:local.ship, t:local.fetch" end,
       2_000,
       "the key's row"
     )

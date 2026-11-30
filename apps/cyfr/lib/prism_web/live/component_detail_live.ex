@@ -189,9 +189,9 @@ defmodule PrismWeb.ComponentDetailLive do
 
   # The run form names a function and its arguments, a JSON object keyed
   # by parameter name; an empty box runs the function with none. The
-  # arguments are read strictly, as text first entering CYFR: text that is
-  # not JSON, a member repeated in any object, or anything but an object
-  # is told here and runs nothing. A run that completes shows its result
+  # arguments are read strictly, as text first entering CYFR
+  # (`PrismWeb.Ops.read_call/2`): text that is not JSON, a member repeated
+  # in any object, or anything but an object is told here and runs nothing. A run that completes shows its result
   # on the page, whatever the result says; the run is also on Executions.
   #
   # The run is made off the page's event and run to its end (`run/2`): a
@@ -205,7 +205,7 @@ defmodule PrismWeb.ComponentDetailLive do
   def handle_event("execute", %{"function" => function, "args" => args}, socket) do
     socket = assign(socket, function: function, args: args)
 
-    case call(function, args) do
+    case read_call(function, args) do
       {:ok, call} ->
         {:noreply, run(socket, Map.put(call, "reference", socket.assigns.ref))}
 
@@ -365,44 +365,6 @@ defmodule PrismWeb.ComponentDetailLive do
   def handle_info(msg, socket) do
     Prima.LoggerContext.unexpected(__MODULE__, msg, :debug)
     {:noreply, socket}
-  end
-
-  # The call the form names: its function and its arguments read
-  # strictly (`Prima.Json.decode_strict!/1`), then held to the call
-  # document's grammar (`Prima.Call.new/2`).
-  defp call(function, text) do
-    with {:ok, args} <- args(text) do
-      case Prima.Call.new(function, args) do
-        {:ok, call} -> {:ok, call}
-        {:error, :function} -> {:error, "Choose one of the reagent's functions to run."}
-      end
-    end
-  end
-
-  defp args(text) do
-    case String.trim(text) do
-      "" -> {:ok, %{}}
-      text -> strict(text)
-    end
-  end
-
-  defp strict(text) do
-    case Prima.Json.decode_strict!(text) do
-      %{} = object ->
-        {:ok, object}
-
-      _other ->
-        {:error,
-         "The arguments must be a JSON object keyed by parameter name, " <>
-           "such as {\"city\": \"Lisbon\"}."}
-    end
-  rescue
-    Jason.DecodeError ->
-      {:error, "The arguments are not valid JSON."}
-
-    # `Prima.Json` names the repeat and its path: "repeated member at /city".
-    error in ArgumentError ->
-      {:error, "The arguments have a #{error.message}: write each member once."}
   end
 
   defp result_json(result), do: Jason.encode!(result, pretty: true)
