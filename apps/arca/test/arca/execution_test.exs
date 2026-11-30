@@ -679,6 +679,58 @@ defmodule Arca.ExecutionTest do
       assert_settled(tree, settled)
     end
 
+    test "a run with nothing open under it settles nothing, and so does an id no row has" do
+      Arca.Test.Actor.athanor!()
+
+      {:ok, %{execution: root}} =
+        admit_node(%{id: "exec_root_#{System.unique_integer([:positive])}", origin: :programmatic},
+          reservation: %{budget_id: "bgt_#{System.unique_integer([:positive])}", cap: 4}
+        )
+
+      assert {:ok, %{status: "completed", settled: []}} =
+               Execution.record_end(
+                 Arca.Test.Actor.local(),
+                 root.id,
+                 "completed",
+                 %{completed_at: DateTime.utc_now(), duration_ms: 5},
+                 root.current_attempt,
+                 Arca.Test.Actor.stored()
+               )
+
+      assert {:ok, []} =
+               Arca.Repo.transaction(fn ->
+                 Execution.settle_descendants!(Arca.Test.Actor.local(), "exec_no_such_parent")
+               end)
+    end
+
+    test "an end whose settlement the store cannot complete ends nothing: the run and its " <>
+           "descendants stand, with their charges" do
+      Arca.Test.Actor.athanor!()
+      tree = tree!()
+      before = Enum.map([tree.root.id, tree.child.id, tree.grandchild.id], &node_state/1)
+
+      # Rolled back with the sandbox; renamed back before the rows are read.
+      Arca.Repo.query!("ALTER TABLE budget_charges RENAME TO budget_charges_unreadable")
+
+      assert {:error, _unreadable} =
+               Execution.record_end(
+                 Arca.Test.Actor.local(),
+                 tree.root.id,
+                 "cancelled",
+                 %{completed_at: DateTime.utc_now(), duration_ms: 5},
+                 tree.root.current_attempt,
+                 Arca.Test.Actor.stored()
+               )
+
+      Arca.Repo.query!("ALTER TABLE budget_charges_unreadable RENAME TO budget_charges")
+
+      assert Enum.map([tree.root.id, tree.child.id, tree.grandchild.id], &node_state/1) == before
+      assert Enum.map(charges(tree.budget_id), & &1.holder_execution_id) |> Enum.sort() ==
+               Enum.sort([tree.child.id, tree.grandchild.id])
+
+      assert charged(tree.budget_id) == 2
+    end
+
     test "a lapse fails every open descendant and gives back its charge in its write" do
       Arca.Test.Actor.athanor!()
       tree = tree!()

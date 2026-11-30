@@ -132,6 +132,7 @@ defmodule Cyfr.ParentEndTest do
     for id <- [formula_id, grandchild_id, sibling_id], do: assert(ended(ctx, id) == @settled)
 
     assert_stopped(runner, tree)
+    assert tree(root_id) == Enum.sort(tree)
     assert_budget(ctx, authority, [], children)
     assert {:root, {:error, _cancelled}} = await_root(root)
   end
@@ -185,6 +186,7 @@ defmodule Cyfr.ParentEndTest do
         do: assert(%{status: "completed", attempt: {"completed", "ok"}} = ended(ctx, id))
 
     assert_stopped(runner_of(ctx, root_id), [root_id, formula_id, lost_id | spawned])
+    assert tree(root_id) == Enum.sort([root_id, formula_id, lost_id | spawned])
     assert_budget(ctx, authority, [], children)
   end
 
@@ -278,6 +280,7 @@ defmodule Cyfr.ParentEndTest do
 
     assert_stopped(runner, [root_id, formula_id])
     assert children_of(formula_id) == []
+    assert tree(root_id) == Enum.sort([root_id, formula_id])
     assert_budget(ctx, authority, [], children)
     assert {:root, {:error, _cancelled}} = await_root(root)
   end
@@ -317,6 +320,7 @@ defmodule Cyfr.ParentEndTest do
     release_held!()
 
     assert_stopped(runner, [root_id, child_id])
+    assert tree(root_id) == Enum.sort([root_id, child_id])
     assert ended(ctx, child_id) == @settled
     assert_budget(ctx, authority, [], children)
     assert {:root, {:error, _cancelled}} = await_root(root)
@@ -362,6 +366,7 @@ defmodule Cyfr.ParentEndTest do
     TwoServices.release!(close)
     assert {:root, {:error, _cancelled}} = await_root(root)
     assert_stopped(runner, [root_id, child_id])
+    assert tree(root_id) == Enum.sort([root_id, child_id])
     assert_budget(ctx, authority, [], children)
   end
 
@@ -407,6 +412,7 @@ defmodule Cyfr.ParentEndTest do
     Enum.each(held, &TwoServices.release!/1)
 
     assert_stopped(runner, [root_id, child_id])
+    assert tree(root_id) == Enum.sort([root_id, child_id])
     assert ended(ctx, child_id) == @settled
     assert_budget(ctx, authority, [], children)
     assert {:root, {:error, _cancelled}} = await_root(root)
@@ -690,6 +696,15 @@ defmodule Cyfr.ParentEndTest do
   defp children_of(parent_id) do
     from(e in Arca.Schemas.Execution, where: e.parent_execution_id == ^parent_id, select: e.id)
     |> Arca.Repo.all()
+  end
+
+  # Every execution of the tree under `root_id`, the root's own row among
+  # them: a stop is checked against the whole tree, so a row the test did
+  # not expect is seen.
+  defp tree(root_id) do
+    from(e in Arca.Schemas.Execution, where: e.root_execution_id == ^root_id, select: e.id)
+    |> Arca.Repo.all()
+    |> Enum.sort()
   end
 
   defp runner_of(ctx, id),
