@@ -85,10 +85,10 @@ defmodule Aqua.Intents do
   def validate(%{"kind" => "ui.schedule.focus"} = obj),
     do: focus_intent(obj, "id", "sched_", &"/schedules?id=#{&1}")
 
-  def validate(%{"kind" => "ui.component.focus"} = obj) do
+  def validate(%{"kind" => "ui.entry.focus"} = obj) do
     with {:ok, ref} <- string_field(obj, "ref"),
-         :ok <- component_focus_ref(ref) do
-      {:ok, %{kind: "navigate", to: "/components/#{URI.encode(ref, &URI.char_unreserved?/1)}"}}
+         :ok <- entry_focus_ref(ref) do
+      {:ok, %{kind: "navigate", to: "/compendium/#{URI.encode(ref, &URI.char_unreserved?/1)}"}}
     end
   end
 
@@ -155,13 +155,13 @@ defmodule Aqua.Intents do
     |> String.trim_trailing("\n")
   end
 
-  # Accept a full component ref (`type:ns.name:version`), validated by
+  # Accept an entry's reference (`r:publisher.name:version`), validated by
   # its owner, or a bare dotted name.
 
-  defp component_focus_ref(ref) do
+  defp entry_focus_ref(ref) do
     case Prima.ComponentRef.parse(ref) do
       {:ok, _} -> :ok
-      {:error, _} -> check_id_shape(ref, "ui.component.focus", "ref")
+      {:error, _} -> check_id_shape(ref, "ui.entry.focus", "ref")
     end
   end
 

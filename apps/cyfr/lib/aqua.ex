@@ -19,9 +19,9 @@ defmodule Aqua do
   - `Aqua.Launch` — the one dispatcher of a launch, run as a person.
   - `Aqua.Prompt` — the one composer of the system prompt, from the
     resolved agent and the turn's pinned authority.
-  - `Aqua.Hands` — the pseudo-tools that run on the bundled catalysts, and
+  - `Aqua.Hands` — the pseudo-tools that run on the bundled reagents, and
     the console intents (`Aqua.Intents`).
-  - `Aqua.AgentConfig` — the soul's and the crew's definitions and their catalysts;
+  - `Aqua.AgentConfig` — the soul's and the crew's definitions;
     `Aqua.Roster` — who is on its threads.
   - `Aqua.Models` — what a model can do, the model listing, an agent's
     brain options, whether each agent's brain is ready and what is known

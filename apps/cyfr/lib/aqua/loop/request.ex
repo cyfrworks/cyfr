@@ -16,7 +16,7 @@ defmodule Aqua.Loop.Request do
   key spells, as its server lists it, when every harness carries it
   (`tools/2`); the `ui` event and `request_setup` are always offered.
 
-  The messages are the projection shaped for the contract, each row in
+  The messages are the projection shaped for the chat grammar (`Prima.Model`), each row in
   the words `Aqua.Reader` reads it in: what the reading agent said and the
   tool calls of one step are one `assistant` message with the stored
   typed blocks; what is said to it is a `user` message. A request the
@@ -42,8 +42,9 @@ defmodule Aqua.Loop.Request do
     "files" => %{
       "description" =>
         "File operations on the athanor's files. Use action=read to view files (returns line-numbered content), " <>
-          "write to create or overwrite, edit to apply line edits, search for a glob, grep for a regex, " <>
-          "tree or list to browse, delete to remove.",
+          "write to create or overwrite, edit to apply line edits, search for a glob, grep for text " <>
+          "(its case ignored), list for the paths directly under a directory, tree to draw a " <>
+          "directory as a tree, delete to remove.",
       "properties" => %{
         "path" => %{
           "type" => "string",
@@ -75,13 +76,13 @@ defmodule Aqua.Loop.Request do
         "base_path" => %{"type" => "string", "description" => "Directory to search in (search)"},
         "pattern" => %{
           "type" => "string",
-          "description" => "Glob (search) or regex (grep) pattern"
+          "description" => "Glob (search) or text to find, its case ignored (grep)"
         },
         "include" => %{
           "type" => "string",
           "description" => "File filter glob, e.g. '*.rs' (grep)"
         },
-        "depth" => %{"type" => "integer", "description" => "Max depth (tree/list, default 3)"}
+        "depth" => %{"type" => "integer", "description" => "Max depth (tree, default 3)"}
       },
       "required" => ["action"]
     },
@@ -97,11 +98,16 @@ defmodule Aqua.Loop.Request do
     "http" => %{
       "description" =>
         "Outbound HTTP. read fetches a page as markdown, links lists a page's links, metadata its title and " <>
-          "description; get/head/options/post/put/patch/delete are the raw methods.",
+          "description, head its status and headers; get/options/post/put/patch/delete are the raw " <>
+          "methods, whose answer gives the status, the headers as name and value pairs and the body " <>
+          "as text (as base64, with body-encoding, when it is not text).",
       "properties" => %{
         "url" => %{"type" => "string", "description" => "URL to fetch"},
-        "headers" => %{"type" => "object", "description" => "Custom HTTP headers"},
-        "body" => %{"type" => "string", "description" => "Request body (post/put/patch)"},
+        "headers" => %{
+          "type" => "object",
+          "description" => "Custom HTTP headers, each a name and its text value"
+        },
+        "body" => %{"type" => "string", "description" => "Request body as text (post/put/patch)"},
         "max" => %{
           "type" => "integer",
           "description" => "Most links to return (links, default 500)"
@@ -111,15 +117,17 @@ defmodule Aqua.Loop.Request do
     },
     "request_setup" => %{
       "description" =>
-        "Open the setup form for a component that needs configuration (a key, a policy). " <>
-          "The person sees an inline form; nothing runs.",
+        "Open the setup form for a reagent or a tincture that needs configuration (a key, " <>
+          "a policy). The person sees an inline form; nothing runs.",
       "properties" => %{
-        "component_ref" => %{
+        "entry_ref" => %{
           "type" => "string",
-          "description" => "Component reference, type:publisher.name:version"
+          "description" =>
+            "The entry's reference, its kind first: r:publisher.name for a reagent, " <>
+              "t:publisher.name for a tincture"
         }
       },
-      "required" => ["action", "component_ref"]
+      "required" => ["action", "entry_ref"]
     }
   }
 
@@ -142,7 +150,7 @@ defmodule Aqua.Loop.Request do
             "ui.activity.focus",
             "ui.execution.focus",
             "ui.schedule.focus",
-            "ui.component.focus",
+            "ui.entry.focus",
             "ui.tincture.focus",
             "ui.mcp_server.focus"
           ]
@@ -176,7 +184,7 @@ defmodule Aqua.Loop.Request do
 
   @doc """
   The tools a turn offers, from the member's offered set
-  (`t:Aqua.Offered.t/0`), as the contract's `tools` list, and each
+  (`t:Aqua.Offered.t/0`), as the chat grammar's `tools` list, and each
   outside entry not handed with why (`t:unhanded/0`). `opts`:
   `:external` (the outside servers' tools the turn may hand, as `%{name,
   description, input_schema}`, `name` the entry's key), `:accounts` (the
@@ -323,12 +331,12 @@ defmodule Aqua.Loop.Request do
       end
 
     head =
-      "The account the launched app's own calls use, by the name its grant binds it under; " <>
-        "omit `connection` for its default account."
+      "The account the launched reagent's own calls use, by the name its grant binds it " <>
+        "under; omit `connection` for its default account."
 
     case listed ++ rest do
-      [] -> head <> " No app binds a named account."
-      apps -> head <> " Apps with named accounts: " <> Enum.join(apps, "; ") <> "."
+      [] -> head <> " No reagent binds a named account."
+      apps -> head <> " Reagents with named accounts: " <> Enum.join(apps, "; ") <> "."
     end
   end
 
@@ -446,7 +454,7 @@ defmodule Aqua.Loop.Request do
 
   @doc """
   The output ceiling a request asks for under `caps`: the caller's, else
-  the catalyst's default, else the contract's, never past the model's
+  the brain's default, else the grammar's, never past the model's
   own ceiling.
   """
   @spec max_tokens(map(), pos_integer() | nil) :: pos_integer()
@@ -457,7 +465,7 @@ defmodule Aqua.Loop.Request do
   end
 
   @doc """
-  The projection shaped for the contract, each row as `reading` reads it
+  The projection shaped for the chat grammar, each row as `reading` reads it
   (`t:Aqua.Reader.reading/0`). Every row the request carries that holds a
   file the person deleted (the reading's `removed`) is named in one block
   beside the initiating message's own. `opts`: `:excerpt` (the room

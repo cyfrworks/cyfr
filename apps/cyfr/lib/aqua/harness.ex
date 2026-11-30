@@ -4,7 +4,7 @@
 defmodule Aqua.Harness do
   @moduledoc """
   The boundary between the thread engine (`Aqua.Loop`) and what answers a
-  turn: a model through a catalyst (`Aqua.Harness.Api`), or a program
+  turn: a model through a brain reagent (`Aqua.Harness.Api`), or a program
   (`Aqua.Harness.Program`). Every turn but one a page's call opened has
   one, and the engine never asks which it holds.
   The engine keeps the fence, the intake, the reading of rows, every
@@ -109,7 +109,7 @@ defmodule Aqua.Harness do
   @doc """
   The harness of a turn, the one place that picks it from the turn's pin:
   a program row's turn is the program's, and every other turn's is the
-  model's through its catalyst (`Aqua.Harness.Api`). A test build may
+  model's through its brain reagent (`Aqua.Harness.Api`). A test build may
   stand a harness of its own in for the program's
   (`Prima.TestSeam.value/2`), to show that the engine holds for a harness
   it does not know.

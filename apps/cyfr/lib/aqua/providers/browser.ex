@@ -651,7 +651,7 @@ defmodule Aqua.Providers.Browser do
   end
 
   # A person at a screen, or a running turn of theirs that made the call
-  # itself: a component a turn started, a key and a frame reach nothing.
+  # itself: a reagent a turn started, a key and a frame reach nothing.
   defp person_or_turn(%Context{plane: :guest} = ctx, args),
     do: Opus.Browser.turn(Opus.Browser.caller(ctx, args)) |> refused()
 
