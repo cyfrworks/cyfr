@@ -41,8 +41,11 @@ defmodule Compendium.Registry.ClientSyncTest do
   defp restore_env(app, key, nil), do: Application.delete_env(app, key)
   defp restore_env(app, key, value), do: Application.put_env(app, key, value)
 
-  defp json_resp(conn, status, body) do
-    conn
+  defp json_resp(conn, status, body, headers \\ []) do
+    headers
+    |> Enum.reduce(conn, fn [name, value], conn ->
+      Plug.Conn.put_resp_header(conn, name, value)
+    end)
     |> Plug.Conn.put_resp_header("content-type", "application/json")
     |> Plug.Conn.resp(status, Jason.encode!(body))
   end
@@ -95,7 +98,7 @@ defmodule Compendium.Registry.ClientSyncTest do
       assert {:ok, _} =
                Client.deprecate_component(
                  "stripe.com",
-                 "reagent",
+                 "r",
                  "api-v2",
                  "1.2.3-beta+abc",
                  "legacy",
@@ -105,14 +108,14 @@ defmodule Compendium.Registry.ClientSyncTest do
       # `+` in a semver build tag is reserved, so it escapes; everything a
       # real slug/name/version uses is unreserved and survives verbatim.
       assert_received {:request, "POST",
-                       "/v1/components/stripe.com/reagent/api-v2/1.2.3-beta%2Babc/deprecate"}
+                       "/v1/entries/stripe.com/r/api-v2/1.2.3-beta%2Babc/deprecate"}
     end
 
     test "yank_component/6 sends an empty reason", %{stub: stub} do
       HTTPStub.expect_once(
         stub,
         "POST",
-        "/v1/components/alice/catalyst/widget/1.0.0/yank",
+        "/v1/entries/alice/r/widget/1.0.0/yank",
         fn conn ->
           assert auth_header(conn) == "Bearer cyfr_pt_x"
           {body, conn} = read_json(conn)
@@ -123,29 +126,34 @@ defmodule Compendium.Registry.ClientSyncTest do
       )
 
       assert {:ok, %{"status" => "yanked"}} =
-               Client.yank_component("alice", "catalyst", "widget", "1.0.0", "", "cyfr_pt_x")
+               Client.yank_component("alice", "r", "widget", "1.0.0", "", "cyfr_pt_x")
     end
   end
 
   # ============================================================================
-  # The component API — registry_wire.json's components, which cyfr.run's
-  # internal/api/components_wire_test.go reads too
+  # The entry API — registry_wire.json's entries, which cyfr.run's
+  # internal/api/entries_wire_test.go reads too
   # ============================================================================
 
   @wire Path.expand("../../../../../tests/fixtures/registry_wire.json", __DIR__)
 
-  describe "the component API's vectors" do
+  describe "the entry API's vectors" do
     # Reading the section and running its cases are one act: every entry
     # runs here against a stub of its own, or is a failure where it cannot
     # run, each failure kept under its position and name, and the test fails
-    # with all of them.
-    test "every case of registry_wire.json's components holds", %{ctx: ctx} do
-      cases = Jason.decode!(File.read!(@wire))["components"]
-      assert is_list(cases) and cases != [], "registry_wire.json holds no components"
+    # with all of them. A case with no call whose answer is no refusal is the
+    # registry's alone (its result is null): CYFR never sends it and reads
+    # nothing of it, so it is counted and not run.
+    test "every case of registry_wire.json's entries holds", %{ctx: ctx} do
+      cases = Jason.decode!(File.read!(@wire))["entries"]
+      assert is_list(cases) and cases != [], "registry_wire.json holds no entries"
 
       results =
         for {vector, at} <- Enum.with_index(cases, 1) do
           case vector do
+            %{"name" => _, "call" => nil, "request" => _, "result" => nil} ->
+              {:registry_only, nil}
+
             %{"name" => name, "call" => _, "request" => _} when is_binary(name) ->
               failure = case_failure(vector, ctx)
               {:ran, failure && "case #{at} (#{name}): #{failure}"}
@@ -157,7 +165,12 @@ defmodule Compendium.Registry.ClientSyncTest do
 
       failures = for {_, failure} <- results, failure, do: failure
       assert failures == [], Enum.join(failures, "\n\n")
-      assert Enum.count(results, &match?({:ran, _}, &1)) == length(cases)
+
+      assert Enum.count(results, &match?({kept, _} when kept in [:ran, :registry_only], &1)) ==
+               length(cases)
+
+      # The kinds CYFR's calls send: the tincture's beside the reagent's.
+      assert Enum.any?(cases, &(&1["call"] && "t" in List.wrap(&1["args"])))
     end
   end
 
@@ -208,7 +221,7 @@ defmodule Compendium.Registry.ClientSyncTest do
          }}
       )
 
-      json_resp(conn, answer["status"], answer["body"])
+      json_resp(conn, answer["status"], answer["body"], answer["headers"] || [])
     end)
 
     got = vector["call"] |> call(vector["args"], ctx, bearer) |> outcome(vector["result"])
@@ -235,8 +248,9 @@ defmodule Compendium.Registry.ClientSyncTest do
   defp call(name, args, ctx, nil) when name in ~w(get_component get_latest_component),
     do: apply(Client, String.to_existing_atom(name), [ctx | args])
 
-  defp call(name, args, _ctx, bearer) when name in ~w(deprecate_component create_abuse_report),
-    do: apply(Client, String.to_existing_atom(name), args ++ [bearer])
+  defp call(name, args, _ctx, bearer)
+       when name in ~w(deprecate_component yank_component create_abuse_report),
+       do: apply(Client, String.to_existing_atom(name), args ++ [bearer])
 
   # What a call returns, as the vector writes it: a listing without the
   # registry CYFR names it by, atom keys as strings; a refusal as its
@@ -262,20 +276,20 @@ defmodule Compendium.Registry.ClientSyncTest do
 
     test "a search asks cyfr.run and answers the local rows, marked incomplete, when it refuses",
          %{ctx: ctx, stub: stub} do
-      HTTPStub.expect_once(stub, "GET", "/v1/components", fn conn ->
+      HTTPStub.expect_once(stub, "GET", "/v1/entries", fn conn ->
         assert {"q", "nonexistent-component-xyz"} in query_pairs(conn)
         json_resp(conn, 403, %{"error" => "denied"})
       end)
 
       {{:ok, result}, log} =
         with_log(fn ->
-          Provider.handle("component", ctx, %{
+          Provider.handle("entry", ctx, %{
             "action" => "search",
             "query" => "nonexistent-component-xyz"
           })
         end)
 
-      assert is_list(result.components)
+      assert is_list(result.entries)
       assert result.incomplete == true
 
       # The operator's log line speaks of the registry, as the note does.
@@ -289,7 +303,7 @@ defmodule Compendium.Registry.ClientSyncTest do
                "INCOMPLETE RESULTS — #{Compendium.RegistryHost.canonical_rest_host()} search failed"
 
       refute result.note =~ "cyfr.run"
-      assert result.note =~ "Only local components are shown."
+      assert result.note =~ "Only local entries are shown."
     end
 
     test "a local-only search sends cyfr.run nothing", %{ctx: ctx, stub: stub} do
@@ -298,13 +312,13 @@ defmodule Compendium.Registry.ClientSyncTest do
       _ = stub
 
       {:ok, result} =
-        Provider.handle("component", ctx, %{
+        Provider.handle("entry", ctx, %{
           "action" => "search",
           "source" => "local",
           "query" => "nonexistent-component-xyz"
         })
 
-      assert is_list(result.components)
+      assert is_list(result.entries)
       refute Map.has_key?(result, :incomplete)
       refute Map.has_key?(result, :registry_error)
     end
@@ -318,32 +332,39 @@ defmodule Compendium.Registry.ClientSyncTest do
     setup :point_at_stub
 
     test "discover asks cyfr.run's REST API", %{ctx: ctx, stub: stub} do
-      HTTPStub.expect_once(stub, "GET", "/v1/components", fn conn ->
+      HTTPStub.expect_once(stub, "GET", "/v1/entries", fn conn ->
         assert query_pairs(conn) == []
 
         json_resp(conn, 200, %{
-          "components" => [
-            %{"name" => "data-processor", "namespace_slug" => "cyfr", "unlisted" => true}
+          "entries" => [
+            %{
+              "name" => "data-processor",
+              "kind" => "r",
+              "namespace_slug" => "cyfr",
+              "unlisted" => true
+            }
           ],
           "total" => 1
         })
       end)
 
-      assert {:ok, result} = Provider.handle("component", ctx, %{"action" => "discover"})
+      assert {:ok, result} = Provider.handle("entry", ctx, %{"action" => "discover"})
 
       assert result == %{
                registry: Compendium.RegistryHost.canonical_host(),
-               components: [%{name: "data-processor", namespace_slug: "cyfr", publisher: "cyfr"}],
+               entries: [
+                 %{name: "data-processor", kind: "r", namespace_slug: "cyfr", publisher: "cyfr"}
+               ],
                total: 1
              }
     end
 
     test "a listing without its total, or with an entry that is no object, is refused",
          %{ctx: ctx, stub: stub} do
-      HTTPStub.expect(stub, "GET", "/v1/components", fn conn ->
+      HTTPStub.expect(stub, "GET", "/v1/entries", fn conn ->
         case conn.query_string do
-          "namespace=a" -> json_resp(conn, 200, %{"components" => []})
-          _ -> json_resp(conn, 200, %{"components" => ["entry"], "total" => 1})
+          "namespace=a" -> json_resp(conn, 200, %{"entries" => []})
+          _ -> json_resp(conn, 200, %{"entries" => ["entry"], "total" => 1})
         end
       end)
 
@@ -352,21 +373,20 @@ defmodule Compendium.Registry.ClientSyncTest do
       end
     end
 
-    # The component tool's discover hands its namespace and type to the
-    # listing; one it drops leaves the whole registry's newest components
-    # in the answer.
-    test "discover asks cyfr.run by namespace, with its type", %{ctx: ctx, stub: stub} do
-      HTTPStub.expect_once(stub, "GET", "/v1/components", fn conn ->
-        assert query_pairs(conn) == [{"namespace", "cyfr"}, {"type", "reagent"}]
-        json_resp(conn, 200, %{"components" => [], "total" => 0})
+    # The entry tool's discover hands its namespace and kind to the
+    # listing; one it drops leaves the whole registry's newest entries in
+    # the answer.
+    test "discover asks cyfr.run by namespace, with its kind", %{ctx: ctx, stub: stub} do
+      HTTPStub.expect_once(stub, "GET", "/v1/entries", fn conn ->
+        assert query_pairs(conn) == [{"namespace", "cyfr"}, {"kind", "t"}]
+        json_resp(conn, 200, %{"entries" => [], "total" => 0})
       end)
 
-      assert {:ok,
-              %{registry: Compendium.RegistryHost.canonical_host(), components: [], total: 0}} ==
-               Provider.handle("component", ctx, %{
+      assert {:ok, %{registry: Compendium.RegistryHost.canonical_host(), entries: [], total: 0}} ==
+               Provider.handle("entry", ctx, %{
                  "action" => "discover",
                  "namespace" => "cyfr",
-                 "type" => "reagent"
+                 "kind" => "t"
                })
     end
   end
@@ -397,15 +417,18 @@ defmodule Compendium.Registry.ClientSyncTest do
 
       registry = Compendium.RegistryHost.canonical_host()
       name = "stale#{System.unique_integer([:positive])}"
-      repository = "alice/reagents/#{name}"
+      repository = "alice/r/#{name}"
 
-      # The reagent guest: a pull that gets as far as storing it stores it.
-      wasm = Cyfr.Test.Guests.wasm(:reagent)
-      config = Jason.encode!(%{"name" => name, "version" => "1.0.0", "type" => "reagent"})
-      manifest = manifest_json(config, wasm)
+      # The test guest and its WIT folder: a pull that gets as far as
+      # storing it registers it.
+      wasm = Cyfr.Test.Guests.wasm()
+      {:ok, wit} = Compendium.Archive.create_tar_gz(wit_entries(Cyfr.Test.Guests.wit_files()))
+      functions = Jason.encode!([])
+      config = Jason.encode!(%{"name" => name, "version" => "1.0.0"})
+      manifest = manifest_json(config, wasm, functions, wit)
 
-      :ok = Cache.put_blob(Prima.Digest.sha256(config), config)
-      :ok = Cache.put_blob(Prima.Digest.sha256(wasm), wasm)
+      for blob <- [config, wasm, functions, wit],
+          do: :ok = Cache.put_blob(Prima.Digest.sha256(blob), blob)
 
       {:ok,
        registry: registry,
@@ -425,7 +448,7 @@ defmodule Compendium.Registry.ClientSyncTest do
       entitle!(credential_key(c.ctx, c.ref), c)
 
       assert {:error, refused} =
-               Provider.handle("component", c.ctx, %{
+               Provider.handle("entry", c.ctx, %{
                  "action" => "pull",
                  "reference" => c.reference
                })
@@ -435,7 +458,7 @@ defmodule Compendium.Registry.ClientSyncTest do
       :ok = Cache.put_manifest(c.registry, c.repository, "1.0.0", c.manifest, c.digest)
 
       assert {:ok, result} =
-               Provider.handle("component", c.ctx, %{
+               Provider.handle("entry", c.ctx, %{
                  "action" => "pull",
                  "reference" => c.reference
                })
@@ -452,7 +475,7 @@ defmodule Compendium.Registry.ClientSyncTest do
       Arca.ControlPlane.record(:lost)
 
       assert {:error, :not_owner} =
-               Provider.handle("component", c.ctx, %{
+               Provider.handle("entry", c.ctx, %{
                  "action" => "pull",
                  "reference" => c.reference
                })
@@ -470,7 +493,7 @@ defmodule Compendium.Registry.ClientSyncTest do
       refute key == "anonymous"
 
       assert {:error, refused} =
-               Provider.handle("component", signed_in, %{
+               Provider.handle("entry", signed_in, %{
                  "action" => "pull",
                  "reference" => c.reference
                })
@@ -480,7 +503,7 @@ defmodule Compendium.Registry.ClientSyncTest do
       entitle!(key, c)
 
       assert {:ok, result} =
-               Provider.handle("component", signed_in, %{
+               Provider.handle("entry", signed_in, %{
                  "action" => "pull",
                  "reference" => c.reference
                })
@@ -502,47 +525,53 @@ defmodule Compendium.Registry.ClientSyncTest do
     key
   end
 
-  # A minimal OCI image manifest wrapping `wasm` as a reagent layer under
-  # `config`.
-  defp manifest_json(config, wasm) do
+  # A reagent's OCI image manifest in the entry's layout: `wasm`, its
+  # functions and its WIT folder under `config`. The pull does not read
+  # the functions layer, so any document stands in for it.
+  defp manifest_json(config, wasm, functions, wit) do
+    layer = fn media_type, bytes ->
+      %{
+        "mediaType" => media_type,
+        "size" => byte_size(bytes),
+        "digest" => Prima.Digest.sha256(bytes)
+      }
+    end
+
     Jason.encode!(%{
       "schemaVersion" => 2,
       "mediaType" => "application/vnd.oci.image.manifest.v1+json",
-      "artifactType" => "application/vnd.cyfr.component.v1",
-      "config" => %{
-        "mediaType" => "application/vnd.cyfr.manifest.v1+json",
-        "size" => byte_size(config),
-        "digest" => Prima.Digest.sha256(config)
-      },
+      "artifactType" => "application/vnd.cyfr.entry.v1",
+      "config" => layer.("application/vnd.cyfr.manifest.v1+json", config),
       "layers" => [
-        %{
-          "mediaType" => "application/vnd.cyfr.reagent.v1+wasm",
-          "size" => byte_size(wasm),
-          "digest" => Prima.Digest.sha256(wasm)
-        }
+        layer.("application/vnd.cyfr.reagent.v1+wasm", wasm),
+        layer.("application/vnd.cyfr.functions.v1+json", functions),
+        layer.("application/vnd.cyfr.wit.v1.tar+gzip", wit)
       ],
       "annotations" => %{}
     })
   end
 
+  defp wit_entries(files),
+    do: for({segments, bytes} <- files, do: {String.to_charlist(Path.join(segments)), bytes})
+
   describe "a refusal names the configured registry" do
     setup :point_at_stub
 
-    test "a taken-down component names the registry that took it down, never cyfr.run", %{
+    test "a taken-down entry names the registry that took it down, never cyfr.run", %{
       ctx: ctx,
       stub: stub
     } do
       host = Compendium.RegistryHost.canonical_rest_host()
 
-      HTTPStub.expect_once(stub, "GET", "/v1/components/reagent/local/probe/1.0.0", fn conn ->
+      HTTPStub.expect_once(stub, "GET", "/v1/entries/local/r/probe/1.0.0", fn conn ->
         Plug.Conn.send_resp(conn, 410, "{}")
       end)
 
       assert {:error, %Errors{reason: :taken_down, registry: ^host} = err} =
-               Client.get_component(ctx, "reagent", "local", "probe", "1.0.0")
+               Client.get_component(ctx, "r", "local", "probe", "1.0.0")
 
       refusal = Compendium.Providers.Shared.refusal(err)
-      assert refusal.message =~ "Component taken down on #{host}"
+      assert refusal.message =~ "Entry taken down on #{host}"
       assert refusal.message =~ "removed by #{host}'s moderators"
       refute refusal.message =~ "cyfr.run"
     end
@@ -591,7 +620,7 @@ defmodule Compendium.Registry.ClientSyncTest do
       assert {:error, {:corrupt, :registry_credential}} = Client.discover(ctx, %{})
 
       assert {:error, {:corrupt, :registry_credential}} =
-               Client.get_component(ctx, "reagent", "alice", "thing", "1.0.0")
+               Client.get_component(ctx, "r", "alice", "thing", "1.0.0")
 
       assert %Prima.Refusal{class: :corrupt} =
                Prima.Refusal.classify({:corrupt, :registry_credential})
