@@ -526,6 +526,8 @@ defmodule Cyfr.CrossLanguageDriftTest do
       {"apps/cyfr/test/opus/host_listener_test.exs",
        ~w(calls pre_body_refusals body_refusals events_report)},
       {"apps/cyfr/test/opus/host_test.exs", ~w(version calls report connection_cases)},
+      {"apps/locus/keeper/internal/runtime/fetch_test.go",
+       ~w(egress_pin_cases egress_policy_cases)},
       {"apps/locus/keeper/internal/runtime/reports_test.go", ~w(keys report events_report)},
       {"apps/locus/keeper/internal/wire/authority/authority_test.go",
        ~w(edge_checks request_sizes method_bytes upcase_special)},
