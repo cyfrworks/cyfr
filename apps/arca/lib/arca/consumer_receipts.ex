@@ -28,7 +28,10 @@ defmodule Arca.ConsumerReceipts do
   (`Arca.JobClaims`) and its member slot: `put!/2` inside a transaction
   that already holds both, `record/4` in a transaction of its own that
   takes them first. Either way a consumer whose claim was taken or ran
-  out, or whose member lost its slot, writes nothing.
+  out, or whose member lost its slot, writes nothing. An act that makes a
+  record's work moot writes its `superseded` under its member slot and no
+  claim (`supersede/3`), for a consumer that reads each record again
+  before its work, as `brain_cleanup` does, so the work is not done after.
 
   Every function that names an athanor takes the `Prima.Actor` first and
   matches it in its head; an actor whose athanor is nil or the empty
@@ -106,6 +109,30 @@ defmodule Arca.ConsumerReceipts do
         )
 
   def put!(%Prima.Actor{}, %{}), do: Arca.QueryHelpers.no_athanor!("Arca.ConsumerReceipts.put!/2")
+
+  @doc """
+  Write `superseded` for each of `sources` (`Prima.OutboxRecord.source/1`)
+  as `consumer`'s, in one transaction only the control plane's holder
+  runs (`Arca.Repo.owned/2`) and under no claim: the act that made their
+  work moot writes it, and a source already receipted keeps its receipt.
+  Answers `:ok`, or `{:error, :not_owner | :database_error}`.
+  """
+  @spec supersede(Prima.Actor.t(), String.t(), [map()]) :: :ok | {:error, term()}
+  def supersede(%Prima.Actor{athanor_id: athanor_id} = actor, consumer, sources)
+      when is_binary(athanor_id) and athanor_id != "" and is_list(sources) do
+    Arca.Repo.owned("Arca.ConsumerReceipts.supersede", fn ->
+      for source <- sources,
+          do: put!(actor, Map.merge(source, %{consumer: consumer, outcome: "superseded"}))
+
+      {:ok, :superseded}
+    end)
+    |> case do
+      {:ok, :superseded} -> :ok
+      {:error, _} = refused -> refused
+    end
+  end
+
+  def supersede(%Prima.Actor{}, _consumer, _sources), do: {:error, :no_athanor}
 
   @doc """
   Write `receipt` in a transaction of its own, under `claim` and the

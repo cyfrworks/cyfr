@@ -11,7 +11,7 @@ defmodule Opus.Host do
 
   `call/3` is the one entry point. It takes a host call's header
   (`Prima.WorkerAuth.host_call_header/3`), its JSON body,
-  `{"v": 3, "op": name, "args": {...}}` (`Prima.WorkerWire.request_body/2`),
+  `{"v": 4, "op": name, "args": {...}}` (`Prima.WorkerWire.request_body/2`),
   and the `emit` an admitted `attached_fetch` writes its sealed frames
   with, and answers JSON. The operation is named inside the body, so the
   header's MAC covers it; the body's version is read before its operation
@@ -77,8 +77,8 @@ defmodule Opus.Host do
   ## Answers
 
   Every answer carries the wire's version first
-  (`Prima.WorkerWire.ok/1` and `error/2`): `{"v": 3, "ok": value}` on
-  success, and a refusal is `{"v": 3, "error": name}`:
+  (`Prima.WorkerWire.ok/1` and `error/2`): `{"v": 4, "ok": value}` on
+  success, and a refusal is `{"v": 4, "error": name}`:
 
     * `lost` — this boot does not hold the control plane, the header does
       not verify, the header names another member, the body is not an
@@ -111,8 +111,8 @@ defmodule Opus.Host do
   |---|---|---|
   | `attach` | `assignment` (token) | the run's vault fields, name to value |
   | `renew` | `attempts` (ids) | attempt id to `{"lease_until": ms}` or `"lost"` |
-  | `complete` | `outcome` (`status` `completed`, `output`) | `output`, masked |
-  | `fail` | `outcome` (`status` `failed`, `error`, optional `abandoned`: killed at its budget, closed uncertain) | the failure as recorded, masked |
+  | `complete` | `outcome` (`status` `completed`, `output`, `uncertain`) | `output`, masked |
+  | `fail` | `outcome` (`status` `failed`, `error`, optional `abandoned`: killed at its budget, closed uncertain; `uncertain`) | the failure as recorded, masked |
   | `push_deltas` | `deltas` (each `execution_id`, `attempt`, `fence`, `event` text) | one emit reply per delta |
   | `oauth_token` | `provider` | the token |
   | `take_rate` | `bucket` | `true` |
@@ -126,7 +126,11 @@ defmodule Opus.Host do
   | `question_ask` | `ask_no` (a positive integer), `action`, `summary`, `operation` (strings) | `answer`, `pending: true`, or `retry_after_ms` |
   | `question_wait` | `ask_no`, `max_wait_ms` (at most `Prima.HostAPI.max_question_wait_ms/0`) | `answer` or `pending: true` |
 
-  An outcome names its `execution_id`, `attempt` and `fence`. `storage`,
+  An outcome names its `execution_id`, `attempt` and `fence`. Its
+  `uncertain` posts, a list that is always present (an outcome without it
+  is lost, as a malformed one is), are what its runner cannot know the
+  effect of (`Prima.HostAPI.read_uncertain/1`), recorded in the close's
+  terminal write. `storage`,
   `fetch_artifact` and `record_denial` are `Opus.Host.Storage`'s;
   `admit_child`, `tool_call` and `release_child` are
   `Opus.Host.Children`'s; the question calls are `Opus.Host.Question`'s. An `answer` is `"allowed"`, `"denied"` or
@@ -138,7 +142,7 @@ defmodule Opus.Host do
   ## A worker service's report
 
   `runner_exited/2` takes a report's header (`Prima.WorkerAuth.report_header/3`)
-  and its JSON body, `{"v": 3, "op": "runner_exited", "args": {"member":
+  and its JSON body, `{"v": 4, "op": "runner_exited", "args": {"member":
   boot, "runner": id, "attempts": [ids], "refusal"?: code, "memory"?:
   limit}}`, and answers JSON; `refusal`, when present, is a code
   (`Prima.WorkerAPI.refusal_code?/1`), and `memory`, when present, one of
@@ -163,21 +167,21 @@ defmodule Opus.Host do
   at hands it to each attempt it stops, so a run that runner held says
   so. A report from another boot of the same service lapses
   nothing.
-  It answers `{"v": 3, "ok": true}`, `{"v": 3, "error": "lost"}` for a
+  It answers `{"v": 4, "ok": true}`, `{"v": 4, "error": "lost"}` for a
   report that does not verify, is not a report at this version or names
-  another member, and `{"v": 3, "error": "unavailable"}` when this boot
+  another member, and `{"v": 4, "error": "unavailable"}` when this boot
   does not hold the control plane (nothing is lapsed) or the store cannot
   list the attempts.
 
   `events_report/2` takes a worker service's batch of its runners'
-  operator events, `{"v": 3, "op": "report_events", "args": {"events":
+  operator events, `{"v": 4, "op": "report_events", "args": {"events":
   [record, ...]}}` (`Prima.HostAPI.report_events_args/1`), under a report
   header verified as `runner_exited/2`'s is. It names no member, so
   whichever member answers emits it. The batch is read whole
   (`Prima.HostAPI.read_events/1`): one record off the runner's roster
   refuses it whole, `lost`, and nothing of it is emitted; otherwise each
   event is emitted in order (`Opus.Host.RunnerEvents`), and it answers
-  `{"v": 3, "ok": true}`. The listener has refused its replay already,
+  `{"v": 4, "ok": true}`. The listener has refused its replay already,
   since a batch is never sent again (`Prima.HostAPI.retry/1`).
   """
 
@@ -761,7 +765,8 @@ defmodule Opus.Host do
     error = Map.get(wire, "error")
     abandoned = Map.get(wire, "abandoned", false)
 
-    if (is_nil(error) or is_binary(error)) and is_boolean(abandoned) do
+    with true <- (is_nil(error) or is_binary(error)) and is_boolean(abandoned),
+         {:ok, uncertain} <- HostAPI.read_uncertain(Map.get(wire, "uncertain")) do
       {:ok,
        %Outcome{
          execution_id: id,
@@ -770,10 +775,11 @@ defmodule Opus.Host do
          status: status,
          output: Map.get(wire, "output"),
          error: error,
-         abandoned: abandoned and status == :failed
+         abandoned: abandoned and status == :failed,
+         uncertain: uncertain
        }}
     else
-      {:error, :lost}
+      _unread -> {:error, :lost}
     end
   end
 

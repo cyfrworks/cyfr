@@ -186,8 +186,8 @@ func TestTheStatusIsTheServicesState(t *testing.T) {
 }
 
 // A keeper that refuses runners: the status names its reason and sentence,
-// never what holds memory, and a start is refused 503 naming the sentence,
-// with no request of the host's.
+// never what holds memory, and a start is refused 503 with the same reason
+// and sentence, with no request of the host's.
 func TestAKeeperThatRefusesRunnersIsNamedInTheStatusAndAStartIsRefusedWithIt(t *testing.T) {
 	refusing := func(o *ServiceOptions) {
 		o.Keeper.(*poolKeeper).set(func(k *poolKeeper) { k.refuseSpawn = &spawnRefusal{code: "memory_unavailable"} })
@@ -200,7 +200,7 @@ func TestAKeeperThatRefusesRunnersIsNamedInTheStatusAndAStartIsRefusedWithIt(t *
 		t.Fatalf("the status's refusal is %v", refusal)
 	}
 	status, answer := r.start(r.attempt(component(t, "echo.wasm")))
-	if want := `{"v":3,"error":"unavailable","message":"` + message + `"}`; status != 503 || answer != want {
+	if want := `{"v":4,"error":"unavailable","message":"` + message + `","reason":"memory_unavailable"}`; status != 503 || answer != want {
 		t.Fatalf("the start was answered %d %s", status, answer)
 	}
 	if seen := r.host.Requests(""); len(seen) != 0 {

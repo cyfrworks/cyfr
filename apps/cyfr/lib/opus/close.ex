@@ -24,7 +24,9 @@ defmodule Opus.Close do
 
   A close struct is data only: the row's record, the context the run was
   admitted in, what its admission settled, the node's limits and whether
-  the row has been admitted.
+  the row has been admitted. A runner's close names the posts whose effect
+  it cannot know (`recording/2`), and whichever terminal write ends the row
+  through it records them in its own transaction.
 
   A run whose row was never admitted is admitted on failure, so a refusal
   is on record like any other run. When one of the admission barriers
@@ -77,6 +79,16 @@ defmodule Opus.Close do
           envelope: boolean(),
           admission: keyword()
         }
+
+  @doc """
+  `close`, recording `uncertain`, the posts its runner names as uncertain
+  (`Prima.Outcome`), in the terminal write that ends the row through it:
+  completed, failed or uncertain, a result lost or a grant retired
+  included.
+  """
+  @spec recording(t(), [Prima.Outcome.post()]) :: t()
+  def recording(%__MODULE__{record: record} = close, uncertain) when is_list(uncertain),
+    do: %{close | record: %{record | uncertain_posts: uncertain}}
 
   @doc """
   Close a run that returned `output`, masked with `secrets`.

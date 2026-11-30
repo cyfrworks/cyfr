@@ -401,7 +401,7 @@ defmodule Cyfr.Test.RuntimeService do
   # as the vector defines them.
   @spec decoded(String.t(), non_neg_integer(), binary()) :: term()
   def decoded(route, 200, body) when is_map_key(@routes, route) do
-    %{"v" => 3, "ok" => value} = Jason.decode!(body)
+    %{"v" => 4, "ok" => value} = Jason.decode!(body)
     value(route, value)
   end
 

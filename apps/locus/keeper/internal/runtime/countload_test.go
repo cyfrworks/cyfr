@@ -230,7 +230,7 @@ func (lr *loadRig) formula(athanor string, children int) runtimetest.Attempt {
 	a := lr.attempt(lr.formulaProbe, func(o *runtimetest.AttemptOptions) {
 		o.Type, o.AthanorID, o.Intercepted = "formula", athanor, []string{"execution.run"}
 		o.Input = []byte(`{"steps":[` + strings.Join(steps, ",") + `]}`)
-		o.Limits = map[string]any{"max_concurrent_tasks": children, "batch_timeout": "30s"}
+		o.Limits = map[string]any{"max_concurrent_tasks": children}
 	})
 	lr.mu.Lock()
 	lr.formulas[a.Assignment.Attempt] = a
@@ -273,7 +273,7 @@ func (lr *loadRig) startQuiet(a runtimetest.Attempt) string {
 	}
 	defer resp.Body.Close()
 	answer, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
-	if resp.StatusCode != 200 || string(answer) != `{"v":3,"ok":true}` {
+	if resp.StatusCode != 200 || string(answer) != `{"v":4,"ok":true}` {
 		return fmt.Sprintf("answered %d %s", resp.StatusCode, answer)
 	}
 	return ""

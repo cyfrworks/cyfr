@@ -37,7 +37,8 @@ defmodule Sanctum.PairingTest do
     :restore_reenable,
     :program_definition,
     :question_always_any,
-    :platform_admin_marking
+    :platform_admin_marking,
+    :disk_removal
   ]
 
   setup_all do

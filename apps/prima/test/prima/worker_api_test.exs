@@ -8,9 +8,10 @@ defmodule Prima.WorkerAPITest do
   header over its plain body verifies under that key as a request, never
   as a report, and its body reads as its callback at this version. Its
   answer and every refusal read as the answer they are; a `503` refusal
-  of a start is one only when it names a sentence a status refusal may
-  carry. A run refused for want of room says, in a person's words, how
-  many runs this CYFR runs at once.
+  of a start is one only when it carries a refusal as a status does, its
+  reason and its sentence. Each refusal of the keeper's is answered the
+  `503` its vector names. A run refused for want of a runner says so in a
+  person's words, with no count CYFR cannot know.
   """
 
   use ExUnit.Case, async: true
@@ -106,9 +107,11 @@ defmodule Prima.WorkerAPITest do
               assert {:ok, _held} = Prima.LocusPool.read_held(fields["held"]), why
               assert Map.keys(fields) == ["held"] or why =~ "lost", why
 
+            # A refusal as a status carries it, its reason and its
+            # sentence, and nothing beside them; anything else is lost.
             "unavailable" ->
-              assert WorkerAPI.valid_refusal_message?(fields["message"]) ==
-                       Map.has_key?(fields, "message"),
+              assert match?({:ok, _refusal}, WorkerAPI.read_refusal(fields)) ==
+                       not (why =~ "lost"),
                      why
           end
         end
@@ -139,6 +142,25 @@ defmodule Prima.WorkerAPITest do
 
       assert WorkerAPI.keeper_refusal(refused) === expected, c["why"]
       assert WorkerAPI.valid_refusal_message?(c["message"]), c["why"]
+
+      # The 503 a start refused for it is answered: held alone for room,
+      # the refusal's reason and sentence for any other, read back as the
+      # refusal it is.
+      answer =
+        case refused do
+          {:no_memory, held} -> WorkerWire.error(:no_memory, %{"held" => held})
+          _other -> WorkerWire.error(:unavailable, WorkerAPI.refusal_to_wire(expected))
+        end
+
+      assert Jason.encode!(answer) == c["answer"], c["why"]
+
+      case WorkerWire.read_answer(Jason.decode!(c["answer"])) do
+        {:error, "no_memory", %{"held" => held}} ->
+          assert held == c["held"], c["why"]
+
+        {:error, "unavailable", fields} ->
+          assert {:ok, expected} == WorkerAPI.read_refusal(fields)
+      end
     end
   end
 
@@ -149,20 +171,19 @@ defmodule Prima.WorkerAPITest do
     for code <- not_carried, do: assert(WorkerAPI.runner_refusal(code) === nil, code)
   end
 
-  # A runner holds one of its machine's runtime uids, so a refusal for want
-  # of one says, in a person's words, how many runs that is on the machine
-  # that would run it; every refusal's words stand alone.
-  test "a run refused for want of room says how many runs its machine runs at once" do
-    runs = Enum.count(Prima.LocusRoles.role!(:runtime).uids)
-
+  # How many runs a machine runs at once is that machine's own setting,
+  # which CYFR does not know, so a refusal for want of a runner says it is
+  # full and names no count; every refusal's words stand alone.
+  test "a run refused for want of a runner says its machine is full, and names no count" do
     assert WorkerAPI.runner_refusal("capacity") ==
-             "Nothing ran: the machine that would run it already runs #{runs} runs at once, " <>
-               "as many as it can."
+             "Nothing ran: the machine that would run it is already running as many runs " <>
+               "at once as it can. Try again shortly."
 
     for code <- ~w(capacity memory_unavailable exec_failed guard_unavailable hosts_unresolved) do
       sentence = WorkerAPI.runner_refusal(code)
       assert sentence =~ ~r/\ANothing ran: .+\.\z/, code
       refute sentence =~ ~r/CYFR already/, code
+      refute sentence =~ ~r/[0-9]/, code
 
       for word <- ~w(pool ledger place runner warm uid worker),
           do: refute(sentence =~ ~r/\b#{word}/i, word)

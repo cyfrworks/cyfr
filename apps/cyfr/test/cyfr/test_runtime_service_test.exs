@@ -62,7 +62,7 @@ defmodule Cyfr.Test.RuntimeServiceTest do
           %{runner | "pid" => -1}
         ] do
       assert_raise MatchError, fn ->
-        RuntimeService.decoded("runners", 200, Jason.encode!(%{"v" => 3, "ok" => [wrong]}))
+        RuntimeService.decoded("runners", 200, Jason.encode!(%{"v" => 4, "ok" => [wrong]}))
       end
     end
   end
@@ -73,7 +73,7 @@ defmodule Cyfr.Test.RuntimeServiceTest do
     end
 
     assert_raise FunctionClauseError, fn ->
-      RuntimeService.decoded("stop_all", 200, ~s({"v":3,"ok":true}))
+      RuntimeService.decoded("stop_all", 200, ~s({"v":4,"ok":true}))
     end
   end
 
@@ -225,7 +225,7 @@ defmodule Cyfr.Test.RuntimeServiceTest do
   defp runners(state),
     do:
       Jason.encode!(%{
-        "v" => 3,
+        "v" => 4,
         "ok" => [
           %{
             "id" => "runner_1",
@@ -241,7 +241,7 @@ defmodule Cyfr.Test.RuntimeServiceTest do
   defp listed(pid),
     do:
       Jason.encode!(%{
-        "v" => 3,
+        "v" => 4,
         "ok" => [
           %{
             "id" => "runner_8",

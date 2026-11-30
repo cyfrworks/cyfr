@@ -150,8 +150,7 @@ defmodule Cyfr.SecretAuditTest do
               "max_request_size" => 1_048_576,
               "max_response_size" => 5_242_880,
               "rate_limit" => %{"requests" => 100, "window" => "1m"},
-              "max_concurrent_tasks" => 1,
-              "batch_timeout" => "1m"
+              "max_concurrent_tasks" => 1
             },
             "edges" => %{"@ingress" => %{}}
           }
@@ -352,7 +351,7 @@ defmodule Cyfr.SecretAuditTest do
          %{mine: mine, other: other} do
       body =
         Jason.encode!(%{
-          "v" => 3,
+          "v" => 4,
           "op" => "record_denial",
           "args" => %{
             "type" => "secret_denied",

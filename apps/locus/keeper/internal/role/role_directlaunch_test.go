@@ -69,12 +69,12 @@ func TestTheTestBuildsRuntimeRoleBootsWithoutTheKeeperAndListensOnlyWhereItBinds
 	}
 	b, _ := io.ReadAll(resp.Body)
 	resp.Body.Close()
-	if resp.StatusCode != 200 || !strings.HasPrefix(string(b), `{"v":3,"ok":[`) {
+	if resp.StatusCode != 200 || !strings.HasPrefix(string(b), `{"v":4,"ok":[`) {
 		t.Fatalf("the control answered %d %s", resp.StatusCode, b)
 	}
 	// A signed status answers there too.
 	key := runtimetest.ServiceKeyOf(t, "wrk_local", keyHex)
-	body := []byte(`{"args":{},"op":"status","v":3}`)
+	body := []byte(`{"args":{},"op":"status","v":4}`)
 	req, _ := http.NewRequest(http.MethodPost, "http://"+addr+workerwire.WorkerRoute("status"), bytes.NewReader(body))
 	req.Header.Set(workerwire.AuthHeader, runtimetest.SignRequest(t, key, "wrk_local", "boot_any", time.Now().UnixMilli(), "n_tagged", body))
 	resp, err = http.DefaultClient.Do(req)

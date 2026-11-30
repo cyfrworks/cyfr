@@ -58,8 +58,7 @@ defmodule Cyfr.FormulaCatalogCallsTest do
             "max_request_size" => 1_048_576,
             "max_response_size" => 5_242_880,
             "rate_limit" => %{"requests" => 100, "window" => "1m"},
-            "max_concurrent_tasks" => 10,
-            "batch_timeout" => "5m"
+            "max_concurrent_tasks" => 10
           },
           "edges" => %{"@ingress" => %{"tools" => tools}}
         }

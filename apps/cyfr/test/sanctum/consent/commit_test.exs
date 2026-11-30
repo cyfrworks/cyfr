@@ -745,6 +745,49 @@ defmodule Sanctum.Consent.CommitTest do
     end
   end
 
+  describe "a head whose stored policy no longer reads" do
+    # A consent written before a limit was retired carries it in its
+    # policy, under a digest that still matches its bytes.
+    test "refuses plan, preview and commit alike, and the head stands", %{ctx: ctx} do
+      publish!(ctx, "commit-stale-head")
+      ref = "reagent:local.commit-stale-head"
+      assert {:ok, %{profile_id: profile_id, revision: 1}} = walk!(ctx, ref)
+
+      # A walk taken while the head still read.
+      {:ok, plan} = Plan.plan(ctx, %{ref: ref})
+      {:ok, preview} = Commit.preview(ctx, %{ref: ref})
+
+      stale =
+        head!(ctx, profile_id).resolved_policy
+        |> Jason.decode!()
+        |> put_in(["nodes", ref, "limits", "batch_timeout"], "5m")
+        |> Prima.JCS.encode()
+        |> then(fn {:ok, policy} -> policy end)
+
+      :ok =
+        Sanctum.Test.ConsentFixtures.hand_edit_head!(ctx, profile_id,
+          resolved_policy: stale,
+          blob_digest: Prima.Digest.sha256(stale)
+        )
+
+      head = head!(ctx, profile_id)
+      damaged = {:error, {:corrupt, {:profile, profile_id}}}
+
+      assert Plan.plan(ctx, %{ref: ref}) == damaged
+      assert Commit.preview(ctx, %{ref: ref}) == damaged
+
+      assert Commit.commit(ctx, %{
+               decisions: %{ref: ref},
+               plan_token: plan.plan_token,
+               proof: preview.proof,
+               commit_digest: preview.commit_digest,
+               expected_consent_revision: plan.expected_consent_revision
+             }) == damaged
+
+      assert head!(ctx, profile_id) == head
+    end
+  end
+
   describe "the simple grant" do
     test "re-issues the head's narrowing with the new binding", %{ctx: ctx} do
       publish!(ctx, "commit-grant")
