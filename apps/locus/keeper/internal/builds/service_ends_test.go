@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"strings"
 	"sync/atomic"
@@ -352,21 +353,24 @@ func TestABuildWaitingForRoomWhoseClientLeavesEndsAtOnce(t *testing.T) {
 	}
 }
 
-// A reader that stops reading holds its build where it is: the build's
-// count never holds more than its grant, and at its deadline the write
-// fails, the build is released with no grace, and its count and slot go
-// back at released (builder_service_test.exs:624, :663).
+// A reader that stops reading holds its build where it is: while it reads
+// nothing, the build takes from its relay no more than the sockets between
+// it and its reader hold; at its deadline the write fails, the build is
+// released with no grace, and its count and slot go back at released
+// (builder_service_test.exs:624, :663).
 func TestAReaderThatStopsReadingEndsTheBuildAtItsDeadline(t *testing.T) {
 	r := startService(t, nil, nil)
-	_, sp := r.running("ath_a", 3*time.Second)
+	c, sp := r.running("ath_a", 3*time.Second)
+	if tc, ok := c.c.(*net.TCPConn); ok {
+		_ = tc.SetReadBuffer(4096)
+	}
 	sp.events <- attached()
 	fed := feedOutput(sp, outputOf(t, 48<<20))
-	waitFor(t, "the release", func() bool {
-		if held := r.s.o.Count.Held(); held > int64(HeldBytes) {
-			t.Fatalf("the count holds %d, past the build's grant of %d", held, HeldBytes)
-		}
-		return len(sp.releasedWith()) > 0
-	})
+	time.Sleep(1500 * time.Millisecond) // sleep-ok: what the build takes from its relay while its reader reads nothing
+	if taken, _, _ := sp.state(); taken*frame.MaxPayload > 16<<20 {
+		t.Errorf("a reader that read nothing had %d bytes of output taken from the relay", taken*frame.MaxPayload)
+	}
+	waitFor(t, "the release", func() bool { return len(sp.releasedWith()) > 0 })
 	if got := sp.releasedWith(); got[0] != 0 || r.s.slots.taken() != 1 {
 		t.Fatalf("released with %v, %d slots held", got, r.s.slots.taken())
 	}
