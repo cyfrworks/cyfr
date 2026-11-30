@@ -16,7 +16,8 @@ defmodule Aqua.Loop.BindingTest do
   alias Aqua.Loop.Binding.Call
 
   test "a hand resolves to its reagent with the canonical operation" do
-    assert {:ok, %Call{kind: :hand, tool: "files", action: "read", target: "r:local.files"} = call} =
+    assert {:ok,
+            %Call{kind: :hand, tool: "files", action: "read", target: "r:local.files"} = call} =
              Binding.resolve("files.read", %{"path" => "notes/a.md"}, tool_call_id: "c1")
 
     assert call.tool_call_id == "c1" and call.model_name == "files.read"
@@ -203,7 +204,9 @@ defmodule Aqua.Loop.BindingTest do
 
     lines = %{"content" => "1\tline 1", "start" => 1, "end" => 1, "total-lines" => 1}
 
-    assert %{text: text, is_error: false} = Binding.render(hand, {:ok, %{output: %{"ok" => lines}}})
+    assert %{text: text, is_error: false} =
+             Binding.render(hand, {:ok, %{output: %{"ok" => lines}}})
+
     assert Jason.decode!(text) == lines
 
     # The reagent's own failure is its result, which the model reads as an

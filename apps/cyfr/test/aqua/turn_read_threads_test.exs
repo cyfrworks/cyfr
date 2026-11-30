@@ -250,7 +250,7 @@ defmodule Aqua.TurnReadThreadsTest do
       assert %{outcome: "error"} = step(ctx, turn, "g1")
 
       assert result(ctx, turn, "g1").content ==
-               "Error: Unauthorized: a call from inside a running component cannot use " <>
+               "Error: Unauthorized: a call from inside a running reagent cannot use " <>
                  "'storage_read'"
 
       assert read_threads(ctx, turn) == []

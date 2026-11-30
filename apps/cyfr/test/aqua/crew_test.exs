@@ -940,7 +940,7 @@ defmodule Aqua.CrewTest do
     {:ok, _} =
       Compendium.Registry.publish_bytes(
         ctx,
-        File.read!(Cyfr.Test.ChatFixture.wasm_path()),
+        Cyfr.Test.Guests.wasm(:chat_fixture),
         %{
           name: name,
           version: version,
@@ -954,7 +954,7 @@ defmodule Aqua.CrewTest do
               }
             })
         },
-        unit_files: Cyfr.Test.ChatFixture.unit_files()
+        unit_files: Cyfr.Test.Guests.unit_files(:chat_fixture)
       )
 
     "r:local." <> name
