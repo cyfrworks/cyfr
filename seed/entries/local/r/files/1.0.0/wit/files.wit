@@ -1,0 +1,168 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+package local:files@1.0.0;
+
+world reagent {
+    include cyfr:host/reagent@1.0.0;
+
+    /// Files in the athanor's storage, under the paths the grant names:
+    /// text read whole, by bytes or by lines, written, appended and edited;
+    /// bytes as base64 text; listing, globbing, searching and a tree. A
+    /// directory's path ends in `/`.
+    export api: interface {
+        /// Why an operation went wrong: a reason's name, as CYFR's
+        /// refusal names it (`not_found`, `storage_denied`) or the
+        /// reagent's own (`invalid_request`), and a sentence.
+        record problem {
+            reason: string,
+            message: string,
+        }
+
+        /// Why an operation did not complete.
+        variant failure {
+            /// Refused before anything was done: by the run's grant, or as
+            /// malformed.
+            refused(problem),
+            /// Begun, and failed.
+            failed(problem),
+            /// It may have been done; CYFR's answer was lost. Read before
+            /// writing or appending again.
+            uncertain(string),
+            /// A `search`, `grep` or `tree` answer would pass this many
+            /// bytes, more than 256,000; narrow the request.
+            too-large(u64),
+        }
+
+        /// A file's bytes, as padded base64 text.
+        read: async func(path: string) -> result<string, failure>;
+
+        record text {
+            content: string,
+            /// The file's size in bytes.
+            size: u64,
+            offset: u64,
+            /// The bytes of `content`.
+            length: u64,
+        }
+
+        /// A file as UTF-8 text, from `offset` (0 when none is given), at
+        /// most `limit` bytes.
+        read-text: async func(path: string, offset: option<u64>, limit: option<u64>) -> result<text, failure>;
+
+        record lines {
+            /// Each line numbered: its number, a tab, and the line.
+            content: string,
+            /// The first line shown, counting from 1.
+            start: u32,
+            /// The last line shown.
+            end: u32,
+            total-lines: u32,
+        }
+
+        /// A file's lines, numbered, from `start-line` to `end-line`
+        /// inclusive, counting from 1; the whole file when neither is
+        /// given. When no line is shown (an empty file, or a start past
+        /// its end), `end` is `start` - 1.
+        read-lines: async func(path: string, start-line: option<u32>, end-line: option<u32>) -> result<lines, failure>;
+
+        /// Replace a file with bytes given as padded base64 text; answers
+        /// the bytes written. Bytes that are not UTF-8 for a file whose
+        /// extension names text are refused, reason `invalid_utf8`.
+        write: async func(path: string, content: string) -> result<u64, failure>;
+
+        record written {
+            bytes: u64,
+            lines: u32,
+        }
+
+        /// Replace a file with text. Content that is not UTF-8 for a file
+        /// whose extension names text is refused, reason `invalid_utf8`.
+        write-text: async func(path: string, content: string) -> result<written, failure>;
+
+        /// Add bytes given as padded base64 text to a file's end, creating
+        /// it; answers the bytes appended.
+        append: async func(path: string, content: string) -> result<u64, failure>;
+
+        /// Add text to a file's end, creating it; answers the bytes
+        /// appended.
+        append-text: async func(path: string, content: string) -> result<u64, failure>;
+
+        enum edit-action { replace, insert, delete }
+
+        /// One change to a file's lines, counting from 1.
+        record line-edit {
+            /// `replace` when none is given.
+            action: option<edit-action>,
+            /// 1 when none is given.
+            start: option<u32>,
+            /// The last line replaced or deleted, inclusive; `start` when
+            /// none is given.
+            end: option<u32>,
+            /// The new lines for a replace or an insert. An insert puts
+            /// them after line `start`; `start` 0 puts them before the
+            /// first line.
+            content: option<string>,
+        }
+
+        record edited {
+            edits-applied: u32,
+            total-lines: u32,
+        }
+
+        /// Apply edits to a file's lines. Every edit's lines are the
+        /// original file's: edits apply from the highest start line down,
+        /// and edits with the same start apply in the order given.
+        edit: async func(path: string, edits: list<line-edit>) -> result<edited, failure>;
+
+        /// The paths directly under a directory; the storage's root when
+        /// no path is given.
+        %list: async func(path: option<string>) -> result<list<string>, failure>;
+
+        /// Delete a file; whether there was one.
+        delete: async func(path: string) -> result<bool, failure>;
+
+        exists: async func(path: string) -> result<bool, failure>;
+
+        /// The paths under `base-path` (the whole storage when none is
+        /// given) that match a glob, `**/*` when none is given.
+        search: async func(pattern: option<string>, base-path: option<string>) -> result<list<string>, failure>;
+
+        record context-line {
+            line: u32,
+            content: string,
+        }
+
+        record match {
+            file: string,
+            line: u32,
+            /// The matching line, trimmed.
+            content: string,
+            /// The lines around it.
+            context: list<context-line>,
+        }
+
+        record matches {
+            matches: list<match>,
+            /// Whether `max-results` cut the list short.
+            truncated: bool,
+        }
+
+        /// The lines under `path` that contain `pattern`, its case
+        /// ignored, in files whose own names match `include` when given, at most `max-results` (50 when
+        /// none is given), each with `context-lines` around it (2 when none
+        /// is given). Binary files are skipped.
+        grep: async func(pattern: string, path: option<string>, %include: option<string>, max-results: option<u32>, context-lines: option<u32>) -> result<matches, failure>;
+
+        record tree-view {
+            /// The directory drawn as a tree, one entry a line.
+            tree: string,
+            /// The entries drawn.
+            count: u32,
+        }
+
+        /// A directory drawn as a tree, `depth` levels deep (3 when none is
+        /// given); the whole storage when no path is given.
+        tree: async func(path: option<string>, depth: option<u32>) -> result<tree-view, failure>;
+    }
+}

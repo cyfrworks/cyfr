@@ -250,7 +250,7 @@ if ! has_err "is not a commit"; then usage_case; else fail "$label"; fi
 
 # The stamp check reads files only, so its cases need no toolchain: each
 # stamp is written here as the build writes it, over a stand-in source
-# tree and binary.
+# tree, binary and laid wit/ folder.
 stamp_check="$root/scripts/build-seed-guest.sh"
 ra=seed/entries/local/r/model/2.0.0
 rb=seed/entries/local/r/other/2.0.0
@@ -270,6 +270,13 @@ stamp_repo() {
   printf 'lock\n' > "$ra/src/Cargo.lock"
   printf 'fn a() {}\n' > "$ra/src/src/lib.rs"
   printf 'package model:chat;\n' > "$ra/src/wit/chat.wit"
+  mkdir -p "$ra/src/wit/deps/cyfr-host" "$ra/wit/deps/cyfr-host" "$rb/wit/deps/cyfr-host"
+  printf 'package cyfr:host;\n' > "$ra/src/wit/deps/cyfr-host/host.wit"
+  printf 'not wit\n' > "$ra/src/wit/README.md"
+  for v in "$ra" "$rb"; do
+    cp "$ra/src/wit/chat.wit" "$v/wit/chat.wit"
+    cp "$ra/src/wit/deps/cyfr-host/host.wit" "$v/wit/deps/cyfr-host/host.wit"
+  done
   printf 'one\n' > "$ra/reagent.wasm"
   printf 'two\n' > "$rb/reagent.wasm"
   local source
@@ -293,6 +300,7 @@ label="the stamp check accepts a plain stamp: its own source, no feature"
 new_repo
 mkdir -p "$ra/src/src" "$ra/src/wit"
 printf 'package cyfr:host;\n' > "$ra/src/wit/host.wit"
+mkdir -p "$ra/wit" && cp "$ra/src/wit/host.wit" "$ra/wit/host.wit"
 printf '[package]\nname = "plain"\nversion = "2.0.0"\n' > "$ra/src/Cargo.toml"
 printf 'lock\n' > "$ra/src/Cargo.lock"
 printf 'fn a() {}\n' > "$ra/src/src/lib.rs"
@@ -341,6 +349,32 @@ stamp_repo
 printf 'patched\n' > "$rb/reagent.wasm"
 run "$stamp_check" "$rb" --check
 check refused "is not the binary the build script wrote"
+
+label="the stamp check refuses a version that ships no wit/ folder"
+stamp_repo
+rm -r "$rb/wit"
+run "$stamp_check" "$rb" --check
+check refused "other 2.0.0 ships no wit/ folder"
+
+label="the stamp check refuses a wit/ that is not its source's WIT: a file changed, missing, added or not a .wit file"
+stamp_repo
+printf '// edited\n' >> "$ra/wit/chat.wit"
+run "$stamp_check" "$ra" --check
+if refused "model 2.0.0's wit/ is not its source's WIT"; then
+  stamp_repo
+  rm "$rb/wit/deps/cyfr-host/host.wit"
+  run "$stamp_check" "$rb" --check
+  if refused "other 2.0.0's wit/ is not its source's WIT"; then
+    stamp_repo
+    cp "$ra/src/wit/README.md" "$ra/wit/README.md"
+    run "$stamp_check" "$ra" --check
+    check refused "model 2.0.0's wit/ is not its source's WIT"
+  else
+    fail "$label"
+  fi
+else
+  fail "$label"
+fi
 
 # --- scripts/ci/config-seam.sh ---
 
