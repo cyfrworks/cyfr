@@ -44,15 +44,15 @@ defmodule Arca.ComponentStorage do
   @entries_root hd(Prima.ComponentPath.base_prefix())
 
   @typedoc """
-  Which rows a projection removes: every row of one publisher, name and
-  version, narrowed to one `kind` and to one `source` when either is
-  given.
+  Which rows a projection removes: every row of one kind, publisher, name
+  and version, narrowed to one `source` when it is given. A removal always
+  names its kind: a name and version can stand under both kinds.
   """
   @type removal :: %{
+          required(:kind) => String.t(),
           required(:publisher) => String.t(),
           required(:name) => String.t(),
           required(:version) => String.t(),
-          optional(:kind) => String.t() | nil,
           optional(:source) => String.t() | nil
         }
 
@@ -321,18 +321,18 @@ defmodule Arca.ComponentStorage do
   def replace_projection(%Prima.Actor{}, _token, _rows), do: {:error, :no_athanor}
 
   # The rows as they stood, then gone.
-  defp remove_matching!(actor, %{publisher: publisher, name: name, version: version} = removal) do
+  defp remove_matching!(
+         actor,
+         %{kind: kind, publisher: publisher, name: name, version: version} = removal
+       )
+       when is_binary(kind) do
     query =
       from(c in Component,
-        where: c.publisher == ^publisher and c.name == ^name and c.version == ^version
+        where:
+          c.kind == ^kind and c.publisher == ^publisher and c.name == ^name and
+            c.version == ^version
       )
       |> where_tenant(actor)
-
-    query =
-      case Map.get(removal, :kind) do
-        nil -> query
-        kind -> from(c in query, where: c.kind == ^kind)
-      end
 
     query =
       case Map.get(removal, :source) do

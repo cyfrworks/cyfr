@@ -457,7 +457,7 @@ defmodule Arca.ComponentStorageTest do
       assert %{epoch: ^generation, acknowledged_epoch: ^generation} = standing(actor)
     end
 
-    test "a removal names publisher, name and version, narrowed by kind and source", %{
+    test "a removal names kind, publisher, name and version, narrowed by source", %{
       projector: actor
     } do
       {:ok, _} = ComponentStorage.put_component(actor, component_attrs("twin", "1.0.0"))
@@ -479,6 +479,7 @@ defmodule Arca.ComponentStorageTest do
                  put: [],
                  delete: [
                    %{
+                     kind: "r",
                      publisher: "local",
                      name: "twin",
                      version: "1.0.0",
@@ -488,6 +489,29 @@ defmodule Arca.ComponentStorageTest do
                })
 
       assert names(actor) == [{"twin", "t", "oci"}]
+    end
+
+    test "a removal that names no kind removes nothing", %{projector: actor} do
+      {:ok, _} = ComponentStorage.put_component(actor, component_attrs("twin", "1.0.0"))
+
+      {:ok, _} =
+        ComponentStorage.put_component(
+          actor,
+          component_attrs("twin", "1.0.0", %{id: Ecto.UUID.generate(), kind: "t"})
+        )
+
+      published!(actor, "local/r/twin/1.0.0")
+
+      # The same name and version stand under both kinds: a removal
+      # without its kind would take both.
+      assert_raise FunctionClauseError, fn ->
+        ComponentStorage.replace_projection(actor, token(actor), %{
+          put: [],
+          delete: [%{publisher: "local", name: "twin", version: "1.0.0"}]
+        })
+      end
+
+      assert names(actor) == [{"twin", "r", "filesystem"}, {"twin", "t", "filesystem"}]
     end
 
     @tag :capture_log
@@ -500,7 +524,7 @@ defmodule Arca.ComponentStorageTest do
       assert {:error, :database_error} =
                ComponentStorage.replace_projection(actor, token(actor), %{
                  put: [component_attrs("kept", "2.0.0", %{digest: nil})],
-                 delete: [%{publisher: "local", name: "kept", version: "1.0.0"}]
+                 delete: [%{kind: "r", publisher: "local", name: "kept", version: "1.0.0"}]
                })
 
       assert names(actor) == [{"kept", "r", "filesystem"}]
