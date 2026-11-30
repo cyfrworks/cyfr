@@ -5,6 +5,8 @@ package builds
 
 import (
 	"bufio"
+	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -489,11 +491,14 @@ func TestEveryRejectedHeaderAndEveryBackendsHeaderIsRefused(t *testing.T) {
 
 // Every pool listener case of locus_pool.json is answered at the builds
 // route in the builds wire's words, the keeper asked after its rev, the
-// connection closed or kept as the case says (pool_route_test.exs:149-252).
+// connection closed or kept as the case says (pool_route_test.exs:149-252);
+// and no log line carries the configured key, the request key, any
+// service's pool key or a header's MAC (pool_route_test.exs:350).
 func TestEveryPoolCaseIsAnsweredInTheBuildsWiresWords(t *testing.T) {
 	var v struct {
 		Wire struct {
-			Answer   string `json:"answer"`
+			Answer   string                     `json:"answer"`
+			Services map[string]json.RawMessage `json:"services"`
 			Listener []struct {
 				Why           string  `json:"why"`
 				Header        string  `json:"header"`
@@ -526,6 +531,7 @@ func TestEveryPoolCaseIsAnsweredInTheBuildsWiresWords(t *testing.T) {
 	r := startService(t, nil, nil)
 	poolKey := locuspool.HeldPoolKey(builderprotocol.Service, r.key)
 	prefix := macenvelope.Label(builderprotocol.Service) + "/pool"
+	var macs []string
 	for _, c := range v.Wire.Listener {
 		asked := make(chan protocol.Request, 4)
 		r.k.mu.Lock()
@@ -564,6 +570,9 @@ func TestEveryPoolCaseIsAnsweredInTheBuildsWiresWords(t *testing.T) {
 			header = sign(prefix, r.key, now, body)
 		case "other_body":
 			header = sign(prefix, poolKey, now, []byte(`{"v":1,"after":1}`))
+		}
+		if _, mac, ok := strings.Cut(header, "mac="); ok && mac != "" {
+			macs = append(macs, mac)
 		}
 		var head strings.Builder
 		fmt.Fprintf(&head, "POST %s HTTP/1.1\r\nHost: b\r\n", locuspool.Route)
@@ -604,11 +613,38 @@ func TestEveryPoolCaseIsAnsweredInTheBuildsWiresWords(t *testing.T) {
 			}
 		}
 	}
-	for _, l := range r.log.all() {
-		if strings.Contains(l, poolKey.String()) || strings.Contains(l, "mac=") {
-			t.Errorf("a log line carries a key or a MAC: %s", l)
+	log := strings.Join(r.log.all(), "\n")
+	if !strings.Contains(log, "a pool request refused: unauthorized") {
+		t.Fatalf("the refusals were not logged: %q", log)
+	}
+	secrets := macs
+	configured := vectorKey(t)
+	for _, key := range []macenvelope.Key{configured, r.key} {
+		secrets = append(secrets, spellings(t, key)...)
+		for service := range v.Wire.Services {
+			secrets = append(secrets, spellings(t, locuspool.HeldPoolKey(service, key))...)
 		}
 	}
+	if len(v.Wire.Services) != 3 || len(macs) == 0 {
+		t.Fatalf("%d services, %d MACs", len(v.Wire.Services), len(macs))
+	}
+	for _, secret := range append(secrets, "mac=") {
+		if strings.Contains(log, secret) {
+			t.Errorf("a log line carries a key or a MAC: %s in %q", secret, log)
+		}
+	}
+}
+
+// spellings are key's bytes as a log line could carry them: hexadecimal
+// in either case, and base64, standard and URL-safe unpadded.
+func spellings(t *testing.T, key macenvelope.Key) []string {
+	t.Helper()
+	b, err := hex.DecodeString(string(key.AppendHex(nil)))
+	if err != nil || len(b) != 32 {
+		t.Fatalf("a key of %d bytes: %v", len(b), err)
+	}
+	return []string{hex.EncodeToString(b), strings.ToUpper(hex.EncodeToString(b)),
+		base64.StdEncoding.EncodeToString(b), base64.RawURLEncoding.EncodeToString(b)}
 }
 
 // protocolReport is a pool wire report as the keeper's reported reply
