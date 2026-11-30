@@ -637,6 +637,7 @@ defmodule Cyfr.CrossLanguageDriftTest do
     "locus_builds.json" => [
       {"apps/cyfr/test/cyfr/path_safety_test.exs", ~w(paths)},
       {"apps/cyfr/test/support/scripted_builder.ex", ~w(key_hex request_key_hex lines)},
+      {"apps/locus/keeper/internal/builds/log_test.go", ~w(log counted)},
       {"apps/locus/keeper/internal/wire/builderprotocol/builderprotocol_test.go",
        ~w(version domain service label auth_header window_ms routes statuses bounds languages language_for stages component_wasm component_lockfile key_hex request_key_hex key_text request health_request lines auth_rejected auth_accepted invalid_requests invalid_health_requests request_reads writes log invalid_lines)},
       {"apps/locus/keeper/internal/wire/pathsafety/pathsafety_test.go", ~w(paths)},

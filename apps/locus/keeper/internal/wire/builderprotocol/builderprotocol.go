@@ -500,13 +500,23 @@ func EncodeProgress(stage, message string) ([]byte, *ReadError) {
 	return line(map[string]any{"type": "progress", "stage": stage, "message": message}), nil
 }
 
+// OutputPath refuses a path no output line and no result carries: past
+// MaxOutputPathBytes, holding a control character, no UTF-8, empty or
+// unsafe (pathsafety). It is EncodeOutput's and EncodeResult's rule for an
+// output's path, which the builder applies at a file's header, so a file
+// of no bytes, which no output line carries, is held to it too.
+func OutputPath(path string) *ReadError {
+	if err := outputPath(path, ""); err != nil {
+		return err
+	}
+	_, err := safePath(path, "")
+	return err
+}
+
 // EncodeOutput is the seq'th output line of an answer, a chunk of the
 // file at path of 1 to MaxChunkBytes bytes, without its newline.
 func EncodeOutput(path string, seq uint64, chunk []byte) ([]byte, *ReadError) {
-	if err := outputPath(path, ""); err != nil {
-		return nil, err
-	}
-	if _, err := safePath(path, ""); err != nil {
+	if err := OutputPath(path); err != nil {
 		return nil, err
 	}
 	if seq < 1 || seq > maxSeq {

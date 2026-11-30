@@ -19,10 +19,12 @@ import (
 )
 
 // checkPackages are the packages whose checks decide what the builds
-// wire admits and writes, and what the builds role's settings accept:
-// this one, the path grammar, the keeper protocol, the role's settings,
-// the shared header verify and the athanor grammar.
-var checkPackages = []string{".", "../pathsafety", "../../protocol", "../../role", "../macenvelope", "../locuspool"}
+// wire admits and writes, what the builds role's settings accept and
+// what a build is given and answers: this one, the path grammar, the
+// keeper protocol, the role's settings, the shared header verify, the
+// athanor grammar, and the builder (its output archive's reader, a
+// build's environment, the WIT it compiles against).
+var checkPackages = []string{".", "../pathsafety", "../../protocol", "../../role", "../macenvelope", "../locuspool", "../../builds"}
 
 // sentinels are the one exception: each package's error values, which a
 // caller compares and nothing reads to decide what is admitted. Assigning

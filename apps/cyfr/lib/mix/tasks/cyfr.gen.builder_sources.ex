@@ -158,9 +158,10 @@ defmodule Mix.Tasks.Cyfr.Gen.BuilderSources do
     // carry none, the same for every type.
     const Template = #{go_text(Prima.CargoToml.template(), 1)}
 
-    // WIT are the WIT files each Rust component type compiles against, by
-    // path in the build's project, in byte order.
-    var WIT = map[string][]Source{
+    // wit are the WIT files each Rust component type compiles against, by
+    // path in the build's project, in byte order. It is unexported, so no
+    // other package can change what a build compiles against.
+    var wit = map[string][]Source{
     #{wit}}
     """
   end

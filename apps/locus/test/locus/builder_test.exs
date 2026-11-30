@@ -209,6 +209,28 @@ defmodule Locus.BuilderTest do
     end
   end
 
+  describe "the build scripts" do
+    # The Go builder embeds the same three files: one definition while both
+    # builders exist.
+    @scripts Path.expand("../../keeper/internal/builds/scripts", __DIR__)
+
+    test "a plan runs the files the Go builder embeds, as they are on disk when the test runs" do
+      libdir = Path.join(System.tmp_dir!(), "stub-libdir-#{System.unique_integer([:positive])}")
+      File.mkdir_p!(libdir)
+      on_exit(fn -> File.rm_rf!(libdir) end)
+      stub_rust!(libdir, ~w(cargo rustc node npm))
+
+      assert {:ok, component} = Builder.prepare(rust(%{"src/lib.rs" => "pub fn f() {}"}))
+
+      assert {:ok, tincture} =
+               Builder.prepare(tincture(%{"package.json" => "{}", "package-lock.json" => "{}"}))
+
+      assert Enum.at(component.argv, 2) == File.read!(Path.join(@scripts, "component.sh"))
+      assert Enum.at(tincture.argv, 2) == File.read!(Path.join(@scripts, "tincture.sh"))
+      assert Enum.at(tincture.argv, 4) == File.read!(Path.join(@scripts, "notices.js"))
+    end
+  end
+
   describe "a request that makes no build is malformed, and nothing runs" do
     test "no sources" do
       assert {:error, {:malformed, "sources name no files"}} = Builder.prepare(rust(%{}))
