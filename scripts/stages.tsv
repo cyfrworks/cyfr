@@ -40,7 +40,7 @@ handoff	tests-postgres	1	2700	test_pg	named	scripts/test-partitioned.sh -n 1 -a 
 # pull request's run that read the whole tree, so a change elsewhere turns
 # them red: the roster tests (the restore order, the cross-language drift,
 # the umbrella's boundaries, the test-seam source check, Sanctum's gate
-# rosters, the seed model reagents' roster, the router's route map,
+# rosters, the router's route map,
 # the console's context-guard roster of callbacks and tasks and the export
 # declarations of Arca, Sanctum and each domain),
 # CI's configuration check and its vocabulary job's script. Handoff still

@@ -504,7 +504,6 @@
 0.1	apps/cyfr/test/opus/close_after_cancel_test.exs
 0.0	apps/cyfr/test/opus/close_setup_reason_test.exs
 0.3	apps/cyfr/test/opus/credentialed_ingress_gate_test.exs
-0.0	apps/cyfr/test/opus/delegation_test.exs
 3.4	apps/cyfr/test/opus/emit_test.exs
 0.8	apps/cyfr/test/opus/events_test.exs
 0.1	apps/cyfr/test/opus/facade_test.exs
