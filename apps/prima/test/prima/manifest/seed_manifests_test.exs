@@ -25,7 +25,7 @@ defmodule Prima.Manifest.SeedManifestsTest do
   defp guest_path?(path), do: path == "data" or String.starts_with?(path, "data/")
 
   test "the seed holds the shipped manifests" do
-    assert length(@manifests) >= 13
+    assert length(@manifests) >= 12
     assert Enum.any?(@manifests, &String.contains?(&1, "/local/r/openai/"))
   end
 

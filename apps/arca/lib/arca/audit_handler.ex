@@ -37,7 +37,7 @@ defmodule Arca.AuditHandler do
     asked for
 
   Both carry the identity of the attempt CYFR verified (`athanor_id`,
-  `user_id`, `execution_id`, `attempt`, `fence`, `component_ref`,
+  `user_id`, `execution_id`, `attempt`, `fence`, `entry_ref`,
   `consent_id`, the claiming `runner`, the worker `service`) and the
   `field`; a guest's own reads happen inside its runner, where nothing of
   this VM's telemetry reaches, so the trail records what CYFR dispensed

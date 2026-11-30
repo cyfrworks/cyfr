@@ -85,8 +85,8 @@ defmodule Cyfr.CrossLanguageDriftTest do
     # those that read as the causes, so a class that comes to read as
     # another cause, or a cause renamed, fails here until the canvas's
     # lists are changed with it.
-    canvas = Cyfr.Test.SeedBundle.local_unit!("tinctures", "canvas")
-    model = read!("seed/components/#{canvas.rel}/src/model.ts")
+    canvas = Cyfr.Test.SeedBundle.local_unit!("t", "canvas")
+    model = read!("seed/entries/#{canvas.rel}/src/model.ts")
 
     list = fn name ->
       [list] = Regex.run(~r/export const #{name} = \[(.*?)\];/s, model, capture: :all_but_first)
@@ -724,6 +724,7 @@ defmodule Cyfr.CrossLanguageDriftTest do
       {"apps/codex/internal/account/wire_test.go", ~w(answers envelopes keys requests slugs)},
       {"apps/cyfr/assets/test/account/registry.test.mjs",
        ~w(answers codes envelopes keys requests)},
+      {"apps/cyfr/test/compendium/oci/manifest_test.exs", ~w(oci)},
       {"apps/cyfr/test/compendium/registry/client_sync_test.exs", ~w(entries)},
       {"apps/prima/test/prima/handle_answer_test.exs", ~w(answers identity slugs)},
       {"apps/prima/test/prima/registry_request_test.exs",
@@ -1036,8 +1037,8 @@ defmodule Cyfr.CrossLanguageDriftTest do
     refute test_path?("apps/codex/internal/shell/device.go")
     assert test_path?("apps/cyfr/assets/test/account/pages.test.mjs")
     assert test_path?("tests/compose-proof/predicates.sh")
-    assert test_path?("seed/components/catalysts/local/claude/1.4.4/src/src/chat.rs")
-    assert "seed/components/catalysts/local/claude/1.4.4/src/src/chat.rs" in files
+    assert test_path?("seed/entries/local/r/openai/2.0.0/src/src/chat.rs")
+    assert "seed/entries/local/r/openai/2.0.0/src/src/chat.rs" in files
   end
 
   # ==========================================================================
@@ -1193,7 +1194,8 @@ defmodule Cyfr.CrossLanguageDriftTest do
       System.cmd(
         "git",
         ["ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", pattern],
-        cd: @root
+        cd: @root,
+        env: [{"GIT_DIR", nil}, {"GIT_WORK_TREE", nil}, {"GIT_INDEX_FILE", nil}]
       )
 
     String.split(out, <<0>>, trim: true)
