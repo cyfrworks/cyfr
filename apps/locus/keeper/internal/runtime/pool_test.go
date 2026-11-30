@@ -136,8 +136,10 @@ func TestACleanCompletionWhosePlaceIsNotWarmAgainEndsItsRunnerAsThePoolHearsIt(t
 // An assign the keeper refuses sends the runner none of its work, and its
 // caller hears the refusal; the place stays as it was.
 func TestARefusedAssignSendsTheRunnerNoneOfItsWork(t *testing.T) {
-	k := newPoolKeeper(t)
+	// The record's folder is made first, so it is removed last: after the
+	// launcher has ended every runner writing to it.
 	record := filepath.Join(t.TempDir(), "lines")
+	k := newPoolKeeper(t)
 	p := startPool(t, k, func(o *PoolOptions) { o.Command = poolRunner(record) })
 	h := p.attached("family@example", "exec_1")
 	k.set(func(k *poolKeeper) { k.refuseRun = true })
