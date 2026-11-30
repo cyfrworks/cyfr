@@ -182,7 +182,13 @@ defmodule Compendium.AgentSourceTest do
              ~w(r:local.files r:local.http)
 
     # A brain installed, one CYFR does not ship, moves nothing of it.
-    Arca.Test.UnitFixtures.chat_reagent!(ctx, "made")
+    made =
+      Arca.Test.UnitFixtures.tenant_component!(ctx, "r", "local", "made", "0.1.0",
+        wasm: Cyfr.Test.Guests.wasm(:chat_fixture),
+        unit_files: Cyfr.Test.Guests.unit_files(:chat_fixture)
+      )
+
+    {:ok, _} = Compendium.Registry.register_from_arca(ctx, made)
     assert {:ok, ^soul} = AgentSource.latest_row(ctx, "aqua")
   end
 

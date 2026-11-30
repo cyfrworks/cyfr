@@ -116,7 +116,7 @@ defmodule Compendium.Builds.ProviderTest do
                })
 
       assert message ==
-               "The component is #{max + 1} bytes, and a component runs only up to #{max} " <>
+               "The reagent is #{max + 1} bytes, and a reagent runs only up to #{max} " <>
                  "bytes; make it smaller to register it."
     end
 
