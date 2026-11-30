@@ -3268,7 +3268,7 @@
         "toolchains": {
           "rust": {
             "available": true,
-            "command": "cargo-component",
+            "command": "cargo",
             "description": "Rust"
           }
         }
@@ -3293,7 +3293,7 @@
           },
           "rust": {
             "available": true,
-            "command": "cargo-component",
+            "command": "cargo",
             "description": "Rust"
           }
         }
@@ -3333,7 +3333,7 @@
           },
           "rust": {
             "available": true,
-            "command": "cargo-component",
+            "command": "cargo",
             "description": "Rust"
           }
         }
