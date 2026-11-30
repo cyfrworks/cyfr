@@ -231,7 +231,6 @@ defmodule Prima.RefusalTest do
     {{:invoke_denied, {:need, :undeclared}}, :forbidden},
     {{:invoke_denied, :stale_attempt}, :forbidden},
     {{:invoke_denied, :reservation_released}, :forbidden},
-    {{:delegation_refused, "a delegate must name a role its roster lists"}, :forbidden},
     {{:invoke_invalid, {:malformed_target, :call, :task}}, :forbidden},
     {{:invalid_need, "a|b"}, :forbidden},
     {{:crashed, "Tool x crashed"}, :internal},
@@ -275,6 +274,7 @@ defmodule Prima.RefusalTest do
     {:outcome_unknown, :uncertain},
     {:unavailable, :unavailable},
     {:lost, :uncertain},
+    {:ended, :cancelled},
     {{:guest_error, "tool_denied", "Denied"}, :forbidden},
     {{:guest_error, "setup_required", "Set up", %{"need" => "k"}}, :setup_required},
     {{:failed, "the worker failed"}, :internal},
@@ -990,9 +990,6 @@ defmodule Prima.RefusalTest do
 
       assert Refusal.message({:invalid_need, "a|b"}) ==
                "The chain asked for a need its authority does not grant."
-
-      assert Refusal.message({:delegation_refused, "the roster lists no such role"}) ==
-               "the roster lists no such role"
 
       capture_log(fn ->
         assert %Refusal{class: :internal} = Refusal.classify({:invoke_denied, :novel})
