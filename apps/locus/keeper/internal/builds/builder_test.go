@@ -78,6 +78,44 @@ func TestSourcesThatMakeNoBuildAreMalformed(t *testing.T) {
 	}
 }
 
+// A source path that ends in a slash is one the request's reader admits,
+// since PathSafety drops an empty segment, and that cannot be a file of
+// the source archive: Prepare refuses it as malformed, where Elixir packed
+// it and the build's tar made a directory of it, the source's bytes lost.
+func TestASourcePathThatEndsInASlashIsMalformed(t *testing.T) {
+	stubs(t, rustcAnswering(t.TempDir()), "cargo", "rustc", "node", "npm")
+	tincture := []any{
+		map[string]any{"path": "package.json", "base64": "e30="},
+		map[string]any{"path": "package-lock.json", "base64": "e30="},
+	}
+	for _, c := range []struct {
+		language, target string
+		sources          []any
+		path             string
+	}{
+		{"javascript", "tincture", append(slices.Clone(tincture), map[string]any{"path": "extra/", "base64": ""}), "extra/"},
+		{"rust", "reagent", []any{
+			map[string]any{"path": "src/lib.rs", "base64": "eA=="},
+			map[string]any{"path": "a/b/", "base64": "Ynl0ZXM="}}, "a/b/"},
+		{"javascript", "tincture", append(slices.Clone(tincture), map[string]any{"path": "extra//", "base64": ""}), "extra//"},
+	} {
+		raw, err := json.Marshal(map[string]any{"version": builderprotocol.Version, "athanor_id": "ath_builder",
+			"language": c.language, "target_type": c.target, "resolve": false, "deadline": 1, "sources": c.sources})
+		if err != nil {
+			t.Fatal(err)
+		}
+		req, rerr := builderprotocol.ReadRequest(raw)
+		if rerr != nil {
+			t.Fatalf("%s: the reader refuses it: %s", c.path, rerr.Sentence())
+		}
+		_, perr := Prepare(req, Options{})
+		want := builderprotocol.Malformed(c.path + " cannot be a file of the build's source archive")
+		if got := refusalOf(t, perr); got != refusalLine(t, want) {
+			t.Errorf("%s: %s", c.path, got)
+		}
+	}
+}
+
 // A toolchain this machine lacks is unavailable, in the sentence the
 // wire's vectors carry, and nothing runs (builder_test.exs:276).
 func TestAToolchainThisMachineLacksIsUnavailable(t *testing.T) {
