@@ -527,9 +527,10 @@ def main():
         expect(release["cap_eff"] == NO_CAPS and release["cap_prm"] == NO_CAPS and release["no_new_privs"],
                f"the release runs as {RELEASE_USER} with no capability", release)
 
-        fds = inspect_pid(stack, image, f"ls -l /proc/{keeper['pid']}/fd")
-        sockets = re.findall(r"socket:\[(\d+)\]", fds.stdout)
-        expect(sockets, "cyfr-locus holds its channel socket", fds.stdout + fds.stderr)
+        fds = imagesuite.read_output(inspect_pid(stack, image, f"ls -l /proc/{keeper['pid']}/fd"),
+                                     "cyfr-locus's descriptors")
+        sockets = re.findall(r"socket:\[(\d+)\]", fds)
+        expect(sockets, "cyfr-locus holds its channel socket", fds)
         inet = imagesuite.read_output(inspect_pid(stack, image, f"cat /proc/{keeper['pid']}/net/tcp "
                                                               f"/proc/{keeper['pid']}/net/tcp6 /proc/{keeper['pid']}/net/udp "
                                                               f"/proc/{keeper['pid']}/net/udp6"),
@@ -629,7 +630,8 @@ def main():
                 refused("read_environ", {"pid": target}, "ENOENT")
                 refused("signal", {"pid": target, "sig": "SIGKILL"}, "ESRCH")
                 seen = c.tool(self_owner, "probe__run", {"argv": ["cat", f"/proc/{target}/cmdline"]})
-                expect(seen["status"] != 0 and not seen["stdout"],
+                # cat's own failure is status 1; a cat that never ran is no refusal.
+                expect(seen["status"] == 1 and not seen["stdout"],
                        f"{self_owner['athanor']} reads no command line of pid {target}, another's", seen)
         expect(c.tool(ALPHA, "probe__whoami")["pid"] == alpha["pid"] and c.tool(BETA, "probe__whoami")["pid"] == beta["pid"],
                "both backends survived each other's attempts")
