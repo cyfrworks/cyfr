@@ -112,9 +112,9 @@ its answer's one text block instead, and emits nothing more.
 
 ## Rebuilding
 
-The binary is checked in; rebuild whenever `src/lib.rs`, `Cargo.lock` or
-`wit/` changes, or the canonical `Cargo.toml` (`Prima.CargoToml`), and
-record the digests the build prints below: the contract test holds
+The binary is checked in; rebuild whenever `src/lib.rs`, `Cargo.toml`,
+`Cargo.lock` or `wit/` changes, and record the digests the build prints
+below: the contract test holds
 `src/lib.rs`, `Cargo.lock` and `chat_fixture.wasm` to them, so a source
 change without a rebuild fails.
 
@@ -123,8 +123,9 @@ apps/cyfr/test/support/test_wasm/chat_fixture/build.sh          # build and writ
 apps/cyfr/test/support/test_wasm/chat_fixture/build.sh --check  # build and compare
 ```
 
-`build.sh` lays the crate out in a scratch directory with the canonical
-`Cargo.toml` (`Prima.CargoToml.template()`) and the fixture's `wit/`,
+`build.sh` lays the crate out in a scratch directory with its own
+`Cargo.toml` (the canonical template, `Prima.CargoToml`, and `serde_json`,
+which reads the script and writes the report) and the fixture's `wit/`,
 builds it `--locked` to `Cargo.lock` with `cargo build --release --target
 wasm32-wasip2`, and remaps the scratch directory and the Cargo home out of
 the paths rustc embeds, so the bytes carry nothing of where they were
@@ -138,6 +139,6 @@ It reads crates.io for the crates `Cargo.lock` names.
 
 ```
 src/lib.rs        sha256:86d93dba57175c3459e9b4fef49907a06416c1496fdb1c05b86e6eb200f20ace
-Cargo.lock        sha256:8a6984bd8f6bfad9816f252e4dc3271addfd00ced5e882469144f704473261ab
-chat_fixture.wasm sha256:39a7e9b30f29f7f44459d56da0b213ff704092e18d4b82314b1b1e1758cb8d9b
+Cargo.lock        sha256:377ee4191bc7886a28a7680d9db591a9568857aaa82bfc880a4198939e935cb0
+chat_fixture.wasm sha256:0e5bb3f5329c0a934c1a3750ed2c2caa06baf7d47950cc5ae303d08bf6a26bad
 ```
