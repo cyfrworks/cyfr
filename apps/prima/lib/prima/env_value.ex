@@ -115,14 +115,14 @@ defmodule Prima.EnvValue do
   """
   @spec port(getenv(), String.t(), Range.t()) ::
           {:ok, :inet.port_number() | nil} | {:error, String.t()}
-  def port(getenv, key, first..last//1 = range) when is_function(getenv, 1) do
+  def port(getenv, key, first..last//1) when is_function(getenv, 1) do
     case trimmed(getenv, key) do
       nil ->
         {:ok, nil}
 
       text ->
         case Integer.parse(text) do
-          {port, ""} when port in range -> {:ok, port}
+          {port, ""} when port >= first and port <= last -> {:ok, port}
           _ -> {:error, "#{key}=#{inspect(text)} is not a port from #{first} to #{last}."}
         end
     end
