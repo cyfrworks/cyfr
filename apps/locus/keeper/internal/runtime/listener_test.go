@@ -258,8 +258,9 @@ func TestEveryListenerCaseOfTheVectorsIsAnsweredAsItSays(t *testing.T) {
 	}
 }
 
-// Every start of worker_api.json is answered as it says, and only the one
-// accepted runs: the host sees one attach, its own.
+// Every start of worker_api.json, posted at its path under its header, is
+// answered as it says, and only the one accepted runs: the host sees one
+// attach, its own.
 func TestEveryStartOfTheVectorsIsAnsweredAsItSaysAndOnlyTheAcceptedOneRuns(t *testing.T) {
 	var cases []listenerCase
 	vector(t, "worker_api.json", &struct {
@@ -314,7 +315,16 @@ func TestEveryStartOfTheVectorsIsAnsweredAsItSaysAndOnlyTheAcceptedOneRuns(t *te
 				args[k] = v
 			}
 		}
-		status, answer := r.call("start", args)
+		// A start is posted at the row's path, under the header it names:
+		// every start's is the service's own signature.
+		if c.Header != "signed" {
+			t.Fatalf("%s's header is %q", c.Name, c.Header)
+		}
+		body, err := wirejson.Write(workerwire.RequestBody("start", args))
+		if err != nil {
+			t.Fatal(err)
+		}
+		status, answer := r.post(c.Path, r.sign(body), body)
 		if c.Answer == nil || status != c.Status || answer != *c.Answer {
 			t.Errorf("%s: answered %d %s; want %d %v", c.Name, status, answer, c.Status, c.Answer)
 		}
