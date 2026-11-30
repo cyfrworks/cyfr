@@ -39,8 +39,10 @@ defmodule Locus.Backends.Owners do
   | `remove_disk` while an open of the athanor prepares or is held, a change or a measure of one of its homes runs, or another removal of its disk | `conflict`, nothing changed |
   | `remove_disk` | every session of the athanor's owners ended, then its disk removed and its homes forgotten; `conflict` if the launcher refused it so, else `unavailable` |
 
-  While a disk is being removed, an open of its athanor is `unavailable`
-  and a `home` of it `conflict`.
+  While a disk is being removed, every open of its athanor is
+  `unavailable`, one of a lifetime whose session is still being stopped
+  among them, every `home` of it `conflict`, and none of its homes is
+  measured.
 
   A sync starts nothing: it is answered on admission with every program
   `idle`, or `failed` for none. A retired owner leaves routing at once and
@@ -207,7 +209,8 @@ defmodule Locus.Backends.Owners do
   or its disk's removal. A measure fails closed: one that fails, or that
   the launcher could not take over the whole home, ends the home's
   sessions and leaves it unmeasurable, refused `home_over_cap` alike until
-  a reset.
+  a reset. A measure answered for a home forgotten while it ran, retired
+  or its disk removed, changes nothing.
 
   Every running kept home is also checked on the same interval against the
   homes the launcher lists (`Locus.Launcher.home_list/1`): a session whose
@@ -1265,14 +1268,16 @@ defmodule Locus.Backends.Owners do
       message: message
     }
 
+    # A disk being removed refuses even an open its running session would
+    # answer: that session is being stopped.
     with :ok <- shape(program, message),
          :ok <- packs_shape(program, message),
+         :ok <- disk_open(state, owner.athanor),
          :ok <- not_failed(owner, program, ask.key),
          :error <- running(owner, named),
          :ok <- admissible(state, named),
          :error <- preparing(state, named),
          :ok <- gone_before(state, owner, ask.key),
-         :ok <- disk_open(state, owner.athanor),
          :ok <- home_open(state, message.home_id),
          :ok <- adopted(state),
          {:ok, admitted} <- room(state, owner) do
@@ -2114,7 +2119,9 @@ defmodule Locus.Backends.Owners do
     }
 
   # Every capped home a session runs in, measured once its interval has
-  # passed, one measure at a time each.
+  # passed, one measure at a time each, but none whose disk is being
+  # removed: the removal admits no measure of its homes and stops their
+  # sessions itself.
   defp measure_homes(state) do
     now = state.clock.()
 
@@ -2130,7 +2137,8 @@ defmodule Locus.Backends.Owners do
       home = Map.get(state.homes, home_id, new_home())
 
       if home.cap != nil and not home.measuring and not home.over_cap and
-           (home.measured_at == nil or now - home.measured_at >= state.measure_interval_ms) do
+           (home.measured_at == nil or now - home.measured_at >= state.measure_interval_ms) and
+           not removing?(state, home.athanor) do
         %{launcher: launcher, launcher_server: server} = state
         state = put_home(state, home_id, &%{&1 | measuring: true})
 
@@ -2182,9 +2190,14 @@ defmodule Locus.Backends.Owners do
     end
   end
 
+  # A home retired, or whose disk was removed, while it was measured stays
+  # forgotten: a later open makes and measures it afresh.
+  defp measured(%{homes: homes} = state, home_id, _result) when not is_map_key(homes, home_id),
+    do: state
+
   defp measured(state, home_id, result) do
     home = %{
-      Map.get(state.homes, home_id, new_home())
+      state.homes[home_id]
       | measuring: false,
         measured_at: state.clock.()
     }

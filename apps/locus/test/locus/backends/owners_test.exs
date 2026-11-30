@@ -152,11 +152,22 @@ defmodule Locus.Backends.OwnersTest do
     end
 
     # A measure the test makes fail stands for one the keeper could not
-    # take over the whole home.
+    # take over the whole home; one the test holds is told to it and
+    # answered as it says.
     def home_measure(agent, id) do
       case Agent.get(agent, &Map.get(&1, :measure)) do
-        :fail -> {:error, {:refused, "internal"}}
-        _ -> Locus.DirectLauncher.home_measure(root(agent), id)
+        :fail ->
+          {:error, {:refused, "internal"}}
+
+        {:held, test} ->
+          send(test, {:measure_held, self()})
+
+          receive do
+            {:answer, answer} -> answer
+          end
+
+        _ ->
+          Locus.DirectLauncher.home_measure(root(agent), id)
       end
     end
 
@@ -1675,6 +1686,14 @@ defmodule Locus.Backends.OwnersTest do
         do: id
   end
 
+  # Whether a home's measure is in flight, its answer not yet taken.
+  defp measuring?(owners),
+    do:
+      Enum.any?(
+        :sys.get_state(owners).pending,
+        &match?({_ref, %{continuation: {:measured, _home_id}}}, &1)
+      )
+
   describe "places" do
     defp placing(ctx, extra \\ []),
       do: [
@@ -2070,6 +2089,28 @@ defmodule Locus.Backends.OwnersTest do
       refute File.exists?(Path.join(ctx.root, @home))
     end
 
+    test "a measure answered after its home's retirement leaves it forgotten: it opens again",
+         ctx do
+      owners = start_owners(ctx)
+      kept = [program("kept", @idle, home: :kept, home_max_bytes: 1_048_576)]
+      assert {:ok, _} = sync(owners, "a", {1, 1}, kept)
+      assert {:ok, _} = open(owners, "a", {1, 1}, "kept", home_id: @home)
+      test = self()
+      Agent.update(ctx.stub, &Map.put(&1, :measure, {:held, test}))
+      :ok = LeaseSweeper.sweep(owners)
+      assert_receive {:measure_held, measure}, 2_000
+
+      retire = %{type: :home, op: :retire, athanor: @athanor, home_id: @home}
+      assert {:ok, %{state: :absent}} = control(owners, 1, retire)
+      Agent.update(ctx.stub, &Map.delete(&1, :measure))
+      # As a measure the launcher could not take over the whole home.
+      send(measure, {:answer, {:error, {:refused, "internal"}}})
+      wait_until(fn -> not measuring?(owners) end, 5_000)
+
+      assert {:ok, %{resumed: false}} =
+               open(owners, "a", {1, 1}, "kept", home_id: @home, key: "after")
+    end
+
     for {op, state, there?} <- [{:retire, :absent, false}, {:reset, :empty, true}] do
       @tag op: op, answered: state, there?: there?
       test "a home's #{op} is conflict at once while any open prepares in it, and succeeds when asked again",
@@ -2369,6 +2410,85 @@ defmodule Locus.Backends.OwnersTest do
                },
                removed: {:ok, %{athanor: @athanor, state: :removed}}
              }
+    end
+
+    test "while it stops its athanor's sessions, an open of a lifetime still running among " <>
+           "them is unavailable",
+         ctx do
+      owners = start_owners(ctx)
+      assert {:ok, _} = sync(owners, "a", {1, 1}, idle_programs(1))
+      first = lifetime()
+      assert {:ok, %{session: id}} = open(owners, "a", {1, 1}, "b1", lifetime: first)
+      pid = session_pid(owners, "a", {1, 1}, id)
+
+      assert beside_removal(owners, pid, fn ->
+               open(owners, "a", {1, 1}, "b1", lifetime: first)
+             end) == {{:error, :unavailable}, {:ok, %{athanor: @athanor, state: :removed}}}
+    end
+
+    test "measures none of its athanor's homes while it runs, so the home opens afresh after it",
+         ctx do
+      owners = start_owners(ctx)
+      kept = [program("kept", @idle, home: :kept, home_max_bytes: 1_048_576)]
+      assert {:ok, _} = sync(owners, "a", {1, 1}, kept)
+      assert {:ok, %{session: id}} = open(owners, "a", {1, 1}, "kept", home_id: @home)
+      pid = session_pid(owners, "a", {1, 1}, id)
+      test = self()
+      Agent.update(ctx.stub, &Map.put(&1, :measure, {:held, test}))
+
+      {measuring, removed} =
+        beside_removal(owners, pid, fn ->
+          :ok = LeaseSweeper.sweep(owners)
+          measuring?(owners)
+        end)
+
+      Agent.update(ctx.stub, &Map.delete(&1, :measure))
+
+      # A measure begun beside the removal is answered only after it, as
+      # one the launcher could not take over the whole home.
+      if measuring do
+        assert_receive {:measure_held, measure}, 2_000
+        send(measure, {:answer, {:error, {:refused, "internal"}}})
+        wait_until(fn -> not measuring?(owners) end, 5_000)
+      end
+
+      reopened = open(owners, "a", {1, 1}, "kept", home_id: @home, key: "after")
+
+      assert %{
+               measuring: measuring,
+               removed: removed,
+               reopened: with({:ok, opened} <- reopened, do: {:ok, opened.resumed})
+             } == %{
+               measuring: false,
+               removed: {:ok, %{athanor: @athanor, state: :removed}},
+               reopened: {:ok, false}
+             }
+    end
+
+    # What `beside` answers while the removal, admitted, is still stopping
+    # the session `pid`, and what the removal answers once it may go on.
+    defp beside_removal(owners, pid, beside) do
+      :sys.suspend(pid)
+      removing = Task.async(fn -> control(owners, 1, @remove) end)
+
+      answer =
+        try do
+          wait_until(
+            fn ->
+              Enum.any?(
+                :sys.get_state(owners).pending,
+                &match?({_ref, %{continuation: {:remove_disk, _from, _message}}}, &1)
+              )
+            end,
+            5_000
+          )
+
+          beside.()
+        after
+          :sys.resume(pid)
+        end
+
+      {answer, Task.await(removing, 5_000)}
     end
   end
 
