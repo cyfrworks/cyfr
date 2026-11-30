@@ -1214,6 +1214,16 @@
     {
       "environment": {
         "KEEPER_RUN_DIR": "/run/locus/runtime",
+        "LOCUS_LOG_LEVEL": "bad#{x}",
+        "LOCUS_RUNTIME_HOST_API_URL": "http://cyfr-1:4300",
+        "LOCUS_RUNTIME_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+      },
+      "message": "LOCUS_LOG_LEVEL=\"bad\\#{x}\" is not a Logger level; use one of error, info, debug, emergency, alert, critical, warning, notice.",
+      "why": "a level with an interpolation marker: shown as \\#{, as inspect/1 shows it"
+    },
+    {
+      "environment": {
+        "KEEPER_RUN_DIR": "/run/locus/runtime",
         "LOCUS_LOG_FORMAT": "JSON",
         "LOCUS_RUNTIME_HOST_API_URL": "http://cyfr-1:4300",
         "LOCUS_RUNTIME_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
