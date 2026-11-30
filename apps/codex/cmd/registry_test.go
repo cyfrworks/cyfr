@@ -28,7 +28,7 @@ func TestRegistry_HasNoProbeAndNoClaim(t *testing.T) {
 // `cyfr registry discover <namespace>` asks component.discover for that
 // publisher's namespace alone.
 func TestRegistryDiscover_AsksByNamespace(t *testing.T) {
-	srv := newCLIServer(t, "", `{"components":[],"total":0}`)
+	srv := newCLIServer(t, "", `{"entries":[],"total":0}`)
 
 	out, err := runCLI(t, srv, "registry", "discover", "alice")
 	if err != nil {

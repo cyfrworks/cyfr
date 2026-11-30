@@ -44,7 +44,7 @@ func init() {
 var tinctureCmd = &cobra.Command{
 	Use:     "tincture",
 	Short:   "Manage tincture frontends",
-	GroupID: "component",
+	GroupID: "entries",
 	Long:    "Commands for tincture frontends: whether one is public.",
 }
 

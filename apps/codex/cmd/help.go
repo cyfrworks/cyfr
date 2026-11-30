@@ -22,7 +22,7 @@ import (
 var groupCommandOrder = map[string][]string{
 	"server":   {"init", "setup", "access", "up", "down", "update", "backup", "restore", "uninstall", "apparmor-profile"},
 	"identity": {"whoami", "status", "athanor"},
-	"component": {
+	"entries": {
 		"new", "build", "search", "list", "inspect", "pull", "register",
 		"run", "fork", "remove", "schedule",
 		"tincture",

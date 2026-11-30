@@ -18,25 +18,25 @@ func init() {
 }
 
 var removeCmd = &cobra.Command{
-	Use:     "remove [type] [reference]",
-	Short:   "Remove a component [interactive]",
-	GroupID: "component",
-	Long:    "Remove a component from the local registry. Also revokes its profiles and consents.\nRun without arguments for interactive selection.",
-	Example: `  cyfr remove c:local.claude:0.2.0
-  cyfr remove r local.sentiment:1.0.0
+	Use:     "remove [reference]",
+	Short:   "Remove an entry [interactive]",
+	GroupID: "entries",
+	Long:    "Remove a reagent or tincture installed here. Also revokes its profiles and consents.\nRun without arguments for interactive selection.",
+	Example: `  cyfr remove r:local.sentiment:1.0.0
+  cyfr remove t:local.my-dashboard:0.1.0
   cyfr remove`,
-	Args: cobra.RangeArgs(0, 2),
+	Args: cobra.RangeArgs(0, 1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		client := newClient()
-		normalized, err := pickTarget(cmd.Context(), joinTypeShorthand(args), selector{
-			Title: "Select a component to remove",
-			Empty: "No components found. Nothing to remove.",
+		normalized, err := pickTarget(cmd.Context(), args, selector{
+			Title: "Select an entry to remove",
+			Empty: "Nothing is installed. Nothing to remove.",
 			Usage: "Usage: cyfr remove <reference>",
 			Fetch: func(ctx context.Context) ([]prompt.Option, error) {
-				return prompt.FetchComponents(ctx, client)
+				return prompt.FetchEntries(ctx, client, "")
 			},
 			Normalize: func(ctx context.Context, arg string) (string, error) {
-				return resolveComponentRef(ctx, client, arg)
+				return resolveRef(ctx, client, arg)
 			},
 		})
 		if err != nil {
@@ -46,7 +46,7 @@ var removeCmd = &cobra.Command{
 		// Confirm before removing — for an argument-given ref too, not just
 		// a picked one.
 		if prompt.IsInteractive(flagNoInteractive) {
-			confirmed, err := prompt.Confirm(cmd.Context(), fmt.Sprintf("Remove component '%s'?", normalized))
+			confirmed, err := prompt.Confirm(cmd.Context(), fmt.Sprintf("Remove '%s'?", normalized))
 			if err != nil {
 				if prompt.IsAborted(err) {
 					return prompt.ErrAborted

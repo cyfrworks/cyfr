@@ -35,9 +35,9 @@ func init() {
 
 var scheduleCmd = &cobra.Command{
 	Use:     "schedule",
-	Short:   "Manage recurring component schedules",
-	GroupID: "component",
-	Long:    `List, update, pause, resume and delete recurring cron schedules for WASM component execution. Make one on CYFR's Schedules page.`,
+	Short:   "Manage recurring reagent runs",
+	GroupID: "entries",
+	Long:    `List, update, pause, resume and delete recurring cron schedules that run a reagent's function. Make one on CYFR's Schedules page.`,
 }
 
 var scheduleListCmd = &cobra.Command{

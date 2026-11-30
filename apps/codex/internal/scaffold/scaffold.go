@@ -348,7 +348,7 @@ var SeccompProfiles = []string{KeeperProfile, ContainerProfile}
 // root guides to this one.
 var Guides = []string{
 	"configuration-guide.md",
-	"component-guide.md",
+	"reagent-guide.md",
 	"tincture-guide.md",
 	"integration-guide.md",
 	"identity-guide.md",

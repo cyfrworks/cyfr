@@ -4,165 +4,96 @@
 package cmd
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"reflect"
+	"strings"
 	"sync"
 	"testing"
 
 	"github.com/spf13/pflag"
 )
 
-func TestParseReference_LocalRef_ReturnsRegistry(t *testing.T) {
-	tests := []struct {
-		input    string
-		compType string
-		want     string
-	}{
-		{"c:local.claude:0.1.0", "", "c:local.claude:0.1.0"},
-		{"c:local.claude", "", "c:local.claude"},
-		{"local.claude:0.1.0", "catalyst", "catalyst:local.claude:0.1.0"},
-		{"local.claude", "catalyst", "catalyst:local.claude"},
+// A reagent's result reaches the person exactly as CYFR wrote it: every
+// JSON form the shared vector writes back (tests/fixtures/json_form.json's
+// types: an accepted value's out, or the value itself where out is not
+// given), an s64 or u64 past 2^53 and a float's own spelling included, is
+// printed as that value, never rounded through a float.
+func TestRun_ResultsCrossExactly(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "tests", "fixtures", "json_form.json"))
+	if err != nil {
+		t.Fatalf("read the shared vector: %v", err)
 	}
-	for _, tt := range tests {
-		t.Run(tt.input, func(t *testing.T) {
-			result := parseReference(tt.input, tt.compType)
-			if result != tt.want {
-				t.Errorf("got %q, want %q", result, tt.want)
+	var vector struct {
+		Types []struct {
+			Why    string `json:"why"`
+			Accept []struct {
+				JSON json.RawMessage `json:"json"`
+				Text string          `json:"text"`
+				Out  json.RawMessage `json:"out"`
+			} `json:"accept"`
+		} `json:"types"`
+	}
+	if err := json.Unmarshal(raw, &vector); err != nil {
+		t.Fatalf("decode the shared vector: %v", err)
+	}
+
+	exact := func(t *testing.T, text []byte) any {
+		t.Helper()
+		dec := json.NewDecoder(bytes.NewReader(text))
+		dec.UseNumber()
+		var v any
+		if err := dec.Decode(&v); err != nil {
+			t.Fatalf("decode %s: %v", text, err)
+		}
+		return v
+	}
+
+	cases := 0
+	for _, typ := range vector.Types {
+		for _, accepted := range typ.Accept {
+			written := accepted.Out
+			if written == nil {
+				written = accepted.JSON
 			}
-		})
+			if written == nil {
+				written = json.RawMessage(accepted.Text)
+			}
+			cases++
+			forgetRunFlags(t)
+			srv := newCLIServer(t, "", `{"status":"completed","execution_id":"exec_1","result":`+string(written)+`}`)
+			out, err := runCLI(t, srv, "run", "r:local.x:1.0.0", "--json")
+			if err != nil {
+				t.Fatalf("%s: cyfr run %s: %v", typ.Why, written, err)
+			}
+			printed, _ := exact(t, []byte(out)).(map[string]any)
+			if got, want := printed["result"], exact(t, written); !reflect.DeepEqual(got, want) {
+				t.Errorf("%s: the result %s was printed as %#v", typ.Why, written, got)
+			}
+		}
+	}
+	if cases == 0 {
+		t.Fatal("the shared vector accepts no value")
 	}
 }
 
-func TestParseReference_RegistryRefWithTypeInjected(t *testing.T) {
-	tests := []struct {
-		input string
-		want  string
-	}{
-		{"cyfr.sentiment:1.0.0", "catalyst:cyfr.sentiment:1.0.0"},
-		{"acme.stripe:2.0.0", "catalyst:acme.stripe:2.0.0"},
+// A number in an answer is printed as CYFR wrote it, in a command's own
+// words too: a revision past 2^53 is not rounded.
+func TestAnswers_NumbersPrintAsWritten(t *testing.T) {
+	srv := newCLIServer(t, "", `{"profiles":[{"profile_id":"prof_1","label":"default",`+
+		`"head_state":"present","head_revision":9007199254740993}]}`)
+	out, err := runCLI(t, srv, "profile", "list", "r:local.x")
+	if err != nil {
+		t.Fatalf("cyfr profile list: %v", err)
 	}
-	for _, tt := range tests {
-		t.Run(tt.input, func(t *testing.T) {
-			result := parseReference(tt.input, "catalyst")
-			if result != tt.want {
-				t.Errorf("got %q, want %q", result, tt.want)
-			}
-		})
-	}
-}
-
-func TestJoinTypeShorthand(t *testing.T) {
-	tests := []struct {
-		name string
-		args []string
-		want []string
-	}{
-		{"shorthand c", []string{"c", "local.claude:0.1.0"}, []string{"c:local.claude:0.1.0"}},
-		{"shorthand r", []string{"r", "local.parser:1.0.0"}, []string{"r:local.parser:1.0.0"}},
-		{"no shorthand", []string{"local.claude:0.1.0"}, []string{"local.claude:0.1.0"}},
-		{"non-type first arg", []string{"local", "claude:0.1.0"}, []string{"local", "claude:0.1.0"}},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got := joinTypeShorthand(tt.args)
-			if len(got) != len(tt.want) {
-				t.Fatalf("got %v, want %v", got, tt.want)
-			}
-			for i := range got {
-				if got[i] != tt.want[i] {
-					t.Errorf("arg[%d]: got %q, want %q", i, got[i], tt.want[i])
-				}
-			}
-		})
-	}
-}
-
-// TestParseReference_AtSignPassthrough asserts the wire-format guarantee:
-// parseReference does not rewrite '@' to ':'. The '@' flows through to
-// ref.ParseRef + Validate which reject it (personal slugs are bare).
-func TestParseReference_AtSignPassthrough(t *testing.T) {
-	tests := []struct {
-		name     string
-		input    string
-		compType string
-		want     string
-	}{
-		{
-			name:  "personal slug with @ prefix passes through unchanged",
-			input: "c:@alice.foo:0.1.0",
-			want:  "c:@alice.foo:0.1.0",
-		},
-		{
-			name:  "@ in name passes through unchanged",
-			input: "c:local.supabase@0.1.0",
-			want:  "c:local.supabase@0.1.0",
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			result := parseReference(tt.input, tt.compType)
-			if result != tt.want {
-				t.Errorf("parseReference(%q) = %q, want %q ('@' must NOT be rewritten — personal slugs are bare, '@' is reserved for digest refs)", tt.input, result, tt.want)
-			}
-		})
-	}
-}
-
-func TestParseReference_TypeInjection(t *testing.T) {
-	tests := []struct {
-		name     string
-		input    string
-		compType string
-		want     string
-	}{
-		{
-			name:     "untyped ref with compType flag injects type",
-			input:    "local.openai",
-			compType: "catalyst",
-			want:     "catalyst:local.openai",
-		},
-		{
-			name:     "untyped ref with version and compType flag",
-			input:    "local.openai:0.1.0",
-			compType: "catalyst",
-			want:     "catalyst:local.openai:0.1.0",
-		},
-		{
-			name:     "typed ref with conflicting compType - ref wins",
-			input:    "catalyst:local.openai:0.1.0",
-			compType: "reagent",
-			want:     "catalyst:local.openai:0.1.0",
-		},
-		{
-			name:     "typed ref with empty compType",
-			input:    "catalyst:local.openai:0.1.0",
-			compType: "",
-			want:     "catalyst:local.openai:0.1.0",
-		},
-		{
-			name:     "untyped ref with empty compType - no type injected",
-			input:    "local.openai",
-			compType: "",
-			want:     "local.openai",
-		},
-		{
-			name:     "shorthand type in compType flag is passed through",
-			input:    "local.openai",
-			compType: "c",
-			want:     "c:local.openai",
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			result := parseReference(tt.input, tt.compType)
-			if result != tt.want {
-				t.Errorf("got %q, want %q", result, tt.want)
-			}
-		})
+	if !strings.Contains(out, "consent rev 9007199254740993") {
+		t.Errorf("the revision was not printed as written:\n%s", out)
 	}
 }
 
@@ -171,7 +102,7 @@ func TestParseReference_TypeInjection(t *testing.T) {
 func TestRunList_RunningOnlyAsATable(t *testing.T) {
 	forgetRunFlags(t)
 	srv := newCLIServer(t, "", `{"executions":[`+
-		`{"execution_id":"exec_1","reference":"reagent:local.math:0.1.0","status":"running",`+
+		`{"execution_id":"exec_1","reference":"r:local.math:0.1.0","status":"running",`+
 		`"started_at":"2026-11-14T08:00:00Z","input":{"a":1},"duration_ms":null}],"count":1,"user_id":"u1"}`)
 
 	out, err := runCLI(t, srv, "run", "--list")
@@ -182,9 +113,9 @@ func TestRunList_RunningOnlyAsATable(t *testing.T) {
 		!reflect.DeepEqual(args, map[string]any{"action": "list", "status": "running"}) {
 		t.Fatalf("asked %s %v, want execution {action: list, status: running}", name, args)
 	}
-	want := "execution_id  reference                 status   started_at\n" +
-		"------------  ---------                 ------   ----------\n" +
-		"exec_1        reagent:local.math:0.1.0  running  2026-11-14T08:00:00Z\n"
+	want := "execution_id  reference           status   started_at\n" +
+		"------------  ---------           ------   ----------\n" +
+		"exec_1        r:local.math:0.1.0  running  2026-11-14T08:00:00Z\n"
 	if out != want {
 		t.Fatalf("printed\n%s\nwant\n%s", out, want)
 	}
@@ -202,7 +133,7 @@ func TestRunInput_NotAnObjectIsRefusedInWords(t *testing.T) {
 	for _, input := range []string{`[1,2]`, `"text"`, `3`, `null`} {
 		forgetRunFlags(t)
 		srv := newCLIServer(t, "")
-		_, err := runCLI(t, srv, "run", "reagent:local.math:0.1.0", "--input", input)
+		_, err := runCLI(t, srv, "run", "r:local.math:0.1.0", "--input", input)
 		if err == nil || err.Error() != `The input must be a JSON object, such as '{"text":"hello"}'.` {
 			t.Fatalf("--input %s answered %v", input, err)
 		}
@@ -224,7 +155,7 @@ func TestRunInput_RepeatedMemberIsRefused(t *testing.T) {
 	} {
 		forgetRunFlags(t)
 		srv := newCLIServer(t, "")
-		_, err := runCLI(t, srv, "run", "reagent:local.math:0.1.0", "--input", input)
+		_, err := runCLI(t, srv, "run", "r:local.math:0.1.0", "--input", input)
 		if err == nil || err.Error() != "Invalid JSON input: repeated member at "+pointer {
 			t.Fatalf("--input %s answered %v", input, err)
 		}
@@ -235,7 +166,7 @@ func TestRunInput_RepeatedMemberIsRefused(t *testing.T) {
 
 	forgetRunFlags(t)
 	srv := newCLIServer(t, "")
-	if _, err := runCLI(t, srv, "run", "reagent:local.math:0.1.0", "--input", `{"a":1} {}`); err == nil {
+	if _, err := runCLI(t, srv, "run", "r:local.math:0.1.0", "--input", `{"a":1} {}`); err == nil {
 		t.Fatalf("--input with text after its object was accepted")
 	}
 }
@@ -257,7 +188,7 @@ func TestRunInput_NumbersCrossExactly(t *testing.T) {
 	t.Cleanup(srv.Close)
 
 	input := `{"n":9007199254740993,"m":[-9223372036854775808,18446744073709551615],"f":0.1}`
-	if _, err := runCLI(t, srv, "run", "reagent:local.math:0.1.0", "--input", input); err != nil {
+	if _, err := runCLI(t, srv, "run", "r:local.math:0.1.0", "--input", input); err != nil {
 		t.Fatalf("cyfr run: %v", err)
 	}
 
@@ -303,7 +234,7 @@ func TestRun_CtrlCSaysTheRunGoesOn(t *testing.T) {
 	t.Setenv("CYFR_TOKEN", "cyfr-test-session")
 
 	err := interruptAt(t, asked, func(ctx context.Context) error {
-		_, err := runCommand(t, ctx, "run", "reagent:local.math:0.1.0", "--url", srv.URL)
+		_, err := runCommand(t, ctx, "run", "r:local.math:0.1.0", "--url", srv.URL)
 		return err
 	})
 	wantInterrupted(t, err, "Stopped waiting. A run CYFR already started goes on: "+

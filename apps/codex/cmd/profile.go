@@ -4,6 +4,7 @@
 package cmd
 
 import (
+	"encoding/json"
 	"fmt"
 
 	"github.com/cyfr/codex/internal/ops"
@@ -18,18 +19,17 @@ func init() {
 
 var profileCmd = &cobra.Command{
 	Use:     "profile",
-	Short:   "List a component's profiles",
+	Short:   "List an entry's profiles",
 	GroupID: "security",
-	Long: "A profile is a component you granted: which vault entries it may use, " +
+	Long: "A profile is a reagent or tincture you granted: which vault entries it may use, " +
 		"what it may reach, recorded as an immutable consent revision. You grant " +
-		"one in CYFR, and take it back there: on Components (a page of the dev view: " +
-		"Settings, Preferences, Mode), open the component " +
+		"one in CYFR, and take it back there: on " + compendiumPage + ", open it " +
 		"and choose Grant access, or Revoke on one of its grants.",
 }
 
 var profileListCmd = &cobra.Command{
 	Use:   "list <reference>",
-	Short: "List a component's profiles",
+	Short: "List an entry's profiles",
 	Args:  cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		client := newClient()
@@ -46,7 +46,7 @@ var profileListCmd = &cobra.Command{
 
 		profiles, _ := result["profiles"].([]any)
 		if len(profiles) == 0 {
-			fmt.Println("No profiles — this component has never been granted.")
+			fmt.Println("No profiles — this entry has never been granted.")
 			return nil
 		}
 
@@ -70,8 +70,8 @@ var profileListCmd = &cobra.Command{
 func headLine(p map[string]any) string {
 	switch p["head_state"] {
 	case "present":
-		if r, ok := p["head_revision"].(float64); ok {
-			return fmt.Sprintf("consent rev %.0f", r)
+		if r, ok := p["head_revision"].(json.Number); ok {
+			return "consent rev " + r.String()
 		}
 	case "missing":
 		return "consent rev none"

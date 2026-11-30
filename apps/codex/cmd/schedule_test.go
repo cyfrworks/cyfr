@@ -87,7 +87,7 @@ func TestScheduleUpdate_NoRepointFlags(t *testing.T) {
 
 	cmd := &cobra.Command{Use: "probe"}
 	cmd.Flags().AddFlagSet(scheduleUpdateCmd.Flags())
-	for _, flag := range []string{"--ref=c:local.x", "--profile=prof_x"} {
+	for _, flag := range []string{"--ref=r:local.x", "--profile=prof_x"} {
 		if err := cmd.ParseFlags([]string{flag}); err == nil {
 			t.Errorf("%s was accepted", flag)
 		}

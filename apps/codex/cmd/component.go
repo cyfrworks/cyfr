@@ -26,19 +26,19 @@ func init() {
 	rootCmd.AddCommand(pullCmd)
 	rootCmd.AddCommand(registryCmd)
 	registryCmd.AddCommand(registryDiscoverCmd)
-	newCmd.Flags().String("version", "0.1.0", "Component version (semver)")
+	newCmd.Flags().String("version", "0.1.0", "The new entry's version (semver)")
 	newCmd.Flags().String("template", "", "Scaffold template (tincture only: vanilla, vite or react)")
 	rootCmd.AddCommand(newCmd)
-	forkCmd.Flags().String("name", "", "New component name (defaults to original)")
-	forkCmd.Flags().String("version", "", "New component version (defaults to original)")
+	forkCmd.Flags().String("name", "", "The fork's name (defaults to the original's)")
+	forkCmd.Flags().String("version", "", "The fork's version (defaults to the original's)")
 	rootCmd.AddCommand(forkCmd)
 }
 
 var searchCmd = &cobra.Command{
 	Use:     "search <query>",
-	Short:   "Search for components",
-	GroupID: "component",
-	Long:    "Search the component registry by keyword and return matching references.",
+	Short:   "Search the Compendium and the registry",
+	GroupID: "entries",
+	Long:    "Search the entries installed here and on the registry by keyword, and list the matching references.",
 	Example: `  cyfr search sentiment
   cyfr search supabase --versions
   cyfr search "http client" --json`,
@@ -54,44 +54,26 @@ var searchCmd = &cobra.Command{
 			return nil
 		}
 
-		components, ok := result["components"].([]any)
-		if !ok || len(components) == 0 {
-			fmt.Println("No components found.")
+		entries, ok := result["entries"].([]any)
+		if !ok || len(entries) == 0 {
+			fmt.Println("Nothing found.")
 			return nil
 		}
 
 		// Server handles deduplication and version merging.
 		type searchRow struct {
 			reference   string
-			compType    string
+			kind        string
 			description string
 			version     string
 		}
 
 		var rows []searchRow
 
-		for _, c := range components {
+		for _, c := range entries {
 			comp, ok := c.(map[string]any)
 			if !ok {
 				continue
-			}
-
-			compType := strVal(comp, "component_type")
-
-			// Build reference from component_ref or fields
-			reference := strVal(comp, "component_ref")
-			if reference == "" {
-				name := strVal(comp, "name")
-				// The server returns the owning slug in `namespace_slug`.
-				publisher := strVal(comp, "namespace_slug")
-				if publisher != "" && name != "" {
-					reference = publisher + "." + name
-				} else if name != "" {
-					reference = name
-				}
-				if compType != "" {
-					reference = compType + ":" + reference
-				}
 			}
 
 			// Build version display from server-provided fields
@@ -115,19 +97,19 @@ var searchCmd = &cobra.Command{
 			}
 
 			rows = append(rows, searchRow{
-				reference:   reference,
-				compType:    compType,
+				reference:   strVal(comp, "entry_ref"),
+				kind:        ref.KindWord(strVal(comp, "kind")),
 				description: strVal(comp, "description"),
 				version:     versionDisplay,
 			})
 		}
 
-		headers := []string{"REFERENCE", "TYPE", "VERSION", "DESCRIPTION"}
+		headers := []string{"REFERENCE", "KIND", "VERSION", "DESCRIPTION"}
 		tableRows := make([]map[string]string, 0, len(rows))
 		for _, r := range rows {
 			tableRows = append(tableRows, map[string]string{
 				"REFERENCE":   r.reference,
-				"TYPE":        r.compType,
+				"KIND":        r.kind,
 				"VERSION":     r.version,
 				"DESCRIPTION": r.description,
 			})
@@ -135,24 +117,19 @@ var searchCmd = &cobra.Command{
 		output.Table(headers, tableRows)
 		fmt.Fprintf(cmd.ErrOrStderr(), "\n%d result(s)\n", len(rows))
 
-		// Show all available versions per component when --versions flag is set
+		// Show all available versions per entry when --versions flag is set
 		if flagVersions {
 			fmt.Println()
-			for _, c := range components {
+			for _, c := range entries {
 				comp, ok := c.(map[string]any)
 				if !ok {
 					continue
 				}
-				name := strVal(comp, "name")
-				publisher := strVal(comp, "namespace_slug")
-				if publisher == "" {
-					publisher = strVal(comp, "publisher")
-				}
 				remoteVersions, _ := comp["remote_versions"].([]any)
 				if len(remoteVersions) > 1 {
-					label := name
-					if publisher != "" {
-						label = publisher + "." + name
+					label := strVal(comp, "entry_ref")
+					if p := ref.ParseRef(label); p.HasVersion {
+						label = strings.TrimSuffix(label, ":"+p.Version)
 					}
 					fmt.Printf("  %s versions: ", label)
 					for i, v := range remoteVersions {
@@ -175,30 +152,28 @@ var searchCmd = &cobra.Command{
 }
 
 var inspectCmd = &cobra.Command{
-	Use:     "inspect [type] [reference]",
-	Short:   "Show component details [interactive]",
-	GroupID: "component",
-	Long:    "Display metadata, version history, and capability declarations for a component. Run without arguments for interactive selection.",
-	Example: `  cyfr inspect c:local.claude:0.1.0
-  cyfr inspect c local.claude:0.1.0
-  cyfr inspect local.sentiment:1.0.0`,
-	Args: cobra.RangeArgs(0, 2),
+	Use:     "inspect [reference]",
+	Short:   "Show an entry's details [interactive]",
+	GroupID: "entries",
+	Long:    "Show an entry's manifest, what it declares it needs and reaches, its dependencies and, for a reagent, its functions with their schemas. Run without arguments for interactive selection.",
+	Example: `  cyfr inspect r:local.http:2.0.0
+  cyfr inspect t:local.weather-lookup`,
+	Args: cobra.RangeArgs(0, 1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		client := newClient()
-		args = joinTypeShorthand(args)
 		var originalInput string
 		if len(args) >= 1 {
 			originalInput = args[0]
 		}
 		normalized, err := pickTarget(cmd.Context(), args, selector{
-			Title: "Select a component to inspect",
-			Empty: "No components found. Register one first.",
+			Title: "Select an entry to inspect",
+			Empty: "Nothing is installed. Register or pull an entry first.",
 			Usage: "Usage: cyfr inspect <reference>",
 			Fetch: func(ctx context.Context) ([]prompt.Option, error) {
-				return prompt.FetchComponents(ctx, client)
+				return prompt.FetchEntries(ctx, client, "")
 			},
 			Normalize: func(ctx context.Context, arg string) (string, error) {
-				return resolveComponentRef(ctx, client, arg)
+				return resolveRef(ctx, client, arg)
 			},
 		})
 		if err != nil {
@@ -229,19 +204,17 @@ var inspectCmd = &cobra.Command{
 }
 
 var pullCmd = &cobra.Command{
-	Use:     "pull [type] <reference>",
-	Short:   "Fetch component to cache",
-	GroupID: "component",
-	Long:    "Download a component WASM artifact to the local cache so it is available for offline execution. Supports both local registry references and OCI registry references.\nAutomatically pulls required dependencies declared in the component manifest.",
-	Example: `  cyfr pull c:local.claude:0.1.0
-  cyfr pull cyfr.sentiment:1.0.0
-  cyfr pull ghcr.io/youruser/cyfr/catalysts/claude:0.1.0`,
-	Args: cobra.RangeArgs(1, 2),
+	Use:     "pull <reference>",
+	Short:   "Fetch an entry from the registry",
+	GroupID: "entries",
+	Long:    "Fetch an entry from the registry and install it here, with the dependencies its manifest requires. Leave the version out to fetch the newest.",
+	Example: `  cyfr pull r:acme.weather
+  cyfr pull r:acme.sentiment:1.0.0`,
+	Args: cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		args = joinTypeShorthand(args)
 		client := newClient()
 		originalInput := args[0]
-		normalized, err := resolveComponentRef(cmd.Context(), client, args[0])
+		normalized, err := resolveRef(cmd.Context(), client, args[0])
 		if err != nil {
 			return err
 		}
@@ -264,23 +237,27 @@ var pullCmd = &cobra.Command{
 }
 
 var newCmd = &cobra.Command{
-	Use:     "new <type> <name>",
-	Short:   "Scaffold a new component",
-	GroupID: "component",
-	Long: `Create a new component project with the appropriate scaffold.
+	Use:     "new reagent|tincture <name>",
+	Short:   "Scaffold a new reagent or tincture",
+	GroupID: "entries",
+	Long: `Create a new reagent or tincture under your athanor's entries, at r:local.<name>
+or t:local.<name>.
 
-WASM types (catalyst, reagent, formula) get Cargo/WIT scaffolding and starter Rust source.
-Tinctures get HTML/JS/CSS scaffolding. Use --template vite for a Vite project, or --template react
-for a React + TypeScript + Vite project; both ship the lockfile their build installs from.`,
-	Example: `  cyfr new catalyst my-api
-  cyfr new formula my-workflow --version 0.2.0
-  cyfr new reagent my-transform
+A reagent gets a Cargo crate with its WIT and starter Rust source, exporting
+api#greet. A tincture gets HTML/JS/CSS. Use --template vite for a Vite project,
+or --template react for a React + TypeScript + Vite project; both ship the
+lockfile their build installs from.`,
+	Example: `  cyfr new reagent my-api
+  cyfr new reagent my-api --version 0.2.0
   cyfr new tincture my-dashboard
   cyfr new tincture my-game --template vite
   cyfr new tincture my-dashboard --template react`,
 	Args: cobra.ExactArgs(2),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		componentType := ref.ExpandType(args[0])
+		componentType, err := newKind(args[0])
+		if err != nil {
+			return err
+		}
 		name := args[1]
 		version, _ := cmd.Flags().GetString("version")
 		template, _ := cmd.Flags().GetString("template")
@@ -326,21 +303,20 @@ for a React + TypeScript + Vite project; both ship the lockfile their build inst
 }
 
 var forkCmd = &cobra.Command{
-	Use:     "fork [type] <reference>",
-	Short:   "Fork a component to local namespace",
-	GroupID: "component",
-	Long: `Fork a published component into your local namespace for editing.
+	Use:     "fork <reference>",
+	Short:   "Copy an entry into your local namespace",
+	GroupID: "entries",
+	Long: `Copy a published reagent or tincture into your local namespace to change it.
 
-Copies source code, manifest, and compiled artifact. Requires source code
-(src/ directory) to be present — pull with source included first.`,
-	Example: `  cyfr fork c:acme.my-tool:1.0.0
-  cyfr fork r:cyfr.sentiment:1.0.0 --name my-sentiment
-  cyfr fork c:acme.my-tool:1.0.0 --version 0.1.0`,
-	Args: cobra.RangeArgs(1, 2),
+Copies its source, manifest and built files. The entry must carry its source
+(src/): pull it with its source first.`,
+	Example: `  cyfr fork r:acme.sentiment:1.0.0 --name my-sentiment
+  cyfr fork t:acme.stock-dashboard:1.0.0
+  cyfr fork r:acme.my-tool:1.0.0 --version 0.1.0`,
+	Args: cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		args = joinTypeShorthand(args)
 		client := newClient()
-		normalized, err := resolveComponentRef(cmd.Context(), client, args[0])
+		normalized, err := resolveRef(cmd.Context(), client, args[0])
 		if err != nil {
 			return err
 		}
@@ -390,13 +366,13 @@ var registryCmd = &cobra.Command{
 	Use:     "registry",
 	Short:   "OCI registry operations",
 	GroupID: "admin",
-	Long:    "Manage OCI-compatible container registries for component distribution.",
+	Long:    "Read what the registry, cyfr.run, holds for you: your identity, namespaces, tokens and members, and a publisher's entries.",
 }
 
 var registryDiscoverCmd = &cobra.Command{
 	Use:     "discover <namespace>",
-	Short:   "List a publisher's components on the registry",
-	Long:    "List the components a publisher's namespace holds on the registry, newest first.",
+	Short:   "List a publisher's entries on the registry",
+	Long:    "List the entries a publisher's namespace holds on the registry, newest first.",
 	Example: `  cyfr registry discover alice`,
 	Args: func(cmd *cobra.Command, args []string) error {
 		if len(args) != 1 {
@@ -441,7 +417,7 @@ func printDependencyInfo(result map[string]any) {
 	}
 }
 
-// printInspectDependencies displays a component's dependencies.
+// printInspectDependencies displays an entry's dependencies.
 // Uses resolved inspect fields when available, otherwise the raw manifest.
 func printInspectDependencies(result map[string]any) {
 	// Check for resolved dependency fields (enriched inspect response)
@@ -479,7 +455,7 @@ func printInspectDependencies(result map[string]any) {
 		}
 
 		if hasDyn, ok := result["has_dynamic"].(bool); ok && hasDyn {
-			fmt.Println("\nThis component discovers additional dependencies at runtime.")
+			fmt.Println("\nThis reagent discovers additional dependencies at runtime.")
 		}
 
 		return
@@ -570,29 +546,32 @@ func pluralize(word string, count int) string {
 	return word + "s"
 }
 
-// resolveComponentRef fills in an omitted component version.
-// Explicit versions pass through unchanged. Non-interactive mode leaves
-// resolution to the server; interactive mode uses the latest installed
-// version, falling back to server resolution when none is installed.
-func resolveComponentRef(ctx context.Context, client *mcp.Client, s string) (string, error) {
+// newKind is the kind cyfr new makes: reagent or tincture.
+func newKind(word string) (string, error) {
+	switch word {
+	case "reagent", "tincture":
+		return word, nil
+	}
+	return "", fmt.Errorf("cyfr new makes a reagent or a tincture, not %q: cyfr new reagent <name> or cyfr new tincture <name>", word)
+}
+
+// resolveRef checks a reference a person typed and fills in an
+// omitted version. A reference that is not kind:namespace.name[:version]
+// is refused here, before anything is asked of CYFR. Explicit versions
+// pass through unchanged. Non-interactive mode leaves resolution to the
+// server; interactive mode uses the newest version the search finds,
+// falling back to server resolution when it finds none.
+func resolveRef(ctx context.Context, client *mcp.Client, s string) (string, error) {
+	s = strings.TrimSpace(s)
 	parsed := ref.ParseRef(s)
-	if parsed.HasVersion {
+	if err := ref.Validate(parsed); err != nil {
+		return "", err
+	}
+	if parsed.HasVersion || !prompt.IsInteractive(flagNoInteractive) {
 		return s, nil
 	}
 
-	// Version is missing — resolve it.
-	if !prompt.IsInteractive(flagNoInteractive) {
-		// Non-interactive: pass through to server for auto-resolution.
-		// The server-side Compendium.Resolver will resolve to latest version.
-		return s, nil
-	}
-
-	componentType := ""
-	if parsed.Type != "" {
-		componentType = ref.ExpandType(parsed.Type)
-	}
-
-	versions, err := prompt.FetchVersions(ctx, client, parsed.Name, parsed.Namespace, componentType)
+	versions, err := prompt.FetchVersions(ctx, client, parsed.Kind, parsed.Namespace, parsed.Name)
 	if err != nil {
 		return "", fmt.Errorf("Failed to fetch versions: %w", err)
 	}
