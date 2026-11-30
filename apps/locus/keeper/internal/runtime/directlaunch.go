@@ -19,6 +19,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/cyfr/locus/keeper/internal/directchild"
 	"github.com/cyfr/locus/keeper/internal/frame"
 	"github.com/cyfr/locus/keeper/internal/keeperclient"
 	"github.com/cyfr/locus/keeper/internal/protocol"
@@ -83,19 +84,17 @@ func (d *DirectLauncher) Ask(ctx context.Context, req protocol.Request) (any, er
 // Drop has nothing to free: no place is held.
 func (d *DirectLauncher) Drop(string) {}
 
-// Close ends every runner still running, killed now through its process
-// handle even when a release's grace was running, as the role ends, and
-// returns once each has been reaped and its group signalled by its waiter:
-// no runner of its writes anything after it.
+// Close ends every runner still running, killed now even when a release's
+// grace was running, as the role ends, and returns once each has been
+// reaped and its group signalled by its waiter: no runner of its writes
+// anything after it.
 //
 // The wait has no timer of its own, and needs none: the kill goes to the
-// runner's own process, which no change of group escapes, and its waiter
-// tells it reaped once its Wait returns, which is at the reaping, since the
-// runner's standard streams and channels are files Wait copies nothing
-// from; the waiter's one-second bound on reading the streams to their ends
-// comes after that, so Close never waits on a pipe another process holds.
-// A runner stuck in the kernel, which no kill ends, is the one case left.
-// No shipped binary compiles this (the directlaunch tag).
+// runner's own pid too, which no change of group escapes, and the runner is
+// told reaped at its reaping (directchild), before its streams are read to
+// their ends, so Close never waits on a pipe another process holds. A runner
+// stuck in the kernel, which no kill ends, is the one case left. No shipped
+// binary compiles this (the directlaunch tag).
 func (d *DirectLauncher) Close() {
 	d.mu.Lock()
 	d.ended = true
@@ -108,7 +107,7 @@ func (d *DirectLauncher) Close() {
 		s.kill()
 	}
 	for _, s := range live {
-		<-s.reaped
+		<-s.child.Done()
 	}
 }
 
@@ -140,7 +139,7 @@ func (d *DirectLauncher) Spawn(req protocol.Request) (Spawn, error) {
 	if d.ended {
 		d.mu.Unlock()
 		s.kill()
-		<-s.reaped
+		<-s.child.Done()
 		return nil, errors.New("runtime: the direct launcher has ended")
 	}
 	d.live[s] = true
@@ -159,15 +158,13 @@ func (d *DirectLauncher) forget(s *directSpawn) {
 // ends, the exit, the release last.
 type directSpawn struct {
 	id     string
-	pid    int
-	proc   *os.Process // its handle: a kill through it never reaches a pid reaped
+	child  *directchild.Child
 	home   string
 	forget func(*directSpawn)
 
 	control, relay net.Conn
 	stderr         *os.File
 	writeMu        [2]sync.Mutex // the control's writes, the relay's
-	reaped         chan struct{} // closed once the runner's process is reaped
 
 	mu          sync.Mutex
 	cond        *sync.Cond
@@ -178,7 +175,6 @@ type directSpawn struct {
 	exited      bool
 	releaseAsk  bool
 	released    bool
-	killTimer   *time.Timer
 }
 
 // startDirect starts argv with env and nothing else of this process's.
@@ -218,8 +214,7 @@ func startDirect(id string, argv []string, env map[string]string, forget func(*d
 	cmd.Dir = home
 	cmd.ExtraFiles = []*os.File{controlChild, relayChild}
 	cmd.Stderr = stderrChild
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Pdeathsig: syscall.SIGKILL}
-	err = cmd.Start()
+	child, err := directchild.Start(cmd)
 	controlChild.Close()
 	relayChild.Close()
 	stderrChild.Close()
@@ -230,17 +225,17 @@ func startDirect(id string, argv []string, env map[string]string, forget func(*d
 		os.RemoveAll(home)
 		return nil, err
 	}
-	s := &directSpawn{id: id, pid: cmd.Process.Pid, proc: cmd.Process, home: home, forget: forget,
-		control: controlParent, relay: relayParent, stderr: stderr, reaped: make(chan struct{})}
+	s := &directSpawn{id: id, child: child, home: home, forget: forget,
+		control: controlParent, relay: relayParent, stderr: stderr}
 	s.cond = sync.NewCond(&s.mu)
-	s.push(keeperclient.Event{Kind: keeperclient.EventSpawned, SpawnID: id, PID: s.pid})
+	s.push(keeperclient.Event{Kind: keeperclient.EventSpawned, SpawnID: id, PID: child.Pid()})
 	s.push(keeperclient.Event{Kind: keeperclient.EventAttached, SpawnID: id})
 	var readers sync.WaitGroup
 	readers.Add(3)
-	go s.read(&readers, controlParent, frame.StreamControl)
-	go s.read(&readers, relayParent, frame.StreamRelay)
-	go s.read(&readers, stderr, frame.StreamStderr)
-	go s.wait(cmd, &readers)
+	go s.read(&readers, child.Stream(controlParent), frame.StreamControl)
+	go s.read(&readers, child.Stream(relayParent), frame.StreamRelay)
+	go s.read(&readers, child.Stream(stderr), frame.StreamStderr)
+	go s.wait(&readers)
 	return s, nil
 }
 
@@ -294,63 +289,24 @@ func (s *directSpawn) read(readers *sync.WaitGroup, r io.Reader, stream byte) {
 	s.mu.Unlock()
 }
 
-// wait hears the runner's end: what is left of its group is killed, the
-// exit is told once its streams, its standard error among them, have been
-// read to their ends or a second has passed, and the release follows once
-// it was asked.
-func (s *directSpawn) wait(cmd *exec.Cmd, readers *sync.WaitGroup) {
-	_ = cmd.Wait()
-	_ = syscall.Kill(-s.pid, syscall.SIGKILL)
-	close(s.reaped)
-	ended := make(chan struct{})
-	go func() { readers.Wait(); close(ended) }()
-	select {
-	case <-ended:
-	case <-time.After(time.Second):
-		s.control.Close()
-		s.relay.Close()
-		s.stderr.Close()
-		<-ended
-	}
+// wait hears the runner's end: once it is reaped, what was left of its
+// group killed, its exit is told after its streams, its standard error
+// among them, have been read to their ends or given up
+// (directchild.PipeBound), and the release follows once it was asked.
+func (s *directSpawn) wait(readers *sync.WaitGroup) {
+	<-s.child.Done()
+	readers.Wait()
 	s.control.Close()
 	s.relay.Close()
 	s.stderr.Close()
-	exit := exitOf(s.id, cmd.ProcessState)
+	exit := s.child.Exit(s.id)
 	s.mu.Lock()
 	s.exited = true
-	if s.killTimer != nil {
-		s.killTimer.Stop()
-	}
 	s.pushLocked(keeperclient.Event{Kind: keeperclient.EventExited, SpawnID: s.id, Exit: exit})
 	if s.releaseAsk {
 		s.releaseLocked()
 	}
 	s.mu.Unlock()
-}
-
-// exitOf is the keeper's `exited` of a process's state: its code, or the
-// signal that ended it.
-func exitOf(id string, state *os.ProcessState) protocol.Exited {
-	if ws, ok := state.Sys().(syscall.WaitStatus); ok && ws.Signaled() {
-		name := signalName(ws.Signal())
-		return protocol.NewExited(id, nil, &name, nil)
-	}
-	code := state.ExitCode()
-	return protocol.NewExited(id, &code, nil, nil)
-}
-
-// signalName is a signal's name as the keeper spells it.
-func signalName(sig syscall.Signal) string {
-	names := map[syscall.Signal]string{
-		syscall.SIGKILL: "SIGKILL", syscall.SIGTERM: "SIGTERM", syscall.SIGSEGV: "SIGSEGV",
-		syscall.SIGABRT: "SIGABRT", syscall.SIGINT: "SIGINT", syscall.SIGBUS: "SIGBUS",
-		syscall.SIGILL: "SIGILL", syscall.SIGHUP: "SIGHUP", syscall.SIGPIPE: "SIGPIPE",
-		syscall.SIGSYS: "SIGSYS", syscall.SIGTRAP: "SIGTRAP", syscall.SIGFPE: "SIGFPE",
-	}
-	if name, ok := names[sig]; ok {
-		return name
-	}
-	return "SIG" + strconv.Itoa(int(sig))
 }
 
 func (s *directSpawn) push(e keeperclient.Event) {
@@ -483,7 +439,8 @@ func (s *directSpawn) CloseRelay() {
 }
 
 // Release ends the runner: a term signal to its group, then the kill once
-// graceMs pass; its release is told once it has exited.
+// graceMs pass, or the kill at once; its release is told once it has
+// exited. Nothing is signalled once the runner is reaped (directchild).
 func (s *directSpawn) Release(graceMs int64) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -496,20 +453,14 @@ func (s *directSpawn) Release(graceMs int64) {
 		return
 	}
 	if graceMs <= 0 {
-		_ = syscall.Kill(-s.pid, syscall.SIGKILL)
+		s.child.Kill()
 		return
 	}
-	_ = syscall.Kill(-s.pid, syscall.SIGTERM)
-	s.killTimer = time.AfterFunc(time.Duration(graceMs)*time.Millisecond, func() {
-		_ = syscall.Kill(-s.pid, syscall.SIGKILL)
-	})
+	s.child.Term(time.Duration(graceMs) * time.Millisecond)
 }
 
-// kill ends the runner now, through its process handle, which the runtime
-// refuses once the runner has been waited for: a release asked with a grace
-// has its kill brought forward, and one not yet asked is asked with none.
-// The rest of its group is its waiter's, which signals the group once the
-// runner has exited and before it is told reaped.
+// kill ends the runner now: a release asked with a grace has its kill
+// brought forward, and one not yet asked is asked with none.
 func (s *directSpawn) kill() {
 	s.mu.Lock()
 	if !s.releaseAsk {
@@ -520,9 +471,6 @@ func (s *directSpawn) kill() {
 			return
 		}
 	}
-	if s.killTimer != nil {
-		s.killTimer.Stop()
-	}
 	s.mu.Unlock()
-	_ = s.proc.Kill()
+	s.child.Kill()
 }

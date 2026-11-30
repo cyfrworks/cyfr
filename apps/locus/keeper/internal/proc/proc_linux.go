@@ -167,6 +167,15 @@ func Run(start Start, argv0 string, argv, env []string, sys *syscall.SysProcAttr
 	return Ended(ws)
 }
 
+// SignalName is a signal as an `exited` reply names the one that ended a
+// process: its SIG name, or Go's spelling of a signal that has none.
+func SignalName(sig syscall.Signal) string {
+	if name := unix.SignalName(sig); name != "" {
+		return name
+	}
+	return sig.String()
+}
+
 // Ended is nil for an exit 0, and an error that says any other end.
 func Ended(ws unix.WaitStatus) error {
 	switch {
