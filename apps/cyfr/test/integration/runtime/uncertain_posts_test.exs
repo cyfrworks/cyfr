@@ -8,13 +8,14 @@ defmodule Cyfr.Integration.Runtime.UncertainPostsTest do
   reports all lost on the suite's wire, so nothing reaches CYFR through
   its telemetry.
 
-  The hostile `stream_emit` (`tests/wasm/hostile/`) emits one event, a
-  call never asked again, which reaches CYFR; CYFR pushes it and its
-  answer is held on the wire past the runner's wait for it, so the runner
-  gives it up as uncertain. The guest goes on: it opens a pinned stream to
-  a loopback upstream that answers its head and a chunk and never ends,
-  reads it once, closes it and completes, and the wire holds the complete
-  before CYFR sees it. The emit's answer goes on only then, after the
+  The runtime's test reagent (`tests/wasm/probe`), its
+  `test:probe/api@0.1.0#in-turn`, emits one event, a call never asked
+  again, which reaches CYFR; CYFR pushes it and its answer is held on the
+  wire past the runner's wait for it, so the runner gives it up as
+  uncertain. The guest goes on: it fetches from a loopback upstream that
+  answers its head and a chunk and never ends, reads the chunk, drops the
+  body without waiting for its end and completes, and the wire holds the
+  complete before CYFR sees it. The emit's answer goes on only then, after the
   runner stopped waiting, and the complete closes the row naming the emit
   by the nonce its header carried and the stream by its pin.
   """
@@ -38,7 +39,10 @@ defmodule Cyfr.Integration.Runtime.UncertainPostsTest do
   @moduletag timeout: 180_000
   @moduletag :capture_log
 
-  @stream_emit Path.expand("../../../../../tests/wasm/hostile/stream_emit.wasm", __DIR__)
+  @probe Path.expand("../../../../../tests/wasm/probe/probe.wasm", __DIR__)
+  @probe_wit Path.expand("../../../../../tests/wasm/probe/wit", __DIR__)
+  @in_turn "test:probe/api@0.1.0#in-turn"
+  @chunk "data: one\n"
 
   defmodule Stalling do
     @moduledoc """
@@ -93,7 +97,7 @@ defmodule Cyfr.Integration.Runtime.UncertainPostsTest do
     {:ok, {_ip, port}} = ThousandIsland.listener_info(upstream)
     {ctx, _user} = Sanctum.TestContext.person!(Sanctum.TestContext.local(:prism))
     Sanctum.TestContext.ready!(ctx.athanor_id)
-    ref = publish_stream_emit!(ctx)
+    ref = publish_probe!(ctx)
     id = Prima.UUID7.execution_id()
     hold_first_answer!(:push_deltas, id)
     hold!(:complete, id, once: true)
@@ -102,7 +106,7 @@ defmodule Cyfr.Integration.Runtime.UncertainPostsTest do
       start!(
         ctx,
         ref <> ":1.0.0",
-        %{"method" => "GET", "url" => "http://127.0.0.1:#{port}/s"},
+        emit_then_stream(port),
         id
       )
 
@@ -116,8 +120,19 @@ defmodule Cyfr.Integration.Runtime.UncertainPostsTest do
     before_close = DateTime.utc_now()
     release!(close)
 
-    output = %{"status" => 200, "data" => "data: one\n", "done" => false}
-    assert {:ok, %{output: ^output}} = Task.await(run, 60_000)
+    assert {:ok, %{status: :completed, output: output}} = Task.await(run, 60_000)
+
+    # The emit the runner gave up is uncertain to the guest; the stream's
+    # chunk was read and its end never waited for.
+    assert %{
+             "results" => [
+               %{"err" => %{"uncertain" => _operation}},
+               %{"ok" => %{"fetched" => %{"status" => 200, "body" => body}}}
+             ],
+             "millis" => millis
+           } = output
+
+    assert Base.decode64!(body) == @chunk and is_integer(millis)
     after_close = DateTime.utc_now()
     settled!()
 
@@ -176,8 +191,7 @@ defmodule Cyfr.Integration.Runtime.UncertainPostsTest do
                  Jason.encode!(%{
                    "envelope" => "v1",
                    "output_hash" => Prima.Digest.sha256(encoded),
-                   "bytes" => byte_size(encoded),
-                   "usage" => nil
+                   "bytes" => byte_size(encoded)
                  }),
                uncertain_posts: Jason.encode!(posts)
              },
@@ -239,10 +253,29 @@ defmodule Cyfr.Integration.Runtime.UncertainPostsTest do
 
   defp emits(events), do: for(%{type: "emit", data: data} <- events, do: data)
 
-  # `stream_emit`, published as a catalyst of the person's own whose egress
-  # is the loopback upstream, under the person's consent.
-  defp publish_stream_emit!(ctx) do
-    name = "stream-emit-#{System.unique_integer([:positive])}"
+  # The probe's call: one event emitted, then a fetch of the loopback
+  # upstream that reads its first chunk and drops the body before its end.
+  defp emit_then_stream(port) do
+    fetch = %{
+      "method" => "get",
+      "url" => "http://127.0.0.1:#{port}/s",
+      "headers" => [],
+      "body" => "",
+      "fill" => 0,
+      "connection" => nil,
+      "read" => byte_size(@chunk),
+      "end" => false,
+      "keep" => nil
+    }
+
+    ops = [%{"emit" => Jason.encode!(%{"type" => "stream.opening"})}, %{"fetch" => fetch}]
+    %{"function" => @in_turn, "args" => %{"ops" => ops}}
+  end
+
+  # The probe, published as a reagent of the person's own whose egress is
+  # the loopback upstream, under the person's consent.
+  defp publish_probe!(ctx) do
+    name = "uncertain-probe-#{System.unique_integer([:positive])}"
 
     egress = %{
       "domains" => ["127.0.0.1"],
@@ -251,22 +284,17 @@ defmodule Cyfr.Integration.Runtime.UncertainPostsTest do
       "private_ips" => ["127.0.0.1"]
     }
 
-    manifest = %{
-      "name" => name,
-      "version" => "1.0.0",
-      "type" => "catalyst",
-      "caps" => %{"egress" => egress}
-    }
+    manifest = %{"name" => name, "version" => "1.0.0", "caps" => %{"egress" => egress}}
 
-    {:ok, _component} =
-      Compendium.Registry.publish_bytes(ctx, File.read!(@stream_emit), %{
-        name: name,
-        version: "1.0.0",
-        type: "catalyst",
-        manifest: Jason.encode!(manifest)
-      })
+    {:ok, _entry} =
+      Compendium.Registry.publish_bytes(
+        ctx,
+        File.read!(@probe),
+        %{name: name, version: "1.0.0", manifest: Jason.encode!(manifest)},
+        unit_files: probe_wit()
+      )
 
-    ref = "catalyst:local." <> name
+    ref = "r:local." <> name
     {:ok, plan} = Plan.plan(ctx, %{ref: ref})
     decisions = %{ref: ref, bindings: %{}}
     {:ok, preview} = Commit.preview(ctx, decisions)
@@ -281,5 +309,11 @@ defmodule Cyfr.Integration.Runtime.UncertainPostsTest do
       })
 
     ref
+  end
+
+  # The probe's WIT folder as registration reads it beside the component.
+  defp probe_wit do
+    for path <- Path.wildcard(Path.join(@probe_wit, "**/*.wit")),
+        do: {["wit" | Path.split(Path.relative_to(path, @probe_wit))], File.read!(path)}
   end
 end

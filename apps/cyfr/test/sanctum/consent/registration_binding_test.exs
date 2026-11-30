@@ -348,6 +348,7 @@ defmodule Sanctum.Consent.RegistrationBindingTest do
                  "name" => "bound-sched",
                  "cron_expression" => "0 * * * *",
                  "reference" => "#{@target}:1.0.0",
+                 "input" => %{"function" => "api#on-push", "args" => %{}},
                  "profile_id" => "prof-bind"
                })
 

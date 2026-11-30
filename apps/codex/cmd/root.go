@@ -414,9 +414,9 @@ func grantHint(ref, profile string, page func(ref string) string) string {
 	}
 	switch {
 	case profile != "" && profile != "default":
-		return "No page grants a named profile yet: on " + compendiumPage + ", " + name + "'s Grant access makes your default grant, not " + profile + "'s."
+		return "No page grants a named profile yet: on " + compendiumPage + ", Grant access for " + name + " makes your default grant, not one for the profile " + profile + "."
 	case version != "":
-		return "On " + compendiumPage + ", " + name + "'s Grant access grants what its newest version asks, which is this grant only if " + version + " is the newest."
+		return "On " + compendiumPage + ", Grant access for " + name + " grants what its newest version asks, which is this grant only if " + version + " is the newest."
 	}
 	if at := page(ref); at != "" {
 		return "Grant it in CYFR: open " + at + " and choose what to grant."

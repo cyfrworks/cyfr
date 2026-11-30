@@ -82,7 +82,7 @@ defmodule PrismWeb.ShellSetupGrantTest do
 
     # The shipped canvas's grant stands: the newest version the seed ships
     # opens under it.
-    version = Cyfr.Test.SeedBundle.local_unit!("tinctures", "canvas").version
+    version = Cyfr.Test.SeedBundle.local_unit!("t", "canvas").version
     ctx = Sanctum.Provisioning.person_ctx(user.user_id, athanor.id)
 
     assert {:ok, %{profile: %{id: profile_id, kind: :owner}, revision: 1}} =

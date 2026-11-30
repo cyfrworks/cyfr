@@ -58,6 +58,6 @@ defmodule Sanctum.Consent.PlanMissingVersionTest do
     assert {:error, {:not_found, {:component, ^requested}} = refusal} =
              Sanctum.Consent.Plan.plan(ctx, %{ref: requested})
 
-    assert Prima.Refusal.classify(refusal).message == "Component not found: #{requested}"
+    assert Prima.Refusal.classify(refusal).message == "Entry not found: #{requested}"
   end
 end

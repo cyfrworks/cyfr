@@ -27,14 +27,14 @@ defmodule Sanctum.Policy.CeilingTest do
     test "returns default ceiling values" do
       Application.delete_env(:sanctum, :platform_ceiling)
 
-      ceiling = Ceiling.platform_ceiling()
-      assert ceiling.timeout == "30m"
-      assert ceiling.max_memory_bytes == 256 * 1024 * 1024
-      assert ceiling.max_request_size == 10 * 1024 * 1024
-      assert ceiling.max_response_size == 50 * 1024 * 1024
-      assert ceiling.rate_limit_requests == 10_000
-      assert ceiling.max_concurrent_tasks == 50
-      assert ceiling.batch_timeout == "30m"
+      assert Ceiling.platform_ceiling() == %{
+               timeout: "30m",
+               max_memory_bytes: 256 * 1024 * 1024,
+               max_request_size: 10 * 1024 * 1024,
+               max_response_size: 50 * 1024 * 1024,
+               rate_limit_requests: 10_000,
+               max_concurrent_tasks: 50
+             }
     end
 
     test "config may lower a field" do
@@ -54,7 +54,6 @@ defmodule Sanctum.Policy.CeilingTest do
     test "config cannot raise a field above the compiled maximum" do
       Application.put_env(:sanctum, :platform_ceiling, %{
         timeout: "1h",
-        batch_timeout: "90m",
         max_memory_bytes: 512 * 1024 * 1024,
         max_concurrent_tasks: 100,
         rate_limit_requests: 1_000_000
@@ -62,7 +61,6 @@ defmodule Sanctum.Policy.CeilingTest do
 
       ceiling = Ceiling.platform_ceiling()
       assert ceiling.timeout == "30m"
-      assert ceiling.batch_timeout == "30m"
       assert ceiling.max_memory_bytes == 256 * 1024 * 1024
       assert ceiling.max_concurrent_tasks == 50
       assert ceiling.rate_limit_requests == 10_000

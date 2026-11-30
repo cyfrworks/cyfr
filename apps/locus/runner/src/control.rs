@@ -414,7 +414,7 @@ pub type Roster = (
 /// each name, its measurements (integers, each `duration_ms` in
 /// milliseconds and each `system_time` in microseconds since the epoch on
 /// the runner's clock) and its metadata, in the roster's order.
-pub const EVENTS: [Roster; 6] = [
+pub const EVENTS: [Roster; 5] = [
     (
         "engine.authority_entered",
         &[],
@@ -439,15 +439,6 @@ pub const EVENTS: [Roster; 6] = [
         &[
             ("entry_ref", Field::Text),
             ("action", Field::Text),
-            ("status", Field::Words(OK_ERROR)),
-        ],
-    ),
-    (
-        "mcp_tool.call",
-        &["duration_ms"],
-        &[
-            ("execution_id", Field::Text),
-            ("tool_action", Field::Text),
             ("status", Field::Words(OK_ERROR)),
         ],
     ),

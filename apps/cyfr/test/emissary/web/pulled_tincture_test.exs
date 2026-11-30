@@ -112,7 +112,9 @@ defmodule Emissary.Web.PulledTinctureTest do
 
     {:error, message} = result
     assert message =~ "over the registry's ceiling of 4096 bytes"
-    assert {:error, :not_found} = Compendium.Registry.get(ctx, "pulled-layer", "1.0.0")
+
+    assert {:error, :not_found} =
+             Compendium.Registry.get(ctx, "pulled-layer", "1.0.0", "acme", "t")
   end
 
   test "the manifest the pull supplies is the one its files are checked under", %{
@@ -149,6 +151,8 @@ defmodule Emissary.Web.PulledTinctureTest do
 
     {:error, message} = result
     assert message =~ "a desktop declares no tincture.connect origin"
-    assert {:error, :not_found} = Compendium.Registry.get(ctx, "pulled-swap", "1.0.0")
+
+    assert {:error, :not_found} =
+             Compendium.Registry.get(ctx, "pulled-swap", "1.0.0", "acme", "t")
   end
 end

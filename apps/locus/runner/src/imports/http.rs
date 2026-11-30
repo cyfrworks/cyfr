@@ -45,7 +45,12 @@
 //! (`RECORDED`), with the request's own permit.
 //!
 //! **The answer.** `send` answers once the head arrives, within the node's
-//! timeout and the relay's grace. The body is a stream whose producer
+//! timeout and the relay's grace. A request refused before anything was
+//! done is answered `refused`: by the runner, by CYFR's pin or its refusal
+//! of an attached request, or by the relay before it connects, of its rule
+//! or its pin (`nothing_done`). One done or begun that did not succeed is
+//! answered `failed`: its timeout, the transport's failure, CYFR's `error`
+//! frame, an answer past its size. The body is a stream whose producer
 //! writes no more than each of the guest's reads asks for, taking it from
 //! the relay's inbox and granting it back as credit, so a guest that reads
 //! slowly holds the service's connection waiting and the runner at most
@@ -1111,9 +1116,42 @@ pub fn ended_as(end: &Ended, host: &str, limits: &Limits) -> Option<Refusal> {
     match end {
         Ended::Whole => None,
         Ended::Code(code) => Some(ended_with(code, host, limits)),
-        Ended::Cyfr { kind, message } => Some(cyfr(kind, message.as_str())),
+        Ended::Refused { kind, message } | Ended::Failed { kind, message } => {
+            Some(cyfr(kind, message.as_str()))
+        }
         Ended::Lost | Ended::Unread => Some(refusal(Kind::HttpError, words::HTTP_FAILED)),
         Ended::Closed => Some(refusal(Kind::HttpError, words::http_failed("relay_closed"))),
+    }
+}
+
+/// The codes the relay ends a fetch with when it refused the request
+/// before it connected, by its rule (`Prima.RunnerRelay.fetch_end_codes/0`).
+pub const UNSENT_CODES: [&str; 7] = [
+    "rate_limited",
+    "method_blocked",
+    "scheme_blocked",
+    "domain_blocked",
+    "invalid_request",
+    "request_too_large",
+    "private_ip_blocked",
+];
+
+/// Whether a fetch that ended with `end` before its head was refused
+/// before anything was done (`cyfr:host/types.error`'s `refused`): CYFR
+/// refused the attached request, or the relay refused the request before
+/// it connected, by its rule (`UNSENT_CODES`) or by its pin, which CYFR or
+/// the service refused at the service's own ask. Any other end was of a
+/// request done or begun.
+pub fn nothing_done(end: &Ended) -> bool {
+    match end {
+        Ended::Refused { .. } => true,
+        Ended::Code(code) => {
+            UNSENT_CODES.contains(&code.as_str())
+                || code
+                    .strip_prefix("pin_")
+                    .is_some_and(|why| PIN_WHYS.contains(&why))
+        }
+        _ => false,
     }
 }
 
@@ -1135,7 +1173,7 @@ impl<U: Send + 'static> http::HostWithStore<U> for HasSelf<Guest> {
         // and its argument's room, and its redirect entry.
         let mut asked = match requested(request, &run.limits) {
             Ok(asked) => asked,
-            Err(refused) => return Ok(Err(answer(&run, refused, None, false).await?)),
+            Err(refused) => return Ok(Err(answer(&run, refused, None).await?)),
         };
         let ticket = match run.ticket(true, budget::fetch_room(lifted)) {
             Ok(ticket) => ticket,
@@ -1150,7 +1188,7 @@ impl<U: Send + 'static> http::HostWithStore<U> for HasSelf<Guest> {
         }
         let mut sent = match send(&run, &mut asked, from, &ticket).await? {
             Ok(sent) => sent,
-            Err(refused) => return Ok(Err(answer(&run, refused, Some(&ticket), false).await?)),
+            Err(refused) => return Ok(Err(answer(&run, refused, Some(&ticket)).await?)),
         };
         let ending = Ending::new();
         let reading = BodyRead(ending.clone());
@@ -1166,7 +1204,7 @@ impl<U: Send + 'static> http::HostWithStore<U> for HasSelf<Guest> {
             Ok(head) => head,
             // An end the relay gave is recorded by the watcher; the guest
             // is answered alone.
-            Err(refused) => return Ok(Err(super::failed(&refused.kind, refused.message))),
+            Err(error) => return Ok(Err(error)),
         };
         if let Some(pin) = &sent.pin {
             redirected(&run.hops, &asked, pin, status, &headers.0);
@@ -1203,19 +1241,27 @@ impl<U: Send + 'static> http::HostWithStore<U> for HasSelf<Guest> {
 }
 
 /// The head of `fetch`'s answer, waited for at most the node's timeout and
-/// the relay's grace: its status and headers, or how it ended without one.
+/// the relay's grace: its status and headers, or how it ended without one,
+/// refused when nothing was done (`nothing_done`) and failed otherwise.
 /// No body arrives before its head.
-async fn head(run: &Run, asked: &Asked, fetch: &mut Fetch) -> Result<(u16, Headers), Refusal> {
+async fn head(run: &Run, asked: &Asked, fetch: &mut Fetch) -> Result<(u16, Headers), Error> {
     let wait = Duration::from_millis(run.limits.timeout_ms()) + RELAY_GRACE;
     match fetch.next(1, wait).await {
-        None => Err(refusal(
-            Kind::Timeout,
+        None => Err(super::failed(
+            Kind::Timeout.name(),
             words::request_timeout(run.limits.timeout_ms()),
         )),
         Some(Taken::Head { status, headers }) => Ok((status, headers)),
-        Some(Taken::Body(_)) => Err(refusal(Kind::HttpError, words::HTTP_FAILED)),
-        Some(Taken::End(end)) => Err(ended_as(&end, &asked.host, &run.limits)
-            .unwrap_or_else(|| refusal(Kind::HttpError, words::HTTP_FAILED))),
+        Some(Taken::Body(_)) => Err(super::failed(Kind::HttpError.name(), words::HTTP_FAILED)),
+        Some(Taken::End(end)) => {
+            let ended = ended_as(&end, &asked.host, &run.limits)
+                .unwrap_or_else(|| refusal(Kind::HttpError, words::HTTP_FAILED));
+            Err(if nothing_done(&end) {
+                super::refused(&ended.kind, ended.message)
+            } else {
+                super::failed(&ended.kind, ended.message)
+            })
+        }
     }
 }
 
@@ -1401,14 +1447,9 @@ fn redirected(
 /// The guest's answer to `refused`, which the runner reports to CYFR when
 /// it is one CYFR records and did not decide itself: under the request's
 /// own `ticket` once it holds one, else under a ticket of its own, which a
-/// run at its posts goes without, the report with it. A refusal made
-/// before the request was sent is refused; after, failed.
-async fn answer(
-    run: &Run,
-    refused: Refusal,
-    ticket: Option<&Ticket>,
-    sent: bool,
-) -> wasmtime::Result<Error> {
+/// run at its posts goes without, the report with it. It is made before
+/// the request was sent, so nothing was done: refused.
+async fn answer(run: &Run, refused: Refusal, ticket: Option<&Ticket>) -> wasmtime::Result<Error> {
     if refused.recorded() {
         let own;
         let ticket = match ticket {
@@ -1422,11 +1463,7 @@ async fn answer(
             record(&run.host, &refused, ticket).await?;
         }
     }
-    Ok(if sent {
-        super::failed(&refused.kind, refused.message)
-    } else {
-        super::refused(&refused.kind, refused.message)
-    })
+    Ok(super::refused(&refused.kind, refused.message))
 }
 
 /// Report `refused` to CYFR for its record under `ticket`, when CYFR
