@@ -17,7 +17,9 @@ defmodule Opus.Host.Children do
   lineage is never read: nothing in a body stands in for them, and the
   lineage is the verified header's. The calling attempt must be held by
   the calling runner and live, with no cancel asked of it and its execution
-  running (`Arca.ExecutionAttempts.live?/4`); otherwise the call is `lost`.
+  running (`Arca.ExecutionAttempts.live?/4`): a call on an attempt whose
+  row another write ended under the caller's claim is `ended`
+  (`Opus.Attempt.ended?/1`), and any other is `lost`.
 
   ## A run that can read its credential
 
@@ -217,7 +219,7 @@ defmodule Opus.Host.Children do
   @doc """
   Run a decoded operation for `caller`, the verified header of a host call
   from the reagent's runner. Answers `{:ok, value}` for the host call's
-  answer, a guest error refusal, or `{:error, :lost | :unavailable}`.
+  answer, a guest error refusal, or `{:error, :ended | :lost | :unavailable}`.
   """
   @spec call(Attempt.caller(), op()) :: {:ok, term()} | {:error, term()}
   def call(caller, {:admit_child, child}) do

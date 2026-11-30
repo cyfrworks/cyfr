@@ -17,7 +17,7 @@ defmodule Cyfr.AuthorityExecutionTest do
 
   @moduletag timeout: 120_000
 
-  @probe_node "formula:local.nested-probe"
+  @probe_node "r:local.nested-probe"
 
   setup tags do
     Arca.Cache.init()
@@ -72,18 +72,11 @@ defmodule Cyfr.AuthorityExecutionTest do
   end
 
   test "a self-invoking chain keeps the consented authority at every level", %{ctx: ctx} do
-    {:ok, run_result} =
-      Opus.run_root(
-        ctx,
-        :default,
-        Probe.probe_ref(),
-        %{
-          "op" => "chain",
-          "depth" => 2,
-          "leaf" => nil
-        },
-        []
-      )
+    # The probe runs itself, which runs itself again: two levels below the
+    # root.
+    nested = Probe.steps([%{"call" => Probe.run(Probe.echo())}])
+    chain = Probe.steps([%{"call" => Probe.run(nested)}])
+    {:ok, run_result} = Opus.run_root(ctx, :default, Probe.probe_ref(), chain, [])
 
     assert run_result.status == :completed
 
@@ -95,7 +88,7 @@ defmodule Cyfr.AuthorityExecutionTest do
       )
 
     # Root plus two self-invoked descendants, all bound to the same node
-    # under the same profile — a component is not a boundary against
+    # under the same profile — a reagent is not a boundary against
     # itself, and every level runs under the consented authority, none on
     # ambient permissions.
     authorities = Enum.map(run, &TwoServices.entered/1)
@@ -135,10 +128,7 @@ defmodule Cyfr.AuthorityExecutionTest do
         ctx,
         :default,
         Probe.probe_ref(),
-        %{
-          "op" => "emit",
-          "events" => [%{"note" => "one"}]
-        },
+        Probe.steps([%{"emit" => Jason.encode!(%{"note" => "one"})}]),
         []
       )
 
@@ -160,7 +150,7 @@ defmodule Cyfr.AuthorityExecutionTest do
   end
 
   test "an in-chain control-plane tool call passes the full conjunction", %{ctx: ctx} do
-    # component.search is in the probe's expanded ingress tools (bootstrap
+    # entry.search is in the probe's expanded ingress tools (bootstrap
     # expanded the manifest allowlist), the action is in-chain-annotated,
     # and the caller identity holds the permission — all three legs.
     {:ok, run_result} =
@@ -168,43 +158,35 @@ defmodule Cyfr.AuthorityExecutionTest do
         ctx,
         :default,
         Probe.probe_ref(),
-        %{
-          "op" => "call",
-          "request" => %{
-            "tool" => "component",
-            "action" => "search",
-            "args" => %{"query" => "nested-probe"}
-          }
-        },
+        Probe.steps([%{"call" => Probe.search()}]),
         []
       )
 
     assert run_result.status == :completed
 
-    assert %{"status" => "completed"} = Jason.decode!(run_result.output["result_raw"])
+    # The search answered, and its result reached the guest as its JSON text.
+    assert [%{"ok" => answer}] = run_result.output
+    assert %{"entries" => _} = Jason.decode!(answer)
   end
 
   test "an in-chain tool outside the consent's edge is denied", %{ctx: ctx} do
     # webhook.list is in-chain-annotated but outside the probe's expanded
     # tools, so the chain authority's transition relation refuses the
     # dispatch — this is the only layer, and its verdict reaches the guest
-    # as an encoded error naming the authority denial.
+    # as CYFR's refusal naming the authority denial.
     {:ok, run_result} =
       Opus.run_root(
         ctx,
         :default,
         Probe.probe_ref(),
-        %{
-          "op" => "call",
-          "request" => %{"tool" => "webhook", "action" => "list", "args" => %{}}
-        },
+        Probe.steps([%{"call" => Probe.tool("webhook", "list")}]),
         []
       )
 
     assert run_result.status == :completed
 
-    assert %{"error" => %{"type" => "dispatch_error", "message" => message}} =
-             Jason.decode!(run_result.output["result_raw"])
+    assert [%{"err" => %{"refused" => %{"kind" => "dispatch_error", "message" => message}}}] =
+             run_result.output
 
     assert message =~ "Denied by chain authority"
   end

@@ -1,8 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 
-Code.require_file("support/nested_execution_helper.exs", __DIR__)
-
 defmodule Cyfr.NestedProbeFixtureTest do
   @moduledoc """
   The `nested-probe` fixture is the build its README records: its source,
@@ -13,10 +11,8 @@ defmodule Cyfr.NestedProbeFixtureTest do
 
   use ExUnit.Case, async: true
 
-  alias Cyfr.Test.NestedExecution, as: Probe
-
   test "the probe's binary and sources are the ones its README records" do
-    dir = Path.dirname(Probe.wasm_path())
+    dir = Cyfr.Test.Guests.dir(:nested_probe)
     readme = File.read!(Path.join(dir, "README.md"))
 
     for name <- ["src/lib.rs", "Cargo.lock", "nested_probe.wasm"] do

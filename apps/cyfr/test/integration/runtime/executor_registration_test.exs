@@ -4,8 +4,9 @@
 defmodule Cyfr.ExecutorRegistrationTest do
   use ExUnit.Case, async: false
 
-  @node "reagent:local.reg-math"
+  @node "r:local.reg-math"
   @test_ref "#{@node}:0.1.0"
+  @call %{"function" => "api#run", "args" => %{}}
 
   setup tags do
     Arca.Cache.init()
@@ -25,20 +26,20 @@ defmodule Cyfr.ExecutorRegistrationTest do
 
     Cyfr.Test.Sandbox.stop_work_on_exit()
 
-    # A person on the console, in their own athanor, running a component
+    # A person on the console, in their own athanor, running a reagent
     # they published and consented as a person consents one: each run is
     # rooted under that consent's authority (`Opus.run_root/5`).
     {ctx, user} = Sanctum.TestContext.person!(Sanctum.TestContext.local(:prism))
     ctx = %{ctx | origin: :interactive, athanor_id: Sanctum.Test.People.athanor!(user).id}
     Sanctum.TestContext.ready!(ctx.athanor_id)
 
-    {:ok, _component} =
-      Compendium.Registry.publish_bytes(ctx, Cyfr.Test.Guests.wasm(:reagent), %{
-        name: "reg-math",
-        version: "0.1.0",
-        type: "reagent",
-        description: "Registration test math component"
-      })
+    {:ok, _entry} =
+      Compendium.Registry.publish_bytes(
+        ctx,
+        Cyfr.Test.Guests.wasm(:reagent),
+        %{name: "reg-math", version: "0.1.0", description: "Registration test math reagent"},
+        unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+      )
 
     decisions = %{ref: @node}
     {:ok, plan} = Sanctum.Consent.Plan.plan(ctx, %{ref: @node})
@@ -66,7 +67,7 @@ defmodule Cyfr.ExecutorRegistrationTest do
     # Registration wraps the execution window, and the entry must be gone
     # afterwards.
     assert {:ok, %{status: :completed, output: %{"ran" => true}}} =
-             run(ctx, %{"a" => 1, "b" => 2}, execution_id)
+             run(ctx, execution_id)
 
     assert Registry.lookup(Opus.Registry, execution_id) == []
   end
@@ -81,7 +82,7 @@ defmodule Cyfr.ExecutorRegistrationTest do
         # then dispatches the run from the same process.
         {:ok, _} = Registry.register(Opus.Registry, execution_id, :running)
         send(parent, :registered)
-        send(parent, {:done, run(ctx, %{"a" => 2, "b" => 3}, execution_id)})
+        send(parent, {:done, run(ctx, execution_id)})
 
         receive do
           :stop -> :ok
@@ -98,7 +99,6 @@ defmodule Cyfr.ExecutorRegistrationTest do
     send(owner, :stop)
   end
 
-  defp run(ctx, input, execution_id),
-    do:
-      Opus.run_root(ctx, :default, @test_ref, input, execution_id: execution_id, type: "reagent")
+  defp run(ctx, execution_id),
+    do: Opus.run_root(ctx, :default, @test_ref, @call, execution_id: execution_id)
 end

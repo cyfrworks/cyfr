@@ -13,8 +13,9 @@ defmodule Opus.RunTest do
   alias Sanctum.Context
   alias Sanctum.Test.ConsentFixtures
 
-  @test_ref "reagent:local.test-math:0.1.0"
-  @test_node "reagent:local.test-math"
+  @test_ref "r:local.test-math:0.1.0"
+  @test_node "r:local.test-math"
+  @call %{"function" => "api#run", "args" => %{}}
 
   setup tags do
     test_path = Path.join(System.tmp_dir!(), "run_test_#{:rand.uniform(100_000)}")
@@ -40,16 +41,14 @@ defmodule Opus.RunTest do
 
     Sanctum.TestContext.ready!(ctx.athanor_id)
 
-    # Register the test WASM in Compendium so string references resolve
-    wasm_bytes = Cyfr.Test.Guests.wasm(:reagent)
-
+    # Register the test reagent in Compendium so string references resolve
     {:ok, component} =
-      Compendium.Registry.publish_bytes(ctx, wasm_bytes, %{
-        name: "test-math",
-        version: "0.1.0",
-        type: "reagent",
-        description: "Test math component"
-      })
+      Compendium.Registry.publish_bytes(
+        ctx,
+        Cyfr.Test.Guests.wasm(:reagent),
+        %{name: "test-math", version: "0.1.0", description: "Test math reagent"},
+        unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+      )
 
     # Every execution roots under a consent: seed the in-memory source
     # with an owner profile whose blob is the policy for the test node.
@@ -103,14 +102,16 @@ defmodule Opus.RunTest do
     {:ok, ctx: ctx, ref: @test_ref}
   end
 
-  defp run_consented(ctx, input) do
-    Opus.run_root(ctx, :default, @test_ref, input, [])
+  defp run_consented(ctx, call) do
+    Opus.run_root(ctx, :default, @test_ref, call, [])
   end
+
+  defp trap, do: %{"function" => "api#run", "args" => %{"trap" => true}}
 
   describe "run_root/5" do
     test "a run that fails as it runs answers its error and is recorded failed", %{ctx: ctx} do
-      # The guest traps on this input.
-      {:error, error_msg} = run_consented(ctx, %{"trap" => true})
+      # The guest traps on this call.
+      {:error, error_msg} = run_consented(ctx, trap())
 
       assert error_msg =~ "Component call failed"
 
@@ -121,14 +122,14 @@ defmodule Opus.RunTest do
       assert failed != nil
     end
 
-    test "refuses an unconsented component instead of guessing", %{ctx: ctx} do
+    test "refuses an unconsented reagent instead of guessing", %{ctx: ctx} do
       assert {:error, :no_profile} =
-               Opus.run_root(ctx, :default, "reagent:local.nonexistent:0.1.0", %{}, [])
+               Opus.run_root(ctx, :default, "r:local.nonexistent:0.1.0", @call, [])
     end
 
     test "returns error for empty reference", %{ctx: ctx} do
       assert {:error, {:invalid_reference, _reason}} =
-               Opus.run_root(ctx, :default, "", %{}, [])
+               Opus.run_root(ctx, :default, "", @call, [])
     end
   end
 
@@ -150,7 +151,7 @@ defmodule Opus.RunTest do
     end
 
     test "retrieves execution after run", %{ctx: ctx} do
-      {:ok, %{metadata: %{execution_id: id}}} = run_consented(ctx, %{"a" => 1, "b" => 2})
+      {:ok, %{metadata: %{execution_id: id}}} = run_consented(ctx, @call)
 
       {:ok, fetched} = Opus.get(ctx, id)
       assert fetched.id == id
@@ -165,8 +166,8 @@ defmodule Opus.RunTest do
     end
 
     test "returns :not_cancellable for failed execution", %{ctx: ctx} do
-      # The guest traps on this input.
-      {:error, _} = run_consented(ctx, %{"trap" => true})
+      # The guest traps on this call.
+      {:error, _} = run_consented(ctx, trap())
 
       # Find the failed record via list
       {:ok, records} = Opus.Record.list(ctx)

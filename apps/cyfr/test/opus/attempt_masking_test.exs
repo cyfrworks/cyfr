@@ -139,7 +139,9 @@ defmodule Opus.AttemptMaskingTest do
 
     assert %{"ok" => @token} = Task.await(during)
     assert %{"ok" => %{"said" => @redacted}} = Task.await(closing)
-    assert %{"error" => "lost"} = Task.await(after_close)
+    # The close ended the row under this runner's claim: a call after it
+    # is answered ended, and nothing is dispensed.
+    assert %{"error" => "ended"} = Task.await(after_close)
     assert {:ok, %{output: %{"said" => @redacted}}} = AttemptWaiter.await(attempt, fixture.close)
     refute_unmasked(Arca.Repo.get!(Arca.Schemas.Execution, id))
   end
@@ -190,7 +192,10 @@ defmodule Opus.AttemptMaskingTest do
     wait_until(fn -> not Process.alive?(fixture.pid) end)
 
     assert Enum.map(emitted(live), & &1["text"]) == ["held "]
-    assert %{"error" => "lost"} = push(fixture, %{"type" => "note"})
+
+    # The lapse ended the row under the runner's claim: its next call is
+    # answered ended.
+    assert %{"error" => "ended"} = push(fixture, %{"type" => "note"})
 
     # Its row lapses, with the lapse's sentence and nothing it held.
     row = Arca.Repo.get!(Arca.Schemas.Execution, fixture.execution_id)

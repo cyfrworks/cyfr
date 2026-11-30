@@ -6,7 +6,8 @@ defmodule Cyfr.ExecutorRateLimitTest do
 
   alias Sanctum.Context
 
-  @test_ref "reagent:local.test-math:0.1.0"
+  @test_ref "r:local.test-math:0.1.0"
+  @call %{"function" => "api#run", "args" => %{}}
 
   setup tags do
     Arca.Cache.init()
@@ -28,15 +29,14 @@ defmodule Cyfr.ExecutorRateLimitTest do
 
     # Register the test WASM in Compendium using admin context
     admin_ctx = Sanctum.TestContext.local()
-    wasm_bytes = Cyfr.Test.Guests.wasm(:reagent)
 
-    {:ok, _component} =
-      Compendium.Registry.publish_bytes(admin_ctx, wasm_bytes, %{
-        name: "test-math",
-        version: "0.1.0",
-        type: "reagent",
-        description: "Test math component"
-      })
+    {:ok, _entry} =
+      Compendium.Registry.publish_bytes(
+        admin_ctx,
+        Cyfr.Test.Guests.wasm(:reagent),
+        %{name: "test-math", version: "0.1.0", description: "Test math reagent"},
+        unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+      )
 
     on_exit(fn ->
       File.rm_rf!(test_path)
@@ -52,29 +52,20 @@ defmodule Cyfr.ExecutorRateLimitTest do
   describe "rate limit enforcement" do
     @tag :requires_wasm
     test "allows execution when under rate limit", %{ctx: ctx, ref: ref} do
-      input = %{"a" => 5, "b" => 3}
-
       # The first execution is not rate-limited: it runs and completes.
       assert {:ok, %{status: :completed}} =
-               Opus.Dispatch.run(ctx, ref, input,
-                 type: "reagent",
-                 authority: Prima.Authority.zero()
-               )
+               Opus.Dispatch.run(ctx, ref, @call, authority: Prima.Authority.zero())
     end
 
     test "passing the policy gate records one policy_consultation row", %{ctx: ctx, ref: ref} do
-      _result =
-        Opus.Dispatch.run(ctx, ref, %{"a" => 1, "b" => 2},
-          type: "reagent",
-          authority: Prima.Authority.zero()
-        )
+      _result = Opus.Dispatch.run(ctx, ref, @call, authority: Prima.Authority.zero())
 
       rows =
         ctx.athanor_id
         |> Prima.Actor.in_athanor()
         |> Arca.PolicyLog.list(event_type: "policy_consultation", limit: 50)
         |> then(fn {:ok, rows} -> rows end)
-        |> Enum.filter(&(&1.component_ref == ref))
+        |> Enum.filter(&(&1.entry_ref == ref))
 
       assert [row] = rows
       assert row.decision == "allowed"
