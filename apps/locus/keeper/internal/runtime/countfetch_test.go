@@ -129,7 +129,7 @@ func largestAnswer() string {
 // toolCall makes the runner's tool_call through r's relay, and answers its
 // answer's status.
 func toolCall(r *relayRig) int {
-	seq, _ := r.sendCall(call{op: "tool_call", args: map[string]any{"name": "t", "args": map[string]any{}, "guest_fn": "call"}})
+	seq, _ := r.sendCall(call{op: "tool_call", args: map[string]any{"name": "t", "args": map[string]any{}}})
 	return r.until("the call's answer", answerTo(seq)).Status
 }
 
@@ -494,7 +494,7 @@ func TestAnswersAskingTogetherForSeveralTimesTheCountAreEachAnswered(t *testing.
 	r.host.Answer("tool_call", runtimetest.Ok(largestAnswer()))
 	var seqs []uint64
 	for range 4 {
-		seq, _ := r.sendCall(call{op: "tool_call", args: map[string]any{"name": "t", "args": map[string]any{}, "guest_fn": "call"}})
+		seq, _ := r.sendCall(call{op: "tool_call", args: map[string]any{"name": "t", "args": map[string]any{}}})
 		seqs = append(seqs, seq)
 	}
 	for _, seq := range seqs {

@@ -123,8 +123,9 @@ type Reading struct {
 }
 
 // refusals are CYFR's refusals a call's answer is, besides a pin's for
-// egress_pin.
-var refusals = []string{"lost", "unavailable", "replayed", "malformed", "bad_mac", "claim_expired", "not_found"}
+// egress_pin. ended is an attempt whose row another's write already ended
+// (a cancel, a lapse, its parent's close): final, never asked again.
+var refusals = []string{"lost", "unavailable", "ended", "replayed", "malformed", "bad_mac", "claim_expired", "not_found"}
 
 func named(name string, roster []string) bool {
 	for _, r := range roster {

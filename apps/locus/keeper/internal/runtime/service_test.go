@@ -79,7 +79,7 @@ func TestAStartWhoseInputOrKeysAreNotItsOwnOrWhoseExecutionRunsIsMalformed(t *te
 	other := r.attempt(echo)
 	stranger := runtimetest.NewServiceKey(t, testService)
 	for why, args := range map[string]map[string]any{
-		"another input":           with(r.startArgs(a), "input", `{"fixture":false}`),
+		"another input":           with(r.startArgs(a), "input", `{"function":"compute","args":{"input":"other"}}`),
 		"another attempt's keys":  with(r.startArgs(a), "sealed_keys", runtimetest.SealedKeys(t, r.key, other)),
 		"keys of another service": with(r.startArgs(a), "sealed_keys", runtimetest.SealedKeys(t, stranger, a)),
 		"keys not sealed":         with(r.startArgs(a), "sealed_keys", "not sealed"),

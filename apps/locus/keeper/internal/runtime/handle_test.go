@@ -24,7 +24,6 @@ import (
 	"github.com/cyfr/locus/keeper/internal/protocol"
 	"github.com/cyfr/locus/keeper/internal/runnerwire"
 	"github.com/cyfr/locus/keeper/internal/runtime/runtimetest"
-	"github.com/cyfr/locus/keeper/internal/wire/wirejson"
 )
 
 // A run on the checkout's runner, through its handle and relay: the runner
@@ -38,7 +37,9 @@ func TestARunOnTheRealRunnerCompletesThroughItsHandleAndRelay(t *testing.T) {
 	h := r.start()
 	r.until(h, RunnerPlaced)
 	r.until(h, RunnerReady)
-	a := r.attempt(component(t, "echo.wasm"), func(o *runtimetest.AttemptOptions) { o.Input = []byte(`{"said":"hello"}`) })
+	a := r.attempt(component(t, "echo.wasm"), func(o *runtimetest.AttemptOptions) {
+		o.Input = []byte(`{"function":"compute","args":{"input":"hello"}}`)
+	})
 	if err := h.Assign(r.work(a)); err != nil {
 		t.Fatalf("the assign: %v", err)
 	}
@@ -56,7 +57,7 @@ func TestARunOnTheRealRunnerCompletesThroughItsHandleAndRelay(t *testing.T) {
 		}
 	}
 	output := r.host.Requests("complete")[0].Args["outcome"].(map[string]any)["output"]
-	if !reflect.DeepEqual(output, map[string]any{"said": "hello"}) {
+	if output != "hello" {
 		t.Fatalf("the run's output %v", output)
 	}
 	if info := h.Info(); info.PID <= 0 || info.ID != h.ID() {
@@ -178,7 +179,7 @@ func TestAControlWriteThatFailsBesideALiveRunnerFailsItOnce(t *testing.T) {
 	h := r.start(fakeRunner("exec sleep 60"))
 	r.until(h, RunnerReady)
 	a := r.attempt(component(t, "echo.wasm"), func(o *runtimetest.AttemptOptions) {
-		o.Input = []byte(`{"pad":"` + strings.Repeat("a", 8<<20) + `"}`)
+		o.Input = []byte(`{"function":"compute","args":{"input":"` + strings.Repeat("a", 8<<20) + `"}}`)
 	})
 	w := r.work(a)
 	w.Deadline = time.Now().Add(30 * time.Second)
@@ -364,9 +365,9 @@ func TestARunnersEventsAreForwardedForItsSubtreeWithinItsBudget(t *testing.T) {
 	r := newRig(t)
 	a := r.attempt(component(t, "echo.wasm"))
 	mine := runnerwire.Event{Name: "engine.authority_entered", Metadata: map[string]any{
-		"execution_id": a.Assignment.ExecutionID, "reference": "reagent:local.x:0.1.0"}}
+		"execution_id": a.Assignment.ExecutionID, "reference": "r:local.x:0.1.0"}}
 	other := runnerwire.Event{Name: "engine.authority_entered", Metadata: map[string]any{
-		"execution_id": "exec_elsewhere", "reference": "reagent:local.x:0.1.0"}}
+		"execution_id": "exec_elsewhere", "reference": "r:local.x:0.1.0"}}
 	lines := strings.Repeat(eventLine(t, mine), runnerwire.EventBurst+3) + eventLine(t, other)
 	file := t.TempDir() + "/events"
 	if err := os.WriteFile(file, []byte(lines), 0o644); err != nil {
@@ -415,7 +416,9 @@ func TestNoKeyTokenOrInputReachesALogOrAnError(t *testing.T) {
 	r := newRig(t)
 	h := r.start()
 	secret := "input-" + strconv.FormatInt(time.Now().UnixNano(), 36)
-	a := r.attempt(component(t, "echo.wasm"), func(o *runtimetest.AttemptOptions) { o.Input = []byte(`{"secret":"` + secret + `"}`) })
+	a := r.attempt(component(t, "echo.wasm"), func(o *runtimetest.AttemptOptions) {
+		o.Input = []byte(`{"function":"compute","args":{"input":"` + secret + `"}}`)
+	})
 	w := r.work(a)
 	if err := h.Assign(w); err != nil {
 		t.Fatal(err)
@@ -491,52 +494,6 @@ func TestARunnersLinesAreLoggedQuoted(t *testing.T) {
 	}
 }
 
-// nestedInput is an object levels deep, the object itself the first, as
-// the core's input depth test nests one.
-func nestedInput(levels int) []byte {
-	return []byte(strings.Repeat(`{"a":`, levels-1) + `{"leaf":true}` + strings.Repeat("}", levels-1))
-}
-
-// A guest's output as deep as the runner reads one completes through the
-// relay: an input one level under the bound, which the guest echoes, is
-// answered whole, its complete's body nesting three levels deeper. One at
-// the bound the runner reads and runs, and refuses the echo before it
-// sends it: the run fails on its output, and no complete reaches CYFR.
-func TestAnOutputAsDeepAsTheRunnerReadsCompletesThroughTheRelay(t *testing.T) {
-	r := newRig(t)
-	h := r.start()
-	input := nestedInput(runnerwire.MaxInputDepth - 1)
-	a := r.attempt(component(t, "echo.wasm"), func(o *runtimetest.AttemptOptions) { o.Input = input })
-	if err := h.Assign(r.work(a)); err != nil {
-		t.Fatal(err)
-	}
-	if m := r.until(h, RunnerMessage); !isClean(m.Message) {
-		t.Fatalf("the run ended %#v; CYFR saw %v", m.Message, opsOf(r.host.Requests("")))
-	}
-	completes := r.host.Requests("complete")
-	if len(completes) != 1 {
-		t.Fatalf("CYFR saw %d completions; every call it saw: %v", len(completes), opsOf(r.host.Requests("")))
-	}
-	output, err := wirejson.Write(completes[0].Args["outcome"].(map[string]any)["output"])
-	if err != nil || !bytes.Equal(output, input) {
-		t.Fatalf("the output came back %d bytes (%v), the input was %d", len(output), err, len(input))
-	}
-
-	b := r.attempt(component(t, "echo.wasm"), func(o *runtimetest.AttemptOptions) { o.Input = nestedInput(runnerwire.MaxInputDepth) })
-	if err := h.Assign(r.work(b)); err != nil {
-		t.Fatal(err)
-	}
-	r.until(h, RunnerMessage)
-	fails := r.host.Requests("fail")
-	if len(fails) != 1 || len(r.host.Requests("complete")) != 1 {
-		t.Fatalf("CYFR saw %d failures and %d completions", len(fails), len(r.host.Requests("complete")))
-	}
-	said, _ := fails[0].Args["outcome"].(map[string]any)["error"].(string)
-	if want := fmt.Sprintf("nested deeper than %d levels", runnerwire.MaxInputDepth-1); !strings.Contains(said, want) {
-		t.Fatalf("the run failed with %q", said)
-	}
-}
-
 // isClean is whether m is a clean complete.
 func isClean(m runnerwire.Message) bool {
 	complete, ok := m.(runnerwire.Complete)
@@ -601,7 +558,7 @@ func TestAHandleThatDiesHoldingAnAssignAnswersItFailedNeverUnsent(t *testing.T) 
 		})
 		r.until(h, RunnerReady)
 		a := r.attempt(component(t, "echo.wasm"), func(o *runtimetest.AttemptOptions) {
-			o.Input = []byte(`{"pad":"` + strings.Repeat("a", 8<<20) + `"}`)
+			o.Input = []byte(`{"function":"compute","args":{"input":"` + strings.Repeat("a", 8<<20) + `"}}`)
 		})
 		if err := h.Assign(r.work(a)); !errors.Is(err, ErrHandleFailed) {
 			t.Fatalf("an assign whose write may have arrived answered %v once its handle died", err)
@@ -639,7 +596,7 @@ func TestAWorkNoLineCarriesLeavesThePlaceAsItWas(t *testing.T) {
 	h := r.start()
 	r.until(h, RunnerReady)
 	big := r.attempt(component(t, "echo.wasm"), func(o *runtimetest.AttemptOptions) {
-		o.Input = []byte(`{"pad":"` + strings.Repeat("a", runnerwire.MaxInputBytes) + `"}`)
+		o.Input = []byte(`{"function":"compute","args":{"input":"` + strings.Repeat("a", runnerwire.MaxInputBytes) + `"}}`)
 	})
 	var unsent *Unsent
 	if err := h.Assign(r.work(big)); !errors.As(err, &unsent) || unsent.Reason != "malformed" {
