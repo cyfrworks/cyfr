@@ -632,8 +632,8 @@ func TestEachRolesGroupReadsItsLimits(t *testing.T) {
 		service map[string]string
 		groups  map[string]string
 	}{
-		"alpha": {"/work/alpha", map[string]string{"cpu.max": "50000 100000", "memory.max": "max", "memory.swap.max": "0"},
-			map[string]string{"cpu.max": "150000 100000", "memory.max": "max", "memory.swap.max": "0", "memory.oom.group": "0"}},
+		"alpha": {"/work/alpha", map[string]string{"cpu.max": "100000 100000", "memory.max": "max", "memory.swap.max": "0"},
+			map[string]string{"cpu.max": "100000 100000", "memory.max": "max", "memory.swap.max": "0", "memory.oom.group": "0"}},
 		"beta": {"/work/rest/beta", map[string]string{"cpu.max": "max 100000", "memory.max": "max", "memory.swap.max": "0"},
 			map[string]string{"cpu.max": "max 100000", "memory.max": "max", "memory.swap.max": "0", "memory.oom.group": "0"}},
 	} {
