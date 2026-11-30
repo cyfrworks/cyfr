@@ -309,8 +309,8 @@ func TestARemovalKilledPartWayIsFinishedAtTheNextStart(t *testing.T) {
 				form = home.FormImage
 			}
 			// Two people's records name two uids: the range is widened by one
-			// for the other person's, whose disk is a record and a folder
-			// alone.
+			// for the other person's, whose disk is a record and packs alone,
+			// no image or folder made for it.
 			k.kept.Last = me + 1
 			theirs := home.Disk{Athanor: "ath_b", Form: form, UID: me + 1, Homes: []string{"vlt_b1"}}
 			if err := k.kept.WriteDisk(theirs); err != nil {
