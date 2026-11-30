@@ -452,7 +452,7 @@ defmodule CyfrWeb.WebhookFlowIntegrationTest do
     # the reagent's fetch answered, so its run completes with it.
     assert %{
              "results" => [
-               %{"err" => %{"failed" => %{"kind" => "grant_expired", "message" => message}}}
+               %{"err" => %{"refused" => %{"kind" => "grant_expired", "message" => message}}}
              ]
            } = deliver!(hook)
 
