@@ -681,7 +681,7 @@ defmodule PrismWeb.ComponentsLiveTest do
       Cyfr.Bus.broadcast(
         actor,
         Cyfr.Bus.components(actor),
-        Cyfr.Bus.Components.new(actor, :changed, ref: @ref, kind: "r", name: "shelf-tool")
+        Cyfr.Bus.Components.new(actor, :changed, ref: @ref, name: "shelf-tool")
       )
 
     # Heard and handled before the render below answers.
