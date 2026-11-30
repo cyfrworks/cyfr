@@ -483,7 +483,7 @@ def identity_checks():
 
 def unowned_checks():
     alone = StandIn("unowned")
-    status, _, _ = alone.request("GET", "/v1/components/search?q=x")
+    status, _, _ = alone.request("GET", "/v1/entries?q=x")
     check(status == 404, "a GET of a route the stand-in does not own answers 404", status)
     for method in ["POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS", "TRACE", "CONNECT", "PROPFIND"]:
         status, _, _ = alone.request(method, "/v1/tokens/mint", "{}")
