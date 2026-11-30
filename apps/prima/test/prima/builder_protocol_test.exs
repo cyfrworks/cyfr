@@ -118,8 +118,14 @@ defmodule Prima.BuilderProtocolTest do
       end
 
       assert Enum.map(BuilderProtocol.stages(), &Atom.to_string/1) == v["stages"]
-      assert BuilderProtocol.component_wasm() == v["component_wasm"]
-      assert BuilderProtocol.component_lockfile() == v["component_lockfile"]
+      assert BuilderProtocol.reagent_wasm() == v["reagent_wasm"]
+      assert BuilderProtocol.reagent_lockfile() == v["reagent_lockfile"]
+      assert BuilderProtocol.reagent_wit() == v["reagent_wit"]
+
+      assert Enum.filter(
+               ~w(reagent.wasm Cargo.lock wit/greet.wit wit/deps/cyfr-host/host.wit wit/README.md src/wit/greet.wit greet.wit),
+               &BuilderProtocol.reagent_output?/1
+             ) == ~w(reagent.wasm Cargo.lock wit/greet.wit wit/deps/cyfr-host/host.wit)
     end
 
     test "the request key derives from the service key over the label, and the key text decodes" do
@@ -252,14 +258,19 @@ defmodule Prima.BuilderProtocolTest do
       assert {:ok, o["body"]} == BuilderProtocol.encode_output(o["path"], o["seq"], bytes)
       assert bytes == <<0, "asm", 0x0D, 0, 1, 0>>
 
-      for name <- ["component_result", "tincture_result"] do
+      for name <- ["reagent_result", "tincture_result"] do
         result = result(name)
         assert {:ok, {:result, ^result}} = BuilderProtocol.read_line(lines[name]["body"])
         assert {:ok, lines[name]["body"]} == BuilderProtocol.encode_result(result)
       end
 
-      component = result("component_result")
-      assert Enum.map(component.outputs, & &1.path) == ["component.wasm", "Cargo.lock"]
+      reagent = result("reagent_result")
+
+      assert Enum.map(reagent.outputs, & &1.path) == [
+               "reagent.wasm",
+               "Cargo.lock",
+               "wit/greet.wit"
+             ]
 
       h = lines["health"]
 
@@ -740,7 +751,7 @@ defmodule Prima.BuilderProtocolTest do
                "compiling: Compiling reagent (rust)..."
 
       %{"diagnostics" => diagnostics, "lines" => lines} =
-        Enum.find(@vectors["lines"]["streams"], &(&1["name"] == "component"))
+        Enum.find(@vectors["lines"]["streams"], &(&1["name"] == "reagent"))
 
       progress =
         for line <- lines,
