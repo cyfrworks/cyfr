@@ -2,6 +2,7 @@
 // Copyright 2026 CYFR Works Inc.
 
 import assert from "node:assert/strict"
+import {readFileSync} from "node:fs"
 import {afterEach, describe, test} from "node:test"
 
 import {CyfrError, createClient} from "../../js/sdk/client.js"
@@ -15,6 +16,10 @@ import {
   toFrameMessage
 } from "../../js/sdk/wire.js"
 import {credentialOf, eventually, fixture, frameWindow, nextMessage, stubServer, stubSockets} from "./support.mjs"
+
+// The JSON form of a reagent's functions, which Prima, the runner and the
+// CLI read too: what the page sends and reads back follows its cases.
+const jsonForm = JSON.parse(readFileSync(new URL("../../../../../tests/fixtures/json_form.json", import.meta.url), "utf8"))
 
 const GRANT = fixture.shell.find((vector) => vector.verb === "grant").message.args.ref
 
@@ -109,7 +114,7 @@ describe("data goes to the endpoint under the handshake's credential", () => {
 
     const [invoke, action] = fixture.requests.map((vector) => vector.body)
 
-    assert.deepEqual(await api.invoke(invoke.ref, invoke.operation, invoke.args), {temperature: 21})
+    assert.deepEqual(await api.invoke(invoke.ref, invoke.function, invoke.args), {temperature: 21})
     assert.deepEqual(await api.action(action.operation, action.args), {executions: []})
 
     assert.equal(server.requests.length, 2)
@@ -150,18 +155,74 @@ describe("data goes to the endpoint under the handshake's credential", () => {
     })
   })
 
+  test("a qualified function's call is posted with its name as written", async () => {
+    const {api, handshake, server} = await frameClient({answer: () => ({body: {v: 1, ok: true, result: {ok: "hi"}}})})
+    handshake()
+
+    const fn = "model:chat/chat@1.0.0#chat"
+    assert.ok(fixture.function_names.valid.includes(fn))
+    assert.deepEqual(await api.invoke("r:local.openai:2.0.0", fn, {request: {messages: []}}), {ok: "hi"})
+    assert.deepEqual(server.requests[0].body, {v: 1, ref: "r:local.openai:2.0.0", function: fn, args: {request: {messages: []}}})
+  })
+
+  // json_form.json's integer case: the spelling -0 reads as 0. A page's -0
+  // is written 0 (JSON.stringify), so it arrives as the case's `out`.
+  test("a page's -0 is sent as 0", async () => {
+    const sent = []
+    const fetchFn = (url, options) => {
+      sent.push(options.body)
+      return fetch(url, options)
+    }
+    const {api, handshake} = await frameClient({fetchFn})
+    handshake()
+
+    const s32 = jsonForm.types.find(({wit}) => wit === "s32")
+    const {text, out} = s32.accept.find((entry) => entry.text === "-0")
+    assert.ok(Object.is(JSON.parse(text), -0))
+
+    await api.invoke("r:local.weather:1.0.0", "api#forecast", {n: JSON.parse(text), xs: [-0]})
+    assert.equal(sent.length, 1)
+    assert.ok(sent[0].endsWith(`"args":{"n":${JSON.stringify(out)},"xs":[0]}}`), sent[0])
+  })
+
+  // json_form.json's f64 case: 2^53 + 1 reads as 2^53, the nearest double.
+  // A page reads any integer past 2^53 in a result the same way.
+  test("a result past 2^53 reads as the nearest double", async () => {
+    const {api, handshake} = await frameClient({
+      answer: () => ({body: '{"v":1,"ok":true,"result":{"count":9007199254740993}}'})
+    })
+    handshake()
+
+    const f64 = jsonForm.types.find(({wit}) => wit === "f64")
+    const {value} = f64.accept.find((entry) => entry.value === 2 ** 53)
+    assert.deepEqual(await api.invoke("r:local.weather:1.0.0", "api#forecast"), {count: value})
+  })
+
   test("an answer that does not read is refused as such", async () => {
     const {api, handshake} = await frameClient({answer: () => ({body: "not json"})})
     handshake()
-    await assert.rejects(api.invoke("c:local.weather:1.0.0", "run"), {code: "invalid_answer"})
+    await assert.rejects(api.invoke("r:local.weather:1.0.0", "api#forecast"), {code: "invalid_answer"})
   })
 
   test("arguments that are not the wire's are refused before anything is sent", async () => {
     const {api, handshake, server, sockets} = await frameClient()
     handshake()
 
-    await assert.rejects(api.invoke("", "run"), {code: "invalid_argument"})
-    await assert.rejects(api.invoke("c:local.weather", "run", [1]), {code: "invalid_argument"})
+    await assert.rejects(api.invoke("", "api#forecast"), {code: "invalid_argument"})
+    await assert.rejects(api.invoke("r:local.weather", "api#forecast", [1]), {code: "invalid_argument"})
+    // Only a reagent's reference, its kind's one letter first, is invoked:
+    // never a tincture's, a long form or a kind that is gone.
+    for (const ref of ["c:local.weather:1.0.0", "reagent:local.weather:1.0.0", "t:local.weather", "local.weather"]) {
+      await assert.rejects(api.invoke(ref, "api#forecast"), {code: "invalid_argument", message: "ref must be a reagent's reference"}, ref)
+    }
+    // A function by its canonical name, never an old operation's spelling.
+    for (const fn of ["", "api#read_text", "#forecast", null]) {
+      await assert.rejects(
+        api.invoke("r:local.weather", fn),
+        {code: "invalid_argument", message: "function must be a function's canonical name"},
+        String(fn)
+      )
+    }
     await assert.rejects(api.stream("executions.deltas", 7, () => {}), {code: "invalid_argument"})
     await assert.rejects(api.stream("executions.deltas", null), {code: "invalid_argument"})
     assert.equal(server.requests.length, 0)
@@ -173,7 +234,7 @@ describe("only the shell that created the frame hands it a port and a credential
   test("a top-level private page has no credential", async () => {
     const {api, server, sockets} = await frameClient({framed: false, pathname: PRIVATE_PATH})
     assert.equal(api.public, null)
-    await assert.rejects(api.invoke("c:local.weather:1.0.0", "run"), {code: "no_frame"})
+    await assert.rejects(api.invoke("r:local.weather:1.0.0", "api#forecast"), {code: "no_frame"})
     await assert.rejects(api.stream("executions.deltas", null, () => {}), {code: "no_frame"})
     assert.equal(server.requests.length, 0)
     assert.equal(sockets.length, 0)
@@ -183,7 +244,7 @@ describe("only the shell that created the frame hands it a port and a credential
     const {api, handshake, server} = await frameClient({handshakeTimeoutMs: 50})
     handshake({source: {name: "another window"}})
 
-    await assert.rejects(api.invoke("c:local.weather:1.0.0", "run"), {code: "no_frame"})
+    await assert.rejects(api.invoke("r:local.weather:1.0.0", "api#forecast"), {code: "no_frame"})
     assert.equal(api.frame, null)
     assert.equal(server.requests.length, 0)
   })
@@ -246,10 +307,10 @@ describe("the shell replaces the credential over the port", () => {
     const shell = handshake()
     const [invoke] = fixture.requests.map((vector) => vector.body)
 
-    await api.invoke(invoke.ref, invoke.operation, invoke.args)
+    await api.invoke(invoke.ref, invoke.function, invoke.args)
     shell.postMessage(renewal())
     await settled(api, shell)
-    await api.invoke(invoke.ref, invoke.operation, invoke.args)
+    await api.invoke(invoke.ref, invoke.function, invoke.args)
 
     assert.deepEqual(authorizations(server), [CREDENTIAL_VALUE, RENEWED])
     assert.equal(server.requests[1].headers.authorization, `Bearer ${RENEWED}`)
@@ -265,12 +326,12 @@ describe("the shell replaces the credential over the port", () => {
     shell.postMessage({...renewal(), v: 2})
     onWindowMessage({source: win.parent, data: renewal("frm.v2.from-the-window"), ports: []})
     await settled(api, shell)
-    await api.invoke(invoke.ref, invoke.operation, invoke.args)
+    await api.invoke(invoke.ref, invoke.function, invoke.args)
 
     // The positive control: the same message, on the port, for this frame.
     shell.postMessage(renewal("frm.v2.another-frames"))
     await settled(api, shell)
-    await api.invoke(invoke.ref, invoke.operation, invoke.args)
+    await api.invoke(invoke.ref, invoke.function, invoke.args)
 
     assert.deepEqual(authorizations(server), [CREDENTIAL_VALUE, "frm.v2.another-frames"])
   })
@@ -287,7 +348,7 @@ describe("the shell replaces the credential over the port", () => {
 
     const events = []
     const opened = api.stream("executions.deltas", SUBJECT, (event) => events.push(event))
-    const inFlight = api.invoke(invoke.ref, invoke.operation, invoke.args)
+    const inFlight = api.invoke(invoke.ref, invoke.function, invoke.args)
     await eventually(() => posted.length === 1 && subscribes(sent).length === 1)
 
     shell.postMessage(renewal())
@@ -297,7 +358,7 @@ describe("the shell replaces the credential over the port", () => {
     await (await opened).closed
     assert.deepEqual(events, eventsOf("executions.deltas"))
 
-    await api.invoke(invoke.ref, invoke.operation, invoke.args)
+    await api.invoke(invoke.ref, invoke.function, invoke.args)
     await (await api.stream("runs.changes", null, () => {})).closed
     assert.deepEqual(posted, [CREDENTIAL_VALUE, RENEWED])
     assert.deepEqual(authorizations(server), [CREDENTIAL_VALUE, RENEWED])
@@ -684,10 +745,10 @@ describe("a stream is delivered over the frame's stream connection", () => {
     assert.deepEqual(events, eventsOf("executions.deltas"))
   })
 
-  test("the connection is the app's, at the base's host, ws for http and wss for https, the credential never in it", async () => {
+  test("the connection is the tincture's, at the base's host, ws for http and wss for https, the credential never in it", async () => {
     const {api, sockets, server} = await opened()
     await (await api.stream("runs.changes", null, () => {})).closed
-    assert.equal(sockets[0].url, new URL(CONNECTION.paths.app, server.base.replace(/^http:/, "ws:")).href)
+    assert.equal(sockets[0].url, new URL(CONNECTION.paths.tincture, server.base.replace(/^http:/, "ws:")).href)
     assert.equal(new URL(sockets[0].url).pathname, SOCKET_PATH)
 
     const endpoint = stubSockets({answer: fixtureStreams})
@@ -711,7 +772,7 @@ describe("a public tincture's top-level page names itself", () => {
     assert.deepEqual(api.public, identity)
 
     const [invoke] = fixture.requests.map((vector) => vector.body)
-    assert.deepEqual(await api.invoke(invoke.ref, invoke.operation, invoke.args), {temperature: 21})
+    assert.deepEqual(await api.invoke(invoke.ref, invoke.function, invoke.args), {temperature: 21})
     await assert.rejects(api.stream("executions.deltas", null, () => {}), {code: "no_frame"})
 
     assert.equal(server.requests.length, 1)
@@ -735,7 +796,7 @@ describe("a public tincture's top-level page names itself", () => {
       assert.deepEqual(api.public, identity, pathname)
 
       const [invoke] = fixture.requests.map((vector) => vector.body)
-      await api.invoke(invoke.ref, invoke.operation, invoke.args)
+      await api.invoke(invoke.ref, invoke.function, invoke.args)
       assert.equal(server.requests[0].headers.authorization, undefined)
       assert.deepEqual(server.requests[0].body, {...invoke, public: identity})
       assert.equal(sockets.length, 0)

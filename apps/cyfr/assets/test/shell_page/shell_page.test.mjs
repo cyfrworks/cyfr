@@ -161,7 +161,7 @@ describe("shellKeyOf", () => {
     for (const path of ["/", "/a", "/a/@alice", "/a/@alice/"]) {
       assert.equal(shellKeyOf(path + "?shell=desktops", ORIGIN), "desktops", path)
     }
-    assert.equal(shellKeyOf("/a/@alice/components?shell=desktops", ORIGIN), null)
+    assert.equal(shellKeyOf("/a/@alice/compendium?shell=desktops", ORIGIN), null)
     assert.equal(shellKeyOf("https://other.example/?shell=desktops", ORIGIN), null)
   })
 
@@ -178,7 +178,7 @@ describe("focusOf", () => {
     for (const path of ["/", "/a", "/a/@alice", "/a/@alice/"]) {
       assert.deepEqual(focusOf(path + "?publisher=p&tincture_name=n", ORIGIN), {publisher: "p", name: "n"}, path)
     }
-    assert.equal(focusOf("/a/@alice/components?publisher=p&tincture_name=n", ORIGIN), null)
+    assert.equal(focusOf("/a/@alice/compendium?publisher=p&tincture_name=n", ORIGIN), null)
     assert.equal(focusOf("https://other.example/?publisher=p&tincture_name=n", ORIGIN), null)
   })
 
