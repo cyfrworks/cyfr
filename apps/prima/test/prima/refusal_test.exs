@@ -616,7 +616,6 @@ defmodule Prima.RefusalTest do
     "storage_unavailable" => :unavailable,
     "not_found" => :not_found,
     "setup_required" => :setup_required,
-    "uncertain" => :uncertain,
     "timeout" => :timeout,
     "storage_error" => :internal,
     "encoding_error" => :internal,
@@ -786,6 +785,10 @@ defmodule Prima.RefusalTest do
       end
 
       assert %Refusal{class: :internal} = Refusal.classify({:guest_error, "novel", "said"})
+
+      # A call that may have acted ends in the WIT's own uncertain case,
+      # never as a guest error, so no guest error's type reads uncertain.
+      assert %Refusal{class: :internal} = Refusal.classify({:guest_error, "uncertain", "said"})
 
       # Attaching is built: no reason or guest type stands in for it.
       refute Refusal.reason?(:attach_unavailable)

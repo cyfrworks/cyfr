@@ -123,7 +123,6 @@ defmodule Prima.Refusal do
     "storage_unavailable" => :unavailable,
     "not_found" => :not_found,
     "setup_required" => :setup_required,
-    "uncertain" => :uncertain,
     "timeout" => :timeout,
     "storage_error" => :internal,
     "encoding_error" => :internal,
