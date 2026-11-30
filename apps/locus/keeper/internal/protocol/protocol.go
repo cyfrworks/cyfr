@@ -264,13 +264,14 @@
 // folder or image as the disk's uid, every process of the uid with it, the
 // packs, and the record last, after which the uid is drawn for another
 // disk. It answers `disk` with `state` DiskRemoved once all of that is
-// gone, or there was no disk, and DiskRemoving when the person's VM was not
-// released within its bound: the mark stays, and the keeper finishes the
-// removal at that VM's release or at its own next start, as it finishes
-// every marked disk at its start, wherever a keeper killed part way left it.
-// A step that fails is refused CodeInternal and leaves the mark, as does a
-// live spawn still holding a generation of the person's packs. Asked
-// again, it answers as the disk then stands. It names no path or uid, and
+// gone, or there was no disk, and DiskRemoving when the person's work had
+// not ended within its bound, the close's own: their VM not released, a
+// session of theirs not ended, or one still holding their packs. The mark
+// stays then, and the keeper finishes the removal at that VM's or that
+// session's release, or at its own next start, as it finishes every marked
+// disk at its start, wherever a keeper killed part way left it. A step that
+// fails is refused CodeInternal and leaves the mark. Asked again, it
+// answers as the disk then stands. It names no path or uid, and
 // only the keeper's own record finds the disk.
 //
 // A spawn's `hosts` names the only hosts its command may reach beyond
@@ -435,8 +436,8 @@ const (
 )
 
 // A `disk` reply's states: the disk, its record and its uid are gone, or
-// the person's VM has not been released within its bound and the keeper
-// finishes the removal by itself.
+// the person's work had not ended within its bound and the keeper finishes
+// the removal by itself.
 const (
 	DiskRemoved  = "removed"
 	DiskRemoving = "removing"

@@ -39,6 +39,11 @@ requests signed as CYFR signs them (harness.py):
 - A disk whose every row is retired keeps its /work and its uid through
   the sweeps and a restart: the person's next program finds the tool they
   installed, under the same uid.
+- An administrator's removal of the person's disk ends their programs
+  first, a detached process among them, and then nothing of their uid
+  runs; their disk and its record are gone, asked again it answers the
+  same, and a new person's disk is drawn their uid. Another person's
+  program runs on through it, on their disk and record as they were.
 - A terminal runs the program's command with the open's argv (a sign-in's
   words, `login`) on a pseudo-terminal of the open's size in its kept home,
   told the wire's terminal type in `TERM`: a run message to it is refused,
@@ -376,6 +381,32 @@ def main():
         expect(back["uid"] == a["uid"] and back["home"] == home_of(OWNER, BACK) and tool["stdout"] == "shared-tool\n",
                "the person's next program, after the sweeps and a restart, is on their disk under the same uid and "
                "finds the tool they installed", [back, tool])
+
+        # ————— an administrator's removal of the person's disk —————
+        theirs_now = whoami(c, NEIGHBOUR, "kept", key="t", home_id=THEIRS)
+        record_of = lambda owner: f"{KEPT_ROOT}/.disks/{disk_of(owner).rsplit('/', 1)[1]}.json"  # noqa: E731
+        neighbours = imagesuite.read_output(stack.observe(f"cat {record_of(NEIGHBOUR)}"), "the neighbour's record")
+        sh(c, OWNER, '(trap "" TERM; exec sleep 100000) >/dev/null 2>&1 &', key="back", home_id=BACK)
+        expect(any("sleep 100000" in p["cmd"] for p in stack.under_uid(a["uid"])), "the person's detached process runs")
+        status, removed, _ = c.remove_disk(OWNER["athanor"])
+        expect((status, removed) == (200, {"version": VERSION, "athanor": OWNER["athanor"], "state": "removed"}),
+               "an administrator's removal of the person's disk answers it removed", removed)
+        expect(not stack.under_uid(a["uid"]),
+               f"no process of uid {a['uid']} outlives the removal's answer, a detached one included",
+               stack.under_uid(a["uid"]))
+        left = stack.observe(f"for p in {disk_of(OWNER)} {record_of(OWNER)}; do test -e $p && echo $p; done; echo end")
+        expect(left.stdout == "end\n", "the person's disk and its record are gone", left.stdout)
+        expect(whoami(c, NEIGHBOUR, "kept", key="t", home_id=THEIRS)["pid"] == theirs_now["pid"]
+               and imagesuite.read_output(stack.observe(f"cat {record_of(NEIGHBOUR)}"), "the neighbour's record")
+               == neighbours and not home_gone(stack, theirs_now["home"]),
+               "another person's program runs on through the removal, on their disk and record as they were")
+        status, again, _ = c.remove_disk(OWNER["athanor"])
+        expect((status, again) == (200, removed), "asked again, the removal answers the same", again)
+        newcomer = owner_of("after-removal")
+        status, answer, _ = c.sync(newcomer, [probe(home="kept")])
+        expect(status == 200, "a new person is synced", answer)
+        drawn = whoami(c, newcomer, key="n", home_id="mcp_after-removal")
+        expect(drawn["uid"] == a["uid"], "the removed disk's uid is the new person's disk's, the lowest free", drawn)
     finally:
         stack.down()
 

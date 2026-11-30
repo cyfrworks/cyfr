@@ -107,6 +107,11 @@ which hold nothing of the container's /probe mount.
   give way and is admitted, and with the first VM released `used` and
   `free` are what they were before its boot, beside the second VM's own
   charge.
+- A removal: an administrator's removal of a person's disk kills their
+  VM, which stood, before anything else, its group gone, then their image
+  and record go; another person's VM, session, image and record are as
+  they were, and the pool holds that VM's reading alone. Asked again, it
+  answers the same.
 - Losses on the host's side: the VMM killed with two sessions running ends
   both, each told it ended by a signal with no exit status and no memory
   cause, the program's status naming SIGKILL; the VM is released, and the
@@ -1234,6 +1239,43 @@ def folders_in_vm(image):
         stack.down()
 
 
+def removal_in_vm(image):
+    """An administrator's removal of a person's disk ends their VM, which stood, before their image and record go, and
+    another person's VM, session, image, record and charge are as they were."""
+    stack = wall_stack("removal", image)
+    owner, other = owner_of("vm-removed"), owner_of("vm-other")
+    try:
+        up_wall(stack)
+        c = synced(stack, [(owner, [vm_probe()]), (other, [vm_probe()])])
+        theirs = boot_id(c, other)
+        mine = boot_id(c, owner)
+        record, their_record = disk_record(stack, owner), disk_record(stack, other)
+        their_image, _ = image_stat(stack, other)
+        expect(mine != theirs and sorted(vmms(stack).values()) == sorted([record["uid"], their_record["uid"]]),
+               "each person's session runs in a VM of their own", vmms(stack))
+
+        status, removed, _ = c.remove_disk(owner["athanor"])
+        expect((status, removed) == (200, {"version": VERSION, "athanor": owner["athanor"], "state": "removed"}),
+               "an administrator's removal of the person's disk answers it removed", removed)
+        expect(list(vmms(stack).values()) == [their_record["uid"]] and group_gone(stack, record["uid"]),
+               "the person's VMM is gone with its group before the answer, another person's runs", vmms(stack))
+        left = stack.observe(f"for p in {image_of(owner)} {disk_of(owner)} {KEPT_ROOT}/.disks/{person_of(owner)}.json; "
+                             "do test -e $p && echo $p; done; echo end")
+        expect(left.stdout == "end\n", "the person's image and record are gone, and no disk folder stands",
+               left.stdout)
+        after, _ = image_stat(stack, other)
+        expect(boot_id(c, other) == theirs and disk_record(stack, other) == their_record
+               and (after["inode"], after["uid"], after["mode"]) == (their_image["inode"], their_image["uid"],
+                                                                      their_image["mode"]),
+               "another person's session runs on in its VM, on their image and record as they were",
+               [after, their_image])
+        charged_at_reading(stack, their_record["uid"], "the pool to hold another person's VM's reading alone")
+        status, again, _ = c.remove_disk(owner["athanor"])
+        expect((status, again) == (200, removed), "asked again, the removal answers the same", again)
+    finally:
+        stack.down()
+
+
 def guard_lost_at_start(image):
     """The guard killed during a session's start ends the VM, which the keeper says before it says it ends with its
     role's route; the start is refused or its connection cut, and once the container is started again behind the
@@ -1713,8 +1755,8 @@ def main():
     print("ok: a person's machine boots from the image's programs, as the keeper makes them", flush=True)
 
     for case in (disk_and_boot, boot_identity, routes_and_names, packs_in_vm, scratch_in_vm, ledger_one_vm,
-                 ledger_pressure, vmm_killed, folders_in_vm, guard_lost_at_start, keeper_lost, keeper_stopped,
-                 measurements):
+                 ledger_pressure, vmm_killed, folders_in_vm, removal_in_vm, guard_lost_at_start, keeper_lost,
+                 keeper_stopped, measurements):
         print(f"== {case.__name__}: {case.__doc__.split(chr(10))[0]}", flush=True)
         case(image)
     print("PASS: a person's machine boots from the image's programs, and a person's sessions run in their own VM")

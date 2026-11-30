@@ -407,9 +407,9 @@ def check_vectors():
     compare("owner_key", owner_key(key, owner["athanor"], owner["server"], owner["generation"],
                                    owner["epoch"]).hex(), WIRE["owner_key_hex"])
 
-    compare("version", VERSION, 8)
+    compare("version", VERSION, 9)
     compare("routes", sorted(ROUTES), ["close", "control", "health", "session"])
-    for kind in ["hello", "reconcile", "sync", "renew", "release", "status", "home"]:
+    for kind in ["hello", "reconcile", "sync", "renew", "release", "status", "home", "remove_disk"]:
         vector = WIRE[kind]
         body = vector["body"].encode()
         fields = vector["fields"]
@@ -594,6 +594,10 @@ class Controller:
     def home(self, athanor, home_id, op, **options):
         """Resets or retires the kept home `home_id` of `athanor`: (status, answer, boot)."""
         return self.control({"type": "home", "op": op, "athanor": athanor, "home_id": home_id}, **options)
+
+    def remove_disk(self, athanor, **options):
+        """Removes `athanor`'s person's disk whole, as an administrator's act asks: (status, answer, boot)."""
+        return self.control({"type": "remove_disk", "athanor": athanor}, **options)
 
     def running(self, owner, lease_ms=30_000):
         """Renews `owner`, which the service runs from its sync on, and answers its renewed entry."""
