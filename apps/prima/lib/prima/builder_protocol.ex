@@ -172,7 +172,7 @@ defmodule Prima.BuilderProtocol do
   @component_lockfile "Cargo.lock"
 
   @languages [:rust, :javascript]
-  @languages_by_type %{reagent: :rust, catalyst: :rust, formula: :rust, tincture: :javascript}
+  @languages_by_type %{reagent: :rust, tincture: :javascript}
   @target_types Map.keys(@languages_by_type)
   @stages [:preparing, :compiling, :validating, :output]
   @classes [
@@ -201,11 +201,12 @@ defmodule Prima.BuilderProtocol do
     memory: 507
   }
 
-  # The pairing is declared here once; a component type the roster gains
-  # without a language is a compile error, not a request refused at runtime.
-  if Enum.sort(@target_types) != Enum.sort(Prima.ComponentRef.valid_type_atoms()) do
+  # The pairing is declared here once, one target for each entry kind
+  # (`Prima.ComponentRef.kinds/0`): a kind gained without a language is a
+  # compile error, not a request refused at runtime.
+  if length(@target_types) != length(Prima.ComponentRef.kinds()) do
     raise "Prima.BuilderProtocol pairs #{inspect(@target_types)} with a language, " <>
-            "but Prima.ComponentRef's types are #{inspect(Prima.ComponentRef.valid_type_atoms())}"
+            "but Prima.ComponentRef's kinds are #{inspect(Prima.ComponentRef.kinds())}"
   end
 
   @request_fields ~w(version athanor_id language target_type resolve deadline sources)
@@ -276,7 +277,7 @@ defmodule Prima.BuilderProtocol do
   }
 
   @type language :: :rust | :javascript
-  @type target_type :: :reagent | :catalyst | :formula | :tincture
+  @type target_type :: :reagent | :tincture
   @type stage :: :preparing | :compiling | :validating | :output
   @type operation :: :build | :health
 

@@ -145,7 +145,7 @@ defmodule Prima.AgentRef do
   """
   @spec agent_ref?(term()) :: boolean()
   def agent_ref?(ref) when is_binary(ref) do
-    match?({:ok, %Prima.ComponentRef{type: @type_name}}, Prima.ComponentRef.parse(ref))
+    match?({:ok, %Prima.ComponentRef{kind: @type_name}}, Prima.ComponentRef.parse(ref))
   end
 
   def agent_ref?(_), do: false

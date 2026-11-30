@@ -508,12 +508,12 @@ defmodule Prima.Layout do
   # it, so one tincture has one spelling in every document.
   defp tincture(ref, where) when is_binary(ref) do
     case Prima.ComponentRef.parse(ref) do
-      {:ok, %Prima.ComponentRef{type: "tincture", version: nil} = parsed} ->
+      {:ok, %Prima.ComponentRef{kind: "t", version: nil} = parsed} ->
         if Prima.ComponentRef.to_string(parsed) == ref,
           do: {:ok, ref},
           else: refuse("#{where} must be spelt #{Prima.ComponentRef.to_string(parsed)}")
 
-      {:ok, %Prima.ComponentRef{type: "tincture"}} ->
+      {:ok, %Prima.ComponentRef{kind: "t"}} ->
         refuse("#{where} names a tincture, never one of its versions, got #{show(ref)}")
 
       _ ->

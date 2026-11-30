@@ -1431,10 +1431,10 @@ defmodule Prima.TinctureWire do
   defp shell_args(_verb, args) when args == %{}, do: {:ok, args}
   defp shell_args(verb, _args), do: {:error, "#{verb} takes no arguments"}
 
-  # Exactly `ref`, a component reference of a type a grant takes.
+  # Exactly `ref`, an entry's reference: a reagent's or a tincture's.
   defp grant_args?(%{"ref" => ref} = args) when map_size(args) == 1 do
     case Prima.ComponentRef.parse(ref) do
-      {:ok, %{type: type}} -> type in Prima.ComponentRef.valid_types()
+      {:ok, %{kind: kind}} -> kind in Prima.ComponentRef.kinds()
       _ -> false
     end
   end
