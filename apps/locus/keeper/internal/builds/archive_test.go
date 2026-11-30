@@ -266,6 +266,7 @@ type hdr struct {
 	sizeRaw            []byte // the size field's bytes, in place of size
 	magic              string // "" is ustar's; "none" is no magic
 	sum                int    // added to the header's checksum
+	signedSum          bool   // the checksum is the signed sum of the bytes, as old tars wrote it
 	data               []byte
 	short              int // the bytes of data that follow the header, when fewer
 }
@@ -307,7 +308,11 @@ func (h hdr) bytes() []byte {
 		if i >= 148 && i < 156 {
 			c = ' '
 		}
-		sum += int(c)
+		if h.signedSum {
+			sum += int(int8(c))
+		} else {
+			sum += int(c)
+		}
 	}
 	copy(b[148:156], fmt.Sprintf("%06o\x00 ", sum+h.sum))
 	data := h.data
@@ -460,6 +465,7 @@ func hostileArchives() []hostile {
 		{name: "a_file", archive: tarOf(true, hdr{name: "dist/a", data: three})},
 		{name: "checksum_off_by_one", archive: tarOf(true, hdr{name: "dist/a", data: three, sum: 1})},
 		{name: "checksum_off_by_minus_one", archive: tarOf(true, hdr{name: "dist/a", data: three, sum: -1})},
+		{name: "checksum_signed_with_high_bytes", archive: tarOf(true, hdr{name: "dist/\xc3\xa9\xc3\xa9", data: three, signedSum: true})},
 		{name: "size_base_256", archive: tarOf(true, hdr{name: "dist/a", data: three, sizeRaw: []byte{0x80, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3}})},
 		{name: "size_negative", archive: tarOf(true, hdr{name: "dist/a", data: three, size: "-3"})},
 		{name: "size_minus_zero", archive: tarOf(true, hdr{name: "dist/a", size: "-0"})},
@@ -470,6 +476,8 @@ func hostileArchives() []hostile {
 		{name: "size_after_a_no_break_space", archive: tarOf(true, hdr{name: "dist/a", data: three, size: " 3"})},
 		{name: "size_after_a_zero_width_space", archive: tarOf(true, hdr{name: "dist/a", data: three, size: "​3"})},
 		{name: "size_empty", archive: tarOf(true, hdr{name: "dist/a", sizeRaw: []byte{0}})},
+		{name: "size_nul_first", archive: tarOf(true, hdr{name: "dist/a", data: three, size: "\x0000000000003"})},
+		{name: "size_nul_inside_then_digits", archive: tarOf(true, hdr{name: "dist/a", data: three, size: "3\x00 7"})},
 		{name: "size_of_an_eight", archive: tarOf(true, hdr{name: "dist/a", data: three, size: "8"})},
 		{name: "name_with_nul_inside", archive: tarOf(true, hdr{name: "dist/a\x00../../x", data: three})},
 		{name: "name_not_utf8", archive: tarOf(true, hdr{name: "dist/\xff", data: three})},
@@ -537,6 +545,7 @@ var elixirSaid = map[string]struct {
 	"character_device":                {all: "S 646973742f63; F 646973742f61 3; D 3 ba7816bf8f01cfea; E; WHOLE"},
 	"checksum_off_by_minus_one":       {all: "REFUSED unreadable"},
 	"checksum_off_by_one":             {all: "REFUSED unreadable"},
+	"checksum_signed_with_high_bytes": {all: "REFUSED unreadable"},
 	"contiguous_file":                 {all: "S 646973742f6b; WHOLE"},
 	"directory_named_unsafe":          {all: "F 646973742f61 3; D 3 ba7816bf8f01cfea; E; WHOLE"},
 	"directory_with_bytes":            {all: "F 646973742f61 3; D 3 ba7816bf8f01cfea; E; WHOLE"},
@@ -576,6 +585,8 @@ var elixirSaid = map[string]struct {
 	"size_empty":                      {all: "REFUSED unreadable"},
 	"size_in_spaces":                  {all: "F 646973742f61 3; D 3 ba7816bf8f01cfea; E; WHOLE"},
 	"size_minus_zero":                 {all: "F 646973742f61 0; D 0 e3b0c44298fc1c14; E; WHOLE"},
+	"size_nul_first":                  {all: "REFUSED unreadable"},
+	"size_nul_inside_then_digits":     {all: "F 646973742f61 3; D 3 ba7816bf8f01cfea; E; WHOLE"},
 	"size_negative":                   {all: "REFUSED unreadable"},
 	"size_of_an_eight":                {all: "REFUSED unreadable"},
 	"size_past_the_archives_end":      {all: "F 646973742f61 1000; D 100 bd7475717a88f13d; CUT"},
