@@ -7,11 +7,11 @@
 # as the module compiles, its three build scripts' files.
 defmodule Locus.Builder do
   @moduledoc """
-  Builds a component from its sources: Rust to a WASM component with
-  plain Cargo for `wasm32-wasip2`, a tincture's JavaScript to a static
-  bundle with npm and Vite. It takes a build request as the build wire reads it
-  (`Prima.BuilderProtocol`) and answers output files, or the wire's refusal
-  for why there are none.
+  Builds an entry from its sources: a reagent's Rust to a WebAssembly
+  component with plain Cargo for `wasm32-wasip2`, a tincture's JavaScript
+  to a static bundle with npm and Vite. It takes a build request as the
+  build wire reads it (`Prima.BuilderProtocol`) and answers output files,
+  or the wire's refusal for why there are none.
 
   ## How a build runs
 
@@ -21,15 +21,15 @@ defmodule Locus.Builder do
   seed. `run/2` runs what it prepared.
 
   A build is one POSIX shell script run by an executor
-  (`Locus.Executor.executor/0`). Its sources — for a Rust component, with
-  the canonical `Cargo.toml` (`Prima.CargoToml`) where they carry none of
-  their own, and the host's WIT files where they carry no `wit/` — reach
-  it as a tar archive on stdin, extracted into `$HOME/src`. The toolchain runs
-  there with `CARGO_HOME` and the npm cache under `$HOME`, writing to
-  stderr, which is the build log. Its products leave as a ustar archive
-  (names of at most 255 bytes, no extended headers) on stdout: the
-  component and the `Cargo.lock` it used, or a tincture's
-  `dist/`. That archive is untrusted and is read as it arrives
+  (`Locus.Executor.executor/0`). Its sources — for a reagent, with the
+  canonical `Cargo.toml` (`Prima.CargoToml`) where they carry none of
+  their own, and CYFR's WIT (`Prima.WIT`) in `wit/deps/cyfr-host/` where
+  they carry none there — reach it as a tar archive on stdin, extracted
+  into `$HOME/src`. The toolchain runs there with `CARGO_HOME` and the npm
+  cache under `$HOME`, writing to stderr, which is the build log. Its
+  products leave as a ustar archive (names of at most 255 bytes, no
+  extended headers) on stdout: the reagent and the `Cargo.lock` it used,
+  or a tincture's `dist/`. That archive is untrusted and is read as it arrives
   (`Locus.Archive`), a relay frame at a time: only its regular files are
   read, each name must be a safe relative path, and its files and bytes
   are held to the wire's output bounds, each file's name, the count and
@@ -82,7 +82,7 @@ defmodule Locus.Builder do
 
   `{:ok, %{language, target_type, outputs}}` once every output line was
   taken, where `outputs` names each file with its size and digest, in the
-  order its archive held them (a component's are
+  order its archive held them (a reagent's are
   `Prima.BuilderProtocol.component_wasm/0` and, when the build left one,
   `component_lockfile/0`, a tincture's the files of its `dist/`); or
   `{:error, refusal}`, a `t:Prima.BuilderProtocol.refusal/0`:
@@ -137,8 +137,8 @@ defmodule Locus.Builder do
   # The toolchain settings a build takes from this node's environment.
   @toolchain_env ~w(RUSTUP_HOME LANG LC_ALL LC_CTYPE HTTP_PROXY HTTPS_PROXY NO_PROXY http_proxy https_proxy no_proxy)
 
-  # $1 the component's file name, $2 the Cargo seed ("" for none), $3
-  # "--locked" or "".
+  # $1 the reagent's file name as Cargo names it, $2 the Cargo seed ("" for
+  # none), $3 "--locked" or "".
   @rust_script File.read!(Path.join(@scripts, "component.sh"))
 
   # $1 the notices script, $2 the notices file's name. `npm ci` installs exactly what the lockfile
@@ -347,7 +347,7 @@ defmodule Locus.Builder do
       rust: %{
         available: toolchain_available?(:rust),
         command: "cargo",
-        description: "Rust -> WASM Component Model (cargo)"
+        description: "Rust -> WebAssembly reagent (cargo)"
       },
       javascript: %{
         available: toolchain_available?(:javascript),
@@ -361,15 +361,13 @@ defmodule Locus.Builder do
   # The request
   # ============================================================================
 
-  # A language this builder does not speak is the toolchain check's to refuse.
+  # A language this builder does not speak is the toolchain check's to
+  # refuse; the target is one the wire reads, paired once by the protocol.
   defp paired(language, target_type) do
-    expected =
-      if target_type in [:reagent, :catalyst, :formula, :tincture],
-        do: BuilderProtocol.language_for(target_type)
-
-    if language in BuilderProtocol.languages() and expected != language,
-      do: malformed({:unpaired, language, target_type}),
-      else: :ok
+    if language in BuilderProtocol.languages() and
+         BuilderProtocol.language_for(target_type) != language,
+       do: malformed({:unpaired, language, target_type}),
+       else: :ok
   end
 
   defp validate_sources(sources, _language) when sources == %{},
@@ -450,9 +448,9 @@ defmodule Locus.Builder do
     wasm = crate_name(cargo_toml) <> ".wasm"
     locked = if Map.has_key?(sources, "Cargo.lock"), do: "--locked", else: ""
 
-    with {:ok, wit} <- wit_files(sources, target_type),
-         {:ok, seed} <- cargo_seed(),
-         {:ok, archive} <- pack(sources |> Map.put("Cargo.toml", cargo_toml) |> Map.merge(wit)) do
+    with {:ok, seed} <- cargo_seed(),
+         {:ok, archive} <-
+           pack(sources |> Map.put("Cargo.toml", cargo_toml) |> Map.merge(host_wit(sources))) do
       {:ok,
        %{
          language: :rust,
@@ -605,7 +603,7 @@ defmodule Locus.Builder do
     end
   end
 
-  # The archive begins once the build is done compiling: the component's
+  # The archive begins once the build is done compiling: the reagent's
   # stage is said then.
   defp event(%{started: false, plan: %{language: :rust}} = stream, event) do
     case stream.on_progress.(:validating, "Validating WASM binary...") do
@@ -678,7 +676,7 @@ defmodule Locus.Builder do
   defp taken(_taken), do: :ok
 
   # The path an archive entry is sent under, or nil for one that is no
-  # output: a component's WASM and lockfile, a tincture's `dist/` files.
+  # output: a reagent's WASM and lockfile, a tincture's `dist/` files.
   defp output_path(%{language: :rust, wasm: wasm}, wasm), do: BuilderProtocol.component_wasm()
 
   defp output_path(%{language: :rust}, "Cargo.lock"), do: BuilderProtocol.component_lockfile()
@@ -756,29 +754,28 @@ defmodule Locus.Builder do
     end
   end
 
-  # Cargo names the component after the crate, with hyphens as underscores.
+  # Cargo names the WebAssembly file after the crate, with hyphens as
+  # underscores.
   defp crate_name(cargo_toml) do
     case Regex.run(~r/^\s*name\s*=\s*"([^"]+)"/m, cargo_toml) do
       [_, name] -> String.replace(name, "-", "_")
-      _ -> "cyfr_component"
+      _ -> "cyfr_reagent"
     end
   end
 
-  # The WIT definitions are the host ABI, release-embedded
-  # (`Prima.WIT`): a build compiles against exactly what the
-  # running host implements. Sources that carry their own `wit/` use it.
-  defp wit_files(sources, target_type) do
-    if Enum.any?(Map.keys(sources), &String.starts_with?(&1, "wit/")) do
-      {:ok, %{}}
-    else
-      case Prima.WIT.files(target_type) do
-        [] ->
-          {:error, {:unavailable, "this release embeds no WIT for a #{target_type}"}}
+  # CYFR's WIT is the host ABI, release-embedded (`Prima.WIT`): a build
+  # compiles against exactly what the running host implements. It goes to
+  # `wit/deps/cyfr-host/`, where the reagent's own world includes it, unless
+  # the sources carry that folder themselves, which the build then uses.
+  # The rest of `wit/` is the reagent's own, its world and its exports.
+  @host_wit_dir Path.join(["wit" | Prima.WIT.deps_dir()])
 
-        files ->
-          {:ok,
-           Map.new(files, fn {segments, content} -> {Path.join(["wit" | segments]), content} end)}
-      end
-    end
+  defp host_wit(sources) do
+    if Enum.any?(Map.keys(sources), &String.starts_with?(&1, @host_wit_dir <> "/")),
+      do: %{},
+      else:
+        Map.new(Prima.WIT.files(), fn {segments, content} ->
+          {Path.join([@host_wit_dir | segments]), content}
+        end)
   end
 end
