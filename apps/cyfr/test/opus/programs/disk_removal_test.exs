@@ -133,6 +133,12 @@ defmodule Opus.Programs.DiskRemovalTest do
 
   defp uncertain?(reason), do: Prima.Refusal.classify(reason).class == :uncertain
 
+  defp removing(who),
+    do:
+      "#{who}'s disk is being removed and is not finished yet. Nothing of theirs can start " <>
+        "meanwhile. CYFR goes on with it, and tries again each time it starts. Ask again to " <>
+        "see whether it is done."
+
   defp consequences(who),
     do:
       "Remove #{who}'s disk? Their files in /work, every program's folder with the " <>
@@ -316,10 +322,28 @@ defmodule Opus.Programs.DiskRemovalTest do
 
       assert {:ok, %{disk: "removing", message: message}} = confirmed_removal(admin, mira.id)
 
+      assert message == removing(who)
+    end
+
+    test "threads the box could not tell are said as such, and a removal still in progress claims no disk gone",
+         %{admin: admin, mira: mira, fake: fake, who: who} do
+      kept_session!(mira, "previous-session")
+      deny!(mira)
+      Scripted.set(fake, :disk, "removing")
+      Scripted.hold(fake, "remove_disk", 10_000)
+      removal = Task.async(fn -> confirmed_removal(admin, mira.id) end)
+      assert_receive {:held, "remove_disk", responder}, 5_000
+
+      # The programs' rows cannot be read: renamed inside the sandbox's
+      # transaction, which rolls it back.
+      Arca.Repo.query!("ALTER TABLE mcp_servers RENAME TO mcp_servers_unavailable")
+      send(responder, :go)
+
+      assert {:ok, %{disk: "removing", message: message}} = Task.await(removal)
+
       assert message ==
-               "#{who}'s disk is being removed. Their programs have not all stopped yet. " <>
-                 "Nothing of theirs can start meanwhile, and the disk is removed once they " <>
-                 "have stopped, at the latest when CYFR next starts."
+               removing(who) <>
+                 " Some threads still remember their old sessions. Ask again to clear them."
     end
 
     test "a conflict removes nothing and forgets nothing",

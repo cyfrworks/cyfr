@@ -803,18 +803,22 @@ archived (`mcp_servers.remove_disk`, a platform administrator's alone). It
 asks you to confirm with your passkey or protected device, saying what goes
 and that it cannot be undone, and its answer can take minutes, since the
 person's programs are stopped first. It answers that the disk is removed;
-that it is being removed, when their programs have not all stopped yet,
-which finishes by itself at the latest when CYFR next starts; that nothing
-was removed, while something of theirs is still starting or changing; or,
-when no answer came, that CYFR cannot say, and asking again removes what is
-left or says it is removed. A snapshot taken before the removal brings the
-disk back with it. A person let in again after it starts with an empty
-disk: their programs are still listed, and each is signed in again; let in
-while the removal is still finishing, or before CYFR could say, they may
-find it empty too, and nothing says so when you allow them. A person who
-stays denied with no deny naming them, after a removal of their deny or an
-allow that could not let them back in, has no **Remove disk**: deny them
-again and it shows.
+that it is being removed and is not finished yet, while nothing of theirs
+can start, which CYFR goes on with and tries again each time it starts;
+that nothing was removed, while something of theirs is still starting or
+changing, or when the removal could not be sent; or, when no answer came,
+that CYFR cannot say, and asking again removes what is left or says it is
+removed. A snapshot taken before the removal brings the disk back with it.
+A person let in again after it starts with an empty disk: their programs
+are still listed, and each is signed in again. Let in while the removal is
+not finished, before CYFR could say, or by an allow that lands after CYFR
+last read their athanor archived and before the removal reaches the
+programs' machine, they may find it empty too, and nothing says so when you
+allow them. A person can stay denied with no deny naming them: after a
+removal of their deny, or an allow, that could not let them back in, or
+when their deny's entry was removed while they were still let in and that
+same deny then archived them. They have no **Remove disk**: deny them again,
+or call `mcp_servers.remove_disk` with their id, to reach it.
 
 ### Opening sign-in to everyone (`*`), and the caps that bound it
 

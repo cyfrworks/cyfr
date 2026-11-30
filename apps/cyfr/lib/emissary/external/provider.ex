@@ -1302,16 +1302,14 @@ defmodule Emissary.External.Provider do
 
   defp disk_words(:removing, whose),
     do:
-      "#{whose} disk is being removed. Their programs have not all stopped yet. Nothing of " <>
-        "theirs can start meanwhile, and the disk is removed once they have stopped, at the " <>
-        "latest when CYFR next starts."
+      "#{whose} disk is being removed and is not finished yet. Nothing of theirs can start " <>
+        "meanwhile. CYFR goes on with it, and tries again each time it starts. Ask again to see " <>
+        "whether it is done."
 
   defp threads_words(:forgotten), do: ""
 
   defp threads_words(:unforgotten),
-    do:
-      " Their threads could not all be told that the disk is gone: remove the disk again to " <>
-        "tell them."
+    do: " Some threads still remember their old sessions. Ask again to clear them."
 
   defp disk_refusal({:not_archived, name}),
     do:
