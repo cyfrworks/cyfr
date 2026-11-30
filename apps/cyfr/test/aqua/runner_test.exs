@@ -2644,36 +2644,36 @@ defmodule Aqua.RunnerTest do
 
     test "a full queue of waiting calls refuses the next one :busy, and it never becomes a step",
          %{ctx: ctx, workspace: ws} do
-      script!([reply("put"), {:hold, self()}, reply("never recorded")])
+      script_http!([reply("put"), {:hold, self()}, %{"status" => 200, "body" => "x"}])
       put = put!(ctx, ws)
-      {:ok, %{turn_id: id}} = Runner.send_message(ctx, ws.id, "@aqua look around")
-      assert_receive {:scripted_probe, model, _}, 60_000
 
-      # The turn's row ends before its loop's end reaches the runner: the
-      # calls wait behind it.
-      {:ok, running} = Tape.turn(ctx, id)
-      {:ok, _} = Tape.finish(ctx, running, "cancelled", %{error: "stopped"})
-      before = tape_snapshot(ctx, ws.id, [put.id, id])
+      # A page's call held at its fetch keeps the runner at work: the calls
+      # wait behind it.
+      held = page_call(ctx, put, "http.get", %{"url" => "https://example.test/x"})
+      assert {:ok, _runner} = Runner.page_call(ws.id, ctx.athanor_id, held)
+      assert_receive {:scripted_probe, http, _}, 60_000
+      assert %{running: true, turn_id: work} = Runner.state(ws.id, ctx.athanor_id)
+      before = tape_snapshot(ctx, ws.id, [put.id, work])
 
       waiting = for _ <- 1..8, do: page_call(ctx, put, "component.list")
       for call <- waiting, do: assert({:ok, _} = Runner.page_call(ws.id, ctx.athanor_id, call))
       refused = page_call(ctx, put, "component.list")
       assert {:error, :busy} = Runner.page_call(ws.id, ctx.athanor_id, refused)
-      assert tape_snapshot(ctx, ws.id, [put.id, id]) == before
+      assert tape_snapshot(ctx, ws.id, [put.id, work]) == before
 
-      # Once the turn's end reaches the runner the eight run, each once,
-      # in work of their own.
-      send(model, :continue)
+      # Once the held call's work ends the eight run, each once, in work of
+      # their own.
+      send(http, :continue)
 
       wait_until(
-        fn -> Enum.count(page_rows!(ctx, ws.id), &(&1.kind == "page_result")) == 8 end,
+        fn -> Enum.count(page_rows!(ctx, ws.id), &(&1.kind == "page_result")) == 9 end,
         30_000,
-        "the eight are answered"
+        "the held call and the eight are answered"
       )
 
       works = ctx |> page_rows!(ws.id) |> Enum.map(& &1.turn_id) |> Enum.uniq()
       for work <- works, do: await_ended!(ctx, work)
-      refute id in works
+      works = works -- [work]
       steps = for work <- works, step <- steps!(ctx, work), do: {work, step}
       assert length(steps) == 8
 
