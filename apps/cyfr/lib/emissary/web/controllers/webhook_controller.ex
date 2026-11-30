@@ -11,9 +11,30 @@ defmodule Emissary.Web.WebhookController do
     * `conn.assigns[:webhook]` is the looked-up, enabled webhook row.
     * `conn.assigns[:raw_body]` is the verified raw request body.
 
-  Build the invoke envelope, merge with the webhook's stored
-  `input_template`, and **fire** the target component asynchronously through
-  `Opus.run_root/5` via `Task.Supervisor.start_child/2`. The HTTP request
+  A delivery calls the webhook's `function` of the reagent `target_ref`
+  names, with the arguments its `args_template` holds, in one of two forms
+  (`Prima.Call`):
+
+    * a function that declares a parameter `webhook` of the record
+      `webhook-request` (`cyfr:host/types`) receives the delivery there,
+      beside the template's arguments: the headers CYFR passes on, as
+      pairs in the order received, never a signature header; the body;
+      the body again when it reads as JSON; and the delivery's metadata.
+      The functions document names a record by its name alone, so a
+      reagent's own `webhook-request` of other fields is refused by the
+      runner, which names where it failed;
+    * any other function is an ordinary call with the template's
+      arguments.
+
+  A template naming `webhook` is refused here as at creation
+  (`Sanctum.Webhook.decode_args_template/1`), so no template field stands
+  in for delivery data. A body that is not UTF-8 text is refused `400`
+  before any reagent runs. Which form a delivery takes is read from the
+  target's functions (`Compendium.inspect_component/2`) inside the
+  delivery's task, so a target that cannot be read is a failed run.
+
+  The run is **fired** asynchronously through `Opus.run_root/5` via
+  `Task.Supervisor.start_child/2`. The HTTP request
   returns `200 {"status":"accepted","request_id":...}` immediately — webhook
   senders only need a 2xx ack to consider delivery successful (Stripe /
   GitHub / Twilio / PayPal docs all converge on this). A delivery whose
@@ -24,7 +45,7 @@ defmodule Emissary.Web.WebhookController do
   the request id and carried on the context, so the root execution's row
   names it. The context carries the origin `webhook` (`Prima.Origin`),
   which that row records; a retried delivery the idempotency claim
-  admits again runs under the same origin. The component outcome is its
+  admits again runs under the same origin. The run's outcome is its
   completion (`Sanctum.Decisions.close/3`), recorded and emitted via `[:cyfr,
   :emissary, :webhook, :invoke, :stop]` telemetry from inside the spawned
   task, correlated to the HTTP response by `request_id`.
@@ -40,19 +61,15 @@ defmodule Emissary.Web.WebhookController do
 
   alias Sanctum.Webhook
 
-  # Headers the component is allowed to see on the inbound POST. Anything
-  # outside this list is dropped from the envelope before invocation —
-  # reduces blast radius if a webhook target is later changed to a less-
-  # trusted component, and keeps secrets like Authorization out of audit logs.
-  @safe_header_allowlist ~w(
+  # The headers a delivery passes on, as `cyfr:host/types.webhook-request`
+  # names them: none carries a signature or a credential, so a target never
+  # holds one.
+  @passed_headers ~w(
     content-type
     user-agent
     x-github-event
     x-github-delivery
-    x-hub-signature-256
     x-gitlab-event
-    stripe-signature
-    x-twilio-signature
     x-request-id
   )
 
@@ -103,14 +120,22 @@ defmodule Emissary.Web.WebhookController do
     # filter by athanor, and webhook lines are exactly the ones that need it.
     Prima.LoggerContext.set_from_context(ctx)
 
-    case Webhook.decode_input_template(webhook.input_template) do
-      {:ok, template} ->
-        input = build_input(template, conn, raw_body, webhook, request_id)
-        run_logged_invoke(conn, ctx, request_id, webhook, input)
+    with {:text, true} <- {:text, is_binary(raw_body) and String.valid?(raw_body)},
+         {:ok, template} <- Webhook.decode_args_template(webhook.args_template) do
+      delivery = delivery(conn, raw_body, webhook, request_id)
+      run_logged_invoke(conn, ctx, request_id, webhook, {template, delivery})
+    else
+      {:text, false} ->
+        CyfrWeb.ApiError.send(
+          conn,
+          400,
+          {:invalid_argument, "A webhook delivery's body must be UTF-8 text"},
+          nil
+        )
 
       {:error, reason} ->
         Logger.error(
-          "[WebhookInvoke] stored input_template invalid slug=#{webhook.slug} reason=#{inspect(reason)}"
+          "[WebhookInvoke] stored args_template refused slug=#{webhook.slug} reason=#{inspect(reason)}"
         )
 
         CyfrWeb.ApiError.send(conn, 500, :internal_error, nil)
@@ -121,45 +146,78 @@ defmodule Emissary.Web.WebhookController do
   # Internal
   # ============================================================================
 
-  defp build_input(template, conn, raw_body, webhook, request_id) do
-    envelope = %{
-      "headers" => safe_headers(conn, webhook.signature_header),
+  # The delivery as `cyfr:host/types.webhook-request`'s JSON form.
+  defp delivery(conn, raw_body, webhook, request_id) do
+    %{
+      "headers" => passed_headers(conn, webhook.signature_header),
       "body" => raw_body,
-      "body_json" => parsed_body_json(conn),
-      "metadata" => %{
-        "webhook_slug" => webhook.slug,
-        "webhook_name" => webhook.name,
-        "received_at" => DateTime.utc_now() |> DateTime.to_iso8601(),
-        "request_id" => request_id
-      }
+      "body-json" => json_text(raw_body),
+      "webhook-slug" => webhook.slug,
+      "webhook-name" => webhook.name,
+      "received-at" => DateTime.utc_now() |> DateTime.to_iso8601(),
+      "request-id" => request_id
     }
-
-    Map.put(template, "_webhook", envelope)
   end
 
-  defp parsed_body_json(%Plug.Conn{body_params: %Plug.Conn.Unfetched{}}), do: nil
-  defp parsed_body_json(%Plug.Conn{body_params: %{} = params}), do: params
-
-  # Every known signature-carrying header is dropped, not just the one this
-  # webhook verifies with: a GitHub-configured hook has no business handing
-  # the target component a Stripe or Twilio signature that happened to ride
-  # along on the request.
-  @signature_headers ~w(x-hub-signature-256 stripe-signature x-twilio-signature)
-
-  defp safe_headers(conn, signature_header) do
-    drop = [String.downcase(signature_header) | @signature_headers]
-
-    conn.req_headers
-    |> Enum.filter(fn {name, _} -> String.downcase(name) in @safe_header_allowlist end)
-    |> Enum.reject(fn {name, _} -> String.downcase(name) in drop end)
-    |> Map.new(fn {name, value} -> {String.downcase(name), value} end)
+  # The body's text when it is a JSON document under CYFR's strict reading,
+  # whatever its content type.
+  defp json_text(raw_body) do
+    Prima.Json.decode_strict!(raw_body)
+    raw_body
+  rescue
+    _not_json in [Jason.DecodeError, ArgumentError] -> nil
   end
 
-  defp run_logged_invoke(conn, ctx, request_id, webhook, input) do
+  # The webhook's own signature header is dropped even when it is one of
+  # the passed names.
+  defp passed_headers(conn, signature_header) do
+    signature = String.downcase(signature_header)
+
+    for {name, value} <- conn.req_headers,
+        name = String.downcase(name),
+        name in @passed_headers and name != signature,
+        do: [name, value]
+  end
+
+  # The call a delivery makes: the template's arguments, and the delivery
+  # as `webhook` when the target's function declares it.
+  defp call(ctx, webhook, {template, delivery}) do
+    with {:ok, entry} <- Compendium.inspect_component(ctx, webhook.target_ref) do
+      args =
+        if takes_delivery?(entry["functions"], webhook.function),
+          do: Map.put(template, "webhook", delivery),
+          else: template
+
+      case Prima.Call.new(webhook.function, args) do
+        {:ok, call} ->
+          {:ok, call}
+
+        {:error, _not_a_call} ->
+          {:error, {:invalid_argument, "The webhook's function is not a function's name"}}
+      end
+    end
+  end
+
+  defp takes_delivery?(functions, name) when is_list(functions) do
+    Enum.any?(functions, fn function ->
+      function["name"] == name and
+        Enum.any?(function["params"], fn param ->
+          match?(
+            %{"name" => "webhook", "type" => %{"record" => %{"name" => "webhook-request"}}},
+            param
+          )
+        end)
+    end)
+  end
+
+  defp takes_delivery?(_no_functions, _name), do: false
+
+  defp run_logged_invoke(conn, ctx, request_id, webhook, delivery) do
     log_input = %{
       webhook_slug: webhook.slug,
       webhook_name: webhook.name,
-      target_ref: webhook.target_ref
+      target_ref: webhook.target_ref,
+      function: webhook.function
     }
 
     telemetry_meta = %{
@@ -208,7 +266,7 @@ defmodule Emissary.Web.WebhookController do
 
         Task.Supervisor.start_child(Emissary.Web.TaskSupervisor, fn ->
           Prima.LoggerContext.restore(logger_metadata)
-          run_in_task(ctx, webhook, input, telemetry_meta, start_time, claim)
+          run_in_task(ctx, webhook, delivery, telemetry_meta, start_time, claim)
         end)
       else
         {:error, :no_worker_for_target}
@@ -250,12 +308,12 @@ defmodule Emissary.Web.WebhookController do
   end
 
   # Task body. Wrapped in try/rescue so the audit trail (the decision's
-  # completion + `:invoke, :stop` telemetry) closes whether
-  # `Opus.run_root/5` returns `{:ok, _}`, `{:error, _}`, or raises. The
-  # supervisor would log a crash otherwise, but the decision would stay
-  # without a completion.
-  defp run_in_task(ctx, webhook, input, telemetry_meta, start_time, claim) do
-    outcome = run_and_audit(ctx, webhook, input, telemetry_meta, start_time)
+  # completion + `:invoke, :stop` telemetry) closes whether reading the
+  # target's functions or `Opus.run_root/5` answers `{:ok, _}` or
+  # `{:error, _}`, or raises. The supervisor would log a crash otherwise,
+  # but the decision would stay without a completion.
+  defp run_in_task(ctx, webhook, delivery, telemetry_meta, start_time, claim) do
+    outcome = run_and_audit(ctx, webhook, delivery, telemetry_meta, start_time)
     settle_claim(claim, outcome)
   end
 
@@ -288,16 +346,18 @@ defmodule Emissary.Web.WebhookController do
     end
   end
 
-  defp run_and_audit(ctx, webhook, input, telemetry_meta, start_time) do
+  defp run_and_audit(ctx, webhook, delivery, telemetry_meta, start_time) do
     try do
       # A webhook fires under its bound profile's consent — the binding is
       # enforced at create/update and by the NOT NULL column.
       run_result =
-        Opus.run_root(ctx, {:id, webhook.profile_id}, webhook.target_ref, input,
-          class: :background,
-          # The run's caller is the webhook's row, known here alone.
-          caller: {:webhook, webhook.id}
-        )
+        with {:ok, call} <- call(ctx, webhook, delivery) do
+          Opus.run_root(ctx, {:id, webhook.profile_id}, webhook.target_ref, call,
+            class: :background,
+            # The run's caller is the webhook's row, known here alone.
+            caller: {:webhook, webhook.id}
+          )
+        end
 
       case run_result do
         {:ok, result} ->

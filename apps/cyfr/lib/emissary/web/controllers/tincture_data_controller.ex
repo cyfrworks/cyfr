@@ -5,7 +5,7 @@ defmodule Emissary.Web.TinctureDataController do
   @moduledoc """
   The tincture data routes, `Prima.TinctureWire`'s endpoint side:
 
-      POST /_f/v1/invoke               — run a component the tincture declares
+      POST /_f/v1/invoke               — call a reagent the tincture declares
       POST /_f/v1/action               — run a system action the tincture declares
       GET  /_f/v1/socket               — an app's stream connection
       GET  /_f/v1/o/:frame_id/socket   — a canvas's stream connection
@@ -29,16 +29,17 @@ defmodule Emissary.Web.TinctureDataController do
   ## What it may reach
 
   Under that grant, the tincture's declaration bounds what it reaches:
-  an invoke names a component among its `dependencies.static`
+  an invoke names a reagent among its `dependencies.static`
   (`Compendium.tincture_invokes?/2`) and an action one of its `actions`.
   Anything else is refused before dispatch. An admitted invoke runs
   through the gate's `tincture` operation (`invoke_protected` for a frame,
-  `invoke_public` for a public page) with the input
-  `{"operation": …, "params": …}`; an action through the gate under the
+  `invoke_public` for a public page) with the reagent's reference, the
+  function's canonical name and its arguments, which the run takes as its
+  call document (`Prima.Call`); an action through the gate under the
   frame's context.
 
   A canvas (a tincture that declares the `tincture.desktop` block) invokes
-  no component and runs no operation, whatever its declaration names:
+  no reagent and runs no operation, whatever its declaration names:
   these routes refuse its frame's credential `forbidden`
   (`canvas_path_required`). It reads its streams over its own stream
   connection alone.
@@ -64,7 +65,7 @@ defmodule Emissary.Web.TinctureDataController do
   alias Emissary.Web.{FrameAdmission, FrameSocket}
   alias Prima.TinctureWire
 
-  @doc "Run a component the tincture declares."
+  @doc "Call a function of a reagent the tincture declares."
   @spec invoke(Plug.Conn.t(), map()) :: Plug.Conn.t()
   def invoke(conn, _params), do: handle(conn, :invoke)
 
@@ -297,7 +298,8 @@ defmodule Emissary.Web.TinctureDataController do
         "publisher" => publisher,
         "tincture_name" => name,
         "reference" => request.ref,
-        "input" => %{"operation" => request.operation, "params" => request.args}
+        "function" => request.function,
+        "args" => request.args
       }
       |> Map.merge(route_args(caller))
 
