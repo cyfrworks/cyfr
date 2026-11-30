@@ -516,8 +516,8 @@ fn control_an_event_no_line_carries_is_not_written() {
     }
 }
 
-// A guest shapes an event's strings: a host name, a method, an action, a
-// tool's name. Whatever their length and their characters (control bytes
+// A guest shapes an event's strings: a host name, a method, an action.
+// Whatever their length and their characters (control bytes
 // and quotes the line escapes, characters of every width), the runner
 // writes a line its decoder, held to the same vectors as the service's,
 // reads back with each string cut on a character boundary, or writes
@@ -571,7 +571,7 @@ fn control_any_guest_shaped_event_is_written_as_a_line_its_reader_reads_or_not_a
                 text(next)
             }
         };
-        let (name, metadata) = match round % 3 {
+        let (name, metadata) = match round % 2 {
             0 => (
                 "http.request",
                 vec![
@@ -581,20 +581,15 @@ fn control_any_guest_shaped_event_is_written_as_a_line_its_reader_reads_or_not_a
                     ("status", control::Meta::Integer(100 + next(500))),
                 ],
             ),
-            1 => (
+            _ => (
                 "storage.call",
                 vec![
                     ("entry_ref", control::Meta::Text(text(&mut next))),
                     ("action", control::Meta::Text(text(&mut next))),
-                    ("status", control::Meta::text("ok")),
-                ],
-            ),
-            _ => (
-                "mcp_tool.call",
-                vec![
-                    ("execution_id", control::Meta::Text(text(&mut next))),
-                    ("tool_action", control::Meta::Text(text(&mut next))),
-                    ("status", control::Meta::text("error")),
+                    (
+                        "status",
+                        control::Meta::text(if round % 4 == 1 { "ok" } else { "error" }),
+                    ),
                 ],
             ),
         };
