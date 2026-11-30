@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 #
-# Regression cases for scripts/ci/seed-guard.sh, scripts/ci/config-seam.sh,
+# Regression cases for scripts/ci/seed-guard.sh, scripts/build-seed-guest.sh's
+# stamp check, scripts/ci/config-seam.sh,
 # scripts/ci/retry.sh, scripts/ci/world-checks.sh,
 # scripts/ci/self-test-scope.sh, scripts/ci/storage-diagrams.py,
 # scripts/ci/cluster-cell.sh,
@@ -244,6 +245,102 @@ usage_case
 label="seed-guard exits 64 with usage only when given -h"
 run "$seed_guard" -h
 if ! has_err "is not a commit"; then usage_case; else fail "$label"; fi
+
+# --- scripts/build-seed-guest.sh --check ---
+
+# The stamp check reads files only, so its cases need no toolchain: each
+# stamp is written here as the build writes it, over a stand-in source
+# tree and binary.
+stamp_check="$root/scripts/build-seed-guest.sh"
+ra=seed/entries/local/r/model/2.0.0
+rb=seed/entries/local/r/other/2.0.0
+tree_digest() {
+  (
+    cd "$1" && find src wit Cargo.toml Cargo.lock -type f | LC_ALL=C sort | while IFS= read -r f; do
+      printf '%s  %s\n' "$(shasum -a 256 "$f" | cut -d' ' -f1)" "$f"
+    done | shasum -a 256 | cut -d' ' -f1
+  )
+}
+# A reagent with a crate declaring two features, built with the first,
+# and a second reagent built from the first one's source with the second.
+stamp_repo() {
+  new_repo
+  mkdir -p "$ra/src/src" "$ra/src/wit" "$rb/src"
+  printf '[package]\nname = "model"\nversion = "2.0.0"\n\n[features]\none = []\ntwo = []\n\n[dependencies]\n' > "$ra/src/Cargo.toml"
+  printf 'lock\n' > "$ra/src/Cargo.lock"
+  printf 'fn a() {}\n' > "$ra/src/src/lib.rs"
+  printf 'package model:chat;\n' > "$ra/src/wit/chat.wit"
+  printf 'one\n' > "$ra/reagent.wasm"
+  printf 'two\n' > "$rb/reagent.wasm"
+  local source
+  source=$(tree_digest "$ra/src")
+  printf 'feature one\nsource %s\nwasm %s\nrustc 1.100.0\n' "$source" "$(shasum -a 256 "$ra/reagent.wasm" | cut -d' ' -f1)" > "$ra/src/build.stamp"
+  printf 'from %s\nfeature two\nsource %s\nwasm %s\nrustc 1.100.0\n' "$ra" "$source" "$(shasum -a 256 "$rb/reagent.wasm" | cut -d' ' -f1)" > "$rb/src/build.stamp"
+}
+stamp_ok() { [ "$code" -eq 0 ] && grep -qF "reagent.wasm is the reviewed source's build" "$scratch/out" && [ ! -s "$scratch/err" ]; }
+
+label="the stamp check accepts a stamp with its feature, and one naming another version's source and feature"
+stamp_repo
+run "$stamp_check" "$ra" --check
+if stamp_ok; then
+  run "$stamp_check" "$rb" --check
+  if stamp_ok && grep -qF "from $ra with two" "$scratch/out"; then pass "$label"; else fail "$label"; fi
+else
+  fail "$label"
+fi
+
+label="the stamp check accepts a plain stamp: its own source, no feature"
+new_repo
+mkdir -p "$ra/src/src" "$ra/src/wit"
+printf 'package cyfr:host;\n' > "$ra/src/wit/host.wit"
+printf '[package]\nname = "plain"\nversion = "2.0.0"\n' > "$ra/src/Cargo.toml"
+printf 'lock\n' > "$ra/src/Cargo.lock"
+printf 'fn a() {}\n' > "$ra/src/src/lib.rs"
+printf 'plain\n' > "$ra/reagent.wasm"
+printf 'source %s\nwasm %s\nrustc 1.100.0\n' "$(tree_digest "$ra/src")" "$(shasum -a 256 "$ra/reagent.wasm" | cut -d' ' -f1)" > "$ra/src/build.stamp"
+run "$stamp_check" "$ra" --check
+check stamp_ok
+
+label="the stamp check refuses a stamp naming a missing source"
+stamp_repo
+sed -i.bak 's#^from .*#from seed/entries/local/r/gone/2.0.0#' "$rb/src/build.stamp" && rm "$rb/src/build.stamp.bak"
+run "$stamp_check" "$rb" --check
+check refused "names the source seed/entries/local/r/gone/2.0.0, and no crate is there"
+
+label="the stamp check refuses a source outside the seed's reagent versions"
+stamp_repo
+sed -i.bak 's#^from .*#from seed/entries/local/r/model/2.0.0/../2.0.0#' "$rb/src/build.stamp" && rm "$rb/src/build.stamp.bak"
+run "$stamp_check" "$rb" --check
+check refused "which is not a reagent version directory"
+
+label="the stamp check refuses a feature the source does not declare"
+stamp_repo
+sed -i.bak 's#^feature .*#feature three#' "$rb/src/build.stamp" && rm "$rb/src/build.stamp.bak"
+run "$stamp_check" "$rb" --check
+check refused "turns on the feature three, which $ra does not declare"
+
+label="the stamp check refuses both stamps after an edit to their shared source"
+stamp_repo
+printf 'fn b() {}\n' >> "$ra/src/src/lib.rs"
+run "$stamp_check" "$ra" --check
+if refused "the source of model 2.0.0 changed"; then
+  run "$stamp_check" "$rb" --check
+  check refused "the source of other 2.0.0 changed"
+else
+  fail "$label"
+fi
+
+label="the stamp check refuses a version built from another's source that carries a source of its own"
+stamp_repo
+printf 'fn c() {}\n' > "$rb/src/lib.rs"
+run "$stamp_check" "$rb" --check
+check refused "carries a source of its own in src/"
+
+label="the stamp check refuses a binary the build did not write"
+stamp_repo
+printf 'patched\n' > "$rb/reagent.wasm"
+run "$stamp_check" "$rb" --check
+check refused "is not the binary the build script wrote"
 
 # --- scripts/ci/config-seam.sh ---
 

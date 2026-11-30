@@ -188,66 +188,47 @@ jobs:
           } >> "$GITHUB_OUTPUT"
       # scripts/check-test-wasm.sh builds the Rust fixtures with plain Cargo
       # on the pinned rustc and its target. The runner ships rustup, and
-      # its default toolchain stays the one the catalysts test on.
+      # its default toolchain stays the one the model reagents test on.
       - name: Install the Rust fixtures' toolchain
         env:
           RUSTC_VERSION: ${{ steps.rust-pin.outputs.rustc }}
           TARGET: ${{ steps.rust-pin.outputs.target }}
         run: rustup toolchain install "$RUSTC_VERSION" --profile minimal --target "$TARGET"
-      # Each model catalyst's `model/chat@1` mapping runs on the host
-      # target; the shipped binaries are not rebuilt here.
-      - name: Test the model catalysts
+      # The model reagents' crate runs its library tests on the host
+      # target once per provider feature; the shipped binaries are not
+      # rebuilt here.
+      - name: Test the model reagents
         run: scripts/test-catalysts.sh
-      # Every shipped binary is the build of its source: the stamp the build
-      # script writes binds the binary's digest to the source tree's, so a
-      # guest edit without a rebuild fails here, toolchain or not.
-      - name: Every stamped seed guest is built from its source
-        run: |
-          shopt -s nullglob
-          stamps=(seed/components/*/local/*/*/src/build.stamp)
-          if [ "${#stamps[@]}" -eq 0 ]; then
-            echo "::error::no seed build stamp matched — the step would check nothing"
-            exit 1
-          fi
-          for stamp in "${stamps[@]}"; do
-            scripts/build-seed-guest.sh "$(dirname "$(dirname "$stamp")")" --check
-          done
-      # The loop above visits only directories that carry a stamp, so a
-      # guest shipped without one would be bound to its source by nothing:
-      # every guest's stamp, and a crate version that is its own, are
-      # checked here.
-      - name: Every seed guest carries a stamp, and its crate version is its own
+      # Every shipped reagent.wasm is the build of its source: the stamp the
+      # build script writes binds the binary's digest to the source tree's
+      # (another shipped version's when the stamp names one, with the
+      # feature it was built with), so a source edit without a rebuild fails
+      # here, toolchain or not. Every reagent version directory is checked,
+      # so one that ships no binary or no stamp fails too; and a crate's
+      # version is its directory's.
+      - name: Every seed reagent is built from its source
         run: |
           set -uo pipefail
           shopt -s nullglob
           bad=""
-          guests=0
-          manifests=(seed/components/*/local/*/*/cyfr-manifest.json)
-          if [ "${#manifests[@]}" -eq 0 ]; then
-            echo "::error::no seed component manifest matched — the step would check nothing"
+          vdirs=(seed/entries/*/r/*/*/)
+          if [ "${#vdirs[@]}" -eq 0 ]; then
+            echo "::error::no seed reagent version matched — the step would check nothing"
             exit 1
           fi
-          for manifest in "${manifests[@]}"; do
-            vdir="$(dirname "$manifest")"
-            # A guest is a directory with Rust sources; tinctures have none.
-            [ -f "$vdir/src/Cargo.toml" ] || continue
-            guests=$((guests + 1))
-            version="$(basename "$vdir")"
-            if [ ! -f "$vdir/src/build.stamp" ]; then
-              bad="$bad"$'\n'"$vdir: no src/build.stamp"
-            fi
-            crate="$(sed -n 's/^version[[:space:]]*=[[:space:]]*"\(.*\)"/\1/p' "$vdir/src/Cargo.toml" | head -1)"
-            if [ "$crate" != "$version" ]; then
-              bad="$bad"$'\n'"$vdir: Cargo.toml says $crate"
+          for vdir in "${vdirs[@]}"; do
+            vdir="${vdir%/}"
+            scripts/build-seed-guest.sh "$vdir" --check || bad="$bad"$'\n'"$vdir: its stamp check failed (above)"
+            if [ -f "$vdir/src/Cargo.toml" ]; then
+              crate="$(sed -n 's/^version[[:space:]]*=[[:space:]]*"\(.*\)"/\1/p' "$vdir/src/Cargo.toml" | head -1)"
+              if [ "$crate" != "$(basename "$vdir")" ]; then
+                bad="$bad"$'\n'"$vdir: Cargo.toml says $crate"
+              fi
             fi
           done
-          if [ "$guests" -eq 0 ]; then
-            echo "::error::no seed guest has Rust sources — the step would check nothing"
-            exit 1
-          fi
           bad="$(printf '%s\n' "$bad" | sed '/^$/d')"
           if [ -n "$bad" ]; then
-            echo "::error::seed guests must carry a build stamp and a crate version equal to their directory"
+            echo "::error::each seed reagent must be its stamped source's build, with a crate version equal to its directory"
             echo "$bad"
             exit 1
           fi
