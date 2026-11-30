@@ -48,7 +48,7 @@ defmodule PrismWeb.SystemLayer.Prompt do
       your <provider> account") also names the `athanor_id` its grant was
       planned in, which the entry is made in or not at all, the need's
       `provider`, the `hosts` and `paths` it declares and whether the
-      component reads the value itself (`disclose_needed`), which the form
+      reagent reads the value itself (`disclose_needed`), which the form
       is prefilled from,
       and `return`, the grant it goes back to: `%{prompt, need}` for a need
       of the app, `%{prompt, from, dep, need}` for a dependency's. Any
@@ -84,11 +84,11 @@ defmodule PrismWeb.SystemLayer.Prompt do
       asked for it. A client that asked but cannot read the list carries
       the ref, operation and expiry alone, the rest `nil`. The secret the
       asking request was answered never enters a prompt;
-    * `:question` — a component's question to its person, under the
+    * `:question` — a reagent's question to its person, under the
       action `:approval`, as `question.pending` lists it: its `ref`, and
       its preview (`Prima.Question.Preview`) read under the reader's own
-      session: the component's `publisher` and `name`, the `action`'s name
-      and its declared `title`, the component's own `summary` and
+      session: the reagent's `publisher` and `name`, the `action`'s name
+      and its declared `title`, the reagent's own `summary` and
       `operation`, the run's `caller` (a caller's text,
       `Prima.Question.Caller`), the `deadline` it waits until, and whether
       a credential was `masked`. While it is held the layer keeps the
@@ -380,7 +380,7 @@ defmodule PrismWeb.SystemLayer.Prompt do
   @spec asker?(term()) :: boolean()
   def asker?(%{name: name, ref: ref} = asker) when map_size(asker) == 2 do
     is_binary(name) and name != "" and String.length(name) <= 128 and
-      match?({:ok, %Prima.ComponentRef{type: "tincture"}}, Prima.ComponentRef.parse(ref))
+      match?({:ok, %Prima.ComponentRef{kind: "t"}}, Prima.ComponentRef.parse(ref))
   end
 
   def asker?(_asker), do: false

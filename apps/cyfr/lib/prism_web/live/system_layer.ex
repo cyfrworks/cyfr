@@ -113,7 +113,7 @@ defmodule PrismWeb.SystemLayer do
       (`destination_params/1`, `disclose_param/1`). A prompt a grant raised
       for a need is prefilled from it: the entry's name (the provider,
       editable, since names are unique in an athanor), the hosts and paths
-      the need declares, and disclosure turned on where the component
+      the need declares, and disclosure turned on where the reagent
       reads the value itself; its provider is the entry's
       `provider_hint`. Any other prompt prefills nothing, and disclosure is
       off until the person turns it on. A value left undisclosed is never
@@ -219,9 +219,9 @@ defmodule PrismWeb.SystemLayer do
   ref ends the wait and says so. Dismissing one's own waiting request
   cancels it.
 
-  ## A component's question
+  ## A reagent's question
 
-  A component asks its person before an action it cannot undo
+  A reagent asks its person before an action it cannot undo
   (`Sanctum.Questions`), and the page's listening layer draws its card
   (`PrismWeb.SystemLayer.Question`) on every open screen of the person's:
   on a question's `opened` fact it reads that ref through
@@ -251,9 +251,9 @@ defmodule PrismWeb.SystemLayer do
   that confirmation arrives from the stream, and goes in front of an open
   question card, which waits first in line and comes back when the
   confirmation leaves: closing the confirmation there answers nothing.
-  Drawn as its own prompt, that confirmation, and the one the component's
+  Drawn as its own prompt, that confirmation, and the one the reagent's
   page asks for when its form sets the same answer, is titled by what it
-  allows: the component, the action's title and everyone.
+  allows: the reagent, the action's title and everyone.
 
   The browser half (`assets/js/system_layer/`) draws the prompt in the
   top layer after leaving fullscreen and pointer lock, moves focus into it
@@ -333,7 +333,7 @@ defmodule PrismWeb.SystemLayer do
   # ---------------------------------------------------------------------------
 
   @doc """
-  The `:grant` prompt `id` for the component `ref`, read under `ctx` (a
+  The `:grant` prompt `id` for the entry `ref`, read under `ctx` (a
   context, or a socket holding one, as `PrismWeb.Ops.call_tool/3` takes
   it): the consent walk's plan as `profile.plan` answers it, with what its
   head holds (`head_bindings`, and `shape_diff` when the
@@ -471,7 +471,7 @@ defmodule PrismWeb.SystemLayer do
   defp head_narrowing(_first_grant), do: %{}
 
   # What the head decided that the walk offers no choice of: its invoke
-  # mode and a component's tool servers (`profile.plan`'s
+  # mode and an entry's tool servers (`profile.plan`'s
   # `head_decisions`), so the re-grant renews them as they were.
   defp head_decisions(%{head_decisions: %{} = held}), do: held
   defp head_decisions(_first_grant), do: %{}
@@ -2545,7 +2545,7 @@ defmodule PrismWeb.SystemLayer do
   end
 
   # ---------------------------------------------------------------------------
-  # A component's question
+  # A reagent's question
   # ---------------------------------------------------------------------------
 
   # The answer the person chose, as the layer's own change: answered, the
@@ -3378,7 +3378,7 @@ defmodule PrismWeb.SystemLayer do
     """
   end
 
-  # A component's question: CYFR's frame around the component's words.
+  # A reagent's question: CYFR's frame around the reagent's words.
   defp body(%{prompt: %{kind: :question}} = assigns) do
     ~H"""
     <Question.card prompt={@prompt} />
@@ -3626,8 +3626,8 @@ defmodule PrismWeb.SystemLayer do
        }),
        do: program_title(operation)
 
-  # The one answer to a component's question that needs a fresh
-  # confirmation, from its card or from the component's page alike.
+  # The one answer to a reagent's question that needs a fresh
+  # confirmation, from its card or from the reagent's page alike.
   defp title(%{kind: :confirmation, action: :question_always_any, subject: subject}),
     do: always_any_title(subject[:preview])
 
@@ -3645,7 +3645,7 @@ defmodule PrismWeb.SystemLayer do
 
   defp grant_place(name, _context), do: name
 
-  # A component by its name, as a person calls it; the sheet below names
+  # An entry by its name, as a person calls it; the sheet below names
   # its whole reference.
   defp component_name(ref) do
     case Prima.ComponentRef.parse(ref) do
@@ -3669,15 +3669,15 @@ defmodule PrismWeb.SystemLayer do
 
   defp operation_title(_operation), do: "Confirm a change"
 
-  # An allow, always, for everyone who starts the component, named by the
-  # component and the action's declared title its preview carries.
+  # An allow, always, for everyone who starts the reagent, named by the
+  # reagent and the action's declared title its preview carries.
   defp always_any_title(%{"resource" => resource, "details" => %{"action" => action}})
        when is_binary(resource) and is_binary(action) do
     name = resource |> String.split(".", parts: 2) |> List.last()
     "Always allow #{name} to #{action}, for everyone"
   end
 
-  defp always_any_title(_preview), do: "Always allow a component's action, for everyone"
+  defp always_any_title(_preview), do: "Always allow a reagent's action, for everyone"
 
   # A program's definition, by what its confirmation does to it.
   defp program_title("mcp_servers.create"), do: "Add a program"
@@ -3783,7 +3783,7 @@ defmodule PrismWeb.SystemLayer do
   defp consequence(_entry), do: nil
 
   @doc """
-  The sentence that names the grants, by their components, that a change
+  The sentence that names the grants, by their entries, that a change
   to a program row or tool server makes ask again
   (`Sanctum.Mount.granted_to/2`): what a confirmation of the change and
   a tool server's delete say alike.

@@ -10,8 +10,8 @@ defmodule PrismWeb.SystemLayer.RestoreChecklist do
 
     * API keys and webhooks to re-enable, each under a fresh
       confirmation.
-    * Profiles to consent to again, each naming its component and label,
-      with a link to the athanor's Components page, which opens the
+    * Profiles to consent to again, each naming its entry and label,
+      with a link to the athanor's Compendium, which opens the
       default profile's grant.
     * Vault entries to rotate at their destination and enter again: those
       of the person's athanor.
@@ -297,13 +297,13 @@ defmodule PrismWeb.SystemLayer.RestoreChecklist do
     end
   end
 
-  # The components page opens the grant of a component's default profile
+  # The Compendium opens the grant of an entry's default profile
   # from this link (`?setup=true`).
   defp consent_path(%{route: route}, source_ref),
     do:
       PrismWeb.Focus.path(
         route,
-        "/components?" <> URI.encode_query(%{"ref" => source_ref, "setup" => "true"})
+        "/compendium?" <> URI.encode_query(%{"ref" => source_ref, "setup" => "true"})
       )
 
   defp present(text) when is_binary(text) and text != "", do: text

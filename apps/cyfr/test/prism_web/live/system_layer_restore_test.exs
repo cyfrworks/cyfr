@@ -280,7 +280,7 @@ defmodule PrismWeb.SystemLayerRestoreTest do
       consent =
         PrismWeb.Focus.path(
           athanor,
-          "/components?" <> URI.encode_query(%{"ref" => profile.source_ref, "setup" => "true"})
+          "/compendium?" <> URI.encode_query(%{"ref" => profile.source_ref, "setup" => "true"})
         )
 
       assert has_element?(view, ~s([data-test="restore-checklist-consent"][href="#{consent}"]))

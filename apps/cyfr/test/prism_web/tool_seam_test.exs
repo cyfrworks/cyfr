@@ -351,7 +351,7 @@ defmodule PrismWeb.ToolSeamTest do
     assert {:error, :no_context} =
              PrismWeb.Ops.call_tool(
                %Phoenix.LiveView.Socket{assigns: %{__changed__: %{}}},
-               "component/list",
+               "entry/list",
                %{}
              )
   end
