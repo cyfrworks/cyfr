@@ -792,26 +792,13 @@ func (s *poolState) started() {
 func keeperRefusal(err error) workerapi.Refusal {
 	var r *keeperclient.Refusal
 	if errors.As(err, &r) {
-		return workerapi.KeeperRefusal(r.Code, heldOf(r.Held))
+		var held map[string]any
+		if r.Held != nil {
+			held = r.Held.Wire()
+		}
+		return workerapi.KeeperRefusal(r.Code, held)
 	}
 	return workerapi.KeeperRefusal(refusalOf(err), nil)
-}
-
-// heldOf is the keeper's held as a refusal carries it, its members by the
-// names the keeper sent.
-func heldOf(h *protocol.Held) map[string]any {
-	if h == nil {
-		return nil
-	}
-	mine := make([]any, len(h.Mine))
-	for i, m := range h.Mine {
-		holding := map[string]any{"kind": m.Kind, "bytes": m.Bytes}
-		if m.Subject != "" {
-			holding["subject"] = m.Subject
-		}
-		mine[i] = holding
-	}
-	return map[string]any{"need": h.Need, "free": h.Free, "mine": mine, "others_bytes": h.Others}
 }
 
 // ---------------------------------------------------------------------------
