@@ -1230,7 +1230,9 @@ func TestAPersonsPacksAreRemovedWhole(t *testing.T) {
 	if len(s.puts) != 0 || len(s.holds[home.Person("ath_1")]) != 0 {
 		t.Fatalf("after the removal: %d puts, holds %v", len(s.puts), s.holds)
 	}
-	if _, err := s.Put(role, "ath_1", "lt_d", digestOf("d"), 1, false, ps[1]); !errors.Is(err, ErrRefused) {
+	// Closed until Open, the person's every part is refused as closed, the
+	// dropped put's among them.
+	if _, err := s.Put(role, "ath_1", "lt_d", digestOf("d"), 1, false, ps[1]); !errors.Is(err, ErrClosed) {
 		t.Fatalf("a part of the dropped put: %v", err)
 	}
 	if held, err := s.Hold("ath_1", "lt_a", a); !errors.Is(err, ErrClosed) || held {
