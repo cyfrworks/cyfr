@@ -409,7 +409,7 @@ describe("what a canvas frame is told", () => {
     const seen = told(frame)
     const elsewhere = told(app)
     const {handlers} = mountCanvas(canvasElement({frames: [frame, app]}))
-    const tinctures = [{ref: "tincture:local.vault", name: "vault"}]
+    const tinctures = [{ref: "t:local.vault", name: "vault"}]
 
     seen.splice(0)
     handlers.canvas_installed({frame: FRAME, tinctures})
@@ -598,7 +598,7 @@ describe("a canvas frame's bridge", () => {
   const [{frame: CANVAS, reply: LIVE}] = HANDSHAKES.valid
   const VALIDATION = HANDSHAKES.valid.find(({reply}) => reply.canvas.mode === "validation").reply
   const PRESS = fixture.shell.find((vector) => vector.verb === "press").message.args
-  const OPEN = {ref: "tincture:local.vault", call: 1}
+  const OPEN = {ref: "t:local.vault", call: 1}
   const GRANT = fixture.shell.find((vector) => vector.verb === "grant").message.args
 
   const connect = ({reply = LIVE, state = "live", frame = CANVAS} = {}) => connectBridge({reply, state, frame})
@@ -757,7 +757,7 @@ describe("a canvas frame's bridge", () => {
       // told so, and nothing goes later on its own.
       await send(bridge, port, control(2))
       await send(bridge, port, {v: 1, verb: "prefs", frame: CANVAS, args: {document: {}, call: 3}})
-      await send(bridge, port, {v: 1, verb: "open", frame: CANVAS, args: {ref: "tincture:local.vault", call: 5}})
+      await send(bridge, port, {v: 1, verb: "open", frame: CANVAS, args: {ref: "t:local.vault", call: 5}})
       assert.equal(bridge.hook.dropped, 3)
       await eventually(() => answered().length === 3)
       assert.deepEqual(answered(), [
@@ -859,7 +859,7 @@ describe("a canvas frame's bridge", () => {
       // the shell knows the frame has focus.
       activation("active")
       focus({id: "another element"})
-      await send(bridge, port, {v: 1, verb: "open", frame: CANVAS, args: {ref: "tincture:local.vault", call: 3}})
+      await send(bridge, port, {v: 1, verb: "open", frame: CANVAS, args: {ref: "t:local.vault", call: 3}})
       await eventually(() => bridge.heard.length === 6)
       assert.equal(bridge.hook.dropped, 3)
       assert.deepEqual(forwarded(bridge.events), [])
