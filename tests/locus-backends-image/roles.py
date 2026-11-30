@@ -20,8 +20,8 @@ signed as CYFR signs them:
   network at all (tests/locus-runtime-image/runners.py).
 - Each role's live process runs in its role's leaf, outside the pool's
   work, and is held to its service's bounds, read from its own group up: no
-  memory bound and no swap, and half a processor of the runtime's and the
-  builds' (the backends' have no processor bound).
+  memory bound and no swap, one processor of the runtime's, half of one of
+  the builds' (the backends' have no processor bound).
 - At the shipped settings work is bounded at the machine's memory less
   compose's reserve and share, and rest at that less the floor's memory
   (tests/fixtures/locus_pool.json), the container having no limit of its
@@ -102,10 +102,11 @@ ECHO = os.path.join(ROOT, "tests", "wasm", "echo.wasm")
 ECHO_REF = "r:local.echo:0.1.0"
 # Each role's process's bounds in its leaf, outside the pool's work: no
 # memory bound, no swap, and its service's share of the role's processors as
-# cgroup v2's `cpu.max` reads them (the lesser of half a processor and half
-# the role's LOCUS_<ROLE>_CPU_LIMIT; the backends' have none).
+# cgroup v2's `cpu.max` reads them (the lesser of half the role's
+# LOCUS_<ROLE>_CPU_LIMIT and one processor for the runtime, the floor's role,
+# half of one for the builds; the backends' have none).
 BOUNDS = {
-    "runtime": ("max", "0", "50000 100000"),
+    "runtime": ("max", "0", "100000 100000"),
     "builds": ("max", "0", "50000 100000"),
     "backends": ("max", "0", "max 100000"),
 }

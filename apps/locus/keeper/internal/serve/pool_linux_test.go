@@ -119,11 +119,14 @@ func TestThePoolIsMadeByTheSizingRuleAndBoundLast(t *testing.T) {
 			files := map[string]string{
 				"work/memory.max": fmt.Sprint(c.work), "work/rest/memory.max": fmt.Sprint(c.rest),
 				"service/builds/cpu.max": "50000 100000", "work/rest/builds/cpu.max": "150000 100000",
-				"service/runtime/cpu.max": "50000 100000",
 			}
+			// The floor's role's service takes up to one processor of the
+			// bound, every other role's up to half of one.
 			if c.floor {
-				files["work/runtime/cpu.max"] = "350000 100000"
+				files["service/runtime/cpu.max"] = "100000 100000"
+				files["work/runtime/cpu.max"] = "300000 100000"
 			} else {
+				files["service/runtime/cpu.max"] = "50000 100000"
 				files["work/rest/runtime/cpu.max"] = "350000 100000"
 			}
 			for _, group := range []string{"service", "work", "work/rest", "service/backends", "work/rest/backends"} {
@@ -154,7 +157,7 @@ func TestThePoolIsMadeByTheSizingRuleAndBoundLast(t *testing.T) {
 			if c.floor {
 				said = 1
 			}
-			runners := "role runtime: processors 0.5 for its service and 3.5 for its work, 2 for each of its runners, its spawns' groups in "
+			runners := "role runtime: processors 1 for its service and 3 for its work, 2 for each of its runners, its spawns' groups in "
 			if strings.Count(logged.String(), runners) != said || strings.Count(logged.String(), "for each of its runners") != said {
 				t.Errorf("the log %q, want the runners' processors said %d times", logged.String(), said)
 			}
