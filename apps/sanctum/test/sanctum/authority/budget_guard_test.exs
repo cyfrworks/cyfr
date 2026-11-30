@@ -264,6 +264,73 @@ defmodule Sanctum.Authority.BudgetGuardTest do
     assert %{charged: 0} = Arca.BudgetReservations.lookup(actor, budget.id)
   end
 
+  test "a guard that dies while it gives back a dead waiting holder's charge leaves the slot to the next guard, which gives back both" do
+    Arca.Test.Sandbox.setup!(%{async: false})
+    {actor, budget, charge} = charged!()
+    holder = holding!(budget, [{"chg_w", charge}])
+    guard = Process.whereis(BudgetGuard)
+
+    # The barrier: the task supervisor the give-back is started under is
+    # held, so the guard's request to start it waits in its mailbox.
+    tasks = Process.whereis(Sanctum.TaskSupervisor)
+    :ok = :sys.suspend(tasks)
+    on_exit(fn -> if Process.alive?(tasks), do: :sys.resume(tasks) end)
+
+    Process.exit(holder, :kill)
+
+    wait_until(
+      fn ->
+        {:messages, messages} = Process.info(tasks, :messages)
+        Enum.any?(messages, &match?({:"$gen_call", {^guard, _}, _}, &1))
+      end,
+      5_000,
+      "the guard's request to give the charge back"
+    )
+
+    # The guard dies there, and so does the request it made: the
+    # supervisor is killed with it in its mailbox and starts again empty.
+    stop_guard!()
+    Process.exit(tasks, :kill)
+
+    wait_until(
+      fn -> Process.whereis(Sanctum.TaskSupervisor) not in [nil, tasks] end,
+      5_000,
+      "the task supervisor started again"
+    )
+
+    start_guard!()
+
+    wait_until(
+      fn ->
+        Arca.BudgetReservations.charges(actor, budget.id) == {:ok, []} and
+          Task.Supervisor.children(Sanctum.TaskSupervisor) == []
+      end,
+      5_000,
+      "the next guard to give the dead holder's charge back"
+    )
+
+    assert held(budget) == %{in_flight: 0, slots: []}
+
+    assert %{charged: 0, cap: 1, root_execution_id: root} =
+             Arca.BudgetReservations.lookup(actor, budget.id)
+
+    assert {:ok, []} = Arca.BudgetReservations.charges(actor, budget.id)
+
+    # The budget is whole: its one slot and its one charge are taken again.
+    assert :ok = BudgetGuard.acquire(budget, "chg_next", self())
+    %{current_attempt: attempt} = Arca.Repo.get!(Arca.Schemas.Execution, root)
+
+    assert :ok =
+             Arca.BudgetReservations.charge(
+               actor,
+               budget.id,
+               %{id: "chg_next", attempt: attempt, generation: 0, holder_execution_id: nil},
+               1
+             )
+
+    :ok = BudgetGuard.release(budget.id, "chg_next")
+  end
+
   test "a release with no guard running releases directly", %{budget: budget} do
     holder = holding!(budget, ["chg_a"])
     assert held(budget) == %{in_flight: 1, slots: [{"chg_a", holder, nil, true}]}

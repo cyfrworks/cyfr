@@ -31,8 +31,12 @@ defmodule Sanctum.Authority.BudgetGuard do
   A slot taken for a call that waits (`waits: true`, `Prima.Operation`)
   is guarded with its charge's row (`acquire/4`): the holder's death
   gives the row back too, off this process, since such a call has no
-  effect left to finish and its row has no window to pass. A give-back
-  that fails is logged and leaves the row to its attempt's end
+  effect left to finish and its row has no window to pass. The slot is
+  held until that give-back has answered and is taken out after it, so a
+  guard that dies meanwhile leaves the slot to the guard that starts next,
+  which finds its holder dead and gives the row back again (the store's
+  release is idempotent). A give-back that fails, or cannot be started, is
+  logged and leaves the row to its attempt's end
   (`Arca.BudgetReservations.sweep/1`). Any other call's row stands at its
   holder's death until its window passes, so a row reclaimed is never one
   whose handler can still act.
@@ -184,9 +188,10 @@ defmodule Sanctum.Authority.BudgetGuard do
       {{budget_id, key}, refs} ->
         # A slot released directly after its holder let it go, or taken
         # again since, carries no ref of this monitor: nothing is given back.
-        case BudgetCounter.release_watched(budget_id, key, ref) do
-          {:ok, charge} -> give_back(charge)
-          :none -> :ok
+        case BudgetCounter.lookup(budget_id, key) do
+          {_holder, nil, ^ref} -> BudgetCounter.release_watched(budget_id, key, ref)
+          {_holder, charge, ^ref} -> give_back(charge, budget_id, key, ref)
+          _released_or_taken_again -> :ok
         end
 
         {:noreply, %{state | refs: refs}}
@@ -201,18 +206,22 @@ defmodule Sanctum.Authority.BudgetGuard do
   # A dead waiting holder's row, given back off this process: every charge
   # and release passes through it, and a store write has no place on that
   # path. Idempotent with the holder's own release, which a death after it
-  # finds already made.
-  defp give_back(nil), do: :ok
-
-  defp give_back({actor, reservation_id, id}) do
+  # finds already made. The slot is taken out once the give-back has
+  # answered, by the monitor it was held under: a guard that started since
+  # watches it under another, and gives the row back itself.
+  defp give_back({actor, reservation_id, id}, budget_id, key, ref) do
     Task.Supervisor.start_child(Sanctum.TaskSupervisor, fn ->
       case released(actor, reservation_id, id) do
         :ok -> :ok
         failed -> not_given_back(failed)
       end
+
+      BudgetCounter.release_watched(budget_id, key, ref)
     end)
   catch
-    :exit, reason -> not_given_back(reason)
+    :exit, reason ->
+      BudgetCounter.release_watched(budget_id, key, ref)
+      not_given_back(reason)
   end
 
   # Whatever the store does, the task logs one sentence and ends: a raise
