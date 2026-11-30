@@ -243,6 +243,14 @@ SERVICE_BOUND = MEMORY["answering"]
 # The Go service sets no GOGC and no memory limit, so its heap may grow to
 # twice what is live before a collection (Go's default, GOGC=100).
 GO_HEAP_GROWTH = 2
+# The service-bound case's measured slack, 6 MiB: with the count working its
+# growth read 25.1 to 48.4 MB on GitHub's runners (34 readings of main's and
+# pull requests' last runs, the highest on main's push run 46434590422) and
+# 25.6 to 38.4 MB in 30 rounds here, and with the count admitting everything
+# 65.5 to 83.3 MB in 12 rounds here (2026-12-01; the readings are kept in
+# /var/tmp/cyfr/native/service-bound). The line stands 8.9 MB above the
+# first's highest and 8.2 MB below the second's lowest.
+SERVICE_SLACK = 6 * 1024 * 1024
 # The service-bound case's burst: the children of one formula, in its
 # runner, each answered at once for its artifact with REFUSAL_BYTES, most
 # of the largest a host call's answer may be (Prima.HostAPI.max_answer_bytes/0).
@@ -260,16 +268,19 @@ WASM = {}
 def service_allowance():
     """What the service-bound case may raise the service's group by, over its most before the release.
 
-    What a working count lets the service hold at once is its bound and, beside it, the fetches: a read of each of
-    the children's posters and the page's, the page's read ahead and its head. Its heap may grow to GO_HEAP_GROWTH
-    times that before a collection, and once the answers are given back a count's worth of freed heap stays resident
-    until Go's scavenger returns it. About 52 MB: with the count admitting everything, the burst's 36 MB held at
-    once, doubled, pass it. The runners' own frames, their calls and credit, and their relays' queues are small
-    beside it, and the same at any count of runners.
+    What a working count lets the service hold at once is its bound, which the children's answers and the page's
+    read ahead are each asked of, and beside it the page's one fetch read and its head. Its heap may grow to
+    GO_HEAP_GROWTH times that before a collection, and once the answers are given back a count's worth of freed heap
+    stays resident until Go's scavenger returns it; SERVICE_SLACK, measured, stands above that. The runners' own
+    frames, their calls and credit, and their relays' queues are small beside it, and the same at any count of runners.
+
+    The red side rests on Go's default collector: with the count admitting everything about 36 MB is live, below the
+    line, and the case fails because the heap may double it, so a memory limit or a lower GOGC set in the service
+    needs this case measured again. The count admitting everything has been measured on this host alone, not on
+    GitHub's runners.
     """
-    held = (SERVICE_BOUND + (BURST_CHILDREN + 1) * MEMORY["fetch_read_bytes"]
-            + MEMORY["fetch_read_ahead_bytes"] + MEMORY["fetch_head_bytes"])
-    return GO_HEAP_GROWTH * held + SERVICE_BOUND
+    held = SERVICE_BOUND + MEMORY["fetch_read_bytes"] + MEMORY["fetch_head_bytes"]
+    return GO_HEAP_GROWTH * held + SERVICE_BOUND + SERVICE_SLACK
 
 
 def prerequisites(image):
@@ -939,7 +950,8 @@ def test_service_bound(stack, plane):
     allowed = service_allowance()
     print(f"service bound: the service's group held {memory.mib(idle)} ({idle} bytes) at its most before the release and "
           f"{memory.mib(peak)} ({peak} bytes) at its most after it: {peak - idle} bytes more, of the {allowed} allowed "
-          f"({GO_HEAP_GROWTH} x the count's {SERVICE_BOUND} and the fetches' reads, and a count's worth freed)",
+          f"({GO_HEAP_GROWTH} x the count's {SERVICE_BOUND}, the page's read and head, a count's worth freed and "
+          f"{SERVICE_SLACK} of measured slack)",
           flush=True)
     expect(all(closes[c["execution_id"]]["op"] == "complete" for c in [formula, web] + children),
            "every child, the formula awaiting them all and the page's reader completed",
