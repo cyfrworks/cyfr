@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cyfr/locus/keeper/guard"
 	"github.com/cyfr/locus/keeper/internal/frame"
 	"github.com/cyfr/locus/keeper/internal/home"
 	"github.com/cyfr/locus/keeper/internal/logx"
@@ -124,7 +125,11 @@ func TestARemovalEndsThePersonsWorkFirstAndLeavesAnotherPersonAlone(t *testing.T
 		t.Fatalf("%d VMs booted, want one each", len(booted))
 	}
 	vmB, vmA := booted[0], booted[1]
-	mB := k.machineOfAthanor("ath_b")
+	mA, mB := k.machineOfAthanor("ath_a"), k.machineOfAthanor("ath_b")
+	k.s.mu.Lock()
+	routeA, routeB := mA.routeID, mB.routeID
+	k.s.mu.Unlock()
+	cleared := len(k.guard.taken())
 
 	answer, before := k.removal(t, "d1", "ath_a")
 	if answer["type"] != protocol.TypeDisk || answer["state"] != protocol.DiskRemoved {
@@ -157,6 +162,15 @@ func TestARemovalEndsThePersonsWorkFirstAndLeavesAnotherPersonAlone(t *testing.T
 		t.Fatalf("another person's disk after the removal: record %s, image gone %t, packs gone %t", got,
 			gone(k.kept.ImagePath("ath_b")), gone(packsOf(k.kept, "ath_b")))
 	}
+	var clears []string
+	for _, c := range k.guard.taken()[cleared:] {
+		if c.op == guard.TypeClear {
+			clears = append(clears, c.spawnID)
+		}
+	}
+	if !slices.Contains(clears, routeA) || slices.Contains(clears, routeB) {
+		t.Fatalf("the removal withdrew the routes %v: want the person's VM's %s, never another person's %s", clears, routeA, routeB)
+	}
 	if used := k.usedNow(); used != onlyB {
 		t.Fatalf("the pool holds %d bytes after the removal, want another person's VM's %d alone", used, onlyB)
 	}
@@ -174,7 +188,8 @@ func TestARemovalEndsThePersonsWorkFirstAndLeavesAnotherPersonAlone(t *testing.T
 
 // A person's VM that is not released within the bound leaves the removal
 // marked and answered removing: from then on nothing of the person starts
-// (a place, a folder's operation, a packs request), while another person's
+// (a spawn in a place admitted before, a place, a folder's operation, a
+// packs request), while another person's
 // session starts and their VM boots; once that VM is released the keeper
 // finishes the removal by itself.
 func TestARemovalWhoseVMOutlivesItsBoundIsFinishedAtItsRelease(t *testing.T) {
@@ -184,6 +199,9 @@ func TestARemovalWhoseVMOutlivesItsBoundIsFinishedAtItsRelease(t *testing.T) {
 	k.disk(t, "ath_b", "vlt_b1")
 	k.session(t, "sa", "ath_a", "vlt_a1", nil)
 	vmA := k.guest.booted()[0]
+	// A place of the person's admitted before the removal, its spawn not
+	// yet asked.
+	k.place(t, "p-early", "ath_a")
 	gate := make(chan struct{})
 	vmA.mu.Lock()
 	vmA.killGate = gate
@@ -208,6 +226,10 @@ func TestARemovalWhoseVMOutlivesItsBoundIsFinishedAtItsRelease(t *testing.T) {
 			marked, record, gone(k.kept.ImagePath("ath_a")))
 	}
 
+	k.s.handleSpawn(k.c, k.spawnReq("early", "p-early", "vlt_a1", nil))
+	if m := k.next(t); m["type"] != "error" || m["id"] != "early" || m["code"] != protocol.CodeUnavailable {
+		t.Fatalf("a spawn claiming a place admitted before the removal answered %v", m)
+	}
 	k.s.handle(k.c, &protocol.Request{V: protocol.Version, Type: protocol.TypePlace, ID: "p2", Kind: "program", Athanor: "ath_a", Subject: "mcp_p2"})
 	if m := k.next(t); m["type"] != "error" || m["id"] != "p2" || m["code"] != protocol.CodeUnavailable {
 		t.Fatalf("a place of a person whose disk is being removed answered %v", m)
@@ -320,7 +342,8 @@ func TestARemovalKilledPartWayIsFinishedAtTheNextStart(t *testing.T) {
 }
 
 // At every step of a removal another person's session starts, their VM
-// booting for it, and keeps running: the steps hold no lock of theirs.
+// booting for it, and keeps running: the steps hold no lock of theirs. The
+// person's record stands through every step: it goes last.
 func TestEveryStepOfARemovalLeavesAnotherPersonStartingAndRunning(t *testing.T) {
 	k := newVMKeeper(t)
 	k.disk(t, "ath_a", "vlt_a1")
@@ -333,6 +356,9 @@ func TestEveryStepOfARemovalLeavesAnotherPersonStartingAndRunning(t *testing.T) 
 	others := map[string]string{}
 	k.s.removalStep = func(step string) {
 		steps = append(steps, step)
+		if recordOf(k.kept, "ath_a") == nil {
+			t.Errorf("at the step %s the person's record is gone: it goes last", step)
+		}
 		other, folder := "ath_at_"+step, "vlt_at_"+step
 		k.disk(t, other, folder)
 		id, _ := k.session(t, "s-"+step, other, folder, nil)
