@@ -115,7 +115,6 @@ defmodule Prima.Refusal do
   # The class a guest error's `type` reads as on the worker wire.
   @guest_error_classes %{
     "invalid_request" => :invalid_argument,
-    "invalid_json" => :invalid_argument,
     "tool_denied" => :forbidden,
     "action_denied" => :forbidden,
     "storage_path_denied" => :forbidden,
@@ -130,7 +129,6 @@ defmodule Prima.Refusal do
     "encoding_error" => :internal,
     "spawn_failed" => :internal,
     "dispatch_error" => :internal,
-    "unknown" => :internal,
     "task_failed" => :internal,
     "cancel_failed" => :internal,
     # A credential's refusals, by the reason a host call's guest error
