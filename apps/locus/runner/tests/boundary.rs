@@ -76,6 +76,15 @@ fn text(json: &Json) -> String {
     serde_json::to_string(json).expect("serializes")
 }
 
+/// An accept or refuse entry's JSON text: its `text` as the vector spells
+/// it, for what a parsed value cannot carry, or its `json` written out.
+fn entry(entry: &Json) -> String {
+    match entry.get("text") {
+        Some(Json::String(raw)) => raw.clone(),
+        _ => text(&entry["json"]),
+    }
+}
+
 /// The arguments `args`' text builds for `export`, its name read from the
 /// same call first, as the runner reads it; a call whose `args` is no
 /// object is refused already there, at the same place.
@@ -181,7 +190,7 @@ fn every_types_case_reads_writes_and_refuses_as_the_vector_says() {
         let export = export(&name);
         for accept in case["accept"].as_array().expect("accept") {
             let json = &accept["json"];
-            let args = format!(r#"{{"v":{}}}"#, text(json));
+            let args = format!(r#"{{"v":{}}}"#, entry(accept));
             let vals = build(&export, &args).unwrap_or_else(|f| panic!("{wit} {args}: {f:?}"));
             assert_eq!(vals.len(), 1);
             let value = accept.get("value").unwrap_or(json);
@@ -193,7 +202,7 @@ fn every_types_case_reads_writes_and_refuses_as_the_vector_says() {
             assert_eq!(&written, expected, "{wit} {args} wrote {out}");
         }
         for refuse in case["refuse"].as_array().expect("refuse") {
-            let args = format!(r#"{{"v":{}}}"#, text(&refuse["json"]));
+            let args = format!(r#"{{"v":{}}}"#, entry(refuse));
             let fault = build(&export, &args).expect_err(&args);
             let path = format!("/v{}", refuse["path"].as_str().expect("path"));
             assert_eq!(fault.kind, FaultKind::Invalid, "{wit} {args}: {fault:?}");
@@ -254,12 +263,12 @@ fn every_schemas_case_accepts_and_refuses_its_arguments() {
         }
         let export = find(component, function).expect(function);
         for accept in case["accept"].as_array().expect("accept") {
-            let args = text(&accept["json"]);
+            let args = entry(accept);
             let vals = build(&export, &args).unwrap_or_else(|f| panic!("{function} {args}: {f:?}"));
             assert_eq!(vals.len(), export.ty.params().len(), "{function} {args}");
         }
         for refuse in case["refuse"].as_array().expect("refuse") {
-            let args = text(&refuse["json"]);
+            let args = entry(refuse);
             let fault = build(&export, &args).expect_err(&args);
             assert_eq!(
                 fault.kind,
@@ -676,7 +685,7 @@ fn no_call_text_panics() {
         {
             docs.push(call(
                 &format!("t{n}"),
-                &format!(r#"{{"v":{}}}"#, text(&value["json"])),
+                &format!(r#"{{"v":{}}}"#, entry(value)),
             ));
         }
     }

@@ -124,22 +124,24 @@ impl Seen {
         })
     }
 
-    /// The metadata of each `mcp_tool.call` event, in order.
-    fn tool_events(&self) -> Vec<Value> {
+    /// Each `invoke.run` and `invoke.tool` event, in order: its name and
+    /// its metadata.
+    fn invoked(&self) -> Vec<(String, Value)> {
         self.events
             .iter()
-            .filter(|event| event["name"] == "mcp_tool.call")
-            .map(|event| event["metadata"].clone())
+            .filter(|event| ended(event, "invoke.run") || ended(event, "invoke.tool"))
+            .map(|event| {
+                let name = event["name"].as_str().unwrap_or_default().to_owned();
+                (name, event["metadata"].clone())
+            })
             .collect()
     }
 }
 
-/// Whether `line` is the event of a call of `tool_action` that ended in
-/// `status`.
-fn called(line: &Value, tool_action: &str, status: &str) -> bool {
-    line["name"] == "mcp_tool.call"
-        && line["metadata"]["tool_action"] == tool_action
-        && line["metadata"]["status"] == status
+/// Whether `line` is the event of a call of `name` (`invoke.run` or
+/// `invoke.tool`) that ended.
+fn ended(line: &Value, name: &str) -> bool {
+    line["name"] == name
 }
 
 /// The calls of `op` the attempt `job` made.
@@ -292,11 +294,11 @@ fn a_child_runs_in_its_parents_runner_announced_and_answers_its_results_json_for
                "reference": REFERENCE})
     );
     assert_eq!(
-        seen.tool_events(),
-        [
-            json!({"execution_id": job.execution_id, "tool_action": "execution.run",
-                "status": "ok"})
-        ]
+        seen.invoked(),
+        [(
+            "invoke.run".to_owned(),
+            json!({"parent_execution_id": job.execution_id})
+        )]
     );
 }
 
@@ -951,7 +953,7 @@ fn a_tool_call_its_guest_drops_whose_answer_comes_after_its_run_leaves_the_runne
 }
 
 #[test]
-fn each_child_and_tool_call_is_an_event_naming_its_run_its_action_and_its_status() {
+fn each_child_and_tool_call_is_an_event_under_the_run_that_made_it_whatever_it_answered() {
     let mut service = Service::start();
     let job = probe(
         "in-turn",
@@ -992,23 +994,28 @@ fn each_child_and_tool_call_is_an_event_naming_its_run_its_action_and_its_status
         results(&service, &job)[1],
         refused("tool_denied", "Denied by edge_only")
     );
-    let id = &job.execution_id;
-    let event = |action: &str, status: &str| json!({"execution_id": id, "tool_action": action, "status": status});
-    // A tool whose name names a server is an external call.
+    // Each call's end is an event under the execution that made it,
+    // whatever it answered.
+    let event = |name: &str| {
+        (
+            name.to_owned(),
+            json!({"parent_execution_id": job.execution_id}),
+        )
+    };
     assert_eq!(
-        seen.tool_events(),
+        seen.invoked(),
         [
-            event("execution.run", "ok"),
-            event("execution.run", "error"),
-            event("component.search", "ok"),
-            event("component.denied", "error"),
-            event("external.call", "ok"),
+            event("invoke.run"),
+            event("invoke.run"),
+            event("invoke.tool"),
+            event("invoke.tool"),
+            event("invoke.tool"),
         ]
     );
     for event in seen
         .events
         .iter()
-        .filter(|event| event["name"] == "mcp_tool.call")
+        .filter(|event| ended(event, "invoke.run") || ended(event, "invoke.tool"))
     {
         assert!(event["measurements"]["duration_ms"].is_u64(), "{event}");
     }
@@ -1301,6 +1308,65 @@ fn a_parent_stopped_while_its_child_runs_stops_the_child_which_closes_abandoned(
 }
 
 #[test]
+fn a_renewal_answered_lost_for_a_child_stops_it_and_its_children_and_its_parent_runs_on() {
+    // The one case here that waits a whole lease tick (60 s): no setting
+    // exists to shorten it. CYFR answers the middle child's renewal `lost`
+    // and every other attempt's with a lease: that child's run stops, and
+    // its own child with it, each closing abandoned; the root is answered
+    // a call that did not succeed, makes its next call and completes.
+    let mut service = Service::start();
+    let inner = json!({"ops": [{"sleep": 110_000}]});
+    let middle_ops = json!({"ops": [run("in-turn", &inner)]});
+    let mut job = probe(
+        "in-turn",
+        json!({"ops": [run("in-turn", &middle_ops), {"sleep": 1}]}),
+    );
+    job.timeout_ms = 120_000;
+    let mut middle = child(&job, "in-turn", middle_ops);
+    middle.timeout_ms = 120_000;
+    let mut grandchild = child(&job, "in-turn", inner);
+    grandchild.timeout_ms = 120_000;
+    let lost = middle.attempt.clone();
+    let mut admit = admitting(vec![middle.clone(), grandchild.clone()]);
+    service.assign(
+        &job,
+        Box::new(move |call, job| match call.op.as_str() {
+            "renew" if call.args["attempts"] == json!([lost]) => {
+                let mut renewals = serde_json::Map::new();
+                renewals.insert(lost.clone(), json!("lost"));
+                Reply::Ok(Value::Object(renewals))
+            }
+            _ => admit(call, job),
+        }),
+    );
+    let completed = waited(Duration::from_secs(100), || {
+        calls(&service, "complete", &job).first().cloned()
+    });
+    assert!(
+        completed.is_some(),
+        "the root did not complete: {:?}",
+        service.ops()
+    );
+    let last = Seen::default().last(&service);
+    assert_eq!(last["type"], "complete", "{last}");
+    assert_eq!(last["clean"], json!(false), "{last}");
+    for (stopped, sentence) in [
+        (&middle, words::LEASE_LOST),
+        (&grandchild, words::CANCELLED),
+    ] {
+        let fail = calls(&service, "fail", stopped);
+        assert_eq!(fail.len(), 1, "{:?}", service.ops());
+        assert_eq!(fail[0].args["outcome"]["abandoned"], json!(true));
+        assert_eq!(fail[0].args["outcome"]["error"], sentence);
+    }
+    assert!(!calls(&service, "renew", &job).is_empty());
+    assert!(calls(&service, "fail", &job).is_empty());
+    let results = results(&service, &job);
+    assert!(results[0].get("err").is_some(), "{results:?}");
+    assert_eq!(results[1], json!({"ok": "nothing"}));
+}
+
+#[test]
 fn a_cancelled_child_with_a_fetch_outstanding_closes_abandoned_and_its_sibling_completes() {
     let mut service = Service::start();
     let fetching = json!({"ops": [{"fetch": {"method": "get",
@@ -1527,7 +1593,7 @@ fn a_childs_close_cyfr_refuses_as_ended_before_any_cancel_fences_it_closed_and_t
     );
     let mut seen = Seen::default();
     let answered = seen.until(&service, |line| {
-        called(line, "execution.run", "error") || line["type"] == "exit"
+        ended(line, "invoke.run") || line["type"] == "exit"
     });
     // An open close would have ended the subtree here.
     assert_eq!(answered["type"], "event", "{answered}");
@@ -1648,7 +1714,7 @@ fn a_child_admitted_again_while_it_runs_is_left_as_it_is_and_the_runner_not_clea
         }),
     );
     let mut seen = Seen::default();
-    seen.until(&service, |line| called(line, "execution.run", "error"));
+    seen.until(&service, |line| ended(line, "invoke.run"));
     service.send_line(&job.cancel(&child));
     let last = seen.last(&service);
     assert_eq!(last["type"], "complete", "{last}");

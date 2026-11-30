@@ -1575,7 +1575,7 @@ impl Watcher {
 /// component, method and the host it asked for, and when it began.
 #[derive(Clone)]
 pub struct EventFields {
-    component_ref: String,
+    entry_ref: String,
     method: String,
     hostname: String,
     started: Instant,
@@ -1584,7 +1584,7 @@ pub struct EventFields {
 impl EventFields {
     pub(super) fn of(run: &Run, asked: &Asked, started: Instant) -> EventFields {
         EventFields {
-            component_ref: run.component_ref.clone(),
+            entry_ref: run.entry_ref.clone(),
             method: asked.method.clone(),
             hostname: asked.host.clone(),
             started,
@@ -1606,7 +1606,7 @@ impl EventFields {
                 ("system_time", system_time),
             ],
             metadata: vec![
-                ("component_ref", Meta::text(&self.component_ref)),
+                ("entry_ref", Meta::text(&self.entry_ref)),
                 ("method", Meta::text(&self.method)),
                 ("hostname", Meta::text(&self.hostname)),
                 ("status", status),

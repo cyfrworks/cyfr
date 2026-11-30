@@ -48,7 +48,7 @@ impl<U: Send + 'static> secrets::HostWithStore<U> for HasSelf<Guest> {
         if let Some(value) = run.fields.get(&name) {
             return Ok(Ok(value.as_str().to_owned()));
         }
-        let component = &run.component_ref;
+        let component = &run.entry_ref;
         let (reason, sentence) = if run.attached.contains(&name) {
             (
                 "disclosure_refused",

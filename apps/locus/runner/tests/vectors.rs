@@ -182,7 +182,6 @@ fn message_json(message: &Message) -> Value {
                     let value = match value {
                         control::Meta::Text(text) => Value::from(text.as_str()),
                         control::Meta::Integer(integer) => Value::from(*integer),
-                        control::Meta::Null => Value::Null,
                     };
                     ((*name).to_owned(), value)
                 })
@@ -210,7 +209,6 @@ fn event_from(json: &Value) -> control::Event {
             .map(|(field, _)| {
                 let value = match &json["metadata"][field] {
                     Value::String(text) => control::Meta::Text(text.clone()),
-                    Value::Null => control::Meta::Null,
                     number => control::Meta::Integer(n(number)),
                 };
                 (*field, value)
@@ -367,8 +365,6 @@ fn field_json(field: control::Field) -> Value {
     };
     match field {
         control::Field::Text => serde_json::json!({"type": "string"}),
-        control::Field::TextOrNull => serde_json::json!({"type": "string_or_null"}),
-        control::Field::Integer => serde_json::json!({"type": "integer"}),
         control::Field::Words(set) => serde_json::json!({"one_of": words(set)}),
         control::Field::StatusOrWords(set) => {
             serde_json::json!({"one_of": words(set), "or": "http_status"})
@@ -409,13 +405,9 @@ fn control_events_roster_and_bounds_are_the_vectors() {
 /// One event of the roster's, as a guest's call causes it.
 fn awaited() -> control::Event {
     control::Event {
-        name: "formula.await_all",
+        name: "invoke.run",
         measurements: vec![("duration_ms", 0)],
-        metadata: vec![
-            ("parent_execution_id", control::Meta::text("exec_1")),
-            ("count", control::Meta::Integer(1)),
-            ("timed_out", control::Meta::Integer(0)),
-        ],
+        metadata: vec![("parent_execution_id", control::Meta::text("exec_1"))],
     }
 }
 
@@ -583,7 +575,7 @@ fn control_any_guest_shaped_event_is_written_as_a_line_its_reader_reads_or_not_a
             0 => (
                 "http.request",
                 vec![
-                    ("component_ref", control::Meta::Text(text(&mut next))),
+                    ("entry_ref", control::Meta::Text(text(&mut next))),
                     ("method", control::Meta::Text(text(&mut next))),
                     ("hostname", control::Meta::Text(text(&mut next))),
                     ("status", control::Meta::Integer(100 + next(500))),
@@ -592,7 +584,7 @@ fn control_any_guest_shaped_event_is_written_as_a_line_its_reader_reads_or_not_a
             1 => (
                 "storage.call",
                 vec![
-                    ("component_ref", control::Meta::Text(text(&mut next))),
+                    ("entry_ref", control::Meta::Text(text(&mut next))),
                     ("action", control::Meta::Text(text(&mut next))),
                     ("status", control::Meta::text("ok")),
                 ],
@@ -1205,9 +1197,9 @@ fn assignment_json(read: &Assignment) -> Value {
         "attempt": read.attempt, "fence": read.fence, "root_execution_id": read.root_execution_id,
         "athanor_id": read.athanor_id, "actor": read.actor.value(), "authority": read.authority.value(),
         "input_digest": read.input_digest, "timeout_ms": read.timeout_ms, "deadline": read.deadline,
-        "lease_until": read.lease_until, "intercepted": read.intercepted,
+        "lease_until": read.lease_until,
         "component": {
-            "ref": read.component.reference, "type": read.component.kind, "digest": read.component.digest,
+            "ref": read.component.reference, "digest": read.component.digest,
             "declared_needs": read.component.declared_needs,
         },
     });
@@ -1251,15 +1243,14 @@ fn auth_every_assignment_read_reads_as_its_payload_or_is_refused_with_its_reason
         let read = assignment::read(s(&case["token"])).unwrap_or_else(|r| panic!("{why}: {r:?}"));
         assert_eq!(assignment_json(&read), case["payload"], "{why}");
     }
-    // Each list is taken at its bound, and refused one past it.
+    // The declared needs are taken at their bound, and refused one past it.
     let at_bound = cases(&reads["valid"], "valid").iter().any(|case| {
-        case["payload"]["intercepted"].as_array().map(Vec::len) == Some(assignment::MAX_LIST)
-            && case["payload"]["component"]["declared_needs"]
-                .as_array()
-                .map(Vec::len)
-                == Some(assignment::MAX_LIST)
+        case["payload"]["component"]["declared_needs"]
+            .as_array()
+            .map(Vec::len)
+            == Some(assignment::MAX_LIST)
     });
-    assert!(at_bound, "no valid assignment holds lists at MAX_LIST");
+    assert!(at_bound, "no valid assignment holds its needs at MAX_LIST");
     let invalid = cases(&reads["invalid"], "invalid");
     assert!(invalid.len() >= 50, "{} invalid assignments", invalid.len());
     for case in invalid {
@@ -2074,7 +2065,7 @@ impl<'de> serde::de::Visitor<'de> for NameVisitor {
 
 fn every_document_reads_as_prima_reads_it() {
     // The one reader of every JSON document the runner takes, a guest's
-    // bound for CYFR among them (its output, a formula's request, a
+    // bound for CYFR among them (its output, a child's call, a
     // storage or HTTP request), held to the documents Prima's reader is.
     let v = {
         use serde::Deserialize as _;
@@ -2283,7 +2274,7 @@ fn requests_every_fetch_end_code_answers_the_guest_in_a_type_of_its_interface() 
     use cyfr_runner::imports::http;
     let v = fixture("runner_relay.json");
     let types = fixture("guest_error.json");
-    let fetch: Vec<&str> = cases(&types["fetch_types"]["cyfr:http/fetch"], "fetch")
+    let fetch: Vec<&str> = cases(&types["fetch_types"], "fetch_types")
         .iter()
         .map(s)
         .collect();

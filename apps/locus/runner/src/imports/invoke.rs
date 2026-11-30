@@ -58,13 +58,16 @@ impl<U: Send + 'static> invoke::HostWithStore<U> for HasSelf<Guest> {
         child: Child,
     ) -> wasmtime::Result<Result<String, Error>> {
         let run = run_of(accessor);
-        let started = Instant::now();
+        let invoked = Invoked::new(&run.host, "invoke.run");
         let (call, ticket) = match first_poll_child(&run, child) {
             Ok(asked) => asked,
-            Err(refusal) => return Ok(Err(refusal)),
+            Err(refusal) => {
+                invoked.end().await;
+                return Ok(Err(refusal));
+            }
         };
         let answer = run_child(&run, call, ticket).await?;
-        called(&run.host, "execution.run", answer.is_ok(), started).await;
+        invoked.end().await;
         Ok(answer)
     }
 
@@ -75,15 +78,17 @@ impl<U: Send + 'static> invoke::HostWithStore<U> for HasSelf<Guest> {
         args_json: String,
     ) -> wasmtime::Result<Result<String, Error>> {
         let run = run_of(accessor);
-        let started = Instant::now();
-        let action_name = tool_action(&name, &action);
+        let invoked = Invoked::new(&run.host, "invoke.tool");
         let (call, ticket) = match first_poll_tool(&run, name, action, &args_json) {
             Ok(asked) => asked,
-            Err(refusal) => return Ok(Err(refusal)),
+            Err(refusal) => {
+                invoked.end().await;
+                return Ok(Err(refusal));
+            }
         };
         drop(args_json);
         let answer = tool_call(&run, call, ticket).await?;
-        called(&run.host, &action_name, answer.is_ok(), started).await;
+        invoked.end().await;
         Ok(answer)
     }
 }
@@ -498,23 +503,49 @@ async fn tool_call(
 }
 
 // The event of one tool or child call.
-async fn called(host: &crate::attempt::Host, tool_action: &str, ok: bool, started: Instant) {
-    host.event(Event {
-        name: "mcp_tool.call",
-        measurements: vec![("duration_ms", super::storage::elapsed_ms(started))],
-        metadata: vec![
-            ("execution_id", Meta::text(host.execution_id())),
-            ("tool_action", Meta::text(tool_action)),
-            ("status", Meta::text(if ok { "ok" } else { "error" })),
-        ],
-    })
-    .await;
+/// A guest's child call or tool call from its start to its end, awaited or
+/// dropped: the operator event (`invoke.run` or `invoke.tool`) its end
+/// sends, under the execution that made it. A call its guest dropped sends
+/// it from a task of its own, since a drop cannot wait.
+struct Invoked {
+    host: std::sync::Arc<crate::attempt::Host>,
+    name: &'static str,
+    started: Instant,
+    sent: bool,
 }
 
-fn tool_action(tool: &str, action: &str) -> String {
-    if tool.contains(':') {
-        "external.call".to_owned()
-    } else {
-        format!("{tool}.{action}")
+impl Invoked {
+    fn new(host: &std::sync::Arc<crate::attempt::Host>, name: &'static str) -> Invoked {
+        Invoked {
+            host: host.clone(),
+            name,
+            started: Instant::now(),
+            sent: false,
+        }
+    }
+
+    fn event(&self) -> Event {
+        Event {
+            name: self.name,
+            measurements: vec![("duration_ms", super::storage::elapsed_ms(self.started))],
+            metadata: vec![("parent_execution_id", Meta::text(self.host.execution_id()))],
+        }
+    }
+
+    async fn end(mut self) {
+        self.sent = true;
+        self.host.event(self.event()).await;
+    }
+}
+
+impl Drop for Invoked {
+    fn drop(&mut self) {
+        if self.sent {
+            return;
+        }
+        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+            let (host, event) = (self.host.clone(), self.event());
+            runtime.spawn(async move { host.event(event).await });
+        }
     }
 }

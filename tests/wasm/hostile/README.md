@@ -49,7 +49,6 @@ plays). The tests that run them are the runner crate's
 | `atomic_fence` | `hostile` | `wide_arithmetic` with one `atomic.fence`; refused for `threads` |
 | `shared_memory` | `hostile` | answers its input unchanged beside a shared memory it never touches; refused for `threads` |
 | `big_integer` | `hostile` | answers its input's length in nines: for N bytes, the N digits 99…9 |
-| `memory64` | `hostile` | answers its input unchanged beside a 64-bit memory it never touches; refused for `memory64` |
 
 ## Rebuilding
 
@@ -125,6 +124,4 @@ shared_memory.wat          sha256:52a623ee1bccd26b960707fabbc923038af06346138eb0
 shared_memory.wasm         sha256:e8dd3dff9f00d7f96904737b8846fe4010a2cd792d602362e8820b9993825a86
 big_integer.wat            sha256:0cd20e8085d0214bb7e36a42957afa20ceee4b66d87019057063e1eb06fa0e83
 big_integer.wasm           sha256:2f373e1c5403333f509f6f0f3f626242366efbc489f88bd7199b21ee93ed0011
-memory64.wat               sha256:b5d501a1ac7342b872789911be4a60f2baa438d7acf8fdaf5ad35f20c7a37905
-memory64.wasm              sha256:f4141c440d4fdfb86fc13597cf37af551b8d8984b27edf359cb64d5d44fe54b7
 ```

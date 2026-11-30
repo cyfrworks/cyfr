@@ -680,7 +680,7 @@ fn the_runner_sends_its_engine_event_and_its_storage_events_on_its_control_chann
     assert_eq!(
         storage,
         json!({"v": 1, "type": "event", "name": "storage.call", "measurements": {"duration_ms": null},
-               "metadata": {"component_ref": job.reference, "action": "exists", "status": "ok"}})
+               "metadata": {"entry_ref": job.reference, "action": "exists", "status": "ok"}})
     );
     assert_eq!(service.frame(SOON)["type"], "complete");
     assert_eq!(output(&service)["results"], json!([{"ok": {"flag": true}}]));
@@ -1275,6 +1275,18 @@ async fn the_watch_renews_every_minute_until_its_lease_lapses() {
 // The classifier, through the binary
 // ============================================================================
 
+/// A feature vector case's bytes: its file's, or its `hex`.
+fn case_bytes(case: &Value) -> Vec<u8> {
+    match (case["path"].as_str(), case["hex"].as_str()) {
+        (Some(path), None) => support::bytes(path),
+        (None, Some(hex)) => (0..hex.len())
+            .step_by(2)
+            .map(|at| u8::from_str_radix(&hex[at..at + 2], 16).expect("hex"))
+            .collect(),
+        _ => panic!("a case names a path or hex bytes: {case}"),
+    }
+}
+
 /// The feature vector's sentence `name` for the reagent of `digest`.
 fn sentence(v: &Value, name: &str, digest: &str) -> String {
     v["sentences"][name]
@@ -1291,33 +1303,29 @@ fn a_component_is_refused_for_a_feature_for_invalid_bytes_or_by_the_engines_comp
         .map(|(name, _)| *name)
         .collect();
     // Policy-refused: valid only with a feature the runner's engine
-    // refuses, each case of the vector's such feature, and memory64, which
-    // the engine refuses beside them.
-    let mut paths: Vec<String> = v["cases"]
+    // refuses, each case of the vector's such feature, by its file or its
+    // bytes.
+    let cases: Vec<&Value> = v["cases"]
         .as_array()
         .expect("the cases")
         .iter()
         .filter(|case| {
-            case["outcome"] == "component_feature_refused"
+            case["outcome"] == "reagent_feature_refused"
                 && refused.contains(&case["feature"].as_str().unwrap_or(""))
         })
-        .map(|case| case["path"].as_str().expect("a path").to_owned())
         .collect();
-    assert!(paths.len() >= 4, "{paths:?}");
-    paths.push(hostile("memory64"));
-    for path in paths {
-        let job = guest(&path, "{}");
+    assert!(cases.len() >= 8, "{cases:?}");
+    for case in cases {
+        let why = case["why"].as_str().expect("a why");
+        let mut job = guest(&test_wasm("echo"), "{}");
+        job.component = case_bytes(case);
         let (service, _frame, fail) = failed(&job);
         assert_eq!(
             fail.expect("a fail")["error"],
-            sentence(&v, "component_feature_refused", &job.digest()),
-            "{path}"
+            sentence(&v, "reagent_feature_refused", &job.digest()),
+            "{why}"
         );
-        assert_eq!(
-            service.ops(),
-            ["attach", "fetch_artifact", "fail"],
-            "{path}"
-        );
+        assert_eq!(service.ops(), ["attach", "fetch_artifact", "fail"], "{why}");
     }
     // Invalid: no WebAssembly with any feature.
     let mut job = guest(&test_wasm("echo"), "{}");
@@ -1364,7 +1372,7 @@ fn a_component_using_threads_is_refused_in_prima_s_sentence() {
         assert_eq!(frame["clean"], true, "{path}");
         assert_eq!(
             fail.expect("a fail")["error"],
-            sentence(&v, "component_feature_refused", &job.digest()),
+            sentence(&v, "reagent_feature_refused", &job.digest()),
             "{path}"
         );
     }

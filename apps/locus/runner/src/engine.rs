@@ -158,10 +158,11 @@ pub fn classify(bytes: &[u8]) -> Result<(), Unadmitted> {
 pub fn unadmitted(refusal: Unadmitted, digest: &str) -> String {
     match refusal {
         Unadmitted::FeatureRefused => format!(
-            "The component {digest} uses a WebAssembly feature this runtime does not admit: \
-             component-model async, GC, exception handling or threads."
+            "The reagent {digest} uses a WebAssembly feature this runtime does not admit: \
+             the component model's async extensions, maps or implements, GC, exception \
+             handling, threads, 64-bit memories or compact imports."
         ),
-        Unadmitted::Invalid => format!("The component {digest} is not valid WebAssembly."),
+        Unadmitted::Invalid => format!("The reagent {digest} is not valid WebAssembly."),
     }
 }
 

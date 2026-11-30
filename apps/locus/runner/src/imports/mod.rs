@@ -107,7 +107,7 @@ impl std::error::Error for Ended {}
 pub struct Run {
     pub host: Arc<Host>,
     /// The reagent's reference, which its events and sentences name.
-    pub component_ref: String,
+    pub entry_ref: String,
     /// The limits of the node the run stands on.
     pub limits: Limits,
     /// The vault fields attach answered, cleared when the run is dropped.

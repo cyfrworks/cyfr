@@ -507,7 +507,7 @@ async fn attempt(
     let budget_ms = budget_ms(assignment, now_ms());
     let imports = Arc::new(Run {
         host: host.clone(),
-        component_ref: reference.clone(),
+        entry_ref: reference.clone(),
         limits: authority.limits,
         fields,
         attached: authority.attached_fields,

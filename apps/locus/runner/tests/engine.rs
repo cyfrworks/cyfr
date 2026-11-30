@@ -73,11 +73,11 @@ fn every_component_is_classified_as_prima_classifies_it_in_prima_s_sentence() {
         let classified = engine::classify(&bytes);
         match text(&case["outcome"]) {
             "admitted" => assert_eq!(classified, Ok(()), "{why}"),
-            "component_feature_refused" => {
+            "reagent_feature_refused" => {
                 assert_eq!(classified, Err(Unadmitted::FeatureRefused), "{why}");
                 assert_eq!(
                     engine::unadmitted(Unadmitted::FeatureRefused, &digest),
-                    sentence("component_feature_refused", &digest),
+                    sentence("reagent_feature_refused", &digest),
                     "{why}"
                 );
             }

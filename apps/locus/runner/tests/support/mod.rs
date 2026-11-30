@@ -122,7 +122,6 @@ pub fn peak_kib(pid: u32) -> u64 {
 pub struct Job {
     pub execution_id: String,
     pub attempt: String,
-    pub kind: &'static str,
     pub reference: String,
     pub component: Vec<u8>,
     pub input: Vec<u8>,
@@ -133,12 +132,11 @@ pub struct Job {
     pub call_key: [u8; 32],
     pub seal_key: [u8; 32],
     /// What its assignment names beside the attempt: its athanor, service,
-    /// boot and member, and the actions its host intercepts.
+    /// boot and member.
     pub athanor: String,
     pub service: String,
     pub boot: String,
     pub member: String,
-    pub intercepted: Vec<String>,
     /// The attempt its keys name, when it is not its assignment's.
     pub keys_attempt: Option<Attempt>,
     /// The jobs of its subtree the service admitted as children, shared by
@@ -178,7 +176,6 @@ impl Job {
         Job {
             execution_id: format!("exec_test-{n}"),
             attempt: format!("att_test-{n}"),
-            kind: "reagent",
             reference: "r:local.test:0.1.0".to_owned(),
             component: bytes(path),
             input: input.as_bytes().to_vec(),
@@ -191,7 +188,6 @@ impl Job {
             service: SERVICE.to_owned(),
             boot: BOOT.to_owned(),
             member: MEMBER.to_owned(),
-            intercepted: Vec::new(),
             keys_attempt: None,
             family: Arc::new(Mutex::new(Vec::new())),
             secrets: json!({}),
@@ -287,11 +283,10 @@ impl Job {
             "root_execution_id": self.execution_id, "athanor_id": self.athanor,
             "actor": {"authenticated": true, "user_id": "usr_test"},
             "authority": self.authority,
-            "component": {"ref": self.reference, "type": self.kind, "digest": self.digest(),
-                          "declared_needs": []},
+            "component": {"ref": self.reference, "digest": self.digest(), "declared_needs": []},
             "input_digest": format!("sha256:{}", auth::sha256_hex(&self.input)),
             "timeout_ms": self.timeout_ms, "deadline": now + self.timeout_ms + 60_000,
-            "lease_until": now + 180_000, "intercepted": self.intercepted,
+            "lease_until": now + 180_000,
         });
         format!(
             "{}.{}",

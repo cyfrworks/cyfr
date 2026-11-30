@@ -146,7 +146,7 @@ fn storage_events(events: &[Value], job: &Job) -> Vec<(String, String)> {
         .iter()
         .filter(|event| event["name"] == "storage.call")
         .map(|event| {
-            assert_eq!(event["metadata"]["component_ref"], json!(job.reference));
+            assert_eq!(event["metadata"]["entry_ref"], json!(job.reference));
             assert!(event["measurements"]["duration_ms"].is_u64(), "{event}");
             (
                 event["metadata"]["action"]

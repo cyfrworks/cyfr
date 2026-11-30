@@ -2,15 +2,26 @@ package test:files;
 
 world files {
     export api: interface {
+        /// Why an operation went wrong: a reason's name, as CYFR's
+        /// refusal names it (`not_found`, `storage_denied`) or the
+        /// reagent's own (`invalid_request`), and a sentence.
+        record problem {
+            reason: string,
+            message: string,
+        }
+
         /// Why an operation did not complete.
         variant failure {
             /// Refused before anything was done: by the run's grant, or as
-            /// malformed. The sentence says why.
-            refused(string),
-            /// Begun, and failed, or perhaps done and its answer lost. The
-            /// sentence says why.
-            failed(string),
-            /// The answer would pass 256,000 bytes; narrow the request.
+            /// malformed.
+            refused(problem),
+            /// Begun, and failed.
+            failed(problem),
+            /// It may have been done; CYFR's answer was lost. Read before
+            /// writing or appending again.
+            uncertain(string),
+            /// A `search`, `grep` or `tree` answer would pass this many
+            /// bytes, more than 256,000; narrow the request.
             too-large(u64),
         }
 
@@ -22,12 +33,16 @@ world files {
 
         /// One change to a file's lines, counting from 1.
         record line-edit {
-            action: edit-action,
-            start: u32,
+            /// `replace` when none is given.
+            action: option<edit-action>,
+            /// 1 when none is given.
+            start: option<u32>,
             /// The last line replaced or deleted, inclusive; `start` when
             /// none is given.
             end: option<u32>,
-            /// The new lines for a replace or an insert.
+            /// The new lines for a replace or an insert. An insert puts
+            /// them after line `start`; `start` 0 puts them before the
+            /// first line.
             content: option<string>,
         }
 
@@ -95,21 +110,25 @@ world files {
         append-text: func(path: string, content: string) -> result<u64, failure>;
         /// Delete a file; whether there was one.
         delete: func(path: string) -> result<bool, failure>;
-        /// Apply edits to a file's lines, in order.
+        /// Apply edits to a file's lines. Every edit's lines are the
+        /// original file's: edits apply from the highest start line down,
+        /// and edits with the same start apply in the order given.
         edit: func(path: string, edits: list<line-edit>) -> result<edited, failure>;
         exists: func(path: string) -> result<bool, failure>;
-        /// The lines under `path` that contain `pattern`, in files whose
-        /// names match `include` when given, at most `max-results` (50 when
+        /// The lines under `path` that contain `pattern`, its case
+        /// ignored, in files whose own names match `include` when given, at most `max-results` (50 when
         /// none is given), each with `context-lines` around it (2 when none
         /// is given). Binary files are skipped.
         grep: func(pattern: string, path: option<string>, %include: option<string>, max-results: option<u32>, context-lines: option<u32>) -> result<matches, failure>;
-        /// The paths directly under a directory.
-        %list: func(path: string) -> result<list<string>, failure>;
+        /// The paths directly under a directory; the storage's root when
+        /// no path is given.
+        %list: func(path: option<string>) -> result<list<string>, failure>;
         /// A file's bytes, as padded base64 text.
         read: func(path: string) -> result<string, failure>;
         /// A file's lines, numbered, from `start-line` to `end-line`
         /// inclusive, counting from 1; the whole file when neither is
-        /// given.
+        /// given. When no line is shown (an empty file, or a start past
+        /// its end), `end` is `start` - 1.
         read-lines: func(path: string, start-line: option<u32>, end-line: option<u32>) -> result<lines, failure>;
         /// A file as UTF-8 text, from `offset` (0 when none is given), at
         /// most `limit` bytes.
@@ -121,9 +140,11 @@ world files {
         /// given); the whole storage when no path is given.
         tree: func(path: option<string>, depth: option<u32>) -> result<tree-view, failure>;
         /// Replace a file with bytes given as padded base64 text; answers
-        /// the bytes written.
+        /// the bytes written. Bytes that are not UTF-8 for a file whose
+        /// extension names text are refused, reason `invalid_utf8`.
         write: func(path: string, content: string) -> result<u64, failure>;
-        /// Replace a file with text.
+        /// Replace a file with text. Content that is not UTF-8 for a file
+        /// whose extension names text is refused, reason `invalid_utf8`.
         write-text: func(path: string, content: string) -> result<written, failure>;
     }
 }

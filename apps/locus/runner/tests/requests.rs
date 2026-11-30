@@ -462,7 +462,7 @@ fn a_pinned_request_is_pinned_by_cyfr_sent_naming_the_pin_and_answered_as_its_he
     assert_eq!(http.len(), 2);
     assert_eq!(
         http[0]["metadata"],
-        json!({"component_ref": job.reference, "method": "GET", "hostname": HOST,
+        json!({"entry_ref": job.reference, "method": "GET", "hostname": HOST,
                "status": 200})
     );
     assert_eq!(http[1]["metadata"]["method"], "POST");
@@ -1735,7 +1735,7 @@ fn an_attached_request_is_cyfrs_to_make_and_its_answer_opens_for_its_call_id_alo
     }
     assert_eq!(
         ran.http_events()[0]["metadata"],
-        json!({"component_ref": job.reference, "method": "POST", "hostname": HOST,
+        json!({"entry_ref": job.reference, "method": "POST", "hostname": HOST,
                "status": 201})
     );
 }

@@ -195,7 +195,7 @@ async fn operate<T>(
             name: "storage.call",
             measurements: vec![("duration_ms", elapsed_ms(started))],
             metadata: vec![
-                ("component_ref", Meta::text(&run.component_ref)),
+                ("entry_ref", Meta::text(&run.entry_ref)),
                 ("action", Meta::text(action)),
                 ("status", Meta::text(status)),
             ],

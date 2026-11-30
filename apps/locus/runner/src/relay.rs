@@ -49,8 +49,9 @@ pub const MAX_BODY_BYTES: usize = 5_242_880;
 /// The most bytes a frame's JSON spans, its length prefix excluded.
 pub const MAX_FRAME_BYTES: usize = 8 * 1024 * 1024;
 
-/// The credit a fetch starts with: one body of `MAX_BODY_BYTES`.
-pub const INITIAL_CREDIT: u64 = MAX_BODY_BYTES as u64;
+/// The credit a fetch starts with, 1 MiB: four of the keeper's 256 KiB
+/// chunks, which bounds what a fetch's inbox holds beside its head (C4).
+pub const INITIAL_CREDIT: u64 = 1_048_576;
 
 /// The most headers a fetch's answer carries, and the bounds of each.
 pub const MAX_HEADERS: usize = 128;

@@ -95,7 +95,6 @@ pub struct Event {
 pub enum Meta {
     Text(String),
     Integer(u64),
-    Null,
 }
 
 impl Meta {
@@ -371,11 +370,7 @@ fn event_members(event: &Event) -> Result<Vec<String>, Invalid> {
             .find(|(given, _)| given == name)
             .ok_or(Invalid("metadata"))?;
         let written = match (field, value) {
-            (Field::Text | Field::TextOrNull, Meta::Text(text)) => json_string(cut(text)),
-            (Field::TextOrNull, Meta::Null) => "null".to_owned(),
-            (Field::Integer, Meta::Integer(integer)) if *integer <= MAX_INTEGER => {
-                integer.to_string()
-            }
+            (Field::Text, Meta::Text(text)) => json_string(cut(text)),
             (Field::Words(words) | Field::StatusOrWords(words), Meta::Text(word))
                 if words.contains(&word.as_str()) =>
             {
@@ -400,10 +395,6 @@ fn event_members(event: &Event) -> Result<Vec<String>, Invalid> {
 pub enum Field {
     /// A string of at most `MAX_EVENT_STRING_BYTES`.
     Text,
-    /// Such a string, or null.
-    TextOrNull,
-    /// An integer of the protocol's domain.
-    Integer,
     /// One of these words.
     Words(&'static [&'static str]),
     /// An HTTP status, 100 to 599, or one of these words.
@@ -423,7 +414,7 @@ pub type Roster = (
 /// each name, its measurements (integers, each `duration_ms` in
 /// milliseconds and each `system_time` in microseconds since the epoch on
 /// the runner's clock) and its metadata, in the roster's order.
-pub const EVENTS: [Roster; 9] = [
+pub const EVENTS: [Roster; 6] = [
     (
         "engine.authority_entered",
         &[],
@@ -433,7 +424,7 @@ pub const EVENTS: [Roster; 9] = [
         "http.request",
         &["duration_ms", "system_time"],
         &[
-            ("component_ref", Field::Text),
+            ("entry_ref", Field::Text),
             ("method", Field::Text),
             ("hostname", Field::Text),
             (
@@ -446,7 +437,7 @@ pub const EVENTS: [Roster; 9] = [
         "storage.call",
         &["duration_ms"],
         &[
-            ("component_ref", Field::Text),
+            ("entry_ref", Field::Text),
             ("action", Field::Text),
             ("status", Field::Words(OK_ERROR)),
         ],
@@ -461,46 +452,14 @@ pub const EVENTS: [Roster; 9] = [
         ],
     ),
     (
-        "formula.spawn",
-        &["system_time"],
-        &[
-            ("parent_execution_id", Field::Text),
-            ("task_id", Field::Text),
-            ("component_ref", Field::Text),
-        ],
-    ),
-    (
-        "formula.await",
+        "invoke.run",
         &["duration_ms"],
-        &[
-            ("task_id", Field::Text),
-            ("status", Field::Words(&["completed", "timeout", "error"])),
-        ],
+        &[("parent_execution_id", Field::Text)],
     ),
     (
-        "formula.await_all",
+        "invoke.tool",
         &["duration_ms"],
-        &[
-            ("parent_execution_id", Field::Text),
-            ("count", Field::Integer),
-            ("timed_out", Field::Integer),
-        ],
-    ),
-    (
-        "formula.cancel",
-        &["system_time"],
-        &[
-            ("parent_execution_id", Field::Text),
-            ("task_id", Field::Text),
-        ],
-    ),
-    (
-        "formula.await_any",
-        &["duration_ms"],
-        &[
-            ("parent_execution_id", Field::Text),
-            ("winner_task_id", Field::TextOrNull),
-        ],
+        &[("parent_execution_id", Field::Text)],
     ),
 ];
 
@@ -749,9 +708,7 @@ impl Reader<'_> {
             }
         };
         match (kind, value) {
-            (Field::Text | Field::TextOrNull, Value::String(given)) => text(given),
-            (Field::TextOrNull, Value::Null) => Ok(Meta::Null),
-            (Field::Integer, _) => self.integer(field).map(Meta::Integer),
+            (Field::Text, Value::String(given)) => text(given),
             (Field::Words(words) | Field::StatusOrWords(words), Value::String(word)) => {
                 if words.contains(&word.as_str()) {
                     Ok(Meta::Text(word.clone()))
