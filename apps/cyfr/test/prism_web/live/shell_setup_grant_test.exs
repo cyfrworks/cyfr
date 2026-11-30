@@ -28,21 +28,26 @@ defmodule PrismWeb.ShellSetupGrantTest do
     File.cp_r!(Path.join([@seed, "entries", "local", "t", "canvas"]), canvas)
     File.cp_r!(Path.join(@seed, "aqua"), Path.join(seed, "aqua"))
 
-    # A shipped catalyst whose required dependency only a registry serves,
+    # A shipped reagent whose required dependency only a registry serves,
     # and a registry nothing answers at: the registry half fails at its
     # closure step.
-    foo = Path.join([seed, "components", "catalysts", "local", "foo", "1.0.0"])
+    foo = Path.join([seed, "entries", "local", "r", "foo", "1.0.0"])
     File.mkdir_p!(foo)
-    File.write!(Path.join(foo, "catalyst.wasm"), Cyfr.Test.Guests.wasm(:catalyst))
+    File.write!(Path.join(foo, "reagent.wasm"), Cyfr.Test.Guests.wasm())
+
+    for {segments, bytes} <- Cyfr.Test.Guests.wit_files() do
+      path = Path.join([foo | segments])
+      File.mkdir_p!(Path.dirname(path))
+      File.write!(path, bytes)
+    end
 
     File.write!(
       Path.join(foo, "cyfr-manifest.json"),
       Jason.encode!(%{
         "name" => "foo",
         "version" => "1.0.0",
-        "type" => "catalyst",
         "caps" => %{"egress" => %{"domains" => []}},
-        "dependencies" => %{"static" => ["catalyst:someone.elsewhere"]}
+        "dependencies" => %{"static" => ["r:someone.elsewhere"]}
       })
     )
 
