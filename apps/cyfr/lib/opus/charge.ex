@@ -11,7 +11,7 @@ defmodule Opus.Charge do
 
   The charge identity (`%{id, attempt, generation, holder_execution_id}`)
   is the loop's per dispatch; a child without one but under a known
-  attempt — a guest formula's own child, called or spawned — is given one
+  attempt — a reagent's own child, which its guest calls — is given one
   by `identify/1`: a fresh charge id, the caller's attempt, and the
   child's execution id, minted here so admission's hold barrier can name
   it. A child under no attempt at all holds the slot alone.
