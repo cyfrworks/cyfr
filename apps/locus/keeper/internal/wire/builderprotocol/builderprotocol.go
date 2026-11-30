@@ -34,6 +34,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/cyfr/locus/keeper/internal/protocol"
+	"github.com/cyfr/locus/keeper/internal/wire/locuspool"
 	"github.com/cyfr/locus/keeper/internal/wire/macenvelope"
 	"github.com/cyfr/locus/keeper/internal/wire/pathsafety"
 	"github.com/cyfr/locus/keeper/internal/wire/wirejson"
@@ -110,10 +111,6 @@ var statuses = map[string]int{
 }
 
 var unauthorizedReasons = []string{"unknown_version", "malformed", "outside_window", "bad_mac", "replayed"}
-
-// athanor is an athanor id's grammar on every Locus wire, 1 to 256 bytes
-// of printable ASCII without spaces (Prima.RunnerControl.athanor_id_pattern/0).
-var athanor = regexp.MustCompile(`\A[\x21-\x7e]{1,256}\z`)
 
 // ————— authentication —————
 
@@ -277,7 +274,7 @@ func ReadRequest(body []byte) (Request, *ReadError) {
 	}
 	var r Request
 	id, ok := wire["athanor_id"].(string)
-	if !ok || !athanor.MatchString(id) {
+	if !ok || !locuspool.AthanorID(id) {
 		return Request{}, field("invalid_field", "athanor_id")
 	}
 	r.AthanorID = id
