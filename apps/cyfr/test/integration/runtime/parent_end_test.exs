@@ -440,18 +440,18 @@ defmodule Cyfr.ParentEndTest do
     %{current_attempt: grandchild_attempt} = Arca.Repo.get!(Arca.Schemas.Execution, grandchild_id)
     assert_budget(ctx, authority, [formula_id, grandchild_id, sibling_id], children)
 
-    # The formula alone is cancelled: its child is settled with it, its
-    # slot given back by its charge, and the root's other child runs on,
-    # holding its own. The two attempts stopped inside the runner are
-    # stopped by a report of their runner's end: until then the formula's
-    # holds what it held, and the grandchild's its execution slot alone.
+    # The formula alone is cancelled: its child is settled with it, both
+    # give back their budget slots and charges at once, and the root's other
+    # child runs on, holding its own. The two attempts stopped inside the
+    # runner are stopped by a report of their runner's end: until then each
+    # holds its execution slot alone.
     assert {:ok, %{cancelled: true}} = Opus.cancel(ctx, formula_id)
     assert ended(ctx, grandchild_id) == @settled
-    assert_budget(ctx, authority, [formula_id, sibling_id], children + 1)
+    assert_budget(ctx, authority, [sibling_id], children + 2)
 
     # A late report of an exit naming them stops both attempts, each
-    # releasing what it held: the formula's slot, and the grandchild's a
-    # second time, by its charge, which gives back nothing.
+    # releasing its execution slot and its budget slot a second time, by
+    # its charge, which gives back nothing.
     %{current_attempt: formula_attempt} = Arca.Repo.get!(Arca.Schemas.Execution, formula_id)
 
     assert {200, %{"ok" => true}} =
