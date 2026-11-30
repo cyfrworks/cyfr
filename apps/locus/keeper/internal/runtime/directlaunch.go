@@ -41,6 +41,9 @@ import (
 // runs as it is.
 type DirectLauncher struct {
 	runner string
+	// start starts one runner: startDirect, but in a test that holds a start
+	// at its registration.
+	start func(id string, argv []string, env map[string]string, forget func(*directSpawn)) (*directSpawn, error)
 
 	mu    sync.Mutex
 	seq   int
@@ -50,7 +53,7 @@ type DirectLauncher struct {
 
 // NewDirectLauncher runs runner where the service names the runner program.
 func NewDirectLauncher(runner string) *DirectLauncher {
-	return &DirectLauncher{runner: runner, live: map[*directSpawn]bool{}}
+	return &DirectLauncher{runner: runner, start: startDirect, live: map[*directSpawn]bool{}}
 }
 
 // Place places every runner at once, with no memory bound.
@@ -80,8 +83,19 @@ func (d *DirectLauncher) Ask(ctx context.Context, req protocol.Request) (any, er
 // Drop has nothing to free: no place is held.
 func (d *DirectLauncher) Drop(string) {}
 
-// Close ends every runner still running, its process group killed, as the
-// role ends.
+// Close ends every runner still running, killed now through its process
+// handle even when a release's grace was running, as the role ends, and
+// returns once each has been reaped and its group signalled by its waiter:
+// no runner of its writes anything after it.
+//
+// The wait has no timer of its own, and needs none: the kill goes to the
+// runner's own process, which no change of group escapes, and its waiter
+// tells it reaped once its Wait returns, which is at the reaping, since the
+// runner's standard streams and channels are files Wait copies nothing
+// from; the waiter's one-second bound on reading the streams to their ends
+// comes after that, so Close never waits on a pipe another process holds.
+// A runner stuck in the kernel, which no kill ends, is the one case left.
+// No shipped binary compiles this (the directlaunch tag).
 func (d *DirectLauncher) Close() {
 	d.mu.Lock()
 	d.ended = true
@@ -91,12 +105,17 @@ func (d *DirectLauncher) Close() {
 	}
 	d.mu.Unlock()
 	for _, s := range live {
-		s.Release(0)
+		s.kill()
+	}
+	for _, s := range live {
+		<-s.reaped
 	}
 }
 
 // Spawn starts req's runner and answers its handle; a runner that cannot be
-// started is refused here.
+// started is refused here, and so is one whose launcher has closed: before
+// it starts, or while it started, when its runner is ended and reaped
+// before the refusal, since Close did not see it.
 func (d *DirectLauncher) Spawn(req protocol.Request) (Spawn, error) {
 	argv := req.Argv
 	if slices.Equal(argv, RunnerCommand) {
@@ -113,11 +132,17 @@ func (d *DirectLauncher) Spawn(req protocol.Request) (Spawn, error) {
 	d.seq++
 	id := "direct-" + strconv.Itoa(d.seq)
 	d.mu.Unlock()
-	s, err := startDirect(id, argv, req.Env, d.forget)
+	s, err := d.start(id, argv, req.Env, d.forget)
 	if err != nil {
 		return nil, err
 	}
 	d.mu.Lock()
+	if d.ended {
+		d.mu.Unlock()
+		s.kill()
+		<-s.reaped
+		return nil, errors.New("runtime: the direct launcher has ended")
+	}
 	d.live[s] = true
 	d.mu.Unlock()
 	return s, nil
@@ -135,12 +160,14 @@ func (d *DirectLauncher) forget(s *directSpawn) {
 type directSpawn struct {
 	id     string
 	pid    int
+	proc   *os.Process // its handle: a kill through it never reaches a pid reaped
 	home   string
 	forget func(*directSpawn)
 
 	control, relay net.Conn
 	stderr         *os.File
 	writeMu        [2]sync.Mutex // the control's writes, the relay's
+	reaped         chan struct{} // closed once the runner's process is reaped
 
 	mu          sync.Mutex
 	cond        *sync.Cond
@@ -203,8 +230,8 @@ func startDirect(id string, argv []string, env map[string]string, forget func(*d
 		os.RemoveAll(home)
 		return nil, err
 	}
-	s := &directSpawn{id: id, pid: cmd.Process.Pid, home: home, forget: forget,
-		control: controlParent, relay: relayParent, stderr: stderr}
+	s := &directSpawn{id: id, pid: cmd.Process.Pid, proc: cmd.Process, home: home, forget: forget,
+		control: controlParent, relay: relayParent, stderr: stderr, reaped: make(chan struct{})}
 	s.cond = sync.NewCond(&s.mu)
 	s.push(keeperclient.Event{Kind: keeperclient.EventSpawned, SpawnID: id, PID: s.pid})
 	s.push(keeperclient.Event{Kind: keeperclient.EventAttached, SpawnID: id})
@@ -274,6 +301,7 @@ func (s *directSpawn) read(readers *sync.WaitGroup, r io.Reader, stream byte) {
 func (s *directSpawn) wait(cmd *exec.Cmd, readers *sync.WaitGroup) {
 	_ = cmd.Wait()
 	_ = syscall.Kill(-s.pid, syscall.SIGKILL)
+	close(s.reaped)
 	ended := make(chan struct{})
 	go func() { readers.Wait(); close(ended) }()
 	select {
@@ -475,4 +503,26 @@ func (s *directSpawn) Release(graceMs int64) {
 	s.killTimer = time.AfterFunc(time.Duration(graceMs)*time.Millisecond, func() {
 		_ = syscall.Kill(-s.pid, syscall.SIGKILL)
 	})
+}
+
+// kill ends the runner now, through its process handle, which the runtime
+// refuses once the runner has been waited for: a release asked with a grace
+// has its kill brought forward, and one not yet asked is asked with none.
+// The rest of its group is its waiter's, which signals the group once the
+// runner has exited and before it is told reaped.
+func (s *directSpawn) kill() {
+	s.mu.Lock()
+	if !s.releaseAsk {
+		s.releaseAsk = true
+		if s.exited {
+			s.releaseLocked()
+			s.mu.Unlock()
+			return
+		}
+	}
+	if s.killTimer != nil {
+		s.killTimer.Stop()
+	}
+	s.mu.Unlock()
+	_ = s.proc.Kill()
 }
