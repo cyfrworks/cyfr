@@ -161,7 +161,7 @@ defmodule Locus.BuildsVectorsTest do
     assert {200, [{:health, health}]} = post(port, "health", @vectors["health_request"]["body"])
 
     vector = @vectors["lines"]["health"]
-    assert health.release == BuilderProtocol.release()
+    assert Map.keys(health) == [:toolchains]
 
     assert Map.keys(health.toolchains) |> Enum.map(&Atom.to_string/1) |> Enum.sort() ==
              Map.keys(vector["toolchains"]) |> Enum.sort()

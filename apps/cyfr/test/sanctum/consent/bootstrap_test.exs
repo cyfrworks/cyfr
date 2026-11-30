@@ -371,6 +371,51 @@ defmodule Sanctum.Consent.BootstrapTest do
       assert_shared!(ana, shared)
     end
 
+    test "a shipped component of any kind whose one need CYFR attaches binds the " <>
+           "administrator's share",
+         %{ana: ana, admin: admin} do
+      flow = "formula:local.boot-flow"
+
+      {:ok, _component} =
+        Arca.Test.UnitFixtures.ship_and_register!(ana, "formula", "local", "boot-flow", "1.0.0",
+          manifest: %{
+            "name" => "boot-flow",
+            "type" => "formula",
+            "version" => "1.0.0",
+            "publisher" => "local",
+            "needs" => %{
+              "api_key" => %{
+                "type" => "api_key:openai.com",
+                "reason" => "to call the model",
+                "fields" => ["OPENAI_API_KEY"],
+                "hosts" => ["api.openai.com"],
+                "attach" => %{
+                  "in" => "header",
+                  "name" => "Authorization",
+                  "template" => "Bearer {value}"
+                }
+              }
+            },
+            "caps" => %{"egress" => %{"domains" => ["api.openai.com"]}}
+          },
+          wasm: Cyfr.Test.Guests.wasm(:formula)
+        )
+
+      shared = share!(admin)
+
+      assert Bootstrap.run(ana) == {:ok, %{minted: [flow], revised: [], skipped: []}}
+
+      {head, vault} = model_head!(ana, flow)
+      share_id = shared.share.id
+
+      assert %{entry_id: ^share_id, scope: "share", binding_key: key} = vault
+      assert key == "#{flow}|@ingress|default"
+      assert vault.binding_digest == shared.entry.binding_digest
+
+      assert [%{share_id: ^share_id, scope: "share", lifetime_kind: "standing"}] =
+               head.vault_refs
+    end
+
     test "two of the administrator's shares that fit bind the newest", %{ana: ana, admin: admin} do
       ship_model!(ana)
       _older = share!(admin)

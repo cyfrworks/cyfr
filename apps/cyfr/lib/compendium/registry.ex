@@ -760,8 +760,12 @@ defmodule Compendium.Registry do
       when is_binary(name) do
     if component_type == "agent" do
       # An agent is a source node projected from the athanor's aqua/ tree,
-      # never a registry row; its one version is the file as it stands.
-      Compendium.AgentSource.latest_row(ctx, name)
+      # never a registry row; its one version is the file as it stands. It
+      # exists only under the local publisher, so a lookup naming another
+      # publisher names nothing.
+      if publisher in [nil, Prima.ComponentPath.default_publisher()],
+        do: Compendium.AgentSource.latest_row(ctx, name),
+        else: {:error, :not_found}
     else
       with :ok <- ProjectionReconciler.await(ctx, @root),
            do: component_latest_row(ctx, name, publisher, component_type)

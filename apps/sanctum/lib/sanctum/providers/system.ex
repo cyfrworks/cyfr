@@ -34,6 +34,7 @@ defmodule Sanctum.Providers.System do
 
   alias Sanctum.Context
   require Logger
+  require Sanctum.Consent.Components
 
   # The status scopes are derived from the provider roster, with "all".
   defp scope_enum, do: ["all"] ++ service_scopes()
@@ -102,7 +103,7 @@ defmodule Sanctum.Providers.System do
             [
               Arg.new("component_ref", :string,
                 description:
-                  "For list: preview available tools as seen by this component (e.g. 'formula:local.my-agent:0.1.0'). A formula sees its in-chain plane; other types see the full list."
+                  "For list: preview available tools as seen by this component (e.g. 'formula:local.my-agent:0.1.0'). A component whose manifest declares caps.tools sees its in-chain plane; any other sees the full list."
               )
             ],
             kind: :read,
@@ -111,7 +112,7 @@ defmodule Sanctum.Providers.System do
           )
         ],
         description:
-          "Discover available MCP tools and their schemas. Optionally pass a component_ref to see the filtered view for that component (formulas see their in-chain plane).",
+          "Discover available MCP tools and their schemas. Optionally pass a component_ref to see the filtered view for that component (one that declares caps.tools sees its in-chain plane).",
         title: "Tools"
       ),
       Operation.tool(
@@ -200,7 +201,7 @@ defmodule Sanctum.Providers.System do
         {:ok, %{tools: all_tools}}
 
       component_ref when is_binary(component_ref) ->
-        handle_tools_list_for(all_tools, component_ref)
+        handle_tools_list_for(ctx, all_tools, component_ref)
     end
   end
 
@@ -341,21 +342,66 @@ defmodule Sanctum.Providers.System do
   # Tools List Filtering
   # ============================================================================
 
-  defp handle_tools_list_for(tools, component_ref) do
-    case Prima.ComponentRef.parse(component_ref) do
-      {:ok, %{type: "formula"}} ->
+  # The in-chain plane is the view of a component that calls tools from
+  # inside a running chain, which is what declaring `caps.tools` asks
+  # for, whatever its kind. The fact is the stored manifest of the row the
+  # reference names (its version, or the newest): a reference the athanor
+  # holds no row for has no view to preview, and a store that cannot
+  # answer is never read as a component that declares nothing.
+  defp handle_tools_list_for(ctx, tools, component_ref) do
+    with {:ok, parsed} <- parse_component_ref(component_ref),
+         {:ok, row} <- referenced_row(ctx, parsed, component_ref),
+         {:ok, manifest} <- referenced_manifest(row, component_ref) do
+      if declares_tools?(manifest) do
         filtered = Sanctum.Catalog.in_chain_view(tools)
         {:ok, %{tools: filtered, component_ref: component_ref, filtered: true}}
-
-      {:ok, %{type: type}} ->
-        # Only formulas have an in-chain plane to narrow to — return full list
+      else
         {:ok,
-         %{tools: tools, component_ref: component_ref, component_type: type, filtered: false}}
-
-      {:error, reason} ->
-        {:error, "Invalid component_ref: #{reason}"}
+         %{
+           tools: tools,
+           component_ref: component_ref,
+           component_type: parsed.type,
+           filtered: false
+         }}
+      end
     end
   end
+
+  defp parse_component_ref(component_ref) do
+    case Prima.ComponentRef.parse(component_ref) do
+      {:ok, parsed} -> {:ok, parsed}
+      {:error, reason} -> {:error, "Invalid component_ref: #{reason}"}
+    end
+  end
+
+  defp referenced_row(ctx, parsed, component_ref) do
+    case Sanctum.Consent.Components.get_component(
+           ctx,
+           parsed.name,
+           parsed.version,
+           parsed.namespace,
+           parsed.type
+         ) do
+      {:ok, row} ->
+        {:ok, row}
+
+      {:error, outage} when Sanctum.Consent.Components.is_outage(outage) ->
+        {:error, {:unavailable, "Components"}}
+
+      {:error, _not_held} ->
+        {:error, {:not_found, {:component, component_ref}}}
+    end
+  end
+
+  defp referenced_manifest(row, component_ref) do
+    case Prima.Manifest.decode_strict(Map.get(row, :manifest)) do
+      {:ok, manifest} -> {:ok, manifest}
+      {:error, :malformed_manifest} -> {:error, {:corrupt, {:manifest, component_ref}}}
+    end
+  end
+
+  defp declares_tools?(%{"caps" => %{"tools" => [_ | _]}}), do: true
+  defp declares_tools?(_manifest), do: false
 
   # ============================================================================
   # Health Checks

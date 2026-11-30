@@ -183,6 +183,27 @@ defmodule CyfrWeb.EndpointParsersTest do
     end
   end
 
+  describe "a JSON body with a repeated member" do
+    test "is refused 400 at every route but /mcp, before the route runs, at any depth" do
+      paths = CyfrWeb.Router.__routes__() |> Enum.map(& &1.path) |> Enum.uniq()
+
+      for path <- paths,
+          not mcp?(path),
+          body <- [~s({"a":1,"a":1}), ~s({"x":[{"b":{"a":1,"a":2}}]})] do
+        conn = request(:post, concrete(path), body, "application/json")
+
+        {400, _headers, sent} = assert_error_sent(400, fn -> call(conn) end)
+
+        assert Jason.decode!(sent) == %{
+                 "errors" => %{"detail" => Plug.Conn.Status.reason_phrase(400)}
+               },
+               "POST #{path} answered #{sent}"
+
+        _ = bytes_read()
+      end
+    end
+  end
+
   describe "on a real connection" do
     setup do
       {:ok, server} =
@@ -358,6 +379,24 @@ defmodule CyfrWeb.EndpointParsersTest.MCPTest do
       assert conn.status == 200
       assert get_resp_header(conn, "connection") == []
       assert bytes_read() == byte_size(body)
+    end
+
+    test "is refused a body with a repeated member, at any depth, -32700 with a null id" do
+      body = json_body("tools/list", %{})
+
+      for repeated <- [
+            String.replace(body, ~s("id":2), ~s("id":2,"id":3)),
+            String.replace(body, ~s("name":"test"), ~s("name":"test","name":"test"))
+          ] do
+        assert repeated != body
+
+        conn = repeated |> mcp() |> put_req_header("mcp-method", "tools/list") |> call()
+
+        assert conn.status == 400, "answered #{conn.status}: #{conn.resp_body}"
+
+        assert %{"id" => nil, "error" => %{"code" => code}} = Jason.decode!(conn.resp_body)
+        assert code == Message.error_code(:parse_error)
+      end
     end
   end
 

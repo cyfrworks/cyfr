@@ -170,17 +170,25 @@ defmodule PrismWeb.AquaLive do
 
   @grant_gone "That grant is no longer there: reload the page to see your grants as they stand."
 
+  # The button pressed says what its grant is for: a source's own (the
+  # banner's Grant again, Aqua's grant line) sends `source`, a brain's
+  # (its setup step, its key) does not. A component can be both, so the
+  # ref alone cannot tell.
+  #
   # The banner's Grant again names the grant its row compared: opened by
   # that grant's label, so a grant under a name of its own is given again,
   # never a second one beside it.
   @impl true
-  def handle_event("open_consent", %{"ref" => ref, "profile" => profile_id}, socket)
+  def handle_event("open_consent", %{"ref" => ref, "profile" => profile_id} = params, socket)
       when is_binary(ref) and ref != "" and is_binary(profile_id) and profile_id != "" do
     case PrismWeb.Ops.call_tool(socket, "profile/list", %{"ref" => ref}) do
       {:ok, %{profiles: profiles}} ->
         case Enum.find(profiles, &(&1[:id] == profile_id)) do
-          %{label: label} when is_binary(label) -> {:noreply, ask_grant(socket, ref, label)}
-          _gone -> {:noreply, put_flash(socket, :error, @grant_gone)}
+          %{label: label} when is_binary(label) ->
+            {:noreply, ask_grant(socket, ref, source?(params), label)}
+
+          _gone ->
+            {:noreply, put_flash(socket, :error, @grant_gone)}
         end
 
       {:error, reason} ->
@@ -189,8 +197,9 @@ defmodule PrismWeb.AquaLive do
     end
   end
 
-  def handle_event("open_consent", %{"ref" => ref}, socket) when is_binary(ref) and ref != "" do
-    {:noreply, ask_grant(socket, ref)}
+  def handle_event("open_consent", %{"ref" => ref} = params, socket)
+      when is_binary(ref) and ref != "" do
+    {:noreply, ask_grant(socket, ref, source?(params))}
   end
 
   def handle_event("setup_tick", %{"provider" => provider}, socket) when is_binary(provider) do
@@ -210,8 +219,9 @@ defmodule PrismWeb.AquaLive do
     do: {:noreply, assign(socket, :setup_toggled, open != "true")}
 
   # The grant for `ref`, asked in the page's system layer, whose sheet
-  # binds the key; a walk that cannot be read is said instead.
-  defp ask_grant(socket, ref, label \\ nil) do
+  # binds the key; a walk that cannot be read is said instead. The prompt
+  # keeps whether it consents a source or grants a brain.
+  defp ask_grant(socket, ref, source?, label \\ nil) do
     seq = socket.assigns.prompt_seq + 1
     id = "grant-#{seq}"
     socket = assign(socket, :prompt_seq, seq)
@@ -219,7 +229,7 @@ defmodule PrismWeb.AquaLive do
     case SystemLayer.grant_prompt(socket, id, ref, if(label, do: [label: label], else: [])) do
       {:ok, prompt} ->
         SystemLayer.show(prompt)
-        assign(socket, :grant_prompt, {id, ref})
+        assign(socket, :grant_prompt, {id, ref, source?})
 
       {:error, reason} ->
         put_flash(socket, :error, "Cannot ask for this grant: #{error_message(reason)}")
@@ -233,14 +243,14 @@ defmodule PrismWeb.AquaLive do
   # The grant this page asked for. Granted, the model got its key: the
   # kept catalogue predates the key, so it is dropped before the re-read —
   # a key bound here shows in the picker now, not when the entry lapses.
-  # The same prompt binds a model's key and re-consents a formula whose
+  # The same prompt binds a model's key and re-consents a source whose
   # closure moved, so what it says names what was consented. A refused
   # commit leaves the prompt open; anything else ended it.
   @impl PrismWeb.SystemLayer.Hook
-  def system_layer_report(id, outcome, %{assigns: %{grant_prompt: {id, ref}}} = socket) do
+  def system_layer_report(id, outcome, %{assigns: %{grant_prompt: {id, ref, source?}}} = socket) do
     case outcome do
       :confirmed ->
-        {:noreply, socket |> assign(:grant_prompt, nil) |> granted(ref)}
+        {:noreply, socket |> assign(:grant_prompt, nil) |> granted(ref, source?)}
 
       {:refused, reason} when reason != :invalid_prompt ->
         {:noreply, socket}
@@ -353,16 +363,15 @@ defmodule PrismWeb.AquaLive do
 
   # A brain's grant is answered by its one `models` call, which also fills
   # the picker for that brain (`answered/3`): the catalogue is not asked
-  # again, which would ask the same brain a second time.
-  defp granted(socket, ref) do
+  # again, which would ask the same brain a second time. A source was
+  # consented.
+  defp granted(socket, ref, source?) do
     PrismWeb.ModelCatalog.forget(socket.assigns.context.athanor_id)
 
     socket =
-      case ref do
-        "formula:local." <> name -> consented(socket, name)
-        "agent:local." <> name -> consented(socket, name)
-        brain -> ask_models(socket, brain)
-      end
+      if source?,
+        do: consented(socket, short_ref(ref)),
+        else: ask_models(socket, ref)
 
     socket
     |> load_section(:agents)
@@ -981,9 +990,10 @@ defmodule PrismWeb.AquaLive do
   end
 
   @doc """
-  What the athanor's consent status says: one row per formula or agent
-  whose consent no longer answers or leaves out actions it asks for, each
-  with its Grant again, which opens its grant, or —
+  What the athanor's consent status says: one row per agent, or local
+  component that declares dependencies or tools, whose consent no longer
+  answers or leaves out actions it asks for, each with its Grant again,
+  which opens its grant, or —
   when the status could not be read — one line that says so and offers
   nothing to press, so an outage never reads as "all consents current".
   """
@@ -1025,6 +1035,7 @@ defmodule PrismWeb.AquaLive do
         phx-click="open_consent"
         phx-value-ref={row.ref}
         phx-value-profile={row.profile_id}
+        phx-value-source="true"
         class="shrink-0 rounded bg-amber-700 hover:bg-amber-600 px-2 py-1 text-[11px] font-medium text-white"
       >
         Grant again
@@ -1628,9 +1639,15 @@ defmodule PrismWeb.AquaLive do
 
   defp down_line(_agent, _providers), do: nil
 
-  defp short_ref("formula:local." <> name), do: name
-  defp short_ref("agent:local." <> name), do: name
-  defp short_ref(ref), do: ref
+  defp source?(params), do: params["source"] == "true"
+
+  # A local source, an agent or a component of any kind, by its name.
+  defp short_ref(ref) do
+    case String.split(ref, ":local.", parts: 2) do
+      [_kind, name] -> name
+      _published -> ref
+    end
+  end
 
   # The soul is read and its brain is not connected: the setup is the
   # page's first step.

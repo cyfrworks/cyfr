@@ -57,7 +57,7 @@ defmodule Sanctum.ProseErrorInventoryTest do
     {"apps/sanctum/lib/sanctum/providers/system.ex", "Sanctum.Providers.System.handle_status/2"} =>
       1,
     {"apps/sanctum/lib/sanctum/providers/system.ex",
-     "Sanctum.Providers.System.handle_tools_list_for/2"} => 1,
+     "Sanctum.Providers.System.parse_component_ref/1"} => 1,
     {"apps/sanctum/lib/sanctum/providers/system.ex", "Sanctum.Providers.System.send_webhook/2"} =>
       2,
     {"apps/sanctum/lib/sanctum/providers/tincture_visibility.ex",

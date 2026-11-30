@@ -61,7 +61,7 @@ defmodule Opus.Feeds do
 
   ## The envelope
 
-  A run's output, a catalyst's or a formula's alike, is an envelope: a
+  A run's output, whatever the component's kind, is an envelope: a
   JSON object of exactly `status` (an integer) and `data`, or an object
   holding `error` (with `status` optional). A feed's result is the `data`
   of an envelope whose `status` is 200 to 299, and the binding's result

@@ -5,6 +5,8 @@ package cmd
 
 import (
 	"context"
+	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -207,6 +209,76 @@ func TestRunInput_NotAnObjectIsRefusedInWords(t *testing.T) {
 		if srv.count() != 0 {
 			t.Fatalf("--input %s still asked the server %d times", input, srv.count())
 		}
+	}
+}
+
+// An --input with a member repeated in any object is refused, naming the
+// member, before anything is asked of the server: the same text the
+// server's body parser refuses.
+func TestRunInput_RepeatedMemberIsRefused(t *testing.T) {
+	for input, pointer := range map[string]string{
+		`{"a":1,"a":1}`:                   "/a",
+		`{"x":[{"b":{"a":1,"a":2}}]}`:     "/x/0/b/a",
+		`{"k/~":{},"k/~":{}}`:             "/k~1~0",
+		`{"a":{"b":1},"c":{"b":1,"b":1}}`: "/c/b",
+	} {
+		forgetRunFlags(t)
+		srv := newCLIServer(t, "")
+		_, err := runCLI(t, srv, "run", "reagent:local.math:0.1.0", "--input", input)
+		if err == nil || err.Error() != "Invalid JSON input: repeated member at "+pointer {
+			t.Fatalf("--input %s answered %v", input, err)
+		}
+		if srv.count() != 0 {
+			t.Fatalf("--input %s still asked the server %d times", input, srv.count())
+		}
+	}
+
+	forgetRunFlags(t)
+	srv := newCLIServer(t, "")
+	if _, err := runCLI(t, srv, "run", "reagent:local.math:0.1.0", "--input", `{"a":1} {}`); err == nil {
+		t.Fatalf("--input with text after its object was accepted")
+	}
+}
+
+// An --input integer past 2^53 reaches the server as written.
+func TestRunInput_NumbersCrossExactly(t *testing.T) {
+	forgetRunFlags(t)
+	var mu sync.Mutex
+	var bodies [][]byte
+	srv := &cliServer{}
+	srv.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		mu.Lock()
+		bodies = append(bodies, raw)
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		io.WriteString(w, `{"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"{}"}]}}`)
+	}))
+	t.Cleanup(srv.Close)
+
+	input := `{"n":9007199254740993,"m":[-9223372036854775808,18446744073709551615],"f":0.1}`
+	if _, err := runCLI(t, srv, "run", "reagent:local.math:0.1.0", "--input", input); err != nil {
+		t.Fatalf("cyfr run: %v", err)
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(bodies) != 1 {
+		t.Fatalf("asked the server %d times, want once", len(bodies))
+	}
+	var req struct {
+		Params struct {
+			Arguments struct {
+				Input json.RawMessage `json:"input"`
+			} `json:"arguments"`
+		} `json:"params"`
+	}
+	if err := json.Unmarshal(bodies[0], &req); err != nil {
+		t.Fatalf("unreadable request %s: %v", bodies[0], err)
+	}
+	want := `{"f":0.1,"m":[-9223372036854775808,18446744073709551615],"n":9007199254740993}`
+	if got := string(req.Params.Arguments.Input); got != want {
+		t.Fatalf("sent input %s, want %s", got, want)
 	}
 }
 

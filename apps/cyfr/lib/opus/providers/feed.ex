@@ -89,7 +89,7 @@ defmodule Opus.Providers.Feed do
             Arg.new("reference", :string,
               required: true,
               description:
-                "bind: the catalyst or formula, versionless; its installed version is pinned"
+                "bind: the catalyst, reagent or formula, versionless; its installed version is pinned"
             ),
             Arg.new("profile_id", :string,
               required: true,

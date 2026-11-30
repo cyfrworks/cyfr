@@ -63,6 +63,20 @@ defmodule PrismWeb.AquaLiveConsentStatusTest do
     refute html =~ "Consent status unavailable"
   end
 
+  # The status lists a local component that declares dependencies or tools
+  # whatever its kind (`Compendium.local_source_refs/1`): each is named
+  # by its name.
+  test "a stale local component of any kind is named by its name" do
+    for ref <- ["reagent:local.uses-remote", "catalyst:local.uses-remote"] do
+      {html, sentence} = warning(ref, :stale, %{})
+
+      assert [~s(What uses-remote uses changed since this athanor consented) <> _] = sentence
+
+      button = ~s(button[phx-click="open_consent"][phx-value-ref="#{ref}"])
+      assert texts(html, button) == ["Grant again"]
+    end
+  end
+
   # A grant that answers for its source but left actions out says which,
   # in the words each is declared with, that a call to one is refused, and
   # how to add them: the boxes the sheet marks; never that the athanor
