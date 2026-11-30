@@ -2209,6 +2209,7 @@ defmodule Cyfr.Boundaries do
     "Sanctum.Vault" => [destination_matches?: 3, disclosed?: 2],
     "Sanctum.Vault.OAuthGrant" => [complete: 3, redirect_uri: 0],
     "Sanctum.VaultReader" => [
+      disclosed?: 2,
       fetch: 3,
       oauth_token: 4,
       revisions: 2,

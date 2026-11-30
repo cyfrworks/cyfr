@@ -138,6 +138,7 @@ defmodule Prima.Refusal do
     "destination_mismatch" => :forbidden,
     "scope_not_attenuable" => :forbidden,
     "disclosure_refused" => :forbidden,
+    "credential_holder" => :forbidden,
     "not_offered" => :forbidden,
     "owner_not_standing" => :forbidden,
     "provider_mismatch" => :invalid_argument,
@@ -1114,6 +1115,15 @@ defmodule Prima.Refusal do
   # provider the need asked for, the instant a cap resets — which the
   # reason keeps and the sentence never names.
   defp row(reason) when is_map_key(@credential, reason), do: Map.fetch!(@credential, reason)
+
+  # A run that can read its credential runs no component, itself included,
+  # and calls no tool (`Prima.Authority.credential_holder?/2`); a guest
+  # error of the same name reads as it.
+  defp row(:credential_holder),
+    do:
+      {:forbidden,
+       "A component that can read its credential runs no component, itself included, " <>
+         "and calls no tool."}
 
   defp row({:provider_mismatch, _provider}), do: Map.fetch!(@credential, :provider_mismatch)
   defp row({:connection_cap, _reset_at}), do: Map.fetch!(@credential, :connection_cap)

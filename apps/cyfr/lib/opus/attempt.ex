@@ -242,6 +242,7 @@ defmodule Opus.Attempt do
                 held_invoke: false,
                 ended_by_caller: false,
                 secrets: %{},
+                disclosed: false,
                 tokens: [],
                 attached: [],
                 nonces: %{}
@@ -265,7 +266,11 @@ defmodule Opus.Attempt do
   @typedoc """
   What a run's guest's children, catalog tools and attached requests are
   decided under: the context its guest's calls run in, the run's
-  authority, its component's reference, its root, the admission decision
+  authority, whether a credential was disclosed to it (Sanctum's word at
+  attach that the entry its edge binds is disclosed, or a token dispensed
+  to it since; once true it stays true, and
+  `Prima.Authority.credential_holder?/2` reads it), its
+  component's reference, its root, the admission decision
   its row was started under (`call_id`, the parent call of every call its
   guest makes; nil when none was recorded), the declared needs and
   activation digest the resolver gave its component, the delegation
@@ -275,6 +280,7 @@ defmodule Opus.Attempt do
   @type chain :: %{
           ctx: Context.t(),
           authority: Authority.t(),
+          disclosed: boolean(),
           component_ref: String.t(),
           root_execution_id: String.t(),
           call_id: String.t() | nil,
@@ -466,7 +472,11 @@ defmodule Opus.Attempt do
   (CYFR attaches their value to the requests the guest names a connection
   on), and neither does an edge that grants none: each answers an empty
   map. An edge whose binding scope is none of these closes the run
-  `setup_required`, never read as an entry of its own.
+  `setup_required`, never read as an entry of its own. The attach also
+  keeps Sanctum's word on whether the athanor's own entry the edge binds
+  is disclosed, an OAuth edge naming only scopes included
+  (`Sanctum.VaultReader.disclosed?/2`), which decides whether its guest
+  may run children and call tools (`Prima.Authority.credential_holder?/2`).
 
   The first attach unseals the edge while its consent is still the
   profile's head, holds a disclosed binding to its lifetime (a `once`
@@ -527,7 +537,8 @@ defmodule Opus.Attempt do
     refused in its reply.
   - `{:oauth_token, provider}` dispenses a token from the edge's vault
     resource, charged to the node's `oauth:` rate and added to the masking
-    set before it is answered: `{:ok, token}`, or
+    set before it is answered, and from then on the run holds a readable
+    credential (`t:chain/0`'s `disclosed`): `{:ok, token}`, or
     `{:error, {:guest_error, "oauth_error", sentence}}` naming the shape of
     what went wrong, never the material involved.
   - `{:take_rate, bucket}` takes one request from the node's consented rate
@@ -1192,7 +1203,7 @@ defmodule Opus.Attempt do
   # claim and audits nothing again.
   defp unseal(state, caller) do
     case fetch_secrets(state) do
-      {:ok, secrets} ->
+      {:ok, secrets, disclosed} ->
         StepSpans.guest_started(state.close.step_spans)
         audit_dispensed(state, caller.runner, secrets)
 
@@ -1201,6 +1212,7 @@ defmodule Opus.Attempt do
            state
            | claimed_by: caller.runner,
              secrets: secrets,
+             disclosed: disclosed,
              run_deadline: run_deadline(state)
          }}
 
@@ -1227,7 +1239,7 @@ defmodule Opus.Attempt do
           else: {:setup_required, :consent_moved}
 
       _ ->
-        {:ok, %{}}
+        {:ok, %{}, false}
     end
   rescue
     exception -> {:raised, Close.exception_message(exception, __STACKTRACE__)}
@@ -1240,13 +1252,16 @@ defmodule Opus.Attempt do
   # names a connection on, and the run goes on with nothing handed
   # over. A key or bundle edge of the athanor's own entry has its fields
   # read here; an OAuth edge that names only scopes reads none, its token
-  # flowing through the dispense call under those scopes.
+  # flowing through the dispense call under those scopes, and Sanctum
+  # answers from the entry's metadata whether it is disclosed. Either way
+  # the answer carries that word beside what is handed over: only the
+  # athanor's own disclosed entry is held readable by the run.
   # An anonymous caller is refused at attach on either, as the vault
   # reader refuses it on a field read. A scope this list does not name
   # discloses nothing and closes the run: it is never read as the
   # athanor's own entry.
-  defp disclosed(_state, %{provided: %{values: values}}), do: {:ok, values}
-  defp disclosed(_state, %{scope: "share"}), do: {:ok, %{}}
+  defp disclosed(_state, %{provided: %{values: values}}), do: {:ok, values, false}
+  defp disclosed(_state, %{scope: "share"}), do: {:ok, %{}, false}
   defp disclosed(state, %{scope: "athanor"} = vault), do: own_disclosed(state, vault)
   defp disclosed(_state, _unknown_scope), do: {:setup_required, :connection_not_granted}
 
@@ -1254,8 +1269,8 @@ defmodule Opus.Attempt do
     cond do
       reads_fields?(vault) ->
         case Sanctum.VaultReader.fetch(close.ctx, vault, dispense_use(state)) do
-          {:ok, secrets} -> {:ok, secrets}
-          {:error, :disclosure_refused} -> {:ok, %{}}
+          {:ok, secrets} -> {:ok, secrets, true}
+          {:error, :disclosure_refused} -> {:ok, %{}, false}
           {:error, reason} -> {:setup_required, reason}
         end
 
@@ -1263,7 +1278,7 @@ defmodule Opus.Attempt do
         {:setup_required, :anonymous_denied}
 
       true ->
-        {:ok, %{}}
+        {:ok, %{}, Sanctum.VaultReader.disclosed?(close.ctx, vault)}
     end
   end
 
@@ -1443,6 +1458,7 @@ defmodule Opus.Attempt do
     chain = %{
       ctx: state.ctx,
       authority: state.authority,
+      disclosed: state.disclosed,
       component_ref: state.component_ref,
       root_execution_id: state.root_execution_id,
       call_id: state.call_id,
@@ -1802,7 +1818,9 @@ defmodule Opus.Attempt do
     case resolve_token(state, provider) do
       {:ok, token} ->
         token_request(state, provider, start_time, %{status: :ok})
-        {{:ok, token}, %{state | tokens: [token | state.tokens]}}
+        # A run handed a token holds a readable credential from then on,
+        # whatever its entry was at attach.
+        {{:ok, token}, %{state | tokens: [token | state.tokens], disclosed: true}}
 
       {:error, reason} ->
         message = refusal_message(reason)

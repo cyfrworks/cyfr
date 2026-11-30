@@ -28,7 +28,7 @@
     "renew": "idempotent",
     "complete": "outcome",
     "fail": "outcome",
-    "push_deltas": "batch",
+    "push_deltas": "never",
     "oauth_token": "never",
     "take_rate": "never",
     "fetch_artifact": "idempotent",
@@ -3126,18 +3126,15 @@
       "posted": 2
     },
     {
-      "why": "a second lost answer is lost: a batch call",
+      "why": "a lost answer to an emit is uncertain, asked once: an event CYFR may have pushed is never pushed again",
       "callback": "push_deltas",
       "answers": [
         {
           "status": null
-        },
-        {
-          "status": null
         }
       ],
-      "outcome": "lost",
-      "posted": 2
+      "outcome": "uncertain",
+      "posted": 1
     },
     {
       "why": "a second lost answer is lost: a keyed call",

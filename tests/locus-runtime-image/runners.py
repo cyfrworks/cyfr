@@ -37,8 +37,9 @@ scrubbed, the container's CPU flat).
   runs: nothing under its keys reaches the control plane and the service
   never ran it.
 - An abandoned stream (the control plane stops answering `push_deltas`)
-  is asked once more as the same batch, then lost; the runner is tainted
-  and ended after the attempt closes.
+  posts each emit once and never again, since CYFR may have pushed it,
+  and the runner answers each uncertain; the runner is tainted and ended
+  after the attempt closes.
 - A tainted runner is counted, never reassigned, and its process is gone
   before the next assignment for its athanor takes a fresh one.
 - Taking a fresh runner from the pool is quick: its queue age, from the
@@ -227,6 +228,8 @@ SHIPPED_PATHS = {
     "openrouter": ("/api/v1/models", "/api/v1/chat/completions"),
 }
 STUB_KEY = {"STUB_API_KEY": "sk-locus-runtime-image-test"}
+# The step stub's events in the order its chat emits them: four text deltas, its usage and its stop.
+STUB_EVENTS = ["text.delta"] * 4 + ["usage", "stop"]
 # A runner's first attach, bounded for a loaded host.
 BOOT_S = 60
 # The runtime role's own memory and the release's shared figures
@@ -1246,13 +1249,23 @@ def test_abandoned_stream(stack, plane):
     gone = wait_gone(stack, runner, stack.release_grace_ms / 1000 + 10, "the tainted runner's process to be gone")
     samples = sampler.stop()
 
+    # The stub's events in the order it emits them, each its own emit: an
+    # emit whose answer is lost is never posted again, so each crosses once.
     pushes = plane.seen("push_deltas", attempt["execution_id"])
-    batches = [json.dumps(p["args"]["deltas"], sort_keys=True) for p in pushes]
-    pairs = all(batches[i] == batches[i + 1] for i in range(0, len(batches) - 1, 2))
+    events = [[json.loads(d["event"])["type"] for d in p["args"]["deltas"]] for p in pushes]
     nonces = {p["caller"]["nonce"] for p in pushes}
-    expect(len(pushes) >= 2 and len(pushes) % 2 == 0 and pairs and len(nonces) == len(pushes),
-           f"detection: each of the {len(pushes) // 2} batches was pushed twice as the same batch under fresh nonces, then lost", batches)
+    expect(events == [[e] for e in STUB_EVENTS] and len(nonces) == len(pushes),
+           f"detection: each of the stub's {len(STUB_EVENTS)} events was pushed once, in its own batch under a nonce of its own, "
+           f"and never again", events)
     expect(all(p["answered"] == "dropped" for p in pushes), "detection: none of them was answered", pushes)
+    # The runner logs the first call of an attempt that ended uncertain and,
+    # at its end, how many more did: every emit was answered uncertain.
+    logs = stack.logs()
+    uncertain = [f"{attempt['execution_id']}'s push_deltas ended uncertain",
+                 f"{attempt['execution_id']} logged a call that ended lost or uncertain {len(STUB_EVENTS) - 1} more times"]
+    expect(all(any(wanted in line for line in logs.splitlines()) for wanted in uncertain),
+           f"detection: the runner answered each of the {len(STUB_EVENTS)} emits uncertain",
+           [line for line in logs.splitlines() if attempt["execution_id"] in line][-10:])
     expect(sampler.max_of("tainted") >= 1 or gone,
            f"detection: the runner was tainted (at most {sampler.max_of('tainted')} counted at once) and ended {ms(gone - complete['at'])} ms after the attempt closed",
            samples[-5:])

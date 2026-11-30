@@ -46,11 +46,11 @@ const (
 var ErrUnknownCallback = errors.New("unknown_callback")
 
 // retries is what a caller may do when each callback's answer is lost:
-// ask again (idempotent, outcome, batch, keyed) or never. Its names are
+// ask again (idempotent, outcome, keyed) or never. Its names are
 // the host API's callbacks.
 var retries = map[string]string{
 	"attach": "idempotent", "renew": "idempotent", "complete": "outcome", "fail": "outcome",
-	"push_deltas": "batch", "oauth_token": "never", "take_rate": "never", "fetch_artifact": "idempotent",
+	"push_deltas": "never", "oauth_token": "never", "take_rate": "never", "fetch_artifact": "idempotent",
 	"storage": "never", "admit_child": "keyed", "tool_call": "never", "record_denial": "never",
 	"release_child": "idempotent", "egress_pin": "idempotent", "attached_fetch": "never",
 	"question_ask": "keyed", "question_wait": "idempotent", "runner_exited": "idempotent",
