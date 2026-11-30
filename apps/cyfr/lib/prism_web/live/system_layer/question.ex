@@ -3,30 +3,30 @@
 
 defmodule PrismWeb.SystemLayer.Question do
   @moduledoc """
-  A component's question as its card draws it, which only the system
-  layer does: a frame of CYFR's own around the component's words.
+  A reagent's question as its card draws it, which only the system
+  layer does: a frame of CYFR's own around the reagent's words.
 
   The frame is fixed in place. Its heading is one sentence of CYFR's
   around the names and the developer's words (`headline/1`): who started
   the run by its short name in italics (`name/1`), "is trying to use"
-  the component's name in bold, "to" the
+  the reagent's name in bold, "to" the
   action's title its manifest declares, the words an answer that lasts is
   kept for, "and it will" this run's summary, and a full stop, so a person
   reads first who asks and for what. The title and the summary are drawn
   apart from CYFR's words, so a summary that reads like CYFR speaking is
-  still seen as the component's. Under it, Details, closed as each card
+  still seen as the reagent's. Under it, Details, closed as each card
   opens and left as the person sets it while the card is shown, and
   beside it the time the question still waits, which the browser counts
   down each second from the deadline. Opened, Details shows the
-  component's block: its exact operation alone, as plain escaped text
+  reagent's block: its exact operation alone, as plain escaped text
   with its line breaks kept, set apart by its own border, in a region of
   a fixed height that scrolls on its own, named for a screen reader as
-  what the component says it will run, and breaks any line, so no length
+  what the reagent says it will run, and breaks any line, so no length
   of text moves the frame or the choices, and text that reads like a
   button stays text inside the block. Masking is said. Then, each with
   its label, the full names the sentence shortens: who started it by its
-  kind and publisher (`caller_words/1`), the component with its
-  publisher, so a component named like CYFR is seen for what it is, and
+  kind and publisher (`caller_words/1`), the reagent with its
+  publisher, so a reagent named like CYFR is seen for what it is, and
   until when it waits, in the person's own time, with the date only when
   it is not today.
 
@@ -130,14 +130,14 @@ defmodule PrismWeb.SystemLayer.Question do
   @doc """
   The card's heading, one sentence of CYFR's around the names and the
   developer's words: who started the run by its short name in italics
-  (`name/1`), "is trying to use" the component's name in bold, "to" the
+  (`name/1`), "is trying to use" the reagent's name in bold, "to" the
   action's declared title, the words an answer that lasts is kept for,
   "and it will" this run's summary, and a full stop when the summary ends
   with none. The person who started it reads "You are trying to use".
   CYFR's own words are plain weight; the title and the summary are drawn
   apart from them, in one way for both, so a summary that reads like
-  CYFR speaking is still seen as the component's. Every part is plain
-  escaped text: nothing in a component's words is read as markup.
+  CYFR speaking is still seen as the reagent's. Every part is plain
+  escaped text: nothing in a reagent's words is read as markup.
   """
   def headline(assigns) do
     # The summary as drawn: no trailing white space before CYFR's stop.
@@ -198,7 +198,7 @@ defmodule PrismWeb.SystemLayer.Question do
   # A tincture's own name, from its reference (`<publisher>.<name>`) as the
   # reference's owner reads it: a publisher may hold dots, a name none.
   defp app_name(ref) do
-    case Prima.ComponentRef.parse("tincture:" <> ref) do
+    case Prima.ComponentRef.parse("t:" <> ref) do
       {:ok, %Prima.ComponentRef{name: name}} -> name
       {:error, _unread} -> ref
     end
@@ -206,7 +206,7 @@ defmodule PrismWeb.SystemLayer.Question do
 
   defp capital(<<first::utf8, rest::binary>>), do: String.upcase(<<first::utf8>>) <> rest
 
-  # The card ends the sentence with a full stop unless the component's last
+  # The card ends the sentence with a full stop unless the reagent's last
   # words end it already, past any white space (the summary is drawn with
   # none at its end): after the summary, or after the title when there is
   # no summary.
@@ -249,8 +249,8 @@ defmodule PrismWeb.SystemLayer.Question do
   attr :prompt, :map, required: true
 
   @doc """
-  Details, holding the component's block, the exact operation of this one
-  run, and the frame's line: who published the component and until when
+  Details, holding the reagent's block, the exact operation of this one
+  run, and the frame's line: who published the reagent and until when
   it waits, in the person's own time, on one line that wraps at a word;
   and beside it the time left.
   """
@@ -273,7 +273,7 @@ defmodule PrismWeb.SystemLayer.Question do
           </summary>
           <div class="space-y-3 pt-1">
             <%!-- Set apart by its own border, scroll and plain text, so the
-              component's words never pass for CYFR's or for a button. --%>
+              reagent's words never pass for CYFR's or for a button. --%>
             <div
               class="rounded-md border border-dashed border-gray-600 bg-gray-950 p-3"
               data-test="question-words"
@@ -300,8 +300,8 @@ defmodule PrismWeb.SystemLayer.Question do
             </div>
 
             <%!-- The full names the sentence shortens: who started it, by its
-              kind and publisher, and the component with its publisher, so a
-              component named like CYFR is seen for what it is. --%>
+              kind and publisher, and the reagent with its publisher, so a
+              reagent named like CYFR is seen for what it is. --%>
             <dl
               class="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm text-gray-300"
               data-test="question-frame"
@@ -310,7 +310,7 @@ defmodule PrismWeb.SystemLayer.Question do
               <dd class="[overflow-wrap:anywhere]" data-test="question-started-by">
                 {caller_words(@subject.caller)}
               </dd>
-              <dt class="text-gray-400">Component</dt>
+              <dt class="text-gray-400">Reagent</dt>
               <dd class="[overflow-wrap:anywhere]" data-test="question-component">
                 {@subject.publisher}.{@subject.name}
               </dd>

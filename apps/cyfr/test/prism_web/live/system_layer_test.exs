@@ -163,6 +163,9 @@ defmodule PrismWeb.SystemLayerTest do
 
   use PrismWeb.ConnCase, async: false
 
+  # The test guest's WIT folder, as a publish carries it beside the binary.
+  @wit for {rel, bytes} <- Cyfr.Test.Guests.wit_files(), do: {Path.split(rel), bytes}
+
   import ExUnit.CaptureLog
   import Ecto.Query, only: [from: 2]
   import Prima.Test.Wait
@@ -309,7 +312,7 @@ defmodule PrismWeb.SystemLayerTest do
 
   # A grant planned in the athanor of `ctx`, the host's context.
   defp grant(ctx, id, attrs \\ %{}) do
-    ref = "tincture:local.system-layer-probe"
+    ref = "t:local.system-layer-probe"
 
     Map.merge(
       %{
@@ -573,20 +576,19 @@ defmodule PrismWeb.SystemLayerTest do
   # Grants
   # ---------------------------------------------------------------------------
 
-  @wasm Cyfr.Test.Guests.wasm(:reagent)
+  @wasm Cyfr.Test.Guests.wasm()
 
-  # A component in the person's athanor whose one credential need no
+  # A reagent in the person's athanor whose one credential need no
   # grant has bound yet, and a vault entry that can meet it.
   defp needing_key(%{ctx: ctx}) do
     local = %{Sanctum.TestContext.local() | user_id: ctx.user_id, athanor_id: ctx.athanor_id}
     name = "layer-needs-key-#{System.unique_integer([:positive])}"
 
     {:ok, _} =
-      Compendium.Registry.publish_bytes(local, Cyfr.Test.Guests.wasm(:catalyst), %{
+      Compendium.Registry.publish_bytes(local, Cyfr.Test.Guests.wasm(), %{
         name: name,
         version: "0.1.0",
-        type: "catalyst",
-        description: "A component that needs a key",
+        description: "A reagent that needs a key",
         manifest:
           Jason.encode!(%{
             "needs" => %{
@@ -600,9 +602,9 @@ defmodule PrismWeb.SystemLayerTest do
             },
             "caps" => %{"egress" => %{"domains" => ["api.example.com"]}}
           })
-      })
+      }, unit_files: @wit)
 
-    # The provider the need names; the component reads its key itself, so
+    # The provider the need names; the reagent reads its key itself, so
     # the entry is disclosed.
     params = %{
       name: "layer key #{System.unique_integer([:positive])}",
@@ -624,29 +626,28 @@ defmodule PrismWeb.SystemLayerTest do
 
     %{
       local: local,
-      name_ref: "catalyst:local.#{name}",
-      ref: "catalyst:local.#{name}:0.1.0",
+      name_ref: "r:local.#{name}",
+      ref: "r:local.#{name}:0.1.0",
       entry: entry
     }
   end
 
-  # A component in the person's athanor asking for egress, storage, every
+  # A reagent in the person's athanor asking for egress, storage, every
   # tool and a timeout: what the person narrows.
   defp asking_more(%{ctx: ctx}) do
     local = %{Sanctum.TestContext.local() | user_id: ctx.user_id, athanor_id: ctx.athanor_id}
     name = "layer-asks-#{System.unique_integer([:positive])}"
     publish_asking!(local, name, "0.1.0", ["a.layer.example", "b.layer.example"])
 
-    %{local: local, name: name, name_ref: "catalyst:local.#{name}", ref: "catalyst:local.#{name}"}
+    %{local: local, name: name, name_ref: "r:local.#{name}", ref: "r:local.#{name}"}
   end
 
   defp publish_asking!(local, name, version, domains) do
     {:ok, _} =
-      Compendium.Registry.publish_bytes(local, Cyfr.Test.Guests.wasm(:catalyst), %{
+      Compendium.Registry.publish_bytes(local, Cyfr.Test.Guests.wasm(), %{
         name: name,
         version: version,
-        type: "catalyst",
-        description: "A component that asks for more",
+        description: "A reagent that asks for more",
         manifest:
           Jason.encode!(%{
             "caps" => %{
@@ -656,7 +657,7 @@ defmodule PrismWeb.SystemLayerTest do
               "limits" => %{"timeout" => "30s"}
             }
           })
-      })
+      }, unit_files: @wit)
   end
 
   defp head!(local, name_ref) do
@@ -1092,18 +1093,17 @@ defmodule PrismWeb.SystemLayerTest do
     end
   end
 
-  # A catalyst in the person's athanor with `manifest`, as `ref`.
-  defp publish_catalyst!(local, name, manifest) do
+  # A reagent in the person's athanor with `manifest`, as `ref`.
+  defp publish_reagent!(local, name, manifest) do
     {:ok, _} =
-      Compendium.Registry.publish_bytes(local, Cyfr.Test.Guests.wasm(:catalyst), %{
+      Compendium.Registry.publish_bytes(local, Cyfr.Test.Guests.wasm(), %{
         name: name,
         version: "0.1.0",
-        type: "catalyst",
-        description: "A catalyst of the layer's tests",
+        description: "A reagent of the layer's tests",
         manifest: Jason.encode!(manifest)
-      })
+      }, unit_files: @wit)
 
-    "catalyst:local.#{name}"
+    "r:local.#{name}"
   end
 
   defp entry!(local, params) do
@@ -1399,7 +1399,7 @@ defmodule PrismWeb.SystemLayerTest do
       n = System.unique_integer([:positive])
 
       name_ref =
-        publish_catalyst!(local, "layer-optional-#{n}", %{
+        publish_reagent!(local, "layer-optional-#{n}", %{
           "needs" => %{
             "api_key" => %{
               "type" => "api_key:optional.test",
@@ -1438,7 +1438,7 @@ defmodule PrismWeb.SystemLayerTest do
       n = System.unique_integer([:positive])
 
       dep =
-        publish_catalyst!(local, "layer-dep-#{n}", %{
+        publish_reagent!(local, "layer-dep-#{n}", %{
           "needs" => %{
             "api_key" => %{
               "type" => "api_key:dep.test",
@@ -1452,7 +1452,7 @@ defmodule PrismWeb.SystemLayerTest do
         })
 
       app =
-        publish_catalyst!(local, "layer-app-#{n}", %{
+        publish_reagent!(local, "layer-app-#{n}", %{
           "dependencies" => %{"static" => [%{"ref" => dep}]}
         })
 
@@ -1502,13 +1502,13 @@ defmodule PrismWeb.SystemLayerTest do
       assert id == entry.id
     end
 
-    test "a catalyst asking for other methods is narrowed to its GET and HEAD, and that is " <>
+    test "a reagent asking for other methods is narrowed to its GET and HEAD, and that is " <>
            "what is granted",
          %{view: view, ctx: ctx} do
       local = local_of(ctx)
 
       node =
-        publish_catalyst!(local, "layer-methods-#{System.unique_integer([:positive])}", %{
+        publish_reagent!(local, "layer-methods-#{System.unique_integer([:positive])}", %{
           "caps" => %{
             "egress" => %{"domains" => ["api.methods.example"], "methods" => ["GET", "POST"]}
           }
@@ -1538,7 +1538,7 @@ defmodule PrismWeb.SystemLayerTest do
       n = System.unique_integer([:positive])
 
       name_ref =
-        publish_catalyst!(local, "layer-connect-#{n}", %{
+        publish_reagent!(local, "layer-connect-#{n}", %{
           "needs" => %{
             "api_key" => %{
               "type" => "api_key:connect.test",
@@ -1631,7 +1631,7 @@ defmodule PrismWeb.SystemLayerTest do
       attach = %{"in" => "header", "name" => "x-api-key", "template" => "{value}"}
 
       dep =
-        publish_catalyst!(local, "layer-back-dep-#{n}", %{
+        publish_reagent!(local, "layer-back-dep-#{n}", %{
           "needs" => %{
             "api_key" => %{
               "type" => "api_key:back-dep.test",
@@ -1645,7 +1645,7 @@ defmodule PrismWeb.SystemLayerTest do
         })
 
       app =
-        publish_catalyst!(local, "layer-back-app-#{n}", %{
+        publish_reagent!(local, "layer-back-app-#{n}", %{
           "dependencies" => %{"static" => [%{"ref" => dep}]},
           "needs" => %{
             "api_key" => %{
@@ -1709,7 +1709,7 @@ defmodule PrismWeb.SystemLayerTest do
         n = System.unique_integer([:positive])
 
         name_ref =
-          publish_catalyst!(local, "layer-stale-map-#{n}", %{
+          publish_reagent!(local, "layer-stale-map-#{n}", %{
             "needs" => %{
               "api_key" => %{
                 "type" => "api_key:map.test",
@@ -1800,7 +1800,7 @@ defmodule PrismWeb.SystemLayerTest do
       # A need of two fields the entry holds under names of its own: no
       # automatic map, so the person chooses it.
       name_ref =
-        publish_catalyst!(local, "layer-map-#{n}", %{
+        publish_reagent!(local, "layer-map-#{n}", %{
           "needs" => %{
             "api_key" => %{
               "type" => "api_key:map.test",
@@ -1857,13 +1857,13 @@ defmodule PrismWeb.SystemLayerTest do
       assert [%{"entry_id" => ^bound, "fields" => ^map}] = again.subject.decisions["bindings"]
     end
 
-    test "a need the component reads itself is connected with disclosure on; dismissed, " <>
+    test "a need the reagent reads itself is connected with disclosure on; dismissed, " <>
            "the grant comes back as it was",
          %{view: view, ctx: ctx} do
       local = local_of(ctx)
 
       name_ref =
-        publish_catalyst!(local, "layer-reads-#{System.unique_integer([:positive])}", %{
+        publish_reagent!(local, "layer-reads-#{System.unique_integer([:positive])}", %{
           "needs" => %{
             "api_key" => %{
               "type" => "api_key:reads.test",
@@ -1939,23 +1939,23 @@ defmodule PrismWeb.SystemLayerTest do
       caps = %{"egress" => %{"domains" => ["api.named.example"]}}
 
       dep =
-        publish_catalyst!(local, "layer-named-dep-#{n}", %{"needs" => need.(true), "caps" => caps})
+        publish_reagent!(local, "layer-named-dep-#{n}", %{"needs" => need.(true), "caps" => caps})
 
       optional_dep =
-        publish_catalyst!(local, "layer-named-optional-#{n}", %{
+        publish_reagent!(local, "layer-named-optional-#{n}", %{
           "needs" => need.(false),
           "caps" => caps
         })
 
       app =
-        publish_catalyst!(local, "layer-named-app-#{n}", %{
+        publish_reagent!(local, "layer-named-app-#{n}", %{
           "needs" => need.(true),
           "caps" => caps,
           "dependencies" => %{"static" => [%{"ref" => dep}]}
         })
 
       caller =
-        publish_catalyst!(local, "layer-named-caller-#{n}", %{
+        publish_reagent!(local, "layer-named-caller-#{n}", %{
           "dependencies" => %{"static" => [%{"ref" => dep}, %{"ref" => optional_dep}]}
         })
 
@@ -2321,7 +2321,7 @@ defmodule PrismWeb.SystemLayerTest do
       # and says why.
       {:ok, grant} =
         PrismWeb.SystemLayer.grant_prompt(view_context(view), "g-ask-nowhere", caller,
-          account: %{name: "Work", dep: "catalyst:local.nowhere"}
+          account: %{name: "Work", dep: "r:local.nowhere"}
         )
 
       prompt(view, grant)
@@ -2330,7 +2330,7 @@ defmodule PrismWeb.SystemLayerTest do
       assert has_element?(
                view,
                ~s([data-test="grant-needs"] [data-test="grant-refusal"]),
-               "catalyst:local.nowhere"
+               "r:local.nowhere"
              )
 
       view |> element(~s(button[phx-click="dismiss"])) |> render_click()
@@ -2366,31 +2366,30 @@ defmodule PrismWeb.SystemLayerTest do
   describe "a re-grant's narrowing" do
     # A re-grant opens on the narrowing its head holds (`profile.plan`'s
     # `head_narrowing`), never wider: what the head narrowed off opens
-    # off, and so does what the component newly asks for. A first grant
+    # off, and so does what the reagent newly asks for. A first grant
     # opens on the ask.
     setup :signed_in
 
-    # A catalyst whose own calls take a key, asking for `methods` on its
+    # A reagent whose own calls take a key, asking for `methods` on its
     # one domain, at `version`.
     defp asking_methods!(local, name, version, methods),
       do: asking!(local, name, version, ["api.regrant.example"], methods)
 
-    # The same catalyst asking for `methods` on `domains`.
+    # The same reagent asking for `methods` on `domains`.
     defp asking!(local, name, version, domains, methods),
       do:
         asking_caps!(local, name, version, %{
           "egress" => %{"domains" => domains, "methods" => methods}
         })
 
-    # The same catalyst asking for `caps`, its manifest naming `extra` too;
+    # The same reagent asking for `caps`, its manifest naming `extra` too;
     # its key is for the hosts of `caps`' egress domains.
     defp asking_caps!(local, name, version, caps, extra \\ %{}) do
       {:ok, _} =
-        Compendium.Registry.publish_bytes(local, Cyfr.Test.Guests.wasm(:catalyst), %{
+        Compendium.Registry.publish_bytes(local, Cyfr.Test.Guests.wasm(), %{
           name: name,
           version: version,
-          type: "catalyst",
-          description: "A catalyst asking for methods",
+          description: "A reagent asking for methods",
           manifest:
             Jason.encode!(
               Map.merge(
@@ -2414,9 +2413,9 @@ defmodule PrismWeb.SystemLayerTest do
                 extra
               )
             )
-        })
+        }, unit_files: @wit)
 
-      "catalyst:local.#{name}"
+      "r:local.#{name}"
     end
 
     # What the head of `app`'s profile grants `node`: its resources, as the
@@ -2691,13 +2690,12 @@ defmodule PrismWeb.SystemLayerTest do
          %{view: view, ctx: ctx} do
       local = local_of(ctx)
       n = System.unique_integer([:positive])
-      dep = "reagent:local.layer-added-dep-#{n}"
+      dep = "r:local.layer-added-dep-#{n}"
 
       {:ok, _} =
         Compendium.Registry.publish_bytes(local, @wasm, %{
           name: "layer-added-dep-#{n}",
           version: "0.1.0",
-          type: "reagent",
           description: "A dependency a release adds",
           manifest:
             Jason.encode!(%{
@@ -2705,7 +2703,7 @@ defmodule PrismWeb.SystemLayerTest do
                 "egress" => %{"domains" => ["api.dep.example"], "methods" => ~w(GET DELETE)}
               }
             })
-        })
+        }, unit_files: @wit)
 
       name = "layer-adding-#{n}"
       caps = %{"egress" => %{"domains" => ["api.regrant.example"], "methods" => ~w(GET POST)}}
@@ -2779,7 +2777,6 @@ defmodule PrismWeb.SystemLayerTest do
         Compendium.Registry.publish_bytes(local, @wasm, %{
           name: "layer-added-dep-#{n}",
           version: "0.2.0",
-          type: "reagent",
           description: "A dependency a release adds",
           manifest:
             Jason.encode!(%{
@@ -2787,7 +2784,7 @@ defmodule PrismWeb.SystemLayerTest do
                 "egress" => %{"domains" => ["api.dep.example"], "methods" => ~w(GET DELETE PATCH)}
               }
             })
-        })
+        }, unit_files: @wit)
 
       {:ok, grant} = PrismWeb.SystemLayer.grant_prompt(view_context(view), "g-patch", app)
       assert grant.subject.decisions["subset"] == %{app => get_only, dep => get_only}
@@ -2978,18 +2975,17 @@ defmodule PrismWeb.SystemLayerTest do
       assert Enum.sort(held(local, app, app).resources["egress"]["methods"]) == ~w(GET POST)
     end
 
-    # A catalyst taking a required key and an optional one the person can
+    # A reagent taking a required key and an optional one the person can
     # connect from the sheet ("Paste your <provider> API key"), asking
     # for `methods` on both domains.
     defp connectable!(local, name, version, methods, extra \\ %{}) do
       attach = fn header -> %{"in" => "header", "name" => header, "template" => "{value}"} end
 
       {:ok, _} =
-        Compendium.Registry.publish_bytes(local, Cyfr.Test.Guests.wasm(:catalyst), %{
+        Compendium.Registry.publish_bytes(local, Cyfr.Test.Guests.wasm(), %{
           name: name,
           version: version,
-          type: "catalyst",
-          description: "a catalyst with a key to connect",
+          description: "a reagent with a key to connect",
           manifest:
             Jason.encode!(
               Map.merge(
@@ -3022,9 +3018,9 @@ defmodule PrismWeb.SystemLayerTest do
                 extra
               )
             )
-        })
+        }, unit_files: @wit)
 
-      "catalyst:local.#{name}"
+      "r:local.#{name}"
     end
 
     # Connects the optional key through the layer's credential prompt;
@@ -3108,13 +3104,12 @@ defmodule PrismWeb.SystemLayerTest do
          %{view: view, ctx: ctx} do
       local = local_of(ctx)
       n = System.unique_integer([:positive])
-      dep = "reagent:local.connect-dep-#{n}"
+      dep = "r:local.connect-dep-#{n}"
 
       {:ok, _} =
         Compendium.Registry.publish_bytes(local, @wasm, %{
           name: "connect-dep-#{n}",
           version: "0.1.0",
-          type: "reagent",
           description: "a dependency a release adds",
           manifest:
             Jason.encode!(%{
@@ -3122,7 +3117,7 @@ defmodule PrismWeb.SystemLayerTest do
                 "egress" => %{"domains" => ["api.dep.example"], "methods" => ~w(GET DELETE)}
               }
             })
-        })
+        }, unit_files: @wit)
 
       name = "connect-src-#{n}"
       app = connectable!(local, name, "0.1.0", ~w(GET POST))
@@ -3186,13 +3181,12 @@ defmodule PrismWeb.SystemLayerTest do
          %{view: view, ctx: ctx} do
       local = local_of(ctx)
       n = System.unique_integer([:positive])
-      dep = "reagent:local.moved-dep-#{n}"
+      dep = "r:local.moved-dep-#{n}"
 
       {:ok, _} =
         Compendium.Registry.publish_bytes(local, @wasm, %{
           name: "moved-dep-#{n}",
           version: "0.1.0",
-          type: "reagent",
           description: "a dependency a release adds",
           manifest:
             Jason.encode!(%{
@@ -3200,7 +3194,7 @@ defmodule PrismWeb.SystemLayerTest do
                 "egress" => %{"domains" => ["api.dep.example"], "methods" => ~w(GET DELETE)}
               }
             })
-        })
+        }, unit_files: @wit)
 
       caps = %{"egress" => %{"domains" => ["api.regrant.example"], "methods" => ~w(GET POST)}}
       app = asking_caps!(local, "moved-src-#{n}", "0.1.0", caps)
@@ -3507,13 +3501,12 @@ defmodule PrismWeb.SystemLayerTest do
          %{view: view, ctx: ctx} do
       local = local_of(ctx)
       n = System.unique_integer([:positive])
-      dep = "reagent:local.h8-dep-#{n}"
+      dep = "r:local.h8-dep-#{n}"
 
       {:ok, _} =
         Compendium.Registry.publish_bytes(local, @wasm, %{
           name: "h8-dep-#{n}",
           version: "0.1.0",
-          type: "reagent",
           description: "a held dependency",
           manifest:
             Jason.encode!(%{
@@ -3521,7 +3514,7 @@ defmodule PrismWeb.SystemLayerTest do
                 "egress" => %{"domains" => ["api.dep.example"], "methods" => ~w(GET DELETE)}
               }
             })
-        })
+        }, unit_files: @wit)
 
       app =
         asking_caps!(
@@ -3604,9 +3597,9 @@ defmodule PrismWeb.SystemLayerTest do
       # grant is compared with, every resource but the hosts unchanged.
       twin = "#{name}-whole"
       publish_asking!(local, twin, "0.1.0", ["*.layer.example"])
-      {:ok, _} = commit_with!(local, "catalyst:local.#{twin}", %{})
+      {:ok, _} = commit_with!(local, "r:local.#{twin}", %{})
 
-      %{local: local, node: "catalyst:local.#{name}", twin: "catalyst:local.#{twin}"}
+      %{local: local, node: "r:local.#{name}", twin: "r:local.#{twin}"}
     end
 
     test "is granted in the wildcard's place, and one outside the ask is refused",
@@ -3706,7 +3699,7 @@ defmodule PrismWeb.SystemLayerTest do
       |> Enum.map(&(&1 |> LazyHTML.text() |> String.split() |> Enum.join(" ")))
     end
 
-    # A component that asks for every tool, granted with that one box
+    # A reagent that asks for every tool, granted with that one box
     # unticked: opened again, the box is marked not in the grant and the
     # line above Grant counts it.
     test "an every-tool box the grant left unticked is marked, and counted above Grant",
@@ -3768,26 +3761,25 @@ defmodule PrismWeb.SystemLayerTest do
              ]
     end
 
-    # A formula pinned to a release of the component that asks for a
+    # A reagent pinned to a release of the reagent that asks for a
     # domain, granted all of it but GET: the gap is read against that
-    # release, the one the formula calls, so a newer release that asks for
+    # release, the one the caller calls, so a newer release that asks for
     # no domain, which it does not call, leaves the gap as it is.
     test "a grant's gap is read against the release its source calls, not a newer one",
          %{local: local, name: name, name_ref: dep} do
-      formula = "#{name}-pinned"
-      ref = "formula:local.#{formula}"
+      caller = "#{name}-pinned"
+      ref = "r:local.#{caller}"
 
       {:ok, _} =
-        Compendium.Registry.publish_bytes(local, Cyfr.Test.Guests.wasm(:formula), %{
-          name: formula,
+        Compendium.Registry.publish_bytes(local, Cyfr.Test.Guests.wasm(), %{
+          name: caller,
           version: "1.0.0",
-          type: "formula",
           manifest:
             Jason.encode!(%{
               "caps" => %{"tools" => ["execution.run"]},
               "dependencies" => %{"static" => [%{"ref" => "#{dep}:0.1.0"}]}
             })
-        })
+        }, unit_files: @wit)
 
       {:ok, _} = commit_with!(local, ref, %{subset: %{dep => %{"egress" => %{"methods" => []}}}})
 
@@ -3805,9 +3797,18 @@ defmodule PrismWeb.SystemLayerTest do
       {:ok, grant} = PrismWeb.SystemLayer.grant_prompt(view_context(view), "g-choose", ref)
       prompt(view, grant)
 
-      # A first grant is titled by the component's name.
+      # A first grant is titled by the reagent's name, its sheet by its
+      # kind's word, with the word's sentence beside it.
       assert has_element?(view, "#system-layer-title", "Grant #{name}")
-      assert has_element?(view, ".consent-sheet__header h3", "Grant this catalyst")
+      assert has_element?(view, ".consent-sheet__header h3", "Grant this reagent")
+
+      assert has_element?(
+               view,
+               ~s(.consent-sheet__header [data-glossary="reagent"]),
+               Prima.Glossary.sentence(:reagent)
+             )
+
+      refute has_element?(view, ~s(.consent-sheet__header [data-glossary="tincture"]))
 
       # The wildcard ask is one row, every tool, whole or none.
       assert has_element?(view, ~s([data-row="tools"]), "Every tool of the catalog (*)")
@@ -3951,7 +3952,7 @@ defmodule PrismWeb.SystemLayerTest do
       refute Map.has_key?(decisions, "subset")
     end
 
-    test "the sheet never asks who may start the component, and commits only what it may reach",
+    test "the sheet never asks who may start the reagent, and commits only what it may reach",
          %{view: view, ref: ref, name_ref: node} do
       {:ok, grant} = PrismWeb.SystemLayer.grant_prompt(view_context(view), "g-starts", ref)
       assert grant.subject.decisions == %{"ref" => node, "bindings" => []}
@@ -4005,7 +4006,7 @@ defmodule PrismWeb.SystemLayerTest do
 
       # A grant the athanor holds is reviewed, named by no revision.
       assert has_element?(view, "#system-layer-title", "Grant #{name}")
-      assert has_element?(view, ".consent-sheet__header h3", "Review this catalyst's grant")
+      assert has_element?(view, ".consent-sheet__header h3", "Review this reagent's grant")
       refute html =~ "consent rev"
       assert has_element?(view, ~s([data-test="grant-delta"]), "which your grant does not give")
       assert has_element?(view, ~s([data-test="grant-delta"]), "c.layer.example")
@@ -4127,7 +4128,7 @@ defmodule PrismWeb.SystemLayerTest do
 
     test "a grant opens on a typed preview with no summary, and refuses malformed typed rows",
          %{view: view, ctx: ctx} do
-      ref = "tincture:local.system-layer-probe"
+      ref = "t:local.system-layer-probe"
 
       # No sentence at all: the typed rows, the digest and the proof are
       # the whole preview, and the prompt opens on them.
@@ -4193,7 +4194,7 @@ defmodule PrismWeb.SystemLayerTest do
     test "a grant's account names exactly its name, dependency, caller and need, and is kept " <>
            "on the subject; anything else is refused",
          %{view: view, ctx: ctx} do
-      account = %{name: "Work", dep: "catalyst:local.db", from: nil, need: nil}
+      account = %{name: "Work", dep: "r:local.db", from: nil, need: nil}
       prompt(view, put_in(grant(ctx, "acct"), [:subject, :account], account))
       assert open_prompt(view) == "acct"
       assert %{current: %{subject: %{account: ^account}}} = layer_assigns(view)
@@ -4225,12 +4226,12 @@ defmodule PrismWeb.SystemLayerTest do
         |> put_in([:subject, :preview], nil)
         |> put_in([:subject, :plan, :unresolved], %{
           reason: "unresolvable_dependency",
-          missing: "reagent:local.absent"
+          missing: "r:local.absent"
         })
 
       html = prompt(view, unresolved)
       assert html =~ ~s(data-prompt-id="unresolved")
-      assert has_element?(view, ~s([data-test="grant-unresolved"]), "reagent:local.absent")
+      assert has_element?(view, ~s([data-test="grant-unresolved"]), "r:local.absent")
       refute has_element?(view, ~s([data-test="grant-rows"]))
       assert has_element?(view, ~s(button[phx-click="confirm"][disabled]))
     end
@@ -5475,7 +5476,7 @@ defmodule PrismWeb.SystemLayerTest do
       fallback =
         Prism.Fallback.enter(:gone, %{
           canvas: "main",
-          tincture: "tincture:local.markets",
+          tincture: "t:local.markets",
           kept: nil
         })
 
@@ -5543,7 +5544,7 @@ defmodule PrismWeb.SystemLayerTest do
     defp fallback(kept \\ "1.0.0") do
       Prism.Fallback.enter(:gone, %{
         canvas: "main",
-        tincture: "tincture:local.markets",
+        tincture: "t:local.markets",
         kept: kept
       })
     end
@@ -5564,9 +5565,8 @@ defmodule PrismWeb.SystemLayerTest do
     defp markets!(ctx, versions, fields, desktops \\ %{}) do
       for version <- versions do
         unit =
-          Arca.Test.UnitFixtures.tenant_component!(ctx, "tincture", "local", "markets", version,
+          Arca.Test.UnitFixtures.tenant_component!(ctx, "t", "local", "markets", version,
             manifest: %{
-              "type" => "tincture",
               "name" => "markets",
               "version" => version,
               "tincture" => %{
@@ -5580,13 +5580,13 @@ defmodule PrismWeb.SystemLayerTest do
         {:ok, _} =
           Compendium.Registry.register_from_arca(
             ctx,
-            Compendium.ComponentPath.version_dir("tincture", "local", "markets", version)
+            Compendium.ComponentPath.version_dir("t", "local", "markets", version)
           )
 
         unit
       end
 
-      Sanctum.Test.ConsentFixtures.grant_tincture!(ctx, "tincture:local.markets")
+      Sanctum.Test.ConsentFixtures.grant_tincture!(ctx, "t:local.markets")
 
       {:ok, _} =
         Arca.CanvasVersions.publish(
@@ -5609,7 +5609,7 @@ defmodule PrismWeb.SystemLayerTest do
           %{
             id: "prof_markets",
             kind: :owner,
-            source_ref: "tincture:local.markets",
+            source_ref: "t:local.markets",
             label: "owner",
             status: :needs_consent
           },
@@ -5666,7 +5666,7 @@ defmodule PrismWeb.SystemLayerTest do
 
     test "with no kept version, or a canvas that is no local one, offers trying again alone",
          %{view: view} do
-      for {fields, id} <- [{%{kept: nil}, "f-1"}, {%{tincture: "tincture:acme.markets"}, "f-2"}] do
+      for {fields, id} <- [{%{kept: nil}, "f-1"}, {%{tincture: "t:acme.markets"}, "f-2"}] do
         fallback =
           Prism.Fallback.enter(:not_ready, Map.merge(Map.from_struct(fallback()), fields))
 
@@ -5782,7 +5782,7 @@ defmodule PrismWeb.SystemLayerTest do
       html = render(view)
       assert html =~ ~s(data-kind="grant")
       assert html =~ "Grant markets"
-      assert html =~ "tincture:local.markets:1.0.0"
+      assert html =~ "t:local.markets:1.0.0"
       no_outcome("fallback-1")
       grant = open_prompt(view)
 
@@ -5953,17 +5953,16 @@ defmodule PrismWeb.SystemLayerTest do
     test "a webhook the page asked for is made once its confirmation is proven, with no grant " <>
            "prompt",
          %{conn: conn, local: local} do
-      wasm = Cyfr.Test.Guests.wasm(:reagent)
+      wasm = Cyfr.Test.Guests.wasm()
 
       {:ok, _} =
         Compendium.Registry.publish_bytes(local, wasm, %{
           name: "hook-layer-target",
           version: "0.1.0",
-          type: "reagent",
           description: "webhook target"
-        })
+        }, unit_files: @wit)
 
-      ref = "reagent:local.hook-layer-target"
+      ref = "r:local.hook-layer-target"
       profile_id = Sanctum.Test.ConsentFixtures.bindable_profile(local, ref)
       {view, _html} = mount_athanor(conn, "/webhooks")
       name = "hook-layer-#{System.unique_integer([:positive])}"
@@ -6029,7 +6028,7 @@ defmodule PrismWeb.SystemLayerTest do
           tool: "schedule/update",
           args: %{"schedule_id" => "sch_1", "name" => "renamed"},
           preview: Prima.Confirmation.Preview.encode(preview),
-          asker: %{name: "Planner", ref: "tincture:local.planner"},
+          asker: %{name: "Planner", ref: "t:local.planner"},
           request: Prima.UUID7.request_id()
         }
       }
@@ -6112,8 +6111,8 @@ defmodule PrismWeb.SystemLayerTest do
              put_in(valid.subject.preview["operation"], "schedule.delete")},
             {"a preview that is not one", put_in(valid.subject.preview, %{"operation" => "x"})},
             {"an asker without its reference", put_in(valid.subject.asker, %{name: "Planner"})},
-            {"an asker naming a catalyst",
-             put_in(valid.subject.asker.ref, "catalyst:local.markets")},
+            {"an asker naming a reagent",
+             put_in(valid.subject.asker.ref, "r:local.markets")},
             {"a field of its own", put_in(valid.subject[:label], "Rename it")},
             {"no request", %{valid | subject: Map.delete(valid.subject, :request)}},
             {"a request that is no request id", put_in(valid.subject.request, "sch_1")}
