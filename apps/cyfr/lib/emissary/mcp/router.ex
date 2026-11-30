@@ -145,7 +145,8 @@ defmodule Emissary.MCP.Router do
          "supportedVersions" => Protocol.supported(),
          "capabilities" => @server_capabilities,
          "instructions" =>
-           "CYFR runs sandboxed WebAssembly components, each under its own explicit consent. " <>
+           "CYFR runs sandboxed WebAssembly components. A run stands on the grant its person " <>
+             "gave the component it starts from, and every component it calls is held to that grant. " <>
              "Call tools/list for the catalogue; `execution.run` executes a component, " <>
              "`component.search` and `component.inspect` describe what is installed."
        },
