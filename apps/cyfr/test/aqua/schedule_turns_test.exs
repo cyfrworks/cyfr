@@ -2018,7 +2018,7 @@ defmodule Aqua.ScheduleTurnsTest do
             assert [%{tool: "schedule", action: "create", outcome: "error", error: error}] =
                      outcomes(ctx, turn)
 
-            assert error =~ "a key's or an app's turn cannot"
+            assert error =~ "a key's or a tincture's turn cannot"
         end
       end
     end

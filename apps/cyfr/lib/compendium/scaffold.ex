@@ -385,7 +385,7 @@ defmodule Compendium.Scaffold do
       type: "tincture",
       version: version,
       publisher: Compendium.ComponentPath.default_publisher(),
-      description: "An app made in CYFR.",
+      description: "A tincture made in CYFR.",
       tincture: tincture,
       dependencies: %{
         static: []
@@ -603,7 +603,7 @@ defmodule Compendium.Scaffold do
     <body>
       <div id="app">
         <h1>#{name}</h1>
-        <p>Edit this app to build your page.</p>
+        <p>Edit this tincture to build your page.</p>
         <div id="data"></div>
       </div>
       <script src="app.js"></script>
@@ -614,7 +614,7 @@ defmodule Compendium.Scaffold do
 
   defp tincture_app_js do
     """
-    // Tincture app entry point. window.cyfr is injected before this script
+    // This tincture's script. window.cyfr is injected before this script
     // runs. Invoke a component the manifest declares in dependencies.static;
     // it runs with the input {"operation": "run", "params": {key: "value"}}:
     // cyfr.invoke("c:local.my-component", "run", { key: "value" })
@@ -630,7 +630,7 @@ defmodule Compendium.Scaffold do
     // resolves with {saved} once the shell's prompt closes.
     // At a public tincture's address the same calls run with no credential,
     // under its public profile. No page in Prism, the CYFR app or the command
-    // line makes an app public yet.
+    // line makes a tincture public yet.
 
     cyfr.ready()
     """
@@ -909,7 +909,7 @@ defmodule Compendium.Scaffold do
     // resolves with {saved} once the shell's prompt closes.
     // At a public tincture's address the same calls run with no credential,
     // under its public profile. No page in Prism, the CYFR app or the command
-    // line makes an app public yet.
+    // line makes a tincture public yet.
 
     cyfr.ready();
     """

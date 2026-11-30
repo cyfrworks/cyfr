@@ -61,10 +61,10 @@ defmodule Sanctum.UnauthorizedVocabularyTest do
   # grant to make.
   test "the consent loader's refusals read whole" do
     assert Unauthorized.message({:head_unavailable, "prof_app"}) ==
-             "This app's consent cannot be read right now — try again."
+             "This consent cannot be read right now — try again."
 
     assert Unauthorized.message({:head_corrupt, "prof_app"}) ==
-             "This app's consent is damaged and cannot be used — " <>
+             "This consent is damaged and cannot be used — " <>
                "revoke profile prof_app and grant it again."
 
     assert Unauthorized.message({:lender_unavailable, "reagent:local.dep"}) ==
