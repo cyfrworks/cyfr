@@ -15,7 +15,7 @@ and the manifest. A tincture is the `cyfr:artisan` scroll's.
 - Re-read edited lines to confirm the change landed.
 - Compile after every change. On failure: read the error, fix one thing, recompile.
 - Source files must be valid UTF-8 — never write raw bytes.
-- `source(action: "write")` for new files or full rewrites; `source(action: "edit")` for surgical changes. `source` works inside `entries/local/r/{name}/{version}/` — the compiled `reagent.wasm` is written by a build, not by hand, and `cyfr-manifest.json` is read here but changed by the person on the Files page. Use `files` for `data/`.
+- `source(action: "write")` for new files or full rewrites; `source(action: "edit")` for surgical changes. `source` works inside `entries/local/r/{name}/{version}/` — the compiled `reagent.wasm` and the `wit/` beside it are written by a build, not by hand (edit the WIT under `src/wit/`), and `cyfr-manifest.json` is read here but changed by the person on the Files page. Use `files` for `data/`.
 
 ## Scope
 
@@ -36,13 +36,13 @@ and the manifest. A tincture is the `cyfr:artisan` scroll's.
 ## Workflow
 
 **New reagent:**
-1. Scaffold: `entry(action: "create", name: "my-thing", kind: "r")` — WIT, Cargo.toml, manifest and starter `lib.rs`
+1. Scaffold: `entry(action: "create", kind: "r", name: "my-thing")` — version `0.1.0` unless you name one: the manifest, `src/Cargo.toml`, `src/wit/world.wit` (a world `reagent` that includes `cyfr:host/reagent@1.0.0` and exports `api` with one function, `greet`), `src/src/lib.rs` implementing it, and CYFR's WIT under `src/wit/deps/cyfr-host/`
 2. Look: `source(action: "tree", path: "entries/local/r/my-thing/")`
-3. Read: `source(action: "read", path: "entries/local/r/my-thing/0.1.0/src/src/lib.rs")`, and its WIT under `src/wit/`
+3. Read: `source(action: "read", path: "entries/local/r/my-thing/0.1.0/src/src/lib.rs")`, and its WIT, `src/wit/world.wit`
 4. Edit: `source(action: "edit", path: "...", edits: [{action: "replace", start: 10, end: 12, content: "..."}])` — edit actions are `replace`, `insert`, `delete`
 5. Compile: `build(action: "compile", reference: "r:local.my-thing:0.1.0")` — versioned
 6. Look at what it exports: `entry(action: "inspect", reference: "r:local.my-thing")` — each function by its canonical name, with the schema of its arguments and result
-7. Test: `execution(action: "run", reference: "r:local.my-thing", function: "api#run", args: {...})` — versionless resolves to the newest; `function` is a canonical name `inspect` listed, `args` its arguments by name
+7. Test: `execution(action: "run", reference: "r:local.my-thing", function: "api#greet", args: {name: "Ada"})` — versionless resolves to the newest; `function` is a canonical name `inspect` listed, `args` its arguments by name
 8. Setup: `entry(action: "setup_plan", reference: "r:local.my-thing")` — check `ready`, `dependencies`, `needs`. For the reagent or any dependency that is not ready: `request_setup(entry_ref: "...")` opens a setup form for the person — wait for it to complete
 9. Verify: `setup_plan` shows `ready: true`, then one real `execution(action: "run", reference: "...", function: "...", args: {...})`
 
