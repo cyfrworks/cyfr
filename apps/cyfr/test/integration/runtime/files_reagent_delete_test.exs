@@ -1,0 +1,77 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 CYFR Works Inc.
+
+defmodule Cyfr.FilesReagentDeleteTest do
+  @moduledoc """
+  The shipped files reagent's `api#delete` answers whether there was a
+  file, as its WIT and `cyfr:host`'s `storage.delete` say, against the
+  real storage owner (`Opus.GuestStorage`): a granted file deleted once
+  answers true, and deleted again answers false, not a refusal.
+
+  The reagent is `r:local.files`, installed from the repository's seed
+  and granted by the bootstrap as a fill grants it, run by the runtime in
+  a runner over the suite's wire (`Cyfr.Test.TwoServices`).
+  """
+
+  use ExUnit.Case, async: false
+
+  alias Cyfr.Test.{SeedBundle, TwoServices}
+  alias Sanctum.Consent.Bootstrap
+
+  @moduletag timeout: 120_000
+
+  @seed_root Path.expand("../../../../../seed", __DIR__)
+  @files "r:local.files"
+
+  setup tags do
+    Arca.Cache.init()
+    Cyfr.Test.Sandbox.setup!(tags)
+    TwoServices.watch!()
+
+    test_path =
+      Path.join(System.tmp_dir!(), "files_reagent_delete_#{System.unique_integer([:positive])}")
+
+    Prima.Test.Env.put_app_env(:arca, :base_path, test_path)
+    # The real tracked bundle, served in place through the seed overlay.
+    Prima.Test.Env.put_app_env(:arca, :seed_path, @seed_root)
+
+    ctx = Sanctum.TestContext.local(:api)
+    Sanctum.TestContext.ready!(ctx.athanor_id)
+
+    on_exit(fn ->
+      Prima.Test.Slots.clear_unreaped(Opus.Slots, ctx.athanor_id)
+      File.rm_rf!(test_path)
+    end)
+
+    Cyfr.Test.Sandbox.stop_work_on_exit()
+
+    files = SeedBundle.local_unit!(@seed_root, "r", "files")
+    unit = Compendium.ComponentPath.version_dir("r", "local", files.name, files.version)
+    :ok = Arca.Overlay.pull_shipped(Sanctum.Context.actor(ctx), unit)
+    {:ok, _entry} = Compendium.Registry.register_from_arca(ctx, unit)
+    {:ok, %{minted: minted}} = Bootstrap.run(ctx)
+    assert @files in minted
+
+    {:ok, ctx: ctx}
+  end
+
+  test "deleting a granted file answers true, and deleting it again answers false", %{ctx: ctx} do
+    actor = Sanctum.Context.actor(ctx)
+    :ok = Arca.put(actor, ["data", "gone.txt"], "here")
+
+    assert run!(ctx, "api#delete", %{"path" => "data/gone.txt"}) == %{"ok" => true}
+    assert {:error, :not_found} = Arca.get(actor, ["data", "gone.txt"])
+    assert run!(ctx, "api#delete", %{"path" => "data/gone.txt"}) == %{"ok" => false}
+    assert run!(ctx, "api#exists", %{"path" => "data/gone.txt"}) == %{"ok" => false}
+  end
+
+  # A root run of one of the files reagent's functions: its result.
+  defp run!(ctx, function, args) do
+    call = %{"function" => function, "args" => args}
+
+    assert {:ok, %{status: :completed, output: output}} =
+             Opus.run_root(ctx, :default, @files, call, execution_id: Prima.UUID7.execution_id())
+
+    output
+  end
+end

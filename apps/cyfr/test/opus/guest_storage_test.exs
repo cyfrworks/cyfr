@@ -250,7 +250,8 @@ defmodule Opus.GuestStorageTest do
       assert Enum.sort(files) == ["file.txt", "subdir/"]
     end
 
-    test "delete removes a file; exists answers whether one is there", %{ctx: ctx} do
+    test "delete removes a file and answers whether one was there; exists answers whether one is",
+         %{ctx: ctx} do
       :ok = Arca.put(Sanctum.Context.actor(ctx), ["data", "to-delete.txt"], "content")
 
       assert {:ok, %{"exists" => true}} =
@@ -265,10 +266,9 @@ defmodule Opus.GuestStorageTest do
       assert {:ok, %{"exists" => false}} =
                run(ctx, edge(["data/"]), %{"action" => "exists", "path" => "data/to-delete.txt"})
 
-      assert {"not_found", _} =
-               refused(
-                 run(ctx, edge(["data/"]), %{"action" => "delete", "path" => "data/to-delete.txt"})
-               )
+      # cyfr:host's storage.delete answers whether there was a file.
+      assert {:ok, %{"path" => "data/to-delete.txt", "deleted" => false}} =
+               run(ctx, edge(["data/"]), %{"action" => "delete", "path" => "data/to-delete.txt"})
     end
 
     test "content that is not a string is an invalid request", %{ctx: ctx} do
@@ -1070,7 +1070,8 @@ defmodule Opus.GuestStorageTest do
     end
 
     @tag :capture_log
-    test "a store that wrote nothing is the refusal of its reason", %{ctx: ctx} do
+    test "a store that wrote nothing is the refusal of its reason, a delete of no file its answer",
+         %{ctx: ctx} do
       failed = fn reason -> fn _write -> {:ok, {:failed, {:error, reason}}} end end
       append = %{"action" => "append", "path" => "data/f.txt", "content" => Base.encode64("x")}
       delete = %{"action" => "delete", "path" => "data/f.txt"}
@@ -1090,8 +1091,10 @@ defmodule Opus.GuestStorageTest do
       assert {"storage_unavailable", _} =
                refused(run(ctx, edge(["data/"]), append, hold: failed.(:storage_unverifiable)))
 
-      assert {"not_found", _} =
-               refused(run(ctx, edge(["data/"]), delete, hold: failed.(:not_found)))
+      # A delete of a file that is not there answers that there was none
+      # (cyfr:host's storage.delete answers whether there was a file).
+      assert {:ok, %{"path" => "data/f.txt", "deleted" => false}} =
+               run(ctx, edge(["data/"]), delete, hold: failed.(:not_found))
 
       # A backend's words stay in the log: the guest is told the verb.
       assert {"storage_error", "Failed to write file"} =

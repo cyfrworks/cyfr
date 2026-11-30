@@ -69,8 +69,13 @@ pub fn links(html: &str, base: &str, max: usize) -> Vec<(String, String)> {
 }
 
 /// The value of an attribute in a tag, matched where whitespace precedes
-/// its name, so `data-href` is not `href`.
+/// its name, so `data-href` is not `href`; its character references
+/// decoded, as HTML reads an attribute's value, for every reader alike.
 pub fn attribute(tag: &str, name: &str) -> Option<String> {
+    raw_attribute(tag, name).map(|value| decode_text(&value))
+}
+
+fn raw_attribute(tag: &str, name: &str) -> Option<String> {
     let lower = tag.to_ascii_lowercase();
     let search = format!("{name}=");
     let mut from = 0;
@@ -110,67 +115,131 @@ pub fn strip_tags(html: &str) -> String {
     out
 }
 
-/// Resolve a link against a base URL: absolute, protocol-relative,
-/// absolute-path and relative-path links, with dot segments removed.
+/// Resolve a link against the page's URL as RFC 3986 §5.2 resolves a
+/// reference: one with a scheme stands as it is; a scheme-relative one
+/// (`//host/p`) takes the base's scheme; a root-relative one (`/p`) the
+/// base's authority; a path-relative one (`p`, `../p`) is merged with the
+/// base's directory; a query-only one (`?q`) keeps the base's whole path;
+/// a fragment-only one (`#f`) keeps its path and query too. Dot segments
+/// are removed from the path the link names, and a link's own fragment is
+/// kept.
 pub fn resolve_url(base: &str, href: &str) -> String {
-    if href.starts_with("http://") || href.starts_with("https://") {
-        return href.to_string();
-    }
-    if href.starts_with("//") {
-        let scheme = if base.starts_with("https") {
-            "https:"
-        } else {
-            "http:"
-        };
-        return format!("{scheme}{href}");
-    }
-    let (origin, base_path) = split_url(base);
-    let path = if href.starts_with('/') {
-        href.to_string()
+    let b = Parts::of(base);
+    let r = Parts::of(href);
+    let (scheme, authority, path, query);
+    if r.scheme.is_some() {
+        (scheme, authority, path, query) = (r.scheme, r.authority, remove_dots(r.path), r.query);
+    } else if r.authority.is_some() {
+        (scheme, authority, path, query) = (b.scheme, r.authority, remove_dots(r.path), r.query);
+    } else if r.path.is_empty() {
+        (scheme, authority, path) = (b.scheme, b.authority, b.path.to_string());
+        query = r.query.or(b.query);
+    } else if r.path.starts_with('/') {
+        (scheme, authority, path, query) = (b.scheme, b.authority, remove_dots(r.path), r.query);
     } else {
-        let parent = base_path
-            .rfind('/')
-            .map_or("/", |slash| &base_path[..=slash]);
-        format!("{parent}{href}")
-    };
-    format!("{origin}{}", normalize_path(&path))
+        let merged = match b.path.rfind('/') {
+            Some(slash) => format!("{}{}", &b.path[..=slash], r.path),
+            None if b.authority.is_some() => format!("/{}", r.path),
+            None => r.path.to_string(),
+        };
+        (scheme, authority, path, query) = (b.scheme, b.authority, remove_dots(&merged), r.query);
+    }
+    let mut url = String::new();
+    if let Some(scheme) = scheme {
+        url.push_str(scheme);
+        url.push(':');
+    }
+    if let Some(authority) = authority {
+        url.push_str("//");
+        url.push_str(authority);
+    }
+    url.push_str(&path);
+    if let Some(query) = query {
+        url.push('?');
+        url.push_str(query);
+    }
+    if let Some(fragment) = r.fragment {
+        url.push('#');
+        url.push_str(fragment);
+    }
+    url
 }
 
-/// Remove dot segments from a path (RFC 3986 §5.2.4), keeping its query
-/// or fragment as it is.
-fn normalize_path(path: &str) -> String {
-    let cut = path
-        .find('?')
-        .or_else(|| path.find('#'))
-        .unwrap_or(path.len());
-    let (path_part, suffix) = path.split_at(cut);
-    let mut segments: Vec<&str> = Vec::new();
-    for segment in path_part.split('/') {
-        match segment {
-            "." => {}
-            ".." => {
-                segments.pop();
+/// A URL reference's five parts (RFC 3986 appendix B).
+struct Parts<'a> {
+    scheme: Option<&'a str>,
+    authority: Option<&'a str>,
+    path: &'a str,
+    query: Option<&'a str>,
+    fragment: Option<&'a str>,
+}
+
+impl<'a> Parts<'a> {
+    fn of(url: &'a str) -> Self {
+        let (rest, fragment) = match url.split_once('#') {
+            Some((rest, fragment)) => (rest, Some(fragment)),
+            None => (url, None),
+        };
+        let (rest, query) = match rest.split_once('?') {
+            Some((rest, query)) => (rest, Some(query)),
+            None => (rest, None),
+        };
+        let (scheme, rest) = match rest.find(':') {
+            Some(colon) if is_scheme(&rest[..colon]) => (Some(&rest[..colon]), &rest[colon + 1..]),
+            _ => (None, rest),
+        };
+        let (authority, path) = match rest.strip_prefix("//") {
+            Some(rest) => {
+                let end = rest.find('/').unwrap_or(rest.len());
+                (Some(&rest[..end]), &rest[end..])
             }
-            s => segments.push(s),
+            None => (None, rest),
+        };
+        Parts {
+            scheme,
+            authority,
+            path,
+            query,
+            fragment,
         }
     }
-    let joined = segments.join("/");
-    if joined.starts_with('/') {
-        format!("{joined}{suffix}")
-    } else {
-        format!("/{joined}{suffix}")
-    }
 }
 
-/// A URL as its `scheme://host[:port]` and its path.
-fn split_url(url: &str) -> (&str, &str) {
-    match url.find("://") {
-        Some(scheme_end) => match url[scheme_end + 3..].find('/') {
-            Some(slash) => url.split_at(scheme_end + 3 + slash),
-            None => (url, "/"),
-        },
-        None => (url, "/"),
+/// A scheme's grammar: a letter, then letters, digits, `+`, `-` and `.`.
+fn is_scheme(text: &str) -> bool {
+    text.starts_with(|c: char| c.is_ascii_alphabetic())
+        && text
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'))
+}
+
+/// A path without its `.` and `..` segments (RFC 3986 §5.2.4).
+fn remove_dots(path: &str) -> String {
+    let mut input = path;
+    let mut out = String::new();
+    while !input.is_empty() {
+        if let Some(rest) = input
+            .strip_prefix("../")
+            .or_else(|| input.strip_prefix("./"))
+        {
+            input = rest;
+        } else if input.starts_with("/./") {
+            input = &input[2..];
+        } else if input == "/." {
+            input = "/";
+        } else if input.starts_with("/../") || input == "/.." {
+            input = if input == "/.." { "/" } else { &input[3..] };
+            out.truncate(out.rfind('/').unwrap_or(0));
+        } else if input == "." || input == ".." {
+            input = "";
+        } else {
+            let from = usize::from(input.starts_with('/'));
+            let end = input[from..].find('/').map_or(input.len(), |i| i + from);
+            out.push_str(&input[..end]);
+            input = &input[end..];
+        }
     }
+    out
 }
 
 pub fn title(html: &str) -> String {
@@ -210,7 +279,7 @@ pub fn description(html: &str) -> Option<String> {
         .into_iter()
         .find_map(|(tag, tag_lower)| {
             (attribute(tag_lower, "name")? == "description")
-                .then(|| attribute(tag, "content").map(|c| decode_text(&c)))
+                .then(|| attribute(tag, "content"))
                 .flatten()
         })
 }
@@ -222,7 +291,7 @@ pub fn canonical(html: &str) -> Option<String> {
         .into_iter()
         .find_map(|(tag, tag_lower)| {
             (attribute(tag_lower, "rel")? == "canonical")
-                .then(|| attribute(tag, "href").map(|h| decode_text(&h)))
+                .then(|| attribute(tag, "href"))
                 .flatten()
         })
 }
@@ -238,7 +307,7 @@ pub fn open_graph(html: &str) -> Vec<(String, String)> {
             if !property.starts_with("og:") {
                 return None;
             }
-            Some((property, decode_text(&attribute(tag, "content")?)))
+            Some((property, attribute(tag, "content")?))
         })
         .collect()
 }
@@ -370,6 +439,17 @@ mod tests {
             ])
         );
         assert_eq!(links(page, &base, 2).len(), 2);
+        assert_eq!(
+            links(
+                r#"<a href="?page=2">Next</a><a href="?page=3&amp;sort=new">Last</a>"#,
+                "https://example.org/dir/articles?page=1",
+                10
+            ),
+            pairs(&[
+                ("https://example.org/dir/articles?page=2", "Next"),
+                ("https://example.org/dir/articles?page=3&sort=new", "Last"),
+            ])
+        );
         assert!(links(page, &base, 0).is_empty());
     }
 
@@ -385,6 +465,46 @@ mod tests {
         assert_eq!(
             resolve_url("https://h.example", "../../a"),
             "https://h.example/a"
+        );
+    }
+
+    #[test]
+    fn every_relative_form_resolves_as_the_url_standard_does() {
+        let base = "https://example.org/dir/articles?page=1#top";
+        for (href, want) in [
+            // A query alone keeps the page's whole path.
+            ("?page=2", "https://example.org/dir/articles?page=2"),
+            // A fragment alone keeps its path and query.
+            ("#part", "https://example.org/dir/articles?page=1#part"),
+            ("", "https://example.org/dir/articles?page=1"),
+            // Path-relative: merged with the page's directory.
+            ("next", "https://example.org/dir/next"),
+            ("./next?x=1#f", "https://example.org/dir/next?x=1#f"),
+            ("../up", "https://example.org/up"),
+            ("../../../up", "https://example.org/up"),
+            ("sub/./a/../b", "https://example.org/dir/sub/b"),
+            ("..", "https://example.org/"),
+            (".", "https://example.org/dir/"),
+            // Root-relative: the page's authority, the link's path.
+            ("/root/../top", "https://example.org/top"),
+            ("/a?b=c", "https://example.org/a?b=c"),
+            // Scheme-relative: the page's scheme.
+            ("//cdn.example/x/../y", "https://cdn.example/y"),
+            ("//cdn.example", "https://cdn.example"),
+            // With a scheme of its own, it stands.
+            ("http://other.example/a/./b", "http://other.example/a/b"),
+            ("ftp://f.example/x", "ftp://f.example/x"),
+        ] {
+            assert_eq!(resolve_url(base, href), want, "{href:?}");
+        }
+        // A page with no path: a path-relative link starts at its root.
+        assert_eq!(
+            resolve_url("https://example.org", "a"),
+            "https://example.org/a"
+        );
+        assert_eq!(
+            resolve_url("https://example.org/", "?q"),
+            "https://example.org/?q"
         );
     }
 
@@ -442,5 +562,9 @@ mod tests {
         );
         assert_eq!(attribute(r#"<a href="open>"#, "href"), None);
         assert_eq!(attribute("<a>", "href"), None);
+        assert_eq!(
+            attribute(r#"<a href="?a=1&amp;b=2&#38;c">"#, "href").as_deref(),
+            Some("?a=1&b=2&c")
+        );
     }
 }
