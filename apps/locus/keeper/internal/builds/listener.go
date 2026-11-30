@@ -39,10 +39,11 @@ const contentType = "application/x-ndjson"
 // ceiling, whichever is less, a deadline passed refused timeout of 0 with
 // nothing placed. Every refusal made before the body was read is answered
 // at once, before its client sends the body, and the body is then read
-// off so the connection serves the next request; every other refusal but
-// the bound's leaves it open too. The build's owner (Service.own) then
-// hands the handler its refusal, or opens a stream of lines, one build a
-// connection, and hands each line once the last was taken.
+// off, up to the request's bound, so the connection serves the next
+// request; every other refusal but the bound's leaves it open too. The
+// build's owner (Service.own) then hands the handler its refusal, or opens
+// a stream of lines, one build a connection, and hands each line once the
+// last was taken.
 //
 // Each write of a stream is bounded on that write, its bound set as it
 // starts and never already past: a progress or output line's by the time
@@ -76,8 +77,7 @@ func (h handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case r.Method == http.MethodPost && path == locuspool.Route:
 		h.pool(w, r, now)
 	default:
-		beforeBody(w)
-		h.refuse(w, "a request on no route", builderprotocol.Malformed(r.Method+" on this path is no operation of the builds service"))
+		h.refuseBeforeBody(w, r, "a request on no route", builderprotocol.Malformed(r.Method+" on this path is no operation of the builds service"))
 	}
 }
 
@@ -87,8 +87,7 @@ func (h handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 func (h handler) build(w http.ResponseWriter, r *http.Request, now, arrived time.Time) {
 	const op = "a build request"
 	unauthorized := func(reason string) {
-		beforeBody(w)
-		h.refuse(w, op, builderprotocol.Unauthorized(reason))
+		h.refuseBeforeBody(w, r, op, builderprotocol.Unauthorized(reason))
 	}
 	if h.s.o.Key.Zero() {
 		unauthorized("bad_mac")
@@ -276,15 +275,18 @@ func (h handler) refuse(w http.ResponseWriter, op string, refusal builderprotoco
 	plain(w, refusal.Status(), l)
 }
 
-// beforeBody readies the answer to a request refused before its body was
-// read, on a connection that stays: it is answered at once, though its
-// client waits for the answer before it sends the body, and net/http then
-// reads the body off within listener.ReadTimeout (a body past its own
-// 256 KiB closes the connection instead).
-func beforeBody(w http.ResponseWriter) {
-	rc := http.NewResponseController(w)
-	_ = rc.EnableFullDuplex()
-	_ = rc.SetReadDeadline(time.Now().Add(listener.ReadTimeout))
+// refuseBeforeBody answers a request refused as op before its body was
+// read, on a connection that stays: answered at once, though its client may
+// wait for the answer before it sends the body, then the body read off up
+// to the request's bound (listener.Drain), as Locus.BuilderService reads
+// it, so a client that writes its whole body before it reads is answered
+// where net/http would close on a body past its own 256 KiB and reset the
+// client's write; a body read to its end leaves the connection to serve
+// the next request.
+func (h handler) refuseBeforeBody(w http.ResponseWriter, r *http.Request, op string, refusal builderprotocol.Refusal) {
+	_ = http.NewResponseController(w).EnableFullDuplex()
+	h.refuse(w, op, refusal)
+	listener.Drain(w, r, builderprotocol.MaxRequestBytes)
 }
 
 // plain writes a plain answer of one line, its length declared.

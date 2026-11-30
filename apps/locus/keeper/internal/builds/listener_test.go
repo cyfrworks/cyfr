@@ -6,20 +6,24 @@ package builds
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
+	stdlog "log"
 	"net"
 	"net/http"
 	"os"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
 	"github.com/cyfr/locus/keeper/internal/keeperclient"
+	"github.com/cyfr/locus/keeper/internal/listener"
 	"github.com/cyfr/locus/keeper/internal/protocol"
 	"github.com/cyfr/locus/keeper/internal/wire/builderprotocol"
 	"github.com/cyfr/locus/keeper/internal/wire/locuspool"
@@ -719,6 +723,57 @@ func TestANonceIsReplayedWhateverBecameOfItsFirstRequest(t *testing.T) {
 		}
 		again(r, body, header)
 	})
+}
+
+// A request refused before its body, declaring the most a request may
+// be, is answered to a client that writes its whole body before it reads,
+// and its connection then serves the next request: the body is read off,
+// as Locus.BuilderService reads it, where a connection closed on the
+// unread body resets the client's write and the answer with it. The
+// sockets are small, as a network's may be, so the body cannot wait in
+// them.
+func TestARefusalBeforeTheBodyIsReadByAClientThatWritesItsWholeBodyFirst(t *testing.T) {
+	sized := func(option int) func(string, string, syscall.RawConn) error {
+		return func(_, _ string, c syscall.RawConn) error {
+			return c.Control(func(fd uintptr) { _ = syscall.SetsockoptInt(int(fd), syscall.SOL_SOCKET, option, 128<<10) })
+		}
+	}
+	r := startService(t, nil, nil)
+	ln, err := (&net.ListenConfig{Control: sized(syscall.SO_RCVBUF)}).Listen(context.Background(), "tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := listener.NewServer(r.s.Handler(), stdlog.New(io.Discard, "", 0))
+	go func() { _ = srv.Serve(ln) }()
+	t.Cleanup(func() { _ = srv.Close() })
+	c, err := (&net.Dialer{Control: sized(syscall.SO_SNDBUF)}).Dial("tcp4", ln.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	_ = c.SetDeadline(time.Now().Add(bounded))
+	other, _ := macenvelope.KeyFromBytes(bytes.Repeat([]byte{1}, 32))
+	body := bytes.Repeat([]byte("x"), builderprotocol.MaxRequestBytes)
+	if _, err := fmt.Fprintf(c, "POST %s HTTP/1.1\r\nHost: b\r\n%s: %s\r\nContent-Length: %d\r\n\r\n%s", builderprotocol.BuildRoute,
+		macenvelope.AuthHeader, signed(t, other, r.s.o.Now().UnixMilli(), "n_whole", body), len(body), body); err != nil {
+		t.Fatalf("the body's write failed: %v", err)
+	}
+	br := bufio.NewReader(c)
+	resp, err := http.ReadResponse(br, nil)
+	if err != nil {
+		t.Fatalf("no answer: %v", err)
+	}
+	b, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode != 401 || string(b) != refusalBytes(t, builderprotocol.Unauthorized("bad_mac"))+"\n" || resp.Close {
+		t.Fatalf("answered %d %s (closes %v)", resp.StatusCode, b, resp.Close)
+	}
+	health := fmt.Sprintf(`{"version":%d}`, builderprotocol.Version)
+	if _, err := fmt.Fprintf(c, "POST %s HTTP/1.1\r\nHost: b\r\nContent-Length: %d\r\n\r\n%s", builderprotocol.HealthRoute, len(health), health); err != nil {
+		t.Fatalf("the next request's write failed: %v", err)
+	}
+	if resp, err = http.ReadResponse(br, nil); err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("the next request was answered %v, %v", resp, err)
+	}
 }
 
 // A header that did not verify keeps no nonce: the same nonce under a

@@ -115,12 +115,13 @@ func CloseAfter(w http.ResponseWriter) {
 	_ = http.NewResponseController(w).SetReadDeadline(time.Now())
 }
 
-// Drain sends a refusal made past the body's bound, then reads and drops
-// what the client still sends of the body, up to max more bytes, under one
-// deadline ReadTimeout from now; the connection then closes, as the
-// refusal said it would. A client that writes its whole body before it
-// reads its answer so reads the refusal, where a connection closed on
-// unread bytes resets under it and loses the answer.
+// Drain sends a refusal, then reads and drops what the client still sends
+// of the body, up to max more bytes, under one deadline ReadTimeout from
+// now: a refusal that said the connection closes then closes it, and one
+// whose body was read to its end leaves the connection to serve the next
+// request. A client that writes its whole body before it reads its answer
+// so reads the refusal, where a connection closed on unread bytes resets
+// under it and loses the answer.
 func Drain(w http.ResponseWriter, r *http.Request, max int) {
 	rc := http.NewResponseController(w)
 	_ = rc.Flush()
