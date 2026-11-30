@@ -11,6 +11,13 @@ defmodule Opus.Assignments do
   the token at attach (`Opus.Host`), which verifies it, checks
   it names the attempt its header does and claims the attempt.
 
+  The run's input is its call document (`Prima.Call`). Its bytes are
+  `Prima.Call.encode/1` of the call admission settled, encoded once here:
+  the assignment signs their digest (`input_digest`), and `issue/1`
+  answers them, so the bytes a start sends beside the assignment are the
+  bytes it signs. A child's call reaches its runner in the host's answer
+  to `admit_child`, which writes it with `Prima.Call.encode/1` as well.
+
   An assignment is issued under the current generation
   (`Opus.Keys.generation/0`), to the worker service and the boot
   of it the run is dispatched to, and may be claimed within the claim
@@ -33,8 +40,8 @@ defmodule Opus.Assignments do
 
   @typedoc """
   What an assignment is built from: the admission context, the admitted
-  row, the run's authority, its component (`ref`, `type`, `digest`,
-  `declared_needs`, `activation_digest`), its input, its consented timeout
+  row, the run's authority, its reagent (`ref`, `digest`,
+  `declared_needs`, `activation_digest`), its call document, its consented timeout
   and the subtree deadline admission settled from it, the worker service it
   is dispatched to and the boot of it dispatch selected, and the turn step
   that dispatched it (nil when none did).
@@ -44,7 +51,7 @@ defmodule Opus.Assignments do
           required(:record) => Record.t(),
           required(:authority) => Authority.t(),
           required(:component) => Assignment.component(),
-          required(:input) => map(),
+          required(:input) => Prima.Call.t(),
           required(:timeout_ms) => pos_integer(),
           required(:service) => String.t(),
           required(:boot) => String.t(),
@@ -53,25 +60,32 @@ defmodule Opus.Assignments do
         }
 
   @typedoc """
-  An issued assignment: its token and its attempt's keys, naming the
-  attempt as a host call header carries it.
+  An issued assignment: its token, its attempt's keys, naming the
+  attempt as a host call header carries it, and the bytes of its call
+  document, whose digest it signs.
   """
-  @type issued :: %{assignment: Assignment.token(), attempt_keys: Prima.WorkerAuth.attempt_keys()}
+  @type issued :: %{
+          assignment: Assignment.token(),
+          attempt_keys: Prima.WorkerAuth.attempt_keys(),
+          input: binary()
+        }
 
   @doc """
   Sign the assignment of the admitted attempt at fence 1. Answers
   `{:error, :unavailable}` when the control-plane generation is not known
-  (`Opus.Keys.generation/0`), and `{:error, reason}` when what
-  admission settled is not a valid assignment (`Prima.Assignment.sign/2`).
+  (`Opus.Keys.generation/0`), `{:error, :unencodable}` when the call
+  document has no JSON text, and `{:error, reason}` when what admission
+  settled is not a valid assignment (`Prima.Assignment.sign/2`).
   """
   @spec issue(admitted()) :: {:ok, issued()} | {:error, term()}
-  def issue(%{record: %Record{} = record} = admitted) do
-    with {:ok, generation} <- Keys.generation() do
-      sign(admitted, record, generation)
+  def issue(%{record: %Record{} = record, input: call} = admitted) do
+    with {:ok, generation} <- Keys.generation(),
+         {:ok, input} <- Prima.Call.encode(call) do
+      sign(admitted, record, generation, input)
     end
   end
 
-  defp sign(admitted, record, generation) do
+  defp sign(admitted, record, generation, input) do
     now = System.system_time(:millisecond)
 
     attempt = %{
@@ -101,18 +115,17 @@ defmodule Opus.Assignments do
       actor: actor(admitted.ctx),
       authority: Authority.to_wire(admitted.authority),
       component: admitted.component,
-      input_digest: Prima.Digest.sha256(Jason.encode!(admitted.input)),
+      input_digest: Prima.Digest.sha256(input),
       timeout_ms: admitted.timeout_ms,
       # The subtree deadline admission settled, already capped by the
       # parent's.
       deadline: admitted.deadline,
-      lease_until: now + Arca.ExecutionAttempts.lease_seconds() * 1000,
-      intercepted: Sanctum.Catalog.host_intercepted_actions()
+      lease_until: now + Arca.ExecutionAttempts.lease_seconds() * 1000
     }
 
     with {:ok, token} <- Assignment.sign(assignment, Keys.assign_key()),
          {:ok, keys} <- Keys.attempt_keys(attempt) do
-      {:ok, %{assignment: token, attempt_keys: keys}}
+      {:ok, %{assignment: token, attempt_keys: keys, input: input}}
     end
   end
 
