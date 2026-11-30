@@ -10241,7 +10241,7 @@ defmodule Aqua.ProgramTest do
   defp given_back! do
     Prima.Test.Wait.wait_until(
       fn ->
-        :sys.get_state(Sanctum.Authority.BudgetGuard).guards == %{} and
+        :sys.get_state(Sanctum.Authority.BudgetGuard).slots == %{} and
           Task.Supervisor.children(Sanctum.TaskSupervisor) == []
       end,
       10_000

@@ -240,7 +240,7 @@ The gate records a decision for every admission but the reads its catalog lists 
 
 ### 6.5 Attempts and outcomes
 
-Each admitted guest holds a durable attempt generation its effects are fenced against. A crash past a step that is not replay-safe is uncertain, a possibly completed effect is replayed only under a contract that proves it safe, and every exit path releases what the attempt held and stops its dependents in order. A run's end settles its descendants: every terminal write of a run (its completion, failure or cancel, its lapse, a turn's end) fences the closing attempt and fails every descendant still open under it, with its charge, in the same transaction, so no child outlives its parent's run, and each live budget slot is then given back once, by its charge.
+Each admitted guest's effects are fenced against its durable attempt generation. A crash past a step that is not replay-safe is uncertain, a possibly completed effect replays only under a contract proving it safe, a run's end settles its descendants, and every exit releases its attempt's holds and stops its dependents in order.
 
 ### 6.6 Revocation bounds
 

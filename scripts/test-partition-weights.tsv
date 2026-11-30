@@ -463,11 +463,10 @@
 0.3	apps/cyfr/test/integration/runtime/authority_plumbing_test.exs
 1.5	apps/cyfr/test/integration/runtime/bootstrap_first_run_test.exs
 0.4	apps/cyfr/test/integration/runtime/budget_concurrency_test.exs
-2.9	apps/cyfr/test/integration/runtime/cancel_cascade_test.exs
+0.2	apps/cyfr/test/integration/runtime/cancel_isolation_test.exs
 4.9	apps/cyfr/test/integration/runtime/chain_test.exs
 0.8	apps/cyfr/test/integration/runtime/execution_provenance_test.exs
 4.9	apps/cyfr/test/integration/runtime/executor_cancel_penalty_test.exs
-0.2	apps/cyfr/test/integration/runtime/executor_cascade_test.exs
 5.5	apps/cyfr/test/integration/runtime/executor_masked_output_test.exs
 0.6	apps/cyfr/test/integration/runtime/executor_rate_limit_test.exs
 0.5	apps/cyfr/test/integration/runtime/executor_registration_test.exs
@@ -480,6 +479,7 @@
 0.0	apps/cyfr/test/integration/runtime/nested_probe_fixture_test.exs
 0.8	apps/cyfr/test/integration/runtime/oauth_handler_test.exs
 3.7	apps/cyfr/test/integration/runtime/orphan_children_test.exs
+17.0	apps/cyfr/test/integration/runtime/parent_end_test.exs
 0.4	apps/cyfr/test/integration/runtime/resource_limits_test.exs
 1.8	apps/cyfr/test/integration/runtime/retained_input_test.exs
 0.9	apps/cyfr/test/integration/runtime/runner_reuse_test.exs
@@ -502,7 +502,6 @@
 17.5	apps/cyfr/test/opus/attempt_slot_wait_test.exs
 0.0	apps/cyfr/test/opus/attestation_test.exs
 0.8	apps/cyfr/test/opus/barrier_refusal_test.exs
-0.0	apps/cyfr/test/opus/cascade_test.exs
 0.4	apps/cyfr/test/opus/chain_scope_test.exs
 0.1	apps/cyfr/test/opus/charge_test.exs
 0.1	apps/cyfr/test/opus/close_after_cancel_test.exs

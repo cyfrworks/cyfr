@@ -673,13 +673,14 @@ defmodule Opus.Record do
                verify: &Sanctum.ExecutionStanding.verify/1
              ) do
           {:ok, execution} ->
-            ended(record, execution)
+            questions_ended(record.athanor_id, execution)
 
             :ok =
               publish(record, "execution.completed", execution.event_seq, %{
                 "status" => "completed",
                 "duration_ms" => record.duration_ms
               })
+              |> settled(execution)
 
             {:ok, Arca.Execution.row_threads(execution)}
 
@@ -736,13 +737,14 @@ defmodule Opus.Record do
            verify: &Sanctum.ExecutionStanding.stamp_only/1
          ) do
       {:ok, execution} ->
-        ended(record, execution)
+        questions_ended(record.athanor_id, execution)
 
         publish(record, "execution.failed", execution.event_seq, %{
           "status" => "failed",
           "error" => message,
           "duration_ms" => record.duration_ms
         })
+        |> settled(execution)
 
       _ ->
         :ok
@@ -773,13 +775,14 @@ defmodule Opus.Record do
            verify: &Sanctum.ExecutionStanding.stamp_only/1
          ) do
       {:ok, execution} ->
-        ended(record, execution)
+        questions_ended(record.athanor_id, execution)
 
         publish(record, "execution.result_lost", execution.event_seq, %{
           "status" => "failed",
           "error" => "result not retained",
           "duration_ms" => record.duration_ms
         })
+        |> settled(execution)
 
       _ ->
         :ok
@@ -844,13 +847,15 @@ defmodule Opus.Record do
            verify: &Sanctum.ExecutionStanding.stamp_only/1
          ) do
       {:ok, execution} ->
-        ended(record, execution)
+        questions_ended(record.athanor_id, execution)
 
         data =
           %{"status" => Atom.to_string(status), "error" => record.error}
           |> Map.reject(fn {_k, v} -> is_nil(v) end)
 
-        publish(record, "execution." <> Atom.to_string(status), execution.event_seq, data)
+        record
+        |> publish("execution." <> Atom.to_string(status), execution.event_seq, data)
+        |> settled(execution)
 
       {:error, reason} ->
         {:error, reason}
@@ -884,12 +889,12 @@ defmodule Opus.Record do
   def questions_ended(athanor_id, %{} = execution),
     do: questions_ended(athanor_id, Map.get(execution, :closed_questions, []))
 
-  # What follows a committed terminal write of `record`'s row: the
-  # questions it closed, then the descendants it settled
-  # (`Opus.Dispatch.settled/1`).
-  defp ended(record, execution) do
-    questions_ended(record.athanor_id, execution)
+  # What follows a committed terminal write once the run's own event is
+  # out: the descendants it settled (`Opus.Dispatch.settled/1`). Answers
+  # what the publication answered.
+  defp settled(published, execution) do
     Opus.Dispatch.settled(execution.settled)
+    published
   end
 
   @doc """
