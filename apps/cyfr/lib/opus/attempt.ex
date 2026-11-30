@@ -531,8 +531,9 @@ defmodule Opus.Attempt do
   not have been
   presented before, and the attempt row must still be held by it
   (`Arca.ExecutionAttempts.held?/4`). A caller that fails the first two is
-  `:lost`; a row no longer held is `:lost` and stops the attempt; a store
-  that cannot answer is `:unavailable`.
+  `:lost`; a row no longer held stops the attempt and is `:ended` when
+  another write ended it under the caller's claim (`ended?/1`), else
+  `:lost`; a store that cannot answer is `:unavailable`.
 
   - `:chain` answers what the run's guest's children and catalog tools are
     decided under (`t:chain/0`). Before it does, the row must also be live
@@ -577,10 +578,11 @@ defmodule Opus.Attempt do
     its reagent. A storage write records its intent, runs the store call
     outside any transaction and settles the intent against the same hold
     (`Arca.ExecutionAttempts.while_held/6`): one the attempt does not hold
-    its row for is `:lost`, touches nothing and stops the attempt, and one
-    whose hold ended while the store call was in flight, or whose store
-    could not say what it did, is `storage_uncertain` to the guest —
-    never answered as written and never as refused.
+    its row for is answered as a row no longer held is, touches nothing
+    and stops the attempt, and one whose hold ended while the store call
+    was in flight, or whose store could not say what it did, is
+    `storage_uncertain` to the guest — never answered as written and
+    never as refused.
 
   An outcome or delta naming another attempt than the caller's is refused
   without closing anything.
@@ -1694,8 +1696,12 @@ defmodule Opus.Attempt do
   # the bytes come back (`Arca.ExecutionAttempts.while_held/6`).
   defp run(op, state) when elem(op, 0) in [:storage, :fetch_artifact, :record_denial] do
     case Host.Storage.run(op, host_storage(state)) do
-      {:error, :lost} -> {:stop, :normal, {:error, :lost}, release_holds(state)}
-      reply -> {:reply, reply, state}
+      {:error, :lost} ->
+        {:stop, :normal, {:error, gone(audit_identity(state, state.claimed_by))},
+         release_holds(state)}
+
+      reply ->
+        {:reply, reply, state}
     end
   end
 
