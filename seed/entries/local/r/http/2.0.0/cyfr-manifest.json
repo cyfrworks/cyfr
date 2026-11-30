@@ -1,0 +1,90 @@
+{
+  "name": "http",
+  "publisher": "local",
+  "version": "2.0.0",
+  "description": "Read the web: a page as clean Markdown, a raw request, a page's links and its metadata. Public hosts only: private and link-local addresses are refused unless the grant allows them.",
+  "caps": {
+    "egress": {
+      "domains": [
+        "*"
+      ],
+      "methods": [
+        "GET",
+        "POST",
+        "HEAD"
+      ],
+      "schemes": [
+        "https",
+        "http"
+      ]
+    },
+    "limits": {
+      "max_memory_bytes": 67108864,
+      "max_request_size": 1048576,
+      "max_response_size": 5242880,
+      "rate_limit": {
+        "requests": 60,
+        "window": "1m"
+      },
+      "timeout": "30s"
+    }
+  },
+  "examples": {
+    "api#read": [
+      {
+        "name": "Read a page as Markdown",
+        "args": {
+          "url": "https://en.wikipedia.org/wiki/Rust_(programming_language)"
+        }
+      }
+    ],
+    "api#fetch": [
+      {
+        "name": "A raw request",
+        "args": {
+          "url": "https://httpbin.org/get"
+        }
+      },
+      {
+        "name": "POST a JSON body",
+        "description": "The body is the request's bytes as padded base64: here {\"key\": \"value\"}.",
+        "args": {
+          "url": "https://httpbin.org/post",
+          "method": "post",
+          "headers": [
+            [
+              "content-type",
+              "application/json"
+            ]
+          ],
+          "body": "eyJrZXkiOiAidmFsdWUifQ=="
+        }
+      }
+    ],
+    "api#head": [
+      {
+        "name": "Status and headers without the body",
+        "args": {
+          "url": "https://example.com"
+        }
+      }
+    ],
+    "api#links": [
+      {
+        "name": "A page's links",
+        "args": {
+          "url": "https://example.com",
+          "max": 50
+        }
+      }
+    ],
+    "api#metadata": [
+      {
+        "name": "Title, description, canonical URL and OpenGraph tags",
+        "args": {
+          "url": "https://example.com"
+        }
+      }
+    ]
+  }
+}
