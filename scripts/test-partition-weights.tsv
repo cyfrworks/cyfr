@@ -483,7 +483,6 @@
 0.9	apps/cyfr/test/integration/runtime/runner_reuse_test.exs
 8.4	apps/cyfr/test/integration/runtime/secret_audit_test.exs
 3.1	apps/cyfr/test/integration/runtime/security_test.exs
-5.7	apps/cyfr/test/integration/runtime/seed_model_catalysts_test.exs
 1.9	apps/cyfr/test/integration/runtime/timeout_test.exs
 3.8	apps/cyfr/test/integration/runtime/worker_service_test.exs
 4.9	apps/cyfr/test/integration/shared_limits_test.exs

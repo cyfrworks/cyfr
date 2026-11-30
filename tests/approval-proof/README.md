@@ -317,7 +317,7 @@ The unchanged shipped model artifact → production
 (`BASE_URL` in `seed/entries/local/r/openai/2.0.0/src/src/openai.rs` and
 `openrouter.rs` beside it); `Opus.Host.Egress.pin/3` has a resolver option
 which no caller in the host passes. The
-existing suites found in `seed_model_catalysts_test.exs`,
+existing suites found in
 `model_contract_test.exs`, `TwoServices`, `tests/locus-runtime-image/` and
 `Sanctum.Test.Resolver` do not provide an end-to-end local
 replacement for that production path. `tests/locus-runtime-image/runners.py`'s
