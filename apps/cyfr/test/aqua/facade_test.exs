@@ -52,6 +52,7 @@ defmodule Aqua.FacadeTest do
     threads: 2,
     today: 1,
     tool_title: 1,
+    turn_reachable?: 2,
     virtual_tool_catalog: 0,
     workspace: 2
   ]
