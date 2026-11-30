@@ -80,8 +80,9 @@ func (d *DirectLauncher) Ask(ctx context.Context, req protocol.Request) (any, er
 // Drop has nothing to free: no place is held.
 func (d *DirectLauncher) Drop(string) {}
 
-// Close ends every runner still running, its process group killed, as the
-// role ends.
+// Close ends every runner still running, its process group killed now even
+// when a release's grace was running, as the role ends, and returns once
+// each has been reaped: no runner of its writes anything after it.
 func (d *DirectLauncher) Close() {
 	d.mu.Lock()
 	d.ended = true
@@ -91,7 +92,10 @@ func (d *DirectLauncher) Close() {
 	}
 	d.mu.Unlock()
 	for _, s := range live {
-		s.Release(0)
+		s.kill()
+	}
+	for _, s := range live {
+		<-s.reaped
 	}
 }
 
@@ -141,6 +145,7 @@ type directSpawn struct {
 	control, relay net.Conn
 	stderr         *os.File
 	writeMu        [2]sync.Mutex // the control's writes, the relay's
+	reaped         chan struct{} // closed once the runner's process is reaped
 
 	mu          sync.Mutex
 	cond        *sync.Cond
@@ -204,7 +209,7 @@ func startDirect(id string, argv []string, env map[string]string, forget func(*d
 		return nil, err
 	}
 	s := &directSpawn{id: id, pid: cmd.Process.Pid, home: home, forget: forget,
-		control: controlParent, relay: relayParent, stderr: stderr}
+		control: controlParent, relay: relayParent, stderr: stderr, reaped: make(chan struct{})}
 	s.cond = sync.NewCond(&s.mu)
 	s.push(keeperclient.Event{Kind: keeperclient.EventSpawned, SpawnID: id, PID: s.pid})
 	s.push(keeperclient.Event{Kind: keeperclient.EventAttached, SpawnID: id})
@@ -274,6 +279,7 @@ func (s *directSpawn) read(readers *sync.WaitGroup, r io.Reader, stream byte) {
 func (s *directSpawn) wait(cmd *exec.Cmd, readers *sync.WaitGroup) {
 	_ = cmd.Wait()
 	_ = syscall.Kill(-s.pid, syscall.SIGKILL)
+	close(s.reaped)
 	ended := make(chan struct{})
 	go func() { readers.Wait(); close(ended) }()
 	select {
@@ -475,4 +481,26 @@ func (s *directSpawn) Release(graceMs int64) {
 	s.killTimer = time.AfterFunc(time.Duration(graceMs)*time.Millisecond, func() {
 		_ = syscall.Kill(-s.pid, syscall.SIGKILL)
 	})
+}
+
+// kill ends the runner's group now: a release asked with a grace has its
+// kill brought forward, and one not yet asked is asked with none.
+func (s *directSpawn) kill() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.releaseAsk {
+		s.releaseAsk = true
+		if s.exited {
+			s.releaseLocked()
+			return
+		}
+	}
+	if s.killTimer != nil {
+		s.killTimer.Stop()
+	}
+	select {
+	case <-s.reaped:
+	default:
+		_ = syscall.Kill(-s.pid, syscall.SIGKILL)
+	}
 }
