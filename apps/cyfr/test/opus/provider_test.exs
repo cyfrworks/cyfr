@@ -604,8 +604,8 @@ defmodule Opus.ProviderTest do
       {:ok, _pending} =
         Arca.StorageProjectionChanges.begin_edit(
           Context.actor(ctx),
-          "components",
-          "reagents/local/test-math/0.1.0"
+          hd(Prima.ComponentPath.base_prefix()),
+          "local/r/test-math/0.1.0"
         )
 
       failed_tool!(
@@ -1325,8 +1325,8 @@ defmodule Opus.ProviderTest do
             {:ok, _pending} =
               Arca.StorageProjectionChanges.begin_edit(
                 Context.actor(ctx),
-                "components",
-                "catalysts/local/claude/1.0.0"
+                hd(Prima.ComponentPath.base_prefix()),
+                "local/r/claude/1.0.0"
               )
           end
         end,

@@ -35,7 +35,8 @@ defmodule Opus.Providers.Feed do
       its revision the binding's result sequence and its `at` when that
       result was accepted.
     * `runs.changes` rides the athanor's executions topic, and takes no
-      subject. Its refresh is the athanor's newest runs (`recent_runs/2`).
+      subject. An item is a run: its reference and the function it calls,
+      none for a run of no reagent's function. Its refresh is the athanor's newest runs (`recent_runs/2`).
       An item is a run, which never leaves.
   """
 
@@ -220,6 +221,7 @@ defmodule Opus.Providers.Feed do
           "execution_id",
           "parent_execution_id",
           "reference",
+          "function",
           "duration_ms",
           "started_at",
           "ended_at",
@@ -291,6 +293,7 @@ defmodule Opus.Providers.Feed do
       execution_id: record.id,
       parent_execution_id: record.parent_execution_id,
       reference: record.reference,
+      function: record.function,
       duration_ms: record.duration_ms,
       started_at: record.started_at,
       ended_at: record.completed_at,
@@ -346,6 +349,7 @@ defmodule Opus.Providers.Feed do
         "execution_id" => %{"type" => "string"},
         "parent_execution_id" => %{"type" => "string", "nullable" => true},
         "reference" => %{"type" => "string"},
+        "function" => %{"type" => "string", "nullable" => true},
         "duration_ms" => %{"type" => "integer", "nullable" => true},
         "started_at" => %{"type" => "time"},
         "ended_at" => %{"type" => "time", "nullable" => true},
@@ -369,6 +373,7 @@ defmodule Opus.Providers.Feed do
         "execution_id",
         "parent_execution_id",
         "reference",
+        "function",
         "duration_ms",
         "started_at",
         "ended_at",

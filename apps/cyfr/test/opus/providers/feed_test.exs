@@ -179,8 +179,12 @@ defmodule Opus.Providers.FeedTest do
                {"runs.changes", :executions, nil, nil, {Feed, :recent_runs}}
 
       assert runs.projection ==
-               ~w(kind execution_id parent_execution_id reference duration_ms started_at
-                  ended_at error origin retryable revision at)
+               ~w(kind execution_id parent_execution_id reference function duration_ms
+                  started_at ended_at error origin retryable revision at)
+
+      # A run names the function it calls, none for a run of no reagent's
+      # function.
+      assert runs.shape["fields"]["function"] == %{"type" => "string", "nullable" => true}
 
       # Each carries the delivery contract: a feed's result by its binding,
       # revisioned by its result's sequence; a run by its id, never leaving.
@@ -219,6 +223,7 @@ defmodule Opus.Providers.FeedTest do
         "execution_id" => "e",
         "parent_execution_id" => nil,
         "reference" => "r:local.x:1.0.0",
+        "function" => "api#run",
         "duration_ms" => 1,
         "started_at" => "2026-11-09T10:00:00.000001Z",
         "ended_at" => "2026-11-09T10:00:01Z",
@@ -1002,6 +1007,7 @@ defmodule Opus.Providers.FeedTest do
       athanor_id: actor.athanor_id,
       user_id: "local|local|vector",
       reference: event["reference"],
+      function: event["function"],
       parent_execution_id: event["parent_execution_id"],
       status: String.to_existing_atom(event["kind"]),
       started_at: started_at,
