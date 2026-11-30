@@ -16,7 +16,8 @@ import (
 // alone keeps homes and so packs: another role's, a keeper given no
 // --kept-homes, and a put whose store's folder cannot be made, are refused
 // as CodeUnavailable, as are a put begun while packview.MaxPuts are under
-// way and any of a person whose disk is being removed (removeDisk); one
+// way and a hold or a put of a person whose disk is being removed, which
+// the store refuses under its own lock (packview.ErrClosed); one
 // begun while another of its athanor is under way is refused as
 // CodePacksBusy. A put is its client's: the client's end
 // drops every put it had in progress and refuses every later one
@@ -28,17 +29,14 @@ func (s *server) handlePacks(c *client, req *protocol.Request) {
 	if s.clientEnded(c) {
 		return
 	}
-	s.mu.Lock()
-	removed := s.removing(req.Athanor)
-	s.mu.Unlock()
-	if removed {
-		s.log.Warn("%s %s refused: its person's disk is being removed", req.Type, req.ID)
-		s.send(c, protocol.NewError(req.ID, "", protocol.CodeUnavailable))
-		return
-	}
 	switch req.Type {
 	case protocol.TypePacksHold:
 		held, err := s.packs.Hold(req.Athanor, req.Lifetime, req.Digest)
+		if errors.Is(err, packview.ErrClosed) {
+			s.log.Warn("packs_hold %s refused: %v", req.ID, err)
+			s.send(c, protocol.NewError(req.ID, "", protocol.CodeUnavailable))
+			return
+		}
 		if err != nil {
 			s.log.Error("packs_hold %s: %v", req.ID, err)
 			s.send(c, protocol.NewError(req.ID, "", protocol.CodeInternal))
@@ -54,6 +52,9 @@ func (s *server) handlePacks(c *client, req *protocol.Request) {
 		switch {
 		case errors.Is(err, packview.ErrNoStore):
 			s.log.Error("packs_put %s refused: %v", req.ID, err)
+			s.send(c, protocol.NewError(req.ID, "", protocol.CodeUnavailable))
+		case errors.Is(err, packview.ErrClosed):
+			s.log.Warn("packs_put %s refused: %v", req.ID, err)
 			s.send(c, protocol.NewError(req.ID, "", protocol.CodeUnavailable))
 		case errors.Is(err, packview.ErrUnderWay):
 			s.log.Info("packs_put %s refused: %v", req.ID, err)

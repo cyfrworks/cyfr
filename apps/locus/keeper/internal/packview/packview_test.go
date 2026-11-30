@@ -1186,13 +1186,15 @@ func TestAHeldGenerationStreamsAsItsOwnPut(t *testing.T) {
 // and its holds, a put of theirs under way dropped first, another person's
 // left as it is. A live spawn's generation refuses the removal, which
 // removes nothing, until it is let go; a person with no packs, and a store
-// not yet made, have none to remove.
+// not yet made, have none to remove. Removed, the person's packs stay
+// closed until Open.
 func TestAPersonsPacksAreRemovedWhole(t *testing.T) {
 	role := &Owner{}
 	s := newStore(t)
 	if err := s.Remove("ath_1"); err != nil {
 		t.Fatalf("a store not yet made: %v", err)
 	}
+	s.Open("ath_1")
 	write := func(athanor, name string) string {
 		d := digestOf(name)
 		if _, _, err := putAll(s, role, athanor, "lt_"+name, d, streamOf(t, []file{{path: "p/" + name, data: []byte(name)}})); err != nil {
@@ -1231,6 +1233,10 @@ func TestAPersonsPacksAreRemovedWhole(t *testing.T) {
 	if _, err := s.Put(role, "ath_1", "lt_d", digestOf("d"), 1, false, ps[1]); !errors.Is(err, ErrRefused) {
 		t.Fatalf("a part of the dropped put: %v", err)
 	}
+	if held, err := s.Hold("ath_1", "lt_a", a); !errors.Is(err, ErrClosed) || held {
+		t.Fatalf("a hold of a removed generation before Open: held %t, %v", held, err)
+	}
+	s.Open("ath_1")
 	if held, err := s.Hold("ath_1", "lt_a", a); err != nil || held {
 		t.Fatalf("a hold of a removed generation: held %t, %v", held, err)
 	}
@@ -1242,5 +1248,53 @@ func TestAPersonsPacksAreRemovedWhole(t *testing.T) {
 	}
 	if err := s.Remove("ath_1"); err != nil {
 		t.Fatalf("a second removal: %v", err)
+	}
+}
+
+// A person closed (Close) takes no put, hold or acquire until Open, each
+// refused ErrClosed and nothing made: a put registered before the close is
+// Remove's to drop, and none registers after it. Another person's are
+// taken all along.
+func TestAClosedPersonsPacksTakeNoPutHoldOrAcquire(t *testing.T) {
+	role := &Owner{}
+	s := newStore(t)
+	a := digestOf("a")
+	if _, _, err := putAll(s, role, "ath_1", "lt_a", a, streamOf(t, []file{{path: "p/a", data: []byte("a")}})); err != nil {
+		t.Fatal(err)
+	}
+	ps := parts(streamOf(t, []file{{path: "p/d", data: bytes.Repeat([]byte("d"), 3*partBytes)}}))
+	if _, err := s.Put(role, "ath_1", "lt_d", digestOf("d"), 0, false, ps[0]); err != nil {
+		t.Fatal(err)
+	}
+	s.Close("ath_1")
+	if _, err := s.Put(role, "ath_1", "lt_e", digestOf("e"), 0, false, ps[0]); !errors.Is(err, ErrClosed) {
+		t.Fatalf("a put begun after the close: %v", err)
+	}
+	if held, err := s.Hold("ath_1", "lt_b", a); !errors.Is(err, ErrClosed) || held {
+		t.Fatalf("a hold after the close: held %t, %v", held, err)
+	}
+	if _, _, _, err := s.Acquire("ath_1", a); !errors.Is(err, ErrClosed) {
+		t.Fatalf("an acquire after the close: %v", err)
+	}
+	if _, _, err := putAll(s, role, "ath_2", "lt_c", digestOf("c"), streamOf(t, []file{{path: "p/c", data: []byte("c")}})); err != nil {
+		t.Fatalf("another person's put while the first is closed: %v", err)
+	}
+	if err := s.Remove("ath_1"); err != nil {
+		t.Fatal(err)
+	}
+	s.mu.Lock()
+	left := 0
+	for p := range s.puts {
+		if p.key.athanor == "ath_1" {
+			left++
+		}
+	}
+	s.mu.Unlock()
+	if left != 0 {
+		t.Fatalf("%d puts of the closed person are registered after its removal", left)
+	}
+	s.Open("ath_1")
+	if _, _, err := putAll(s, role, "ath_1", "lt_f", digestOf("f"), streamOf(t, []file{{path: "p/f", data: []byte("f")}})); err != nil {
+		t.Fatalf("a put once open again: %v", err)
 	}
 }

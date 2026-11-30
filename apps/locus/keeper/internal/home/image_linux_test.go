@@ -5,6 +5,7 @@ package home
 
 import (
 	"encoding/binary"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -234,8 +235,17 @@ func TestTheRecordsTakeAnImageAndRemoveADeadMakingsTemporary(t *testing.T) {
 	if _, err := os.Lstat(other); err != nil {
 		t.Fatalf("a file not of a making was removed: %v", err)
 	}
+	// The keeper writes no record of an unknown form; one put there by
+	// hand is refused at the next load.
 	d.Form = "volume"
-	if err := k.WriteDisk(d); err != nil {
+	if err := k.WriteDisk(d); !errors.Is(err, ErrBadRecord) {
+		t.Fatalf("a record of an unknown form was written: %v", err)
+	}
+	data, err := json.Marshal(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(k.recordPath(Person(d.Athanor)), data, RecordMode); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := k.LoadDisks(); err == nil || !strings.Contains(err.Error(), `has form "volume"`) {

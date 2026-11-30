@@ -255,24 +255,39 @@
 //
 // A `disk_remove` removes the disk of its `athanor` whole: every home on it,
 // its work folder or its image, the keeper's copy of the person's packs,
-// its record and with it its uid. The keeper marks the disk's record as
-// being removed before anything else, so from then on it refuses every
-// session place of the athanor, every kept spawn and home request on the
-// disk and every scratch spawn of the person in a VM as CodeUnavailable;
-// it ends every session of the disk and kills the person's VM, its disk
-// being removed next, and waits for that VM's release; then it removes the
-// folder or image as the disk's uid, every process of the uid with it, the
-// packs, and the record last, after which the uid is drawn for another
-// disk. It answers `disk` with `state` DiskRemoved once all of that is
-// gone, or there was no disk, and DiskRemoving when the person's work had
-// not ended within its bound, the close's own: their VM not released, a
-// session of theirs not ended, or one still holding their packs. The mark
-// stays then, and the keeper finishes the removal at that VM's or that
-// session's release, or at its own next start, as it finishes every marked
-// disk at its start, wherever a keeper killed part way left it. A step that
+// its record and with it its uid. Only this request begins a removal. The
+// keeper marks the disk's record as being removed before anything else; a
+// person with no disk gets a record of no disk for the mark (form `none`,
+// no uid and no home, which nothing makes a disk of), so the person's packs
+// and sessions go by the same steps and a removal is always durable. From
+// the mark on it refuses as CodeUnavailable every session place of the
+// athanor, every spawn of the person, a home request on the disk and the
+// person's packs requests. A start of the person counts from its spawn's
+// claim of its place: one claimed before the mark is waited for, and reads
+// the mark again where it would be held and where it would set the
+// person's VM, ending what it made and refused CodeUnavailable. The keeper
+// waits, without a bound of its own, for every home request and kept start
+// that found the disk before the mark under its home's lock (a kept start
+// booting the person's VM holds it as long as its boot); then it ends
+// every session of the person, kills their VM, its disk being removed
+// next, and waits for every VM of theirs to be released and every start
+// of theirs to end; then it removes the folder or image as the disk's uid,
+// every process of the uid with it, the packs, and the record last, after
+// which the uid is drawn for another disk. It answers `disk` with `state`
+// DiskRemoved once all of that is gone, or there was nothing of the
+// person's, and DiskRemoving when the person's work had not ended within
+// its bound, the close's own, which begins after that wait: a VM of theirs
+// not released, a session or a start of theirs not ended, or a session
+// still holding their packs. The mark stays then, and the keeper finishes
+// the removal as each of those ends, or at its own next start, as it
+// finishes every marked disk at its start, wherever a keeper killed part
+// way left it. A VM whose end left something it could not clear is
+// released only at the keeper's next start: until then its person's image
+// or folder, marked record, packs and uid, and the VM's charge, stay, and
+// each ask waits the bound again and answers DiskRemoving. A step that
 // fails is refused CodeInternal and leaves the mark. Asked again, it
-// answers as the disk then stands. It names no path or uid, and
-// only the keeper's own record finds the disk.
+// answers as the disk then stands. It names no path or uid, and only the
+// keeper's own record finds the disk.
 //
 // A spawn's `hosts` names the only hosts its command may reach beyond
 // the resolver and the deployment's private hosts: 1..MaxHosts distinct

@@ -30,7 +30,9 @@ import (
 // (Unkept), or at a start that gives the wall to one of the directory
 // form. The keeper never walks inside a disk: which homes a disk holds, its
 // form and its uid are its record, <root>/.disks/<a>.json, which only the
-// keeper writes.
+// keeper writes. A removal marks the record first (Disk.Removing), and a
+// person with no disk gets a record of no disk for it (FormNone), so every
+// removal has its one durable mark, removed last as any record is.
 const (
 	// DisksDir is the folder of the disks' records under the kept-homes
 	// root: the keeper's own, 0700.
@@ -49,6 +51,14 @@ const (
 	// machine gives no VM wall; FormImage is the other (image_linux.go).
 	FormDirectory = "directory"
 	FormImage     = "image"
+	// FormNone is the record of a person who has no disk, written by a
+	// removal alone (NoDisk), so the removal's mark is durable whatever the
+	// person has: their packs and their sessions go by the one procedure,
+	// and a keeper killed part way finishes it at its next start. Such a
+	// record is always marked Removing, holds no home and no uid (0, which
+	// no disk has), and nothing makes a disk of it: only its removal clears
+	// its mark (checkRecord).
+	FormNone = "none"
 	// maxRecordBytes bounds one record: its athanor and up to MaxDiskHomes
 	// ids.
 	maxRecordBytes = 1 << 20
@@ -114,6 +124,12 @@ type Disk struct {
 	Removing bool `json:"removing,omitempty"`
 }
 
+// NoDisk is the record a removal of athanor's person writes where they
+// have no disk: of FormNone, marked Removing.
+func NoDisk(athanor string) Disk {
+	return Disk{Athanor: athanor, Form: FormNone, Homes: []string{}, Removing: true}
+}
+
 // Holds reports whether the disk records the home id.
 func (d *Disk) Holds(id string) bool {
 	_, found := slices.BinarySearch(d.Homes, id)
@@ -174,10 +190,9 @@ var ErrBadRecord = errors.New("not a disk's record")
 // LoadDisks makes the records' folder if it is absent and reads every
 // record in it, by athanor. A folder or a record that is not the keeper's
 // (owner uid 0, its mode, no link), a record that does not read, names
-// another athanor than its file, a form other than FormDirectory or FormImage, a uid
-// outside the range or a home id twice, or two records holding one home or
-// one uid, is an error: the keeper does not start over a record it cannot
-// trust. What a write left half done (a `.<a>.json.*` temporary) is
+// another athanor than its file, or is no record the keeper writes
+// (checkRecord), or two records holding one home or one disk's uid, is an
+// error: the keeper does not start over a record it cannot trust. What a write left half done (a `.<a>.json.*` temporary) is
 // removed, and what an image's making left (a `.<a>.img.*` beside it).
 func (k Kept) LoadDisks() (map[string]*Disk, error) {
 	dir := filepath.Join(k.Root, DisksDir)
@@ -214,10 +229,12 @@ func (k Kept) LoadDisks() (map[string]*Disk, error) {
 			return nil, err
 		}
 		file := k.recordPath(a)
-		if other, taken := uids[d.UID]; taken {
+		if other, taken := uids[d.UID]; taken && d.Form != FormNone {
 			return nil, fmt.Errorf("%s and %s both record uid %d: %w", other, file, d.UID, ErrBadRecord)
 		}
-		uids[d.UID] = file
+		if d.Form != FormNone {
+			uids[d.UID] = file
+		}
 		for _, id := range d.Homes {
 			if other, taken := homes[id]; taken {
 				return nil, fmt.Errorf("%s and %s both record home %s: %w", other, file, id, ErrBadRecord)
@@ -256,34 +273,55 @@ func (k Kept) readRecord(a string) (*Disk, error) {
 	if len(data) > maxRecordBytes || dec.Decode(&d) != nil || dec.More() {
 		return nil, fmt.Errorf("%s does not read: %w", path, ErrBadRecord)
 	}
-	switch {
-	case Person(d.Athanor) != a:
+	if Person(d.Athanor) != a {
 		return nil, fmt.Errorf("%s names another athanor: %w", path, ErrBadRecord)
-	case d.Form != FormDirectory && d.Form != FormImage:
-		return nil, fmt.Errorf("%s has form %q: %w", path, d.Form, ErrBadRecord)
-	case !k.Contains(d.UID):
-		return nil, fmt.Errorf("%s records uid %d, outside %d-%d: %w", path, d.UID, k.First, k.Last, ErrBadRecord)
+	}
+	if err := k.checkRecord(d); err != nil {
+		return nil, fmt.Errorf("%s %w", path, err)
+	}
+	return &d, nil
+}
+
+// checkRecord answers why d is no record the keeper writes, read or about
+// to be written, as an ErrBadRecord: a form other than the three; a disk's
+// uid outside the range, or a record of no disk (FormNone) that has a uid,
+// a home, the never-kept mark or no Removing mark; its homes out of order,
+// past MaxDiskHomes, twice or by an invalid id; or the never-kept mark on a
+// disk that holds homes or is of the directory form.
+func (k Kept) checkRecord(d Disk) error {
+	switch {
+	case d.Form != FormDirectory && d.Form != FormImage && d.Form != FormNone:
+		return fmt.Errorf("has form %q: %w", d.Form, ErrBadRecord)
+	case d.Form == FormNone && (d.UID != 0 || len(d.Homes) > 0 || d.Unkept || !d.Removing):
+		return fmt.Errorf("records no disk with a uid, a home, the never-kept mark or no removal: %w", ErrBadRecord)
+	case d.Form != FormNone && !k.Contains(d.UID):
+		return fmt.Errorf("records uid %d, outside %d-%d: %w", d.UID, k.First, k.Last, ErrBadRecord)
 	case d.Homes == nil || len(d.Homes) > MaxDiskHomes || !slices.IsSorted(d.Homes):
-		return nil, fmt.Errorf("%s records its homes out of order or past %d: %w", path, MaxDiskHomes, ErrBadRecord)
+		return fmt.Errorf("records its homes out of order or past %d: %w", MaxDiskHomes, ErrBadRecord)
 	case d.Unkept && (d.Form != FormImage || len(d.Homes) > 0):
-		return nil, fmt.Errorf("%s marks a disk that holds homes, or of the directory form, as never kept: %w", path, ErrBadRecord)
+		return fmt.Errorf("marks a disk that holds homes, or of the directory form, as never kept: %w", ErrBadRecord)
 	}
 	for i, id := range d.Homes {
 		if !ValidID(id) || (i > 0 && d.Homes[i-1] == id) {
-			return nil, fmt.Errorf("%s records home %q twice or by an invalid id: %w", path, id, ErrBadRecord)
+			return fmt.Errorf("records home %q twice or by an invalid id: %w", id, ErrBadRecord)
 		}
 	}
-	return &d, nil
+	return nil
 }
 
 // WriteDisk writes d's record whole or not at all: a temporary of the
 // keeper's own, synced, renamed over the record and the folder synced, so
 // a keeper killed at any moment leaves the record before or after. An error
 // after the rename leaves the new record in place: what is on disk is then
-// read again (ReadDisk).
+// read again (ReadDisk). A record the keeper would not read back
+// (checkRecord) is refused before anything is written: so a record of no
+// disk is never written unmarked, nor given a uid or a home.
 func (k Kept) WriteDisk(d Disk) error {
 	if d.Homes == nil {
 		d.Homes = []string{}
+	}
+	if err := k.checkRecord(d); err != nil {
+		return fmt.Errorf("the record of a disk %w", err)
 	}
 	data, err := json.Marshal(d)
 	if err != nil {

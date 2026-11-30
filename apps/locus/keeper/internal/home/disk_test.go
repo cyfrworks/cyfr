@@ -4,6 +4,7 @@
 package home
 
 import (
+	"encoding/json"
 	"errors"
 	"io/fs"
 	"os"
@@ -261,5 +262,55 @@ func TestADisksRemovalMarkIsItsRecordsAndOutlivesItsChanges(t *testing.T) {
 	}
 	if _, err := k.ReadDisk("ath_1"); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("the removed record reads %v", err)
+	}
+}
+
+// A record of no disk (FormNone, NoDisk) is a removal's mark alone: it
+// reads back marked, with no uid and no home, beside other such records
+// and a disk of the range's first uid; one unmarked, given a uid or a home,
+// or the never-kept mark is refused before it is written, and read as no
+// record the keeper writes.
+func TestARecordOfNoDiskIsOnlyEverAMark(t *testing.T) {
+	k := recordsOfMine(t, 4)
+	if _, err := k.LoadDisks(); err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range []string{"ath_1", "ath_2"} {
+		if err := k.WriteDisk(NoDisk(a)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := k.WriteDisk(Disk{Athanor: "ath_3", Form: FormImage, UID: k.First, Homes: []string{}}); err != nil {
+		t.Fatal(err)
+	}
+	disks, err := k.LoadDisks()
+	if err != nil || len(disks) != 3 {
+		t.Fatalf("records of no disk beside a disk read as %v, %v", disks, err)
+	}
+	if d := disks["ath_1"]; d.Form != FormNone || !d.Removing || d.UID != 0 || len(d.Homes) != 0 {
+		t.Fatalf("a record of no disk read back as %+v", d)
+	}
+	unmarked := NoDisk("ath_4")
+	unmarked.Removing = false
+	given := NoDisk("ath_4")
+	given.UID = k.First
+	holding := NoDisk("ath_4").With("vlt_a")
+	holding.Removing = true
+	unkept := NoDisk("ath_4")
+	unkept.Unkept = true
+	for name, d := range map[string]Disk{"unmarked": unmarked, "given a uid": given, "holding a home": holding, "never kept": unkept} {
+		if err := k.WriteDisk(d); !errors.Is(err, ErrBadRecord) {
+			t.Fatalf("a record of no disk %s was written: %v", name, err)
+		}
+		data, _ := json.Marshal(d)
+		if err := os.WriteFile(k.recordPath(Person("ath_4")), data, RecordMode); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := k.ReadDisk("ath_4"); !errors.Is(err, ErrBadRecord) {
+			t.Fatalf("a record of no disk %s read back: %v", name, err)
+		}
+		if err := os.Remove(k.recordPath(Person("ath_4"))); err != nil {
+			t.Fatal(err)
+		}
 	}
 }

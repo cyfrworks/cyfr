@@ -145,7 +145,9 @@ func (s *server) handleDrop(c *client, req *protocol.Request) {
 }
 
 // freePlace frees c's place id, in the keeper's admission too, with s.mu
-// held: what then fits is queued for its clients.
+// held: what then fits is queued for its clients. A named place of a
+// person whose disk is being removed is a start or a session the removal
+// waits for (endPersonsStanding): its freeing asks the removal's finish.
 func (s *server) freePlace(c *client, id string) {
 	if p := c.places[id]; p != nil {
 		delete(c.places, id)
@@ -153,7 +155,24 @@ func (s *server) freePlace(c *client, id string) {
 		if p.machine != nil {
 			s.unplaced(p.machine)
 		}
+		if a := personsPlace(c, p); a != "" && p.named {
+			if s.named[a]--; s.named[a] <= 0 {
+				delete(s.named, a)
+			}
+			if s.removing(a) {
+				go s.finishRemoval("the end of a start or a session of its person's", a)
+			}
+		}
 	}
+}
+
+// personsPlace is the athanor whose session place p of c's is, where c's
+// role keeps homes, "" for any other.
+func personsPlace(c *client, p *place) string {
+	if !c.role.spec.Kept {
+		return ""
+	}
+	return p.whose.Athanor
 }
 
 // ending freezes the charge of sp's place until it is free, with s.mu held.
@@ -301,7 +320,8 @@ func (s *server) claimPlace(c *client, req *protocol.Request) (claim, admission.
 	if p == nil || p.named || !p.entry.Admitted() {
 		return claimNone, admission.Limits{}
 	}
-	if c.role.spec.Kept && p.whose.Athanor != "" && s.removing(p.whose.Athanor) {
+	a := personsPlace(c, p)
+	if a != "" && s.removing(a) {
 		s.freePlace(c, req.Place)
 		return claimRemoving, admission.Limits{}
 	}
@@ -311,7 +331,16 @@ func (s *server) claimPlace(c *client, req *protocol.Request) (claim, admission.
 			return claimOthersPacks, admission.Limits{}
 		}
 	}
+	// Named, the place is a start of its person's that a removal of their
+	// disk, marked after this step, waits for (s.named): the mark read above
+	// and this count are one step under s.mu.
 	p.named = true
+	if a != "" {
+		if s.named == nil {
+			s.named = map[string]int{}
+		}
+		s.named[a]++
+	}
 	return claimed, limitsOf(p.whose.Kind, s.ledger.Work(), s.runner)
 }
 

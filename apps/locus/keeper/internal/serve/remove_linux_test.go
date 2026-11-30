@@ -7,9 +7,11 @@ package serve
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"io"
 	"io/fs"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"slices"
@@ -189,7 +191,7 @@ func TestARemovalEndsThePersonsWorkFirstAndLeavesAnotherPersonAlone(t *testing.T
 // A person's VM that is not released within the bound leaves the removal
 // marked and answered removing: from then on nothing of the person starts
 // (a spawn in a place admitted before, a place, a folder's operation, a
-// packs request), while another person's
+// folder's making, a packs request), while another person's
 // session starts and their VM boots; once that VM is released the keeper
 // finishes the removal by itself.
 func TestARemovalWhoseVMOutlivesItsBoundIsFinishedAtItsRelease(t *testing.T) {
@@ -237,6 +239,10 @@ func TestARemovalWhoseVMOutlivesItsBoundIsFinishedAtItsRelease(t *testing.T) {
 	if m := k.homeOp(t, protocol.TypeHomeReset, "r1", "vlt_a1"); m["code"] != protocol.CodeUnavailable {
 		t.Fatalf("a folder's reset on a disk being removed answered %v", m)
 	}
+	k.s.handle(k.c, &protocol.Request{V: protocol.Version, Type: protocol.TypeHomeMake, ID: "m1", Home: "vlt_a9", Athanor: "ath_a"})
+	if m := k.next(t); m["type"] != "error" || m["code"] != protocol.CodeUnavailable || k.recorded("ath_a", "vlt_a9") {
+		t.Fatalf("a folder's making on a disk being removed answered %v, recorded %t", m, k.recorded("ath_a", "vlt_a9"))
+	}
 	k.s.handle(k.c, &protocol.Request{V: protocol.Version, Type: protocol.TypePacksHold, ID: "h1", Athanor: "ath_a", Lifetime: "lt_1", Digest: "sha256:" + testGeneration})
 	if m := k.next(t); m["code"] != protocol.CodeUnavailable {
 		t.Fatalf("a packs request of a person whose disk is being removed answered %v", m)
@@ -259,8 +265,8 @@ func TestARemovalWhoseVMOutlivesItsBoundIsFinishedAtItsRelease(t *testing.T) {
 
 // A removal killed at any point between its mark and its record's removal
 // is finished at the keeper's next start, to the same end on either form of
-// disk: the disk, its packs and its record gone and its uid drawable,
-// another person's disk as it was.
+// disk and for a person with none: the disk, its packs and its record gone
+// and its uid drawable, another person's disk as it was.
 func TestARemovalKilledPartWayIsFinishedAtTheNextStart(t *testing.T) {
 	type point struct {
 		name  string
@@ -275,6 +281,8 @@ func TestARemovalKilledPartWayIsFinishedAtTheNextStart(t *testing.T) {
 		{name: "a folder, at its mark", form: home.FormDirectory, disk: true, packs: true},
 		{name: "a folder, past its folder's removal", form: home.FormDirectory, packs: true},
 		{name: "a folder, past its packs' removal", form: home.FormDirectory},
+		{name: "no disk, at its mark", form: home.FormNone, packs: true},
+		{name: "no disk, past its packs' removal", form: home.FormNone},
 	}
 	// A start reads the records as the keeper, root, wrote them.
 	if os.Getuid() != 0 {
@@ -283,18 +291,25 @@ func TestARemovalKilledPartWayIsFinishedAtTheNextStart(t *testing.T) {
 	for _, p := range points {
 		t.Run(p.name, func(t *testing.T) {
 			k := newVMKeeper(t)
-			k.s.wall, k.s.imageDisks = p.form == home.FormImage, p.form == home.FormImage
+			k.s.wall, k.s.imageDisks = p.form != home.FormDirectory, p.form != home.FormDirectory
 			me := os.Getuid()
+			form := p.form
+			if form == home.FormNone {
+				form = home.FormImage
+			}
 			// Two people's records name two uids: the range is widened by one
 			// for the other person's, whose disk is a record and a folder
 			// alone.
 			k.kept.Last = me + 1
-			theirs := home.Disk{Athanor: "ath_b", Form: p.form, UID: me + 1, Homes: []string{"vlt_b1"}}
+			theirs := home.Disk{Athanor: "ath_b", Form: form, UID: me + 1, Homes: []string{"vlt_b1"}}
 			if err := k.kept.WriteDisk(theirs); err != nil {
 				t.Fatal(err)
 			}
 			givePacks(t, k.kept, "ath_b")
 			removed := home.Disk{Athanor: "ath_a", Form: p.form, UID: me, Homes: []string{"vlt_a1"}, Removing: true}
+			if p.form == home.FormNone {
+				removed = home.NoDisk("ath_a")
+			}
 			if err := k.kept.WriteDisk(removed); err != nil {
 				t.Fatal(err)
 			}
@@ -328,7 +343,7 @@ func TestARemovalKilledPartWayIsFinishedAtTheNextStart(t *testing.T) {
 			k.s.giveWall()
 
 			k.removedWhole(t, "ath_a", "vlt_a1")
-			if got := log.lines("the keeper's start: the disk of uid"); len(got) != 1 || !strings.Contains(got[0], "is removed") {
+			if got := log.lines("the keeper's start: "); len(got) != 1 || !strings.Contains(got[0], "is removed") {
 				t.Fatalf("the start's log of the removal: %q", log.lines("disk"))
 			}
 			if uid, ok, err := k.s.drawKept(func() (map[int]bool, error) { return map[int]bool{}, nil }); err != nil || !ok || uid != me {
@@ -341,9 +356,12 @@ func TestARemovalKilledPartWayIsFinishedAtTheNextStart(t *testing.T) {
 	}
 }
 
-// At every step of a removal another person's session starts, their VM
-// booting for it, and keeps running: the steps hold no lock of theirs. The
-// person's record stands through every step: it goes last.
+// At every step of a removal, one of them inside its wait for the person's
+// VM's release, another person's session starts, their VM booting for it,
+// and the one who started at the step before has their session ended and
+// their folder reset: the steps hold no lock of theirs, and every other
+// person's VM, its route and its charge are as they were. The person's
+// record stands through every step: it goes last.
 func TestEveryStepOfARemovalLeavesAnotherPersonStartingAndRunning(t *testing.T) {
 	k := newVMKeeper(t)
 	k.disk(t, "ath_a", "vlt_a1")
@@ -352,40 +370,91 @@ func TestEveryStepOfARemovalLeavesAnotherPersonStartingAndRunning(t *testing.T) 
 		t.Fatalf("the folder's reset that boots the person's VM answered %v", m)
 	}
 	vmA := k.guest.booted()[0]
+	type other struct {
+		athanor, folder, id, route string
+		m                          *machine
+	}
+	var others []*other
+	cleared := func(route string) bool {
+		for _, c := range k.guard.taken() {
+			if c.op == guard.TypeClear && c.spawnID == route {
+				return true
+			}
+		}
+		return false
+	}
+	// Every other person's VM is theirs, standing, charged and routed as
+	// when it booted.
+	same := func(at string) {
+		for _, o := range others {
+			k.s.mu.Lock()
+			held := k.s.vms[o.athanor] == o.m && o.m.vm != nil && !o.m.ending && o.m.entry.Admitted() && o.m.routeID == o.route && o.m.route != nil
+			k.s.mu.Unlock()
+			if !held || cleared(o.route) {
+				t.Errorf("at %s, %s's VM is not as it was: held %t, its route cleared %t", at, o.athanor, held, cleared(o.route))
+			}
+		}
+	}
 	var steps []string
-	others := map[string]string{}
+	var atLast uint64
+	ms := int64(0)
 	k.s.removalStep = func(step string) {
 		steps = append(steps, step)
 		if recordOf(k.kept, "ath_a") == nil {
 			t.Errorf("at the step %s the person's record is gone: it goes last", step)
 		}
-		other, folder := "ath_at_"+step, "vlt_at_"+step
-		k.disk(t, other, folder)
-		id, _ := k.session(t, "s-"+step, other, folder, nil)
-		others[other] = id
+		same("the step " + step)
+		if n := len(others); n > 0 {
+			last := others[n-1]
+			k.s.handle(k.c, &protocol.Request{V: protocol.Version, Type: protocol.TypeRelease, SpawnID: last.id, GraceMs: &ms})
+			if m := k.expect(t, protocol.TypeReleased); m["spawn_id"] != last.id {
+				t.Errorf("at the step %s, %s's session's end answered %v", step, last.athanor, m)
+			}
+			if m := k.homeOp(t, protocol.TypeHomeReset, "r-"+step, last.folder); m["type"] != protocol.TypeHomeMade {
+				t.Errorf("at the step %s, %s's folder's reset answered %v", step, last.athanor, m)
+			}
+		}
+		o := &other{athanor: "ath_at_" + step, folder: "vlt_at_" + step}
+		k.disk(t, o.athanor, o.folder)
+		o.id, _ = k.session(t, "s-"+step, o.athanor, o.folder, nil)
+		o.m = k.machineOfAthanor(o.athanor)
+		k.s.mu.Lock()
+		o.route = o.m.routeID
+		k.s.mu.Unlock()
+		others = append(others, o)
+		atLast = k.usedNow()
 	}
 	answer, before := k.removal(t, "d1", "ath_a")
 	if answer["state"] != protocol.DiskRemoved || len(before) != 0 {
 		t.Fatalf("the removal answered %v after %v", answer, before)
 	}
-	if want := []string{"marked", "ended", "retired", "packs"}; !slices.Equal(steps, want) {
+	if want := []string{"marked", "standing", "ended", "retired", "packs"}; !slices.Equal(steps, want) {
 		t.Fatalf("the removal passed %v, want %v", steps, want)
 	}
 	k.removedWhole(t, "ath_a", "vlt_a1")
 	if !vmA.ended() {
 		t.Fatal("the person's VM outlived the removal")
 	}
-	for other, id := range others {
-		m := k.machineOfAthanor(other)
-		k.s.mu.Lock()
-		runs := m != nil && m.vm != nil && m.sessions[id] != nil
-		k.s.mu.Unlock()
-		if !runs || recordOf(k.kept, other) == nil {
-			t.Fatalf("%s's session, started during the removal, runs %t", other, runs)
+	same("the answer")
+	last := others[len(others)-1]
+	k.s.mu.Lock()
+	runs := last.m.sessions[last.id] != nil
+	k.s.mu.Unlock()
+	if !runs {
+		t.Fatalf("%s's session, started at the last step, runs %t", last.athanor, runs)
+	}
+	for _, o := range others {
+		if recordOf(k.kept, o.athanor) == nil || gone(k.kept.ImagePath(o.athanor)) {
+			t.Fatalf("%s's disk changed with the removal", o.athanor)
 		}
 	}
 	if n := len(k.guest.booted()); n != 1+len(steps) {
 		t.Fatalf("%d VMs booted, want the person's and one at each step", n)
+	}
+	// The last step comes after the person's VM's release: from it to the
+	// answer the pool holds the other people's charges alone, unchanged.
+	if used := k.usedNow(); used != atLast || k.machineOfAthanor("ath_a") != nil {
+		t.Fatalf("the pool holds %d bytes after the removal, %d at its last step; the person's VM still held %v", used, atLast, k.machineOfAthanor("ath_a"))
 	}
 }
 
@@ -487,8 +556,9 @@ func (k *keeper) homeAnswerOf(t *testing.T, id, athanor string) map[string]any {
 }
 
 // A kept spawn whose start found its disk just before the removal's mark is
-// held by the time the removal ends the person's sessions, so none of its
-// processes, nor any other of the disk's uid, outlives the answer removed.
+// waited for under its home's lock, reads the mark again where it would be
+// held and is refused, so none of its processes, nor any other of the
+// disk's uid, outlives the answer removed.
 func TestAStartThatFoundTheDiskBeforeItsMarkLeavesNoProcessOfItsUID(t *testing.T) {
 	k := keptKeeper(t)
 	path := k.keptPath("vlt_one")
@@ -516,13 +586,14 @@ func TestAStartThatFoundTheDiskBeforeItsMarkLeavesNoProcessOfItsUID(t *testing.T
 	<-marked
 	close(release)
 
-	spawned := k.reply(t)
-	if spawned["type"] != protocol.TypeSpawned || spawned["id"] != "a" {
-		t.Fatalf("the start that found the disk before the mark answered %v", spawned)
+	refused := k.reply(t)
+	made, _ := refused["spawn_id"].(string)
+	if refused["type"] != protocol.TypeError || refused["id"] != "a" || refused["code"] != protocol.CodeUnavailable || made == "" {
+		t.Fatalf("the start that found the disk before the mark answered %v, want refused once made", refused)
 	}
 	rc := k.accept(t)
 	go func() { _, _ = io.Copy(io.Discard, rc.conn) }()
-	if answer := k.homeAnswer(t, "d1", spawned["spawn_id"].(string)); answer["state"] != protocol.DiskRemoved {
+	if answer := k.homeAnswer(t, "d1", made); answer["state"] != protocol.DiskRemoved {
 		t.Fatalf("the removal answered %v", answer)
 	}
 	if c, err := procfs.ScanUID("/proc", testKeptFirst, 0); err != nil || c.Live != 0 {
@@ -530,5 +601,59 @@ func TestAStartThatFoundTheDiskBeforeItsMarkLeavesNoProcessOfItsUID(t *testing.T
 	}
 	if !gone(k.s.cfg.Kept.DiskPath(athanor)) {
 		t.Fatal("the removed disk's folder is still there")
+	}
+}
+
+// On a keeper that gives spaces, a scratch session of the person claimed
+// its place before the mark and is still resolving its hosts: the removal
+// waits for its named place, past its bound answers removing, and the
+// start, reading the mark where it would be held, is refused; its place's
+// freeing finishes the removal.
+func TestAPooledStartClaimedBeforeTheMarkIsRefusedAndFinishesTheRemoval(t *testing.T) {
+	closeWithin(t, 300*time.Millisecond)
+	k := keptKeeper(t)
+	one := k.keptPath("vlt_one")
+	if r := k.homeRequest(t, protocol.TypeHomeMake, "m1", one, testKeptFirst); r["type"] != protocol.TypeHomeMade {
+		t.Fatalf("home_make: %v", r)
+	}
+	athanor := k.athanorOf("vlt_one")
+	resolving, resolve := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	release := func() { once.Do(func() { close(resolve) }) }
+	t.Cleanup(release)
+	saved := lookupHost
+	t.Cleanup(func() { lookupHost = saved })
+	lookupHost = func(context.Context, string) ([]netip.Addr, error) {
+		close(resolving)
+		<-resolve
+		return []netip.Addr{netip.MustParseAddr("203.0.113.7")}, nil
+	}
+	req := spawnRequest(t, k.attach, "s1", "true", map[string]string{}, false, 64<<20)
+	req.Hosts = []string{"api.example.com"}
+	if placed := k.placeOf(t, req.Place, k.kind(), athanor); placed["type"] != protocol.TypePlaced {
+		t.Fatalf("the place answered %v", placed)
+	}
+	go k.s.handleSpawn(k.c, req)
+	<-resolving
+	if answer := k.homeAnswerOf(t, "d1", athanor); answer["state"] != protocol.DiskRemoving {
+		t.Fatalf("a removal whose person's start is in flight past its bound answered %v", answer)
+	}
+	if gone(k.s.cfg.Kept.DiskPath(athanor)) {
+		t.Fatal("the disk was retired while a start of its person's was in flight")
+	}
+	release()
+	refused := k.reply(t)
+	if refused["type"] != protocol.TypeError || refused["id"] != "s1" || refused["code"] != protocol.CodeUnavailable {
+		t.Fatalf("the start claimed before the mark answered %v", refused)
+	}
+	if made, _ := refused["spawn_id"].(string); made != "" {
+		rc := k.accept(t)
+		go func() { _, _ = io.Copy(io.Discard, rc.conn) }()
+	}
+	eventually(t, "the removal's finish at the start's end", func() bool {
+		return gone(k.s.cfg.Kept.DiskPath(athanor)) && recordOf(k.s.cfg.Kept, athanor) == nil
+	})
+	if c, err := procfs.ScanUID("/proc", testKeptFirst, 0); err != nil || c.Live != 0 {
+		t.Fatalf("a process of the removed disk's uid outlived the removal: %+v %v", c, err)
 	}
 }

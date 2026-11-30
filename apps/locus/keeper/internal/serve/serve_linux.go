@@ -930,8 +930,14 @@ type server struct {
 	keptWithheld    map[int]bool // a uid whose disk's record did not read back after a failed write (putDisk)
 	diskOps         map[string]*homeLock
 	// removals holds each person's disk's removal, by its athanor, so one
-	// runs at a time (removeDisk); taken before any home's lock.
+	// runs at a time (removeDisk, finishRemoval); taken before any home's
+	// lock.
 	removals map[string]*homeLock
+	// named counts the places of each person, by athanor, that a spawn of a
+	// kept role named: each a start of theirs in flight or a session, from
+	// its claim (claimPlace) to its place's freeing (freePlace), the two
+	// steps that change it, under s.mu.
+	named map[string]int
 	// writeDisk writes a disk's record, home.Kept.WriteDisk when nil: tests
 	// fail it.
 	writeDisk func(home.Disk) error
@@ -1633,8 +1639,8 @@ func (s *server) startSpawn(c *client, req *protocol.Request, limits admission.L
 		s.log.Error("spawn %s on uid %d: %v", req.ID, uid, err)
 		return sp, code
 	}
-	if !s.hold(sp) {
-		return sp, protocol.CodeInternal
+	if code := s.hold(sp); code != "" {
+		return sp, code
 	}
 	s.log.Info("spawn %s: uid %d, leader pid %d", sp.id, uid, sp.leader.pid)
 	s.send(c, protocol.NewSpawned(req.ID, sp.id, uid, sp.leader.pid))
@@ -1672,18 +1678,26 @@ func (s *server) owns(c *client) bool {
 // before anything of it reached its stage.
 var errNotOwned = errors.New("its role's process, or the keeper, ended as it started")
 
-// hold makes a started spawn one its client holds, unless that client's
-// end has begun, which retires everything it held: such a spawn is refused
-// and retired as any refused once made is.
-func (s *server) hold(sp *spawn) bool {
+// hold makes a started spawn one its client holds, and answers the code it
+// is refused with instead: CodeInternal once that client's end has begun,
+// which retires everything it held, and CodeUnavailable for a session of a
+// person whose disk is being removed, a start claimed before the mark
+// that reads it again here, where the spawn would become the person's
+// (removeDisk). Either is refused and retired as any refused once made is,
+// and its place's freeing asks the removal's finish (freePlace).
+func (s *server) hold(sp *spawn) string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if sp.client.ended {
 		s.log.Warn("spawn %s refused: role %s's process ended as it started", sp.id, sp.client.role.spec.Name)
-		return false
+		return protocol.CodeInternal
+	}
+	if a := s.personOf(sp); a != "" && s.removing(a) {
+		s.log.Warn("spawn %s refused: its person's disk is being removed", sp.id)
+		return protocol.CodeUnavailable
 	}
 	s.spawns[sp.id] = sp
-	return true
+	return ""
 }
 
 // launch starts the spawn's stage (startStage) and then releases it with
@@ -1784,7 +1798,10 @@ func (s *server) launch(sp *spawn, req *protocol.Request, e egress) (string, err
 	packs := ""
 	if req.Packs != nil {
 		path, empty, release, err := s.packs.Acquire(req.Packs.Athanor, req.Packs.Digest)
-		if err != nil {
+		switch {
+		case errors.Is(err, packview.ErrClosed):
+			return protocol.CodeUnavailable, fmt.Errorf("its packs: %w", err)
+		case err != nil:
 			return protocol.CodeBadRequest, fmt.Errorf("its packs: %w", err)
 		}
 		sp.packs = release
@@ -2228,21 +2245,12 @@ func (s *server) leave(sp *spawn, removed bool, left removal) {
 // still read.
 func (s *server) forget(sp *spawn) {
 	delete(s.spawns, sp.id)
-	athanor := ""
-	if p := sp.client.places[sp.place]; p != nil && p.spawn == sp {
-		athanor = p.whose.Athanor
-		if sp.killedFor != "" {
-			s.ledger.Killed(p.entry, sp.killedFor, now())
-		}
+	if p := sp.client.places[sp.place]; p != nil && p.spawn == sp && sp.killedFor != "" {
+		s.ledger.Killed(p.entry, sp.killedFor, now())
 	}
 	s.freePlace(sp.client, sp.place)
 	delete(s.routing, sp.id)
 	sp.releasePacks()
-	// A session of a person whose disk's removal waited for it finishes
-	// that removal now (removeDisk).
-	if athanor != "" && sp.client.role.spec.Kept && s.cfg.Kept != nil && s.removing(athanor) {
-		go s.removeDisk("a release of its person's", athanor)
-	}
 }
 
 // scrub retires a uid until nothing of it remains: `cyfr-locus retire` ends

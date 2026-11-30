@@ -47,7 +47,9 @@
 // removes every generation of that athanor but the one named that no hold
 // and no live spawn holds: a generation goes at the first start after its
 // last session has ended and its start's hold has passed, and every
-// generation of a person goes with their disk (Remove). At most one put of an athanor is in progress, and MaxPuts
+// generation of a person goes with their disk (Remove): from the removal's
+// first step (Close) to its record's removal (Open) the store takes no put,
+// hold or acquire of theirs. At most one put of an athanor is in progress, and MaxPuts
 // in all, a put counting from its first part until it has settled: its
 // folder gone or renamed to its generation. A put is dropped with its
 // folder IdleFor after its last part, HoldFor after its first, or at its
@@ -172,8 +174,12 @@ var ErrFull = errors.New("the most puts at once are under way")
 var ErrAbsent = errors.New("no such generation")
 
 // ErrInUse refuses a Remove while a live spawn holds a generation of the
-// person's, or while a put of theirs is under way.
+// person's.
 var ErrInUse = errors.New("a generation of the person's packs is in use")
+
+// ErrClosed refuses a put, a hold or an acquire of a person whose disk is
+// being removed (Close).
+var ErrClosed = errors.New("the person's disk is being removed")
 
 var (
 	hexDigest = regexp.MustCompile(`^[0-9a-f]{64}$`)
@@ -247,6 +253,11 @@ type Store struct {
 	// puts is the register: every put from its registration until it has
 	// settled, claimed or not.
 	puts map[*put]struct{}
+	// closed holds each person, by <a>, whose disk is being removed
+	// (Close): their put, hold and acquire are refused under mu, the lock
+	// under which Remove takes their puts and holds, so a put either is
+	// registered before the close, and Remove drops it, or is refused.
+	closed map[string]bool
 }
 
 // New is the store at dir, which it does not touch: the folder is made by
@@ -254,7 +265,8 @@ type Store struct {
 // take it boots and serves every program that loads no packs, and only a
 // put is refused.
 func New(dir string) *Store {
-	return &Store{dir: dir, now: time.Now, putFor: HoldFor, holds: map[string]map[string]hold{}, live: map[string]map[string]int{}, puts: map[*put]struct{}{}}
+	return &Store{dir: dir, now: time.Now, putFor: HoldFor, holds: map[string]map[string]hold{}, live: map[string]map[string]int{}, puts: map[*put]struct{}{},
+		closed: map[string]bool{}}
 }
 
 // Sweep removes every put folder an earlier keeper left, at the keeper's
@@ -353,6 +365,9 @@ func (s *Store) Hold(athanor, lifetime, digest string) (bool, error) {
 	a := home.Person(athanor)
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.closed[a] {
+		return false, ErrClosed
+	}
 	s.expire()
 	if s.usable() != nil {
 		return false, nil
@@ -436,6 +451,9 @@ func (s *Store) Acquire(athanor, digest string) (path string, empty bool, releas
 	path = filepath.Join(s.dir, a, d)
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.closed[a] {
+		return "", false, nil, ErrClosed
+	}
 	if s.usable() != nil {
 		return "", false, nil, ErrAbsent
 	}
@@ -552,6 +570,9 @@ func (s *Store) begin(owner *Owner, key putKey, d string) (*put, error) {
 	err := func() error {
 		if owner.ended {
 			return ErrRefused
+		}
+		if s.closed[a] {
+			return ErrClosed
 		}
 		for q := range s.puts {
 			if q != old && home.Person(q.key.athanor) == a {
@@ -737,15 +758,35 @@ func (s *Store) End(owner *Owner) {
 	}
 }
 
+// Close refuses every put, hold and acquire of athanor's from now until
+// Open: the first step of a removal of the person's disk, taken again at
+// each of its runs (package serve). A put already registered is Remove's
+// to drop.
+func (s *Store) Close(athanor string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.closed[home.Person(athanor)] = true
+}
+
+// Open takes athanor's puts, holds and acquires again: their disk's record
+// is gone, so the removal is over.
+func (s *Store) Open(athanor string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.closed, home.Person(athanor))
+}
+
 // Remove removes every generation of athanor's packs and forgets their
-// holds, its puts in progress dropped first: the person's disk goes with
-// them (package serve). It is refused as ErrInUse, and removes nothing,
-// while a live spawn holds a generation of the person's or a put of theirs
-// is under way once the drops have returned. A person with no packs, and a
-// store not yet made, have none to remove.
+// holds, closing them first (Close) and dropping every put of theirs in
+// the register: the person's disk goes with them (package serve). Closed,
+// none registers after, so once the drops have returned none is left. It
+// is refused as ErrInUse, and removes nothing, while a live spawn holds a
+// generation of the person's. A person with no packs, and a store not yet
+// made, have none to remove.
 func (s *Store) Remove(athanor string) error {
 	a := home.Person(athanor)
 	s.mu.Lock()
+	s.closed[a] = true
 	var theirs []*put
 	for p := range s.puts {
 		if p.key.athanor == athanor {
@@ -758,11 +799,6 @@ func (s *Store) Remove(athanor string) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	for p := range s.puts {
-		if p.key.athanor == athanor {
-			return ErrInUse
-		}
-	}
 	if len(s.live[a]) > 0 {
 		return ErrInUse
 	}

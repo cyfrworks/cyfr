@@ -425,8 +425,8 @@ func (s *server) startKeptSpawn(c *client, req *protocol.Request, reach string, 
 		s.log.Error("spawn %s on kept uid %d: %v", req.ID, uid, err)
 		return sp, code
 	}
-	if !s.hold(sp) {
-		return sp, protocol.CodeInternal
+	if code := s.hold(sp); code != "" {
+		return sp, code
 	}
 	s.log.Info("spawn %s: kept uid %d, leader pid %d", sp.id, uid, sp.leader.pid)
 	s.send(c, protocol.NewSpawned(req.ID, sp.id, uid, sp.leader.pid))
@@ -859,7 +859,7 @@ func (s *server) makeHome(c *client, req *protocol.Request) {
 var keptTaken = func(k *home.Kept) (map[int]bool, error) { return k.Taken("/proc") }
 
 // settleDisk settles athanor's disk once a VM or a place of its person has
-// gone. A disk being removed has its removal finished (removeDisk). A disk
+// gone. A disk being removed has its removal finished (finishRemoval). A disk
 // that has never held a kept home (home.Disk.Unkept), where no VM of its
 // person stands or is placed, is retired under the disk's lock, which a
 // first spawn's making of the disk takes too: its image, then its record,
@@ -872,7 +872,7 @@ func (s *server) settleDisk(athanor string) {
 	marked := s.removing(athanor)
 	s.mu.Unlock()
 	if marked {
-		s.removeDisk("a release of its person's", athanor)
+		s.finishRemoval("a release of its person's VM", athanor)
 		return
 	}
 	unlock := s.lockDisk(athanor)
@@ -881,7 +881,9 @@ func (s *server) settleDisk(athanor string) {
 	d := s.disks[athanor]
 	used := s.vms[athanor] != nil
 	s.mu.Unlock()
-	if d == nil || !d.Unkept || used {
+	// A disk marked since the look above is its removal's, which runs now:
+	// it is never retired here, so its mark is removed only with its packs.
+	if d == nil || !d.Unkept || d.Removing || used {
 		return
 	}
 	if err := s.cfg.Kept.RemoveImage(athanor, d.UID); err != nil {
