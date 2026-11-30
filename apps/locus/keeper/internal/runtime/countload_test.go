@@ -230,7 +230,7 @@ func (lr *loadRig) formula(athanor string, children int) runtimetest.Attempt {
 	a := lr.attempt(lr.formulaProbe, func(o *runtimetest.AttemptOptions) {
 		o.Type, o.AthanorID, o.Intercepted = "formula", athanor, []string{"execution.run"}
 		o.Input = []byte(`{"steps":[` + strings.Join(steps, ",") + `]}`)
-		o.Limits = map[string]any{"max_concurrent_tasks": children, "batch_timeout": "30s"}
+		o.Limits = map[string]any{"max_concurrent_tasks": children}
 	})
 	lr.mu.Lock()
 	lr.formulas[a.Assignment.Attempt] = a

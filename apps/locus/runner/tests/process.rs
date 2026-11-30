@@ -697,7 +697,7 @@ fn a_guests_output_past_the_room_its_close_carries_fails_its_attempt_in_its_sent
                                   "arg": {"tool": "compendium", "action": "search", "args": {}}}]});
     let run = |bytes: usize| {
         let job = Job::new("formula", probe, &steps.to_string())
-            .bound(json!({"max_concurrent_tasks": 1, "batch_timeout": "30s"}));
+            .bound(json!({"max_concurrent_tasks": 1}));
         let mut service = Service::start();
         service.assign(
             &job,

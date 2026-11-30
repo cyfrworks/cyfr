@@ -301,7 +301,7 @@ defmodule Sanctum.Consent.BlobBuilderTest do
             %{"max_request_size" => 0},
             %{"max_response_size" => 0},
             %{"timeout" => "0s"},
-            %{"batch_timeout" => "0ms"},
+            %{"timeout" => "0ms"},
             %{"rate_limit" => %{"window" => "0s"}}
           ] do
         assert {:error, {:invalid_argument, why}} = preview(ctx, %{@ref => %{"limits" => limits}}),

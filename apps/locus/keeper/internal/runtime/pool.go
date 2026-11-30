@@ -203,7 +203,8 @@ type PoolStatus struct {
 // keeper's, in the four states a status counts:
 //
 //   - fresh: spawned ahead, or spawning, and never assigned: it is no
-//     athanor's. The pool keeps the warm floor's (admission.FloorRunners).
+//     athanor's. The pool keeps the warm floor's (admission.FloorRunners)
+//     on uids that are free.
 //   - idle: completed a subtree cleanly for one athanor, and kept up to the
 //     idle time for that athanor's next subtree only, giving way before then
 //     when the keeper asks for its memory or a spawn needs its uid.
@@ -226,11 +227,14 @@ type PoolStatus struct {
 //
 // Uids: every runner the pool holds holds one of the keeper's runner pool's
 // uids, or will once spawned, until its release, and the pool asks no spawn
-// past them. A take or refill that needs a spawn while every uid is held
-// waits for one: that of a runner already being ended that no take waits on
-// yet, or else of the oldest kept runner, which is released for it. The floor
-// comes before a kept runner. A busy or fresh runner never gives way for a
-// uid. A take that finds every uid held, and a runner spawned ahead while the
+// past them. The warm floor takes only a free uid: while a uid is free, one
+// fresh runner stands ready for a new athanor; with every uid held by kept
+// runners there is none, and no kept runner gives way for it, so as many
+// athanors as there are uids keep their runners. A take that needs a spawn
+// while every uid is held waits for one: that of a runner already being ended
+// that no take waits on yet, or else of the oldest kept runner, which is
+// released for it; a new athanor's start then waits for that retirement and
+// its own spawn. A busy or fresh runner never gives way for a uid. A take that finds every uid held, and a runner spawned ahead while the
 // keeper refuses runners that no take waits on yet, waits on that spawn's
 // own answer as on its own. One that finds every uid held by runners at work,
 // or by runners being ended or spawned that other takes wait on, is answered
@@ -724,10 +728,8 @@ func (s *poolState) onMessage(r *pooled, e HandleEvent) {
 			// stays so.
 		case m.Clean:
 			// The clock is read before the timer is armed, so the timer never
-			// fires before the runner is due by it. The floor comes before a
-			// kept runner: one kept while the floor is short refills it, so
-			// with every uid held the oldest kept runner gives way, this one
-			// if it is the only one.
+			// fires before the runner is due by it. The floor is refilled on a
+			// uid that is free; no kept runner gives way for it.
 			r.state, r.keptAt = idle, s.o.clock()
 			s.after(s.o.IdleTTL, poolTimer{kind: idleDue, runner: r.id})
 			s.refill()
@@ -1030,8 +1032,8 @@ func (s *poolState) withdraw(executionID string) {
 // refill keeps the warm floor's fresh runners, one runner while the keeper
 // refuses runners, spawned when its wait is over. A runner refused once made
 // holds its uid and place at the keeper until its release, so it counts among
-// the runners ahead. A spawn no uid is free for waits for one: kept runners
-// give way for it, and the pool fills at their release.
+// the runners ahead. It spawns only on a free uid: no kept runner gives way
+// for the floor, which stands again when a uid frees.
 func (s *poolState) refill() {
 	if s.refusal != nil && s.refillAt != 0 {
 		return
@@ -1048,27 +1050,8 @@ func (s *poolState) refill() {
 	}
 	wanted := max(target-ahead, 0)
 	free := max(s.uids-len(s.runners), 0)
-	s.makeWay(wanted - free)
 	for range min(wanted, free) {
 		s.spawn()
-	}
-}
-
-// makeWay has kept runners give way, oldest first, for the uids short spawns
-// lack beyond those that runners already being ended, and waited on by no
-// take, will free.
-func (s *poolState) makeWay(short int) {
-	for _, r := range s.runners {
-		if ending(r) && r.waiter == nil {
-			short--
-		}
-	}
-	for ; short > 0; short-- {
-		r := s.oldestKept()
-		if r == nil {
-			return
-		}
-		s.retireResting(r)
 	}
 }
 

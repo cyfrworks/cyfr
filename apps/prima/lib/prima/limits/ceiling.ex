@@ -17,7 +17,7 @@ defmodule Prima.Limits.Ceiling do
     :max_response_size,
     :max_concurrent_tasks
   ]
-  @duration_fields [:timeout, :batch_timeout]
+  @duration_fields [:timeout]
 
   @hard %{
     timeout: "30m",
@@ -25,8 +25,7 @@ defmodule Prima.Limits.Ceiling do
     max_request_size: 10 * 1024 * 1024,
     max_response_size: 50 * 1024 * 1024,
     rate_limit_requests: 10_000,
-    max_concurrent_tasks: 50,
-    batch_timeout: "30m"
+    max_concurrent_tasks: 50
   }
 
   @doc """
