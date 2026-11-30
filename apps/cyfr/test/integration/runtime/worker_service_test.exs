@@ -25,7 +25,9 @@ defmodule Cyfr.WorkerServiceWireTest do
   started, every row fails, and the invoke slots, charge rows and
   execution slots they held all go back. The worker service starts only
   an assignment addressed to it, with the input its digest binds and keys
-  sealed for it that open as its attempt, as CYFR asks it over the wire.
+  sealed for it that open as its attempt, as CYFR asks it over the wire;
+  it reads no actor, so one whose actor does not read starts, and CYFR
+  refuses it at attach before it claims the attempt: nothing runs.
 
   The runs are the `nested-probe` formula as a child of an admitted root,
   or as a root fanning out to children, each child asking for a catalog
@@ -384,6 +386,56 @@ defmodule Cyfr.WorkerServiceWireTest do
       Attempt.refuse(fixture.pid, "not started")
       Attempt.refuse(other.pid, "not started")
     end
+
+    test "accepts an assignment whose actor does not read, which CYFR refuses at attach before it claims the attempt, and nothing runs",
+         %{service: service, boot: boot} do
+      fixture =
+        AttemptFixtures.attached!(
+          ctx: Sanctum.TestContext.local(:api),
+          service_id: service,
+          boot_id: boot,
+          attach: false
+        )
+
+      # Signed with CYFR's own key, its actor carrying a member no actor
+      # has: the service reads no actor, and CYFR's verify refuses it.
+      token =
+        resigned(fixture.assignment, fn wire ->
+          Map.update!(wire, "actor", &Map.put(&1, "anonymous", true))
+        end)
+
+      assert {:error, :malformed} =
+               Prima.Assignment.verify(token, Keys.assign_key(), System.system_time(:millisecond))
+
+      assert :ok = RuntimeService.start!(token, input(fixture), sealed(fixture))
+
+      id = fixture.record.id
+      wait_until(fn -> attempt_row(fixture.ctx, id).state != "running" end, 10_000)
+      assert %{status: "failed", error_message: @untaken} = row(id)
+
+      assert %{state: "failed", outcome: "error", claimed_by: nil, running_since: nil} =
+               attempt_row(fixture.ctx, id)
+
+      assert event_types(fixture.ctx, id) == ["execution.started", "execution.failed"]
+      wait_until(fn -> Attempt.whereis(id) == nil end)
+      assert %{runners: %{busy: 0}, attempts: []} = RuntimeService.status()
+    end
+  end
+
+  # `token` with its payload changed by `change` and MAC'd again with CYFR's
+  # assign key, its payload canonical as Prima.Assignment.sign/2 writes it.
+  defp resigned(token, change) do
+    [payload, _mac] = String.split(token, ".")
+
+    {:ok, bytes} =
+      payload
+      |> Base.url_decode64!(padding: false)
+      |> Jason.decode!()
+      |> change.()
+      |> Prima.JCS.encode()
+
+    mac = :crypto.mac(:hmac, :sha256, Keys.assign_key(), bytes)
+    Base.url_encode64(bytes, padding: false) <> "." <> Base.url_encode64(mac, padding: false)
   end
 
   # A child of the root: the probe asking for a catalog tool, held there.
