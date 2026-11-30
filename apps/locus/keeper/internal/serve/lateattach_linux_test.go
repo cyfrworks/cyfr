@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cyfr/locus/keeper/internal/admission"
 	"github.com/cyfr/locus/keeper/internal/frame"
 	"github.com/cyfr/locus/keeper/internal/keeperclient"
 	"github.com/cyfr/locus/keeper/internal/runnerwire"
@@ -182,5 +183,62 @@ func TestARunnerThatDiesBeforeItsHandshakeHasItsLastLinesLogged(t *testing.T) {
 	}
 	if !strings.Contains(log.String(), `runner rn-late-1: "the runner could not start"`) {
 		t.Fatalf("the runner's last line was not logged:\n%s", log)
+	}
+}
+
+// String is every line the runtime logged.
+func (l *runtimeLog) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return strings.Join(l.lines, "\n")
+}
+
+// A runner whose relay cannot dial the client's attach socket, on the
+// runtime's own pool: it exits at once, its control channel's end read, and
+// the client tells its release a drain bound after the keeper's, waiting
+// for an attach that never comes. That is inside the pool's retirement
+// bound (runtime's retireBound, 10 s from the runner's taint): the pool
+// never says it unretired.
+func TestARunnerWhoseRelayCannotDialIsReleasedWithinThePoolsRetirementBound(t *testing.T) {
+	ck := runtimeKeeper(t, admission.FloorBytes)
+	dir := filepath.Join(filepath.Dir(ck.homes), "client")
+	path := filepath.Join(dir, keeperclient.AttachSocket)
+	aside := filepath.Join(dir, "client-own.sock")
+	if err := os.Rename(path, aside); err != nil {
+		t.Fatal(err)
+	}
+	moved := true
+	restore := func() {
+		if moved {
+			moved = false
+			if err := os.Rename(aside, path); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	t.Cleanup(restore)
+	p, _, log := runtimePool(t, ck, `cat <&3 >/dev/null; exit 3`)
+	tainted := func() uint64 { return p.Status().Runners["tainted"] }
+	poll := func(what string, done func() bool) time.Time {
+		for until := time.Now().Add(60 * time.Second); !done(); {
+			if time.Now().After(until) {
+				t.Fatalf("%s: the pool counted %v; the log: %s", what, p.Status().Runners, log)
+			}
+			time.Sleep(10 * time.Millisecond) // sleep-ok: a bounded poll of the pool's counts
+		}
+		return time.Now()
+	}
+	// The floor's runner: its relay finds no socket, so its control channel
+	// ends unread and it exits, tainted. Its refill, a refill backoff later,
+	// finds the socket again.
+	at := poll("the runner whose relay cannot dial", func() bool { return tainted() == 1 })
+	restore()
+	took := poll("its release", func() bool { return tainted() == 0 }).Sub(at)
+	if took < keeperclient.DrainBound-250*time.Millisecond || took > keeperclient.DrainBound+3*time.Second {
+		t.Fatalf("released %v after its taint; the log: %s", took, log)
+	}
+	time.Sleep(time.Until(at.Add(11 * time.Second))) // sleep-ok: past the pool's retirement bound from the taint
+	if strings.Contains(log.String(), "within the retirement bound") {
+		t.Fatalf("the pool said a runner unretired: %s", log)
 	}
 }
