@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -135,6 +136,31 @@ func TestABuildThatExitsNonZeroIsFailedWithItsStatus(t *testing.T) {
 	}
 }
 
+// A build that fails after its outputs' chunks were streamed is failed
+// with its status, the chunks its client read kept as nothing, and gives
+// back what it held (builder_service_test.exs:646).
+func TestABuildThatFailsAfterItsOutputsChunksGivesBackWhatItHeld(t *testing.T) {
+	r := startService(t, nil, nil)
+	c, sp := r.running("ath_a", time.Minute)
+	sp.events <- attached()
+	fed := feedOutput(sp, outputOf(t, 2*frame.MaxPayload), exitedWith(2), released())
+	lines := c.rest()
+	<-fed
+	outputs := 0
+	for _, l := range lines[:len(lines)-1] {
+		if typeOf(t, l) == "output" {
+			outputs++
+		}
+	}
+	if outputs == 0 || lines[len(lines)-1] != refusalBytes(t, builderprotocol.FailedStatus(2)) {
+		t.Fatalf("answered %q", lines)
+	}
+	r.slotsHeld(0)
+	if held := r.s.o.Count.Held(); held != 0 {
+		t.Fatalf("the count holds %d once the build is gone", held)
+	}
+}
+
 // A build whose output names more files than the wire carries is refused,
 // never cut to fit (builder_service_test.exs:569).
 func TestABuildThatLeavesMoreFilesThanTheWireCarriesIsRefused(t *testing.T) {
@@ -151,8 +177,9 @@ func TestABuildThatLeavesMoreFilesThanTheWireCarriesIsRefused(t *testing.T) {
 	sp.events <- attached()
 	feedOutput(sp, archive, exitedWith(0), released())
 	lines := c.rest()
-	if last := lines[len(lines)-1]; last != refusalBytes(t, builderprotocol.FailedStatus(0)) {
-		t.Fatalf("answered %s", last)
+	said := progressText(t, "compiling", "the build produced more than "+strconv.Itoa(builderprotocol.MaxOutputFiles)+" files")
+	if len(lines) < 2 || lines[len(lines)-1] != refusalBytes(t, builderprotocol.FailedStatus(0)) || lines[len(lines)-2] != said {
+		t.Fatalf("answered %q", lines)
 	}
 }
 
@@ -174,6 +201,9 @@ func TestAtTheCapABuildIsRefusedCapacityAndNothingIsQueued(t *testing.T) {
 	if len(places) != 3 || len(drops) != 1 || drops[0] != places[2].ID {
 		t.Fatalf("placed %v, dropped %v", places, drops)
 	}
+	if r.s.slots.taken() != 2 {
+		t.Fatalf("%d slots held once the third build was refused", r.s.slots.taken())
+	}
 	select {
 	case sp := <-r.k.spawns:
 		t.Fatalf("the refused build was spawned: %+v", sp.req)
@@ -181,14 +211,18 @@ func TestAtTheCapABuildIsRefusedCapacityAndNothingIsQueued(t *testing.T) {
 	}
 }
 
-// A build past its deadline is released with no grace and answered timeout
-// naming its budget, at the keeper's released and not before
-// (builder_service_test.exs:578).
+// A build past its deadline is released with no grace at its deadline and
+// answered timeout naming its budget, at the keeper's released and not
+// before (builder_service_test.exs:578).
 func TestABuildPastItsDeadlineIsReleasedAndAnsweredTimeoutAtReleased(t *testing.T) {
 	r := startService(t, nil, nil)
+	deadline := time.Now().Add(2 * time.Second)
 	c, sp := r.running("ath_a", 2*time.Second)
 	sp.events <- attached()
 	waitFor(t, "the release", func() bool { return len(sp.releasedWith()) > 0 })
+	if past := time.Since(deadline); past < -100*time.Millisecond || past > 2*time.Second {
+		t.Errorf("released %v from its deadline", past)
+	}
 	if got := sp.releasedWith(); got[0] != 0 || r.s.slots.taken() != 1 {
 		t.Fatalf("released with %v, %d slots held", got, r.s.slots.taken())
 	}
@@ -444,23 +478,25 @@ func TestAReaderThatStopsReadingEndsTheBuildAtItsDeadline(t *testing.T) {
 	}
 }
 
-// Each of the keeper's ends of a build is its terminal line, and its slot
-// goes back (builder_service_test.exs:817, :924, :931, :944, :957, :975,
-// :983).
+// Each of the keeper's ends of a build is its terminal line, after its last
+// words, and its slot goes back; the keeper is asked no drop of a place a
+// spawn named, refused or not (builder_service_test.exs:817, :924, :931,
+// :944, :957, :975, :983).
 func TestEachOfTheKeepersEndsIsTheBuildsTerminalLine(t *testing.T) {
 	cap, machine, either := protocol.MemoryCap, protocol.MemoryMachine, protocol.MemoryEither
+	words := stderr("the command's last words\n")
 	for _, c := range []struct {
 		why    string
 		events []keeperclient.Event
 		want   builderprotocol.Refusal
 	}{
-		{"ended at its memory bound", []keeperclient.Event{attached(), killedBy("SIGKILL", &cap), released()}, builderprotocol.MemoryAt(1 << 30)},
-		{"ended for the machine's memory", []keeperclient.Event{attached(), killedBy("SIGKILL", &machine), released()}, builderprotocol.MemoryBy(machine)},
-		{"ended for memory at a limit the kernel cannot name", []keeperclient.Event{attached(), killedBy("SIGKILL", &either), released()}, builderprotocol.MemoryBy(either)},
-		{"killed for any other reason", []keeperclient.Event{attached(), killedBy("SIGTERM", nil), released()}, builderprotocol.FailedSignal("SIGTERM")},
+		{"ended at its memory bound", []keeperclient.Event{attached(), words, killedBy("SIGKILL", &cap), released()}, builderprotocol.MemoryAt(1 << 30)},
+		{"ended for the machine's memory", []keeperclient.Event{attached(), words, killedBy("SIGKILL", &machine), released()}, builderprotocol.MemoryBy(machine)},
+		{"ended for memory at a limit the kernel cannot name", []keeperclient.Event{attached(), words, killedBy("SIGKILL", &either), released()}, builderprotocol.MemoryBy(either)},
+		{"killed for any other reason", []keeperclient.Event{attached(), words, killedBy("SIGTERM", nil), released()}, builderprotocol.FailedSignal("SIGTERM")},
 		{"a bound the keeper cannot enforce", []keeperclient.Event{{Kind: keeperclient.EventRefused, Code: protocol.CodeMemoryUnavailable}}, builderprotocol.Unavailable(memoryUnavailable)},
 		{"no uid free", []keeperclient.Event{{Kind: keeperclient.EventRefused, Code: protocol.CodeCapacity}}, builderprotocol.Capacity(2)},
-		{"cyfr-locus lost mid-build", []keeperclient.Event{attached(), {Kind: keeperclient.EventChannelLost}}, builderprotocol.Unavailable("cyfr-locus could not run the build (channel_lost)")},
+		{"cyfr-locus lost mid-build", []keeperclient.Event{attached(), words, {Kind: keeperclient.EventChannelLost}}, builderprotocol.Unavailable("cyfr-locus could not run the build (channel_lost)")},
 	} {
 		t.Run(c.why, func(t *testing.T) {
 			r := startService(t, nil, nil)
@@ -472,9 +508,16 @@ func TestEachOfTheKeepersEndsIsTheBuildsTerminalLine(t *testing.T) {
 			if len(lines) == 0 || lines[len(lines)-1] != refusalBytes(t, c.want) {
 				t.Fatalf("answered %q", lines)
 			}
+			if c.events[0].Kind == keeperclient.EventAttached &&
+				(len(lines) < 2 || lines[len(lines)-2] != progressText(t, "output", "the command's last words")) {
+				t.Fatalf("answered %q, its last words not before its end", lines)
+			}
 			r.slotsHeld(0)
 			if held := r.s.o.Count.Held(); held != 0 {
 				t.Fatalf("the count holds %d once the build is gone", held)
+			}
+			if _, drops := r.k.asked(); len(drops) != 0 {
+				t.Fatalf("the keeper was asked to drop %v", drops)
 			}
 		})
 	}
@@ -503,29 +546,40 @@ func TestABuildsPlaceIsMadeForItsAthanorBeforeItIsPreparedAndNamedByItsSpawn(t *
 	} {
 		cl := r.build(c.body)
 		b, _ := io.ReadAll(cl.resp.Body)
-		if string(b) != refusalBytes(t, c.want)+"\n" {
-			t.Errorf("%s: answered %s", c.why, b)
+		if cl.resp.StatusCode != c.want.Status() || string(b) != refusalBytes(t, c.want)+"\n" {
+			t.Errorf("%s: answered %d %s", c.why, cl.resp.StatusCode, b)
 		}
 	}
 	places, drops := r.k.dropped(t, 2)
 	if len(places) != 3 || len(drops) != 2 || drops[0] != places[1].ID || drops[1] != places[2].ID {
 		t.Fatalf("placed %v, dropped %v", places, drops)
 	}
+	if len(r.k.spawns) != 0 {
+		t.Fatalf("%d spawned for builds that make none", len(r.k.spawns))
+	}
 }
 
 // A place the keeper answers past 5 s runs; one it refuses for room says
-// what holds it, and the next runs once there is room
+// what holds it as the keeper said it for that build's place, each to its
+// own athanor; and the next runs once there is room
 // (builder_service_test.exs:861).
 func TestAPlaceRefusedForRoomSaysWhatHoldsItAndTheNextRuns(t *testing.T) {
 	r := startService(t, nil, nil)
-	held := protocol.Held{}
-	r.k.place = func(context.Context, protocol.Request) (Placed, error) {
-		return Placed{}, &keeperclient.Refusal{Code: protocol.CodeNoMemory, Held: &held}
+	const mib = 1 << 20
+	held := map[string]protocol.Held{
+		"ath_one": {Need: 800 * mib, Free: 64 * mib, Mine: []protocol.Holding{{Kind: "program", Bytes: 384 * mib}}, Others: 512 * mib},
+		"ath_two": {Need: 800 * mib, Free: 64 * mib, Mine: []protocol.Holding{}, Others: 896 * mib},
 	}
-	c := r.build(rustBody("ath_a", time.Minute))
-	b, _ := io.ReadAll(c.resp.Body)
-	if c.resp.StatusCode != 423 || string(b) != refusalBytes(t, builderprotocol.NoMemory(held))+"\n" {
-		t.Fatalf("answered %d %s", c.resp.StatusCode, b)
+	r.k.place = func(_ context.Context, req protocol.Request) (Placed, error) {
+		h := held[req.Athanor]
+		return Placed{}, &keeperclient.Refusal{Code: protocol.CodeNoMemory, Held: &h}
+	}
+	for _, athanor := range []string{"ath_one", "ath_two"} {
+		c := r.build(rustBody(athanor, time.Minute))
+		b, _ := io.ReadAll(c.resp.Body)
+		if c.resp.StatusCode != 423 || string(b) != refusalBytes(t, builderprotocol.NoMemory(held[athanor]))+"\n" {
+			t.Fatalf("%s answered %d %s", athanor, c.resp.StatusCode, b)
+		}
 	}
 	r.k.mu.Lock()
 	r.k.place = func(ctx context.Context, _ protocol.Request) (Placed, error) {
@@ -585,13 +639,19 @@ func TestAHandlersPanicMidStreamHoldsItsSlotUntilReleased(t *testing.T) {
 }
 
 // A build past its deadline whose client left frees its only slot at the
-// keeper's released, and the next build is not refused
-// (builder_service_test.exs:1060).
+// keeper's released, and the next build is not refused: the deadline's
+// release first, then the client leaves, then the timeout line is written
+// to no one (builder_service_test.exs:1060).
 func TestABuildPastItsDeadlineWhoseClientLeftFreesItsOnlySlotAtReleased(t *testing.T) {
 	r := startService(t, func(o *ServiceOptions) { o.Cap = 1 }, nil)
-	c, sp := r.running("ath_a", time.Second)
+	deadline := time.Now().Add(1500 * time.Millisecond)
+	c, sp := r.running("ath_a", 1500*time.Millisecond)
+	sp.events <- attached()
+	waitFor(t, "the deadline's release", func() bool { return len(sp.releasedWith()) > 0 })
+	if time.Now().Before(deadline.Add(-100 * time.Millisecond)) {
+		t.Fatal("released before the deadline: not the deadline's")
+	}
 	_ = c.c.Close()
-	waitFor(t, "the release", func() bool { return len(sp.releasedWith()) > 0 })
 	time.Sleep(time.Second) // sleep-ok: past the deadline, the client gone, the keeper not yet saying released
 	if r.s.slots.taken() != 1 {
 		t.Fatal("the only slot went back before released")

@@ -5,6 +5,7 @@ package listener
 
 import (
 	"bufio"
+	"cmp"
 	"errors"
 	"fmt"
 	"io"
@@ -129,12 +130,20 @@ func TestARequestsAuthHeaderIsItsOneHeader(t *testing.T) {
 
 // A body within its bound is read whole, declared or chunked; one that
 // declares more is refused by its length with none of it read; one that
-// runs past the bound as it is read is over once a byte past it is read;
-// and one whose framing breaks cannot be read.
+// runs past the bound as it is read, whatever its declared length, is over
+// once a byte past it is read; and one whose framing breaks cannot be read
+// (listener_test.exs:1131-1146).
 func TestABodyIsReadWithinItsBoundOrRefusedByItsLengthOrAsItRunsPast(t *testing.T) {
 	const max = 16
 	addr := serve(t, func(w http.ResponseWriter, r *http.Request) {
-		if DeclaredPast(r, max) {
+		// At /left a refusal by the declared length reads on, to show every
+		// byte left; at /read the body is read whatever its declared length.
+		switch {
+		case r.URL.Path == "/left" && DeclaredPast(r, max):
+			left, _ := io.ReadAll(r.Body)
+			fmt.Fprintf(w, "declared past, %q left", left)
+			return
+		case r.URL.Path != "/read" && DeclaredPast(r, max):
 			w.Header().Set("Connection", "close")
 			_, _ = io.WriteString(w, "declared past")
 			CloseAfter(w)
@@ -157,18 +166,22 @@ func TestABodyIsReadWithinItsBoundOrRefusedByItsLengthOrAsItRunsPast(t *testing.
 		return fmt.Sprintf("Transfer-Encoding: chunked\r\n\r\n%x\r\n%s\r\n0\r\n\r\n", len(body), body)
 	}
 	at := strings.Repeat("b", max)
+	past := fmt.Sprintf("Content-Length: %d\r\n\r\n%sx", max+1, at)
 	for _, c := range []struct {
 		why, framing, want string
 		closes             bool
+		path               string
 	}{
-		{"a declared body within its bound", "Content-Length: 4\r\n\r\nbody", `read "body"`, false},
-		{"a declared body at its bound", fmt.Sprintf("Content-Length: %d\r\n\r\n%s", max, at), `read "` + at + `"`, false},
-		{"a chunked body at its bound", chunked(at), `read "` + at + `"`, false},
-		{"a declared length past the bound, none of it sent", fmt.Sprintf("Content-Length: %d\r\n\r\n", max+1), "declared past", true},
-		{"a chunked body past the bound", chunked(at + "x"), "read past", true},
-		{"a chunk that does not parse", "Transfer-Encoding: chunked\r\n\r\nnot a chunk\r\n", "unread", true},
+		{"a declared body within its bound", "Content-Length: 4\r\n\r\nbody", `read "body"`, false, ""},
+		{"a declared body at its bound", fmt.Sprintf("Content-Length: %d\r\n\r\n%s", max, at), `read "` + at + `"`, false, ""},
+		{"a chunked body at its bound", chunked(at), `read "` + at + `"`, false, ""},
+		{"a declared length past the bound, none of it sent", fmt.Sprintf("Content-Length: %d\r\n\r\n", max+1), "declared past", true, ""},
+		{"a chunked body past the bound", chunked(at + "x"), "read past", true, ""},
+		{"a chunk that does not parse", "Transfer-Encoding: chunked\r\n\r\nnot a chunk\r\n", "unread", true, ""},
+		{"a declared length past the bound, every byte of it left unread", past, `declared past, "` + at + `x" left`, false, "/left"},
+		{"a declared body that runs past the bound as it is read", past, "read past", true, "/read"},
 	} {
-		a, err := raw(t, addr, "POST / HTTP/1.1\r\nHost: l\r\n"+c.framing)
+		a, err := raw(t, addr, "POST "+cmp.Or(c.path, "/")+" HTTP/1.1\r\nHost: l\r\n"+c.framing)
 		if err != nil || a.body != c.want || a.close != c.closes {
 			t.Errorf("%s: answered %+v, %v; want %q (closes %v)", c.why, a, err, c.want, c.closes)
 		}

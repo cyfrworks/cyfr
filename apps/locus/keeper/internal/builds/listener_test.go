@@ -5,6 +5,7 @@ package builds
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -718,6 +719,32 @@ func TestANonceIsReplayedWhateverBecameOfItsFirstRequest(t *testing.T) {
 		}
 		again(r, body, header)
 	})
+}
+
+// A header that did not verify keeps no nonce: the same nonce under a
+// header that verifies is read, and its request answered as it is
+// (builder_service_test.exs:276, its second half).
+func TestAHeaderThatDidNotVerifyKeepsNoNonce(t *testing.T) {
+	r := startService(t, nil, nil)
+	other, _ := macenvelope.KeyFromBytes(bytes.Repeat([]byte{1}, 32))
+	body := buildBody("ath_a", "rust", "reagent", -time.Second, "src/lib.rs", "x")
+	ts := r.s.o.Now().UnixMilli()
+	passed := refusalBytes(t, builderprotocol.Timeout(0)) + "\n"
+	for _, c := range []struct{ nonce, reason, header string }{
+		{"n_unverified", "bad_mac", signed(t, other, ts, "n_unverified", body)},
+		{"n_outside", "outside_window", signed(t, r.key, ts-builderprotocol.WindowMs-1, "n_outside", body)},
+	} {
+		if status, answer := post(t, r.addr, builderprotocol.BuildRoute, body, c.header); status != 401 ||
+			answer != refusalBytes(t, builderprotocol.Unauthorized(c.reason))+"\n" {
+			t.Errorf("%s: answered %d %s", c.reason, status, answer)
+		}
+		if status, answer := post(t, r.addr, builderprotocol.BuildRoute, body, signed(t, r.key, ts, c.nonce, body)); status != 504 || answer != passed {
+			t.Errorf("%s, then verified: answered %d %s", c.reason, status, answer)
+		}
+	}
+	if places, _ := r.k.asked(); len(places) != 0 {
+		t.Fatalf("placed %v", places)
+	}
 }
 
 // A refused request's log line names its operation and its class, and
