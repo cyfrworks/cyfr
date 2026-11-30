@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+package test:hostile;
+
+/// The world of the hostile guests and of `tests/wasm`'s echo and spin: a
+/// reagent whose one function, exported at the world's root, takes a text
+/// and answers a text. A caller calls it as `compute`, its argument named
+/// `input`.
+world hostile {
+    include cyfr:host/reagent@1.0.0;
+    export compute: func(input: string) -> string;
+}

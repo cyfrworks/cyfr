@@ -23,7 +23,8 @@ defmodule Aqua.Loop.FlushTest do
   alias Sanctum.Consent.{Bootstrap}
 
   @soul "agent:local.aqua"
-  @model "catalyst:local.claude"
+  @model "r:local.openai"
+  @chat Aqua.ModelChat.functions().chat
   @model_id "scripted-small"
   @window 40_000
   @full 21_000
@@ -36,7 +37,7 @@ defmodule Aqua.Loop.FlushTest do
     keys = [arca: :base_path, cyfr: :locus_runtime_workers]
     prev = Map.new(keys, fn {app, key} -> {{app, key}, Application.get_env(app, key)} end)
     Application.put_env(:arca, :base_path, test_path)
-    Cyfr.Test.SeedBundle.lay!(~w(claude files http))
+    Cyfr.Test.SeedBundle.lay!(~w(openai files http))
 
     on_exit(fn ->
       File.rm_rf!(test_path)
@@ -64,9 +65,9 @@ defmodule Aqua.Loop.FlushTest do
     {:ok, _} = Compendium.AgentIndex.sync(ctx)
     {:ok, %{minted: minted}} = Bootstrap.run(ctx)
     assert @soul in minted
-    # The model catalyst unseals its key when its runner attaches.
-    Sanctum.Test.ConsentFixtures.bind_key!(ctx, @model, %{"ANTHROPIC_API_KEY" => "sk-test"})
-    ScriptedWorker.fresh_limits!(ctx, [@model, "catalyst:local.files", "catalyst:local.http"])
+    # The brain unseals its key when its runner attaches.
+    Sanctum.Test.ConsentFixtures.bind_key!(ctx, @model, %{"OPENAI_API_KEY" => "sk-test"})
+    ScriptedWorker.fresh_limits!(ctx, [@model, "r:local.files", "r:local.http"])
 
     {:ok, thread} = Arca.Test.Days.thread(Sanctum.Context.actor(ctx))
     thread
@@ -80,7 +81,7 @@ defmodule Aqua.Loop.FlushTest do
 
     script!([
       round_one(),
-      %{"entries" => []},
+      {:ok, []},
       {:emit, [%{"type" => "text.delta", "text" => "Keeping a note."}]},
       flush_reply([keep("n1", "plan", "the plan is to ship")], "Keeping a note."),
       {:emit, [%{"type" => "text.delta", "text" => "the story so far"}]},
@@ -110,8 +111,9 @@ defmodule Aqua.Loop.FlushTest do
 
     flush = Enum.at(chat_requests(), 1)
     assert [%{"name" => "notes"} = tool] = flush["tools"]
-    assert get_in(tool, ["parameters", "properties", "action", "enum"]) == ["keep"]
-    assert flush["provider_tools"] == []
+    parameters = Jason.decode!(tool["parameters"])
+    assert get_in(parameters, ["properties", "action", "enum"]) == ["keep"]
+    assert flush["provider-tools"] == []
     last = flush["messages"] |> List.last() |> Map.fetch!("content") |> List.last()
     assert last["text"] =~ "notes.keep"
   end
@@ -159,7 +161,7 @@ defmodule Aqua.Loop.FlushTest do
              for(%{kind: "model", purpose: purpose} <- steps, do: purpose)
 
     [flush, _summary, chat] =
-      for %{input: %{"operation" => "chat"}} = call <- ScriptedWorker.calls(), do: call
+      for %{input: %{"function" => @chat}} = call <- ScriptedWorker.calls(), do: call
 
     refute Jason.encode!(flush.input) =~ "ROOM-ONLY-LINE"
     assert Jason.encode!(chat.input) =~ "ROOM-ONLY-LINE"
@@ -198,7 +200,7 @@ defmodule Aqua.Loop.FlushTest do
       })
 
     turn = accept_large!(ctx, thread)
-    script!([round_one(), %{"entries" => []}, reply("the story so far"), reply("done")])
+    script!([round_one(), {:ok, []}, reply("the story so far"), reply("done")])
 
     assert :completed = Task.await(run(ctx, turn), 60_000)
     {:ok, steps} = Tape.steps(ctx, turn)
@@ -224,7 +226,7 @@ defmodule Aqua.Loop.FlushTest do
 
     script!([
       round_one(),
-      %{"entries" => []},
+      {:ok, []},
       flush_reply([
         keep("n1", "big", oversized),
         {"n2", "files", %{"action" => "list", "path" => "data"}},
@@ -248,7 +250,7 @@ defmodule Aqua.Loop.FlushTest do
 
     script!([
       round_one(),
-      %{"entries" => []},
+      {:ok, []},
       flush_reply([keep("n1", "about-you", "they like trains")]),
       reply("the story so far"),
       reply("done")
@@ -271,7 +273,7 @@ defmodule Aqua.Loop.FlushTest do
 
     script!([
       round_one(),
-      %{"entries" => []},
+      {:ok, []},
       flush_reply([keep("n1", "plan", "the plan")]),
       reply("the story so far"),
       reply("done")
@@ -292,9 +294,9 @@ defmodule Aqua.Loop.FlushTest do
 
     script!([
       round_one(),
-      %{"entries" => []},
+      {:ok, []},
       flush_reply([keep("n1", "plan", "the plan")]),
-      {:refuse, %{"type" => "invalid_request", "message" => "too long"}},
+      {:declined, %{"kind" => "invalid-request", "message" => "too long"}},
       reply("done")
     ])
 
@@ -394,7 +396,7 @@ defmodule Aqua.Loop.FlushTest do
 
     script!([
       round_one(),
-      %{"entries" => []},
+      {:ok, []},
       flush_reply([]),
       reply("the story so far"),
       reply("done")
@@ -454,7 +456,7 @@ defmodule Aqua.Loop.FlushTest do
 
   defp script!(items) do
     start_supervised!(
-      {ScriptedWorker, ref: [@model, "catalyst:local.files"], script: items, window: @window}
+      {ScriptedWorker, ref: [@model, "r:local.files"], script: items, window: @window}
     )
   end
 
@@ -508,9 +510,11 @@ defmodule Aqua.Loop.FlushTest do
       "usage" => %{"input_tokens" => 10, "output_tokens" => 5}
     }
 
+  # Each chat request the brain was sent, in the interface's JSON form.
   defp chat_requests do
-    for %{input: %{"operation" => "chat", "params" => params}} <- ScriptedWorker.calls(),
-        do: params
+    for %{input: %{"function" => @chat, "args" => %{"request" => request}}} <-
+          ScriptedWorker.calls(),
+        do: request
   end
 
   # A turn whose loop died while it waited on its first model request,

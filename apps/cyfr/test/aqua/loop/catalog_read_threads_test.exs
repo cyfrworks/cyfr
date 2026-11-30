@@ -22,7 +22,7 @@ defmodule Aqua.Loop.CatalogReadThreadsTest do
   alias Sanctum.Consent.Bootstrap
 
   @soul "agent:local.aqua"
-  @model "catalyst:local.claude"
+  @model "r:local.openai"
 
   setup do
     Arca.Cache.init()
@@ -45,7 +45,7 @@ defmodule Aqua.Loop.CatalogReadThreadsTest do
       end
     end)
 
-    Cyfr.Test.SeedBundle.lay!(~w(claude files http))
+    Cyfr.Test.SeedBundle.lay!(~w(openai files http))
     stub = HTTPStub.open()
     # A loopback registry is reached over http (`Compendium.RegistryHost.base_url/1`).
     Application.put_env(:cyfr, :registry_url, "127.0.0.1:#{stub.port}")
@@ -58,8 +58,8 @@ defmodule Aqua.Loop.CatalogReadThreadsTest do
     {:ok, _} = Compendium.AgentIndex.sync(ctx)
     {:ok, %{minted: minted}} = Bootstrap.run(ctx)
     assert @soul in minted
-    Sanctum.Test.ConsentFixtures.bind_key!(ctx, @model, %{"ANTHROPIC_API_KEY" => "sk-test"})
-    ScriptedWorker.fresh_limits!(ctx, [@model, "catalyst:local.files", "catalyst:local.http"])
+    Sanctum.Test.ConsentFixtures.bind_key!(ctx, @model, %{"OPENAI_API_KEY" => "sk-test"})
+    ScriptedWorker.fresh_limits!(ctx, [@model, "r:local.files", "r:local.http"])
 
     {:ok, thread} = Arca.Test.Days.thread(Sanctum.Context.actor(ctx))
     {:ok, ctx: ctx, thread: thread, stub: stub}
@@ -73,7 +73,7 @@ defmodule Aqua.Loop.CatalogReadThreadsTest do
       script!([
         calls([
           {"c1", "system", %{"action" => "status"}},
-          {"c2", "component", %{"action" => "list"}},
+          {"c2", "entry", %{"action" => "list"}},
           {"c3", "aqua", %{"action" => "list"}}
         ]),
         calls([
@@ -92,7 +92,7 @@ defmodule Aqua.Loop.CatalogReadThreadsTest do
     end
   end
 
-  describe "a local component's inspection" do
+  describe "a local reagent's inspection" do
     # The inspection of a local root carries the entries a pulled
     # dependency's own manifest declares.
     test "answers a pulled dependency's own entries, and the keep after it runs",
@@ -105,7 +105,7 @@ defmodule Aqua.Loop.CatalogReadThreadsTest do
            "dependencies" => %{
              "static" => [
                %{
-                 "ref" => "reagent:local.optional-leaf:1.0.0",
+                 "ref" => "r:local.optional-leaf:1.0.0",
                  "optional" => true,
                  "reason" => remote_reason
                }
@@ -113,22 +113,14 @@ defmodule Aqua.Loop.CatalogReadThreadsTest do
            }
          }},
         {"local", "loop-root",
-         %{"dependencies" => %{"static" => [%{"ref" => "reagent:acme.loop-dep:1.0.0"}]}}}
+         %{"dependencies" => %{"static" => [%{"ref" => "r:acme.loop-dep:1.0.0"}]}}}
       ]
 
       wasm = Cyfr.Test.Guests.wasm(:reagent)
 
       for {publisher, name, extra} <- entries do
         manifest =
-          Map.merge(
-            %{
-              "name" => name,
-              "version" => "1.0.0",
-              "type" => "reagent",
-              "publisher" => publisher
-            },
-            extra
-          )
+          Map.merge(%{"name" => name, "version" => "1.0.0", "publisher" => publisher}, extra)
 
         assert {:ok, _} =
                  Compendium.Registry.publish_bytes(
@@ -137,11 +129,11 @@ defmodule Aqua.Loop.CatalogReadThreadsTest do
                    %{
                      name: name,
                      version: "1.0.0",
-                     type: "reagent",
                      publisher: publisher,
                      manifest: Jason.encode!(manifest)
                    },
-                   origin: if(publisher == "local", do: :local, else: :remote)
+                   origin: if(publisher == "local", do: :local, else: :remote),
+                   unit_files: Cyfr.Test.Guests.unit_files(:reagent)
                  )
       end
 
@@ -149,8 +141,7 @@ defmodule Aqua.Loop.CatalogReadThreadsTest do
 
       script!([
         calls([
-          {"c1", "component",
-           %{"action" => "inspect", "reference" => "reagent:local.loop-root:1.0.0"}}
+          {"c1", "entry", %{"action" => "inspect", "reference" => "r:local.loop-root:1.0.0"}}
         ]),
         calls([
           {"c2", "notes",
@@ -248,10 +239,10 @@ defmodule Aqua.Loop.CatalogReadThreadsTest do
       Arca.Execution.admit(
         %{
           id: id,
-          reference: "formula:local.reader",
+          reference: "r:local.reader",
+          function: "api#read",
           user_id: ctx.user_id,
           athanor_id: ctx.athanor_id,
-          component_type: "formula",
           origin: :interactive
         },
         grant: grant,

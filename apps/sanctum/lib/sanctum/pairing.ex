@@ -99,9 +99,9 @@ defmodule Sanctum.Pairing do
   row, and the confirmation is asked only then. `program_definition` is a
   program row's whole definition, decided by `Emissary.External.Provider`:
   adding one, every update that changes it, and its removal.
-  `question_always_any` is a component's action allowed always, for every
+  `question_always_any` is a reagent's action allowed always, for every
   caller, decided by `Sanctum.Questions`: the widest answer a person can
-  give a component's question, on its card or set beforehand. Every other
+  give a reagent's question, on its card or set beforehand. Every other
   answer needs the session.
 
   `sensitive?/1` is what the deciding sites ask

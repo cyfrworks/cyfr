@@ -68,16 +68,19 @@ defmodule Cyfr.Test.ScriptedWorker do
   `:malformed`, as the runtime's worker service refuses every start it
   cannot read as one new attempt for itself.
 
-  A run's input is its call document (`Prima.Call`). A script is a list
+  A run's input is its call document (`Prima.Call`), read from the bytes
+  its assignment's `input_digest` names; `calls/0` records it as each
+  run's `input`. A script is a list
   consumed in order across runs. A run takes items until it reaches an
   answer, which is its result in the JSON form, as a reagent's run
   completes with it:
 
-  - `%{...}` — a chat response in Prima.Model's grammar, which the run
-    answers as `model:chat/chat@1.0.0#chat`'s result,
-    `%{"ok" => response}`, the response in the interface's JSON form
-    (`chat_result/1`). A response that names no `stop_reason` ends its
-    turn (`end_turn`); a member it leaves out stays out.
+  - `%{...}` — for a call of `model:chat/chat@1.0.0#chat`, a chat
+    response in Prima.Model's grammar, which the run answers as that
+    function's result, `%{"ok" => response}`, the response in the
+    interface's JSON form (`chat_result/1`): a response that names no
+    `stop_reason` ends its turn (`end_turn`), and a member it leaves out
+    stays out. For a call of any other function, the result itself.
   - `{:declined, %{"kind", "message"}}` — the run completes with the
     brain's `declined`, `%{"err" => declined}`, `kind` as WIT spells it
     (`rate-limited`); a missing `provider` is null.
@@ -128,6 +131,7 @@ defmodule Cyfr.Test.ScriptedWorker do
   alias Cyfr.Test.ScriptedWorkerListener
 
   @attempt_fields [:athanor_id, :execution_id, :attempt, :fence, :generation]
+  @chat Aqua.ModelChat.functions().chat
   @describe Aqua.ModelChat.functions().describe
   @models Aqua.ModelChat.functions().models
   @probe_wait_ms 5_000
@@ -387,7 +391,7 @@ defmodule Cyfr.Test.ScriptedWorker do
          {:ok, %{attempt: attempt} = keys} <-
            WorkerAuth.open_attempt_keys(WorkerAuth.dispatch_seal_key(worker_key), sealed_keys),
          true <- attempt == assignment |> Map.take(@attempt_fields) |> Map.put(:service, @service),
-         {:ok, %{} = decoded} <- Jason.decode(input) do
+         {:ok, decoded} <- Prima.Call.decode(input) do
       waiter = waiter_of(assignment.execution_id)
 
       runner = %{
@@ -803,21 +807,23 @@ defmodule Cyfr.Test.ScriptedWorker do
         {:fail, message}
 
       {:declined, %{"kind" => _} = declined} ->
-        {:complete, %{"err" => declined(declined)}}
+        completed(%{"err" => declined(declined)}, crash_after?)
 
       {:ok, value} ->
-        {:complete, %{"ok" => value}}
+        completed(%{"ok" => value}, crash_after?)
 
       {:output, value} ->
-        {:complete, value}
+        completed(value, crash_after?)
 
-      %{} = response when crash_after? ->
-        {:complete_then_kill_waiter, chat_result(response)}
-
-      %{} = response ->
-        {:complete, chat_result(response)}
+      %{} = scripted ->
+        completed(scripted(runner, scripted), crash_after?)
     end
   end
+
+  # A completing item after `{:crash, :after_persist}` kills the waiter once
+  # its answer is written, whatever the item's form.
+  defp completed(output, true = _crash_after?), do: {:complete_then_kill_waiter, output}
+  defp completed(output, false), do: {:complete, output}
 
   defp close(runner, {:complete, output}), do: complete(runner, output)
   defp close(runner, {:fail, message}), do: fail(runner, message, false)
@@ -864,6 +870,11 @@ defmodule Cyfr.Test.ScriptedWorker do
   end
 
   defp declined(declined), do: Map.put_new(declined, "provider", nil)
+
+  # A scripted map is a chat response for a `chat` call, and the result
+  # itself for any other function.
+  defp scripted(%{input: %{"function" => @chat}}, response), do: chat_result(response)
+  defp scripted(_runner, result), do: result
 
   @stop_reasons %{
     "end_turn" => "end-turn",

@@ -48,7 +48,7 @@ defmodule Sanctum.Consent.Loader do
   stands on the grant of the person it acts as, whatever started it.
 
   The live side of the integrity evaluation (`live` and `live_shape_digest`)
-  is supplied by the caller, because resolving installed components is
+  is supplied by the caller, because resolving installed entries is
   registry work the loader deliberately cannot do — its inputs stay inert
   data. A nil `live_shape_digest` compares as unknown and fails closed to
   `consent_required` on drift.
@@ -87,18 +87,18 @@ defmodule Sanctum.Consent.Loader do
   @type stamp :: %{activation_digest: String.t(), activation_graph: %{String.t() => String.t()}}
 
   @typedoc """
-  A refusal a reader of an app's own head answers for its damage
+  A refusal a reader of a source's own head answers for its damage
   (`damage_refusal/3`): the damaged head or profile, both naming the
-  profile, or the damaged component graph, naming the source.
+  profile, or the damaged activation graph, naming the source.
   """
   @type damage_refusal ::
           {:head_corrupt, String.t()}
           | {:corrupt, {:profile, String.t()}}
           | {:corrupt, {:component_graph, String.t()}}
 
-  # The answers of `load_error/0` that say an app's own stored grant, or
+  # The answers of `load_error/0` that say a source's own stored grant, or
   # the release it runs, cannot be trusted: the one family every reader
-  # of an app's own head maps through `damage_refusal/3`. A lender's
+  # of a source's own head maps through `damage_refusal/3`. A lender's
   # damage (`lender_corrupt`) and a head already read as damaged
   # (`head_corrupt`) are typed already, and an outage is no damage.
   @damage [
@@ -116,7 +116,7 @@ defmodule Sanctum.Consent.Loader do
 
   @doc """
   Whether `reason`, an answer of `load_root/3` or `admitted_blob/3`, says
-  the app's own stored grant, or the release it runs, cannot be trusted:
+  the source's own stored grant, or the release it runs, cannot be trusted:
   a profile and head that cannot root an authority, an active profile with
   no head, a head whose revision is invalid, whose bytes fail their digest
   or do not parse, whose bindings or stored references disagree, or whose
@@ -130,12 +130,12 @@ defmodule Sanctum.Consent.Loader do
   def damage?(_reason), do: false
 
   @doc """
-  The refusal a reader of the app's own head answers for `reason`, one
+  The refusal a reader of the source's own head answers for `reason`, one
   `damage?/1` holds, of the profile `profile_id` of the source
   `source_ref`: what the person can repair, in its own sentence. A
   profile and head that cannot root an authority is the damaged profile,
   `{:corrupt, {:profile, profile_id}}`; a running release that does not
-  re-derive from its row is the damaged component graph,
+  re-derive from its row is the damaged activation graph,
   `{:corrupt, {:component_graph, source_ref}}`, which no grant repairs;
   and every other member is the damaged head, `{:head_corrupt,
   profile_id}`, which a fresh grant rebuilds from the current graph.
@@ -244,7 +244,7 @@ defmodule Sanctum.Consent.Loader do
   the loader runs it.
 
   It reads neither the profile's status nor the head's presence (checks 1
-  and 2), and asks nothing of the installed components (check 9): those
+  and 2), and asks nothing of the installed entries (check 9): those
   belong to a run, not to the stored grant.
 
   A lender is read absent, damaged and unanswered apart. A lender the

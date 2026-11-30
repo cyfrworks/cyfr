@@ -5,7 +5,7 @@ defmodule PrismWeb.CommandPaletteLiveComponent do
   @moduledoc """
   The command palette (⌘⇧K, the topbar's search icon, the drawer's
   Search… row) — fuzzy-search across the mode's pages and, in `dev`, recent
-  activity, components and tinctures. A typed search also lists the
+  activity, entries and tinctures. A typed search also lists the
   person's threads whose title holds it (`Aqua.threads/2`'s `title:`,
   over every thread of theirs), each opened on the desktop by its key
   `threads` (`?shell=threads&ref=<id>`): a shared thread in the chat, one
@@ -29,8 +29,8 @@ defmodule PrismWeb.CommandPaletteLiveComponent do
   require Logger
 
   @max_recent 8
-  # The installed components a typed search shows at most, as the
-  # component domain matches them.
+  # The installed entries a typed search shows at most, as the
+  # Compendium matches them.
   @max_matches 50
 
   @impl true
@@ -41,8 +41,8 @@ defmodule PrismWeb.CommandPaletteLiveComponent do
      |> assign(:query, "")
      |> assign(:items, [])
      |> assign(:all_items, [])
-     |> assign(:components?, false)
-     |> assign(:components, [])
+     |> assign(:entries?, false)
+     |> assign(:entries, [])
      |> assign(:threads, [])
      |> assign(:loading, false)}
   end
@@ -66,13 +66,13 @@ defmodule PrismWeb.CommandPaletteLiveComponent do
   def handle_event("close", _params, socket), do: {:noreply, close(socket)}
 
   # The pages, requests and tinctures are loaded once, on open, and only
-  # filtered while typing. Installed components are the component domain's
-  # to match (`component.search` over the installed ones), so a search
+  # filtered while typing. Installed entries are the Compendium's to
+  # match (`entry.search` over the installed ones), so a search
   # finds one by its name however many are installed.
   def handle_event("search", %{"value" => query}, socket) when is_binary(query) do
     CyfrWeb.ContextGuard.guard(socket, fn socket ->
       {:noreply,
-       socket |> assign(:query, query) |> find_components() |> find_threads() |> refilter()}
+       socket |> assign(:query, query) |> find_entries() |> find_threads() |> refilter()}
     end)
   end
 
@@ -92,7 +92,7 @@ defmodule PrismWeb.CommandPaletteLiveComponent do
   def handle_event("pick_first", %{"value" => query}, socket) when is_binary(query) do
     CyfrWeb.ContextGuard.guard(socket, fn socket ->
       socket =
-        socket |> assign(:query, query) |> find_components() |> find_threads() |> refilter()
+        socket |> assign(:query, query) |> find_entries() |> find_threads() |> refilter()
 
       case socket.assigns.items do
         [%{to: to} | _] -> handle_event("pick", %{"to" => to}, socket)
@@ -107,7 +107,7 @@ defmodule PrismWeb.CommandPaletteLiveComponent do
     |> assign(:query, "")
     |> assign(:items, [])
     |> assign(:all_items, [])
-    |> assign(:components, [])
+    |> assign(:entries, [])
     |> assign(:threads, [])
   end
 
@@ -116,8 +116,8 @@ defmodule PrismWeb.CommandPaletteLiveComponent do
   # ============================================================================
 
   # The mode's pages always; the developer's lookups — recent requests,
-  # components — only where those pages exist to open. Before anything is
-  # typed the components are the newest few.
+  # entries — only where those pages exist to open. Before anything is
+  # typed the entries are the newest few.
   defp load_items(socket) do
     ctx = socket.assigns[:context]
     mode = Prism.Mode.mode(socket.assigns[:ui_mode])
@@ -139,17 +139,17 @@ defmodule PrismWeb.CommandPaletteLiveComponent do
 
     socket
     |> assign(:all_items, items)
-    |> assign(:components?, not is_nil(ctx) and Prism.Mode.dev?(mode))
-    |> find_components()
+    |> assign(:entries?, not is_nil(ctx) and Prism.Mode.dev?(mode))
+    |> find_entries()
     |> find_threads()
     |> refilter()
   end
 
   defp refilter(socket) do
-    %{all_items: items, query: query, components: components, threads: threads} =
+    %{all_items: items, query: query, entries: entries, threads: threads} =
       socket.assigns
 
-    assign(socket, :items, filter_items(items, query) ++ threads ++ components)
+    assign(socket, :items, filter_items(items, query) ++ threads ++ entries)
   end
 
   # The person's threads whose title holds what is typed, read under the
@@ -178,68 +178,64 @@ defmodule PrismWeb.CommandPaletteLiveComponent do
     }
   end
 
-  defp find_components(%{assigns: %{components?: false}} = socket),
-    do: assign(socket, :components, [])
+  defp find_entries(%{assigns: %{entries?: false}} = socket),
+    do: assign(socket, :entries, [])
 
-  defp find_components(socket) do
+  defp find_entries(socket) do
     ctx = socket.assigns.context
 
     case String.trim(socket.assigns.query) do
       "" ->
-        assign(
-          socket,
-          :components,
-          component_items(ctx, "component/list", %{"limit" => @max_recent})
-        )
+        assign(socket, :entries, entry_items(ctx, "entry/list", %{"limit" => @max_recent}))
 
       typed ->
-        assign(socket, :components, matching_components(ctx, typed))
+        assign(socket, :entries, matching_entries(ctx, typed))
     end
   end
 
-  # The component domain matches a name or a description. Text shaped as a
-  # reference, the label a component is shown by (`catalyst:local.http:0.1.0`)
-  # or any start of one, asks it for the name part, narrowed to the kind
-  # when one is named, and keeps the answers whose reference holds the text;
+  # The Compendium matches a name or a description. Text shaped as a
+  # reference, the label an entry is shown by (`r:local.http:2.0.0`) or
+  # any start of one, asks it for the name part, narrowed to the kind when
+  # one is named, and keeps the answers whose reference holds the text;
   # when none does, the text is searched as it was typed, so a name or a
   # description with a dot in it (`v1.2`) is still found.
-  defp matching_components(ctx, typed) do
-    with {type, name} <- reference_parts(typed),
-         [_ | _] = found <- by_reference(ctx, typed, type, name) do
+  defp matching_entries(ctx, typed) do
+    with {kind, name} <- reference_parts(typed),
+         [_ | _] = found <- by_reference(ctx, typed, kind, name) do
       found
     else
       _plain_or_none ->
         args = %{"query" => typed, "source" => "local", "limit" => @max_matches}
-        component_items(ctx, "component/search", args)
+        entry_items(ctx, "entry/search", args)
     end
   end
 
-  defp by_reference(ctx, typed, type, name) do
+  defp by_reference(ctx, typed, kind, name) do
     args = %{"query" => name, "source" => "local", "limit" => @max_matches}
-    args = if type, do: Map.put(args, "type", type), else: args
+    args = if kind, do: Map.put(args, "kind", kind), else: args
     needle = String.downcase(typed)
 
     ctx
-    |> component_items("component/search", args)
+    |> entry_items("entry/search", args)
     |> Enum.filter(&String.contains?(String.downcase(&1.label), needle))
   end
 
   # `{kind or nil, name part}` of text shaped as a reference: a kind before
   # a colon, or a publisher and a name joined by a dot; nil for plain text.
   defp reference_parts(typed) do
-    {type, rest} =
+    {kind, rest} =
       case String.split(typed, ":", parts: 2) do
-        [kind, rest] -> {if(kind in Prima.ComponentRef.valid_types(), do: kind), rest}
+        [kind, rest] -> {if(kind in Prima.ComponentRef.kinds(), do: kind), rest}
         [rest] -> {nil, rest}
       end
 
     name =
       case rest |> String.split(":", parts: 2) |> hd() |> String.split(".", parts: 2) do
         [_publisher, name] -> name
-        [only] -> if type, do: only
+        [only] -> if kind, do: only
       end
 
-    if name, do: {type, name}
+    if name, do: {kind, name}
   end
 
   defp nav_items(mode) do
@@ -275,11 +271,11 @@ defmodule PrismWeb.CommandPaletteLiveComponent do
     [
       %{
         kind: :action,
-        label: "Open this component",
+        label: "Open this entry",
         hint: ref,
-        to: "/components/#{URI.encode(ref)}",
+        to: "/compendium/#{URI.encode(ref)}",
         icon: "cube",
-        keywords: "open component #{ref}"
+        keywords: "open entry #{ref}"
       }
     ]
   end
@@ -322,19 +318,19 @@ defmodule PrismWeb.CommandPaletteLiveComponent do
     end
   end
 
-  defp component_items(ctx, tool, args) do
+  defp entry_items(ctx, tool, args) do
     case call_tool(ctx, tool, args) do
-      {:ok, %{components: list}} when is_list(list) ->
-        Enum.map(list, fn comp ->
-          ref = comp[:component_ref] || ""
+      {:ok, %{entries: list}} when is_list(list) ->
+        Enum.map(list, fn entry ->
+          ref = entry[:entry_ref] || ""
 
           %{
-            kind: :component,
+            kind: :entry,
             label: ref,
-            hint: comp[:component_type] || "",
-            to: "/components/#{URI.encode(ref)}",
+            hint: kind_word(entry[:kind]),
+            to: "/compendium/#{URI.encode(ref)}",
             icon: "cube",
-            keywords: ("component " <> ref) |> String.downcase()
+            keywords: ("entry " <> kind_word(entry[:kind]) <> " " <> ref) |> String.downcase()
           }
         end)
 
@@ -342,6 +338,10 @@ defmodule PrismWeb.CommandPaletteLiveComponent do
         []
     end
   end
+
+  defp kind_word("r"), do: "reagent"
+  defp kind_word("t"), do: "tincture"
+  defp kind_word(_other), do: ""
 
   # A desktop opens the shell's chooser of desktops by its key; another
   # tincture, the tincture focused in the picker (`PrismWeb.DesktopLive`).
@@ -412,7 +412,7 @@ defmodule PrismWeb.CommandPaletteLiveComponent do
   defp kind_label(:nav), do: "Page"
   defp kind_label(:action), do: "Action"
   defp kind_label(:recent_request), do: "Request"
-  defp kind_label(:component), do: "Component"
+  defp kind_label(:entry), do: "Entry"
   defp kind_label(:tincture), do: "Tincture"
   defp kind_label(:thread), do: "Thread"
 

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
-"""A runner cannot take more memory than its bound, run as docker-compose.yml's locus-runtime service.
+"""A runner holds a reagent at the platform's ceiling beside its run's host budget, and cannot take more memory than its bound, run as docker-compose.yml's locus-runtime service.
 
 cyfr-locus bounds every runner by its kind, at half of the pool's work and
 never under a runner's least bound (Prima.LocusPool), and the service names
@@ -13,27 +13,37 @@ container's cgroup writable (`security_opt: writable-cgroups=true`);
 anywhere else it can make no role's group and refuses its boot, so no
 runner starts.
 
-- `bound`: in a service whose pool's work is sized for the case (`WORK`,
-  through the reserve compose reads), every runner runs in such a group.
-  A formula whose children run in its runner (the nested probe spawning
-  its children and awaiting them all) holds more than the bound although
-  no run passes what the engine lets it have: each child (hog.wasm, a
-  catalyst) first proves the engine refuses it more than its consented
-  64 MiB of linear memory, then touches every page of the 64 MiB and keeps
-  it, and as many of them as hold the bound together are spawned, so the
-  runner's own memory is the margin by which they pass it. The
-  children take their memory one at a time, the group read after each, and
-  the kernel ends the runner at the bound while a child's pages are
-  charged: the keeper reports the end at the bound (the service logs it),
-  no child and not the formula completed or trapped, the container's own
-  limit was not reached, and the group never held more than the bound. The
-  service reports the runner's exit holding the formula's attempt and
-  every child's; the runner is tainted and never assigned again; its uid
-  holds no process, its home is scrubbed and its group is gone; the
-  container's memory returns; a sibling runner busy meanwhile keeps its
-  process and completes; the runtime role is not touched; and when the uid is
-  next given to a runner, that runner has a home and a group of its own,
-  which the ended one left nothing in.
+- `bound`: in a service whose pool's work is twice a runner's least
+  (`WORK`, through the reserve compose reads), every runner runs in such a
+  group, bounded at the least.
+  - The least holds what it is sized for (C4 of docs/plans/reagents.md).
+    The test reagent (tests/wasm/probe) fills its linear memory to the
+    platform's ceiling (`Prima.Limits.Ceiling`'s `max_memory_bytes`, which
+    its node consents), every page touched and one page more refused, and
+    then makes the two storage reads its run's posts' share admits at
+    once, each answered together with the most a host answer carries. Its
+    runner's group's `memory.peak`, its process, its stage helpers and the
+    kernel's memory for them together, stays within the bound, the group
+    never reaching it, and the run completes with both answers whole. The
+    case prints the spare.
+  - A run whose children run in its runner holds more than the bound
+    although no run passes what the engine lets it have: the probe spawns
+    children of its own (`cyfr:host/invoke`), each the probe again, which
+    fills its consented 64 MiB of linear memory and keeps it, and as many
+    of them as hold the bound together, so the runner's own memory is the
+    margin by which they pass it. The children take their memory one at
+    a time, the group read after each, and the kernel ends the runner at
+    the bound while a child's pages are charged: the keeper reports the
+    end at the bound (the service logs it), no child and not the parent
+    completed or trapped, the container's own limit was not reached, and
+    the group never held more than the bound. The service reports the
+    runner's exit holding the parent's attempt and every child's; the
+    runner is tainted and never assigned again; its uid holds no process,
+    its home is scrubbed and its group is gone; the container's memory
+    returns; a sibling runner busy meanwhile keeps its process and
+    completes; the runtime role is not touched; and when the uid is next
+    given to a runner, that runner has a home and a group of its own,
+    which the ended one left nothing in.
 - `pool`: the service serves the runtime role's report on the pool wire
   (Prima.LocusPool) under the pool key derived from its own key: every
   counter of a runtime alone is a runner's (warm or run), each once, and
@@ -60,7 +70,6 @@ Usage: tests/locus-runtime-image/memory.py IMAGE [--measure [ROUNDS]] [bound|poo
 """
 
 import base64
-import hashlib
 import json
 import os
 import secrets
@@ -81,40 +90,81 @@ import imagesuite  # noqa: E402
 MIB = 1 << 20
 # A runner's first attach, bounded for a loaded host.
 BOOT_S = 60
-# The formula whose children run in its runner: the nested probe, which
-# spawns every request it is given and awaits them all.
-PROBE = os.path.join(ROOT, "apps", "cyfr", "test", "integration", "runtime", "support", "test_wasm", "nested_probe",
-                     "nested_probe.wasm")
-PROBE_REF = "formula:local.nested-probe:0.1.0"
-# Its children: hog.wasm, built from hog.wat by build.sh, whose digests
-# these are, so a hog.wat changed without a rebuild fails the suite.
-HOG = os.path.join(HERE, "hog.wasm")
-HOG_REF = "catalyst:local.hog:0.1.0"
-HOG_DIGESTS = {
-    "hog.wat": "sha256:62ce8643cfb36cf8f6bdc2ea09b499877d2a43670d124d02d900b9399f9cc4f0",
-    "hog.wasm": "sha256:da93712793bd4ae639d3c8d15fcffe160f1a4ba2ab3f5dd0a7a363b6fc3d1a03",
-}
+# The test reagent, whose functions drive the imports of cyfr:host as a
+# test asks: the bound case's runs, and their children.
+PROBE = os.path.join(ROOT, "tests", "wasm", "probe", "probe.wasm")
+PROBE_REF = "r:local.probe:0.1.0"
+
+
+def call(function, args):
+    """The call document of the probe's `function` with `args` (Prima.Call)."""
+    return {"function": f"test:probe/api@0.1.0#{function}", "args": args}
+
+
+def emit(kind):
+    """The probe's op emitting an event of `kind`."""
+    return {"emit": json.dumps({"type": kind})}
+
+
+with open(os.path.join(ROOT, "tests", "fixtures", "authority_wire.json")) as _authority:
+    # The platform's ceiling on a node's memory (Prima.Limits.Ceiling).
+    CEILING_BYTES = json.load(_authority)["ceiling"]["max_memory_bytes"]
+with open(os.path.join(ROOT, "tests", "fixtures", "host_api.json")) as _host:
+    # The most bytes a host call's answer carries: its sealed text.
+    MAX_ANSWER_BYTES = json.load(_host)["max_answer_bytes"]
+# What the probe at the ceiling leaves its allocator for the two answers'
+# values, each about 2.8 MiB.
+PEAK_SPARE = 16 * MIB
 # What one child holds once every page is touched: all the linear memory
-# the engine lets one run have under the zero authority it runs under.
+# the engine lets one run have under the zero authority it runs under, of
+# which it leaves its allocator a little for its last emit.
 CHILD_BYTES = 64 * MIB
-# The pool's work of the bound case, 1 GiB. A runner's bound is half of
-# it, never under a runner's least, 512 MiB, so the formula's runner ends at
-# its bound with the other half left to the case's two other runners, the
-# sibling's and the warm floor's fresh one. RUNNER_ALONE is what each may
-# hold beside it, far above what a runner alone holds (the runner program
-# with a guest compiled), so the kernel's bound over the pool cannot end
-# the formula's runner first.
-RUNNER_ALONE = 256 * MIB
-WORK = 2 * max(imagesuite.LEAST_CAP_BYTES["runner"], 2 * RUNNER_ALONE)
+CHILD_SPARE = 1 * MIB
+# The pool's work of the bound case: twice a runner's least, so every
+# runner is bounded at the least itself, which the peak's run must fit,
+# and the other half is left to the case's other runners, the sibling's
+# and the warm floor's fresh one, each far above what a runner alone holds
+# (the runner program with a guest compiled), so the kernel's bound over
+# the pool cannot end the bound case's runner first.
+WORK = 2 * imagesuite.LEAST_CAP_BYTES["runner"]
 
 
 def children_for(bound):
-    """The children the formula spawns: as many as hold `bound` before their runner holds a byte of its own, so
+    """The children the parent spawns: as many as hold `bound` before their runner holds a byte of its own, so
     whatever else the runner holds is the margin by which they pass it, however little another architecture gives it."""
     return -(-bound // CHILD_BYTES)
 
+
+def holding():
+    """The probe's call that takes all the memory its run may have and keeps it: an emit of `memory.ready`, then its
+    linear memory filled, then an emit of `memory.holding`. It answers each call's answer, the fill's its size."""
+    return call("in-turn", {"ops": [emit("memory.ready"), {"fill": CHILD_SPARE}, emit("memory.holding")]})
+
+
+def largest_read():
+    """The most bytes a read is answered in one host answer: its answer as the control plane writes and seals it,
+    the IV and tag before the text, as unpadded base64url, at most a host answer's bound."""
+    skeleton = len(json.dumps(ControlPlane.encode({"ok": {"content": ""}}), separators=(",", ":")))
+
+    def sealed(length):
+        return -(-4 * (12 + 16 + skeleton + 4 * -(-length // 3)) // 3)
+
+    low, high = 0, MAX_ANSWER_BYTES
+    while low < high:
+        middle = (low + high + 1) // 2
+        low, high = (middle, high) if sealed(middle) <= MAX_ANSWER_BYTES else (low, middle - 1)
+    return low
+
+
 ECHO = os.path.join(ROOT, "tests", "wasm", "echo.wasm")
-ECHO_REF = "reagent:local.echo:0.1.0"
+ECHO_REF = "r:local.echo:0.1.0"
+
+
+def echo(text):
+    """The call document of echo's `compute`, which answers its text."""
+    return {"function": "compute", "args": {"input": text}}
+
+
 SEED = os.path.join(ROOT, "seed", "components")
 CHAT_FIXTURE = os.path.join(ROOT, "apps", "cyfr", "test", "support", "test_wasm", "chat_fixture", "chat_fixture.wasm")
 CHAT_FIXTURE_REF = "catalyst:local.chat-fixture:0.1.0"
@@ -340,16 +390,12 @@ def held(plane, op, execution_id):
 # ---------------------------------------------------------------------------
 
 
+
 def prerequisites():
-    """The bound case's guests are where it reads them, and hog.wasm is the build of hog.wat that HOG_DIGESTS records."""
-    for name, path in (("formula", PROBE), ("hog.wat", os.path.join(HERE, "hog.wat")), ("hog.wasm", HOG)):
+    """The bound case's guests are where it reads them."""
+    for name, path in (("probe", PROBE), ("echo", ECHO)):
         if not os.path.isfile(path):
             sys.exit(f"FAIL: prerequisite missing: the {name} {path}")
-    for name, recorded in HOG_DIGESTS.items():
-        actual = "sha256:" + hashlib.sha256(wasm(os.path.join(HERE, name))).hexdigest()
-        if actual != recorded:
-            sys.exit(f"FAIL: {name} is {actual}, not the {recorded} build.sh printed for it: rebuild it with "
-                     "tests/locus-runtime-image/build.sh and record what it prints in HOG_DIGESTS")
 
 
 def fresh_groups(stack):
@@ -357,15 +403,21 @@ def fresh_groups(stack):
     return {r["uid"]: read_group(stack, r["uid"]) for r in stack.runner_processes()}
 
 
-class HogChildren:
-    """The formula's children, as the control plane admits them for its runner.
+def mint(plane, stack, ref, component, document, athanor_id, timeout_ms, **options):
+    """An attempt of reagent `ref` whose call document is `document`, as the control plane mints one."""
+    return plane.mint(stack.boot, ref, component, document, athanor_id, timeout_ms, **options)
 
-    Each `admit_child` of the formula is answered with a hog minted for the
-    reference it names, under the zero authority, as `admit_child` answers
-    a child it claimed for the formula's runner. A child's first emit
-    (`hog.ready`) is held until `let` lets that child take its memory; its
-    second (`hog.holding`) and any later push are held until `finish`, so a
-    child that holds its memory keeps it until its runner ends."""
+
+class Children:
+    """The parent's children, as the control plane admits them for its runner.
+
+    Each `admit_child` of the parent is answered with the probe minted for
+    the call it names, under the zero authority, as `admit_child` answers
+    a child it claimed for the parent's runner. A child's first emit
+    (`memory.ready`) is held until `let` lets that child take its memory;
+    its second (`memory.holding`) and any later push are held until
+    `finish`, so a child that holds its memory keeps it until its runner
+    ends."""
 
     def __init__(self, plane, stack, parent):
         self.plane = plane
@@ -377,10 +429,10 @@ class HogChildren:
         plane.script("admit_child", self.admit, parent["execution_id"])
 
     def admit(self, args, caller, entry):
-        if args.get("reference") != HOG_REF.rsplit(":", 1)[0]:
+        if args.get("reference") != PROBE_REF:
             return {"error": "guest_error", "type": "not_found", "message": "No such component."}
-        child = self.plane.mint(self.stack.boot, "catalyst", HOG_REF, wasm(HOG), args.get("input") or {},
-                                self.parent["athanor_id"], 120_000, parent=self.parent)
+        child = mint(self.plane, self.stack, PROBE_REF, wasm(PROBE), {"function": args.get("function"), "args": args.get("args")},
+                     self.parent["athanor_id"], 120_000, parent=self.parent)
         child["let"] = threading.Event()
         child["let_at"] = None
         self.plane.script("push_deltas", self.pushed(child), child["execution_id"])
@@ -392,7 +444,7 @@ class HogChildren:
         def answer(args, caller, entry):
             entry["held"] = True
             entry["events"] = [json.loads(delta["event"]) for delta in args.get("deltas", [])]
-            ready = [event.get("type") for event in entry["events"]] == ["hog.ready"]
+            ready = [event.get("type") for event in entry["events"]] == ["memory.ready"]
             (child["let"] if ready else self.finished).wait(120)
             return self.plane.default("push_deltas", args, caller)
         return answer
@@ -417,7 +469,9 @@ class HogChildren:
 
 
 def test_runner_bound(stack, plane):
-    """A formula whose children each hold what the engine lets them, together more than the runner's bound, ends with its runner at the bound, and nothing else is touched."""
+    """A runner bounded at its least holds a reagent at the ceiling beside its full budget; a run whose children each
+    hold what the engine lets them, together more than the bound, ends with its runner at the bound, and nothing else is
+    touched."""
     groups = wait_until(lambda: (lambda g: g if g and all(g.values()) else None)(fresh_groups(stack)), 20,
                         "every runner's group to be readable")
     bounds = {g["max"] for g in groups.values()}
@@ -426,61 +480,128 @@ def test_runner_bound(stack, plane):
            groups)
     bound = int(next(iter(groups.values()))["max"])
     work = imagesuite.read_output(stack.exec(f"cat {imagesuite.CGROUP}/work/memory.max"), "work's memory.max").strip()
-    expect(work == str(WORK) and bound == imagesuite.cap_bytes("warm", WORK),
-           f"the pool's work is {mib(WORK)} as the kernel bounds it, and every runner is bounded at half of it, never "
-           f"under a runner's least bound: {mib(imagesuite.cap_bytes('warm', WORK))}", {"work": work, "bound": bound})
+    least = imagesuite.LEAST_CAP_BYTES["runner"]
+    expect(work == str(WORK) and bound == imagesuite.cap_bytes("warm", WORK) == least,
+           f"the pool's work is {mib(WORK)} as the kernel bounds it, and every runner is bounded at half of it, a "
+           f"runner's least bound: {mib(least)}", {"work": work, "bound": bound})
+    peak_case(stack, plane, bound, groups)
+
     count = children_for(bound)
-    print(f"the runner bound is {bound} bytes ({mib(bound)}); the formula's {count} children each hold {mib(CHILD_BYTES)} "
+    print(f"the runner bound is {bound} bytes ({mib(bound)}); the parent's {count} children each hold {mib(CHILD_BYTES)} "
           f"of linear memory, {mib(count * CHILD_BYTES)} between them", flush=True)
     expect(count * CHILD_BYTES >= bound,
            f"the children alone hold the bound ({count} x {mib(CHILD_BYTES)} >= {mib(bound)}), so what else their runner "
            "holds is the margin by which they pass it")
 
-    # A sibling in another runner, held at its attach while the formula's
+    # A sibling in another runner, held at its attach while the parent's
     # children take their memory, then let complete.
-    sibling = plane.mint(stack.boot, "reagent", ECHO_REF, wasm(ECHO), {"sibling": "alive"}, "ath_mem_sibling", 30_000)
+    sibling = mint(plane, stack, ECHO_REF, wasm(ECHO), echo("alive"), "ath_mem_sibling", 30_000)
     release_sibling = held(plane, "attach", sibling["execution_id"])
     expect(stack.start(sibling)[1] == {"v": 3, "ok": True}, "a sibling subtree starts and is held at its attach")
     sibling_runner = attached_runner(stack, plane, sibling)
 
-    # The formula spawns its children, each admitted for its runner, and
+    # The parent spawns its children, each admitted for its runner, and
     # each waits at its first emit until it is let take its memory.
-    requests = [{"tool": "execution", "action": "run", "args": {"reference": HOG_REF.rsplit(":", 1)[0], "input": {"child": n}}}
-                for n in range(1, count + 1)]
-    formula = plane.mint(stack.boot, "formula", PROBE_REF, wasm(PROBE), {"op": "spawn_await_all", "requests": requests},
-                         "ath_mem_formula", 120_000, intercepted=("execution.run",),
-                         authority=bound_authority(PROBE_REF, count))
-    children = HogChildren(plane, stack, formula)
+    child = holding()
+    ops = [{"child": {"reference": PROBE_REF, "function": child["function"], "args": json.dumps(child["args"])}}] * count
+    parent = mint(plane, stack, PROBE_REF, wasm(PROBE), call("together", {"ops": ops}), "ath_mem_parent", 120_000,
+                  authority=bound_authority(PROBE_REF, count))
+    children = Children(plane, stack, parent)
     try:
-        bound_case(stack, plane, bound, count, sibling, release_sibling, sibling_runner, formula, children)
+        bound_case(stack, plane, bound, count, sibling, release_sibling, sibling_runner, parent, children)
     finally:
         children.finish()
         release_sibling.set()
 
 
-def bound_case(stack, plane, bound, count, sibling, release_sibling, sibling_runner, formula, children):
-    # The formula's artifact is held until the pool has booted the runner
-    # it spawns behind the formula's, so its children wait at their first
-    # emit for seconds, not for a runner's boot.
-    release_formula = held(plane, "fetch_artifact", formula["execution_id"])
+def peak_case(stack, plane, bound, fresh):
+    """The probe at the ceiling, with the two large reads its posts' share admits answered together at a host answer's
+    bound, completes within its runner's bound, which its group never reaches; prints the spare."""
+    content = largest_read()
+    answer_text = base64.b64encode(os.urandom(content)).decode()
+    reads = ("held/1", "held/2")
+    posted, answer = threading.Event(), threading.Event()
+    seen, lock = [], threading.Lock()
+
+    def read(args, caller, entry):
+        entry["held"] = True
+        with lock:
+            seen.append(args.get("path"))
+            if len(seen) == len(reads):
+                posted.set()
+        answer.wait(60)
+        return {"ok": {"content": answer_text}}
+
+    peak = mint(plane, stack, PROBE_REF, wasm(PROBE),
+                call("sizes", {"ops": [{"fill": PEAK_SPARE}] + [{"read": path} for path in reads]}), "ath_mem_peak",
+                120_000, authority=bound_authority(PROBE_REF, 1, CEILING_BYTES))
+    plane.script("storage", read, peak["execution_id"])
+    release_close = held(plane, "complete", peak["execution_id"])
     try:
-        expect(stack.start(formula)[1] == {"v": 3, "ok": True}, f"a formula that spawns {count} children and awaits them all starts")
-        runner = attached_runner(stack, plane, formula)
-        plane.wait_seen("fetch_artifact", formula["execution_id"], 30)
-        expect(runner["uid"] != sibling_runner["uid"], "the formula and the sibling run under different uids",
+        expect(stack.start(peak)[1] == {"v": 3, "ok": True}, "the probe's run at the ceiling starts")
+        runner = attached_runner(stack, plane, peak)
+        before = fresh.get(runner["uid"])
+        sampler = GroupSampler(stack.container, group(runner["uid"]))
+        sampler.start()
+        try:
+            expect(posted.wait(BOOT_S) and sorted(seen) == sorted(reads),
+                   "the probe holds its memory and both reads are posted at once, the posts' share holding both", seen)
+            filled = read_group(stack, runner["uid"])
+            answer.set()
+            plane.wait_for(lambda: [r for r in plane.seen(None, peak["execution_id"]) if r["op"] in ("complete", "fail")],
+                           BOOT_S, "the probe's close")
+            # The close is held: the run is over and its runner still holds whatever it held.
+            ended = read_group(stack, runner["uid"])
+        finally:
+            sampler.stop()
+    finally:
+        answer.set()
+        release_close.set()
+    close = terminal(plane, peak["execution_id"], BOOT_S)
+    top = max(ended["peak"], sampler.group_peak() or 0)
+    print(f"peak: runner {runner['runner']} (uid {runner['uid']}) bounded at {mib(bound)}; fresh it peaked at "
+          f"{mib(before and before['peak'])}; with the probe holding {mib(CEILING_BYTES)} its group held "
+          f"{mib(filled['current'])}; with both reads of {content} bytes answered its group peaked at {mib(top)} ({top} "
+          f"bytes): {top - filled['current']} bytes above the probe at the ceiling, and a spare of {bound - top} bytes "
+          f"({(bound - top) / MIB:.1f} MiB) under the bound; it holds now {brief_stat(group_stat(stack, runner['uid']))}",
+          flush=True)
+    expect(close["op"] == "complete"
+           and close["args"]["outcome"]["output"] == [{"ok": CEILING_BYTES}, {"ok": content}, {"ok": content}],
+           f"peak: the probe held all {mib(CEILING_BYTES)} the node let it have, one page more refused, and both reads "
+           f"reached it whole, {content} bytes each", close)
+    expect(filled["current"] >= CEILING_BYTES,
+           f"peak: the runner's group was charged the probe's whole memory ({mib(filled['current'])})", filled)
+    counted = [ended["events"], sampler.last_events() or {"oom": 0, "oom_kill": 0}]
+    expect(top <= bound and all(c.get("oom") == 0 and c.get("oom_kill") == 0 for c in counted),
+           f"peak: the group peaked at {mib(top)}, within the runner's least bound of {mib(bound)}, which it never reached",
+           {"ended": ended, "samples": sampler.samples[-3:]})
+    wait_until(lambda: read_group(stack, runner["uid"]) is None, stack.idle_ttl_ms / 1000 + 30,
+               "the peak's runner to retire, its group gone")
+
+
+def bound_case(stack, plane, bound, count, sibling, release_sibling, sibling_runner, parent, children):
+    # The parent's artifact is held until the pool has booted the runner
+    # it spawns behind the parent's, so its children wait at their first
+    # emit for seconds, not for a runner's boot.
+    release_parent = held(plane, "fetch_artifact", parent["execution_id"])
+    try:
+        expect(stack.start(parent)[1] == {"v": 3, "ok": True}, f"a run that spawns {count} children and awaits them all starts")
+        runner = attached_runner(stack, plane, parent)
+        plane.wait_seen("fetch_artifact", parent["execution_id"], 30)
+        expect(runner["uid"] != sibling_runner["uid"], "the parent and the sibling run under different uids",
                [runner, sibling_runner])
         settled = {}
         wait_until(lambda: fresh_runners_booted(stack, settled, busy=2), BOOT_S, "the pool's fresh runners to have booted",
                    interval=0.25)
     finally:
-        release_formula.set()
-    kids = plane.wait_for(lambda: (lambda c: c if len(c) == count and all(children.events(k, "hog.ready") for k in c) else None)(
-        children.children()), BOOT_S, f"the formula's {count} children to wait at their first emit")
-    attempts = {formula["attempt"]} | {k["attempt"] for k in kids}
-    wait_until(lambda: attempts <= set(stack.attempts()), 10, "the service to hold the formula's and every child's attempt")
+        release_parent.set()
+    kids = plane.wait_for(lambda: (lambda c: c if len(c) == count and all(children.events(k, "memory.ready") for k in c) else None)(
+        children.children()), BOOT_S, f"the parent's {count} children to wait at their first emit")
+    attempts = {parent["attempt"]} | {k["attempt"] for k in kids}
+    wait_until(lambda: attempts <= set(stack.attempts()), 10, "the service to hold the parent's and every child's attempt")
     expect(all(r["runner"] == runner["runner"] for k in kids for r in plane.seen(None, k["execution_id"])),
-           f"the control plane admitted {count} children for the formula's runner, each running in it: every host "
-           f"call of theirs came from runner {runner['runner']}, and the service holds the formula's attempt and all of theirs",
+           f"the control plane admitted {count} children for the parent's runner, each running in it: every host "
+           f"call of theirs came from runner {runner['runner']}, and the service holds the parent's attempt and all of theirs",
            {"attempts": stack.attempts(), "children": [plane.seen(None, k["execution_id"]) for k in kids]})
     before = container_memory(stack)
     role_before = role_identity(stack)
@@ -496,7 +617,7 @@ def bound_case(stack, plane, bound, count, sibling, release_sibling, sibling_run
     for n, kid in enumerate(kids, start=1):
         children.let(kid)
         step = wait_until(
-            lambda: ("holding" if children.events(kid, "hog.holding") else None)
+            lambda: ("holding" if children.events(kid, "memory.holding") else None)
             or ("gone" if stack.uid_processes(runner["uid"]) == [] else None),
             30, f"child {n} to hold its memory, or its runner to be gone", interval=0.02)
         if step == "gone":
@@ -513,17 +634,17 @@ def bound_case(stack, plane, bound, count, sibling, release_sibling, sibling_run
            [(n, g) for n, _, g in holding])
     n_last, ending, _seen = last
     gone = wait_until(lambda: stack.runner_left(runner) == [] and time.time(), 30,
-                      "the formula's runner's process to be gone")
-    exits = plane.wait_for(lambda: [r for r in plane.seen("runner_exited") if formula["attempt"] in r["attempts"]], 15,
-                           "the service's report of the formula's runner's exit")
-    wait_until(lambda: read_group(stack, runner["uid"]) is None, 15, "the formula's runner's group to be removed")
+                      "the parent's runner's process to be gone")
+    exits = plane.wait_for(lambda: [r for r in plane.seen("runner_exited") if parent["attempt"] in r["attempts"]], 15,
+                           "the service's report of the parent's runner's exit")
+    wait_until(lambda: read_group(stack, runner["uid"]) is None, 15, "the parent's runner's group to be removed")
     time.sleep(0.5)
     sampler.stop()
     logs = stack.logs()
     ended_line = f"runner {runner['runner']} was ended at its memory bound of {bound} bytes"
 
     # Detection: which layer ended it.
-    print(f"formula's runner {runner['runner']} (uid {runner['uid']}): group at {mib(ready['current'])} with its "
+    print(f"parent's runner {runner['runner']} (uid {runner['uid']}): group at {mib(ready['current'])} with its "
           f"{count} children waiting; {len(holding)} held {mib(CHILD_BYTES)} each "
           f"({', '.join(mib(g['current']) for _, _, g in holding)} after each); child {n_last} was taking its memory "
           f"when its runner ended, its process gone {gone - ending['let_at']:.2f} s after the child was let; group peak "
@@ -537,13 +658,13 @@ def bound_case(stack, plane, bound, count, sibling, release_sibling, sibling_run
            and all(a["current"] < b["current"] for (_, _, a), (_, _, b) in zip(holding, holding[1:])),
            f"detection: each child's pages were charged to the runner's own group, which grew with each child that held "
            f"its memory and stayed under the bound until child {n_last} took its own", [ready] + [g for _, _, g in holding])
-    expect(all(children.events(k, "hog.holding")[0]["at"] > k["let_at"] for _, k, _ in holding)
-           and all(plane.seen("push_deltas", k["execution_id"]) == children.events(k, "hog.ready") for k in kids[n_last:]),
+    expect(all(children.events(k, "memory.holding")[0]["at"] > k["let_at"] for _, k, _ in holding)
+           and all(plane.seen("push_deltas", k["execution_id"]) == children.events(k, "memory.ready") for k in kids[n_last:]),
            f"detection: each child took its memory only once it was let, and the {count - n_last} after child {n_last} "
            "never took any", {k["execution_id"]: plane.seen("push_deltas", k["execution_id"]) for k in kids})
-    closes = [r for k in [formula] + kids for r in plane.seen(None, k["execution_id"]) if r["op"] in ("complete", "fail")]
+    closes = [r for k in [parent] + kids for r in plane.seen(None, k["execution_id"]) if r["op"] in ("complete", "fail")]
     expect(closes == [],
-           "detection: neither the formula nor any child completed or trapped: the engine refused none of them anything, so "
+           "detection: neither the parent nor any child completed or trapped: the engine refused none of them anything, so "
            "the engine did not end them", closes)
     after = container_memory(stack)
     expect(after["events_local"]["oom_kill"] == before["events_local"]["oom_kill"]
@@ -564,16 +685,16 @@ def bound_case(stack, plane, bound, count, sibling, release_sibling, sibling_run
            f"detection: the group's own counters count the kill ({events})", sampler.samples[-5:])
 
     # Durable settlement: the service reported the runner's exit holding the
-    # formula's attempt and every child's, ended at its own bound.
+    # parent's attempt and every child's, ended at its own bound.
     expect(len(exits) == 1 and exits[0]["args"]["runner"] == runner["runner"] and exits[0]["report"]["service"] == SERVICE
            and exits[0]["answered"] == "ok" and set(exits[0]["attempts"]) == attempts
            and len(exits[0]["attempts"]) == len(attempts) and exits[0]["args"].get("memory") == "cap",
            f"settlement: the service reported runner {runner['runner']}'s exit once, {exits[0]['at'] - ending['let_at']:.2f} s "
-           f"after child {n_last} was let, holding the formula's attempt and its {count} children's, ended at its own "
+           f"after child {n_last} was let, holding the parent's attempt and its {count} children's, ended at its own "
            "memory bound", {"exits": exits, "attempts": sorted(attempts)})
     wait_until(lambda: stack.runners()["busy"] == 1 and stack.runners()["tainted"] == 0, 10,
-               "the formula's runner to leave the pool, the sibling alone busy")
-    expect(not attempts & set(stack.attempts()), "settlement: the service holds none of the formula's attempts", stack.attempts())
+               "the parent's runner to leave the pool, the sibling alone busy")
+    expect(not attempts & set(stack.attempts()), "settlement: the service holds none of the parent's attempts", stack.attempts())
 
     # OS cleanup.
     expect(stack.uid_processes(runner["uid"]) == [], f"cleanup: no process of uid {runner['uid']} remains", stack.processes())
@@ -594,19 +715,19 @@ def bound_case(stack, plane, bound, count, sibling, release_sibling, sibling_run
           f"{oom_killed_flag(stack)} after", flush=True)
 
     # The sibling kept its process, and its group, which took nothing of the
-    # formula's children, and completes. The group is read while the sibling
+    # parent's children, and completes. The group is read while the sibling
     # still holds its runner: once it completes, its runner is idle and
     # retired after the service's idle time, which may be shorter than the
     # read.
     expect(stack.runner_process(sibling_runner["runner"]) is not None
            and stack.runner_process(sibling_runner["runner"])["pid"] == sibling_runner["pid"],
-           "the sibling's runner kept its process through the formula's runner's end", stack.runner_processes())
+           "the sibling's runner kept its process through the parent's runner's end", stack.runner_processes())
     sibling_group = read_group(stack, sibling_runner["uid"])
     expect(sibling_group is not None and sibling_group["peak"] < bound,
            f"the sibling's group peaked at {mib(sibling_group and sibling_group['peak'])}, under its bound", sibling_group)
     release_sibling.set()
     complete = terminal(plane, sibling["execution_id"], BOOT_S)
-    expect(complete["op"] == "complete" and complete["args"]["outcome"]["output"] == {"sibling": "alive"},
+    expect(complete["op"] == "complete" and complete["args"]["outcome"]["output"] == "alive",
            "the sibling completed", complete)
 
     # The uid, next given to a runner, holds nothing of the ended one.
@@ -617,7 +738,7 @@ def bound_case(stack, plane, bound, count, sibling, release_sibling, sibling_run
            f"its group is its own: bound {reused['group']['max']}, peak {mib(reused['group']['peak'])}, no kill counted",
            reused["group"])
     expect([r for r in plane.seen() if r.get("runner") == runner["runner"] and r["at"] > gone] == []
-           and all(r["runner"] != runner["runner"] for r in plane.seen("attach") if r["execution_id"] != formula["execution_id"]),
+           and all(r["runner"] != runner["runner"] for r in plane.seen("attach") if r["execution_id"] != parent["execution_id"]),
            "the ended runner made no host call after its end, and no later attach presented it")
 
 
@@ -639,7 +760,7 @@ def reuse_uid(stack, plane, hostile, tries=12):
         for process in stack.runner_processes():
             if process["uid"] == hostile["uid"]:
                 return {**process, "group": wait_until(lambda: read_group(stack, process["uid"]), 10, "the new runner's group")}
-        attempt = plane.mint(stack.boot, "reagent", ECHO_REF, wasm(ECHO), {"cycle": n}, f"ath_mem_cycle_{n}", 30_000)
+        attempt = mint(plane, stack, ECHO_REF, wasm(ECHO), echo(f"cycle {n}"), f"ath_mem_cycle_{n}", 30_000)
         expect(stack.start(attempt)[1] == {"v": 3, "ok": True}, f"a subtree of another athanor starts ({n + 1})")
         terminal(plane, attempt["execution_id"], BOOT_S)
         time.sleep(stack.idle_ttl_ms / 1000 + 0.5)
@@ -720,14 +841,15 @@ def fixture_request():
     return {"operation": "chat", "params": {"model": "fixture", "messages": [{"role": "user", "content": text}]}}
 
 
-def bound_authority(ref, tasks):
-    """An authority bound to `ref` whose node allows `tasks` concurrent children (`Prima.Authority` on the wire)."""
+def bound_authority(ref, tasks, memory_bytes=64 * MIB):
+    """An authority bound to `ref` whose node allows `tasks` concurrent children and `memory_bytes` of linear memory
+    (`Prima.Authority` on the wire)."""
     name = ref.rsplit(":", 1)[0]
     return {
         "activation": {}, "budget": {"id": "bgt_AAAAAAAAAAHKmY6r"}, "chain": [], "cursor": {"bound": name}, "depth": 0,
         "invoke_mode": "open_inert",
         "policy": {"canonical": "jcs-1", "nodes": {name: {"limits": {
-            "timeout": "5m", "batch_timeout": "5m", "max_memory_bytes": 64 * MIB, "max_request_size": 1_048_576,
+            "timeout": "5m", "batch_timeout": "5m", "max_memory_bytes": memory_bytes, "max_request_size": 1_048_576,
             "max_response_size": 5_242_880, "max_concurrent_tasks": tasks, "rate_limit": {"requests": 100, "window": "1m"}},
             "edges": {}}}},
     }

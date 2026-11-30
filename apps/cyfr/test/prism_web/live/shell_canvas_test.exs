@@ -117,10 +117,10 @@ defmodule PrismWeb.ShellCanvasTest do
   # over them from the units the fixtures commit.
   defp acknowledged!(ctx) do
     actor = Sanctum.Context.actor(ctx)
-    {:ok, token} = Arca.StorageProjectionChanges.snapshot(actor, "components")
+    {:ok, token} = Arca.StorageProjectionChanges.snapshot(actor, "entries")
 
     {:ok, :acknowledged} =
-      Arca.StorageProjectionChanges.replace(actor, "components", token, fn -> :acknowledged end)
+      Arca.StorageProjectionChanges.replace(actor, "entries", token, fn -> :acknowledged end)
 
     :ok
   end
@@ -2881,25 +2881,29 @@ defmodule PrismWeb.ShellCanvasTest do
   end
 
   describe "a canvas's grant" do
-    # A catalyst installed in the athanor, which no frame opens, with no
+    # A reagent installed in the athanor, which no frame opens, with no
     # grant of the person's yet, and `manifest`'s declarations. Answers its
     # versionless reference.
-    defp catalyst!(ctx, manifest \\ %{}) do
+    defp reagent!(ctx, manifest \\ %{}) do
       name = "canvas-grant-#{System.unique_integer([:positive])}"
 
       {:ok, _} =
-        Compendium.Registry.publish_bytes(ctx, Cyfr.Test.Guests.wasm(:catalyst), %{
-          name: name,
-          version: "0.1.0",
-          type: "catalyst",
-          description: "A component a canvas asks a grant for",
-          manifest: Jason.encode!(manifest)
-        })
+        Compendium.Registry.publish_bytes(
+          ctx,
+          Cyfr.Test.Guests.wasm(:reagent),
+          %{
+            name: name,
+            version: "0.1.0",
+            description: "A reagent a canvas asks a grant for",
+            manifest: Jason.encode!(manifest)
+          },
+          unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+        )
 
-      "catalyst:local.#{name}"
+      "r:local.#{name}"
     end
 
-    # A connection the catalyst needs, which a grant binds to an entry.
+    # A connection the reagent needs, which a grant binds to an entry.
     @needs_account %{
       "needs" => %{
         "api_key" => %{
@@ -2920,12 +2924,12 @@ defmodule PrismWeb.ShellCanvasTest do
 
     setup %{ctx: ctx, user: user, athanor: athanor} do
       two_canvases!(ctx, user, athanor, %{"desk" => posture([]), "hand" => posture([])})
-      {:ok, catalyst: catalyst!(ctx)}
+      {:ok, reagent: reagent!(ctx)}
     end
 
     test "a grant whose account binding has passed its until is offered again from the canvas, to renew it",
          %{conn: conn, ctx: ctx} do
-      catalyst = catalyst!(ctx, @needs_account)
+      reagent = reagent!(ctx, @needs_account)
       view = shell!(conn)
       person = person_of(view)
 
@@ -2941,7 +2945,7 @@ defmodule PrismWeb.ShellCanvasTest do
       ahead = DateTime.utc_now() |> DateTime.add(3600) |> DateTime.truncate(:second)
 
       decisions = %{
-        ref: catalyst,
+        ref: reagent,
         bindings: [
           %{
             need: "api_key",
@@ -2951,7 +2955,7 @@ defmodule PrismWeb.ShellCanvasTest do
         ]
       }
 
-      {:ok, plan} = Sanctum.Consent.Plan.plan(person, %{ref: catalyst})
+      {:ok, plan} = Sanctum.Consent.Plan.plan(person, %{ref: reagent})
       {:ok, preview} = Sanctum.Consent.Commit.preview(person, decisions)
 
       {:ok, _} =
@@ -2963,7 +2967,7 @@ defmodule PrismWeb.ShellCanvasTest do
           expected_consent_revision: plan.expected_consent_revision
         })
 
-      {:ok, [profile]} = Sanctum.Consent.profiles(person, catalyst)
+      {:ok, [profile]} = Sanctum.Consent.profiles(person, reagent)
       {:ok, head} = Sanctum.Consent.head_consent(person, profile.id)
       [binding] = head.vault_refs
       resource = %{binding_key: binding.binding_key}
@@ -2984,17 +2988,17 @@ defmodule PrismWeb.ShellCanvasTest do
       assert {:error, :grant_expired} = Sanctum.Attach.lifetime(person, resource, use)
 
       assert {:ok, %{consent: %{ready: false}}} =
-               Compendium.Component.setup_plan(person, catalyst)
+               Compendium.Component.setup_plan(person, reagent)
 
-      canvas_verb!(view, canvas(view).id, :grant, %{"ref" => catalyst})
+      canvas_verb!(view, canvas(view).id, :grant, %{"ref" => reagent})
       assert has_element?(view, ~s(#system-layer-desktop-dialog [data-kind="grant"]))
       assert dropped(view) == 0
     end
 
     test "confirmed, the grant is made and no frame opens, even after a switch of canvas",
-         %{conn: conn, catalyst: catalyst} do
+         %{conn: conn, reagent: reagent} do
       view = shell!(conn)
-      canvas_verb!(view, canvas(view).id, :grant, %{"ref" => catalyst})
+      canvas_verb!(view, canvas(view).id, :grant, %{"ref" => reagent})
       render_hook(view, "switch_canvas", %{"canvas" => "work"})
       before = Enum.map(opened(view), & &1.id)
 
@@ -3007,17 +3011,17 @@ defmodule PrismWeb.ShellCanvasTest do
       assert Enum.map(opened(view), & &1.id) == before
 
       assert {:ok, %{consent: %{ready: true}}} =
-               Compendium.Component.setup_plan(person_of(view), catalyst)
+               Compendium.Component.setup_plan(person_of(view), reagent)
 
       assert dropped(view) == 0
     end
 
-    test "a validation frame's grant is dropped", %{conn: conn, ctx: ctx, catalyst: catalyst} do
+    test "a validation frame's grant is dropped", %{conn: conn, ctx: ctx, reagent: reagent} do
       canvas!(ctx, "markets", "1.0.1")
       view = shell!(conn)
       assert trial = validation(view)
 
-      canvas_verb!(view, trial.id, :grant, %{"ref" => catalyst})
+      canvas_verb!(view, trial.id, :grant, %{"ref" => reagent})
 
       assert assigns(view).grant_prompts == %{}
       assert dropped(view) == 1
@@ -3025,11 +3029,11 @@ defmodule PrismWeb.ShellCanvasTest do
     end
 
     test "a canvas frozen under a full app cannot ask for a grant",
-         %{conn: conn, ctx: ctx, user: user, athanor: athanor, catalyst: catalyst} do
+         %{conn: conn, ctx: ctx, user: user, athanor: athanor, reagent: reagent} do
       view = hidden_canvas!(conn, ctx, user, athanor, :full_frame)
       assert %{state: :frozen} = main = canvas(view)
 
-      canvas_verb!(view, main.id, :grant, %{"ref" => catalyst})
+      canvas_verb!(view, main.id, :grant, %{"ref" => reagent})
 
       assert assigns(view).grant_prompts == %{}
       assert dropped(view) == 1
@@ -3055,19 +3059,19 @@ defmodule PrismWeb.ShellCanvasTest do
       refute has_element?(view, ~s(#system-layer-desktop-dialog [data-kind="grant"]))
     end
 
-    test "for an installed catalyst with no frame, the system layer offers the grant, and its outcome opens no frame",
-         %{conn: conn, catalyst: catalyst} do
+    test "for an installed reagent with no frame, the system layer offers the grant, and its outcome opens no frame",
+         %{conn: conn, reagent: reagent} do
       view = shell!(conn)
       main = canvas(view).id
       before = Enum.map(opened(view), & &1.id)
 
-      canvas_verb!(view, main, :grant, %{"ref" => catalyst})
+      canvas_verb!(view, main, :grant, %{"ref" => reagent})
 
-      assert [{_prompt, {{:component, ^catalyst}, nil}}] =
+      assert [{_prompt, {{:component, ^reagent}, nil}}] =
                Map.to_list(assigns(view).grant_prompts)
 
       assert has_element?(view, ~s(#system-layer-desktop-dialog [data-kind="grant"]))
-      assert render(view) =~ catalyst
+      assert render(view) =~ reagent
       assert dropped(view) == 0
 
       # Dismissed, nothing opens and the canvas stays live; asked again at
@@ -3077,9 +3081,9 @@ defmodule PrismWeb.ShellCanvasTest do
       assert Enum.map(opened(view), & &1.id) == before
       assert %{state: :live} = canvas(view)
 
-      canvas_verb!(view, main, :grant, %{"ref" => catalyst <> ":0.1.0"})
+      canvas_verb!(view, main, :grant, %{"ref" => reagent <> ":0.1.0"})
 
-      assert [{_prompt, {{:component, ^catalyst}, nil}}] =
+      assert [{_prompt, {{:component, ^reagent}, nil}}] =
                Map.to_list(assigns(view).grant_prompts)
 
       assert dropped(view) == 0
@@ -3087,31 +3091,31 @@ defmodule PrismWeb.ShellCanvasTest do
 
     test "asked again while its offer is open, nothing more is offered", %{
       conn: conn,
-      catalyst: catalyst
+      reagent: reagent
     } do
       view = shell!(conn)
       main = canvas(view).id
 
-      canvas_verb!(view, main, :grant, %{"ref" => catalyst})
-      canvas_verb!(view, main, :grant, %{"ref" => catalyst <> ":0.1.0"})
+      canvas_verb!(view, main, :grant, %{"ref" => reagent})
+      canvas_verb!(view, main, :grant, %{"ref" => reagent <> ":0.1.0"})
 
       assert map_size(assigns(view).grant_prompts) == 1
       assert dropped(view) == 1
     end
 
     test "a reference that names nothing installed, or a component granted with nothing its grant needs missing, is dropped and offers nothing",
-         %{conn: conn, catalyst: catalyst} do
+         %{conn: conn, reagent: reagent} do
       view = shell!(conn)
       main = canvas(view).id
 
-      canvas_verb!(view, main, :grant, %{"ref" => "catalyst:local.nobody"})
-      canvas_verb!(view, main, :grant, %{"ref" => catalyst <> ":9.9.9"})
+      canvas_verb!(view, main, :grant, %{"ref" => "reagent:local.nobody"})
+      canvas_verb!(view, main, :grant, %{"ref" => reagent <> ":9.9.9"})
 
       # Granted through the walk, and needing nothing more: its setup plan
       # reads ready, as its run stands on the grant.
       person = person_of(view)
-      decisions = %{ref: catalyst}
-      {:ok, plan} = Sanctum.Consent.Plan.plan(person, %{ref: catalyst})
+      decisions = %{ref: reagent}
+      {:ok, plan} = Sanctum.Consent.Plan.plan(person, %{ref: reagent})
       {:ok, preview} = Sanctum.Consent.Commit.preview(person, decisions)
 
       {:ok, _} =
@@ -3123,10 +3127,10 @@ defmodule PrismWeb.ShellCanvasTest do
           expected_consent_revision: plan.expected_consent_revision
         })
 
-      assert {:ok, %{consent: %{ready: true}}} = Compendium.Component.setup_plan(person, catalyst)
-      assert {:ok, _authority} = Opus.Admission.authority_for(person, :default, catalyst)
+      assert {:ok, %{consent: %{ready: true}}} = Compendium.Component.setup_plan(person, reagent)
+      assert {:ok, _authority} = Opus.Admission.authority_for(person, :default, reagent)
 
-      canvas_verb!(view, main, :grant, %{"ref" => catalyst})
+      canvas_verb!(view, main, :grant, %{"ref" => reagent})
 
       assert assigns(view).grant_prompts == %{}
       refute has_element?(view, ~s(#system-layer-desktop-dialog [data-kind="grant"]))
@@ -3135,18 +3139,18 @@ defmodule PrismWeb.ShellCanvasTest do
 
     test "a component granted with the account it needs missing is offered again, the sheet asking for the account",
          %{conn: conn, ctx: ctx} do
-      catalyst = catalyst!(ctx, @needs_account)
-      _profile = Sanctum.Test.ConsentFixtures.bindable_profile(ctx, catalyst)
+      reagent = reagent!(ctx, @needs_account)
+      _profile = Sanctum.Test.ConsentFixtures.bindable_profile(ctx, reagent)
 
       view = shell!(conn)
 
       # Granted, its connection unbound: its setup plan does not read ready.
       assert {:ok, %{consent: %{ready: false}}} =
-               Compendium.Component.setup_plan(person_of(view), catalyst)
+               Compendium.Component.setup_plan(person_of(view), reagent)
 
-      canvas_verb!(view, canvas(view).id, :grant, %{"ref" => catalyst})
+      canvas_verb!(view, canvas(view).id, :grant, %{"ref" => reagent})
 
-      assert [{_prompt, {{:component, ^catalyst}, nil}}] =
+      assert [{_prompt, {{:component, ^reagent}, nil}}] =
                Map.to_list(assigns(view).grant_prompts)
 
       assert has_element?(view, ~s(#system-layer-desktop-dialog [data-kind="grant"]))
@@ -3154,12 +3158,12 @@ defmodule PrismWeb.ShellCanvasTest do
       assert dropped(view) == 0
     end
 
-    test "from a canvas the glass does not show, it is dropped", %{conn: conn, catalyst: catalyst} do
+    test "from a canvas the glass does not show, it is dropped", %{conn: conn, reagent: reagent} do
       view = shell!(conn)
       main = canvas(view).id
 
       render_hook(view, "switch_canvas", %{"canvas" => "work"})
-      canvas_verb!(view, main, :grant, %{"ref" => catalyst})
+      canvas_verb!(view, main, :grant, %{"ref" => reagent})
 
       assert assigns(view).grant_prompts == %{}
       assert dropped(view) == 1

@@ -10,11 +10,11 @@ defmodule Sanctum.VaultReader do
   1. the caller is not anonymous (a public invocation must never reach
      operator credentials, whatever its edges say)
   2. the edge's projection names what it reads: a key or bundle edge its
-     non-empty `fields` map, from each field the component reads to the
+     non-empty `fields` map, from each field the reagent reads to the
      entry field that answers it (`fetch/3`), an OAuth edge its non-empty
      `scopes`
      (`oauth_token/4`). An edge without one is corrupt and dispenses
-     nothing; consenting to the component again writes a named projection
+     nothing; consenting to the reagent again writes a named projection
   3. the entry exists in the tenant of the context's actor and is
      `active`: the caller's own, or, for a share, the owner's, whose
      internal context `Sanctum.Shares` derives from the share the
@@ -25,7 +25,7 @@ defmodule Sanctum.VaultReader do
      authority, so a write path that edited endpoints without recomputing
      it cannot pass
   5. the entry is disclosed: an attach-only entry's material is never
-     handed to a component, so a field read or a token dispense of one is
+     handed to a reagent, so a field read or a token dispense of one is
      refused `:disclosure_refused` before anything is unsealed
   6. the binding is still live for its use: a resource carrying a
      `binding_key` is held to its `consent_vault_refs` row's lifetime
@@ -36,7 +36,7 @@ defmodule Sanctum.VaultReader do
      decrypt)
   8. every mapped entry field is present in the entry's material, and
      nothing outside `projection.fields` leaves this module: each field
-     the component reads answers the value of the entry field the map
+     the reagent reads answers the value of the entry field the map
      names, and an entry field the material lacks refuses the whole
      resolution, never a partial projection
 
@@ -121,12 +121,12 @@ defmodule Sanctum.VaultReader do
 
   @doc """
   Resolve the entry's secret material as a name → value map, projected,
-  for `use` (`t:use/0`), keyed by the fields the component reads.
+  for `use` (`t:use/0`), keyed by the fields the reagent reads.
 
   The edge's `projection.fields` is required: an edge without a non-empty
   field map answers `{:error, :corrupt}` before the entry is read, and a
   mapped entry field the material lacks answers
-  `{:error, {:missing_field, name}}`, naming the component's field. An attach-only entry answers
+  `{:error, {:missing_field, name}}`, naming the reagent's field. An attach-only entry answers
   `{:error, :disclosure_refused}` before it is unsealed. A resource
   carrying a `binding_key` is then held to its binding's lifetime under
   `use` (`Sanctum.Attach.lifetime/3`): an expired one, or a `once` another
@@ -185,7 +185,7 @@ defmodule Sanctum.VaultReader do
   end
 
   @doc """
-  Whether a component under the consent edge's vault resource `resource`
+  Whether a reagent under the consent edge's vault resource `resource`
   could be handed the bound entry's material: true when the entry reads
   as a consent read reads it (`load_and_unseal/2`: under the context's
   actor, active, at the binding digest the consent approved) and is
@@ -206,7 +206,7 @@ defmodule Sanctum.VaultReader do
     end
   end
 
-  # A component is handed material only from a disclosed entry, and only
+  # A reagent is handed material only from a disclosed entry, and only
   # while the binding that names it is live for this use; both are decided
   # before the material is unsealed.
   defp disclosed_use(ctx, entry, resource, use) do
@@ -428,7 +428,7 @@ defmodule Sanctum.VaultReader do
     end
   end
 
-  # A consent read hands material to a component and a by-name env read to
+  # A consent read hands material to a reagent and a by-name env read to
   # a backend's process; an attach-only entry's material never leaves
   # either way, so it is refused before it is unsealed.
   defp check_disclosed(%{attach_only: false}), do: :ok
@@ -533,7 +533,7 @@ defmodule Sanctum.VaultReader do
 
   # Every mapped entry field must be in the material: a partial projection
   # would hand the guest less than the operator consented to without saying
-  # so, so the first absent one (by the component's field, in sorted order)
+  # so, so the first absent one (by the reagent's field, in sorted order)
   # refuses the whole read.
   defp resolve_secrets(_ctx, _entry, %{"fields" => material}, fields) do
     fields
@@ -624,7 +624,7 @@ defmodule Sanctum.VaultReader do
     Logger.warning(
       "[Sanctum.VaultReader] the consent edge for vault entry #{entry_label(resource)} " <>
         "names no projection and dispenses nothing; " <>
-        "consent to the component again to write one"
+        "consent to the reagent again to write one"
     )
 
     {:error, :corrupt}

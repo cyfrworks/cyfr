@@ -230,7 +230,8 @@ defmodule PrismWeb.ActivitiesLiveTest do
     Arca.Repo.insert!(%Arca.Schemas.Execution{
       id: id,
       root_execution_id: id,
-      reference: "formula:local.foreign-fixture:0.1.0",
+      reference: "r:local.foreign-fixture:0.1.0",
+      function: "api#run",
       user_id: "user_foreign",
       athanor_id: athanor_id,
       request_id: request_id,
@@ -251,8 +252,7 @@ defmodule PrismWeb.ActivitiesLiveTest do
         user_id: "user_activities",
         timestamp: DateTime.utc_now(),
         event_type: "policy_consultation",
-        component_ref: "formula:local.lineage-fixture:0.1.0",
-        component_type: "formula",
+        entry_ref: "r:local.lineage-fixture:0.1.0",
         decision: "allowed",
         decision_reason: reason
       })

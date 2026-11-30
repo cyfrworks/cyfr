@@ -23,12 +23,12 @@ defmodule Sanctum.Provisioning do
 
   Copying the seed bundle in, scanning it into rows, pulling the published
   closure, checking the shipped Aqua tree and indexing the athanor's agents
-  are the component domain's work, not identity's — `Compendium.Provisioning`
+  are the Compendium's work, not identity's — `Compendium.Provisioning`
   owns them. This module owns the athanor's **claim**, the **consent
   bootstrap** the fill mints, the **readiness and failure writes** on the
   row, and the **tenancy writes** that mint a person their own athanor. It
-  asks for the fill through the component-facts port
-  (`Sanctum.Consent.Components.fill/3`), which the component domain
+  asks for the fill through the entry-facts port
+  (`Sanctum.Consent.Components.fill/3`), which the Compendium
   implements; nothing here names it. The port is asked with no transaction
   open, because the fill calls back down into this module for the claim
   and the consents.
@@ -45,7 +45,7 @@ defmodule Sanctum.Provisioning do
     * `after_sign_in/1`'s personal fill (`sign_in`): the row and the seat
       were written by the admission. The sign-in runs the fill's local
       half in its own request, under the claim and before the person's
-      session exists, which mints the shipped components' baseline
+      session exists, which mints the shipped entries' baseline
       consents without waiting on a registry; then the whole fill runs in
       the background under a claim of its own (`Compendium.Provisioning`).
       A local half that fails is recorded on the row and the sign-in goes
@@ -368,7 +368,7 @@ defmodule Sanctum.Provisioning do
 
   # ---- the athanor's filler ---------------------------------------------------
 
-  # A hook's fill: the component domain answers `:ok` without waiting on a
+  # A hook's fill: the Compendium answers `:ok` without waiting on a
   # registry; a sign-in's local half has run by then (`after_sign_in/1`).
   defp request_fill(athanor, acting_ctx, entry_kind) do
     :ok = Sanctum.Consent.Components.fill(athanor, acting_ctx, entry_kind)
@@ -815,7 +815,7 @@ defmodule Sanctum.Provisioning do
 
   @doc """
   The athanor row, for a filler that holds only its id. Reading tenancy
-  rows is this domain's; the component domain never queries them.
+  rows is this domain's; the Compendium never queries them.
   """
   @spec athanor(String.t()) :: {:ok, Sanctum.Tenancy.Athanors.athanor()} | {:error, term()}
   defdelegate athanor(athanor_id), to: Athanors, as: :get
@@ -1004,8 +1004,8 @@ defmodule Sanctum.Provisioning do
   Permissions are stated explicitly per `Context.for_scheduled/2`'s
   convention — never `[:*]`, so what provisioning runs with is visible
   here and cannot silently widen. The path performs storage acts only
-  (the seed scan, registration rows, registry pulls into `components/`);
-  it never executes a component, and the consent bootstrap mints via
+  (the seed scan, registration rows, registry pulls into `entries/`);
+  it never executes a reagent, and the consent bootstrap mints via
   `granted_via: "bootstrap"`, not through the consent surface gates.
   `auth_method: :session`, the label of a person's browser sign-in, records
   provenance honestly — this context exists because the person signed

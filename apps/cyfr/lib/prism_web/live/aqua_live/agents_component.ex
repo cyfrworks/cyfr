@@ -179,10 +179,10 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
   @impl true
   def handle_event("dismiss_flash", _params, socket), do: {:noreply, clear_flash(socket)}
 
-  # Installing a model catalyst is an OCI fetch that can take seconds, so it
+  # Installing a model reagent is an OCI fetch that can take seconds, so it
   # runs as a supervised task and answers into the page's mailbox — never
   # inline in the click, which would hold the LiveView.
-  def handle_event("install_catalyst", %{"ref" => ref}, socket) when is_binary(ref) do
+  def handle_event("install_brain", %{"ref" => ref}, socket) when is_binary(ref) do
     CyfrWeb.ContextGuard.guard(socket, fn socket ->
       ctx = socket.assigns.context
       tag = CyfrWeb.ContextGuard.capture(ctx)
@@ -193,9 +193,9 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
         Prima.LoggerContext.restore(logger_metadata)
 
         result =
-          PrismWeb.Ops.call_tool(ctx, "component/pull", %{"reference" => ref})
+          PrismWeb.Ops.call_tool(ctx, "entry/pull", %{"reference" => ref})
 
-        send(lv, {:catalyst_installed, tag, ref, result})
+        send(lv, {:brain_installed, tag, ref, result})
       end)
 
       {:noreply, assign(socket, :installing, ref)}
@@ -582,7 +582,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
     CyfrWeb.ContextGuard.guard(socket, fn socket ->
       case Catalog.decode_model_choice(value) do
         {:model, provider, model} ->
-          {:noreply, set_model(socket, name, "catalyst:" <> provider, model)}
+          {:noreply, set_model(socket, name, "reagent:" <> provider, model)}
 
         :noop ->
           {:noreply, socket}
@@ -612,7 +612,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
             "action" => "update",
             "name" => name,
             "program" => stored["program"],
-            "catalyst_ref" => stored["catalyst_ref"],
+            "brain_ref" => stored["brain_ref"],
             "model" => stored["model"],
             "options_patch" => %{option => cast}
           })
@@ -720,7 +720,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
           "description" => g.description || "",
           "avoid" => g[:avoid] || "",
           "model" => g.model,
-          "catalyst_ref" => g.catalyst_ref,
+          "brain_ref" => g.brain_ref,
           "program" => g[:program],
           "options" => g[:options] || %{},
           "tools" => g[:tools] || [],
@@ -942,13 +942,13 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
     }
   end
 
-  defp brain_of(agent), do: Map.take(agent, ~w(program catalyst_ref model))
+  defp brain_of(agent), do: Map.take(agent, ~w(program brain_ref model))
 
   defp state_of({state, _brain}), do: state
   defp state_of(nil), do: nil
 
-  # Each ready catalyst brain's options whose editor is open, from its own
-  # `describe` — a catalyst run each, so read off the page's process and
+  # Each ready model reagent brain's options whose editor is open, from its own
+  # `describe` — a reagent run each, so read off the page's process and
   # delivered for the focus they were read under — and, under `{:picked,
   # provider, model}`, those of the model picked on a key in the form that
   # makes a member. A program's are its own listing, which a press asked
@@ -956,7 +956,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
   # `describe` or listing does not answer, offers none.
   defp load_brain_options(socket, agents, status) do
     soul_type = Compendium.agent_soul_type()
-    refs = socket.assigns[:catalyst_refs] || %{}
+    refs = socket.assigns[:brain_refs] || %{}
     editing = socket.assigns.editing
 
     ready =
@@ -972,7 +972,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
           is_binary(ref),
           do: %{
             "name" => {:picked, provider, model},
-            "catalyst_ref" => versionless(ref),
+            "brain_ref" => versionless(ref),
             "model" => model
           }
 
@@ -984,7 +984,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
 
   # The key and the model picked on it in the form that makes a member,
   # nil while the form names a program, no key or no model.
-  defp picked(%{"brain" => "catalyst:" <> provider, "model" => model})
+  defp picked(%{"brain" => "reagent:" <> provider, "model" => model})
        when is_binary(model) and model != "",
        do: {provider, model}
 
@@ -1352,7 +1352,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
       {:ok,
        %{
          "program" => file[:program],
-         "catalyst_ref" => file[:catalyst_ref],
+         "brain_ref" => file[:brain_ref],
          "model" => file[:model],
          "options" => file[:options] || %{}
        }}
@@ -1410,7 +1410,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
   # is, any other only while that one is connected here (`named/2`).
   defp target(socket, stored, harness) do
     if harness == harness_of(stored),
-      do: as_named(harness, socket.assigns[:catalyst_refs] || %{}),
+      do: as_named(harness, socket.assigns[:brain_refs] || %{}),
       else: named(harness, socket)
   end
 
@@ -1422,7 +1422,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
     |> listed_options(model)
   end
 
-  defp editable(socket, _name, "catalyst:" <> provider, named, model) do
+  defp editable(socket, _name, "reagent:" <> provider, named, model) do
     if model in List.wrap(socket.assigns.models_by_provider[provider]),
       do: {:ok, described(socket.assigns.context, Map.put(named, "model", model))},
       else: :not_offered
@@ -1447,7 +1447,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
     listed_options(listing, model)
   end
 
-  defp makeable(socket, "catalyst:" <> provider, _named, model) do
+  defp makeable(socket, "reagent:" <> provider, _named, model) do
     if model in List.wrap(socket.assigns.models_by_provider[provider]),
       do: {:ok, Map.get(socket.assigns.brain_options, {:picked, provider, model}, [])},
       else: :not_offered
@@ -1536,7 +1536,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
   # the page holds.
   defp named(value, socket) do
     assigns = socket.assigns
-    refs = assigns[:catalyst_refs] || %{}
+    refs = assigns[:brain_refs] || %{}
 
     offered? =
       (assigns[:models_by_provider] || %{})
@@ -1558,13 +1558,13 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
   end
 
   # A forms' value as a crew file names that brain, the other one cleared:
-  # a program by its row's name, a key by its catalyst's reference
+  # a program by its row's name, a key by its model reagent's reference
   # without a version.
-  defp as_named("program:" <> name, _refs), do: {:ok, %{"program" => name, "catalyst_ref" => nil}}
+  defp as_named("program:" <> name, _refs), do: {:ok, %{"program" => name, "brain_ref" => nil}}
 
-  defp as_named("catalyst:" <> provider, refs) do
+  defp as_named("reagent:" <> provider, refs) do
     case refs[provider] do
-      ref when is_binary(ref) -> {:ok, %{"program" => nil, "catalyst_ref" => versionless(ref)}}
+      ref when is_binary(ref) -> {:ok, %{"program" => nil, "brain_ref" => versionless(ref)}}
       _unread -> :error
     end
   end
@@ -1583,7 +1583,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
   press asks for.
   """
   @spec brains(map(), map(), [String.t()], term()) :: [map()]
-  def brains(models_by_provider, catalyst_refs, programs, providers) do
+  def brains(models_by_provider, brain_refs, programs, providers) do
     ready =
       case providers do
         {:ok, read} -> for %{state: :ready, provider: provider} <- read, do: provider
@@ -1596,10 +1596,10 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
 
     keys =
       for {provider, [_ | _] = models} <- Enum.sort(models_by_provider),
-          is_binary(catalyst_refs[provider]),
+          is_binary(brain_refs[provider]),
           provider in ready,
           do: %{
-            value: "catalyst:" <> provider,
+            value: "reagent:" <> provider,
             title: provider,
             kind: :key,
             models: Enum.map(models, &{&1, &1})
@@ -1627,7 +1627,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
         {"program:" <> program, program_title(program)}
 
       {nil, provider} when is_binary(provider) ->
-        {"catalyst:" <> provider, provider}
+        {"reagent:" <> provider, provider}
 
       {nil, nil} ->
         {nil, nil}
@@ -1648,7 +1648,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
       {nil, nil} ->
         "#{title} — no program or key yet"
 
-      {"catalyst:" <> _key, on} ->
+      {"reagent:" <> _key, on} ->
         "#{title} — #{on}, #{agent["model"] || "no model chosen yet"}"
 
       {"program:" <> program, on} ->
@@ -1664,7 +1664,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
     end
   end
 
-  # A catalyst's reference as a crew file names it: without its version.
+  # A brain's reference as a crew file names it: without its version.
   defp versionless(ref), do: Regex.replace(~r/:\d+\.\d+\.\d+$/, ref, "")
 
   # The program a member's brain is, by its row's name, or nil.
@@ -1694,19 +1694,19 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
   end
 
   defp agent_provider_for_select(agent) do
-    detect_provider_from_ref(agent["catalyst_ref"])
+    detect_provider_from_ref(agent["brain_ref"])
   end
 
   defp detect_provider_from_ref(nil), do: nil
   defp detect_provider_from_ref(""), do: nil
 
   defp detect_provider_from_ref(ref) when is_binary(ref) do
-    # The grammar's own parser. `~r/catalyst:[^.]+\\.([^:]+)/` reads up to the
+    # The grammar's own parser. `~r/r:[^.]+\\.([^:]+)/` reads up to the
     # FIRST dot, so a publisher with one in it — `stripe.com` — gave
     # "com.api" as the provider. `Prima.ComponentRef` exists because the
     # split is the last dot, not the first.
     case Prima.ComponentRef.parse(ref) do
-      {:ok, %{type: "catalyst", name: name}} -> name
+      {:ok, %{kind: "r", name: name}} -> name
       _ -> nil
     end
   end
@@ -1748,7 +1748,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
         :brains,
         brains(
           assigns[:models_by_provider] || %{},
-          assigns[:catalyst_refs] || %{},
+          assigns[:brain_refs] || %{},
           runnable(assigns.standing, known),
           assigns[:providers]
         )
@@ -2269,7 +2269,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
           {Prima.Refusal.message({:crew_unready, brain_title(@agent, @crew, @is_soul), :no_model})}
         </span>
         <span :if={match?({:missing, _}, @model_status)} class="text-amber-300">
-          The model's catalyst is not installed here yet
+          The model's reagent is not installed here yet
         </span>
         <%!-- A program's state is said as a turn on it is refused
              (`Prima.Refusal`), naming whose brain it is: on Aqua's card the
@@ -2296,7 +2296,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
         >
           open {@program}
         </.link>
-        <%!-- A model whose catalysts or setup could not be read may well be
+        <%!-- A model whose reagents or setup could not be read may well be
              installed: nothing is offered but to try again. --%>
         <span :if={match?({:model_unavailable, _}, @model_status)} class="text-amber-300">
           This model cannot be read right now — try again.
@@ -2304,7 +2304,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
         <button
           :if={match?({:missing, _}, @model_status)}
           type="button"
-          phx-click="install_catalyst"
+          phx-click="install_brain"
           phx-value-ref={elem(@model_status, 1)}
           phx-target={@myself}
           disabled={@installing != nil}
@@ -2964,7 +2964,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
   defp switch_words(:some), do: "Some"
 
   # A group's entries switched on that the grant leaves out (`actions`), or
-  # whose catalyst's grant leaves part out (`hands`).
+  # whose reagent's grant leaves part out (`hands`).
   defp on_and(%{group: group, tools: tools, left_out: left_out}, :actions),
     do: Enum.filter(group.keys, &(&1 in tools and &1 in left_out.actions))
 
@@ -2994,7 +2994,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
   defp not_granted_words([], hand_short) do
     names = hand_short |> Enum.uniq() |> Enum.map_join(" and ", &hand_name/1)
 
-    "Your grant leaves out part of what these run on, the component #{names}: to allow it, " <>
+    "Your grant leaves out part of what these run on, the reagent #{names}: to allow it, " <>
       "press Grant again and tick the boxes marked not in your grant."
   end
 
@@ -3003,7 +3003,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
       "#{length(keys)} switched on are not in your grant: to allow them, press Grant again " <>
         "and tick the boxes marked not in your grant."
 
-  # A catalyst by its own name, the last segment of its ref.
+  # A reagent by its own name, the last segment of its ref.
   defp hand_name(ref), do: ref |> String.split(".") |> List.last()
 
   defp server_of(%{id: "server-" <> name}), do: name
@@ -3114,7 +3114,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
   # The program or key an editor shows: the one chosen in it to move the
   # member to, else the member's.
   defp chosen("program:" <> program), do: [chosen_program: program, chosen_key: nil]
-  defp chosen("catalyst:" <> provider), do: [chosen_program: nil, chosen_key: provider]
+  defp chosen("reagent:" <> provider), do: [chosen_program: nil, chosen_key: provider]
   defp chosen(nil), do: [chosen_program: nil, chosen_key: nil]
 
   # What an editor offers for what it shows. While it shows another

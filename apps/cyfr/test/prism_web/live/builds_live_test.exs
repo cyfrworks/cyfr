@@ -17,12 +17,12 @@ defmodule PrismWeb.BuildsLiveTest do
   # nothing chosen is answered rather than dropped. A browser submits no
   # value for a disabled option, which this test's form submission does
   # not model, so the option's markup is asserted too.
-  test "Compile with nothing chosen says to choose a component", %{view: view} do
+  test "Compile with nothing chosen says to choose an entry", %{view: view} do
     assert has_element?(view, ~s(select[name="reference"] option[value=""]))
     refute has_element?(view, ~s(select[name="reference"] option[value=""][disabled]))
 
-    refute render(view) =~ "Please select a component first."
+    refute render(view) =~ "Please select an entry first."
     html = view |> form(~s(form[phx-submit="compile"])) |> render_submit()
-    assert html =~ "Please select a component first."
+    assert html =~ "Please select an entry first."
   end
 end

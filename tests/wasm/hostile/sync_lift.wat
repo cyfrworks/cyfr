@@ -3,8 +3,9 @@
 ;;
 ;; `async_lift`'s twin with the async lift, its callback and the async
 ;; function type taken out: the same reagent, lifted synchronously, which
-;; uses no refused feature and is admitted. A component text, built by
-;; `build.sh` (README.md).
+;; uses no refused feature and is admitted. Its `compute` answers the
+;; empty text: the return area it points at, address 0, holds a pointer
+;; and a length of zero. A component text, built by `build.sh` (README.md).
 (component
   (core module $m
     (memory (export "memory") 1)
@@ -14,5 +15,4 @@
   (func $compute (param "input" string) (result string)
     (canon lift (core func $i "compute")
       (memory (core memory $i "memory")) (realloc (core func $i "cabi_realloc"))))
-  (instance $compute-instance (export "compute" (func $compute)))
-  (export "cyfr:reagent/compute@0.1.0" (instance $compute-instance)))
+  (export "compute" (func $compute)))

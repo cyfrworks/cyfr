@@ -149,8 +149,8 @@ defmodule Sanctum.Providers.Vault do
               description: "Binding field: where the material may go — required, never defaulted"
             ),
             disclose.(
-              "Binding field: true lets a component read the fields; " <>
-                "otherwise they are never handed to a component"
+              "Binding field: true lets a reagent read the fields; " <>
+                "otherwise they are never handed to a reagent"
             )
           ],
           kind: :write,
@@ -203,7 +203,7 @@ defmodule Sanctum.Providers.Vault do
             destination.(description: "Binding field: where the material may go"),
             Arg.new("disclose", :boolean,
               description:
-                "Binding field: true lets a component read the fields; false makes the " <>
+                "Binding field: true lets a reagent read the fields; false makes the " <>
                   "entry attach-only"
             )
           ],
@@ -246,8 +246,8 @@ defmodule Sanctum.Providers.Vault do
                 "A new entry's destination, where its token may go — required for a new entry"
             ),
             disclose.(
-              "A new entry's disclosure: true lets a component be dispensed its token; " <>
-                "otherwise it is never handed to a component"
+              "A new entry's disclosure: true lets a reagent be dispensed its token; " <>
+                "otherwise it is never handed to a reagent"
             )
           ],
           kind: :write,

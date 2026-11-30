@@ -285,7 +285,7 @@ defmodule PrismWeb.ProgramsLive do
         |> Map.merge(program)
         |> Map.merge(%{"transport" => "program", "command" => trimmed(params, "command")})
 
-      # A new driven program is installed: one from a component's need
+      # A new driven program is installed: one from an entry's need
       # opens its terminal once it is made.
       if socket.assigns.editing == nil and config["mark"] == "driven",
         do: install(socket, name, config),

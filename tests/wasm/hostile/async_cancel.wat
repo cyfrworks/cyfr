@@ -6,9 +6,10 @@
 ;; event loop. Refused for `cm-more-async-builtins`
 ;; (`Prima.ComponentFeatures`). Every builtin that feature gates is a
 ;; component-model async builtin, so the validator admits it only with
-;; `cm-async` on too; it uses no other refused feature. The validator's
-;; defaults leave `cm-more-async-builtins` off, so the check answers it as
-;; invalid WebAssembly. A component text, built by `build.sh` (README.md).
+;; `cm-async` on too, which the runner's engine admits; it uses no other
+;; refused feature. The validator's defaults leave
+;; `cm-more-async-builtins` off, so the check answers it as invalid
+;; WebAssembly. A component text, built by `build.sh` (README.md).
 (component
   (core func $cancel (canon subtask.cancel async))
   (core module $m
@@ -19,5 +20,4 @@
   (func $compute (param "input" string) (result string)
     (canon lift (core func $i "compute")
       (memory (core memory $i "memory")) (realloc (core func $i "cabi_realloc"))))
-  (instance $compute-instance (export "compute" (func $compute)))
-  (export "cyfr:reagent/compute@0.1.0" (instance $compute-instance)))
+  (export "compute" (func $compute)))

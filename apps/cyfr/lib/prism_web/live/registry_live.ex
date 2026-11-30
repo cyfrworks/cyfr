@@ -3,18 +3,19 @@
 
 defmodule PrismWeb.RegistryLive do
   @moduledoc """
-  Lists components you've published to cyfr.run and lets you manage them
-  (deprecate, yank). Unlike `ComponentsLive` — which shows components
-  *installed locally* on this machine — this view is strictly the remote
-  namespace state owned by the current user.
+  Lists entries you've published to cyfr.run and lets you manage them
+  (deprecate, yank). Unlike `ComponentsLive`, the Compendium — which shows
+  the entries *installed locally* on this machine — this view is strictly
+  the remote namespace state owned by the current user.
 
   Sources:
     * Personal namespace — from `@personal_namespace_slug` (set by `PrismWeb.Focus`).
     * Publisher memberships — fetched via `registry.whoami` MCP action.
 
-  For each owned namespace we call `component.discover` (which hits
-  `/v1/components?namespace=<slug>` on cyfr.run) and merge results into a
-  single flat list, keyed by `{namespace, type, name, version}`.
+  For each owned namespace we call `entry.discover` (which hits
+  `/v1/entries?namespace=<slug>` on cyfr.run) and merge results into a
+  single flat list, keyed by `{namespace, kind, name, version}`, the kind
+  as its letter.
 
   The person's registry acts here are each a request a passkey of their
   account signs (`registry.sync`, `registry.claim_publisher`,
@@ -147,7 +148,7 @@ defmodule PrismWeb.RegistryLive do
 
   def handle_event("submit-appeal", params, socket) do
     argument = params |> Map.get("argument", "") |> String.trim()
-    component_id = socket.assigns.appeal_pending
+    entry_id = socket.assigns.appeal_pending
 
     cond do
       argument == "" ->
@@ -159,7 +160,7 @@ defmodule PrismWeb.RegistryLive do
       true ->
         args = %{
           "action_type" => "takedown",
-          "action_ref" => component_id,
+          "action_ref" => entry_id,
           "argument" => argument
         }
 
@@ -169,7 +170,7 @@ defmodule PrismWeb.RegistryLive do
              socket
              |> put_flash(
                :info,
-               "Sign the appeal for #{component_id} with your passkey in the new tab."
+               "Sign the appeal for #{entry_id} with your passkey in the new tab."
              )
              |> assign_appeal_idle()}
 
@@ -286,14 +287,14 @@ defmodule PrismWeb.RegistryLive do
 
     cond do
       !is_binary(reference) or reference == "" ->
-        {:noreply, put_flash(socket, :error, "No component selected for deprecation.")}
+        {:noreply, put_flash(socket, :error, "No entry selected for deprecation.")}
 
       reason == "" ->
         {:noreply, put_flash(socket, :error, "Deprecate requires a reason.")}
 
       true ->
         args = %{"reference" => reference, "reason" => reason}
-        {:noreply, act(socket, :deprecate, reference, "component/deprecate", args)}
+        {:noreply, act(socket, :deprecate, reference, "entry/deprecate", args)}
     end
   end
 
@@ -302,11 +303,11 @@ defmodule PrismWeb.RegistryLive do
     reason = Map.get(params, "reason", "") |> String.trim()
 
     if !is_binary(reference) or reference == "" do
-      {:noreply, put_flash(socket, :error, "No component selected for yank.")}
+      {:noreply, put_flash(socket, :error, "No entry selected for yank.")}
     else
       args = %{"reference" => reference}
       args = if reason == "", do: args, else: Map.put(args, "reason", reason)
-      {:noreply, act(socket, :yank, reference, "component/yank", args)}
+      {:noreply, act(socket, :yank, reference, "entry/yank", args)}
     end
   end
 
@@ -618,8 +619,8 @@ defmodule PrismWeb.RegistryLive do
   defp fetch_components(ctx, namespaces) do
     results =
       Enum.map(namespaces, fn ns ->
-        case call_tool(ctx, "component/discover", %{"namespace" => ns}) do
-          {:ok, %{components: comps}} when is_list(comps) -> {ns, {:ok, comps}}
+        case call_tool(ctx, "entry/discover", %{"namespace" => ns}) do
+          {:ok, %{entries: entries}} when is_list(entries) -> {ns, {:ok, entries}}
           {:ok, _other} -> {ns, {:ok, []}}
           {:error, err} -> {ns, {:error, err}}
         end
@@ -644,7 +645,7 @@ defmodule PrismWeb.RegistryLive do
   defp sort_key(c) do
     {
       c._namespace,
-      c[:component_type] || "",
+      c[:kind] || "",
       c[:name] || "",
       c[:version] || ""
     }
@@ -662,7 +663,7 @@ defmodule PrismWeb.RegistryLive do
         <div>
           <h2 class="text-lg font-semibold text-white">My Registry</h2>
           <p class="text-sm text-gray-400 mt-1">
-            Components you've published to the registry. Deprecate keeps them installable with a warning; yank removes them from search and unpinned resolution.
+            Entries you've published to the registry. Deprecate keeps them installable with a warning; yank removes them from search and unpinned resolution.
           </p>
         </div>
         <div class="flex gap-2">
@@ -751,7 +752,7 @@ defmodule PrismWeb.RegistryLive do
         </div>
 
         <div :if={@components == [] && @namespaces != [] && !@error}>
-          <.empty_state message="No components published to your namespace(s) yet." />
+          <.empty_state message="No entries published to your namespace(s) yet." />
         </div>
 
         <.card :if={@components != []}>
@@ -759,7 +760,7 @@ defmodule PrismWeb.RegistryLive do
             <thead>
               <tr class="text-left text-xs text-gray-500 uppercase border-b border-gray-800">
                 <th class="px-3 py-2">Namespace</th>
-                <th class="px-3 py-2">Type</th>
+                <th class="px-3 py-2">Kind</th>
                 <th class="px-3 py-2">Name</th>
                 <th class="px-3 py-2">Version</th>
                 <th class="px-3 py-2">Status</th>
@@ -769,7 +770,7 @@ defmodule PrismWeb.RegistryLive do
             <tbody class="divide-y divide-gray-800">
               <tr :for={c <- @components} class="text-sm">
                 <td class="px-3 py-2 font-mono text-gray-300">{c._namespace}</td>
-                <td class="px-3 py-2 text-gray-400">{c[:component_type]}</td>
+                <td class="px-3 py-2 text-gray-400">{kind_word(c[:kind])}</td>
                 <td class="px-3 py-2 text-gray-200">{c[:name]}</td>
                 <td class="px-3 py-2 font-mono text-gray-400">{c[:version]}</td>
                 <td class="px-3 py-2">
@@ -1032,7 +1033,7 @@ defmodule PrismWeb.RegistryLive do
       >
         <div class="space-y-4">
           <div>
-            <h3 class="text-base font-semibold text-white">Yank component</h3>
+            <h3 class="text-base font-semibold text-white">Yank entry</h3>
             <p class="text-sm text-gray-400 mt-1">
               <span class="font-mono text-gray-300">{@yank_pending}</span>
             </p>
@@ -1139,12 +1140,12 @@ defmodule PrismWeb.RegistryLive do
       >
         <div class="space-y-4">
           <div>
-            <h3 class="text-base font-semibold text-white">Deprecate component</h3>
+            <h3 class="text-base font-semibold text-white">Deprecate entry</h3>
             <p class="text-sm text-gray-400 mt-1">
               <span class="font-mono text-gray-300">{@deprecate_pending}</span>
             </p>
             <p class="text-xs text-gray-500 mt-2">
-              The component stays installable but search results and
+              The entry stays installable but search results and
               dependents will flag it. Include a reason so consumers know how
               to migrate. Reversible by re-publishing a fresh version.
             </p>
@@ -1301,17 +1302,14 @@ defmodule PrismWeb.RegistryLive do
   defp role_label("admin"), do: "Administrator"
   defp role_label("member"), do: "Member"
 
-  defp reference_of(c) do
-    # cyfr.run's /v1/components response uses `component_type` (full word:
-    # catalyst / reagent / formula / tincture). That's also the canonical
-    # type prefix accepted by `Prima.ComponentRef.parse/1` — use it
-    # directly with no remapping.
-    t = c[:component_type] || "catalyst"
-    ns = c._namespace
-    n = c[:name] || ""
-    v = c[:version] || ""
-    Prima.ComponentRef.build(t, ns, n, v)
-  end
+  # cyfr.run's /v1/entries answer names each entry's kind by its letter,
+  # the reference's own (`Prima.ComponentRef`).
+  defp reference_of(c),
+    do: Prima.ComponentRef.build(c[:kind], c._namespace, c[:name] || "", c[:version] || "")
+
+  defp kind_word("r"), do: "reagent"
+  defp kind_word("t"), do: "tincture"
+  defp kind_word(kind), do: kind
 
   defp badge_class(c) do
     base = "inline-flex items-center px-2 py-0.5 rounded text-xs font-semibold uppercase"

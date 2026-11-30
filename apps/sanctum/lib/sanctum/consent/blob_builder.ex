@@ -29,7 +29,7 @@ defmodule Sanctum.Consent.BlobBuilder do
   nil)` overrides the vault on one dependency edge, told what `from`
   provides for `dep` (`provided/3`); `nil` keeps the node's default.
   Commit binds the operator's chosen entries, selections and the
-  configuration the app provides; bootstrap selects on each vouched edge
+  configuration the source provides; bootstrap selects on each vouched edge
   into a shipped dependency.
 
   A binding's lifetime and its `renew` are the decision's, not the blob's:
@@ -281,7 +281,7 @@ defmodule Sanctum.Consent.BlobBuilder do
       node ->
         {:error,
          {:invalid_argument,
-          "The narrowing names #{node}, which is not a component of this grant's consent graph"}}
+          "The narrowing names #{node}, which is not a node of this grant's consent graph"}}
     end
   end
 
@@ -1287,7 +1287,7 @@ defmodule Sanctum.Consent.BlobBuilder do
       {:ok, deps} ->
         deps
         |> Enum.map(fn dep ->
-          {Prima.ComponentRef.build(dep.dep_type, dep.dep_namespace, dep.dep_name),
+          {Prima.ComponentRef.build(dep.dep_kind, dep.dep_namespace, dep.dep_name),
            dep.optional == true}
         end)
         |> Enum.reject(fn {key, optional?} -> optional? and not Map.has_key?(graph, key) end)

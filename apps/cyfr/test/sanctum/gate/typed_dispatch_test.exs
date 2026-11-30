@@ -165,9 +165,7 @@ defmodule Sanctum.Gate.TypedDispatchTest do
       before = Sanctum.TestContext.invoke_budget(authority)
 
       assert {:error, %Refusal{stage: :admission, reason: {:invalid_argument, _}}} =
-               chain(ctx, %{"action" => "echo", "values" => "not-an-array"}, authority,
-                 guest_fn: :spawn
-               )
+               chain(ctx, %{"action" => "echo", "values" => "not-an-array"}, authority)
 
       assert Sanctum.TestContext.invoke_budget(authority) == before
 

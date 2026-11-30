@@ -19,7 +19,7 @@ defmodule Aqua.CanvasWriteTest do
   alias Sanctum.Consent.Bootstrap
 
   @soul "agent:local.aqua"
-  @model "catalyst:local.claude"
+  @model "r:local.openai"
   @canvas "runs-board"
   @files %{
     "index.html" =>
@@ -39,7 +39,7 @@ defmodule Aqua.CanvasWriteTest do
     keys = [arca: :base_path, cyfr: :locus_runtime_workers]
     prev = Map.new(keys, fn {app, key} -> {{app, key}, Application.get_env(app, key)} end)
     Application.put_env(:arca, :base_path, test_path)
-    Cyfr.Test.SeedBundle.lay!(~w(claude files http))
+    Cyfr.Test.SeedBundle.lay!(~w(openai files http))
 
     on_exit(fn ->
       File.rm_rf!(test_path)
@@ -60,8 +60,8 @@ defmodule Aqua.CanvasWriteTest do
     {:ok, _} = Compendium.AgentIndex.sync(ctx)
     {:ok, %{minted: minted}} = Bootstrap.run(ctx)
     assert @soul in minted
-    # The model catalyst unseals its key when its runner attaches.
-    Sanctum.Test.ConsentFixtures.bind_key!(ctx, @model, %{"ANTHROPIC_API_KEY" => "sk-test"})
+    # The brain's key is bound, which its runner's requests carry.
+    Sanctum.Test.ConsentFixtures.bind_key!(ctx, @model, %{"OPENAI_API_KEY" => "sk-test"})
     ScriptedWorker.fresh_limits!(ctx, [@model])
 
     {:ok, thread} = Arca.Test.Days.thread(Sanctum.Context.actor(ctx))
@@ -76,7 +76,7 @@ defmodule Aqua.CanvasWriteTest do
 
     # The version directory, whole: the files and the manifest.
     actor = Sanctum.Context.actor(ctx)
-    dir = Compendium.ComponentPath.version_dir("tincture", "local", @canvas, "0.1.0")
+    dir = Compendium.ComponentPath.version_dir("t", "local", @canvas, "0.1.0")
     {:ok, pairs} = Arca.read_subtree(actor, dir)
     written = Map.new(pairs, fn {segments, bytes} -> {Enum.join(segments, "/"), bytes} end)
     {manifest, files} = Map.pop!(written, "cyfr-manifest.json")
@@ -91,7 +91,7 @@ defmodule Aqua.CanvasWriteTest do
     # Registered as a canvas, and allocated in its versions document; a
     # browser activates it, the turn does not.
     assert {:ok, %{"release_digest" => "sha256:" <> _}} =
-             Compendium.inspect_component(ctx, "tincture:local.#{@canvas}:0.1.0")
+             Compendium.inspect_component(ctx, "t:local.#{@canvas}:0.1.0")
 
     assert {:ok, %{document: %{allocated: "0.1.0", working: nil}, revision: 1}} =
              Compendium.canvas_versions(ctx, @canvas)
@@ -101,7 +101,7 @@ defmodule Aqua.CanvasWriteTest do
       for %{kind: "tool_result", content: content} <- Threads.messages(actor, thread.id),
           do: content
 
-    assert result =~ "tincture:local.#{@canvas}:0.1.0"
+    assert result =~ "t:local.#{@canvas}:0.1.0"
 
     # No stream was opened by anything the turn ran, and the request log
     # holds each file as its size and digest, never its text.

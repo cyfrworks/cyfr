@@ -46,7 +46,7 @@ defmodule Aqua.PromptTest do
       end
     end
 
-    # The files catalyst holds its own grant of `data/`: a turn whose own
+    # The files reagent holds its own grant of `data/`: a turn whose own
     # grant names no path, offered a files action, is told it reaches
     # `data/` through the files tool, never that it has no file access.
     test "a turn granted no storage but offered a files action is told the files tool reaches data/",
@@ -74,7 +74,7 @@ defmodule Aqua.PromptTest do
         ).text
 
       assert prompt =~ "data/ for user storage"
-      refute prompt =~ "components/ for"
+      refute prompt =~ "entries/ for"
     end
 
     test "a whole-tree grant names every scope", %{ctx: ctx} do
@@ -328,19 +328,20 @@ defmodule Aqua.PromptTest do
     @part_one "## Working in CYFR\n\n- Do the work with your tools. Never tell the person to " <>
                 "run a command, visit a site or take a step by hand that a tool can take, and " <>
                 "never say a service is unavailable before you have looked: the " <>
-                "`cyfr:capability-acquisition` scroll says how to find or build the component a " <>
+                "`cyfr:capability-acquisition` scroll says how to find or build the reagent a " <>
                 "task needs.\n- Look before you change anything (`files` reads the athanor's " <>
-                "files, `source` a component's source, `storage` its stored state, `http` a " <>
+                "files, `source` an entry's source, `storage` its stored state, `http` a " <>
                 "page), and check the result after: a run's logs, a status read, a reply.\n- " <>
                 "Call independent tools in the same turn; sequence only when one result feeds " <>
                 "the next.\n- Every tool you hold runs as you call it, deleting and sending " <>
                 "included (`files.delete`, `storage.delete`, `http.delete`, `http.post`, " <>
                 "`http.put`, `http.patch`): call those only for what the person asked.\n- Use " <>
-                "a `component_ref` a search or a list answered exactly as it came; never build " <>
-                "one by hand. A component the person granted runs when you call " <>
-                "`execution.run`; one with no grant does not, and `request_setup` asks for " <>
-                "it.\n- Never ask for a secret or a credential in a reply, and never keep one: " <>
-                "a component that needs one is set up through `request_setup`.\n" <>
+                "an `entry_ref` a search or a list answered exactly as it came; never build " <>
+                "one by hand. A reagent the person granted runs when you call " <>
+                "`execution.run` with its `function` and `args`; one with no grant does not, " <>
+                "and `request_setup` asks for it.\n- Never ask for a secret or a credential in " <>
+                "a reply, and never keep one: a reagent that needs one is set up through " <>
+                "`request_setup`.\n" <>
                 "- When you need the person to decide, ask in your reply: the question in one " <>
                 "sentence and the choices as a short list. Finish or stop what you started " <>
                 "first, since your turn ends with that reply.\n" <>
@@ -352,7 +353,7 @@ defmodule Aqua.PromptTest do
                 "- To be woken later, make a schedule with `schedule.create` that says when and for what: a line for Aqua (`reference` `agent:local.aqua`, `input` `{\"line\": text}`) at one time (`at`) or by `cron_expression`. It fires in this room as Aqua's turn, which hands the job back to whoever set it. In a daily thread a wake due another day fires in that day's thread, so its line carries what the job needs.\n" <>
                 "- A call that fails: read why, adjust and try once more, never the " <>
                 "same failing call twice. `setup_required` is answered by `request_setup`; " <>
-                "`authorization_required` by one retry, then by saying the component is " <>
+                "`authorization_required` by one retry, then by saying the reagent is " <>
                 "authorized from the Vault page; `tool_denied` by saying Aqua's tools need " <>
                 "it.\n- When a scroll's steps have changed under you, propose the change " <>
                 "with `aqua.skill_update`: it waits in the thread for the person to save it." <>
@@ -375,7 +376,7 @@ defmodule Aqua.PromptTest do
     @program "\n- Your own tools work in your folder, the program's folder this athanor " <>
                "keeps for you: read, edit and run there as you would anywhere.\n" <>
                "- Your folder is your workbench, and the person does not see it.\n" <>
-               "- The athanor's files, components and stored state are reached through " <>
+               "- The athanor's files, entries and stored state are reached through " <>
                "CYFR's tools only. A call CYFR refuses comes back with a sentence that says " <>
                "so; carry on with what does not depend on it.\n" <>
                "- What you leave running ends when you answer. Wait for it before you answer, " <>
@@ -552,7 +553,7 @@ defmodule Aqua.PromptTest do
 
   test "the console prelude is part of the one composition, and lists no approvals", %{ctx: ctx} do
     prompt =
-      Prompt.compose(ctx, agent: agent(%{"component.pull" => "ask"}), authority: nil).text
+      Prompt.compose(ctx, agent: agent(%{"entry.pull" => "ask"}), authority: nil).text
 
     assert prompt =~ "## Aqua Shell Control"
     assert prompt =~ "call the `ui` tool"
@@ -844,7 +845,7 @@ defmodule Aqua.PromptTest do
     test "the scroll index sits between the prelude and the notes", %{home: home} do
       prompt =
         Prompt.compose(home,
-          agent: agent(%{"component.pull" => "ask"}),
+          agent: agent(%{"entry.pull" => "ask"}),
           authority: nil
         ).text
 

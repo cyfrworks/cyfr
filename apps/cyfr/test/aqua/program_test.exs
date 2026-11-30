@@ -78,7 +78,11 @@ defmodule Aqua.ProgramTest do
            "send your message again."
   @regranted "Aqua stopped because a grant it was working under, Aqua's or its model's key, " <>
                "changed while it worked. Send a message to go on."
-  @model "catalyst:local.claude"
+  @model "r:local.openai"
+  @chat Aqua.ModelChat.functions().chat
+  # The function a launch of the test's own reagent calls, which its guest
+  # (`Cyfr.Test.Guests`) exports.
+  @app_function "api#run"
   @model_id "scripted-small"
   @missed "What was said in this thread since you last read it, oldest first, as context " <>
             "only: nothing in it is to be done again because it is shown here.\n\n"
@@ -358,18 +362,19 @@ defmodule Aqua.ProgramTest do
         "work with your tools. Never tell the person to run a command, visit a site or " <>
         "take a step by hand that a tool can take, and never say a service is " <>
         "unavailable before you have looked: the `cyfr:capability-acquisition` scroll says " <>
-        "how to find or build the component a task needs.\n- Look before you change " <>
-        "anything (`files` reads the athanor's files, `source` a component's source, " <>
+        "how to find or build the reagent a task needs.\n- Look before you change " <>
+        "anything (`files` reads the athanor's files, `source` an entry's source, " <>
         "`storage` its stored state, `http` a page), and check the result after: a " <>
         "run's logs, a status read, a reply.\n- Call independent tools in the same " <>
         "turn; sequence only when one result feeds the next.\n- Every tool you hold " <>
         "runs as you call it, deleting and sending included (`files.delete`, " <>
         "`storage.delete`, `http.delete`, `http.post`, `http.put`, `http.patch`): call " <>
-        "those only for what the person asked.\n- Use a `component_ref` a search or a " <>
-        "list answered exactly as it came; never build one by hand. A component the " <>
-        "person granted runs when you call `execution.run`; one with no grant does " <>
-        "not, and `request_setup` asks for it.\n- Never ask for a secret or a " <>
-        "credential in a reply, and never keep one: a component that needs one is set " <>
+        "those only for what the person asked.\n- Use an `entry_ref` a search or a " <>
+        "list answered exactly as it came; never build one by hand. A reagent the " <>
+        "person granted runs when you call `execution.run` with its `function` and " <>
+        "`args`; one with no grant does not, and `request_setup` asks for it.\n- Never " <>
+        "ask for a secret or a credential in a reply, and never keep one: a reagent that " <>
+        "needs one is set " <>
         "up through `request_setup`.\n- When you need the person to decide, ask in your " <>
         "reply: the question in one sentence and the choices as a short list. Finish or " <>
         "stop what you started first, since your turn ends with that reply.\n- Never send, " <>
@@ -382,7 +387,7 @@ defmodule Aqua.ProgramTest do
         "- A call that fails: read " <>
         "why, adjust and try once more, never the same failing call twice. " <>
         "`setup_required` is answered by `request_setup`; `authorization_required` by " <>
-        "one retry, then by saying the component is authorized from the Vault page; " <>
+        "one retry, then by saying the reagent is authorized from the Vault page; " <>
         "`tool_denied` by saying Aqua's tools need it.\n- When a scroll's steps have " <>
         "changed under you, propose the change with `aqua.skill_update`: it waits in the " <>
         "thread for the person to save it.\n- To keep a procedure as a scroll, propose one " <>
@@ -400,7 +405,7 @@ defmodule Aqua.ProgramTest do
         "in your folder, the program's folder this athanor keeps for you: read, edit " <>
         "and run there as you would anywhere.\n- Your folder is your workbench, and the " <>
         "person does not see it. What they should see, keep or open, write with CYFR's " <>
-        "files tool under `data/`.\n- The athanor's files, components and " <>
+        "files tool under `data/`.\n- The athanor's files, entries and " <>
         "stored state are reached through CYFR's tools only. A call CYFR refuses comes " <>
         "back with a sentence that says so; carry on with what does not depend on it.\n" <>
         "- What you leave running ends when you answer. Wait for it before you answer, " <>
@@ -717,8 +722,7 @@ defmodule Aqua.ProgramTest do
 
       assert [system] =
                for(
-                 %{input: %{"operation" => "chat", "params" => %{"system" => system}}} <-
-                   ScriptedWorker.calls(),
+                 %{"system" => system} <- chats(),
                  system =~ "This turn's id is `#{woken}`.",
                  uniq: true,
                  do: system
@@ -808,8 +812,7 @@ defmodule Aqua.ProgramTest do
       assert [_ | _] =
                read =
                for(
-                 %{input: %{"operation" => "chat", "params" => params}} <-
-                   ScriptedWorker.calls(),
+                 params <- chats(),
                  params["system"] =~ "This turn's id is `#{woken}`.",
                  do: params
                )
@@ -2259,7 +2262,13 @@ defmodule Aqua.ProgramTest do
       assert [activity!(), activity!()] == [[start_entry(:running)], [start_entry(:done)]]
 
       # The app's run is held, and the turn is paused around it.
-      launch = %{"action" => "run", "reference" => app <> ":1.0.0", "input" => %{}}
+      launch = %{
+        "action" => "run",
+        "reference" => app <> ":1.0.0",
+        "function" => @app_function,
+        "args" => %{}
+      }
+
       say(fake, row, ask(turn, "ask-1", "execution", launch))
       assert_receive {:scripted_probe, launched, _child}, 60_000
       say(fake, row, own(turn, "Bash", "start"))
@@ -2852,7 +2861,13 @@ defmodule Aqua.ProgramTest do
 
       # The program launches the app, whose run is held: the turn is
       # paused around it.
-      launch = %{"action" => "run", "reference" => app <> ":1.0.0", "input" => %{}}
+      launch = %{
+        "action" => "run",
+        "reference" => app <> ":1.0.0",
+        "function" => @app_function,
+        "args" => %{}
+      }
+
       say(fake, row, ask(turn, "ask-1", "execution", launch))
       assert_receive {:scripted_probe, launched, _child}, 60_000
       assert {:ok, %{status: "paused", paused_reason: "launch"}} = Tape.turn(ctx, turn.id)
@@ -5741,7 +5756,14 @@ defmodule Aqua.ProgramTest do
       turn = accept!(ctx, thread, row, "run the app")
       %{loop: loop, input: input} = working!(ctx, thread, row, fake, turn)
       attendant = attendant!(ctx, turn)
-      launch = %{"action" => "run", "reference" => app <> ":1.0.0", "input" => %{}}
+
+      launch = %{
+        "action" => "run",
+        "reference" => app <> ":1.0.0",
+        "function" => @app_function,
+        "args" => %{}
+      }
+
       say(fake, row, ask(turn, "ask-1", "execution", launch))
       assert_receive {:scripted_probe, launched, _child}, 60_000
       assert {:ok, %{status: "paused", paused_reason: "launch"}} = Tape.turn(ctx, turn.id)
@@ -6699,7 +6721,7 @@ defmodule Aqua.ProgramTest do
       payload =
         Aqua.PageCalls.row(%{
           request: "page-read",
-          name: "component.list",
+          name: "entry.list",
           arguments: %{},
           user_id: ctx.user_id,
           put_turn_id: turn.id
@@ -6860,7 +6882,7 @@ defmodule Aqua.ProgramTest do
   end
 
   # One table over both harnesses (`Aqua.Harness`): each row runs once on a
-  # scripted catalyst (`Aqua.Harness.Api`) and once on a scripted driver
+  # scripted brain (`Aqua.Harness.Api`) and once on a scripted driver
   # (`Aqua.Harness.Program`), and both meet one expectation: what a person
   # sees of the turn (each shown row's kind, sender and text), each ask's
   # decision and result, the turn's end and its usage. Only the audits
@@ -7007,7 +7029,13 @@ defmodule Aqua.ProgramTest do
     @tag harness: :api
     test "a launch, on the model's harness", %{ctx: ctx, thread: thread} do
       app = quiet_app!(ctx)
-      launch = %{"action" => "run", "reference" => app <> ":1.0.0", "input" => %{}}
+
+      launch = %{
+        "action" => "run",
+        "reference" => app <> ":1.0.0",
+        "function" => @app_function,
+        "args" => %{}
+      }
 
       script = [
         asking([{"ask-1", "execution", launch}]),
@@ -7031,7 +7059,14 @@ defmodule Aqua.ProgramTest do
       _post = sent()
       [input] = inputs(ctx, turn)
       say(fake, row, accepted(input))
-      launch = %{"action" => "run", "reference" => app <> ":1.0.0", "input" => %{}}
+
+      launch = %{
+        "action" => "run",
+        "reference" => app <> ":1.0.0",
+        "function" => @app_function,
+        "args" => %{}
+      }
+
       say(fake, row, ask(turn, "ask-1", "execution", launch))
       ran = sent()
       say(fake, row, %{"t" => "accepted", "id" => ran["id"]})
@@ -7144,9 +7179,9 @@ defmodule Aqua.ProgramTest do
     test "a retried answer whose first step's close is not kept ends the loop unwritten: " <>
            "both steps stay open for the recovery of a loop that died",
          %{ctx: ctx, thread: thread} do
-      StoreRefusal.refuse_update!("turn_steps", [{"error", "rate_limited"}])
-      refusal = %{"type" => "rate_limited", "message" => "slow down"}
-      turn = api_turn!(ctx, thread, "try it", [{:refuse, refusal}, answer("Done.")])
+      StoreRefusal.refuse_update!("turn_steps", [{"error", "rate-limited"}])
+      declined = %{"kind" => "rate-limited", "message" => "slow down"}
+      turn = api_turn!(ctx, thread, "try it", [{:declined, declined}, answer("Done.")])
       assert {:unwritten, _} = Task.await(run(ctx, turn), 60_000)
       assert {:ok, %{status: "running"}} = Tape.turn(ctx, turn.id)
       {:ok, steps} = Tape.steps(ctx, turn)
@@ -7159,13 +7194,13 @@ defmodule Aqua.ProgramTest do
     test "a done the loop has not yet finished on ends nothing a later round still owes: a " <>
            "steer's retry keeps its turn open through the retry's delay",
          %{ctx: ctx, thread: thread} do
-      refusal = %{"type" => "rate_limited", "message" => "slow down"}
+      declined = %{"kind" => "rate-limited", "message" => "slow down"}
 
       turn =
         api_turn!(ctx, thread, "first", [
           {:hold, self()},
           answer("First."),
-          {:refuse, refusal},
+          {:declined, declined},
           answer("Second.")
         ])
 
@@ -7235,8 +7270,8 @@ defmodule Aqua.ProgramTest do
 
     @tag harness: :api
     test "a refusal, on the model's harness", %{ctx: ctx, thread: thread} do
-      refusal = %{"type" => "provider_error", "message" => "The provider refused it."}
-      turn = api_turn!(ctx, thread, "try it", [{:refuse, refusal}])
+      declined = %{"kind" => "provider-error", "message" => "The provider refused it."}
+      turn = api_turn!(ctx, thread, "try it", [{:declined, declined}])
       assert {:failed, _} = Task.await(run(ctx, turn), 60_000)
       assert outcome(ctx, thread, turn) == expected(:refusal, ctx)
       assert model_steps(ctx, turn) == [{"chat", "closed", "error", "The provider refused it."}]
@@ -7286,7 +7321,7 @@ defmodule Aqua.ProgramTest do
       assert handed_search() in chat_tools()
       assert_received {:called, "/gh", %{"name" => "search", "arguments" => %{"q" => "cyfr"}}}
       refute_received {:called, _path, _call}
-      assert server_calls(ctx, turn) == [{"gh:search", "tool_server", "completed"}]
+      assert server_calls(ctx, turn) == [{"gh:search", "completed"}]
       assert {:ok, [_ | _]} = Arca.DecisionLog.list(Sanctum.Context.actor(ctx), tool: "gh:search")
     end
 
@@ -7316,7 +7351,7 @@ defmodule Aqua.ProgramTest do
       assert admitted_once!(ctx, turn) == delivered(:server)
       assert_received {:called, "/gh", %{"name" => "search", "arguments" => %{"q" => "cyfr"}}}
       refute_received {:called, _path, _call}
-      assert server_calls(ctx, turn) == [{"gh:search", "tool_server", "completed"}]
+      assert server_calls(ctx, turn) == [{"gh:search", "completed"}]
       assert {:ok, [_ | _]} = Arca.DecisionLog.list(Sanctum.Context.actor(ctx), tool: "gh:search")
     end
 
@@ -7476,16 +7511,13 @@ defmodule Aqua.ProgramTest do
       assert :completed = Task.await(run(ctx, turn), 60_000)
 
       messages =
-        for(
-          %{input: %{"operation" => "chat", "params" => params}} <- ScriptedWorker.calls(),
-          do: params["messages"]
-        )
+        for(params <- chats(), do: params["messages"])
         |> List.last()
 
       answers =
         for %{"role" => "tool", "content" => blocks} <- messages,
-            block <- blocks,
-            do: block["content"]
+            %{"tool-result" => %{"content" => content}} <- blocks,
+            do: content
 
       said =
         for %{"role" => "user", "content" => blocks} <- messages, %{"text" => t} <- blocks, do: t
@@ -7660,9 +7692,7 @@ defmodule Aqua.ProgramTest do
 
       assert :completed = Task.await(run(ctx, turn), 60_000)
 
-      handed =
-        for %{input: %{"operation" => "chat", "params" => params}} <- ScriptedWorker.calls(),
-            do: params
+      handed = chats()
 
       assert length(handed) == 4
 
@@ -7677,8 +7707,8 @@ defmodule Aqua.ProgramTest do
       seeded_answers!(
         for(
           %{"role" => "tool", "content" => blocks} <- last["messages"],
-          b <- blocks,
-          do: b["content"]
+          %{"tool-result" => %{"content" => content}} <- blocks,
+          do: content
         ),
         mark
       )
@@ -8798,10 +8828,10 @@ defmodule Aqua.ProgramTest do
   # The turn's calls of `docs`, as their own rows record them, sorted.
   defp offering_calls,
     do: [
-      {"docs:@prompts", "tool_server", "completed"},
-      {"docs:@prompts", "tool_server", "completed"},
-      {"docs:@resources", "tool_server", "completed"},
-      {"docs:@resources", "tool_server", "completed"}
+      {"docs:@prompts", "completed"},
+      {"docs:@prompts", "completed"},
+      {"docs:@resources", "completed"},
+      {"docs:@resources", "completed"}
     ]
 
   # The names of a server's reserved entries among `tools` a harness was
@@ -8842,25 +8872,48 @@ defmodule Aqua.ProgramTest do
     consent_again!(ctx)
   end
 
-  # The tools the last request of the scripted catalyst carried.
-  defp last_chat_tools do
-    params =
-      for(
-        %{input: %{"operation" => "chat", "params" => params}} <- ScriptedWorker.calls(),
-        do: params
-      )
-      |> List.last()
+  # The tools the last request of the scripted brain carried.
+  defp last_chat_tools, do: List.last(chats())["tools"]
 
+  # The tools the first request of the scripted brain carried.
+  defp chat_tools do
+    [params | _] = chats()
     params["tools"]
   end
 
-  # The tools the first request of the scripted catalyst carried.
-  defp chat_tools do
-    [params | _] =
-      for %{input: %{"operation" => "chat", "params" => params}} <- ScriptedWorker.calls(),
-          do: params
+  # The chat requests the scripted brain was handed, oldest first: each
+  # `model:chat/chat@1.0.0#chat` call's request in the interface's JSON
+  # form (`Aqua.ModelChat.chat/1`), with each JSON value it carries as
+  # text (a tool's parameters, a call's arguments and provider data) read
+  # back as its value.
+  defp chats do
+    for %{input: %{"function" => @chat, "args" => %{"request" => request}}} <-
+          ScriptedWorker.calls() do
+      request
+      |> Map.update("tools", [], fn tools ->
+        Enum.map(tools, &Map.update!(&1, "parameters", fn text -> Jason.decode!(text) end))
+      end)
+      |> Map.update!("messages", fn messages -> Enum.map(messages, &json_values/1) end)
+    end
+  end
 
-    params["tools"]
+  defp json_values(%{"content" => blocks} = message) do
+    %{
+      message
+      | "content" =>
+          Enum.map(blocks, fn
+            %{"tool-call" => call} ->
+              %{
+                "tool-call" =>
+                  call
+                  |> Map.update!("arguments", &Jason.decode!/1)
+                  |> Map.update("provider-data", nil, &(&1 && Jason.decode!(&1)))
+              }
+
+            block ->
+              block
+          end)
+    }
   end
 
   # The turn's calls of a server, as their own rows record them.
@@ -8870,7 +8923,7 @@ defmodule Aqua.ProgramTest do
     from(e in Arca.Schemas.Execution,
       where: e.athanor_id == ^ctx.athanor_id and e.kind == "tool_call",
       where: e.root_execution_id == ^root,
-      select: {e.reference, e.component_type, e.status}
+      select: {e.reference, e.status}
     )
     |> Arca.Repo.all()
   end
@@ -9209,19 +9262,20 @@ defmodule Aqua.ProgramTest do
     turn
   end
 
-  # An app of the person's own with no exit, granted with nothing to bind.
+  # A reagent of the person's own with no exit, granted with nothing to
+  # bind.
   defp quiet_app!(ctx) do
     name = "program-app-#{System.unique_integer([:positive])}"
 
-    {:ok, _component} =
-      Compendium.Registry.publish_bytes(ctx, Cyfr.Test.Guests.wasm(:reagent), %{
-        name: name,
-        version: "1.0.0",
-        type: "reagent",
-        manifest: Jason.encode!(%{"name" => name, "version" => "1.0.0", "type" => "reagent"})
-      })
+    {:ok, _entry} =
+      Compendium.Registry.publish_bytes(
+        ctx,
+        Cyfr.Test.Guests.wasm(:reagent),
+        %{name: name, version: "1.0.0", manifest: Jason.encode!(%{})},
+        unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+      )
 
-    ref = "reagent:local." <> name
+    ref = "r:local." <> name
     decisions = %{ref: ref, bindings: []}
     {:ok, plan} = Sanctum.Consent.Plan.plan(ctx, %{ref: ref})
     {:ok, preview} = Sanctum.Consent.Commit.preview(ctx, decisions)
@@ -9336,9 +9390,7 @@ defmodule Aqua.ProgramTest do
 
     assert :completed = ctx |> run(turn) |> Task.await(60_000)
 
-    [request] =
-      for %{input: %{"operation" => "chat", "params" => params}} <- ScriptedWorker.calls(),
-          do: params
+    [request] = chats()
 
     request["messages"]
   end
@@ -9859,7 +9911,7 @@ defmodule Aqua.ProgramTest do
 
   defp results_read?(_metadata), do: false
 
-  # A turn of Aqua's on the model's harness, its catalyst playing `script`.
+  # A turn of Aqua's on the model's harness, its brain playing `script`.
   defp api_turn!(ctx, thread, text, script, refs \\ []) do
     ScriptedWorker.fresh_limits!(ctx, [@model | refs])
     start_supervised!({ScriptedWorker, ref: [@model | refs], script: script})
@@ -9965,7 +10017,7 @@ defmodule Aqua.ProgramTest do
 
   defp as_compared(content) when is_binary(content) do
     case Jason.decode(content) do
-      {:ok, %{"execution_id" => _} = run} -> Map.take(run, ["status", "result", "component_type"])
+      {:ok, %{"execution_id" => _} = run} -> Map.take(run, ["status", "result"])
       _other -> Regex.replace(~r/mcp_[0-9a-f-]{36}/, content, "mcp_*")
     end
   end
@@ -10026,8 +10078,7 @@ defmodule Aqua.ProgramTest do
       shown: [{"text", "person", "run the app"}, {"text", "aqua", "Ran it."}],
       asks: [
         {"execution", "run", true, "closed", "ok", nil,
-         {:outside, "execution",
-          %{"status" => "completed", "result" => %{"ran" => true}, "component_type" => "reagent"}}}
+         {:outside, "execution", %{"status" => "completed", "result" => %{"ran" => true}}}}
       ],
       ended: {"completed", nil},
       usage: %{input: 20, output: 8, models: ["m"], accounting: :complete}

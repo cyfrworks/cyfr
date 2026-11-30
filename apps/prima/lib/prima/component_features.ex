@@ -234,7 +234,7 @@ defmodule Prima.ComponentFeatures do
       dir =
         Path.join(
           System.tmp_dir!(),
-          "cyfr-wit-" <> Base.encode16(:crypto.strong_rand_bytes(12), case: :lower)
+          "cyfr-wit-#{System.pid()}-#{self() |> :erlang.pid_to_list() |> to_string() |> String.replace(~r/[^0-9]+/, "-")}"
         )
 
       try do
@@ -275,6 +275,10 @@ defmodule Prima.ComponentFeatures do
   defp wit_files(_files), do: {:error, :wit_invalid}
 
   # A folder only this node's user reads, written whole before the run.
+  # Its name is the OS process's and the run's own process's, unique while
+  # the run lives, not secret: File.mkdir/1 refuses a path that is already
+  # there, a link included, so a folder made ahead of it only makes the run
+  # unavailable.
   defp write_folder(dir, files) do
     # arca:bypass-ok=D — the run's own temporary folder, a toolchain sandbox.
     with :ok <- File.mkdir(dir),

@@ -5,7 +5,7 @@ defmodule Sanctum.Providers.Share do
   @moduledoc """
   The `share` tool: one of a person's attach-only vault entries offered to
   a shared thread they sit in or to everyone on this CYFR, so the people it is
-  offered to grant it to their own components, which use it with CYFR
+  offered to grant it to their own reagents, which use it with CYFR
   attaching the key to each request and never disclosing it. Thin
   argument mapping over `Sanctum.Shares`, which owns every rule.
 
@@ -175,7 +175,7 @@ defmodule Sanctum.Providers.Share do
         )
       ],
       description:
-        "Keys shared between people on this CYFR: one of your attach-only vault entries offered to a shared thread you sit in or to everyone, which the people it is offered to grant to their own components; CYFR attaches the key to each request and never discloses it. list, usage and offered are reads; create, set_audience, set_caps and revoke are the owner's.",
+        "Keys shared between people on this CYFR: one of your attach-only vault entries offered to a shared thread you sit in or to everyone, which the people it is offered to grant to their own reagents; CYFR attaches the key to each request and never discloses it. list, usage and offered are reads; create, set_audience, set_caps and revoke are the owner's.",
       title: "Shares"
     )
   end
@@ -352,7 +352,7 @@ defmodule Sanctum.Providers.Share do
     do:
       {:invalid_argument,
        "disclosed_not_shareable: only an attach-only entry is shared; a disclosed entry " <>
-         "hands its value to components"}
+         "hands its value to reagents"}
 
   defp fmt(:kind_not_shareable),
     do:

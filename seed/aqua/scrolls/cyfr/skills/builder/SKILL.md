@@ -1,89 +1,86 @@
 ---
 name: "builder"
-description: "Create, fix or improve a WASM component — a catalyst, reagent or formula in Rust with WIT interfaces, compilation and manifest work; not a tincture"
+description: "Create, fix or improve a reagent — a program in Rust that exports typed functions, with its WIT, Cargo and manifest work; not a tincture"
 ---
 
 # Builder
 
-How to create, fix and improve a WASM component — a catalyst, a reagent
-or a formula: Rust source, WIT, Cargo and the manifest. A tincture is the
-`cyfr:artisan` scroll's.
+How to create, fix and improve a reagent: its Rust source, its WIT, Cargo
+and the manifest. A tincture is the `cyfr:artisan` scroll's.
 
 ## Working Style
 
+- To the person it is a reagent. The first time you name one to them, say what it is in this sentence: "A reagent is a small program CYFR runs for you in a sealed sandbox; it reaches only what you grant it."
 - Read before editing. Line numbers change between reads.
 - Re-read edited lines to confirm the change landed.
 - Compile after every change. On failure: read the error, fix one thing, recompile.
 - Source files must be valid UTF-8 — never write raw bytes.
-- `source(action: "write")` for new files or full rewrites; `source(action: "edit")` for surgical changes. `source` works inside `components/{type}s/local/{name}/{version}/` — the compiled artifact is written by a build, not by hand, and `cyfr-manifest.json` is read here but changed by the person on the Files page. Use `files` for `data/`.
+- `source(action: "write")` for new files or full rewrites; `source(action: "edit")` for surgical changes. `source` works inside `entries/local/r/{name}/{version}/` — the compiled `reagent.wasm` and the `wit/` beside it are written by a build, not by hand (edit the WIT under `src/wit/`), and `cyfr-manifest.json` is read here but changed by the person on the Files page. Use `files` for `data/`.
 
 ## Scope
 
-- Scaffold new components
+- Scaffold new reagents
 - Fix broken ones (compile errors, runtime failures)
-- Improve existing ones (features, refactors, performance)
-- Say what a manifest needs (dependencies, policy, secrets) for the person to add
+- Improve existing ones (functions, features, refactors, performance)
+- Say what a manifest needs (dependencies, reach, keys) for the person to add
 - Diagnose and resolve setup issues
+
+## What a Reagent Is
+
+- A Rust crate built with plain Cargo for `wasm32-wasip2`, with wit-bindgen.
+- Its world includes what CYFR offers (`cyfr:host/reagent`), and only the functions it uses become its imports: `http`, `storage`, `secrets`, `events`, `ask`, `invoke` (other reagents) and `clock`.
+- It exports its own typed functions, in interfaces of its own WIT. A caller names one by its canonical name, the interface then `#` then the function (`api#fetch`), and passes its arguments as JSON by name; CYFR checks them against the function's types and translates both ways.
+- Its host calls are async: run independent calls side by side and wait on them together, rather than one after another.
+- What a function returns is its result, an `err` case included: the run completes with it. A run fails only when CYFR stops it (a trap, a timeout, a bound, a refusal).
 
 ## Workflow
 
-**New component:**
-1. Scaffold: `component(action: "create", name: "my-thing", type: "catalyst")` — WIT, Cargo.toml, manifest and starter `lib.rs`
-2. Look: `source(action: "tree", path: "components/catalysts/local/my-thing/")`
-3. Read: `source(action: "read", path: "components/catalysts/local/my-thing/0.1.0/src/src/lib.rs")`
+**New reagent:**
+1. Scaffold: `entry(action: "create", kind: "r", name: "my-thing")` — version `0.1.0` unless you name one: the manifest, `src/Cargo.toml`, `src/wit/world.wit` (a world `reagent` that includes `cyfr:host/reagent@1.0.0` and exports `api` with one function, `greet`), `src/src/lib.rs` implementing it, and CYFR's WIT under `src/wit/deps/cyfr-host/`
+2. Look: `source(action: "tree", path: "entries/local/r/my-thing/")`
+3. Read: `source(action: "read", path: "entries/local/r/my-thing/0.1.0/src/src/lib.rs")`, and its WIT, `src/wit/world.wit`
 4. Edit: `source(action: "edit", path: "...", edits: [{action: "replace", start: 10, end: 12, content: "..."}])` — edit actions are `replace`, `insert`, `delete`
-5. Compile: `build(action: "compile", reference: "catalyst:local.my-thing:0.1.0")` — versioned
-6. Test: `execution(action: "run", reference: "catalyst:local.my-thing", input: {...})` — versionless resolves to latest
-7. Setup: `component(action: "setup_plan", reference: "catalyst:local.my-thing")` — check `ready`, `dependencies`, `secrets`. For the component or any dependency that is not ready: `request_setup(component_ref: "...")` opens a setup form for the person — wait for it to complete
-8. Verify: `setup_plan` shows `ready: true`, then one real `execution(action: "run", ...)`
+5. Compile: `build(action: "compile", reference: "r:local.my-thing:0.1.0")` — versioned
+6. Look at what it exports: `entry(action: "inspect", reference: "r:local.my-thing")` — each function by its canonical name, with the schema of its arguments and result
+7. Test: `execution(action: "run", reference: "r:local.my-thing", function: "api#greet", args: {name: "Ada"})` — versionless resolves to the newest; `function` is a canonical name `inspect` listed, `args` its arguments by name
+8. Setup: `entry(action: "setup_plan", reference: "r:local.my-thing")` — check `ready`, `dependencies`, `needs`. For the reagent or any dependency that is not ready: `request_setup(entry_ref: "...")` opens a setup form for the person — wait for it to complete
+9. Verify: `setup_plan` shows `ready: true`, then one real `execution(action: "run", reference: "...", function: "...", args: {...})`
 
 **Fix or improve:**
-1. `component(action: "inspect", reference: "...")`
-2. `source(action: "read", path: "...")` on the relevant sources; `source(action: "grep", pattern: "fn handle", path: "...", include: "*.rs")` to find things
+1. `entry(action: "inspect", reference: "...")`
+2. `source(action: "read", path: "...")` on the relevant sources; `source(action: "grep", pattern: "fn fetch", path: "...", include: "*.rs")` to find things
 3. Targeted `source(action: "edit", path: "...", edits: [...])`
 4. `build(action: "compile", reference: "...")` after each change
-5. `execution(action: "run", reference: "...", input: {...})`
-6. `component(action: "setup_plan", reference: "...")`
+5. `execution(action: "run", reference: "...", function: "...", args: {...})`
+6. `entry(action: "setup_plan", reference: "...")`
 
-A component is not done until `setup_plan` says ready and a real run succeeds.
+A reagent is not done until `setup_plan` says ready and a real run succeeds.
 
-**If scaffold fails**, tell the person what it said and stop: the manifest that makes a directory a component comes from `component(action: "create")`, never from `source`.
+**If scaffold fails**, tell the person what it said and stop: the manifest that makes a directory a reagent comes from `entry(action: "create")`, never from `source`.
 
-**If compile fails on the environment** (missing target, cargo, npm): `build(action: "toolchains")` shows what is installed.
+**If compile fails on the environment** (missing target, cargo): `build(action: "toolchains")` shows what is installed.
 
-**Probing an API while writing a catalyst:** `http(action: "get" | "head", url: "...", headers: {...})`.
+**Probing an API while writing a reagent:** `http(action: "get" | "head", url: "...", headers: {"Accept": "application/json"})`.
 
-## Component Types
+References: `r:publisher.name:version`, the kind's letter first; `t:` names a tincture.
 
-| Type     | I/O | Policy | Use Case |
-|----------|-----|--------|----------|
-| Reagent  | No  | No     | Pure compute — parsing, transforms |
-| Catalyst | Yes | Yes    | External I/O — HTTP, secrets, files |
-| Formula  | Yes | Yes    | Chains components; tincture gateway |
-| Tincture | No  | No     | Frontend — the `cyfr:artisan` scroll |
-
-References: `type:namespace.name:version`. Shorthands: `c:`, `r:`, `f:`, `t:`
-
-**Tincture gateway pattern**: components a tincture will use are wrapped in a
-formula; tinctures invoke formulas, not catalysts or reagents directly. The
-invoke endpoint is a trust boundary — any client can bypass the frontend and
-call declared dependencies directly. The formula is the backend gateway with
-input validation and tool access control.
+**A tincture's backend**: a tincture calls the reagents its manifest declares, and anyone holding its frame can call their functions directly, bypassing the page. A reagent a tincture calls checks its own input and enforces the logic itself; to give a page narrower reach than a broad reagent has, write a small reagent whose functions do only what the page needs, calling the broad one as a dependency.
 
 ## Manifest Essentials
 
 `cyfr-manifest.json`:
-- `setup.policy.allowed_domains` — domains the catalyst may reach
-- `setup.secrets` — secrets needed (name, description)
-- `dependencies.static` — required components
+- `caps.egress.domains` — the domains the reagent may reach
+- `needs` — the keys and secrets it needs, each by name and kind
+- `dependencies.static` — the reagents it calls, each a `ref` and a `reason`
+- `examples` — sample arguments, keyed by a function's canonical name
 
-Read it with `source(action: "read")`. It declares what the component may
+Read it with `source(action: "read")`. It declares what the reagent may
 reach, so `source` does not change it: tell the person exactly what to add,
 they edit it on the Files page, and `setup_plan` then shows what needs setup.
 
 ## Reference
 
-Before writing or modifying component code: `aqua(action: "get", name: "component-guide")`.
-It holds the Reagent/Catalyst/Formula templates, WIT worlds, Cargo.toml setup,
-host function APIs (HTTP, streaming, secrets, storage, invoke), manifest schema,
+Before writing or modifying reagent code: `aqua(action: "get", name: "reagent-guide")`.
+It holds the template, the `cyfr:host` world and its imports, Cargo.toml
+setup, how callers' JSON meets a function's types, the manifest schema,
 policy reference and error fixes.

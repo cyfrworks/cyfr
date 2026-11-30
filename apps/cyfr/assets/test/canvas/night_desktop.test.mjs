@@ -1,142 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-// The night desktop (seed/components/tinctures/local/night): its own page
+// The night desktop (seed/entries/local/t/night): its own page
 // files, run here as the page runs them, in a context of their own with the
 // SDK's client over a stand-in stream connection and the few DOM calls the
 // page makes.
-// What it keeps in flight while its parts change.
 
 import assert from "node:assert/strict"
 import {readFileSync} from "node:fs"
 import {describe, test} from "node:test"
 import vm from "node:vm"
 
-import {createClient} from "../../js/sdk/client.js"
-import {CREDENTIAL, HANDSHAKE, toFrameMessage} from "../../js/sdk/wire.js"
+// ---------- every stream at once, held by the delivery contract ----------
 
-const VERSION = new URL("../../../../../seed/components/tinctures/local/night/0.1.0/", import.meta.url)
-const WIRE = JSON.parse(readFileSync(new URL("../../../../../tests/fixtures/tincture_wire.json", import.meta.url), "utf8"))
-const MANIFEST = JSON.parse(readFileSync(new URL("cyfr-manifest.json", VERSION), "utf8"))
-
-const tick = () => new Promise((resolve) => setTimeout(resolve, 0))
-
-// An element that takes every call the page makes and lays nothing out.
-function element() {
-  return {
-    dataset: {},
-    style: {setProperty() {}},
-    classList: {add() {}, remove() {}, toggle() {}, contains: () => false},
-    addEventListener() {},
-    setAttribute() {},
-    removeAttribute() {},
-    getBoundingClientRect: () => ({left: 0, top: 0, right: 1024, bottom: 600, width: 1024, height: 600}),
-    hidden: true,
-    innerHTML: "",
-  }
-}
-
-// The page's model.js and street.js under the SDK's client, whose
-// subscriptions are never answered until the test settles them, which ends
-// each unopened; answers every subscription the page made, by stream, with
-// whether it is still in flight.
-async function night(widgets) {
-  const requests = []
-  const socket = {
-    send(data) {
-      const {type, sub, stream} = JSON.parse(data)
-      if (type === "unsubscribe") {
-        for (const request of requests) if (request.sub === sub) request.closed = true
-        return
-      }
-      const request = {stream, sub, settled: false, closed: false}
-      request.settle = () => {
-        request.settled = true
-        socket.onmessage({data: JSON.stringify({v: 1, type: "ended", sub})})
-      }
-      requests.push(request)
-    },
-  }
-  const win = {location: {pathname: "/_c/v1/review/frm_1"}, parent: {}}
-  const {api, onWindowMessage} = createClient({
-    win,
-    base: "http://127.0.0.1:4000/",
-    socketFn: () => {
-      setTimeout(() => socket.onopen(), 0)
-      return socket
-    },
-  })
-  const elements = new Map(["street", "header", "wall", "level", "puddle-index", "plate", "fusebox"].map((id) => [`#${id}`, element()]))
-  const document = {
-    readyState: "complete",
-    documentElement: element(),
-    querySelector: (query) => elements.get(query) || null,
-    querySelectorAll: () => [],
-    addEventListener() {},
-  }
-  const page = {
-    Intl, Date, Math, Number, String, JSON, Map, Set, Object, Array, Promise,
-    document,
-    cyfr: api,
-    matchMedia: () => ({matches: true}),
-    innerWidth: 1024,
-    requestAnimationFrame: () => 1,
-    setTimeout: () => 1,
-    clearTimeout() {},
-    setInterval: () => 1,
-    addEventListener() {},
-    performance: {now: () => 0},
-  }
-  page.window = page
-  vm.createContext(page)
-  for (const file of ["model.js", "street.js"]) vm.runInContext(readFileSync(new URL(file, VERSION), "utf8"), page)
-
-  // The shell's open: the canvas block, with the stored preferences arriving
-  // while the page's first opens are still in flight.
-  const [{frame, reply}] = WIRE.canvas.handshake.valid
-  const desk = MANIFEST.tincture.desktop
-  const block = {
-    ...reply.canvas,
-    streams: [...desk.data.map((name) => ({name, subject: null})), ...desk.feeds.map((subject) => ({name: "feed.results", subject}))],
-    prefs: {document: {widgets, desktop: {}}, revision: 1},
-  }
-  const channel = new MessageChannel()
-  channel.port1.onmessage = () => {}
-  onWindowMessage({source: win.parent, data: {v: 1, type: HANDSHAKE, frame}, ports: [channel.port2]})
-  channel.port1.postMessage(toFrameMessage("canvas", frame, block))
-  channel.port1.postMessage({v: 1, type: CREDENTIAL, frame, credential: reply.credential})
-  channel.port1.postMessage(toFrameMessage("state", frame, {state: "live"}))
-  for (let i = 0; i < 20; i++) await tick()
-  return {requests, close: () => (channel.port1.close(), channel.port2.close())}
-}
-
-const inFlight = (requests) => requests.filter((r) => !r.settled && !r.closed)
-
-describe("the night desktop", () => {
-  test("parts turned off while their streams still open keep no more than five opens in flight, and what waits opens once they settle", async () => {
-    // The page opens the five the shipped parts read; the stored preferences
-    // then cut the threads and the board and light the crew and the vault.
-    const {requests, close} = await night({threads: {on: false}, board: {on: false}, crew: {on: true}, vault: {on: true}})
-    try {
-      assert.ok(requests.length <= 5, `${requests.length} opens sent: ${requests.map((r) => r.stream).join(", ")}`)
-      assert.ok(inFlight(requests).length <= 5)
-
-      // The cut parts' opens settle: the crew's and the vault's open then,
-      // and no more than five are ever in flight.
-      for (const r of requests.filter((r) => ["threads.changes", "schedules.changes", "runs.changes"].includes(r.stream))) r.settle()
-      for (let i = 0; i < 20; i++) await tick()
-      assert.ok(inFlight(requests).length <= 5)
-      assert.deepEqual(inFlight(requests).map((r) => r.stream).sort(), ["activity.changes", "attention.changes", "components.changes", "vault.changes"])
-    } finally {
-      close()
-    }
-  })
-})
-
-// ---------- 0.2.0: every stream at once, held by the delivery contract ----------
-
-const V2 = new URL("../../../../../seed/components/tinctures/local/night/0.2.0/", import.meta.url)
-const MANIFEST_2 = JSON.parse(readFileSync(new URL("cyfr-manifest.json", V2), "utf8"))
+const VERSION = new URL("../../../../../seed/entries/local/t/night/0.4.0/", import.meta.url)
+const MANIFEST_2 = JSON.parse(readFileSync(new URL("cyfr-manifest.json", VERSION), "utf8"))
 const DESK_2 = MANIFEST_2.tincture.desktop
 const DECLARED = [...DESK_2.data, ...DESK_2.feeds.map((feed) => `feed:${feed}`)].sort()
 const PARTS_2 = Object.keys(DESK_2.prefs.widgets)
@@ -168,7 +46,7 @@ function stub() {
 // events into, whose `press` answers `answer` (a value, or a function of
 // the press), and whose first opens of the streams named in `refuse` reject
 // with that code. Its timers wait until the test runs them.
-function night2({widgets = {}, refuse = {}, answer = {outcome: "accepted"}, version = V2} = {}) {
+function night2({widgets = {}, refuse = {}, answer = {outcome: "accepted"}, version = VERSION} = {}) {
   const els = new Map(["street", "header", "wall", "level", "puddle-index", "plate", "fusebox"].map((id) => [`#${id}`, stub()]))
   const frames = []
   const timers = []
@@ -291,10 +169,10 @@ function press(p, label) {
   p.tap({"data-plate": button.index})
 }
 
-const RUN_FAILED = {kind: "failed", execution_id: "exe_fail", parent_execution_id: null, reference: "formula:local.digest:1.0.0", component_type: "formula", started_at: "2026-11-10T09:00:00Z", ended_at: "2026-11-10T09:00:04Z", error: {class: "timeout", cause: "provider_slow"}}
-const RUN_DONE = {kind: "completed", execution_id: "exe_ok", parent_execution_id: null, reference: "catalyst:local.weather:1.0.0", component_type: "catalyst", duration_ms: 1100, started_at: "2026-11-10T14:10:00Z", ended_at: "2026-11-10T14:10:01Z"}
-const RUN_CHILD = {kind: "failed", execution_id: "exe_child", parent_execution_id: "exe_ok", reference: "catalyst:local.lookup:1.0.0", component_type: "catalyst", started_at: "2026-11-10T14:10:00Z", ended_at: "2026-11-10T14:10:01Z", error: {class: "timeout", cause: "provider_slow"}}
-const FAILED_ITEM = {kind: "failed_run", id: "formula:local.digest:1.0.0", label: "formula:local.digest:1.0.0", since: "2026-11-10T09:00:04Z", destination: {kind: "page", page: "executions", ref: "exe_fail"}}
+const RUN_FAILED = {kind: "failed", execution_id: "exe_fail", parent_execution_id: null, reference: "r:local.digest:1.0.0", function: "api#run", started_at: "2026-11-10T09:00:00Z", ended_at: "2026-11-10T09:00:04Z", error: {class: "timeout", cause: "provider_slow"}}
+const RUN_DONE = {kind: "completed", execution_id: "exe_ok", parent_execution_id: null, reference: "r:local.weather:1.0.0", function: "api#run", duration_ms: 1100, started_at: "2026-11-10T14:10:00Z", ended_at: "2026-11-10T14:10:01Z"}
+const RUN_CHILD = {kind: "failed", execution_id: "exe_child", parent_execution_id: "exe_ok", reference: "r:local.lookup:1.0.0", function: "api#run", started_at: "2026-11-10T14:10:00Z", ended_at: "2026-11-10T14:10:01Z", error: {class: "timeout", cause: "provider_slow"}}
+const FAILED_ITEM = {kind: "failed_run", id: "r:local.digest:1.0.0", label: "r:local.digest:1.0.0", since: "2026-11-10T09:00:04Z", destination: {kind: "page", page: "executions", ref: "exe_fail"}}
 
 // A page with every opened stream's first picture in: runs as given, the rest empty.
 async function lit({runs = [], attention = [], ...options} = {}) {
@@ -305,7 +183,7 @@ async function lit({runs = [], attention = [], ...options} = {}) {
   return p
 }
 
-describe("the night desktop 0.2.0", () => {
+describe("the night desktop", () => {
   for (const [name, widgets] of [
     ["the design's defaults", {}],
     ["every part on", Object.fromEntries(PARTS_2.map((id) => [id, {on: true}]))],
@@ -353,8 +231,8 @@ describe("the night desktop 0.2.0", () => {
 
   test("a failed_run waiting item lights its run's row, and offers Retry only while that run is held", async () => {
     const p = await lit({runs: [RUN_FAILED, RUN_DONE], attention: [FAILED_ITEM]})
-    assert.match(p.html("wall"), /data-target="failed:formula:local.digest:1.0.0" data-light="sputter"/)
-    p.tap({class: "ripple", "data-ref": "failed:formula:local.digest:1.0.0"})
+    assert.match(p.html("wall"), /data-target="failed:r:local.digest:1.0.0" data-light="sputter"/)
+    p.tap({class: "ripple", "data-ref": "failed:r:local.digest:1.0.0"})
     press(p, "Retry")
     await settle()
     assert.deepEqual(p.presses, [["retry-run", "exe_fail"]])
@@ -365,8 +243,7 @@ describe("the night desktop 0.2.0", () => {
     runs.push({id: null, event: "resync", data: null, revision: null, at: null})
     picture(runs, [RUN_DONE])
     p.draw()
-    p.tap({class: "ripple", "data-ref": "failed:formula:local.digest:1.0.0"})
-    // The 0.2.0 desktop cannot change and wrote the name in capitals, so it is matched without regard to case.
+    p.tap({class: "ripple", "data-ref": "failed:r:local.digest:1.0.0"})
     assert.match(plateButtons(p).map((b) => b.label).join(" | "), /^Open runs \| Ask Aqua$/i)
   })
 
@@ -396,7 +273,7 @@ describe("the night desktop 0.2.0", () => {
     const p = await lit()
     const threads = p.line("threads.changes")
     const attention = p.line("attention.changes")
-    picture(threads, [{kind: "shared", id: "t1", title: "Family", people: ["a", "b", "c"]}, {kind: "own", id: "t2", title: "Tax notes", people: ["me"], unread: null}])
+    picture(threads, [{kind: "shared", id: "t1", title: "Family", people: ["a", "b", "c"]}, {kind: "workspace", id: "t2", title: "Tax notes", people: ["me"], unread: null}])
     picture(attention, [{kind: "approval", id: "ap1", label: "Family", since: AT, destination: {kind: "page", page: "aqua", ref: "t1"}}])
     p.draw()
     assert.match(p.html("wall"), /Tax notes/)
@@ -489,9 +366,9 @@ describe("the night desktop 0.2.0", () => {
   test("a hidden-then-shown desktop shows its parts live again, with no denied in between", async () => {
     const APPROVAL = {kind: "approval", id: "ap1", label: "Family", since: AT, destination: {kind: "page", page: "aqua", ref: "t1"}}
     const p = await lit({runs: [RUN_FAILED, RUN_DONE], attention: [APPROVAL, FAILED_ITEM]})
-    picture(p.line("threads.changes"), [{kind: "shared", id: "t1", title: "Family", people: ["a", "b", "c"]}, {kind: "own", id: "t2", title: "Tax notes", people: ["me"], unread: null}])
+    picture(p.line("threads.changes"), [{kind: "shared", id: "t1", title: "Family", people: ["a", "b", "c"]}, {kind: "workspace", id: "t2", title: "Tax notes", people: ["me"], unread: null}])
     p.draw()
-    assert.match(p.html("wall"), /data-target="failed:formula:local\.digest:1\.0\.0" data-light="sputter"/)
+    assert.match(p.html("wall"), /data-target="failed:r:local\.digest:1\.0\.0" data-light="sputter"/)
     const opens = p.opened.length
 
     // Hidden: the SDK suspends every handle and the page hears nothing; time passes.
@@ -522,7 +399,7 @@ describe("the night desktop 0.2.0", () => {
     assert.match(p.html("wall"), /Family dinner/)
     assert.doesNotMatch(p.html("wall"), /Tax notes/)
     assert.match(p.html("wall"), /2\.4 s/)
-    assert.doesNotMatch(street, /exe_fail|failed:formula/, "the failure the fresh picture dropped is gone")
+    assert.doesNotMatch(street, /exe_fail|failed:r:local/, "the failure the fresh picture dropped is gone")
     assert.doesNotMatch(street, /data-going|data-light="out"/, "a light a picture dropped goes out with no flare")
     assert.doesNotMatch(street, /class="refused/, "no part says it is not live")
     assert.deepEqual([...new Set([...p.street().matchAll(/data-line="(\w+)"/g)].map((m) => m[1]))], ["live"])
@@ -541,19 +418,18 @@ describe("the night desktop 0.2.0", () => {
       ],
     })
     picture(p.line("threads.changes"), [
-      {kind: "own", id: "t1", title: "Trip planning", people: ["me"], unread: null},
+      {kind: "workspace", id: "t1", title: "Trip planning", people: ["me"], unread: null},
       {kind: "shared", id: "t2", title: "Family", people: ["a", "b", "c"], unread: 2},
-      {kind: "own", id: "t3", title: "Tax notes", people: ["me"], unread: null},
+      {kind: "workspace", id: "t3", title: "Tax notes", people: ["me"], unread: null},
     ])
-    picture(p.line("schedules.changes"), [{kind: "changed", schedule_id: "sch_1", name: "Morning digest", reference: "formula:local.digest:1.0.0", cron_expression: "0 9 * * *", status: "active", next_run_at: "2026-11-11T09:00:00Z", run_count: 41, error_count: 1}])
+    picture(p.line("schedules.changes"), [{kind: "changed", schedule_id: "sch_1", name: "Morning digest", reference: "r:local.digest:1.0.0", cron_expression: "0 9 * * *", status: "active", next_run_at: "2026-11-11T09:00:00Z", run_count: 41, error_count: 1}])
     picture(p.line("files.changes"), [{kind: "offer", id: "off_1", name: "budget.xlsx", from: "Sam", changed_at: AT}])
     p.draw()
-    // The 0.2.0 desktop cannot change and wrote the name in capitals, so it is matched without regard to case.
     for (const [target, label, page] of [
       ["thread:t1", "Open the approval", "aqua"],
       ["thread:t2", "Open in chat", "chat"],
-      ["thread:t3", /^Open in Aqua$/i, "aqua"],
-      ["failed:formula:local.digest:1.0.0", "Open runs", "executions"],
+      ["thread:t3", "Open in Aqua", "aqua"],
+      ["failed:r:local.digest:1.0.0", "Open runs", "executions"],
       ["schedule:sch_1", "Open schedules", "schedules"],
       ["offer:off_1", "Open files", "files"],
     ]) {
@@ -583,17 +459,16 @@ describe("the night desktop 0.2.0", () => {
       attention: [{kind: "approval", id: "ap1", label: "Trip planning", since: AT, destination: {kind: "page", page: "aqua", ref: "t1"}}, FAILED_ITEM],
     })
     picture(p.line("threads.changes"), [
-      {kind: "own", id: "t1", title: "Trip planning", people: ["me"], unread: null},
+      {kind: "workspace", id: "t1", title: "Trip planning", people: ["me"], unread: null},
       {kind: "shared", id: "t2", title: "Family", people: ["a", "b", "c"], unread: 2},
-      {kind: "own", id: "t3", title: "Tax notes", people: ["me"], unread: null},
+      {kind: "workspace", id: "t3", title: "Tax notes", people: ["me"], unread: null},
     ])
     p.draw()
-    // The 0.2.0 desktop cannot change and wrote the name in capitals, so it is matched without regard to case.
     for (const [target, label, opened] of [
       ["thread:t1", "Open the approval", ["aqua", "t1"]],
       ["thread:t2", "Open in chat", ["chat", "t2"]],
-      ["thread:t3", /^Open in Aqua$/i, ["aqua", "t3"]],
-      ["failed:formula:local.digest:1.0.0", "Open runs", ["executions", "exe_fail"]],
+      ["thread:t3", "Open in Aqua", ["aqua", "t3"]],
+      ["failed:r:local.digest:1.0.0", "Open runs", ["executions", "exe_fail"]],
     ]) {
       p.tap({"data-target": target})
       press(p, label)
@@ -623,27 +498,26 @@ describe("the night desktop 0.2.0", () => {
   })
 })
 
-// ---------- 0.3.4: a feed's sign with no reading names its feed; Aqua's threads and shared ones; the Archived button ----------
+// ---------- a feed's sign with no reading names its feed; Aqua's threads and shared ones; the Archived button ----------
 
-const V3 = new URL("../../../../../seed/components/tinctures/local/night/0.3.4/", import.meta.url)
 // A daily thread's title: the ISO date `n` days from today, in UTC, the
 // stand-in's person's zone.
 const day = (n) => new Date(Date.now() + n * 86400000).toISOString().slice(0, 10)
 
-describe("the night desktop 0.3.4", () => {
+describe("the night desktop: feeds, threads and opening tinctures", () => {
   // What an app's shop window and its sign's card say of a tap to open it.
-  const MAPS = {ref: "tincture:local.maps", name: "Maps", icon: null, open: false}
+  const MAPS = {ref: "t:local.maps", name: "Maps", icon: null, open: false}
   const WORDS = /Tap again in a moment|It is no longer installed|No answer yet|Not opened: tap again|Opening/
   const windowSays = (p) => (/shop__name">Maps<\/span>[\s\S]*?<\/button>(?:<p class="note" role="status">([^<]*)<\/p>)?<\/li>/.exec(p.street()) || [])[1] ?? null
   async function shopWith() {
-    const p = await lit({version: V3, widgets: {apps: {on: true}}})
+    const p = await lit({widgets: {tinctures: {on: true}}})
     p.tell("installed", [MAPS])
     p.draw()
     assert.match(p.street(), /shop__name">Maps</)
     return p
   }
 
-  test("a tap on an app's shop window that opens nothing says why under it, the shipped canvas's words, for four seconds from the last answer; an open says nothing", async () => {
+  test("a tap on a tincture's shop window that opens nothing says why under it, the shipped canvas's words, for four seconds from the last answer; an open says nothing", async () => {
     const p = await shopWith()
     const answer = async (a) => {
       const before = windowSays(p)
@@ -681,7 +555,7 @@ describe("the night desktop 0.3.4", () => {
     assert.doesNotMatch(p.street(), WORDS)
   })
 
-  test("an app's card stays open until its open is answered: it closes once the app opened, and otherwise says why in its note line for four seconds from the last answer", async () => {
+  test("a tincture's card stays open until its open is answered: it closes once the tincture opened, and otherwise says why in its note line for four seconds from the last answer", async () => {
     const p = await shopWith()
     const card = () => {
       p.tap({"data-target": `app:${MAPS.ref}`})
@@ -718,7 +592,7 @@ describe("the night desktop 0.3.4", () => {
   })
 
   test("a feed sign with no reading names its feed and says to ask Aqua for one, from the moment it opens", async () => {
-    const p = night2({version: V3, widgets: {vpn: {on: true}}})
+    const p = night2({widgets: {vpn: {on: true}}})
     await settle()
     p.draw()
     const says = (name) => p.street().includes(`No reading from the ${name} feed yet. To bind one, ask Aqua for a feed named ${name}.`)
@@ -733,7 +607,7 @@ describe("the night desktop 0.3.4", () => {
   })
 
   test("today's daily thread hangs as Today and opens Aqua, an earlier day's does not hang, a workspace thread opens Aqua and a shared one the chat", async () => {
-    const p = await lit({version: V3})
+    const p = await lit({})
     const now = Date.now()
     picture(p.line("threads.changes"), [
       {kind: "daily", id: "t_today", title: day(0), people: ["Noor"], last_activity: new Date(now - 60000).toISOString(), unread: 2},
@@ -762,7 +636,7 @@ describe("the night desktop 0.3.4", () => {
   test("the newest daily thread hangs as Yesterday a day back, and as its date further back", async () => {
     const date = new Intl.DateTimeFormat("en", {timeZone: "UTC", day: "numeric", month: "short"}).format(Date.parse(day(-3)))
     for (const [n, words] of [[-1, "Yesterday"], [-3, date]]) {
-      const p = await lit({version: V3})
+      const p = await lit({})
       picture(p.line("threads.changes"), [{kind: "daily", id: "t1", title: day(n), people: ["Noor"], last_activity: AT, unread: 0}])
       p.draw()
       assert.ok(p.html("wall").includes(`<span class="tube">${words}</span>`), p.html("wall"))
@@ -771,7 +645,7 @@ describe("the night desktop 0.3.4", () => {
 
   test("an approval in a daily thread is named by its day as the thread is, and one in a crew thread by its title as given", async () => {
     const date = new Intl.DateTimeFormat("en", {timeZone: "UTC", day: "numeric", month: "short"}).format(Date.parse(day(-3)))
-    const p = await lit({version: V3, attention: [[day(0), day(0), "t0"], [day(-1), day(-1), "t1"], [day(-3), day(-3), "t3"], ["builder", null, "tc"]].map(([label, d, ref], i) =>
+    const p = await lit({attention: [[day(0), day(0), "t0"], [day(-1), day(-1), "t1"], [day(-3), day(-3), "t3"], ["builder", null, "tc"]].map(([label, d, ref], i) =>
       ({kind: "approval", id: `ap${i}`, label, day: d, since: `2026-11-10T14:0${i}:00Z`, destination: {kind: "page", page: "aqua", ref}}))})
     const puddle = p.html("puddle-index")
     assert.deepEqual([...puddle.matchAll(/<b>approve<\/b> <span>([^<]*)<\/span>/g)].map(([, label]) => label), ["Today", "Yesterday", date, "builder"])
@@ -782,7 +656,7 @@ describe("the night desktop 0.3.4", () => {
   })
 
   test("a crew member named like a date keeps its name: only an item's day is worded as a day", async () => {
-    const p = await lit({version: V3, attention: [{kind: "approval", id: "ap_crew", label: "2026-11-15", day: null, since: AT, destination: {kind: "page", page: "aqua", ref: "tc"}}]})
+    const p = await lit({attention: [{kind: "approval", id: "ap_crew", label: "2026-11-15", day: null, since: AT, destination: {kind: "page", page: "aqua", ref: "tc"}}]})
     assert.deepEqual([...p.html("puddle-index").matchAll(/<b>approve<\/b> <span>([^<]*)<\/span>/g)].map(([, label]) => label), ["2026-11-15"])
     p.tap({class: "ripple", "data-ref": "thread:tc"})
     assert.match(p.plate.innerHTML, /<h2 id="plate-title">2026-11-15<\/h2>/)
@@ -804,7 +678,7 @@ describe("the night desktop 0.3.4", () => {
   const archivedButton = (p) => (/<button class="btn archived-btn" data-act="archived" aria-pressed="(\w+)">([^<]*)<\/button>/.exec(p.html("wall")) || []).slice(1)
   const flip = (p) => p.tap({"data-act": "archived"})
   async function hungWith(threads) {
-    const p = await lit({version: V3})
+    const p = await lit({})
     picture(p.line("threads.changes"), threads)
     p.draw()
     return p
@@ -871,4 +745,37 @@ describe("the night desktop 0.3.4", () => {
     assert.deepEqual(hung(p), [])
     assert.match(p.html("wall"), /<span class="plaque__title tube">No archived threads<\/span><span class="meta">an archived thread hangs here<\/span>/)
   })
+})
+
+// The reference grammar: a kind's one letter, r: a reagent or t: a
+// tincture, then the publisher, split from the name at the last dot, and an
+// optional version. Anything else is no reference.
+const REFS = [
+  ["r:local.x:1.0.0", {kind: "r", publisher: "local", name: "x", version: "1.0.0"}, "r:local.x", "x"],
+  ["t:local.x", {kind: "t", publisher: "local", name: "x", version: null}, "t:local.x", "x"],
+  ["r:stripe.com.payments:2.0.0-rc.1", {kind: "r", publisher: "stripe.com", name: "payments", version: "2.0.0-rc.1"}, "r:stripe.com.payments", "payments"]
+]
+const REFUSED = ["catalyst:local.x", "formula:local.x:1.0.0", "reagent:local.x:1.0.0", "tincture:local.x", "c:local.x", "f:local.x", "s:local.x", "R:local.x", "local.x", "local.x:1.0.0"]
+function readsReferences({parseRef, entryRef, entryName}) {
+  for (const [ref, parsed, versionless, name] of REFS) {
+    assert.deepEqual(JSON.parse(JSON.stringify(parseRef(ref))), parsed, ref)
+    assert.equal(entryRef(ref), versionless, ref)
+    assert.equal(entryName(ref), name, ref)
+  }
+  for (const ref of REFUSED) {
+    assert.equal(parseRef(ref), null, ref)
+    assert.equal(entryRef(ref), null, ref)
+    assert.equal(entryName(ref), "", ref)
+  }
+}
+
+test("the night desktop reads r: and t: references with any publisher, and refuses every other form", () => {
+  const page = {Intl, Date, Math, Number, String, JSON, Map, Set, Object, Array}
+  vm.createContext(page)
+  vm.runInContext(readFileSync(new URL("model.js", VERSION), "utf8"), page)
+  readsReferences(page.Night)
+  // A reference that does not parse reads as its own text, keyed as given.
+  assert.equal(page.Night.refName("catalyst:local.x"), "catalyst:local.x")
+  assert.equal(page.Night.versionless("catalyst:local.x:1.0.0"), "catalyst:local.x:1.0.0")
+  assert.equal(page.Night.versionless("t:local.maps:1.0.0"), "t:local.maps")
 })

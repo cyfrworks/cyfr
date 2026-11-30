@@ -191,7 +191,7 @@ defmodule Sanctum.Tenancy.Caps do
   tenant write. Exempt bytes still count — usage accounting in `Arca`
   sees every tenant write.
 
-  The count is one walk of the athanor's whole tree — components, guest
+  The count is one walk of the athanor's whole tree — entries, guest
   files, attachments, because a cap that bounds one subtree is not a cap
   on the athanor — read from a cache that `Arca` keeps current per write
   (bytes bumped on writes,

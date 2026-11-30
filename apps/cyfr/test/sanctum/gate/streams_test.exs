@@ -36,9 +36,9 @@ defmodule Sanctum.Gate.StreamsTest do
     defdelegate fill(athanor, ctx, entry_kind), to: Compendium.ConsentFacts
 
     @impl true
-    def get_component(ctx, name, version, publisher, type) do
-      send(self(), {:component_read, {name, version, publisher, type}})
-      Compendium.ConsentFacts.get_component(ctx, name, version, publisher, type)
+    def get_component(ctx, name, version, publisher, kind) do
+      send(self(), {:row_read, {name, version, publisher, kind}})
+      Compendium.ConsentFacts.get_component(ctx, name, version, publisher, kind)
     end
 
     @impl true
@@ -231,7 +231,6 @@ defmodule Sanctum.Gate.StreamsTest do
   defp tincture_row!(ctx, name, tincture) do
     manifest = %{
       "name" => name,
-      "type" => "tincture",
       "version" => "1.0.0",
       "publisher" => "local",
       "tincture" => tincture
@@ -486,7 +485,7 @@ defmodule Sanctum.Gate.StreamsTest do
         end
       end)
 
-      refute_received {:component_read, _}
+      refute_received {:row_read, _}
     end
   end
 
@@ -498,14 +497,14 @@ defmodule Sanctum.Gate.StreamsTest do
         assert {:ok, %{topic: :feeds, subject: "btc"}} =
                  Sanctum.Gate.open_stream(framed(ctx, canvas), "feed.results", "btc")
 
-        assert_received {:component_read, {"home-canvas", "1.0.0", "local", "tincture"}}
-        refute_received {:component_read, _}
+        assert_received {:row_read, {"home-canvas", "1.0.0", "local", "t"}}
+        refute_received {:row_read, _}
 
         assert {:ok, %{topic: :executions}} =
                  Sanctum.Gate.open_stream(framed(ctx, canvas), "runs.changes")
 
-        assert_received {:component_read, {"home-canvas", "1.0.0", "local", "tincture"}}
-        refute_received {:component_read, _}
+        assert_received {:row_read, {"home-canvas", "1.0.0", "local", "t"}}
+        refute_received {:row_read, _}
       end)
 
       assert [%{admission: "admitted"}, %{admission: "admitted"}] = decisions(ctx)
@@ -526,7 +525,7 @@ defmodule Sanctum.Gate.StreamsTest do
         })
 
       # Its placement reads, and is not a canvas.
-      {:ok, row} = Components.get_component(ctx, app, "1.0.0", "local", "tincture")
+      {:ok, row} = Components.get_component(ctx, app, "1.0.0", "local", "t")
       assert Components.tincture_kind(ctx, row) == {:ok, :app}
 
       for {name, subject} <- [{"feed.results", "btc"}, {"runs.changes", nil}] do
@@ -567,11 +566,11 @@ defmodule Sanctum.Gate.StreamsTest do
           "streams" => [%{"name" => "runs.changes"}]
         })
 
-      {:ok, row} = Components.get_component(ctx, refused, "1.0.0", "local", "tincture")
+      {:ok, row} = Components.get_component(ctx, refused, "1.0.0", "local", "t")
       assert Components.tincture_kind(ctx, row) == {:error, :refused}
 
       assert {:error, :not_found} =
-               Components.get_component(ctx, "nobody-installed", "1.0.0", "local", "tincture")
+               Components.get_component(ctx, "nobody-installed", "1.0.0", "local", "t")
 
       for name <- ["nobody-installed", refused],
           {stream, subject} <- [{"feed.results", "btc"}, {"runs.changes", nil}] do
@@ -628,7 +627,7 @@ defmodule Sanctum.Gate.StreamsTest do
         Arca.ControlPlane.record(:unclaimed)
       end)
 
-      refute_received {:component_read, _}
+      refute_received {:row_read, _}
     end
   end
 

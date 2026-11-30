@@ -1,0 +1,74 @@
+package test:types;
+
+world types {
+    /// A point on a page.
+    record point {
+        x: s32,
+        /// The point's name, when it has one.
+        label: option<string>,
+    }
+
+    /// A shape.
+    variant shape {
+        /// No size.
+        point,
+        /// Its radius.
+        circle(u32),
+        named(string),
+    }
+
+    /// A colour.
+    enum color {
+        red,
+        /// Not blue.
+        green,
+        blue,
+    }
+
+    /// What a key may do.
+    flags permissions {
+        read,
+        write,
+        /// Run it.
+        exec,
+    }
+
+    resource blob;
+
+    export t0: func(v: bool) -> bool;
+    export t1: func(v: s8) -> s8;
+    export t2: func(v: s16) -> s16;
+    export t3: func(v: s32) -> s32;
+    export t4: func(v: s64) -> s64;
+    export t5: func(v: u8) -> u8;
+    export t6: func(v: u16) -> u16;
+    export t7: func(v: u32) -> u32;
+    export t8: func(v: u64) -> u64;
+    export t9: func(v: f32) -> f32;
+    export t10: func(v: f64) -> f64;
+    export t11: func(v: char) -> char;
+    export t12: func(v: string) -> string;
+    export t13: func(v: list<u8>) -> list<u8>;
+    export t14: func(v: list<string>) -> list<string>;
+    export t15: func(v: tuple<string, u8>) -> tuple<string, u8>;
+    export t16: func(v: point) -> point;
+    export t17: func(v: shape) -> shape;
+    export t18: func(v: result<u32, string>) -> result<u32, string>;
+    export t19: func(v: result) -> result;
+    export t20: func(v: result<_, string>) -> result<_, string>;
+    export t21: func(v: color) -> color;
+    export t22: func(v: permissions) -> permissions;
+    export t23: func(v: option<u32>) -> option<u32>;
+    export t24: func(v: option<option<u32>>) -> option<option<u32>>;
+    export t25: func(v: option<option<option<u32>>>) -> option<option<option<u32>>>;
+    export t26: func(v: own<blob>);
+    export t27: func(v: borrow<blob>);
+    export t28: func(v: stream<u8>);
+    export t29: func(v: stream);
+    export t30: func(v: future<string>);
+    export t31: func(v: future);
+    export t32: func(v: error-context);
+    export t33: func(v: list<future<u32>>);
+    export numbers: func(v: list<u32>) -> list<u32>;
+    export deep: func(v: list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<u32>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>) -> list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<u32>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>;
+}

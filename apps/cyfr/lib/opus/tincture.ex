@@ -26,9 +26,15 @@ defmodule Opus.Tincture do
   canonical name. A
   context that has entered a guest refuses; the caller's address
   (`ctx.client_ip`) is what a public profile's per-address rate bucket is
-  charged to. Every answer is plain data or a `%Prima.Refusal{}`: the
-  surface renders it, the gate logs the call and correlates it by its own
-  request id, and this module emits the invocation's telemetry.
+  charged to.
+
+  A run that completes answers the reagent's result itself, in its JSON
+  form, whatever its case, an `err` among them: it is what the page
+  resolves with (`Prima.TinctureWire.result/1`), and nothing of the run
+  beside it is the page's. A run that broke, and every refusal of CYFR's,
+  is a `%Prima.Refusal{}`: the surface renders it, the gate logs the call
+  and correlates it by its own request id, and this module emits the
+  invocation's telemetry.
   """
 
   require Logger
@@ -37,12 +43,8 @@ defmodule Opus.Tincture do
 
   @type route :: :public | :protected
 
-  @type result :: %{
-          status: term(),
-          output: term(),
-          execution_id: String.t() | nil,
-          duration_ms: non_neg_integer() | nil
-        }
+  @typedoc "The reagent's result, in its JSON form."
+  @type result :: term()
 
   @routes [:public, :protected]
   @start [:cyfr, :opus, :tincture, :invoke, :start]
@@ -147,16 +149,9 @@ defmodule Opus.Tincture do
     finish(outcome, meta, duration_ms)
   end
 
-  defp finish({:ok, result}, meta, duration_ms) do
+  defp finish({:ok, %{output: output}}, meta, duration_ms) do
     :telemetry.execute(@stop, %{duration_ms: duration_ms}, Map.put(meta, :status, :ok))
-
-    {:ok,
-     %{
-       status: result.status,
-       output: result.output,
-       execution_id: result.metadata.execution_id,
-       duration_ms: result.metadata.duration_ms
-     }}
+    {:ok, output}
   end
 
   defp finish({:error, reason}, meta, duration_ms) do

@@ -70,15 +70,19 @@ defmodule Sanctum.Consent.SelectionFlowTest do
 
   defp publish!(ctx, name, manifest_extra) do
     manifest =
-      Map.merge(%{"name" => name, "version" => "1.0.0", "type" => "reagent"}, manifest_extra)
+      Map.merge(%{"name" => name, "version" => "1.0.0"}, manifest_extra)
 
     {:ok, component} =
-      Compendium.Registry.publish_bytes(ctx, @wasm, %{
-        name: name,
-        version: "1.0.0",
-        type: "reagent",
-        manifest: Jason.encode!(manifest)
-      })
+      Compendium.Registry.publish_bytes(
+        ctx,
+        @wasm,
+        %{
+          name: name,
+          version: "1.0.0",
+          manifest: Jason.encode!(manifest)
+        },
+        unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+      )
 
     component
   end
@@ -1391,7 +1395,7 @@ defmodule Sanctum.Consent.SelectionFlowTest do
     assert child.resources.vault.entry_id == work_id
   end
 
-  test "two roles on one catalyst carry two keys under one root", %{ctx: ctx} do
+  test "two roles on one reagent carry two keys under one root", %{ctx: ctx} do
     lenders = lenders!(ctx)
     tree!(ctx)
 

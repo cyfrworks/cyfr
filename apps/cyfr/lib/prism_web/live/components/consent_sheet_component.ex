@@ -33,9 +33,9 @@ defmodule PrismWeb.ConsentSheetComponent do
   hosts.
 
   The chosen entry's field map is shown pair by pair where a field the
-  component reads comes from an entry field of another name. Where the
+  reagent reads comes from an entry field of another name. Where the
   plan has no automatic map for the entry, the sheet asks once which of
-  the entry's fields the component reads as each of its own, the entry
+  the entry's fields the reagent reads as each of its own, the entry
   field of the same name preselected, and holds the grant — no preview,
   so nothing to confirm — until each has one. The map the person chose,
   or the head's re-sent on a re-grant, goes in the decision
@@ -54,13 +54,12 @@ defmodule PrismWeb.ConsentSheetComponent do
   A need nothing can meet offers "Paste your <provider> API key" where
   it takes an API key: the layer's credential-entry prompt, prefilled from
   the need, in front of the grant, whose sheet comes back with the new
-  entry bound. A need the component reads itself says when the entries
+  entry bound. A need the reagent reads itself says when the entries
   for its hosts are attach-only (the plan's `attach_only_held`), and,
-  with a newer version shipped, links to the Components page to update
-  it.
+  with a newer version shipped, links to the Compendium to update it.
 
   Each previewed credential is one sentence: who uses it, the entry and
-  whose it is, the account, where it may go and whether the component
+  whose it is, the account, where it may go and whether the reagent
   reads the value. Beside it, how long the binding lives — until revoked
   (preselected), five minutes, one hour, this session (until the
   earlier of the session's end and 24 hours on, named by the time it
@@ -120,14 +119,14 @@ defmodule PrismWeb.ConsentSheetComponent do
       methods beside GET and HEAD, one control narrows it to the GET and
       HEAD it asks for, named by those methods.
 
-  It never asks who may start the component: a grant is what it may reach
+  It never asks who may start the entry: a grant is what it may reach
   and use, and every run of the person's stands on it, whatever started
   it.
 
   What changed since the head (the plan's `shape_diff`) is worded against
-  the head as the person narrowed it: what the component asks for that
+  the head as the person narrowed it: what the entry asks for that
   the grant does not give, and what it no longer asks for. The person's
-  own narrowing never reads as the component widening. It is grouped by
+  own narrowing never reads as the entry widening. It is grouped by
   node, the app's own first: each dependency under its ref, one the head
   never held as "New dependency <ref>" with what it asks, and one the
   release dropped as "No longer used: <ref>" with what the head granted
@@ -543,7 +542,7 @@ defmodule PrismWeb.ConsentSheetComponent do
   end
 
   # The person's answer to the map question: which of the chosen entry's
-  # fields the component reads as one of its own.
+  # fields the reagent reads as one of its own.
   def handle_event(
         "map_field",
         %{"slot" => token, "need_field" => need_field, "entry_field" => entry_field},
@@ -1240,7 +1239,7 @@ defmodule PrismWeb.ConsentSheetComponent do
     end
   end
 
-  # The component reads the value itself: a disclose-only need, a need
+  # The reagent reads the value itself: a disclose-only need, a need
   # declaring disclosure, or the slot of a manifest declaring no needs.
   defp reads_itself?(need),
     do:
@@ -1298,6 +1297,9 @@ defmodule PrismWeb.ConsentSheetComponent do
              and binding one in the wrong chat is the easy mistake. -->
         <p :if={@plan} class="consent-sheet__subtitle text-gray-400">
           {@ref}{if assigns[:athanor_name], do: " · in #{@athanor_name}"}
+        </p>
+        <p :if={@word == "reagent"} class="text-gray-400" data-glossary="reagent">
+          {Prima.Glossary.sentence(:reagent)}
         </p>
         <p :if={@word == "tincture"} class="text-gray-400" data-glossary="tincture">
           {Prima.Glossary.sentence(:tincture)}
@@ -1428,7 +1430,7 @@ defmodule PrismWeb.ConsentSheetComponent do
           </h4>
           <p :if={@shown == []} class="consent-sheet__empty">Nothing beyond its own limits.</p>
           <p :if={component_writes?(@shown)} class="consent-sheet__warning" role="note">
-            Can rewrite this athanor's own (local) components — a rewritten component
+            Can rewrite this athanor's own (local) entries — a rewritten entry
             re-registers on the next scan and runs at the same version.
           </p>
 
@@ -1482,7 +1484,7 @@ defmodule PrismWeb.ConsentSheetComponent do
           </div>
 
           <p class="consent-sheet__note text-gray-400">
-            Vault entries are sealed at rest. A component never holds a vault entry's value
+            Vault entries are sealed at rest. A reagent never holds a vault entry's value
             unless its row says the value is disclosed to it.
           </p>
         </section>
@@ -1764,14 +1766,14 @@ defmodule PrismWeb.ConsentSheetComponent do
       <p :if={is_binary(field(@need, :newer_shipped))} class="consent-sheet__update">
         <.link
           :if={@athanor_route}
-          navigate={components_path(@athanor_route, @component)}
+          navigate={compendium_path(@athanor_route, @component)}
           data-test="grant-update"
           class="consent-sheet__link underline"
         >
           Update {@component} to {field(@need, :newer_shipped)}
         </.link>
         <span :if={!@athanor_route} data-test="grant-update">
-          Update {@component} to {field(@need, :newer_shipped)} on the Components page, in the dev view
+          Update {@component} to {field(@need, :newer_shipped)} in the Compendium, in the dev view
           (Settings, Preferences, Mode)
         </span>
       </p>
@@ -2051,10 +2053,10 @@ defmodule PrismWeb.ConsentSheetComponent do
     end
   end
 
-  defp components_path(route, component) do
+  defp compendium_path(route, component) do
     PrismWeb.Focus.path(
       route,
-      "/components?" <> URI.encode_query(%{"ref" => component, "setup" => "true"})
+      "/compendium?" <> URI.encode_query(%{"ref" => component, "setup" => "true"})
     )
   end
 
@@ -2073,7 +2075,7 @@ defmodule PrismWeb.ConsentSheetComponent do
   # One row, in the sheet's own words, every value it carries shown, with
   # the node it is for, and the home's refusal of a choice made on it.
   # A credential row is one binding in one sentence — who uses it, whose
-  # entry, the account, where its value may go and whether the component
+  # entry, the account, where its value may go and whether the reagent
   # reads it — then how long it lives, which the person chooses here.
   defp row(%{row: %{"kind" => "credential"}} = assigns) do
     choice = assigns.slot_key && Map.get(assigns.choices, assigns.slot_key)
@@ -2741,8 +2743,8 @@ defmodule PrismWeb.ConsentSheetComponent do
   defp unresolved_sentence(%{reason: "missing_release_digest", missing: ref}) when is_binary(ref),
     do: "#{ref} has no release digest. Publish it again, then try again."
 
-  # A dependency whose stored manifest does not decode: damage, never a
-  # component to install, and nothing can be granted over it.
+  # A dependency whose stored manifest does not decode: damage, never an
+  # entry to install, and nothing can be granted over it.
   defp unresolved_sentence(%{reason: "corrupt_manifest", missing: ref}) when is_binary(ref),
     do: "The dependency #{ref} is stored damaged and cannot be granted."
 
@@ -2763,7 +2765,7 @@ defmodule PrismWeb.ConsentSheetComponent do
 
   # One binding in one sentence: the app or the dependency that uses it,
   # the entry and whose it is, the account, where its value may go and
-  # whether the component reads it.
+  # whether the reagent reads it.
   defp credential_sentence(node, values) do
     name = values["name"]
     source = source_words(values["source"], node)
@@ -2821,7 +2823,7 @@ defmodule PrismWeb.ConsentSheetComponent do
 
   defp source_words(source, _node), do: to_string(source)
 
-  # The namespace that publishes a component.
+  # The namespace that publishes an entry.
   defp publisher(node) do
     case Prima.ComponentRef.parse(node || "") do
       {:ok, %{namespace: namespace}} when is_binary(namespace) -> namespace
@@ -2833,7 +2835,7 @@ defmodule PrismWeb.ConsentSheetComponent do
     if declared?(need) do
       "#{field(need, :kind)} for #{need_for(need)}" <>
         if(field(need, :required) == true, do: ", required", else: ", optional") <>
-        if(reads_itself?(need), do: "; the component reads the value itself", else: "")
+        if(reads_itself?(need), do: "; the reagent reads the value itself", else: "")
     else
       "Any entry it reads itself, optional"
     end
@@ -2900,13 +2902,13 @@ defmodule PrismWeb.ConsentSheetComponent do
 
   defp destination_label(_destination), do: ""
 
-  # A value not disclosed to the component is one CYFR attaches to the
-  # requests bound for the entry's destination, and the component never
-  # holds it.
-  defp disclosure_label(%{"disclosed" => true}), do: "The component reads the value itself."
+  # A value not disclosed to the reagent is one CYFR attaches to the
+  # requests bound for the entry's destination, and the reagent never
+  # holds it. Only a reagent's run reads a vault entry's value.
+  defp disclosure_label(%{"disclosed" => true}), do: "The reagent reads the value itself."
 
   defp disclosure_label(_not_disclosed),
-    do: "CYFR attaches the value and the component never holds it."
+    do: "CYFR attaches the value and the reagent never holds it."
 
   defp lifetime_label(%{"kind" => "standing"}), do: "until revoked"
   defp lifetime_label(%{"kind" => "until", "until" => until}), do: "until #{until}"
@@ -2983,7 +2985,7 @@ defmodule PrismWeb.ConsentSheetComponent do
   defp delta_values("native_search", _values), do: "its provider's own web search"
   defp delta_values(_capability, values), do: Enum.join(values, ", ")
 
-  # Each field the component reads and the entry field that answers it.
+  # Each field the reagent reads and the entry field that answers it.
   defp field_map_label(fields, _none) when is_map(fields) and map_size(fields) > 0 do
     fields
     |> Enum.sort()
@@ -3015,22 +3017,24 @@ defmodule PrismWeb.ConsentSheetComponent do
   defp title(_plan, word), do: "Grant this #{word}"
 
   @doc """
-  What a person calls the grant's root, `ref`: its kind's own word
-  (`tincture`, `catalyst`, …), or `component` for a reference that does
-  not read.
+  What a person calls the grant's root, `ref`: its kind's own word,
+  `reagent` for `r:`, `tincture` for `t:` and `agent` for a grant source
+  `agent:`, or `entry` for a reference that does not read.
   """
   @spec word(String.t() | nil) :: String.t()
   def word(ref) do
     case Prima.ComponentRef.parse(ref || "") do
-      {:ok, %{type: type}} -> type
-      _unreadable -> "component"
+      {:ok, %{kind: "r"}} -> "reagent"
+      {:ok, %{kind: "t"}} -> "tincture"
+      {:ok, %{kind: "agent"}} -> "agent"
+      _unreadable -> "entry"
     end
   end
 
   defp choice_class(true), do: "consent-sheet__choice consent-sheet__choice--selected"
   defp choice_class(_unselected), do: "consent-sheet__choice"
 
-  # A components/ write grant is code-mutation power on the local
+  # An entries/ write grant is code-mutation power on the local
   # namespace (pulled publishers are refused at the storage boundary) —
   # said in the sheet, so the operator grants it knowingly.
   defp component_writes?(shown) do
@@ -3041,7 +3045,7 @@ defmodule PrismWeb.ConsentSheetComponent do
 
         acc or
           (Enum.any?(actions, &(&1 in ["write", "append", "delete"])) and
-             Enum.any?(paths, &(&1 == "*" or String.starts_with?(&1, "components"))))
+             Enum.any?(paths, &(&1 == "*" or String.starts_with?(&1, "entries"))))
     end
   end
 
@@ -3066,7 +3070,7 @@ defmodule PrismWeb.ConsentSheetComponent do
     unmet == [] or not Enum.all?(unmet, &connectable?/1)
   end
 
-  # The actions the plan's catalysts declare they ask about, in the plan's
+  # The actions the plan's reagents declare they ask about, in the plan's
   # order: the app's own first, then each dependency's under its name.
   defp asks(nil), do: []
   defp asks(plan), do: plan[:asks] || []

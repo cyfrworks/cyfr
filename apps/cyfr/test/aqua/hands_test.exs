@@ -2,97 +2,149 @@
 # Copyright 2026 CYFR Works Inc.
 
 defmodule Aqua.HandsTest do
-  # The host's copy of the guest's virtual-tool contract, held to the one
-  # fixture the guest's own tests run (`virtual_tools.json` beside
-  # `tools.rs`): every virtual call builds the catalyst request the guest
-  # builds, and every catalyst request names the virtual actions the
-  # guest's guard would judge it as.
+  # Each hand as its reagent's call, both ways: every virtual call builds
+  # the call of the files 1.0.0 or http 2.0.0 function the case names, and
+  # every such call is decided as the virtual actions it is (`canonical`),
+  # a call no hand makes as none. What the model reads of an http body is
+  # its text.
   use ExUnit.Case, async: true
 
   alias Aqua.Hands
 
-  @fixture Path.expand("../support/fixtures/hands_cases.json", __DIR__)
+  @files Hands.reagent_for("files")
+  @http Hands.reagent_for("http")
 
-  defp fixture, do: @fixture |> File.read!() |> Jason.decode!()
+  # `{tool, action, args}` (nil for a call only read back), the reagent,
+  # its call, and the canonical operations the call is.
+  @cases [
+    {{"files", "read", %{"path" => "a.md", "start_line" => 1, "end_line" => 5}}, @files,
+     {"api#read-lines", %{"path" => "a.md", "start-line" => 1, "end-line" => 5}}, ["files.read"]},
+    {{"files", "read", %{"path" => "a.md"}}, @files, {"api#read-lines", %{"path" => "a.md"}},
+     ["files.read"]},
+    {{"files", "write", %{"path" => "a.md", "content" => "x"}}, @files,
+     {"api#write-text", %{"path" => "a.md", "content" => "x"}}, ["files.write"]},
+    {{"files", "edit",
+      %{
+        "path" => "a.md",
+        "edits" => [%{"action" => "replace", "start" => 1, "end" => 1, "content" => "y"}]
+      }}, @files,
+     {"api#edit",
+      %{
+        "path" => "a.md",
+        "edits" => [%{"action" => "replace", "start" => 1, "end" => 1, "content" => "y"}]
+      }}, ["files.edit"]},
+    {{"files", "search", %{"base_path" => "src", "pattern" => "*.md"}}, @files,
+     {"api#search", %{"base-path" => "src", "pattern" => "*.md"}}, ["files.search"]},
+    {{"files", "search", %{}}, @files, {"api#search", %{"base-path" => ".", "pattern" => "*"}},
+     ["files.search"]},
+    {{"files", "grep", %{"path" => "lib", "pattern" => "todo", "include" => "*.ex"}}, @files,
+     {"api#grep", %{"path" => "lib", "pattern" => "todo", "include" => "*.ex"}}, ["files.grep"]},
+    {{"files", "tree", %{"path" => "src", "depth" => 2}}, @files,
+     {"api#tree", %{"path" => "src", "depth" => 2}}, ["files.tree"]},
+    {{"files", "list", %{"path" => "src"}}, @files, {"api#list", %{"path" => "src"}},
+     ["files.list"]},
+    {{"files", "delete", %{"path" => "a.md"}}, @files, {"api#delete", %{"path" => "a.md"}},
+     ["files.delete"]},
+    {{"storage", "write", %{"key" => "k", "value" => %{"a" => 1}}}, @files,
+     {"api#write-text", %{"path" => "data/storage/k.json", "content" => "{\n  \"a\": 1\n}"}},
+     ["storage.write"]},
+    {{"storage", "read", %{"key" => "k"}}, @files,
+     {"api#read-lines", %{"path" => "data/storage/k.json"}}, ["storage.read"]},
+    {{"storage", "list", %{"key" => ""}}, @files,
+     {"api#tree", %{"path" => "data/storage", "depth" => 2}}, ["storage.list"]},
+    {{"storage", "list", %{"key" => "notes"}}, @files,
+     {"api#tree", %{"path" => "data/storage/notes", "depth" => 2}}, ["storage.list"]},
+    {{"storage", "delete", %{"key" => "k"}}, @files,
+     {"api#delete", %{"path" => "data/storage/k.json"}}, ["storage.delete"]},
+    {{"http", "read", %{"url" => "https://example.com"}}, @http,
+     {"api#read", %{"url" => "https://example.com"}}, ["http.read"]},
+    {{"http", "links", %{"url" => "https://example.com", "max" => 10}}, @http,
+     {"api#links", %{"url" => "https://example.com", "max" => 10}}, ["http.links"]},
+    {{"http", "metadata", %{"url" => "https://example.com"}}, @http,
+     {"api#metadata", %{"url" => "https://example.com"}}, ["http.metadata"]},
+    {{"http", "head", %{"url" => "https://example.com"}}, @http,
+     {"api#head", %{"url" => "https://example.com"}}, ["http.head"]},
+    {{"http", "get", %{"url" => "https://example.com", "headers" => %{"Accept" => "text/html"}}},
+     @http,
+     {"api#fetch",
+      %{
+        "url" => "https://example.com",
+        "method" => "get",
+        "headers" => [["Accept", "text/html"]]
+      }}, ["http.get"]},
+    {{"http", "post", %{"url" => "https://example.com", "body" => "hello"}}, @http,
+     {"api#fetch", %{"url" => "https://example.com", "method" => "post", "body" => "aGVsbG8="}},
+     ["http.post"]},
+    {{"http", "put", %{"url" => "https://example.com", "body" => "é"}}, @http,
+     {"api#fetch", %{"url" => "https://example.com", "method" => "put", "body" => "w6k="}},
+     ["http.put"]},
+    {{"http", "patch", %{"url" => "https://example.com"}}, @http,
+     {"api#fetch", %{"url" => "https://example.com", "method" => "patch"}}, ["http.patch"]},
+    {{"http", "options", %{"url" => "https://example.com"}}, @http,
+     {"api#fetch", %{"url" => "https://example.com", "method" => "options"}}, ["http.options"]},
+    {{"http", "delete", %{"url" => "https://example.com"}}, @http,
+     {"api#fetch", %{"url" => "https://example.com", "method" => "delete"}}, ["http.delete"]},
+    # Read back only: what a call made outside the hands is decided as.
+    {nil, @files, {"api#list", %{"path" => "data/storage/notes"}}, ["storage.list"]},
+    {nil, @files, {"api#delete", %{"path" => "data/storage/k.json"}}, ["storage.delete"]},
+    {nil, @files, {"api#write-text", %{"path" => "data/storage/k.json", "content" => "\"v\""}},
+     ["storage.write"]},
+    {nil, @files, {"api#edit", %{"path" => "data/storage/k.json", "edits" => []}}, []},
+    {nil, @files, {"api#read-text", %{"path" => "a.md"}}, []},
+    {nil, @files, {"api#append", %{"path" => "a.md", "content" => "eA=="}}, []},
+    {nil, @http, {"api#fetch", %{"url" => "https://example.com"}}, ["http.get"]},
+    # A body that is not text, and one that is not base64, no hand sends.
+    {nil, @http, {"api#fetch", %{"url" => "https://x", "method" => "post", "body" => "/w=="}},
+     []},
+    {nil, @http, {"api#fetch", %{"url" => "https://x", "method" => "post", "body" => "%%"}}, []},
+    {nil, @http, {"api#fetch", %{"url" => "https://x", "method" => "trace"}}, []},
+    {nil, @http, {"read", %{"url" => "https://x"}}, []}
+  ]
 
-  test "the shared fixture holds on both directions" do
-    cases = fixture()
-    assert length(cases) > 20
-
-    for case <- cases do
-      canonical =
-        case Hands.canonical(case["catalyst"], case["input"]) do
+  test "every hand is its reagent's call, and every such call is decided as its hand" do
+    for {hand, reagent, {function, args}, canonical} <- @cases do
+      decided =
+        case Hands.canonical(reagent, function, args) do
           {:ok, ops} -> Enum.map(ops, &"#{&1.tool}.#{&1.action}")
           {:error, _} -> []
         end
 
-      assert canonical == case["canonical"], "reverse of #{inspect(case["input"])}"
+      assert decided == canonical, "#{function} #{inspect(args)}"
 
-      unless case["reverse_only"] do
-        assert {:ok, %{catalyst: catalyst, input: input}} =
-                 Hands.child_call(case["tool"], case["action"], case["args"])
+      with {tool, action, hand_args} <- hand do
+        assert {:ok, %{reagent: ^reagent, call: call}} = Hands.child_call(tool, action, hand_args)
+        assert call == %{"function" => function, "args" => args}, "#{tool}.#{action}"
 
-        assert catalyst == case["catalyst"], "#{case["tool"]}.#{case["action"]}"
-        assert input == case["input"], "#{case["tool"]}.#{case["action"]}"
+        # And the call it is decided as builds the same call again.
+        {:ok, [%{tool: ^tool, action: ^action, args: canonical_args} | _]} =
+          Hands.canonical(reagent, function, args)
+
+        assert Hands.child_call(tool, action, canonical_args) ==
+                 {:ok, %{reagent: reagent, call: call}}
       end
     end
   end
 
-  test "a canonical operation carries the virtual tool's own args" do
-    assert {:ok, [%{tool: "files", action: "delete", args: %{"path" => "a.md"}}]} =
-             Hands.canonical("catalyst:local.files", %{
-               "action" => "delete",
-               "path" => "a.md"
-             })
-
-    assert {:ok,
-            [%{tool: "storage", action: "write", args: %{"key" => "k", "value" => %{"a" => 1}}}]} =
-             Hands.canonical("catalyst:local.files:0.5.2", %{
-               "action" => "write_text",
-               "path" => "data/storage/k.json",
-               "content" => ~s({"a": 1})
-             })
-
-    assert {:ok, [%{tool: "http", action: "post", args: %{"url" => "http://x", "body" => "b"}}]} =
-             Hands.canonical("catalyst:local.http", %{
-               "operation" => "fetch",
-               "params" => %{"url" => "http://x", "method" => "POST", "body" => "b"}
-             })
-
-    # And round-trips through the child call.
-    assert {:ok, %{input: %{"action" => "delete", "path" => "data/storage/k.json"}}} =
-             Hands.child_call("storage", "delete", %{"key" => "k"})
+  test "the reagents are the virtual tools' own, files for files and storage, http for http" do
+    assert @files == "r:local.files"
+    assert @http == "r:local.http"
+    assert Hands.reagent_for("storage") == @files
   end
 
-  test "references are judged at name level, and only a hand's catalyst is a hand" do
-    assert Hands.name_level("catalyst:local.files:0.5.2") == "catalyst:local.files"
-    assert Hands.name_level("catalyst:local.files") == "catalyst:local.files"
-    assert Hands.hand_catalyst?("catalyst:local.files:0.5.2")
-    refute Hands.hand_catalyst?("formula:local.other")
-    assert {:error, :not_virtual} = Hands.canonical("formula:local.other", %{})
-  end
-
-  test "a hand is decided by its reference, whatever spelling names it" do
-    assert Hands.name_level("c:local.files:0.5.2") == "catalyst:local.files"
-    assert Hands.hand_catalyst?("c:local.files:0.5.2")
-    assert Hands.hand_catalyst?("c:local.http")
-
-    assert {:ok, [%{tool: "files", action: "read", args: %{"path" => "notes/a.md"}}]} =
-             Hands.canonical("c:local.files:0.5.2", %{
-               "action" => "read_lines",
-               "path" => "notes/a.md"
-             })
-
-    assert {:ok, [%{tool: "http", action: "get"}]} =
-             Hands.canonical("c:local.http", %{
-               "operation" => "fetch",
-               "params" => %{"url" => "https://example.com", "method" => "GET"}
-             })
+  test "references are judged at name level, and only a hand's reagent is a hand" do
+    assert Hands.name_level("r:local.files:1.0.0") == "r:local.files"
+    assert Hands.name_level("r:local.files") == "r:local.files"
+    assert Hands.hand_reagent?("r:local.files:1.0.0")
+    assert Hands.hand_reagent?("r:local.http")
+    refute Hands.hand_reagent?("r:local.other")
+    refute Hands.hand_reagent?("t:local.files")
+    assert {:error, :not_virtual} = Hands.canonical("r:local.other", "api#read-lines", %{})
 
     # A string that is no reference names no hand.
     assert Hands.name_level("local.files") == nil
-    refute Hands.hand_catalyst?("local.files")
-    assert {:error, :not_virtual} = Hands.canonical("local.files", %{"action" => "read_lines"})
+    refute Hands.hand_reagent?("local.files")
+    refute Hands.hand_reagent?("catalyst:local.files")
+    assert {:error, :not_virtual} = Hands.canonical("local.files", "api#read-lines", %{})
   end
 
   test "a files call inside the storage boundary is the storage operation" do
@@ -109,6 +161,39 @@ defmodule Aqua.HandsTest do
              Hands.canonical_files("grep", %{"path" => "data/storage", "pattern" => "x"})
   end
 
+  test "an entry's source is the source tool's, never the files reagent's" do
+    assert {:ok, %{tool: "source", action: "write"}} =
+             Hands.canonical_files("write", %{"path" => "entries/local/r/x/1.0.0/src/lib.rs"})
+
+    assert {:ok, %{tool: "source", action: "list"}} =
+             Hands.canonical_files("list", %{"path" => "entries"})
+  end
+
+  test "the model reads an http method's body as text, and a body that is not text as base64" do
+    response = %{
+      "status" => 200,
+      "content-type" => "text/plain",
+      "headers" => [],
+      "truncated" => false
+    }
+
+    assert Hands.answer("http", "get", %{"ok" => Map.put(response, "body", "aGVsbG8=")}) ==
+             %{"ok" => Map.put(response, "body", "hello")}
+
+    assert Hands.answer("http", "post", %{"ok" => Map.put(response, "body", "/w==")}) ==
+             %{"ok" => Map.merge(response, %{"body" => "/w==", "body-encoding" => "base64"})}
+
+    # A failure, a page read and a files answer are the reagent's as they are.
+    assert Hands.answer("http", "get", %{"err" => %{"status" => 404}}) ==
+             %{"err" => %{"status" => 404}}
+
+    page = %{"ok" => %{"url" => "u", "title" => "t", "content" => "c", "word-count" => 1}}
+    assert Hands.answer("http", "read", page) == page
+
+    assert Hands.answer("files", "read", %{"ok" => %{"body" => "aGVsbG8="}}) ==
+             %{"ok" => %{"body" => "aGVsbG8="}}
+  end
+
   test "request_setup.open builds no child call" do
     assert {:error, _} = Hands.child_call("request_setup", "open", %{})
   end
@@ -116,14 +201,12 @@ end
 
 defmodule Aqua.HandsLaunchAccountsTest do
   # What a turn reads, once, of the accounts its launches may name: each
-  # app whose own default profile binds named accounts, with the names,
-  # never an entry, its id or a value.
+  # reagent whose own default profile binds named accounts, with the
+  # names, never a vault entry, its id or a value.
   use ExUnit.Case, async: false
 
   alias Aqua.Hands
   alias Sanctum.Consent.{Commit, Plan}
-
-  @wasm Cyfr.Test.Guests.wasm(:reagent)
 
   setup tags do
     Arca.Cache.init()
@@ -148,9 +231,6 @@ defmodule Aqua.HandsLaunchAccountsTest do
 
   defp app!(ctx, name, accounts) do
     manifest = %{
-      "name" => name,
-      "version" => "1.0.0",
-      "type" => "reagent",
       "needs" => %{
         "api_key" => %{
           "type" => "api_key:example.com",
@@ -162,13 +242,13 @@ defmodule Aqua.HandsLaunchAccountsTest do
       "caps" => %{"egress" => %{"domains" => ["api.example.com"]}}
     }
 
-    {:ok, _component} =
-      Compendium.Registry.publish_bytes(ctx, @wasm, %{
-        name: name,
-        version: "1.0.0",
-        type: "reagent",
-        manifest: Jason.encode!(manifest)
-      })
+    {:ok, _entry} =
+      Compendium.Registry.publish_bytes(
+        ctx,
+        Cyfr.Test.Guests.wasm(:reagent),
+        %{name: name, version: "1.0.0", manifest: Jason.encode!(manifest)},
+        unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+      )
 
     entry = fn label ->
       {:ok, view} =
@@ -184,7 +264,7 @@ defmodule Aqua.HandsLaunchAccountsTest do
       view
     end
 
-    ref = "reagent:local." <> name
+    ref = "r:local." <> name
 
     bindings =
       [%{need: "api_key", entry_id: entry.("default").id}] ++
@@ -206,7 +286,7 @@ defmodule Aqua.HandsLaunchAccountsTest do
     ref
   end
 
-  test "each app whose own profile binds named accounts, with the names, by reference", %{
+  test "each reagent whose own profile binds named accounts, with the names, by reference", %{
     ctx: ctx
   } do
     mailer = app!(ctx, "hands-mailer", ["Work", "Personal"])
@@ -240,7 +320,7 @@ defmodule Aqua.HandsLaunchAccountsTest do
   end
 
   @tag :capture_log
-  test "a read that fails keeps the declared description, never that no app binds an account",
+  test "a read that fails keeps the declared description, never that no reagent binds an account",
        %{ctx: ctx} do
     _app = app!(ctx, "hands-unread", ["Work"])
     Arca.Repo.query!("ALTER TABLE profiles RENAME TO profiles_unavailable")
@@ -253,8 +333,8 @@ defmodule Aqua.HandsLaunchAccountsTest do
       |> Enum.find(&(&1["name"] == "execution"))
       |> get_in(["parameters", "properties", "connection", "description"])
 
-    refute description =~ "No app binds a named account"
-    refute description =~ "Apps with named accounts"
+    refute description =~ "No reagent binds a named account"
+    refute description =~ "Reagents with named accounts"
     assert description =~ "a run started outside a chain asks its profile's own calls for it"
   end
 end

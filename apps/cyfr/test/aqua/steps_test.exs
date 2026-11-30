@@ -72,7 +72,7 @@ defmodule Aqua.StepsTest do
     assert Steps.sentence("workspace", "open") == "Opened a workspace thread"
     assert Steps.sentence("workspace", "report") == "Reported back to the daily thread"
     assert Steps.sentence("thread", "post") == "Posted in the thread"
-    assert Steps.sentence("execution", "run") == "Ran an app"
+    assert Steps.sentence("execution", "run") == "Ran a reagent"
     assert Steps.sentence("http", "post") == "Sent a request on the web"
     assert Steps.sentence("server:anything", "say_hello") == "Used a tool"
     assert Steps.sentence(nil, nil) == "Used a tool"
@@ -85,7 +85,7 @@ defmodule Aqua.StepsTest do
     [read, model] =
       steps!(ctx, first, [
         %{tool: "files", action: "read", outcome: "ok"},
-        %{kind: "model", tool: "catalyst:local.claude", action: "chat", outcome: "ok"}
+        %{kind: "model", tool: "r:local.openai:2.0.0", action: "chat", outcome: "ok"}
       ])
 
     second = turn!(ctx, thread)
@@ -101,7 +101,7 @@ defmodule Aqua.StepsTest do
     refute model in Enum.map(steps, & &1.id)
 
     assert [
-             %{id: ^launched, sentence: "Ran an app", status: :failed},
+             %{id: ^launched, sentence: "Ran a reagent", status: :failed},
              %{id: ^running, sentence: "Read a page on the web", status: :running},
              %{id: ^denied, sentence: "Deleted a file", status: :refused},
              %{id: ^read, sentence: "Read a file", status: :done, turn: turn_id}
@@ -126,7 +126,7 @@ defmodule Aqua.StepsTest do
     [launch, listed, shown, read] =
       steps!(ctx, turn, [
         %{kind: "launch", purpose: "page", tool: "execution", action: "run", outcome: "ok"},
-        %{purpose: "page", tool: "component", action: "list", outcome: "denied"},
+        %{purpose: "page", tool: "entry", action: "list", outcome: "denied"},
         %{kind: "ui", purpose: "page", tool: "ui", action: "show"},
         %{tool: "files", action: "read", outcome: "ok"}
       ])
@@ -140,7 +140,7 @@ defmodule Aqua.StepsTest do
                 status: :running
               },
               %{id: ^listed, sentence: "The page used a tool", status: :refused},
-              %{id: ^launch, sentence: "The page ran an app", status: :done}
+              %{id: ^launch, sentence: "The page ran a reagent", status: :done}
             ]} = Aqua.steps(ctx, thread.id)
 
     assert Steps.sentence("notes", "keep", "page") == "The page kept a note"
@@ -246,7 +246,7 @@ defmodule Aqua.StepsTest do
           author: Prima.Author.agent(),
           sent_by: "aqua",
           kind: "page_call",
-          content: "component.list",
+          content: "entry.list",
           client_id: Prima.UUID7.generate_id("pgc")
         },
         turn: %{agent: "aqua", requested_by: ctx.user_id, origin: :interactive}
@@ -344,7 +344,7 @@ defmodule Aqua.StepsTest do
         steps!(ctx, turn, [
           %{tool: "files", action: "read", outcome: "ok"},
           %{tool: "files", action: "search", outcome: nil},
-          %{kind: "model", tool: "catalyst:local.claude", action: "chat", outcome: nil}
+          %{kind: "model", tool: "r:local.openai:2.0.0", action: "chat", outcome: nil}
         ])
 
       assert {:ok, [%{agent: "aqua", sentence: "Searched the files", status: :running, at: at}]} =

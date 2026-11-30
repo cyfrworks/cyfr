@@ -537,7 +537,7 @@ defmodule Sanctum.Gate.ProviderTest do
         Arca.Test.UnitFixtures.tenant_component!(ctx, "r", "local", name, "1.0.0",
           manifest:
             Map.merge(%{"name" => name, "version" => "1.0.0", "publisher" => "local"}, extra),
-          wasm: Cyfr.Test.Guests.wasm("r")
+          wasm: Cyfr.Test.Guests.wasm(:reagent)
         )
 
       {:ok, _row} = Compendium.Registry.register_from_arca(ctx, unit)

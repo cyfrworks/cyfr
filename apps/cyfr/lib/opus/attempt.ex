@@ -587,7 +587,11 @@ defmodule Opus.Attempt do
   """
   @spec call(String.t(), caller(), op()) :: term()
   def call(execution_id, caller, op) when is_binary(execution_id) and is_map(caller) do
-    call(execution_id, {:call, caller, op})
+    GenServer.call(via(execution_id), {:call, caller, op}, :infinity)
+  catch
+    # No process holds the attempt here: its row ended under the caller's
+    # claim (`ended?/1`), or the claim is gone.
+    :exit, _reason -> {:error, gone(caller)}
   end
 
   @typedoc """

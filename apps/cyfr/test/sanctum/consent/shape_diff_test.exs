@@ -27,17 +27,20 @@ defmodule Sanctum.Consent.ShapeDiffTest do
     ctx = Sanctum.TestContext.local()
 
     {:ok, _} =
-      Compendium.Registry.publish_bytes(ctx, @wasm, %{
-        name: "diffed",
-        version: "1.0.0",
-        type: "reagent",
-        manifest:
-          Jason.encode!(%{
-            "name" => "diffed",
-            "version" => "1.0.0",
-            "type" => "reagent"
-          })
-      })
+      Compendium.Registry.publish_bytes(
+        ctx,
+        @wasm,
+        %{
+          name: "diffed",
+          version: "1.0.0",
+          manifest:
+            Jason.encode!(%{
+              "name" => "diffed",
+              "version" => "1.0.0"
+            })
+        },
+        unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+      )
 
     {:ok, ctx: ctx}
   end
@@ -68,18 +71,21 @@ defmodule Sanctum.Consent.ShapeDiffTest do
   # version with the wanted caps is how a test moves the live shape.
   defp publish_live!(ctx, version, caps) do
     {:ok, _} =
-      Compendium.Registry.publish_bytes(ctx, @wasm, %{
-        name: "diffed",
-        version: version,
-        type: "reagent",
-        manifest:
-          Jason.encode!(%{
-            "name" => "diffed",
-            "version" => version,
-            "type" => "reagent",
-            "caps" => caps
-          })
-      })
+      Compendium.Registry.publish_bytes(
+        ctx,
+        @wasm,
+        %{
+          name: "diffed",
+          version: version,
+          manifest:
+            Jason.encode!(%{
+              "name" => "diffed",
+              "version" => version,
+              "caps" => caps
+            })
+        },
+        unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+      )
 
     :ok
   end
@@ -168,50 +174,56 @@ defmodule Sanctum.Consent.ShapeDiffTest do
 
     defp publish_app!(ctx, version, host, values) do
       {:ok, _} =
-        Compendium.Registry.publish_bytes(ctx, @wasm, %{
-          name: "diffed-app",
-          version: version,
-          type: "reagent",
-          manifest:
-            Jason.encode!(%{
-              "name" => "diffed-app",
-              "version" => version,
-              "type" => "reagent",
-              "dependencies" => %{"static" => [%{"ref" => @dep}]},
-              "provides" => %{
-                @dep => %{
-                  "database" => %{"destination" => %{"hosts" => [host]}, "values" => values}
+        Compendium.Registry.publish_bytes(
+          ctx,
+          @wasm,
+          %{
+            name: "diffed-app",
+            version: version,
+            manifest:
+              Jason.encode!(%{
+                "name" => "diffed-app",
+                "version" => version,
+                "dependencies" => %{"static" => [%{"ref" => @dep}]},
+                "provides" => %{
+                  @dep => %{
+                    "database" => %{"destination" => %{"hosts" => [host]}, "values" => values}
+                  }
                 }
-              }
-            })
-        })
+              })
+          },
+          unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+        )
 
       Arca.Cache.delete_match(:_)
     end
 
     setup %{ctx: ctx} do
       {:ok, _} =
-        Compendium.Registry.publish_bytes(ctx, @wasm, %{
-          name: "diffed-db",
-          version: "1.0.0",
-          type: "reagent",
-          manifest:
-            Jason.encode!(%{
-              "name" => "diffed-db",
-              "version" => "1.0.0",
-              "type" => "reagent",
-              "needs" => %{
-                "database" => %{
-                  "type" => "api_key:supabase.co",
-                  "hosts" => ["*.supabase.co"],
-                  "reason" => "to reach the database",
-                  "fields" => ["anon_key"],
-                  "attach" => %{"in" => "header", "name" => "apikey", "template" => "{value}"}
-                }
-              },
-              "caps" => %{"egress" => %{"domains" => ["*.supabase.co"]}}
-            })
-        })
+        Compendium.Registry.publish_bytes(
+          ctx,
+          @wasm,
+          %{
+            name: "diffed-db",
+            version: "1.0.0",
+            manifest:
+              Jason.encode!(%{
+                "name" => "diffed-db",
+                "version" => "1.0.0",
+                "needs" => %{
+                  "database" => %{
+                    "type" => "api_key:supabase.co",
+                    "hosts" => ["*.supabase.co"],
+                    "reason" => "to reach the database",
+                    "fields" => ["anon_key"],
+                    "attach" => %{"in" => "header", "name" => "apikey", "template" => "{value}"}
+                  }
+                },
+                "caps" => %{"egress" => %{"domains" => ["*.supabase.co"]}}
+              })
+          },
+          unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+        )
 
       :ok
     end
@@ -263,15 +275,16 @@ defmodule Sanctum.Consent.ShapeDiffTest do
 
     defp publish_reagent!(ctx, name, version, manifest) do
       {:ok, _} =
-        Compendium.Registry.publish_bytes(ctx, @wasm, %{
-          name: name,
-          version: version,
-          type: "reagent",
-          manifest:
-            Jason.encode!(
-              Map.merge(manifest, %{"name" => name, "version" => version, "type" => "reagent"})
-            )
-        })
+        Compendium.Registry.publish_bytes(
+          ctx,
+          @wasm,
+          %{
+            name: name,
+            version: version,
+            manifest: Jason.encode!(Map.merge(manifest, %{"name" => name, "version" => version}))
+          },
+          unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+        )
 
       Arca.Cache.delete_match(:_)
     end

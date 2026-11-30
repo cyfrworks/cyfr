@@ -17,7 +17,7 @@ defmodule PrismWeb.EnforcementsLiveTest do
   end
 
   defp filter(view, params) do
-    defaults = %{"event_type" => "", "decision" => "", "component" => ""}
+    defaults = %{"event_type" => "", "decision" => "", "entry" => ""}
     render_change(view, "filter", Map.merge(defaults, params))
   end
 
@@ -28,31 +28,31 @@ defmodule PrismWeb.EnforcementsLiveTest do
     filter(view, %{"decision" => "denied"})
     assert settled_render(view) =~ "Enforcements"
 
-    filter(view, %{"component" => "catalyst:local.http"})
+    filter(view, %{"entry" => "r:local.http"})
     assert settled_render(view) =~ "Enforcements"
   end
 
   test "a filtered path is a real query string", %{view: view} do
-    filter(view, %{"decision" => "denied", "component" => "catalyst:local.http"})
+    filter(view, %{"decision" => "denied", "entry" => "r:local.http"})
 
     path = assert_patch(view)
     assert path =~ "/enforcements?"
 
     assert URI.decode_query(URI.parse(path).query) == %{
              "decision" => "denied",
-             "component" => "catalyst:local.http"
+             "entry" => "r:local.http"
            }
 
     settled_render(view)
   end
 
-  test "a component name with characters that need escaping survives", %{view: view} do
+  test "an entry's name with characters that need escaping survives", %{view: view} do
     # The reason to encode rather than interpolate: a ref carries `:` and a
     # `.`, and a filter value is free text.
-    filter(view, %{"component" => "catalyst:local.a b&c"})
+    filter(view, %{"entry" => "r:local.a b&c"})
 
     path = assert_patch(view)
-    assert URI.decode_query(URI.parse(path).query)["component"] == "catalyst:local.a b&c"
+    assert URI.decode_query(URI.parse(path).query)["entry"] == "r:local.a b&c"
     settled_render(view)
   end
 
@@ -98,8 +98,7 @@ defmodule PrismWeb.EnforcementsLiveTest do
         user_id: "user_enforcements",
         timestamp: DateTime.utc_now(),
         event_type: "policy_consultation",
-        component_ref: "formula:local.enforced-fixture:0.1.0",
-        component_type: "formula",
+        entry_ref: "r:local.enforced-fixture:0.1.0",
         decision: "allowed",
         decision_reason: "the row under test"
       })
@@ -107,7 +106,7 @@ defmodule PrismWeb.EnforcementsLiveTest do
     {view, _html} = mount_athanor(conn, "/enforcements")
 
     assert {:error, {:live_redirect, %{to: path}}} =
-             view |> element("tbody tr", "formula:local.enforced-fixture") |> render_click()
+             view |> element("tbody tr", "r:local.enforced-fixture") |> render_click()
 
     {:ok, activities, _html} = live(conn, path)
     html = settled_render(activities)

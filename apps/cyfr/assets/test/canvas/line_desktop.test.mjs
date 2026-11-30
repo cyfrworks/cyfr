@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-// The shipped line desktop (seed/components/tinctures/local/line): its page
+// The shipped line desktop (seed/entries/local/t/line): its page
 // run as the browser runs it, in a context of its own, against a stand-in
 // for window.cyfr and the few parts of the document it touches.
 
@@ -10,119 +10,10 @@ import {readFileSync} from "node:fs"
 import {describe, test} from "node:test"
 import vm from "node:vm"
 
-const VERSION = new URL("../../../../../seed/components/tinctures/local/line/0.1.0/", import.meta.url)
-const source = readFileSync(new URL("app.js", VERSION), "utf8")
-
-// The browser keeps six connections to one host over plain HTTP, and each
-// stream the page has asked for holds one until it answers and is closed.
-const MAX_OPEN = 5
-
-const settle = () => new Promise((resolve) => setImmediate(resolve))
-
-// The page at 1024 pixels wide (the carried screen), with a stand-in SDK
-// whose stream opens wait until the test answers them.
-function page() {
-  const opens = []
-  const handlers = {}
-  const element = () => ({
-    innerHTML: "",
-    dataset: {},
-    style: {setProperty() {}},
-    classList: {add() {}, remove() {}, toggle() {}},
-    getBoundingClientRect: () => ({left: 0, top: 0, right: 1024, bottom: 600, width: 1024, height: 600})
-  })
-  const parts = {"#near": element(), "#far": element(), "#frame": element()}
-  const cyfr = {
-    desktop: {prefs: {document: {}, revision: 0}, appearance: {mode: "light"}, person: {name: "Noor"}},
-    on(event, handler) {
-      handlers[event] = handler
-    },
-    stream(name, subject) {
-      return new Promise((resolve, reject) => {
-        const open = {name, subject, closed: false}
-        open.answer = () =>
-          resolve({
-            closed: new Promise((ended) => (open.end = ended)),
-            close() {
-              open.closed = true
-              open.end()
-            }
-          })
-        open.refuse = (error) => reject(error)
-        opens.push(open)
-      })
-    },
-    ready() {},
-    prefs: () => new Promise(() => {}),
-    press: () => new Promise(() => {})
-  }
-  const context = {
-    cyfr,
-    innerWidth: 1024,
-    innerHeight: 600,
-    document: {
-      documentElement: element(),
-      activeElement: null,
-      querySelector: (selector) => parts[selector] || null,
-      querySelectorAll: () => [],
-      addEventListener() {}
-    },
-    addEventListener() {},
-    matchMedia: () => ({matches: true}),
-    requestAnimationFrame: (fn) => setImmediate(fn),
-    setTimeout: (fn) => setImmediate(fn),
-    clearTimeout() {},
-    setInterval: () => 0,
-    clearInterval() {},
-    CSS: {escape: (s) => s}
-  }
-  context.window = context
-  vm.runInNewContext(source, context)
-  const held = () => opens.filter((o) => !o.closed).length
-  const asked = (name, subject = null) => opens.filter((o) => o.name === name && o.subject === subject)
-  return {opens, handlers, held, asked}
-}
-
-test("pending_stream_replacement_stays_within_five", async () => {
-  const {opens, handlers, held, asked} = page()
-  for (let i = 0; i < 20; i++) await settle()
-
-  // The carried screen's widgets read five streams; none of them answers.
-  assert.deepEqual(opens.map((o) => o.subject ?? o.name).sort(), [
-    "activity.changes",
-    "attention.changes",
-    "runs.changes",
-    "schedules.changes",
-    "weather"
-  ])
-
-  // The person turns Weather off and Threads on while every open still
-  // waits: the weather's request cannot be called back, so Threads waits
-  // for its connection.
-  handlers.desktop({
-    prefs: {
-      document: {widgets: {weather: {on: true, carried: false}, threads: {on: true, carried: true}}},
-      revision: 1
-    }
-  })
-  for (let i = 0; i < 20; i++) await settle()
-  assert.equal(held(), MAX_OPEN)
-  assert.equal(asked("threads.changes").length, 0)
-
-  // The weather's open answers: the page closes it at once, and only then
-  // asks for Threads.
-  const [weather] = asked("feed.results", "weather")
-  weather.answer()
-  for (let i = 0; i < 20; i++) await settle()
-  assert.equal(weather.closed, true)
-  assert.equal(asked("threads.changes").length, 1)
-  assert.equal(held(), MAX_OPEN)
-})
-
-// 0.2.0: every declared stream open at once on the frame's one connection,
-// each held by the delivery contract, and Retry on a failed run.
-const NEXT = new URL("../../../../../seed/components/tinctures/local/line/0.2.0/", import.meta.url)
-const MANIFEST = JSON.parse(readFileSync(new URL("cyfr-manifest.json", NEXT), "utf8"))
+// Every declared stream opens at once on the frame's one connection, each
+// held by the delivery contract.
+const VERSION = new URL("../../../../../seed/entries/local/t/line/0.4.0/", import.meta.url)
+const MANIFEST = JSON.parse(readFileSync(new URL("cyfr-manifest.json", VERSION), "utf8"))
 const DECLARED = [
   ...MANIFEST.tincture.desktop.data,
   ...MANIFEST.tincture.desktop.feeds.map((name) => `feed:${name}`)
@@ -143,7 +34,7 @@ const unescape = (s) =>
 // stream's open answers at once; an app's open waits until the test answers
 // it (`openings`); timers wait until the test runs them (`runTimers`) or
 // moves the page's clock past them (`elapse`).
-function desk({width = 1024, protocol = "h2", prefs = {}, refuse = {}, version = NEXT} = {}) {
+function desk({width = 1024, protocol = "h2", prefs = {}, refuse = {}, version = VERSION} = {}) {
   const listeners = {}
   const timers = []
   let clock = 0
@@ -254,13 +145,13 @@ const flush = async () => {
   for (let i = 0; i < 10; i++) await new Promise((resolve) => setImmediate(resolve))
 }
 
-const DIGEST = "formula:local.digest:1.0.0"
-const failedRun = {kind: "failed", execution_id: "ex_digest", parent_execution_id: null, reference: DIGEST, component_type: "formula",
+const DIGEST = "r:local.digest:1.0.0"
+const failedRun = {kind: "failed", execution_id: "ex_digest", parent_execution_id: null, reference: DIGEST, function: "api#run",
   duration_ms: 900, started_at: today(9, 0), ended_at: today(9, 1), error: {class: "timeout", cause: "timed_out"}}
 const failedAttention = {kind: "failed_run", id: DIGEST, label: DIGEST, since: today(9, 1),
   destination: {kind: "page", page: "executions", ref: "ex_digest"}, outcome: null}
 
-describe("the line desktop 0.2.0", () => {
+describe("the line desktop", () => {
   for (const protocol of ["http/1.1", "h2", "h3", ""]) {
     test(`every declared stream opens once at start, whatever is on (${protocol || "unknown"})`, async () => {
       for (const width of [390, 1024, 1440]) {
@@ -528,8 +419,7 @@ describe("the line desktop 0.2.0", () => {
       item("budget.xlsx", "file_offer", "files", 4)
     ])
     await flush()
-    // The 0.2.0 desktop cannot change and wrote the name in capitals, so it is matched without regard to case.
-    for (const words of [/^Open in Aqua$/i, /^Open runs$/, /^Open schedules$/, /^Open files$/]) p.tap((b) => words.test(b.words))
+    for (const words of [/^Open in Aqua$/, /^Open runs$/, /^Open schedules$/, /^Open files$/]) p.tap((b) => words.test(b.words))
     assert.deepEqual(p.pages, [["aqua", "Trip planning"], ["executions", DIGEST], ["schedules", "Backup photos"], ["files", "budget.xlsx"]])
   })
 
@@ -542,25 +432,24 @@ describe("the line desktop 0.2.0", () => {
     ])
     p.picture("threads.changes", [
       {kind: "shared", id: "th_family", title: "Family", people: ["a", "b"], last_activity: today(13, 55), waits_on_you: false, unread: 0},
-      {kind: "own", id: "th_tax", title: "Tax notes", people: ["a"], last_activity: today(13, 0), waits_on_you: false, unread: null}
+      {kind: "workspace", id: "th_tax", title: "Tax notes", people: ["a"], last_activity: today(13, 0), waits_on_you: false, unread: null}
     ])
     await flush()
-    // The 0.2.0 desktop cannot change and wrote the name in capitals, so it is matched without regard to case.
-    p.tap((b) => /^Open in Aqua$/i.test(b.words))
+    p.tap((b) => b.words === "Open in Aqua")
     p.tap((b) => b.dataset.key === "th-th_family")
     p.tap((b) => b.dataset.key === "th-th_tax")
     p.tap((b) => b.words === "Open runs")
     // A control that names no record opens its page alone.
     p.tap((b) => b.words === "All threads")
-    assert.deepEqual(p.pages, [["aqua", "th_trip"], ["chat", "th_family"], ["aqua", "th_tax"], ["executions", "ex_gone"], ["chat"]])
+    assert.deepEqual(p.pages, [["aqua", "th_trip"], ["chat", "th_family"], ["aqua", "th_tax"], ["executions", "ex_gone"], ["threads"]])
   })
 
-  test("a shared thread opens the chat and an own thread opens Aqua, with unread counts", async () => {
+  test("a shared thread opens the chat and a workspace thread opens Aqua, with unread counts", async () => {
     const p = desk({width: 1440})
     await flush()
     p.picture("threads.changes", [
       {kind: "shared", id: "th_family", title: "Family", people: ["a", "b", "c"], last_activity: today(13, 55), waits_on_you: false, unread: 2},
-      {kind: "own", id: "th_tax", title: "Tax notes", people: ["a"], last_activity: today(13, 0), waits_on_you: false, unread: null}
+      {kind: "workspace", id: "th_tax", title: "Tax notes", people: ["a"], last_activity: today(13, 0), waits_on_you: false, unread: null}
     ])
     await flush()
     assert.match(p.seen(), /Family 3 people · 2 unread/)
@@ -602,12 +491,12 @@ describe("the line desktop 0.2.0", () => {
     await flush()
     p.picture("system.changes", [{kind: "changed", health: "ok", storage_used: 38e9, storage_cap: 100e9, model_connected: true,
       crew_ready: 2, crew_total: 2, version: "0.6.0", update_available: true}])
-    p.picture("components.changes", [{kind: "installed", ref: "tincture:local.maps", type: "tincture", name: "Maps", update_available: true}])
+    p.picture("entries.changes", [{kind: "installed", ref: "t:local.maps", name: "Maps", update_available: true}])
     await flush()
     assert.match(p.seen(), /Running on its own Healthy · model connected · crew 2 of 2/)
     assert.match(p.seen(), /System CYFR 0\.6\.0 .*Healthy Update available Storage 38 of 100 GB/)
     assert.match(p.seen(), /Model Connected Crew 2 of 2 ready/)
-    assert.match(p.seen(), /Apps Maps has an update/)
+    assert.match(p.seen(), /Tinctures Maps has an update/)
   })
 
   test("runs show the time they started, and a crew job its title", async () => {
@@ -615,33 +504,71 @@ describe("the line desktop 0.2.0", () => {
     await flush()
     p.picture("runs.changes", [{...failedRun, execution_id: "ex_ok", kind: "completed", error: null, started_at: today(14, 0), duration_ms: 1200}])
     p.picture("schedule_runs.changes", [{kind: "fired", schedule_id: "s1", occurrence_id: "oc_1", execution_id: "ex_ok", scheduled_for: today(14, 0), reason: null}])
-    p.picture("schedules.changes", [{kind: "changed", schedule_id: "s1", name: "Weather every 10 min", reference: "catalyst:local.weather:1.0.0", status: "active"}])
+    p.picture("schedules.changes", [{kind: "changed", schedule_id: "s1", name: "Weather every 10 min", reference: "r:local.weather:1.0.0", status: "active"}])
     p.picture("activity.changes", [{kind: "started", id: "job_1", member: "explorer", asked_by: "Noor", title: "Compare ferry times", since: today(14, 12), status: "running"}])
     await flush()
     assert.match(p.seen(), /14:12 Compare ferry times explorer · for Noor/)
     assert.match(p.seen(), /14:00 Weather every 10 min Scheduled ok 1\.2 s/)
   })
+
+  test("a run no schedule started reads as the function it ran", async () => {
+    const p = desk()
+    await flush()
+    p.picture("runs.changes", [{...failedRun, execution_id: "ex_ok", kind: "completed", error: null, function: "api#forecast", started_at: today(14, 0), duration_ms: 1200}])
+    await flush()
+    assert.match(p.seen(), /14:00 digest api#forecast ok 1\.2 s/)
+  })
+
+  // A reference begins with its kind's letter, r: or t:, its publisher split
+  // from its name at the last dot; anything else is no reference.
+  test("a reference reads by its kind's letter: r: and t: with any publisher, and nothing else", async () => {
+    const p = desk({width: 1440})
+    await flush()
+    const needsGrant = {class: "consent_required", cause: "consent_required"}
+    const failing = [
+      ["ex_1", "r:local.digest:1.0.0"],
+      ["ex_2", "r:stripe.com.payments:2.0.0-rc.1"],
+      ["ex_3", "catalyst:local.old:1.0.0"],
+      ["ex_4", "tincture:local.page"],
+      ["ex_5", "local.kindless:1.0.0"]
+    ]
+    p.picture("runs.changes", failing.map(([id, ref]) => ({...failedRun, execution_id: id, reference: ref, error: needsGrant})))
+    p.picture("attention.changes", failing.map(([id, ref], i) => ({kind: "failed_run", id: ref, label: ref, since: today(9, i),
+      destination: {kind: "page", page: "executions", ref: id}, outcome: null})))
+    p.picture("entries.changes", [
+      {kind: "installed", ref: "t:local.maps", name: "Maps", update_available: true},
+      {kind: "installed", ref: "t:example.com.timer", name: "Timer", update_available: true},
+      {kind: "installed", ref: "r:local.digest", name: "Digest", update_available: true},
+      {kind: "installed", ref: "tincture:local.old", name: "Old", update_available: true}
+    ])
+    await flush()
+    // A grant is offered for an r: reference alone, at its versionless form.
+    assert.deepEqual(p.buttons().filter((b) => b.dataset.act === "grant").map((b) => [b.label, b.dataset.ref]),
+      [["Grant: digest", "r:local.digest"], ["Grant: payments", "r:stripe.com.payments"]])
+    // One that does not parse reads as its own text and offers Retry instead.
+    for (const ref of ["catalyst:local.old:1.0.0", "tincture:local.page", "local.kindless:1.0.0"]) {
+      assert.ok(p.buttons().some((b) => b.label === `Retry: ${ref}`), ref)
+    }
+    // The tinctures' updates are those whose reference begins t:.
+    assert.match(p.seen(), /Tinctures Maps, Timer have updates/)
+  })
 })
 
-// 0.3.6: a feed's widget with no reading names its feed and how to bind one,
-// the threads are Aqua's daily and workspace threads and shared ones, and
-// the threads widget's Archived button lists the archived ones instead.
-const V3 = new URL("../../../../../seed/components/tinctures/local/line/0.3.6/", import.meta.url)
 // A daily thread's title: the ISO date `n` days from today, in UTC, the
 // stand-in's person's zone.
 const day = (n) => new Date(Date.now() + n * 86400000).toISOString().slice(0, 10)
 
-describe("the line desktop 0.3.6", () => {
-  test("a tap on an app's button that opens nothing says why under it, the shipped canvas's words, for four seconds from the last answer; an open says nothing", async () => {
-    const p = desk({version: V3})
+describe("the line desktop: threads, feeds and opening tinctures", () => {
+  test("a tap on a tincture's button that opens nothing says why under it, the shipped canvas's words, for four seconds from the last answer; an open says nothing", async () => {
+    const p = desk()
     await flush()
-    p.tell("installed", [{ref: "tincture:local.maps", name: "Maps", icon: null, open: false}])
+    p.tell("installed", [{ref: "t:local.maps", name: "Maps", icon: null, open: false}])
     await flush()
     const WORDS = /Tap again in a moment|It is no longer installed|No answer yet|Not opened: tap again|Opening/
     const under = () => (p.seen().match(new RegExp(`Maps (${WORDS.source})`)) || [])[1] ?? null
     const answer = async (a) => {
       const before = under()
-      p.tap((b) => b.dataset.key === "app-tincture:local.maps")
+      p.tap((b) => b.dataset.key === "app-t:local.maps")
       await flush()
       // The tap claims nothing before the shell answers.
       assert.equal(under(), before)
@@ -660,7 +587,7 @@ describe("the line desktop 0.3.6", () => {
     assert.doesNotMatch(p.seen(), /Not opened/)
     assert.equal(await answer({outcome: "cancelled"}), "Not opened: tap again")
     assert.equal(await answer({outcome: "refused", reason: "invalid_argument"}), "Not opened: tap again")
-    assert.deepEqual(p.openings.map((o) => o.ref), Array(7).fill("tincture:local.maps"))
+    assert.deepEqual(p.openings.map((o) => o.ref), Array(7).fill("t:local.maps"))
 
     // The same answer again three seconds on restarts the four seconds.
     p.elapse(3000)
@@ -675,7 +602,7 @@ describe("the line desktop 0.3.6", () => {
   })
 
   test("a feed widget with no reading names its feed and says to ask Aqua for one, until a reading comes", async () => {
-    const p = desk({version: V3})
+    const p = desk()
     await flush()
     for (const name of ["weather", "vpn"]) {
       assert.ok(
@@ -692,7 +619,7 @@ describe("the line desktop 0.3.6", () => {
   })
 
   test("today's daily thread reads Today and opens Aqua, an earlier day's is not listed, a workspace thread opens Aqua and a shared one the chat", async () => {
-    const p = desk({version: V3, width: 1440})
+    const p = desk({width: 1440})
     await flush()
     p.picture("threads.changes", [
       {kind: "daily", id: "th_today", title: day(0), people: ["Noor"], last_activity: today(13, 0), waits_on_you: false, unread: 2},
@@ -713,7 +640,7 @@ describe("the line desktop 0.3.6", () => {
   })
 
   test("All threads opens the list of threads, with no thread named", async () => {
-    const p = desk({version: V3, width: 1440})
+    const p = desk({width: 1440})
     await flush()
     p.tap((b) => b.dataset.key === "all-threads")
     assert.deepEqual(p.pages, [["threads"]])
@@ -722,7 +649,7 @@ describe("the line desktop 0.3.6", () => {
   test("the newest daily thread reads Yesterday a day back, and its date further back", async () => {
     const date = new Intl.DateTimeFormat("en-GB", {timeZone: "UTC", day: "numeric", month: "short"}).format(Date.parse(day(-3)))
     for (const [n, words] of [[-1, "Yesterday"], [-3, date]]) {
-      const p = desk({version: V3, width: 1440})
+      const p = desk({width: 1440})
       await flush()
       p.picture("threads.changes", [{kind: "daily", id: "th_1", title: day(n), people: ["Noor"], last_activity: today(9, 0), waits_on_you: false, unread: 0}])
       await flush()
@@ -732,7 +659,7 @@ describe("the line desktop 0.3.6", () => {
 
   test("an approval in a daily thread is named by its day as the thread is, and one in a crew thread by its title as given", async () => {
     const date = new Intl.DateTimeFormat("en-GB", {timeZone: "UTC", day: "numeric", month: "short"}).format(Date.parse(day(-3)))
-    const p = desk({version: V3, width: 1440})
+    const p = desk({width: 1440})
     await flush()
     p.picture("attention.changes", [[day(0), day(0), "th_0"], [day(-1), day(-1), "th_1"], [day(-3), day(-3), "th_3"], ["builder", null, "th_crew"]].map(([label, d, ref], i) =>
       ({kind: "approval", id: `ap_${i}`, label, day: d, since: today(9, i), destination: {kind: "page", page: "aqua", ref}})))
@@ -743,7 +670,7 @@ describe("the line desktop 0.3.6", () => {
   })
 
   test("a crew member named like a date keeps its name: only an item's day is worded as a day", async () => {
-    const p = desk({version: V3, width: 1440})
+    const p = desk({width: 1440})
     await flush()
     p.picture("attention.changes", [{kind: "approval", id: "ap_crew", label: "2026-11-15", day: null, since: today(9, 0), destination: {kind: "page", page: "aqua", ref: "th_crew"}}])
     await flush()
@@ -766,7 +693,7 @@ describe("the line desktop 0.3.6", () => {
   const flip = (p) => p.tap((b) => b.dataset.act === "archived")
 
   test("the threads widget lists the threads not archived; its Archived button lists only the archived ones, each drawn and opened as before, the newest daily thread of each list standing for its days, and the count counts the list shown", async () => {
-    const p = desk({version: V3, width: 1440})
+    const p = desk({width: 1440})
     await flush()
     p.picture("threads.changes", THREADS)
     await flush()
@@ -790,7 +717,7 @@ describe("the line desktop 0.3.6", () => {
   })
 
   test("a live item that archives a thread moves it to the archived list, one that takes it out moves it back, and a removed item leaves both lists", async () => {
-    const p = desk({version: V3, width: 1440})
+    const p = desk({width: 1440})
     await flush()
     p.picture("threads.changes", THREADS)
     await flush()
@@ -816,7 +743,7 @@ describe("the line desktop 0.3.6", () => {
   })
 
   test("a daily thread archived live hands its days to the newest one left in the list, and the archived list's newest is the one it shows", async () => {
-    const p = desk({version: V3, width: 1440})
+    const p = desk({width: 1440})
     await flush()
     p.picture("threads.changes", THREADS)
     await flush()
@@ -828,7 +755,7 @@ describe("the line desktop 0.3.6", () => {
   })
 
   test("with no archived thread the Archived button's list says so", async () => {
-    const p = desk({version: V3, width: 1440})
+    const p = desk({width: 1440})
     await flush()
     p.picture("threads.changes", THREADS.filter((t) => t.archived !== true))
     await flush()
@@ -840,7 +767,7 @@ describe("the line desktop 0.3.6", () => {
   // The vault knows whether an entry needs re-authorisation and nothing of
   // whether its provider takes the key, so the card says only the first.
   test("the Vault card marks an entry that needs re-authorisation and calls no other entry fine", async () => {
-    const p = desk({version: V3, width: 1440})
+    const p = desk({width: 1440})
     await flush()
     p.picture("vault.changes", [
       {name: "anthropic", type: "api_key", status: "fine"},

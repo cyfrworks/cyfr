@@ -62,7 +62,7 @@ defmodule Sanctum.Gate.ErrorRenderersTest do
       assert Refusal.message(:stale_revision) =~ "landed first"
     end
 
-    # `component.create`, `component.fork` and the scroll writes are
+    # `entry.create`, `entry.fork` and the scroll writes are
     # in-chain, so a guest receives these too. The guest view renders
     # `Prima.GuestError`, a second vocabulary that restates the sentences;
     # this case is what holds the two together.

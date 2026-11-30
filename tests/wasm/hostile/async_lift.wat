@@ -4,9 +4,11 @@
 ;; A reagent whose `compute` is lifted async with a callback: the
 ;; construct GHSA-32h6-97mm-8q3c turns on, a callback whose result count
 ;; the engine trusts. Its callback has the right type (three i32s to one
-;; i32), so it is valid WebAssembly with every feature on and is refused
-;; for the component-model async feature alone (`Prima.ComponentFeatures`).
-;; A component text, built by `build.sh` (README.md).
+;; i32), so it is valid WebAssembly, and it uses the component model's
+;; base async alone, which the runner's engine admits (`apps/locus/runner`,
+;; `engine::REFUSED`). Its `compute` answers the callback's exit at once
+;; without a `task.return`, so a call of it ends in the engine's trap, not
+;; in an answer. A component text, built by `build.sh` (README.md).
 (component
   (core module $m
     (memory (export "memory") 1)
@@ -18,5 +20,4 @@
     (canon lift (core func $i "compute") async
       (callback (core func $i "callback"))
       (memory (core memory $i "memory")) (realloc (core func $i "cabi_realloc"))))
-  (instance $compute-instance (export "compute" (func $compute)))
-  (export "cyfr:reagent/compute@0.1.0" (instance $compute-instance)))
+  (export "compute" (func $compute)))

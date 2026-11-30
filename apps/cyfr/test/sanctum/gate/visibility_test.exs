@@ -162,8 +162,8 @@ defmodule Sanctum.Gate.VisibilityTest do
       refute "retention" in names
     end
 
-    test "component shows open reads, hides gated reads and writes" do
-      actions = visible_actions("component", ctx_with([]))
+    test "entry shows open reads, hides gated reads and writes" do
+      actions = visible_actions("entry", ctx_with([]))
       assert "search" in actions
       assert "inspect" in actions
       assert "list" in actions
@@ -181,8 +181,8 @@ defmodule Sanctum.Gate.VisibilityTest do
   end
 
   describe "mixed permissions" do
-    test "component_read adds the gated reads, not the writes" do
-      actions = visible_actions("component", ctx_with([:component_read]))
+    test "entry_read adds the gated reads, not the writes" do
+      actions = visible_actions("entry", ctx_with([:entry_read]))
       assert "search" in actions
       assert "get_blob" in actions
       assert "discover" in actions
@@ -339,7 +339,7 @@ defmodule Sanctum.Gate.VisibilityTest do
     ]
 
     for kind <- kinds,
-        permissions <- [[], [:execute], [:storage_read], [:admin], [:component_manage], [:*]],
+        permissions <- [[], [:execute], [:storage_read], [:admin], [:entry_manage], [:*]],
         platform_admin <- [false, true],
         ctx = %{kind | permissions: MapSet.new(permissions), platform_admin: platform_admin},
         plane_ctx <- [ctx, Context.enter_guest(ctx)],
@@ -379,7 +379,7 @@ defmodule Sanctum.Gate.VisibilityTest do
             in_chain? = ctx.plane == :guest
 
             for action <- action_enum(tool_def) || [],
-                not in_chain? or Catalog.in_chain_reachable?(name, action),
+                not in_chain? or Catalog.chain_reachable?(name, action),
                 reduce: acc do
               {disagreements, seen} ->
                 visible = action in shown
@@ -616,7 +616,7 @@ defmodule Sanctum.Gate.VisibilityTest do
       assert "session" in names
       assert "system" in names
       refute "aqua" in names
-      refute "component" in names
+      refute "entry" in names
       refute "key" in names
       refute "tools" in names
     end

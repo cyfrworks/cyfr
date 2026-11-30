@@ -13,9 +13,9 @@
 //!
 //! What this read leaves to CYFR, which refuses each at attach: `actor`
 //! and `authority` are held as JSON objects and read no further here (an
-//! attempt reads what it needs of the authority, `crate::authority`), and a component's
-//! `type` and the canonical form of its `ref` are not checked against the
-//! component reference grammar. `tests/fixtures/worker_auth.json`'s
+//! attempt reads what it needs of the authority, `crate::authority`), and the
+//! canonical form of its reagent's `ref` is not checked against the
+//! reference grammar. `tests/fixtures/worker_auth.json`'s
 //! `assignment_reads` holds the tokens both sides read alike.
 //!
 //! Every integer member is at most 2^53 − 1, the greatest integer the
@@ -34,11 +34,11 @@ use crate::wire::{
 /// The version an assignment carries as `v`.
 pub const VERSION: u64 = 1;
 
-/// The most `intercepted` names and declared needs an assignment carries.
+/// The most declared needs an assignment carries.
 pub const MAX_LIST: usize = 256;
 
 /// The members an assignment carries.
-const MEMBERS: [&str; 23] = [
+const MEMBERS: [&str; 22] = [
     "v",
     "generation",
     "service",
@@ -61,16 +61,9 @@ const MEMBERS: [&str; 23] = [
     "timeout_ms",
     "deadline",
     "lease_until",
-    "intercepted",
 ];
 
-const COMPONENT_MEMBERS: [&str; 5] = [
-    "ref",
-    "type",
-    "digest",
-    "declared_needs",
-    "activation_digest",
-];
+const COMPONENT_MEMBERS: [&str; 4] = ["ref", "digest", "declared_needs", "activation_digest"];
 
 /// The step of a turn that dispatched an assignment.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -79,11 +72,10 @@ pub struct Step {
     pub generation: u64,
 }
 
-/// The component an assignment runs.
+/// The reagent an assignment runs.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Component {
     pub reference: String,
-    pub kind: String,
     pub digest: String,
     pub declared_needs: Vec<String>,
     pub activation_digest: Option<String>,
@@ -113,7 +105,6 @@ pub struct Assignment {
     pub timeout_ms: u64,
     pub deadline: u64,
     pub lease_until: u64,
-    pub intercepted: Vec<String>,
 }
 
 impl std::fmt::Debug for Assignment {
@@ -196,7 +187,6 @@ fn decode(wire: &Map<String, Value>) -> Option<Assignment> {
         timeout_ms: positive(get("timeout_ms")?)?,
         deadline: time(get("deadline")?)?,
         lease_until: time(get("lease_until")?)?,
-        intercepted: list(get("intercepted")?, is_tool_action)?,
     })
 }
 
@@ -260,26 +250,10 @@ fn component(value: &Value) -> Option<Component> {
     }
     Some(Component {
         reference: id(component.get("ref")?)?,
-        kind: component.get("type")?.as_str()?.to_owned(),
         digest: digest(component.get("digest")?)?,
         declared_needs: list(component.get("declared_needs")?, is_need)?,
         activation_digest: optional(component.get("activation_digest"), digest)?,
     })
-}
-
-/// A `tool.action` name: 3 to 256 bytes, two runs of lowercase letters,
-/// digits, `_` or `-` joined by one dot.
-fn is_tool_action(text: &str) -> bool {
-    let part = |part: &str| {
-        !part.is_empty()
-            && part
-                .bytes()
-                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-')
-    };
-    (3..=256).contains(&text.len())
-        && text
-            .split_once('.')
-            .is_some_and(|(tool, action)| part(tool) && part(action))
 }
 
 /// A manifest need's name: a lowercase letter, then up to 31 lowercase

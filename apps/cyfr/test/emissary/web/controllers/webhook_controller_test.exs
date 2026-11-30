@@ -464,9 +464,9 @@ defmodule Emissary.Web.WebhookControllerTest do
       {:ok, component} =
         Compendium.Registry.publish_bytes(
           ctx,
-          Cyfr.Test.Guests.wasm(),
+          Cyfr.Test.Guests.wasm(:reagent),
           %{name: name, version: "1.0.0"},
-          unit_files: Cyfr.Test.Guests.unit_files()
+          unit_files: Cyfr.Test.Guests.unit_files(:reagent)
         )
 
       if functions, do: put_functions!(name, functions)

@@ -117,7 +117,7 @@ defmodule Compendium.RegisterMintsNothingTest do
             "name" => "seedish",
             "version" => "1.0.0",
             "publisher" => "local",
-            "description" => "stands in for a bundle reagent"
+            "description" => "stands in for a bundled reagent"
           },
           wasm: @wasm
         )

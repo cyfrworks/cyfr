@@ -28,6 +28,9 @@ defmodule Opus.TinctureTest do
   @dep_ref "r:local.tinc-dep:0.1.0"
   # `Sanctum.TestContext.athanor!/0`'s route slug.
   @address "@test"
+  # The canvas wire's vectors: the invoke a frame posts, and its answer.
+  @wire Path.expand("../../../../tests/fixtures/tincture_wire.json", __DIR__)
+  @external_resource @wire
 
   setup do
     Arca.Cache.init()
@@ -167,14 +170,12 @@ defmodule Opus.TinctureTest do
       worker!([%{"answer" => 42}])
       ScriptedWorker.fresh_limits!(ctx, [@dep_ref])
 
-      assert {:ok, result} =
+      # The answer is the reagent's result itself, and nothing of the run.
+      assert {:ok, %{"answer" => 42}} =
                Opus.Tincture.invoke(ctx, args("tinc-owner", :protected), :protected)
 
-      assert result.status == :completed
-      assert is_binary(result.execution_id)
-      assert is_integer(result.duration_ms)
       assert [%{execution_id: execution_id}] = ScriptedWorker.calls()
-      assert execution_id == result.execution_id
+      assert is_binary(execution_id)
     end
 
     test "a public profile never roots the protected route", %{ctx: ctx} do
@@ -205,6 +206,39 @@ defmodule Opus.TinctureTest do
     end
   end
 
+  describe "what a page is answered" do
+    test "a completed invoke answers the reagent's result itself, as the wire's vector holds it",
+         %{ctx: ctx} do
+      wire = @wire |> File.read!() |> Jason.decode!()
+      %{"body" => request} = Enum.find(wire["requests"], &(&1["kind"] == "invoke"))
+      %{"body" => answer} = Enum.find(wire["answers"], &(&1["kind"] == "invoke"))
+
+      node = tincture!(ctx, "tinc-vector")
+      _owner = profile!(ctx, node, :owner)
+      worker!([answer["result"]])
+      ScriptedWorker.fresh_limits!(ctx, [@dep_ref])
+
+      # Through the tool a frame's call reaches, as the endpoint calls it.
+      assert {:ok, result} =
+               Sanctum.Gate.call_external("tincture", ctx, %{
+                 "action" => "invoke_protected",
+                 "publisher" => "local",
+                 "tincture_name" => "tinc-vector",
+                 "reference" => @dep_ref,
+                 "function" => request["function"],
+                 "args" => request["args"]
+               })
+
+      # The page's answer is the vector's: the result, and nothing of the
+      # run beside it.
+      assert Prima.TinctureWire.result(result) == answer
+
+      # The run was the call the page asked for.
+      assert [%{input: input}] = ScriptedWorker.calls()
+      assert input == %{"function" => request["function"], "args" => request["args"]}
+    end
+  end
+
   describe "the public route is the tincture's public address" do
     test "it runs under the address's public profile for a caller of no athanor",
          %{ctx: ctx} do
@@ -221,7 +255,7 @@ defmodule Opus.TinctureTest do
       assert anonymous.athanor_id == nil
 
       for caller <- [anonymous, Sanctum.TestContext.via(anonymous, :api)] do
-        assert {:ok, %{status: :completed}} =
+        assert {:ok, %{"answer" => 7}} =
                  Opus.Tincture.invoke(caller, args("tinc-public", :public), :public)
       end
 
@@ -318,7 +352,7 @@ defmodule Opus.TinctureTest do
         )
 
       :erlang.trace(self(), false, [:call])
-      assert {:ok, %{status: :completed}} = result
+      assert {:ok, %{"answer" => 3}} = result
 
       assert_receive {:rooted, {Opus, :run_root_edge, [run_ctx | _rest]}}
 
@@ -347,8 +381,10 @@ defmodule Opus.TinctureTest do
       worker!([%{"answer" => 1}])
       ScriptedWorker.fresh_limits!(ctx, [@dep_ref])
 
-      assert {:ok, %{status: :completed, execution_id: execution_id}} =
+      assert {:ok, %{"answer" => 1}} =
                Opus.Tincture.invoke(ctx, args("tinc-seeded", :protected), :protected)
+
+      assert [%{execution_id: execution_id}] = ScriptedWorker.calls()
 
       actor = Sanctum.Context.actor(ctx)
       assert {:ok, []} = Arca.Execution.read_threads(actor, execution_id)
@@ -363,8 +399,10 @@ defmodule Opus.TinctureTest do
       worker!([%{"answer" => 2}])
       ScriptedWorker.fresh_limits!(ctx, [@dep_ref])
 
-      assert {:ok, %{status: :completed, execution_id: execution_id}} =
+      assert {:ok, %{"answer" => 2}} =
                Opus.Tincture.invoke(ctx, args("tinc-narrow", :protected), :protected)
+
+      assert [%{execution_id: execution_id}] = ScriptedWorker.calls()
 
       assert {:ok, []} = Arca.Execution.read_threads(Sanctum.Context.actor(ctx), execution_id)
     end
@@ -547,10 +585,10 @@ defmodule Opus.TinctureTest do
 
       # The person's own call runs, so the key's run below is the key's
       # own success under the same grant, not a refusal both share.
-      assert {:ok, %{status: :completed}} =
+      assert {:ok, %{"answer" => 1}} =
                Opus.Tincture.invoke(issuer, args("tinc-listed", :protected), :protected)
 
-      assert {:ok, %{status: :completed}} =
+      assert {:ok, %{"answer" => 2}} =
                Opus.Tincture.invoke(narrowed, args("tinc-listed", :protected), :protected)
 
       assert [%{authority: %{profile_kind: :owner}}, %{authority: %{profile_kind: :owner}}] =

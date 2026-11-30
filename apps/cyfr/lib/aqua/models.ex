@@ -330,9 +330,13 @@ defmodule Aqua.Models do
   `{:ok, %{brain => release}}`, a brain with none left out. A lookup
   the store could not answer is `{:error, :unavailable}`, never a brain
   missing. An athanor nobody has opened starts filling here, as every
-  first read of its tree does.
+  first read of its tree does. A guest-plane context, a chain's, reads
+  none: a member's readiness is read as the person behind the turn, on
+  their own plane.
   """
   @spec installed(Context.t()) :: {:ok, %{String.t() => String.t()}} | {:error, :unavailable}
+  def installed(%Context{plane: :guest}), do: {:error, :unavailable}
+
   def installed(%Context{} = ctx) do
     Sanctum.Provisioning.start_provisioning(ctx)
 
@@ -376,6 +380,9 @@ defmodule Aqua.Models do
 
   defp not_a_brain, do: {:error, :brain_not_found}
 
+  # A chain's guest-plane context reads no brain (`installed/1`).
+  defp newest(%Context{plane: :guest}, _brain), do: {:error, :unavailable}
+
   defp newest(ctx, brain) do
     case Compendium.resolve(ctx, brain) do
       {:ok, release, _resolution} -> {:ok, release}
@@ -383,6 +390,8 @@ defmodule Aqua.Models do
       {:error, _unread} -> {:error, :unavailable}
     end
   end
+
+  defp held(%Context{plane: :guest}, _release), do: {:error, :unavailable}
 
   defp held(ctx, release) do
     case Compendium.inspect_component(ctx, release) do

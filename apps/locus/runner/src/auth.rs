@@ -94,8 +94,8 @@ pub const BODY_LABEL: &str = "cyfr-locus/v1/runtime/call-body";
 pub const ANSWER_LABEL: &str = "cyfr-locus/v1/runtime/call-answer";
 
 /// The bytes a sealed value adds to its plaintext: its IV and its tag.
-const IV_BYTES: usize = 12;
-const TAG_BYTES: usize = 16;
+pub const IV_BYTES: usize = 12;
+pub const TAG_BYTES: usize = 16;
 
 /// A host call header's fields in the envelope's order, each a string or
 /// an integer.

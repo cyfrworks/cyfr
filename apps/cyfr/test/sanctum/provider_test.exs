@@ -57,7 +57,7 @@ defmodule Sanctum.ProviderTest do
       assert "invitation" in tool_names
       # Threads people talk in, which no athanor holds.
       assert "shared_thread" in tool_names
-      # What components ask their person before an action.
+      # What reagents ask their person before an action.
       assert "question" in tool_names
       # A sign-out is a session's (session.end), never a key's.
       refute "passkey" in tool_names
@@ -831,11 +831,10 @@ defmodule Sanctum.ProviderTest do
 
   defp ship_plan_component!(ctx, name, manifest) do
     {:ok, _component} =
-      Arca.Test.UnitFixtures.ship_and_register!(ctx, "reagent", "local", name, "1.0.0",
+      Arca.Test.UnitFixtures.ship_and_register!(ctx, "r", "local", name, "1.0.0",
         manifest:
           Map.merge(manifest, %{
             "name" => name,
-            "type" => "reagent",
             "version" => "1.0.0",
             "publisher" => "local"
           }),
