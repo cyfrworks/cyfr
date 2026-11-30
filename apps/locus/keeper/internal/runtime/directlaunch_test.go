@@ -71,13 +71,14 @@ func TestAStartInFlightWhenTheLauncherClosesLeavesNoRunner(t *testing.T) {
 }
 
 // A runner that moves itself out of its own process group, where a signal to
-// that group misses it, is still ended by Close, which returns with it
-// reaped.
+// that group misses it, and never ends by itself, is still ended by Close's
+// kill, which returns with it reaped.
 func TestARunnerThatLeavesItsGroupIsEndedByClose(t *testing.T) {
 	d := NewDirectLauncher(runnerPath)
 	t.Cleanup(d.Close)
-	// It joins this test's own group, which is in its session, and says so.
-	script := "import os, sys, time\nos.setpgid(0, int(sys.argv[1]))\nos.write(3, b'moved\\n')\ntime.sleep(60)\n"
+	// It joins this test's own group, which is in its session, says so, and
+	// waits until it is ended.
+	script := "import os, signal, sys\nos.setpgid(0, int(sys.argv[1]))\nos.write(3, b'moved\\n')\nwhile True:\n    signal.pause()\n"
 	sp, err := d.Spawn(protocol.Request{Argv: []string{"python3", "-c", script, strconv.Itoa(syscall.Getpgrp())}})
 	if err != nil {
 		t.Fatal(err)
@@ -112,5 +113,20 @@ func TestARunnerThatLeavesItsGroupIsEndedByClose(t *testing.T) {
 	case <-s.reaped:
 	default:
 		t.Fatal("Close returned with the runner out of its group unreaped")
+	}
+	for {
+		e, err := s.Next(ctx)
+		if err != nil {
+			t.Fatalf("the runner's exit was not told: %v", err)
+		}
+		if e.Kind == keeperclient.EventData {
+			s.Taken()
+		}
+		if e.Kind == keeperclient.EventExited {
+			if e.Exit.Code != nil || e.Exit.Signal == nil || *e.Exit.Signal != "SIGKILL" {
+				t.Fatalf("the runner ended %+v, not by the kill", e.Exit)
+			}
+			return
+		}
 	}
 }
