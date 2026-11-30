@@ -662,7 +662,7 @@ defmodule Prima.ManifestTinctureTest do
 
   describe "an app's subjects" do
     test "are kinds of run, thread, schedule, component and file, each once, and declare nothing" do
-      assert Tincture.subject_kinds() == ~w(run thread schedule component file)
+      assert Tincture.subject_kinds() == ~w(run thread schedule entry file)
       app = %{"subjects" => ["run", "file"]}
 
       assert {:ok, %Tincture{subjects: ["run", "file"]} = decl} =

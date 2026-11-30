@@ -38,7 +38,7 @@ defmodule Prima.TinctureWire do
   ## The stream connection
 
   A frame reads every stream it opens over one WebSocket, its stream
-  connection: at `socket_path/0` (`/_f/v1/socket`) for an app, and at
+  connection: at `socket_path/0` (`/_f/v1/socket`) for a tincture, and at
   `socket_path/1` (`/_f/v1/o/<frame id>/socket`), on its own data path
   alone, for a canvas. Each message is one JSON text message carrying `v`,
   at most `max_message_bytes/0` payload bytes from the frame, counted
@@ -82,7 +82,7 @@ defmodule Prima.TinctureWire do
       the frame acts on (`ended_reasons/0`): `frame_suspended`, its frame
       is hidden and its credential suspended until it is shown again. One
       that comes before `subscribed` is the subscription's refusal: it
-      never opened. An app's handler hears an `error` after `subscribed`
+      never opened. A tincture's handler hears an `error` after `subscribed`
       as its last event, named `refusal_event/0`, as it heard a stream's
       end before.
 
@@ -113,7 +113,7 @@ defmodule Prima.TinctureWire do
     * `open` — open a tincture: `args.ref`, a tincture reference,
       optionally `args.subject`, exactly `kind` (one of
       `Prima.Manifest.Tincture.subject_kinds/0`) and `id` (`subject_id?/1`),
-      what the app is opened on, and `args.call`, the number its answer,
+      what the tincture is opened on, and `args.call`, the number its answer,
       `opened` (`opened/3`), carries back (`call?/1`);
     * `title` — set the frame's title: `args.title`;
     * `credential` — ask the person for a secret through the shell's own
@@ -230,7 +230,7 @@ defmodule Prima.TinctureWire do
   `max_installed_icon/0` code points or null; and `open`, whether the
   tincture is open over the canvas.
 
-  An app's frame is answered `requested` and `decided` over its port as a
+  A tincture's frame is answered `requested` and `decided` over its port as a
   canvas is, and nothing else of a canvas's messages.
 
   `tests/fixtures/tincture_wire.json` holds one example of each request,
@@ -415,14 +415,14 @@ defmodule Prima.TinctureWire do
   def call?(call), do: is_integer(call) and call >= 1 and call <= @max_call
 
   @doc """
-  Whether `id` names what an app is opened on: 1 to 256 characters of
+  Whether `id` names what a tincture is opened on: 1 to 256 characters of
   letters, digits and `_ . : @ / -`, the first a letter or a digit.
   """
   @spec subject_id?(term()) :: boolean()
   def subject_id?(id), do: is_binary(id) and Regex.match?(@subject_id, id)
 
   @doc """
-  Whether `subject` is what an app is opened on: exactly `kind`, one of
+  Whether `subject` is what a tincture is opened on: exactly `kind`, one of
   `Prima.Manifest.Tincture.subject_kinds/0`, and `id` (`subject_id?/1`).
   """
   @spec subject?(term()) :: boolean()
@@ -770,7 +770,7 @@ defmodule Prima.TinctureWire do
 
   # ---- the stream connection -------------------------------------------------
 
-  @doc "An app's stream connection, `/_f/v1/socket`."
+  @doc "A tincture's stream connection, `/_f/v1/socket`."
   @spec socket_path() :: String.t()
   def socket_path, do: @socket_path
 
@@ -1069,7 +1069,7 @@ defmodule Prima.TinctureWire do
   end
 
   @doc """
-  The shell's answer to an app frame's handshake: its credential, and the
+  The shell's answer to a tincture frame's handshake: its credential, and the
   subject it was opened on when it was opened on one. A credential that
   is not a non-empty string, or a subject outside `subject?/1`, raises.
   """
