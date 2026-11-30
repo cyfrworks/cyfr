@@ -1,0 +1,228 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+/// What CYFR offers a reagent: the one world a reagent's own world
+/// includes (`include cyfr:host/reagent@1.0.0;`), beside the interfaces it
+/// exports, which are its own and which CYFR does not read.
+///
+/// Every import waits on CYFR, the relay or time, so every function is
+/// async: a reagent awaits several at once with the Component Model's own
+/// async calls. CYFR decides each call under the run's grant; a reagent
+/// that is refused learns why from the call's `error`.
+package cyfr:host@1.0.0;
+
+/// The types every interface shares.
+interface types {
+    /// A JSON document as text. Its schema is that of whoever reads it: a
+    /// child reagent's function, a catalog tool, or the run's stream.
+    type json = string;
+
+    /// CYFR's account of a call that did not succeed: a name from CYFR's
+    /// error reference, a sentence for a person, and, where CYFR knows
+    /// one, what would let the call succeed.
+    record refusal {
+        kind: string,
+        message: string,
+        remediation: option<json>,
+    }
+
+    /// How a call of CYFR's did not succeed.
+    variant error {
+        /// Refused before anything was done.
+        refused(refusal),
+        /// Done or begun, and failed: an upstream's answer, a timeout, a
+        /// bound.
+        failed(refusal),
+        /// It may have had its effect; CYFR's answer was lost. The
+        /// operation names what was asked.
+        uncertain(string),
+    }
+
+    /// A webhook's delivery, handed to a function that declares a
+    /// parameter `webhook` of this type.
+    record webhook-request {
+        /// The request's headers CYFR passes on, lower-case names, in the
+        /// order received. Every signature header is removed.
+        headers: list<tuple<string, string>>,
+        /// The body as received, as text.
+        body: string,
+        /// The body again when it is a JSON document, none otherwise.
+        body-json: option<json>,
+        /// The webhook's slug, from its address.
+        webhook-slug: string,
+        /// The webhook's name.
+        webhook-name: string,
+        /// When CYFR received the delivery, as an ISO 8601 time in UTC.
+        received-at: string,
+        /// CYFR's id for the delivery's request.
+        request-id: string,
+    }
+}
+
+/// HTTP requests, made under the run's grant: its domains, methods and
+/// schemes, its rate, and its private-address policy. CYFR resolves every
+/// host itself and connects only to the address it pinned.
+interface http {
+    use types.{error};
+
+    enum method { get, head, post, put, patch, delete, options }
+
+    record request {
+        method: method,
+        url: string,
+        /// Name and value pairs, in order; a name may repeat. A header
+        /// that carries a credential, frames the message or overrides
+        /// its method or host is refused.
+        headers: list<tuple<string, string>>,
+        body: list<u8>,
+        /// The name of the manifest need whose credential CYFR attaches.
+        /// CYFR makes the request itself, and the reagent never holds the
+        /// value.
+        connection: option<string>,
+    }
+
+    record response {
+        status: u16,
+        headers: list<tuple<string, string>>,
+        /// The body, read as it arrives. Dropping it ends the request.
+        body: stream<u8>,
+        /// How the body ended: whole, or why not.
+        end: future<result<_, error>>,
+    }
+
+    /// Send a request and answer once its head arrives. A redirect is
+    /// followed for at most 8 hops, each checked as a request of its own.
+    send: async func(request: request) -> result<response, error>;
+}
+
+/// Files under the paths the run's grant names, in the athanor's storage.
+/// A directory's path ends in `/`.
+interface storage {
+    use types.{error};
+
+    read: async func(path: string) -> result<list<u8>, error>;
+    /// Replace the file's contents; answers the bytes written.
+    write: async func(path: string, contents: list<u8>) -> result<u64, error>;
+    /// Add to the end of the file, creating it; answers the bytes written.
+    append: async func(path: string, contents: list<u8>) -> result<u64, error>;
+    /// The paths directly under `prefix`.
+    %list: async func(prefix: string) -> result<list<string>, error>;
+    /// Whether there was a file to delete.
+    delete: async func(path: string) -> result<bool, error>;
+    exists: async func(path: string) -> result<bool, error>;
+}
+
+/// Credentials the run's grant discloses. A credential CYFR only attaches
+/// is never disclosed: name its need as a request's `connection` instead.
+interface secrets {
+    use types.{error};
+
+    /// A field of the bound credential. A field the grant does not
+    /// disclose is refused, and the refusal is recorded first.
+    get: async func(name: string) -> result<string, error>;
+    /// A current access token for `provider`, through the run's grant.
+    token: async func(provider: string) -> result<string, error>;
+}
+
+/// The run's event stream, which its callers read while it runs.
+interface events {
+    use types.{json, error};
+
+    /// Push one event, a JSON object, in call order. CYFR checks its size
+    /// and the run's emit budget, masks every credential the run was
+    /// handed out of it, and numbers it. An event is never sent twice: a
+    /// lost answer is `uncertain`, and the event is then on the stream
+    /// once or not at all.
+    emit: async func(event: json) -> result<_, error>;
+}
+
+/// Ask a person before an action that cannot be undone, and wait for the
+/// answer. Only `allowed` lets the action go ahead.
+interface ask {
+    record request {
+        /// A name the reagent's manifest declares under `asks`.
+        action: string,
+        /// One line, at most 200 characters, that finishes the person's
+        /// card after "and it will", lower-case and with no full stop of
+        /// its own: "drop the table users in the project acme". A control
+        /// or format character refuses the request.
+        summary: string,
+        /// The exact operation, shown whole. Line breaks and tabs are
+        /// kept; any other control or format character refuses it.
+        operation: string,
+    }
+
+    enum unanswered {
+        /// Nobody can be asked for this run, and no permission covers it.
+        unattended,
+        /// The action is not declared, or the request is malformed.
+        invalid,
+        /// CYFR could not ask or record just now.
+        unavailable,
+    }
+
+    variant answer {
+        /// Allowed, by the person now or by a permission of theirs.
+        allowed,
+        /// Denied, by the person now or by a permission of theirs.
+        denied,
+        none(unanswered),
+    }
+
+    ask: async func(request: request) -> answer;
+}
+
+/// Other reagents and CYFR's catalog tools, under the run's grant. Each
+/// child and tool call takes a place in the root run's budget until it
+/// ends.
+interface invoke {
+    use types.{json, error};
+
+    record child {
+        /// The reagent, as the manifest's `dependencies` names it:
+        /// `r:publisher.name:version`.
+        reference: string,
+        /// The function's canonical name: its interface, `#`, and the
+        /// function, as `api#forecast` or `model:chat/chat@1.0.0#chat`.
+        function: string,
+        /// The arguments, as a JSON object keyed by parameter name.
+        args: json,
+        /// The need whose edge the child runs through, when the manifest
+        /// names one.
+        need: option<string>,
+        /// The account the child's own edge binds, by name; none for the
+        /// edge's default. No credential travels in `args`.
+        connection: option<string>,
+    }
+
+    /// Run a child and wait for its result, the JSON form of what its
+    /// function returned, an `err` case included. `error` is CYFR's alone:
+    /// the child was refused, or its run broke. Dropping the call stops
+    /// the child.
+    run: async func(child: child) -> result<json, error>;
+
+    /// Call a catalog tool the grant names, as `name` and `action`, with
+    /// `args` a JSON object; answers the tool's result.
+    tool: async func(name: string, action: string, args: json) -> result<json, error>;
+}
+
+/// Time.
+interface clock {
+    use types.{error};
+
+    /// Wait so many milliseconds. A run has one sleep at a time: a second
+    /// while one is pending is refused.
+    sleep: async func(milliseconds: u64) -> result<_, error>;
+}
+
+/// Everything CYFR offers a reagent. A reagent includes it in its own
+/// world; only the functions it uses become its imports.
+world reagent {
+    import http;
+    import storage;
+    import secrets;
+    import events;
+    import ask;
+    import invoke;
+    import clock;
+}

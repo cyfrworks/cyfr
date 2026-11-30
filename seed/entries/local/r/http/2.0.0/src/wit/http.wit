@@ -1,0 +1,86 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+package local:http@2.0.0;
+
+world reagent {
+    include cyfr:host/reagent@1.0.0;
+
+    /// Read the web: a page as Markdown, a raw request, a page's links and
+    /// its metadata. Public hosts only: private and link-local addresses
+    /// are refused unless the grant allows them. Bodies are text: a body
+    /// that is not UTF-8 is read as Latin-1.
+    export api: interface {
+        enum method { get, head, post, put, patch, delete, options }
+
+        /// Why a request did not give what was asked.
+        variant failure {
+            /// The server answered with a status outside 200 to 299.
+            status(u16),
+            /// Refused before it was sent: by the run's grant, or as
+            /// malformed. The sentence says why.
+            refused(string),
+            /// Sent, and failed, or perhaps sent and its answer lost: the
+            /// network, a timeout or a bound. The sentence says why.
+            failed(string),
+        }
+
+        /// A page read as Markdown; a page that is not HTML as its text.
+        record page {
+            url: string,
+            title: string,
+            content: string,
+            word-count: u32,
+        }
+
+        /// Fetch a page and read it as Markdown, without its scripts and
+        /// styles.
+        read: async func(url: string, headers: option<list<tuple<string, string>>>) -> result<page, failure>;
+
+        record response {
+            status: u16,
+            content-type: string,
+            headers: list<tuple<string, string>>,
+            body: string,
+            /// Whether the body was cut at 5 MiB.
+            truncated: bool,
+        }
+
+        /// Make one request with full control, and answer whatever status
+        /// the server gives. The method is `get` when none is given.
+        fetch: async func(url: string, method: option<method>, headers: option<list<tuple<string, string>>>, body: option<string>) -> result<response, failure>;
+
+        record head-response {
+            status: u16,
+            content-type: option<string>,
+            content-length: option<u64>,
+            headers: list<tuple<string, string>>,
+        }
+
+        /// A URL's status and headers, without its body.
+        head: async func(url: string, headers: option<list<tuple<string, string>>>) -> result<head-response, failure>;
+
+        record link {
+            /// The link's target, resolved against the page.
+            href: string,
+            /// The link's text, its spaces collapsed.
+            text: string,
+        }
+
+        /// A page's links, in page order, at most `max` of them (500 when
+        /// none is given).
+        links: async func(url: string, headers: option<list<tuple<string, string>>>, max: option<u32>) -> result<list<link>, failure>;
+
+        record page-metadata {
+            url: string,
+            title: string,
+            description: option<string>,
+            canonical: option<string>,
+            /// The page's OpenGraph properties, as `og:` names and values.
+            og: list<tuple<string, string>>,
+        }
+
+        /// A page's title, description, canonical URL and OpenGraph tags.
+        metadata: async func(url: string, headers: option<list<tuple<string, string>>>) -> result<page-metadata, failure>;
+    }
+}
