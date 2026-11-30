@@ -77,3 +77,15 @@ func TestOwnKillsARunningProcess(t *testing.T) {
 		t.Fatalf("a killed process ended %v, %v", ws, err)
 	}
 }
+
+// A signal is named as an `exited` reply names it: its SIG name, or Go's
+// spelling of one that has none.
+func TestASignalIsNamedAsAnExitedReplyNamesIt(t *testing.T) {
+	for sig, want := range map[unix.Signal]string{
+		unix.SIGKILL: "SIGKILL", unix.SIGTERM: "SIGTERM", unix.SIGSYS: "SIGSYS", unix.Signal(40): "signal 40",
+	} {
+		if got := SignalName(sig); got != want {
+			t.Errorf("signal %d is named %q, not %q", int(sig), got, want)
+		}
+	}
+}

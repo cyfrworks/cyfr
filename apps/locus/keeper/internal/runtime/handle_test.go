@@ -718,8 +718,11 @@ func TestADirectRunnersLastLinesAreReadAfterItIsReaped(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	pid := sp.(*directSpawn).pid
-	waitFor(t, func() bool { return syscall.Kill(pid, 0) != nil })
+	select {
+	case <-sp.(*directSpawn).child.Done():
+	case <-time.After(bounded):
+		t.Fatalf("the runner was not reaped within %v", bounded)
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), bounded)
 	defer cancel()
 	var stderr []byte
