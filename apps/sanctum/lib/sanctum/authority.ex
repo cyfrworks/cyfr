@@ -15,12 +15,13 @@ defmodule Sanctum.Authority do
       holder the calling process, and goes back once: by its key
       (`release_invoke/2`), when the work settles or the descendant that
       holds it is settled, or by its holder's death.
-    * The invoke-budget counter (`Sanctum.Authority.BudgetCounter`) behind
-      the budget id, reached only through the guard:
+    * The invoke-budget slots (`Sanctum.Authority.BudgetCounter`) behind
+      the budget id, whose count is the slots held, reached only through
+      the guard:
       `guarded_acquire_invoke/3`, `take_over_invoke/3` and
       `release_invoke/2`. The id names the root's
       reservation row (`Arca.BudgetReservations`), which is the authority
-      on what is in flight; the counter on this node is a pre-check.
+      on what is in flight; the count on this node is a pre-check.
   """
 
   alias Prima.Authority

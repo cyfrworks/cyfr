@@ -7,7 +7,9 @@ defmodule Sanctum.Authority.BudgetGuardTest do
   whoever releases it, or at its holder's death, whichever comes first,
   and a later release of the same key gives back nothing. A process holds
   as many slots as it takes, each under its own key, and a guard that is
-  not running hands out none.
+  not running hands out none. The slots outlive the guard: one that starts
+  again watches every live holder, and gives back, slot and charge, a
+  holder that died while it was down.
   """
 
   use ExUnit.Case, async: false
@@ -15,6 +17,7 @@ defmodule Sanctum.Authority.BudgetGuardTest do
   import Prima.Test.Wait
 
   alias Prima.Authority.Budget
+  alias Sanctum.Authority.BudgetCounter
   alias Sanctum.Authority.BudgetGuard
 
   setup do
@@ -22,6 +25,74 @@ defmodule Sanctum.Authority.BudgetGuardTest do
   end
 
   defp in_flight(budget), do: Sanctum.TestContext.invoke_budget(budget).in_flight
+
+  # The whole of what a running guard holds of `budget`: its count, and
+  # each slot's key, holder, charge and whether the guard's own live
+  # monitor watches it.
+  defp held(budget) do
+    refs = :sys.get_state(BudgetGuard).refs
+
+    slots =
+      for {id, key, holder, charge, ref} <- BudgetCounter.held(),
+          id == budget.id,
+          do: {key, holder, charge, Map.get(refs, ref) == {id, key}}
+
+    %{in_flight: in_flight(budget), slots: slots}
+  end
+
+  # A waiting call's charge row on a root's reservation of its own, the
+  # budget that names the reservation, and the charge the guard gives back.
+  defp charged! do
+    {:ok, athanor} =
+      Sanctum.Tenancy.Athanors.create(%{
+        owner_user_id: Prima.UUID7.generate_id(Prima.PersonId.prefix()),
+        name: "Guard",
+        slug: "guard-#{System.unique_integer([:positive])}",
+        created_by: "system"
+      })
+
+    {:ok, grant} =
+      Sanctum.ExecutionStanding.capture(
+        Sanctum.Context.internal(athanor_id: athanor.id, scope: :athanor)
+      )
+
+    budget = Budget.new(1)
+
+    {:ok, %{attempt: attempt}} =
+      Arca.Execution.admit(
+        %{
+          id: Prima.UUID7.execution_id(),
+          reference: "reagent:local.guard:0.1.0",
+          user_id: "usr_guard",
+          athanor_id: athanor.id,
+          component_type: "reagent",
+          origin: :programmatic
+        },
+        reservation: %{budget_id: budget.id, cap: 1},
+        grant: grant,
+        verify: &Sanctum.ExecutionStanding.verify/1
+      )
+
+    actor = Prima.Actor.in_athanor(athanor.id)
+
+    :ok =
+      Arca.BudgetReservations.charge(
+        actor,
+        budget.id,
+        %{id: "chg_w", attempt: attempt.attempt, generation: 0, holder_execution_id: nil},
+        1
+      )
+
+    {actor, budget, {actor, budget.id, "chg_w"}}
+  end
+
+  # The guard stopped, put back however the test ends.
+  defp stop_guard! do
+    on_exit(fn -> Supervisor.restart_child(Sanctum.Supervisor, BudgetGuard) end)
+    :ok = Supervisor.terminate_child(Sanctum.Supervisor, BudgetGuard)
+  end
+
+  defp start_guard!, do: {:ok, _pid} = Supervisor.restart_child(Sanctum.Supervisor, BudgetGuard)
 
   # A holder the test drives, killed when the test ends whether or not it
   # passed: an unlinked holder outlives a failed assertion otherwise. The
@@ -39,12 +110,7 @@ defmodule Sanctum.Authority.BudgetGuardTest do
       end
 
       wait_until(
-        fn ->
-          not Enum.any?(
-            Map.values(:sys.get_state(BudgetGuard).slots),
-            &match?({_, _, ^pid, _}, &1)
-          )
-        end,
+        fn -> not Enum.any?(BudgetCounter.held(), &match?({_, _, ^pid, _, _}, &1)) end,
         2_000,
         "the guard's handling of the holder's death"
       )
@@ -53,13 +119,18 @@ defmodule Sanctum.Authority.BudgetGuardTest do
     pid
   end
 
-  # A process that takes the slots `keys` name and waits.
+  # A process that takes the slots `keys` name, each a key or a key and
+  # its charge, and waits.
   defp holding!(budget, keys) do
     test_pid = self()
 
     holder =
       spawn_holder(fn ->
-        for key <- keys, do: :ok = BudgetGuard.acquire(budget, key, self())
+        for key <- keys do
+          {key, charge} = if is_binary(key), do: {key, nil}, else: key
+          :ok = BudgetGuard.acquire(budget, key, self(), charge)
+        end
+
         send(test_pid, :held)
 
         receive do
@@ -138,23 +209,115 @@ defmodule Sanctum.Authority.BudgetGuardTest do
     assert in_flight(budget) == 1
   end
 
-  test "a guard that is not running hands out no slot, and one that starts again counts from nothing",
-       %{budget: budget} do
-    _holder = holding!(budget, ["chg_a"])
-    assert in_flight(budget) == 1
+  test "a guard that is not running hands out no slot, and one that starts again keeps every live hold and its monitor" do
+    budget = Budget.new(1)
+    holder = holding!(budget, ["chg_a"])
+    assert held(budget) == %{in_flight: 1, slots: [{"chg_a", holder, nil, true}]}
 
-    on_exit(fn -> Supervisor.restart_child(Sanctum.Supervisor, BudgetGuard) end)
-    :ok = Supervisor.terminate_child(Sanctum.Supervisor, BudgetGuard)
-
+    stop_guard!()
     assert {:error, :invoke_budget_exhausted} = BudgetGuard.acquire(budget, "chg_b", self())
-    assert :released = BudgetGuard.handover(budget, "chg_a", self(), self())
-    assert :ok = BudgetGuard.release(budget.id, "chg_a")
+    assert :released = BudgetGuard.handover(budget, "chg_a", holder, self())
 
-    {:ok, _pid} = Supervisor.restart_child(Sanctum.Supervisor, BudgetGuard)
-    assert in_flight(budget) == 0
+    # The live holder's slot is watched again, and still counts.
+    start_guard!()
+    assert held(budget) == %{in_flight: 1, slots: [{"chg_a", holder, nil, true}]}
+    assert {:error, :invoke_budget_exhausted} = BudgetGuard.acquire(budget, "chg_b", self())
+    assert held(budget) == %{in_flight: 1, slots: [{"chg_a", holder, nil, true}]}
+
+    # Its death, seen by the new guard's monitor, gives it back.
+    kill!(holder)
+    assert held(budget) == %{in_flight: 0, slots: []}
     assert :ok = BudgetGuard.acquire(budget, "chg_b", self())
-    assert in_flight(budget) == 1
+    assert held(budget) == %{in_flight: 1, slots: [{"chg_b", self(), nil, true}]}
     :ok = BudgetGuard.release(budget.id, "chg_b")
+    assert held(budget) == %{in_flight: 0, slots: []}
+  end
+
+  test "a waiting holder that died while no guard ran is given back, slot and charge, as the guard starts" do
+    Arca.Test.Sandbox.setup!(%{async: false})
+    {actor, budget, charge} = charged!()
+    holder = holding!(budget, [{"chg_w", charge}])
+    assert held(budget) == %{in_flight: 1, slots: [{"chg_w", holder, charge, true}]}
+    assert {:ok, [%{id: "chg_w"}]} = Arca.BudgetReservations.charges(actor, budget.id)
+
+    stop_guard!()
+    ref = Process.monitor(holder)
+    Process.exit(holder, :kill)
+    assert_receive {:DOWN, ^ref, :process, ^holder, :killed}, 1_000
+    budget_id = budget.id
+
+    assert [{^budget_id, "chg_w", ^holder, ^charge, _ref}] =
+             Enum.filter(BudgetCounter.held(), &(elem(&1, 0) == budget_id))
+
+    start_guard!()
+
+    wait_until(
+      fn ->
+        Arca.BudgetReservations.charges(actor, budget.id) == {:ok, []} and
+          Task.Supervisor.children(Sanctum.TaskSupervisor) == []
+      end,
+      5_000,
+      "the dead holder's charge to be given back"
+    )
+
+    assert held(budget) == %{in_flight: 0, slots: []}
+    assert %{charged: 0} = Arca.BudgetReservations.lookup(actor, budget.id)
+  end
+
+  test "a release with no guard running releases directly", %{budget: budget} do
+    holder = holding!(budget, ["chg_a"])
+    assert held(budget) == %{in_flight: 1, slots: [{"chg_a", holder, nil, true}]}
+
+    stop_guard!()
+    assert :ok = BudgetGuard.release(budget.id, "chg_a")
+    assert in_flight(budget) == 0
+    assert BudgetCounter.lookup(budget.id, "chg_a") == nil
+
+    start_guard!()
+    kill!(holder)
+    assert held(budget) == %{in_flight: 0, slots: []}
+  end
+
+  describe "release_after_exit/3: what a release the guard did not answer means for the slot" do
+    test "a timeout does not release: the queued message still will", %{budget: budget} do
+      holder = holding!(budget, ["chg_a"])
+
+      # The guard is alive and the release is in its mailbox; only the
+      # reply was given up on, and the guard still releases the slot.
+      assert :ok =
+               BudgetGuard.release_after_exit(
+                 budget.id,
+                 "chg_a",
+                 {:timeout,
+                  {GenServer, :call, [BudgetGuard, {:release, budget.id, "chg_a"}, 5000]}}
+               )
+
+      assert held(budget) == %{in_flight: 1, slots: [{"chg_a", holder, nil, true}]}
+    end
+
+    test "an exit that means the call never landed releases directly", %{budget: budget} do
+      _holder = holding!(budget, ["chg_a"])
+
+      assert :ok =
+               BudgetGuard.release_after_exit(
+                 budget.id,
+                 "chg_a",
+                 {:noproc, {GenServer, :call, []}}
+               )
+
+      assert held(budget) == %{in_flight: 0, slots: []}
+    end
+
+    test "a guard that died mid-handling still gives the slot back", %{budget: budget} do
+      holder = holding!(budget, ["chg_a"])
+
+      assert :ok = BudgetGuard.release_after_exit(budget.id, "chg_a", :shutdown)
+      assert held(budget) == %{in_flight: 0, slots: []}
+
+      # The holder's later death finds no slot of its monitor.
+      kill!(holder)
+      assert held(budget) == %{in_flight: 0, slots: []}
+    end
   end
 
   describe "handover/4" do
@@ -189,8 +352,7 @@ defmodule Sanctum.Authority.BudgetGuardTest do
       assert :released = BudgetGuard.handover(budget, "chg_a", from, self())
       assert :released = BudgetGuard.handover(budget, "chg_b", from, self())
 
-      assert {_ref, _budget, ^other, nil} =
-               :sys.get_state(BudgetGuard).slots[{budget.id, "chg_b"}]
+      assert held(budget) == %{in_flight: 1, slots: [{"chg_b", other, nil, true}]}
     end
   end
 end

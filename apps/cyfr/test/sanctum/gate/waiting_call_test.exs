@@ -198,7 +198,10 @@ defmodule Sanctum.Gate.WaitingCallTest do
   defp given_back! do
     Prima.Test.Wait.wait_until(
       fn ->
-        :sys.get_state(Sanctum.Authority.BudgetGuard).slots == %{} and
+        # The table first, then the guard: a slot taken out mid-`DOWN` has
+        # its give-back started once the guard answers.
+        Sanctum.Authority.BudgetCounter.held() == [] and
+          is_map(:sys.get_state(Sanctum.Authority.BudgetGuard)) and
           Task.Supervisor.children(Sanctum.TaskSupervisor) == []
       end,
       10_000
@@ -355,6 +358,36 @@ defmodule Sanctum.Gate.WaitingCallTest do
     end)
 
     refute Catalog.waits?(@tool, "hold")
+  end
+
+  test "a waiting holder that dies after the guard starts again still gives its charge back with its slot",
+       %{auth: auth} = setup do
+    Catalog.with_providers([Probe], fn ->
+      task = call(setup, "hold")
+      assert_receive {:holding, "hold", handler}, 10_000
+
+      on_exit(fn ->
+        Supervisor.restart_child(Sanctum.Supervisor, Sanctum.Authority.BudgetGuard)
+      end)
+
+      :ok = Supervisor.terminate_child(Sanctum.Supervisor, Sanctum.Authority.BudgetGuard)
+      {:ok, _} = Supervisor.restart_child(Sanctum.Supervisor, Sanctum.Authority.BudgetGuard)
+      assert Sanctum.TestContext.invoke_budget(auth).in_flight == 1
+
+      ref = Process.monitor(handler)
+      Task.shutdown(task, :brutal_kill)
+      assert_receive {:DOWN, ^ref, :process, ^handler, _stopped}, 5_000
+
+      Prima.Test.Wait.wait_until(
+        fn ->
+          Arca.BudgetReservations.charges(actor(), auth.budget.id) == {:ok, []} and
+            Sanctum.TestContext.invoke_budget(auth).in_flight == 0
+        end,
+        5_000
+      )
+
+      given_back!()
+    end)
   end
 
   test "the flag is read from the operation's one definition, and nowhere else" do
