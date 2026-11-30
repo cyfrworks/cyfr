@@ -5,10 +5,10 @@
 ;; UDP one, and answers what the host said to each:
 ;; {"tcp":T,"udp":U}, each "ok" when the host made the socket, else the
 ;; index of `wasi:sockets/network`'s error-code as two digits ("01" is
-;; access-denied). It exports its one function as a reagent's `compute`
-;; and a catalyst's and a formula's `run`. No component type is granted
-;; the network through WASI, so both are refused (`apps/locus/runner`).
-;; A component text, built by `build.sh` (README.md).
+;; access-denied). Its one function is `compute`, exported at the root
+;; (`wit/hostile.wit`), and its input goes unread. A run is granted no
+;; network through WASI, so both are refused (`apps/locus/runner`). A
+;; component text, built by `build.sh` (README.md).
 (component
   (import "wasi:sockets/network@0.2.0" (instance $network
     (type $error-code (enum "unknown" "access-denied" "not-supported" "invalid-argument"
@@ -91,9 +91,4 @@
   (func $compute (param "input" string) (result string)
     (canon lift (core func $i "compute")
       (memory (core memory $libc "memory")) (realloc (core func $i "cabi_realloc"))))
-  ;; One function under each type's export, so every type runs it.
-  (instance $compute-instance (export "compute" (func $compute)))
-  (instance $run-instance (export "run" (func $compute)))
-  (export "cyfr:reagent/compute@0.1.0" (instance $compute-instance))
-  (export "cyfr:catalyst/run@0.1.0" (instance $run-instance))
-  (export "cyfr:formula/run@0.1.0" (instance $run-instance)))
+  (export "compute" (func $compute)))

@@ -43,7 +43,7 @@
       (local.set $rest (i32.div_u (local.get $rest) (i32.const 10)))
       (br_if $write (i32.gt_u (local.get $i) (local.get $at))))
     (i32.add (local.get $at) (local.get $digits)))
-  (func (export "cyfr:reagent/compute@0.1.0#compute") (param $ptr i32) (param $len i32) (result i32)
+  (func (export "compute") (param $ptr i32) (param $len i32) (result i32)
     (local $at i32)
     (block $memory_refused
       (loop $grow_memory
