@@ -60,7 +60,9 @@ defmodule Arca.TenantIsolationTest do
         Arca.ComponentStorage.get_component(
           Sanctum.Context.actor(ctx_a),
           "tenant-widget",
-          "1.0.0"
+          "1.0.0",
+          nil,
+          "r"
         )
 
       assert comp.name == "tenant-widget"
@@ -70,7 +72,9 @@ defmodule Arca.TenantIsolationTest do
         Arca.ComponentStorage.get_component(
           Sanctum.Context.actor(ctx_b),
           "tenant-widget",
-          "1.0.0"
+          "1.0.0",
+          nil,
+          "r"
         )
 
       # list_components for A includes it
@@ -110,8 +114,21 @@ defmodule Arca.TenantIsolationTest do
 
       {:ok, _} = Arca.ComponentStorage.put_component(Sanctum.Context.actor(ctx_a), attrs)
 
-      assert Arca.ComponentStorage.exists?(Sanctum.Context.actor(ctx_a), "exists-widget", "1.0.0")
-      refute Arca.ComponentStorage.exists?(Sanctum.Context.actor(ctx_b), "exists-widget", "1.0.0")
+      assert Arca.ComponentStorage.exists?(
+               Sanctum.Context.actor(ctx_a),
+               "exists-widget",
+               "1.0.0",
+               nil,
+               "r"
+             )
+
+      refute Arca.ComponentStorage.exists?(
+               Sanctum.Context.actor(ctx_b),
+               "exists-widget",
+               "1.0.0",
+               nil,
+               "r"
+             )
     end
 
     test "delete respects tenant boundary" do
@@ -146,11 +163,19 @@ defmodule Arca.TenantIsolationTest do
       Arca.ComponentStorage.delete_component(
         Sanctum.Context.actor(ctx_b),
         "delete-widget",
-        "1.0.0"
+        "1.0.0",
+        nil,
+        "r"
       )
 
       # A can still see it
-      assert Arca.ComponentStorage.exists?(Sanctum.Context.actor(ctx_a), "delete-widget", "1.0.0")
+      assert Arca.ComponentStorage.exists?(
+               Sanctum.Context.actor(ctx_a),
+               "delete-widget",
+               "1.0.0",
+               nil,
+               "r"
+             )
     end
   end
 
@@ -397,10 +422,22 @@ defmodule Arca.TenantIsolationTest do
       {:ok, _} = Arca.ComponentStorage.put_component(Sanctum.Context.actor(ctx_b), attrs_b)
 
       {:ok, comp_a} =
-        Arca.ComponentStorage.get_component(Sanctum.Context.actor(ctx_a), "shared-tool", "1.0.0")
+        Arca.ComponentStorage.get_component(
+          Sanctum.Context.actor(ctx_a),
+          "shared-tool",
+          "1.0.0",
+          nil,
+          "r"
+        )
 
       {:ok, comp_b} =
-        Arca.ComponentStorage.get_component(Sanctum.Context.actor(ctx_b), "shared-tool", "1.0.0")
+        Arca.ComponentStorage.get_component(
+          Sanctum.Context.actor(ctx_b),
+          "shared-tool",
+          "1.0.0",
+          nil,
+          "r"
+        )
 
       assert comp_a.description == "Same entry, tenant A"
       assert comp_b.description == "Same entry, tenant B"
