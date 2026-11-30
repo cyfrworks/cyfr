@@ -19,7 +19,9 @@ defmodule Prima.Authority.TransitionTotalityTest do
       end
 
     assert MapSet.new(Map.keys(Transition.relation())) == expected
-    assert map_size(Transition.relation()) == 2 * 8 * 6
+    assert map_size(Transition.relation()) == 2 * 2 * 4
+    assert Transition.guest_functions() == [:call, :emit]
+    assert Transition.target_tags() == [:invoke, :tool, :external_tool, :event]
   end
 
   test "every combination steps to an outcome in the closed union" do
@@ -31,8 +33,6 @@ defmodule Prima.Authority.TransitionTotalityTest do
         ),
       tool: {:tool, %{tool: "storage", action: "read"}},
       external_tool: {:external_tool, %{server_digest: "sha256:x", tool: "issues_list"}},
-      task: {:task, "task_1"},
-      tasks: {:tasks, ["task_1"]},
       event: {:event, %{"msg" => "hi"}}
     }
 
@@ -63,7 +63,6 @@ defmodule Prima.Authority.TransitionTotalityTest do
              :child_zero,
              :deny,
              :allow_tool,
-             :allow_async,
              :allow_emit,
              :invalid
            ]
@@ -73,12 +72,13 @@ defmodule Prima.Authority.TransitionTotalityTest do
     auth = Fixtures.root!()
 
     assert_raise ArgumentError, fn -> Transition.step(auth, :call, {:garbage, 1}) end
-    assert_raise ArgumentError, fn -> Transition.step(auth, :call, {:task, 42}) end
+    assert_raise ArgumentError, fn -> Transition.step(auth, :call, {:event, "hi"}) end
+    assert_raise ArgumentError, fn -> Transition.step(auth, :call, {:task, "task_1"}) end
     assert_raise ArgumentError, fn -> Transition.step(auth, :call, nil) end
 
     # apply/3 keeps the deliberately-invalid atom out of the type checker.
     assert_raise FunctionClauseError, fn ->
-      apply(Transition, :step, [auth, :run, {:task, "task_1"}])
+      apply(Transition, :step, [auth, :spawn, {:event, %{"msg" => "hi"}}])
     end
   end
 
@@ -95,9 +95,6 @@ defmodule Prima.Authority.TransitionTotalityTest do
   defp valid_outcome?({:deny, :connection_not_granted}), do: true
   defp valid_outcome?({:allow_tool, {:tools, action}}), do: is_binary(action)
   defp valid_outcome?({:allow_tool, {:tool_server, digest}}), do: is_binary(digest)
-
-  defp valid_outcome?({:allow_async, fun}),
-    do: fun in [:await, :await_all, :await_any, :poll, :cancel]
 
   defp valid_outcome?({:allow_emit, {:attributed, node}}), do: is_binary(node)
   defp valid_outcome?({:allow_emit, :untrusted}), do: true
