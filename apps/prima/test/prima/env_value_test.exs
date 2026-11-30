@@ -220,13 +220,17 @@ defmodule Prima.EnvValueTest do
             "builder:4100",
             "ftp://builder",
             "http://builder:4100/build",
-            "http://u:p@builder"
+            "http://u:p@builder",
+            "http://2001:db8::1",
+            "http://fe80::1%25eth0"
           ] do
         assert {:error, message} =
                  EnvValue.url(env(%{"CYFR_LOCUS_BACKENDS_URL" => bad}), "CYFR_LOCUS_BACKENDS_URL")
 
         assert message =~ "CYFR_LOCUS_BACKENDS_URL"
-        assert message =~ "http or https URL with a host and no path"
+        assert message =~
+                 "http or https URL with a host name, an IPv4 address or an IPv6 address " <>
+                   "in brackets, and no path"
       end
     end
   end
