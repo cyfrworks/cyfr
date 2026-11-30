@@ -83,6 +83,14 @@ defmodule Opus.Host.Children do
   and the header's attempt as its lineage. A setup refusal is announced on
   the root's event stream. The answer is the tool's result.
 
+  A call whose handler stopped once it may have acted
+  (`Sanctum.Dispatch`'s `{:uncertain, sentence}`) gets no answer at all
+  (`:unanswered`): its effect may stand, and an answer would reach the
+  guest as refused or failed. The runner never asks a tool call again, so
+  it ends the guest's call with `cyfr:host`'s own error case `uncertain`,
+  naming `tool_call`, and its close names the call among its uncertain
+  calls. The handler's sentence stays in CYFR's log.
+
   A catalog action's answer that carries a thread's posts reaches the
   guest only once the run's read threads hold that thread
   (`Prima.Operation.read_threads/3`, joined through
@@ -217,7 +225,9 @@ defmodule Opus.Host.Children do
   @doc """
   Run a decoded operation for `caller`, the verified header of a host call
   from the reagent's runner. Answers `{:ok, value}` for the host call's
-  answer, a guest error refusal, or `{:error, :ended | :lost | :unavailable}`.
+  answer, a guest error refusal, `{:error, :ended | :lost | :unavailable}`,
+  or, for a tool call whose handler stopped once it may have acted,
+  `{:error, :unanswered}`.
   """
   @spec call(Attempt.caller(), op()) :: {:ok, term()} | {:error, term()}
   def call(caller, {:admit_child, child}) do
@@ -460,6 +470,7 @@ defmodule Opus.Host.Children do
       :ok ->
         case result do
           {:ok, result} -> tool_result(result)
+          {:error, {:uncertain, sentence}} -> unanswered(caller, sentence)
           {:error, reason} -> {:error, tool_refusal(reason, chain)}
         end
 
@@ -503,14 +514,22 @@ defmodule Opus.Host.Children do
     end
   end
 
-  # The typed setup and consent refusals carry their structural cause, so
-  # they are analyzed before they are rendered. A call whose handler
-  # stopped once it may have acted is `uncertain`, never a failure: its
-  # effect may stand, and a guest that read `dispatch_error` would repeat
-  # it.
-  defp tool_refusal({:uncertain, _message} = reason, _chain),
-    do: guest_error(:uncertain, render(reason))
+  # A call whose handler stopped once it may have acted is answered
+  # nothing: a guest error would reach the guest as refused or failed,
+  # which says nothing was done or that it failed, and a guest that read
+  # either might repeat the call. With no answer the runner ends the call
+  # with the WIT's own uncertain case.
+  defp unanswered(caller, sentence) do
+    Logger.warning(
+      "[Opus.Host.Children] tool_call of #{caller.execution_id} answered nothing: " <>
+        Prima.Sanitizer.sanitize(sentence)
+    )
 
+    {:error, :unanswered}
+  end
+
+  # The typed setup and consent refusals carry their structural cause, so
+  # they are analyzed before they are rendered.
   defp tool_refusal(reason, chain) do
     message = render(reason)
 

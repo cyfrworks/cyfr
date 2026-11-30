@@ -646,11 +646,11 @@ defmodule Opus.Host.ChildrenTest do
       assert %{"ok" => _} = fail!(child, "done")
     end
 
-    test "answers uncertain for a call whose handler raised once it may have acted, and the ordinary failure for a replay-safe read",
+    test "answers nothing for a call whose handler raised once it may have acted, and the ordinary failure for a replay-safe read",
          %{ctx: ctx} do
       Process.register(self(), :children_act_then_raise)
 
-      {answers, _log} =
+      {answers, log} =
         ExUnit.CaptureLog.with_log(fn ->
           Sanctum.Catalog.with_providers([ActThenRaise], fn ->
             fixture =
@@ -666,11 +666,10 @@ defmodule Opus.Host.ChildrenTest do
       assert_received {:acted, "effect"}
       assert_received {:acted, "peek"}
 
-      assert %{
-               "error" => "guest_error",
-               "type" => "uncertain",
-               "message" => "Tool act_then_raise crashed; its outcome is unknown"
-             } = effect
+      # The write that may have acted gets no answer, so its runner ends
+      # the guest's call uncertain; the stop's sentence stays in CYFR's log.
+      assert effect == :unanswered
+      assert log =~ "answered nothing: Tool act_then_raise crashed; its outcome is unknown"
 
       assert %{"error" => "guest_error", "type" => "dispatch_error", "message" => crashed} = peek
       assert crashed == "Tool act_then_raise crashed"
