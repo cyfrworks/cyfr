@@ -604,25 +604,30 @@ func TestARunnerTheKeeperRefusedAfterItsStartIsReportedWithItsRefusalsCode(t *te
 
 // A start that finds every uid held by runners at work is never answered ok
 // for a runner the keeper has no uid for: the keeper is asked no spawn past
-// its uids, and nothing of the start is reported ended for want of a uid
-// (P7's finding 1: twelve athanors at once on eight uids).
+// its uids, and the start is refused for capacity at once (P7's finding 1:
+// twelve athanors at once on eight uids). A spawn more is refused only once
+// the test opens its gate, after its run assign was answered: the keeper's
+// order in which such a start was answered ok and its run then reported.
 func TestAStartFindingEveryUidHeldByRunnersAtWorkIsNeverAcceptedForARunnerWithNoUid(t *testing.T) {
 	r := startService(t, func(o *ServiceOptions) {
-		o.Keeper.(*poolKeeper).set(func(k *poolKeeper) { k.uids, k.counted = 2, true })
+		o.Keeper.(*poolKeeper).set(func(k *poolKeeper) { k.uids = 2 })
 	})
 	echo := component(t, "echo.wasm")
 	r.running(r.attempt(echo))
 	r.running(r.attempt(echo))
+	gate := make(chan struct{})
+	r.keeper.set(func(k *poolKeeper) { k.refuseSpawn = &spawnRefusal{code: protocol.CodeCapacity, gate: gate} })
 	status, answer := r.start(r.attempt(echo))
-	refused := r.keeper.refusedForUids()
-	if refused > 0 {
+	close(gate)
+	spawns := len(r.keeper.spawned())
+	if spawns > 2 {
 		r.waitUntil("its report", func() bool { return len(r.reports()) > 0 })
 	}
 	r.awaitReports()
 	capacity := `{"v":3,"error":"unavailable","message":"cyfr-locus refused to start a runner (capacity)"}`
-	if status != 503 || answer != capacity || refused > 0 || len(r.reports()) > 0 {
-		t.Fatalf("the start was answered %d %s, the keeper refused %d spawns for want of a uid, and the host saw %v",
-			status, answer, refused, r.reports())
+	if status != 503 || answer != capacity || spawns != 2 || len(r.reports()) > 0 {
+		t.Fatalf("the start was answered %d %s, the keeper was asked %d spawns on 2 uids, and the host saw %v",
+			status, answer, spawns, r.reports())
 	}
 }
 

@@ -80,14 +80,6 @@ type poolKeeper struct {
 	// with gate.
 	refuseSpawn *spawnRefusal
 	refusals    int
-	// counted refuses a spawn with no uid free, its uids all held by spawns
-	// it made and has not released, for want of one (capacity), as the
-	// keeper does; uidRefusals counts them. Every run assign is answered
-	// before the refusal is read, the order of the keeper's in which a
-	// start is answered before its runner's spawn.
-	counted     bool
-	live        map[string]bool
-	uidRefusals int
 	madeRelease chan struct{}
 	lost        bool
 	// unattached makes every spawn one whose runner ends before it
@@ -127,7 +119,7 @@ func newPoolKeeper(t *testing.T) *poolKeeper {
 	launcher := NewDirectLauncher(runnerPath)
 	t.Cleanup(launcher.Close)
 	k := &poolKeeper{t: t, inner: launcher, held: map[string]chan error{}, places: map[string]string{},
-		spawns: map[string]*poolSpawn{}, unheld: map[string]bool{}, live: map[string]bool{}, madeRelease: make(chan struct{})}
+		spawns: map[string]*poolSpawn{}, unheld: map[string]bool{}, madeRelease: make(chan struct{})}
 	t.Cleanup(func() {
 		// Every place still held is refused, so no handle waits past the test.
 		k.mu.Lock()
@@ -264,12 +256,6 @@ func (k *poolKeeper) Spawn(req protocol.Request) (Spawn, error) {
 		k.mu.Unlock()
 		return &refusedSpawn{k: k, place: req.Place, code: r.code, spawnID: spawnID, gate: r.gate, release: k.madeRelease}, nil
 	}
-	if k.counted && len(k.live) >= k.uids {
-		k.uidRefusals++
-		delete(k.places, req.Place)
-		k.mu.Unlock()
-		return &refusedSpawn{k: k, place: req.Place, code: protocol.CodeCapacity}, nil
-	}
 	if k.unattached {
 		k.unattachedSpawns++
 		k.mu.Unlock()
@@ -286,7 +272,6 @@ func (k *poolKeeper) Spawn(req protocol.Request) (Spawn, error) {
 	ps := &poolSpawn{scriptedSpawn: &scriptedSpawn{Spawn: s}, k: k, place: req.Place, gate: gate}
 	k.mu.Lock()
 	k.spawns[req.Place] = ps
-	k.live[req.Place] = true
 	k.mu.Unlock()
 	return ps, nil
 }
@@ -339,13 +324,6 @@ func (k *poolKeeper) refused() int {
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	return k.refusals
-}
-
-// refusedForUids are the spawns a counted keeper refused for want of a uid.
-func (k *poolKeeper) refusedForUids() int {
-	k.mu.Lock()
-	defer k.mu.Unlock()
-	return k.uidRefusals
 }
 
 func (k *poolKeeper) set(f func(k *poolKeeper)) {
@@ -485,7 +463,6 @@ func (ps *poolSpawn) Next(ctx context.Context) (keeperclient.Event, error) {
 	if err == nil && e.Kind == keeperclient.EventReleased {
 		ps.k.mu.Lock()
 		delete(ps.k.places, ps.place)
-		delete(ps.k.live, ps.place)
 		ps.k.mu.Unlock()
 	}
 	return e, err
