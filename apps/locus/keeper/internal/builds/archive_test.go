@@ -4,6 +4,7 @@
 package builds
 
 import (
+	"archive/tar"
 	"bytes"
 	"crypto/rand"
 	"crypto/sha256"
@@ -16,6 +17,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 	"unicode/utf8"
 )
 
@@ -133,6 +136,31 @@ func TestPackedSourcesExtractAsTheBuildsTarExtractsThem(t *testing.T) {
 			t.Errorf("%s extracted with mode %v: its owner cannot read and write it", path, info.Mode())
 		}
 	}
+}
+
+// A source is stamped with the whole second it was packed in, never the
+// next: at 600 ms into a second on a clock the test holds (the bubble's),
+// the header's time is that second.
+func TestASourceIsStampedWithTheSecondItWasPackedIn(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		second := time.Now()
+		// sleep-ok: the bubble's own clock, which moves 600 ms at once.
+		time.Sleep(600 * time.Millisecond)
+		if got := time.Since(second); second.Nanosecond() != 0 || got != 600*time.Millisecond {
+			t.Fatalf("the bubble's clock is %v past %v", got, second)
+		}
+		archive, err := pack(map[string][]byte{"source.txt": []byte("x")})
+		if err != nil {
+			t.Fatal(err)
+		}
+		h, err := tar.NewReader(bytes.NewReader(archive)).Next()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !h.ModTime.Equal(second) {
+			t.Errorf("stamped %v, packed at %v", h.ModTime.UTC(), time.Now().UTC())
+		}
+	})
 }
 
 // An empty output is an archive of no file, and bytes that are not a tar

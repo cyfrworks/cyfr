@@ -44,7 +44,10 @@ const block = 512
 func pack(files map[string][]byte) ([]byte, error) {
 	var buf bytes.Buffer
 	w := tar.NewWriter(&buf)
-	now := time.Now()
+	// The whole second it was packed in, as :erl_tar writes it: the writer
+	// rounds a time to the nearest second, and a source stamped in the
+	// future makes the build's tar warn into the build's log.
+	now := time.Now().Truncate(time.Second)
 	paths := make([]string, 0, len(files))
 	for path := range files {
 		paths = append(paths, path)
