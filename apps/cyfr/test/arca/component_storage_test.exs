@@ -474,7 +474,9 @@ defmodule Arca.ComponentStorageTest do
 
       published!(actor, "local/r/twin/1.0.0")
 
-      assert {:ok, %{deleted: [%{name: "twin", kind: "r"}]}} =
+      # The reagent's row is the filesystem's: a removal of the same kind,
+      # name and version from another source leaves it.
+      assert {:ok, %{deleted: []}} =
                ComponentStorage.replace_projection(actor, token(actor), %{
                  put: [],
                  delete: [
@@ -483,12 +485,12 @@ defmodule Arca.ComponentStorageTest do
                      publisher: "local",
                      name: "twin",
                      version: "1.0.0",
-                     source: Compendium.Source.filesystem()
+                     source: Compendium.Source.oci()
                    }
                  ]
                })
 
-      assert names(actor) == [{"twin", "t", "oci"}]
+      assert names(actor) == [{"twin", "r", "filesystem"}, {"twin", "t", "oci"}]
     end
 
     test "a removal that names no kind removes nothing", %{projector: actor} do
