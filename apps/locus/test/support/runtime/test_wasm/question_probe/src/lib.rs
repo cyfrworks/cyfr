@@ -11,11 +11,10 @@
 // counted as done. CYFR's tests run it, and the component guide shows it
 // as the worked example of asking.
 
-#[allow(warnings)]
-mod bindings;
+wit_bindgen::generate!({ path: "wit", world: "catalyst", generate_all });
 
-use bindings::cyfr::question::ask::{ask, Answer, Request, Unanswered};
-use bindings::exports::cyfr::catalyst::run::Guest;
+use cyfr::question::ask::{ask, Answer, Request, Unanswered};
+use exports::cyfr::catalyst::run::Guest;
 
 use serde_json::{json, Value};
 
@@ -41,7 +40,7 @@ impl Guest for Component {
     }
 }
 
-bindings::export!(Component with_types_in bindings);
+export!(Component);
 
 // One statement the probe can tell the action of, and nothing else.
 enum Statement<'a> {

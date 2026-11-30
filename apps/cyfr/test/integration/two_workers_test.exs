@@ -13,13 +13,13 @@ defmodule Cyfr.TwoWorkersTest do
   refused by the other. What the wire may lose is answered by its class:
   a worker request's lost answer is retried once for `kill` and `status`
   and never for `start`, whose reconciliation keeps a run its runner
-  attached to; a runner's host call whose answer was lost is retried as
-  the same batch (`push_deltas`) and for the outcome already recorded
-  (`complete`); a host call posted again is answered by what CYFR holds,
+  attached to; a runner's host call whose answer was lost is retried for
+  the outcome already recorded (`complete`) and never for an emit
+  (`push_deltas`); a host call posted again is answered by what CYFR holds,
   a renewal renewed again and a child asked for again under the same key
   one child, and a denial posted once is recorded once — and a run whose stream and
-  completion crossed a lossy wire keeps every delta once, in order, before
-  its terminal event. Cancelling a formula ends its children with it and
+  completion crossed a lossy wire keeps every delta CYFR received once, in
+  order, before its terminal event. Cancelling a formula ends its children with it and
   the runner they ran in, whose end the service reports naming every
   child, and that report stops the children's attempts; a restarted service holds none of its
   predecessor's attempts, which the worker watch lapses when it hears the
@@ -69,7 +69,6 @@ defmodule Cyfr.TwoWorkersTest do
   @scripted TwoServices.scripted()
   @soul "agent:local.aqua"
   @slots Opus.Slots
-  @version TwoServices.version()
   @stub_text "The stub answers at once."
   @stub_deltas ["The stub ", "answers ", "at ", "once."]
   @lapsed "Execution terminated: runner stopped without cleanup"
@@ -245,7 +244,7 @@ defmodule Cyfr.TwoWorkersTest do
                Arca.ExecutionAttempts.current(Sanctum.Context.actor(ctx), id)
     end
 
-    test "a host call's lost answer is answered by what CYFR holds, and a lossy stream stays whole and ordered",
+    test "a host call's lost answer is answered by what CYFR holds, and a lossy stream keeps what CYFR received once, in order",
          %{ctx: ctx} do
       secrets = arm!(ctx, key: "k-#{System.unique_integer([:positive])}", token: "t-unused")
       # The runners reach the host listener through the suite's wire.
@@ -262,15 +261,16 @@ defmodule Cyfr.TwoWorkersTest do
       assert %{"data" => %{"content" => [%{"text" => @stub_text}]}} = result.output
       refute_unmasked(result, secrets)
 
-      # The first batch went again as the same batch; the completion, which
-      # CYFR had recorded, was asked for again and answered as recorded. The
-      # wire notes a call once its answer is back, which the waiter's answer
-      # can precede.
-      wait_until(fn -> match?([:drop, :forward | _], seen(:push_deltas)) end)
+      # The first emit, lost before CYFR read it, was not posted again, so
+      # its delta is missing and every other is on the stream once; the
+      # completion, which CYFR had recorded, was asked for again and
+      # answered as recorded. The wire notes a call once its answer is
+      # back, which the waiter's answer can precede.
+      wait_until(fn -> seen(:push_deltas) == [:drop | List.duplicate(:forward, 5)] end)
       wait_until(fn -> seen(:complete) == [:forward_then_drop, :forward] end)
 
       live = live_events()
-      assert delta_texts(live) == @stub_deltas
+      assert delta_texts(live) == tl(@stub_deltas)
 
       assert Enum.map(live, & &1.type) |> Enum.filter(&(&1 == "execution.completed")) == [
                "execution.completed"
@@ -279,7 +279,7 @@ defmodule Cyfr.TwoWorkersTest do
       assert List.last(live).type == "execution.completed"
 
       replayed = Opus.Events.since(id, {0, 0}, ctx.athanor_id)
-      assert delta_texts(replayed) == @stub_deltas
+      assert delta_texts(replayed) == tl(@stub_deltas)
       assert List.last(replayed).type == "execution.completed"
       assert %{status: "completed"} = row(id)
 
@@ -312,20 +312,16 @@ defmodule Cyfr.TwoWorkersTest do
       assert [%{event_type: "domain_blocked", decision_reason: "refused by the test"}] =
                denials(fixture)
 
-      # The parent runs under the stub brain's own grant, as a turn's model
-      # call does, so its child is the stub invoking itself with its key.
-      {:ok, authority} = Opus.authority_for(ctx, :default, @stub)
-
+      # The parent holds no grant: one that discloses a readable credential,
+      # as the stub's own does, runs no children
+      # (`Prima.Authority.credential_holder?/2`). Its child is the reagent
+      # the setup published, which needs nothing, admitted inert.
       parent =
-        FormulaHost.attached!(
-          ctx: ctx,
-          authority: authority,
-          component_ref: "formula:local.two-workers-parent:0.1.0"
-        )
+        FormulaHost.attached!(ctx: ctx, component_ref: "formula:local.two-workers-parent:0.1.0")
 
       Wire.plan(wire, WorkerWire.host_route(:admit_child), [:forward_then_drop])
-      admit = %{"input" => chat(), "child_key" => "two-workers-child"}
-      reference = "#{@stub}:#{@version}"
+      admit = %{"input" => %{}, "child_key" => "two-workers-child"}
+      reference = "reagent:local.two-workers:1.0.0"
 
       assert {:refused, 502, ""} = FormulaHost.admit_child(parent, reference, "spawn", admit)
       assert {:ok, admitted} = FormulaHost.admit_child(parent, reference, "spawn", admit)

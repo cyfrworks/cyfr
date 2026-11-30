@@ -40,12 +40,14 @@ defmodule Prima.Authority.Transition do
 
   ## Root budget
 
-  `step/3` is the decision alone and charges nothing. Where spawned work is
-  dispatched, every `spawn` outcome that starts work — a bound child, a
-  zero child, or an allowed tool dispatch — also takes one slot of the
-  root-keyed invoke budget, and exhaustion turns the outcome into
-  `{:deny, :invoke_budget_exhausted}`. A denied or malformed spawn consumes
-  nothing; synchronous `call` is bounded by the depth cap instead.
+  `step/3` is the decision alone and charges nothing. Where work is
+  dispatched, every outcome that starts work — a bound child, a zero
+  child, or an allowed tool dispatch, called or spawned — also takes one
+  slot of the root-keyed invoke budget until it settles, and exhaustion
+  turns the outcome into `{:deny, :invoke_budget_exhausted}`
+  (`Sanctum.Authority.step/4`). A denied or malformed step consumes
+  nothing. A budget of 0 starts no work; the depth cap bounds a chain
+  apart from it.
 
   ## Event attribution
 

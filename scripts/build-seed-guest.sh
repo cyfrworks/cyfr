@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
-# Build a seed WASM component from its tracked source and write
-# src/build.stamp with the source and binary digests plus toolchain
-# versions, so a source edit without a rebuild fails CI.
+# Build a seed WASM component from its tracked source with plain Cargo and
+# write src/build.stamp with the source and binary digests plus the rustc
+# version, so a source edit without a rebuild fails CI.
 #
 # Usage: scripts/build-seed-guest.sh <version-dir> [--check]
 #   <version-dir>: a seed component version directory, e.g.
@@ -11,9 +11,8 @@
 #                  seed/components/catalysts/local/claude/1.4.4
 #   --check: verify digests against the stamp without a toolchain.
 #
-# Requires Rust with wasm32-wasip2 and cargo-component:
+# Requires Rust with wasm32-wasip2:
 #   rustup target add wasm32-wasip2
-#   cargo install cargo-component
 set -euo pipefail
 
 [ $# -ge 1 ] || { echo "usage: $0 <version-dir> [--check]" >&2; exit 2; }
@@ -63,7 +62,7 @@ check() {
 
 build() {
   echo "building $(basename "$(dirname "$dir")") $(basename "$dir") from $src"
-  (cd "$src" && cargo component build --release --target wasm32-wasip2 --quiet)
+  (cd "$src" && cargo build --release --target wasm32-wasip2 --quiet)
   built="$(ls "$src"/target/wasm32-wasip2/release/*.wasm | head -1)"
 }
 
@@ -78,7 +77,6 @@ case "${2:-}" in
       echo "source $(source_digest)"
       echo "wasm $(file_digest "$shipped")"
       echo "rustc $(rustc --version | cut -d' ' -f2-)"
-      echo "cargo-component $(cargo component --version | awk '{print $NF}')"
     } > "$stamp"
     echo "wrote $shipped ($(wc -c < "$shipped" | tr -d ' ') bytes)"
     echo "stamped $stamp"

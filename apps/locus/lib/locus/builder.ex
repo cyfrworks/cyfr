@@ -2,13 +2,13 @@
 # Copyright 2026 CYFR Works Inc.
 
 # arca:bypass-ok=D — entire module: sources arrive as a map and reach the
-# build only inside its input archive; the one filesystem read is the check
-# that the configured Cargo seed exists.
+# build only inside its input archive; the filesystem reads are the checks
+# that the configured Cargo seed and the Rust build's target exist.
 defmodule Locus.Builder do
   @moduledoc """
   Builds a component from its sources: Rust to a WASM component with
-  `cargo-component`, a tincture's JavaScript to a static bundle with npm
-  and Vite. It takes a build request as the build wire reads it
+  plain Cargo for `wasm32-wasip2`, a tincture's JavaScript to a static
+  bundle with npm and Vite. It takes a build request as the build wire reads it
   (`Prima.BuilderProtocol`) and answers output files, or the wire's refusal
   for why there are none.
 
@@ -20,9 +20,10 @@ defmodule Locus.Builder do
   seed. `run/2` runs what it prepared.
 
   A build is one POSIX shell script run by an executor
-  (`Locus.Executor.executor/0`). Its sources — with the generated
-  `Cargo.toml` and the host's WIT files for a Rust component — reach it as
-  a tar archive on stdin, extracted into `$HOME/src`. The toolchain runs
+  (`Locus.Executor.executor/0`). Its sources — for a Rust component, with
+  the canonical `Cargo.toml` (`Prima.CargoToml`) where they carry none of
+  their own, and the host's WIT files where they carry no `wit/` — reach
+  it as a tar archive on stdin, extracted into `$HOME/src`. The toolchain runs
   there with `CARGO_HOME` and the npm cache under `$HOME`, writing to
   stderr, which is the build log. Its products leave as a ustar archive
   (names of at most 255 bytes, no extended headers) on stdout: the
@@ -136,7 +137,7 @@ defmodule Locus.Builder do
   cd "$HOME/src"
   tar -xf -
   if [ -n "$seed" ]; then cp -R "$seed/registry" "$CARGO_HOME/"; fi
-  cargo component build --release --target wasm32-wasip2 $locked </dev/null >&2
+  cargo build --release --target wasm32-wasip2 $locked </dev/null >&2
   out=target/wasm32-wasip2/release
   set --
   if [ -f "$out/$wasm" ]; then set -- -C "$out" "$wasm"; fi
@@ -349,12 +350,27 @@ defmodule Locus.Builder do
   def held_bytes, do: @held_bytes
 
   @doc """
-  Check if a compilation toolchain is available on the system.
+  Whether a build of the language can run here. For Rust: `cargo` and
+  `rustc` on PATH, and the `wasm32-wasip2` target in the toolchain a build
+  takes, rustup's default: a build's home is under no directory that
+  chooses its toolchain, and it gets no `RUSTUP_TOOLCHAIN` of this node's.
+  The target is asked for from `/`, where no `rust-toolchain.toml` of a
+  directory or its ancestors can choose another compiler.
+  The suites' `:requires_rust` tests run where this answers true.
   """
   @spec toolchain_available?(atom()) :: boolean()
   def toolchain_available?(:rust) do
-    System.find_executable("cargo-component") != nil and
-      System.find_executable("cargo") != nil
+    with cargo when is_binary(cargo) <- System.find_executable("cargo"),
+         rustc when is_binary(rustc) <- System.find_executable("rustc"),
+         {libdir, 0} <-
+           System.cmd(rustc, ["--print", "target-libdir", "--target", "wasm32-wasip2"],
+             cd: "/",
+             env: [{"RUSTUP_TOOLCHAIN", nil} | Map.to_list(toolchain_env())]
+           ) do
+      File.dir?(String.trim(libdir))
+    else
+      _ -> false
+    end
   end
 
   def toolchain_available?(:javascript) do
@@ -370,8 +386,8 @@ defmodule Locus.Builder do
     %{
       rust: %{
         available: toolchain_available?(:rust),
-        command: "cargo-component",
-        description: "Rust -> WASM Component Model (cargo-component)"
+        command: "cargo",
+        description: "Rust -> WASM Component Model (cargo)"
       },
       javascript: %{
         available: toolchain_available?(:javascript),
@@ -379,23 +395,6 @@ defmodule Locus.Builder do
         description: "JavaScript/React -> static bundle (npm + Vite)"
       }
     }
-  end
-
-  @doc """
-  Return the Cargo.toml content for a given component type.
-
-  Delegates to `Prima.CargoToml.template/2` — the canonical
-  template — omitting the `cyfr:oauth` WIT dep from the GENERATED
-  Cargo.toml. The build still receives the full catalyst WIT tree
-  (`wit_files/2` includes everything `Prima.WIT.files/1`
-  returns, oauth included — the world imports it, so the files must
-  exist); what this omission controls is only which packages the
-  generated manifest binds. A user project that uses oauth carries its
-  own Cargo.toml, which `merge_cargo_toml/1` treats as authoritative for
-  WIT deps.
-  """
-  def cargo_toml_for(type) do
-    Prima.CargoToml.template(type, include_oauth_wit: false)
   end
 
   # ============================================================================
@@ -486,11 +485,7 @@ defmodule Locus.Builder do
   defp plan(:rust, target_type, resolve?, sources) do
     sources = if resolve?, do: Map.delete(sources, "Cargo.lock"), else: sources
 
-    cargo_toml =
-      case Map.get(sources, "Cargo.toml") do
-        nil -> cargo_toml_for(target_type)
-        user_cargo -> merge_cargo_toml(user_cargo)
-      end
+    cargo_toml = Map.get_lazy(sources, "Cargo.toml", &Prima.CargoToml.template/0)
 
     wasm = crate_name(cargo_toml) <> ".wasm"
     locked = if Map.has_key?(sources, "Cargo.lock"), do: "--locked", else: ""
@@ -799,26 +794,6 @@ defmodule Locus.Builder do
           do: {:ok, seed},
           else: {:error, {:unavailable, "the Cargo seed #{registry} is missing from this image"}}
     end
-  end
-
-  # Merge user Cargo.toml with the template.
-  # The user's Cargo.toml is authoritative for [package.metadata.component.target.dependencies]
-  # (WIT deps) since it must match the actual WIT files present. We use the user's file as the
-  # base and only ensure required crate dependencies (wit-bindgen-rt) are present.
-  defp merge_cargo_toml(user_cargo), do: ensure_required_deps(user_cargo)
-
-  @required_deps %{
-    "wit-bindgen-rt" => ~s(wit-bindgen-rt = "0.25")
-  }
-
-  defp ensure_required_deps(cargo_toml) do
-    Enum.reduce(@required_deps, cargo_toml, fn {dep_name, dep_line}, acc ->
-      if String.contains?(acc, dep_name) do
-        acc
-      else
-        String.replace(acc, "[dependencies]\n", "[dependencies]\n#{dep_line}\n", global: false)
-      end
-    end)
   end
 
   # Cargo names the component after the crate, with hyphens as underscores.

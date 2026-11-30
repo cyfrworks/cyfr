@@ -91,9 +91,7 @@ defmodule Prima.WIT do
   # The fully-qualified export names each type's world demands, derived at
   # compile time from the embedded world.wit — `package cyfr:<type>@<ver>`
   # plus each `export <iface>;` line becomes `cyfr:<type>/<iface>@<ver>`.
-  # Deriving (not hand-listing) means a WIT edit moves this with it; the
-  # runtime's addressing of the same names is pinned by
-  # `Cyfr.WitAbiDriftTest`.
+  # Deriving (not hand-listing) means a WIT edit moves this with it.
   @expected_exports Map.new(@wit_files, fn {type, files} ->
                       world =
                         case List.keyfind(files, ["world.wit"], 0) do

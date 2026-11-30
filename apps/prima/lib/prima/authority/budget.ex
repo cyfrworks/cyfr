@@ -3,8 +3,9 @@
 
 defmodule Prima.Authority.Budget do
   @moduledoc """
-  The root-keyed invoke budget: how many spawns a root's tree may have in
-  flight at once.
+  The root-keyed invoke budget: how many children and tool calls, called
+  or spawned, a root's tree may have in flight at once. The root itself
+  holds none of it.
 
   An Authority names its budget by *identity* — `%Budget{id, cap}` — and
   the count lives wherever that id is charged. The struct is plain data:

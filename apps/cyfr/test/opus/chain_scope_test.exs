@@ -18,11 +18,19 @@ defmodule Opus.ChainScopeTest do
 
   # A child is admitted under the stamp its parent's attempt stores, as
   # admission names it (`Opus.Record.inherited_grant/2`).
+  # `opts[:authority]` is the authority a root's chain calls under: the
+  # root holds its budget's reservation, as every root does.
   defp record!(ctx, opts) do
+    {authority, opts} = Keyword.pop(opts, :authority)
     record = Record.new(ctx, "reagent:local.scoped:1.0.0", %{}, opts)
-    :ok = Record.write_started(ctx, record, inherited(ctx, record))
+    :ok = Record.write_started(ctx, record, inherited(ctx, record) ++ reservation(authority))
     record
   end
+
+  defp reservation(nil), do: []
+
+  defp reservation(%Prima.Authority{budget: budget}),
+    do: [reservation: %{budget_id: budget.id, cap: budget.cap}]
 
   defp inherited(_ctx, %Record{parent_execution_id: nil}), do: []
 
@@ -138,7 +146,8 @@ defmodule Opus.ChainScopeTest do
 
   describe "lineage cannot be forged" do
     test "a guest-supplied root_execution_id is dropped before dispatch", %{ctx: ctx} do
-      root = record!(ctx, component_type: :formula)
+      authority = authority()
+      root = record!(ctx, component_type: :formula, authority: authority)
       stranger = record!(ctx, component_type: :formula)
 
       # The guest claims the stranger's chain; the host says otherwise.
@@ -153,7 +162,7 @@ defmodule Opus.ChainScopeTest do
             "execution_id" => stranger.id,
             "root_execution_id" => stranger.id
           },
-          authority(),
+          authority,
           lineage: %{
             parent_execution_id: root.id,
             root_execution_id: root.id,
@@ -165,7 +174,8 @@ defmodule Opus.ChainScopeTest do
     end
 
     test "a guest-planed context cannot read execution records at all", %{ctx: ctx} do
-      stranger = record!(ctx, component_type: :formula)
+      authority = authority()
+      stranger = record!(ctx, component_type: :formula, authority: authority)
 
       # Belt to the chain scope's braces: reading a record needs
       # `storage_read`, which the guest plane may not use, so the read is
@@ -175,7 +185,7 @@ defmodule Opus.ChainScopeTest do
           "execution",
           Sanctum.Context.enter_guest(ctx),
           %{"action" => "logs", "execution_id" => stranger.id},
-          authority(),
+          authority,
           lineage: %{
             parent_execution_id: stranger.id,
             root_execution_id: stranger.id,

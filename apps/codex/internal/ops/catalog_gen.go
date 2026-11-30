@@ -1662,7 +1662,7 @@ type FeedBindArgs struct {
 	Name string `json:"name"`
 	// bind: the feed's label
 	Label string `json:"label"`
-	// bind: the catalyst or formula, versionless; its installed version is pinned
+	// bind: the catalyst, reagent or formula, versionless; its installed version is pinned
 	Reference string `json:"reference"`
 	// bind: the profile the feed runs under; its grant must admit runs on a schedule
 	ProfileId string `json:"profile_id"`

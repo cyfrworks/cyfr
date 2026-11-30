@@ -3321,11 +3321,11 @@ defmodule PrismWeb.SystemLayer do
             class="mt-1"
           />
           <span>
-            Let the app read the value itself. Left off, the value is never handed to the
-            app: CYFR attaches it to requests bound for the entry's destination, and an app
-            asking for it is refused.
+            Let what you grant it to read the value itself. Left off, the value is never handed
+            over: CYFR attaches it to requests bound for the entry's destination, and a request
+            for the value itself is refused.
             <span :if={@prompt.subject[:disclose_needed] == true}>
-              The app asking for this account reads the value itself, so this is on.
+              What asks for this account reads the value itself, so this is on.
             </span>
           </span>
         </label>
@@ -3678,19 +3678,20 @@ defmodule PrismWeb.SystemLayer do
   defp program_title("mcp_servers.delete"), do: "Remove a program"
   defp program_title(_operation), do: "Confirm a program"
 
-  defp description(%{kind: :grant}),
+  defp description(%{kind: :grant, subject: %{ref: ref}}),
     do:
-      "Approve what this app may use and reach, as listed below. Nothing is granted until you do."
+      "Approve what this #{PrismWeb.ConsentSheetComponent.word(ref)} may use and reach, as " <>
+        "listed below. Nothing is granted until you do."
 
   defp description(%{kind: :credential_entry}),
     do:
-      "The value goes straight to your vault, sealed at rest. No app sees it, and it is " <>
+      "The value goes straight to your vault, sealed at rest. No tincture sees it, and it is " <>
         "never shown again."
 
   defp description(%{kind: :share}),
     do:
       "Offer this key to everyone on this CYFR or to one of your threads. They grant it to " <>
-        "their own apps, and confirming it here is a fresh confirmation."
+        "what they run, and confirming it here is a fresh confirmation."
 
   defp description(%{kind: :pairing}),
     do:
@@ -3701,7 +3702,7 @@ defmodule PrismWeb.SystemLayer do
   defp description(%{kind: :request}),
     do:
       "Nothing runs until you approve. This is what CYFR would run, as CYFR shows it: " <>
-        "the app that asked drew none of it."
+        "the tincture that asked drew none of it."
 
   defp description(%{kind: :confirmation, subject: %{own: true}}),
     do:
@@ -3790,7 +3791,7 @@ defmodule PrismWeb.SystemLayer do
   # The client that asked, as the home named it: a hint, never a proof.
   defp asker(%{"kind" => "client"} = asker), do: "a paired device#{named(asker)}"
   defp asker(%{"kind" => "key"} = asker), do: "an API key#{named(asker)}"
-  defp asker(%{"kind" => "frame"} = asker), do: "an app#{named(asker)}"
+  defp asker(%{"kind" => "frame"} = asker), do: "a tincture#{named(asker)}"
   defp asker(%{"kind" => "unbound"}), do: "this CYFR"
 
   defp asker(%{"kind" => "session"} = asker),

@@ -998,7 +998,7 @@ defmodule PrismWeb.ComponentsLive do
   defp type_label("catalyst"), do: "Catalysts"
   defp type_label("reagent"), do: "Reagents"
   defp type_label("formula"), do: "Formulas"
-  defp type_label("tincture"), do: "Apps"
+  defp type_label("tincture"), do: "Tinctures"
 
   defp type_badge_color("catalyst"), do: "bg-purple-900 text-purple-300"
   defp type_badge_color("reagent"), do: "bg-blue-900 text-blue-300"

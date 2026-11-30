@@ -85,7 +85,7 @@ defmodule Compendium.Providers.AquaConsentTest do
     # The turn's root, as the person's session admitted it; the surface a
     # call is refused on is the one its context names.
     ctx = Sanctum.TestContext.local(:prism)
-    lineage = turn!(ctx)
+    lineage = turn!(ctx, "running", auth)
 
     create = fn ctx, name ->
       Sanctum.Gate.call_in_chain(
@@ -123,7 +123,7 @@ defmodule Compendium.Providers.AquaConsentTest do
   test "a chain proposes a scroll and writes nothing; Save writes exactly what it showed" do
     auth = granting(["aqua.skill_create", "aqua.skill_update"])
     ctx = Sanctum.TestContext.local(:prism)
-    lineage = turn!(ctx)
+    lineage = turn!(ctx, "running", auth)
 
     in_chain = fn args ->
       Sanctum.Gate.call_in_chain("aqua", Sanctum.Context.enter_guest(ctx), args, auth,
@@ -233,7 +233,7 @@ defmodule Compendium.Providers.AquaConsentTest do
   test "only a turn's own call proposes a scroll or a file" do
     auth = granting(["aqua.skill_create", "aqua.skill_update", "aqua.skill_file"])
     ctx = Sanctum.TestContext.local(:prism)
-    lineage = turn!(ctx)
+    lineage = turn!(ctx, "running", auth)
 
     {:ok, _} =
       Arca.Files.write(
@@ -299,7 +299,7 @@ defmodule Compendium.Providers.AquaConsentTest do
     auth = granting(["aqua.skill_file"])
     ctx = Sanctum.TestContext.local(:prism)
     actor = Sanctum.Context.actor(ctx)
-    lineage = turn!(ctx)
+    lineage = turn!(ctx, "running", auth)
 
     {:ok, _} =
       Arca.Files.write(
@@ -533,7 +533,7 @@ defmodule Compendium.Providers.AquaConsentTest do
        %{ctx: ctx} do
     auth = granting(["aqua.skill_get", "aqua.skill_list"])
     session = Sanctum.TestContext.local(:prism)
-    lineage = caller!(session)
+    lineage = caller!(session, auth)
     body = String.duplicate("a", 131_072)
 
     {:ok, _} =
@@ -729,15 +729,20 @@ defmodule Compendium.Providers.AquaConsentTest do
 
   # An in-chain call comes from a real execution's attempt, which the host
   # names in its lineage.
-  defp caller!(ctx),
-    do: ctx |> Cyfr.Test.AttemptFixtures.lineage!() |> Map.take([:parent_execution_id, :attempt])
+  # `auth`, the authority it calls under, holds its reservation at this
+  # root unless an earlier root of the test holds it.
+  defp caller!(ctx, auth \\ nil),
+    do:
+      ctx
+      |> Cyfr.Test.AttemptFixtures.lineage!(%{authority: auth})
+      |> Map.take([:parent_execution_id, :attempt])
 
   # The lineage of a call a running turn of the person's makes itself: its
   # thread, and the turn's root as the call's parent and root, as the loop
   # stamps it (`Aqua.Loop.Binding`).
-  defp turn!(ctx, status \\ "running") do
+  defp turn!(ctx, status \\ "running", auth \\ nil) do
     actor = Sanctum.Context.actor(ctx)
-    lineage = Cyfr.Test.AttemptFixtures.lineage!(ctx)
+    lineage = Cyfr.Test.AttemptFixtures.lineage!(ctx, %{authority: auth})
     {:ok, thread} = Arca.Test.Days.thread(actor)
 
     {:ok, %{turn: turn}} =

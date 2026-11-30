@@ -705,6 +705,43 @@ fn emit_refuses_an_event_past_the_request_bound_and_answers_a_lost_call_as_a_dis
     });
 }
 
+// CYFR may have pushed and charged the event whose answer was lost: it is
+// never posted again, so it is on the stream once or not at all.
+#[test]
+fn emit_whose_answer_is_lost_is_uncertain_and_never_posted_again() {
+    run(|| async {
+        let replies = Mutex::new(vec![
+            Reply::Ok(json!([r#"{"ok":true,"sequence":"3.0"}"#])),
+            Reply::Dropped,
+        ]);
+        let mut under = under(
+            answering(move |_call| {
+                replies
+                    .lock()
+                    .expect("the replies")
+                    .pop()
+                    .unwrap_or(Reply::Silent)
+            }),
+            Limits::zero(),
+            &[],
+            &[],
+        )
+        .await;
+        assert_eq!(
+            under
+                .guest
+                .emit(r#"{"type":"progress"}"#.to_owned())
+                .await
+                .expect("an answer"),
+            error(
+                "uncertain",
+                "The call's answer was lost and its effect is unknown"
+            )
+        );
+        assert_eq!(under.calls().len(), 1, "never posted again");
+    });
+}
+
 #[test]
 fn oauth_answers_a_token_or_a_sentence_never_the_material() {
     run(|| async {

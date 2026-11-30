@@ -272,16 +272,21 @@ defmodule Opus.Host.ChildrenTest do
       assert %{status: "failed"} = Arca.Repo.get!(Arca.Schemas.Execution, child.execution_id)
     end
 
-    test "a called child takes no charge", %{ctx: ctx} do
+    test "a called child takes a charge, given back when it fails", %{ctx: ctx} do
       authority = authority(edges: %{@target => %{}})
       fixture = formula!(ctx, authority)
 
       assert %{"ok" => answer} = admit(fixture, "#{@target}:1.0.0", %{}, guest_fn: "call")
       child = child!(fixture, answer)
 
+      assert Sanctum.TestContext.invoke_budget(authority).in_flight == 1
+      assert [%{holder_execution_id: holder}] = charges(ctx, authority)
+      assert holder == child.execution_id
+
+      assert %{"ok" => _} = fail!(child, "done")
+      wait_until(fn -> Attempt.whereis(child.execution_id) == nil end)
       assert Sanctum.TestContext.invoke_budget(authority).in_flight == 0
       assert charges(ctx, authority) == []
-      assert %{"ok" => _} = fail!(child, "done")
     end
 
     test "an authority the runner widens grants nothing", %{ctx: ctx} do

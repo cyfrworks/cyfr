@@ -3,35 +3,35 @@
 
 defmodule Opus.Charge do
   @moduledoc """
-  The durable side of a spawn-shaped child's invoke charge: the hold the
+  The durable side of a child's invoke charge: the hold the
   transition charged in the root's budget is a `budget_charges` row too
   (`Arca.BudgetReservations`), taken before the child runs and given back
   with the slot, and the reservation row is the authority — a row it
   refuses gives the slot back and refuses the run.
 
   The charge identity (`%{id, attempt, generation, holder_execution_id}`)
-  is the loop's per dispatch; a spawn without one but under a known
-  attempt — a guest formula's own child — is given one by `identify/1`:
-  a fresh charge id, the caller's attempt, and the child's execution id,
-  minted here so admission's hold barrier can name it. A spawn under no
-  attempt at all holds the slot alone.
+  is the loop's per dispatch; a child without one but under a known
+  attempt — a guest formula's own child, called or spawned — is given one
+  by `identify/1`: a fresh charge id, the caller's attempt, and the
+  child's execution id, minted here so admission's hold barrier can name
+  it. A child under no attempt at all holds the slot alone.
   """
 
   alias Prima.Authority
 
   @doc """
   The call's options with a charge identity: the given one, or, for a
-  spawn under a known attempt, one derived from `:attempt` (with
-  `:execution_id` minted for the child when absent). A synchronous call,
-  which takes no charge, and a spawn under no attempt are left unchanged.
+  child under a known attempt, one derived from `:attempt` (with
+  `:execution_id` minted for the child when absent). A child under no
+  attempt is left unchanged.
   """
   @spec identify(keyword()) :: keyword()
   def identify(opts) do
-    case {Keyword.get(opts, :charge), Keyword.get(opts, :attempt), Keyword.get(opts, :guest_fn)} do
-      {%{id: _}, _, _} ->
+    case {Keyword.get(opts, :charge), Keyword.get(opts, :attempt)} do
+      {%{id: _}, _} ->
         opts
 
-      {nil, attempt, :spawn} when is_binary(attempt) ->
+      {nil, attempt} when is_binary(attempt) ->
         execution_id = Keyword.get(opts, :execution_id) || Opus.Record.generate_id()
 
         opts
@@ -50,7 +50,7 @@ defmodule Opus.Charge do
 
   @doc "Take the charge row for `opts[:charge]`, or `:ok` when there is none."
   @spec take(Authority.t(), keyword()) :: :ok | {:error, term()}
-  def take(%Authority{budget: budget}, opts) do
+  def take(%Authority{budget: budget} = authority, opts) do
     with %{id: _} = charge <- Keyword.get(opts, :charge),
          %Prima.Actor{} = actor <- actor_of(opts) do
       case Arca.BudgetReservations.charge(actor, budget.id, charge, 1) do
@@ -58,7 +58,10 @@ defmodule Opus.Charge do
           :ok
 
         refusal ->
-          Sanctum.Authority.BudgetCounter.release(budget)
+          # The slot was taken guarded (`Sanctum.Authority.step/4`); its
+          # release takes the guard with it, so the holder's later death
+          # gives back nothing twice.
+          Sanctum.Authority.release_invoke(authority)
           {:error, {:invoke_denied, refusal_reason(refusal)}}
       end
     else

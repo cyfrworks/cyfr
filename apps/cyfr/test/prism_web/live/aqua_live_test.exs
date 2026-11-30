@@ -219,6 +219,37 @@ defmodule PrismWeb.AquaLiveTest do
 
   # The catalogue this athanor's pages read, as a load left it, forgotten
   # when the test ends.
+  # A local model catalyst granted at 1.0.0, whose 2.0.0 declares a tool
+  # that grant does not hold: a brain the setup offers and a source the
+  # consent status lists.
+  defp overlapping_brain!(ctx) do
+    name = "overlap-#{System.unique_integer([:positive])}"
+    ref = "catalyst:local." <> name
+
+    publish = fn version, tools ->
+      {:ok, _} =
+        Compendium.Registry.publish_bytes(ctx, File.read!(Cyfr.Test.ChatFixture.wasm_path()), %{
+          name: name,
+          version: version,
+          type: "catalyst",
+          description: "A local model",
+          manifest:
+            Jason.encode!(%{
+              "contracts" => [Prima.Model.chat_contract()],
+              "caps" => %{"tools" => tools}
+            })
+        })
+    end
+
+    publish.("1.0.0", [])
+    grant!(ctx, ref, %{bindings: []})
+    publish.("2.0.0", ["notes.keep"])
+    remember_catalogue!(%{}, %{})
+    name
+  end
+
+  defp overlap_row(name), do: ~s([id="aqua-consent-drift-catalyst:local.#{name}"])
+
   defp remember_catalogue!(models, refs) do
     athanor = seated_athanor()
     :ok = PrismWeb.ModelCatalog.remember(athanor.id, %{"models" => models, "refs" => refs})
@@ -1941,6 +1972,42 @@ defmodule PrismWeb.AquaLiveTest do
       assert {:ok, %{"description" => "proofreading"}} = get_agent(ctx, "tidy")
     end
 
+    # A local model catalyst whose grant predates a tool it now declares is
+    # both a brain in the setup and a row of the consent status. The button
+    # pressed decides what its grant was for: the setup's is a brain's,
+    # answered by its models call; the row's Grant again a source's.
+    test "a brain that is also a status row is granted as a brain from its setup step",
+         %{conn: conn, ctx: ctx} do
+      name = overlapping_brain!(ctx)
+      {view, _html} = mount_athanor(conn, "/aqua?setup=1")
+      settled(fn -> has_element?(view, overlap_row(name), "Grant again") end, "the row")
+
+      view |> element("#aqua-setup-brain-#{name} input") |> render_click()
+      view |> element("#aqua-setup-step-#{name} button[phx-click=open_consent]") |> render_click()
+      assert has_element?(view, ~s(#system-layer-dialog [data-kind="grant"]))
+      view |> element(~s(#system-layer-dialog button[phx-click="confirm"])) |> render_click()
+
+      Prima.Test.Wait.wait_until(
+        fn -> answer(view, name) == ["#{name} answered with one model."] end,
+        10_000,
+        "the brain asked for its models"
+      )
+
+      refute render(view) =~ "#{name} consented."
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    test "a brain that is also a status row is consented as a source from its Grant again",
+         %{conn: conn, ctx: ctx} do
+      name = overlapping_brain!(ctx)
+      {view, _html} = mount_athanor(conn, "/aqua?setup=1")
+
+      open_grant!(view, overlap_row(name))
+      view |> element(~s(#system-layer-dialog button[phx-click="confirm"])) |> render_click()
+      settled(fn -> render(view) =~ "#{name} consented." end, "the source consented")
+      Cyfr.Test.Sandbox.end_views()
+    end
+
     test "a brain that needs nothing asks only for the grant, and is connected once granted",
          %{conn: conn, ctx: ctx} do
       # The chat fixture answers its models with one model.
@@ -1972,7 +2039,7 @@ defmodule PrismWeb.AquaLiveTest do
       assert has_element?(
                view,
                ~s(#system-layer-dialog [data-kind="grant"]),
-               "This app asks for no credentials."
+               "This catalyst asks for no credentials."
              )
 
       view |> element(~s(#system-layer-dialog button[phx-click="confirm"])) |> render_click()

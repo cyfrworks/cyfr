@@ -619,7 +619,7 @@ defmodule PrismWeb.ShellLive do
           send(lv, {:deliver, tag, :tinctures_refreshed})
         end)
 
-        {:noreply, put_flash(socket, :info, "Refreshing apps…")}
+        {:noreply, put_flash(socket, :info, "Refreshing tinctures…")}
     end
   end
 
@@ -647,7 +647,7 @@ defmodule PrismWeb.ShellLive do
   def handle_event("open_report", %{"tincture" => tincture_id}, socket) do
     case Enum.find(socket.assigns.tinctures, &(&1.id == tincture_id)) do
       nil ->
-        {:noreply, put_flash(socket, :error, "App not found; refresh and try again.")}
+        {:noreply, put_flash(socket, :error, "Tincture not found; refresh and try again.")}
 
       tincture ->
         ref =
@@ -1690,7 +1690,7 @@ defmodule PrismWeb.ShellLive do
   # A page opens at its top: no other Dashboard page takes a record to
   # open at.
   defp settings(socket, page, _ref) do
-    mode = Prism.Labels.mode(socket.assigns[:ui_mode])
+    mode = Prism.Mode.mode(socket.assigns[:ui_mode])
 
     case Enum.find(PrismWeb.Nav.items(mode), &(&1.key == page)) do
       %{} = item ->
@@ -3552,7 +3552,7 @@ defmodule PrismWeb.ShellLive do
     {:noreply,
      socket
      |> load_tinctures()
-     |> put_flash(:info, "Apps registered and refreshed")}
+     |> put_flash(:info, "Tinctures registered and refreshed")}
   end
 
   # An archived athanor must let go of already-mounted shells — every
@@ -3773,7 +3773,7 @@ defmodule PrismWeb.ShellLive do
           id: "aqua-panel",
           container: {:div, class: "contents"},
           session: %{
-            "ui_mode" => Prism.Labels.mode(assigns[:ui_mode]),
+            "ui_mode" => Prism.Mode.mode(assigns[:ui_mode]),
             "room_feed" => @room_feed,
             "aqua_ask" => @aqua_ask,
             "entry" => @request_entry,
@@ -3855,6 +3855,10 @@ defmodule PrismWeb.ShellLive do
               tinctures={@tinctures}
               focused_index={@focused_index}
             />
+
+            <p data-glossary="tincture" class="max-w-md text-center text-xs text-text-muted/70">
+              {Prima.Glossary.sentence(:tincture)}
+            </p>
           </div>
 
           <.side_arrows
@@ -4139,7 +4143,7 @@ defmodule PrismWeb.ShellLive do
           phx-click="open_report"
           phx-value-tincture={@tincture.id}
           class="rounded-lg border border-border-default bg-surface-raised px-3 py-1.5 text-xs text-text-secondary transition-colors hover:text-red-400 hover:border-red-900"
-          title="Report this app to the registry's moderators"
+          title="Report this tincture to the registry's moderators"
         >
           Report
         </button>
@@ -4161,7 +4165,7 @@ defmodule PrismWeb.ShellLive do
           phx-click="focus_tincture"
           phx-value-index={i}
           class="flex h-6 min-w-6 items-center justify-center px-0.5"
-          aria-label={"App #{i + 1} of #{length(@tinctures)}"}
+          aria-label={"Tincture #{i + 1} of #{length(@tinctures)}"}
         >
           <span class={[
             "block rounded-full transition-all duration-300",
@@ -4186,7 +4190,7 @@ defmodule PrismWeb.ShellLive do
       phx-value-index={@focused_index - 1}
       disabled={@focused_index == 0}
       class="absolute left-6 top-1/2 z-10 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full bg-surface-overlay/70 text-text-secondary backdrop-blur-md transition-all hover:bg-surface-overlay hover:text-text-primary disabled:cursor-not-allowed disabled:opacity-30"
-      title="Previous app (←)"
+      title="Previous tincture (←)"
     >
       <svg class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
         <path stroke-linecap="round" stroke-linejoin="round" d="M15.75 19.5 8.25 12l7.5-7.5" />
@@ -4197,7 +4201,7 @@ defmodule PrismWeb.ShellLive do
       phx-value-index={@focused_index + 1}
       disabled={@focused_index >= @count - 1}
       class="absolute right-6 top-1/2 z-10 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full bg-surface-overlay/70 text-text-secondary backdrop-blur-md transition-all hover:bg-surface-overlay hover:text-text-primary disabled:cursor-not-allowed disabled:opacity-30"
-      title="Next app (→)"
+      title="Next tincture (→)"
     >
       <svg class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
         <path stroke-linecap="round" stroke-linejoin="round" d="m8.25 4.5 7.5 7.5-7.5 7.5" />
@@ -4211,8 +4215,8 @@ defmodule PrismWeb.ShellLive do
     <button
       phx-click="refresh_tinctures"
       class="absolute right-6 top-6 z-10 rounded-lg p-2 text-text-muted transition-colors hover:bg-surface-raised hover:text-text-secondary"
-      title="Refresh apps"
-      aria-label="Refresh apps"
+      title="Refresh tinctures"
+      aria-label="Refresh tinctures"
     >
       <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
         <path
@@ -4229,7 +4233,10 @@ defmodule PrismWeb.ShellLive do
     ~H"""
     <div class="flex h-full flex-col items-center justify-center gap-3 text-text-muted">
       <.icon name="grid" class="w-12 h-12 opacity-20" />
-      <p class="text-sm">No apps installed</p>
+      <p class="text-sm">No tinctures installed</p>
+      <p data-glossary="tincture" class="max-w-md text-center text-xs text-text-muted/70">
+        {Prima.Glossary.sentence(:tincture)}
+      </p>
       <p class="text-xs text-text-muted/70">
         Run <code class="font-mono">cyfr build compile &lt;path&gt;</code> to add one.
       </p>

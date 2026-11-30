@@ -106,8 +106,8 @@ defmodule Locus.Runtime.HostClientTest do
 
   # The calls the worker service makes itself, by the retry class each is
   # of: `take_rate` and `egress_pin` for an attempt, sealed, and its two
-  # reports, plain. A runner's calls of the other classes (outcome, batch,
-  # keyed) are its crate's to play (`apps/locus/runner/tests/vectors.rs`).
+  # reports, plain. A runner's calls of the other classes (outcome, keyed)
+  # are its crate's to play (`apps/locus/runner/tests/vectors.rs`).
   @service_calls %{
     "idempotent" => ~w(egress_pin runner_exited),
     "never" => ~w(take_rate report_events)
@@ -280,7 +280,6 @@ defmodule Locus.Runtime.HostClientTest do
              Enum.sort([
                {"admit_child", nil},
                {"complete", nil},
-               {"push_deltas", nil},
                {"renew", %{"refused" => "bad_mac"}},
                {"renew", %{"refused" => "claim_expired"}},
                {"renew", %{"refused" => "not_found"}},

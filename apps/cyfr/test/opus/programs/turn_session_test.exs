@@ -348,7 +348,15 @@ defmodule Opus.Programs.TurnSessionTest do
     test "keeps its sessions, printing, and neither reads nor types on them until it runs again",
          %{ctx: ctx, row: row, turn: turn, fake: fake} do
       ctx = %{ctx | origin: :interactive}
-      lineage = Cyfr.Test.AttemptFixtures.lineage!(ctx, %{thread_id: turn.thread_id})
+      # The turn's root holds the reservation its chain's calls are
+      # charged to, whichever program action each grants.
+      budget = Prima.Authority.Budget.new(10)
+
+      lineage =
+        Cyfr.Test.AttemptFixtures.lineage!(ctx, %{
+          thread_id: turn.thread_id,
+          authority: %{granting("stop") | budget: budget}
+        })
 
       {1, _} =
         Arca.Repo.update_all(from(t in Arca.Schemas.Turn, where: t.id == ^turn.id),
@@ -377,7 +385,7 @@ defmodule Opus.Programs.TurnSessionTest do
           "program",
           guest(ctx),
           Map.merge(%{"action" => action, "session" => id}, args),
-          granting(action),
+          %{granting(action) | budget: budget},
           lineage: lineage
         )
       end

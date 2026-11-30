@@ -166,7 +166,7 @@ defmodule Compendium.Scaffold do
             [
               {base_path ++ [Compendium.ComponentPath.manifest_name()],
                manifest_for(name, type, version)},
-              {base_path ++ ["src", "Cargo.toml"], Prima.CargoToml.template(type_atom)},
+              {base_path ++ ["src", "Cargo.toml"], Prima.CargoToml.template()},
               {base_path ++ ["src", "src", "lib.rs"], lib_rs_for(type_atom)}
             ] ++ wit_files(base_path, type_atom)
         end
@@ -402,13 +402,12 @@ defmodule Compendium.Scaffold do
 
   defp lib_rs_for(:reagent) do
     """
-    #[allow(warnings)]
-    mod bindings;
+    wit_bindgen::generate!({ path: "wit", world: "reagent" });
 
-    use bindings::exports::cyfr::reagent::compute::Guest;
+    use exports::cyfr::reagent::compute::Guest;
 
     struct Component;
-    bindings::export!(Component with_types_in bindings);
+    export!(Component);
 
     impl Guest for Component {
         fn compute(input: String) -> String {
@@ -427,13 +426,12 @@ defmodule Compendium.Scaffold do
 
   defp lib_rs_for(:catalyst) do
     """
-    #[allow(warnings)]
-    mod bindings;
+    wit_bindgen::generate!({ path: "wit", world: "catalyst", generate_all });
 
-    use bindings::exports::cyfr::catalyst::run::Guest;
+    use exports::cyfr::catalyst::run::Guest;
 
     struct Component;
-    bindings::export!(Component with_types_in bindings);
+    export!(Component);
 
     impl Guest for Component {
         fn run(input: String) -> String {
@@ -454,15 +452,14 @@ defmodule Compendium.Scaffold do
 
   defp lib_rs_for(:formula) do
     """
-    #[allow(warnings)]
-    mod bindings;
+    wit_bindgen::generate!({ path: "wit", world: "formula" });
 
-    use bindings::exports::cyfr::formula::run::Guest;
-    use bindings::cyfr::formula::invoke;
+    use exports::cyfr::formula::run::Guest;
+    use cyfr::formula::invoke;
     use serde_json::{json, Value};
 
     struct Component;
-    bindings::export!(Component with_types_in bindings);
+    export!(Component);
 
     impl Guest for Component {
         fn run(input: String) -> String {

@@ -2,7 +2,7 @@
       layout's): it takes no pointer where it draws nothing, so the desktop
       under it stays live. --%>
 <div id="page-layer" class="pointer-events-none absolute inset-0 flex flex-col">
-  <% mode = Prism.Labels.mode(assigns[:ui_mode]) %>
+  <% mode = Prism.Mode.mode(assigns[:ui_mode]) %>
   <% overlay? = assigns[:overlay] != false %>
   <% full? = assigns[:overlay] == :full %>
   <!-- The chrome: brand, the drawer, the person — and in dev the live indicators. -->
@@ -57,7 +57,7 @@
     ]}
   >
     <.sidebar
-      :if={Prism.Labels.dev?(mode) and not full?}
+      :if={Prism.Mode.dev?(mode) and not full?}
       mode={mode}
       athanor_route={@athanor_route}
       active_nav={assigns[:active_nav]}

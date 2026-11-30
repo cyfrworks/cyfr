@@ -65,7 +65,7 @@ const DROPPED = "beta.grant.test";
 const PICKED = "data/probe/notes/";
 // The first words of the grant prompt's own description
 // (`PrismWeb.SystemLayer`), which its dialog is described by.
-const GRANT_DESCRIBED = "Approve what this app may use and reach";
+const GRANT_DESCRIBED = "Approve what this tincture may use and reach";
 // What the loader answers once the person's one owner profile is revoked:
 // no profile to admit under (fixture.exs `admit`).
 const REVOKED = ":no_profile";

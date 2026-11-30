@@ -1906,8 +1906,7 @@ defmodule Cyfr.Boundaries do
     ],
     "Sanctum.ApiKey" => [admit_tool: 2, looks_like_key?: 1, permissions: 0, presets: 0],
     "Sanctum.Attach" => [resolve: 5],
-    "Sanctum.Authority" => [guard_invoke: 1, release_invoke: 1, step: 3, take_over_invoke: 2],
-    "Sanctum.Authority.BudgetCounter" => [release: 1],
+    "Sanctum.Authority" => [release_invoke: 1, step: 3, take_over_invoke: 2],
     "Sanctum.BearerToken" => [read: 1],
     # `stands?/1`: a program's terminal session belongs to a person, not
     # to a browser credential, and ends when that person no longer stands,
@@ -2213,6 +2212,7 @@ defmodule Cyfr.Boundaries do
     "Sanctum.Vault" => [destination_matches?: 3, disclosed?: 2],
     "Sanctum.Vault.OAuthGrant" => [complete: 3, redirect_uri: 0],
     "Sanctum.VaultReader" => [
+      disclosed?: 2,
       fetch: 3,
       oauth_token: 4,
       revisions: 2,
