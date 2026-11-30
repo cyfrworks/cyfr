@@ -216,7 +216,14 @@ defmodule Cyfr.CredentialHolderTest do
     end)
   end
 
-  test "a run bound alike to an attach-only entry keeps its authorised work", %{ctx: ctx} do
+  test "a run bound alike to an attach-only entry keeps its authorised work, and its " <>
+         "entry's token never reaches its runner, while a disclosed one's dispensed token does",
+       %{ctx: ctx} do
+    # The positive control, in the same recording: a disclosed run is
+    # dispensed its token.
+    disclosed = host!(ctx, true, @disclosed_token)
+    assert {:ok, @disclosed_token} = token(disclosed)
+
     host = host!(ctx, false, @attached_token)
     assert host.secrets == %{}
 
@@ -238,20 +245,16 @@ defmodule Cyfr.CredentialHolderTest do
              host.execution_id |> children() |> Enum.map(& &1.id) |> Enum.sort()
 
     assert {:ok, _listed} = FormulaHost.tool_call(host, "tools", "list")
-  end
 
-  test "an attach-only entry's token never reaches its runner, while a disclosed one's " <>
-         "dispensed token crosses, in one recording",
-       %{ctx: ctx} do
-    disclosed = host!(ctx, true, @disclosed_token)
-    attached = host!(ctx, false, @attached_token)
+    # A dispense of the attach-only entry is refused before it is unsealed.
+    assert {:error, "guest_error", %{"type" => "oauth_error"}} = token(host)
 
-    # A dispense of the attach-only entry is refused before it is unsealed;
-    # the disclosed one's token is answered.
-    assert {:ok, @disclosed_token} = token(disclosed)
-    assert {:error, "guest_error", %{"type" => "oauth_error"}} = token(attached)
-
-    crossed = crossed([disclosed, attached])
+    # One scan, once every kind of answer has crossed: the attach, the
+    # self-call's and the child's answers and their assignments, the tool's
+    # reply and both dispenses. It reads the run's binding and the
+    # disclosed token, and never the attach-only one.
+    crossed = crossed([disclosed, host])
+    assert crossed =~ host.authority.resources.vault.entry_id
     assert crossed =~ @disclosed_token
     refute crossed =~ @attached_token
   end
