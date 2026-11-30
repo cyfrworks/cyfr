@@ -12,7 +12,7 @@ defmodule PrismWeb.Ops do
 
   ## Mutation scope
 
-  Component, execution, schedule, credential, webhook, connection,
+  Entry, execution, schedule, credential, webhook, connection,
   admission and chat changes, a message's attachments among them, use the
   operation catalog and its authorization gate.
 
