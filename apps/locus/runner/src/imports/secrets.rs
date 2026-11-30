@@ -51,7 +51,7 @@ impl<U: Send + 'static> secrets::HostWithStore<U> for HasSelf<Guest> {
         let component = &run.entry_ref;
         let (reason, sentence) = if run.attached.contains(&name) {
             (
-                "disclosure_refused",
+                words::DISCLOSURE_KIND,
                 format!(
                     "disclosure_refused: {name} is attached to requests by CYFR and never handed \
                      to {component}"
@@ -59,7 +59,7 @@ impl<U: Send + 'static> secrets::HostWithStore<U> for HasSelf<Guest> {
             )
         } else {
             (
-                "secret_denied",
+                words::SECRET_DENIED_KIND,
                 format!("access-denied: {name} not granted to {component}"),
             )
         };

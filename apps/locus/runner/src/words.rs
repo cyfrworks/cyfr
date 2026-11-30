@@ -125,6 +125,10 @@ pub const SLEEP_KIND: &str = "sleep_pending";
 pub const STORAGE_KIND: &str = "storage_error";
 /// CYFR's credential store, unable to answer.
 pub const CREDENTIALS_KIND: &str = "credentials_unavailable";
+/// A field CYFR attaches to requests and never hands the guest.
+pub const DISCLOSURE_KIND: &str = "disclosure_refused";
+/// A field the run's grant does not hold.
+pub const SECRET_DENIED_KIND: &str = "secret_denied";
 /// A host call CYFR did not answer as one.
 pub const DISPATCH_KIND: &str = "dispatch_error";
 /// A child whose run broke.

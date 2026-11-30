@@ -2387,7 +2387,12 @@ fn guest_error_the_kinds_the_runner_gives_a_call_itself_are_the_vectors() {
         ),
         (
             "secrets",
-            named(&[words::INVALID_KIND, words::CREDENTIALS_KIND]),
+            named(&[
+                words::INVALID_KIND,
+                words::CREDENTIALS_KIND,
+                words::DISCLOSURE_KIND,
+                words::SECRET_DENIED_KIND,
+            ]),
         ),
         (
             "events",
