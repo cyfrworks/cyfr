@@ -28,6 +28,7 @@ import (
 	"github.com/cyfr/locus/keeper/internal/packview"
 	"github.com/cyfr/locus/keeper/internal/pool"
 	"github.com/cyfr/locus/keeper/internal/protocol"
+	"github.com/cyfr/locus/keeper/internal/retire"
 	"github.com/cyfr/locus/keeper/internal/vm"
 	"golang.org/x/sys/unix"
 )
@@ -464,7 +465,8 @@ func newVMKeeper(t *testing.T) *vmKeeper {
 		ledger: admission.New(testWork, false), keptOps: map[int]*sync.Mutex{}, waiters: map[int]*child{},
 		spawns: map[string]*spawn{}, unremoved: map[*spawn]*removal{}, guard: fg, wall: true, imageDisks: true,
 		bootVM: g.boot, rest: testWork, packs: packview.New(filepath.Join(kept.Root, packview.DirName)),
-		exit: func(code int) { t.Errorf("the keeper ended %d", code) }}
+		retiring: retiringPaths,
+		exit:     func(code int) { t.Errorf("the keeper ended %d", code) }}
 	reaping(t, s)
 	c := testClient(ours, pool.Spec{Name: "backends", Reach: pool.ReachRouted}, Account{UID: me, GID: gid})
 	c.role.spec.Kept = true
@@ -500,6 +502,18 @@ func newVMKeeper(t *testing.T) *vmKeeper {
 
 // testLog is where a VM keeper's log goes: standard error with
 // CYFR_TEST_LOG set, nowhere otherwise.
+// retiringPaths stands in for `cyfr-locus retire` where every disk is the
+// test's own uid, which a real retirement would end: it removes the paths
+// alone, as the uid that owns them.
+func retiringPaths(_ Account, paths []string, _ time.Duration) int {
+	for _, p := range paths {
+		if err := os.RemoveAll(p); err != nil {
+			return retire.ExitResidue
+		}
+	}
+	return retire.ExitClean
+}
+
 func testLog() io.Writer {
 	if os.Getenv("CYFR_TEST_LOG") != "" {
 		return os.Stderr

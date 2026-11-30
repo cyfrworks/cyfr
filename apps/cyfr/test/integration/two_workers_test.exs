@@ -335,7 +335,7 @@ defmodule Cyfr.TwoWorkersTest do
       assert [%{id: ^child_id}] = Arca.Repo.all(children_of(parent.execution_id))
 
       assert {:ok, true} =
-               FormulaHost.call(parent, :release_child, %{"execution_id" => child_id})
+               FormulaHost.call(parent, :release_child, %{"child_key" => "two-workers-child"})
 
       assert %{status: "failed"} = row(child_id)
     end

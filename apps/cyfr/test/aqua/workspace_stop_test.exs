@@ -27,13 +27,26 @@ defmodule Aqua.WorkspaceStopTest do
 
   @model "catalyst:local.claude"
 
-  setup do
+  setup tags do
     Arca.Cache.init()
-    Cyfr.Test.Sandbox.setup!()
+
+    # A test tagged `:independent_checkouts` gives every process a
+    # connection of its own, so what it shows is the code's, not the
+    # shared sandbox connection's.
+    if tags[:independent_checkouts] do
+      :ok = Ecto.Adapters.SQL.Sandbox.mode(Arca.Repo, :auto)
+      on_exit(fn -> Ecto.Adapters.SQL.Sandbox.mode(Arca.Repo, :manual) end)
+    else
+      Cyfr.Test.Sandbox.setup!()
+    end
 
     {ctx, user} = Sanctum.TestContext.person!(Sanctum.TestContext.local(:prism))
     athanor = Sanctum.Test.People.athanor!(user)
     ctx = %{ctx | athanor_id: athanor.id, origin: :interactive}
+
+    # No rollback takes back what a test with independent checkouts
+    # committed: its athanor's rows go when it ends, after its runners.
+    if tags[:independent_checkouts], do: on_exit(fn -> forget!(athanor.id, user.id) end)
     segments = Arca.Storage.physical_segments(Sanctum.Context.actor(ctx), [])
     tree = Path.join([Application.fetch_env!(:arca, :base_path) | segments])
     on_exit(fn -> File.rm_rf!(tree) end)
@@ -50,6 +63,12 @@ defmodule Aqua.WorkspaceStopTest do
 
     {:ok, daily} = Arca.Test.Days.thread(actor(ctx))
     {:ok, ctx: ctx, daily: daily}
+  end
+
+  defp forget!(athanor_id, user_id) do
+    {:ok, _} = Arca.Test.TenantTables.delete_all_for(Prima.Actor.in_athanor(athanor_id))
+    Arca.Repo.delete_all(from(a in "athanors", where: a.id == ^athanor_id))
+    Arca.Repo.delete_all(from(u in "users", where: u.id == ^user_id))
   end
 
   # A crew member the athanor made, on the scripted model: it holds no
@@ -195,6 +214,100 @@ defmodule Aqua.WorkspaceStopTest do
       if Runner.whereis(id),
         do: assert(%{running: false, paused: false, queued: 0} = Runner.state(id, ctx.athanor_id))
     end
+  end
+
+  # Everything a person or a later turn reads of a stopped workspace
+  # thread, its ids and times aside: its state, its turn's end, every tape
+  # entry and every step, its requests, the replies owed and its crew.
+  defp seen(ctx, workspace, turn_id) do
+    {:ok, turn} = Tape.turn(ctx, turn_id)
+    {:ok, steps} = TurnStorage.steps(actor(ctx), turn_id)
+
+    %{
+      state: state(ctx, workspace.id),
+      turn: Map.take(turn, [:status, :error, :paused_reason]),
+      tape:
+        for(
+          row <- rows(ctx, workspace.id),
+          do:
+            {row.kind, row.author, row.sent_by, row.status, row.outcome, row.content,
+             plain(Tape.payload(row))}
+        ),
+      steps:
+        for(
+          step <- steps,
+          do:
+            Map.take(step, [
+              :seq,
+              :kind,
+              :purpose,
+              :tool,
+              :action,
+              :dispatch_state,
+              :outcome,
+              :error
+            ])
+        ),
+      requests: Tape.pending_requests(ctx, workspace.id),
+      replies: pending(ctx, "crew_reply"),
+      crew: Threads.children(actor(ctx), workspace.id)
+    }
+  end
+
+  defp plain(value) when is_map(value), do: Map.new(value, fn {k, v} -> {k, plain(v)} end)
+  defp plain(value) when is_list(value), do: Enum.map(value, &plain/1)
+
+  defp plain(value) when is_binary(value),
+    do: if(Regex.match?(~r/^[a-z]+_[0-9a-f]{8}-[0-9a-f]{4}-/, value), do: :id, else: value)
+
+  defp plain(value), do: value
+
+  # The Stop's closer is held after its commit, at the thread's list
+  # announcement, until the model's attempt has read its row ended and
+  # answered its waiter, and then goes on: the early answer reaches an
+  # Aqua worker whose turn has ended, and the thread reads as the ordinary
+  # Stop leaves it.
+  @tag :independent_checkouts
+  test "a model's waiter answered before the Stop stops Aqua's runtime leaves the thread as the " <>
+         "ordinary Stop leaves it",
+       %{ctx: ctx, daily: daily} do
+    script!(at_work() ++ at_work())
+
+    ordinary = open!(ctx, daily)
+    first = opening_turn!(ctx, ordinary)
+    playing!()
+    assert :ok = Runner.stop_turn(ctx, ordinary.id)
+    assert_stopped(ctx, ordinary)
+
+    early = open!(ctx, daily)
+    second = opening_turn!(ctx, early)
+    assert_receive {:scripted_probe, player, execution}, 60_000
+    send(player, :continue)
+    attempt = Opus.Attempt.whereis(execution)
+    waiter = :sys.get_state(attempt).waiter
+    assert is_pid(waiter)
+    :erlang.trace(attempt, true, [:send])
+
+    stop =
+      :global.trans(
+        {{Cyfr.Providers.Threads, early.id}, self()},
+        fn ->
+          stop = Task.async(fn -> Runner.stop_turn(ctx, early.id) end)
+          await_status(ctx, second, "cancelled")
+
+          assert_receive {:trace, ^attempt, :send, {Opus.Attempt, ^attempt, _ended}, ^waiter},
+                         10_000
+
+          assert Process.alive?(stop.pid)
+          stop
+        end,
+        [node()]
+      )
+
+    assert :ok = Task.await(stop, 30_000)
+    assert_stopped(ctx, early)
+    assert seen(ctx, early, second) == seen(ctx, ordinary, first)
+    assert reports(ctx) == []
   end
 
   test "with Aqua at work: its turn ends, the thread reads stopped, and nothing is reported",

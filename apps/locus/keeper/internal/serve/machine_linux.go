@@ -270,7 +270,7 @@ func (s *server) unplaced(m *machine) {
 // places gone lets it go so (bootMachine). The VM m followed, where its
 // end has not yet released it, is the person's entry again: the keeper's
 // end finds it (endMachines), the person's next VM waits for its release
-// (machineFor), and their disk is not retired under it (retireUnkept).
+// (machineFor), and their disk is not retired under it (settleDisk).
 func (s *server) forgetUnbooted(m *machine) {
 	if m.places > 0 || m.vm != nil || m.booting {
 		return
@@ -293,7 +293,7 @@ func (s *server) forgetUnbooted(m *machine) {
 	default:
 		close(m.done)
 	}
-	go s.retireUnkept(m.athanor)
+	go s.settleDisk(m.athanor)
 }
 
 // bootMachine boots m unless it runs, within machineBootWait, for what
@@ -313,7 +313,12 @@ func (s *server) bootMachine(m *machine, at keptAt, r *role, what string) string
 	s.mu.Lock()
 	running, ending := m.vm != nil, m.ending
 	unplaced := !named()
-	if !running && !ending && !unplaced {
+	// No VM of a person whose disk is being removed boots. One that began
+	// booting before the mark is counted standing by the removal (booting),
+	// which cannot kill a VM not yet set: it reads the mark again where its
+	// VM is set below, and ends that VM itself (removeDisk).
+	removed := !running && s.removing(m.athanor)
+	if !running && !ending && !unplaced && !removed {
 		m.booting = true
 	}
 	prev := m.prev
@@ -323,6 +328,9 @@ func (s *server) bootMachine(m *machine, at keptAt, r *role, what string) string
 		return protocol.CodeUnavailable
 	case running:
 		return ""
+	case removed:
+		s.log.Warn("the VM of a person's disk of uid %d is not booted: the disk is being removed", at.uid)
+		return protocol.CodeUnavailable
 	case unplaced:
 		s.log.Warn("the VM of a person's disk of uid %d is not booted: no place of theirs names it now", at.uid)
 		return protocol.CodeUnavailable
@@ -342,9 +350,13 @@ func (s *server) bootMachine(m *machine, at keptAt, r *role, what string) string
 		}
 	}
 	s.mu.Lock()
-	unplaced = !named()
+	unplaced, removed = !named(), s.removing(m.athanor)
 	s.mu.Unlock()
-	if unplaced {
+	switch {
+	case removed:
+		s.log.Warn("the VM of a person's disk of uid %d is not booted: the disk is being removed", at.uid)
+		return protocol.CodeUnavailable
+	case unplaced:
 		s.log.Warn("the VM of a person's disk of uid %d is not booted: no place of theirs names it now", at.uid)
 		return protocol.CodeUnavailable
 	}
@@ -399,12 +411,21 @@ func (s *server) bootMachine(m *machine, at keptAt, r *role, what string) string
 	// The guard's loss kills the VMs it finds routed over its connection
 	// (machineRoutes), and m.vm is set under the same lock: one that came
 	// after the route's look and before this is seen here.
+	// The mark is read again here, in the step that sets the VM, under the
+	// lock the removal looks under: a VM set before the mark is the
+	// removal's to kill, and one set after it is killed here, its release
+	// finishing the removal (settleDisk).
 	s.mu.Lock()
 	m.vm, m.idleSince = g, now()
 	s.ledger.Spawned(m.entry, now())
 	lost := m.route == nil || s.lostRoutes[m.route.Conn]
+	removed = s.removing(m.athanor)
 	s.mu.Unlock()
 	go s.watchMachine(m)
+	if removed {
+		s.loseMachine(m, "its person's disk is being removed")
+		return protocol.CodeUnavailable
+	}
 	if lost {
 		s.loseMachine(m, "the guard's connection its route was made over ended as it booted")
 		return protocol.CodeGuardUnavailable
@@ -590,7 +611,7 @@ func (s *server) finishMachine(m *machine) {
 	s.admit(s.ledger.Drop(m.entry, now()))
 	close(m.done)
 	s.log.Info("a person's VM is released: its group is empty, its route withdrawn and its device let go")
-	go s.retireUnkept(m.athanor)
+	go s.settleDisk(m.athanor)
 }
 
 // finishMachines releases every ended VM whose route a sweep withdrew.
@@ -896,8 +917,8 @@ func (s *server) startInMachine(c *client, req *protocol.Request, at keptAt, rea
 	}
 	// A VM that ends from here ends sp as one of its sessions
 	// (machineEnded): its exit, SIGKILL, follows its spawned.
-	if !s.hold(sp) {
-		return sp, protocol.CodeInternal
+	if code := s.hold(sp); code != "" {
+		return sp, code
 	}
 	s.log.Info("spawn %s: in the VM of kept uid %d, its spawn %s there", sp.id, at.uid, logx.Untrusted(sp.guest))
 	s.send(c, protocol.NewSpawned(req.ID, sp.id, at.uid, sp.guestPID))
@@ -954,6 +975,9 @@ func (s *server) guestStart(l *guestLink, sp *spawn, req *protocol.Request, at k
 		if err != nil {
 			drop()
 			s.log.Warn("spawn %s refused: its packs: %v", sp.id, err)
+			if errors.Is(err, packview.ErrClosed) {
+				return protocol.CodeUnavailable
+			}
 			return protocol.CodeBadRequest
 		}
 		s.mu.Lock()

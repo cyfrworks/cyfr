@@ -527,92 +527,405 @@ defmodule Arca.ExecutionTest do
     end
   end
 
-  describe "list_running_children/1" do
-    test "returns children with running status" do
-      parent_id = "exec_parent_#{System.unique_integer([:positive])}"
-      child_id = "exec_child_#{System.unique_integer([:positive])}"
-      now = DateTime.utc_now()
+  describe "a run's end settles its descendants" do
+    # A tree admitted as admission writes it: a root with its attempt and
+    # reservation, a child under the root's attempt and a grandchild under
+    # the child's, each child holding a charge on the root's reservation.
+    defp tree! do
+      root_id = "exec_root_#{System.unique_integer([:positive])}"
+      budget_id = "bgt_#{System.unique_integer([:positive])}"
 
-      {:ok, _} =
-        Arca.Test.Writers.record_start(%{
-          id: parent_id,
-          reference: "formula:local.test:1.0.0",
-          user_id: "user_test",
-          athanor_id: @athanor,
-          started_at: now,
-          status: "running",
-          component_type: "formula"
-        })
-
-      {:ok, _} =
-        Arca.Test.Writers.record_start(%{
-          id: child_id,
-          reference: "catalyst:local.child:1.0.0",
-          user_id: "user_test",
-          athanor_id: @athanor,
-          started_at: now,
-          status: "running",
-          component_type: "catalyst",
-          parent_execution_id: parent_id
-        })
-
-      children = Execution.list_running_children(parent_id)
-      assert length(children) == 1
-      assert hd(children).id == child_id
-    end
-
-    test "does not return completed children" do
-      parent_id = "exec_parent_#{System.unique_integer([:positive])}"
-      child_id = "exec_child_#{System.unique_integer([:positive])}"
-      now = DateTime.utc_now()
-
-      {:ok, _} =
-        Arca.Test.Writers.record_start(%{
-          id: parent_id,
-          reference: "formula:local.test:1.0.0",
-          user_id: "user_test",
-          athanor_id: @athanor,
-          started_at: now,
-          status: "running",
-          component_type: "formula"
-        })
-
-      {:ok, _} =
-        Arca.Test.Writers.record_start(%{
-          id: child_id,
-          reference: "catalyst:local.child:1.0.0",
-          user_id: "user_test",
-          athanor_id: @athanor,
-          started_at: now,
-          status: "running",
-          component_type: "catalyst",
-          parent_execution_id: parent_id
-        })
-
-      # Complete the child
-      actor = %Prima.Actor{
-        athanor_id: @athanor,
-        user_id: "user_test",
-        authenticated: true,
-        scope: :athanor,
-        system: false
-      }
-
-      {:ok, _} =
-        Arca.Test.Writers.record_complete(
-          actor,
-          child_id,
-          %{completed_at: now, duration_ms: 100, status: "completed"},
-          Arca.Test.Actor.standing(@athanor)
+      {:ok, %{execution: root, attempt: root_attempt}} =
+        admit_node(%{id: root_id, origin: :programmatic},
+          reservation: %{budget_id: budget_id, cap: 4}
         )
 
-      children = Execution.list_running_children(parent_id)
-      assert children == []
+      child = admit_charged!(root, root_attempt.attempt, budget_id)
+      grandchild = admit_charged!(child, child.current_attempt, budget_id)
+
+      %{root: root, child: child, grandchild: grandchild, budget_id: budget_id}
     end
 
-    test "returns empty list when no children exist" do
-      children = Execution.list_running_children("exec_nonexistent")
-      assert children == []
+    defp admit_node(attrs, opts) do
+      Execution.admit(
+        Map.merge(
+          %{
+            reference: "formula:local.tree:1.0.0",
+            user_id: "user_test",
+            athanor_id: @athanor,
+            component_type: "formula"
+          },
+          attrs
+        ),
+        Keyword.merge(Arca.Test.Actor.standing(@athanor), opts)
+      )
+    end
+
+    # A child of `parent`, held by its charge on the root's reservation as
+    # a dispatch takes one: the row first, then the admission that stamps
+    # it admitted.
+    defp admit_charged!(parent, parent_attempt, budget_id) do
+      id = "exec_node_#{System.unique_integer([:positive])}"
+      charge_id = "chg_#{System.unique_integer([:positive])}"
+      actor = Arca.Test.Actor.local()
+
+      :ok =
+        Arca.BudgetReservations.charge(
+          actor,
+          budget_id,
+          %{id: charge_id, attempt: parent_attempt, generation: 0, holder_execution_id: id},
+          1
+        )
+
+      {:ok, %{execution: row}} =
+        admit_node(
+          %{
+            id: id,
+            parent_execution_id: parent.id,
+            root_execution_id: parent.root_execution_id
+          },
+          parent_attempt: parent_attempt,
+          charge: %{reservation_id: budget_id, id: charge_id}
+        )
+
+      row
+    end
+
+    # What the end leaves of a node: its row's status and error, its
+    # attempt's state and outcome, and its terminal events.
+    defp node_state(id) do
+      row = Arca.Repo.get!(Row, id)
+
+      attempt =
+        Arca.Repo.one!(
+          Ecto.Query.from(a in Arca.Schemas.ExecutionAttempt,
+            where: a.attempt == ^row.current_attempt
+          )
+        )
+
+      {:ok, events} = Arca.ExecutionEvents.since(Arca.Test.Actor.local(), id, 0)
+
+      %{
+        status: row.status,
+        error: row.error_message,
+        class: row.error_class,
+        attempt: {attempt.state, attempt.outcome},
+        terminal:
+          for(%{type: type} <- events, type in Arca.ExecutionEvents.terminal_types(), do: type)
+      }
+    end
+
+    defp settled_node,
+      do: %{
+        status: "failed",
+        error: "Parent execution ended",
+        class: "cancelled",
+        attempt: {"failed", "error"},
+        terminal: ["execution.failed"]
+      }
+
+    defp charges(budget_id) do
+      {:ok, rows} = Arca.BudgetReservations.charges(Arca.Test.Actor.local(), budget_id)
+      rows
+    end
+
+    defp charged(budget_id),
+      do: Arca.BudgetReservations.lookup(Arca.Test.Actor.local(), budget_id).charged
+
+    # The reservation as it stands, whole: its count and every charge row
+    # on it, by holder, with its size and whether admission stamped it.
+    defp reservation_state(budget_id) do
+      %{
+        charged: charged(budget_id),
+        charges:
+          budget_id
+          |> charges()
+          |> Enum.map(
+            &%{holder: &1.holder_execution_id, n: &1.n, admitted: !is_nil(&1.admitted_at)}
+          )
+          |> Enum.sort_by(& &1.holder)
+      }
+    end
+
+    defp assert_settled(tree, settled) do
+      assert Enum.map(settled, & &1.id) == [tree.child.id, tree.grandchild.id]
+      assert node_state(tree.child.id) == settled_node()
+      assert node_state(tree.grandchild.id) == settled_node()
+
+      assert Enum.map(settled, &length(&1.charges)) == [1, 1]
+      assert Enum.all?(settled, &(hd(&1.charges).reservation_id == tree.budget_id))
+      assert charges(tree.budget_id) == []
+      assert charged(tree.budget_id) == 0
+    end
+
+    test "a completion fails every open descendant and gives back its charge in its write" do
+      Arca.Test.Actor.athanor!()
+      tree = tree!()
+      assert length(charges(tree.budget_id)) == 2
+      assert charged(tree.budget_id) == 2
+
+      assert {:ok, %{status: "completed", settled: settled}} =
+               Execution.record_end(
+                 Arca.Test.Actor.local(),
+                 tree.root.id,
+                 "completed",
+                 %{completed_at: DateTime.utc_now(), duration_ms: 5},
+                 tree.root.current_attempt,
+                 Arca.Test.Actor.stored()
+               )
+
+      assert_settled(tree, settled)
+    end
+
+    test "a cancel fails every open descendant and gives back its charge in its write" do
+      Arca.Test.Actor.athanor!()
+      tree = tree!()
+
+      assert {:ok, %{status: "cancelled", settled: settled}} =
+               Execution.record_end(
+                 Arca.Test.Actor.local(),
+                 tree.root.id,
+                 "cancelled",
+                 %{completed_at: DateTime.utc_now(), duration_ms: 5},
+                 tree.root.current_attempt,
+                 Arca.Test.Actor.stored()
+               )
+
+      assert_settled(tree, settled)
+    end
+
+    test "a run with nothing open under it settles nothing, and so does an id no row has" do
+      Arca.Test.Actor.athanor!()
+
+      {:ok, %{execution: root}} =
+        admit_node(
+          %{id: "exec_root_#{System.unique_integer([:positive])}", origin: :programmatic},
+          reservation: %{budget_id: "bgt_#{System.unique_integer([:positive])}", cap: 4}
+        )
+
+      assert {:ok, %{status: "completed", settled: []}} =
+               Execution.record_end(
+                 Arca.Test.Actor.local(),
+                 root.id,
+                 "completed",
+                 %{completed_at: DateTime.utc_now(), duration_ms: 5},
+                 root.current_attempt,
+                 Arca.Test.Actor.stored()
+               )
+
+      assert {:ok, []} =
+               Arca.Repo.transaction(fn ->
+                 Execution.settle_descendants!(Arca.Test.Actor.local(), "exec_no_such_parent")
+               end)
+    end
+
+    test "an end whose settlement the store cannot complete ends nothing: the run and its " <>
+           "descendants stand, with their charges" do
+      Arca.Test.Actor.athanor!()
+      tree = tree!()
+      before = Enum.map([tree.root.id, tree.child.id, tree.grandchild.id], &node_state/1)
+
+      # Rolled back with the sandbox; renamed back before the rows are read.
+      Arca.Repo.query!("ALTER TABLE budget_charges RENAME TO budget_charges_unreadable")
+
+      assert {:error, _unreadable} =
+               Execution.record_end(
+                 Arca.Test.Actor.local(),
+                 tree.root.id,
+                 "cancelled",
+                 %{completed_at: DateTime.utc_now(), duration_ms: 5},
+                 tree.root.current_attempt,
+                 Arca.Test.Actor.stored()
+               )
+
+      Arca.Repo.query!("ALTER TABLE budget_charges_unreadable RENAME TO budget_charges")
+
+      assert Enum.map([tree.root.id, tree.child.id, tree.grandchild.id], &node_state/1) == before
+
+      assert Enum.map(charges(tree.budget_id), & &1.holder_execution_id) |> Enum.sort() ==
+               Enum.sort([tree.child.id, tree.grandchild.id])
+
+      assert charged(tree.budget_id) == 2
+    end
+
+    test "a lapse fails every open descendant and gives back its charge in its write" do
+      Arca.Test.Actor.athanor!()
+      tree = tree!()
+
+      lease =
+        Arca.Repo.one!(
+          Ecto.Query.from(a in Arca.Schemas.ExecutionAttempt,
+            where: a.attempt == ^tree.root.current_attempt,
+            select: a.lease_until
+          )
+        )
+
+      assert {1, seq, [], settled} =
+               Execution.mark_failed_if_running(
+                 tree.root.id,
+                 %{completed_at: DateTime.utc_now(), duration_ms: 5, error_message: "lapsed"},
+                 Arca.Test.Actor.stored()
+                 |> Keyword.put(:attempt, tree.root.current_attempt)
+                 |> Keyword.put(:lease_until, lease)
+               )
+
+      assert is_integer(seq)
+      assert_settled(tree, settled)
+    end
+
+    test "a child's end settles its own descendants and leaves its parent and siblings" do
+      Arca.Test.Actor.athanor!()
+      tree = tree!()
+      sibling = admit_charged!(tree.root, tree.root.current_attempt, tree.budget_id)
+
+      assert {:ok, %{status: "failed", settled: [settled]}} =
+               Execution.record_end(
+                 Arca.Test.Actor.local(),
+                 tree.child.id,
+                 "failed",
+                 %{completed_at: DateTime.utc_now(), duration_ms: 5, error_message: "boom"},
+                 tree.child.current_attempt,
+                 Arca.Test.Actor.stored()
+               )
+
+      assert settled.id == tree.grandchild.id
+      assert node_state(tree.grandchild.id) == settled_node()
+      assert %{status: "running"} = node_state(tree.root.id)
+      assert %{status: "running"} = node_state(sibling.id)
+
+      # The ended child's own charge is its attempt's to give back; the
+      # sibling's stands.
+      holders = tree.budget_id |> charges() |> Enum.map(& &1.holder_execution_id) |> Enum.sort()
+      assert holders == Enum.sort([tree.child.id, sibling.id])
+      assert charged(tree.budget_id) == 2
+    end
+
+    test "a descendant that ended first, and a row of another athanor naming the parent, stand" do
+      Arca.Test.Actor.athanor!()
+      tree = tree!()
+
+      {:ok, _} =
+        Execution.record_end(
+          Arca.Test.Actor.local(),
+          tree.grandchild.id,
+          "completed",
+          %{completed_at: DateTime.utc_now(), duration_ms: 5},
+          tree.grandchild.current_attempt,
+          Arca.Test.Actor.stored()
+        )
+
+      foreign = "exec_foreign_#{System.unique_integer([:positive])}"
+
+      {:ok, _} =
+        Arca.Test.Writers.record_start(%{
+          id: foreign,
+          reference: "catalyst:local.child:1.0.0",
+          user_id: "user_test",
+          athanor_id: "ath_other",
+          started_at: DateTime.utc_now(),
+          status: "running",
+          component_type: "catalyst",
+          parent_execution_id: tree.root.id
+        })
+
+      assert {:ok, %{settled: settled}} =
+               Execution.record_end(
+                 Arca.Test.Actor.local(),
+                 tree.root.id,
+                 "cancelled",
+                 %{completed_at: DateTime.utc_now(), duration_ms: 5},
+                 tree.root.current_attempt,
+                 Arca.Test.Actor.stored()
+               )
+
+      assert Enum.map(settled, & &1.id) == [tree.child.id]
+      assert %{status: "completed", attempt: {"completed", "ok"}} = node_state(tree.grandchild.id)
+      assert Arca.Repo.get!(Row, foreign).status == "running"
+    end
+
+    test "a grandchild admitted before its grandparent's end is settled with it" do
+      Arca.Test.Actor.athanor!()
+      tree = tree!()
+      late = admit_charged!(tree.grandchild, tree.grandchild.current_attempt, tree.budget_id)
+
+      assert {:ok, %{settled: settled}} =
+               Execution.record_end(
+                 Arca.Test.Actor.local(),
+                 tree.root.id,
+                 "cancelled",
+                 %{completed_at: DateTime.utc_now(), duration_ms: 5},
+                 tree.root.current_attempt,
+                 Arca.Test.Actor.stored()
+               )
+
+      assert Enum.map(settled, & &1.id) == [tree.child.id, tree.grandchild.id, late.id]
+      assert node_state(late.id) == settled_node()
+      assert Enum.map(settled, &length(&1.charges)) == [1, 1, 1]
+      assert reservation_state(tree.budget_id) == %{charged: 0, charges: []}
+    end
+
+    test "a grandchild admitted after its grandparent's end is refused, writing nothing" do
+      Arca.Test.Actor.athanor!()
+      tree = tree!()
+      late = "exec_late_#{System.unique_integer([:positive])}"
+      late_charge = "chg_#{System.unique_integer([:positive])}"
+
+      :ok =
+        Arca.BudgetReservations.charge(
+          Arca.Test.Actor.local(),
+          tree.budget_id,
+          %{
+            id: late_charge,
+            attempt: tree.grandchild.current_attempt,
+            generation: 0,
+            holder_execution_id: late
+          },
+          1
+        )
+
+      {:ok, %{settled: settled}} =
+        Execution.record_end(
+          Arca.Test.Actor.local(),
+          tree.root.id,
+          "cancelled",
+          %{completed_at: DateTime.utc_now(), duration_ms: 5},
+          tree.root.current_attempt,
+          Arca.Test.Actor.stored()
+        )
+
+      assert Enum.map(settled, &{&1.id, length(&1.charges)}) == [
+               {tree.child.id, 1},
+               {tree.grandchild.id, 1}
+             ]
+
+      unadmitted = %{charged: 1, charges: [%{holder: late, n: 1, admitted: false}]}
+      assert reservation_state(tree.budget_id) == unadmitted
+
+      assert {:error, :parent_ended} =
+               admit_node(
+                 %{
+                   id: late,
+                   parent_execution_id: tree.grandchild.id,
+                   root_execution_id: tree.root.id
+                 },
+                 parent_attempt: tree.grandchild.current_attempt,
+                 charge: %{reservation_id: tree.budget_id, id: late_charge}
+               )
+
+      refute Arca.Repo.get(Row, late)
+
+      # The refused admission's charge stays held until its caller gives it
+      # back, as a dispatch does after a refusal.
+      assert reservation_state(tree.budget_id) == unadmitted
+
+      assert :ok =
+               Arca.BudgetReservations.release(
+                 Arca.Test.Actor.local(),
+                 tree.budget_id,
+                 late_charge
+               )
+
+      assert reservation_state(tree.budget_id) == %{charged: 0, charges: []}
     end
   end
 
@@ -640,9 +953,9 @@ defmodule Arca.ExecutionTest do
 
       # A failure names the stamp it retires under; one that names none
       # fails nothing.
-      assert {0, nil, []} = Execution.mark_failed_if_running(id, failure)
+      assert {0, nil, [], []} = Execution.mark_failed_if_running(id, failure)
 
-      {count, _, _} = Execution.mark_failed_if_running(id, failure, Arca.Test.Actor.stored())
+      {count, _, _, []} = Execution.mark_failed_if_running(id, failure, Arca.Test.Actor.stored())
 
       assert count == 1
 
@@ -686,7 +999,7 @@ defmodule Arca.ExecutionTest do
         )
 
       # Try to mark as failed — should be a no-op
-      {count, _, _} =
+      {count, _, _, _} =
         Execution.mark_failed_if_running(
           id,
           %{
@@ -755,7 +1068,7 @@ defmodule Arca.ExecutionTest do
       assert {:ok, ^renewed_until} =
                Arca.ExecutionAttempts.renew(live, renewed_until, Arca.Test.Actor.stored())
 
-      assert {0, _, _} =
+      assert {0, _, _, []} =
                Execution.mark_failed_if_running(
                  id,
                  %{completed_at: DateTime.utc_now(), duration_ms: 1, error_message: "stale"},
@@ -831,7 +1144,7 @@ defmodule Arca.ExecutionTest do
       {id, attempt} = running!(lapsed)
       [observed] = Enum.filter(Execution.list_stale_running(DateTime.utc_now()), &(&1.id == id))
 
-      assert {1, _, _} =
+      assert {1, _, _, []} =
                Execution.mark_failed_if_running(
                  id,
                  %{completed_at: DateTime.utc_now(), duration_ms: 1, error_message: "stale"},

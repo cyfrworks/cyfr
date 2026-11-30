@@ -680,6 +680,7 @@ defmodule Opus.Record do
                 "status" => "completed",
                 "duration_ms" => record.duration_ms
               })
+              |> settled(execution)
 
             {:ok, Arca.Execution.row_threads(execution)}
 
@@ -743,6 +744,7 @@ defmodule Opus.Record do
           "error" => message,
           "duration_ms" => record.duration_ms
         })
+        |> settled(execution)
 
       _ ->
         :ok
@@ -780,6 +782,7 @@ defmodule Opus.Record do
           "error" => "result not retained",
           "duration_ms" => record.duration_ms
         })
+        |> settled(execution)
 
       _ ->
         :ok
@@ -850,7 +853,9 @@ defmodule Opus.Record do
           %{"status" => Atom.to_string(status), "error" => record.error}
           |> Map.reject(fn {_k, v} -> is_nil(v) end)
 
-        publish(record, "execution." <> Atom.to_string(status), execution.event_seq, data)
+        record
+        |> publish("execution." <> Atom.to_string(status), execution.event_seq, data)
+        |> settled(execution)
 
       {:error, reason} ->
         {:error, reason}
@@ -863,7 +868,7 @@ defmodule Opus.Record do
   each its `ref`, `user_id` and `deadline`, or the ended row whose
   `closed_questions` they are. A question whose own deadline has passed
   was ended by it and is `:expired`; any other was `:withdrawn`. Shared by
-  every write that ends a run (`Opus.Lapse`, `Opus.Cascade`).
+  every write that ends a run (`Opus.Lapse`, `Opus.Dispatch.settled/1`).
   """
   @spec questions_ended(String.t(), [map()] | map()) :: :ok
   def questions_ended(athanor_id, ended)
@@ -883,6 +888,14 @@ defmodule Opus.Record do
 
   def questions_ended(athanor_id, %{} = execution),
     do: questions_ended(athanor_id, Map.get(execution, :closed_questions, []))
+
+  # What follows a committed terminal write once the run's own event is
+  # out: the descendants it settled (`Opus.Dispatch.settled/1`). Answers
+  # what the publication answered.
+  defp settled(published, execution) do
+    Opus.Dispatch.settled(execution.settled)
+    published
+  end
 
   @doc """
   Whether `execution.retry` runs `record` again, by its one rule: `:ok`

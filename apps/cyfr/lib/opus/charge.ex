@@ -48,9 +48,14 @@ defmodule Opus.Charge do
     end
   end
 
-  @doc "Take the charge row for `opts[:charge]`, or `:ok` when there is none."
-  @spec take(Authority.t(), keyword()) :: :ok | {:error, term()}
-  def take(%Authority{budget: budget} = authority, opts) do
+  @doc """
+  Take the charge row for `opts[:charge]`, or `:ok` when there is none. A
+  row the reservation refuses gives back the slot its step took under
+  `slot`, and the run is refused.
+  """
+  @spec take(Authority.t(), Sanctum.Authority.BudgetGuard.key(), keyword()) ::
+          :ok | {:error, term()}
+  def take(%Authority{budget: budget}, slot, opts) do
     with %{id: _} = charge <- Keyword.get(opts, :charge),
          %Prima.Actor{} = actor <- actor_of(opts) do
       case Arca.BudgetReservations.charge(actor, budget.id, charge, 1) do
@@ -61,7 +66,7 @@ defmodule Opus.Charge do
           # The slot was taken guarded (`Sanctum.Authority.step/4`); its
           # release takes the guard with it, so the holder's later death
           # gives back nothing twice.
-          Sanctum.Authority.release_invoke(authority)
+          Sanctum.Authority.release_invoke(budget.id, slot)
           {:error, {:invoke_denied, refusal_reason(refusal)}}
       end
     else

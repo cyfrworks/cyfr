@@ -881,7 +881,7 @@ def test_service_bound(stack, plane):
     requests = [{"tool": "execution", "action": "run", "args": {"reference": memory.ECHO_REF.rsplit(":", 1)[0], "input": {"child": n}}}
                 for n in range(1, BURST_CHILDREN + 1)]
     formula = plane.mint(stack.boot, "formula", memory.PROBE_REF, memory.wasm(memory.PROBE), {"op": "spawn_await_all", "requests": requests},
-                         athanor, 120_000, intercepted=("execution.run", "execution.run_stream"),
+                         athanor, 120_000, intercepted=("execution.run",),
                          authority=memory.bound_authority(memory.PROBE_REF, BURST_CHILDREN))
 
     def admit(args, caller, entry):
@@ -1073,7 +1073,7 @@ def test_runner_processors(stack, plane, processors):
     requests = [{"tool": "execution", "action": "run",
                  "args": {"reference": REFS["spin"].rsplit(":", 1)[0], "input": {"spin": True, "child": n}}} for n in (1, 2)]
     formula = plane.mint(stack.boot, "formula", REFS["probe"], WASM["probe"], {"op": "spawn_await_all", "requests": requests},
-                         athanor, 120_000, intercepted=("execution.run", "execution.run_stream"),
+                         athanor, 120_000, intercepted=("execution.run",),
                          authority=memory.bound_authority(REFS["probe"], len(requests)))
     children = []
 
@@ -1219,7 +1219,7 @@ def test_control_plane_cut(stack, plane):
 def test_late_child_refused(stack, plane):
     parent = plane.mint(stack.boot, "formula", REFS["probe"], WASM["probe"],
                         {"op": "call", "request": {"tool": "execution", "action": "run", "args": {"reference": REFS["echo"], "input": {"child": 1}}}},
-                        "ath_child", 30_000, intercepted=("execution.run", "execution.run_stream"))
+                        "ath_child", 30_000, intercepted=("execution.run",))
     child = plane.mint(stack.boot, "reagent", REFS["echo"], WASM["echo"], {"child": 1}, "ath_child", 30_000, parent=parent)
     release = threading.Event()
     answer_child = plane.child_answer(child)

@@ -19,7 +19,7 @@ defmodule Opus.Telemetry do
   - `[:cyfr, :opus, :execute, :start]` - an execution begins
   - `[:cyfr, :opus, :execute, :stop]` - an execution completes
   - `[:cyfr, :opus, :execute, :exception]` - an execution fails, or its row
-    is failed from outside: a child by its parent's cascade, a lapsed row
+    is failed from outside: a descendant by its parent's end, a lapsed row
     by the sweeper; or a caller cancelled it (`status: :cancelled`)
   - `[:cyfr, :opus, :emit]` - a guest's event is pushed to an execution's stream
 
@@ -188,7 +188,7 @@ defmodule Opus.Telemetry do
 
   @doc """
   Emit `[:cyfr, :opus, :execute, :exception]` for an execution row failed
-  from outside its runner — a child failed by its parent's cascade, or a
+  from outside its runner — a descendant its parent's end settled, or a
   lapsed row the sweeper retired — after the write that failed it.
 
   `row` is the stored execution (`Arca.Execution`, or the sweeper's scan
@@ -231,8 +231,8 @@ defmodule Opus.Telemetry do
         ended_at: failure.ended_at,
         duration_ms: duration_ms,
         origin: Record.origin(row),
-        # A row failed from outside its runner is a cascaded child or a
-        # lapse, uncertain: retry's rule runs neither again.
+        # A row failed from outside its runner is a settled descendant or
+        # a lapse, uncertain: retry's rule runs neither again.
         retryable: false
       }
     )

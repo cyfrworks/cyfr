@@ -46,9 +46,10 @@ defmodule Opus.Admission do
   alias Sanctum.Context
 
   @typedoc """
-  The decision produced for one in-chain invocation. `charged?` says
-  whether its step took a slot of the root's budget, which the caller
-  holds and must release; a root edge's step takes none.
+  The decision produced for one in-chain invocation. `slot` is the key
+  its step took a slot of the root's budget under, which the caller holds
+  and must release (`Sanctum.Authority.release_invoke/2`), or nil: a root
+  edge's step takes none.
   """
   @type child_decision :: %{
           authority: Authority.t(),
@@ -56,7 +57,7 @@ defmodule Opus.Admission do
           reference: String.t(),
           need: String.t() | nil,
           bound?: boolean(),
-          charged?: boolean()
+          slot: Sanctum.Authority.BudgetGuard.key() | nil
         }
 
   @typedoc "A loaded root: its authority, the activation stamp the loader verified and the profile selected."
@@ -204,11 +205,13 @@ defmodule Opus.Admission do
   holds that account's binding, or the edge's default for nil (the
   default), and an account the edge does not bind is denied
   `:connection_not_granted` (`Prima.Authority.Transition`). A step that
-  starts a child, called or spawned, charges the root's invoke budget, and
-  its decision says `charged?: true`; the caller releases it
-  (`Sanctum.Authority.release_invoke/1`). A denial charges nothing, and so
-  does `:as_root` (`root_edge/4`), whose decision says `charged?: false`:
-  its child runs as the root, which holds no slot of its own budget.
+  starts a child, called or spawned, charges the root's invoke budget
+  under the key its decision names as `slot`: the child's charge id
+  (`opts[:charge]`) where it has one, so the settlement that gives back the
+  charge gives back the slot, else a key of its own; the caller releases it
+  (`Sanctum.Authority.release_invoke/2`). A denial charges nothing, and so
+  does `:as_root` (`root_edge/4`), whose decision's `slot` is nil: its
+  child runs as the root, which holds no slot of its own budget.
   """
   @spec step_invoke(Authority.t(), String.t(), String.t() | nil, keyword()) ::
           {:ok, child_decision()} | {:error, term()}
@@ -238,24 +241,29 @@ defmodule Opus.Admission do
 
       as_root? = Keyword.get(opts, :as_root, false)
 
-      decision = %{
-        component: component,
-        reference: reference,
-        need: need,
-        charged?: not as_root?
-      }
+      slot = if not as_root?, do: slot_key(opts)
+      decision = %{component: component, reference: reference, need: need, slot: slot}
 
-      step =
+      outcome =
         if as_root?,
-          do: &Prima.Authority.Transition.step/3,
-          else: &Sanctum.Authority.step/3
+          do: Prima.Authority.Transition.step(authority, guest_fn, target),
+          else: Sanctum.Authority.step(authority, guest_fn, target, {:guarded, slot})
 
-      case step.(authority, guest_fn, target) do
+      case outcome do
         {:child, child} -> {:ok, Map.merge(decision, %{authority: child, bound?: true})}
         {:child_zero, zero} -> {:ok, Map.merge(decision, %{authority: zero, bound?: false})}
         {:deny, reason} -> {:error, {:invoke_denied, reason}}
         {:invalid, reason} -> {:error, {:invoke_invalid, reason}}
       end
+    end
+  end
+
+  # The key a child's slot is held under: its charge's id, else one of its
+  # own for a child under no attempt.
+  defp slot_key(opts) do
+    case Keyword.get(opts, :charge) do
+      %{id: id} -> id
+      nil -> Prima.UUID7.generate_id("slot")
     end
   end
 
@@ -337,10 +345,9 @@ defmodule Opus.Admission do
   (`Opus.Attempt.open/1`): `:service_id` and `:boot_id` (the
   worker service the run is dispatched to and the boot of it dispatch
   selected, which are also the row's and the assignment's), `:worker`
-  (that worker service's `Prima.WorkerAPI` module) and `:held_invoke` (true
-  when the calling
-  process holds the charged invoke-budget slot of a child, called or
-  spawned, with `:charge` naming its row).
+  (that worker service's `Prima.WorkerAPI` module) and `:held_invoke` (the
+  key of the charged invoke-budget slot of a child, called or spawned,
+  that the calling process holds, with `:charge` naming its row).
 
   Answers `{:ok, admitted}`. A reference that cannot be resolved or typed
   answers `{:error, reason}` with no row. A row an admission barrier
@@ -985,8 +992,8 @@ defmodule Opus.Admission do
         # The release admitted, as the row the executable was selected from
         # names it: what a question the run asks is bound to.
         release_digest: run.component["release_digest"],
-        held_invoke: run.opts[:held_invoke] == true,
-        charge: if(run.opts[:held_invoke] == true, do: run.opts[:charge]),
+        held_invoke: run.opts[:held_invoke],
+        charge: if(run.opts[:held_invoke], do: run.opts[:charge]),
         # What the attempt's assignment is signed from, kept so a child
         # admitted under a key can be handed to its runner again.
         assignment: assignment(run, input)

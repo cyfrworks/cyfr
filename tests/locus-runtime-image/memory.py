@@ -448,7 +448,7 @@ def test_runner_bound(stack, plane):
     requests = [{"tool": "execution", "action": "run", "args": {"reference": HOG_REF.rsplit(":", 1)[0], "input": {"child": n}}}
                 for n in range(1, count + 1)]
     formula = plane.mint(stack.boot, "formula", PROBE_REF, wasm(PROBE), {"op": "spawn_await_all", "requests": requests},
-                         "ath_mem_formula", 120_000, intercepted=("execution.run", "execution.run_stream"),
+                         "ath_mem_formula", 120_000, intercepted=("execution.run",),
                          authority=bound_authority(PROBE_REF, count))
     children = HogChildren(plane, stack, formula)
     try:
@@ -765,7 +765,7 @@ def workloads():
 
 def run_workload(stack, plane, label, component, input_, children, athanor):
     authority = bound_authority(component["ref"], 5) if children else None
-    intercepted = ("execution.run", "execution.run_stream") if children else ()
+    intercepted = ("execution.run",) if children else ()
     attempt = plane.mint(stack.boot, component["type"], component["ref"], component["wasm"], input_, athanor, 120_000,
                          intercepted=intercepted, secrets=component["secrets"], authority=authority)
     if children:

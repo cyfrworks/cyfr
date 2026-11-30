@@ -265,7 +265,7 @@ func TestAReportCarriesTheWallTheKeepersStartDecided(t *testing.T) {
 		k.s.roles = []*role{k.c.role}
 		c.set(k)
 		k.s.giveWall()
-		req, perr := protocol.ParseRequest([]byte(`{"v":9,"type":"report","id":"rp","after":0}`))
+		req, perr := protocol.ParseRequest([]byte(`{"v":10,"type":"report","id":"rp","after":0}`))
 		if perr != nil {
 			t.Fatal(perr)
 		}

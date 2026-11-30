@@ -519,16 +519,15 @@ defmodule Opus.Host.ChildrenTest do
       fixture = formula!(ctx, authority)
       children_before = Prima.Slots.status(Opus.Slots).child_active
 
-      assert %{"ok" => answer} = admit(fixture, "#{@target}:1.0.0", %{"a" => 1})
+      key = child_key()
+      assert %{"ok" => answer} = admit(fixture, "#{@target}:1.0.0", %{"a" => 1}, child_key: key)
       child = child!(fixture, answer)
       assert Sanctum.TestContext.invoke_budget(authority).in_flight == 1
       assert [_charge] = charges(ctx, authority)
       pid = Attempt.whereis(child.execution_id)
 
       assert %{"ok" => true} =
-               AttemptFixtures.call(fixture, "release_child", %{
-                 "execution_id" => child.execution_id
-               })
+               AttemptFixtures.call(fixture, "release_child", %{"child_key" => key})
 
       assert %{status: "failed", error_message: "Execution refused: its runner could not start"} =
                Arca.Repo.get!(Arca.Schemas.Execution, child.execution_id)
@@ -544,24 +543,28 @@ defmodule Opus.Host.ChildrenTest do
       # A repeat finds it ended and is harmless; the child's own host calls
       # are lost.
       assert %{"ok" => true} =
-               AttemptFixtures.call(fixture, "release_child", %{
-                 "execution_id" => child.execution_id
-               })
+               AttemptFixtures.call(fixture, "release_child", %{"child_key" => key})
 
       assert %{"error" => "lost"} = fail!(child, "late")
     end
 
-    test "another parent's child, or an execution that is no child, is lost", %{ctx: ctx} do
+    test "another parent's child, a key no child carries, or a name that is no key, is lost",
+         %{ctx: ctx} do
       authority = authority(edges: %{@target => %{}})
       fixture = formula!(ctx, authority)
       other = formula!(ctx, authority(edges: %{@target => %{}}))
 
-      assert %{"ok" => answer} = admit(fixture, "#{@target}:1.0.0", %{"a" => 1})
+      key = child_key()
+      assert %{"ok" => answer} = admit(fixture, "#{@target}:1.0.0", %{"a" => 1}, child_key: key)
       child = child!(fixture, answer)
 
-      for id <- [child.execution_id, fixture.execution_id, "exec_none"] do
-        assert %{"error" => "lost"} =
-                 AttemptFixtures.call(other, "release_child", %{"execution_id" => id})
+      for {caller, args} <- [
+            {other, %{"child_key" => key}},
+            {fixture, %{"child_key" => child_key()}},
+            {fixture, %{"child_key" => "no key"}},
+            {fixture, %{"execution_id" => child.execution_id}}
+          ] do
+        assert %{"error" => "lost"} = AttemptFixtures.call(caller, "release_child", args)
       end
 
       assert %{status: "running"} = Arca.Repo.get!(Arca.Schemas.Execution, child.execution_id)

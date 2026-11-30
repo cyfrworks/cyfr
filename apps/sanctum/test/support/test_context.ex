@@ -616,22 +616,14 @@ defmodule Sanctum.TestContext do
   end
 
   @doc """
-  The invoke-budget counter of `authority`'s root (or of a bare budget) on
-  this node: its slots in flight and its cap, read from the counter's
-  table (`Sanctum.Authority.BudgetCounter`), one row per budget id with
-  work in flight.
+  The invoke-budget count of `authority`'s root (or of a bare budget) on
+  this node: its slots held and its cap, read from the slot table
+  (`Sanctum.Authority.BudgetCounter.in_flight/1`).
   """
   def invoke_budget(%Prima.Authority{budget: budget}), do: invoke_budget(budget)
 
-  def invoke_budget(%Prima.Authority.Budget{id: id, cap: cap}) do
-    in_flight =
-      case :ets.lookup(Sanctum.Authority.BudgetCounter, id) do
-        [{^id, n}] -> max(n, 0)
-        [] -> 0
-      end
-
-    %{in_flight: in_flight, cap: cap}
-  end
+  def invoke_budget(%Prima.Authority.Budget{id: id, cap: cap}),
+    do: %{in_flight: Sanctum.Authority.BudgetCounter.in_flight(id), cap: cap}
 
   # The directory the suite's accounts live at: what their passkeys'
   # assertions name as origin and host. No request reaches it: this CYFR

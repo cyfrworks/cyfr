@@ -315,7 +315,7 @@ defmodule PrismWeb.TopbarLiveTest do
       "the turn's root to show running"
     )
 
-    {1, _, _} =
+    {1, _, _, []} =
       Arca.Execution.mark_failed_if_running(
         root.id,
         %{error_message: "ended"},

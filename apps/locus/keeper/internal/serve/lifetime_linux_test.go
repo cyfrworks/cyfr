@@ -395,7 +395,7 @@ func TestANeverKeptDiskStaysWhileItsEndingVMRuns(t *testing.T) {
 	f, vmOf := endingFollowerGone(t, k, "ath_a")
 	// Its going asked the disk's retirement; this one, under the same lock,
 	// comes after it.
-	k.s.retireUnkept("ath_a")
+	k.s.settleDisk("ath_a")
 	if d := diskOf(k, "ath_a"); d == nil {
 		t.Fatal("the never-kept disk was retired while its person's VM still runs")
 	}
