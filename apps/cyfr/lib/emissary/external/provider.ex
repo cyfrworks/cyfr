@@ -1326,16 +1326,24 @@ defmodule Emissary.External.Provider do
 
   defp disk_refusal({:unanswered, name}), do: Opus.Programs.unknown_removal(name)
 
+  # Nothing was sent, so nothing was removed, each with its own reason:
+  # no controller here to send it, no answer from the programs' machine to
+  # the greeting it waited behind, or the athanor unread just before.
   defp disk_refusal(:backends_not_configured),
-    do: {:conflict, "This CYFR runs no programs, so it holds no disk to remove."}
+    do: not_sent("CYFR could not send the removal")
 
-  # Nothing was sent: no answer from the programs at the greeting, or the
-  # athanor unread before the send.
-  defp disk_refusal(:backends_unavailable), do: {:unavailable, "The programs' machine"}
-  defp disk_refusal(:athanor_unread), do: {:unavailable, "The athanor store"}
+  defp disk_refusal(:backends_unavailable),
+    do: not_sent("the programs' machine could not be reached")
+
+  defp disk_refusal(:athanor_unread), do: not_sent("the athanor could not be read")
 
   # The gate's, the confirmation's and the stores' own, as they are.
   defp disk_refusal(reason), do: reason
+
+  defp not_sent(why) do
+    refusal = Prima.Refusal.classify({:unavailable, "The disk's removal"})
+    %{refusal | message: "Nothing was removed: #{why}. Ask again in a minute."}
+  end
 
   # Whose disk, by the person's @name, else as the person.
   defp whose(name), do: whose(name, :start)

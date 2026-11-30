@@ -262,6 +262,22 @@ defmodule Opus.Programs.DiskRemovalTest do
       refute_receive {:control, "remove_disk", _message, _fields}, 300
     end
 
+    test "where this CYFR could not send it: nothing was removed, which says nothing of the disk",
+         %{admin: admin, mira: mira, fake: fake} do
+      deny!(mira)
+      Scripted.set(fake, :homes, MapSet.new(["kept-home"]))
+      stop_supervised!({Opus.Programs.Box, Opus.Programs.local()})
+
+      assert {:error, %Prima.Refusal{class: :unavailable, message: message}} =
+               confirmed_removal(admin, mira.id)
+
+      assert message ==
+               "Nothing was removed: CYFR could not send the removal. Ask again in a minute."
+
+      assert Agent.get(fake.agent, &MapSet.member?(&1.homes, "kept-home"))
+      refute_receive {:control, "remove_disk", _message, _fields}, 300
+    end
+
     test "where the athanors cannot be read, never read as archived", %{admin: admin, mira: mira} do
       deny!(mira)
 
