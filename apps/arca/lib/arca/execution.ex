@@ -1031,26 +1031,39 @@ defmodule Arca.Execution do
   - this settlement: level by level from the closing execution, each
     level's open rows (by id), then each of their attempts, which it
     closes; then, under those locks, each descendant's row, event and
-    questions; then every descendant's charge rows, and last each
-    reservation they were on (`Arca.BudgetReservations.release_held!/2`);
+    questions (`end_descendants!/2`); then every descendant's charge rows,
+    and last each reservation they were on, each written once
+    (`Arca.BudgetReservations.settle!/3`);
   - `end_owned/7` and `fail_open/5`: the run's row, its attempt, then this
     settlement, after which they take nothing;
   - `Arca.TurnStorage`'s end of a turn: the turn, the root's row and
-    attempt, this settlement, then the root's reservation, which it
-    closes; after it, only rows of the turn and its thread (its reply,
-    its work's state, its thread's claim), which no other writer listed
-    here takes;
+    attempt and its descendants' rows and attempts (`end_descendants!/2`);
+    then their charge rows, and last the reservations: those the charges
+    were on and the root's, which it closes, each written once
+    (`Arca.TurnStorage.settle_reservations!/2`). A write that ends several
+    turns in one transaction (a stop of a workspace's work, a retirement,
+    a deletion) takes every turn's rows, its root's and descendants' rows
+    and attempts among them, before any charge row, and every charge row
+    before any reservation, so it never holds one turn's reservation
+    while it takes another's rows. Besides these, it takes only rows of
+    the turns and their threads (replies, their work's state, the
+    threads' claims), which no other writer listed here takes;
   - `admit/2`: the ancestors it joins read threads into (rows, root
     first), the step it binds (`Arca.TurnStorage.bind_child!/4`), its
     parent's attempt (the parent barrier), then its own charge row (the
     hold barrier); its own row and attempt are inserts;
   - `Arca.BudgetReservations`' charge (a charge row it inserts, then the
     reservation), release and sweep (charge rows, then each reservation
-    by id).
+    it writes, in one pass by id).
 
   So a descendant's own end that holds a deeper row never waits on a
   reservation an ancestor's settlement holds: the settlement takes the
   reservation only after every row and attempt of the tree.
+
+  Each writer writes a reservation's row once in its transaction: on
+  PostgreSQL a second update of a row the transaction already updated
+  re-checks its foreign key, taking its root's execution row (`FOR KEY
+  SHARE`), an execution row after a reservation, out of this order.
 
   ## Settlement
 
@@ -1079,15 +1092,43 @@ defmodule Arca.Execution do
   # arca:db-raise-ok inside the caller's transaction
   def settle_descendants!(%Prima.Actor{athanor_id: athanor_id} = actor, execution_id)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(execution_id) do
-    now = DateTime.utc_now()
-    fenced = fence_level!(actor, [execution_id], [])
-    settled = Enum.map(fenced, &fail_descendant!(actor, &1, now))
-    given = Arca.BudgetReservations.release_held!(actor, Enum.map(fenced, & &1.id))
-    Enum.map(settled, &Map.put(&1, :charges, Map.get(given, &1.id, [])))
+    settled = end_descendants!(actor, execution_id)
+    charged(settled, Arca.BudgetReservations.settle!(actor, Enum.map(settled, & &1.id), []))
   end
 
   def settle_descendants!(%Prima.Actor{}, _execution_id),
     do: Arca.QueryHelpers.no_athanor!("Arca.Execution.settle_descendants!/2")
+
+  @doc """
+  The first half of `settle_descendants!/2`, for a write that ends several
+  trees in one transaction and settles their charges and reservations
+  once, after every tree's rows (`Arca.BudgetReservations.settle!/3`):
+  every descendant still open under `execution_id` fenced and failed as
+  that settlement fails it, its charges left to the caller. Answers the
+  settled descendants as `settle_descendants!/2` does, without
+  `:charges`, which `charged/2` puts beside each.
+  """
+  @spec end_descendants!(Prima.Actor.t(), String.t()) :: [map()]
+  # arca:db-raise-ok inside the caller's transaction
+  def end_descendants!(%Prima.Actor{athanor_id: athanor_id} = actor, execution_id)
+      when is_binary(athanor_id) and athanor_id != "" and is_binary(execution_id) do
+    now = DateTime.utc_now()
+
+    actor
+    |> fence_level!([execution_id], [])
+    |> Enum.map(&fail_descendant!(actor, &1, now))
+  end
+
+  def end_descendants!(%Prima.Actor{}, _execution_id),
+    do: Arca.QueryHelpers.no_athanor!("Arca.Execution.end_descendants!/2")
+
+  @doc """
+  The descendants `settled` (`end_descendants!/2`), each with `:charges`,
+  what `given` (`Arca.BudgetReservations.settle!/3`) gave back for it.
+  """
+  @spec charged([map()], %{String.t() => [map()]}) :: [map()]
+  def charged(settled, given),
+    do: Enum.map(settled, &Map.put(&1, :charges, Map.get(given, &1.id, [])))
 
   @parent_ended "Parent execution ended"
 

@@ -22,7 +22,10 @@ defmodule Arca.ExecutionLockOrderTest do
   write, which takes no second thread row, takes no athanor lock. A write
   that takes more than one turn takes them by when each was accepted,
   then by id (`Arca.TurnStorage.hold_turns!/2`), a retirement and a
-  deletion alike.
+  deletion alike. A write that ends several turns, a stop of a
+  workspace's work, takes every turn's rows before any reservation, and
+  the sweep takes the reservations it writes in one pass by id, so
+  neither holds a reservation while it waits on what the other holds.
   These run outside the sandbox, on connections of their own, with the
   run's attempt held by a third transaction so both writes are seen
   waiting before either goes on; a PostgreSQL deadlock would abort one of

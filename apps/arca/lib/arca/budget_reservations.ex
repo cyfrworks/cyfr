@@ -202,30 +202,52 @@ defmodule Arca.BudgetReservations do
   def release(%Prima.Actor{}, _reservation_id, _id), do: {:error, :no_athanor}
 
   @doc """
-  Give back, inside the caller's transaction, every charge whose holder
-  is one of the executions `holder_execution_ids`: each row goes and its
-  reservation is decremented by what it held, as `release/3` does, every
-  charge row before any reservation (`Arca.Execution.settle_descendants!/2`
-  states the order). Answers, by holder, `%{reservation_id, id}` of each
-  charge given back; a charge a give-back or a sweep released first is
-  not answered, and a holder with none given back is absent.
+  Settle, inside the caller's transaction, what the ends of its runs owe
+  the reservations, after every other row it writes is taken: every charge
+  whose holder is one of the executions `holder_execution_ids` given back,
+  each row deleted as `release/3` deletes it, by reservation then id; then
+  each reservation those charges were on and each open reservation of a
+  root among `root_execution_ids` written once, by id, decremented by
+  what its given-back rows held and, for a root's, closed. A write that
+  ends several runs or turns calls it once, after the last of them
+  (`Arca.Execution.settle_descendants!/2` states the order). Answers, by
+  holder, `%{reservation_id, id}` of each charge given back; a charge a
+  give-back or a sweep released first is not answered, and a holder with
+  none given back is absent.
   """
-  @spec release_held!(Prima.Actor.t(), [String.t()]) :: %{
+  @spec settle!(Prima.Actor.t(), [String.t()], [String.t()]) :: %{
           String.t() => [%{reservation_id: String.t(), id: String.t()}]
         }
   # arca:db-raise-ok inside the caller's transaction
-  def release_held!(%Prima.Actor{athanor_id: athanor_id}, holder_execution_ids)
-      when is_binary(athanor_id) and athanor_id != "" and is_list(holder_execution_ids) do
-    from(c in BudgetCharge,
-      where: c.athanor_id == ^athanor_id and c.holder_execution_id in ^holder_execution_ids
+  def settle!(%Prima.Actor{athanor_id: athanor_id}, holder_execution_ids, root_execution_ids)
+      when is_binary(athanor_id) and athanor_id != "" and is_list(holder_execution_ids) and
+             is_list(root_execution_ids) do
+    given =
+      from(c in BudgetCharge,
+        where: c.athanor_id == ^athanor_id and c.holder_execution_id in ^holder_execution_ids
+      )
+      |> Arca.Repo.all()
+      |> take_back!(athanor_id)
+
+    closing =
+      from(r in BudgetReservation,
+        where: r.athanor_id == ^athanor_id and r.root_execution_id in ^root_execution_ids,
+        where: is_nil(r.released_at),
+        select: r.id
+      )
+      |> Arca.Repo.all()
+
+    write!(athanor_id, held(given), closing)
+
+    Enum.group_by(
+      given,
+      & &1.holder_execution_id,
+      &%{reservation_id: &1.reservation_id, id: &1.id}
     )
-    |> Arca.Repo.all()
-    |> give_back!(athanor_id)
-    |> Enum.group_by(& &1.holder_execution_id, &%{reservation_id: &1.reservation_id, id: &1.id})
   end
 
-  def release_held!(%Prima.Actor{}, _holder_execution_ids),
-    do: Arca.QueryHelpers.no_athanor!("Arca.BudgetReservations.release_held!/2")
+  def settle!(%Prima.Actor{}, _holder_execution_ids, _root_execution_ids),
+    do: Arca.QueryHelpers.no_athanor!("Arca.BudgetReservations.settle!/3")
 
   @doc """
   The hold barrier, run inside admission's transaction: stamp the charge
@@ -250,24 +272,6 @@ defmodule Arca.BudgetReservations do
 
   def admit_hold!(%Prima.Actor{}, _reservation_id, _id),
     do: Arca.QueryHelpers.no_athanor!("Arca.BudgetReservations.admit_hold!/3")
-
-  @doc "Close a root's reservation inside the caller's transaction."
-  @spec close!(Prima.Actor.t(), String.t()) :: non_neg_integer()
-  # arca:db-raise-ok inside the caller's transaction
-  def close!(%Prima.Actor{athanor_id: athanor_id}, root_execution_id)
-      when is_binary(athanor_id) and athanor_id != "" do
-    {count, _} =
-      from(r in BudgetReservation,
-        where: r.athanor_id == ^athanor_id and r.root_execution_id == ^root_execution_id,
-        where: is_nil(r.released_at)
-      )
-      |> Arca.Repo.update_all(set: [released_at: DateTime.utc_now()])
-
-    count
-  end
-
-  def close!(%Prima.Actor{}, _root_execution_id),
-    do: Arca.QueryHelpers.no_athanor!("Arca.BudgetReservations.close!/2")
 
   @doc "A reservation by its id, within the athanor."
   @spec lookup(Prima.Actor.t(), String.t()) :: map() | nil | {:error, term()}
@@ -345,8 +349,8 @@ defmodule Arca.BudgetReservations do
                       c.attempt in subquery(dead_attempts)))
           )
 
-        reclaimed = reclaimable |> Arca.Repo.all() |> give_back!(athanor_id)
-        recount!(athanor_id)
+        reclaimed = reclaimable |> Arca.Repo.all() |> take_back!(athanor_id)
+        recount!(athanor_id, held(reclaimed))
         length(reclaimed)
       end)
     end)
@@ -355,72 +359,105 @@ defmodule Arca.BudgetReservations do
 
   def sweep(%Prima.Actor{}), do: {:error, :no_athanor}
 
-  # Delete each charge, by reservation then id, then decrement each
-  # reservation once by what its deleted rows held, by id: every charge row
-  # before any reservation row, the order `Arca.Execution.settle_descendants!/2`
-  # states. A row read can be gone by its delete: a give-back or a sweep that
-  # released it first committed between them, and decremented for it; it is
-  # neither counted nor answered. Answers the charges deleted.
+  # Each charge given back and then each reservation it was on written.
+  # Answers the charges deleted.
   # arca:db-raise-ok inside the caller's transaction
   defp give_back!(charges, athanor_id) do
-    given =
-      charges
-      |> Enum.sort_by(&{&1.reservation_id, &1.id})
-      |> Enum.filter(fn %BudgetCharge{reservation_id: reservation_id, id: id} ->
-        match?(
-          {1, _},
-          Arca.Repo.delete_all(
-            from(c in BudgetCharge,
-              where: c.athanor_id == ^athanor_id and c.reservation_id == ^reservation_id,
-              where: c.id == ^id
-            )
-          )
-        )
-      end)
-
-    given
-    |> Enum.group_by(& &1.reservation_id, & &1.n)
-    |> Enum.sort()
-    |> Enum.each(fn {reservation_id, held} ->
-      from(r in BudgetReservation,
-        where: r.athanor_id == ^athanor_id and r.id == ^reservation_id
-      )
-      |> Arca.Repo.update_all(inc: [charged: -Enum.sum(held)])
-    end)
-
+    given = take_back!(charges, athanor_id)
+    write!(athanor_id, held(given), [])
     given
   end
 
-  # The reservation's charged total is the sum of its surviving rows, read
-  # under the reservation's row lock (`Arca.QueryHelpers.for_update/1`),
-  # taken in id order: a charge's increment holds that lock until it
-  # commits, so the sum read after it counts the charge, and a charge whose
-  # increment comes later adds to the recounted total. A charge's row is
-  # inserted before its increment, and a release deletes before it
-  # decrements, so the lock is taken after every charge row lock this
-  # transaction holds, as theirs is.
+  # Delete each charge, by reservation then id: every charge row before any
+  # reservation row, the order `Arca.Execution.settle_descendants!/2`
+  # states, the reservations written after (`write!/3`, `recount!/2`). A
+  # row read can be gone by its delete: a give-back or a sweep that
+  # released it first committed between them, and decremented for it; it
+  # is neither counted nor answered. Answers the charges deleted.
   # arca:db-raise-ok inside the caller's transaction
-  defp recount!(athanor_id) do
+  defp take_back!(charges, athanor_id) do
+    charges
+    |> Enum.sort_by(&{&1.reservation_id, &1.id})
+    |> Enum.filter(fn %BudgetCharge{reservation_id: reservation_id, id: id} ->
+      match?(
+        {1, _},
+        Arca.Repo.delete_all(
+          from(c in BudgetCharge,
+            where: c.athanor_id == ^athanor_id and c.reservation_id == ^reservation_id,
+            where: c.id == ^id
+          )
+        )
+      )
+    end)
+  end
+
+  # What the charges given back held, by reservation.
+  defp held(given) do
+    given
+    |> Enum.group_by(& &1.reservation_id, & &1.n)
+    |> Map.new(fn {reservation_id, ns} -> {reservation_id, Enum.sum(ns)} end)
+  end
+
+  # The one write of each reservation a settlement owes, by id: decremented
+  # by what its given-back rows held (`held`) and, when it is among
+  # `closing`, closed.
+  # arca:db-raise-ok inside the caller's transaction
+  defp write!(athanor_id, held, closing) do
+    now = DateTime.utc_now()
+
+    held
+    |> Map.keys()
+    |> Enum.concat(closing)
+    |> Enum.uniq()
+    |> Enum.sort()
+    |> Enum.each(fn id ->
+      closed = if id in closing, do: [set: [released_at: now]], else: []
+
+      from(r in BudgetReservation, where: r.athanor_id == ^athanor_id and r.id == ^id)
+      |> Arca.Repo.update_all([inc: [charged: -Map.get(held, id, 0)]] ++ closed)
+    end)
+  end
+
+  # Every reservation the sweep writes, taken under its row lock
+  # (`Arca.QueryHelpers.for_update/1`) in one pass by id: each open one and
+  # each closed one a reclaimed charge was on (`held`). An open one's
+  # charged total is recounted to the sum of its surviving rows, read under
+  # its lock: a charge's increment holds that lock until it commits, so the
+  # sum read after it counts the charge, and a charge whose increment comes
+  # later adds to the recounted total. A closed one is decremented by what
+  # its reclaimed rows held. A charge's row is inserted before its
+  # increment, and a release deletes before it decrements, so the locks are
+  # taken after every charge row lock this transaction holds, as theirs
+  # are.
+  # arca:db-raise-ok inside the caller's transaction
+  defp recount!(athanor_id, held) do
+    reclaimed = Map.keys(held)
+
     reservations =
       from(r in BudgetReservation,
-        where: r.athanor_id == ^athanor_id and is_nil(r.released_at),
+        where: r.athanor_id == ^athanor_id,
+        where: is_nil(r.released_at) or r.id in ^reclaimed,
         order_by: [asc: r.id],
-        select: r.id
+        select: {r.id, r.released_at}
       )
       |> Arca.QueryHelpers.for_update()
       |> Arca.Repo.all()
 
-    Enum.each(reservations, fn id ->
-      sum =
-        Arca.Repo.one(
-          from(c in BudgetCharge,
-            where: c.athanor_id == ^athanor_id and c.reservation_id == ^id,
-            select: coalesce(sum(c.n), 0)
+    Enum.each(reservations, fn
+      {id, nil} ->
+        sum =
+          Arca.Repo.one(
+            from(c in BudgetCharge,
+              where: c.athanor_id == ^athanor_id and c.reservation_id == ^id,
+              select: coalesce(sum(c.n), 0)
+            )
           )
-        )
 
-      from(r in BudgetReservation, where: r.athanor_id == ^athanor_id and r.id == ^id)
-      |> Arca.Repo.update_all(set: [charged: sum])
+        from(r in BudgetReservation, where: r.athanor_id == ^athanor_id and r.id == ^id)
+        |> Arca.Repo.update_all(set: [charged: sum])
+
+      {id, _released_at} ->
+        write!(athanor_id, Map.take(held, [id]), [])
     end)
 
     :ok
