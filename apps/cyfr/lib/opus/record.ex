@@ -5,8 +5,9 @@ defmodule Opus.Record do
   @moduledoc """
   Struct and storage for execution records.
 
-  Execution records capture the complete state of a component execution
-  for auditing, debugging, and forensic replay purposes.
+  Execution records capture the complete state of a run for auditing,
+  debugging, and forensic replay purposes: a reagent's run, a turn's root
+  or an outbound tool call (`kind`).
 
   ## Storage
 
@@ -54,20 +55,16 @@ defmodule Opus.Record do
 
   @typedoc """
   A decoded JSON value. The `input`, `output` and `host_policy` columns hold
-  whatever the execution produced, and a component's result is not required
+  whatever the execution produced, and a reagent's result is not required
   to be an object.
   """
   @type json :: map() | list() | String.t() | number() | boolean() | nil
 
-  @typedoc "The executable component types (`Prima.ComponentRef.executable_types/0`)."
-  @type component_type :: :catalyst | :reagent | :formula
-
   @typedoc """
-  What a stored row ran: an executable component type, a turn root's
-  `:agent`, or the `:tool_server` an MCP tool call
-  (`Emissary.External.Proxy`) runs on.
+  What a row is (`Arca.Schemas.Execution`): a reagent's run, the logical
+  root of a turn, or an outbound tool call (`Emissary.External.Proxy`).
   """
-  @type row_type :: component_type() | :agent | :tool_server
+  @type kind :: String.t()
 
   @type t :: %__MODULE__{
           id: String.t(),
@@ -77,7 +74,7 @@ defmodule Opus.Record do
           athanor_id: String.t() | nil,
           reference: String.t(),
           resolved_from: String.t() | nil,
-          component_type: row_type(),
+          function: String.t() | nil,
           component_digest: String.t() | nil,
           input: json(),
           output: json(),
@@ -96,7 +93,7 @@ defmodule Opus.Record do
           activation_graph: String.t() | nil,
           profile_id: String.t() | nil,
           attempt: String.t() | nil,
-          kind: String.t() | nil,
+          kind: kind(),
           turn_id: String.t() | nil,
           schedule_id: String.t() | nil,
           read_threads: [String.t()]
@@ -113,7 +110,9 @@ defmodule Opus.Record do
     :athanor_id,
     :reference,
     :resolved_from,
-    :component_type,
+    # The canonical name of the function a reagent's run calls, from its
+    # call document (`Prima.Call`); nil for a turn or a tool call.
+    :function,
     :component_digest,
     :input,
     :output,
@@ -138,7 +137,7 @@ defmodule Opus.Record do
     # The attempt that owns the row (`Arca.ExecutionAttempts`): minted with
     # the record, opened at admission, named by every later write.
     :attempt,
-    # What the row is (`component | turn | tool_call`) and the turn it
+    # What the row is (`reagent | turn | tool_call`) and the turn it
     # belongs to; a turn root is admitted by `Opus.TurnRoot`.
     :kind,
     :turn_id,
@@ -163,8 +162,11 @@ defmodule Opus.Record do
   Create a new execution record when starting execution.
 
   Options:
-  - `:component_type` - The component type (:catalyst, :reagent, :formula). Defaults to :reagent.
-  - `:parent_execution_id` - Parent formula execution ID for sub-invocations.
+  - `:kind` - What the row is: `"reagent"` (the default), or `"turn"` for a
+    turn's root (`Opus.TurnRoot`).
+  - `:function` - The function a reagent's run calls, its canonical name
+    (`Prima.Call`); a reagent's row requires one and no other row has one.
+  - `:parent_execution_id` - The parent run of a child.
   - `:child_key` - The key the parent's runner minted for this child, which
     the row carries so a repeated admission under it answers this child.
   - `:root_execution_id` - The chain's root execution ID. A root stamps
@@ -192,7 +194,6 @@ defmodule Opus.Record do
   """
   @spec new(Context.t(), String.t(), map(), keyword()) :: t()
   def new(%Context{} = ctx, reference, input, opts \\ []) do
-    component_type = Keyword.get(opts, :component_type, :reagent)
     parent_execution_id = Keyword.get(opts, :parent_execution_id)
     id = Keyword.get(opts, :execution_id) || generate_id()
     # A root execution is its own root: one comparison answers "is this
@@ -207,7 +208,7 @@ defmodule Opus.Record do
       user_id: ctx.user_id,
       athanor_id: ctx.athanor_id,
       reference: reference,
-      component_type: component_type,
+      function: Keyword.get(opts, :function),
       component_digest: nil,
       input: input,
       output: nil,
@@ -225,7 +226,7 @@ defmodule Opus.Record do
       # records the authority rather than leaving it to be re-derived.
       profile_id: Keyword.get(opts, :profile_id),
       attempt: Arca.ExecutionAttempts.generate_id(),
-      kind: Keyword.get(opts, :kind, "component"),
+      kind: Keyword.get(opts, :kind, "reagent"),
       turn_id: Keyword.get(opts, :turn_id),
       schedule_id: Keyword.get(opts, :schedule_id),
       read_threads: if(is_nil(parent_execution_id), do: root_seed(opts), else: [])
@@ -280,7 +281,7 @@ defmodule Opus.Record do
 
   defp turn_agent("turn", reference) do
     case Prima.ComponentRef.parse(reference) do
-      {:ok, %Prima.ComponentRef{type: "agent", name: name}} -> named(:agent, name)
+      {:ok, %Prima.ComponentRef{kind: "agent", name: name}} -> named(:agent, name)
       _not_an_agent -> nil
     end
   end
@@ -444,7 +445,7 @@ defmodule Opus.Record do
   `:boot_id`, the boot holding it (`boot_id/0` when absent).
 
   The row keeps an input envelope — the reference, digest, sizes,
-  top-level keys and attachment digests — and the input itself is the
+  top-level keys — and the input itself is the
   payload store's, staged first and committed by the admission
   transaction under the retention class — the retained form when there
   is one, else the input as sent: an input that cannot be kept is
@@ -526,7 +527,7 @@ defmodule Opus.Record do
              input_hash: Arca.Execution.hash_input(record.input),
              user_id: record.user_id,
              athanor_id: record.athanor_id,
-             component_type: to_string(record.component_type),
+             function: record.function,
              component_digest: record.component_digest,
              started_at: record.started_at,
              status: "running",
@@ -899,7 +900,7 @@ defmodule Opus.Record do
 
   @doc """
   Whether `execution.retry` runs `record` again, by its one rule: `:ok`
-  for a failed component root a schedule or a feed fired (its
+  for a failed reagent root a schedule or a feed fired (its
   `schedule_id`), whose attempt closed `error`, the run's own failure;
   otherwise the refusal the retry answers. A run started anywhere else may
   have carried a launch's read threads or an account its row does not record,
@@ -913,7 +914,7 @@ defmodule Opus.Record do
     do: {:error, {:conflict, "Only a failed run can be retried."}}
 
   def retriable(
-        %__MODULE__{parent_execution_id: nil, kind: "component", schedule_id: schedule} = record
+        %__MODULE__{parent_execution_id: nil, kind: "reagent", schedule_id: schedule} = record
       )
       when is_binary(schedule),
       do: known_failed(record)
@@ -1106,14 +1107,15 @@ defmodule Opus.Record do
   # Private - Struct Conversion
   # ===========================================================================
 
-  # A row's stored status and type are closed sets (the status CHECK, and
-  # the types its writers stamp), and its input, output and host policy
-  # are JSON or SQL NULL; a row holding anything else is damaged, refused
-  # `{:corrupt, {:execution, id}}` rather than read as something it is not.
+  # A row's stored status and kind are closed sets (the status CHECK, and
+  # the kinds its writers stamp, `Arca.Execution.kinds/0`), and its input,
+  # output and host policy are JSON or SQL NULL; a row holding anything
+  # else is damaged, refused `{:corrupt, {:execution, id}}` rather than
+  # read as something it is not.
   @spec from_row(map()) :: {:ok, t()} | {:error, {:corrupt, {:execution, String.t()}}}
   defp from_row(result) when is_map(result) do
     with {:ok, status} <- parse_status(result.status),
-         {:ok, component_type} <- parse_component_type(result.component_type),
+         {:ok, kind} <- parse_kind(result[:kind]),
          {:ok, input} <- stored_json(result, :input),
          {:ok, output} <- stored_json(result, :output),
          {:ok, host_policy} <- stored_json(result, :host_policy),
@@ -1121,12 +1123,12 @@ defmodule Opus.Record do
       # An input the read does not select (a listing selects no payload
       # column) reads as empty.
       json = %{input: input || %{}, output: output, host_policy: host_policy}
-      {:ok, record_of(result, status, component_type, json, caller)}
+      {:ok, record_of(result, status, kind, json, caller)}
     else
       :error ->
         Logger.error(
           "[Opus.Record] execution #{result.id} is stored damaged: status " <>
-            "#{inspect(result.status)}, component type #{inspect(result.component_type)}"
+            "#{inspect(result.status)}, kind #{inspect(result[:kind])}"
         )
 
         {:error, {:corrupt, {:execution, result.id}}}
@@ -1157,7 +1159,7 @@ defmodule Opus.Record do
     end
   end
 
-  defp record_of(result, status, component_type, json, caller) do
+  defp record_of(result, status, kind, json, caller) do
     %__MODULE__{
       id: result.id,
       request_id: result.request_id,
@@ -1171,7 +1173,7 @@ defmodule Opus.Record do
       user_id: result.user_id,
       athanor_id: result[:athanor_id],
       reference: result.reference,
-      component_type: component_type,
+      function: result[:function],
       component_digest: result.component_digest,
       input: json.input,
       output: json.output,
@@ -1192,7 +1194,7 @@ defmodule Opus.Record do
       activation_graph: result[:activation_graph],
       profile_id: result[:profile_id],
       attempt: result[:current_attempt],
-      kind: result[:kind],
+      kind: kind,
       turn_id: result[:turn_id],
       schedule_id: result[:schedule_id],
       read_threads: Arca.Execution.row_threads(result)
@@ -1250,27 +1252,7 @@ defmodule Opus.Record do
       "bytes" => byte_size(encoded),
       "keys" => input |> Map.keys() |> Enum.map(&to_string/1) |> Enum.sort()
     }
-    |> put_attachment_digests(input)
   end
-
-  defp put_attachment_digests(envelope, %{"attachments" => attachments})
-       when is_list(attachments) do
-    digests =
-      for %{} = attachment <- attachments do
-        data = attachment["data"] || ""
-
-        %{
-          "filename" => attachment["filename"],
-          "media_type" => attachment["media_type"],
-          "bytes" => byte_size(data),
-          "digest" => Prima.Digest.sha256(data)
-        }
-      end
-
-    Map.put(envelope, "attachments", digests)
-  end
-
-  defp put_attachment_digests(envelope, _input), do: envelope
 
   # The row keeps an envelope of every output — its digest, its size and
   # the usage a planner reads — and the payload store keeps the bytes,
@@ -1348,8 +1330,6 @@ defmodule Opus.Record do
     end)
   end
 
-  @executable_types Map.new(Prima.ComponentRef.executable_types(), &{&1, String.to_atom(&1)})
-
   # A stored error class read as its atom, from the closed set made at
   # compile time; a column naming none, or nothing, is nil.
   @error_classes Map.new(Prima.Refusal.classes(), &{Atom.to_string(&1), &1})
@@ -1401,20 +1381,10 @@ defmodule Opus.Record do
     end
   end
 
-  @doc """
-  The executable component type a stored `component_type` column names, as
-  its atom, or `:error` when it names none: an empty column, a turn root's
-  `"agent"`, or a type this build does not execute.
-  """
-  @spec executable_type(term()) :: {:ok, component_type()} | :error
-  def executable_type(type) when is_binary(type), do: Map.fetch(@executable_types, type)
-  def executable_type(_type), do: :error
+  @kinds Arca.Execution.kinds()
 
-  # A turn root: the agent is a consent source, not an executable type.
-  defp parse_component_type("agent"), do: {:ok, :agent}
-  # An MCP tool call's row: the server it ran on (`Emissary.External.Proxy`).
-  defp parse_component_type("tool_server"), do: {:ok, :tool_server}
-  defp parse_component_type(type), do: executable_type(type)
+  defp parse_kind(kind) when kind in @kinds, do: {:ok, kind}
+  defp parse_kind(_kind), do: :error
 
   # Rebuild a minimal context from execution record fields for tenant-scoped writes.
   # namespace is identity-only and not path-bearing, so it is omitted — the

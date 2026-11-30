@@ -46,7 +46,7 @@ defmodule Opus.Host.Egress do
   header window (`Prima.WorkerAuth.window_ms/0`) past the call. Every
   request is decided here afresh: the relay asks again at the moment it
   sends (the Go runtime's relay). Each of the five refusals is recorded
-  once, here, as a denial of the attempt's component in its athanor
+  once, here, as a denial of the attempt's reagent in its athanor
   (`Sanctum.Policy.Enforcement.record/1`, as `Opus.Host.Storage` records
   a runner's `record_denial`): `domain` as `domain_blocked`, the others as
   `denied`. Its reason is led by the request's purpose (`fetch: …`,
@@ -238,14 +238,13 @@ defmodule Opus.Host.Egress do
   end
 
   # The same record a runner's `record_denial` of a policy refusal writes,
-  # attributed to the attempt's component in its guest context, its reason
+  # attributed to the attempt's reagent, by its reference, in its guest context, its reason
   # led by the purpose the pin was asked for: a host outside the domains as
   # the domain refusal it is, every other refusal as a denial.
   defp record(chain, refusal, purpose, sentence) do
     Sanctum.Policy.Enforcement.record(%{
       ctx: chain.ctx,
-      component_ref: chain.component_ref,
-      component_type: :catalyst,
+      entry_ref: chain.component_ref,
       event_type: if(refusal == :domain, do: :domain_blocked, else: :denied),
       decision: :denied,
       decision_reason: "#{purpose}: #{sentence}"

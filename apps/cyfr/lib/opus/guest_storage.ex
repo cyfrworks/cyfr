@@ -3,11 +3,11 @@
 
 defmodule Opus.GuestStorage do
   @moduledoc """
-  A running component's storage operations, in its athanor, under the
+  A running reagent's storage operations, in its athanor, under the
   storage its consent edge grants: the checks and the store calls behind
-  the `storage` host call (`Opus.Host.Storage`). A runner parses
-  its guest's `cyfr:storage/files` request into an operation and its
-  arguments and hands the answer back to the guest; every decision about
+  the `storage` host call (`Opus.Host.Storage`). A runner turns its
+  guest's `cyfr:host/storage` call into an operation and its arguments
+  and hands the answer back to the guest; every decision about
   what the operation may reach is taken here.
 
   ## Operations
@@ -26,10 +26,10 @@ defmodule Opus.GuestStorage do
     1. The context names an athanor (`Arca.Storage.athanor_ready?/1`).
     2. The edge's `storage.actions` name the operation (case-insensitive).
     3. The path starts with a guest scope (`Arca.Storage.valid_guest_path?/1`:
-       `data/` or `components/`, or `""` for the scope listing).
+       `data/` or `entries/`, or `""` for the scope listing).
     4. A write, append or delete names a file inside a scope; inside an
        overlaid scope it lands inside a unit (`Arca.Storage.locate/1`), and
-       under a component publisher (`Prima.ComponentPath.publisher/1`) only
+       under an entry's publisher (`Prima.ComponentPath.publisher/1`) only
        `local/` (`Prima.ComponentNamespace.require_local_guest_write/1`).
     5. The path is relative, with no traversal (`Prima.PathSafety`).
     6. The edge's `storage.paths` allow the path
@@ -63,8 +63,16 @@ defmodule Opus.GuestStorage do
   reads what an earlier run wrote holds the threads that run read. A
   write a delete fenced is `storage_conflict` and wrote nothing.
 
-  A read or listing answers at most the node's `max_response_size` bytes.
-  The athanor's byte cap is `Arca`'s own write gate.
+  A read or listing answers at most the node's `max_response_size` bytes,
+  and no more than its answer carries back to the runner: the answer, as
+  the host call answers it (`Prima.WorkerWire.ok/1`), crosses sealed
+  (`Prima.WorkerAuth.sealed_bytes/1`) within the bound every host answer
+  has on its way, CYFR's (`Prima.HostAPI.max_answer_bytes/0`) and the
+  relay frame's (`Prima.RunnerRelay.max_answer_body_bytes/0`). A read
+  past that room, about 2.8 MiB of content at the default bounds, is
+  refused here as `response_too_large`, whatever `max_response_size`
+  says, and never fails in transport. The athanor's byte cap is `Arca`'s
+  own write gate.
 
   ## Holding the attempt
 
@@ -266,8 +274,8 @@ defmodule Opus.GuestStorage do
       :above_unit ->
         guest_error(
           :storage_path_denied,
-          "Component writes must land inside a version directory " <>
-            "(components/{type}s/{publisher}/{name}/{version}/...). Got: '#{path}'"
+          "Entry writes must land inside a version directory " <>
+            "(entries/{publisher}/{kind}/{name}/{version}/...). Got: '#{path}'"
         )
 
       {:file, unit} ->
@@ -283,7 +291,7 @@ defmodule Opus.GuestStorage do
 
   # A unit's publisher is read the way the athanor's files read it
   # (`Arca.Files`), so both doors refuse the same writes. A unit outside
-  # the component tree has no publisher.
+  # the entry tree has no publisher.
   defp unit_publisher(unit) do
     case Prima.ComponentPath.publisher(unit) do
       {:ok, publisher} -> local_publisher(publisher)
@@ -443,14 +451,16 @@ defmodule Opus.GuestStorage do
   defp dispatch(:read, path, _content, scope) do
     case read(scope, segments(path)) do
       {:ok, content} ->
-        with :ok <- response_size(scope.limits, "read", byte_size(content)) do
-          {:ok,
-           %{
-             "path" => path,
-             "content" => Base.encode64(content),
-             "size" => byte_size(content),
-             "encoding" => "base64"
-           }}
+        answer = %{
+          "path" => path,
+          "content" => Base.encode64(content),
+          "size" => byte_size(content),
+          "encoding" => "base64"
+        }
+
+        with :ok <- response_size(scope.limits, "read", byte_size(content)),
+             :ok <- answer_room(answer, "read", byte_size(content)) do
+          {:ok, answer}
         end
 
       {:error, :not_found} ->
@@ -478,8 +488,12 @@ defmodule Opus.GuestStorage do
             {name, :file} -> name
           end)
 
-        with :ok <- response_size(scope.limits, "listing", byte_size(Enum.join(files, "\n"))) do
-          {:ok, %{"path" => path, "files" => files}}
+        answer = %{"path" => path, "files" => files}
+        size = byte_size(Enum.join(files, "\n"))
+
+        with :ok <- response_size(scope.limits, "listing", size),
+             :ok <- answer_room(answer, "listing", size) do
+          {:ok, answer}
         end
 
       {:error, reason} ->
@@ -601,7 +615,7 @@ defmodule Opus.GuestStorage do
 
   defp refused(op, path, :dead), do: dead(Atom.to_string(op), path)
 
-  # Nothing lands inside a component before the component exists: a guest
+  # Nothing lands inside an entry before the entry exists: a guest
   # writes into a unit its verbs made, never lays one by writes.
   defp refused(_op, _path, :no_unit),
     do: guest_error(:storage_path_denied, Prima.Refusal.message(:no_unit))
@@ -661,6 +675,30 @@ defmodule Opus.GuestStorage do
   end
 
   defp response_size(%Limits{}, _what, _size), do: :ok
+
+  # The answer crosses back to the runner as one host answer, sealed, so
+  # it must fit the bound every host answer has on its way: CYFR's and the
+  # relay frame's, the bound an artifact is held to as well
+  # (`Prima.HostAPI.max_artifact_bytes/0`). Sealing only lengthens an
+  # answer, so the longest text whose seal fits is at most three quarters
+  # of the bound.
+  defp answer_room(answer, what, size) do
+    text = byte_size(Jason.encode!(Prima.WorkerWire.ok(answer)))
+
+    if text <= max_answer_text() do
+      :ok
+    else
+      guest_error(
+        :response_too_large,
+        "Storage #{what} (#{size} bytes) exceeds what one answer carries back"
+      )
+    end
+  end
+
+  defp max_answer_text do
+    max = min(Prima.HostAPI.max_answer_bytes(), Prima.RunnerRelay.max_answer_body_bytes())
+    Enum.find(div(3 * max, 4)..0//-1, &(Prima.WorkerAuth.sealed_bytes(&1) <= max))
+  end
 
   # An adapter's reason names the backend and how it failed: the guest is
   # told only the verb.
