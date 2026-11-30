@@ -26,9 +26,17 @@ defmodule Cyfr.Integration.Runtime.EmitAckLostTest do
 
   @stub TwoServices.stub()
   @stub_text "The stub answers at once."
-  @stub_deltas ["The stub ", "answers ", "at ", "once."]
-  # The stub's events: its four deltas, its usage and its stop.
-  @stub_events 6
+  # The stub's events, whole and in the order it emits them: its four text
+  # deltas, its usage and its stop.
+  @stub_emits [
+    %{"type" => "text.delta", "text" => "The stub "},
+    %{"type" => "text.delta", "text" => "answers "},
+    %{"type" => "text.delta", "text" => "at "},
+    %{"type" => "text.delta", "text" => "once."},
+    %{"type" => "usage", "usage" => %{"input_tokens" => 1, "output_tokens" => 4}},
+    %{"type" => "stop", "stop_reason" => "end_turn"}
+  ]
+  @stub_events length(@stub_emits)
 
   setup tags do
     Arca.Cache.init()
@@ -66,17 +74,18 @@ defmodule Cyfr.Integration.Runtime.EmitAckLostTest do
     settled!()
 
     observed = %{
-      live: delta_texts(live_events()),
-      replayed: delta_texts(Opus.Events.since(id, {0, 0}, ctx.athanor_id)),
+      live: emits(live_events()),
+      replayed: emits(Opus.Events.since(id, {0, 0}, ctx.athanor_id)),
       charged: emit_charges(ctx, id),
       posted: seen(:push_deltas)
     }
 
-    # Each event once on the stream, live and replayed, and charged once;
-    # one post per event, the one whose answer was lost not posted again.
+    # Each event whole and once on the stream, in order, live and replayed,
+    # and charged once; one post per event, the one whose answer was lost
+    # not posted again.
     assert observed == %{
-             live: @stub_deltas,
-             replayed: @stub_deltas,
+             live: @stub_emits,
+             replayed: @stub_emits,
              charged: @stub_events,
              posted: [:forward_then_drop | List.duplicate(:forward, @stub_events - 1)]
            }
@@ -92,9 +101,8 @@ defmodule Cyfr.Integration.Runtime.EmitAckLostTest do
     end
   end
 
-  defp delta_texts(events) do
-    for %{type: "emit", data: %{"type" => "text.delta", "text" => text}} <- events, do: text
-  end
+  # Every event the guest emitted, as the stream carries it.
+  defp emits(events), do: for(%{type: "emit", data: data} <- events, do: data)
 
   # The events charged to the root's emit budget (`Opus.Emit`): this
   # member's count in its window.
