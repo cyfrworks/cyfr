@@ -1349,7 +1349,9 @@ defmodule Arca.Execution do
   `attrs[:outcome]` is the attempt's outcome when it is not the status's
   own, and must be one that status allows (`completed`: ok; `failed`:
   error, uncertain, result_lost; `cancelled`: cancelled), else
-  `{:error, :illegal_transition}`.
+  `{:error, :illegal_transition}`. `attrs[:uncertain_posts]`, the posts
+  the runner's close named as uncertain, are written with the terminal
+  row, in the same transaction.
 
   `opts` are the grant contract's (`Arca.ExecutionStanding`, required):
   `grant:` (`:stored` for the current attempt's stamp) and `verify:`,

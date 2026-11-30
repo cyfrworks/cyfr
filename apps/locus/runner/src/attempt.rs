@@ -20,7 +20,12 @@
 //!    with a sentence (`crate::words`), marked `abandoned` when the runner
 //!    stopped the component's call, at its budget or a lost lease. An
 //!    output whose complete is past the host's bound on a call's body
-//!    (`crate::host::MAX_BODY_BYTES`) is closed with `fail` instead.
+//!    (`crate::host::MAX_BODY_BYTES`) is closed with `fail` instead. Either
+//!    names what the attempt cannot know the effect of (`uncertain`): each
+//!    call never asked again that ended uncertain, by its operation and the
+//!    nonce its signed header carried, and each fetch whose end has not
+//!    arrived, as `fetch` by its call id or its pin's id
+//!    (`crate::relay::Relay::unseen`), so CYFR records them with the close.
 //!
 //! A formula's child is an attempt too (`crate::subtree::Tree`), started
 //! from what its admission answered: claimed for this runner as CYFR
@@ -126,6 +131,9 @@ pub struct Host {
     relay: Relay,
     control: Writer,
     lost: std::sync::atomic::AtomicBool,
+    /// The calls never asked again that ended uncertain: each operation and
+    /// the nonce it was posted under.
+    uncertain: std::sync::Mutex<Vec<(&'static str, String)>>,
     notes: std::sync::Mutex<std::collections::BTreeMap<&'static str, u64>>,
     /// The attempt's streams whose answers are still to be recorded.
     watchers: std::sync::Mutex<Vec<Arc<crate::imports::stream::Watcher>>>,
@@ -140,6 +148,7 @@ impl Host {
             relay,
             control,
             lost: std::sync::atomic::AtomicBool::new(false),
+            uncertain: std::sync::Mutex::new(Vec::new()),
             notes: std::sync::Mutex::new(std::collections::BTreeMap::new()),
             watchers: std::sync::Mutex::new(Vec::new()),
             stopping: std::sync::Mutex::new(Vec::new()),
@@ -207,12 +216,24 @@ impl Host {
     /// guest's output or content) are cleared once the call has ended.
     pub async fn call(&self, op: &'static str, args: Map<String, Value>) -> Outcome {
         let op = Op::named(op).expect("a callback of the host API");
-        let mut poster = self.relay.poster(&self.caller.keys.attempt.attempt);
+        let mut posting = Posting {
+            poster: self.relay.poster(&self.caller.keys.attempt.attempt),
+            nonce: None,
+        };
         let args = Json::from_value(Value::Object(args));
         let Value::Object(members) = args.value() else {
             unreachable!("an object")
         };
-        let outcome = host::call(&mut poster, &self.caller, op, members).await;
+        let outcome = host::call(&mut posting, &self.caller, op, members).await;
+        // A call never asked again is uncertain on its one try: the nonce
+        // it was posted under names it to CYFR. One that never reached the
+        // relay was posted under none.
+        if let (Outcome::Uncertain, Some(nonce)) = (&outcome, posting.nonce) {
+            self.uncertain
+                .lock()
+                .expect("the attempt's uncertain calls")
+                .push((op.name(), nonce));
+        }
         // An answer nested past the bound reached the runner unread: what
         // CYFR did is as unknown as for a lost one.
         let ended = match outcome {
@@ -286,6 +307,32 @@ impl Host {
         }
     }
 
+    /// What the attempt cannot know the effect of, as its close names it:
+    /// each call never asked again that ended uncertain, by its operation
+    /// and nonce, then each of its fetches whose end has not arrived, as
+    /// `fetch` by its call id or its pin's id, each `{"key", "op"}`.
+    pub async fn uncertain(&self) -> Value {
+        let calls = self
+            .uncertain
+            .lock()
+            .expect("the attempt's uncertain calls")
+            .clone();
+        let fetches = self.relay.unseen(self.attempt()).await;
+        let post = |op: &str, key: String| {
+            Value::Object(args([
+                ("key", Value::String(key)),
+                ("op", Value::String(op.to_owned())),
+            ]))
+        };
+        Value::Array(
+            calls
+                .into_iter()
+                .map(|(op, nonce)| post(op, nonce))
+                .chain(fetches.into_iter().map(|name| post("fetch", name)))
+                .collect(),
+        )
+    }
+
     /// Who presents the attempt's calls.
     pub fn caller(&self) -> &Caller {
         &self.caller
@@ -311,6 +358,33 @@ impl Host {
 
     pub fn fence(&self) -> u64 {
         self.caller.keys.attempt.fence
+    }
+}
+
+/// An attempt's poster that keeps the nonce of the call it last posted,
+/// read from the call's signed header.
+struct Posting {
+    poster: crate::relay::Poster,
+    nonce: Option<String>,
+}
+
+impl Post for Posting {
+    fn place(&mut self, op: Op) -> impl std::future::Future<Output = Option<host::Place>> {
+        self.poster.place(op)
+    }
+
+    fn post(
+        &mut self,
+        op: Op,
+        header: String,
+        body: Vec<u8>,
+        place: host::Place,
+    ) -> impl std::future::Future<Output = Option<host::Reached>> {
+        self.nonce = header
+            .split(' ')
+            .find_map(|token| token.strip_prefix("nonce="))
+            .map(str::to_owned);
+        self.poster.post(op, header, body, place)
     }
 }
 
@@ -621,12 +695,19 @@ async fn close(host: &Host, outcome: Run_) -> (Ended, Answer) {
         }
         _ => Answer::failed(words::ENDED),
     };
-    let mut answer = record(host, op, fields).await;
+    let uncertain = host.uncertain().await;
+    let mut answer = record(host, op, fields, &uncertain).await;
     // An output past the room a close carries is measured as its complete
     // is sealed, before anything is posted: the attempt closes failed,
     // saying so, rather than left open unrecorded.
     let op = if op == "complete" && matches!(answer, Outcome::TooLarge) {
-        answer = record(host, "fail", failed(words::output_too_large(), false)).await;
+        answer = record(
+            host,
+            "fail",
+            failed(words::output_too_large(), false),
+            &uncertain,
+        )
+        .await;
         "fail"
     } else {
         op
@@ -661,8 +742,14 @@ async fn close(host: &Host, outcome: Run_) -> (Ended, Answer) {
     (ended, recorded.unwrap_or(unrecorded))
 }
 
-// Close the attempt with `op` and the outcome's `fields`.
-async fn record(host: &Host, op: &'static str, fields: Vec<(&'static str, Value)>) -> Outcome {
+// Close the attempt with `op`, the outcome's `fields` and what it cannot
+// know the effect of (`Host::uncertain`).
+async fn record(
+    host: &Host,
+    op: &'static str,
+    fields: Vec<(&'static str, Value)>,
+    uncertain: &Value,
+) -> Outcome {
     let mut outcome = args([
         ("attempt", Value::String(host.attempt().to_owned())),
         (
@@ -676,6 +763,7 @@ async fn record(host: &Host, op: &'static str, fields: Vec<(&'static str, Value)
             .into_iter()
             .map(|(name, value)| (name.to_owned(), value)),
     );
+    outcome.insert("uncertain".to_owned(), uncertain.clone());
     host.call(op, args([("outcome", Value::Object(outcome))]))
         .await
 }

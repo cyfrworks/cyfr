@@ -121,6 +121,7 @@ defmodule Prima.HostAPI do
   @type memory_end :: :cap | :machine | :either | nil
 
   @child_key ~r/\A[A-Za-z0-9_-]{1,128}\z/
+  @post_key @child_key
 
   @max_field_name_bytes 256
 
@@ -318,6 +319,55 @@ defmodule Prima.HostAPI do
   @spec memory_ends() :: [String.t(), ...]
   def memory_ends, do: Map.keys(@memory_ends)
 
+  @doc """
+  What an outcome's uncertain posts (`Prima.Outcome`) may name as their
+  `op`: each callback of the `:never` class a runner posts as a host call,
+  keyed by the nonce its header carried, and `fetch`, a request on its
+  relay (`Prima.RunnerRelay`), keyed by its `call_id` or, for a pinned
+  one, its pin's `id`. A runner names a call that ended uncertain, its
+  answer lost or come after the runner stopped waiting, and a fetch whose
+  end had not reached it when its attempt closed: what each did is not
+  known to it.
+  """
+  @spec uncertain_ops() :: [String.t(), ...]
+  def uncertain_ops do
+    calls =
+      for callback <- @callbacks,
+          callback not in [:attached_fetch | reports()],
+          retry(callback) == :never,
+          do: Atom.to_string(callback)
+
+    ["fetch" | calls]
+  end
+
+  @doc """
+  The uncertain posts an outcome's `uncertain` member carries, each
+  `{"op", "key"}` and nothing else, its `op` one of `uncertain_ops/0` and
+  its `key` 1 to 128 characters of unpadded base64url text, as
+  `%{op: op, key: key}`; or `:error`, the list read whole or refused whole.
+  """
+  @spec read_uncertain(term()) :: {:ok, [Prima.Outcome.post()]} | :error
+  def read_uncertain(posts) when is_list(posts) do
+    ops = uncertain_ops()
+
+    Enum.reduce_while(posts, {:ok, []}, fn
+      %{"op" => op, "key" => key} = post, {:ok, read}
+      when map_size(post) == 2 and is_binary(key) ->
+        if op in ops and Regex.match?(@post_key, key),
+          do: {:cont, {:ok, [%{op: op, key: key} | read]}},
+          else: {:halt, :error}
+
+      _post, _read ->
+        {:halt, :error}
+    end)
+    |> case do
+      {:ok, read} -> {:ok, Enum.reverse(read)}
+      :error -> :error
+    end
+  end
+
+  def read_uncertain(_posts), do: :error
+
   @doc "Whether `key` is a well-formed `t:child_key/0`."
   @spec valid_child_key?(term()) :: boolean()
   def valid_child_key?(key) when is_binary(key), do: Regex.match?(@child_key, key)
@@ -510,7 +560,8 @@ defmodule Prima.HostAPI do
   the terminal row. Answers the output as recorded, masked, which is what
   the runner hands onward (to a parent guest), or `{:failed, message}` when
   CYFR closed the attempt as failed instead: the output was too large or
-  could not be retained.
+  could not be retained. The outcome's uncertain posts are recorded in the
+  same terminal write, whichever way it closes.
   """
   @callback complete(caller(), Outcome.t()) ::
               {:ok, output :: term()} | {:error, refusal() | {:failed, String.t()}}
@@ -518,9 +569,10 @@ defmodule Prima.HostAPI do
   @doc """
   Close the caller's attempt as failed with the outcome's error. CYFR waits
   for the attempt's in-flight `c:push_deltas/2` and releases the deltas it
-  holds back, then writes the terminal row and fails the attempt's
-  children. Answers the failure as recorded, masked, which is what the
-  runner hands onward (to a parent guest).
+  holds back, then writes the terminal row, with the outcome's uncertain
+  posts, and fails the attempt's children. Answers the failure as
+  recorded, masked, which is what the runner hands onward (to a parent
+  guest).
   """
   @callback fail(caller(), Outcome.t()) :: {:ok, message :: String.t()} | {:error, refusal()}
 

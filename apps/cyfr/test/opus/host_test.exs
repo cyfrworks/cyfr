@@ -403,6 +403,30 @@ defmodule Opus.HostTest do
     end
 
     @tag :capture_log
+    test "an outcome whose uncertain posts do not read closes nothing" do
+      fixture = AttemptFixtures.attached!(ctx: Sanctum.TestContext.local(:api))
+      post = %{"op" => "storage", "key" => "n_storage"}
+
+      for uncertain <- [
+            %{"posts" => [post]},
+            [Map.put(post, "op", "complete")],
+            [Map.put(post, "key", "n storage")],
+            [Map.put(post, "key", String.duplicate("k", 129))],
+            [Map.put(post, "at", 1)],
+            [post, "storage"]
+          ] do
+        outcome = AttemptFixtures.outcome(fixture, "completed", %{"uncertain" => uncertain})
+
+        assert %{"error" => "lost"} =
+                 AttemptFixtures.call(fixture, "complete", %{"outcome" => outcome}),
+               inspect(uncertain)
+      end
+
+      assert row(fixture).status == "running"
+      assert Process.alive?(fixture.pid)
+    end
+
+    @tag :capture_log
     test "an outcome naming another attempt closes nothing" do
       fixture = AttemptFixtures.attached!(ctx: Sanctum.TestContext.local(:api))
       outcome = %{AttemptFixtures.outcome(fixture, "completed", %{}) | "fence" => 7}
@@ -1295,6 +1319,15 @@ defmodule Opus.HostTest do
         end
 
         assert expected(op) == answer_name(answer), op
+
+        # A close records the posts its outcome names uncertain with its
+        # terminal row.
+        if op in ["complete", "fail"],
+          do:
+            assert(
+              Jason.decode!(row(fixture).uncertain_posts) == args["outcome"]["uncertain"],
+              op
+            )
       end
     end
 

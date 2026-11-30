@@ -16,10 +16,29 @@ defmodule Prima.Outcome do
   and CYFR counts the kill against the athanor. An outcome names the
   attempt it closes, and CYFR refuses one whose attempt is not the calling
   attempt.
+
+  Either outcome carries the attempt's `uncertain` posts, what its runner
+  cannot know the effect of (`Prima.HostAPI.uncertain_ops/0`), which CYFR
+  records in the close's own terminal write.
   """
 
   @enforce_keys [:execution_id, :attempt, :fence, :status]
-  defstruct [:execution_id, :attempt, :fence, :status, :output, :error, abandoned: false]
+  defstruct [
+    :execution_id,
+    :attempt,
+    :fence,
+    :status,
+    :output,
+    :error,
+    abandoned: false,
+    uncertain: []
+  ]
+
+  @typedoc """
+  A post whose effect its runner cannot know: its operation and the key
+  CYFR knows it by (`Prima.HostAPI.uncertain_ops/0`).
+  """
+  @type post :: %{op: String.t(), key: String.t()}
 
   @type t :: %__MODULE__{
           execution_id: String.t(),
@@ -28,6 +47,7 @@ defmodule Prima.Outcome do
           status: :completed | :failed,
           output: term(),
           error: String.t() | nil,
-          abandoned: boolean()
+          abandoned: boolean(),
+          uncertain: [post()]
         }
 end

@@ -99,6 +99,7 @@ defmodule Opus.Record do
           kind: String.t() | nil,
           turn_id: String.t() | nil,
           schedule_id: String.t() | nil,
+          uncertain_posts: [Prima.Outcome.post()] | nil,
           read_threads: [String.t()]
         }
 
@@ -145,6 +146,9 @@ defmodule Opus.Record do
     # The schedule or feed this root runs for (`Opus.Schedules`), when
     # the scheduler fired it; nil otherwise.
     :schedule_id,
+    # The posts a runner's close named uncertain (`Opus.Close.recording/2`),
+    # which its terminal write records; nil for an end no runner reported.
+    :uncertain_posts,
     # A root's seed, from what admitted it (`root_seed/1`); a child's is
     # its parent's read threads, read where it is admitted. On a record
     # read back, the row's read threads as that read found them.
@@ -655,11 +659,15 @@ defmodule Opus.Record do
     ctx = record_to_ctx(record)
     grant = written_grant(opts)
 
-    close = %{
-      completed_at: record.completed_at,
-      duration_ms: record.duration_ms,
-      output: encode_json(persisted_output(record))
-    }
+    close =
+      with_uncertain(
+        %{
+          completed_at: record.completed_at,
+          duration_ms: record.duration_ms,
+          output: encode_json(persisted_output(record))
+        },
+        record
+      )
 
     case stage_result(ctx, record, Keyword.fetch!(opts, :retention_class)) do
       {:ok, staged} ->
@@ -725,13 +733,16 @@ defmodule Opus.Record do
            Sanctum.Context.actor(ctx),
            record.id,
            "failed",
-           %{
-             completed_at: record.completed_at,
-             duration_ms: record.duration_ms,
-             error_message: message,
-             error_class: "uncertain",
-             outcome: "uncertain"
-           },
+           with_uncertain(
+             %{
+               completed_at: record.completed_at,
+               duration_ms: record.duration_ms,
+               error_message: message,
+               error_class: "uncertain",
+               outcome: "uncertain"
+             },
+             record
+           ),
            record.attempt,
            grant: grant,
            verify: &Sanctum.ExecutionStanding.stamp_only/1
@@ -763,13 +774,16 @@ defmodule Opus.Record do
            Sanctum.Context.actor(ctx),
            record.id,
            "failed",
-           %{
-             completed_at: record.completed_at,
-             duration_ms: record.duration_ms,
-             error_message: "result not retained",
-             error_class: "uncertain",
-             outcome: "result_lost"
-           },
+           with_uncertain(
+             %{
+               completed_at: record.completed_at,
+               duration_ms: record.duration_ms,
+               error_message: "result not retained",
+               error_class: "uncertain",
+               outcome: "result_lost"
+             },
+             record
+           ),
            record.attempt,
            grant: grant,
            verify: &Sanctum.ExecutionStanding.stamp_only/1
@@ -832,16 +846,14 @@ defmodule Opus.Record do
            Sanctum.Context.actor(ctx),
            record.id,
            Atom.to_string(status),
-           Prima.MapUtil.put_present(
-             %{
-               completed_at: record.completed_at,
-               duration_ms: record.duration_ms,
-               error_message: record.error,
-               error_class: ended_class(record)
-             },
-             :outcome,
-             outcome
-           ),
+           %{
+             completed_at: record.completed_at,
+             duration_ms: record.duration_ms,
+             error_message: record.error,
+             error_class: ended_class(record)
+           }
+           |> Prima.MapUtil.put_present(:outcome, outcome)
+           |> with_uncertain(record),
            record.attempt,
            grant: grant,
            verify: &Sanctum.ExecutionStanding.stamp_only/1
@@ -1231,6 +1243,19 @@ defmodule Opus.Record do
   """
   @spec generate_id() :: String.t()
   def generate_id, do: Prima.UUID7.execution_id()
+
+  # The posts a runner's close named uncertain (`Opus.Close.recording/2`),
+  # written with whichever terminal write ends the row; an end no runner
+  # reported writes none.
+  defp with_uncertain(attrs, %__MODULE__{uncertain_posts: nil}), do: attrs
+
+  defp with_uncertain(attrs, %__MODULE__{uncertain_posts: posts}),
+    do:
+      Map.put(
+        attrs,
+        :uncertain_posts,
+        encode_json(Enum.map(posts, &%{"op" => &1.op, "key" => &1.key}))
+      )
 
   defp encode_json(nil), do: nil
   defp encode_json(value) when is_binary(value), do: value

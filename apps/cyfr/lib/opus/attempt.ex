@@ -1584,8 +1584,10 @@ defmodule Opus.Attempt do
     if names_outcome?(state, outcome) do
       secrets = masking_set(state)
 
+      close = Close.recording(state.close, outcome.uncertain)
+
       close_run(state, &completed_answer/1, fn ->
-        Close.complete(state.close, secrets, outcome.output)
+        Close.complete(close, secrets, outcome.output)
       end)
     else
       refuse_outcome(state)
@@ -1600,11 +1602,12 @@ defmodule Opus.Attempt do
     if names_outcome?(state, outcome) do
       if outcome.abandoned, do: note_unreaped(state.ctx.athanor_id, state.execution_id)
 
+      close = Close.recording(state.close, outcome.uncertain)
+
       close_run(state, &failed_answer/1, fn ->
         if outcome.abandoned,
-          do:
-            Close.abandoned(state.close, masking_set(state), outcome.error || "Execution failed"),
-          else: Close.fail(state.close, masking_set(state), outcome.error)
+          do: Close.abandoned(close, masking_set(state), outcome.error || "Execution failed"),
+          else: Close.fail(close, masking_set(state), outcome.error)
       end)
     else
       refuse_outcome(state)

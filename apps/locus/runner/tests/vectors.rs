@@ -1309,6 +1309,16 @@ fn host_each_callbacks_class_and_timeout_are_the_vectors() {
         .filter(|name| Op::named(name).is_none())
         .collect();
     assert_eq!(theirs, ["attached_fetch", "report_events", "runner_exited"]);
+    // What a close may name uncertain: a fetch, then each call the runner
+    // never asks again.
+    let uncertain: Vec<&str> = std::iter::once("fetch")
+        .chain(
+            Op::all()
+                .filter(|op| op.retry() == Retry::Never)
+                .map(Op::name),
+        )
+        .collect();
+    assert_eq!(serde_json::json!(uncertain), v["uncertain_ops"]);
 }
 
 fn host_fields(fields: &Value) -> CallFields {
