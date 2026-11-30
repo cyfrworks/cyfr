@@ -1339,8 +1339,7 @@ fn child_named(action: &str, connection: Option<Value>) -> Value {
 }
 
 #[test]
-fn a_call_and_a_spawn_each_ask_cyfr_for_the_account_they_name_and_for_none_when_they_name_none()
- {
+fn a_call_and_a_spawn_each_ask_cyfr_for_the_account_they_name_and_for_none_when_they_name_none() {
     // CYFR refuses each as host_api.json's `named` connection case: the
     // guest's answer is CYFR's refusal as it gave it.
     let v = support::fixture("host_api.json");

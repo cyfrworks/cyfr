@@ -321,7 +321,13 @@ async fn admit(run: &Run, request: ChildRequest, guest_fn: &str) -> Result<Child
             && matches!(projected.get("secrets"), Some(Value::Object(_)))
     };
     if !whole {
-        return Err(given_back(run, &key, &assignment.execution_id, "its admission is incomplete").await);
+        return Err(given_back(
+            run,
+            &key,
+            &assignment.execution_id,
+            "its admission is incomplete",
+        )
+        .await);
     }
     let (Some(Value::String(sealed)), Some(Value::String(input)), Some(secrets)) = (
         member(&mut answer, "attempt_keys"),
@@ -862,10 +868,7 @@ impl Guest {
         {
             admitted.settled();
             guard.disarm();
-            return Ok((
-                text(unstarted(&run, &child.key, &start, why).await?),
-                false,
-            ));
+            return Ok((text(unstarted(&run, &child.key, &start, why).await?), false));
         }
         admitted.settled();
         let answer = answer.await.ok();
