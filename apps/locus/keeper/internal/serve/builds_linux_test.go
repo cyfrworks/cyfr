@@ -39,7 +39,10 @@ func buildsKeeper(t *testing.T) *clientKeeper {
 
 // largestRustPlan is a reagent's plan whose sources total the wire's
 // 1,048,576 bytes, prepared where stub cargo and rustc stand on the role's
-// PATH for the toolchain's check alone: no stub reaches the build.
+// PATH for the toolchain's check alone: no stub reaches the build. It is
+// made before the test's keeper: the keeper's reaper, which its fixture
+// runs to the test's end, takes every child of this process, and a probe
+// of the toolchain it took first would find none to wait for.
 func largestRustPlan(t *testing.T) *builds.Plan {
 	t.Helper()
 	stubs := t.TempDir()
@@ -139,8 +142,8 @@ func runBuild(t *testing.T, ctx context.Context, k builds.Keeper, plan *builds.P
 // saying why. The slowest frame, the median and the 99th percentile are
 // printed (plan §17.8).
 func TestABuildsStdinIsWrittenWithinItsBoundAtTheBuildsCap(t *testing.T) {
-	ck := buildsKeeper(t)
 	plan := largestRustPlan(t)
+	ck := buildsKeeper(t)
 	k := &timedKeeper{Keeper: builds.Keepers(ck.client)}
 	const runs, cap = 20, 2
 	var slowest []time.Duration
@@ -197,8 +200,8 @@ func TestABuildsStdinIsWrittenWithinItsBoundAtTheBuildsCap(t *testing.T) {
 // no grace and answered only at the keeper's released: nothing for the
 // client gone, timeout naming its budget for the deadline.
 func TestABuildCancelledOrPastItsDeadlineIsReleasedAndAnsweredAtItsRelease(t *testing.T) {
-	ck := buildsKeeper(t)
 	plan := largestRustPlan(t)
+	ck := buildsKeeper(t)
 	k := builds.Keepers(ck.client)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
