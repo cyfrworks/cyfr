@@ -3,9 +3,19 @@
 
 defmodule Compendium.Providers.Component do
   @moduledoc """
-  Component tool handlers for the Compendium MCP provider — component
-  discovery and registry operations (search, inspect, pull, push, register,
-  create, fork, list, delete, deprecate, yank, etc.).
+  The `entry` tool of the Compendium's MCP provider: discovery and registry
+  operations on its entries, reagents and tinctures (search, inspect, pull,
+  push, register, create, fork, list, delete, deprecate, yank, etc.).
+
+  An entry is named by its reference, its kind's letter first
+  (`Prima.ComponentRef`): `r:` a reagent, `t:` a tincture, and the two may
+  share a name, so every action reads the kind from the reference and
+  `search`, `list` and `discover` filter on `kind`. Every row an answer
+  carries names its pinned reference as `entry_ref` and its kind's letter
+  as `kind`. `inspect` adds a reagent's functions, each with the JSON
+  Schemas of its arguments and result (`Compendium.Component`). Nothing
+  here filters on what a reagent exports or knows a model: the Compendium
+  lists, and its callers choose.
   """
 
   require Logger
@@ -22,6 +32,15 @@ defmodule Compendium.Providers.Component do
   # Tool Handlers - Action-based dispatch
   # ============================================================================
 
+  # How every action names an entry, and the kind argument's meaning.
+  @reference_doc "An entry's reference, kind:publisher.name:version, its kind r for a " <>
+                   "reagent or t for a tincture (e.g. r:moonmoon69.airtable:0.1.0). Use the " <>
+                   "entry_ref value from search/list results. For status, omit it for a " <>
+                   "whole-athanor overview (provenance, shipped versions and superseded " <>
+                   "flags per entry)."
+  @kind_doc "An entry's kind: r for a reagent, t for a tincture (required for create; a " <>
+              "filter for search, list and discover)"
+
   @doc false
   # The tool's wire definition — schema and access annotations beside the
   # handler they gate; Compendium.Provider assembles its roster from these.
@@ -31,16 +50,12 @@ defmodule Compendium.Providers.Component do
     Operation.tool(
       [
         Operation.new(
-          "component",
+          "entry",
           "search",
-          "Search component",
+          "Search entries",
           [
             Arg.new("query", :string, description: "Search query (search action)"),
-            Arg.new("type", :string,
-              description:
-                "Component type (required for create action, optional filter for search/list)",
-              enum: Prima.ComponentRef.valid_types()
-            ),
+            Arg.new("kind", :string, description: @kind_doc, enum: Prima.ComponentRef.kinds()),
             Arg.new("category", :string, description: "Filter by category (search action)"),
             Arg.new("tags", {:array, Arg.new(nil, :string)},
               description: "Filter by tags, AND logic (search action)"
@@ -62,14 +77,13 @@ defmodule Compendium.Providers.Component do
           planes: [:external, :in_chain]
         ),
         Operation.new(
-          "component",
+          "entry",
           "inspect",
-          "Inspect component",
+          "Inspect an entry",
           [
             Arg.new("reference", :string,
               required: true,
-              description:
-                "Component reference in format type:namespace.name:version (e.g. catalyst:moonmoon69.airtable:0.1.0). Use the component_ref value from search/list results. For status, omit it for a whole-athanor overview (provenance, shipped versions and superseded flags per component)."
+              description: @reference_doc
             ),
             Arg.new("include_readme", :boolean,
               description: "Include README.md content in inspect result (default false)"
@@ -82,14 +96,13 @@ defmodule Compendium.Providers.Component do
         # Signature verification follows the server's require_signed_pulls
         # setting and is rechecked at execution.
         Operation.new(
-          "component",
+          "entry",
           "pull",
-          "Pull component",
+          "Pull an entry",
           [
             Arg.new("reference", :string,
               required: true,
-              description:
-                "Component reference in format type:namespace.name:version (e.g. catalyst:moonmoon69.airtable:0.1.0). Use the component_ref value from search/list results. For status, omit it for a whole-athanor overview (provenance, shipped versions and superseded flags per component)."
+              description: @reference_doc
             ),
             Arg.new("progress_id", :string,
               description: "Correlation ID for transfer progress events"
@@ -97,17 +110,16 @@ defmodule Compendium.Providers.Component do
           ],
           kind: :write,
           planes: [:external, :in_chain],
-          permission: :component_manage
+          permission: :entry_manage
         ),
         Operation.new(
-          "component",
+          "entry",
           "push",
-          "Push component",
+          "Push an entry",
           [
             Arg.new("reference", :string,
               required: true,
-              description:
-                "Component reference in format type:namespace.name:version (e.g. catalyst:moonmoon69.airtable:0.1.0). Use the component_ref value from search/list results. For status, omit it for a whole-athanor overview (provenance, shipped versions and superseded flags per component)."
+              description: @reference_doc
             ),
             Arg.new("registry", :string,
               description: "OCI registry hostname for push (e.g., ghcr.io)"
@@ -123,16 +135,16 @@ defmodule Compendium.Providers.Component do
           # is nobody's publisher, so the gate admits a signed-in session
           # alone and discovery shows a key nothing it cannot run.
           consent: :interactive,
-          permission: :component_manage
+          permission: :entry_manage
         ),
-        # Registration indexes the athanor's components tree without granting
+        # Registration indexes the athanor's entry tree without granting
         # consent. It requires a console or CLI caller: staging consent refuses
-        # guests, and omitting :in_chain excludes formula and Aqua invocation.
+        # guests, and omitting :in_chain excludes a reagent's and Aqua's call.
         # Operation planes and Context.plane are separate checks.
         Operation.new(
-          "component",
+          "entry",
           "register",
-          "Register component",
+          "Register entries",
           [
             Arg.new("register_id", :string,
               description: "Correlation ID for registration progress events"
@@ -141,68 +153,59 @@ defmodule Compendium.Providers.Component do
           kind: :write,
           planes: [:external],
           consent: :staging,
-          permission: :component_manage
+          permission: :entry_manage
         ),
-        Operation.new("component", "categories", "Categories component", [],
+        Operation.new("entry", "categories", "Entry categories", [],
           kind: :read,
           planes: [:external, :in_chain]
         ),
         Operation.new(
-          "component",
+          "entry",
           "get_blob",
-          "Get blob component",
+          "Get a reagent's bytes",
           [
             Arg.new("digest", :string,
               required: true,
-              description: "Component digest (get_blob action)"
+              description: "A reagent's digest (get_blob action)"
             )
           ],
           kind: :read,
           planes: [:external, :in_chain],
-          permission: :component_read
+          permission: :entry_read
         ),
         Operation.new(
-          "component",
+          "entry",
           "discover",
-          "Discover component",
+          "Discover entries",
           [
             Arg.new("namespace", :string,
               description: "Publisher namespace filter (discover action)"
             ),
-            Arg.new("type", :string,
-              description:
-                "Component type (required for create action, optional filter for search/list)",
-              enum: Prima.ComponentRef.valid_types()
-            )
+            Arg.new("kind", :string, description: @kind_doc, enum: Prima.ComponentRef.kinds())
           ],
           kind: :read,
           planes: [:external, :in_chain],
-          permission: :component_read
+          permission: :entry_read
         ),
         Operation.new(
-          "component",
+          "entry",
           "setup_plan",
-          "Setup plan component",
+          "An entry's setup plan",
           [
             Arg.new("reference", :string,
               required: true,
-              description:
-                "Component reference in format type:namespace.name:version (e.g. catalyst:moonmoon69.airtable:0.1.0). Use the component_ref value from search/list results. For status, omit it for a whole-athanor overview (provenance, shipped versions and superseded flags per component)."
+              description: @reference_doc
             )
           ],
           kind: :read,
           planes: [:external, :in_chain]
         ),
         Operation.new(
-          "component",
+          "entry",
           "list",
-          "List component",
+          "List entries",
           [
-            Arg.new("type", :string,
-              description:
-                "Component type (required for create action, optional filter for search/list)",
-              enum: Prima.ComponentRef.valid_types()
-            ),
+            Arg.new("kind", :string, description: @kind_doc, enum: Prima.ComponentRef.kinds()),
             Arg.new("limit", :integer,
               description: "Maximum results to return (search action)",
               default: 20
@@ -213,65 +216,58 @@ defmodule Compendium.Providers.Component do
           recovery: :replay_safe
         ),
         Operation.new(
-          "component",
+          "entry",
           "status",
-          "Status component",
+          "An entry's status",
           [
-            Arg.new("reference", :string,
-              description:
-                "Component reference in format type:namespace.name:version (e.g. catalyst:moonmoon69.airtable:0.1.0). Use the component_ref value from search/list results. For status, omit it for a whole-athanor overview (provenance, shipped versions and superseded flags per component)."
-            )
+            Arg.new("reference", :string, description: @reference_doc)
           ],
           kind: :read,
           planes: [:external, :in_chain]
         ),
         Operation.new(
-          "component",
+          "entry",
           "delete",
-          "Delete component",
+          "Delete an entry",
           [
             Arg.new("reference", :string,
               required: true,
-              description:
-                "Component reference in format type:namespace.name:version (e.g. catalyst:moonmoon69.airtable:0.1.0). Use the component_ref value from search/list results. For status, omit it for a whole-athanor overview (provenance, shipped versions and superseded flags per component)."
+              description: @reference_doc
             )
           ],
           kind: :destructive,
           planes: [:external],
-          permission: :component_manage
+          permission: :entry_manage
         ),
-        # Reverts a bundled component's local edits to exactly what the
+        # Reverts a bundled entry's local edits to exactly what the
         # release shipped — destructive to the edits, mirror of aqua.reset.
         Operation.new(
-          "component",
+          "entry",
           "reset",
-          "Reset component",
+          "Reset an entry",
           [
             Arg.new("reference", :string,
               required: true,
-              description:
-                "Component reference in format type:namespace.name:version (e.g. catalyst:moonmoon69.airtable:0.1.0). Use the component_ref value from search/list results. For status, omit it for a whole-athanor overview (provenance, shipped versions and superseded flags per component)."
+              description: @reference_doc
             )
           ],
           kind: :destructive,
           planes: [:external],
-          permission: :component_manage
+          permission: :entry_manage
         ),
         Operation.new(
-          "component",
+          "entry",
           "create",
-          "Create component",
+          "Create an entry",
           [
             Arg.new("name", :string,
               required: true,
-              description:
-                "Component name, lowercase alphanumeric with hyphens (create/fork action)"
+              description: "Entry name, lowercase alphanumeric with hyphens (create/fork action)"
             ),
-            Arg.new("type", :string,
+            Arg.new("kind", :string,
               required: true,
-              description:
-                "Component type (required for create action, optional filter for search/list)",
-              enum: Prima.ComponentRef.valid_types()
+              description: @kind_doc,
+              enum: Prima.ComponentRef.kinds()
             ),
             Arg.new("version", :string,
               description: "Semver version (create/fork action)",
@@ -279,7 +275,7 @@ defmodule Compendium.Providers.Component do
             ),
             Arg.new("template", :string,
               description:
-                "Scaffold template (tincture only): vanilla HTML/JS/CSS, Vite, or React on " <>
+                "Scaffold template (a tincture only): vanilla HTML/JS/CSS, Vite, or React on " <>
                   "Vite; the built two ship the lockfile their build installs from. Omit for " <>
                   "vanilla.",
               enum: Enum.map(Compendium.tincture_templates(), & &1.name)
@@ -287,43 +283,40 @@ defmodule Compendium.Providers.Component do
           ],
           kind: :write,
           planes: [:external, :in_chain],
-          permission: :component_manage
+          permission: :entry_manage
         ),
         Operation.new(
-          "component",
+          "entry",
           "fork",
-          "Fork component",
+          "Fork an entry",
           [
             Arg.new("reference", :string,
               required: true,
-              description:
-                "Component reference in format type:namespace.name:version (e.g. catalyst:moonmoon69.airtable:0.1.0). Use the component_ref value from search/list results. For status, omit it for a whole-athanor overview (provenance, shipped versions and superseded flags per component)."
+              description: @reference_doc
             ),
             Arg.new("name", :string,
-              description:
-                "Component name, lowercase alphanumeric with hyphens (create/fork action)"
+              description: "Entry name, lowercase alphanumeric with hyphens (create/fork action)"
             ),
             Arg.new("version", :string, description: "Semver version (create/fork action)")
           ],
           kind: :write,
           planes: [:external, :in_chain],
-          permission: :component_manage
+          permission: :entry_manage
         ),
-        # deprecate and yank carry :component_manage like every sibling
+        # deprecate and yank carry :entry_manage like every sibling
         # mutation; the handlers' namespace-bearer check is the
         # registry-identity check beside it. Like a push, each is a
         # person's act under a namespace they hold: an API key is an
         # athanor's credential and nobody's publisher, so the gate admits
         # a signed-in session alone (`consent: :interactive`).
         Operation.new(
-          "component",
+          "entry",
           "deprecate",
-          "Deprecate component",
+          "Deprecate an entry",
           [
             Arg.new("reference", :string,
               required: true,
-              description:
-                "Component reference in format type:namespace.name:version (e.g. catalyst:moonmoon69.airtable:0.1.0). Use the component_ref value from search/list results. For status, omit it for a whole-athanor overview (provenance, shipped versions and superseded flags per component)."
+              description: @reference_doc
             ),
             Arg.new("reason", :string,
               required: true,
@@ -334,17 +327,16 @@ defmodule Compendium.Providers.Component do
           kind: :destructive,
           consent: :interactive,
           planes: [:external, :in_chain],
-          permission: :component_manage
+          permission: :entry_manage
         ),
         Operation.new(
-          "component",
+          "entry",
           "yank",
-          "Yank component",
+          "Yank an entry",
           [
             Arg.new("reference", :string,
               required: true,
-              description:
-                "Component reference in format type:namespace.name:version (e.g. catalyst:moonmoon69.airtable:0.1.0). Use the component_ref value from search/list results. For status, omit it for a whole-athanor overview (provenance, shipped versions and superseded flags per component)."
+              description: @reference_doc
             ),
             Arg.new("reason", :string,
               description:
@@ -354,42 +346,49 @@ defmodule Compendium.Providers.Component do
           kind: :destructive,
           consent: :interactive,
           planes: [:external, :in_chain],
-          permission: :component_manage
+          permission: :entry_manage
         ),
         # The admission of an MCP `resources/read` of a compendium:// URI
         # (`Compendium.Provider.resource_templates/0`): the gate decides it
         # like any other read, and the handler serves it.
         Operation.new(
-          "component",
+          "entry",
           "read_resource",
           "Read a compendium:// resource",
           [
             Arg.new("uri", :string,
               required: true,
               description:
-                "compendium://components/{reference} for a component's metadata, or compendium://assets/{reference}/{path} for one of its files"
+                "compendium://entries/{reference} for an entry's metadata, or compendium://assets/{reference}/{path} for one of its files"
             )
           ],
           kind: :read,
           planes: [:external],
-          permission: :component_read,
+          permission: :entry_read,
           recovery: :replay_safe,
           resource_schemes: ["compendium"]
         )
       ],
       description:
-        "Component discovery and registry operations. Search/list results include a component_ref field (format: type:publisher.name:version, e.g. catalyst:moonmoon69.airtable:0.1.0) usable directly as the reference argument for pull, inspect, setup_plan, and request_setup.",
-      title: "Component"
+        Prima.Glossary.sentence(:entry) <>
+          " " <>
+          Prima.Glossary.sentence(:reference) <>
+          " Discovery and registry operations. Search/list results include an entry_ref " <>
+          "field (format: kind:publisher.name:version, e.g. r:moonmoon69.airtable:0.1.0) " <>
+          "usable directly as the reference argument for pull, inspect, setup_plan, and " <>
+          "request_setup. Inspect lists a reagent's functions, each with the JSON Schemas of " <>
+          "its arguments and result.",
+      title: "Entry"
     )
   end
 
-  # Search action - search for components. Searches the local registry and,
+  # Search action - search for entries. Searches the local registry and,
   # unless the caller restricts to source: "local", augments with the
   # configured registry's REST API (cyfr.run by default), merging results.
   def handle(%Context{} = ctx, %{"action" => "search"} = args) do
     filters = %{
       query: args["query"],
-      type: args["type"],
+      kind: args["kind"],
       category: args["category"],
       tags: args["tags"],
       license: args["license"],
@@ -428,7 +427,7 @@ defmodule Compendium.Providers.Component do
     end
   end
 
-  # Pull action - pull component from registry (local or OCI). A ref with
+  # Pull action - pull an entry from a registry (local or OCI). A ref with
   # no version takes the newest the source offers (the registry's newest
   # release tag, the seed's newest shipped version), never the version
   # already installed.
@@ -450,7 +449,7 @@ defmodule Compendium.Providers.Component do
 
         case Compendium.Provisioning.install_shipped(ctx, reference) do
           {:ok, res} ->
-            broadcast_progress(ctx, progress_id, :complete, "Pulled #{res.component_ref}")
+            broadcast_progress(ctx, progress_id, :complete, "Pulled #{res.entry_ref}")
             broadcast_components_changed(ctx)
             {:ok, res}
 
@@ -473,7 +472,7 @@ defmodule Compendium.Providers.Component do
               ctx,
               progress_id,
               :complete,
-              "Pulled #{res[:component_ref] || ref}"
+              "Pulled #{res[:entry_ref] || ref}"
             )
 
             broadcast_components_changed(ctx)
@@ -490,7 +489,7 @@ defmodule Compendium.Providers.Component do
     end
   end
 
-  # Push action — upload an already-registered local component to an OCI
+  # Push action — upload an already-registered local entry to an OCI
   # registry. The gate admitted a signed-in session (`consent: :interactive`).
   def handle(%Context{} = ctx, %{"action" => "push", "reference" => reference} = args) do
     registry = args["registry"] || default_registry()
@@ -499,7 +498,7 @@ defmodule Compendium.Providers.Component do
     case Prima.ComponentRef.parse(reference) do
       {:ok, %{version: nil}} ->
         {:error,
-         {:invalid_argument, "Version is required for pushing. Example: c:local.name:1.0.0"}}
+         {:invalid_argument, "Version is required for pushing. Example: r:local.name:1.0.0"}}
 
       {:ok, cref} ->
         with :ok <- refuse_non_local_push(cref),
@@ -540,14 +539,14 @@ defmodule Compendium.Providers.Component do
     end
   end
 
-  # Create action - scaffold a new component project
+  # Create action - scaffold a new reagent or tincture
   def handle(%Context{} = ctx, %{"action" => "create"} = args) do
     name = args["name"]
-    type = args["type"]
+    kind = args["kind"]
     version = args["version"] || "0.1.0"
     template = args["template"]
 
-    result = Compendium.Scaffold.create(ctx, name, type, version, template: template)
+    result = Compendium.Scaffold.create(ctx, name, kind, version, template: template)
 
     case result do
       {:ok, _} -> broadcast_components_changed(ctx)
@@ -557,7 +556,7 @@ defmodule Compendium.Providers.Component do
     result
   end
 
-  # Register action - scan and register all local components
+  # Register action - scan and register every local entry
   def handle(%Context{} = ctx, %{"action" => "register"} = args) do
     register_id = args["register_id"]
 
@@ -565,7 +564,7 @@ defmodule Compendium.Providers.Component do
       ctx,
       register_id,
       :scanning,
-      "Scanning component directories..."
+      "Scanning the entry tree..."
     )
 
     case Compendium.AutoIndexer.scan(ctx: ctx) do
@@ -573,22 +572,22 @@ defmodule Compendium.Providers.Component do
         finish_register(ctx, register_id, result)
 
       {:error, {:discovery_failed, reason}} ->
-        broadcast_register_progress(ctx, register_id, :error, "Component scan failed")
-        Logger.error("[Compendium.Providers.Component] component scan failed: #{inspect(reason)}")
-        {:error, {:unavailable, "Component storage"}}
+        broadcast_register_progress(ctx, register_id, :error, "Entry scan failed")
+        Logger.error("[Compendium.Providers.Component] entry scan failed: #{inspect(reason)}")
+        {:error, {:unavailable, "Entry storage"}}
 
       {:error, :projection_unavailable} ->
-        broadcast_register_progress(ctx, register_id, :error, "Component index unavailable")
+        broadcast_register_progress(ctx, register_id, :error, "Entry index unavailable")
         index_unavailable()
 
       {:error, reason} ->
-        broadcast_register_progress(ctx, register_id, :error, "Component scan failed")
-        Logger.error("[Compendium.Providers.Component] component scan failed: #{inspect(reason)}")
-        {:error, {:unavailable, "Component storage"}}
+        broadcast_register_progress(ctx, register_id, :error, "Entry scan failed")
+        Logger.error("[Compendium.Providers.Component] entry scan failed: #{inspect(reason)}")
+        {:error, {:unavailable, "Entry storage"}}
     end
   end
 
-  # List action - list all installed components (local-only, no remote search)
+  # List action - list every installed entry (local-only, no remote search)
   def handle(%Context{} = ctx, %{"action" => "list"} = args) do
     # First need, like the agent roster: an athanor nobody has opened starts
     # filling from here. The listing does not wait for it and answers the
@@ -597,36 +596,37 @@ defmodule Compendium.Providers.Component do
     Sanctum.Provisioning.start_provisioning(ctx)
 
     filters = %{
-      type: args["type"],
+      kind: args["kind"],
       limit: min(args["limit"] || 1000, 1000)
     }
 
-    # The one data path the Components page consumes: every row carries
+    # The one data path the Compendium page consumes: every row carries
     # its provenance and update facts, so the UI needs no second call.
     with {:ok, result} <- Registry.search(ctx, filters),
-         {:ok, annotated} <- Compendium.Provenance.annotate(ctx, result.components) do
-      components =
-        Enum.map(annotated, fn entry ->
-          entry.component
-          |> Map.put(:provenance, Compendium.Provenance.label(entry.provenance))
-          |> Map.put(:shipped_versions, entry.shipped_versions)
-          |> Map.put(:superseded, entry.superseded)
-          |> Map.put(:forked_from, entry.forked_from)
-          |> Map.put(:upstream_superseded, entry.upstream_superseded)
+         {:ok, annotated} <- Compendium.Provenance.annotate(ctx, result.entries) do
+      entries =
+        Enum.map(annotated, fn annotation ->
+          annotation.component
+          |> Map.put(:provenance, Compendium.Provenance.label(annotation.provenance))
+          |> Map.put(:shipped_versions, annotation.shipped_versions)
+          |> Map.put(:superseded, annotation.superseded)
+          |> Map.put(:forked_from, annotation.forked_from)
+          |> Map.put(:upstream_superseded, annotation.upstream_superseded)
         end)
 
-      {:ok, enrich_tincture_media(ctx, %{result | components: components})}
+      {:ok, enrich_tincture_media(ctx, %{result | entries: entries})}
     else
       {:error, :projection_unavailable} ->
         index_unavailable()
 
       {:error, reason} ->
-        Logger.error("[Compendium.Providers.Component] component.list failed: #{inspect(reason)}")
-        {:error, "Failed to list components"}
+        Logger.error("[Compendium.Providers.Component] entry.list failed: #{inspect(reason)}")
+        {:error, "Failed to list entries"}
     end
   end
 
-  # Delete action - delete a component from the registry
+  # Delete action - delete an entry from the registry, of the reference's
+  # kind alone
   def handle(%Context{} = ctx, %{"action" => "delete", "reference" => reference}) do
     case Prima.ComponentRef.parse(reference) do
       {:ok, %{version: nil} = cref} ->
@@ -634,20 +634,20 @@ defmodule Compendium.Providers.Component do
         case Prima.ComponentRef.validate_name(cref.name) do
           :ok ->
             {:error,
-             {:invalid_argument, "Version is required for deletion. Example: c:local.name:1.0.0"}}
+             {:invalid_argument, "Version is required for deletion. Example: r:local.name:1.0.0"}}
 
           {:error, reason} ->
             {:error, {:invalid_argument, "Invalid reference: #{reason}"}}
         end
 
       {:ok, cref} ->
-        case Registry.delete(ctx, cref.name, cref.version, cref.namespace) do
+        case Registry.delete(ctx, cref.name, cref.version, cref.namespace, cref.kind) do
           {:ok, :deleted} ->
             broadcast_components_changed(ctx)
             {:ok, %{status: "deleted", reference: reference}}
 
           {:error, :not_found} ->
-            {:error, {:not_found, "Component", reference}}
+            {:error, {:not_found, "Entry", reference}}
 
           {:error, :bundled} ->
             {:error,
@@ -664,7 +664,7 @@ defmodule Compendium.Providers.Component do
 
           {:error, reason} ->
             Logger.error(
-              "[Compendium.Providers.Component] component.delete failed: #{inspect(reason)}"
+              "[Compendium.Providers.Component] entry.delete failed: #{inspect(reason)}"
             )
 
             {:error, "Failed to delete #{reference}"}
@@ -675,21 +675,21 @@ defmodule Compendium.Providers.Component do
     end
   end
 
-  # Reset action — restore a bundled component to exactly what the release
+  # Reset action — restore a bundled entry to exactly what the release
   # ships ("delete" never means "revert").
   def handle(%Context{} = ctx, %{"action" => "reset", "reference" => reference}) do
     with {:ok, %{version: version} = cref} when is_binary(version) <-
            Prima.ComponentRef.parse(reference) do
-      case Registry.reset(ctx, cref.name, cref.version, cref.namespace) do
+      case Registry.reset(ctx, cref.name, cref.version, cref.namespace, cref.kind) do
         {:ok, :reset} ->
           broadcast_components_changed(ctx)
           {:ok, %{status: "reset", reference: reference}}
 
         {:error, :not_found} ->
-          {:error, {:not_found, "Component", reference}}
+          {:error, {:not_found, "Entry", reference}}
 
         {:error, :not_bundled} ->
-          {:error, "#{reference} is not a bundled component — nothing shipped to revert to"}
+          {:error, "#{reference} is not a bundled entry — nothing shipped to revert to"}
 
         {:error, :projection_unavailable} ->
           index_unavailable()
@@ -698,29 +698,27 @@ defmodule Compendium.Providers.Component do
           refused
 
         {:error, reason} ->
-          Logger.error(
-            "[Compendium.Providers.Component] component.reset failed: #{inspect(reason)}"
-          )
+          Logger.error("[Compendium.Providers.Component] entry.reset failed: #{inspect(reason)}")
 
           {:error, "Failed to reset #{reference}"}
       end
     else
       {:ok, %{version: nil}} ->
         {:error,
-         {:invalid_argument, "Version is required for reset. Example: c:local.name:1.0.0"}}
+         {:invalid_argument, "Version is required for reset. Example: r:local.name:1.0.0"}}
 
       {:error, reason} ->
         {:error, {:invalid_argument, "Invalid reference: #{reason}"}}
     end
   end
 
-  # Status action — provenance and drift for one component: whose bytes
+  # Status action — provenance and drift for one entry: whose bytes
   # answer (bundled / bundled_modified / user / remote), how an edited
   # bundled copy differs from shipped, and what versions this release ships.
   def handle(%Context{} = ctx, %{"action" => "status", "reference" => reference}) do
     with {:ok, %{version: version} = cref} when is_binary(version) <-
            Prima.ComponentRef.parse(reference),
-         {:ok, component} <- Registry.get(ctx, cref.name, cref.version, cref.namespace),
+         {:ok, component} <- Registry.get(ctx, cref.name, cref.version, cref.namespace, cref.kind),
          {:ok, overlay} <- Compendium.Provenance.status(ctx, component),
          {:ok, shipped} <- status_shipped_versions(overlay, component, cref) do
       drift =
@@ -753,10 +751,10 @@ defmodule Compendium.Providers.Component do
     else
       {:ok, %{version: nil}} ->
         {:error,
-         {:invalid_argument, "Version is required for status. Example: c:local.name:1.0.0"}}
+         {:invalid_argument, "Version is required for status. Example: r:local.name:1.0.0"}}
 
       {:error, :not_found} ->
-        {:error, {:not_found, "Component", reference}}
+        {:error, {:not_found, "Entry", reference}}
 
       {:error, :projection_unavailable} ->
         index_unavailable()
@@ -765,16 +763,14 @@ defmodule Compendium.Providers.Component do
         {:error, {:invalid_argument, "Invalid reference: #{reason}"}}
 
       {:error, reason} ->
-        Logger.error(
-          "[Compendium.Providers.Component] component.status failed: #{inspect(reason)}"
-        )
+        Logger.error("[Compendium.Providers.Component] entry.status failed: #{inspect(reason)}")
 
         {:error, "Failed to read status for #{reference}"}
     end
   end
 
   # Status overview — no reference: the whole athanor at once, provenance
-  # per component with the release catalog and superseded flags. The batch
+  # per entry with the release catalog and superseded flags. The batch
   # surface an updates view consumes.
   def handle(%Context{} = ctx, %{"action" => "status"}) do
     case Compendium.Provenance.overview(ctx) do
@@ -783,28 +779,28 @@ defmodule Compendium.Providers.Component do
           "[Compendium.Providers.Component] status overview read failed: #{inspect(reason)}"
         )
 
-        {:error, {:unavailable, "Component status"}}
+        {:error, {:unavailable, "Entry status"}}
 
       {:ok, overview} ->
-        components =
-          Enum.map(overview, fn entry ->
-            row = entry.component
+        entries =
+          Enum.map(overview, fn annotation ->
+            row = annotation.component
 
             reference =
-              Prima.ComponentRef.to_string(%Prima.ComponentRef{
-                type: to_string(Map.get(row, :component_type, "")),
-                namespace: Compendium.ComponentPath.normalize_publisher(Map.get(row, :publisher)),
-                name: row.name,
-                version: row.version
-              })
+              Prima.ComponentRef.build(
+                row.kind,
+                Compendium.ComponentPath.normalize_publisher(Map.get(row, :publisher)),
+                row.name,
+                row.version
+              )
 
             %{
               reference: reference,
-              provenance: Compendium.Provenance.label(entry.provenance),
-              shipped_versions: entry.shipped_versions,
-              superseded: entry.superseded,
-              forked_from: entry.forked_from,
-              upstream_superseded: entry.upstream_superseded
+              provenance: Compendium.Provenance.label(annotation.provenance),
+              shipped_versions: annotation.shipped_versions,
+              superseded: annotation.superseded,
+              forked_from: annotation.forked_from,
+              upstream_superseded: annotation.upstream_superseded
             }
           end)
 
@@ -815,7 +811,7 @@ defmodule Compendium.Providers.Component do
             fn entry, acc -> Map.update!(acc, entry.provenance, &(&1 + 1)) end
           )
 
-        {:ok, %{components: Enum.sort_by(components, & &1.reference), counts: counts}}
+        {:ok, %{entries: Enum.sort_by(entries, & &1.reference), counts: counts}}
     end
   end
 
@@ -844,10 +840,10 @@ defmodule Compendium.Providers.Component do
     end
   end
 
-  # Discover action - list components on the configured registry (cyfr.run
+  # Discover action - list entries on the configured registry (cyfr.run
   # REST API), the one this deployment names (CYFR_REGISTRY_URL).
   def handle(%Context{} = ctx, %{"action" => "discover"} = args) do
-    params = %{namespace: args["namespace"], type: args["type"]}
+    params = %{namespace: args["namespace"], kind: args["kind"]}
 
     case Compendium.Registry.Client.discover(ctx, params) do
       {:ok, result} ->
@@ -873,7 +869,7 @@ defmodule Compendium.Providers.Component do
     Compendium.Component.setup_plan(ctx, reference)
   end
 
-  # Fork action - fork a published component to local namespace
+  # Fork action - fork a published entry to the local namespace, its kind kept
   def handle(
         %Context{} = ctx,
         %{"action" => "fork", "reference" => reference} = args
@@ -881,7 +877,7 @@ defmodule Compendium.Providers.Component do
     case Prima.ComponentRef.parse(reference) do
       {:ok, %{version: nil}} ->
         {:error,
-         {:invalid_argument, "Version is required for fork. Example: c:acme.my-tool:1.0.0"}}
+         {:invalid_argument, "Version is required for fork. Example: r:acme.my-tool:1.0.0"}}
 
       # A local source is refused inside Compendium.Fork — one guard, one
       # message, whether the call comes through this tool or directly.
@@ -912,7 +908,7 @@ defmodule Compendium.Providers.Component do
     reason = Map.get(args, "reason", "")
 
     if String.trim(reason) == "" do
-      {:error, {:invalid_argument, "component.deprecate requires a non-empty 'reason'"}}
+      {:error, {:invalid_argument, "entry.deprecate requires a non-empty 'reason'"}}
     else
       with {:ok, ref} <- Prima.ComponentRef.parse(reference),
            :ok <- Shared.ensure_fully_qualified(ref),
@@ -920,7 +916,7 @@ defmodule Compendium.Providers.Component do
            {:ok, body} <-
              Compendium.Registry.Client.deprecate_component(
                ref.namespace,
-               ref.type,
+               ref.kind,
                ref.name,
                ref.version,
                reason,
@@ -946,7 +942,7 @@ defmodule Compendium.Providers.Component do
          {:ok, body} <-
            Compendium.Registry.Client.yank_component(
              ref.namespace,
-             ref.type,
+             ref.kind,
              ref.name,
              ref.version,
              reason,
@@ -966,7 +962,7 @@ defmodule Compendium.Providers.Component do
           if local_result do
             merge_search_results(local_result, remote)
           else
-            {:ok, %{components: remote[:components] || [], total: remote[:total] || 0}}
+            {:ok, %{entries: remote[:entries] || [], total: remote[:total] || 0}}
           end
 
         {:error, reason} ->
@@ -981,13 +977,13 @@ defmodule Compendium.Providers.Component do
                |> Map.put(
                  :note,
                  "INCOMPLETE RESULTS — #{Compendium.RegistryHost.canonical_rest_host()} search failed: #{error_msg}. " <>
-                   "Only local components are shown."
+                   "Only local entries are shown."
                )}
 
             nil ->
               {:ok,
                %{
-                 components: [],
+                 entries: [],
                  total: 0,
                  incomplete: true,
                  registry_error: error_msg,
@@ -997,7 +993,7 @@ defmodule Compendium.Providers.Component do
           end
       end
     else
-      local_result || {:ok, %{components: [], total: 0}}
+      local_result || {:ok, %{entries: [], total: 0}}
     end
   end
 
@@ -1006,7 +1002,7 @@ defmodule Compendium.Providers.Component do
   defp remote_search_refusal(%Errors{} = err) do
     Logger.error(
       "[Compendium.Providers.Component] REGISTRY SEARCH FAILED — #{Errors.to_log_string(err)}. " <>
-        "Results are incomplete. Only local components are shown."
+        "Results are incomplete. Only local entries are shown."
     )
 
     Shared.refusal(err)
@@ -1017,7 +1013,7 @@ defmodule Compendium.Providers.Component do
 
   defp finish_register(ctx, register_id, result) do
     # Broadcast per-component status
-    Enum.each(result.components, fn comp ->
+    Enum.each(result.entries, fn comp ->
       %{status: status, name: name, version: version} = comp
 
       case status do
@@ -1047,7 +1043,7 @@ defmodule Compendium.Providers.Component do
         ctx,
         register_id,
         :pruning,
-        "Pruned #{result.pruned} stale component(s)"
+        "Pruned #{result.pruned} stale #{if result.pruned == 1, do: "entry", else: "entries"}"
       )
     end
 
@@ -1058,7 +1054,7 @@ defmodule Compendium.Providers.Component do
       "Checking dependencies..."
     )
 
-    dep_info = check_register_deps(ctx, result.components, register_id)
+    dep_info = check_register_deps(ctx, result.entries, register_id)
 
     broadcast_register_progress(
       ctx,
@@ -1069,7 +1065,7 @@ defmodule Compendium.Providers.Component do
 
     broadcast_components_changed(ctx)
 
-    # Registration does not mint consent. Registered components require a
+    # Registration does not mint consent. Registered entries require a
     # consent walk; provisioning bootstraps consent only for the seed bundle.
     dep_fields =
       case dep_info do
@@ -1095,7 +1091,7 @@ defmodule Compendium.Providers.Component do
      Map.merge(
        %{
          status: "scanned",
-         components: result.components,
+         entries: result.entries,
          registered: result.registered,
          unchanged: result.unchanged,
          pruned: result.pruned,
@@ -1112,16 +1108,12 @@ defmodule Compendium.Providers.Component do
   # the seed tree, and a listing fault propagates into the status error.
   defp status_shipped_versions(%{provenance: :remote}, _component, _cref), do: {:ok, []}
 
-  defp status_shipped_versions(_overlay, component, cref) do
-    Compendium.Provenance.shipped_versions(
-      to_string(Map.get(component, :component_type, "")),
-      cref.name
-    )
-  end
+  defp status_shipped_versions(_overlay, _component, cref),
+    do: Compendium.Provenance.shipped_versions(cref.kind, cref.name)
 
-  # The component registry is behind the tree and could not be brought up
-  # to it: said as unavailable, never as an empty or stale answer.
-  defp index_unavailable, do: {:error, {:unavailable, "Component index"}}
+  # The entry registry is behind the tree and could not be brought up to
+  # it: said as unavailable, never as an empty or stale answer.
+  defp index_unavailable, do: {:error, {:unavailable, "Entry index"}}
 
   # ============================================================================
   # Registry Default
@@ -1136,9 +1128,9 @@ defmodule Compendium.Providers.Component do
       :ok
     else
       {:error,
-       "Only components in the local namespace can be pushed to a registry. " <>
+       "Only entries in the local namespace can be pushed to a registry. " <>
          "Got namespace '#{cref.namespace}'. Use the local namespace " <>
-         "(e.g., c:#{Compendium.ComponentPath.default_publisher()}.#{cref.name}:#{cref.version})."}
+         "(e.g., #{cref.kind}:#{Compendium.ComponentPath.default_publisher()}.#{cref.name}:#{cref.version})."}
     end
   end
 
@@ -1148,8 +1140,8 @@ defmodule Compendium.Providers.Component do
 
   # Enrich a local pull result with auto-pulled dependencies.
   defp enrich_pull_with_deps(ctx, component, result) do
-    with {:ok, manifest} <- decode_manifest(component.manifest, result.component_ref) do
-      case Compendium.DependencyResolver.extract_from_manifest(manifest, result.component_ref) do
+    with {:ok, manifest} <- decode_manifest(component.manifest, result.entry_ref) do
+      case Compendium.DependencyResolver.extract_from_manifest(manifest, result.entry_ref) do
         {:ok, []} -> {:ok, result}
         {:ok, deps} -> {:ok, auto_pull_deps(ctx, deps, result)}
         {:error, _} -> {:ok, result}
@@ -1161,10 +1153,10 @@ defmodule Compendium.Providers.Component do
   # Register Dependency Checking
   # ============================================================================
 
-  # After registration, check what the registered components' manifests
+  # After registration, check what the registered entries' manifests
   # declare in `dependencies` for missing ones, whatever their kind.
   # Local deps (local/agent namespaces) produce warnings; published deps are auto-pulled.
-  defp check_register_deps(ctx, components, register_id) do
+  defp check_register_deps(ctx, entries, register_id) do
     empty = %{
       pulled_dependencies: [],
       failed_pulls: [],
@@ -1173,7 +1165,7 @@ defmodule Compendium.Providers.Component do
     }
 
     to_check =
-      Enum.filter(components, fn %{status: status} ->
+      Enum.filter(entries, fn %{status: status} ->
         status in ["registered", "unchanged"]
       end)
 
@@ -1209,7 +1201,7 @@ defmodule Compendium.Providers.Component do
       true ->
         empty
 
-      # A component whose stored manifest does not decode is damage, and the
+      # An entry whose stored manifest does not decode is damage, and the
       # register's answer says so instead of reading it as declaring nothing.
       {:error, reason} ->
         {:error, {:dependency_check_failed, Sanctum.Refusals.render(reason)}}
@@ -1231,11 +1223,11 @@ defmodule Compendium.Providers.Component do
       {:error, {:dependency_check_failed, Exception.message(e)}}
   end
 
-  # The dependencies the registered components declare, one entry per
+  # The dependencies the registered entries declare, one item per
   # reference, or the damage that stops one from being read. A reference
   # any of them requires is required, whichever declared it first.
-  defp registered_deps(ctx, components) do
-    components
+  defp registered_deps(ctx, entries) do
+    entries
     |> Enum.reduce_while({:ok, []}, fn comp, {:ok, acc} ->
       case resolve_manifest_for_deps(ctx, comp) do
         {:ok, deps} -> {:cont, {:ok, acc ++ deps}}
@@ -1261,15 +1253,15 @@ defmodule Compendium.Providers.Component do
     end)
   end
 
-  # Look up a freshly registered component and extract its dependencies.
+  # Look up a freshly registered entry and extract its dependencies.
   # A registered entry is the local namespace's: only it registers from the
   # tree (`Compendium.AutoIndexer.discover/1`).
-  defp resolve_manifest_for_deps(ctx, %{name: name, version: version, type: type}) do
+  defp resolve_manifest_for_deps(ctx, %{name: name, version: version, kind: kind}) do
     publisher = Compendium.ComponentPath.default_publisher()
 
-    case Registry.get(ctx, name, version, publisher, type) do
+    case Registry.get(ctx, name, version, publisher, kind) do
       {:ok, component} ->
-        ref = Prima.ComponentRef.build(type, publisher, name, version)
+        ref = Prima.ComponentRef.build(kind, publisher, name, version)
 
         with {:ok, manifest} <- decode_manifest(component.manifest, ref) do
           case Compendium.DependencyResolver.extract_from_manifest(manifest, ref) do
@@ -1407,12 +1399,12 @@ defmodule Compendium.Providers.Component do
     :ok
   end
 
-  # Convert a component-ref style reference to an OCI reference for pulling.
+  # Convert an entry's reference to an OCI reference for pulling.
   # A ref carrying a registry host skips this branch entirely, so the
   # binding refusal lives in `OCI.Client.pull/2`.
   defp shipped_pull_error(reference, :not_shipped),
     do:
-      "#{reference} is not a version the server ships — a local component is " <>
+      "#{reference} is not a version the server ships — a local entry is " <>
         "registered from your tree (`cyfr register`); only shipped versions are pulled from the seed"
 
   # The athanor is being filled by a background attempt, a sign-in retry or a
@@ -1440,7 +1432,7 @@ defmodule Compendium.Providers.Component do
     end
   end
 
-  # Shared OCI pull logic used by both explicit OCI refs and converted component refs.
+  # Shared OCI pull logic used by both explicit OCI refs and converted entry refs.
   defp do_oci_pull(ctx, reference) do
     case Compendium.OCI.Reference.parse(reference) do
       {:ok, ref} ->
@@ -1484,7 +1476,7 @@ defmodule Compendium.Providers.Component do
     if anonymous? do
       Logger.warning(
         "[Compendium.Providers.Component] No credentials for #{Compendium.RegistryHost.canonical_host()} — " <>
-          "pull may fail for non-public components. #{@sync}"
+          "pull may fail for non-public entries. #{@sync}"
       )
     end
 
@@ -1499,7 +1491,7 @@ defmodule Compendium.Providers.Component do
               result,
               :auth_note,
               "You are pulling anonymously from #{Compendium.RegistryHost.canonical_host()}. " <>
-                "Private components will not be accessible. #{@sync}"
+                "Private entries will not be accessible. #{@sync}"
             )
           else
             result
@@ -1531,10 +1523,10 @@ defmodule Compendium.Providers.Component do
   defp pull_failure_text(reason), do: Sanctum.Refusals.render(reason)
 
   # Enrich an OCI pull result with auto-pulled dependencies.
-  # After OCI pull, the component should be in the local registry.
-  # Uses component_ref from the pull result (not the OCI URL) for lookup.
+  # After OCI pull, the entry should be in the local registry.
+  # Uses entry_ref from the pull result (not the OCI URL) for lookup.
   defp maybe_auto_pull_oci_deps(ctx, result) do
-    case Compendium.Component.resolve_component(ctx, result.component_ref) do
+    case Compendium.Component.resolve_component(ctx, result.entry_ref) do
       {:ok, component, _ref} ->
         enrich_pull_with_deps(ctx, component, result)
 
@@ -1558,7 +1550,7 @@ defmodule Compendium.Providers.Component do
       {:ok, result}
   end
 
-  # Auto-pull the missing dependencies of a just-pulled component, closure
+  # Auto-pull the missing dependencies of a just-pulled entry, closure
   # and all (`Compendium.Pull` walks transitive deps with one visited set).
   defp auto_pull_deps(ctx, deps, result) do
     availability = Compendium.DependencyResolver.classify_availability(ctx, deps)
@@ -1584,8 +1576,8 @@ defmodule Compendium.Providers.Component do
   end
 
   # A stored manifest that does not decode is damage: the read refuses it
-  # rather than read a component that declares nothing. The line names the
-  # component, never the manifest's bytes.
+  # rather than read an entry that declares nothing. The line names the
+  # entry, never the manifest's bytes.
   defp decode_manifest(value, ref) do
     case Prima.Manifest.decode_strict(value) do
       {:ok, manifest} ->
@@ -1598,7 +1590,7 @@ defmodule Compendium.Providers.Component do
   end
 
   # ============================================================================
-  # Component Resolution
+  # Entry Resolution
   # ============================================================================
 
   defp read_component_readme(ctx, reference) do
@@ -1606,7 +1598,7 @@ defmodule Compendium.Providers.Component do
       {:ok, _component, ref} ->
         path =
           Compendium.ComponentPath.file_path(
-            ref.type,
+            ref.kind,
             ref.namespace,
             ref.name,
             ref.version,
@@ -1628,12 +1620,12 @@ defmodule Compendium.Providers.Component do
   # ============================================================================
 
   defp merge_search_results({:ok, local}, remote) do
-    local_components = local[:components] || []
-    remote_components = remote[:components] || []
+    local_entries = local[:entries] || []
+    remote_entries = remote[:entries] || []
 
-    # Build lookup of latest remote version per (name, publisher, type)
+    # Build lookup of latest remote version per (name, publisher, kind)
     remote_by_identity =
-      Enum.reduce(remote_components, %{}, fn comp, acc ->
+      Enum.reduce(remote_entries, %{}, fn comp, acc ->
         key = component_identity_key(comp)
         version = comp[:version]
 
@@ -1652,18 +1644,18 @@ defmodule Compendium.Providers.Component do
 
     # Collect all remote versions per identity for version discovery
     remote_all_versions =
-      Enum.reduce(remote_components, %{}, fn comp, acc ->
+      Enum.reduce(remote_entries, %{}, fn comp, acc ->
         key = component_identity_key(comp)
         version = comp[:version]
         Map.update(acc, key, [version], fn vs -> [version | vs] end)
       end)
 
     # Build set of local identity keys
-    local_identity_keys = MapSet.new(local_components, &component_identity_key/1)
+    local_identity_keys = MapSet.new(local_entries, &component_identity_key/1)
 
-    # Annotate local components with remote version info
+    # Annotate local entries with remote version info
     annotated_local =
-      Enum.map(local_components, fn comp ->
+      Enum.map(local_entries, fn comp ->
         key = component_identity_key(comp)
         local_version = comp[:version]
 
@@ -1686,7 +1678,7 @@ defmodule Compendium.Providers.Component do
         end
       end)
 
-    # Remote-only components (not installed locally) — latest version only
+    # Remote-only entries (not installed locally) — latest version only
     remote_only =
       remote_by_identity
       |> Enum.reject(fn {key, _} -> MapSet.member?(local_identity_keys, key) end)
@@ -1696,39 +1688,35 @@ defmodule Compendium.Providers.Component do
         |> Map.put(:remote_latest, version)
         |> Map.put(:update_available, false)
         |> Map.put(:remote_versions, Map.get(remote_all_versions, key, []))
-        |> ensure_component_ref()
+        |> ensure_entry_ref()
       end)
 
     merged = annotated_local ++ remote_only
 
     {:ok,
      %{
-       components: merged,
+       entries: merged,
        total: length(merged),
        local_count: length(annotated_local),
        remote_count: length(remote_only)
      }}
   end
 
-  defp ensure_component_ref(%{component_ref: ref} = comp) when is_binary(ref), do: comp
+  defp ensure_entry_ref(%{entry_ref: ref} = comp) when is_binary(ref), do: comp
 
-  defp ensure_component_ref(%{component_type: type, publisher: publisher, name: name} = comp)
-       when is_binary(type) and is_binary(publisher) and is_binary(name) do
-    ref =
-      Prima.ComponentRef.to_string(%Prima.ComponentRef{
-        type: type,
-        namespace: publisher,
-        name: name,
-        version: comp[:version]
-      })
+  defp ensure_entry_ref(%{kind: kind, publisher: publisher, name: name} = comp)
+       when is_binary(kind) and is_binary(publisher) and is_binary(name),
+       do:
+         Map.put(
+           comp,
+           :entry_ref,
+           Prima.ComponentRef.build(kind, publisher, name, comp[:version])
+         )
 
-    Map.put(comp, :component_ref, ref)
-  end
-
-  defp ensure_component_ref(comp), do: comp
+  defp ensure_entry_ref(comp), do: comp
 
   defp component_identity_key(comp) when is_map(comp),
-    do: {comp[:name], comp[:publisher], comp[:component_type]}
+    do: {comp[:name], comp[:publisher], comp[:kind]}
 
   # ============================================================================
   # Tincture media enrichment (the `component list` answer)
@@ -1739,8 +1727,8 @@ defmodule Compendium.Providers.Component do
   # Local FS and S3 alike). Other rows, and a tincture whose manifest did
   # not decode, pass through unchanged. Manifest values declared in
   # `tincture.media` always win as escape hatch.
-  defp enrich_tincture_media(ctx, %{components: components} = result) do
-    %{result | components: Enum.map(components, &enrich_component_with_media(ctx, &1))}
+  defp enrich_tincture_media(ctx, %{entries: entries} = result) do
+    %{result | entries: Enum.map(entries, &enrich_component_with_media(ctx, &1))}
   end
 
   # A listed row's manifest is the decoded map, or nil when it did not
@@ -1748,14 +1736,14 @@ defmodule Compendium.Providers.Component do
   defp enrich_component_with_media(
          ctx,
          %{
-           component_type: "tincture",
+           kind: "t",
            manifest: %{} = manifest,
            publisher: publisher,
            name: name,
            version: version
          } = component
        ) do
-    segments = Compendium.ComponentPath.version_dir("tincture", publisher, name, version)
+    segments = Compendium.ComponentPath.version_dir("t", publisher, name, version)
     discovered = Compendium.Tincture.media(ctx, segments)
     %{component | manifest: merge_discovered_into_manifest(manifest, discovered)}
   end
@@ -1792,18 +1780,19 @@ defmodule Compendium.Providers.Component do
   # ============================================================================
 
   @doc """
-  The one stream a canvas reads of the registry, `components.changes`,
-  riding the athanor's components topic (`Cyfr.Bus.Components`): each
-  installed version by its versionless `ref`, `type`, `name` and
-  `version`, `installed`, `removed` or `pushed` as the registry's own
-  events name it, and `changed` when a reader should open the stream
-  again: naming the component when its grant was committed or revoked,
-  so whether its grant is current moved, and naming none after any other
-  operation that changed the registry.
+  The one stream a canvas reads of the registry, `entries.changes`,
+  riding the athanor's registry topic (`Cyfr.Bus.Components`): each
+  installed version by its versionless `ref`, whose letter is its kind
+  (`r:` a reagent, `t:` a tincture), its `name` and `version`,
+  `installed`, `removed` or `pushed` as the registry's own events name
+  it, and `changed` when a reader should open the stream again: naming
+  the entry when its grant was committed or revoked, so whether its grant
+  is current moved, and naming none after any other operation that
+  changed the registry.
   Its refresh is every installed version as the `list` action reads it,
   each `installed`, with its `icon` (a tincture's declared icon hint),
   whether a newer shipped version exists (`update_available`) and whether
-  a tincture's grant is current (`grant_current`; nil for a type whose
+  a tincture's grant is current (`grant_current`; nil for a reagent, whose
   grant is a profile's rather than its own). The live events carry what
   the registry event names, so those three are nil there, and the
   delivery contract (`Compendium.Canvas.catalog/1`) answers every one but
@@ -1814,12 +1803,11 @@ defmodule Compendium.Providers.Component do
   def streams do
     [
       %Prima.Provider.Stream{
-        name: "components.changes",
+        name: "entries.changes",
         topic: :components,
         projection: [
           "kind",
           "ref",
-          "type",
           "name",
           "icon",
           "version",
@@ -1827,7 +1815,7 @@ defmodule Compendium.Providers.Component do
           "grant_current" | Prima.Provider.Stream.delivery_fields()
         ],
         deadline_bound: 86_400,
-        shape: Prima.Provider.Stream.delivered(components_shape()),
+        shape: Prima.Provider.Stream.delivered(entries_shape()),
         refresh: {__MODULE__, :installed},
         key: "ref",
         removal: "removed",
@@ -1838,7 +1826,7 @@ defmodule Compendium.Providers.Component do
   end
 
   @doc """
-  The refresh of `components.changes`: every installed version of the
+  The refresh of `entries.changes`: every installed version of the
   caller's athanor as the `list` action reads it (`Registry.search/2` and
   `Compendium.Provenance.annotate/2`), at most 1000, each `installed`.
   The subject is none.
@@ -1848,54 +1836,44 @@ defmodule Compendium.Providers.Component do
       when is_binary(athanor_id) and athanor_id != "" do
     began = DateTime.utc_now()
 
-    with {:ok, result} <- Registry.search(ctx, %{type: nil, limit: 1000}),
-         {:ok, annotated} <- Compendium.Provenance.annotate(ctx, result.components) do
+    with {:ok, result} <- Registry.search(ctx, %{kind: nil, limit: 1000}),
+         {:ok, annotated} <- Compendium.Provenance.annotate(ctx, result.entries) do
       {:ok, Enum.map(annotated, &Prima.Provider.Stream.stamped(installed_item(ctx, &1), began))}
     end
   end
 
   def installed(%Context{}, _subject), do: {:error, :no_athanor}
 
-  defp installed_item(ctx, %{component: component} = entry) do
-    type = component.component_type
-
+  defp installed_item(ctx, %{component: row} = annotation) do
     %{
       kind: :installed,
-      ref: Prima.ComponentRef.build(type, component.publisher, component.name),
-      type: type,
-      name: component.name,
-      icon: icon_hint(component),
-      version: component.version,
-      update_available: entry.superseded == true or entry.upstream_superseded == true,
-      grant_current: grant_current(ctx, type, component_ref_of(component))
+      ref: Prima.ComponentRef.build(row.kind, row.publisher, row.name),
+      name: row.name,
+      icon: icon_hint(row),
+      version: row.version,
+      update_available: annotation.superseded == true or annotation.upstream_superseded == true,
+      grant_current: grant_current(ctx, row)
     }
   end
 
-  defp component_ref_of(component),
-    do:
-      Prima.ComponentRef.build(
-        component.component_type,
-        component.publisher,
-        component.name,
-        component.version
-      )
-
   # A tincture's declared icon hint, a short word the shell draws; none
-  # for any other type, or past the bound a canvas is promised.
-  defp icon_hint(%{component_type: "tincture", manifest: %{"tincture" => %{"icon" => icon}}})
+  # for a reagent, or past the bound a canvas is promised.
+  defp icon_hint(%{kind: "t", manifest: %{"tincture" => %{"icon" => icon}}})
        when is_binary(icon) and byte_size(icon) in 1..64,
        do: icon
 
-  defp icon_hint(_component), do: nil
+  defp icon_hint(_row), do: nil
 
-  # A tincture holds a grant of its own, which its frames open under; any
-  # other type is granted through the profiles that run it.
-  defp grant_current(ctx, "tincture", reference),
-    do: match?({:ok, _revision}, Compendium.tincture_grant_revision(ctx, reference))
+  # A tincture holds a grant of its own, which its frames open under; a
+  # reagent is granted through the profiles that run it.
+  defp grant_current(ctx, %{kind: "t"} = row) do
+    reference = Prima.ComponentRef.build("t", row.publisher, row.name, row.version)
+    match?({:ok, _revision}, Compendium.tincture_grant_revision(ctx, reference))
+  end
 
-  defp grant_current(_ctx, _type, _reference), do: nil
+  defp grant_current(_ctx, _row), do: nil
 
-  defp components_shape do
+  defp entries_shape do
     {:ok, shape} =
       Prima.Canvas.Shape.validate(%{
         "type" => "object",
@@ -1905,11 +1883,6 @@ defmodule Compendium.Providers.Component do
             "values" => Enum.map(Cyfr.Bus.Components.kinds(), &Atom.to_string/1)
           },
           "ref" => %{"type" => "string", "nullable" => true},
-          "type" => %{
-            "type" => "enum",
-            "nullable" => true,
-            "values" => Prima.ComponentRef.valid_types()
-          },
           "name" => %{"type" => "string", "nullable" => true},
           "icon" => %{"type" => "string", "max" => 64, "nullable" => true},
           "version" => %{"type" => "string", "nullable" => true},

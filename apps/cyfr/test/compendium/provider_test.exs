@@ -9,7 +9,7 @@ defmodule Compendium.ProviderTest do
   alias Cyfr.Test.HTTPStub
   alias Sanctum.Context
 
-  @valid_wasm Cyfr.Test.Guests.wasm(:reagent)
+  @valid_wasm Cyfr.Test.Guests.wasm()
 
   # The athanor's own Aqua definitions live under its tenant storage: the
   # soul's file shadows the throwaway seed's, so these tests read exactly
@@ -27,7 +27,7 @@ defmodule Compendium.ProviderTest do
             title: name,
             description: "",
             disabled: false,
-            catalyst_ref: nil,
+            brain_ref: nil,
             model: nil,
             tools: [],
             prompt: prompt
@@ -49,7 +49,7 @@ defmodule Compendium.ProviderTest do
       %{
         title: "A.Q.U.A.",
         member: "claude-code",
-        tools: ["component.list", "build.compile"]
+        tools: ["entry.list", "build.compile"]
       },
       "# A.Q.U.A.\n\nYou are A.Q.U.A."
     )
@@ -69,7 +69,7 @@ defmodule Compendium.ProviderTest do
       %{
         title: "Claude Code",
         description: "Coding work in a workspace of its own",
-        catalyst_ref: "catalyst:moonmoon69.claude",
+        brain_ref: "r:moonmoon69.claude",
         model: "claude-opus-4-6"
       },
       nil
@@ -124,36 +124,35 @@ defmodule Compendium.ProviderTest do
   end
 
   describe "resource_templates/0" do
-    test "returns component and asset resource templates" do
+    test "returns entry and asset resource templates" do
       templates = Provider.resource_templates()
       assert length(templates) == 2
 
       uris = Enum.map(templates, & &1.uriTemplate)
-      assert "compendium://components/{reference}" in uris
+      assert "compendium://entries/{reference}" in uris
       assert "compendium://assets/{reference}/{path}" in uris
     end
   end
 
-  # A resource read is the declared `component.read_resource`, admitted by
+  # A resource read is the declared `entry.read_resource`, admitted by
   # the gate like any other call.
   defp read(ctx, uri),
     do:
-      Sanctum.Gate.call_external("component", ctx, %{
+      Sanctum.Gate.call_external("entry", ctx, %{
         "action" => "read_resource",
         "uri" => uri
       })
 
-  describe "component.read_resource" do
+  describe "entry.read_resource" do
     test "reads component metadata resource", %{ctx: ctx} do
       {:ok, _component} =
         Registry.publish_bytes(ctx, @valid_wasm, %{
           name: "read-test",
           version: "1.0.0",
-          type: "reagent",
           description: "A test component for read"
         })
 
-      {:ok, result} = read(ctx, "compendium://components/r:local.read-test:1.0.0")
+      {:ok, result} = read(ctx, "compendium://entries/r:local.read-test:1.0.0")
       assert result.mimeType == "application/json"
 
       content = Jason.decode!(result.content)
@@ -164,7 +163,7 @@ defmodule Compendium.ProviderTest do
     end
 
     test "returns error for non-existent component", %{ctx: ctx} do
-      {:error, msg} = read(ctx, "compendium://components/r:local.nonexistent:1.0.0")
+      {:error, msg} = read(ctx, "compendium://entries/r:local.nonexistent:1.0.0")
       assert err_msg(msg) =~ "not found"
     end
 
@@ -173,7 +172,6 @@ defmodule Compendium.ProviderTest do
         Registry.publish_bytes(ctx, @valid_wasm, %{
           name: "anon-read",
           version: "1.0.0",
-          type: "reagent",
           description: "must not be readable anonymously"
         })
 
@@ -192,13 +190,12 @@ defmodule Compendium.ProviderTest do
 
       # Refused at the gate, before any tenant resolution or read.
       assert {:error,
-              %Prima.Refusal{stage: :admission, reason: {:tool_auth_required, "component"} = msg}} =
-               read(anon, "compendium://components/r:local.anon-read:1.0.0")
+              %Prima.Refusal{stage: :admission, reason: {:tool_auth_required, "entry"} = msg}} =
+               read(anon, "compendium://entries/r:local.anon-read:1.0.0")
 
       assert err_msg(msg) =~ "requires authentication"
 
-      assert {:error,
-              %Prima.Refusal{stage: :admission, reason: {:tool_auth_required, "component"}}} =
+      assert {:error, %Prima.Refusal{stage: :admission, reason: {:tool_auth_required, "entry"}}} =
                read(anon, "compendium://assets/r:local.anon-read:1.0.0/README.md")
     end
 
@@ -206,8 +203,7 @@ defmodule Compendium.ProviderTest do
       {:ok, _component} =
         Registry.publish_bytes(ctx, @valid_wasm, %{
           name: "asset-test",
-          version: "1.0.0",
-          type: "reagent"
+          version: "1.0.0"
         })
 
       # An asset file inside the component's unit
@@ -215,7 +211,7 @@ defmodule Compendium.ProviderTest do
 
       Arca.Test.UnitFixtures.unit_write!(
         ctx,
-        ["components", "reagents", "local", "asset-test", "1.0.0"],
+        ["entries", "local", "r", "asset-test", "1.0.0"],
         "config.json",
         asset_content
       )
@@ -234,8 +230,7 @@ defmodule Compendium.ProviderTest do
       {:ok, _component} =
         Registry.publish_bytes(ctx, @valid_wasm, %{
           name: "asset-guard",
-          version: "1.0.0",
-          type: "reagent"
+          version: "1.0.0"
         })
 
       for hostile <- [
@@ -261,24 +256,23 @@ defmodule Compendium.ProviderTest do
       assert msg =~ "Unknown resource"
     end
 
-    test "requires :component_read, and a storage key does not have it", %{ctx: ctx} do
+    test "requires :entry_read, and a storage key does not have it", %{ctx: ctx} do
       {:ok, _component} =
         Registry.publish_bytes(ctx, @valid_wasm, %{
           name: "perm-read",
-          version: "1.0.0",
-          type: "reagent"
+          version: "1.0.0"
         })
 
-      uri = "compendium://components/r:local.perm-read:1.0.0"
+      uri = "compendium://entries/r:local.perm-read:1.0.0"
 
       key = fn permissions ->
         %{ctx | auth_method: :api_key, permissions: MapSet.new(permissions)}
       end
 
-      assert {:ok, _} = read(key.([:component_read]), uri)
+      assert {:ok, _} = read(key.([:entry_read]), uri)
 
       assert {:error,
-              %Prima.Refusal{stage: :admission, reason: {:missing_permission, :component_read}}} =
+              %Prima.Refusal{stage: :admission, reason: {:missing_permission, :entry_read}}} =
                read(key.([:storage_read]), uri)
     end
   end
@@ -370,21 +364,21 @@ defmodule Compendium.ProviderTest do
   # ============================================================================
 
   describe "tools/0" do
-    test "returns action-based tools: component, aqua, registry" do
+    test "returns action-based tools: entry, aqua, registry" do
       tools = Provider.tools()
       assert length(tools) == 3
 
       tool_names = Enum.map(tools, & &1.name)
-      assert "component" in tool_names
+      assert "entry" in tool_names
       assert "aqua" in tool_names
       assert "registry" in tool_names
     end
 
     test "tool has required schema fields" do
-      tool = Enum.find(Provider.tools(), &(&1.name == "component"))
+      tool = Enum.find(Provider.tools(), &(&1.name == "entry"))
 
       assert is_binary(tool.name)
-      assert tool.name == "component"
+      assert tool.name == "entry"
       assert is_binary(tool.title)
       assert is_binary(tool.description)
       assert is_map(tool.input_schema)
@@ -392,8 +386,8 @@ defmodule Compendium.ProviderTest do
       assert "action" in tool.input_schema["required"]
     end
 
-    test "component tool has correct actions" do
-      tool = Enum.find(Provider.tools(), &(&1.name == "component"))
+    test "entry tool has correct actions" do
+      tool = Enum.find(Provider.tools(), &(&1.name == "entry"))
       actions = tool.input_schema["properties"]["action"]["enum"]
 
       assert "search" in actions
@@ -407,94 +401,91 @@ defmodule Compendium.ProviderTest do
       assert "delete" in actions
     end
 
-    test "component tool has type filter enum" do
-      tool = Enum.find(Provider.tools(), &(&1.name == "component"))
-      type_schema = action_schema(tool, "search")["properties"]["type"]
+    test "entry tool has kind filter enum" do
+      tool = Enum.find(Provider.tools(), &(&1.name == "entry"))
+      kind_schema = action_schema(tool, "search")["properties"]["kind"]
 
-      assert type_schema["type"] == "string"
-      assert "catalyst" in type_schema["enum"]
-      assert "reagent" in type_schema["enum"]
-      assert "formula" in type_schema["enum"]
+      assert kind_schema["type"] == "string"
+      assert kind_schema["enum"] == ["r", "t"]
     end
   end
 
   # ============================================================================
-  # Component Tool - Search Action
+  # Entry Tool - Search Action
   # ============================================================================
 
-  describe "component tool - search action" do
+  describe "entry tool - search action" do
     test "search returns empty results for empty registry", %{ctx: ctx} do
       {:ok, result} =
-        Provider.handle("component", ctx, %{
+        Provider.handle("entry", ctx, %{
           "action" => "search",
           "query" => "data processing"
         })
 
-      assert result.components == []
+      assert result.entries == []
       assert result.total == 0
     end
 
     test "accepts filter parameters", %{ctx: ctx} do
       {:ok, result} =
-        Provider.handle("component", ctx, %{
+        Provider.handle("entry", ctx, %{
           "action" => "search",
           "query" => "api",
-          "type" => "catalyst",
+          "kind" => "r",
           "category" => "api-integrations",
           "license" => "MIT"
         })
 
-      assert result.components == []
+      assert result.entries == []
       assert result.total == 0
     end
   end
 
   # ============================================================================
-  # Component Tool - Inspect Action
+  # Entry Tool - Inspect Action
   # ============================================================================
 
-  describe "component tool - inspect action" do
-    test "inspect response includes component_ref", %{ctx: ctx} do
+  describe "entry tool - inspect action" do
+    test "inspect response includes entry_ref", %{ctx: ctx} do
       {:ok, _component} =
         Registry.publish_bytes(ctx, @valid_wasm, %{
           name: "ref-test",
           version: "1.0.0",
-          type: "reagent",
           description: "Test component for ref"
         })
 
       {:ok, result} =
-        Provider.handle("component", ctx, %{
+        Provider.handle("entry", ctx, %{
           "action" => "inspect",
           "reference" => "r:local.ref-test:1.0.0"
         })
 
-      assert result["component_ref"] == "reagent:local.ref-test:1.0.0"
+      assert result["entry_ref"] == "r:local.ref-test:1.0.0"
     end
 
-    test "inspect response includes typed component_ref from reference", %{ctx: ctx} do
+    test "inspect response names the entry's kind by its letter", %{ctx: ctx} do
       {:ok, _component} =
-        Registry.publish_bytes(ctx, Cyfr.Test.Guests.wasm(:catalyst), %{
+        Registry.publish_bytes(ctx, @valid_wasm, %{
           name: "typed-ref-test",
           version: "1.0.0",
-          type: "catalyst",
           description: "Test component for typed ref"
         })
 
       {:ok, result} =
-        Provider.handle("component", ctx, %{
+        Provider.handle("entry", ctx, %{
           "action" => "inspect",
-          "reference" => "catalyst:local.typed-ref-test:1.0.0"
+          "reference" => "r:local.typed-ref-test:1.0.0"
         })
 
-      assert result["component_ref"] == "catalyst:local.typed-ref-test:1.0.0"
+      assert result["entry_ref"] == "r:local.typed-ref-test:1.0.0"
+      assert result["kind"] == "r"
     end
 
     test "returns error for non-existent component", %{ctx: ctx} do
       {:error, msg} =
-        Provider.handle("component", ctx, %{
+        Provider.handle("entry", ctx, %{
           "action" => "inspect",
-          "reference" => "c:local.example-tool:1.0.0"
+          "reference" => "r:local.example-tool:1.0.0"
         })
 
       assert err_msg(msg) =~ "not found"
@@ -502,7 +493,7 @@ defmodule Compendium.ProviderTest do
 
     test "inspect returns not-found without cyfr.run fallback", %{ctx: ctx} do
       {:error, msg} =
-        Provider.handle("component", ctx, %{
+        Provider.handle("entry", ctx, %{
           "action" => "inspect",
           "reference" => "r:cyfr.data-processor:1.0.0"
         })
@@ -513,9 +504,9 @@ defmodule Compendium.ProviderTest do
 
     test "inspect with version-less ref to nonexistent component returns error", %{ctx: ctx} do
       {:error, msg} =
-        Provider.handle("component", ctx, %{
+        Provider.handle("entry", ctx, %{
           "action" => "inspect",
-          "reference" => "c:local.nonexistent-component"
+          "reference" => "r:local.nonexistent-component"
         })
 
       assert err_msg(msg) =~ "nonexistent-component"
@@ -525,9 +516,9 @@ defmodule Compendium.ProviderTest do
       ctx: ctx
     } do
       {:error, msg} =
-        Provider.handle("component", ctx, %{
+        Provider.handle("entry", ctx, %{
           "action" => "inspect",
-          "reference" => "c:local.nonexistent-component:1.0.0"
+          "reference" => "r:local.nonexistent-component:1.0.0"
         })
 
       assert err_msg(msg) =~ "not found" or err_msg(msg) =~ "Component not found"
@@ -535,36 +526,35 @@ defmodule Compendium.ProviderTest do
 
     test "inspect with latest reference resolves to semantic version", %{ctx: ctx} do
       {:ok, _component} =
-        Registry.publish_bytes(ctx, Cyfr.Test.Guests.wasm(:catalyst), %{
+        Registry.publish_bytes(ctx, @valid_wasm, %{
           name: "version-resolve",
           version: "2.3.4",
-          type: "catalyst",
           description: "Test component for latest resolution"
         })
 
       # Reference without version defaults to nil (resolve to latest)
       {:ok, result} =
-        Provider.handle("component", ctx, %{
+        Provider.handle("entry", ctx, %{
           "action" => "inspect",
-          "reference" => "c:local.version-resolve"
+          "reference" => "r:local.version-resolve"
         })
 
-      # component_ref must contain the resolved semver, not be version-less
-      assert result["component_ref"] == "catalyst:local.version-resolve:2.3.4"
-      refute result["component_ref"] =~ "latest"
+      # entry_ref must contain the resolved semver, not be version-less
+      assert result["entry_ref"] == "r:local.version-resolve:2.3.4"
+      refute result["entry_ref"] =~ "latest"
     end
   end
 
   # ============================================================================
-  # Component Tool - Pull Action
+  # Entry Tool - Pull Action
   # ============================================================================
 
-  describe "component tool - pull action" do
+  describe "entry tool - pull action" do
     test "rejects pull of a local component the server does not ship", %{ctx: ctx} do
       {:error, msg} =
-        Provider.handle("component", ctx, %{
+        Provider.handle("entry", ctx, %{
           "action" => "pull",
-          "reference" => "c:local.example-tool:1.0.0"
+          "reference" => "r:local.example-tool:1.0.0"
         })
 
       assert err_msg(msg) =~ "not a version the server ships"
@@ -573,7 +563,7 @@ defmodule Compendium.ProviderTest do
 
     test "rejects an OCI pull from a non-configured registry host", %{ctx: ctx} do
       {:error, msg} =
-        Provider.handle("component", ctx, %{
+        Provider.handle("entry", ctx, %{
           "action" => "pull",
           "reference" => "ghcr.io/alice/reagents/data-processor:1.0.0"
         })
@@ -585,7 +575,7 @@ defmodule Compendium.ProviderTest do
     test "single-user pull failure returns a binary error with the reference", %{ctx: ctx} do
       # An unreachable registry must return a clean pull error.
       {:error, msg} =
-        Provider.handle("component", ctx, %{
+        Provider.handle("entry", ctx, %{
           "action" => "pull",
           "reference" => "#{Compendium.RegistryHost.canonical_host()}/cyfr/reagents/test:1.0.0"
         })
@@ -609,7 +599,7 @@ defmodule Compendium.ProviderTest do
         })
 
       assert {:error, {:corrupt, :registry_credential} = reason} =
-               Provider.handle("component", ctx, %{
+               Provider.handle("entry", ctx, %{
                  "action" => "pull",
                  "reference" => "#{registry}/cyfr/reagents/test:1.0.0"
                })
@@ -625,7 +615,7 @@ defmodule Compendium.ProviderTest do
       Arca.Repo.query!("ALTER TABLE registry_tokens RENAME TO registry_tokens_unavailable")
 
       assert {:error, {:unavailable, "Your registry credential"} = reason} =
-               Provider.handle("component", ctx, %{
+               Provider.handle("entry", ctx, %{
                  "action" => "pull",
                  "reference" =>
                    "#{Compendium.RegistryHost.canonical_host()}/cyfr/reagents/test:1.0.0"
@@ -644,7 +634,7 @@ defmodule Compendium.ProviderTest do
       # The deployment talks to its configured registry only — a foreign OCI
       # host is rejected regardless of who the caller is.
       {:error, msg} =
-        Provider.handle("component", ctx, %{
+        Provider.handle("entry", ctx, %{
           "action" => "pull",
           "reference" => "ghcr.io/alice/reagents/data-processor:1.0.0"
         })
@@ -664,7 +654,7 @@ defmodule Compendium.ProviderTest do
     test "returns a parse error for a malformed OCI reference in pull", %{ctx: ctx} do
       # "ghcr.io/" has a registry but no repository — triggers parse error
       {:error, msg} =
-        Provider.handle("component", ctx, %{
+        Provider.handle("entry", ctx, %{
           "action" => "pull",
           "reference" => "ghcr.io/"
         })
@@ -674,26 +664,26 @@ defmodule Compendium.ProviderTest do
   end
 
   # ============================================================================
-  # Component Tool - Push Action
+  # Entry Tool - Push Action
   # ============================================================================
 
-  describe "component tool - push action" do
+  describe "entry tool - push action" do
     test "rejects push of a non-local namespace to a registry", %{ctx: ctx} do
       {:error, msg} =
-        Provider.handle("component", ctx, %{
+        Provider.handle("entry", ctx, %{
           "action" => "push",
-          "reference" => "c:stripe.stripe:1.0.0"
+          "reference" => "r:stripe.stripe:1.0.0"
         })
 
-      assert err_msg(msg) =~ "Only components in the local namespace"
+      assert err_msg(msg) =~ "Only entries in the local namespace"
       assert err_msg(msg) =~ "namespace 'stripe'"
     end
 
     test "returns error when the version is missing", %{ctx: ctx} do
       {:error, msg} =
-        Provider.handle("component", ctx, %{
+        Provider.handle("entry", ctx, %{
           "action" => "push",
-          "reference" => "c:local.my-tool"
+          "reference" => "r:local.my-tool"
         })
 
       assert err_msg(msg) =~ "Version is required"
@@ -702,9 +692,9 @@ defmodule Compendium.ProviderTest do
     test "push of a local component without a claimed namespace asks the user to claim one",
          %{ctx: ctx} do
       {:error, msg} =
-        Provider.handle("component", ctx, %{
+        Provider.handle("entry", ctx, %{
           "action" => "push",
-          "reference" => "c:local.my-tool:1.0.0"
+          "reference" => "r:local.my-tool:1.0.0"
         })
 
       # A local publish requires the person's name recorded here; the error must say where.
@@ -736,7 +726,6 @@ defmodule Compendium.ProviderTest do
         Registry.publish_bytes(ctx, @valid_wasm, %{
           name: "pushed-tool",
           version: "1.0.0",
-          type: "reagent",
           description: "A reagent to push"
         })
 
@@ -748,7 +737,7 @@ defmodule Compendium.ProviderTest do
       gateway_refusing_tokens()
 
       assert {:error, reason} =
-               Provider.handle("component", ctx, %{
+               Provider.handle("entry", ctx, %{
                  "action" => "push",
                  "reference" => "r:local.pushed-tool:1.0.0"
                })
@@ -773,7 +762,7 @@ defmodule Compendium.ProviderTest do
         )
 
       assert {:error, reason} =
-               Provider.handle("component", ctx, %{
+               Provider.handle("entry", ctx, %{
                  "action" => "push",
                  "reference" => "r:local.pushed-tool:1.0.0"
                })
@@ -798,16 +787,16 @@ defmodule Compendium.ProviderTest do
         )
 
       {:error, msg} =
-        Provider.handle("component", ctx, %{
+        Provider.handle("entry", ctx, %{
           "action" => "push",
-          "reference" => "c:local.my-tool:1.0.0"
+          "reference" => "r:local.my-tool:1.0.0"
         })
 
       # Resolution succeeded (no claim/credential error); the push then fails only
       # because the local component itself was never built in this test.
       refute err_msg(msg) =~ "no name recorded here"
       refute err_msg(msg) =~ "No push token"
-      assert err_msg(msg) =~ "Component not found locally"
+      assert err_msg(msg) =~ "Entry not found locally"
     end
 
     @tag :capture_log
@@ -926,9 +915,9 @@ defmodule Compendium.ProviderTest do
 
     test "rejects a push to a non-cyfr.run registry", %{ctx: ctx} do
       {:error, msg} =
-        Provider.handle("component", ctx, %{
+        Provider.handle("entry", ctx, %{
           "action" => "push",
-          "reference" => "c:local.my-tool:1.0.0",
+          "reference" => "r:local.my-tool:1.0.0",
           "registry" => "ghcr.io"
         })
 
@@ -938,14 +927,14 @@ defmodule Compendium.ProviderTest do
   end
 
   # ============================================================================
-  # Component Tool - Register Action
+  # Entry Tool - Register Action
   # ============================================================================
 
-  describe "component tool - register action" do
+  describe "entry tool - register action" do
     test "scans and returns summary with no args", %{ctx: _ctx} do
       {:ok, result} =
         Provider.handle(
-          "component",
+          "entry",
           %Sanctum.Context{
             user_id: "test",
             athanor_id: "ath_test",
@@ -966,25 +955,24 @@ defmodule Compendium.ProviderTest do
     end
 
     test "register action does not require directory parameter" do
-      tool = Enum.find(Provider.tools(), &(&1.name == "component"))
+      tool = Enum.find(Provider.tools(), &(&1.name == "entry"))
       # The schema does not accept a directory property.
       refute Map.has_key?(action_schema(tool, "register")["properties"], "directory")
     end
 
-    # Two components share two missing dependencies, each requiring the one
+    # Two entries share two missing dependencies, each requiring the one
     # the other marks optional: both are required, so the local one is
     # reported missing and the published one is pulled (here the registry
     # refuses it, so it is a failed pull), and neither is merely optional.
-    test "a dependency any registered component requires is required, whoever declared it first",
+    test "a dependency any registered entry requires is required, whoever declared it first",
          %{ctx: ctx, test_dir: test_dir} do
-      local = "catalyst:local.shared-local:1.0.0"
-      published = "catalyst:acme.shared-published:1.0.0"
+      local = "r:local.shared-local:1.0.0"
+      published = "r:acme.shared-published:1.0.0"
 
-      for {type, optional} <- [{"formula", published}, {"catalyst", local}] do
-        setup_dep_test_dir(test_dir, type, "shares-#{type}", "1.0.0", %{
-          "type" => type,
+      for {name, optional} <- [{"shares-a", published}, {"shares-b", local}] do
+        setup_dep_test_dir(test_dir, name, "1.0.0", %{
           "version" => "1.0.0",
-          "description" => "A #{type} sharing two dependencies",
+          "description" => "A reagent sharing two dependencies",
           "dependencies" => %{
             "static" =>
               for ref <- [local, published] do
@@ -994,52 +982,58 @@ defmodule Compendium.ProviderTest do
         })
       end
 
-      assert {:ok, result} = Provider.handle("component", ctx, %{"action" => "register"})
+      assert {:ok, result} = Provider.handle("entry", ctx, %{"action" => "register"})
 
       assert result.missing_local_deps == [local]
       assert result.failed_pulls == [published]
       assert result.optional_missing == []
     end
 
-    test "a registered component's declared dependencies are checked whatever its kind",
+    test "a registered entry's declared dependencies are checked whatever its kind",
          %{ctx: ctx, test_dir: test_dir} do
-      for type <- ["reagent", "catalyst"] do
-        setup_dep_test_dir(test_dir, type, "needs-#{type}", "0.1.0", %{
-          "type" => type,
+      declaring = fn kind ->
+        %{
+          "name" => "needs-#{kind}",
           "version" => "0.1.0",
-          "description" => "A #{type} that declares a dependency not on the tree",
+          "description" => "An entry that declares a dependency not on the tree",
           "dependencies" => %{
             "static" => [
               %{
-                "ref" => "catalyst:local.absent-#{type}-dep:0.1.0",
+                "ref" => "r:local.absent-#{kind}-dep:0.1.0",
                 "optional" => false,
                 "reason" => "Required"
               }
             ]
           }
-        })
+        }
       end
 
-      assert {:ok, result} = Provider.handle("component", ctx, %{"action" => "register"})
+      setup_dep_test_dir(test_dir, "needs-r", "0.1.0", declaring.("r"))
+
+      Arca.Test.UnitFixtures.tenant_component!(ctx, "t", "local", "needs-t", "0.1.0",
+        manifest: Map.put(declaring.("t"), "tincture", %{}),
+        files: [{"index.html", "<p>needs</p>"}]
+      )
+
+      assert {:ok, result} = Provider.handle("entry", ctx, %{"action" => "register"})
 
       assert Enum.sort(result.missing_local_deps) == [
-               "catalyst:local.absent-catalyst-dep:0.1.0",
-               "catalyst:local.absent-reagent-dep:0.1.0"
+               "r:local.absent-r-dep:0.1.0",
+               "r:local.absent-t-dep:0.1.0"
              ]
     end
 
-    test "a registered formula whose stored manifest does not decode is reported as damage",
+    test "a registered reagent whose stored manifest does not decode is reported as damage",
          %{ctx: ctx, test_dir: test_dir} do
       name = "torn-register"
 
-      setup_dep_test_dir(test_dir, "formula", name, "0.1.0", %{
-        "type" => "formula",
+      setup_dep_test_dir(test_dir, name, "0.1.0", %{
         "version" => "0.1.0",
-        "description" => "A formula whose row is damaged once registered",
+        "description" => "A reagent whose row is damaged once registered",
         "dependencies" => %{
           "static" => [
             %{
-              "ref" => "catalyst:local.torn-register-dep:0.1.0",
+              "ref" => "r:local.torn-register-dep:0.1.0",
               "optional" => false,
               "reason" => "Required"
             }
@@ -1049,7 +1043,7 @@ defmodule Compendium.ProviderTest do
 
       # The scan's replacement commits, then announces each row it wrote,
       # in the scan's own process and before the dependency check reads the
-      # rows: this tenant's announcement of the formula damages its stored
+      # rows: this tenant's announcement of the reagent damages its stored
       # manifest, as a row altered outside the publish path would be.
       import Ecto.Query, only: [from: 2]
 
@@ -1073,31 +1067,35 @@ defmodule Compendium.ProviderTest do
           nil
         )
 
-      assert {:ok, result} = Provider.handle("component", ctx, %{"action" => "register"})
+      assert {:ok, result} = Provider.handle("entry", ctx, %{"action" => "register"})
 
-      assert %{status: "registered"} = Enum.find(result.components, &(&1.name == name))
+      assert %{status: "registered"} = Enum.find(result.entries, &(&1.name == name))
 
-      # Read as declaring nothing, the formula would have no dependency to
+      # Read as declaring nothing, the reagent would have no dependency to
       # check and the register would answer an empty check.
       assert result.dependency_check_error ==
-               Sanctum.Refusals.render({:corrupt, {:manifest, "formula:local.#{name}:0.1.0"}})
+               Sanctum.Refusals.render({:corrupt, {:manifest, "r:local.#{name}:0.1.0"}})
 
       assert result.missing_local_deps == []
     end
   end
 
   # ============================================================================
-  # Component Tool - Inspect with Dependencies
+  # Entry Tool - Inspect with Dependencies
   # ============================================================================
 
-  describe "component tool - inspect with dependencies" do
-    defp setup_dep_test_dir(_test_dir, type, name, version, manifest) do
-      segments = ["components", "#{type}s", "local", name, version]
-
-      Arca.Test.UnitFixtures.lay_unit!(Sanctum.TestContext.local(), segments, [
-        {"cyfr-manifest.json", Jason.encode!(manifest)},
-        {"#{type}.wasm", Cyfr.Test.Guests.wasm(type)}
-      ])
+  describe "entry tool - inspect with dependencies" do
+    # A local reagent's unit: `manifest` beside the test reagent and its WIT.
+    defp setup_dep_test_dir(_test_dir, name, version, manifest) do
+      Arca.Test.UnitFixtures.tenant_component!(
+        Sanctum.TestContext.local(),
+        "r",
+        "local",
+        name,
+        version,
+        manifest: manifest,
+        wasm: @valid_wasm
+      )
     end
 
     test "inspect component with no deps has no dependency fields", %{ctx: ctx} do
@@ -1105,12 +1103,11 @@ defmodule Compendium.ProviderTest do
         Registry.publish_bytes(ctx, @valid_wasm, %{
           name: "no-dep-reagent",
           version: "1.0.0",
-          type: "reagent",
           description: "A reagent with no deps"
         })
 
       {:ok, result} =
-        Provider.handle("component", ctx, %{
+        Provider.handle("entry", ctx, %{
           "action" => "inspect",
           "reference" => "r:local.no-dep-reagent:1.0.0"
         })
@@ -1121,27 +1118,25 @@ defmodule Compendium.ProviderTest do
       refute Map.has_key?(result, "has_dynamic")
     end
 
-    test "inspect formula with all deps satisfied", %{ctx: ctx, test_dir: test_dir} do
-      # Register the dependency catalyst
-      cat_dir =
-        setup_dep_test_dir(test_dir, "catalyst", "inspect-dep-cat", "0.1.0", %{
-          "type" => "catalyst",
+    test "inspect a reagent with all deps satisfied", %{ctx: ctx, test_dir: test_dir} do
+      # Register the dependency
+      dep_dir =
+        setup_dep_test_dir(test_dir, "inspect-dep", "0.1.0", %{
           "version" => "0.1.0",
-          "description" => "A dependency catalyst"
+          "description" => "A dependency"
         })
 
-      {:ok, _} = Registry.register_from_arca(ctx, cat_dir)
+      {:ok, _} = Registry.register_from_arca(ctx, dep_dir)
 
-      # Register a formula that depends on the catalyst
-      formula_dir =
-        setup_dep_test_dir(test_dir, "formula", "inspect-dep-formula", "0.1.0", %{
-          "type" => "formula",
+      # Register a reagent that depends on it
+      dir =
+        setup_dep_test_dir(test_dir, "inspect-with-dep", "0.1.0", %{
           "version" => "0.1.0",
-          "description" => "A formula with deps",
+          "description" => "A reagent with deps",
           "dependencies" => %{
             "static" => [
               %{
-                "ref" => "catalyst:local.inspect-dep-cat:0.1.0",
+                "ref" => "r:local.inspect-dep:0.1.0",
                 "optional" => false,
                 "reason" => "Required"
               }
@@ -1149,12 +1144,12 @@ defmodule Compendium.ProviderTest do
           }
         })
 
-      {:ok, _} = Registry.register_from_arca(ctx, formula_dir)
+      {:ok, _} = Registry.register_from_arca(ctx, dir)
 
       {:ok, result} =
-        Provider.handle("component", ctx, %{
+        Provider.handle("entry", ctx, %{
           "action" => "inspect",
-          "reference" => "formula:local.inspect-dep-formula:0.1.0"
+          "reference" => "r:local.inspect-with-dep:0.1.0"
         })
 
       assert result["all_satisfied"] == true
@@ -1163,16 +1158,15 @@ defmodule Compendium.ProviderTest do
       assert result["has_dynamic"] == false
     end
 
-    test "inspect formula with missing required deps", %{ctx: ctx, test_dir: test_dir} do
-      formula_dir =
-        setup_dep_test_dir(test_dir, "formula", "inspect-missing-dep", "0.1.0", %{
-          "type" => "formula",
+    test "inspect a reagent with missing required deps", %{ctx: ctx, test_dir: test_dir} do
+      dir =
+        setup_dep_test_dir(test_dir, "inspect-missing-dep", "0.1.0", %{
           "version" => "0.1.0",
-          "description" => "Formula with missing dep",
+          "description" => "Reagent with missing dep",
           "dependencies" => %{
             "static" => [
               %{
-                "ref" => "catalyst:local.nonexistent-inspect:0.1.0",
+                "ref" => "r:local.nonexistent-inspect:0.1.0",
                 "optional" => false,
                 "reason" => "Missing"
               }
@@ -1180,39 +1174,37 @@ defmodule Compendium.ProviderTest do
           }
         })
 
-      {:ok, _} = Registry.register_from_arca(ctx, formula_dir)
+      {:ok, _} = Registry.register_from_arca(ctx, dir)
 
       {:ok, result} =
-        Provider.handle("component", ctx, %{
+        Provider.handle("entry", ctx, %{
           "action" => "inspect",
-          "reference" => "formula:local.inspect-missing-dep:0.1.0"
+          "reference" => "r:local.inspect-missing-dep:0.1.0"
         })
 
       assert result["all_satisfied"] == false
-      assert "catalyst:local.nonexistent-inspect:0.1.0" in result["missing"]
+      assert "r:local.nonexistent-inspect:0.1.0" in result["missing"]
     end
 
-    test "inspect formula with dynamic deps", %{ctx: ctx, test_dir: test_dir} do
-      formula_dir =
-        setup_dep_test_dir(test_dir, "formula", "inspect-dynamic-dep", "0.1.0", %{
-          "type" => "formula",
+    test "inspect a reagent with dynamic deps", %{ctx: ctx, test_dir: test_dir} do
+      dir =
+        setup_dep_test_dir(test_dir, "inspect-dynamic-dep", "0.1.0", %{
           "version" => "0.1.0",
-          "description" => "Formula with dynamic deps",
+          "description" => "Reagent with dynamic deps",
           "dependencies" => %{
             "dynamic" => %{
-              "discovery" => "component.search",
-              "description" => "Discovers catalysts at runtime",
-              "typical_types" => ["catalyst"]
+              "discovery" => "entry.search",
+              "description" => "Discovers reagents at runtime"
             }
           }
         })
 
-      {:ok, _} = Registry.register_from_arca(ctx, formula_dir)
+      {:ok, _} = Registry.register_from_arca(ctx, dir)
 
       {:ok, result} =
-        Provider.handle("component", ctx, %{
+        Provider.handle("entry", ctx, %{
           "action" => "inspect",
-          "reference" => "formula:local.inspect-dynamic-dep:0.1.0"
+          "reference" => "r:local.inspect-dynamic-dep:0.1.0"
         })
 
       assert result["has_dynamic"] == true
@@ -1220,12 +1212,12 @@ defmodule Compendium.ProviderTest do
   end
 
   # ============================================================================
-  # Component Tool - Categories Action
+  # Entry Tool - Categories Action
   # ============================================================================
 
-  describe "component tool - categories action" do
+  describe "entry tool - categories action" do
     test "returns list of categories", %{ctx: ctx} do
-      {:ok, result} = Provider.handle("component", ctx, %{"action" => "categories"})
+      {:ok, result} = Provider.handle("entry", ctx, %{"action" => "categories"})
 
       assert is_list(result.categories)
       assert length(result.categories) == 5
@@ -1239,7 +1231,7 @@ defmodule Compendium.ProviderTest do
     end
 
     test "categories have descriptions", %{ctx: ctx} do
-      {:ok, result} = Provider.handle("component", ctx, %{"action" => "categories"})
+      {:ok, result} = Provider.handle("entry", ctx, %{"action" => "categories"})
 
       for category <- result.categories do
         assert is_binary(category.name)
@@ -1249,13 +1241,13 @@ defmodule Compendium.ProviderTest do
   end
 
   # ============================================================================
-  # Component Tool - Get Blob Action
+  # Entry Tool - Get Blob Action
   # ============================================================================
 
-  describe "component tool - get_blob action" do
+  describe "entry tool - get_blob action" do
     test "returns error for non-existent blob", %{ctx: ctx} do
       {:error, msg} =
-        Provider.handle("component", ctx, %{
+        Provider.handle("entry", ctx, %{
           "action" => "get_blob",
           "digest" => "sha256:nonexistent"
         })
@@ -1264,7 +1256,7 @@ defmodule Compendium.ProviderTest do
     end
 
     test "has digest property in tool schema" do
-      tool = Enum.find(Provider.tools(), &(&1.name == "component"))
+      tool = Enum.find(Provider.tools(), &(&1.name == "entry"))
       digest_schema = action_schema(tool, "get_blob")["properties"]["digest"]
 
       assert digest_schema["type"] == "string"
@@ -1276,14 +1268,17 @@ defmodule Compendium.ProviderTest do
   # Setup Plan Action
   # ============================================================================
 
-  describe "component tool - setup_plan action" do
-    defp setup_plan_component(_test_dir, type, name, version, manifest) do
-      segments = ["components", "#{type}s", "local", name, version]
-
-      Arca.Test.UnitFixtures.lay_unit!(Sanctum.TestContext.local(), segments, [
-        {"cyfr-manifest.json", Jason.encode!(manifest)},
-        {"#{type}.wasm", Cyfr.Test.Guests.wasm(type)}
-      ])
+  describe "entry tool - setup_plan action" do
+    defp setup_plan_component(_test_dir, name, version, manifest) do
+      Arca.Test.UnitFixtures.tenant_component!(
+        Sanctum.TestContext.local(),
+        "r",
+        "local",
+        name,
+        version,
+        manifest: manifest,
+        wasm: @valid_wasm
+      )
     end
 
     # The person's grant of `ref` through the consent walk, binding nothing.
@@ -1310,7 +1305,7 @@ defmodule Compendium.ProviderTest do
         profile_kind: nil,
         profile_status: nil,
         head_state: "missing",
-        reason: "this component has not been granted yet — grant it to run it",
+        reason: "this entry has not been granted yet — grant it to run it",
         revision: nil,
         scope: nil,
         needs: [],
@@ -1318,12 +1313,11 @@ defmodule Compendium.ProviderTest do
       }
     end
 
-    test "returns setup plan for a catalyst with declared needs", %{ctx: ctx, test_dir: test_dir} do
+    test "returns setup plan for a reagent with declared needs", %{ctx: ctx, test_dir: test_dir} do
       comp_dir =
-        setup_plan_component(test_dir, "catalyst", "setup-claude", "0.2.0", %{
-          "type" => "catalyst",
+        setup_plan_component(test_dir, "setup-claude", "0.2.0", %{
           "version" => "0.2.0",
-          "description" => "Claude catalyst for setup plan test",
+          "description" => "Claude reagent for setup plan test",
           "needs" => %{
             "api_key" => %{
               "type" => "api_key:anthropic.com",
@@ -1339,13 +1333,13 @@ defmodule Compendium.ProviderTest do
       {:ok, _} = Registry.register_from_arca(ctx, comp_dir)
 
       {:ok, result} =
-        Provider.handle("component", ctx, %{
+        Provider.handle("entry", ctx, %{
           "action" => "setup_plan",
-          "reference" => "catalyst:local.setup-claude:0.2.0"
+          "reference" => "r:local.setup-claude:0.2.0"
         })
 
-      assert result.component_ref =~ "setup-claude"
-      assert result.type in ["catalyst", :catalyst]
+      assert result.entry_ref =~ "setup-claude"
+      assert result.kind == "r"
 
       assert [need] = result.needs
       assert need.name == "api_key"
@@ -1363,57 +1357,54 @@ defmodule Compendium.ProviderTest do
     test "a component with no needs is ready once granted, and not before",
          %{ctx: ctx, test_dir: test_dir} do
       comp_dir =
-        setup_plan_component(test_dir, "catalyst", "setup-web", "0.2.0", %{
-          "type" => "catalyst",
+        setup_plan_component(test_dir, "setup-web", "0.2.0", %{
           "version" => "0.2.0",
-          "description" => "Web catalyst with no needs block"
+          "description" => "Web reagent with no needs block"
         })
 
       {:ok, _} = Registry.register_from_arca(ctx, comp_dir)
 
       {:ok, result} =
-        Provider.handle("component", ctx, %{
+        Provider.handle("entry", ctx, %{
           "action" => "setup_plan",
-          "reference" => "catalyst:local.setup-web:0.2.0"
+          "reference" => "r:local.setup-web:0.2.0"
         })
 
-      assert result.component_ref =~ "setup-web"
+      assert result.entry_ref =~ "setup-web"
       assert result.needs == []
       assert result.consent == ungranted_section()
       assert result.ready == false
 
-      grant!(ctx, "catalyst:local.setup-web")
+      grant!(ctx, "r:local.setup-web")
 
       {:ok, result} =
-        Provider.handle("component", ctx, %{
+        Provider.handle("entry", ctx, %{
           "action" => "setup_plan",
-          "reference" => "catalyst:local.setup-web:0.2.0"
+          "reference" => "r:local.setup-web:0.2.0"
         })
 
       assert %{head_state: "present", needs: [], ready: true} = result.consent
       assert result.ready == true
     end
 
-    test "returns setup plan for a formula with dependencies", %{ctx: ctx, test_dir: test_dir} do
-      # Register the dependency catalyst first
-      cat_dir =
-        setup_plan_component(test_dir, "catalyst", "dep-for-formula", "0.2.0", %{
-          "type" => "catalyst",
+    test "returns setup plan for a reagent with dependencies", %{ctx: ctx, test_dir: test_dir} do
+      # Register the dependency first
+      dep_dir =
+        setup_plan_component(test_dir, "dep-for-setup", "0.2.0", %{
           "version" => "0.2.0",
-          "description" => "Dependency catalyst"
+          "description" => "Dependency reagent"
         })
 
-      {:ok, _} = Registry.register_from_arca(ctx, cat_dir)
+      {:ok, _} = Registry.register_from_arca(ctx, dep_dir)
 
-      formula_dir =
-        setup_plan_component(test_dir, "formula", "setup-formula", "0.2.0", %{
-          "type" => "formula",
+      dir =
+        setup_plan_component(test_dir, "setup-with-deps", "0.2.0", %{
           "version" => "0.2.0",
-          "description" => "Formula with dependencies",
+          "description" => "Reagent with dependencies",
           "dependencies" => %{
             "static" => [
               %{
-                "ref" => "catalyst:local.dep-for-formula:0.2.0",
+                "ref" => "r:local.dep-for-setup:0.2.0",
                 "optional" => false,
                 "reason" => "Required"
               }
@@ -1421,23 +1412,22 @@ defmodule Compendium.ProviderTest do
           }
         })
 
-      {:ok, _} = Registry.register_from_arca(ctx, formula_dir)
+      {:ok, _} = Registry.register_from_arca(ctx, dir)
 
       {:ok, result} =
-        Provider.handle("component", ctx, %{
+        Provider.handle("entry", ctx, %{
           "action" => "setup_plan",
-          "reference" => "formula:local.setup-formula:0.2.0"
+          "reference" => "r:local.setup-with-deps:0.2.0"
         })
 
-      assert result.component_ref =~ "setup-formula"
+      assert result.entry_ref =~ "setup-with-deps"
       assert is_list(result.dependencies)
       assert result.dependencies != []
     end
 
     test "an optional need leaves the plan ready", %{ctx: ctx, test_dir: test_dir} do
       comp_dir =
-        setup_plan_component(test_dir, "catalyst", "ready-opt", "0.2.0", %{
-          "type" => "catalyst",
+        setup_plan_component(test_dir, "ready-opt", "0.2.0", %{
           "version" => "0.2.0",
           "description" => "Readiness test (optional need)",
           "needs" => %{
@@ -1453,12 +1443,12 @@ defmodule Compendium.ProviderTest do
         })
 
       {:ok, _} = Registry.register_from_arca(ctx, comp_dir)
-      grant!(ctx, "catalyst:local.ready-opt")
+      grant!(ctx, "r:local.ready-opt")
 
       {:ok, result} =
-        Provider.handle("component", ctx, %{
+        Provider.handle("entry", ctx, %{
           "action" => "setup_plan",
-          "reference" => "catalyst:local.ready-opt:0.2.0"
+          "reference" => "r:local.ready-opt:0.2.0"
         })
 
       assert [%{required: false}] = result.needs
@@ -1467,9 +1457,9 @@ defmodule Compendium.ProviderTest do
 
     test "returns error for nonexistent component", %{ctx: ctx} do
       {:error, msg} =
-        Provider.handle("component", ctx, %{
+        Provider.handle("entry", ctx, %{
           "action" => "setup_plan",
-          "reference" => "catalyst:local.nonexistent:99.0.0"
+          "reference" => "r:local.nonexistent:99.0.0"
         })
 
       assert err_msg(msg) =~ "not found" or err_msg(msg) =~ "Component"
@@ -1477,14 +1467,14 @@ defmodule Compendium.ProviderTest do
   end
 
   # ============================================================================
-  # Component Tool - List Action
+  # Entry Tool - List Action
   # ============================================================================
 
-  describe "component tool - list action" do
+  describe "entry tool - list action" do
     test "list returns empty results for empty registry", %{ctx: ctx} do
-      {:ok, result} = Provider.handle("component", ctx, %{"action" => "list"})
+      {:ok, result} = Provider.handle("entry", ctx, %{"action" => "list"})
 
-      assert result.components == []
+      assert result.entries == []
       assert result.total == 0
     end
 
@@ -1493,59 +1483,47 @@ defmodule Compendium.ProviderTest do
         Registry.publish_bytes(ctx, @valid_wasm, %{
           name: "list-test-a",
           version: "1.0.0",
-          type: "reagent",
           description: "First test component"
         })
 
       {:ok, _} =
-        Registry.publish_bytes(ctx, Cyfr.Test.Guests.wasm(:catalyst), %{
+        Registry.publish_bytes(ctx, @valid_wasm, %{
           name: "list-test-b",
           version: "1.0.0",
-          type: "catalyst",
           description: "Second test component"
         })
 
-      {:ok, result} = Provider.handle("component", ctx, %{"action" => "list"})
+      {:ok, result} = Provider.handle("entry", ctx, %{"action" => "list"})
 
       assert result.total >= 2
-      names = Enum.map(result.components, &(&1[:name] || &1["name"]))
+      names = Enum.map(result.entries, &(&1[:name] || &1["name"]))
       assert "list-test-a" in names
       assert "list-test-b" in names
 
       # Every listed row carries its provenance and update facts — the
-      # one data path the Components page consumes.
-      for comp <- result.components do
+      # one data path the Compendium page consumes.
+      for comp <- result.entries do
         assert comp[:provenance] in ["bundled", "user", "remote"]
         assert is_boolean(comp[:superseded])
         assert is_boolean(comp[:upstream_superseded])
       end
     end
 
-    test "list filters by type", %{ctx: ctx} do
+    test "list filters by kind", %{ctx: ctx} do
       {:ok, _} =
         Registry.publish_bytes(ctx, @valid_wasm, %{
-          name: "list-type-r",
+          name: "list-kind-r",
           version: "1.0.0",
-          type: "reagent",
           description: "A reagent"
         })
 
-      {:ok, _} =
-        Registry.publish_bytes(ctx, Cyfr.Test.Guests.wasm(:catalyst), %{
-          name: "list-type-c",
-          version: "1.0.0",
-          type: "catalyst",
-          description: "A catalyst"
-        })
+      {:ok, reagents} = Provider.handle("entry", ctx, %{"action" => "list", "kind" => "r"})
+      assert "list-kind-r" in Enum.map(reagents.entries, & &1[:name])
+      assert Enum.all?(reagents.entries, &(&1[:kind] == "r"))
 
-      {:ok, result} =
-        Provider.handle("component", ctx, %{
-          "action" => "list",
-          "type" => "reagent"
-        })
-
-      types = Enum.map(result.components, &(&1[:component_type] || &1["component_type"]))
-      assert Enum.all?(types, &(&1 == "reagent"))
+      {:ok, tinctures} = Provider.handle("entry", ctx, %{"action" => "list", "kind" => "t"})
+      refute "list-kind-r" in Enum.map(tinctures.entries, & &1[:name])
+      assert Enum.all?(tinctures.entries, &(&1[:kind] == "t"))
     end
 
     test "list includes source field", %{ctx: ctx} do
@@ -1553,13 +1531,12 @@ defmodule Compendium.ProviderTest do
         Registry.publish_bytes(ctx, @valid_wasm, %{
           name: "list-source-test",
           version: "1.0.0",
-          type: "reagent",
           description: "Component with source"
         })
 
-      {:ok, result} = Provider.handle("component", ctx, %{"action" => "list"})
+      {:ok, result} = Provider.handle("entry", ctx, %{"action" => "list"})
 
-      for comp <- result.components do
+      for comp <- result.entries do
         source = comp[:source] || comp["source"]
         assert source != nil, "component should have a source field"
       end
@@ -1567,29 +1544,28 @@ defmodule Compendium.ProviderTest do
   end
 
   # ============================================================================
-  # Component Tool - Remove Action
+  # Entry Tool - Remove Action
   # ============================================================================
 
-  describe "component tool - delete action" do
+  describe "entry tool - delete action" do
     test "removes a published component", %{ctx: ctx} do
       {:ok, _} =
         Registry.publish_bytes(ctx, @valid_wasm, %{
           name: "remove-test",
           version: "1.0.0",
-          type: "reagent",
           description: "Component to remove"
         })
 
       # Verify it exists
       {:ok, _} =
-        Provider.handle("component", ctx, %{
+        Provider.handle("entry", ctx, %{
           "action" => "inspect",
           "reference" => "r:local.remove-test:1.0.0"
         })
 
       # Remove it
       {:ok, result} =
-        Provider.handle("component", ctx, %{
+        Provider.handle("entry", ctx, %{
           "action" => "delete",
           "reference" => "r:local.remove-test:1.0.0"
         })
@@ -1599,7 +1575,7 @@ defmodule Compendium.ProviderTest do
 
       # Verify it's gone
       {:error, msg} =
-        Provider.handle("component", ctx, %{
+        Provider.handle("entry", ctx, %{
           "action" => "inspect",
           "reference" => "r:local.remove-test:1.0.0"
         })
@@ -1608,25 +1584,23 @@ defmodule Compendium.ProviderTest do
     end
 
     test "removes a filesystem component", %{ctx: ctx} do
-      segments = ["components", "catalysts", "local", "remove-fs-test", "1.0.0"]
-
       manifest = %{
-        "type" => "catalyst",
         "version" => "1.0.0",
         "description" => "FS component to remove"
       }
 
-      Arca.Test.UnitFixtures.lay_unit!(ctx, segments, [
-        {"cyfr-manifest.json", Jason.encode!(manifest)},
-        {"catalyst.wasm", Cyfr.Test.Guests.wasm(:catalyst)}
-      ])
+      segments =
+        Arca.Test.UnitFixtures.tenant_component!(ctx, "r", "local", "remove-fs-test", "1.0.0",
+          manifest: manifest,
+          wasm: @valid_wasm
+        )
 
       {:ok, _} = Registry.register_from_arca(ctx, segments)
 
       {:ok, result} =
-        Provider.handle("component", ctx, %{
+        Provider.handle("entry", ctx, %{
           "action" => "delete",
-          "reference" => "c:local.remove-fs-test:1.0.0"
+          "reference" => "r:local.remove-fs-test:1.0.0"
         })
 
       assert result.status == "deleted"
@@ -1634,7 +1608,7 @@ defmodule Compendium.ProviderTest do
 
     test "returns error for non-existent component", %{ctx: ctx} do
       {:error, msg} =
-        Provider.handle("component", ctx, %{
+        Provider.handle("entry", ctx, %{
           "action" => "delete",
           "reference" => "r:local.nonexistent-remove:1.0.0"
         })
@@ -1644,7 +1618,7 @@ defmodule Compendium.ProviderTest do
 
     test "returns error for invalid reference", %{ctx: ctx} do
       {:error, msg} =
-        Provider.handle("component", ctx, %{
+        Provider.handle("entry", ctx, %{
           "action" => "delete",
           "reference" => "!!invalid!!"
         })
@@ -1666,7 +1640,7 @@ defmodule Compendium.ProviderTest do
       assert length(result.guides) == 6
 
       names = Enum.map(result.guides, & &1.name)
-      assert "component-guide" in names
+      assert "reagent-guide" in names
       assert "tincture-guide" in names
       assert "integration-guide" in names
       assert "aqua" in names
@@ -1702,14 +1676,14 @@ defmodule Compendium.ProviderTest do
   end
 
   describe "aqua tool - get action" do
-    test "get component-guide returns markdown content", %{ctx: ctx} do
+    test "get reagent-guide returns markdown content", %{ctx: ctx} do
       {:ok, result} =
-        Provider.handle("aqua", ctx, %{"action" => "get", "name" => "component-guide"})
+        Provider.handle("aqua", ctx, %{"action" => "get", "name" => "reagent-guide"})
 
-      assert result.name == "component-guide"
+      assert result.name == "reagent-guide"
       assert result.format == "markdown"
       assert is_binary(result.content)
-      assert result.content =~ "Component Reference"
+      assert result.content == File.read!(Path.expand("../../../../reagent-guide.md", __DIR__))
     end
 
     test "get tincture-guide returns markdown content", %{ctx: ctx} do
@@ -1742,7 +1716,7 @@ defmodule Compendium.ProviderTest do
       assert result.content =~ "You are A.Q.U.A."
       # The brain and model of the crew member Aqua runs on.
       assert result.member == "claude-code"
-      assert result.catalyst_ref == "catalyst:moonmoon69.claude"
+      assert result.brain_ref == "r:moonmoon69.claude"
       assert result.model == "claude-opus-4-6"
     end
 
@@ -1751,7 +1725,7 @@ defmodule Compendium.ProviderTest do
         Provider.handle("aqua", ctx, %{"action" => "get", "name" => "explorer"})
 
       {:ok, soul} = Provider.handle("aqua", ctx, %{"action" => "get", "name" => "aqua"})
-      assert soul.tools == ["build.compile", "component.list"]
+      assert soul.tools == ["build.compile", "entry.list"]
 
       # A crew member has no prompt: nothing to show and no digest to edit.
       assert result == %{
@@ -1762,7 +1736,7 @@ defmodule Compendium.ProviderTest do
                description: "Research and web search",
                avoid: "Changing files",
                tools: soul.tools,
-               catalyst_ref: nil,
+               brain_ref: nil,
                program: nil,
                model: nil,
                options: %{},
@@ -1789,7 +1763,7 @@ defmodule Compendium.ProviderTest do
 
       {:ok, result} = Provider.handle("aqua", ctx, %{"action" => "get", "name" => "aqua"})
 
-      assert result.tools == ["component.list", "files.write"]
+      assert result.tools == ["entry.list", "files.write"]
       refute Map.has_key?(result, :tool_policy)
 
       # Every crew member is offered it.
@@ -1863,7 +1837,7 @@ defmodule Compendium.ProviderTest do
                })
 
       {:ok, result} = Provider.handle("aqua", ctx, %{"action" => "get", "name" => "explorer"})
-      assert result.tools == ["build.compile", "component.list", "execution.run"]
+      assert result.tools == ["build.compile", "entry.list", "execution.run"]
     end
 
     test "a crew file holding a policy is refused as damage, and a patch cannot reach it",
@@ -1890,7 +1864,7 @@ defmodule Compendium.ProviderTest do
          %{ctx: ctx} do
       # The arguments' shape is checked before any list is merged, so
       # entries the grammar admits are refused for being given both ways.
-      for patch <- [%{"tools_add" => ["files.read"]}, %{"tools_remove" => ["component.list"]}] do
+      for patch <- [%{"tools_add" => ["files.read"]}, %{"tools_remove" => ["entry.list"]}] do
         assert {:error,
                 {:invalid_argument, "Give tools, or tools_add and tools_remove, not both"}} =
                  Provider.handle(
@@ -1904,7 +1878,7 @@ defmodule Compendium.ProviderTest do
       end
 
       {:ok, result} = Provider.handle("aqua", ctx, %{"action" => "get", "name" => "aqua"})
-      assert result.tools == ["build.compile", "component.list"]
+      assert result.tools == ["build.compile", "entry.list"]
     end
 
     test "update accepts an action, the bare native_search and an outside server's tool",
@@ -2085,24 +2059,24 @@ defmodule Compendium.ProviderTest do
     end
   end
 
-  describe "component inspect - include_readme" do
+  describe "entry inspect - include_readme" do
     test "inspect with include_readme returns readme content", %{ctx: ctx} do
-      segments = ["components", "catalysts", "local", "readme-test", "1.0.0"]
       readme_content = "# Readme Test Component\n\nThis is the README."
-      manifest = %{"type" => "catalyst", "version" => "1.0.0", "name" => "readme-test"}
+      manifest = %{"version" => "1.0.0", "name" => "readme-test"}
 
-      Arca.Test.UnitFixtures.lay_unit!(ctx, segments, [
-        {"cyfr-manifest.json", Jason.encode!(manifest)},
-        {"catalyst.wasm", Cyfr.Test.Guests.wasm(:catalyst)},
-        {"README.md", readme_content}
-      ])
+      segments =
+        Arca.Test.UnitFixtures.tenant_component!(ctx, "r", "local", "readme-test", "1.0.0",
+          manifest: manifest,
+          wasm: @valid_wasm,
+          files: [{"README.md", readme_content}]
+        )
 
       {:ok, _} = Registry.register_from_arca(ctx, segments)
 
       {:ok, result} =
-        Provider.handle("component", ctx, %{
+        Provider.handle("entry", ctx, %{
           "action" => "inspect",
-          "reference" => "c:local.readme-test:1.0.0",
+          "reference" => "r:local.readme-test:1.0.0",
           "include_readme" => true
         })
 
@@ -2110,39 +2084,39 @@ defmodule Compendium.ProviderTest do
     end
 
     test "inspect without include_readme omits readme", %{ctx: ctx} do
-      segments = ["components", "catalysts", "local", "no-readme-flag", "1.0.0"]
-      manifest = %{"type" => "catalyst", "version" => "1.0.0", "name" => "no-readme-flag"}
+      manifest = %{"version" => "1.0.0", "name" => "no-readme-flag"}
 
-      Arca.Test.UnitFixtures.lay_unit!(ctx, segments, [
-        {"cyfr-manifest.json", Jason.encode!(manifest)},
-        {"catalyst.wasm", Cyfr.Test.Guests.wasm(:catalyst)},
-        {"README.md", "# Has README"}
-      ])
+      segments =
+        Arca.Test.UnitFixtures.tenant_component!(ctx, "r", "local", "no-readme-flag", "1.0.0",
+          manifest: manifest,
+          wasm: @valid_wasm,
+          files: [{"README.md", "# Has README"}]
+        )
 
       {:ok, _} = Registry.register_from_arca(ctx, segments)
 
       {:ok, result} =
-        Provider.handle("component", ctx, %{
+        Provider.handle("entry", ctx, %{
           "action" => "inspect",
-          "reference" => "c:local.no-readme-flag:1.0.0"
+          "reference" => "r:local.no-readme-flag:1.0.0"
         })
 
       refute Map.has_key?(result, "readme")
     end
 
     test "inspect with include_readme returns nil when no README", %{ctx: ctx} do
-      segments = ["components", "reagents", "local", "no-readme-file", "1.0.0"]
-      manifest = %{"type" => "reagent", "version" => "1.0.0", "name" => "no-readme-file"}
+      manifest = %{"version" => "1.0.0", "name" => "no-readme-file"}
 
-      Arca.Test.UnitFixtures.lay_unit!(ctx, segments, [
-        {"cyfr-manifest.json", Jason.encode!(manifest)},
-        {"reagent.wasm", @valid_wasm}
-      ])
+      segments =
+        Arca.Test.UnitFixtures.tenant_component!(ctx, "r", "local", "no-readme-file", "1.0.0",
+          manifest: manifest,
+          wasm: @valid_wasm
+        )
 
       {:ok, _} = Registry.register_from_arca(ctx, segments)
 
       {:ok, result} =
-        Provider.handle("component", ctx, %{
+        Provider.handle("entry", ctx, %{
           "action" => "inspect",
           "reference" => "r:local.no-readme-file:1.0.0",
           "include_readme" => true
@@ -2152,22 +2126,20 @@ defmodule Compendium.ProviderTest do
     end
   end
 
-  describe "component tool - status overview" do
+  describe "entry tool - status overview" do
     test "status without a reference answers the whole-athanor overview", %{ctx: ctx} do
-      segments = ["components", "reagents", "local", "ov-tool", "1.0.0"]
-
-      Arca.Test.UnitFixtures.lay_unit!(ctx, segments, [
-        {"cyfr-manifest.json",
-         Jason.encode!(%{"type" => "reagent", "version" => "1.0.0", "name" => "ov-tool"})},
-        {"reagent.wasm", @valid_wasm}
-      ])
+      segments =
+        Arca.Test.UnitFixtures.tenant_component!(ctx, "r", "local", "ov-tool", "1.0.0",
+          manifest: %{"version" => "1.0.0", "name" => "ov-tool"},
+          wasm: @valid_wasm
+        )
 
       {:ok, _} = Registry.register_from_arca(ctx, segments)
 
-      {:ok, %{components: components, counts: counts}} =
-        Provider.handle("component", ctx, %{"action" => "status"})
+      {:ok, %{entries: entries, counts: counts}} =
+        Provider.handle("entry", ctx, %{"action" => "status"})
 
-      entry = Enum.find(components, &(&1.reference =~ "ov-tool"))
+      entry = Enum.find(entries, &(&1.reference =~ "ov-tool"))
       assert entry.provenance == "user"
       assert entry.shipped_versions == []
       assert entry.superseded == false
@@ -2230,7 +2202,7 @@ defmodule Compendium.ProviderTest do
       by_name = Map.new(shipped.skills, &{&1.name, &1.description})
       assert by_name["cyfr:canvas"] =~ "canvas"
       assert by_name["cyfr:capability-acquisition"] =~ "registry"
-      assert by_name["cyfr:builder"] =~ "WASM component"
+      assert by_name["cyfr:builder"] =~ "reagent"
       assert by_name["cyfr:browser"] =~ "your own Chrome"
       refute Map.has_key?(shipped, :hint)
 
@@ -2381,7 +2353,7 @@ defmodule Compendium.ProviderTest do
           "name" => "cyfr:capability-acquisition"
         })
 
-      assert back.content =~ "component(action: \"search\""
+      assert back.content =~ "entry(action: \"search\""
 
       {:ok, _} =
         Provider.handle("aqua", ctx, %{
@@ -2556,33 +2528,35 @@ defmodule Compendium.ProviderTest do
   # Auto-pull Dependencies
   # ============================================================================
 
-  describe "component tool - pull with dependency auto-pull" do
-    defp setup_component_dir(_test_dir, type, name, version, manifest) do
-      segments = ["components", "#{type}s", "local", name, version]
-
-      Arca.Test.UnitFixtures.lay_unit!(Sanctum.TestContext.local(), segments, [
-        {"cyfr-manifest.json", Jason.encode!(manifest)},
-        {"#{type}.wasm", Cyfr.Test.Guests.wasm(type)}
-      ])
+  describe "entry tool - pull with dependency auto-pull" do
+    defp setup_component_dir(_test_dir, name, version, manifest) do
+      Arca.Test.UnitFixtures.tenant_component!(
+        Sanctum.TestContext.local(),
+        "r",
+        "local",
+        name,
+        version,
+        manifest: manifest,
+        wasm: @valid_wasm
+      )
     end
 
-    test "rejects pull of a local formula the server does not ship", %{
+    test "rejects pull of a registered local reagent the server does not ship", %{
       ctx: ctx,
       test_dir: test_dir
     } do
-      formula_dir =
-        setup_component_dir(test_dir, "formula", "test-formula", "0.1.0", %{
-          "type" => "formula",
+      dir =
+        setup_component_dir(test_dir, "test-registered", "0.1.0", %{
           "version" => "0.1.0",
-          "description" => "A test formula"
+          "description" => "A test reagent"
         })
 
-      {:ok, _} = Registry.register_from_arca(ctx, formula_dir)
+      {:ok, _} = Registry.register_from_arca(ctx, dir)
 
       {:error, msg} =
-        Provider.handle("component", ctx, %{
+        Provider.handle("entry", ctx, %{
           "action" => "pull",
-          "reference" => "formula:local.test-formula:0.1.0"
+          "reference" => "r:local.test-registered:0.1.0"
         })
 
       assert err_msg(msg) =~ "not a version the server ships"
@@ -2598,7 +2572,7 @@ defmodule Compendium.ProviderTest do
       restricted_ctx = %Context{
         user_id: "restricted_user",
         athanor_id: "ath_test",
-        permissions: MapSet.new([:component_read]),
+        permissions: MapSet.new([:entry_read]),
         scope: :athanor,
         auth_method: :api_key,
         authenticated: true
@@ -2607,26 +2581,26 @@ defmodule Compendium.ProviderTest do
       {:ok, restricted_ctx: restricted_ctx}
     end
 
-    test "component.create denied without :component_manage", %{restricted_ctx: restricted_ctx} do
+    test "entry.create denied without :entry_manage", %{restricted_ctx: restricted_ctx} do
       assert {:error,
-              %Prima.Refusal{stage: :admission, reason: {:missing_permission, :component_manage}}} =
-               Sanctum.Gate.call_external("component", restricted_ctx, %{
+              %Prima.Refusal{stage: :admission, reason: {:missing_permission, :entry_manage}}} =
+               Sanctum.Gate.call_external("entry", restricted_ctx, %{
                  "action" => "create",
                  "name" => "test-comp",
-                 "type" => "reagent"
+                 "kind" => "r"
                })
     end
 
-    test "component.push denied without :component_manage", %{restricted_ctx: restricted_ctx} do
+    test "entry.push denied without :entry_manage", %{restricted_ctx: restricted_ctx} do
       assert {:error,
-              %Prima.Refusal{stage: :admission, reason: {:missing_permission, :component_manage}}} =
-               Sanctum.Gate.call_external("component", restricted_ctx, %{
+              %Prima.Refusal{stage: :admission, reason: {:missing_permission, :entry_manage}}} =
+               Sanctum.Gate.call_external("entry", restricted_ctx, %{
                  "action" => "push",
-                 "reference" => "reagent:local.test:0.1.0"
+                 "reference" => "r:local.test:0.1.0"
                })
     end
 
-    test "component.push is a person's act — an API key with every permission is refused at the gate" do
+    test "entry.push is a person's act — an API key with every permission is refused at the gate" do
       key_ctx = %Context{
         user_id: "github|https://github.com|keyholder",
         athanor_id: "ath_test",
@@ -2644,22 +2618,22 @@ defmodule Compendium.ProviderTest do
                 class: :forbidden,
                 reason: {:consent_class_required, {:surface_not_permitted, :api_key}}
               } = refusal} =
-               Sanctum.Gate.call_external("component", key_ctx, %{
+               Sanctum.Gate.call_external("entry", key_ctx, %{
                  "action" => "push",
-                 "reference" => "reagent:local.test:0.1.0"
+                 "reference" => "r:local.test:0.1.0"
                })
 
       assert Sanctum.Refusals.render(refusal) =~ "interactive sign-in"
 
       # Discovery agrees with dispatch: the key is not shown the push.
-      refute "push" in visible_component_actions(key_ctx)
-      assert "search" in visible_component_actions(key_ctx)
+      refute "push" in visible_entry_actions(key_ctx)
+      assert "search" in visible_entry_actions(key_ctx)
     end
 
     # Deprecating and yanking speak for a publisher, as a push does: an API
     # key with every permission is refused at the gate, and discovery hides
     # both from it.
-    test "component.deprecate and component.yank are a person's acts — an API key is refused at the gate" do
+    test "entry.deprecate and entry.yank are a person's acts — an API key is refused at the gate" do
       key_ctx = %Context{
         user_id: "github|https://github.com|keyholder",
         athanor_id: "ath_test",
@@ -2676,31 +2650,31 @@ defmodule Compendium.ProviderTest do
                   class: :forbidden,
                   reason: {:consent_class_required, {:surface_not_permitted, :api_key}}
                 }} =
-                 Sanctum.Gate.call_external("component", key_ctx, %{
+                 Sanctum.Gate.call_external("entry", key_ctx, %{
                    "action" => action,
-                   "reference" => "reagent:alice.widget:1.0.0",
+                   "reference" => "r:alice.widget:1.0.0",
                    "reason" => "superseded"
                  }),
-               "component.#{action} admitted an API key"
+               "entry.#{action} admitted an API key"
 
-        refute action in visible_component_actions(key_ctx)
+        refute action in visible_entry_actions(key_ctx)
       end
     end
 
     # A signed-in person passes the gate and reaches the handler, which
     # asks for the namespace's push token.
-    test "component.deprecate and component.yank admit a signed-in person to the handler",
+    test "entry.deprecate and entry.yank admit a signed-in person to the handler",
          %{ctx: ctx} do
       ctx = %{ctx | origin: :interactive}
       assert ctx.auth_method == :session
 
       for action <- ~w(deprecate yank) do
-        assert action in visible_component_actions(ctx)
+        assert action in visible_entry_actions(ctx)
 
         assert {:error, reason} =
-                 Sanctum.Gate.call_external("component", ctx, %{
+                 Sanctum.Gate.call_external("entry", ctx, %{
                    "action" => action,
-                   "reference" => "reagent:alice.widget:1.0.0",
+                   "reference" => "r:alice.widget:1.0.0",
                    "reason" => "superseded"
                  })
 
@@ -2770,36 +2744,36 @@ defmodule Compendium.ProviderTest do
       end
     end
 
-    test "component.push is shown to and dispatched for a signed-in person", %{ctx: ctx} do
+    test "entry.push is shown to and dispatched for a signed-in person", %{ctx: ctx} do
       assert ctx.auth_method == :session
-      assert "push" in visible_component_actions(ctx)
+      assert "push" in visible_entry_actions(ctx)
 
       # Admitted: the handler runs and answers the domain's own refusal (no
       # claimed namespace), not the gate's.
       assert {:error, msg} =
-               Sanctum.Gate.call_external("component", ctx, %{
+               Sanctum.Gate.call_external("entry", ctx, %{
                  "action" => "push",
-                 "reference" => "c:local.my-tool:1.0.0"
+                 "reference" => "r:local.my-tool:1.0.0"
                })
 
       refute match?(%Prima.Refusal{stage: :admission}, msg)
       assert err_msg(msg) =~ "no name recorded here"
     end
 
-    test "component.register denied without :component_manage", %{restricted_ctx: restricted_ctx} do
+    test "entry.register denied without :entry_manage", %{restricted_ctx: restricted_ctx} do
       assert {:error,
-              %Prima.Refusal{stage: :admission, reason: {:missing_permission, :component_manage}}} =
-               Sanctum.Gate.call_external("component", restricted_ctx, %{
+              %Prima.Refusal{stage: :admission, reason: {:missing_permission, :entry_manage}}} =
+               Sanctum.Gate.call_external("entry", restricted_ctx, %{
                  "action" => "register"
                })
     end
 
-    test "component.delete denied without :component_manage", %{restricted_ctx: restricted_ctx} do
+    test "entry.delete denied without :entry_manage", %{restricted_ctx: restricted_ctx} do
       assert {:error,
-              %Prima.Refusal{stage: :admission, reason: {:missing_permission, :component_manage}}} =
-               Sanctum.Gate.call_external("component", restricted_ctx, %{
+              %Prima.Refusal{stage: :admission, reason: {:missing_permission, :entry_manage}}} =
+               Sanctum.Gate.call_external("entry", restricted_ctx, %{
                  "action" => "delete",
-                 "reference" => "reagent:local.test:0.1.0"
+                 "reference" => "r:local.test:0.1.0"
                })
     end
   end
@@ -2883,8 +2857,8 @@ defmodule Compendium.ProviderTest do
   # Providers answer typed reasons where the class is clear; the shared
   # renderer is the one spelling of every sentence, so assert through it.
   # Plain strings pass through unchanged.
-  # The component actions `ctx` is shown by `tools/list`.
-  defp visible_component_actions(ctx), do: visible_actions("component", ctx)
+  # The entry actions `ctx` is shown by `tools/list`.
+  defp visible_entry_actions(ctx), do: visible_actions("entry", ctx)
 
   defp visible_actions(tool, ctx) do
     {:ok, %{tools: tools}} = Sanctum.Gate.call_external("tools", ctx, %{"action" => "list"})
