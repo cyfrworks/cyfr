@@ -201,18 +201,21 @@ type run struct {
 	dropped  bool // the place no spawn named was dropped
 	attachBy time.Time
 	attached bool
-	exit     *protocol.Exited
-	stdout   uint64
-	failure  error // the run's own end, once it stopped or the keeper refused
-	stopped  bool  // its release was asked, or the keeper refused it once made
-	handLost bool  // a line was not taken: the client is gone
-	logged   bool  // a release not reported within releaseLog was logged
-	exitedAt time.Time
-	fedErr   error
-	fed      chan error
-	stopFeed context.CancelFunc
-	events   chan spawnEvent
-	stopPump context.CancelFunc
+	// attachedLate is a relay that attached only after the exit was heard,
+	// its connection open until the keeper's release is told.
+	attachedLate bool
+	exit         *protocol.Exited
+	stdout       uint64
+	failure      error // the run's own end, once it stopped or the keeper refused
+	stopped      bool  // its release was asked, or the keeper refused it once made
+	handLost     bool  // a line was not taken: the client is gone
+	logged       bool  // a release not reported within releaseLog was logged
+	exitedAt     time.Time
+	fedErr       error
+	fed          chan error
+	stopFeed     context.CancelFunc
+	events       chan spawnEvent
+	stopPump     context.CancelFunc
 }
 
 type spawnEvent struct {
@@ -301,12 +304,16 @@ func (r *run) wait() bool {
 		if attaching {
 			until = r.attachBy
 		}
-		// Once its exit is heard, the relay's connection has ended, or a
-		// relay that ended before its handshake is being read: no deadline
-		// ends the wait for the keeper's word that nothing of it is left.
-		exited := r.exit != nil
-		if exited {
+		// Once its exit is heard, the relay's connection has ended, or it
+		// has not attached: no deadline ends the wait for the keeper's word
+		// that nothing of it is left. A relay that attaches only after the
+		// exit is still read, and its reader stops at the deadline as one
+		// read before the exit (Locus.Keeper's releasing wait).
+		if r.exit != nil {
 			attaching = false
+		}
+		exited := r.exit != nil && !r.attachedLate
+		if exited {
 			until = r.exitedAt.Add(releaseLog)
 		}
 		timer := time.NewTimer(time.Until(until))
@@ -364,6 +371,7 @@ func (r *run) on(ev spawnEvent) bool {
 	switch e.Kind {
 	case keeperclient.EventAttached:
 		r.attached = true
+		r.attachedLate = r.exit != nil
 	case keeperclient.EventData:
 		r.data(e)
 		r.sp.Taken()
