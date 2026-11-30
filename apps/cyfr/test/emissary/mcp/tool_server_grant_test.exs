@@ -40,7 +40,7 @@ defmodule Emissary.MCP.ToolServerGrantTest do
   end
 
   defp authority_with_server(digest, server \\ "ghserver", patterns \\ ["issues.*"]) do
-    node = "formula:local.mcp-consumer"
+    node = "r:local.mcp-consumer"
 
     graph = %{
       "canonical" => "jcs-1",
@@ -212,7 +212,7 @@ defmodule Emissary.MCP.ToolServerGrantTest do
         Sanctum.TestContext.create_key(issuer, %{
           name: "consumer-only",
           scope: ["execute"],
-          tools: ["f:local.mcp-consumer"]
+          tools: ["r:local.mcp-consumer"]
         })
 
       {:ok, key} = Sanctum.Caller.establish({:api_key, raw}, client_ip: "127.0.0.1")
@@ -221,7 +221,7 @@ defmodule Emissary.MCP.ToolServerGrantTest do
 
     test "its root's granted outside dependency is admitted, though the key does not list it",
          %{key: key, digest: digest} do
-      assert Sanctum.ApiKey.admit_tool(key, {:component, "f:local.mcp-consumer:0.1.0"}) == :ok
+      assert Sanctum.ApiKey.admit_tool(key, {:component, "r:local.mcp-consumer:0.1.0"}) == :ok
 
       auth = authority_with_server(digest)
 

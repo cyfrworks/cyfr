@@ -28,8 +28,11 @@ defmodule Emissary.Web.WebhookController do
 
   A template naming `webhook` is refused here as at creation
   (`Sanctum.Webhook.decode_args_template/1`), so no template field stands
-  in for delivery data. A body that is not UTF-8 text is refused `400`
-  before any reagent runs. Which form a delivery takes is read from the
+  in for delivery data. A body that is not UTF-8 text never reaches here:
+  the only bodies a delivery's raw bytes are kept for are the ones the
+  endpoint's parsers read (`CyfrWeb.Plugs.RawBodyReader`), JSON decoded
+  strictly and form fields checked as UTF-8, which refuse any other `400`
+  before the signature is checked. Which form a delivery takes is read from the
   target's functions (`Compendium.inspect_component/2`) inside the
   delivery's task, so a target that cannot be read is a failed run.
 
@@ -120,18 +123,10 @@ defmodule Emissary.Web.WebhookController do
     # filter by athanor, and webhook lines are exactly the ones that need it.
     Prima.LoggerContext.set_from_context(ctx)
 
-    with {:text, true} <- {:text, is_binary(raw_body) and String.valid?(raw_body)},
-         {:ok, template} <- Webhook.decode_args_template(webhook.args_template) do
-      delivery = delivery(conn, raw_body, webhook, request_id)
-      run_logged_invoke(conn, ctx, request_id, webhook, {template, delivery})
-    else
-      {:text, false} ->
-        CyfrWeb.ApiError.send(
-          conn,
-          400,
-          {:invalid_argument, "A webhook delivery's body must be UTF-8 text"},
-          nil
-        )
+    case Webhook.decode_args_template(webhook.args_template) do
+      {:ok, template} ->
+        delivery = delivery(conn, raw_body, webhook, request_id)
+        run_logged_invoke(conn, ctx, request_id, webhook, {template, delivery})
 
       {:error, reason} ->
         Logger.error(
@@ -179,8 +174,8 @@ defmodule Emissary.Web.WebhookController do
         do: [name, value]
   end
 
-  # The call a delivery makes: the template's arguments, and the delivery
-  # as `webhook` when the target's function declares it.
+  # The call a delivery makes: the stored template's arguments, and the
+  # delivery as `webhook` when the target's function declares it.
   defp call(ctx, webhook, {template, delivery}) do
     with {:ok, entry} <- Compendium.inspect_component(ctx, webhook.target_ref) do
       args =
@@ -212,7 +207,7 @@ defmodule Emissary.Web.WebhookController do
 
   defp takes_delivery?(_no_functions, _name), do: false
 
-  defp run_logged_invoke(conn, ctx, request_id, webhook, delivery) do
+  defp run_logged_invoke(conn, ctx, request_id, webhook, request) do
     log_input = %{
       webhook_slug: webhook.slug,
       webhook_name: webhook.name,
@@ -266,7 +261,7 @@ defmodule Emissary.Web.WebhookController do
 
         Task.Supervisor.start_child(Emissary.Web.TaskSupervisor, fn ->
           Prima.LoggerContext.restore(logger_metadata)
-          run_in_task(ctx, webhook, delivery, telemetry_meta, start_time, claim)
+          run_in_task(ctx, webhook, request, telemetry_meta, start_time, claim)
         end)
       else
         {:error, :no_worker_for_target}
@@ -312,8 +307,8 @@ defmodule Emissary.Web.WebhookController do
   # target's functions or `Opus.run_root/5` answers `{:ok, _}` or
   # `{:error, _}`, or raises. The supervisor would log a crash otherwise,
   # but the decision would stay without a completion.
-  defp run_in_task(ctx, webhook, delivery, telemetry_meta, start_time, claim) do
-    outcome = run_and_audit(ctx, webhook, delivery, telemetry_meta, start_time)
+  defp run_in_task(ctx, webhook, request, telemetry_meta, start_time, claim) do
+    outcome = run_and_audit(ctx, webhook, request, telemetry_meta, start_time)
     settle_claim(claim, outcome)
   end
 
@@ -346,12 +341,12 @@ defmodule Emissary.Web.WebhookController do
     end
   end
 
-  defp run_and_audit(ctx, webhook, delivery, telemetry_meta, start_time) do
+  defp run_and_audit(ctx, webhook, request, telemetry_meta, start_time) do
     try do
       # A webhook fires under its bound profile's consent — the binding is
       # enforced at create/update and by the NOT NULL column.
       run_result =
-        with {:ok, call} <- call(ctx, webhook, delivery) do
+        with {:ok, call} <- call(ctx, webhook, request) do
           Opus.run_root(ctx, {:id, webhook.profile_id}, webhook.target_ref, call,
             class: :background,
             # The run's caller is the webhook's row, known here alone.

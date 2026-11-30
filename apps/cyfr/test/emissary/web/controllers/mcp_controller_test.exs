@@ -919,7 +919,7 @@ defmodule Emissary.Web.MCPControllerTest do
   describe "tool routing" do
     # An admitted call's row names the service that answered it.
     @tool_routing_cases [
-      {"component", "status", "compendium"},
+      {"entry", "status", "compendium"},
       {"build", "toolchains", "compendium"},
       {"retention", "get", "arca"},
       {"session", "whoami", "sanctum"},

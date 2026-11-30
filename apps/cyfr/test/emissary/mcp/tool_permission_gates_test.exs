@@ -51,7 +51,7 @@ defmodule Emissary.MCP.ToolPermissionGatesTest do
     end
   end
 
-  describe "registry identity mutations require :component_manage" do
+  describe "registry identity mutations require :entry_manage" do
     test "namespace/token/member mutations are denied for an execute-only context" do
       ctx = execute_only_ctx()
 
@@ -63,8 +63,8 @@ defmodule Emissary.MCP.ToolPermissionGatesTest do
                    "slug" => "someslug"
                  })
 
-        assert reason == {:missing_permission, :component_manage},
-               "expected component_manage denial for #{action}, got: #{inspect(reason)}"
+        assert reason == {:missing_permission, :entry_manage},
+               "expected entry_manage denial for #{action}, got: #{inspect(reason)}"
       end
     end
 

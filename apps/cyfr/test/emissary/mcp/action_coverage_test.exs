@@ -134,7 +134,7 @@ defmodule Emissary.MCP.ActionCoverageTest do
 
   # A root authority whose ingress edge grants exactly this action.
   defp granting(%Prima.Operation{tool: tool, action: action}) do
-    node = "formula:local.action-coverage"
+    node = "r:local.action-coverage"
 
     graph = %{
       "canonical" => "jcs-1",
