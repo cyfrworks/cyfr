@@ -507,7 +507,7 @@ defmodule Cyfr.DocsDriftTest do
   end
 
   # Check storage trees in the three compile-embedded operator guides.
-  @guides ~w(component-guide.md tincture-guide.md integration-guide.md)
+  @guides ~w(reagent-guide.md tincture-guide.md integration-guide.md)
 
   test "every guide that draws the athanor tree names every tenant root" do
     for guide <- @guides do
@@ -524,25 +524,25 @@ defmodule Cyfr.DocsDriftTest do
     end
   end
 
-  test "component-guide's manifest field table documents the closed key roster" do
-    source = SourceTree.read(Path.join(@repo_root, "component-guide.md"))
+  test "reagent-guide's manifest field table documents the closed key roster" do
+    source = SourceTree.read(Path.join(@repo_root, "reagent-guide.md"))
 
     for key <- Prima.Manifest.known_keys() do
       assert source =~ "| `#{key}` |",
              "manifest key `#{key}` (Prima.Manifest.known_keys/0) is missing " <>
-               "from component-guide.md's field table"
+               "from reagent-guide.md's field table"
     end
   end
 
-  # What a feed accepts is the envelope's data, held to the operation's
-  # result shape: a component author writes an operation's answer against
-  # this row, so the row itself says it.
-  test "component-guide's results row says a result shape describes the envelope's data" do
-    source = SourceTree.read(Path.join(@repo_root, "component-guide.md"))
+  # What a feed accepts is the function's result in its JSON form, held to
+  # the function's result shape: a reagent's author writes a function's
+  # result against this row, so the row itself says it.
+  test "reagent-guide's results row says a result shape describes the function's result" do
+    source = SourceTree.read(Path.join(@repo_root, "reagent-guide.md"))
 
     [_, section] =
       Regex.run(~r/^### Field Reference\n(.*?)(?=^#)/ms, source) ||
-        flunk("component-guide.md has no ### Field Reference section")
+        flunk("reagent-guide.md has no ### Field Reference section")
 
     assert [row] =
              for(
@@ -550,16 +550,11 @@ defmodule Cyfr.DocsDriftTest do
                String.starts_with?(line, "| `results` |"),
                do: line
              ),
-           "component-guide.md's field table has no single `results` row"
+           "reagent-guide.md's field table has no single `results` row"
 
     assert row =~ "| `results` | object | Optional |"
-    assert row =~ ~s(`results[operation]` describes the `data` of the operation's)
-    assert row =~ ~s(`{"status", "data"}` envelope)
-    assert row =~ "a feed accepts only a 2xx envelope whose data matches"
-
-    assert row =~
-             "An error envelope, a non-2xx status or an output that is not an envelope is " <>
-               "refused, for catalysts and formulas alike"
+    assert row =~ "`results[function]` describes the function's result in its JSON form"
+    assert row =~ "a feed accepts only a result that matches"
   end
 
   # ==========================================================================
@@ -1177,32 +1172,38 @@ defmodule Cyfr.DocsDriftTest do
         do: assert(readme =~ ~r/^\| `#{service}` \|/m, service)
   end
 
-  # What `describe` may answer, as `Aqua.Models` reads it, is what the
-  # guide documents for a catalyst author.
-  test "every field Aqua.Models reads from describe is in the component guide" do
+  # What `describe` may answer, as Aqua reads it (`Aqua.ModelChat`'s
+  # `description/1`, whose reading `Aqua.Models` sizes every request by),
+  # is what the guide documents for a model reagent's author, in WIT's own
+  # spelling.
+  test "every field Aqua reads from describe is in the reagent guide" do
+    [_, description] =
+      Regex.run(
+        ~r/^  def description\(%\{"ok" =>(.*?)^  def description\(/ms,
+        SourceTree.read(Path.join(@repo_root, "apps/cyfr/lib/aqua/model_chat.ex"))
+      ) || flunk("Aqua.ModelChat has no description/1 reading an ok result")
+
     read =
-      @repo_root
-      |> Path.join("apps/cyfr/lib/aqua/models.ex")
-      |> SourceTree.read()
-      |> then(&Regex.scan(~r/described\["([a-z_]+)"\]/, &1, capture: :all_but_first))
+      ~r/\b(?:ok|model)\["([a-z-]+)"\]/
+      |> Regex.scan(description, capture: :all_but_first)
       |> List.flatten()
       |> Enum.uniq()
 
-    assert "max_input_tokens" in read and "context_window" in read
+    assert "max-input-tokens" in read and "context-window" in read
 
-    guide = SourceTree.read(Path.join(@repo_root, "component-guide.md"))
+    guide = SourceTree.read(Path.join(@repo_root, "reagent-guide.md"))
 
     for field <- read do
       assert guide =~ "`#{field}`" or guide =~ ~s("#{field}"),
-             "component-guide.md does not document describe's #{field}"
+             "reagent-guide.md does not document describe's #{field}"
     end
   end
 
-  # The error types each HTTP interface answers a guest are the guest
-  # error vectors' `fetch_types`, which the runner's crate holds its
-  # imports, a refused pin's words among them, to: the component guide's
-  # fetch error line and its streaming error table name exactly them.
-  test "component-guide's HTTP error types are the guest error vectors' fetch_types" do
+  # The kinds an HTTP request's refusal carries are the guest error
+  # vectors' `fetch_types`, which the runner's crate holds its HTTP
+  # import, a refused pin's words among them, to: the reagent guide's
+  # refusal kinds line for `send` names exactly them.
+  test "reagent-guide's HTTP refusal kinds are the guest error vectors' fetch_types" do
     types =
       @repo_root
       |> Path.join("tests/fixtures/guest_error.json")
@@ -1210,76 +1211,48 @@ defmodule Cyfr.DocsDriftTest do
       |> Jason.decode!()
       |> Map.fetch!("fetch_types")
 
-    guide = SourceTree.read(Path.join(@repo_root, "component-guide.md"))
+    guide = SourceTree.read(Path.join(@repo_root, "reagent-guide.md"))
 
-    [_, fetch] =
-      Regex.run(~r/^### `cyfr:http\/fetch`.*?^Error: `\{"error": \{"type": "([a-z_|]+)"/ms, guide)
+    [section] =
+      Regex.run(~r/^### `cyfr:host\/http` — `send`\n.*?(?=^##)/ms, guide) ||
+        flunk("reagent-guide.md has no ### `cyfr:host/http` — `send` section")
 
-    assert Enum.sort(String.split(fetch, "|")) == Enum.sort(types["cyfr:http/fetch"])
+    [_, kinds] =
+      Regex.run(~r/^\*\*Refusal kinds:\*\* `([a-z_|]+)`$/m, section) ||
+        flunk("reagent-guide.md's `cyfr:host/http` section has no **Refusal kinds:** line")
 
-    [_, table] =
-      Regex.run(~r/^\*\*Streaming error types:\*\*\n\n(.*?)\n\n/ms, guide)
-
-    streaming = Regex.scan(~r/^\| `([a-z_]+)` \|/m, table, capture: :all_but_first)
-
-    [_, requests] =
-      Regex.run(~r/^\*\*Streaming error types:\*\*.*?^Request refusals: `([a-z_|]+)`/ms, guide)
-
-    assert Enum.sort(List.flatten(streaming) ++ String.split(requests, "|")) ==
-             Enum.sort(types["cyfr:http/streaming"])
+    assert Enum.sort(String.split(kinds, "|")) == Enum.sort(types)
   end
 
-  # The envelope a host function answers a guest's error with is the shared
-  # vectors' (`Prima.WitResponse`'s test reads the same file), wherever
-  # component-guide spells it: the Error: lines of `cyfr:http/fetch` and
-  # `cyfr:storage/files`, and the Invoke Error Types, whose table names the
-  # fallback's type and the member a setup_required error carries besides.
-  # The error types themselves are held to the vectors' fetch_types by the
-  # check above. The `model/chat@1` refusal, with its `provider`
-  # member, is a model catalyst's own result, not this envelope.
-  test "component-guide's error envelope and its fallback type are the guest error vectors'" do
+  # A host call that does not succeed reaches a guest as `cyfr:host/types`'
+  # `error`, a refusal record of kind, message and remediation. The
+  # reagent guide's Invoke Refusal Kinds table is the guest error vectors'
+  # invoke kinds (held by `Compendium.GuideProtocolDriftTest`); here, its
+  # row for the vectors' fallback kind and the remediation a setup_required
+  # refusal carries besides its sentence. A model reagent's `declined`,
+  # with its `provider` member, is its own result, not this refusal.
+  test "reagent-guide's invoke refusal fallback and remediation are the guest error vectors'" do
     vectors =
       @repo_root
       |> Path.join("tests/fixtures/guest_error.json")
       |> SourceTree.read()
       |> Jason.decode!()
 
-    %{"member" => member, "fields" => [type, message], "setup_member" => setup_member} =
-      vectors["envelope"]
+    %{"member" => member, "fields" => [type, _message]} = vectors["envelope"]
 
-    guide = SourceTree.read(Path.join(@repo_root, "component-guide.md"))
+    guide = SourceTree.read(Path.join(@repo_root, "reagent-guide.md"))
 
-    section = fn heading ->
-      case Regex.run(~r/^#{Regex.escape(heading)}.*?(?=^##)/ms, guide) do
-        [text] -> text
-        nil -> flunk("component-guide.md has no #{heading} section")
-      end
-    end
-
-    envelope = ~r/\{"#{member}": \{"#{type}": "[a-z_|.]+", "#{message}": "\.\.\."\}\}/
-
-    for heading <- ["### `cyfr:http/fetch`", "### `cyfr:storage/files`"] do
-      assert [[line]] =
-               Regex.scan(~r/^Error: `(.*)`/m, section.(heading), capture: :all_but_first),
-             "component-guide.md's #{heading} has no single Error: line"
-
-      assert line =~ ~r/\A#{envelope.source}\z/,
-             "component-guide.md's #{heading} spells an error as #{line}"
-    end
-
-    invoke = section.("### Invoke Error Types")
-
-    assert invoke =~
-             ~r/^Errors returned by `invoke::call`\/`invoke::spawn` as `#{envelope.source}`:$/m,
-           "component-guide.md's Invoke Error Types do not spell the vectors' envelope"
+    [invoke] =
+      Regex.run(~r/^#### Invoke Refusal Kinds\n.*?(?=^##)/ms, guide) ||
+        flunk("reagent-guide.md has no #### Invoke Refusal Kinds section")
 
     fallback = vectors["fallback"]["answer"][member][type]
 
     assert invoke =~ ~r/^\| `#{fallback}` \| A tool's result could not be encoded as JSON \|$/m,
-           "component-guide.md's Invoke Error Types have no #{fallback} row"
+           "reagent-guide.md's Invoke Refusal Kinds have no #{fallback} row"
 
-    assert invoke =~ ~r/^\| `setup_required` \| .* — includes `#{setup_member}` field \|$/m,
-           "component-guide.md's setup_required row does not name its #{setup_member} member"
+    assert invoke =~ ~r/^\| `setup_required` \| .* — includes `remediation` field \|$/m,
+           "reagent-guide.md's setup_required row does not name its remediation"
   end
 
   # Guide table rows that quote a refusal's sentence, each held to
@@ -1289,7 +1262,7 @@ defmodule Cyfr.DocsDriftTest do
   # A write into a version directory no committed revision names reaches a
   # storage guest as `storage_path_denied` with the `:no_unit` sentence
   # (`Opus.GuestStorage`); an in-chain call whose handler stopped once it
-  # may have acted reaches a formula as `uncertain` with the gate's
+  # may have acted reaches a reagent as `uncertain` with the gate's
   # sentence (`Sanctum.Dispatch.uncertain_message/2`, through
   # `Opus.Host.Children`).
   @quoted_refusals [
@@ -1298,8 +1271,8 @@ defmodule Cyfr.DocsDriftTest do
     {{:uncertain, Sanctum.Dispatch.uncertain_message("<name>", :crashed)}, "`uncertain`"}
   ]
 
-  test "component-guide's rows that quote a refusal hold its class and sentence" do
-    guide = SourceTree.read(Path.join(@repo_root, "component-guide.md"))
+  test "reagent-guide's rows that quote a refusal hold its class and sentence" do
+    guide = SourceTree.read(Path.join(@repo_root, "reagent-guide.md"))
 
     for {reason, cell} <- @quoted_refusals do
       %Prima.Refusal{class: class, message: message} = Prima.Refusal.classify(reason)
@@ -1309,12 +1282,12 @@ defmodule Cyfr.DocsDriftTest do
         Regex.scan(~r/^\| #{Regex.escape(cell)} \|(.*)\|$/m, guide, capture: :all_but_first)
 
       assert length(rows) == 1,
-             "component-guide.md has #{length(rows)} rows whose first cell is #{cell}, not one"
+             "reagent-guide.md has #{length(rows)} rows whose first cell is #{cell}, not one"
 
       [[row]] = rows
 
       assert row =~ ~s("#{message}"),
-             "component-guide.md's #{cell} row does not quote #{inspect(reason)}'s sentence"
+             "reagent-guide.md's #{cell} row does not quote #{inspect(reason)}'s sentence"
     end
   end
 
@@ -1663,24 +1636,24 @@ defmodule Cyfr.DocsDriftTest do
         do: assert(contract =~ "`#{field}`", "the delivery contract does not name #{field}")
   end
 
-  # component-guide's CLI-to-MCP table names, for each command, the tool
-  # and the actions a formula calls in its place: every pair is one the
+  # reagent-guide's CLI-to-MCP table names, for each command, the tool
+  # and the actions a reagent calls in its place: every pair is one the
   # catalog serves, and every argument the key-args column backquotes as a
   # bare name is one those actions declare or enumerate. A value it shows
   # in another shape (a flag, an answer's fields) is not an argument.
-  test "component-guide's CLI-to-MCP table names only operations the catalog serves" do
+  test "reagent-guide's CLI-to-MCP table names only operations the catalog serves" do
     rows =
-      guide_table("#### CLI → MCP Tool Reference", Path.join(@repo_root, "component-guide.md"))
+      guide_table("#### CLI → MCP Tool Reference", Path.join(@repo_root, "reagent-guide.md"))
 
     for [cli, tool, actions, args] <- rows do
       [tool] = backquoted(tool)
       operations = operations(tool)
       named = backquoted(actions)
-      assert named != [], "component-guide.md's row for #{cli} names no action"
+      assert named != [], "reagent-guide.md's row for #{cli} names no action"
 
       for action <- named do
         assert Map.has_key?(operations, action),
-               "component-guide.md maps #{cli} to #{tool}.#{action}, which the catalog does " <>
+               "reagent-guide.md maps #{cli} to #{tool}.#{action}, which the catalog does " <>
                  "not serve; #{tool} declares #{inspect(Enum.sort(Map.keys(operations)))}"
       end
 
@@ -1695,8 +1668,8 @@ defmodule Cyfr.DocsDriftTest do
 
       for name <- backquoted(asked), name =~ ~r/^[a-z_]+$/ do
         assert name in known,
-               "component-guide.md names `#{name}` for #{cli} (#{tool}.#{Enum.join(named, "/")}), " <>
-                 "which declares none such"
+               "reagent-guide.md names `#{name}` for #{cli} " <>
+                 "(#{tool}.#{Enum.join(named, "/")}), which declares none such"
       end
     end
   end
@@ -1856,135 +1829,87 @@ defmodule Cyfr.DocsDriftTest do
   defp split_keys(keys), do: keys |> String.split(",", trim: true) |> Enum.map(&String.trim/1)
 
   # ==========================================================================
-  # component-guide's WIT blocks
+  # reagent-guide's host functions and wit/host.wit
   # ==========================================================================
 
-  # A WIT text's package, its interfaces as name to the sorted function
-  # lines, and its worlds as name to {exports, imports}, comments dropped
-  # and whitespace collapsed.
-  defp wit(text) do
-    text =
-      text
-      |> String.replace(~r{//[^\n]*}, "")
-      |> String.replace(~r/\s+/, " ")
+  @host_wit Path.join(@repo_root, "wit/host.wit")
 
-    [_, package] = Regex.run(~r/package ([^;]+);/, text)
-
-    interfaces =
-      for [_, name, body] <- Regex.scan(~r/interface ([\w-]+) \{(.*?)\}/, text), into: %{} do
-        functions =
-          body
-          |> String.split(";", trim: true)
-          |> Enum.map(&String.trim/1)
-          |> Enum.reject(&(&1 == ""))
-
-        {name, Enum.sort(functions)}
-      end
-
-    worlds =
-      for [_, name, body] <- Regex.scan(~r/world ([\w-]+) \{(.*?)\}/, text), into: %{} do
-        items = body |> String.split(";", trim: true) |> Enum.map(&String.trim/1)
-        exports = for "export " <> item <- items, do: item
-        imports = for "import " <> item <- items, do: item
-        {name, {Enum.sort(exports), Enum.sort(imports)}}
-      end
-
-    %{package: package, interfaces: interfaces, worlds: worlds}
+  # The function lines of a WIT text, each trimmed: `name: async func(…);`.
+  defp function_lines(text) do
+    for [line] <-
+          Regex.scan(~r/^\s*(%?[a-z][a-z0-9-]*: (?:async )?func\(.*)$/m, text,
+            capture: :all_but_first
+          ),
+        do: String.trim(line)
   end
 
-  # The canonical world of each component type, by package.
-  defp canonical_wits do
-    for path <- Path.wildcard(Path.join(@repo_root, "wit/*/world.wit")), into: %{} do
-      wit = wit(SourceTree.read(path))
-      {wit.package, wit}
+  # wit/host.wit's interfaces, each by name to the names of the functions
+  # it declares. An interface's body runs to the brace that closes it at
+  # the start of a line; the records and variants inside it close indented.
+  defp host_interfaces do
+    for [name, body] <-
+          Regex.scan(~r/^interface ([\w-]+) \{\n(.*?)^\}/ms, SourceTree.read(@host_wit),
+            capture: :all_but_first
+          ),
+        into: %{} do
+      functions =
+        for line <- function_lines(body),
+            do: line |> String.split(":", parts: 2) |> hd() |> String.trim_leading("%")
+
+      {name, functions}
     end
   end
 
-  # The packages the worlds import, by package (`wit/<type>/deps/`).
-  defp imported_wits do
-    for path <- Path.wildcard(Path.join(@repo_root, "wit/*/deps/*/*.wit")), into: %{} do
-      wit = wit(SourceTree.read(path))
-      {wit.package, wit}
-    end
+  # The guide's Host Functions show every function of `cyfr:host` as
+  # wit/host.wit declares it; a block that declares a package of its own is
+  # a reagent's world, not CYFR's.
+  test "reagent-guide's host function lines are wit/host.wit's, each shown" do
+    guide = SourceTree.read(Path.join(@repo_root, "reagent-guide.md"))
+
+    [_, section] =
+      Regex.run(~r/^## Host Functions\n(.*?)(?=^## )/ms, guide) ||
+        flunk("reagent-guide.md has no ## Host Functions section")
+
+    shown =
+      for [block] <- Regex.scan(~r/^```wit\n(.*?)^```/ms, section, capture: :all_but_first),
+          not (block =~ ~r/^package /m),
+          line <- function_lines(block),
+          do: line
+
+    declared = function_lines(SourceTree.read(@host_wit))
+
+    # Guards against the scan quietly matching nothing.
+    assert declared != [], "the scan found no function in wit/host.wit"
+
+    assert shown -- declared == [],
+           "reagent-guide.md shows #{inspect(shown -- declared)}, which wit/host.wit " <>
+             "does not declare"
+
+    assert declared -- shown == [],
+           "reagent-guide.md does not show wit/host.wit's #{inspect(declared -- shown)}"
   end
 
-  test "component-guide's WIT blocks are the canonical worlds, a catalyst's imports a subset" do
-    guide = SourceTree.read(Path.join(@repo_root, "component-guide.md"))
-    canonical = canonical_wits()
-    imported = imported_wits()
-    blocks = Regex.scan(~r/^```wit\n(.*?)^```/ms, guide, capture: :all_but_first)
-
-    assert length(blocks) >= 3, "component-guide.md shows only #{length(blocks)} WIT blocks"
-
-    for [block] <- blocks do
-      shown = wit(block)
-
-      canon =
-        Map.get(canonical, shown.package) || Map.get(imported, shown.package) ||
-          flunk("component-guide.md shows package #{shown.package}, which wit/ does not declare")
-
-      for {name, functions} <- shown.interfaces do
-        assert Map.get(canon.interfaces, name) == functions,
-               "component-guide.md's #{shown.package} interface #{name} is #{inspect(functions)}; " <>
-                 "wit/ declares #{inspect(canon.interfaces[name])}"
-      end
-
-      for {name, {exports, imports}} <- shown.worlds do
-        {canon_exports, canon_imports} =
-          Map.get(canon.worlds, name) ||
-            flunk(
-              "component-guide.md shows world #{name}, which #{shown.package} does not declare"
-            )
-
-        assert exports == canon_exports, "world #{name} exports #{inspect(exports)}"
-
-        assert imports -- canon_imports == [],
-               "world #{name} imports #{inspect(imports -- canon_imports)}, which wit/ does not"
-
-        # Only a catalyst chooses its imports; every other world is shown whole.
-        unless shown.package =~ "catalyst",
-          do: assert(imports == canon_imports, "world #{name} is not shown whole")
-      end
-    end
-
-    # Every canonical world is shown at least once.
-    shown_packages = for [block] <- blocks, into: MapSet.new(), do: wit(block).package
-
-    assert MapSet.new(Map.keys(canonical)) ==
-             MapSet.difference(shown_packages, MapSet.new(Map.keys(imported)))
-  end
-
-  test "component-guide names every function of the invoke interface and of each host interface heading" do
-    guide = SourceTree.read(Path.join(@repo_root, "component-guide.md"))
-    formula = canonical_wits() |> Map.values() |> Enum.find(&(&1.package =~ "formula"))
-
-    invoke =
-      for function <- formula.interfaces["invoke"],
-          do: function |> String.split(":", parts: 2) |> hd()
-
-    [_, listed] = Regex.run(~r/The full `invoke` interface \(with (.*?)\)/, guide)
-    assert Enum.sort(backquoted(listed)) == Enum.sort(invoke)
-
-    # Each `### `cyfr:<package>/<interface>` — `<function>(…` heading names
-    # a function its interface declares.
-    deps =
-      for path <- Path.wildcard(Path.join(@repo_root, "wit/*/deps/*/*.wit")),
-          wit = wit(SourceTree.read(path)),
-          [package | _] = String.split(wit.package, "@"),
-          {interface, functions} <- wit.interfaces,
-          into: %{},
-          do: {"#{package}/#{interface}", Enum.map(functions, &hd(String.split(&1, ":")))}
+  # Each `### `cyfr:host/<interface>` — …` heading names an interface
+  # wit/host.wit declares, and backquotes only functions it declares.
+  test "reagent-guide's host interface headings name only what their interfaces declare" do
+    guide = SourceTree.read(Path.join(@repo_root, "reagent-guide.md"))
+    interfaces = host_interfaces()
 
     headings =
-      Regex.scan(~r/^### `(cyfr:[a-z]+\/[a-z-]+)` — `([a-z-]+)\(/m, guide,
-        capture: :all_but_first
-      )
+      Regex.scan(~r/^### `cyfr:host\/([a-z-]+)` — (.*)$/m, guide, capture: :all_but_first)
 
-    assert headings != []
+    # Guards against the scan quietly matching nothing.
+    assert Enum.any?(headings, fn [_interface, rest] -> backquoted(rest) != [] end)
 
-    for [interface, function] <- headings do
-      assert function in Map.get(deps, interface, []),
-             "component-guide.md heads #{interface} with #{function}, which it does not declare"
+    for [interface, rest] <- headings do
+      assert Map.has_key?(interfaces, interface),
+             "reagent-guide.md heads cyfr:host/#{interface}, which wit/host.wit does not declare"
+
+      for function <- backquoted(rest) do
+        assert function in interfaces[interface],
+               "reagent-guide.md heads cyfr:host/#{interface} with #{function}, which it " <>
+                 "does not declare"
+      end
     end
   end
 
@@ -2006,7 +1931,7 @@ defmodule Cyfr.DocsDriftTest do
   # and the arguments of each shell verb: the JavaScript names of what the
   # wire names.
   @sdk_requests %{
-    invoke: {"invoke", "ref, operation, args"},
+    invoke: {"invoke", "ref, function, args"},
     action: {"action", "name, args"}
   }
   @sdk_stream {"stream", "name, subject, onEvent"}
@@ -2166,18 +2091,20 @@ defmodule Cyfr.DocsDriftTest do
   # the word's plain sentence, the one `Prima.Glossary` holds, word for
   # word. A use is prose: a paragraph, a list item or a table row, with
   # fenced code, inline code, link targets and comments taken out, so a
-  # name in code (`cyfr:canvas`, a file tree) is none.
+  # name in code (`cyfr:canvas`, a file tree) is none. The Compendium is a
+  # name, so only its capitalised spelling is a use.
   @glossary_words %{
+    reagent: ~r/\breagents?\b/i,
     tincture: ~r/\btinctures?\b/i,
     canvas: ~r/\bcanvas(es)?\b/i,
-    scroll: ~r/\bscrolls?\b/i
+    scroll: ~r/\bscrolls?\b/i,
+    compendium: ~r/\bCompendium\b/
   }
 
-  # configuration-guide.md is the settings roster's render
-  # (`mix cyfr.gen.configuration_guide`): its rows are the roster's
-  # sentences, which the switch rewrites with the rest of its words, so its
-  # tincture waits for the switch.
-  @glossary_left_to_switch ~w(configuration-guide.md)
+  # Words the guides also use in other senses (a vault entry, a log entry,
+  # a tincture's entry page), so a use of them is no sign of the glossary's
+  # word: their sentences go with the Compendium's, in its paragraph.
+  @glossary_beside %{compendium: [:entry, :reference]}
 
   defp glossary_guides do
     [
@@ -2188,33 +2115,19 @@ defmodule Cyfr.DocsDriftTest do
   end
 
   test "each guide says its words first where it says their glossary sentences" do
-    guides = glossary_guides()
-    assert @glossary_left_to_switch -- guides == []
-
     unsaid =
-      for file <- guides -- @glossary_left_to_switch,
+      for file <- glossary_guides(),
           paragraphs = file |> then(&SourceTree.read(Path.join(@repo_root, &1))) |> paragraphs(),
           {word, use} <- @glossary_words,
           first = Enum.find(paragraphs, &Regex.match?(use, prose(&1))),
           first != nil,
-          not String.contains?(first, Prima.Glossary.sentence(word)),
-          do: {file, word}
+          said <- [word | Map.get(@glossary_beside, word, [])],
+          not String.contains?(first, Prima.Glossary.sentence(said)),
+          do: {file, said}
 
     assert unsaid == [],
-           "each of these guides first says the word in a paragraph without its sentence: " <>
-             inspect(unsaid)
-  end
-
-  test "the guide left to the switch still says a glossary word without its sentence" do
-    for file <- @glossary_left_to_switch do
-      paragraphs = file |> then(&SourceTree.read(Path.join(@repo_root, &1))) |> paragraphs()
-
-      assert Enum.any?(@glossary_words, fn {word, use} ->
-               first = Enum.find(paragraphs, &Regex.match?(use, prose(&1)))
-               first != nil and not String.contains?(first, Prima.Glossary.sentence(word))
-             end),
-             "#{file} now says its words with their sentences: take it off the roster"
-    end
+           "each of these guides lacks the named sentence in the paragraph that first says " <>
+             "its word: #{inspect(unsaid)}"
   end
 
   # A guide's paragraphs, each one line: its prose split at blank lines,
@@ -2309,7 +2222,7 @@ defmodule Cyfr.DocsDriftTest do
 
     # Who reaches the tool: the CLI, the API and a glass paired with the
     # person from outside, and the assistant from a run. No tincture
-    # declares it, a manifest of any type but an agent's may not name it,
+    # declares it, a manifest of any kind but an agent's may not name it,
     # and the shipped soul is offered it.
     %Prima.Operation{planes: planes} = Map.fetch!(operations("layout"), "edit")
 
@@ -2317,10 +2230,7 @@ defmodule Cyfr.DocsDriftTest do
            "layout.edit declares the planes #{inspect(planes)}; the guide names callers from " <>
              "outside and from a run, so say in it who reaches the tool"
 
-    manifest = %{
-      "type" => "tincture",
-      "tincture" => %{"frame" => %{}, "actions" => ["layout.edit"]}
-    }
+    manifest = %{"tincture" => %{"frame" => %{}, "actions" => ["layout.edit"]}}
 
     assert {:error, {:invalid_tincture, sentence}} = Compendium.tincture_declaration(manifest),
            "a tincture may declare layout.edit; say so in tincture-guide.md's " <>
@@ -2328,59 +2238,60 @@ defmodule Cyfr.DocsDriftTest do
 
     assert sentence =~ "layout.edit"
 
-    for type <- ["catalyst", "reagent", "formula", "tincture"] do
+    # A manifest's kind is its blocks' (`Prima.Manifest.kind/1`): a
+    # reagent's has neither a tincture block nor an agent block.
+    not_agents = [reagent: %{}, tincture: %{"tincture" => %{}}]
+
+    for {kind, blocks} <- not_agents do
       assert Prima.Manifest.Caps.validate(
-               %{"type" => type, "caps" => %{"tools" => ["layout.edit"]}},
+               Map.put(blocks, "caps", %{"tools" => ["layout.edit"]}),
                &Arca.Storage.valid_guest_path?/1
              ) == {:error, {:invalid_caps, {:agent_only_tool, "layout.edit"}}},
-             "a #{type}'s caps may name layout.edit; say so in tincture-guide.md's " <>
+             "a #{kind}'s caps may name layout.edit; say so in tincture-guide.md's " <>
                "layout paragraph"
     end
 
     assert :ok =
              Prima.Manifest.Caps.validate(
-               %{"type" => "agent", "caps" => %{"tools" => ["layout.edit"]}},
+               %{"agent" => %{}, "caps" => %{"tools" => ["layout.edit"]}},
                &Arca.Storage.valid_guest_path?/1
              )
 
     # A schedule's writes are an agent's alone too, as the tincture guide's
-    # refused actions and the component guide's `caps.tools` row say.
+    # refused actions and the reagent guide's `caps.tools` row say.
     for tool <- ["schedule.create", "schedule.update"] do
-      manifest = %{
-        "type" => "tincture",
-        "tincture" => %{"frame" => %{}, "actions" => [tool]}
-      }
+      manifest = %{"tincture" => %{"frame" => %{}, "actions" => [tool]}}
 
       assert {:error, {:invalid_tincture, sentence}} = Compendium.tincture_declaration(manifest),
              "a tincture may declare #{tool}; say so in tincture-guide.md's actions"
 
       assert sentence =~ tool
 
-      for type <- ["catalyst", "reagent", "formula", "tincture"] do
+      for {kind, blocks} <- not_agents do
         assert Prima.Manifest.Caps.validate(
-                 %{"type" => type, "caps" => %{"tools" => [tool]}},
+                 Map.put(blocks, "caps", %{"tools" => [tool]}),
                  &Arca.Storage.valid_guest_path?/1
                ) == {:error, {:invalid_caps, {:agent_only_tool, tool}}},
-               "a #{type}'s caps may name #{tool}; say so in component-guide.md"
+               "a #{kind}'s caps may name #{tool}; say so in reagent-guide.md"
       end
 
       assert :ok =
                Prima.Manifest.Caps.validate(
-                 %{"type" => "agent", "caps" => %{"tools" => [tool]}},
+                 %{"agent" => %{}, "caps" => %{"tools" => [tool]}},
                  &Arca.Storage.valid_guest_path?/1
                )
     end
 
     # Both guides state the whole agent-only set, from its one list.
-    component_guide = SourceTree.read(Path.join(@repo_root, "component-guide.md"))
+    reagent_guide = SourceTree.read(Path.join(@repo_root, "reagent-guide.md"))
 
     [tools_row] =
-      Regex.run(~r/^\| `tools` \|.*$/m, component_guide) ||
-        flunk("component-guide.md has no `tools` row")
+      Regex.run(~r/^\| `tools` \|.*$/m, reagent_guide) ||
+        flunk("reagent-guide.md has no `tools` row")
 
     [feed_paragraph] =
-      Regex.run(~r/^\*\*Binding a feed\.\*\*.*$/m, component_guide) ||
-        flunk("component-guide.md has no paragraph beginning \"**Binding a feed.**\"")
+      Regex.run(~r/^\*\*Binding a feed\.\*\*.*$/m, reagent_guide) ||
+        flunk("reagent-guide.md has no paragraph beginning \"**Binding a feed.**\"")
 
     [refused_actions] =
       Regex.run(~r/^- An action is an operation name.*$/m, guide) ||
@@ -2388,8 +2299,8 @@ defmodule Cyfr.DocsDriftTest do
 
     for tool <- Prima.Manifest.Caps.agent_only_tools(),
         {text, where} <- [
-          {tools_row, "component-guide.md's `tools` row"},
-          {feed_paragraph, "component-guide.md's feed-binding paragraph"},
+          {tools_row, "reagent-guide.md's `tools` row"},
+          {feed_paragraph, "reagent-guide.md's feed-binding paragraph"},
           {refused_actions, "tincture-guide.md's actions line"}
         ] do
       assert text =~ "`#{tool}`", "#{where} does not name the agent-only tool #{tool}"
@@ -2437,7 +2348,8 @@ defmodule Cyfr.DocsDriftTest do
     guide = SourceTree.read(Path.join(@repo_root, "tincture-guide.md"))
 
     assert guide =~ "`#{Compendium.Tincture.Rules.lockfile()}`"
-    assert guide =~ ~s({"operation": …, "params": …})
+    assert guide =~ "`function` the function's canonical name"
+    assert guide =~ "`args` its arguments by name in their JSON form"
     assert guide =~ "Referrer-Policy: no-referrer"
     assert guide =~ ~r/no proxy may log `\/_s\/` paths/i
   end

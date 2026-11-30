@@ -419,7 +419,7 @@ defmodule Cyfr.Providers.AttentionTest do
       assert removed?(left, ref, "resolved")
 
       for {stage, outcome} <- [expired: "expired", withdrawn: "withdrawn"] do
-        {run, ref} = Q.open!(ctx, component)
+        {run, ref} = Q.open!(ctx, reagent)
         assert_receive %Attention{kind: :question, id: ^ref}
         Q.end!(ctx, run, stage)
         assert_receive %Attention{kind: :removed} = left

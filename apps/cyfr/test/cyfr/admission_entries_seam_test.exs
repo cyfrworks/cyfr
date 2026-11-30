@@ -560,6 +560,7 @@ defmodule Cyfr.AdmissionEntriesSeamTest do
         name: unique("seam-schedule"),
         cron_expression: "0 * * * *",
         reference: reference,
+        input: ~s({"function":"api#run","args":{}}),
         resolved_reference: reference,
         profile_id: "prof_seam",
         next_run_at: DateTime.add(DateTime.utc_now(), -5, :second),
