@@ -254,8 +254,9 @@ defmodule Sanctum.Consent.Plan do
   that could not answer is that store unavailable, `{:unavailable,
   "Components"}` for the component's rows and its closure, `{:unavailable,
   "Consent profiles"}` for its profiles and head, `{:unavailable,
-  "Vault"}` for the entries and defaults a need is met from, and
-  `{:unavailable, "Shares"}` for the shares offered to the person;
+  "Vault"}` for the entries and defaults a need is met from,
+  `{:unavailable, "Tool servers"}` for the tool servers its head grants,
+  and `{:unavailable, "Shares"}` for the shares offered to the person;
   a source whose stored manifest does not decode is `{:corrupt,
   {:manifest, source_ref}}`; and a profile's head row that does not
   decode is `{:corrupt, {:profile, profile_id}}`, as a head whose policy
@@ -296,6 +297,8 @@ defmodule Sanctum.Consent.Plan do
          {:ok, asked} <- held_ask(ctx, stored, source_ref, {closure, closure_rows}),
          {:ok, head_narrowing} <- held_narrowing(stored, source_ref, asked),
          {:ok, shape_diff} <- held_shape_diff(ctx, stored, shape_digest, source_ref, asked),
+         servers = head_servers(stored, source_ref),
+         {:ok, chosen} <- chosen_servers(ctx, servers, {source_ref, manifest}),
          {:ok, plan_token} <-
            mint_token(ctx, shape_digest, profile_id, expected_revision) do
       # A head binding is read as the commit reads it (`Commit.head_place/2`),
@@ -309,7 +312,6 @@ defmodule Sanctum.Consent.Plan do
          }}
 
       head = head_facts(stored, reads)
-      chosen = chosen_servers(ctx, stored, {source_ref, manifest})
 
       {:ok,
        %{
@@ -327,7 +329,7 @@ defmodule Sanctum.Consent.Plan do
          unresolved: unresolved(closure),
          head_bindings: head.bindings,
          head_narrowing: head_narrowing,
-         head_tool_servers: head_tool_servers(stored, source_ref),
+         head_tool_servers: head_tool_servers(servers),
          head_decisions: head_decisions(stored, chosen),
          head_tool_servers_gone: head_tool_servers_gone(chosen),
          shape_diff: shape_diff,
@@ -1294,8 +1296,8 @@ defmodule Sanctum.Consent.Plan do
   # Each tool server the head grants, as its grant recorded it: what a
   # card compares the server asked for again with. A head that does not
   # read was refused by `held_narrowing/3`.
-  defp head_tool_servers(stored, source_ref) do
-    for server <- head_servers(stored, source_ref),
+  defp head_tool_servers(servers) do
+    for server <- servers,
         do: %{name: server.server_name, digest: server.server_digest, record: server.record}
   end
 
@@ -1325,24 +1327,51 @@ defmodule Sanctum.Consent.Plan do
   defp head_tool_servers_gone(nil), do: []
 
   # A component's head servers, split into those the athanor can still
-  # grant and those it cannot, read as the commit resolves a server
-  # (`Sanctum.Consent.Commit.resolve_tool_servers/2`): a server it holds
-  # under a configuration that digests. Nil for an agent source, whose
-  # servers no caller chooses.
-  defp chosen_servers(_ctx, :none, _source), do: nil
-
-  defp chosen_servers(ctx, stored, {source_ref, manifest}) do
+  # grant and those it cannot, by the read a commit verifies a server by
+  # (`held_server_digest/2`): gone when the athanor holds no such row or
+  # its configuration no longer digests; a read that failed refuses the
+  # plan, never reads as gone. Nil for an agent source, whose servers no
+  # caller chooses.
+  defp chosen_servers(ctx, servers, {source_ref, manifest}) do
     case declared_tool_servers(source_ref, manifest) do
-      nil -> stored |> head_servers(source_ref) |> Enum.split_with(&grantable?(ctx, &1))
-      _declared -> nil
+      nil -> split_servers(ctx, servers, {[], []})
+      _declared -> {:ok, nil}
     end
   end
 
-  defp grantable?(ctx, %{server_name: name}) do
-    match?(
-      {:ok, %{server_digest: digest, record: %{}}} when is_binary(digest),
-      Sanctum.Proxy.impl!().consent_candidate(ctx, name)
-    )
+  defp split_servers(_ctx, [], {kept, gone}), do: {:ok, {Enum.reverse(kept), Enum.reverse(gone)}}
+
+  defp split_servers(ctx, [server | rest], {kept, gone}) do
+    case held_server_digest(ctx, server.server_name) do
+      {:ok, _digest} ->
+        split_servers(ctx, rest, {[server | kept], gone})
+
+      {:error, absent} when absent in [:not_found, :undigestable] ->
+        split_servers(ctx, rest, {kept, [server | gone]})
+
+      {:error, outage} when outage in @outages ->
+        {:error, {:unavailable, "Tool servers"}}
+
+      {:error, reason} ->
+        {:error, reason}
+    end
+  end
+
+  @doc false
+  # The digest of the tool server `name` as the athanor holds it now,
+  # read by the actor's own row read: what a plan holds a head's server
+  # against and a commit verifies the server it pins by
+  # (`Sanctum.Consent.Commit`). `{:error, :not_found}` when the athanor
+  # holds no such row, `{:error, :undigestable}` when its configuration
+  # does not digest, and a read that failed is its own error.
+  @spec held_server_digest(Context.t(), String.t()) :: {:ok, String.t()} | {:error, term()}
+  def held_server_digest(ctx, name) do
+    with {:ok, row} <- Arca.McpServerStorage.get(Context.actor(ctx), name) do
+      case Sanctum.ToolServerDigest.from_server(row) do
+        {:ok, digest} -> {:ok, digest}
+        {:error, _invalid} -> {:error, :undigestable}
+      end
+    end
   end
 
   defp head_servers(:none, _source_ref), do: []

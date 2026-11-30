@@ -641,7 +641,18 @@ defmodule Sanctum.Consent.FlowTest do
           plan.head_decisions
         )
 
-      assert {:ok, %{profile_id: ^profile_id, revision: 2}} = tool_walk!(ctx, ref, again)
+      {:ok, shown} = Profile.handle(ctx, %{"action" => "preview", "decisions" => again})
+
+      assert {:ok, %{profile_id: ^profile_id, revision: 2}} =
+               Profile.handle(ctx, %{
+                 "action" => "commit",
+                 "decisions" => again,
+                 "plan_token" => plan.plan_token,
+                 "proof" => shown.proof,
+                 "commit_digest" => shown.commit_digest,
+                 "expected_consent_revision" => 1
+               })
+
       {:ok, renewed, []} = Arca.ConsentStorage.get_head(actor, profile_id)
 
       # The renewed revision is the one it renews, one revision on, every
@@ -662,7 +673,37 @@ defmodule Sanctum.Consent.FlowTest do
 
       assert Jason.decode!(renewed.resolved_policy) == without_gone
       assert renewed.blob_digest == Prima.Digest.sha256(renewed.resolved_policy)
+      assert renewed.commit_digest == shown.commit_digest
       assert renewed.commit_digest != before.commit_digest
+    end
+
+    @tag :capture_log
+    test "a head's tool server whose read fails refuses the plan, never reads as gone",
+         %{ctx: ctx} do
+      publish!(ctx, "flow-mcp-unread")
+      ref = "reagent:local.flow-mcp-unread"
+
+      {:ok, _server} =
+        Arca.McpServerStorage.insert(Sanctum.Context.actor(ctx), %{
+          cap: 0,
+          name: "unreadsrv",
+          url: "https://127.0.0.1:9/mcp",
+          config_json: Jason.encode!(%{"headers" => %{}, "timeout_ms" => 1_000})
+        })
+
+      held = %{
+        "ref" => ref,
+        "tool_servers" => [%{"server_name" => "unreadsrv", "tool_patterns" => ["issues.*"]}]
+      }
+
+      assert {:ok, %{revision: 1}} = tool_walk!(ctx, ref, held)
+
+      # The servers' store, gone from under the plan and back.
+      Arca.Repo.query!("ALTER TABLE mcp_servers RENAME TO mcp_servers_unavailable")
+      answer = Plan.plan(ctx, %{ref: ref})
+      Arca.Repo.query!("ALTER TABLE mcp_servers_unavailable RENAME TO mcp_servers")
+
+      assert answer == {:error, {:unavailable, "Tool servers"}}
     end
 
     test "an unknown server cannot be granted", %{ctx: ctx} do

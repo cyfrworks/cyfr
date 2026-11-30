@@ -2313,6 +2313,7 @@ defmodule PrismWeb.ConsentSheetComponentTest do
 
       assert Jason.decode!(renewed.resolved_policy) == without_gone
       assert renewed.blob_digest == Prima.Digest.sha256(renewed.resolved_policy)
+      assert renewed.commit_digest == subject.preview.commit_digest
       assert renewed.commit_digest != before.commit_digest
     end
   end
