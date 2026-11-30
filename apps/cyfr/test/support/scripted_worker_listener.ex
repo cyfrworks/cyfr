@@ -16,7 +16,7 @@ defmodule Cyfr.Test.ScriptedWorkerListener do
   base URL a `t:Prima.WorkerAPI.endpoint/0` names.
 
   A request is answered as the runtime's listener answers it
-  (`Locus.Runtime.WorkerListener`), checked before its body is read in
+  (the Go runtime's listener), checked before its body is read in
   the order `Prima.WorkerAuth` documents: the route (`404`); the
   service's dispatch key, without which it is addressed by nobody
   (`503` `unavailable`); exactly one `x-cyfr-auth` header, then the

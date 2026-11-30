@@ -1,16 +1,15 @@
 # syntax=docker/dockerfile:1.7-labs
 # The Locus container: the untrusted things CYFR runs, and nothing else.
-# One release serves three roles, each by its key and each as a process of
-# its own that cyfr-locus starts: holding LOCUS_RUNTIME_KEY it is the
-# runtime, the WASM runner and its worker service, reached by CYFR on its
-# own listener and reaching CYFR's host API over HTTP (Prima.WorkerAPI,
-# Prima.HostAPI); holding LOCUS_BUILDS_KEY it compiles components and
-# tinctures over the build wire (Prima.BuilderProtocol), sources in a
-# signed request and artifacts in its answer; holding LOCUS_BACKENDS_KEY it
-# runs the stdio MCP servers CYFR registers over the backends wire
-# (Prima.LocusBackends). A role process that holds the runtime's key holds
-# no other, and no role sees another's key, variables, processes, files,
-# port or spawns. The app image (Dockerfile) carries no compilers, engine
+# Three roles, each by its key and each as a process of its own that
+# cyfr-locus starts: holding LOCUS_RUNTIME_KEY, cyfr-locus's own `role
+# runtime` is the runtime, the WASM runner's worker service, reached by CYFR
+# on its own listener and reaching CYFR's host API over HTTP
+# (Prima.WorkerAPI, Prima.HostAPI); holding LOCUS_BUILDS_KEY the release
+# compiles components and tinctures over the build wire
+# (Prima.BuilderProtocol), sources in a signed request and artifacts in its
+# answer; holding LOCUS_BACKENDS_KEY it runs the stdio MCP servers CYFR
+# registers over the backends wire (Prima.LocusBackends). No role sees
+# another's key, variables, processes, files, port or spawns. The app image (Dockerfile) carries no compilers, engine
 # or backend; this one carries no endpoint of the product's, no database
 # and no tenant state, and the release holds only the shared contracts and
 # Locus (`mix release locus`). Compose runs it once as locus, behind its
@@ -456,8 +455,8 @@ COPY apps/codex/internal/apparmor/name /etc/cyfr/apparmor-profile
 # The container's health probe, each role whose key it holds (HEALTHCHECK).
 COPY --chmod=0755 apps/locus/health.sh /usr/local/bin/locus-health
 COPY --from=relbuilder /app/_build/prod/rel/locus ./
-# The WASM runner the runtime's service starts every runner as
-# (`Locus.Runtime.Settings.runner_command/0`).
+# The WASM runner the runtime's service starts every runner as (the Go
+# runtime's RunnerCommand).
 COPY --from=runner /out/cyfr-runner /usr/local/bin/cyfr-runner
 COPY LICENSE FAIR_SOURCE.md /app/
 COPY LICENSES/ /app/LICENSES/
@@ -504,9 +503,10 @@ HEALTHCHECK --interval=10s --timeout=3s --start-period=20s --retries=3 \
 # (docker-compose.yml's locus service). cyfr-locus starts a role process
 # for each `--role <name>:<uid>:<port>:<pool>[:private][:kept|:floor]`
 # whose key (LOCUS_<NAME>_KEY) is set: the runtime's, private, reaching
-# core's host API, whose runners the warm floor keeps; the builds'; and the
-# backends', whose programs keep their homes
-# under --kept-homes, each uid of 40001-49999 a person's disk's for its
-# life, shared by all that person's homes and given to no pool and to no
-# other person's disk.
-ENTRYPOINT ["cyfr-locus", "serve", "--role", "runtime:10011:4200:runner:private:floor", "--role", "builds:10012:4100:build", "--role", "backends:10013:4101:backends:kept", "--pool", "runner:30101-30108:relay", "--pool", "build:30001-30016:routed", "--pool", "backends:20001-20032:routed", "--home-root", "/var/lib/locus/homes", "--kept-homes", "/var/lib/locus/kept:40001-49999", "--guard", "/run/cyfr-guard-control/guard.sock", "--", "/app/bin/locus", "start"]
+# core's host API, whose runners the warm floor keeps, cyfr-locus's own
+# `role runtime` (--self-role); the builds'; and the backends', whose
+# programs keep their homes under --kept-homes, each uid of 40001-49999 a
+# person's disk's for its life, shared by all that person's homes and given
+# to no pool and to no other person's disk. The builds' and the backends'
+# run the release (the command after --).
+ENTRYPOINT ["cyfr-locus", "serve", "--role", "runtime:10011:4200:runner:private:floor", "--role", "builds:10012:4100:build", "--role", "backends:10013:4101:backends:kept", "--pool", "runner:30101-30108:relay", "--pool", "build:30001-30016:routed", "--pool", "backends:20001-20032:routed", "--home-root", "/var/lib/locus/homes", "--kept-homes", "/var/lib/locus/kept:40001-49999", "--guard", "/run/cyfr-guard-control/guard.sock", "--self-role", "runtime", "--", "/app/bin/locus", "start"]

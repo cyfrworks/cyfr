@@ -25,7 +25,7 @@ scrubbed, the container's CPU flat).
   processor over the window's own wall time, is at most one processor's at
   one and more than 1.5 at two, which children that never run at once
   cannot reach; a red prints this machine's load and processors.
-- Killing the service's VM ends every runner with it (cyfr-locus retires
+- Killing the runtime role ends every runner with it (cyfr-locus retires
   every spawn when its role's process dies), the keeper starts the runtime
   role again alone in the same container, and the new boot inherits
   nothing.
@@ -48,7 +48,7 @@ scrubbed, the container's CPU flat).
   of the pool's work (the service recreated with a work sized for the
   case), and a formula whose children, each within the memory the engine
   lets it have, hold more than the bound together in its runner ends with
-  that runner there, the sibling, the release and the container
+  that runner there, the sibling, the runtime role and the container
   untouched; without the `writable-cgroups=true` security option no runner
   starts at all (memory.py, whose cases these are). The runtime's report
   on the pool wire holds its runners alone, under its own pool key alone
@@ -104,7 +104,7 @@ scrubbed, the container's CPU flat).
   finds the link at its very end. A fetch naming a pin the control plane
   never granted is refused by the service's end of the relay; no process
   but the runner's own holds a runner's relay, so no shipped guest can
-  send one, and `apps/locus/test/locus/runtime/relay_test.exs` covers it.
+  send one, and the Go runtime's `TestAPinServesOneFetch` covers it.
 - What the runtime service holds of its runners' answers and fetches is
   held within its count (`service_bound`): a formula's six children, in its
   runner, ask for their artifacts, which the plane holds until all six have
@@ -113,11 +113,11 @@ scrubbed, the container's CPU flat).
   times the count. The service's memory group, read from inside the
   container as fast as a shell reads a file, holds at most
   `service_allowance/0` more after the release than at its most before it,
-  computed from the role table as stack.py reads it (`Prima.LocusRoles`,
-  `Locus.Output`'s table) and printed beside what it held whether it holds
+  computed from the role table as stack.py reads it (`Prima.LocusRoles`)
+  and printed beside what it held whether it holds
   or not;
   no out-of-memory event is counted in the group or the container, and
-  the release and container are untouched; each refusal reaches its
+  the runtime role and container are untouched; each refusal reaches its
   runner, which asks once more and is answered; every child, the formula
   and the page's reader complete, the page read to its very end.
 
@@ -143,18 +143,18 @@ import worker_auth as auth  # noqa: E402
 from control_plane import DROP, RESERVED_HEADERS, ZERO_AUTHORITY, ControlPlane, Raw  # noqa: E402
 from stack import (  # noqa: E402
     KEEPER_CAPS, POOL_FIRST, POOL_LAST, RELEASE, ROLE, ROOT, SERVICE, SERVICE_UID, SERVICE_USER, Stack, StatusSampler, expect, run,
-    wait_until,
+    runtime_role, wait_until,
 )
-from imagesuite import FLOOR_RUNNERS, read_output, run_name  # noqa: E402
+from imagesuite import FLOOR_RUNNERS, kill_role, read_output, required, run_name  # noqa: E402
 
 FIXTURES = {
-    "spin": os.path.join(ROOT, "apps", "locus", "test", "support", "runtime", "test_wasm", "spin.wasm"),
-    "echo": os.path.join(ROOT, "apps", "locus", "test", "support", "runtime", "test_wasm", "echo.wasm"),
+    "spin": os.path.join(ROOT, "tests", "wasm", "spin.wasm"),
+    "echo": os.path.join(ROOT, "tests", "wasm", "echo.wasm"),
     "stub": os.path.join(ROOT, "apps", "cyfr", "test", "support", "test_wasm", "step_stub", "step_stub.wasm"),
     "probe": os.path.join(ROOT, "apps", "cyfr", "test", "integration", "runtime", "support", "test_wasm", "nested_probe", "nested_probe.wasm"),
     "web": os.path.join(ROOT, "seed", "components", "catalysts", "local", "http", "1.1.5", "catalyst.wasm"),
-    "attached": os.path.join(ROOT, "apps", "locus", "test", "support", "runtime", "test_wasm", "hostile", "attached_header_probe.wasm"),
-    "vault": os.path.join(ROOT, "apps", "locus", "test", "support", "runtime", "test_wasm", "hostile", "vault_probe.wasm"),
+    "attached": os.path.join(ROOT, "tests", "wasm", "hostile", "attached_header_probe.wasm"),
+    "vault": os.path.join(ROOT, "tests", "wasm", "hostile", "vault_probe.wasm"),
 }
 REFS = {
     "spin": "reagent:local.spin:0.1.0",
@@ -237,12 +237,13 @@ BOOT_S = 60
 # answers and fetches, and what it holds beside it.
 MEMORY, SHARED = ROLE["memory"], RELEASE["memory"]
 SERVICE_BOUND = MEMORY["answering"]
-# The segments the VM's allocator keeps cached once they are freed, for
-# reuse, until a later check returns them (`+MMmcs`, ten by default), each
-# at most the base64 of the largest answer's frame, the largest binary the
-# service makes for a runner. The factor's share of the held bytes does
-# not cover them: under this burst the group rose 42 to 58 MiB, then 63
-# MiB, over idle with the count, more than that share.
+# The role table's slack for freed memory the service keeps for reuse
+# (`freed_segments_bytes`), beside the factor's share of the held bytes.
+# Its figure was measured on the Elixir service, ten freed segments of its
+# allocator, each at most the base64 of the largest answer's frame (under
+# this burst its group rose 42 to 58 MiB, then 63 MiB, over idle with the
+# count); the Go role is held to the same figures until they are measured
+# on it.
 SERVICE_SLACK = MEMORY["freed_segments_bytes"]
 # The service-bound case's burst: the children of one formula, in its
 # runner, each answered at once for its artifact with REFUSAL_BYTES, most
@@ -263,7 +264,7 @@ def service_allowance():
     copies at once, the piece each of the children's posters and the page's
     fetch reads ahead of the count, and the page's head as the HTTP client
     read it; beside them the kernel's queue of each runner's relay and the
-    freed segments the VM keeps. The runners' own frames, their calls and
+    freed memory the service keeps. The runners' own frames, their calls and
     credit, are small: the case fills no frame's assembly or keeper write
     past a few KiB.
     """
@@ -536,7 +537,7 @@ def closed_output(plane, attempt, what):
 def test_process_model(stack):
     procs = stack.processes()
     keeper = [p for p in procs if p["cmd"].startswith("cyfr-locus serve")]
-    service = [p for p in procs if p["uids"][0] == SERVICE_UID and "beam.smp" in p["cmd"]]
+    service = [p for p in procs if p["uids"][0] == SERVICE_UID and runtime_role(p["cmd"])]
     runners = stack.runner_processes()
     expect(len(keeper) == 1 and keeper[0]["uids"] == [0, 0, 0, 0] and keeper[0]["cap_eff"] == KEEPER_CAPS,
            "cyfr-locus runs as root holding exactly SETUID, SETGID and KILL", procs)
@@ -558,7 +559,11 @@ def dial(stack, pid, target):
     `unreachable`, `refused`, `connected` or `timeout`, and what curl said.
     A runner's namespace is entered from a privileged container of the
     image sharing the service container's processes: the service's own
-    seccomp profile denies setns, even to the observer."""
+    seccomp profile denies setns, even to the observer. It is a required
+    reading (`imagesuite.required`): curl ran and tried the address, and
+    met one of the four, a timeout by curl's own status for it (28);
+    anything else, an observer that could not enter the namespace among
+    it, fails the proof."""
     if pid:
         ran = run("docker", "run", "--rm", *run_name(f"{stack.project}-nsenter-{secrets.token_hex(4)}"),
                   "--privileged", "--pid", f"container:{stack.container}",
@@ -567,13 +572,20 @@ def dial(stack, pid, target):
     else:
         ran = stack.observe(f"curl -sv --max-time 3 http://{target}/ 2>&1")
     out = ran.stdout + ran.stderr
-    if "Network is unreachable" in out or "No route to host" in out:
-        return "unreachable", out
-    if "Connection refused" in out:
-        return "refused", out
-    if "Connected to" in out:
-        return "connected", out
-    return "timeout", out
+    if "Trying " not in out:
+        met = ""
+    elif "Network is unreachable" in out or "No route to host" in out:
+        met = "unreachable"
+    elif "Connection refused" in out:
+        met = "refused"
+    elif "Connected to" in out:
+        met = "connected"
+    else:
+        met = "timeout" if ran.returncode == 28 else ""
+    where = f"runner {pid}'s namespace" if pid else "the container's own"
+    required(met, "unreachable|refused|connected|timeout",
+             f"what a connect to {target} from {where} met (status {ran.returncode}: {out.strip()[-300:]!r})")
+    return met, out
 
 
 def test_runner_has_no_route(stack, plane):
@@ -587,10 +599,13 @@ def test_runner_has_no_route(stack, plane):
            "prerequisite: the image has nsenter, to enter a runner's namespace")
     # The runtime's role process is the private role: its route reaches
     # every private address, this machine's among them.
-    service = stack.service_beam_pid()
+    service = stack.service_pid()
+    expect(service is not None, "the runtime role's process is listed, to dial from its namespace", stack.processes())
     own, said = dial(stack, service, f"{gateway}:9")
     expect(own != "unreachable", f"from the runtime role's own namespace {gateway} has a route ({own})", said)
-    for runner in stack.runner_processes():
+    runners = stack.runner_processes()
+    expect(runners != [], "a runner is listed, to dial from its namespace", runners)
+    for runner in runners:
         for target in (f"{gateway}:9", "127.0.0.1:9", f"{gateway}:{plane.port}"):
             met, said = dial(stack, runner["pid"], target)
             expect(met == "unreachable", f"from runner uid {runner['uid']}'s namespace a connect to {target} fails: no route ({met})", said)
@@ -836,7 +851,7 @@ def test_relay_window(stack, plane):
 
 def test_service_bound(stack, plane):
     """Runners' host-call answers and a fetch asking at once for several times what the runtime service's count
-    holds (`Locus.Output`, 2.9's runtime bound) are each held within it: the service's group stays within its
+    holds (`Prima.LocusRoles`' runtime bound) are each held within it: the service's group stays within its
     idle use and the bound's worth, nothing is killed, every answer reaches its runner and the fetch completes."""
     gateway = stack.host_gateway()
     origin = Origin(plane.host)
@@ -887,7 +902,7 @@ def test_service_bound(stack, plane):
     sampler = memory.GroupSampler(stack.container, memory.KEEPER_GROUP)
     try:
         container_before = memory.container_memory(stack)
-        release_before = memory.release_identity(stack)
+        role_before = memory.role_identity(stack)
         restarts_before = stack.container_state()["restarts"]
         sampler.start()
         expect(stack.start(formula)[1] == {"v": 3, "ok": True},
@@ -941,8 +956,8 @@ def test_service_bound(stack, plane):
     expect(events and events[0] == events[-1] and container_after["events_local"] == container_before["events_local"],
            "nothing was killed: neither the service's group nor the container counted an out-of-memory event",
            {"group": [events[0], events[-1]] if events else [], "container": [container_before, container_after]})
-    expect(memory.release_identity(stack) == release_before and stack.container_state()["restarts"] == restarts_before,
-           "the service's release and its container were not touched")
+    expect(memory.role_identity(stack) == role_before and stack.container_state()["restarts"] == restarts_before,
+           "the runtime role and its container were not touched")
 
 
 def test_spinning_guest_killed_at_bound(stack, plane):
@@ -1117,8 +1132,8 @@ def test_service_death(stack, plane):
     others = [r for r in stack.runner_processes() if r["runner"] != runner["runner"]]
     old_boot, old_homes = stack.boot, stack.homes()
     state = stack.container_state()
-    beam = stack.service_beam_pid()
-    expect(beam is not None, f"the service's VM is pid {beam}", stack.processes())
+    role = stack.service_pid()
+    expect(role is not None, f"the runtime role is pid {role}", stack.processes())
 
     # From the kill until the restarted service answers, the processes are
     # listed from the host (Stack.host_processes).
@@ -1126,7 +1141,7 @@ def test_service_death(stack, plane):
         return not any(uid in p["uids"] for p in stack.host_processes())
 
     t_kill = time.time()
-    stack.exec(f"kill -9 {beam}")
+    kill_role(stack, role, "detection: the runtime role killed")
     t_cut = plane.elapsed()
     # The keeper retires its spawns one after another, so the busy runner
     # being gone does not yet say the others are: the wait is for all.
@@ -1134,13 +1149,14 @@ def test_service_death(stack, plane):
     gone = wait_until(lambda: all(host_gone(uid) for uid in uids) and time.time(), LOST_GRACE_S + 10,
                       "every runner's process to be gone")
     expect(all(host_gone(uid) for uid in uids),
-           f"detection: every runner was retired {ms(gone - t_kill)} ms after the service's VM died (cyfr-locus's lost grace is {LOST_GRACE_S} s)",
+           f"detection: every runner was retired {ms(gone - t_kill)} ms after the runtime role died (cyfr-locus's lost grace is {LOST_GRACE_S} s)",
            stack.runner_processes())
 
     # The keeper starts the role again alone, in the same container.
-    again = wait_until(lambda: (lambda pid: pid if pid not in (None, beam) else None)(stack.service_beam_pid()), 60,
+    again = wait_until(lambda: (lambda pid: pid if pid not in (None, role) else None)(stack.service_pid()), 60,
                        "the runtime role to start again")
     stack.wait_listener()
+    required(stack.boot, r"boot_[0-9a-f-]+", "the new boot")
     expect(stack.boot != old_boot and stack.container_state()["restarts"] == state["restarts"],
            f"detection: the runtime role started again alone (pid {again}), a new boot ({stack.boot}) in the same container",
            stack.container_state())
@@ -1153,6 +1169,7 @@ def test_service_death(stack, plane):
            and [r for r in plane.seen("runner_exited") if r["t"] > t_cut] == [],
            "settlement: nothing of the old boot reached the control plane after it died", plane.seen())
     fresh = stack.runner_processes()
+    expect(len(fresh) >= FLOOR_RUNNERS, f"cleanup: the new boot's floor of {FLOOR_RUNNERS} runner(s) is listed", fresh)
     expect(sorted(stack.homes()) == sorted(os.path.basename(r["home"]) for r in fresh) and not set(old_homes) & set(stack.homes()),
            "cleanup: the home root holds only the new boot's fresh homes", {"before": old_homes, "after": stack.homes()})
     expect({r["runner"] for r in fresh}.isdisjoint({runner["runner"]} | {o["runner"] for o in others}),
@@ -1264,7 +1281,7 @@ def test_abandoned_stream(stack, plane):
     expect(all(any(wanted in line for line in logs.splitlines()) for wanted in uncertain),
            f"detection: the runner answered each of the {len(STUB_EVENTS)} emits uncertain",
            [line for line in logs.splitlines() if attempt["execution_id"] in line][-10:])
-    expect(sampler.max_of("tainted") >= 1 or gone,
+    expect(sampler.max_of("tainted") >= 1,
            f"detection: the runner was tainted (at most {sampler.max_of('tainted')} counted at once) and ended {ms(gone - complete['at'])} ms after the attempt closed",
            samples[-5:])
     output = complete["args"]["outcome"]["output"]

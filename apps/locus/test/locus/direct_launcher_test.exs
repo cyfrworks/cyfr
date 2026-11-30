@@ -12,14 +12,12 @@ defmodule Locus.DirectLauncherTest do
   long-lived process for its owner: stdin as it is sent, stdout and
   stderr apart, a signal, a release with a grace, the exit and the
   release, the last; an owner that dies has the process group killed and
-  its home removed. As the runtime's keeper (`Locus.DirectLauncher.Runner`)
-  it ends a runner's whole process group, the leader and everything it
-  started: at once on a release with no grace, after the grace for what
-  ignores the term signal, and when the process that spawned the runner
-  ends without releasing it. A stderr reader waiting on a fifo no process
-  opened ends when its home is removed, and one stranded there, which
-  that removal does not wake, is stopped on every path a runner ends by:
-  its release, its own exit, its owner's death and the janitor's end.
+  its home removed. A release ends the process's whole group, the leader
+  and everything it started: at once with no grace, and after the grace
+  for what ignores the term signal. A stderr reader waiting on a fifo no
+  process opened ends when its home is removed, and one stranded there,
+  which that removal does not wake, is stopped on every path a process
+  ends by: its release, its own exit and its owner's death.
   """
 
   use ExUnit.Case, async: true
@@ -285,64 +283,37 @@ defmodule Locus.DirectLauncherTest do
     end
   end
 
-  describe "a runner, through the runtime's face" do
-    alias Locus.DirectLauncher.Runner
-
-    setup do
-      unless Process.whereis(Runner), do: start_supervised!(Runner)
-      :ok
-    end
-
+  describe "a long-lived process's end" do
     test "a release with no grace kills the leader and the child it started" do
-      {channel, leader, child} = spawn_family!()
+      {handle, leader, child} = spawn_family!()
       assert running?(leader) and running?(child)
 
-      :ok = Runner.release(channel, 0)
+      :ok = DirectLauncher.release([], handle, 0)
 
       assert_gone([leader, child])
 
-      assert {:exited, {:signal, "SIGKILL"}, nil} =
-               event_until(channel, &match?({:exited, _, _}, &1))
+      assert {:exited, nil, "SIGKILL", nil} =
+               event_until(handle, &match?({:exited, _, _, _}, &1))
 
-      assert :released = event_until(channel, &(&1 == :released))
+      assert :released = event_until(handle, &(&1 == :released))
     end
 
     test "a release with a grace kills what ignored the term signal once the grace is over" do
-      {channel, leader, child} = spawn_family!(ignore_term: true)
+      {handle, leader, child} = spawn_family!(ignore_term: true)
       assert running?(leader) and running?(child)
 
-      :ok = Runner.release(channel, 200)
+      :ok = DirectLauncher.release([], handle, 200)
 
       assert_gone([leader, child])
     end
 
-    test "a runner whose spawning process ends unreleased is reaped, child and all" do
-      test = self()
-
-      owner =
-        spawn(fn ->
-          send(test, {:family, spawn_family!()})
-
-          receive do
-            :exit -> :ok
-          end
-        end)
-
-      assert_receive {:family, {_channel, leader, child}}, 10_000
-      assert running?(leader) and running?(child)
-
-      send(owner, :exit)
-
-      assert_gone([leader, child])
-    end
-
-    # A runner whose stderr reader is stranded (`strand_reader: true`): the
-    # reader waits in its open of a fifo the runner never opens and the
-    # home's removal does not wake, so only the reader's stop ends it. The
-    # runner's handle and the reader's OS pid.
-    defp stranded!(script, janitor \\ Runner) do
-      spec = %{argv: ["/bin/sh", "-c", script], env: %{}, pool: "runner", control: true}
-      {:ok, handle} = DirectLauncher.spawn([janitor: janitor, strand_reader: true], spec)
+    # A process whose stderr reader is stranded (`strand_reader: true`):
+    # the reader waits in its open of a fifo the process never opens and
+    # the home's removal does not wake, so only the reader's stop ends it.
+    # The process's handle and the reader's OS pid.
+    defp stranded!(script) do
+      spec = %{argv: ["/bin/sh", "-c", script], env: %{}, pool: "backends"}
+      {:ok, handle} = DirectLauncher.spawn([strand_reader: true], spec)
       reader = "/bin/cat " <> Path.join(handle.home, "stderr")
       wait_until(fn -> readers(reader) != [] end, 10_000)
       [os_pid] = readers(reader)
@@ -373,16 +344,16 @@ defmodule Locus.DirectLauncherTest do
         {DirectLauncher, ^ref, :released} -> :ok
         {DirectLauncher, ^ref, _event} -> released!(%{ref: ref})
       after
-        10_000 -> flunk("the runner was never released")
+        10_000 -> flunk("the process was never released")
       end
     end
 
     defp reader_gone!(os_pid) do
       wait_until(fn -> not running?(os_pid) end, 10_000)
-      refute running?(os_pid), "the stderr reader #{os_pid} outlived its runner"
+      refute running?(os_pid), "the stderr reader #{os_pid} outlived its process"
     end
 
-    test "a stranded stderr reader of a released runner is stopped" do
+    test "a stranded stderr reader of a released process is stopped" do
       {handle, reader} = stranded!("exec sleep 30")
 
       :ok = DirectLauncher.release([], handle, 0)
@@ -391,14 +362,14 @@ defmodule Locus.DirectLauncherTest do
       reader_gone!(reader)
     end
 
-    test "a stranded stderr reader of a runner that ended on its own is stopped" do
+    test "a stranded stderr reader of a process that ended on its own is stopped" do
       {handle, reader} = stranded!("sleep 0.5; exit 0")
 
       released!(handle)
       reader_gone!(reader)
     end
 
-    test "a stranded stderr reader of a runner whose owner died is stopped" do
+    test "a stranded stderr reader of a process whose owner died is stopped" do
       test = self()
 
       owner =
@@ -414,42 +385,9 @@ defmodule Locus.DirectLauncherTest do
       reader_gone!(reader)
     end
 
-    test "the janitor forgets a reader that has ended, so its pid is never signalled" do
-      {:ok, janitor} = GenServer.start(Runner, [])
-      on_exit(fn -> if Process.alive?(janitor), do: GenServer.stop(janitor) end)
-
-      # The runner closes its stderr and runs on: its reader reads the end
-      # and exits while the runner is still held.
-      spec = %{
-        argv: ["/bin/sh", "-c", "exec 2>&-; sleep 30"],
-        env: %{},
-        pool: "runner",
-        control: true
-      }
-
-      {:ok, handle} = DirectLauncher.spawn([janitor: janitor], spec)
-      child = handle.server
-
-      wait_until(fn -> :sys.get_state(janitor).runners[child].reader_os_pid == nil end, 10_000)
-      assert running?(handle.pid)
-
-      :ok = DirectLauncher.release([], handle, 0)
-      released!(handle)
-    end
-
-    test "a stranded stderr reader is stopped by the janitor's end" do
-      {:ok, janitor} = GenServer.start(Runner, [])
-      {handle, reader} = stranded!("exec sleep 30", janitor)
-
-      :ok = GenServer.stop(janitor)
-
-      assert_gone([handle.pid])
-      reader_gone!(reader)
-    end
-
-    # A home as a runner's lays it out, and a reader of its fifo as the
-    # launcher starts one, with no runner ever opening the fifo to write:
-    # the reader waits in its open, which is where a runner ended before
+    # A home as a process's lays it out, and a reader of its fifo as the
+    # launcher starts one, with no process ever opening the fifo to write:
+    # the reader waits in its open, which is where a process ended before
     # its shell opened the fifo leaves it. Whatever the test leaves, the
     # reader is killed and seen gone, then the home removed, when it ends.
     defp stranded_reader! do
@@ -477,7 +415,7 @@ defmodule Locus.DirectLauncherTest do
       {home, reader, os_pid}
     end
 
-    test "a reader waiting on a fifo no runner opened ends when the home is removed" do
+    test "a reader waiting on a fifo no process opened ends when the home is removed" do
       {home, reader, os_pid} = stranded_reader!()
       assert running?(os_pid)
 

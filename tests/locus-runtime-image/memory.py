@@ -31,7 +31,7 @@ runner starts.
   every child's; the runner is tainted and never assigned again; its uid
   holds no process, its home is scrubbed and its group is gone; the
   container's memory returns; a sibling runner busy meanwhile keeps its
-  process and completes; the release is not touched; and when the uid is
+  process and completes; the runtime role is not touched; and when the uid is
   next given to a runner, that runner has a home and a group of its own,
   which the ended one left nothing in.
 - `pool`: the service serves the runtime role's report on the pool wire
@@ -91,7 +91,7 @@ PROBE_REF = "formula:local.nested-probe:0.1.0"
 HOG = os.path.join(HERE, "hog.wasm")
 HOG_REF = "catalyst:local.hog:0.1.0"
 HOG_DIGESTS = {
-    "hog.wat": "sha256:552e815e288d973f5cfe9c5180b1980944cf1c1c3d3861e2a8304aa6647a5fa2",
+    "hog.wat": "sha256:62ce8643cfb36cf8f6bdc2ea09b499877d2a43670d124d02d900b9399f9cc4f0",
     "hog.wasm": "sha256:da93712793bd4ae639d3c8d15fcffe160f1a4ba2ab3f5dd0a7a363b6fc3d1a03",
 }
 # What one child holds once every page is touched: all the linear memory
@@ -113,7 +113,7 @@ def children_for(bound):
     whatever else the runner holds is the margin by which they pass it, however little another architecture gives it."""
     return -(-bound // CHILD_BYTES)
 
-ECHO = os.path.join(ROOT, "apps", "locus", "test", "support", "runtime", "test_wasm", "echo.wasm")
+ECHO = os.path.join(ROOT, "tests", "wasm", "echo.wasm")
 ECHO_REF = "reagent:local.echo:0.1.0"
 SEED = os.path.join(ROOT, "seed", "components")
 CHAT_FIXTURE = os.path.join(ROOT, "apps", "cyfr", "test", "support", "test_wasm", "chat_fixture", "chat_fixture.wasm")
@@ -207,14 +207,14 @@ def oom_killed_flag(stack):
     return json.loads(run("docker", "inspect", "--format", "{{json .State.OOMKilled}}", stack.container).stdout)
 
 
-def release_identity(stack):
-    """The service's VM as its pid and the kernel's start time for it: a restarted release changes it."""
-    pid = stack.service_beam_pid()
+def role_identity(stack):
+    """The runtime role's process as its pid and the kernel's start time for it: a restarted role changes it."""
+    pid = stack.service_pid()
     if pid is None:
-        sys.exit("FAIL: no service VM is listed, so its identity cannot be read")
-    started = imagesuite.read_output(stack.exec(f"cut -d' ' -f22 /proc/{pid}/stat"), "the service VM's start time").strip()
+        sys.exit("FAIL: no runtime role is listed, so its identity cannot be read")
+    started = imagesuite.read_output(stack.exec(f"cut -d' ' -f22 /proc/{pid}/stat"), "the runtime role's start time").strip()
     if not started:
-        sys.exit(f"FAIL: the service VM {pid} has no start time")
+        sys.exit(f"FAIL: the runtime role {pid} has no start time")
     return (pid, started)
 
 
@@ -483,7 +483,7 @@ def bound_case(stack, plane, bound, count, sibling, release_sibling, sibling_run
            f"call of theirs came from runner {runner['runner']}, and the service holds the formula's attempt and all of theirs",
            {"attempts": stack.attempts(), "children": [plane.seen(None, k["execution_id"]) for k in kids]})
     before = container_memory(stack)
-    release_before = release_identity(stack)
+    role_before = role_identity(stack)
     state_before = stack.container_state()
     flag_before = oom_killed_flag(stack)
     ready = read_group(stack, runner["uid"])
@@ -533,7 +533,7 @@ def bound_case(stack, plane, bound, count, sibling, release_sibling, sibling_run
     expect(any(ended_line in line for line in logs.splitlines()),
            "detection: the keeper reported the runner ended at its own bound (memory cap, from the group's own "
            "counters), and the service logged it", [line for line in logs.splitlines() if "memory" in line][-10:])
-    expect(all(ready["current"] < g["current"] < bound for _, _, g in holding)
+    expect(holding != [] and all(ready["current"] < g["current"] < bound for _, _, g in holding)
            and all(a["current"] < b["current"] for (_, _, a), (_, _, b) in zip(holding, holding[1:])),
            f"detection: each child's pages were charged to the runner's own group, which grew with each child that held "
            f"its memory and stayed under the bound until child {n_last} took its own", [ready] + [g for _, _, g in holding])
@@ -585,8 +585,8 @@ def bound_case(stack, plane, bound, count, sibling, release_sibling, sibling_run
     expect(after["current"] <= before["current"] + 32 * MIB,
            f"cleanup: the container's memory returned: {mib(before['current'])} before, {mib(sampler.container_peak())} at its peak, "
            f"{mib(after['current'])} after", [before, after])
-    expect(release_identity(stack) == release_before and stack.container_state()["restarts"] == state_before["restarts"],
-           "cleanup: the release and the container were not touched", [release_before, release_identity(stack)])
+    expect(role_identity(stack) == role_before and stack.container_state()["restarts"] == state_before["restarts"],
+           "cleanup: the runtime role and the container were not touched", [role_before, role_identity(stack)])
     # Docker reads the flag from the container's memory.events, which counts
     # a kill in any group below it: a runner ended at its own bound sets it
     # though the container's limit and its release were never touched.

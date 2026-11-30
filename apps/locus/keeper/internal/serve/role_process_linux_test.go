@@ -91,7 +91,9 @@ func newRuntimeRole(t *testing.T, reach string) *runtimeRole {
 		k.s.accounts[uid] = Account{UID: uid, GID: uid, Name: strconv.Itoa(uid)}
 	}
 	k.s.cfg.Pools = append(k.s.cfg.Pools, spec)
-	rs := RoleSpec{Name: "runtime", UID: testRoleUID, Port: 4300, Pool: spec.Name, Floor: true}
+	// A self role, as the image's command line makes it: the keeper's own
+	// executable runs it as `role runtime`, with no command after --.
+	rs := RoleSpec{Name: "runtime", UID: testRoleUID, Port: 4300, Pool: spec.Name, Floor: true, Self: true}
 	r := &role{spec: rs, pool: spec, account: Account{UID: rs.UID, GID: rs.UID, Name: rs.User()},
 		runDir: filepath.Join(k.s.runRoot, rs.Name), homeRoot: k.homes}
 	if r.groups, r.leaf, err = tree.Role(rs.Name, 0, rs.Floor); err != nil {
@@ -103,7 +105,7 @@ func newRuntimeRole(t *testing.T, reach string) *runtimeRole {
 	}
 	t.Setenv(rs.KeyEnv(), strings.Repeat("ab", 32))
 	t.Setenv("LOCUS_RUNTIME_HOST_API_URL", "http://cyfr-1:4300")
-	k.s.cfg.Command = []string{k.s.self, "role", "runtime"}
+	k.s.cfg.Command = nil
 	rr := &runtimeRole{keeper: k, r: r, log: log, running: make(chan struct{})}
 	c, err := k.s.startRole(r)
 	if err != nil {

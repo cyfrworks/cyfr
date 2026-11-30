@@ -40,8 +40,8 @@ defmodule Locus.Launcher do
   `:released`, the last, or until `{:error, :channel_lost}`, after which
   the launcher says nothing more of it and nothing here knows it gone. An
   owner that dies has its process released with no grace. The owner
-  answers each event carrying the process's bytes (its stdout, stderr,
-  control or relay bytes) with `c:taken/1` once it has taken them: a
+  answers each event carrying the process's bytes (its stdout or stderr
+  bytes) with `c:taken/1` once it has taken them: a
   launcher that holds the process's output tells it no more bytes until
   the owner has taken every one it was told, so the process's writes wait
   behind its owner rather than in memory.
@@ -79,31 +79,13 @@ defmodule Locus.Launcher do
   refuses it for room (`{:no_memory, held}`) after its room's wait, so a
   caller waits for the answer `place_wait_ms/0`, and every wait of a
   start that holds one outlasts it. `c:drop/2` frees one no spawn
-  named, after a preparation that failed or a waiter that left;
-  `c:assign/4` gives one another kind, athanor and subject, answering once
-  the keeper has applied it, or `{:launcher_unavailable, :timeout}` once
-  the instant its caller waits until passes, after which its answer, however
-  late, is no one's and whose the place is cannot be known. A spec names
-  its place, which its spawn takes: the place is free once nothing of
+  named, after a preparation that failed or a waiter that left. A spec
+  names its place, which its spawn takes: the place is free once nothing of
   the process is left. `c:measure/2` answers a place's last reading, whose
   the place is and how old the reading is, or an error where none is
   known: no reading is ever a zero, and no caller waits for a read.
   `c:pool_stats/2` answers the pool's size, its free uids and its
   quarantined ones.
-
-  A spec with `control: true` asks for a process whose control channel is
-  carried beside its stdio, as a runner of the runtime has one, whose
-  space, its pool's, has its relay as its only way out. Such a process is
-  answered as soon as it is
-  asked for, its spawn id, uid and pid following as the first event, and
-  its owner hears `t:control_event/0` in place of `t:event/0`: among them
-  `{:give_way, place}`, the keeper's ask, unasked for, that the idle
-  runner of its place be released, which the owner of a place no spawn
-  has named yet hears too, as `{launcher_module, {:place, place},
-  {:give_way, place}}`.
-  `c:send_control/2` writes to its control channel, holding what it is
-  sent until the process attaches; `c:send_relay/2` writes to its relay
-  from any process, and `c:close_relay/1` ends the relay.
 
   `Locus.Executor.executor/0` names the implementation a node uses:
   `Locus.Keeper` where cyfr-locus runs, and the test environment's
@@ -113,7 +95,7 @@ defmodule Locus.Launcher do
   @typedoc """
   Whose a place is: its kind, and its athanor and subject where it has
   them; a session's place may name its athanor's ceiling there,
-  `athanor_max_bytes` (`Prima.KeeperProtocol`), which an assign does not.
+  `athanor_max_bytes` (`Prima.KeeperProtocol`).
   """
   @type whose :: %{
           required(:kind) => Prima.KeeperProtocol.kind(),
@@ -123,18 +105,16 @@ defmodule Locus.Launcher do
         }
 
   @typedoc """
-  What a process is started with: its place, `control` where it has a
-  control channel, a program's kept `home` with its bound and
-  `pty`, `hosts`, the only hosts it may reach where its row names them, and
-  `packs`, the person's pack generation its space binds read only at
-  `/run/cyfr/scrolls` where its program loads packs.
+  What a process is started with: its place, a program's kept `home`
+  with its bound and `pty`, `hosts`, the only hosts it may reach where
+  its row names them, and `packs`, the person's pack generation its space
+  binds read only at `/run/cyfr/scrolls` where its program loads packs.
   """
   @type spec :: %{
           required(:argv) => [String.t(), ...],
           required(:env) => %{optional(String.t()) => String.t()},
           required(:place) => String.t(),
           required(:pool) => String.t(),
-          optional(:control) => boolean(),
           optional(:home) => String.t(),
           optional(:home_max_bytes) => pos_integer(),
           optional(:pty) => %{rows: pos_integer(), cols: pos_integer()},
@@ -170,36 +150,6 @@ defmodule Locus.Launcher do
           | {:stderr, binary()}
           | {:exited, integer() | nil, String.t() | nil, Prima.KeeperProtocol.memory_end()}
           | {:error, :channel_lost}
-          | :released
-
-  @typedoc """
-  What the owner of a process with a control channel hears of it: its
-  spawn id, uid and pid (nil where the launcher gives none), or the
-  launcher's refusal, no process of it having run, with the spawn id its
-  `:released` follows under where the launcher made something of it
-  first; its relay attached;
-  bytes of its control channel, of its relay and of its stdout and
-  stderr as they arrive; the control channel's and the relay's end, each
-  once; its leader's end and what memory limit killed it; a
-  relay that broke the frame codec or a channel lost; and its release,
-  the last. The bytes of its control channel, its relay, its stdout and
-  its stderr and its leader's end arrive in no defined order.
-  """
-  @type control_event ::
-          {:spawned, String.t() | nil, non_neg_integer() | nil, non_neg_integer() | nil}
-          | {:refused, String.t()}
-          | {:refused, String.t(), String.t()}
-          | :attached
-          | {:control, binary()}
-          | :control_closed
-          | {:relay, binary()}
-          | :relay_closed
-          | {:stdout, binary()}
-          | {:stderr, binary()}
-          | {:exited, {:status, integer()} | {:signal, String.t()},
-             Prima.KeeperProtocol.memory_end()}
-          | {:error, :relay_protocol | :channel_lost}
-          | {:give_way, String.t()}
           | :released
 
   @typedoc "A pool's uids: all of them, the free ones and the quarantined ones."
@@ -257,13 +207,6 @@ defmodule Locus.Launcher do
   @doc "Free the place no spawn named."
   @callback drop(GenServer.server() | keyword(), String.t()) :: :ok
 
-  @doc """
-  Give the place another kind, athanor and subject: `:ok` once the keeper
-  has applied it, an error once `until` (monotonic milliseconds) passes.
-  """
-  @callback assign(GenServer.server() | keyword(), String.t(), whose(), until :: integer()) ::
-              :ok | {:error, error()}
-
   @doc "The place's last reading and whose it is; an error where none is known, never a zero."
   @callback measure(GenServer.server() | keyword(), String.t()) ::
               {:ok, Prima.KeeperProtocol.reading()} | {:error, error()}
@@ -312,15 +255,6 @@ defmodule Locus.Launcher do
               binary()
             ) :: {:ok, :taken | :held} | {:error, error()}
 
-  @doc "Write `data` to the control channel of a process started with `control: true`."
-  @callback send_control(handle(), iodata()) :: :ok | {:error, term()}
-
-  @doc "Write `data` to the relay of a process started with `control: true`."
-  @callback send_relay(handle(), iodata()) :: :ok | {:error, term()}
-
-  @doc "End the relay of a process started with `control: true`: nothing more is written to it."
-  @callback close_relay(handle()) :: :ok
-
   @doc "Whether a process of `tag` is held (`:pending`), or none is and none will start (`:none`)."
   @callback fence(GenServer.server() | keyword(), term()) :: :none | :pending | {:error, error()}
 
@@ -340,10 +274,7 @@ defmodule Locus.Launcher do
   @spec place_wait_ms() :: pos_integer()
   def place_wait_ms, do: Prima.LocusPool.room_wait_ms() + @place_margin_ms
 
-  @optional_callbacks send_control: 2,
-                      send_relay: 2,
-                      close_relay: 1,
-                      home_ensure: 3,
+  @optional_callbacks home_ensure: 3,
                       home_measure: 2,
                       home_reset: 2,
                       home_retire: 2,

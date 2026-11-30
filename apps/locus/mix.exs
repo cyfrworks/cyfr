@@ -15,7 +15,6 @@ defmodule Locus.MixProject do
       elixir: "~> 1.19",
       elixirc_paths: elixirc_paths(Mix.env()),
       start_permanent: Mix.env() == :prod,
-      aliases: aliases(),
       deps: deps()
     ]
   end
@@ -34,28 +33,17 @@ defmodule Locus.MixProject do
   # The test build runs its builds and backends without cyfr-locus
   # through `Locus.DirectLauncher`, which isolates and bounds nothing and
   # is compiled from `test/support` alone (`Locus.Executor.direct_launcher/0`).
-  # Every other build names no launcher and compiles none. The runtime's
-  # direct keeper is named by the test configuration alone (`config :locus,
-  # :runtime` in the umbrella's `config/test.exs` and this app's
-  # `config/config.exs`), since a configured `:runtime` keyword replaces a
-  # default given here whole.
+  # Every other build names no launcher and compiles none.
   defp env(:test), do: [direct_launcher: Locus.DirectLauncher]
   defp env(_env), do: []
 
-  # The suite starts the application itself (`test/test_helper.exs`), once
-  # it has given the worker service the credentials its scripted host
-  # verifies.
-  defp aliases, do: [test: ["test --no-start"]]
-
   # Every role of the release: the shared contracts, each role's own
-  # listener, the runtime's client of CYFR's host API (`req`), and nothing
-  # of the control plane (`Cyfr.Boundaries` keeps it so). It reads no
-  # `.env` file: the `locus` release takes every role's settings from its
-  # process environment alone (`config/locus_runtime.exs`).
+  # listener, and nothing of the control plane (`Cyfr.Boundaries` keeps it
+  # so). It reads no `.env` file: the `locus` release takes every role's
+  # settings from its process environment alone (`config/locus_runtime.exs`).
   defp deps do
     [
       {:jason, "~> 1.4"},
-      {:req, "~> 0.5"},
       {:plug, "~> 1.16"},
       {:bandit, "~> 1.5"},
       {:prima, in_umbrella: true}

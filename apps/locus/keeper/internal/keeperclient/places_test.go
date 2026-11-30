@@ -15,9 +15,7 @@ import (
 	"github.com/cyfr/locus/keeper/internal/protocol"
 )
 
-// Places, asks and tokens against a peer keeper, as the Elixir client's
-// were held against a fake one (keeper_test.exs "places against the fake
-// keeper", keeper_channel_test.exs).
+// Places, asks and tokens against a peer keeper.
 
 // placeAsync asks for the place id and answers it on the channel returned.
 func placeAsync(c *Client, ctx context.Context, id string) <-chan placeAnswer {
@@ -72,7 +70,7 @@ func placed(t *testing.T, c *Client, p *peer, id string) *Place {
 }
 
 // A place refused for room is the keeper's no_memory, carrying what held
-// the pool (keeper_test.exs:2063, keeper_channel_test.exs:531).
+// the pool.
 func TestAPlaceRefusedForRoomCarriesWhatHeldThePool(t *testing.T) {
 	c, p, _ := newPeer(t)
 	answered := placeAsync(c, context.Background(), "pl-1")
@@ -87,7 +85,7 @@ func TestAPlaceRefusedForRoomCarriesWhatHeldThePool(t *testing.T) {
 }
 
 // A place of an id the client follows, a place's or a request's, is refused
-// unasked (keeper_test.exs:2142).
+// unasked.
 func TestAPlaceOfAnIDTheClientFollowsIsRefusedUnasked(t *testing.T) {
 	c, p, _ := newPeer(t)
 	placed(t, c, p, "pl-1")
@@ -105,8 +103,7 @@ func TestAPlaceOfAnIDTheClientFollowsIsRefusedUnasked(t *testing.T) {
 }
 
 // Drop sends the keeper's drop of a place no spawn named, and sends nothing
-// for one a spawn named, which the spawn's release frees
-// (keeper_test.exs:2286).
+// for one a spawn named, which the spawn's release frees.
 func TestDropFreesAPlaceNoSpawnNamedAndLeavesOneASpawnNamed(t *testing.T) {
 	c, p, _ := newPeer(t)
 	placed(t, c, p, "pl-2")
@@ -124,7 +121,7 @@ func TestDropFreesAPlaceNoSpawnNamedAndLeavesOneASpawnNamed(t *testing.T) {
 }
 
 // A place whose caller stopped waiting before it was answered is dropped,
-// and the keeper's late answer reaches no one (keeper_test.exs:2238).
+// and the keeper's late answer reaches no one.
 func TestAPlaceWhoseCallerStoppedWaitingIsDropped(t *testing.T) {
 	c, p, _ := newPeer(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
@@ -142,8 +139,8 @@ func TestAPlaceWhoseCallerStoppedWaitingIsDropped(t *testing.T) {
 	lateAnswerReachesNoOne(t, c, p, "pl-3")
 }
 
-// A drop of a place still waiting for the keeper answers it dropped, as the
-// Elixir client does, and the keeper's late `placed` is taken by no one.
+// A drop of a place still waiting for the keeper answers it dropped, and the
+// keeper's late `placed` is taken by no one.
 func TestADropWhileAPlaceWaitsAnswersItDropped(t *testing.T) {
 	c, p, _ := newPeer(t)
 	answered := placeAsync(c, context.Background(), "pl-9")
@@ -165,7 +162,7 @@ func TestADropWhileAPlaceWaitsAnswersItDropped(t *testing.T) {
 
 // A give_way reaches the place's own GiveWay while no spawn has named it,
 // then the spawn that named it, and is logged for a place the client does
-// not follow (keeper_test.exs:2109, keeper_channel_test.exs:498).
+// not follow.
 func TestAGiveWayReachesWhoeverFollowsItsPlace(t *testing.T) {
 	c, p, log := newPeer(t)
 	pl := placed(t, c, p, "pl-1")
@@ -195,7 +192,7 @@ func TestAGiveWayReachesWhoeverFollowsItsPlace(t *testing.T) {
 }
 
 // A second spawn naming a place a spawn holds, which the keeper refuses,
-// leaves the place's give_way to the first (keeper_test.exs:2132).
+// leaves the place's give_way to the first.
 func TestASecondSpawnNamingAPlaceLeavesItsGiveWayToTheFirst(t *testing.T) {
 	c, p, _ := newPeer(t)
 	placed(t, c, p, "pl-1")
@@ -217,7 +214,7 @@ func TestASecondSpawnNamingAPlaceLeavesItsGiveWayToTheFirst(t *testing.T) {
 
 // An ask whose caller has stopped waiting before it is written is not
 // written, and one unanswered by its instant is answered so, its late
-// answer reaching no one (keeper_test.exs:2305, :2332).
+// answer reaching no one.
 func TestAnAskPastItsInstantIsNotSentAndAnUnansweredOneIsForgotten(t *testing.T) {
 	c, p, _ := newPeer(t)
 	gone, cancel := context.WithCancel(context.Background())
@@ -246,8 +243,7 @@ func TestAnAskPastItsInstantIsNotSentAndAnUnansweredOneIsForgotten(t *testing.T)
 }
 
 // A measure is answered with the keeper's reading, whose the place is and
-// its age, and a report with the role's page of counters
-// (keeper_test.exs:1821).
+// its age, and a report with the role's page of counters.
 func TestAMeasureAndAReportAreAnswered(t *testing.T) {
 	c, p, _ := newPeer(t)
 	type asked struct {
@@ -285,8 +281,7 @@ func TestAMeasureAndAReportAreAnswered(t *testing.T) {
 	}
 }
 
-// A connection presenting a token the client does not follow is closed
-// (keeper_test.exs:533).
+// A connection presenting a token the client does not follow is closed.
 func TestAConnectionPresentingAnUnknownTokenIsClosed(t *testing.T) {
 	c, _, _ := newPeer(t)
 	relay, err := net.Dial("unix", c.attach)

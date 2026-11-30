@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 
-defmodule Locus.Runtime.ModelContractTest do
+defmodule Cyfr.ModelContractTest do
   @moduledoc """
   The `model/chat@1` contract at the platform: whatever a model catalyst
   emits and answers within the contract, the runtime carries, Host masks and

@@ -65,6 +65,8 @@ type Request struct {
 	Fields  macenvelope.Message
 	Refused string
 	At      time.Time
+	// Plain is a call's body as CYFR opened it.
+	Plain []byte
 	// Header and Body are a report's, as it was posted.
 	Header string
 	Body   []byte
@@ -308,7 +310,7 @@ func (h *Host) serve(w http.ResponseWriter, req *http.Request) {
 		h.refuse(w, op, "malformed", http.StatusBadRequest)
 		return
 	}
-	h.record(Request{Op: op, Args: args, Fields: v.Fields})
+	h.record(Request{Op: op, Args: args, Fields: v.Fields, Plain: plain})
 	h.mu.Lock()
 	script := h.scripts[op]
 	h.mu.Unlock()

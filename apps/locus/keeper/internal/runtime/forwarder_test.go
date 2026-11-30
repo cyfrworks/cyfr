@@ -16,9 +16,9 @@ import (
 	"github.com/cyfr/locus/keeper/internal/wire/wirejson"
 )
 
-// The forwarder of the runners' operator events (events_test, D7): its
-// batches, its queue and what it says, over a post the test answers, then
-// through the host client to CYFR's stand-in.
+// The forwarder of the runners' operator events (D7): its batches, its
+// queue and what it says, over a post the test answers, then through the
+// host client to CYFR's stand-in.
 
 // posted is one batch the forwarder posted, and its answer.
 type posted struct {
@@ -146,7 +146,7 @@ func TestAKeptBatchGoesAgainFirstAndALostOneNever(t *testing.T) {
 	again.is(t, 1, 4)
 	again.answer <- batchSent{outcome: reportedNot, why: "uncertain: its answer was lost, and it may have arrived"}
 	r.none(300 * time.Millisecond)
-	if !r.log.has("a batch of 4 runner events was not reported") || !r.log.has("it is not sent again") {
+	if r.log.count("a batch of 4 runner events was not reported") != 1 || !r.log.has("it is not sent again") {
 		t.Fatalf("the log: %v", r.log.all())
 	}
 	r.forward(5, 5)
@@ -339,6 +339,9 @@ func TestABatchTheListenerRefusesIsNotSentAgain(t *testing.T) {
 		t.Fatalf("posted %d times", n)
 	}
 	waitFor(t, func() bool { return log.has("a batch of 2 runner events was not reported") })
+	if n := log.count("was not reported"); n != 1 {
+		t.Fatalf("the refused batch was logged %d times: %v", n, log.all())
+	}
 }
 
 // A batch CYFR answers 200 with a refusal naming anything but unavailable
@@ -352,5 +355,8 @@ func TestABatchCYFRRefusesOtherwiseThanUnavailableIsNotSentAgain(t *testing.T) {
 	time.Sleep(300 * time.Millisecond) // sleep-ok: nothing more is to be posted
 	if n := len(host.Requests("report_events")); n != 1 {
 		t.Fatalf("posted %d times", n)
+	}
+	if n := log.count("was not reported"); n != 1 {
+		t.Fatalf("the refused batch was logged %d times: %v", n, log.all())
 	}
 }

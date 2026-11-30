@@ -25,7 +25,7 @@ import (
 )
 
 // Every way a runner ends, as the pool hears it from its handle and tells
-// its owner once (Locus.Runtime.RunnerPoolTest's ends, carried whole).
+// its owner once.
 
 // attached is a busy runner taken for athanor's execution once its channel
 // attached: the floor's, taken once it stands fresh.
@@ -140,9 +140,8 @@ func TestAClosedChannelOrAnExitedProcessWithTheSubtreeAssignedIsReportedGoneOnce
 }
 
 // The keeper tells the channel's close before the process's end, which
-// names the memory limit that ended the runner: its owner hears the limit.
-// (Also keeper_memory_test "a runner ended at its bound is tainted, released
-// and never handed out again by the pool".)
+// names the memory limit that ended the runner: its owner hears the limit,
+// and the pool never hands the runner out again.
 func TestARunnerEndedForMemoryIsGoneWithTheLimitThatEndedItAndNeverHandedOutAgain(t *testing.T) {
 	for _, memory := range []string{protocol.MemoryCap, protocol.MemoryMachine, protocol.MemoryEither} {
 		t.Run(memory, func(t *testing.T) {
@@ -420,10 +419,8 @@ func panicOnce(kind HandleEventKind, id *atomic.Value) func(*PoolOptions) {
 
 // A handle that panics is told failed and released through its own end: the
 // pool holds its runner, tainted, until the keeper's release, and spawns
-// another ahead in its stead. (runner_pool_test "a runner whose handle dies
-// is held, tainted, until its keeper's release reaches the pool as its
-// heir": the Go handle recovers its own panic and releases its runner, so
-// there is no heir.)
+// another ahead in its stead. The handle recovers its own panic and
+// releases its runner.
 func TestARunnerWhoseHandlePanicsIsHeldTaintedUntilItsKeepersRelease(t *testing.T) {
 	k := newPoolKeeper(t)
 	k.holdAll = true
@@ -448,9 +445,7 @@ func TestARunnerWhoseHandlePanicsIsHeldTaintedUntilItsKeepersRelease(t *testing.
 
 // A runner taken while its place waits, whose handle panics as the keeper
 // answers the place, drops the place, spawns nothing, is told gone and
-// forgotten. (runner_pool_test "a runner whose handle dies while its place
-// awaits the keeper is forgotten once the keeper says none of it started":
-// the Go handle drops the place itself, so no fence is asked.)
+// forgotten. The handle drops the place itself, so no fence is asked.
 func TestARunnerWhoseHandlePanicsAsItsPlaceIsAnsweredDropsThePlaceAndIsForgotten(t *testing.T) {
 	k := newPoolKeeper(t)
 	k.holdPlaces = true
@@ -468,9 +463,9 @@ func TestARunnerWhoseHandlePanicsAsItsPlaceIsAnsweredDropsThePlaceAndIsForgotten
 	equal(t, "its place, its drops, its spawns", []any{held, k.drops, len(k.spawned())}, []any{false, []string{h.ID()}, 0})
 }
 
-// runner_pool_test "a runner tainted while its place awaits the keeper's
-// room gives the place up at once and is never said unretired": the place
-// leaves the keeper's queue, read by its id.
+// A runner tainted while its place awaits the keeper's room gives the place
+// up at once and is never said unretired: the place leaves the keeper's
+// queue, read by its id.
 func TestARunnerTaintedWhileItsPlaceAwaitsTheKeepersRoomGivesThePlaceUpAtOnce(t *testing.T) {
 	k := newPoolKeeper(t)
 	k.holdPlaces = true
@@ -525,8 +520,7 @@ func (p *poolRig) watchedWork(athanor string) (Work, runtimetest.Attempt) {
 // A runner that holds its subtree past its deadline and the grace is
 // released by its handle's watch; the pool taints it at once: counted
 // tainted, its retirement bound started, said unretired at the bound when
-// its keeper does not retire it, as Elixir's service taints it at its watch
-// (worker_service.ex:394-406). (Round one of the review, its P2.)
+// its keeper does not retire it. (Round one of the review, its P2.)
 func TestAWatchedRunnerIsTaintedAndSaidUnretiredAtTheBound(t *testing.T) {
 	k := newPoolKeeper(t)
 	p := startPool(t, k, func(o *PoolOptions) { o.WatchdogGrace = 100 * time.Millisecond; o.retireBound = 300 * time.Millisecond })
@@ -547,8 +541,7 @@ func TestAWatchedRunnerIsTaintedAndSaidUnretiredAtTheBound(t *testing.T) {
 
 // A watched runner's clean complete that reaches its handle after the watch
 // released it does not keep it: it is told, and the runner stays tainted,
-// never given to its athanor's next take (runner_pool.ex:638). (Round one of
-// the review, its P3.)
+// never given to its athanor's next take. (Round one of the review, its P3.)
 func TestAWatchedRunnersLateCleanCompleteDoesNotKeepIt(t *testing.T) {
 	k := newPoolKeeper(t)
 	p := startPool(t, k, func(o *PoolOptions) { o.WatchdogGrace = 100 * time.Millisecond })
@@ -737,8 +730,7 @@ func TestAHandleThatFailsWhileItsRunnerWritesOnIsReleased(t *testing.T) {
 // A killed runner its keeper does not retire, whose channel then closes and
 // which sends its exit frame, is said unretired once and stays held: taint
 // leaves a runner already being ended alone, the one guard of that since the
-// callers' own checks went, as Elixir's taint_runner/4 does
-// (runner_pool.ex:795-796). (Round two of the review, its P9.)
+// callers' own checks went. (Round two of the review, its P9.)
 func TestAKilledRunnersLaterEndsArmNoSecondRetirementBound(t *testing.T) {
 	k := newPoolKeeper(t)
 	p := startPool(t, k, func(o *PoolOptions) { o.retireBound = 200 * time.Millisecond })

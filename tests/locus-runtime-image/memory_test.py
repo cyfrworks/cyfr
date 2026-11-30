@@ -31,17 +31,17 @@ def answer(returncode, stdout):
 
 
 class FakeStack:
-    """An observer whose exec answers `result`, and whose service VM is `beam` (None when the listing has none)."""
+    """An observer whose exec answers `result`, and whose runtime role is `role` (None when the listing has none)."""
 
-    def __init__(self, result, beam=4242):
+    def __init__(self, result, role=4242):
         self.result = result
-        self.beam = beam
+        self.role = role
 
     def exec(self, script, user=None):
         return self.result
 
-    def service_beam_pid(self):
-        return self.beam
+    def service_pid(self):
+        return self.role
 
 
 class ContainerMemory(unittest.TestCase):
@@ -88,17 +88,17 @@ class Keeper(unittest.TestCase):
         self.assertEqual(memory.keeper_group(FakeStack(answer(0, "4096\n8192\n"))), {"peak": 4096, "current": 8192})
 
 
-class ReleaseIdentity(unittest.TestCase):
+class RoleIdentity(unittest.TestCase):
     def test_no_service_vm_fails_the_identity(self):
         with self.assertRaises(SystemExit):
-            memory.release_identity(FakeStack(answer(0, ""), beam=None))
+            memory.role_identity(FakeStack(answer(0, ""), role=None))
 
     def test_a_failed_start_time_read_fails_the_identity(self):
         with self.assertRaises(SystemExit):
-            memory.release_identity(FakeStack(answer(1, "")))
+            memory.role_identity(FakeStack(answer(1, "")))
 
     def test_the_identity_that_was_read_is_the_control(self):
-        self.assertEqual(memory.release_identity(FakeStack(answer(0, "812345\n"))), (4242, "812345"))
+        self.assertEqual(memory.role_identity(FakeStack(answer(0, "812345\n"))), (4242, "812345"))
 
 
 class ProcessProbe(unittest.TestCase):
@@ -155,6 +155,14 @@ class ReadGroup(unittest.TestCase):
 
     def test_the_group_that_was_read_is_the_control(self):
         self.assertEqual(self.group(0)["events"], {"oom": 0, "oom_kill": 0})
+
+
+
+class Guests(unittest.TestCase):
+    def test_hog_wat_and_hog_wasm_are_the_sources_the_recorded_digests_name(self):
+        # The suite's own check before any stack starts: a source changed
+        # without HOG_DIGESTS following stops the suite there.
+        memory.prerequisites()
 
 
 if __name__ == "__main__":

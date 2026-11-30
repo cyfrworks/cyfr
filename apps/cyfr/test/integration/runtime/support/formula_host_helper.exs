@@ -17,7 +17,7 @@ unless Code.ensure_loaded?(Cyfr.Test.FormulaHost) do
     asks and what it is answered can be read there. The runner it presents
     is no process: a child CYFR admits and claims for it is started by no
     runner. A child's own run is a real formula's in a real runner
-    (`Locus.Runtime.Test.NestedExecution`). `current!/2` is the attempt of a
+    (`Cyfr.Test.NestedExecution`). `current!/2` is the attempt of a
     formula a real run has attached.
     """
 

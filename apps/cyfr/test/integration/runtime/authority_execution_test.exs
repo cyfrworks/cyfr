@@ -3,7 +3,7 @@
 
 Code.require_file("support/nested_execution_helper.exs", __DIR__)
 
-defmodule Locus.Runtime.AuthorityExecutionTest do
+defmodule Cyfr.AuthorityExecutionTest do
   # Execute a real probe under bootstrap consent loaded from the database.
   # What each run's guest entered with is the authority its runner was
   # handed, at its attach or at its admission, read on the suite's wire.
@@ -12,7 +12,7 @@ defmodule Locus.Runtime.AuthorityExecutionTest do
   import Ecto.Query, only: [from: 2]
 
   alias Cyfr.Test.TwoServices
-  alias Locus.Runtime.Test.NestedExecution, as: Probe
+  alias Cyfr.Test.NestedExecution, as: Probe
   alias Sanctum.Consent.Bootstrap
 
   @moduletag timeout: 120_000

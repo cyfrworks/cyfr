@@ -3,7 +3,8 @@
 
 # Test WASM files
 
-The runtime suite's WebAssembly binaries, each checked in beside the
+The WebAssembly guests the runner's tests, the Go runtime's, the core's
+end-to-end tests and the image suites run, each checked in beside the
 WebAssembly text it is built from.
 
 | File | Is |
@@ -28,6 +29,6 @@ compares a fresh build with what is checked in, and
 `scripts/check-test-wasm.sh` runs it.
 
 ```sh
-apps/locus/test/support/runtime/test_wasm/build.sh           # build and write
-apps/locus/test/support/runtime/test_wasm/build.sh --check   # compare only
+tests/wasm/build.sh           # build and write
+tests/wasm/build.sh --check   # compare only
 ```

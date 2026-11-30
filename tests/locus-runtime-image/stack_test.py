@@ -27,7 +27,7 @@ import imagesuite  # noqa: E402
 CONTAINER = "cyfr-locus-runtime-1"
 UID = 1001
 HOME = os.path.join(stack.HOME_ROOT, "runner-a1")
-PROCESS_LINE = "4242|1001,1001,1001,1001|00000000000000e0|beam.smp -- runner\n"
+PROCESS_LINE = "4242|1001,1001,1001,1001|00000000000000e0|/usr/local/bin/cyfr-runner\n"
 HOME_LINE = "runner-a1\n"
 
 # Docker's refusals of a call, as its error response names them.
@@ -102,6 +102,22 @@ class Listings(unittest.TestCase):
         with self.assertRaises(SystemExit):
             runners.os_cleanup(observed, {"uid": UID, "home": HOME}, "retired runner")
 
+    def test_a_runner_whose_environment_did_not_read_fails_the_listing(self):
+        class Observed(stack.Stack):
+            def __init__(self, rows):
+                self.rows = rows
+
+            def observe(self, script):
+                return subprocess.CompletedProcess([], 0, self.rows, "")
+
+        good = f"4242|{UID}|run_01a1|{HOME}\n"
+        self.assertEqual(Observed(good).runner_processes(), [{"pid": 4242, "uid": UID, "runner": "run_01a1", "home": HOME}])
+        for rows in (f"4242|{UID}|unread|unread\n", f"4242|{UID}||\n", f"4242|{UID}|run_01a1|/tmp\n"):
+            with self.subTest(rows=rows):
+                with self.assertRaises(SystemExit) as failed:
+                    Observed(rows).runner_processes()
+                self.assertIn("was not read", str(failed.exception.code))
+
     def test_a_stopped_container_holds_no_process_and_no_home(self):
         observed = self.container(NOT_RUNNING, container_state=STOPPED)
         self.assertEqual(observed.processes(), [])
@@ -122,10 +138,21 @@ class Listings(unittest.TestCase):
         self.assertEqual(observed.processes(), [])
         self.assertEqual(observed.host_processes(), [])
 
+    def test_the_runtime_role_is_the_keepers_own_executable_as_role_runtime_under_its_uid(self):
+        uid, pooled = stack.SERVICE_UID, stack.POOL_FIRST
+        lines = (f"9|{uid},{uid},{uid},{uid}|0000000000000000|/app/erts-15.2/bin/beam.smp -- -root /app\n"
+                 f"10|0,0,0,0|00000000000000e0|cyfr-locus serve --self-role runtime\n"
+                 f"11|{pooled},{pooled},{pooled},{pooled}|0000000000000000|/usr/local/bin/cyfr-locus role runtime\n"
+                 f"12|{uid},{uid},{uid},{uid}|0000000000000000|/usr/local/bin/cyfr-locus role runtime\n")
+        self.assertEqual(self.container(stdout=lines).service_pid(), 12)
+        self.assertIsNone(self.container(stdout=lines.replace("|/usr/local/bin/cyfr-locus role runtime\n", "|x\n")).service_pid())
+        self.assertFalse(stack.runtime_role("/usr/local/bin/cyfr-locus role runtime --runner /x"))
+        self.assertFalse(stack.runtime_role("/usr/local/bin/cyfr-locus role builds"))
+
     def test_a_readable_container_lists_what_it_holds(self):
         observed = self.container(stdout=PROCESS_LINE)
         self.assertEqual(observed.processes(), [{"pid": 4242, "uids": [UID] * 4, "cap_eff": "00000000000000e0",
-                                                 "cmd": "beam.smp -- runner"}])
+                                                 "cmd": "/usr/local/bin/cyfr-runner"}])
         self.assertFalse(runners.uid_gone(observed, UID))
         observed = self.container(stdout=HOME_LINE)
         self.assertEqual(observed.homes(), ["runner-a1"])

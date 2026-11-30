@@ -21,8 +21,7 @@ import (
 // eventsRig is a handle whose runner the test plays: a runner that reads
 // nothing of its channel, beside which the test hands the handle the
 // runner's control lines through the scripted keeper, and the clock its
-// events' budget counts on, which only the test moves (as
-// Locus.Runtime.RunnerProcessEventsTest drives the Elixir handle).
+// events' budget counts on, which only the test moves.
 type eventsRig struct {
 	*rig
 	h     *Handle
@@ -125,8 +124,7 @@ func said(lines []string, part string) bool {
 	return false
 }
 
-// The events the tests write, as Locus.Runtime.RunnerProcessEventsTest
-// writes them.
+// The events the tests write.
 func cancelEvent(parent string, n uint64) runnerwire.Event {
 	return runnerwire.Event{Name: "formula.cancel", Measurements: map[string]uint64{"system_time": n},
 		Metadata: map[string]any{"parent_execution_id": parent, "task_id": fmt.Sprintf("task_%d", n)}}

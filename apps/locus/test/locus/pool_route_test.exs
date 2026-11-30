@@ -3,17 +3,18 @@
 
 defmodule Locus.PoolRouteTest do
   @moduledoc """
-  The pool wire's route (`Locus.PoolRoute`) on each of the three services
-  that mount it, the runtime's worker listener, the builds service and the
-  backends service: each serves its role's report, asked of its own
-  keeper, under the pool key derived from its own key, refuses a header
-  signed with another service's pool key even where all three were given
-  the same key, refuses in its own convention, and logs no key and nothing
-  derived from one.
+  The pool wire's route (`Locus.PoolRoute`) on each service of this
+  release that mounts it, the builds service and the backends service:
+  each serves its role's report, asked of its own keeper, under the pool
+  key derived from its own key, refuses a header signed with another
+  service's pool key even where every service was given the same key,
+  refuses in its own convention, and logs no key and nothing derived from
+  one. The route's own answer and refusal of each listener case of the
+  pool wire's vectors are held on the backends service's key.
   """
 
-  # The runtime's credentials are the node's own, shared by every test:
-  # this module sets them, and puts them back.
+  # It reads every line the VM logs while its requests are served
+  # (`capture_log/1`), so it runs alone.
   use ExUnit.Case, async: false
 
   import ExUnit.CaptureLog
@@ -22,10 +23,9 @@ defmodule Locus.PoolRouteTest do
 
   alias Locus.Backends.Service
   alias Locus.BuilderService
-  alias Locus.Runtime.WorkerListener
   alias Prima.LocusPool
 
-  # One 32-byte key for all three services, as an operator might give it.
+  # One 32-byte key for every service, as an operator might give it.
   @key :binary.list_to_bin(Enum.to_list(1..32))
   @owners __MODULE__.Owners
 
@@ -81,30 +81,11 @@ defmodule Locus.PoolRouteTest do
   end
 
   @reports %{
-    runtime: {"run", nil},
     builds: {"build", nil},
     backends: {"program", "mcp_one"}
   }
 
   setup do
-    credentials = Locus.Runtime.Credentials.current()
-
-    on_exit(fn ->
-      if credentials,
-        do: Locus.Runtime.Credentials.install(credentials),
-        else: :persistent_term.erase({Locus.Runtime.Credentials, :current})
-    end)
-
-    Locus.Runtime.Credentials.install(%Locus.Runtime.Credentials{
-      service_id: "wrk_pool",
-      worker_key: @key,
-      dispatch_key: Prima.WorkerAuth.dispatch_key(@key),
-      dispatch_seal_key: Prima.WorkerAuth.dispatch_seal_key(@key),
-      host_url: "http://127.0.0.1:1",
-      bind: {127, 0, 0, 1},
-      port: 0
-    })
-
     keepers =
       Map.new(@reports, fn {service, {kind, subject}} ->
         {service,
@@ -150,7 +131,6 @@ defmodule Locus.PoolRouteTest do
     listener(service).call(conn, listener(service).init(opts(service, keeper)))
   end
 
-  defp listener(:runtime), do: WorkerListener
   defp listener(:builds), do: BuilderService
   defp listener(:backends), do: Service
 
@@ -159,12 +139,7 @@ defmodule Locus.PoolRouteTest do
   defp opts(:builds, keeper),
     do: [keeper: keeper, request_key: Prima.BuilderProtocol.request_key(@key)]
 
-  defp opts(:runtime, keeper), do: [keeper: keeper]
-
   # What each listener answers for a refused header, in its own words.
-  defp unauthorized?(:runtime, 401, body),
-    do: Jason.decode!(body)["error"] in ~w(bad_mac malformed outside_window unknown_version)
-
   defp unauthorized?(:builds, 401, body), do: builds_refusal(body) == "unauthorized"
   defp unauthorized?(:backends, 401, body), do: Jason.decode!(body)["error"] == "unauthorized"
   defp unauthorized?(_service, _status, _body), do: false
@@ -181,7 +156,7 @@ defmodule Locus.PoolRouteTest do
     end
   end
 
-  test "a pool header of one service is refused by the two others, all three given the same key",
+  test "a pool header of one service is refused by the others, all given the same key",
        %{keepers: keepers} do
     body = LocusPool.request_body(0)
 
@@ -242,9 +217,7 @@ defmodule Locus.PoolRouteTest do
   end
 
   # A refused header, naming its reason where the listener's convention
-  # names one: the runtime's error and the builds' reason.
-  defp refused_for?(:runtime, 401, body, reason), do: Jason.decode!(body)["error"] == reason
-
+  # names one: the builds' reason.
   defp refused_for?(:builds, 401, body, reason) do
     refusal = body |> String.trim() |> Jason.decode!()
     refusal["class"] == "unauthorized" and refusal["reason"] == reason
@@ -261,13 +234,6 @@ defmodule Locus.PoolRouteTest do
         {status, answer} = post(service, keeper, body)
 
         case service do
-          :runtime ->
-            assert {status, Jason.decode!(answer)["error"]} in [
-                     {400, "unknown_version"},
-                     {400, "malformed"},
-                     {413, "malformed"}
-                   ]
-
           :builds ->
             assert {status, builds_refusal(answer)} == {400, "malformed"}
 
@@ -284,7 +250,7 @@ defmodule Locus.PoolRouteTest do
   end
 
   test "a keeper that does not answer, or refuses, is unavailable in each listener's words" do
-    for answer <- [{:error, {:refused, "bad_request"}}, :gone], service <- LocusPool.services() do
+    for answer <- [{:error, {:refused, "bad_request"}}, :gone], service <- Map.keys(@reports) do
       keeper =
         case answer do
           :gone -> :no_such_keeper
@@ -320,12 +286,12 @@ defmodule Locus.PoolRouteTest do
   defp signing(%{"header" => "other_service"}, _body), do: [signer: :builds]
 
   defp signing(%{"header" => "given_key"}, body),
-    do: [header: LocusPool.header(:runtime, @key, System.system_time(:millisecond), body)]
+    do: [header: LocusPool.header(:backends, @key, System.system_time(:millisecond), body)]
 
   defp signing(%{"header" => "other_body"}, _body) do
-    pool_key = LocusPool.pool_key(:runtime, @key)
+    pool_key = LocusPool.pool_key(:backends, @key)
     ts = System.system_time(:millisecond)
-    [header: LocusPool.header(:runtime, pool_key, ts, LocusPool.request_body(1))]
+    [header: LocusPool.header(:backends, pool_key, ts, LocusPool.request_body(1))]
   end
 
   # A refusal of Locus.PoolRoute as the vectors spell it: a body past the
@@ -333,7 +299,10 @@ defmodule Locus.PoolRouteTest do
   defp refusal_text({stage, reason}), do: "#{stage} #{reason}"
   defp refusal_text(:unavailable), do: "unavailable"
 
-  test "answers and refuses each listener case of locus_pool.json as the case says, over HTTP" do
+  # Each case's answer or refusal as the route gives it, on the backends
+  # service's key: the vectors' status, whether the connection closes, the
+  # answer's bytes, the route's refusal and what it left of the body.
+  test "the route answers and refuses each listener case of locus_pool.json as the case says" do
     cases = @vectors["listener"]
     assert length(cases) >= 15
     {:ok, report} = LocusPool.read_answer(@vectors["answer"])
@@ -343,51 +312,33 @@ defmodule Locus.PoolRouteTest do
                ~w(answer body closed content_length error header http keeper refusal status unread why),
              inspect(c)
 
-      assert c["http"] === true, c["why"]
       opts = signing(c, c["body"]) ++ [content_length: c["content_length"]]
 
-      keeper =
+      ask = fn after_rev ->
         case c["keeper"] do
-          "answers" ->
-            start_supervised!({Keeper, answer: {:ok, report}}, id: make_ref())
-
-          "refuses" ->
-            start_supervised!({Keeper, answer: {:error, {:refused, "bad_request"}}},
-              id: make_ref()
-            )
-
-          "gone" ->
-            :no_such_keeper
+          "answers" when after_rev >= 0 -> {:ok, report}
+          "refuses" -> {:error, {:refused, "bad_request"}}
+          "gone" -> exit(:gone)
         end
+      end
 
-      conn = post_conn(:runtime, keeper, c["body"], opts)
-      assert conn.status === c["status"], c["why"]
-      assert get_resp_header(conn, "connection") == ["close"] === c["closed"], c["why"]
+      now = System.system_time(:millisecond)
+
+      served =
+        Locus.PoolRoute.serve(request(:backends, c["body"], opts), :backends, @key, ask, now)
 
       case c["refusal"] do
         nil ->
-          assert {c["error"], conn.resp_body, c["unread"]} === {nil, c["answer"], nil}, c["why"]
+          assert {:ok, conn} = served, c["why"]
+          assert {conn.status, conn.resp_body} === {c["status"], c["answer"]}, c["why"]
+          assert get_resp_header(conn, "connection") == ["close"] === c["closed"], c["why"]
 
         refusal ->
-          assert Jason.decode!(conn.resp_body) === %{"v" => 3, "error" => c["error"]}, c["why"]
-          assert c["answer"] === nil, c["why"]
-
-          # The route's own refusal, before the listener's words.
-          ask = fn after_rev ->
-            case c["keeper"] do
-              "answers" when after_rev >= 0 -> {:ok, report}
-              "refuses" -> {:error, {:refused, "bad_request"}}
-              "gone" -> exit(:gone)
-            end
-          end
-
-          now = System.system_time(:millisecond)
-
-          served =
-            Locus.PoolRoute.serve(request(:runtime, c["body"], opts), :runtime, @key, ask, now)
-
           assert {:refused, served_conn, route_refusal} = served, c["why"]
           assert refusal_text(route_refusal) === refusal, c["why"]
+
+          assert get_resp_header(served_conn, "connection") == ["close"] === c["closed"],
+                 c["why"]
 
           # What the route left of the body when it refused.
           assert {:ok, rest, _conn} = Plug.Conn.read_body(served_conn), c["why"]

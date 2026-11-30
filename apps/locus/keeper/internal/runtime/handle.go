@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	goruntime "runtime"
+	"strconv"
 	"sync/atomic"
 	"time"
 
@@ -32,12 +33,24 @@ var RunnerCommand = []string{"/usr/local/bin/cyfr-runner"}
 // RunnerPool is the keeper's uid pool every runner is spawned in.
 const RunnerPool = "runner"
 
-// RunnerEnvironment is the environment the service gives a runner
-// (Locus.Runtime.Settings.runner_environment/1): the id it presents in its
-// host calls, and the worker service and boot it presents from, which an
-// assignment must name. Nothing else: the keeper adds the control and relay
-// descriptors, and no address of CYFR's is among them, since the runner
-// reaches CYFR only through its relay.
+// The operator's lines for a runner's end, each logged as the keeper tells
+// it, before the pool hears it: MemoryBoundLine at warning, for an end the
+// keeper read from the runner's own group's counters as its bound
+// (protocol.MemoryCap), naming the runner, its bound in bytes, its spawn
+// and its exit; and SIGSYSLine at error, for any other end by SIGSYS, a
+// system call outside the runner's own filter (cyfr_runner::filter),
+// naming the runner, its spawn and its exit. An exit is "status N" or
+// "signal NAME".
+const (
+	MemoryBoundLine = "runner %s was ended at its memory bound of %d bytes (spawn %s, %s)"
+	SIGSYSLine      = "runner %s was ended by SIGSYS, a system call outside its filter: a call its list lacks or a guest past its sandbox, either worth a report (spawn %s, %s)"
+)
+
+// RunnerEnvironment is the environment the service gives a runner: the id
+// it presents in its host calls, and the worker service and boot it
+// presents from, which an assignment must name. Nothing else: the keeper
+// adds the control and relay descriptors, and no address of CYFR's is among
+// them, since the runner reaches CYFR only through its relay.
 func RunnerEnvironment(runnerID, serviceID, boot string) map[string]string {
 	return map[string]string{
 		"RUNTIME_RUNNER_ID":  runnerID,
@@ -46,9 +59,7 @@ func RunnerEnvironment(runnerID, serviceID, boot string) map[string]string {
 	}
 }
 
-// Service timings no wire carries; each is the Elixir service's, which
-// Locus.Runtime.RunnerProcess and Locus.Runtime.WorkerService define until
-// the swap removes them.
+// Service timings no wire carries.
 const (
 	// assignWait is the longest an assign of a runner's place waits for
 	// the keeper, so a start whose first runner's keeper does not answer
@@ -205,9 +216,9 @@ func (w Work) String() string {
 // Format is String under every verb.
 func (w Work) Format(f fmt.State, _ rune) { _, _ = io.WriteString(f, w.String()) }
 
-// Handle is the service's handle on one runner (Locus.Runtime.RunnerProcess):
-// the owner of its place, its spawn, its control channel and its relay. One
-// goroutine holds its state; Assign, CancelChild, Release and Info ask it.
+// Handle is the service's handle on one runner: the owner of its place, its
+// spawn, its control channel and its relay. One goroutine holds its state;
+// Assign, CancelChild, Release and Info ask it.
 //
 // It places the runner warm and no athanor's, spawns it once placed, and
 // tells its owner what happens (HandleEvent). An assign makes the place the
@@ -311,8 +322,7 @@ func (h *Handle) Release(graceMs int64) {
 }
 
 // infoWait is the longest Info waits for its handle, which may be in a
-// write or an assign's wait for the keeper: Locus.Runtime.RunnerProcess'
-// info call's timeout.
+// write or an assign's wait for the keeper.
 const infoWait = 5 * time.Second
 
 // Info is the runner's id and OS pid; a handle that has ended, or that does
@@ -360,6 +370,8 @@ type handleState struct {
 	drain     *time.Timer
 	releasing bool // its release asked
 	released  bool
+	// memoryBytes is the bound of the place the keeper made, 0 for none.
+	memoryBytes uint64
 	// failedTold is whether its failure was told.
 	failedTold bool
 	// owed is whether the spawn is owed the word for a data event the
@@ -383,7 +395,7 @@ type handleState struct {
 	// budget is the events its runner has left, counted at budgetAt: whole
 	// milliseconds of its clock since clockZero. Each reading is cut to its
 	// millisecond, never each gap, so no fraction of one is lost between
-	// readings (Locus.Runtime.RunnerProcess.taken_from/2).
+	// readings.
 	budget    float64
 	budgetAt  int64
 	clockZero time.Time
@@ -507,6 +519,7 @@ func (s *handleState) onPlaced(r placeResult) bool {
 		return true
 	}
 	s.held = true
+	s.memoryBytes = r.placed.MemoryBytes
 	s.notify(HandleEvent{Kind: RunnerPlaced, MemoryBytes: r.placed.MemoryBytes})
 	if s.releasing {
 		s.drop()
@@ -818,6 +831,7 @@ func (s *handleState) onSpawnEvent(ev spawnEvent) bool {
 		s.notify(HandleEvent{Kind: RunnerFailed, Err: errors.New("the keeper closed the runner's connection: it sent what the frames refuse")})
 	case keeperclient.EventExited:
 		exit := e.Exit
+		s.logExit(exit)
 		s.endHold()
 		if s.attached && !s.closed {
 			s.exited = &exit
@@ -968,6 +982,24 @@ func (s *handleState) completed() {
 
 // endHold ends the watch with the runner's end, however it came.
 func (s *handleState) endHold() { s.stopWatch() }
+
+// logExit logs the operator's line for an end at the runner's memory bound
+// or by SIGSYS (MemoryBoundLine, SIGSYSLine), and nothing for any other.
+func (s *handleState) logExit(exit protocol.Exited) {
+	var how string
+	switch {
+	case exit.Signal != nil:
+		how = "signal " + *exit.Signal
+	case exit.Code != nil:
+		how = "status " + strconv.Itoa(*exit.Code)
+	}
+	switch {
+	case exit.Memory != nil && *exit.Memory == protocol.MemoryCap:
+		s.o.Log.Warn(MemoryBoundLine, s.o.ID, s.memoryBytes, exit.SpawnID, how)
+	case exit.Signal != nil && *exit.Signal == "SIGSYS":
+		s.o.Log.Error(SIGSYSLine, s.o.ID, exit.SpawnID, how)
+	}
+}
 
 // forwarded hands the forwarder an event every execution of which is of the
 // subtree held now or held last, one naming none only while a subtree is

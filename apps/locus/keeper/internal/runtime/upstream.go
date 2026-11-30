@@ -222,10 +222,9 @@ var targetByte = func() (set [256]bool) {
 // answered hands the relay an answer's head with its first piece, or at the
 // answer's end where it has no body, and then its body a read at a time,
 // each piece within the attempt's max_response_size: an answer that fails
-// before its first body byte hands on no head (Locus.Runtime.Relay's
-// connect/5, whose head goes with its first piece). What the count gave for
-// the head or a piece is held until the relay has written it, and given
-// back on every path, the worker's failure among them.
+// before its first body byte hands on no head. What the count gave for the
+// head or a piece is held until the relay has written it, and given back on
+// every path, the worker's failure among them.
 func (s *relayState) answered(ctx context.Context, re uint64, b *bound, resp *http.Response, readBytes int) string {
 	dctx, cancel := context.WithDeadline(ctx, deadlineOf(b))
 	defer cancel()
@@ -282,13 +281,12 @@ func (s *relayState) answered(ctx context.Context, re uint64, b *bound, resp *ht
 	}
 }
 
-// transportCode is a transport failure's name, as the Elixir service names
-// the same failure (Mint's reason through Req, any atom its own name): a
-// close or reset of the connection, at once, after the request or within
-// the answer, closed; any other errno its own name, lowercased (errnoName);
-// a connect or a TLS handshake past its bound connect_timeout, a read past
-// the node's timeout timeout; and a malformed answer, a head past its
-// bound or a TLS failure http_error.
+// transportCode is a transport failure's name, the one a guest's words
+// carry: a close or reset of the connection, at once, after the request or
+// within the answer, closed; any other errno its own name, lowercased
+// (errnoName); a connect or a TLS handshake past its bound connect_timeout,
+// a read past the node's timeout timeout; and a malformed answer, a head
+// past its bound or a TLS failure http_error.
 func transportCode(err error, connecting bool) string {
 	var errno syscall.Errno
 	if errors.As(err, &errno) {
@@ -348,13 +346,13 @@ func socketBuffers(bytes int) func(string, string, syscall.RawConn) error {
 
 var headerName = regexp.MustCompile(`\A[!#$%&'*+\-.^_` + "`" + `|~0-9A-Za-z]+\z`)
 
-// responseHeaders are the answer's headers a frame can carry, by name as
-// the Elixir service's client keeps them: the answer's own header set, each
-// name lowercased, sorted by name, a name's values in the order they came,
-// with transfer-encoding, which Go's client takes out of it, put back. A
-// name that is an HTTP token of 1 to 256 bytes and a value of at most 8,192
-// bytes of UTF-8 without control characters but tab, the first 128 of
-// them; one that is not is left out rather than sent.
+// responseHeaders are the answer's headers a frame can carry, by name: the
+// answer's own header set, each name lowercased, sorted by name, a name's
+// values in the order they came, with transfer-encoding, which Go's client
+// takes out of it, put back. A name that is an HTTP token of 1 to 256 bytes
+// and a value of at most 8,192 bytes of UTF-8 without control characters
+// but tab, the first 128 of them; one that is not is left out rather than
+// sent.
 func responseHeaders(resp *http.Response) [][2]string {
 	values := map[string][]string{}
 	for name, v := range resp.Header {

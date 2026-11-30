@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 
-defmodule Locus.Runtime.BootstrapFirstRunTest do
+defmodule Cyfr.BootstrapFirstRunTest do
   @moduledoc """
   The fresh-install acceptance arc over the REAL tracked bundle: the
   re-released components register from the repo tree, bootstrap mints

@@ -11,7 +11,7 @@ defmodule Compendium.ComponentFeaturesAdmissionTest do
   the same check, except the hostile guests that use a refused feature on
   purpose: refused for its feature, or, for a feature the validator's own
   defaults leave off, as invalid WebAssembly. That the runtime refuses one
-  again before compiling it is `Locus.Runtime.ComponentFeaturesTest`'s.
+  again before compiling it is the runner's (`apps/locus/runner/tests/engine.rs`).
   """
 
   use ExUnit.Case, async: false
@@ -21,7 +21,7 @@ defmodule Compendium.ComponentFeaturesAdmissionTest do
   alias Compendium.Registry
 
   @root Path.expand("../../../..", __DIR__)
-  @hostile Path.join(@root, "apps/locus/test/support/runtime/test_wasm/hostile")
+  @hostile Path.join(@root, "tests/wasm/hostile")
   @refused ~w(async_lift gc_alloc exception_throw externref_table atomic_fence shared_memory)
 
   # The guests whose feature the validator's defaults leave off, which the

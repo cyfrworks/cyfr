@@ -59,7 +59,7 @@ defmodule Cyfr.TwoWorkersTest do
 
   alias Cyfr.Test.TwoServices.Wire
   alias Prima.{WorkerAuth, WorkerWire}
-  alias Locus.Runtime.Test.NestedExecution, as: Probe
+  alias Cyfr.Test.NestedExecution, as: Probe
   alias Sanctum.Consent.{Bootstrap}
 
   @moduletag timeout: 180_000

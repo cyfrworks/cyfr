@@ -20,13 +20,13 @@ import (
 	"github.com/cyfr/locus/keeper/internal/wire/workerwire"
 )
 
-// Credentials are the worker service's own (Locus.Runtime.Credentials):
-// its id; the keys derived from its worker key, the dispatch key its
-// reports are signed and CYFR's requests verified with, the dispatch seal
-// key the attempts' keys are sealed to, and the pool key the pool route is
-// signed with; and where CYFR is, the configured address as
-// workerwire.BaseURL gives it, which a report naming no member's address
-// and the event batches are posted to. No format shows a key.
+// Credentials are the worker service's own: its id; the keys derived from
+// its worker key, the dispatch key its reports are signed and CYFR's
+// requests verified with, the dispatch seal key the attempts' keys are
+// sealed to, and the pool key the pool route is signed with; and where CYFR
+// is, the configured address as workerwire.BaseURL gives it, which a report
+// naming no member's address and the event batches are posted to. No format
+// shows a key.
 type Credentials struct {
 	ServiceID    string
 	Dispatch     macenvelope.Key
@@ -79,9 +79,8 @@ const (
 
 // report posts one of the service's own reports, callback's body, signed
 // with its dispatch key under its service and boot and posted to hostURL,
-// as hostapi.Report says (Locus.Runtime.HostClient's runner_exited/7 and
-// report_events/3): each try signed afresh, each within its window and
-// ctx, its answer asked of count as its reading begins, twice what it
+// as hostapi.Report says: each try signed afresh, each within its window
+// and ctx, its answer asked of count as its reading begins, twice what it
 // declares, and held until it is read. It answers what it came to, and why
 // not where it did not come to true: no answer carries a key or a body.
 func (h *HostClient) report(ctx context.Context, c Credentials, boot, hostURL, callback string, body []byte, count *Count, log Logger) (reported, string) {

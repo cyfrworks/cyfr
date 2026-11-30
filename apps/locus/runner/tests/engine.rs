@@ -194,7 +194,7 @@ fn the_engine_itself_refuses_every_refused_feature() {
 #[tokio::test(start_paused = true)]
 async fn a_kept_compile_leaves_when_its_time_passes_with_no_lookup() {
     let engine = engine::Engine::new().expect("the engine");
-    let bytes = support::bytes("apps/locus/test/support/runtime/test_wasm/echo.wasm");
+    let bytes = support::bytes("tests/wasm/echo.wasm");
     let digest = engine::digest(&bytes);
     engine.compile(&digest, bytes).await.expect("a compile");
     assert!(engine.kept(&digest).is_some());

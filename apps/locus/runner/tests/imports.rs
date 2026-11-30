@@ -1019,8 +1019,7 @@ fn an_ask_answered_in_no_shape_the_wire_knows_is_unavailable_and_asked_no_more()
     });
 }
 
-const QUESTION_PROBE: &str =
-    "apps/locus/test/support/runtime/test_wasm/question_probe/question_probe.wasm";
+const QUESTION_PROBE: &str = "tests/wasm/question_probe/question_probe.wasm";
 
 /// The runner's own binary, as its budget stops a catalyst waiting on an
 /// open question: the stop is the attempt's, not the import's.

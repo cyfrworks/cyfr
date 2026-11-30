@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 
-defmodule Locus.Runtime.ComponentSizeTest do
+defmodule Cyfr.ComponentSizeTest do
   @moduledoc """
   The largest component registration admits is one its runner can fetch.
   A reagent padded to `Prima.HostAPI.max_artifact_bytes/0` registers, and

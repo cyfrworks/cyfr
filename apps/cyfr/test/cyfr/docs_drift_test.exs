@@ -906,8 +906,13 @@ defmodule Cyfr.DocsDriftTest do
   defp placement_inputs do
     compose = SourceTree.read(Path.join(@repo_root, "docker-compose.yml"))
 
-    variables =
-      release_variables(SourceTree.read(Path.join(@repo_root, "apps/locus/lib/locus/config.ex")))
+    config = SourceTree.read(Path.join(@repo_root, "apps/locus/lib/locus/config.ex"))
+    settings = SourceTree.read(Path.join(@repo_root, "tests/fixtures/locus_settings.json"))
+
+    # The release's variables, and the runtime role's, which its settings
+    # vector names.
+    runtime = for %{"name" => name} <- Jason.decode!(settings)["variables"], do: name
+    variables = Enum.uniq(release_variables(config) ++ runtime)
 
     {compose, compose_services(compose), variables, homes()}
   end
@@ -1072,13 +1077,15 @@ defmodule Cyfr.DocsDriftTest do
     locus_runtime = SourceTree.read(Path.join(@repo_root, "apps/locus/lib/locus/config.ex"))
 
     runtime_settings =
-      SourceTree.read(Path.join(@repo_root, "apps/locus/lib/locus/runtime/settings.ex"))
+      SourceTree.read(Path.join(@repo_root, "apps/locus/keeper/internal/role/settings.go"))
 
     for limit <- Enum.filter(interpolated, &String.ends_with?(&1, "_LIMIT")) do
       assert project =~ ~r/^# #{limit}=/m, "#{limit} is not documented in .env.example"
       refute runtime =~ limit, "config/runtime.exs reads the compose-only #{limit}"
       refute locus_runtime =~ limit, "Locus.Config reads the compose-only #{limit}"
-      refute runtime_settings =~ limit, "runtime/settings.ex reads the compose-only #{limit}"
+
+      refute runtime_settings =~ limit,
+             "the runtime role's settings read the compose-only #{limit}"
     end
   end
 
@@ -1330,8 +1337,8 @@ defmodule Cyfr.DocsDriftTest do
     # The role's run folder, where its client attaches its spawns' relays,
     # which the keeper names to each role process it starts.
     "KEEPER_RUN_DIR" => :keeper,
-    # The worker service hands each runner its identities
-    # (`Locus.Runtime.Settings.runner_environment/1`). cyfr-locus places
+    # The worker service hands each runner its identities (the Go
+    # runtime's `RunnerEnvironment`). cyfr-locus places
     # the control channel and the relay on file descriptors 3 and 4, which
     # a runner reads by contract; the test build's direct launcher names
     # its control descriptor and a relay socket in their place.

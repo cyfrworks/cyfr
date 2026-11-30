@@ -3,27 +3,22 @@
 
 defmodule Locus.DirectLauncherPathTest do
   @moduledoc """
-  The test environment's keeper looks none of its own tools up through
-  this node's PATH: with PATH naming no `kill`, a runner released with no
-  grace still has its leader and the child it started killed, and its
-  owner hears the kill and then the release. The test moves the node's
-  PATH, which every process of the node shares, so it runs alone and
-  restores PATH on every exit; what it proves is that the launcher no
-  longer reads it.
+  The test environment's launcher looks none of its own tools up through
+  this node's PATH: with PATH naming no `kill`, a long-lived process
+  released with no grace still has its leader and the child it started
+  killed, and its owner hears the kill and then the release. The test
+  moves the node's PATH, which every process of the node shares, so it
+  runs alone and restores PATH on every exit; what it proves is that the
+  launcher no longer reads it.
   """
 
   use ExUnit.Case, async: false
 
   import Locus.Test.ProcessFamily
 
-  alias Locus.DirectLauncher.Runner
+  alias Locus.DirectLauncher
 
-  setup do
-    unless Process.whereis(Runner), do: start_supervised!(Runner)
-    :ok
-  end
-
-  test "a runner released while PATH names no kill is killed, leader and child, and reported released" do
+  test "a process released while PATH names no kill is killed, leader and child, and reported released" do
     path = System.get_env("PATH")
     on_exit(fn -> System.put_env("PATH", path) end)
 
@@ -36,21 +31,21 @@ defmodule Locus.DirectLauncherPathTest do
     File.mkdir_p!(empty)
     on_exit(fn -> File.rm_rf!(empty) end)
 
-    {channel, leader, child} = spawn_family!()
+    {handle, leader, child} = spawn_family!()
     assert running?(leader) and running?(child)
 
     try do
       System.put_env("PATH", empty)
       assert System.find_executable("kill") == nil
 
-      :ok = Runner.release(channel, 0)
+      :ok = DirectLauncher.release([], handle, 0)
 
       assert_gone([leader, child])
 
-      assert {:exited, {:signal, "SIGKILL"}, nil} =
-               event_until(channel, &match?({:exited, _, _}, &1))
+      assert {:exited, nil, "SIGKILL", nil} =
+               event_until(handle, &match?({:exited, _, _, _}, &1))
 
-      assert :released = event_until(channel, &(&1 == :released))
+      assert :released = event_until(handle, &(&1 == :released))
     after
       System.put_env("PATH", path)
     end

@@ -8,9 +8,8 @@ defmodule Cyfr.EgressInventoryTest do
 
   Outbound HTTP is where SSRF, credential leakage and unbounded buffering
   live, so each site must be a classified, deliberate act: the control
-  plane's pinned transport, the object store, a guest's
-  fetch through the worker service's relay and its attached request
-  through the control plane, the worker wire's two sides, and the builds
+  plane's pinned transport, the object store, a guest's attached request
+  through the control plane, the worker wire's CYFR side, and the builds
   wire's client.
   A new `Req`/`Finch`/`Mint`/`httpc` call fails here until someone
   classifies it — the fail-closed direction.
@@ -29,6 +28,11 @@ defmodule Cyfr.EgressInventoryTest do
   outbound target is pinned by the control plane (`Opus.Host.Egress`,
   the `egress_pin` host call), under the attempt's admitted authority.
 
+  The runtime role is a Go process (`cyfr-locus role runtime`), outside
+  this scan of the Elixir apps: its runners' fetches and its calls to
+  CYFR's host API are its own tests', and its space reaches what the
+  guard's route for it allows.
+
   The Locus backends service (`Locus.Backends.Service`) is its own egress
   arm: it runs stdio MCP backends (`Locus.Backends.Backend`) under the
   keeper, which reach the network as their commands do, and speaks to them
@@ -45,12 +49,6 @@ defmodule Cyfr.EgressInventoryTest do
     "apps/sanctum/lib/sanctum/egress.ex" => :pinned_owner,
     # S3-compatible object store — operator-configured endpoint, SigV4.
     "apps/arca/lib/arca/adapters/s3.ex" => :object_store,
-    # Guest HTTP (cyfr:http/fetch and cyfr:http/streaming), connected by
-    # the worker service for its runners, which have no network: a pin CYFR
-    # granted the attempt, the attempt's edge and limits checked again, the
-    # rate taken, the answer bounded while it streams and sent on under the
-    # runner's credit.
-    "apps/locus/lib/locus/runtime/relay.ex" => :guest_fetch,
     # A guest's attached request (`attached_fetch`), made by the control
     # plane itself because it carries a credential no runner or worker
     # service holds: the connection granted, the destination and the
@@ -64,11 +62,6 @@ defmodule Cyfr.EgressInventoryTest do
     # pool wire to the same services, signed with each one's pool key, its
     # answer bounded and read strictly (`Prima.LocusPool`).
     "apps/cyfr/lib/opus/worker_client.ex" => :worker_client,
-    # The worker wire, the runtime's side: the service posts its runners' host
-    # calls, sealed and signed with the attempt's keys and verified by the
-    # service before it posts them, its own rate calls and its exit reports
-    # to CYFR's host API (LOCUS_RUNTIME_HOST_API_URL), bounded answers.
-    "apps/locus/lib/locus/runtime/host_client.ex" => :host_client,
     # The builds wire, CYFR's side: `Prima.BuilderProtocol` requests to the
     # operator-configured Locus builds role (CYFR_LOCUS_BUILDS_KEY, beside
     # CYFR_LOCUS_BACKENDS_URL),
@@ -117,7 +110,7 @@ defmodule Cyfr.EgressInventoryTest do
   # `Opus.Host.Egress` pins it under the attempt's authority — never
   # names them.
   @operator_targets [":operator", "private_egress_targets", "private_allowed?"]
-  @guest_side ~w(apps/locus/lib/locus/runtime/**/*.ex apps/cyfr/lib/opus/**/*.ex apps/cyfr/lib/opus.ex)
+  @guest_side ~w(apps/cyfr/lib/opus/**/*.ex apps/cyfr/lib/opus.ex)
 
   # The programs controller lives in the execution domain but decides no
   # guest's target: it is the control plane's own caller of its backends

@@ -64,7 +64,7 @@ stops at the first `FAIL:`.
 
 `canary.py`'s scenario `credential_canary` runs the hostile
 `credential_canary` catalyst
-(`apps/locus/test/support/runtime/test_wasm/hostile/`), which names its connection
+(`tests/wasm/hostile/`), which names its connection
 on one request to an upstream on this machine that reflects the request's
 headers and body, asks its vault for the attached field, and writes
 everything it saw to an event and its output. The control plane attaches

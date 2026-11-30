@@ -143,9 +143,8 @@ func (e Egress) AllowsScheme(scheme string) bool {
 }
 
 // AllowsMethod is whether method is one of the egress's methods, each
-// compared upcased as Elixir's String.upcase/1 upcases it
-// (Locus.Runtime.EdgeGuard.check_method/2). A relay frame's method is one
-// of network.Methods(), which the caller checks first.
+// compared upcased as Elixir's String.upcase/1 upcases it. A relay frame's
+// method is one of network.Methods(), which the caller checks first.
 //
 // A method, or an allowed one, that is no UTF-8 matches nothing: Go fails
 // closed where Elixir's casing of such bytes is its own (host_api.json's
@@ -296,7 +295,7 @@ func upcase(s string) string {
 
 // RequestBytes is what a request holds as the relay counts it against the
 // node's max_request_size: its body, URL, and every header's name and
-// value (Locus.Runtime.EdgeGuard.check_request_size/2).
+// value.
 func RequestBytes(url string, headers [][2]string, body []byte) uint64 {
 	n := uint64(len(body) + len(url))
 	for _, h := range headers {

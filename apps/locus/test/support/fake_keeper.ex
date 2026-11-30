@@ -86,14 +86,12 @@ defmodule Locus.Test.FakeKeeper do
   lists them): a `place` of a new id is `placed`, with the memory bound
   cyfr-locus would give its kind on a pool of work of 4 GiB
   (`Prima.LocusPool.cap_bytes/2`), and of a held one
-  refused `bad_request`, a `drop` frees one no spawn named, an `assign`
-  changes whose one is and is `assigned`, or refused `bad_request` for a
-  place it does not hold, a spawn naming no held place or one another spawn
-  named is refused `bad_request`, a spawn refused under its id alone frees
+  refused `bad_request`, a `drop` frees one no spawn named, a spawn
+  naming no held place or one another spawn named is refused
+  `bad_request`, a spawn refused under its id alone frees
   its place and one refused under its spawn id keeps it, and a
   `released` frees its spawn's. A `measure` is refused `unmeasured`
-  outside its mode, since nothing here has a group. `give_way/2` sends
-  the client a `give_way` of a place, as cyfr-locus asks the floor's role.
+  outside its mode, since nothing here has a group.
 
   Started with `kept_root: dir` (`start_client!/1`), it keeps homes by
   cyfr-locus's requests, one folder per id under `dir` whatever athanor a
@@ -207,10 +205,6 @@ defmodule Locus.Test.FakeKeeper do
   refuses one it found no room for.
   """
   def answer_place(fake, id, answer), do: GenServer.call(fake, {:answer_place, id, answer})
-
-  @doc "Sends the client a `give_way` of `place`, as cyfr-locus asks the floor's role."
-  def give_way(fake, place),
-    do: GenServer.call(fake, {:send, %{type: "give_way", place: place}})
 
   # The pool of work the fake's places are bounded on.
   @work_bytes 4096 * 1024 * 1024
@@ -427,18 +421,6 @@ defmodule Locus.Test.FakeKeeper do
     case state.places do
       %{^id => %{spawn: nil}} -> %{state | places: Map.delete(state.places, id)}
       _named_or_gone -> %{state | waiting: Map.delete(state.waiting, id)}
-    end
-  end
-
-  defp handle_request(%{"type" => "assign", "id" => id, "place" => place} = request, state) do
-    case state.places do
-      %{^place => held} ->
-        send(self(), {:send, %{type: "assigned", id: id}})
-        %{state | places: Map.put(state.places, place, %{held | whose: whose(request)})}
-
-      _gone ->
-        send(self(), {:send, %{type: "error", id: id, code: "bad_request"}})
-        state
     end
   end
 
@@ -665,7 +647,7 @@ defmodule Locus.Test.FakeKeeper do
     %{state | spawns: Map.put(state.spawns, spawn_id, nil), places: places}
   end
 
-  # Whose a place or an assign says the place is, as a measured reply names it.
+  # Whose a place says it is, as a measured reply names it.
   defp whose(request), do: Map.take(request, ["kind", "athanor", "subject"])
 
   # A place given room: answered with its kind's bound, and held.

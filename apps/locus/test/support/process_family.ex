@@ -3,12 +3,11 @@
 
 defmodule Locus.Test.ProcessFamily do
   @moduledoc """
-  A runner's process family through the direct launcher's runtime face
-  (`Locus.DirectLauncher.Runner`), for the tests that end one:
-  `spawn_family!/1` spawns a leader that starts a child and names it,
-  `running?/1` says whether an OS process still runs, `assert_gone/1`
-  waits until none of some do, and `event_until/2` reads a runner's
-  events until one is awaited. `ps` is named by absolute path, so a test
+  A long-lived process's family through the direct launcher, for the
+  tests that end one: `spawn_family!/1` spawns a leader that starts a
+  child and names it, `running?/1` says whether an OS process still
+  runs, `assert_gone/1` waits until none of some do, and `event_until/2`
+  reads a process's events until one is awaited. `ps` is named by absolute path, so a test
   that moves this node's PATH still sees its processes. `no_env/0` and
   `without_cyfr/0` are the environments the suite's own commands run in.
   """
@@ -17,7 +16,6 @@ defmodule Locus.Test.ProcessFamily do
   import Prima.Test.Wait
 
   alias Locus.DirectLauncher
-  alias Locus.DirectLauncher.Runner
 
   @doc """
   The `env` of a command that needs nothing of this node's environment:
@@ -61,39 +59,38 @@ defmodule Locus.Test.ProcessFamily do
   end
 
   @doc """
-  The runtime's events of `channel`, until `done` holds of one, which is
+  The events of the process `handle`, until `done` holds of one, which is
   answered.
   """
   @spec event_until(map(), (term() -> boolean())) :: term()
-  def event_until(%{ref: ref} = channel, done) do
+  def event_until(%{ref: ref} = handle, done) do
     receive do
-      {DirectLauncher, ^ref, _event} = message ->
-        {:events, [event], _channel} = Runner.handle_message(channel, message)
-        if done.(event), do: event, else: event_until(channel, done)
+      {DirectLauncher, ^ref, event} ->
+        if done.(event), do: event, else: event_until(handle, done)
     after
-      10_000 -> flunk("the runner never sent the event awaited")
+      10_000 -> flunk("the process never sent the event awaited")
     end
   end
 
   @doc """
-  A leader that starts a child, names it on its standard output, which
-  is the channel the keeper hands the spawning process, and waits on it;
-  with `ignore_term`, both ignore the term signal, which a child
-  inherits. Answers the channel, the leader's OS pid and the child's.
+  A leader that starts a child, names it on its standard output and waits
+  on it, held for the calling process; with `ignore_term`, both ignore the
+  term signal, which a child inherits. Answers the process's handle, the
+  leader's OS pid and the child's.
   """
   @spec spawn_family!(keyword()) :: {map(), non_neg_integer(), non_neg_integer()}
   def spawn_family!(opts \\ []) do
     trap = if Keyword.get(opts, :ignore_term, false), do: "trap '' TERM; ", else: ""
 
     spec = %{
-      runner: "runner_direct_#{System.unique_integer([:positive])}",
       argv: ["/bin/sh", "-c", trap <> "sleep 300 & echo $!; wait"],
-      env: %{}
+      env: %{},
+      place: "pl-family-#{System.unique_integer([:positive])}",
+      pool: "backends"
     }
 
-    {:ok, channel, []} = Runner.spawn(spec)
-    {:spawned, leader} = event_until(channel, &match?({:spawned, _pid}, &1))
-    {:control, line} = event_until(channel, &match?({:control, _bytes}, &1))
-    {channel, leader, line |> String.trim() |> String.to_integer()}
+    {:ok, handle} = DirectLauncher.spawn([], spec)
+    {:stdout, line} = event_until(handle, &match?({:stdout, _bytes}, &1))
+    {handle, handle.pid, line |> String.trim() |> String.to_integer()}
   end
 end

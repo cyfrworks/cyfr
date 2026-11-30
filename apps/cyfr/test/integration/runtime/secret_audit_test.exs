@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 
-defmodule Locus.Runtime.SecretAuditTest do
+defmodule Cyfr.SecretAuditTest do
   @moduledoc """
   What a runner does with a credential reaches the audit trail, which lives
   in the control plane: a runner is an OS process of its own, and nothing
@@ -46,11 +46,11 @@ defmodule Locus.Runtime.SecretAuditTest do
   @moduletag timeout: 120_000
 
   @probe Path.expand(
-           "../../../../locus/test/support/runtime/test_wasm/hostile/vault_probe.wasm",
+           "../../../../../tests/wasm/hostile/vault_probe.wasm",
            __DIR__
          )
   @attached_probe Path.expand(
-                    "../../../../locus/test/support/runtime/test_wasm/hostile/attached_header_probe.wasm",
+                    "../../../../../tests/wasm/hostile/attached_header_probe.wasm",
                     __DIR__
                   )
   @node "catalyst:local.vault-probe"

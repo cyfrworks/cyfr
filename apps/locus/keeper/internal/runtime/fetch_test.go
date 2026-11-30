@@ -6,6 +6,8 @@ package runtime
 import (
 	"bufio"
 	"bytes"
+	"context"
+	"encoding/json"
 	"io"
 	"net"
 	"net/http"
@@ -212,6 +214,98 @@ func sameArgs(got, want map[string]any) bool {
 	return true
 }
 
+// egressPinVector is one egress_pin of host_api.json: the body CYFR opens
+// and the answer it writes.
+type egressPinVector struct {
+	Name   string `json:"name"`
+	Body   string `json:"body"`
+	Answer string `json:"answer"`
+}
+
+// Every egress_pin of the vectors' egress_pin_cases and egress_policy_cases
+// crosses the service's own ask of a pin as its body, byte for byte as CYFR
+// opens it, and its answer reads as the row's pin or as the pin refusal it
+// names, each asked once. Each row is asked here directly; a fetch asks only
+// once CYFR has granted the runner's own egress_pin, which the relay posts
+// as the runner sealed it, and the attempt's edge admits the pin
+// (TestTheEdgeAndLimitsAreCheckedAgainOutsideTheRunner).
+func TestEveryEgressPinOfTheVectorsCrossesTheServicesOwnAskAsItsBodyAndReadsAsItsAnswer(t *testing.T) {
+	var v struct {
+		Pins   []egressPinVector `json:"egress_pin_cases"`
+		Policy []egressPinVector `json:"egress_policy_cases"`
+	}
+	vector(t, "host_api.json", &v)
+	names := func(cases []egressPinVector) string {
+		var out []string
+		for _, c := range cases {
+			out = append(out, c.Name)
+		}
+		return strings.Join(out, " ")
+	}
+	if got := names(v.Pins); got != "fetch stream redirect denied metadata resolution redirect_credentials" {
+		t.Fatalf("egress_pin_cases are %s", got)
+	}
+	if got := names(v.Policy); got != "fetch outside_domains redirect_other_port redirect_default_port "+
+		"redirect_other_host fetch_ipv6 redirect_ipv6_spelling" {
+		t.Fatalf("egress_policy_cases are %s", got)
+	}
+	host := runtimetest.Start(t)
+	a := host.Attempt(runtimetest.AttemptOptions{Service: testService, Boot: testBoot, Component: []byte("component")})
+	b, ok := boundOf(a.Assignment, a.Keys, host.URL)
+	if !ok {
+		t.Fatal("the attempt's keys do not name its attempt")
+	}
+	s := &relayState{p: RelayParams{Runner: relayRunner, Log: &testLog{},
+		Options: RelayOptions{Host: NewHostClient(), Count: NewCount(int64(locusroles.Runtime.Memory.Answering))}}}
+	for i, c := range append(v.Pins, v.Policy...) {
+		var body struct {
+			Args struct {
+				URL     string `json:"url"`
+				Purpose string `json:"purpose"`
+				From    string `json:"from"`
+			} `json:"args"`
+		}
+		var answer struct {
+			Ok *struct {
+				ID        string `json:"id"`
+				IP        string `json:"ip"`
+				Family    int    `json:"family"`
+				Scheme    string `json:"scheme"`
+				Port      int    `json:"port"`
+				Host      string `json:"host"`
+				ExpiresAt uint64 `json:"expires_at"`
+			} `json:"ok"`
+			Error string `json:"error"`
+		}
+		if json.Unmarshal([]byte(c.Body), &body) != nil || json.Unmarshal([]byte(c.Answer), &answer) != nil {
+			t.Fatalf("%s does not read", c.Name)
+		}
+		host.Answer("egress_pin", runtimetest.Sealed([]byte(c.Answer)))
+		u := body.Args.URL
+		pin, code := s.decided(context.Background(), b,
+			pinnedRequest{url: u, uri: network.ParseURI(u), purpose: body.Args.Purpose, from: body.Args.From})
+		asked := host.Requests("egress_pin")
+		if len(asked) != i+1 {
+			t.Fatalf("%s: CYFR was asked %d times; want %d", c.Name, len(asked), i+1)
+		}
+		if got := string(asked[i].Plain); got != c.Body {
+			t.Fatalf("%s: CYFR opened %s", c.Name, got)
+		}
+		switch {
+		case answer.Ok != nil:
+			want := pinned.Pin{ID: answer.Ok.ID, IP: answer.Ok.IP, Family: answer.Ok.Family, Scheme: answer.Ok.Scheme,
+				Port: answer.Ok.Port, Host: answer.Ok.Host, ExpiresAt: answer.Ok.ExpiresAt}
+			if code != "" || pin != want {
+				t.Errorf("%s: read %+v, refused %q; want %+v", c.Name, pin, code, want)
+			}
+		case answer.Error == "":
+			t.Fatalf("%s's answer is neither a pin nor a refusal", c.Name)
+		case code != "pin_"+answer.Error:
+			t.Errorf("%s: refused %q, read %+v; want pin_%s", c.Name, code, pin, answer.Error)
+		}
+	}
+}
+
 // A rate CYFR refuses ends the fetch before any connection.
 func TestARefusedRateEndsTheFetchBeforeAnyConnection(t *testing.T) {
 	r := newFetchRig(t)
@@ -383,11 +477,10 @@ func TestAPeerThatNeverSpeaksEndsAtTheNodesTimeout(t *testing.T) {
 	}
 }
 
-// A transport's failure is named as the Elixir service names the same
-// failure, the name a guest's words carry: a connection refused
-// econnrefused; any close or reset, at once, after the request or within
-// the answer, closed; a malformed answer, a head past its bound or a TLS
-// failure http_error.
+// A transport's failure is given the name a guest's words carry: a
+// connection refused econnrefused; any close or reset, at once, after the
+// request or within the answer, closed; a malformed answer, a head past its
+// bound or a TLS failure http_error.
 func TestATransportFailureIsNamedAsTheElixirServiceNamesIt(t *testing.T) {
 	// A port bound and never listened on refuses every connection, and no
 	// other socket of the host can take it while the test holds it: a

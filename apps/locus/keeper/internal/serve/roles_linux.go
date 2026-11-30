@@ -75,7 +75,7 @@ func (s *server) startRole(r *role) (*client, error) {
 		Role:     r.spec.Name,
 		HomeRoot: s.runRoot,
 		Home:     r.runDir,
-		Argv:     s.cfg.Command,
+		Argv:     s.cfg.RoleArgv(r.spec, s.self),
 		Env:      RoleEnviron(os.Environ(), r.spec, r.runDir, channelID),
 		Control:  true,
 		Reach:    pool.ReachRouted,
