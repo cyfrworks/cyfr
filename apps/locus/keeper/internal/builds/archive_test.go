@@ -101,7 +101,9 @@ func TestPackedSourcesReadBackToTheSameFilesInPiecesOfAnySize(t *testing.T) {
 
 // The build's tar extracts the packed sources to the same files, a name
 // past ustar's 100 bytes among them (its prefix, or a PAX header where no
-// prefix fits), as :erl_tar's archives extract.
+// prefix fits) and one not ASCII. :erl_tar's archive of that last name is
+// one the build's tar refuses: its PAX record states a length one byte
+// short.
 func TestPackedSourcesExtractAsTheBuildsTarExtractsThem(t *testing.T) {
 	tarPath, err := exec.LookPath("tar")
 	if err != nil {

@@ -38,9 +38,15 @@ const block = 512
 // pack is a tar archive of files, in byte order of path, as
 // Locus.Archive.pack/1 makes one: each a regular file of mode 0644, owned
 // by uid and gid 0, of the time it was packed, and no directory entry. A
-// name that fits ustar, with its prefix where it needs one, is written so,
-// and any other with a PAX header (:erl_tar writes a PAX header for every
-// name past 100 bytes); the build's tar extracts both alike.
+// name is written in ustar where it is ASCII and fits, split into a prefix
+// where it needs one, and with a PAX header otherwise: every name that is
+// not ASCII, as :erl_tar writes them, and every ASCII one past 256 bytes
+// or with no split that fits. :erl_tar splits only at the last slash, so
+// an ASCII name of 101 to 256 bytes whose last segment is 100 bytes, or
+// whose folders run past 155, gets a PAX header there and is split here.
+// The build's tar extracts both forms, but refuses a PAX record whose
+// stated length is one byte short, which :erl_tar writes for some names
+// that are not ASCII and this writer never does.
 func pack(files map[string][]byte) ([]byte, error) {
 	var buf bytes.Buffer
 	w := tar.NewWriter(&buf)
