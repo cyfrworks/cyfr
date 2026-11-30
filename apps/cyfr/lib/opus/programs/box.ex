@@ -102,9 +102,10 @@ defmodule Opus.Programs.Box do
       once it was sent, any other end of it, no answer, an unreadable
       one or its process dying among them, is `:unanswered`: the
       removal's outcome is unknown. On those and on `removed` and
-      `removing` a task the box owns clears the threads' kept sessions of
-      the athanor's programs (`Opus.Programs.forget_disk_sessions/1`)
-      before it answers, so a caller that stopped waiting stops nothing;
+      `removing` a task the box owns clears what pointed at the disk as
+      the removal was asked, which the ask carries
+      (`Opus.Programs.clear_pointers/2`), before it answers, so a caller
+      that stopped waiting stops nothing;
     * `status` for `mcp_servers.get`, naming one owner, refused as
       `{:error, :too_many_owners}` or `{:error, :status_too_large}` past the
       wire's bounds, never cut.
@@ -672,10 +673,10 @@ defmodule Opus.Programs.Box do
   # Each ask is sent on its own, never joined to another or sent again
   # by the box; the service answers a second one while the first runs
   # `conflict`.
-  def handle_call({:remove_disk, athanor}, from, state) do
+  def handle_call({:remove_disk, athanor, pointers}, from, state) do
     if plane_generation(state) == :not_owner,
       do: {:reply, {:error, :control_plane_lost}, state},
-      else: {:noreply, state |> enqueue({:disk, athanor, from}) |> dispatch()}
+      else: {:noreply, state |> enqueue({:disk, athanor, pointers, from}) |> dispatch()}
   end
 
   def handle_call({:release_referencing, athanor_id, names}, _from, state) do
@@ -1217,7 +1218,7 @@ defmodule Opus.Programs.Box do
 
   defp refuse(state, {:home, hkey}, reason), do: home_failed(state, hkey, reason)
 
-  defp refuse(state, {:disk, _athanor, from}, reason) do
+  defp refuse(state, {:disk, _athanor, _pointers, from}, reason) do
     GenServer.reply(from, {:error, reason})
     state
   end
@@ -1358,7 +1359,7 @@ defmodule Opus.Programs.Box do
     end
   end
 
-  defp prepare({:disk, athanor, _from}, state) do
+  defp prepare({:disk, athanor, _pointers, _from}, state) do
     spec =
       Map.merge(base_spec(state, :remove_disk), %{athanor: athanor, wait_ms: state.disk_wait_ms})
 
@@ -1971,28 +1972,28 @@ defmodule Opus.Programs.Box do
   # nothing was. Any other end of one sent leaves its outcome unknown.
   defp settle_job(
          state,
-         {:disk, athanor, from},
+         {:disk, athanor, pointers, from},
          _spec,
          {:http, 200, _boot, %{athanor: athanor, state: disk}}
        ) do
-    tell_threads(athanor, from, {:ok, disk})
+    tell_threads(athanor, pointers, from, {:ok, disk})
     state
   end
 
-  defp settle_job(state, {:disk, _athanor, from}, _spec, result)
+  defp settle_job(state, {:disk, _athanor, _pointers, from}, _spec, result)
        when result in [:not_archived, :athanor_unread] do
     GenServer.reply(from, {:error, result})
     state
   end
 
-  defp settle_job(state, {:disk, athanor, from}, _spec, result) do
+  defp settle_job(state, {:disk, athanor, pointers, from}, _spec, result) do
     case refusal(result) do
       :conflict ->
         GenServer.reply(from, {:error, :conflict})
 
       _unknown ->
         log_failure("remove_disk", result)
-        tell_threads(athanor, from, {:error, :unanswered})
+        tell_threads(athanor, pointers, from, {:error, :unanswered})
     end
 
     state
@@ -2026,13 +2027,14 @@ defmodule Opus.Programs.Box do
     state
   end
 
-  # A disk removed, or that may be: its threads are told by a task the box
-  # owns, which then answers the caller, so one that stopped waiting
-  # leaves no thread naming a session on a disk that may be gone.
-  defp tell_threads(athanor, from, answer) do
+  # A disk removed, or that may be: what pointed at it as the removal was
+  # asked is cleared by a task the box owns, which then answers the
+  # caller, so one that stopped waiting leaves no thread naming a session
+  # on a disk that may be gone.
+  defp tell_threads(athanor, pointers, from, answer) do
     {:ok, _pid} =
       Task.Supervisor.start_child(Opus.TaskSupervisor, fn ->
-        case {answer, Opus.Programs.forget_disk_sessions(athanor)} do
+        case {answer, Opus.Programs.clear_pointers(athanor, pointers)} do
           {{:ok, disk}, threads} -> GenServer.reply(from, {:ok, disk, threads})
           {unknown, _threads} -> GenServer.reply(from, unknown)
         end

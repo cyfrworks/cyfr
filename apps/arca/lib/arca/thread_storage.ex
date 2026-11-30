@@ -682,20 +682,11 @@ defmodule Arca.ThreadStorage do
   is owed its removal first, in the same transaction
   (`Prima.OutboxRecord.brain_forget/1`). Answers those sessions, for the
   caller to close their holders after the commit.
-
-  With `transcripts: :gone`, the removal of the disk the transcripts lay
-  on, nothing is owed: no program is asked to remove a transcript that is
-  no longer there, which would open it on whatever disk its person has
-  next. The sessions are cleared all the same, and none is answered.
   """
-  @spec forget_sessions(Prima.Actor.t(), String.t(), [{:transcripts, :owed | :gone}]) ::
+  @spec forget_sessions(Prima.Actor.t(), String.t()) ::
           {:ok, [forgotten()]} | {:error, :no_athanor | :database_error}
-  def forget_sessions(actor, row_id, opts \\ [])
-
-  def forget_sessions(%Prima.Actor{athanor_id: athanor_id} = actor, row_id, opts)
+  def forget_sessions(%Prima.Actor{athanor_id: athanor_id} = actor, row_id)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(row_id) do
-    owed? = Keyword.get(opts, :transcripts, :owed) == :owed
-
     Arca.Repo.Errors.with_db_rescue("ThreadStorage.forget_sessions", fn ->
       Repo.locking_transaction(fn ->
         candidates = Enum.uniq(stored_with(actor, row_id) ++ pinned_to(actor, row_id))
@@ -711,7 +702,7 @@ defmodule Arca.ThreadStorage do
               thread.id in pinned or stored_row(thread) == row_id,
               do: thread
 
-        forgotten = if owed?, do: owe_forgets!(actor, threads), else: []
+        forgotten = owe_forgets!(actor, threads)
         ids = Enum.map(threads, & &1.id)
 
         {_count, _} =
@@ -724,7 +715,81 @@ defmodule Arca.ThreadStorage do
     end)
   end
 
-  def forget_sessions(%Prima.Actor{}, _row_id, _opts), do: {:error, :no_athanor}
+  def forget_sessions(%Prima.Actor{}, _row_id), do: {:error, :no_athanor}
+
+  @typedoc """
+  A thread's saved brain session as a removal of the disk it lies on
+  fixes it when the removal is asked (`saved_sessions/2`): the thread, the
+  session and the generation the thread holds it under.
+  """
+  @type saved :: %{
+          thread_id: String.t(),
+          session: String.t(),
+          generation: non_neg_integer()
+        }
+
+  @doc """
+  The brain sessions the actor's athanor's threads keep stored with the
+  program rows `row_ids` (`brain_progress`'s `row`), each a `t:saved/0`:
+  what a removal of the disk they lie on clears, fixed when the removal
+  is asked (`clear_sessions/2`), so no session saved after that is among
+  them.
+  """
+  @spec saved_sessions(Prima.Actor.t(), [String.t()]) ::
+          {:ok, [saved()]} | {:error, :no_athanor | :database_error}
+  def saved_sessions(%Prima.Actor{athanor_id: athanor_id} = actor, row_ids)
+      when is_binary(athanor_id) and athanor_id != "" and is_list(row_ids) do
+    Arca.Repo.Errors.with_db_rescue("ThreadStorage.saved_sessions", fn ->
+      saved =
+        from(c in Thread, where: not is_nil(c.brain_session) and not is_nil(c.brain_progress))
+        |> QueryHelpers.where_tenant(actor)
+        |> Repo.all()
+        |> Enum.filter(&(stored_row(&1) in row_ids))
+        |> Enum.map(
+          &%{thread_id: &1.id, session: &1.brain_session, generation: &1.brain_generation}
+        )
+
+      {:ok, saved}
+    end)
+  end
+
+  def saved_sessions(%Prima.Actor{}, _row_ids), do: {:error, :no_athanor}
+
+  @doc """
+  Clear each of `sessions` (`saved_sessions/2`) while its thread still
+  holds it: that session, under that generation. The clearing raises the
+  generation, as every forgetting does (`forget_sessions/2`), so a turn
+  begun before it keeps no session it answers with afterwards; a thread
+  whose session or generation moved since is left as it is. So a session
+  saved later is never cleared, and clearing the same list again changes
+  nothing. No program is owed a transcript's removal: the disk the
+  transcripts lay on is removed, or may be. Answers how many it cleared.
+  """
+  @spec clear_sessions(Prima.Actor.t(), [saved()]) ::
+          {:ok, non_neg_integer()} | {:error, :no_athanor | :database_error}
+  def clear_sessions(%Prima.Actor{athanor_id: athanor_id} = actor, sessions)
+      when is_binary(athanor_id) and athanor_id != "" and is_list(sessions) do
+    Arca.Repo.Errors.with_db_rescue("ThreadStorage.clear_sessions", fn ->
+      Repo.locking_transaction(fn ->
+        Enum.reduce(sessions, 0, fn %{thread_id: id, session: session, generation: generation},
+                                    cleared ->
+          # The comparison is the statement's own, so a session kept or
+          # cleared after the list was read is left as it is.
+          {count, _} =
+            from(c in Thread,
+              where: c.id == ^id and c.brain_session == ^session,
+              where: c.brain_generation == ^generation
+            )
+            |> QueryHelpers.where_tenant(actor)
+            |> Repo.update_all(set: [brain_session: nil], inc: [brain_generation: 1])
+
+          cleared + count
+        end)
+      end)
+    end)
+  end
+
+  def clear_sessions(%Prima.Actor{}, _sessions), do: {:error, :no_athanor}
 
   # The threads a program row's identity is stored on: a session kept with
   # the row (`stored_row/1`), and an open turn pinned to it.

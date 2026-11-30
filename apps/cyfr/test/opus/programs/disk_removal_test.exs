@@ -94,7 +94,7 @@ defmodule Opus.Programs.DiskRemovalTest do
 
   # A kept program of the person's athanor, a brain CYFR drives, and a
   # thread whose brain session that program keeps on its disk.
-  defp kept_session!(person, session) do
+  defp kept_session!(person, session, name \\ "claude") do
     actor =
       Arca.Test.Actor.local(
         athanor_id: Sanctum.Test.People.athanor!(person).id,
@@ -104,7 +104,7 @@ defmodule Opus.Programs.DiskRemovalTest do
     {:ok, row} =
       Arca.McpServerStorage.insert(actor, %{
         cap: 0,
-        name: "claude",
+        name: name,
         transport: "program",
         mark: "driven",
         url: nil,
@@ -129,6 +129,21 @@ defmodule Opus.Programs.DiskRemovalTest do
   defp kept_session({actor, thread}) do
     {:ok, %{brain_session: session}} = Arca.ThreadStorage.get(actor, thread.id)
     session
+  end
+
+  defp generation({actor, thread}) do
+    {:ok, %{brain_generation: generation}} = Arca.ThreadStorage.get(actor, thread.id)
+    generation
+  end
+
+  # The local box ended and started again, as its supervisor would: a
+  # removal it had sent is forgotten with it.
+  defp restart_box! do
+    {:ok, supervisor} = ExUnit.fetch_test_supervisor()
+    child = {Opus.Programs.Box, Opus.Programs.local()}
+    :ok = Supervisor.terminate_child(supervisor, child)
+    {:ok, _box} = Supervisor.restart_child(supervisor, child)
+    :ok
   end
 
   defp uncertain?(reason), do: Prima.Refusal.classify(reason).class == :uncertain
@@ -369,9 +384,9 @@ defmodule Opus.Programs.DiskRemovalTest do
       removal = Task.async(fn -> confirmed_removal(admin, mira.id) end)
       assert_receive {:held, "remove_disk", responder}, 5_000
 
-      # The programs' rows cannot be read: renamed inside the sandbox's
+      # The threads cannot be written: renamed inside the sandbox's
       # transaction, which rolls it back.
-      Arca.Repo.query!("ALTER TABLE mcp_servers RENAME TO mcp_servers_unavailable")
+      Arca.Repo.query!("ALTER TABLE threads RENAME TO threads_unavailable")
       send(responder, :go)
 
       assert {:ok, %{disk: "removing", message: message}} = Task.await(removal)
@@ -446,6 +461,132 @@ defmodule Opus.Programs.DiskRemovalTest do
       Scripted.refuse_once(fake, "open", "unavailable")
       assert {:ok, %{}} = Opus.Brain.Cleanup.drain(athanor)
       refute_received {:session, "open", _message, _fields}
+    end
+  end
+
+  describe "what pointed at the disk is fixed as the removal is asked, and cleared alone" do
+    test "so a late answer leaves what the person saved after they were let in again",
+         %{admin: admin, mira: mira, fake: fake} do
+      old = kept_session!(mira, "claude-session-before")
+      resaved = kept_session!(mira, "claude-session-other", "claude-other")
+      deny!(mira)
+      Scripted.hold(fake, "remove_disk", 10_000)
+      removal = Task.async(fn -> confirmed_removal(admin, mira.id) end)
+      assert_receive {:held, "remove_disk", responder}, 5_000
+
+      # Let in again, the person works on: a new program's thread, and a
+      # thread's session kept anew, as a turn keeps one.
+      {:ok, _} = Users.allow(mira)
+      fresh = kept_session!(mira, "claude-session-after", "claude-fresh")
+      {_actor, thread} = resaved
+
+      {1, _} =
+        from(t in Arca.Schemas.Thread, where: t.id == ^thread.id)
+        |> Arca.Repo.update_all(set: [brain_session: "claude-session-resaved"])
+
+      send(responder, :go)
+
+      assert {:ok, %{disk: "removed"}} = Task.await(removal)
+      assert kept_session(old) == nil
+      assert kept_session(resaved) == "claude-session-resaved"
+      assert kept_session(fresh) == "claude-session-after"
+    end
+
+    test "so with the caller and the box both gone before the answer nothing is cleared, until the next removal",
+         %{admin: admin, mira: mira, who: who, fake: fake, controller: box} do
+      mine = kept_session!(mira, "previous-session")
+      before = generation(mine)
+      deny!(mira)
+
+      confirmed =
+        Sanctum.TestContext.confirmed(admin, :disk_removal, %{
+          operation: "mcp_servers.remove_disk",
+          arguments: %{"person" => mira.id},
+          resource: who,
+          details: %{"name" => who, "consequences" => consequences(who)}
+        })
+
+      handle = {__MODULE__, make_ref()}
+      Scripted.hold(fake, "remove_disk", 10_000)
+
+      call =
+        Task.async(fn ->
+          Sanctum.Gate.call_external(
+            "mcp_servers",
+            confirmed,
+            %{"action" => "remove_disk", "person" => mira.id},
+            runner: :supervised,
+            cancel_handle: handle
+          )
+        end)
+
+      assert_receive {:held, "remove_disk", responder}, 5_000
+      [sender] = box |> :sys.get_state() |> Map.fetch!(:beside) |> Map.keys()
+      sent = Process.monitor(sender)
+      :ok = Sanctum.RunningTasks.cancel_handle(handle)
+      assert {:error, refusal} = Task.await(call)
+      assert uncertain?(refusal)
+
+      restart_box!()
+      send(responder, :go)
+      assert_receive {:DOWN, ^sent, :process, ^sender, _reason}, 5_000
+      assert kept_session(mine) == "previous-session"
+      assert generation(mine) == before
+
+      assert {:ok, %{disk: "removed"}} = confirmed_removal(admin, mira.id)
+      assert kept_session(mine) == nil
+      assert generation(mine) == before + 1
+    end
+
+    test "so the box that ends as it clears and the caller that then clears too change a thread once",
+         %{admin: admin, mira: mira} do
+      mine = kept_session!(mira, "previous-session")
+      before = generation(mine)
+      deny!(mira)
+
+      # The box's clearing is held inside its transaction once its
+      # statement has run.
+      hook = {__MODULE__, make_ref()}
+      once = :atomics.new(1, [])
+      test = self()
+      on_exit(fn -> :telemetry.detach(hook) end)
+
+      :ok =
+        :telemetry.attach(
+          hook,
+          [:arca, :repo, :query],
+          fn _event, _measures, meta, _config ->
+            sql = to_string(meta.query)
+
+            if String.starts_with?(sql, "UPDATE") and sql =~ ~s("threads") and
+                 sql =~ "brain_generation" and :atomics.compare_exchange(once, 1, 0, 1) == :ok do
+              send(test, {:clearing, self()})
+
+              receive do
+                :cleared -> :ok
+              after
+                5_000 -> :ok
+              end
+            end
+          end,
+          nil
+        )
+
+      removal = Task.async(fn -> confirmed_removal(admin, mira.id) end)
+      assert_receive {:clearing, clearing}, 5_000
+      done = Process.monitor(clearing)
+      {:ok, supervisor} = ExUnit.fetch_test_supervisor()
+      child = {Opus.Programs.Box, Opus.Programs.local()}
+      :ok = Supervisor.terminate_child(supervisor, child)
+      send(clearing, :cleared)
+      {:ok, _box} = Supervisor.restart_child(supervisor, child)
+
+      # The caller heard no answer, so it cleared too.
+      assert {:error, reason} = Task.await(removal)
+      assert uncertain?(reason)
+      assert_receive {:DOWN, ^done, :process, ^clearing, :normal}, 5_000
+      assert kept_session(mine) == nil
+      assert generation(mine) == before + 1
     end
   end
 

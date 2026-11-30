@@ -260,9 +260,9 @@ defmodule Opus.Programs do
     end
   end
 
-  defp forget_sessions(athanor_id, row_id, opts \\ []) do
+  defp forget_sessions(athanor_id, row_id) do
     with {:ok, forgotten} <-
-           Arca.ThreadStorage.forget_sessions(Prima.Actor.in_athanor(athanor_id), row_id, opts) do
+           Arca.ThreadStorage.forget_sessions(Prima.Actor.in_athanor(athanor_id), row_id) do
       Opus.Brain.forgotten(athanor_id, forgotten)
     end
   end
@@ -299,13 +299,17 @@ defmodule Opus.Programs do
   `{:unanswered, name}`, sent with no answer that says what became of
   the disk: its outcome unknown.
 
-  On `:removed`, `:removing` and `:unanswered` the brain sessions threads
-  kept for each of the athanor's program rows are forgotten
-  (`forget_disk_sessions/1`) by the box, which hears the answer, so a
-  caller that stops waiting leaves none resuming onto a disk that may be
-  gone, and none asks its program to remove a transcript the disk took;
-  `threads: :unforgotten` where the store could not, which a removal
-  asked again does.
+  What in this CYFR points at the disk is fixed as the removal is asked
+  (`pointers/1`): each thread's saved brain session of each of the
+  athanor's program rows. On `:removed`, `:removing` and `:unanswered`
+  those, and only those, are cleared (`clear_pointers/2`) by the box,
+  which hears the answer, so a caller that stops waiting leaves none
+  resuming onto a disk that may be gone, and a session saved since, the
+  person let in again meanwhile, stays; a caller whose box ended before
+  the answer clears them too, and clearing them twice changes nothing the
+  second time. One that neither cleared, the caller and the box both
+  gone, is cleared by the next removal asked. `threads: :unforgotten`
+  where the store could not, which a removal asked again does.
   """
   @spec remove_disk(Sanctum.Context.t(), String.t()) ::
           {:ok,
@@ -323,7 +327,7 @@ defmodule Opus.Programs do
          :ok <- Sanctum.Consent.confirm_disk_removal(ctx, disk_removal(person)) do
       name = at_name(person)
 
-      case ask_removal(athanor_id) do
+      case ask_removal(athanor_id, pointers(athanor_id)) do
         {:ok, disk, threads} ->
           {:ok, %{person: person.id, name: name, disk: disk, threads: threads}}
 
@@ -419,39 +423,59 @@ defmodule Opus.Programs do
   defp at_name(_person), do: nil
 
   # A call that ends after the ask was queued leaves the outcome unknown;
-  # only no box at all sends nothing. The box tells the threads once it
-  # hears the answer, whoever still waits for it; a box that ended before
-  # then told none, so the caller does.
-  defp ask_removal(athanor_id) do
+  # only no box at all sends nothing. The box clears what pointed at the
+  # disk once it hears the answer, whoever still waits for it; a box that
+  # ended before then may have cleared it or not, so the caller clears it
+  # too, which changes nothing a second time.
+  defp ask_removal(athanor_id, pointers) do
     case box_pid(box_of(athanor_id)) do
-      nil -> {:error, :backends_not_configured}
-      pid -> GenServer.call(pid, {:remove_disk, athanor_id}, Box.disk_call_timeout_ms())
+      nil ->
+        {:error, :backends_not_configured}
+
+      pid ->
+        GenServer.call(pid, {:remove_disk, athanor_id, pointers}, Box.disk_call_timeout_ms())
     end
   catch
     :exit, _ ->
-      _ = forget_disk_sessions(athanor_id)
+      _ = clear_pointers(athanor_id, pointers)
       {:error, :unanswered}
   end
 
-  @doc false
-  # The brain sessions threads kept for each of the athanor's program rows,
-  # cleared once its disk is removed or may be: no program is asked to
-  # remove a transcript the disk took with it (`transcripts: :gone`).
-  # `Opus.Programs.Box` runs it when it hears a removal's answer.
-  @spec forget_disk_sessions(String.t()) :: :forgotten | :unforgotten
-  def forget_disk_sessions(athanor_id) do
-    with {:ok, rows} <- Arca.McpServerStorage.list(Prima.Actor.in_athanor(athanor_id)),
-         [] <-
-           for(
-             %{transport: "program", id: row_id} <- rows,
-             {:error, _unanswered} <- [forget_sessions(athanor_id, row_id, transcripts: :gone)],
-             do: row_id
-           ) do
-      :forgotten
+  # What in this CYFR points at the athanor's disk as its removal is
+  # asked: each thread's saved brain session of each of its program rows
+  # (`Arca.ThreadStorage.saved_sessions/2`). Fixed here, so the clearing
+  # clears these and nothing saved since; `:unread` where the store did
+  # not answer, which clears nothing.
+  defp pointers(athanor_id) do
+    actor = Prima.Actor.in_athanor(athanor_id)
+
+    with {:ok, rows} <- Arca.McpServerStorage.list(actor),
+         {:ok, sessions} <-
+           Arca.ThreadStorage.saved_sessions(actor, program_ids(rows)) do
+      {:ok, %{sessions: sessions}}
     else
-      _unforgotten -> :unforgotten
+      _unread -> :unread
     end
   end
+
+  defp program_ids(rows), do: for(%{transport: "program", id: id} <- rows, do: id)
+
+  @doc false
+  # Clear what pointed at the athanor's disk as its removal was asked
+  # (`pointers/1`), once the disk is removed or may be: each of those
+  # sessions while its thread still holds it
+  # (`Arca.ThreadStorage.clear_sessions/2`), and no program asked to
+  # remove a transcript the disk took. `Opus.Programs.Box` runs it when
+  # it hears the answer, and a caller whose box ended before then.
+  @spec clear_pointers(String.t(), {:ok, map()} | :unread) :: :forgotten | :unforgotten
+  def clear_pointers(athanor_id, {:ok, %{sessions: sessions}}) do
+    case Arca.ThreadStorage.clear_sessions(Prima.Actor.in_athanor(athanor_id), sessions) do
+      {:ok, _cleared} -> :forgotten
+      {:error, _unanswered} -> :unforgotten
+    end
+  end
+
+  def clear_pointers(_athanor_id, :unread), do: :unforgotten
 
   @doc "The ids of every kept home the box holds, as its `homes` answer names them."
   @spec homes() :: {:ok, [String.t()]} | {:error, term()}
