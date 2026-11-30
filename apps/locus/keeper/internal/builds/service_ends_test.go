@@ -523,14 +523,15 @@ func TestEachOfTheKeepersEndsIsTheBuildsTerminalLine(t *testing.T) {
 	}
 }
 
-// A build's place is made for its athanor before it is prepared, named by
-// its spawn, in the build pool; one that prepares to no build is dropped
-// (builder_service_test.exs:834, :427, :434).
+// A build's place is made for its athanor, of any id the other Locus wires
+// take, before it is prepared, named by its spawn, in the build pool; one
+// that prepares to no build is dropped (builder_service_test.exs:834, :427,
+// :434).
 func TestABuildsPlaceIsMadeForItsAthanorBeforeItIsPreparedAndNamedByItsSpawn(t *testing.T) {
 	r := startService(t, nil, nil)
-	_, sp := r.running("ath_a", time.Minute)
+	_, sp := r.running("family@example", time.Minute)
 	places, _ := r.k.asked()
-	if len(places) != 1 || places[0].Athanor != "ath_a" || places[0].Kind != protocol.KindBuild ||
+	if len(places) != 1 || places[0].Athanor != "family@example" || places[0].Kind != protocol.KindBuild ||
 		sp.req.Place != places[0].ID || sp.req.Pool != Pool {
 		t.Fatalf("placed %+v, spawned %+v", places, sp.req)
 	}
