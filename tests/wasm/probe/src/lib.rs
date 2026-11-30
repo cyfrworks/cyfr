@@ -75,7 +75,12 @@ impl Guest for Probe {
     }
 
     fn echo(text: String) -> String {
-        text
+        // std's HashMap seeds itself from `wasi:random/insecure-seed` and
+        // SystemTime reads `wasi:clocks/wall-clock`: the probe imports
+        // both, as a Rust reagent that uses either does.
+        let mut seen = std::collections::HashMap::new();
+        seen.insert(text.clone(), std::time::SystemTime::now());
+        seen.into_keys().next().unwrap_or_default()
     }
 
     #[allow(clippy::empty_loop)]
