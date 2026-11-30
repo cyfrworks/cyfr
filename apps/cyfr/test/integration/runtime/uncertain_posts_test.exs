@@ -18,9 +18,16 @@ defmodule Cyfr.Integration.Runtime.UncertainPostsTest do
   complete before CYFR sees it. The emit's answer goes on only then, after the
   runner stopped waiting, and the complete closes the row naming the emit
   by the nonce its header carried and the stream by its pin.
+
+  A catalog tool call whose handler stopped once it may have acted gets no
+  answer from CYFR (`Opus.Host.Children`): the runner, which never asks a
+  tool call again, ends the guest's call at once with `cyfr:host`'s own
+  error case `uncertain`, and its close names the call by its nonce.
   """
 
   use ExUnit.Case, async: false
+
+  import Ecto.Query, only: [from: 2]
 
   import Cyfr.Test.TwoServices,
     only: [
@@ -43,6 +50,12 @@ defmodule Cyfr.Integration.Runtime.UncertainPostsTest do
   @probe_wit Path.expand("../../../../../tests/wasm/probe/wit", __DIR__)
   @in_turn "test:probe/api@0.1.0#in-turn"
   @chunk "data: one\n"
+  @loopback %{
+    "domains" => ["127.0.0.1"],
+    "methods" => ["GET"],
+    "schemes" => ["http"],
+    "private_ips" => ["127.0.0.1"]
+  }
 
   defmodule Stalling do
     @moduledoc """
@@ -66,6 +79,37 @@ defmodule Cyfr.Integration.Runtime.UncertainPostsTest do
       after
         120_000 -> conn
       end
+    end
+  end
+
+  defmodule ActThenRaise do
+    @moduledoc """
+    A catalog tool whose write tells the test it acted, then raises: a
+    handler that stopped once it may have acted.
+    """
+    @behaviour Prima.Provider
+
+    alias Prima.Operation
+
+    @impl true
+    def service, do: "probe"
+
+    @impl true
+    def tools do
+      [
+        Operation.tool([
+          Operation.new("act_then_raise", "effect", "Act, then raise", [],
+            kind: :write,
+            planes: [:in_chain]
+          )
+        ])
+      ]
+    end
+
+    @impl true
+    def handle("act_then_raise", _ctx, %{"action" => "effect"}) do
+      send(:uncertain_posts_act_then_raise, :acted)
+      raise "failed after its effect"
     end
   end
 
@@ -97,7 +141,7 @@ defmodule Cyfr.Integration.Runtime.UncertainPostsTest do
     {:ok, {_ip, port}} = ThousandIsland.listener_info(upstream)
     {ctx, _user} = Sanctum.TestContext.person!(Sanctum.TestContext.local(:prism))
     Sanctum.TestContext.ready!(ctx.athanor_id)
-    ref = publish_probe!(ctx)
+    ref = publish_probe!(ctx, %{"egress" => @loopback})
     id = Prima.UUID7.execution_id()
     hold_first_answer!(:push_deltas, id)
     hold!(:complete, id, once: true)
@@ -204,6 +248,102 @@ defmodule Cyfr.Integration.Runtime.UncertainPostsTest do
              DateTime.compare(row.completed_at, after_close) != :gt
   end
 
+  test "a tool call whose handler stopped once it may have acted is answered nothing, ends the " <>
+         "guest's call uncertain without waiting, and is named in the close" do
+    Process.register(self(), :uncertain_posts_act_then_raise)
+
+    Sanctum.Catalog.with_providers([ActThenRaise], fn ->
+      {ctx, _user} = Sanctum.TestContext.person!(Sanctum.TestContext.local(:prism))
+      Sanctum.TestContext.ready!(ctx.athanor_id)
+      ref = publish_probe!(ctx, %{"tools" => ["act_then_raise.effect"]})
+      id = Prima.UUID7.execution_id()
+      tool = %{"tool" => ["act_then_raise", "effect", "{}"]}
+      input = %{"function" => @in_turn, "args" => %{"ops" => [tool]}}
+
+      assert {:ok, %{status: :completed, output: output}} =
+               ctx |> start!(ref <> ":1.0.0", input, id) |> Task.await(60_000)
+
+      assert_received :acted
+      settled!()
+
+      [call] = calls(:tool_call, id)
+      [complete] = calls(:complete, id)
+      row = Arca.Execution.get_tenant(Sanctum.Context.actor(ctx), id)
+      decision = tool_decision!(ctx)
+      log = Arca.Repo.get!(Arca.Schemas.McpLog, decision.call_id)
+      posts = [%{"key" => call.fields.nonce, "op" => "tool_call"}]
+      encoded = Prima.Json.safe_encode(output)
+      %{"millis" => millis} = output
+
+      assert %{
+               output: output,
+               answer: Map.take(call, [:action, :answer]),
+               guest_errors:
+                 for(
+                   %{answer: %{"error" => "guest_error"} = answer} <- TwoServices.calls(),
+                   do: answer
+                 ),
+               close: complete.args,
+               row:
+                 Map.take(row, [:status, :error_message, :error_class, :output, :uncertain_posts]),
+               decision:
+                 Map.take(decision, [:plane, :tool, :action, :completion, :completion_class]),
+               log: Map.take(log, [:tool, :action, :status, :error])
+             } == %{
+               # The guest meets the WIT's own uncertain case, naming the
+               # operation, and goes on to complete.
+               output: %{
+                 "results" => [%{"err" => %{"uncertain" => "tool_call"}}],
+                 "millis" => millis
+               },
+               # The listener sealed no answer: the call crossed back as an
+               # unheld one does, and no guest error says uncertain anywhere.
+               answer: %{action: :forward, answer: nil},
+               guest_errors: [],
+               close: %{
+                 "outcome" => %{
+                   "attempt" => row.current_attempt,
+                   "execution_id" => id,
+                   "fence" => complete.fields.fence,
+                   "output" => output,
+                   "status" => "completed",
+                   "uncertain" => posts
+                 }
+               },
+               row: %{
+                 status: "completed",
+                 error_message: nil,
+                 error_class: nil,
+                 output:
+                   Jason.encode!(%{
+                     "envelope" => "v1",
+                     "output_hash" => Prima.Digest.sha256(encoded),
+                     "bytes" => byte_size(encoded)
+                   }),
+                 uncertain_posts: Jason.encode!(posts)
+               },
+               # CYFR's own record of the call keeps the gate's sentence.
+               decision: %{
+                 plane: "in_chain",
+                 tool: "act_then_raise",
+                 action: "effect",
+                 completion: "uncertain",
+                 completion_class: "uncertain"
+               },
+               log: %{
+                 tool: "act_then_raise",
+                 action: "effect",
+                 status: "error",
+                 error: Sanctum.Dispatch.uncertain_message("act_then_raise", :crashed)
+               }
+             }
+
+      # The call ended on the unanswered post, never at the runner's wait
+      # for an answer.
+      assert millis < Prima.HostAPI.request_timeout_ms(:tool_call)
+    end)
+  end
+
   # A root of `ref` handed `input`, run by the runtime in a task under the
   # id `id`.
   defp start!(ctx, ref, input, id) do
@@ -253,6 +393,16 @@ defmodule Cyfr.Integration.Runtime.UncertainPostsTest do
 
   defp emits(events), do: for(%{type: "emit", data: data} <- events, do: data)
 
+  # The gate's decision on the probe's one catalog call, in this test's
+  # athanor.
+  defp tool_decision!(ctx) do
+    Arca.Repo.one!(
+      from(d in Arca.Schemas.DecisionLog,
+        where: d.athanor_id == ^ctx.athanor_id and d.tool == "act_then_raise"
+      )
+    )
+  end
+
   # The probe's call: one event emitted, then a fetch of the loopback
   # upstream that reads its first chunk and drops the body before its end.
   defp emit_then_stream(port) do
@@ -272,19 +422,11 @@ defmodule Cyfr.Integration.Runtime.UncertainPostsTest do
     %{"function" => @in_turn, "args" => %{"ops" => ops}}
   end
 
-  # The probe, published as a reagent of the person's own whose egress is
-  # the loopback upstream, under the person's consent.
-  defp publish_probe!(ctx) do
+  # The probe, published as a reagent of the person's own that asks for
+  # `caps`, under the person's consent.
+  defp publish_probe!(ctx, caps) do
     name = "uncertain-probe-#{System.unique_integer([:positive])}"
-
-    egress = %{
-      "domains" => ["127.0.0.1"],
-      "methods" => ["GET"],
-      "schemes" => ["http"],
-      "private_ips" => ["127.0.0.1"]
-    }
-
-    manifest = %{"name" => name, "version" => "1.0.0", "caps" => %{"egress" => egress}}
+    manifest = %{"name" => name, "version" => "1.0.0", "caps" => caps}
 
     {:ok, _entry} =
       Compendium.Registry.publish_bytes(

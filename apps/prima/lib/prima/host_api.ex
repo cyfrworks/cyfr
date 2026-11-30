@@ -680,10 +680,13 @@ defmodule Prima.HostAPI do
   (`invoke.tool`), on the in-chain plane under the authority CYFR holds
   for the caller's attempt, with the caller's execution and attempt as its
   lineage. The caller's attempt must be live: no cancel asked of it and
-  its execution running.
+  its execution running. A call whose handler stopped once it may have
+  acted is `:unanswered`: the runner is given no answer, so the guest's
+  call ends with `cyfr:host`'s own error case `uncertain`, never a refusal
+  that says nothing was done.
   """
   @callback tool_call(caller(), name :: String.t(), args :: map()) ::
-              {:ok, term()} | {:error, refusal() | guest_error()}
+              {:ok, term()} | {:error, refusal() | guest_error() | :unanswered}
 
   @doc """
   Record a denial the runner made for the caller's reagent, as `attrs`'
