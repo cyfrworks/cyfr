@@ -404,6 +404,30 @@ pub fn standard(call: &Call, job: &Job) -> Reply {
     }
 }
 
+/// A runner that has run the probe once and keeps its compile, so a run of
+/// the probe assigned to it next spends its budget in the probe alone,
+/// none of it fetching or compiling: the first job, whose family the next
+/// joins (`assign_next`). Its relay answers every job's calls by `script`.
+pub fn warmed(service: &mut Service, script: Script) -> Job {
+    let first = Job::new(
+        PROBE,
+        &call("test:probe/api@0.1.0#echo", json!({"text": ""})),
+    );
+    service.assign(&first, script);
+    assert_eq!(
+        service.frame(Duration::from_secs(60)),
+        json!({"v": 1, "type": "complete", "execution_id": first.execution_id, "clean": true})
+    );
+    first
+}
+
+/// Assign `next`, of `first`'s family, to the runner `first` ran on: the
+/// probe's compile is kept, so its bytes are not fetched again.
+pub fn assign_next(service: &mut Service, first: &Job, next: &Job) {
+    first.family.lock().expect("the family").push(next.clone());
+    service.send_line(&control::encode(&next.assign()).expect("an assign"));
+}
+
 /// SIGSYS: what the kernel ends a process with on a system call its filter
 /// does not allow (`cyfr_runner::filter`, `SECCOMP_RET_KILL_PROCESS`).
 pub const SIGSYS: i32 = 31;

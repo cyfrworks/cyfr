@@ -22,7 +22,9 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 use cyfr_runner::control::Message;
-use support::{HOSTILE, Job, PROBE, Reply, Service, TEST_WASM, call, standard};
+use support::{
+    HOSTILE, Job, PROBE, Reply, Service, TEST_WASM, assign_next, call, standard, warmed,
+};
 
 const SOON: Duration = Duration::from_secs(60);
 
@@ -1496,34 +1498,13 @@ fn a_digest_whose_compile_failed_is_fetched_and_compiled_again_by_its_next_attem
 /// and room besides.
 const FLOOD_RESIDENT_KIB: u64 = 192 * 1024;
 
-/// A runner that has run the probe once and keeps its compile, so a run of
-/// the probe assigned to it next spends its budget in the probe alone,
-/// none of it fetching or compiling: the first job, whose family the next
-/// joins (`assign_next`).
-fn warmed(service: &mut Service) -> Job {
-    let first = probe("echo", json!({"text": ""}));
-    service.assign(&first, Box::new(standard));
-    assert_eq!(
-        service.frame(SOON),
-        json!({"v": 1, "type": "complete", "execution_id": first.execution_id, "clean": true})
-    );
-    first
-}
-
-/// Assign `next`, a child of `first`'s family, to the runner `first` ran
-/// on: the probe's compile is kept, so its bytes are not fetched again.
-fn assign_next(service: &mut Service, first: &Job, next: &Job) {
-    first.family.lock().expect("the family").push(next.clone());
-    service.send_line(&cyfr_runner::control::encode(&next.assign()).expect("an assign"));
-}
-
 #[test]
 fn a_guest_flooding_its_events_is_paced_and_its_close_follows_its_fail() {
     // The probe writes forever on a node consenting no request bytes: each
     // write is refused in its first poll, before any host call, and is one
     // `storage.call` event.
     let mut service = Service::start();
-    let first = warmed(&mut service);
+    let first = warmed(&mut service, Box::new(standard));
     let mut job = first
         .child(
             PROBE,
@@ -1581,7 +1562,7 @@ fn a_guest_causing_one_log_line_after_another_is_logged_once_with_a_count() {
     // byte: each read is refused unreported, and is one line the runner
     // would log.
     let mut service = Service::start();
-    let first = warmed(&mut service);
+    let first = warmed(&mut service, Box::new(standard));
     let mut job = first.child(
         PROBE,
         &call(
