@@ -29,7 +29,7 @@ defmodule Prima.Remediation do
 
     base = %{
       "component_ref" => component_ref,
-      "message" => setup_message(need),
+      "message" => setup_message(component_ref, need),
       "profile_id" => payload[:profile_id] || payload["profile_id"]
     }
 
@@ -62,11 +62,11 @@ defmodule Prima.Remediation do
      %{
        "component_ref" => component_ref,
        "profile_id" => payload[:profile_id] || payload["profile_id"],
-       "message" => consent_message(cause),
+       "message" => consent_message(component_ref, cause),
        "issues" => [
          %{
            "type" => "consent_required",
-           "message" => consent_message(cause),
+           "message" => consent_message(component_ref, cause),
            "fix" => %{
              "tool" => "profile",
              "action" => "plan",
@@ -80,14 +80,17 @@ defmodule Prima.Remediation do
   def analyze(_reason), do: :not_setup_error
 
   # The payload's reason is the vault's own term for what is missing; the
-  # issues carry the fix, so the sentence names only the need.
-  defp setup_message(""), do: "This app needs setup before it can run"
-  defp setup_message(need), do: "This app needs a vault entry for \"#{need}\""
+  # issues carry the fix, so the sentence names only the reference and the
+  # need, whatever the reference's kind.
+  defp setup_message(ref, ""), do: "#{ref} needs setup before it can run"
+  defp setup_message(ref, need), do: "#{ref} needs a vault entry for \"#{need}\""
 
   # Why a run has no grant to stand on (`Sanctum.Consent`'s errors).
-  defp consent_message("no_grant"), do: "This app has not been granted yet"
-  defp consent_message("revoked"), do: "This app's grant was revoked; grant it again to continue"
+  defp consent_message(ref, "no_grant"), do: "#{ref} has not been granted yet"
 
-  defp consent_message(_moved),
-    do: "This app asks for more than its grant holds; review and grant it again to continue"
+  defp consent_message(ref, "revoked"),
+    do: "#{ref}'s grant was revoked; grant it again to continue"
+
+  defp consent_message(ref, _moved),
+    do: "#{ref} asks for more than its grant holds; review and grant it again to continue"
 end

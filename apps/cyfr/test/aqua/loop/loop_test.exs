@@ -2794,7 +2794,7 @@ defmodule Aqua.LoopTest do
     assert Agent.get(once, & &1)
 
     sentence =
-      "the account \"Work\" of #{app}:1.0.0 could not be read: This app's consent is " <>
+      "the account \"Work\" of #{app}:1.0.0 could not be read: This consent is " <>
         "damaged and cannot be used — revoke profile #{profile_id} and grant it again."
 
     # Nothing of the app started: no run of it, and no row.

@@ -1207,7 +1207,7 @@ defmodule Aqua.LaunchTest do
 
   defp damaged_head_sentence(profile_id),
     do:
-      "This app's consent is damaged and cannot be used — revoke profile #{profile_id} " <>
+      "This consent is damaged and cannot be used — revoke profile #{profile_id} " <>
         "and grant it again."
 
   defp set_profile!(ctx, id, changes) do

@@ -192,11 +192,11 @@ defmodule Sanctum.Unauthorized do
   # cannot decode. Revoking the profile by its id takes it off the active
   # profiles, so a new grant takes its place.
   def message({:head_unavailable, _profile_id}, _),
-    do: "This app's consent cannot be read right now — try again."
+    do: "This consent cannot be read right now — try again."
 
   def message({:head_corrupt, profile_id}, _),
     do:
-      "This app's consent is damaged and cannot be used — " <>
+      "This consent is damaged and cannot be used — " <>
         "revoke profile #{profile_id} and grant it again."
 
   def message({:lender_unavailable, _target}, _),

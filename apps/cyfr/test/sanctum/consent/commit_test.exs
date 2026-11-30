@@ -1781,7 +1781,7 @@ defmodule Sanctum.Consent.CommitTest do
     })
   end
 
-  describe "the app's own calls carry one need's credentials" do
+  describe "the root's own calls carry one need's credentials" do
     test "one grant binding two of the app's needs is refused, naming them and the remedy",
          %{ctx: ctx} do
       ref = two_own_needs!(ctx, "commit-probe-both", false)
@@ -1796,7 +1796,7 @@ defmodule Sanctum.Consent.CommitTest do
       ]
 
       sentence =
-        "The app's own calls carry one need's credentials: bind api_key or other_key, not both"
+        "#{ref}'s own calls carry one need's credentials: bind api_key or other_key, not both"
 
       assert {:error, {:invalid_argument, ^sentence} = reason} =
                Commit.preview(ctx, %{ref: ref, bindings: both})
@@ -1813,7 +1813,7 @@ defmodule Sanctum.Consent.CommitTest do
 
       assert {:error,
               {:invalid_argument,
-               "The app's own calls carry one need's credentials: " <>
+               "reagent:local.commit-probe-three's own calls carry one need's credentials: " <>
                  "bind one of api_key, other_key or third_key"}} =
                Commit.preview(ctx, %{
                  ref: "reagent:local.commit-probe-three",
@@ -2606,7 +2606,7 @@ defmodule Sanctum.Consent.CommitTest do
                })
 
       assert why ==
-               "reagent:local.commit-db's need database is provided by this app; it takes no selection"
+               "reagent:local.commit-db's need database is provided by #{ref}; it takes no selection"
 
       assert {:error, {:invalid_argument, why}} =
                Commit.preview(ctx, %{
@@ -2617,7 +2617,7 @@ defmodule Sanctum.Consent.CommitTest do
                })
 
       assert why ==
-               "reagent:local.commit-db takes one credential on its edge; this app provides database and admin"
+               "reagent:local.commit-db takes one credential on its edge; #{ref} provides database and admin"
 
       # Provided alone, the edge carries the configuration, shown as the
       # publisher's, and writes no row.
@@ -3031,7 +3031,9 @@ defmodule Sanctum.Consent.CommitTest do
                  ]
                })
 
-      assert why == "#{db}'s need database is provided by this app; it takes no selection"
+      assert why ==
+               "#{db}'s need database is provided by reagent:local.commit-named-provided; " <>
+                 "it takes no selection"
 
       two = two_deps!(ctx)
       default = %{dep: @dep_a, entry_id: key!(ctx).id}

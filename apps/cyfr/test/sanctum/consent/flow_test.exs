@@ -1068,7 +1068,8 @@ defmodule Sanctum.Consent.FlowTest do
       })
 
       sentence =
-        "The app's own calls carry one need's credentials: bind api_key or other_key, not both"
+        "reagent:local.flow-needs-pair's own calls carry one need's credentials: " <>
+          "bind api_key or other_key, not both"
 
       assert {:error, {:invalid_argument, ^sentence} = reason} =
                Commit.preview(ctx, %{
@@ -1243,7 +1244,7 @@ defmodule Sanctum.Consent.FlowTest do
                Opus.authority_for(ctx, :default, ref)
 
       damaged =
-        "This app's consent is damaged and cannot be used — " <>
+        "This consent is damaged and cannot be used — " <>
           "revoke profile #{profile_id} and grant it again."
 
       assert %Prima.Refusal{class: :corrupt, message: ^damaged} =

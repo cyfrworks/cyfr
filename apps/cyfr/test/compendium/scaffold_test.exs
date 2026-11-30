@@ -346,16 +346,16 @@ defmodule Compendium.ScaffoldTest do
       manifest =
         Jason.decode!(Arca.Test.UnitFixtures.unit_file!(ctx, base, "cyfr-manifest.json"))
 
-      assert manifest["description"] == "An app made in CYFR."
+      assert manifest["description"] == "A tincture made in CYFR."
     end
 
-    test "a vanilla app's first page speaks of an app", %{ctx: ctx} do
+    test "a vanilla tincture's first page speaks of a tincture", %{ctx: ctx} do
       assert {:ok, _} = Scaffold.create(ctx, "said-page", "tincture", "0.1.0")
       base = ["components", "tinctures", "local", "said-page", "0.1.0"]
       page = Arca.Test.UnitFixtures.unit_file!(ctx, base, "index.html")
 
-      assert page =~ "Edit this app to build your page."
-      refute page =~ ~r/tincture/i
+      assert page =~ "Edit this tincture to build your page."
+      refute page =~ ~r/\b(an|this) app\b/i
     end
 
     test "a tincture's manifest declares no window hints, and holds", %{ctx: ctx} do

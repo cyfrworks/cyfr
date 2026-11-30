@@ -37,7 +37,7 @@ defmodule Prima.RemediationTest do
 
       assert {:setup_required, remediation} = Remediation.analyze({:setup_required, payload})
 
-      assert remediation["message"] =~ "needs setup"
+      assert remediation["message"] == "formula:local.report needs setup before it can run"
       refute Enum.any?(remediation["issues"], &(&1["type"] == "unbound_need"))
     end
   end
@@ -47,10 +47,10 @@ defmodule Prima.RemediationTest do
       ref = "reagent:local.weather"
 
       for {cause, message} <- [
-            {:no_grant, "This app has not been granted yet"},
-            {:revoked, "This app's grant was revoked; grant it again to continue"},
+            {:no_grant, "reagent:local.weather has not been granted yet"},
+            {:revoked, "reagent:local.weather's grant was revoked; grant it again to continue"},
             {:shape_moved,
-             "This app asks for more than its grant holds; review and grant it again to continue"}
+             "reagent:local.weather asks for more than its grant holds; review and grant it again to continue"}
           ] do
         assert Remediation.analyze({:consent_required, %{cause: cause, ref: ref}}) ==
                  {:setup_required,

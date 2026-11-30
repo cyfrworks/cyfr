@@ -194,7 +194,7 @@ export function createClient({
   let connection = null
   let nextSubscription = 1
   // A canvas's preferences, appearance and person, from its open and the
-  // shell's answers to its writes; an app's subject.
+  // shell's answers to its writes; a tincture's subject.
   let desktop = null
   let subject = null
   // The presses, writes and requests waiting for their answer, by the call
@@ -574,7 +574,7 @@ export function createClient({
   }
 
   // The stream connection, opened at the frame's own path: a canvas's under
-  // its data path, any other frame's the app path.
+  // its data path, any other frame's at `SOCKET_PATH`.
   function connect() {
     if (connection !== null) return connection
     const url = new URL(canvas !== null ? socketPath(frame) : SOCKET_PATH, base)
@@ -826,8 +826,8 @@ export function createClient({
     },
 
     /**
-     * On an app opened on a subject, that subject, `{kind, id}`, or null;
-     * an app opened again on another hears it through `cyfr.on("subject")`.
+     * On a tincture opened on a subject, that subject, `{kind, id}`, or null;
+     * a tincture opened again on another hears it through `cyfr.on("subject")`.
      */
     get subject() {
       return subject
@@ -899,15 +899,16 @@ export function createClient({
     /**
      * Ask the shell to open a tincture: a tincture reference, e.g.
      * "t:local.weather", and optionally what to open it on, `{kind, id}`,
-     * a kind the app declares in `tincture.subjects` (run, thread,
-     * schedule, component or file). The app is handed the subject at its
+     * a kind that tincture declares in `tincture.subjects` (run, thread,
+     * schedule, component or file). The tincture is handed the subject at its
      * open (`cyfr.subject`); opening it does nothing more. From a canvas
      * the shell acts on it only for an input of the person's, never from a
      * script on its own. Answers what came of it: `{outcome: "opened"}`,
      * `{outcome: "refused", reason}` with the refusal's class
-     * (`invalid_argument`, on a canvas, for a subject the app does not take
-     * when `installed` lists the app; `not_found` for every other refusal,
-     * so an app learns nothing of what is installed), or
+     * (`invalid_argument`, on a canvas, for a subject the tincture does not
+     * take when `installed` lists it; `not_found` for every other refusal,
+     * so a tincture that is not a canvas learns nothing of what is
+     * installed), or
      * `{outcome: "cancelled"}` when the shell did not act on it, with
      * `reason: "too_soon"` when it came within a few seconds of the last
      * spend of the activation, for the person to tap again.
@@ -1035,8 +1036,8 @@ export function createClient({
      * On a canvas, hear what the shell tells it: `installed` (the installed
      * tinctures, `[{ref, name, icon, open}]`), `posture` (`desk` or
      * `hand`), `covered` (the rects of it, `{x, y, width, height}` in its
-     * own pixels, that the shown apps cover), `state` (`live` or
-     * `frozen`) or `desktop` (as `cyfr.desktop` reads it); on an app,
+     * own pixels, that the shown tinctures cover), `state` (`live` or
+     * `frozen`) or `desktop` (as `cyfr.desktop` reads it); on another tincture,
      * `subject`, what it was opened on again. The latest value, if one has
      * come, is handed to a new handler first.
      * @returns {function} stops the handler hearing more

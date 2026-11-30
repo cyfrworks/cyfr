@@ -2155,6 +2155,24 @@ defmodule Cyfr.DocsDriftTest do
     end
   end
 
+  # Where a guide introduces one of CYFR's words, it says the word's plain
+  # sentence, the one `Prima.Glossary` holds, word for word.
+  @glossary_guides [
+    {"README.md", [:tincture, :canvas, :scroll]},
+    {"tincture-guide.md", [:tincture, :canvas]},
+    {"integration-guide.md", [:tincture]},
+    {"component-guide.md", [:tincture]}
+  ]
+
+  test "each guide introduces its words with the glossary's sentences" do
+    for {file, words} <- @glossary_guides, word <- words do
+      text = SourceTree.read(Path.join(@repo_root, file))
+
+      assert text =~ Prima.Glossary.sentence(word),
+             "#{file} does not say #{inspect(Prima.Glossary.sentence(word))}"
+    end
+  end
+
   test "the SDK's calls are the wire's request kinds and shell verbs" do
     client = SourceTree.read(Path.join(@repo_root, "apps/cyfr/assets/js/sdk/client.js"))
     [_, api] = Regex.run(~r/const api = \{(.*?)\n  \}\n/s, client)
