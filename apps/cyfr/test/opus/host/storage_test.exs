@@ -68,8 +68,8 @@ defmodule Opus.Host.StorageTest do
   with the record of its intent: a cancel or takeover that commits first
   refuses it, `ended`, and leaves no bytes and no intent. One that commits
   while the store call is in flight never waits for the store: it settles
-  the intent uncertain with its own row, and the guest is answered
-  `storage_uncertain`, as it is when the store cannot say what it did. A
+  the intent uncertain with its own row, and the call is answered nothing
+  (`:unanswered`), as it is when the store cannot say what it did. A
   store's refusal and an append's exhausted conflict are failed intents and
   their own guest errors.
   """
@@ -269,10 +269,7 @@ defmodule Opus.Host.StorageTest do
 
       send(putter, {:release, :host_storage_put_gate})
 
-      assert %{"error" => "guest_error", "type" => "storage_uncertain", "message" => message} =
-               Task.await(writer)
-
-      assert message =~ "data/in-flight.txt"
+      assert :unanswered == Task.await(writer)
       assert [%{state: "uncertain", reason: "cancelled"}] = intents(fixture)
       assert row(fixture).status == "cancelled"
 
@@ -302,7 +299,7 @@ defmodule Opus.Host.StorageTest do
 
       send(putter, {:release, :host_storage_put_gate})
 
-      assert %{"error" => "guest_error", "type" => "storage_uncertain"} = Task.await(writer)
+      assert :unanswered == Task.await(writer)
       assert [%{state: "uncertain", reason: "taken_over", fence: 1}] = intents(fixture)
     end
 
@@ -312,11 +309,8 @@ defmodule Opus.Host.StorageTest do
       Application.put_env(:arca, :storage_adapter, AnsweringAdapter)
       append = &%{"action" => "append", "path" => &1, "content" => Base.encode64("x")}
 
-      assert %{"error" => "guest_error", "type" => "storage_uncertain"} =
-               storage(fixture, write("data/unknown.txt", "x"))
-
-      assert %{"error" => "guest_error", "type" => "storage_uncertain"} =
-               storage(fixture, append.("data/unknown.txt"))
+      assert :unanswered == storage(fixture, write("data/unknown.txt", "x"))
+      assert :unanswered == storage(fixture, append.("data/unknown.txt"))
 
       assert %{"error" => "guest_error", "type" => "storage_conflict"} =
                storage(fixture, append.("data/contended.txt"))
@@ -373,7 +367,7 @@ defmodule Opus.Host.StorageTest do
               assert [] = intents(fixture)
               :refused
 
-            %{"error" => "guest_error", "type" => "storage_uncertain"} ->
+            :unanswered ->
               assert [%{state: "uncertain", reason: "cancelled"}] = intents(fixture)
               :uncertain
           end

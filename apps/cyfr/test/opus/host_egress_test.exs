@@ -383,8 +383,7 @@ defmodule Opus.Host.EgressTest do
       restricted = writing!(["api.example.test"])
       :ok = Arca.Execution.join_threads(actor, restricted.execution_id, ["thr_restricted"])
 
-      assert %{"error" => "guest_error", "type" => "storage_uncertain"} =
-               store!(restricted, "write", "data/y.txt", "restricted bytes")
+      assert :unanswered == store!(restricted, "write", "data/y.txt", "restricted bytes")
 
       # A clean run appends, and the uncertain writer is purged.
       assert %{"ok" => %{"appended" => true}} = store!(clean, "append", "data/y.txt", "suffix")

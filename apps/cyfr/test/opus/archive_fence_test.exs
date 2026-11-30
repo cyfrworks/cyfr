@@ -361,7 +361,7 @@ defmodule Opus.ArchiveFenceTest do
       send(putter, :release)
       Process.unregister(:archive_fence_put_gate)
 
-      assert %{"error" => "guest_error", "type" => "storage_uncertain"} = Task.await(writer)
+      assert :unanswered == Task.await(writer)
       assert [%{state: "uncertain", reason: "hold_lost"}] = intents(fixture)
 
       # Nothing retries it: the next write under the retired grant is lost.

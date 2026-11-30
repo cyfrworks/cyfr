@@ -628,10 +628,13 @@ defmodule Prima.HostAPI do
   Run the caller's guest storage operation in the caller's athanor: `args`
   are the guest request's members other than `action`. CYFR checks the
   path, the consented storage scope and the athanor's usage. Answers the
-  success response's members.
+  success response's members. A write, append or delete that may have
+  landed is `:unanswered`: the runner is given no answer, so the guest's
+  call ends with `cyfr:host`'s own error case `uncertain`, never a refusal
+  that says nothing was written.
   """
   @callback storage(caller(), storage_op(), args :: map()) ::
-              {:ok, map()} | {:error, refusal() | guest_error()}
+              {:ok, map()} | {:error, refusal() | guest_error() | :unanswered}
 
   @doc """
   Admit a child the caller's guest runs (`invoke.run`): the reagent `ref`,
