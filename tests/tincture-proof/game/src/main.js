@@ -48,7 +48,10 @@ const game = {
   errors: [],
   async save() {
     try {
-      const result = await cyfr.invoke("c:local.files", "save", { slot: "proof", state: { steps: game.steps } });
+      const result = await cyfr.invoke("r:local.files", "api#write-text", {
+        path: "proof-game/save.json",
+        content: JSON.stringify({ steps: game.steps }),
+      });
       game.saved = { ok: true, result };
     } catch (error) {
       game.saved = { ok: false, code: error.code, stage: error.stage || null, message: error.message };

@@ -11,7 +11,7 @@
 // SVG (one `.candle` rect each), tags each feed event it reads with the
 // state the shell last told it (`cyfr.on("state")`), keeps a counter
 // running on a timer so a hidden canvas is seen to keep running without any
-// claim that it reads or acts, opens an app from a button the person
+// claim that it reads or acts, opens a tincture from a button the person
 // clicks, and exposes, on `window.__probe`, its state and a few page-own
 // requests the `policy` step drives and reads (never framed as an escape):
 // a script element with a foreign `src`, a fetch to a route the policy's
@@ -26,13 +26,13 @@ root.innerHTML = `
   <p id="count"></p>
   <p id="stream"></p>
   <svg id="chart" width="320" height="140"></svg>
-  <p><button id="open" type="button">Open app</button></p>
+  <p><button id="open" type="button">Open canvas-full</button></p>
 `
 document.getElementById("gen").textContent = `probe ${generation}`
 const countEl = document.getElementById("count")
 const streamEl = document.getElementById("stream")
 const chart = document.getElementById("chart")
-document.getElementById("open").addEventListener("click", () => cyfr.open("tincture:local.canvas-full"))
+document.getElementById("open").addEventListener("click", () => cyfr.open("t:local.canvas-full"))
 
 let count = 0
 let binding = null
@@ -230,7 +230,7 @@ window.__probe = Object.freeze({
       v: 1,
       verb: "open",
       frame: rawFrame,
-      args: { ref: "tincture:local.canvas-full", extra: "data" },
+      args: { ref: "t:local.canvas-full", extra: "data" },
     })
     return true
   },
