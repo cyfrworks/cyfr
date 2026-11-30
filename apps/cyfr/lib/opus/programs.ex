@@ -260,9 +260,9 @@ defmodule Opus.Programs do
     end
   end
 
-  defp forget_sessions(athanor_id, row_id) do
+  defp forget_sessions(athanor_id, row_id, opts \\ []) do
     with {:ok, forgotten} <-
-           Arca.ThreadStorage.forget_sessions(Prima.Actor.in_athanor(athanor_id), row_id) do
+           Arca.ThreadStorage.forget_sessions(Prima.Actor.in_athanor(athanor_id), row_id, opts) do
       Opus.Brain.forgotten(athanor_id, forgotten)
     end
   end
@@ -300,8 +300,10 @@ defmodule Opus.Programs do
   the disk: its outcome unknown.
 
   On `:removed`, `:removing` and `:unanswered` the brain sessions threads
-  kept for each of the athanor's program rows are forgotten, as `home/3`
-  forgets one home's, so none resumes onto a disk that may be gone;
+  kept for each of the athanor's program rows are forgotten
+  (`forget_disk_sessions/1`) by the box, which hears the answer, so a
+  caller that stops waiting leaves none resuming onto a disk that may be
+  gone, and none asks its program to remove a transcript the disk took;
   `threads: :unforgotten` where the store could not, which a removal
   asked again does.
   """
@@ -322,12 +324,10 @@ defmodule Opus.Programs do
       name = at_name(person)
 
       case ask_removal(athanor_id) do
-        {:ok, disk} ->
-          threads = forget_all(athanor_id)
+        {:ok, disk, threads} ->
           {:ok, %{person: person.id, name: name, disk: disk, threads: threads}}
 
         {:error, :unanswered} ->
-          _ = forget_all(athanor_id)
           {:error, {:unanswered, name}}
 
         {:error, reason} when reason in [:conflict, :not_archived] ->
@@ -402,23 +402,33 @@ defmodule Opus.Programs do
   defp at_name(%{namespace: name}) when is_binary(name) and name != "", do: "@" <> name
   defp at_name(_person), do: nil
 
-  # A call that ends after the ask was queued, or the box's end, leaves
-  # the outcome unknown; only no box at all sends nothing.
+  # A call that ends after the ask was queued leaves the outcome unknown;
+  # only no box at all sends nothing. The box tells the threads once it
+  # hears the answer, whoever still waits for it; a box that ended before
+  # then told none, so the caller does.
   defp ask_removal(athanor_id) do
     case box_pid(box_of(athanor_id)) do
       nil -> {:error, :backends_not_configured}
       pid -> GenServer.call(pid, {:remove_disk, athanor_id}, Box.disk_call_timeout_ms())
     end
   catch
-    :exit, _ -> {:error, :unanswered}
+    :exit, _ ->
+      _ = forget_disk_sessions(athanor_id)
+      {:error, :unanswered}
   end
 
-  defp forget_all(athanor_id) do
+  @doc false
+  # The brain sessions threads kept for each of the athanor's program rows,
+  # cleared once its disk is removed or may be: no program is asked to
+  # remove a transcript the disk took with it (`transcripts: :gone`).
+  # `Opus.Programs.Box` runs it when it hears a removal's answer.
+  @spec forget_disk_sessions(String.t()) :: :forgotten | :unforgotten
+  def forget_disk_sessions(athanor_id) do
     with {:ok, rows} <- Arca.McpServerStorage.list(Prima.Actor.in_athanor(athanor_id)),
          [] <-
            for(
              %{transport: "program", id: row_id} <- rows,
-             {:error, _unanswered} <- [forget_sessions(athanor_id, row_id)],
+             {:error, _unanswered} <- [forget_sessions(athanor_id, row_id, transcripts: :gone)],
              do: row_id
            ) do
       :forgotten

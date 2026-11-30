@@ -17,6 +17,7 @@ defmodule Opus.Programs.DiskRemovalTest do
   use ExUnit.Case, async: false
 
   import Ecto.Query, only: [from: 2]
+  import Prima.Test.Wait
 
   alias Cyfr.Test.ScriptedBackends, as: Scripted
   alias Emissary.External.Provider
@@ -91,8 +92,8 @@ defmodule Opus.Programs.DiskRemovalTest do
     )
   end
 
-  # A kept program of the person's athanor, and a thread whose brain
-  # session that program keeps on its disk.
+  # A kept program of the person's athanor, a brain CYFR drives, and a
+  # thread whose brain session that program keeps on its disk.
   defp kept_session!(person, session) do
     actor =
       Arca.Test.Actor.local(
@@ -109,7 +110,10 @@ defmodule Opus.Programs.DiskRemovalTest do
         url: nil,
         home: "kept",
         config_json:
-          Jason.encode!(%{"command" => "npx -y @anthropic-ai/claude-code", "env" => %{}})
+          Jason.encode!(%{
+            "command" => "cyfr-claude-code npx -y @anthropic-ai/claude-code",
+            "env" => %{}
+          })
       })
 
     {:ok, thread} = Arca.Test.Days.thread(actor)
@@ -128,6 +132,15 @@ defmodule Opus.Programs.DiskRemovalTest do
   end
 
   defp uncertain?(reason), do: Prima.Refusal.classify(reason).class == :uncertain
+
+  defp consequences(who),
+    do:
+      "Remove #{who}'s disk? Their files in /work, every program's folder with the " <>
+        "programs they installed there, and those programs' sign-ins are removed from " <>
+        "this CYFR. This cannot be undone. Snapshots taken before now still hold them " <>
+        "until you delete those snapshots, and restoring one brings back their athanor " <>
+        "and their disk as they were then. If you let #{who} in again, they start with " <>
+        "an empty disk (their programs are still listed, and each is signed in again)."
 
   describe "refused before anything is sent" do
     test "to a person who is not a platform administrator, at the gate and at the decision",
@@ -306,6 +319,58 @@ defmodule Opus.Programs.DiskRemovalTest do
                  "their disk is already being removed. Ask again in a minute."
 
       assert kept_session(mine) == "claude-session-mira"
+    end
+  end
+
+  describe "the threads, told by the box once it hears the answer" do
+    test "even when the caller stopped waiting after the send",
+         %{admin: admin, mira: mira, who: who, fake: fake, controller: box} do
+      mine = kept_session!(mira, "previous-session")
+      deny!(mira)
+
+      confirmed =
+        Sanctum.TestContext.confirmed(admin, :disk_removal, %{
+          operation: "mcp_servers.remove_disk",
+          arguments: %{"person" => mira.id},
+          resource: who,
+          details: %{"name" => who, "consequences" => consequences(who)}
+        })
+
+      handle = {__MODULE__, make_ref()}
+      Scripted.hold(fake, "remove_disk", 10_000)
+
+      call =
+        Task.async(fn ->
+          Sanctum.Gate.call_external(
+            "mcp_servers",
+            confirmed,
+            %{"action" => "remove_disk", "person" => mira.id},
+            runner: :supervised,
+            cancel_handle: handle
+          )
+        end)
+
+      assert_receive {:held, "remove_disk", responder}, 5_000
+      assert [_sender] = box |> :sys.get_state() |> Map.fetch!(:beside) |> Map.keys()
+      :ok = Sanctum.RunningTasks.cancel_handle(handle)
+      assert {:error, refusal} = Task.await(call)
+      assert uncertain?(refusal)
+      assert kept_session(mine) == "previous-session"
+
+      send(responder, :go)
+      wait_until(fn -> kept_session(mine) == nil end, 5_000, "the box tells the thread")
+    end
+
+    test "and no program is asked to clean a transcript the disk took: after an allow, the cleanup opens nothing",
+         %{admin: admin, mira: mira, athanor: athanor, fake: fake} do
+      kept_session!(mira, "1b0c3b1e-2f43-4c5e-9d8a-1f6e2a7c9b30")
+      deny!(mira)
+      assert {:ok, %{disk: "removed"}} = confirmed_removal(admin, mira.id)
+      assert {:ok, _} = Users.allow(mira)
+
+      Scripted.refuse_once(fake, "open", "unavailable")
+      assert {:ok, %{}} = Opus.Brain.Cleanup.drain(athanor)
+      refute_received {:session, "open", _message, _fields}
     end
   end
 

@@ -682,11 +682,20 @@ defmodule Arca.ThreadStorage do
   is owed its removal first, in the same transaction
   (`Prima.OutboxRecord.brain_forget/1`). Answers those sessions, for the
   caller to close their holders after the commit.
+
+  With `transcripts: :gone`, the removal of the disk the transcripts lay
+  on, nothing is owed: no program is asked to remove a transcript that is
+  no longer there, which would open it on whatever disk its person has
+  next. The sessions are cleared all the same, and none is answered.
   """
-  @spec forget_sessions(Prima.Actor.t(), String.t()) ::
+  @spec forget_sessions(Prima.Actor.t(), String.t(), [{:transcripts, :owed | :gone}]) ::
           {:ok, [forgotten()]} | {:error, :no_athanor | :database_error}
-  def forget_sessions(%Prima.Actor{athanor_id: athanor_id} = actor, row_id)
+  def forget_sessions(actor, row_id, opts \\ [])
+
+  def forget_sessions(%Prima.Actor{athanor_id: athanor_id} = actor, row_id, opts)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(row_id) do
+    owed? = Keyword.get(opts, :transcripts, :owed) == :owed
+
     Arca.Repo.Errors.with_db_rescue("ThreadStorage.forget_sessions", fn ->
       Repo.locking_transaction(fn ->
         candidates = Enum.uniq(stored_with(actor, row_id) ++ pinned_to(actor, row_id))
@@ -702,7 +711,7 @@ defmodule Arca.ThreadStorage do
               thread.id in pinned or stored_row(thread) == row_id,
               do: thread
 
-        forgotten = owe_forgets!(actor, threads)
+        forgotten = if owed?, do: owe_forgets!(actor, threads), else: []
         ids = Enum.map(threads, & &1.id)
 
         {_count, _} =
@@ -715,7 +724,7 @@ defmodule Arca.ThreadStorage do
     end)
   end
 
-  def forget_sessions(%Prima.Actor{}, _row_id), do: {:error, :no_athanor}
+  def forget_sessions(%Prima.Actor{}, _row_id, _opts), do: {:error, :no_athanor}
 
   # The threads a program row's identity is stored on: a session kept with
   # the row (`stored_row/1`), and an open turn pinned to it.

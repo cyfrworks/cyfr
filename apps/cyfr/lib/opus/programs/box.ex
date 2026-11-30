@@ -101,7 +101,10 @@ defmodule Opus.Programs.Box do
       `removing` and a refusal `conflict` say what became of the disk;
       once it was sent, any other end of it, no answer, an unreadable
       one or its process dying among them, is `:unanswered`: the
-      removal's outcome is unknown;
+      removal's outcome is unknown. On those and on `removed` and
+      `removing` a task the box owns clears the threads' kept sessions of
+      the athanor's programs (`Opus.Programs.forget_disk_sessions/1`)
+      before it answers, so a caller that stopped waiting stops nothing;
     * `status` for `mcp_servers.get`, naming one owner, refused as
       `{:error, :too_many_owners}` or `{:error, :status_too_large}` past the
       wire's bounds, never cut.
@@ -1972,7 +1975,7 @@ defmodule Opus.Programs.Box do
          _spec,
          {:http, 200, _boot, %{athanor: athanor, state: disk}}
        ) do
-    GenServer.reply(from, {:ok, disk})
+    tell_threads(athanor, from, {:ok, disk})
     state
   end
 
@@ -1982,14 +1985,14 @@ defmodule Opus.Programs.Box do
     state
   end
 
-  defp settle_job(state, {:disk, _athanor, from}, _spec, result) do
+  defp settle_job(state, {:disk, athanor, from}, _spec, result) do
     case refusal(result) do
       :conflict ->
         GenServer.reply(from, {:error, :conflict})
 
       _unknown ->
         log_failure("remove_disk", result)
-        GenServer.reply(from, {:error, :unanswered})
+        tell_threads(athanor, from, {:error, :unanswered})
     end
 
     state
@@ -2021,6 +2024,21 @@ defmodule Opus.Programs.Box do
   defp settle_job(state, {:status, _key, from}, _spec, result) do
     GenServer.reply(from, {:error, refusal(result)})
     state
+  end
+
+  # A disk removed, or that may be: its threads are told by a task the box
+  # owns, which then answers the caller, so one that stopped waiting
+  # leaves no thread naming a session on a disk that may be gone.
+  defp tell_threads(athanor, from, answer) do
+    {:ok, _pid} =
+      Task.Supervisor.start_child(Opus.TaskSupervisor, fn ->
+        case {answer, Opus.Programs.forget_disk_sessions(athanor)} do
+          {{:ok, disk}, threads} -> GenServer.reply(from, {:ok, disk, threads})
+          {unknown, _threads} -> GenServer.reply(from, unknown)
+        end
+      end)
+
+    :ok
   end
 
   # A reset that failed is answered as failed and forgotten: the person asks
