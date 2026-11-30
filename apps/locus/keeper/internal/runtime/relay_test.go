@@ -594,8 +594,8 @@ func TestABodyAsDeepAsARunnerSendsIsPostedAndOneDeeperClosesTheChannel(t *testin
 		op, body string
 		depth    int
 	}{
-		{"complete", `{"v":3,"op":"complete","args":{"outcome":{"output":` + nestedArray(output) + `,"status":"completed"}}}`, output + 3},
-		{"tool_call", `{"v":3,"op":"tool_call","args":{"args":` + nestedArray(runnerwire.MaxInputDepth-1) + `,"name":"t"}}`,
+		{"complete", `{"v":4,"op":"complete","args":{"outcome":{"output":` + nestedArray(output) + `,"status":"completed"}}}`, output + 3},
+		{"tool_call", `{"v":4,"op":"tool_call","args":{"args":` + nestedArray(runnerwire.MaxInputDepth-1) + `,"name":"t"}}`,
 			runnerwire.MaxInputDepth + 1},
 	} {
 		if got := wirejson.Depth([]byte(c.body)); got != c.depth || got > runnerwire.MaxCallDepth {
@@ -611,7 +611,7 @@ func TestABodyAsDeepAsARunnerSendsIsPostedAndOneDeeperClosesTheChannel(t *testin
 		}
 	}
 	r := newRelayRig(t)
-	past := `{"v":3,"op":"complete","args":{"outcome":{"output":` + nestedArray(output+1) + `,"status":"completed"}}}`
+	past := `{"v":4,"op":"complete","args":{"outcome":{"output":` + nestedArray(output+1) + `,"status":"completed"}}}`
 	r.send(call{op: "complete", plaintext: []byte(past)})
 	if f := r.until("the channel's close", isClose); f.Reason != "malformed_call" {
 		t.Fatalf("a body past the bound closed the channel for %q", f.Reason)
@@ -631,7 +631,7 @@ func TestABodyPastTheHostAPIsBoundClosesTheChannelUnopened(t *testing.T) {
 	r := newRelayRig(t)
 	fields := r.fieldsOf(0, nil)
 	body := func(pad int) []byte {
-		return []byte(`{"v":3,"op":"renew","args":{"attempts":[],"pad":"` + strings.Repeat("a", pad) + `"}}`)
+		return []byte(`{"v":4,"op":"renew","args":{"attempts":[],"pad":"` + strings.Repeat("a", pad) + `"}}`)
 	}
 	sealedLen := func(pad int) int {
 		sealed, err := workerauth.SealCall(r.attempt.Keys.Seal, workerauth.Body, fields, body(pad))

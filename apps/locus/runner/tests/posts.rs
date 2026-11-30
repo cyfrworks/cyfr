@@ -308,7 +308,7 @@ fn a_guest_at_its_memory_ceiling_is_handed_two_reads_answered_at_their_ceiling_t
 /// IV and tag before it, sealed as unpadded base64url.
 fn largest_read() -> usize {
     let plain = |length: usize| {
-        json!({"v": 3, "ok": {"content": ""}}).to_string().len() + length.div_ceil(3) * 4
+        json!({"v": 4, "ok": {"content": ""}}).to_string().len() + length.div_ceil(3) * 4
     };
     let sealed = |length: usize| ((12 + 16 + plain(length)) * 4).div_ceil(3);
     let ceiling = budget::LARGE_ANSWER_BYTES as usize;
@@ -400,7 +400,7 @@ fn a_dropped_calls_answer_is_never_opened() {
         json!({"ops": [{"read": "late.txt"}], "after": 100, "then": [{"exists": "x"}]}),
     );
     let deep = format!(
-        r#"{{"v":3,"ok":{}}}"#,
+        r#"{{"v":4,"ok":{}}}"#,
         support::nested(cyfr_runner::wire::MAX_DEPTH)
     );
     service.assign(

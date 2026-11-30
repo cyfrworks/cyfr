@@ -207,12 +207,12 @@ func (l listener) start(w http.ResponseWriter, r *http.Request, path string, arg
 		answer(w, http.StatusOK, workerwire.Error("malformed", nil))
 	case a.refusal == nil:
 		l.refuse(w, r, path, http.StatusServiceUnavailable, "unavailable", false)
-	case a.refusal.Reason == "no_memory" && a.refusal.Held != nil:
-		l.s.o.Log.Warn("%s %s refused: no_memory", r.Method, path)
-		answer(w, http.StatusServiceUnavailable, workerwire.Error("no_memory", map[string]any{"held": a.refusal.Held}))
 	default:
-		l.s.o.Log.Warn("%s %s refused: unavailable (%s)", r.Method, path, a.refusal.Message)
-		answer(w, http.StatusServiceUnavailable, workerwire.Error("unavailable", map[string]any{"message": a.refusal.Message}))
+		// The keeper's sentence is the operator's: CYFR tells the person
+		// its own words for the reason, so this line is where an operator
+		// reads what the deployment lacks.
+		l.s.o.Log.Warn("%s %s refused: %s (%s)", r.Method, path, a.refusal.Reason, a.refusal.Message)
+		answer(w, http.StatusServiceUnavailable, workerwire.StartRefusal(*a.refusal))
 	}
 }
 

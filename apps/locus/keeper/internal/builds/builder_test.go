@@ -447,7 +447,7 @@ func TestATinctureAnswersTheFilesOfItsDist(t *testing.T) {
 
 // A reagent answers its WASM, its lock and its crate's WIT files under
 // wit/, said validating as its archive begins, and nothing else the
-// archive holds (builder_test.exs:589).
+// archive holds (builder_test.exs:713).
 func TestAReagentAnswersItsWASMLockAndWIT(t *testing.T) {
 	archive := tarOf(true, hdr{name: "other.wasm", data: []byte("no")},
 		hdr{name: "cyfr_reagent.wasm", data: []byte("\x00asm")}, hdr{name: "Cargo.lock", data: []byte("# lock")},

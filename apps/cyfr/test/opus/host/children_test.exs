@@ -287,7 +287,7 @@ defmodule Opus.Host.ChildrenTest do
 
       for function <- ["api#read_text", "api#", "#run", 7, nil] do
         assert admit(fixture, "#{@target}:1.0.0", %{}, function: function) == %{
-                 "v" => 3,
+                 "v" => 4,
                  "error" => "guest_error",
                  "type" => "invalid_request",
                  "message" => "Invalid function: not a canonical function name"
@@ -297,7 +297,7 @@ defmodule Opus.Host.ChildrenTest do
 
       for args <- [[], "a", 1, nil] do
         assert admit(fixture, "#{@target}:1.0.0", args) == %{
-                 "v" => 3,
+                 "v" => 4,
                  "error" => "guest_error",
                  "type" => "invalid_request",
                  "message" => "Invalid args: the arguments are an object"
@@ -312,7 +312,7 @@ defmodule Opus.Host.ChildrenTest do
       call = %{"function" => "api#run", "args" => %{"n" => 1, "label" => "x"}}
       {:ok, bytes} = Prima.Call.encode(call)
 
-      assert %{"v" => 3, "ok" => %{"assignment" => token, "input" => ^bytes} = answer} =
+      assert %{"v" => 4, "ok" => %{"assignment" => token, "input" => ^bytes} = answer} =
                admit(fixture, "#{@target}:1.0.0", call["args"])
 
       {:ok, assignment} = Prima.Assignment.read(token)
@@ -533,7 +533,7 @@ defmodule Opus.Host.ChildrenTest do
       assert %{"ok" => true} =
                AttemptFixtures.call(fixture, "release_child", %{"child_key" => key})
 
-      assert %{"v" => 3, "error" => "ended"} == fail!(child, "late")
+      assert %{"v" => 4, "error" => "ended"} == fail!(child, "late")
     end
 
     test "another parent's child, a key no child carries, or a name that is no key, is lost",
@@ -581,9 +581,9 @@ defmodule Opus.Host.ChildrenTest do
 
       assert {:ok, %{cancelled: true}} = Opus.cancel(ctx, fixture.execution_id)
 
-      assert %{"v" => 3, "error" => "ended"} == tool(fixture, "tools", %{"action" => "list"})
+      assert %{"v" => 4, "error" => "ended"} == tool(fixture, "tools", %{"action" => "list"})
       wait_until(fn -> not Process.alive?(fixture.pid) end)
-      assert %{"v" => 3, "error" => "ended"} == admit(fixture, "#{@target}:1.0.0", %{})
+      assert %{"v" => 4, "error" => "ended"} == admit(fixture, "#{@target}:1.0.0", %{})
     end
   end
 

@@ -492,7 +492,7 @@ def test_runner_bound(stack, plane):
     # children take their memory, then let complete.
     sibling = mint(plane, stack, ECHO_REF, wasm(ECHO), echo("alive"), "ath_mem_sibling", 30_000)
     release_sibling = held(plane, "attach", sibling["execution_id"])
-    expect(stack.start(sibling)[1] == {"v": 3, "ok": True}, "a sibling subtree starts and is held at its attach")
+    expect(stack.start(sibling)[1] == {"v": 4, "ok": True}, "a sibling subtree starts and is held at its attach")
     sibling_runner = attached_runner(stack, plane, sibling)
 
     # The parent spawns its children, each admitted for its runner, and
@@ -533,7 +533,7 @@ def peak_case(stack, plane, bound, fresh):
     plane.script("storage", read, peak["execution_id"])
     release_close = held(plane, "complete", peak["execution_id"])
     try:
-        expect(stack.start(peak)[1] == {"v": 3, "ok": True}, "the probe's run at the ceiling starts")
+        expect(stack.start(peak)[1] == {"v": 4, "ok": True}, "the probe's run at the ceiling starts")
         runner = attached_runner(stack, plane, peak)
         before = fresh.get(runner["uid"])
         sampler = GroupSampler(stack.container, group(runner["uid"]))
@@ -580,7 +580,7 @@ def bound_case(stack, plane, bound, count, sibling, release_sibling, sibling_run
     # emit for seconds, not for a runner's boot.
     release_parent = held(plane, "fetch_artifact", parent["execution_id"])
     try:
-        expect(stack.start(parent)[1] == {"v": 3, "ok": True}, f"a run that spawns {count} children and awaits them all starts")
+        expect(stack.start(parent)[1] == {"v": 4, "ok": True}, f"a run that spawns {count} children and awaits them all starts")
         runner = attached_runner(stack, plane, parent)
         plane.wait_seen("fetch_artifact", parent["execution_id"], 30)
         expect(runner["uid"] != sibling_runner["uid"], "the parent and the sibling run under different uids",
@@ -756,7 +756,7 @@ def reuse_uid(stack, plane, hostile, tries=12):
             if process["uid"] == hostile["uid"]:
                 return {**process, "group": wait_until(lambda: read_group(stack, process["uid"]), 10, "the new runner's group")}
         attempt = mint(plane, stack, ECHO_REF, wasm(ECHO), echo(f"cycle {n}"), f"ath_mem_cycle_{n}", 30_000)
-        expect(stack.start(attempt)[1] == {"v": 3, "ok": True}, f"a subtree of another athanor starts ({n + 1})")
+        expect(stack.start(attempt)[1] == {"v": 4, "ok": True}, f"a subtree of another athanor starts ({n + 1})")
         terminal(plane, attempt["execution_id"], BOOT_S)
         time.sleep(stack.idle_ttl_ms / 1000 + 0.5)
     sys.exit(f"FAIL: uid {hostile['uid']} was not given to a runner again within {tries} subtrees")
@@ -883,7 +883,7 @@ def workloads():
 def run_workload(stack, plane, label, reagent, document, athanor):
     attempt = mint(plane, stack, reagent["ref"], reagent["wasm"], document, athanor, 120_000, secrets=reagent["secrets"])
     code, answer = stack.start(attempt)
-    expect(code == 200 and answer == {"v": 3, "ok": True}, f"{label}: starts", answer)
+    expect(code == 200 and answer == {"v": 4, "ok": True}, f"{label}: starts", answer)
     runner = attached_runner(stack, plane, attempt)
     closed = terminal(plane, attempt["execution_id"], 180)
     measured = read_group(stack, runner["uid"])

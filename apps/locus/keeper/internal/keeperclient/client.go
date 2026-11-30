@@ -44,27 +44,40 @@
 // made or refused, its leader's exit, its release) and the relay's (the
 // relay attached, what each read of its connection carried, the ends of
 // the control channel and the relay stream). So a runner's data may come
-// before the keeper's `spawned`, and an exit before the relay attaches.
-// Two orders are the client's own: an exit the keeper reports while the
-// connection is open is held until the connection ends, and at a
-// connection's end its streams' ends come first, then a held exit, then a
-// fault, then the release, last. A spawn refused before the keeper made
+// before the keeper's `spawned`. Two orders are the client's own. An exit
+// the keeper reports while the relay's connection is open is held until
+// the connection ends; where no relay has attached, the spawn's kind
+// decides. A spawn with no control channel (a build) speaks only through
+// its relay's streams, so its exit waits for them: it is told once a relay
+// attaches and its connection ends, or, where none attached, when its
+// release is told, never before data its owner has yet to be handed. A
+// spawn with a control channel (a runner) has its exit told as the keeper
+// reports it: its owner learns from the exit that the runner is dead and
+// must give it no more work, and a release the keeper may hold would leave
+// it counted alive; a late relay's lines, which only a log reads, then
+// follow its exit. And at a connection's end its streams' ends come first,
+// then a held exit, then a fault, then the release, last. A spawn refused
+// before the keeper made
 // anything of it has nothing after its refusal; one refused once made is
 // released by the keeper, whose `released` follows.
 //
 // A relay's connection is read one read at a time, of at most one frame's
-// bytes beside a frame left partial by the last, and read again only once
-// the owner has said with Taken that it took every data event of the last
-// read: each read reaches the owner as one event a stream, holding that
-// stream's payloads of the read joined, then the ends of streams the read
-// carried. What the relay writes past that waits in the socket, then in the
-// relay, and the spawn's own writes behind it, so nothing a spawn writes
-// waits in this role's memory uncounted. What the connection carried before
-// its end reaches the owner before the end, the exit and the release: an
-// exit the keeper reports while the connection is open is held until the
-// connection ends, and at the keeper's `released`, sent once the relay has
-// ended, what is left on the connection is read and handed to the owner
-// without its word. From the spawn's release asked, or its exit reported,
+// bytes beside a frame left partial by the last, and what it carried
+// reaches the owner a frame at a time, in the order the connection carried
+// it: each frame of a stream's bytes as one data event, the next handed
+// only once the owner has said with Taken that it took the last, and the
+// ends of streams where they came; the connection is read again only once
+// every whole frame of the last read was handed. What the relay writes past
+// that waits in the socket, then in the relay, and the spawn's own writes
+// behind it, so nothing a spawn writes waits in this role's memory
+// uncounted. What the connection carried before
+// its end reaches the owner before the end, the exit and the release: the
+// exit is held as above, and at the keeper's `released`, sent once the
+// relay has ended, what is left on the connection is read and handed to
+// the owner without its word. The relay never waits for this client's handshake of
+// its connection, so it can end first: at the keeper's `released` of a
+// spawn whose relay has not attached, the attach is waited for DrainBound,
+// and a relay that attaches then is read to its end before the release. From the spawn's release asked, or its exit reported,
 // an owner that owes its word and takes nothing for DrainBound loses what
 // the connection has not read: the connection is closed, which the log
 // says, so the relay can end.
@@ -78,10 +91,14 @@
 // is refused at once (ErrBusy). A write made before the relay attaches is
 // written once it attaches, in order, before the zero-length frame that
 // opens a control spawn's relay stream, or refused at the spawn's end. A
-// write that fails, past its bound or on a connection its relay closed,
-// closes the connection: what the connection had already delivered reaches
-// the owner before the close, and what was still unread in its socket is
-// lost with it, as a line is when the spawn dies before writing it.
+// write the relay does not take within its bound is this client's own cut:
+// it closes the connection, and what the connection had already delivered
+// reaches the owner before the close, and what was still unread in its
+// socket is lost with it, as a line is when the spawn dies before writing
+// it. A write that fails otherwise, on a connection its relay closed, is
+// that connection's end, which its reader reads to the last byte the relay
+// sent. After a failed write the writer writes nothing more on the
+// connection, and answers each later write with that failure.
 //
 // # The channel's loss
 //
@@ -137,8 +154,9 @@ const (
 	// that does not take it within the bound has its connection closed.
 	WriteBound = 5 * time.Second
 	// DrainBound is how long an owner that owes its word may take nothing
-	// once its spawn's end began before its connection is closed, and how
-	// long what an ended relay left is read for at its release.
+	// once its spawn's end began before its connection is closed, how long
+	// what an ended relay left is read for at its release, and how long a
+	// relay that has not attached is waited for past the keeper's release.
 	DrainBound = 5 * time.Second
 	// MaxWaitingWrites is how many callers' writes may wait for one
 	// connection: a runner's control writer, its relay's, and two more.

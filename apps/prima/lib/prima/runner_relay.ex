@@ -507,7 +507,7 @@ defmodule Prima.RunnerRelay do
   The deepest a host call's body nests, the body itself the first, that a
   worker service reads. A guest's output, which the runner reads to one
   level under `Prima.RunnerControl.max_input_depth/0`, sits three levels
-  into `complete`'s body (`{"v": 3, "op": "complete", "args": {"outcome":
+  into `complete`'s body (`{"v": 4, "op": "complete", "args": {"outcome":
   {"output": ...}}}`), and no other part of a guest's document a call
   carries sits deeper: `max_input_depth/0` and two. CYFR reads a body of
   any depth; a service reads one to this depth and closes the channel for

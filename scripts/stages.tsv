@@ -112,6 +112,13 @@ handoff	test-wasm	1	900	test	tests/wasm/**,apps/cyfr/test/support/test_wasm/**,a
 # program under the service (stage-deps.sh builds what is stale first); -v
 # keeps the count cases' gaps in the log, as the locus-bins job's step does.
 handoff	runner-launch	1	1800	test	apps/locus/runner/**,rust-toolchain.toml,wit/**,apps/locus/keeper/internal/runtime/**,apps/locus/keeper/internal/runnerwire/**,apps/locus/keeper/internal/role/**,tests/fixtures/locus_test_control.json	scripts/test-partitioned.sh -n 1 -a sqlite -- --warnings-as-errors apps/cyfr/test/integration/runtime/worker_service_test.exs && cd apps/locus/keeper && go test -tags directlaunch -count=1 -v -timeout 25m ./internal/runtime/... ./internal/role/
+# The Go builder's tests in the test build run its direct launcher and
+# real builds with this machine's toolchains: a tincture with npm where
+# node and npm are on PATH, a reagent with plain Cargo where cargo
+# and rustc with the wasm32-wasip2 target are (rustup's own PATH first),
+# each skipped by name elsewhere. test.yml's test job runs them on one
+# shard, where neither may skip.
+handoff	builds-launch	1	900	-	apps/locus/keeper/internal/builds/**,wit/**,apps/prima/lib/prima/cargo_toml.ex	cd apps/locus/keeper && env PATH="${CARGO_HOME:-$HOME/.cargo}/bin:$PATH" go vet -tags directlaunch ./internal/builds/... && env PATH="${CARGO_HOME:-$HOME/.cargo}/bin:$PATH" go test -tags directlaunch -count=1 ./internal/builds/...
 # Locus compiled and tested from its declared apps alone, as the pull
 # request's island job does.
 handoff	locus-alone	1	900	-	named	env TMPDIR="$STAGE_LOGDIR" scripts/locus-island.sh

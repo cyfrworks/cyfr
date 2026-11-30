@@ -328,13 +328,13 @@ defmodule Opus.HostTest do
 
       for body <- [
             "not json",
-            ~s({"v":3,"op":"storage","args":{}}),
-            ~s({"v":3,"op":"renew"}),
-            ~s({"v":3,"op":"runner_exited","args":{}}),
-            ~s({"v":3,"op":"renew","args":{"attempts":[]},"extra":true}),
+            ~s({"v":4,"op":"storage","args":{}}),
+            ~s({"v":4,"op":"renew"}),
+            ~s({"v":4,"op":"runner_exited","args":{}}),
+            ~s({"v":4,"op":"renew","args":{"attempts":[]},"extra":true}),
             ~s(["renew"])
           ] do
-        assert %{"v" => 3, "error" => "lost"} =
+        assert %{"v" => 4, "error" => "lost"} =
                  AttemptFixtures.call(fixture, "ignored", %{}, body: body),
                body
       end
@@ -342,11 +342,11 @@ defmodule Opus.HostTest do
       # The version is read before the operation.
       for body <- [
             ~s({"op":"renew","args":{"attempts":[]}}),
-            ~s({"v":4,"op":"renew","args":{"attempts":[]}}),
+            ~s({"v":5,"op":"renew","args":{"attempts":[]}}),
             ~s({"v":"2","op":"renew","args":{"attempts":[]}}),
-            ~s({"v":4,"op":"nothing"})
+            ~s({"v":5,"op":"nothing"})
           ] do
-        assert %{"v" => 3, "error" => "unknown_version"} =
+        assert %{"v" => 4, "error" => "unknown_version"} =
                  AttemptFixtures.call(fixture, "ignored", %{}, body: body),
                body
       end
@@ -419,7 +419,7 @@ defmodule Opus.HostTest do
           ] do
         fixture = AttemptFixtures.attached!(ctx: Sanctum.TestContext.local(:api))
 
-        assert complete(fixture, output) == %{"v" => 3, "ok" => output}
+        assert complete(fixture, output) == %{"v" => 4, "ok" => output}
 
         assert {:ok, %{status: :completed, output: ^output}} =
                  AttemptWaiter.await(fixture.pid, fixture.close)
@@ -441,7 +441,7 @@ defmodule Opus.HostTest do
         stored = row(fixture)
 
         assert {answer, stored.status, stored.uncertain_posts} ==
-                 {%{"v" => 3, "error" => "lost"}, "running", nil},
+                 {%{"v" => 4, "error" => "lost"}, "running", nil},
                op
       end
 
@@ -547,7 +547,7 @@ defmodule Opus.HostTest do
 
       :ok = Opus.Events.subscribe(fixture.execution_id, fixture.ctx)
 
-      assert %{"v" => 3, "error" => "ended"} ==
+      assert %{"v" => 4, "error" => "ended"} ==
                push(fixture, %{"type" => "note", "text" => "late"})
 
       assert live_events() == []
@@ -582,10 +582,10 @@ defmodule Opus.HostTest do
       # The takeover lapsed the attempt's row at its fence under its
       # runner: the push stops the attempt, and the complete after it is
       # answered by that row.
-      assert %{"v" => 3, "error" => "ended"} ==
+      assert %{"v" => 4, "error" => "ended"} ==
                push(fixture, %{"type" => "note", "text" => "stale"})
 
-      assert %{"v" => 3, "error" => "ended"} == complete(fixture, %{"stale" => true})
+      assert %{"v" => 4, "error" => "ended"} == complete(fixture, %{"stale" => true})
 
       assert live_events() == []
       assert %{status: "running", current_attempt: current} = row(fixture)
@@ -596,7 +596,7 @@ defmodule Opus.HostTest do
       fixture: fixture,
       successor: successor
     } do
-      assert %{"v" => 3, "error" => "ended"} == push(fixture, %{"type" => "note"})
+      assert %{"v" => 4, "error" => "ended"} == push(fixture, %{"type" => "note"})
       wait_until(fn -> not Process.alive?(fixture.pid) end)
 
       assert {:error, {:uncertain, "Execution attempt ended before it closed"}} =
@@ -1036,7 +1036,8 @@ defmodule Opus.HostTest do
       assert %{"ok" => true} = report(fixture, args: %{"refusal" => "capacity"})
 
       said =
-        "Nothing ran: the machine that would run it already runs 8 runs at once, as many as it can."
+        "Nothing ran: the machine that would run it is already running as many runs at once " <>
+          "as it can. Try again shortly."
 
       assert {:error, ^said} = AttemptWaiter.await(fixture.pid, fixture.close)
       assert %{status: "failed", error_message: ^said} = row(fixture)
@@ -1247,7 +1248,7 @@ defmodule Opus.HostTest do
     test "a connection the node's edge does not bind is refused before admission, naming its call id" do
       [vector] = Enum.filter(@vectors["calls"], &(&1["callback"] == "attached_fetch"))
       fixture = AttemptFixtures.attached!(ctx: Sanctum.TestContext.local(:api))
-      %{"v" => 3, "op" => "attached_fetch", "args" => args} = Jason.decode!(vector["body"])
+      %{"v" => 4, "op" => "attached_fetch", "args" => args} = Jason.decode!(vector["body"])
       body = :attached_fetch |> WorkerWire.request_body(args) |> Jason.encode!()
       test_pid = self()
 
@@ -1260,7 +1261,7 @@ defmodule Opus.HostTest do
         fixture |> AttemptFixtures.header(body) |> Opus.Host.call(body) |> Jason.decode!()
 
       assert answer == %{
-               "v" => 3,
+               "v" => 4,
                "error" => "guest_error",
                "type" => "connection_not_granted",
                "message" => Prima.Refusal.message(:connection_not_granted),
@@ -1326,7 +1327,7 @@ defmodule Opus.HostTest do
       # answers it as every host call: lost, with nothing decided.
       body = :attached_fetch |> WorkerWire.request_body(args) |> Jason.encode!()
 
-      assert %{"v" => 3, "error" => "lost"} =
+      assert %{"v" => 4, "error" => "lost"} =
                fixture
                |> AttemptFixtures.header(body, member: "cyfr@10.0.0.9#boot_another")
                |> Opus.Host.call(body)
@@ -1365,14 +1366,14 @@ defmodule Opus.HostTest do
         answer =
           fixture |> AttemptFixtures.header(body) |> Opus.Host.call(body) |> Jason.decode!()
 
-        assert %{"v" => 3, "error" => "guest_error"} = answer
+        assert %{"v" => 4, "error" => "guest_error"} = answer
         assert Map.take(answer, Map.keys(expected)) == expected
       end
 
       no_call_id = Map.delete(args, "call_id")
       body = :attached_fetch |> WorkerWire.request_body(no_call_id) |> Jason.encode!()
 
-      assert %{"v" => 3, "error" => "malformed"} =
+      assert %{"v" => 4, "error" => "malformed"} =
                fixture
                |> AttemptFixtures.header(body)
                |> Opus.Host.call(body)
@@ -1392,7 +1393,7 @@ defmodule Opus.HostTest do
       for vector <- calls do
         op = vector["callback"]
         fixture = vector_fixture(op)
-        %{"v" => 3, "op" => ^op, "args" => args} = Jason.decode!(vector["body"])
+        %{"v" => 4, "op" => ^op, "args" => args} = Jason.decode!(vector["body"])
 
         body =
           op
@@ -1406,11 +1407,11 @@ defmodule Opus.HostTest do
 
         # The version is the answer's first member, as the vector writes it.
         # An attached request's success is its frames, never one answer.
-        assert String.starts_with?(raw, ~s({"v":3,)), op
+        assert String.starts_with?(raw, ~s({"v":4,)), op
 
         if op == "attached_fetch",
           do: refute(Map.has_key?(vector, "answer")),
-          else: assert(String.starts_with?(vector["answer"], ~s({"v":3,)), op)
+          else: assert(String.starts_with?(vector["answer"], ~s({"v":4,)), op)
 
         listed = for %{"answer" => refused} <- vector["refusals"], do: Jason.decode!(refused)
 
@@ -1440,7 +1441,7 @@ defmodule Opus.HostTest do
       fixture =
         AttemptFixtures.attached!(ctx: Sanctum.TestContext.local(:api), service_id: @service)
 
-      assert %{"v" => 3, "op" => "runner_exited", "args" => args} = Jason.decode!(report["body"])
+      assert %{"v" => 4, "op" => "runner_exited", "args" => args} = Jason.decode!(report["body"])
       args = %{args | "runner" => fixture.runner, "attempts" => [fixture.attempt]}
 
       cross = report["cross_member"]
@@ -1448,7 +1449,7 @@ defmodule Opus.HostTest do
       refute other == fixture.member
 
       # The report the vector's peer sends: another member than this one.
-      assert Jason.decode!(~s({"v":3,"error":"#{cross["error"]}"})) ==
+      assert Jason.decode!(~s({"v":4,"error":"#{cross["error"]}"})) ==
                report_of(fixture, %{args | "member" => other})
 
       assert row(fixture).status == "running"
@@ -1480,7 +1481,7 @@ defmodule Opus.HostTest do
       end
 
       for refusal <- refusals do
-        assert Jason.decode!(~s({"v":3,"error":"#{refusal["error"]}"})) ==
+        assert Jason.decode!(~s({"v":4,"error":"#{refusal["error"]}"})) ==
                  report_of(fixture, here.(refusal["body"])),
                refusal["name"]
       end
@@ -1580,7 +1581,7 @@ defmodule Opus.HostTest do
       cases = Map.new(@vectors["connection_cases"], &{&1["name"], &1})
 
       play = fn name ->
-        %{"v" => 3, "op" => "admit_child", "args" => args} = Jason.decode!(cases[name]["body"])
+        %{"v" => 4, "op" => "admit_child", "args" => args} = Jason.decode!(cases[name]["body"])
         AttemptFixtures.call(fixture, "admit_child", args)
       end
 
@@ -1590,7 +1591,7 @@ defmodule Opus.HostTest do
       {:ok, input} = Prima.Call.encode(%{"function" => function, "args" => call_args})
       assert %{"ok" => %{"input" => ^input}} = Jason.decode!(cases["omitted"]["answer"])
 
-      assert %{"v" => 3, "ok" => %{"assignment" => token, "input" => ^input}} = play.("omitted")
+      assert %{"v" => 4, "ok" => %{"assignment" => token, "input" => ^input}} = play.("omitted")
 
       {:ok, admitted} = Assignment.read(token)
       assert admitted.input_digest == Prima.Digest.sha256(input)

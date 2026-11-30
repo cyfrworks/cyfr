@@ -156,7 +156,7 @@ func (r *serviceRig) headerFor(t *testing.T, c listenerCase, body []byte) []stri
 	case "other_key":
 		return []string{signed(runtimetest.NewServiceKey(t, "wrk_other"), body)}
 	case "other_body":
-		return []string{signed(r.key, []byte(`{"args":{"execution_id":"exec_x"},"op":"kill","v":3}`))}
+		return []string{signed(r.key, []byte(`{"args":{"execution_id":"exec_x"},"op":"kill","v":4}`))}
 	}
 	t.Fatalf("%s: no header %q", c.Name, c.Header)
 	return nil
@@ -176,8 +176,8 @@ func (r *serviceRig) play(t *testing.T, k *conn, c listenerCase) {
 	case "replay":
 		// The same header first with another body on this connection,
 		// refused bad_mac and kept, its nonce spent.
-		k.send(method, c.Path, headers, []byte(`{"args":{},"op":"status","v":3,"x":1}`), true)
-		if a, err := k.read(10 * time.Second); err != nil || a.status != 401 || a.body != `{"v":3,"error":"bad_mac"}` {
+		k.send(method, c.Path, headers, []byte(`{"args":{},"op":"status","v":4,"x":1}`), true)
+		if a, err := k.read(10 * time.Second); err != nil || a.status != 401 || a.body != `{"v":4,"error":"bad_mac"}` {
 			t.Fatalf("%s: the first presentation was answered %+v, %v", c.Name, a, err)
 		}
 	case "replay_answered":
@@ -202,7 +202,7 @@ func (r *serviceRig) play(t *testing.T, k *conn, c listenerCase) {
 			V  int            `json:"v"`
 			Ok map[string]any `json:"ok"`
 		}
-		if a.status != c.Status || json.Unmarshal([]byte(a.body), &o) != nil || o.V != 3 || o.Ok["service"] != testService {
+		if a.status != c.Status || json.Unmarshal([]byte(a.body), &o) != nil || o.V != workerwire.Version || o.Ok["service"] != testService {
 			t.Fatalf("%s: answered %d %s", c.Name, a.status, a.body)
 		}
 	} else if c.Answer == nil || a.status != c.Status || a.body != *c.Answer {
@@ -219,7 +219,7 @@ func (r *serviceRig) play(t *testing.T, k *conn, c listenerCase) {
 	}
 	// A connection kept answers a status next.
 	status := listenerCase{Name: c.Name + "_next", Header: "signed", Path: "/worker/v1/status",
-		Body: listenerBody{JSON: json.RawMessage(`{"v":3,"op":"status","args":{}}`)}}
+		Body: listenerBody{JSON: json.RawMessage(`{"v":4,"op":"status","args":{}}`)}}
 	next := status.Body.bytesOf(t)
 	k.send(http.MethodPost, status.Path, r.headerFor(t, status, next), next, true)
 	if a, err := k.read(10 * time.Second); err != nil || a.status != 200 {
@@ -413,7 +413,7 @@ func TestABodyPastTheBoundIsRefusedAndTheRestDroppedSoItsClientReadsTheRefusal(t
 func TestABodyThatCannotBeReadIsMalformed(t *testing.T) {
 	r := startService(t)
 	k := r.dial()
-	header := r.sign([]byte(`{"args":{},"op":"status","v":3}`))
+	header := r.sign([]byte(`{"args":{},"op":"status","v":4}`))
 	req := "POST /worker/v1/status HTTP/1.1\r\nHost: worker\r\nTransfer-Encoding: chunked\r\n" +
 		workerwire.AuthHeader + ": " + header + "\r\n\r\nnot a chunk\r\n"
 	if _, err := k.c.Write([]byte(req)); err != nil {
@@ -429,7 +429,7 @@ func TestABodyThatCannotBeReadIsMalformed(t *testing.T) {
 // its nonce signed for this service is answered.
 func TestAHeaderForAnotherServiceKeepsNoNonce(t *testing.T) {
 	r := startService(t)
-	body := []byte(`{"args":{},"op":"status","v":3}`)
+	body := []byte(`{"args":{},"op":"status","v":4}`)
 	now := time.Now().UnixMilli()
 	other := runtimetest.SignRequest(t, r.key, "wrk_other", testBoot, now, "n_shared", body)
 	if status, answer := r.post("/worker/v1/status", other, body); status != 401 || answer != malformedAnswer {

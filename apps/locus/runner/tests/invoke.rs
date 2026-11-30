@@ -707,7 +707,7 @@ fn a_release_answered_past_the_depth_bound_ends_its_parents_run_and_leaves_the_r
     let (service, job, last) = released_as(|| {
         Reply::Plain(
             format!(
-                r#"{{"v":3,"ok":{}}}"#,
+                r#"{{"v":4,"ok":{}}}"#,
                 support::nested(cyfr_runner::wire::MAX_DEPTH)
             )
             .into_bytes(),

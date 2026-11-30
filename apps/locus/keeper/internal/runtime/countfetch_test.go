@@ -120,7 +120,7 @@ func heldUpstream(t *testing.T, stream bool) (*upstream, func(), chan struct{}) 
 // every fetch's ask leaves free.
 func largestAnswer() string {
 	n := (hostapi.MaxAnswerBytes*3)/4 - 64
-	for workerauth.SealedBytes(len(`{"v":3,"ok":""}`)+n) > hostapi.MaxAnswerBytes {
+	for workerauth.SealedBytes(len(`{"v":4,"ok":""}`)+n) > hostapi.MaxAnswerBytes {
 		n--
 	}
 	return strings.Repeat("a", n)
@@ -585,7 +585,7 @@ func TestAnOwnCallsAnswerHoldsItsRoomUntilItIsRead(t *testing.T) {
 	up := serveUpstream(t, reached)
 	r := newFetchRig(t)
 	pin := r.pin(up.url("/x"), "fetch", "")
-	sealed, err := workerauth.SealCall(r.attempt.Keys.Seal, workerauth.Answer, r.fieldsOf(0, nil), []byte(`{"v":3,"ok":true}`))
+	sealed, err := workerauth.SealCall(r.attempt.Keys.Seal, workerauth.Answer, r.fieldsOf(0, nil), []byte(`{"v":4,"ok":true}`))
 	if err != nil {
 		t.Fatal(err)
 	}

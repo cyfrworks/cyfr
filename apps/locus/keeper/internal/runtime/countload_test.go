@@ -295,7 +295,7 @@ func (lr *loadRig) startQuiet(a runtimetest.Attempt) string {
 	}
 	defer resp.Body.Close()
 	answer, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
-	if resp.StatusCode != 200 || string(answer) != `{"v":3,"ok":true}` {
+	if resp.StatusCode != 200 || string(answer) != `{"v":4,"ok":true}` {
 		return fmt.Sprintf("answered %d %s", resp.StatusCode, answer)
 	}
 	return ""

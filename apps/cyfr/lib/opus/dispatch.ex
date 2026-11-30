@@ -33,10 +33,12 @@ defmodule Opus.Dispatch do
        worker service (`Opus.WorkerClient.start/4`) with the bytes of
        its call document, the bytes the assignment signs the digest of;
        a run that is not started is closed failed, and a
-       start the worker service refused (`{:unavailable, sentence}`: its
-       keeper starts no runner) is closed failed with the service's
-       sentence, "the execution worker refused the start: …", and one
-       refused for room (`{:no_memory, held}`) with the one sentence of
+       start the worker service refused (`{:unavailable, refusal}`: its
+       keeper starts no runner) is closed failed with CYFR's words for the
+       refusal's reason, the words of a run its runner never took
+       (`Prima.WorkerAPI.runner_refusal/1`), or for a reason without them
+       with the service's sentence, "the execution worker refused the
+       start: …", and one refused for room (`{:no_memory, held}`) with the one sentence of
        what holds the memory alone (`Prima.LocusPool.refusal_sentence/1`). A start
        whose answer was lost after the worker service may have acted is
        reconciled against the attempt, never dispatched again: a runner
@@ -446,10 +448,17 @@ defmodule Opus.Dispatch do
       {:signed, {:error, reason}} ->
         refuse(admitted, "the execution assignment could not be signed", reason)
 
-      # The worker service refused the start and started nothing: its
-      # sentence is the run's failure, and there is nothing to reconcile.
-      {:error, {:unavailable, sentence}} ->
-        refuse(admitted, "the execution worker refused the start: " <> sentence, :unavailable)
+      # The worker service refused the start and started nothing, and
+      # there is nothing to reconcile. The run fails with CYFR's words for
+      # the keeper's reason, whichever way its refusal came, or with the
+      # service's sentence for a reason CYFR has none for.
+      {:error, {:unavailable, %{reason: reason, message: message}}} ->
+        refuse(
+          admitted,
+          WorkerAPI.runner_refusal(reason) ||
+            "the execution worker refused the start: " <> message,
+          {:unavailable, reason}
+        )
 
       # Refused for room: what holds the memory, in its one sentence alone.
       {:error, {:no_memory, held}} ->

@@ -271,7 +271,7 @@ def test_run(stack, plane):
     boot = status[1]["ok"]["boot"]
     with open(ECHO, "rb") as f:
         attempt = plane.mint(boot, ECHO_REF, f.read(), {"function": "compute", "args": {"input": "one"}}, "ath_roles", 30_000)
-    expect(plane.start(base, attempt)[1] == {"v": 3, "ok": True}, "a run starts in the runtime role")
+    expect(plane.start(base, attempt)[1] == {"v": 4, "ok": True}, "a run starts in the runtime role")
     complete = plane.wait_seen("complete", attempt["execution_id"], 90)[0]
     expect(complete["args"]["outcome"]["output"] == "one", "the run completes with echo's answer, its input", complete)
 

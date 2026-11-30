@@ -326,7 +326,7 @@ func (h *Host) serve(w http.ResponseWriter, req *http.Request) {
 func (h *Host) refuse(w http.ResponseWriter, op, why string, status int) {
 	h.record(Request{Op: op, Refused: why})
 	w.WriteHeader(status)
-	_, _ = w.Write([]byte(`{"v":3,"error":"` + why + `"}`))
+	_, _ = w.Write([]byte(`{"v":4,"error":"` + why + `"}`))
 }
 
 // write writes a's answer, sealed to the call's fields.

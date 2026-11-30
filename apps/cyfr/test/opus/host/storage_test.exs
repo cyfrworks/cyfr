@@ -195,7 +195,7 @@ defmodule Opus.Host.StorageTest do
             write("data/before.txt", "overwritten"),
             %{"action" => "delete", "path" => "data/before.txt"}
           ] do
-        assert %{"v" => 3, "error" => "ended"} == storage(cancelled, args)
+        assert %{"v" => 4, "error" => "ended"} == storage(cancelled, args)
       end
 
       taken = attached(["data/"])
@@ -210,7 +210,7 @@ defmodule Opus.Host.StorageTest do
           verify: &Sanctum.ExecutionStanding.verify/1
         )
 
-      assert %{"v" => 3, "error" => "ended"} == storage(taken, write("data/stale.txt", "late"))
+      assert %{"v" => 4, "error" => "ended"} == storage(taken, write("data/stale.txt", "late"))
 
       refute Arca.exists?(Sanctum.Context.actor(cancelled.ctx), ["data", "after.txt"])
       refute Arca.exists?(Sanctum.Context.actor(cancelled.ctx), ["data", "stale.txt"])
@@ -240,7 +240,7 @@ defmodule Opus.Host.StorageTest do
 
       # The cancel ended the row under the runner's claim, so the write's
       # hold, read at the store, answers it ended.
-      assert %{"v" => 3, "error" => "ended"} == Task.await(writer)
+      assert %{"v" => 4, "error" => "ended"} == Task.await(writer)
       refute Arca.exists?(Sanctum.Context.actor(fixture.ctx), String.split(path, "/"))
       assert row(fixture).status == "cancelled"
     end
@@ -275,7 +275,7 @@ defmodule Opus.Host.StorageTest do
 
       # The attempt no longer holds its row, which the cancel ended: its
       # next write is ended.
-      assert %{"v" => 3, "error" => "ended"} == storage(fixture, write("data/next.txt", "late"))
+      assert %{"v" => 4, "error" => "ended"} == storage(fixture, write("data/next.txt", "late"))
       refute Arca.exists?(Sanctum.Context.actor(fixture.ctx), ["data", "next.txt"])
     end
 

@@ -114,10 +114,10 @@ defmodule Opus.Host.QuestionTest do
     fixture = AttemptFixtures.attached!(ctx: ctx)
     assert {:ok, _} = Opus.cancel(ctx, fixture.execution_id)
 
-    assert AttemptFixtures.call(fixture, "question_ask", @ask) == %{"v" => 3, "error" => "ended"}
+    assert AttemptFixtures.call(fixture, "question_ask", @ask) == %{"v" => 4, "error" => "ended"}
 
     assert AttemptFixtures.call(fixture, "question_wait", %{"ask_no" => 1, "max_wait_ms" => 0}) ==
-             %{"v" => 3, "error" => "ended"}
+             %{"v" => 4, "error" => "ended"}
 
     assert no_questions?(ctx)
   end

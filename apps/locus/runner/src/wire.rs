@@ -5,9 +5,9 @@
 //! call's body, its answer, the base URL an assignment names, and the JSON,
 //! URL, base64 and text forms every wire of the protocol shares.
 //!
-//! A request body is `{"v": 3, "op": <callback>, "args": {...}}`, its
-//! members in that order. An answer is `{"v": 3, "ok": value}` and
-//! nothing else, or `{"v": 3, "error": <name>, ...}` with a string name
+//! A request body is `{"v": 4, "op": <callback>, "args": {...}}`, its
+//! members in that order. An answer is `{"v": 4, "ok": value}` and
+//! nothing else, or `{"v": 4, "error": <name>, ...}` with a string name
 //! and no `ok`; anything else, at another version included, is no answer
 //! (`read_answer`). `tests/fixtures/host_api.json` holds both.
 //!
@@ -55,7 +55,7 @@ use serde_json::{Map, Number, Value};
 use zeroize::{Zeroize, Zeroizing};
 
 /// The wire's version, which every request body and answer carries as `v`.
-pub const VERSION: u64 = 3;
+pub const VERSION: u64 = 4;
 
 /// The largest integer every JSON reader holds exactly, 2^53 − 1: the
 /// domain of every integer field of the protocol.
@@ -627,9 +627,9 @@ pub fn json_len<T: serde::Serialize + ?Sized>(value: &T) -> usize {
 /// the answer carries, the refusal's name included.
 #[derive(PartialEq)]
 pub enum Answer {
-    /// `{"v": 3, "ok": value}`.
+    /// `{"v": 4, "ok": value}`.
     Ok(Json),
-    /// `{"v": 3, "error": name, ...}`: the refusal and its other members.
+    /// `{"v": 4, "error": name, ...}`: the refusal and its other members.
     Error {
         name: Zeroizing<String>,
         fields: Json,
