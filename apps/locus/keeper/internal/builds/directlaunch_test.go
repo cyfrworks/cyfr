@@ -17,7 +17,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
@@ -164,8 +163,28 @@ func TestADirectReleaseKillsTheBuildsGroup(t *testing.T) {
 	if child < 2 {
 		t.Fatalf("no child's pid: %d", child)
 	}
-	if err := syscall.Kill(child, 0); !errors.Is(err, syscall.ESRCH) {
-		t.Fatalf("the build's child %d outlived its group's kill: %v", child, err)
+	// Killed is gone or a zombie not yet reaped: whoever reaps an orphan
+	// does so in its own time, which this test does not hold.
+	if !deadWithin(child, 5*time.Second) {
+		t.Fatalf("the build's child %d outlived its group's kill", child)
+	}
+}
+
+// deadWithin is whether pid is gone, or a zombie, within d.
+func deadWithin(pid int, d time.Duration) bool {
+	for end := time.Now().Add(d); ; {
+		stat, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
+		if err != nil {
+			return true
+		}
+		// The state follows the command's closing parenthesis.
+		if i := bytes.LastIndexByte(stat, ')'); i > 0 && i+2 < len(stat) && stat[i+2] == 'Z' {
+			return true
+		}
+		if time.Now().After(end) {
+			return false
+		}
+		time.Sleep(20 * time.Millisecond) // sleep-ok: a bounded check of another process's state
 	}
 }
 
