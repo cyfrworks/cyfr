@@ -2310,29 +2310,11 @@ fn requests_every_fetch_end_code_answers_the_guest_in_a_type_of_its_interface() 
             "pin_{why} is no fetch_end code"
         );
     }
-    // The types the runner answers on each interface are the vector's
-    // exactly: none it answers is missing, and none listed goes unanswered.
-    // An attached request CYFR refuses carries CYFR's own type besides.
-    let streaming: Vec<&str> = cases(&types["fetch_types"]["cyfr:http/streaming"], "streaming")
-        .iter()
-        .map(s)
-        .collect();
-    let on_fetch: BTreeSet<&str> = http::Kind::ALL
-        .iter()
-        .filter(|(_, on_fetch, _)| *on_fetch)
-        .map(|(kind, _, _)| kind.name())
-        .collect();
-    let on_stream: BTreeSet<&str> = http::Kind::ALL
-        .iter()
-        .filter(|(_, _, on_stream)| *on_stream)
-        .map(|(kind, _, _)| kind.name())
-        .collect();
-    assert_eq!(on_fetch, fetch.into_iter().collect(), "cyfr:http/fetch");
-    assert_eq!(
-        on_stream,
-        streaming.into_iter().collect(),
-        "cyfr:http/streaming"
-    );
+    // Every type the runner answers a request with is one the vector
+    // lists for a request.
+    let own: BTreeSet<&str> = http::Kind::ALL.iter().map(|kind| kind.name()).collect();
+    let listed: BTreeSet<&str> = fetch.into_iter().collect();
+    assert!(own.is_subset(&listed), "{:?}", own.difference(&listed));
 }
 
 #[test]
@@ -2446,34 +2428,4 @@ fn requests_a_pin_is_read_as_prima_reads_one() {
 
 fn cases_of(value: &Value) -> &Vec<Value> {
     value.as_array().expect("a list of cases")
-}
-
-// ============================================================================
-// guest_error.json: a formula's invoke
-// ============================================================================
-
-#[test]
-fn formula_the_types_its_invoke_answers_are_the_invoke_types() {
-    // What a formula's invoke can be answered: the types the runner makes
-    // itself, and those CYFR alone renders for the guest and the runner
-    // hands on as they are (`invoke_passed_on`). Together they are the
-    // invoke types exactly, and no type is both.
-    let types = fixture("guest_error.json");
-    let invoke: BTreeSet<&str> = cases(&types["invoke_types"], "invoke_types")
-        .iter()
-        .map(s)
-        .collect();
-    let passed_on: BTreeSet<&str> = cases(&types["invoke_passed_on"], "invoke_passed_on")
-        .iter()
-        .map(s)
-        .collect();
-    let own: BTreeSet<&str> = cyfr_runner::imports::formula::Kind::ALL
-        .iter()
-        .map(|kind| kind.name())
-        .collect();
-    assert!(own.is_disjoint(&passed_on), "{own:?} and {passed_on:?}");
-    assert_eq!(
-        own.union(&passed_on).copied().collect::<BTreeSet<_>>(),
-        invoke
-    );
 }

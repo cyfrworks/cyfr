@@ -48,6 +48,16 @@ impl Guest for Probe {
         ran(results, started)
     }
 
+    async fn repeat(op: Op, times: u64) -> u64 {
+        let mut ok = 0;
+        for _ in 0..times {
+            if call(op.clone()).await.is_ok() {
+                ok += 1;
+            }
+        }
+        ok
+    }
+
     fn take_bytes(data: Vec<u8>) -> u64 {
         data.len() as u64
     }
@@ -91,6 +101,7 @@ async fn call(op: Op) -> Result<Done, Error> {
         Op::Read(path) => Done::Bytes(storage::read(path).await?),
         Op::Write((path, contents)) => Done::Size(storage::write(path, contents).await?),
         Op::Append((path, contents)) => Done::Size(storage::append(path, contents).await?),
+        Op::WriteFilled((path, length)) => Done::Size(storage::write(path, filled(length)).await?),
         Op::List(prefix) => Done::Paths(storage::list(prefix).await?),
         Op::Delete(path) => Done::Flag(storage::delete(path).await?),
         Op::Exists(path) => Done::Flag(storage::exists(path).await?),
@@ -110,12 +121,19 @@ async fn call(op: Op) -> Result<Done, Error> {
     })
 }
 
+/// So many bytes, each its index's low byte.
+fn filled(length: u64) -> Vec<u8> {
+    (0..length).map(|at| at as u8).collect()
+}
+
 async fn fetch(request: Fetch) -> Result<Fetched, Error> {
+    let mut body = request.body;
+    body.extend(filled(request.fill));
     let response = http::send(http::Request {
         method: request.method,
         url: request.url,
         headers: request.headers,
-        body: request.body,
+        body,
         connection: request.connection,
     })
     .await?;

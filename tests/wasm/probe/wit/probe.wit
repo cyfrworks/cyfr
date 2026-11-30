@@ -17,6 +17,9 @@ interface api {
         url: string,
         headers: list<tuple<string, string>>,
         body: list<u8>,
+        /// So many bytes more of the body, made by the probe: a body
+        /// larger than a JSON caller can hand it.
+        fill: u64,
         connection: option<string>,
         /// The body's bytes to read before dropping it; none reads it whole.
         read: option<u64>,
@@ -39,6 +42,8 @@ interface api {
         read(string),
         write(tuple<string, list<u8>>),
         append(tuple<string, list<u8>>),
+        /// A write of so many bytes, made by the probe.
+        write-filled(tuple<string, u64>),
         %list(string),
         delete(string),
         exists(string),
@@ -76,6 +81,10 @@ interface api {
     /// Start `ops` together, drop every one still pending after `after`
     /// milliseconds, then make `then` together.
     dropping: async func(ops: list<op>, after: u64, then: list<op>) -> ran;
+
+    /// Make one call `times` times, one after another, and answer how many
+    /// were answered ok: a guest flooding an import.
+    repeat: async func(op: op, times: u64) -> u64;
 
     /// The bytes it was handed, counted.
     take-bytes: func(data: list<u8>) -> u64;
