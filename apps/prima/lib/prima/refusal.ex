@@ -127,10 +127,7 @@ defmodule Prima.Refusal do
     "timeout" => :timeout,
     "storage_error" => :internal,
     "encoding_error" => :internal,
-    "spawn_failed" => :internal,
     "dispatch_error" => :internal,
-    "task_failed" => :internal,
-    "cancel_failed" => :internal,
     # A credential's refusals, by the reason a host call's guest error
     # names (`credential_reasons/0`).
     "destination_mismatch" => :forbidden,
