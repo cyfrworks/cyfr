@@ -117,8 +117,7 @@ defmodule Aqua.SeedContractTest do
     refused =
       for key <- granted,
           {tool, action} = split(key),
-          not Aqua.Launch.launch_action?(tool, action),
-          not Sanctum.Catalog.chain_reachable?(tool, action),
+          not Aqua.turn_reachable?(tool, action),
           do: key
 
     assert refused == [], "caps grant actions a chain cannot reach: #{inspect(refused)}"
@@ -413,8 +412,7 @@ defmodule Aqua.SeedContractTest do
       if(not MapSet.member?(granted, key), do: "is not in the manifest caps"),
       if(
         match?({:ok, _}, Sanctum.Catalog.get_tool(tool)) and
-          not Aqua.Launch.launch_action?(tool, action) and
-          not Sanctum.Catalog.chain_reachable?(tool, action),
+          not Aqua.turn_reachable?(tool, action),
         do: "is not reachable from a chain"
       )
     ]

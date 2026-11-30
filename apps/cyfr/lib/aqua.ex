@@ -134,6 +134,16 @@ defmodule Aqua do
     end
   end
 
+  @doc """
+  Whether a turn can run `tool.action`, which is what Aqua may be offered:
+  a launch, which the loop hands to `Aqua.Launch` to run outside the
+  chain, or an action a running chain reaches
+  (`Sanctum.Catalog.chain_reachable?/2`).
+  """
+  @spec turn_reachable?(String.t(), String.t()) :: boolean()
+  def turn_reachable?(tool, action),
+    do: Aqua.Launch.launch_action?(tool, action) or Sanctum.Catalog.chain_reachable?(tool, action)
+
   defp declared_words(tool, action) do
     case Sanctum.Catalog.operations() do
       %{^tool => {_module, %{operations: operations}}} ->
