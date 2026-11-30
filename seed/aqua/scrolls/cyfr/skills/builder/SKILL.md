@@ -60,7 +60,7 @@ A reagent is not done until `setup_plan` says ready and a real run succeeds.
 
 **If compile fails on the environment** (missing target, cargo): `build(action: "toolchains")` shows what is installed.
 
-**Probing an API while writing a reagent:** `http(action: "get" | "head", url: "...", headers: [["Accept", "application/json"]])`.
+**Probing an API while writing a reagent:** `http(action: "get" | "head", url: "...", headers: {"Accept": "application/json"})`.
 
 References: `r:publisher.name:version`, the kind's letter first; `t:` names a tincture.
 
