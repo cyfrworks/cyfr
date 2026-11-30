@@ -18,7 +18,9 @@
 #       The feed source `r:local.NAME` at 1.0.0, published through
 #       `Compendium.Registry.publish_bytes/4` as the suite's reagent guest
 #       (apps/cyfr/test/support/test_wasm/guests/reagent.wasm, with its WIT
-#       folder guests/wit/ as the unit's `wit/`), whose one function,
+#       folder guests/wit/reagent/ as the unit's `wit/`, as
+#       `Cyfr.Test.Guests.unit_files(:reagent)` reads it in the suite), whose
+#       one function,
 #       `api#run`, answers `{"ran": true}`, which is outside the feed's
 #       result shape, so a fire's result is refused and a feed's result is
 #       only ever one the fixture accepts. Its manifest's `results` declares
@@ -171,13 +173,15 @@ fn args ->
 
   # The suite's reagent guest published as NAME with `manifest`: its
   # WebAssembly binary and its WIT folder, which registration reads beside
-  # the binary as the unit's `wit/`.
+  # the binary as the unit's `wit/`. The release has no test support
+  # modules, so the folder is read here as `Cyfr.Test.Guests` reads it.
   publish_guest = fn ctx, name, manifest ->
     guests = Path.expand("../../apps/cyfr/test/support/test_wasm/guests", __DIR__)
+    wit_root = Path.join(guests, "wit/reagent")
 
     wit =
-      for file <- Path.wildcard(Path.join(guests, "wit/**/*.wit")),
-          do: {Path.split(Path.relative_to(file, guests)), File.read!(file)}
+      for file <- Path.wildcard(Path.join(wit_root, "**/*.wit")),
+          do: {["wit" | Path.split(Path.relative_to(file, wit_root))], File.read!(file)}
 
     {:ok, _entry} =
       Compendium.Registry.publish_bytes(
@@ -205,7 +209,8 @@ fn args ->
 
   # Each written canvas's module, by the kind `write` is asked for. The
   # version a page draws is read from its own served path.
-  version_from_url = ~S|const version = new URL(import.meta.url).pathname.split("/").filter(Boolean).slice(-2)[0]|
+  version_from_url =
+    ~S|const version = new URL(import.meta.url).pathname.split("/").filter(Boolean).slice(-2)[0]|
 
   modules = %{
     "markets" => ~S"""

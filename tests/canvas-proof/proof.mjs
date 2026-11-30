@@ -533,11 +533,11 @@ const posts = (frame) => frame.evaluate(() => [...(window.__posts || [])]);
 // ---- page readers ---------------------------------------------------------------
 
 // The shipped canvas's section headings (without the count each carries)
-// and its tincture launchers (`button.app` with the name in `.label`).
+// and its tincture launchers (`.launcher button.tile` with the name in `.label`).
 const shippedDrawing = (frame) =>
   frame.evaluate(() => ({
     headings: [...document.querySelectorAll("h2")].map((h) => (h.firstChild ? h.firstChild.textContent.trim() : "")),
-    tiles: [...document.querySelectorAll(".app .label")].map((n) => n.textContent),
+    tiles: [...document.querySelectorAll(".launcher .tile .label")].map((n) => n.textContent),
   })).catch(() => null);
 
 // A written or broken canvas's single line of text.
@@ -1000,7 +1000,7 @@ async function stepFeedChart(page, name) {
 async function stepAppOverCanvas(page, name) {
   const start = await showCanvas(page, "start");
   await until(start.frame, shippedDrawing, (d) => d.tiles.includes("canvas-full"), "the canvas-full launcher");
-  const launcher = (frame) => frame.locator('.app', { has: frame.locator('.label', { hasText: "canvas-full" }) }).first();
+  const launcher = (frame) => frame.locator('.launcher .tile', { has: frame.locator('.label', { hasText: "canvas-full" }) }).first();
   const tile = await centerOf(launcher(start.frame));
   if (!tile) throw new Error("the canvas-full launcher could not be measured");
   const from = (await instrument(page)).receipts.length;
