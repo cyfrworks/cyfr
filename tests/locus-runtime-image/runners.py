@@ -1066,8 +1066,10 @@ def runner_cpu(stack, uid, window_s):
 
 def runner_workers(stack, pid):
     """How many of the runner's threads are its runtime's workers (the runner names each `runner-worker`)."""
+    # A thread gone between the listing and its read is no worker; one still there whose name did not read fails.
     out = read_output(stack.observe(f"ls /proc/{pid}/task >/dev/null && for t in /proc/{pid}/task/*; do "
-                                    f"cat $t/comm 2>/dev/null || :; done"), f"the threads of runner pid {pid}")
+                                    f'cat $t/comm 2>/dev/null || if [ -e "$t" ]; then exit 1; fi; done'),
+                      f"the threads of runner pid {pid}")
     return sum(1 for line in out.splitlines() if line.strip() == "runner-worker")
 
 
