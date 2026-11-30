@@ -86,8 +86,6 @@ defmodule Prima.HostAPI do
     * `:idempotent` — call again; the effect is the same.
     * `:outcome` — call again; a duplicate returns the outcome CYFR already
       recorded, never a second one.
-    * `:batch` — one batch is in flight at a time; send the same batch
-      again, and acknowledgements name what was already accepted.
     * `:keyed` — call again with the same caller-chosen key; CYFR answers
       the admission it already recorded under that key, never a second
       one.
@@ -95,7 +93,7 @@ defmodule Prima.HostAPI do
       repeat could act twice. The work ends `uncertain` unless the catalog
       declares the operation replay-safe.
   """
-  @type retry :: :idempotent | :outcome | :batch | :keyed | :never
+  @type retry :: :idempotent | :outcome | :keyed | :never
 
   @typedoc """
   The key a runner mints for a child before it asks CYFR to admit it:
@@ -153,7 +151,7 @@ defmodule Prima.HostAPI do
     renew: :idempotent,
     complete: :outcome,
     fail: :outcome,
-    push_deltas: :batch,
+    push_deltas: :never,
     oauth_token: :never,
     take_rate: :never,
     fetch_artifact: :idempotent,
@@ -532,7 +530,9 @@ defmodule Prima.HostAPI do
   events that arrive meanwhile. Answers one reply per delta, in order: the
   JSON the guest's `emit` returns, naming the sequence CYFR assigned the
   last event that delta released, acknowledging an event held back whole,
-  or refusing it.
+  or refusing it. A delta carries no identity, so a batch is never sent
+  again (`:never`): one whose answer was lost may already be on the
+  stream and charged, and each of its emits is answered uncertain.
   """
   @callback push_deltas(caller(), [Delta.t()]) :: {:ok, [String.t()]} | {:error, refusal()}
 

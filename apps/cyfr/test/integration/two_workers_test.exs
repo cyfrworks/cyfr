@@ -13,13 +13,13 @@ defmodule Cyfr.TwoWorkersTest do
   refused by the other. What the wire may lose is answered by its class:
   a worker request's lost answer is retried once for `kill` and `status`
   and never for `start`, whose reconciliation keeps a run its runner
-  attached to; a runner's host call whose answer was lost is retried as
-  the same batch (`push_deltas`) and for the outcome already recorded
-  (`complete`); a host call posted again is answered by what CYFR holds,
+  attached to; a runner's host call whose answer was lost is retried for
+  the outcome already recorded (`complete`) and never for an emit
+  (`push_deltas`); a host call posted again is answered by what CYFR holds,
   a renewal renewed again and a child asked for again under the same key
   one child, and a denial posted once is recorded once — and a run whose stream and
-  completion crossed a lossy wire keeps every delta once, in order, before
-  its terminal event. Cancelling a formula ends its children with it and
+  completion crossed a lossy wire keeps every delta CYFR received once, in
+  order, before its terminal event. Cancelling a formula ends its children with it and
   the runner they ran in, whose end the service reports naming every
   child, and that report stops the children's attempts; a restarted service holds none of its
   predecessor's attempts, which the worker watch lapses when it hears the
@@ -244,7 +244,7 @@ defmodule Cyfr.TwoWorkersTest do
                Arca.ExecutionAttempts.current(Sanctum.Context.actor(ctx), id)
     end
 
-    test "a host call's lost answer is answered by what CYFR holds, and a lossy stream stays whole and ordered",
+    test "a host call's lost answer is answered by what CYFR holds, and a lossy stream keeps what CYFR received once, in order",
          %{ctx: ctx} do
       secrets = arm!(ctx, key: "k-#{System.unique_integer([:positive])}", token: "t-unused")
       # The runners reach the host listener through the suite's wire.
@@ -261,15 +261,16 @@ defmodule Cyfr.TwoWorkersTest do
       assert %{"data" => %{"content" => [%{"text" => @stub_text}]}} = result.output
       refute_unmasked(result, secrets)
 
-      # The first batch went again as the same batch; the completion, which
-      # CYFR had recorded, was asked for again and answered as recorded. The
-      # wire notes a call once its answer is back, which the waiter's answer
-      # can precede.
-      wait_until(fn -> match?([:drop, :forward | _], seen(:push_deltas)) end)
+      # The first emit, lost before CYFR read it, was not posted again, so
+      # its delta is missing and every other is on the stream once; the
+      # completion, which CYFR had recorded, was asked for again and
+      # answered as recorded. The wire notes a call once its answer is
+      # back, which the waiter's answer can precede.
+      wait_until(fn -> seen(:push_deltas) == [:drop | List.duplicate(:forward, 5)] end)
       wait_until(fn -> seen(:complete) == [:forward_then_drop, :forward] end)
 
       live = live_events()
-      assert delta_texts(live) == @stub_deltas
+      assert delta_texts(live) == tl(@stub_deltas)
 
       assert Enum.map(live, & &1.type) |> Enum.filter(&(&1 == "execution.completed")) == [
                "execution.completed"
@@ -278,7 +279,7 @@ defmodule Cyfr.TwoWorkersTest do
       assert List.last(live).type == "execution.completed"
 
       replayed = Opus.Events.since(id, {0, 0}, ctx.athanor_id)
-      assert delta_texts(replayed) == @stub_deltas
+      assert delta_texts(replayed) == tl(@stub_deltas)
       assert List.last(replayed).type == "execution.completed"
       assert %{status: "completed"} = row(id)
 

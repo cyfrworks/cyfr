@@ -1290,7 +1290,6 @@ fn host_each_callbacks_class_and_timeout_are_the_vectors() {
         let class = match op.retry() {
             Retry::Idempotent => "idempotent",
             Retry::Outcome => "outcome",
-            Retry::Batch => "batch",
             Retry::Keyed => "keyed",
             Retry::Never => "never",
         };

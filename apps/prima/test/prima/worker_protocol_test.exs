@@ -65,7 +65,7 @@ defmodule Prima.WorkerProtocolTest do
     assert Enum.sort(HostAPI.callbacks()) == behaviour_callbacks(HostAPI)
 
     for callback <- HostAPI.callbacks() do
-      assert HostAPI.retry(callback) in [:idempotent, :outcome, :batch, :keyed, :never]
+      assert HostAPI.retry(callback) in [:idempotent, :outcome, :keyed, :never]
       assert HostAPI.request_timeout_ms(callback) == WorkerAuth.window_ms()
     end
 
@@ -81,10 +81,12 @@ defmodule Prima.WorkerProtocolTest do
     assert HostAPI.retry(:egress_pin) == :idempotent
     assert HostAPI.retry(:complete) == :outcome
     assert HostAPI.retry(:fail) == :outcome
-    assert HostAPI.retry(:push_deltas) == :batch
     assert HostAPI.retry(:admit_child) == :keyed
 
+    # An emit's delta carries no identity: one sent again is pushed and
+    # charged again.
     for effect <- [
+          :push_deltas,
           :tool_call,
           :storage,
           :oauth_token,
