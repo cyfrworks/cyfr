@@ -3102,7 +3102,7 @@ defmodule Opus.BrowserTest do
     }
 
     unit =
-      Arca.Test.UnitFixtures.tenant_component!(ctx, "tincture", "local", name, "1.0.0",
+      Arca.Test.UnitFixtures.tenant_component!(ctx, "t", "local", name, "1.0.0",
         manifest: manifest,
         files: files
       )
