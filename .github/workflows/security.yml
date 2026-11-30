@@ -20,7 +20,7 @@ on:
       - '.github/actions/**'
       - '.github/workflows/security.yml'
       - '.trivyignore.yaml'
-      - 'seed/components/**'
+      - 'seed/entries/**'
   push:
     branches: [main]
     paths:
@@ -38,7 +38,7 @@ on:
       - '.github/actions/**'
       - '.github/workflows/security.yml'
       - '.trivyignore.yaml'
-      - 'seed/components/**'
+      - 'seed/entries/**'
   schedule:
     # Weekly on Monday at 08:00 UTC
     - cron: '0 8 * * 1'
@@ -222,15 +222,15 @@ jobs:
 
       - name: Audit every shipped lockfile
         # The seed's lockfiles ship in the image (Dockerfile's COPY of
-        # seed/components) and a tincture build installs from them. A HIGH
+        # seed/entries) and a tincture build installs from them. A HIGH
         # or CRITICAL advisory in a runtime dependency fails. A shipped
         # version is never edited: a finding is fixed in a new tincture
         # version. Finding no lockfile fails too, so a moved tree is not
         # read as a clean one.
         run: |
-          mapfile -t locks < <(find seed/components -name package-lock.json -not -path '*/node_modules/*' | sort)
+          mapfile -t locks < <(find seed/entries -name package-lock.json -not -path '*/node_modules/*' | sort)
           if [ "${#locks[@]}" -eq 0 ]; then
-            echo "no package-lock.json under seed/components" >&2
+            echo "no package-lock.json under seed/entries" >&2
             exit 1
           fi
           status=0

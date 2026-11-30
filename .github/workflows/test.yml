@@ -29,7 +29,7 @@ on:
       - '.trivyignore.yaml'
       - 'trivy-secret.yaml'
       # Compile-embedded (@external_resource) into compendium/providers/aqua.ex.
-      - 'component-guide.md'
+      - 'reagent-guide.md'
       - 'tincture-guide.md'
       - 'integration-guide.md'
       # Rendered from the settings roster; the guide check and the drift test
@@ -89,7 +89,7 @@ on:
       - '.trivyignore.yaml'
       - 'trivy-secret.yaml'
       # Compile-embedded (@external_resource) into compendium/providers/aqua.ex.
-      - 'component-guide.md'
+      - 'reagent-guide.md'
       - 'tincture-guide.md'
       - 'integration-guide.md'
       # Rendered from the settings roster; the guide check and the drift test
@@ -188,66 +188,47 @@ jobs:
           } >> "$GITHUB_OUTPUT"
       # scripts/check-test-wasm.sh builds the Rust fixtures with plain Cargo
       # on the pinned rustc and its target. The runner ships rustup, and
-      # its default toolchain stays the one the catalysts test on.
+      # its default toolchain stays the one the model reagents test on.
       - name: Install the Rust fixtures' toolchain
         env:
           RUSTC_VERSION: ${{ steps.rust-pin.outputs.rustc }}
           TARGET: ${{ steps.rust-pin.outputs.target }}
         run: rustup toolchain install "$RUSTC_VERSION" --profile minimal --target "$TARGET"
-      # Each model catalyst's `model/chat@1` mapping runs on the host
-      # target; the shipped binaries are not rebuilt here.
-      - name: Test the model catalysts
+      # The model reagents' crate runs its library tests on the host
+      # target once per provider feature; the shipped binaries are not
+      # rebuilt here.
+      - name: Test the model reagents
         run: scripts/test-catalysts.sh
-      # Every shipped binary is the build of its source: the stamp the build
-      # script writes binds the binary's digest to the source tree's, so a
-      # guest edit without a rebuild fails here, toolchain or not.
-      - name: Every stamped seed guest is built from its source
-        run: |
-          shopt -s nullglob
-          stamps=(seed/components/*/local/*/*/src/build.stamp)
-          if [ "${#stamps[@]}" -eq 0 ]; then
-            echo "::error::no seed build stamp matched — the step would check nothing"
-            exit 1
-          fi
-          for stamp in "${stamps[@]}"; do
-            scripts/build-seed-guest.sh "$(dirname "$(dirname "$stamp")")" --check
-          done
-      # The loop above visits only directories that carry a stamp, so a
-      # guest shipped without one would be bound to its source by nothing:
-      # every guest's stamp, and a crate version that is its own, are
-      # checked here.
-      - name: Every seed guest carries a stamp, and its crate version is its own
+      # Every shipped reagent.wasm is the build of its source: the stamp the
+      # build script writes binds the binary's digest to the source tree's
+      # (another shipped version's when the stamp names one, with the
+      # feature it was built with), so a source edit without a rebuild fails
+      # here, toolchain or not. Every reagent version directory is checked,
+      # so one that ships no binary or no stamp fails too; and a crate's
+      # version is its directory's.
+      - name: Every seed reagent is built from its source
         run: |
           set -uo pipefail
           shopt -s nullglob
           bad=""
-          guests=0
-          manifests=(seed/components/*/local/*/*/cyfr-manifest.json)
-          if [ "${#manifests[@]}" -eq 0 ]; then
-            echo "::error::no seed component manifest matched — the step would check nothing"
+          vdirs=(seed/entries/*/r/*/*/)
+          if [ "${#vdirs[@]}" -eq 0 ]; then
+            echo "::error::no seed reagent version matched — the step would check nothing"
             exit 1
           fi
-          for manifest in "${manifests[@]}"; do
-            vdir="$(dirname "$manifest")"
-            # A guest is a directory with Rust sources; tinctures have none.
-            [ -f "$vdir/src/Cargo.toml" ] || continue
-            guests=$((guests + 1))
-            version="$(basename "$vdir")"
-            if [ ! -f "$vdir/src/build.stamp" ]; then
-              bad="$bad"$'\n'"$vdir: no src/build.stamp"
-            fi
-            crate="$(sed -n 's/^version[[:space:]]*=[[:space:]]*"\(.*\)"/\1/p' "$vdir/src/Cargo.toml" | head -1)"
-            if [ "$crate" != "$version" ]; then
-              bad="$bad"$'\n'"$vdir: Cargo.toml says $crate"
+          for vdir in "${vdirs[@]}"; do
+            vdir="${vdir%/}"
+            scripts/build-seed-guest.sh "$vdir" --check || bad="$bad"$'\n'"$vdir: its stamp check failed (above)"
+            if [ -f "$vdir/src/Cargo.toml" ]; then
+              crate="$(sed -n 's/^version[[:space:]]*=[[:space:]]*"\(.*\)"/\1/p' "$vdir/src/Cargo.toml" | head -1)"
+              if [ "$crate" != "$(basename "$vdir")" ]; then
+                bad="$bad"$'\n'"$vdir: Cargo.toml says $crate"
+              fi
             fi
           done
-          if [ "$guests" -eq 0 ]; then
-            echo "::error::no seed guest has Rust sources — the step would check nothing"
-            exit 1
-          fi
           bad="$(printf '%s\n' "$bad" | sed '/^$/d')"
           if [ -n "$bad" ]; then
-            echo "::error::seed guests must carry a build stamp and a crate version equal to their directory"
+            echo "::error::each seed reagent must be its stamped source's build, with a crate version equal to its directory"
             echo "$bad"
             exit 1
           fi
@@ -260,7 +241,7 @@ jobs:
       # refuse a download that does not match its checksum or pin.
       - name: The prebuilt binary fetch lays down what the deps' own downloads name
         run: bash tests/fetch-prebuilt-binaries-test.sh
-      # The pinned validator every component passes (scripts/wasm-tools.sh),
+      # The pinned validator every reagent passes (scripts/wasm-tools.sh),
       # at `_tools/wasm-tools`, where the test configuration names it.
       - name: Install the pinned wasm-tools
         run: scripts/wasm-tools.sh install _tools
@@ -416,7 +397,7 @@ jobs:
         run: |
           scripts/ci/retry.sh mix deps.get
           scripts/fetch-prebuilt-binaries.sh
-      # The pinned validator every component passes (scripts/wasm-tools.sh),
+      # The pinned validator every reagent passes (scripts/wasm-tools.sh),
       # at `_tools/wasm-tools`, where the test configuration names it: the
       # plants' `mix test` starts Prima, which refuses to start without it.
       - name: Install the pinned wasm-tools
@@ -637,7 +618,7 @@ jobs:
           arch: amd64
       # The compile-path tests, Locus's own and the control plane's build
       # over the wire to the real builds service (test/integration/locus),
-      # build real components with plain Cargo: they are tagged
+      # build real reagents with plain Cargo: they are tagged
       # :requires_rust and excluded where rustup's default toolchain lacks
       # the wasm target (Locus.Builder), so it is installed here and
       # they actually run. The runner ships rustup. A
@@ -667,7 +648,7 @@ jobs:
         run: |
           scripts/ci/retry.sh mix deps.get
           scripts/fetch-prebuilt-binaries.sh
-      # The pinned validator every component passes (scripts/wasm-tools.sh),
+      # The pinned validator every reagent passes (scripts/wasm-tools.sh),
       # at `_tools/wasm-tools`, where the test configuration names it.
       - name: Install the pinned wasm-tools
         run: scripts/wasm-tools.sh install _tools
@@ -957,16 +938,16 @@ jobs:
         run: |
           scripts/ci/retry.sh mix deps.get
           scripts/fetch-prebuilt-binaries.sh
-      # The pinned validator every component passes (scripts/wasm-tools.sh),
+      # The pinned validator every reagent passes (scripts/wasm-tools.sh),
       # at `_tools/wasm-tools`, which the island copies.
       - name: Install the pinned wasm-tools
         run: scripts/wasm-tools.sh install _tools
       # The shared contracts depend on no other application: a checkout
       # holding only the lock, Prima, the fetched deps, the WIT tree
       # (`Prima.WIT` embeds it), the protocol vectors, the shipped
-      # components the Wasm validator's suite reads, the guests
+      # reagents the Wasm validator's suite reads, the guests
       # component_features.json names and the pinned wasm-tools the
-      # component validator runs compiles it with warnings as errors and
+      # validator runs compiles it with warnings as errors and
       # runs its suite. Standalone, the application loads only its own
       # empty configuration.
       - name: Compile and test Prima alone
@@ -978,7 +959,7 @@ jobs:
           cp -R apps/prima "$island/apps/"
           cp -R deps wit _tools "$island/"
           cp -R tests/fixtures "$island/tests/"
-          cp -R seed/components "$island/seed/"
+          cp -R seed/entries "$island/seed/"
           jq -r '.cases[] | .path // empty' tests/fixtures/component_features.json |
             while read -r guest; do
               mkdir -p "$island/$(dirname "$guest")"
@@ -1490,7 +1471,7 @@ jobs:
       # for the image and a loopback port), every request signed on the build wire
       # under a key of the run's own. Builds fetch from crates.io and the
       # npm registry.
-      - name: Build a component through its lock lifecycle, and a tincture
+      - name: Build a reagent through its lock lifecycle, and a tincture
         run: python3 scripts/builder-smoke.py cyfr-locus:smoke
 
       # Under the same settings: cyfr-locus holds exactly SETUID|SETGID|KILL
@@ -1614,7 +1595,7 @@ jobs:
       # control plane stops answering, a tainted runner never reassigned,
       # and the queue age of a fresh runner; and memory (memory.py's cases):
       # every runner in a cgroup of its own at half of a pool's work the
-      # suite sizes, a formula's children each holding the 64 MiB the
+      # suite sizes, a reagent's children each holding the 64 MiB the
       # engine lets it have, together past the bound in their runner,
       # ended with it at exactly that bound while the container's limit is
       # untouched, the
@@ -1637,7 +1618,7 @@ jobs:
       - name: The credential canary's own checks
         run: python3 -I tests/locus-runtime-image/canary_test.py
       # The credential canary (tests/locus-runtime-image/canary.py): a hostile
-      # catalyst names its connection on a request to an upstream that
+      # reagent names its connection on a request to an upstream that
       # reflects it, and the scripted control plane attaches a canary value;
       # with the attempt's close held, the runner's and the service's process
       # memory, the runner's home, the container's log, the exit report, the
@@ -2030,7 +2011,7 @@ jobs:
       # and starts the home, data/ the image's user's again and the config
       # files the person's. runtime: the shipped
       # locus service's runtime role, on the Locus image above, runs a seed
-      # catalyst for a signed-in person, cyfr dispatching to the worker URL
+      # reagent for a signed-in person, cyfr dispatching to the worker URL
       # and the runtime calling the host API the shipped file names under
       # the keys `cyfr init` wrote, the devices `cyfr init` found on the
       # runner given to Locus and the keeper's start line saying what they
@@ -2589,7 +2570,7 @@ jobs:
         run: |
           set -uo pipefail
           # A scan of a missing tree finds nothing; refuse it.
-          for root in seed/components seed/aqua; do
+          for root in seed/entries seed/aqua; do
             if [ -z "$(git ls-files -- "$root" | head -1)" ]; then
               echo "::error::$root holds no tracked file — the scan would read nothing"
               exit 1
@@ -2611,7 +2592,7 @@ jobs:
           shopt -s nullglob
           tracked() { git ls-files --error-unmatch -- ":(literal)$1" >/dev/null 2>&1; }
           bad=""
-          manifests=(seed/components/tinctures/local/*/*/cyfr-manifest.json)
+          manifests=(seed/entries/local/t/*/*/cyfr-manifest.json)
           if [ "${#manifests[@]}" -eq 0 ]; then
             echo "::error::no seed tincture manifest matched — the step would check nothing"
             exit 1
@@ -2674,7 +2655,7 @@ jobs:
       # Require new version directories for seed changes; existing bundle
       # versions are immutable (scripts/ci/seed-guard.sh says what it
       # refuses).
-      - name: Existing seed component versions are unmodified
+      - name: Existing seed entry versions are unmodified
         env:
           EVENT_NAME: ${{ github.event_name }}
           BASE_REF: ${{ github.base_ref }}

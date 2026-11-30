@@ -15,7 +15,7 @@
 #                                 CYFR in the foreground until it stops or
 #                                 is stopped, removing this worktree's
 #                                 containers on every exit
-#   scripts/dev-stack.sh check    run a component through the running server
+#   scripts/dev-stack.sh check    run a reagent through the running server
 #                                 as a signed-in person and assert its answer
 #   scripts/dev-stack.sh down     stop the server a killed run left, and
 #                                 remove this worktree's containers and
@@ -771,12 +771,13 @@ run() {
 # The value of NAME=value in the task's output.
 value() { printf '%s\n' "$2" | sed -n "s/^$1=//p"; }
 
-# files ACTION ARGUMENTS_JSON: one run of the shipped files catalyst
-# through the server's /mcp as the person CYFR_TOKEN signs in. Prints the
-# run's result as JSON, or else the refusal or the failure and fails.
+# files FUNCTION ARGUMENTS_JSON: one call of the shipped files reagent's
+# api#FUNCTION through the server's /mcp as the person CYFR_TOKEN signs
+# in. Prints the function's ok value as JSON, or else the refusal, the
+# failure or the reagent's err result, and fails.
 files() {
   local body answer
-  body="$(printf '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"execution","arguments":{"action":"run","reference":"catalyst:local.files","input":{"action":"%s",%s}},"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientInfo":{"name":"dev-stack","version":"0"},"io.modelcontextprotocol/clientCapabilities":{}}}}' "$1" "$2")"
+  body="$(printf '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"execution","arguments":{"action":"run","reference":"r:local.files","function":"api#%s","args":{%s}},"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientInfo":{"name":"dev-stack","version":"0"},"io.modelcontextprotocol/clientCapabilities":{}}}}' "$1" "$2")"
   answer="$(curl -sS -m 120 -X POST "$MCP" \
     -H @"$PRIVATE/authorization" -H 'content-type: application/json' \
     -H 'accept: application/json, text/event-stream' -H 'mcp-protocol-version: 2026-07-28' \
@@ -804,7 +805,10 @@ run = json.loads(text)
 print("%s: execution %s %s" % (action, run.get("execution_id"), run.get("status")), file=sys.stderr)
 if run.get("status") != "completed":
     fail("the run ended %s: %s" % (run.get("status"), text))
-print(json.dumps(run.get("result")))' "$1"
+result = run.get("result")
+if not isinstance(result, dict) or "ok" not in result:
+    fail("the reagent answered %s" % json.dumps(result))
+print(json.dumps(result["ok"]))' "$1"
 }
 
 # verify PATH NONCE: the runtime reads NONCE back from PATH. Prints the
@@ -812,13 +816,13 @@ print(json.dumps(run.get("result")))' "$1"
 # cleanup path follows each; errexit does not apply inside it.
 verify() {
   local read content
-  read="$(files read_text "\"path\":\"$1\"")" || { printf '%s' "$read"; return 1; }
+  read="$(files read-text "\"path\":\"$1\"")" || { printf '%s' "$read"; return 1; }
   content="$(printf '%s' "$read" | python3 -I -c '
 import json, sys
 result = json.load(sys.stdin)
 if not isinstance(result, dict) or not isinstance(result.get("content"), str):
     sys.exit(1)
-print(result["content"])' 2>/dev/null)" || { printf 'read_text: the run answered no content: %s' "$read"; return 1; }
+print(result["content"])' 2>/dev/null)" || { printf 'read-text: the run answered no content: %s' "$read"; return 1; }
   [ "$content" = "$2" ] || { printf 'the runtime read back %s from %s, not %s.' "${content@Q}" "$1" "${2@Q}"; return 1; }
 }
 
@@ -832,7 +836,7 @@ discard() {
 
 check() {
   [ -n "${CYFR_TOKEN:-}" ] ||
-    die "CYFR_TOKEN is not set: the check runs a component as a signed-in person. Create an API key on Prism's API Keys page and pass it as CYFR_TOKEN."
+    die "CYFR_TOKEN is not set: the check runs a reagent as a signed-in person. Create an API key on Prism's API Keys page and pass it as CYFR_TOKEN."
   local out port nonce path failure
   private
   [ -f "$REMEMBERED" ] && slot_ok "$(cat "$REMEMBERED")" ||
@@ -851,7 +855,7 @@ check() {
   nonce="dev-stack-$(openssl rand -hex 8)"
   path="data/dev-stack-check-$nonce.txt"
 
-  out="$(files write_text "\"path\":\"$path\",\"content\":\"$nonce\"")" || die "$out"
+  out="$(files write-text "\"path\":\"$path\",\"content\":\"$nonce\"")" || die "$out"
   # The write landed: every failure from here deletes the file once and
   # ends with its own sentence.
   if ! failure="$(verify "$path" "$nonce")"; then
@@ -860,7 +864,7 @@ check() {
   fi
   out="$(files delete "\"path\":\"$path\"")" ||
     die "$path is left in the athanor's storage, since its delete failed: $out"
-  echo "dev-stack: catalyst:local.files wrote, read back and deleted $nonce through $MCP and the runtime container."
+  echo "dev-stack: r:local.files wrote, read back and deleted $nonce through $MCP and the runtime container."
 }
 
 # down: this worktree's server a killed run left, then its containers and
