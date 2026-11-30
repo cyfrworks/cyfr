@@ -7,7 +7,7 @@ defmodule Arca.Schemas.StorageUnit do
   one unit under a seeded root.
 
   A unit is what its root's locator answers (`Arca.Storage.UnitLocator`):
-  a component version directory, an aqua agent or skill. `root` is the
+  an entry's version directory, an aqua agent or skill. `root` is the
   seeded root (`Arca.Storage.overlay_roots/0`) and `unit_key` the unit's
   path inside it, segments joined with `/`; the pair is unique per athanor.
   `current_revision` names the committed, immutable revision readers see
@@ -21,7 +21,7 @@ defmodule Arca.Schemas.StorageUnit do
   `Arca.Schemas.StorageCommit`.
 
   A row says what is published and nothing about what was published: a
-  component release's activation identity is the `components` row's
+  release's activation identity is its `entries` row's
   (`Compendium.ReleaseDigest`), the bytes' identity is the journal's
   `content_identity`, and neither is copied here to go stale.
 

@@ -31,9 +31,9 @@ defmodule Arca do
   Every path is tenant-relative — the athanor always comes from the
   context. Scoping keys on the first segment:
 
-  - `["components" | rest]` → the context's athanor's component artifacts
+  - `["entries" | rest]` → the context's athanor's entries
     (`Compendium.ComponentPath` builds the shape)
-  - `["seed", root | rest]` → seed media (the component bundle, the Aqua
+  - `["seed", root | rest]` → seed media (the entry bundle, the Aqua
     template — `Arca.Storage.seed_roots/0`), read in place from local disk
     whatever storage adapter is configured — and read-only at this seam
   - `["cache" | rest]`, `["system" | rest]`, `["shared" | rest]` → global

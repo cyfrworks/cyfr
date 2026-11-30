@@ -201,7 +201,7 @@ defmodule Arca.PublicationContract do
         prev_seed = Application.fetch_env!(:arca, :seed_path)
         prev_adapter = Application.get_env(:arca, :storage_adapter)
 
-        File.mkdir_p!(Path.join(base, "seed/components"))
+        File.mkdir_p!(Path.join(base, "seed/entries"))
         Application.put_env(:arca, :base_path, Path.join(base, "data"))
         Application.put_env(:arca, :seed_path, Path.join(base, "seed"))
         Faults.wrap(adapter)
@@ -221,7 +221,7 @@ defmodule Arca.PublicationContract do
         actor = Arca.Test.Actor.local()
         name = "contract-#{System.unique_integer([:positive])}"
 
-        {:ok, actor: actor, unit: ["components", "catalysts", "local", name, "1.0.0"]}
+        {:ok, actor: actor, unit: ["entries", "local", "r", name, "1.0.0"]}
       end
 
       # ---------------------------------------------------------------------------
@@ -989,7 +989,7 @@ defmodule Arca.PublicationContract do
           refute Arca.exists?(actor, unit ++ [@sentinel])
           assert {:ok, []} = Arca.list_recursive(actor, unit)
           assert Arca.Overlay.unit_status(actor, unit) == {:ok, :absent}
-          assert {:ok, statuses} = Arca.Overlay.unit_statuses(actor, "components")
+          assert {:ok, statuses} = Arca.Overlay.unit_statuses(actor, "entries")
           refute Map.has_key?(statuses, unit)
           assert {:error, :not_found} = Arca.Overlay.repair_unit(actor, unit)
 

@@ -26,10 +26,10 @@ defmodule Arca.ExecutionStandingTest do
     Map.merge(
       %{
         id: "exec_std_#{System.unique_integer([:positive])}",
-        reference: "reagent:local.standing:0.1.0",
+        reference: "r:local.standing:0.1.0",
         user_id: actor.user_id,
         athanor_id: actor.athanor_id,
-        component_type: "reagent",
+        function: "api#run",
         origin: :programmatic
       },
       overrides
@@ -320,10 +320,10 @@ defmodule Arca.ExecutionStandingLockTest do
   defp attrs(athanor_id) do
     %{
       id: Prima.UUID7.execution_id(),
-      reference: "reagent:local.barrier:0.1.0",
+      reference: "r:local.barrier:0.1.0",
       user_id: "usr_barrier",
       athanor_id: athanor_id,
-      component_type: "reagent",
+      function: "api#run",
       origin: :programmatic
     }
   end

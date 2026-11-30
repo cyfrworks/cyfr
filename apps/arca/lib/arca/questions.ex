@@ -3,7 +3,7 @@
 
 defmodule Arca.Questions do
   @moduledoc """
-  Persistence for component questions (`Arca.Schemas.Question`) and the
+  Persistence for reagent questions (`Arca.Schemas.Question`) and the
   standing answers a person gives them (`Arca.Schemas.QuestionAnswer`).
   The decision, the match of a standing answer and the telemetry are
   `Sanctum.Questions`', the only caller above this layer; Arca announces
@@ -14,8 +14,8 @@ defmodule Arca.Questions do
   Every function takes the actor first. Every read, answer and deletion is
   bound to the actor's athanor, and to the actor's person or the `user_id`
   it is handed; an actor with no person is `{:error, :no_person}`.
-  `lock_component!/3`, `lock_components!/2` and `delete_component!/3`
-  alone are bound to the athanor only: they are steps of the component
+  `lock_component!/3`, `lock_components!/2` and `delete_component!/4`
+  alone are bound to the athanor only: they are steps of an entry
   leaving the athanor, in the transaction that removes its releases,
   which may hold no person.
 
@@ -34,14 +34,17 @@ defmodule Arca.Questions do
 
   ## Standing answers
 
-  An answer's identity is the athanor, person, publisher, name, action and
-  caller (`any`, `Prima.Question.Caller.any/0`, for every caller). A new
-  answer with the same identity replaces the old one; a deny for any
-  caller also deletes that action's allows for single callers, in the same
-  transaction. A component's answers go in the transaction that removes
-  its last installed catalyst release (`Arca.ComponentStorage`). Every
-  write and deletion of a component's answers, and every removal of its
-  releases, runs under the component's lock (`lock_component!/3`).
+  An answer's identity is the athanor, person, publisher, kind, name,
+  action and caller (`any`, `Prima.Question.Caller.any/0`, for every
+  caller). The kind is the entry's letter, so an answer given for
+  `r:alice.x` never answers `t:alice.x`, and every read, match and
+  deletion of answers names it. A new answer with the same identity
+  replaces the old one; a deny for any caller also deletes that action's
+  allows for single callers, in the same transaction. An entry's answers
+  go in the transaction that removes its last installed release of its
+  kind (`Arca.ComponentStorage`). Every write and deletion of an entry's
+  answers, and every removal of its releases, runs under the lock of its
+  publisher and name (`lock_component!/3`), one lock for every kind.
   """
 
   import Ecto.Query
@@ -52,6 +55,7 @@ defmodule Arca.Questions do
   @answers ~w(allowed denied)
   @standing_fields [
     :publisher,
+    :kind,
     :name,
     :action,
     :declaration_digest,
@@ -334,37 +338,41 @@ defmodule Arca.Questions do
   end
 
   @doc """
-  The distinct callers the person's questions for the catalyst `publisher`
-  and `name` have had, sorted.
+  The distinct callers the person's questions for the entry `publisher`,
+  `kind` and `name` have had, sorted.
   """
-  @spec callers(Prima.Actor.t(), String.t(), String.t(), String.t()) ::
+  @spec callers(Prima.Actor.t(), String.t(), String.t(), String.t(), String.t()) ::
           {:ok, [String.t()]} | {:error, term()}
-  def callers(actor, user_id, publisher, name)
-      when person(actor) and is_binary(user_id) and is_binary(publisher) and is_binary(name) do
+  def callers(actor, user_id, publisher, kind, name)
+      when person(actor) and is_binary(user_id) and is_binary(publisher) and is_binary(kind) and
+             is_binary(name) do
     Arca.Repo.Errors.with_db_rescue("Arca.Questions.callers", fn ->
       rows =
         Question
         |> QueryHelpers.where_tenant(actor)
         |> where([q], q.user_id == ^user_id)
         |> distinct(true)
-        |> select([q], {q.component_ref, q.caller})
+        |> select([q], {q.reagent_ref, q.caller})
         |> Arca.Repo.all()
 
       {:ok,
-       for {ref, caller} <- rows, component?(ref, publisher, name), uniq: true do
+       for {ref, caller} <- rows, asked_by?(ref, publisher, kind, name), uniq: true do
          caller
        end
        |> Enum.sort()}
     end)
   end
 
-  def callers(actor, _user_id, _publisher, _name) when athanor(actor), do: {:error, :no_person}
-  def callers(%Prima.Actor{}, _user_id, _publisher, _name), do: {:error, :no_athanor}
+  def callers(actor, _user_id, _publisher, _kind, _name) when athanor(actor),
+    do: {:error, :no_person}
 
-  # A question names its component by its reference; only a catalyst asks.
-  defp component?(ref, publisher, name) do
+  def callers(%Prima.Actor{}, _user_id, _publisher, _kind, _name), do: {:error, :no_athanor}
+
+  # A question names the reagent that asks by its reference, whose kind,
+  # publisher and name must all be the entry's.
+  defp asked_by?(ref, publisher, kind, name) do
     match?(
-      {:ok, %Prima.ComponentRef{type: "catalyst", namespace: ^publisher, name: ^name}},
+      {:ok, %Prima.ComponentRef{kind: ^kind, namespace: ^publisher, name: ^name}},
       Prima.ComponentRef.parse(ref)
     )
   end
@@ -373,30 +381,38 @@ defmodule Arca.Questions do
   # Standing answers
   # ---------------------------------------------------------------------------
 
-  @doc "The person's standing answers for the component `publisher` and `name`."
-  @spec standing(Prima.Actor.t(), String.t(), String.t(), String.t()) ::
+  @doc "The person's standing answers for the entry `publisher`, `kind` and `name`."
+  @spec standing(Prima.Actor.t(), String.t(), String.t(), String.t(), String.t()) ::
           {:ok, [row()]} | {:error, term()}
-  def standing(actor, user_id, publisher, name)
-      when person(actor) and is_binary(user_id) and is_binary(publisher) and is_binary(name) do
+  def standing(actor, user_id, publisher, kind, name)
+      when person(actor) and is_binary(user_id) and is_binary(publisher) and is_binary(kind) and
+             is_binary(name) do
     Arca.Repo.Errors.with_db_rescue("Arca.Questions.standing", fn ->
       {:ok,
        QuestionAnswer
        |> QueryHelpers.where_tenant(actor)
-       |> where([a], a.user_id == ^user_id and a.publisher == ^publisher and a.name == ^name)
+       |> where(
+         [a],
+         a.user_id == ^user_id and a.publisher == ^publisher and a.kind == ^kind and
+           a.name == ^name
+       )
        |> order_by([a], asc: a.action, asc: a.caller)
        |> Arca.Repo.all()}
     end)
     |> Arca.Data.project()
   end
 
-  def standing(actor, _user_id, _publisher, _name) when athanor(actor), do: {:error, :no_person}
-  def standing(%Prima.Actor{}, _user_id, _publisher, _name), do: {:error, :no_athanor}
+  def standing(actor, _user_id, _publisher, _kind, _name) when athanor(actor),
+    do: {:error, :no_person}
+
+  def standing(%Prima.Actor{}, _user_id, _publisher, _kind, _name), do: {:error, :no_athanor}
 
   @doc """
   Write the standing answer `standing` (a map of `question_answers`'
-  columns: `publisher`, `name`, `action`, `declaration_digest`, `caller`,
-  `effect`, `until` and `question_ref`; the athanor and person are the
-  actor's, the id is minted here and the time is the database's clock),
+  columns: `publisher`, `kind`, `name`, `action`, `declaration_digest`,
+  `caller`, `effect`, `until` and `question_ref`; the athanor and person
+  are the actor's, the id is minted here and the time is the database's
+  clock),
   replacing the answer of the same identity, and, when it is a deny for
   any caller, deleting that action's allows for single callers.
   `opts[:verify]` (required) then runs in the same transaction: `:ok`, or
@@ -467,8 +483,8 @@ defmodule Arca.Questions do
     end
   end
 
-  # A standing answer's component lock; one that names no component is
-  # refused by its changeset, under no lock.
+  # A standing answer's entry lock; one that names no entry is refused by
+  # its changeset, under no lock.
   # arca:db-raise-ok inside the caller's transaction
   defp lock_standing!(actor, standing) do
     case {Map.get(standing, :publisher), Map.get(standing, :name)} do
@@ -480,13 +496,14 @@ defmodule Arca.Questions do
     end
   end
 
-  defp identity, do: [:athanor_id, :user_id, :publisher, :name, :action, :caller]
+  defp identity, do: [:athanor_id, :user_id, :publisher, :kind, :name, :action, :caller]
 
   defp same_action(row) do
     from(a in QuestionAnswer,
       where:
         a.athanor_id == ^row.athanor_id and a.user_id == ^row.user_id and
-          a.publisher == ^row.publisher and a.name == ^row.name and a.action == ^row.action
+          a.publisher == ^row.publisher and a.kind == ^row.kind and a.name == ^row.name and
+          a.action == ^row.action
     )
   end
 
@@ -500,8 +517,8 @@ defmodule Arca.Questions do
 
     Arca.Repo.Errors.with_db_rescue("Arca.Questions.delete_standing", fn ->
       Arca.Repo.locking_transaction(fn ->
-        # The row's component names the lock; the deletion is made under it,
-        # so a removal under way has taken the row first or finds it gone.
+        # The row's entry names the lock; the deletion is made under it, so
+        # a removal under way has taken the row first or finds it gone.
         with %{publisher: publisher, name: name} <-
                owned |> select([a], %{publisher: a.publisher, name: a.name}) |> Arca.Repo.one(),
              :ok <- lock_component!(actor, publisher, name),
@@ -523,20 +540,22 @@ defmodule Arca.Questions do
   def delete_standing(%Prima.Actor{}, _id), do: {:error, :no_athanor}
 
   @doc """
-  Take the lock of the component `publisher` and `name` in the actor's
-  athanor (`Arca.Repo.transaction_lock/1`) until the caller's transaction
-  ends, before it reads or writes anything else of the component.
+  Take the lock of the entries named `publisher` and `name` in the actor's
+  athanor, of every kind (`Arca.Repo.transaction_lock/1`), until the
+  caller's transaction ends, before it reads or writes anything else of
+  them. One lock for every kind, so a removal that names no kind takes
+  the same lock as one that names it.
 
-  Every write and deletion of a component's standing answers takes it
+  Every write and deletion of an entry's standing answers takes it
   (`put_standing/3`, `answer/5` with a standing answer, `delete_standing/2`),
-  and so does every removal of its catalyst releases
-  (`Arca.ComponentStorage`), so all of them run one at a time for one
-  component, whatever answer rows exist yet: a removal decides whether a
-  catalyst release remains, and deletes the answers, with no answer
-  written or deleted beside it. Locking the answer rows themselves gave
-  no such order: a row not yet written locks nothing, and two writers
-  that each hold one row of the component and want another deadlock. A
-  transaction that takes several takes them in key order
+  and so does every removal of its releases (`Arca.ComponentStorage`), so
+  all of them run one at a time for one name, whatever answer rows exist
+  yet: a removal decides whether a release of the kind remains, and
+  deletes the answers, with no answer written or deleted beside it.
+  Locking the answer rows themselves gave no such order: a row not yet
+  written locks nothing, and two writers that each hold one row of the
+  name and want another deadlock. A transaction that takes several takes
+  them in key order
   (`lock_components!/2`). PostgreSQL takes a transaction-level advisory
   lock; SQLite's write lock already serializes every writer.
   """
@@ -546,11 +565,11 @@ defmodule Arca.Questions do
       when athanor(actor) and is_binary(publisher) and is_binary(name),
       do: lock_components!(actor, [{publisher, name}])
 
-  @doc "`lock_component!/3` for each `{publisher, name}` of `components`, in key order."
+  @doc "`lock_component!/3` for each `{publisher, name}` of `names`, in key order."
   @spec lock_components!(Prima.Actor.t(), [{String.t(), String.t()}]) :: :ok
   # arca:db-raise-ok inside the caller's transaction
-  def lock_components!(actor, components) when athanor(actor) and is_list(components) do
-    components
+  def lock_components!(actor, names) when athanor(actor) and is_list(names) do
+    names
     |> Enum.map(fn {publisher, name} -> component_key(actor.athanor_id, publisher, name) end)
     |> Enum.uniq()
     |> Enum.sort()
@@ -558,8 +577,8 @@ defmodule Arca.Questions do
   end
 
   # The lock's key: 64 bits of a digest of the athanor, publisher and name,
-  # none of which holds a NUL. Two components whose keys collide only wait
-  # for each other.
+  # none of which holds a NUL. Two names whose keys collide only wait for
+  # each other.
   defp component_key(athanor_id, publisher, name) do
     <<key::signed-64, _rest::binary>> =
       :crypto.hash(
@@ -571,23 +590,24 @@ defmodule Arca.Questions do
   end
 
   @doc """
-  Delete every standing answer of the component `publisher` and `name` in
-  the actor's athanor, whoever gave it, inside the caller's transaction:
-  the transaction removed its last installed catalyst release
-  (`Arca.ComponentStorage`). Answers the count.
+  Delete every standing answer of the entry `publisher`, `kind` and
+  `name` in the actor's athanor, whoever gave it, inside the caller's
+  transaction: the transaction removed its last installed release of that
+  kind (`Arca.ComponentStorage`). Answers the count.
   """
-  @spec delete_component!(Prima.Actor.t(), String.t(), String.t()) :: non_neg_integer()
+  @spec delete_component!(Prima.Actor.t(), String.t(), String.t(), String.t()) ::
+          non_neg_integer()
   # arca:db-raise-ok inside the caller's transaction
-  def delete_component!(actor, publisher, name)
-      when athanor(actor) and is_binary(publisher) and is_binary(name) do
-    {count, _} = actor |> component_answers(publisher, name) |> Arca.Repo.delete_all()
+  def delete_component!(actor, publisher, kind, name)
+      when athanor(actor) and is_binary(publisher) and is_binary(kind) and is_binary(name) do
+    {count, _} = actor |> entry_answers(publisher, kind, name) |> Arca.Repo.delete_all()
     count
   end
 
-  defp component_answers(actor, publisher, name) do
+  defp entry_answers(actor, publisher, kind, name) do
     QuestionAnswer
     |> QueryHelpers.where_tenant(actor)
-    |> where([a], a.publisher == ^publisher and a.name == ^name)
+    |> where([a], a.publisher == ^publisher and a.kind == ^kind and a.name == ^name)
   end
 
   # ---------------------------------------------------------------------------

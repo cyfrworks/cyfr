@@ -149,10 +149,10 @@ defmodule Arca.Adapters.ContractTest do
   # (`Arca.Storage.refuse_seed_write!/1` is now the single spelling).
   defp contract_seed_writes_refused(adapter, actor) do
     for call <- [
-          fn -> adapter.put(actor, ["seed", "components", "x.txt"], "x") end,
-          fn -> adapter.append(actor, ["seed", "components", "x.txt"], "x") end,
-          fn -> adapter.delete(actor, ["seed", "components", "x.txt"]) end,
-          fn -> adapter.delete_tree(actor, ["seed", "components"]) end
+          fn -> adapter.put(actor, ["seed", "entries", "x.txt"], "x") end,
+          fn -> adapter.append(actor, ["seed", "entries", "x.txt"], "x") end,
+          fn -> adapter.delete(actor, ["seed", "entries", "x.txt"]) end,
+          fn -> adapter.delete_tree(actor, ["seed", "entries"]) end
         ] do
       assert_raise ArgumentError, ~r/seed media is read-only/, call
     end

@@ -248,11 +248,11 @@ defmodule Arca.SchemaBaselineTest do
     assert :athanor_generation in Arca.Schemas.ExecutionAttempt.__schema__(:fields)
   end
 
-  test "a turn is fenced, pins its catalyst release and stores its recovery limit" do
+  test "a turn is fenced, pins its brain release and stores its recovery limit" do
     columns = Map.new(columns("turns"), &{&1.name, &1})
 
     assert columns["fence"].not_null?
-    refute columns["catalyst_ref"].not_null?
+    refute columns["brain_ref"].not_null?
     assert columns["thread_id"].not_null?
 
     # The limit is the assistant's policy, written when the turn starts: an
@@ -303,11 +303,11 @@ defmodule Arca.SchemaBaselineTest do
         do: refute(columns[column].not_null?)
 
     # A pointer row says what is published and nothing about what was
-    # published: a release's activation identity is the `components`
+    # published: a release's activation identity is the `entries`
     # row's, and the bytes' identity the journal's.
     refute Map.has_key?(columns, "release_digest")
 
-    unit = unit_row("components", "reagents/local/hello/1.0.0")
+    unit = unit_row("entries", "local/r/hello/1.0.0")
     assert :ok = insert_row("storage_units", unit)
 
     # The same key under the same root is the same unit; another root or
@@ -380,10 +380,10 @@ defmodule Arca.SchemaBaselineTest do
       Arca.Execution.admit(
         %{
           id: "exec_schema_#{System.unique_integer([:positive])}",
-          reference: "catalyst:local.schema:0.1.0",
+          reference: "r:local.schema:0.1.0",
           user_id: "usr_schema",
           athanor_id: "ath_schema",
-          component_type: "catalyst",
+          function: "api#run",
           input: "{}",
           origin: :programmatic
         },
@@ -526,7 +526,7 @@ defmodule Arca.SchemaBaselineTest do
     for column <- ~w(athanor_id bucket window_start window_ms count prior_count),
         do: assert(columns[column].not_null?)
 
-    bucket = "reagents/local/rate/#{System.unique_integer([:positive])}"
+    bucket = "local/r/rate/#{System.unique_integer([:positive])}"
     window = rate_window_row("ath_schema", bucket)
     assert :ok = insert_row("rate_windows", window)
     assert :refused = insert_row("rate_windows", %{window | id: "rw_twice"})

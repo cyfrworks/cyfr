@@ -55,7 +55,7 @@ defmodule Arca.SchemaFingerprintTest do
     root = %{
       id: "spr_1",
       athanor_id: athanor,
-      root: "components",
+      root: "entries",
       epoch: 1,
       acknowledged_epoch: 0
     }
@@ -80,8 +80,8 @@ defmodule Arca.SchemaFingerprintTest do
     change = %{
       id: "spc_1",
       athanor_id: athanor,
-      root: "components",
-      unit_key: "catalysts/local/a/1.0.0",
+      root: "entries",
+      unit_key: "local/r/a/1.0.0",
       generation: 2,
       inserted_at: now,
       updated_at: now
@@ -261,7 +261,7 @@ defmodule Arca.SchemaFingerprintTest do
              insert_row("profiles", %{
                id: "prof_ref_1",
                athanor_id: athanor,
-               source_ref: "formula:local.ref",
+               source_ref: "r:local.ref",
                inserted_at: now,
                updated_at: now
              })
@@ -497,8 +497,8 @@ defmodule Arca.SchemaFingerprintTest do
       user_id: "usr_fp",
       name: "btc",
       cron_expression: "*/5 * * * *",
-      reference: "catalyst:local.markets",
-      resolved_reference: "catalyst:local.markets:1.0.0",
+      reference: "r:local.markets",
+      resolved_reference: "r:local.markets:1.0.0",
       profile_id: "prof_fp",
       created_at: now,
       updated_at: now

@@ -5,9 +5,10 @@ defmodule Arca.WebhookStorage do
   @moduledoc """
   Storage operations for inbound webhooks.
 
-  Webhooks are receiver records bound to a target component. Each row stores
-  an HMAC secret encrypted at rest (`secret_encrypted` via `Sanctum.Cipher`)
-  because verification requires the raw secret — secrets here are *not* hashed.
+  Webhooks are receiver records bound to a target reagent's function. Each
+  row stores an HMAC secret encrypted at rest (`secret_encrypted` via
+  `Sanctum.Cipher`) because verification requires the raw secret — secrets
+  here are *not* hashed.
 
   Webhooks have two unique indexes:
     * `slug` — globally unique URL routing key (`/hooks/:slug` → row).
@@ -46,6 +47,7 @@ defmodule Arca.WebhookStorage do
     :name,
     :slug,
     :target_ref,
+    :function,
     :description,
     :enabled,
     :suspended,
@@ -60,9 +62,9 @@ defmodule Arca.WebhookStorage do
   @doc """
   Insert a new webhook row.
 
-  Required attrs: `name`, `slug`, `target_ref`, `secret_encrypted`,
-  `signature_header`, `athanor_id`. Optional: `input_template`,
-  `description`, `rate_limit`, `created_by`.
+  Required attrs: `name`, `slug`, `target_ref`, `function`,
+  `secret_encrypted`, `signature_header`, `athanor_id`. Optional:
+  `args_template`, `description`, `rate_limit`, `created_by`.
 
   `opts` may name the issuance the secret is written under (`lock:` and
   `verify:`, `Arca.SecurityTransitions.Issuance.held/2`): the row is then
@@ -97,11 +99,12 @@ defmodule Arca.WebhookStorage do
       name: attrs.name,
       slug: attrs.slug,
       target_ref: attrs.target_ref,
+      function: attrs.function,
       secret_encrypted: attrs.secret_encrypted,
       signature_header: attrs[:signature_header] || Prima.Webhook.default_signature_header(),
       timestamp_header: attrs[:timestamp_header],
       idempotency_key_header: attrs[:idempotency_key_header],
-      input_template: attrs[:input_template] || "{}",
+      args_template: attrs[:args_template] || "{}",
       description: attrs[:description],
       enabled: true,
       rate_limit: attrs[:rate_limit],
@@ -187,10 +190,11 @@ defmodule Arca.WebhookStorage do
             :name,
             :slug,
             :target_ref,
+            :function,
             :signature_header,
             :timestamp_header,
             :idempotency_key_header,
-            :input_template,
+            :args_template,
             :description,
             :enabled,
             :suspended,
@@ -210,8 +214,9 @@ defmodule Arca.WebhookStorage do
   def list_webhooks(%Prima.Actor{}), do: {:error, :no_athanor}
 
   @doc """
-  Update mutable fields on an existing webhook (target_ref, signature_header,
-  input_template, description, rate_limit). Does NOT change the secret or slug.
+  Update mutable fields on an existing webhook (target_ref, function,
+  signature_header, args_template, description, rate_limit). Does NOT change
+  the secret or slug.
   Refuses `{:error, :no_fields}` when `fields` names none of them.
   """
   @spec update_webhook(Prima.Actor.t(), String.t(), map()) ::
@@ -225,10 +230,11 @@ defmodule Arca.WebhookStorage do
         fields
         |> Map.take([
           :target_ref,
+          :function,
           :signature_header,
           :timestamp_header,
           :idempotency_key_header,
-          :input_template,
+          :args_template,
           :description,
           :rate_limit,
           :profile_id

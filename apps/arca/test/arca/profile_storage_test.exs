@@ -20,7 +20,7 @@ defmodule Arca.ProfileStorageTest do
   alias Arca.ProfileStorage
   alias Arca.Test.Writers
 
-  @source_ref "reagent:local.profile-storage-test"
+  @source_ref "r:local.profile-storage-test"
 
   setup tags do
     Arca.Test.Sandbox.setup!(tags)
@@ -66,7 +66,7 @@ defmodule Arca.ProfileStorageTest do
         )
 
       {:ok, elsewhere} =
-        Writers.put_profile(attrs(athanor, %{source_ref: "reagent:local.other-source"}))
+        Writers.put_profile(attrs(athanor, %{source_ref: "r:local.other-source"}))
 
       assert {:ok, revoked} = ProfileStorage.revoke_for_source(actor, @source_ref)
       assert Enum.sort(revoked) == Enum.sort([owner.id, blocked.id])

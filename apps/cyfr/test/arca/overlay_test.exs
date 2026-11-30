@@ -46,14 +46,14 @@ end
 
 defmodule Arca.OverlayTest.ListingBarrierAdapter do
   @moduledoc false
-  # Parks one writer right after it listed `components/`'s staging area,
+  # Parks one writer right after it listed `entries/`'s staging area,
   # where a root's statuses are read from: the listing it answers is the
   # real one, taken before the park, so the writer goes on from what it
   # saw while the test changes the world under it.
   use Arca.Storage.TestDouble
 
   @gate {__MODULE__, :gate}
-  @staging Arca.Storage.UnitLocator.staging_area("components")
+  @staging Arca.Storage.UnitLocator.staging_area("entries")
 
   # Armed by the writer itself, so a listing by anyone else passes.
   def arm(test_pid), do: :persistent_term.put(@gate, {test_pid, self()})
@@ -116,7 +116,7 @@ end
 
 defmodule Arca.OverlayTest do
   @moduledoc """
-  The seeded roots on the `components/` and `aqua/` roots: every facade
+  The seeded roots on the `entries/` and `aqua/` roots: every facade
   reader sees the athanor's own tree and nothing else; the seed tree is
   the shipped default a unit is copied FROM — at provisioning, on a pull
   of a shipped version, on a restore — whole, droppings excluded,
@@ -129,7 +129,7 @@ defmodule Arca.OverlayTest do
 
   import Ecto.Query, only: [from: 2]
 
-  @version_dir ["components", "catalysts", "local", "bundled", "1.0.0"]
+  @version_dir ["entries", "local", "r", "bundled", "1.0.0"]
   @sentinel "cyfr-manifest.json"
 
   setup tags do
@@ -139,11 +139,11 @@ defmodule Arca.OverlayTest do
     base = Path.join(System.tmp_dir!(), "overlay_#{System.unique_integer([:positive])}")
     seed = Path.join(base, "seed")
 
-    bundle_version = Path.join([seed, "components", "catalysts", "local", "bundled", "1.0.0"])
+    bundle_version = Path.join([seed, "entries", "local", "r", "bundled", "1.0.0"])
     File.mkdir_p!(Path.join(bundle_version, "src"))
     File.mkdir_p!(Path.join(bundle_version, "src/target"))
-    File.write!(Path.join(bundle_version, "cyfr-manifest.json"), ~s({"type":"catalyst"}))
-    File.write!(Path.join(bundle_version, "catalyst.wasm"), "WASM-BYTES")
+    File.write!(Path.join(bundle_version, "cyfr-manifest.json"), ~s({}))
+    File.write!(Path.join(bundle_version, "reagent.wasm"), "WASM-BYTES")
     File.write!(Path.join(bundle_version, "src/lib.rs"), "fn main() {}")
     File.write!(Path.join(bundle_version, "src/target/junk.o"), "DROPPINGS")
 
@@ -210,21 +210,21 @@ defmodule Arca.OverlayTest do
     ["aqua", "crew", name]
   end
 
-  # Lay a shipped component version in the seed tree.
+  # Lay a shipped entry version in the seed tree.
   defp ship_version!(seed, name, version, wasm) do
-    dir = Path.join([seed, "components", "catalysts", "local", name, version])
+    dir = Path.join([seed, "entries", "local", "r", name, version])
     File.mkdir_p!(dir)
-    File.write!(Path.join(dir, @sentinel), ~s({"type":"catalyst"}))
-    File.write!(Path.join(dir, "catalyst.wasm"), wasm)
-    ["components", "catalysts", "local", name, version]
+    File.write!(Path.join(dir, @sentinel), ~s({}))
+    File.write!(Path.join(dir, "reagent.wasm"), wasm)
+    ["entries", "local", "r", name, version]
   end
 
-  describe "the locator wiring matches the component path's shape" do
+  describe "the locator wiring matches the entry path's shape" do
     # The unit grammar is `Compendium.ComponentPath`'s to own; the boot
     # installs it as the root's `Arca.Storage.UnitLocator` so `Arca` never
     # gains a compile dependency on Compendium. This witness is the link.
-    test "a components path locates to its version_dir unit, manifest sentinel" do
-      vd = Compendium.ComponentPath.version_dir("catalyst", "local", "n", "1.0.0")
+    test "an entry's path locates to its version_dir unit, manifest sentinel" do
+      vd = Compendium.ComponentPath.version_dir("r", "local", "n", "1.0.0")
 
       assert Arca.Storage.locate(vd ++ ["src", "lib.rs"]) ==
                {:dir, vd, Compendium.ComponentPath.manifest_name()}
@@ -235,10 +235,10 @@ defmodule Arca.OverlayTest do
       assert Arca.Storage.locate([]) == :not_overlaid
     end
 
-    test "a junk shape under components/ is plain storage — never a unit", %{actor: actor} do
+    test "a junk shape under entries/ is plain storage — never a unit", %{actor: actor} do
       # Only the grammar mints a unit: no lock, no status entry for a
       # shape the domain would never name.
-      junk = ["components", "junk", "a", "b", "not-semver"]
+      junk = ["entries", "junk", "a", "b", "not-semver"]
       assert Arca.Storage.locate(junk ++ ["file.txt"]) == :above_unit
 
       :ok = Arca.put(actor, junk ++ ["file.txt"], "stray")
@@ -246,7 +246,7 @@ defmodule Arca.OverlayTest do
       assert Arca.Overlay.unit_status(actor, junk) == {:ok, :absent}
 
       assert {:ok, statuses} =
-               Arca.Overlay.unit_statuses(actor, "components")
+               Arca.Overlay.unit_statuses(actor, "entries")
 
       refute Map.has_key?(statuses, junk)
     end
@@ -258,17 +258,17 @@ defmodule Arca.OverlayTest do
       assert {:error, :not_found} =
                Arca.get(actor, @version_dir ++ [@sentinel])
 
-      refute Arca.exists?(actor, @version_dir ++ ["catalyst.wasm"])
-      assert {:ok, []} = Arca.list_typed(actor, ["components"])
-      assert {:ok, []} = Arca.list_recursive(actor, ["components"])
-      assert {:ok, %{files: 0, bytes: 0}} = Arca.usage(actor, ["components"])
+      refute Arca.exists?(actor, @version_dir ++ ["reagent.wasm"])
+      assert {:ok, []} = Arca.list_typed(actor, ["entries"])
+      assert {:ok, []} = Arca.list_recursive(actor, ["entries"])
+      assert {:ok, %{files: 0, bytes: 0}} = Arca.usage(actor, ["entries"])
 
       # What the seed ships is a fact the status surfaces still answer.
       assert Arca.Overlay.unit_status(actor, @version_dir) ==
                {:ok, :available}
 
       assert {:ok, %{@version_dir => :available}} =
-               Arca.Overlay.unit_statuses(actor, "components")
+               Arca.Overlay.unit_statuses(actor, "entries")
     end
 
     test "a file unit's one object is listed and read from above it, as a directory unit's are",
@@ -315,7 +315,7 @@ defmodule Arca.OverlayTest do
       assert :ok = Arca.Overlay.pull_shipped(actor, @version_dir)
 
       assert {:ok, "WASM-BYTES"} =
-               Arca.get(actor, @version_dir ++ ["catalyst.wasm"])
+               Arca.get(actor, @version_dir ++ ["reagent.wasm"])
 
       assert {:ok, "fn main() {}"} =
                Arca.get(actor, @version_dir ++ ["src", "lib.rs"])
@@ -328,7 +328,7 @@ defmodule Arca.OverlayTest do
 
       # The copy is real tenant bytes now — the cap sees it.
       assert {:ok, %{files: files, bytes: bytes}} =
-               Arca.usage(actor, ["components"])
+               Arca.usage(actor, ["entries"])
 
       assert files >= 3
       assert bytes > 0
@@ -345,22 +345,22 @@ defmodule Arca.OverlayTest do
       seed_dir: seed
     } do
       v2 = ship_version!(seed, "bundled", "2.0.0", "V2")
-      own = ["components", "catalysts", "local", "brand-new", "0.1.0"]
-      :ok = own_unit!(actor, own, ~s({"type":"catalyst"}), [{["catalyst.wasm"], "NEW"}])
+      own = ["entries", "local", "r", "brand-new", "0.1.0"]
+      :ok = own_unit!(actor, own, ~s({}), [{["reagent.wasm"], "NEW"}])
 
       assert {:ok, copied} =
-               Arca.Overlay.materialize_shipped(actor, "components")
+               Arca.Overlay.materialize_shipped(actor, "entries")
 
       assert Enum.sort(copied) == Enum.sort([@version_dir, v2])
 
-      {:ok, statuses} = Arca.Overlay.unit_statuses(actor, "components")
+      {:ok, statuses} = Arca.Overlay.unit_statuses(actor, "entries")
       assert %{@version_dir => :shipped, ^v2 => :shipped, ^own => :own} = statuses
 
       # Edits survive a second fill: only what is still available is copied.
       :ok = Arca.put(actor, @version_dir ++ ["notes.txt"], "edited")
 
       assert {:ok, []} =
-               Arca.Overlay.materialize_shipped(actor, "components")
+               Arca.Overlay.materialize_shipped(actor, "entries")
 
       assert {:ok, "edited"} = Arca.get(actor, @version_dir ++ ["notes.txt"])
     end
@@ -387,20 +387,20 @@ defmodule Arca.OverlayTest do
 
       # A complete unit the athanor wrote at a path a release ships is the
       # shipped copy from then on: a pull puts the shipped bytes there.
-      mine = ["components", "catalysts", "local", "mine", "1.0.0"]
+      mine = ["entries", "local", "r", "mine", "1.0.0"]
       :ok = own_unit!(actor, mine, ~s({"mine":true}))
       _ = ship_version!(seed, "mine", "1.0.0", "SHIPPED")
       assert Arca.Overlay.unit_status(actor, mine) == {:ok, :shipped}
       assert :ok = Arca.Overlay.pull_shipped(actor, mine)
 
-      assert {:ok, ~s({"type":"catalyst"})} =
+      assert {:ok, ~s({})} =
                Arca.get(actor, mine ++ [@sentinel])
 
-      assert {:ok, "SHIPPED"} = Arca.get(actor, mine ++ ["catalyst.wasm"])
+      assert {:ok, "SHIPPED"} = Arca.get(actor, mine ++ ["reagent.wasm"])
 
       # What the seed does not ship cannot be pulled; a non-unit path is a
       # programmer error the verb refuses typed.
-      absent = ["components", "catalysts", "local", "nope", "9.9.9"]
+      absent = ["entries", "local", "r", "nope", "9.9.9"]
 
       assert {:error, :not_shipped} =
                Arca.Overlay.pull_shipped(actor, absent)
@@ -409,7 +409,7 @@ defmodule Arca.OverlayTest do
                Arca.Overlay.pull_shipped(actor, @version_dir ++ ["src"])
 
       assert {:error, :not_overlaid} =
-               Arca.Overlay.pull_shipped(actor, ["components"])
+               Arca.Overlay.pull_shipped(actor, ["entries"])
 
       assert {:error, :not_overlaid} =
                Arca.Overlay.pull_shipped(actor, ["data", "x"])
@@ -445,15 +445,15 @@ defmodule Arca.OverlayTest do
       actor: actor,
       seed_dir: seed
     } do
-      stray = Path.join([seed, "components", "catalysts", "local", "stray", "1.0.0"])
+      stray = Path.join([seed, "entries", "local", "r", "stray", "1.0.0"])
       File.mkdir_p!(stray)
-      File.write!(Path.join(stray, "catalyst.wasm"), "STRAY")
+      File.write!(Path.join(stray, "reagent.wasm"), "STRAY")
 
       assert {:error, {:materialize_failed, :seed_sentinel_missing}} =
                Arca.Overlay.pull_shipped(actor, [
-                 "components",
-                 "catalysts",
+                 "entries",
                  "local",
+                 "r",
                  "stray",
                  "1.0.0"
                ])
@@ -472,18 +472,18 @@ defmodule Arca.OverlayTest do
 
       # A plain write into a unit no committed row names is refused: a unit
       # lands by its commit, and writes plainly from then on.
-      fresh = ["components", "catalysts", "local", "brand-new", "0.1.0"]
-      assert {:error, :no_unit} = Arca.put(actor, fresh ++ ["catalyst.wasm"], "NEW")
-      assert {:error, :no_unit} = Arca.put(actor, fresh ++ [@sentinel], ~s({"type":"catalyst"}))
+      fresh = ["entries", "local", "r", "brand-new", "0.1.0"]
+      assert {:error, :no_unit} = Arca.put(actor, fresh ++ ["reagent.wasm"], "NEW")
+      assert {:error, :no_unit} = Arca.put(actor, fresh ++ [@sentinel], ~s({}))
       assert Arca.Overlay.unit_status(actor, fresh) == {:ok, :absent}
       assert {:ok, []} = Arca.list_typed(actor, fresh)
 
-      :ok = own_unit!(actor, fresh, ~s({"type":"catalyst"}))
-      :ok = Arca.put(actor, fresh ++ ["catalyst.wasm"], "NEW")
+      :ok = own_unit!(actor, fresh, ~s({}))
+      :ok = Arca.put(actor, fresh ++ ["reagent.wasm"], "NEW")
 
       assert {:ok, entries} = Arca.list_typed(actor, fresh)
-      assert Enum.sort(entries) == [{"catalyst.wasm", :file}, {@sentinel, :file}]
-      assert {:ok, "NEW"} = Arca.get(actor, fresh ++ ["catalyst.wasm"])
+      assert Enum.sort(entries) == [{"reagent.wasm", :file}, {@sentinel, :file}]
+      assert {:ok, "NEW"} = Arca.get(actor, fresh ++ ["reagent.wasm"])
       assert Arca.Overlay.unit_status(actor, fresh) == {:ok, :own}
     end
 
@@ -498,7 +498,7 @@ defmodule Arca.OverlayTest do
       }
 
       assert {:error, :bundled} = Arca.delete_tree(shaped, @version_dir)
-      assert Arca.exists?(actor, @version_dir ++ ["catalyst.wasm"])
+      assert Arca.exists?(actor, @version_dir ++ ["reagent.wasm"])
     end
   end
 
@@ -510,13 +510,13 @@ defmodule Arca.OverlayTest do
       :ok = Arca.Overlay.pull_shipped(actor, @version_dir)
 
       assert {:error, :bundled} = Arca.delete_tree(actor, @version_dir)
-      assert Arca.exists?(actor, @version_dir ++ ["catalyst.wasm"])
+      assert Arca.exists?(actor, @version_dir ++ ["reagent.wasm"])
 
-      assert :ok = Arca.delete(actor, @version_dir ++ ["catalyst.wasm"])
-      refute Arca.exists?(actor, @version_dir ++ ["catalyst.wasm"])
+      assert :ok = Arca.delete(actor, @version_dir ++ ["reagent.wasm"])
+      refute Arca.exists?(actor, @version_dir ++ ["reagent.wasm"])
       assert Arca.Overlay.unit_status(actor, @version_dir) == {:ok, :shipped}
 
-      assert {:ok, %{removed: [["catalyst.wasm"]]}} =
+      assert {:ok, %{removed: [["reagent.wasm"]]}} =
                Arca.Overlay.diff_unit(actor, @version_dir)
 
       member = ship_member!(seed, "a.md", "shipped")
@@ -526,8 +526,8 @@ defmodule Arca.OverlayTest do
     end
 
     test "the athanor's own unit deletes plainly", %{actor: actor} do
-      own = ["components", "catalysts", "local", "brand-new", "0.1.0"]
-      :ok = own_unit!(actor, own, ~s({"type":"catalyst"}))
+      own = ["entries", "local", "r", "brand-new", "0.1.0"]
+      :ok = own_unit!(actor, own, ~s({}))
       assert Arca.Overlay.unit_status(actor, own) == {:ok, :own}
 
       assert :ok = Arca.delete_tree(actor, own)
@@ -538,12 +538,12 @@ defmodule Arca.OverlayTest do
          %{actor: actor} do
       ctx = Sanctum.TestContext.local()
       name = "undeletable-#{System.unique_integer([:positive])}"
-      unit = ["components", "reagents", "local", name, "1.0.0"]
+      unit = ["entries", "local", "r", name, "1.0.0"]
 
       wasm = Cyfr.Test.Guests.wasm(:reagent)
 
       :ok =
-        own_unit!(actor, unit, ~s({"type":"reagent","description":"kept"}), [
+        own_unit!(actor, unit, ~s({"description":"kept"}), [
           {["reagent.wasm"], wasm}
         ])
 
@@ -575,20 +575,20 @@ defmodule Arca.OverlayTest do
              )
 
       assert {:ok, %{units: [%{tombstone: true, ready: true}]}} =
-               Arca.StorageProjectionChanges.snapshot(actor, "components",
-                 units: ["reagents/local/#{name}/1.0.0"]
+               Arca.StorageProjectionChanges.snapshot(actor, "entries",
+                 units: ["local/r/#{name}/1.0.0"]
                )
 
       assert {:error, :not_found} = Compendium.Registry.get(ctx, name, "1.0.0")
 
       assert {:ok, %{epoch: epoch, acknowledged_epoch: epoch}} =
-               Arca.StorageProjectionRoots.epoch(actor, "components")
+               Arca.StorageProjectionRoots.epoch(actor, "entries")
     end
 
     test "above the shadow unit, deletes touch only the athanor's own tree", %{actor: actor} do
       # Nothing held: the tree delete is a no-op on tenant bytes and is not
       # refused — the unit-level refusal is for shipped copies.
-      assert :ok = Arca.delete_tree(actor, ["components"])
+      assert :ok = Arca.delete_tree(actor, ["entries"])
       assert Arca.Overlay.unit_status(actor, @version_dir) == {:ok, :available}
     end
   end
@@ -605,19 +605,19 @@ defmodule Arca.OverlayTest do
       :ok = Arca.put(actor, @version_dir ++ ["notes.txt"], "edited")
       assert Arca.Overlay.unit_status(actor, @version_dir) == {:ok, :shipped}
 
-      own = ["components", "catalysts", "local", "brand-new", "0.1.0"]
-      :ok = own_unit!(actor, own, ~s({"type":"catalyst"}), [{["catalyst.wasm"], "NEW"}])
+      own = ["entries", "local", "r", "brand-new", "0.1.0"]
+      :ok = own_unit!(actor, own, ~s({}), [{["reagent.wasm"], "NEW"}])
       assert Arca.Overlay.unit_status(actor, own) == {:ok, :own}
 
       # The athanor's own complete unit at a path a later release ships
       # is a shipped copy from then on.
-      mine = ["components", "catalysts", "local", "mine", "1.0.0"]
-      :ok = own_unit!(actor, mine, ~s({"type":"catalyst"}))
+      mine = ["entries", "local", "r", "mine", "1.0.0"]
+      :ok = own_unit!(actor, mine, ~s({}))
       assert Arca.Overlay.unit_status(actor, mine) == {:ok, :own}
       _ = ship_version!(seed, "mine", "1.0.0", "SHIPPED")
       assert Arca.Overlay.unit_status(actor, mine) == {:ok, :shipped}
 
-      absent = ["components", "catalysts", "local", "nope", "9.9.9"]
+      absent = ["entries", "local", "r", "nope", "9.9.9"]
       assert Arca.Overlay.unit_status(actor, absent) == {:ok, :absent}
 
       # Longer paths answer for their unit; non-overlaid roots are :absent.
@@ -629,11 +629,11 @@ defmodule Arca.OverlayTest do
 
     test "unit_statuses/2 answers the whole root in two listings, matching unit_status/2",
          %{actor: actor, seed_dir: seed} do
-      own = ["components", "catalysts", "local", "brand-new", "0.1.0"]
-      :ok = own_unit!(actor, own, ~s({"type":"catalyst"}), [{["catalyst.wasm"], "NEW"}])
+      own = ["entries", "local", "r", "brand-new", "0.1.0"]
+      :ok = own_unit!(actor, own, ~s({}), [{["reagent.wasm"], "NEW"}])
 
       assert {:ok, %{@version_dir => :available, ^own => :own}} =
-               Arca.Overlay.unit_statuses(actor, "components")
+               Arca.Overlay.unit_statuses(actor, "entries")
 
       :ok = Arca.Overlay.pull_shipped(actor, @version_dir)
       v2 = ship_version!(seed, "bundled", "2.0.0", "V2")
@@ -641,7 +641,7 @@ defmodule Arca.OverlayTest do
       :ok = Arca.put(actor, v2 ++ ["notes.txt"], "edited")
       v3 = ship_version!(seed, "bundled", "3.0.0", "V3")
 
-      {:ok, statuses} = Arca.Overlay.unit_statuses(actor, "components")
+      {:ok, statuses} = Arca.Overlay.unit_statuses(actor, "entries")
 
       assert %{@version_dir => :shipped, ^v2 => :shipped, ^v3 => :available, ^own => :own} =
                statuses
@@ -661,10 +661,10 @@ defmodule Arca.OverlayTest do
       assert {:ok, %{added: [], removed: [], changed: []}} =
                Arca.Overlay.diff_unit(actor, @version_dir)
 
-      :ok = Arca.put(actor, @version_dir ++ ["catalyst.wasm"], "EDITED")
+      :ok = Arca.put(actor, @version_dir ++ ["reagent.wasm"], "EDITED")
       :ok = Arca.put(actor, @version_dir ++ ["extra.txt"], "extra")
 
-      assert {:ok, %{added: [["extra.txt"]], removed: [], changed: [["catalyst.wasm"]]}} =
+      assert {:ok, %{added: [["extra.txt"]], removed: [], changed: [["reagent.wasm"]]}} =
                Arca.Overlay.diff_unit(actor, @version_dir)
     end
 
@@ -699,7 +699,7 @@ defmodule Arca.OverlayTest do
       seed_dir: seed
     } do
       :ok = Arca.Overlay.pull_shipped(actor, @version_dir)
-      :ok = Arca.put(actor, @version_dir ++ ["catalyst.wasm"], "EDITED")
+      :ok = Arca.put(actor, @version_dir ++ ["reagent.wasm"], "EDITED")
       :ok = Arca.put(actor, @version_dir ++ ["notes.txt"], "note")
       assert {:ok, true} = Arca.Overlay.edited?(actor, @version_dir)
 
@@ -707,7 +707,7 @@ defmodule Arca.OverlayTest do
       assert {:ok, false} = Arca.Overlay.edited?(actor, @version_dir)
 
       assert {:ok, "WASM-BYTES"} =
-               Arca.get(actor, @version_dir ++ ["catalyst.wasm"])
+               Arca.get(actor, @version_dir ++ ["reagent.wasm"])
 
       refute Arca.exists?(actor, @version_dir ++ ["notes.txt"])
 
@@ -715,16 +715,16 @@ defmodule Arca.OverlayTest do
       assert :ok = Arca.Overlay.pull_shipped(actor, @version_dir)
 
       # The athanor's own work has nothing shipped to restore to.
-      own = ["components", "catalysts", "local", "brand-new", "0.1.0"]
-      :ok = own_unit!(actor, own, ~s({"type":"catalyst"}), [{["catalyst.wasm"], "NEW"}])
+      own = ["entries", "local", "r", "brand-new", "0.1.0"]
+      :ok = own_unit!(actor, own, ~s({}), [{["reagent.wasm"], "NEW"}])
       assert {:error, :not_shipped} = Arca.Overlay.pull_shipped(actor, own)
-      assert {:ok, "NEW"} = Arca.get(actor, own ++ ["catalyst.wasm"])
+      assert {:ok, "NEW"} = Arca.get(actor, own ++ ["reagent.wasm"])
 
       # A shipped unit the athanor does not hold is copied in — the same
       # verb is the pull.
       v2 = ship_version!(seed, "bundled", "2.0.0", "V2")
       assert :ok = Arca.Overlay.pull_shipped(actor, v2)
-      assert {:ok, "V2"} = Arca.get(actor, v2 ++ ["catalyst.wasm"])
+      assert {:ok, "V2"} = Arca.get(actor, v2 ++ ["reagent.wasm"])
     end
 
     test "drop_unit/2 deletes the athanor's own work and refuses a shipped copy", %{
@@ -732,8 +732,8 @@ defmodule Arca.OverlayTest do
       seed_dir: seed
     } do
       # Own work with nothing underneath is simply gone.
-      own = ["components", "catalysts", "local", "brand-new", "0.1.0"]
-      :ok = own_unit!(actor, own, ~s({"type":"catalyst"}), [{["catalyst.wasm"], "NEW"}])
+      own = ["entries", "local", "r", "brand-new", "0.1.0"]
+      :ok = own_unit!(actor, own, ~s({}), [{["reagent.wasm"], "NEW"}])
       assert {:ok, :deleted} = Arca.Overlay.drop_unit(actor, own)
       assert Arca.Overlay.unit_status(actor, own) == {:ok, :absent}
 
@@ -744,7 +744,7 @@ defmodule Arca.OverlayTest do
       :ok = Arca.put(actor, @version_dir ++ ["notes.txt"], "edited")
       assert {:error, :bundled} = Arca.Overlay.drop_unit(actor, @version_dir)
 
-      mine = ["components", "catalysts", "local", "mine", "1.0.0"]
+      mine = ["entries", "local", "r", "mine", "1.0.0"]
       :ok = own_unit!(actor, mine, ~s({"mine":true}))
       _ = ship_version!(seed, "mine", "1.0.0", "SHIPPED")
       assert {:error, :bundled} = Arca.Overlay.drop_unit(actor, mine)
@@ -756,7 +756,7 @@ defmodule Arca.OverlayTest do
       assert {:error, :not_found} = Arca.Overlay.drop_unit(actor, own)
 
       assert {:error, :not_overlaid} =
-               Arca.Overlay.drop_unit(actor, ["components"])
+               Arca.Overlay.drop_unit(actor, ["entries"])
     end
   end
 
@@ -765,24 +765,24 @@ defmodule Arca.OverlayTest do
       actor: actor,
       seed_dir: seed
     } do
-      mine = ["components", "catalysts", "local", "mine", "1.0.0"]
-      :ok = own_unit!(actor, mine, ~s({"type":"catalyst"}), [{["catalyst.wasm"], "MY-WASM"}])
+      mine = ["entries", "local", "r", "mine", "1.0.0"]
+      :ok = own_unit!(actor, mine, ~s({}), [{["reagent.wasm"], "MY-WASM"}])
       assert Arca.Overlay.unit_status(actor, mine) == {:ok, :own}
       assert :ok = Arca.delete_tree(actor, mine)
       assert Arca.Overlay.unit_status(actor, mine) == {:ok, :absent}
 
-      :ok = own_unit!(actor, mine, ~s({"type":"catalyst"}), [{["catalyst.wasm"], "MY-WASM"}])
+      :ok = own_unit!(actor, mine, ~s({}), [{["reagent.wasm"], "MY-WASM"}])
 
       # A later release ships the same name and version. The bytes stay
       # until a restore replaces them; the unit reads shipped and edited,
       # and no longer deletes.
       _ = ship_version!(seed, "mine", "1.0.0", "SHIPPED-WASM")
 
-      assert {:ok, "MY-WASM"} = Arca.get(actor, mine ++ ["catalyst.wasm"])
+      assert {:ok, "MY-WASM"} = Arca.get(actor, mine ++ ["reagent.wasm"])
       assert Arca.Overlay.unit_status(actor, mine) == {:ok, :shipped}
 
       assert {:ok, %{^mine => :shipped}} =
-               Arca.Overlay.unit_statuses(actor, "components")
+               Arca.Overlay.unit_statuses(actor, "entries")
 
       assert {:ok, true} = Arca.Overlay.edited?(actor, mine)
       assert {:error, :bundled} = Arca.delete_tree(actor, mine)
@@ -790,7 +790,7 @@ defmodule Arca.OverlayTest do
       assert :ok = Arca.Overlay.pull_shipped(actor, mine)
 
       assert {:ok, "SHIPPED-WASM"} =
-               Arca.get(actor, mine ++ ["catalyst.wasm"])
+               Arca.get(actor, mine ++ ["reagent.wasm"])
     end
 
     test "a shipped copy a later release stops shipping stays, the athanor's own", %{
@@ -804,9 +804,9 @@ defmodule Arca.OverlayTest do
       # The next release no longer carries the version.
       File.rm_rf!(Path.join([seed | gone]))
 
-      assert {:ok, "SHIPPED-WASM"} = Arca.get(actor, gone ++ ["catalyst.wasm"])
+      assert {:ok, "SHIPPED-WASM"} = Arca.get(actor, gone ++ ["reagent.wasm"])
       assert Arca.Overlay.unit_status(actor, gone) == {:ok, :own}
-      assert {:ok, %{^gone => :own}} = Arca.Overlay.unit_statuses(actor, "components")
+      assert {:ok, %{^gone => :own}} = Arca.Overlay.unit_statuses(actor, "entries")
 
       # Nothing restores it; its person deletes it as their own.
       assert {:ok, :deleted} = Arca.Overlay.drop_unit(actor, gone)
@@ -851,7 +851,7 @@ defmodule Arca.OverlayTest do
       assert a == :ok
       assert b == :ok
 
-      {:ok, statuses} = Arca.Overlay.unit_statuses(actor, "components")
+      {:ok, statuses} = Arca.Overlay.unit_statuses(actor, "entries")
       assert statuses[@version_dir] == :shipped
       assert statuses[v2] == :shipped
     end
@@ -903,10 +903,10 @@ defmodule Arca.OverlayTest do
     test "a second writer is refused while a draft is live, and lands once it is given back",
          %{actor: actor} do
       gate_staging!()
-      unit = ["components", "catalysts", "local", "contended", "1.0.0"]
+      unit = ["entries", "local", "r", "contended", "1.0.0"]
 
       source = fn body ->
-        {:files, [{[@sentinel], ~s({"type":"catalyst"})}, {["a.txt"], body}]}
+        {:files, [{[@sentinel], ~s({})}, {["a.txt"], body}]}
       end
 
       first =
@@ -956,7 +956,7 @@ defmodule Arca.OverlayTest do
       end
 
       assert {:ok, "WASM-BYTES"} =
-               Arca.get(actor, @version_dir ++ ["catalyst.wasm"])
+               Arca.get(actor, @version_dir ++ ["reagent.wasm"])
 
       assert Arca.Overlay.unit_status(actor, @version_dir) == {:ok, :shipped}
     end
@@ -966,10 +966,10 @@ defmodule Arca.OverlayTest do
          %{
            actor: actor
          } do
-      # `component.delete` and the publish rollback both reach
+      # `entry.delete` and the publish rollback both reach
       # `Arca.delete_tree` on a version dir. A dir with NO seed behind it,
       # so "gone" reads `:absent` and nothing else.
-      dir = ["components", "catalysts", "local", "race-target", "1.0.0"]
+      dir = ["entries", "local", "r", "race-target", "1.0.0"]
       gate_staging!()
 
       committer =
@@ -977,7 +977,7 @@ defmodule Arca.OverlayTest do
           Arca.Overlay.commit_unit(
             actor,
             dir,
-            {:files, [{[@sentinel], ~s({"type":"catalyst"})}, {["a.txt"], "A"}]},
+            {:files, [{[@sentinel], ~s({})}, {["a.txt"], "A"}]},
             cap: :exempt
           )
         end)
@@ -1051,14 +1051,14 @@ defmodule Arca.OverlayTest do
       actor: actor
     } do
       gate_staging!()
-      unit = ["components", "catalysts", "local", "staged", "1.0.0"]
+      unit = ["entries", "local", "r", "staged", "1.0.0"]
 
       committer =
         Task.async(fn ->
           Arca.Overlay.commit_unit(
             actor,
             unit,
-            {:files, [{[@sentinel], ~s({"type":"catalyst"})}, {["a.txt"], "A"}]},
+            {:files, [{[@sentinel], ~s({})}, {["a.txt"], "A"}]},
             cap: :exempt
           )
         end)
@@ -1068,18 +1068,18 @@ defmodule Arca.OverlayTest do
       # A revision is being staged, and no reader of the tree sees it.
       staging = Arca.Storage.UnitLocator.staging_prefix(unit)
       assert {:ok, [_marker]} = Arca.list_recursive(actor, staging)
-      assert {:ok, []} = Arca.list_typed(actor, ["components"])
-      assert {:ok, []} = Arca.list_recursive(actor, ["components"])
+      assert {:ok, []} = Arca.list_typed(actor, ["entries"])
+      assert {:ok, []} = Arca.list_recursive(actor, ["entries"])
       assert {:ok, []} = Arca.list_recursive(actor, [])
-      assert {:ok, %{}} = Arca.Overlay.unit_statuses(actor, "components")
+      assert {:ok, %{}} = Arca.Overlay.unit_statuses(actor, "entries")
       # Staged bytes are bytes the athanor holds.
-      assert {:ok, %{files: 1}} = Arca.usage(actor, ["components"])
+      assert {:ok, %{files: 1}} = Arca.usage(actor, ["entries"])
 
       send(committer_pid, :proceed)
       assert {:ok, _written} = Task.await(committer, 30_000)
 
-      assert {:ok, [{"catalysts", :dir}]} =
-               Arca.list_typed(actor, ["components"])
+      assert {:ok, [{"local", :dir}]} =
+               Arca.list_typed(actor, ["entries"])
 
       :ok = Arca.put(actor, ["data", ".staging", "mine.txt"], "mine")
       assert {:ok, [{".staging", :dir}]} = Arca.list_typed(actor, ["data"])
@@ -1179,7 +1179,7 @@ defmodule Arca.OverlayTest do
       assert {:ok, "shipped scroll"} =
                Arca.get(actor, scroll ++ [@skill_manifest])
 
-      # The seed-backed component version the athanor never pulled is not
+      # The seed-backed entry version the athanor never pulled is not
       # present: a commit lands there, and reads as the shipped copy.
       assert {:ok, _} = create(actor, @version_dir, ~s({"mine":true}), if_absent: true)
       assert Arca.Overlay.unit_status(actor, @version_dir) == {:ok, :shipped}
@@ -1266,9 +1266,9 @@ defmodule Arca.OverlayTest do
   end
 
   describe "update/3 — one serialized read-modify-write" do
-    # A unit edited in place: a component version directory, its manifest
+    # A unit edited in place: an entry version directory, its manifest
     # its sentinel. A pack of scrolls is committed whole instead.
-    @scroll ["components", "catalysts", "local", "u", "1.0.0"]
+    @scroll ["entries", "local", "r", "u", "1.0.0"]
     @manifest @scroll ++ ["cyfr-manifest.json"]
 
     test "a writer that lands between the read and the write is not overwritten", %{actor: actor} do
@@ -1395,7 +1395,7 @@ defmodule Arca.OverlayTest do
       actor: actor,
       seed_dir: seed
     } do
-      shipped = Path.join(seed, "components/catalysts/local/u/1.0.0")
+      shipped = Path.join(seed, "entries/local/r/u/1.0.0")
       File.mkdir_p!(shipped)
       File.write!(Path.join(shipped, "cyfr-manifest.json"), "shipped scroll")
       File.write!(Path.join(shipped, "reference.md"), "field tables")
@@ -1452,7 +1452,7 @@ defmodule Arca.OverlayTest do
   end
 
   describe "replace_subtree/5 — one subtree of a unit, as its next revision" do
-    @built ["components", "tinctures", "local", "built", "1.0.0"]
+    @built ["entries", "local", "t", "built", "1.0.0"]
     @first_build [{["assets", "old.js"], "old"}, {["index.html"], "one"}]
 
     # The subtree as a reader reads it, in path order.
@@ -1484,7 +1484,7 @@ defmodule Arca.OverlayTest do
           @built,
           {:files,
            [
-             {["cyfr-manifest.json"], ~s({"type":"tincture"})},
+             {["cyfr-manifest.json"], ~s({"tincture":{}})},
              {["src", "main.tsx"], "source"},
              {["dist", "index.html"], "one"},
              {["dist", "assets", "old.js"], "old"}
@@ -1515,7 +1515,7 @@ defmodule Arca.OverlayTest do
 
       assert {:ok, "source"} = Arca.get(actor, @built ++ ["src", "main.tsx"])
 
-      assert {:ok, ~s({"type":"tincture"})} =
+      assert {:ok, ~s({"tincture":{}})} =
                Arca.get(actor, @built ++ ["cyfr-manifest.json"])
 
       assert on_disk(actor) == ["cyfr-manifest.json", "dist", "src"]
@@ -1628,7 +1628,7 @@ defmodule Arca.OverlayTest do
       assert dist(actor) == [{["index.html"], "two"}]
       assert {:ok, "source"} = Arca.get(actor, @built ++ ["src", "main.tsx"])
 
-      assert {:ok, ~s({"type":"tincture"})} =
+      assert {:ok, ~s({"tincture":{}})} =
                Arca.get(actor, @built ++ ["cyfr-manifest.json"])
 
       assert Arca.Overlay.unit_status(actor, @built) == {:ok, :own}
@@ -1690,7 +1690,7 @@ defmodule Arca.OverlayTest do
       # the internal-write scope.
       Arca.Overlay.with_internal_writes(fn ->
         for {rel, bytes} <- [
-              {["cyfr-manifest.json"], ~s({"type":"tincture"})},
+              {["cyfr-manifest.json"], ~s({"tincture":{}})},
               {["dist", "index.html"], "member"}
             ] do
           :ok =
@@ -1739,7 +1739,7 @@ defmodule Arca.OverlayTest do
       for path <- [
             @built,
             @built ++ ["cyfr-manifest.json"],
-            ["components", "tinctures", "local", "built"],
+            ["entries", "local", "t", "built"],
             ["aqua", "crew", "a.md"]
           ] do
         assert {:error, :invalid_path} =
@@ -1760,7 +1760,7 @@ defmodule Arca.OverlayTest do
 
       assert dist(actor) == @first_build
 
-      assert {:ok, ~s({"type":"tincture"})} =
+      assert {:ok, ~s({"tincture":{}})} =
                Arca.get(actor, @built ++ ["cyfr-manifest.json"])
     end
 
@@ -1794,7 +1794,7 @@ defmodule Arca.OverlayTest do
   end
 
   describe "commit_unit/4 — the one way a unit lands" do
-    @own_dir ["components", "catalysts", "local", "committed", "1.0.0"]
+    @own_dir ["entries", "local", "r", "committed", "1.0.0"]
 
     test "every caller names a cap" do
       # `cap:` is `Keyword.fetch!`ed on the first line, so omitting it is a
@@ -1835,7 +1835,7 @@ defmodule Arca.OverlayTest do
 
     test "files source: sentinel lands last; write order is the return", %{actor: actor} do
       files = [
-        {[@sentinel], ~s({"type":"catalyst"})},
+        {[@sentinel], ~s({})},
         {["a.txt"], "A"},
         {["sub", "b.txt"], fn -> {:ok, "B"} end}
       ]
@@ -1852,7 +1852,7 @@ defmodule Arca.OverlayTest do
 
     test "a mid-list failure rolls the whole unit back — no partial", %{actor: actor} do
       files = [
-        {[@sentinel], ~s({"type":"catalyst"})},
+        {[@sentinel], ~s({})},
         {["a.txt"], "A"},
         {["b.txt"], fn -> {:error, :enospc} end}
       ]
@@ -1884,7 +1884,7 @@ defmodule Arca.OverlayTest do
         Arca.Cache.delete_match({:athanor_usage, :_, :_})
       end)
 
-      files = [{[@sentinel], ~s({"type":"catalyst"})}, {["a.txt"], "AAAA"}]
+      files = [{[@sentinel], ~s({})}, {["a.txt"], "AAAA"}]
 
       assert {:error, {:limit_reached, :athanor_storage_bytes, 1}} =
                Arca.Overlay.commit_unit(actor, @own_dir, {:files, files}, cap: {:checked, 4096})
@@ -1970,7 +1970,7 @@ defmodule Arca.OverlayTest do
       assert_raise ArgumentError, ~r/needs a unit path/, fn ->
         Arca.Overlay.commit_unit(
           actor,
-          ["components", "catalysts"],
+          ["entries", "local"],
           {:files, []},
           cap: :exempt
         )
@@ -1999,10 +1999,10 @@ defmodule Arca.OverlayTest do
     end
 
     test "listings answer the outage", %{actor: actor} do
-      assert {:error, :adapter_down} = Arca.list_typed(actor, ["components"])
+      assert {:error, :adapter_down} = Arca.list_typed(actor, ["entries"])
 
       assert {:error, :adapter_down} =
-               Arca.list_recursive(actor, ["components"])
+               Arca.list_recursive(actor, ["entries"])
     end
 
     test "status surfaces answer the outage, never :available for a copy", %{actor: actor} do
@@ -2010,13 +2010,13 @@ defmodule Arca.OverlayTest do
                Arca.Overlay.unit_status(actor, @version_dir)
 
       assert {:error, :adapter_down} =
-               Arca.Overlay.unit_statuses(actor, "components")
+               Arca.Overlay.unit_statuses(actor, "entries")
 
       assert {:error, :adapter_down} =
                Arca.Overlay.pull_shipped(actor, @version_dir)
 
       assert {:error, :adapter_down} =
-               Arca.Overlay.materialize_shipped(actor, "components")
+               Arca.Overlay.materialize_shipped(actor, "entries")
     end
   end
 
@@ -2025,13 +2025,13 @@ defmodule Arca.OverlayTest do
     # `get` — so a half-written unit that read as whole would put what it
     # holds in front of its reader.
     #
-    # A component version is a DIRECTORY unit whose sentinel is its
+    # An entry version is a DIRECTORY unit whose sentinel is its
     # manifest (`Compendium.ComponentPath.locate/1`), which is the
     # load-bearing detail: a crashed write leaves the manifest absent, so
     # there is nothing to read even if the directory lists.
     test "a unit whose manifest never landed cannot be read", %{actor: actor} do
       name = "half-written"
-      dir = ["components", "catalysts", "local", name, "1.0.0"]
+      dir = ["entries", "local", "r", name, "1.0.0"]
 
       # A crashed `commit_unit`: the body file is staged under the draft's
       # prefix, the sentinel never was, and no row is committed. A plain
@@ -2065,7 +2065,7 @@ defmodule Arca.OverlayTest do
 
     test "a completed unit reads and lists normally", %{actor: actor} do
       name = "whole-skill"
-      dir = ["components", "catalysts", "local", name, "1.0.0"]
+      dir = ["entries", "local", "r", name, "1.0.0"]
 
       {:ok, _} =
         Arca.Overlay.commit_unit(
@@ -2167,7 +2167,7 @@ defmodule Arca.OverlayTest do
       old_fill =
         Task.async(fn ->
           Arca.OverlayTest.ListingBarrierAdapter.arm(test_pid)
-          Arca.Overlay.materialize_shipped(actor, "components", claim: fence)
+          Arca.Overlay.materialize_shipped(actor, "entries", claim: fence)
         end)
 
       # The old fill has listed the shipped unit as missing, and holds no
@@ -2189,8 +2189,8 @@ defmodule Arca.OverlayTest do
                  @version_dir,
                  {:files,
                   [
-                    {[@sentinel], ~s({"type":"catalyst","customized":true})},
-                    {["catalyst.wasm"], "SUCCESSOR-BYTES"}
+                    {[@sentinel], ~s({"customized":true})},
+                    {["reagent.wasm"], "SUCCESSOR-BYTES"}
                   ]},
                  cap: :exempt
                )
@@ -2210,7 +2210,7 @@ defmodule Arca.OverlayTest do
 
       assert {:ok, %{current_revision: revision}} = Arca.StorageUnits.current(actor, root, key)
       assert revision == theirs.current_revision
-      assert {:ok, "SUCCESSOR-BYTES"} = Arca.get(actor, @version_dir ++ ["catalyst.wasm"])
+      assert {:ok, "SUCCESSOR-BYTES"} = Arca.get(actor, @version_dir ++ ["reagent.wasm"])
       assert {:ok, %{owner: owner}} = Arca.ProvisioningClaims.current(actor)
       assert owner == next.owner
     end
@@ -2232,7 +2232,7 @@ defmodule Arca.OverlayTest do
 
       install =
         Task.async(fn ->
-          Compendium.Provisioning.install_shipped(ctx, "catalyst:local.bundled")
+          Compendium.Provisioning.install_shipped(ctx, "r:local.bundled")
         end)
 
       Prima.Test.Wait.wait_until(
@@ -2262,8 +2262,8 @@ defmodule Arca.OverlayTest do
                  @version_dir,
                  {:files,
                   [
-                    {[@sentinel], ~s({"type":"catalyst","customized":true})},
-                    {["catalyst.wasm"], "SUCCESSOR-BYTES"}
+                    {[@sentinel], ~s({"customized":true})},
+                    {["reagent.wasm"], "SUCCESSOR-BYTES"}
                   ]},
                  cap: :exempt
                )
@@ -2281,15 +2281,15 @@ defmodule Arca.OverlayTest do
 
       assert {:ok, %{current_revision: revision}} = Arca.StorageUnits.current(actor, root, key)
       assert revision == theirs.current_revision
-      assert {:ok, "SUCCESSOR-BYTES"} = Arca.get(actor, @version_dir ++ ["catalyst.wasm"])
+      assert {:ok, "SUCCESSOR-BYTES"} = Arca.get(actor, @version_dir ++ ["reagent.wasm"])
       assert {:ok, %{owner: owner, outcome: nil}} = Arca.ProvisioningClaims.current(claims_actor)
       assert owner == next.owner
     end
 
     test "a member whose slot was taken over while it staged moves no pointer", %{actor: actor} do
       slot = claimant!("stale")
-      unit = ["components", "catalysts", "local", "fenced", "1.0.0"]
-      :ok = own_unit!(actor, unit, ~s({"type":"catalyst","v":1}))
+      unit = ["entries", "local", "r", "fenced", "1.0.0"]
+      :ok = own_unit!(actor, unit, ~s({"v":1}))
       {root, key} = Arca.Storage.UnitLocator.unit_key(unit)
       {:ok, before} = Arca.StorageUnits.current(actor, root, key)
       assert [_first] = journal(actor, unit)
@@ -2301,7 +2301,7 @@ defmodule Arca.OverlayTest do
           Arca.Overlay.commit_unit(
             actor,
             unit,
-            {:files, [{[@sentinel], ~s({"type":"catalyst","v":2})}, {["late.txt"], "late"}]},
+            {:files, [{[@sentinel], ~s({"v":2})}, {["late.txt"], "late"}]},
             cap: :exempt
           )
         end)
@@ -2320,7 +2320,7 @@ defmodule Arca.OverlayTest do
       assert {:ok, after_refusal} = Arca.StorageUnits.current(actor, root, key)
       assert after_refusal.current_revision == before.current_revision
       assert [_first] = journal(actor, unit)
-      assert {:ok, ~s({"type":"catalyst","v":1})} = Arca.get(actor, unit ++ [@sentinel])
+      assert {:ok, ~s({"v":1})} = Arca.get(actor, unit ++ [@sentinel])
       assert {:error, :not_found} = Arca.get(actor, unit ++ ["late.txt"])
 
       # A member that holds its slot commits over it: the refused writer left
@@ -2331,12 +2331,12 @@ defmodule Arca.OverlayTest do
                Arca.Overlay.commit_unit(
                  actor,
                  unit,
-                 {:files, [{[@sentinel], ~s({"type":"catalyst","v":3})}]},
+                 {:files, [{[@sentinel], ~s({"v":3})}]},
                  cap: :exempt
                )
 
       assert [_first, _second] = journal(actor, unit)
-      assert {:ok, ~s({"type":"catalyst","v":3})} = Arca.get(actor, unit ++ [@sentinel])
+      assert {:ok, ~s({"v":3})} = Arca.get(actor, unit ++ [@sentinel])
     end
   end
 end

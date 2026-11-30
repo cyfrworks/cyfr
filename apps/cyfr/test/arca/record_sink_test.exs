@@ -24,7 +24,7 @@ defmodule Arca.RecordSinkTest do
         timestamp: DateTime.utc_now(),
         event_type: "allowed_probe",
         decision: "allowed",
-        component_ref: "formula:local.x:1.0.0"
+        entry_ref: "r:local.x:1.0.0"
       },
       overrides
     )
@@ -189,8 +189,8 @@ defmodule Arca.RecordSinkRevisionRaceTest do
   alias Arca.Test.LockWait
   alias Ecto.Adapters.SQL.Sandbox
 
-  @ingress "reagent:local.sink-race|@ingress|default"
-  @named "reagent:local.sink-race|@ingress|name:second"
+  @ingress "r:local.sink-race|@ingress|default"
+  @named "r:local.sink-race|@ingress|name:second"
 
   setup do
     athanor = "ath_sink_race_#{System.unique_integer([:positive])}"
@@ -225,7 +225,7 @@ defmodule Arca.RecordSinkRevisionRaceTest do
           Arca.Test.Writers.put_profile(%{
             id: profile,
             athanor_id: athanor,
-            source_ref: "reagent:local.sink-race",
+            source_ref: "r:local.sink-race",
             kind: "owner",
             label: "default",
             status: "active"
