@@ -1858,8 +1858,7 @@ defmodule Opus.HostTest do
             Jason.encode!(%{
               "envelope" => "v1",
               "output_hash" => Prima.Digest.sha256(encoded),
-              "bytes" => byte_size(encoded),
-              "usage" => nil
+              "bytes" => byte_size(encoded)
             })
         })
 
