@@ -247,38 +247,19 @@ defmodule Opus.Brain.Cleanup do
   Receipt the records `sources` names (`owed/2`) `superseded`, asking no
   driver: the removal of the disk their transcripts lay on took them
   (`Opus.Programs.remove_disk/2`), and a driver opened for one would
-  open its program on whatever disk the person has next. Under the
-  consumer's claim on the athanor, as a drain's receipts are, taken for
-  this alone and given up after; a record already receipted stays as it
-  is, so doing it twice changes nothing the second time. `{:error, :busy}`
-  while a drain holds the claim, the records left owed.
+  open its program on whatever disk the person has next. Written by the
+  removal under no claim (`Arca.ConsumerReceipts.supersede/3`), so it
+  waits on no drain, and leaves none of them to pay: `Opus.Brain.forget/1`
+  reads each record again before it opens a driver, and only a drain that
+  read one before the receipt landed still pays that one. A record
+  already receipted stays as it is, so doing it twice changes nothing the
+  second time.
   """
   @spec gone(String.t(), [map()]) :: :ok | {:error, term()}
   def gone(_athanor_id, []), do: :ok
 
-  def gone(athanor_id, sources) when is_binary(athanor_id) and is_list(sources) do
-    actor = Prima.Actor.in_athanor(athanor_id)
-
-    case JobClaims.claim(@consumer, athanor_id, "disk:" <> Prima.Boot.id(), @lease_ms) do
-      {:ok, claim} ->
-        written =
-          Enum.reduce_while(sources, :ok, fn source, :ok ->
-            case receipted(actor, source, claim, "superseded") do
-              {:ok, _outcome} -> {:cont, :ok}
-              {:stop, reason} -> {:halt, {:error, reason}}
-            end
-          end)
-
-        _ = JobClaims.release(claim)
-        written
-
-      {:busy, _claim} ->
-        {:error, :busy}
-
-      {:error, _} = refused ->
-        refused
-    end
-  end
+  def gone(athanor_id, sources) when is_binary(athanor_id) and is_list(sources),
+    do: Arca.ConsumerReceipts.supersede(Prima.Actor.in_athanor(athanor_id), @consumer, sources)
 
   # `{:ok, outcome}`: a receipt's outcome once it is written, or `"owed"`
   # for a record left for the next drain; `{:stop, reason}` when the
@@ -295,11 +276,11 @@ defmodule Opus.Brain.Cleanup do
     end
   end
 
-  defp receipted(actor, %Prima.OutboxRecord{} = record, claim, outcome),
-    do: receipted(actor, Prima.OutboxRecord.source(record), claim, outcome)
-
-  defp receipted(actor, source, claim, outcome) do
-    receipt = Map.merge(source, %{consumer: @consumer, outcome: outcome})
+  defp receipted(actor, record, claim, outcome) do
+    receipt =
+      record
+      |> Prima.OutboxRecord.source()
+      |> Map.merge(%{consumer: @consumer, outcome: outcome})
 
     with {:ok, slot} <- Arca.ControlPlane.member_slot(),
          :ok <- ConsumerReceipts.record(actor, claim, slot, receipt) do

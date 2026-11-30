@@ -609,6 +609,27 @@ defmodule Opus.Programs.DiskRemovalTest do
       refute_received {:session, "open", _message, _fields}
     end
 
+    test "even while a cleanup run holds the athanor, so no tick after it opens the old program",
+         %{admin: admin, mira: mira, athanor: athanor, fake: fake, who: who} do
+      {actor, _thread} = kept_session!(mira, "1b0c3b1e-2f43-4c5e-9d8a-1f6e2a7c9b30")
+      {:ok, row} = Arca.McpServerStorage.get(actor, "claude")
+      assert {:ok, [_owed]} = Arca.ThreadStorage.forget_sessions(actor, row.id)
+
+      # A cleanup run holds the athanor while the removal is answered.
+      {:ok, claim} =
+        Arca.JobClaims.claim(Opus.Brain.Cleanup.consumer(), athanor, "a-cleanup-run", 60_000)
+
+      deny!(mira)
+      assert {:ok, %{disk: "removed", message: message}} = confirmed_removal(admin, mira.id)
+      assert message == "#{who}'s disk is removed."
+      assert :ok = Arca.JobClaims.release(claim)
+      assert {:ok, _} = Users.allow(mira)
+
+      Scripted.refuse_once(fake, "open", "unavailable")
+      assert {:ok, %{}} = Opus.Brain.Cleanup.drain(athanor)
+      refute_received {:session, "open", _message, _fields}
+    end
+
     test "and one owed since stays owed", %{admin: admin, mira: mira, fake: fake} do
       deny!(mira)
       Scripted.hold(fake, "remove_disk", 10_000)

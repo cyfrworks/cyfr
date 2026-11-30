@@ -808,15 +808,15 @@ can start, which CYFR goes on with and tries again each time it starts;
 that nothing was removed, while something of theirs is still starting or
 changing, or when the removal could not be sent; or, when no answer came,
 that CYFR cannot say whether it is removed: if the removal began, CYFR goes
-on with it and tries again each time it starts, and asking again shows
-whether it is done. Snapshots that contain the disk keep their copy until
-you delete them, and restoring one brings back the athanor and the disk as
-they were then. A person let in again after it starts with an empty disk:
-their programs are still listed, and each is signed in again. Let in while the removal is
-not finished, before CYFR could say, or by an allow that lands after CYFR
-last read their athanor archived and before the removal reaches the
-programs' machine, they may find it empty too, and nothing says so when you
-allow them. A person can stay denied with no deny naming them: after a
+on with it and tries again each time it starts; ask again to see whether it
+is done. Snapshots that contain the disk keep their copy until you delete
+them, and restoring one brings back the athanor and the disk as they were
+then. A person let in again after it starts with an empty disk: their
+programs are still listed, and each is signed in again. Let in while the
+removal is not finished, before CYFR could say, or by an allow that lands
+after CYFR last read their athanor archived and before the removal reaches
+the programs' machine, they may find it empty too, and nothing says so when
+you allow them. A person can stay denied with no deny naming them: after a
 removal of their deny, or an allow, that could not let them back in, or
 when their deny's entry was removed while they were still let in and that
 same deny then archived them. They have no **Remove disk**: deny them again,
