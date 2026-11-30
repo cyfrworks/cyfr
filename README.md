@@ -938,7 +938,8 @@ boots only with all seven of:
 - **A shared worker root** — `CYFR_LOCUS_RUNTIME_ROOT`, identical on every
   server. A server without one runs no component.
 - **This server's own address** — `CYFR_HOST_API_URL`, the address a
-  worker service reaches this server's host API at. Every assignment a
+  worker service reaches this server's host API at, by a host name or an
+  IPv4 address (a worker calls CYFR over IPv4 alone). Every assignment a
   server issues carries its own address, and a worker posts that
   attempt's host calls there; with no address the worker falls back to
   the one address it was configured with, and whichever server that is

@@ -2833,8 +2833,7 @@ defmodule Sanctum.Consent.Commit do
   # stale on arrival.
   defp verify_tool_servers(ctx, grants) do
     Enum.reduce_while(grants, :ok, fn %{server_name: name, server_digest: pinned}, :ok ->
-      with {:ok, row} <- Arca.McpServerStorage.get(Sanctum.Context.actor(ctx), name),
-           {:ok, digest} <- Sanctum.ToolServerDigest.from_server(row),
+      with {:ok, digest} <- Plan.held_server_digest(ctx, name),
            true <- Plug.Crypto.secure_compare(digest, pinned) do
         {:cont, :ok}
       else

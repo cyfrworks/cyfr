@@ -963,7 +963,15 @@ defmodule Aqua.CrewTest do
   defp page_grant(ctx, ref, subset \\ nil) do
     {:ok, plan} = Sanctum.Consent.Plan.plan(ctx, %{ref: ref})
     choices = Prism.ConsentChoices.initial_choices(plan, DateTime.utc_now())
-    decisions = Prism.ConsentChoices.decisions(ref, nil, subset || plan.head_narrowing, choices)
+
+    decisions =
+      Prism.ConsentChoices.decisions(
+        ref,
+        nil,
+        subset || plan.head_narrowing,
+        choices,
+        plan.head_decisions
+      )
 
     with {:ok, preview} <-
            Sanctum.Providers.Profile.handle(ctx, %{
