@@ -1562,6 +1562,7 @@ for spec in \
   'seed/aqua/aqua.md|go-codex js' \
   'apps/locus/keeper/internal/builds/scripts/tincture.sh|go-keeper js builds-launch' \
   'apps/locus/keeper/internal/builds/run.go|go-keeper builds-launch' \
+  'apps/locus/keeper/internal/directchild/child_linux.go|go-keeper builds-launch' \
   'scripts/check-seed-canvas.sh|js' \
   'apps/locus/keeper/main.go|go-keeper' \
   'tests/fixtures/residue-canary.go|go-codex go-keeper' \

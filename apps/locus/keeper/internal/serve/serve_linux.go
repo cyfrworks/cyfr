@@ -2083,11 +2083,7 @@ func (s *server) reportExit(sp *spawn) {
 			name := unix.SignalName(unix.SIGKILL)
 			sig = &name
 		case sp.leader.status.Signaled():
-			signal := sp.leader.status.Signal()
-			name := unix.SignalName(signal)
-			if name == "" {
-				name = signal.String()
-			}
+			name := proc.SignalName(sp.leader.status.Signal())
 			sig = &name
 		default:
 			c := sp.leader.status.ExitStatus()

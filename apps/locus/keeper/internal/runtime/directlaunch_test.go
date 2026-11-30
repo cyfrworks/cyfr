@@ -7,12 +7,16 @@ package runtime
 
 import (
 	"context"
+	"os"
 	"strconv"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
 
 	"github.com/cyfr/locus/keeper/internal/admission"
+	"github.com/cyfr/locus/keeper/internal/directchild"
+	"github.com/cyfr/locus/keeper/internal/directchild/directchildtest"
 	"github.com/cyfr/locus/keeper/internal/frame"
 	"github.com/cyfr/locus/keeper/internal/keeperclient"
 	"github.com/cyfr/locus/keeper/internal/protocol"
@@ -50,9 +54,9 @@ func TestAStartInFlightWhenTheLauncherClosesLeavesNoRunner(t *testing.T) {
 	case <-time.After(bounded):
 		t.Fatalf("the runner did not start within %v", bounded)
 	}
-	// Ended by its handle, which the runtime refuses once it is reaped, if
-	// the launcher left it running.
-	t.Cleanup(func() { _ = s.proc.Kill() })
+	// Ended, if the launcher left it running, by a kill that signals
+	// nothing once it is reaped.
+	t.Cleanup(s.child.Kill)
 	d.Close()
 	close(goOn)
 	var a answer
@@ -65,7 +69,7 @@ func TestAStartInFlightWhenTheLauncherClosesLeavesNoRunner(t *testing.T) {
 		t.Errorf("a start the launcher's Close met in flight was answered %v", a.spawn)
 	}
 	select {
-	case <-s.reaped:
+	case <-s.child.Done():
 	default:
 		t.Fatalf("runner %s outlived the launcher's Close and its start's answer", s.id)
 	}
@@ -77,17 +81,18 @@ func TestAStartInFlightWhenTheLauncherClosesLeavesNoRunner(t *testing.T) {
 func TestARunnerThatLeavesItsGroupIsEndedByClose(t *testing.T) {
 	d := NewDirectLauncher(runnerPath)
 	t.Cleanup(d.Close)
-	// It joins this test's own group, which is in its session, says so, and
-	// waits until it is ended.
+	// It joins a group the test makes for it, says so, and waits until it is
+	// ended.
+	group := directchildtest.Group(t)
 	script := "import os, signal, sys\nos.setpgid(0, int(sys.argv[1]))\nos.write(3, b'moved\\n')\nwhile True:\n    signal.pause()\n"
-	sp, err := d.Spawn(protocol.Request{Argv: []string{"python3", "-c", script, strconv.Itoa(syscall.Getpgrp())}})
+	sp, err := d.Spawn(protocol.Request{Argv: []string{"python3", "-c", script, strconv.Itoa(group)}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	s := sp.(*directSpawn)
-	// Ended by its handle, which the runtime refuses once it is reaped, if
-	// the launcher left it running.
-	t.Cleanup(func() { _ = s.proc.Kill() })
+	// Ended, if the launcher left it running, by a kill that signals
+	// nothing once it is reaped.
+	t.Cleanup(s.child.Kill)
 	ctx, cancel := context.WithTimeout(context.Background(), bounded)
 	defer cancel()
 	for moved := false; !moved; {
@@ -100,8 +105,8 @@ func TestARunnerThatLeavesItsGroupIsEndedByClose(t *testing.T) {
 			s.Taken()
 		}
 	}
-	if pgid, err := syscall.Getpgid(s.pid); err != nil || pgid != syscall.Getpgrp() {
-		t.Fatalf("the runner's group is %d (%v); this test's is %d", pgid, err, syscall.Getpgrp())
+	if pgid, err := syscall.Getpgid(s.child.Pid()); err != nil || pgid != group {
+		t.Fatalf("the runner's group is %d (%v); the helper's is %d", pgid, err, group)
 	}
 	closed := make(chan struct{})
 	go func() { d.Close(); close(closed) }()
@@ -111,7 +116,7 @@ func TestARunnerThatLeavesItsGroupIsEndedByClose(t *testing.T) {
 		t.Fatalf("Close did not return within %v with a runner out of its group", bounded)
 	}
 	select {
-	case <-s.reaped:
+	case <-s.child.Done():
 	default:
 		t.Fatal("Close returned with the runner out of its group unreaped")
 	}
@@ -129,6 +134,51 @@ func TestARunnerThatLeavesItsGroupIsEndedByClose(t *testing.T) {
 			}
 			return
 		}
+	}
+}
+
+// A runner whose standard error a process outside its group holds open is
+// told exited all the same, once its streams have waited
+// directchild.PipeBound past its exit, where the process it left would hold
+// them for 20 s.
+func TestADirectRunnerWhoseStreamOutlivesItsGroupIsToldExitedWithinItsBound(t *testing.T) {
+	d := NewDirectLauncher(runnerPath)
+	t.Cleanup(d.Close)
+	// The process it leaves writes its pid once it has left the group, and
+	// only then does the runner say it and exit.
+	script := `setsid sh -c 'echo $$ >"$HOME/left"; exec sleep 20' & ` +
+		`while [ ! -s "$HOME/left" ]; do sleep 0.01; done; cat "$HOME/left" >&2; exit 0`
+	sp, err := d.Spawn(protocol.Request{Argv: []string{"/bin/sh", "-c", script}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	start := time.Now()
+	for {
+		e, err := sp.Next(ctx)
+		if err != nil {
+			t.Fatalf("the runner's exit was not told: %v", err)
+		}
+		if e.Kind == keeperclient.EventData {
+			// The process it left, ended by its own pid through a handle
+			// taken while it runs, so no later process of that number.
+			if pid, err := strconv.Atoi(strings.TrimSpace(string(e.Data))); err == nil && pid > 1 {
+				if p, err := os.FindProcess(pid); err == nil {
+					t.Cleanup(func() { _ = p.Kill() })
+				}
+			}
+			sp.Taken()
+		}
+		if e.Kind == keeperclient.EventExited {
+			if e.Exit.Code == nil || *e.Exit.Code != 0 {
+				t.Fatalf("the runner ended %+v", e.Exit)
+			}
+			break
+		}
+	}
+	if took := time.Since(start); took < directchild.PipeBound || took > directchild.PipeBound+5*time.Second {
+		t.Fatalf("the runner was told exited after %v; its streams' bound is %v", took, directchild.PipeBound)
 	}
 }
 

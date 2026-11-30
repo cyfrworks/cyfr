@@ -20,6 +20,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cyfr/locus/keeper/internal/directchild"
 	"github.com/cyfr/locus/keeper/internal/frame"
 	"github.com/cyfr/locus/keeper/internal/keeperclient"
 	"github.com/cyfr/locus/keeper/internal/protocol"
@@ -167,6 +168,54 @@ func TestADirectReleaseKillsTheBuildsGroup(t *testing.T) {
 	// does so in its own time, which this test does not hold.
 	if !deadWithin(child, 5*time.Second) {
 		t.Fatalf("the build's child %d outlived its group's kill", child)
+	}
+}
+
+// A build whose output a process outside its group holds open is answered
+// all the same: its streams are given up once they have waited
+// directchild.PipeBound past its exit, its exit is told and its release
+// follows, where the process it left would hold them for 20 s.
+func TestADirectBuildWhoseOutputOutlivesItsGroupIsAnsweredWithinItsBound(t *testing.T) {
+	d := NewDirectLauncher(t.TempDir())
+	// The process it leaves writes its pid once it has left the group, and
+	// only then does the build say it and exit.
+	script := `setsid sh -c 'echo $$ >"$HOME/left"; exec sleep 20' & ` +
+		`while [ ! -s "$HOME/left" ]; do sleep 0.01; done; cat "$HOME/left"; exit 0`
+	sp, err := d.Spawn(protocol.Request{Argv: []string{"/bin/sh", "-c", script}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	start := time.Now()
+	var exit *protocol.Exited
+	for {
+		e, err := sp.Next(ctx)
+		if errors.Is(err, keeperclient.ErrSpawnDone) {
+			break
+		}
+		if err != nil {
+			t.Fatalf("the build was not answered: %v", err)
+		}
+		switch e.Kind {
+		case keeperclient.EventData:
+			// The process it left, ended by its own pid through a handle
+			// taken while it runs, so no later process of that number.
+			if pid, err := strconv.Atoi(strings.TrimSpace(string(e.Data))); err == nil && pid > 1 && exit == nil {
+				if p, err := os.FindProcess(pid); err == nil {
+					t.Cleanup(func() { _ = p.Kill() })
+				}
+			}
+			sp.Taken()
+		case keeperclient.EventExited:
+			exit = &e.Exit
+		}
+	}
+	if exit == nil || exit.Code == nil || *exit.Code != 0 {
+		t.Fatalf("the build ended %+v", exit)
+	}
+	if took := time.Since(start); took < directchild.PipeBound || took > directchild.PipeBound+5*time.Second {
+		t.Fatalf("the build was answered after %v; its streams' bound is %v", took, directchild.PipeBound)
 	}
 }
 
