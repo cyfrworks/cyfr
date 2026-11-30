@@ -27,7 +27,7 @@ defmodule Prima.LocusBackendsTest do
            |> File.read!()
            |> Jason.decode!()
 
-  @control_types ~w(hello reconcile sync renew release status home homes)
+  @control_types ~w(hello reconcile sync renew release status home homes remove_disk)
   # Each signed session vector and the type of its message.
   @session_vectors [
     {"open", :open},
@@ -125,7 +125,7 @@ defmodule Prima.LocusBackendsTest do
       assert :ok = LocusBackends.read_health(LocusBackends.health_body())
       assert {:error, {:version, 1}} = LocusBackends.read_health(~s({"version":1}))
       assert {:error, {:version, nil}} = LocusBackends.read_health("{}")
-      assert {:error, {:unknown_field, "x"}} = LocusBackends.read_health(~s({"version":8,"x":1}))
+      assert {:error, {:unknown_field, "x"}} = LocusBackends.read_health(~s({"version":9,"x":1}))
       assert {:error, :not_json} = LocusBackends.read_health("[]")
     end
 
@@ -507,7 +507,7 @@ defmodule Prima.LocusBackendsTest do
                      program_login_command open_run_with_size open_terminal_without_cols
                      input_not_base64 input_unpadded input_too_large resize_zero_rows
                      open_bad_home_id open_bad_lifetime open_without_lifetime recv_wait_too_long send_line_with_newline
-                     home_without_id) do
+                     home_without_id remove_disk_without_athanor remove_disk_naming_home) do
         assert name in names, name
       end
     end
@@ -822,11 +822,11 @@ defmodule Prima.LocusBackendsTest do
       assert {:error, {:version, 1}} = LocusBackends.read_control(~s({"version":1,"type":"nope"}))
       assert {:error, {:version, nil}} = LocusBackends.read_control(~s({"type":"hello"}))
       assert {:error, {:version, 1}} = LocusBackends.read_session(~s({"version":1,"type":"open"}))
-      assert {:protocol_mismatch, 8, 2} = LocusBackends.refusal_for({:version, 2})
-      assert {:protocol_mismatch, 8, nil} = LocusBackends.refusal_for({:version, "8"})
+      assert {:protocol_mismatch, 9, 2} = LocusBackends.refusal_for({:version, 2})
+      assert {:protocol_mismatch, 9, nil} = LocusBackends.refusal_for({:version, "9"})
 
-      assert LocusBackends.encode_refusal({:protocol_mismatch, 8, 2}) ==
-               ~s({"error":"version","version":8})
+      assert LocusBackends.encode_refusal({:protocol_mismatch, 9, 2}) ==
+               ~s({"error":"version","version":9})
 
       assert LocusBackends.status({:protocol_mismatch, 5, nil}) == 409
 
