@@ -28,10 +28,15 @@ defmodule Prima.ComponentFeaturesTest do
 
   alias Prima.ComponentFeatures
 
-  @catalyst Path.expand(
-              "../../../../seed/components/catalysts/local/http/1.1.5/catalyst.wasm",
-              __DIR__
-            )
+  @reagent Path.expand(
+             "../../../../seed/entries/local/r/http/2.0.0/reagent.wasm",
+             __DIR__
+           )
+
+  @reagent_wit Path.expand(
+                 "../../../../seed/entries/local/r/http/2.0.0/src/wit/http.wit",
+                 __DIR__
+               )
 
   @root Path.expand("../../../..", __DIR__)
 
@@ -85,20 +90,20 @@ defmodule Prima.ComponentFeaturesTest do
 
   test "the pinned validator accepts every refused feature's name, and a shipped component passes",
        %{validator: validator} do
-    bytes = File.read!(@catalyst)
+    bytes = File.read!(@reagent)
     assert ComponentFeatures.check(bytes) == :ok
 
     # An unknown name is a usage error (status 2), never a refusal of the
     # component; each name the check passes is the pinned version's own.
     for flag <- ComponentFeatures.refused() do
       assert {_output, 0} =
-               System.cmd(validator, ["validate", "--features=-" <> flag, @catalyst],
+               System.cmd(validator, ["validate", "--features=-" <> flag, @reagent],
                  env: no_env()
                )
     end
 
     assert {_output, 2} =
-             System.cmd(validator, ["validate", "--features=-no-such-feature", @catalyst],
+             System.cmd(validator, ["validate", "--features=-no-such-feature", @reagent],
                env: no_env(),
                stderr_to_stdout: true
              )
@@ -125,7 +130,7 @@ defmodule Prima.ComponentFeaturesTest do
 
     log =
       capture_log(fn ->
-        assert ComponentFeatures.check(File.read!(@catalyst)) ==
+        assert ComponentFeatures.check(File.read!(@reagent)) ==
                  {:error, :component_validator_unavailable}
       end)
 
@@ -138,7 +143,7 @@ defmodule Prima.ComponentFeaturesTest do
 
     log =
       capture_log(fn ->
-        assert ComponentFeatures.check(File.read!(@catalyst)) ==
+        assert ComponentFeatures.check(File.read!(@reagent)) ==
                  {:error, :component_validator_unavailable}
       end)
 
@@ -148,7 +153,7 @@ defmodule Prima.ComponentFeaturesTest do
   test "a validator that refuses with its own defaults too names the component invalid" do
     {_dir, path} = fake!(fn _dir -> "/usr/bin/cat > /dev/null\nexit 1" end)
     install!(path)
-    bytes = File.read!(@catalyst)
+    bytes = File.read!(@reagent)
 
     capture_log(fn ->
       assert ComponentFeatures.check(bytes) ==
@@ -162,7 +167,7 @@ defmodule Prima.ComponentFeaturesTest do
 
     log =
       capture_log(fn ->
-        assert ComponentFeatures.check(File.read!(@catalyst)) ==
+        assert ComponentFeatures.check(File.read!(@reagent)) ==
                  {:error, :component_validator_unavailable}
       end)
 
@@ -184,7 +189,7 @@ defmodule Prima.ComponentFeaturesTest do
     install!(path)
     System.put_env("CYFR_VALIDATOR_ENV_PROBE", "must-not-leak")
     on_exit(fn -> System.delete_env("CYFR_VALIDATOR_ENV_PROBE") end)
-    bytes = File.read!(@catalyst)
+    bytes = File.read!(@reagent)
 
     assert ComponentFeatures.check(bytes) == :ok
 
@@ -195,6 +200,111 @@ defmodule Prima.ComponentFeaturesTest do
     # In the stand-in's owned directory, the check wrote only its receipt
     # files beside the validator executable.
     assert Enum.sort(File.ls!(dir)) == ["env", "received", "wasm-tools"]
+  end
+
+  describe "wit/1" do
+    @api_wit """
+    package local:greet@0.1.0;
+
+    interface api {
+      /// Greets a city.
+      greet: func(city: string) -> string;
+    }
+
+    world greeter {
+      export api;
+    }
+    """
+
+    test "reads a component's WIT and a folder's, as Prima.JsonForm compares them" do
+      host = File.read!(Path.join(@root, "wit/host.wit"))
+      http = File.read!(@reagent_wit)
+
+      assert {:ok, %{"worlds" => [_root], "packages" => _}} =
+               ComponentFeatures.wit(File.read!(@reagent))
+
+      assert {:ok, %{"worlds" => worlds}} =
+               ComponentFeatures.wit(
+                 {:folder, [{["http.wit"], http}, {["deps", "cyfr-host", "host.wit"], host}]}
+               )
+
+      assert length(worlds) == 2
+
+      assert {:ok, %{"interfaces" => [%{"name" => "api"}]}} =
+               ComponentFeatures.wit({:folder, [{["greet.wit"], @api_wit}]})
+    end
+
+    test "WIT it cannot read, and a folder file outside its rules, are wit_invalid" do
+      capture_log(fn ->
+        assert ComponentFeatures.wit("not a component") == {:error, :wit_invalid}
+
+        assert ComponentFeatures.wit(
+                 {:folder, [{["greet.wit"], "package local:greet;\nworld {"}]}
+               ) ==
+                 {:error, :wit_invalid}
+      end)
+
+      for files <- [
+            [{["..", "greet.wit"], @api_wit}],
+            [{["greet.txt"], @api_wit}],
+            [{[], @api_wit}],
+            [{["greet.wit"], @api_wit}, {["greet.wit"], @api_wit}],
+            :not_a_list
+          ] do
+        assert ComponentFeatures.wit({:folder, files}) == {:error, :wit_invalid}, inspect(files)
+      end
+    end
+
+    test "with no validator installed, it is unavailable" do
+      :persistent_term.erase({ComponentFeatures, :validator})
+
+      log =
+        capture_log(fn ->
+          assert ComponentFeatures.wit({:folder, [{["greet.wit"], @api_wit}]}) ==
+                   {:error, :component_validator_unavailable}
+        end)
+
+      assert log =~ "a WIT folder refused unchecked: no validator is installed"
+    end
+
+    test "a folder is written for its run alone and removed after it" do
+      {dir, path} =
+        fake!(fn dir ->
+          ~s"""
+          echo "$3" > #{dir}/folder
+          /usr/bin/find "$3" -type f | /usr/bin/sort > #{dir}/files
+          /usr/bin/stat -c %a "$3" > #{dir}/mode
+          echo '{"worlds": []}'
+          """
+        end)
+
+      install!(path)
+
+      assert ComponentFeatures.wit(
+               {:folder, [{["greet.wit"], @api_wit}, {["deps", "x", "x.wit"], "package x:x;"}]}
+             ) == {:ok, %{"worlds" => []}}
+
+      folder = dir |> Path.join("folder") |> File.read!() |> String.trim()
+
+      assert File.read!(Path.join(dir, "files")) ==
+               "#{folder}/deps/x/x.wit\n#{folder}/greet.wit\n"
+
+      assert File.read!(Path.join(dir, "mode")) == "700\n"
+      refute File.exists?(folder)
+    end
+
+    test "an answer past its bound is wit_invalid" do
+      {_dir, path} =
+        fake!(fn _dir ->
+          "/usr/bin/cat > /dev/null\n/usr/bin/head -c #{ComponentFeatures.wit_max_bytes() + 1} /dev/zero"
+        end)
+
+      install!(path)
+
+      capture_log(fn ->
+        assert ComponentFeatures.wit(File.read!(@reagent)) == {:error, :wit_invalid}
+      end)
+    end
   end
 
   describe "the shared vectors" do
