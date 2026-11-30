@@ -73,13 +73,13 @@ real path leaves the export, and it removes only the exports it made
 (named for a commit and holding its marker), naming anything else it
 finds there. A `.env` that is tracked in that repository is exported with
 the rest and can enter the builder's cache; the loop's own env file keeps
-it out of the services. The accounts, names and components a loop makes exist
+it out of the services. The accounts, names and entries a loop makes exist
 there alone, and nothing the loop does reaches the public cyfr.run. A
 `mix` boot outside the loop names the public cyfr.run, as a release does,
 unless `.env` names others: the loop is how a developer stays on this
 machine.
-Nothing is seeded: a new athanor's components ship with CYFR, so a fresh
-sign-in pulls nothing, and the Components page pushes into the local
+Nothing is seeded: a new athanor's reagents and tinctures ship with CYFR, so
+a fresh sign-in pulls nothing, and the Compendium page pushes into the local
 registry when that is what you test. Its admin pages are at
 https://cyfr.test/admin; the first administrator is made once at
 `https://cyfr.test/admin/bootstrap?token=<ADMIN_TOKEN>`, the token the
@@ -95,7 +95,7 @@ loop starts it when it is not running and leaves it running when it
 stops, and no worktree's `down` stops it. `docker compose -p cyfr-run-dev
 down` stops it for good and keeps its accounts;
 `docker compose -p cyfr-run-dev down -v` resets it, deleting every
-account, name and component in it.
+account, name and entry in it.
 
 Three things are set once per machine, with administrator rights; the
 loop checks each and never does it, and refuses with the command until it
@@ -166,7 +166,7 @@ that port, which the worktree remembers in
 another address of the stack refuses a slot it disagrees with, by name.
 With an API key made on Prism's API Keys page,
 `CYFR_TOKEN=<key> scripts/dev-stack.sh check` runs a
-component through the worktree's running loop and asserts its answer.
+reagent through the worktree's running loop and asserts its answer.
 
 Aqua answers in its panel once a model provider's key is in the vault, as on
 any install. While a worktree's loop runs, a second start or `down` in the
@@ -182,7 +182,7 @@ same worktree refuses, naming the run that holds it.
   behaviour changes that part's documentation and leaves `ARCHITECTURE.md`
   alone.
 - Keep changes focused and match the surrounding code style.
-- Every component is validated by the pinned `wasm-tools`, which the dev
+- Every reagent is validated by the pinned `wasm-tools`, which the dev
   and test configurations name at `_tools/wasm-tools`, and CYFR refuses to
   start without it: install it once with
   `scripts/wasm-tools.sh install _tools` (`scripts/test-partitioned.sh`
@@ -195,7 +195,7 @@ same worktree refuses, naming the run that holds it.
   before the first `mix assets.deploy` or dev server: neither the deps' precompiled
   NIFs (exqlite's and lazy_html's) nor the tailwind CLI download
   through the deps' own downloads, and the script's header says why.
-- The tests tagged `:requires_rust` build real components with plain
+- The tests tagged `:requires_rust` build real reagents with plain
   Cargo, and the test helpers exclude them where `cargo` is not on `PATH`
   or rustup's default toolchain lacks the `wasm32-wasip2` target
   (`Locus.Builder.toolchain_available?/1`, which the builder's health
@@ -267,7 +267,7 @@ same worktree refuses, naming the run that holds it.
     `go test` of the CLI and of the keeper when a path their workflows
     watch changed, the CYFR app's unit tests (`desktop-js`) when the app,
     the account pages' code it bundles or their shared fixtures changed,
-    the model catalysts' `cargo test`, the runner crate's check and the
+    the shipped reagents' `cargo test`, the runner crate's check and the
     test WASM fixtures' check when their sources changed, and the light self-test of
     every harness script you touched. PostgreSQL, Dialyzer, the apps
     compiled and tested alone (CI's island jobs), the proofs under `tests/`

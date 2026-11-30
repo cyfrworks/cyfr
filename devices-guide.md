@@ -119,7 +119,7 @@ A passkey lives at the account service, whose address is its relying party, so o
 
 Using what was granted and making a grant need only your session. A short list of sensitive changes needs a fresh confirmation every time, for every person:
 
-- entering or rotating a credential, and widening where a credential may go or what a component may read of it (narrowing needs only your session);
+- entering or rotating a credential, and widening where a credential may go or what may read it (narrowing needs only your session);
 - sharing a key, or widening who it is shared with;
 - issuing or rotating a credential that outlives the session: an API key, a webhook secret, or registry push tokens minted under a stored push token;
 - removing a device from that CYFR, or allowing a removed one again;
