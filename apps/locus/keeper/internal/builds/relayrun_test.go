@@ -169,6 +169,18 @@ func (r *relayRun) answer() (Built, error) {
 	return r.built, r.err
 }
 
+// noReplies is how many of the keeper's lines the client said were no
+// reply.
+func (r *relayRun) noReplies() int {
+	n := 0
+	for _, line := range r.client.all() {
+		if strings.Contains(line, "is no reply") {
+			n++
+		}
+	}
+	return n
+}
+
 func (r *relayRun) said() string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -242,13 +254,14 @@ func TestAnUnknownSpawnSettlesTheBuildAsRetiredWithNoExit(t *testing.T) {
 
 // A keeper's lines of the wrong shape are no replies and change nothing:
 // an exit with both a code and a signal, one without its memory, a release
-// naming no spawn; the right exit and release after them are still heard
+// naming no spawn, each refused as it comes, the client saying so once;
+// the right exit and release after them are still heard
 // (keeper_vectors_test.exs:303).
 func TestTheKeepersLinesOfTheWrongShapeAreIgnoredAndTheRightOnesHeard(t *testing.T) {
 	r := startRelayRun(t, tincturePlan(t, 10), time.Now().Add(time.Minute), true, nil)
 	r.relay.Close()
 	one := 1
-	for _, wrong := range []struct {
+	for i, wrong := range []struct {
 		reply any
 		set   map[string]any
 		drop  string
@@ -275,6 +288,12 @@ func TestTheKeepersLinesOfTheWrongShapeAreIgnoredAndTheRightOnesHeard(t *testing
 		}
 		if _, err := r.keeper.Write(append(raw, '\n')); err != nil {
 			t.Fatal(err)
+		}
+		for until := time.Now().Add(10 * time.Second); r.noReplies() <= i; {
+			if time.Now().After(until) {
+				t.Fatalf("the keeper's line %d was taken as a reply; the client's log %q", i, r.client.all())
+			}
+			time.Sleep(10 * time.Millisecond) // sleep-ok: a bounded wait for the client's word on the line
 		}
 	}
 	r.exitedAndReleased(1)
