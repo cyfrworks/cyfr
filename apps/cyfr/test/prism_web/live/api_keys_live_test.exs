@@ -68,8 +68,7 @@ defmodule PrismWeb.ApiKeysLiveTest do
       "the key"
     )
 
-    assert {:ok,
-            %{scope: ["execute", "admin"], tools: ["r:local.ship", "t:local.fetch"]}} =
+    assert {:ok, %{scope: ["execute", "admin"], tools: ["r:local.ship", "t:local.fetch"]}} =
              Sanctum.ApiKey.get(ctx, "narrow")
 
     wait_until(

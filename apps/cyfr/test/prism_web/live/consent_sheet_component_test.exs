@@ -1011,24 +1011,27 @@ defmodule PrismWeb.ConsentSheetComponentTest do
       # A need the reagent reads itself, of two fields: the entry holds
       # one by the same name, and the other under a name of its own.
       {:ok, _} =
-        Compendium.Registry.publish_bytes(local, Cyfr.Test.Guests.wasm(:reagent), %{
-          name: name,
-          version: "0.1.0",
-          description: "A reagent reading two fields",
-          manifest:
-            Jason.encode!(%{
-              "needs" => %{
-                "db" => %{
-                  "type" => "api_key:db.example",
-                  "reason" => "to reach the database",
-                  "fields" => ["DB_USER", "password"],
-                  "required" => true,
-                  "hosts" => ["db.sheet.example"]
-                }
-              },
-              "caps" => %{"egress" => %{"domains" => ["db.sheet.example"]}}
-            })
-        }, unit_files: @wit)
+        Compendium.Registry.publish_bytes(
+          local,
+          Cyfr.Test.Guests.wasm(:reagent),
+          %{
+            name: name,
+            version: "0.1.0",
+            description: "A reagent reading two fields",
+            manifest:
+              Jason.encode!(%{
+                "needs" => %{
+                  "db" => %{
+                    "type" => "api_key:db.example",
+                    "reason" => "to reach the database",
+                    "fields" => ["DB_USER", "password"],
+                    "required" => true,
+                    "hosts" => ["db.sheet.example"]
+                  }
+                },
+                "caps" => %{"egress" => %{"domains" => ["db.sheet.example"]}}
+              })
+          }, unit_files: @wit)
 
       params = %{
         name: "Database login",
@@ -2104,12 +2107,15 @@ defmodule PrismWeb.ConsentSheetComponentTest do
       name = "sheet-cap-#{System.unique_integer([:positive])}"
 
       {:ok, _} =
-        Compendium.Registry.publish_bytes(local, Cyfr.Test.Guests.wasm(:reagent), %{
-          name: name,
-          version: "0.1.0",
-          description: "A reagent that asks for a memory bound",
-          manifest: Jason.encode!(%{"caps" => %{"limits" => %{"max_memory_bytes" => @ask}}})
-        }, unit_files: @wit)
+        Compendium.Registry.publish_bytes(
+          local,
+          Cyfr.Test.Guests.wasm(:reagent),
+          %{
+            name: name,
+            version: "0.1.0",
+            description: "A reagent that asks for a memory bound",
+            manifest: Jason.encode!(%{"caps" => %{"limits" => %{"max_memory_bytes" => @ask}}})
+          }, unit_files: @wit)
 
       context = :sys.get_state(view.pid).socket.assigns.context
       {:ok, grant} = PrismWeb.SystemLayer.grant_prompt(context, "g-cap", "r:local.#{name}")
@@ -2194,10 +2200,13 @@ defmodule PrismWeb.ConsentSheetComponentTest do
       ref = "r:local.#{name}"
 
       {:ok, _} =
-        Compendium.Registry.publish_bytes(local, Cyfr.Test.Guests.wasm(:reagent), %{
-          name: name,
-          version: "0.1.0",
-        }, unit_files: @wit)
+        Compendium.Registry.publish_bytes(
+          local,
+          Cyfr.Test.Guests.wasm(:reagent),
+          %{
+            name: name,
+            version: "0.1.0"
+          }, unit_files: @wit)
 
       for name <- ["regrantsrv", "gonesrv"] do
         {:ok, _server} =
@@ -2329,12 +2338,15 @@ defmodule PrismWeb.ConsentSheetComponentTest do
       caps = %{"egress" => %{"domains" => ["api.egress.example", "cdn.egress.example"]}}
 
       {:ok, _} =
-        Compendium.Registry.publish_bytes(local, Cyfr.Test.Guests.wasm(:reagent), %{
-          name: name,
-          version: "0.1.0",
-          description: "A reagent that names egress",
-          manifest: Jason.encode!(%{"caps" => caps})
-        }, unit_files: @wit)
+        Compendium.Registry.publish_bytes(
+          local,
+          Cyfr.Test.Guests.wasm(:reagent),
+          %{
+            name: name,
+            version: "0.1.0",
+            description: "A reagent that names egress",
+            manifest: Jason.encode!(%{"caps" => caps})
+          }, unit_files: @wit)
 
       context = :sys.get_state(view.pid).socket.assigns.context
       node = "r:local.#{name}"
@@ -2481,29 +2493,32 @@ defmodule PrismWeb.ConsentSheetComponentTest do
       name = "sheet-shared-#{System.unique_integer([:positive])}"
 
       {:ok, _} =
-        Compendium.Registry.publish_bytes(local, Cyfr.Test.Guests.wasm(:reagent), %{
-          name: name,
-          version: "0.1.0",
-          description: "A reagent calling the model with a key CYFR attaches",
-          manifest:
-            Jason.encode!(%{
-              "needs" => %{
-                "api_key" => %{
-                  "type" => "api_key:openai.com",
-                  "reason" => "to call the model",
-                  "fields" => ["OPENAI_API_KEY"],
-                  "required" => true,
-                  "hosts" => ["api.openai.com"],
-                  "attach" => %{
-                    "in" => "header",
-                    "name" => "Authorization",
-                    "template" => "Bearer {value}"
+        Compendium.Registry.publish_bytes(
+          local,
+          Cyfr.Test.Guests.wasm(:reagent),
+          %{
+            name: name,
+            version: "0.1.0",
+            description: "A reagent calling the model with a key CYFR attaches",
+            manifest:
+              Jason.encode!(%{
+                "needs" => %{
+                  "api_key" => %{
+                    "type" => "api_key:openai.com",
+                    "reason" => "to call the model",
+                    "fields" => ["OPENAI_API_KEY"],
+                    "required" => true,
+                    "hosts" => ["api.openai.com"],
+                    "attach" => %{
+                      "in" => "header",
+                      "name" => "Authorization",
+                      "template" => "Bearer {value}"
+                    }
                   }
-                }
-              },
-              "caps" => %{"egress" => %{"domains" => ["api.openai.com"], "methods" => ["POST"]}}
-            })
-        }, unit_files: @wit)
+                },
+                "caps" => %{"egress" => %{"domains" => ["api.openai.com"], "methods" => ["POST"]}}
+              })
+          }, unit_files: @wit)
 
       context = :sys.get_state(view.pid).socket.assigns.context
       node = "r:local.#{name}"

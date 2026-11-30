@@ -585,24 +585,27 @@ defmodule PrismWeb.SystemLayerTest do
     name = "layer-needs-key-#{System.unique_integer([:positive])}"
 
     {:ok, _} =
-      Compendium.Registry.publish_bytes(local, Cyfr.Test.Guests.wasm(:reagent), %{
-        name: name,
-        version: "0.1.0",
-        description: "A reagent that needs a key",
-        manifest:
-          Jason.encode!(%{
-            "needs" => %{
-              "api_key" => %{
-                "type" => "api_key:layer.test",
-                "reason" => "to call the service with your key",
-                "fields" => ["LAYER_API_KEY"],
-                "required" => true,
-                "hosts" => ["api.example.com"]
-              }
-            },
-            "caps" => %{"egress" => %{"domains" => ["api.example.com"]}}
-          })
-      }, unit_files: @wit)
+      Compendium.Registry.publish_bytes(
+        local,
+        Cyfr.Test.Guests.wasm(:reagent),
+        %{
+          name: name,
+          version: "0.1.0",
+          description: "A reagent that needs a key",
+          manifest:
+            Jason.encode!(%{
+              "needs" => %{
+                "api_key" => %{
+                  "type" => "api_key:layer.test",
+                  "reason" => "to call the service with your key",
+                  "fields" => ["LAYER_API_KEY"],
+                  "required" => true,
+                  "hosts" => ["api.example.com"]
+                }
+              },
+              "caps" => %{"egress" => %{"domains" => ["api.example.com"]}}
+            })
+        }, unit_files: @wit)
 
     # The provider the need names; the reagent reads its key itself, so
     # the entry is disclosed.
@@ -644,20 +647,23 @@ defmodule PrismWeb.SystemLayerTest do
 
   defp publish_asking!(local, name, version, domains) do
     {:ok, _} =
-      Compendium.Registry.publish_bytes(local, Cyfr.Test.Guests.wasm(:reagent), %{
-        name: name,
-        version: version,
-        description: "A reagent that asks for more",
-        manifest:
-          Jason.encode!(%{
-            "caps" => %{
-              "egress" => %{"domains" => domains, "methods" => ["GET"]},
-              "storage" => %{"paths" => ["data/layer/"], "actions" => ["read", "write"]},
-              "tools" => ["*"],
-              "limits" => %{"timeout" => "30s"}
-            }
-          })
-      }, unit_files: @wit)
+      Compendium.Registry.publish_bytes(
+        local,
+        Cyfr.Test.Guests.wasm(:reagent),
+        %{
+          name: name,
+          version: version,
+          description: "A reagent that asks for more",
+          manifest:
+            Jason.encode!(%{
+              "caps" => %{
+                "egress" => %{"domains" => domains, "methods" => ["GET"]},
+                "storage" => %{"paths" => ["data/layer/"], "actions" => ["read", "write"]},
+                "tools" => ["*"],
+                "limits" => %{"timeout" => "30s"}
+              }
+            })
+        }, unit_files: @wit)
   end
 
   defp head!(local, name_ref) do
@@ -1096,12 +1102,15 @@ defmodule PrismWeb.SystemLayerTest do
   # A reagent in the person's athanor with `manifest`, as `ref`.
   defp publish_reagent!(local, name, manifest) do
     {:ok, _} =
-      Compendium.Registry.publish_bytes(local, Cyfr.Test.Guests.wasm(:reagent), %{
-        name: name,
-        version: "0.1.0",
-        description: "A reagent of the layer's tests",
-        manifest: Jason.encode!(manifest)
-      }, unit_files: @wit)
+      Compendium.Registry.publish_bytes(
+        local,
+        Cyfr.Test.Guests.wasm(:reagent),
+        %{
+          name: name,
+          version: "0.1.0",
+          description: "A reagent of the layer's tests",
+          manifest: Jason.encode!(manifest)
+        }, unit_files: @wit)
 
     "r:local.#{name}"
   end
@@ -2386,34 +2395,37 @@ defmodule PrismWeb.SystemLayerTest do
     # its key is for the hosts of `caps`' egress domains.
     defp asking_caps!(local, name, version, caps, extra \\ %{}) do
       {:ok, _} =
-        Compendium.Registry.publish_bytes(local, Cyfr.Test.Guests.wasm(:reagent), %{
-          name: name,
-          version: version,
-          description: "A reagent asking for methods",
-          manifest:
-            Jason.encode!(
-              Map.merge(
-                %{
-                  "needs" => %{
-                    "api_key" => %{
-                      "type" => "api_key:regrant.test",
-                      "reason" => "to reach the regrant service",
-                      "fields" => ["REGRANT_KEY"],
-                      "required" => true,
-                      "attach" => %{
-                        "in" => "header",
-                        "name" => "x-api-key",
-                        "template" => "{value}"
-                      },
-                      "hosts" => caps["egress"]["domains"]
-                    }
+        Compendium.Registry.publish_bytes(
+          local,
+          Cyfr.Test.Guests.wasm(:reagent),
+          %{
+            name: name,
+            version: version,
+            description: "A reagent asking for methods",
+            manifest:
+              Jason.encode!(
+                Map.merge(
+                  %{
+                    "needs" => %{
+                      "api_key" => %{
+                        "type" => "api_key:regrant.test",
+                        "reason" => "to reach the regrant service",
+                        "fields" => ["REGRANT_KEY"],
+                        "required" => true,
+                        "attach" => %{
+                          "in" => "header",
+                          "name" => "x-api-key",
+                          "template" => "{value}"
+                        },
+                        "hosts" => caps["egress"]["domains"]
+                      }
+                    },
+                    "caps" => caps
                   },
-                  "caps" => caps
-                },
-                extra
+                  extra
+                )
               )
-            )
-        }, unit_files: @wit)
+          }, unit_files: @wit)
 
       "r:local.#{name}"
     end
@@ -2693,17 +2705,20 @@ defmodule PrismWeb.SystemLayerTest do
       dep = "r:local.layer-added-dep-#{n}"
 
       {:ok, _} =
-        Compendium.Registry.publish_bytes(local, @wasm, %{
-          name: "layer-added-dep-#{n}",
-          version: "0.1.0",
-          description: "A dependency a release adds",
-          manifest:
-            Jason.encode!(%{
-              "caps" => %{
-                "egress" => %{"domains" => ["api.dep.example"], "methods" => ~w(GET DELETE)}
-              }
-            })
-        }, unit_files: @wit)
+        Compendium.Registry.publish_bytes(
+          local,
+          @wasm,
+          %{
+            name: "layer-added-dep-#{n}",
+            version: "0.1.0",
+            description: "A dependency a release adds",
+            manifest:
+              Jason.encode!(%{
+                "caps" => %{
+                  "egress" => %{"domains" => ["api.dep.example"], "methods" => ~w(GET DELETE)}
+                }
+              })
+          }, unit_files: @wit)
 
       name = "layer-adding-#{n}"
       caps = %{"egress" => %{"domains" => ["api.regrant.example"], "methods" => ~w(GET POST)}}
@@ -2774,17 +2789,23 @@ defmodule PrismWeb.SystemLayerTest do
       # The dependency's release asks for PATCH too: it opens off, and is
       # listed under the dependency, never as the app's own.
       {:ok, _} =
-        Compendium.Registry.publish_bytes(local, @wasm, %{
-          name: "layer-added-dep-#{n}",
-          version: "0.2.0",
-          description: "A dependency a release adds",
-          manifest:
-            Jason.encode!(%{
-              "caps" => %{
-                "egress" => %{"domains" => ["api.dep.example"], "methods" => ~w(GET DELETE PATCH)}
-              }
-            })
-        }, unit_files: @wit)
+        Compendium.Registry.publish_bytes(
+          local,
+          @wasm,
+          %{
+            name: "layer-added-dep-#{n}",
+            version: "0.2.0",
+            description: "A dependency a release adds",
+            manifest:
+              Jason.encode!(%{
+                "caps" => %{
+                  "egress" => %{
+                    "domains" => ["api.dep.example"],
+                    "methods" => ~w(GET DELETE PATCH)
+                  }
+                }
+              })
+          }, unit_files: @wit)
 
       {:ok, grant} = PrismWeb.SystemLayer.grant_prompt(view_context(view), "g-patch", app)
       assert grant.subject.decisions["subset"] == %{app => get_only, dep => get_only}
@@ -2982,43 +3003,46 @@ defmodule PrismWeb.SystemLayerTest do
       attach = fn header -> %{"in" => "header", "name" => header, "template" => "{value}"} end
 
       {:ok, _} =
-        Compendium.Registry.publish_bytes(local, Cyfr.Test.Guests.wasm(:reagent), %{
-          name: name,
-          version: version,
-          description: "a reagent with a key to connect",
-          manifest:
-            Jason.encode!(
-              Map.merge(
-                %{
-                  "needs" => %{
-                    "api_key" => %{
-                      "type" => "api_key:regrant.test",
-                      "reason" => "to reach the regrant service",
-                      "fields" => ["REGRANT_KEY"],
-                      "required" => true,
-                      "attach" => attach.("x-api-key"),
-                      "hosts" => ["api.regrant.example"]
+        Compendium.Registry.publish_bytes(
+          local,
+          Cyfr.Test.Guests.wasm(:reagent),
+          %{
+            name: name,
+            version: version,
+            description: "a reagent with a key to connect",
+            manifest:
+              Jason.encode!(
+                Map.merge(
+                  %{
+                    "needs" => %{
+                      "api_key" => %{
+                        "type" => "api_key:regrant.test",
+                        "reason" => "to reach the regrant service",
+                        "fields" => ["REGRANT_KEY"],
+                        "required" => true,
+                        "attach" => attach.("x-api-key"),
+                        "hosts" => ["api.regrant.example"]
+                      },
+                      "other_key" => %{
+                        "type" => "api_key:other3.test",
+                        "reason" => "to reach the other service",
+                        "fields" => ["OTHER_KEY"],
+                        "required" => false,
+                        "attach" => attach.("x-other-key"),
+                        "hosts" => ["api.other3.example"]
+                      }
                     },
-                    "other_key" => %{
-                      "type" => "api_key:other3.test",
-                      "reason" => "to reach the other service",
-                      "fields" => ["OTHER_KEY"],
-                      "required" => false,
-                      "attach" => attach.("x-other-key"),
-                      "hosts" => ["api.other3.example"]
+                    "caps" => %{
+                      "egress" => %{
+                        "domains" => ["api.regrant.example", "api.other3.example"],
+                        "methods" => methods
+                      }
                     }
                   },
-                  "caps" => %{
-                    "egress" => %{
-                      "domains" => ["api.regrant.example", "api.other3.example"],
-                      "methods" => methods
-                    }
-                  }
-                },
-                extra
+                  extra
+                )
               )
-            )
-        }, unit_files: @wit)
+          }, unit_files: @wit)
 
       "r:local.#{name}"
     end
@@ -3107,17 +3131,20 @@ defmodule PrismWeb.SystemLayerTest do
       dep = "r:local.connect-dep-#{n}"
 
       {:ok, _} =
-        Compendium.Registry.publish_bytes(local, @wasm, %{
-          name: "connect-dep-#{n}",
-          version: "0.1.0",
-          description: "a dependency a release adds",
-          manifest:
-            Jason.encode!(%{
-              "caps" => %{
-                "egress" => %{"domains" => ["api.dep.example"], "methods" => ~w(GET DELETE)}
-              }
-            })
-        }, unit_files: @wit)
+        Compendium.Registry.publish_bytes(
+          local,
+          @wasm,
+          %{
+            name: "connect-dep-#{n}",
+            version: "0.1.0",
+            description: "a dependency a release adds",
+            manifest:
+              Jason.encode!(%{
+                "caps" => %{
+                  "egress" => %{"domains" => ["api.dep.example"], "methods" => ~w(GET DELETE)}
+                }
+              })
+          }, unit_files: @wit)
 
       name = "connect-src-#{n}"
       app = connectable!(local, name, "0.1.0", ~w(GET POST))
@@ -3184,17 +3211,20 @@ defmodule PrismWeb.SystemLayerTest do
       dep = "r:local.moved-dep-#{n}"
 
       {:ok, _} =
-        Compendium.Registry.publish_bytes(local, @wasm, %{
-          name: "moved-dep-#{n}",
-          version: "0.1.0",
-          description: "a dependency a release adds",
-          manifest:
-            Jason.encode!(%{
-              "caps" => %{
-                "egress" => %{"domains" => ["api.dep.example"], "methods" => ~w(GET DELETE)}
-              }
-            })
-        }, unit_files: @wit)
+        Compendium.Registry.publish_bytes(
+          local,
+          @wasm,
+          %{
+            name: "moved-dep-#{n}",
+            version: "0.1.0",
+            description: "a dependency a release adds",
+            manifest:
+              Jason.encode!(%{
+                "caps" => %{
+                  "egress" => %{"domains" => ["api.dep.example"], "methods" => ~w(GET DELETE)}
+                }
+              })
+          }, unit_files: @wit)
 
       caps = %{"egress" => %{"domains" => ["api.regrant.example"], "methods" => ~w(GET POST)}}
       app = asking_caps!(local, "moved-src-#{n}", "0.1.0", caps)
@@ -3504,17 +3534,20 @@ defmodule PrismWeb.SystemLayerTest do
       dep = "r:local.h8-dep-#{n}"
 
       {:ok, _} =
-        Compendium.Registry.publish_bytes(local, @wasm, %{
-          name: "h8-dep-#{n}",
-          version: "0.1.0",
-          description: "a held dependency",
-          manifest:
-            Jason.encode!(%{
-              "caps" => %{
-                "egress" => %{"domains" => ["api.dep.example"], "methods" => ~w(GET DELETE)}
-              }
-            })
-        }, unit_files: @wit)
+        Compendium.Registry.publish_bytes(
+          local,
+          @wasm,
+          %{
+            name: "h8-dep-#{n}",
+            version: "0.1.0",
+            description: "a held dependency",
+            manifest:
+              Jason.encode!(%{
+                "caps" => %{
+                  "egress" => %{"domains" => ["api.dep.example"], "methods" => ~w(GET DELETE)}
+                }
+              })
+          }, unit_files: @wit)
 
       app =
         asking_caps!(
@@ -3771,15 +3804,18 @@ defmodule PrismWeb.SystemLayerTest do
       ref = "r:local.#{caller}"
 
       {:ok, _} =
-        Compendium.Registry.publish_bytes(local, Cyfr.Test.Guests.wasm(:reagent), %{
-          name: caller,
-          version: "1.0.0",
-          manifest:
-            Jason.encode!(%{
-              "caps" => %{"tools" => ["execution.run"]},
-              "dependencies" => %{"static" => [%{"ref" => "#{dep}:0.1.0"}]}
-            })
-        }, unit_files: @wit)
+        Compendium.Registry.publish_bytes(
+          local,
+          Cyfr.Test.Guests.wasm(:reagent),
+          %{
+            name: caller,
+            version: "1.0.0",
+            manifest:
+              Jason.encode!(%{
+                "caps" => %{"tools" => ["execution.run"]},
+                "dependencies" => %{"static" => [%{"ref" => "#{dep}:0.1.0"}]}
+              })
+          }, unit_files: @wit)
 
       {:ok, _} = commit_with!(local, ref, %{subset: %{dep => %{"egress" => %{"methods" => []}}}})
 
@@ -5956,11 +5992,14 @@ defmodule PrismWeb.SystemLayerTest do
       wasm = Cyfr.Test.Guests.wasm(:reagent)
 
       {:ok, _} =
-        Compendium.Registry.publish_bytes(local, wasm, %{
-          name: "hook-layer-target",
-          version: "0.1.0",
-          description: "webhook target"
-        }, unit_files: @wit)
+        Compendium.Registry.publish_bytes(
+          local,
+          wasm,
+          %{
+            name: "hook-layer-target",
+            version: "0.1.0",
+            description: "webhook target"
+          }, unit_files: @wit)
 
       ref = "r:local.hook-layer-target"
       profile_id = Sanctum.Test.ConsentFixtures.bindable_profile(local, ref)
@@ -6111,8 +6150,7 @@ defmodule PrismWeb.SystemLayerTest do
              put_in(valid.subject.preview["operation"], "schedule.delete")},
             {"a preview that is not one", put_in(valid.subject.preview, %{"operation" => "x"})},
             {"an asker without its reference", put_in(valid.subject.asker, %{name: "Planner"})},
-            {"an asker naming a reagent",
-             put_in(valid.subject.asker.ref, "r:local.markets")},
+            {"an asker naming a reagent", put_in(valid.subject.asker.ref, "r:local.markets")},
             {"a field of its own", put_in(valid.subject[:label], "Rename it")},
             {"no request", %{valid | subject: Map.delete(valid.subject, :request)}},
             {"a request that is no request id", put_in(valid.subject.request, "sch_1")}

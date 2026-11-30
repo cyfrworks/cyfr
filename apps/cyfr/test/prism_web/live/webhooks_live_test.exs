@@ -42,11 +42,14 @@ defmodule PrismWeb.WebhooksLiveTest do
       wasm = Cyfr.Test.Guests.wasm(:reagent)
 
       {:ok, _} =
-        Compendium.Registry.publish_bytes(ctx, wasm, %{
-          name: "hook-target",
-          version: "0.1.0",
-          description: "webhook target"
-        }, unit_files: @wit)
+        Compendium.Registry.publish_bytes(
+          ctx,
+          wasm,
+          %{
+            name: "hook-target",
+            version: "0.1.0",
+            description: "webhook target"
+          }, unit_files: @wit)
 
       profile_id = Sanctum.Test.ConsentFixtures.bindable_profile(ctx, "r:local.hook-target")
 
@@ -221,11 +224,14 @@ defmodule PrismWeb.WebhooksLiveTest do
       }
 
       {:ok, _} =
-        Compendium.Registry.publish_bytes(ctx, Cyfr.Test.Guests.wasm(:reagent), %{
-          name: "listed-target",
-          version: "0.1.0",
-          description: "webhook target"
-        }, unit_files: @wit)
+        Compendium.Registry.publish_bytes(
+          ctx,
+          Cyfr.Test.Guests.wasm(:reagent),
+          %{
+            name: "listed-target",
+            version: "0.1.0",
+            description: "webhook target"
+          }, unit_files: @wit)
 
       profile_id =
         Sanctum.Test.ConsentFixtures.bindable_profile(ctx, "r:local.listed-target")

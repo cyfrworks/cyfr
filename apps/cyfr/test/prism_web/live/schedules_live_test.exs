@@ -15,11 +15,14 @@ defmodule PrismWeb.SchedulesLiveTest do
     wasm = Cyfr.Test.Guests.wasm(:reagent)
 
     {:ok, _} =
-      Compendium.Registry.publish_bytes(ctx, wasm, %{
-        name: "schedule-target",
-        version: "0.1.0",
-        description: "Schedule target"
-      }, unit_files: @wit)
+      Compendium.Registry.publish_bytes(
+        ctx,
+        wasm,
+        %{
+          name: "schedule-target",
+          version: "0.1.0",
+          description: "Schedule target"
+        }, unit_files: @wit)
 
     profile_id =
       Sanctum.Test.ConsentFixtures.bindable_profile(ctx, "r:local.schedule-target")
@@ -65,10 +68,10 @@ defmodule PrismWeb.SchedulesLiveTest do
 
   test "creation binds the explicitly entered profile and holds the call document, its values kept",
        %{
-    view: view,
-    ctx: ctx,
-    params: params
-  } do
+         view: view,
+         ctx: ctx,
+         params: params
+       } do
     assert has_element?(view, "input[name=profile_id][required]")
     render_submit(view, "create", params)
 
@@ -76,7 +79,12 @@ defmodule PrismWeb.SchedulesLiveTest do
              Arca.CronSchedule.get_by_id_or_name(Sanctum.Context.actor(ctx), params["name"])
 
     assert schedule.profile_id == params["profile_id"]
-    assert Jason.decode!(schedule.input) == %{"function" => "api#run", "args" => %{"trap" => false}}
+
+    assert Jason.decode!(schedule.input) == %{
+             "function" => "api#run",
+             "args" => %{"trap" => false}
+           }
+
     refute :sys.get_state(view.pid).socket.assigns.show_create
   end
 
@@ -617,11 +625,14 @@ defmodule PrismWeb.SchedulesLiveTest do
       before = made!(view, ctx, params)
 
       {:ok, _} =
-        Compendium.Registry.publish_bytes(ctx, Cyfr.Test.Guests.wasm(:reagent), %{
-          name: "other-target",
-          version: "0.1.0",
-          description: "Another target"
-        }, unit_files: @wit)
+        Compendium.Registry.publish_bytes(
+          ctx,
+          Cyfr.Test.Guests.wasm(:reagent),
+          %{
+            name: "other-target",
+            version: "0.1.0",
+            description: "Another target"
+          }, unit_files: @wit)
 
       other_profile =
         Sanctum.Test.ConsentFixtures.bindable_profile(ctx, "r:local.other-target")
@@ -650,11 +661,14 @@ defmodule PrismWeb.SchedulesLiveTest do
       before = made!(view, ctx, params)
 
       {:ok, _} =
-        Compendium.Registry.publish_bytes(ctx, Cyfr.Test.Guests.wasm(:reagent), %{
-          name: "uncovered",
-          version: "0.1.0",
-          description: "No grant covers it"
-        }, unit_files: @wit)
+        Compendium.Registry.publish_bytes(
+          ctx,
+          Cyfr.Test.Guests.wasm(:reagent),
+          %{
+            name: "uncovered",
+            version: "0.1.0",
+            description: "No grant covers it"
+          }, unit_files: @wit)
 
       edit!(view, before.id)
       repoint = %{params | "reference" => "r:local.uncovered:0.1.0"}
@@ -806,11 +820,14 @@ defmodule PrismWeb.SchedulesLiveTest do
       edit!(view, opened.id)
 
       {:ok, _} =
-        Compendium.Registry.publish_bytes(ctx, Cyfr.Test.Guests.wasm(:reagent), %{
-          name: "replacement",
-          version: "0.1.0",
-          description: "Another target"
-        }, unit_files: @wit)
+        Compendium.Registry.publish_bytes(
+          ctx,
+          Cyfr.Test.Guests.wasm(:reagent),
+          %{
+            name: "replacement",
+            version: "0.1.0",
+            description: "Another target"
+          }, unit_files: @wit)
 
       profile = Sanctum.Test.ConsentFixtures.bindable_profile(ctx, "r:local.replacement")
 

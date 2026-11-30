@@ -30,7 +30,8 @@ defmodule PrismWeb.OpsTest do
   describe "read_call/2" do
     test "reads a function and its arguments into a call document" do
       assert Ops.read_call("api#forecast", ~s({"city": "Lisbon", "days": 2.5})) ==
-               {:ok, %{"function" => "api#forecast", "args" => %{"city" => "Lisbon", "days" => 2.5}}}
+               {:ok,
+                %{"function" => "api#forecast", "args" => %{"city" => "Lisbon", "days" => 2.5}}}
 
       assert Ops.read_call("model:chat/chat@1.0.0#chat", "  ") ==
                {:ok, %{"function" => "model:chat/chat@1.0.0#chat", "args" => %{}}}
@@ -46,7 +47,9 @@ defmodule PrismWeb.OpsTest do
 
     test "refuses text that is not JSON, anything but an object, and a name that is not a function" do
       assert Ops.read_call("api#run", "{oops") == {:error, "The arguments are not valid JSON."}
-      assert {:error, "The arguments must be a JSON object" <> _} = Ops.read_call("api#run", "[1]")
+
+      assert {:error, "The arguments must be a JSON object" <> _} =
+               Ops.read_call("api#run", "[1]")
 
       assert Ops.read_call("not a function", "{}") ==
                {:error, "Choose one of the reagent's functions to run."}

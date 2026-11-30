@@ -105,8 +105,7 @@ defmodule PrismWeb.RegistryLiveTest do
     {view, _html} = mount_athanor(conn, "/registry")
     render_async(view, 5_000)
 
-    assert_receive {:registry_request,
-                    %{method: "GET", path: "/v1/entries?namespace=acme.dev"}},
+    assert_receive {:registry_request, %{method: "GET", path: "/v1/entries?namespace=acme.dev"}},
                    5_000
   end
 
