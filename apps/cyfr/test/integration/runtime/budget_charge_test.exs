@@ -194,12 +194,91 @@ defmodule Cyfr.BudgetChargeTest do
     end
   end
 
+  test "a step's decision says whether it took a slot: a child's did, a root edge's did not",
+       %{ctx: ctx, authority: authority} do
+    for guest_fn <- [:call, :spawn] do
+      assert {:ok, %{charged?: true}} =
+               Opus.Admission.step_invoke(authority, Probe.probe_ref(), nil,
+                 ctx: Sanctum.Context.enter_guest(ctx),
+                 guest_fn: guest_fn
+               )
+
+      assert in_flight(authority) == 1
+      :ok = Sanctum.Authority.release_invoke(authority)
+    end
+
+    node = page!(ctx, 2)
+
+    assert {:ok, %{decision: %{charged?: false, authority: edge}}} =
+             Opus.Admission.root_edge(ctx, node, Probe.probe_ref(), route: :protected)
+
+    assert in_flight(edge) == 0
+  end
+
+  test "a root edge whose target does not resolve releases nothing",
+       %{ctx: ctx, authority: authority} do
+    test = self()
+    missing = "reagent:local.budget-missing"
+    node = page!(ctx, 2, %{missing => %{}})
+    budget = Budget.new(2)
+
+    # Another holder keeps one slot of the budget the root edge runs under.
+    holder =
+      spawn(fn ->
+        :ok = Sanctum.Authority.guarded_acquire_invoke(%{authority | budget: budget})
+        send(test, :held)
+
+        receive do
+          :never -> :ok
+        end
+      end)
+
+    assert_receive :held
+
+    assert {:error, {:setup_required, %{reason: :unresolvable_target}}} =
+             Opus.run_root_edge(ctx, node, "#{missing}:0.1.0", %{},
+               route: :protected,
+               budget_id: budget.id
+             )
+
+    assert in_flight(budget) == 1
+
+    Process.exit(holder, :kill)
+    wait_until(fn -> in_flight(budget) == 0 end)
+  end
+
   # A page whose consent gives its root a budget of `cap`, and its
   # dependency, the nested probe, run through the page's route
   # (`Opus.run_root_edge/5`) by a scripted worker that holds it once it
   # attached. Answers the dependency's attempt as its runner holds it, the
   # root's budget as its reservation names it, and the run's task.
   defp run_root_edge!(ctx, cap) do
+    node = page!(ctx, cap)
+
+    start_supervised!(
+      {ScriptedWorker,
+       ref: [Probe.probe_ref()], script: [{:hold, self()}, {:output, %{"done" => true}}]}
+    )
+
+    task =
+      Task.async(fn ->
+        Opus.run_root_edge(ctx, node, Probe.probe_ref(), %{}, route: :protected)
+      end)
+
+    assert_receive {:scripted_probe, player, root_id}, 30_000
+    Process.put({:player, root_id}, player)
+
+    reservation =
+      Arca.Repo.get_by!(Arca.Schemas.BudgetReservation, root_execution_id: root_id)
+
+    assert reservation.cap == cap
+
+    {FormulaHost.current!(ctx.athanor_id, root_id), Budget.new(cap, reservation.id), task}
+  end
+
+  # A published page whose consent gives its root a budget of `cap`, with
+  # `edges` its consented invoke targets. Answers its reference.
+  defp page!(ctx, cap, edges \\ %{}) do
     name = "budget-page-#{System.unique_integer([:positive])}"
     node = "reagent:local.#{name}"
 
@@ -223,7 +302,13 @@ defmodule Cyfr.BudgetChargeTest do
     policy =
       Jason.encode!(%{
         "canonical" => "jcs-1",
-        "nodes" => %{node => %{"limits" => limits, "edges" => %{"@ingress" => %{}}}}
+        "nodes" =>
+          Map.merge(
+            Map.new(edges, fn {target, _edge} ->
+              {target, %{"limits" => limits, "edges" => %{}}}
+            end),
+            %{node => %{"limits" => limits, "edges" => Map.merge(%{"@ingress" => %{}}, edges)}}
+          )
       })
 
     :ok =
@@ -244,25 +329,7 @@ defmodule Cyfr.BudgetChargeTest do
         }
       )
 
-    start_supervised!(
-      {ScriptedWorker,
-       ref: [Probe.probe_ref()], script: [{:hold, self()}, {:output, %{"done" => true}}]}
-    )
-
-    task =
-      Task.async(fn ->
-        Opus.run_root_edge(ctx, node, Probe.probe_ref(), %{}, route: :protected)
-      end)
-
-    assert_receive {:scripted_probe, player, root_id}, 30_000
-    Process.put({:player, root_id}, player)
-
-    reservation =
-      Arca.Repo.get_by!(Arca.Schemas.BudgetReservation, root_execution_id: root_id)
-
-    assert reservation.cap == cap
-
-    {FormulaHost.current!(ctx.athanor_id, root_id), Budget.new(cap, reservation.id), task}
+    node
   end
 
   # The held dependency let go: it answers, and the root settles.

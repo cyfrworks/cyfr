@@ -231,14 +231,13 @@ defmodule Opus do
     with :ok <- Sanctum.ApiKey.admit_tool(ctx, {:component, source_ref}),
          {:ok, %{root: root, decision: decision}} <-
            Admission.root_edge(ctx, source_ref, reference, opts) do
-      # The dependency runs as the root: it holds no slot of its own
-      # budget (`Opus.Admission.root_edge/4`).
+      # The dependency runs as the root: its decision holds no slot of its
+      # own budget (`Opus.Admission.root_edge/4`).
       dispatch_child(
         decision,
         input,
         Keyword.merge(opts, ctx: ctx, activation_stamp: root.stamp, profile_id: root.profile.id),
-        &Dispatch.run/4,
-        false
+        &Dispatch.run/4
       )
     end
   end
@@ -528,20 +527,20 @@ defmodule Opus do
   defp admitted_connection(_caller, _child), do: nil
 
   # A stepped invocation (`Opus.Admission.step_invoke/4`) run
-  # under its child authority by `dispatch`. A charged step takes its
-  # charge row and holds its invoke-budget slot under the guard until the
-  # child's attempt takes both over; a root edge's step charged nothing,
-  # so it holds nothing.
+  # under its child authority by `dispatch`. A decision whose step took a
+  # slot (`charged?`) takes its charge row and holds the slot under the
+  # guard until the child's attempt takes both over; a root edge's took
+  # none, so it holds and releases nothing.
   #
   # A bound target that no longer resolves is `setup_required`: the consent
   # names a dependency the installed world cannot satisfy. An unresolvable
   # unbound target proceeds to admission and is refused there.
-  defp dispatch_child(decision, input, opts, dispatch, charged? \\ true) do
+  defp dispatch_child(decision, input, opts, dispatch) do
     ctx = Keyword.fetch!(opts, :ctx)
 
-    with :ok <- take_charge(decision, opts, charged?) do
+    with :ok <- take_charge(decision, opts) do
       if decision.bound? and is_nil(decision.component) do
-        if charged? do
+        if decision.charged? do
           Sanctum.Authority.release_invoke(decision.authority)
           Charge.give_back(decision.authority, opts)
         end
@@ -555,18 +554,17 @@ defmodule Opus do
             reason: :unresolvable_target
           }}}
       else
-        dispatch.(ctx, decision.reference, input, dispatch_opts(decision, opts, charged?))
+        dispatch.(ctx, decision.reference, input, dispatch_opts(decision, opts))
       end
     end
   end
 
-  defp take_charge(_decision, _opts, false), do: :ok
-
   # The step took the slot guarded, so this process holds it from that
   # instant (`Sanctum.Authority.step/4`).
-  defp take_charge(decision, opts, true), do: Charge.take(decision.authority, opts)
+  defp take_charge(%{charged?: false}, _opts), do: :ok
+  defp take_charge(%{charged?: true} = decision, opts), do: Charge.take(decision.authority, opts)
 
-  defp dispatch_opts(decision, opts, charged?) do
+  defp dispatch_opts(decision, opts) do
     [authority: decision.authority]
     |> put(:parent_execution_id, Keyword.get(opts, :parent_execution_id))
     |> put(:root_execution_id, Keyword.get(opts, :root_execution_id))
@@ -591,7 +589,7 @@ defmodule Opus do
     |> put(:step, step_of(opts))
     |> put(:step_spans, Keyword.get(opts, :step_spans))
     |> put(:envelope, Keyword.get(opts, :envelope) == true || nil)
-    |> put(:held_invoke, charged? || nil)
+    |> put(:held_invoke, decision.charged? || nil)
     |> put(:runner, Keyword.get(opts, :runner))
     |> put(:parent_deadline, Keyword.get(opts, :parent_deadline))
     |> put(:service_id, Keyword.get(opts, :service_id))

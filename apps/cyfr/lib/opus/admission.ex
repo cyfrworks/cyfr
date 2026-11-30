@@ -45,13 +45,18 @@ defmodule Opus.Admission do
   alias Opus.{Record, Telemetry}
   alias Sanctum.Context
 
-  @typedoc "The decision produced for one in-chain invocation."
+  @typedoc """
+  The decision produced for one in-chain invocation. `charged?` says
+  whether its step took a slot of the root's budget, which the caller
+  holds and must release; a root edge's step takes none.
+  """
   @type child_decision :: %{
           authority: Authority.t(),
           component: map() | nil,
           reference: String.t(),
           need: String.t() | nil,
-          bound?: boolean()
+          bound?: boolean(),
+          charged?: boolean()
         }
 
   @typedoc "A loaded root: its authority, the activation stamp the loader verified and the profile selected."
@@ -199,10 +204,11 @@ defmodule Opus.Admission do
   holds that account's binding, or the edge's default for nil (the
   default), and an account the edge does not bind is denied
   `:connection_not_granted` (`Prima.Authority.Transition`). A step that
-  starts a child, called or spawned, charges the root's invoke budget; the
-  caller releases it (`Sanctum.Authority.release_invoke/1`). A denial
-  charges nothing, and so does `:as_root` (`root_edge/4`): its child runs
-  as the root, which holds no slot of its own budget.
+  starts a child, called or spawned, charges the root's invoke budget, and
+  its decision says `charged?: true`; the caller releases it
+  (`Sanctum.Authority.release_invoke/1`). A denial charges nothing, and so
+  does `:as_root` (`root_edge/4`), whose decision says `charged?: false`:
+  its child runs as the root, which holds no slot of its own budget.
   """
   @spec step_invoke(Authority.t(), String.t(), String.t() | nil, keyword()) ::
           {:ok, child_decision()} | {:error, term()}
@@ -230,10 +236,17 @@ defmodule Opus.Admission do
            connection: Keyword.get(opts, :connection)
          }}
 
-      decision = %{component: component, reference: reference, need: need}
+      as_root? = Keyword.get(opts, :as_root, false)
+
+      decision = %{
+        component: component,
+        reference: reference,
+        need: need,
+        charged?: not as_root?
+      }
 
       step =
-        if Keyword.get(opts, :as_root, false),
+        if as_root?,
           do: &Prima.Authority.Transition.step/3,
           else: &Sanctum.Authority.step/3
 
