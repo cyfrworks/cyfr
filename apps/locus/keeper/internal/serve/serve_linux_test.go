@@ -283,6 +283,14 @@ func routedKeeper(t *testing.T) *keeper {
 // clears the keeper's.
 func newKeeperOf(t *testing.T, reach string) *keeper {
 	t.Helper()
+	return newKeeperOfPool(t, "runner", reach)
+}
+
+// newKeeperOfPool is newKeeperOf with its pool, and its client's role,
+// named poolName: a role is the floor's for the runner pool alone
+// (testClient), so a build pool's role places builds.
+func newKeeperOfPool(t *testing.T, poolName, reach string) *keeper {
+	t.Helper()
 	if os.Getuid() != 0 {
 		t.Skip("starting processes under pooled uids needs root")
 	}
@@ -376,7 +384,7 @@ func newKeeperOf(t *testing.T, reach string) *keeper {
 	theirs := os.NewFile(uintptr(fds[1]), "client-channel")
 	t.Cleanup(func() { theirs.Close() })
 
-	spec := pool.Spec{Name: "runner", First: testPoolFirst, Last: testPoolLast, Reach: reach}
+	spec := pool.Spec{Name: poolName, First: testPoolFirst, Last: testPoolLast, Reach: reach}
 	accounts := map[int]Account{}
 	for uid := spec.First; uid <= spec.Last; uid++ {
 		accounts[uid] = Account{UID: uid, GID: uid, Name: strconv.Itoa(uid)}
