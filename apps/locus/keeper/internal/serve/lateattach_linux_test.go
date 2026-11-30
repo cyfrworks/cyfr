@@ -234,8 +234,8 @@ func TestARunnerWhoseRelayCannotDialIsReleasedWithinThePoolsRetirementBound(t *t
 	}
 	// The floor's runner: its relay finds no socket, so its control channel
 	// ends unread and it exits; the keeper retires it and sends its exit and
-	// release. Its refill, a refill backoff after the pool hears its end,
-	// finds the socket again.
+	// release. Its refill, made as the pool hears its end, finds the socket
+	// again.
 	poll("the runner's spawn", func() bool { return spawns() == 1 })
 	at := poll("the keeper's release of it", func() bool { return spawns() == 0 })
 	restore()
@@ -243,13 +243,9 @@ func TestARunnerWhoseRelayCannotDialIsReleasedWithinThePoolsRetirementBound(t *t
 	if n := p.Status().Runners["tainted"]; n != 0 {
 		t.Fatalf("a second after the keeper's release, the pool counted %d runner tainted: its exit was told before its release", n)
 	}
-	gone := poll("its exit and release", func() bool {
-		n := uint64(0)
-		for _, c := range p.Status().Runners {
-			n += c
-		}
-		return n == 0
-	})
+	// The pool refills once it hears the runner's end, its exit with its
+	// release: the refill's spawn marks when it heard.
+	gone := poll("its exit and release, and the refill", func() bool { return spawns() == 1 })
 	if took := gone.Sub(at); took < keeperclient.DrainBound-250*time.Millisecond || took > keeperclient.DrainBound+3*time.Second {
 		t.Fatalf("its end told %v after the keeper's release; the log: %s", took, log)
 	}
