@@ -20,6 +20,7 @@ defmodule Compendium do
   context and names nothing it did not read. Nothing here runs a reagent,
   and nothing here knows a model or a reagent's own interface: the
   Compendium lists what an entry exports, and its callers choose.
+  """
 
   use Boundary,
     deps: [Cyfr, Sanctum, Arca],
@@ -68,7 +69,7 @@ defmodule Compendium do
   @spec tincture_served_type([String.t()]) :: {:ok, String.t()} | :error
   defdelegate tincture_served_type(file), to: Tincture, as: :served_type
 
-  @doc \"""
+  @doc """
   A tincture version's files as the endpoint reads them, admitted as
   `source` admits a path and held to a bound before they are read
   (`Compendium.Tincture.files/3`).
