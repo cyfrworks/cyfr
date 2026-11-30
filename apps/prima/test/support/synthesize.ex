@@ -4,10 +4,11 @@
 defmodule Prima.Test.Synthesize do
   @moduledoc """
   The one Elixir reader of the builds vector's grammar for a large text
-  (its comment states it), for every Elixir test that reads the vector: a `template` with each `@@`, in order, replaced by its
-  fill's `item` written `times` times joined by `joiner`, `{n}` in the item
-  its count from 1, an item itself text or a template with fills. A text
-  made is held to the entry's `sha256` before it is used.
+  (its comment states it), for every Elixir test that reads the vector: a
+  `template` with each `@@`, in order, replaced by its fill's `item`
+  written `times` times joined by `joiner`, `{n}` in the item its count
+  from 1, an item itself text or a template with fills. A text made is
+  held to the entry's `sha256` before it is used.
   """
 
   import ExUnit.Assertions, only: [assert: 2]
