@@ -231,6 +231,34 @@ defmodule PrismWeb.SettingsDiskRemovalTest do
     refute said
   end
 
+  test "a confirmed call that ends before its answer reaches the page settles the open sheet as unknown too",
+       %{fake: fake} = setup do
+    view = mount!(setup)
+    remove_disk(view, setup)
+    Scripted.hold(fake, "remove_disk", 10_000)
+    confirm!(view, setup)
+    assert_receive {:held, "remove_disk", responder}, 5_000
+
+    # The page's call, which the page watches, ends unanswered.
+    [call] =
+      Enum.filter(Task.Supervisor.children(Prism.TaskSupervisor), fn pid ->
+        case Process.info(pid, :monitored_by) do
+          {:monitored_by, watchers} -> view.pid in watchers
+          nil -> false
+        end
+      end)
+
+    Process.exit(call, :kill)
+    settled(view)
+    send(responder, :go)
+
+    warning = flash(view, "warning")
+    assert warning =~ "cannot say whether"
+    status = view |> element(~s([data-test="confirmation-status"])) |> render()
+    assert status =~ ~s(data-status="uncertain")
+    assert status |> LazyHTML.from_fragment() |> LazyHTML.text() |> String.trim() == warning
+  end
+
   test "a call that ended before its answer reached the page lets the row go and says the outcome is unknown",
        %{mira: mira, who: who} do
     monitor = make_ref()

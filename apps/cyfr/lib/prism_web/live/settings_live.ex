@@ -439,14 +439,17 @@ defmodule PrismWeb.SettingsLive do
       )
 
   # A removal's call that ended before its answer reached the page leaves
-  # the outcome unknown: the row is let go and says so, as the operation
-  # does. A message, unlike an async answer, has passed the view's hook.
+  # the outcome unknown: the row is let go, and the page and its open
+  # sheet are answered as the operation answers an unknown outcome. A
+  # message, unlike an async answer, has passed the view's hook.
   def handle_info(
         {:DOWN, monitor, :process, _pid, _reason},
         %{assigns: %{removing_disk: {person, _confirmed?, monitor}}} = socket
       ) do
-    {:uncertain, unknown} = Opus.Programs.unknown_removal(denied_name(socket, person))
-    {:noreply, socket |> assign(:removing_disk, nil) |> put_flash(:warning, unknown)}
+    unknown = Opus.Programs.unknown_removal(denied_name(socket, person))
+
+    {:noreply,
+     socket |> assign(:removing_disk, nil) |> disk_removed(person, {:error, unknown})}
   end
 
   def handle_info(:load, socket) do
