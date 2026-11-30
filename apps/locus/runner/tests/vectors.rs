@@ -1241,17 +1241,18 @@ fn host_urls_read_as_prima_reads_them() {
     // worker_api.json nests some of its other vectors thousands deep: only
     // this section is read, and the reader skips the others whole.
     #[derive(serde::Deserialize)]
-    struct HostUrls {
-        host_urls: Vec<Value>,
+    struct Sections {
+        host_urls: Value,
     }
     let path =
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../tests/fixtures/worker_api.json");
     let text = std::fs::read_to_string(&path).expect("worker_api.json");
-    let urls = serde_json::from_str::<HostUrls>(&text)
-        .expect("worker_api.json's host_urls")
-        .host_urls;
+    let read = serde_json::from_str::<Sections>(&text).expect("worker_api.json's host_urls");
+    // Indexed as every other section is read here.
+    let section = serde_json::json!({ "host_urls": read.host_urls });
+    let urls = cases(&section["host_urls"], "host_urls");
     assert!(urls.len() >= 10, "{} host URLs", urls.len());
-    for case in &urls {
+    for case in urls {
         let text = s(&case["text"]);
         assert_eq!(
             wire::is_host_url(text),
