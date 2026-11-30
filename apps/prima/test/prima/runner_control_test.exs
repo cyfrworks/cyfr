@@ -98,7 +98,6 @@ defmodule Prima.RunnerControlTest do
   # A roster member's type as the fixture spells it.
   defp member_type(%{"type" => "integer"}), do: :integer
   defp member_type(%{"type" => "string"}), do: :string
-  defp member_type(%{"type" => "string_or_null"}), do: :string_or_null
 
   defp member_type(%{"one_of" => words, "or" => "http_status"}),
     do: {:one_of, words, :http_status}
@@ -254,7 +253,7 @@ defmodule Prima.RunnerControlTest do
         end)
 
       assert roster == RunnerControl.event_roster()
-      assert length(roster) == 9
+      assert length(roster) == 6
     end
 
     test "every valid event encodes to exactly its line and decodes to its message" do
@@ -510,13 +509,13 @@ defmodule Prima.RunnerControlTest do
       type: :event,
       name: "storage.call",
       measurements: %{duration_ms: 3},
-      metadata: %{component_ref: "formula:local.daily-report", action: "read", status: "ok"}
+      metadata: %{component_ref: "r:local.daily-report", action: "read", status: "ok"}
     }
 
     test "encodes its members in the roster's order, whatever the map's" do
       assert encoded(@event) ==
                ~s({"v":1,"type":"event","name":"storage.call","measurements":{"duration_ms":3},) <>
-                 ~s("metadata":{"component_ref":"formula:local.daily-report","action":"read","status":"ok"}}\n)
+                 ~s("metadata":{"component_ref":"r:local.daily-report","action":"read","status":"ok"}}\n)
     end
 
     test "raises for what decode would refuse" do

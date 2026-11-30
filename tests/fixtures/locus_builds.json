@@ -40,9 +40,7 @@
     "javascript"
   ],
   "language_for": {
-    "catalyst": "rust",
     "reagent": "rust",
-    "formula": "rust",
     "tincture": "javascript"
   },
   "stages": [
@@ -2281,7 +2279,7 @@
       "name": "path_with_an_encoded_null"
     },
     {
-      "body": "{\"athanor_id\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"deadline\":1789305519602,\"language\":\"rust\",\"resolve\":false,\"sources\":[{\"base64\":\"W3BhY2thZ2VdCm5hbWUgPSAidmVjdG9yIgp2ZXJzaW9uID0gIjAuMS4wIgo=\",\"path\":\"Cargo.toml\"},{\"base64\":\"Ly8gdGhlIHZlY3RvciByZWFnZW50Cg==\",\"path\":\"src/lib.rs\"}],\"target_type\":\"catalyst\",\"version\":4}",
+      "body": "{\"athanor_id\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"deadline\":1789305519602,\"language\":\"rust\",\"resolve\":false,\"sources\":[{\"base64\":\"W3BhY2thZ2VdCm5hbWUgPSAidmVjdG9yIgp2ZXJzaW9uID0gIjAuMS4wIgo=\",\"path\":\"Cargo.toml\"},{\"base64\":\"Ly8gdGhlIHZlY3RvciByZWFnZW50Cg==\",\"path\":\"src/lib.rs\"}],\"target_type\":\"reagent\",\"version\":4}",
       "fields": {
         "athanor_id": "ath_01a09fee-045b-770b-b745-a62792bb8798",
         "deadline": 1789305519602,
@@ -2291,24 +2289,9 @@
           "Cargo.toml": "W3BhY2thZ2VdCm5hbWUgPSAidmVjdG9yIgp2ZXJzaW9uID0gIjAuMS4wIgo=",
           "src/lib.rs": "Ly8gdGhlIHZlY3RvciByZWFnZW50Cg=="
         },
-        "target_type": "catalyst"
+        "target_type": "reagent"
       },
-      "name": "catalyst"
-    },
-    {
-      "body": "{\"athanor_id\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"deadline\":1789305519602,\"language\":\"rust\",\"resolve\":true,\"sources\":[{\"base64\":\"W3BhY2thZ2VdCm5hbWUgPSAidmVjdG9yIgp2ZXJzaW9uID0gIjAuMS4wIgo=\",\"path\":\"Cargo.toml\"},{\"base64\":\"Ly8gdGhlIHZlY3RvciByZWFnZW50Cg==\",\"path\":\"src/lib.rs\"}],\"target_type\":\"formula\",\"version\":4}",
-      "fields": {
-        "athanor_id": "ath_01a09fee-045b-770b-b745-a62792bb8798",
-        "deadline": 1789305519602,
-        "language": "rust",
-        "resolve": true,
-        "sources": {
-          "Cargo.toml": "W3BhY2thZ2VdCm5hbWUgPSAidmVjdG9yIgp2ZXJzaW9uID0gIjAuMS4wIgo=",
-          "src/lib.rs": "Ly8gdGhlIHZlY3RvciByZWFnZW50Cg=="
-        },
-        "target_type": "formula"
-      },
-      "name": "formula"
+      "name": "reagent"
     },
     {
       "body": "{\"athanor_id\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"deadline\":1789305519602,\"language\":\"javascript\",\"resolve\":false,\"sources\":[{\"base64\":\"W3BhY2thZ2VdCm5hbWUgPSAidmVjdG9yIgp2ZXJzaW9uID0gIjAuMS4wIgo=\",\"path\":\"Cargo.toml\"},{\"base64\":\"Ly8gdGhlIHZlY3RvciByZWFnZW50Cg==\",\"path\":\"src/lib.rs\"}],\"target_type\":\"tincture\",\"version\":4}",
@@ -2852,14 +2835,14 @@
             "size": 0
           }
         ],
-        "target_type": "catalyst"
+        "target_type": "reagent"
       },
       "line": "result",
       "name": "result_component_with_another_file",
       "sentence": "outputs is not of the form this message takes"
     },
     {
-      "body": "{\"language\":\"rust\",\"outputs\":[{\"digest\":\"sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\",\"path\":\"component.wasm\",\"size\":0}],\"target_type\":\"formula\",\"type\":\"result\",\"version\":4}",
+      "body": "{\"language\":\"rust\",\"outputs\":[{\"digest\":\"sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\",\"path\":\"component.wasm\",\"size\":0}],\"target_type\":\"reagent\",\"type\":\"result\",\"version\":4}",
       "input": {
         "language": "rust",
         "outputs": [
@@ -2869,7 +2852,7 @@
             "size": 0
           }
         ],
-        "target_type": "formula"
+        "target_type": "reagent"
       },
       "line": "result",
       "name": "result_component_wasm_alone"

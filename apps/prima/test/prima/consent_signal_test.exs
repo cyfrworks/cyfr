@@ -153,7 +153,7 @@ defmodule Prima.ConsentSignalTest do
     end
 
     assert ConsentSignal.message({:consent_required, %{}}) ==
-             "Consent required: this component has no grant to run under — grant it to run it"
+             "Consent required: this entry has no grant to run under — grant it to run it"
   end
 
   test "the confirmation sentence names the change, never its secret id, and sends the person to Prism" do

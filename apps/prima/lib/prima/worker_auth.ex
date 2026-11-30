@@ -38,7 +38,7 @@ defmodule Prima.WorkerAuth do
       refuse a delayed call or report from an incarnation that no longer
       holds the attempt; it is compared, never derived over;
     * the **runner** id — the runner presenting a host call, which claimed
-      the attempt; a formula's children present their parent's.
+      the attempt; a reagent's children present their parent's.
 
   One identity names the control-plane side: the **member** id, the boot
   of the member that issued the attempt's assignment (`Prima.Boot.id/0`,
