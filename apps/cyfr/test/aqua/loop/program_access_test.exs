@@ -50,6 +50,11 @@ defmodule Aqua.Loop.ProgramAccessTest do
     Cyfr.Test.Sandbox.stop_work_on_exit()
 
     :ok = Sanctum.TestContext.shipped!(ctx.athanor_id)
+    # Filled, as a person's athanor is before the runner admits a turn of
+    # theirs: a crew request is delivered only into a filled athanor
+    # (`Sanctum.Provisioning.ready/1`), so no first-need fill is left to
+    # land under the test.
+    Sanctum.TestContext.ready!(ctx.athanor_id)
     {:ok, %{errors: 0}} = Compendium.AutoIndexer.scan(ctx: ctx)
     {:ok, _} = Compendium.AgentIndex.sync(ctx)
     {:ok, _} = Bootstrap.run(ctx)
