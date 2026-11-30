@@ -130,11 +130,15 @@ defmodule Sanctum.ApiKeyCapabilityTest do
   describe "the scoped-automation walk" do
     defp publish!(ctx, name) do
       {:ok, component} =
-        Compendium.Registry.publish_bytes(ctx, @wasm, %{
-          name: name,
-          version: "1.0.0",
-          type: "reagent"
-        })
+        Compendium.Registry.publish_bytes(
+          ctx,
+          @wasm,
+          %{
+            name: name,
+            version: "1.0.0"
+          },
+          unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+        )
 
       component
     end

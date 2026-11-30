@@ -99,15 +99,19 @@ defmodule Sanctum.Consent.CommitTest do
 
   defp publish!(ctx, name, version \\ "1.0.0", manifest \\ %{"caps" => @caps}) do
     manifest =
-      Map.merge(manifest, %{"name" => name, "version" => version, "type" => "reagent"})
+      Map.merge(manifest, %{"name" => name, "version" => version})
 
     {:ok, component} =
-      Compendium.Registry.publish_bytes(ctx, @wasm, %{
-        name: name,
-        version: version,
-        type: "reagent",
-        manifest: Jason.encode!(manifest)
-      })
+      Compendium.Registry.publish_bytes(
+        ctx,
+        @wasm,
+        %{
+          name: name,
+          version: version,
+          manifest: Jason.encode!(manifest)
+        },
+        unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+      )
 
     component
   end
@@ -128,7 +132,6 @@ defmodule Sanctum.Consent.CommitTest do
   defp tincture_row!(ctx, name, tincture) do
     manifest = %{
       "name" => name,
-      "type" => "tincture",
       "version" => "1.0.0",
       "publisher" => "local",
       "tincture" => tincture
@@ -1689,7 +1692,7 @@ defmodule Sanctum.Consent.CommitTest do
       {:ok, %{profile_id: profile_id}} = walk!(ctx, ref, %{bindings: bindings})
 
       {:ok, [profile]} = Arca.ConsentStorage.profiles(Sanctum.Context.actor(ctx), ref)
-      {:ok, component} = Compendium.Registry.get_latest(ctx, "commit-pinned", "local", "reagent")
+      {:ok, component} = Compendium.Registry.get_latest(ctx, "commit-pinned", "local", "r")
       {:ok, live} = Compendium.Activation.resolve_verified(ctx, component)
       {:ok, authority, _} = Sanctum.Consent.Loader.load_root(ctx, profile, live: {:ok, live})
 
@@ -2077,19 +2080,22 @@ defmodule Sanctum.Consent.CommitTest do
     # A component of the person's own: the install media does not ship it.
     defp custom!(ctx, name) do
       {:ok, _} =
-        Compendium.Registry.publish_bytes(ctx, @wasm, %{
-          name: name,
-          version: "1.0.0",
-          type: "reagent",
-          manifest:
-            Jason.encode!(
-              Map.merge(keyed_manifest(), %{
-                "name" => name,
-                "type" => "reagent",
-                "version" => "1.0.0"
-              })
-            )
-        })
+        Compendium.Registry.publish_bytes(
+          ctx,
+          @wasm,
+          %{
+            name: name,
+            version: "1.0.0",
+            manifest:
+              Jason.encode!(
+                Map.merge(keyed_manifest(), %{
+                  "name" => name,
+                  "version" => "1.0.0"
+                })
+              )
+          },
+          unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+        )
 
       "r:local.#{name}"
     end
@@ -3253,7 +3259,6 @@ defmodule Sanctum.Consent.CommitRebindRaceTest do
     manifest = %{
       "name" => name,
       "version" => "1.0.0",
-      "type" => "reagent",
       "needs" => %{
         "api_key" => %{
           "type" => "api_key:openai.com",
@@ -3267,12 +3272,16 @@ defmodule Sanctum.Consent.CommitRebindRaceTest do
     }
 
     {:ok, _} =
-      Compendium.Registry.publish_bytes(ctx, @wasm, %{
-        name: name,
-        version: "1.0.0",
-        type: "reagent",
-        manifest: Jason.encode!(manifest)
-      })
+      Compendium.Registry.publish_bytes(
+        ctx,
+        @wasm,
+        %{
+          name: name,
+          version: "1.0.0",
+          manifest: Jason.encode!(manifest)
+        },
+        unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+      )
 
     "r:local.#{name}"
   end

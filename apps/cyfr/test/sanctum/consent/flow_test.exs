@@ -37,7 +37,8 @@ defmodule Sanctum.Consent.FlowTest do
       Compendium.Registry.publish_bytes(
         ctx,
         @wasm,
-        Map.merge(%{name: name, version: version, type: "reagent"}, attrs)
+        Map.merge(%{name: name, version: version}, attrs),
+        unit_files: Cyfr.Test.Guests.unit_files(:reagent)
       )
 
     component
@@ -130,7 +131,6 @@ defmodule Sanctum.Consent.FlowTest do
           Jason.encode!(%{
             "name" => "flow-grant",
             "version" => "1.1.0",
-            "type" => "reagent",
             "caps" => %{"egress" => %{"domains" => ["api.example"], "methods" => ["GET"]}}
           })
       })
@@ -235,7 +235,7 @@ defmodule Sanctum.Consent.FlowTest do
 
       assert profile.status == :active
 
-      {:ok, component} = Compendium.Registry.get_latest(ctx, "flow-happy", "local", "reagent")
+      {:ok, component} = Compendium.Registry.get_latest(ctx, "flow-happy", "local", "r")
       {:ok, live} = Compendium.Activation.resolve_verified(ctx, component)
 
       assert {:ok, %Authority{} = auth, _stamp} =
@@ -376,7 +376,7 @@ defmodule Sanctum.Consent.FlowTest do
 
       # A new release widens its ask — the live shape moves.
       publish!(ctx, "flow-shape", "1.0.1", %{
-        manifest: Jason.encode!(%{"caps" => %{"tools" => ["component.search"]}})
+        manifest: Jason.encode!(%{"caps" => %{"tools" => ["entry.search"]}})
       })
 
       decisions = %{ref: "r:local.flow-shape"}
@@ -783,7 +783,6 @@ defmodule Sanctum.Consent.FlowTest do
           Jason.encode!(%{
             "name" => "flow-pub-widen",
             "version" => "1.0.0",
-            "type" => "reagent",
             "caps" => %{
               "storage" => %{"paths" => ["data/"], "actions" => ["read", "write", "delete"]}
             }
@@ -935,7 +934,7 @@ defmodule Sanctum.Consent.FlowTest do
       manifest:
         Jason.encode!(
           Map.merge(
-            %{"name" => name, "version" => "1.0.0", "type" => "reagent"},
+            %{"name" => name, "version" => "1.0.0"},
             @private_egress_manifest
           )
         )
@@ -944,19 +943,16 @@ defmodule Sanctum.Consent.FlowTest do
 
   defp publish_needs!(ctx, name) do
     publish!(ctx, name, "1.0.0", %{
-      manifest:
-        Jason.encode!(
-          Map.merge(%{"name" => name, "version" => "1.0.0", "type" => "reagent"}, @needs_manifest)
-        )
+      manifest: Jason.encode!(Map.merge(%{"name" => name, "version" => "1.0.0"}, @needs_manifest))
     })
   end
 
   defp ship!(ctx, name, manifest \\ %{}) do
     {:ok, row} =
-      Arca.Test.UnitFixtures.ship_and_register!(ctx, "reagent", "local", name, "1.0.0",
+      Arca.Test.UnitFixtures.ship_and_register!(ctx, "r", "local", name, "1.0.0",
         manifest:
           Map.merge(
-            %{"name" => name, "type" => "reagent", "version" => "1.0.0", "publisher" => "local"},
+            %{"name" => name, "version" => "1.0.0", "publisher" => "local"},
             manifest
           ),
         wasm: @wasm
@@ -1027,7 +1023,7 @@ defmodule Sanctum.Consent.FlowTest do
       {:ok, [profile]} = Arca.ConsentStorage.profiles(Sanctum.Context.actor(ctx), ref)
 
       {:ok, component} =
-        Compendium.Registry.get_latest(ctx, "flow-needs-wire", "local", "reagent")
+        Compendium.Registry.get_latest(ctx, "flow-needs-wire", "local", "r")
 
       {:ok, live} = Compendium.Activation.resolve_verified(ctx, component)
       {:ok, auth, _} = Loader.load_root(ctx, profile, live: {:ok, live})
@@ -1052,7 +1048,7 @@ defmodule Sanctum.Consent.FlowTest do
         Arca.ConsentStorage.profiles(Sanctum.Context.actor(ctx), "r:local.flow-needs-bind")
 
       {:ok, component} =
-        Compendium.Registry.get_latest(ctx, "flow-needs-bind", "local", "reagent")
+        Compendium.Registry.get_latest(ctx, "flow-needs-bind", "local", "r")
 
       {:ok, live} = Compendium.Activation.resolve_verified(ctx, component)
 
@@ -1114,7 +1110,7 @@ defmodule Sanctum.Consent.FlowTest do
       {:ok, [profile]} = Arca.ConsentStorage.profiles(Sanctum.Context.actor(ctx), ref)
 
       {:ok, component} =
-        Compendium.Registry.get_latest(ctx, "flow-ingress-named", "local", "reagent")
+        Compendium.Registry.get_latest(ctx, "flow-ingress-named", "local", "r")
 
       {:ok, live} = Compendium.Activation.resolve_verified(ctx, component)
       {:ok, auth, _} = Loader.load_root(ctx, profile, live: {:ok, live})
@@ -1202,7 +1198,6 @@ defmodule Sanctum.Consent.FlowTest do
           Jason.encode!(%{
             "name" => "flow-needs-pair",
             "version" => "1.0.0",
-            "type" => "reagent",
             "needs" => %{
               "api_key" => @needs_manifest["needs"]["api_key"],
               "other_key" => @needs_manifest["needs"]["api_key"]

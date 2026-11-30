@@ -219,12 +219,16 @@ defmodule Sanctum.Consent.RegistrationBindingTest do
   # assertion about authorization gates on a storage hiccup.
   defp publish_fixture(ctx, wasm, attempts \\ 3) do
     result =
-      Compendium.Registry.publish_bytes(ctx, wasm, %{
-        name: "bind-target",
-        version: "1.0.0",
-        type: "reagent",
-        description: "bind test"
-      })
+      Compendium.Registry.publish_bytes(
+        ctx,
+        wasm,
+        %{
+          name: "bind-target",
+          version: "1.0.0",
+          description: "bind test"
+        },
+        unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+      )
 
     case result do
       {:error, :database_error} when attempts > 1 ->

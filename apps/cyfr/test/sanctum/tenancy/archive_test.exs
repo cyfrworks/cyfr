@@ -116,11 +116,15 @@ defmodule Sanctum.Tenancy.ArchiveTest do
     ctx = athanor_id |> member_ctx(user_id) |> Sanctum.TestContext.via(:api)
 
     {:ok, _} =
-      Compendium.Registry.publish_bytes(ctx, Cyfr.Test.Guests.wasm(:reagent), %{
-        name: "archive-hang",
-        version: "1.0.0",
-        type: "reagent"
-      })
+      Compendium.Registry.publish_bytes(
+        ctx,
+        Cyfr.Test.Guests.wasm(:reagent),
+        %{
+          name: "archive-hang",
+          version: "1.0.0"
+        },
+        unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+      )
 
     id = Prima.UUID7.execution_id()
 

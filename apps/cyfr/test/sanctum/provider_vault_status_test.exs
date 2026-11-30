@@ -147,7 +147,7 @@ defmodule Sanctum.ProviderVaultStatusTest do
 
     # No running chain reaches either: a guest has no enumeration of the
     # vault.
-    refute Sanctum.Catalog.in_chain_reachable?("vault", "status")
-    refute Sanctum.Catalog.in_chain_reachable?("vault", "list")
+    refute Sanctum.Catalog.chain_reachable?("vault", "status")
+    refute Sanctum.Catalog.chain_reachable?("vault", "list")
   end
 end

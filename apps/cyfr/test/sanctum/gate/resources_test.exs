@@ -50,8 +50,8 @@ defmodule Sanctum.Gate.ResourcesTest do
         for %{"uriTemplate" => template} <- Resources.list_resource_templates(),
             do: template
 
-      assert {:ok, "component", "read_resource"} =
-               Resources.resolve("compendium://components/r:local.x:1.0.0")
+      assert {:ok, "entry", "read_resource"} =
+               Resources.resolve("compendium://entries/r:local.x:1.0.0")
 
       assert {:ok, "execution", "read_resource"} =
                Resources.resolve("opus://executions/exec_1")

@@ -81,7 +81,6 @@ defmodule Sanctum.TinctureAccessTest do
 
     pub_manifest = %{
       "name" => "public-dash",
-      "type" => "tincture",
       "version" => "1.0.0",
       "publisher" => "local",
       "description" => "Public Dashboard",
@@ -89,16 +88,6 @@ defmodule Sanctum.TinctureAccessTest do
         "entry" => "index.html",
         "public" => true,
         "window" => %{"width" => 800, "height" => 600}
-      },
-      "schema" => %{
-        "tables" => %{},
-        "queries" => %{
-          "latest" => %{
-            "sql" => "SELECT 1",
-            "params" => %{},
-            "cache_ttl" => 60
-          }
-        }
       }
     }
 
@@ -112,7 +101,6 @@ defmodule Sanctum.TinctureAccessTest do
 
     priv_manifest = %{
       "name" => "private-dash",
-      "type" => "tincture",
       "version" => "1.0.0",
       "publisher" => "local",
       "description" => "Private Dashboard",
@@ -120,10 +108,6 @@ defmodule Sanctum.TinctureAccessTest do
         "entry" => "index.html",
         "public" => false,
         "window" => %{"width" => 800, "height" => 600}
-      },
-      "schema" => %{
-        "tables" => %{},
-        "queries" => %{}
       }
     }
 
@@ -344,7 +328,7 @@ defmodule Sanctum.TinctureAccessTest do
         assert {:ok, _} = read(unquote(read))
 
         # The public read reaches the facts only past the public profile.
-        Arca.Repo.query!("ALTER TABLE components RENAME TO components_unavailable")
+        Arca.Repo.query!("ALTER TABLE entries RENAME TO entries_unavailable")
         assert read(unquote(read)) == {:error, :unavailable}
       end
 
@@ -427,7 +411,7 @@ defmodule Sanctum.TinctureAccessTest do
     # read: private and absent stay one answer.
     for name <- ["private-dash", "nonexistent"] do
       test "a component-facts outage leaves a tincture with no public profile not found: #{name}" do
-        Arca.Repo.query!("ALTER TABLE components RENAME TO components_unavailable")
+        Arca.Repo.query!("ALTER TABLE entries RENAME TO entries_unavailable")
 
         assert TinctureAccess.get_public(public_ctx(), "local", unquote(name)) ==
                  {:error, :not_found}

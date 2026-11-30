@@ -160,11 +160,11 @@ defmodule Sanctum.Unauthorized do
   end
 
   def message({:guest_plane, permission}, _) do
-    "Unauthorized: a call from inside a running component cannot use '#{permission}'"
+    "Unauthorized: a call from inside a running reagent cannot use '#{permission}'"
   end
 
   def message({:guest_plane_call, name}, _) do
-    "Unauthorized: a call from inside a running component cannot call '#{name}'"
+    "Unauthorized: a call from inside a running reagent cannot call '#{name}'"
   end
 
   def message({:tool_auth_required, name}, _) do

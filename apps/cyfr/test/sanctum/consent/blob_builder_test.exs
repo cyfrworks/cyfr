@@ -66,15 +66,19 @@ defmodule Sanctum.Consent.BlobBuilderTest do
   end
 
   defp publish!(ctx, name, manifest) do
-    manifest = Map.merge(manifest, %{"name" => name, "version" => "1.0.0", "type" => "reagent"})
+    manifest = Map.merge(manifest, %{"name" => name, "version" => "1.0.0"})
 
     {:ok, component} =
-      Compendium.Registry.publish_bytes(ctx, @wasm, %{
-        name: name,
-        version: "1.0.0",
-        type: "reagent",
-        manifest: Jason.encode!(manifest)
-      })
+      Compendium.Registry.publish_bytes(
+        ctx,
+        @wasm,
+        %{
+          name: name,
+          version: "1.0.0",
+          manifest: Jason.encode!(manifest)
+        },
+        unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+      )
 
     component
   end
@@ -767,7 +771,7 @@ defmodule Sanctum.Consent.BlobBuilderTest do
   # resolved.
   defp graph!(ctx, root) do
     {:ok, ref} = Prima.ComponentRef.parse(root)
-    {:ok, row} = Sanctum.Consent.Components.get_latest(ctx, ref.name, ref.namespace, ref.type)
+    {:ok, row} = Sanctum.Consent.Components.get_latest(ctx, ref.name, ref.namespace, ref.kind)
     {:ok, %{graph: graph}} = Sanctum.Consent.Components.resolve(ctx, row)
     graph
   end

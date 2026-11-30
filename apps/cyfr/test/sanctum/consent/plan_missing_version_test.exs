@@ -22,7 +22,6 @@ defmodule Sanctum.Consent.PlanMissingVersionTest do
 
     manifest = %{
       "name" => name,
-      "type" => "tincture",
       "version" => "1.0.0",
       "publisher" => "local",
       "tincture" => %{"entry" => "index.html"}

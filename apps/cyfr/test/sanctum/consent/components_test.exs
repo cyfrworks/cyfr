@@ -58,17 +58,16 @@ defmodule Sanctum.Consent.ComponentsTest do
     end
   end
 
-  defp ship!(ctx, name, type) do
+  defp ship!(ctx, name) do
     {:ok, component} =
-      Arca.Test.UnitFixtures.ship_and_register!(ctx, type, "local", name, "1.0.0",
+      Arca.Test.UnitFixtures.ship_and_register!(ctx, "r", "local", name, "1.0.0",
         manifest: %{
           "name" => name,
-          "type" => type,
           "version" => "1.0.0",
           "publisher" => "local",
           "description" => "component facts test"
         },
-        wasm: Cyfr.Test.Guests.wasm(type)
+        wasm: Cyfr.Test.Guests.wasm(:reagent)
       )
 
     component
@@ -105,7 +104,7 @@ defmodule Sanctum.Consent.ComponentsTest do
   end
 
   test "every call refuses in its own word when no implementation is written", %{ctx: ctx} do
-    row = ship!(ctx, "facts-shipped", "reagent")
+    row = ship!(ctx, "facts-shipped")
 
     without_facts(fn ->
       assert {:error, :component_facts_unavailable} = Components.resolve(ctx, row)
@@ -114,17 +113,17 @@ defmodule Sanctum.Consent.ComponentsTest do
       assert {:error, :component_facts_unavailable} = Components.shipped_nodes(ctx, [row])
 
       assert {:error, :component_facts_unavailable} =
-               Components.get_latest(ctx, "facts-shipped", "local", "reagent")
+               Components.get_latest(ctx, "facts-shipped", "local", "r")
 
       assert {:error, :component_facts_unavailable} =
-               Components.get_component(ctx, "facts-shipped", "1.0.0", "local", "reagent")
+               Components.get_component(ctx, "facts-shipped", "1.0.0", "local", "r")
 
       assert {:error, :component_facts_unavailable} = Components.newer_shipped(ctx, row)
     end)
   end
 
   test "the newer shipped version is the newest the media ships past the row's own", %{ctx: ctx} do
-    row = ship!(ctx, "facts-newer", "reagent")
+    row = ship!(ctx, "facts-newer")
 
     # The media ships only the row's own version: nothing newer.
     assert {:ok, nil} = Components.newer_shipped(ctx, row)
@@ -132,42 +131,44 @@ defmodule Sanctum.Consent.ComponentsTest do
     # The release ships two newer versions the athanor has not pulled:
     # the newest of them.
     for version <- ["1.1.0", "1.2.0"] do
-      Arca.Test.UnitFixtures.seed_component!("reagent", "local", "facts-newer", version,
-        wasm: @wasm
-      )
+      Arca.Test.UnitFixtures.seed_component!("r", "local", "facts-newer", version, wasm: @wasm)
     end
 
     assert {:ok, "1.2.0"} = Components.newer_shipped(ctx, row)
 
     # A component the media does not ship has none.
     {:ok, own} =
-      Compendium.Registry.publish_bytes(ctx, @wasm, %{
-        name: "facts-own",
-        version: "1.0.0",
-        type: "reagent"
-      })
+      Compendium.Registry.publish_bytes(
+        ctx,
+        @wasm,
+        %{
+          name: "facts-own",
+          version: "1.0.0"
+        },
+        unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+      )
 
     assert {:ok, nil} = Components.newer_shipped(ctx, own)
   end
 
   test "unreadable facts, an absent component and a denial are three different words", %{ctx: ctx} do
-    ship!(ctx, "facts-present", "reagent")
+    ship!(ctx, "facts-present")
 
     # The athanor holds no component by that name: `:not_found`.
-    assert {:error, :not_found} = Components.get_latest(ctx, "facts-absent", "local", "reagent")
+    assert {:error, :not_found} = Components.get_latest(ctx, "facts-absent", "local", "r")
 
     # It holds this one, at this version, and not at another.
-    assert {:ok, _} = Components.get_component(ctx, "facts-present", "1.0.0", "local", "reagent")
+    assert {:ok, _} = Components.get_component(ctx, "facts-present", "1.0.0", "local", "r")
 
     assert {:error, :not_found} =
-             Components.get_component(ctx, "facts-present", "9.9.9", "local", "reagent")
+             Components.get_component(ctx, "facts-present", "9.9.9", "local", "r")
 
     # The facts cannot be read at all: a third word, and not either of
     # those. A consent decision that took this for `:not_found` would
     # report an athanor that holds nothing.
     without_facts(fn ->
       assert {:error, :component_facts_unavailable} =
-               Components.get_latest(ctx, "facts-present", "local", "reagent")
+               Components.get_latest(ctx, "facts-present", "local", "r")
     end)
 
     # And neither is any refusal the consent itself renders: `Authz`'s
@@ -181,7 +182,7 @@ defmodule Sanctum.Consent.ComponentsTest do
 
   test "a shape derived while the facts are unreadable refuses rather than deriving nothing",
        %{ctx: ctx} do
-    ship!(ctx, "facts-shape", "reagent")
+    ship!(ctx, "facts-shape")
 
     assert {:ok, %{needs: _, caps: _}} =
              ShapeDerivation.shape_input(ctx, "r:local.facts-shape")
@@ -194,7 +195,7 @@ defmodule Sanctum.Consent.ComponentsTest do
 
   test "a bootstrap walk over unreadable facts refuses; it does not report an empty mint",
        %{ctx: ctx} do
-    ship!(ctx, "facts-mint", "reagent")
+    ship!(ctx, "facts-mint")
 
     without_facts(fn ->
       assert {:error, {:component_facts, :component_facts_unavailable}} = Bootstrap.run(ctx)
