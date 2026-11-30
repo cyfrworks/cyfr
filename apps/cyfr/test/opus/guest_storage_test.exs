@@ -22,6 +22,8 @@ defmodule Opus.GuestStorageTest do
 
   use ExUnit.Case, async: false
 
+  import ExUnit.CaptureLog, only: [capture_log: 1]
+
   alias Prima.Authority
   alias Prima.Authority.Blob.Edge
   alias Opus.GuestStorage
@@ -1043,7 +1045,8 @@ defmodule Opus.GuestStorageTest do
     end
 
     @tag :capture_log
-    test "an uncertain write is storage_uncertain, never written and never lost", %{ctx: ctx} do
+    test "an uncertain write is answered nothing, never written, never lost and never refused",
+         %{ctx: ctx} do
       requests = [
         write("data/u.txt", "x"),
         %{"action" => "append", "path" => "data/u.txt", "content" => Base.encode64("x")},
@@ -1052,24 +1055,18 @@ defmodule Opus.GuestStorageTest do
 
       for reason <- [:hold_lost, :unknown_outcome, :io_crashed, :unconfirmed],
           request <- requests do
-        assert {"storage_uncertain", message} =
-                 refused(
-                   run(ctx, edge(["data/"]), request,
-                     hold: fn _write -> {:ok, {:uncertain, reason}} end
-                   )
-                 )
+        log =
+          capture_log(fn ->
+            assert {:error, :unanswered} ==
+                     run(ctx, edge(["data/"]), request,
+                       hold: fn _write -> {:ok, {:uncertain, reason}} end
+                     )
+          end)
 
-        assert message =~ "data/u.txt"
+        # A race the intent's row records is not logged; a store that
+        # could not say what it did is.
+        assert log =~ "is uncertain: #{reason}" == reason in [:unknown_outcome, :io_crashed]
       end
-
-      assert {"storage_uncertain", lost} =
-               refused(
-                 run(ctx, edge(["data/"]), write("data/u.txt", "x"),
-                   hold: fn _ -> {:ok, {:uncertain, :hold_lost}} end
-                 )
-               )
-
-      assert lost =~ "stopped being current"
     end
 
     @tag :capture_log

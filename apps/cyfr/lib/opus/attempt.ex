@@ -575,8 +575,8 @@ defmodule Opus.Attempt do
     its row for is answered as a row no longer held is, touches nothing
     and stops the attempt, and one whose hold ended while the store call
     was in flight, or whose store could not say what it did, is
-    `storage_uncertain` to the guest — never answered as written and
-    never as refused.
+    `:unanswered`: never answered as written and never as refused, so the
+    guest meets `cyfr:host`'s own `uncertain`.
 
   An outcome or delta naming another attempt than the caller's is refused
   without closing anything.

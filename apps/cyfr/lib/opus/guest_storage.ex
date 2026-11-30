@@ -90,7 +90,7 @@ defmodule Opus.GuestStorage do
   | `{:error, :unavailable}`: the database could not say; nothing was recorded or written | `{:error, :unavailable}` |
   | `{:ok, {:confirmed, :ok}}` | the operation's members |
   | `{:ok, {:failed, {:error, reason}}}`: the store wrote nothing | the refusal of that reason: `not_found`, `storage_quota_exceeded` past the athanor's cap, `storage_unavailable` when its usage could not be read, `storage_conflict` for an append that kept losing to concurrent writers, else `storage_error` |
-  | `{:ok, {:uncertain, reason}}`: the write may or may not be in the store | `storage_uncertain`, saying whether the attempt lost its row or the store could not say |
+  | `{:ok, {:uncertain, reason}}`: the write may or may not be in the store, the attempt having lost its row while it was in flight or the store unable to say | nothing: `{:error, :unanswered}` |
 
   ## Answers
 
@@ -98,11 +98,15 @@ defmodule Opus.GuestStorage do
   refusal the guest is handed: `storage_path_denied`, `action_denied`,
   `request_too_large`, `response_too_large`, `storage_quota_exceeded`,
   `storage_unavailable`, `not_found`, `invalid_request`, `invalid_base64`,
-  `storage_conflict`, `storage_uncertain` or `storage_error`. Every refusal but
-  `storage_uncertain` wrote nothing; after `storage_uncertain` the guest
-  reads the path back before it writes it again. A store fault is logged
-  and answered by the verb that failed; a raise below this module is logged
-  and answered `Internal storage error.`.
+  `storage_conflict` or `storage_error`. Every refusal wrote nothing. A
+  write, append or delete that may have landed is `{:error, :unanswered}`:
+  any answer would reach the guest as refused or failed, which say nothing
+  was written, so the host call is given none. The runner never asks a
+  storage call again, so it ends the guest's call with `cyfr:host`'s own
+  error case `uncertain`, naming `storage`, and its close names the call;
+  the intent's row records why. A store fault is logged and answered by
+  the verb that failed; a raise below this module is logged and answered
+  `Internal storage error.`.
   """
 
   require Logger
@@ -141,8 +145,11 @@ defmodule Opus.GuestStorage do
           hold: hold()
         }
 
-  @typedoc "A refusal handed to the guest, or the attempt's loss of its row."
-  @type refusal :: {:guest_error, String.t(), String.t()} | :lost | :unavailable
+  @typedoc """
+  A refusal handed to the guest, the attempt's loss of its row, or no
+  answer for a write that may have landed.
+  """
+  @type refusal :: {:guest_error, String.t(), String.t()} | :lost | :unavailable | :unanswered
 
   @mutating [:write, :append, :delete]
   @writing [:write, :append]
@@ -560,7 +567,7 @@ defmodule Opus.GuestStorage do
       {:ok, {:failed, {:error, :not_found}}} -> guest_error(:not_found, "File not found: #{path}")
       {:ok, {:failed, {:error, :dead}}} -> dead("delete", path)
       {:ok, {:failed, {:error, reason}}} -> store_fault("delete file", reason)
-      {:ok, {:uncertain, reason}} -> uncertain("delete", path, reason)
+      {:ok, {:uncertain, reason}} -> uncertain("delete", reason)
       {:error, refusal} -> {:error, refusal}
     end
   end
@@ -597,8 +604,8 @@ defmodule Opus.GuestStorage do
 
   defp written({:ok, {:failed, {:error, reason}}}, op, path, _size), do: refused(op, path, reason)
 
-  defp written({:ok, {:uncertain, reason}}, op, path, _size),
-    do: uncertain(Atom.to_string(op), path, reason)
+  defp written({:ok, {:uncertain, reason}}, op, _path, _size),
+    do: uncertain(Atom.to_string(op), reason)
 
   defp written({:error, refusal}, _op, _path, _size), do: {:error, refusal}
 
@@ -639,32 +646,18 @@ defmodule Opus.GuestStorage do
     )
   end
 
-  # The write may or may not be in the store: never answered as written,
-  # never as refused.
-  defp uncertain(verb, path, :hold_lost) do
-    guest_error(
-      :storage_uncertain,
-      "The execution attempt stopped being current while the #{verb} of '#{path}' was in " <>
-        "flight; whether it landed is recorded as uncertain."
-    )
-  end
+  # The write may or may not be in the store: answered nothing, never as
+  # written and never as refused or failed, so the guest meets the WIT's
+  # own `uncertain` (the moduledoc's "Answers"). An attempt that lost its
+  # row while the write was in flight, or a store that reached it and
+  # could not confirm it, is a race the intent's row records; any other
+  # reason is the store's fault, and logged.
+  defp uncertain(_verb, reason) when reason in [:hold_lost, :unconfirmed],
+    do: {:error, :unanswered}
 
-  defp uncertain(verb, path, :unconfirmed) do
-    guest_error(
-      :storage_uncertain,
-      "The #{verb} of '#{path}' reached the store but could not be confirmed for the " <>
-        "execution attempt; read the path before writing it again."
-    )
-  end
-
-  defp uncertain(verb, path, reason) do
+  defp uncertain(verb, reason) do
     Logger.error("[Opus.GuestStorage] a #{verb} is uncertain: #{reason}")
-
-    guest_error(
-      :storage_uncertain,
-      "The store could not say whether the #{verb} of '#{path}' landed; read the path " <>
-        "before writing it again."
-    )
+    {:error, :unanswered}
   end
 
   defp response_size(%Limits{max_response_size: max}, what, size) when size > max do

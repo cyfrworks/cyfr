@@ -24,8 +24,9 @@ defmodule Opus.Host.Storage do
   under the attempt's hold as `Arca.ExecutionAttempts.while_held/5`
   specifies: one the attempt does not hold its row for is `lost` and
   touches nothing; one whose attempt lost its row while the store call was
-  in flight, or whose store could not say what it did, is the
-  `storage_uncertain` guest error, never `written` and never `lost`.
+  in flight, or whose store could not say what it did, is answered nothing
+  (`:unanswered`), never `written`, never `lost` and never a refusal, so
+  its guest meets `cyfr:host`'s own `uncertain` (`Opus.GuestStorage`).
   `fetch_artifact` names only the digest of the attempt's
   own reagent; any other digest, and bytes the store does not hold or
   that do not match it, are `not_found`. `record_denial` records a
@@ -134,7 +135,12 @@ defmodule Opus.Host.Storage do
   @spec run(op(), attempt()) ::
           :ok
           | {:ok, term()}
-          | {:error, :lost | :unavailable | :not_found | {:guest_error, String.t(), String.t()}}
+          | {:error,
+             :lost
+             | :unavailable
+             | :not_found
+             | :unanswered
+             | {:guest_error, String.t(), String.t()}}
   def run({:storage, action, args}, attempt) do
     attempt.ctx
     |> GuestStorage.scope(attempt.authority, attempt.limits, attempt.hold)

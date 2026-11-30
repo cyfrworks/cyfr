@@ -122,7 +122,7 @@ defmodule Opus.Host do
   | `push_deltas` | `deltas` (each `execution_id`, `attempt`, `fence`, `event` text) | one emit reply per delta |
   | `oauth_token` | `provider` | the token |
   | `take_rate` | `bucket` | `true` |
-  | `storage` | `action`, `path`, optional `content` | the answer's members |
+  | `storage` | `action`, `path`, optional `content` | the answer's members; nothing for a write, append or delete that may have landed |
   | `fetch_artifact` | `digest` | the artifact's bytes, base64 |
   | `record_denial` | `type`, `message` | `true` |
   | `admit_child` | `reference`, optional `need`, `function` (a canonical name), `args` (object), `child_key`, optional `connection` (an account's name) | `assignment`, `attempt_keys` (sealed), `input` (the call document's JSON text), `secrets` |
@@ -239,9 +239,10 @@ defmodule Opus.Host do
   Answer one host call: `header` and the JSON `body` it signs, answered as
   JSON. An admitted `attached_fetch` writes its answer's sealed frames
   with `emit` instead, and the JSON answered after them is not sent. A
-  tool call whose handler stopped once it may have acted answers
-  `:unanswered`, which the listener sends no answer for
-  (`c:Prima.HostAPI.tool_call/3`).
+  tool call whose handler stopped once it may have acted, and a storage
+  write, append or delete that may have landed, answer `:unanswered`,
+  which the listener sends no answer for (`c:Prima.HostAPI.tool_call/3`,
+  `c:Prima.HostAPI.storage/3`).
   """
   @spec call(String.t(), String.t(), HostAPI.emit()) :: String.t() | :unanswered
   def call(header, body, emit)
