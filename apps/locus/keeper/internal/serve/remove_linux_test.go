@@ -390,7 +390,8 @@ func TestEveryStepOfARemovalLeavesAnotherPersonStartingAndRunning(t *testing.T) 
 }
 
 // On a keeper that gives spaces, a person's disk of the directory form is
-// removed as its uid: their live session is ended first and said ended,
+// removed as its uid: their live session is ended first and said exited
+// and released before the answer,
 // then the folder, every process of the uid and the record go, and the uid
 // is the next disk's. Another person's session, folder, record and uid are
 // as they were. A keeper that keeps no homes refuses it unavailable.
@@ -412,8 +413,22 @@ func TestARemovalOfAFolderDiskEndsItsSessionsAndFreesItsUID(t *testing.T) {
 	recordTwo := recordOf(k.s.cfg.Kept, k.athanorOf("vlt_two"))
 
 	k.s.handle(k.c, &protocol.Request{V: protocol.Version, Type: protocol.TypeDiskRemove, ID: "d1", Athanor: athanor})
-	if answer := k.homeAnswer(t, "d1", a); answer["type"] != protocol.TypeDisk || answer["state"] != protocol.DiskRemoved {
-		t.Fatalf("the removal answered %v", answer)
+	var said []string
+	for {
+		m := k.reply(t)
+		if m["id"] == "d1" {
+			if m["type"] != protocol.TypeDisk || m["state"] != protocol.DiskRemoved {
+				t.Fatalf("the removal answered %v", m)
+			}
+			break
+		}
+		if m["spawn_id"] != a {
+			t.Fatalf("waiting for the removal's answer: %v", m)
+		}
+		said = append(said, m["type"].(string))
+	}
+	if !slices.Equal(said, []string{protocol.TypeExited, protocol.TypeReleased}) {
+		t.Fatalf("before its answer the removal said %v of the person's session, want its exit and its release", said)
 	}
 	for what, path := range map[string]string{"folder": k.s.cfg.Kept.DiskPath(athanor), "record": filepath.Join(k.s.cfg.Kept.Root, home.DisksDir, home.Person(athanor)+".json")} {
 		if !gone(path) {
@@ -437,6 +452,30 @@ func TestARemovalOfAFolderDiskEndsItsSessionsAndFreesItsUID(t *testing.T) {
 	}
 	if r := k.homeRequest(t, protocol.TypeHomeMake, "m3", k.keptPath("vlt_three"), testKeptFirst); r["type"] != protocol.TypeHomeMade {
 		t.Fatalf("the next person's disk is not given the removed disk's uid: %v", r)
+	}
+}
+
+// A spawn in a place of the person's admitted before the removal's mark is
+// refused once it is marked, before anything of it is made, its place
+// freed: no start of a person whose disk is being removed is made, whatever
+// it runs in.
+func TestASpawnInAPlaceAdmittedBeforeTheMarkIsRefused(t *testing.T) {
+	k := newVMKeeper(t)
+	k.s.wall, k.s.imageDisks = false, false
+	k.disk(t, "ath_a", "vlt_a1")
+	k.place(t, "p-early", "ath_a")
+	if _, code := k.s.markRemoving("a test's mark", "ath_a"); code != "" {
+		t.Fatalf("the mark: %s", code)
+	}
+	k.s.handleSpawn(k.c, k.scratchReq("early", "p-early"))
+	if m := k.next(t); m["type"] != "error" || m["id"] != "early" || m["code"] != protocol.CodeUnavailable {
+		t.Fatalf("a spawn claiming a place admitted before the mark answered %v", m)
+	}
+	k.s.mu.Lock()
+	_, held := k.c.places["p-early"]
+	k.s.mu.Unlock()
+	if held {
+		t.Fatal("the refused spawn's place is still held")
 	}
 }
 
