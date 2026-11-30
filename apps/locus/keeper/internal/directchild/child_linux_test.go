@@ -308,9 +308,21 @@ func TestAKillEndsALeaderThatLeftItsGroup(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer out.Close()
+	// The group it joins is one the test makes for it: a helper that leads
+	// a group of its own, so the group's number is the helper's pid, 2 or
+	// more wherever the test runs (this test binary's own group is 1 when
+	// it runs as a container's first process). The helper is in this
+	// test's session, as the child is, and is ended by its own pid, or
+	// with this test binary should it die first.
+	helper := exec.Command("/bin/sh", "-c", "exec sleep 60")
+	helper.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Pdeathsig: syscall.SIGKILL}
+	if err := helper.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = helper.Process.Kill(); _ = helper.Wait() })
+	group := helper.Process.Pid
 	cmd := exec.Command(os.Args[0])
-	// It joins this test's own group, which is in its session.
-	cmd.Env = []string{leaveGroup + "=" + strconv.Itoa(syscall.Getpgrp())}
+	cmd.Env = []string{leaveGroup + "=" + strconv.Itoa(group)}
 	cmd.Stdout = w
 	c, err := Start(cmd)
 	w.Close()
@@ -331,8 +343,8 @@ func TestAKillEndsALeaderThatLeftItsGroup(t *testing.T) {
 	case <-time.After(bounded):
 		t.Fatalf("the child did not say it moved within %v", bounded)
 	}
-	if pgid, err := syscall.Getpgid(c.Pid()); err != nil || pgid != syscall.Getpgrp() {
-		t.Fatalf("the child's group is %d (%v); this test's is %d", pgid, err, syscall.Getpgrp())
+	if pgid, err := syscall.Getpgid(c.Pid()); err != nil || pgid != group {
+		t.Fatalf("the child's group is %d (%v); the helper's is %d", pgid, err, group)
 	}
 	c.Kill()
 	reaped(t, c)
