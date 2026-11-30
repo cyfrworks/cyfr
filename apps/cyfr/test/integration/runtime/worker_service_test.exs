@@ -397,6 +397,8 @@ defmodule Cyfr.WorkerServiceWireTest do
           attach: false
         )
 
+      TwoServices.watch!()
+
       # Signed with CYFR's own key, its actor carrying a member no actor
       # has: the service reads no actor, and CYFR's verify refuses it.
       token =
@@ -419,6 +421,10 @@ defmodule Cyfr.WorkerServiceWireTest do
       assert event_types(fixture.ctx, id) == ["execution.started", "execution.failed"]
       wait_until(fn -> Attempt.whereis(id) == nil end)
       assert %{runners: %{busy: 0}, attempts: []} = RuntimeService.status()
+
+      # The runner asked CYFR to attach, once, and CYFR refused it.
+      TwoServices.settled!()
+      assert [%{answer: %{"v" => 3, "error" => "malformed"}}] = TwoServices.calls(:attach, id)
     end
   end
 
