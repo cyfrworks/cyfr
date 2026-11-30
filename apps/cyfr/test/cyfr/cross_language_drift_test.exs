@@ -694,9 +694,9 @@ defmodule Cyfr.CrossLanguageDriftTest do
     ],
     "locus_test_control.json" => [
       {"apps/cyfr/test/cyfr/test_runtime_service_test.exs", ~w(answers states)},
-      {"apps/cyfr/test/support/runtime_service.ex", ~w(prefix routes states)},
+      {"apps/cyfr/test/support/runtime_service.ex", ~w(prefix routes states signals)},
       {"apps/locus/keeper/internal/runtime/control_directlaunch_test.go",
-       ~w(prefix routes states answers)}
+       ~w(prefix routes states signals answers)}
     ],
     "login_directory.json" => [
       {"apps/codex/internal/account/discover_test.go", ~w(path attribute pages)},

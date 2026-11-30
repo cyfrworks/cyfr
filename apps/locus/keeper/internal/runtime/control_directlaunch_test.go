@@ -6,10 +6,18 @@
 package runtime
 
 import (
+	"bufio"
 	"encoding/json"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/cyfr/locus/keeper/internal/runnerwire"
 	"github.com/cyfr/locus/keeper/internal/wire/wirejson"
@@ -22,6 +30,7 @@ type controlVector struct {
 	Prefix  string   `json:"prefix"`
 	Routes  []string `json:"routes"`
 	States  []string `json:"states"`
+	Signals []string `json:"signals"`
 	Answers []struct {
 		Name   string          `json:"name"`
 		Route  string          `json:"route"`
@@ -32,8 +41,9 @@ type controlVector struct {
 }
 
 // The control serves the vector's routes under its prefix and no other,
-// names the vector's states and no other, and writes each runners and
-// retire_busy answer of the vector as its bytes from its value.
+// names the vector's states and no other, sends the vector's signals and no
+// other, and writes each runners, retire_busy and signal answer of the
+// vector as its bytes from its value.
 func TestTheTestControlIsTheVectors(t *testing.T) {
 	var v controlVector
 	vector(t, "locus_test_control.json", &v)
@@ -54,6 +64,14 @@ func TestTheTestControlIsTheVectors(t *testing.T) {
 	slices.Sort(states)
 	slices.Sort(want)
 	equal(t, "the states", states, want)
+	var signals []string
+	for name := range controlSignals {
+		signals = append(signals, name)
+	}
+	want = slices.Clone(v.Signals)
+	slices.Sort(signals)
+	slices.Sort(want)
+	equal(t, "the signals", signals, want)
 	if len(v.Answers) < 6 {
 		t.Fatalf("%d answers", len(v.Answers))
 	}
@@ -84,6 +102,12 @@ func TestTheTestControlIsTheVectors(t *testing.T) {
 				t.Fatalf("%s: %v", c.Name, err)
 			}
 			answer = workerwire.Ok(idsValue(ids))
+		case c.Route == "signal":
+			var sent bool
+			if err := json.Unmarshal(c.Value, &sent); err != nil {
+				t.Fatalf("%s: %v", c.Name, err)
+			}
+			answer = workerwire.Ok(sent)
 		case c.Route == "await_reports":
 			// Its one answer is the real handler's, compared in the
 			// listener's test below.
@@ -201,4 +225,108 @@ func TestTheTestControlReadsRunnersRetiresTheBusyAndAwaitsReports(t *testing.T) 
 		t.Fatalf("await_reports was answered %+v", a)
 	}
 	equal(t, "the report's attempts", attemptsOf(r.reports()[0]), []string{a.Assignment.Attempt})
+}
+
+// signalTo posts the signal route's body to the control at addr, and reads
+// its answer.
+func signalTo(t *testing.T, addr, body string) answered {
+	t.Helper()
+	c, err := net.Dial("tcp4", addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	if _, err := fmt.Fprintf(c, "POST %ssignal HTTP/1.1\r\nHost: worker\r\nContent-Length: %d\r\n\r\n%s", ControlPrefix, len(body), body); err != nil {
+		t.Fatal(err)
+	}
+	_ = c.SetReadDeadline(time.Now().Add(10 * time.Second))
+	resp, err := http.ReadResponse(bufio.NewReader(c), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := io.ReadAll(resp.Body)
+	return answered{status: resp.StatusCode, close: resp.Close, body: string(b)}
+}
+
+// processState is the state letter /proc gives pid's process.
+func processState(t *testing.T, pid int) string {
+	t.Helper()
+	stat, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, after, _ := strings.Cut(string(stat), ") ")
+	return after[:1]
+}
+
+// The signal route sends a runner's process the signal its body names, by
+// the runner's id, while that process runs, and nothing once its exit is
+// heard. The runner, its release held so the pool lists it past its
+// process's end, then lists no pid; a signal asked of it, or of a runner the
+// role never ran, is answered false; a body with another signal, another
+// member or none is refused malformed. Nothing here signals by a pid.
+func TestTheSignalRouteReachesARunnersProcessOnlyWhileItRuns(t *testing.T) {
+	r := startService(t)
+	addr := strings.TrimPrefix(r.url, "http://")
+	type listedRunner struct {
+		ID  string `json:"id"`
+		PID int    `json:"pid"`
+	}
+	list := func() []listedRunner {
+		var runners struct {
+			Ok []listedRunner `json:"ok"`
+		}
+		got := postTo(t, addr, ControlPrefix+"runners")
+		if got.status != 200 || json.Unmarshal([]byte(got.body), &runners) != nil {
+			t.Fatalf("runners was answered %+v", got)
+		}
+		return runners.Ok
+	}
+	var runner listedRunner
+	r.waitUntil("a runner with its process", func() bool {
+		for _, p := range list() {
+			if p.PID > 0 {
+				runner = p
+				return true
+			}
+		}
+		return false
+	})
+	ask := func(id, signal string) string { return `{"runner":"` + id + `","signal":"` + signal + `"}` }
+	r.keeper.neverRetired(runner.ID, func() {
+		if a := signalTo(t, addr, ask(runner.ID, "STOP")); a.status != 200 || a.body != vectorAnswer(t, "signalled") {
+			t.Fatalf("a STOP of a running runner was answered %+v", a)
+		}
+		r.waitUntil("the runner's process stopped", func() bool { return processState(t, runner.PID) == "T" })
+		if a := signalTo(t, addr, ask(runner.ID, "CONT")); a.status != 200 || a.body != vectorAnswer(t, "signalled") {
+			t.Fatalf("a CONT of a stopped runner was answered %+v", a)
+		}
+		r.waitUntil("the runner's process going on", func() bool { return processState(t, runner.PID) != "T" })
+		if a := signalTo(t, addr, ask(runner.ID, "KILL")); a.status != 200 || a.body != vectorAnswer(t, "signalled") {
+			t.Fatalf("a KILL of a running runner was answered %+v", a)
+		}
+		// Listed past its process's end, its release held, with no pid.
+		r.waitUntil("the runner listed with no pid", func() bool {
+			return slices.Contains(list(), listedRunner{ID: runner.ID, PID: 0})
+		})
+		for _, id := range []string{runner.ID, "runner_never_ran"} {
+			if a := signalTo(t, addr, ask(id, "STOP")); a.status != 200 || a.body != vectorAnswer(t, "nothing_signalled") {
+				t.Fatalf("a STOP of %s, which runs no process, was answered %+v", id, a)
+			}
+		}
+	})
+	for _, body := range []string{
+		ask(runner.ID, "TERM"),
+		ask(runner.ID, "stop"),
+		`{"runner":"` + runner.ID + `","signal":"KILL","pid":1}`,
+		`{"runner":"` + runner.ID + `"}`,
+		`{"runner":"","signal":"KILL"}`,
+		`{"runner":7,"signal":"KILL"}`,
+		`["` + runner.ID + `","KILL"]`,
+		``,
+	} {
+		if a := signalTo(t, addr, body); a.status != 400 || a.body != `{"v":4,"error":"malformed"}` {
+			t.Errorf("the body %q was answered %+v", body, a)
+		}
+	}
 }
