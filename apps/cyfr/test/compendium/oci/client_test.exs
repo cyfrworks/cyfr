@@ -6,6 +6,10 @@ defmodule Compendium.OCI.ClientTest do
 
   alias Compendium.OCI.{Cache, Client, Errors, Reference, Transport}
   alias Compendium.Registry.CredentialStore
+  alias Cyfr.Test.RegistryStub
+
+  # The registry stub and the entry fixtures it serves.
+  import Cyfr.Test.RegistryStub
 
   setup tags do
     Cyfr.Test.Sandbox.setup!(tags)
@@ -171,93 +175,13 @@ defmodule Compendium.OCI.ClientTest do
   # Cache authorization
   # ============================================================================
 
-  # A registry that answers only the credentials it is told to allow:
-  # 401 to an anonymous caller, 403 to a credential it does not know.
-  defmodule Registry do
-    @moduledoc false
-    @behaviour Plug
-
-    @impl Plug
-    def init(agent), do: agent
-
-    @impl Plug
-    def call(conn, agent) do
-      auth = conn |> Plug.Conn.get_req_header("authorization") |> List.first()
-
-      state =
-        Agent.get_and_update(agent, fn state ->
-          {state, %{state | requests: [{conn.method, conn.request_path, auth} | state.requests]}}
-        end)
-
-      cond do
-        (auth || :anonymous) in state.allowed -> serve(conn, state)
-        auth == nil -> Plug.Conn.send_resp(conn, 401, "")
-        true -> Plug.Conn.send_resp(conn, 403, "")
-      end
-    end
-
-    defp serve(conn, state) do
-      case conn.path_info do
-        # The OCI store's tag list keeps every published tag, a yanked
-        # release's among them.
-        ["v2", "alice", "r", "pinned", "tags", "list"] ->
-          conn
-          |> Plug.Conn.put_resp_content_type("application/json")
-          |> Plug.Conn.send_resp(
-            200,
-            Jason.encode!(%{
-              "name" => "alice/r/pinned",
-              "tags" => ["1.0.0" | Map.keys(state.manifests)]
-            })
-          )
-
-        # The registry's answer for the entry with no version: the newest
-        # release it holds eligible, or 404 when none is.
-        ["v1", "entries", "alice", "r", "pinned"] when is_binary(state.latest) ->
-          conn
-          |> Plug.Conn.put_resp_content_type("application/json")
-          |> Plug.Conn.send_resp(
-            200,
-            Jason.encode!(%{
-              "kind" => "r",
-              "namespace_slug" => "alice",
-              "name" => "pinned",
-              "version" => state.latest,
-              "status" => "active"
-            })
-          )
-
-        ["v2", "alice", "r", "pinned", "manifests", ref]
-        when state.manifest_status == 200 ->
-          manifest = Map.get(state.manifests, ref, state.manifest)
-
-          conn
-          |> Plug.Conn.put_resp_header("docker-content-digest", Prima.Digest.sha256(manifest))
-          |> Plug.Conn.send_resp(200, manifest)
-
-        ["v2", "alice", "r", "pinned", "manifests", _ref] ->
-          Plug.Conn.send_resp(conn, state.manifest_status, "")
-
-        ["v2", "alice", "r", "pinned", "blobs", digest] ->
-          case Map.get(state.blobs, digest) do
-            nil -> Plug.Conn.send_resp(conn, 404, "")
-            {:status, status} -> Plug.Conn.send_resp(conn, status, "")
-            bytes -> Plug.Conn.send_resp(conn, 200, bytes)
-          end
-
-        _ ->
-          Plug.Conn.send_resp(conn, 404, "")
-      end
-    end
-  end
-
   # The cache is shared by digest, the permission to read it is not: a
   # caller is served cached bytes only once the registry has answered its
   # own credential for the repository.
   describe "cache authorization" do
     @repo "alice/r/pinned"
 
-    setup :start_registry
+    setup {RegistryStub, :start}
 
     @tag :capture_log
     test "a private reference one caller warmed is refused to another by tag and by pin", ctx do
@@ -385,7 +309,7 @@ defmodule Compendium.OCI.ClientTest do
   describe "a pull's layers" do
     @repo "alice/r/pinned"
 
-    setup :start_registry
+    setup {RegistryStub, :start}
 
     test "the manifest, the README and every source file are stored in the pulled version, byte for byte",
          ctx do
@@ -507,7 +431,7 @@ defmodule Compendium.OCI.ClientTest do
   describe "an anonymous pull through the entry tool" do
     @repo "alice/r/pinned"
 
-    setup :start_registry
+    setup {RegistryStub, :start}
 
     @tag :capture_log
     test "a typed refusal reads as its sentence, followed by the sign-in note", ctx do
@@ -538,7 +462,7 @@ defmodule Compendium.OCI.ClientTest do
   describe "a pull that names no version" do
     @repo "alice/r/pinned"
 
-    setup :start_registry
+    setup {RegistryStub, :start}
 
     setup %{registry: registry} do
       port = registry |> String.split(":") |> List.last()
@@ -679,7 +603,7 @@ defmodule Compendium.OCI.ClientTest do
   describe "signed pulls" do
     @repo "alice/r/pinned"
 
-    setup :start_registry
+    setup {RegistryStub, :start}
 
     setup ctx do
       dir = Path.join(System.tmp_dir!(), "cyfr_oci_cosign_#{System.unique_integer([:positive])}")
@@ -833,7 +757,7 @@ defmodule Compendium.OCI.ClientTest do
                "signed pulls are required."
     @pin_refused "Execution failed: The entry's signer is not the one this run pins."
 
-    setup :start_registry
+    setup {RegistryStub, :start}
 
     setup ctx do
       dir = Path.join(System.tmp_dir!(), "cyfr_oci_admit_#{System.unique_integer([:positive])}")
@@ -1002,69 +926,6 @@ defmodule Compendium.OCI.ClientTest do
     end
   end
 
-  defp start_registry(_context) do
-    test_dir =
-      Path.join(System.tmp_dir!(), "cyfr_oci_entitle_#{System.unique_integer([:positive])}")
-
-    File.mkdir_p!(test_dir)
-
-    original_base = Application.get_env(:arca, :base_path)
-    original_registry = Application.get_env(:cyfr, :oci_registry_url)
-
-    Application.put_env(:arca, :base_path, test_dir)
-
-    # The guest reagent and its WIT folder: a pull that gets as far as
-    # storing it stores it.
-    wasm = Cyfr.Test.Guests.wasm(:reagent)
-    wit = wit_layer()
-    {manifest_json, wasm_digest} = manifest_fixture(wasm, wit)
-    pin = Prima.Digest.sha256(manifest_json)
-
-    blobs = %{
-      Prima.Digest.sha256(config_fixture()) => config_fixture(),
-      wasm_digest => wasm,
-      Prima.Digest.sha256(functions_fixture()) => functions_fixture(),
-      Prima.Digest.sha256(wit) => wit
-    }
-
-    agent = start_supervised!({Agent, fn -> registry_state(manifest_json, blobs) end})
-
-    server =
-      start_supervised!(
-        {Bandit,
-         plug: {__MODULE__.Registry, agent}, ip: {127, 0, 0, 1}, port: 0, startup_log: false},
-        id: :registry
-      )
-
-    {:ok, {_ip, port}} = ThousandIsland.listener_info(server)
-    registry = "localhost:#{port}"
-    Application.put_env(:cyfr, :oci_registry_url, registry)
-
-    on_exit(fn ->
-      File.rm_rf!(test_dir)
-      restore_env(:arca, :base_path, original_base)
-      restore_env(:oci_registry_url, original_registry)
-    end)
-
-    a = caller("oci_entitle_a")
-    b = caller("oci_entitle_b")
-    :ok = CredentialStore.put_push_token(a, registry, "alice", "tok_a", "personal")
-    :ok = CredentialStore.put_push_token(b, registry, "alice", "tok_b", "personal")
-
-    {:ok,
-     registry: registry,
-     agent: agent,
-     a: a,
-     b: b,
-     anonymous: caller("oci_entitle_anonymous"),
-     wasm: wasm,
-     wasm_digest: wasm_digest,
-     wit: wit,
-     manifest: manifest_json,
-     pin: pin,
-     ref: %Reference{registry: registry, repository: @repo, tag: "1.0.0"}}
-  end
-
   defp signer(cosign_path, extra \\ []) do
     [
       verification: :keyless,
@@ -1139,216 +1000,9 @@ defmodule Compendium.OCI.ClientTest do
     end
   end
 
-  # Points the tag at a different manifest (same layers, one more
-  # annotation) and answers its digest.
-  defp move_tag(agent) do
-    Agent.get_and_update(agent, fn state ->
-      manifest =
-        state.manifest
-        |> Jason.decode!()
-        |> Map.put("annotations", %{"moved" => "true"})
-        |> Jason.encode!()
-
-      {Prima.Digest.sha256(manifest), %{state | manifest: manifest}}
-    end)
-  end
-
-  defp caller(user_id) do
-    Sanctum.Context.build(
-      user_id: "#{user_id}_#{System.unique_integer([:positive])}",
-      athanor_id: Sanctum.TestContext.local().athanor_id,
-      permissions: [:*],
-      scope: :athanor,
-      auth_method: :session,
-      namespace: "alice",
-      authenticated: true
-    )
-  end
-
   defp key(ctx, ref) do
     {:ok, key} = Transport.credential_key(ctx, ref)
     key
-  end
-
-  defp registry_state(manifest_json, blobs) do
-    %{
-      allowed: [],
-      manifest: manifest_json,
-      # A tag's own manifest, where one is published under it, and the
-      # release the registry names newest eligible (none: 404).
-      manifests: %{},
-      latest: nil,
-      manifest_status: 200,
-      blobs: blobs,
-      requests: []
-    }
-  end
-
-  defp allow(agent, credentials), do: Agent.update(agent, &%{&1 | allowed: credentials})
-
-  # The requests the registry saw since the last call, oldest first.
-  defp requests(agent),
-    do: Agent.get_and_update(agent, &{Enum.reverse(&1.requests), %{&1 | requests: []}})
-
-  # Adds a README layer to the manifest whose blob the registry answers
-  # with `status` (with `readme` as its body under 200), and answers its
-  # digest.
-  defp with_readme(agent, status, readme \\ "readme-#{System.unique_integer([:positive])}") do
-    digest = Prima.Digest.sha256(readme)
-    blob = if status == 200, do: readme, else: {:status, status}
-
-    Agent.update(agent, fn state ->
-      manifest =
-        state.manifest
-        |> Jason.decode!()
-        |> Map.update!("layers", fn layers ->
-          layers ++
-            [
-              %{
-                "mediaType" => "application/vnd.cyfr.readme.v1+markdown",
-                "size" => byte_size(readme),
-                "digest" => digest
-              }
-            ]
-        end)
-        |> Jason.encode!()
-
-      %{state | manifest: manifest, blobs: Map.put(state.blobs, digest, blob)}
-    end)
-
-    digest
-  end
-
-  # Adds a src/ layer to the manifest whose blob the registry answers with
-  # `bytes`.
-  defp with_source(agent, bytes) do
-    digest = Prima.Digest.sha256(bytes)
-
-    Agent.update(agent, fn state ->
-      manifest =
-        state.manifest
-        |> Jason.decode!()
-        |> Map.update!("layers", fn layers ->
-          layers ++
-            [
-              %{
-                "mediaType" => Compendium.OCI.Manifest.source_media_type(),
-                "size" => byte_size(bytes),
-                "digest" => digest
-              }
-            ]
-        end)
-        |> Jason.encode!()
-
-      %{state | manifest: manifest, blobs: Map.put(state.blobs, digest, bytes)}
-    end)
-  end
-
-  defp config_fixture(version \\ "1.0.0"),
-    do: Jason.encode!(%{"name" => "pinned", "version" => version})
-
-  # Publishes `version` beside 1.0.0: its own manifest under its tag and
-  # the same reagent layers under its own config. The OCI store keeps the tag
-  # whatever the registry later says of the release.
-  defp publish(agent, version) do
-    config = config_fixture(version)
-
-    Agent.update(agent, fn state ->
-      manifest =
-        state.manifest
-        |> Jason.decode!()
-        |> put_in(["config"], %{
-          "mediaType" => "application/vnd.cyfr.manifest.v1+json",
-          "size" => byte_size(config),
-          "digest" => Prima.Digest.sha256(config)
-        })
-        |> Jason.encode!()
-
-      %{
-        state
-        | manifests: Map.put(state.manifests, version, manifest),
-          blobs: Map.put(state.blobs, Prima.Digest.sha256(config), config)
-      }
-    end)
-  end
-
-  # The release the registry names newest eligible for a pull with no
-  # version: a yanked release is never it.
-  defp newest_eligible(agent, version), do: Agent.update(agent, &%{&1 | latest: version})
-
-  # A tag's manifest as the registry serves it.
-  defp manifest_of(agent, tag),
-    do: Agent.get(agent, &Map.get(&1.manifests, tag, &1.manifest))
-
-  # The guest reagent, told apart from another by a custom section named
-  # `tag` after its last section.
-  defp wasm_module(tag) do
-    Cyfr.Test.Guests.wasm(:reagent) <> <<0, byte_size(tag) + 1, byte_size(tag)>> <> tag
-  end
-
-  # The guest's WIT folder as a reagent's WIT layer. Its tar records when
-  # it was made, so a test makes it once and serves those bytes.
-  defp wit_layer do
-    {:ok, layer} =
-      Compendium.Archive.create_tar_gz(
-        for {["wit" | segments], bytes} <- Cyfr.Test.Guests.unit_files(:reagent),
-            do: {String.to_charlist(Path.join(segments)), bytes}
-      )
-
-    layer
-  end
-
-  # A reagent's functions layer. A pull does not read it: registration
-  # derives the functions from the component and its WIT folder.
-  defp functions_fixture, do: ~s([{"name":"api#run"}])
-
-  # The reagent's config blob, its component and its WIT layer, in the
-  # blob cache.
-  defp put_blobs(wasm_digest, wasm, wit) do
-    :ok = Cache.put_blob(Prima.Digest.sha256(config_fixture()), config_fixture())
-    :ok = Cache.put_blob(Prima.Digest.sha256(wit), wit)
-    Cache.put_blob(wasm_digest, wasm)
-  end
-
-  # A reagent's OCI image manifest: the given component, the functions
-  # fixture and the given WIT layer. Returns {manifest_json,
-  # wasm_layer_digest}.
-  defp manifest_fixture(wasm_bytes, wit_bytes) do
-    manifest =
-      Jason.encode!(%{
-        "schemaVersion" => 2,
-        "mediaType" => "application/vnd.oci.image.manifest.v1+json",
-        "artifactType" => "application/vnd.cyfr.entry.v1",
-        "config" => descriptor("application/vnd.cyfr.manifest.v1+json", config_fixture()),
-        "layers" => [
-          descriptor("application/vnd.cyfr.reagent.v1+wasm", wasm_bytes),
-          descriptor("application/vnd.cyfr.functions.v1+json", functions_fixture()),
-          descriptor("application/vnd.cyfr.wit.v1.tar+gzip", wit_bytes)
-        ],
-        "annotations" => %{}
-      })
-
-    {manifest, Prima.Digest.sha256(wasm_bytes)}
-  end
-
-  defp descriptor(media_type, bytes),
-    do: %{
-      "mediaType" => media_type,
-      "size" => byte_size(bytes),
-      "digest" => Prima.Digest.sha256(bytes)
-    }
-
-  # Serves the manifest with its layers replaced by `fun`'s answer.
-  defp serve_layers(agent, fun) do
-    Agent.update(agent, fn state ->
-      manifest =
-        state.manifest
-        |> Jason.decode!()
-        |> Map.update!("layers", fun)
-        |> Jason.encode!()
-
-      %{state | manifest: manifest}
-    end)
   end
 
   # Tiny HTTP responder: answers every request on the listen socket with a
