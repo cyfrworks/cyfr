@@ -6,7 +6,7 @@
 # harness starts a home (tests/browser/harness.sh), home.test behind the
 # harness's HTTPS front, one person signed in, and their tincture
 # grant-probe published. In Chromium (proof.mjs) the person grants it on
-# the console's Components page, narrowed; the command line previews the
+# the console's Compendium page, narrowed; the command line previews the
 # same decisions; a version asking to run in the background is shown and
 # asked again; a version that only rewords its need's reason asks nothing;
 # a key a second person shares with everyone is picked for the tincture's
@@ -51,7 +51,7 @@ source "$ROOT/tests/browser/harness.sh"
 OUT="${PROOF_OUT:-$WORK/out}"
 PROOF_PID=""
 NAME=grant-probe
-REF="tincture:local.$NAME"
+REF="t:local.$NAME"
 
 # The scratch directory holds the run's authority key, so it goes even
 # when a stop fails. `server_stop` ends in `fail`, an `exit`, when a
