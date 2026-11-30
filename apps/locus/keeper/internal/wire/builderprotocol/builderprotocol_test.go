@@ -377,8 +377,8 @@ func TestTheProtocolsDataIsTheVectors(t *testing.T) {
 	if routes := map[string]string{"build": BuildRoute, "health": HealthRoute}; !maps.Equal(routes, v.Routes) {
 		t.Errorf("routes %v; the vector's %v", routes, v.Routes)
 	}
-	if !maps.Equal(Statuses, v.Statuses) {
-		t.Errorf("statuses %v; the vector's %v", Statuses, v.Statuses)
+	if !maps.Equal(statuses, v.Statuses) {
+		t.Errorf("statuses %v; the vector's %v", statuses, v.Statuses)
 	}
 	bounds := map[string]int64{
 		"max_source_bytes":      MaxSourceBytes,
@@ -397,9 +397,9 @@ func TestTheProtocolsDataIsTheVectors(t *testing.T) {
 	if !maps.Equal(bounds, v.Bounds) {
 		t.Errorf("bounds %v; the vector's %v", bounds, v.Bounds)
 	}
-	if !slices.Equal(Languages, v.Languages) || !maps.Equal(LanguageFor, v.LanguageFor) || !slices.Equal(Stages, v.Stages) {
+	if !slices.Equal(languages, v.Languages) || !maps.Equal(languageFor, v.LanguageFor) || !slices.Equal(stages, v.Stages) {
 		t.Errorf("languages %v, pairs %v, stages %v; the vector's %v, %v, %v",
-			Languages, LanguageFor, Stages, v.Languages, v.LanguageFor, v.Stages)
+			languages, languageFor, stages, v.Languages, v.LanguageFor, v.Stages)
 	}
 	if ComponentWasm != v.ComponentWasm || ComponentLockfile != v.ComponentLockfile {
 		t.Errorf("outputs %q and %q; the vector's %q and %q", ComponentWasm, ComponentLockfile, v.ComponentWasm, v.ComponentLockfile)
@@ -451,6 +451,15 @@ func TestTheVectorsRequestVerifiesAndReads(t *testing.T) {
 	if lines := strings.Split(r.Canonical, "\n"); bodyHash != lines[len(lines)-1] {
 		t.Errorf("the header names body %s; the canonical string %s", bodyHash, lines[len(lines)-1])
 	}
+	// CYFR's side, as every reader reproduces it: the canonical string and
+	// the header signed from the vector's key and fields.
+	m := macenvelope.Message{"ts": r.Ts, "nonce": r.Nonce}
+	if canonical, err := request.Canonical(m, []byte(r.Body)); err != nil || canonical != r.Canonical {
+		t.Errorf("the canonical string is %q, %v; the vector's %q", canonical, err, r.Canonical)
+	}
+	if header, err := request.Header(requestKey(t, v), m, []byte(r.Body)); err != nil || header != r.Header || !strings.HasSuffix(header, " mac="+r.MAC) {
+		t.Errorf("the header signed is %q, %v; the vector's %q with mac %s", header, err, r.Header, r.MAC)
+	}
 	if !VerifyBody(bodyHash, []byte(r.Body)) {
 		t.Error("the request's body is not the one its header names")
 	}
@@ -462,6 +471,16 @@ func TestTheVectorsRequestVerifiesAndReads(t *testing.T) {
 
 	if err := ReadHealthRequest([]byte(v.HealthRequest.Body)); err != nil {
 		t.Errorf("the health request does not read: %+v", err)
+	}
+}
+
+func TestARefusalOfNoClassIsWrittenNowhere(t *testing.T) {
+	var none Refusal
+	if line, err := EncodeRefusal(none); err == nil || err.Kind != "invalid_field" || err.Name != "class" || line != nil {
+		t.Errorf("the zero refusal writes %q, %+v", line, err)
+	}
+	if none.Class() != "" || none.Status() != 0 {
+		t.Errorf("the zero refusal has class %q at %d", none.Class(), none.Status())
 	}
 }
 
@@ -595,8 +614,8 @@ func refused(t *testing.T, c invalidRequest, err *ReadError) {
 		return
 	}
 	r := err.Refusal()
-	if r.Class != c.Class || r.Status() != c.Status {
-		t.Errorf("%s: %s at %d; the vector's %s at %d", c.Name, r.Class, r.Status(), c.Class, c.Status)
+	if r.class != c.Class || r.Status() != c.Status {
+		t.Errorf("%s: %s at %d; the vector's %s at %d", c.Name, r.class, r.Status(), c.Class, c.Status)
 	}
 	if c.Unknown != nil {
 		if c.Answer != nil || c.Reason != nil {
@@ -614,6 +633,21 @@ func refused(t *testing.T, c invalidRequest, err *ReadError) {
 	if encodeErr != nil || string(answer) != *c.Answer {
 		t.Errorf("%s answers\n%.300s (%+v)\nthe vector's\n%.300s", c.Name, answer, encodeErr, *c.Answer)
 	}
+	// The case's class and reason are its answer's, so the vector carries
+	// one answer, never two that disagree.
+	var line struct {
+		Class  string          `json:"class"`
+		Reason json.RawMessage `json:"reason"`
+	}
+	if err := json.Unmarshal([]byte(*c.Answer), &line); err != nil || line.Class != c.Class || !sameJSON(line.Reason, c.Reason) {
+		t.Errorf("%s: its class %s and reason %s are not its answer's %s and %s", c.Name, c.Class, c.Reason, line.Class, line.Reason)
+	}
+}
+
+// sameJSON is whether a and b are one JSON value, whatever their spacing.
+func sameJSON(a, b json.RawMessage) bool {
+	var x, y any
+	return json.Unmarshal(a, &x) == nil && json.Unmarshal(b, &y) == nil && reflect.DeepEqual(x, y)
 }
 
 func TestEveryInvalidRequestIsRefused(t *testing.T) {
@@ -724,7 +758,7 @@ func refusalOf(t *testing.T, class string, raw json.RawMessage) (Refusal, string
 		}
 		wiretest.Value(t, raw, &r)
 		if r.Builder != Version {
-			return Refusal{}, fmt.Sprintf("a mismatch at builder %d, another end's; this end names only its own, %d", r.Builder, Version)
+			t.Fatalf("a mismatch at builder %d: this end writes only its own, %d", r.Builder, Version)
 		}
 		if r.Client == nil {
 			return ProtocolMismatch(""), ""

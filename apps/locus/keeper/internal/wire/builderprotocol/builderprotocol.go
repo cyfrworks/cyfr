@@ -83,21 +83,21 @@ const (
 )
 
 // Label is the label the request key derives over and its signature's
-// prefix.
-var Label = macenvelope.Label(Service)
+// prefix (macenvelope.Label of Service).
+const Label = macenvelope.Domain + "/" + Service
 
-// Languages are the toolchain languages, in Prima's order; LanguageFor
-// pairs each component type with the language it is built from; Stages
+// languages are the toolchain languages, in Prima's order; languageFor
+// pairs each component type with the language it is built from; stages
 // are the stages a progress line names.
 var (
-	Languages   = []string{"rust", "javascript"}
-	LanguageFor = map[string]string{"reagent": "rust", "catalyst": "rust", "formula": "rust", "tincture": "javascript"}
-	Stages      = []string{"preparing", "compiling", "validating", "output"}
+	languages   = []string{"rust", "javascript"}
+	languageFor = map[string]string{"reagent": "rust", "catalyst": "rust", "formula": "rust", "tincture": "javascript"}
+	stages      = []string{"preparing", "compiling", "validating", "output"}
 )
 
-// Statuses are the HTTP status a refusal made before the stream began is
+// statuses are the HTTP status a refusal made before the stream began is
 // answered at, by its class.
-var Statuses = map[string]int{
+var statuses = map[string]int{
 	"malformed":         400,
 	"unauthorized":      401,
 	"protocol_mismatch": 409,
@@ -375,8 +375,8 @@ func roster(wire map[string]any, name string, values []string) (string, *ReadErr
 }
 
 func targetTypes() []string {
-	types := make([]string, 0, len(LanguageFor))
-	for t := range LanguageFor {
+	types := make([]string, 0, len(languageFor))
+	for t := range languageFor {
 		types = append(types, t)
 	}
 	return types
@@ -384,7 +384,7 @@ func targetTypes() []string {
 
 // pairing is the language and the type, each of its roster, and paired.
 func pairing(wire map[string]any) (string, string, *ReadError) {
-	language, err := roster(wire, "language", Languages)
+	language, err := roster(wire, "language", languages)
 	if err != nil {
 		return "", "", err
 	}
@@ -392,7 +392,7 @@ func pairing(wire map[string]any) (string, string, *ReadError) {
 	if err != nil {
 		return "", "", err
 	}
-	if LanguageFor[target] != language {
+	if languageFor[target] != language {
 		return "", "", &ReadError{Kind: "unpaired", Language: language, TargetType: target}
 	}
 	return language, target, nil
@@ -491,9 +491,9 @@ func line(members map[string]any) []byte {
 }
 
 // EncodeProgress is one progress line of a build's answer, without its
-// newline: stage one of Stages, message UTF-8 of at most MaxLineBytes.
+// newline: stage one of stages, message UTF-8 of at most MaxLineBytes.
 func EncodeProgress(stage, message string) ([]byte, *ReadError) {
-	if !slices.Contains(Stages, stage) {
+	if !slices.Contains(stages, stage) {
 		return nil, field("invalid_field", "stage")
 	}
 	if len(message) > MaxLineBytes {
@@ -599,18 +599,18 @@ type Toolchain struct {
 }
 
 // EncodeHealth is the one line of a health answer, without its newline:
-// a toolchain for each of Languages and no other, each text UTF-8 of 1 to
+// a toolchain for each of languages and no other, each text UTF-8 of 1 to
 // 256 bytes.
 func EncodeHealth(toolchains map[string]Toolchain) ([]byte, *ReadError) {
 	named := map[string]any{}
 	for language := range toolchains {
 		named[language] = true
 	}
-	if err := exact(named, Languages, "toolchains."); err != nil {
+	if err := exact(named, languages, "toolchains."); err != nil {
 		return nil, err
 	}
 	wire := map[string]any{}
-	for _, language := range Languages {
+	for _, language := range languages {
 		t := toolchains[language]
 		at := "toolchains." + language + "."
 		for _, f := range []struct{ name, text string }{{"command", t.Command}, {"description", t.Description}} {
@@ -631,9 +631,13 @@ func text(s string) bool { return s != "" && len(s) <= maxText && utf8.ValidStri
 // it. The constructors make each class's reason; EncodeRefusal writes one
 // only when its reason is of its class's shape.
 type Refusal struct {
-	Class  string
+	class  string
 	reason any
 }
+
+// Class is the refusal's class; the zero Refusal has none, and
+// EncodeRefusal writes no line of it.
+func (r Refusal) Class() string { return r.class }
 
 // Malformed is a body that does not read, and why, a sentence.
 func Malformed(sentence string) Refusal { return Refusal{"malformed", sentence} }
@@ -659,19 +663,9 @@ func MemoryAt(limitBytes uint64) Refusal {
 func MemoryBy(cause string) Refusal { return Refusal{"memory", map[string]any{"cause": cause}} }
 
 // NoMemory is the keeper's refusal of the build's place for room, its
-// held as the keeper protocol read it, which the keeper's reader holds to
-// its shape; it is written as Prima.LocusPool.encode_held/1 writes it.
-func NoMemory(held protocol.Held) Refusal {
-	mine := make([]any, len(held.Mine))
-	for i, h := range held.Mine {
-		holding := map[string]any{"kind": h.Kind, "bytes": h.Bytes}
-		if h.Subject != "" {
-			holding["subject"] = h.Subject
-		}
-		mine[i] = holding
-	}
-	return Refusal{"no_memory", map[string]any{"need": held.Need, "free": held.Free, "mine": mine, "others_bytes": held.Others}}
-}
+// held as the keeper gave it; EncodeRefusal writes it only when the held is
+// one Prima.LocusPool.read_held/1 reads (protocol.Held.Valid).
+func NoMemory(held protocol.Held) Refusal { return Refusal{"no_memory", held} }
 
 // Unavailable is what the builder lacks to build, a sentence.
 func Unavailable(sentence string) Refusal { return Refusal{"unavailable", sentence} }
@@ -698,13 +692,13 @@ func ProtocolMismatch(client string) Refusal {
 
 // Status is the HTTP status the refusal is answered at before the stream
 // began.
-func (r Refusal) Status() int { return Statuses[r.Class] }
+func (r Refusal) Status() int { return statuses[r.class] }
 
 // Bounded is r with a malformed or unavailable sentence cut to the wire's
 // bound (Sentence): a sentence may quote what the request named.
 func Bounded(r Refusal) Refusal {
-	if s, ok := r.reason.(string); ok && (r.Class == "malformed" || r.Class == "unavailable") {
-		return Refusal{r.Class, Sentence(s)}
+	if s, ok := r.reason.(string); ok && (r.class == "malformed" || r.class == "unavailable") {
+		return Refusal{r.class, Sentence(s)}
 	}
 	return r
 }
@@ -713,19 +707,25 @@ func Bounded(r Refusal) Refusal {
 // its reason is of its class's shape (Prima's reason/2), and
 // invalid_field "reason" otherwise.
 func EncodeRefusal(r Refusal) ([]byte, *ReadError) {
-	if _, ok := Statuses[r.Class]; !ok {
+	if _, ok := statuses[r.class]; !ok {
 		return nil, field("invalid_field", "class")
 	}
 	if !reasonOf(r) {
 		return nil, field("invalid_field", "reason")
 	}
-	return line(map[string]any{"type": "refusal", "class": r.Class, "reason": r.reason}), nil
+	reason := r.reason
+	if held, ok := reason.(protocol.Held); ok {
+		reason = held.Wire()
+	}
+	return line(map[string]any{"type": "refusal", "class": r.class, "reason": reason}), nil
 }
 
 func reasonOf(r Refusal) bool {
 	switch reason := r.reason.(type) {
+	case protocol.Held:
+		return r.class == "no_memory" && reason.Valid()
 	case string:
-		switch r.Class {
+		switch r.class {
 		case "malformed", "unavailable":
 			return reason != "" && len(reason) <= MaxLineBytes && utf8.ValidString(reason)
 		case "unauthorized":
@@ -733,7 +733,7 @@ func reasonOf(r Refusal) bool {
 		}
 	case map[string]any:
 		positive := func(name string) bool { n, ok := reason[name].(uint64); return ok && n > 0 }
-		switch r.Class {
+		switch r.class {
 		case "capacity":
 			return len(reason) == 1 && positive("max")
 		case "timeout":
@@ -742,8 +742,6 @@ func reasonOf(r Refusal) bool {
 		case "memory":
 			cause, _ := reason["cause"].(string)
 			return len(reason) == 1 && (positive("limit_bytes") || cause == "machine" || cause == "either")
-		case "no_memory":
-			return true
 		case "failed":
 			_, status := reason["status"].(int64)
 			signal, _ := reason["signal"].(string)

@@ -202,7 +202,11 @@ defmodule Locus.DiagnosticsTest do
 
         admitted =
           Enum.flat_map(lines, fn %{"stage" => stage, "message" => message} ->
-            Diagnostics.admit(budget, String.to_existing_atom(stage), text(message))
+            Diagnostics.admit(
+              budget,
+              String.to_existing_atom(stage),
+              Prima.Test.Synthesize.input(message)
+            )
           end)
 
         assert length(admitted) == c["admitted_lines"], name
@@ -221,7 +225,7 @@ defmodule Locus.DiagnosticsTest do
 
     test "every sentence is cut as it says" do
       for %{"name" => name, "text" => text} = c <- @log["sentences"] do
-        sentence = Diagnostics.sentence(text(text))
+        sentence = Diagnostics.sentence(Prima.Test.Synthesize.input(text))
 
         case c do
           %{"sentence" => expected} ->
@@ -234,41 +238,4 @@ defmodule Locus.DiagnosticsTest do
       end
     end
   end
-
-  # The vector's one grammar for a large text (its comment), held to its
-  # sha256 before it is used.
-  defp synthesize(%{"sha256" => sha256} = s) do
-    text = synthesized(s)
-    assert Base.encode16(:crypto.hash(:sha256, text), case: :lower) == sha256
-    text
-  end
-
-  defp synthesized(%{"template" => template, "fills" => fills}) do
-    parts = String.split(template, "@@")
-    assert length(parts) == length(fills) + 1
-
-    parts
-    |> Enum.zip(fills ++ [nil])
-    |> Enum.map(fn
-      {part, nil} ->
-        part
-
-      {part, %{"item" => item, "times" => times, "joiner" => joiner}} ->
-        item = if is_map(item), do: synthesized(item), else: item
-
-        [
-          part,
-          1..times//1
-          |> Enum.map(&String.replace(item, "{n}", Integer.to_string(&1)))
-          |> Enum.intersperse(joiner)
-        ]
-    end)
-    |> IO.iodata_to_binary()
-  end
-
-  # A case's text: as written, {"base64": b} for bytes that are no UTF-8,
-  # or {"synthesize": s} for a large one.
-  defp text(%{"base64" => b64}), do: Base.decode64!(b64)
-  defp text(%{"synthesize" => s}), do: synthesize(s)
-  defp text(text) when is_binary(text), do: text
 end

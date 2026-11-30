@@ -22,6 +22,7 @@ defmodule Prima.BuilderProtocolTest do
   use ExUnit.Case, async: true
 
   alias Prima.{BuilderProtocol, MacEnvelope}
+  alias Prima.Test.Synthesize
 
   @vectors Path.expand("../../../../tests/fixtures/locus_builds.json", __DIR__)
            |> File.read!()
@@ -64,37 +65,6 @@ defmodule Prima.BuilderProtocolTest do
 
   defp auth, do: %{ts: @vectors["request"]["ts"], nonce: @vectors["request"]["nonce"]}
 
-  # The vector's one grammar for a large text (its comment): the template
-  # with each @@, in order, replaced by its fill's item written `times` times
-  # joined by `joiner`, {n} in the item its count from 1, an item itself
-  # text or a template with fills; the text made is held to its sha256.
-  defp synthesize(%{"sha256" => sha256} = s) do
-    text = synthesized(s)
-    assert hex(:crypto.hash(:sha256, text)) == sha256, "a synthesize entry makes other bytes"
-    text
-  end
-
-  defp synthesized(%{"template" => template, "fills" => fills}) do
-    parts = String.split(template, "@@")
-    assert length(parts) == length(fills) + 1
-
-    parts
-    |> Enum.zip(fills ++ [nil])
-    |> Enum.map(fn
-      {part, nil} -> part
-      {part, fill} -> [part, fill(fill)]
-    end)
-    |> IO.iodata_to_binary()
-  end
-
-  defp fill(%{"item" => item, "times" => times, "joiner" => joiner}) do
-    item = if is_map(item), do: synthesized(item), else: item
-
-    1..times//1
-    |> Enum.map(&String.replace(item, "{n}", Integer.to_string(&1)))
-    |> Enum.intersperse(joiner)
-  end
-
   # A wire body built from the valid request with other sources.
   defp request_wire(sources) do
     @vectors["request"]["body"]
@@ -106,14 +76,15 @@ defmodule Prima.BuilderProtocolTest do
     |> Jason.encode!()
   end
 
-  # An input's text: as written, {"base64": b} for bytes that are no UTF-8,
-  # or {"synthesize": s} for a large one.
-  defp text(%{"base64" => b64}), do: Base.decode64!(b64)
-  defp text(%{"synthesize" => s}), do: synthesize(s)
-  defp text(text) when is_binary(text), do: text
+  # A case's class and reason are its answer line's, so the vector carries
+  # one answer, never two that disagree.
+  defp assert_one_answer(%{"name" => name, "answer" => answer} = v) do
+    line = Jason.decode!(answer)
+    assert {line["class"], line["reason"]} == {v["class"], v["reason"]}, name
+  end
 
   defp body(%{"body" => body}), do: body
-  defp body(%{"synthesize" => s}), do: synthesize(s)
+  defp body(%{"synthesize" => s}), do: Synthesize.text(s)
 
   describe "the shared vectors" do
     test "the protocol's data is what the vectors say" do
@@ -335,6 +306,7 @@ defmodule Prima.BuilderProtocolTest do
         refusal = BuilderProtocol.refusal_for(err)
         assert Atom.to_string(elem(refusal, 0)) == v["class"], name
         assert BuilderProtocol.status(refusal) == v["status"], name
+        if v["answer"], do: assert_one_answer(v)
 
         case {v, refusal} do
           {%{"unknown" => unknown}, {:malformed, _}} ->
@@ -378,6 +350,7 @@ defmodule Prima.BuilderProtocolTest do
         refusal = BuilderProtocol.refusal_for(err)
         assert BuilderProtocol.status(refusal) == v["status"], name
         assert {:ok, v["answer"]} == BuilderProtocol.encode_refusal(refusal), name
+        assert_one_answer(v)
       end
     end
 
@@ -451,7 +424,7 @@ defmodule Prima.BuilderProtocolTest do
       streams = for %{"synthesize" => s} <- @vectors["lines"]["streams"], do: s
       assert length(entries ++ streams) >= 8
 
-      for s <- entries ++ streams, do: synthesize(s)
+      for s <- entries ++ streams, do: Synthesize.text(s)
     end
 
     test "every invalid line is refused with its error" do
@@ -466,7 +439,7 @@ defmodule Prima.BuilderProtocolTest do
 
     test "every stream reads to the files and log a reader keeps, or is refused with its error" do
       for %{"name" => name} = v <- @vectors["lines"]["streams"] do
-        lines = v["lines"] || String.split(synthesize(v["synthesize"]), "\n")
+        lines = v["lines"] || String.split(Synthesize.text(v["synthesize"]), "\n")
 
         case {read_stream(lines), v} do
           {{:ok, files, log}, %{"outputs" => outputs, "diagnostics" => diagnostics}} ->
@@ -527,13 +500,18 @@ defmodule Prima.BuilderProtocolTest do
 
   # What an encoder writes of a write's input (the vector's writes).
   defp written("progress", %{"stage" => stage, "message" => message}),
-    do: BuilderProtocol.encode_progress(atom(stage), text(message))
+    do: BuilderProtocol.encode_progress(atom(stage), Synthesize.input(message))
 
   defp written("output", %{"path" => path, "seq" => seq, "chunk" => chunk}),
-    do: BuilderProtocol.encode_output(text(path), seq, Base.decode64!(text(chunk)))
+    do:
+      BuilderProtocol.encode_output(
+        Synthesize.input(path),
+        seq,
+        Base.decode64!(Synthesize.input(chunk))
+      )
 
   defp written("result", %{"language" => language, "target_type" => type, "outputs" => outputs}) do
-    outputs = if is_map(outputs), do: Jason.decode!(text(outputs)), else: outputs
+    outputs = if is_map(outputs), do: Jason.decode!(Synthesize.input(outputs)), else: outputs
 
     BuilderProtocol.encode_result(%{
       language: atom(language),
@@ -552,15 +530,15 @@ defmodule Prima.BuilderProtocolTest do
           {atom(language),
            %{
              available: t["available"],
-             command: text(t["command"]),
-             description: text(t["description"])
+             command: Synthesize.input(t["command"]),
+             description: Synthesize.input(t["description"])
            }}
         end)
     })
   end
 
   defp refusal(class, text) when class in ~w(malformed unavailable),
-    do: {String.to_existing_atom(class), text(text)}
+    do: {String.to_existing_atom(class), Synthesize.input(text)}
 
   defp refusal("unauthorized", why), do: {:unauthorized, atom(why)}
   defp refusal("capacity", %{"max" => max}), do: {:capacity, max}
@@ -568,7 +546,20 @@ defmodule Prima.BuilderProtocolTest do
   defp refusal("memory", %{"limit_bytes" => limit}), do: {:memory, limit}
   defp refusal("memory", %{"cause" => cause}), do: {:memory, atom(cause)}
   defp refusal("failed", %{"status" => status}), do: {:failed, {:status, status}}
-  defp refusal("failed", %{"signal" => signal}), do: {:failed, {:signal, text(signal)}}
+
+  defp refusal("failed", %{"signal" => signal}),
+    do: {:failed, {:signal, Synthesize.input(signal)}}
+
+  defp refusal("no_memory", held) do
+    {:no_memory,
+     %{
+       need: held["need"],
+       free: held["free"],
+       others_bytes: held["others_bytes"],
+       mine:
+         Enum.map(held["mine"], &%{kind: &1["kind"], subject: &1["subject"], bytes: &1["bytes"]})
+     }}
+  end
 
   describe "bounds" do
     test "a request over the declared size is refused before any MAC work or parsing" do

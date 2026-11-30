@@ -90,37 +90,6 @@ defmodule Locus.BuildsVectorsTest do
     header
   end
 
-  # The vector's one grammar for a large text (its comment), held to its
-  # sha256 before it is used.
-  defp synthesize(%{"sha256" => sha256} = s) do
-    text = synthesized(s)
-    assert Base.encode16(:crypto.hash(:sha256, text), case: :lower) == sha256
-    text
-  end
-
-  defp synthesized(%{"template" => template, "fills" => fills}) do
-    parts = String.split(template, "@@")
-    assert length(parts) == length(fills) + 1
-
-    parts
-    |> Enum.zip(fills ++ [nil])
-    |> Enum.map(fn
-      {part, nil} ->
-        part
-
-      {part, %{"item" => item, "times" => times, "joiner" => joiner}} ->
-        item = if is_map(item), do: synthesized(item), else: item
-
-        [
-          part,
-          1..times//1
-          |> Enum.map(&String.replace(item, "{n}", Integer.to_string(&1)))
-          |> Enum.intersperse(joiner)
-        ]
-    end)
-    |> IO.iodata_to_binary()
-  end
-
   test "the routes and the header are the vectors'" do
     assert BuilderProtocol.routes() ==
              %{build: @vectors["routes"]["build"], health: @vectors["routes"]["health"]}
@@ -178,6 +147,8 @@ defmodule Locus.BuildsVectorsTest do
       case vector do
         %{"answer" => answer} ->
           assert bytes == answer <> "\n", name
+          line = Jason.decode!(bytes)
+          assert {line["class"], line["reason"]} == {vector["class"], vector["reason"]}, name
 
         %{"unknown" => unknown} ->
           assert {:ok, {:refusal, {:malformed, sentence}}} =
@@ -197,6 +168,10 @@ defmodule Locus.BuildsVectorsTest do
     for vector <- @vectors["invalid_health_requests"] do
       {status, bytes} = raw(port, vector["body"], nil, "health")
       assert {status, bytes} == {vector["status"], vector["answer"] <> "\n"}, vector["name"]
+      line = Jason.decode!(bytes)
+
+      assert {line["class"], line["reason"]} == {vector["class"], vector["reason"]},
+             vector["name"]
     end
   end
 
@@ -361,7 +336,7 @@ defmodule Locus.BuildsVectorsTest do
   end
 
   defp refuse_invalid(port, vector) do
-    body = if s = vector["synthesize"], do: synthesize(s), else: vector["body"]
+    body = if s = vector["synthesize"], do: Prima.Test.Synthesize.text(s), else: vector["body"]
     raw(port, body, signed(body))
   end
 

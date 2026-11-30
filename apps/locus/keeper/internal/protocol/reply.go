@@ -217,9 +217,8 @@ func readValue(kind valueKind, v any) (any, bool) {
 }
 
 // readHeld reads a `held` as Prima.LocusPool.read_held/1 does: exactly
-// need, free, mine and others_bytes, each count of bytes within a
-// reading's bound, each holding of mine exactly its kind and bytes, with a
-// subject of the id grammar only where it has one.
+// need, free, mine and others_bytes, each holding of mine exactly its kind
+// and bytes and, where it has one, a subject, and the whole Valid.
 func readHeld(v any) (*Held, bool) {
 	o, isObject := v.(map[string]any)
 	if !isObject || len(o) != 4 {
@@ -227,9 +226,9 @@ func readHeld(v any) (*Held, bool) {
 	}
 	var h Held
 	var ok [3]bool
-	h.Need, ok[0] = wirejson.Uint(o["need"], maxMeasuredBytes)
-	h.Free, ok[1] = wirejson.Uint(o["free"], maxMeasuredBytes)
-	h.Others, ok[2] = wirejson.Uint(o["others_bytes"], maxMeasuredBytes)
+	h.Need, ok[0] = wirejson.Uint(o["need"], math.MaxUint64)
+	h.Free, ok[1] = wirejson.Uint(o["free"], math.MaxUint64)
+	h.Others, ok[2] = wirejson.Uint(o["others_bytes"], math.MaxUint64)
 	mine, isList := o["mine"].([]any)
 	if !ok[0] || !ok[1] || !ok[2] || !isList {
 		return nil, false
@@ -241,26 +240,60 @@ func readHeld(v any) (*Held, bool) {
 			return nil, false
 		}
 		kind, isKind := m["kind"].(string)
-		bytes, isBytes := wirejson.Uint(m["bytes"], maxMeasuredBytes)
+		bytes, isBytes := wirejson.Uint(m["bytes"], math.MaxUint64)
 		subject, hasSubject := m["subject"]
 		want := 2
 		if hasSubject {
 			want = 3
 		}
-		if !isKind || !slices.Contains(Kinds, kind) || !isBytes || len(m) != want {
+		if !isKind || !isBytes || len(m) != want {
 			return nil, false
 		}
 		holding := Holding{Kind: kind, Bytes: bytes}
 		if hasSubject {
+			// A subject given is never empty: an empty one is no id, where
+			// a Holding's empty Subject is none given.
 			text, isText := subject.(string)
-			if !isText || !idPattern.MatchString(text) {
+			if !isText || text == "" {
 				return nil, false
 			}
 			holding.Subject = text
 		}
 		h.Mine = append(h.Mine, holding)
 	}
-	return &h, true
+	return &h, h.Valid()
+}
+
+// Valid is whether h is a held Prima.LocusPool.read_held/1 reads, the one
+// rule of a held every reader and writer of one holds it to: each count of
+// bytes within a reading's bound (maxMeasuredBytes), each holding's kind
+// one of Kinds, and its subject, where it has one, of the id grammar.
+func (h Held) Valid() bool {
+	if h.Need > maxMeasuredBytes || h.Free > maxMeasuredBytes || h.Others > maxMeasuredBytes {
+		return false
+	}
+	for _, m := range h.Mine {
+		if !slices.Contains(Kinds, m.Kind) || m.Bytes > maxMeasuredBytes ||
+			(m.Subject != "" && !idPattern.MatchString(m.Subject)) {
+			return false
+		}
+	}
+	return true
+}
+
+// Wire is h as the keeper writes it and Prima.LocusPool.encode_held/1
+// writes it: need, free, mine and others_bytes, a holding's subject only
+// where it has one.
+func (h Held) Wire() map[string]any {
+	mine := make([]any, len(h.Mine))
+	for i, m := range h.Mine {
+		holding := map[string]any{"kind": m.Kind, "bytes": m.Bytes}
+		if m.Subject != "" {
+			holding["subject"] = m.Subject
+		}
+		mine[i] = holding
+	}
+	return map[string]any{"need": h.Need, "free": h.Free, "mine": mine, "others_bytes": h.Others}
 }
 
 // reply builds the reply of typ from its read members, refusing what
