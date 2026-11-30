@@ -73,6 +73,12 @@ const BuildCapBytes uint64 = 1 << 30
 // for a session.
 var LeastCapBytes = map[Class]uint64{Runner: 400 << 20, Session: 384 << 20}
 
+// DefaultRunners is how many runners the floor's role has where the
+// keeper's setting of them (serve.Config.Runners) is absent, and what the
+// direct launcher, which stands in for a keeper given nothing, answers as
+// its pool's size. It is the keeper's alone: Prima.LocusPool has none.
+const DefaultRunners = 8
+
 // Processors are each class's processors, its spawns' cpu.max: a runner's
 // the default of the keeper's setting of them (serve.RunnerProcessors).
 var Processors = map[Class]uint64{Runner: 1, Build: 1, Session: 2}

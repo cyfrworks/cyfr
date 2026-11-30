@@ -95,6 +95,11 @@ defmodule Cyfr.StackShapeTest do
   # own: the keeper's default is the one, `Prima.LocusPool`'s.
   @runner_processors "LOCUS_RUNTIME_RUNNER_PROCESSORS"
 
+  # The count of runners, which compose forwards with no default of its
+  # own either: the keeper's default (`admission.DefaultRunners`), which
+  # .env.example spells.
+  @runners {"LOCUS_RUNTIME_RUNNERS", "8"}
+
   # The files that spell a role's facts, beside docker-compose.yml and the
   # Locus image.
   @dockerfile "Dockerfile.locus"
@@ -175,7 +180,7 @@ defmodule Cyfr.StackShapeTest do
   end
 
   # The keys compose hands Locus, the pool's numbers, each role's
-  # processors and each runner's: every role's key,
+  # processors, each runner's and the runners' count: every role's key,
   # the builds' and the backends' from the names cyfr reads them under.
   defp locus_environment do
     [
@@ -188,7 +193,10 @@ defmodule Cyfr.StackShapeTest do
       "LOCUS_RUNTIME_PORT=#{LocusRoles.role!(:runtime).port}"
     ] ++
       for({variable, default} <- @bounds, do: "#{variable}=${#{variable}:-#{default}}") ++
-      ["#{@runner_processors}=${#{@runner_processors}:-}"]
+      [
+        "#{@runner_processors}=${#{@runner_processors}:-}",
+        "#{elem(@runners, 0)}=${#{elem(@runners, 0)}:-}"
+      ]
   end
 
   # The Locus service as compose runs it, by the keys it must hold: the
@@ -1173,11 +1181,11 @@ defmodule Cyfr.StackShapeTest do
     end
   end
 
-  # .env.example documents the pool's numbers, each role's processors and
-  # each runner's, at the keeper's default, and .env.locus.example says
-  # where they are without setting one, since compose's environment wins
-  # over that file.
-  test "the locus service holds the three keys, the pool's numbers and each role's and runner's processors, their one default" do
+  # .env.example documents the pool's numbers, each role's processors,
+  # each runner's and the runners' count, at the keeper's default, and
+  # .env.locus.example says where they are without setting one, since
+  # compose's environment wins over that file.
+  test "the locus service holds the three keys, the pool's numbers, each role's and runner's processors and the runners' count, their one default" do
     environment = compose!()["services"][LocusRoles.release().service]["environment"]
     assert environment == locus_environment()
 
@@ -1185,7 +1193,8 @@ defmodule Cyfr.StackShapeTest do
     locus_example = read!(".env.locus.example")
 
     for {variable, default} <-
-          @bounds ++ [{@runner_processors, to_string(Prima.LocusPool.processors(:runner))}] do
+          @bounds ++
+            [{@runner_processors, to_string(Prima.LocusPool.processors(:runner))}, @runners] do
       assert example =~ ~r/^# #{variable}=#{default}$/m, "#{variable} in .env.example"
       assert locus_example =~ variable, "#{variable} in .env.locus.example"
       refute locus_example =~ ~r/^#? ?#{variable}=/m
@@ -1549,7 +1558,7 @@ defmodule Cyfr.StackShapeTest do
       {"the runtime's service spawning in another pool",
        {@runtime_pool, ~s(const RunnerPool = "#{runtime.pool}"),
         ~s(const RunnerPool = "#{runtime.pool}s")}, [{@runtime_pool, :pool, :runtime}]},
-      {"a table with a ninth runner",
+      {"a table with a runner past the image's range",
        {release, with_role.(:runtime, &%{&1 | uids: first..(last + 1)//1})},
        [
          {@dockerfile, :entrypoint, :release},
@@ -2139,12 +2148,14 @@ defmodule Cyfr.StackShapeTest do
     # .env are documented in .env.example above, and the two it fixes in
     # integration-guide.md's section on running a worker outside Compose.
     # .env.locus.example documents none of them, and says where they are.
-    # The role's processors and its runners' are the keeper's, held above.
+    # The role's processors, its runners' and their count are the keeper's,
+    # held above.
     environment =
       for entry <- compose!()["services"][LocusRoles.release().service]["environment"],
           String.starts_with?(entry, "LOCUS_RUNTIME_"),
           not String.contains?(entry, "_LIMIT="),
           not String.starts_with?(entry, @runner_processors <> "="),
+          not String.starts_with?(entry, elem(@runners, 0) <> "="),
           do: entry
 
     assert environment == [
