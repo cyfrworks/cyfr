@@ -1,6 +1,6 @@
 ---
 name: "artisan"
-description: "Create, fix or improve a tincture — dashboards, viewers, readers, tools, games and 3D scenes, vanilla or React; not a WASM component"
+description: "Create, fix or improve a tincture — dashboards, viewers, readers, tools, games and 3D scenes, vanilla or React; not a reagent"
 ---
 
 # Artisan
@@ -8,7 +8,7 @@ description: "Create, fix or improve a tincture — dashboards, viewers, readers
 How to create, fix and improve a tincture frontend — dashboards, viewers,
 readers, tools and data displays, and games and 3D scenes (Canvas 2D, or
 an npm engine such as Three.js, Pixi.js or Phaser, with a game loop,
-physics and input). A WASM component is the `cyfr:builder` scroll's.
+physics and input). A reagent is the `cyfr:builder` scroll's.
 
 ## Working Style
 
@@ -17,7 +17,7 @@ physics and input). A WASM component is the `cyfr:builder` scroll's.
 - Re-read edited lines to confirm the change landed.
 - Compile after every change to a built tincture. On failure: read the error, fix one thing, recompile.
 - Source files must be valid UTF-8 — never write raw bytes.
-- `source(action: "write")` for new files or full rewrites; `source(action: "edit")` for surgical changes. `source` works inside `components/{type}s/local/{name}/{version}/` — the compiled artifact is written by a build, not by hand, and `cyfr-manifest.json` is read here but changed by the person on the Files page. Use `files` for `data/`.
+- `source(action: "write")` for new files or full rewrites; `source(action: "edit")` for surgical changes. `source` works inside `entries/local/t/{name}/{version}/` — the compiled artifact is written by a build, not by hand, and `cyfr-manifest.json` is read here but changed by the person on the Files page. Use `files` for `data/`.
 
 ## Scope
 
@@ -50,29 +50,29 @@ Every library is bundled; nothing is imported from a remote URL.
 
 ## Workflow — New Tincture
 
-1. Scaffold: `component(action: "create", name: "my-viewer", type: "tincture", template: "vite")` (or `vanilla`, `react`)
-2. Look: `source(action: "tree", path: "components/tinctures/local/my-viewer/")`
+1. Scaffold: `entry(action: "create", name: "my-viewer", kind: "t", template: "vite")` (or `vanilla`, `react`)
+2. Look: `source(action: "tree", path: "entries/local/t/my-viewer/")`
 3. Write the tincture in files — `src/main.js` (vite), `src/App.tsx` (react) or `app.js` (vanilla); an inline `<script>` in `index.html` is blocked without an error
 4. Call `cyfr.ready()` first, then reach the server only through `window.cyfr` (below)
-5. Built templates: `build(action: "compile", reference: "tincture:local.my-viewer:0.1.0")`
-6. Ask the person to add to `cyfr-manifest.json` on the Files page what the tincture uses — the components in `dependencies.static`, and the `frame` capabilities, `actions` and `streams` of its declaration — `source` reads the manifest but does not change it
+5. Built templates: `build(action: "compile", reference: "t:local.my-viewer:0.1.0")`
+6. Ask the person to add to `cyfr-manifest.json` on the Files page what the tincture uses — the reagents in `dependencies.static`, and the `frame` capabilities, `actions` and `streams` of its declaration — `source` reads the manifest but does not change it
 7. Verify (below)
 
 ## Fixing / Improving
 
-1. `component(action: "inspect", reference: "...")`
+1. `entry(action: "inspect", reference: "...")`
 2. `source(action: "read", path: "...")` on the relevant files; `source(action: "grep", pattern: "cyfr.invoke", path: "...")` to find things
 3. Targeted `source(action: "edit", path: "...", edits: [...])`
 4. `build(action: "compile", reference: "...")` after each change to a built tincture
 5. Verify (below)
 
 **Verify.** A tincture is not done until it loads and its requests succeed:
-- `component(action: "setup_plan", reference: "tincture:local.my-viewer")` — `ready: true`; for anything not ready, `request_setup(component_ref: "...")` and wait for the form
-- `execution(action: "run", reference: "f:local.my-api", input: {"operation": "...", "params": {...}})` — the backend formula answers what the tincture will ask
-- `browser(action: "page", tincture: "tincture:local.my-viewer:0.1.0")`, then `browser(action: "read")` or `browser(action: "screenshot")` — it loads in this thread's window as a plain site with no frame, a built template's from its last compile; its `cyfr.invoke` and `cyfr.action` are your own calls in this thread, held to its declaration, and its streams do not open there (the `cyfr:browser` scroll)
+- `entry(action: "setup_plan", reference: "t:local.my-viewer")` — `ready: true`; for anything not ready, `request_setup(entry_ref: "...")` and wait for the form
+- `execution(action: "run", reference: "r:local.my-api", function: "api#list", args: {...})` — the reagent behind it answers what the tincture will ask
+- `browser(action: "page", tincture: "t:local.my-viewer:0.1.0")`, then `browser(action: "read")` or `browser(action: "screenshot")` — it loads in this thread's window as a plain site with no frame, a built template's from its last compile; its `cyfr.invoke` and `cyfr.action` are your own calls in this thread, held to its declaration, and its streams do not open there (the `cyfr:browser` scroll)
 - Ask the person to open the tincture and say what they see; fix from there
 
-**If scaffold fails**, tell the person why in plain words, such as a version that already exists or a name already taken, never as a tool's or an operation's name, and stop: the manifest that makes a directory a tincture comes from `component(action: "create")`, never from `source`.
+**If scaffold fails**, tell the person why in plain words, such as a version that already exists or a name already taken, never as a tool's or an operation's name, and stop: the manifest that makes a directory a tincture comes from `entry(action: "create")`, never from `source`.
 
 ## The Cyfr SDK
 
@@ -82,7 +82,7 @@ Every library is bundled; nothing is imported from a remote URL.
 | Call | Carried by |
 |---|---|
 | `cyfr.action(name, args)` | `POST /_f/v1/action` |
-| `cyfr.invoke(ref, operation, args)` | `POST /_f/v1/invoke` |
+| `cyfr.invoke(ref, function, args)` | `POST /_f/v1/invoke` |
 | `cyfr.stream(name, subject, onEvent)` | the stream connection, `GET /_f/v1/socket` |
 | `cyfr.open(ref, subject)` | the shell's port, `open` |
 | `cyfr.close()` | the shell's port, `close` |
@@ -105,7 +105,7 @@ A canvas's own calls, and what `installed` tells it of each tincture:
 | `cyfr.on("installed", handler)` | the shell's port, `installed`: each tincture's `icon`, `name`, `open`, `ref` |
 <!-- /tincture:canvas -->
 
-- `cyfr.invoke(ref, operation, args)` runs a component declared in `dependencies.static` with the input `{"operation": operation, "params": args}` and resolves with `{status, output, execution_id, duration_ms}`.
+- `cyfr.invoke(ref, function, args)` calls a function of a reagent declared in `dependencies.static`, by its canonical name (`api#list`), with `args` its arguments by name, and resolves with `{status, output, execution_id, duration_ms}`, `output` the function's result.
 - `cyfr.action(name, args)` runs a system action the declaration's `actions` lists.
 - `cyfr.stream(name, subject, onEvent)` opens a declared stream over the frame's one stream connection and resolves with a handle (`close()`, `closed`); the returned promise's own `close()` cancels an open still waiting; `onEvent` gets `{id, event, data}`.
 - A frame never asks for a secret: `cyfr.credential(name)` has the shell prompt the person and store the value in the vault as `name`, for a tincture that declares `vault.create`, and resolves with `{saved}` alone.
@@ -136,7 +136,7 @@ outside it is refused.
 | `frame.size` | `aspect`, `min`, `preferred`, `tile`: `min` and `preferred` each `w` and `h`, 100 to 4000 CSS pixels; `aspect` `w` and `h`, whole numbers 1 to 100; `tile` one of `left`, `right` |
 | `streams[]` | `name`, `subject` |
 | `actions[]` | an operation name, `tool.action` |
-| `subjects[]` | one of `run`, `thread`, `schedule`, `component`, `file` |
+| `subjects[]` | one of `run`, `thread`, `schedule`, `entry`, `file` |
 | `desktop` | `chrome`, `controls`, `data`, `feeds`, `prefs`, each optional |
 | `desktop.data[]`, `desktop.feeds[]` | at most 32 each: a stream's name, a feed's name |
 | `desktop.controls[]` | `args`, `id`, `label`, `operation`, `pick`: at most 32; `label` 1 to 32 code points |
@@ -209,26 +209,26 @@ A version serves only these file types; publishing one that serves another is re
 - Physics off the main thread: a WebAssembly engine (Rapier, Box2D) stepping in a worker, an inline `blob:` worker included.
 - Textures compressed (KTX2) and models as glTF/GLB; audio decoded once into buffers.
 - Declare `pointer_lock`, `fullscreen`, `gamepad` and `audio_autoplay` only as the game uses them; request fullscreen and pointer lock from a gesture inside the frame.
-- Refused: `eval`, remote imports, secrets in the frame, persistence outside components (save through a declared component), an invocation per frame — invoke on events such as a save.
+- Refused: `eval`, remote imports, secrets in the frame, persistence outside reagents (save through a declared reagent), an invocation per frame — invoke on events such as a save.
 
 ## Data Flow
 
-1. Declare backend **formulas** in `dependencies.static` in the manifest
-2. The tincture calls `cyfr.invoke("f:local.my-formula", "operation", { params })`
-3. The formula validates input, enforces business logic, then dispatches to catalysts
+1. Declare the backend **reagents** in `dependencies.static` in the manifest
+2. The tincture calls `cyfr.invoke("r:local.my-api", "api#list", { filter: "open" })`
+3. The reagent checks its arguments, enforces the logic, and calls what it depends on
 4. JavaScript receives `{status, output, execution_id, duration_ms}` and renders
 
-**Security rule**: tinctures invoke **formulas**, never raw catalysts. Anyone
-holding the frame can call anything in `dependencies.static` directly,
-bypassing the tincture's interface. The formula is the backend gateway with
-input validation and tool access control.
+**Security rule**: anyone holding the frame can call every function of every
+reagent in `dependencies.static` directly, bypassing the tincture's
+interface. Declare only a reagent written as the page's backend, whose
+functions check their own input and reach no further than the page needs;
+it calls broader reagents as its own dependencies.
 
 ## Manifest Essentials
 
 ```json
 {
   "name": "my-game",
-  "type": "tincture",
   "version": "0.1.0",
   "publisher": "local",
   "description": "...",
@@ -240,7 +240,7 @@ input validation and tool access control.
   },
   "dependencies": {
     "static": [
-      { "ref": "f:local.my-api", "reason": "Backend API (formula — validates input server-side)" }
+      { "ref": "r:local.my-api", "reason": "Backend API (a reagent that checks its input server-side)" }
     ]
   }
 }

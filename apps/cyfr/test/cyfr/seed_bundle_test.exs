@@ -3,75 +3,51 @@
 
 defmodule Cyfr.Test.SeedBundleTest do
   @moduledoc """
-  The seed tree is the model-catalyst roster and ships the canvas. Tests
-  read it; they do not keep a vendor list of their own.
+  What the seed ships: the entries under `seed/entries`, each tincture
+  at its one version, and Aqua's soul and scrolls, which speak of
+  reagents and tinctures by their references. Tests read the tree; they
+  do not keep a list of their own.
   """
 
   use ExUnit.Case, async: true
 
   alias Cyfr.Test.SeedBundle
 
-  test "model_chat_units lists shipped contract catalysts and omits the hands" do
-    units = SeedBundle.model_chat_units()
-    assert [_ | _] = units
-
-    for unit <- units do
-      assert Prima.Model.speaks_chat?(unit.manifest)
-      assert unit.type == "catalyst"
-      assert unit.ref == "catalyst:local.#{unit.name}"
-      assert unit.rel == "catalysts/local/#{unit.name}/#{unit.version}"
-    end
-
-    names = Enum.map(units, & &1.name)
-    refute "files" in names
-    refute "http" in names
-  end
-
-  test "each API model catalyst's newest version has CYFR attach its key, to its egress hosts" do
-    for unit <- SeedBundle.model_chat_units() do
-      assert [need] = Prima.Manifest.Needs.from_manifest(unit.manifest), unit.rel
-      assert %{name: "api_key", kind: "api_key", disclose: false} = need
-      assert %{in: "header", template: template} = need.attach
-      assert template =~ "{value}"
-      assert need.hosts == Enum.sort(unit.manifest["caps"]["egress"]["domains"]), unit.rel
-    end
-  end
+  @entries Path.expand("../../../../seed/entries", __DIR__)
+  @aqua Path.expand("../../../../seed/aqua", __DIR__)
 
   test "no shipped manifest declares flows, and each passes the manifest validator" do
-    components = Path.expand("../../../../seed/components", __DIR__)
-    manifests = Path.join(components, "*/local/*/*/cyfr-manifest.json")
+    manifests = Path.join(@entries, "local/*/*/*/cyfr-manifest.json")
+    paths = Prima.Test.SourceTree.files!(manifests)
+    assert paths != []
 
-    for path <- Prima.Test.SourceTree.files!(manifests) do
-      rel = Path.relative_to(Path.dirname(path), components)
+    for path <- paths do
+      rel = Path.relative_to(Path.dirname(path), @entries)
       manifest = path |> File.read!() |> Jason.decode!()
       refute Map.has_key?(manifest["caps"] || %{}, "flows"), rel
       assert {rel, Prima.Manifest.validate(manifest, fn _ -> true end)} == {rel, :ok}
     end
   end
 
-  test "local_unit! takes the newest shipped version of a named hand" do
-    files = SeedBundle.local_unit!("catalysts", "files")
-    refute Prima.Model.speaks_chat?(files.manifest)
-    assert files.ref == "catalyst:local.files"
-    assert files.rel == "catalysts/local/files/#{files.version}"
+  test "local_unit! takes the newest shipped version of a named reagent, by its kind's letter" do
+    files = SeedBundle.local_unit!("r", "files")
+    assert files.kind == "r"
+    assert files.ref == "r:local.files"
+    assert files.rel == "local/r/files/#{files.version}"
+    assert Prima.Manifest.kind(files.manifest) == {:ok, "r"}
+    assert_raise RuntimeError, fn -> SeedBundle.local_unit!("t", "files") end
   end
 
-  test "the shipped canvas is 0.6.5 on the react template, the default layout's, and the publish check accepts it" do
-    canvas = SeedBundle.local_unit!("tinctures", "canvas")
-    assert canvas.type == "tincture"
-    assert canvas.ref == "tincture:local.canvas"
-    assert canvas.version == "0.6.5"
+  test "the shipped canvas is 0.7.0 on the react template, the default layout's, and the publish check accepts it" do
+    canvas = SeedBundle.local_unit!("t", "canvas")
+    assert canvas.kind == "t"
+    assert canvas.ref == "t:local.canvas"
+    assert canvas.version == "0.7.0"
+    assert Prima.Manifest.kind(canvas.manifest) == {:ok, "t"}
 
-    # The seed ships it beside the versions before it, which stay as they
-    # shipped.
-    dir = Path.join(Path.expand("../../../../seed/components", __DIR__), canvas.rel)
-
-    assert dir |> Path.dirname() |> File.ls!() |> Enum.sort() == [
-             "0.4.0",
-             "0.5.0",
-             "0.6.0",
-             canvas.version
-           ]
+    # The seed ships its one version.
+    dir = Path.join(@entries, canvas.rel)
+    assert dir |> Path.dirname() |> File.ls!() == [canvas.version]
 
     # The default layout's one canvas, with nothing placed over it.
     assert [%{id: "main", tincture: ref, postures: postures}] = Prima.Layout.default().canvases
@@ -202,46 +178,24 @@ defmodule Cyfr.Test.SeedBundleTest do
     )
   end
 
-  # Each shipped desktop: the versions it shipped before, oldest first,
-  # and its newest.
+  # Each shipped desktop and its one version.
   @desktops [
-    {"canvas", ~w(0.4.0 0.5.0 0.6.0), "0.6.5"},
-    {"line", ~w(0.1.0 0.2.0), "0.3.6"},
-    {"night", ~w(0.1.0 0.2.0), "0.3.4"},
-    {"road", ~w(0.1.0 0.2.0), "0.3.4"},
-    {"street", ~w(0.1.0 0.2.0), "0.3.4"},
-    {"switchboard", ~w(0.1.0 0.2.0), "0.3.4"}
+    {"canvas", "0.7.0"},
+    {"line", "0.4.0"},
+    {"night", "0.4.0"},
+    {"road", "0.4.0"},
+    {"street", "0.4.0"},
+    {"switchboard", "0.4.0"}
   ]
-  # The earlier versions that shipped before Retry did.
-  @before_retry ~w(0.1.0 0.4.0 0.5.0)
 
-  # A shipped version is immutable: each desktop's earlier versions ship
-  # beside its newest as they shipped, each still a desktop the publish
-  # check accepts, with Retry only where it shipped with one.
-  test "each shipped desktop's earlier versions still ship beside the newest and pass the publish check" do
-    components = Path.expand("../../../../seed/components", __DIR__)
-
-    for {name, earlier, now} <- @desktops do
-      unit = SeedBundle.local_unit!("tinctures", name)
+  # A shipped version is immutable, so a desktop changed ships as a new
+  # version and the one before retires whole: each desktop ships its
+  # newest alone.
+  test "each shipped desktop ships its one version" do
+    for {name, now} <- @desktops do
+      unit = SeedBundle.local_unit!("t", name)
       assert unit.version == now, name
-      versions = Path.join(components, "tinctures/local/#{name}")
-      assert versions |> File.ls!() |> Enum.sort() == earlier ++ [now], name
-
-      for before <- earlier do
-        dir = Path.join(versions, before)
-        manifest = dir |> Path.join("cyfr-manifest.json") |> File.read!() |> Jason.decode!()
-        assert manifest["version"] == before, "#{name} #{before}"
-        assert Prima.Manifest.validate(manifest, fn _ -> true end) == :ok, "#{name} #{before}"
-        assert {:ok, declaration} = Compendium.tincture_declaration(manifest)
-        assert Prima.Manifest.Tincture.canvas?(declaration), "#{name} #{before}"
-        assert Compendium.tincture_check_desktop(declaration, Sanctum.Catalog.streams()) == :ok
-
-        assert Enum.any?(declaration.desktop.controls, &(&1.operation == "execution.retry")) ==
-                 before not in @before_retry,
-               "#{name} #{before}"
-
-        assert {:ok, %{size: _}} = Compendium.TinctureValidator.validate(dir)
-      end
+      assert Path.join(@entries, "local/t/#{name}") |> File.ls!() == [now], name
     end
   end
 
@@ -250,10 +204,8 @@ defmodule Cyfr.Test.SeedBundleTest do
   # one, a vector picture that draws itself, with no script, no embedded
   # document and nothing it loads.
   test "each shipped desktop's newest version carries its preview picture" do
-    components = Path.expand("../../../../seed/components", __DIR__)
-
-    for {name, _earlier, now} <- @desktops do
-      path = Path.join(components, "tinctures/local/#{name}/#{now}/public/media/preview-1.svg")
+    for {name, now} <- @desktops do
+      path = Path.join(@entries, "local/t/#{name}/#{now}/public/media/preview-1.svg")
       assert File.regular?(path), path
       svg = File.read!(path)
       assert byte_size(svg) < 100_000, path
@@ -262,11 +214,11 @@ defmodule Cyfr.Test.SeedBundleTest do
     end
   end
 
-  test "the line desktop is 0.3.6 on the vanilla template, and the publish check accepts it" do
-    line = SeedBundle.local_unit!("tinctures", "line")
-    assert line.ref == "tincture:local.line"
-    assert line.version == "0.3.6"
-    dir = Path.join(Path.expand("../../../../seed/components", __DIR__), line.rel)
+  test "the line desktop is 0.4.0 on the vanilla template, and the publish check accepts it" do
+    line = SeedBundle.local_unit!("t", "line")
+    assert line.ref == "t:local.line"
+    assert line.version == "0.4.0"
+    dir = Path.join(@entries, line.rel)
 
     assert Prima.Manifest.validate(line.manifest, fn _ -> true end) == :ok
     assert {:ok, declaration} = Compendium.tincture_declaration(line.manifest)
@@ -283,7 +235,7 @@ defmodule Cyfr.Test.SeedBundleTest do
              {"schedule_runs.changes", nil},
              {"activity.changes", nil},
              {"threads.changes", nil},
-             {"components.changes", nil},
+             {"entries.changes", nil},
              {"vault.changes", nil},
              {"files.changes", nil},
              {"system.changes", nil},
@@ -325,9 +277,9 @@ defmodule Cyfr.Test.SeedBundleTest do
   end
 
   test "the shipped night desktop is a vanilla page that reads what it declares and passes the publish check" do
-    night = SeedBundle.local_unit!("tinctures", "night")
-    assert night.ref == "tincture:local.night"
-    dir = Path.join(Path.expand("../../../../seed/components", __DIR__), night.rel)
+    night = SeedBundle.local_unit!("t", "night")
+    assert night.ref == "t:local.night"
+    dir = Path.join(@entries, night.rel)
 
     assert Prima.Manifest.validate(night.manifest, fn _ -> true end) == :ok
     assert {:ok, declaration} = Compendium.tincture_declaration(night.manifest)
@@ -337,17 +289,17 @@ defmodule Cyfr.Test.SeedBundleTest do
     assert Compendium.tincture_entry(night.manifest) == {:ok, "index.html"}
     refute Compendium.tincture_lockfile_required?(night.manifest)
 
-    # It reads what waits, the threads, runs, schedules, crew, components,
+    # It reads what waits, the threads, runs, schedules, crew, entries,
     # vault, files and how CYFR stands, and two feeds by name; it pauses and
     # resumes the schedules it reads and runs a failed run again.
-    assert night.version == "0.3.4"
+    assert night.version == "0.4.0"
     assert Compendium.tincture_check_streams(declaration, Sanctum.Catalog.streams()) == :ok
     assert Compendium.tincture_check_desktop(declaration, Sanctum.Catalog.streams()) == :ok
     assert declaration.desktop.feeds == ["weather", "vpn"]
 
     assert declaration.desktop.data ==
              ~w(attention.changes threads.changes runs.changes schedules.changes activity.changes
-                components.changes vault.changes files.changes system.changes)
+                entries.changes vault.changes files.changes system.changes)
 
     assert Enum.map(declaration.desktop.controls, &{&1.id, &1.operation}) == [
              {"pause-schedule", "schedule.pause"},
@@ -395,11 +347,11 @@ defmodule Cyfr.Test.SeedBundleTest do
     refute Map.has_key?(night.manifest, "dependencies")
   end
 
-  test "the road desktop is 0.3.4 on the vanilla template, and the publish check accepts it" do
-    road = SeedBundle.local_unit!("tinctures", "road")
-    assert road.ref == "tincture:local.road"
-    assert road.version == "0.3.4"
-    dir = Path.join(Path.expand("../../../../seed/components", __DIR__), road.rel)
+  test "the road desktop is 0.4.0 on the vanilla template, and the publish check accepts it" do
+    road = SeedBundle.local_unit!("t", "road")
+    assert road.ref == "t:local.road"
+    assert road.version == "0.4.0"
+    dir = Path.join(@entries, road.rel)
 
     assert Prima.Manifest.validate(road.manifest, fn _ -> true end) == :ok
     assert {:ok, declaration} = Compendium.tincture_declaration(road.manifest)
@@ -416,7 +368,7 @@ defmodule Cyfr.Test.SeedBundleTest do
              {"runs.changes", nil},
              {"threads.changes", nil},
              {"activity.changes", nil},
-             {"components.changes", nil},
+             {"entries.changes", nil},
              {"vault.changes", nil},
              {"files.changes", nil},
              {"system.changes", nil},
@@ -476,11 +428,11 @@ defmodule Cyfr.Test.SeedBundleTest do
                 index.html list.js model.js public/media/preview-1.svg road-pixel.woff2 scene.js)
   end
 
-  test "the switchboard desktop is 0.3.4 on the vanilla template, reads what it declares and passes the publish check" do
-    board = SeedBundle.local_unit!("tinctures", "switchboard")
-    assert board.ref == "tincture:local.switchboard"
-    assert board.version == "0.3.4"
-    dir = Path.join(Path.expand("../../../../seed/components", __DIR__), board.rel)
+  test "the switchboard desktop is 0.4.0 on the vanilla template, reads what it declares and passes the publish check" do
+    board = SeedBundle.local_unit!("t", "switchboard")
+    assert board.ref == "t:local.switchboard"
+    assert board.version == "0.4.0"
+    dir = Path.join(@entries, board.rel)
 
     assert Prima.Manifest.validate(board.manifest, fn _ -> true end) == :ok
     assert {:ok, declaration} = Compendium.tincture_declaration(board.manifest)
@@ -495,7 +447,7 @@ defmodule Cyfr.Test.SeedBundleTest do
     assert Enum.map(declaration.streams, &{&1.name, &1.subject}) == [
              {"attention.changes", nil},
              {"threads.changes", nil},
-             {"components.changes", nil},
+             {"entries.changes", nil},
              {"runs.changes", nil},
              {"schedules.changes", nil},
              {"vault.changes", nil},
@@ -555,11 +507,11 @@ defmodule Cyfr.Test.SeedBundleTest do
     refute Map.has_key?(board.manifest, "dependencies")
   end
 
-  test "the street desktop is 0.3.4 on the vanilla template, and the publish check accepts it" do
-    street = SeedBundle.local_unit!("tinctures", "street")
-    assert street.ref == "tincture:local.street"
-    assert street.version == "0.3.4"
-    dir = Path.join(Path.expand("../../../../seed/components", __DIR__), street.rel)
+  test "the street desktop is 0.4.0 on the vanilla template, and the publish check accepts it" do
+    street = SeedBundle.local_unit!("t", "street")
+    assert street.ref == "t:local.street"
+    assert street.version == "0.4.0"
+    dir = Path.join(@entries, street.rel)
 
     assert Prima.Manifest.validate(street.manifest, fn _ -> true end) == :ok
     assert {:ok, declaration} = Compendium.tincture_declaration(street.manifest)
@@ -576,7 +528,7 @@ defmodule Cyfr.Test.SeedBundleTest do
              {"schedules.changes", nil},
              {"activity.changes", nil},
              {"files.changes", nil},
-             {"components.changes", nil},
+             {"entries.changes", nil},
              {"vault.changes", nil},
              {"system.changes", nil},
              {"feed.results", "weather"},
@@ -623,8 +575,8 @@ defmodule Cyfr.Test.SeedBundleTest do
   end
 
   test "the shipped vault declares only what a frame can complete, and passes the publish check" do
-    vault = SeedBundle.local_unit!("tinctures", "vault")
-    assert vault.ref == "tincture:local.vault"
+    vault = SeedBundle.local_unit!("t", "vault")
+    assert vault.ref == "t:local.vault"
 
     assert Prima.Manifest.validate(vault.manifest, fn _ -> true end) == :ok
     assert {:ok, declaration} = Compendium.tincture_declaration(vault.manifest)
@@ -646,7 +598,7 @@ defmodule Cyfr.Test.SeedBundleTest do
       assert Map.has_key?(Sanctum.Annotations.actions_of(definition), action), operation
     end
 
-    dir = Path.join(Path.expand("../../../../seed/components", __DIR__), vault.rel)
+    dir = Path.join(@entries, vault.rel)
 
     files =
       for path <- Prima.Test.SourceTree.files!(Path.join(dir, "**/*")),
@@ -711,10 +663,121 @@ defmodule Cyfr.Test.SeedBundleTest do
     refute canvas =~ ~r/\bapps?\b(?!\.js)/
   end
 
-  test "local_unit! finds a shipped formula by name" do
-    formula = SeedBundle.local_unit!("formulas", "list-models")
-    assert formula.type == "formula"
-    assert formula.ref == "formula:local.list-models"
-    assert formula.rel == "formulas/local/list-models/#{formula.version}"
+  # The seed's Aqua tree, prose and all: the soul, its rules and every
+  # shipped scroll.
+  defp aqua_texts do
+    @aqua
+    |> Path.join("**/*.md")
+    |> Prima.Test.SourceTree.files!()
+    |> Map.new(&{Path.relative_to(&1, @aqua), File.read!(&1)})
+  end
+
+  # A reference written in the prose: a kind's letter, a publisher, a name
+  # and perhaps a version (`r:local.files`, `t:local.weather:0.1.0`).
+  @reference ~r/\b[a-z]:[a-z0-9][a-z0-9-]*(?:\.[a-z0-9-]+)+(?::[0-9][0-9A-Za-z.+-]*[0-9A-Za-z])?/
+
+  # The kinds and the reference forms the switch retired: a word, and a
+  # reference by a long kind word or a retired letter.
+  @retired_word ~r/\b(catalysts?|formulas?|components?|component_ref)\b/i
+  @retired_reference ~r/\b(catalyst|formula|reagent|tincture|c|f):[a-z0-9][a-z0-9-]*\./
+
+  test "Aqua's soul and scrolls speak of reagents and tinctures, never of the kinds before them" do
+    texts = aqua_texts()
+    assert Map.has_key?(texts, "aqua.md")
+    assert map_size(texts) > 8
+
+    for {path, text} <- texts do
+      refute text =~ @retired_word, path
+      refute text =~ @retired_reference, path
+      refute text =~ ~r/"(type|input|operation|params)": /, path
+    end
+
+    # The check finds each retired form planted (its positive control),
+    # and passes the drift test's list markers (`<!-- tincture:sdk -->`).
+    assert "a catalyst, the Formula" =~ @retired_word
+    assert "`c:local.x`" =~ @retired_reference
+    assert "tincture:local.canvas" =~ @retired_reference
+    refute "<!-- tincture:sdk -->" =~ @retired_reference
+  end
+
+  test "every reference the soul and scrolls write is a reagent's or a tincture's, and parses" do
+    refs =
+      for {path, text} <- aqua_texts(),
+          [ref] <- Regex.scan(@reference, text),
+          do: {path, ref}
+
+    assert length(refs) > 20
+
+    for {path, ref} <- refs do
+      assert {:ok, %Prima.ComponentRef{kind: kind}} = Prima.ComponentRef.parse(ref),
+             "#{path}: #{ref}"
+
+      assert kind in ["r", "t"], "#{path}: #{ref}"
+    end
+
+    kinds =
+      refs |> Enum.map(fn {_path, ref} -> String.first(ref) end) |> Enum.uniq() |> Enum.sort()
+
+    assert kinds == ["r", "t"]
+  end
+
+  # A run names its function and its arguments, and a setup form its
+  # entry: the scrolls teach the calls as the tools take them.
+  test "the scrolls run a reagent by function and args, and open setup by entry_ref" do
+    texts = aqua_texts()
+
+    runs =
+      for {path, text} <- texts,
+          [call] <- Regex.scan(~r/execution\(action: "run",[^)]*\)/s, text),
+          do: {path, call}
+
+    setups =
+      for {path, text} <- texts,
+          [call] <- Regex.scan(~r/request_setup\([^)]*\)/, text),
+          do: {path, call}
+
+    assert length(runs) >= 4
+    assert length(setups) >= 4
+
+    for {path, call} <- runs do
+      assert call =~ "function: " and call =~ "args: ", "#{path}: #{call}"
+      refute call =~ ~r/\b(input|type): /, "#{path}: #{call}"
+    end
+
+    for {path, call} <- setups,
+        do: assert(call =~ ~r/\Arequest_setup\(entry_ref: "/, "#{path}: #{call}")
+
+    # The soul is offered the entry tool, and the scrolls teach it.
+    {:ok, soul} = Compendium.AquaAgent.parse("aqua", texts["aqua.md"])
+
+    assert Enum.filter(soul.tools, &String.starts_with?(&1, "entry.")) ==
+             ~w(entry.create entry.inspect entry.list entry.pull entry.search entry.setup_plan)
+
+    for action <- ~w(create inspect list pull search setup_plan),
+        do:
+          assert(
+            Enum.any?(texts, fn {_path, text} -> text =~ ~s|entry(action: "#{action}"| end),
+            action
+          )
+  end
+
+  # The person meets a reagent, an entry and the Compendium first in what
+  # Aqua says, each with its one plain sentence (`Prima.Glossary`).
+  test "the builder and capability-acquisition scrolls carry the glossary's sentences" do
+    texts = aqua_texts()
+    builder = texts["scrolls/cyfr/skills/builder/SKILL.md"]
+    acquisition = texts["scrolls/cyfr/skills/capability-acquisition/SKILL.md"]
+
+    for scroll <- [builder, acquisition] do
+      assert scroll =~
+               "To the person it is a reagent. The first time you name one to them, say what " <>
+                 "it is in this sentence: \"#{Prima.Glossary.sentence(:reagent)}\""
+    end
+
+    for word <- [:compendium, :entry, :reference],
+        do: assert(acquisition =~ "\"#{Prima.Glossary.sentence(word)}\"", word)
+
+    [_, description] = Regex.run(~r/^description: "([^"]*)"$/m, builder)
+    assert description =~ ~r/\breagent\b/
   end
 end

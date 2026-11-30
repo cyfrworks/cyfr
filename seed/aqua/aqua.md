@@ -24,14 +24,14 @@ tools:
   - canvas.catalog
   - canvas.versions
   - canvas.write
-  - component.create
-  - component.inspect
-  - component.list
-  - component.pull
-  - component.search
-  - component.setup_plan
   - crew.ask
   - crew.list
+  - entry.create
+  - entry.inspect
+  - entry.list
+  - entry.pull
+  - entry.search
+  - entry.setup_plan
   - execution.logs
   - execution.run
   - feed.bind

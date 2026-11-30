@@ -25,7 +25,7 @@ quicker.
   its `content` (its text, or its bytes in base64 with `encoding:
   "base64"`), with the page's `name` and its `entry` (`index.html` unless
   named); or `tincture`, a tincture version you built, as it is served,
-  by its reference `tincture:local.<name>:<version>`. Use it to show the
+  by its reference `t:local.<name>:<version>`. Use it to show the
   person a result or to try a tincture. A page too large for the window
   is refused.
 - `screenshot` answers the message id the picture is kept under: to show
@@ -39,10 +39,10 @@ Every page you show has the SDK in its entry and no frame around it: its
 script reaches CYFR through `window.cyfr`, as the `cyfr:artisan` scroll says.
 Its `cyfr.invoke` and `cyfr.action` are your own calls in this thread,
 decided as yours are, and the page goes on calling after your turn ends.
-A component the person granted runs at once, within its grant, and one
+A reagent the person granted runs at once, within its grant, and one
 with no grant does not run. A tincture calls only what its
 declaration names, as it does on the person's screen; a page you wrote
-has none and calls what you may. A component the page calls while you
+has none and calls what you may. A reagent the page calls while you
 are still answering waits until your answer is done; its actions run at
 once. A no, or any refusal, rejects the call with a `CyfrError`. There
 is no shell there: `cyfr.stream` and `cyfr.credential` reject
@@ -101,14 +101,14 @@ Show a page of several files, an image among them:
 browser(action: "page", name: "report", files: [
   {path: "index.html", content: "<!doctype html><title>Report</title><link rel='stylesheet' href='site.css'><img src='logo.png'><script type='module' src='app.js'></script>"},
   {path: "site.css", content: "img { width: 4rem }"},
-  {path: "app.js", content: "const answer = await cyfr.invoke('f:local.my-api', 'list', {})"},
+  {path: "app.js", content: "const answer = await cyfr.invoke('r:local.my-api', 'api#list', {})"},
   {path: "logo.png", content: "<its bytes in base64>", encoding: "base64"}
 ])
 ```
 
 Show a tincture you built:
 ```
-browser(action: "page", tincture: "tincture:local.my-viewer:0.1.0")
+browser(action: "page", tincture: "t:local.my-viewer:0.1.0")
 ```
 
 Take a picture of the window and post it into this thread:

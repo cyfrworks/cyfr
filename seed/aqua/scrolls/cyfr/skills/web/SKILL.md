@@ -30,7 +30,7 @@ http(action: "read", url: "https://docs.example.com/api")
 Call a JSON API:
 ```
 http(action: "get", url: "https://api.example.com/v1/items",
-     headers: { "Accept": "application/json" })
+     headers: [["Accept", "application/json"]])
 ```
 
 Check a URL without downloading it — `head` answers with its content type and size:
@@ -48,7 +48,7 @@ A page's title, description and metadata:
 http(action: "metadata", url: "https://example.com/article")
 ```
 
-`options` takes the same shape: `url` and optional `headers`.
+`options` takes the same shape: `url` and optional `headers`, each header a pair of its name and its value.
 
 ## Which Verb
 
