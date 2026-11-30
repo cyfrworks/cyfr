@@ -102,7 +102,7 @@ defmodule Cyfr.Test.SeedBundleTest do
     assert retries?(declaration)
 
     assert declaration.desktop.prefs == %{
-             widgets: Map.new(~w(attention runs apps schedules), &{&1, %{}}),
+             widgets: Map.new(~w(attention runs tinctures schedules), &{&1, %{}}),
              desktop: %{
                "hide_aqua_setup" => %{"type" => "boolean"},
                "hide_desktops" => %{"type" => "boolean"}
@@ -149,7 +149,7 @@ defmodule Cyfr.Test.SeedBundleTest do
 
     assert Enum.sort(sources) ==
              ~w(chrome.css cyfr-manifest.json index.html package-lock.json package.json
-                public/media/preview-1.svg src/App.tsx src/cyfr.d.ts src/index.css src/main.tsx
+                public/media/preview-1.svg src/Canvas.tsx src/cyfr.d.ts src/index.css src/main.tsx
                 src/model.ts tsconfig.json vite.config.ts)
 
     assert {[_js], [_css]} =
@@ -254,7 +254,7 @@ defmodule Cyfr.Test.SeedBundleTest do
     # Every widget but the queue keeps where it stands and, per screen
     # size, whether it is on.
     assert Map.keys(declaration.desktop.prefs.widgets) |> Enum.sort() ==
-             ~w(apps day queue schedules system threads today vault vpn weather)
+             ~w(day queue schedules system threads tinctures today vault vpn weather)
 
     # Its chrome: both modes' colours, its own font shipped as WOFF2.
     assert {:ok, tokens} =
@@ -311,7 +311,7 @@ defmodule Cyfr.Test.SeedBundleTest do
 
     # Each part of the street is a widget the person turns off or moves.
     assert declaration.desktop.prefs.widgets |> Map.keys() |> Enum.sort() ==
-             Enum.sort(~w(threads board weather crew vpn vault cyfr apps files))
+             Enum.sort(~w(threads board weather crew vpn vault cyfr tinctures files))
 
     assert {:ok, tokens} =
              Compendium.tincture_check_chrome(declaration, &File.read(Path.join(dir, &1)))
@@ -398,7 +398,7 @@ defmodule Cyfr.Test.SeedBundleTest do
     # Every part keeps whether it is on; the street's parts keep their
     # order, and the windmill its unit.
     assert Map.keys(declaration.desktop.prefs.widgets) |> Enum.sort() ==
-             ~w(activity attention components files schedules system threads vault vpn weather)
+             ~w(activity attention files schedules system threads tinctures vault vpn weather)
 
     # Its chrome: both modes' colours, the village's pixel face shipped as
     # WOFF2, its paving and tiles as textures.
@@ -473,7 +473,7 @@ defmodule Cyfr.Test.SeedBundleTest do
 
     # Each part is a widget the person pulls, fits or moves.
     assert declaration.desktop.prefs.widgets |> Map.keys() |> Enum.sort() ==
-             ~w(apps calls components crew files runs schedules threads vault vpn weather)
+             ~w(calls crew files reagents runs schedules threads tinctures vault vpn weather)
 
     assert {:ok, tokens} =
              Compendium.tincture_check_chrome(declaration, &File.read(Path.join(dir, &1)))
@@ -545,7 +545,7 @@ defmodule Cyfr.Test.SeedBundleTest do
 
     # The parts a person turns off, and the hill's order.
     assert Map.keys(declaration.desktop.prefs.widgets) |> Enum.sort() ==
-             ~w(apps castle crew ferry files houses lamps sky stops vault waiting)
+             ~w(castle crew ferry files houses lamps sky stops tinctures vault waiting)
 
     # Its chrome: both modes' colours, the pixel face it ships as WOFF2.
     assert {:ok, tokens} =
