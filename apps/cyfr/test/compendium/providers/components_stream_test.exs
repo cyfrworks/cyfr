@@ -42,7 +42,9 @@ defmodule Compendium.Providers.ComponentsStreamTest do
         %{
           name: name,
           version: version
-        }, unit_files: Cyfr.Test.Guests.unit_files(:reagent))
+        },
+        unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+      )
   end
 
   test "is declared by the Compendium on the registry's topic, shaped and refreshed" do

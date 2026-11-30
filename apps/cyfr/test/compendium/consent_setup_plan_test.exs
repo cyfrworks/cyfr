@@ -39,7 +39,9 @@ defmodule Compendium.ConsentSetupPlanTest do
         %{
           name: name,
           version: "1.0.0"
-        }, unit_files: Cyfr.Test.Guests.unit_files(:reagent))
+        },
+        unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+      )
 
     component
   end
@@ -68,7 +70,9 @@ defmodule Compendium.ConsentSetupPlanTest do
           name: name,
           version: "1.0.0",
           manifest: Jason.encode!(manifest)
-        }, unit_files: Cyfr.Test.Guests.unit_files(:reagent))
+        },
+        unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+      )
 
     component
   end
@@ -455,7 +459,9 @@ defmodule Compendium.ConsentSetupPlanTest do
             name: "plan-moved",
             version: version,
             manifest: Jason.encode!(manifest)
-          }, unit_files: Cyfr.Test.Guests.unit_files(:reagent))
+          },
+          unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+        )
     end
 
     asking.("1.0.0", ["a.example"])

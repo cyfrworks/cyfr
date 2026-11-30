@@ -79,7 +79,9 @@ defmodule Compendium.RegisterMintsNothingTest do
             name: "no-mint-please",
             version: "1.0.0",
             description: "register must not consent to this"
-          }, unit_files: Cyfr.Test.Guests.unit_files(:reagent))
+          },
+          unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+        )
 
       ref = "r:local.no-mint-please"
 

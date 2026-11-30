@@ -189,7 +189,9 @@ defmodule Compendium.ForkTest do
               name: "lineage-tool",
               version: version,
               publisher: "acme"
-            }, unit_files: Cyfr.Test.Guests.unit_files(:reagent))
+            },
+            unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+          )
       end
 
       create_source_component("r", "acme", "lineage-tool", "1.0.0", with_wasm: true)

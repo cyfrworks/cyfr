@@ -153,7 +153,9 @@ defmodule Compendium.ProviderTest do
             name: "read-test",
             version: "1.0.0",
             description: "A test component for read"
-          }, unit_files: Cyfr.Test.Guests.unit_files(:reagent))
+          },
+          unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+        )
 
       {:ok, result} = read(ctx, "compendium://entries/r:local.read-test:1.0.0")
       assert result.mimeType == "application/json"
@@ -179,7 +181,9 @@ defmodule Compendium.ProviderTest do
             name: "anon-read",
             version: "1.0.0",
             description: "must not be readable anonymously"
-          }, unit_files: Cyfr.Test.Guests.unit_files(:reagent))
+          },
+          unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+        )
 
       # An unauthenticated context carries no athanor and must not read this
       # athanor's data by exact reference. Same shape the Authenticate plug
@@ -213,7 +217,9 @@ defmodule Compendium.ProviderTest do
           %{
             name: "asset-test",
             version: "1.0.0"
-          }, unit_files: Cyfr.Test.Guests.unit_files(:reagent))
+          },
+          unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+        )
 
       # An asset file inside the component's unit
       asset_content = ~s({"key": "value"})
@@ -243,7 +249,9 @@ defmodule Compendium.ProviderTest do
           %{
             name: "asset-guard",
             version: "1.0.0"
-          }, unit_files: Cyfr.Test.Guests.unit_files(:reagent))
+          },
+          unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+        )
 
       for hostile <- [
             "..%2F..%2Fetc%2Fpasswd",
@@ -276,7 +284,9 @@ defmodule Compendium.ProviderTest do
           %{
             name: "perm-read",
             version: "1.0.0"
-          }, unit_files: Cyfr.Test.Guests.unit_files(:reagent))
+          },
+          unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+        )
 
       uri = "compendium://entries/r:local.perm-read:1.0.0"
 
@@ -470,7 +480,9 @@ defmodule Compendium.ProviderTest do
             name: "ref-test",
             version: "1.0.0",
             description: "Test component for ref"
-          }, unit_files: Cyfr.Test.Guests.unit_files(:reagent))
+          },
+          unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+        )
 
       {:ok, result} =
         Provider.handle("entry", ctx, %{
@@ -490,7 +502,9 @@ defmodule Compendium.ProviderTest do
             name: "typed-ref-test",
             version: "1.0.0",
             description: "Test component for typed ref"
-          }, unit_files: Cyfr.Test.Guests.unit_files(:reagent))
+          },
+          unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+        )
 
       {:ok, result} =
         Provider.handle("entry", ctx, %{
@@ -554,7 +568,9 @@ defmodule Compendium.ProviderTest do
             name: "version-resolve",
             version: "2.3.4",
             description: "Test component for latest resolution"
-          }, unit_files: Cyfr.Test.Guests.unit_files(:reagent))
+          },
+          unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+        )
 
       # Reference without version defaults to nil (resolve to latest)
       {:ok, result} =
@@ -754,7 +770,9 @@ defmodule Compendium.ProviderTest do
             name: "pushed-tool",
             version: "1.0.0",
             description: "A reagent to push"
-          }, unit_files: Cyfr.Test.Guests.unit_files(:reagent))
+          },
+          unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+        )
 
       ctx
     end
@@ -1134,7 +1152,9 @@ defmodule Compendium.ProviderTest do
             name: "no-dep-reagent",
             version: "1.0.0",
             description: "A reagent with no deps"
-          }, unit_files: Cyfr.Test.Guests.unit_files(:reagent))
+          },
+          unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+        )
 
       {:ok, result} =
         Provider.handle("entry", ctx, %{
@@ -1517,7 +1537,9 @@ defmodule Compendium.ProviderTest do
             name: "list-test-a",
             version: "1.0.0",
             description: "First test component"
-          }, unit_files: Cyfr.Test.Guests.unit_files(:reagent))
+          },
+          unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+        )
 
       {:ok, _} =
         Registry.publish_bytes(
@@ -1527,7 +1549,9 @@ defmodule Compendium.ProviderTest do
             name: "list-test-b",
             version: "1.0.0",
             description: "Second test component"
-          }, unit_files: Cyfr.Test.Guests.unit_files(:reagent))
+          },
+          unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+        )
 
       {:ok, result} = Provider.handle("entry", ctx, %{"action" => "list"})
 
@@ -1554,7 +1578,9 @@ defmodule Compendium.ProviderTest do
             name: "list-kind-r",
             version: "1.0.0",
             description: "A reagent"
-          }, unit_files: Cyfr.Test.Guests.unit_files(:reagent))
+          },
+          unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+        )
 
       {:ok, reagents} = Provider.handle("entry", ctx, %{"action" => "list", "kind" => "r"})
       assert "list-kind-r" in Enum.map(reagents.entries, & &1[:name])
@@ -1574,7 +1600,9 @@ defmodule Compendium.ProviderTest do
             name: "list-source-test",
             version: "1.0.0",
             description: "Component with source"
-          }, unit_files: Cyfr.Test.Guests.unit_files(:reagent))
+          },
+          unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+        )
 
       {:ok, result} = Provider.handle("entry", ctx, %{"action" => "list"})
 
@@ -1599,7 +1627,9 @@ defmodule Compendium.ProviderTest do
             name: "remove-test",
             version: "1.0.0",
             description: "Component to remove"
-          }, unit_files: Cyfr.Test.Guests.unit_files(:reagent))
+          },
+          unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+        )
 
       # Verify it exists
       {:ok, _} =
