@@ -537,7 +537,7 @@ func TestAResizeReachesAPtySpawnsTerminal(t *testing.T) {
 	k.releasedPair(t, spawnID)
 }
 
-// A kept spawn takes no file-size limit of its own (protocol.KeptUnbounded):
+// A kept spawn takes no file-size limit of its own (protocol.ResolveKept):
 // its home grows past the 256 MiB ceiling, which a pooled spawn still has.
 // The file is made sparse, so neither spawn's memory bound is reached.
 func TestAKeptSpawnWritesPastTheFileSizeCeilingAndAPooledOneCannot(t *testing.T) {

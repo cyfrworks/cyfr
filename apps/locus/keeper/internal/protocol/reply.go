@@ -169,7 +169,7 @@ func readValue(kind valueKind, v any) (any, bool) {
 	case kPacksState:
 		return text, isText && slices.Contains(packsStates, text)
 	case kKind:
-		return text, isText && slices.Contains(Kinds, text)
+		return text, isText && slices.Contains(kinds, text)
 	case kBool:
 		b, ok := v.(bool)
 		return b, ok
@@ -267,13 +267,13 @@ func readHeld(v any) (*Held, bool) {
 // Valid is whether h is a held Prima.LocusPool.read_held/1 reads, the one
 // rule of a held every reader and writer of one holds it to: each count of
 // bytes within a reading's bound (maxMeasuredBytes), each holding's kind
-// one of Kinds, and its subject, where it has one, of the id grammar.
+// one of kinds, and its subject, where it has one, of the id grammar.
 func (h Held) Valid() bool {
 	if h.Need > maxMeasuredBytes || h.Free > maxMeasuredBytes || h.Others > maxMeasuredBytes {
 		return false
 	}
 	for _, m := range h.Mine {
-		if !slices.Contains(Kinds, m.Kind) || m.Bytes > maxMeasuredBytes ||
+		if !slices.Contains(kinds, m.Kind) || m.Bytes > maxMeasuredBytes ||
 			(m.Subject != "" && !idPattern.MatchString(m.Subject)) {
 			return false
 		}

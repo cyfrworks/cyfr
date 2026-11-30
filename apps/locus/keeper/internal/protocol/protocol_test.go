@@ -182,17 +182,17 @@ func TestSharedRequestBounds(t *testing.T) {
 	if !reflect.DeepEqual(v.RequestBounds, want) {
 		t.Fatalf("the request bounds are %v, the vectors pin %v", want, v.RequestBounds)
 	}
-	if !reflect.DeepEqual(Signals, v.Signals) {
-		t.Fatalf("Signals = %q, the vectors say %q", Signals, v.Signals)
+	if !reflect.DeepEqual(signals, v.Signals) {
+		t.Fatalf("signals = %q, the vectors say %q", signals, v.Signals)
 	}
-	if !reflect.DeepEqual(ReservedEnv, v.ReservedEnv) {
-		t.Fatalf("ReservedEnv = %q, the vectors say %q", ReservedEnv, v.ReservedEnv)
+	if !reflect.DeepEqual(reservedEnv, v.ReservedEnv) {
+		t.Fatalf("reservedEnv = %q, the vectors say %q", reservedEnv, v.ReservedEnv)
 	}
 	limits := map[string][2]uint64{
-		"nofile": {Floors.Nofile, Ceilings.Nofile},
-		"nproc":  {Floors.Nproc, Ceilings.Nproc},
-		"core":   {Floors.Core, Ceilings.Core},
-		"fsize":  {Floors.Fsize, Ceilings.Fsize},
+		"nofile": {floors.Nofile, ceilings.Nofile},
+		"nproc":  {floors.Nproc, ceilings.Nproc},
+		"core":   {floors.Core, ceilings.Core},
+		"fsize":  {floors.Fsize, ceilings.Fsize},
 	}
 	if len(v.Rlimits) != len(limits) {
 		t.Fatalf("the vectors pin the rlimits %v, the keeper has %v", v.Rlimits, limits)
@@ -202,8 +202,8 @@ func TestSharedRequestBounds(t *testing.T) {
 			t.Fatalf("rlimits.%s is %v here, the vectors pin %d..%d", name, got, r.Least, r.Most)
 		}
 	}
-	if !slices.Equal(v.KeptUnbounded, KeptUnbounded) {
-		t.Fatalf("KeptUnbounded = %q, the vectors say %q", KeptUnbounded, v.KeptUnbounded)
+	if !slices.Equal(v.KeptUnbounded, keptUnbounded) {
+		t.Fatalf("keptUnbounded = %q, the vectors say %q", keptUnbounded, v.KeptUnbounded)
 	}
 }
 
@@ -212,8 +212,8 @@ func TestReservedEnvPrefixesAreTheSharedList(t *testing.T) {
 	if len(shared) == 0 {
 		t.Fatal("no reserved_env_prefixes in the vectors")
 	}
-	if !reflect.DeepEqual(ReservedEnvPrefixes, shared) {
-		t.Fatalf("ReservedEnvPrefixes = %q, the vectors say %q", ReservedEnvPrefixes, shared)
+	if !reflect.DeepEqual(reservedEnvPrefixes, shared) {
+		t.Fatalf("reservedEnvPrefixes = %q, the vectors say %q", reservedEnvPrefixes, shared)
 	}
 	// A spawn can never name the channel variable its client is given.
 	if err := ValidateEnvName(ChannelEnv); err == nil {
@@ -725,7 +725,7 @@ func TestASpawnNamesNoBound(t *testing.T) {
 func TestAKeptSpawnTakesNoFileSizeLimitUnlessItAsks(t *testing.T) {
 	var none *Rlimits
 	kept := none.ResolveKept()
-	if kept.Fsize != Unlimited || kept.Nofile != Ceilings.Nofile || kept.Nproc != Ceilings.Nproc {
+	if kept.Fsize != Unlimited || kept.Nofile != ceilings.Nofile || kept.Nproc != ceilings.Nproc {
 		t.Fatalf("a kept spawn's defaults %+v", kept)
 	}
 	fsize := uint64(1 << 20)
@@ -736,18 +736,18 @@ func TestAKeptSpawnTakesNoFileSizeLimitUnlessItAsks(t *testing.T) {
 	if got := (&Rlimits{Nproc: &nproc}).ResolveKept(); got.Fsize != Unlimited || got.Nproc != 8 {
 		t.Fatalf("a kept spawn lowering nproc alone: %+v", got)
 	}
-	if none.Resolve().Fsize != Ceilings.Fsize {
+	if none.Resolve().Fsize != ceilings.Fsize {
 		t.Fatal("a scratch spawn lost its file-size ceiling")
 	}
 }
 
 func TestRlimitsDefaultToTheCeilings(t *testing.T) {
 	var none *Rlimits
-	if none.Resolve() != Ceilings {
+	if none.Resolve() != ceilings {
 		t.Fatal("absent rlimits do not resolve to the ceilings")
 	}
-	if Ceilings != (Limits{Nofile: 1024, Nproc: 1024, Core: 0, Fsize: 256 << 20}) {
-		t.Fatalf("ceilings %+v", Ceilings)
+	if ceilings != (Limits{Nofile: 1024, Nproc: 1024, Core: 0, Fsize: 256 << 20}) {
+		t.Fatalf("ceilings %+v", ceilings)
 	}
 	nproc := uint64(8)
 	if got := (&Rlimits{Nproc: &nproc}).Resolve(); got.Nproc != 8 || got.Nofile != 1024 {
