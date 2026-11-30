@@ -937,7 +937,7 @@ defmodule PrismWeb.ShellCanvasTest do
       assert html =~ ~r/data-canvas-place="full".*role="toolbar" aria-label="Tincture controls"/s
       assert html =~ ~s(aria-label="Close tincture")
       # The tincture is named app-dash: a label may hold its name.
-      refute html =~ ~r/aria-label="[^"]*\b[Aa]pps?\b(?!-)/
+      refute html =~ ~r/aria-label="[^"]*\b[Aa]pps?\b(?!-dash\b)/
     end
 
     test "a layout published by another session of the same person is read again here; another person's is not",

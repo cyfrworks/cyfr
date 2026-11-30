@@ -6088,7 +6088,9 @@ defmodule PrismWeb.SystemLayerTest do
              kind: :share,
              action: :credential_sharing,
              subject: %{entry_id: "vlt_k", name: "probe", threads: []}
-           }, "Offer this key to everyone on this CYFR or to one of your threads"},
+           },
+           "Offer this key to everyone on this CYFR or to one of your threads. They grant it " <>
+             "to what they run, and confirming it here is a fresh confirmation."},
         pairing:
           {%{id: "k-pairing", kind: :pairing, action: :pairing_revocation, subject: %{}},
            "Remove a device from this CYFR"},

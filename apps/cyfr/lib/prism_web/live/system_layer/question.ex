@@ -190,14 +190,14 @@ defmodule PrismWeb.SystemLayer.Question do
     case Caller.decode(text) do
       {:ok, :person} -> :you
       {:ok, {:agent, name}} -> {:named, name}
-      {:ok, {:tincture, ref}} -> {:named, tincture_name(ref)}
+      {:ok, {:tincture, ref}} -> {:named, app_name(ref)}
       _other -> {:words, caller_words(text)}
     end
   end
 
   # A tincture's own name, from its reference (`<publisher>.<name>`) as the
   # reference's owner reads it: a publisher may hold dots, a name none.
-  defp tincture_name(ref) do
+  defp app_name(ref) do
     case Prima.ComponentRef.parse("tincture:" <> ref) do
       {:ok, %Prima.ComponentRef{name: name}} -> name
       {:error, _unread} -> ref

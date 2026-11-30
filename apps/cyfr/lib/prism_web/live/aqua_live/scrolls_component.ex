@@ -487,12 +487,10 @@ defmodule PrismWeb.AquaLive.ScrollsComponent do
         left_out={assigns[:left_out] || %{actions: [], hands: %{}}}
         target={@target}
         details_id="aqua-scrolls"
+        sentence={Prima.Glossary.sentence(:scroll)}
         open={@editor != nil or @bring != nil}
       >
         <div class="space-y-2 px-3">
-          <p data-glossary="scroll" class="text-[11px] text-gray-500">
-            {Prima.Glossary.sentence(:scroll)}
-          </p>
           <div class="flex flex-wrap items-center justify-between gap-2">
             <p class="text-[11px] text-gray-500">
               {count(length(@packs), "pack", "packs")} of scrolls: each scroll is a way of working Aqua and your programs read when the task calls for it.

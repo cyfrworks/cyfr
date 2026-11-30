@@ -223,7 +223,7 @@ defmodule PrismWeb.TopbarLive do
 
   # A recent tincture call's row names the tincture as a person does, by
   # its name; a call that names no tincture shows its request.
-  defp tincture_name(call) do
+  defp app_name(call) do
     ref = call.tincture_ref || call.reference
 
     case is_binary(ref) && Prima.ComponentRef.parse(ref) do
@@ -606,7 +606,7 @@ defmodule PrismWeb.TopbarLive do
                   <li class="flex items-center gap-2">
                     <.status_indicator status={t.status} />
                     <span class="text-gray-300 font-mono text-xs truncate">
-                      {tincture_name(t)}
+                      {app_name(t)}
                     </span>
                   </li>
                 <% end %>

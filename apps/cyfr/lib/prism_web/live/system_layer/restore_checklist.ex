@@ -163,7 +163,7 @@ defmodule PrismWeb.SystemLayer.RestoreChecklist do
           >
             <h3 id={"#{@id}-profiles"} class="font-medium">Grants to consent to again</h3>
             <p class="text-gray-300">
-              Every grant asks for your consent again before it runs.
+              Each grant asks for your consent again before what it was given to runs.
             </p>
             <ul class="divide-y divide-gray-800">
               <li
