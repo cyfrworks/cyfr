@@ -74,8 +74,10 @@ defmodule Sanctum.Gate.ErrorAdoptionTest do
     "apps/cyfr/lib/opus/schedules/provider.ex" => 3,
     "apps/cyfr/lib/opus/provider.ex" => 9,
     # An upstream registry's own diagnostics, which are its words and not
-    # this vocabulary's.
-    "apps/cyfr/lib/compendium/oci/client.ex" => 10,
+    # this vocabulary's, among them a pulled reagent's WIT layer that names
+    # an unsafe path and a layer that is not a gzip or tar archive: what the
+    # registry served, which no caller branches on.
+    "apps/cyfr/lib/compendium/oci/client.ex" => 14,
     # What is wrong with a cron expression, said in the expression's own
     # terms.
     "apps/cyfr/lib/opus/schedules/cron.ex" => 10,
