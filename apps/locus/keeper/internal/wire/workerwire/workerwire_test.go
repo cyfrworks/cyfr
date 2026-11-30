@@ -6,8 +6,10 @@ package workerwire
 import (
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 
+	"github.com/cyfr/locus/keeper/internal/wire/network"
 	"github.com/cyfr/locus/keeper/internal/wire/wiretest"
 
 	"github.com/cyfr/locus/keeper/internal/wire/wirejson"
@@ -272,6 +274,56 @@ func TestEveryHostURLReadsAsPrimaReadsIt(t *testing.T) {
 			t.Errorf("%q reads as %q, %v; want %q", c.Text, base, ok, *c.Base)
 		}
 	}
+}
+
+// TestEveryTextReadAsABaseURLIsDialedWhereItIsWritten holds what BaseURL
+// is for: the host and port network.ParseURI reads, as Elixir's URI.parse/1
+// does and the core's client dials, are those written in the text, the
+// bracket's content for a bracketed address and the scheme's port where
+// none is written.
+func TestEveryTextReadAsABaseURLIsDialedWhereItIsWritten(t *testing.T) {
+	v := load(t)
+	var texts []string
+	for _, c := range v.BaseURLs {
+		texts = append(texts, c.Text)
+	}
+	for _, c := range v.HostURLs {
+		texts = append(texts, c.Text)
+	}
+	for _, text := range texts {
+		base, ok := BaseURL(text)
+		if !ok {
+			continue
+		}
+		scheme, authority, _ := strings.Cut(base, "://")
+		authority = strings.TrimPrefix(authority, "@")
+		var host, port string
+		if bracketed, isBracketed := strings.CutPrefix(authority, "["); isBracketed {
+			host, port, _ = strings.Cut(bracketed, "]")
+		} else {
+			var named bool
+			host, port, named = strings.Cut(authority, ":")
+			if named {
+				port = ":" + port
+			}
+		}
+		if port == "" {
+			port = map[string]string{"http": "80", "https": "443"}[strings.ToLower(scheme)]
+		} else {
+			port = strings.TrimPrefix(port, ":")
+		}
+		u := network.ParseURI(text)
+		if u.Host == nil || *u.Host != host || u.Port == nil || *u.Port != port {
+			t.Errorf("%q is dialed at %v:%v; written %q:%q", text, deref(u.Host), deref(u.Port), host, port)
+		}
+	}
+}
+
+func deref(s *string) string {
+	if s == nil {
+		return "<none>"
+	}
+	return *s
 }
 
 func TestEveryBaseURLReadsAsPrimaReadsIt(t *testing.T) {

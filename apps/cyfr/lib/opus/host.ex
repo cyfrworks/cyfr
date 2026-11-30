@@ -111,8 +111,8 @@ defmodule Opus.Host do
   |---|---|---|
   | `attach` | `assignment` (token) | the run's vault fields, name to value |
   | `renew` | `attempts` (ids) | attempt id to `{"lease_until": ms}` or `"lost"` |
-  | `complete` | `outcome` (`status` `completed`, `output`) | `output`, masked |
-  | `fail` | `outcome` (`status` `failed`, `error`, optional `abandoned`: killed at its budget, closed uncertain) | the failure as recorded, masked |
+  | `complete` | `outcome` (`status` `completed`, `output`, `uncertain`) | `output`, masked |
+  | `fail` | `outcome` (`status` `failed`, `error`, optional `abandoned`: killed at its budget, closed uncertain; `uncertain`) | the failure as recorded, masked |
   | `push_deltas` | `deltas` (each `execution_id`, `attempt`, `fence`, `event` text) | one emit reply per delta |
   | `oauth_token` | `provider` | the token |
   | `take_rate` | `bucket` | `true` |
@@ -126,7 +126,11 @@ defmodule Opus.Host do
   | `question_ask` | `ask_no` (a positive integer), `action`, `summary`, `operation` (strings) | `answer`, `pending: true`, or `retry_after_ms` |
   | `question_wait` | `ask_no`, `max_wait_ms` (at most `Prima.HostAPI.max_question_wait_ms/0`) | `answer` or `pending: true` |
 
-  An outcome names its `execution_id`, `attempt` and `fence`. `storage`,
+  An outcome names its `execution_id`, `attempt` and `fence`. Its
+  `uncertain` posts, a list that is always present (an outcome without it
+  is lost, as a malformed one is), are what its runner cannot know the
+  effect of (`Prima.HostAPI.read_uncertain/1`), recorded in the close's
+  terminal write. `storage`,
   `fetch_artifact` and `record_denial` are `Opus.Host.Storage`'s;
   `admit_child`, `tool_call` and `release_child` are
   `Opus.Host.Children`'s; the question calls are `Opus.Host.Question`'s. An `answer` is `"allowed"`, `"denied"` or
@@ -761,7 +765,8 @@ defmodule Opus.Host do
     error = Map.get(wire, "error")
     abandoned = Map.get(wire, "abandoned", false)
 
-    if (is_nil(error) or is_binary(error)) and is_boolean(abandoned) do
+    with true <- (is_nil(error) or is_binary(error)) and is_boolean(abandoned),
+         {:ok, uncertain} <- HostAPI.read_uncertain(Map.get(wire, "uncertain")) do
       {:ok,
        %Outcome{
          execution_id: id,
@@ -770,10 +775,11 @@ defmodule Opus.Host do
          status: status,
          output: Map.get(wire, "output"),
          error: error,
-         abandoned: abandoned and status == :failed
+         abandoned: abandoned and status == :failed,
+         uncertain: uncertain
        }}
     else
-      {:error, :lost}
+      _unread -> {:error, :lost}
     end
   end
 

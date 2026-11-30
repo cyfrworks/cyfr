@@ -354,10 +354,15 @@ defmodule Cyfr.Test.AttemptFixtures do
     }
   end
 
-  @doc "An outcome wire map naming `fixture`'s attempt."
+  @doc """
+  An outcome wire map naming `fixture`'s attempt, its `uncertain` posts
+  none unless `fields` names them, as a runner always sends the member.
+  """
   @spec outcome(map(), String.t(), map()) :: map()
   def outcome(fixture, status, fields) do
-    Map.merge(fields, %{
+    %{"uncertain" => []}
+    |> Map.merge(fields)
+    |> Map.merge(%{
       "execution_id" => fixture.execution_id,
       "attempt" => fixture.attempt,
       "fence" => fixture.fence,

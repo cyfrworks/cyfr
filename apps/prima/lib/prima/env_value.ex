@@ -145,9 +145,10 @@ defmodule Prima.EnvValue do
   end
 
   @doc """
-  A base URL a route is appended to: `http` or `https` with a host and no
-  path, query, fragment or credentials (`Prima.WorkerWire.base_url/1`),
-  without its trailing slash.
+  A base URL a route is appended to: `http` or `https` with a host name,
+  an IPv4 address or an IPv6 address in brackets, and no path, query,
+  fragment or credentials (`Prima.WorkerWire.base_url/1`), without its
+  trailing slash.
   """
   @spec url(getenv(), String.t()) :: {:ok, String.t() | nil} | {:error, String.t()}
   def url(getenv, key) when is_function(getenv, 1) do
@@ -162,7 +163,8 @@ defmodule Prima.EnvValue do
 
           :error ->
             {:error,
-             "#{key}=#{inspect(text)} must be an http or https URL with a host and no path."}
+             "#{key}=#{inspect(text)} must be an http or https URL with a host name, " <>
+               "an IPv4 address or an IPv6 address in brackets, and no path."}
         end
     end
   end

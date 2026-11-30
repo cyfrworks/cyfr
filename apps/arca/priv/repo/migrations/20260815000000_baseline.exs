@@ -1299,6 +1299,11 @@ defmodule Arca.Repo.Migrations.Baseline do
       # reads as `unknown`. Text: a caller names a tincture's reference or
       # an agent's name, whose length the codec does not bound.
       add :caller, :text
+      # The posts the runner's close named as uncertain, whose effect it
+      # cannot know (`Prima.Outcome`): a JSON list of `{"op", "key"}`,
+      # written by the terminal write that ends the row, and null for an
+      # end no runner reported.
+      add :uncertain_posts, :text
     end
 
     checked(sqlite?, :executions, [execution_status, execution_error_class])
