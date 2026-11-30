@@ -671,7 +671,7 @@ func TestARunnerStartingAChildPastTheBoundIsEndedAndItsReportNamesWhatWasHeld(t 
 	if len(body) > workerwire.MaxBodyBytes {
 		t.Fatalf("the report's body is %d bytes", len(body))
 	}
-	if !r.log.has("started a child past the 2033 attempts one report can name, and is ended") {
+	if r.log.count("started a child past the 2033 attempts one report can name, and is ended") != 1 {
 		t.Fatalf("the log: %v", r.log.all())
 	}
 }

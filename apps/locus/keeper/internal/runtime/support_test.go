@@ -63,13 +63,17 @@ func (l *testLog) all() []string {
 	return append([]string(nil), l.lines...)
 }
 
-func (l *testLog) has(part string) bool {
+func (l *testLog) has(part string) bool { return l.count(part) > 0 }
+
+// count is how many lines carry part.
+func (l *testLog) count(part string) int {
+	n := 0
 	for _, line := range l.all() {
 		if strings.Contains(line, part) {
-			return true
+			n++
 		}
 	}
-	return false
+	return n
 }
 
 func equal(t *testing.T, what string, got, want any) {
