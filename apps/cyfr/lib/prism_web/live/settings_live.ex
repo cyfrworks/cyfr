@@ -76,7 +76,7 @@ defmodule PrismWeb.SettingsLive do
       confirmation through the system layer, whose sheet says what goes,
       that it cannot be undone and what a snapshot brings back; it runs
       off the event, since its answer can take minutes, one at a time, and
-      the row says the removal is under way meanwhile. Its answer is the operation's
+      once confirmed the row says the removal is under way. Its answer is the operation's
       own sentence: done and still finishing as notices, a refusal as an
       error, and an answer that did not come as a warning, never as done
       and never as failed.
@@ -274,9 +274,8 @@ defmodule PrismWeb.SettingsLive do
     door_call(socket, "door/remove", %{"id" => id}, "Entry removed.")
   end
 
-  def handle_event("door_remove_disk", _params, %{assigns: %{removing_disk: running}} = socket)
-      when is_binary(running),
-      do: {:noreply, socket}
+  def handle_event("door_remove_disk", _params, %{assigns: %{removing_disk: {_, _}}} = socket),
+    do: {:noreply, socket}
 
   def handle_event("door_remove_disk", %{"person" => person}, socket),
     do: {:noreply, remove_disk(socket, person)}
@@ -434,7 +433,7 @@ defmodule PrismWeb.SettingsLive do
   # A call that ended before its answer reached the page leaves the
   # outcome unknown: the row is let go and says so, as the operation does.
   def handle_async(:remove_disk, {:exit, _reason}, socket) do
-    person = socket.assigns.removing_disk
+    {person, _confirmed?} = socket.assigns.removing_disk
     {:uncertain, unknown} = Opus.Programs.unknown_removal(denied_name(socket, person))
 
     {:noreply, socket |> assign(:removing_disk, nil) |> put_flash(:warning, unknown)}
@@ -532,7 +531,8 @@ defmodule PrismWeb.SettingsLive do
   # The removal of a person's disk, off the event: its answer can take
   # minutes, and one runs at a time. It carries the ask the page holds for
   # it, so a confirmed one is its repeat, and its answer is the layer's to
-  # settle.
+  # settle. The row says the disk is being removed only for that repeat:
+  # the first call asks for the confirmation and sends nothing.
   defp remove_disk(socket, person) do
     ctx = socket.assigns.context
     tag = CyfrWeb.ContextGuard.capture(ctx)
@@ -540,7 +540,7 @@ defmodule PrismWeb.SettingsLive do
     args = %{"person" => person}
 
     socket
-    |> assign(:removing_disk, person)
+    |> assign(:removing_disk, {person, repeat != []})
     |> start_async(
       :remove_disk,
       fn ->
@@ -1196,7 +1196,7 @@ defmodule PrismWeb.SettingsLive do
                   Remove disk
                 </.button>
                 <span
-                  :if={e[:person] && e.person == @removing_disk}
+                  :if={e[:person] && @removing_disk == {e.person, true}}
                   class="text-sm text-gray-400"
                   data-test="door-removing-disk"
                 >

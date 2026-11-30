@@ -186,13 +186,49 @@ defmodule PrismWeb.SettingsDiskRemovalTest do
                "removes what is left, or says it is removed."
   end
 
+  test "the row says the disk is being removed only once the removal is confirmed",
+       %{mira: mira} = setup do
+    view = mount!(setup)
+    test = self()
+    hook = {__MODULE__, make_ref()}
+    on_exit(fn -> :telemetry.detach(hook) end)
+
+    # The first call is held as it opens the confirmation, before it answers.
+    :telemetry.attach(
+      hook,
+      [:cyfr, :sanctum, :confirmation, :opened],
+      fn _event, _measurements, meta, _config ->
+        if meta.operation == "mcp_servers.remove_disk" do
+          send(test, {:asking, self()})
+
+          receive do
+            :answer -> :ok
+          after
+            5_000 -> :ok
+          end
+        end
+      end,
+      nil
+    )
+
+    view
+    |> element(~s([data-test="door-remove-disk"][phx-value-person="#{mira.user_id}"]))
+    |> render_click()
+
+    assert_receive {:asking, asking}, 2_000
+    said = has_element?(view, ~s([data-test="door-removing-disk"]))
+    send(asking, :answer)
+    render_async(view, 5_000)
+    refute said
+  end
+
   test "a call that ended before its answer reached the page lets the row go and says the outcome is unknown",
        %{mira: mira, who: who} do
     socket = %Phoenix.LiveView.Socket{
       assigns: %{
         __changed__: %{},
         flash: %{},
-        removing_disk: mira.user_id,
+        removing_disk: {mira.user_id, true},
         door_entries: [
           %{kind: "person", value: mira.user_id, person: mira.user_id, name: mira.namespace}
         ]
