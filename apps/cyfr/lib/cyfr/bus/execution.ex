@@ -7,8 +7,9 @@ defmodule Cyfr.Bus.Execution do
   failed, or cancelled by a caller. The host's bridge builds it from the
   execution's lifecycle telemetry, taking only the fields below; `error`
   is a refusal's class and the cause it reads as (`causes/0`), never its
-  sentence, which may carry a component's own words, nor an arbitrary
-  term. `started_at` is when the row was admitted and `ended_at` when it
+  sentence, which may carry a reagent's own words, nor an arbitrary
+  term. `function` is the function a reagent's run calls, nil for a
+  turn or a tool call. `started_at` is when the row was admitted and `ended_at` when it
   ended, nil while it runs. `origin` is who started a root
   (`Prima.Origin`), nil for a child, and `retryable` whether
   `execution.retry` runs it again (`Opus.Record.retriable/1`).
@@ -22,7 +23,7 @@ defmodule Cyfr.Bus.Execution do
     :request_id,
     :parent_execution_id,
     :reference,
-    :component_type,
+    :function,
     :duration_ms,
     :started_at,
     :ended_at,
@@ -45,7 +46,7 @@ defmodule Cyfr.Bus.Execution do
           request_id: String.t() | nil,
           parent_execution_id: String.t() | nil,
           reference: String.t() | nil,
-          component_type: atom() | String.t() | nil,
+          function: String.t() | nil,
           duration_ms: non_neg_integer() | nil,
           started_at: DateTime.t() | nil,
           ended_at: DateTime.t() | nil,

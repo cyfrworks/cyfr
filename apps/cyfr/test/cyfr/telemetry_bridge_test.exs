@@ -90,9 +90,9 @@ defmodule Cyfr.TelemetryBridgeTest do
        Bus.components(@actor), {Components, %{kind: :removed, name: "c"}}},
       {[:cyfr, :compendium, :component, :push], tenant, Bus.components(@actor),
        {Components, %{kind: :pushed}}},
-      {[:cyfr, :sanctum, :consent, :changed],
-       Map.put(tenant, :source_ref, "tincture:local.board"), Bus.components(@actor),
-       {Components, %{kind: :changed, ref: "tincture:local.board", type: "tincture"}}},
+      {[:cyfr, :sanctum, :consent, :changed], Map.put(tenant, :source_ref, "t:local.board"),
+       Bus.components(@actor),
+       {Components, %{kind: :changed, ref: "t:local.board", name: "board"}}},
       {[:cyfr, :opus, :tincture, :invoke, :start], Map.put(tenant, :request_id, "r1"),
        Bus.tinctures(@actor), {Tinctures, %{kind: :invoke_started, request_id: "r1"}}},
       {[:cyfr, :opus, :tincture, :invoke, :stop], Map.put(tenant, :status, :error),
@@ -335,7 +335,7 @@ defmodule Cyfr.TelemetryBridgeTest do
       :telemetry.execute([:cyfr, :opus, :execute, :stop], %{}, %{
         athanor_id: @athanor,
         execution_id: "root",
-        reference: "reagent:local.x:1.0.0"
+        reference: "r:local.x:1.0.0"
       })
 
       assert_receive %Notify{kind: :execution_finished, payload: %{execution_id: "root"}}
@@ -501,8 +501,8 @@ defmodule Cyfr.TelemetryBridgeTest do
         id: "exec_cancelled",
         athanor_id: @athanor,
         user_id: @user,
-        reference: "reagent:local.x:1.0.0",
-        component_type: :reagent,
+        reference: "r:local.x:1.0.0",
+        function: "api#run",
         status: :cancelled,
         started_at: ~U[2026-11-09 10:00:00.000001Z],
         completed_at: ~U[2026-11-09 10:00:00.007001Z],
@@ -533,8 +533,8 @@ defmodule Cyfr.TelemetryBridgeTest do
             id: "exec_timed_out",
             athanor_id: @athanor,
             user_id: @user,
-            reference: "reagent:local.x:1.0.0",
-            component_type: :reagent,
+            reference: "r:local.x:1.0.0",
+            function: "api#run",
             status: :running,
             started_at: ~U[2026-11-09 10:00:00.000001Z]
           },
@@ -565,7 +565,7 @@ defmodule Cyfr.TelemetryBridgeTest do
         occurrence_id: "occ_1",
         scheduled_for: due,
         execution_id: "exec_1",
-        reference: "reagent:local.private:1.0.0",
+        reference: "r:local.private:1.0.0",
         request_id: "req_private",
         user_id: "user_private"
       })
@@ -872,7 +872,7 @@ defmodule Cyfr.TelemetryBridgeTest do
 
       # Admitted nowhere: the terminal write has no running row to close.
       record =
-        Opus.Record.new(ctx, "reagent:local.never-admitted:0.1.0", %{}, component_type: :reagent)
+        Opus.Record.new(ctx, "r:local.never-admitted:0.1.0", %{}, function: "api#run")
 
       close = %Opus.Close{
         ctx: ctx,

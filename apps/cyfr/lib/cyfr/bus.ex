@@ -133,10 +133,10 @@ defmodule Cyfr.Bus do
         "PrismWeb.RegistryLive",
         "PrismWeb.SchedulesLive",
         "Aqua.Status",
-        "stream:components.changes"
+        "stream:entries.changes"
       ],
       reason:
-        "the athanor's component registry changed after the change committed, for its " <>
+        "the athanor's entries changed after the change committed, for its " <>
           "dashboards and canvases"
     },
     %{
@@ -736,7 +736,7 @@ defmodule Cyfr.Bus do
   @spec requests(Actor.t()) :: String.t()
   def requests(actor), do: prefix(actor) <> "bus:requests"
 
-  @doc "The component registry (`Cyfr.Bus.Components`)."
+  @doc "The athanor's entries (`Cyfr.Bus.Components`)."
   @spec components(Actor.t()) :: String.t()
   def components(actor), do: prefix(actor) <> "bus:components"
 

@@ -13,8 +13,8 @@ defmodule Cyfr.Cluster.PersonTest do
   asks the other what became of it, since a person's next request can
   land on either.
 
-  The model is the shipped Claude catalyst on each member's scripted
-  worker service, so the component is the only stand-in; the turns, the
+  The model is the shipped openai reagent on each member's scripted
+  worker service, so the reagent is the only stand-in; the turns, the
   crew's delivery, the consent proof and the scheduler are the members'
   own, at their shipped settings.
   """
@@ -176,9 +176,9 @@ defmodule Cyfr.Cluster.PersonTest do
     @tag timeout: 600_000
     test "made through the gate on one member fires once across two, each due time one run",
          %{person: person} do
-      # The schedule runs the model catalyst on a profile the person
-      # consented for schedules; its input is the catalyst's own question
-      # about itself, which the scripted worker answers without a script.
+      # The schedule runs the model reagent on a profile the person
+      # consented for schedules; its input is a call of the reagent's own
+      # models function, which the scripted worker answers without a script.
       decisions = %{
         ref: Person.model(),
         label: "scheduled",
@@ -207,7 +207,7 @@ defmodule Cyfr.Cluster.PersonTest do
                    "cron_expression" => "* * * * *",
                    "reference" => Person.model(),
                    "profile_id" => profile_id,
-                   "input" => %{"operation" => "models"}
+                   "input" => %{"function" => "model:chat/chat@1.0.0#models", "args" => %{}}
                  }
                ])
 

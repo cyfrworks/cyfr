@@ -59,7 +59,7 @@ defmodule Cyfr.Requests do
 
   @doc """
   Request `id` waits on the context's person, labelled `label` (the
-  operation it asks for, or the component a grant names): held by the
+  operation it asks for, or the entry a grant names): held by the
   calling process and told on the person's attention topic.
   """
   @spec open(Context.t(), String.t(), String.t()) :: :ok

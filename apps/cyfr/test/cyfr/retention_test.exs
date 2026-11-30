@@ -372,7 +372,7 @@ defmodule Arca.RetentionTest do
       # Keep the started build outside the retention rank but inside the grace window to exercise the status guard.
       now = DateTime.utc_now()
 
-      :ok = Arca.BuildRecords.record_started(actor, "build_live", "reagent:local.test:0.1.0")
+      :ok = Arca.BuildRecords.record_started(actor, "build_live", "r:local.test:0.1.0")
 
       pin_started_at("build_live", DateTime.add(now, -5, :minute))
 
@@ -393,7 +393,7 @@ defmodule Arca.RetentionTest do
       # abandoned row off "started" (a node restart mid-build, or a build
       # task that ended with its watcher). A row that has read "started"
       # past the grace window is ranked like any other, so `keep` caps it.
-      :ok = Arca.BuildRecords.record_started(actor, "build_orphan", "reagent:local.test:0.1.0")
+      :ok = Arca.BuildRecords.record_started(actor, "build_orphan", "r:local.test:0.1.0")
 
       {1, _} =
         Arca.Repo.update_all(
@@ -482,7 +482,7 @@ defmodule Arca.RetentionTest do
   end
 
   describe "cleanup/3 projection_tombstone_days" do
-    @root "components"
+    @root Compendium.ComponentPath.root()
 
     test "prunes only acknowledged, ready tombstones older than the cutoff, and keeps the epoch",
          %{actor: actor} do
@@ -528,7 +528,7 @@ defmodule Arca.RetentionTest do
       assert {:ok, %{epoch: ^epoch}} = StorageProjectionRoots.epoch(actor, @root)
     end
 
-    defp unit_key(name), do: "catalysts/local/#{name}-#{System.unique_integer([:positive])}/1.0.0"
+    defp unit_key(name), do: "local/r/#{name}-#{System.unique_integer([:positive])}/1.0.0"
 
     # A removal's row half: the unit's row — made here, since none named
     # the unit — taken, tombstoned and retired. Answers the tombstone's
@@ -696,15 +696,15 @@ defmodule Arca.RetentionTest do
       request_id: "req_test",
       user_id: actor.user_id,
       athanor_id: actor.athanor_id,
-      reference: "reagent:local.test:0.1.0",
-      component_type: "reagent",
+      reference: "r:local.test:0.1.0",
+      function: "api#run",
       started_at: dt,
       status: status
     })
   end
 
   defp create_build_with_timestamp(actor, id, timestamp) do
-    :ok = Arca.BuildRecords.record_started(actor, id, "reagent:local.test:0.1.0")
+    :ok = Arca.BuildRecords.record_started(actor, id, "r:local.test:0.1.0")
 
     # Pin started_at so ordering is the fixture's, not the insert order's,
     # and finish the build — retention never prunes a row still "started".

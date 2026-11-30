@@ -83,7 +83,7 @@ defmodule Cyfr.Bus.Payload do
 
   @doc false
   # A refusal fit for a payload a canvas reads: its class and its cause
-  # (`cause/1`), never its sentence, which may carry a component's own
+  # (`cause/1`), never its sentence, which may carry a reagent's own
   # words. No refusal is `nil`.
   @spec caused(term()) :: %{class: Prima.Refusal.class(), cause: atom()} | nil
   def caused(nil), do: nil

@@ -46,8 +46,8 @@ config :sanctum,
     # `arca`: the athanor's files as the Files page shows them, one tier
     # per folder.
     Arca.Providers.Files,
-    # `compendium`: a component's own source, for the agent authoring it —
-    # host-side and scoped, because the files catalyst's grant is `data/`
+    # `compendium`: an entry's own source, for the agent authoring it —
+    # host-side and scoped, because the files reagent's grant is `data/`
     # and widening it would widen it for every agent.
     Compendium.Providers.Source,
     # `opus`: executions, schedules and a tincture's invocations.
@@ -59,7 +59,7 @@ config :sanctum,
     # `opus`: Aqua's own runs of the athanor's programs, in a turn's chain
     # alone (`Opus.Programs`).
     Opus.Programs.Provider,
-    # `compendium`: builds and components.
+    # `compendium`: builds and entries.
     Compendium.Builds.Provider,
     Compendium.Provider,
     # `compendium`: a person's layout document, which Prism reads to place
@@ -202,7 +202,7 @@ config :arca, storage_adapter: Arca.Adapters.Local
 config :cyfr, :public_storage_quota, %{max_bytes: 26_214_400, max_files: 200}
 
 # The deadline, in milliseconds, for one provisioning attempt's required
-# dependency pulls: the closure of every component the bundle cannot run
+# dependency pulls: the closure of every entry the bundle cannot run
 # without, pulled when an athanor is first filled and at the seed sync
 # after a release. A pull past it stops where it is; what landed stays
 # registered, the athanor is left unprovisioned with the timeout recorded,

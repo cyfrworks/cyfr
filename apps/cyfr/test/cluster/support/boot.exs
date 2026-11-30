@@ -324,7 +324,7 @@ defmodule Cyfr.Cluster.Boot do
   @spec keeping_schedule!(String.t(), String.t()) :: String.t()
   def keeping_schedule!(athanor_id, label) do
     profile_id = "prof-notes-#{label}-#{System.unique_integer([:positive])}"
-    ref = "reagent:local.cluster-notes"
+    ref = "r:local.cluster-notes"
 
     :ok =
       Sanctum.Test.ConsentFixtures.seed_head!(
