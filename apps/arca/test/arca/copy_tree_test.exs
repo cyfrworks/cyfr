@@ -48,7 +48,7 @@ defmodule Arca.CopyTreeTest do
 
     base = Path.join(System.tmp_dir!(), "copy_tree_#{System.unique_integer([:positive])}")
     seed = Path.join(base, "seed")
-    bundle = Path.join(seed, "components")
+    bundle = Path.join(seed, "entries")
     File.mkdir_p!(bundle)
 
     prev_base = Application.fetch_env!(:arca, :base_path)
@@ -125,7 +125,7 @@ defmodule Arca.CopyTreeTest do
     # the bundle is read from local disk and only the copies reach the
     # adapter — staged under the unit's revision prefix by the pull's
     # commit, and read at the unit's own paths through the row.
-    version_dir = Path.join([bundle, "catalysts", "local", "x", "1.0.0"])
+    version_dir = Path.join([bundle, "local", "r", "x", "1.0.0"])
     File.mkdir_p!(version_dir)
     File.write!(Path.join(version_dir, "cyfr-manifest.json"), "{}")
 
@@ -147,7 +147,7 @@ defmodule Arca.CopyTreeTest do
         scope: :athanor
     }
 
-    unit = ["components", "catalysts", "local", "x", "1.0.0"]
+    unit = ["entries", "local", "r", "x", "1.0.0"]
     assert :ok = Arca.Overlay.pull_shipped(internal, unit)
 
     dest_leaf = unit ++ ["cyfr-manifest.json"]

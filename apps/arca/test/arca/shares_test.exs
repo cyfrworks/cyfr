@@ -746,7 +746,7 @@ defmodule Arca.SharesConcurrencyTest do
       profile = %{
         id: "prof_share_race_#{round}_#{write}_#{System.unique_integer([:positive])}",
         athanor_id: alice.athanor.id,
-        source_ref: "formula:local.race-#{round}-#{write}",
+        source_ref: "r:local.race-#{round}-#{write}",
         kind: "owner",
         label: "default",
         status: "active"

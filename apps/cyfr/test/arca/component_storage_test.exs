@@ -22,8 +22,8 @@ defmodule Arca.ComponentStorageTest do
         id: Ecto.UUID.generate(),
         name: name,
         version: version,
-        component_type: "catalyst",
-        description: "Test component #{name}",
+        kind: "r",
+        description: "Test entry #{name}",
         tags: "[]",
         category: "test",
         license: "MIT",
@@ -51,11 +51,11 @@ defmodule Arca.ComponentStorageTest do
     test "refuses a source outside the closed roster — forged rows cannot land", %{actor: actor} do
       attrs = component_attrs("forged", "1.0.0", %{source: "local"})
 
-      assert_raise ArgumentError, ~r/unknown component source/, fn ->
+      assert_raise ArgumentError, ~r/unknown entry source/, fn ->
         ComponentStorage.put_component(actor, attrs)
       end
 
-      assert_raise ArgumentError, ~r/unknown component source/, fn ->
+      assert_raise ArgumentError, ~r/unknown entry source/, fn ->
         ComponentStorage.insert_component(actor, attrs)
       end
     end
@@ -69,7 +69,44 @@ defmodule Arca.ComponentStorageTest do
 
       assert comp.name == "my-comp"
       assert comp.version == "1.0.0"
-      assert comp.component_type == "catalyst"
+      assert comp.kind == "r"
+    end
+
+    test "a reagent and a tincture of one publisher, name and version are two entries", %{
+      actor: actor
+    } do
+      functions = ~s({"api#forecast":{"params":[],"result":null}})
+      imports = ~s(["cyfr:host/http@1.0.0"])
+
+      {:ok, _} =
+        ComponentStorage.put_component(
+          actor,
+          component_attrs("twin", "1.0.0", %{functions: functions, imports: imports})
+        )
+
+      {:ok, _} =
+        ComponentStorage.put_component(
+          actor,
+          component_attrs("twin", "1.0.0", %{id: Ecto.UUID.generate(), kind: "t"})
+        )
+
+      # A second write of the reagent replaces the reagent alone.
+      {:ok, _} =
+        ComponentStorage.put_component(
+          actor,
+          component_attrs("twin", "1.0.0", %{
+            id: Ecto.UUID.generate(),
+            description: "again",
+            functions: functions,
+            imports: imports
+          })
+        )
+
+      assert {:ok, %{kind: "r", description: "again", functions: ^functions, imports: ^imports}} =
+               ComponentStorage.get_component(actor, "twin", "1.0.0", "local", "r")
+
+      assert {:ok, %{kind: "t", functions: nil, imports: nil}} =
+               ComponentStorage.get_component(actor, "twin", "1.0.0", "local", "t")
     end
 
     test "returns not_found for missing component", %{actor: actor} do
@@ -117,8 +154,8 @@ defmodule Arca.ComponentStorageTest do
                )
     end
 
-    test "filters by component_type", %{actor: actor} do
-      attrs = component_attrs("typed-comp", "1.0.0", %{component_type: "reagent"})
+    test "filters by kind", %{actor: actor} do
+      attrs = component_attrs("typed-comp", "1.0.0", %{kind: "t"})
       {:ok, _} = ComponentStorage.put_component(actor, attrs)
 
       assert {:ok, _} =
@@ -127,7 +164,7 @@ defmodule Arca.ComponentStorageTest do
                  "typed-comp",
                  "1.0.0",
                  nil,
-                 "reagent"
+                 "t"
                )
 
       assert {:error, :not_found} =
@@ -136,7 +173,7 @@ defmodule Arca.ComponentStorageTest do
                  "typed-comp",
                  "1.0.0",
                  nil,
-                 "catalyst"
+                 "r"
                )
     end
   end
@@ -219,25 +256,25 @@ defmodule Arca.ComponentStorageTest do
       assert hd(comps).name == "filter-name"
     end
 
-    test "filters by component_type", %{actor: actor} do
+    test "filters by kind", %{actor: actor} do
       {:ok, _} =
         ComponentStorage.put_component(
           actor,
-          component_attrs("cat", "1.0.0", %{component_type: "catalyst"})
+          component_attrs("rea", "1.0.0", %{kind: "r"})
         )
 
       {:ok, _} =
         ComponentStorage.put_component(
           actor,
-          component_attrs("rea", "1.0.0", %{component_type: "reagent"})
+          component_attrs("tin", "1.0.0", %{kind: "t"})
         )
 
       assert {:ok, comps} =
                ComponentStorage.list_components(actor,
-                 component_type: "reagent"
+                 kind: "t"
                )
 
-      assert Enum.all?(comps, &(&1.component_type == "reagent"))
+      assert Enum.all?(comps, &(&1.kind == "t"))
     end
 
     test "text search in name/description", %{actor: actor} do
@@ -360,7 +397,7 @@ defmodule Arca.ComponentStorageTest do
   describe "replace_projection/3" do
     alias Arca.{StorageProjectionChanges, StorageProjectionRoots, StorageUnits}
 
-    @root "components"
+    @root "entries"
 
     setup do
       athanor = "ath_projection_#{System.unique_integer([:positive])}"
@@ -399,11 +436,11 @@ defmodule Arca.ComponentStorageTest do
 
     defp names(actor) do
       {:ok, rows} = ComponentStorage.list_components(actor, limit: :none)
-      rows |> Enum.map(&{&1.name, &1.component_type, &1.source}) |> Enum.sort()
+      rows |> Enum.map(&{&1.name, &1.kind, &1.source}) |> Enum.sort()
     end
 
     test "writes the rows and acknowledges the snapshot in one transaction", %{projector: actor} do
-      generation = published!(actor, "catalysts/local/proj/1.0.0")
+      generation = published!(actor, "local/r/proj/1.0.0")
       assert %{epoch: ^generation, acknowledged_epoch: 0} = standing(actor)
 
       assert {:ok, %{put: [_], deleted: []}} =
@@ -412,11 +449,11 @@ defmodule Arca.ComponentStorageTest do
                  delete: []
                })
 
-      assert names(actor) == [{"proj", "catalyst", "filesystem"}]
+      assert names(actor) == [{"proj", "r", "filesystem"}]
       assert %{epoch: ^generation, acknowledged_epoch: ^generation} = standing(actor)
     end
 
-    test "a removal names publisher, name and version, narrowed by type and source", %{
+    test "a removal names publisher, name and version, narrowed by kind and source", %{
       projector: actor
     } do
       {:ok, _} = ComponentStorage.put_component(actor, component_attrs("twin", "1.0.0"))
@@ -426,14 +463,14 @@ defmodule Arca.ComponentStorageTest do
           actor,
           component_attrs("twin", "1.0.0", %{
             id: Ecto.UUID.generate(),
-            component_type: "reagent",
+            kind: "t",
             source: Compendium.Source.oci()
           })
         )
 
-      published!(actor, "catalysts/local/twin/1.0.0")
+      published!(actor, "local/r/twin/1.0.0")
 
-      assert {:ok, %{deleted: [%{name: "twin", component_type: "catalyst"}]}} =
+      assert {:ok, %{deleted: [%{name: "twin", kind: "r"}]}} =
                ComponentStorage.replace_projection(actor, token(actor), %{
                  put: [],
                  delete: [
@@ -446,13 +483,13 @@ defmodule Arca.ComponentStorageTest do
                  ]
                })
 
-      assert names(actor) == [{"twin", "reagent", "oci"}]
+      assert names(actor) == [{"twin", "t", "oci"}]
     end
 
     @tag :capture_log
     test "the rows and the acknowledgment roll back together", %{projector: actor} do
       {:ok, _} = ComponentStorage.put_component(actor, component_attrs("kept", "1.0.0"))
-      generation = published!(actor, "catalysts/local/kept/1.0.0")
+      generation = published!(actor, "local/r/kept/1.0.0")
 
       # `digest` is NOT NULL: the put fails after the removal ran, inside
       # the transaction that would have acknowledged the change.
@@ -462,14 +499,14 @@ defmodule Arca.ComponentStorageTest do
                  delete: [%{publisher: "local", name: "kept", version: "1.0.0"}]
                })
 
-      assert names(actor) == [{"kept", "catalyst", "filesystem"}]
+      assert names(actor) == [{"kept", "r", "filesystem"}]
       assert %{epoch: ^generation, acknowledged_epoch: 0} = standing(actor)
     end
 
     test "a change the snapshot did not see writes nothing", %{projector: actor} do
-      published!(actor, "catalysts/local/early/1.0.0")
+      published!(actor, "local/r/early/1.0.0")
       stale = token(actor)
-      latest = published!(actor, "catalysts/local/late/1.0.0")
+      latest = published!(actor, "local/r/late/1.0.0")
 
       assert {:error, :generation_conflict} =
                ComponentStorage.replace_projection(actor, stale, %{
@@ -484,7 +521,7 @@ defmodule Arca.ComponentStorageTest do
     test "an actor without an athanor, and another athanor's token, are refused", %{
       projector: actor
     } do
-      published!(actor, "catalysts/local/mine/1.0.0")
+      published!(actor, "local/r/mine/1.0.0")
       token = token(actor)
       rows = %{put: [component_attrs("mine", "1.0.0")], delete: []}
 

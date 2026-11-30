@@ -90,7 +90,7 @@ defmodule Arca.CronSchedule do
   @kinds Row.kinds()
   @aqua_line Row.aqua_line()
 
-  @doc "The reference of a schedule that holds a line for Aqua rather than a component."
+  @doc "The reference of a schedule that holds a line for Aqua rather than a reagent."
   @spec aqua_line() :: String.t()
   def aqua_line, do: @aqua_line
 

@@ -44,8 +44,8 @@ defmodule Arca.ScheduleOccurrencesTest do
             athanor_id: actor.athanor_id,
             name: "occ-#{System.unique_integer([:positive])}",
             cron_expression: "0 * * * *",
-            reference: "reagent:local.test:1.0.0",
-            resolved_reference: "reagent:local.test:1.0.0",
+            reference: "r:local.test:1.0.0",
+            resolved_reference: "r:local.test:1.0.0",
             profile_id: "prof_test",
             cap: 1_000
           },
@@ -120,8 +120,8 @@ defmodule Arca.ScheduleOccurrencesTest do
       Prima.Feed.Binding.validate(%{
         "name" => "feed-#{System.unique_integer([:positive])}",
         "label" => "A feed",
-        "reference" => "catalyst:local.markets",
-        "operation" => "quote",
+        "reference" => "r:local.markets",
+        "function" => "api#quote",
         "args" => %{},
         "interval_minutes" => 5,
         "result_shape" => %{"type" => "json"},
@@ -131,7 +131,7 @@ defmodule Arca.ScheduleOccurrencesTest do
     {:ok, feed} =
       CronSchedule.create_feed(actor, %{
         binding: binding,
-        resolved_reference: "catalyst:local.markets:1.0.0",
+        resolved_reference: "r:local.markets:1.0.0",
         profile_id: "prof_test",
         cap: 10
       })
@@ -410,10 +410,10 @@ defmodule Arca.ScheduleOccurrencesTest do
       Arca.Execution.admit(
         %{
           id: "exec_live",
-          reference: "reagent:local.test:1.0.0",
+          reference: "r:local.test:1.0.0",
           user_id: actor.user_id,
           athanor_id: actor.athanor_id,
-          component_type: "reagent",
+          function: "api#run",
           schedule_id: running.id,
           origin: :schedule
         },
@@ -455,10 +455,10 @@ defmodule Arca.ScheduleOccurrencesTest do
       Arca.Execution.admit(
         %{
           id: "exec_ending",
-          reference: "reagent:local.test:1.0.0",
+          reference: "r:local.test:1.0.0",
           user_id: actor.user_id,
           athanor_id: actor.athanor_id,
-          component_type: "reagent",
+          function: "api#run",
           schedule_id: schedule.id,
           origin: :schedule
         },
@@ -908,8 +908,8 @@ defmodule Arca.ScheduleOccurrencesTest do
           athanor_id: actor.athanor_id,
           name: "check-#{System.unique_integer([:positive])}",
           cron_expression: "0 * * * *",
-          reference: "reagent:local.test:1.0.0",
-          resolved_reference: "reagent:local.test:1.0.0",
+          reference: "r:local.test:1.0.0",
+          resolved_reference: "r:local.test:1.0.0",
           profile_id: "prof_test",
           status: "active",
           concurrency: "forbid",
@@ -949,10 +949,10 @@ defmodule Arca.ScheduleOccurrencesTest do
       Arca.Execution.admit(
         %{
           id: id,
-          reference: "reagent:local.test:1.0.0",
+          reference: "r:local.test:1.0.0",
           user_id: actor.user_id,
           athanor_id: actor.athanor_id,
-          component_type: "reagent",
+          function: "api#run",
           schedule_id: schedule.id,
           origin: :schedule
         },
@@ -1100,10 +1100,10 @@ defmodule Arca.ScheduleOccurrencesTest do
              Arca.Execution.admit(
                %{
                  id: "exec_second",
-                 reference: "reagent:local.test:1.0.0",
+                 reference: "r:local.test:1.0.0",
                  user_id: actor.user_id,
                  athanor_id: actor.athanor_id,
-                 component_type: "reagent",
+                 function: "api#run",
                  schedule_id: schedule.id,
                  origin: :schedule
                },
@@ -1258,8 +1258,8 @@ defmodule Arca.ScheduleOccurrencesTakeoverTest do
         athanor_id: actor.athanor_id,
         name: "occ-fence-#{System.unique_integer([:positive])}",
         cron_expression: "0 * * * *",
-        reference: "reagent:local.test:1.0.0",
-        resolved_reference: "reagent:local.test:1.0.0",
+        reference: "r:local.test:1.0.0",
+        resolved_reference: "r:local.test:1.0.0",
         profile_id: "prof_test",
         cap: 1_000
       })

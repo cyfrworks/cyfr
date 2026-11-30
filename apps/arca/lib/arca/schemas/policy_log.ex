@@ -16,8 +16,8 @@ defmodule Arca.Schemas.PolicyLog do
   - `user_id` - User whose policy was consulted
   - `timestamp` - When the consultation occurred
   - `event_type` - policy_consultation/denied/violation
-  - `component_ref` - Component being evaluated
-  - `component_type` - catalyst/reagent/formula
+  - `entry_ref` - the reference of the entry being evaluated; its kind is
+    the reference's letter
   - `decision` - allowed/denied/default
   - `host_policy_snapshot` - JSON-encoded policy snapshot
   - `decision_reason` - Reason for the policy decision
@@ -38,8 +38,7 @@ defmodule Arca.Schemas.PolicyLog do
     field :athanor_id, :string
     field :timestamp, :utc_datetime_usec
     field :event_type, :string
-    field :component_ref, :string
-    field :component_type, :string
+    field :entry_ref, :string
     field :decision, :string
     field :host_policy_snapshot, :string
     field :decision_reason, :string
@@ -56,8 +55,7 @@ defmodule Arca.Schemas.PolicyLog do
   @optional_fields [
     :request_id,
     :execution_id,
-    :component_ref,
-    :component_type,
+    :entry_ref,
     :decision,
     :host_policy_snapshot,
     :decision_reason,

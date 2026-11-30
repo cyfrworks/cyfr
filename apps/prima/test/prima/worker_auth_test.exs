@@ -428,7 +428,6 @@ defmodule Prima.WorkerAuthTest do
     component =
       %{
         "ref" => read.component.ref,
-        "type" => read.component.type,
         "digest" => read.component.digest,
         "declared_needs" => read.component.declared_needs,
         "activation_digest" => read.component.activation_digest

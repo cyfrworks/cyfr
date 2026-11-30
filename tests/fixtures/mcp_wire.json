@@ -108,28 +108,28 @@
     {
       "why": "setup_required naming the node and its need",
       "tag": "setup_required",
-      "payload": {"need": "api_key", "node_ref": "catalyst:local.claude:1.4.3"},
+      "payload": {"need": "api_key", "node_ref": "r:local.claude:1.4.3"},
       "response": {
         "jsonrpc": "2.0",
         "id": 3,
         "error": {
           "code": -33501,
-          "message": "Setup required: catalyst:local.claude:1.4.3 needs a vault entry for \"api_key\" — grant it a profile first",
-          "data": {"tag": "setup_required", "payload": {"need": "api_key", "node_ref": "catalyst:local.claude:1.4.3"}}
+          "message": "Setup required: r:local.claude:1.4.3 needs a vault entry for \"api_key\" — grant it a profile first",
+          "data": {"tag": "setup_required", "payload": {"need": "api_key", "node_ref": "r:local.claude:1.4.3"}}
         }
       }
     },
     {
       "why": "consent_required naming its cause and component",
       "tag": "consent_required",
-      "payload": {"cause": "no_grant", "ref": "reagent:local.weather"},
+      "payload": {"cause": "no_grant", "ref": "r:local.weather"},
       "response": {
         "jsonrpc": "2.0",
         "id": "req-7",
         "error": {
           "code": -33502,
-          "message": "Consent required: reagent:local.weather has not been granted — grant it to run it",
-          "data": {"tag": "consent_required", "payload": {"cause": "no_grant", "ref": "reagent:local.weather"}}
+          "message": "Consent required: r:local.weather has not been granted — grant it to run it",
+          "data": {"tag": "consent_required", "payload": {"cause": "no_grant", "ref": "r:local.weather"}}
         }
       }
     },

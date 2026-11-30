@@ -3,10 +3,10 @@
 
 defmodule Prima.ComponentPath do
   @moduledoc """
-  The component tree's layout, as every side that names a version
+  The entry tree's layout, as every side that names a version
   directory agrees on it:
 
-      components/{type}s/{publisher}/{name}/{version}/
+      entries/{publisher}/{kind}/{name}/{version}/
 
   The segments are tenant-relative — which athanor's tree they land in is
   decided by the actor handed to `Arca`, never by the path — so the shape
@@ -19,18 +19,18 @@ defmodule Prima.ComponentPath do
   (`path_granted?/2`), by the boundary that enforces it and by every
   reader of a grant.
 
-  Vocabulary note: paths and the components table say `publisher`;
+  Vocabulary note: paths and the entries table say `publisher`;
   references and identity (`Prima.ComponentRef`) say `namespace` — the
   SAME value under two names, one per vocabulary. `normalize_publisher/1`
   and `default_publisher/0` are the bridge.
   """
 
   @default_publisher "local"
-  @components_root "components"
+  @entries_root "entries"
 
-  @doc ~s|Root prefix segments: `["components"]` — the context's athanor's tree.|
+  @doc ~s|Root prefix segments: `["entries"]` — the context's athanor's tree.|
   @spec base_prefix() :: [String.t()]
-  def base_prefix, do: [@components_root]
+  def base_prefix, do: [@entries_root]
 
   @doc """
   The default publisher segment — the `local` namespace every
@@ -85,53 +85,24 @@ defmodule Prima.ComponentPath do
   def local_publisher?(publisher), do: normalize_publisher(publisher) == @default_publisher
 
   @doc """
-  The plural directory name for a component type — the one
-  pluralization rule.
+  Path segments to an entry's version directory, publisher first, then
+  the kind's letter (`Prima.ComponentRef.kinds/0`): the unit an overlay
+  classifies and a consent covers.
 
-  ## Examples
-
-      iex> Prima.ComponentPath.type_plural("catalyst")
-      "catalysts"
-
-  """
-  @spec type_plural(String.t()) :: String.t()
-  def type_plural(type) when is_binary(type), do: type <> "s"
-
-  @doc """
-  The inverse of `type_plural/1` — the one de-pluralization, so the OCI
-  repository convention and the on-disk layout cannot each spell it.
-
-  ## Examples
-
-      iex> Prima.ComponentPath.singular("catalysts")
-      "catalyst"
-
-  """
-  @spec singular(String.t()) :: String.t()
-  def singular(type_plural) when is_binary(type_plural),
-    do: String.trim_trailing(type_plural, "s")
-
-  @doc """
-  Path segments to a component version directory — the shadow unit an
-  overlay classifies and a consent covers.
-
-  ## Examples
-
-      iex> Prima.ComponentPath.version_dir("tincture", nil, "widget", "1.0.0")
-      ["components", "tinctures", "local", "widget", "1.0.0"]
-
+      iex> Prima.ComponentPath.version_dir("t", nil, "widget", "1.0.0")
+      ["entries", "local", "t", "widget", "1.0.0"]
   """
   @spec version_dir(String.t(), String.t() | nil, String.t(), String.t()) :: [String.t()]
-  def version_dir(type, publisher, name, version) do
-    base_prefix() ++ [type_plural(type), normalize_publisher(publisher), name, version]
+  def version_dir(kind, publisher, name, version) do
+    base_prefix() ++ [normalize_publisher(publisher), kind, name, version]
   end
 
   @doc """
   The publisher segment of a path in the component tree, at or below a
   publisher directory: the segment `version_dir/4` lays out after the
-  type plural. `:error` for a path outside the tree or above that depth.
+  root. `:error` for a path outside the tree or above that depth.
 
-  This reads the layout's positions and nothing more. Whether the type,
+  This reads the layout's positions and nothing more. Whether the kind,
   publisher, name and version are ones the layout accepts is the
   component domain's grammar (`Compendium.ComponentPath.parse/1`); a
   layer below it reads the publisher of a unit that grammar located
@@ -140,10 +111,10 @@ defmodule Prima.ComponentPath do
 
   ## Examples
 
-      iex> Prima.ComponentPath.publisher(["components", "catalysts", "acme", "tool", "1.0.0"])
+      iex> Prima.ComponentPath.publisher(["entries", "acme", "r", "tool", "1.0.0"])
       {:ok, "acme"}
 
-      iex> Prima.ComponentPath.publisher(["components", "catalysts"])
+      iex> Prima.ComponentPath.publisher(["entries"])
       :error
 
       iex> Prima.ComponentPath.publisher(["aqua", "skills", "tidy"])
@@ -151,7 +122,7 @@ defmodule Prima.ComponentPath do
 
   """
   @spec publisher([String.t()]) :: {:ok, String.t()} | :error
-  def publisher([@components_root, _type_plural, publisher | _rest]), do: {:ok, publisher}
+  def publisher([@entries_root, publisher | _rest]), do: {:ok, publisher}
   def publisher(_segments), do: :error
 
   @doc """
@@ -183,7 +154,7 @@ defmodule Prima.ComponentPath do
       iex> Prima.ComponentPath.path_granted?("data/report.md", ["data/report.md"])
       true
 
-      iex> Prima.ComponentPath.path_granted?("components/catalysts/local/x/1.0.0/a", ["*"])
+      iex> Prima.ComponentPath.path_granted?("entries/local/r/x/1.0.0/a", ["*"])
       true
 
       iex> Prima.ComponentPath.path_granted?("data/report.md", [])

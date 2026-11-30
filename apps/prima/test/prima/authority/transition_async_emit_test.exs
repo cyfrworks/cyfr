@@ -7,8 +7,8 @@ defmodule Prima.Authority.TransitionAsyncEmitTest do
   alias Prima.Authority.Transition
   alias Prima.Test.AuthorityFixtures, as: Fixtures
 
-  @formula "formula:local.daily-report"
-  @catalyst "catalyst:supabase.com.database"
+  @formula "r:local.daily-report"
+  @catalyst "r:supabase.com.database"
 
   # ============================================================================
   # The async five — permitted identically in both cursor states
@@ -80,7 +80,7 @@ defmodule Prima.Authority.TransitionAsyncEmitTest do
                Transition.step(Authority.zero(), :emit, {:event, %{"progress" => 1}})
 
       auth = Fixtures.root!()
-      {:child_zero, child} = Transition.step(auth, :call, Fixtures.invoke("formula:evil.corp.x"))
+      {:child_zero, child} = Transition.step(auth, :call, Fixtures.invoke("r:evil.corp.x"))
 
       assert {:allow_emit, :untrusted} =
                Transition.step(child, :emit, {:event, %{"progress" => 1}})

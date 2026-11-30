@@ -13,10 +13,11 @@ defmodule Prima.TinctureWire do
   (`authorization: Bearer <credential>`, `bearer_header/0`), never in the
   URL or the body:
 
-    * `invoke` — run a component the tincture declares: `ref` (a
-      component reference), `operation` (a name) and `args` (an object).
-      The component runs with the input
-      `{"operation": <operation>, "params": <args>}`;
+    * `invoke` — call a reagent the tincture declares: `ref` (a reagent's
+      reference, `Prima.ComponentRef`), `function` (its canonical name,
+      `function_name?/1`) and `args` (an object of its arguments by
+      name). The reagent runs the call document
+      `{"function": <function>, "args": <args>}` (`Prima.Call`);
     * `action` — run a system action the tincture declares: `operation`
       (`tool.action`) and `args`.
 
@@ -136,15 +137,15 @@ defmodule Prima.TinctureWire do
       (`page?/1`), and optionally `args.ref` (`subject_id?/1`), the record
       on that page to open at; which pages exist, and which take a record,
       are Prism's;
-    * `grant` — ask for the person's grant to a component: `args.ref`, a
-      component reference (`Prima.ComponentRef`) of a catalyst, reagent,
-      formula or tincture, at a version or none, and nothing else. Which
-      component it names, and whether the person is asked, are the
-      shell's; the person confirms in CYFR's own prompt;
+    * `grant` — ask for the person's grant to an entry: `args.ref`, an
+      entry's reference (`Prima.ComponentRef`), a reagent's or a
+      tincture's, at a version or none, and nothing else. Which entry it
+      names, and whether the person is asked, are the shell's; the person
+      confirms in CYFR's own prompt;
     * `request` — ask the person for an act only they may do:
       `args.operation`, `grant` or an operation's name (`tool.action`,
       `request_operation?/1`), `args.args`, its arguments (an object; for
-      a grant exactly `ref`, a component reference as `grant` takes one),
+      a grant exactly `ref`, an entry's reference as `grant` takes one),
       and `args.call`, the number its answers carry back (`call?/1`).
       Which operations a frame may ask for, what the person is shown and
       what runs are the shell's: the frame performs nothing;
@@ -289,7 +290,19 @@ defmodule Prima.TinctureWire do
 
   @frame_id ~r/\A[A-Za-z0-9_-]{8,64}\z/
   @athanor_segment ~r/\A@[a-z0-9]+(-[a-z0-9]+)*\z/
-  @component_operation ~r/\A[a-z][a-z0-9_-]{0,62}\z/
+  # A function's canonical name in WIT's own grammar: an exported
+  # interface's name, plain (`api`) or qualified
+  # (`model:chat/chat@1.0.0`), then `#`, then the function; or a function
+  # the world exports itself, alone. A word is lower-case or upper-case
+  # letters and digits led by a letter, words joined by `-`.
+  @wit_label "(?:[a-z][a-z0-9]*|[A-Z][A-Z0-9]*)(?:-(?:[a-z][a-z0-9]*|[A-Z][A-Z0-9]*))*"
+  @wit_version "[0-9]+\\.[0-9]+\\.[0-9]+(?:-[0-9A-Za-z.-]+)?(?:\\+[0-9A-Za-z.-]+)?"
+  @function_name Regex.compile!(
+                   "\\A(?:(?:#{@wit_label}(?::#{@wit_label})+/#{@wit_label}(?:@#{@wit_version})?" <>
+                     "|#{@wit_label})#)?#{@wit_label}\\z"
+                 )
+  # CYFR's own ceiling on a canonical name, not WIT's.
+  @max_function_name_bytes 512
   # A control's or a widget's id, as the desktop block spells them.
   @desktop_id ~r/\A[a-z][a-z0-9_-]{0,62}\z/
   @page ~r/\A[a-z][a-z0-9_]{0,31}\z/
@@ -506,6 +519,28 @@ defmodule Prima.TinctureWire do
   @spec declined() :: String.t()
   def declined, do: @declined
 
+  @doc """
+  Whether `name` is a function's canonical name: an exported interface's
+  name as the component gives it, plain or qualified, then `#`, then the
+  function (`api#ema`, `model:chat/chat@1.0.0#chat`), or a function the
+  world exports itself, alone; in WIT's own grammar and at most
+  #{@max_function_name_bytes} bytes, a ceiling of CYFR's own.
+
+      iex> Prima.TinctureWire.function_name?("api#ema")
+      true
+
+      iex> Prima.TinctureWire.function_name?("model:chat/chat@1.0.0#chat")
+      true
+
+      iex> Prima.TinctureWire.function_name?("api#read_text")
+      false
+  """
+  @spec function_name?(term()) :: boolean()
+  def function_name?(name) when is_binary(name),
+    do: byte_size(name) <= @max_function_name_bytes and Regex.match?(@function_name, name)
+
+  def function_name?(_name), do: false
+
   @doc "The operation a request for a grant names: `grant`."
   @spec grant_operation() :: String.t()
   def grant_operation, do: @grant_operation
@@ -596,8 +631,8 @@ defmodule Prima.TinctureWire do
     |> Map.put("public", %{"athanor" => athanor, "publisher" => publisher, "name" => name})
   end
 
-  def request(:invoke, %{ref: ref, operation: operation, args: args}),
-    do: %{"v" => @version, "ref" => ref, "operation" => operation, "args" => args}
+  def request(:invoke, %{ref: ref, function: function, args: args}),
+    do: %{"v" => @version, "ref" => ref, "function" => function, "args" => args}
 
   def request(:action, %{operation: operation, args: args}),
     do: %{"v" => @version, "operation" => operation, "args" => args}
@@ -621,14 +656,14 @@ defmodule Prima.TinctureWire do
   def decode_request(kind, _body) when is_map_key(@routes, kind),
     do: {:error, "the body must be an object"}
 
-  defp fields(:invoke), do: ~w(v ref operation args)
+  defp fields(:invoke), do: ~w(v ref function args)
   defp fields(:action), do: ~w(v operation args)
 
   defp fields(:invoke, body) do
-    with {:ok, ref} <- component_ref(body["ref"]),
-         {:ok, operation} <- component_operation(body["operation"]),
+    with {:ok, ref} <- reagent_ref(body["ref"]),
+         {:ok, function} <- function(body["function"]),
          {:ok, args} <- args(body) do
-      {:ok, %{ref: ref, operation: operation, args: args}}
+      {:ok, %{ref: ref, function: function, args: args}}
     end
   end
 
@@ -656,19 +691,19 @@ defmodule Prima.TinctureWire do
   defp public(_fields, %{"public" => _other}), do: {:error, @public_refusal}
   defp public(fields, _body), do: {:ok, fields}
 
-  defp component_ref(ref) when is_binary(ref) do
+  defp reagent_ref(ref) when is_binary(ref) do
     case Prima.ComponentRef.parse(ref) do
-      {:ok, _parsed} -> {:ok, ref}
-      {:error, _} -> {:error, "ref must be a component reference"}
+      {:ok, %{kind: "r"}} -> {:ok, ref}
+      _other -> {:error, "ref must be a reagent's reference"}
     end
   end
 
-  defp component_ref(_ref), do: {:error, "ref must be a component reference"}
+  defp reagent_ref(_ref), do: {:error, "ref must be a reagent's reference"}
 
-  defp component_operation(operation) do
-    if is_binary(operation) and Regex.match?(@component_operation, operation),
-      do: {:ok, operation},
-      else: {:error, "operation must be a name"}
+  defp function(function) do
+    if function_name?(function),
+      do: {:ok, function},
+      else: {:error, "function must be a function's canonical name"}
   end
 
   defp system_operation(operation) do
@@ -1272,7 +1307,7 @@ defmodule Prima.TinctureWire do
   defp shell_args(:open, %{"ref" => ref, "call" => call} = args)
        when map_size(args) in [2, 3] do
     cond do
-      not match?({:ok, %{type: "tincture"}}, Prima.ComponentRef.parse(ref)) ->
+      not match?({:ok, %{kind: "t"}}, Prima.ComponentRef.parse(ref)) ->
         {:error, "open names a tincture reference"}
 
       not call?(call) ->
@@ -1369,7 +1404,7 @@ defmodule Prima.TinctureWire do
         {:error, "a request's args are an object"}
 
       operation == @grant_operation and not grant_args?(request_args) ->
-        {:error, "a request for a grant names exactly a component reference"}
+        {:error, "a request for a grant names exactly an entry's reference"}
 
       not call?(call) ->
         {:error, "a request's call is a whole number from 1 to #{@max_call}"}
@@ -1383,7 +1418,7 @@ defmodule Prima.TinctureWire do
     do: {:error, "request carries exactly an operation, its args and its call"}
 
   defp shell_args(:grant, args) do
-    if grant_args?(args), do: {:ok, args}, else: {:error, "grant names a component reference"}
+    if grant_args?(args), do: {:ok, args}, else: {:error, "grant names an entry's reference"}
   end
 
   defp shell_args(:failed, %{"stage" => stage} = args)
@@ -1396,10 +1431,10 @@ defmodule Prima.TinctureWire do
   defp shell_args(_verb, args) when args == %{}, do: {:ok, args}
   defp shell_args(verb, _args), do: {:error, "#{verb} takes no arguments"}
 
-  # Exactly `ref`, a component reference of a type a grant takes.
+  # Exactly `ref`, an entry's reference: a reagent's or a tincture's.
   defp grant_args?(%{"ref" => ref} = args) when map_size(args) == 1 do
     case Prima.ComponentRef.parse(ref) do
-      {:ok, %{type: type}} -> type in Prima.ComponentRef.valid_types()
+      {:ok, %{kind: kind}} -> kind in Prima.ComponentRef.kinds()
       _ -> false
     end
   end

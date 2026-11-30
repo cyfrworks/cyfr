@@ -27,10 +27,10 @@ defmodule Arca.BudgetReservationsTest do
       Arca.Execution.admit(
         %{
           id: "exec_root_#{System.unique_integer([:positive])}",
-          reference: "formula:local.demo:1.0.0",
+          reference: "r:local.demo:1.0.0",
           user_id: actor.user_id,
           athanor_id: actor.athanor_id,
-          component_type: "formula",
+          function: "api#run",
           origin: :programmatic
         },
         reservation: %{budget_id: budget_id, cap: 3},
@@ -64,10 +64,10 @@ defmodule Arca.BudgetReservationsTest do
       Arca.Execution.admit(
         %{
           id: id,
-          reference: "catalyst:local.files:0.1.0",
+          reference: "r:local.files:0.1.0",
           user_id: actor.user_id,
           athanor_id: actor.athanor_id,
-          component_type: "catalyst",
+          function: "api#run",
           parent_execution_id: root.id,
           root_execution_id: root.id
         },
@@ -344,10 +344,10 @@ defmodule Arca.BudgetReservationsRaceTest do
         Arca.Execution.admit(
           %{
             id: id,
-            reference: "formula:local.demo:1.0.0",
+            reference: "r:local.demo:1.0.0",
             user_id: actor.user_id,
             athanor_id: actor.athanor_id,
-            component_type: "formula",
+            function: "api#run",
             origin: :programmatic
           },
           reservation: %{budget_id: budget, cap: 3},

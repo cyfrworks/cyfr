@@ -7,7 +7,7 @@ defmodule Arca.Providers.Files do
   page shows them, and the copies a person sends another.
 
   The door is `Arca.Files`; this module is its operation declaration.
-  Paths are the console's — `data/…`, `components/…`, `aqua/…`,
+  Paths are the console's — `data/…`, `entries/…`, `aqua/…`,
   `notes/…`, `threads/…` — and what each folder allows is its tier,
   decided at the door. Reads take `storage_read`, writes and deletes
   `storage_write`; a key with the permission may use them, so a script can
@@ -216,7 +216,7 @@ defmodule Arca.Providers.Files do
       title: "Files",
       description:
         "The athanor's files, as the Files page shows them. data/ is yours to fill; " <>
-          "components/ and aqua/ hold shaped units you may edit in place; threads/ " <>
+          "entries/ and aqua/ hold shaped units you may edit in place; threads/ " <>
           "holds the files of Aqua's threads, read and deleted here; notes/ is read " <>
           "here and managed on its own page. Paths are " <>
           "folder-relative, like data/reports/q3.csv. An offer sends a copy of files " <>

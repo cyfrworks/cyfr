@@ -11,7 +11,7 @@ defmodule Arca.BrainForgetStorageTest do
   another row than the one whose brain lost it. Each names the row the
   session is stored with, as the batch that keeps it stores it
   (`Arca.TurnStorage.commit_events/3`). A session stored with no row, an
-  adapter catalyst's, or with a row gone or keeping no folder, owes
+  model reagent's, or with a row gone or keeping no folder, owes
   nothing; a deletion refused records nothing. Every check reads the
   whole record the store holds.
   """
@@ -177,7 +177,7 @@ defmodule Arca.BrainForgetStorageTest do
   end
 
   # An open turn of "aqua" in `thread` whose brain runs on `row` (none
-  # for a catalyst's).
+  # for a model reagent's).
   defp running!(actor, thread, row) do
     {:ok, %{turn: turn}} =
       TurnStorage.accept_message(actor, thread.id, %{
@@ -568,7 +568,7 @@ defmodule Arca.BrainForgetStorageTest do
       assert owed(actor) == []
     end
 
-    test "lost by a brain on another row, or by a catalyst, owes the stored row's removal first",
+    test "lost by a brain on another row, or by a model reagent, owes the stored row's removal first",
          %{actor: actor, room: room, row: row} do
       {:ok, other} = Arca.Test.Days.thread(actor)
 

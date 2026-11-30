@@ -45,7 +45,7 @@ defmodule Arca.Storage do
   context, never from the segments. Scoping keys on the first segment:
 
   - **Seed media**: `["seed", root | rest]` — the install media every
-    athanor is provisioned from (`seed/components` the bundle,
+    athanor is provisioned from (`seed/entries` the bundle,
     `seed/aqua` the Aqua template; `seed_roots/0` is the roster). Read in
     place from the one seed tree (`:seed_path`), reachable only by
     system contexts, never stored through an adapter.
@@ -56,10 +56,10 @@ defmodule Arca.Storage do
     place in the path to put an athanor; platform code opens an athanor
     the way it does for rows, with a context focused on it. Each scope has
     exactly one spelling module for its intra-root shapes:
-    `components/` → `Compendium.ComponentPath`; `aqua/` →
+    `entries/` → `Compendium.ComponentPath`; `aqua/` →
     `Compendium.AquaPath`; `threads/` →
     `Arca.ThreadStorage.blob_root/1` (the thread domain's one
-    module owns both planes' spellings); `data/` — what components
+    module owns both planes' spellings); `data/` — what reagents
     store — has none by design (the guest names its own paths inside it;
     `guest_scopes/0` says which roots a guest may name at all, applied by
     `Opus.GuestStorage` at the guest boundary, so a `data/` grant can
@@ -89,13 +89,13 @@ defmodule Arca.Storage do
       ├── system/                        # Global: server-internal scratch (health probe)
       ├── shared/{thread_id}/            # Global: a shared thread's attachments
       └── athanors/{athanor_id}/         # Tenant-scoped: everything the athanor owns
-          ├── components/{type}s/{publisher}/{name}/{version}/
+          ├── entries/{publisher}/{kind}/{name}/{version}/
           ├── aqua/                      # the athanor's Aqua agent definitions
           ├── threads/                   # chat attachment blobs
           ├── notes/                     # host-only notes kept out of a thread
           ├── payloads/                  # retained execution bodies — tenant-reserved, system-written
           ├── staging/                   # content staged for a fenced publication — tenant-reserved
-          └── data/                      # what components store — the guest's `data/` scope
+          └── data/                      # what reagents store — the guest's `data/` scope
 
   Per-athanor settings are rows, never blobs — the `athanors.settings`
   document, and retention settings in their own `retention_settings` rows;
@@ -104,8 +104,8 @@ defmodule Arca.Storage do
   The seed media every athanor is provisioned from is not stored state —
   each root is a same-named subdirectory of the one seed tree
   (`:seed_path`, the repo's `seed/` on a checkout, `/app/seed` in Docker),
-  copied into the athanor at provisioning and on a pull: the component
-  bundle at `seed/components` (baked into the image) and the Aqua template
+  copied into the athanor at provisioning and on a pull: the entry
+  bundle at `seed/entries` (baked into the image) and the Aqua template
   at `seed/aqua` (the operator-editable mount).
 
   ## The volume vs. the seed tree
@@ -216,7 +216,7 @@ defmodule Arca.Storage do
   #   and marked again on edit; a release changes nothing the athanor
   #   holds — a newer shipped unit reads as available until pulled. The
   #   unit granularity IS the copy and upgrade granularity (an aqua file,
-  #   a component version directory).
+  #   an entry's version directory).
   #   The unit shapes themselves are the domain's: each overlaid root
   #   has an `Arca.Storage.UnitLocator` in the registry the boot installs
   #   (`Compendium.ComponentPath`, `Compendium.AquaPath`), and
@@ -237,15 +237,19 @@ defmodule Arca.Storage do
   # them are, or should become, rows here.
   # Arca addresses tenant and global blobs; everything else on the volume
   # is another program's file.
+  @entries_root hd(Prima.ComponentPath.base_prefix())
+
   @layout [
     {"aqua", :tenant, nil, :overlay, :shaped},
-    {"components", :tenant, "components", :overlay, :shaped},
+    # The entry tree, at the one spelling of its root
+    # (`Prima.ComponentPath.base_prefix/0`).
+    {@entries_root, :tenant, @entries_root, :overlay, :shaped},
     {"threads", :tenant, nil, nil, :removable},
     # Host-only notes belong to the athanor in focus and survive thread
     # deletion. Guests have no direct storage scope for this root.
     {"notes", :tenant, nil, nil, :read},
     # An execution's retained input and result bytes, referenced by an
-    # `execution_payloads` row. Host-only: what a component was given and
+    # `execution_payloads` row. Host-only: what a run was given and
     # what it answered is the athanor's record, never a path a guest
     # writes — and reserved, so only the payload store's own writes
     # (`Arca.ExecutionPayloads`, under the internal-write scope) change
@@ -304,7 +308,7 @@ defmodule Arca.Storage do
   The Aqua soul, crew and packs of scrolls (`aqua/aqua.md`,
   `aqua/crew/*.md`, `aqua/scrolls/<pack>/`) are the athanor's own — an
   ordinary tenant path, served through the seed overlay like
-  `components/`.
+  `entries/`.
   """
   @global_prefixes for {root, :global, _guest, _seed, _tier} <- @layout, do: root
 
@@ -330,7 +334,7 @@ defmodule Arca.Storage do
 
   # What a narrow storage key reads through the `arca://files/` resource:
   # the roots an agent or a thread could have filled. A person reads every
-  # tenant root; the athanor's components, its assistant tree, its notes
+  # tenant root; the athanor's entries, its assistant tree, its notes
   # and its payloads stay out of a key's reach.
   @key_read_roots ["threads", "data"]
 
@@ -413,7 +417,7 @@ defmodule Arca.Storage do
 
   @doc """
   The console's folder vocabulary mapped to the tenant root each folder
-  stores under — `%{"data" => "data", "components" => "components", …}`.
+  stores under — `%{"data" => "data", "entries" => "entries", …}`.
   """
   @spec console_scopes() :: %{String.t() => String.t()}
   def console_scopes, do: @console_scopes
@@ -473,8 +477,8 @@ defmodule Arca.Storage do
 
   ## Examples
 
-      iex> Arca.Storage.seed_prefix("components")
-      ["seed", "components"]
+      iex> Arca.Storage.seed_prefix("entries")
+      ["seed", "entries"]
   """
   @spec seed_prefix(String.t()) :: path()
   def seed_prefix(root) when root in @seed_roots, do: ["seed", root]
@@ -536,7 +540,7 @@ defmodule Arca.Storage do
 
   @doc """
   Whether a guest-facing storage path names a guest scope: the empty string
-  (the scope listing), a bare scope (`"data"`, `"components"`), or anything
+  (the scope listing), a bare scope (`"data"`, `"entries"`), or anything
   under one (`"data/notes.txt"`). One predicate shared by the manifest
   validator (`Prima.Manifest.validate/2`) and the guest storage boundary
   (`Opus.GuestStorage`), so a grant no runtime
@@ -927,15 +931,15 @@ defmodule Arca.Storage do
   @spec stale_tmp_max_age_seconds() :: non_neg_integer()
   def stale_tmp_max_age_seconds, do: @stale_tmp_max_age_seconds
 
-  # Build droppings a checked-out component tree may carry (someone ran
-  # cargo or npm inside src/). Never part of a component; every tree copy
+  # Build droppings a checked-out entry tree may carry (someone ran
+  # cargo or npm inside src/). Never part of an entry; every tree copy
   # (overlay materialization, fork) excludes them by this one predicate.
   @build_droppings ~w(target node_modules .git)
 
   @doc """
   Whether a relative path runs through a build-droppings directory
   (`target/`, `node_modules/`, `.git/`) — the shared exclusion every
-  component tree copy applies.
+  entry tree copy applies.
   """
   @spec build_dropping?(path()) :: boolean()
   def build_dropping?(relative) when is_list(relative),

@@ -10,7 +10,7 @@ defmodule Prima.Authority.ChildNeverLoadsProfileTest do
   # A child receives the caller's selected edge, even when the callee has
   # a profile with broader grants. Transition must not load callee profiles.
 
-  @catalyst "catalyst:supabase.com.database"
+  @catalyst "r:supabase.com.database"
 
   test "a callee with its own (broader) profile still receives only the caller's edge" do
     # The supabase catalyst also has a standalone profile in this deployment,

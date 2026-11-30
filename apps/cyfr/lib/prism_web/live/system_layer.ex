@@ -462,12 +462,19 @@ defmodule PrismWeb.SystemLayer do
       ref,
       label,
       head_narrowing(plan),
-      choices
+      choices,
+      head_decisions(plan)
     )
   end
 
   defp head_narrowing(%{head_narrowing: %{} = narrowing}), do: narrowing
   defp head_narrowing(_first_grant), do: %{}
+
+  # What the head decided that the walk offers no choice of: its invoke
+  # mode and a component's tool servers (`profile.plan`'s
+  # `head_decisions`), so the re-grant renews them as they were.
+  defp head_decisions(%{head_decisions: %{} = held}), do: held
+  defp head_decisions(_first_grant), do: %{}
 
   defp first_preview(ctx_or_socket, decisions),
     do: Ops.call_tool(ctx_or_socket, "profile/preview", %{"decisions" => decisions})

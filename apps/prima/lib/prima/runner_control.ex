@@ -56,15 +56,16 @@ defmodule Prima.RunnerControl do
 
     * `child` — the runner started the child `execution_id` of its
       subtree, whose attempt is `attempt`, in a process of its own: a
-      formula's guest asked for it and CYFR admitted it for this runner.
+      reagent's guest called it (`invoke.run`) and CYFR admitted it for
+      this runner.
       It is how the service knows which runner holds a child, so that a
       kill of it reaches that runner (`c:Prima.WorkerAPI.kill/1`) and a
       runner that ends without an `exit` is reported holding it.
     * `complete` — the subtree the assignment named, whose root is
       `execution_id`, is closed: every attempt the runner ran has its
-      terminal write with CYFR. `clean` is true when every component call
+      terminal write with CYFR. `clean` is true when every reagent call
       returned on its own, so the runner may take another assignment for
-      the same athanor; false when the runner killed a component call (a
+      the same athanor; false when the runner killed a reagent call (a
       timeout, a lost lease, a cancel), whose native work may still be
       running, so the service ends the runner and never reuses it. The
       service knows the athanor from the assignment it read, so the frame
@@ -171,12 +172,11 @@ defmodule Prima.RunnerControl do
   @max_event_string_bytes 256
 
   # The events a service forwards for one runner: a burst, refilled at a
-  # rate a second. A formula fanning out to eight children of eight tool
-  # calls each sent 97 events in 0.67 s, one making 64 tool calls in a row
-  # 65 in 1.5 s; one awaiting in a loop, with no host call, sent 3,001 in
-  # 0.1 s. The burst holds the first runs whole, and the rate holds a
-  # runner that keeps that pace up near the busiest of them, far below the
-  # loop's.
+  # rate a second. A run fanning out to eight children of eight tool calls
+  # each sent 97 events in 0.67 s, one making 64 tool calls in a row 65 in
+  # 1.5 s; one waiting in a loop, with no host call, sent 3,001 in 0.1 s.
+  # The burst holds the first runs whole, and the rate holds a runner that
+  # keeps that pace up near the busiest of them, far below the loop's.
   @event_burst 256
   @events_per_second 128
 
@@ -187,29 +187,24 @@ defmodule Prima.RunnerControl do
   # the channel's integer domain; the core emits it in its own unit,
   # nanoseconds, multiplying it by 1,000.
   # A status word is a string here and the core's atom there; an HTTP
-  # status stays an integer.
+  # status stays an integer. `invoke.run` and `invoke.tool` are a guest's
+  # child call and tool call, each from its start to its end, awaited or
+  # dropped, under the execution that made it.
   @events [
     {"engine.authority_entered", [], [execution_id: :string, reference: :string]},
     {"http.request", [duration_ms: :integer, system_time: :integer],
      [
-       component_ref: :string,
+       entry_ref: :string,
        method: :string,
        hostname: :string,
        status: {:one_of, ~w(response_too_large timeout error), :http_status}
      ]},
     {"storage.call", [duration_ms: :integer],
-     [component_ref: :string, action: :string, status: {:one_of, ~w(ok error)}]},
+     [entry_ref: :string, action: :string, status: {:one_of, ~w(ok error)}]},
     {"mcp_tool.call", [duration_ms: :integer],
      [execution_id: :string, tool_action: :string, status: {:one_of, ~w(ok error)}]},
-    {"formula.spawn", [system_time: :integer],
-     [parent_execution_id: :string, task_id: :string, component_ref: :string]},
-    {"formula.await", [duration_ms: :integer],
-     [task_id: :string, status: {:one_of, ~w(completed timeout error)}]},
-    {"formula.await_all", [duration_ms: :integer],
-     [parent_execution_id: :string, count: :integer, timed_out: :integer]},
-    {"formula.cancel", [system_time: :integer], [parent_execution_id: :string, task_id: :string]},
-    {"formula.await_any", [duration_ms: :integer],
-     [parent_execution_id: :string, winner_task_id: :string_or_null]}
+    {"invoke.run", [duration_ms: :integer], [parent_execution_id: :string]},
+    {"invoke.tool", [duration_ms: :integer], [parent_execution_id: :string]}
   ]
 
   @events_by_name Map.new(@events, fn {name, measurements, metadata} ->
@@ -273,7 +268,7 @@ defmodule Prima.RunnerControl do
 
   @typedoc """
   The subtree rooted at `execution_id` is closed with CYFR; `clean` says
-  every component call returned on its own, so the runner may be reused.
+  every reagent call returned on its own, so the runner may be reused.
   """
   @type complete :: %{type: :complete, execution_id: String.t(), clean: boolean()}
 
@@ -288,7 +283,7 @@ defmodule Prima.RunnerControl do
           type: :event,
           name: String.t(),
           measurements: %{optional(atom()) => non_neg_integer()},
-          metadata: %{optional(atom()) => String.t() | non_neg_integer() | nil}
+          metadata: %{optional(atom()) => String.t() | non_neg_integer()}
         }
 
   @type message :: assign() | cancel_child() | child() | complete() | exit() | event()
@@ -298,14 +293,12 @@ defmodule Prima.RunnerControl do
 
   @typedoc """
   The type of one member of an event's measurements or metadata: an
-  integer, 0 to 2^53 − 1; a string; a string or null; a status word of a
-  set; or, for an HTTP request's status, one of a set or an HTTP status
-  (100 to 599).
+  integer, 0 to 2^53 − 1; a string; a status word of a set; or, for an
+  HTTP request's status, one of a set or an HTTP status (100 to 599).
   """
   @type event_member ::
           :integer
           | :string
-          | :string_or_null
           | {:one_of, [String.t()]}
           | {:one_of, [String.t()], :http_status}
 
@@ -599,15 +592,11 @@ defmodule Prima.RunnerControl do
   defp read(:event_name, _name, value) when is_map_key(@events_by_name, value), do: {:ok, value}
   defp read(:event_name, name, value) when is_binary(value), do: {:error, {:invalid_field, name}}
 
-  defp read(type, name, value)
-       when type in [:string, :string_or_null] and is_binary(value) and
-              byte_size(value) > @max_event_string_bytes,
+  defp read(:string, name, value)
+       when is_binary(value) and byte_size(value) > @max_event_string_bytes,
        do: {:error, {:oversize, name}}
 
-  defp read(type, _name, value) when type in [:string, :string_or_null] and is_binary(value),
-    do: {:ok, value}
-
-  defp read(:string_or_null, _name, nil), do: {:ok, nil}
+  defp read(:string, _name, value) when is_binary(value), do: {:ok, value}
 
   defp read({:one_of, _words, :http_status}, _name, value)
        when is_integer(value) and value in 100..599,
@@ -691,11 +680,9 @@ defmodule Prima.RunnerControl do
 
   defp write(:event_name, _name, value) when is_map_key(@events_by_name, value), do: value
 
-  defp write(type, name, value) when type in [:string, :string_or_null] and is_binary(value) do
+  defp write(:string, name, value) when is_binary(value) do
     if String.valid?(value), do: cut(value), else: invalid(name)
   end
-
-  defp write(:string_or_null, _name, nil), do: nil
 
   defp write({:one_of, _words, :http_status}, _name, value)
        when is_integer(value) and value in 100..599,

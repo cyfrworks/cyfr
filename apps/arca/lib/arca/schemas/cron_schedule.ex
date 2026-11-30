@@ -3,7 +3,7 @@
 
 defmodule Arca.Schemas.CronSchedule do
   @moduledoc """
-  One of an athanor's recurring component executions; `user_id` records
+  One of an athanor's recurring reagent runs; `user_id` records
   who created it (attribution), the athanor owns it. The facade is
   `Arca.CronSchedule`.
 
@@ -25,7 +25,7 @@ defmodule Arca.Schemas.CronSchedule do
   table's CHECK, which this changeset reads back as a validation error.
 
   A schedule whose reference is Aqua's (`aqua_line/0`) holds a line for
-  Aqua instead of a component: the line is its `input`, it binds no
+  Aqua instead of a reagent: the line is its `input`, it binds no
   profile (its turn runs under Aqua's own consent), and each fire is a turn
   of the person's daily thread current when it fires (`Aqua.ScheduleTurns`).
   Every other row binds a profile; the table's CHECK holds both.
@@ -104,7 +104,7 @@ defmodule Arca.Schemas.CronSchedule do
     field :updated_at, :utc_datetime_usec
   end
 
-  @doc "The reference of a schedule that holds a line for Aqua rather than a component."
+  @doc "The reference of a schedule that holds a line for Aqua rather than a reagent."
   @spec aqua_line() :: String.t()
   def aqua_line, do: @aqua_line
 
@@ -260,7 +260,7 @@ defmodule Arca.Schemas.CronSchedule do
     end)
   end
 
-  # A component's schedule binds a profile and an Aqua line binds none,
+  # A reagent's schedule binds a profile and an Aqua line binds none,
   # as the table's CHECK holds; the CHECK's refusal reads back here too.
   defp validate_profile_bound(changeset) do
     changeset = check_constraint(changeset, :profile_id, name: :cron_schedules_profile_bound)
@@ -268,8 +268,8 @@ defmodule Arca.Schemas.CronSchedule do
     case {get_field(changeset, :reference), get_field(changeset, :profile_id)} do
       {@aqua_line, nil} -> changeset
       {@aqua_line, _bound} -> add_error(changeset, :profile_id, "must be empty for Aqua")
-      {_component, nil} -> add_error(changeset, :profile_id, "can't be blank")
-      {_component, _bound} -> changeset
+      {_reagent, nil} -> add_error(changeset, :profile_id, "can't be blank")
+      {_reagent, _bound} -> changeset
     end
   end
 

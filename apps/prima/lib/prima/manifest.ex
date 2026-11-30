@@ -3,15 +3,15 @@
 
 defmodule Prima.Manifest do
   @moduledoc """
-  The component manifest: decoding a stored value, the closed top-level
-  key roster, the declared contracts, and the one validator every write
-  boundary runs.
+  An entry's manifest: decoding a stored value, the closed top-level key
+  roster, the kind its blocks declare, what it declares it reaches, and
+  the one validator every write boundary runs.
 
   `decode/1` and `decode_strict/1` normalize a manifest from its storage
   representations (nil, JSON string, map) into a map. `validate/2` holds a
   decoded manifest to the schema; the `needs`, `caps` and `provides`
   blocks are `Prima.Manifest.Needs`, `Prima.Manifest.Caps` and
-  `Prima.Manifest.Provides`, a catalyst's declared actions
+  `Prima.Manifest.Provides`, a reagent's declared actions
   `Prima.Manifest.Asks`, the tincture's frame, streams and
   actions `Prima.Manifest.Tincture`, and the operations'
   result shapes `Prima.Manifest.Results`. Which storage paths a
@@ -23,22 +23,19 @@ defmodule Prima.Manifest do
   alias Prima.Manifest.{Asks, Caps, Needs, Provides, Results, Tincture}
 
   # The closed top-level key roster — every field a manifest may carry,
-  # which is also the roster component-guide.md documents. Identity fields
+  # which is also the roster reagent-guide.md documents. Identity fields
   # are validated against the directory at registration; presentational
   # fields are free text; `needs`/`caps`/`provides` delegate to their owners.
   @known_keys ~w(
-    name type version publisher
+    name version publisher
     description license tags category
     needs caps dependencies tincture
-    schema examples defaults forked_from
-    contracts agent provides
+    examples defaults forked_from
+    agent provides
     results asks
   )
 
-  # A contract is `<family>/<name>@<major>`: the operations a component
-  # answers on its one export, named so a host can ask for them by name
-  # (`model/chat@1`).
-  @contract_pattern ~r/\A[a-z][a-z0-9-]*\/[a-z][a-z0-9-]*@[1-9][0-9]*\z/
+  @max_examples 16
 
   @typedoc """
   One refusal: the block's tag and its detail. The block validators speak
@@ -55,14 +52,52 @@ defmodule Prima.Manifest do
   def known_keys, do: @known_keys
 
   @doc """
-  The contracts a manifest declares (`"contracts": ["model/chat@1"]`), as
-  written; an absent or malformed block declares none.
-  """
-  @spec contracts(term()) :: [String.t()]
-  def contracts(%{"contracts" => list}) when is_list(list),
-    do: Enum.filter(list, &(is_binary(&1) and Regex.match?(@contract_pattern, &1)))
+  The kind a manifest's blocks declare: `"t"`, a tincture, for one with a
+  `tincture` block; `"agent"`, an agent's projected consent shape, for
+  one with an `agent` block; `"r"`, a reagent, otherwise. A reference's
+  letter (`Prima.ComponentRef`) must be the kind its manifest declares,
+  and a manifest with both blocks declares none (`validate/2` refuses
+  it), answered `:error`.
 
-  def contracts(_), do: []
+      iex> Prima.Manifest.kind(%{"tincture" => %{}})
+      {:ok, "t"}
+
+      iex> Prima.Manifest.kind(%{"caps" => %{}})
+      {:ok, "r"}
+  """
+  @spec kind(map()) :: {:ok, String.t()} | :error
+  def kind(%{"tincture" => _, "agent" => _}), do: :error
+  def kind(%{"tincture" => _}), do: {:ok, "t"}
+  def kind(%{"agent" => _}), do: {:ok, "agent"}
+  def kind(manifest) when is_map(manifest), do: {:ok, "r"}
+
+  @doc """
+  Whether a manifest names a dependency: a non-empty `dependencies.static`
+  as `Prima.Manifest.Dependencies` reads it. A `dependencies.dynamic`
+  block names no dependency, since a reagent it reaches holds no
+  authority and is neither pulled nor consented; a block that does not
+  read names none. The one reading of the fact, for every reader.
+  """
+  @spec declares_dependencies?(term()) :: boolean()
+  def declares_dependencies?(manifest) when is_map(manifest),
+    do: match?({:ok, [_ | _]}, Prima.Manifest.Dependencies.from_manifest(manifest))
+
+  def declares_dependencies?(_manifest), do: false
+
+  @doc """
+  Whether a manifest names a catalog tool: a non-empty `caps.tools` as
+  `Prima.Manifest.Caps` reads it. A block that does not read names none.
+  The one reading of the fact, for every reader.
+  """
+  @spec declares_tools?(term()) :: boolean()
+  def declares_tools?(manifest) when is_map(manifest) do
+    case Caps.from_manifest(manifest, fn _path -> true end) do
+      %{tools: tools} -> tools != []
+      nil -> false
+    end
+  end
+
+  def declares_tools?(_manifest), do: false
 
   @doc """
   Validate a decoded manifest at a write boundary — the ONE manifest
@@ -77,10 +112,10 @@ defmodule Prima.Manifest do
       * malformed `needs` or `caps` blocks;
       * a malformed `tincture` block;
       * a malformed `results` block (`Prima.Manifest.Results.validate/1`),
-        which any component type may carry;
-      * malformed `contracts` or `agent` blocks;
-      * a malformed `asks` block, or one on a manifest whose type is not
-        `catalyst` (`Prima.Manifest.Asks.validate/1`);
+        which any reagent may carry;
+      * a malformed `examples` or `agent` block;
+      * a malformed `asks` block, or one on a manifest that is not a
+        reagent's (`Prima.Manifest.Asks.validate/1`);
       * a malformed `dependencies` block, which feeds activation-graph and
         release-digest validation;
       * a malformed `provides` block, or one naming a dependency
@@ -95,11 +130,12 @@ defmodule Prima.Manifest do
   def validate(manifest, storage_path_ok?)
       when is_map(manifest) and is_function(storage_path_ok?, 1) do
     with :ok <- reject_unknown_keys(manifest),
+         :ok <- one_kind(manifest),
          :ok <- Needs.validate(manifest),
          :ok <- Caps.validate(manifest, storage_path_ok?),
          :ok <- validate_tincture_block(manifest),
          :ok <- validate_results_block(manifest),
-         :ok <- validate_contracts_block(manifest),
+         :ok <- validate_examples_block(manifest),
          :ok <- validate_agent_block(manifest),
          :ok <- Asks.validate(manifest),
          :ok <- validate_dependencies_block(manifest),
@@ -171,8 +207,8 @@ defmodule Prima.Manifest do
     end
   end
 
-  # The shape of what each operation answers. Any component type may
-  # declare it; a feed's binding is what reads it.
+  # The shape of what each function answers. Any reagent may declare it; a
+  # feed's binding is what reads it.
   defp validate_results_block(%{"results" => block}) do
     case Results.validate(block) do
       {:ok, _shapes} -> :ok
@@ -182,49 +218,61 @@ defmodule Prima.Manifest do
 
   defp validate_results_block(_manifest), do: :ok
 
-  defp validate_contracts_block(%{"contracts" => list}) when is_list(list) do
-    case Enum.reject(list, &(is_binary(&1) and Regex.match?(@contract_pattern, &1))) do
-      [] ->
+  defp one_kind(manifest) do
+    case kind(manifest) do
+      {:ok, _kind} ->
         :ok
 
-      bad ->
+      :error ->
         {:error,
-         {:invalid_contracts,
-          "Manifest declares contract(s) that are not family/name@major: " <>
-            Enum.map_join(bad, ", ", &inspect/1)}}
+         {:invalid_kind, "a manifest declares a tincture block or an agent block, not both"}}
     end
   end
 
-  defp validate_contracts_block(%{"contracts" => _other}) do
-    {:error, {:invalid_contracts, "Manifest `contracts` must be a list"}}
+  # Examples are keyed by a function's canonical name
+  # (`Prima.TinctureWire.function_name?/1`), each a list of objects whose
+  # `args` is the function's arguments as a JSON caller sends them.
+  defp validate_examples_block(%{"examples" => examples}) when is_map(examples) do
+    case Enum.find(Enum.sort(examples), &(not example_entry?(&1))) do
+      nil ->
+        :ok
+
+      {name, _list} ->
+        {:error,
+         {:invalid_examples,
+          "examples.#{name} must be a function's name keying at most #{@max_examples} " <>
+            "objects, each with its args as an object"}}
+    end
   end
 
-  defp validate_contracts_block(_), do: :ok
-
-  # The `agent` block is the projected consent shape of an Aqua agent:
-  # its catalyst and model; its tools are its caps. It is refused on every
-  # other type.
-  defp validate_agent_block(%{"type" => "agent", "agent" => agent}),
-    do: validate_agent_value(agent)
-
-  defp validate_agent_block(%{"agent" => _}) do
-    {:error, {:invalid_agent, "agent is only valid on type agent"}}
+  defp validate_examples_block(%{"examples" => _other}) do
+    {:error, {:invalid_examples, "examples must be an object of function names to examples"}}
   end
 
+  defp validate_examples_block(_manifest), do: :ok
+
+  defp example_entry?({name, list}) do
+    Prima.TinctureWire.function_name?(name) and is_list(list) and length(list) <= @max_examples and
+      Enum.all?(list, &match?(%{"args" => %{}}, &1))
+  end
+
+  # The `agent` block is the projected consent shape of an Aqua agent: its
+  # brain and model; its tools are its caps.
+  defp validate_agent_block(%{"agent" => agent}), do: validate_agent_value(agent)
   defp validate_agent_block(_), do: :ok
 
   defp validate_agent_value(agent) when is_map(agent) do
     extras =
       agent
       |> Map.keys()
-      |> Enum.filter(&(is_binary(&1) and &1 not in ~w(catalyst model)))
+      |> Enum.filter(&(is_binary(&1) and &1 not in ~w(brain model)))
 
     cond do
       extras != [] ->
         {:error, {:invalid_agent, "unknown key(s): #{Enum.join(Enum.sort(extras), ", ")}"}}
 
-      not valid_agent_catalyst?(agent["catalyst"]) ->
-        {:error, {:invalid_agent, "agent.catalyst must be a name-level component ref"}}
+      not valid_agent_brain?(agent["brain"]) ->
+        {:error, {:invalid_agent, "agent.brain must be a reagent's reference at its name"}}
 
       not valid_agent_model?(agent["model"]) ->
         {:error, {:invalid_agent, "agent.model must be a non-empty string"}}
@@ -238,13 +286,13 @@ defmodule Prima.Manifest do
     {:error, {:invalid_agent, "agent must be an object"}}
   end
 
-  defp valid_agent_catalyst?(nil), do: true
+  defp valid_agent_brain?(nil), do: true
 
-  defp valid_agent_catalyst?(ref) when is_binary(ref) and ref != "" do
-    match?({:ok, %{version: nil}}, Prima.ComponentRef.parse(ref))
+  defp valid_agent_brain?(ref) when is_binary(ref) and ref != "" do
+    match?({:ok, %{kind: "r", version: nil}}, Prima.ComponentRef.normalize_flexible(ref))
   end
 
-  defp valid_agent_catalyst?(_), do: false
+  defp valid_agent_brain?(_), do: false
 
   defp valid_agent_model?(nil), do: true
   defp valid_agent_model?(model) when is_binary(model) and model != "", do: true

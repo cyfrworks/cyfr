@@ -18,10 +18,11 @@ defmodule Arca.WebhookStorageTest do
       %{
         name: name,
         slug: "wh_" <> Base.url_encode64(:crypto.strong_rand_bytes(18), padding: false),
-        target_ref: "f:local.handler",
+        target_ref: "r:local.handler",
+        function: "api#handle",
         secret_encrypted: :crypto.strong_rand_bytes(64),
         signature_header: "x-cyfr-signature",
-        input_template: "{}",
+        args_template: "{}",
         athanor_id: athanor_id,
         created_by: "test_user",
         profile_id: "prof_test"
@@ -40,9 +41,10 @@ defmodule Arca.WebhookStorageTest do
 
       assert hook.name == "test-hook"
       assert hook.slug == attrs.slug
-      assert hook.target_ref == "f:local.handler"
+      assert hook.target_ref == "r:local.handler"
+      assert hook.function == "api#handle"
       assert hook.enabled == true
-      assert hook.input_template == "{}"
+      assert hook.args_template == "{}"
     end
 
     test "returns not_found for missing webhook", %{athanor_id: athanor_id} do
@@ -112,19 +114,23 @@ defmodule Arca.WebhookStorageTest do
   end
 
   describe "update_webhook/3" do
-    test "updates input_template without rotating secret", %{athanor_id: athanor_id} do
+    test "updates the function and args_template without rotating secret", %{
+      athanor_id: athanor_id
+    } do
       attrs = wh_attrs("update-me", athanor_id)
       :ok = WebhookStorage.create_webhook(attrs)
 
       assert :ok =
                WebhookStorage.update_webhook(Prima.Actor.in_athanor(athanor_id), "update-me", %{
-                 input_template: ~s({"channel":"alerts"})
+                 function: "api#alert",
+                 args_template: ~s({"channel":"alerts"})
                })
 
       assert {:ok, hook} =
                WebhookStorage.get_by_name(Prima.Actor.in_athanor(athanor_id), "update-me")
 
-      assert hook.input_template == ~s({"channel":"alerts"})
+      assert hook.function == "api#alert"
+      assert hook.args_template == ~s({"channel":"alerts"})
       assert hook.secret_encrypted == attrs.secret_encrypted
     end
 

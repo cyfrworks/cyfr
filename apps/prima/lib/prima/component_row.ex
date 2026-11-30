@@ -3,20 +3,23 @@
 
 defmodule Prima.ComponentRow do
   @moduledoc """
-  The component row as both sides read it: the shape the component domain
-  writes and the identity domain consents over.
+  The entry row as both sides read it: the shape the Compendium writes and
+  the identity domain consents over.
 
   A row is the stored map, atom-keyed (`t:t/0`); the activation graph
-  keys a row by its **name-level ref** (`type:namespace.name`, no
+  keys a row by its **name-level ref** (`kind:namespace.name`, no
   version), because code identity lives in the digest and never in the
   key; and a name's versions are ordered by the one comparator
   (`Prima.Semver`), `inserted_at` as the tiebreak. Nothing here reads
   state.
   """
 
-  @typedoc "A component row as storage answers it: atom keys, the fields consent reads."
+  @typedoc """
+  An entry row as storage answers it: atom keys, the fields consent reads.
+  `:kind` is the kind's letter (`Prima.ComponentRef.kinds/0`).
+  """
   @type t :: %{
-          optional(:component_type) => String.t() | atom(),
+          optional(:kind) => String.t(),
           optional(:publisher) => String.t() | nil,
           optional(:name) => String.t(),
           optional(:version) => String.t(),
@@ -27,19 +30,19 @@ defmodule Prima.ComponentRow do
         }
 
   @doc """
-  The name-level key a component row occupies in an activation graph:
-  `type:publisher.name`, the publisher normalized.
+  The name-level key an entry row occupies in an activation graph:
+  `kind:publisher.name`, the publisher normalized.
 
   ## Examples
 
-      iex> Prima.ComponentRow.node_key(%{component_type: "catalyst", publisher: nil, name: "files"})
-      "catalyst:local.files"
+      iex> Prima.ComponentRow.node_key(%{kind: "r", publisher: nil, name: "files"})
+      "r:local.files"
 
   """
   @spec node_key(t()) :: String.t()
   def node_key(row) when is_map(row) do
     Prima.ComponentRef.build(
-      to_string(Map.get(row, :component_type)),
+      Map.get(row, :kind),
       Prima.ComponentPath.normalize_publisher(Map.get(row, :publisher)),
       Map.get(row, :name)
     )

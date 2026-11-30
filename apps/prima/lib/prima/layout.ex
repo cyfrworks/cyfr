@@ -4,7 +4,7 @@
 defmodule Prima.Layout do
   @moduledoc """
   The layout document: the person's canvases in order and, over each, per
-  posture, the apps open over it and where each stands. It is the
+  posture, the tinctures open over it and where each stands. It is the
   person's, kept by Arca (`Arca.Layouts`) and published fenced; editing it
   is instant and can only arrange. Which canvas a browser shows, which
   window has focus and what hardware is present stay with the device and
@@ -40,28 +40,28 @@ defmodule Prima.Layout do
       Each canvas has exactly an `id` (a short lowercase name, unique in
       the document), the `tincture` it runs (each canvas names a tincture
       of its own) and its `postures`, which may be empty.
-    * A posture is `hand` or `desk`. A posture has exactly `apps`,
+    * A posture is `hand` or `desk`. A posture has exactly `tinctures`,
       possibly empty, and a posture a canvas does not name reads as empty
       (`arrangement/2`).
-    * `apps` are the tinctures open over the canvas, at most 32, a
+    * `tinctures` are the tinctures open over the canvas, at most 32, a
       tincture at most once. Each has its `tincture`, its `placement`, its
       `order` (a whole number from 0 to 1,000,000: the stacking order of
       windows, the left-to-right order of tiles) and whether it is
       `minimised` (it keeps its placement), and exactly the keys its
       placement takes:
       * a `window` has its `geometry`: `x`, `y`, `w` and `h` in hundredths
-        of a percent of the apps' area (the screen between Prism's top bar
+        of a percent of the tinctures' area (the screen between Prism's top bar
         and its shelf), `x` and `y` from 0 and `w` and `h` from 1, each to
         10000, so a window means the same on every device;
       * a `tile` has its `side`, `left` or `right`, and its `share` of the
-        apps' area's width in hundredths of a percent, from 1 to 10000;
-      * a `full` app has nothing more: it takes the whole area while it
+        tinctures' area's width in hundredths of a percent, from 1 to 10000;
+      * a `full` tincture has nothing more: it takes the whole area while it
         is shown.
-      In the struct an app carries all three of `geometry`, `side` and
+      In the struct a tincture carries all three of `geometry`, `side` and
       `share`, each `nil` where its placement takes none.
 
   A tincture reference is a versionless tincture reference in its
-  canonical spelling (`tincture:local.canvas`): a code change is a new
+  canonical spelling (`t:local.canvas`): a code change is a new
   version, and the layout follows it. A reference to a tincture nobody
   installed is valid and is kept.
 
@@ -70,7 +70,7 @@ defmodule Prima.Layout do
   version, so a layout can never carry an operation, a stream or a grant.
 
   `validate/1` reads the JSON form (string keys) and answers the struct
-  with each posture's apps in `{order, tincture}` order; `to_json/1`
+  with each posture's tinctures in `{order, tincture}` order; `to_json/1`
   writes it back. `decode/1` reads stored bytes, and tells a document of
   another version (`:unsupported_version`) from one that does not read.
   `encode/1` is the canonical JSON (`Prima.JCS`) Arca stores and
@@ -88,12 +88,12 @@ defmodule Prima.Layout do
   @max_order 1_000_000
   @max_fraction 10_000
 
-  @default_canvas "tincture:local.canvas"
+  @default_canvas "t:local.canvas"
   @default_id "main"
 
   @document_keys ~w(canvases version)
   @canvas_keys ~w(id postures tincture)
-  @posture_keys ~w(apps)
+  @posture_keys ~w(tinctures)
   @app_keys ~w(minimised order placement tincture)
   @placement_keys %{window: ~w(geometry), tile: ~w(share side), full: []}
   @geometry_keys ~w(h w x y)
@@ -106,7 +106,7 @@ defmodule Prima.Layout do
   @typedoc "A posture's name."
   @type posture_name :: String.t()
 
-  @typedoc "How an app stands over its canvas."
+  @typedoc "How a tincture stands over its canvas."
   @type placement :: :window | :tile | :full
 
   @typedoc "The edge a tile is docked at."
@@ -120,7 +120,7 @@ defmodule Prima.Layout do
           h: pos_integer()
         }
 
-  @typedoc "One app open over a canvas."
+  @typedoc "One tincture open over a canvas."
   @type app ::
           %{
             tincture: ref(),
@@ -150,7 +150,7 @@ defmodule Prima.Layout do
               minimised: boolean()
             }
 
-  @typedoc "One posture's apps over a canvas."
+  @typedoc "One posture's tinctures over a canvas."
   @type posture :: %{apps: [app()]}
 
   @typedoc "One canvas: its id, the tincture it runs and its postures."
@@ -172,7 +172,7 @@ defmodule Prima.Layout do
   @spec postures() :: [posture_name()]
   def postures, do: @postures
 
-  @doc "The placements an app may take."
+  @doc "The placements a tincture may take."
   @spec placements() :: [placement()]
   def placements, do: @placements
 
@@ -211,7 +211,7 @@ defmodule Prima.Layout do
 
   @doc """
   The canvases as posture `name` arranges them, in the document's order:
-  each canvas's `id` and `tincture`, and that posture's `apps` (in
+  each canvas's `id` and `tincture`, and that posture's `tinctures` (in
   `{order, tincture}` order), empty for a posture the canvas does not
   name. `:error` for a name that is not a posture.
   """
@@ -228,7 +228,7 @@ defmodule Prima.Layout do
 
   @doc """
   A decoded JSON document held to the layout's shape, answered as the
-  struct with each posture's apps in `{order, tincture}` order. The first
+  struct with each posture's tinctures in `{order, tincture}` order. The first
   shape that is wrong is the refusal.
   """
   @spec validate(term()) :: {:ok, t()} | {:error, error()}
@@ -275,7 +275,7 @@ defmodule Prima.Layout do
             "tincture" => canvas.tincture,
             "postures" =>
               Map.new(canvas.postures, fn {name, posture} ->
-                {name, %{"apps" => Enum.map(posture.apps, &app_json/1)}}
+                {name, %{"tinctures" => Enum.map(posture.apps, &app_json/1)}}
               end)
           }
         end)
@@ -308,7 +308,7 @@ defmodule Prima.Layout do
   @doc "One canvas as `arrangement/2` answers it, in the JSON form `to_json/1` writes."
   @spec arranged_to_json(arranged()) :: map()
   def arranged_to_json(%{id: id, tincture: tincture, apps: apps}) do
-    %{"id" => id, "tincture" => tincture, "apps" => Enum.map(apps, &app_json/1)}
+    %{"id" => id, "tincture" => tincture, "tinctures" => Enum.map(apps, &app_json/1)}
   end
 
   # ---- JSON ------------------------------------------------------------------
@@ -399,24 +399,24 @@ defmodule Prima.Layout do
   defp posture(where, %{} = posture) do
     with :ok <- known_keys(posture, @posture_keys, where),
          :ok <- required(posture, @posture_keys, where),
-         {:ok, apps} <- apps(where, Map.get(posture, "apps")),
+         {:ok, apps} <- apps(where, Map.get(posture, "tinctures")),
          :ok <- distinct(apps, & &1.tincture, "#{where}: the tincture") do
       {:ok, %{apps: Enum.sort_by(apps, &{&1.order, &1.tincture})}}
     end
   end
 
-  defp posture(where, _other), do: refuse("#{where} must be an object of apps")
+  defp posture(where, _other), do: refuse("#{where} must be an object of tinctures")
 
   defp apps(where, apps) when is_list(apps) and length(apps) <= @max_apps,
     do: collect(apps, &app(where, &1))
 
   defp apps(where, apps) when is_list(apps),
-    do: refuse("#{where} places at most #{@max_apps} apps")
+    do: refuse("#{where} places at most #{@max_apps} tinctures")
 
-  defp apps(where, _other), do: refuse("#{where}: apps must be a list")
+  defp apps(where, _other), do: refuse("#{where}: tinctures must be a list")
 
   defp app(where, %{} = app) do
-    where = "#{where}: an app"
+    where = "#{where}: a tincture"
 
     with {:ok, placement} <- placement(where, Map.get(app, "placement")),
          keys = @app_keys ++ Map.fetch!(@placement_keys, placement),
@@ -443,7 +443,7 @@ defmodule Prima.Layout do
     end
   end
 
-  defp app(where, _other), do: refuse("#{where}: an app must be an object")
+  defp app(where, _other), do: refuse("#{where}: a tincture must be an object")
 
   defp placement(where, placement) do
     case Enum.find(@placements, &(Atom.to_string(&1) == placement)) do
@@ -508,24 +508,21 @@ defmodule Prima.Layout do
   # it, so one tincture has one spelling in every document.
   defp tincture(ref, where) when is_binary(ref) do
     case Prima.ComponentRef.parse(ref) do
-      {:ok, %Prima.ComponentRef{type: "tincture", version: nil} = parsed} ->
+      {:ok, %Prima.ComponentRef{kind: "t", version: nil} = parsed} ->
         if Prima.ComponentRef.to_string(parsed) == ref,
           do: {:ok, ref},
           else: refuse("#{where} must be spelt #{Prima.ComponentRef.to_string(parsed)}")
 
-      {:ok, %Prima.ComponentRef{type: "tincture"}} ->
+      {:ok, %Prima.ComponentRef{kind: "t"}} ->
         refuse("#{where} names a tincture, never one of its versions, got #{show(ref)}")
 
       _ ->
-        refuse(
-          "#{where} must be a tincture reference (tincture:namespace.name), got #{show(ref)}"
-        )
+        refuse("#{where} must be a tincture reference (t:namespace.name), got #{show(ref)}")
     end
   end
 
   defp tincture(ref, where),
-    do:
-      refuse("#{where} must be a tincture reference (tincture:namespace.name), got #{show(ref)}")
+    do: refuse("#{where} must be a tincture reference (t:namespace.name), got #{show(ref)}")
 
   # ---- helpers ---------------------------------------------------------------
 

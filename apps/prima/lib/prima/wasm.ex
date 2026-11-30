@@ -5,10 +5,10 @@ defmodule Prima.Wasm do
   @moduledoc """
   WebAssembly component validation for the Compendium registry.
 
-  Validates pre-built artifacts before publishing. Only component-model
+  Validates a built reagent before it is registered. Only component-model
   binaries are admitted: a core WebAssembly module is refused
   (`{:core_module, sentence}`), since registration is where an artifact
-  enters and the runner (`apps/locus/runner`) executes components only.
+  enters and the runner (`apps/locus/runner`) runs components only.
 
   ## Validation Steps
 
@@ -18,15 +18,16 @@ defmodule Prima.Wasm do
   2. Magic bytes check - Verify `\\0asm` header
   3. Preamble check - A component's layer preamble; a core module's
      version 1 is refused as a core module, anything else as unsupported
-  4. Export extraction - Parse the component's top-level world exports
+  4. Export and import extraction - The names of the component's
+     top-level exports and imports
   5. Content digest - Compute SHA-256 hash for deduplication
   6. Features - The component is valid WebAssembly that uses none of the
      features the runtime refuses (`Prima.ComponentFeatures`), checked
-     last, after `validate/2`'s world
+     last
 
-  The suggested type is read from the world the binary actually exports
-  (`Prima.WIT.type_for_export/1`), and `validate/2` asserts the declared
-  type's world outright.
+  A reagent's exports are its own interfaces, whatever they are named:
+  nothing here expects one. Its functions and their types are
+  `Prima.JsonForm`'s to describe.
 
   ## Usage
 
@@ -35,13 +36,10 @@ defmodule Prima.Wasm do
       #      valid: true,
       #      digest: "sha256:abc123...",
       #      size: 12345,
-      #      exports: ["cyfr:reagent/compute@0.1.0"],
-      #      exports_complete: true,
-      #      suggested_type: :reagent
+      #      exports: ["api"],
+      #      imports: ["cyfr:host/http@1.0.0", "wasi:io/streams@0.2.12"],
+      #      complete: true
       #    }
-
-      {:error, reason} = Prima.Wasm.validate(invalid_bytes)
-      # => {:error, :invalid_magic_bytes}
   """
 
   # WASM magic bytes: \0asm
@@ -62,44 +60,22 @@ defmodule Prima.Wasm do
                          "CYFR registers and runs WebAssembly components only."
 
   @doc """
-  Validate a WebAssembly component and extract metadata.
+  Validate a WebAssembly component and read its names.
 
-  ## Parameters
-
-  - `bytes` - Raw WASM binary data
-
-  ## Returns
-
-  - `{:ok, metadata}` - Validation successful
+  - `{:ok, metadata}` - `:valid` (always true), `:digest` (SHA-256 of the
+    bytes), `:size`, `:exports` and `:imports` (the top-level names, in
+    section order) and `:complete` (whether every export and import
+    record was parsed; a name list is whole only when it is true)
   - `{:error, {:core_module, sentence}}` - The binary is a core module
   - `{:error, reason}` - Validation failed otherwise
-
-  ## Metadata Fields
-
-  - `:valid` - Always true on success
-  - `:digest` - SHA-256 content hash (hex encoded)
-  - `:size` - Binary size in bytes
-  - `:exports` - The component's top-level export names
-  - `:exports_complete` - Whether every export record was parsed
-  - `:suggested_type` - The type whose world the exports match
   """
   @spec validate(term()) :: {:ok, map()} | {:error, term()}
   def validate(bytes) when is_binary(bytes) do
-    with {:ok, validation} <- inspect_binary(bytes) do
-      check_features(validation, bytes)
-    end
-  end
-
-  def validate(_), do: {:error, :not_binary}
-
-  defp inspect_binary(bytes) do
     with :ok <- check_size(bytes),
          :ok <- check_magic(bytes),
-         :ok <- check_preamble(bytes) do
-      # The component's top-level export names — parsed from the
-      # component-model export sections, so the answer is the world the
-      # binary actually implements, not a guess.
-      {exports, complete?} = extract_component_exports(bytes)
+         :ok <- check_preamble(bytes),
+         :ok <- Prima.ComponentFeatures.check(bytes) do
+      {exports, imports, complete?} = extract_names(bytes)
 
       {:ok,
        %{
@@ -107,82 +83,13 @@ defmodule Prima.Wasm do
          digest: Prima.Digest.sha256(bytes),
          size: byte_size(bytes),
          exports: exports,
-         suggested_type: component_suggested_type(exports),
-         exports_complete: complete?
+         imports: imports,
+         complete: complete?
        }}
     end
   end
 
-  # A component is held to the features the runtime admits
-  # (`Prima.ComponentFeatures`) after everything this module parses.
-  defp check_features(validation, bytes) do
-    with :ok <- Prima.ComponentFeatures.check(bytes), do: {:ok, validation}
-  end
-
-  @doc """
-  `validate/1`, then assert the component implements the world its
-  declared type demands.
-
-  The point of asserting here, at registration, is ordering: the executor
-  resolves vault material and builds the full host import surface BEFORE
-  the missing export would surface as a generic call failure, so a
-  mistyped or hostile-typed artifact must be refused before it ever
-  reaches that pipeline.
-
-  Fail-closed on an export section this parser cannot walk: refusing a
-  novel encoding with an honest sentence beats registering an artifact
-  whose world nothing verified.
-  """
-  @spec validate(term(), String.t() | atom()) :: {:ok, map()} | {:error, term()}
-  def validate(bytes, expected_type) when is_binary(bytes) do
-    type = to_string(expected_type)
-
-    with {:ok, validation} <- inspect_binary(bytes),
-         {:ok, validation} <- check_declared_world(validation, type) do
-      check_features(validation, bytes)
-    end
-  end
-
-  def validate(_bytes, _expected_type), do: {:error, :not_binary}
-
-  defp check_declared_world(validation, type) do
-    case Prima.WIT.expected_exports(type) do
-      [] ->
-        # Not an executable type (or unknown): nothing to demand.
-        {:ok, validation}
-
-      expected ->
-        cond do
-          not validation.exports_complete ->
-            {:error,
-             {:unverifiable_exports,
-              "the component's export section could not be fully parsed, so the " <>
-                "#{type} world (#{Enum.join(expected, ", ")}) cannot be verified"}}
-
-          Enum.all?(expected, &(&1 in validation.exports)) ->
-            {:ok, validation}
-
-          true ->
-            {:error,
-             {:wrong_world,
-              "declared type #{type} demands #{Enum.join(expected, ", ")} but the " <>
-                "binary exports #{format_exports(validation.exports)}"}}
-        end
-    end
-  end
-
-  defp format_exports([]), do: "nothing"
-  defp format_exports(exports), do: Enum.join(exports, ", ")
-
-  # Suggest the component type whose world matches the parsed exports.
-  defp component_suggested_type(exports) do
-    exports
-    |> Enum.find_value(&Prima.WIT.type_for_export/1)
-    |> case do
-      nil -> :reagent
-      type -> String.to_existing_atom(type)
-    end
-  end
+  def validate(_), do: {:error, :not_binary}
 
   # ============================================================================
   # Validation Steps
@@ -211,85 +118,139 @@ defmodule Prima.Wasm do
   end
 
   # ============================================================================
-  # Component-Model Export Extraction
+  # Component-Model Export and Import Extraction
   # ============================================================================
 
-  # Component-model export section id (component sections are their own
-  # id space, in which 11 is `export`).
+  # Component section ids (their own id space): 10 is `import`, 11 is
+  # `export`.
+  @component_section_import 10
   @component_section_export 11
 
-  # Walk the component's top-level sections and collect the export names
-  # from every export section. Returns `{names, complete?}` — `complete?`
-  # is false when any record used an encoding this parser does not walk
-  # (an ascribed extern type, an unknown tag), so a caller asserting a
-  # world can fail closed instead of trusting a partial answer.
+  # Walk the component's top-level sections and collect the names of every
+  # export and import record. `complete?` is false when any record used an
+  # encoding this parser does not walk, so a caller reading the names can
+  # fail closed instead of trusting a partial answer.
   #
-  # Grammar (confirmed against cargo-component output):
-  #   export  ::= tag:byte(0x00|0x01) len:leb name:bytes sort idx:leb opt:byte
-  #   sort    ::= 0x00 core-sort:byte | 0x01..0x05
-  #   opt     ::= 0x00 (no ascribed type) | 0x01 externdesc (not walked)
-  defp extract_component_exports(<<_header::binary-size(8), sections::binary>>) do
-    walk_component_sections(sections, [], true)
+  # Grammar (the component binary format):
+  #   import     ::= name:<externname> desc:<externdesc>
+  #   export     ::= name:<externname> sort idx:leb opt:byte
+  #   externname ::= tag:byte(0x00|0x01) len:leb name:bytes
+  #   sort       ::= 0x00 core-sort:byte | 0x01..0x05
+  #   opt        ::= 0x00 (no ascribed type) | 0x01 externdesc (not walked)
+  #   externdesc ::= 0x00 0x11 idx | 0x01 idx | 0x02 valuebound
+  #                | 0x03 typebound | 0x04 idx | 0x05 idx
+  #   valuebound ::= 0x00 idx | 0x01 valtype
+  #   typebound  ::= 0x00 idx | 0x01
+  #   valtype    ::= a primitive type's byte (0x64..0x7f) | a type index (s33)
+  defp extract_names(<<_header::binary-size(8), sections::binary>>) do
+    walk_sections(sections, {[], []}, true)
   end
 
-  defp walk_component_sections(<<>>, names, complete?), do: {Enum.reverse(names), complete?}
+  defp walk_sections(<<>>, {exports, imports}, complete?),
+    do: {Enum.reverse(exports), Enum.reverse(imports), complete?}
 
-  defp walk_component_sections(<<id::8, rest::binary>>, names, complete?) do
+  defp walk_sections(<<id::8, rest::binary>>, {exports, imports} = names, complete?) do
     case parse_leb128_u32(rest) do
       {:ok, size, remaining} when byte_size(remaining) >= size ->
         <<content::binary-size(^size), next::binary>> = remaining
 
         {names, complete?} =
-          if id == @component_section_export do
-            parse_component_export_section(content, names, complete?)
-          else
-            {names, complete?}
+          case id do
+            @component_section_export ->
+              {found, ok?} = section(content, &export_record/1)
+              {{Enum.reverse(found) ++ exports, imports}, complete? and ok?}
+
+            @component_section_import ->
+              {found, ok?} = section(content, &import_record/1)
+              {{exports, Enum.reverse(found) ++ imports}, complete? and ok?}
+
+            _other ->
+              {names, complete?}
           end
 
-        walk_component_sections(next, names, complete?)
+        walk_sections(next, names, complete?)
 
       _truncated_or_bad_leb ->
-        {Enum.reverse(names), false}
+        {Enum.reverse(exports), Enum.reverse(imports), false}
     end
   end
 
-  defp walk_component_sections(_invalid, names, _complete?), do: {Enum.reverse(names), false}
-
-  defp parse_component_export_section(content, names, complete?) do
+  # A section's records, each read by `record`, as `{names, complete?}`.
+  defp section(content, record) do
     case parse_leb128_u32(content) do
-      {:ok, count, rest} -> parse_component_exports_vec(rest, count, names, complete?)
-      {:error, _} -> {names, false}
+      {:ok, count, rest} -> records(rest, count, record, [])
+      {:error, _} -> {[], false}
     end
   end
 
-  defp parse_component_exports_vec(_rest, 0, names, complete?), do: {names, complete?}
+  defp records(_rest, 0, _record, names), do: {Enum.reverse(names), true}
 
-  defp parse_component_exports_vec(<<tag::8, rest::binary>>, count, names, complete?)
-       when tag in [0x00, 0x01] do
-    with {:ok, len, rest} <- parse_leb128_u32(rest),
-         true <- byte_size(rest) >= len,
-         <<name::binary-size(^len), rest::binary>> <- rest,
+  defp records(rest, count, record, names) do
+    case record.(rest) do
+      {:ok, name, rest} -> records(rest, count - 1, record, [name | names])
+      # Any shape surprise: keep what parsed; later records cannot be
+      # trusted.
+      :error -> {Enum.reverse(names), false}
+    end
+  end
+
+  defp export_record(rest) do
+    with {:ok, name, rest} <- extern_name(rest),
          {:ok, rest} <- skip_component_sortidx(rest),
          <<0x00, rest::binary>> <- rest do
-      parse_component_exports_vec(rest, count - 1, [name | names], complete?)
+      {:ok, name, rest}
     else
-      # An ascribed externdesc (opt byte 0x01) or any shape surprise: keep
-      # what parsed, mark incomplete — later records cannot be trusted.
-      _ -> {names, false}
+      _ -> :error
     end
   end
 
-  defp parse_component_exports_vec(_rest, _count, names, _complete?), do: {names, false}
-
-  defp skip_component_sortidx(<<0x00, _core_sort::8, rest::binary>>) do
-    with {:ok, _idx, rest} <- parse_leb128_u32(rest), do: {:ok, rest}
+  defp import_record(rest) do
+    with {:ok, name, rest} <- extern_name(rest),
+         {:ok, rest} <- skip_externdesc(rest) do
+      {:ok, name, rest}
+    else
+      _ -> :error
+    end
   end
 
-  defp skip_component_sortidx(<<sort::8, rest::binary>>) when sort in 0x01..0x05 do
-    with {:ok, _idx, rest} <- parse_leb128_u32(rest), do: {:ok, rest}
+  defp extern_name(<<tag::8, rest::binary>>) when tag in [0x00, 0x01] do
+    with {:ok, len, rest} <- parse_leb128_u32(rest),
+         <<name::binary-size(^len), rest::binary>> <- rest do
+      {:ok, name, rest}
+    else
+      _ -> :error
+    end
   end
 
-  defp skip_component_sortidx(_), do: {:error, :unknown_sort}
+  defp extern_name(_rest), do: :error
+
+  defp skip_externdesc(<<0x00, 0x11, rest::binary>>), do: skip_index(rest)
+
+  defp skip_externdesc(<<tag::8, rest::binary>>) when tag in [0x01, 0x04, 0x05],
+    do: skip_index(rest)
+
+  defp skip_externdesc(<<0x02, 0x00, rest::binary>>), do: skip_index(rest)
+  defp skip_externdesc(<<0x02, 0x01, rest::binary>>), do: skip_valtype(rest)
+  defp skip_externdesc(<<0x03, 0x00, rest::binary>>), do: skip_index(rest)
+  defp skip_externdesc(<<0x03, 0x01, rest::binary>>), do: {:ok, rest}
+  defp skip_externdesc(_rest), do: :error
+
+  defp skip_valtype(<<byte::8, rest::binary>>) when byte in 0x64..0x7F, do: {:ok, rest}
+  defp skip_valtype(rest), do: skip_index(rest)
+
+  defp skip_index(rest) do
+    case parse_leb128_u32(rest) do
+      {:ok, _idx, rest} -> {:ok, rest}
+      {:error, _} -> :error
+    end
+  end
+
+  defp skip_component_sortidx(<<0x00, _core_sort::8, rest::binary>>), do: skip_index(rest)
+
+  defp skip_component_sortidx(<<sort::8, rest::binary>>) when sort in 0x01..0x05,
+    do: skip_index(rest)
+
+  defp skip_component_sortidx(_), do: :error
 
   # Parse unsigned LEB128 encoded 32-bit integer
   defp parse_leb128_u32(binary, result \\ 0, shift \\ 0)

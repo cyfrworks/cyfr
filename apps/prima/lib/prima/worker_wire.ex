@@ -43,8 +43,8 @@ defmodule Prima.WorkerWire do
       listener refuses a body whose `op` is not its route's.
     * An answer is the JSON `{"v": 3, "ok": value}` on success and
       `{"v": 3, "error": <name>, ...}` on a refusal, where `name` is the
-      refusal (`lost`, `unavailable`, `replayed`, `malformed`, `bad_mac`,
-      `unknown_version`, `claim_expired`, `not_found`, and for
+      refusal (`lost`, `ended`, `unavailable`, `replayed`, `malformed`,
+      `bad_mac`, `unknown_version`, `claim_expired`, `not_found`, and for
       `c:Prima.HostAPI.egress_pin/3` the refusals
       `Prima.PinnedTarget.refusals/0` names), `guest_error` with `type`,
       `message` and an optional `remediation`, `setup_required` with

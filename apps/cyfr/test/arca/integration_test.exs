@@ -123,8 +123,8 @@ defmodule Arca.IntegrationTest do
           request_id: "req_test",
           user_id: actor.user_id,
           athanor_id: actor.athanor_id,
-          reference: "reagent:local.test:0.1.0",
-          component_type: "reagent",
+          reference: "r:local.test:0.1.0",
+          function: "api#run",
           started_at: dt,
           # Terminal: retention never prunes a row still running.
           status: "completed"
@@ -183,8 +183,8 @@ defmodule Arca.IntegrationTest do
           request_id: "req_test",
           user_id: actor.user_id,
           athanor_id: actor.athanor_id,
-          reference: "reagent:local.test:0.1.0",
-          component_type: "reagent",
+          reference: "r:local.test:0.1.0",
+          function: "api#run",
           started_at: dt,
           # Terminal: retention never prunes a row still running.
           status: "completed"
@@ -276,8 +276,8 @@ defmodule Arca.IntegrationTest do
           request_id: "req_test",
           user_id: user1_ctx.user_id,
           athanor_id: athanor,
-          reference: "reagent:local.test:0.1.0",
-          component_type: "reagent",
+          reference: "r:local.test:0.1.0",
+          function: "api#run",
           started_at: dt,
           # Terminal: retention never prunes a row still running.
           status: "completed"
@@ -288,8 +288,8 @@ defmodule Arca.IntegrationTest do
           request_id: "req_test",
           user_id: user2_ctx.user_id,
           athanor_id: athanor,
-          reference: "reagent:local.test:0.1.0",
-          component_type: "reagent",
+          reference: "r:local.test:0.1.0",
+          function: "api#run",
           started_at: dt,
           # Terminal: retention never prunes a row still running.
           status: "completed"
@@ -381,7 +381,7 @@ defmodule Arca.IntegrationTest do
         user_id: user1_ctx.user_id,
         athanor_id: user1_ctx.athanor_id,
         reference: Jason.encode!(%{"id" => "my_exec"}),
-        component_type: "reagent",
+        function: "api#run",
         started_at: DateTime.utc_now(),
         status: "running"
       })

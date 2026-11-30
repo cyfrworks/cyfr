@@ -82,7 +82,9 @@ world reagent {
             title: string,
             description: option<string>,
             canonical: option<string>,
-            /// The page's OpenGraph properties, as `og:` names and values.
+            /// The page's OpenGraph properties, each under its full name
+            /// (`og:title`) with its value, every repeat kept, in page
+            /// order.
             og: list<tuple<string, string>>,
         }
 

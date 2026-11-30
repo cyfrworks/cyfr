@@ -524,7 +524,7 @@ defmodule Arca.Providers.Records do
       reference: Map.get(exec, :reference),
       input_hash: Map.get(exec, :input_hash),
       user_id: Map.get(exec, :user_id),
-      component_type: Map.get(exec, :component_type),
+      function: Map.get(exec, :function),
       component_digest: Map.get(exec, :component_digest),
       started_at: format_datetime(Map.get(exec, :started_at)),
       completed_at: format_datetime(Map.get(exec, :completed_at)),

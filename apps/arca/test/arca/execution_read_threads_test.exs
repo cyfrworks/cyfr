@@ -33,10 +33,10 @@ defmodule Arca.ExecutionReadThreadsTest do
         Map.merge(
           %{
             id: "exec_threads_#{System.unique_integer([:positive])}",
-            reference: "catalyst:local.threads:1.0.0",
+            reference: "r:local.threads:1.0.0",
             user_id: "user_test",
             athanor_id: @athanor,
-            component_type: "catalyst",
+            function: "api#run",
             origin: :programmatic
           },
           attrs
@@ -84,7 +84,7 @@ defmodule Arca.ExecutionReadThreadsTest do
         parent_execution_id: child.id,
         root_execution_id: root.id,
         kind: "tool_call",
-        component_type: "tool_server",
+        function: nil,
         read_threads: ["thr_b"]
       })
 
@@ -122,7 +122,7 @@ defmodule Arca.ExecutionReadThreadsTest do
   end
 
   test "a join stops below a turn root, whose read threads are its turns'" do
-    turn_root = admit!(%{kind: "turn", component_type: "agent"})
+    turn_root = admit!(%{kind: "turn", function: nil})
     hand = admit!(%{parent_execution_id: turn_root.id, root_execution_id: turn_root.id})
 
     assert :ok = Execution.join_threads(actor(), hand.id, ["thr_a"])
@@ -156,10 +156,10 @@ defmodule Arca.ExecutionReadThreadsTest do
                  %{
                    id: id,
                    root_execution_id: id,
-                   reference: "catalyst:local.threads:1.0.0",
+                   reference: "r:local.threads:1.0.0",
                    user_id: "user_test",
                    athanor_id: @athanor,
-                   component_type: "catalyst",
+                   function: "api#run",
                    origin: :programmatic,
                    read_threads: named
                  },

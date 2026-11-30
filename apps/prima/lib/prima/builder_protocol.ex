@@ -52,13 +52,13 @@ defmodule Prima.BuilderProtocol do
   every Locus wire gives an athanor's id
   (`Prima.RunnerControl.athanor_id_pattern/0`), which the builder keys the
   build's slot and place on and keeps nothing else about.
-  `language` is `rust` or `javascript` and `target_type` a component type,
-  paired as `language_for/1` says. `resolve` asks a Rust build to resolve its crate
-  graph afresh. `deadline` is the absolute instant, in Unix milliseconds,
-  by which the build must have finished: the builder's budget is the time
-  to it or its own ceiling, whichever is less, and a deadline already
-  passed is refused as `timeout`. `sources` is a list of
-  `{path, base64}`, at most `max_source_files/0` files and
+  `language` is `rust` or `javascript` and `target_type` `reagent` or
+  `tincture`, paired as `language_for/1` says. `resolve` asks a Rust
+  build to resolve its crate graph afresh. `deadline` is the absolute
+  instant, in Unix milliseconds, by which the build must have finished:
+  the builder's budget is the time to it or its own ceiling, whichever is
+  less, and a deadline already passed is refused as `timeout`. `sources`
+  is a list of `{path, base64}`, at most `max_source_files/0` files and
   `max_source_bytes/0` decoded bytes in all, every path relative and safe
   (`Prima.PathSafety`) and named once.
 
@@ -82,12 +82,12 @@ defmodule Prima.BuilderProtocol do
   size 0 and the digest of no bytes, which is how such a file is carried;
   a path of more bytes that no line sent is `unsent`. `outputs` is read as
   a set: its order is not the lines' and means nothing. The line is at
-  most `max_result_line_bytes/0`. A component build's outputs are
+  most `max_result_line_bytes/0`. A reagent build's outputs are
   `component_wasm/0` and, when the build left one, `component_lockfile/0`;
   a tincture's are its files. The builder is another trust domain: the
   reader holds the lines to these rules as they arrive (`outputs/0`,
   `output/2`, `outputs/2`) and keeps what they carried only once a result
-  names them, and the client still validates a component's bytes and
+  names them, and the client still validates a reagent's bytes and
   derives the digest it registers under itself.
 
   ## Refusals
@@ -172,7 +172,7 @@ defmodule Prima.BuilderProtocol do
   @component_lockfile "Cargo.lock"
 
   @languages [:rust, :javascript]
-  @languages_by_type %{reagent: :rust, catalyst: :rust, formula: :rust, tincture: :javascript}
+  @languages_by_type %{reagent: :rust, tincture: :javascript}
   @target_types Map.keys(@languages_by_type)
   @stages [:preparing, :compiling, :validating, :output]
   @classes [
@@ -201,11 +201,12 @@ defmodule Prima.BuilderProtocol do
     memory: 507
   }
 
-  # The pairing is declared here once; a component type the roster gains
-  # without a language is a compile error, not a request refused at runtime.
-  if Enum.sort(@target_types) != Enum.sort(Prima.ComponentRef.valid_type_atoms()) do
+  # The pairing is declared here once, one target for each entry kind
+  # (`Prima.ComponentRef.kinds/0`): a kind gained without a language is a
+  # compile error, not a request refused at runtime.
+  if length(@target_types) != length(Prima.ComponentRef.kinds()) do
     raise "Prima.BuilderProtocol pairs #{inspect(@target_types)} with a language, " <>
-            "but Prima.ComponentRef's types are #{inspect(Prima.ComponentRef.valid_type_atoms())}"
+            "but Prima.ComponentRef's kinds are #{inspect(Prima.ComponentRef.kinds())}"
   end
 
   @request_fields ~w(version athanor_id language target_type resolve deadline sources)
@@ -276,7 +277,7 @@ defmodule Prima.BuilderProtocol do
   }
 
   @type language :: :rust | :javascript
-  @type target_type :: :reagent | :catalyst | :formula | :tincture
+  @type target_type :: :reagent | :tincture
   @type stage :: :preparing | :compiling | :validating | :output
   @type operation :: :build | :health
 
@@ -439,16 +440,16 @@ defmodule Prima.BuilderProtocol do
   @spec stages() :: [stage()]
   def stages, do: @stages
 
-  @doc "The language a component type is built from: Rust, and JavaScript for a tincture."
+  @doc "The language a build target is built from: Rust for a reagent, JavaScript for a tincture."
   @spec language_for(target_type()) :: language()
   def language_for(type) when is_map_key(@languages_by_type, type),
     do: Map.fetch!(@languages_by_type, type)
 
-  @doc "The path a component build's WASM output takes among a result's outputs."
+  @doc "The path a reagent build's WASM output takes among a result's outputs."
   @spec component_wasm() :: String.t()
   def component_wasm, do: @component_wasm
 
-  @doc "The path a component build's lockfile takes among a result's outputs, when it left one."
+  @doc "The path a reagent build's lockfile takes among a result's outputs, when it left one."
   @spec component_lockfile() :: String.t()
   def component_lockfile, do: @component_lockfile
 
@@ -845,7 +846,7 @@ defmodule Prima.BuilderProtocol do
     end
   end
 
-  # A component's outputs are its WASM and, at most, its lockfile; a
+  # A reagent's outputs are its WASM and, at most, its lockfile; a
   # tincture's are whatever it built.
   defp component_outputs(:rust, paths) do
     if @component_wasm in paths and paths -- [@component_wasm, @component_lockfile] == [],

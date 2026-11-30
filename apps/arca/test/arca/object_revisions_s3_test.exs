@@ -591,10 +591,10 @@ defmodule Arca.ObjectRevisionsS3Test do
       Arca.Execution.admit(
         %{
           id: "exec_ors3_#{n}",
-          reference: "catalyst:local.files:0.1.0",
+          reference: "r:local.files:0.1.0",
           user_id: actor.user_id,
           athanor_id: actor.athanor_id,
-          component_type: "catalyst",
+          function: "api#run",
           input: "{}",
           origin: :programmatic
         },

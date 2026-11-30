@@ -11,14 +11,14 @@ defmodule Prima.RemediationTest do
     test "names the unbound need and points at the consent walk" do
       payload = %{
         profile_id: "prof-x",
-        node_ref: "catalyst:local.gmail",
+        node_ref: "r:local.gmail",
         need: "@ingress",
         reason: :unbound_need
       }
 
       assert {:setup_required, remediation} = Remediation.analyze({:setup_required, payload})
 
-      assert remediation["component_ref"] == "catalyst:local.gmail"
+      assert remediation["entry_ref"] == "r:local.gmail"
       assert remediation["profile_id"] == "prof-x"
       assert remediation["message"] =~ "@ingress"
 
@@ -30,32 +30,32 @@ defmodule Prima.RemediationTest do
     test "an activation-level miss carries no need but still remediates" do
       payload = %{
         profile_id: "prof-y",
-        node_ref: "formula:local.report",
+        node_ref: "r:local.report",
         need: "",
         reason: :unresolvable_target
       }
 
       assert {:setup_required, remediation} = Remediation.analyze({:setup_required, payload})
 
-      assert remediation["message"] == "formula:local.report needs setup before it can run"
+      assert remediation["message"] == "r:local.report needs setup before it can run"
       refute Enum.any?(remediation["issues"], &(&1["type"] == "unbound_need"))
     end
   end
 
   describe "consent_required" do
     test "renders a grant to make for the component, saying why" do
-      ref = "reagent:local.weather"
+      ref = "r:local.weather"
 
       for {cause, message} <- [
-            {:no_grant, "reagent:local.weather has not been granted yet; grant it to continue"},
-            {:revoked, "reagent:local.weather's grant was revoked; grant it again to continue"},
+            {:no_grant, "r:local.weather has not been granted yet; grant it to continue"},
+            {:revoked, "r:local.weather's grant was revoked; grant it again to continue"},
             {:shape_moved,
-             "reagent:local.weather asks for more than its grant holds; review and grant it again to continue"}
+             "r:local.weather asks for more than its grant holds; review and grant it again to continue"}
           ] do
         assert Remediation.analyze({:consent_required, %{cause: cause, ref: ref}}) ==
                  {:setup_required,
                   %{
-                    "component_ref" => ref,
+                    "entry_ref" => ref,
                     "profile_id" => nil,
                     "message" => message,
                     "issues" => [
@@ -78,18 +78,18 @@ defmodule Prima.RemediationTest do
     # Each sentence still has its subject and its fix.
     test "every message reads whole" do
       for {payload, message} <- [
-            {%{need: "api_key"}, ~s(This component needs a vault entry for "api_key")},
-            {%{need: ""}, "This component needs setup before it can run"}
+            {%{need: "api_key"}, ~s(This entry needs a vault entry for "api_key")},
+            {%{need: ""}, "This entry needs setup before it can run"}
           ] do
         assert {:setup_required, %{"message" => ^message}} =
                  Remediation.analyze({:setup_required, payload})
       end
 
       for {cause, message} <- [
-            {:no_grant, "This component has not been granted yet; grant it to continue"},
-            {:revoked, "This component's grant was revoked; grant it again to continue"},
+            {:no_grant, "This entry has not been granted yet; grant it to continue"},
+            {:revoked, "This entry's grant was revoked; grant it again to continue"},
             {:shape_moved,
-             "This component asks for more than its grant holds; review and grant it again " <>
+             "This entry asks for more than its grant holds; review and grant it again " <>
                "to continue"}
           ] do
         assert {:setup_required, %{"message" => ^message, "issues" => [%{"message" => ^message}]}} =
@@ -120,7 +120,7 @@ defmodule Prima.RemediationTest do
         assert {:setup_required, remediation} = Remediation.analyze(term)
 
         assert Enum.sort(Map.keys(remediation)) ==
-                 ["component_ref", "issues", "message", "profile_id"]
+                 ["entry_ref", "issues", "message", "profile_id"]
 
         assert is_list(remediation["issues"])
       end
