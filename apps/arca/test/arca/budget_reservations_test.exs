@@ -201,7 +201,7 @@ defmodule Arca.BudgetReservationsTest do
     budget: budget,
     attempt: attempt
   } do
-    {:ok, _} =
+    :ok =
       ExecutionAttempts.close(actor, attempt.attempt, "completed", "ok", Arca.Test.Actor.stored())
 
     assert :stale_attempt = charge(actor, budget, attempt.attempt, "c1")
@@ -249,7 +249,7 @@ defmodule Arca.BudgetReservationsTest do
     assert charged(actor, budget) == 1
 
     # The holder ends: its failed release is repaired by the sweep.
-    {:ok, _} =
+    :ok =
       ExecutionAttempts.close(
         actor,
         child_attempt.attempt,
@@ -290,7 +290,7 @@ defmodule Arca.BudgetReservationsTest do
     assert {:ok, [%{id: "call_live"}]} =
              BudgetReservations.charges(actor, budget)
 
-    {:ok, _} = ExecutionAttempts.close(actor, a, "completed", "ok", Arca.Test.Actor.stored())
+    :ok = ExecutionAttempts.close(actor, a, "completed", "ok", Arca.Test.Actor.stored())
     assert {:ok, 1} = BudgetReservations.sweep(actor)
     assert charged(actor, budget) == 0
   end

@@ -76,7 +76,7 @@ defmodule Opus.Schedules.Provider do
   stamped from the step's purpose, `Aqua.Loop`) is the page's, not the
   turn's, and is refused `:schedule_by_page`; a reagent's call, one
   whose parent is not its root or that names no turn,
-  `:schedule_by_component`; and one naming a turn no longer open
+  `:schedule_by_reagent`; and one naming a turn no longer open
   `:schedule_turn_ended`.
 
   A turn's own call writes only when the turn is the person's: it runs
@@ -1031,7 +1031,7 @@ defmodule Opus.Schedules.Provider do
   # session's, a person's or a key's, and names no maker. A call in a
   # chain is a turn's own, and that turn is the person's, or the write is
   # refused whatever it writes: a page's call through the turn
-  # `:schedule_by_page`, a reagent's call `:schedule_by_component`, a
+  # `:schedule_by_page`, a reagent's call `:schedule_by_reagent`, a
   # turn under a key or a frame, or in work neither the person nor a
   # schedule began, `:schedule_turn_not_yours` (the moduledoc's "From a
   # turn" says why a crew member's turn and a member's reply are the
@@ -1076,7 +1076,7 @@ defmodule Opus.Schedules.Provider do
   # rule (`Arca.TurnStorage.own_turn/3`), and the room it works under: a
   # page's call through the turn is refused `:schedule_by_page`, a
   # reagent's, whether a turn started it or a key's run did,
-  # `:schedule_by_component`, and one naming no open turn
+  # `:schedule_by_reagent`, and one naming no open turn
   # `:schedule_turn_ended`.
   defp own_turn(%Context{athanor_id: athanor_id, user_id: user_id} = ctx, args)
        when is_binary(athanor_id) and athanor_id != "" and is_binary(user_id) and user_id != "" do
@@ -1088,13 +1088,13 @@ defmodule Opus.Schedules.Provider do
       {:ok, turn, room}
     else
       {:error, :by_page} -> {:error, :schedule_by_page}
-      {:error, :by_component} -> {:error, :schedule_by_component}
+      {:error, :by_component} -> {:error, :schedule_by_reagent}
       {:error, reason} when reason in [:not_open, :not_found] -> {:error, :schedule_turn_ended}
       {:error, _unread} -> {:error, format_store_error(:database_error)}
     end
   end
 
-  defp own_turn(_ctx, _args), do: {:error, :schedule_by_component}
+  defp own_turn(_ctx, _args), do: {:error, :schedule_by_reagent}
 
   # The room a turn works in: a workspace thread is its own, a member's
   # thread works under its parent, and a daily thread is none, which a

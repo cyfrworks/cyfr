@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
-defmodule Prima.Authority.TransitionAsyncEmitTest do
+defmodule Prima.Authority.TransitionEmitTest do
   use ExUnit.Case, async: true
 
   alias Prima.Authority
@@ -11,45 +11,18 @@ defmodule Prima.Authority.TransitionAsyncEmitTest do
   @catalyst "r:supabase.com.database"
 
   # ============================================================================
-  # The async five — permitted identically in both cursor states
+  # Protocol nonsense — defined invalids, not denials
   # ============================================================================
 
-  describe "async five" do
-    test "each is permitted with its own target shape, bound or unbound" do
-      bound = Fixtures.root!()
-      unbound = Authority.zero()
+  describe "a target the function does not take" do
+    test "is a defined invalid, bound or unbound" do
+      for auth <- [Fixtures.root!(), Authority.zero()] do
+        assert {:invalid, {:malformed_target, :emit, :invoke}} =
+                 Transition.step(auth, :emit, Fixtures.invoke(@catalyst))
 
-      cases = [
-        {:await, {:task, "task_1"}},
-        {:await_all, {:tasks, ["task_1", "task_2"]}},
-        {:await_any, {:tasks, ["task_1", "task_2"]}},
-        {:poll, {:task, "task_1"}},
-        {:cancel, {:task, "task_1"}}
-      ]
-
-      for {fun, target} <- cases, auth <- [bound, unbound] do
-        assert Transition.step(auth, fun, target) == {:allow_async, fun},
-               "expected #{fun} to be permitted for #{inspect(auth.cursor)}"
+        assert {:invalid, {:malformed_target, :call, :event}} =
+                 Transition.step(auth, :call, {:event, %{"msg" => "hi"}})
       end
-    end
-
-    test "wrong task shapes are defined invalids, not denials" do
-      auth = Fixtures.root!()
-
-      assert {:invalid, {:malformed_target, :await, :tasks}} =
-               Transition.step(auth, :await, {:tasks, ["task_1"]})
-
-      assert {:invalid, {:malformed_target, :await_all, :task}} =
-               Transition.step(auth, :await_all, {:task, "task_1"})
-
-      assert {:invalid, {:malformed_target, :cancel, :invoke}} =
-               Transition.step(auth, :cancel, Fixtures.invoke(@catalyst))
-
-      assert {:invalid, {:malformed_target, :call, :task}} =
-               Transition.step(auth, :call, {:task, "task_1"})
-
-      assert {:invalid, {:malformed_target, :spawn, :event}} =
-               Transition.step(auth, :spawn, {:event, %{"msg" => "hi"}})
     end
   end
 

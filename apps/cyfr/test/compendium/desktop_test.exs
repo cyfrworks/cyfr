@@ -151,8 +151,8 @@ defmodule Compendium.DesktopTest do
   end
 
   describe "a frame's request" do
-    test "names a grant of an installed component, versionless", %{ctx: ctx} do
-      assert {:error, {:not_found, "Component", "r:local.nothing-here"}} =
+    test "names a grant of an installed entry, versionless", %{ctx: ctx} do
+      assert {:error, {:not_found, "Entry", "r:local.nothing-here"}} =
                Compendium.desktop_request(ctx, "grant", %{"ref" => "r:local.nothing-here"})
     end
 

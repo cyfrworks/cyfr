@@ -1402,7 +1402,6 @@ defmodule Arca.Repo.Migrations.Baseline do
       add :state, :string, null: false, check: if(sqlite?, do: attempt_state)
       add :outcome, :string, check: if(sqlite?, do: attempt_outcome)
       add :started_at, :utc_datetime_usec, null: false
-      add :running_since, :utc_datetime_usec
       add :ended_at, :utc_datetime_usec
       add :ended_by, :string, check: if(sqlite?, do: attempt_ended_by)
     end
@@ -2848,7 +2847,6 @@ defmodule Arca.Repo.Migrations.Baseline do
       add :options, :text
       # The consumption boundary: the transcript a turn reads.
       add :window_upto_seq, :integer
-      add :active_ms, :integer, null: false, default: 0
       add :paused_at, :utc_datetime_usec
       # launch
       add :paused_reason, :string

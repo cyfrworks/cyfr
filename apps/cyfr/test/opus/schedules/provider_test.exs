@@ -464,6 +464,28 @@ defmodule Opus.Schedules.ProviderTest do
     end
   end
 
+  # A schedule is made or changed from inside a run only by a turn's own
+  # call: one that names no turn is a reagent's, a key's run of one among
+  # them, and is refused in its own class and sentence with nothing
+  # written.
+  describe "a call from inside a run that names no turn" do
+    test "is a reagent's, which cannot make or change a schedule", %{ctx: ctx} do
+      chain = %{ctx | plane: :guest, authenticated: true}
+
+      assert {:error, :schedule_by_reagent} =
+               refused = Provider.handle("schedule", chain, schedule_args("from-a-reagent"))
+
+      assert Map.take(Prima.Refusal.classify(elem(refused, 1)), [:class, :message]) == %{
+               class: :forbidden,
+               message:
+                 "A reagent cannot make or change a schedule; Aqua or one of its members " <>
+                   "does, in its own turn"
+             }
+
+      assert {:ok, []} = Arca.CronSchedule.list(Sanctum.Context.actor(ctx), kind: "schedule")
+    end
+  end
+
   describe "a member that lost its slot" do
     # Switches the claimant on and takes a slot through `Arca.ControlPlane`,
     # the process-wide standing record and the application environment;

@@ -117,11 +117,11 @@ defmodule Sanctum.WebhookEntriesTest do
       assert {:error, :not_found} =
                Arca.WebhookStorage.get_by_name(Sanctum.Context.actor(ctx), "args")
 
-      # The same template without it goes on to the target's read.
+      # The same template without it goes on to the target's read, which
+      # refuses the target by its name: this suite's stand-in port answers
+      # it unavailable, an umbrella run's host port not found.
       assert {:error, message} = create(ctx, %{args_template: %{"channel" => "alerts"}})
-
-      assert message ==
-               "Reagent 'r:local.hook-target' is not in the Compendium. Register or pull it first."
+      assert message =~ "'#{@target}'"
     end
 
     test "a target that is not a reagent is refused", %{ctx: ctx} do

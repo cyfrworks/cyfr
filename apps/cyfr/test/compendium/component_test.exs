@@ -34,7 +34,7 @@ defmodule Compendium.ComponentTest do
   end
 
   test "a reference without its kind's letter is refused by the grammar", %{ctx: ctx} do
-    for ref <- ["r:local.tool:1.0.0", "local.tool:1.0.0", "r:local.tool"] do
+    for ref <- ["local.tool:1.0.0", "local.tool", "reagent:local.tool:1.0.0"] do
       assert {:error, "Invalid reference format: " <> _} = Component.resolve_component(ctx, ref)
     end
   end

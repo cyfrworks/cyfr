@@ -453,8 +453,7 @@ defmodule Arca.SecurityTransitionsRestoreTest do
       boot_id: "boot-old",
       lease_until: DateTime.add(now(), 60, :second),
       state: attempt_state,
-      started_at: now(),
-      running_since: if(attempt_state == "running", do: now())
+      started_at: now()
     })
 
     {execution, attempt}
