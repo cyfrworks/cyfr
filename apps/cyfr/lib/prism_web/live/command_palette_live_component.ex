@@ -193,15 +193,22 @@ defmodule PrismWeb.CommandPaletteLiveComponent do
     end
   end
 
-  # The Compendium matches a name or a description. Text shaped as a
-  # reference, the label an entry is shown by (`r:local.http:2.0.0`) or
-  # any start of one, asks it for the name part, narrowed to the kind when
-  # one is named, and keeps the answers whose reference holds the text;
-  # when none does, the text is searched as it was typed, so a name or a
+  # The Compendium matches a name or a description. Text that reads as a
+  # reference in Prima's one grammar (`Prima.ComponentRef.parse/1`), whole
+  # (`r:stripe.com.widget:1.0.0`), without its version, or with its version
+  # still being typed (`r:local.http:0.1`), is answered by the entry's own
+  # read, however many entries share its name, and by a search for its
+  # name, narrowed to the kind, that keeps the answers whose reference holds
+  # the text, so a name cut short (`r:local.ht`) still finds. When neither
+  # finds one, the text is searched as it was typed, so a name or a
   # description with a dot in it (`v1.2`) is still found.
   defp matching_entries(ctx, typed) do
-    with {kind, name} <- reference_parts(typed),
-         [_ | _] = found <- by_reference(ctx, typed, kind, name) do
+    with {:ok, ref, version} <- typed_reference(typed),
+         [_ | _] = found <-
+           Enum.uniq_by(
+             read_entry(ctx, ref, version) ++ by_reference(ctx, typed, ref.kind, ref.name),
+             & &1.to
+           ) do
       found
     else
       _plain_or_none ->
@@ -210,32 +217,46 @@ defmodule PrismWeb.CommandPaletteLiveComponent do
     end
   end
 
+  # The entry reference typed, and as much of its version as is typed: the
+  # whole text as Prima reads it, or the text before its last colon as
+  # Prima reads it at a name only, and the version begun after it.
+  defp typed_reference(typed) do
+    read =
+      case Prima.ComponentRef.parse(typed) do
+        {:ok, ref} ->
+          {:ok, ref, ref.version || ""}
+
+        {:error, _unread} ->
+          with [_, before, version] <- Regex.run(~r/\A(.*):([^:]*)\z/s, typed),
+               {:ok, %Prima.ComponentRef{version: nil} = ref} <- Prima.ComponentRef.parse(before),
+               do: {:ok, ref, version}
+      end
+
+    with {:ok, ref, _version} <- read,
+         true <- ref.kind in Prima.ComponentRef.kinds(),
+         do: read
+  end
+
+  # The entry the reference names, the newest of its name when it names no
+  # version, while its version begins with the version typed.
+  defp read_entry(ctx, ref, version) do
+    case call_tool(ctx, "entry/inspect", %{"reference" => Prima.ComponentRef.to_string(ref)}) do
+      {:ok, %{"entry_ref" => entry_ref, "kind" => kind, "version" => found}}
+      when is_binary(found) ->
+        if String.starts_with?(found, version), do: [entry_item(entry_ref, kind)], else: []
+
+      _not_held ->
+        []
+    end
+  end
+
   defp by_reference(ctx, typed, kind, name) do
-    args = %{"query" => name, "source" => "local", "limit" => @max_matches}
-    args = if kind, do: Map.put(args, "kind", kind), else: args
+    args = %{"query" => name, "kind" => kind, "source" => "local", "limit" => @max_matches}
     needle = String.downcase(typed)
 
     ctx
     |> entry_items("entry/search", args)
     |> Enum.filter(&String.contains?(String.downcase(&1.label), needle))
-  end
-
-  # `{kind or nil, name part}` of text shaped as a reference: a kind before
-  # a colon, or a publisher and a name joined by a dot; nil for plain text.
-  defp reference_parts(typed) do
-    {kind, rest} =
-      case String.split(typed, ":", parts: 2) do
-        [kind, rest] -> {if(kind in Prima.ComponentRef.kinds(), do: kind), rest}
-        [rest] -> {nil, rest}
-      end
-
-    name =
-      case rest |> String.split(":", parts: 2) |> hd() |> String.split(".", parts: 2) do
-        [_publisher, name] -> name
-        [only] -> if kind, do: only
-      end
-
-    if name, do: {kind, name}
   end
 
   defp nav_items(mode) do
@@ -321,22 +342,22 @@ defmodule PrismWeb.CommandPaletteLiveComponent do
   defp entry_items(ctx, tool, args) do
     case call_tool(ctx, tool, args) do
       {:ok, %{entries: list}} when is_list(list) ->
-        Enum.map(list, fn entry ->
-          ref = entry[:entry_ref] || ""
-
-          %{
-            kind: :entry,
-            label: ref,
-            hint: kind_word(entry[:kind]),
-            to: "/compendium/#{URI.encode(ref)}",
-            icon: "cube",
-            keywords: ("entry " <> kind_word(entry[:kind]) <> " " <> ref) |> String.downcase()
-          }
-        end)
+        Enum.map(list, &entry_item(&1[:entry_ref] || "", &1[:kind]))
 
       _ ->
         []
     end
+  end
+
+  defp entry_item(ref, kind) do
+    %{
+      kind: :entry,
+      label: ref,
+      hint: kind_word(kind),
+      to: "/compendium/#{URI.encode(ref)}",
+      icon: "cube",
+      keywords: ("entry " <> kind_word(kind) <> " " <> ref) |> String.downcase()
+    }
   end
 
   defp kind_word("r"), do: "reagent"
