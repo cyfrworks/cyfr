@@ -2465,6 +2465,38 @@ defmodule Locus.Backends.OwnersTest do
              }
     end
 
+    test "checks none of its athanor's homes against the launcher's list while it runs", ctx do
+      owners = start_owners(ctx)
+      assert {:ok, _} = sync(owners, "a", {1, 1}, [program("kept", @idle, home: :kept)])
+      assert {:ok, %{session: id}} = open(owners, "a", {1, 1}, "kept", home_id: @home)
+      pid = session_pid(owners, "a", {1, 1}, id)
+      test = self()
+
+      beside = fn ->
+        # A list begun now is held where the launcher would answer it.
+        Agent.update(ctx.stub, &Map.put(&1, :home_held, test))
+        :ok = LeaseSweeper.sweep(owners)
+
+        listing =
+          Enum.any?(
+            :sys.get_state(owners).pending,
+            &match?({_ref, %{continuation: {:present, _running}}}, &1)
+          )
+
+        Agent.update(ctx.stub, &Map.delete(&1, :home_held))
+
+        if listing do
+          assert_receive {:home_held, :home_list, list}, 2_000
+          send(list, :go)
+        end
+
+        listing
+      end
+
+      assert beside_removal(owners, pid, beside) ==
+               {false, {:ok, %{athanor: @athanor, state: :removed}}}
+    end
+
     # What `beside` answers while the removal, admitted, is still stopping
     # the session `pid`, and what the removal answers once it may go on.
     defp beside_removal(owners, pid, beside) do

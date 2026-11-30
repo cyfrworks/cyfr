@@ -2162,13 +2162,16 @@ defmodule Locus.Backends.Owners do
 
   # Every running kept home, checked once an interval against the homes
   # the launcher lists, so a home whose folder vanished under its sessions
-  # ends them.
+  # ends them; none whose disk is being removed, whose sessions the removal
+  # stops itself and whose folders it takes, so a list answered after it
+  # ends no session opened afresh in one of them.
   defp check_homes(state) do
     now = state.clock.()
 
     running =
       for {_id, owner} <- state.owners,
           owner.state == :running,
+          not removing?(state, owner.athanor),
           {_sid, %{running: true, home_id: home_id}} <- owner.sessions,
           home_id != nil,
           uniq: true,
