@@ -582,10 +582,15 @@ func (s *Spawn) noLateAttach() {
 }
 
 // channelLost is the channel's loss: the owner hears it last, every write
-// waiting is refused, and the connection closes.
+// waiting is refused, a wait for a late attach ends, and the connection
+// closes.
 func (s *Spawn) channelLost() {
 	s.mu.Lock()
 	s.refuseHeldLocked()
+	if s.lateAttach != nil {
+		s.lateAttach.Stop()
+		s.lateAttach = nil
+	}
 	s.pushLocked(Event{Kind: EventChannelLost, SpawnID: s.spawnID})
 	conn := s.conn
 	s.mu.Unlock()

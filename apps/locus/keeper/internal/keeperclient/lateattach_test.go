@@ -130,6 +130,34 @@ func TestARelayAttachingPastTheBoundIsRefused(t *testing.T) {
 	}
 }
 
+// The channel lost while a spawn waits past the keeper's released for its
+// relay is the spawn's last event, and ends that wait: its timer outlives
+// nothing of the spawn.
+func TestTheChannelsLossEndsTheWaitForALateAttach(t *testing.T) {
+	sp, _, p := releasedUnattached(t)
+	waiting := func() bool {
+		sp.mu.Lock()
+		defer sp.mu.Unlock()
+		return sp.lateAttach != nil
+	}
+	for until := time.Now().Add(2 * time.Second); !waiting(); {
+		if time.Now().After(until) {
+			t.Fatal("the wait for a late attach never began")
+		}
+		time.Sleep(10 * time.Millisecond) // sleep-ok: a bounded check that the keeper's released was read
+	}
+	p.conn.Close()
+	if e := next(t, sp); e.Kind != EventChannelLost {
+		t.Fatalf("heard %v", e.Kind)
+	}
+	if _, err := sp.Next(context.Background()); !errors.Is(err, ErrSpawnDone) {
+		t.Fatalf("after the channel's loss: %v", err)
+	}
+	if waiting() {
+		t.Fatal("the wait for a late attach outlived the channel")
+	}
+}
+
 // A spawn the keeper refused once made ran nothing: its released is told
 // at once, with no wait for a relay.
 func TestASpawnRefusedOnceMadeIsReleasedAtOnce(t *testing.T) {
