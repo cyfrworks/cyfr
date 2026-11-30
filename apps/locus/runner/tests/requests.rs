@@ -22,7 +22,7 @@ use cyfr_runner::imports::http::{RELAY_GRACE, Url, remove_dot_segments};
 use cyfr_runner::relay::INITIAL_CREDIT;
 use cyfr_runner::wire::{decode_base64, decode_base64url, encode_base64};
 use cyfr_runner::words;
-use support::{Job, PROBE, Reply, Service, Upstream, call, pin, standard};
+use support::{Job, PROBE, Reply, Service, Upstream, assign_next, call, pin, standard, warmed};
 
 const SOON: Duration = Duration::from_secs(60);
 
@@ -2288,17 +2288,20 @@ fn a_close_names_each_call_whose_answer_never_came_and_each_fetch_whose_end_neve
 fn a_run_whose_budget_ends_while_a_call_never_asked_again_waits_names_that_call_in_its_fail() {
     // The read's answer never comes and the run's budget ends while it
     // waits: the call is named by the nonce it was posted under, though
-    // the runner stopped waiting for it.
+    // the runner stopped waiting for it. The runner keeps the probe's
+    // compile from a first run, so the budget is the probe's alone: one
+    // that began with a compile could end before the read is posted.
     let mut service = Service::start();
-    let mut job = in_turn(vec![json!({"read": "notes/a.txt"})]);
-    job.timeout_ms = 2_000;
-    service.assign(
-        &job,
+    let first = warmed(
+        &mut service,
         Box::new(|call, job| match call.op.as_str() {
             "storage" => Reply::Silent,
             _ => standard(call, job),
         }),
     );
+    let mut job = in_turn(vec![json!({"read": "notes/a.txt"})]);
+    job.timeout_ms = 2_000;
+    assign_next(&mut service, &first, &job);
     let ended = loop {
         let line = service.line(SOON);
         if line["type"] != "event" {
@@ -2306,6 +2309,17 @@ fn a_run_whose_budget_ends_while_a_call_never_asked_again_waits_names_that_call_
         }
     };
     assert_eq!(ended["type"], "complete", "{ended}");
+    assert_eq!(
+        service.ops(),
+        [
+            "attach",
+            "fetch_artifact",
+            "complete",
+            "attach",
+            "storage",
+            "fail"
+        ]
+    );
     let read = service.calls_of("storage");
     assert_eq!(read.len(), 1, "{:?}", service.ops());
     let fail = service.calls_of("fail");
