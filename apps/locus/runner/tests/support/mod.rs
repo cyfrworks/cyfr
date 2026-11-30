@@ -330,6 +330,9 @@ pub enum Reply {
     Close,
     /// This frame's JSON, as given, in place of an answer.
     Frame(Vec<u8>),
+    /// This frame's JSON, as given, and then the service goes away: it
+    /// reads nothing more, and its end of the stream closes.
+    FrameThenGone(Vec<u8>),
     /// `{"v": 3, "ok": value}`, then the service's end of the stream closed.
     OkThenEnd(Value),
     /// `{"v": 3, "ok": value}` after this long, written from a thread of its
@@ -983,6 +986,11 @@ pub fn relay_fetching(
                 let mut writing = out.lock().expect("the writer");
                 let _ = write_raw(&mut writing.0, &json);
                 continue;
+            }
+            Reply::FrameThenGone(json) => {
+                let mut writing = out.lock().expect("the writer");
+                let _ = write_raw(&mut writing.0, &json);
+                return;
             }
             Reply::Dropped => (Value::Null, Vec::new()),
             Reply::OkThenEnd(value) => {

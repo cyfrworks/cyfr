@@ -1177,7 +1177,9 @@ impl Reader<'_> {
 /// a `close` naming its code; that, the service's own `close`, the stream's
 /// end or a failed write closes the relay: every call still waiting is
 /// answered as lost, every fetch still open ends `Ended::Closed`, and
-/// `closed` says so, which ends the runner.
+/// `closed` says so, which ends the runner; all of it only once what was
+/// queued before the close, that `close` among them, is written or a write
+/// failed.
 #[derive(Clone)]
 pub struct Relay {
     commands: tokio::sync::mpsc::UnboundedSender<Command>,
@@ -1471,14 +1473,15 @@ impl Relay {
         let (closed_tx, closed) = tokio::sync::watch::channel(false);
         let (bytes, outbox) = tokio::sync::mpsc::unbounded_channel::<Zeroizing<Vec<u8>>>();
         let (write_failed_tx, write_failed) = tokio::sync::oneshot::channel::<()>();
+        let (written_tx, written) = tokio::sync::oneshot::channel::<()>();
         let places = std::sync::Arc::new(tokio::sync::Semaphore::new(MAX_CALLS));
-        tokio::spawn(write_frames(writer, outbox, write_failed_tx));
+        tokio::spawn(write_frames(writer, outbox, write_failed_tx, written_tx));
         tokio::spawn(serve(
             reader,
             inbox,
             commands.clone(),
             bytes,
-            write_failed,
+            (write_failed, written),
             closed_tx,
             places.clone(),
         ));
@@ -1660,20 +1663,29 @@ impl crate::host::Post for Poster {
     }
 }
 
+/// Write the frames queued on `outbox` in order until the relay's task, its
+/// one sender, lets it go as the relay closes, then tell it they are
+/// `written`. A write that fails tells the relay's task, which closes, and
+/// what is queued after it is dropped unwritten.
 async fn write_frames<W>(
     mut writer: W,
     mut outbox: tokio::sync::mpsc::UnboundedReceiver<Zeroizing<Vec<u8>>>,
     failed: tokio::sync::oneshot::Sender<()>,
+    written: tokio::sync::oneshot::Sender<()>,
 ) where
     W: tokio::io::AsyncWrite + Unpin,
 {
     use tokio::io::AsyncWriteExt as _;
+    let mut failed = Some(failed);
     while let Some(bytes) = outbox.recv().await {
-        if writer.write_all(&bytes).await.is_err() || writer.flush().await.is_err() {
+        if failed.is_some()
+            && (writer.write_all(&bytes).await.is_err() || writer.flush().await.is_err())
+            && let Some(failed) = failed.take()
+        {
             let _ = failed.send(());
-            return;
         }
     }
+    let _ = written.send(());
 }
 
 /// A fetch as the relay holds it: the attempt it is of and its name, its
@@ -2096,7 +2108,10 @@ async fn serve<R>(
     mut inbox: tokio::sync::mpsc::UnboundedReceiver<Command>,
     commands: tokio::sync::mpsc::UnboundedSender<Command>,
     outbox: tokio::sync::mpsc::UnboundedSender<Zeroizing<Vec<u8>>>,
-    mut write_failed: tokio::sync::oneshot::Receiver<()>,
+    (mut write_failed, written): (
+        tokio::sync::oneshot::Receiver<()>,
+        tokio::sync::oneshot::Receiver<()>,
+    ),
     closed: tokio::sync::watch::Sender<bool>,
     places: std::sync::Arc<tokio::sync::Semaphore>,
 ) where
@@ -2213,20 +2228,36 @@ async fn serve<R>(
             _ = &mut write_failed => break,
         }
     }
-    // No call takes a place again; every call still waiting hears that no
-    // answer will come, and every fetch still open that it has ended.
+    // No call takes a place again.
     places.close();
-    for (_seq, waiting) in std::mem::take(&mut serving.waiting) {
+    drop(buffer);
+    // What was queued before the close, a refused frame's `close` among
+    // them, is written before anything hears the relay closed, whose
+    // hearing may end the runner: the frames' one sender goes, and the
+    // writer writes the rest, or drops it after a failed write, and says so
+    // (`write_frames`). The wait for the service to read is not bounded, as
+    // the control channel's `exit` line's is not (`crate::control::Writer`):
+    // a service that goes away fails the write.
+    let Serving {
+        waiting,
+        owned,
+        outbox,
+        ..
+    } = serving;
+    drop(outbox);
+    let _ = written.await;
+    // Every call still waiting hears that no answer will come, and every
+    // fetch still open that it has ended.
+    for (_seq, waiting) in waiting {
         let _ = waiting.reply.send(None);
     }
-    for (_re, owned) in std::mem::take(&mut serving.owned) {
+    for (_re, owned) in owned {
         owned.shared.with(|inbox| {
             if inbox.end.is_none() {
                 inbox.end = Some(Ended::Closed);
             }
         });
     }
-    drop(buffer);
     let _ = closed.send(true);
     // Commands sent after the close are answered as the closed relay's.
     inbox.close();

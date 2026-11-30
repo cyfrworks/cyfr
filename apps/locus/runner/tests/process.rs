@@ -1003,10 +1003,9 @@ fn a_relay_frame_nested_past_the_depth_bound_closes_the_relay_and_ends_the_runne
     assert_eq!(service.exit(SOON).code(), Some(1));
 }
 
-#[test]
-fn a_frame_the_runner_refuses_is_answered_with_a_close_naming_its_code_and_nothing_after_it() {
-    // The vectors' frames the runner refuses before it reads whose they
-    // are: each is refused on any channel, this job's too.
+/// The vector's frames the runner refuses before it reads whose they are,
+/// each with the code its `close` names.
+fn refused_frames() -> Vec<(String, String)> {
     let v = support::fixture("runner_relay.json");
     let cases: Vec<(String, String)> = v["refusals"]
         .as_array()
@@ -1026,7 +1025,25 @@ fn a_frame_the_runner_refuses_is_answered_with_a_close_naming_its_code_and_nothi
         })
         .collect();
     assert!(cases.len() >= 5, "{cases:?}");
-    for (json, code) in cases {
+    cases
+}
+
+/// The vector's frame without its version, and the code it is refused
+/// with.
+fn without_version() -> (String, String) {
+    refused_frames()
+        .into_iter()
+        .find(|(json, _code)| {
+            serde_json::from_str::<Value>(json).is_ok_and(|frame| frame.get("v").is_none())
+        })
+        .expect("a frame without its version")
+}
+
+#[test]
+fn a_frame_the_runner_refuses_is_answered_with_a_close_naming_its_code_and_nothing_after_it() {
+    // The vectors' frames the runner refuses before it reads whose they
+    // are: each is refused on any channel, this job's too.
+    for (json, code) in refused_frames() {
         let mut service = Service::start();
         let job = guest(&test_wasm("echo"), "{}");
         let frame = json.clone().into_bytes();
@@ -1061,6 +1078,123 @@ fn a_frame_the_runner_refuses_is_answered_with_a_close_naming_its_code_and_nothi
             &frames[at + 1..]
         );
     }
+}
+
+#[tokio::test]
+async fn a_refused_frames_close_is_written_before_anything_hears_the_relay_closed_however_late_the_service_reads()
+ {
+    // The runner ends on hearing its relay closed, through `closed` or a
+    // call answered none: the close a refused frame is answered with is
+    // written before either. The service reads nothing more until the
+    // relay has closed its places, through a pipe of one byte, so the
+    // relay's writer is held in its first frame, a call the service never
+    // answers. Every place is held, so the relay closing its places is a
+    // waiter's answer, none; the relay does that first as it closes, and
+    // this runtime runs one task at a time.
+    use cyfr_runner::host::{Op, Post as _};
+    use cyfr_runner::relay::{MAX_CALLS, Relay};
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+    let attempt = "att_read-late";
+    let (json, code) = without_version();
+    let (ours, theirs) = tokio::io::duplex(1);
+    let (reader, writer) = tokio::io::split(theirs);
+    let relay = Relay::start(reader, writer);
+    relay.bind(attempt).await.expect("bound");
+    let (mut service_reads, mut service_writes) = tokio::io::split(ours);
+    let op = Op::named("renew").expect("a callback");
+    let mut held = Vec::new();
+    for _ in 1..MAX_CALLS {
+        held.push(relay.poster(attempt).place(op).await.expect("a place"));
+    }
+    let mut poster = relay.poster(attempt);
+    let place = poster.place(op).await.expect("a place");
+    let mut call = Box::pin(poster.post(op, "v1 header".to_owned(), b"body".to_vec(), place));
+    // The call's frame's first byte: the call is queued, its writer held.
+    let mut wire = vec![0u8; 1];
+    service_reads
+        .read_exact(&mut wire)
+        .await
+        .expect("the call's first byte");
+    let mut frame = u32::try_from(json.len())
+        .expect("small")
+        .to_be_bytes()
+        .to_vec();
+    frame.extend_from_slice(json.as_bytes());
+    service_writes.write_all(&frame).await.expect("the frame");
+    assert!(
+        relay.poster(attempt).place(op).await.is_none(),
+        "a place past every place held"
+    );
+    let answered = tokio::select! {
+        biased;
+        answer = &mut call => Some(answer),
+        () = std::future::ready(()) => None,
+    };
+    assert_eq!(
+        answered, None,
+        "the call heard the relay closed before its close was written"
+    );
+    let said = tokio::select! {
+        biased;
+        () = relay.closed() => true,
+        () = std::future::ready(()) => false,
+    };
+    assert!(
+        !said,
+        "the relay said it closed before its close was written"
+    );
+    // The service reads: the call, then the close; then the relay closes.
+    let mut frames = Vec::new();
+    loop {
+        while wire.len() >= 4 {
+            let length = u32::from_be_bytes(wire[..4].try_into().expect("four")) as usize;
+            if wire.len() < 4 + length {
+                break;
+            }
+            let frame: Value = serde_json::from_slice(&wire[4..4 + length]).expect("a frame");
+            frames.push(frame);
+            wire.drain(..4 + length);
+        }
+        if frames.len() == 2 {
+            break;
+        }
+        let mut piece = [0u8; 256];
+        let read = service_reads.read(&mut piece).await.expect("the wire");
+        assert!(read > 0, "the wire ended after {frames:?}");
+        wire.extend_from_slice(&piece[..read]);
+    }
+    relay.closed().await;
+    assert_eq!(call.await, None);
+    assert_eq!(frames[0]["kind"], "host_call", "{frames:?}");
+    assert_eq!(
+        frames[1],
+        json!({"v": 1, "attempt": attempt, "seq": 1, "kind": "close", "reason": code})
+    );
+    assert!(wire.is_empty(), "{} bytes after the close", wire.len());
+    drop(held);
+}
+
+#[test]
+fn a_service_that_sends_a_refused_frame_and_goes_away_unread_does_not_hold_the_runners_end() {
+    // The runner's close is written to no one: the write fails, the relay
+    // says it closed, and the runner ends as it does after a close
+    // written.
+    let (json, _code) = without_version();
+    let mut service = Service::start();
+    let job = guest(&test_wasm("echo"), "{}");
+    let frame = json.into_bytes();
+    service.assign(
+        &job,
+        Box::new(move |call, job| match call.op.as_str() {
+            "fetch_artifact" => Reply::FrameThenGone(frame.clone()),
+            _ => standard(call, job),
+        }),
+    );
+    assert_eq!(
+        service.frame(SOON),
+        json!({"v": 1, "type": "exit", "runner": support::RUNNER, "open": [job.attempt]})
+    );
+    assert_eq!(service.exit(SOON).code(), Some(1));
 }
 
 #[test]
