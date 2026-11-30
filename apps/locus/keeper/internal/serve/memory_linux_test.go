@@ -198,7 +198,7 @@ wait`, k.helper)
 	}
 	// The kill is counted once, at the hostile spawn's release, in the
 	// counter of the two spawns' places, which no reading made.
-	k.s.handle(k.c, parsed(t, `{"v":9,"type":"report","id":"rp","after":0}`))
+	k.s.handle(k.c, parsed(t, `{"v":10,"type":"report","id":"rp","after":0}`))
 	report, _ := k.reply(t)["report"].(map[string]any)
 	counters, _ := report["counters"].([]any)
 	if len(counters) != 1 {
@@ -260,7 +260,7 @@ func TestAnExitForAnotherReasonIsNotAMemoryEnd(t *testing.T) {
 func (k *keeper) measure(t *testing.T, place string) map[string]any {
 	t.Helper()
 	id := "measure-" + place
-	k.s.handle(k.c, parsed(t, `{"v":9,"type":"measure","id":"`+id+`","place":"`+place+`"}`))
+	k.s.handle(k.c, parsed(t, `{"v":10,"type":"measure","id":"`+id+`","place":"`+place+`"}`))
 	m := k.reply(t)
 	if _, named := m["spawn_id"]; named || m["id"] != id {
 		t.Fatalf("measuring %s answered %v", place, m)
@@ -662,7 +662,7 @@ func TestARetirementWithoutAnExitCountsItsKillAtTheRelease(t *testing.T) {
 	for _, kept := range []bool{false, true} {
 		t.Run(fmt.Sprintf("kept %t", kept), func(t *testing.T) {
 			k, sp, _ := killedAtItsCap(t, kept)
-			k.s.handle(k.c, parsed(t, fmt.Sprintf(`{"v":9,"type":"place","id":"pk","kind":%q,"athanor":"ath_k"}`, k.kind())))
+			k.s.handle(k.c, parsed(t, fmt.Sprintf(`{"v":10,"type":"place","id":"pk","kind":%q,"athanor":"ath_k"}`, k.kind())))
 			if placed := k.reply(t); placed["type"] != protocol.TypePlaced {
 				t.Fatalf("the place: %v", placed)
 			}
@@ -676,7 +676,7 @@ func TestARetirementWithoutAnExitCountsItsKillAtTheRelease(t *testing.T) {
 			if told := k.toldSoFar(t); len(told) != 0 {
 				t.Fatalf("a retirement without notice told %v", told)
 			}
-			k.s.handle(k.c, parsed(t, `{"v":9,"type":"report","id":"rp","after":0}`))
+			k.s.handle(k.c, parsed(t, `{"v":10,"type":"report","id":"rp","after":0}`))
 			report, _ := k.reply(t)["report"].(map[string]any)
 			counters, _ := report["counters"].([]any)
 			if len(counters) != 1 {

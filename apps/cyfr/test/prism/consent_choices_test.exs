@@ -164,23 +164,23 @@ defmodule Prism.ConsentChoicesTest do
 
   property "the choices a walk's decisions reconstruct to serialize to those decisions" do
     check all({plan, choices, label, subset} <- walk()) do
-      decisions = ConsentChoices.decisions(@ref, label, subset, choices)
+      decisions = ConsentChoices.decisions(@ref, label, subset, choices, %{})
       reconstructed = ConsentChoices.choices_of(decisions, plan)
 
-      assert ConsentChoices.decisions(@ref, label, subset, reconstructed) == decisions
+      assert ConsentChoices.decisions(@ref, label, subset, reconstructed, %{}) == decisions
     end
   end
 
   property "a walk drawn again from the choices the sheet held serializes as it did" do
     check all({plan, choices, label, subset} <- walk()) do
-      decisions = ConsentChoices.decisions(@ref, label, subset, choices)
+      decisions = ConsentChoices.decisions(@ref, label, subset, choices, %{})
 
       again =
         decisions
         |> ConsentChoices.choices_of(plan)
         |> ConsentChoices.held_choices(choices, plan, @now)
 
-      assert ConsentChoices.decisions(@ref, label, subset, again) == decisions
+      assert ConsentChoices.decisions(@ref, label, subset, again, %{}) == decisions
 
       # Every choice the sheet held is held again: the decided ones as
       # decided, an until-lifetime by the button that made it.
@@ -190,7 +190,7 @@ defmodule Prism.ConsentChoicesTest do
 
   property "every decision names exactly one binding's entry and its lifetime" do
     check all({_plan, choices, label, subset} <- walk()) do
-      decisions = ConsentChoices.decisions(@ref, label, subset, choices)
+      decisions = ConsentChoices.decisions(@ref, label, subset, choices, %{})
 
       assert decisions["ref"] == @ref
       assert Map.keys(decisions) -- ~w(ref bindings selections label subset) == []
@@ -251,7 +251,7 @@ defmodule Prism.ConsentChoicesTest do
       }
     }
 
-    assert ConsentChoices.decisions(@ref, nil, %{}, choices) == %{
+    assert ConsentChoices.decisions(@ref, nil, %{}, choices, %{}) == %{
              "ref" => @ref,
              "bindings" => [
                %{
@@ -345,9 +345,13 @@ defmodule Prism.ConsentChoicesTest do
     assert ConsentChoices.initial_choices(plan, @now) == %{{:need, "key_1", nil} => standing}
 
     decisions =
-      ConsentChoices.decisions(@ref, nil, %{}, %{
-        {:need, "key_1", nil} => standing
-      })
+      ConsentChoices.decisions(
+        @ref,
+        nil,
+        %{},
+        %{{:need, "key_1", nil} => standing},
+        %{}
+      )
 
     assert decisions["bindings"] == [
              %{"need" => "key_1", "share_id" => "shr_c1", "lifetime" => %{"kind" => "standing"}}
@@ -487,7 +491,8 @@ defmodule Prism.ConsentChoicesTest do
                @ref,
                nil,
                %{},
-               ConsentChoices.initial_choices(plan, now)
+               ConsentChoices.initial_choices(plan, now),
+               %{}
              )["bindings"] == []
     end
   end
@@ -538,7 +543,7 @@ defmodule Prism.ConsentChoicesTest do
       assert %{fields: %{"ORG" => "ORG"}, unmapped: ["KEY"]} = opened[slot]
     end
 
-    decisions = fn choices -> ConsentChoices.decisions(@ref, nil, %{}, choices) end
+    decisions = fn choices -> ConsentChoices.decisions(@ref, nil, %{}, choices, %{}) end
 
     assert decisions.(opened)["bindings"] == []
     refute Map.has_key?(decisions.(opened), "selections")
@@ -608,7 +613,7 @@ defmodule Prism.ConsentChoicesTest do
     choices = ConsentChoices.initial_choices(plan, @now)
     refute Map.has_key?(choices[{:need, "key_1", nil}], :unmapped)
 
-    assert ConsentChoices.decisions(@ref, nil, %{}, choices)["bindings"] == [
+    assert ConsentChoices.decisions(@ref, nil, %{}, choices, %{})["bindings"] == [
              %{
                "need" => "key_1",
                "entry_id" => "vlt_m",
@@ -628,7 +633,8 @@ defmodule Prism.ConsentChoicesTest do
                @ref,
                nil,
                %{},
-               ConsentChoices.initial_choices(automatic, @now)
+               ConsentChoices.initial_choices(automatic, @now),
+               %{}
              )["bindings"]
 
     # A held map naming a field the entry no longer holds asks again, the
@@ -647,12 +653,12 @@ defmodule Prism.ConsentChoicesTest do
     assert %{fields: %{"ORG" => "secret"}, unmapped: ["KEY"]} =
              choices[{:need, "key_1", nil}]
 
-    assert ConsentChoices.decisions(@ref, nil, %{}, choices)["bindings"] == []
+    assert ConsentChoices.decisions(@ref, nil, %{}, choices, %{})["bindings"] == []
 
     # The walk the grant opens with holds it still, to be asked.
     opened =
       @ref
-      |> ConsentChoices.decisions(nil, %{}, choices)
+      |> ConsentChoices.decisions(nil, %{}, choices, %{})
       |> ConsentChoices.choices_of(stale)
       |> ConsentChoices.held_choices(nil, stale, @now)
 
@@ -689,14 +695,14 @@ defmodule Prism.ConsentChoicesTest do
     slot = {:need, "key_1", nil}
 
     assert %{fields: %{"ORG" => "secret"}, unmapped: ["KEY"]} = choices[slot]
-    assert ConsentChoices.decisions(@ref, nil, %{}, choices)["bindings"] == []
+    assert ConsentChoices.decisions(@ref, nil, %{}, choices, %{})["bindings"] == []
 
     # Answered, the valid answer the head held is still sent beside it.
     assert {:ok, answered} = ConsentChoices.answer_map(choices, plan, slot, "KEY", "KEY")
     refute ConsentChoices.map_pending?(answered[slot])
 
     assert [%{"fields" => %{"KEY" => "KEY", "ORG" => "secret"}}] =
-             ConsentChoices.decisions(@ref, nil, %{}, answered)["bindings"]
+             ConsentChoices.decisions(@ref, nil, %{}, answered, %{})["bindings"]
   end
 
   # ---------------------------------------------------------------------------

@@ -13,14 +13,14 @@ defmodule Prima.KeeperProtocol do
   ## Lines
 
   A request or a reply is one JSON object on one line, ending in `\\n`,
-  carrying `"v": 9` and a `type`, at most `max_line_bytes/0` bytes before
+  carrying `"v": 10` and a `type`, at most `max_line_bytes/0` bytes before
   its newline. A client sends `place`, `drop`, `assign`, `spawn`,
   `signal`, `resize`, `release`, `measure`, `pool`, `home_make`,
-  `home_measure`, `home_reset`, `home_retire`, `home_list`, `packs_hold`,
-  `packs_put` and `report`; the keeper answers `placed`, `assigned`,
-  `spawned`, `error`, `exited`, `released`, `measured`, `pool`,
-  `home_made`, `home_measured`, `home_retired`, `homes`, `packs` and
-  `reported`, and sends `give_way` of its own.
+  `home_measure`, `home_reset`, `home_retire`, `home_list`, `disk_remove`,
+  `packs_hold`, `packs_put` and `report`; the keeper answers `placed`,
+  `assigned`, `spawned`, `error`, `exited`, `released`, `measured`, `pool`,
+  `home_made`, `home_measured`, `home_retired`, `homes`, `disk`, `packs`
+  and `reported`, and sends `give_way` of its own.
 
   `encode/1` writes a request's members in name order, `v` and `type`
   among them, and refuses by raising `ArgumentError` what the keeper
@@ -165,7 +165,12 @@ defmodule Prima.KeeperProtocol do
   carries `id` and an optional `after`, a home's id, and is answered
   `homes`: the `ids` of the homes the disks hold after it in byte order,
   one page, with `next`, its last id, when more follow, for the next
-  `home_list` to name as its `after`. A keeper with no kept homes refuses
+  `home_list` to name as its `after`. `disk_remove` carries exactly `id`
+  and `athanor` and removes that athanor's disk whole, which the keeper's
+  own record finds: it is answered `disk` with `state` `removed` once the
+  disk, its record and its uid are gone or there was none, and `removing`
+  where the person's work, their VM among it, had not ended within its
+  bound and the keeper finishes the removal itself. A keeper with no kept homes refuses
   every home request and kept spawn `unavailable`. The keeper runs a kept
   spawn under its disk's uid in its home, with the disk's work folder at
   `/work` and no other home in sight, refuses one naming a home no disk
@@ -228,7 +233,7 @@ defmodule Prima.KeeperProtocol do
 
   alias Prima.RunnerControl
 
-  @version 9
+  @version 10
   # The keeper spells these as frame.MaxPayload and protocol.MaxLineBytes;
   # the vectors' `bounds` pin both sides to the same numbers.
   @max_frame_bytes 65_536
@@ -288,6 +293,7 @@ defmodule Prima.KeeperProtocol do
   @lifetime ~r/\A[A-Za-z0-9._:-]{1,128}\z/
   @digest ~r/\Asha256:[0-9a-f]{64}\z/
   @packs_states %{"held" => :held, "missing" => :missing, "taken" => :taken}
+  @disk_states %{"removed" => :removed, "removing" => :removing}
 
   # Every request type, its wire name and its members: required or not.
   @requests %{
@@ -332,6 +338,7 @@ defmodule Prima.KeeperProtocol do
     home_reset: {"home_reset", [id: :required, home: :required]},
     home_retire: {"home_retire", [id: :required, home: :required]},
     home_list: {"home_list", [id: :required, after: :optional]},
+    disk_remove: {"disk_remove", [id: :required, athanor: :required]},
     report: {"report", [id: :required, after: :required]},
     packs_hold:
       {"packs_hold", [id: :required, athanor: :required, lifetime: :required, digest: :required]},
@@ -383,6 +390,7 @@ defmodule Prima.KeeperProtocol do
     "home_measured" => {:home_measured, [id: :id, bytes: :measured_bytes]},
     "home_retired" => {:home_retired, [id: :id]},
     "homes" => {:homes, [id: :id, ids: :home_ids, next: :home_id]},
+    "disk" => {:disk, [id: :id, state: :disk_state]},
     "packs" => {:packs, [id: :id, state: :packs_state]},
     "reported" => {:reported, [id: :id, report: :report]}
   }
@@ -416,7 +424,8 @@ defmodule Prima.KeeperProtocol do
   `home` carried exactly when `home_mode` is `"kept"`, and `home_max_bytes`
   only then. A home request carries `id` and `home`, and a `home_make`
   its `athanor` too; a `home_list`, `id`
-  and an optional `after`; a `report`, `id` and `after`, a rev.
+  and an optional `after`; a `disk_remove`, `id` and `athanor`; a
+  `report`, `id` and `after`, a rev.
   """
   @type request ::
           %{
@@ -469,6 +478,7 @@ defmodule Prima.KeeperProtocol do
               required(:id) => String.t(),
               optional(:after) => String.t()
             }
+          | %{type: :disk_remove, id: String.t(), athanor: String.t()}
           | %{type: :report, id: String.t(), after: non_neg_integer()}
           | %{
               type: :packs_hold,
@@ -545,6 +555,7 @@ defmodule Prima.KeeperProtocol do
           | {:home_measured, id :: String.t(), bytes :: non_neg_integer()}
           | {:home_retired, id :: String.t()}
           | {:homes, id :: String.t(), ids :: [String.t()], next :: String.t() | nil}
+          | {:disk, id :: String.t(), :removed | :removing}
           | {:packs, id :: String.t(), :held | :missing | :taken}
           | {:reported, id :: String.t(), Prima.LocusPool.report()}
 
@@ -856,7 +867,7 @@ defmodule Prima.KeeperProtocol do
     do: {"kind", kind}
 
   defp write(type, {:athanor, athanor})
-       when type in [:place, :assign, :home_make | @packs_requests],
+       when type in [:place, :assign, :home_make, :disk_remove | @packs_requests],
        do: {"athanor", matching!(RunnerControl.athanor_id_pattern(), "athanor", athanor)}
 
   defp write(type, {:subject, subject}) when type in [:place, :assign],
@@ -1140,6 +1151,12 @@ defmodule Prima.KeeperProtocol do
   defp read(:packs_state, name, value) when is_binary(value),
     do: {:error, {:invalid_field, name}}
 
+  defp read(:disk_state, _name, value) when is_map_key(@disk_states, value),
+    do: {:ok, Map.fetch!(@disk_states, value)}
+
+  defp read(:disk_state, name, value) when is_binary(value),
+    do: {:error, {:invalid_field, name}}
+
   defp read(:kind, _name, value) when value in @kinds, do: {:ok, value}
   defp read(:kind, name, value) when is_binary(value), do: {:error, {:invalid_field, name}}
 
@@ -1196,6 +1213,7 @@ defmodule Prima.KeeperProtocol do
   defp reply(:home_retired, %{id: id}), do: {:ok, {:home_retired, id}}
 
   defp reply(:homes, %{id: id, ids: ids, next: next}), do: {:ok, {:homes, id, ids, next}}
+  defp reply(:disk, %{id: id, state: state}), do: {:ok, {:disk, id, state}}
   defp reply(:packs, %{id: id, state: state}), do: {:ok, {:packs, id, state}}
   defp reply(:reported, %{id: id, report: report}), do: {:ok, {:reported, id, report}}
 end

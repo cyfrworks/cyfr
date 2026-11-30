@@ -32,8 +32,9 @@ defmodule Locus.Launcher do
   the home's sessions and empties it; `c:home_retire/2` ends them and
   removes the home; neither touches the disk's other homes, its work
   folder or its uid; `c:home_list/1` answers the id of every home the
-  disks hold. Each acts as a helper under the disk's uid, since nothing
-  else can read a disk. A launcher with no kept-homes root refuses each,
+  disks hold; `c:disk_remove/2` removes an athanor's disk whole. Each acts
+  as a helper under the disk's uid, since nothing else can read a disk.
+  A launcher with no kept-homes root refuses each,
   and a spawn naming a home, `{:refused, "unavailable"}`. The process that called it is the process's
   owner: every event of the process reaches it as
   `{launcher_module, handle.ref, event}` (`t:event/0`), in order, until
@@ -233,6 +234,15 @@ defmodule Locus.Launcher do
   @callback home_retire(GenServer.server() | keyword(), String.t()) :: :ok | {:error, error()}
 
   @doc """
+  Remove the disk of the athanor whole, every home on it, its work folder,
+  the person's packs and its uid: `:removed` once that is gone or there was
+  no disk, `:removing` where the person's work, their VM among it, had not
+  ended within its bound and the launcher finishes the removal itself.
+  """
+  @callback disk_remove(GenServer.server() | keyword(), athanor :: String.t()) ::
+              {:ok, :removed | :removing} | {:error, error()}
+
+  @doc """
   Hold the person's pack generation of a set digest for a start's
   lifetime: `:held` when the launcher holds it complete, `:missing` when
   it does not (`Prima.KeeperProtocol`, "Packs").
@@ -278,5 +288,6 @@ defmodule Locus.Launcher do
                       home_measure: 2,
                       home_reset: 2,
                       home_retire: 2,
-                      home_list: 1
+                      home_list: 1,
+                      disk_remove: 2
 end

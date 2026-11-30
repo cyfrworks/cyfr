@@ -403,10 +403,12 @@ defmodule Prism.ConsentChoices do
   (`fields`; a lending profile's label never sends one), each edge's
   default first and then its named accounts under their names, and the
   label and narrowing when there are any, as
-  `profile.preview` and `profile.commit` take them.
+  `profile.preview` and `profile.commit` take them. On a re-grant they
+  carry `held`, the plan's `head_decisions`: what the head decided that
+  the walk offers no choice of, so the grant renews it as it was.
   """
-  @spec decisions(String.t(), String.t() | nil, map(), %{slot() => choice()}) :: map()
-  def decisions(ref, label, subset, choices) do
+  @spec decisions(String.t(), String.t() | nil, map(), %{slot() => choice()}, map()) :: map()
+  def decisions(ref, label, subset, choices, held) do
     # A binding whose lifetime or field map the person has yet to choose is
     # no decision, nor an account with no entry chosen or no name it can
     # carry.
@@ -428,7 +430,8 @@ defmodule Prism.ConsentChoices do
         for {{:account, {:dep, from, dep}, _ref}, choice} <- accounts,
             do: Map.put(selection(from, dep, choice), "name", choice.name)
 
-    %{"ref" => ref, "bindings" => bindings}
+    held
+    |> Map.merge(%{"ref" => ref, "bindings" => bindings})
     |> then(&if selections == [], do: &1, else: Map.put(&1, "selections", selections))
     |> Prima.MapUtil.put_present("label", label)
     |> then(&if subset == %{}, do: &1, else: Map.put(&1, "subset", subset))

@@ -3,7 +3,7 @@
 
 // Package protocol defines the messages between `cyfr-locus serve` and its
 // clients, one role process each, over each one's inherited socket (fd 3):
-// one JSON object per line, each carrying `"v": 9` and a `type`.
+// one JSON object per line, each carrying `"v": 10` and a `type`.
 //
 // Each role's channel is its own. A request names only what is its role's:
 // a pool another role draws from is unknown (CodeUnknownPool), a spawn
@@ -15,42 +15,44 @@
 //
 // Client to keeper:
 //
-//	{"v":9,"type":"place","id":…,"kind":…,"athanor":…,"subject":…,"athanor_max_bytes":…}
-//	{"v":9,"type":"drop","place":…}
-//	{"v":9,"type":"assign","id":…,"place":…,"kind":…,"athanor":…,"subject":…}
-//	{"v":9,"type":"spawn","id":…,"place":…,"pool":…,"argv":[…],"env":{…},"rlimits":{…},"control":true,"attach":{"path":…,"token":…},"home_mode":"kept","home":…,"home_max_bytes":…,"pty":{"rows":…,"cols":…},"hosts":[…],"packs":{"athanor":…,"digest":…}}
-//	{"v":9,"type":"signal","spawn_id":…,"sig":"SIGTERM"}
-//	{"v":9,"type":"resize","spawn_id":…,"rows":…,"cols":…}
-//	{"v":9,"type":"release","spawn_id":…,"grace_ms":…}
-//	{"v":9,"type":"measure","id":…,"place":…}
-//	{"v":9,"type":"pool","id":…,"pool":…}
-//	{"v":9,"type":"home_make","id":…,"home":…,"athanor":…}
-//	{"v":9,"type":"home_measure","id":…,"home":…}
-//	{"v":9,"type":"home_reset","id":…,"home":…}
-//	{"v":9,"type":"home_retire","id":…,"home":…}
-//	{"v":9,"type":"home_list","id":…,"after":…}
-//	{"v":9,"type":"report","id":…,"after":…}
-//	{"v":9,"type":"packs_hold","id":…,"athanor":…,"lifetime":…,"digest":…}
-//	{"v":9,"type":"packs_put","id":…,"athanor":…,"lifetime":…,"digest":…,"seq":…,"last":…,"data":…}
+//	{"v":10,"type":"place","id":…,"kind":…,"athanor":…,"subject":…,"athanor_max_bytes":…}
+//	{"v":10,"type":"drop","place":…}
+//	{"v":10,"type":"assign","id":…,"place":…,"kind":…,"athanor":…,"subject":…}
+//	{"v":10,"type":"spawn","id":…,"place":…,"pool":…,"argv":[…],"env":{…},"rlimits":{…},"control":true,"attach":{"path":…,"token":…},"home_mode":"kept","home":…,"home_max_bytes":…,"pty":{"rows":…,"cols":…},"hosts":[…],"packs":{"athanor":…,"digest":…}}
+//	{"v":10,"type":"signal","spawn_id":…,"sig":"SIGTERM"}
+//	{"v":10,"type":"resize","spawn_id":…,"rows":…,"cols":…}
+//	{"v":10,"type":"release","spawn_id":…,"grace_ms":…}
+//	{"v":10,"type":"measure","id":…,"place":…}
+//	{"v":10,"type":"pool","id":…,"pool":…}
+//	{"v":10,"type":"home_make","id":…,"home":…,"athanor":…}
+//	{"v":10,"type":"home_measure","id":…,"home":…}
+//	{"v":10,"type":"home_reset","id":…,"home":…}
+//	{"v":10,"type":"home_retire","id":…,"home":…}
+//	{"v":10,"type":"home_list","id":…,"after":…}
+//	{"v":10,"type":"disk_remove","id":…,"athanor":…}
+//	{"v":10,"type":"report","id":…,"after":…}
+//	{"v":10,"type":"packs_hold","id":…,"athanor":…,"lifetime":…,"digest":…}
+//	{"v":10,"type":"packs_put","id":…,"athanor":…,"lifetime":…,"digest":…,"seq":…,"last":…,"data":…}
 //
 // Keeper to client:
 //
-//	{"v":9,"type":"placed","id":…,"memory_bytes":…}
-//	{"v":9,"type":"assigned","id":…}
-//	{"v":9,"type":"spawned","id":…,"spawn_id":…,"uid":…,"pid":…}
-//	{"v":9,"type":"error","id":…,"spawn_id":…,"code":…}   (id or spawn_id names the request; a spawn refused once made carries both)
-//	{"v":9,"type":"error","id":…,"code":"no_memory","held":{"need":…,"free":…,"mine":[{"kind":…,"subject":…,"bytes":…}],"others_bytes":…}}
-//	{"v":9,"type":"give_way","place":…}
-//	{"v":9,"type":"exited","spawn_id":…,"code":…,"signal":…,"memory":null | "cap" | "machine" | "either"}
-//	{"v":9,"type":"measured","id":…,"kind":…,"athanor":…,"subject":…,"bytes":…,"lesser":…,"age_ms":…}
-//	{"v":9,"type":"released","spawn_id":…}
-//	{"v":9,"type":"pool","id":…,"pool":…,"size":…,"free":…,"quarantined":…}
-//	{"v":9,"type":"home_made","id":…,"uid":…}
-//	{"v":9,"type":"home_measured","id":…,"bytes":…}
-//	{"v":9,"type":"home_retired","id":…}
-//	{"v":9,"type":"homes","id":…,"ids":[…],"next":…}
-//	{"v":9,"type":"reported","id":…,"report":{"boot":…,"budget":…,"work":…,"floor":…,"used":…,"counters":[…],"next":…}}
-//	{"v":9,"type":"packs","id":…,"state":"held" | "missing" | "taken"}
+//	{"v":10,"type":"placed","id":…,"memory_bytes":…}
+//	{"v":10,"type":"assigned","id":…}
+//	{"v":10,"type":"spawned","id":…,"spawn_id":…,"uid":…,"pid":…}
+//	{"v":10,"type":"error","id":…,"spawn_id":…,"code":…}   (id or spawn_id names the request; a spawn refused once made carries both)
+//	{"v":10,"type":"error","id":…,"code":"no_memory","held":{"need":…,"free":…,"mine":[{"kind":…,"subject":…,"bytes":…}],"others_bytes":…}}
+//	{"v":10,"type":"give_way","place":…}
+//	{"v":10,"type":"exited","spawn_id":…,"code":…,"signal":…,"memory":null | "cap" | "machine" | "either"}
+//	{"v":10,"type":"measured","id":…,"kind":…,"athanor":…,"subject":…,"bytes":…,"lesser":…,"age_ms":…}
+//	{"v":10,"type":"released","spawn_id":…}
+//	{"v":10,"type":"pool","id":…,"pool":…,"size":…,"free":…,"quarantined":…}
+//	{"v":10,"type":"home_made","id":…,"uid":…}
+//	{"v":10,"type":"home_measured","id":…,"bytes":…}
+//	{"v":10,"type":"home_retired","id":…}
+//	{"v":10,"type":"homes","id":…,"ids":[…],"next":…}
+//	{"v":10,"type":"disk","id":…,"state":"removed" | "removing"}
+//	{"v":10,"type":"reported","id":…,"report":{"boot":…,"budget":…,"work":…,"floor":…,"used":…,"counters":[…],"next":…}}
+//	{"v":10,"type":"packs","id":…,"state":"held" | "missing" | "taken"}
 //
 // A place follows one piece of work from before its preparation to its
 // release. The client names it with an `id` of its own minted before any
@@ -251,6 +253,44 @@
 // MaxHomeListIDs of them, with `next`, the last of them, when more follow,
 // which the next `home_list` names as its `after`.
 //
+// A `disk_remove` removes the disk of its `athanor` whole: every home on it,
+// its work folder or its image, the keeper's copy of the person's packs,
+// its record and with it its uid. Only this request begins a removal. The
+// keeper marks the disk's record as being removed before anything else; a
+// person with no disk gets a record of no disk for the mark (form `none`,
+// no uid and no home, which nothing makes a disk of), so the person's packs
+// and sessions go by the same steps and a removal is always durable. From
+// the mark on, as the keeper's index takes the marked record (a write that
+// failed after putting it in place is read back), it refuses as
+// CodeUnavailable every session place of the athanor, every spawn of the
+// person, a home request on the disk and every packs request of the
+// person, each part of a put under way among them. A start of the person counts from its spawn's
+// claim of its place: one claimed before the mark is waited for, and reads
+// the mark again where it would be held and where it would set the
+// person's VM, ending what it made and refused CodeUnavailable. The keeper
+// waits, without a bound of its own, for every home request and kept start
+// that found the disk before the mark under its home's lock (a kept start
+// booting the person's VM holds it as long as its boot); then it ends
+// every session of the person, kills their VM, its disk being removed
+// next, and waits for every VM of theirs to be released and every start
+// of theirs to end; then it removes the folder or image as the disk's uid,
+// every process of the uid with it, the packs, and the record last, after
+// which the uid is drawn for another disk. It answers `disk` with `state`
+// DiskRemoved once all of that is gone, or there was nothing of the
+// person's, and DiskRemoving when the person's work had not ended within
+// its bound, the close's own, which begins after that wait: a VM of theirs
+// not released, a session or a start of theirs not ended, or a session
+// still holding their packs. The mark stays then, and the keeper finishes
+// the removal as each of those ends, or at its own next start, as it
+// finishes every marked disk at its start, wherever a keeper killed part
+// way left it. A VM whose end left something it could not clear is
+// released only at the keeper's next start: until then its person's image
+// or folder, marked record, packs and uid, and the VM's charge, stay, and
+// each ask waits the bound again and answers DiskRemoving. A step that
+// fails is refused CodeInternal and leaves the mark. Asked again, it
+// answers as the disk then stands. It names no path or uid, and only the
+// keeper's own record finds the disk.
+//
 // A spawn's `hosts` names the only hosts its command may reach beyond
 // the resolver and the deployment's private hosts: 1..MaxHosts distinct
 // exact hostnames (ValidHost: lowercase, no wildcard, scheme, port or
@@ -318,7 +358,7 @@ import (
 )
 
 // Version is the protocol version every message carries as `v`.
-const Version = 9
+const Version = 10
 
 // A place's kinds: a runner at rest and one given a run, a build, and a
 // program's and a terminal's session.
@@ -377,6 +417,7 @@ const (
 	TypeHomeReset    = "home_reset"
 	TypeHomeRetire   = "home_retire"
 	TypeHomeList     = "home_list"
+	TypeDiskRemove   = "disk_remove"
 	TypeSpawned      = "spawned"
 	TypeError        = "error"
 	TypeExited       = "exited"
@@ -386,6 +427,7 @@ const (
 	TypeHomeMeasured = "home_measured"
 	TypeHomeRetired  = "home_retired"
 	TypeHomes        = "homes"
+	TypeDisk         = "disk"
 	TypeReport       = "report"
 	TypeReported     = "reported"
 	TypePacksHold    = "packs_hold"
@@ -408,6 +450,14 @@ const (
 	PacksHeld    = "held"
 	PacksMissing = "missing"
 	PacksTaken   = "taken"
+)
+
+// A `disk` reply's states: the disk, its record and its uid are gone, or
+// the person's work had not ended within its bound and the keeper finishes
+// the removal by itself.
+const (
+	DiskRemoved  = "removed"
+	DiskRemoving = "removing"
 )
 
 // Error codes carried by an `error` reply.
@@ -1007,6 +1057,16 @@ func ParseRequest(line []byte) (*Request, *RequestError) {
 		if req.present["after"] && !home.ValidID(req.After.ID()) {
 			return nil, refuse("after must be a kept home's id")
 		}
+	case TypeDiskRemove:
+		if !req.only("id", "athanor") {
+			return nil, refuse("disk_remove carries only id and athanor")
+		}
+		if !idPattern.MatchString(req.ID) {
+			return nil, refuse("id must match " + idPattern.String())
+		}
+		if !athanorPattern.MatchString(req.Athanor) {
+			return nil, refuse("athanor must match " + athanorPattern.String())
+		}
 	case TypeReport:
 		if !req.only("id", "after") {
 			return nil, refuse("report carries only id and after")
@@ -1556,6 +1616,19 @@ type PacksReply struct {
 // NewPacksReply builds a `packs` reply.
 func NewPacksReply(id, state string) PacksReply {
 	return PacksReply{V: Version, Type: TypePacks, ID: id, State: state}
+}
+
+// DiskReply answers a disk_remove.
+type DiskReply struct {
+	V     int    `json:"v"`
+	Type  string `json:"type"`
+	ID    string `json:"id"`
+	State string `json:"state"`
+}
+
+// NewDiskReply builds a `disk` reply.
+func NewDiskReply(id, state string) DiskReply {
+	return DiskReply{V: Version, Type: TypeDisk, ID: id, State: state}
 }
 
 // Encode renders a reply as one line.

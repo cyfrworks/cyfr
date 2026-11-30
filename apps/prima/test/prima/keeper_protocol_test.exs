@@ -47,6 +47,7 @@ defmodule Prima.KeeperProtocolTest do
     "home_reset" => :home_reset,
     "home_retire" => :home_retire,
     "home_list" => :home_list,
+    "disk_remove" => :disk_remove,
     "packs_hold" => :packs_hold,
     "packs_put" => :packs_put,
     "report" => :report
@@ -143,6 +144,10 @@ defmodule Prima.KeeperProtocolTest do
     "home_list after a path" => "after",
     "home_list after a rev" => "after",
     "home_measure without a home" => "home",
+    "disk_remove without an athanor" => "athanor",
+    "disk_remove naming a home" => "home",
+    "disk_remove naming a path" => "path",
+    "disk_remove naming an athanor of a space" => "athanor",
     "hosts that is empty" => "hosts",
     "hosts with a wildcard" => "hosts",
     "hosts with a scheme" => "hosts",
@@ -443,7 +448,7 @@ defmodule Prima.KeeperProtocolTest do
       end
 
       assert @vectors["home_requests"] |> Enum.map(& &1["type"]) |> Enum.sort() ==
-               ~w(home_list home_list home_make home_measure home_reset home_retire spawn spawn)
+               ~w(disk_remove home_list home_list home_make home_measure home_reset home_retire spawn spawn)
 
       spawns = for %{"type" => "spawn"} = spawn <- @vectors["home_requests"], do: spawn
 
@@ -494,7 +499,7 @@ defmodule Prima.KeeperProtocolTest do
                  {:ok, expected_reply(vector)}
       end
 
-      assert KeeperProtocol.decode_reply(~s({"v":9,"type":"packs","id":"1","state":"gone"})) ==
+      assert KeeperProtocol.decode_reply(~s({"v":10,"type":"packs","id":"1","state":"gone"})) ==
                {:error, {:invalid_field, "state"}}
     end
 
@@ -564,11 +569,12 @@ defmodule Prima.KeeperProtocolTest do
       end
 
       assert @vectors["home_replies"] |> Enum.map(& &1["type"]) |> Enum.sort() ==
-               ~w(error error error error home_made home_made home_measured home_measured home_retired homes homes)
+               ~w(disk disk error error error error error home_made home_made home_measured home_measured home_retired homes homes)
 
       assert @vectors["home_replies"]
              |> Enum.filter(&(&1["type"] == "error"))
-             |> Enum.map(& &1["code"]) == ~w(home_over_cap uid_busy home_absent unavailable)
+             |> Enum.map(& &1["code"]) ==
+               ~w(home_over_cap uid_busy home_absent unavailable internal)
     end
 
     test "a home made on one athanor's disk and asked again for another is refused bad_request" do
@@ -634,6 +640,9 @@ defmodule Prima.KeeperProtocolTest do
 
   defp expected_reply(%{"type" => "homes"} = r),
     do: {:homes, r["id"], r["ids"], r["next"]}
+
+  defp expected_reply(%{"type" => "disk", "state" => state} = r),
+    do: {:disk, r["id"], %{"removed" => :removed, "removing" => :removing}[state]}
 
   defp expected_reply(%{"type" => "reported", "report" => report} = r) do
     {:reported, r["id"],
@@ -828,7 +837,7 @@ defmodule Prima.KeeperProtocolTest do
       resize = %{type: :resize, spawn_id: @spawn_id, rows: 50, cols: 132}
 
       assert line(resize) ==
-               ~s({"cols":132,"rows":50,"spawn_id":"#{@spawn_id}","type":"resize","v":9}\n)
+               ~s({"cols":132,"rows":50,"spawn_id":"#{@spawn_id}","type":"resize","v":10}\n)
 
       for {member, value} <- [
             home_max_bytes: bounds.max_home_bytes + 1,
@@ -853,7 +862,7 @@ defmodule Prima.KeeperProtocolTest do
 
       home = %{type: :home_retire, id: "h", home: "vlt_a"}
 
-      assert line(home) == ~s({"home":"vlt_a","id":"h","type":"home_retire","v":9}\n)
+      assert line(home) == ~s({"home":"vlt_a","id":"h","type":"home_retire","v":10}\n)
       assert line(%{home | type: :home_reset})
       assert refused(%{home | home: "../k"}) =~ ~r/\Ahome /
       assert refused(Map.delete(home, :home)) =~ ~r/\Ahome /
@@ -866,15 +875,15 @@ defmodule Prima.KeeperProtocolTest do
       make = %{type: :home_make, id: "m", home: "vlt_a", athanor: "family@example/a"}
 
       assert line(make) ==
-               ~s({"athanor":"family@example/a","home":"vlt_a","id":"m","type":"home_make","v":9}\n)
+               ~s({"athanor":"family@example/a","home":"vlt_a","id":"m","type":"home_make","v":10}\n)
 
       assert refused(Map.delete(make, :athanor)) =~ ~r/\Aathanor /
       assert refused(%{make | athanor: "ath one"}) =~ ~r/\Aathanor /
 
-      assert line(%{type: :home_list, id: "l"}) == ~s({"id":"l","type":"home_list","v":9}\n)
+      assert line(%{type: :home_list, id: "l"}) == ~s({"id":"l","type":"home_list","v":10}\n)
 
       assert line(%{type: :home_list, id: "l", after: "vlt_a"}) ==
-               ~s({"after":"vlt_a","id":"l","type":"home_list","v":9}\n)
+               ~s({"after":"vlt_a","id":"l","type":"home_list","v":10}\n)
 
       assert refused(%{type: :home_list, id: "l", after: "../k"}) =~ ~r/\Aafter /
       assert refused(%{type: :home_list, id: "l", home: "vlt_a"}) =~ ~r/\Ahome /
@@ -895,13 +904,13 @@ defmodule Prima.KeeperProtocolTest do
       assert line(spawn_request(%{env: env, control: true})) ==
                ~s({"argv":["true"],"attach":{"path":"/run/a.sock","token":"#{@token}"},) <>
                  ~s("control":true,"env":{"ALPHA":"a","ZED":"z"},"id":"1",) <>
-                 ~s("place":"pl-1","pool":"build","type":"spawn","v":9}\n)
+                 ~s("place":"pl-1","pool":"build","type":"spawn","v":10}\n)
 
       assert line(spawn_request(%{pool: "runner", control: true})) ==
                ~s({"argv":["true"],"attach":{"path":"/run/a.sock","token":"#{@token}"},) <>
                  ~s("control":true,"id":"1",) <>
                  ~s("place":"pl-1",) <>
-                 ~s("pool":"runner","type":"spawn","v":9}\n)
+                 ~s("pool":"runner","type":"spawn","v":10}\n)
 
       # No spawn carries an isolation: a space's reach is its pool's.
       assert Enum.all?(@vectors["valid_requests"], &(not Map.has_key?(&1, "isolation")))
@@ -909,7 +918,7 @@ defmodule Prima.KeeperProtocolTest do
       assert_raise ArgumentError, fn -> line(spawn_request(%{isolation: "netns"})) end
 
       assert line(%{type: :pool, id: "pool-1", pool: "runner"}) ==
-               ~s({"id":"pool-1","pool":"runner","type":"pool","v":9}\n)
+               ~s({"id":"pool-1","pool":"runner","type":"pool","v":10}\n)
     end
   end
 
@@ -923,7 +932,7 @@ defmodule Prima.KeeperProtocolTest do
     end
 
     test "of another version, type or member, or not one object, are refused" do
-      base = %{"v" => 9, "type" => "released", "spawn_id" => @spawn_id}
+      base = %{"v" => 10, "type" => "released", "spawn_id" => @spawn_id}
       decode = &KeeperProtocol.decode_reply(Jason.encode!(&1))
 
       assert decode.(%{base | "v" => 1}) == {:error, :bad_version}
@@ -942,7 +951,7 @@ defmodule Prima.KeeperProtocolTest do
     end
 
     test "a home_measured's bytes is a whole number JSON carries exactly" do
-      measured = %{"v" => 9, "type" => "home_measured", "id" => "h"}
+      measured = %{"v" => 10, "type" => "home_measured", "id" => "h"}
       decode = &KeeperProtocol.decode_reply(Jason.encode!(Map.merge(measured, &1)))
       most = 9_007_199_254_740_991
 
@@ -953,7 +962,7 @@ defmodule Prima.KeeperProtocolTest do
       assert decode.(%{"bytes" => "1"}) == {:error, {:wrong_type, "bytes"}}
       assert decode.(%{}) == {:error, {:missing_field, "bytes"}}
 
-      assert KeeperProtocol.decode_reply(~s({"v":9,"type":"home_made","id":"h","bytes":1})) ==
+      assert KeeperProtocol.decode_reply(~s({"v":10,"type":"home_made","id":"h","bytes":1})) ==
                {:error, {:unknown_field, "bytes"}}
     end
 
@@ -984,7 +993,7 @@ defmodule Prima.KeeperProtocolTest do
     end
 
     test "a spawned without its uid or pid is refused" do
-      spawned = %{"v" => 9, "type" => "spawned", "id" => "7", "spawn_id" => @spawn_id}
+      spawned = %{"v" => 10, "type" => "spawned", "id" => "7", "spawn_id" => @spawn_id}
       decode = &KeeperProtocol.decode_reply(Jason.encode!(&1))
 
       assert decode.(Map.put(spawned, "pid", 1)) == {:error, {:missing_field, "uid"}}
@@ -996,7 +1005,7 @@ defmodule Prima.KeeperProtocolTest do
 
     test "an exited with both a code and a signal, neither, or no memory reason is refused" do
       exited = %{
-        "v" => 9,
+        "v" => 10,
         "type" => "exited",
         "spawn_id" => @spawn_id,
         "code" => nil,
@@ -1028,7 +1037,7 @@ defmodule Prima.KeeperProtocolTest do
 
     test "a measured's bytes is a whole number, and a reading not made is never one" do
       measured = %{
-        "v" => 9,
+        "v" => 10,
         "type" => "measured",
         "id" => "25",
         "kind" => "run",
@@ -1068,7 +1077,7 @@ defmodule Prima.KeeperProtocolTest do
 
     test "an athanor is of the grammar every Locus wire gives an athanor's id, and a subject of the id grammar" do
       measured = fn athanor ->
-        %{"v" => 9, "type" => "measured", "id" => "25", "kind" => "build"}
+        %{"v" => 10, "type" => "measured", "id" => "25", "kind" => "build"}
         |> Map.merge(%{"athanor" => athanor, "bytes" => 1, "lesser" => false, "age_ms" => 3})
         |> Jason.encode!()
         |> KeeperProtocol.decode_reply()
@@ -1105,7 +1114,9 @@ defmodule Prima.KeeperProtocolTest do
 
     test "an error names its request by id, spawn id, both or neither" do
       decode =
-        &KeeperProtocol.decode_reply(Jason.encode!(Map.merge(%{"v" => 9, "type" => "error"}, &1)))
+        &KeeperProtocol.decode_reply(
+          Jason.encode!(Map.merge(%{"v" => 10, "type" => "error"}, &1))
+        )
 
       assert decode.(%{"code" => "bad_request"}) == {:ok, {:error, nil, nil, "bad_request"}}
 
@@ -1120,7 +1131,9 @@ defmodule Prima.KeeperProtocolTest do
 
     test "a refusal for room, and only it, carries what holds the pool, whole and well formed" do
       decode =
-        &KeeperProtocol.decode_reply(Jason.encode!(Map.merge(%{"v" => 9, "type" => "error"}, &1)))
+        &KeeperProtocol.decode_reply(
+          Jason.encode!(Map.merge(%{"v" => 10, "type" => "error"}, &1))
+        )
 
       held = %{"need" => 1, "free" => 0, "mine" => [], "others_bytes" => 0}
 
