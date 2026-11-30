@@ -281,7 +281,7 @@ defmodule Cyfr.OrphanChildrenTest do
     )
   end
 
-  defp request(action, reference \\ Probe.probe_ref()) do
+  defp request(action, reference) do
     %{
       "tool" => "execution",
       "action" => action,

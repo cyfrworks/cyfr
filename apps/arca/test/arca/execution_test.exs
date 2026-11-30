@@ -546,7 +546,7 @@ defmodule Arca.ExecutionTest do
       %{root: root, child: child, grandchild: grandchild, budget_id: budget_id}
     end
 
-    defp admit_node(attrs, opts \\ []) do
+    defp admit_node(attrs, opts) do
       Execution.admit(
         Map.merge(
           %{
