@@ -45,7 +45,8 @@ interface chat {
         tool-call-id: string,
         name: string,
         content: string,
-        is-error: bool,
+        /// Whether the tool failed; false when none is given.
+        is-error: option<bool>,
     }
 
     /// A part of a message. Images and documents go in `user` messages,
@@ -61,6 +62,7 @@ interface chat {
 
     record message {
         role: role,
+        /// Its parts, at least one. Text is one `text` block.
         content: list<block>,
     }
 
@@ -91,15 +93,17 @@ interface chat {
         system: option<string>,
         /// At least one message.
         messages: list<message>,
-        tools: list<tool>,
-        /// Tools the provider runs itself, by the names `describe` lists.
-        provider-tools: list<string>,
-        /// At least 1; the reagent's default when none.
-        max-tokens: option<u32>,
+        /// The tools the model may call; none when none are given.
+        tools: option<list<tool>>,
+        /// Tools the provider runs itself, by the names `describe` lists;
+        /// none when none are given.
+        provider-tools: option<list<string>>,
+        /// At least 1; the reagent's default when none is given.
+        max-tokens: option<u64>,
         temperature: option<f64>,
-        /// Options `describe` declares, each at most once. A reagent that
-        /// declares none ignores them.
-        options: list<setting>,
+        /// Options `describe` declares, each at most once; none when none
+        /// are given. A reagent that declares none ignores them.
+        options: option<list<setting>>,
     }
 
     enum stop-reason { end-turn, tool-call, max-tokens, content-filter, other }
@@ -187,8 +191,9 @@ interface chat {
         media-types: list<string>,
         streaming: bool,
         /// The `max-tokens` used when a request sets none.
-        default-max-tokens: option<u32>,
-        options: list<option-declaration>,
+        default-max-tokens: option<u64>,
+        /// What a caller may set per request; none when none are given.
+        options: option<list<option-declaration>>,
         /// The model asked about, when `describe` was asked about one.
         model: option<model-limits>,
     }
@@ -208,9 +213,10 @@ interface chat {
     /// `usage {usage}`, `stop {stop_reason}` and `declined {declined}`.
     chat: async func(request: request) -> result<response, declined>;
 
-    /// What the reagent can do, answered without a key. With a model, its
-    /// limits too, from the provider's own listing where it reports them;
-    /// a model the reagent does not know is declined `unknown-model`.
+    /// What the reagent can do. Asked of no model, it answers without a
+    /// key; asked of one, it adds that model's limits, from the provider's
+    /// own listing where it reports them, which may use the key. A model
+    /// the reagent does not know is declined `unknown-model`.
     describe: async func(model: option<string>) -> result<description, declined>;
 
     /// The models the bound key can reach.

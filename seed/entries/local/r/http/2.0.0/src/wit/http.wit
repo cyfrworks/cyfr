@@ -8,8 +8,11 @@ world reagent {
 
     /// Read the web: a page as Markdown, a raw request, a page's links and
     /// its metadata. Public hosts only: private and link-local addresses
-    /// are refused unless the grant allows them. Bodies are text: a body
-    /// that is not UTF-8 is read as Latin-1.
+    /// are refused unless the grant allows them. A page `read`, `links`
+    /// and `metadata` fetch is read as text, as Latin-1 when it is not
+    /// UTF-8; `fetch` carries bodies as bytes, written as padded base64.
+    /// Every request sends the reagent's own `user-agent`, `accept` and
+    /// `accept-language` unless `headers` gives its own.
     export api: interface {
         enum method { get, head, post, put, patch, delete, options }
 
@@ -41,13 +44,16 @@ world reagent {
             status: u16,
             content-type: string,
             headers: list<tuple<string, string>>,
+            /// The bytes received, as padded base64.
             body: string,
             /// Whether the body was cut at 5 MiB.
             truncated: bool,
         }
 
         /// Make one request with full control, and answer whatever status
-        /// the server gives. The method is `get` when none is given.
+        /// the server gives. The method is `get` when none is given, and
+        /// `body`, when given, is the request's bytes as padded base64,
+        /// sent decoded.
         fetch: async func(url: string, method: option<method>, headers: option<list<tuple<string, string>>>, body: option<string>) -> result<response, failure>;
 
         record head-response {
