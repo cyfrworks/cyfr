@@ -938,7 +938,7 @@
     },
     {
       "name": "report_events_at_renew",
-      "body": "{\"v\":3,\"op\":\"report_events\",\"args\":{\"events\":[{\"measurements\":{},\"metadata\":{\"execution_id\":\"exec_01a09fee-07cc-791f-a598-e7f90608c9e2\",\"reference\":\"r:local.http:1.1.5\"},\"name\":\"engine.authority_entered\"},{\"measurements\":{\"duration_ms\":42,\"system_time\":1795770665819204},\"metadata\":{\"entry_ref\":\"r:local.http\",\"hostname\":\"api.example.com\",\"method\":\"GET\",\"status\":200},\"name\":\"http.request\"},{\"measurements\":{\"duration_ms\":3},\"metadata\":{\"action\":\"write\",\"entry_ref\":\"r:local.daily-report\",\"status\":\"error\"},\"name\":\"storage.call\"},{\"measurements\":{\"duration_ms\":120},\"metadata\":{\"execution_id\":\"exec_01a09fee-07cc-791f-a598-e7f90608c9e2\",\"status\":\"ok\",\"tool_action\":\"café.lire\"},\"name\":\"mcp_tool.call\"},{\"measurements\":{\"duration_ms\":15},\"metadata\":{\"parent_execution_id\":\"exec_01a09fee-07cc-791f-a598-e7f90608c9e2\"},\"name\":\"invoke.run\"},{\"measurements\":{\"duration_ms\":7},\"metadata\":{\"parent_execution_id\":\"exec_01a09fee-07cc-791f-a598-e7f90608c9e2\"},\"name\":\"invoke.tool\"}]}}",
+      "body": "{\"v\":3,\"op\":\"report_events\",\"args\":{\"events\":[{\"measurements\":{},\"metadata\":{\"execution_id\":\"exec_01a09fee-07cc-791f-a598-e7f90608c9e2\",\"reference\":\"r:local.http:1.1.5\"},\"name\":\"engine.authority_entered\"},{\"measurements\":{\"duration_ms\":42,\"system_time\":1795770665819204},\"metadata\":{\"entry_ref\":\"r:local.http\",\"hostname\":\"api.example.com\",\"method\":\"GET\",\"status\":200},\"name\":\"http.request\"},{\"measurements\":{\"duration_ms\":3},\"metadata\":{\"action\":\"write\",\"entry_ref\":\"r:local.daily-report\",\"status\":\"error\"},\"name\":\"storage.call\"},{\"measurements\":{\"duration_ms\":15},\"metadata\":{\"parent_execution_id\":\"exec_01a09fee-07cc-791f-a598-e7f90608c9e2\"},\"name\":\"invoke.run\"},{\"measurements\":{\"duration_ms\":7},\"metadata\":{\"parent_execution_id\":\"exec_01a09fee-07cc-791f-a598-e7f90608c9e2\"},\"name\":\"invoke.tool\"}]}}",
       "error": "malformed"
     }
   ],
@@ -1004,15 +1004,15 @@
     ]
   },
   "events_report": {
-    "why": "one batch of the nine operator events a runner reports, a record of each, as a worker service forwards them",
+    "why": "one batch of the five operator events a runner reports, a record of each, as a worker service forwards them",
     "fields": {
       "boot": "boot_01a09fee-2e4f-7a5b-9c6d-7e8f9a0b1c2d",
       "nonce": "n_host_events",
       "service": "wrk_4f3c2a1e9d8b7c6a",
       "ts": 1789305250102
     },
-    "body": "{\"v\":3,\"op\":\"report_events\",\"args\":{\"events\":[{\"measurements\":{},\"metadata\":{\"execution_id\":\"exec_01a09fee-07cc-791f-a598-e7f90608c9e2\",\"reference\":\"r:local.http:1.1.5\"},\"name\":\"engine.authority_entered\"},{\"measurements\":{\"duration_ms\":42,\"system_time\":1795770665819204},\"metadata\":{\"entry_ref\":\"r:local.http\",\"hostname\":\"api.example.com\",\"method\":\"GET\",\"status\":200},\"name\":\"http.request\"},{\"measurements\":{\"duration_ms\":3},\"metadata\":{\"action\":\"write\",\"entry_ref\":\"r:local.daily-report\",\"status\":\"error\"},\"name\":\"storage.call\"},{\"measurements\":{\"duration_ms\":120},\"metadata\":{\"execution_id\":\"exec_01a09fee-07cc-791f-a598-e7f90608c9e2\",\"status\":\"ok\",\"tool_action\":\"café.lire\"},\"name\":\"mcp_tool.call\"},{\"measurements\":{\"duration_ms\":15},\"metadata\":{\"parent_execution_id\":\"exec_01a09fee-07cc-791f-a598-e7f90608c9e2\"},\"name\":\"invoke.run\"},{\"measurements\":{\"duration_ms\":7},\"metadata\":{\"parent_execution_id\":\"exec_01a09fee-07cc-791f-a598-e7f90608c9e2\"},\"name\":\"invoke.tool\"}]}}",
-    "header": "v1 kind=report service=wrk_4f3c2a1e9d8b7c6a boot=boot_01a09fee-2e4f-7a5b-9c6d-7e8f9a0b1c2d ts=1789305250102 nonce=n_host_events body=622ad149e6f69c8402a636bf08443a14f93036372022af49c8451be67e1bf6ad mac=pcOHL_7oVy54BS_6F46UceTZPPfWIpp-djBKnus2Ezg",
+    "body": "{\"v\":3,\"op\":\"report_events\",\"args\":{\"events\":[{\"measurements\":{},\"metadata\":{\"execution_id\":\"exec_01a09fee-07cc-791f-a598-e7f90608c9e2\",\"reference\":\"r:local.http:1.1.5\"},\"name\":\"engine.authority_entered\"},{\"measurements\":{\"duration_ms\":42,\"system_time\":1795770665819204},\"metadata\":{\"entry_ref\":\"r:local.http\",\"hostname\":\"api.example.com\",\"method\":\"GET\",\"status\":200},\"name\":\"http.request\"},{\"measurements\":{\"duration_ms\":3},\"metadata\":{\"action\":\"write\",\"entry_ref\":\"r:local.daily-report\",\"status\":\"error\"},\"name\":\"storage.call\"},{\"measurements\":{\"duration_ms\":15},\"metadata\":{\"parent_execution_id\":\"exec_01a09fee-07cc-791f-a598-e7f90608c9e2\"},\"name\":\"invoke.run\"},{\"measurements\":{\"duration_ms\":7},\"metadata\":{\"parent_execution_id\":\"exec_01a09fee-07cc-791f-a598-e7f90608c9e2\"},\"name\":\"invoke.tool\"}]}}",
+    "header": "v1 kind=report service=wrk_4f3c2a1e9d8b7c6a boot=boot_01a09fee-2e4f-7a5b-9c6d-7e8f9a0b1c2d ts=1789305250102 nonce=n_host_events body=7e3f54b9f77c03e7cc2ee1dfdecf297e167925903ae6f7b9f384e56782b7db25 mac=uFdHhQor5gJyt1i9BBqeRprQNezAJR4VAU6Dp_tc7mY",
     "answer": "{\"v\":3,\"ok\":true}",
     "emitted": [
       {
@@ -1071,26 +1071,6 @@
         }
       },
       {
-        "atoms": [
-          "status"
-        ],
-        "event": [
-          "cyfr",
-          "locus",
-          "runtime",
-          "mcp_tool",
-          "call"
-        ],
-        "measurements": {
-          "duration_ms": 120
-        },
-        "metadata": {
-          "execution_id": "exec_01a09fee-07cc-791f-a598-e7f90608c9e2",
-          "status": "ok",
-          "tool_action": "café.lire"
-        }
-      },
-      {
         "atoms": [],
         "event": [
           "cyfr",
@@ -1132,8 +1112,8 @@
         "service": "wrk_4f3c2a1e9d8b7c6a",
         "ts": 1789305250102
       },
-      "body": "{\"v\":3,\"op\":\"report_events\",\"args\":{\"events\":[{\"measurements\":{},\"metadata\":{\"authority\":\"{}\",\"execution_id\":\"exec_01a09fee-07cc-791f-a598-e7f90608c9e2\",\"reference\":\"r:local.http:1.1.5\"},\"name\":\"engine.authority_entered\"},{\"measurements\":{\"duration_ms\":42,\"system_time\":1795770665819204},\"metadata\":{\"entry_ref\":\"r:local.http\",\"hostname\":\"api.example.com\",\"method\":\"GET\",\"status\":200},\"name\":\"http.request\"},{\"measurements\":{\"duration_ms\":3},\"metadata\":{\"action\":\"write\",\"entry_ref\":\"r:local.daily-report\",\"status\":\"error\"},\"name\":\"storage.call\"},{\"measurements\":{\"duration_ms\":120},\"metadata\":{\"execution_id\":\"exec_01a09fee-07cc-791f-a598-e7f90608c9e2\",\"status\":\"ok\",\"tool_action\":\"café.lire\"},\"name\":\"mcp_tool.call\"},{\"measurements\":{\"duration_ms\":15},\"metadata\":{\"parent_execution_id\":\"exec_01a09fee-07cc-791f-a598-e7f90608c9e2\"},\"name\":\"invoke.run\"},{\"measurements\":{\"duration_ms\":7},\"metadata\":{\"parent_execution_id\":\"exec_01a09fee-07cc-791f-a598-e7f90608c9e2\"},\"name\":\"invoke.tool\"}]}}",
-      "header": "v1 kind=report service=wrk_4f3c2a1e9d8b7c6a boot=boot_01a09fee-2e4f-7a5b-9c6d-7e8f9a0b1c2d ts=1789305250102 nonce=n_host_events_off_roster body=c0b1a75dc78285869942b2dd0b9ab80c9a9db03aec104918d7a28d751c98aab0 mac=v4mAWIYm9nvybV61a0mcsFi-CjSWFt2HVVhBpUt83XY",
+      "body": "{\"v\":3,\"op\":\"report_events\",\"args\":{\"events\":[{\"measurements\":{},\"metadata\":{\"authority\":\"{}\",\"execution_id\":\"exec_01a09fee-07cc-791f-a598-e7f90608c9e2\",\"reference\":\"r:local.http:1.1.5\"},\"name\":\"engine.authority_entered\"},{\"measurements\":{\"duration_ms\":42,\"system_time\":1795770665819204},\"metadata\":{\"entry_ref\":\"r:local.http\",\"hostname\":\"api.example.com\",\"method\":\"GET\",\"status\":200},\"name\":\"http.request\"},{\"measurements\":{\"duration_ms\":3},\"metadata\":{\"action\":\"write\",\"entry_ref\":\"r:local.daily-report\",\"status\":\"error\"},\"name\":\"storage.call\"},{\"measurements\":{\"duration_ms\":15},\"metadata\":{\"parent_execution_id\":\"exec_01a09fee-07cc-791f-a598-e7f90608c9e2\"},\"name\":\"invoke.run\"},{\"measurements\":{\"duration_ms\":7},\"metadata\":{\"parent_execution_id\":\"exec_01a09fee-07cc-791f-a598-e7f90608c9e2\"},\"name\":\"invoke.tool\"}]}}",
+      "header": "v1 kind=report service=wrk_4f3c2a1e9d8b7c6a boot=boot_01a09fee-2e4f-7a5b-9c6d-7e8f9a0b1c2d ts=1789305250102 nonce=n_host_events_off_roster body=907a90742ddb06f6df70058030dfaf9f2751f58c4c30ae11b93851ea8c54bccd mac=Zzr7kXtvcAHTiAUaoyWwjVV6SSsHYBMVxa6g6v5PbAs",
       "error": "malformed"
     },
     "other_route": {
@@ -1145,7 +1125,7 @@
         "service": "wrk_4f3c2a1e9d8b7c6a",
         "ts": 1789305250102
       },
-      "header": "v1 kind=report service=wrk_4f3c2a1e9d8b7c6a boot=boot_01a09fee-2e4f-7a5b-9c6d-7e8f9a0b1c2d ts=1789305250102 nonce=n_host_events_route body=622ad149e6f69c8402a636bf08443a14f93036372022af49c8451be67e1bf6ad mac=0VSsX2UGpdy1FuWBtE1rjSyZTqrYQmsN5HaXZoNbjbA",
+      "header": "v1 kind=report service=wrk_4f3c2a1e9d8b7c6a boot=boot_01a09fee-2e4f-7a5b-9c6d-7e8f9a0b1c2d ts=1789305250102 nonce=n_host_events_route body=7e3f54b9f77c03e7cc2ee1dfdecf297e167925903ae6f7b9f384e56782b7db25 mac=xWbYKaWzF6WIGo0D15rng1E4qilh8lOlX8TBZ0ulGwM",
       "error": "malformed"
     }
   },
