@@ -325,12 +325,14 @@ defmodule Prima.BuilderProtocolTest do
         end
 
         # A request too large in its count or its bytes is refused on write too.
+        # Only a body that is a request carries sources to write again.
         decoded =
-          v["synthesize"] && expected in [:too_many, :too_large] &&
-            Enum.map(
-              Jason.decode!(body(v))["sources"],
-              &{&1["path"], Base.decode64(&1["base64"])}
-            )
+          with true <- v["synthesize"] != nil and expected in [:too_many, :too_large],
+               {:ok, %{"sources" => sources}} when is_list(sources) <- Jason.decode(body(v)) do
+            Enum.map(sources, &{&1["path"], Base.decode64(&1["base64"])})
+          else
+            _ -> nil
+          end
 
         if decoded && Enum.all?(decoded, &match?({_path, {:ok, _bytes}}, &1)) do
           sources = Map.new(decoded, fn {path, {:ok, bytes}} -> {path, bytes} end)

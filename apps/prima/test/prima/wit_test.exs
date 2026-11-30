@@ -3,29 +3,37 @@
 
 defmodule Prima.WITTest do
   @moduledoc """
-  The embedded WIT tree follows wit/ without a forced compile: a file added
-  under an executable type's folder makes the module stale, so Mix
-  recompiles it before the release or `mix cyfr.gen.builder_sources`
-  reads the embed.
+  The embedded WIT tree follows wit/ without a forced compile: every
+  directory under an executable type's folder is one of the module's
+  external resources, so a file added anywhere under it makes a resource
+  newer than the module, and Mix recompiles it before the release or
+  `mix cyfr.gen.builder_sources` reads the embed.
   """
 
   # It writes a file into the checkout's wit/ tree, which every compile reads.
   use ExUnit.Case, async: false
 
-  @reagent Path.expand("../../../../wit/reagent", __DIR__)
+  @wit Path.expand("../../../../wit", __DIR__)
 
-  test "the embed is current for the tree it was compiled from" do
-    refute Prima.WIT.__mix_recompile__?()
+  defp directories do
+    for type <- Prima.ComponentRef.executable_types(),
+        dir <- [Path.join(@wit, type) | Path.wildcard(Path.join([@wit, type, "**"]))],
+        File.dir?(dir),
+        do: dir
   end
 
-  test "a WIT file added under a type's folder makes the embed stale until it recompiles" do
-    added = Path.join(@reagent, "zz-added-by-wit-test.wit")
+  test "every directory under a type's folder is watched" do
+    assert Prima.WIT.watched() == directories() |> Enum.uniq() |> Enum.sort()
+  end
+
+  test "a WIT file added under a type's folder makes a watched directory newer than the module" do
+    dir = Path.join(@wit, "reagent")
+    assert dir in Prima.WIT.watched()
+    added = Path.join(dir, "zz-added-by-wit-test.wit")
     on_exit(fn -> File.rm(added) end)
 
+    compiled = File.stat!(:code.which(Prima.WIT), time: :posix).mtime
     File.write!(added, "// added by Prima.WITTest\n")
-    assert Prima.WIT.__mix_recompile__?()
-
-    File.rm!(added)
-    refute Prima.WIT.__mix_recompile__?()
+    assert File.stat!(dir, time: :posix).mtime > compiled
   end
 end
