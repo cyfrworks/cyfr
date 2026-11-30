@@ -125,7 +125,7 @@ defmodule Opus.Programs.TurnSessionTest do
 
   # A root authority whose ingress edge grants exactly `program.<action>`.
   defp granting(action) do
-    node = "formula:local.program-gate"
+    node = "r:local.program-gate"
 
     graph = %{
       "canonical" => "jcs-1",
