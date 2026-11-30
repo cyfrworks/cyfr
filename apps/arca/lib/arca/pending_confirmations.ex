@@ -520,14 +520,6 @@ defmodule Arca.PendingConfirmations do
   defp consumable(%PendingConfirmation{state: "confirmed"} = record, now),
     do: unexpired(record, now)
 
-  # A platform administrator's confirmation stands while its person can
-  # still act as one, read under the administrators' lock `consume/4`
-  # took first.
-  defp administering(_record, false), do: :ok
-
-  defp administering(%PendingConfirmation{user_id: user_id}, true),
-    do: if(Arca.Users.acting_admin?(user_id), do: :ok, else: {:error, :not_admin})
-
   # A pending record answers `:not_confirmed` only while it can still be
   # proven; the change and opener were compared first, so the answer means
   # that this very request's record waits for its proof.
@@ -539,6 +531,14 @@ defmodule Arca.PendingConfirmations do
   defp consumable(%PendingConfirmation{state: "cancelled"}, _now), do: {:error, :cancelled}
   defp consumable(%PendingConfirmation{state: "voided"}, _now), do: {:error, :voided}
   defp consumable(%PendingConfirmation{state: "expired"}, _now), do: {:error, :expired}
+
+  # A platform administrator's confirmation stands while its person can
+  # still act as one, read under the administrators' lock `consume/4`
+  # took first.
+  defp administering(_record, false), do: :ok
+
+  defp administering(%PendingConfirmation{user_id: user_id}, true),
+    do: if(Arca.Users.acting_admin?(user_id), do: :ok, else: {:error, :not_admin})
 
   # A protected device's confirmation stands on its device as it stands at
   # consumption too: the client active and holding a certificate unexpired

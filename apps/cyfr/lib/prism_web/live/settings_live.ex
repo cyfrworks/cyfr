@@ -448,8 +448,7 @@ defmodule PrismWeb.SettingsLive do
       ) do
     unknown = Opus.Programs.unknown_removal(denied_name(socket, person))
 
-    {:noreply,
-     socket |> assign(:removing_disk, nil) |> disk_removed(person, {:error, unknown})}
+    {:noreply, socket |> assign(:removing_disk, nil) |> disk_removed(person, {:error, unknown})}
   end
 
   def handle_info(:load, socket) do

@@ -1309,8 +1309,7 @@ defmodule Emissary.External.Provider do
   defp threads_words(:forgotten), do: ""
 
   defp threads_words(:unforgotten),
-    do:
-      " CYFR could not check every thread's saved session. Ask again to clear any that remain."
+    do: " CYFR could not check every thread's saved session. Ask again to clear any that remain."
 
   defp disk_refusal({:not_archived, name}),
     do:
