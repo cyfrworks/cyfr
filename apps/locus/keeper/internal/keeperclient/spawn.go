@@ -184,6 +184,16 @@ func (s *Spawn) String() string {
 // Format is String under every verb: no field of the spawn is shown.
 func (s *Spawn) Format(f fmt.State, _ rune) { _, _ = io.WriteString(f, s.String()) }
 
+// Cut is whether this client closed the spawn's connection under its
+// reader, a write that failed or an owner that took nothing for DrainBound
+// once its end began, so that what the connection had not read was lost.
+func (s *Spawn) Cut() bool {
+	defer fatal("Spawn.Cut")
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.broken
+}
+
 // SpawnID is the id the keeper gave the spawn, "" until it did.
 func (s *Spawn) SpawnID() string {
 	defer fatal("Spawn.SpawnID")
