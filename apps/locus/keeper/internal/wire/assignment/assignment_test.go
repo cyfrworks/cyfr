@@ -197,7 +197,7 @@ func TestEveryAssignmentReadsAsTheServiceReadsIt(t *testing.T) {
 			t.Errorf("%s: %v, want %s", c.Why, err, c.Reason)
 		}
 	}
-	for _, c := range cases(t, service.Refused, 12, []string{"why", "token"}, false) {
+	for _, c := range cases(t, service.Refused, 15, []string{"why", "token"}, false) {
 		if _, err := Read(c.Token); !errors.Is(err, ErrMalformed) {
 			t.Errorf("%s: %v, want malformed", c.Why, err)
 		}
