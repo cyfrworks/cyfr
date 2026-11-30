@@ -28,8 +28,8 @@ import (
 //
 //  1. The record is marked Removing, durably, under the disk's lock,
 //     before anything of it is touched; a person with no disk gets a
-//     record of no disk for it (home.FormNone). Then the person's packs are
-//     closed (packview.Store.Close).
+//     record of no disk for it (home.FormNone). The index, taking the
+//     marked record, closes the person's packs in that step (indexLocked).
 //  2. Each home's lock is taken and let go in turn, outside the disk's lock
 //     (the documented order is a home's, then its disk's, then the uid's):
 //     a home request, or a kept start, that found the disk before the mark
@@ -46,8 +46,8 @@ import (
 //     ends.
 //  4. retireDisk, under the disk's lock and its uid's: the folder or the
 //     image with every process of the uid, as the uid, the person's packs,
-//     and the record last, after which the uid may be drawn for another
-//     disk and the person's packs are open again.
+//     and the record last; its leaving the index opens the person's packs
+//     again, and the uid may be drawn for another disk.
 //
 // Every start of a person is seen by step 3 from its claim of its place,
 // which reads the mark under s.mu, the lock the removal looks under: a
@@ -142,9 +142,6 @@ func (s *server) finishRemoval(what, athanor string) (string, string) {
 // removeMarked takes the marked disk d's removal through its steps, with
 // athanor's removal lock held.
 func (s *server) removeMarked(what string, d home.Disk) (string, string) {
-	if s.packs != nil {
-		s.packs.Close(d.Athanor)
-	}
 	s.stepped("marked")
 	for _, id := range d.Homes {
 		s.lockHome(id)()
@@ -322,7 +319,7 @@ func until(done <-chan struct{}, deadline time.Time) bool {
 // process of the uid, as the uid (`cyfr-locus retire`); a record of no disk
 // has neither, and nothing runs as uid 0 for it. Then the keeper's copy of
 // the person's packs, then its record, which frees the uid for another
-// disk, then the person's packs are open again. A person with no record is
+// disk and, leaving the index, opens the person's packs. A person with no record is
 // retired already. It is the one retirement of a whole disk: a removal's
 // (removeMarked) and a start's that gives the wall to a directory disk
 // (retireDirectories). A step that fails leaves the rest, the record among
@@ -362,9 +359,6 @@ func (s *server) retireDisk(athanor string) error {
 		return fmt.Errorf("its record: %w", err)
 	}
 	s.indexDisk(athanor, nil)
-	if s.packs != nil {
-		s.packs.Open(athanor)
-	}
 	return nil
 }
 

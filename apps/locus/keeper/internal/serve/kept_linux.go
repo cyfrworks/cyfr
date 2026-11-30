@@ -142,12 +142,8 @@ func (s *server) loadDisks() error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.keptMaps()
 	for a, d := range disks {
-		s.disks[a] = d
-		for _, id := range d.Homes {
-			s.homeDisk[id] = a
-		}
+		s.indexLocked(a, d)
 	}
 	return nil
 }
@@ -189,7 +185,26 @@ func (s *server) putDisk(d home.Disk) error {
 func (s *server) indexDisk(athanor string, d *home.Disk) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.indexLocked(athanor, d)
+}
+
+// indexLocked is the one place the index takes or drops a disk's record,
+// with s.mu held. A record it takes marked Removing closes the person's
+// packs in the same step (packview.Store.Close), whichever path brought it
+// (a removal's mark, a failed write's read-back, the start's load), and
+// one it takes unmarked, or none, opens them: so the packs are closed from
+// the moment the keeper knows of a mark until its record has gone. The
+// packs store's lock is taken under s.mu, as a spawn's release of its
+// packs takes it (forget), never the other way.
+func (s *server) indexLocked(athanor string, d *home.Disk) {
 	s.keptMaps()
+	if s.packs != nil {
+		if d != nil && d.Removing {
+			s.packs.Close(athanor)
+		} else {
+			s.packs.Open(athanor)
+		}
+	}
 	if old := s.disks[athanor]; old != nil {
 		for _, id := range old.Homes {
 			delete(s.homeDisk, id)
