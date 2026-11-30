@@ -64,10 +64,9 @@ defmodule Aqua.Harness do
   built (`spec`) and as the loop holds it (the fence the loop acquired),
   the step that admitted the harness's start or nil before it, the
   member's title and what the work runs with, the tools it is handed (an
-  ask is decided only if it names one of them), `active_ms`, which reads
-  the turn's active time, and `history`, the turn's rows a predicate keeps
-  with the rows handed over beside them, joined to the turn in one join
-  and with their reading (`Aqua.Reader.join/5`).
+  ask is decided only if it names one of them), and `history`, the turn's
+  rows a predicate keeps with the rows handed over beside them, joined to
+  the turn in one join and with their reading (`Aqua.Reader.join/5`).
   """
   @type work :: %{
           required(:ctx) => Sanctum.Context.t(),
@@ -76,7 +75,6 @@ defmodule Aqua.Harness do
           required(:spec) => Turn.t(),
           required(:admitted) => map() | nil,
           required(:tools) => [map()],
-          required(:active_ms) => (-> non_neg_integer()),
           required(:history) => ((map() -> boolean()), [map()] -> {:ok, map()} | {:error, term()}),
           optional(atom()) => term()
         }
