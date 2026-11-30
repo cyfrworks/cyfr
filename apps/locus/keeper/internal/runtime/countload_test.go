@@ -69,7 +69,7 @@ type loadRig struct {
 	*serviceRig
 	count *Count
 	// fetch is the call document of a fetch of the upstream: the probe's
-	// api#in-turn with one fetch, its body read whole.
+	// test:probe/api@0.1.0#in-turn with one fetch, its body read whole.
 	fetch string
 
 	mu sync.Mutex
@@ -176,7 +176,7 @@ func startLoad(t *testing.T, runners int, figure int64) *loadRig {
 		count = o.Count
 	})
 	lr.serviceRig, lr.count = r, count
-	lr.fetch = fmt.Sprintf(`{"function":"api#in-turn","args":{"ops":[{"fetch":{"method":"get","url":"http://api.test:%d/page",`+
+	lr.fetch = fmt.Sprintf(`{"function":"test:probe/api@0.1.0#in-turn","args":{"ops":[{"fetch":{"method":"get","url":"http://api.test:%d/page",`+
 		`"headers":[],"body":"","fill":0,"end":true}}]}}`, ln.Addr().(*net.TCPAddr).Port)
 	lr.closes, lr.parents = map[string]chan map[string]any{}, map[string]runtimetest.Attempt{}
 	lr.probe = component(t, "probe/probe.wasm")
@@ -243,7 +243,7 @@ func (lr *loadRig) parent(athanor string, children int) runtimetest.Attempt {
 	for i := range ops {
 		ops[i] = child
 	}
-	input, err := wirejson.Write(map[string]any{"function": "api#together", "args": map[string]any{"ops": ops}})
+	input, err := wirejson.Write(map[string]any{"function": "test:probe/api@0.1.0#together", "args": map[string]any{"ops": ops}})
 	if err != nil {
 		lr.t.Fatal(err)
 	}

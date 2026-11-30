@@ -65,7 +65,7 @@ defmodule Arca.ComponentStorageTest do
       assert {:ok, _} = ComponentStorage.put_component(actor, attrs)
 
       assert {:ok, comp} =
-               ComponentStorage.get_component(actor, "my-comp", "1.0.0")
+               ComponentStorage.get_component(actor, "my-comp", "1.0.0", nil, "r")
 
       assert comp.name == "my-comp"
       assert comp.version == "1.0.0"
@@ -111,7 +111,7 @@ defmodule Arca.ComponentStorageTest do
 
     test "returns not_found for missing component", %{actor: actor} do
       assert {:error, :not_found} =
-               ComponentStorage.get_component(actor, "missing", "1.0.0")
+               ComponentStorage.get_component(actor, "missing", "1.0.0", nil, "r")
     end
 
     test "upserts on conflict", %{actor: actor} do
@@ -122,7 +122,7 @@ defmodule Arca.ComponentStorageTest do
       assert {:ok, _} = ComponentStorage.put_component(actor, updated)
 
       assert {:ok, comp} =
-               ComponentStorage.get_component(actor, "upsert-comp", "1.0.0")
+               ComponentStorage.get_component(actor, "upsert-comp", "1.0.0", nil, "r")
 
       assert comp.description == "updated"
     end
@@ -132,7 +132,7 @@ defmodule Arca.ComponentStorageTest do
     # coverage now lives in Compendium.ComponentValidationTest.
   end
 
-  describe "get_component/5 with publisher and type filters" do
+  describe "get_component/5 with publisher and kind filters" do
     test "filters by publisher", %{actor: actor} do
       attrs = component_attrs("pub-comp", "1.0.0", %{publisher: "acme"})
       {:ok, _} = ComponentStorage.put_component(actor, attrs)
@@ -142,7 +142,8 @@ defmodule Arca.ComponentStorageTest do
                  actor,
                  "pub-comp",
                  "1.0.0",
-                 "acme"
+                 "acme",
+                 "r"
                )
 
       assert {:error, :not_found} =
@@ -150,7 +151,8 @@ defmodule Arca.ComponentStorageTest do
                  actor,
                  "pub-comp",
                  "1.0.0",
-                 "other"
+                 "other",
+                 "r"
                )
     end
 
@@ -194,16 +196,16 @@ defmodule Arca.ComponentStorageTest do
     end
   end
 
-  describe "delete_component/3" do
+  describe "delete_component/5" do
     test "deletes a component", %{actor: actor} do
       attrs = component_attrs("del-comp", "1.0.0")
       {:ok, _} = ComponentStorage.put_component(actor, attrs)
 
       assert :ok =
-               ComponentStorage.delete_component(actor, "del-comp", "1.0.0")
+               ComponentStorage.delete_component(actor, "del-comp", "1.0.0", nil, "r")
 
       assert {:error, :not_found} =
-               ComponentStorage.get_component(actor, "del-comp", "1.0.0")
+               ComponentStorage.get_component(actor, "del-comp", "1.0.0", nil, "r")
     end
 
     test "delete of missing component returns ok", %{actor: actor} do
@@ -211,7 +213,9 @@ defmodule Arca.ComponentStorageTest do
                ComponentStorage.delete_component(
                  actor,
                  "nonexistent",
-                 "1.0.0"
+                 "1.0.0",
+                 nil,
+                 "r"
                )
     end
   end
@@ -343,7 +347,7 @@ defmodule Arca.ComponentStorageTest do
         )
 
       assert {:ok, comp} =
-               ComponentStorage.get_component(actor, "ts-comp", "1.0.0")
+               ComponentStorage.get_component(actor, "ts-comp", "1.0.0", nil, "r")
 
       assert %DateTime{} = comp.inserted_at
       assert %DateTime{} = comp.updated_at
@@ -378,7 +382,7 @@ defmodule Arca.ComponentStorageTest do
     end
   end
 
-  describe "exists?/3" do
+  describe "exists?/5" do
     test "returns true for existing component", %{actor: actor} do
       {:ok, _} =
         ComponentStorage.put_component(
@@ -386,11 +390,11 @@ defmodule Arca.ComponentStorageTest do
           component_attrs("exists-comp", "1.0.0")
         )
 
-      assert ComponentStorage.exists?(actor, "exists-comp", "1.0.0")
+      assert ComponentStorage.exists?(actor, "exists-comp", "1.0.0", nil, "r")
     end
 
     test "returns false for missing component", %{actor: actor} do
-      refute ComponentStorage.exists?(actor, "missing", "1.0.0")
+      refute ComponentStorage.exists?(actor, "missing", "1.0.0", nil, "r")
     end
   end
 
@@ -546,7 +550,9 @@ defmodule Arca.ComponentStorageTest do
         assert {:error, :no_athanor} =
                  ComponentStorage.insert_component(anon, component_attrs("x", "1.0.0"))
 
-        assert {:error, :no_athanor} = ComponentStorage.get_component(anon, "x", "1.0.0")
+        assert {:error, :no_athanor} =
+                 ComponentStorage.get_component(anon, "x", "1.0.0", nil, "r")
+
         assert {:error, :no_athanor} = ComponentStorage.list_components(anon)
       end
     end

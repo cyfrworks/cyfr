@@ -159,9 +159,9 @@ class ReadGroup(unittest.TestCase):
 
 
 class Guests(unittest.TestCase):
-    def test_hog_wat_and_hog_wasm_are_the_sources_the_recorded_digests_name(self):
-        # The suite's own check before any stack starts: a source changed
-        # without HOG_DIGESTS following stops the suite there.
+    def test_the_bound_cases_guests_are_where_the_suite_reads_them(self):
+        # The suite's own check before any stack starts: a guest missing
+        # from where it reads it stops the suite there.
         memory.prerequisites()
 
 

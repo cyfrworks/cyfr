@@ -559,7 +559,7 @@ func TestTheTreeIsMadeWholeBeforeAnyMemoryBound(t *testing.T) {
 		"service/memory.swap.max": "0", "service/cgroup.subtree_control": "+memory +cpu",
 		"work/memory.swap.max": "0", "work/cgroup.subtree_control": "+memory +cpu", "work/memory.max": "0",
 		"work/rest/memory.swap.max": "0", "work/rest/cgroup.subtree_control": "+memory +cpu", "work/rest/memory.max": "0",
-		"service/runtime/cpu.max": "50000 100000", "work/runtime/cpu.max": "350000 100000",
+		"service/runtime/cpu.max": "100000 100000", "work/runtime/cpu.max": "300000 100000",
 		"service/builds/cpu.max": "50000 100000", "work/rest/builds/cpu.max": "150000 100000",
 		"service/backends/memory.swap.max": "0", "work/rest/backends/memory.swap.max": "0",
 		"work/rest/backends/cgroup.subtree_control": "+memory +cpu",
@@ -603,13 +603,20 @@ func TestTheTreeIsMadeWholeBeforeAnyMemoryBound(t *testing.T) {
 
 // A tree an earlier keeper left is made again: its groups kept, its bounds
 // lifted before a role's group is made under them, then written anew.
-// A role's bound is split once: its service the lesser of half a processor
-// and half the bound, its work the rest, and no bound gives neither one.
+// A role's bound is split once: its service the lesser of half the bound
+// and its cap, one processor for the floor's role and half a processor for
+// every other, its work the rest, and no bound gives neither one.
 func TestARolesBoundIsSplitBetweenItsServiceAndItsWork(t *testing.T) {
-	for cpu, want := range map[uint64][2]uint64{0: {0, 0}, 2_000: {1_000, 1_000}, 50_000: {25_000, 25_000},
-		100_000: {50_000, 50_000}, 200_000: {50_000, 150_000}, 400_000: {50_000, 350_000}} {
-		if got := [2]uint64{ServiceCPU(cpu), WorkCPU(cpu)}; got != want {
-			t.Errorf("a bound of %d: service and work %v, want %v", cpu, got, want)
+	for floor, split := range map[bool]map[uint64][2]uint64{
+		false: {0: {0, 0}, 2_000: {1_000, 1_000}, 50_000: {25_000, 25_000},
+			100_000: {50_000, 50_000}, 200_000: {50_000, 150_000}, 400_000: {50_000, 350_000}},
+		true: {0: {0, 0}, 2_000: {1_000, 1_000}, 50_000: {25_000, 25_000}, 100_000: {50_000, 50_000},
+			200_000: {100_000, 100_000}, 400_000: {100_000, 300_000}, 800_000: {100_000, 700_000}},
+	} {
+		for cpu, want := range split {
+			if got := [2]uint64{ServiceCPU(cpu, floor), WorkCPU(cpu, floor)}; got != want {
+				t.Errorf("a bound of %d, floor %v: service and work %v, want %v", cpu, floor, got, want)
+			}
 		}
 	}
 }

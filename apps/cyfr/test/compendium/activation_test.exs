@@ -65,7 +65,7 @@ defmodule Compendium.ActivationTest do
 
   defp row!(ctx, name, version \\ "1.0.0") do
     {:ok, row} =
-      Arca.ComponentStorage.get_component(Sanctum.Context.actor(ctx), name, version, "local")
+      Arca.ComponentStorage.get_component(Sanctum.Context.actor(ctx), name, version, "local", "r")
 
     row
   end

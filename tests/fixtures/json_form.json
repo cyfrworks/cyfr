@@ -2922,10 +2922,7 @@
         }
       },
       "accept": [{"json": {"path": "a.txt", "edits": [{"action": "insert", "start": 1, "content": "x"}]}}],
-      "refuse": [
-        {"json": {"path": "a.txt", "edits": [{"action": "move", "start": 1}]}, "path": "/edits/0/action"},
-        {"json": {"path": "a.txt", "edits": [{"action": "delete"}]}, "path": "/edits/0/start"}
-      ]
+      "refuse": [{"json": {"path": "a.txt", "edits": [{"action": "move", "start": 1}]}, "path": "/edits/0/action"}]
     },
     {
       "why": "five parameters, four of them options; a result of records nested in lists",

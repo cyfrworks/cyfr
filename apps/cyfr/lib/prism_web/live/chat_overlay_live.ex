@@ -8,8 +8,7 @@ defmodule PrismWeb.ChatOverlayLive do
   assistant. A nested LiveView of the desktop (`PrismWeb.ShellLive`), so it
   stays while the person moves between the pages drawn over the desktop.
 
-  The desktop opens it too, for a canvas's `settings` of `chat` (the
-  shipped desktops name it so).
+  The desktop opens it too, for a canvas's `settings` of `chat`.
 
   Its control stands at the shelf's right end (`#chat-button`, in the
   shelf's chrome) with the number of the person's shared threads that hold

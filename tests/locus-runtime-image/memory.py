@@ -54,17 +54,16 @@ runner starts.
   cyfr-locus refuses its boot, saying it can make no cgroup group for a
   role, no runner process ever starts, and the container restart-loops.
 
-`--measure` runs the seed components through the scripted control plane,
-each subtree in a fresh runner of a fresh container, and prints each
-runner's group memory.peak as the kernel accounts it: a runner that booted
-and ran nothing; each model catalyst's `chat` with a long thread and
-an image (its egress denied, as the scripted plane's authority grants none);
-the chat fixture's `chat` streaming a long answer; the http and files
-catalysts; the list-models formula spawning its five catalyst children in
-the same runner; and one runner of one athanor running all of them in turn.
-It prints the service's own group peak and the largest runner peak beside
-a runner's least bound, which holds a component at the platform's ceiling
-beside its runner.
+`--measure` runs the seed reagents through the scripted control plane,
+each run in a fresh runner of a fresh container, and prints each runner's
+group memory.peak as the kernel accounts it: a runner that booted and ran
+nothing; echo; each model reagent's `chat` with a long thread and an image
+(its egress denied, as the scripted plane's authority grants none); the
+chat fixture's `chat` streaming a long answer; the http reagent's `fetch`
+and the files reagent's `list`; and one runner of one athanor running all
+of them in turn. It prints the service's own group peak and the largest
+runner peak beside a runner's least bound, which holds a reagent at the
+platform's ceiling beside its runner.
 
 Usage: tests/locus-runtime-image/memory.py IMAGE [--measure [ROUNDS]] [bound|pool|unavailable]...
 """
@@ -165,17 +164,13 @@ def echo(text):
     return {"function": "compute", "args": {"input": text}}
 
 
-SEED = os.path.join(ROOT, "seed", "components")
+# The shipped reagents, each under its name at its versions.
+SEED = os.path.join(ROOT, "seed", "entries", "local", "r")
 CHAT_FIXTURE = os.path.join(ROOT, "apps", "cyfr", "test", "support", "test_wasm", "chat_fixture", "chat_fixture.wasm")
-CHAT_FIXTURE_REF = "catalyst:local.chat-fixture:0.1.0"
-# The model ids each bundled catalyst's `chat` is asked for.
-MODELS = {
-    "claude": "claude-sonnet-4-6",
-    "openai": "gpt-4.1",
-    "gemini": "gemini-2.5-pro",
-    "grok": "grok-4",
-    "openrouter": "anthropic/claude-sonnet-4.6",
-}
+CHAT_FIXTURE_REF = "r:local.chat-fixture:0.1.0"
+# The interface the model reagents export: theirs, which the chat fixture
+# exports too.
+CHAT = "model:chat/chat@1.0.0"
 
 
 # The runtime role's group in the pool's work, which holds each runner's
@@ -797,48 +792,65 @@ def semver(version):
     return tuple(int(part) for part in version.split("-", 1)[0].split("+", 1)[0].split("."))
 
 
-def seed(kind, name):
-    """The newest shipped version of `name`, with a stand-in value for each field its runner is handed: a need
-    with an `attach` rule is CYFR's to attach, and its runner is handed nothing for it."""
-    base = os.path.join(SEED, f"{kind}s", "local", name)
+def seed(name):
+    """The newest shipped version of reagent `name`, with its manifest and a stand-in value for each field its runner
+    is handed: a need with an `attach` rule is CYFR's to attach, and its runner is handed nothing for it."""
+    base = os.path.join(SEED, name)
     version = max(os.listdir(base), key=semver)
     with open(os.path.join(base, version, "cyfr-manifest.json")) as f:
         manifest = json.load(f)
     fields = [field for need in (manifest.get("needs") or {}).values()
               if isinstance(need, dict) and "attach" not in need for field in need.get("fields", [])]
-    binary = {"catalyst": "catalyst.wasm", "formula": "formula.wasm", "reagent": "reagent.wasm"}[kind]
-    return {"ref": f"{kind}:local.{name}:{version}", "name": name, "type": kind,
-            "wasm": wasm(os.path.join(base, version, binary)), "secrets": {f: "sk-memory-measure" for f in fields}}
+    return {"ref": f"r:local.{name}:{version}", "name": name, "manifest": manifest,
+            "wasm": wasm(os.path.join(base, version, "reagent.wasm")), "secrets": {f: "sk-memory-measure" for f in fields}}
+
+
+def model_reagents():
+    """Each shipped reagent whose manifest gives an example of the model interface's `chat`, with the model that
+    example asks for."""
+    out = []
+    for name in sorted(os.listdir(SEED)):
+        reagent = seed(name)
+        examples = (reagent["manifest"].get("examples") or {}).get(f"{CHAT}#chat")
+        if examples:
+            out.append((reagent, examples[0]["args"]["request"]["model"]))
+    return out
 
 
 def chat_request(model):
-    """A model turn with a long thread, a tool result and an image: some 600 KB of input."""
+    """`chat` of a model turn with a long thread, tool calls and their results, and an image: some 600 KB of input,
+    in the interface's JSON form."""
     notes = ("The athanor's notes, read back in full so the model sees every line of them. " * 64)[:4_000]
     image = base64.b64encode(os.urandom(150_000)).decode()
     messages = []
     for i in range(50):
-        messages.append({"role": "user", "content": f"Note {i}: {notes}"})
+        messages.append({"role": "user", "content": [{"text": f"Note {i}: {notes}"}]})
         messages.append({"role": "assistant", "content": [
-            {"type": "text", "text": "Reading it."},
-            {"type": "tool_call", "id": f"call_{i}", "name": "files.read", "arguments": {"path": f"notes/{i}.txt"}}]})
+            {"text": "Reading it."},
+            {"tool-call": {"id": f"call_{i}", "name": "files.read", "arguments": json.dumps({"path": f"notes/{i}.txt"})}}]})
         messages.append({"role": "tool", "content": [
-            {"type": "tool_result", "tool_call_id": f"call_{i}", "name": "files.read", "content": notes, "is_error": False}]})
-    messages.append({"role": "user", "content": [{"type": "text", "text": "And this?"},
-                                                 {"type": "image", "media_type": "image/png", "data": image}]})
-    tools = [{"name": f"tool_{i}", "description": "A tool the athanor offers. " * 8,
-              "parameters": {"type": "object", "properties": {"path": {"type": "string"}}, "required": ["path"]}} for i in range(40)]
-    return {"operation": "chat", "params": {"model": model, "system": "You are the athanor's assistant. " * 20,
-                                             "messages": messages, "tools": tools, "max_tokens": 4096}}
+            {"tool-result": {"tool-call-id": f"call_{i}", "name": "files.read", "content": notes, "is-error": False}}]})
+    messages.append({"role": "user", "content": [{"text": "And this?"},
+                                                 {"image": {"media-type": "image/png", "data": image}}]})
+    parameters = json.dumps({"type": "object", "properties": {"path": {"type": "string"}}, "required": ["path"]})
+    tools = [{"name": f"tool_{i}", "description": "A tool the athanor offers. " * 8, "parameters": parameters}
+             for i in range(40)]
+    return {"function": f"{CHAT}#chat", "args": {"request": {
+        "model": model, "system": "You are the athanor's assistant. " * 20, "messages": messages, "tools": tools,
+        "max-tokens": 4096}}}
 
 
 def fixture_request():
-    """The chat fixture streaming 1,000 deltas of 300 bytes, then answering 600 KB of text."""
+    """`chat` of the chat fixture streaming 1,000 deltas of 300 bytes, then answering 600 KB of text."""
     script = {"steps": [{
         "emit": [{"$repeat": 1000, "event": {"type": "text.delta", "text": {"$fill": "streamed ", "bytes": 300}}}],
-        "answer": {"content": [{"type": "text", "text": {"$fill": "answered ", "bytes": 600_000}}], "stop_reason": "end_turn",
-                   "usage": {"input_tokens": 1000, "output_tokens": 150_000}}}]}
+        "answer": {"model": "chat-fixture", "content": [{"text": {"$fill": "answered ", "bytes": 600_000}}],
+                   "stop-reason": "end-turn",
+                   "usage": {"input-tokens": 1000, "output-tokens": 150_000, "cache-read-tokens": 0,
+                             "cache-write-tokens": 0}}}]}
     text = "```chat-fixture\n" + json.dumps(script) + "\n```"
-    return {"operation": "chat", "params": {"model": "fixture", "messages": [{"role": "user", "content": text}]}}
+    return {"function": f"{CHAT}#chat", "args": {"request": {
+        "model": "chat-fixture", "messages": [{"role": "user", "content": [{"text": text}]}]}}}
 
 
 def bound_authority(ref, tasks, memory_bytes=64 * MIB):
@@ -855,52 +867,29 @@ def bound_authority(ref, tasks, memory_bytes=64 * MIB):
     }
 
 
-def admit_children(plane, stack, parent, components):
-    """Answers each `admit_child` of `parent` with a child minted for the reference it names."""
-    by_name = {c["ref"].rsplit(":", 1)[0]: c for c in components}
-
-    def answer(args, caller, entry):
-        component = by_name.get(args.get("reference"))
-        if component is None:
-            return {"error": "guest_error", "type": "not_found", "message": "No such component."}
-        child = plane.mint(stack.boot, component["type"], component["ref"], component["wasm"], args.get("input") or {},
-                           parent["athanor_id"], 60_000, secrets=component["secrets"], parent=parent)
-        return plane.child_answer(child)(args, caller, entry)
-
-    plane.script("admit_child", answer, parent["execution_id"])
-
-
 def workloads():
-    catalysts = {name: seed("catalyst", name) for name in ("claude", "openai", "gemini", "grok", "openrouter", "http", "files")}
-    fixture = {"ref": CHAT_FIXTURE_REF, "type": "catalyst", "wasm": wasm(CHAT_FIXTURE), "secrets": {"FIXTURE_API_KEY": "sk-fixture"}}
-    echo = {"ref": ECHO_REF, "type": "reagent", "wasm": wasm(ECHO), "secrets": {}}
-    formula = seed("formula", "list-models")
-    out = [("reagent echo", echo, {"echo": "x" * 1_000}, None)]
-    for name, model in MODELS.items():
-        out.append((f"{name} chat", catalysts[name], chat_request(model), None))
-    out.append(("chat fixture: 1,000 deltas, 600 KB answer", fixture, fixture_request(), None))
-    out.append(("http fetch", catalysts["http"], {"operation": "fetch", "params": {"url": "https://example.com/"}}, None))
-    out.append(("files list", catalysts["files"], {"operation": "list", "params": {"path": "/"}}, None))
-    out.append(("list-models: 5 catalyst children", formula, {}, list(catalysts[n] for n in MODELS)))
+    """Each measured run: its label, its reagent and its call document."""
+    echo_reagent = {"ref": ECHO_REF, "wasm": wasm(ECHO), "secrets": {}}
+    fixture = {"ref": CHAT_FIXTURE_REF, "wasm": wasm(CHAT_FIXTURE), "secrets": {"FIXTURE_API_KEY": "sk-fixture"}}
+    out = [("reagent echo", echo_reagent, echo("x" * 1_000))]
+    for reagent, model in model_reagents():
+        out.append((f"{reagent['name']} chat", reagent, chat_request(model)))
+    out.append(("chat fixture: 1,000 deltas, 600 KB answer", fixture, fixture_request()))
+    out.append(("http fetch", seed("http"), {"function": "api#fetch", "args": {"url": "https://example.com/"}}))
+    out.append(("files list", seed("files"), {"function": "api#list", "args": {"path": "data/"}}))
     return out
 
 
-def run_workload(stack, plane, label, component, input_, children, athanor):
-    authority = bound_authority(component["ref"], 5) if children else None
-    intercepted = ("execution.run",) if children else ()
-    attempt = plane.mint(stack.boot, component["type"], component["ref"], component["wasm"], input_, athanor, 120_000,
-                         intercepted=intercepted, secrets=component["secrets"], authority=authority)
-    if children:
-        admit_children(plane, stack, attempt, children)
+def run_workload(stack, plane, label, reagent, document, athanor):
+    attempt = mint(plane, stack, reagent["ref"], reagent["wasm"], document, athanor, 120_000, secrets=reagent["secrets"])
     code, answer = stack.start(attempt)
     expect(code == 200 and answer == {"v": 3, "ok": True}, f"{label}: starts", answer)
     runner = attached_runner(stack, plane, attempt)
     closed = terminal(plane, attempt["execution_id"], 180)
     measured = read_group(stack, runner["uid"])
-    admitted = len(plane.seen("admit_child", attempt["execution_id"]))
     outcome = closed["args"].get("outcome", {})
     summary = "completed" if closed["op"] == "complete" else f"failed: {str(outcome.get('error'))[:120]}"
-    return runner, measured, summary, admitted
+    return runner, measured, summary
 
 
 def measure(image, rounds):
@@ -919,19 +908,18 @@ def measure(image, rounds):
             print(f"round {n + 1}: bound {fresh[0]['max'] if fresh and fresh[0] else '?'}; fresh runners peaked at "
                   f"{[mib(g['peak']) for g in fresh if g]}; one holds now {brief_stat(group_stat(stack, live[0]['uid']))}",
                   flush=True)
-            for i, (label, component, input_, children) in enumerate(workloads()):
-                runner, group_, summary, admitted = run_workload(stack, plane, label, component, input_, children, f"ath_measure_{n}_{i}")
+            for i, (label, reagent, document) in enumerate(workloads()):
+                runner, group_, summary = run_workload(stack, plane, label, reagent, document, f"ath_measure_{n}_{i}")
                 results.setdefault(label, []).append(group_["peak"])
-                extra = f", {admitted} children admitted" if children else ""
                 print(f"round {n + 1}: {label}: runner {runner['runner']} peaked at {mib(group_['peak'])} "
-                      f"({group_['peak']} bytes; {summary}{extra}); it holds now {brief_stat(group_stat(stack, runner['uid']))}",
+                      f"({group_['peak']} bytes; {summary}); it holds now {brief_stat(group_stat(stack, runner['uid']))}",
                       flush=True)
                 # The idle runner retires, so the pool's eight uids are never exhausted.
                 time.sleep(stack.idle_ttl_ms / 1000 + 0.5)
             athanor = f"ath_measure_{n}_all"
             runners = set()
-            for label, component, input_, children in workloads():
-                runner, group_, summary, _ = run_workload(stack, plane, label, component, input_, children, athanor)
+            for label, reagent, document in workloads():
+                runner, group_, _summary = run_workload(stack, plane, label, reagent, document, athanor)
                 runners.add(runner["runner"])
             label = "one runner of one athanor running all of them in turn"
             results.setdefault(label, []).append(group_["peak"])

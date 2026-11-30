@@ -42,9 +42,9 @@ reads them.
 
 ## Rebuilding
 
-The binary is checked in; rebuild whenever `src/lib.rs`, `Cargo.lock` or
-`wit/` changes, or the canonical `Cargo.toml` (`Prima.CargoToml`), and
-record the digests the build prints below: the step bench's test holds `src/lib.rs`, `Cargo.lock` and `step_stub.wasm` to them, so a
+The binary is checked in; rebuild whenever `src/lib.rs`, `Cargo.toml`,
+`Cargo.lock` or `wit/` changes, and record the digests the build prints
+below: the step bench's test holds `src/lib.rs`, `Cargo.lock` and `step_stub.wasm` to them, so a
 source change without a rebuild fails.
 
 ```sh
@@ -52,8 +52,10 @@ apps/cyfr/test/support/test_wasm/step_stub/build.sh          # build and write
 apps/cyfr/test/support/test_wasm/step_stub/build.sh --check  # build and compare
 ```
 
-`build.sh` lays the crate out in a scratch directory with the canonical
-`Cargo.toml` (`Prima.CargoToml.template()`) and the stub's `wit/`, builds
+`build.sh` lays the crate out in a scratch directory with its own
+`Cargo.toml` (the canonical template, `Prima.CargoToml`, and `serde_json`,
+which reads the bench's request and writes the events) and the stub's
+`wit/`, builds
 it `--locked` to `Cargo.lock` with `cargo build --release --target
 wasm32-wasip2`, and remaps the scratch directory and the Cargo home out of
 the paths rustc embeds, so the bytes carry nothing of where they were
@@ -67,6 +69,6 @@ It reads crates.io for the crates `Cargo.lock` names.
 
 ```
 src/lib.rs     sha256:e122a11e2afc4eeff0cddcd0010dec168d9260f9ff86c8b0fa380a9363b3421f
-Cargo.lock     sha256:8a6984bd8f6bfad9816f252e4dc3271addfd00ced5e882469144f704473261ab
-step_stub.wasm sha256:2adb70d349227d5bf6f9b74d06e0e953edbd2d65b6fa78105fb1801a444df847
+Cargo.lock     sha256:38b11e3d3595803bbfe1dd9207c7e5257f68003327b6d8594b84b56ec9b0bf31
+step_stub.wasm sha256:02ce382ed8240b8e68bf7b579237c6c3a2c9aa8f24a8f4ce88a6bf77e8c410cd
 ```
