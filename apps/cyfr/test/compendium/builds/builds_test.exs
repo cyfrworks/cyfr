@@ -31,7 +31,7 @@ defmodule Compendium.BuildsTest do
 
   import Prima.Test.Wait
 
-  @wasm Cyfr.Test.Guests.wasm()
+  @wasm Cyfr.Test.Guests.wasm(:reagent)
   @reference "r:local.adder:0.1.0"
   @unit ComponentPath.version_dir("r", "local", "adder", "0.1.0")
   @wasm_path ComponentPath.wasm_path("local", "adder", "0.1.0")
@@ -67,7 +67,7 @@ defmodule Compendium.BuildsTest do
   defp wit_outputs,
     do:
       for(
-        {["wit" | _] = path, bytes} <- Cyfr.Test.Guests.files(),
+        {path, bytes} <- Cyfr.Test.Guests.unit_files(:reagent),
         into: %{},
         do: {Path.join(path), bytes}
       )

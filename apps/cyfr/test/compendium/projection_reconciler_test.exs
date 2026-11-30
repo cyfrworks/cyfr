@@ -88,7 +88,12 @@ defmodule Compendium.ProjectionReconcilerTest do
 
   # The reagent's files, its binary and WIT folder, with its manifest.
   defp files(description),
-    do: Cyfr.Test.Guests.files() ++ [{["cyfr-manifest.json"], manifest(description)}]
+    do:
+      [
+        {["reagent.wasm"], Cyfr.Test.Guests.wasm(:reagent)}
+        | Cyfr.Test.Guests.unit_files(:reagent)
+      ] ++
+        [{["cyfr-manifest.json"], manifest(description)}]
 
   # A unit landed the one way a unit lands, by its commit; its row is
   # committed and its generation not yet consumed.

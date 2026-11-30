@@ -56,26 +56,6 @@ defmodule Compendium.TinctureValidatorTest do
       assert {:error, "invalid manifest JSON:" <> _} = TinctureValidator.validate(dir)
     end
 
-    # A tincture's kind is its blocks': a manifest without a tincture
-    # block declares a reagent, and one with an agent block beside it
-    # declares none.
-    test "refuses a manifest that does not declare a tincture", %{base: base} do
-      for {name, manifest} <- [
-            {"reagent-kind", %{"name" => "test", "version" => "1.0.0"}},
-            {"both-kinds",
-             %{"name" => "test", "version" => "1.0.0", "tincture" => %{}, "agent" => %{}}}
-          ] do
-        dir = Path.join(base, name)
-        File.mkdir_p!(dir)
-        File.write!(Path.join(dir, "cyfr-manifest.json"), Jason.encode!(manifest))
-        File.write!(Path.join(dir, "index.html"), "<html></html>")
-
-        assert {:error, "a tincture's manifest declares its tincture block, and no agent block"} =
-                 TinctureValidator.validate(dir),
-               name
-      end
-    end
-
     test "returns error for missing entry file", %{base: base} do
       dir = Path.join(base, "no-entry")
       File.mkdir_p!(dir)

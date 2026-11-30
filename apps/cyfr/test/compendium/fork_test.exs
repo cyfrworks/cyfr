@@ -174,7 +174,7 @@ defmodule Compendium.ForkTest do
     test "the stamped lineage is queryable end to end", %{ctx: ctx} do
       # Fork → register → the row's manifest carries the stamp and the
       # provenance surface reports the upstream line.
-      valid_wasm = Cyfr.Test.Guests.wasm()
+      valid_wasm = Cyfr.Test.Guests.wasm(:reagent)
 
       # Pulled entries carry rows; upstream_status reads what this
       # install KNOWS, so the upstream line must be registered. The
@@ -182,11 +182,14 @@ defmodule Compendium.ForkTest do
       # laid AFTER it — as a pull's unit files would ride the commit.
       for version <- ["1.0.0", "1.1.0"] do
         {:ok, _} =
-          Compendium.Registry.publish_bytes(ctx, valid_wasm, %{
-            name: "lineage-tool",
-            version: version,
-            publisher: "acme"
-          })
+          Compendium.Registry.publish_bytes(
+            ctx,
+            valid_wasm,
+            %{
+              name: "lineage-tool",
+              version: version,
+              publisher: "acme"
+            }, unit_files: Cyfr.Test.Guests.unit_files(:reagent))
       end
 
       create_source_component("r", "acme", "lineage-tool", "1.0.0", with_wasm: true)

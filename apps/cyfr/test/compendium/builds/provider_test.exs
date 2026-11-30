@@ -9,7 +9,7 @@ defmodule Compendium.Builds.ProviderTest do
   alias Compendium.Builds.Provider
   alias Cyfr.Test.ScriptedBuilder
 
-  @valid_wasm Cyfr.Test.Guests.wasm()
+  @valid_wasm Cyfr.Test.Guests.wasm(:reagent)
 
   # Builds are on, against a builder that would refuse any build it was
   # asked for: every refusal below is made here, before one is.

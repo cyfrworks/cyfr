@@ -17,7 +17,7 @@ defmodule Compendium.RegisterMintsNothingTest do
 
   use ExUnit.Case, async: false
 
-  @wasm Cyfr.Test.Guests.wasm()
+  @wasm Cyfr.Test.Guests.wasm(:reagent)
 
   setup tags do
     Arca.Cache.init()
@@ -72,11 +72,14 @@ defmodule Compendium.RegisterMintsNothingTest do
   describe "registering a reagent" do
     test "mints no profile and no consent — it stays uninvocable until a walk", %{ctx: ctx} do
       {:ok, _component} =
-        Compendium.Registry.publish_bytes(ctx, @wasm, %{
-          name: "no-mint-please",
-          version: "1.0.0",
-          description: "register must not consent to this"
-        })
+        Compendium.Registry.publish_bytes(
+          ctx,
+          @wasm,
+          %{
+            name: "no-mint-please",
+            version: "1.0.0",
+            description: "register must not consent to this"
+          }, unit_files: Cyfr.Test.Guests.unit_files(:reagent))
 
       ref = "r:local.no-mint-please"
 
@@ -143,7 +146,9 @@ defmodule Compendium.RegisterMintsNothingTest do
         Arca.Overlay.commit_unit(
           Sanctum.Context.actor(ctx),
           unit,
-          {:files, [{["cyfr-manifest.json"], manifest} | Cyfr.Test.Guests.files()]},
+          {:files,
+           [{["cyfr-manifest.json"], manifest}, {["reagent.wasm"], @wasm}] ++
+             Cyfr.Test.Guests.unit_files(:reagent)},
           cap: :exempt
         )
 

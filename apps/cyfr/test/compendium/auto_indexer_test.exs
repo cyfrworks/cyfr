@@ -19,7 +19,7 @@ defmodule Compendium.AutoIndexerTest do
   alias Compendium.AutoIndexer
   alias Compendium.Registry
 
-  @valid_wasm Cyfr.Test.Guests.wasm()
+  @valid_wasm Cyfr.Test.Guests.wasm(:reagent)
 
   setup tags do
     Cyfr.Test.Sandbox.setup!(tags)
@@ -61,7 +61,7 @@ defmodule Compendium.AutoIndexerTest do
 
     Arca.Test.UnitFixtures.tenant_component!(fixture_ctx, kind, publisher, name, version,
       manifest: manifest,
-      wasm: Cyfr.Test.Guests.wasm()
+      wasm: Cyfr.Test.Guests.wasm(:reagent)
     )
   end
 
@@ -220,7 +220,7 @@ defmodule Compendium.AutoIndexerTest do
 
       Arca.Test.UnitFixtures.seed_component!("r", "local", "bundled", "0.1.0",
         manifest: %{"version" => "0.1.0", "description" => "Bundled"},
-        wasm: Cyfr.Test.Guests.wasm()
+        wasm: Cyfr.Test.Guests.wasm(:reagent)
       )
 
       # Nothing in the athanor's tree yet: the walk sees only what the

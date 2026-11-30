@@ -25,8 +25,9 @@ defmodule Compendium.TinctureValidator do
   Validate a tincture directory.
 
   Checks:
-  1. cyfr-manifest.json exists and declares a tincture: its blocks'
-     kind is `t` (`Prima.Manifest.kind/1`)
+  1. cyfr-manifest.json exists and reads (that it declares a tincture,
+     its blocks' kind against the reference's letter, is the registry's
+     check at every ingress)
   2. Entry file exists (manifest tincture.entry or default index.html)
   3. The publish check (`Compendium.Tincture.check_version/2`): the
      declaration, the served types and the decompressed size; then a
@@ -42,7 +43,6 @@ defmodule Compendium.TinctureValidator do
 
     with {:ok, raw} <- read_file(manifest_path),
          {:ok, manifest} <- decode_json(raw),
-         :ok <- check_kind(manifest),
          :ok <- check_entry(directory_path, manifest),
          :ok <- check_reserved_dirs(directory_path),
          :ok <- check_no_symlinks(directory_path, directory_path),
@@ -69,7 +69,6 @@ defmodule Compendium.TinctureValidator do
 
     with {:ok, raw} <- fetch_pair(files, Compendium.ComponentPath.manifest_name()),
          {:ok, manifest} <- decode_json(raw),
-         :ok <- check_kind(manifest),
          :ok <- check_entry_in_pairs(files, manifest),
          :ok <- check_reserved_dirs_in_pairs(files),
          :ok <- check_version(manifest, Enum.map(files, fn {k, v} -> {k, byte_size(v)} end)),
@@ -149,13 +148,6 @@ defmodule Compendium.TinctureValidator do
     case Jason.decode(raw) do
       {:ok, parsed} -> {:ok, parsed}
       {:error, err} -> {:error, "invalid manifest JSON: #{Exception.message(err)}"}
-    end
-  end
-
-  defp check_kind(manifest) do
-    case Prima.Manifest.kind(manifest) do
-      {:ok, "t"} -> :ok
-      _other -> {:error, "a tincture's manifest declares its tincture block, and no agent block"}
     end
   end
 

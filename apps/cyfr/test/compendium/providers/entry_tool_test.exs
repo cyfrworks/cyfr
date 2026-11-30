@@ -27,7 +27,7 @@ defmodule Compendium.Providers.EntryToolTest do
     reagent =
       Arca.Test.UnitFixtures.tenant_component!(ctx, "r", "local", "weather", "0.1.0",
         manifest: %{"name" => "weather", "version" => "0.1.0", "description" => "Forecasts"},
-        wasm: Cyfr.Test.Guests.wasm()
+        wasm: Cyfr.Test.Guests.wasm(:reagent)
       )
 
     tincture =

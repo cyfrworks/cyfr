@@ -36,13 +36,14 @@ defmodule Compendium.ActivationCacheTest do
     {:ok, component} =
       Registry.publish_bytes(
         ctx,
-        Cyfr.Test.Guests.wasm(),
+        Cyfr.Test.Guests.wasm(:reagent),
         %{
           name: name,
           version: "1.0.0",
           manifest: manifest && Jason.encode!(manifest)
         },
-        allow_overwrite: true
+        allow_overwrite: true,
+        unit_files: Cyfr.Test.Guests.unit_files(:reagent)
       )
 
     component

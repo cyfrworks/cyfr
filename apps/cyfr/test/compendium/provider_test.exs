@@ -9,7 +9,7 @@ defmodule Compendium.ProviderTest do
   alias Cyfr.Test.HTTPStub
   alias Sanctum.Context
 
-  @valid_wasm Cyfr.Test.Guests.wasm()
+  @valid_wasm Cyfr.Test.Guests.wasm(:reagent)
 
   # The athanor's own Aqua definitions live under its tenant storage: the
   # soul's file shadows the throwaway seed's, so these tests read exactly
@@ -146,11 +146,14 @@ defmodule Compendium.ProviderTest do
   describe "entry.read_resource" do
     test "reads component metadata resource", %{ctx: ctx} do
       {:ok, _component} =
-        Registry.publish_bytes(ctx, @valid_wasm, %{
-          name: "read-test",
-          version: "1.0.0",
-          description: "A test component for read"
-        })
+        Registry.publish_bytes(
+          ctx,
+          @valid_wasm,
+          %{
+            name: "read-test",
+            version: "1.0.0",
+            description: "A test component for read"
+          }, unit_files: Cyfr.Test.Guests.unit_files(:reagent))
 
       {:ok, result} = read(ctx, "compendium://entries/r:local.read-test:1.0.0")
       assert result.mimeType == "application/json"
@@ -169,11 +172,14 @@ defmodule Compendium.ProviderTest do
 
     test "refuses anonymous reads before tenant resolution", %{ctx: ctx} do
       {:ok, _component} =
-        Registry.publish_bytes(ctx, @valid_wasm, %{
-          name: "anon-read",
-          version: "1.0.0",
-          description: "must not be readable anonymously"
-        })
+        Registry.publish_bytes(
+          ctx,
+          @valid_wasm,
+          %{
+            name: "anon-read",
+            version: "1.0.0",
+            description: "must not be readable anonymously"
+          }, unit_files: Cyfr.Test.Guests.unit_files(:reagent))
 
       # An unauthenticated context carries no athanor and must not read this
       # athanor's data by exact reference. Same shape the Authenticate plug
@@ -201,10 +207,13 @@ defmodule Compendium.ProviderTest do
 
     test "reads asset from component directory", %{ctx: ctx} do
       {:ok, _component} =
-        Registry.publish_bytes(ctx, @valid_wasm, %{
-          name: "asset-test",
-          version: "1.0.0"
-        })
+        Registry.publish_bytes(
+          ctx,
+          @valid_wasm,
+          %{
+            name: "asset-test",
+            version: "1.0.0"
+          }, unit_files: Cyfr.Test.Guests.unit_files(:reagent))
 
       # An asset file inside the component's unit
       asset_content = ~s({"key": "value"})
@@ -228,10 +237,13 @@ defmodule Compendium.ProviderTest do
 
     test "a hostile asset path is a typed refusal, never a raise", %{ctx: ctx} do
       {:ok, _component} =
-        Registry.publish_bytes(ctx, @valid_wasm, %{
-          name: "asset-guard",
-          version: "1.0.0"
-        })
+        Registry.publish_bytes(
+          ctx,
+          @valid_wasm,
+          %{
+            name: "asset-guard",
+            version: "1.0.0"
+          }, unit_files: Cyfr.Test.Guests.unit_files(:reagent))
 
       for hostile <- [
             "..%2F..%2Fetc%2Fpasswd",
@@ -258,10 +270,13 @@ defmodule Compendium.ProviderTest do
 
     test "requires :entry_read, and a storage key does not have it", %{ctx: ctx} do
       {:ok, _component} =
-        Registry.publish_bytes(ctx, @valid_wasm, %{
-          name: "perm-read",
-          version: "1.0.0"
-        })
+        Registry.publish_bytes(
+          ctx,
+          @valid_wasm,
+          %{
+            name: "perm-read",
+            version: "1.0.0"
+          }, unit_files: Cyfr.Test.Guests.unit_files(:reagent))
 
       uri = "compendium://entries/r:local.perm-read:1.0.0"
 
@@ -448,11 +463,14 @@ defmodule Compendium.ProviderTest do
   describe "entry tool - inspect action" do
     test "inspect response includes entry_ref", %{ctx: ctx} do
       {:ok, _component} =
-        Registry.publish_bytes(ctx, @valid_wasm, %{
-          name: "ref-test",
-          version: "1.0.0",
-          description: "Test component for ref"
-        })
+        Registry.publish_bytes(
+          ctx,
+          @valid_wasm,
+          %{
+            name: "ref-test",
+            version: "1.0.0",
+            description: "Test component for ref"
+          }, unit_files: Cyfr.Test.Guests.unit_files(:reagent))
 
       {:ok, result} =
         Provider.handle("entry", ctx, %{
@@ -465,11 +483,14 @@ defmodule Compendium.ProviderTest do
 
     test "inspect response names the entry's kind by its letter", %{ctx: ctx} do
       {:ok, _component} =
-        Registry.publish_bytes(ctx, @valid_wasm, %{
-          name: "typed-ref-test",
-          version: "1.0.0",
-          description: "Test component for typed ref"
-        })
+        Registry.publish_bytes(
+          ctx,
+          @valid_wasm,
+          %{
+            name: "typed-ref-test",
+            version: "1.0.0",
+            description: "Test component for typed ref"
+          }, unit_files: Cyfr.Test.Guests.unit_files(:reagent))
 
       {:ok, result} =
         Provider.handle("entry", ctx, %{
@@ -526,11 +547,14 @@ defmodule Compendium.ProviderTest do
 
     test "inspect with latest reference resolves to semantic version", %{ctx: ctx} do
       {:ok, _component} =
-        Registry.publish_bytes(ctx, @valid_wasm, %{
-          name: "version-resolve",
-          version: "2.3.4",
-          description: "Test component for latest resolution"
-        })
+        Registry.publish_bytes(
+          ctx,
+          @valid_wasm,
+          %{
+            name: "version-resolve",
+            version: "2.3.4",
+            description: "Test component for latest resolution"
+          }, unit_files: Cyfr.Test.Guests.unit_files(:reagent))
 
       # Reference without version defaults to nil (resolve to latest)
       {:ok, result} =
@@ -723,11 +747,14 @@ defmodule Compendium.ProviderTest do
       {:ok, _} = Sanctum.Tenancy.Users.set_namespace(user, "testns")
 
       {:ok, _} =
-        Registry.publish_bytes(ctx, @valid_wasm, %{
-          name: "pushed-tool",
-          version: "1.0.0",
-          description: "A reagent to push"
-        })
+        Registry.publish_bytes(
+          ctx,
+          @valid_wasm,
+          %{
+            name: "pushed-tool",
+            version: "1.0.0",
+            description: "A reagent to push"
+          }, unit_files: Cyfr.Test.Guests.unit_files(:reagent))
 
       ctx
     end
@@ -1100,11 +1127,14 @@ defmodule Compendium.ProviderTest do
 
     test "inspect component with no deps has no dependency fields", %{ctx: ctx} do
       {:ok, _} =
-        Registry.publish_bytes(ctx, @valid_wasm, %{
-          name: "no-dep-reagent",
-          version: "1.0.0",
-          description: "A reagent with no deps"
-        })
+        Registry.publish_bytes(
+          ctx,
+          @valid_wasm,
+          %{
+            name: "no-dep-reagent",
+            version: "1.0.0",
+            description: "A reagent with no deps"
+          }, unit_files: Cyfr.Test.Guests.unit_files(:reagent))
 
       {:ok, result} =
         Provider.handle("entry", ctx, %{
@@ -1480,18 +1510,24 @@ defmodule Compendium.ProviderTest do
 
     test "list returns all installed components", %{ctx: ctx} do
       {:ok, _} =
-        Registry.publish_bytes(ctx, @valid_wasm, %{
-          name: "list-test-a",
-          version: "1.0.0",
-          description: "First test component"
-        })
+        Registry.publish_bytes(
+          ctx,
+          @valid_wasm,
+          %{
+            name: "list-test-a",
+            version: "1.0.0",
+            description: "First test component"
+          }, unit_files: Cyfr.Test.Guests.unit_files(:reagent))
 
       {:ok, _} =
-        Registry.publish_bytes(ctx, @valid_wasm, %{
-          name: "list-test-b",
-          version: "1.0.0",
-          description: "Second test component"
-        })
+        Registry.publish_bytes(
+          ctx,
+          @valid_wasm,
+          %{
+            name: "list-test-b",
+            version: "1.0.0",
+            description: "Second test component"
+          }, unit_files: Cyfr.Test.Guests.unit_files(:reagent))
 
       {:ok, result} = Provider.handle("entry", ctx, %{"action" => "list"})
 
@@ -1511,11 +1547,14 @@ defmodule Compendium.ProviderTest do
 
     test "list filters by kind", %{ctx: ctx} do
       {:ok, _} =
-        Registry.publish_bytes(ctx, @valid_wasm, %{
-          name: "list-kind-r",
-          version: "1.0.0",
-          description: "A reagent"
-        })
+        Registry.publish_bytes(
+          ctx,
+          @valid_wasm,
+          %{
+            name: "list-kind-r",
+            version: "1.0.0",
+            description: "A reagent"
+          }, unit_files: Cyfr.Test.Guests.unit_files(:reagent))
 
       {:ok, reagents} = Provider.handle("entry", ctx, %{"action" => "list", "kind" => "r"})
       assert "list-kind-r" in Enum.map(reagents.entries, & &1[:name])
@@ -1528,11 +1567,14 @@ defmodule Compendium.ProviderTest do
 
     test "list includes source field", %{ctx: ctx} do
       {:ok, _} =
-        Registry.publish_bytes(ctx, @valid_wasm, %{
-          name: "list-source-test",
-          version: "1.0.0",
-          description: "Component with source"
-        })
+        Registry.publish_bytes(
+          ctx,
+          @valid_wasm,
+          %{
+            name: "list-source-test",
+            version: "1.0.0",
+            description: "Component with source"
+          }, unit_files: Cyfr.Test.Guests.unit_files(:reagent))
 
       {:ok, result} = Provider.handle("entry", ctx, %{"action" => "list"})
 
@@ -1550,11 +1592,14 @@ defmodule Compendium.ProviderTest do
   describe "entry tool - delete action" do
     test "removes a published component", %{ctx: ctx} do
       {:ok, _} =
-        Registry.publish_bytes(ctx, @valid_wasm, %{
-          name: "remove-test",
-          version: "1.0.0",
-          description: "Component to remove"
-        })
+        Registry.publish_bytes(
+          ctx,
+          @valid_wasm,
+          %{
+            name: "remove-test",
+            version: "1.0.0",
+            description: "Component to remove"
+          }, unit_files: Cyfr.Test.Guests.unit_files(:reagent))
 
       # Verify it exists
       {:ok, _} =

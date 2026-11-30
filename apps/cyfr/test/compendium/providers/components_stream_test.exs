@@ -36,10 +36,13 @@ defmodule Compendium.Providers.ComponentsStreamTest do
 
   defp publish!(ctx, name, version) do
     {:ok, _} =
-      Compendium.Registry.publish_bytes(ctx, Cyfr.Test.Guests.wasm(), %{
-        name: name,
-        version: version
-      })
+      Compendium.Registry.publish_bytes(
+        ctx,
+        Cyfr.Test.Guests.wasm(:reagent),
+        %{
+          name: name,
+          version: version
+        }, unit_files: Cyfr.Test.Guests.unit_files(:reagent))
   end
 
   test "is declared by the Compendium on the registry's topic, shaped and refreshed" do

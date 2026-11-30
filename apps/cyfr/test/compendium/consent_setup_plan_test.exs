@@ -10,7 +10,7 @@ defmodule Compendium.ConsentSetupPlanTest do
   alias Sanctum.Consent.Plan
   alias Sanctum.Vault
 
-  @wasm Cyfr.Test.Guests.wasm()
+  @wasm Cyfr.Test.Guests.wasm(:reagent)
 
   setup tags do
     Arca.Cache.init()
@@ -33,10 +33,13 @@ defmodule Compendium.ConsentSetupPlanTest do
 
   defp publish!(ctx, name) do
     {:ok, component} =
-      Compendium.Registry.publish_bytes(ctx, @wasm, %{
-        name: name,
-        version: "1.0.0"
-      })
+      Compendium.Registry.publish_bytes(
+        ctx,
+        @wasm,
+        %{
+          name: name,
+          version: "1.0.0"
+        }, unit_files: Cyfr.Test.Guests.unit_files(:reagent))
 
     component
   end
@@ -58,11 +61,14 @@ defmodule Compendium.ConsentSetupPlanTest do
       Map.merge(%{"name" => name, "version" => "1.0.0"}, manifest_extra)
 
     {:ok, component} =
-      Compendium.Registry.publish_bytes(ctx, @wasm, %{
-        name: name,
-        version: "1.0.0",
-        manifest: Jason.encode!(manifest)
-      })
+      Compendium.Registry.publish_bytes(
+        ctx,
+        @wasm,
+        %{
+          name: name,
+          version: "1.0.0",
+          manifest: Jason.encode!(manifest)
+        }, unit_files: Cyfr.Test.Guests.unit_files(:reagent))
 
     component
   end
@@ -442,11 +448,14 @@ defmodule Compendium.ConsentSetupPlanTest do
       }
 
       {:ok, _} =
-        Compendium.Registry.publish_bytes(ctx, @wasm, %{
-          name: "plan-moved",
-          version: version,
-          manifest: Jason.encode!(manifest)
-        })
+        Compendium.Registry.publish_bytes(
+          ctx,
+          @wasm,
+          %{
+            name: "plan-moved",
+            version: version,
+            manifest: Jason.encode!(manifest)
+          }, unit_files: Cyfr.Test.Guests.unit_files(:reagent))
     end
 
     asking.("1.0.0", ["a.example"])

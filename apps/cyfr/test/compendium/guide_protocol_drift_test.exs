@@ -122,24 +122,30 @@ defmodule Compendium.GuideProtocolDriftTest do
     end
   end
 
-  # The invoke error-type table is the same class of authority: the agent
-  # writes reagents that branch on these, so a type the guide names and no
-  # code produces, or one it omits, leaves generated error handling matching
-  # nothing.
-  # A reagent's invoke errors are rendered in two places: the runner's
-  # invoke import (its `Kind`, each spelled `Name => "type"`), and CYFR's
-  # answer to a child or catalog tool call it refuses (`Opus.Host.Children`),
-  # which the runner hands on. The guide's table is the vectors' types, and
-  # exactly what the two produce: no type documented that nothing produces.
-  test "reagent-guide's invoke error table matches the invoke error vocabulary" do
+  # The invoke refusal-kind table is the same class of authority: the
+  # agent writes reagents that branch on these, so a kind the guide names
+  # and no code produces, or one it omits, leaves generated error handling
+  # matching nothing.
+  # A reagent's invoke refusals are named in two places: the runner's
+  # invoke import, each kind one of its words (`words::<NAME>_KIND`,
+  # spelled once in `words.rs`), and CYFR's answer to a child or catalog
+  # tool call it refuses (`Opus.Host.Children`), which the runner hands
+  # on. The guide's table is the vectors' kinds, and exactly what the two
+  # produce: no kind documented that nothing produces.
+  test "reagent-guide's invoke refusal table matches the invoke refusal vocabulary" do
     handler = File.read!(Path.join(@project_root, "apps/cyfr/lib/opus/host/children.ex"))
+    runner_src = Path.join(@project_root, "apps/locus/runner/src")
+    words = File.read!(Path.join(runner_src, "words.rs"))
+
+    spelled =
+      ~r/^pub const ([A-Z_]+_KIND): &str = "(\w+)";$/m
+      |> Regex.scan(words)
+      |> Map.new(fn [_, name, kind] -> {name, kind} end)
 
     runner =
-      ~r/^\s+[A-Z]\w* => "(\w+)",$/m
-      |> Regex.scan(
-        File.read!(Path.join(@project_root, "apps/locus/runner/src/imports/formula.rs"))
-      )
-      |> Enum.map(fn [_, t] -> t end)
+      ~r/words::([A-Z_]+_KIND)/
+      |> Regex.scan(File.read!(Path.join(runner_src, "imports/invoke.rs")))
+      |> Enum.map(fn [_, name] -> Map.fetch!(spelled, name) end)
 
     produced =
       [
@@ -155,8 +161,8 @@ defmodule Compendium.GuideProtocolDriftTest do
 
     guide = guide("reagent-guide.md")
 
-    [_, table] = String.split(guide, "### Invoke Error Types", parts: 2)
-    [table, _] = String.split(table, "\n\n`setup_required`", parts: 2)
+    [_, table] = String.split(guide, "#### Invoke Refusal Kinds", parts: 2)
+    [table, _] = String.split(table, "\n\n| Case |", parts: 2)
 
     documented =
       Regex.scan(~r/^\| `(\w+)` \|/m, table)
@@ -169,15 +175,15 @@ defmodule Compendium.GuideProtocolDriftTest do
       |> Jason.decode!()
 
     assert documented == Enum.sort(vectors["invoke_types"]),
-           "reagent-guide.md's invoke error table drifted from guest_error.json's invoke_types"
+           "reagent-guide.md's invoke refusal table drifted from guest_error.json's invoke_types"
 
-    refute produced == [], "no invoke error found in CYFR's answer: the scan has drifted"
+    refute produced == [], "no invoke refusal found in CYFR's answer: the scan has drifted"
 
     refute runner == [],
-           "no invoke error found in the runner's invoke import: the scan has drifted"
+           "no invoke refusal found in the runner's invoke import: the scan has drifted"
 
     assert documented == Enum.sort(Enum.uniq(produced ++ runner)),
-           "reagent-guide.md's invoke error table drifted from what CYFR and the runner " <>
+           "reagent-guide.md's invoke refusal table drifted from what CYFR and the runner " <>
              "produce: documented #{inspect(documented)}, produced " <>
              inspect(Enum.sort(Enum.uniq(produced ++ runner)))
   end

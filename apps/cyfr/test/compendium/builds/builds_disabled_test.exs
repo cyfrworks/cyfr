@@ -80,7 +80,7 @@ defmodule Compendium.BuildsDisabledTest do
       assert Enum.all?(toolchains, fn {_language, toolchain} -> toolchain.available == false end)
     end
 
-    wasm = Cyfr.Test.Guests.wasm()
+    wasm = Cyfr.Test.Guests.wasm(:reagent)
 
     assert {:ok, %{valid: true}} =
              Provider.handle("build", ctx, %{

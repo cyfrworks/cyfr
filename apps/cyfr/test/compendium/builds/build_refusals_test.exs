@@ -16,7 +16,7 @@ defmodule Compendium.Builds.BuildRefusalsTest do
   alias Compendium.Builds.Provider
   alias Cyfr.Test.ScriptedBuilder
 
-  @wasm Cyfr.Test.Guests.wasm()
+  @wasm Cyfr.Test.Guests.wasm(:reagent)
   @reference "r:local.refused:0.1.0"
 
   setup tags do
@@ -62,7 +62,7 @@ defmodule Compendium.Builds.BuildRefusalsTest do
          Map.new(
            [{"reagent.wasm", @wasm}] ++
              for(
-               {["wit" | _] = path, bytes} <- Cyfr.Test.Guests.files(),
+               {path, bytes} <- Cyfr.Test.Guests.unit_files(:reagent),
                do: {Path.join(path), bytes}
              )
          ),
