@@ -53,6 +53,14 @@ defmodule Sanctum.Gate.ErrorAdoptionTest do
   # module path => string-returning `{:error, "…"}` sites remaining.
   # Ordered by size, which is also the order worth converting them in.
   @worklist %{
+    # The frame wire's decode sentences (`decode_request/2`,
+    # `decode_message/1`, `decode_shell_message/1`), each naming what of a
+    # page's message is malformed, rendered by the tincture data
+    # controller, the frame socket, Aqua's page calls and the shell. None
+    # is new: the scan reaches the module because the feed tool reads
+    # `Prima.TinctureWire.max_function_name_bytes/0`, the one definition of
+    # that ceiling. The number may only go down.
+    "apps/prima/lib/prima/tincture_wire.ex" => 47,
     # A malformed blob's `{:invalid_resource, node, edge, kind, message}`
     # says what is wrong with the stored resource, and nothing branches on
     # the sentence; a vault binding's scope, binding key, destination,
