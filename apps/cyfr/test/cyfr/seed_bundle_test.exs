@@ -18,10 +18,8 @@ defmodule Cyfr.Test.SeedBundleTest do
 
   test "no shipped manifest declares flows, and each passes the manifest validator" do
     manifests = Path.join(@entries, "local/*/*/*/cyfr-manifest.json")
-    paths = Prima.Test.SourceTree.files!(manifests)
-    assert paths != []
-
-    for path <- paths do
+    # `files!/1` raises when nothing matches, so the seed holds manifests.
+    for path <- Prima.Test.SourceTree.files!(manifests) do
       rel = Path.relative_to(Path.dirname(path), @entries)
       manifest = path |> File.read!() |> Jason.decode!()
       refute Map.has_key?(manifest["caps"] || %{}, "flows"), rel
@@ -393,7 +391,7 @@ defmodule Cyfr.Test.SeedBundleTest do
     end
 
     for word <- [:compendium, :entry, :reference],
-        do: assert(acquisition =~ "\"#{Prima.Glossary.sentence(word)}\"", word)
+        do: assert(acquisition =~ "\"#{Prima.Glossary.sentence(word)}\"", "#{word}")
 
     [_, description] = Regex.run(~r/^description: "([^"]*)"$/m, builder)
     assert description =~ ~r/\breagent\b/
