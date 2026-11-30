@@ -47,7 +47,7 @@
       "pool": "runner",
       "user_prefix": "locus-runner",
       "first_uid": 30101,
-      "last_uid": 30108,
+      "last_uid": 30164,
       "reach": "relay",
       "kept_root": null,
       "kept_volume": null,

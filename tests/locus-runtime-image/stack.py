@@ -115,6 +115,8 @@ class Stack(imagesuite.Stack):
         self.pool_settings = {}
         # Each runner's processors (LOCUS_RUNTIME_RUNNER_PROCESSORS), or None for the keeper's default.
         self.runner_processors = None
+        # The count of runners (LOCUS_RUNTIME_RUNNERS), or None for the keeper's default.
+        self.runner_count = None
         self.idle_ttl_ms = idle_ttl_ms
         self.watchdog_grace_ms = watchdog_grace_ms
         self.release_grace_ms = release_grace_ms
@@ -134,6 +136,7 @@ class Stack(imagesuite.Stack):
             "LOCUS_RUNTIME_WATCHDOG_GRACE_MS": str(self.watchdog_grace_ms),
             "LOCUS_RUNTIME_RELEASE_GRACE_MS": str(self.release_grace_ms),
             "LOCUS_RUNTIME_RUNNER_PROCESSORS": "" if self.runner_processors is None else str(self.runner_processors),
+            "LOCUS_RUNTIME_RUNNERS": "" if self.runner_count is None else str(self.runner_count),
             **self.pool_settings,
         }
 
