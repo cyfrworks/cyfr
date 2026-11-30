@@ -15,7 +15,7 @@ defmodule Sanctum.Test.AuthorityGen do
   alias Prima.Authority
   alias Prima.Authority.Blob
 
-  @types ~w(formula catalyst reagent)
+  @kinds ~w(r t)
   @names ~w(alpha bravo charlie delta echo)
   @needs ~w(source dest aux)
   @max_nodes 5
@@ -23,8 +23,8 @@ defmodule Sanctum.Test.AuthorityGen do
 
   @doc "A name-level ref from a small alphabet, so collisions are common."
   def ref do
-    gen all(type <- member_of(@types), name <- member_of(@names)) do
-      "#{type}:local.#{name}"
+    gen all(kind <- member_of(@kinds), name <- member_of(@names)) do
+      "#{kind}:local.#{name}"
     end
   end
 
@@ -243,7 +243,7 @@ defmodule Sanctum.Test.AuthorityGen do
 
   @doc "A random program over a graph: invoke steps with in- and off-graph targets."
   def walk(meta) do
-    target = one_of([member_of(meta.nodes), ref(), constant("formula:evil.corp.helper")])
+    target = one_of([member_of(meta.nodes), ref(), constant("r:evil.corp.helper")])
 
     list_of(
       tuple({member_of([:call, :spawn]), target, member_of([nil | @needs])}),

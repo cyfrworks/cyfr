@@ -48,7 +48,7 @@ defmodule Sanctum.Consent.TinctureGrantTest do
         id: "cmp_#{name}_#{System.unique_integer([:positive])}",
         name: name,
         version: "1.0.0",
-        component_type: "tincture",
+        kind: "t",
         description: name,
         tags: "[]",
         digest: digest,
@@ -64,7 +64,7 @@ defmodule Sanctum.Consent.TinctureGrantTest do
         updated_at: now
       })
 
-    "tincture:local.#{name}"
+    "t:local.#{name}"
   end
 
   for lost <- [:node, :ingress] do

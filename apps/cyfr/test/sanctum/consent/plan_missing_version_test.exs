@@ -17,7 +17,7 @@ defmodule Sanctum.Consent.PlanMissingVersionTest do
   test "a missing selected version names that version, not the installed component line",
        %{ctx: ctx} do
     name = "selected-version"
-    name_ref = "tincture:local.#{name}"
+    name_ref = "t:local.#{name}"
     requested = name_ref <> ":9.9.9"
 
     manifest = %{
@@ -37,7 +37,7 @@ defmodule Sanctum.Consent.PlanMissingVersionTest do
                id: "cmp_selected_#{System.unique_integer([:positive])}",
                name: name,
                version: "1.0.0",
-               component_type: "tincture",
+               kind: "t",
                description: name,
                tags: "[]",
                digest: digest,

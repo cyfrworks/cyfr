@@ -1,0 +1,4 @@
+feature openai
+source 47ac39d21baab44ae4c1c3fd003fb89ffcdfb7c236767f1f340b4fa6fe84ff01
+wasm d770bb7e2a652642ef36243c8f89d0eb2d1f50c5cdcacee5189a94ff15d49f77
+rustc 1.100.0 (0ef1bc386 2026-11-09)

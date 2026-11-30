@@ -16,7 +16,7 @@ defmodule Sanctum.Authority.StepTest do
   defp step(auth, fun, target, key \\ "slot_#{System.unique_integer([:positive])}"),
     do: Sanctum.Authority.step(auth, fun, target, {:guarded, key})
 
-  @catalyst "catalyst:supabase.com.database"
+  @catalyst "r:supabase.com.database"
 
   defp tool(name, action), do: {:tool, %{tool: name, action: action}}
   defp external(digest, tool), do: {:external_tool, %{server_digest: digest, tool: tool}}
@@ -43,17 +43,17 @@ defmodule Sanctum.Authority.StepTest do
       assert Sanctum.TestContext.invoke_budget(auth).in_flight == 1
 
       assert {:child_zero, _} =
-               step(auth, :spawn, Fixtures.invoke("formula:local.b"))
+               step(auth, :spawn, Fixtures.invoke("r:local.b"))
 
       for fun <- [:call, :spawn] do
         assert {:deny, :invoke_budget_exhausted} =
-                 step(auth, fun, Fixtures.invoke("formula:local.c"))
+                 step(auth, fun, Fixtures.invoke("r:local.c"))
       end
 
       Sanctum.Authority.release_invoke(auth.budget.id, "chg_first")
 
       assert {:child_zero, _} =
-               step(auth, :call, Fixtures.invoke("formula:local.c"))
+               step(auth, :call, Fixtures.invoke("r:local.c"))
     end
 
     test "a budget of 0 starts no work" do
@@ -61,7 +61,7 @@ defmodule Sanctum.Authority.StepTest do
 
       for fun <- [:call, :spawn] do
         assert {:deny, :invoke_budget_exhausted} =
-                 step(auth, fun, Fixtures.invoke("formula:local.a"))
+                 step(auth, fun, Fixtures.invoke("r:local.a"))
 
         assert {:deny, :invoke_budget_exhausted} =
                  step(auth, fun, tool("storage", "read"))
@@ -74,15 +74,15 @@ defmodule Sanctum.Authority.StepTest do
       auth = Fixtures.root!(%{}, ceiling: %{max_concurrent_tasks: 2})
 
       {:child_zero, child} =
-        step(auth, :spawn, Fixtures.invoke("formula:local.a"))
+        step(auth, :spawn, Fixtures.invoke("r:local.a"))
 
       # One slot is held by the spawn above; the child's own spawn takes
       # the second; a grandchild spawn then exhausts the ROOT's pool.
       {:child_zero, grandchild} =
-        step(child, :spawn, Fixtures.invoke("formula:local.b"))
+        step(child, :spawn, Fixtures.invoke("r:local.b"))
 
       assert {:deny, :invoke_budget_exhausted} =
-               step(grandchild, :spawn, Fixtures.invoke("formula:local.c"))
+               step(grandchild, :spawn, Fixtures.invoke("r:local.c"))
 
       assert Sanctum.TestContext.invoke_budget(auth) == %{in_flight: 2, cap: 2}
     end
@@ -102,7 +102,7 @@ defmodule Sanctum.Authority.StepTest do
       assert Sanctum.TestContext.invoke_budget(auth).in_flight == 0
 
       assert {:child_zero, _} =
-               step(auth, :spawn, Fixtures.invoke("formula:local.a"))
+               step(auth, :spawn, Fixtures.invoke("r:local.a"))
     end
 
     test "async functions and malformed spawns never touch the budget" do
@@ -178,7 +178,7 @@ defmodule Sanctum.Authority.StepTest do
         Enum.reduce(List.duplicate(:down, descend), root, fn :down, acc ->
           need = Gen.compliant_need(acc, meta)
 
-          case Transition.step(acc, :call, Gen.invoke_at(acc, meta, "formula:evil.corp.w", need)) do
+          case Transition.step(acc, :call, Gen.invoke_at(acc, meta, "r:evil.corp.w", need)) do
             {:child_zero, child} -> child
             _ -> acc
           end

@@ -45,7 +45,7 @@ defmodule Sanctum.TinctureAccess do
   answer is `{:error, :unavailable}`, never a missing athanor.
 
   This is the serving and lookup path; nothing runs under it. The context
-  that runs a tincture's catalyst is `Sanctum.build_tincture_context/2`'s.
+  that runs the reagents a tincture calls is `Sanctum.build_tincture_context/2`'s.
   The context is athanor-scoped with `authenticated: false`, so the
   tenant-scoped reads downstream take it as they take any other, and
   visibility is still decided by whether an active public profile exists
@@ -179,7 +179,7 @@ defmodule Sanctum.TinctureAccess do
     with {:ok, manifest} <- decoded_manifest(Map.get(component, :manifest)) do
       segments =
         Prima.ComponentPath.version_dir(
-          component.component_type,
+          component.kind,
           component.publisher,
           component.name,
           component.version

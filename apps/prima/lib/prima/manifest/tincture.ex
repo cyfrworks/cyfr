@@ -175,7 +175,7 @@ defmodule Prima.Manifest.Tincture do
   @pick_keys ~w(stream subject field arg)
   @prefs_keys ~w(widgets desktop)
   @widget_keys ~w(fields)
-  @subject_kinds ~w(run thread schedule component file)
+  @subject_kinds ~w(run thread schedule entry file)
 
   # The fields every widget's preferences carry, which its schema does
   # not declare.

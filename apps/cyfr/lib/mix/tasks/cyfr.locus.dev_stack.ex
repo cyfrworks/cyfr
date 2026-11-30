@@ -361,18 +361,20 @@ defmodule Mix.Tasks.Cyfr.Locus.DevStack do
            }
          }
        }) do
-    case URI.parse(callback) do
-      %URI{scheme: "http", host: bind, port: port, path: nil} when is_binary(bind) ->
-        {:ok,
-         %{
-           service_id: service_id,
-           url: "http://127.0.0.1:#{published}",
-           host_api_bind: bind,
-           host_api_port: Integer.to_string(port)
-         }}
-
-      _ ->
-        undeclared("the runtime's callback as http://<gateway>:<port>")
+    # The callback is read as the runtime reads it (`Prima.WorkerWire.host_url/1`): a host name or an IPv4
+    # address, which the runtime calls over IPv4 alone.
+    with {:ok, ^callback} <- Prima.WorkerWire.host_url(callback),
+         %URI{scheme: "http", host: bind, port: port, path: nil} when is_binary(bind) <-
+           URI.parse(callback) do
+      {:ok,
+       %{
+         service_id: service_id,
+         url: "http://127.0.0.1:#{published}",
+         host_api_bind: bind,
+         host_api_port: Integer.to_string(port)
+       }}
+    else
+      _ -> undeclared("the runtime's callback as http://<gateway>:<port>")
     end
   end
 

@@ -548,7 +548,7 @@ defmodule Aqua.Providers.Workspace do
   end
 
   # The person, or a turn of the athanor: a chain with no turn behind it
-  # (a key's, a webhook's, a schedule's component) lists nothing.
+  # (a key's, a webhook's, a schedule's reagent) lists nothing.
   defp lister(%Context{plane: :guest} = ctx, args) do
     case Tape.calling_turn(ctx, args) do
       {:ok, _turn} -> :ok

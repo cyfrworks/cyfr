@@ -48,7 +48,7 @@ defmodule Aqua.Providers.Thread do
   as their own Aqua reads them when a question needs it, under the
   person's own seat (`Sanctum.SharedThreads.listed/1`,
   `Aqua.RoomExcerpt`), and only from an open turn of that person's Aqua
-  (`Aqua.Tape.calling_turn/2`, the rule `crew` keeps too): a component's
+  (`Aqua.Tape.calling_turn/2`, the rule `crew` keeps too): a reagent's
   run that holds the grant reads nothing, refused `:not_in_a_turn`. Both
   are in a chain only, and neither writes: a line reaches a shared thread
   only when the person says it aloud. The
@@ -73,7 +73,7 @@ defmodule Aqua.Providers.Thread do
   ## Starting turns
 
   Start chat turns through the runner so the turn pins the profile it
-  runs under. Direct execution of the agent formula does not establish
+  runs under. Direct execution of the agent does not establish
   this thread state.
 
   ## Two gates, on different axes
@@ -1584,7 +1584,7 @@ defmodule Aqua.Providers.Thread do
 
   # From a turn of the person's own Aqua, and under their own seat: the
   # threads they sit in, and only those. A chain with no open turn behind
-  # it, such as a component's run started by a key, a webhook or a
+  # it, such as a reagent's run started by a key, a webhook or a
   # schedule, reads none; the turn's person is the caller's.
   defp shared_threads(ctx, args) do
     with {:ok, user_id} <- reader(ctx, args),

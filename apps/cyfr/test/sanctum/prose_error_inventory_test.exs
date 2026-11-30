@@ -56,13 +56,13 @@ defmodule Sanctum.ProseErrorInventoryTest do
       3,
     {"apps/sanctum/lib/sanctum/providers/system.ex", "Sanctum.Providers.System.handle_status/2"} =>
       1,
-    {"apps/sanctum/lib/sanctum/providers/system.ex",
-     "Sanctum.Providers.System.parse_component_ref/1"} => 1,
+    {"apps/sanctum/lib/sanctum/providers/system.ex", "Sanctum.Providers.System.parse_entry_ref/1"} =>
+      1,
     {"apps/sanctum/lib/sanctum/providers/system.ex", "Sanctum.Providers.System.send_webhook/2"} =>
       2,
     {"apps/sanctum/lib/sanctum/providers/tincture_visibility.ex",
      "Sanctum.Providers.TinctureVisibility.handle/2"} => 1,
-    {"apps/sanctum/lib/sanctum/providers/webhook.ex", "Sanctum.Providers.Webhook.handle/2"} => 19,
+    {"apps/sanctum/lib/sanctum/providers/webhook.ex", "Sanctum.Providers.Webhook.handle/2"} => 13,
     {"apps/sanctum/lib/sanctum/vault.ex", "Sanctum.Vault.rotation_oauth/2"} => 1,
     {"apps/sanctum/lib/sanctum/vault/oauth.ex", "Sanctum.Vault.OAuth.http_post/3"} => 3,
     {"apps/sanctum/lib/sanctum/vault/oauth.ex", "Sanctum.Vault.OAuth.require_https/1"} => 1,
@@ -75,7 +75,8 @@ defmodule Sanctum.ProseErrorInventoryTest do
     {"apps/sanctum/lib/sanctum/webhook.ex", "Sanctum.Webhook.create/2"} => 1,
     {"apps/sanctum/lib/sanctum/webhook.ex", "Sanctum.Webhook.maybe_authorize_profile_binding/4"} =>
       1,
-    {"apps/sanctum/lib/sanctum/webhook.ex", "Sanctum.Webhook.validate_target_ref/2"} => 3
+    {"apps/sanctum/lib/sanctum/webhook.ex", "Sanctum.Webhook.target/1"} => 1,
+    {"apps/sanctum/lib/sanctum/webhook.ex", "Sanctum.Webhook.target_exists/3"} => 2
   }
 
   defp root, do: Path.expand("../../../..", __DIR__)

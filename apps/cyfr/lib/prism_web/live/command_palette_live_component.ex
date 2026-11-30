@@ -447,7 +447,7 @@ defmodule PrismWeb.CommandPaletteLiveComponent do
               name="value"
               placeholder={
                 if Prism.Mode.dev?(assigns[:ui_mode]),
-                  do: "Search pages, components, requests…  (Esc to close)",
+                  do: "Search pages, entries, requests…  (Esc to close)",
                   else: "Search pages, tinctures, threads…  (Esc to close)"
               }
               value={@query}

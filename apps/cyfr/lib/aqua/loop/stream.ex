@@ -7,7 +7,7 @@ defmodule Aqua.Loop.Stream do
   as it streams and the turn's list of calls, forwarded to the thread's
   viewers, and what a viewer keeps of them.
 
-  **Forwarding.** `open/3` subscribes a forwarder to the catalyst's
+  **Forwarding.** `open/3` subscribes a forwarder to the brain's
   execution before the call starts; each `text.delta` the execution streams
   is announced on the thread as `{:delta, delta}`:
 
@@ -20,7 +20,7 @@ defmodule Aqua.Loop.Stream do
     * `seq` — the event's `{durable, n}` position; `text`.
 
   A delta at or before the last one forwarded is dropped, and a forwarder
-  whose loop is gone forwards nothing more. Nothing else a catalyst streams
+  whose loop is gone forwards nothing more. Nothing else a brain streams
   is forwarded: tool-call fragments, usage and stop reach the thread as the
   rows the whole response writes. `close/1` returns once every event the
   execution published before it was forwarded; a forwarder never stops the

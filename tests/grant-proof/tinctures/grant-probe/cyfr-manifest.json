@@ -1,6 +1,5 @@
 {
   "name": "grant-probe",
-  "type": "tincture",
   "version": "1.0.0",
   "publisher": "local",
   "description": "The grant proof's tincture: it asks for two hosts, a folder and a key it can go without.",

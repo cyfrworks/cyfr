@@ -66,7 +66,7 @@ defmodule Emissary.Web.ExecutionEventsControllerTest do
     # athanor, reads nothing of it, and is told which scope the key lacks.
     # The refusal comes before the id is looked up, so an unknown id and
     # another athanor's run answer the same. An application key defaults
-    # to `execute`, `component_read` and `storage_read`; this one is
+    # to `execute`, `entry_read` and `storage_read`; this one is
     # narrowed to `execute`. The terminal row makes a controller that
     # skipped the check end its stream at once rather than hang the test.
     test "a key without storage_read is told so, whatever the id names", %{conn: conn} do
@@ -176,10 +176,10 @@ defmodule Emissary.Web.ExecutionEventsControllerTest do
       Arca.Execution.admit(
         %{
           id: Prima.UUID7.execution_id(),
-          reference: "reagent:local.sse:0.1.0",
+          reference: "r:local.sse:0.1.0",
           user_id: ctx.user_id,
           athanor_id: ctx.athanor_id,
-          component_type: "reagent",
+          function: "api#run",
           origin: :programmatic
         },
         Cyfr.Test.AttemptFixtures.standing(ctx.athanor_id)

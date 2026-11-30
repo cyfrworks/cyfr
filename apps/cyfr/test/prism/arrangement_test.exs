@@ -44,10 +44,10 @@ defmodule Prism.ArrangementTest do
         "canvases" => [
           %{
             "id" => "main",
-            "tincture" => "tincture:local.canvas",
-            "postures" => %{"desk" => %{"apps" => desk}, "hand" => %{"apps" => hand}}
+            "tincture" => "t:local.canvas",
+            "postures" => %{"desk" => %{"tinctures" => desk}, "hand" => %{"tinctures" => hand}}
           },
-          %{"id" => "work", "tincture" => "tincture:local.work", "postures" => %{}}
+          %{"id" => "work", "tincture" => "t:local.work", "postures" => %{}}
         ]
       })
 
@@ -62,9 +62,9 @@ defmodule Prism.ArrangementTest do
   defp app(layout, ref, posture \\ "desk"),
     do: Enum.find(apps(layout, posture), &(&1.tincture == ref))
 
-  @a "tincture:local.a"
-  @b "tincture:local.b"
-  @c "tincture:local.c"
+  @a "t:local.a"
+  @b "t:local.b"
+  @c "t:local.c"
 
   describe "each gesture" do
     setup do
@@ -151,7 +151,7 @@ defmodule Prism.ArrangementTest do
 
     test "an open places an app not placed above the rest, restores a minimised one and raises a shown one",
          %{layout: layout} do
-      d = "tincture:local.d"
+      d = "t:local.d"
       new = Arrangement.open(d, nil, "desk", 3)
       assert {:ok, opened} = Arrangement.apply(layout, "main", "desk", {:open, d, new})
       assert %{placement: :window, order: 3, minimised: false} = app(opened, d)
@@ -172,7 +172,7 @@ defmodule Prism.ArrangementTest do
             {:minimise, @b},
             {:restore, @b},
             {:raise, @a},
-            {:open, "tincture:local.d", Arrangement.open("tincture:local.d", nil, "desk", 3)}
+            {:open, "t:local.d", Arrangement.open("t:local.d", nil, "desk", 3)}
           ] do
         {:ok, once} = Arrangement.apply(layout, "main", "desk", gesture)
         assert {:ok, ^once} = Arrangement.apply(once, "main", "desk", gesture), inspect(gesture)
@@ -196,13 +196,13 @@ defmodule Prism.ArrangementTest do
       layout = layout([window(@a, 0), tile(@b, 1)], [window(@c, 0)])
 
       assert {:ok, set} =
-               Arrangement.apply(layout, "main", "hand", {:desktop, "tincture:local.garden"})
+               Arrangement.apply(layout, "main", "hand", {:desktop, "t:local.garden"})
 
-      assert [%{tincture: "tincture:local.garden"} = main, work] = set.canvases
+      assert [%{tincture: "t:local.garden"} = main, work] = set.canvases
       assert main.postures == hd(layout.canvases).postures
       assert work == List.last(layout.canvases)
 
-      assert Arrangement.apply(set, "main", "desk", {:desktop, "tincture:local.garden"}) ==
+      assert Arrangement.apply(set, "main", "desk", {:desktop, "t:local.garden"}) ==
                {:ok, set}
     end
 

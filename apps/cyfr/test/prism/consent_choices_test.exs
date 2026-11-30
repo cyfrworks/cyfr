@@ -15,8 +15,8 @@ defmodule Prism.ConsentChoicesTest do
 
   alias Prism.ConsentChoices
 
-  @ref "tincture:local.choices"
-  @dep "catalyst:local.choices-db"
+  @ref "t:local.choices"
+  @dep "r:local.choices-db"
   @now ~U[2026-10-16 12:00:00Z]
 
   # ---------------------------------------------------------------------------

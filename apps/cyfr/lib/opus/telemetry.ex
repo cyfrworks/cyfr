@@ -10,7 +10,7 @@ defmodule Opus.Telemetry do
   `Cyfr.TelemetryBridge` consume them (`Cyfr.Telemetry.Catalog`) — and are
   distinct from the execution's persistent record (`Opus.Record`).
   `[:cyfr, :opus, :emit]` is for operator metrics. The events a running
-  component's requests, storage, tool and formula calls produce are its
+  reagent's requests, storage, child and tool calls produce are its
   runner's, which the control plane emits as its worker service reports
   them (`Opus.Host.RunnerEvents`).
 
@@ -37,8 +37,10 @@ defmodule Opus.Telemetry do
 
   Every lifecycle event carries:
   - `execution_id` - Unique execution identifier (exec_<uuid7>)
-  - `component` - Component reference
-  - `component_type` - :catalyst, :reagent, or :formula
+  - `reference` - The run's reference: a reagent's (`r:`), or a turn's
+    agent or a tool call's server; its kind is its own
+  - `function` - The function a reagent's run calls (`Prima.Call`); nil
+    for a turn or a tool call
   - `user_id` - User who initiated the execution
   - `athanor_id` - The athanor the execution runs in
   - `started_at` - When the row was admitted (UTC)
@@ -53,11 +55,11 @@ defmodule Opus.Telemetry do
 
   @doc """
   Emit `[:cyfr, :opus, :execute, :start]` when an execution's row is
-  admitted, before any component code runs.
+  admitted, before any reagent code runs.
 
   Measurements: `system_time`. Metadata: `execution_id`, `request_id`,
-  `component`, `reference`, `component_type`, `user_id`, `athanor_id`,
-  `started_at`, `origin`, and `retryable: false`.
+  `reference`, `function`, `user_id`, `athanor_id`, `started_at`,
+  `origin`, and `retryable: false`.
   """
   @spec execute_start(Record.t()) :: :ok
   def execute_start(%Record{} = record) do
@@ -67,9 +69,8 @@ defmodule Opus.Telemetry do
       %{
         execution_id: record.id,
         request_id: record.request_id,
-        component: record.reference,
         reference: record.reference,
-        component_type: record.component_type,
+        function: record.function,
         user_id: record.user_id,
         athanor_id: record.athanor_id,
         started_at: record.started_at,
@@ -94,9 +95,8 @@ defmodule Opus.Telemetry do
       %{
         execution_id: record.id,
         request_id: record.request_id,
-        component: record.reference,
         reference: record.reference,
-        component_type: record.component_type,
+        function: record.function,
         user_id: record.user_id,
         athanor_id: record.athanor_id,
         # nil for a root; a chain's children name their parent, so a tray
@@ -131,9 +131,8 @@ defmodule Opus.Telemetry do
       %{
         execution_id: record.id,
         request_id: record.request_id,
-        component: record.reference,
         reference: record.reference,
-        component_type: record.component_type,
+        function: record.function,
         user_id: record.user_id,
         athanor_id: record.athanor_id,
         # nil for a root; a chain's children name their parent, so a tray
@@ -154,7 +153,7 @@ defmodule Opus.Telemetry do
   @doc """
   Emit `[:cyfr, :opus, :execute, :exception]` for a record a caller
   cancelled, after the cancel's write: the record's `execution_id`,
-  `request_id`, `component`, `reference`, `component_type`, `athanor_id`,
+  `request_id`, `reference`, `function`, `athanor_id`,
   `parent_execution_id`, `started_at`, `ended_at` and `duration_ms`, with
   `user_id` the person the cancel ran as (`cancelled_by`, the server's own
   work names `"system"`), `error: "cancelled"` of class `:cancelled` and
@@ -168,9 +167,8 @@ defmodule Opus.Telemetry do
       %{
         execution_id: record.id,
         request_id: record.request_id,
-        component: record.reference,
         reference: record.reference,
-        component_type: record.component_type,
+        function: record.function,
         user_id: cancelled_by,
         athanor_id: record.athanor_id,
         parent_execution_id: record.parent_execution_id,
@@ -192,13 +190,12 @@ defmodule Opus.Telemetry do
   lapsed row the sweeper retired — after the write that failed it.
 
   `row` is the stored execution (`Arca.Execution`, or the sweeper's scan
-  of it); its `component_type` column is reported as its executable type,
-  `:reagent` when it names none. `failure` is what the write stored: its
-  `error`, `error_class`, `ended_at` and `duration_ms`. Measurements:
-  `duration` and `system_time`. Metadata: `execution_id`, `request_id`,
-  `component` and `reference` (both the stored reference),
-  `component_type`, `user_id`, `athanor_id`, `outcome: :failure`,
-  `started_at` and the failure's fields.
+  of it). `failure` is what the write stored: its `error`, `error_class`,
+  `ended_at` and `duration_ms`. Measurements: `duration` and
+  `system_time`. Metadata: `execution_id`, `request_id`, `reference` and
+  `function` (the stored ones, `function` nil when the scan read none),
+  `user_id`, `athanor_id`, `outcome: :failure`, `started_at` and the
+  failure's fields.
   """
   @spec row_failed(map(), %{
           error: String.t(),
@@ -207,21 +204,14 @@ defmodule Opus.Telemetry do
           duration_ms: non_neg_integer()
         }) :: :ok
   def row_failed(row, %{duration_ms: duration_ms} = failure) do
-    component_type =
-      case Record.executable_type(row.component_type) do
-        {:ok, type} -> type
-        :error -> :reagent
-      end
-
     :telemetry.execute(
       [:cyfr, :opus, :execute, :exception],
       %{duration: duration_ms * 1_000_000, system_time: System.system_time()},
       %{
         execution_id: row.id,
         request_id: row.request_id,
-        component: row.reference,
         reference: row.reference,
-        component_type: component_type,
+        function: Map.get(row, :function),
         user_id: row.user_id,
         athanor_id: row.athanor_id,
         outcome: :failure,

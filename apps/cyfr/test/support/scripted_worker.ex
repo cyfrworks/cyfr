@@ -4,10 +4,10 @@
 defmodule Cyfr.Test.ScriptedWorker do
   @moduledoc """
   A worker service (`Prima.WorkerAPI`) whose runners answer from a script
-  instead of running a component. Configure it with `workers/2` inside the
+  instead of running a reagent. Configure it with `workers/2` inside the
   test; users are `async: false`, since the script is one named process.
 
-  Everything but the component is real. This worker service has an id of
+  Everything but the reagent is real. This worker service has an id of
   its own (`service/0`) and a boot of its own, and its keys are its own: it
   never answers as the real worker service. It is served over HTTP by
   `Cyfr.Test.ScriptedWorkerListener` on a loopback port of its own, so
@@ -42,7 +42,7 @@ defmodule Cyfr.Test.ScriptedWorker do
   a run's process is alive, and `tainted` from a kill until the killed
   process has gone; it keeps no runner fresh or idle, bounds no runner's
   memory and never refuses one. A run's script is played in a process of
-  its own beside its runner, as a runner runs a component's work beside
+  its own beside its runner, as a runner runs a reagent's work beside
   its attempt's watch: one that has not answered within its
   budget, its timeout and no more than what is left of its deadline when
   it attached, is stopped and its run closed `fail` with
@@ -68,18 +68,24 @@ defmodule Cyfr.Test.ScriptedWorker do
   `:malformed`, as the runtime's worker service refuses every start it
   cannot read as one new attempt for itself.
 
-  A script is a list consumed in order across runs. A run takes items
-  until it reaches an answer:
+  A run's input is its call document (`Prima.Call`). A script is a list
+  consumed in order across runs. A run takes items until it reaches an
+  answer, which is its result in the JSON form, as a reagent's run
+  completes with it:
 
-  - `%{...}` — the `model/chat@1` data the run answers, completed as the
-    envelope `%{"status" => 200, "data" => data}`.
-  - `{:error, message}` — the run fails with `message`.
-  - `{:refuse, %{"type", "message"}}` — the run completes with the
-    contract's typed refusal as its envelope,
-    `%{"status" => 429, "error" => error}`.
+  - `%{...}` — a chat response in Prima.Model's grammar, which the run
+    answers as `model:chat/chat@1.0.0#chat`'s result,
+    `%{"ok" => response}`, the response in the interface's JSON form
+    (`chat_result/1`). A response that names no `stop_reason` ends its
+    turn (`end_turn`); a member it leaves out stays out.
+  - `{:declined, %{"kind", "message"}}` — the run completes with the
+    brain's `declined`, `%{"err" => declined}`, `kind` as WIT spells it
+    (`rate-limited`); a missing `provider` is null.
+  - `{:ok, value}` — the run completes with `%{"ok" => value}`: the
+    success of a function whose result is a `result`, a hand's.
   - `{:output, value}` — the run completes with exactly `value` as its
-    output, no envelope added: a component whose answer is not the one a
-    contract names.
+    output: a result of any other shape.
+  - `{:error, message}` — the run fails with `message`, CYFR's error.
   - `{:emit, events}` — push the events (maps) on the run's stream before
     the next item.
   - `{:sleep, ms}` — wait before the next item.
@@ -101,9 +107,9 @@ defmodule Cyfr.Test.ScriptedWorker do
   id in `Opus.Registry` when the run is started, as dispatch
   registers its waiter before it starts a run.
 
-  The catalyst's answers about itself are not the script's: a run's input
-  `%{"operation" => "describe"}` is answered with its description, and
-  `%{"operation" => "models"}` with no models.
+  A brain's answers about itself are not the script's: a call of
+  `model:chat/chat@1.0.0#describe` is answered with its description, and
+  one of `#models` with no models.
 
   Started with `lose_start_answer: true`, `start/3` starts the runner,
   waits for it to attach, and then answers `{:error, :lost}` in place of
@@ -122,6 +128,8 @@ defmodule Cyfr.Test.ScriptedWorker do
   alias Cyfr.Test.ScriptedWorkerListener
 
   @attempt_fields [:athanor_id, :execution_id, :attempt, :fence, :generation]
+  @describe Aqua.ModelChat.functions().describe
+  @models Aqua.ModelChat.functions().models
   @probe_wait_ms 5_000
   @attach_wait_ms 5_000
   # How long past its deadline a runner is left before this worker service
@@ -207,7 +215,8 @@ defmodule Cyfr.Test.ScriptedWorker do
   for any model (default 200_000), `media_types:` the media types it says
   the model takes inline (default image/png and application/pdf),
   `provider_tools:` the provider tools it says the model has (default none),
-  `describe:` `{:refuse, error}` to have a described model refused instead, or
+  `describe:` `{:declined, declined}` to have a described model declined
+  instead, or
   `{:hold, pid}` to have the first description held as a `{:hold, pid}`
   item holds its run and answered once continued (every later one is
   answered at once), `lose_start_answer:` true to answer
@@ -703,7 +712,7 @@ defmodule Cyfr.Test.ScriptedWorker do
 
   # The script is played in a process linked to the runner, which waits for
   # its answer no longer than the budget and then stops it unlinked, as the
-  # runtime's attempt stops a component that outran its timeout. A player
+  # runtime's attempt stops a reagent that outran its timeout. A player
   # that is killed takes its runner with it.
   defp played(runner, budget_ms) do
     owner = self()
@@ -720,7 +729,7 @@ defmodule Cyfr.Test.ScriptedWorker do
     end
   end
 
-  defp answer(runner, %{"operation" => "describe", "params" => params}) do
+  defp answer(runner, %{"function" => @describe, "args" => args}) do
     case GenServer.call(__MODULE__, :take_describe_hold) do
       nil ->
         :ok
@@ -734,16 +743,15 @@ defmodule Cyfr.Test.ScriptedWorker do
     end
 
     case GenServer.call(__MODULE__, :settings) do
-      %{describe: {:refuse, error}} ->
-        {:complete, %{"status" => 429, "error" => error}}
+      %{describe: {:declined, declined}} ->
+        {:complete, %{"err" => declined(declined)}}
 
       %{describe: :answer, window: window, media_types: types, provider_tools: tools} ->
-        {:complete, %{"status" => 200, "data" => description(params, window, types, tools)}}
+        {:complete, %{"ok" => description(args, window, types, tools)}}
     end
   end
 
-  defp answer(_runner, %{"operation" => "models"}),
-    do: {:complete, %{"status" => 200, "data" => %{"models" => []}}}
+  defp answer(_runner, %{"function" => @models}), do: {:complete, %{"ok" => []}}
 
   defp answer(runner, _input), do: next(runner, false)
 
@@ -794,17 +802,20 @@ defmodule Cyfr.Test.ScriptedWorker do
       {:error, message} ->
         {:fail, message}
 
-      {:refuse, %{"type" => _} = error} ->
-        {:complete, %{"status" => 429, "error" => error}}
+      {:declined, %{"kind" => _} = declined} ->
+        {:complete, %{"err" => declined(declined)}}
+
+      {:ok, value} ->
+        {:complete, %{"ok" => value}}
 
       {:output, value} ->
         {:complete, value}
 
-      %{} = data when crash_after? ->
-        {:complete_then_kill_waiter, %{"status" => 200, "data" => data}}
+      %{} = response when crash_after? ->
+        {:complete_then_kill_waiter, chat_result(response)}
 
-      %{} = data ->
-        {:complete, %{"status" => 200, "data" => data}}
+      %{} = response ->
+        {:complete, chat_result(response)}
     end
   end
 
@@ -823,29 +834,93 @@ defmodule Cyfr.Test.ScriptedWorker do
   defp kill_waiter(%{waiter: waiter}) when is_pid(waiter), do: Process.exit(waiter, :kill)
   defp kill_waiter(_runner), do: :ok
 
-  defp description(params, window, media_types, provider_tools) do
+  # `describe`'s result value, in the interface's JSON form: the brain,
+  # and the model asked about with the window.
+  defp description(args, window, media_types, provider_tools) do
     model =
-      case params do
+      case args do
         %{"model" => model} when is_binary(model) ->
-          %{"model" => model, "context_window" => window}
+          %{
+            "id" => model,
+            "context-window" => window,
+            "max-output-tokens" => nil,
+            "max-input-tokens" => nil
+          }
 
         _ ->
-          %{}
+          nil
       end
 
-    Map.merge(
-      %{
-        "contracts" => ["model/chat@1"],
-        "provider" => "scripted",
-        "tools" => true,
-        "provider_tools" => provider_tools,
-        "media_types" => media_types,
-        "streaming" => true,
-        "defaults" => %{}
-      },
-      model
-    )
+    %{
+      "provider" => "scripted",
+      "tools" => true,
+      "provider-tools" => provider_tools,
+      "media-types" => media_types,
+      "streaming" => true,
+      "default-max-tokens" => nil,
+      "options" => nil,
+      "model" => model
+    }
   end
+
+  defp declined(declined), do: Map.put_new(declined, "provider", nil)
+
+  @stop_reasons %{
+    "end_turn" => "end-turn",
+    "tool_call" => "tool-call",
+    "max_tokens" => "max-tokens",
+    "content_filter" => "content-filter",
+    "other" => "other"
+  }
+
+  @doc """
+  A chat response in Prima.Model's grammar as `chat`'s result in the
+  interface's JSON form, as a model reagent answers it: `text` and
+  `tool_call` blocks (a call's arguments and provider data as their JSON
+  text), the stop reason and the usage counts spelt as WIT spells them.
+  A response that names no stop reason ends its turn; a member it leaves
+  out stays out.
+  """
+  @spec chat_result(map()) :: map()
+  def chat_result(response) when is_map(response) do
+    ok =
+      %{
+        "content" => Enum.flat_map(List.wrap(response["content"]), &answer_block/1),
+        "stop-reason" => Map.get(@stop_reasons, response["stop_reason"] || "end_turn", "other")
+      }
+      |> put("model", response["model"])
+      |> put("usage", usage(response["usage"]))
+
+    %{"ok" => ok}
+  end
+
+  defp answer_block(%{"type" => "text", "text" => text}), do: [%{"text" => text}]
+
+  defp answer_block(%{"type" => "tool_call"} = call) do
+    [
+      %{
+        "tool-call" => %{
+          "id" => call["id"],
+          "name" => call["name"],
+          "arguments" => json_text(call["arguments"] || %{}),
+          "provider-data" => call["provider_data"] && json_text(call["provider_data"])
+        }
+      }
+    ]
+  end
+
+  defp answer_block(_other), do: []
+
+  defp usage(%{} = usage),
+    do: Map.new(usage, fn {member, n} -> {String.replace(member, "_", "-"), n} end)
+
+  defp usage(_none), do: nil
+
+  defp json_text(text) when is_binary(text), do: text
+  defp json_text(value), do: Jason.encode!(value)
+
+  defp put(map, _key, nil), do: map
+  defp put(map, key, value), do: Map.put(map, key, value)
 
   defp complete(runner, output) do
     case host(runner, :complete, %{

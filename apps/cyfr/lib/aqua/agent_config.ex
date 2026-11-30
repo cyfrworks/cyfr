@@ -5,18 +5,14 @@ defmodule Aqua.AgentConfig do
   require Logger
 
   @moduledoc """
-  The soul's and the crew's definitions, and the catalysts they run on,
-  as a turn reads them. A crew member's `"tools"` are the soul's
-  (`Compendium.AquaAgent.under_soul/2`).
+  The soul's and the crew's definitions as a turn reads them. A crew
+  member's `"tools"` are the soul's (`Compendium.AquaAgent.under_soul/2`);
+  the brain each names is resolved by `Aqua.Models.release/2`.
 
   `roster/1` reads the athanor's `aqua/` tree in-process through the
   `Compendium` facade — the same files the `aqua` tool serves, without the
   tool's round trip — and answers string-keyed maps in the tool's own
   projection. Every write goes through the `aqua` tool.
-
-  Each turn reads the roster and the catalyst listing
-  (`catalyst_listing/1`) once and resolves its catalysts against that
-  listing (`resolve_catalyst/2`).
   """
 
   alias Sanctum.Context
@@ -30,7 +26,7 @@ defmodule Aqua.AgentConfig do
   The athanor's agents, read once: the soul first, then the crew by name,
   disabled ones dropped — each as the string-keyed map the `aqua` tool's
   `list` with `detail` answers (`"name"`, `"title"`, `"description"`,
-  `"avoid"`, `"type"`, `"tools"`, `"catalyst_ref"`,
+  `"avoid"`, `"type"`, `"tools"`, `"brain_ref"`,
   `"program"`, `"model"`, `"options"`, and the soul's `"holder"`, who it
   runs on, `Compendium.AquaAgent.seated/2`); the soul's prompt, which no
   reader of the roster needs, is not in it.
@@ -95,7 +91,7 @@ defmodule Aqua.AgentConfig do
       "avoid" => agent.avoid,
       "type" => Compendium.agent_type_of(agent),
       "tools" => agent.tools,
-      "catalyst_ref" => agent.catalyst_ref,
+      "brain_ref" => agent.brain_ref,
       "program" => agent.program,
       "model" => agent.model,
       "options" => agent.options,
@@ -105,65 +101,8 @@ defmodule Aqua.AgentConfig do
   end
 
   @doc """
-  The installed release a versionless catalyst ref resolves to in
-  `listing` — the newest by semver precedence, never lexicographic max
-  ("10.0.0" outranks "9.0.0").
-  """
-  @spec resolve_catalyst([map()], String.t() | nil) ::
-          {:ok, String.t()} | {:error, :catalyst_not_found | :no_catalyst_ref}
-  def resolve_catalyst(listing, versionless_ref)
-      when is_list(listing) and is_binary(versionless_ref),
-      do: find_matching_catalyst(listing, versionless_ref)
-
-  def resolve_catalyst(_listing, nil), do: {:error, :no_catalyst_ref}
-
-  @doc """
-  Returns the working athanor's installed catalysts through `component.list`.
-  Read once per turn and pass to `resolve_catalyst/2`.
-
-  Each row names its release in `component_ref`; that is the key the
-  resolvers match on.
-  """
-  @spec catalyst_listing(Context.t()) :: {:ok, [map()]} | {:error, :catalyst_lookup_failed}
-  def catalyst_listing(%Context{} = ctx) do
-    result =
-      Aqua.Ops.call_tool("component", ctx, %{
-        "action" => "list",
-        "type" => "catalyst"
-      })
-
-    case result do
-      {:ok, listing} when is_map(listing) ->
-        case stringify_deep(listing) do
-          %{"components" => components} when is_list(components) -> {:ok, components}
-          _ -> {:error, :catalyst_lookup_failed}
-        end
-
-      _ ->
-        {:error, :catalyst_lookup_failed}
-    end
-  end
-
-  defp find_matching_catalyst(components, versionless_ref) do
-    prefix = versionless_ref <> ":"
-
-    match =
-      components
-      |> Enum.filter(fn c -> String.starts_with?(c["component_ref"] || "", prefix) end)
-      # Semver precedence, not lexicographic max — "10.0.0" outranks "9.0.0".
-      |> Prima.Semver.sort_desc_by(fn c -> c["version"] || "0" end)
-      |> List.first()
-
-    case match do
-      nil -> {:error, :catalyst_not_found}
-      c -> {:ok, c["component_ref"]}
-    end
-  end
-
-  @doc """
-  Deep-convert a map's keys to strings: the catalyst listing a turn reads
-  and the options a turn row stores are both read in the string-keyed
-  spelling of their JSON form.
+  Deep-convert a map's keys to strings: the options a turn row stores
+  are read in the string-keyed spelling of their JSON form.
   """
   @spec stringify_deep(term()) :: term()
   def stringify_deep(map) when is_map(map) and not is_struct(map),

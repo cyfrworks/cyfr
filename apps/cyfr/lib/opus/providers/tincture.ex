@@ -43,8 +43,9 @@ defmodule Opus.Providers.Tincture do
           invoke("invoke_protected", "Invoke a tincture's dependency", [], auth: :required)
         ],
         description:
-          "Invoke a component a tincture declares among its dependencies, under the " <>
-            "tincture's public profile (invoke_public) or its owner profile (invoke_protected)"
+          "Call a function of a reagent a tincture declares among its dependencies, under " <>
+            "the tincture's public profile (invoke_public) or its owner profile " <>
+            "(invoke_protected)"
       )
     ]
   end
@@ -75,11 +76,18 @@ defmodule Opus.Providers.Tincture do
           Arg.new("tincture_name", :string, required: true, description: "The tincture's name"),
           Arg.new("reference", :string,
             required: true,
-            description: "The dependency to invoke, as the tincture's manifest declares it"
+            description: "The reagent to invoke, as the tincture's manifest declares it"
           ),
-          Arg.new("input", {:map, Arg.new(nil, :json)},
+          Arg.new("function", :string,
             required: true,
-            description: "The input to pass to the dependency"
+            description:
+              "The reagent's function to call, by its canonical name (e.g. 'api#forecast')"
+          ),
+          Arg.new("args", {:map, Arg.new(nil, :json)},
+            required: true,
+            description:
+              "The function's arguments, a JSON object keyed by parameter name; an " <>
+                "optional parameter may be left out"
           )
         ],
       [

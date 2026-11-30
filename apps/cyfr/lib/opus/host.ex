@@ -85,6 +85,12 @@ defmodule Opus.Host do
       operation, the nonce was presented before, or the attempt is not
       open, current, running, at the header's fence and claimed by its
       runner;
+    * `ended` — another write already ended the attempt's row (a cancel,
+      a lapse, its parent's close) while the header's runner held it: the
+      row is terminal at the header's fence and claimed by its runner
+      (`Opus.Attempt.ended?/1`). Final: the call is never asked again, and
+      the runner closes that attempt as ended while the rest of its
+      subtree goes on;
     * `unknown_version` — the body has no `v`, or another one;
     * `unavailable` — the store could not answer;
     * at attach, `malformed`, `bad_mac`, `unknown_version` or
@@ -119,8 +125,8 @@ defmodule Opus.Host do
   | `storage` | `action`, `path`, optional `content` | the answer's members |
   | `fetch_artifact` | `digest` | the artifact's bytes, base64 |
   | `record_denial` | `type`, `message` | `true` |
-  | `admit_child` | `reference`, optional `need`, `input` (object), `guest_fn` (`call` or `spawn`), `child_key`, optional `connection` (an account's name) | `assignment`, `attempt_keys` (sealed), `input` (JSON text), `secrets` |
-  | `tool_call` | `name`, `args` (object), `guest_fn` (`call` or `spawn`) | the tool's result |
+  | `admit_child` | `reference`, optional `need`, `function` (a canonical name), `args` (object), `child_key`, optional `connection` (an account's name) | `assignment`, `attempt_keys` (sealed), `input` (the call document's JSON text), `secrets` |
+  | `tool_call` | `name`, `args` (object) | the tool's result |
   | `egress_pin` | `url`, `purpose` (`fetch`, `stream` or `redirect`), `from` for a redirect | the pin (`Prima.PinnedTarget`) |
   | `attached_fetch` | `Prima.AttachedRequest`'s members | sealed frames |
   | `question_ask` | `ask_no` (a positive integer), `action`, `summary`, `operation` (strings) | `answer`, `pending: true`, or `retry_after_ms` |
@@ -206,6 +212,7 @@ defmodule Opus.Host do
   @refusals Enum.uniq(
               [
                 :lost,
+                :ended,
                 :unavailable,
                 :replayed,
                 :malformed,
@@ -408,15 +415,15 @@ defmodule Opus.Host do
       caller,
       child.reference,
       child.need,
-      child.input,
-      child.guest_fn,
+      child.function,
+      child.args,
       child.child_key,
       child.connection
     )
   end
 
   defp dispatch(caller, {Children, {:tool_call, call}}),
-    do: tool_call(caller, call.name, call.args, call.guest_fn)
+    do: tool_call(caller, call.name, call.args)
 
   defp dispatch(caller, {Children, {:release_child, child_key}}),
     do: release_child(caller, child_key)
@@ -486,15 +493,15 @@ defmodule Opus.Host do
     do: Attempt.call(caller.execution_id, caller, {:record_denial, denial})
 
   @impl HostAPI
-  def admit_child(caller, reference, need, input, guest_fn, child_key, connection) do
+  def admit_child(caller, reference, need, function, args, child_key, connection) do
     Children.call(
       caller,
       {:admit_child,
        %{
          reference: reference,
          need: need,
-         input: input,
-         guest_fn: guest_fn,
+         function: function,
+         args: args,
          child_key: child_key,
          connection: connection
        }}
@@ -502,8 +509,8 @@ defmodule Opus.Host do
   end
 
   @impl HostAPI
-  def tool_call(caller, name, args, guest_fn),
-    do: Children.call(caller, {:tool_call, %{name: name, args: args, guest_fn: guest_fn}})
+  def tool_call(caller, name, args),
+    do: Children.call(caller, {:tool_call, %{name: name, args: args}})
 
   @impl HostAPI
   def release_child(caller, child_key), do: Children.call(caller, {:release_child, child_key})
@@ -528,7 +535,7 @@ defmodule Opus.Host do
   The needs the running node's manifest declares, read through
   `Opus.Admission.inspect_component/2` at the attempt's pinned reference
   and held to the node's trusted digest: at a root the digest its
-  consent's activation graph pins for it, at a child its component's
+  consent's activation graph pins for it, at a child its reagent's
   release digest, which the child's transition was stepped with. `:error`
   when the manifest cannot be read at that digest. `chain` is what
   `Opus.Attempt.call/3` answers `:chain` with for `caller`.
@@ -536,7 +543,7 @@ defmodule Opus.Host do
   @spec node_needs(Attempt.caller(), Attempt.chain()) ::
           {:ok, [map()]} | :error
   def node_needs(caller, chain) do
-    with {:ok, _ref, _type, component} <-
+    with {:ok, _ref, component} <-
            Opus.Admission.inspect_component(chain.ctx, chain.component_ref),
          digest when is_binary(digest) and digest != "" <-
            trusted_digest(caller, chain, component),

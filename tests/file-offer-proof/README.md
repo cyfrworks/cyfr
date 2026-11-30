@@ -35,7 +35,7 @@ bytes.
 An offer and an acceptance copy bytes in the release itself, so the
 harness's lack of an execution engine and a model costs this proof
 nothing: no step starts a run, and nothing received is executed. A received
-component or script is bytes, installed and granted by nothing, and this
+reagent or script is bytes, installed and granted by nothing, and this
 proof makes no claim to run one.
 
 The release is built by hand, as `tests/release-boot/release.sh`'s

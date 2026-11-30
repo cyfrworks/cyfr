@@ -11,8 +11,8 @@ defmodule Sanctum.Consent.ReadEntriesTest do
   alias Sanctum.Consent
   alias Sanctum.Test.ConsentFixtures
 
-  @source "reagent:local.read-entries"
-  @other_source "reagent:local.read-entries-other"
+  @source "r:local.read-entries"
+  @other_source "r:local.read-entries-other"
 
   setup tags do
     Arca.Test.Sandbox.setup!(tags)

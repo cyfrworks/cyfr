@@ -33,8 +33,8 @@ defmodule Sanctum.UnauthorizedVocabularyTest do
     {{:authorization_required, "grant expired"}, :setup_required},
     {{:head_unavailable, "prof_app"}, :unavailable},
     {{:head_corrupt, "prof_app"}, :corrupt},
-    {{:lender_unavailable, "reagent:local.dep"}, :unavailable},
-    {{:lender_corrupt, "reagent:local.dep", "prof_lender"}, :corrupt}
+    {{:lender_unavailable, "r:local.dep"}, :unavailable},
+    {{:lender_corrupt, "r:local.dep", "prof_lender"}, :corrupt}
   ]
 
   # The one row whose JSON-RPC code is not its class's: a connection to
@@ -67,10 +67,10 @@ defmodule Sanctum.UnauthorizedVocabularyTest do
              "This consent is damaged and cannot be used — " <>
                "revoke profile prof_app and grant it again."
 
-    assert Unauthorized.message({:lender_unavailable, "reagent:local.dep"}) ==
+    assert Unauthorized.message({:lender_unavailable, "r:local.dep"}) ==
              "A profile that lends a key here cannot be read right now — try again."
 
-    assert Unauthorized.message({:lender_corrupt, "reagent:local.dep", "prof_lender"}) ==
+    assert Unauthorized.message({:lender_corrupt, "r:local.dep", "prof_lender"}) ==
              "A profile that lends a key here is damaged and cannot lend its key — " <>
                "revoke profile prof_lender and grant it again."
   end

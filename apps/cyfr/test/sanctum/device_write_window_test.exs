@@ -85,13 +85,13 @@ defmodule Sanctum.DeviceWriteWindowTest do
       Sanctum.Test.ComponentHelpers.register_test_component(
         "handler",
         "1.0.0",
-        "formula",
+        "r",
         %{},
         session_ctx
       )
 
     profile_id =
-      Sanctum.Test.ConsentFixtures.bindable_profile(session_ctx, "f:local.handler",
+      Sanctum.Test.ConsentFixtures.bindable_profile(session_ctx, "r:local.handler",
         profile_id: "prof-glass-#{n}"
       )
 
@@ -294,7 +294,8 @@ defmodule Sanctum.DeviceWriteWindowTest do
 
       opts = %{
         name: "glass-hook",
-        target_ref: "f:local.handler",
+        target_ref: "r:local.handler",
+        function: "api#on-push",
         profile_id: profile_id,
         replay_protection: "none"
       }
@@ -321,7 +322,8 @@ defmodule Sanctum.DeviceWriteWindowTest do
       args = %{
         "action" => "create",
         "name" => "glass-tool-hook",
-        "target_ref" => "f:local.handler",
+        "target_ref" => "r:local.handler",
+        "function" => "api#on-push",
         "profile_id" => profile_id,
         "replay_protection" => "none"
       }
@@ -346,7 +348,8 @@ defmodule Sanctum.DeviceWriteWindowTest do
 
       opts = %{
         name: "glass-hook-standing",
-        target_ref: "f:local.handler",
+        target_ref: "r:local.handler",
+        function: "api#on-push",
         profile_id: profile_id,
         replay_protection: "none"
       }

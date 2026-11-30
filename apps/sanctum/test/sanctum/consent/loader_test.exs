@@ -588,7 +588,7 @@ defmodule Sanctum.Consent.LoaderTest do
 
   describe "an app's own head read damaged, in its one reading" do
     @own "prof-own"
-    @source "reagent:local.own:1.0.0"
+    @source "r:local.own:1.0.0"
 
     # Every member of the family, with what a reader of the app's own head
     # answers for it: the damaged profile, the damaged component graph (a
@@ -599,7 +599,7 @@ defmodule Sanctum.Consent.LoaderTest do
     @damaged [
       {{:invalid_profile, :status}, {:corrupt, {:profile, @own}}},
       {{:invalid_profile, :public_requires_edge_only}, {:corrupt, {:profile, @own}}},
-      {{:integrity_alarm, ["formula:local.a"]}, {:corrupt, {:component_graph, @source}}},
+      {{:integrity_alarm, ["r:local.a"]}, {:corrupt, {:component_graph, @source}}},
       {{:invalid_consent, :scope}, {:head_corrupt, @own}},
       {{:invalid_consent, :pinned_version}, {:head_corrupt, @own}},
       {{:invalid_consent, :activation}, {:head_corrupt, @own}},
@@ -609,8 +609,8 @@ defmodule Sanctum.Consent.LoaderTest do
       {{:blob_refs_mismatch, %{blob_only: [], refs_only: []}}, {:head_corrupt, @own}},
       {{:inconsistent_binding_digest, "vault-x"}, {:head_corrupt, @own}},
       {{:no_head_consent, @own}, {:head_corrupt, @own}},
-      {{:unknown_source_node, "reagent:local.own"}, {:head_corrupt, @own}},
-      {{:missing_ingress, "reagent:local.own"}, {:head_corrupt, @own}}
+      {{:unknown_source_node, "r:local.own"}, {:head_corrupt, @own}},
+      {{:missing_ingress, "r:local.own"}, {:head_corrupt, @own}}
     ]
 
     test "each member is damage, answered as what the person can repair" do
@@ -626,8 +626,8 @@ defmodule Sanctum.Consent.LoaderTest do
     test "an outage, a lender's refusal, a typed damaged head and every other answer are not" do
       for reason <- [
             {:head_unavailable, @own},
-            {:lender_unavailable, "catalyst:local.lender"},
-            {:lender_corrupt, "catalyst:local.lender", "prof-lender"},
+            {:lender_unavailable, "r:local.lender"},
+            {:lender_corrupt, "r:local.lender", "prof-lender"},
             {:head_corrupt, @own},
             {:profile_unavailable, :revoked},
             {:consent_required,

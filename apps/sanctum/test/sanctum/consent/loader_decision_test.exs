@@ -6,7 +6,7 @@ defmodule Sanctum.Consent.Loader.DecisionTest do
   alias Sanctum.Consent.Loader.Decision
 
   @granted "sha256:granted"
-  @node "formula:local.app"
+  @node "r:local.app"
 
   defp live(digest, opts \\ []) do
     graph = Keyword.get(opts, :graph, %{@node => digest})
@@ -38,7 +38,7 @@ defmodule Sanctum.Consent.Loader.DecisionTest do
     test "an activation naming what is missing refuses with the reason's tag alone" do
       for {reason, node} <- [
             {:missing_release_digest, @node},
-            {:unresolvable_dependency, "reagent:local.absent"}
+            {:unresolvable_dependency, "r:local.absent"}
           ] do
         assert {:setup_required, ^reason} =
                  Decision.evaluate(
@@ -65,14 +65,14 @@ defmodule Sanctum.Consent.Loader.DecisionTest do
 
     test "alarm lists every tampered node, sorted" do
       nodes = %{
-        "formula:local.b" => %{release_digest: "sha256:x", integrity: :mismatch},
-        "formula:local.a" => %{release_digest: "sha256:y", integrity: :mismatch},
-        "formula:local.c" => %{release_digest: "sha256:z", integrity: :ok}
+        "r:local.b" => %{release_digest: "sha256:x", integrity: :mismatch},
+        "r:local.a" => %{release_digest: "sha256:y", integrity: :mismatch},
+        "r:local.c" => %{release_digest: "sha256:z", integrity: :ok}
       }
 
       l = {:ok, %{digest: "sha256:other", graph: %{}, nodes: nodes}}
 
-      assert {:integrity_alarm, ["formula:local.a", "formula:local.b"]} =
+      assert {:integrity_alarm, ["r:local.a", "r:local.b"]} =
                Decision.evaluate(:pinned, @granted, l, :differ, true)
     end
   end

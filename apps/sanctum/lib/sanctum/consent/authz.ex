@@ -375,7 +375,7 @@ defmodule Sanctum.Consent.Authz do
   chokepoint before this runs, and an action the turn's policy runs
   reaches here on the strength of that consent alone. The surface half
   stays — only a `:session` chain gets
-  through, so a key- or schedule-started run of the same formula is
+  through, so a key- or schedule-started run of the same reagent is
   refused here exactly as it is at the door.
   """
   @spec authorize_interactive_in_chain(Context.t()) :: {:ok, :interactive} | {:error, refusal()}

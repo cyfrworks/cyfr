@@ -429,9 +429,12 @@ STUB
 cat >"$stubs/curl" <<'STUB'
 #!/usr/bin/env python3
 # The server's /mcp for the check: records the arguments, the header
-# file's modes and content, and each action; answers each run completed,
-# or refused where STUB_FAIL names its action. STUB_READ_RESULT stands for
-# the read's result.
+# file's modes and content, and each call of the files reagent's api by
+# its function; answers each run completed with the function's ok value,
+# refused where STUB_FAIL names its function, or completed with the
+# reagent's err result where STUB_ERR does. STUB_READ_RESULT stands for
+# the read's ok value. A call naming another reference or no api function
+# is refused.
 import json, os, sys
 log = os.environ["STUB_LOG"]
 args = sys.argv[1:]
@@ -448,8 +451,12 @@ with open(os.path.join(log, "curl.headers"), "a") as f:
     f.write(header + "\n")
 url = next(a for a in args if a.startswith("http"))
 body = json.loads(args[args.index("-d") + 1])
-given = body["params"]["arguments"]["input"]
-action = given["action"]
+arguments = body["params"]["arguments"]
+given = arguments["args"]
+action = arguments["function"].removeprefix("api#")
+if arguments["reference"] != "r:local.files" or arguments["function"] == action:
+    print(json.dumps({"jsonrpc": "2.0", "id": 1, "error": {"code": -32602, "message": "stub: no such call %s %s" % (arguments["reference"], arguments["function"])}}))
+    sys.exit(0)
 with open(os.path.join(log, "curl.actions"), "a") as f:
     f.write("%s %s %s\n" % (action, url, given.get("path")))
 store = os.path.join(log, "store.json")
@@ -457,17 +464,19 @@ files = json.load(open(store)) if os.path.exists(store) else {}
 if action in os.environ.get("STUB_FAIL", "").split(","):
     print(json.dumps({"jsonrpc": "2.0", "id": 1, "error": {"code": -32603, "message": "stub %s failure" % action}}))
     sys.exit(0)
-if action == "write_text":
+if action == "write-text":
     files[given["path"]] = given["content"]
-    result = {"path": given["path"]}
-elif action == "read_text":
-    result = {"path": given["path"], "content": files.get(given["path"])}
+    value = {"bytes": len(given["content"]), "lines": 1}
+elif action == "read-text":
+    value = {"content": files.get(given["path"]), "size": 0, "offset": 0, "length": 0}
     if "STUB_READ_RESULT" in os.environ:
-        result = json.loads(os.environ["STUB_READ_RESULT"])
+        value = json.loads(os.environ["STUB_READ_RESULT"])
 else:
-    files.pop(given["path"], None)
-    result = {"deleted": given["path"]}
+    value = files.pop(given["path"], None) is not None
 json.dump(files, open(store, "w"))
+result = {"ok": value}
+if action in os.environ.get("STUB_ERR", "").split(","):
+    result = {"err": {"refused": {"reason": "stub", "message": "stub %s refused" % action}}}
 run = {"status": "completed", "execution_id": "exec_stub", "result": result}
 print(json.dumps({"jsonrpc": "2.0", "id": 1, "result": {"content": [{"type": "text", "text": json.dumps(run)}]}}))
 STUB
@@ -905,7 +914,7 @@ case_release_root() {
     [ "$(tail -n 1 "$case_dir/err")" = "$sentence" ] || echo "${command:-the loop} did not end on the RELEASE_ROOT refusal: $(cat "$case_dir/err")"
     cmp -s "$case_dir/.env" "$case_dir/env.before" || echo "${command:-the loop} changed .env under RELEASE_ROOT: $(cat "$case_dir/.env")"
     calls | grep -q " up " && echo "${command:-the loop} started the stack under RELEASE_ROOT: $(calls)"
-    [ -z "$(record server.env)$(record curl.actions)" ] || echo "${command:-the loop} served or ran a component under RELEASE_ROOT"
+    [ -z "$(record server.env)$(record curl.actions)" ] || echo "${command:-the loop} served or ran a reagent under RELEASE_ROOT"
   done
 }
 # hold PORT: a listener on 127.0.0.1:PORT until the case ends. Sets $holder.
@@ -1098,8 +1107,8 @@ case_check() {
   status_is 0
   local mcp="http://127.0.0.1:$(value "$slot_b" DEV_STACK_PRISM_PORT)/mcp"
   [ "$(record curl.actions | awk '{print $1, $2}' | sort -u)" = "delete $mcp
-read_text $mcp
-write_text $mcp" ] || echo "the check ran: $(record curl.actions)"
+read-text $mcp
+write-text $mcp" ] || echo "the check ran: $(record curl.actions)"
   [ "$(record curl.headers | sort -u)" = "file=0o600 dir=0o700 bearer=ok" ] || echo "the bearer's header file: $(record curl.headers)"
   if grep -qF "$token" "$case_dir/log/curl.calls" "$case_dir/out" "$case_dir/err"; then echo "the token reached curl's arguments or the output"; fi
   [ "$(calls)" = "$(declared "$slot_b")" ] || echo "the check ran docker: $(calls)"
@@ -1113,26 +1122,36 @@ write_text $mcp" ] || echo "the check ran: $(record curl.actions)"
     echo "the check did not say no loop started: $(cat "$case_dir/err")"
 }
 case_failed_read() {
-  STACK_SLOT="$slot_a" stack "$1" failed-read "$complete" 0600 check CYFR_TOKEN="$token" STUB_FAIL=read_text
+  STACK_SLOT="$slot_a" stack "$1" failed-read "$complete" 0600 check CYFR_TOKEN="$token" STUB_FAIL=read-text
   [ "$(cat "$case_dir/status")" != 0 ] || echo "check exited 0 though its read failed"
-  [ "$(record curl.actions | awk '{print $1}')" = $'write_text\nread_text\ndelete' ] || echo "after the failed read the check ran: $(record curl.actions)"
-  [ "$(tail -n 1 "$case_dir/err")" = "dev-stack: read_text: refused: stub read_text failure" ] || echo "the check did not end with the read's failure: $(cat "$case_dir/err")"
+  [ "$(record curl.actions | awk '{print $1}')" = $'write-text\nread-text\ndelete' ] || echo "after the failed read the check ran: $(record curl.actions)"
+  [ "$(tail -n 1 "$case_dir/err")" = "dev-stack: read-text: refused: stub read-text failure" ] || echo "the check did not end with the read's failure: $(cat "$case_dir/err")"
   [ "$(cat "$case_dir/log/store.json")" = "{}" ] || echo "the failed read left its file: $(cat "$case_dir/log/store.json")"
   nothing_left
 
-  STACK_SLOT="$slot_a" stack "$1" failed-delete "$complete" 0600 check CYFR_TOKEN="$token" STUB_FAIL=read_text,delete
-  [ "$(record curl.actions | awk '{print $1}')" = $'write_text\nread_text\ndelete' ] || echo "with the delete failing too the check ran: $(record curl.actions)"
+  STACK_SLOT="$slot_a" stack "$1" failed-delete "$complete" 0600 check CYFR_TOKEN="$token" STUB_FAIL=read-text,delete
+  [ "$(record curl.actions | awk '{print $1}')" = $'write-text\nread-text\ndelete' ] || echo "with the delete failing too the check ran: $(record curl.actions)"
   local left
   left="$(record curl.actions | awk 'NR == 1 {print $3}')"
   grep -qF "dev-stack: $left is left in the athanor's storage" "$case_dir/err" || echo "the check did not name the file it left: $(cat "$case_dir/err")"
-  [ "$(tail -n 1 "$case_dir/err")" = "dev-stack: read_text: refused: stub read_text failure" ] || echo "the check did not end with the read's failure: $(cat "$case_dir/err")"
+  [ "$(tail -n 1 "$case_dir/err")" = "dev-stack: read-text: refused: stub read-text failure" ] || echo "the check did not end with the read's failure: $(cat "$case_dir/err")"
 }
 case_failed_parse() {
   STACK_SLOT="$slot_a" stack "$1" failed-parse "$complete" 0600 check CYFR_TOKEN="$token" STUB_READ_RESULT='[]'
   [ "$(cat "$case_dir/status")" != 0 ] || echo "check exited 0 though its read answered no content"
-  [ "$(record curl.actions | awk '{print $1}')" = $'write_text\nread_text\ndelete' ] || echo "after a read with no content the check ran: $(record curl.actions)"
-  [ "$(tail -n 1 "$case_dir/err")" = "dev-stack: read_text: the run answered no content: []" ] || echo "the check did not end with the read's failure: $(cat "$case_dir/err")"
+  [ "$(record curl.actions | awk '{print $1}')" = $'write-text\nread-text\ndelete' ] || echo "after a read with no content the check ran: $(record curl.actions)"
+  [ "$(tail -n 1 "$case_dir/err")" = "dev-stack: read-text: the run answered no content: []" ] || echo "the check did not end with the read's failure: $(cat "$case_dir/err")"
   [ "$(cat "$case_dir/log/store.json")" = "{}" ] || echo "a read with no content left its file: $(cat "$case_dir/log/store.json")"
+  nothing_left
+
+  # A reagent's err result completes its run, and the check reads it as
+  # the read's failure.
+  STACK_SLOT="$slot_a" stack "$1" err-read "$complete" 0600 check CYFR_TOKEN="$token" STUB_ERR=read-text
+  [ "$(cat "$case_dir/status")" != 0 ] || echo "check exited 0 though its read answered err"
+  [ "$(record curl.actions | awk '{print $1}')" = $'write-text\nread-text\ndelete' ] || echo "after a read that answered err the check ran: $(record curl.actions)"
+  [ "$(tail -n 1 "$case_dir/err")" = 'dev-stack: read-text: the reagent answered {"err": {"refused": {"reason": "stub", "message": "stub read-text refused"}}}' ] ||
+    echo "the check did not end with the read's err: $(cat "$case_dir/err")"
+  [ "$(cat "$case_dir/log/store.json")" = "{}" ] || echo "a read that answered err left its file: $(cat "$case_dir/log/store.json")"
   nothing_left
 }
 case_project_env() {

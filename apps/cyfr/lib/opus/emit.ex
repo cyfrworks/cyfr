@@ -4,9 +4,8 @@
 defmodule Opus.Emit do
   @moduledoc """
   The one path a guest's event takes to an execution's event stream. An
-  emitter is the state its execution's `Opus.Attempt` holds: a
-  formula's `cyfr:formula/invoke.emit` and a catalyst's
-  `cyfr:emit/events.emit` both answer through `emit/3` there.
+  emitter is the state its execution's `Opus.Attempt` holds: a reagent's
+  `cyfr:host/events.emit` answers through `emit/3` there.
 
   An event is, in order: at most the node's `max_request_size` of JSON;
   within its root execution's emit budget (3000 a minute shared by every
@@ -44,7 +43,7 @@ defmodule Opus.Emit do
   over two deltas is masked whole whatever events arrive between them, and
   text that ends in no such prefix goes out at once. A stream's held text
   goes out when that stream ends: a call's arguments ahead of its own
-  `tool_call.end`, and everything still held ahead of `stop` or `error`.
+  `tool_call.end`, and everything still held ahead of `stop` or `declined`.
   `flush/2` sends whatever is still held, masked, when the attempt closes.
   """
 
@@ -106,7 +105,7 @@ defmodule Opus.Emit do
       {push(emitter, released), %{emitter | held: held}}
     else
       {:error, :event_too_large} ->
-        {encode_error(:resource_limit, "emit event exceeds the component's request size limit"),
+        {encode_error(:resource_limit, "emit event exceeds the reagent's request size limit"),
          emitter}
 
       {:error, :emit_rate_limited} ->
@@ -168,7 +167,7 @@ defmodule Opus.Emit do
   end
 
   defp release(held, %{"type" => type} = event, origin, secrets)
-       when type in ["stop", "error"] do
+       when type in ["stop", "declined"] do
     {tails(held, secrets) ++ [{SecretMasker.mask(event, secrets), origin}], %{}}
   end
 

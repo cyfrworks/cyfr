@@ -7,14 +7,15 @@ defmodule Aqua.Loop.Binding do
 
   A model names a tool as `"<tool>.<action>"`; the binding answers what
   that is — a hand (`Aqua.Hands`, run as a child of the pinned authority
-  on a local catalyst), a catalog action (dispatched in-chain through the
+  on a local reagent), a catalog action (dispatched in-chain through the
   one gate), an outside server's tool (`server__tool` to a model, a
   name of `outside_name/1`'s grammar alone, `server:tool` in the soul's
   list), the `ui` event, or an application
   launch — with the canonical operation every policy decision is made
   on: a `files` call inside the storage boundary is the storage
-  operation of the same effect, an `execution.run` of a wrapped catalyst
-  is the hand it aliases, an `execution.run` of an agent is refused (a
+  operation of the same effect, an `execution.run` of a wrapped reagent's
+  function is the hand it aliases, an `execution.run` of an agent is
+  refused (a
   crew member is asked with `crew.ask`, never launched), and any other
   `execution.run` is a launch the loop hands to `Aqua.Launch` once the
   policy runs it, its arguments as the model wrote them, the
@@ -196,14 +197,15 @@ defmodule Aqua.Loop.Binding do
 
   defp resolve_action("execution", action, args) when action in ["run", "run_stream"] do
     reference = str(args, "reference")
-    input = Map.get(args, "input") || %{}
+    function = Map.get(args, "function")
+    call_args = Map.get(args, "args") || %{}
 
     cond do
       Prima.AgentRef.agent_ref?(reference) ->
         {:error, "an agent is never run: ask a crew member with crew.ask instead"}
 
       true ->
-        case Hands.canonical(reference, if(is_map(input), do: input, else: %{})) do
+        case Hands.canonical(reference, function, if(is_map(call_args), do: call_args, else: %{})) do
           {:ok, [%{tool: tool, action: canonical_action, args: canonical_args} | _]} ->
             {:ok,
              %Call{
@@ -211,7 +213,7 @@ defmodule Aqua.Loop.Binding do
                tool: tool,
                action: canonical_action,
                args: canonical_args,
-               target: Hands.catalyst_for(tool)
+               target: Hands.reagent_for(tool)
              }}
 
           {:error, :not_virtual} ->
@@ -225,7 +227,7 @@ defmodule Aqua.Loop.Binding do
              }}
 
           {:error, :unknown_operation} ->
-            {:error, "#{reference} does not know that operation"}
+            {:error, "#{reference}'s #{inspect(function)} is not a call Aqua's hands make"}
         end
     end
   end
@@ -235,7 +237,7 @@ defmodule Aqua.Loop.Binding do
 
   defp resolve_action("files", action, args) do
     case Hands.canonical_files(action, args) do
-      # A component's source is host-side: the files catalyst's grant is
+      # An entry's source is host-side: the files reagent's grant is
       # `data/`, so the path never belonged to a hand.
       {:ok, %{tool: "source", action: canonical_action, args: canonical_args}} ->
         {:ok,
@@ -248,7 +250,7 @@ defmodule Aqua.Loop.Binding do
            tool: tool,
            action: canonical_action,
            args: canonical_args,
-           target: Hands.catalyst_for(tool)
+           target: Hands.reagent_for(tool)
          }}
 
       {:error, :not_a_storage_operation} ->
@@ -270,7 +272,7 @@ defmodule Aqua.Loop.Binding do
                tool: tool,
                action: action,
                args: args,
-               target: Hands.catalyst_for(tool)
+               target: Hands.reagent_for(tool)
              }},
           else: {:error, "unknown #{tool} action: #{action}"}
 
@@ -283,14 +285,15 @@ defmodule Aqua.Loop.Binding do
   end
 
   @doc """
-  The catalyst and the input a hand call becomes (`Aqua.Hands.child_call/3`).
+  The reagent and the call document a hand call becomes
+  (`Aqua.Hands.child_call/3`).
   """
   @spec child_input(Call.t()) ::
-          {:ok, %{catalyst: String.t(), input: map()}} | {:error, String.t()}
+          {:ok, %{reagent: String.t(), call: Prima.Call.t()}} | {:error, String.t()}
   def child_input(%Call{kind: :hand, tool: tool, action: action, args: args}),
     do: Hands.child_call(tool, action, args)
 
-  def child_input(%Call{kind: kind}), do: {:error, "a #{kind} call builds no catalyst input"}
+  def child_input(%Call{kind: kind}), do: {:error, "a #{kind} call builds no reagent's call"}
 
   @doc """
   Run a resolved call under the turn's authority. `dispatch`:
@@ -299,16 +302,16 @@ defmodule Aqua.Loop.Binding do
   `:execution_id` (a hand's pre-minted child id), `:step_id`, `:call_id`
   (the admission the root's row was started under, the parent call of a
   catalog or external call; nil when none was recorded). A hand runs
-  as a child of the root on its catalyst; a catalog or external call goes
+  as a child of the root on its reagent; a catalog or external call goes
   in-chain through the one gate. A launch and the `ui` event are not
   dispatched here.
   """
   @spec dispatch(Call.t(), map()) :: {:ok, term()} | {:error, term()}
   def dispatch(%Call{kind: :hand} = call, dispatch) do
-    with {:ok, %{catalyst: catalyst, input: input}} <- child_input(call) do
+    with {:ok, %{reagent: reagent, call: input}} <- child_input(call) do
       Opus.run_child(
         Map.fetch!(dispatch, :authority),
-        catalyst,
+        reagent,
         nil,
         input,
         ctx: Map.fetch!(dispatch, :ctx),
@@ -318,8 +321,7 @@ defmodule Aqua.Loop.Binding do
         root_execution_id: Map.fetch!(dispatch, :root_execution_id),
         declared_needs: [],
         retention_class: "chat_step",
-        charge: Map.get(dispatch, :charge),
-        guest_fn: :spawn
+        charge: Map.get(dispatch, :charge)
       )
     end
   end
@@ -352,28 +354,32 @@ defmodule Aqua.Loop.Binding do
       execution_id: Map.get(dispatch, :execution_id),
       step: Map.get(dispatch, :step),
       retention_class: "chat_step",
-      runner: :supervised,
-      guest_fn: :spawn
+      runner: :supervised
     )
   end
 
   def dispatch(%Call{kind: kind}, _dispatch), do: {:error, {:not_dispatchable, kind}}
 
   @doc """
-  The text a result becomes for the model. A catalyst's answer is its
-  `data`; a catalog or external answer is pretty JSON; an error names its
-  source. The projection copy is bounded (`max_result_bytes/0`); the
-  canonical row keeps the digest and size of the whole.
+  The text a result becomes for the model. A hand's answer is its
+  reagent's result (`Aqua.Hands.answer/3`): its `ok` value, as text or
+  pretty JSON, or its `err` value, the reagent's own failure, which the
+  model reads as an error; a catalog or external answer is pretty JSON;
+  CYFR's error names its source. The projection copy is bounded
+  (`max_result_bytes/0`); the canonical row keeps the digest and size of
+  the whole.
   """
   @spec render(Call.t(), {:ok, term()} | {:error, term()}) :: %{
           text: String.t(),
           is_error: boolean()
         }
-  def render(%Call{kind: :hand}, {:ok, %{output: output}}),
-    do: %{text: bounded(unwrap_data(output)), is_error: false}
+  def render(%Call{kind: :hand} = call, {:ok, %{output: output}}),
+    do: hand_text(Hands.answer(call.tool, call.action, output))
 
-  def render(%Call{kind: :hand}, {:ok, output}),
-    do: %{text: bounded(unwrap_data(output)), is_error: false}
+  # A launched reagent's result is its own type's, read for nothing: the
+  # model reads it whole.
+  def render(%Call{kind: :launch}, {:ok, %{output: output}}),
+    do: %{text: bounded(to_text(output)), is_error: false}
 
   def render(%Call{kind: :external, target: server}, {:error, reason}),
     do: %{
@@ -400,16 +406,12 @@ defmodule Aqua.Loop.Binding do
     }
   end
 
-  defp unwrap_data(output) when is_binary(output) do
-    case Jason.decode(output) do
-      {:ok, decoded} -> unwrap_data(decoded)
-      _ -> output
-    end
-  end
+  defp hand_text(%{"ok" => value}), do: %{text: bounded(to_text(value)), is_error: false}
 
-  defp unwrap_data(%{"data" => data}), do: to_text(data)
-  defp unwrap_data(%{"error" => error}), do: "Error: " <> to_text(error)
-  defp unwrap_data(other), do: to_text(other)
+  defp hand_text(%{"err" => failure}),
+    do: %{text: bounded("Error: " <> to_text(failure)), is_error: true}
+
+  defp hand_text(other), do: %{text: bounded(to_text(other)), is_error: false}
 
   defp to_text(text) when is_binary(text), do: text
   defp to_text(nil), do: ""

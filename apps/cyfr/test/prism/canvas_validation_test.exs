@@ -59,7 +59,6 @@ defmodule Prism.CanvasValidationTest do
   defp canvas!(ctx, name, version) do
     manifest = %{
       "name" => name,
-      "type" => "tincture",
       "version" => version,
       "publisher" => "local",
       "tincture" => %{
@@ -68,7 +67,7 @@ defmodule Prism.CanvasValidationTest do
       }
     }
 
-    Arca.Test.UnitFixtures.tenant_component!(ctx, "tincture", "local", name, version,
+    Arca.Test.UnitFixtures.tenant_component!(ctx, "t", "local", name, version,
       manifest: manifest,
       files: [{"index.html", "<html><head></head><body></body></html>"}]
     )
@@ -82,7 +81,7 @@ defmodule Prism.CanvasValidationTest do
         id: "cmp_#{name}_#{System.unique_integer([:positive])}",
         name: name,
         version: version,
-        component_type: "tincture",
+        kind: "t",
         description: name,
         tags: "[]",
         digest: digest,
@@ -98,7 +97,7 @@ defmodule Prism.CanvasValidationTest do
         updated_at: now
       })
 
-    Sanctum.Test.ConsentFixtures.grant_tincture!(ctx, "tincture:local.#{name}")
+    Sanctum.Test.ConsentFixtures.grant_tincture!(ctx, "t:local.#{name}")
     Prism.TinctureRegistry.reload_athanor(ctx.athanor_id)
   end
 
@@ -144,7 +143,7 @@ defmodule Prism.CanvasValidationTest do
         "document" => %{
           "version" => 3,
           "canvases" => [
-            %{"id" => "main", "tincture" => "tincture:local.markets", "postures" => %{}}
+            %{"id" => "main", "tincture" => "t:local.markets", "postures" => %{}}
           ]
         },
         "revision" => 0
@@ -400,7 +399,7 @@ defmodule Prism.CanvasValidationTest do
           %{
             id: "prof_markets",
             kind: :owner,
-            source_ref: "tincture:local.markets",
+            source_ref: "t:local.markets",
             label: "owner",
             status: :needs_consent
           },
@@ -476,7 +475,7 @@ defmodule Prism.CanvasValidationTest do
       view = shell!(conn)
       trial = trial(view)
 
-      verb!(view, trial.id, :open, %{"ref" => "tincture:local.markets", "call" => 1})
+      verb!(view, trial.id, :open, %{"ref" => "t:local.markets", "call" => 1})
 
       verb!(view, trial.id, :press, %{
         "binding" => "feed_01a09fee-2e4f-7a5b-9c6d-7e8f9a0b1c2d",

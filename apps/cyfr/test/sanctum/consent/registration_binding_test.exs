@@ -10,7 +10,7 @@ defmodule Sanctum.Consent.RegistrationBindingTest do
   alias Sanctum.Context
   alias Sanctum.Test.ConsentFixtures
 
-  @target "reagent:local.bind-target"
+  @target "r:local.bind-target"
 
   setup tags do
     Arca.Cache.init()
@@ -108,7 +108,7 @@ defmodule Sanctum.Consent.RegistrationBindingTest do
 
   test "a profile cannot be aimed at another component's registration", %{ctx: ctx} do
     assert {:error, :profile_not_for_target = reason} =
-             RegistrationBinding.authorize(ctx, "reagent:local.other:1.0.0", "prof-bind")
+             RegistrationBinding.authorize(ctx, "r:local.other:1.0.0", "prof-bind")
 
     assert RegistrationBinding.message(reason) == "the profile belongs to another component"
   end
@@ -135,7 +135,7 @@ defmodule Sanctum.Consent.RegistrationBindingTest do
     # The same damaged row named for another component's registration is
     # no profile of that component.
     assert {:error, :profile_not_for_target} =
-             RegistrationBinding.authorize(ctx, "reagent:local.other:1.0.0", "prof-bind")
+             RegistrationBinding.authorize(ctx, "r:local.other:1.0.0", "prof-bind")
   end
 
   test "a wildcard API key cannot bind — the consent class is not a permission", %{ctx: ctx} do
@@ -271,6 +271,7 @@ defmodule Sanctum.Consent.RegistrationBindingTest do
                  name: "bound-hook",
                  replay_protection: "none",
                  target_ref: "#{@target}:1.0.0",
+                 function: "api#on-push",
                  profile_id: "prof-bind"
                })
 
@@ -281,6 +282,7 @@ defmodule Sanctum.Consent.RegistrationBindingTest do
                  name: "bound-hook",
                  replay_protection: "none",
                  target_ref: "#{@target}:1.0.0",
+                 function: "api#on-push",
                  profile_id: "prof-bind"
                })
 
@@ -295,7 +297,8 @@ defmodule Sanctum.Consent.RegistrationBindingTest do
                Sanctum.Webhook.create(ctx, %{
                  name: "unbound",
                  replay_protection: "none",
-                 target_ref: "#{@target}:1.0.0"
+                 target_ref: "#{@target}:1.0.0",
+                 function: "api#on-push"
                })
 
       assert message =~ "profile_id is required"
@@ -307,6 +310,7 @@ defmodule Sanctum.Consent.RegistrationBindingTest do
           name: "plain-hook",
           replay_protection: "none",
           target_ref: "#{@target}:1.0.0",
+          function: "api#on-push",
           profile_id: "prof-bind"
         })
 
@@ -374,6 +378,7 @@ defmodule Sanctum.Consent.RegistrationBindingTest do
                  name: "unread-hook",
                  replay_protection: "none",
                  target_ref: "#{@target}:1.0.0",
+                 function: "api#on-push",
                  profile_id: "prof-bind"
                })
     end

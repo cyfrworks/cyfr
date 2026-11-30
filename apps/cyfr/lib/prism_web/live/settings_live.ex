@@ -1577,7 +1577,7 @@ defmodule PrismWeb.SettingsLive do
             <span data-test="mode-dev">
               <strong>dev</strong>
               adds a side menu with the pages for building and looking closer: Executions, where
-              each run's failure says why, Components, Builds, Reports and more.
+              each run's failure says why, the Compendium, Builds, Reports and more.
             </span>
             What you may do is the same in both.
           </p>

@@ -490,13 +490,20 @@ defmodule Sanctum.LinkTest do
       {:ok, row} =
         Arca.PairedClients.record_install(actor(athanor_id), %{user_id: user_id, tunnel_key: key})
 
+      test = self()
+
       socket =
         spawn(fn ->
           Link.track(peer, self())
+          send(test, {:tracked, self()})
           receive do: (:never -> :ok)
         end)
 
       ref = Process.monitor(socket)
+      # The socket's track has read its standing before the removal ends
+      # it: a socket killed inside that read would end the test's one
+      # shared connection with it.
+      assert_receive {:tracked, ^socket}
       {:ok, _owner} = Registry.register(Sanctum.Link.Channels, :control, nil)
 
       assert {:ok, removed} = Arca.PairedClients.remove(actor(athanor_id), row.id)

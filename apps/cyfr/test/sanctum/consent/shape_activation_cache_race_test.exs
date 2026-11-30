@@ -43,12 +43,12 @@ defmodule Sanctum.Consent.ShapeActivationCacheRaceTest do
     n = System.unique_integer([:positive])
     leaf = "activation-leaf-#{n}"
     root = "activation-root-#{n}"
-    source = "formula:local.#{root}"
+    source = "r:local.#{root}"
     publish!(ctx, "reagent", leaf, "1.0.0", %{})
 
     root_row =
       publish!(ctx, "formula", root, "1.0.0", %{
-        "dependencies" => %{"static" => [%{"ref" => "reagent:local.#{leaf}"}]}
+        "dependencies" => %{"static" => [%{"ref" => "r:local.#{leaf}"}]}
       })
 
     {:ok, old_input} = ShapeDerivation.shape_input(ctx, source, "1.0.0")

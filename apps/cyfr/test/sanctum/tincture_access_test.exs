@@ -139,7 +139,7 @@ defmodule Sanctum.TinctureAccessTest do
         id: "test_pub_dash_#{:rand.uniform(1_000_000)}",
         name: "public-dash",
         version: "1.0.0",
-        component_type: "tincture",
+        kind: "t",
         description: "Public Dashboard",
         tags: "[]",
         digest: "sha256:test_pub",
@@ -160,7 +160,7 @@ defmodule Sanctum.TinctureAccessTest do
         id: "test_priv_dash_#{:rand.uniform(1_000_000)}",
         name: "private-dash",
         version: "1.0.0",
-        component_type: "tincture",
+        kind: "t",
         description: "Private Dashboard",
         tags: "[]",
         digest: "sha256:test_priv",
@@ -178,7 +178,7 @@ defmodule Sanctum.TinctureAccessTest do
 
     # Public-ness is a published profile: the public tincture gets one,
     # the private one stays profile-less.
-    pub_ref = "tincture:local.public-dash"
+    pub_ref = "t:local.public-dash"
 
     {:ok, _} =
       Arca.Test.Writers.put_profile(%{
@@ -206,7 +206,7 @@ defmodule Sanctum.TinctureAccessTest do
   defp tincture_dir(name) do
     Arca.Adapters.Local.build_path(
       Sanctum.Context.actor(Sanctum.TestContext.local()),
-      ["components", "tinctures", "local", name, "1.0.0"]
+      ["entries", "local", "t", name, "1.0.0"]
     )
   end
 
@@ -299,7 +299,7 @@ defmodule Sanctum.TinctureAccessTest do
             id: "test_#{name}_#{:rand.uniform(1_000_000)}",
             name: name,
             version: "1.0.0",
-            component_type: "tincture",
+            kind: "t",
             description: name,
             tags: "[]",
             digest: "sha256:test_#{name}",
@@ -320,7 +320,7 @@ defmodule Sanctum.TinctureAccessTest do
           Arca.Test.Writers.put_profile(%{
             id: "prof_#{name}_#{:rand.uniform(1_000_000)}",
             athanor_id: ctx.athanor_id,
-            source_ref: "tincture:local.#{name}",
+            source_ref: "t:local.#{name}",
             kind: "public",
             label: "public",
             status: "active"

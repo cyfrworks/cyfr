@@ -3,7 +3,14 @@
 
 defmodule Opus do
   @moduledoc """
-  How CYFR runs a component, follows its events and stops it.
+  How CYFR runs a reagent, follows its events and stops it.
+
+  A run's input is its call document (`Prima.Call`): the canonical name of
+  the function it calls and that function's args, in every entry point
+  below, an in-chain child's included, and so is a `:retained_input`. A
+  completed run answers its output, the reagent's result in its JSON
+  form, whatever case it holds (`Opus.Close.complete/3`); only CYFR's own
+  error fails it.
 
   Every way an execution starts is here. `run_root/5` is the external
   ingress: the reference runs under the authority its selected profile's
@@ -14,7 +21,7 @@ defmodule Opus do
   `admit_child/5` are the in-chain entries: the target runs under the child
   authority the caller's authority steps to, bound or zero. `run_child/5`
   runs it on a worker service and waits for it; `admit_child/5` admits a
-  formula's child for the runner that runs the formula, which runs it.
+  reagent's child for the runner that runs the reagent, which runs it.
   `claim_turn_root/3` takes a turn's root without a guest. Every decision
   is taken before the run is dispatched (`Opus.Dispatch.run/4`,
   `Opus.Dispatch.claim/4`); a refusal runs nothing.
@@ -31,7 +38,7 @@ defmodule Opus do
   dispatched run answers `{:error, :execution_unavailable}`. `available?/0`
   asks only whether any worker service answers.
 
-  A child's invoke-budget slot, called or spawned, is charged by its step
+  A child's invoke-budget slot is charged by its step
   and held under the guard by the process that dispatches it, with its
   charge row; the child's attempt takes both over and gives them back at its
   terminal write or when it stops, and a child refused before its attempt
@@ -107,7 +114,7 @@ defmodule Opus do
 
   @doc """
   Root an execution chain under a profile's consent and run `reference`
-  with `input` under the authority it grants.
+  with `input`, its call document, under the authority it grants.
 
   `profile_selector` and the options `:route`, `:live_shape_digest`,
   `:connection` and `:consent_id` are
@@ -198,8 +205,8 @@ defmodule Opus do
         |> Keyword.merge(
           authority: authority,
           activation_stamp: stamp,
-          # A formula threads the chain's activation identity to every
-          # descendant row from this digest.
+          # A chain threads its activation identity to every descendant
+          # row from this digest.
           activation_digest: stamp.activation_digest,
           # The row records the consent it ran under.
           profile_id: profile.id
@@ -322,21 +329,23 @@ defmodule Opus do
 
   Required options: `:ctx`. `:parent_execution_id`,
   `:root_execution_id`, `:attempt` (the parent's attempt, which a child is
-  admitted under), `:guest_fn` (`:call` or `:spawn`), `:declared_needs`
-  and `:activation_digest` are host-threaded by the caller. `:connection`
+  admitted under), `:declared_needs` and `:activation_digest` are
+  host-threaded by the caller. `:connection`
   is the account the call asks its edge for
   (`t:Prima.HostAPI.connection/0`), handed to the step
   (`Opus.Admission.step_invoke/4`): nil, the default, holds the edge's
   default binding, and an account the edge does not bind is refused
   `{:invoke_denied, :connection_not_granted}` with no default in its
   place.
-  `:retained_input` is the map the payload store keeps as the execution's
-  input in place of `input`, for a request that carries transient content;
-  the row's `input_hash` and envelope still describe `input`. `:charge` and
-  `:step_id` name the hold and the loop step the child is admitted under.
-  `:envelope` true reads the component's answer as its catalyst envelope,
-  whose error is the component's refusal
-  (`Opus.Admission.admit/4`).
+  `:retained_input` is the call document the payload store keeps as the
+  execution's input in place of `input`, for a request that carries
+  transient content; the row's `input_hash` and envelope still describe
+  `input`. `:charge` and `:step_id` name the hold and the loop step the
+  child is admitted under.
+
+  Answers `{:ok, result}` for a run that completed, `result.output` the
+  reagent's result in its JSON form (an `err` case is a result, never a
+  failure), or `{:error, reason}`, CYFR's own error.
 
   The call is timed (`Opus.StepSpans`): its clock rides to
   admission as `:step_spans`, replacing any the caller set.
@@ -359,8 +368,9 @@ defmodule Opus do
 
   @typedoc """
   A child admitted for the runner that runs its parent: what
-  `Opus.Dispatch.claim/4` answers, with `:input`, the input the
-  child was admitted with, which its assignment's `input_digest` binds.
+  `Opus.Dispatch.claim/4` answers, with `:input`, the call document the
+  child was admitted with, whose bytes (`Prima.Call.encode/1`) its
+  assignment's `input_digest` binds.
   Its `secrets` are what its edge discloses, disclosed fields and
   provided values only: an attach-only entry or a share bound to it is
   attached by CYFR to the requests it names a connection on.
@@ -369,15 +379,16 @@ defmodule Opus do
           assignment: Prima.Assignment.token(),
           attempt_keys: Prima.WorkerAuth.attempt_keys(),
           secrets: %{optional(String.t()) => String.t()},
-          input: map()
+          input: Prima.Call.t()
         }
 
   @doc """
-  Advance a formula's `authority` through one invocation of `reference`
-  its guest asked for, and admit the child for the runner that runs the
-  formula, which runs it (`Opus.Dispatch.claim/4`).
+  Advance a reagent's `authority` through one invocation of `reference`
+  its guest asked for (`invoke.run`), with `input` its call document, and
+  admit the child for the runner that runs the reagent, which runs it
+  (`Opus.Dispatch.claim/4`).
 
-  A child, called or spawned, charges the root invoke budget and takes its
+  A child charges the root invoke budget and takes its
   charge row, both held by the child's attempt until its terminal write. A
   refusal charges nothing and admits nothing.
 
@@ -403,7 +414,7 @@ defmodule Opus do
   the winner's child, under the same rule.
 
   Other options as `run_child/5`'s host-threaded ones (`:ctx`,
-  `:parent_execution_id`, `:root_execution_id`, `:attempt`, `:guest_fn`,
+  `:parent_execution_id`, `:root_execution_id`, `:attempt`,
   `:declared_needs`, `:activation_digest`, `:connection`), and the runner the child is
   claimed for: `:runner`, with `:service_id`, `:boot_id` and `:worker`
   naming its worker service, that service's boot and its `Prima.WorkerAPI`
@@ -579,7 +590,6 @@ defmodule Opus do
     # Only a root carries a profile; an in-chain child walks its parent's
     # authority.
     |> put(:profile_id, Keyword.get(opts, :profile_id))
-    |> put(:type, decision.component && Map.get(decision.component, "type"))
     # The edge authorizing this hop, for audit attribution.
     |> put(:dep_ref, decision.reference)
     |> put(:need, decision.need)
@@ -588,7 +598,6 @@ defmodule Opus do
     |> put(:charge, hold_of(decision.authority, opts))
     |> put(:step, step_of(opts))
     |> put(:step_spans, Keyword.get(opts, :step_spans))
-    |> put(:envelope, Keyword.get(opts, :envelope) == true || nil)
     |> put(:held_invoke, decision.slot)
     |> put(:runner, Keyword.get(opts, :runner))
     |> put(:parent_deadline, Keyword.get(opts, :parent_deadline))
@@ -600,8 +609,8 @@ defmodule Opus do
   defp put(opts, _key, nil), do: opts
   defp put(opts, key, value), do: Keyword.put(opts, key, value)
 
-  # A child of a formula is admitted under its parent's attempt: a parent
-  # that is no longer running admits nothing.
+  # A child is admitted under its parent's attempt: a parent that is no
+  # longer running admits nothing.
   defp parent_attempt(opts) do
     if Keyword.get(opts, :parent_execution_id), do: Keyword.get(opts, :attempt)
   end
