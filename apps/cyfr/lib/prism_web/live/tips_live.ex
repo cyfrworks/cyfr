@@ -67,10 +67,11 @@ defmodule PrismWeb.TipsLive do
         <p>
           <strong>lite</strong>
           shows the pages for everyday work. <strong>dev</strong>
-          adds a side menu with the pages for building and looking closer: Executions, Components,
-          Builds and more. What you may do is the same in both, and a page's link opens
-          it in either.
+          adds a side menu with the pages for building and looking closer: Executions, the
+          Compendium, Builds and more. What you may do is the same in both, and a page's link
+          opens it in either.
         </p>
+        <p data-glossary="compendium">{Prima.Glossary.sentence(:compendium)}</p>
         <p>
           Everyone starts in lite but the administrator, who starts in dev. Change yours in
           Settings, under Preferences.

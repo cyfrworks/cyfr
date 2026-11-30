@@ -137,7 +137,7 @@ defmodule Sanctum.Gate.AdmissionLatencyTest do
   # it deletes and the one-row-per-request check.
   @ids :admission_bench_request_ids
 
-  @node "formula:local.admission-bench"
+  @node "r:local.admission-bench"
 
   test "the admission latency matrix" do
     Arca.Cache.init()

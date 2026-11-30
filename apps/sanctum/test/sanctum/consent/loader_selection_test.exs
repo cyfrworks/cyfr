@@ -29,8 +29,8 @@ defmodule Sanctum.Consent.LoaderSelectionTest do
   alias Prima.JCS
   alias Prima.Test.AuthorityFixtures, as: Fixtures
 
-  @formula "formula:local.assistant"
-  @catalyst "catalyst:local.claude"
+  @formula "r:local.assistant"
+  @catalyst "r:local.claude"
   @activation %{@formula => "sha256:act-f", @catalyst => "sha256:act-c"}
   @key_vault %{
     "entry_id" => "vault-anthropic",
@@ -447,7 +447,7 @@ defmodule Sanctum.Consent.LoaderSelectionTest do
     assert %{via: _} = edge_vault(load!(ctx, profile))
 
     # A profile of that label on another component is not the target's.
-    put_catalyst!(ctx, source_ref: "catalyst:local.other")
+    put_catalyst!(ctx, source_ref: "r:local.other")
     assert %{via: _} = edge_vault(load!(ctx, profile))
 
     # A public twin is not a lender.

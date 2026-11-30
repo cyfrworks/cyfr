@@ -28,8 +28,8 @@ defmodule Sanctum.Consent.Bootstrap do
 
   A shipped source's edge into a shipped dependency that declares a
   credential need **selects** that dependency's `default` profile: the
-  key a person binds on the catalyst's own profile is what the shipped
-  formula runs it with, and revoking or rebinding it there is one act.
+  key a person binds on the dependency's own profile is what the shipped
+  source runs it with, and revoking or rebinding it there is one act.
 
   A boot revises a **bootstrap-only** head (`granted_via: "bootstrap"`,
   never touched by a person) when its shape moved because the seed did —
@@ -150,9 +150,6 @@ defmodule Sanctum.Consent.Bootstrap do
           skipped: [{String.t(), term()}]
         }
 
-  # Dependencies before the sources that select them.
-  @type_rank %{"catalyst" => 0, "reagent" => 1, "tincture" => 2, "formula" => 3, "agent" => 4}
-
   # The profile a shipped source's selection names on a shipped dependency.
   @selected_label "default"
 
@@ -247,11 +244,23 @@ defmodule Sanctum.Consent.Bootstrap do
     end
   end
 
+  # Dependencies before the sources that select them: an entry that
+  # names no dependency, then one that does, then the agents, each by
+  # kind and name.
   defp sources(ctx, agents) do
-    (executable_local_components(ctx) ++ agents)
-    |> Enum.sort_by(fn row ->
-      {Map.get(@type_rank, to_string(row.component_type), 9), row.name}
-    end)
+    entries =
+      Enum.sort_by(executable_local_components(ctx), fn row ->
+        {names_dependency?(row), row.kind, row.name}
+      end)
+
+    entries ++ Enum.sort_by(agents, & &1.name)
+  end
+
+  defp names_dependency?(row) do
+    case Prima.Manifest.decode_strict(Map.get(row, :manifest)) do
+      {:ok, manifest} -> Prima.Manifest.declares_dependencies?(manifest)
+      {:error, _malformed} -> false
+    end
   end
 
   # `held` is the context and the claim the walk runs under, carried to
@@ -300,19 +309,16 @@ defmodule Sanctum.Consent.Bootstrap do
   end
 
   defp executable_local_components(ctx) do
-    # Every valid type is profile-bearing: tinctures are not executable,
-    # but a profile is what makes one invocable at all — the route selects
-    # it. Owner profiles mint here; public ones only via profile.publish.
-    types = Prima.ComponentRef.valid_types()
-
+    # Every entry is profile-bearing: a tincture is not executable, but a
+    # profile is what makes one invocable at all — the route selects it.
+    # Owner profiles mint here; public ones only via profile.publish.
     case Arca.ComponentStorage.list_components(Sanctum.Context.actor(ctx),
            publisher: Prima.ComponentPath.default_publisher(),
            limit: :none
          ) do
       {:ok, rows} ->
         rows
-        |> Enum.filter(fn row -> to_string(row.component_type) in types end)
-        |> Enum.group_by(fn row -> {row.component_type, row.name} end)
+        |> Enum.group_by(fn row -> {row.kind, row.name} end)
         |> Enum.map(fn {_key, versions} -> ComponentRow.latest_of(versions) end)
 
       {:error, reason} ->

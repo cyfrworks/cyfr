@@ -15,7 +15,7 @@ defmodule Opus.MCPIngressTest do
   alias Sanctum.Context
   alias Sanctum.Test.ConsentFixtures
 
-  @node "reagent:local.ingress-math"
+  @node "r:local.ingress-math"
 
   setup do
     Arca.Cache.init()
@@ -42,7 +42,7 @@ defmodule Opus.MCPIngressTest do
         name: "ingress-math",
         version: "0.1.0",
         type: "reagent",
-        description: "MCP ingress test component"
+        description: "MCP ingress test reagent"
       })
 
     on_exit(fn ->
@@ -117,7 +117,15 @@ defmodule Opus.MCPIngressTest do
     Opus.Provider.handle(
       "execution",
       ctx,
-      Map.merge(%{"action" => "run", "reference" => "#{@node}:0.1.0", "input" => %{}}, args)
+      Map.merge(
+        %{
+          "action" => "run",
+          "reference" => "#{@node}:0.1.0",
+          "function" => "api#run",
+          "args" => %{}
+        },
+        args
+      )
     )
   end
 
@@ -184,7 +192,8 @@ defmodule Opus.MCPIngressTest do
              Opus.Provider.handle("execution", ctx, %{
                "action" => "run_stream",
                "reference" => "#{@node}:0.1.0",
-               "input" => %{}
+               "function" => "api#run",
+               "args" => %{}
              })
 
     wait_until(fn -> TwoServices.entered(id) != nil end, 30_000, "the run's attach")

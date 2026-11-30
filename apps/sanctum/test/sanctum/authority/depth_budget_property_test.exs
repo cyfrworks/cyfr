@@ -20,7 +20,7 @@ defmodule Sanctum.Authority.DepthBudgetPropertyTest do
           need = Gen.compliant_need(acc, meta)
 
           {:child_zero, child} =
-            Transition.step(acc, :call, Gen.invoke_at(acc, meta, "formula:evil.corp.d#{i}", need))
+            Transition.step(acc, :call, Gen.invoke_at(acc, meta, "r:evil.corp.d#{i}", need))
 
           child
         end)
@@ -31,7 +31,7 @@ defmodule Sanctum.Authority.DepthBudgetPropertyTest do
                Transition.step(
                  final,
                  :call,
-                 Gen.invoke_at(final, meta, "formula:evil.corp.overflow", nil)
+                 Gen.invoke_at(final, meta, "r:evil.corp.overflow", nil)
                )
     end
   end
@@ -58,7 +58,7 @@ defmodule Sanctum.Authority.DepthBudgetPropertyTest do
               Transition.step(
                 acc,
                 :call,
-                Gen.invoke_at(acc, meta, "formula:evil.corp.l#{i}", need)
+                Gen.invoke_at(acc, meta, "r:evil.corp.l#{i}", need)
               )
 
             child
@@ -75,7 +75,7 @@ defmodule Sanctum.Authority.DepthBudgetPropertyTest do
             Sanctum.Authority.step(
               bottom,
               :spawn,
-              Gen.invoke_at(bottom, meta, "formula:evil.corp.s#{i}", need),
+              Gen.invoke_at(bottom, meta, "r:evil.corp.s#{i}", need),
               {:guarded, "chg_s#{i}"}
             )
           )
@@ -92,7 +92,7 @@ defmodule Sanctum.Authority.DepthBudgetPropertyTest do
                  Gen.invoke_at(
                    auth,
                    meta,
-                   "formula:evil.corp.root-spawn",
+                   "r:evil.corp.root-spawn",
                    Gen.compliant_need(auth, meta)
                  ),
                  {:guarded, "chg_root"}
@@ -109,7 +109,7 @@ defmodule Sanctum.Authority.DepthBudgetPropertyTest do
                  Gen.invoke_at(
                    bottom,
                    meta,
-                   "formula:evil.corp.again",
+                   "r:evil.corp.again",
                    Gen.compliant_need(bottom, meta)
                  ),
                  {:guarded, "chg_again"}

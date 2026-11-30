@@ -29,7 +29,6 @@ defmodule Emissary.Web.PulledTinctureTest do
       Jason.encode!(%{
         "name" => name,
         "version" => "1.0.0",
-        "type" => "tincture",
         "publisher" => "acme",
         "tincture" => tincture
       })
@@ -61,7 +60,7 @@ defmodule Emissary.Web.PulledTinctureTest do
     Compendium.Registry.publish_tincture_archive(
       ctx,
       archive,
-      %{name: name, version: "1.0.0", type: "tincture", publisher: "acme", manifest: manifest},
+      %{name: name, version: "1.0.0", publisher: "acme", manifest: manifest},
       [allow_overwrite: true, origin: :remote] ++ opts
     )
   end
@@ -69,7 +68,7 @@ defmodule Emissary.Web.PulledTinctureTest do
   # What the asset route serves for a file of an installed version, or
   # nil when the publish installed nothing.
   defp served({:ok, _component}, rctx, ctx, name, file) do
-    {:ok, row} = Compendium.inspect_component(ctx, "tincture:acme.#{name}:1.0.0")
+    {:ok, row} = Compendium.inspect_component(ctx, "t:acme.#{name}:1.0.0")
 
     {:ok, %{credential: credential}} =
       Sanctum.TinctureAuth.mint_asset_credential(rctx, row["release_digest"])

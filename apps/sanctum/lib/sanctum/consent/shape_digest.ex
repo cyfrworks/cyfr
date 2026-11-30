@@ -82,7 +82,7 @@ defmodule Sanctum.Consent.ShapeDigest do
 
       iex> {:ok, digest} = Sanctum.Consent.ShapeDigest.compute(%{
       ...>   scope: :versionless,
-      ...>   source_ref: "formula:local.daily-report",
+      ...>   source_ref: "r:local.daily-report",
       ...>   tool_actions: ["storage.read"]
       ...> })
       iex> String.starts_with?(digest, "sha256:")

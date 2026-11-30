@@ -55,11 +55,11 @@ defmodule Sanctum.Consent.BootstrapTest do
     ship!(ctx, "boot-plain", "reagent")
 
     assert {:ok, %{minted: minted}} = Bootstrap.run(ctx)
-    assert "reagent:local.boot-plain" in minted
+    assert "r:local.boot-plain" in minted
 
     # The minted rows load through the real DB source into an Authority.
     {:ok, [profile]} =
-      Arca.ConsentStorage.profiles(Sanctum.Context.actor(ctx), "reagent:local.boot-plain")
+      Arca.ConsentStorage.profiles(Sanctum.Context.actor(ctx), "r:local.boot-plain")
 
     assert profile.kind == :owner
     assert profile.status == :active
@@ -77,18 +77,18 @@ defmodule Sanctum.Consent.BootstrapTest do
     assert {:ok, %Authority{} = auth, _stamp} =
              Loader.load_root(ctx, profile, live: {:ok, live})
 
-    assert auth.cursor == {:bound, "reagent:local.boot-plain"}
+    assert auth.cursor == {:bound, "r:local.boot-plain"}
   end
 
   test "a second run skips what the first minted", %{ctx: ctx} do
     ship!(ctx, "boot-idem", "reagent")
 
     assert {:ok, %{minted: first}} = Bootstrap.run(ctx)
-    assert "reagent:local.boot-idem" in first
+    assert "r:local.boot-idem" in first
 
     assert {:ok, %{minted: second, skipped: skipped}} = Bootstrap.run(ctx)
-    refute "reagent:local.boot-idem" in second
-    assert {"reagent:local.boot-idem", :already_bootstrapped} in skipped
+    refute "r:local.boot-idem" in second
+    assert {"r:local.boot-idem", :already_bootstrapped} in skipped
   end
 
   test "every local component is considered, past the default listing page", %{ctx: ctx} do
@@ -105,7 +105,7 @@ defmodule Sanctum.Consent.BootstrapTest do
           id: Ecto.UUID.generate(),
           name: "bulk-#{i}",
           version: "1.0.0",
-          component_type: "reagent",
+          kind: "r",
           description: "bulk",
           tags: "[]",
           category: "test",
@@ -131,7 +131,7 @@ defmodule Sanctum.Consent.BootstrapTest do
   end
 
   describe "the administrator's key at first sign-in" do
-    @model "catalyst:local.boot-model"
+    @model "r:local.boot-model"
     @inference ~s({"hosts":["api.openai.com"],"methods":["POST"],"paths":["/v1/"],"scheme":"https"})
     @anthropic_inference ~s({"hosts":["api.anthropic.com"],"methods":["POST"],"paths":["/v1/"],"scheme":"https"})
 
@@ -374,7 +374,7 @@ defmodule Sanctum.Consent.BootstrapTest do
     test "a shipped component of any kind whose one need CYFR attaches binds the " <>
            "administrator's share",
          %{ana: ana, admin: admin} do
-      flow = "formula:local.boot-flow"
+      flow = "r:local.boot-flow"
 
       {:ok, _component} =
         Arca.Test.UnitFixtures.ship_and_register!(ana, "formula", "local", "boot-flow", "1.0.0",
@@ -603,7 +603,7 @@ defmodule Sanctum.Consent.BootstrapTest do
       component = ship_model!(ana)
       shared = share!(admin)
       set_manifest!(component, "{not json")
-      after_read!("components", fn -> set_manifest!(component, component.manifest) end)
+      after_read!("entries", fn -> set_manifest!(component, component.manifest) end)
 
       assert Bootstrap.run(ana) ==
                {:ok,
@@ -1025,7 +1025,7 @@ defmodule Sanctum.Consent.BootstrapTest do
 
         component = ship_model!(ana, "1.1.0", %{"limits" => %{"timeout" => "2m"}})
         set_manifest!(component, "{not json")
-        after_read!("components", fn -> set_manifest!(component, component.manifest) end)
+        after_read!("entries", fn -> set_manifest!(component, component.manifest) end)
         revision_ctx = if mode == :person, do: ana, else: seed(ana)
 
         assert Bootstrap.run(revision_ctx) ==
@@ -1049,7 +1049,7 @@ defmodule Sanctum.Consent.BootstrapTest do
     # The automatic field map
     # -------------------------------------------------------------------------
 
-    @grok "catalyst:local.grok"
+    @grok "r:local.grok"
     @grok_unit Path.expand("../../../../../seed/components/catalysts/local/grok", __DIR__)
     @xai ~s({"hosts":["api.x.ai"],"methods":["POST"],"paths":["/v1/"],"scheme":"https"})
 
@@ -1166,7 +1166,7 @@ defmodule Sanctum.Consent.BootstrapTest do
     {:ok, _} = Bootstrap.run(ctx)
 
     {:ok, [profile]} =
-      Arca.ConsentStorage.profiles(Sanctum.Context.actor(ctx), "reagent:local.boot-cas")
+      Arca.ConsentStorage.profiles(Sanctum.Context.actor(ctx), "r:local.boot-cas")
 
     {:ok, consent} = Arca.ConsentStorage.head_consent(Sanctum.Context.actor(ctx), profile.id)
 

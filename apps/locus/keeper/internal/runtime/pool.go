@@ -170,8 +170,10 @@ var ErrWithdrawn = errors.New("runtime: the start was withdrawn")
 // ErrNoAthanor answers a take that names no athanor: reuse is keyed on it.
 var ErrNoAthanor = errors.New("runtime: the take names no athanor")
 
-// KeeperRefused answers a take whose own runner the keeper refused, with
-// the keeper's account of why.
+// KeeperRefused answers a take whose own runner, or the runner spawned ahead
+// it waited on, the keeper refused, with the keeper's account of why; and a
+// take that finds every uid held by runners at work, or by runners other
+// takes wait on, with the keeper's refusal of a spawn for want of a uid.
 type KeeperRefused struct{ Refusal workerapi.Refusal }
 
 func (r *KeeperRefused) Error() string {
@@ -223,12 +225,21 @@ type PoolStatus struct {
 // channel lost) leaves its runner held: the role ends then.
 //
 // Uids: every runner the pool holds holds one of the keeper's runner pool's
-// uids, or will once spawned, until its release. A take or refill that needs a
-// spawn while every uid is held waits for one: that of a runner already being
-// ended that no take waits on yet, or else of the oldest kept runner, which is
-// released for it. The floor comes before a kept runner. A busy or fresh
-// runner never gives way for a uid: with every uid held by them a take spawns
-// all the same, and the keeper's refusal for want of a uid answers it.
+// uids, or will once spawned, until its release, and the pool asks no spawn
+// past them. A take or refill that needs a spawn while every uid is held
+// waits for one: that of a runner already being ended that no take waits on
+// yet, or else of the oldest kept runner, which is released for it. The floor
+// comes before a kept runner. A busy or fresh runner never gives way for a
+// uid. A take that finds every uid held, and a runner spawned ahead while the
+// keeper refuses runners that no take waits on yet, waits on that spawn's
+// own answer as on its own. One that finds every uid held by runners at work,
+// or by runners being ended or spawned that other takes wait on, is answered
+// at once with the refusal the keeper gives a spawn for want of a uid
+// (capacity). The pool asks the keeper its uids once, as it starts: a keeper
+// with fewer free than the pool counts, one quarantined because something
+// under it outlived its retirement, refuses a spawn the pool asks for
+// capacity, which may follow its take's answer, and is then that runner's
+// end.
 //
 // A keeper that refuses runners: a runner refused having made nothing leaves
 // at once; one refused for room (no_memory) that a take was given or waits on
@@ -892,9 +903,9 @@ func (s *poolState) refillLater(d time.Duration) {
 // takeFor gives t, from its ask or again once the uid it waited for is free,
 // an idle runner of its athanor or a fresh one; otherwise a spawn, on a uid
 // free, or once one is: it waits for the uid of a runner already being ended,
-// or of the oldest kept runner, which gives way for it. With every uid held by
-// runners at work it spawns all the same, and the keeper's refusal for want of
-// a uid answers it.
+// or of the oldest kept runner, which gives way for it. With every uid held it
+// waits on a runner spawned ahead that no take waits on, or with none is
+// answered at once for want of a uid.
 func (s *poolState) takeFor(t Take) {
 	if t.Athanor == "" {
 		// Reuse is keyed on the athanor: an empty one would be one key for
@@ -910,6 +921,19 @@ func (s *poolState) takeFor(t Take) {
 	}
 	if r := s.uidFrom(); r != nil {
 		r.waiter = s.waiter(t, r)
+		return
+	}
+	if len(s.runners) >= s.uids {
+		// One spawned ahead and unclaimed is spawning only while the keeper
+		// refuses runners: pick gives it out otherwise.
+		for _, r := range s.runners {
+			if r.state == spawning && r.waiter == nil {
+				r.waiter = s.waiter(t, r)
+				return
+			}
+		}
+		s.tell(PoolEvent{Kind: PoolTaken, Label: t.Label,
+			Err: &KeeperRefused{Refusal: workerapi.KeeperRefusal(protocol.CodeCapacity, nil)}})
 		return
 	}
 	r := s.spawn()

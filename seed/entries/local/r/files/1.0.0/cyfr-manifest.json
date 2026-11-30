@@ -1,0 +1,164 @@
+{
+  "name": "files",
+  "publisher": "local",
+  "version": "1.0.0",
+  "description": "Files in the athanor's storage: text read whole, by bytes or by lines, written, appended and edited; bytes as base64 text; listing, glob search, content grep and a directory tree.",
+  "caps": {
+    "storage": {
+      "paths": [
+        "data/"
+      ],
+      "actions": [
+        "read",
+        "write",
+        "append",
+        "list",
+        "delete",
+        "exists"
+      ]
+    },
+    "limits": {
+      "timeout": "30s"
+    }
+  },
+  "examples": {
+    "api#read": [
+      {
+        "name": "A file's bytes as base64",
+        "args": {
+          "path": "data/config.json"
+        }
+      }
+    ],
+    "api#read-text": [
+      {
+        "name": "A file as text",
+        "args": {
+          "path": "data/config.json"
+        }
+      },
+      {
+        "name": "Part of a file, by bytes",
+        "args": {
+          "path": "data/large.log",
+          "offset": 1024,
+          "limit": 512
+        }
+      }
+    ],
+    "api#read-lines": [
+      {
+        "name": "Lines 1 to 10, numbered",
+        "args": {
+          "path": "data/notes.md",
+          "start-line": 1,
+          "end-line": 10
+        }
+      }
+    ],
+    "api#write": [
+      {
+        "name": "Write bytes given as base64",
+        "args": {
+          "path": "data/output.txt",
+          "content": "aGVsbG8gd29ybGQ="
+        }
+      }
+    ],
+    "api#write-text": [
+      {
+        "name": "Write text",
+        "args": {
+          "path": "data/notes.txt",
+          "content": "hello world"
+        }
+      }
+    ],
+    "api#append": [
+      {
+        "name": "Append bytes given as base64",
+        "args": {
+          "path": "data/log.bin",
+          "content": "AAEC"
+        }
+      }
+    ],
+    "api#append-text": [
+      {
+        "name": "Append a line",
+        "args": {
+          "path": "data/log.txt",
+          "content": "new line\n"
+        }
+      }
+    ],
+    "api#edit": [
+      {
+        "name": "Replace line 5",
+        "args": {
+          "path": "data/notes.md",
+          "edits": [
+            {
+              "action": "replace",
+              "start": 5,
+              "end": 5,
+              "content": "line five"
+            }
+          ]
+        }
+      }
+    ],
+    "api#list": [
+      {
+        "name": "The paths under a directory",
+        "args": {
+          "path": "data/"
+        }
+      }
+    ],
+    "api#exists": [
+      {
+        "name": "Whether a file exists",
+        "args": {
+          "path": "data/config.json"
+        }
+      }
+    ],
+    "api#delete": [
+      {
+        "name": "Delete a file",
+        "args": {
+          "path": "data/old.txt"
+        }
+      }
+    ],
+    "api#search": [
+      {
+        "name": "Files by glob",
+        "args": {
+          "pattern": "**/*.md",
+          "base-path": "data/"
+        }
+      }
+    ],
+    "api#grep": [
+      {
+        "name": "Lines that contain a phrase",
+        "args": {
+          "pattern": "todo",
+          "path": "data/",
+          "include": "*.md"
+        }
+      }
+    ],
+    "api#tree": [
+      {
+        "name": "A directory tree, two levels deep",
+        "args": {
+          "path": "data/",
+          "depth": 2
+        }
+      }
+    ]
+  }
+}

@@ -21,7 +21,7 @@ defmodule Sanctum.Policy.EnforcementAuditTest do
         %{
           id: profile_id,
           athanor_id: ctx.athanor_id,
-          source_ref: "formula:local.audited",
+          source_ref: "r:local.audited",
           kind: "owner",
           label: "default",
           status: "active"
@@ -53,17 +53,16 @@ defmodule Sanctum.Policy.EnforcementAuditTest do
     :ok =
       Enforcement.record(%{
         ctx: ctx,
-        component_ref: "catalyst:local.gmail",
-        component_type: :catalyst,
+        entry_ref: "r:local.gmail",
         event_type: :policy_consultation,
         decision: :allowed,
         execution_id: "exec_audit",
         consent_id: consent.id,
         activation_digest: "sha256:activation",
-        dep_ref: "catalyst:local.gmail",
+        dep_ref: "r:local.gmail",
         need: "@ingress",
-        cursor_state: "bound:formula:local.audited",
-        chain: ["formula:local.audited", "catalyst:local.gmail"],
+        cursor_state: "bound:r:local.audited",
+        chain: ["r:local.audited", "r:local.gmail"],
         value_source: "vault:vlt_123"
       })
 
@@ -71,12 +70,12 @@ defmodule Sanctum.Policy.EnforcementAuditTest do
 
     assert row.consent_id == consent.id
     assert row.activation_digest == "sha256:activation"
-    assert row.dep_ref == "catalyst:local.gmail"
+    assert row.dep_ref == "r:local.gmail"
     assert row.need == "@ingress"
-    assert row.cursor_state == "bound:formula:local.audited"
+    assert row.cursor_state == "bound:r:local.audited"
     assert row.value_source == "vault:vlt_123"
     # Lists have no native column on either adapter — text + Jason.
-    assert Jason.decode!(row.chain) == ["formula:local.audited", "catalyst:local.gmail"]
+    assert Jason.decode!(row.chain) == ["r:local.audited", "r:local.gmail"]
   end
 
   test "attribution is joined from the consent, not copied", %{ctx: ctx} do
@@ -85,7 +84,7 @@ defmodule Sanctum.Policy.EnforcementAuditTest do
     :ok =
       Enforcement.record(%{
         ctx: ctx,
-        component_ref: "catalyst:local.gmail",
+        entry_ref: "r:local.gmail",
         event_type: :policy_consultation,
         decision: :allowed,
         consent_id: consent.id
@@ -104,7 +103,7 @@ defmodule Sanctum.Policy.EnforcementAuditTest do
     assert joined.consent.granted_via == "interactive"
     assert joined.consent.revision == 1
     assert joined.consent.profile_kind == "owner"
-    assert joined.consent.source_ref == "formula:local.audited"
+    assert joined.consent.source_ref == "r:local.audited"
   end
 
   test "a record naming no consent or chain carries none of it and records all the same",
@@ -112,7 +111,7 @@ defmodule Sanctum.Policy.EnforcementAuditTest do
     :ok =
       Enforcement.record(%{
         ctx: ctx,
-        component_ref: "catalyst:local.unconsented",
+        entry_ref: "r:local.unconsented",
         event_type: :domain_blocked,
         decision: :denied,
         decision_reason: "domain not allowed"

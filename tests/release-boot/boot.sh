@@ -696,7 +696,7 @@ LOG_SECRETS+=("$token")
 TINCTURE_DIR="$WORK/tincture"
 mkdir -p "$TINCTURE_DIR"
 cat >"$TINCTURE_DIR/cyfr-manifest.json" <<'JSON'
-{"name": "backup-proof", "type": "tincture", "version": "1.0.0", "publisher": "local",
+{"name": "backup-proof", "version": "1.0.0", "publisher": "local",
  "tincture": {"entry": "index.html"}}
 JSON
 echo '<!doctype html><html><head></head><body>the backup proof tincture</body></html>' >"$TINCTURE_DIR/index.html"

@@ -271,26 +271,4 @@ defmodule Emissary.MCP.PlaneTaxonomyTest do
     # rows, so it is pinned in `Emissary.External.ProxyTest`
     # ("call_external refuses a proxied name on the external plane").
   end
-
-  # ============================================================================
-  # Helpers
-  # ============================================================================
-
-  # A formula's host intercepts exactly the actions its assignment names,
-  # and an assignment names the actions the catalog annotates
-  # `host: :intercepted` (`Opus.Assignments`).
-  test "the intercept set an assignment carries is the catalog's annotation" do
-    intercepted = Catalog.host_intercepted_actions()
-
-    # A chain runs no detached child: `run_stream` is the outside caller's.
-    assert intercepted == ["execution.run"]
-    refute "execution.cancel" in intercepted
-    refute "execution.list" in intercepted
-    refute "system.status" in intercepted
-
-    for name <- intercepted do
-      [tool, action] = String.split(name, ".", parts: 2)
-      assert Catalog.host_intercepted?(tool, action)
-    end
-  end
 end

@@ -30,7 +30,7 @@ defmodule Sanctum.Consent.Plan do
   its limits, and a tincture's frame, streams and system actions:
   what a narrowing is chosen from, none of it narrowed yet.
 
-  `asks` are the actions the closure's catalysts declare they ask their
+  `asks` are the actions the closure's reagents declare they ask their
   person about before doing them (`Prima.Manifest.Asks`), each `%{node,
   name, title}`: the source's own first, in its manifest's order, then
   each dependency's by node. They are the developer's claim, which
@@ -249,10 +249,10 @@ defmodule Sanctum.Consent.Plan do
   `:owner_not_standing`).
 
   The plan's own reads refuse on their terms, as `Prima.Refusal` rows
-  them, so an outage never reads as an absence: a component the athanor
+  them, so an outage never reads as an absence: an entry the athanor
   no longer holds is `{:not_found, {:component, source_ref}}`; a store
   that could not answer is that store unavailable, `{:unavailable,
-  "Components"}` for the component's rows and its closure, `{:unavailable,
+  "The Compendium"}` for the entry's rows and its closure, `{:unavailable,
   "Consent profiles"}` for its profiles and head, `{:unavailable,
   "Vault"}` for the entries and defaults a need is met from,
   `{:unavailable, "Tool servers"}` for the tool servers its head grants,
@@ -354,7 +354,7 @@ defmodule Sanctum.Consent.Plan do
           [%{server_name: String.t(), tool_patterns: [String.t()]}] | nil
   def declared_tool_servers(source_ref, manifest) do
     case Prima.ComponentRef.parse(source_ref) do
-      {:ok, %Prima.ComponentRef{type: "agent"}} -> servers_of(declared_tools(manifest))
+      {:ok, %Prima.ComponentRef{kind: "agent"}} -> servers_of(declared_tools(manifest))
       _component -> nil
     end
   end
@@ -465,8 +465,11 @@ defmodule Sanctum.Consent.Plan do
          {:ok, component} <- row(ctx, parsed, version) do
       {:ok, component}
     else
-      {:error, outage} when Components.is_outage(outage) -> {:error, {:unavailable, "Components"}}
-      {:error, reason} -> {:error, {:component_not_found, reason}}
+      {:error, outage} when Components.is_outage(outage) ->
+        {:error, {:unavailable, "The Compendium"}}
+
+      {:error, reason} ->
+        {:error, {:component_not_found, reason}}
     end
   end
 
@@ -478,10 +481,10 @@ defmodule Sanctum.Consent.Plan do
   end
 
   defp row(ctx, parsed, nil),
-    do: Components.get_latest(ctx, parsed.name, parsed.namespace, parsed.type)
+    do: Components.get_latest(ctx, parsed.name, parsed.namespace, parsed.kind)
 
   defp row(ctx, parsed, version),
-    do: Components.get_component(ctx, parsed.name, version, parsed.namespace, parsed.type)
+    do: Components.get_component(ctx, parsed.name, version, parsed.namespace, parsed.kind)
 
   # The source's row as a plan reads it: a component the athanor does not
   # hold, or a version of it the athanor does not hold, is not found under
@@ -507,7 +510,7 @@ defmodule Sanctum.Consent.Plan do
     do: {:error, {:not_found, {:component, source_ref}}}
 
   defp read({:error, outage}, {:components, _source_ref}) when Components.is_outage(outage),
-    do: {:error, {:unavailable, "Components"}}
+    do: {:error, {:unavailable, "The Compendium"}}
 
   defp read({:error, outage}, :profiles) when outage in @outages,
     do: {:error, {:unavailable, "Consent profiles"}}
@@ -1258,7 +1261,7 @@ defmodule Sanctum.Consent.Plan do
           {:error, damage}
 
         {:error, outage} when Components.is_outage(outage) ->
-          {:error, {:unavailable, "Components"}}
+          {:error, {:unavailable, "The Compendium"}}
 
         {:error, _unresolved} ->
           {:ok, nil}
@@ -1436,7 +1439,7 @@ defmodule Sanctum.Consent.Plan do
         {:ok, {{:ok, graph}, rows}}
 
       {:error, outage} when Components.is_outage(outage) ->
-        {:error, {:unavailable, "Components"}}
+        {:error, {:unavailable, "The Compendium"}}
 
       {:error, reason} ->
         {:ok, {{:unresolved, unresolved_reason(reason)}, %{}}}
@@ -1557,7 +1560,7 @@ defmodule Sanctum.Consent.Plan do
     end
   end
 
-  # What each catalyst of the closure says it asks before doing, the
+  # What each reagent of the closure says it asks before doing, the
   # source's own first, then each dependency's by node.
   defp declared_asks({:unresolved, _unresolved}, _source, _closure_rows), do: {:ok, []}
 

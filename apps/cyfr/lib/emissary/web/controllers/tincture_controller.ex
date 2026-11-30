@@ -159,20 +159,14 @@ defmodule Emissary.Web.TinctureController do
   defp version(ctx, publisher, name, version, digest) do
     with :ok <- Prima.ComponentRef.validate_ref_parts(publisher, name),
          :ok <- Prima.ComponentRef.validate_version(version) do
-      reference =
-        Prima.ComponentRef.to_string(%Prima.ComponentRef{
-          type: "tincture",
-          namespace: publisher,
-          name: name,
-          version: version
-        })
+      reference = Prima.ComponentRef.build("t", publisher, name, version)
 
       case Compendium.inspect_component(ctx, reference) do
         {:ok, %{"release_digest" => ^digest} = row} ->
           with {:ok, manifest} <- decode_manifest(row["manifest"]) do
             {:ok,
              %{
-               segments: Prima.ComponentPath.version_dir("tincture", publisher, name, version),
+               segments: Prima.ComponentPath.version_dir("t", publisher, name, version),
                manifest: manifest
              }}
           end

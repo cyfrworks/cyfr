@@ -42,8 +42,8 @@ defmodule Opus.AttemptSlotWaitTest do
 
   @moduletag :capture_log
 
-  @node "reagent:local.slot-wait"
-  @ref "reagent:local.slot-wait:1.0.0"
+  @node "r:local.slot-wait"
+  @ref "r:local.slot-wait:1.0.0"
   @slots Opus.Slots
   @cancelled "Execution cancelled"
   @lapsed "Execution terminated: runner stopped without cleanup"
@@ -519,7 +519,7 @@ defmodule Opus.AttemptSlotWaitTest do
   # Work
   # ---------------------------------------------------------------------------
 
-  defp input, do: %{"messages" => []}
+  defp input, do: %{"function" => "api#run", "args" => %{}}
 
   # The scripted service, reached through the gate.
   defp serve!(script) do

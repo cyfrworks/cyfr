@@ -77,7 +77,7 @@
 #       UTC date, the end of the window and the today a use row's day is.
 #
 #   attach SESSION_TOKEN REF OWNER_USER_ID ENTRY_ID URL METHOD
-#       What the component's attached request of METHOD to URL carries:
+#       What the tincture's attached request of METHOD to URL carries:
 #       the loader's admission of a run of REF under the context the
 #       person's session establishes at Prism, the one a run started there
 #       holds and its guest's calls run in, then the value `Opus.Host.AttachedFetch`
@@ -166,7 +166,7 @@ fn args ->
     when variant in ["base", "background", "reworded"] ->
       ctx = person_ctx.(user_id)
       actor = Sanctum.Context.actor(ctx)
-      unit = ["components", "tinctures", "local", name, version]
+      unit = Prima.ComponentPath.version_dir("t", "local", name, version)
       manifest = dir |> Path.join("cyfr-manifest.json") |> File.read!() |> Jason.decode!()
 
       manifest =
@@ -186,7 +186,7 @@ fn args ->
 
       # One commit of the whole unit, its row and its revision, as a local
       # build lands one (`Arca.Overlay.commit_unit/4`): a plain write under
-      # `components/` needs a unit already committed there.
+      # `entries/` needs a unit already committed there.
       files =
         for file <- Path.wildcard(Path.join(dir, "**/*"), match_dot: false),
             File.regular?(file),
@@ -195,8 +195,8 @@ fn args ->
 
       files = files ++ [{["cyfr-manifest.json"], Jason.encode!(manifest)}]
       {:ok, _written} = Arca.Overlay.commit_unit(actor, unit, {:files, files}, cap: :exempt)
-      {:ok, component} = Compendium.Registry.register_from_arca(ctx, unit, force: true)
-      answer.(%{name: name, version: version, component: Map.get(component, :id)})
+      {:ok, entry} = Compendium.Registry.register_from_arca(ctx, unit, force: true)
+      answer.(%{name: name, version: version, entry: Map.get(entry, :id)})
 
     ["head", user_id, ref] ->
       ctx = person_ctx.(user_id)

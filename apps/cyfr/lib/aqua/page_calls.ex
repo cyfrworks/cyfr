@@ -17,7 +17,7 @@ defmodule Aqua.PageCalls do
   (`Prima.TinctureWire.decode_request/2`); the thread is the window's,
   and the `public` names the body carries decide nothing. A tincture
   version's page calls only what its manifest declares, as the endpoint
-  holds a frame's call in Prism: a component among its static
+  holds a frame's call in Prism: a reagent among its static
   dependencies and an action among its actions, anything else refused
   as undeclared (`Prima.Refusal.undeclared/1`) before a step is recorded.
   A plain page has no manifest and so no declaration. Calls are charged
@@ -26,7 +26,7 @@ defmodule Aqua.PageCalls do
 
   ## A call as a step
 
-  A component call is the launch a model's `execution.run` of it is, and
+  A reagent's call is the launch a model's `execution.run` of it is, and
   an action the model's call of that action: the same binding, decided
   by the same policy and dispatched by the same code (`Aqua.Loop`). The
   host proposes it (`proposal/3`) as a step of purpose `page`, with its
@@ -168,11 +168,13 @@ defmodule Aqua.PageCalls do
     end
   end
 
-  # The call a model would make for it: a component's run, or the action.
-  defp call_of(call, :invoke, %{ref: ref, operation: operation, args: args}, browser) do
+  # The call a model would make for it: a reagent's function run, or the
+  # action.
+  defp call_of(call, :invoke, %{ref: ref, function: function, args: args}, browser) do
     named(call, browser, "execution.run", %{
       "reference" => ref,
-      "input" => %{"operation" => operation, "params" => args}
+      "function" => function,
+      "args" => args
     })
   end
 
@@ -277,22 +279,6 @@ defmodule Aqua.PageCalls do
   def answer(outcome, result, text), do: refusal_answer(refusal(outcome, result, text))
 
   @doc """
-  What a hand answered, as a page is handed it: the data of its
-  contract's envelope, as the gate hands an endpoint's call of it, where
-  the model reads it as text (`Aqua.Loop.Binding.render/2`).
-  """
-  @spec data(term()) :: term()
-  def data(output) when is_binary(output) do
-    case Jason.decode(output) do
-      {:ok, decoded} -> data(decoded)
-      {:error, _} -> output
-    end
-  end
-
-  def data(%{"data" => data}), do: data
-  def data(output), do: output
-
-  @doc """
   The answer a page's result row holds (`answer/3`), or, for a row a
   call was closed with where no answer was made (a step skipped), the
   refusal its sentence says.
@@ -314,7 +300,7 @@ defmodule Aqua.PageCalls do
     do: Sanctum.Refusals.classify(reason)
 
   # A launch that did not run (`Aqua.Loop`'s close of one) answers its own
-  # refusal: a component not granted is `consent_required`, as the
+  # refusal: a reagent not granted is `consent_required`, as the
   # endpoint answers a frame's call of one.
   defp refusal(_outcome, {:error, {:launch, reason}}, _text),
     do: Sanctum.Refusals.classify(reason)

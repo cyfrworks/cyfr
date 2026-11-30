@@ -156,7 +156,6 @@ defmodule PrismWeb.ShellLiveTest.GrantTest do
   defp tincture!(ctx, name, needs, caps) do
     manifest = %{
       "name" => name,
-      "type" => "tincture",
       "version" => "1.0.0",
       "publisher" => "local",
       "tincture" => %{"entry" => "index.html"},
@@ -164,7 +163,7 @@ defmodule PrismWeb.ShellLiveTest.GrantTest do
       "caps" => caps
     }
 
-    Arca.Test.UnitFixtures.tenant_component!(ctx, "tincture", "local", name, "1.0.0",
+    Arca.Test.UnitFixtures.tenant_component!(ctx, "t", "local", name, "1.0.0",
       manifest: manifest,
       files: [{"index.html", "<html><head></head><body>#{name}</body></html>"}]
     )
@@ -178,7 +177,7 @@ defmodule PrismWeb.ShellLiveTest.GrantTest do
         id: "cmp_#{name}_#{System.unique_integer([:positive])}",
         name: name,
         version: "1.0.0",
-        component_type: "tincture",
+        kind: "t",
         description: name,
         tags: "[]",
         digest: digest,
@@ -220,7 +219,7 @@ defmodule PrismWeb.ShellLiveTest.GrantTest do
         %{
           id: "prof_#{name}",
           kind: :owner,
-          source_ref: "tincture:local.#{name}",
+          source_ref: "t:local.#{name}",
           label: "owner",
           status: :needs_consent
         },
@@ -299,7 +298,7 @@ defmodule PrismWeb.ShellLiveTest.GrantTest do
 
     wait_until(fn -> assigns(view).grant_prompts == %{} end, 5_000, "the grant")
 
-    {:ok, [%{id: profile_id} | _]} = Sanctum.Consent.profiles(ctx, "tincture:local.#{name}")
+    {:ok, [%{id: profile_id} | _]} = Sanctum.Consent.profiles(ctx, "t:local.#{name}")
     {:ok, head} = Sanctum.Consent.head_consent(ctx, profile_id)
     assert Enum.any?(head.vault_refs, &(&1.vault_entry_id == entry.id))
   end

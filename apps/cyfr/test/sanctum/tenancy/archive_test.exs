@@ -24,7 +24,7 @@ defmodule Sanctum.Tenancy.ArchiveTest do
   alias Sanctum.Context
   alias Sanctum.Tenancy.{Athanors, Users}
 
-  @reference "reagent:local.archive-hang:1.0.0"
+  @reference "r:local.archive-hang:1.0.0"
 
   # How long the execution domain may take to dispatch a run, or to react
   # to an archive, on a loaded host: a dispatch through the scripted worker
