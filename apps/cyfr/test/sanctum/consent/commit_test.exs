@@ -2608,7 +2608,10 @@ defmodule Sanctum.Consent.CommitTest do
       assert why ==
                "reagent:local.commit-db's need database is provided by #{ref}; it takes no selection"
 
-      assert {:error, {:invalid_argument, why}} =
+      # Two credentials on one edge: one the person selects beside what the
+      # component provides, and two the component provides itself, each
+      # said as it is.
+      assert {:error, {:invalid_argument, selected}} =
                Commit.preview(ctx, %{
                  ref: ref,
                  selections: [
@@ -2616,9 +2619,15 @@ defmodule Sanctum.Consent.CommitTest do
                  ]
                })
 
-      assert why ==
+      twice = app.("commit-app-twice", %{"database" => provided, "admin" => provided})
+      assert {:error, {:invalid_argument, provided_twice}} = Commit.preview(ctx, %{ref: twice})
+
+      assert [selected, provided_twice] == [
                "reagent:local.commit-db takes one credential on its edge, and #{ref} already " <>
-                 "provides database there; your selection for admin would be a second"
+                 "provides database there; your selection for admin would be a second",
+               "reagent:local.commit-db takes one credential on its edge, and #{twice} " <>
+                 "provides two: admin and database"
+             ]
 
       # Provided alone, the edge carries the configuration, shown as the
       # publisher's, and writes no row.
@@ -2643,15 +2652,6 @@ defmodule Sanctum.Consent.CommitTest do
 
       {:ok, %{profile_id: profile_id}} = walk!(ctx, ref)
       assert head!(ctx, profile_id).vault_refs == []
-
-      # Two needs provided for one dependency would fill its edge twice.
-      twice = app.("commit-app-twice", %{"database" => provided, "admin" => provided})
-
-      assert {:error, {:invalid_argument, why}} = Commit.preview(ctx, %{ref: twice})
-
-      assert why ==
-               "reagent:local.commit-db takes one credential on its edge, and #{twice} " <>
-                 "provides two: admin and database"
     end
 
     test "an optional pin that is not installed is skipped as the activation skips it, while " <>
