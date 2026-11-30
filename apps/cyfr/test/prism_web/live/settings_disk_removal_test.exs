@@ -114,10 +114,17 @@ defmodule PrismWeb.SettingsDiskRemovalTest do
     _ref = asked(setup)
     refute_receive {:control, "remove_disk", _message, _fields}, 300
 
-    sheet = view |> element(~s([data-test="confirmation-consequence"])) |> render()
-    said = sheet |> LazyHTML.from_fragment() |> LazyHTML.text() |> String.trim()
+    # The sheet draws what goes from the confirmation's own preview, the one
+    # a protected device draws too.
+    sheet = view |> element(~s(dl[data-test="confirmation-preview"])) |> render()
 
-    assert said ==
+    said =
+      sheet
+      |> LazyHTML.from_fragment()
+      |> LazyHTML.text()
+      |> String.replace(~r/\s+/, " ")
+
+    assert said =~
              "Remove #{who}'s disk? Their files in /work, every program's folder with the " <>
                "programs they installed there, and those programs' sign-ins are removed from " <>
                "this CYFR. This cannot be undone. Snapshots taken before now still hold them " <>

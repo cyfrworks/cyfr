@@ -184,6 +184,28 @@ defmodule Opus.Programs.DiskRemovalTest do
                Sanctum.Consent.confirm_disk_removal(confirmed, change)
     end
 
+    test "with what goes in the preview the confirmation stores, which every surface that confirms draws",
+         %{admin: admin, ops: ops, mira: mira, who: who} do
+      deny!(mira)
+      assert {:error, {:confirmation_required, _}} = remove(admin, mira.id)
+
+      assert {:ok, [%{preview: preview}]} =
+               Arca.PendingConfirmations.list_open(Sanctum.Context.actor(admin), ops.id)
+
+      assert %{"resource" => ^who, "details" => %{"name" => ^who, "consequences" => said}} =
+               Jason.decode!(preview)
+
+      assert said ==
+               "Remove #{who}'s disk? Their files in /work, every program's folder with the " <>
+                 "programs they installed there, and those programs' sign-ins are removed from " <>
+                 "this CYFR. This cannot be undone. Snapshots taken before now still hold them " <>
+                 "until you delete those snapshots, and restoring one brings back their athanor " <>
+                 "and their disk as they were then. If you let #{who} in again, they start with " <>
+                 "an empty disk (their programs are still listed, and each is signed in again)."
+
+      refute_receive {:control, "remove_disk", _message, _fields}, 300
+    end
+
     test "for an open athanor, before any confirmation is asked",
          %{admin: admin, ops: ops, mira: mira, who: who} do
       assert {:error, {:conflict, sentence}} = remove(admin, mira.id)

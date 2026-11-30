@@ -277,7 +277,9 @@ defmodule Opus.Programs do
   their own athanor, read
   archived where a read that fails refuses and never reads as archived,
   and only then the administrator's fresh confirmation
-  (`Sanctum.Consent.confirm_disk_removal/2`), bound to the person. The
+  (`Sanctum.Consent.confirm_disk_removal/2`), bound to the person, whose
+  preview says what goes, so a protected device that confirms it shows
+  the same words as the Settings sheet. The
   box reads the athanor archived again before every send
   (`Opus.Programs.Box`, "Messages"), and nothing sends the ask again by
   itself: asking again is another act, confirmed again.
@@ -374,7 +376,9 @@ defmodule Opus.Programs do
     end
   end
 
-  # The change the administrator confirms: the person by id, shown by name.
+  # The change the administrator confirms: the person by id, shown by
+  # name, and what goes, in the preview every surface that confirms it
+  # draws, the Settings sheet and a protected device alike.
   defp disk_removal(person) do
     shown = at_name(person) || person.id
 
@@ -382,9 +386,18 @@ defmodule Opus.Programs do
       operation: "mcp_servers.remove_disk",
       arguments: %{"person" => person.id},
       resource: shown,
-      details: %{"name" => shown}
+      details: %{"name" => shown, "consequences" => consequences(shown)}
     }
   end
+
+  defp consequences(shown),
+    do:
+      "Remove #{shown}'s disk? Their files in /work, every program's folder with the programs " <>
+        "they installed there, and those programs' sign-ins are removed from this CYFR. This " <>
+        "cannot be undone. Snapshots taken before now still hold them until you delete those " <>
+        "snapshots, and restoring one brings back their athanor and their disk as they were " <>
+        "then. If you let #{shown} in again, they start with an empty disk (their programs are " <>
+        "still listed, and each is signed in again)."
 
   defp at_name(%{namespace: name}) when is_binary(name) and name != "", do: "@" <> name
   defp at_name(_person), do: nil
