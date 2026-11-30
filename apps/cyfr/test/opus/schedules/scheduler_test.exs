@@ -2133,8 +2133,8 @@ defmodule Opus.Schedules.SchedulerTest do
   @attached_secret "sk-scheduled-e7-canary-41d9b0"
 
   describe "a scheduled attached request" do
-    # The runner's test reagent, whose `api#in-turn` makes the fetch its
-    # call names and answers what the fetch answered, published as a
+    # The runner's test reagent, whose `test:probe/api@0.1.0#in-turn` makes
+    # the fetch its call names and answers what the fetch answered, published as a
     # reagent of the person's own whose need `api_key` CYFR attaches by
     # header, its entry bound until
     # `until` under a consent that admits scheduled runs. Answers its
@@ -2237,7 +2237,7 @@ defmodule Opus.Schedules.SchedulerTest do
 
       # One fetch naming the need CYFR attaches the key for, read whole.
       call = %{
-        "function" => "api#in-turn",
+        "function" => "test:probe/api@0.1.0#in-turn",
         "args" => %{
           "ops" => [
             %{
@@ -2275,8 +2275,12 @@ defmodule Opus.Schedules.SchedulerTest do
       wait_until(fn -> match?([%{state: "completed"}], occurrences(ctx, schedule)) end, 30_000)
       assert [%{execution_id: first}] = occurrences(ctx, schedule)
 
-      assert %{"results" => [%{"ok" => %{"fetched" => %{"status" => 200, "body" => body}}}]} =
-               scheduled_answer(first)
+      assert %{
+               "results" => [%{"ok" => %{"fetched" => %{"status" => 200, "body" => body}}}],
+               "millis" => millis
+             } = scheduled_answer(first)
+
+      assert is_integer(millis)
 
       assert Base.decode64!(body) == "scheduled upstream"
       assert_receive {:upstream, sent}, 5_000
