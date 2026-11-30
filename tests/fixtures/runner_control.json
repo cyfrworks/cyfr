@@ -48,7 +48,7 @@
       }
     },
     {
-      "why": "complete, clean: every component call returned, the runner may be reused",
+      "why": "complete, clean: every call of the subtree returned; the runner may be reused",
       "sender": "runner",
       "line": "{\"v\":1,\"type\":\"complete\",\"execution_id\":\"exec_01a09fee-07cc-791f-a598-e7f90608c9e2\",\"clean\":true}",
       "message": {
