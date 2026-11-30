@@ -11,7 +11,7 @@ attempt's close, or its absence), and what the operating system shows
 inside the container (the runner's process gone, its uid free, its home
 scrubbed, the container's CPU flat).
 
-- A spinning WASM guest assigned with a short deadline is stopped at the
+- A spinning reagent assigned with a short deadline is stopped at the
   bound: the runner closes its attempt, the service retires the runner,
   its process gone within the watch's and the release's grace, and CPU
   stays flat afterwards.
@@ -19,7 +19,7 @@ scrubbed, the container's CPU flat).
   killed, and its runner survives.
 - A runner has the processors the keeper gives each
   (`LOCUS_RUNTIME_RUNNER_PROCESSORS`): at the default of one and with the
-  service recreated at two, a formula's two spinning children run in one
+  service recreated at two, a run's two spinning children run in one
   runner whose group's cpu.max and runtime workers are that many, and its
   group's processor time over a window of their run, as a share of one
   processor over the window's own wall time, is at most one processor's at
@@ -46,7 +46,7 @@ scrubbed, the container's CPU flat).
   start request to the runner's attach, has a p95 of at most one second.
 - Every runner runs in a memory group of its own at a runner's bound, half
   of the pool's work (the service recreated with a work sized for the
-  case), and a formula whose children, each within the memory the engine
+  case), and a run whose children, each within the memory the engine
   lets it have, hold more than the bound together in its runner ends with
   that runner there, the sibling, the runtime role and the container
   untouched; without the `writable-cgroups=true` security option no runner
@@ -58,40 +58,41 @@ scrubbed, the container's CPU flat).
   namespace the same dial finds a route. Every host call and every fetch
   of a runner leaves through its relay (fd 4, the keeper's stream 5), and
   the service verifies, posts and connects for it.
-- A guest's outbound request connects only where the control plane pinned
-  it (`egress_pin`): the shipped `local.http` catalyst, under an authority
-  whose egress edge admits the `.test` hosts below, fetches a URL whose
+- A reagent's outbound request connects only where the control plane
+  pinned it (`egress_pin`): the shipped http reagent's `api#fetch`, under
+  an authority whose egress edge admits the `.test` hosts below, fetches a
+  URL whose
   host resolves nowhere, pinned to the host gateway, and reaches the
   harness's own listener, the only address there is, through the relay:
   the service took the rate for it (`take_rate`, which the runner never
   calls itself) and opened the one connection; a pin refused as `denied`,
-  `metadata` or `resolution` reaches the guest as the engine's refusal
-  and opens no connection. A stream and a redirect's next hop across
-  origin are not driven here, since no shipped guest makes either to a
-  URL a test chooses: the runner's own tests cover them
+  `metadata` or `resolution` reaches the reagent as the runner's refusal,
+  which it answers as its `refused` failure, and opens no connection. A
+  stream and a redirect's next hop across origin are not driven here,
+  since no shipped reagent makes either to a URL a test chooses: the runner's own tests cover them
   (`apps/locus/runner/tests/requests.rs`).
-- A guest's request naming a connection is made by the control plane,
-  never by the runner or the service: the hostile `attached_header_probe`
-  sends its input as its one request, naming the connection `api_key`;
-  the service posts it as the `attached_fetch` host call, asking for no
-  pin and taking no rate, and relays the plane's sealed frames unopened;
-  the harness's listener receives the request with the value attached by
-  the plane's rule, and the guest reads the listener's answer. The same
-  request adding an `Authorization` header is refused by its shape in the
-  runner and never posted. `vault_probe`, under the same authority, whose
-  bound vault the plane attaches and projects `PROBE_KEY` with nothing
-  handed over, reads `PROBE_KEY` refused, and the plane is told
+- A reagent's request naming a connection is made by the control plane,
+  never by the runner or the service: the test reagent (tests/wasm/probe)
+  makes one fetch op naming the connection `api_key`; the service posts it
+  as the `attached_fetch` host call, asking for no pin and taking no rate,
+  and relays the plane's sealed frames unopened; the harness's listener
+  receives the request with the value attached by the plane's rule, and
+  the reagent reads the listener's answer. The same request adding an
+  `Authorization` header is refused by its shape in the runner and never
+  posted. The probe's secret ops, under the same authority, whose bound
+  vault the plane attaches and projects `PROBE_KEY` with nothing handed
+  over, read `PROBE_KEY` refused, and the plane is told
   `disclosure_refused`. Nothing the plane recorded carries the value.
-- The shipped model catalysts name their connection as shipped
-  (`shipped_model_attached_request`): each of the five, at the version
-  whose `api_key` need CYFR attaches, run as its seed artifact under its
-  manifest's egress, lists its models and asks for a chat. Every request
+- The shipped model reagents name their connection as shipped
+  (`shipped_model_attached_request`): openai and openrouter, each run as
+  its seed artifact under its manifest's egress, list their models and ask
+  for a chat (`model:chat/chat@1.0.0#models` and `#chat`). Every request
   reaches the plane as one `attached_fetch` naming the connection
-  `api_key`, at its provider's URL, with the purpose its reading takes
-  (`fetch`, or `stream` for the chat) and no credential header; the plane
-  attaches the value by the manifest's own rule and answers sealed frames,
-  and the catalyst reads them into its contract's answer: the listing, or
-  the provider's refusal. A shipped catalyst names its provider's HTTPS
+  `api_key`, at its provider's URL, with the purpose `fetch`, the one a
+  runner names, and no credential header; the plane attaches the value by
+  the manifest's own rule and answers sealed frames, and the reagent reads
+  them into its interface's result: the listing, or the provider's refusal
+  declined. A shipped reagent names its provider's HTTPS
   origin, whose port no unprivileged listener can take, so the plane
   makes these requests to the harness's provider stand-in over plain
   HTTP, the URL's host kept for `Host`; the request the service posted is
@@ -99,15 +100,16 @@ scrubbed, the container's CPU flat).
   host here; CYFR's own attachment of a shipped artifact's request to a
   provider is not composed in this suite or any other.
 - An answer body larger than one credit window of the relay
-  (`Prima.RunnerRelay.initial_credit/0`) completes: the catalyst's `links`
+  (`Prima.RunnerRelay.initial_credit/0`) completes: the http reagent's
+  `api#links`
   of a page past the window, under an authority whose limits admit it,
   finds the link at its very end. A fetch naming a pin the control plane
   never granted is refused by the service's end of the relay; no process
-  but the runner's own holds a runner's relay, so no shipped guest can
+  but the runner's own holds a runner's relay, so no reagent can
   send one, and the Go runtime's `TestAPinServesOneFetch` covers it.
 - What the runtime service holds of its runners' answers and fetches is
-  held within its count (`service_bound`): a formula's six children, in its
-  runner, ask for their artifacts, which the plane holds until all six have
+  held within its count (`service_bound`): six children of a run of the
+  probe, in its runner, ask for their artifacts, which the plane holds until all six have
   asked, then answers at once with a refusal of some 4.9 MB each, while a
   sibling runner reads a page past one credit window: together several
   times the count. The service's memory group, read from inside the
@@ -118,12 +120,13 @@ scrubbed, the container's CPU flat).
   or not;
   no out-of-memory event is counted in the group or the container, and
   the runtime role and container are untouched; each refusal reaches its
-  runner, which asks once more and is answered; every child, the formula
+  runner, which asks once more and is answered; every child, their parent
   and the page's reader complete, the page read to its very end.
 
 Usage: tests/locus-runtime-image/runners.py IMAGE
 """
 
+import base64
 import http.server
 import json
 import os
@@ -149,23 +152,54 @@ from imagesuite import FLOOR_RUNNERS, kill_role, read_output, required, run_name
 
 FIXTURES = {
     "spin": os.path.join(ROOT, "tests", "wasm", "spin.wasm"),
-    "echo": os.path.join(ROOT, "tests", "wasm", "echo.wasm"),
+    "echo": memory.ECHO,
     "stub": os.path.join(ROOT, "apps", "cyfr", "test", "support", "test_wasm", "step_stub", "step_stub.wasm"),
-    "probe": os.path.join(ROOT, "apps", "cyfr", "test", "integration", "runtime", "support", "test_wasm", "nested_probe", "nested_probe.wasm"),
-    "web": os.path.join(ROOT, "seed", "components", "catalysts", "local", "http", "1.1.5", "catalyst.wasm"),
-    "attached": os.path.join(ROOT, "tests", "wasm", "hostile", "attached_header_probe.wasm"),
-    "vault": os.path.join(ROOT, "tests", "wasm", "hostile", "vault_probe.wasm"),
+    "probe": memory.PROBE,
+    "web": os.path.join(ROOT, "seed", "entries", "local", "r", "http", "2.0.0", "reagent.wasm"),
 }
 REFS = {
-    "spin": "reagent:local.spin:0.1.0",
-    "echo": "reagent:local.echo:0.1.0",
-    "stub": "catalyst:local.step-stub:0.1.0",
-    "probe": "formula:local.nested-probe:0.1.0",
-    "web": "catalyst:local.http:1.1.5",
-    "attached": "catalyst:local.attached-header-probe:0.1.0",
-    "vault": "catalyst:local.vault-probe:0.1.0",
+    "spin": "r:local.spin:0.1.0",
+    "echo": memory.ECHO_REF,
+    "stub": "r:local.step-stub:0.1.0",
+    "probe": memory.PROBE_REF,
+    "web": "r:local.http:2.0.0",
 }
-# The hosts the egress case's guest asks for. `.test` names resolve
+# The spinning reagent's call: its `compute` never returns.
+SPIN = {"function": "compute", "args": {"input": "spin"}}
+
+
+def web(function, url):
+    """The call document of the http reagent's `api#<function>` of `url`, every other parameter left out."""
+    return {"function": f"api#{function}", "args": {"url": url}}
+
+
+def fetch_op(url, headers=(), method="get", body=b"", connection=None):
+    """The probe's fetch op: one request through `cyfr:host/http`, its body read whole and its end awaited
+    (tests/wasm/probe/wit/probe.wit's `fetch`, in its JSON form: headers as pairs, the body padded base64)."""
+    return {"fetch": {"method": method, "url": url, "headers": [[name, value] for name, value in headers],
+                      "body": base64.b64encode(body).decode(), "fill": 0, "connection": connection, "end": True}}
+
+
+def child_op(reference, call):
+    """The probe's child op: a child run of `reference` for the call document `call` (cyfr:host/invoke's `child`,
+    its args a JSON text)."""
+    return {"child": {"reference": reference, "function": call["function"], "args": json.dumps(call["args"])}}
+
+
+def in_turn(ops):
+    return memory.call("in-turn", {"ops": ops})
+
+
+def together(ops):
+    return memory.call("together", {"ops": ops})
+
+
+def refused(kind, message):
+    """An op's result refused by the runner: cyfr:host/types' `error` in its JSON form, inside the result's err."""
+    return {"err": {"refused": {"kind": kind, "message": message, "remediation": None}}}
+
+
+# The hosts the egress case's reagent asks for. `.test` names resolve
 # nowhere, so a connection to one reaches only the address pinned for it.
 EGRESS_HOSTS = {"fetch": "origin.test", "denied": "private.test", "metadata": "metadata.test", "resolution": "nothing.test"}
 # The authority of the egress case: the zero authority with an egress edge
@@ -175,12 +209,17 @@ EGRESS_AUTHORITY = {
     **ZERO_AUTHORITY,
     "resources": {"egress": {"domains": sorted(EGRESS_HOSTS.values()), "methods": ["GET"], "schemes": ["http"]}},
 }
-# One credit window of the runner's relay (Prima.RunnerRelay.initial_credit/0):
-# the service sends no more of a fetch's answer than the runner granted.
-WINDOW_BYTES = 5 * 1024 * 1024
+with open(os.path.join(ROOT, "tests", "fixtures", "runner_relay.json")) as _relay:
+    # One credit window of the runner's relay (Prima.RunnerRelay.initial_credit/0):
+    # the service sends no more of a fetch's answer than the runner granted.
+    WINDOW_BYTES = json.load(_relay)["initial_credit"]
+# The window case's page: past one window, its one link at its very end,
+# within the http reagent's own cap on a body it keeps (5 MiB).
+WINDOW_PAGE_BYTES = WINDOW_BYTES + 1_500_000
 # The authority of the window case: the egress edge above, bound at the
-# catalyst's node, whose limits admit an answer of three windows.
-WINDOW_NODE = "catalyst:local.http"
+# reagent's node, keyed by its reference, whose limits admit an answer of
+# three windows.
+WINDOW_NODE = REFS["web"].rsplit(":", 1)[0]
 WINDOW_AUTHORITY = {
     **EGRESS_AUTHORITY,
     "cursor": {"bound": WINDOW_NODE},
@@ -188,12 +227,12 @@ WINDOW_AUTHORITY = {
     "policy": {"canonical": "jcs-1", "nodes": {WINDOW_NODE: {"edges": {}, "limits": {
         "timeout": "30s", "max_memory_bytes": 134_217_728, "max_request_size": 1_048_576,
         "max_response_size": 3 * WINDOW_BYTES, "rate_limit": {"requests": 100, "window": "1m"},
-        "max_concurrent_tasks": 1, "batch_timeout": "30s"}}}},
+        "max_concurrent_tasks": 1}}}},
 }
 # The attached case: the connection `api_key`, which the plane attaches as
 # a bearer token to requests for the egress case's fetch host, and the
-# authority of both its guests: that host's egress, and a vault bound to an
-# entry the plane attaches and never hands over, projecting `PROBE_KEY`.
+# authority of its runs: that host's egress, and a vault bound to an entry
+# the plane attaches and never hands over, projecting `PROBE_KEY`.
 ATTACHED_HOST = EGRESS_HOSTS["fetch"]
 ATTACHED_RULE = {"in": "header", "name": "Authorization", "template": "Bearer {value}"}
 ATTACHED_AUTHORITY = {
@@ -204,30 +243,45 @@ ATTACHED_AUTHORITY = {
             "entry_id": "ent_worker_image_attached",
             "binding_digest": "sha256:" + "0" * 64,
             "scope": "athanor",
-            "binding_key": "catalyst:local.attached-header-probe|@ingress|default",
+            "binding_key": REFS["probe"].rsplit(":", 1)[0] + "|@ingress|default",
             "destination": {"hosts": [ATTACHED_HOST], "scheme": "http"},
             "attach": ATTACHED_RULE,
             "projection": {"fields": {"PROBE_KEY": "PROBE_KEY"}, "scopes": []},
         },
     },
 }
-# The shipped model catalysts at the version whose `api_key` need CYFR
-# attaches, each run as its seed artifact: the seed refs this suite names.
-SHIPPED_MODELS = {name: "1.4.4" for name in ("claude", "gemini", "grok", "openai", "openrouter")}
-SHIPPED = {name: os.path.join(ROOT, "seed", "components", "catalysts", "local", name, version)
+# The runner's refusal of an attached request carrying a credential header
+# (apps/locus/runner/src/words.rs, CREDENTIAL_HEADER).
+CREDENTIAL_HEADER_REFUSED = refused("credential_header_refused",
+                                    "A request that names a connection carries no credential header.")
+# The shipped model reagents, each run as its seed artifact: the seed refs
+# this suite names.
+SHIPPED_MODELS = {name: "2.0.0" for name in ("openai", "openrouter")}
+SHIPPED = {name: os.path.join(ROOT, "seed", "entries", "local", "r", name, version)
            for name, version in SHIPPED_MODELS.items()}
 SHIPPED_MANIFESTS = {}
-# The model a shipped catalyst's chat names, and the paths its `models` and
+# The interface both export (seed/entries/local/r/openai/2.0.0/src/wit/chat.wit).
+MODEL_CHAT = "model:chat/chat@1.0.0"
+# The model a shipped reagent's chat names, and the paths its `models` and
 # its `chat` ask its provider for.
 SHIPPED_MODEL = "scripted-model"
 SHIPPED_PATHS = {
-    "claude": ("/v1/models?limit=1000", "/v1/messages"),
-    "gemini": ("/v1beta/models?pageSize=1000", f"/v1beta/models/{SHIPPED_MODEL}:streamGenerateContent?alt=sse"),
-    "grok": ("/v1/models", "/v1/responses"),
     "openai": ("/v1/models", "/v1/responses"),
     "openrouter": ("/api/v1/models", "/api/v1/chat/completions"),
 }
-STUB_KEY = {"STUB_API_KEY": "sk-locus-runtime-image-test"}
+
+
+def chat_request(model):
+    """The args of model:chat's `chat`: a request of one user message, in its JSON form."""
+    return {"request": {"model": model, "messages": [{"role": "user", "content": [{"text": "hello"}]}]}}
+
+
+# The step stub's chat, and its answer: four text deltas, its usage and its
+# stop on its stream, and one text block
+# (apps/cyfr/test/support/test_wasm/step_stub/src/lib.rs).
+STUB_CHAT = {"function": f"{MODEL_CHAT}#chat", "args": chat_request("step-stub")}
+STUB_ANSWER = {"ok": {"model": "step-stub", "content": [{"text": "The stub answers at once."}], "stop-reason": "end-turn",
+                      "usage": {"input-tokens": 1, "output-tokens": 4, "cache-read-tokens": 0, "cache-write-tokens": 0}}}
 # The step stub's events in the order its chat emits them: four text deltas, its usage and its stop.
 STUB_EVENTS = ["text.delta"] * 4 + ["usage", "stop"]
 # A runner's first attach, bounded for a loaded host.
@@ -245,7 +299,7 @@ SERVICE_BOUND = MEMORY["answering"]
 # count); the Go role is held to the same figures until they are measured
 # on it.
 SERVICE_SLACK = MEMORY["freed_segments_bytes"]
-# The service-bound case's burst: the children of one formula, in its
+# The service-bound case's burst: the children of one run, in its
 # runner, each answered at once for its artifact with REFUSAL_BYTES, most
 # of the largest a host call's answer may be (Prima.HostAPI.max_answer_bytes/0).
 BURST_CHILDREN = 6
@@ -288,10 +342,10 @@ def prerequisites(image):
         with open(path, "rb") as f:
             WASM[name] = f.read()
     for name, directory in SHIPPED.items():
-        for file in ("catalyst.wasm", "cyfr-manifest.json"):
+        for file in ("reagent.wasm", "cyfr-manifest.json"):
             if not os.path.isfile(os.path.join(directory, file)):
                 sys.exit(f"FAIL: prerequisite missing: the shipped {name} {os.path.join(directory, file)}")
-        with open(os.path.join(directory, "catalyst.wasm"), "rb") as f:
+        with open(os.path.join(directory, "reagent.wasm"), "rb") as f:
             WASM["shipped:" + name] = f.read()
         with open(os.path.join(directory, "cyfr-manifest.json")) as f:
             SHIPPED_MANIFESTS[name] = json.load(f)
@@ -305,8 +359,8 @@ def prerequisites(image):
           "(its egress_pin_cases and egress_policy_cases) and worker_api.json", flush=True)
 
 
-def variant(component, n):
-    """`component` with a custom section naming `n` appended: bytes of a digest of their own that run as `component` does.
+def variant(reagent, n):
+    """`reagent` with a custom section naming `n` appended: bytes of a digest of their own that run as `reagent` does.
 
     A runner fetches and compiles a digest once however many of its
     children run it, so children that must each ask for their artifact
@@ -320,7 +374,7 @@ def variant(component, n):
                 return bytes(out)
     name = b"cyfr-variant"
     payload = leb(len(name)) + name + str(n).encode()
-    return component + b"\x00" + leb(len(payload)) + payload
+    return reagent + b"\x00" + leb(len(payload)) + payload
 
 
 def ms(seconds):
@@ -419,7 +473,7 @@ class Origin:
                                             "authorization": self.headers.get("authorization")})
                 origin.hold.wait(60)
                 # A page past one relay window, its one link at its very end.
-                body = (b"<html><body>" + b"x" * (WINDOW_BYTES + 1_500_000) + b'<a href="/end">end</a></body></html>'
+                body = (b"<html><body>" + b"x" * WINDOW_PAGE_BYTES + b'<a href="/end">end</a></body></html>'
                         if self.path == "/window" else b"pinned")
                 self.send_response(200)
                 self.send_header("content-type", "text/html" if self.path == "/window" else "text/plain")
@@ -449,11 +503,10 @@ class Origin:
 class Provider:
     """The harness's stand-in for a model provider, on this machine: every
     request it receives is recorded whole; a GET is answered with a model
-    listing in every shipped provider's shape at once, and a POST is
-    refused 400 with an error each provider's catalyst reads back."""
+    listing in both shipped providers' shape, and a POST is refused 400
+    with an error each provider's reagent reads back."""
 
-    LISTING = {"data": [{"id": SHIPPED_MODEL}],
-               "models": [{"name": f"models/{SHIPPED_MODEL}", "supportedGenerationMethods": ["generateContent"]}]}
+    LISTING = {"data": [{"id": SHIPPED_MODEL}]}
     REFUSAL = {"error": {"message": "the scripted provider refuses the chat", "type": "invalid_request_error"}}
 
     def __init__(self):
@@ -525,12 +578,29 @@ def made_at(plane, port):
 
 
 def closed_output(plane, attempt, what):
-    """The guest's output, once its attempt closed completed."""
+    """The run's output, its function's result in its JSON form (Prima.JsonForm), once its attempt closed completed:
+    a reagent's own `err` completes its run as its `ok` does."""
     closes = plane.wait_for(
         lambda: [r for r in plane.seen(None, attempt["execution_id"]) if r["op"] in ("complete", "fail") and "answered" in r],
         BOOT_S, f"the {what} attempt to close")
-    expect(closes[0]["op"] == "complete", f"{what}: the guest answered, and its attempt closed completed", closes[0])
+    expect(closes[0]["op"] == "complete", f"{what}: the reagent answered, and its attempt closed completed", closes[0])
     return closes[0]["args"]["outcome"]["output"]
+
+
+def window_links(url):
+    """api#links' result for the window page at `url`: its one link, resolved against the page."""
+    parts = urllib.parse.urlsplit(url)
+    return {"ok": [{"href": f"{parts.scheme}://{parts.netloc}/end", "text": "end"}]}
+
+
+def without_headers(fetched):
+    """An answer read by a reagent, its headers left out: the listener's own (its date among them) are its server's."""
+    return {k: v for k, v in fetched.items() if k != "headers"} if isinstance(fetched, dict) else fetched
+
+
+def results(ran):
+    """The results of the probe's `ran`, each op's in order, or None when the output is no `ran`."""
+    return ran.get("results") if isinstance(ran, dict) and set(ran) == {"results", "millis"} else None
 
 
 # ---------------------------------------------------------------------------
@@ -616,7 +686,7 @@ def test_runner_has_no_route(stack, plane):
 
 
 def test_pinned_egress(stack, plane):
-    """A guest's outbound request goes where the control plane pinned it and
+    """A reagent's outbound request goes where the control plane pinned it and
     nowhere else, and a refused pin opens no connection."""
     gateway = stack.host_gateway()
     expect(gateway is not None, f"the container reaches this machine at {gateway}", plane.host)
@@ -625,23 +695,23 @@ def test_pinned_egress(stack, plane):
     plane.egress(EGRESS_HOSTS["denied"], "denied")
     plane.egress(EGRESS_HOSTS["metadata"], "metadata")
     # The resolution case's host is in no row: the plane resolves it to nothing.
+    # Each refusal as the http reagent answers it: its `refused` failure, the
+    # runner's sentence and its kind (seed/entries/local/r/http/2.0.0/src/src/lib.rs's
+    # `sentence`; the runner's words.rs pin_denied, pin_metadata and
+    # pin_resolution, of the URL's host).
     refusals = {
-        "denied": "the egress policy refuses it",
-        "metadata": "metadata IP blocked",
-        "resolution": "DNS resolution failed",
+        "denied": f"Address of {EGRESS_HOSTS['denied']} blocked: the egress policy refuses it (private_ip_blocked)",
+        "metadata": f"metadata IP blocked (resolved from {EGRESS_HOSTS['metadata']}) (private_ip_blocked)",
+        "resolution": f"DNS resolution failed for {EGRESS_HOSTS['resolution']} (dns_error)",
     }
     try:
         outputs = {}
         for case, host in EGRESS_HOSTS.items():
             url = f"http://{host}:{origin.port}/{case}"
-            attempt = plane.mint(stack.boot, "catalyst", REFS["web"], WASM["web"], {"operation": "fetch", "params": {"url": url}},
-                                 "ath_egress", 30_000, authority=EGRESS_AUTHORITY)
-            expect(stack.start(attempt)[1] == {"v": 3, "ok": True}, f"a guest fetching {url} starts")
-            closes = plane.wait_for(
-                lambda: [r for r in plane.seen(None, attempt["execution_id"]) if r["op"] in ("complete", "fail") and "answered" in r],
-                BOOT_S, f"the {case} attempt to close")
-            complete = closes[0]
-            expect(complete["op"] == "complete", f"{case}: the guest answered, and its attempt closed completed", complete)
+            attempt = plane.mint(stack.boot, REFS["web"], WASM["web"], web("fetch", url), "ath_egress", 30_000,
+                                 authority=EGRESS_AUTHORITY)
+            expect(stack.start(attempt)[1] == {"v": 3, "ok": True}, f"a reagent fetching {url} starts")
+            outputs[case] = closed_output(plane, attempt, case)
             pins = plane.seen("egress_pin", attempt["execution_id"])
             # A granted pin is asked for again by the relay as the request
             # leaves, the send decided on the run as it stands then; a
@@ -649,16 +719,17 @@ def test_pinned_egress(stack, plane):
             asks = 2 if case == "fetch" else 1
             expect(len(pins) == asks and all(p["args"] == {"url": url, "purpose": "fetch"} for p in pins),
                    f"{case}: the control plane was asked to pin {url} {asks} time(s), runner then relay", pins)
-            outputs[case] = complete["args"]["outcome"]["output"]
             if case == "fetch":
                 expect(pins[0]["answered"] == "ok", f"fetch: {host} was pinned to {gateway}", plane.pins[-1:])
             else:
                 expect(pins[0]["answered"] == case, f"{case}: the control plane refused the pin as {case}", pins)
 
         connections, requests = origin.seen()
+        # api#fetch's `response`: the body padded base64, uncut.
         fetched = outputs["fetch"]
-        expect(isinstance(fetched, dict) and fetched.get("status") == 200 and fetched.get("data", {}).get("body") == "pinned",
-               "fetch: the guest read the answer of the harness's listener", fetched)
+        expect(isinstance(fetched, dict) and set(fetched) == {"ok"} and without_headers(fetched["ok"]) == {
+                   "status": 200, "content-type": "text/plain", "body": base64.b64encode(b"pinned").decode(), "truncated": False},
+               "fetch: the reagent read the answer of the harness's listener", fetched)
         expect(len(requests) == 1 and requests[0]["path"] == "/fetch" and requests[0]["host"] == f"{EGRESS_HOSTS['fetch']}:{origin.port}",
                f"fetch: the listener answered one request, for {EGRESS_HOSTS['fetch']} as its Host header names it", requests)
         expect(len(connections) == 1,
@@ -670,15 +741,14 @@ def test_pinned_egress(stack, plane):
         expect(all(not plane.seen("take_rate", r["execution_id"]) for r in plane.seen("egress_pin") if r["answered"] != "ok"),
                "a refused pin was never charged: no rate was taken for it", plane.seen("take_rate"))
         for case, sentence in refusals.items():
-            output = outputs[case]
-            message = (output.get("error") or {}).get("message", "") if isinstance(output, dict) else ""
-            expect(sentence in message, f"{case}: the guest was refused ({message})", output)
+            expect(outputs[case] == {"err": {"refused": sentence}}, f"{case}: the reagent was refused ({sentence})",
+                   outputs[case])
     finally:
         origin.stop()
 
 
 def test_attached_fetch(stack, plane):
-    """A guest's request naming a connection reaches the harness's listener
+    """A reagent's request naming a connection reaches the harness's listener
     with the value the plane attached, and nothing of the value reaches
     the runner; a credential header beside the connection is refused in the
     runner; a vault read of the attached field is refused as such."""
@@ -690,24 +760,30 @@ def test_attached_fetch(stack, plane):
     value = "sk-attached-" + secrets.token_hex(12)
     attached = {"api_key": {"value": value, "attach": ATTACHED_RULE, "hosts": [ATTACHED_HOST]}}
     url = f"http://{ATTACHED_HOST}:{origin.port}/attached"
-    request = {"connection": "api_key", "method": "GET", "url": url, "headers": {"accept": "text/plain"}}
-
-    def closed(attempt, what):
-        closes = plane.wait_for(
-            lambda: [r for r in plane.seen(None, attempt["execution_id"]) if r["op"] in ("complete", "fail") and "answered" in r],
-            BOOT_S, f"the {what} attempt to close")
-        expect(closes[0]["op"] == "complete", f"{what}: the guest answered, and its attempt closed completed", closes[0])
-        return closes[0]["args"]["outcome"]["output"]
+    # The vault reads, in turn: the field the vault attaches, a field of the
+    # same entry the projection leaves out, a name past the 256-byte bound on
+    # a field name, and a name carrying a control byte. Each is refused, as
+    # the runner's secrets.rs words it, of the reagent's reference; only the
+    # first two are field names, and so reported.
+    names = ["PROBE_KEY", "PROBE_HIDDEN", "N" * 257, "PROBE\nKEY"]
+    vault_results = [refused("disclosure_refused", f"disclosure_refused: PROBE_KEY is attached to requests by CYFR and "
+                                                   f"never handed to {REFS['probe']}")] + [
+        refused("secret_denied", f"access-denied: {name} not granted to {REFS['probe']}") for name in names[1:]]
 
     # The plane makes the attached request at the address the listener binds.
     upstream, plane.upstream_host = plane.upstream_host, origin.host
     try:
-        attempt = plane.mint(stack.boot, "catalyst", REFS["attached"], WASM["attached"], request, athanor, 30_000,
+        attempt = plane.mint(stack.boot, REFS["probe"], WASM["probe"],
+                             in_turn([fetch_op(url, [("accept", "text/plain")], connection="api_key")]), athanor, 30_000,
                              authority=ATTACHED_AUTHORITY, attached=attached)
-        expect(stack.start(attempt)[1] == {"v": 3, "ok": True}, f"a guest naming a connection for {url} starts")
-        output = closed(attempt, "attached")
-        expect(isinstance(output, dict) and output.get("status") == 200 and output.get("body") == "pinned",
-               "attached: the guest read the listener's answer, through the plane's frames", output)
+        expect(stack.start(attempt)[1] == {"v": 3, "ok": True}, f"a reagent naming a connection for {url} starts")
+        output = closed_output(plane, attempt, "attached")
+        # The probe's `fetched` of one fetch op: the body padded base64, read whole, its end awaited.
+        fetched = results(output)
+        expect(fetched is not None and len(fetched) == 1 and set(fetched[0]) == {"ok"} and set(fetched[0]["ok"]) == {"fetched"}
+               and without_headers(fetched[0]["ok"]["fetched"]) == {
+                   "status": 200, "body": base64.b64encode(b"pinned").decode(), "length": 6, "end": "ok"},
+               "attached: the reagent read the listener's answer, through the plane's frames", output)
         _connections, requests = origin.seen()
         expect(len(requests) == 1 and requests[0]["path"] == "/attached" and requests[0]["authorization"] == f"Bearer {value}"
                and requests[0]["host"] == f"{ATTACHED_HOST}:{origin.port}",
@@ -722,24 +798,24 @@ def test_attached_fetch(stack, plane):
                "attached: no pin was asked and no rate taken for it: both are the control plane's",
                plane.seen(None, attempt["execution_id"]))
 
-        hostile = plane.mint(stack.boot, "catalyst", REFS["attached"], WASM["attached"],
-                             {**request, "headers": {"Authorization": "Bearer guest-supplied"}}, athanor, 30_000,
-                             authority=ATTACHED_AUTHORITY, attached=attached)
-        expect(stack.start(hostile)[1] == {"v": 3, "ok": True}, "a guest adding an Authorization header to its connection starts")
-        output = closed(hostile, "hostile")
-        error = (output.get("error") or {}) if isinstance(output, dict) else {}
-        expect(error.get("type") == "credential_header_refused" and plane.seen("attached_fetch", hostile["execution_id"]) == []
+        hostile = plane.mint(stack.boot, REFS["probe"], WASM["probe"],
+                             in_turn([fetch_op(url, [("Authorization", "Bearer guest-supplied")], connection="api_key")]),
+                             athanor, 30_000, authority=ATTACHED_AUTHORITY, attached=attached)
+        expect(stack.start(hostile)[1] == {"v": 3, "ok": True}, "a reagent adding an Authorization header to its connection starts")
+        output = closed_output(plane, hostile, "hostile")
+        expect(results(output) == [CREDENTIAL_HEADER_REFUSED] and plane.seen("attached_fetch", hostile["execution_id"]) == []
                and len(origin.seen()[1]) == 1,
                "hostile: the runner refused the request by its shape, and nothing was posted or sent", output)
 
-        probe = plane.mint(stack.boot, "catalyst", REFS["vault"], WASM["vault"], {"operation": "probe"}, athanor, 30_000,
-                           authority=ATTACHED_AUTHORITY)
+        probe = plane.mint(stack.boot, REFS["probe"], WASM["probe"], in_turn([{"secret": name} for name in names]),
+                           athanor, 30_000, authority=ATTACHED_AUTHORITY)
         expect(stack.start(probe)[1] == {"v": 3, "ok": True}, "a vault probe under the same authority starts")
-        output = closed(probe, "vault")
-        read = ((output.get("data") or {}).get("read")) if isinstance(output, dict) else None
+        output = closed_output(plane, probe, "vault")
         denials = [(r["args"]["type"], r["args"]["message"]) for r in plane.seen("record_denial", probe["execution_id"])]
-        expect(read == "EEEE" and ("disclosure_refused", "PROBE_KEY") in denials and ("secret_denied", "PROBE_HIDDEN") in denials,
-               "vault: the attached field was refused as attached, never handed over, and reported as such", {"read": read, "denials": denials})
+        expect(results(output) == vault_results
+               and denials == [("disclosure_refused", "PROBE_KEY"), ("secret_denied", "PROBE_HIDDEN")],
+               "vault: the attached field was refused as attached, never handed over, and reported as such, and every "
+               "other read refused", {"results": results(output), "denials": denials})
 
         logged = json.dumps(plane.requests, default=str)
         expect(value not in logged, "the plane's record names the connection and the URL, and never the value")
@@ -749,9 +825,9 @@ def test_attached_fetch(stack, plane):
 
 
 def test_shipped_model_attached_request(stack, plane):
-    """scenario shipped_model_attached_request: every shipped model catalyst
+    """scenario shipped_model_attached_request: every shipped model reagent
     names its connection on each request it makes, carries no credential,
-    and reads the plane's sealed frames into its contract's answer."""
+    and reads the plane's sealed frames into its interface's result."""
     provider = Provider()
     restore = made_at(plane, provider.port)
     # The egress case's athanor: its idle runner runs these attempts, as it
@@ -772,16 +848,18 @@ def test_shipped_model_attached_request(stack, plane):
             authority = {**ZERO_AUTHORITY,
                          "resources": {"egress": {"domains": hosts, "methods": manifest["caps"]["egress"]["methods"],
                                                   "schemes": ["https"]}}}
-            ref = f"catalyst:local.{name}:{version}"
+            ref = f"r:local.{name}:{version}"
             listing_path, chat_path = SHIPPED_PATHS[name]
-            chat = {"model": SHIPPED_MODEL, "messages": [{"role": "user", "content": "hello"}]}
 
-            for operation, params, method, path, purpose in (("models", {}, "GET", listing_path, "fetch"),
-                                                              ("chat", chat, "POST", chat_path, "stream")):
-                what = f"{name} {operation}"
+            # A runner names one purpose for every attached request, `fetch`:
+            # each answer is read as it arrives (the runner's http.rs, PURPOSE).
+            purpose = "fetch"
+            for function, call_args, method, path in (("models", {}, "GET", listing_path),
+                                                      ("chat", chat_request(SHIPPED_MODEL), "POST", chat_path)):
+                what = f"{name} {function}"
                 before = len(provider.seen())
-                attempt = plane.mint(stack.boot, "catalyst", ref, WASM["shipped:" + name],
-                                     {"operation": operation, "params": params}, athanor, 30_000,
+                attempt = plane.mint(stack.boot, ref, WASM["shipped:" + name],
+                                     {"function": f"{MODEL_CHAT}#{function}", "args": call_args}, athanor, 30_000,
                                      authority=authority, attached=attached)
                 expect(stack.start(attempt)[1] == {"v": 3, "ok": True}, f"{what}: {ref} starts")
                 output = closed_output(plane, attempt, what)
@@ -795,8 +873,8 @@ def test_shipped_model_attached_request(stack, plane):
                        and args["url"] == f"https://{host}{path}",
                        f"{what}: the request names the connection, at {method} https://{host}{path}, read as {purpose}",
                        {k: args.get(k) for k in ("connection", "method", "url", "purpose")})
-                refused = [header for header, _ in args["headers"] if auth.attached_header_refusal(header, RESERVED_HEADERS)]
-                expect(refused == [], f"{what}: the request carries no credential, routing or override header",
+                forbidden = [header for header, _ in args["headers"] if auth.attached_header_refusal(header, RESERVED_HEADERS)]
+                expect(forbidden == [], f"{what}: the request carries no credential, routing or override header",
                        [header for header, _ in args["headers"]])
                 expect(plane.seen("egress_pin", attempt["execution_id"]) == []
                        and plane.seen("take_rate", attempt["execution_id"]) == [],
@@ -811,15 +889,18 @@ def test_shipped_model_attached_request(stack, plane):
                        f"({rule['name']})",
                        [{**r, "headers": [(k, v.replace(value, "<value>")) for k, v in r["headers"]]} for r in received])
 
-                if operation == "models":
-                    models = ((output or {}).get("data") or {}).get("models") if isinstance(output, dict) else None
-                    expect(output.get("status") == 200 and [m.get("id") for m in models or []] == [SHIPPED_MODEL],
-                           f"{what}: the catalyst read the frames into its contract's listing", output)
+                # model:chat's results in their JSON form: `models` the listing,
+                # each model by its id, its limits none; `chat` the provider's
+                # 400 declined invalid-request, its body kept as serde_json
+                # writes it, members sorted (the reagent's chat.rs `refusal`).
+                if function == "models":
+                    expect(output == {"ok": [{"id": SHIPPED_MODEL, "name": SHIPPED_MODEL, "context-window": None,
+                                              "max-output-tokens": None}]},
+                           f"{what}: the reagent read the frames into its interface's listing", output)
                 else:
-                    error = (output.get("error") or {}) if isinstance(output, dict) else {}
-                    expect(output.get("status") == 400 and error.get("type") == "invalid_request"
-                           and error.get("message") == Provider.REFUSAL["error"]["message"],
-                           f"{what}: the catalyst read the streamed frames into the provider's typed refusal", output)
+                    expect(output == {"err": {"kind": "invalid-request", "message": Provider.REFUSAL["error"]["message"],
+                                              "provider": json.dumps(Provider.REFUSAL, separators=(",", ":"), sort_keys=True)}},
+                           f"{what}: the reagent read the streamed frames into the provider's refusal, declined", output)
 
         logged = json.dumps(plane.requests, default=str)
         expect(not any(value in logged for value in values),
@@ -830,23 +911,19 @@ def test_shipped_model_attached_request(stack, plane):
 
 
 def test_relay_window(stack, plane):
-    """An answer past one credit window of the relay reaches the guest whole."""
+    """An answer past one credit window of the relay reaches the reagent whole."""
     gateway = stack.host_gateway()
     origin = Origin(plane.host)
     plane.egress(EGRESS_HOSTS["fetch"], gateway)
     try:
         url = f"http://{EGRESS_HOSTS['fetch']}:{origin.port}/window"
-        attempt = plane.mint(stack.boot, "catalyst", REFS["web"], WASM["web"], {"operation": "links", "params": {"url": url}},
-                             "ath_window", 30_000, authority=WINDOW_AUTHORITY)
-        expect(stack.start(attempt)[1] == {"v": 3, "ok": True}, f"a guest reading the links of {url} starts")
-        closes = plane.wait_for(
-            lambda: [r for r in plane.seen(None, attempt["execution_id"]) if r["op"] in ("complete", "fail") and "answered" in r],
-            BOOT_S, "the window attempt to close")
-        expect(closes[0]["op"] == "complete", "window: the attempt closed completed", closes[0])
-        output = closes[0]["args"]["outcome"]["output"]
-        links = (output.get("data") or {}).get("links", []) if isinstance(output, dict) else []
-        expect(output.get("status") == 200 and len(links) == 1 and str(links[0]).find("/end") >= 0,
-               f"window: the guest read all {WINDOW_BYTES + 1_500_000} bytes past one window of {WINDOW_BYTES}, to the link at the end", output)
+        attempt = plane.mint(stack.boot, REFS["web"], WASM["web"], web("links", url), "ath_window", 30_000,
+                             authority=WINDOW_AUTHORITY)
+        expect(stack.start(attempt)[1] == {"v": 3, "ok": True}, f"a reagent reading the links of {url} starts")
+        output = closed_output(plane, attempt, "window")
+        expect(output == window_links(url),
+               f"window: the reagent read all {WINDOW_PAGE_BYTES} bytes past one window of {WINDOW_BYTES}, to the link at "
+               "the end", output)
         _connections, requests = origin.seen()
         expect([r["path"] for r in requests] == ["/window"], "window: the page was fetched once", requests)
     finally:
@@ -864,8 +941,8 @@ def test_service_bound(stack, plane):
     release = threading.Event()
     lock = threading.Lock()
     children, held = [], []
-    # Athanors of their own, so each guest runs in a fresh runner, which
-    # fetches every artifact it runs.
+    # Athanors of their own, so each run's subtree runs in a fresh runner,
+    # which fetches every artifact it runs.
     athanor = f"ath_service_bound_{secrets.token_hex(4)}"
 
     # Each child's first ask for its artifact is held until every child has
@@ -882,25 +959,26 @@ def test_service_bound(stack, plane):
         release.wait(60)
         return Raw(503, os.urandom(REFUSAL_BYTES))
 
-    requests = [{"tool": "execution", "action": "run", "args": {"reference": memory.ECHO_REF.rsplit(":", 1)[0], "input": {"child": n}}}
-                for n in range(1, BURST_CHILDREN + 1)]
-    formula = plane.mint(stack.boot, "formula", memory.PROBE_REF, memory.wasm(memory.PROBE), {"op": "spawn_await_all", "requests": requests},
-                         athanor, 120_000, intercepted=("execution.run",),
-                         authority=memory.bound_authority(memory.PROBE_REF, BURST_CHILDREN))
+    # The probe's children, together: each echo's `compute` of its own text.
+    ops = [child_op(REFS["echo"], memory.echo(f"child {n}")) for n in range(1, BURST_CHILDREN + 1)]
+    parent = plane.mint(stack.boot, REFS["probe"], WASM["probe"], together(ops), athanor, 120_000,
+                        authority=memory.bound_authority(REFS["probe"], BURST_CHILDREN))
 
+    # Each child of a digest of its own, the variant of its admission's
+    # number, run for the call document its admission names.
     def admit(args, caller, entry):
-        input_ = args.get("input") or {}
-        child = plane.mint(stack.boot, "reagent", memory.ECHO_REF, variant(memory.wasm(memory.ECHO), input_.get("child")), input_,
-                           formula["athanor_id"], 120_000, parent=formula)
-        plane.script("fetch_artifact", artifact, child["execution_id"])
         with lock:
+            child = plane.mint(stack.boot, REFS["echo"], variant(WASM["echo"], len(children) + 1),
+                               {"function": args.get("function"), "args": args.get("args")}, parent["athanor_id"], 120_000,
+                               parent=parent)
             children.append(child)
+        plane.script("fetch_artifact", artifact, child["execution_id"])
         return plane.child_answer(child)(args, caller, entry)
 
-    plane.script("admit_child", admit, formula["execution_id"])
+    plane.script("admit_child", admit, parent["execution_id"])
     url = f"http://{EGRESS_HOSTS['fetch']}:{origin.port}/window"
-    web = plane.mint(stack.boot, "catalyst", REFS["web"], WASM["web"], {"operation": "links", "params": {"url": url}},
-                     f"{athanor}_web", 60_000, authority=WINDOW_AUTHORITY)
+    reader = plane.mint(stack.boot, REFS["web"], WASM["web"], web("links", url), f"{athanor}_web", 60_000,
+                        authority=WINDOW_AUTHORITY)
     settled = {}
     wait_until(lambda: memory.fresh_runners_booted(stack, settled), BOOT_S, "the pool to settle", interval=0.25)
     sampler = memory.GroupSampler(stack.container, memory.KEEPER_GROUP)
@@ -909,19 +987,19 @@ def test_service_bound(stack, plane):
         role_before = memory.role_identity(stack)
         restarts_before = stack.container_state()["restarts"]
         sampler.start()
-        expect(stack.start(formula)[1] == {"v": 3, "ok": True},
-               f"a formula spawning {BURST_CHILDREN} children in its runner starts")
-        expect(stack.start(web)[1] == {"v": 3, "ok": True}, f"a guest reading the links of {url} starts in another runner")
+        expect(stack.start(parent)[1] == {"v": 3, "ok": True},
+               f"a run spawning {BURST_CHILDREN} children in its runner starts")
+        expect(stack.start(reader)[1] == {"v": 3, "ok": True}, f"a reagent reading the links of {url} starts in another runner")
         wait_until(lambda: len(held) == BURST_CHILDREN and origin.seen()[1], BOOT_S,
                    f"the {BURST_CHILDREN} children's artifacts and the page to be asked for and held", interval=0.1)
         time.sleep(1.0)
         released = time.time()
-        print(f"service bound: {BURST_CHILDREN} answers of {REFUSAL_BYTES} bytes and a page of {WINDOW_BYTES + 1_500_000} "
+        print(f"service bound: {BURST_CHILDREN} answers of {REFUSAL_BYTES} bytes and a page of {WINDOW_PAGE_BYTES} "
               f"bytes released at once, at {plane.elapsed():.3f} s, against a count of {SERVICE_BOUND} bytes", flush=True)
         release.set()
         origin.hold.set()
 
-        closes = {c["execution_id"]: memory.terminal(plane, c["execution_id"], BOOT_S) for c in [formula, web] + children}
+        closes = {c["execution_id"]: memory.terminal(plane, c["execution_id"], BOOT_S) for c in [parent, reader] + children}
         time.sleep(0.5)
     finally:
         release.set()
@@ -943,18 +1021,16 @@ def test_service_bound(stack, plane):
           f"{memory.mib(peak)} ({peak} bytes) at its most after it: {peak - idle} bytes more, of the {allowed} allowed "
           f"({SHARED['byte_cost']} x what it counts and holds beside the count, the relays' queues and "
           f"{SERVICE_SLACK} of freed segments)", flush=True)
-    expect(all(closes[c["execution_id"]]["op"] == "complete" for c in [formula, web] + children),
-           "every child, the formula awaiting them all and the page's reader completed",
+    expect(all(closes[c["execution_id"]]["op"] == "complete" for c in [parent, reader] + children),
+           "every child, the parent awaiting them all and the page's reader completed",
            {k: [v["op"], str((v["args"].get("outcome") or {}).get("error"))[:300],
                 len(plane.seen("fetch_artifact", k))] for k, v in closes.items()})
     asks = {c["execution_id"]: [r.get("answered") for r in plane.seen("fetch_artifact", c["execution_id"])] for c in children}
     expect(all(answers == ["raw 503", "ok"] for answers in asks.values()),
            "each child's refusal reached its runner, which asked once more, as the call's class says, and was answered: "
            "no answer was lost waiting for the service's room", asks)
-    output = closes[web["execution_id"]]["args"]["outcome"]["output"]
-    links = (output.get("data") or {}).get("links", []) if isinstance(output, dict) else []
-    expect(output.get("status") == 200 and len(links) == 1 and "/end" in str(links[0]),
-           "the page's reader read it whole, to the link at its very end", output)
+    output = closes[reader["execution_id"]]["args"]["outcome"]["output"]
+    expect(output == window_links(url), "the page's reader read it whole, to the link at its very end", output)
     expect(peak - idle <= allowed,
            f"the service's group stayed within its idle use and its allowance ({peak - idle} bytes more at its most, "
            f"of the {allowed} allowed)",
@@ -973,14 +1049,14 @@ def test_service_bound(stack, plane):
 
 def test_spinning_guest_killed_at_bound(stack, plane):
     timeout_ms = 2_000
-    attempt = plane.mint(stack.boot, "reagent", REFS["spin"], WASM["spin"], {"spin": True}, "ath_spin", timeout_ms)
+    attempt = plane.mint(stack.boot, REFS["spin"], WASM["spin"], SPIN, "ath_spin", timeout_ms)
     code, answer = stack.start(attempt)
     expect(code == 200 and answer == {"v": 3, "ok": True}, "a spinning guest with a 2 s deadline starts", answer)
     runner = attached_runner(stack, plane, attempt)
     share = stack.cpu_share(1.0)
     expect(share >= 0.5, f"the guest spins: the container uses {share:.2f} of a CPU over 1 s", share)
 
-    # Detection: the attempt's own timeout kills the component call and
+    # Detection: the attempt's own timeout kills the reagent's call and
     # closes the attempt failed as abandoned, at the deadline.
     fail = plane.wait_seen("fail", attempt["execution_id"], timeout_ms / 1000 + 5)[0]
     outcome = fail["args"]["outcome"]
@@ -1018,8 +1094,8 @@ def test_sibling_survives(stack, plane):
     # The warm floor holds one fresh runner: the spinner takes it, and the
     # sibling the runner the pool boots behind it, so the spinner's deadline
     # outlasts that boot and the sibling's its wait for it.
-    spinner = plane.mint(stack.boot, "reagent", REFS["spin"], WASM["spin"], {"spin": True}, "ath_sib_spin", 15_000)
-    sibling = plane.mint(stack.boot, "reagent", REFS["echo"], WASM["echo"], {"sibling": "alive"}, "ath_sib_echo", 30_000)
+    spinner = plane.mint(stack.boot, REFS["spin"], WASM["spin"], SPIN, "ath_sib_spin", 15_000)
+    sibling = plane.mint(stack.boot, REFS["echo"], WASM["echo"], memory.echo("alive"), "ath_sib_echo", 30_000)
     expect(stack.start(spinner)[1] == {"v": 3, "ok": True} and stack.start(sibling)[1] == {"v": 3, "ok": True},
            "a spinning guest and a sibling echo start in two runners")
     spin_runner = attached_runner(stack, plane, spinner)
@@ -1028,7 +1104,7 @@ def test_sibling_survives(stack, plane):
 
     complete = plane.wait_seen("complete", sibling["execution_id"], BOOT_S)[0]
     fail = plane.wait_seen("fail", spinner["execution_id"], 20)[0]
-    expect(complete["args"]["outcome"]["output"] == {"sibling": "alive"} and complete["t"] < fail["t"] + 1,
+    expect(complete["args"]["outcome"]["output"] == "alive" and complete["t"] < fail["t"] + 1,
            f"detection: the sibling completed {ms(fail['t'] - complete['t'])} ms before the spinner was killed", [complete, fail])
     wait_gone(stack, spin_runner, 10, "the spinner's process to be gone")
     expect(stack.runner_process(echo_runner["runner"]) is not None and not uid_gone(stack, echo_runner["uid"]),
@@ -1080,35 +1156,37 @@ def host_load():
 
 
 def test_runner_processors(stack, plane, processors):
-    """A formula's two compute-bound children in one runner of `processors` (LOCUS_RUNTIME_RUNNER_PROCESSORS): its
+    """A run's two compute-bound children in one runner of `processors` (LOCUS_RUNTIME_RUNNER_PROCESSORS): its
     group's cpu.max and its runtime's workers are the processors, and its group's processor time over a window while
     both children spin, as a share of one processor over the window's own wall time, is at most one processor's at 1
     and more than TWO_PROCESSORS_LEAST at 2, which children that never run at once cannot reach."""
     label = f"{processors} processor{'s' if processors > 1 else ''}"
     athanor = f"ath_processors_{processors}_{secrets.token_hex(4)}"
-    requests = [{"tool": "execution", "action": "run",
-                 "args": {"reference": REFS["spin"].rsplit(":", 1)[0], "input": {"spin": True, "child": n}}} for n in (1, 2)]
-    formula = plane.mint(stack.boot, "formula", REFS["probe"], WASM["probe"], {"op": "spawn_await_all", "requests": requests},
-                         athanor, 120_000, intercepted=("execution.run",),
-                         authority=memory.bound_authority(REFS["probe"], len(requests)))
+    # The probe's two children, together: each the spinning reagent's `compute`.
+    ops = [child_op(REFS["spin"], SPIN) for _ in (1, 2)]
+    parent = plane.mint(stack.boot, REFS["probe"], WASM["probe"], together(ops), athanor, 120_000,
+                        authority=memory.bound_authority(REFS["probe"], len(ops)))
     children = []
+    lock = threading.Lock()
 
-    # Each child of a digest of its own, which its runner fetches for it.
+    # Each child of a digest of its own, the variant of its admission's
+    # number, which its runner fetches for it.
     def admit(args, caller, entry):
-        input_ = args.get("input") or {}
-        child = plane.mint(stack.boot, "reagent", REFS["spin"], variant(WASM["spin"], input_.get("child")), input_,
-                           formula["athanor_id"], 120_000, parent=formula)
-        children.append(child)
+        with lock:
+            child = plane.mint(stack.boot, REFS["spin"], variant(WASM["spin"], len(children) + 1),
+                               {"function": args.get("function"), "args": args.get("args")}, parent["athanor_id"], 120_000,
+                               parent=parent)
+            children.append(child)
         return plane.child_answer(child)(args, caller, entry)
 
-    plane.script("admit_child", admit, formula["execution_id"])
+    plane.script("admit_child", admit, parent["execution_id"])
     settled = {}
     wait_until(lambda: memory.fresh_runners_booted(stack, settled), BOOT_S, "the pool to settle", interval=0.25)
     fresh = {r["uid"]: memory.read_group(stack, r["uid"]) for r in stack.runner_processes()}
-    expect(stack.start(formula)[1] == {"v": 3, "ok": True}, f"{label}: a formula spawning two spinning children starts")
-    runner = attached_runner(stack, plane, formula)
+    expect(stack.start(parent)[1] == {"v": 3, "ok": True}, f"{label}: a run spawning two spinning children starts")
+    runner = attached_runner(stack, plane, parent)
     before = fresh.get(runner["uid"])
-    expect(before is not None, f"{label}: the formula's runner was a fresh one of the pool", {"runner": runner, "fresh": list(fresh)})
+    expect(before is not None, f"{label}: the parent's runner was a fresh one of the pool", {"runner": runner, "fresh": list(fresh)})
     wait_until(lambda: len(children) == 2 and all(
         any("answered" in r for r in plane.seen("fetch_artifact", c["execution_id"])) for c in children),
         BOOT_S, f"{label}: both children's artifacts to be fetched", interval=0.1)
@@ -1133,16 +1211,16 @@ def test_runner_processors(stack, plane, processors):
     expect(cpu["cpu_max"] == f"{processors * 100_000} 100000", f"{label}: the runner's group's cpu.max holds its processors", cpu)
     expect(workers == processors, f"{label}: the runner's runtime has a worker for each processor ({workers})", workers)
 
-    code, answer = stack.kill(formula["execution_id"])
-    expect(answer == {"v": 3, "ok": True}, f"{label}: the formula is killed while its children spin", answer)
-    wait_gone(stack, runner, stack.release_grace_ms / 1000 + 10, f"{label}: the formula's runner process to be gone")
+    code, answer = stack.kill(parent["execution_id"])
+    expect(answer == {"v": 3, "ok": True}, f"{label}: the parent is killed while its children spin", answer)
+    wait_gone(stack, runner, stack.release_grace_ms / 1000 + 10, f"{label}: the parent's runner process to be gone")
     wait_until(lambda: stack.runners()["busy"] == 0 and stack.runners()["tainted"] == 0, 10,
                f"{label}: the pool to hold no busy or tainted runner")
     os_cleanup(stack, runner, f"{label}: cleanup")
 
 
 def test_service_death(stack, plane):
-    attempt = plane.mint(stack.boot, "reagent", REFS["spin"], WASM["spin"], {"spin": True}, "ath_death", 30_000)
+    attempt = plane.mint(stack.boot, REFS["spin"], WASM["spin"], SPIN, "ath_death", 30_000)
     expect(stack.start(attempt)[1] == {"v": 3, "ok": True}, "a guest with a long deadline starts")
     runner = attached_runner(stack, plane, attempt)
 
@@ -1201,7 +1279,7 @@ def test_service_death(stack, plane):
 
 def test_control_plane_cut(stack, plane):
     timeout_ms = 6_000
-    attempt = plane.mint(stack.boot, "reagent", REFS["spin"], WASM["spin"], {"spin": True}, "ath_cut", timeout_ms)
+    attempt = plane.mint(stack.boot, REFS["spin"], WASM["spin"], SPIN, "ath_cut", timeout_ms)
     expect(stack.start(attempt)[1] == {"v": 3, "ok": True}, "a guest with a 6 s deadline starts")
     runner = attached_runner(stack, plane, attempt)
     plane.stop()
@@ -1240,10 +1318,10 @@ def test_control_plane_cut(stack, plane):
 
 
 def test_late_child_refused(stack, plane):
-    parent = plane.mint(stack.boot, "formula", REFS["probe"], WASM["probe"],
-                        {"op": "call", "request": {"tool": "execution", "action": "run", "args": {"reference": REFS["echo"], "input": {"child": 1}}}},
-                        "ath_child", 30_000, intercepted=("execution.run",))
-    child = plane.mint(stack.boot, "reagent", REFS["echo"], WASM["echo"], {"child": 1}, "ath_child", 30_000, parent=parent)
+    call = memory.echo("child 1")
+    parent = plane.mint(stack.boot, REFS["probe"], WASM["probe"], in_turn([child_op(REFS["echo"], call)]), "ath_child", 30_000,
+                        authority=memory.bound_authority(REFS["probe"], 1))
+    child = plane.mint(stack.boot, REFS["echo"], WASM["echo"], call, "ath_child", 30_000, parent=parent)
     release = threading.Event()
     answer_child = plane.child_answer(child)
 
@@ -1254,10 +1332,11 @@ def test_late_child_refused(stack, plane):
         return answer_child(args, caller, entry)
 
     plane.script("admit_child", held, parent["execution_id"])
-    expect(stack.start(parent)[1] == {"v": 3, "ok": True}, "a formula that asks for one child starts")
+    expect(stack.start(parent)[1] == {"v": 3, "ok": True}, "a run that asks for one child starts")
     runner = attached_runner(stack, plane, parent)
     admit = plane.wait_seen("admit_child", parent["execution_id"], BOOT_S)[0]
-    expect(admit["args"]["reference"] == REFS["echo"], "the formula asked the control plane to admit its child", admit)
+    expect({k: admit["args"].get(k) for k in ("reference", "function", "args")} == {"reference": REFS["echo"], **call},
+           "the parent asked the control plane to admit its child, for the call its child op names", admit)
 
     code, answer = stack.kill(parent["execution_id"])
     expect(answer == {"v": 3, "ok": True}, "the parent is killed while its admission is pending", answer)
@@ -1278,10 +1357,10 @@ def test_late_child_refused(stack, plane):
 
 
 def test_abandoned_stream(stack, plane):
-    attempt = plane.mint(stack.boot, "catalyst", REFS["stub"], WASM["stub"], {"operation": "chat", "params": {}}, "ath_stream", 30_000, secrets=STUB_KEY)
+    attempt = plane.mint(stack.boot, REFS["stub"], WASM["stub"], STUB_CHAT, "ath_stream", 30_000)
     plane.script("push_deltas", DROP, attempt["execution_id"])
     sampler = StatusSampler(stack).start()
-    expect(stack.start(attempt)[1] == {"v": 3, "ok": True}, "a streaming catalyst starts, its stream answered nothing")
+    expect(stack.start(attempt)[1] == {"v": 3, "ok": True}, "a streaming reagent starts, its stream answered nothing")
     runner = attached_runner(stack, plane, attempt)
     complete = plane.wait_seen("complete", attempt["execution_id"], BOOT_S)[0]
     gone = wait_gone(stack, runner, stack.release_grace_ms / 1000 + 10, "the tainted runner's process to be gone")
@@ -1307,16 +1386,15 @@ def test_abandoned_stream(stack, plane):
     expect(sampler.max_of("tainted") >= 1,
            f"detection: the runner was tainted (at most {sampler.max_of('tainted')} counted at once) and ended {ms(gone - complete['at'])} ms after the attempt closed",
            samples[-5:])
-    output = complete["args"]["outcome"]["output"]
-    expect(complete["answered"] == "ok" and isinstance(output, dict) and output.get("status") == 200,
-           "settlement: the attempt closed completed with the guest's answer, its stream lost", complete)
+    expect(complete["answered"] == "ok" and complete["args"]["outcome"]["output"] == STUB_ANSWER,
+           "settlement: the attempt closed completed with the stub's answer, its stream lost", complete)
     expect([r for r in plane.seen("runner_exited") if attempt["attempt"] in r["attempts"]] == [] and stack.attempts() == [],
            "settlement: no exit report names the attempt, and the service holds none", plane.seen("runner_exited"))
     os_cleanup(stack, runner, "cleanup")
 
     plane.unscript("push_deltas", attempt["execution_id"])
-    again = plane.mint(stack.boot, "catalyst", REFS["stub"], WASM["stub"], {"operation": "chat", "params": {}}, "ath_stream", 30_000, secrets=STUB_KEY)
-    expect(stack.start(again)[1] == {"v": 3, "ok": True}, "the athanor's next streaming catalyst starts")
+    again = plane.mint(stack.boot, REFS["stub"], WASM["stub"], STUB_CHAT, "ath_stream", 30_000)
+    expect(stack.start(again)[1] == {"v": 3, "ok": True}, "the athanor's next streaming reagent starts")
     fresh = attached_runner(stack, plane, again)
     complete = plane.wait_seen("complete", again["execution_id"], BOOT_S)[0]
     pushes = plane.wait_seen("push_deltas", again["execution_id"], 5)
@@ -1336,7 +1414,7 @@ def test_tainted_never_reassigned(stack, plane, tries=3):
 
 
 def tainted_runner_case(stack, plane, athanor, last):
-    attempt = plane.mint(stack.boot, "reagent", REFS["spin"], WASM["spin"], {"spin": True}, athanor, 30_000)
+    attempt = plane.mint(stack.boot, REFS["spin"], WASM["spin"], SPIN, athanor, 30_000)
     expect(stack.start(attempt)[1] == {"v": 3, "ok": True}, "a guest starts for an athanor")
     runner = attached_runner(stack, plane, attempt)
     sampler = StatusSampler(stack).start()
@@ -1361,7 +1439,7 @@ def tainted_runner_case(stack, plane, athanor, last):
     expect(stack.kill(attempt["execution_id"])[1] == {"v": 3, "ok": True} and plane.seen("complete", attempt["execution_id"]) == [],
            "settlement: a second kill is ok again, and the attempt never closed", plane.seen(None, attempt["execution_id"]))
 
-    next_attempt = plane.mint(stack.boot, "reagent", REFS["echo"], WASM["echo"], {"after": "taint"}, athanor, 10_000)
+    next_attempt = plane.mint(stack.boot, REFS["echo"], WASM["echo"], memory.echo("after taint"), athanor, 10_000)
     expect(stack.start(next_attempt)[1] == {"v": 3, "ok": True}, "the athanor's next subtree starts")
     fresh = attached_runner(stack, plane, next_attempt)
     plane.wait_seen("complete", next_attempt["execution_id"], BOOT_S)
@@ -1401,7 +1479,7 @@ def measure_acquisition(stack, plane, count=12):
     fresh_ages, warm_ages, first_seen = [], [], {}
     for i in range(count):
         wait_until(lambda: fresh_runners_booted(stack, first_seen), BOOT_S, "the pool's fresh runners to have booted", interval=0.25)
-        attempt = plane.mint(stack.boot, "reagent", REFS["echo"], WASM["echo"], {"n": i}, f"ath_queue_{i}", 10_000)
+        attempt = plane.mint(stack.boot, REFS["echo"], WASM["echo"], memory.echo(str(i)), f"ath_queue_{i}", 10_000)
         t_send = time.time()
         expect(stack.start(attempt)[1] == {"v": 3, "ok": True}, f"queued start {i + 1}")
         attach = plane.wait_seen("attach", attempt["execution_id"], BOOT_S)[0]
@@ -1413,7 +1491,7 @@ def measure_acquisition(stack, plane, count=12):
     # and each later one finds the athanor's own idle runner, the only one.
     wait_until(lambda: fresh_runners_booted(stack, first_seen), BOOT_S, "the pool's fresh runners to have booted", interval=0.25)
     for i in range(count):
-        attempt = plane.mint(stack.boot, "reagent", REFS["echo"], WASM["echo"], {"n": i}, "ath_queue_warm", 10_000)
+        attempt = plane.mint(stack.boot, REFS["echo"], WASM["echo"], memory.echo(str(i)), "ath_queue_warm", 10_000)
         if i:
             wait_until(lambda: stack.runners()["idle"] >= 1, 5, "the athanor's runner to be idle", interval=0.01)
         t_send = time.time()

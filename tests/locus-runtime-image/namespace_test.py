@@ -430,7 +430,7 @@ class Work(unittest.TestCase):
     def served(self, clean=True, entered=True):
         execution_id = self.ATTEMPT["execution_id"]
         event = {"v": 1, "type": "event", "name": "engine.authority_entered", "measurements": {},
-                 "metadata": {"execution_id": execution_id, "reference": namespace.HOG_REF}}
+                 "metadata": {"execution_id": execution_id, "reference": namespace.PROBE_REF}}
         complete = {"v": 1, "type": "complete", "execution_id": execution_id, "clean": clean}
         control = [json.dumps(frame, separators=(",", ":")) for frame in ([event] if entered else []) + [complete]]
         return {"relay": list(namespace.WORK_CALLS), "control": control, "stderr": b""}
@@ -440,7 +440,8 @@ class Work(unittest.TestCase):
         calls[2]["events"], calls[3]["events"] = namespace.WORK_EVENTS
         if let:
             calls[3]["let"] = True
-        calls[4]["args"] = {"outcome": {"output": {"status": 200, "data": {"held": namespace.HOG_BYTES}}}}
+        calls[4]["args"] = {"outcome": {"output": {"results": [{"ok": "nothing"}, {"ok": {"size": namespace.HOLD_BYTES}},
+                                                                {"ok": "nothing"}], "millis": 12}}}
         return calls
 
     def test_work_run_whole_and_completed_clean_passes(self):
@@ -455,6 +456,17 @@ class Work(unittest.TestCase):
         with self.assertRaises(SystemExit) as failed:
             namespace.judge_work(self.served(entered=False), self.calls(), self.ATTEMPT)
         self.assertIn("entered the work's authority", str(failed.exception.code).splitlines()[0])
+
+    def test_an_answer_that_is_not_the_holding_calls_fails(self):
+        for output in ({"results": [{"ok": "nothing"}, {"ok": {"size": namespace.HOLD_BYTES // 2 - 1}}, {"ok": "nothing"}],
+                        "millis": 12},
+                       {"results": [{"ok": "nothing"}, {"ok": {"size": namespace.HOLD_BYTES}}], "millis": 12},
+                       {"results": [{"ok": "nothing"}, {"err": {"kind": "x"}}, {"ok": "nothing"}], "millis": 12}):
+            calls = self.calls()
+            calls[4]["args"] = {"outcome": {"output": output}}
+            with self.assertRaises(SystemExit) as failed:
+                namespace.judge_work(self.served(), calls, self.ATTEMPT)
+            self.assertIn("ran it to its answer", str(failed.exception.code).splitlines()[0])
 
     def test_an_emit_not_held_for_the_client_fails(self):
         with self.assertRaises(SystemExit) as failed:
