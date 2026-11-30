@@ -264,11 +264,15 @@ defmodule Opus.Providers.TinctureTest do
       end)
 
       {:ok, _dep} =
-        Compendium.Registry.publish_bytes(ctx, Cyfr.Test.Guests.wasm(:reagent), %{
-          name: "tinc-mcp-dep",
-          version: "0.1.0",
-          type: "reagent"
-        })
+        Compendium.Registry.publish_bytes(
+          ctx,
+          Cyfr.Test.Guests.wasm(:reagent),
+          %{
+            name: "tinc-mcp-dep",
+            version: "0.1.0"
+          },
+          unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+        )
 
       {:ok, ctx: ctx}
     end

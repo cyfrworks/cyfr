@@ -45,6 +45,7 @@ defmodule Opus.Provider do
   require Logger
 
   alias Opus.Record
+  alias Prima.{Arg, Operation}
   alias Sanctum.Context
 
   @slots Opus.Slots
@@ -274,8 +275,6 @@ defmodule Opus.Provider do
 
   @impl true
   def tools do
-    alias Prima.{Arg, Operation}
-
     [
       Operation.tool(
         [
