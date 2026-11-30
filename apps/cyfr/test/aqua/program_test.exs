@@ -10241,7 +10241,10 @@ defmodule Aqua.ProgramTest do
   defp given_back! do
     Prima.Test.Wait.wait_until(
       fn ->
-        :sys.get_state(Sanctum.Authority.BudgetGuard).guards == %{} and
+        # The table first, then the guard: a slot taken out mid-`DOWN` has
+        # its give-back started once the guard answers.
+        Sanctum.Authority.BudgetCounter.held() == [] and
+          is_map(:sys.get_state(Sanctum.Authority.BudgetGuard)) and
           Task.Supervisor.children(Sanctum.TaskSupervisor) == []
       end,
       10_000

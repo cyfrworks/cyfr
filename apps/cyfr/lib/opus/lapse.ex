@@ -7,9 +7,11 @@ defmodule Opus.Lapse do
 
   A lapse closes the attempt `lapsed` with outcome `uncertain`, fenced on
   the attempt and the lease that was seen, so a renewal that landed since
-  matches nothing; fails the row with an `execution.lapsed` event, fires
-  the failure telemetry, publishes the event, and fails the children a
-  formula or a turn root leaves running (`Opus.Cascade`).
+  matches nothing; fails the row with an `execution.lapsed` event and
+  settles its open descendants in the same transaction
+  (`Arca.Execution.mark_failed_if_running/3`); then fires the failure
+  telemetry, publishes the event, and stops the descendants
+  (`Opus.Dispatch.settled/1`).
 
   Four things find such an attempt: the sweeper, by its lapsed lease
   (`Opus.Sweeper`); a worker service's report that a runner
@@ -29,7 +31,7 @@ defmodule Opus.Lapse do
 
   require Logger
 
-  alias Opus.{Cascade, Events, Telemetry}
+  alias Opus.{Dispatch, Events, Telemetry}
 
   @message "Execution terminated: runner stopped without cleanup"
 
@@ -65,11 +67,11 @@ defmodule Opus.Lapse do
     message = message(memory)
 
     case fail_row(record, memory, now, duration_ms) do
-      {:ok, 0, _event_seq, _closed_questions} ->
+      {:ok, {0, _event_seq, _closed_questions, _settled}} ->
         false
 
-      {:ok, _count, event_seq, closed_questions} ->
-        lapsed(record, message, event_seq, closed_questions, now, duration_ms)
+      {:ok, {_count, event_seq, closed_questions, settled}} ->
+        lapsed(record, message, {event_seq, closed_questions, settled}, now, duration_ms)
         true
 
       :error ->
@@ -81,7 +83,7 @@ defmodule Opus.Lapse do
   # grant that still stands (`Cyfr.Boundaries.system_responsibilities/0`).
   # A failure here commits nothing, and the lapse did not happen.
   defp fail_row(record, memory, now, duration_ms) do
-    {count, event_seq, closed_questions} =
+    failed =
       Arca.Execution.mark_failed_if_running(
         record.id,
         %{
@@ -97,7 +99,7 @@ defmodule Opus.Lapse do
         verify: &Sanctum.ExecutionStanding.stamp_only/1
       )
 
-    {:ok, count, event_seq, closed_questions}
+    {:ok, failed}
   rescue
     exception ->
       Logger.error(
@@ -115,10 +117,10 @@ defmodule Opus.Lapse do
   end
 
   # The row is failed: the lapse stands done whatever follows. Its
-  # telemetry, its event and its children's failure each run whatever the
+  # telemetry, its event and its descendants' stop each run whatever the
   # one before it did, so a publication that cannot be made never leaves a
-  # formula's children running.
-  defp lapsed(record, message, event_seq, closed_questions, now, duration_ms) do
+  # descendant running.
+  defp lapsed(record, message, {event_seq, closed_questions, settled}, now, duration_ms) do
     Logger.info("[Opus.Lapse] #{record.id} lapsed after #{duration_ms}ms")
 
     after_commit(record, "questions", fn ->
@@ -141,11 +143,7 @@ defmodule Opus.Lapse do
       })
     end)
 
-    if record.component_type in ["formula", "agent"] do
-      after_commit(record, "children's failure", fn ->
-        Cascade.fail_children_of(record.id)
-      end)
-    end
+    after_commit(record, "descendants' stop", fn -> Dispatch.settled(settled) end)
   end
 
   defp after_commit(record, what, fun) do

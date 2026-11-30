@@ -63,7 +63,10 @@ defmodule Locus.Test.FakeKeeper do
   - `:hosts_unresolved`, `:guard_unavailable` — every spawn is refused so,
     as a keeper refuses one whose hosts resolve to nothing or whose egress
     its guard does not confirm
-  - `{:home_refused, code}` — every home request is refused with `code`
+  - `{:home_refused, code}` — every home request is refused with `code`,
+    a `disk_remove` among them
+  - `:disk_removing` — every `disk_remove` is answered `removing`, as a
+    keeper answers one whose person's VM was not released within its bound
   - `{:home_make_held, test}`: a `home_make` is told to `test` as
     `{:home_make_held, request}` and answered only once released
     (`release_make/2`), having made nothing until then
@@ -100,8 +103,9 @@ defmodule Locus.Test.FakeKeeper do
   owner or makes the folder 0700 and answers it, `home_measure` answers the
   bytes of the files under it or refuses one not made `home_absent`,
   `home_reset` makes it again empty, `home_retire` removes it, each of the
-  two answering `home_retired` for a home not made, and `home_list` answers
-  the homes in pages of two ids. A kept spawn of a home not made is
+  two answering `home_retired` for a home not made, `home_list` answers
+  the homes in pages of two ids, and `disk_remove` is answered `removed`,
+  touching nothing. A kept spawn of a home not made is
   refused `home_absent`; without a kept root, every home request and kept
   spawn is refused `unavailable`. It holds pack generations as cyfr-locus
   does, with no file: a `packs_hold` is `held` for a generation a put
@@ -438,6 +442,19 @@ defmodule Locus.Test.FakeKeeper do
         send(self(), {:send, %{type: "error", id: id, code: "bad_request"}})
         state
     end
+  end
+
+  defp handle_request(%{"type" => "disk_remove", "id" => id}, state) do
+    reply =
+      case state do
+        %{mode: {:home_refused, code}} -> %{type: "error", id: id, code: code}
+        %{kept_root: nil} -> %{type: "error", id: id, code: "unavailable"}
+        %{mode: :disk_removing} -> %{type: "disk", id: id, state: "removing"}
+        _kept -> %{type: "disk", id: id, state: "removed"}
+      end
+
+    send(self(), {:send, reply})
+    state
   end
 
   defp handle_request(

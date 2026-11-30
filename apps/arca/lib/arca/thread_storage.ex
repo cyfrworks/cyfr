@@ -613,7 +613,12 @@ defmodule Arca.ThreadStorage do
           # refused its claim (`Arca.TurnStorage.start/3`).
           {:ok, %Thread{kind: "crew", retired_at: nil}} ->
             cancel = Map.put_new(attrs, :error, "the thread was retired")
-            cancelled = Arca.TurnStorage.cancel_open!(actor, id, cancel, :reply)
+
+            cancelled =
+              Arca.TurnStorage.settle_reservations!(
+                actor,
+                Arca.TurnStorage.cancel_open!(actor, id, cancel, :reply)
+              )
 
             # Read again under the thread's own lock: a deletion that went
             # while the retirement waited on the thread's turns leaves
@@ -1147,6 +1152,10 @@ defmodule Arca.ThreadStorage do
 
       stopped = forget!(actor, ids, readers, attrs)
 
+      # Every turn the deletion ends, ended before any reservation is
+      # written (`Arca.TurnStorage.settle_reservations!/2`).
+      cancelled = Arca.TurnStorage.settle_reservations!(actor, cancelled ++ stopped)
+
       # Explicit message deletion also covers SQLite connections without
       # foreign_keys=ON.
       Repo.delete_all(from(m in Message, where: m.thread_id in ^ids))
@@ -1156,7 +1165,7 @@ defmodule Arca.ThreadStorage do
         |> QueryHelpers.where_tenant(actor)
         |> Repo.delete_all()
 
-      %{ids: ids, cancelled: cancelled ++ stopped, forgotten: forgotten}
+      %{ids: ids, cancelled: cancelled, forgotten: forgotten}
     else
       # No such thread: the athanor's row and none of its threads held.
       [] -> Repo.rollback(:not_found)

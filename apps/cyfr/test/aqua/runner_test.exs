@@ -2644,15 +2644,15 @@ defmodule Aqua.RunnerTest do
 
     test "a full queue of waiting calls refuses the next one :busy, and it never becomes a step",
          %{ctx: ctx, workspace: ws} do
-      script!([reply("put"), {:hold, self()}, reply("never recorded")])
+      script_http!([reply("put"), fetch("c1"), {:crash, :before_response}])
       put = put!(ctx, ws)
       {:ok, %{turn_id: id}} = Runner.send_message(ctx, ws.id, "@aqua look around")
-      assert_receive {:scripted_probe, model, _}, 60_000
 
-      # The turn's row ends before its loop's end reaches the runner: the
-      # calls wait behind it.
-      {:ok, running} = Tape.turn(ctx, id)
-      {:ok, _} = Tape.finish(ctx, running, "cancelled", %{error: "stopped"})
+      # The turn pauses on its call's unknown outcome, with nothing of it
+      # running: the calls wait behind it.
+      assert_receive %ThreadEvent{kind: :turn_paused, data: %{turn_id: ^id, reason: :uncertain}},
+                     60_000
+
       before = tape_snapshot(ctx, ws.id, [put.id, id])
 
       waiting = for _ <- 1..8, do: page_call(ctx, put, "component.list")
@@ -2661,9 +2661,10 @@ defmodule Aqua.RunnerTest do
       assert {:error, :busy} = Runner.page_call(ws.id, ctx.athanor_id, refused)
       assert tape_snapshot(ctx, ws.id, [put.id, id]) == before
 
-      # Once the turn's end reaches the runner the eight run, each once,
-      # in work of their own.
-      send(model, :continue)
+      # Once the paused turn ends the eight run, each once, in work of their
+      # own.
+      {:ok, paused} = Tape.turn(ctx, id)
+      {:ok, _} = Tape.finish(ctx, paused, "cancelled", %{error: "stopped"})
 
       wait_until(
         fn -> Enum.count(page_rows!(ctx, ws.id), &(&1.kind == "page_result")) == 8 end,

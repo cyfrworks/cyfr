@@ -88,34 +88,39 @@ defmodule Opus.AttemptAbandonedTest do
     assert row(id) == lapsed
   end
 
-  describe "a formula whose cancel wrote its row and died before it stopped the children" do
+  describe "a formula whose cancel wrote its row and died before it stopped the children: the write settled them" do
     setup %{fixture: fixture} do
       parent = AttemptFixtures.attached!(ctx: fixture.ctx, component_type: :formula)
       on_exit(fn -> Prima.Test.Slots.clear_unreaped(Opus.Slots, parent.athanor_id) end)
       {:ok, parent: parent, child: child!(parent)}
     end
 
-    test "a late abandoned report stops the children", %{parent: parent, child: child} do
+    test "a late abandoned report finds the children settled and leaves them so", %{
+      parent: parent,
+      child: child
+    } do
       # The report passes its ownership check before the cancel writes.
       checked = hold_after_ownership_check(parent)
       reporter = Task.async(fn -> abandoned(parent, @cancelled) end)
       assert_receive {:checked, checker}, 2_000
 
       cancel_dying_after_row!(parent)
-      assert row(child.id).status == "running"
+      settled = row(child.id)
+      assert %{status: "failed", error_message: "Parent execution ended"} = settled
 
       send(checker, :continue)
       assert %{"ok" => _} = Task.await(reporter, 5_000)
       assert {:error, "Execution cancelled"} = AttemptWaiter.await(parent.pid, parent.close)
       assert row(parent.execution_id).status == "cancelled"
-      assert row(child.id).status == "failed"
+      assert row(child.id) == settled
       :telemetry.detach(checked)
     end
 
-    test "an attempt that ends before it closes the run stops the children",
+    test "an attempt that ends before it closes the run finds the children settled and leaves them so",
          %{parent: parent, child: child} do
       cancel_dying_after_row!(parent)
-      assert row(child.id).status == "running"
+      settled = row(child.id)
+      assert %{status: "failed", error_message: "Parent execution ended"} = settled
 
       attempt = parent.pid
       ref = Process.monitor(attempt)
@@ -124,7 +129,7 @@ defmodule Opus.AttemptAbandonedTest do
 
       assert {:error, "Execution cancelled"} = AttemptWaiter.await(attempt, parent.close)
       assert row(parent.execution_id).status == "cancelled"
-      assert row(child.id).status == "failed"
+      assert row(child.id) == settled
     end
   end
 
@@ -134,9 +139,9 @@ defmodule Opus.AttemptAbandonedTest do
     on_exit(fn -> Prima.Test.Slots.clear_unreaped(Opus.Slots, parent.athanor_id) end)
     child = child!(parent)
 
-    # The report passes its ownership check, then the cancel ends the row
-    # and stops the children itself: the report's close cascades a second
-    # time.
+    # The report passes its ownership check, then the cancel ends the row,
+    # settling the children in its write and stopping them itself: the
+    # report's close then finds the row ended, and settles nothing again.
     checked = hold_after_ownership_check(parent)
     reporter = Task.async(fn -> abandoned(parent, @cancelled) end)
     assert_receive {:checked, checker}, 2_000

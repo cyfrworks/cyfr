@@ -628,7 +628,7 @@ defmodule Locus.KeeperTest do
       owner = self()
       task = Task.async(fn -> Keeper.place(c.name, id, %{kind: "program"}, owner) end)
       assert %{"type" => "place", "id" => ^id} = request(c.peer)
-      placed = %{v: 9, type: "placed", id: id, memory_bytes: 402_653_184}
+      placed = %{v: 10, type: "placed", id: id, memory_bytes: 402_653_184}
       :ok = :socket.send(c.peer, [Jason.encode!(placed), ?\n])
       assert {:ok, 402_653_184} = Task.await(task)
     end
@@ -645,7 +645,7 @@ defmodule Locus.KeeperTest do
         Task.async(fn ->
           %{"id" => id, "attach" => %{"token" => token}} = request(peer)
           spawn_id = String.duplicate("ab", 16)
-          spawned = %{v: 9, type: "spawned", id: id, spawn_id: spawn_id, uid: 1, pid: 1}
+          spawned = %{v: 10, type: "spawned", id: id, spawn_id: spawn_id, uid: 1, pid: 1}
           :ok = :socket.send(peer, [Jason.encode!(spawned), ?\n])
           token
         end)
@@ -941,7 +941,7 @@ defmodule Locus.KeeperTest do
         Task.async(fn ->
           %{"id" => request_id, "attach" => %{"token" => token}} = request(peer)
           spawn_id = Base.encode16(:crypto.strong_rand_bytes(16), case: :lower)
-          spawned = %{v: 9, type: "spawned", id: request_id, spawn_id: spawn_id, uid: 1, pid: 1}
+          spawned = %{v: 10, type: "spawned", id: request_id, spawn_id: spawn_id, uid: 1, pid: 1}
           :ok = :socket.send(peer, [Jason.encode!(spawned), ?\n])
           token
         end)
@@ -1136,7 +1136,7 @@ defmodule Locus.KeeperTest do
       # The leader exits while the owner holds its first frame untaken and
       # the relay still carries the last: that waits for the owner's word as
       # any read does, and the exit waits behind it.
-      channel_reply(c, %{v: 9, type: "exited", spawn_id: id, code: 0, signal: nil, memory: nil})
+      channel_reply(c, %{v: 10, type: "exited", spawn_id: id, code: 0, signal: nil, memory: nil})
       :ok = :gen_tcp.send(relay, KeeperProtocol.frames(:stdout, "two"))
       :ok = :gen_tcp.close(relay)
       refute_receive {Keeper, ^ref, _event}, 500
@@ -1146,7 +1146,7 @@ defmodule Locus.KeeperTest do
       :ok = Keeper.taken(handle)
       assert until_released(ref, &match?({:exited, _, _, _}, &1)) == [{:exited, 0, nil, nil}]
 
-      channel_reply(c, %{v: 9, type: "released", spawn_id: id})
+      channel_reply(c, %{v: 10, type: "released", spawn_id: id})
       assert until_released(ref) == [:released]
     end
 
@@ -1223,7 +1223,7 @@ defmodule Locus.KeeperTest do
       :ok = :gen_tcp.close(relay)
 
       channel_reply(c, %{
-        v: 9,
+        v: 10,
         type: "exited",
         spawn_id: id,
         code: nil,
@@ -1231,7 +1231,7 @@ defmodule Locus.KeeperTest do
         memory: nil
       })
 
-      channel_reply(c, %{v: 9, type: "released", spawn_id: id})
+      channel_reply(c, %{v: 10, type: "released", spawn_id: id})
 
       # What the relay left is handed over at once, without the owner's
       # word: at most the table's figure for it, the relay's socket queue
@@ -1275,7 +1275,7 @@ defmodule Locus.KeeperTest do
       :ok = :gen_tcp.close(relay)
 
       channel_reply(c, %{
-        v: 9,
+        v: 10,
         type: "exited",
         spawn_id: id,
         code: nil,
@@ -1283,7 +1283,7 @@ defmodule Locus.KeeperTest do
         memory: nil
       })
 
-      channel_reply(c, %{v: 9, type: "released", spawn_id: id})
+      channel_reply(c, %{v: 10, type: "released", spawn_id: id})
 
       # The tail is handed over at once, without the owner's word, before
       # the end is told.
@@ -1320,7 +1320,7 @@ defmodule Locus.KeeperTest do
       assert told(ref) == {0, 0}
 
       channel_reply(c, %{
-        v: 9,
+        v: 10,
         type: "exited",
         spawn_id: id,
         code: nil,
@@ -1328,7 +1328,7 @@ defmodule Locus.KeeperTest do
         memory: nil
       })
 
-      channel_reply(c, %{v: 9, type: "released", spawn_id: id})
+      channel_reply(c, %{v: 10, type: "released", spawn_id: id})
       assert until_released(ref) == [{:exited, nil, "SIGKILL", nil}, :released]
     end
 
@@ -1452,7 +1452,7 @@ defmodule Locus.KeeperTest do
             :ok =
               :socket.send(peer, [
                 Jason.encode!(%{
-                  v: 9,
+                  v: 10,
                   type: "spawned",
                   id: request_id,
                   spawn_id: spawn_id,
@@ -1491,7 +1491,7 @@ defmodule Locus.KeeperTest do
           assert Task.await(writing) == :ok
           :gen_tcp.close(relay)
         else
-          channel_reply(c, %{v: 9, type: "released", spawn_id: spawn_id})
+          channel_reply(c, %{v: 10, type: "released", spawn_id: spawn_id})
           assert {:error, :stdin_closed} = Task.await(writing)
         end
       end
@@ -2090,8 +2090,8 @@ defmodule Locus.KeeperTest do
                again: Keeper.place(name, "pl-1", %{kind: "program"}, self())
              } == %{
                requests: [
-                 %{"v" => 9, "type" => "place", "id" => "pl-1", "kind" => "program"},
-                 %{"v" => 9, "type" => "drop", "place" => "pl-1"}
+                 %{"v" => 10, "type" => "place", "id" => "pl-1", "kind" => "program"},
+                 %{"v" => 10, "type" => "drop", "place" => "pl-1"}
                ],
                places: %{},
                again: {:ok, Prima.LocusPool.cap_bytes(:session, 4096 * 1_048_576)}
@@ -2117,8 +2117,8 @@ defmodule Locus.KeeperTest do
                again: Keeper.place(name, "pl-1", %{kind: "build"}, self())
              } == %{
                requests: [
-                 %{"v" => 9, "type" => "place", "id" => "pl-1", "kind" => "build"},
-                 %{"v" => 9, "type" => "drop", "place" => "pl-1"}
+                 %{"v" => 10, "type" => "place", "id" => "pl-1", "kind" => "build"},
+                 %{"v" => 10, "type" => "drop", "place" => "pl-1"}
                ],
                places: %{},
                again: {:ok, Prima.LocusPool.build_cap_bytes()}
@@ -2205,14 +2205,14 @@ defmodule Locus.KeeperTest do
 
       assert [
                %{
-                 "v" => 9,
+                 "v" => 10,
                  "type" => "home_make",
                  "id" => first,
                  "home" => "vlt_a",
                  "athanor" => "ath_a"
                },
                %{
-                 "v" => 9,
+                 "v" => 10,
                  "type" => "home_make",
                  "id" => second,
                  "home" => "vlt_a",
@@ -2272,6 +2272,36 @@ defmodule Locus.KeeperTest do
                {"home_measure", "vlt_a"},
                {"home_retire", "vlt_a"}
              ]
+    end
+
+    test "disk_remove names the athanor and answers the state cyfr-locus names, or its refusal",
+         %{root: root} do
+      %{name: name, fake: fake} = kept_client(root)
+
+      removed = Keeper.disk_remove(name, "ath_a")
+      :ok = FakeKeeper.mode(fake, :disk_removing)
+      removing = Keeper.disk_remove(name, "ath_a")
+      :ok = FakeKeeper.mode(fake, {:home_refused, "internal"})
+      refused = Keeper.disk_remove(name, "ath_a")
+      unencodable = Keeper.disk_remove(name, "ath a")
+
+      assert [removed, removing, refused, unencodable] == [
+               {:ok, :removed},
+               {:ok, :removing},
+               {:error, {:refused, "internal"}},
+               {:error, {:refused, "bad_request"}}
+             ]
+
+      sent = for %{"type" => "disk_remove"} = request <- FakeKeeper.requests(fake), do: request
+
+      assert [
+               %{"v" => 10, "id" => first, "athanor" => "ath_a"},
+               %{"v" => 10, "id" => second, "athanor" => "ath_a"},
+               %{"v" => 10, "id" => third, "athanor" => "ath_a"}
+             ] = sent
+
+      assert Enum.all?(sent, &(map_size(&1) == 4))
+      assert Enum.uniq([first, second, third]) == [first, second, third]
     end
 
     test "home_list gathers every page of cyfr-locus's list, sorted", %{root: root} do
@@ -2439,6 +2469,7 @@ defmodule Locus.KeeperTest do
           do: assert({:error, {:refused, "unavailable"}} = call.(name, "vlt_a"))
 
       assert {:error, {:refused, "unavailable"}} = Keeper.home_list(name)
+      assert {:error, {:refused, "unavailable"}} = Keeper.disk_remove(name, "ath_a")
 
       assert {:error, {:refused, "unavailable"}} =
                Keeper.spawn(name, %{

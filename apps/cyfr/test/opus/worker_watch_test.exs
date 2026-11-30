@@ -427,7 +427,7 @@ defmodule Opus.WorkerWatchTest do
       :ok = Supervisor.terminate_child(Opus.Tree, Opus.Events.Sequence)
       Worker.script!(self(), [@not_a_status])
 
-      message = "Parent execution (#{fixture.execution_id}) terminated"
+      message = "Parent execution ended"
 
       wait_until(
         fn ->
@@ -462,7 +462,7 @@ defmodule Opus.WorkerWatchTest do
       :ok = Supervisor.terminate_child(Opus.Tree, Opus.Events.Supervisor)
       Worker.script!(self(), [@not_a_status])
 
-      message = "Parent execution (#{fixture.execution_id}) terminated"
+      message = "Parent execution ended"
 
       wait_until(
         fn ->

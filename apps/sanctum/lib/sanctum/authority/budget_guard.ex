@@ -3,27 +3,40 @@
 
 defmodule Sanctum.Authority.BudgetGuard do
   @moduledoc """
-  Makes an invoke-budget slot survive its holder's death.
+  Holds every invoke-budget slot of this node, each under its key, and
+  gives each back exactly once.
 
-  It monitors slot holders, so cancellation or an untrappable task exit
-  releases the root's budget even when the task cannot run cleanup.
+  A slot is taken here and guarded in one call (`acquire/4`), under the
+  key its taker names: a child's or a tool call's charge id, or a key of
+  its own where the call has no charge. Its holder, the process that took
+  it or the one it was handed to (`handover/4`), is monitored. The slot
+  comes back when it is released by its key (`release/2`), whoever
+  releases it, or when its holder dies, whichever comes first; any later
+  release of the same key, a holder's `DOWN` or the settlement of the
+  descendant that held it after a release, finds no slot and gives back
+  nothing. A process may hold any number of slots, of one budget or
+  several, each under its own key.
 
-  This process owns both release paths. A holder registers itself
-  after the charge (`guard/2`); the slot comes back either when the holder
-  releases explicitly — which removes the guard — or when the holder dies
-  (the `:DOWN` compensation). Exactly once, whichever comes first. The
-  pattern is `Emissary.External.Server`'s in-flight monitor, applied
-  to the budget.
-
-  Without a registered guard, release directly. If the guard process is
-  unavailable, explicit releases still run but death monitoring is absent.
-  A call timeout follows the separate handling in `release/2`.
+  The slots live in a table that outlives this process
+  (`Sanctum.Authority.BudgetCounter`), each row naming its holder and
+  charge, and a budget's count is the number of its rows. A guard that
+  starts again monitors every holder it finds there, so a restart loses
+  no slot, no monitor and no count: a holder still alive keeps its slot
+  until it is released or the holder dies, and one that died while no
+  guard ran is given back, slot and charge, as the new guard starts. A
+  guard that is not running hands out no slot, so none is ever taken
+  unwatched. The root's reservation row (`Arca.BudgetReservations`) is
+  the authority on what is in flight, and the count only its pre-check.
 
   A slot taken for a call that waits (`waits: true`, `Prima.Operation`)
-  is guarded with its charge's row (`acquire/3`): the holder's death
+  is guarded with its charge's row (`acquire/4`): the holder's death
   gives the row back too, off this process, since such a call has no
-  effect left to finish and its row has no window to pass. A give-back
-  that fails is logged and leaves the row to its attempt's end
+  effect left to finish and its row has no window to pass. The slot is
+  held until that give-back has answered and is taken out after it, so a
+  guard that dies meanwhile leaves the slot to the guard that starts next,
+  which finds its holder dead and gives the row back again (the store's
+  release is idempotent). A give-back that fails, or cannot be started, is
+  logged and leaves the row to its attempt's end
   (`Arca.BudgetReservations.sweep/1`). Any other call's row stands at its
   holder's death until its window passes, so a row reclaimed is never one
   whose handler can still act.
@@ -42,6 +55,9 @@ defmodule Sanctum.Authority.BudgetGuard do
   """
   @type charge :: {Prima.Actor.t(), String.t(), String.t()} | nil
 
+  @typedoc "The key a slot is held under within its budget: its charge's id, or one of its own."
+  @type key :: String.t()
+
   # Explicit rather than inherited: every charge and release in the system
   # funnels through this one process, so its call timeout is a parameter of
   # the spawn hot path and belongs in view.
@@ -52,131 +68,114 @@ defmodule Sanctum.Authority.BudgetGuard do
   end
 
   @doc """
-  Register `pid` as the holder of one charged slot of `budget`. Call from
-  the holding process right after it starts working; the slot is then
-  released on the holder's death if it never releases explicitly.
+  Take one slot of `budget` under `key` for `pid` and guard it, in one call
+  of this process (`Sanctum.Authority.BudgetCounter.take/4`, then the
+  monitor): a holder that dies at any point after the call leaves no
+  slot, and one that dies before it took none. A key that already holds a
+  slot of `budget` is that slot: nothing more is taken. With `charge`, a
+  waiting call's row, the holder's death gives the row back too; a row not
+  yet written then gives back nothing. `{:error, :invoke_budget_exhausted}`
+  when no slot is free, and when the guard does not answer: a call that
+  times out may still land, its slot then given back at the holder's
+  death, and a guard that is not running takes none.
   """
-  @spec guard(Budget.t(), pid()) :: :ok
-  def guard(%Budget{} = budget, pid \\ self()) do
-    GenServer.call(__MODULE__, {:guard, budget, pid}, @call_timeout_ms)
+  @spec acquire(Budget.t(), key(), pid(), charge()) :: :ok | {:error, :invoke_budget_exhausted}
+  def acquire(%Budget{} = budget, key, pid, charge \\ nil) when is_binary(key) and is_pid(pid) do
+    GenServer.call(__MODULE__, {:acquire, budget, key, pid, charge}, @call_timeout_ms)
   catch
-    :exit, _ -> :ok
+    :exit, _ -> {:error, :invoke_budget_exhausted}
   end
 
   @doc """
-  Take one slot of `budget` for `pid` and guard it, in one call of this
-  process (`Sanctum.Authority.BudgetCounter.try_acquire/1`, then the
-  monitor): a holder that dies at any point after the call leaves no slot,
-  and one that dies before it took none. With `charge`, a waiting call's
-  row, the holder's death gives the row back too; a row not yet written
-  then gives back nothing. `{:error, :invoke_budget_exhausted}` when no
-  slot is free. A call that times out answers exhausted, its slot, if
-  the call lands, given back at the holder's death; any other exit means
-  the guard is gone, and the slot is taken unguarded, as `guard/2` leaves
-  it.
+  Move the guard on the slot of `budget` under `key` from `from` to `to`,
+  which then holds it. Answers `:ok` when the slot moved, and `:released`
+  when `from` holds no such slot (it was released, or its holder died and
+  it was given back), so `to` holds nothing. A call the guard does not
+  answer is `:released` too: `to` holds nothing it could release twice.
   """
-  @spec acquire(Budget.t(), pid(), charge()) :: :ok | {:error, :invoke_budget_exhausted}
-  def acquire(%Budget{} = budget, pid, charge \\ nil) when is_pid(pid) do
-    GenServer.call(__MODULE__, {:acquire, budget, pid, charge}, @call_timeout_ms)
+  @spec handover(Budget.t(), key(), pid(), pid()) :: :ok | :released
+  def handover(%Budget{} = budget, key, from, to)
+      when is_binary(key) and is_pid(from) and is_pid(to) do
+    GenServer.call(__MODULE__, {:handover, budget.id, key, from, to}, @call_timeout_ms)
   catch
-    :exit, {:timeout, _} -> {:error, :invoke_budget_exhausted}
-    :exit, _ -> BudgetCounter.try_acquire(budget)
+    :exit, _ -> :released
   end
 
   @doc """
-  Move the guard on one slot of `budget` from `from` to `to`, which then
-  holds the slot: it is released when `to` releases it or dies. Answers
-  `:ok` when the slot moved, and `:released` when `from` holds no guard on
-  it — its holder released it, or died and the compensation released it —
-  so `to` holds nothing.
-
-  A call that times out answers `:released`: the move may still land, and
-  a holder that released a slot it does not hold would free a sibling's.
-  Any other exit means the call never landed and the guard's state is
-  gone, so `to` holds the slot unguarded and releases it directly.
+  Give back the slot of the budget `budget_id` under `key`, once: a key
+  that holds no slot, released or given back already, gives back nothing.
+  A call the guard does not answer is settled by `release_after_exit/3`.
   """
-  @spec handover(Budget.t(), pid(), pid()) :: :ok | :released
-  def handover(%Budget{} = budget, from, to) when is_pid(from) and is_pid(to) do
-    GenServer.call(__MODULE__, {:handover, budget, from, to}, @call_timeout_ms)
+  @spec release(String.t(), key()) :: :ok
+  def release(budget_id, key) when is_binary(budget_id) and is_binary(key) do
+    GenServer.call(__MODULE__, {:release, budget_id, key}, @call_timeout_ms)
   catch
-    :exit, {:timeout, _} -> :released
-    :exit, _ -> :ok
+    :exit, reason -> release_after_exit(budget_id, key, reason)
   end
 
   @doc """
-  Release one slot of `budget` held by `pid` — removing the guard so the
-  death compensation cannot release it a second time. With no guard
-  registered for `{budget, pid}`, releases directly.
+  What a `release/2` call the guard did not answer means for the slot.
+
+  A timeout is not a failed release: the call gave up on the reply, but
+  its message is in the guard's mailbox and the guard releases the slot.
+  Any other exit means the call never landed (no guard is running) or the
+  guard died before handling it, and the slot outlives the guard
+  (`Sanctum.Authority.BudgetCounter`), so it is taken out here directly
+  and is never left held by a holder that let it go.
   """
-  @spec release(Budget.t(), pid()) :: :ok
-  def release(%Budget{} = budget, pid \\ self()) do
-    GenServer.call(__MODULE__, {:release, budget, pid}, @call_timeout_ms)
-  catch
-    :exit, reason -> release_after_exit(budget, reason)
-  end
-
-  @doc """
-  What a failed `release/2` call means for the slot — the pure half, so the
-  distinction is testable without staging a real timeout.
-
-  A timeout is **not** a failed release: `GenServer.call` gives up on the
-  reply, but the message is already in the guard's mailbox and `handle_call`
-  releases the slot. Releasing again here would decrement the counter twice
-  for one charge — freeing a concurrent sibling's slot and letting the root
-  exceed the invoke cap it consented to. Under load is exactly when this
-  call times out and exactly when the over-release matters.
-
-  Any other exit means the call never landed (no such process, or the guard
-  died before handling it), so the slot is released directly and is never
-  lost.
-  """
-  @spec release_after_exit(Budget.t(), term()) :: :ok
-  def release_after_exit(%Budget{}, {:timeout, _}), do: :ok
-  def release_after_exit(%Budget{} = budget, _reason), do: BudgetCounter.release(budget)
+  @spec release_after_exit(String.t(), key(), term()) :: :ok
+  def release_after_exit(_budget_id, _key, {:timeout, _}), do: :ok
+  def release_after_exit(budget_id, key, _reason), do: BudgetCounter.release(budget_id, key)
 
   @impl true
   def init(_opts) do
-    # guards: {budget_id, pid} => {monitor_ref, budget, charge};
-    # refs: ref => key.
-    {:ok, %{guards: %{}, refs: %{}}}
+    # The slots outlive the guard: a holder found here is watched again,
+    # and one that died while no guard ran answers `:noproc` at once.
+    # refs: ref => {budget_id, key}.
+    state =
+      Enum.reduce(BudgetCounter.held(), %{refs: %{}}, fn {budget_id, key, holder, _charge, _ref},
+                                                         state ->
+        watch(state, budget_id, key, holder)
+      end)
+
+    {:ok, state}
   end
 
   @impl true
-  def handle_call({:guard, budget, pid}, _from, state) do
-    {:reply, :ok, put_guard(state, budget, pid)}
-  end
+  def handle_call({:acquire, budget, key, pid, charge}, _from, state) do
+    case BudgetCounter.take(budget, key, pid, charge) do
+      :ok ->
+        {:reply, :ok, watch(state, budget.id, key, pid)}
 
-  def handle_call({:acquire, budget, pid, charge}, _from, state) do
-    case BudgetCounter.try_acquire(budget) do
-      :ok -> {:reply, :ok, put_guard(state, budget, pid, charge)}
-      exhausted -> {:reply, exhausted, state}
-    end
-  end
-
-  def handle_call({:handover, budget, from, to}, _from, state) do
-    case Map.pop(state.guards, {budget.id, from}) do
-      {nil, _} ->
-        {:reply, :released, state}
-
-      {{ref, guarded, charge}, guards} ->
-        Process.demonitor(ref, [:flush])
-        state = %{state | guards: guards, refs: Map.delete(state.refs, ref)}
-        {:reply, :ok, put_guard(state, guarded, to, charge)}
-    end
-  end
-
-  def handle_call({:release, budget, pid}, _from, state) do
-    key = {budget.id, pid}
-
-    case Map.pop(state.guards, key) do
-      {nil, _} ->
-        BudgetCounter.release(budget)
+      :held ->
         {:reply, :ok, state}
 
-      {{ref, guarded, _charge}, guards} ->
-        Process.demonitor(ref, [:flush])
-        BudgetCounter.release(guarded)
-        {:reply, :ok, %{state | guards: guards, refs: Map.delete(state.refs, ref)}}
+      exhausted ->
+        {:reply, exhausted, state}
+    end
+  end
+
+  def handle_call({:handover, budget_id, key, from, to}, _from, state) do
+    case BudgetCounter.lookup(budget_id, key) do
+      {^from, _charge, ref} ->
+        unwatch(ref)
+        state = %{state | refs: Map.delete(state.refs, ref)}
+        {:reply, :ok, watch(state, budget_id, key, to)}
+
+      _not_held_by_from ->
+        {:reply, :released, state}
+    end
+  end
+
+  def handle_call({:release, budget_id, key}, _from, state) do
+    case BudgetCounter.lookup(budget_id, key) do
+      nil ->
+        {:reply, :ok, state}
+
+      {_holder, _charge, ref} ->
+        unwatch(ref)
+        :ok = BudgetCounter.release(budget_id, key)
+        {:reply, :ok, %{state | refs: Map.delete(state.refs, ref)}}
     end
   end
 
@@ -186,11 +185,16 @@ defmodule Sanctum.Authority.BudgetGuard do
       {nil, _} ->
         {:noreply, state}
 
-      {key, refs} ->
-        {{^ref, budget, charge}, guards} = Map.pop(state.guards, key)
-        BudgetCounter.release(budget)
-        give_back(charge)
-        {:noreply, %{state | guards: guards, refs: refs}}
+      {{budget_id, key}, refs} ->
+        # A slot released directly after its holder let it go, or taken
+        # again since, carries no ref of this monitor: nothing is given back.
+        case BudgetCounter.lookup(budget_id, key) do
+          {_holder, nil, ^ref} -> BudgetCounter.release_watched(budget_id, key, ref)
+          {_holder, charge, ^ref} -> give_back(charge, budget_id, key, ref)
+          _released_or_taken_again -> :ok
+        end
+
+        {:noreply, %{state | refs: refs}}
     end
   end
 
@@ -202,18 +206,22 @@ defmodule Sanctum.Authority.BudgetGuard do
   # A dead waiting holder's row, given back off this process: every charge
   # and release passes through it, and a store write has no place on that
   # path. Idempotent with the holder's own release, which a death after it
-  # finds already made.
-  defp give_back(nil), do: :ok
-
-  defp give_back({actor, reservation_id, id}) do
+  # finds already made. The slot is taken out once the give-back has
+  # answered, by the monitor it was held under: a guard that started since
+  # watches it under another, and gives the row back itself.
+  defp give_back({actor, reservation_id, id}, budget_id, key, ref) do
     Task.Supervisor.start_child(Sanctum.TaskSupervisor, fn ->
       case released(actor, reservation_id, id) do
         :ok -> :ok
         failed -> not_given_back(failed)
       end
+
+      BudgetCounter.release_watched(budget_id, key, ref)
     end)
   catch
-    :exit, reason -> not_given_back(reason)
+    :exit, reason ->
+      BudgetCounter.release_watched(budget_id, key, ref)
+      not_given_back(reason)
   end
 
   # Whatever the store does, the task logs one sentence and ends: a raise
@@ -233,27 +241,21 @@ defmodule Sanctum.Authority.BudgetGuard do
     )
   end
 
-  # Re-guarding the same holder replaces the old monitor rather than
-  # stacking a second release.
-  defp put_guard(state, budget, pid, charge \\ nil) do
-    key = {budget.id, pid}
+  # A slot taken out between its read and its watch, by a release made
+  # while no guard ran (`release_after_exit/3`), is not watched.
+  defp watch(state, budget_id, key, holder) do
+    ref = Process.monitor(holder)
 
-    state =
-      case Map.get(state.guards, key) do
-        {old_ref, _, _} ->
-          Process.demonitor(old_ref, [:flush])
-          %{state | refs: Map.delete(state.refs, old_ref)}
+    case BudgetCounter.watch(budget_id, key, holder, ref) do
+      :ok ->
+        %{state | refs: Map.put(state.refs, ref, {budget_id, key})}
 
-        nil ->
-          state
-      end
-
-    ref = Process.monitor(pid)
-
-    %{
-      state
-      | guards: Map.put(state.guards, key, {ref, budget, charge}),
-        refs: Map.put(state.refs, ref, key)
-    }
+      :gone ->
+        Process.demonitor(ref, [:flush])
+        state
+    end
   end
+
+  defp unwatch(nil), do: :ok
+  defp unwatch(ref), do: Process.demonitor(ref, [:flush])
 end

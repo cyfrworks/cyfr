@@ -407,9 +407,9 @@ def check_vectors():
     compare("owner_key", owner_key(key, owner["athanor"], owner["server"], owner["generation"],
                                    owner["epoch"]).hex(), WIRE["owner_key_hex"])
 
-    compare("version", VERSION, 8)
+    compare("version", VERSION, 9)
     compare("routes", sorted(ROUTES), ["close", "control", "health", "session"])
-    for kind in ["hello", "reconcile", "sync", "renew", "release", "status", "home"]:
+    for kind in ["hello", "reconcile", "sync", "renew", "release", "status", "home", "remove_disk"]:
         vector = WIRE[kind]
         body = vector["body"].encode()
         fields = vector["fields"]
@@ -594,6 +594,10 @@ class Controller:
     def home(self, athanor, home_id, op, **options):
         """Resets or retires the kept home `home_id` of `athanor`: (status, answer, boot)."""
         return self.control({"type": "home", "op": op, "athanor": athanor, "home_id": home_id}, **options)
+
+    def remove_disk(self, athanor, **options):
+        """Removes `athanor`'s person's disk whole, as an administrator's act asks: (status, answer, boot)."""
+        return self.control({"type": "remove_disk", "athanor": athanor}, **options)
 
     def running(self, owner, lease_ms=30_000):
         """Renews `owner`, which the service runs from its sync on, and answers its renewed entry."""
@@ -1218,6 +1222,15 @@ class Stack(imagesuite.Stack):
         """`script` run as root with every capability (`docker exec --privileged`), the observer's alone: the service
         and its spaces keep the shipped settings."""
         return run("docker", "exec", "--privileged", "-u", "0", self.container, "sh", "-c", script, check=False)
+
+    def present(self, path):
+        """Whether `path` is in the container, as the observer finds it: it searches what no role's user may, a
+        person's 0700 disk and the keeper's records among it. The word its probe prints is a required reading
+        (imagesuite.required), so an observer that failed, or printed anything else, fails the proof and answers
+        neither presence nor absence."""
+        found = imagesuite.required(self.observe(f"test -e {path} && echo present || echo absent"), "present|absent",
+                                    f"the probe of {path}")
+        return found.group(0) == "present"
 
     def processes(self, target=None):
         """Every process in the container: pid, session, uids, capability sets, no_new_privs and command line."""

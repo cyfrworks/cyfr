@@ -246,7 +246,7 @@ defmodule Sanctum.Questions do
   `ref`, `user_id` and `deadline`, as `Arca.Questions.close_run!/2`
   answers them), after that write committed: `:expired` when the run's
   deadline ended it, `:withdrawn` when it ended any other way. It takes
-  the athanor's id, since a lapse and a cascade hold a row and no
+  the athanor's id, since a lapse and a parent's end hold a row and no
   context.
   """
   @spec ended(String.t(), [Store.closed()], :expired | :withdrawn) :: :ok

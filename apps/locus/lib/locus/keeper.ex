@@ -151,14 +151,15 @@ defmodule Locus.Keeper do
   a uid it draws when the person has none yet, and the home on it when it
   is not made; `home_measure/2`, `home_reset/2` and `home_retire/2` find
   the home by its id alone and touch that home alone, as the disk's uid,
-  and `home_list/1` collects
-  every page of cyfr-locus's list. cyfr-locus runs one request of a home at
-  a time but serves each apart, so two sent together may be applied in
-  either order: a reset or a retirement of a home that a request in flight
-  will still make (a make, or a reset) is refused `conflict`, whether its
-  caller still waits or not, never sent beside it: it is asked again once
-  that has landed. A spec naming a kept `home` spawns there under the
-  disk's uid, with its `home_max_bytes` and the disk's work folder at
+  and `home_list/1` collects every page of cyfr-locus's list.
+  `disk_remove/2` asks cyfr-locus to remove an athanor's disk whole,
+  which its own record finds. cyfr-locus runs one request of a home at a
+  time but serves each apart, so two sent together may be applied in
+  either order: a reset or a retirement of a home that a request in
+  flight will still make (a make, or a reset) is refused `conflict`,
+  whether its caller still waits or not, never sent beside it: it is
+  asked again once that has landed. A spec naming a kept `home` spawns
+  there under the disk's uid, with its `home_max_bytes` and the disk's work folder at
   `/work`; cyfr-locus refuses one naming a home no disk holds
   `home_absent`, and one whose place is not the disk's athanor's
   `bad_request`. A spec's `pty` size goes with its spawn, and
@@ -560,6 +561,18 @@ defmodule Locus.Keeper do
   @doc "The id of every kept home cyfr-locus keeps, sorted: every page of its list."
   @impl Locus.Launcher
   def home_list(server), do: home_call(server, :home_list)
+
+  @doc """
+  Remove the disk of `athanor` whole, every home on it, its work folder,
+  the person's packs and its uid: `{:ok, :removed}` once that is gone or
+  there was no disk, `{:ok, :removing}` where the person's work, their VM
+  among it, had not ended within its bound and cyfr-locus finishes the
+  removal itself.
+  `{:refused, "unavailable"}` from a cyfr-locus that keeps no homes.
+  """
+  @impl Locus.Launcher
+  def disk_remove(server, athanor) when is_binary(athanor),
+    do: home_call(server, {:disk_remove, athanor})
 
   @doc """
   Hold the person `athanor`'s pack generation of `digest` for the start
@@ -1071,6 +1084,9 @@ defmodule Locus.Keeper do
   def handle_call(:home_list, from, state),
     do: home_request(state, %{type: :home_list}, {:list, from, []})
 
+  def handle_call({:disk_remove, athanor}, from, state),
+    do: home_request(state, %{type: :disk_remove, athanor: athanor}, {:disk_remove, from})
+
   def handle_call({:packs, request}, from, state),
     do: home_request(state, request, {:packs, from})
 
@@ -1581,6 +1597,7 @@ defmodule Locus.Keeper do
   defp home_answer({:home_measure, _from}, {:refused, "home_absent"}), do: :absent
   defp home_answer({:list, _from, ids}, {:homes, page, nil}), do: {:ok, Enum.sort(ids ++ page)}
   defp home_answer({:packs, _from}, {:packs, packs_state}), do: {:ok, packs_state}
+  defp home_answer({:disk_remove, _from}, {:disk, disk_state}), do: {:ok, disk_state}
   defp home_answer(_pending, {:refused, code}), do: {:error, {:refused, code}}
   defp home_answer(_pending, _outcome), do: {:error, {:refused, "internal"}}
 
@@ -1789,6 +1806,8 @@ defmodule Locus.Keeper do
 
   defp on_reply({:packs, id, packs_state}, state),
     do: home_reply(state, id, {:packs, packs_state})
+
+  defp on_reply({:disk, id, disk_state}, state), do: home_reply(state, id, {:disk, disk_state})
 
   # An `error` for a spawn this client does not follow is ignored, as is a
   # refused resize, since a spawn's size changes nothing of whom it belongs

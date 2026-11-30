@@ -71,7 +71,7 @@ defmodule Prima.AssignmentTest do
           timeout_ms: 30_000,
           deadline: @now + 60_000,
           lease_until: @now + 180_000,
-          intercepted: ["execution.run", "execution.run_stream"]
+          intercepted: ["execution.run"]
         },
         overrides
       )

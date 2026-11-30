@@ -551,10 +551,10 @@
         "ts": 1789305249722,
         "nonce": "n_host_release_child"
       },
-      "body": "{\"v\":3,\"op\":\"release_child\",\"args\":{\"execution_id\":\"exec_01a09fee-0c11-7c2d-9e3f-4a5b6c7d8e9f\"}}",
+      "body": "{\"v\":3,\"op\":\"release_child\",\"args\":{\"child_key\":\"ck_vector_1\"}}",
       "body_iv_hex": "be7e5c55a03d68adcb188a51",
-      "body_sealed": "vn5cVaA9aK3LGIpRTu0x6TT6EjV4Hw_Leg-43rKfma-oDbiXy92P1SFCfmM5cYcAdS623vgSo_0oP3hv-gl1hgn8dwQUsY1opLbJ-w5YkoafbU7BE3rAmfGbIFBuJ6Q0R4vLTzf9shFqvB1K9QmLo0KbKi2NUdhg02ZfVA",
-      "header": "v1 kind=call athanor_id=ath_01a09fee-045b-770b-b745-a62792bb8798 execution_id=exec_01a09fee-07cc-791f-a598-e7f90608c9e2 attempt=att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42 fence=2 generation=7 service=wrk_4f3c2a1e9d8b7c6a boot=boot_01a09fee-2e4f-7a5b-9c6d-7e8f9a0b1c2d runner=run_01a09fee-1c2d-7e3f-8a4b-5c6d7e8f9a0b member=cyfr@10.0.0.1#boot_01a09fee-5d7e-7f80-91a2-b3c4d5e6f708 ts=1789305249722 nonce=n_host_release_child body=4b5b7bf262bc8ec8a30fea3c0cfa7e3da94eb9b8df4823bafa263815b721be5a mac=VknDRxzpRdR3Ep0YODx5wZP42KXslLQ426W69PbNyps",
+      "body_sealed": "vn5cVaA9aK3LGIpRD-aTDFCB8RIjzfACN0_M9bKfma-oDbiXy92P1SFCfmM5cYcAdS623vgSo_0oP3hv-gl1hgn6ZwgboKZqrqG0qEgZw_uMcEjWIziuyePfOw",
+      "header": "v1 kind=call athanor_id=ath_01a09fee-045b-770b-b745-a62792bb8798 execution_id=exec_01a09fee-07cc-791f-a598-e7f90608c9e2 attempt=att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42 fence=2 generation=7 service=wrk_4f3c2a1e9d8b7c6a boot=boot_01a09fee-2e4f-7a5b-9c6d-7e8f9a0b1c2d runner=run_01a09fee-1c2d-7e3f-8a4b-5c6d7e8f9a0b member=cyfr@10.0.0.1#boot_01a09fee-5d7e-7f80-91a2-b3c4d5e6f708 ts=1789305249722 nonce=n_host_release_child body=e04cd8fd7e6db1a5043b20efeb36203b844fd0e26a07f2c76a0f31869ec2d157 mac=Tkyg01XGE4u0p1YP2FHklQGrT9nle0phXH8njSvELK8",
       "answer": "{\"v\":3,\"ok\":true}",
       "answer_iv_hex": "cfdc06288af76c4a19453aae",
       "answer_sealed": "z9wGKIr3bEoZRTqu5N1HmFdrTgzXH-VG9Rxx_okx8qKv7h3EDMPC0_2CrWXg",

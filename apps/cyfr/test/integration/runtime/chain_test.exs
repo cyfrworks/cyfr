@@ -192,13 +192,16 @@ defmodule Cyfr.ChainTest do
   end
 
   # A child CYFR admitted is handed to the runner the attempt presents,
-  # which is no process: it gives the child back, as a runner that cannot
-  # start one does, which closes it failed and releases what it held.
+  # which is no process: it gives the child back by the key it was admitted
+  # under, as a runner that cannot start one does, which closes it failed
+  # and releases what it held.
   defp release!(host, admitted) do
     child = Cyfr.Test.HostCaller.child(host, admitted)
 
     assert {:ok, true} =
-             FormulaHost.call(host, :release_child, %{"execution_id" => child.execution_id})
+             FormulaHost.call(host, :release_child, %{
+               "child_key" => Arca.Repo.get!(Arca.Schemas.Execution, child.execution_id).child_key
+             })
 
     child.execution_id
   end
