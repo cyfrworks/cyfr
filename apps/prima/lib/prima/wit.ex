@@ -56,6 +56,7 @@ defmodule Prima.WIT do
              dir <- [
                Path.join(@wit_root, type) | Path.wildcard(Path.join([@wit_root, type, "**"]))
              ],
+             # arca:bypass-ok=C — compile-time listing of the tracked wit/ tree.
              File.dir?(dir),
              do: dir
            )
