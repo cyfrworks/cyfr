@@ -1102,7 +1102,7 @@ defmodule Compendium.CanvasTest do
              ] = streams
 
       assert Enum.sort(Map.keys(component_fields)) ==
-               ~w(at grant_current icon kind name ref revision type update_available version)
+               ~w(at grant_current icon kind name ref revision update_available version)
 
       assert Enum.sort(Map.keys(vault_fields)) == ~w(at kind name revision status type)
 
@@ -1130,7 +1130,7 @@ defmodule Compendium.CanvasTest do
                ~w(at destination id kind label outcome revision since)
 
       assert Enum.sort(Map.keys(run_fields)) ==
-               ~w(at duration_ms ended_at error execution_id kind origin parent_execution_id reference retryable revision started_at)
+               ~w(at duration_ms ended_at error execution_id function kind origin parent_execution_id reference retryable revision started_at)
 
       assert length(Sanctum.Catalog.streams()) > length(streams)
     end

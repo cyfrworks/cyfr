@@ -147,7 +147,7 @@ defmodule Prima.Authority.TransitionInvokeTest do
       assert child.resources.vault.entry_id == "vault-source"
       refute Map.has_key?(child.resources.vault, :named)
 
-      {:child, child} = Transition.step(named_root!(), :spawn, source(connection: nil))
+      {:child, child} = Transition.step(named_root!(), :call, source(connection: nil))
       assert child.resources.vault.entry_id == "vault-source"
     end
 
@@ -180,7 +180,7 @@ defmodule Prima.Authority.TransitionInvokeTest do
       assert {:deny, :connection_not_granted} =
                Transition.step(
                  Fixtures.root!(),
-                 :spawn,
+                 :call,
                  Fixtures.invoke(@catalyst,
                    need: "dest",
                    declared_needs: Fixtures.formula_needs(),
@@ -354,13 +354,13 @@ defmodule Prima.Authority.TransitionInvokeTest do
       assert {:deny, :depth_cap} =
                Transition.step(final, :call, Fixtures.invoke("r:local.overflow"))
 
-      # Depth also bounds self-invocation and spawn.
+      # Depth also bounds self-invocation.
       deep_bound = Enum.reduce(1..cap, auth, fn _, acc -> Authority.self_child(acc, @formula) end)
 
       assert {:deny, :depth_cap} =
                Transition.step(
                  deep_bound,
-                 :spawn,
+                 :call,
                  Fixtures.invoke(@formula, activation_digest: Fixtures.activation()[@formula])
                )
     end

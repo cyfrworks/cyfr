@@ -552,6 +552,14 @@ defmodule Prima.TinctureWire do
 
   def function_name?(_name), do: false
 
+  @doc """
+  The longest canonical function name, in bytes, that `function_name?/1`
+  admits: CYFR's own ceiling, not WIT's. A reader that bounds a field
+  holding a function name declares its bound from this.
+  """
+  @spec max_function_name_bytes() :: pos_integer()
+  def max_function_name_bytes, do: @max_function_name_bytes
+
   @doc "The operation a request for a grant names: `grant`."
   @spec grant_operation() :: String.t()
   def grant_operation, do: @grant_operation

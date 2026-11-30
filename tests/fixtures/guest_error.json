@@ -23,7 +23,6 @@
     "http_error"
   ],
   "invoke_types": [
-    "invalid_json",
     "invalid_request",
     "request_too_large",
     "setup_required",
@@ -32,10 +31,8 @@
     "dispatch_error",
     "child_failed",
     "resource_limit",
-    "timeout",
     "tool_denied",
-    "encoding_error",
-    "unknown"
+    "encoding_error"
   ],
   "invoke_passed_on": [
     "setup_required",

@@ -424,7 +424,10 @@ defmodule Cyfr.ChildCancelPointsTest do
   defp assert_budget(ctx, authority, holders, children, unreaped) do
     expected = %{
       in_flight: length(holders),
-      cap: authority.budget.cap,
+      # The root's reservation holds its node's max_concurrent_tasks
+      # (`Prima.Authority.root/3`); an authority read off the wire names
+      # its budget by id alone, its cap 0.
+      cap: Prima.Authority.limits(authority).max_concurrent_tasks,
       charged: length(holders),
       charges: Enum.sort(holders),
       child_slots: children + length(holders),

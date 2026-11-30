@@ -239,13 +239,23 @@ defmodule Cyfr.CrossLanguageDriftTest do
     end
   end
 
+  # The form offers the generated catalog's list (ops.gen.cli renders it
+  # from Sanctum.ApiKey), each option by its label.
   test "the CLI's key form offers Sanctum.ApiKey's permissions, each by what it lets a key do" do
     form = read!("apps/codex/internal/prompt/form.go")
+    assert form =~ "range ops.KeyPermissions"
+    assert form =~ "huh.NewOption(p[1], p[0])"
+
+    [_, listed] =
+      Regex.run(
+        ~r/var KeyPermissions = \[\]\[2\]string\{(.*?)\n\}/s,
+        read!("apps/codex/internal/ops/catalog_gen.go")
+      )
 
     offered =
-      ~r/huh\.NewOption\("([^"]+)", "([a-z_]+)"\)/
-      |> Regex.scan(form, capture: :all_but_first)
-      |> Enum.map(fn [what, name] -> {name, what} end)
+      ~r/\{"([a-z_]+)", "([^"]+)"\}/
+      |> Regex.scan(listed, capture: :all_but_first)
+      |> Enum.map(fn [name, what] -> {name, what} end)
 
     assert offered == Sanctum.ApiKey.permissions()
   end

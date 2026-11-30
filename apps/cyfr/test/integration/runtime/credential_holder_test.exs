@@ -52,13 +52,15 @@ defmodule Cyfr.CredentialHolderTest do
 
     ctx = Sanctum.TestContext.local(:api)
 
-    for name <- ["cr-holder", "cr-target"] do
+    # Two reagents of different bytes: a target of the holder's own bytes
+    # shares its release digest and is called as the holder itself.
+    for {name, guest} <- [{"cr-holder", :reagent}, {"cr-target", :echo}] do
       {:ok, _entry} =
         Compendium.Registry.publish_bytes(
           ctx,
-          Cyfr.Test.Guests.wasm(:reagent),
+          Cyfr.Test.Guests.wasm(guest),
           %{name: name, version: "0.1.0", description: "Credential holder test reagent"},
-          unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+          unit_files: Cyfr.Test.Guests.unit_files(guest)
         )
     end
 

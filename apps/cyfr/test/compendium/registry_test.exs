@@ -69,8 +69,13 @@ defmodule Compendium.RegistryTest do
       {"index.html", "<html></html>"}
     ])
 
-    {:ok, r} = Registry.register_from_arca(ctx, reagent)
-    {:ok, t} = Registry.register_from_arca(ctx, tincture)
+    # A registration reconciles every changed unit of the root with the
+    # one it names, so the reagent's may register the tincture too, and
+    # the tincture's then answers :unchanged: the rows are read back.
+    {:ok, _} = Registry.register_from_arca(ctx, reagent)
+    {:ok, _} = Registry.register_from_arca(ctx, tincture)
+    {:ok, r} = Registry.get(ctx, "weather", "1.0.0", "local", "r")
+    {:ok, t} = Registry.get(ctx, "weather", "1.0.0", "local", "t")
     {r, t}
   end
 
