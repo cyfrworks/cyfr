@@ -252,14 +252,19 @@ defmodule Cyfr.Test.AttemptFixtures do
 
   @doc """
   Sign and send one host call for `fixture`'s attempt, answering the decoded
-  JSON. Options override the header's fields (`:runner`, `:boot`, `:nonce`,
-  `:ts`, `:generation`, `:member`, `:fence`, `:service`) or the `:call_key`
-  it is signed with (default the fixture's); `:body` sends that exact body.
+  JSON, or `:unanswered` for a call `Opus.Host` gives no answer. Options
+  override the header's fields (`:runner`, `:boot`, `:nonce`, `:ts`,
+  `:generation`, `:member`, `:fence`, `:service`) or the `:call_key` it is
+  signed with (default the fixture's); `:body` sends that exact body.
   """
-  @spec call(map(), String.t(), map(), keyword()) :: map()
+  @spec call(map(), String.t(), map(), keyword()) :: map() | :unanswered
   def call(fixture, op, args, opts \\ []) do
     body = Keyword.get_lazy(opts, :body, fn -> body(op, args) end)
-    fixture |> header(body, opts) |> Opus.Host.call(body) |> Jason.decode!()
+
+    case fixture |> header(body, opts) |> Opus.Host.call(body) do
+      :unanswered -> :unanswered
+      json -> Jason.decode!(json)
+    end
   end
 
   @doc "The JSON body of a host call of `op` with `args`."

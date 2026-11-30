@@ -183,9 +183,12 @@ defmodule Opus.Providers.FeedTest do
                   started_at ended_at error origin retryable revision at)
 
       # A run names the function it calls, none for a run of no reagent's
-      # function; a string field is held to the shape's default bound.
+      # function, and the field holds the longest name CYFR admits.
       assert runs.shape["fields"]["function"] ==
-               %{"type" => "string", "max" => 256, "nullable" => true}
+               %{"type" => "string", "max" => 512, "nullable" => true}
+
+      assert runs.shape["fields"]["function"]["max"] ==
+               Prima.TinctureWire.max_function_name_bytes()
 
       # Each carries the delivery contract: a feed's result by its binding,
       # revisioned by its result's sequence; a run by its id, never leaving.

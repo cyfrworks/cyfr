@@ -45,31 +45,22 @@ func TestAStartsDeadlineIsItsClaimByWithinTheClaimWindow(t *testing.T) {
 }
 
 // The service remembers the last ten thousand ids, the oldest dropped
-// first; one remembered again keeps its place and takes its new stamp, and
-// one forgotten leaves it.
+// first; one remembered again keeps its place.
 func TestTheServiceRemembersTheLastTenThousandIdsTheOldestDroppedFirst(t *testing.T) {
 	m := newMemory(remembered)
 	if remembered != 10_000 {
 		t.Fatalf("the service remembers %d", remembered)
 	}
 	for i := 0; i <= remembered; i++ {
-		m.remember(fmt.Sprintf("exec_%d", i), i)
+		m.remember(fmt.Sprintf("exec_%d", i))
 	}
 	if m.has("exec_0") || !m.has("exec_1") || !m.has(fmt.Sprintf("exec_%d", remembered)) || len(m.ids) != remembered {
 		t.Fatalf("held %d; exec_0 %v", len(m.ids), m.has("exec_0"))
 	}
-	m.remember("exec_1", 99_999)
-	if stamp, _ := m.stamp("exec_1"); stamp != 99_999 {
-		t.Fatalf("a stamp remembered again is %d", stamp)
-	}
-	m.remember("exec_new", 0)
-	if m.has("exec_1") || !m.has("exec_2") {
-		t.Fatal("an id remembered again lost its place")
-	}
-	m.forget("exec_2")
-	m.remember("exec_newer", 0)
-	if m.has("exec_2") || !m.has("exec_3") || len(m.ids) != remembered {
-		t.Fatalf("after a forget: held %d, exec_3 %v", len(m.ids), m.has("exec_3"))
+	m.remember("exec_1")
+	m.remember("exec_new")
+	if m.has("exec_1") || !m.has("exec_2") || len(m.ids) != remembered || len(m.order) != remembered {
+		t.Fatalf("an id remembered again lost its place: held %d in an order of %d, exec_2 %v", len(m.ids), len(m.order), m.has("exec_2"))
 	}
 }
 
@@ -106,7 +97,7 @@ func TestAKilledStartWhoseTakeIsAnsweredWithARunnerTaintsItAndIsUnavailable(t *t
 		s:    &Service{o: ServiceOptions{ReleaseGraceMs: 2000, Log: &testLog{}}, pool: pool, box: newMailbox[serviceMsg]()},
 		held: map[*Handle]*holding{}, roots: map[string]*Handle{}, starting: map[string]*start{},
 		takes: map[int]*start{}, assigning: map[*Handle]*assigning{}, refusing: map[*Handle]*start{}, killed: map[string]bool{},
-		ended: newMemory(remembered), offered: newMemory(remembered),
+		ended: newMemory(remembered),
 	}
 	s := &start{work: Work{Assignment: assignment.Assignment{ExecutionID: "exec_k", AthanorID: "ath_k"}, Deadline: time.Now().Add(time.Minute)},
 		reply: make(chan startAnswer, 1), resend: true}
@@ -145,7 +136,7 @@ func TestAKillBetweenARefusedPlacesAnswerAndThePoolsWordLeavesTheStartUnavailabl
 		s:    &Service{o: ServiceOptions{ReleaseGraceMs: 2000, Log: &testLog{}}, pool: pool, box: newMailbox[serviceMsg]()},
 		held: map[*Handle]*holding{}, roots: map[string]*Handle{}, starting: map[string]*start{},
 		takes: map[int]*start{}, assigning: map[*Handle]*assigning{}, refusing: map[*Handle]*start{}, killed: map[string]bool{},
-		ended: newMemory(remembered), offered: newMemory(remembered),
+		ended: newMemory(remembered),
 	}
 	s := &start{work: Work{Assignment: assignment.Assignment{ExecutionID: "exec_r", AthanorID: "ath_r"}, Deadline: time.Now().Add(time.Minute)},
 		reply: make(chan startAnswer, 1), resend: true}

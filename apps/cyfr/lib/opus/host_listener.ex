@@ -99,6 +99,12 @@ defmodule Opus.HostListener do
   the whole call again itself. A report (`runner_exited`, `report_events`)
   crosses as plain JSON under its report header, and its answer is plain.
 
+  A tool call whose handler stopped once it may have acted, or a storage
+  write that may have landed, which `Host` answers `:unanswered`, is
+  answered as an unheld call is: `503` `lost`, unsealed, on a connection
+  the listener closes. The runner reads no answer, and a call it never
+  asks again ends uncertain.
+
   An `attached_fetch` refused before its admission is answered as any
   call is, sealed. Admitted, its answer is streamed: `Host` writes each
   sealed frame (`Prima.WorkerAuth.seal_frame/7`) through the stream the
@@ -546,8 +552,15 @@ defmodule Opus.HostListener do
     end
   end
 
-  defp respond(read, callback, fields, call),
-    do: send_answer(read, answer(callback, fields, call))
+  # A call `Host` leaves unanswered is closed as an unheld call is
+  # (`owned/1`): the runner reads no answer, and ends a call it never asks
+  # again uncertain.
+  defp respond(read, callback, fields, call) do
+    case answer(callback, fields, call) do
+      :unanswered -> read |> close() |> refuse(503, :lost)
+      answer -> send_answer(read, answer)
+    end
+  end
 
   defp send_answer(read, answer) do
     read
@@ -584,8 +597,12 @@ defmodule Opus.HostListener do
   defp answer(:runner_exited, _fields, call), do: Host.runner_exited(call.header, call.json)
   defp answer(:report_events, _fields, call), do: Host.events_report(call.header, call.json)
 
-  defp answer(_callback, fields, call),
-    do: seal_answer(call, fields, Host.call(call.header, call.json))
+  defp answer(_callback, fields, call) do
+    case Host.call(call.header, call.json) do
+      :unanswered -> :unanswered
+      json -> seal_answer(call, fields, json)
+    end
+  end
 
   defp seal_answer(call, fields, json) do
     {:ok, sealed} = WorkerAuth.seal_call(call.seal_key, :answer, fields, json)

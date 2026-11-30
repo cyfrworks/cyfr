@@ -342,9 +342,17 @@ defmodule Locus.BuildsVectorsTest do
     {status, read_exactly(conn, length)}
   end
 
+  # A body past the bound is refused from its declared size, unread, on a
+  # connection that closes: it is presented by its head alone, as the
+  # service reads it. Sent whole, the service could answer and close while
+  # the body still arrives, and the reset of the bytes it never reads would
+  # take the answer with it (Prima's encoder sends no such request).
   defp refuse_invalid(port, vector) do
     body = if s = vector["synthesize"], do: Prima.Test.Synthesize.text(s), else: vector["body"]
-    raw(port, body, signed(body))
+
+    if byte_size(body) > BuilderProtocol.max_request_bytes(),
+      do: refuse_invalid(port, %{"declared_bytes" => byte_size(body)}),
+      else: raw(port, body, signed(body))
   end
 
   # The answer's status and its body's bytes, unread.

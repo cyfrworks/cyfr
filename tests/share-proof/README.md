@@ -243,7 +243,7 @@ The unchanged shipped model artifact → production
 and in `openrouter.rs` beside it, the crate's other build);
 `Opus.Host.Egress.pin/3` has a resolver option which no caller in the
 host passes. The
-existing suites found in `seed_model_catalysts_test.exs`,
+existing suites found in
 `model_contract_test.exs`, `TwoServices`, `tests/locus-runtime-image/` and
 `Sanctum.Test.Resolver` do not provide an end-to-end local
 replacement for that production path. `tests/locus-runtime-image/runners.py`'s

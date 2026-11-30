@@ -66,7 +66,6 @@ defmodule Opus.Providers.TinctureTest do
                  recovery: nil,
                  permission: nil,
                  scope: nil,
-                 host: nil,
                  resource_schemes: []
                } = op
 
@@ -304,9 +303,11 @@ defmodule Opus.Providers.TinctureTest do
                  })
                )
 
+      # The answer is the reagent's result alone, from its one run, which
+      # ran under the public profile.
       refute result["isError"]
-      assert %{"status" => "completed", "execution_id" => execution_id} = Jason.decode!(text)
-      assert [%{execution_id: ^execution_id, authority: authority}] = ScriptedWorker.calls()
+      assert Jason.decode!(text) == %{"answer" => 3}
+      assert [%{authority: authority}] = ScriptedWorker.calls()
       assert authority.profile_kind == :public
     end
 

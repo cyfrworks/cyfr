@@ -4668,6 +4668,32 @@ defmodule PrismWeb.AquaLiveTest do
       {:ok, conn: conn, ctx: ctx}
     end
 
+    # A turn runs execution.run as a launch (`Aqua.Launch`), not in a
+    # running chain: the Execution group offers it, on as the soul ships
+    # it, and switching it off takes it off the soul's list.
+    test "the Execution group lists Run execution, on as the soul ships it, and switching it " <>
+           "off is saved",
+         %{conn: conn, ctx: ctx} do
+      shipped_and_granted!(ctx)
+      {:ok, %{"tools" => shipped} = before} = get_agent(ctx, "aqua")
+      assert "execution.run" in shipped
+
+      {view, _html} = mount_athanor(conn, "/aqua")
+      group = "#aqua-group-family-execution"
+      run = group <> ~s( [data-key="execution.run"])
+
+      assert texts(view, run <> ~s( [data-test="aqua-entry-name"])) == ["Run execution"]
+      assert {"execution.run", true} in entries(view, group)
+
+      view |> element(entry_box(group, "execution.run")) |> render_click()
+      assert {:ok, %{before | "tools" => shipped -- ["execution.run"]}} == get_agent(ctx, "aqua")
+
+      settled(
+        fn -> {"execution.run", false} in entries(view, group) end,
+        "Run execution's switch off"
+      )
+    end
+
     # Each MCP server of the athanor is a group of its own: its tools, then
     # its resources and its prompts, off until the person switches them on
     # there, one entry or the whole group in one update; an entry that

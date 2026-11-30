@@ -48,7 +48,7 @@
       }
     },
     {
-      "why": "complete, clean: every component call returned, the runner may be reused",
+      "why": "complete, clean: every call of the subtree returned; the runner may be reused",
       "sender": "runner",
       "line": "{\"v\":1,\"type\":\"complete\",\"execution_id\":\"exec_01a09fee-07cc-791f-a598-e7f90608c9e2\",\"clean\":true}",
       "message": {
@@ -58,7 +58,7 @@
       }
     },
     {
-      "why": "complete, not clean: a component call was killed, the runner is ended",
+      "why": "complete, not clean: an attempt of the subtree was stopped, ended elsewhere or lost a call; the runner is ended",
       "sender": "runner",
       "line": "{\"v\":1,\"type\":\"complete\",\"execution_id\":\"exec_01a09fee-07cc-791f-a598-e7f90608c9e2\",\"clean\":false}",
       "message": {

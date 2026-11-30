@@ -797,7 +797,8 @@ defmodule PrismWeb.SchedulesLiveTest do
                  "name" => gone.id,
                  "cron_expression" => "0 0 1 1 *",
                  "reference" => params["reference"],
-                 "profile_id" => params["profile_id"]
+                 "profile_id" => params["profile_id"],
+                 "input" => %{"function" => "api#run", "args" => %{"trap" => false}}
                })
 
       assert said =~ "may not begin with sched_ or feed_"

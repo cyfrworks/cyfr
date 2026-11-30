@@ -333,7 +333,20 @@ defmodule Cyfr.Test.ScriptedWorkerTest do
 
     assert id in ScriptedWorker.kills()
     assert %{status: "cancelled"} = Arca.Repo.get(Arca.Schemas.Execution, id)
-    assert Attempt.whereis(id) == nil
+
+    # The cancel answers the waiter as the row stands; the attempt stops
+    # at the worker service's report of its runner's end, which may land
+    # after that answer (`Opus.Attempt`), and its registry entry outlives
+    # it until the registry hears of its exit.
+    case Attempt.whereis(id) do
+      nil ->
+        :ok
+
+      attempt ->
+        ref = Process.monitor(attempt)
+        assert_receive {:DOWN, ^ref, :process, ^attempt, _reason}
+    end
+
     assert {:ok, %{attempts: []}} = ScriptedWorker.status()
   end
 

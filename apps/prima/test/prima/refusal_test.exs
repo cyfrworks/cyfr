@@ -608,7 +608,6 @@ defmodule Prima.RefusalTest do
   # What a guest error's type reads as.
   @guest_types %{
     "invalid_request" => :invalid_argument,
-    "invalid_json" => :invalid_argument,
     "tool_denied" => :forbidden,
     "action_denied" => :forbidden,
     "storage_path_denied" => :forbidden,
@@ -621,11 +620,7 @@ defmodule Prima.RefusalTest do
     "timeout" => :timeout,
     "storage_error" => :internal,
     "encoding_error" => :internal,
-    "spawn_failed" => :internal,
     "dispatch_error" => :internal,
-    "unknown" => :internal,
-    "task_failed" => :internal,
-    "cancel_failed" => :internal,
     "destination_mismatch" => :forbidden,
     "scope_not_attenuable" => :forbidden,
     "disclosure_refused" => :forbidden,
