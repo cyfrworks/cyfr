@@ -185,7 +185,12 @@ def bounds_each_program(stack):
            and client.resumed is False, "the next call starts the program again under a new process, initialized afresh", again)
     expect(c.program(HOG)["status"] == "running", "the program runs again")
     expect(cgroup_limit(stack, restarted["pid"])[1] == str(BOUND), "the restarted process is bounded again")
-    leftover = [p for p in stack.under_uid(hog["uid"]) if hog["uid"] != again["uid"] or p["pid"] == hogged["pid"]]
+    # One reading of the process table holds both: the restarted process listed under its uid, so an absence in it
+    # is one it could show, and the leftover of the killed process's uid.
+    listed = stack.processes()
+    expect(any(p["pid"] == restarted["pid"] and again["uid"] in p["uids"] for p in listed),
+           "the restarted process is listed under its uid", listed)
+    leftover = [p for p in listed if hog["uid"] in p["uids"] and (hog["uid"] != again["uid"] or p["pid"] == hogged["pid"])]
     expect(not leftover, "nothing of the killed process's uid outlives it but what the restart started", leftover)
 
     expect(c.tool(SIBLING, "probe__whoami")["pid"] == sibling["pid"], "the sibling runs on untouched")
@@ -259,6 +264,8 @@ class Answering(threading.Thread):
                 self.asked += 1
             except OSError as error:
                 self.failures.append(("unanswered", repr(error)))
+            except Exception as error:  # an answer of another shape is kept, never a thread that ends unseen
+                self.failures.append(("raised", repr(error)))
             self.stopped.wait(0.2)
 
 

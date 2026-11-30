@@ -244,7 +244,7 @@ class Stack(imagesuite.Stack):
         """Every process in the container as pid, uids, effective capabilities and command line."""
         script = r"""
           for d in /proc/[0-9]*; do
-            s="$(cat "$d/status" 2>/dev/null)" || continue
+            s="$(cat "$d/status" 2>/dev/null)" || { [ -e "$d" ] && echo "${d#/proc/}|unread||"; continue; }
             uids="$(printf '%s\n' "$s" | awk '/^Uid:/ {print $2","$3","$4","$5}')"
             eff="$(printf '%s\n' "$s" | awk '/^CapEff:/ {print $2}')"
             cmd="$(tr '\0\n|' '   ' < "$d/cmdline" 2>/dev/null)"
@@ -255,7 +255,9 @@ class Stack(imagesuite.Stack):
             if line.count("|") < 3:
                 continue
             pid, uids, eff, cmd = line.split("|", 3)
-            if uids and pid.isdigit():
+            if pid.isdigit():
+                # A process still there whose status did not read is no process to drop: its uids are required.
+                required(uids, r"[0-9]+(,[0-9]+){3}", f"process {pid}'s uids")
                 out.append({"pid": int(pid), "uids": [int(u) for u in uids.split(",")], "cap_eff": eff, "cmd": cmd.strip()})
         return out
 
