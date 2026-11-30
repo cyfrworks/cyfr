@@ -21,7 +21,6 @@ defmodule PrismWeb.SignInTraceTest do
 
   @moduletag timeout: 240_000
 
-  alias Cyfr.Test.SeedBundle
   alias Sanctum.Tenancy.Athanors
   alias Sanctum.Test.DirectoryServer
 
@@ -32,7 +31,7 @@ defmodule PrismWeb.SignInTraceTest do
     seed_dir = Path.join(test_dir, "seed")
     on_exit(fn -> File.rm_rf!(test_dir) end)
     File.mkdir_p!(seed_dir)
-    File.cp_r!(Path.join(@repo_root, "seed/components"), Path.join(seed_dir, "components"))
+    File.cp_r!(Path.join(@repo_root, "seed/entries"), Path.join(seed_dir, "entries"))
     File.cp_r!(Path.join(@repo_root, "seed/aqua"), Path.join(seed_dir, "aqua"))
 
     # The storage roots are the persistence layer's; the directory is the
@@ -127,10 +126,11 @@ defmodule PrismWeb.SignInTraceTest do
     # What the fill laid down: the shipped bundle, from the seed alone.
     reader = Sanctum.Context.internal(athanor_id: athanor_id, scope: :athanor)
 
-    for unit <- SeedBundle.model_chat_units() do
+    # Aqua's brains, the two seeded model reagents.
+    for name <- ~w(openai openrouter) do
       assert {:ok, %{publisher: "local"}} =
-               Compendium.Registry.get_latest(reader, unit.name, "local", "catalyst"),
-             "#{unit.ref} is not registered after the fill"
+               Compendium.Registry.get_latest(reader, name, "local", "r"),
+             "r:local.#{name} is not registered after the fill"
     end
 
     assert {:ok, [_profile]} =
