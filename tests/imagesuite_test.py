@@ -595,6 +595,16 @@ class ObservationAnswers(unittest.TestCase):
     def test_a_successful_call_lists_its_output(self):
         self.assertEqual(imagesuite.listing(subprocess.CompletedProcess([], 0, "a\n", ""), "the listing"), "a\n")
 
+    def test_a_required_reading_is_a_successful_commands_output_of_the_facts_shape(self):
+        self.assertEqual(imagesuite.required(self.probe(0, "user:[31]\n"), r"user:\[([0-9]+)\]", "the namespace").group(1),
+                         "31")
+        self.assertEqual(imagesuite.required("max", r"max|[0-9]+", "the limit").group(0), "max")
+        for reading in (self.probe(1, "user:[31]\n"), self.probe(0, ""), "", None, "user:", "net:[31]"):
+            with self.subTest(reading=reading):
+                with self.assertRaises(SystemExit) as failed:
+                    imagesuite.required(reading, r"user:\[[0-9]+\]", "the namespace")
+                self.assertIn("the namespace was not read", str(failed.exception.code))
+
     def test_a_role_is_killed_only_when_listed_and_its_kill_must_be_delivered(self):
         class Container:
             def __init__(self, returncode):

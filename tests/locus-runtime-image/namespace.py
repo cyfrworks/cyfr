@@ -1061,7 +1061,9 @@ def test_measure(image):
 
 
 def runner_facts(stack, runner):
-    """What /proc says of a runner, read by the observer."""
+    """What /proc says of a runner, read by the observer. The identities and descriptors the proofs compare with
+    the service's are required readings (`imagesuite.required`): a readlink that fails prints nothing inside its
+    `$(...)`, which would compare as a namespace or a target of its own."""
     pid = runner["pid"]
     script = (f"echo uid_map=$(cat /proc/{pid}/uid_map); echo gid_map=$(cat /proc/{pid}/gid_map); "
               f"echo setgroups=$(cat /proc/{pid}/setgroups); echo cgroup=$(cat /proc/{pid}/cgroup); "
@@ -1079,6 +1081,10 @@ def runner_facts(stack, runner):
             facts["fds"][int(number)] = target
         else:
             facts[key] = " ".join(value.split())
+    for ns in ("net", "user", "ipc"):
+        imagesuite.required(facts.get(ns), rf"{ns}:\[[0-9]+\]", f"runner uid {runner['uid']}'s {ns} namespace")
+    for number, target in facts["fds"].items():
+        imagesuite.required(target, r"\S+", f"the target of runner uid {runner['uid']}'s descriptor {number}")
     return facts
 
 
@@ -1092,13 +1098,17 @@ def service_filters(stack):
 
 
 def service_namespaces(stack):
+    """The runtime role's network, user and IPC namespaces and its keeper channel (its descriptor 3), a required
+    reading: one readlink of the four links, which must succeed and print each in its shape."""
     role = stack.service_pid()
     # Read by the observer (`Stack.observe`): the role's uid outside its own
     # user namespace reads none of its links, and the container's root
     # holds no capability to.
-    out = stack.observe(f"readlink /proc/{role}/ns/net; readlink /proc/{role}/ns/user; readlink /proc/{role}/ns/ipc; "
-                     f"readlink /proc/{role}/fd/3").stdout.split()
-    return {"net": out[0], "user": out[1], "ipc": out[2], "channel": out[3]} if len(out) == 4 else None
+    read = imagesuite.required(
+        stack.observe(f"readlink /proc/{role}/ns/net /proc/{role}/ns/user /proc/{role}/ns/ipc /proc/{role}/fd/3"),
+        r"(net:\[[0-9]+\])\s+(user:\[[0-9]+\])\s+(ipc:\[[0-9]+\])\s+(socket:\[[0-9]+\])",
+        f"the runtime role {role}'s namespaces and keeper channel")
+    return dict(zip(("net", "user", "ipc", "channel"), read.groups()))
 
 
 def assert_isolated(stack, runner, label):
@@ -1118,6 +1128,13 @@ def assert_isolated(stack, runner, label):
     return facts
 
 
+def runners_seen(stack, label):
+    """The runners listed now, one at least: a step that examines runners holds only when it examined one."""
+    runners = stack.runner_processes()
+    expect(runners != [], f"{label}: a runner is listed to examine", runners)
+    return runners
+
+
 def test_spawn(stack):
     runners = stack.runner_processes()
     expect(len(runners) == imagesuite.FLOOR_RUNNERS and all(POOL_FIRST <= r["uid"] <= POOL_LAST for r in runners),
@@ -1127,7 +1144,7 @@ def test_spawn(stack):
 
 
 def test_cgroup(stack):
-    for runner in stack.runner_processes():
+    for runner in runners_seen(stack, "cgroup"):
         facts = runner_facts(stack, runner)
         cgroup = imagesuite.work_group(ROLE).removeprefix(imagesuite.CGROUP)
         expect(facts.get("cgroup") == f"0::{cgroup}/keeper-{runner['uid']}/bound",
@@ -1136,8 +1153,7 @@ def test_cgroup(stack):
 
 def test_network(stack):
     own = service_namespaces(stack)
-    expect(own is not None, "the service's namespaces are read", own)
-    for runner in stack.runner_processes():
+    for runner in runners_seen(stack, "network"):
         facts = runner_facts(stack, runner)
         expect(facts.get("net") and facts.get("net") != own["net"] and facts.get("user") != own["user"]
                and facts.get("ipc") and facts.get("ipc") != own["ipc"],
@@ -1149,7 +1165,7 @@ def test_network(stack):
 
 def test_descriptors(stack):
     own = service_namespaces(stack)
-    for runner in stack.runner_processes():
+    for runner in runners_seen(stack, "descriptors"):
         fds = runner_facts(stack, runner)["fds"]
         expect(all(fds.get(n, "").startswith("pipe:") for n in (0, 1, 2)) and fds.get(3, "").startswith("socket:")
                and fds.get(4, "").startswith("socket:") and fds[4] != fds[3],
@@ -1222,7 +1238,7 @@ def test_restart(stack):
            "restart: the runtime role killed starts again alone, in the same container", stack.container_state())
     stack.wait_listener()
     stack.wait_pool(timeout=BOOT_S)
-    for runner in stack.runner_processes():
+    for runner in runners_seen(stack, "role restart"):
         assert_isolated(stack, runner, "role restart")
     run("docker", "restart", stack.container)
     stack.wait_listener()
@@ -1231,7 +1247,7 @@ def test_restart(stack):
     expect(not unavailable, "restart: the restarted keeper enforces memory bounds in the reused cgroup "
            "(a refusal names every pid its drain could not move and the write's error)", "\n".join(unavailable))
     stack.wait_pool(timeout=BOOT_S)
-    for runner in stack.runner_processes():
+    for runner in runners_seen(stack, "restart"):
         assert_isolated(stack, runner, "restart")
 
 

@@ -64,5 +64,46 @@ class Apart(unittest.TestCase):
         self.assertIn("the namespaces of 41 exited 1", str(failed.exception.code))
 
 
+class Bounds:
+    """A container whose role processes `PIDS` run in their leaves, every read of a limit answered by the shell
+    functions the second review's stand-in gave: `memory` is what memory.max reads (None: it fails at every
+    level), and the hierarchy's root holds no limit files."""
+
+    def __init__(self, memory="max"):
+        self.memory = memory
+
+    def exec(self, command):
+        name = next(name for name, pid in PIDS.items() if f"/proc/{pid}/" in command)
+        leaf = roles.imagesuite.service_leaf(roles.ROLES[name]).removeprefix(roles.imagesuite.CGROUP)
+        memory = "return 1" if self.memory is None else f"echo {self.memory}"
+        prelude = f"""
+sed() {{ echo '{leaf}'; }}
+cat() {{ case "$1" in
+    /sys/fs/cgroup/memory.max|/sys/fs/cgroup/memory.swap.max|/sys/fs/cgroup/cpu.max) return 1;;
+    */memory.max) {memory};;
+    */memory.swap.max) echo 0;;
+    */cpu.max) echo '{roles.BOUNDS[name][2]}';;
+    *) return 1;;
+esac; }}
+"""
+        # The root's files are absent here, as at the hierarchy's root: `[ -e ]` is the shell's own.
+        command = command.replace('[ ! -e "$d/$f" ]', '[ "$d" = /sys/fs/cgroup ]')
+        return subprocess.run(["sh", "-c", prelude + command], capture_output=True, text=True)
+
+
+class RoleBounds(unittest.TestCase):
+    def test_limits_read_in_every_group_and_none_at_the_root_pass(self):
+        roles.test_bounds(Bounds(), PIDS)
+
+    def test_a_memory_limit_that_did_not_read_fails_where_it_once_read_as_unlimited(self):
+        with self.assertRaises(SystemExit) as failed:
+            roles.test_bounds(Bounds(memory=None), PIDS)
+        self.assertIn("memory.max of runtime's group 0 above its own was not read", str(failed.exception.code))
+
+    def test_a_limit_read_elsewhere_than_its_shape_fails(self):
+        with self.assertRaises(SystemExit):
+            roles.test_bounds(Bounds(memory="a lot"), PIDS)
+
+
 if __name__ == "__main__":
     unittest.main()

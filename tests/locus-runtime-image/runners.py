@@ -145,7 +145,7 @@ from stack import (  # noqa: E402
     KEEPER_CAPS, POOL_FIRST, POOL_LAST, RELEASE, ROLE, ROOT, SERVICE, SERVICE_UID, SERVICE_USER, Stack, StatusSampler, expect, run,
     runtime_role, wait_until,
 )
-from imagesuite import FLOOR_RUNNERS, kill_role, read_output, run_name  # noqa: E402
+from imagesuite import FLOOR_RUNNERS, kill_role, read_output, required, run_name  # noqa: E402
 
 FIXTURES = {
     "spin": os.path.join(ROOT, "tests", "wasm", "spin.wasm"),
@@ -559,7 +559,11 @@ def dial(stack, pid, target):
     `unreachable`, `refused`, `connected` or `timeout`, and what curl said.
     A runner's namespace is entered from a privileged container of the
     image sharing the service container's processes: the service's own
-    seccomp profile denies setns, even to the observer."""
+    seccomp profile denies setns, even to the observer. It is a required
+    reading (`imagesuite.required`): curl ran and tried the address, and
+    met one of the four, a timeout by curl's own status for it (28);
+    anything else, an observer that could not enter the namespace among
+    it, fails the proof."""
     if pid:
         ran = run("docker", "run", "--rm", *run_name(f"{stack.project}-nsenter-{secrets.token_hex(4)}"),
                   "--privileged", "--pid", f"container:{stack.container}",
@@ -568,13 +572,20 @@ def dial(stack, pid, target):
     else:
         ran = stack.observe(f"curl -sv --max-time 3 http://{target}/ 2>&1")
     out = ran.stdout + ran.stderr
-    if "Network is unreachable" in out or "No route to host" in out:
-        return "unreachable", out
-    if "Connection refused" in out:
-        return "refused", out
-    if "Connected to" in out:
-        return "connected", out
-    return "timeout", out
+    if "Trying " not in out:
+        met = ""
+    elif "Network is unreachable" in out or "No route to host" in out:
+        met = "unreachable"
+    elif "Connection refused" in out:
+        met = "refused"
+    elif "Connected to" in out:
+        met = "connected"
+    else:
+        met = "timeout" if ran.returncode == 28 else ""
+    where = f"runner {pid}'s namespace" if pid else "the container's own"
+    required(met, "unreachable|refused|connected|timeout",
+             f"what a connect to {target} from {where} met (status {ran.returncode}: {out.strip()[-300:]!r})")
+    return met, out
 
 
 def test_runner_has_no_route(stack, plane):
@@ -592,7 +603,9 @@ def test_runner_has_no_route(stack, plane):
     expect(service is not None, "the runtime role's process is listed, to dial from its namespace", stack.processes())
     own, said = dial(stack, service, f"{gateway}:9")
     expect(own != "unreachable", f"from the runtime role's own namespace {gateway} has a route ({own})", said)
-    for runner in stack.runner_processes():
+    runners = stack.runner_processes()
+    expect(runners != [], "a runner is listed, to dial from its namespace", runners)
+    for runner in runners:
         for target in (f"{gateway}:9", "127.0.0.1:9", f"{gateway}:{plane.port}"):
             met, said = dial(stack, runner["pid"], target)
             expect(met == "unreachable", f"from runner uid {runner['uid']}'s namespace a connect to {target} fails: no route ({met})", said)

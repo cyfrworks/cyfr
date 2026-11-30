@@ -115,11 +115,76 @@ class RunnerFacts(unittest.TestCase):
         with self.assertRaises(SystemExit):
             namespace.runner_facts(self.observed(1, ""), {"pid": 4242, "uid": UID})
 
+    IDENTITIES = "net=net:[21]\nuser=user:[31]\nipc=ipc:[41]\n"
+
     def test_the_facts_that_were_read_are_the_control(self):
-        facts = namespace.runner_facts(self.observed(0, f"uid_map={UID} {UID} 1\nfd=3 socket:[9]\n"),
+        facts = namespace.runner_facts(self.observed(0, f"uid_map={UID} {UID} 1\n{self.IDENTITIES}fd=3 socket:[9]\n"),
                                        {"pid": 4242, "uid": UID})
         self.assertEqual(facts["uid_map"], f"{UID} {UID} 1")
-        self.assertEqual(facts["fds"], {3: "socket:[9]"})
+        self.assertEqual((facts["user"], facts["fds"]), ("user:[31]", {3: "socket:[9]"}))
+
+    def test_an_identity_or_a_descriptor_target_that_did_not_read_fails_naming_it(self):
+        for output, unread in ((self.IDENTITIES.replace("user:[31]", ""), "user namespace"),
+                               (self.IDENTITIES.replace("net=net:[21]\n", ""), "net namespace"),
+                               (self.IDENTITIES + "fd=3 socket:[9]\nfd=5 \n", "descriptor 5 was not read")):
+            with self.subTest(unread=unread):
+                with self.assertRaises(SystemExit) as failed:
+                    namespace.runner_facts(self.observed(0, output), {"pid": 4242, "uid": UID})
+                self.assertIn(unread, str(failed.exception.code))
+
+
+class RunnerSteps(unittest.TestCase):
+    """The network, descriptor and cgroup steps compare a runner's identities with the role's, as the observer read
+    them (the second review's stand-in): each holds only on readings that were read, and on a runner it examined."""
+
+    SERVICE = "net:[20]\nuser:[30]\nipc:[40]\nsocket:[50]\n"
+    RUNNER = ("net=net:[21]\nuser=user:[31]\nipc=ipc:[41]\ninterfaces=lo\nroutes=0\nfd=0 pipe:[10]\nfd=1 pipe:[11]\n"
+              "fd=2 pipe:[12]\nfd=3 socket:[13]\nfd=4 socket:[14]\ncgroup=0::" +
+              imagesuite.work_group(namespace.ROLE).removeprefix(imagesuite.CGROUP) + f"/keeper-{UID}/bound\n")
+
+    class Observer:
+        def __init__(self, service, runner, runners=True, status=0):
+            self.service, self.runner, self.listed, self.status = service, runner, runners, status
+
+        def service_pid(self):
+            return 123
+
+        def runner_processes(self):
+            return [{"pid": 234, "uid": UID}] if self.listed else []
+
+        def observe(self, command):
+            if command.startswith("readlink /proc/123/"):
+                return subprocess.CompletedProcess([], self.status, self.service, "")
+            return subprocess.CompletedProcess([], 0, self.runner, "")
+
+    def test_every_step_passes_on_readings_that_were_read(self):
+        for step in (namespace.test_network, namespace.test_descriptors, namespace.test_cgroup):
+            with self.subTest(step=step.__name__):
+                step(self.Observer(self.SERVICE, self.RUNNER))
+
+    def test_an_unread_runner_user_namespace_fails_the_network_step(self):
+        with self.assertRaises(SystemExit) as failed:
+            namespace.test_network(self.Observer(self.SERVICE, self.RUNNER.replace("user=user:[31]", "user=")))
+        self.assertIn("user namespace was not read", str(failed.exception.code))
+
+    def test_a_descriptor_whose_target_did_not_read_fails_the_descriptor_step(self):
+        with self.assertRaises(SystemExit) as failed:
+            namespace.test_descriptors(self.Observer(self.SERVICE, self.RUNNER + "fd=5 \n"))
+        self.assertIn("descriptor 5 was not read", str(failed.exception.code))
+
+    def test_the_roles_links_that_did_not_read_fail(self):
+        for service, status in ((self.SERVICE.replace("user:[30]\n", ""), 0), (self.SERVICE, 1)):
+            with self.subTest(status=status):
+                with self.assertRaises(SystemExit) as failed:
+                    namespace.test_network(self.Observer(service, self.RUNNER, status=status))
+                self.assertIn("namespaces and keeper channel was not read", str(failed.exception.code))
+
+    def test_a_step_with_no_runner_listed_fails(self):
+        for step in (namespace.test_network, namespace.test_descriptors, namespace.test_cgroup):
+            with self.subTest(step=step.__name__):
+                with self.assertRaises(SystemExit) as failed:
+                    step(self.Observer(self.SERVICE, self.RUNNER, runners=False))
+                self.assertIn("a runner is listed to examine", str(failed.exception.code))
 
 
 SPAWN_ID = "ab" * 16

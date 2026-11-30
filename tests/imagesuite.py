@@ -341,6 +341,23 @@ def listing(done, what):
     sys.exit(f"FAIL: {what} exited {done.returncode}\n{done.stderr.strip()}")
 
 
+def required(reading, shape, what):
+    """A fact a proof compares or counts, as it was read: `reading` is a command's result, which must have exited
+    0, or text a successful command printed, and the whole of it, stripped, has the fact's shape (`shape`, a regular
+    expression). Anything else fails the proof naming what was not read, so no proof passes on a fact it could not
+    read: an empty value is not a namespace of its own, and a failed read is not the limit a fallback would give.
+    Answers the match."""
+    if isinstance(reading, subprocess.CompletedProcess):
+        if reading.returncode != 0:
+            sys.exit(f"FAIL: {what} was not read: its command exited {reading.returncode}\n{reading.stderr.strip()}")
+        reading = reading.stdout
+    text = "" if reading is None else str(reading).strip()
+    match = re.fullmatch(shape, text)
+    if match is None:
+        sys.exit(f"FAIL: {what} was not read: {text[:300]!r} is not of the shape {shape}")
+    return match
+
+
 def read_word(done, words, what):
     """The word a probe printed in a successful exec, which must be one of `words`; anything else fails.
 

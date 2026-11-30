@@ -270,9 +270,9 @@ def effective_bounds(chain):
     """A process's bounds from its group's chain, its own group first: each memory file's least value and the
     processors' least share, as the kernel holds the process to them, in cgroup v2's own words."""
     def least(file):
-        values = [int(entry[file]) for entry in chain if entry.get(file, "max") != "max"]
+        values = [int(entry[file]) for entry in chain if entry[file] not in ("max", "root")]
         return str(min(values)) if values else "max"
-    cpus = [entry["cpu.max"] for entry in chain if not entry.get("cpu.max", "max").startswith("max")]
+    cpus = [entry["cpu.max"] for entry in chain if not entry["cpu.max"].startswith(("max", "root"))]
     cpu = min(cpus, key=lambda v: int(v.split()[0]) / int(v.split()[1])) if cpus else "max 100000"
     return [least("memory.max"), least("memory.swap.max"), cpu]
 
@@ -284,12 +284,21 @@ def test_bounds(stack, pids):
     files = ("memory.max", "memory.swap.max", "cpu.max")
     for name, want in BOUNDS.items():
         # Its own group, then each group up to the container's, at most eight.
+        # The hierarchy's root holds no limit files, which reads as `root`; in every other group a limit is a
+        # required reading, so a file that does not read is `unread` and fails, never the unlimited it expects.
         script = (f"g=$(sed -n 's/^0:://p' /proc/{pids[name]}/cgroup); echo \"$g\"; d=/sys/fs/cgroup${{g%/}}\n"
                   "for _ in 1 2 3 4 5 6 7 8; do for f in " + " ".join(files) + "; do\n"
-                  "  printf '%s=%s;' \"$f\" \"$(cat \"$d/$f\" 2>/dev/null || echo max)\"; done; echo\n"
+                  "  if [ \"$d\" = /sys/fs/cgroup ] && [ ! -e \"$d/$f\" ]; then v=root\n"
+                  "  else v=$(cat \"$d/$f\" 2>/dev/null) || v=unread; fi\n"
+                  "  printf '%s=%s;' \"$f\" \"$v\"; done; echo\n"
                   "  [ \"$d\" = /sys/fs/cgroup ] && break; d=$(dirname \"$d\"); done")
         lines = imagesuite.read_output(stack.exec(script), f"{name}'s process's groups").strip().split("\n")
         group, chain = lines[0], [dict(kv.split("=", 1) for kv in line.strip(";").split(";")) for line in lines[1:]]
+        for depth, entry in enumerate(chain):
+            root = depth == len(chain) - 1
+            for file in files:
+                limit = (r"max [0-9]+|[0-9]+ [0-9]+" if file == "cpu.max" else r"max|[0-9]+") + ("|root" if root else "")
+                imagesuite.required(entry.get(file), limit, f"{file} of {name}'s group {depth} above its own")
         leaf = imagesuite.service_leaf(ROLES[name]).removeprefix(imagesuite.CGROUP)
         expect(group == leaf, f"the {name} role's process runs in the {name} role's leaf, {leaf}", group)
         expect(effective_bounds(chain) == list(want),
