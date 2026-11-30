@@ -583,6 +583,9 @@ defmodule Cyfr.CrossLanguageDriftTest do
        ~w(chains directory entries identifiers keys kinds kits max_entry_bytes max_keys max_recovery prefix protocol user_ids webauthn)},
       {"tests/registry-stand-in/standin_test.py", ~w(chains directory entries)}
     ],
+    "json_form.json" => [
+      {"apps/prima/test/prima/json_form_test.exs", ~w(types functions mismatches schemas)}
+    ],
     "keeper_protocol.json" => [
       {"apps/codex/cmd/snapshot_homes_test.go", ~w(athanor_ids)},
       {"apps/cyfr/test/compendium/packs_test.exs", ~w(pack_bounds pack_archive pack_paths)},
