@@ -3,76 +3,77 @@
 
 # chat-fixture
 
-A `model/chat@1` catalyst (`cyfr:catalyst` world) whose `chat` plays the
-script its request carries and answers what it was given, so a test drives
-everything the contract lets a model catalyst emit and answer through the
+A reagent exporting `model:chat/chat@1.0.0`, the model reagents' own
+interface (`wit/chat.wit`, a copy of the openai entry's), whose `chat`
+plays the script its request carries and reports what it was given, so a
+test drives everything a model reagent can emit and answer through the
 real engine, the wire and a turn. It holds no test logic: the events, the
-answer, a refusal, a trap, a wait and the one request a step may make are
+answer, a decline, a trap, a wait and the one request a step may make are
 all the script's. Nothing is dialled but that request. It is test support
-and never seed media; `Cyfr.Test.ChatFixture` lays it as
-`catalyst:local.chat-fixture:0.1.0` with an `api_key` need whose field is
-`FIXTURE_API_KEY`, in one of two modes the test names: `disclosed`, where
-the need declares no attach rule and the fixture reads the key bound to it,
-or `attach`, where the need attaches the key as `x-api-key` to a loopback
-upstream the helper owns, and the fixture never reads it.
+and never seed media. `Cyfr.Test.ChatFixture` lays it as `r:local.openai`
+at a test version, since Aqua's brains are a fixed list of names, with an
+`api_key` need whose field is `FIXTURE_API_KEY`, in one of two modes the
+test names: `disclosed`, where the need declares no attach rule and the
+fixture reads the key bound to it, or `attach`, where the need attaches
+the key as `x-api-key` to a loopback upstream the helper owns, and the
+fixture never reads it.
 
-```jsonc
-{"operation": "describe", "params": {}}              // capabilities
-{"operation": "describe", "params": {"model": "…"}}  // + a 1,000,000-token window
-{"operation": "models",   "params": {}}
-{"operation": "chat",     "params": {…}}             // reads FIXTURE_API_KEY, or makes
-                                                     // the step's attached request,
-                                                     // then plays the script
-```
+`describe` answers what it can do, and a 1,000,000-token window for any
+model named; `models` lists `chat-fixture`. Neither reads a key.
 
 ## The script
 
 The script is a JSON object in a fenced block, opened by
-`` ```chat-fixture `` and closed by `` ``` ``, in the text of a `user`
-message of the request: a person's own line, which is what a turn sends a
-catalyst. The last block of the last `user` message that carries one is the
-script (a turn that left the model nothing to read is followed by the
-person's next line in the same `user` message), and the step played is
+`` ```chat-fixture `` and closed by `` ``` ``, in a `text` block of a
+`user` message of the request: a person's own line, which is what a turn
+sends a brain. The last block of the last `user` message that carries one
+is the script (a turn that left the model nothing to read is followed by
+the person's next line in the same `user` message), and the step played is
 `steps[n]` where `n` is how many `assistant` messages follow that message,
 so each `chat` of a turn plays the next step with nothing kept between
-calls. A request with no script plays a greeting: two
-`text.delta`, `usage`, `stop`, and one text block. A script that is not
-JSON, or that has no step `n`, is refused as `invalid_request`.
+calls. A request with no script plays a greeting: two `text.delta`,
+`usage`, `stop`, and one text block. A script that is not JSON, that has
+no step `n`, or whose answer or decline is not in its type's JSON form, is
+declined `invalid-request`.
 
 ```jsonc
 {"steps": [
   {
-    "attached_request": {           // first, through cyfr:http/fetch, on the
+    "attached_request": {           // first, through cyfr:host/http, on the
       "method": "POST",             // connection `api_key` (unless it names
       "url": "http://127.0.0.1:…/v1/…", // its own); then the step plays on
       "headers": {"content-type": "application/json"},
       "body": "…"
     },
-    "emit": [                       // in order, through cyfr:emit/events
+    "emit": [                       // in order, through cyfr:host/events
       {"type": "text.delta", "text": "Looking."},
       {"type": "tool_call.start", "index": 0, "id": "c1", "name": "notes"},
       {"$repeat": 3, "event": {"type": "text.delta", "text": "."}}
     ],
-    "sleep_ms": 0,                  // then wait this long
+    "sleep_ms": 0,                  // then wait this long, through cyfr:host/clock
     "then": "trap",                 // then trap, answering nothing
-    "refuse": {"status": 502, "error": {"type": "…", "message": "…"}},
-                                    // or answer this envelope as it stands
-    "answer": {"content": [], "stop_reason": "tool_call", "usage": {}}
-                                    // or answer this as the envelope's data
+    "report": "answer",             // or answer the report as the answer's text
+    "decline": {"kind": "rate-limited", "message": "…", "provider": null},
+                                    // or decline, in `declined`'s JSON form
+    "answer": {"model": "…", "content": [{"text": "…"}], "stop-reason": "end-turn",
+               "usage": {"input-tokens": 1, "output-tokens": 2,
+                         "cache-read-tokens": 0, "cache-write-tokens": 0}}
+                                    // or answer this, in `response`'s JSON form
   }
 ]}
 ```
 
 A step with an `attached_request` plays in attach mode: CYFR attaches the
 key to the request, and the fixture reads no key, so the key words below
-play as nothing in that step. A host refusal of the request (its answer's
-`error`) ends the step as the chat's refusal, `{"status": 502, "error":
-{"type", "message"}}` with the host's type and message, and nothing
-emitted. A step without one reads `FIXTURE_API_KEY` first, as a catalyst
-holding a disclosed key does.
+play as nothing in that step. CYFR's error on the request ends the step as
+the chat's `declined`, `provider-error` with CYFR's sentence and, as the
+provider's account, the error's JSON form; nothing is emitted. A step
+without one reads `FIXTURE_API_KEY` first, as a reagent holding a
+disclosed key does, and is declined `secret-denied` when it cannot.
 
 An event is emitted as it stands: the fixture checks nothing about it.
-Three words are the fixture's own, in `emit`, `refuse` and `answer` alike:
+Three words are the fixture's own, in `emit`, `decline` and `answer`
+alike:
 
 | Word | Played as |
 |------|-----------|
@@ -84,43 +85,51 @@ so a script names the key without holding it, and an event past the size
 bound is made in the guest. An `emit` item `{"$repeat": n, "event": {…}}`
 emits the event `n` times.
 
-Every answer carries, beside the script's `answer`, what the fixture was
-given and what the host replied:
+## The report
+
+A step that answers or declines first emits its report as the last event
+on its run's stream:
 
 ```jsonc
-"fixture": {
+{
+  "type": "fixture.report",
   "step": 0,
-  "received": {…},                  // the request's params, whole
-  "emitted": [                      // one per emit item, in order
-    {"ok": true, "sequence": "1.1"},
+  "received": {…},                  // the request whole, in its JSON form
+  "emitted": [                      // one per emit item, in order: CYFR's
+    "ok",                           // answer in `result<_, error>`'s JSON form
+    {"err": {"refused": {"kind": "…", "message": "…", "remediation": null}}},
     {"repeat": 3, "accepted": 3, "refused": 0, "first_refusal": null}
   ],
-  "attached": {"status": 200, "headers": {…}, "body": "…"}
+  "attached": {"status": 200, "headers": [["content-type", "…"]], "body": "…"}
                                     // the attached request's answer, in
                                     // attach mode alone
 }
 ```
 
+A step whose events used up the run's emit budget could not emit it: a
+step with `"report": "answer"` answers the report, without its `type`, as
+its answer's one text block instead, and emits nothing more.
+
 ## Rebuilding
 
-The binary is checked in; rebuild whenever `src/lib.rs` or `Cargo.lock`
-changes, or the `catalyst` world it is built against (`wit/catalyst`,
-the canonical `Cargo.toml`, `Prima.CargoToml`), and record the digests the build prints below: the contract test
-holds `src/lib.rs`, `Cargo.lock` and `chat_fixture.wasm` to them, so a
-source change without a rebuild fails.
+The binary is checked in; rebuild whenever `src/lib.rs`, `Cargo.lock` or
+`wit/` changes, or the canonical `Cargo.toml` (`Prima.CargoToml`), and
+record the digests the build prints below: the contract test holds
+`src/lib.rs`, `Cargo.lock` and `chat_fixture.wasm` to them, so a source
+change without a rebuild fails.
 
 ```sh
 apps/cyfr/test/support/test_wasm/chat_fixture/build.sh          # build and write
 apps/cyfr/test/support/test_wasm/chat_fixture/build.sh --check  # build and compare
 ```
 
-`build.sh` lays the crate out in a scratch directory with the canonical `Cargo.toml` (`Prima.CargoToml.template()`) and the
-catalyst world's WIT (`wit/catalyst`), builds it `--locked` to `Cargo.lock`
-with `cargo build --release --target wasm32-wasip2`, and remaps
-the scratch directory and the Cargo home out of the paths rustc embeds, so
-the bytes carry nothing of where they were built. `build.sh` runs
-`apps/cyfr/test/support/test_wasm/build-fixture.sh`, the one pin of the
-toolchain (rustc and its `wasm32-wasip2` target), which
+`build.sh` lays the crate out in a scratch directory with the canonical
+`Cargo.toml` (`Prima.CargoToml.template()`) and the fixture's `wit/`,
+builds it `--locked` to `Cargo.lock` with `cargo build --release --target
+wasm32-wasip2`, and remaps the scratch directory and the Cargo home out of
+the paths rustc embeds, so the bytes carry nothing of where they were
+built. `build.sh` runs `apps/cyfr/test/support/test_wasm/build-fixture.sh`,
+the one pin of the toolchain (rustc and its `wasm32-wasip2` target), which
 refuses a missing or other one by name.
 
 It reads crates.io for the crates `Cargo.lock` names.
@@ -128,7 +137,7 @@ It reads crates.io for the crates `Cargo.lock` names.
 ## Digests
 
 ```
-src/lib.rs        sha256:b8b49768267900f2fb1e11654e68d71cfed0592b5a7dc5058be2fb9cf3c03298
-Cargo.lock        sha256:ffbbca29e41fa0f156304471e038055c13740c2e9b3d9dbdcded59be5d168054
-chat_fixture.wasm sha256:b298433dd46913695949d09b3281a75c77551338eb3bf1fdad8040e4b67ed58b
+src/lib.rs        sha256:86d93dba57175c3459e9b4fef49907a06416c1496fdb1c05b86e6eb200f20ace
+Cargo.lock        sha256:8a6984bd8f6bfad9816f252e4dc3271addfd00ced5e882469144f704473261ab
+chat_fixture.wasm sha256:39a7e9b30f29f7f44459d56da0b213ff704092e18d4b82314b1b1e1758cb8d9b
 ```
