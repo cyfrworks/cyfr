@@ -199,7 +199,7 @@ defmodule Prima.Refusal do
     :turn_over,
     :turn_exists,
     :stale,
-    :catalyst_pinned,
+    :brain_pinned,
     :not_proposed,
     :not_dispatched,
     :agent_moved,
@@ -212,7 +212,7 @@ defmodule Prima.Refusal do
   @turn_internal [:fence_required, :seq_conflict, :illegal_transition]
 
   @turn_not_found [
-    :catalyst_not_found,
+    :brain_not_found,
     :step_not_found,
     :thread_not_found,
     :turn_not_found
@@ -977,7 +977,7 @@ defmodule Prima.Refusal do
   # kind is a name, and carries what its sentence names.
   defp row({:harness, member, kind}) when is_binary(member), do: harness(member, kind)
 
-  # What the model's catalyst answered for a turn (`Aqua.Harness.Api`):
+  # What the model's brain answered for a turn (`Aqua.Harness.Api`):
   # the key it refused, or no answer at all; its own refusal is the
   # harness's (`{:harness, member, {:provider, type, text}}`).
   defp row({:model_key_refused, message}) when is_binary(message),
@@ -1133,37 +1133,23 @@ defmodule Prima.Refusal do
   defp row({:setup_required, :registry_binding}),
     do: {:setup_required, "The component has no registry binding; register it again."}
 
-  # A caller's asserted component type that is not the registry's: the
-  # registry decides, since the type selects the runtime's capabilities.
-  # The two types ride in the reason, not the sentence.
-  defp row({:component_type_mismatch, asserted, registered})
-       when is_atom(asserted) and is_atom(registered),
-       do:
-         {:invalid_argument, "The requested type does not match the component's registered type."}
-
-  # A component type outside the executable roster, from a caller or a row.
-  defp row(:invalid_component_type),
-    do:
-      {:invalid_argument,
-       "Invalid component type; it must be one of: " <>
-         Enum.join(Prima.ComponentRef.executable_types(), ", ") <> "."}
-
   # A component's stored bytes that do not hash to the digest its registry
   # row records: never run, and only registering it again repairs it.
   defp row({:corrupt, {:artifact, digest}}) when is_binary(digest),
     do: {:corrupt, "The component's bytes do not match their recorded digest; register it again."}
 
-  # A component that uses a WebAssembly feature the runtime refuses
+  # A reagent that uses a WebAssembly feature the runtime refuses
   # (`Prima.ComponentFeatures`), refused where it is published, registered
   # or built and again before it is compiled; which feature is the log
   # line's. The digest is the one `Prima.Digest.sha256/1` computed of its
-  # bytes, so nothing of the component is in the sentence.
-  defp row({:component_feature_refused, digest}) when is_binary(digest) do
+  # bytes, so nothing of the reagent is in the sentence.
+  defp row({:reagent_feature_refused, digest}) when is_binary(digest) do
     if component_digest?(digest),
       do:
         {:invalid_argument,
-         "The component #{digest} uses a WebAssembly feature this runtime does not admit: " <>
-           "component-model async, GC, exception handling or threads."}
+         "The reagent #{digest} uses a WebAssembly feature this runtime does not admit: " <>
+           "the component model's async extensions, GC, exception handling, threads " <>
+           "or 64-bit memories."}
   end
 
   # A component larger than a runner can fetch (`Prima.Wasm`), refused

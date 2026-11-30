@@ -248,7 +248,7 @@ defmodule Prima.Manifest.NeedsTest do
       end
 
       # A component-typed need still takes no hosts.
-      component = %{"type" => "catalyst:local.files", "reason" => "r"}
+      component = %{"type" => "r:local.files", "reason" => "r"}
       assert [%{hosts: []}] = Needs.from_manifest(manifest(component))
 
       assert {:not_a_credential, "api_key", ["hosts"]} =
@@ -334,7 +334,7 @@ defmodule Prima.Manifest.NeedsTest do
 
     test "a component-typed need takes none of the credential members" do
       for key <- ["attach", "hosts", "paths", "disclose"] do
-        entry = %{"type" => "catalyst:local.files", "reason" => "r", key => nil}
+        entry = %{"type" => "r:local.files", "reason" => "r", key => nil}
         assert {:not_a_credential, "api_key", [^key]} = refused(entry)
       end
     end

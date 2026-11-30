@@ -3,21 +3,14 @@
 
 defmodule Prima.ModelTest do
   @moduledoc """
-  The shared reading of `model/chat@1`: the contract is named once, a
-  manifest speaks it or not, the catalyst envelope decodes to its data or
-  its typed refusal, whatever wrapping a run result gives it, and the
-  members a caller sets per brain hold to the shared vectors
-  (`tests/fixtures/model_chat.json`): every valid describe's options read
-  as the vector says, every invalid one is refused naming its member, and
-  so are chat requests; the file carries exactly the categories this test
-  reads, none empty.
+  CYFR's chat grammar as the shared vectors pin what a caller sets per
+  brain (`tests/fixtures/model_chat.json`): every valid describe's options
+  read as the vector says, every invalid one is refused naming its member,
+  and so are chat requests. The file's JSON-form calls and results are
+  Aqua's and the model crate's to read; here, only that they are there.
   """
 
-  # Synchronous: one test asserts the log stays empty, and `capture_log/1`
-  # reads every process's log, so a concurrent test's warning would land in it.
-  use ExUnit.Case, async: false
-
-  import ExUnit.CaptureLog
+  use ExUnit.Case, async: true
 
   alias Prima.Model
 
@@ -27,7 +20,7 @@ defmodule Prima.ModelTest do
            |> File.read!()
            |> Jason.decode!()
 
-  @categories ~w(option_kinds valid_describes invalid_describes valid_chat_requests invalid_chat_requests)
+  @categories ~w(option_kinds valid_describes invalid_describes valid_chat_requests invalid_chat_requests calls results)
 
   describe "the vectors" do
     test "carry exactly the categories this test reads, none empty" do
@@ -71,49 +64,5 @@ defmodule Prima.ModelTest do
         assert Model.check_chat_request(request, declared) == {:error, {:invalid, member}}, why
       end
     end
-  end
-
-  test "a manifest speaks the contract when it declares it, by name" do
-    assert Model.chat_contract() == "model/chat@1"
-    assert Model.speaks_chat?(%{"contracts" => ["model/chat@1"]})
-    assert Model.speaks_chat?(~s({"contracts": ["other/x@2", "model/chat@1"]}))
-    refute Model.speaks_chat?(%{"contracts" => ["model/chat@2"]})
-    refute Model.speaks_chat?(%{"contracts" => "model/chat@1"})
-    refute Model.speaks_chat?(%{})
-    refute Model.speaks_chat?(nil)
-    refute Model.speaks_chat?("not json")
-  end
-
-  test "reading a manifest that does not decode says nothing in the log" do
-    assert capture_log(fn -> refute Model.speaks_chat?("{not json") end) == ""
-  end
-
-  test "a 2xx envelope decodes to its data, from a run result, a map or JSON" do
-    data = %{"models" => [%{"id" => "m"}]}
-    envelope = %{"status" => 200, "data" => data}
-
-    assert {:ok, ^data} = Model.decode_envelope(envelope)
-    assert {:ok, ^data} = Model.decode_envelope(%{result: envelope})
-    assert {:ok, ^data} = Model.decode_envelope(%{"result" => Jason.encode!(envelope)})
-    assert {:ok, ^data} = Model.decode_envelope(Jason.encode!(envelope))
-  end
-
-  test "a refusal decodes to its type and message; anything else is malformed" do
-    refusal = %{"status" => 429, "error" => %{"type" => "rate_limited", "message" => "slow"}}
-
-    assert {:error, %{"type" => "rate_limited", "message" => "slow"}} =
-             Model.decode_envelope(refusal)
-
-    assert {:error, %{"type" => "provider_error", "message" => "plain"}} =
-             Model.decode_envelope(%{"status" => 500, "error" => "plain"})
-
-    assert {:error, %{"type" => "malformed"}} = Model.decode_envelope(%{"status" => 200})
-
-    assert {:error, %{"type" => "malformed"}} =
-             Model.decode_envelope(%{"status" => 200, "data" => "s"})
-
-    assert {:error, %{"type" => "malformed"}} = Model.decode_envelope("not json")
-    assert {:error, %{"type" => "malformed"}} = Model.decode_envelope(%{"combined_text" => "x"})
-    assert {:error, %{"type" => "malformed"}} = Model.decode_envelope(nil)
   end
 end

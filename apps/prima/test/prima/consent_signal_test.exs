@@ -45,7 +45,7 @@ defmodule Prima.ConsentSignalTest do
 
   # A payload each tag accepts.
   defp payload(:confirmation_required), do: %{"id" => "confirmation-7f3a"}
-  defp payload(_tag), do: %{"node_ref" => "c:local.x:1.0.0"}
+  defp payload(_tag), do: %{"node_ref" => "r:local.x:1.0.0"}
 
   defp guarded?({tag, payload}) when ConsentSignal.is_signal(tag, payload), do: true
   defp guarded?(_term), do: false
@@ -131,12 +131,12 @@ defmodule Prima.ConsentSignalTest do
 
   test "the setup sentence names what the payload names" do
     assert ConsentSignal.message(
-             {:setup_required, %{"need" => "API_KEY", "node_ref" => "c:local.x:1.0.0"}}
+             {:setup_required, %{"need" => "API_KEY", "node_ref" => "r:local.x:1.0.0"}}
            ) =~ ~s(needs a vault entry for "API_KEY")
   end
 
   test "the consent sentence names its cause and the component, read from either key form" do
-    ref = "reagent:local.city-greeting"
+    ref = "r:local.city-greeting"
 
     for {cause, sentence} <- [
           {:no_grant, "Consent required: #{ref} has not been granted — grant it to run it"},

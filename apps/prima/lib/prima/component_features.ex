@@ -23,13 +23,12 @@ defmodule Prima.ComponentFeatures do
   ## Admission policy
 
   Wasmtime 51.0.0's defaults turn on `gc`, `gc-types`, `exceptions`,
-  `cm-async` and `threads`; the runner builds its engine without
-  Wasmtime's `gc`, `component-model-async` and `threads` features, which
-  leaves all five off, and turns GC, threads and the component model's
-  error context off by name besides, so none is on there. The other five
-  are a variant of one of those or build on it, and the engine leaves
-  them off, so refusing them here keeps the validator's answer and the
-  engine's the same. The advisories these refusals once answered
+  `cm-async` and `threads`. The runner builds its engine with Wasmtime's
+  `component-model-async` feature and names every switch: base async on,
+  its extensions off, and GC, threads, the component model's error
+  context and memory64 off. Each refused feature is off there, or a
+  variant of one that is or built on one, so refusing them here keeps the
+  validator's answer and the engine's the same. The advisories these refusals once answered
   (GHSA-32h6-97mm-8q3c, GHSA-cfhf-m2cr-62wj, GHSA-hw8m-q44c-ggrf) are
   fixed in that Wasmtime; what holds each refusal now is its own merit:
 
@@ -39,20 +38,20 @@ defmodule Prima.ComponentFeatures do
       heap's growth by its per-memory size on its own, so a run could
       hold a second allowance beside the linear memory that the
       runner's store bounds.
-    * The component-model async features (`cm-async` and the four that
-      build on it, `cm-async-stackful`, `cm-more-async-builtins`,
-      `cm-error-context`, `cm-threading`): no CYFR interface is async (a
-      run is one synchronous call of its `run` or `compute`, and every
-      host import answers synchronously), so they would give untrusted
-      code a surface no component needs, and the engine's most revised
-      one: Wasmtime published nine advisories against its callbacks,
-      streams, futures and event loop between 2026-10-02 and 2026-11-16,
-      most of them a host panic.
+    * The component model's async extensions (`cm-async-stackful`,
+      `cm-more-async-builtins`, `cm-error-context`, `cm-threading`), each
+      built on the base async a reagent's interfaces use, `cm-async`,
+      which is admitted: no reagent needs them, they would give untrusted
+      code a surface beside that base, and the engine builds none of
+      them.
     * Threads (`threads`: atomic instructions and shared memories): a
       run is one guest on one thread, which the runner gives no second
       thread, and an atomic wait on a shared memory parks the thread it
       runs on where the run's budget, an epoch deadline, cannot end it,
       which is what the runner exists to prevent.
+    * 64-bit memories (`memory64`): the validator's defaults admit them
+      and the engine turns them off by name, so refusing them here keeps
+      the two answers the same.
 
   Wide arithmetic (`wide-arithmetic`: `i64.add128`, `i64.sub128`,
   `i64.mul_wide_s`, `i64.mul_wide_u`) is admitted. The engine turns it on
@@ -88,10 +87,11 @@ defmodule Prima.ComponentFeatures do
   # wasmparser's names, as the pinned wasm-tools spells them, by the
   # family a refusal's log line names.
   @families [
-    async: ~w(cm-async cm-async-stackful cm-more-async-builtins cm-error-context cm-threading),
+    async: ~w(cm-async-stackful cm-more-async-builtins cm-error-context cm-threading),
     gc: ~w(gc gc-types),
     exceptions: ~w(exceptions legacy-exceptions),
-    threads: ~w(threads)
+    threads: ~w(threads),
+    memory64: ~w(memory64)
   ]
 
   @refused Enum.flat_map(@families, &elem(&1, 1))
@@ -104,7 +104,7 @@ defmodule Prima.ComponentFeatures do
 
   @typedoc "Why a component was refused, as `Prima.Refusal` classifies it."
   @type refusal ::
-          {:component_feature_refused, String.t()}
+          {:reagent_feature_refused, String.t()}
           | {:component_invalid, String.t()}
           | :component_validator_unavailable
 
@@ -218,7 +218,7 @@ defmodule Prima.ComponentFeatures do
                 "#{if family, do: "the #{family} feature", else: "a refused feature"}"
             )
 
-            {:error, {:component_feature_refused, digest}}
+            {:error, {:reagent_feature_refused, digest}}
 
           :invalid ->
             Logger.warning(

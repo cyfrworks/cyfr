@@ -6,7 +6,7 @@ defmodule Prima.Manifest.DependenciesTest do
 
   alias Prima.Manifest.Dependencies
 
-  @ref "catalyst:local.claude:0.1.0"
+  @ref "r:local.claude:0.1.0"
 
   test "a manifest with no block, or a block with no static list, declares none" do
     assert Dependencies.from_manifest(nil) == {:ok, []}
@@ -19,7 +19,7 @@ defmodule Prima.Manifest.DependenciesTest do
       "dependencies" => %{
         "static" => [
           @ref,
-          %{"ref" => "reagent:local.leaf", "optional" => true, "reason" => "why"}
+          %{"ref" => "r:local.leaf", "optional" => true, "reason" => "why"}
         ]
       }
     }
@@ -29,7 +29,7 @@ defmodule Prima.Manifest.DependenciesTest do
     assert %{dependency_ref: @ref, dep_type: "catalyst", dep_name: "claude", optional: false} =
              first
 
-    assert %{dependency_ref: "reagent:local.leaf", dep_version: nil, optional: true} = second
+    assert %{dependency_ref: "r:local.leaf", dep_version: nil, optional: true} = second
     assert second.reason == "why"
   end
 

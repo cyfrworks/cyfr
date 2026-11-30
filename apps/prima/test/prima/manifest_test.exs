@@ -69,7 +69,7 @@ defmodule Prima.ManifestTest do
                  "contracts" => ["model/chat@1"],
                  "caps" => %{"storage" => %{"paths" => ["data/"], "actions" => ["read"]}},
                  "tincture" => %{"connect" => ["api.example.com", "*.example.org"]},
-                 "dependencies" => %{"static" => ["catalyst:local.files"]}
+                 "dependencies" => %{"static" => ["r:local.files"]}
                })
 
       assert :ok = validate(nil)
@@ -103,14 +103,14 @@ defmodule Prima.ManifestTest do
                validate(%{"type" => "reagent", "agent" => %{}})
 
       assert {:error, {:invalid_manifest, [{:invalid_dependencies, _}]}} =
-               validate(%{"dependencies" => ["catalyst:local.files"]})
+               validate(%{"dependencies" => ["r:local.files"]})
     end
 
     test "a provides block is read, and refused as its owner spells it" do
       provides = %{
-        "dependencies" => %{"static" => ["catalyst:local.supabase"]},
+        "dependencies" => %{"static" => ["r:local.supabase"]},
         "provides" => %{
-          "catalyst:local.supabase" => %{
+          "r:local.supabase" => %{
             "database" => %{
               "destination" => %{"hosts" => ["abc.supabase.co"]},
               "values" => %{"anon_key" => "public"}
@@ -126,7 +126,7 @@ defmodule Prima.ManifestTest do
 
       # A malformed dependencies block is refused first, as its own.
       assert {:error, {:invalid_manifest, [{:invalid_dependencies, _}]}} =
-               validate(Map.put(provides, "dependencies", ["catalyst:local.supabase"]))
+               validate(Map.put(provides, "dependencies", ["r:local.supabase"]))
     end
 
     test "a need's hosts are refused outside the egress the manifest asks" do

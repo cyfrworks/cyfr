@@ -224,7 +224,7 @@ defmodule Prima.ComponentFeaturesTest do
       end
 
       assert Enum.sort(Map.keys(@vectors["sentences"])) ==
-               ["component_feature_refused", "component_invalid"]
+               ["reagent_feature_refused", "component_invalid"]
     end
 
     test "every case is what check/1 answers with the pinned validator" do
@@ -247,7 +247,7 @@ defmodule Prima.ComponentFeaturesTest do
 
     test "a refusal for a feature is logged naming the family of the feature its guest uses" do
       families =
-        for %{"outcome" => "component_feature_refused", "feature" => feature} = vector <-
+        for %{"outcome" => "reagent_feature_refused", "feature" => feature} = vector <-
               @vectors["cases"] do
           bytes = case_bytes(vector)
           digest = Prima.Digest.sha256(bytes)
@@ -258,7 +258,7 @@ defmodule Prima.ComponentFeaturesTest do
           log =
             capture_log(fn ->
               assert ComponentFeatures.check(bytes) ==
-                       {:error, {:component_feature_refused, digest}}
+                       {:error, {:reagent_feature_refused, digest}}
             end)
 
           assert log =~

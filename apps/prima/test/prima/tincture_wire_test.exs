@@ -64,6 +64,19 @@ defmodule Prima.TinctureWireTest do
     assert {:error, _} = TinctureWire.decode_request(:invoke, %{invoke | "v" => 2})
     assert {:error, _} = TinctureWire.decode_request(:invoke, Map.put(invoke, "credential", "x"))
     assert {:error, _} = TinctureWire.decode_request(:invoke, %{invoke | "ref" => "not a ref"})
+
+    assert {:error, _} =
+             TinctureWire.decode_request(:invoke, %{invoke | "ref" => "t:local.weather"})
+
+    assert {:error, _} =
+             TinctureWire.decode_request(:invoke, %{invoke | "function" => "forecast!"})
+
+    assert {:error, _} =
+             invoke
+             |> Map.delete("function")
+             |> Map.put("operation", "run")
+             |> then(&TinctureWire.decode_request(:invoke, &1))
+
     assert {:error, _} = TinctureWire.decode_request(:action, %{action | "operation" => "list"})
     assert {:error, _} = TinctureWire.decode_request(:action, %{action | "args" => [1]})
     assert {:error, _} = TinctureWire.decode_request(:action, "not an object")
@@ -372,7 +385,7 @@ defmodule Prima.TinctureWireTest do
     assert {:error, _} = TinctureWire.decode_shell_message(%{message | "args" => %{"x" => 1}})
     assert {:error, _} = TinctureWire.decode_shell_message(%{message | "v" => 2})
 
-    open = TinctureWire.shell_message(:open, "frm_01a09fee2e4f", %{"ref" => "c:local.x"})
+    open = TinctureWire.shell_message(:open, "frm_01a09fee2e4f", %{"ref" => "r:local.x"})
     assert {:error, _} = TinctureWire.decode_shell_message(open)
 
     long =
@@ -433,13 +446,22 @@ defmodule Prima.TinctureWireTest do
     assert TinctureWire.canvas_verbs() -- TinctureWire.verbs() == []
   end
 
-  test "a grant names exactly one component reference, of any component type, at a version or none" do
+  test "a function's canonical name is WIT's grammar under CYFR's ceiling of 512 bytes" do
+    names = vectors()["function_names"]
+
+    for name <- names["valid"], do: assert(TinctureWire.function_name?(name), inspect(name))
+    for name <- names["invalid"], do: refute(TinctureWire.function_name?(name), inspect(name))
+    refute TinctureWire.function_name?(nil)
+    refute TinctureWire.function_name?(:api)
+  end
+
+  test "a grant names exactly one entry reference, a reagent's or a tincture's, at a version or none" do
     for ref <- [
-          "catalyst:local.openai:1.4.3",
-          "c:local.openai",
-          "reagent:local.notes",
-          "formula:example.com.digest:0.2.0",
-          "tincture:local.vault"
+          "r:local.openai:1.4.3",
+          "r:local.openai",
+          "r:local.notes",
+          "r:example.com.digest:0.2.0",
+          "t:local.vault"
         ] do
       message = TinctureWire.shell_message(:grant, "frm_01a09fee2e4f", %{"ref" => ref})
 
@@ -452,7 +474,7 @@ defmodule Prima.TinctureWireTest do
           %{"ref" => 7},
           %{"ref" => "openai"},
           %{"ref" => "agent:local.helper"},
-          %{"ref" => "catalyst:local.openai", "label" => "OpenAI"}
+          %{"ref" => "r:local.openai", "label" => "OpenAI"}
         ] do
       message = TinctureWire.shell_message(:grant, "frm_01a09fee2e4f", args)
 
@@ -468,8 +490,8 @@ defmodule Prima.TinctureWireTest do
     for {operation, args} <- [
           {"schedule.create", %{"name" => "digest", "cron_expression" => "0 8 * * *"}},
           {"layout.edit", %{}},
-          {"grant", %{"ref" => "c:local.openai"}},
-          {"grant", %{"ref" => "tincture:local.vault:0.2.0"}}
+          {"grant", %{"ref" => "r:local.openai"}},
+          {"grant", %{"ref" => "t:local.vault:0.2.0"}}
         ] do
       request = %{"operation" => operation, "args" => args, "call" => 1}
       message = TinctureWire.shell_message(:request, frame, request)
@@ -484,7 +506,7 @@ defmodule Prima.TinctureWireTest do
           %{"operation" => 7, "args" => %{}, "call" => 1},
           %{"operation" => "schedule.create", "args" => "digest", "call" => 1},
           %{"operation" => "grant", "args" => %{"ref" => "agent:local.helper"}, "call" => 1},
-          %{"operation" => "grant", "args" => %{"ref" => "c:local.x", "y" => 1}, "call" => 1},
+          %{"operation" => "grant", "args" => %{"ref" => "r:local.x", "y" => 1}, "call" => 1},
           %{"operation" => "layout.edit", "args" => %{}, "call" => 1, "why" => "x"}
         ] do
       message = TinctureWire.shell_message(:request, frame, args)

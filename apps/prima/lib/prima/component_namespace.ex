@@ -3,7 +3,7 @@
 
 defmodule Prima.ComponentNamespace do
   @moduledoc """
-  The `local`-namespace rule a storage write into `components/` obeys,
+  The `local`-namespace rule a storage write into `entries/` obeys,
   shared by the two doors that write there: the guest storage boundary
   and the athanor's files.
 

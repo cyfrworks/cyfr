@@ -11,7 +11,7 @@ defmodule Prima.ComponentPathTest do
   describe "publisher/1" do
     test "reads back the publisher version_dir/4 lays out, at and below the version" do
       for publisher <- ["local", "acme", "stripe.com", nil] do
-        dir = ComponentPath.version_dir("catalyst", publisher, "tool", "1.0.0")
+        dir = ComponentPath.version_dir("r", publisher, "tool", "1.0.0")
         expected = ComponentPath.normalize_publisher(publisher)
 
         assert ComponentPath.publisher(dir) == {:ok, expected}
@@ -22,16 +22,16 @@ defmodule Prima.ComponentPathTest do
     test "reads a publisher directory and anything under it, whatever the domain grammar says" do
       # Positions only: a unit's validity is the component domain's
       # grammar, and a caller holds a unit that grammar located.
-      assert ComponentPath.publisher(["components", "catalysts", "acme"]) == {:ok, "acme"}
-      assert ComponentPath.publisher(["components", "catalysts", "acme", "tool"]) == {:ok, "acme"}
+      assert ComponentPath.publisher(["entries", "acme"]) == {:ok, "acme"}
+      assert ComponentPath.publisher(["entries", "acme", "r", "tool"]) == {:ok, "acme"}
     end
 
     test "a path outside the tree, or above a publisher directory, has none" do
       for segments <- [
             [],
-            ["components"],
-            ["components", "catalysts"],
-            ["data", "catalysts", "acme", "tool", "1.0.0"],
+            ["entries"],
+            ["components", "r", "acme"],
+            ["data", "acme", "r", "tool", "1.0.0"],
             ["aqua", "roles", "writer.md"],
             ["aqua", "skills", "tidy", "SKILL.md"]
           ] do
@@ -64,7 +64,7 @@ defmodule Prima.ComponentPathTest do
     end
 
     test "the wildcard admits every path, and no grant admits nothing" do
-      for path <- ["", "data/a", "components/catalysts/local/x/1.0.0/src/lib.rs"] do
+      for path <- ["", "data/a", "entries/local/r/x/1.0.0/src/lib.rs"] do
         assert ComponentPath.path_granted?(path, ["*"]), path
         refute ComponentPath.path_granted?(path, []), path
       end

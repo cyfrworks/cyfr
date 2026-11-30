@@ -116,7 +116,7 @@ defmodule Prima.AssignmentTest do
           step: nil,
           actor: %Actor{},
           component: %{
-            ref: "reagent:local.ta:0.1.0",
+            ref: "r:local.ta:0.1.0",
             type: "reagent",
             digest: Prima.Digest.sha256("reagent"),
             declared_needs: [],
@@ -175,7 +175,7 @@ defmodule Prima.AssignmentTest do
         %{actor: %Actor{user_id: ""}},
         %{
           component: %{
-            ref: "catalyst:local.x:0.1.0",
+            ref: "r:local.x:0.1.0",
             type: "widget",
             digest: Prima.Digest.sha256("x"),
             declared_needs: []
@@ -317,10 +317,10 @@ defmodule Prima.AssignmentTest do
         &put_in(&1, ["authority", "invoke_mode"], "everything"),
         &put_in(&1, ["authority", "cursor"], "bound:"),
         &put_in(&1, ["authority", "widened"], true),
-        &put_in(&1, ["component", "ref"], "c:local.x:0.1.0"),
-        &put_in(&1, ["component", "ref"], "reagent:local.x:0.1.0"),
+        &put_in(&1, ["component", "ref"], "r:local.x:0.1.0"),
+        &put_in(&1, ["component", "ref"], "r:local.x:0.1.0"),
         &put_in(&1, ["component", "ref"], "catalyst:local." <> long <> ":0.1.0"),
-        &put_in(&1, ["component", "ref"], "catalyst:local.x:0.1.0 "),
+        &put_in(&1, ["component", "ref"], "r:local.x:0.1.0 "),
         &put_in(&1, ["component", "declared_needs"], ["Source"]),
         &put_in(&1, ["component", "declared_needs"], ["src|dest"]),
         &put_in(&1, ["component", "declared_needs"], List.duplicate("source", 257)),

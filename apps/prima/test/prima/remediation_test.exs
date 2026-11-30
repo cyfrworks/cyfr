@@ -11,14 +11,14 @@ defmodule Prima.RemediationTest do
     test "names the unbound need and points at the consent walk" do
       payload = %{
         profile_id: "prof-x",
-        node_ref: "catalyst:local.gmail",
+        node_ref: "r:local.gmail",
         need: "@ingress",
         reason: :unbound_need
       }
 
       assert {:setup_required, remediation} = Remediation.analyze({:setup_required, payload})
 
-      assert remediation["component_ref"] == "catalyst:local.gmail"
+      assert remediation["component_ref"] == "r:local.gmail"
       assert remediation["profile_id"] == "prof-x"
       assert remediation["message"] =~ "@ingress"
 
@@ -30,27 +30,27 @@ defmodule Prima.RemediationTest do
     test "an activation-level miss carries no need but still remediates" do
       payload = %{
         profile_id: "prof-y",
-        node_ref: "formula:local.report",
+        node_ref: "r:local.report",
         need: "",
         reason: :unresolvable_target
       }
 
       assert {:setup_required, remediation} = Remediation.analyze({:setup_required, payload})
 
-      assert remediation["message"] == "formula:local.report needs setup before it can run"
+      assert remediation["message"] == "r:local.report needs setup before it can run"
       refute Enum.any?(remediation["issues"], &(&1["type"] == "unbound_need"))
     end
   end
 
   describe "consent_required" do
     test "renders a grant to make for the component, saying why" do
-      ref = "reagent:local.weather"
+      ref = "r:local.weather"
 
       for {cause, message} <- [
-            {:no_grant, "reagent:local.weather has not been granted yet; grant it to continue"},
-            {:revoked, "reagent:local.weather's grant was revoked; grant it again to continue"},
+            {:no_grant, "r:local.weather has not been granted yet; grant it to continue"},
+            {:revoked, "r:local.weather's grant was revoked; grant it again to continue"},
             {:shape_moved,
-             "reagent:local.weather asks for more than its grant holds; review and grant it again to continue"}
+             "r:local.weather asks for more than its grant holds; review and grant it again to continue"}
           ] do
         assert Remediation.analyze({:consent_required, %{cause: cause, ref: ref}}) ==
                  {:setup_required,

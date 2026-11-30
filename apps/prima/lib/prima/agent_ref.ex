@@ -139,7 +139,7 @@ defmodule Prima.AgentRef do
       iex> Prima.AgentRef.agent_ref?("agent:local.web")
       true
 
-      iex> Prima.AgentRef.agent_ref?("catalyst:local.files")
+      iex> Prima.AgentRef.agent_ref?("r:local.files")
       false
 
   """

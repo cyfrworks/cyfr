@@ -171,11 +171,11 @@ defmodule Prima.RefusalTest do
   # The authorization vocabulary (`Sanctum.Unauthorized`) classifies its
   # own reasons and is not here.
   @rostered [
-    {{:not_found, "component", "c:local.x:1.0.0"}, :not_found},
+    {{:not_found, "component", "r:local.x:1.0.0"}, :not_found},
     {{:invalid_argument, "name is required"}, :invalid_argument},
     {{:conflict, "the draft moved on"}, :conflict},
     {{:unavailable, "Storage"}, :unavailable},
-    {{:not_found, {:component, "c:local.x:1.0.0"}}, :not_found},
+    {{:not_found, {:component, "r:local.x:1.0.0"}}, :not_found},
     {{:not_found, {:blob, "sha256:ab12"}}, :not_found},
     {{:invalid_reference, "Invalid reference format: x"}, :invalid_argument},
     {{:invalid_reference, :empty}, :invalid_argument},
@@ -183,15 +183,13 @@ defmodule Prima.RefusalTest do
     {{:oauth_client_required, "google"}, :setup_required},
     {{:corrupt, {:digest, "The artifact"}}, :corrupt},
     {{:corrupt, {:profile, "prof_1"}}, :corrupt},
-    {{:corrupt, {:manifest, "c:local.x:1.0.0"}}, :corrupt},
-    {{:dependency_unreadable, "reagent:local.x:1.0.0", :malformed_manifest}, :corrupt},
+    {{:corrupt, {:manifest, "r:local.x:1.0.0"}}, :corrupt},
+    {{:dependency_unreadable, "r:local.x:1.0.0", :malformed_manifest}, :corrupt},
     {:projection_unavailable, :unavailable},
     {{:corrupt, :person_identity}, :corrupt},
-    {{:corrupt, {:component_graph, "c:local.x:1.0.0"}}, :corrupt},
+    {{:corrupt, {:component_graph, "r:local.x:1.0.0"}}, :corrupt},
     {{:corrupt, {:artifact, "sha256:ab12"}}, :corrupt},
     {{:corrupt, {:execution, "exec_1"}}, :corrupt},
-    {{:component_type_mismatch, :formula, :reagent}, :invalid_argument},
-    {:invalid_component_type, :invalid_argument},
     {{:corrupt, {:settings, :retention}}, :corrupt},
     {{:corrupt, :registry_credential}, :corrupt},
     {:registry_unavailable, :unavailable},
@@ -278,7 +276,7 @@ defmodule Prima.RefusalTest do
     {{:guest_error, "tool_denied", "Denied"}, :forbidden},
     {{:guest_error, "setup_required", "Set up", %{"need" => "k"}}, :setup_required},
     {{:failed, "the worker failed"}, :internal},
-    {{:setup_required, %{"node_ref" => "c:local.x:1.0.0"}}, :setup_required},
+    {{:setup_required, %{"node_ref" => "r:local.x:1.0.0"}}, :setup_required},
     {{:consent_required, %{}}, :consent_required},
     {{:consent_conflict, %{}}, :conflict},
     {{:confirmation_required, %{id: "confirmation-7f3a", operation: "vault/create"}},
@@ -389,7 +387,7 @@ defmodule Prima.RefusalTest do
     {:turn_over, :conflict},
     {:turn_exists, :conflict},
     {:stale, :conflict},
-    {:catalyst_pinned, :conflict},
+    {:brain_pinned, :conflict},
     {:not_proposed, :conflict},
     {:not_dispatched, :conflict},
     {:agent_moved, :conflict},
@@ -401,7 +399,7 @@ defmodule Prima.RefusalTest do
     {{:execution_not_in, "running"}, :internal},
     {:thread_not_found, :not_found},
     {:turn_not_found, :not_found},
-    {:catalyst_not_found, :not_found},
+    {:brain_not_found, :not_found},
     {:step_not_found, :not_found},
     {:empty, :invalid_argument},
     {:storage_full, :rate_limited},
@@ -666,9 +664,7 @@ defmodule Prima.RefusalTest do
                message:
                  "A dependency's stored manifest is damaged, so its dependencies cannot be read."
              } =
-               Refusal.classify(
-                 {:dependency_unreadable, "reagent:local.x:1.0.0", :malformed_manifest}
-               )
+               Refusal.classify({:dependency_unreadable, "r:local.x:1.0.0", :malformed_manifest})
 
       assert %Refusal{
                class: :unavailable,
@@ -923,7 +919,7 @@ defmodule Prima.RefusalTest do
       assert Refusal.message({:corrupt, {:profile, "prof_secret"}}) ==
                "The stored profile is damaged and cannot be used."
 
-      assert Refusal.message({:corrupt, {:manifest, "c:local.x:1.0.0"}}) ==
+      assert Refusal.message({:corrupt, {:manifest, "r:local.x:1.0.0"}}) ==
                "The stored manifest is damaged."
 
       assert Refusal.message({:corrupt, :person_identity}) ==
@@ -938,12 +934,12 @@ defmodule Prima.RefusalTest do
 
     test "a run's damaged component graph is damage, named without its ref or a grant to make" do
       assert %Refusal{class: :corrupt, message: message} =
-               Refusal.classify({:corrupt, {:component_graph, "reagent:local.secret-name:1.0.0"}})
+               Refusal.classify({:corrupt, {:component_graph, "r:local.secret-name:1.0.0"}})
 
       assert message ==
                "The component graph this run needs is stored damaged and cannot be used."
 
-      assert Refusal.reason?({:corrupt, {:component_graph, "reagent:local.x:1.0.0"}})
+      assert Refusal.reason?({:corrupt, {:component_graph, "r:local.x:1.0.0"}})
     end
 
     test "admission's refusals read as their rows" do
@@ -963,18 +959,12 @@ defmodule Prima.RefusalTest do
       assert Refusal.message({:setup_required, :registry_binding}) ==
                "The component has no registry binding; register it again."
 
-      # The specifics ride in the reason; the sentence names neither the
-      # types nor the digest.
-      assert Refusal.message({:component_type_mismatch, :formula, :reagent}) ==
-               "The requested type does not match the component's registered type."
-
-      assert Refusal.message(:invalid_component_type) =~ "Invalid component type"
-
+      # The digest rides in the reason, not the sentence.
       assert Refusal.message({:corrupt, {:artifact, "sha256:ab12"}}) ==
                "The component's bytes do not match their recorded digest; register it again."
 
-      assert Refusal.message({:not_found, {:component, "c:local.x:1.0.0"}}) ==
-               "Component not found: c:local.x:1.0.0"
+      assert Refusal.message({:not_found, {:component, "r:local.x:1.0.0"}}) ==
+               "Component not found: r:local.x:1.0.0"
 
       assert Refusal.message({:invalid_reference, "Invalid reference format: x"}) =~
                "Invalid reference format: x"

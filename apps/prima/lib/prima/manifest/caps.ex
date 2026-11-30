@@ -116,7 +116,7 @@ defmodule Prima.Manifest.Caps do
          :ok <- validate_egress(caps["egress"]),
          :ok <- validate_storage(caps["storage"], storage_path_ok?),
          :ok <- validate_tools(caps["tools"]),
-         :ok <- agent_only_tools(caps["tools"], manifest["type"]),
+         :ok <- agent_only_tools(caps["tools"], Prima.Manifest.kind(manifest)),
          :ok <- validate_limits(caps["limits"]) do
       need_hosts_within(manifest, egress_domains(caps["egress"]))
     end
@@ -281,16 +281,16 @@ defmodule Prima.Manifest.Caps do
   # whose calls the turn's policy decides, asks for one, by its exact
   # name. A pattern never grants one
   # (`Sanctum.Consent.ShapeDerivation.expand_tools/1`).
-  defp agent_only_tools(_tools, "agent"), do: :ok
+  defp agent_only_tools(_tools, {:ok, "agent"}), do: :ok
 
-  defp agent_only_tools(tools, _type) when is_list(tools) do
+  defp agent_only_tools(tools, _kind) when is_list(tools) do
     case Enum.find(tools, &(&1 in @agent_only_tools)) do
       nil -> :ok
       tool -> {:error, {:invalid_caps, {:agent_only_tool, tool}}}
     end
   end
 
-  defp agent_only_tools(_tools, _type), do: :ok
+  defp agent_only_tools(_tools, _kind), do: :ok
 
   defp validate_limits(nil), do: :ok
 
