@@ -508,9 +508,16 @@ func (s *Store) Put(owner *Owner, athanor, lifetime, digest string, seq uint64, 
 			return "", err
 		}
 	} else {
+		// Every part reads the closed set under mu, as begin does for the
+		// first: a put registered before its person was closed takes no
+		// part after it (Close).
 		s.mu.Lock()
+		closed := s.closed[home.Person(athanor)]
 		p = s.current(key)
 		s.mu.Unlock()
+		if closed {
+			return "", ErrClosed
+		}
 		if p == nil || p.owner != owner {
 			return "", ErrRefused
 		}
@@ -541,6 +548,9 @@ func (s *Store) Put(owner *Owner, athanor, lifetime, digest string, seq uint64, 
 		return "", ErrRefused
 	}
 	if err := s.commit(p, d); err != nil {
+		if errors.Is(err, ErrClosed) {
+			return "", ErrClosed
+		}
 		return "", ErrRefused
 	}
 	return Held, nil
@@ -712,6 +722,10 @@ func (s *Store) commit(p *put, d string) error {
 	if err == nil && p.owner.ended {
 		err = errors.New("its role ended")
 	}
+	// A person closed since the part's own reading takes no generation.
+	if err == nil && s.closed[a] {
+		err = ErrClosed
+	}
 	if err != nil {
 		_ = removeTree(p.dir)
 		return err
@@ -758,10 +772,10 @@ func (s *Store) End(owner *Owner) {
 	}
 }
 
-// Close refuses every put, hold and acquire of athanor's from now until
-// Open: the first step of a removal of the person's disk, taken again at
-// each of its runs (package serve). A put already registered is Remove's
-// to drop.
+// Close refuses every put, every part of one, every hold and every acquire
+// of athanor's from now until Open: the keeper's index closes a person
+// whose record it takes marked as being removed (package serve). A put
+// already registered takes no part after it, and is Remove's to drop.
 func (s *Store) Close(athanor string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

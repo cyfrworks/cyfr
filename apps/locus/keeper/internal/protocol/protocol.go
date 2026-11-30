@@ -260,9 +260,11 @@
 // person with no disk gets a record of no disk for the mark (form `none`,
 // no uid and no home, which nothing makes a disk of), so the person's packs
 // and sessions go by the same steps and a removal is always durable. From
-// the mark on it refuses as CodeUnavailable every session place of the
-// athanor, every spawn of the person, a home request on the disk and the
-// person's packs requests. A start of the person counts from its spawn's
+// the mark on, as the keeper's index takes the marked record (a write that
+// failed after putting it in place is read back), it refuses as
+// CodeUnavailable every session place of the athanor, every spawn of the
+// person, a home request on the disk and every packs request of the
+// person, each part of a put under way among them. A start of the person counts from its spawn's
 // claim of its place: one claimed before the mark is waited for, and reads
 // the mark again where it would be held and where it would set the
 // person's VM, ending what it made and refused CodeUnavailable. The keeper
