@@ -284,8 +284,12 @@ func TestEveryEgressPinOfTheVectorsCrossesTheServicesOwnAskAsItsBodyAndReadsAsIt
 		u := body.Args.URL
 		pin, code := s.decided(context.Background(), b,
 			pinnedRequest{url: u, uri: network.ParseURI(u), purpose: body.Args.Purpose, from: body.Args.From})
-		if asked := host.Requests("egress_pin"); len(asked) != i+1 || string(asked[i].Plain) != c.Body {
-			t.Fatalf("%s: CYFR was asked %d times, the last %s", c.Name, len(asked), asked[len(asked)-1].Plain)
+		asked := host.Requests("egress_pin")
+		if len(asked) != i+1 {
+			t.Fatalf("%s: CYFR was asked %d times; want %d", c.Name, len(asked), i+1)
+		}
+		if got := string(asked[i].Plain); got != c.Body {
+			t.Fatalf("%s: CYFR opened %s", c.Name, got)
 		}
 		switch {
 		case answer.Ok != nil:
