@@ -365,7 +365,7 @@ defmodule Sanctum.Questions do
   (`Prima.Manifest.Asks.digest/1`), replacing the answer of the same
   caller. The digest is stored only when an installed version of the
   reagent declares the action with exactly those words, read through the
-  component-facts port, and is refused otherwise, or when the port cannot
+  entry-facts port, and is refused otherwise, or when the port cannot
   answer: an answer never binds words the person did not see, and no
   other version's are put in their place. Inside the write, an installed
   version declaring those words is held (`Arca.ComponentStorage.hold_declaring/6`),
@@ -753,7 +753,7 @@ defmodule Sanctum.Questions do
 
   # The installed version of the reagent that declares `action` under
   # exactly `digest`, the words the person was shown, and its title, read
-  # through the component-facts port: the newest first, then each other
+  # through the entry-facts port: the newest first, then each other
   # installed version. None declaring it so is `:undeclared`, whatever
   # another version says; a port that cannot answer refuses.
   defp shown_declaration(ctx, publisher, name, action, digest) do

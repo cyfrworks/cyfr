@@ -26,7 +26,7 @@ defmodule Sanctum.Provider do
     signed in at this CYFR: a device's certificate renewed, either revoked
   - `confirmation` - Pending confirmations of sensitive changes
   - `share` - A person's own keys offered to a thread they sit in or to everyone
-  - `question` - What components ask their person before an action, and the
+  - `question` - What reagents ask their person before an action, and the
     permissions the answers leave
 
   ## Resources

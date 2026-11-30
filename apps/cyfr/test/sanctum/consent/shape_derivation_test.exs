@@ -1079,7 +1079,7 @@ defmodule Sanctum.Consent.ShapeDerivationTest do
                Prima.Refusal.classify({:corrupt, {:manifest, ref}})
     end
 
-    test "reads as corrupt consent, not as a component that asks for nothing", %{ctx: ctx} do
+    test "reads as corrupt consent, not as an entry that asks for nothing", %{ctx: ctx} do
       publish!(ctx, "shape-corrupt-status", "1.0.0")
       corrupt_manifest!("shape-corrupt-status")
 

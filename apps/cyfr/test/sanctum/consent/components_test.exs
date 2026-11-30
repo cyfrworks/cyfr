@@ -12,7 +12,7 @@ defmodule Sanctum.Consent.ComponentsTest do
   An athanor whose facts cannot be read is not an athanor that holds
   nothing: a walk that mistook the two would skip every source as
   unvouched and report a clean, empty mint, and a shape derived from no
-  manifest at all would grant nothing and read as a component that asks
+  manifest at all would grant nothing and read as an entry that asks
   for nothing. So the port answers one word of its own, and these cases
   hold it apart from the two it must never be confused with — the
   component does not exist, and the consent does not cover it.

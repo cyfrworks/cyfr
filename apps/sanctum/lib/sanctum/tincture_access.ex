@@ -13,17 +13,17 @@ defmodule Sanctum.TinctureAccess do
   It does NOT call `Context.authorize` — that function rejects all
   unauthenticated contexts. Instead it checks whether an active public
   profile exists for the tincture (what `profile.publish` mints), then
-  looks up the component through the component-facts port, and returns
+  looks up the entry through the entry-facts port, and returns
   `:not_found` for both missing and private tinctures (indistinguishable
   404 to avoid leaking existence).
 
   A store that cannot answer — the profiles that make a tincture public,
-  or the component facts — is `{:error, :unavailable}`: never absence,
+  or the entry facts — is `{:error, :unavailable}`: never absence,
   never public, and alike for a private, an absent and a public tincture
   when it is the public check that cannot answer.
 
   Tincture lookups go through `Sanctum.Consent.Components` (the port the
-  authoritative component store answers), not `Prism.TinctureRegistry` (a
+  authoritative entry store answers), not `Prism.TinctureRegistry` (a
   shell-only UI cache).
   """
 
@@ -92,7 +92,7 @@ defmodule Sanctum.TinctureAccess do
   rejects unauthenticated contexts. Public visibility comes from a published
   profile (not the manifest). Returns `:not_found` for both missing and
   non-public tinctures (indistinguishable 404), and `:unavailable` when the
-  profiles or the component facts cannot be read.
+  profiles or the entry facts cannot be read.
   """
   @spec get_public(Context.t(), String.t(), String.t()) ::
           {:ok, map()} | {:error, :not_found | :unavailable}
@@ -123,7 +123,7 @@ defmodule Sanctum.TinctureAccess do
   # list the profiles has not said the tincture is private: it is
   # unavailable, and nothing is served.
   defp tincture_public(ctx, publisher, tincture_name) do
-    ref = Prima.ComponentRef.build("tincture", publisher, tincture_name)
+    ref = Prima.ComponentRef.build("t", publisher, tincture_name)
 
     case Arca.ConsentStorage.profiles(Context.actor(ctx), ref) do
       {:ok, profiles} ->
@@ -146,7 +146,7 @@ defmodule Sanctum.TinctureAccess do
   # answer but absence is a store that did not say whether the tincture
   # exists: unavailable, never not found.
   defp lookup_tincture(ctx, publisher, tincture_name) do
-    case Components.get_latest(ctx, tincture_name, publisher, "tincture") do
+    case Components.get_latest(ctx, tincture_name, publisher, "t") do
       {:ok, component} ->
         enrich_with_segments(component)
 
@@ -158,7 +158,7 @@ defmodule Sanctum.TinctureAccess do
 
       {:error, reason} ->
         Logger.warning(
-          "[TinctureAccess] component facts unreadable for " <>
+          "[TinctureAccess] entry facts unreadable for " <>
             "#{publisher}/#{tincture_name}: #{inspect(error_kind(reason))}"
         )
 

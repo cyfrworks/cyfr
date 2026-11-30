@@ -106,16 +106,16 @@ defmodule Sanctum.Consent.RegistrationBindingTest do
     assert DateTime.compare(at, expires) == :eq
   end
 
-  test "a profile cannot be aimed at another component's registration", %{ctx: ctx} do
+  test "a profile cannot be aimed at another reagent's registration", %{ctx: ctx} do
     assert {:error, :profile_not_for_target = reason} =
              RegistrationBinding.authorize(ctx, "r:local.other:1.0.0", "prof-bind")
 
-    assert RegistrationBinding.message(reason) == "the profile belongs to another component"
+    assert RegistrationBinding.message(reason) == "the profile belongs to another reagent"
   end
 
   # A profile of the target whose row is stored outside the closed
-  # vocabulary is damaged, never another component's.
-  test "a damaged profile row is refused as damaged, never as another component's",
+  # vocabulary is damaged, never another reagent's.
+  test "a damaged profile row is refused as damaged, never as another reagent's",
        %{ctx: ctx} do
     {1, _} =
       Arca.Repo.update_all(
@@ -132,7 +132,7 @@ defmodule Sanctum.Consent.RegistrationBindingTest do
              "the profile is damaged and cannot be used — " <>
                "revoke profile prof-bind and grant it again"
 
-    # The same damaged row named for another component's registration is
+    # The same damaged row named for another reagent's registration is
     # no profile of that component.
     assert {:error, :profile_not_for_target} =
              RegistrationBinding.authorize(ctx, "r:local.other:1.0.0", "prof-bind")
@@ -206,7 +206,7 @@ defmodule Sanctum.Consent.RegistrationBindingTest do
              RegistrationBinding.authorize(ctx, "#{@target}:1.0.0", "prof-bind")
 
     assert RegistrationBinding.message(unanswered) ==
-             "the component's profiles cannot be read right now — try again"
+             "the reagent's profiles cannot be read right now — try again"
 
     Arca.Repo.query!("ALTER TABLE profiles_unavailable RENAME TO profiles")
     assert :ok = RegistrationBinding.authorize(ctx, "#{@target}:1.0.0", "prof-bind")
@@ -366,7 +366,7 @@ defmodule Sanctum.Consent.RegistrationBindingTest do
       Arca.Repo.query!("ALTER TABLE profiles RENAME TO profiles_unavailable")
 
       refused =
-        "profile binding refused: the component's profiles cannot be read right now — try again"
+        "profile binding refused: the reagent's profiles cannot be read right now — try again"
 
       assert {:error, %Prima.Refusal{class: :unavailable, message: ^refused}} =
                Opus.Schedules.Provider.handle("schedule", ctx, %{

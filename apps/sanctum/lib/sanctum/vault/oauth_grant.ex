@@ -4,7 +4,7 @@
 defmodule Sanctum.Vault.OAuthGrant do
   @moduledoc """
   The initial OAuth authorization for a vault entry — entry-keyed,
-  never component-keyed. `authorize_url/2` starts a browser grant for a
+  never reagent-keyed. `authorize_url/2` starts a browser grant for a
   new or existing `kind: "oauth"` vault entry; `complete/3` (driven by
   the callback route) exchanges the code and seals the token bundle into
   the entry's material.
@@ -18,7 +18,7 @@ defmodule Sanctum.Vault.OAuthGrant do
   endpoints are no longer the entry's writes nothing
   (`:endpoints_immutable`). So what re-auth talks to is exactly what
   consent bound. Provider client credentials come from
-  `Sanctum.ProviderCredentials` by tenant; a component manifest is never
+  `Sanctum.ProviderCredentials` by tenant; a reagent manifest is never
   consulted.
 
   The two completion classes mirror `Sanctum.Vault`'s rotate/rebind

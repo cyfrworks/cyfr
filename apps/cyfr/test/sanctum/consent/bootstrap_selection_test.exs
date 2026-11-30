@@ -274,11 +274,7 @@ defmodule Sanctum.Consent.BootstrapSelectionTest do
   # The test's shipped reagent that names the brain, as the retired
   # list-models named every model: a dependency a person's key may bind.
   defp ship_lister!(dir) do
-    for {rel, bytes} <- reagent_files() do
-      path = Path.join(dir, rel)
-      File.mkdir_p!(Path.dirname(path))
-      File.write!(path, bytes)
-    end
+    Cyfr.Test.Guests.lay!(dir, :reagent)
 
     File.write!(
       Path.join(dir, "cyfr-manifest.json"),

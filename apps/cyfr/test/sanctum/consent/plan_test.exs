@@ -1389,7 +1389,7 @@ defmodule Sanctum.Consent.PlanTest do
 
       assert Enum.filter(plan.warnings, &(&1 =~ "The api_key credential")) == [
                "The api_key credential needs a disclosed API key for api.openai.com: the " <>
-                 "component reads the value itself, and the vault has no disclosed one yet, " <>
+                 "reagent reads the value itself, and the vault has no disclosed one yet, " <>
                  "or update to version 1.1.0, which the release ships."
              ]
 
@@ -2384,11 +2384,11 @@ defmodule Sanctum.Consent.PlanTest do
       assert sheet == {:unavailable, "The Compendium"}
       assert {:ok, %{revision: ^revision}} = Sanctum.Consent.head_consent(ctx, profile_id)
 
-      # A component never installed keeps its answer at the preview.
+      # An entry never installed keeps its answer at the preview.
       assert Sanctum.Providers.Profile.handle(ctx, %{
                "action" => "preview",
                "decisions" => %{"ref" => "r:local.plan-never-installed"}
-             }) == {:error, "component_not_found"}
+             }) == {:error, "entry_not_found"}
     end
 
     # A closure the store could not answer while it was walked is an

@@ -127,7 +127,7 @@ defmodule Sanctum.VaultReaderTest do
             assert {:error, :corrupt} = VaultReader.fetch(ctx, edge, @dispense)
           end)
 
-        assert log =~ "consent to the component again"
+        assert log =~ "consent to the reagent again"
         refute log =~ "sealed-"
       end
 
@@ -835,7 +835,7 @@ defmodule Sanctum.VaultReaderTest do
             assert {:error, :corrupt} = VaultReader.oauth_token(ctx, edge, "google", @dispense)
           end)
 
-        assert log =~ "consent to the component again"
+        assert log =~ "consent to the reagent again"
         refute log =~ "tok-live"
       end
 

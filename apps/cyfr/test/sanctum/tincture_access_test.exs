@@ -361,7 +361,7 @@ defmodule Sanctum.TinctureAccessTest do
         end)
 
       assert log =~
-               "[TinctureAccess] component facts unreadable for local/public-dash: :no_athanor"
+               "[TinctureAccess] entry facts unreadable for local/public-dash: :no_athanor"
 
       # An error carrying storage text: the warning names its kind alone.
       real = Sanctum.Consent.Components.impl!()
@@ -383,7 +383,7 @@ defmodule Sanctum.TinctureAccessTest do
       refute log =~ RaisingFacts.canary()
 
       assert log =~
-               "[TinctureAccess] component facts unreadable for local/public-dash: RuntimeError"
+               "[TinctureAccess] entry facts unreadable for local/public-dash: RuntimeError"
 
       # A map shaped like an exception whose `__struct__` is not a module:
       # no kind can be read from it, so the warning says so and nothing else.
@@ -404,7 +404,7 @@ defmodule Sanctum.TinctureAccessTest do
       refute log =~ RaisingFacts.canary()
 
       assert log =~
-               "[TinctureAccess] component facts unreadable for local/public-dash: :unknown"
+               "[TinctureAccess] entry facts unreadable for local/public-dash: :unknown"
     end
 
     # A tincture with no public profile is refused before the facts are

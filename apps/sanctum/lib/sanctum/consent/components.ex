@@ -3,22 +3,22 @@
 
 defmodule Sanctum.Consent.Components do
   @moduledoc """
-  The component facts a consent decision rests on, and the filling of an
-  athanor with its components.
+  The entry facts a consent decision rests on, and the filling of an
+  athanor with its entries.
 
-  A consent governs the shape of what a component may do, so deciding one
+  A consent governs the shape of what a source may do, so deciding one
   means reading what the athanor actually holds: the activation a ref
   resolves to, the verified graph and its digest, the registry row a ref
   names, the athanor's enabled agents, what the install media ships at
-  a row's path, the newer version it ships of a row's component, and
+  a row's path, the newer version it ships of a row's entry, and
   whether a tincture's declaration reads as a desktop or an app under the
   frame's rules. None of that is identity's to know, and all of it
-  lives in the component domain — so the contract is written here, in the
-  domain that depends on it, and the component domain implements it
+  lives in the Compendium — so the contract is written here, in the
+  domain that depends on it, and the Compendium implements it
   (`Compendium.ConsentFacts`).
 
-  The *shapes* consent and components agree on are not here: a manifest's
-  `needs` and `caps` blocks, a component path, an activation node key, the
+  The *shapes* consent and the Compendium agree on are not here: a manifest's
+  `needs` and `caps` blocks, an entry path, an activation node key, the
   ordering that picks a name's newest row and an agent ref are data both
   sides read from
   `Prima.Manifest.Needs`, `Prima.Manifest.Caps`, `Prima.ComponentPath`,
@@ -28,7 +28,7 @@ defmodule Sanctum.Consent.Components do
 
   ## Filling an athanor
 
-  An athanor holds no components until the component domain fills it:
+  An athanor holds no entries until the Compendium fills it:
   the seed bundle copied in and registered, the published closure pulled,
   the agents indexed. Identity owns the athanor's claim, the baseline
   consents the fill mints and the readiness written on the row
@@ -44,11 +44,11 @@ defmodule Sanctum.Consent.Components do
 
   Every call answers `{:error, :component_facts_unavailable}` when no
   implementation is installed, which is a different word from
-  `{:error, :not_found}` (the athanor holds no such component) and from
+  `{:error, :not_found}` (the athanor holds no such entry) and from
   every refusal `Sanctum.Consent.Authz` renders (the consent does not
   cover it). A decision taken while the facts cannot be read refuses, and
   the caller can tell which of the three happened — an unreadable athanor
-  must never read as a component that does not exist, and neither must
+  must never read as an entry that does not exist, and neither must
   read as a denial. `impl!/0`, which a caller asks only when it needs
   the module itself, raises `Sanctum.Consent.Components.NotInstalledError`
   instead, and so does `fill/3`: an athanor nothing can fill is a boot
@@ -57,7 +57,7 @@ defmodule Sanctum.Consent.Components do
 
   alias Sanctum.Context
 
-  @doc "Whether a component-facts read could not answer, distinct from absence or damage."
+  @doc "Whether an entry-facts read could not answer, distinct from absence or damage."
   defguard is_outage(reason)
            when reason in [
                   :database_error,
@@ -69,19 +69,19 @@ defmodule Sanctum.Consent.Components do
   defmodule NotInstalledError do
     @moduledoc """
     Raised by `Sanctum.Consent.Components.impl!/0` when nothing has
-    installed the component-facts port.
+    installed the entry-facts port.
     """
 
     defexception message:
                    "Sanctum.Consent.Components has no installed implementation: nothing " <>
-                     "called Sanctum.Consent.Components.install!/1. The component facts a " <>
+                     "called Sanctum.Consent.Components.install!/1. The entry facts a " <>
                      "consent rests on cannot be read until boot installs one."
   end
 
   # The port's own term, written once at boot.
   @key {__MODULE__, :impl}
 
-  @typedoc "The activation of a component and its static closure."
+  @typedoc "The activation of a source and its static closure."
   @type activation :: %{digest: String.t(), graph: %{String.t() => String.t()}}
 
   @typedoc "An activation with each node's stored release digest verified."
@@ -91,7 +91,7 @@ defmodule Sanctum.Consent.Components do
           nodes: %{String.t() => %{release_digest: String.t(), integrity: :ok | :mismatch}}
         }
 
-  @doc "The activation a component row's static closure resolves to."
+  @doc "The activation a source row's static closure resolves to."
   @callback resolve(Context.t(), map()) :: {:ok, activation()} | {:error, term()}
 
   @doc """
@@ -126,16 +126,16 @@ defmodule Sanctum.Consent.Components do
 
   One callback rather than three because the answer is one fact — "did
   the operator vouch for this, unchanged?" — and its three cases (an
-  agent file, a tincture's directory, a WASM unit) are the component
-  domain's own layout, which consent must not learn.
+  agent file, a tincture's directory, a WASM unit) are the Compendium's
+  own layout, which consent must not learn.
   """
   @callback shipped_nodes(Context.t(), [map()]) :: {:ok, %{String.t() => String.t()}}
 
   @doc """
-  The newest version the install media ships of `row`'s component, when
+  The newest version the install media ships of `row`'s entry, when
   it is strictly newer than the row's own; nil when the media ships none
   newer, or none at all. What a consent offers as the update when a
-  component's need is one an older version reads itself.
+  reagent's need is one an older version reads itself.
   """
   @callback newer_shipped(Context.t(), map()) :: {:ok, String.t() | nil} | {:error, term()}
 
@@ -143,13 +143,13 @@ defmodule Sanctum.Consent.Components do
   What a tincture row's declaration is under the frame's rules:
   `{:ok, :desktop}` for one that declares the desktop block, `{:ok, :app}`
   for any other, or `{:error, :refused}` when those rules refuse the
-  declaration. The rules are the component domain's, so consent asks for
+  declaration. The rules are the Compendium's, so consent asks for
   this verdict rather than reading the raw manifest.
   """
   @callback tincture_kind(Context.t(), map()) :: {:ok, :desktop | :app} | {:error, term()}
 
   @doc """
-  Fill `athanor` with its components, acting as `acting_ctx` (the
+  Fill `athanor` with its entries, acting as `acting_ctx` (the
   person's context focused on the athanor, whose pull credential is used;
   nil fills as the server).
 
@@ -204,17 +204,17 @@ defmodule Sanctum.Consent.Components do
     end
   end
 
-  @doc "The activation a component row's static closure resolves to."
+  @doc "The activation a source row's static closure resolves to."
   @spec resolve(Context.t(), map()) :: {:ok, activation()} | {:error, term()}
   def resolve(%Context{} = ctx, component) when is_map(component),
     do: call(& &1.resolve(ctx, component))
 
-  @doc "The verified activation of a component row's static closure."
+  @doc "The verified activation of a source row's static closure."
   @spec resolve_verified(Context.t(), map()) :: {:ok, verified()} | {:error, term()}
   def resolve_verified(%Context{} = ctx, component) when is_map(component),
     do: call(& &1.resolve_verified(ctx, component))
 
-  @doc "The newest registry row for a name, publisher and type."
+  @doc "The newest registry row for a name, publisher and kind (`r`, `t` or `agent`)."
   @spec get_latest(Context.t(), String.t(), String.t() | nil, String.t() | nil) ::
           {:ok, map()} | {:error, term()}
   def get_latest(%Context{} = ctx, name, publisher, type) when is_binary(name),
@@ -244,7 +244,7 @@ defmodule Sanctum.Consent.Components do
   def shipped_nodes(%Context{} = ctx, rows) when is_list(rows),
     do: call(& &1.shipped_nodes(ctx, rows))
 
-  @doc "The newest shipped version of `row`'s component when newer than its own, else nil."
+  @doc "The newest shipped version of `row`'s entry when newer than its own, else nil."
   @spec newer_shipped(Context.t(), map()) :: {:ok, String.t() | nil} | {:error, term()}
   def newer_shipped(%Context{} = ctx, row) when is_map(row),
     do: call(& &1.newer_shipped(ctx, row))

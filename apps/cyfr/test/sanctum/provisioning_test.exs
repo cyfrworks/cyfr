@@ -78,23 +78,10 @@ defmodule Sanctum.ProvisioningTest do
     {:ok, bundle_dir: bundle_dir}
   end
 
-  # A reagent's version folder as the seed ships one: its component and
-  # the WIT folder that describes it.
-  defp lay_reagent!(dir) do
-    File.mkdir_p!(dir)
-    File.write!(Path.join(dir, Compendium.ComponentPath.wasm_name()), @valid_wasm)
-
-    for {segments, bytes} <- Cyfr.Test.Guests.unit_files(:reagent) do
-      path = Path.join([dir | segments])
-      File.mkdir_p!(Path.dirname(path))
-      File.write!(path, bytes)
-    end
-  end
-
   # A bundled reagent with no published dependencies.
   defp write_bundle!(bundle_dir, opts \\ []) do
     src = Path.join([bundle_dir, "local", "r", "foo", "1.0.0"])
-    lay_reagent!(src)
+    Cyfr.Test.Guests.lay!(src, :reagent)
 
     manifest =
       %{
@@ -320,7 +307,7 @@ defmodule Sanctum.ProvisioningTest do
 
     # The next release ships a second bundled reagent.
     src = Path.join([bundle_dir, "local", "r", "fresh", "1.0.0"])
-    lay_reagent!(src)
+    Cyfr.Test.Guests.lay!(src, :reagent)
 
     File.write!(
       Path.join(src, "cyfr-manifest.json"),
@@ -457,7 +444,7 @@ defmodule Sanctum.ProvisioningTest do
 
     defp ship_foo!(bundle_dir, version) do
       src = Path.join([bundle_dir, "local", "r", "foo", version])
-      lay_reagent!(src)
+      Cyfr.Test.Guests.lay!(src, :reagent)
 
       File.write!(
         Path.join(src, "cyfr-manifest.json"),
@@ -513,7 +500,7 @@ defmodule Sanctum.ProvisioningTest do
       # pulled, so the fill fails and is tried again.
       write_bundle!(bundle_dir)
       bar = Path.join([bundle_dir, "local", "r", "bar", "1.0.0"])
-      lay_reagent!(bar)
+      Cyfr.Test.Guests.lay!(bar, :reagent)
 
       File.write!(
         Path.join(bar, "cyfr-manifest.json"),

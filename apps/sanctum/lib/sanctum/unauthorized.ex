@@ -13,7 +13,7 @@ defmodule Sanctum.Unauthorized do
   tries it before `Prima.Refusal`'s table, which does not know it.
 
   It also carries the consent loader's refusals that reach a surface
-  (`Sanctum.Consent.Loader`): an app's own head, or a profile it borrows
+  (`Sanctum.Consent.Loader`): a source's own head, or a profile it borrows
   a key from, that the store could not answer (class `unavailable`) or
   that is stored outside the closed vocabulary (class `corrupt`).
   """

@@ -222,7 +222,7 @@ defmodule Sanctum.ConsentAfterInstallTest do
   # once it is installed.
   defp write_caller!(bundle_dir) do
     dir = Path.join([bundle_dir, "local", "r", "uses-remote", "1.0.0"])
-    lay_reagent!(dir)
+    Cyfr.Test.Guests.lay!(dir, :reagent)
 
     manifest = %{
       "name" => "uses-remote",
@@ -245,7 +245,7 @@ defmodule Sanctum.ConsentAfterInstallTest do
   # what it declares does not change what the install does to its consent.
   defp write_reagent!(bundle_dir) do
     dir = Path.join([bundle_dir, "local", "r", "uses-remote-too", "1.0.0"])
-    lay_reagent!(dir)
+    Cyfr.Test.Guests.lay!(dir, :reagent)
 
     manifest = %{
       "name" => "uses-remote-too",
@@ -260,23 +260,6 @@ defmodule Sanctum.ConsentAfterInstallTest do
     }
 
     File.write!(Path.join(dir, "cyfr-manifest.json"), Jason.encode!(manifest))
-  end
-
-  # A reagent's version folder as the seed ships one: its component and
-  # the WIT folder that describes it.
-  defp lay_reagent!(dir) do
-    File.mkdir_p!(dir)
-
-    File.write!(
-      Path.join(dir, Compendium.ComponentPath.wasm_name()),
-      Cyfr.Test.Guests.wasm(:reagent)
-    )
-
-    for {segments, bytes} <- Cyfr.Test.Guests.unit_files(:reagent) do
-      path = Path.join([dir | segments])
-      File.mkdir_p!(Path.dirname(path))
-      File.write!(path, bytes)
-    end
   end
 
   defp fixtures do

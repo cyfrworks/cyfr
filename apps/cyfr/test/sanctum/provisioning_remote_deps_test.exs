@@ -649,7 +649,7 @@ defmodule Sanctum.ProvisioningRemoteDepsTest do
       Path.join([Application.get_env(:arca, :seed_path), "entries", "local", "r"])
       |> Path.join("opt/1.0.0")
 
-    lay_reagent!(opt)
+    Cyfr.Test.Guests.lay!(opt, :reagent)
 
     File.write!(
       Path.join(opt, "cyfr-manifest.json"),
@@ -925,7 +925,7 @@ defmodule Sanctum.ProvisioningRemoteDepsTest do
   # The bundle: one local reagent that requires `r:someone.elsewhere`.
   defp write_bundle!(bundle_dir) do
     src = Path.join([bundle_dir, "local", "r", "foo", "1.0.0"])
-    lay_reagent!(src)
+    Cyfr.Test.Guests.lay!(src, :reagent)
 
     manifest = %{
       "name" => "foo",
@@ -988,18 +988,5 @@ defmodule Sanctum.ProvisioningRemoteDepsTest do
          }
        }}
     end)
-  end
-
-  # A reagent's version folder as the seed ships one: its component and
-  # the WIT folder that describes it.
-  defp lay_reagent!(dir) do
-    File.mkdir_p!(dir)
-    File.write!(Path.join(dir, Compendium.ComponentPath.wasm_name()), @wasm)
-
-    for {segments, bytes} <- Cyfr.Test.Guests.unit_files(:reagent) do
-      path = Path.join([dir | segments])
-      File.mkdir_p!(Path.dirname(path))
-      File.write!(path, bytes)
-    end
   end
 end
