@@ -31,6 +31,7 @@ defmodule Arca.ExecutionLockOrderTest do
   import ExUnit.CaptureLog
 
   alias Arca.Schemas.{
+    BudgetCharge,
     BudgetReservation,
     Execution,
     ExecutionAttempt,
@@ -398,8 +399,8 @@ defmodule Arca.ExecutionLockOrderTest do
   end
 
   # A root with its reservation and a child under the root's attempt,
-  # committed: the grandparent and the parent of a grandchild a test
-  # admits while the root's run ends.
+  # charged on the reservation, committed: the grandparent and the parent
+  # of a grandchild a test admits while the root's run ends.
   defp grandparent!(athanor_id) do
     root_id = "exec_lock_order_root_#{System.unique_integer([:positive])}"
     child_id = "exec_lock_order_child_#{System.unique_integer([:positive])}"
@@ -412,19 +413,102 @@ defmodule Arca.ExecutionLockOrderTest do
           Keyword.put(
             Arca.Test.Actor.standing(athanor_id),
             :reservation,
-            %{budget_id: "bgt_#{root_id}", cap: 4}
+            %{budget_id: reservation_of(root_id), cap: 4}
           )
         )
 
-      {:ok, %{execution: child}} =
-        Arca.Execution.admit(
-          tree_row(athanor_id, %{id: child_id, parent_execution_id: root_id}),
-          Keyword.put(Arca.Test.Actor.standing(athanor_id), :parent_attempt, root.current_attempt)
-        )
-
-      {root, child}
+      {root, charged_child!(athanor_id, root, child_id)}
     end)
   end
+
+  defp reservation_of(root_id), do: "bgt_#{root_id}"
+
+  defp charge_of(child_id), do: "chg_#{child_id}"
+
+  # The charge a dispatch takes for the child `id` under `parent`'s
+  # attempt, on the root's reservation, in its own transaction.
+  defp charge!(athanor_id, parent, id) do
+    :ok =
+      Arca.BudgetReservations.charge(
+        Prima.Actor.in_athanor(athanor_id),
+        reservation_of(parent.root_execution_id),
+        %{id: charge_of(id), attempt: parent.current_attempt, holder_execution_id: id},
+        1
+      )
+  end
+
+  # A child of `parent` admitted under its attempt and its charge, as a
+  # dispatch admits one: the charge first, then the admission that stamps
+  # it admitted.
+  defp charged_child!(athanor_id, parent, id) do
+    charge!(athanor_id, parent, id)
+    {:ok, %{execution: child}} = child_admission(athanor_id, parent, id).()
+    child
+  end
+
+  defp child_admission(athanor_id, parent, id) do
+    fn ->
+      Arca.Execution.admit(
+        tree_row(athanor_id, %{
+          id: id,
+          parent_execution_id: parent.id,
+          root_execution_id: parent.root_execution_id
+        }),
+        Arca.Test.Actor.standing(athanor_id)
+        |> Keyword.put(:parent_attempt, parent.current_attempt)
+        |> Keyword.put(:charge, %{
+          reservation_id: reservation_of(parent.root_execution_id),
+          id: charge_of(id)
+        })
+      )
+    end
+  end
+
+  # The reservation of `root` as it stands, whole: its count, whether it
+  # is closed and every charge row on it, by id, with its holder, its
+  # size and whether admission stamped it.
+  defp reservation_state(root) do
+    unboxed(fn ->
+      reservation = Arca.Repo.get!(BudgetReservation, reservation_of(root.id))
+
+      charges =
+        from(c in BudgetCharge,
+          where: c.reservation_id == ^reservation.id,
+          order_by: [asc: c.id]
+        )
+        |> Arca.Repo.all()
+        |> Enum.map(
+          &%{
+            id: &1.id,
+            holder: &1.holder_execution_id,
+            n: &1.n,
+            admitted: not is_nil(&1.admitted_at)
+          }
+        )
+
+      %{
+        charged: reservation.charged,
+        cap: reservation.cap,
+        released: not is_nil(reservation.released_at),
+        charges: charges
+      }
+    end)
+  end
+
+  defp open_reservation(charges),
+    do: %{
+      charged: Enum.sum(Enum.map(charges, & &1.n)),
+      cap: 4,
+      released: false,
+      charges: Enum.sort_by(charges, & &1.id)
+    }
+
+  defp charge_row(holder, admitted),
+    do: %{id: charge_of(holder), holder: holder, n: 1, admitted: admitted}
+
+  # The charges a settlement answers it gave back for `holder`.
+  defp given_back(root, holder),
+    do: [%{reservation_id: reservation_of(root.id), id: charge_of(holder)}]
 
   defp tree_row(athanor_id, attrs) do
     Map.merge(
@@ -439,19 +523,6 @@ defmodule Arca.ExecutionLockOrderTest do
       attrs
     )
     |> Map.reject(fn {_key, value} -> is_nil(value) end)
-  end
-
-  defp grandchild_admission(athanor_id, child, id) do
-    fn ->
-      Arca.Execution.admit(
-        tree_row(athanor_id, %{
-          id: id,
-          parent_execution_id: child.id,
-          root_execution_id: child.root_execution_id
-        }),
-        Keyword.put(Arca.Test.Actor.standing(athanor_id), :parent_attempt, child.current_attempt)
-      )
-    end
   end
 
   defp root_cancel(athanor_id, root) do
@@ -472,6 +543,10 @@ defmodule Arca.ExecutionLockOrderTest do
     {root, child} = grandparent!(athanor_id)
     grandchild_id = "exec_lock_order_grandchild_#{System.unique_integer([:positive])}"
     on_exit(fn -> unboxed(fn -> delete_run!(grandchild_id) end) end)
+    unboxed(fn -> charge!(athanor_id, child, grandchild_id) end)
+
+    assert reservation_state(root) ==
+             open_reservation([charge_row(child.id, true), charge_row(grandchild_id, false)])
 
     log =
       capture_log(fn ->
@@ -480,7 +555,7 @@ defmodule Arca.ExecutionLockOrderTest do
         # The admission holds the child's attempt first: it waits for it,
         # then the end waits behind it.
         {admit, admit_backend} =
-          waiting(:admit, grandchild_admission(athanor_id, child, grandchild_id))
+          waiting(:admit, child_admission(athanor_id, child, grandchild_id))
 
         Arca.Test.LockWait.await_lock_wait!(admit_backend, ["execution_attempts"])
         {ending, ending_backend} = waiting(:ending, root_cancel(athanor_id, root))
@@ -489,7 +564,11 @@ defmodule Arca.ExecutionLockOrderTest do
 
         assert {:ok, %{execution: %{id: ^grandchild_id}}} = Task.await(admit, 10_000)
         assert {:ok, %{status: "cancelled", settled: settled}} = Task.await(ending, 10_000)
-        assert Enum.map(settled, & &1.id) == [child.id, grandchild_id]
+
+        assert Enum.map(settled, &{&1.id, &1.charges}) == [
+                 {child.id, given_back(root, child.id)},
+                 {grandchild_id, given_back(root, grandchild_id)}
+               ]
       end)
 
     refute log =~ "deadlock", log
@@ -498,6 +577,8 @@ defmodule Arca.ExecutionLockOrderTest do
       assert %Execution{status: "failed", error_message: "Parent execution ended"} =
                unboxed(fn -> Arca.Repo.get!(Execution, id) end)
     end
+
+    assert reservation_state(root) == open_reservation([])
   end
 
   test "a grandchild admitted while its grandparent's run ends after the end's fence is refused, writing nothing" do
@@ -505,6 +586,10 @@ defmodule Arca.ExecutionLockOrderTest do
     {root, child} = grandparent!(athanor_id)
     grandchild_id = "exec_lock_order_grandchild_#{System.unique_integer([:positive])}"
     on_exit(fn -> unboxed(fn -> delete_run!(grandchild_id) end) end)
+    unboxed(fn -> charge!(athanor_id, child, grandchild_id) end)
+
+    assert reservation_state(root) ==
+             open_reservation([charge_row(child.id, true), charge_row(grandchild_id, false)])
 
     log =
       capture_log(fn ->
@@ -516,13 +601,13 @@ defmodule Arca.ExecutionLockOrderTest do
         Arca.Test.LockWait.await_lock_wait!(ending_backend, ["execution_attempts"])
 
         {admit, admit_backend} =
-          waiting(:admit, grandchild_admission(athanor_id, child, grandchild_id))
+          waiting(:admit, child_admission(athanor_id, child, grandchild_id))
 
         Arca.Test.LockWait.await_lock_wait!(admit_backend, ["execution_attempts"])
         release(blocker)
 
         assert {:ok, %{status: "cancelled", settled: settled}} = Task.await(ending, 10_000)
-        assert Enum.map(settled, & &1.id) == [child.id]
+        assert Enum.map(settled, &{&1.id, &1.charges}) == [{child.id, given_back(root, child.id)}]
         assert {:error, :parent_ended} = Task.await(admit, 10_000)
       end)
 
@@ -531,6 +616,21 @@ defmodule Arca.ExecutionLockOrderTest do
 
     assert %Execution{status: "failed", error_message: "Parent execution ended"} =
              unboxed(fn -> Arca.Repo.get!(Execution, child.id) end)
+
+    # The refused admission's charge stays held, unadmitted, until its
+    # caller gives it back, as a dispatch does after a refusal.
+    assert reservation_state(root) == open_reservation([charge_row(grandchild_id, false)])
+
+    assert :ok =
+             unboxed(fn ->
+               Arca.BudgetReservations.release(
+                 Prima.Actor.in_athanor(athanor_id),
+                 reservation_of(root.id),
+                 charge_of(grandchild_id)
+               )
+             end)
+
+    assert reservation_state(root) == open_reservation([])
   end
 
   test "a lapse of a turn's root and the turn's end wait on each other in one order" do

@@ -632,6 +632,21 @@ defmodule Arca.ExecutionTest do
     defp charged(budget_id),
       do: Arca.BudgetReservations.lookup(Arca.Test.Actor.local(), budget_id).charged
 
+    # The reservation as it stands, whole: its count and every charge row
+    # on it, by holder, with its size and whether admission stamped it.
+    defp reservation_state(budget_id) do
+      %{
+        charged: charged(budget_id),
+        charges:
+          budget_id
+          |> charges()
+          |> Enum.map(
+            &%{holder: &1.holder_execution_id, n: &1.n, admitted: !is_nil(&1.admitted_at)}
+          )
+          |> Enum.sort_by(& &1.holder)
+      }
+    end
+
     defp assert_settled(tree, settled) do
       assert Enum.map(settled, & &1.id) == [tree.child.id, tree.grandchild.id]
       assert node_state(tree.child.id) == settled_node()
@@ -843,14 +858,30 @@ defmodule Arca.ExecutionTest do
 
       assert Enum.map(settled, & &1.id) == [tree.child.id, tree.grandchild.id, late.id]
       assert node_state(late.id) == settled_node()
-      assert charged(tree.budget_id) == 0
+      assert Enum.map(settled, &length(&1.charges)) == [1, 1, 1]
+      assert reservation_state(tree.budget_id) == %{charged: 0, charges: []}
     end
 
     test "a grandchild admitted after its grandparent's end is refused, writing nothing" do
       Arca.Test.Actor.athanor!()
       tree = tree!()
+      late = "exec_late_#{System.unique_integer([:positive])}"
+      late_charge = "chg_#{System.unique_integer([:positive])}"
 
-      {:ok, _} =
+      :ok =
+        Arca.BudgetReservations.charge(
+          Arca.Test.Actor.local(),
+          tree.budget_id,
+          %{
+            id: late_charge,
+            attempt: tree.grandchild.current_attempt,
+            generation: 0,
+            holder_execution_id: late
+          },
+          1
+        )
+
+      {:ok, %{settled: settled}} =
         Execution.record_end(
           Arca.Test.Actor.local(),
           tree.root.id,
@@ -860,7 +891,13 @@ defmodule Arca.ExecutionTest do
           Arca.Test.Actor.stored()
         )
 
-      late = "exec_late_#{System.unique_integer([:positive])}"
+      assert Enum.map(settled, &{&1.id, length(&1.charges)}) == [
+               {tree.child.id, 1},
+               {tree.grandchild.id, 1}
+             ]
+
+      unadmitted = %{charged: 1, charges: [%{holder: late, n: 1, admitted: false}]}
+      assert reservation_state(tree.budget_id) == unadmitted
 
       assert {:error, :parent_ended} =
                admit_node(
@@ -869,10 +906,24 @@ defmodule Arca.ExecutionTest do
                    parent_execution_id: tree.grandchild.id,
                    root_execution_id: tree.root.id
                  },
-                 parent_attempt: tree.grandchild.current_attempt
+                 parent_attempt: tree.grandchild.current_attempt,
+                 charge: %{reservation_id: tree.budget_id, id: late_charge}
                )
 
       refute Arca.Repo.get(Row, late)
+
+      # The refused admission's charge stays held until its caller gives it
+      # back, as a dispatch does after a refusal.
+      assert reservation_state(tree.budget_id) == unadmitted
+
+      assert :ok =
+               Arca.BudgetReservations.release(
+                 Arca.Test.Actor.local(),
+                 tree.budget_id,
+                 late_charge
+               )
+
+      assert reservation_state(tree.budget_id) == %{charged: 0, charges: []}
     end
   end
 
