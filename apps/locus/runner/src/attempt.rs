@@ -51,7 +51,7 @@ use crate::engine::{Engine, Failure};
 use crate::host::{self, Caller, Op, Outcome, Post, Reading};
 use crate::imports::{Run, Ticket};
 use crate::relay::Relay;
-use crate::wire::{Json, MAX_OUTPUT_DEPTH, Unread, decode_base64, read, scan};
+use crate::wire::{Json, decode_base64, read};
 use crate::words;
 
 /// How often a running attempt renews its lease.
@@ -659,25 +659,15 @@ async fn execute(
     };
     drop(turn);
     match engine.run(&component, imports, input).await {
-        Ok(output) if scan(output.as_bytes()).depth > MAX_OUTPUT_DEPTH => {
-            Run_::Failed(words::output_too_deep())
-        }
+        // The result's text is the boundary's own JSON (`crate::boundary`):
+        // nested no deeper than the component model's types, far under the
+        // depth a document is read to, and no integer past 20 digits.
         Ok(output) => match read(output.as_bytes()) {
             Ok(json) => Run_::Output(json),
-            Err(Unread::TooDeep) => Run_::Failed(words::output_too_deep()),
-            Err(Unread::Malformed) => Run_::Failed(not_json(&output)),
+            Err(_) => unreachable!("the boundary writes JSON a reader reads"),
         },
         Err(Failure::Ended(sentence)) => Run_::Failed(sentence),
         Err(Failure::Refused(sentence)) => Run_::Failed(sentence),
-    }
-}
-
-// The reader's reason a guest's output is no JSON: what it met and where,
-// never the output's bytes.
-fn not_json(output: &str) -> String {
-    match crate::wire::malformed(output.as_bytes()) {
-        Some(reason) => format!("{}: {reason}", words::OUTPUT_NOT_JSON),
-        None => words::OUTPUT_NOT_JSON.to_owned(),
     }
 }
 

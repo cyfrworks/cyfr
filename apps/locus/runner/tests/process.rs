@@ -833,7 +833,7 @@ fn a_reagent_importing_cyfr_host_interfaces_its_grant_lacks_runs_and_cyfr_refuse
 // A document nested past the depth it is read to
 // ============================================================================
 
-use cyfr_runner::wire::{MAX_DEPTH, MAX_OUTPUT_DEPTH};
+use cyfr_runner::wire::MAX_DEPTH;
 
 #[test]
 fn a_reagents_text_output_is_recorded_as_its_string_whatever_json_it_spells() {
@@ -850,8 +850,8 @@ fn a_reagents_text_output_is_recorded_as_its_string_whatever_json_it_spells() {
     for (name, input, spelled) in [
         (
             "nested_output",
-            past(MAX_OUTPUT_DEPTH + 1),
-            support::nested(MAX_OUTPUT_DEPTH + 1),
+            past(MAX_DEPTH + 1),
+            support::nested(MAX_DEPTH + 1),
         ),
         (
             "big_integer",
@@ -1921,10 +1921,10 @@ fn nothing_of_the_token_the_keys_the_input_or_an_unread_secret_is_left_in_the_ru
         "token, keys' hex, keys' bytes, unread secret"
     );
     // The input's string argument: the call document and the runner's own
-    // values built from it are wiped; the copy Wasmtime makes of the values
-    // at the call is its own, freed unwiped as a value lowered into a guest
-    // is (`crate::engine`'s run): at most that one remains.
-    assert!(found[6] <= 1, "the input's string: {found:?}");
+    // values built from it are wiped; the one copy left is Wasmtime's own,
+    // which it makes of the values at the call and frees unwiped, the
+    // limit `crate::imports` documents beside a lowered vault value's.
+    assert_eq!(found[6], 1, "the input's string, Wasmtime's copy alone");
 }
 
 // ============================================================================

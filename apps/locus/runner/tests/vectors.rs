@@ -1322,10 +1322,20 @@ fn host_fields(fields: &Value) -> CallFields {
     }
 }
 
-/// A reading as the vectors write one.
+/// `op`'s reading of the opened answer `plain`.
+fn answered(op: Op, plain: &[u8]) -> Result<Reading, cyfr_runner::host::Unanswered> {
+    cyfr_runner::host::answered(op, zeroize::Zeroizing::new(plain.to_vec()))
+}
+
+/// A reading as the vectors write one: a large answer's value read from
+/// its text.
 fn reading_json(reading: &Reading) -> Value {
     match reading {
         Reading::Ok(value) => serde_json::json!({ "ok": value.value() }),
+        Reading::Raw { text, at } => {
+            let value: Value = serde_json::from_slice(&text[at.clone()]).expect("its value");
+            serde_json::json!({ "ok": value })
+        }
         Reading::Refused(name) => serde_json::json!({ "refused": name }),
         Reading::GuestError {
             kind,
@@ -1418,8 +1428,7 @@ fn host_every_call_a_runner_makes_crosses_as_the_vectors_write_it() {
         let opened = opened.expect("opened");
         assert_eq!(&opened[..], s(&case["answer"]).as_bytes(), "{callback}");
         let answer: Value = serde_json::from_str(s(&case["answer"])).expect("JSON");
-        let reading =
-            host::answered(op, &opened).unwrap_or_else(|why| panic!("{callback}: {why:?}"));
+        let reading = answered(op, &opened).unwrap_or_else(|why| panic!("{callback}: {why:?}"));
         assert_eq!(
             reading_json(&reading),
             serde_json::json!({ "ok": answer["ok"] }),
@@ -1431,7 +1440,7 @@ fn host_every_call_a_runner_makes_crosses_as_the_vectors_write_it() {
         for refusal in cases(&case["refusals"], "refusals") {
             let text = s(&refusal["answer"]);
             let refused: Value = serde_json::from_str(text).expect("JSON");
-            match host::answered(op, text.as_bytes()) {
+            match answered(op, text.as_bytes()) {
                 Ok(reading) => assert_eq!(
                     answer_of(&reading_json(&reading)),
                     refused,
@@ -1487,7 +1496,7 @@ fn host_every_connection_case_crosses_as_the_vectors_write_it() {
         .expect("opened");
         assert_eq!(&opened[..], s(&case["answer"]).as_bytes(), "{name}");
         let answer: Value = serde_json::from_str(s(&case["answer"])).expect("JSON");
-        let reading = host::answered(op, &opened).unwrap_or_else(|why| panic!("{name}: {why:?}"));
+        let reading = answered(op, &opened).unwrap_or_else(|why| panic!("{name}: {why:?}"));
         assert_eq!(answer_of(&reading_json(&reading)), answer, "{name}");
     }
     assert_eq!(names, ["omitted", "named", "reused"]);
@@ -1531,7 +1540,7 @@ fn host_every_question_case_crosses_as_the_vectors_write_it() {
         .expect("opened");
         assert_eq!(&opened[..], s(&case["answer"]).as_bytes(), "{name}");
         let answer: Value = serde_json::from_str(s(&case["answer"])).expect("JSON");
-        let reading = host::answered(op, &opened).unwrap_or_else(|why| panic!("{name}: {why:?}"));
+        let reading = answered(op, &opened).unwrap_or_else(|why| panic!("{name}: {why:?}"));
         assert_eq!(answer_of(&reading_json(&reading)), answer, "{name}");
     }
     assert_eq!(
@@ -1838,7 +1847,7 @@ fn holding_no_debug_or_error_form_prints_a_token_an_input_a_key_or_a_disclosed_f
         format!(r#"{{"v":3,"error":"setup_required","payload":{{"m":"{MARKER}"}}}}"#),
         format!(r#"{{"v":3,"error":"failed","message":"{MARKER}"}}"#),
     ] {
-        let reading = host::answered(op, answer.as_bytes()).expect("an answer");
+        let reading = answered(op, answer.as_bytes()).expect("an answer");
         no_marker(&answer, format!("{:?}", Outcome::Answered(reading)));
     }
     no_marker(
@@ -1908,8 +1917,8 @@ fn wire_a_member_named_as_the_parser_names_a_number_is_a_member_and_an_integer_i
     let answer = format!(r#"{{"v":3,"ok":{{"{private}":"1"}}}}"#);
     let op = Op::named("tool_call").expect("a callback");
     assert!(matches!(
-        host::answered(op, answer.as_bytes()),
-        Ok(Reading::Ok(_))
+        answered(op, answer.as_bytes()),
+        Ok(Reading::Raw { .. })
     ));
     let whole =
         wire::parse(br#"{"n":18446744073709551617,"m":-18446744073709551617}"#).expect("JSON");
@@ -2172,7 +2181,7 @@ fn wire_a_host_answers_numbers_keep_their_digits_and_only_an_exponent_is_respell
     let op = Op::named("tool_call").expect("a callback");
     let past = format!(r#"{{"v":3,"ok":{long}9}}"#);
     assert_eq!(
-        host::answered(op, past.as_bytes()).err(),
+        answered(op, past.as_bytes()).err(),
         Some(host::Unanswered::Lost),
         "an integer past the bound is no answer, as Jason reads none"
     );
@@ -2192,7 +2201,7 @@ fn wire_a_host_answers_numbers_keep_their_digits_and_only_an_exponent_is_respell
         ("0e0", "0e+0"),
     ] {
         let answer = format!(r#"{{"v":3,"ok":{written}}}"#);
-        let reading = host::answered(op, answer.as_bytes()).expect("an answer");
+        let reading = answered(op, answer.as_bytes()).expect("an answer");
         let out = reading_json(&reading)["ok"].to_string();
         assert_eq!(out, handed_on, "{written}");
         assert_eq!(exact(&out), exact(written), "{written}: the value changed");
@@ -2228,21 +2237,19 @@ fn exact(number: &str) -> (bool, String, i64) {
 }
 
 /// The deepest body a runner sends is the deepest a service reads: a
-/// guest's output, read to `MAX_OUTPUT_DEPTH`, sits three levels into
-/// `complete`'s body (`crate::attempt`'s close), and no other part of a
-/// guest's document a call carries sits deeper, so the relay's bound is the
-/// input's and two.
+/// guest's document a call carries, a child's or a tool's args, read to
+/// `MAX_DEPTH`, sits two levels into its body (`crate::imports::invoke`);
+/// a reagent's output, the boundary's own text, nests no deeper than the
+/// component model's types, so the relay's bound is the input's and two.
 #[test]
 fn relay_the_deepest_body_a_runner_sends_is_the_services_bound() {
     let v = fixture("runner_relay.json");
     let max = n(&v["max_call_depth"]) as usize;
     assert_eq!(max, wire::MAX_DEPTH + 2);
-    let mut outcome = Map::new();
-    outcome.insert("output".to_owned(), Value::Array(Vec::new()));
     let mut args = Map::new();
-    args.insert("outcome".to_owned(), Value::Object(outcome));
-    let around = wire::scan(wire::request_body("complete", &args).as_bytes()).depth - 1;
-    assert_eq!(wire::MAX_OUTPUT_DEPTH + around, max);
+    args.insert("args".to_owned(), Value::Array(Vec::new()));
+    let around = wire::scan(wire::request_body("tool_call", &args).as_bytes()).depth - 1;
+    assert_eq!(wire::MAX_DEPTH + around, max);
 }
 
 #[test]

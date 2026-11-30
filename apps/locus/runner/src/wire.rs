@@ -263,10 +263,6 @@ fn wipe(value: Value) {
 /// reads it.
 pub const MAX_DEPTH: usize = 4096;
 
-/// The deepest a guest's output is read to: one level under `MAX_DEPTH`,
-/// so CYFR's answer recording it (`{"v": 3, "ok": output}`) reads too.
-pub const MAX_OUTPUT_DEPTH: usize = MAX_DEPTH - 1;
-
 /// The stack every thread that parses runs on: the runner's runtime and a
 /// guest's fiber. The parser takes about 0.55 KiB a level built for
 /// release and 1.7 KiB built for its tests (measured at Rust 1.100), so
@@ -773,11 +769,69 @@ pub fn elements(bytes: &[u8]) -> Option<Vec<std::ops::Range<usize>>> {
     }
 }
 
-// Whether `bytes` are one well-formed JSON document, read with nothing kept.
+// Whether `bytes` are one JSON document as Prima's reader reads one, its
+// numbers held to `number`'s rule, read with nothing kept.
 fn well_formed(bytes: &[u8]) -> bool {
     let mut reader = serde_json::Deserializer::from_slice(bytes);
     reader.disable_recursion_limit();
-    serde::de::IgnoredAny::deserialize(&mut reader).is_ok() && reader.end().is_ok()
+    Checked::deserialize(&mut reader).is_ok() && reader.end().is_ok()
+}
+
+/// A document read and checked as `read` checks one, with nothing kept.
+struct Checked;
+
+impl<'de> de::Deserialize<'de> for Checked {
+    fn deserialize<D: Deserializer<'de>>(reader: D) -> Result<Checked, D::Error> {
+        reader.deserialize_any(Checked)
+    }
+}
+
+impl<'de> Visitor<'de> for Checked {
+    type Value = Checked;
+
+    fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("a JSON value")
+    }
+
+    fn visit_bool<E: de::Error>(self, _: bool) -> Result<Checked, E> {
+        Ok(Checked)
+    }
+
+    fn visit_i64<E: de::Error>(self, _: i64) -> Result<Checked, E> {
+        Ok(Checked)
+    }
+
+    fn visit_u64<E: de::Error>(self, _: u64) -> Result<Checked, E> {
+        Ok(Checked)
+    }
+
+    fn visit_f64<E: de::Error>(self, _: f64) -> Result<Checked, E> {
+        Ok(Checked)
+    }
+
+    fn visit_str<E: de::Error>(self, _: &str) -> Result<Checked, E> {
+        Ok(Checked)
+    }
+
+    fn visit_unit<E: de::Error>(self) -> Result<Checked, E> {
+        Ok(Checked)
+    }
+
+    fn visit_seq<A: SeqAccess<'de>>(self, mut items: A) -> Result<Checked, A::Error> {
+        while items.next_element::<Checked>()?.is_some() {}
+        Ok(Checked)
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, mut members: A) -> Result<Checked, A::Error> {
+        while let Some(key) = members.next_key_seed(KeySeed)? {
+            if let Key::Number = key {
+                let text = members.next_value::<String>()?;
+                return number(&text).map(|_| Checked);
+            }
+            members.next_value::<Checked>()?;
+        }
+        Ok(Checked)
+    }
 }
 
 fn skip_space(bytes: &[u8], mut at: usize) -> usize {

@@ -323,10 +323,9 @@ impl Engine {
             })
             .await
             .and_then(|called| called);
-        // The arguments may carry what the reagent fetches with: the
-        // runner's own built values are wiped once the call is over. The
-        // copy Wasmtime makes of them at the call is its own, freed
-        // unwiped, as a value lowered into a guest is.
+        // The runner's own built values are wiped once the call is over;
+        // Wasmtime's copy of them is its own (`crate::imports`, what is
+        // wiped).
         wipe(&mut args);
         if let Err(error) = called {
             let guest = store.data();

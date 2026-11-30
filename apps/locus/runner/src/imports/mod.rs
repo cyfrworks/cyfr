@@ -24,11 +24,18 @@
 //! ends the run with an `Ended`, which the attempt closes with its
 //! sentence.
 //!
-//! **What is wiped.** A disclosed field or an access token crosses to the
-//! guest as the plain `String` the generated binding takes, which Wasmtime
-//! lowers into the guest's memory and then frees unwiped, beside the
-//! guest's own copy; the runner's own copies are cleared as they are
-//! dropped (`Run::fields`, `crate::wire::Json`).
+//! **What is wiped.** The runner's own copies of what a run handles are
+//! cleared as they are dropped (`Run::fields`, `crate::wire::Json`, the
+//! call document and the arguments built from it, `crate::engine`). Two
+//! copies are Wasmtime's own, freed unwiped, which no wiping of the
+//! runner's reaches:
+//! - a disclosed field or an access token crosses to the guest as the
+//!   plain `String` the generated binding takes, which Wasmtime lowers into
+//!   the guest's memory and then frees, beside the guest's own copy;
+//! - the call's arguments, which Wasmtime copies at the call
+//!   (`Func::start_call_concurrent`) and frees once it has lowered them, a
+//!   string among them. Secrets travel through the vault, never in a
+//!   call's arguments.
 
 pub mod ask;
 pub mod clock;

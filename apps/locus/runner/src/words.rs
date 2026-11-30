@@ -10,7 +10,7 @@
 //! `tests/fixtures/component_features.json` by the engine's test.
 
 use crate::host::MAX_BODY_BYTES;
-use crate::wire::{MAX_DEPTH, MAX_OUTPUT_DEPTH};
+use crate::wire::MAX_DEPTH;
 
 /// An attempt whose lease CYFR no longer holds for it.
 pub const LEASE_LOST: &str = "Execution lease lost: the row is no longer this attempt's to finish";
@@ -84,22 +84,12 @@ pub fn out_of_memory(sentence: &str, limit: u64) -> String {
     )
 }
 
-/// A guest's output that is no JSON value as Prima reads one.
-pub const OUTPUT_NOT_JSON: &str = "Component returned invalid JSON output";
-
 /// A guest's output whose complete would be past the host's bound on a
 /// call's body.
 pub fn output_too_large() -> String {
     format!(
         "Component returned output too large to record: its close is past the {MAX_BODY_BYTES} \
          bytes a host call carries, about 768 KiB of JSON"
-    )
-}
-
-/// A guest's output nested past the depth it is read to.
-pub fn output_too_deep() -> String {
-    format!(
-        "Component returned invalid JSON output: it is nested deeper than {MAX_OUTPUT_DEPTH} levels"
     )
 }
 
