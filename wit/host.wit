@@ -91,7 +91,9 @@ interface http {
     }
 
     /// Send a request and answer once its head arrives. A redirect is
-    /// followed for at most 8 hops, each checked as a request of its own.
+    /// answered as it is; a request of the reagent's own to its
+    /// `location` is checked as that redirect's next hop. A run keeps its
+    /// latest 8 redirects.
     send: async func(request: request) -> result<response, error>;
 }
 
