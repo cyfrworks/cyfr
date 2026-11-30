@@ -238,7 +238,8 @@ defmodule Opus.EventsTest do
       assert %{status: "failed", error_message: ^message} =
                Arca.Repo.get!(Arca.Schemas.Execution, child.id)
 
-      assert parent.execution_id in ScriptedWorker.kills()
+      # The parent's attempt, told its row ended, kills its runner itself.
+      Prima.Test.Wait.wait_until(fn -> parent.execution_id in ScriptedWorker.kills() end)
     end
   end
 

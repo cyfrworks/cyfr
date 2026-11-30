@@ -320,10 +320,10 @@ defmodule Opus.AttemptSlotWaitTest do
 
       # The cancel lands on an attempt that holds its slot and has no
       # runner yet: it gives back what the run held, once. The run is
-      # dispatched by now, so the cancel asks for its runner's kill, which
+      # dispatched by now, so its attempt asks for its runner's kill, which
       # finds none.
       assert {:ok, %{cancelled: true}} = Opus.cancel(ctx, queued)
-      assert_received {:kill, ^queued}
+      assert_receive {:kill, ^queued}, 10_000
 
       wait_until(
         fn -> Attempt.whereis(queued) == nil end,
@@ -356,22 +356,23 @@ defmodule Opus.AttemptSlotWaitTest do
          %{ctx: ctx, held: held, root: root, sibling: sibling, queued: queued, waiter: waiter} do
       ended = "Parent execution ended"
 
-      # The cancel's stop of what it settled is held right after it kills
-      # the sibling's runner, until the slot that kill frees has been
-      # offered to the queued task: in whichever order the stop reaches the
-      # two, the queued task is offered a slot while it is still under way.
+      # The sibling's attempt, told its row ended, kills its runner, and
+      # that kill is held at the worker service: the queued task leaves the
+      # queue with its parent's end while the sibling still holds its slot,
+      # and the slot that kill frees is offered to no one queued.
       Gate.hold_kill(sibling)
-      canceller = Task.async(fn -> Opus.cancel(ctx, root.id) end)
+      assert {:ok, %{cancelled: true}} = Opus.cancel(ctx, root.id)
       assert_receive {:killed, ^sibling, handler}, 10_000
 
       wait_until(
-        fn -> Attempt.whereis(sibling) == nil and Slots.status(@slots).queued == 0 end,
+        fn -> Slots.status(@slots).queued == 0 end,
         10_000,
-        "the slot the sibling's kill freed offered to the queued task"
+        "the queued task left the queue with its parent's end"
       )
 
+      assert is_pid(Attempt.whereis(sibling))
       send(handler, :proceed)
-      assert {:ok, %{cancelled: true}} = Task.await(canceller, 10_000)
+      wait_until(fn -> Attempt.whereis(sibling) == nil end, 10_000, "the sibling's attempt stopped")
 
       # Its row had ended by then: the slot went back, and no runner was
       # started for it.
