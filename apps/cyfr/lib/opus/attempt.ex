@@ -239,7 +239,7 @@ defmodule Opus.Attempt do
                 :release_digest,
                 declared_needs: [],
                 roster: [],
-                held_invoke: false,
+                held_invoke: nil,
                 ended_by_caller: false,
                 secrets: %{},
                 disclosed: false,
@@ -340,9 +340,9 @@ defmodule Opus.Attempt do
   component's artifact, which the runner fetches), `:release_digest` (the
   release admission selected that artifact from, in the registry's
   `sha256:` spelling, which a question the run asks is bound to, root or
-  child, however it was dispatched), `:held_invoke` (true
-  when the waiter holds a charged invoke-budget slot of the authority's
-  budget, which the attempt takes over), `:charge` (the charge row that
+  child, however it was dispatched), `:held_invoke` (the key of a charged
+  invoke-budget slot of the authority's budget the waiter holds, which the
+  attempt takes over), `:charge` (the charge row that
   slot holds, `%{id: charge_id}`) and `:assignment` (what the run's
   assignment is signed from, `t:Opus.Assignments.admitted/0`,
   which `admitted/2` answers to the runner holding the claim), `:grant`
@@ -404,7 +404,7 @@ defmodule Opus.Attempt do
 
   @doc """
   Tell the open attempt of `execution_id`, if there is one, that its row
-  was ended by the caller (a cancel, a parent's cascade). Nothing is
+  was ended by the caller (a cancel, its parent's end). Nothing is
   waited for: whoever ends a row is never held up by what its attempt is
   doing.
 
@@ -737,7 +737,7 @@ defmodule Opus.Attempt do
       charge: Keyword.get(opts, :charge),
       assignment: Keyword.get(opts, :assignment),
       grant: Keyword.get(opts, :grant),
-      held_invoke: take_over_invoke(Keyword.get(opts, :held_invoke, false), authority, owner)
+      held_invoke: take_over_invoke(Keyword.get(opts, :held_invoke), authority, owner)
     }
 
     Process.send_after(self(), :owner_check, @owner_check_ms)
@@ -746,13 +746,14 @@ defmodule Opus.Attempt do
 
   # The waiter holds the slot under the invoke-budget guard until here; a
   # waiter that died first had its slot given back already.
-  defp take_over_invoke(true, authority, owner),
-    do: Sanctum.Authority.take_over_invoke(authority, owner) == :ok
+  defp take_over_invoke(slot, authority, owner) when is_binary(slot) do
+    if Sanctum.Authority.take_over_invoke(authority, slot, owner) == :ok, do: slot
+  end
 
-  defp take_over_invoke(false, _authority, _owner), do: false
+  defp take_over_invoke(nil, _authority, _owner), do: nil
 
   # A row can end before its attempt is registered, where no `stop_ended/1`
-  # finds it: a parent's cascade waits on the lock its child's admission
+  # finds it: a parent's end waits on the lock its child's admission
   # holds, and lands as that admission commits. So the row is read before
   # the wait as well as at the grant, and every row that ends later finds a
   # registered attempt to tell. A row that cannot be read here is read at
@@ -1045,9 +1046,12 @@ defmodule Opus.Attempt do
   # back once.
   defp release_holds(state) do
     give_back_slot(state.slot)
-    if state.held_invoke, do: Sanctum.Authority.release_invoke(state.authority)
+
+    if state.held_invoke,
+      do: Sanctum.Authority.release_invoke(state.authority.budget.id, state.held_invoke)
+
     if state.charge, do: give_back_charge(state)
-    %{state | slot: nil, held_invoke: false, charge: nil}
+    %{state | slot: nil, held_invoke: nil, charge: nil}
   end
 
   # The process that waits for the run's execution slot and then holds it
@@ -1090,7 +1094,7 @@ defmodule Opus.Attempt do
 
   # A granted slot is kept only by a run that may still start: a boot that
   # lost the control plane starts nothing, and a row that ended while the
-  # run was queued (a cancel, its parent's cascade, a lapse) is read here,
+  # run was queued (a cancel, its parent's end, a lapse) is read here,
   # before `take_slot/3` is answered `:ok`.
   defp granted(%__MODULE__{slot: {:waiting, holder, from}} = state) do
     case Arca.ControlPlane.held?() and row_live(state) do

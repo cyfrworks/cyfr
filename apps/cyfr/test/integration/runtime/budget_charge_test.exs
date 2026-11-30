@@ -194,22 +194,23 @@ defmodule Cyfr.BudgetChargeTest do
     end
   end
 
-  test "a step's decision says whether it took a slot: a child's did, a root edge's did not",
+  test "a step's decision names the slot it took: a child's did, a root edge's did not",
        %{ctx: ctx, authority: authority} do
     for guest_fn <- [:call, :spawn] do
-      assert {:ok, %{charged?: true}} =
+      assert {:ok, %{slot: slot}} =
                Opus.Admission.step_invoke(authority, Probe.probe_ref(), nil,
                  ctx: Sanctum.Context.enter_guest(ctx),
                  guest_fn: guest_fn
                )
 
       assert in_flight(authority) == 1
-      :ok = Sanctum.Authority.release_invoke(authority)
+      assert is_binary(slot)
+      :ok = Sanctum.Authority.release_invoke(authority.budget.id, slot)
     end
 
     node = page!(ctx, 2)
 
-    assert {:ok, %{decision: %{charged?: false, authority: edge}}} =
+    assert {:ok, %{decision: %{slot: nil, authority: edge}}} =
              Opus.Admission.root_edge(ctx, node, Probe.probe_ref(), route: :protected)
 
     assert in_flight(edge) == 0
@@ -225,7 +226,7 @@ defmodule Cyfr.BudgetChargeTest do
     # Another holder keeps one slot of the budget the root edge runs under.
     holder =
       spawn(fn ->
-        :ok = Sanctum.Authority.guarded_acquire_invoke(%{authority | budget: budget})
+        :ok = Sanctum.Authority.guarded_acquire_invoke(%{authority | budget: budget}, "chg_other")
         send(test, :held)
 
         receive do

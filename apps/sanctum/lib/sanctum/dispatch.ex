@@ -23,7 +23,7 @@ defmodule Sanctum.Dispatch do
   operation: a component reaches nothing by itself. A guest-planed
   context with an Authority reaches the in-chain set — the actions whose
   annotation names the `:in_chain` plane, derived from the declarations
-  and nothing else — and only through `Sanctum.Authority.step/3`, the
+  and nothing else — and only through `Sanctum.Authority.step/4`, the
   transition relation with the call's budget charged, which answers for the
   chain's grants; the identity conjunct is then the caller's own
   permission. An external-plane caller, a person or a
@@ -206,6 +206,7 @@ defmodule Sanctum.Dispatch do
       |> Keyword.put_new(:runner, :supervised)
       |> Keyword.put(:guest_fn, guest_fn)
       |> with_charge_identity()
+      |> with_slot()
       # The authority is conjoined at the gate (`route/5`), after the
       # caller's own authorization and the arguments' cast: one decision.
       |> Keyword.put(:authority, authority)
@@ -298,6 +299,16 @@ defmodule Sanctum.Dispatch do
 
       _ ->
         opts
+    end
+  end
+
+  # The key the call's budget slot is held under: its charge's id, so the
+  # settlement that gives back the charge gives back the slot, or a key of
+  # its own for a call under no attempt.
+  defp with_slot(opts) do
+    case Keyword.get(opts, :charge) do
+      %{id: id} -> Keyword.put(opts, :slot, id)
+      nil -> Keyword.put(opts, :slot, Prima.UUID7.generate_id("slot"))
     end
   end
 
@@ -861,13 +872,15 @@ defmodule Sanctum.Dispatch do
   # Any other call's row stands until its window passes.
   defp hold(%Context{athanor_id: athanor_id} = ctx, authority, opts)
        when is_binary(athanor_id) do
+    slot = Keyword.fetch!(opts, :slot)
+
     case {Keyword.get(opts, :waits, false), Keyword.get(opts, :charge)} do
-      {true, %{id: id}} -> {:guarded, {Context.actor(ctx), authority.budget.id, id}}
-      _ -> :guarded
+      {true, %{id: id}} -> {:guarded, slot, {Context.actor(ctx), authority.budget.id, id}}
+      _ -> {:guarded, slot}
     end
   end
 
-  defp hold(_ctx, _authority, _opts), do: :guarded
+  defp hold(_ctx, _authority, opts), do: {:guarded, Keyword.fetch!(opts, :slot)}
 
   # The transition charged the invoke budget; this process
   # holds the slot, guarded from the instant it took it
@@ -888,7 +901,7 @@ defmodule Sanctum.Dispatch do
           opts
           |> Keyword.put(:hold, hold_of(authority, Keyword.get(opts, :charge)))
           |> held_until(window_ms && started + window_ms - @give_back_margin_ms)
-          |> Keyword.drop([:guest_fn, :charge, :authority, :holder_window_ms])
+          |> Keyword.drop([:guest_fn, :charge, :slot, :authority, :holder_window_ms])
 
         try do
           case dispatch(name, ctx, args, dispatch_opts) do
@@ -900,14 +913,14 @@ defmodule Sanctum.Dispatch do
               refused
           end
         after
-          Sanctum.Authority.release_invoke(authority)
+          Sanctum.Authority.release_invoke(authority.budget.id, Keyword.fetch!(opts, :slot))
           release_row(ctx, authority, opts)
         end
 
       {:error, reason} ->
         # The slot the transition charged goes back, and its guard with
         # it: the row refused it.
-        Sanctum.Authority.release_invoke(authority)
+        Sanctum.Authority.release_invoke(authority.budget.id, Keyword.fetch!(opts, :slot))
         refused(opts, args, Refusals.admission({:invoke_denied, reason}))
     end
   end

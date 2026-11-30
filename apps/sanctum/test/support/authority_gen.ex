@@ -269,14 +269,20 @@ defmodule Sanctum.Test.AuthorityGen do
   end
 
   @doc """
-  Fold a walk through the charged transition (`Sanctum.Authority.step/3`),
+  Fold a walk through the charged transition (`Sanctum.Authority.step/4`),
   following child outcomes and staying put on deny/invalid. Returns the trace as
   `[{auth_before, step, outcome, auth_after}]`.
   """
   def run_walk(auth, meta, steps) do
     {trace, _final} =
       Enum.map_reduce(steps, auth, fn {fun, target_ref, need} = step, acc ->
-        outcome = Sanctum.Authority.step(acc, fun, invoke_at(acc, meta, target_ref, need))
+        outcome =
+          Sanctum.Authority.step(
+            acc,
+            fun,
+            invoke_at(acc, meta, target_ref, need),
+            {:guarded, "slot_#{System.unique_integer([:positive])}"}
+          )
 
         next =
           case outcome do

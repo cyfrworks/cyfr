@@ -64,8 +64,8 @@ defmodule Opus.Dispatch do
   and the runner closes it as it closes its own.
 
   A child's caller, called or spawned, holds the invoke-budget slot it charged under
-  the guard (`opts[:held_invoke]`, with `opts[:charge]` naming its charge
-  row); the run's attempt takes it over, and gives it back when it stops.
+  the guard under the key `opts[:held_invoke]` names, with `opts[:charge]`
+  naming its charge row; the run's attempt takes it over, and gives it back when it stops.
   A run refused before its attempt opens gives it back here.
 
   `cancel/2` cancels a running execution's row and kills what runs it
@@ -216,7 +216,7 @@ defmodule Opus.Dispatch do
   descendants (`Arca.Execution.settle_descendants!/2`): each descendant's
   closed questions, failure telemetry and `execution.failed` event, then
   each live root-budget slot it held given back by its charge
-  (`Sanctum.Authority.release_charge/2`), then what runs it stopped
+  (`Sanctum.Authority.release_invoke/2`), then what runs it stopped
   (`stop/2`). Every row ended in that write, so no descendant starts on
   an execution slot a stopped sibling gives back. Each step runs whatever
   the one before did: a publication that cannot be made is logged, and
@@ -228,7 +228,7 @@ defmodule Opus.Dispatch do
 
     Enum.each(descendants, fn descendant ->
       after_settled(descendant, "slot", fn ->
-        Enum.each(descendant.charges, &Sanctum.Authority.release_charge(&1.reservation_id, &1.id))
+        Enum.each(descendant.charges, &Sanctum.Authority.release_invoke(&1.reservation_id, &1.id))
       end)
 
       after_settled(descendant, "stop", fn -> stop(descendant.id, descendant.athanor_id) end)
@@ -600,9 +600,9 @@ defmodule Opus.Dispatch do
   end
 
   defp give_back_invoke(ctx, opts) do
-    with true <- opts[:held_invoke] == true,
+    with slot when is_binary(slot) <- opts[:held_invoke],
          %Prima.Authority{} = authority <- opts[:authority] do
-      Sanctum.Authority.release_invoke(authority)
+      Sanctum.Authority.release_invoke(authority.budget.id, slot)
       Charge.give_back(authority, charge: opts[:charge], ctx: ctx)
     end
 

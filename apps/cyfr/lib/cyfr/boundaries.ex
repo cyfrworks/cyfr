@@ -1906,7 +1906,7 @@ defmodule Cyfr.Boundaries do
     ],
     "Sanctum.ApiKey" => [admit_tool: 2, looks_like_key?: 1, permissions: 0, presets: 0],
     "Sanctum.Attach" => [resolve: 5],
-    "Sanctum.Authority" => [release_invoke: 1, step: 3, take_over_invoke: 2],
+    "Sanctum.Authority" => [release_invoke: 2, step: 4, take_over_invoke: 3],
     "Sanctum.BearerToken" => [read: 1],
     # `stands?/1`: a program's terminal session belongs to a person, not
     # to a browser credential, and ends when that person no longer stands,
@@ -3044,7 +3044,7 @@ defmodule Cyfr.Boundaries do
       responsibility: "retire execution work under its stored grant",
       modules: ~w(
         Sanctum.ExecutionStanding Opus.Record Opus.Lapse
-        Opus.Cascade Opus.Sweeper Opus.TurnRoot
+        Opus.Sweeper Opus.TurnRoot
         Emissary.External.Proxy Aqua.Tape
       ),
       check: "Sanctum.ExecutionStanding.stamp_only/1",

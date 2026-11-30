@@ -528,8 +528,8 @@ defmodule Opus do
 
   # A stepped invocation (`Opus.Admission.step_invoke/4`) run
   # under its child authority by `dispatch`. A decision whose step took a
-  # slot (`charged?`) takes its charge row and holds the slot under the
-  # guard until the child's attempt takes both over; a root edge's took
+  # slot (`slot`, its key) takes its charge row and holds the slot under
+  # the guard until the child's attempt takes both over; a root edge's took
   # none, so it holds and releases nothing.
   #
   # A bound target that no longer resolves is `setup_required`: the consent
@@ -540,8 +540,8 @@ defmodule Opus do
 
     with :ok <- take_charge(decision, opts) do
       if decision.bound? and is_nil(decision.component) do
-        if decision.charged? do
-          Sanctum.Authority.release_invoke(decision.authority)
+        if decision.slot do
+          Sanctum.Authority.release_invoke(decision.authority.budget.id, decision.slot)
           Charge.give_back(decision.authority, opts)
         end
 
@@ -561,8 +561,8 @@ defmodule Opus do
 
   # The step took the slot guarded, so this process holds it from that
   # instant (`Sanctum.Authority.step/4`).
-  defp take_charge(%{charged?: false}, _opts), do: :ok
-  defp take_charge(%{charged?: true} = decision, opts), do: Charge.take(decision.authority, opts)
+  defp take_charge(%{slot: nil}, _opts), do: :ok
+  defp take_charge(decision, opts), do: Charge.take(decision.authority, decision.slot, opts)
 
   defp dispatch_opts(decision, opts) do
     [authority: decision.authority]
@@ -589,7 +589,7 @@ defmodule Opus do
     |> put(:step, step_of(opts))
     |> put(:step_spans, Keyword.get(opts, :step_spans))
     |> put(:envelope, Keyword.get(opts, :envelope) == true || nil)
-    |> put(:held_invoke, decision.charged? || nil)
+    |> put(:held_invoke, decision.slot)
     |> put(:runner, Keyword.get(opts, :runner))
     |> put(:parent_deadline, Keyword.get(opts, :parent_deadline))
     |> put(:service_id, Keyword.get(opts, :service_id))
@@ -654,6 +654,15 @@ defmodule Opus do
   @doc "Local cleanup after the turn's terminal write: keeper stopped, slot released (`:claim`)."
   @spec release_turn_root(Context.t(), String.t(), keyword()) :: :ok
   defdelegate release_turn_root(ctx, execution_id, opts), to: TurnRoot, as: :release
+
+  @doc """
+  What follows the commit of a turn's end, for the descendants its one
+  terminal write settled (`Arca.TurnStorage.finish/4`'s `settled`): each
+  announced, its budget slot given back by its charge and what runs it
+  stopped (`Opus.Dispatch.settled/1`).
+  """
+  @spec descendants_settled([map()]) :: :ok
+  defdelegate descendants_settled(settled), to: Dispatch, as: :settled
 
   @doc """
   End every program session the turn `turn_id` of the athanor started, as

@@ -8,7 +8,8 @@ defmodule Sanctum.Authority.BudgetCounter do
   The counter lives in a table keyed by the budget's id: the count is
   shared by every Authority in the tree that carries the id, and a slot
   released back to zero deletes its row, so the table holds only budgets
-  with work in flight.
+  with work in flight. Only `Sanctum.Authority.BudgetGuard` counts here:
+  every count is a slot it holds under a key.
   """
 
   alias Prima.Authority.Budget
@@ -25,6 +26,16 @@ defmodule Sanctum.Authority.BudgetCounter do
   @spec ensure_table() :: :ok
   def ensure_table do
     :ets.new(@table, [:named_table, :public, :set, write_concurrency: true])
+    :ok
+  end
+
+  @doc """
+  Forget every count: the guard that held their slots is gone with them,
+  and a guard that starts again counts from nothing.
+  """
+  @spec reset() :: :ok
+  def reset do
+    :ets.delete_all_objects(@table)
     :ok
   end
 
