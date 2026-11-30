@@ -7,6 +7,7 @@ import (
 	"bufio"
 	"context"
 	"fmt"
+	"github.com/cyfr/locus/keeper/internal/count"
 	"net"
 	"os"
 	"syscall"
@@ -109,7 +110,7 @@ func TestARunnerExitedBeforeItsRelayAttachedIsTaintedThoughItsReleaseNeverComes(
 			default:
 			}
 		},
-		Relay:         RelayOptions{Host: NewHostClient(), Count: NewCount(1 << 20)},
+		Relay:         RelayOptions{Host: NewHostClient(), Count: count.New(1 << 20)},
 		WatchdogGrace: time.Second, IdleTTL: time.Minute, Log: log, retireBound: bound})
 	if err != nil {
 		t.Fatal(err)

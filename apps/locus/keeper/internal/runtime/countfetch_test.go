@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"github.com/cyfr/locus/keeper/internal/count"
 	"io"
 	"net/http"
 	goruntime "runtime"
@@ -22,75 +23,6 @@ import (
 	"github.com/cyfr/locus/keeper/internal/wire/locusroles"
 	"github.com/cyfr/locus/keeper/internal/wire/workerauth"
 )
-
-// An ask that leaves room is granted only while that much stays free
-// beside it, behind every ask that leaves none, and one past the bound with
-// what it leaves is refused at once.
-func TestAnAskThatLeavesRoomIsGrantedOnlyWhileThatMuchStaysFree(t *testing.T) {
-	c := NewCount(100)
-	if _, ok := c.AskLeaving(context.Background(), 10, 91); ok {
-		t.Fatal("an ask past the bound with what it leaves was granted")
-	}
-	held, _ := c.Ask(context.Background(), 50)
-	leaving := make(chan *Grant)
-	go func() { g, _ := c.AskLeaving(context.Background(), 30, 30); leaving <- g }()
-	waitFor(t, func() bool { c.mu.Lock(); defer c.mu.Unlock(); return len(c.leaving) == 1 })
-	// A plain ask that fits is granted ahead of it.
-	ctx, cancel := context.WithTimeout(context.Background(), bounded)
-	defer cancel()
-	plain, ok := c.Ask(ctx, 20)
-	if !ok || c.Held() != 70 {
-		t.Fatalf("a plain ask beside a waiting leaving one: %v, holding %d", ok, c.Held())
-	}
-	plain.Return()
-	select {
-	case <-leaving:
-		t.Fatal("an ask was granted without the room it leaves free beside it")
-	default:
-	}
-	// A plain ask that waits holds back every leaving one, even one that
-	// fits.
-	big := make(chan *Grant)
-	go func() { g, _ := c.Ask(context.Background(), 60); big <- g }()
-	waitFor(t, func() bool { c.mu.Lock(); defer c.mu.Unlock(); return len(c.queue) == 1 })
-	small := make(chan *Grant)
-	go func() { g, _ := c.AskLeaving(context.Background(), 1, 1); small <- g }()
-	waitFor(t, func() bool { c.mu.Lock(); defer c.mu.Unlock(); return len(c.leaving) == 2 })
-	held.Return()
-	g60 := granted(t, big)
-	select {
-	case <-small:
-		t.Fatal("a leaving ask was granted while a plain one waited")
-	case <-leaving:
-		t.Fatal("a leaving ask was granted while a plain one waited")
-	default:
-	}
-	g60.Return()
-	g30, g1 := granted(t, leaving), granted(t, small)
-	if c.Held() != 31 {
-		t.Fatalf("the leaving asks hold %d", c.Held())
-	}
-	g30.Return()
-	g1.Return()
-	ended, end := context.WithCancel(context.Background())
-	end()
-	if g, ok := c.AskLeaving(ended, 10, 10); !ok || g == nil {
-		t.Fatal("an ask asked without waiting that fits at once was refused")
-	}
-}
-
-// granted is the grant an ask waiting on its own goroutine hands back,
-// bounded for a loaded host.
-func granted(t *testing.T, grants <-chan *Grant) *Grant {
-	t.Helper()
-	select {
-	case g := <-grants:
-		return g
-	case <-time.After(bounded):
-		t.Fatalf("an ask was not granted within %v", bounded)
-		return nil
-	}
-}
 
 // heldUpstream holds every request until release closes: a call it answers
 // with nothing until then (held), or a stream whose head and first bytes it
@@ -141,7 +73,7 @@ func TestFetchesHeldOpenLeaveTheLargestHostCallAnswerItsRoom(t *testing.T) {
 	for _, shape := range []string{"held_call", "long_stream"} {
 		t.Run(shape, func(t *testing.T) {
 			host := runtimetest.Start(t)
-			count := NewCount(int64(locusroles.Runtime.Memory.Answering))
+			count := count.New(int64(locusroles.Runtime.Memory.Answering))
 			up, release, holding := heldUpstream(t, shape == "long_stream")
 			host.Answer("tool_call", runtimetest.Ok(largestAnswer()))
 			var rigs []*relayRig
@@ -195,7 +127,7 @@ func TestAPinnedFetchReadsAheadForSevenFetchesAtOnce(t *testing.T) {
 	for range 8 {
 		<-holding
 	}
-	ahead := int64(2 * locusroles.Runtime.Memory.FetchReadAheadBytes)
+	ahead := int64(2 * *locusroles.Runtime.Memory.FetchReadAheadBytes)
 	waitFor(t, func() bool { return r.count.Held() == 7*ahead })
 	release()
 	for _, re := range refs {
@@ -209,7 +141,7 @@ func TestAPinnedFetchReadsAheadForSevenFetchesAtOnce(t *testing.T) {
 // waiting and given back at its end; and 64 KiB at a time without that
 // room.
 func TestAPinnedFetchReadsAheadOnlyWithTheRoomItLeaves(t *testing.T) {
-	ahead := int(locusroles.Runtime.Memory.FetchReadAheadBytes)
+	ahead := int(*locusroles.Runtime.Memory.FetchReadAheadBytes)
 	big := bytes.Repeat([]byte("r"), 3*ahead)
 	up := serveUpstream(t, func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(big) })
 	room := int64(2*ahead + runnerwire.AnswerRoom + runnerwire.PieceHeld(ahead))
@@ -226,7 +158,7 @@ func TestAPinnedFetchReadsAheadOnlyWithTheRoomItLeaves(t *testing.T) {
 			r := newFetchRig(t, func(o *runtimetest.AttemptOptions) { o.Limits = map[string]any{"max_response_size": 2 * len(big)} })
 			fill := c.fill
 			if fill < 0 {
-				fill += r.count.bound
+				fill += answering
 			}
 			full, _ := r.count.Ask(context.Background(), fill)
 			got := r.read(r.fetch(r.pin(up.url("/big"), "fetch", ""), "GET", "/big", nil, nil), true)
@@ -252,7 +184,7 @@ func TestAPinnedFetchReadsAheadOnlyWithTheRoomItLeaves(t *testing.T) {
 // read-ahead beside it; the answer still has its room.
 func TestGuestsThatStopReadingLeaveTheLargestHostCallAnswerItsRoom(t *testing.T) {
 	host := runtimetest.Start(t)
-	count := NewCount(int64(locusroles.Runtime.Memory.Answering))
+	count := count.New(int64(locusroles.Runtime.Memory.Answering))
 	size := runnerwire.InitialCredit + 1<<20
 	piece := bytes.Repeat([]byte("z"), workerauth.MaxChunkBytes)
 	var frames [][]byte
@@ -403,7 +335,7 @@ func TestAHeadAPieceOrAFrameWithNoRoomEndsTheFetchTimeout(t *testing.T) {
 			r := newFetchRig(t, short)
 			r.host.Answer("attached_fetch", runtimetest.Frames([]byte("cframe")))
 			pin := r.pin(up.url("/"), "fetch", "")
-			full, _ := r.count.Ask(context.Background(), r.count.bound-c.left)
+			full, _ := r.count.Ask(context.Background(), answering-c.left)
 			var got fetched
 			if c.attached {
 				got = r.read(r.attached("call_1", "GET", "https://api.test/x", nil, nil), true)
@@ -427,7 +359,7 @@ func TestTheServicesOwnCallsAnswersWaitForRoom(t *testing.T) {
 	up := serveUpstream(t, reached)
 	r := newFetchRig(t)
 	pin := r.pin(up.url("/"), "fetch", "")
-	full, _ := r.count.Ask(context.Background(), r.count.bound)
+	full, _ := r.count.Ask(context.Background(), answering)
 	re := r.fetch(pin, "GET", "/", nil, nil)
 	waitFor(t, func() bool { return len(r.host.Requests("take_rate")) == 1 })
 	time.Sleep(300 * time.Millisecond) // sleep-ok: the rate's answer, had it room, would have let the fetch on by now
@@ -510,7 +442,7 @@ func TestAnswersAskingTogetherForSeveralTimesTheCountAreEachAnswered(t *testing.
 // runner hears no status.
 func TestAHostCallsAnswerWithNoRoomByItsWindowDidNotArrive(t *testing.T) {
 	r := newFetchRig(t)
-	full, _ := r.count.Ask(context.Background(), r.count.bound)
+	full, _ := r.count.Ask(context.Background(), answering)
 	seq, _ := r.sendCall(call{op: "renew"})
 	f := r.until("the answer", answerTo(seq))
 	full.Return()
@@ -620,7 +552,7 @@ func workerStates() map[int64]string {
 		}
 		state := "running"
 		switch {
-		case strings.Contains(g, "internal/runtime.(*Count).ask("):
+		case strings.Contains(g, "internal/count.(*Count).ask("):
 			state = "ask"
 		case strings.Contains(g, "internal/runtime.(*relayState).tell("):
 			state = "tell"

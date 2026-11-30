@@ -7,6 +7,7 @@ import (
 	"bufio"
 	"context"
 	"fmt"
+	"github.com/cyfr/locus/keeper/internal/listener"
 	"io"
 	stdlog "log"
 	"net"
@@ -71,7 +72,7 @@ func bareListener(t *testing.T, keyHex string, k Keeper) (string, *testLog) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := NewServer(s.Handler(), stdlog.New(io.Discard, "", 0))
+	srv := listener.NewServer(s.Handler(), stdlog.New(io.Discard, "", 0))
 	go func() { _ = srv.Serve(ln) }()
 	t.Cleanup(func() { _ = srv.Close() })
 	return ln.Addr().String(), log
@@ -132,7 +133,7 @@ func TestEveryPoolListenerCaseIsAnsweredAsItSays(t *testing.T) {
 		t.Fatal(err)
 	}
 	worker, _ := macenvelope.DecodeRoot(v.Wire.KeyHex)
-	poolKey := locuspool.HeldPoolKey(worker)
+	poolKey := locuspool.HeldPoolKey("runtime", worker)
 	prefix := macenvelope.Label("runtime") + "/pool"
 	for _, c := range v.Wire.Listener {
 		k := &reportKeeper{asked: make(chan protocol.Request, 4)}
@@ -158,7 +159,7 @@ func TestEveryPoolListenerCaseIsAnsweredAsItSays(t *testing.T) {
 		case "late":
 			header = poolHeader(t, prefix, poolKey, now-locuspool.WindowMs-1000, body)
 		case "other_service":
-			header = poolHeader(t, macenvelope.Label("builds")+"/pool", locuspool.HeldPoolKey(worker), now, body)
+			header = poolHeader(t, macenvelope.Label("builds")+"/pool", locuspool.HeldPoolKey("runtime", worker), now, body)
 		case "given_key":
 			header = poolHeader(t, prefix, worker, now, body)
 		case "other_body":

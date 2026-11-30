@@ -8,6 +8,7 @@ package runtime
 import (
 	"bytes"
 	"fmt"
+	"github.com/cyfr/locus/keeper/internal/count"
 	"io"
 	"net"
 	"net/http"
@@ -65,7 +66,7 @@ const (
 // host telling each run's close to the loop waiting for it.
 type loadRig struct {
 	*serviceRig
-	count *Count
+	count *count.Count
 	// fetch is the request JSON of a fetch of the upstream.
 	fetch string
 
@@ -167,7 +168,7 @@ func startLoad(t *testing.T, runners int, figure int64) *loadRig {
 	go func() { _ = upstream.Serve(ln) }()
 	t.Cleanup(func() { _ = upstream.Close() })
 
-	var count *Count
+	var count *count.Count
 	r := startService(t, realRunners, func(o *ServiceOptions) {
 		o.Keeper.(*poolKeeper).uids = runners
 		count = o.Count

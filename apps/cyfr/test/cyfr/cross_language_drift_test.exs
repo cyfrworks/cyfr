@@ -659,6 +659,7 @@ defmodule Cyfr.CrossLanguageDriftTest do
       {"apps/locus/keeper/internal/wire/locuspool/locuspool_test.go", ~w(kinds wire)},
       {"apps/locus/keeper/internal/admission/size_test.go",
        ~w(allowance_bytes allowance_ms cap_bytes counters floor_bytes floor_runners kinds least_cap_bytes machine_bytes processors room_wait_ms stale_ms)},
+      {"apps/locus/keeper/internal/listener/pool_test.go", ~w(wire)},
       {"apps/locus/keeper/internal/runtime/poolroute_test.go", ~w(wire)},
       {"apps/locus/test/locus/pool_route_test.exs", ~w(wire)},
       {"apps/prima/test/prima/locus_pool_test.exs",

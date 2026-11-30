@@ -121,7 +121,7 @@ func key(t *testing.T, text string) macenvelope.Key {
 // poolKey is the runtime's pool key from the key the vectors give it.
 func poolKey(t *testing.T, w wireSection) macenvelope.Key {
 	t.Helper()
-	return HeldPoolKey(key(t, w.KeyHex))
+	return HeldPoolKey("runtime", key(t, w.KeyHex))
 }
 
 func TestThePoolWiresFiguresAreTheVectors(t *testing.T) {
@@ -132,42 +132,47 @@ func TestThePoolWiresFiguresAreTheVectors(t *testing.T) {
 	}
 }
 
-// The runtime's pool key derives from the key it holds over its own label,
-// and its header verifies under that key, naming the hash of the wire's
-// body; the builds and backends services' headers, signed under their own
-// pool keys from the same key, are bad_mac under the runtime's. The wire's
-// answer is the one Answer writes for its report, byte for byte.
-func TestTheRuntimesPoolKeyHeaderBodyAndAnswerAreTheVectors(t *testing.T) {
+// Each service's pool key derives from the key it holds over its own
+// label: the runtime's and the backends service's from the wire's key, the
+// builds service's from its request key. Its header verifies under that
+// key, naming the hash of the wire's body, and every other service's
+// header is bad_mac under it. The wire's answer is the one Answer writes
+// for its report, byte for byte.
+func TestEachServicesPoolKeyHeaderBodyAndAnswerAreTheVectors(t *testing.T) {
 	w := load(t)
 	if len(w.Services) != 3 {
 		t.Fatalf("%d services", len(w.Services))
 	}
-	runtime, ok := w.Services["runtime"]
-	if !ok {
-		t.Fatal("no runtime")
-	}
-	pool := poolKey(t, w)
-	if !pool.Equal(key(t, runtime.PoolKeyHex)) || envelope().Prefix != runtime.Label {
-		t.Error("the runtime's pool key or label")
-	}
-	hash, err := VerifyHeader(pool, runtime.Header, w.TS)
-	if err != nil {
-		t.Fatalf("the runtime's header: %v", err)
-	}
-	if err := VerifyBody(hash, []byte(w.Body)); err != nil {
-		t.Errorf("the wire's body is not the one the runtime's header hashed: %v", err)
-	}
-	for _, other := range []string{"builds", "backends"} {
-		v, ok := w.Services[other]
-		if !ok {
-			t.Fatalf("no %s", other)
+	for name, v := range w.Services {
+		held := key(t, w.KeyHex)
+		if v.RequestKeyHex != "" {
+			held = key(t, v.RequestKeyHex)
 		}
-		if _, err := VerifyHeader(pool, v.Header, w.TS); !errors.Is(err, ErrBadMAC) {
-			t.Errorf("%s's header under the runtime's key: %v, want bad_mac", other, err)
+		pool := HeldPoolKey(name, held)
+		if !pool.Equal(key(t, v.PoolKeyHex)) || envelope(name).Prefix != v.Label {
+			t.Errorf("%s's pool key or label", name)
+		}
+		hash, err := VerifyHeader(name, pool, v.Header, w.TS)
+		if err != nil {
+			t.Fatalf("%s's header: %v", name, err)
+		}
+		if err := VerifyBody(hash, []byte(w.Body)); err != nil {
+			t.Errorf("the wire's body is not the one %s's header hashed: %v", name, err)
+		}
+		for other, o := range w.Services {
+			if other == name {
+				continue
+			}
+			if _, err := VerifyHeader(name, pool, o.Header, w.TS); !errors.Is(err, ErrBadMAC) {
+				t.Errorf("%s's header under %s's key: %v, want bad_mac", other, name, err)
+			}
+		}
+		if _, err := VerifyHeader(name, macenvelope.Key{}, v.Header, w.TS); !errors.Is(err, ErrBadMAC) {
+			t.Errorf("the zero Key verifies %s's header: %v", name, err)
 		}
 	}
-	if _, err := VerifyHeader(macenvelope.Key{}, runtime.Header, w.TS); !errors.Is(err, ErrBadMAC) {
-		t.Errorf("the zero Key verifies: %v", err)
+	if _, ok := w.Services["builds"]; !ok || w.Services["builds"].RequestKeyHex == "" {
+		t.Error("the builds service's request key is not the vector's")
 	}
 	answer, err := wirejson.Read([]byte(w.Answer))
 	if err != nil {
@@ -209,7 +214,7 @@ func TestEveryHeaderVerifiesOrIsRefusedAsPrimaAnswers(t *testing.T) {
 		if (c.BodyHash == nil) == (c.Error == nil) {
 			t.Fatalf("%s: a case names its body hash or its error, one of them", c.Why)
 		}
-		hash, err := VerifyHeader(pool, c.Header, c.Now)
+		hash, err := VerifyHeader("runtime", pool, c.Header, c.Now)
 		switch {
 		case c.Error != nil && (err == nil || err.Error() != *c.Error):
 			t.Errorf("%s: %q, %v; want %s", c.Why, hash, err, *c.Error)
@@ -359,6 +364,7 @@ func TestEveryPoolRefusalIsAnsweredWithItsStatus(t *testing.T) {
 	reasons := map[string]error{
 		"unknown_version": macenvelope.ErrUnknownVersion, "malformed": macenvelope.ErrMalformed,
 		"outside_window": ErrOutsideWindow, "bad_mac": ErrBadMAC, "version": ErrVersion,
+		"declared": ErrDeclared, "read": ErrRead,
 	}
 	for _, c := range w.Listener {
 		if !c.HTTP {
@@ -387,6 +393,9 @@ func TestEveryPoolRefusalIsAnsweredWithItsStatus(t *testing.T) {
 			r.Reason = ErrMalformed
 		case stage == "too_large" && reason != "declared" && reason != "read":
 			t.Errorf("%s: a body past the bound is refused declared or read, not %q", c.Why, reason)
+		}
+		if r.String() != *c.Refusal {
+			t.Errorf("%s: the refusal is named %q, want %q", c.Why, r.String(), *c.Refusal)
 		}
 		status, code, ok := r.Status()
 		if !ok || c.Error == nil || status != c.Status || code != *c.Error || c.Answer != nil {

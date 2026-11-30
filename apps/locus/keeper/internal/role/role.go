@@ -37,6 +37,8 @@ package role
 import (
 	"context"
 	"fmt"
+	"github.com/cyfr/locus/keeper/internal/count"
+	"github.com/cyfr/locus/keeper/internal/listener"
 	"io"
 	stdlog "log"
 	"net"
@@ -158,7 +160,7 @@ func serveUntil(name string, ln net.Listener, handler http.Handler, k keeperOf, 
 // fails its own request, its connection closed, recovered by net/http and
 // logged as one error line of log's.
 func Serve(ln net.Listener, handler http.Handler, log *Log) error {
-	return runtime.NewServer(handler, stdlog.New(errorLines{log}, "", 0)).Serve(ln)
+	return listener.NewServer(handler, stdlog.New(errorLines{log}, "", 0)).Serve(ln)
 }
 
 // runtimeService is the runtime role's service (package runtime): its
@@ -172,7 +174,7 @@ func runtimeService(ctx context.Context, s Settings, k runtime.Keeper, log *Log)
 	ms := func(n int) time.Duration { return time.Duration(n) * time.Millisecond }
 	svc, err := runtime.StartService(ctx, runtime.ServiceOptions{
 		Credentials: c, Boot: runtime.NewBoot(), Keeper: k, Host: runtime.NewHostClient(),
-		Count:   runtime.NewCount(int64(locusroles.Runtime.Memory.Answering)),
+		Count:   count.New(int64(locusroles.Runtime.Memory.Answering)),
 		IdleTTL: ms(s.IdleTTLMs), WatchdogGrace: ms(s.WatchdogGraceMs), ReleaseGraceMs: int64(s.ReleaseGraceMs),
 		Nonces: NewNonces(workerauth.WindowMs), Log: log,
 	})

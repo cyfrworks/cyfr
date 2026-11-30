@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"github.com/cyfr/locus/keeper/internal/count"
 	"slices"
 	"strings"
 	"time"
@@ -50,7 +51,7 @@ type ServiceOptions struct {
 	// Host posts its runners' calls and its own reports; Count counts what
 	// it holds for them.
 	Host  *HostClient
-	Count *Count
+	Count *count.Count
 	// IdleTTL is how long a runner is kept idle for its athanor,
 	// WatchdogGrace how far past a subtree's deadline a runner may hold it,
 	// and ReleaseGraceMs a killed runner's grace to report.

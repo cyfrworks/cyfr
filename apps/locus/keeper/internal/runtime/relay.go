@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/cyfr/locus/keeper/internal/count"
 	goruntime "runtime"
 	"sync"
 	"time"
@@ -28,7 +29,7 @@ import (
 // host API and the runtime's count.
 type RelayOptions struct {
 	Host  *HostClient
-	Count *Count
+	Count *count.Count
 }
 
 // RelayParams start one runner's relay.
@@ -139,7 +140,7 @@ type poster struct {
 	// asked is what an egress_pin asked with, kept with the pin it grants.
 	asked   *heldPin
 	result  Posted
-	grant   *Grant
+	grant   *count.Grant
 	written chan struct{}
 }
 

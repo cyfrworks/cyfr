@@ -80,7 +80,7 @@ func TestAPoolBodyDeclaredPastItsBoundIsRefusedBeforeAByteIsSent(t *testing.T) {
 	addr, _ := bareListener(t, key.Hex, &reportKeeper{})
 	body := make([]byte, locuspool.MaxRequestBytes+1)
 	worker, _ := macenvelope.DecodeRoot(key.Hex)
-	signed := poolHeader(t, macenvelope.Label("runtime")+"/pool", locuspool.HeldPoolKey(worker), time.Now().UnixMilli(), body)
+	signed := poolHeader(t, macenvelope.Label("runtime")+"/pool", locuspool.HeldPoolKey("runtime", worker), time.Now().UnixMilli(), body)
 	c, err := net.Dial("tcp4", addr)
 	if err != nil {
 		t.Fatal(err)

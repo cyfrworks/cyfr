@@ -1076,4 +1076,4 @@ var AnswerRoom = RefusalHeld(hostapi.MaxAnswerBytes)
 // ahead, the runtime role's fetch_read_ahead_bytes at once, which a
 // read-ahead leaves free beside AnswerRoom so a fetch holding it can hand
 // its next piece on.
-var ReadAheadRoom = PieceHeld(int(locusroles.Runtime.Memory.FetchReadAheadBytes))
+var ReadAheadRoom = PieceHeld(int(*locusroles.Runtime.Memory.FetchReadAheadBytes))

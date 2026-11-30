@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/cyfr/locus/keeper/internal/count"
 	"slices"
 	"strings"
 	"sync"
@@ -579,7 +580,7 @@ func startPool(t *testing.T, k *poolKeeper, options ...func(*PoolOptions)) *pool
 	p := &poolRig{t: t, keeper: k, log: &testLog{}, heard: newMailbox[PoolEvent]()}
 	o := PoolOptions{
 		ServiceID: testService, Boot: testBoot, Keeper: k, Command: poolRunner(""),
-		Owner: p.heard.Put, Relay: RelayOptions{Host: NewHostClient(), Count: NewCount(int64(locusroles.Runtime.Memory.Answering))},
+		Owner: p.heard.Put, Relay: RelayOptions{Host: NewHostClient(), Count: count.New(int64(locusroles.Runtime.Memory.Answering))},
 		WatchdogGrace: 5 * time.Second, IdleTTL: 15 * time.Minute, Log: p.log,
 	}
 	for _, option := range options {

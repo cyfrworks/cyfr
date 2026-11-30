@@ -12,43 +12,48 @@ import (
 	"github.com/cyfr/locus/keeper/internal/wire/wiretest"
 )
 
-// The runtime row of tests/fixtures/locus_roles.json, found by its name
-// and named once, is Runtime as encoding/json writes it under Role's own
-// tags, compared as JSON trees whose numbers are kept as written: a member
-// either has and the other lacks, a null for a value, a number of another
-// spelling, or a name of another case fails. Prima's test holds the
-// table's order and the other rows.
-func TestTheRuntimeRoleIsTheTablesRow(t *testing.T) {
+// Each Go role's row of tests/fixtures/locus_roles.json, found by its
+// name and named once, is its Role as encoding/json writes it under Role's
+// own tags, compared as JSON trees whose numbers are kept as written: a
+// member either has and the other lacks, a null for a value, a number of
+// another spelling, or a name of another case fails. Prima's test holds
+// the table's order and the other rows.
+func TestEachGoRoleIsTheTablesRow(t *testing.T) {
 	var table struct {
 		Roles []json.RawMessage `json:"roles"`
 	}
 	wiretest.Load(t, "locus_roles.json", &table)
-	written, err := json.Marshal(Runtime)
-	if err != nil {
-		t.Fatal(err)
-	}
-	want, err := wirejson.Read(written)
-	if err != nil {
-		t.Fatal(err)
-	}
-	rows := 0
-	for _, raw := range table.Roles {
-		row, err := wirejson.Read(raw)
+	for _, role := range []Role{Runtime, Builds} {
+		written, err := json.Marshal(role)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if named, _ := row.(map[string]any); named["name"] != "runtime" {
-			continue
+		want, err := wirejson.Read(written)
+		if err != nil {
+			t.Fatal(err)
 		}
-		rows++
-		if !reflect.DeepEqual(row, want) {
-			t.Errorf("the table's runtime row %s\nthe package's %s", raw, written)
+		rows := 0
+		for _, raw := range table.Roles {
+			row, err := wirejson.Read(raw)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if named, _ := row.(map[string]any); named["name"] != role.Name {
+				continue
+			}
+			rows++
+			if !reflect.DeepEqual(row, want) {
+				t.Errorf("the table's %s row %s\nthe package's %s", role.Name, raw, written)
+			}
+		}
+		if rows != 1 {
+			t.Fatalf("locus_roles.json names %d %s rows", rows, role.Name)
+		}
+		if role.Memory.Unread != nil || role.KeptRoot != nil || role.GuestRoot != nil {
+			t.Errorf("%s keeps no unread bound, no kept folders and no machines: %+v", role.Name, role)
 		}
 	}
-	if rows != 1 {
-		t.Fatalf("locus_roles.json names %d runtime rows", rows)
-	}
-	if Runtime.Memory.Unread != nil || Runtime.KeptRoot != nil || Runtime.GuestRoot != nil {
-		t.Errorf("the runtime keeps no unread bound, no kept folders and no machines: %+v", Runtime)
+	if Builds.Memory.FetchReadBytes != nil || Runtime.Memory.FetchReadBytes == nil {
+		t.Error("only the runtime has the fetch's figures")
 	}
 }

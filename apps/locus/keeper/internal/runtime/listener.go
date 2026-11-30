@@ -5,8 +5,7 @@ package runtime
 
 import (
 	"errors"
-	"io"
-	"log"
+	"github.com/cyfr/locus/keeper/internal/listener"
 	"net"
 	"net/http"
 	"strconv"
@@ -19,21 +18,6 @@ import (
 	"github.com/cyfr/locus/keeper/internal/wire/workerapi"
 	"github.com/cyfr/locus/keeper/internal/wire/workerauth"
 	"github.com/cyfr/locus/keeper/internal/wire/workerwire"
-)
-
-// The listener's own figures, which no CYFR file names.
-const (
-	// ReadTimeout is how long the listener waits for a request's head, and
-	// for a connection's next request (ThousandIsland's read_timeout,
-	// 60,000 ms), and how long the drain of a body past its bound reads.
-	ReadTimeout = 60 * time.Second
-	// BodyTimeout is how long a request's whole body may take to arrive
-	// once its head is read (Bandit's read_body, 15,000 ms, which reads a
-	// declared body in one receive); past it the request is answered 408.
-	BodyTimeout = 15 * time.Second
-	// MaxHeaderBytes bounds a request's line and headers together: Bandit's
-	// request line of 10,000 bytes and its 50 headers of 10,000 each.
-	MaxHeaderBytes = 10_000 + 50*10_000
 )
 
 // Handler is the service's listener: one POST route for each WorkerAPI
@@ -66,30 +50,16 @@ const (
 // closes that connection, and a handler holds nothing to leave half
 // changed. Nothing a request carries is logged: a refusal is logged by its
 // route and reason.
-func (s *Service) Handler() http.Handler { return listener{s} }
+func (s *Service) Handler() http.Handler { return handler{s} }
 
-// NewServer is the http.Server a role's listener is served by: HTTP/1.1
-// alone, a request's head and a connection's wait for its next request
-// each within ReadTimeout, its line and headers within MaxHeaderBytes,
-// every request its handler's (an OPTIONS * among them, which net/http
-// would otherwise answer itself), and net/http's own lines, a handler's
-// recovered panic among them, written to errorLog.
-func NewServer(h http.Handler, errorLog *log.Logger) *http.Server {
-	return &http.Server{
-		Handler: h, ReadHeaderTimeout: ReadTimeout, IdleTimeout: ReadTimeout, MaxHeaderBytes: MaxHeaderBytes,
-		DisableGeneralOptionsHandler: true, ErrorLog: errorLog,
-	}
-}
+// handler is the service's listener, its Handler.
+type handler struct{ s *Service }
 
-type listener struct{ s *Service }
-
-func (l listener) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+func (l handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	now := time.Now()
-	// The route is matched as the request spells it, its query apart.
-	path, _, _ := strings.Cut(r.RequestURI, "?")
+	path := listener.Route(r)
 	switch {
-	case r.Method == "PRI" && r.ProtoMajor == 2:
-		unanswered(w)
+	case listener.Preface(w, r):
 	case r.Method == http.MethodPost && path == locuspool.Route:
 		l.pool(w, r, now)
 	case r.Method == http.MethodPost && strings.HasPrefix(path, "/worker/v1/"):
@@ -101,27 +71,18 @@ func (l listener) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// unanswered closes the connection with nothing written.
-func unanswered(w http.ResponseWriter) {
-	if hj, ok := w.(http.Hijacker); ok {
-		if conn, _, err := hj.Hijack(); err == nil {
-			_ = conn.Close()
-		}
-	}
-}
-
-func (l listener) worker(w http.ResponseWriter, r *http.Request, path string, now time.Time) {
+func (l handler) worker(w http.ResponseWriter, r *http.Request, path string, now time.Time) {
 	callback, ok := workerwire.WorkerCallback(path)
 	if !ok {
 		l.refuse(w, r, path, http.StatusNotFound, "not_found", true)
 		return
 	}
-	headers := r.Header.Values(workerwire.AuthHeader)
-	if len(headers) != 1 {
+	header, ok := listener.AuthHeader(r)
+	if !ok {
 		l.refuse(w, r, path, http.StatusUnauthorized, "malformed", true)
 		return
 	}
-	v, err := workerauth.VerifyRequestHeader(l.s.o.Credentials.Dispatch, headers[0], now.UnixMilli())
+	v, err := workerauth.VerifyRequestHeader(l.s.o.Credentials.Dispatch, header, now.UnixMilli())
 	if err != nil {
 		l.refuse(w, r, path, http.StatusUnauthorized, headerRefusal(err), true)
 		return
@@ -136,12 +97,12 @@ func (l listener) worker(w http.ResponseWriter, r *http.Request, path string, no
 		l.refuse(w, r, path, http.StatusUnauthorized, "replayed", true)
 		return
 	}
-	body, over, err := readBounded(w, r, workerwire.MaxBodyBytes)
+	body, over, err := listener.ReadBody(w, r, workerwire.MaxBodyBytes)
 	switch {
 	case over:
 		w.Header().Set("Connection", "close")
 		l.refuse(w, r, path, http.StatusRequestEntityTooLarge, "malformed", false)
-		drain(w, r, workerwire.MaxBodyBytes)
+		listener.Drain(w, r, workerwire.MaxBodyBytes)
 		return
 	case err != nil:
 		l.unread(w, r, path, err)
@@ -186,7 +147,7 @@ func headerRefusal(err error) string {
 	return "malformed"
 }
 
-func (l listener) start(w http.ResponseWriter, r *http.Request, path string, args map[string]any, now time.Time) {
+func (l handler) start(w http.ResponseWriter, r *http.Request, path string, args map[string]any, now time.Time) {
 	token, okToken := args["assignment"].(string)
 	input, okInput := args["input"].(string)
 	sealed, okSealed := args["sealed_keys"].(string)
@@ -216,7 +177,7 @@ func (l listener) start(w http.ResponseWriter, r *http.Request, path string, arg
 	}
 }
 
-func (l listener) kill(w http.ResponseWriter, r *http.Request, path string, args map[string]any) {
+func (l handler) kill(w http.ResponseWriter, r *http.Request, path string, args map[string]any) {
 	execution, ok := args["execution_id"].(string)
 	if !ok || execution == "" {
 		l.refuse(w, r, path, http.StatusBadRequest, "malformed", false)
@@ -233,7 +194,7 @@ func (l listener) kill(w http.ResponseWriter, r *http.Request, path string, args
 	}
 }
 
-func (l listener) status(w http.ResponseWriter, r *http.Request, path string, args map[string]any) {
+func (l handler) status(w http.ResponseWriter, r *http.Request, path string, args map[string]any) {
 	if len(args) != 0 {
 		l.refuse(w, r, path, http.StatusBadRequest, "malformed", false)
 		return
@@ -255,16 +216,14 @@ func (l listener) status(w http.ResponseWriter, r *http.Request, path string, ar
 // refuse answers a refusal by its name, logged by the route and the
 // reason. One made before the body was read closes the connection at once:
 // the body the caller sent, or has yet to send, is never read.
-func (l listener) refuse(w http.ResponseWriter, r *http.Request, path string, status int, reason string, beforeBody bool) {
+func (l handler) refuse(w http.ResponseWriter, r *http.Request, path string, status int, reason string, beforeBody bool) {
 	l.s.o.Log.Warn("%s %q refused: %s", r.Method, path, reason)
 	if beforeBody {
 		w.Header().Set("Connection", "close")
 	}
 	answer(w, status, workerwire.Error(reason, nil))
 	if beforeBody {
-		// net/http would otherwise wait to read a small body the caller
-		// never sends before it closes the connection.
-		_ = http.NewResponseController(w).SetReadDeadline(time.Now())
+		listener.CloseAfter(w)
 	}
 }
 
@@ -281,47 +240,18 @@ func answer(w http.ResponseWriter, status int, v wirejson.Ordered) {
 	_, _ = w.Write(body)
 }
 
-// readBounded is r's body read to max bytes, the whole of it within
-// BodyTimeout; over is a body that runs past max, whatever its declared
-// length.
-func readBounded(w http.ResponseWriter, r *http.Request, max int) (body []byte, over bool, err error) {
-	_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(BodyTimeout))
-	body, err = io.ReadAll(io.LimitReader(r.Body, int64(max)+1))
-	if err != nil {
-		return nil, false, err
-	}
-	if len(body) > max {
-		return nil, true, nil
-	}
-	return body, false, nil
-}
-
 // unread answers a body that could not be read: 408, empty, where its
 // time ran out, as Bandit answers it; 400 malformed otherwise. Either
 // closes the connection.
-func (l listener) unread(w http.ResponseWriter, r *http.Request, path string, err error) {
+func (l handler) unread(w http.ResponseWriter, r *http.Request, path string, err error) {
 	var timeout net.Error
 	if !errors.As(err, &timeout) || !timeout.Timeout() {
 		l.refuse(w, r, path, http.StatusBadRequest, "malformed", true)
 		return
 	}
-	l.s.o.Log.Warn("%s %q refused: the body did not arrive within %d ms", r.Method, path, BodyTimeout.Milliseconds())
+	l.s.o.Log.Warn("%s %q refused: the body did not arrive within %d ms", r.Method, path, listener.BodyTimeout.Milliseconds())
 	w.Header().Set("Connection", "close")
 	w.Header().Set("Content-Length", "0")
 	w.WriteHeader(http.StatusRequestTimeout)
-	_ = http.NewResponseController(w).SetReadDeadline(time.Now())
-}
-
-// drain sends a refusal made past the body's bound, then reads and drops
-// what the client still sends of the body, up to max more bytes, under one
-// deadline ReadTimeout from now; the connection then closes. A client that
-// writes its whole body before it reads its answer so reads the refusal,
-// where a connection closed on unread bytes resets under it and loses the
-// answer.
-func drain(w http.ResponseWriter, r *http.Request, max int) {
-	rc := http.NewResponseController(w)
-	_ = rc.Flush()
-	_ = rc.SetReadDeadline(time.Now().Add(ReadTimeout))
-	_, _ = io.CopyN(io.Discard, r.Body, int64(max))
-	_ = rc.SetReadDeadline(time.Now())
+	listener.CloseAfter(w)
 }

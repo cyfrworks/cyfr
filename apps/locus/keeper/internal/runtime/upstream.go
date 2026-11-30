@@ -9,6 +9,7 @@ import (
 	"context"
 	"crypto/tls"
 	"errors"
+	"github.com/cyfr/locus/keeper/internal/count"
 	"io"
 	"net"
 	"net/http"
@@ -228,7 +229,7 @@ var targetByte = func() (set [256]bool) {
 func (s *relayState) answered(ctx context.Context, re uint64, b *bound, resp *http.Response, readBytes int) string {
 	dctx, cancel := context.WithDeadline(ctx, deadlineOf(b))
 	defer cancel()
-	var held *Grant
+	var held *count.Grant
 	defer func() { held.Return() }()
 	headed := false
 	head := func() bool {
@@ -438,7 +439,7 @@ func (s *relayState) attachedFetch(ctx context.Context, re uint64, b *bound, req
 // a frame is held until the relay has written it, and given back on every
 // path, the worker's failure among them.
 func (s *relayState) attachedFrames(ctx, dctx context.Context, re uint64, b *bound, resp *http.Response) string {
-	var held *Grant
+	var held *count.Grant
 	defer func() { held.Return() }()
 	buf := make([]byte, fetchReadBytes)
 	var pending []byte
@@ -492,7 +493,7 @@ func (s *relayState) attachedFrames(ctx, dctx context.Context, re uint64, b *bou
 func (s *relayState) attachedRefused(ctx, dctx context.Context, re uint64, resp *http.Response, header string) string {
 	max := int64(hostapi.MaxAnswerBytes)
 	r := bufio.NewReader(io.LimitReader(resp.Body, max+1))
-	var g *Grant
+	var g *count.Grant
 	if _, err := r.Peek(1); err == nil {
 		declared := max
 		if resp.ContentLength >= 1 && resp.ContentLength <= max {

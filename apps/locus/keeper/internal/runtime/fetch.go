@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
+	"github.com/cyfr/locus/keeper/internal/count"
 	"math"
 	goruntime "runtime"
 	"strconv"
@@ -496,7 +497,7 @@ func (s *relayState) ownCall(ctx context.Context, b *bound, callback string, arg
 		return hostapi.Result{Outcome: hostapi.Lost}, true
 	}
 	unsent = true
-	var grants []*Grant
+	var grants []*count.Grant
 	defer func() {
 		for _, g := range grants {
 			g.Return()
@@ -612,16 +613,16 @@ func names(pin pinned.Pin, uri network.URI) bool {
 // time, or its read-ahead where its count's room allows
 // (Prima.LocusRoles' runtime fetch_read_bytes, fetch_read_ahead_bytes).
 var (
-	fetchReadBytes = int(locusroles.Runtime.Memory.FetchReadBytes)
-	fetchReadAhead = int(locusroles.Runtime.Memory.FetchReadAheadBytes)
-	fetchHeadBytes = int64(locusroles.Runtime.Memory.FetchHeadBytes)
+	fetchReadBytes = int(*locusroles.Runtime.Memory.FetchReadBytes)
+	fetchReadAhead = int(*locusroles.Runtime.Memory.FetchReadAheadBytes)
+	fetchHeadBytes = int64(*locusroles.Runtime.Memory.FetchHeadBytes)
 )
 
 // readAhead is a fetch's read: past one 64 KiB read only on its count's
 // room for the larger read and the receive queue behind it, asked without
 // waiting and given back at the fetch's end, leaving free beside it the
 // answers' room and the largest piece a fetch asks for, a larger read's.
-func (s *relayState) readAhead() (int, *Grant) {
+func (s *relayState) readAhead() (int, *count.Grant) {
 	now, cancel := context.WithCancel(context.Background())
 	cancel()
 	g, ok := s.p.Options.Count.AskLeaving(now, 2*int64(fetchReadAhead),

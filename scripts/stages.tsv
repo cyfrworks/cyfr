@@ -111,7 +111,7 @@ handoff	test-wasm	1	900	test	tests/wasm/**,apps/cyfr/test/support/test_wasm/**,a
 # runtime role, and the tagged Go tests run the checkout's build of the
 # program under the service (stage-deps.sh builds what is stale first); -v
 # keeps the count cases' gaps in the log, as the locus-bins job's step does.
-handoff	runner-launch	1	1800	test	apps/locus/runner/**,rust-toolchain.toml,wit/**,apps/locus/keeper/internal/runtime/**,apps/locus/keeper/internal/runnerwire/**,apps/locus/keeper/internal/role/**,tests/fixtures/locus_test_control.json	scripts/test-partitioned.sh -n 1 -a sqlite -- --warnings-as-errors apps/cyfr/test/integration/runtime/worker_service_test.exs && cd apps/locus/keeper && go test -tags directlaunch -count=1 -v -timeout 25m ./internal/runtime/... ./internal/role/
+handoff	runner-launch	1	1800	test	apps/locus/runner/**,rust-toolchain.toml,wit/**,apps/locus/keeper/internal/runtime/**,apps/locus/keeper/internal/listener/**,apps/locus/keeper/internal/count/**,apps/locus/keeper/internal/runnerwire/**,apps/locus/keeper/internal/role/**,tests/fixtures/locus_test_control.json	scripts/test-partitioned.sh -n 1 -a sqlite -- --warnings-as-errors apps/cyfr/test/integration/runtime/worker_service_test.exs && cd apps/locus/keeper && go test -tags directlaunch -count=1 -v -timeout 25m ./internal/runtime/... ./internal/role/
 # The Go builder's tests in the test build run its direct launcher and
 # real builds with this machine's toolchains: a tincture with npm where
 # node and npm are on PATH, a Rust component with plain Cargo where cargo

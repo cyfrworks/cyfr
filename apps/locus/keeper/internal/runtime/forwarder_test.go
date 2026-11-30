@@ -5,6 +5,7 @@ package runtime
 
 import (
 	"context"
+	"github.com/cyfr/locus/keeper/internal/count"
 	"strings"
 	"sync"
 	"testing"
@@ -271,7 +272,7 @@ func eventsHost(t *testing.T) (*runtimetest.Host, *Forwarder, *testLog) {
 	log := &testLog{}
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
-	h, count := NewHostClient(), NewCount(int64(locusroles.Runtime.Memory.Answering))
+	h, count := NewHostClient(), count.New(int64(locusroles.Runtime.Memory.Answering))
 	f := startForwarder(ctx, func(ctx context.Context, events []runnerwire.Event) (reported, string) {
 		return h.reportEvents(ctx, c, testBoot, events, count, log)
 	}, 50*time.Millisecond, log)
