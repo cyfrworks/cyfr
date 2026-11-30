@@ -99,12 +99,16 @@ defmodule Opus.StartRefusalTest do
     ctx = Sanctum.TestContext.local(:api)
 
     {:ok, _component} =
-      Compendium.Registry.publish_bytes(ctx, Cyfr.Test.Guests.wasm(:reagent), %{
-        name: "start-refusal",
-        version: "0.1.0",
-        type: "reagent",
-        description: "A reagent no worker service starts"
-      })
+      Compendium.Registry.publish_bytes(
+        ctx,
+        Cyfr.Test.Guests.wasm(:reagent),
+        %{
+          name: "start-refusal",
+          version: "0.1.0",
+          description: "A reagent no worker service starts"
+        },
+        unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+      )
 
     {:ok, ctx: ctx, refusal: @refusal}
   end

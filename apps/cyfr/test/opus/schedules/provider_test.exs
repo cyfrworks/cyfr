@@ -29,12 +29,16 @@ defmodule Opus.Schedules.ProviderTest do
     ctx = Sanctum.TestContext.local()
 
     # Register the test reagent so existence checks pass
-    Compendium.Registry.publish_bytes(ctx, @valid_wasm, %{
-      name: "test",
-      version: "1.0.0",
-      type: "reagent",
-      description: "Test reagent for cron tests"
-    })
+    Compendium.Registry.publish_bytes(
+      ctx,
+      @valid_wasm,
+      %{
+        name: "test",
+        version: "1.0.0",
+        description: "Test reagent for cron tests"
+      },
+      unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+    )
 
     # A schedule binds a consented profile at create; seed one owner
     # profile for the target these tests point at.
@@ -879,12 +883,16 @@ defmodule Opus.Schedules.ProviderTest do
 
     test "update that re-points the reference re-runs the binding gate", %{ctx: ctx} do
       # Revalidate profile binding when a schedule target changes, even without a profile_id update.
-      Compendium.Registry.publish_bytes(ctx, @valid_wasm, %{
-        name: "unblessed",
-        version: "1.0.0",
-        type: "reagent",
-        description: "No profile is bound to this one"
-      })
+      Compendium.Registry.publish_bytes(
+        ctx,
+        @valid_wasm,
+        %{
+          name: "unblessed",
+          version: "1.0.0",
+          description: "No profile is bound to this one"
+        },
+        unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+      )
 
       {:ok, created} =
         Provider.handle("schedule", ctx, %{
@@ -904,7 +912,7 @@ defmodule Opus.Schedules.ProviderTest do
                })
 
       assert message ==
-               "profile binding refused: the profile belongs to another component"
+               "profile binding refused: the profile belongs to another reagent"
 
       # The row was not moved.
       {:ok, row} =
@@ -1120,12 +1128,17 @@ defmodule Opus.Schedules.ProviderTest do
             {"torn-root", %{"dependencies" => %{"static" => [%{"ref" => @torn_child}]}}}
           ] do
         {:ok, _} =
-          Compendium.Registry.publish_bytes(ctx, @valid_wasm, %{
-            name: name,
-            version: "1.0.0",
-            type: "reagent",
-            manifest: Jason.encode!(Map.merge(%{"name" => name, "version" => "1.0.0"}, manifest))
-          })
+          Compendium.Registry.publish_bytes(
+            ctx,
+            @valid_wasm,
+            %{
+              name: name,
+              version: "1.0.0",
+              manifest:
+                Jason.encode!(Map.merge(%{"name" => name, "version" => "1.0.0"}, manifest))
+            },
+            unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+          )
       end
 
       Sanctum.Test.ConsentFixtures.bindable_profile(ctx, "r:local.torn-root",

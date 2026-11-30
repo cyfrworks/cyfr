@@ -38,12 +38,16 @@ defmodule Opus.MCPIngressTest do
     admin_ctx = Sanctum.TestContext.local()
 
     {:ok, component} =
-      Compendium.Registry.publish_bytes(admin_ctx, Cyfr.Test.Guests.wasm(:reagent), %{
-        name: "ingress-math",
-        version: "0.1.0",
-        type: "reagent",
-        description: "MCP ingress test reagent"
-      })
+      Compendium.Registry.publish_bytes(
+        admin_ctx,
+        Cyfr.Test.Guests.wasm(:reagent),
+        %{
+          name: "ingress-math",
+          version: "0.1.0",
+          description: "MCP ingress test reagent"
+        },
+        unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+      )
 
     on_exit(fn ->
       File.rm_rf!(test_path)
