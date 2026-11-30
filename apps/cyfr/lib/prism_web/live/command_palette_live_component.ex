@@ -193,14 +193,15 @@ defmodule PrismWeb.CommandPaletteLiveComponent do
     end
   end
 
-  # The Compendium matches a name or a description. Text shaped as a
-  # reference, the label an entry is shown by (`r:local.http:2.0.0`) or
-  # any start of one, asks it for the name part, narrowed to the kind when
-  # one is named, and keeps the answers whose reference holds the text;
-  # when none does, the text is searched as it was typed, so a name or a
-  # description with a dot in it (`v1.2`) is still found.
+  # The Compendium matches a name or a description. Text that reads as a
+  # reference in Prima's one grammar (`Prima.ComponentRef.parse/1`), the
+  # label an entry is shown by (`r:stripe.com.widget:1.0.0`) or one cut
+  # short in its name (`r:local.ht`), asks it for the name, narrowed to the
+  # kind, and keeps the answers whose reference holds the text; when none
+  # does, the text is searched as it was typed, so a name or a description
+  # with a dot in it (`v1.2`) is still found.
   defp matching_entries(ctx, typed) do
-    with {kind, name} <- reference_parts(typed),
+    with {:ok, %Prima.ComponentRef{kind: kind, name: name}} <- Prima.ComponentRef.parse(typed),
          [_ | _] = found <- by_reference(ctx, typed, kind, name) do
       found
     else
@@ -211,31 +212,12 @@ defmodule PrismWeb.CommandPaletteLiveComponent do
   end
 
   defp by_reference(ctx, typed, kind, name) do
-    args = %{"query" => name, "source" => "local", "limit" => @max_matches}
-    args = if kind, do: Map.put(args, "kind", kind), else: args
+    args = %{"query" => name, "kind" => kind, "source" => "local", "limit" => @max_matches}
     needle = String.downcase(typed)
 
     ctx
     |> entry_items("entry/search", args)
     |> Enum.filter(&String.contains?(String.downcase(&1.label), needle))
-  end
-
-  # `{kind or nil, name part}` of text shaped as a reference: a kind before
-  # a colon, or a publisher and a name joined by a dot; nil for plain text.
-  defp reference_parts(typed) do
-    {kind, rest} =
-      case String.split(typed, ":", parts: 2) do
-        [kind, rest] -> {if(kind in Prima.ComponentRef.kinds(), do: kind), rest}
-        [rest] -> {nil, rest}
-      end
-
-    name =
-      case rest |> String.split(":", parts: 2) |> hd() |> String.split(".", parts: 2) do
-        [_publisher, name] -> name
-        [only] -> if kind, do: only
-      end
-
-    if name, do: {kind, name}
   end
 
   defp nav_items(mode) do

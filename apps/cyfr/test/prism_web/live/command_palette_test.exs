@@ -237,7 +237,7 @@ defmodule PrismWeb.CommandPaletteTest do
 
   # An entry row as the registry writes one, `inserted_at` naming how new
   # it is.
-  defp entry_row!(ctx, name, inserted_at, description \\ nil, kind \\ "r") do
+  defp entry_row!(ctx, name, inserted_at, description \\ nil, kind \\ "r", publisher \\ "local") do
     {:ok, _} =
       Arca.ComponentStorage.put_component(Sanctum.Context.actor(ctx), %{
         id: "cmp_#{name}",
@@ -251,8 +251,8 @@ defmodule PrismWeb.CommandPaletteTest do
         size: 100,
         exports: "[]",
         manifest: "{}",
-        publisher: "local",
-        publisher_id: "local|local|#{ctx.namespace}",
+        publisher: publisher,
+        publisher_id: "#{publisher}|local|#{ctx.namespace}",
         source: Compendium.Source.filesystem(),
         signature_verified: false,
         inserted_at: inserted_at,
@@ -319,6 +319,33 @@ defmodule PrismWeb.CommandPaletteTest do
     # A reference of another kind finds nothing of this one.
     view |> element("#command-palette input") |> render_keyup(%{"value" => "t:local.http"})
     refute has_element?(view, ~s(#command-palette [phx-value-to*="r:local.http"]))
+  end
+
+  test "an entry whose publisher has dots is found by its whole reference", %{conn: conn} do
+    user = test_user()
+    conn = log_in_user(conn, user)
+    {:ok, row} = Sanctum.Tenancy.Users.get(user.user_id)
+    {:ok, _} = Sanctum.Tenancy.Users.put_prefs(row, %{"mode" => "dev"})
+    athanor = seated_athanor()
+    ctx = %{Sanctum.TestContext.local() | user_id: user.user_id, athanor_id: athanor.id}
+
+    # A blank description: only the reference's name part can find it.
+    now = DateTime.utc_now() |> DateTime.truncate(:microsecond)
+    entry_row!(ctx, "widget", now, "", "r", "stripe.com")
+    acknowledged!(ctx)
+
+    {view, _html} = mount_athanor(conn, "/settings")
+    view |> with_target("#command-palette") |> render_click("toggle", %{})
+
+    for typed <- ["r:stripe.com.widget:0.1.0", "r:stripe.com.widget", "r:stripe.com.wid"] do
+      view |> element("#command-palette input") |> render_keyup(%{"value" => typed})
+
+      assert has_element?(
+               view,
+               ~s(#command-palette [phx-value-to="/compendium/r:stripe.com.widget:0.1.0"])
+             ),
+             typed
+    end
   end
 
   test "an installed entry's row in Dev mode names each kind by its own word",

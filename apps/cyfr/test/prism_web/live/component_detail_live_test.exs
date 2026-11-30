@@ -1068,10 +1068,15 @@ defmodule PrismWeb.ComponentDetailLiveTest do
     } do
       {view, _html} = mount_athanor(conn, @page)
 
-      # The version the page showed is replaced by one that rewords it.
+      # The version the page showed is replaced by one that rewords it. The
+      # page reads the registry's change (`render/1` waits for it) before
+      # the old version goes, and the answer is sent from the form it still
+      # shows: the moment between a removal and the page reading it again.
       Q.reagent!(person, "tables", "2.0.0", [
         %{"name" => "delete_table", "title" => "delete every table"}
       ])
+
+      render(view)
 
       :ok =
         Arca.ComponentStorage.delete_component(
@@ -1253,6 +1258,37 @@ defmodule PrismWeb.ComponentDetailLiveTest do
         2_000,
         "the list read again"
       )
+    end
+
+    test "a version deleted while its page is open in two sessions shows as not found in both",
+         %{conn: conn, ctx: ctx, user: user, person: person} do
+      publish!(ctx, "deletable", %{"name" => "deletable", "version" => "1.0.0"})
+      page = "/compendium/r:local.deletable:1.0.0"
+      {view, _html} = mount_athanor(conn, page)
+      other_conn = log_in_user(Phoenix.ConnTest.build_conn(), user, claim: false)
+      {other, _html} = mount_athanor(other_conn, page)
+
+      for v <- [view, other] do
+        assert has_element?(v, ~s([data-test="function"][data-name="api#run"]))
+        assert has_element?(v, "#run-form")
+      end
+
+      assert {:ok, _deleted} =
+               PrismWeb.Ops.call_tool(person, "entry/delete", %{
+                 "reference" => "r:local.deletable:1.0.0"
+               })
+
+      # What a reload shows: the entry not found, no function and no Run.
+      for v <- [view, other] do
+        Prima.Test.Wait.wait_until(
+          fn -> render(v) =~ "Entry not found" end,
+          2_000,
+          "the page read again"
+        )
+
+        refute has_element?(v, ~s([data-test="function"]))
+        refute has_element?(v, "#run-form")
+      end
     end
 
     test "a denial for an hour reads as one, and Never allowed is a denial that lasts", %{

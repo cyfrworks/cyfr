@@ -83,8 +83,13 @@ defmodule PrismWeb.ComponentDetailLive do
   # (`left/2`).
   @impl true
   def handle_params(%{"ref" => ref}, _uri, socket) do
-    socket = left(socket, ref)
+    {:noreply, socket |> left(ref) |> read_entry()}
+  end
 
+  # The entry as the Compendium holds it now, and its permissions: a page
+  # read again shows what a reload shows, an entry no longer held as not
+  # found.
+  defp read_entry(%{assigns: %{ref: ref}} = socket) do
     component =
       case call_tool(socket, "entry/inspect", %{
              "reference" => ref,
@@ -98,14 +103,11 @@ defmodule PrismWeb.ComponentDetailLive do
           nil
       end
 
-    readme = extract_readme(component)
-
-    {:noreply,
-     socket
-     |> assign(:component, component)
-     |> assign(:readme, readme)
-     |> assign(:loading, false)
-     |> load_permissions()}
+    socket
+    |> assign(:component, component)
+    |> assign(:readme, extract_readme(component))
+    |> assign(:loading, false)
+    |> load_permissions()
   end
 
   # A run is shown only on the page of the entry it was started for
@@ -343,20 +345,10 @@ defmodule PrismWeb.ComponentDetailLive do
       |> assign(:run_error, "The run failed: #{error_message(reason)}")
 
   # The registry changed: the entry is read again, and with it its
-  # permissions, since a removal takes the person's answers for it and a
-  # new version may declare other actions.
+  # permissions, since a removal takes the entry and the person's answers
+  # for it, and a new version may declare other actions.
   @impl true
-  def handle_info(%Cyfr.Bus.Components{}, socket) do
-    ref = socket.assigns.ref
-
-    component =
-      case call_tool(socket, "entry/inspect", %{"reference" => ref}) do
-        {:ok, comp} -> comp
-        _ -> socket.assigns.component
-      end
-
-    {:noreply, socket |> assign(:component, component) |> load_permissions()}
-  end
+  def handle_info(%Cyfr.Bus.Components{}, socket), do: {:noreply, read_entry(socket)}
 
   def handle_info({:report_component, :submitted}, socket) do
     {:noreply, put_flash(socket, :info, "Report submitted. Thanks.")}
