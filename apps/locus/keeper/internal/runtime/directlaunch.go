@@ -34,7 +34,7 @@ import (
 // its standard error its log. A runner can read and signal this process and
 // reach its network. It applies no memory bound, places every runner at
 // once and answers every assign; it never asks a runner to give way. Its
-// runner pool is the image's (locusroles.Runtime's uids).
+// runner pool is a keeper's given no count of runners (Ask).
 //
 // It is compiled only with the directlaunch build tag: the shipped binary
 // has none of it. The runner program the service names (RunnerCommand) runs
