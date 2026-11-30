@@ -158,10 +158,10 @@ defmodule Opus.Programs.DiskRemovalTest do
     do:
       "Remove #{who}'s disk? Their files in /work, every program's folder with the " <>
         "programs they installed there, and those programs' sign-ins are removed from " <>
-        "this CYFR. This cannot be undone. Snapshots taken before now still hold them " <>
-        "until you delete those snapshots, and restoring one brings back their athanor " <>
-        "and their disk as they were then. If you let #{who} in again, they start with " <>
-        "an empty disk (their programs are still listed, and each is signed in again)."
+        "this CYFR. This cannot be undone. Snapshots that contain this disk keep their " <>
+        "copy until you delete them, and restoring one brings back their athanor and " <>
+        "their disk as they were then. If you let #{who} in again, they start with an " <>
+        "empty disk (their programs are still listed, and each is signed in again)."
 
   describe "refused before anything is sent" do
     test "to a person who is not a platform administrator, at the gate and at the decision",
@@ -267,10 +267,10 @@ defmodule Opus.Programs.DiskRemovalTest do
       assert said ==
                "Remove #{who}'s disk? Their files in /work, every program's folder with the " <>
                  "programs they installed there, and those programs' sign-ins are removed from " <>
-                 "this CYFR. This cannot be undone. Snapshots taken before now still hold them " <>
-                 "until you delete those snapshots, and restoring one brings back their athanor " <>
-                 "and their disk as they were then. If you let #{who} in again, they start with " <>
-                 "an empty disk (their programs are still listed, and each is signed in again)."
+                 "this CYFR. This cannot be undone. Snapshots that contain this disk keep their " <>
+                 "copy until you delete them, and restoring one brings back their athanor and " <>
+                 "their disk as they were then. If you let #{who} in again, they start with an " <>
+                 "empty disk (their programs are still listed, and each is signed in again)."
 
       refute_receive {:control, "remove_disk", _message, _fields}, 300
     end
@@ -393,7 +393,8 @@ defmodule Opus.Programs.DiskRemovalTest do
 
       assert message ==
                removing(who) <>
-                 " Some threads still remember their old sessions. Ask again to clear them."
+                 " CYFR could not check every thread's saved session. Ask again to clear any " <>
+                 "that remain."
     end
 
     test "a conflict removes nothing and forgets nothing",
@@ -636,8 +637,8 @@ defmodule Opus.Programs.DiskRemovalTest do
 
       assert sentence ==
                "CYFR did not hear back, so it cannot say whether #{who}'s disk is removed. If " <>
-                 "the removal began, it finishes by itself. Ask again to find out: asking " <>
-                 "again removes what is left, or says it is removed."
+                 "the removal began, CYFR goes on with it, and tries again each time it " <>
+                 "starts. Ask again to see whether it is done."
     end
 
     test "when the service answers unavailable, and the threads are told all the same",

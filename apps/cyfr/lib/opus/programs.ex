@@ -287,7 +287,7 @@ defmodule Opus.Programs do
   Answers `{:ok, %{person: id, name: name, disk: :removed | :removing,
   threads: :forgotten | :unforgotten}}`: `:removing` where the person's
   work had not all ended within the service's bound, the removal then
-  finishing by itself. `name` is the person's `@name`, or nil, as each
+  going on, tried again at each start of the service. `name` is the person's `@name`, or nil, as each
   refusal made once the person is read carries it, `{reason, name}`.
   Refusals before anything is sent: `:platform_admin_required`,
   `{:invalid_argument, _}`, `{:not_found, "Person", id}`,
@@ -355,8 +355,8 @@ defmodule Opus.Programs do
 
     {:uncertain,
      "CYFR did not hear back, so it cannot say whether #{whose} disk is removed. If the " <>
-       "removal began, it finishes by itself. Ask again to find out: asking again removes " <>
-       "what is left, or says it is removed."}
+       "removal began, CYFR goes on with it, and tries again each time it starts. Ask " <>
+       "again to see whether it is done."}
   end
 
   # The caller's standing as it is now, never a mark the context carried
@@ -414,9 +414,9 @@ defmodule Opus.Programs do
     do:
       "Remove #{shown}'s disk? Their files in /work, every program's folder with the programs " <>
         "they installed there, and those programs' sign-ins are removed from this CYFR. This " <>
-        "cannot be undone. Snapshots taken before now still hold them until you delete those " <>
-        "snapshots, and restoring one brings back their athanor and their disk as they were " <>
-        "then. If you let #{shown} in again, they start with an empty disk (their programs are " <>
+        "cannot be undone. Snapshots that contain this disk keep their copy until you delete " <>
+        "them, and restoring one brings back their athanor and their disk as they were then. " <>
+        "If you let #{shown} in again, they start with an empty disk (their programs are " <>
         "still listed, and each is signed in again)."
 
   defp at_name(%{namespace: name}) when is_binary(name) and name != "", do: "@" <> name

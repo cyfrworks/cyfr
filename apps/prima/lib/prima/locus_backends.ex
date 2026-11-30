@@ -120,12 +120,12 @@ defmodule Prima.LocusBackends do
   it, before anything is removed. It is answered `state` `removed` once
   that is done or there was no disk, and `removing` where the person's
   work, their VM among it, had not ended within its bound, which the
-  keeper finishes by itself.
+  keeper goes on with, trying again at each of its starts.
   It is refused `conflict` while an `open` of that athanor, a change of
   one of its homes or another removal of its disk is under way, nothing
   changed. Any other answer, `unavailable` among them, says nothing of
-  the disk: the keeper may have marked the removal, which it then
-  finishes by itself, or not. `unavailable` is the answer where the
+  the disk: the keeper may have marked the removal, which it then goes
+  on with, or not. `unavailable` is the answer where the
   keeper keeps no homes, refused the removal, lost its channel, or did
   not answer within `remove_disk_wait_ms/0`, the bound the service
   answers a `remove_disk` within; a caller that waits past it hears the

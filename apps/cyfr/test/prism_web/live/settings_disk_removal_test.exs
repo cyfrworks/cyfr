@@ -136,10 +136,10 @@ defmodule PrismWeb.SettingsDiskRemovalTest do
     assert said =~
              "Remove #{who}'s disk? Their files in /work, every program's folder with the " <>
                "programs they installed there, and those programs' sign-ins are removed from " <>
-               "this CYFR. This cannot be undone. Snapshots taken before now still hold them " <>
-               "until you delete those snapshots, and restoring one brings back their athanor " <>
-               "and their disk as they were then. If you let #{who} in again, they start with " <>
-               "an empty disk (their programs are still listed, and each is signed in again)."
+               "this CYFR. This cannot be undone. Snapshots that contain this disk keep their " <>
+               "copy until you delete them, and restoring one brings back their athanor and " <>
+               "their disk as they were then. If you let #{who} in again, they start with an " <>
+               "empty disk (their programs are still listed, and each is signed in again)."
 
     PrismWeb.Vocabulary.refute_vocabulary(sheet)
 
@@ -178,8 +178,8 @@ defmodule PrismWeb.SettingsDiskRemovalTest do
 
     assert flash(view, "warning") ==
              "CYFR did not hear back, so it cannot say whether #{who}'s disk is removed. If " <>
-               "the removal began, it finishes by itself. Ask again to find out: asking again " <>
-               "removes what is left, or says it is removed."
+               "the removal began, CYFR goes on with it, and tries again each time it starts. " <>
+               "Ask again to see whether it is done."
 
     assert flash(view, "info") == nil
     assert flash(view, "error") == nil
@@ -191,8 +191,8 @@ defmodule PrismWeb.SettingsDiskRemovalTest do
 
     assert status |> LazyHTML.from_fragment() |> LazyHTML.text() |> String.trim() ==
              "CYFR did not hear back, so it cannot say whether #{who}'s disk is removed. If " <>
-               "the removal began, it finishes by itself. Ask again to find out: asking again " <>
-               "removes what is left, or says it is removed."
+               "the removal began, CYFR goes on with it, and tries again each time it starts. " <>
+               "Ask again to see whether it is done."
   end
 
   test "the row says the disk is being removed only once the removal is confirmed",
@@ -284,7 +284,7 @@ defmodule PrismWeb.SettingsDiskRemovalTest do
 
     assert socket.assigns.flash["warning"] ==
              "CYFR did not hear back, so it cannot say whether #{who}'s disk is removed. If " <>
-               "the removal began, it finishes by itself. Ask again to find out: asking again " <>
-               "removes what is left, or says it is removed."
+               "the removal began, CYFR goes on with it, and tries again each time it starts. " <>
+               "Ask again to see whether it is done."
   end
 end
