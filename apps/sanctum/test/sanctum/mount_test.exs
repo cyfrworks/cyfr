@@ -43,7 +43,7 @@ defmodule Sanctum.MountTest do
   end
 
   describe "the reads of program rows" do
-    test "orphaned_homes/1 names each home no kept row of a live athanor holds, with its athanor",
+    test "orphaned_homes/1 names each home no kept row holds, with its athanor, and keeps an archived athanor's",
          %{ctx: ctx} do
       kept = row!(ctx)
       scratch = row!(ctx, %{name: "scratchy", home: "scratch"})
@@ -54,8 +54,7 @@ defmodule Sanctum.MountTest do
       assert Enum.sort(orphans) == Enum.sort([{scratch.id, ctx.athanor_id}, {gone.id, nil}])
 
       Arca.Test.Actor.archive!(ctx.athanor_id)
-      assert {:ok, orphans} = Mount.orphaned_homes([kept.id])
-      assert orphans == [{kept.id, ctx.athanor_id}]
+      assert {:ok, []} = Mount.orphaned_homes([kept.id])
     end
   end
 end

@@ -164,9 +164,11 @@ defmodule Arca.Users do
   reads: a marking or a clearing (`set_platform_admin/4`, and so the
   marking's own check of a deny and its allow), the door's deny and
   removal (`with_admins_locked/2`), a denial
-  (`Arca.SecurityTransitions.deny_user/3`), and the record of an account
-  its account service answered gone (`Arca.DirectoryHeads.gone/2`), which
-  changes who can still act. Under it the set of administrators and their
+  (`Arca.SecurityTransitions.deny_user/3`), the record of an account its
+  account service answered gone (`Arca.DirectoryHeads.gone/2`), which
+  changes who can still act, and the consumption of a platform
+  administrator's confirmation (`Arca.PendingConfirmations.consume/4`),
+  which reads whether its person still can (`acting_admin?/1`). Under it the set of administrators and their
   standing cannot change, so it is counted once, and no order among
   people's rows is needed for it.
 
@@ -224,6 +226,20 @@ defmodule Arca.Users do
 
   defp admins,
     do: from(u in User, where: not is_nil(u.platform_admin_at) and u.status == "active")
+
+  @doc false
+  @spec acting_admin?(String.t()) :: boolean()
+  # Whether `user_id` is an administrator who can still act, as a
+  # marking reads its `by:` (`set_platform_admin/4`): read in the caller's
+  # transaction, which took the administrators' lock first
+  # (`lock_admins/0`), so no marking, clearing or closure commits between
+  # this read and the caller's commit.
+  # arca:db-raise-ok a step inside the caller's transaction
+  # arca:unscoped-ok the platform administrators are the instance's, held by no athanor.
+  def acting_admin?(user_id) when is_binary(user_id) do
+    marked = Arca.Repo.all(from(u in admins(), where: u.id == ^user_id, select: u.id))
+    user_id in standing(marked)
+  end
 
   # The administrator who asks is read under the lock the change holds, so
   # one whose mark was cleared, or whose account was read gone, since their

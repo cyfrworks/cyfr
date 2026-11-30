@@ -182,6 +182,7 @@ defmodule Sanctum.Consent.Authz do
           | :identity_gone
           | :unavailable
           | :missing_tenant
+          | :platform_admin_required
           | {:conflict, String.t()}
 
   @doc """
@@ -642,15 +643,21 @@ defmodule Sanctum.Consent.Authz do
   end
 
   # The record the context names, for this exact change, after the
-  # caller's standing is read again. A record that does not answer is
-  # asked for again, except inside a caller's transaction.
-  defp named(ctx, asked, expected, id, mode) do
+  # caller's standing is read again. A platform administrator's action
+  # (`Sanctum.Pairing.administrators_only?/1`) is consumed only while its
+  # person can still act as one, read from the store in the transaction
+  # that consumes it (`Arca.PendingConfirmations.consume/4`), never from
+  # a mark the context carried in, whatever kind of context it is. A
+  # record that does not answer is asked for again, except inside a
+  # caller's transaction.
+  defp named(ctx, {action, _change, _preview} = asked, expected, id, mode) do
     actor = Context.actor(ctx)
+    consuming = [administrator: Sanctum.Pairing.administrators_only?(action)]
 
     with :ok <- standing(ctx) do
       case mode do
         :consume ->
-          with :ok <- device_held(ctx), do: consume_named(actor, id, expected)
+          with :ok <- device_held(ctx), do: consume_named(actor, id, expected, consuming)
 
         :check ->
           case PendingConfirmations.check(actor, id, expected) do
@@ -659,10 +666,13 @@ defmodule Sanctum.Consent.Authz do
           end
 
         :confirm ->
-          case PendingConfirmations.consume(actor, id, expected) do
+          case PendingConfirmations.consume(actor, id, expected, consuming) do
             {:ok, row} ->
               announce(:consumed, row)
               :ok
+
+            {:error, :not_admin} ->
+              {:error, :platform_admin_required}
 
             {:error, reason} ->
               reask(ctx, asked, id, reason)
@@ -689,11 +699,14 @@ defmodule Sanctum.Consent.Authz do
     end
   end
 
-  defp consume_named(actor, id, expected) do
+  defp consume_named(actor, id, expected, consuming) do
     with :ok <- PendingConfirmations.check(actor, id, expected),
-         {:ok, _row} <- PendingConfirmations.consume(actor, id, expected) do
+         {:ok, _row} <- PendingConfirmations.consume(actor, id, expected, consuming) do
       :ok
     else
+      {:error, :not_admin} ->
+        {:error, :platform_admin_required}
+
       {:error, _stale} ->
         {:error, {:conflict, "The confirmation for this change no longer stands; ask again"}}
     end

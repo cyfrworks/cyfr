@@ -57,9 +57,10 @@ defmodule Arca.PendingConfirmations do
       then the record: the standing order (`Arca.SecurityTransitions`), so
       a confirm and a revocation of its confirmer never wait on each
       other.
-    * `consume/3` consumes a confirmed, unexpired, unvoided record whose
+    * `consume/4` consumes a confirmed, unexpired, unvoided record whose
       person, operation, argument digest, preview and opener are exactly
-      the caller's. It runs in its own transaction or nested in a caller's, so
+      the caller's, and, for a platform administrator's, whose person can
+      still act as one. It runs in its own transaction or nested in a caller's, so
       an action whose effect opens a row consumes in the transaction that
       opens it. `check/3` asks the same question and writes nothing.
     * `void_confirmed_by!/2` voids the open records a revoked paired
@@ -98,7 +99,7 @@ defmodule Arca.PendingConfirmations do
   @type row :: map()
 
   @typedoc """
-  What `consume/3` requires the record to still say, `:opener` the
+  What `consume/4` requires the record to still say, `:opener` the
   consuming context's credential.
   """
   @type expected :: %{
@@ -191,32 +192,46 @@ defmodule Arca.PendingConfirmations do
   secret here, a `ref` presented as one among them), `:no_athanor`,
   `:database_error`.
 
-  A refusal is a rollback of the transaction `consume/3` runs in. Nested
+  With `administrator: true`, for a platform administrator's
+  confirmation, the record's person must still be one who can act
+  (`Arca.Users.acting_admin?/1`), read from the store in this transaction
+  under the administrators' lock, taken first (`Arca.Users.lock_admins/0`),
+  never from a mark a context carried in: `:not_admin` otherwise. A
+  withdrawal of the mark commits before that read, or waits for this
+  transaction to end.
+
+  A refusal is a rollback of the transaction `consume/4` runs in. Nested
   in a caller's transaction, it therefore rolls the caller's whole
   transaction back, whatever the caller does next. A caller that must
   still write after a refused consume (a confirm-or-open that opens a new
-  record in its place) calls `check/3` first, or runs `consume/3` in its
+  record in its place) calls `check/3` first, or runs `consume/4` in its
   own transaction.
   """
-  @spec consume(Prima.Actor.t(), String.t(), expected()) :: {:ok, row()} | {:error, term()}
-  def consume(%Prima.Actor{athanor_id: athanor_id} = actor, id, expected)
+  @spec consume(Prima.Actor.t(), String.t(), expected(), [{:administrator, boolean()}]) ::
+          {:ok, row()} | {:error, term()}
+  def consume(actor, id, expected, opts \\ [])
+
+  def consume(%Prima.Actor{athanor_id: athanor_id} = actor, id, expected, opts)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(id) and is_map(expected) do
+    administrator? = Keyword.get(opts, :administrator, false)
+
     Arca.Repo.Errors.with_db_rescue("Arca.PendingConfirmations.consume", fn ->
       Arca.Repo.locking_transaction(fn ->
-        Arca.Repo.committed(consume_in(actor, Confirmation.ref(id), expected))
+        if administrator?, do: :ok = Arca.Users.lock_admins()
+        Arca.Repo.committed(consume_in(actor, Confirmation.ref(id), expected, administrator?))
       end)
     end)
     |> Arca.Data.project()
   end
 
-  def consume(%Prima.Actor{}, _id, _expected), do: {:error, :no_athanor}
+  def consume(%Prima.Actor{}, _id, _expected, _opts), do: {:error, :no_athanor}
 
   @doc """
-  Whether `consume/3` would consume the record whose secret is `id` for
+  Whether `consume/4` would consume the record whose secret is `id` for
   `expected` now: `:ok`, or the refusal it would answer. Writes nothing
   and rolls nothing back, so a caller's transaction stays open for what
   it writes after a refusal. The record is read locked, so in a caller's
-  transaction the answer holds until that transaction's own `consume/3`.
+  transaction the answer holds until that transaction's own `consume/4`.
   """
   @spec check(Prima.Actor.t(), String.t(), expected()) :: :ok | {:error, term()}
   def check(%Prima.Actor{athanor_id: athanor_id} = actor, id, expected)
@@ -482,13 +497,14 @@ defmodule Arca.PendingConfirmations do
     end
   end
 
-  defp consume_in(actor, ref, expected) do
+  defp consume_in(actor, ref, expected, administrator?) do
     now = Arca.ServerMetaStorage.now!()
 
     with {:ok, record} <- locked(actor, ref),
          :ok <- matches(record, expected),
          :ok <- consumable(record, now),
-         :ok <- device_stands(record, now) do
+         :ok <- device_stands(record, now),
+         :ok <- administering(record, administrator?) do
       {count, _} =
         from(c in PendingConfirmation,
           where: c.athanor_id == ^record.athanor_id and c.ref == ^ref and c.state == "confirmed"
@@ -515,6 +531,14 @@ defmodule Arca.PendingConfirmations do
   defp consumable(%PendingConfirmation{state: "cancelled"}, _now), do: {:error, :cancelled}
   defp consumable(%PendingConfirmation{state: "voided"}, _now), do: {:error, :voided}
   defp consumable(%PendingConfirmation{state: "expired"}, _now), do: {:error, :expired}
+
+  # A platform administrator's confirmation stands while its person can
+  # still act as one, read under the administrators' lock `consume/4`
+  # took first.
+  defp administering(_record, false), do: :ok
+
+  defp administering(%PendingConfirmation{user_id: user_id}, true),
+    do: if(Arca.Users.acting_admin?(user_id), do: :ok, else: {:error, :not_admin})
 
   # A protected device's confirmation stands on its device as it stands at
   # consumption too: the client active and holding a certificate unexpired

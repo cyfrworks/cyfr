@@ -3376,8 +3376,10 @@ defmodule Opus.ProgramsTest do
 
     # The controller asks a status for at most `max_status_owners/0` owners
     # and reads its answer no further than `max_status_answer_bytes/0`
-    # (`Prima.LocusBackends`): the bounds the service keeps.
-    test "the bounds a status is asked and read within are the wire's, as its vector file states them" do
+    # (`Prima.LocusBackends`): the bounds the service keeps. A disk's
+    # removal waits past the service's own bound on it, so the service's
+    # answer is what it hears.
+    test "the bounds a status is asked and read within, and a removal waited for, are the wire's, as its vector file states them" do
       bounds =
         Path.expand("../../../../tests/fixtures/locus_backends.json", __DIR__)
         |> File.read!()
@@ -3386,6 +3388,9 @@ defmodule Opus.ProgramsTest do
 
       assert LocusBackends.max_status_owners() == bounds["max_status_owners"]
       assert LocusBackends.max_status_answer_bytes() == bounds["max_status_answer_bytes"]
+      assert LocusBackends.remove_disk_wait_ms() == bounds["remove_disk_wait_ms"]
+      assert Opus.Programs.Box.disk_wait_ms() == bounds["remove_disk_wait_ms"] + 10_000
+      assert Opus.Programs.Box.disk_call_timeout_ms() > Opus.Programs.Box.disk_wait_ms()
     end
 
     test "a refused signature, and a refusal or an answer at another protocol version, are their own typed results",
