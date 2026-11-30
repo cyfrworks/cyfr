@@ -292,7 +292,12 @@ defmodule Opus.Dispatch do
   row stands; its own check each second does the same for a closer that
   never got here. So a run whose waiter has not started it (`:admitted`),
   and a dispatched run or one handed to its runner (`claim/4`), are their
-  attempt's. Any other holder under the id in `Opus.Registry` is a
+  attempt's. A run handed to its runner shares that runner with the rest
+  of its subtree, which runs on, and a close of it that the ended row
+  refuses, reaching the runner before it hears of the stop, ends that
+  whole subtree: its worker service is therefore asked to kill it here
+  too, before the caller is answered, and the attempt's own kill is the
+  one counted. Any other holder under the id in `Opus.Registry` is a
   process of this node (a turn root's, a task that has not dispatched
   yet), and is killed; that kill reaches nothing native, and is counted
   as nothing.
@@ -305,11 +310,18 @@ defmodule Opus.Dispatch do
 
     case Registry.lookup(Opus.Registry, execution_id) do
       [{_waiter, :admitted}] -> :ok
-      [{_holder, {:dispatched, _endpoint}}] -> :ok
+      [{holder, {:dispatched, endpoint}}] -> stop_handed_over(holder, endpoint, execution_id)
       [{pid, _value}] -> Process.exit(pid, :kill)
       [] -> :ok
     end
 
+    :ok
+  end
+
+  # The entry of a run handed to its runner is its attempt's own; any other
+  # is a waiter's, whose run its attempt and waiter stop.
+  defp stop_handed_over(holder, endpoint, execution_id) do
+    if holder == Attempt.whereis(execution_id), do: WorkerClient.kill(endpoint, execution_id)
     :ok
   end
 
