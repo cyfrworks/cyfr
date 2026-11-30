@@ -44,7 +44,8 @@ defmodule PrismWeb.ComponentDetailLiveTest do
 
   # The test guest (`api#run(trap: option<bool>) -> {ran: bool}`)
   # published as the reagent `r:local.<name>:1.0.0` with `manifest`,
-  # beside its WIT folder.
+  # beside its WIT folder (`Cyfr.Test.Guests.wit_files/0`, relative path
+  # and bytes, as a shipped unit's files are given).
   defp publish!(ctx, name, manifest \\ %{}) do
     {:ok, _} =
       Compendium.Registry.publish_bytes(
@@ -58,7 +59,7 @@ defmodule PrismWeb.ComponentDetailLiveTest do
           tags: [],
           manifest: Jason.encode!(manifest)
         },
-        unit_files: Cyfr.Test.Guests.wit_files()
+        unit_files: for({rel, bytes} <- Cyfr.Test.Guests.wit_files(), do: {Path.split(rel), bytes})
       )
   end
 
@@ -415,7 +416,7 @@ defmodule PrismWeb.ComponentDetailLiveTest do
           name: "run-probe",
           version: "0.1.0",
           description: "answers every call but a trap",
-          unit_files: Cyfr.Test.Guests.wit_files()
+          files: Cyfr.Test.Guests.wit_files()
         })
 
       {:ok, _} = Sanctum.Consent.Bootstrap.run(ctx)
@@ -542,12 +543,13 @@ defmodule PrismWeb.ComponentDetailLiveTest do
 
     @page "/compendium/r:local.question-probe:1.0.0"
 
-    # The question probe's WIT folder, published beside it.
+    # The question probe's WIT folder, shipped beside it: each file's path
+    # relative to the unit, and its bytes.
     defp probe_wit do
-      wit = Path.join(Path.dirname(@probe), "wit")
+      dir = Path.dirname(@probe)
 
-      for file <- Path.wildcard(Path.join(wit, "**/*.wit")),
-          do: {Path.split(Path.relative_to(file, Path.dirname(wit))), File.read!(file)}
+      for file <- Path.wildcard(Path.join(dir, "wit/**/*.wit")),
+          do: {Path.relative_to(file, dir), File.read!(file)}
     end
 
     # The question probe (`tests/wasm/question_probe`), which asks before
@@ -562,7 +564,7 @@ defmodule PrismWeb.ComponentDetailLiveTest do
           name: "question-probe",
           version: "1.0.0",
           manifest: %{"asks" => Q.asks()},
-          unit_files: probe_wit()
+          files: probe_wit()
         })
 
       # A second reagent of the same athanor, to move the page to.
@@ -571,7 +573,7 @@ defmodule PrismWeb.ComponentDetailLiveTest do
           name: "run-probe",
           version: "0.1.0",
           description: "answers every call but a trap",
-          unit_files: Cyfr.Test.Guests.wit_files()
+          files: Cyfr.Test.Guests.wit_files()
         })
 
       {:ok, _} = Sanctum.Consent.Bootstrap.run(ctx)
