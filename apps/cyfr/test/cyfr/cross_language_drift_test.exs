@@ -124,14 +124,12 @@ defmodule Cyfr.CrossLanguageDriftTest do
     for case_ <- cases do
       ref = case_["ref"]
 
-      # validate/1 is the strict verdict (parse is shape-only); parse/1
-      # supplies the fields the fixture pins on valid cases.
-      case Prima.ComponentRef.validate(ref) do
-        :ok ->
+      # normalize_flexible/1 is the strict verdict on a reference at a
+      # version or at its name; it answers the parts the fixture pins.
+      case Prima.ComponentRef.normalize_flexible(ref) do
+        {:ok, parsed} ->
           assert case_["valid"], "#{ref} validated but the fixture says invalid"
-
-          {:ok, parsed} = Prima.ComponentRef.parse(ref)
-          assert parsed.type == case_["type"], "#{ref}: type #{parsed.type}"
+          assert parsed.kind == case_["kind"], "#{ref}: kind #{parsed.kind}"
           assert parsed.namespace == case_["namespace"], "#{ref}: ns #{parsed.namespace}"
           assert parsed.name == case_["name"], "#{ref}: name #{parsed.name}"
           assert parsed.version == case_["version"], "#{ref}: version #{parsed.version}"
@@ -161,18 +159,23 @@ defmodule Cyfr.CrossLanguageDriftTest do
     end
   end
 
-  test "the component path grammar is the ref grammar the Go side reads, through one parser" do
+  test "the entry path grammar is the ref grammar the Go side reads, through one parser" do
     # A version directory's segments are validated by the same rules a ref
     # is (`Prima.ComponentRef`), which ref_fixture_test.go holds the Go CLI
     # to: every valid ref of the shared fixture names a directory the one
     # parser reads back to the same parts.
-    valid = for %{"valid" => true} = case_ <- fixture!("component_refs.json")["cases"], do: case_
+    valid =
+      for %{"valid" => true, "version" => version} = case_ <-
+            fixture!("component_refs.json")["cases"],
+          is_binary(version),
+          do: case_
+
     assert valid != []
 
-    for %{"type" => type, "namespace" => ns, "name" => name, "version" => version} <- valid do
-      segments = Compendium.ComponentPath.version_dir(type, ns, name, version)
+    for %{"kind" => kind, "namespace" => ns, "name" => name, "version" => version} <- valid do
+      segments = Compendium.ComponentPath.version_dir(kind, ns, name, version)
 
-      assert {:ok, %{type: ^type, publisher: ^ns, name: ^name, version: ^version, rest: []}} =
+      assert {:ok, %{kind: ^kind, publisher: ^ns, name: ^name, version: ^version, rest: []}} =
                Compendium.ComponentPath.parse(segments),
              "#{Enum.join(segments, "/")} does not parse back to its ref's parts"
     end
@@ -181,7 +184,7 @@ defmodule Cyfr.CrossLanguageDriftTest do
     # shape of its own.
     source = read!("apps/cyfr/lib/compendium/providers/source.ex")
     assert source =~ "Compendium.ComponentPath.parse("
-    refute source =~ ~s(["components", ), "source.ex matches the component layout by hand"
+    refute source =~ ~s(["entries", ), "source.ex matches the entry layout by hand"
   end
 
   test "the Go ref constants match Prima.ComponentRef's" do
@@ -703,7 +706,7 @@ defmodule Cyfr.CrossLanguageDriftTest do
     ],
     "model_chat.json" => [
       {"apps/prima/test/prima/model_test.exs",
-       ~w(option_kinds valid_describes invalid_describes valid_chat_requests invalid_chat_requests)}
+       ~w(option_kinds valid_describes invalid_describes valid_chat_requests invalid_chat_requests calls results)}
     ],
     "recovery_code.json" => [
       {"apps/codex/internal/account/wire_test.go", ~w(refused spellings valid)},
@@ -718,7 +721,7 @@ defmodule Cyfr.CrossLanguageDriftTest do
       {"apps/codex/internal/account/wire_test.go", ~w(answers envelopes keys requests slugs)},
       {"apps/cyfr/assets/test/account/registry.test.mjs",
        ~w(answers codes envelopes keys requests)},
-      {"apps/cyfr/test/compendium/registry/client_sync_test.exs", ~w(components)},
+      {"apps/cyfr/test/compendium/registry/client_sync_test.exs", ~w(entries)},
       {"apps/prima/test/prima/handle_answer_test.exs", ~w(answers identity slugs)},
       {"apps/prima/test/prima/registry_request_test.exs",
        ~w(answers codes envelopes identity keys refusals requests slugs verify)},
@@ -801,7 +804,7 @@ defmodule Cyfr.CrossLanguageDriftTest do
       {"apps/cyfr/test/emissary/web/frame_socket_test.exs", ~w(stream_rejections)},
       {"apps/cyfr/test/opus/providers/feed_test.exs", ~w(stream_events)},
       {"apps/prima/test/prima/tincture_wire_test.exs",
-       ~w(version bearer_header routes requests public_request answers refusal connection stream_rejections delivery shell shell_invalid canvas)}
+       ~w(version bearer_header routes requests public_request answers refusal connection stream_rejections delivery shell shell_invalid canvas function_names)}
     ],
     "wire_json.json" => [
       {"apps/locus/keeper/internal/wire/macenvelope/macenvelope_test.go", ~w(base64url base64)},
@@ -1175,6 +1178,48 @@ defmodule Cyfr.CrossLanguageDriftTest do
         assert String.contains?(String.downcase(source), header),
                "request header #{header} missing from #{name}"
       end
+    end
+  end
+
+  # ==========================================================================
+  # WIT: one definition of what CYFR offers a reagent, and of model:chat
+  # ==========================================================================
+
+  defp tracked(pattern) do
+    {out, 0} =
+      System.cmd(
+        "git",
+        ["ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", pattern],
+        cd: @root
+      )
+
+    String.split(out, <<0>>, trim: true)
+  end
+
+  test "every copy of cyfr:host is wit/'s, byte for byte" do
+    # A reagent's crate keeps CYFR's WIT under wit/deps/cyfr-host/ (the
+    # scaffold and the build sandbox write it from Prima.WIT, the shipped
+    # crates and the test guests carry it): a copy that drifts builds a
+    # reagent against interfaces the runner does not offer.
+    copies = tracked("**/deps/cyfr-host/*.wit")
+    assert length(copies) >= 3, "the shipped reagents' copies are missing: #{inspect(copies)}"
+
+    for copy <- copies do
+      assert read!(copy) == read!(Path.join("wit", Path.basename(copy))),
+             "#{copy} is not wit/#{Path.basename(copy)}"
+    end
+  end
+
+  test "every copy of model:chat is the model crate's, byte for byte" do
+    # The interface is the model reagents' own; a guest that speaks it (the
+    # chat fixture, a later model reagent) copies the crate's file.
+    own = "seed/entries/local/r/openai/2.0.0/src/wit/chat.wit"
+    assert read!(own) =~ "package model:chat@1.0.0;"
+
+    for file <- tracked("**/*.wit"),
+        file != own,
+        read!(file) =~ ~r/^package model:chat@/m do
+      assert read!(file) == read!(own), "#{file} is not #{own}"
     end
   end
 end

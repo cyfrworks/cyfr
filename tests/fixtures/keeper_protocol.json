@@ -104,7 +104,7 @@
       "place": "pl-1",
       "id": "12",
       "pool": "build",
-      "argv": ["/bin/sh", "-c", "cargo component build --release", "locus-build"],
+      "argv": ["/bin/sh", "-c", "cargo build --release --target wasm32-wasip2", "locus-build"],
       "env": { "LANG": "C.UTF-8" },
       "attach": { "path": "/run/locus/attach.sock", "token": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef" }
     },
