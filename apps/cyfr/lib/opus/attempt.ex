@@ -956,16 +956,6 @@ defmodule Opus.Attempt do
     end
   end
 
-  # What a call on a row no longer held answers: `ended` when another
-  # write ended it under the caller's claim (`ended?/1`), else `lost`.
-  defp gone(caller) do
-    case ended?(caller) do
-      true -> :ended
-      false -> :lost
-      :unavailable -> :unavailable
-    end
-  end
-
   defp handle_owned({:call, caller, op}, state) do
     with :ok <- claimant(state, caller),
          {:ok, noted} <- fresh_nonce(state, caller) do
@@ -977,6 +967,16 @@ defmodule Opus.Attempt do
       end
     else
       :lost -> {:reply, {:error, :lost}, state}
+    end
+  end
+
+  # What a call on a row no longer held answers: `ended` when another
+  # write ended it under the caller's claim (`ended?/1`), else `lost`.
+  defp gone(caller) do
+    case ended?(caller) do
+      true -> :ended
+      false -> :lost
+      :unavailable -> :unavailable
     end
   end
 
