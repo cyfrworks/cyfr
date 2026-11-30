@@ -424,7 +424,7 @@ defmodule Cyfr.WorkerServiceWireTest do
 
       # The runner asked CYFR to attach, once, and CYFR refused it.
       TwoServices.settled!()
-      assert [%{answer: %{"v" => 3, "error" => "malformed"}}] = TwoServices.calls(:attach, id)
+      assert [%{answer: %{"v" => 4, "error" => "malformed"}}] = TwoServices.calls(:attach, id)
     end
   end
 

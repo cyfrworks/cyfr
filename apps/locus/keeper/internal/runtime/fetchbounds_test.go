@@ -19,7 +19,7 @@ import (
 // written it to the runner (K6): counted while the relay is in its write.
 func TestAnAttachedFetchsRefusalIsCountedUntilTheRelayHasWrittenIt(t *testing.T) {
 	r := newFetchRig(t)
-	refusal := []byte(`{"v":3,"error":"destination_mismatch"}`)
+	refusal := []byte(`{"v":4,"error":"destination_mismatch"}`)
 	r.host.Answer("attached_fetch", runtimetest.Sealed(refusal))
 	counted, re := heldWhile(t, r, 1, func() uint64 { return r.attached("call_refused", "GET", "https://api.test/x", nil, nil) })
 	if got := r.read(re, true); got.end != "refused" || got.refusal == nil {

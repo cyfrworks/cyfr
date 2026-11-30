@@ -622,7 +622,7 @@ fn storage_answers_every_vector_cases_envelope_of_a_storage_type() {
 #[test]
 fn an_answer_nested_past_the_depth_bound_ends_the_run() {
     run(|| async {
-        let deep = format!(r#"{{"v":3,"ok":{}}}"#, support::nested(MAX_DEPTH));
+        let deep = format!(r#"{{"v":4,"ok":{}}}"#, support::nested(MAX_DEPTH));
         let mut under = under(
             Box::new(move |_call, _job| Reply::Plain(deep.clone().into_bytes())),
             Limits::zero(),

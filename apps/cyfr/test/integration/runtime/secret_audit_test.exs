@@ -351,7 +351,7 @@ defmodule Cyfr.SecretAuditTest do
          %{mine: mine, other: other} do
       body =
         Jason.encode!(%{
-          "v" => 3,
+          "v" => 4,
           "op" => "record_denial",
           "args" => %{
             "type" => "secret_denied",

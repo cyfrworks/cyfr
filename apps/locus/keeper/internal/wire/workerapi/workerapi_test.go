@@ -39,6 +39,8 @@ type vectors struct {
 		Message    string          `json:"message"`
 		Held       json.RawMessage `json:"held" wire:"optional"`
 		ElixirOnly bool            `json:"elixir_only" wire:"optional"`
+		// Held by workerwire's test, which writes the start's answer.
+		Answer json.RawMessage `json:"answer"`
 	} `json:"keeper_refusals"`
 	ReportRefusals struct {
 		Carried    []string `json:"carried"`
@@ -50,7 +52,7 @@ func load(t *testing.T) vectors {
 	t.Helper()
 	var v vectors
 	wiretest.Load(t, "worker_api.json", &v)
-	if v.Version != 3 {
+	if v.Version != 4 {
 		t.Fatalf("the vector file's version %d", v.Version)
 	}
 	return v

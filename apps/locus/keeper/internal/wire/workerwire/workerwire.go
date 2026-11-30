@@ -4,10 +4,10 @@
 // Package workerwire is Prima.WorkerWire in Go: how the worker protocol
 // crosses HTTP. Every request is a POST whose x-cyfr-auth header carries
 // a package workerauth header for its body; a WorkerAPI request's route
-// is /worker/v1/<callback>. A request body is {"v": 3, "op": <callback>,
+// is /worker/v1/<callback>. A request body is {"v": 4, "op": <callback>,
 // "args": {...}}, written in that order (RequestBody) and read whatever
-// the order (ReadRequestBody); an answer is {"v": 3, "ok": value} or
-// {"v": 3, "error": <name>, ...} (Ok, Error, ReadAnswer). Prima's module is
+// the order (ReadRequestBody); an answer is {"v": 4, "ok": value} or
+// {"v": 4, "error": <name>, ...} (Ok, Error, ReadAnswer). Prima's module is
 // the one definition and tests/fixtures/worker_api.json holds this
 // package to it.
 package workerwire
@@ -26,7 +26,7 @@ import (
 
 const (
 	// Version is the wire's version, every body's and answer's v.
-	Version = 3
+	Version = 4
 	// AuthHeader is the header a workerauth header travels in.
 	AuthHeader = macenvelope.AuthHeader
 	// MaxBodyBytes is the most bytes a request body spans
@@ -136,8 +136,8 @@ func RequestBody(callback string, args any) wirejson.Ordered {
 
 // ReadRequestBody is the callback and args a decoded body carries, read as
 // a callback of callbacks. The version is read first: an object whose v is
-// absent or not the integer 3 is ErrUnknownVersion. A body that is not an
-// object, has a member besides v, op and args, names no callback of
+// absent or not the integer Version is ErrUnknownVersion. A body that is
+// not an object, has a member besides v, op and args, names no callback of
 // callbacks, or whose args is not an object is ErrMalformed.
 func ReadRequestBody(callbacks []string, body any) (string, map[string]any, error) {
 	o, ok := body.(map[string]any)
@@ -188,6 +188,18 @@ func Error(name string, fields map[string]any) wirejson.Ordered {
 	return out
 }
 
+// StartRefusal is the answer a start refused for r is given at 503
+// (Prima.WorkerAPI's start/3): no_memory with the keeper's held alone for
+// a refusal for room that keeps it, and unavailable with the refusal's
+// reason and message (Refusal.Fields) for any other, which CYFR reads as
+// Prima.WorkerAPI.read_refusal/1 does.
+func StartRefusal(r workerapi.Refusal) wirejson.Ordered {
+	if r.Reason == "no_memory" && r.Held != nil {
+		return Error("no_memory", map[string]any{"held": r.Held})
+	}
+	return Error("unavailable", r.Fields())
+}
+
 // Reading is what an answer says.
 type Reading int
 
@@ -199,8 +211,8 @@ const (
 	Refused
 )
 
-// ReadAnswer reads a decoded answer: {"v": 3, "ok": value} and nothing
-// else is Answered with value; {"v": 3, "error": name, ...} with a string
+// ReadAnswer reads a decoded answer: {"v": 4, "ok": value} and nothing
+// else is Answered with value; {"v": 4, "error": name, ...} with a string
 // name and no ok is Refused with name and its other members; anything
 // else is Lost.
 func ReadAnswer(answer any) (r Reading, value any, name string, fields map[string]any) {
