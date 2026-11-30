@@ -43,6 +43,10 @@ defmodule Aqua.WorkspaceStopTest do
     {ctx, user} = Sanctum.TestContext.person!(Sanctum.TestContext.local(:prism))
     athanor = Sanctum.Test.People.athanor!(user)
     ctx = %{ctx | athanor_id: athanor.id, origin: :interactive}
+
+    # No rollback takes back what a test with independent checkouts
+    # committed: its athanor's rows go when it ends, after its runners.
+    if tags[:independent_checkouts], do: on_exit(fn -> forget!(athanor.id, user.id) end)
     segments = Arca.Storage.physical_segments(Sanctum.Context.actor(ctx), [])
     tree = Path.join([Application.fetch_env!(:arca, :base_path) | segments])
     on_exit(fn -> File.rm_rf!(tree) end)
@@ -59,6 +63,12 @@ defmodule Aqua.WorkspaceStopTest do
 
     {:ok, daily} = Arca.Test.Days.thread(actor(ctx))
     {:ok, ctx: ctx, daily: daily}
+  end
+
+  defp forget!(athanor_id, user_id) do
+    {:ok, _} = Arca.Test.TenantTables.delete_all_for(Prima.Actor.in_athanor(athanor_id))
+    Arca.Repo.delete_all(from(a in "athanors", where: a.id == ^athanor_id))
+    Arca.Repo.delete_all(from(u in "users", where: u.id == ^user_id))
   end
 
   # A crew member the athanor made, on the scripted model: it holds no
