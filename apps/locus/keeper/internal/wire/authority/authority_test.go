@@ -47,7 +47,6 @@ func hostVectors(t *testing.T) hostSections {
 
 type wireLimits struct {
 	Timeout            string `json:"timeout"`
-	BatchTimeout       string `json:"batch_timeout"`
 	MaxMemoryBytes     uint64 `json:"max_memory_bytes"`
 	MaxRequestSize     uint64 `json:"max_request_size"`
 	MaxResponseSize    uint64 `json:"max_response_size"`
@@ -92,7 +91,7 @@ func TestEveryAuthorityReadsAsPrimaReadsItsParts(t *testing.T) {
 		wiretest.Decode(t, raw, &c, []string{"why", "authority", "limits", "attached_fields"})
 		a, err := read(t, c.Authority)
 		l := c.Limits
-		want := limits.Limits{Timeout: l.Timeout, BatchTimeout: l.BatchTimeout, MaxMemoryBytes: l.MaxMemoryBytes,
+		want := limits.Limits{Timeout: l.Timeout, MaxMemoryBytes: l.MaxMemoryBytes,
 			MaxRequestSize: l.MaxRequestSize, MaxResponseSize: l.MaxResponseSize, MaxConcurrentTasks: l.MaxConcurrentTasks,
 			RateLimit: limits.RateLimit{Requests: l.RateLimit.Requests, Window: l.RateLimit.Window}}
 		if err != nil || a.Limits != want {
