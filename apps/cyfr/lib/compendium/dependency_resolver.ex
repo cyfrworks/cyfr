@@ -3,9 +3,9 @@
 
 defmodule Compendium.DependencyResolver do
   @moduledoc """
-  Dependency resolution for CYFR components.
+  Dependency resolution for CYFR entries.
 
-  Extracts static dependency declarations from component manifests,
+  Extracts static dependency declarations from entry manifests,
   resolves the full dependency tree with cycle detection, and classifies
   dependency availability against the local registry.
   """
@@ -19,8 +19,9 @@ defmodule Compendium.DependencyResolver do
 
   The block's grammar is `Prima.Manifest.Dependencies`, which the consent
   blob reads too — a dependency a row records and an edge a consent
-  carries are one parse. `component_id` names the component the entries
-  are read for; it does not change the parse.
+  carries are one parse. `component_id` names the entry the dependencies
+  are read for; it does not change the parse. Each dependency names its
+  kind's letter as `dep_kind`.
 
   Returns `{:ok, [dep_map]}` or `{:error, reason}`.
   """
@@ -29,7 +30,7 @@ defmodule Compendium.DependencyResolver do
     do: Prima.Manifest.Dependencies.from_manifest(manifest)
 
   @doc """
-  Resolve the full dependency tree for a component.
+  Resolve the full dependency tree for an entry.
 
   Recursively resolves dependencies up to `@max_depth` levels deep,
   detecting and breaking cycles via a visited set.
@@ -95,7 +96,8 @@ defmodule Compendium.DependencyResolver do
   Classify the availability of dependencies against the local registry.
 
   Returns a map with:
-  - `:present` — deps that are available locally (exact version match)
+  - `:present` — deps that are available locally (their kind, and the
+    exact version when they pin one)
   - `:missing` — required deps that are missing
   - `:optional_missing` — optional deps that are missing
   - `:all_satisfied` — boolean, true if no required deps are missing
@@ -142,52 +144,43 @@ defmodule Compendium.DependencyResolver do
   # Private Helpers
   # ============================================================================
 
+  # A dependency names its whole key but the version: its kind, namespace
+  # and name, which every read below is narrowed to, so a dependency on
+  # `r:alice.x` is never met by `t:alice.x`.
   defp check_dep_exists(ctx, dep) do
-    name = dep[:dep_name] || dep["dep_name"]
-    version = dep[:dep_version] || dep["dep_version"]
-    namespace = dep[:dep_namespace] || dep["dep_namespace"]
-    component_type = dep[:dep_type] || dep["dep_type"]
+    %{dep_name: name, dep_version: version, dep_namespace: namespace, dep_kind: kind} = dep
 
     if version == nil do
       # Versionless dep — check if any version exists
       case Arca.ComponentStorage.list_components(Sanctum.Context.actor(ctx),
              name: name,
              publisher: namespace,
-             component_type: component_type
+             kind: kind
            ) do
         {:ok, [_ | _]} -> true
         _ -> false
       end
     else
-      Arca.ComponentStorage.exists?(
-        Sanctum.Context.actor(ctx),
-        name,
-        version,
-        namespace,
-        component_type
-      )
+      Arca.ComponentStorage.exists?(Sanctum.Context.actor(ctx), name, version, namespace, kind)
     end
   end
 
   defp resolve_dep_manifest(ctx, dep) do
-    name = dep[:dep_name] || dep["dep_name"]
-    version = dep[:dep_version] || dep["dep_version"]
-    namespace = dep[:dep_namespace] || dep["dep_namespace"]
-    component_type = dep[:dep_type] || dep["dep_type"]
+    %{dep_name: name, dep_version: version, dep_namespace: namespace, dep_kind: kind} = dep
 
     result =
       if version == nil do
         # Versionless deps resolve through the registry's semver-aware
         # "latest" — the same pick the activation graph records — rather
         # than whatever row the adapter happens to return first.
-        Compendium.Registry.latest_row(ctx, name, namespace, component_type)
+        Compendium.Registry.latest_row(ctx, name, namespace, kind)
       else
         Arca.ComponentStorage.get_component(
           Sanctum.Context.actor(ctx),
           name,
           version,
           namespace,
-          component_type
+          kind
         )
       end
 
