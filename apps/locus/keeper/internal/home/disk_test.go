@@ -293,7 +293,7 @@ func TestARecordOfNoDiskIsOnlyEverAMark(t *testing.T) {
 	unmarked := NoDisk("ath_4")
 	unmarked.Removing = false
 	given := NoDisk("ath_4")
-	given.UID = k.First
+	given.UID = k.Last
 	holding := NoDisk("ath_4").With("vlt_a")
 	holding.Removing = true
 	unkept := NoDisk("ath_4")

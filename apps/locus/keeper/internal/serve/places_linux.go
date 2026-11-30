@@ -156,7 +156,9 @@ func (s *server) freePlace(c *client, id string) {
 			s.unplaced(p.machine)
 		}
 		if a := personsPlace(c, p); a != "" && p.named {
-			if s.named[a]--; s.named[a] <= 0 {
+			if n := s.named[a]; n > 1 {
+				s.named[a] = n - 1
+			} else {
 				delete(s.named, a)
 			}
 			if s.removing(a) {
