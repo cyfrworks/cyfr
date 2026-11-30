@@ -72,6 +72,7 @@ type settingsVectors struct {
 		Min         *int            `json:"min"`
 		Max         *int            `json:"max"`
 		MaxLength   *int            `json:"max_length"`
+		Grammar     string          `json:"grammar"`
 	} `json:"variables"`
 	Environment map[string]string `json:"environment"`
 	Reads       []struct {
@@ -146,6 +147,47 @@ func TestTheRolesVariablesAreTheVectors(t *testing.T) {
 		}
 		if want.DefaultFrom != "" && (want.DefaultFrom != protocol.RunDirEnv || got.Setting != "attach_dir") {
 			t.Errorf("%s defaults from %s", want.Name, want.DefaultFrom)
+		}
+	}
+}
+
+// The host API's URL is read by the grammar its vector names: every text of that list reads, or is refused at the
+// boot, as the list says.
+func TestTheHostURLIsReadByTheGrammarItsVectorNames(t *testing.T) {
+	v := loadSettings(t)
+	grammar := ""
+	for _, variable := range v.Variables {
+		if variable.Name == "LOCUS_RUNTIME_HOST_API_URL" {
+			grammar = variable.Grammar
+		}
+	}
+	file, section, _ := strings.Cut(grammar, " ")
+	data, err := os.ReadFile(filepath.Join(fixtures, file))
+	if err != nil {
+		t.Fatalf("the grammar %q names no vector file: %v", grammar, err)
+	}
+	var vectors map[string]json.RawMessage
+	var cases []struct {
+		Text string  `json:"text"`
+		Base *string `json:"base"`
+	}
+	if err := json.Unmarshal(data, &vectors); err != nil || json.Unmarshal(vectors[section], &cases) != nil || len(cases) < 10 {
+		t.Fatalf("the grammar %q names no list of cases", grammar)
+	}
+	for _, c := range cases {
+		env := map[string]string{}
+		for name, value := range v.Environment {
+			env[name] = value
+		}
+		env["LOCUS_RUNTIME_HOST_API_URL"] = c.Text
+		s, err := Runtime(environ(env))
+		switch {
+		case c.Base == nil && err == nil:
+			t.Errorf("%q is read, which %s refuses", c.Text, grammar)
+		case c.Base != nil && err != nil:
+			t.Errorf("%q is refused (%v), which %s reads", c.Text, err, grammar)
+		case c.Base != nil && s.HostURL != c.Text:
+			t.Errorf("%q is kept as %q", c.Text, s.HostURL)
 		}
 	}
 }
