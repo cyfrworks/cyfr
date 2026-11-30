@@ -807,7 +807,9 @@ defmodule PrismWeb.ComponentDetailLive do
   defp type_text(%{"stream" => inner}), do: "stream<#{type_text(inner)}>"
   defp type_text(%{"future" => nil}), do: "future"
   defp type_text(%{"future" => inner}), do: "future<#{type_text(inner)}>"
-  defp type_text(%{} = named) when map_size(named) == 1, do: named |> Map.values() |> hd() |> name()
+
+  defp type_text(%{} = named) when map_size(named) == 1,
+    do: named |> Map.values() |> hd() |> name()
 
   defp name(%{"name" => name}), do: name
 

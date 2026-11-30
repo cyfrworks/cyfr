@@ -59,7 +59,8 @@ defmodule PrismWeb.ComponentDetailLiveTest do
           tags: [],
           manifest: Jason.encode!(manifest)
         },
-        unit_files: for({rel, bytes} <- Cyfr.Test.Guests.wit_files(), do: {Path.split(rel), bytes})
+        unit_files:
+          for({rel, bytes} <- Cyfr.Test.Guests.wit_files(), do: {Path.split(rel), bytes})
       )
   end
 

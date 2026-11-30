@@ -829,7 +829,8 @@ defmodule PrismWeb.ComponentsLiveTest do
           tags: ["distinctive-tag"],
           manifest: Jason.encode!(%{})
         },
-        unit_files: for({rel, bytes} <- Cyfr.Test.Guests.wit_files(), do: {Path.split(rel), bytes})
+        unit_files:
+          for({rel, bytes} <- Cyfr.Test.Guests.wit_files(), do: {Path.split(rel), bytes})
       )
 
     {view, _html} = mount_athanor(conn, "/compendium")
