@@ -2184,15 +2184,18 @@ defmodule Cyfr.DocsDriftTest do
     guides = glossary_guides()
     assert @glossary_left_to_switch -- guides == []
 
-    for file <- guides -- @glossary_left_to_switch,
-        {word, use} <- @glossary_words,
-        paragraphs = file |> then(&SourceTree.read(Path.join(@repo_root, &1))) |> paragraphs(),
-        first = Enum.find(paragraphs, &Regex.match?(use, prose(&1))),
-        first != nil do
-      assert String.contains?(first, Prima.Glossary.sentence(word)),
-             "#{file} first says #{word} in a paragraph without " <>
-               "#{inspect(Prima.Glossary.sentence(word))}:\n#{first}"
-    end
+    unsaid =
+      for file <- guides -- @glossary_left_to_switch,
+          paragraphs = file |> then(&SourceTree.read(Path.join(@repo_root, &1))) |> paragraphs(),
+          {word, use} <- @glossary_words,
+          first = Enum.find(paragraphs, &Regex.match?(use, prose(&1))),
+          first != nil,
+          not String.contains?(first, Prima.Glossary.sentence(word)),
+          do: {file, word}
+
+    assert unsaid == [],
+           "each of these guides first says the word in a paragraph without its sentence: " <>
+             inspect(unsaid)
   end
 
   test "the guide left to the switch still says a glossary word without its sentence" do
