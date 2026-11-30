@@ -41,15 +41,11 @@ type PoolRefusal struct {
 	// route is Unavailable where the keeper did answer, which the service
 	// logs.
 	Unencodable error
-	// closes is whether the answer closes the connection.
+	// closes is whether the answer closes the connection, which the route
+	// has said on the answer's header: every refusal made before the body
+	// was read whole, and a body past its bound or that could not be read.
 	closes bool
 }
-
-// Closes is whether the refusal's answer closes the connection, which the
-// route has said on the answer's header: every refusal made before the
-// body was read whole, and a body past its bound or that could not be
-// read.
-func (p *PoolRefusal) Closes() bool { return p.closes }
 
 // After ends the request once its service has written the refusal: a body
 // read past its bound is drained, one never read ends its read at once, and
