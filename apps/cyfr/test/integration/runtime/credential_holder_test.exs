@@ -204,17 +204,55 @@ defmodule Cyfr.CredentialHolderTest do
 
     # The refused tool call is recorded as the gate records a refusal at its
     # entry's head: no action, and a request-log row.
+    message = refused()["message"]
+
     wait_until(fn ->
       Arca.Repo.exists?(
         from(d in Arca.Schemas.DecisionLog,
           where:
             d.athanor_id == ^ctx.athanor_id and d.plane == "in_chain" and d.tool == "tools" and
               is_nil(d.action) and d.admission == "refused" and d.refusal_class == "forbidden" and
-              d.reason == ^refused()["message"]
+              d.reason == ^message
         )
       )
     end)
+
+    # And field for field as the gate's own head refusal is, made under the
+    # same run by its one public path, arguments that are not an object:
+    # the two decision rows and the two request-log rows agree in all but
+    # the ids, the time and the refusal's class and sentence.
+    {:ok, chain} =
+      Opus.Attempt.call(host.execution_id, Cyfr.Test.AttemptFixtures.caller(host), :chain)
+
+    assert {:error, %Prima.Refusal{class: :invalid_argument} = gate_refusal} =
+             Sanctum.Gate.call_in_chain("tools", chain.ctx, "not an object", chain.authority,
+               lineage: %{call_id: chain.call_id}
+             )
+
+    ours = decision!(ctx, message)
+    gates = decision!(ctx, gate_refusal.message)
+
+    assert comparable(ours, [:call_id, :request_id, :inserted_at, :refusal_class, :reason]) ==
+             comparable(gates, [:call_id, :request_id, :inserted_at, :refusal_class, :reason])
+
+    assert comparable(log!(ours), [:id, :request_id, :timestamp, :refusal_class, :error]) ==
+             comparable(log!(gates), [:id, :request_id, :timestamp, :refusal_class, :error])
+
+    for row <- [ours, gates], do: assert("req_" <> _ = row.request_id)
   end
+
+  defp decision!(ctx, reason) do
+    Arca.Repo.one!(
+      from(d in Arca.Schemas.DecisionLog,
+        where: d.athanor_id == ^ctx.athanor_id and d.reason == ^reason
+      )
+    )
+  end
+
+  # A decision's request-log row, which shares its id.
+  defp log!(decision), do: Arca.Repo.get!(Arca.Schemas.McpLog, decision.call_id)
+
+  defp comparable(row, aside), do: row |> Map.from_struct() |> Map.drop([:__meta__ | aside])
 
   test "a run bound alike to an attach-only entry keeps its authorised work, and its " <>
          "entry's token never reaches its runner, while a disclosed one's dispensed token does",

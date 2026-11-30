@@ -260,6 +260,7 @@ defmodule Opus.Host.Children do
   # and the context's request or a new one, with the call that admitted the
   # run as its parent and the tool, no action, and a request-log row with
   # no input.
+  # Mirrors `Sanctum.Dispatch.head_refused/5`, held to it by Cyfr.CredentialHolderTest.
   defp holder_tool_refused(chain, tool, refused) do
     refusal = %{Sanctum.Refusals.classify(:credential_holder) | stage: :admission}
 
