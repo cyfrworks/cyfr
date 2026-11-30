@@ -102,16 +102,16 @@ handoff	go-keeper	1	1200	-	apps/locus/keeper/**,tests/fixtures/keeper_protocol.j
 # runs for every .wasm, seed/'s too, which the check passes over.
 handoff	catalysts	1	900	-	seed/components/catalysts/*/*/*/src/**,scripts/test-catalysts.sh,rust-toolchain.toml	env PATH="${CARGO_HOME:-$HOME/.cargo}/bin:$PATH" TMPDIR="$STAGE_LOGDIR" scripts/test-catalysts.sh
 # The WASM runner's crate: its format, lints and tests, which read the
-# vector files it holds its wires to, the validator's pin, Locus's test
+# vector files it holds its wires to, the validator's pin, the test
 # WASM and the seed's components, each named here.
-handoff	runner	1	900	-	apps/locus/runner/**,rust-toolchain.toml,wit/**,scripts/runner.sh,scripts/wasm-tools.sh,tests/fixtures/runner_control.json,tests/fixtures/runner_relay.json,tests/fixtures/worker_auth.json,tests/fixtures/host_api.json,tests/fixtures/authority_wire.json,tests/fixtures/component_features.json,tests/fixtures/guest_error.json,tests/fixtures/wire_json.json,apps/locus/test/support/runtime/test_wasm/**/*.wasm,seed/components/**/*.wasm	env PATH="${CARGO_HOME:-$HOME/.cargo}/bin:$PATH" scripts/runner.sh check
-handoff	test-wasm	1	900	test	apps/locus/test/support/runtime/test_wasm/**,apps/cyfr/test/support/test_wasm/**,apps/cyfr/test/integration/runtime/support/test_wasm/**,tests/locus-runtime-image/hog.wat,tests/locus-runtime-image/build.sh,**/*.wasm,wit/**,apps/prima/lib/prima/cargo_toml.ex,scripts/check-test-wasm.sh,scripts/wasm-tools.sh	scripts/wasm-tools.sh install _tools && env PATH="${CARGO_HOME:-$HOME/.cargo}/bin:$PATH" CYFR_DATABASE=sqlite RUSTUP_TOOLCHAIN="$(sed -n 's/^rustc_version=//p' apps/cyfr/test/support/test_wasm/build-fixture.sh)" scripts/check-test-wasm.sh
+handoff	runner	1	900	-	apps/locus/runner/**,rust-toolchain.toml,wit/**,scripts/runner.sh,scripts/wasm-tools.sh,tests/fixtures/runner_control.json,tests/fixtures/runner_relay.json,tests/fixtures/worker_auth.json,tests/fixtures/host_api.json,tests/fixtures/authority_wire.json,tests/fixtures/component_features.json,tests/fixtures/guest_error.json,tests/fixtures/wire_json.json,tests/wasm/**/*.wasm,seed/components/**/*.wasm	env PATH="${CARGO_HOME:-$HOME/.cargo}/bin:$PATH" scripts/runner.sh check
+handoff	test-wasm	1	900	test	tests/wasm/**,apps/cyfr/test/support/test_wasm/**,apps/cyfr/test/integration/runtime/support/test_wasm/**,tests/locus-runtime-image/hog.wat,tests/locus-runtime-image/build.sh,**/*.wasm,wit/**,apps/prima/lib/prima/cargo_toml.ex,scripts/check-test-wasm.sh,scripts/wasm-tools.sh	scripts/wasm-tools.sh install _tools && env PATH="${CARGO_HOME:-$HOME/.cargo}/bin:$PATH" CYFR_DATABASE=sqlite RUSTUP_TOOLCHAIN="$(sed -n 's/^rustc_version=//p' apps/cyfr/test/support/test_wasm/build-fixture.sh)" scripts/check-test-wasm.sh
 # A change to the runner's program alone reaches the service's launch of
-# it: the boundary and the worker service suites run the checkout's build
-# of the program, and the core's against the test build of the runtime role
-# (stage-deps.sh builds what is stale first); -v keeps the count cases'
-# gaps in the log, as the locus-bins job's step does.
-handoff	runner-launch	1	1800	test	apps/locus/runner/**,rust-toolchain.toml,wit/**,apps/locus/keeper/internal/runtime/**,apps/locus/keeper/internal/runnerwire/**,apps/locus/keeper/internal/role/**,tests/fixtures/locus_test_control.json	scripts/test-partitioned.sh -n 1 -a sqlite -- --warnings-as-errors apps/locus/test/locus/runtime/runner_boundary_test.exs apps/locus/test/locus/runtime/worker_service_test.exs apps/cyfr/test/integration/runtime/worker_service_test.exs && cd apps/locus/keeper && go test -tags directlaunch -count=1 -v -timeout 25m ./internal/runtime/... ./internal/role/
+# it: the core's worker service suite runs against the test build of the
+# runtime role, and the tagged Go tests run the checkout's build of the
+# program under the service (stage-deps.sh builds what is stale first); -v
+# keeps the count cases' gaps in the log, as the locus-bins job's step does.
+handoff	runner-launch	1	1800	test	apps/locus/runner/**,rust-toolchain.toml,wit/**,apps/locus/keeper/internal/runtime/**,apps/locus/keeper/internal/runnerwire/**,apps/locus/keeper/internal/role/**,tests/fixtures/locus_test_control.json	scripts/test-partitioned.sh -n 1 -a sqlite -- --warnings-as-errors apps/cyfr/test/integration/runtime/worker_service_test.exs && cd apps/locus/keeper && go test -tags directlaunch -count=1 -v -timeout 25m ./internal/runtime/... ./internal/role/
 # Locus compiled and tested from its declared apps alone, as the pull
 # request's island job does.
 handoff	locus-alone	1	900	-	named	env TMPDIR="$STAGE_LOGDIR" scripts/locus-island.sh

@@ -291,11 +291,10 @@ func TestGuestsThatStopReadingLeaveTheLargestHostCallAnswerItsRoom(t *testing.T)
 		}
 	}()
 	// Every fetch has read its window or its worker waits for room, each
-	// fetch counted once (Locus.Runtime.RelayCountTest's settled/1): a
-	// fetch past its window holds what is past it until its guest reads,
-	// and a fetch short of it can be held only by the count. A worker
-	// handing the relay a word short of its window is on its way, not
-	// settled.
+	// fetch counted once: a fetch past its window holds what is past it
+	// until its guest reads, and a fetch short of it can be held only by the
+	// count. A worker handing the relay a word short of its window is on its
+	// way, not settled.
 	settle := func() {
 		t.Helper()
 		waitFor(t, func() bool {
@@ -539,9 +538,8 @@ func heldWhile(t *testing.T, r *relayRig, k int, start func() uint64) (int64, ui
 
 // What the count gave a pinned fetch's head and its piece, and an attached
 // fetch's frame, is held until the relay has written it, then given back,
-// and the relay keeps none of it (relay_test.exs:1631 and :2078): each is
-// counted while the relay is in its write, beside a pinned fetch's
-// read-ahead.
+// and the relay keeps none of it: each is counted while the relay is in its
+// write, beside a pinned fetch's read-ahead.
 func TestAHeadAPieceAndAFrameAreCountedUntilTheRelayHasWrittenThem(t *testing.T) {
 	size := 3*runnerwire.ChunkBytes + 12_345
 	big := bytes.Repeat([]byte("b"), size)
@@ -582,8 +580,7 @@ func TestAHeadAPieceAndAFrameAreCountedUntilTheRelayHasWrittenThem(t *testing.T)
 }
 
 // An own call's answer holds its room, twice what it declares, until it is
-// read and decoded (Locus.Runtime.HostClient's let_go/0): a take_rate whose
-// answer is read halfway holds it.
+// read and decoded: a take_rate whose answer is read halfway holds it.
 func TestAnOwnCallsAnswerHoldsItsRoomUntilItIsRead(t *testing.T) {
 	up := serveUpstream(t, reached)
 	r := newFetchRig(t)

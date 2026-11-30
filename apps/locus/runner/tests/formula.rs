@@ -24,7 +24,7 @@ use support::{HOSTILE, Job, Reply, Service, TEST_WASM, Upstream, standard};
 
 const SOON: Duration = Duration::from_secs(60);
 
-const PROBE: &str = "apps/locus/test/support/runtime/test_wasm/formula_probe/formula_probe.wasm";
+const PROBE: &str = "tests/wasm/formula_probe/formula_probe.wasm";
 
 /// A formula whose input is `steps`, each `[fn, arg]`, its host
 /// intercepting both child actions.

@@ -2058,7 +2058,7 @@ defmodule Opus.Schedules.SchedulerTest do
   end
 
   @attached_probe Path.expand(
-                    "../../../../locus/test/support/runtime/test_wasm/hostile/attached_header_probe.wasm",
+                    "../../../../../tests/wasm/hostile/attached_header_probe.wasm",
                     __DIR__
                   )
   @attached_secret "sk-scheduled-e7-canary-41d9b0"
@@ -2199,7 +2199,7 @@ defmodule Opus.Schedules.SchedulerTest do
       # meanwhile, so the one fire after it is the case's own. The instant
       # passes on the binding's row, which each use reads; the wall clock
       # passing it is waited out once, end to end, by
-      # `Locus.Runtime.AttachedFetchTest`.
+      # `Cyfr.AttachedFetchTest`.
       park!(schedule)
       ConsentFixtures.lapse_bindings!(ctx, profile_id)
 

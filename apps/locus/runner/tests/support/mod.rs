@@ -57,8 +57,8 @@ pub fn fixture(name: &str) -> Value {
 }
 
 /// The test WASM of Locus's suite and the seed's components.
-pub const HOSTILE: &str = "apps/locus/test/support/runtime/test_wasm/hostile";
-pub const TEST_WASM: &str = "apps/locus/test/support/runtime/test_wasm";
+pub const HOSTILE: &str = "tests/wasm/hostile";
+pub const TEST_WASM: &str = "tests/wasm";
 
 /// The time, in Unix milliseconds.
 pub fn now_ms() -> u64 {

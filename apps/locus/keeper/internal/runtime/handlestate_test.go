@@ -17,10 +17,9 @@ import (
 // arithmetic at arrivals a runner's own clock spaces, and its failure while
 // its place is asked for.
 
-// A runner that keeps exactly to its own budget has its events forwarded as
-// the Elixir handle forwards them: the budget counts whole milliseconds of
-// its clock (Locus.Runtime.RunnerProcess.taken_from/2), so no gap's
-// fraction of one is lost. The runner spends its budget on its own clock
+// A runner that keeps exactly to its own budget has its events forwarded by
+// a budget that counts whole milliseconds of its clock, so no gap's fraction
+// of one is lost. The runner spends its budget on its own clock
 // (control.rs), its guest emitting an event every 0.4 ms for 10 s.
 func TestTheEventsBudgetCountsAsTheElixirHandleCounts(t *testing.T) {
 	start := time.Unix(1_000_000, 0)
@@ -34,7 +33,7 @@ func TestTheEventsBudgetCountsAsTheElixirHandleCounts(t *testing.T) {
 	burst, rate := float64(runnerwire.EventBurst), float64(runnerwire.EventsPerSecond)
 	// The runner's budget, on its clock in seconds.
 	runnerLeft, runnerAt := burst, time.Duration(0)
-	// The Elixir handle's, in whole milliseconds.
+	// The budget the handle keeps, in whole milliseconds.
 	elixirLeft, elixirAt := burst, int64(0)
 	sent, elixir := 0, 0
 	for at = 0; at < 10*time.Second; at += 400 * time.Microsecond {

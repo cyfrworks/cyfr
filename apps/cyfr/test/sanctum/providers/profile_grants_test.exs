@@ -684,7 +684,7 @@ defmodule Sanctum.Providers.ProfileGrantsTest do
       end
 
       sentence =
-        "This app's consent is damaged and cannot be used — " <>
+        "This consent is damaged and cannot be used — " <>
           "revoke profile #{damaged} and grant it again."
 
       for changes <- [

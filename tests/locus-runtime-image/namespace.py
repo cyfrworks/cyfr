@@ -84,13 +84,13 @@ runner's own uid, outside that namespace, may not):
   service's; its namespace has one interface, the loopback, and no route.
 - `descriptors`: a runner's standard descriptors are pipes, its fd 3 is
   its control socket and its fd 4 its relay, another socket, and none of
-  its descriptors reaches the release's run directory or the service's
+  its descriptors reaches the runtime role's run directory or its
   keeper channel.
 - `kill`: a runner killed from outside is gone with every process of its
   uid, its home scrubbed and its group removed, and the pool refills.
 - `reuse`: runners are killed until a uid is lent again; the runner that
   gets it has a fresh home and a fresh namespace, isolated as the first.
-- `restart`: the service's VM is killed, the keeper retires every runner
+- `restart`: the runtime role is killed, the keeper retires every runner
   and exits, the container restarts in place in the same cgroup, and the
   new keeper serves with its memory bounds (its start-time drain moved
   every process of the reused cgroup root, or its refusal names each pid
@@ -374,14 +374,14 @@ def test_connect(image):
                'curl -sv --max-time 3 "http://$t/" 2>&1 | grep -q "Network is unreachable" && n=$((n+1)); done; '
                'start=$(date +%s%N); getent hosts cyfr >/dev/null 2>&1 && exit 3; '
                '[ $(( ($(date +%s%N) - start) / 1000000 )) -lt 1000 ] || exit 4; '
-               '[ "$(readlink /proc/self/ns/ipc)" != "$IPC" ] || exit 5; '
+               'i=$(readlink /proc/self/ns/ipc) && [ -n "$i" ] && [ "$i" != "$IPC" ] || exit 5; '
                '[ $n -eq 2 ] && exit 42; exit $n')
     request = spawn_line("1", ["/bin/sh", "-c", command], env={"TARGET": "@ADDR@", "IPC": "@IPC@"})
     assert "'" not in request
     client = ('addr=$(awk \'/\\|-- / {a = $2} /\\/32 host LOCAL/ && a !~ /^127\\./ {print a; exit}\' /proc/net/fib_trie); '
               'for t in 127.0.0.1:9 "$addr:9"; do '
               'echo "own $t:$(curl -sv --max-time 3 "http://$t/" 2>&1 | grep -o "Connection refused\\|Network is unreachable" | head -n1)"; done; '
-              'ipc=$(readlink /proc/self/ns/ipc); '
+              'ipc=$(readlink /proc/self/ns/ipc) && [ -n "$ipc" ] || exit 9; '
               + PLACE_FIRST + f"printf '%s\\n' \"$(printf '%s' '{request}' | sed \"s/@ADDR@/$addr/; s/@IPC@/$ipc/\")\" >&3; "
               'read -r line <&3; echo "reply:$line"; read -r line <&3; echo "reply:$line"')
     ran = keeper_run(image, client)
@@ -676,9 +676,9 @@ def test_compat_killed(image):
                "as every 32-bit call is", {"stdout": ran.stdout, "stderr": ran.stderr[-1000:]})
 
 
-# The runner as the shipped service spawns it (Locus.Runtime.Settings.runner_command/0): the runner program, with no
-# argument and none of the service's environment, and the runner's own (Locus.Runtime.Settings.runner_environment/1),
-# under the bound the keeper sets on a runner. Its id names its place, as the runner pool's does.
+# The runner as the shipped service spawns it (the Go runtime's RunnerCommand): the runner program, with no argument
+# and none of the service's environment, and the runner's own (its RunnerEnvironment), under the bound the keeper sets
+# on a runner. Its id names its place, as the runner pool's does.
 RUNNER_ARGV = ["/usr/local/bin/cyfr-runner"]
 RUNNER = "runner_measured"
 RUNNER_ENV = {"RUNTIME_RUNNER_ID": RUNNER, "RUNTIME_SERVICE_ID": SERVICE, "RUNTIME_BOOT_ID": "boot_measured"}
@@ -1061,7 +1061,9 @@ def test_measure(image):
 
 
 def runner_facts(stack, runner):
-    """What /proc says of a runner, read by the observer."""
+    """What /proc says of a runner, read by the observer. The identities and descriptors the proofs compare with
+    the service's are required readings (`imagesuite.required`): a readlink that fails prints nothing inside its
+    `$(...)`, which would compare as a namespace or a target of its own."""
     pid = runner["pid"]
     script = (f"echo uid_map=$(cat /proc/{pid}/uid_map); echo gid_map=$(cat /proc/{pid}/gid_map); "
               f"echo setgroups=$(cat /proc/{pid}/setgroups); echo cgroup=$(cat /proc/{pid}/cgroup); "
@@ -1069,7 +1071,7 @@ def runner_facts(stack, runner):
               f"echo net=$(readlink /proc/{pid}/ns/net); echo user=$(readlink /proc/{pid}/ns/user); "
               f"echo ipc=$(readlink /proc/{pid}/ns/ipc); "
               f"echo interfaces=$(tail -n +3 /proc/{pid}/net/dev | cut -d: -f1 | tr -d \" \" | tr \"\\n\" \" \"); "
-              f"echo routes=$(tail -n +2 /proc/{pid}/net/route | wc -l); "
+              f"r=$(cat /proc/{pid}/net/route) && echo routes=$(printf '%s\\n' \"$r\" | tail -n +2 | wc -l); "
               f"for fd in /proc/{pid}/fd/*; do echo \"fd=${{fd##*/}} $(readlink $fd)\"; done")
     facts = {"fds": {}}
     for line in read_output(stack.observe(script), f"the facts of runner uid {runner['uid']}").splitlines():
@@ -1079,26 +1081,35 @@ def runner_facts(stack, runner):
             facts["fds"][int(number)] = target
         else:
             facts[key] = " ".join(value.split())
+    for ns in ("net", "user", "ipc"):
+        imagesuite.required(facts.get(ns), rf"{ns}:\[[0-9]+\]", f"runner uid {runner['uid']}'s {ns} namespace")
+    for number, target in facts["fds"].items():
+        imagesuite.required(target, r"\S+", f"the target of runner uid {runner['uid']}'s descriptor {number}")
+    imagesuite.required(facts.get("routes"), r"[0-9]+", f"runner uid {runner['uid']}'s routes")
     return facts
 
 
 def service_filters(stack):
     """How many seccomp filters the service's process runs under: the container's profile and the keeper's space
     filter, which every role process and spawn has (`/proc/PID/status`' Seccomp_filters)."""
-    beam = stack.service_beam_pid()
-    out = read_output(stack.observe(f"sed -n 's/^Seccomp_filters:[[:space:]]*//p' /proc/{beam}/status"),
+    role = stack.service_pid()
+    out = read_output(stack.observe(f"sed -n 's/^Seccomp_filters:[[:space:]]*//p' /proc/{role}/status"),
                       "the service's filters").strip()
     return int(out) if out.isdigit() else None
 
 
 def service_namespaces(stack):
-    beam = stack.service_beam_pid()
+    """The runtime role's network, user and IPC namespaces and its keeper channel (its descriptor 3), a required
+    reading: one readlink of the four links, which must succeed and print each in its shape."""
+    role = stack.service_pid()
     # Read by the observer (`Stack.observe`): the role's uid outside its own
     # user namespace reads none of its links, and the container's root
     # holds no capability to.
-    out = stack.observe(f"readlink /proc/{beam}/ns/net; readlink /proc/{beam}/ns/user; readlink /proc/{beam}/ns/ipc; "
-                     f"readlink /proc/{beam}/fd/3").stdout.split()
-    return {"net": out[0], "user": out[1], "ipc": out[2], "channel": out[3]} if len(out) == 4 else None
+    read = imagesuite.required(
+        stack.observe(f"readlink /proc/{role}/ns/net /proc/{role}/ns/user /proc/{role}/ns/ipc /proc/{role}/fd/3"),
+        r"(net:\[[0-9]+\])\s+(user:\[[0-9]+\])\s+(ipc:\[[0-9]+\])\s+(socket:\[[0-9]+\])",
+        f"the runtime role {role}'s namespaces and keeper channel")
+    return dict(zip(("net", "user", "ipc", "channel"), read.groups()))
 
 
 def assert_isolated(stack, runner, label):
@@ -1118,6 +1129,13 @@ def assert_isolated(stack, runner, label):
     return facts
 
 
+def runners_seen(stack, label):
+    """The runners listed now, one at least: a step that examines runners holds only when it examined one."""
+    runners = stack.runner_processes()
+    expect(runners != [], f"{label}: a runner is listed to examine", runners)
+    return runners
+
+
 def test_spawn(stack):
     runners = stack.runner_processes()
     expect(len(runners) == imagesuite.FLOOR_RUNNERS and all(POOL_FIRST <= r["uid"] <= POOL_LAST for r in runners),
@@ -1127,7 +1145,7 @@ def test_spawn(stack):
 
 
 def test_cgroup(stack):
-    for runner in stack.runner_processes():
+    for runner in runners_seen(stack, "cgroup"):
         facts = runner_facts(stack, runner)
         cgroup = imagesuite.work_group(ROLE).removeprefix(imagesuite.CGROUP)
         expect(facts.get("cgroup") == f"0::{cgroup}/keeper-{runner['uid']}/bound",
@@ -1136,8 +1154,7 @@ def test_cgroup(stack):
 
 def test_network(stack):
     own = service_namespaces(stack)
-    expect(own is not None, "the service's namespaces are read", own)
-    for runner in stack.runner_processes():
+    for runner in runners_seen(stack, "network"):
         facts = runner_facts(stack, runner)
         expect(facts.get("net") and facts.get("net") != own["net"] and facts.get("user") != own["user"]
                and facts.get("ipc") and facts.get("ipc") != own["ipc"],
@@ -1149,7 +1166,7 @@ def test_network(stack):
 
 def test_descriptors(stack):
     own = service_namespaces(stack)
-    for runner in stack.runner_processes():
+    for runner in runners_seen(stack, "descriptors"):
         fds = runner_facts(stack, runner)["fds"]
         expect(all(fds.get(n, "").startswith("pipe:") for n in (0, 1, 2)) and fds.get(3, "").startswith("socket:")
                and fds.get(4, "").startswith("socket:") and fds[4] != fds[3],
@@ -1159,6 +1176,7 @@ def test_descriptors(stack):
 
 
 def kill_runner(stack, runner, label):
+    expect(not group_removed(stack, runner["uid"]), f"{label}: the group of uid {runner['uid']} is there before the kill")
     stack.exec(f"kill -9 {runner['pid']}")
     wait_until(lambda: stack.uid_processes(runner["uid"]) == [], 20, f"{label}: uid {runner['uid']} to hold no process")
     wait_until(lambda: os.path.basename(runner["home"]) not in stack.homes(), 20, f"{label}: the home of uid {runner['uid']} to be scrubbed")
@@ -1215,14 +1233,14 @@ def test_restart(stack):
     # The runtime role killed starts again alone; the container then
     # restarts, its keeper draining the cgroup the last one left.
     state = stack.container_state()
-    beam = stack.service_beam_pid()
-    stack.exec(f"kill -9 {beam}")
-    wait_until(lambda: stack.service_beam_pid() not in (None, beam), 60, "the runtime role to start again")
+    role = stack.service_pid()
+    imagesuite.kill_role(stack, role, "restart: the runtime role killed")
+    wait_until(lambda: stack.service_pid() not in (None, role), 60, "the runtime role to start again")
     expect(stack.container_state()["restarts"] == state["restarts"],
            "restart: the runtime role killed starts again alone, in the same container", stack.container_state())
     stack.wait_listener()
     stack.wait_pool(timeout=BOOT_S)
-    for runner in stack.runner_processes():
+    for runner in runners_seen(stack, "role restart"):
         assert_isolated(stack, runner, "role restart")
     run("docker", "restart", stack.container)
     stack.wait_listener()
@@ -1231,7 +1249,7 @@ def test_restart(stack):
     expect(not unavailable, "restart: the restarted keeper enforces memory bounds in the reused cgroup "
            "(a refusal names every pid its drain could not move and the write's error)", "\n".join(unavailable))
     stack.wait_pool(timeout=BOOT_S)
-    for runner in stack.runner_processes():
+    for runner in runners_seen(stack, "restart"):
         assert_isolated(stack, runner, "restart")
 
 

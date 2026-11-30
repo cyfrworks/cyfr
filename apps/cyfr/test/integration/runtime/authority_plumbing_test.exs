@@ -1,12 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 
-defmodule Locus.Runtime.AuthorityPlumbingTest do
+defmodule Cyfr.AuthorityPlumbingTest do
   # Verify the authority a run is dispatched with is the one its runner is
   # handed at its attach, read on the suite's wire, and that a run without
   # one fails closed at admission, with nothing attached. The runtime's own
-  # refusal of a run without an authority is `Locus.Runtime.EngineTest`'s,
-  # in the runtime's suite.
+  # refusal of a run without an authority is the runner's, in its crate's
+  # tests.
   use ExUnit.Case, async: false
 
   alias Cyfr.Test.TwoServices

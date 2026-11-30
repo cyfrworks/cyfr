@@ -81,7 +81,7 @@ const maxWholeLength = 12
 // reads them: the runtime's, then the log's. The release grace ends at the
 // longest grace the keeper takes (protocol.MaxGraceMs), so no release of
 // the role's is one the keeper refuses. tests/fixtures/locus_settings.json
-// holds each, and Locus.Config is held to the same file.
+// holds each.
 var variables = append([]Variable{
 	{Name: "LOCUS_RUNTIME_SERVICE_ID", Setting: "service_id", Accepted: "`wrk_` followed by 1 to 64 letters, digits, `_` or `-`", Default: "wrk_local"},
 	{Name: "LOCUS_RUNTIME_KEY", Setting: "service_key", Accepted: "exactly 64 hexadecimal digits (the derived worker key)", Required: true},

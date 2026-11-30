@@ -234,10 +234,8 @@ func TestEveryAnswerOutcomeIsTheCallersAsTheVectorsSay(t *testing.T) {
 }
 
 // A worker service's reports meet what each try met by the same rule, their
-// answers plain (Locus.Runtime.HostClient's runner_exited/7 and
-// report_events/3): every idempotent vector played as runner_exited and
-// every never-retried one as report_events, as host_client_test plays
-// renew's by runner_exited.
+// answers plain: every idempotent vector played as runner_exited and every
+// never-retried one as report_events.
 func TestEveryAnswerOutcomeIsAReportsAsTheVectorsSay(t *testing.T) {
 	names := map[Outcome]string{Answered: "answer", Lost: "lost", Uncertain: "uncertain", TooLarge: "too_large"}
 	as := map[string]string{"renew": "runner_exited", "take_rate": "report_events"}
@@ -289,8 +287,7 @@ func TestEveryAnswerOutcomeIsAReportsAsTheVectorsSay(t *testing.T) {
 
 // A batch of events a member that does not hold the control plane refuses
 // 503 unavailable is answered so and posted once: its forwarder keeps it.
-// An exit report so refused is lost, asked once more as its class allows
-// (host_client_test.exs:302).
+// An exit report so refused is lost, asked once more as its class allows.
 func TestAnUnavailableRefusalAnswersABatchAndLosesAnExitReport(t *testing.T) {
 	refusal := []byte(`{"v":3,"error":"unavailable"}`)
 	for _, c := range []struct {

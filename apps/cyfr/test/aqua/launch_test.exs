@@ -243,7 +243,7 @@ defmodule Aqua.LaunchTest do
   # ---------------------------------------------------------------------------
 
   @probe Path.expand(
-           "../../../locus/test/support/runtime/test_wasm/hostile/attached_header_probe.wasm",
+           "../../../../tests/wasm/hostile/attached_header_probe.wasm",
            __DIR__
          )
   @default_secret "sk-launch-default-0c1d"
@@ -1207,7 +1207,7 @@ defmodule Aqua.LaunchTest do
 
   defp damaged_head_sentence(profile_id),
     do:
-      "This app's consent is damaged and cannot be used — revoke profile #{profile_id} " <>
+      "This consent is damaged and cannot be used — revoke profile #{profile_id} " <>
         "and grant it again."
 
   defp set_profile!(ctx, id, changes) do

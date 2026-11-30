@@ -12,41 +12,27 @@ defmodule Locus.KeeperVectorsTest do
   Every spawn names the vectors' place, made before it with their `place`
   request, byte for byte, and answered with their `placed`, the bound its
   spawn will have; a place the keeper refuses is its caller's refusal,
-  one refused for room with what held the pool; and a `give_way` reaches
-  the owner of the place it names. An assign is the vectors'
-  request naming its place under an id of its own, answered with their
-  `assigned` or the keeper's refusal, and one the keeper leaves unanswered
-  is answered so at its caller's instant and forgotten, its late answer
-  reaching no one. A measure is the vectors'
-  request naming its place, answered with the reading, whose the place is
-  and its age; a reply settles only the measure it names, never a later
-  caller's or one that stopped waiting, and the release of the place's
-  spawn settles none.
+  one refused for room with what held the pool; and a `give_way`, which
+  cyfr-locus asks of the floor's role alone, and an `assigned`, which
+  answers an assign only that role sends, are ignored. A measure is the
+  vectors' request naming its place, answered with the reading, whose the
+  place is and its age; a reply settles only the measure it names, never
+  a later caller's or one that stopped waiting, and the release of the
+  place's spawn settles none.
 
   A build's run: the spawn this client writes is the vectors' build
   spawn, which names no bound, byte for byte but for its own id and attach target; every
   reply category the vectors hold is understood as they say, an
   unsolicited `pool` reply ignored; a reply of the wrong shape is ignored;
   every stream a relay never sends a run (stdin, the attach stream past
-  the handshake, the control stream of a spawn that asked for none and the
-  relay stream (5), which a run never opens), an oversized frame and one
-  on no stream end the run as a relay fault, and a long-lived spawn's
-  control or relay frame releases it; and an attach frame of the wrong
-  shape is closed.
+  the handshake, the control stream (4) and the relay stream (5)), an
+  oversized frame and one on no stream end the run as a relay fault, and
+  a long-lived spawn's control or relay frame releases it; and an attach
+  frame of the wrong shape is closed.
 
-  A runner's spawn, with a control channel: it is the vectors' runner
-  spawn with a control channel, which names no bound, byte for byte but for its
-  own id and attach target; every reply the vectors hold reaches its owner
-  as the event it means, and the runtime's reading of it
-  (`Locus.Runtime.Keeper.event/1`); a reply of the wrong shape, a wrong
-  version among them, is ignored; the relay's stdout, stderr and control
-  frames are carried, control bytes held for a relay not yet attached
-  going first; the relay stream (5) is opened with the vectors'
-  zero-length frame once the runner attaches, carries relay frames both
-  ways and ends with a zero-length frame from either side; a frame on
-  stdin or the attach stream, an oversized one or one on no stream closes
-  the connection as a relay fault, the release left to the owner; and an
-  attach frame of the wrong shape is closed, the token still the spawn's.
+  A long-lived spawn: every reply the vectors hold reaches its owner, or
+  the caller that asked, as the event it means; and an attach frame of
+  the wrong shape is closed, the token still the spawn's.
   """
 
   use ExUnit.Case, async: true
@@ -105,9 +91,6 @@ defmodule Locus.KeeperVectorsTest do
 
     {:ok, v: @vectors, peer: peer, name: client, client: client}
   end
-
-  # An instant a test's assign waits until for an answer that comes at once.
-  defp soon, do: System.monotonic_time(:millisecond) + 5_000
 
   # A run of `command`, answered with the log lines it produced.
   defp run(name, command \\ %{argv: ["/bin/sh", "-c", "true"], env: %{}}) do
@@ -541,47 +524,6 @@ defmodule Locus.KeeperVectorsTest do
              {{:ok, Map.put(read, :bytes, 12_288)}, {:ok, Map.put(read, :bytes, 16_384)}}
   end
 
-  test "an assign is the vectors' request naming its place under an id of its own, answered once applied or refused",
-       %{v: v, peer: peer, name: name} do
-    vector = Enum.find(v["valid_requests"], &(&1["type"] == "assign" and &1["kind"] == "run"))
-    whose = %{kind: vector["kind"], athanor: vector["athanor"]}
-
-    for {answer, read} <- [
-          {reply(v, "assigned"), :ok},
-          {reply(v, "error", &(&1["code"] == "bad_request")), {:error, {:refused, "bad_request"}}}
-        ] do
-      task = Task.async(fn -> Keeper.assign(name, vector["place"], whose, soon()) end)
-      asked = next_request(peer)
-      assert asked == %{vector | "id" => asked["id"]}
-      send_reply(peer, answering(asked, answer))
-      assert Task.await(task, 5_000) == read
-    end
-  end
-
-  test "an assign its keeper does not answer by the end of its wait is answered so and forgotten, and its late answer is ignored",
-       %{v: v, peer: peer, name: name} do
-    until = System.monotonic_time(:millisecond) + 300
-    task = Task.async(fn -> Keeper.assign(name, "pl-1", %{kind: "run"}, until) end)
-    assert %{"type" => "assign", "place" => "pl-1"} = asked = next_request(peer)
-    assert Task.await(task, 10_000) == {:error, {:launcher_unavailable, :timeout}}
-    assert :sys.get_state(name).assigns == %{}
-
-    send_reply(peer, answering(asked, reply(v, "assigned")))
-    assert :sys.get_state(name).assigns == %{}
-  end
-
-  test "an assign waiting when the channel is lost is answered so", %{peer: peer, name: name} do
-    log =
-      capture_log(fn ->
-        task = Task.async(fn -> Keeper.assign(name, "pl-1", %{kind: "run"}, soon()) end)
-        assert %{"type" => "assign", "place" => "pl-1"} = next_request(peer)
-        :ok = :socket.close(peer)
-        assert Task.await(task, 5_000) == {:error, {:launcher_unavailable, :channel_lost}}
-      end)
-
-    assert log =~ "the keeper channel closed"
-  end
-
   test "a measure is settled by its own reply alone: the release of the place's spawn settles none",
        %{v: v, peer: peer, name: name} do
     %{ref: ref} = long_lived!(v, peer, name)
@@ -639,52 +581,6 @@ defmodule Locus.KeeperVectorsTest do
   defp answering(request, reply),
     do: Map.merge(reply, Map.take(request, Map.keys(reply) -- ~w(v type)))
 
-  # ————— a spawn with a control channel —————
-
-  @runner_spawn Enum.find(
-                  @vectors["valid_requests"],
-                  &(&1["type"] == "spawn" and &1["pool"] == "runner" and &1["control"] == true)
-                )
-
-  # Asks for a runner as the runtime's adapter does; the test process owns
-  # the spawn and hears its events.
-  defp spawn_runner!(peer, name, argv \\ ["/app/bin/locus", "start"]) do
-    place!(peer, name)
-
-    assert {:ok, %{spawn_id: nil, uid: nil, pid: nil} = handle} =
-             Keeper.spawn(name, %{
-               argv: argv,
-               env: %{"RUNTIME_RUNNER_ID" => "runner_1"},
-               place: "pl-1",
-               pool: "runner",
-               control: true
-             })
-
-    handle
-  end
-
-  # A runner spawned with the vectors' `spawned` reply, its spawn id
-  # `spawn_id` where named, and its request.
-  defp spawned_runner!(v, peer, name, spawn_id \\ nil) do
-    %{ref: ref} = handle = spawn_runner!(peer, name)
-    request = next_request(peer)
-    spawned = v |> reply("spawned") |> Map.put("id", request["id"])
-    spawned = if spawn_id, do: %{spawned | "spawn_id" => spawn_id}, else: spawned
-    send_reply(peer, spawned)
-    expected = spawned["spawn_id"]
-    assert_receive {Keeper, ^ref, {:spawned, ^expected, _uid, _pid}}, 5_000
-    {handle, request, spawned}
-  end
-
-  # The first bytes a runner's relay reads once it attached, after the
-  # control bytes held for it: the zero-length frame that opens the relay
-  # stream and ends nothing.
-  defp opened!(v, conn) do
-    [open | _] = v["relay_frames"]
-    assert {:ok, bytes} = :gen_tcp.recv(conn, 5, 5_000)
-    assert bytes == encoded(open)
-  end
-
   # A fresh client and its peer, for a case that leaves its client's state
   # behind.
   defp fresh_client! do
@@ -703,42 +599,29 @@ defmodule Locus.KeeperVectorsTest do
     {peer, client}
   end
 
-  test "a runner's spawn is the vectors' runner spawn with a control channel and no bound, byte for byte",
-       %{peer: peer, name: name} do
-    assert %{"control" => true} = @runner_spawn
-    refute Map.has_key?(@runner_spawn, "memory_bytes") or Map.has_key?(@runner_spawn, "cpu_quota")
-    refute Map.has_key?(@runner_spawn, "isolation")
-
+  # A long-lived spawn of the vectors' place asked for while the keeper's
+  # side answers its request with `reply`: the spawn's answer.
+  defp answered_spawn(peer, name, reply) do
     place!(peer, name)
 
-    # A runner is answered as soon as it is asked for, before it is staged.
-    assert {:ok, %{spawn_id: nil, uid: nil, pid: nil}} =
-             Keeper.spawn(name, %{
-               argv: @runner_spawn["argv"],
-               env: @runner_spawn["env"],
-               place: @runner_spawn["place"],
-               pool: @runner_spawn["pool"],
-               control: true
-             })
+    keeper =
+      Task.async(fn -> send_reply(peer, %{reply | "id" => next_request(peer)["id"]}) end)
 
-    line = next_line(peer)
-    sent = Jason.decode!(line)
+    answer =
+      Keeper.spawn(name, %{argv: ["/bin/true"], env: %{}, place: "pl-1", pool: "backends"})
 
-    assert line ==
-             Jason.encode!(%{@runner_spawn | "id" => sent["id"], "attach" => sent["attach"]}) <>
-               "\n"
-
-    assert sent["attach"]["token"] =~ ~r/\A[0-9a-f]{64}\z/
+    Task.await(keeper, 10_000)
+    answer
   end
 
-  test "every reply the vectors hold reaches a runner's owner as the event it means, and the runtime's",
+  test "every reply the vectors hold reaches a long-lived spawn's owner, or the caller that asked, as the event it means",
        %{v: v} do
     for vector <- v["replies"] do
       {peer, name} = fresh_client!()
 
       case vector do
         # A place's answer reaches the process that asked for it, and no
-        # runner's owner: `placed` is `place!/2`'s, and a refusal its code.
+        # spawn's owner: `placed` is `place!/2`'s, and a refusal its code.
         %{"type" => "placed"} ->
           place!(peer, name)
 
@@ -763,68 +646,52 @@ defmodule Locus.KeeperVectorsTest do
                        others_bytes: held["others_bytes"]
                      }}}
 
-        # The keeper's ask to give way reaches the owner of the place it
-        # names, here one no spawn has named yet, as the runtime's
-        # `:give_way`.
-        %{"type" => "give_way", "place" => place} ->
-          owner = self()
-          task = Task.async(fn -> Keeper.place(name, place, %{kind: "warm"}, owner) end)
-          assert %{"type" => "place", "id" => ^place} = next_request(peer)
-          send_reply(peer, %{reply(v, "placed") | "id" => place})
-          assert {:ok, _bytes} = Task.await(task, 5_000)
+        # The keeper's ask to give way, which it sends the floor's role
+        # alone, is ignored here: the next reply is still heard.
+        %{"type" => "give_way"} ->
           send_reply(peer, vector)
-          assert_receive {Keeper, {:place, ^place}, {:give_way, ^place} = event}, 5_000
-          assert Locus.Runtime.Keeper.event(event) == :give_way
+          place!(peer, name)
 
         %{"type" => "error", "id" => "pl-1", "code" => code} ->
-          task = Task.async(fn -> Keeper.place(name, "pl-1", %{kind: "warm"}, self()) end)
+          task = Task.async(fn -> Keeper.place(name, "pl-1", %{kind: "program"}, self()) end)
           assert %{"type" => "place", "id" => "pl-1"} = next_request(peer)
           send_reply(peer, vector)
           assert Task.await(task, 5_000) == {:error, {:refused, code}}
 
         %{"type" => "spawned", "spawn_id" => spawn_id, "uid" => uid, "pid" => pid} ->
-          %{ref: ref} = spawn_runner!(peer, name)
-          send_reply(peer, %{vector | "id" => next_request(peer)["id"]})
-          assert_receive {Keeper, ^ref, {:spawned, ^spawn_id, ^uid, ^pid} = event}, 5_000
-          assert Locus.Runtime.Keeper.event(event) == {:spawned, pid}
+          assert {:ok, %{spawn_id: ^spawn_id, uid: ^uid, pid: ^pid}} =
+                   answered_spawn(peer, name, vector)
 
-        # An assign's answer reaches the process that asked for it, and no
-        # runner's owner.
+        # An assign's answer, which only the floor's role asks for, is
+        # ignored here: the next reply is still heard.
         %{"type" => "assigned"} ->
-          task = Task.async(fn -> Keeper.assign(name, "pl-1", %{kind: "run"}, soon()) end)
-          assert %{"type" => "assign", "place" => "pl-1"} = asked = next_request(peer)
-          send_reply(peer, answering(asked, vector))
-          assert Task.await(task, 5_000) == :ok
-
-        # A runner is not measured, nor reported: its owner hears nothing
-        # of a reading or a report.
-        %{"type" => type} when type in ["measured", "reported"] ->
-          {%{ref: ref}, _request, spawned} = spawned_runner!(v, peer, name)
           send_reply(peer, vector)
-          send_reply(peer, %{reply(v, "released") | "spawn_id" => spawned["spawn_id"]})
+          place!(peer, name)
+
+        # A reading or a report reaches the caller that asked for it: a
+        # spawn's owner hears nothing of one.
+        %{"type" => type} when type in ["measured", "reported"] ->
+          %{ref: ref} = long_lived!(v, peer, name)
+          send_reply(peer, vector)
+          send_reply(peer, reply(v, "released"))
           assert_receive {Keeper, ^ref, event}, 5_000
           assert event == :released
 
-        # A spawn refused after the keeper made it: its owner hears the
-        # refusal at once, its release to follow, and that release only at
-        # the keeper's word.
+        # A spawn refused after the keeper made it: its caller is answered
+        # the refusal at once, with the handle its release follows on, and
+        # its owner hears that release only at the keeper's word.
         %{"type" => "error", "id" => _id, "spawn_id" => spawn_id, "code" => code} ->
-          %{ref: ref} = spawn_runner!(peer, name)
-          send_reply(peer, %{vector | "id" => next_request(peer)["id"]})
-          assert_receive {Keeper, ^ref, {:refused, ^code, ^spawn_id} = event}, 5_000
-          assert Locus.Runtime.Keeper.event(event) == {:refused, code, :release_follows}
+          assert {:error, {:refused, ^code, %{ref: ref, spawn_id: ^spawn_id}}} =
+                   answered_spawn(peer, name, vector)
+
           send_reply(peer, %{reply(v, "released") | "spawn_id" => spawn_id})
           assert_receive {Keeper, ^ref, :released}, 5_000
 
         %{"type" => "error", "id" => _id, "code" => code} ->
-          %{ref: ref} = spawn_runner!(peer, name)
-          send_reply(peer, %{vector | "id" => next_request(peer)["id"]})
-          assert_receive {Keeper, ^ref, {:refused, ^code} = event}, 5_000
-          read = if code == "memory_unavailable", do: :memory_unavailable, else: code
-          assert Locus.Runtime.Keeper.event(event) == {:refused, read}
+          assert answered_spawn(peer, name, vector) == {:error, {:refused, code}}
 
         %{"type" => "error", "spawn_id" => spawn_id, "code" => "unknown_spawn"} ->
-          {%{ref: ref}, _request, _spawned} = spawned_runner!(v, peer, name, spawn_id)
+          %{ref: ref, spawn_id: ^spawn_id} = long_lived!(v, peer, name)
           send_reply(peer, vector)
           assert_receive {Keeper, ^ref, :released}, 5_000
 
@@ -835,25 +702,20 @@ defmodule Locus.KeeperVectorsTest do
               spelled
             )
 
-          {%{ref: ref}, _request, _spawned} = spawned_runner!(v, peer, name, spawn_id)
+          %{ref: ref, spawn_id: ^spawn_id} = long_lived!(v, peer, name)
           send_reply(peer, vector)
-
-          how =
-            if vector["signal"],
-              do: {:signal, vector["signal"]},
-              else: {:status, vector["code"]}
-
-          assert_receive {Keeper, ^ref, {:exited, ^how, ^memory} = event}, 5_000
-          assert Locus.Runtime.Keeper.event(event) == {:exited, how, memory}
+          {code, signal} = {vector["code"], vector["signal"]}
+          assert_receive {Keeper, ^ref, {:exited, ^code, ^signal, ^memory}}, 5_000
 
         %{"type" => "released", "spawn_id" => spawn_id} ->
-          {%{ref: ref}, _request, _spawned} = spawned_runner!(v, peer, name, spawn_id)
+          %{ref: ref, spawn_id: ^spawn_id} = long_lived!(v, peer, name)
           send_reply(peer, vector)
           assert_receive {Keeper, ^ref, :released}, 5_000
 
         %{"type" => "pool"} ->
-          task = Task.async(fn -> Keeper.pool_stats(name, "runner") end)
-          assert %{"type" => "pool", "pool" => "runner", "id" => id} = next_request(peer)
+          task = Task.async(fn -> Keeper.pool_stats(name, vector["pool"]) end)
+          pool = vector["pool"]
+          assert %{"type" => "pool", "pool" => ^pool, "id" => id} = next_request(peer)
           send_reply(peer, %{vector | "id" => id})
           assert {:ok, stats} = Task.await(task, 5_000)
 
@@ -866,156 +728,21 @@ defmodule Locus.KeeperVectorsTest do
     end
   end
 
-  test "a reply of the wrong shape is ignored by a runner's spawn, and the right one still heard",
-       %{v: v, peer: peer, name: name} do
-    {%{ref: ref}, _request, spawned} = spawned_runner!(v, peer, name)
-    exited = reply(v, "exited", &(&1["signal"] == nil))
-    assert exited["spawn_id"] == spawned["spawn_id"]
+  test "an attach frame of the wrong shape is closed, a long-lived spawn's token still its own",
+       %{v: v, peer: peer, name: name, client: client} do
+    place!(peer, name)
 
-    log =
-      capture_log(fn ->
-        send_reply(peer, %{exited | "signal" => "SIGKILL"})
-        send_reply(peer, Map.delete(exited, "memory"))
-        send_reply(peer, %{exited | "v" => 1})
-        refute_receive {Keeper, ^ref, {:exited, _how, _memory}}, 200
+    keeper =
+      Task.async(fn ->
+        request = next_request(peer)
+        send_reply(peer, v |> reply("spawned") |> Map.put("id", request["id"]))
+        request
       end)
 
-    assert log =~ "ambiguous_exit"
-    assert log =~ "missing_field"
-    assert log =~ "bad_version"
+    assert {:ok, %{ref: ref}} =
+             Keeper.spawn(name, %{argv: ["/bin/true"], env: %{}, place: "pl-1", pool: "backends"})
 
-    send_reply(peer, exited)
-    code = exited["code"]
-    assert_receive {Keeper, ^ref, {:exited, {:status, ^code}, nil}}, 5_000
-  end
-
-  test "the relay's stdout, stderr and control frames are carried, held control bytes first",
-       %{v: v, peer: peer, name: name, client: client} do
-    {%{ref: ref} = handle, request, _spawned} = spawned_runner!(v, peer, name)
-
-    # Control bytes sent before the relay attaches wait for it, are
-    # written as frames of the codec's bound before the relay opens, and
-    # are answered once written.
-    held = :binary.copy("c", KeeperProtocol.max_frame_bytes() + 10)
-    sending = Task.async(fn -> Keeper.send_control(handle, held) end)
-    assert Task.yield(sending, 100) == nil
-
-    conn = attach(v, :sys.get_state(client).attach_path, request["attach"]["token"])
-    assert_receive {Keeper, ^ref, :attached}, 5_000
-    held_frames = IO.iodata_to_binary(KeeperProtocol.frames(:control, held))
-    assert {:ok, ^held_frames} = :gen_tcp.recv(conn, byte_size(held_frames), 5_000)
-    assert Task.await(sending) == :ok
-    opened!(v, conn)
-
-    [control_line, control_end] = v["control_frames"]
-    stdout = frame_vector(v, "frames", 1)
-    stderr_end = frame_vector(v, "frames", 2)
-
-    :ok =
-      :gen_tcp.send(conn, [
-        encoded(stdout),
-        encoded(stderr_end),
-        encoded(control_line),
-        encoded(control_end)
-      ])
-
-    stdout_payload = payload(stdout)
-    control_payload = payload(control_line)
-    # The owner takes each piece, as a runner's process does, and the
-    # client reads the next only then.
-    assert_receive {Keeper, ^ref, {:stdout, ^stdout_payload} = event}, 5_000
-    :ok = Keeper.taken(handle)
-    assert Locus.Runtime.Keeper.event(event) == {:log, stdout_payload}
-    assert_receive {Keeper, ^ref, {:control, ^control_payload}}, 5_000
-    :ok = Keeper.taken(handle)
-    assert_receive {Keeper, ^ref, :control_closed}, 5_000
-    :gen_tcp.close(conn)
-  end
-
-  test "the relay stream opens once a runner attaches, carries relay frames both ways and ends",
-       %{v: v, peer: peer, name: name, client: client} do
-    {%{ref: ref} = handle, request, _spawned} = spawned_runner!(v, peer, name)
-
-    # Nothing is written to the relay before it opens.
-    assert {:error, :relay_closed} = Keeper.send_relay(handle, "early")
-    conn = attach(v, :sys.get_state(client).attach_path, request["attach"]["token"])
-    assert_receive {Keeper, ^ref, :attached}, 5_000
-
-    # The client speaks first on the stream, since the keeper sends nothing
-    # on it until the client has: the vectors' opening frame.
-    opened!(v, conn)
-
-    # What the runner wrote to its fd 4 reaches the owner verbatim.
-    [_open, carried, close] = v["relay_frames"]
-    :ok = :gen_tcp.send(conn, encoded(carried))
-    carried_payload = payload(carried)
-    assert_receive {Keeper, ^ref, {:relay, ^carried_payload}}, 5_000
-    :ok = Keeper.taken(handle)
-
-    # What the service writes is framed on stream 5, from any process; no
-    # bytes write nothing.
-    task = Task.async(fn -> Keeper.send_relay(handle, payload(carried)) end)
-    assert :ok = Task.await(task)
-    assert :ok = Keeper.send_relay(handle, "")
-    assert {:ok, bytes} = :gen_tcp.recv(conn, byte_size(encoded(carried)), 5_000)
-    assert bytes == encoded(carried)
-
-    # The keeper's zero-length frame ends the stream: the runner closed its
-    # fd 4. The control channel stays open.
-    :ok = :gen_tcp.send(conn, encoded(close))
-    assert_receive {Keeper, ^ref, :relay_closed}, 5_000
-    refute_receive {Keeper, ^ref, :control_closed}, 100
-    assert {:error, :relay_closed} = Keeper.send_relay(handle, "more")
-    :gen_tcp.close(conn)
-  end
-
-  test "the service ends a runner's relay stream with a zero-length frame",
-       %{v: v, peer: peer, name: name, client: client} do
-    {%{ref: ref} = handle, request, _spawned} = spawned_runner!(v, peer, name)
-    conn = attach(v, :sys.get_state(client).attach_path, request["attach"]["token"])
-    assert_receive {Keeper, ^ref, :attached}, 5_000
-    opened!(v, conn)
-
-    :ok = Keeper.close_relay(handle)
-    [_open, _carried, close] = v["relay_frames"]
-    assert {:ok, bytes} = :gen_tcp.recv(conn, 5, 5_000)
-    assert bytes == encoded(close)
-    assert {:error, :relay_closed} = Keeper.send_relay(handle, "more")
-    :gen_tcp.close(conn)
-  end
-
-  test "a runner's frame on stdin or the attach stream, oversized or on no stream, is a relay fault left to its owner",
-       %{v: v} do
-    # Stream 6 is no stream of the protocol's; stream 5 is the relay.
-    refused =
-      [frame_vector(v, "frames", 0), frame_vector(v, "frames", 3)]
-      |> Enum.map(&encoded/1)
-      |> Kernel.++([<<1, KeeperProtocol.max_frame_bytes() + 1::32>>, <<6, 0::32>>])
-
-    for bytes <- refused do
-      {peer, name} = fresh_client!()
-      client = name
-      {%{ref: ref}, request, _spawned} = spawned_runner!(v, peer, name)
-      conn = attach(v, :sys.get_state(client).attach_path, request["attach"]["token"])
-      assert_receive {Keeper, ^ref, :attached}, 5_000
-      opened!(v, conn)
-
-      :ok = :gen_tcp.send(conn, bytes)
-
-      assert_receive {Keeper, ^ref, :control_closed}, 5_000
-      assert_receive {Keeper, ^ref, :relay_closed}, 5_000
-      assert_receive {Keeper, ^ref, {:error, :relay_protocol}}, 5_000
-      assert {:error, :closed} = :gen_tcp.recv(conn, 0, 5_000)
-
-      # The connection is forgotten, and the release is the owner's.
-      assert :sys.get_state(client).conns == %{}
-      assert {:error, :timeout} = :socket.recv(peer, 0, 200)
-    end
-  end
-
-  test "an attach frame of the wrong shape is closed, a runner's token still its own",
-       %{v: v, peer: peer, name: name, client: client} do
-    {%{ref: ref}, request, _spawned} = spawned_runner!(v, peer, name)
+    request = Task.await(keeper, 10_000)
     path = :sys.get_state(client).attach_path
     token = request["attach"]["token"]
 

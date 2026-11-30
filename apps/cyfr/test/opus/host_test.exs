@@ -1786,7 +1786,7 @@ defmodule Opus.HostTest do
 
   # A fixture's component declares no action and its run acts as no
   # person, so its ask, and a wait on it, is answered at once: invalid.
-  # Asking and waiting are proved end to end (`Locus.Runtime.QuestionTest`).
+  # Asking and waiting are proved end to end (`Cyfr.QuestionTest`).
   defp answered(op, %{"ok" => got}, %{"ok" => wire}, _fixture, _before)
        when op in ~w(question_ask question_wait) do
     assert got == %{"answer" => %{"none" => "invalid"}}, op

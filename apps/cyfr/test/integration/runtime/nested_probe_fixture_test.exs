@@ -3,7 +3,7 @@
 
 Code.require_file("support/nested_execution_helper.exs", __DIR__)
 
-defmodule Locus.Runtime.NestedProbeFixtureTest do
+defmodule Cyfr.NestedProbeFixtureTest do
   @moduledoc """
   The `nested-probe` fixture is the build its README records: its source,
   its lock and its binary hash to the digests `build.sh` printed, so a
@@ -13,7 +13,7 @@ defmodule Locus.Runtime.NestedProbeFixtureTest do
 
   use ExUnit.Case, async: true
 
-  alias Locus.Runtime.Test.NestedExecution, as: Probe
+  alias Cyfr.Test.NestedExecution, as: Probe
 
   test "the probe's binary and sources are the ones its README records" do
     dir = Path.dirname(Probe.wasm_path())

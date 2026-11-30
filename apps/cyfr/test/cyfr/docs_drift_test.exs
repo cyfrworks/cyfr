@@ -906,8 +906,13 @@ defmodule Cyfr.DocsDriftTest do
   defp placement_inputs do
     compose = SourceTree.read(Path.join(@repo_root, "docker-compose.yml"))
 
-    variables =
-      release_variables(SourceTree.read(Path.join(@repo_root, "apps/locus/lib/locus/config.ex")))
+    config = SourceTree.read(Path.join(@repo_root, "apps/locus/lib/locus/config.ex"))
+    settings = SourceTree.read(Path.join(@repo_root, "tests/fixtures/locus_settings.json"))
+
+    # The release's variables, and the runtime role's, which its settings
+    # vector names.
+    runtime = for %{"name" => name} <- Jason.decode!(settings)["variables"], do: name
+    variables = Enum.uniq(release_variables(config) ++ runtime)
 
     {compose, compose_services(compose), variables, homes()}
   end
@@ -1072,13 +1077,15 @@ defmodule Cyfr.DocsDriftTest do
     locus_runtime = SourceTree.read(Path.join(@repo_root, "apps/locus/lib/locus/config.ex"))
 
     runtime_settings =
-      SourceTree.read(Path.join(@repo_root, "apps/locus/lib/locus/runtime/settings.ex"))
+      SourceTree.read(Path.join(@repo_root, "apps/locus/keeper/internal/role/settings.go"))
 
     for limit <- Enum.filter(interpolated, &String.ends_with?(&1, "_LIMIT")) do
       assert project =~ ~r/^# #{limit}=/m, "#{limit} is not documented in .env.example"
       refute runtime =~ limit, "config/runtime.exs reads the compose-only #{limit}"
       refute locus_runtime =~ limit, "Locus.Config reads the compose-only #{limit}"
-      refute runtime_settings =~ limit, "runtime/settings.ex reads the compose-only #{limit}"
+
+      refute runtime_settings =~ limit,
+             "the runtime role's settings read the compose-only #{limit}"
     end
   end
 
@@ -1330,8 +1337,8 @@ defmodule Cyfr.DocsDriftTest do
     # The role's run folder, where its client attaches its spawns' relays,
     # which the keeper names to each role process it starts.
     "KEEPER_RUN_DIR" => :keeper,
-    # The worker service hands each runner its identities
-    # (`Locus.Runtime.Settings.runner_environment/1`). cyfr-locus places
+    # The worker service hands each runner its identities (the Go
+    # runtime's `RunnerEnvironment`). cyfr-locus places
     # the control channel and the relay on file descriptors 3 and 4, which
     # a runner reads by contract; the test build's direct launcher names
     # its control descriptor and a relay socket in their place.
@@ -2153,6 +2160,102 @@ defmodule Cyfr.DocsDriftTest do
              <!-- /tincture:#{name} -->
              """
     end
+  end
+
+  # Each guide says one of CYFR's words first in the paragraph that holds
+  # the word's plain sentence, the one `Prima.Glossary` holds, word for
+  # word. A use is prose: a paragraph, a list item or a table row, with
+  # fenced code, inline code, link targets and comments taken out, so a
+  # name in code (`cyfr:canvas`, a file tree) is none.
+  @glossary_words %{
+    tincture: ~r/\btinctures?\b/i,
+    canvas: ~r/\bcanvas(es)?\b/i,
+    scroll: ~r/\bscrolls?\b/i
+  }
+
+  # configuration-guide.md is the settings roster's render
+  # (`mix cyfr.gen.configuration_guide`): its rows are the roster's
+  # sentences, which the switch rewrites with the rest of its words, so its
+  # tincture waits for the switch.
+  @glossary_left_to_switch ~w(configuration-guide.md)
+
+  defp glossary_guides do
+    [
+      "README.md"
+      | Enum.map(SourceTree.files!(Path.join(@repo_root, "*-guide.md")), &Path.basename/1)
+    ]
+    |> Enum.sort()
+  end
+
+  test "each guide says its words first where it says their glossary sentences" do
+    guides = glossary_guides()
+    assert @glossary_left_to_switch -- guides == []
+
+    unsaid =
+      for file <- guides -- @glossary_left_to_switch,
+          paragraphs = file |> then(&SourceTree.read(Path.join(@repo_root, &1))) |> paragraphs(),
+          {word, use} <- @glossary_words,
+          first = Enum.find(paragraphs, &Regex.match?(use, prose(&1))),
+          first != nil,
+          not String.contains?(first, Prima.Glossary.sentence(word)),
+          do: {file, word}
+
+    assert unsaid == [],
+           "each of these guides first says the word in a paragraph without its sentence: " <>
+             inspect(unsaid)
+  end
+
+  test "the guide left to the switch still says a glossary word without its sentence" do
+    for file <- @glossary_left_to_switch do
+      paragraphs = file |> then(&SourceTree.read(Path.join(@repo_root, &1))) |> paragraphs()
+
+      assert Enum.any?(@glossary_words, fn {word, use} ->
+               first = Enum.find(paragraphs, &Regex.match?(use, prose(&1)))
+               first != nil and not String.contains?(first, Prima.Glossary.sentence(word))
+             end),
+             "#{file} now says its words with their sentences: take it off the roster"
+    end
+  end
+
+  # A guide's paragraphs, each one line: its prose split at blank lines,
+  # headings and HTML lines, a list item or a table row each its own, and
+  # fenced code and comments taken out.
+  defp paragraphs(text) do
+    lines =
+      text
+      |> String.replace(~r/```.*?```/s, "")
+      |> String.replace(~r/<!--.*?-->/s, "")
+      |> String.split("\n")
+
+    {done, open} =
+      Enum.reduce(lines, {[], []}, fn line, {done, open} ->
+        stripped = String.trim(line)
+
+        cond do
+          stripped == "" or String.starts_with?(stripped, ["#", "<"]) ->
+            {close(done, open), []}
+
+          String.starts_with?(stripped, "|") ->
+            {[stripped | close(done, open)], []}
+
+          Regex.match?(~r/^\s*([-*]|\d+\.)\s/, line) ->
+            {close(done, open), [stripped]}
+
+          true ->
+            {done, [stripped | open]}
+        end
+      end)
+
+    done |> close(open) |> Enum.reverse()
+  end
+
+  defp close(done, []), do: done
+  defp close(done, open), do: [open |> Enum.reverse() |> Enum.join(" ") | done]
+
+  defp prose(paragraph) do
+    paragraph
+    |> String.replace(~r/`[^`]*`/, "")
+    |> String.replace(~r/\]\([^)]*\)/, "]")
   end
 
   test "the SDK's calls are the wire's request kinds and shell verbs" do

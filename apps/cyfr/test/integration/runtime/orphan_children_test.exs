@@ -36,7 +36,7 @@ defmodule Cyfr.OrphanChildrenTest do
 
   alias Cyfr.Test.TwoServices
   alias Cyfr.Test.FormulaHost
-  alias Locus.Runtime.Test.NestedExecution, as: Probe
+  alias Cyfr.Test.NestedExecution, as: Probe
   alias Sanctum.Consent.{Bootstrap}
 
   @moduletag timeout: 120_000

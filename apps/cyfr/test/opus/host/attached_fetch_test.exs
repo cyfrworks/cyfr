@@ -1601,7 +1601,7 @@ defmodule Opus.Host.AttachedFetchTest do
 
       # The instant passes on the binding's row, which each use reads. The
       # wall clock passing it is waited out once, end to end, by
-      # `Locus.Runtime.AttachedFetchTest`.
+      # `Cyfr.AttachedFetchTest`.
       Sanctum.Test.ConsentFixtures.lapse_bindings!(ctx, profile_id)
 
       fixture

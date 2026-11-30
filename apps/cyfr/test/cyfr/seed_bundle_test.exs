@@ -669,7 +669,7 @@ defmodule Cyfr.Test.SeedBundleTest do
     assert page =~ "Entries are changed and removed on the console's vault page."
   end
 
-  test "the artisan scroll names an app as a person does, and tells Aqua never to name a tool, an operation or a tincture to them" do
+  test "the artisan scroll names a tincture with its plain sentence, and tells Aqua never to name a tool or an operation to them" do
     scroll =
       File.read!(
         Path.expand("../../../../seed/aqua/scrolls/cyfr/skills/artisan/SKILL.md", __DIR__)
@@ -677,16 +677,38 @@ defmodule Cyfr.Test.SeedBundleTest do
 
     [_, description] = Regex.run(~r/^description: "([^"]*)"$/m, scroll)
 
-    assert description =~ ~r/\bapp\b/
-    refute description =~ ~r/tincture/i
+    assert description =~ ~r/\btincture\b/
+    refute description =~ ~r/\bapps?\b/i
 
     assert scroll =~
-             "To the person it is an app: never name a tool, an operation or a tincture to them."
+             "- To the person it is a tincture. The first time you name one to them, say what " <>
+               "it is in this sentence: \"#{Prima.Glossary.sentence(:tincture)}\" Never name a " <>
+               "tool or an operation to them."
 
     assert scroll =~
              "**If scaffold fails**, tell the person why in plain words, such as a version " <>
                "that already exists or a name already taken, never as a tool's or an " <>
                "operation's name, and stop"
+  end
+
+  # Aqua says each of CYFR's words to the person with its one plain
+  # sentence (`Prima.Glossary`): the soul a scroll's, the canvas scroll a
+  # canvas's and a tincture's.
+  test "Aqua's soul and the canvas scroll carry the glossary's sentences" do
+    seed = Path.expand("../../../../seed/aqua", __DIR__)
+    soul = File.read!(Path.join(seed, "aqua.md"))
+    canvas = File.read!(Path.join(seed, "scrolls/cyfr/skills/canvas/SKILL.md"))
+
+    assert soul =~
+             "The first time you name a scroll to the person, say what it is\nin this sentence: " <>
+               "\"#{Prima.Glossary.sentence(:scroll)}\""
+
+    assert canvas =~
+             "The first time you name a canvas to the person, say what it is in this\nsentence: " <>
+               "\"#{Prima.Glossary.sentence(:canvas)}\" And what a tincture is: " <>
+               "\"#{Prima.Glossary.sentence(:tincture)}\""
+
+    refute canvas =~ ~r/\bapps?\b(?!\.js)/
   end
 
   test "local_unit! finds a shipped formula by name" do

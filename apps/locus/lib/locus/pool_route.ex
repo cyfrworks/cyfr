@@ -4,10 +4,10 @@
 defmodule Locus.PoolRoute do
   @moduledoc """
   The pool wire's one route (`Prima.LocusPool`, "The pool wire"), as each
-  Locus service serves it: the runtime's worker listener, the builds
-  service and the backends service mount it at
-  `Prima.LocusPool.route/0`, each with its own service's name, its own key
-  and its way to ask its role's keeper for the report.
+  service of this release serves it: the builds service and the backends
+  service mount it at `Prima.LocusPool.route/0`, each with its own
+  service's name, its own key and its way to ask its role's keeper for
+  the report.
 
   A request, in order:
 

@@ -840,7 +840,7 @@ defmodule Sanctum.Consent.Commit do
                 {:cont, {:ok, Map.put(acc, {from, dep}, %{need: need, resource: resource})}}
 
               %{covered: [{one, _}, {other, _} | _]} ->
-                {:halt, {:error, one_credential(dep, one, other)}}
+                {:halt, {:error, one_credential(dep, from, one, other)}}
 
               {:error, _} = refused ->
                 {:halt, refused}
@@ -871,9 +871,9 @@ defmodule Sanctum.Consent.Commit do
     end
   end
 
-  defp one_credential(dep, one, other) do
+  defp one_credential(dep, from, one, other) do
     {:invalid_argument,
-     "#{dep} takes one credential on its edge; this app provides #{one} and #{other}"}
+     "#{dep} takes one credential on its edge, and #{from} provides two: #{one} and #{other}"}
   end
 
   # Each selection names a dependency of the closure and fills its edge:
@@ -918,7 +918,12 @@ defmodule Sanctum.Consent.Commit do
                :ok <- no_need(raw, dep, label),
                :ok <- no_field_map(raw, dep, label),
                :ok <-
-                 not_provided(Map.get(provided, {from, dep}), dep, nil, "its #{label} profile"),
+                 not_provided(
+                   Map.get(provided, {from, dep}),
+                   {from, dep},
+                   nil,
+                   "by its #{label} profile"
+                 ),
                {:ok, selection} <- lender_selection(ctx, {from, dep, place}, label) do
             {:ok, Map.merge(selection, %{lifetime: lifetime, renew: renew}), %{}}
           end
@@ -1073,15 +1078,19 @@ defmodule Sanctum.Consent.Commit do
   # A dependency's edge holds one credential: a need the calling node
   # provides takes no selection, and a selection beside configuration
   # provided for another need would fill the edge twice.
-  defp not_provided(nil, _dep, _need, _what), do: :ok
+  defp not_provided(nil, _edge, _need, _what), do: :ok
 
-  defp not_provided(%{need: need}, dep, need, _what),
+  defp not_provided(%{need: need}, {from, dep}, need, _what),
     do:
       {:error,
-       {:invalid_argument, "#{dep}'s need #{need} is provided by this app; it takes no selection"}}
+       {:invalid_argument, "#{dep}'s need #{need} is provided by #{from}; it takes no selection"}}
 
-  defp not_provided(%{need: provided}, dep, _need, what),
-    do: {:error, one_credential(dep, provided, what)}
+  defp not_provided(%{need: provided}, {from, dep}, _need, what),
+    do:
+      {:error,
+       {:invalid_argument,
+        "#{dep} takes one credential on its edge, and #{from} already provides #{provided} " <>
+          "there; your selection #{what} would be a second"}}
 
   defp lender_selection(ctx, {from, dep, %{rows: rows}}, label) do
     with {:ok, profile} <- lender_profile(ctx, dep, label),
@@ -1189,7 +1198,7 @@ defmodule Sanctum.Consent.Commit do
   defp entry_selection(ctx, raw, {from, dep, place}, target, decided) do
     with {:ok, _row, dep_manifest} <- node_row_manifest(place.rows, dep),
          {:ok, need, declared_need} <- selected_need(raw, dep, dep_manifest),
-         :ok <- not_provided(decided.provided, dep, need, "#{need}"),
+         :ok <- not_provided(decided.provided, {from, dep}, need, "for #{need}"),
          {:ok, scopes} <- binding_list(%{}, :scopes, declared_need, need),
          {:ok, bound} <- fetch_bound(ctx, target, declared_need, need),
          {:ok, destination} <- bound_destination(bound),
@@ -1626,7 +1635,7 @@ defmodule Sanctum.Consent.Commit do
     end)
     |> case do
       {:ok, bindings, entries} ->
-        with :ok <- check_binding_slots(Enum.reverse(bindings)),
+        with :ok <- check_binding_slots(Enum.reverse(bindings), place.source_ref),
              do: {:ok, Enum.reverse(bindings), entries}
 
       error ->
@@ -1678,9 +1687,9 @@ defmodule Sanctum.Consent.Commit do
   # would read as another (differing only in case) is that name again.
   # Bindings of two needs are refused naming every need bound, so the
   # person can pick one.
-  defp check_binding_slots([]), do: :ok
+  defp check_binding_slots([], _source_ref), do: :ok
 
-  defp check_binding_slots([%{need: need} | _] = bindings) do
+  defp check_binding_slots([%{need: need} | _] = bindings, source_ref) do
     {unnamed, named} = Enum.split_with(bindings, &is_nil(&1.name))
     repeated = repeated_account(named)
     needs = bindings |> Enum.map(& &1.need) |> Enum.uniq() |> Enum.sort()
@@ -1689,7 +1698,7 @@ defmodule Sanctum.Consent.Commit do
       length(needs) > 1 ->
         {:error,
          {:invalid_argument,
-          "The app's own calls carry one need's credentials: " <> bind_one_of(needs)}}
+          "#{source_ref}'s own calls carry one need's credentials: " <> bind_one_of(needs)}}
 
       length(unnamed) > 1 ->
         {:error,

@@ -10,7 +10,7 @@ defmodule Locus.Output do
   started by `Locus.Application` before the roles' children.
 
   A count is freed only on its holder's word: a `hold/2` naming less, a
-  `return/1`, or the holder's death, which is the runtime's word that its
+  `return/1`, or the holder's death, which is the VM's word that its
   memory is gone. Nothing is freed for a timeout, a refusal or a lost
   connection.
 
@@ -36,22 +36,14 @@ defmodule Locus.Output do
 
   ## Answering
 
-  Bytes taken out to be answered or sent on (a session's answer, a fetch's
-  piece, a host call's answer, a build's reads and lines) are asked for
-  before they are made (`ask/3`, `reserve/3`): granted in arrival order
-  when the role's answering bound has room, or answered `:full` at the
-  asker's deadline, a monotonic instant in milliseconds. An ask may name
-  room to leave (`leave:`): it is granted only while the count keeps that
-  much free beside it, and it waits in a queue of its own, granted only
-  while no ask that leaves none waits. So the asks that leave room never
-  hold, nor stand ahead of, the room left for the others: while every
-  one of them leaves at least `n`, what they hold together is at most
-  the bound less `n`, and an ask that leaves none, of at most `n`, is
-  granted once those that leave none ahead of and beside it are given
-  back. A request larger than the bound, with what it leaves, is `:full`
-  at once. The grant is the asker's; `give/2` moves it to the
-  process the bytes are handed to, and `return/1` is its holder's word
-  that they are gone.
+  Bytes taken out to be answered or sent on (a session's answer, a
+  build's reads and lines) are asked for before they are made (`ask/3`,
+  `reserve/3`): granted in arrival order when the role's answering bound
+  has room, or answered `:full` at the asker's deadline, a monotonic
+  instant in milliseconds. A request larger than the bound is `:full` at
+  once. The grant is the asker's; `give/2` moves it to the process the
+  bytes are handed to, and `return/1` is its holder's word that they are
+  gone.
 
   ## What each role holds
 
@@ -67,38 +59,12 @@ defmodule Locus.Output do
     * **Unread** (backends): 64 MiB over every session's buffered output
       and the stderr it keeps for its status, running or ended
       (`Locus.Backends.Backend`, "Unread").
-    * **Answering**: backends 26 MiB, runtime 16, builds 8, the pool's
-      share for what each service holds. The backends role counts each
-      `recv` or `output` answer, and a status's collection and answer at
-      their most, asked without waiting before the owners collect it and
-      held to its write (`Locus.Backends.Service.status_room/1`, 7,359,488
-      bytes for one owner); the builds role a build's reads and lines; the
-      runtime each host call's answer, fetch head, piece and attached
-      frame it hands a runner, CYFR's refusal of an attached fetch from its
-      first piece, the answers of its own calls (`take_rate`, its own
-      `egress_pin`, `runner_exited`) at twice what they declare until they
-      are decoded, and a pinned fetch's larger read where it had room for
-      it, asked without waiting: the read and the receive queue behind it,
-      twice `fetch_read_ahead_bytes`, 524,288 bytes, to the fetch's end
-      (`Locus.Runtime.Relay`, `Locus.Runtime.HostClient`). An answer (a
-      host call's, the service's own calls', CYFR's refusal) is asked for
-      as its body begins and held while the rest of it is read from CYFR,
-      within the call's window, then until it is written or decoded; a
-      pinned fetch's head is given back once the relay has written it,
-      past no credit. None of them waits on a guest or on a fetch's
-      destination. A fetch's piece and an attached
-      fetch's frame wait on the runner's credit, and the read-ahead on the
-      upstream and the credit both, for as long as the attempt's deadline;
-      so each leaves the room of the largest answer the role asks for at
-      once (`Prima.RunnerRelay.answer_room/0`, CYFR's refusal of an
-      attached fetch at the answer bound, 12,239,056 bytes), and the
-      read-ahead the largest piece's beside it (612,696 bytes, a larger
-      read's): a fetch's asks hold at most 4,538,160 bytes together, the
-      read-ahead seven fetches' at once, and every answer gets its room
-      once the answers and heads ahead of and beside it are given back. A
-      fetch whose
-      piece finds no room waits for it, its upstream held back, and ends
-      `timeout` at the deadline.
+    * **Answering**: backends 26 MiB, builds 8, the pool's share for what
+      each service holds. The backends role counts each `recv` or
+      `output` answer, and a status's collection and answer at their most,
+      asked without waiting before the owners collect it and held to its
+      write (`Locus.Backends.Service.status_room/1`, 7,359,488 bytes for
+      one owner); the builds role a build's reads and lines.
 
   Not counted, each capped in size and in number, but for kept backends
   sessions, whose number has no cap of its own (the first row):
@@ -111,29 +77,29 @@ defmodule Locus.Output do
       of the smallest frames is held as its bytes and no more, and held at
       most three times over at once (the socket's data, the frames parsed
       from it, its owner's join): 196,623 bytes a spawn. Spawns at once:
-      the runtime's and the builds role's are at most their pools' uids,
-      8 and 16 (`Prima.LocusRoles`), 1,572,984 and 3,145,968 bytes; the
-      backends role's as many sessions as the pool's memory admits
-      (`Prima.LocusPool`), the scratch ones at most its pool's 32 uids and
-      the kept ones no count of their own: at the default 8 GiB machine,
-      4,832 MiB of work over a session's least of 384, 12 at once at their
-      start, 2,359,476 bytes, and more as sessions that use less than their
-      allowance free room for others.
+      the builds role's are at most its pool's 16 uids
+      (`Prima.LocusRoles`), 3,145,968 bytes; the backends role's as many
+      sessions as the pool's memory admits (`Prima.LocusPool`), the
+      scratch ones at most its pool's 32 uids and the kept ones no count
+      of their own: at the default 8 GiB machine, 4,832 MiB of work over a
+      session's least of 384, 12 at once at their start, 2,359,476 bytes,
+      and more as sessions that use less than their allowance free room
+      for others.
     * **A held keeper connection's writes**, every role: its writer
       sends a call's frames one at a time, each send waiting while the
       socket driver's queue is past gen_tcp's high watermark (8,192
       bytes), and answers its caller once the last send returned, so the
       driver queues at most one frame and the watermark, 73,733 bytes, one
-      a spawn: runtime 589,864 bytes, builds 1,179,728, backends 8,258,096
-      at the defaults. What waits to be written beyond it is the callers'
-      own, at most four callers' writes a connection, waiting for its
-      relay to attach or in its writer, each within its request's bound; a
-      fifth is refused at once (`Locus.Keeper`).
+      a spawn: builds 1,179,728 bytes, backends 8,258,096 at the defaults.
+      What waits to be written beyond it is the callers' own, at most four
+      callers' writes a connection, waiting for its relay to attach or in
+      its writer, each within its request's bound; a fifth is refused at
+      once (`Locus.Keeper`).
     * **A relay connection's kernel queue**, every role: what the kernel
       holds on the relay's unix socket while its reader takes nothing,
-      233,167 bytes, one a spawn: runtime 1,865,336 bytes, builds
-      3,730,672, backends 26,114,704 at the defaults. The socket's send
-      buffer is Linux's `net.core.wmem_default`, 212,992 bytes, but the
+      233,167 bytes, one a spawn: builds 3,730,672 bytes, backends
+      26,114,704 at the defaults. The socket's send buffer is Linux's
+      `net.core.wmem_default`, 212,992 bytes, but the
       kernel admits a write while what it has queued is under that buffer,
       so the queue ends past it by part of one write: measured by writing
       frames of 65,541 bytes, the most the relay writes at once, into a
@@ -152,40 +118,12 @@ defmodule Locus.Output do
       end and handed to the owner at once, without its word: at most the
       relay's socket queue and one read, 298,708 bytes, one a spawn being
       released.
-    * **The piece a runtime holder reads ahead of the count**, the
-      runtime: each poster, fetch and own call holds the piece its
-      connection last handed it while it asks for room, one transport
-      read of at most 64 KiB (`Locus.Runtime.Egress.transport_opts/1`),
-      or a pinned fetch's larger read, which its room counts. Holders at
-      once: 64 calls and 16 fetches a runner (the relay's bounds), each
-      fetch with at most one own call at a time, so 96 a runner, 768 over
-      8 runners: 48 MiB. A fetch's largest body, 50 MiB
-      (`Prima.Limits.Ceiling`), through one 64 KiB read's receive window
-      (about 45 KiB) comes at about 150 KB/s over a 300 ms round trip, in
-      about 350 s, past a catalyst's default three minutes; through the
-      256 KiB read's (about 192 KiB), at 430 to 560 KB/s, in 93 to 121 s.
-    * **An attached fetch's unfinished frame**, the runtime: what is read
-      of a frame not yet whole, under one frame, 65,541 bytes
-      (`Prima.WorkerAuth.max_frame_bytes/0` and its header), 16 a runner,
-      128 at once: 8 MiB.
-    * **A pinned fetch's head as the HTTP client read it**, the runtime,
-      held while the fetch's worker filters and hands it on: at most the
-      client's header list bound, 256 KiB (Mint's default
-      `max_header_list_size`, which the request's connect options cannot
-      set), 128 at once: 32 MiB.
-    * **A runner's relay frame as it is assembled**, the runtime: what the
-      relay has read of a frame not yet whole, at most
-      `Prima.RunnerRelay`'s 8 MiB frame bound, one a runner, 8 at once:
-      64 MiB.
-    * **A runner's host call body**, the runtime, as its poster sends it:
-      at most `Prima.HostAPI.max_body_bytes/0`, 1 MiB, 64 a runner, 512 at
-      once: 512 MiB.
     * **A backends session's unfinished line**: at most
       `Prima.LocusBackends.max_line_bytes/0`, 1 MiB, one a running
       session; running sessions are the backends role's spawns, above.
     * **A request body as a listener reads it**, every role: at most the
-      route's bound (the runtime's 1 MiB, a backends session's 16 MiB),
-      one a connection, as many as the next row's.
+      route's bound (a backends session's 16 MiB), one a connection, as
+      many as the next row's.
     * **A TCP connection's send queue**, every listener: what the kernel
       holds of an answer once its write returned, at most Linux's default
       `net.ipv4.tcp_wmem` ceiling, 4,194,304 bytes, one a connection.
@@ -193,20 +131,15 @@ defmodule Locus.Output do
       default is 16,384 an acceptor, 100 acceptors); its callers do. Each
       CYFR node reaches a listener through one Finch pool, which holds at
       most 50 HTTP/1 connections to it, Finch's default pool size: each of
-      CYFR's three Locus clients (`Opus.WorkerClient` to the runtime,
-      `Compendium.Builds.Client` to builds, `Sanctum.Egress` to backends
-      for `Opus.Programs`) names `connect_options`, under which Req starts
-      one Finch pool of the default size for each distinct set
-      (`Req.Finch`), and each names one set, the backends client by
-      waiting at least the connect timeout on every request
-      (`Prima.Network.pin/3`). So 50 a CYFR node, 209,715,200 bytes, times
-      the CYFR nodes the operator runs.
+      CYFR's clients of this release's roles (`Compendium.Builds.Client`
+      to builds, `Sanctum.Egress` to backends for `Opus.Programs`) names
+      `connect_options`, under which Req starts one Finch pool of the
+      default size for each distinct set (`Req.Finch`), and each names one
+      set, the backends client by waiting at least the connect timeout on
+      every request (`Prima.Network.pin/3`). So 50 a CYFR node,
+      209,715,200 bytes, times the CYFR nodes the operator runs.
     * **A relay process of cyfr-locus's**: fixed buffers, part of the
       service's idle figure.
-    * **The runtime VM's freed segments**: the allocator keeps up to ten
-      freed multiblock carriers cached for reuse (`+MMmcs`), each at most
-      the base64 of the largest answer's frame, 6,990,508 bytes: 69,905,080
-      bytes, held on whatever the count holds.
 
   ## Resident memory
 
@@ -230,24 +163,23 @@ defmodule Locus.Output do
 
   use GenServer
 
-  # Each role's counted bounds, the role table's (`Prima.LocusRoles`).
-  @bounds Map.new(
-            Prima.LocusRoles.roles(),
-            &{&1.name, Map.take(&1.memory, [:unread, :answering])}
-          )
-
   @servers %{
     backends: Locus.Output.Backends,
-    runtime: Locus.Output.Runtime,
     builds: Locus.Output.Builds
   }
+
+  # Each served role's counted bounds, the role table's (`Prima.LocusRoles`).
+  @bounds Map.new(
+            for(role <- Prima.LocusRoles.roles(), is_map_key(@servers, role.name), do: role),
+            &{&1.name, Map.take(&1.memory, [:unread, :answering])}
+          )
 
   # A blocking reserve waits this long past its deadline for the server's
   # own `:full`, which comes at the deadline.
   @answer_margin_ms 5_000
 
   @typedoc "A role of a Locus node."
-  @type role :: :backends | :runtime | :builds
+  @type role :: :backends | :builds
 
   @typedoc "A role's bounds, in bytes: nil where the role keeps nothing unread."
   @type bounds :: %{unread: pos_integer() | nil, answering: pos_integer()}
@@ -266,7 +198,7 @@ defmodule Locus.Output do
           answering_peak: non_neg_integer()
         }
 
-  @doc "Every role's bounds."
+  @doc "The bounds of each role this release serves."
   @spec bounds() :: %{role() => bounds()}
   def bounds, do: @bounds
 
@@ -313,28 +245,20 @@ defmodule Locus.Output do
   @doc """
   Ask for `bytes` of the answering count, for the calling process, by
   `deadline` (monotonic milliseconds): the answer comes as
-  `{Locus.Output, ref, {:ok, grant} | :full}`. With `leave: room`, it is
-  granted only while `room` bytes of the count stay free beside it.
+  `{Locus.Output, ref, {:ok, grant} | :full}`.
   """
-  @spec ask(GenServer.server(), pos_integer(), integer(), [{:leave, non_neg_integer()}]) ::
-          reference()
-  def ask(server, bytes, deadline, opts \\ [])
-
-  def ask(server, bytes, deadline, []), do: ask(server, bytes, deadline, leave: 0)
-
-  def ask(server, bytes, deadline, leave: leave)
-      when is_integer(bytes) and bytes > 0 and is_integer(deadline) and is_integer(leave) and
-             leave >= 0 do
+  @spec ask(GenServer.server(), pos_integer(), integer()) :: reference()
+  def ask(server, bytes, deadline)
+      when is_integer(bytes) and bytes > 0 and is_integer(deadline) do
     ref = make_ref()
-    GenServer.cast(server, {:ask, ref, self(), bytes, leave, deadline})
+    GenServer.cast(server, {:ask, ref, self(), bytes, deadline})
     ref
   end
 
-  @doc "`ask/4`, waiting for its answer: `{:ok, grant}` or `:full`."
-  @spec reserve(GenServer.server(), pos_integer(), integer(), [{:leave, non_neg_integer()}]) ::
-          {:ok, grant()} | :full
-  def reserve(server, bytes, deadline, opts \\ []) do
-    ref = ask(server, bytes, deadline, opts)
+  @doc "`ask/3`, waiting for its answer: `{:ok, grant}` or `:full`."
+  @spec reserve(GenServer.server(), pos_integer(), integer()) :: {:ok, grant()} | :full
+  def reserve(server, bytes, deadline) do
+    ref = ask(server, bytes, deadline)
     wait = max(deadline - now(), 0) + @answer_margin_ms
 
     receive do
@@ -387,10 +311,8 @@ defmodule Locus.Output do
        # Each grant by its ref: its holder and its bytes.
        grants: %{},
        answering_total: 0,
-       # The asks not yet granted, in arrival order: those that leave no
-       # room, then those that leave room; and each by its ref.
+       # The asks not yet granted, in arrival order, and each by its ref.
        queue: :queue.new(),
-       leaving: :queue.new(),
        waiters: %{},
        monitors: %{},
        peaks: %{unread: 0, answering: 0}
@@ -440,16 +362,15 @@ defmodule Locus.Output do
   end
 
   @impl GenServer
-  def handle_cast({:ask, ref, pid, bytes, leave, deadline}, state) do
+  def handle_cast({:ask, ref, pid, bytes, deadline}, state) do
     state = watch(state, pid)
 
     cond do
-      bytes + leave > state.bounds.answering ->
+      bytes > state.bounds.answering ->
         send(pid, {__MODULE__, ref, :full})
         {:noreply, forget_if_idle(state, pid)}
 
-      :queue.is_empty(state.queue) and (leave == 0 or :queue.is_empty(state.leaving)) and
-          fits?(state, bytes + leave) ->
+      :queue.is_empty(state.queue) and fits?(state, bytes) ->
         {:noreply, state |> grant(ref, pid, bytes) |> peak()}
 
       deadline <= now() ->
@@ -458,12 +379,14 @@ defmodule Locus.Output do
 
       true ->
         timer = Process.send_after(self(), {:deadline, ref}, deadline, abs: true)
-        waiter = %{pid: pid, bytes: bytes, leave: leave, timer: timer}
-        lane = lane(waiter)
+        waiter = %{pid: pid, bytes: bytes, timer: timer}
 
         {:noreply,
-         %{state | waiters: Map.put(state.waiters, ref, waiter)}
-         |> Map.update!(lane, &:queue.in(ref, &1))}
+         %{
+           state
+           | waiters: Map.put(state.waiters, ref, waiter),
+             queue: :queue.in(ref, state.queue)
+         }}
     end
   end
 
@@ -479,7 +402,7 @@ defmodule Locus.Output do
           Process.cancel_timer(waiter.timer)
 
           %{state | waiters: waiters}
-          |> unqueue(ref, waiter)
+          |> unqueue(ref)
           |> forget_if_idle(waiter.pid)
       end
 
@@ -497,7 +420,7 @@ defmodule Locus.Output do
 
         state =
           %{state | waiters: waiters}
-          |> unqueue(ref, waiter)
+          |> unqueue(ref)
           |> forget_if_idle(waiter.pid)
 
         {:noreply, pump(state)}
@@ -519,7 +442,7 @@ defmodule Locus.Output do
       Enum.reduce(asked, state, fn ref, state ->
         {waiter, waiters} = Map.pop(state.waiters, ref)
         Process.cancel_timer(waiter.timer)
-        unqueue(%{state | waiters: waiters}, ref, waiter)
+        unqueue(%{state | waiters: waiters}, ref)
       end)
 
     {:noreply, pump(state)}
@@ -604,21 +527,15 @@ defmodule Locus.Output do
     end
   end
 
-  # The asks are granted in arrival order within their queue: the first
-  # that does not fit holds every one behind it. Those that leave room
-  # are granted only while none that leaves none waits, so none of them
-  # stands ahead of one that leaves none.
-  defp pump(state),
-    do: pump(state, if(:queue.is_empty(state.queue), do: :leaving, else: :queue))
-
-  defp pump(state, lane) do
-    with {:value, ref} <- :queue.peek(Map.fetch!(state, lane)),
-         %{bytes: bytes, leave: leave, pid: pid, timer: timer} <- state.waiters[ref],
-         true <- fits?(state, bytes + leave) do
+  # The asks are granted in arrival order: the first that does not fit
+  # holds every one behind it.
+  defp pump(state) do
+    with {:value, ref} <- :queue.peek(state.queue),
+         %{bytes: bytes, pid: pid, timer: timer} <- state.waiters[ref],
+         true <- fits?(state, bytes) do
       Process.cancel_timer(timer)
 
-      %{state | waiters: Map.delete(state.waiters, ref)}
-      |> Map.update!(lane, &:queue.drop/1)
+      %{state | waiters: Map.delete(state.waiters, ref), queue: :queue.drop(state.queue)}
       |> grant(ref, pid, bytes)
       |> peak()
       |> pump()
@@ -627,10 +544,7 @@ defmodule Locus.Output do
     end
   end
 
-  defp lane(%{leave: 0}), do: :queue
-  defp lane(_leaves), do: :leaving
-
-  defp unqueue(state, ref, waiter), do: Map.update!(state, lane(waiter), &:queue.delete(ref, &1))
+  defp unqueue(state, ref), do: %{state | queue: :queue.delete(ref, state.queue)}
 
   # ————— holders —————
 

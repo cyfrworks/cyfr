@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 
-defmodule Locus.Runtime.ModelsCatalogueTest do
+defmodule Cyfr.ModelsCatalogueTest do
   @moduledoc """
   The console's model listing is a fan-out over the installed catalysts
   that speak `model/chat@1`, through the catalog: every such catalyst is

@@ -27,7 +27,7 @@
 ;; to (event pointer, event length, return pointer): the host writes the
 ;; answer string's pointer and length at the return pointer, allocating it
 ;; through `cabi_realloc`. `run` is lowered as vault_probe.wat's under
-;; apps/locus/test/support/runtime/test_wasm/hostile. Built by build.sh, which
+;; tests/wasm/hostile. Built by build.sh, which
 ;; memory.py's digests hold it to.
 (module
   (import "cyfr:emit/events@0.1.0" "emit" (func $emit (param i32 i32 i32)))

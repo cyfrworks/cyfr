@@ -747,7 +747,7 @@ defmodule Prima.Refusal do
   defp row(:schedule_turn_not_yours),
     do:
       {:forbidden,
-       "A turn makes or changes a schedule only when you started it signed in, or a schedule of yours did; a key's or an app's turn cannot"}
+       "A turn makes or changes a schedule only when you started it signed in, or a schedule of yours did; a key's or a tincture's turn cannot"}
 
   # A schedule write a page in Aqua's browser made through the turn: the
   # page's call, not the turn's own (`Opus.Schedules.Provider`).

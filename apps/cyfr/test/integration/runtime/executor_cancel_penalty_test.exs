@@ -3,7 +3,7 @@
 
 Code.require_file("support/nested_execution_helper.exs", __DIR__)
 
-defmodule Locus.Runtime.ExecutorCancelPenaltyTest do
+defmodule Cyfr.ExecutorCancelPenaltyTest do
   @moduledoc """
   A cancel is counted against the tenant as an unreaped kill once for each
   run it killed whose runner ran, and never for a kill that reached nothing
@@ -24,7 +24,7 @@ defmodule Locus.Runtime.ExecutorCancelPenaltyTest do
 
   alias Prima.Slots
   alias Cyfr.Test.TwoServices
-  alias Locus.Runtime.Test.NestedExecution, as: Probe
+  alias Cyfr.Test.NestedExecution, as: Probe
   alias Sanctum.Consent.{Bootstrap}
 
   @moduletag timeout: 180_000

@@ -129,13 +129,6 @@ defmodule Sanctum.Gate.ErrorAdoptionTest do
     "apps/cyfr/lib/cyfr/bus.ex" => 2,
     # A payload module and the kinds it declares.
     "apps/cyfr/lib/cyfr/bus/payload.ex" => 3,
-    # The config keys that are missing or malformed, atoms this module
-    # spells.
-    "apps/locus/lib/locus/runtime/credentials.ex" => 2,
-    # The keeper module that cannot run.
-    "apps/locus/lib/locus/runtime/keeper.ex" => 1,
-    # The malformed setting's config key.
-    "apps/locus/lib/locus/runtime/settings.ex" => 1,
     # The installed port module.
     "apps/prima/lib/prima/caps.ex" => 1,
     # The provider module whose declaration is malformed.

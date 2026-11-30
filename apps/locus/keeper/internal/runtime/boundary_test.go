@@ -24,9 +24,8 @@ import (
 	"github.com/cyfr/locus/keeper/internal/runtime/runtimetest"
 )
 
-// A pinned fetch at its boundary with the upstream, each case as the Elixir
-// relay meets it (measured on Locus.Runtime.Relay and Mint 1.11; the
-// probes' records are under /var/tmp/cyfr/native/n3/).
+// A pinned fetch at its boundary with the upstream, each case as the relay
+// meets it (the probes' records are under /var/tmp/cyfr/native/n3/).
 
 // rawUpstream is an upstream that speaks raw HTTP: it records each
 // request's head as it came and answers it with answer, then closes, or,
@@ -112,12 +111,11 @@ func joined(headers [][2]string) string {
 	return strings.Join(out, ", ")
 }
 
-// An answer's headers reach the runner by name, a name's values in the
-// order they came, as the Elixir relay's client keeps them: whatever order
-// the upstream wrote them in, with transfer-encoding, which Go's client
-// takes out, put back. A connection header naming close is not given: Go's
-// client takes it out and keeps nothing of it, where Elixir gives it (a
-// stated difference).
+// An answer's headers reach the runner by name, whatever order the upstream
+// wrote them in, a name's values in the order they came, with
+// transfer-encoding, which Go's client takes out, put back. A connection
+// header naming close is not given: Go's client takes it out and keeps
+// nothing of it.
 func TestAnAnswersHeadersComeByNameAsTheElixirRelayGivesThem(t *testing.T) {
 	for _, c := range []struct{ name, answer, want, body string }{
 		{"in any order", "HTTP/1.1 200 OK\r\nzeta: 1\r\nalpha: 2\r\nMid: 3\r\nalpha: 4\r\ncontent-length: 2\r\n\r\nok",
@@ -136,9 +134,8 @@ func TestAnAnswersHeadersComeByNameAsTheElixirRelayGivesThem(t *testing.T) {
 
 // The head goes to the runner with the answer's first body byte, or at its
 // end where it has none: an answer that closes, gives a bad first chunk or
-// stalls past the node's timeout before any body byte ends as the Elixir
-// relay ends it, and no head is told, so the runner's http.request event
-// reads as Elixir's.
+// stalls past the node's timeout before any body byte ends its fetch
+// closed, http_error or timeout, and no head is told.
 func TestAnAnswersHeadIsToldWithItsFirstBodyByte(t *testing.T) {
 	timeout := func(o *runtimetest.AttemptOptions) {
 		o.Limits = map[string]any{"timeout": "1s"}
@@ -168,8 +165,7 @@ func TestAnAnswersHeadIsToldWithItsFirstBodyByte(t *testing.T) {
 // fetch http_error with nothing sent, in the path and the query alike
 // (/var/tmp/cyfr/native/n3/probes-b2/mint_targets.out, Mint 1.11). A
 // fragment is no part of it, nor an empty query's mark; a path that begins
-// with two slashes is sent as written, where the Elixir relay takes its
-// first segment for an authority and drops it (a stated difference).
+// with two slashes is sent as written.
 func TestARequestsTargetIsSentAsWrittenOrNotAtAll(t *testing.T) {
 	ok := "HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\nok"
 	for _, path := range []string{`/a"b`, "/a{b}", "/a}b", "/a|b", `/a\b`, "/a^b", "/a`b", "/a<b>", "/%zz", "/a%2", "/a%", "/%g0",
@@ -191,12 +187,11 @@ func TestARequestsTargetIsSentAsWrittenOrNotAtAll(t *testing.T) {
 	}
 }
 
-// Answers the Elixir relay reads otherwise: a status line of another major
-// version than 1 ends the fetch http_error, as Mint refuses it
-// (invalid_status_line). Two are stated differences, each held here as Go
-// does it: a length beside chunked transfer encoding is read chunked, as the
-// RFC says, where Elixir ends the fetch http_error; a 101 with no upgrade is
-// answered 101 with no body, where Elixir relays the bytes after it.
+// Answers of an odd version or framing, each as Go reads it: a status line
+// of another major version than 1 ends the fetch http_error, as Mint
+// refuses it (invalid_status_line); a length beside chunked transfer
+// encoding is read chunked, as the RFC says; a 101 with no upgrade is
+// answered 101 with no body.
 func TestAnswersTheElixirRelayReadsOtherwise(t *testing.T) {
 	for _, c := range []struct {
 		name, answer, end, body string
@@ -214,9 +209,9 @@ func TestAnswersTheElixirRelayReadsOtherwise(t *testing.T) {
 	}
 }
 
-// A socket's error is named as the Elixir relay names it, any errno by its
-// own name lowercased, a close or a reset closed, and an error that is no
-// errno as before.
+// A socket's error is named by its errno, any errno by its own name
+// lowercased, a close or a reset closed, and an error that is no errno as
+// before.
 func TestASocketsErrorIsNamedByItsErrno(t *testing.T) {
 	op := func(err error) error {
 		return &net.OpError{Op: "dial", Net: "tcp", Err: os.NewSyscallError("connect", err)}
@@ -243,9 +238,8 @@ func TestASocketsErrorIsNamedByItsErrno(t *testing.T) {
 }
 
 // The service's own call meeting a host that speaks another version of the
-// wire is logged in Locus.Runtime.HostClient's words, the one sign an
-// operator has of the mismatch; the fetch ends as one whose rate was not
-// taken.
+// wire is logged, the one sign an operator has of the mismatch; the fetch
+// ends as one whose rate was not taken.
 func TestAnOwnCallMeetingAnotherVersionIsLogged(t *testing.T) {
 	up := serveUpstream(t, reached)
 	r := newFetchRig(t)
@@ -345,7 +339,6 @@ func TestEveryTargetTheCheckPassesGoesOutAsWritten(t *testing.T) {
 
 // An upstream status no frame carries, outside 100 to 599, ends that fetch
 // http_error and nothing else: a second fetch on the same relay completes.
-// For 600 and more it is a stated difference: the Elixir relay ends there.
 func TestAStatusOutsideItsRangeEndsItsFetchAlone(t *testing.T) {
 	up := serveUpstream(t, reached)
 	for _, status := range []string{"000", "099", "600", "999"} {
@@ -362,8 +355,7 @@ func TestAStatusOutsideItsRangeEndsItsFetchAlone(t *testing.T) {
 	}
 }
 
-// Answers Go's client reads otherwise than the Elixir relay's, each a
-// stated difference held as Go does it.
+// Answers Go's client reads in its own way, each held here as Go reads it.
 func TestAnswersGosClientReadsOtherwise(t *testing.T) {
 	for _, c := range []struct{ name, answer, end, headers, body string }{
 		{"gzip and chunked", "HTTP/1.1 200 OK\r\ntransfer-encoding: gzip, chunked\r\n\r\n2\r\nok\r\n0\r\n\r\n", "http_error", "", ""},

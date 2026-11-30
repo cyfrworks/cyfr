@@ -20,8 +20,7 @@ import (
 	"github.com/cyfr/locus/keeper/internal/wire/workerwire"
 )
 
-// The service's own figures, which no wire carries; each is
-// Locus.Runtime.WorkerService's until the swap removes it.
+// The service's own figures, which no wire carries.
 const (
 	// claimWindow is the furthest off a start's deadline is, whatever its
 	// assignment's claim_by (Prima.Assignment.claim_window_ms/0).
@@ -77,10 +76,10 @@ type Nonces interface {
 	Fresh(nonce string, now int64) bool
 }
 
-// Service is the worker service (Locus.Runtime.WorkerService): it takes each
-// assignment CYFR dispatches, hands it to a runner of its pool, kills
-// runners, and reports each runner that ends holding attempts open. Its
-// listener (Handler) is how CYFR reaches it.
+// Service is the worker service: it takes each assignment CYFR dispatches,
+// hands it to a runner of its pool, kills runners, and reports each runner
+// that ends holding attempts open. Its listener (Handler) is how CYFR
+// reaches it.
 //
 // One goroutine holds its state and is the pool's one owner: it reads,
 // from one mailbox and in order, what its listener's handlers ask (a

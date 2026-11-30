@@ -1285,7 +1285,7 @@ defmodule Prima.TinctureWire do
         {:ok, args}
 
       true ->
-        {:error, "open's subject is exactly a kind the apps accept and an id"}
+        {:error, "open's subject is exactly a kind the tinctures accept and an id"}
     end
   end
 

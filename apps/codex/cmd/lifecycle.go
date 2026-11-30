@@ -95,7 +95,7 @@ const (
 	defaultServiceID = "wrk_locus"
 )
 
-// serviceIDPattern is the service id grammar Locus.Runtime.Credentials accepts.
+// serviceIDPattern is the service id grammar the runtime role accepts.
 var serviceIDPattern = regexp.MustCompile(`^wrk_[A-Za-z0-9_-]{1,64}$`)
 
 // decodeHexKey is Prima.MacEnvelope.decode_root/1: exactly 64 hexadecimal

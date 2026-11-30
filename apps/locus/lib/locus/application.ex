@@ -5,53 +5,44 @@ defmodule Locus.Application do
   @moduledoc """
   A Locus node's supervision tree.
 
-  Every boot is a service node; a runner of the runtime role is no boot
-  of this release but the runner program (`apps/locus/runner`), which the
-  keeper starts for the runtime service.
+  Every boot of this release is a service node serving builds, backends or
+  both. The runtime role is no boot of this release: cyfr-locus runs it as
+  a role of its own (`cyfr-locus role runtime`, `apps/locus/keeper`), and
+  its runners are the runner program (`apps/locus/runner`).
 
-  A service node serves each role whose key it holds: the runtime with a
-  runtime key (the `:service_key` of `config :locus, :runtime`), builds
-  with a builds key (`Locus.Config.request_key/0`), backends with a
-  backends key (`Locus.Config.backends_key/0`). The `locus` release holds
-  at least one, since its boot refuses without any
-  (`config/locus_runtime.exs`). A node that holds the runtime key and
-  either other key refuses to boot (`roles!/1`): the runtime, whose
-  runners have no network, never shares a node, a key or a network with
-  a role that has open egress. A node whose environment was never read
-  serves none, or the runtime alone where the configuration gives it a
-  key (the test suite). A `mix` boot from the umbrella root is given none:
-  it runs CYFR alone, beside a runtime container.
+  A service node serves each role whose key it holds: builds with a builds
+  key (`Locus.Config.request_key/0`), backends with a backends key
+  (`Locus.Config.backends_key/0`). The `locus` release holds at least
+  one, since its boot refuses without either (`config/locus_runtime.exs`).
+  A node whose environment was never read serves none (the test suite). A
+  `mix` boot from the umbrella root is given none: it runs CYFR alone.
 
-  A node that serves runs every runner, build and backend through
-  cyfr-locus, each under a uid and a memory bound of its own, so serving
-  without the keeper's channel refuses the boot. The test build alone
-  serves without it, through the direct launcher its test support
-  compiles (`Locus.Executor.direct_launcher/0`, and its runtime face,
-  `Locus.Runtime.Keeper.direct_keeper/0`), which no other build compiles:
-  no setting of a release reaches it.
+  A node that serves runs every build and backend through cyfr-locus,
+  each under a uid and a memory bound of its own, so serving without the
+  keeper's channel refuses the boot. The test build alone serves without
+  it, through the direct launcher its test support compiles
+  (`Locus.Executor.direct_launcher/0`), which no other build compiles: no
+  setting of a release reaches it.
 
-  The tree starts, in dependency order: the build
-  slots, the one client of cyfr-locus (`Locus.Keeper`) when this node was
-  started by it, whatever roles it serves (a runtime node's attaches its
-  runners' relays in the runtime's attach directory), the count of the
-  output each role it serves holds (`Locus.Output`), and no other role's,
-  the runtime (`Locus.Runtime.children/1`) when it is served, the builds service's
-  listener when builds are served, and the backends service's children
-  (`Locus.Backends.children/0`) when backends are.
+  The tree starts, in dependency order: the build slots, the one client
+  of cyfr-locus (`Locus.Keeper`) when this node was started by it, the
+  count of the output each role it serves holds (`Locus.Output`), and no
+  other role's, the builds service's listener when builds are served, and
+  the backends service's children (`Locus.Backends.children/0`) when
+  backends are.
 
-  Nothing in it is restarted (`tree_options/0`, the options of every
-  supervisor of a service node's): a child's exit, for any reason, ends
-  the tree, and with it the application and the release. The client,
-  the build slots and the runner pool hold the account of what cyfr-locus
-  holds for this node, and every other role's process holds a part of it
-  or a connection that does; one started again would begin with an empty
-  account while cyfr-locus, which sees no close (the client reads a
-  duplicate of fd 3, and the node still holds fd 3 itself), still held
-  every spawn of the first, so every session, runner and build those
-  spawns served would be lost without their uids, places or memory given
-  back. The node's end is what cyfr-locus reads as its client gone: it
-  retires every spawn it holds, and the node started after it begins
-  with a true account.
+  Nothing in it is restarted (`tree_options/0`, the options of
+  `Locus.Supervisor`): a child's exit, for any reason, ends the tree, and
+  with it the application and the release. The client and the build
+  slots hold the account of what cyfr-locus holds for this node, and
+  every other role's process holds a part of it or a connection that
+  does; one started again would begin with an empty account while
+  cyfr-locus, which sees no close (the client reads a duplicate of fd 3,
+  and the node still holds fd 3 itself), still held every spawn of the
+  first, so every session and build those spawns served would be lost
+  without their uids, places or memory given back. The node's end is what
+  cyfr-locus reads as its client gone: it retires every spawn it holds,
+  and the node started after it begins with a true account.
   """
 
   use Application
@@ -62,7 +53,7 @@ defmodule Locus.Application do
     # frames reduced to their arity from the first (`Prima.LogFilter`).
     :ok = Prima.LogFilter.install()
 
-    roles = node_roles!(Application.get_all_env(:locus))
+    roles = node_roles(Application.get_all_env(:locus))
     keeper? = Locus.Keeper.channel_inherited?()
     :ok = release_logging(roles)
 
@@ -75,42 +66,31 @@ defmodule Locus.Application do
   end
 
   @doc """
-  The options every supervisor of a service node's is started with beside
-  its name, `Locus.Supervisor` and the runtime's (`Locus.Runtime`): none
-  restarts a child, so a child's exit ends the node.
+  The options `Locus.Supervisor` is started with beside its name: it
+  restarts no child, so a child's exit ends the node.
   """
   @spec tree_options() :: [Supervisor.init_option()]
   def tree_options, do: [strategy: :one_for_one, max_restarts: 0]
 
   @typedoc "Which roles a service node serves."
-  @type roles :: %{runtime: boolean(), builds: boolean(), backends: boolean()}
+  @type roles :: %{builds: boolean(), backends: boolean()}
 
   @doc false
   # The roles a node whose `:locus` application environment is `env`
-  # serves (`roles!/1`), for every role of the role table
-  # (`Prima.LocusRoles`): the runtime with the runtime's key, builds with a
-  # builds key, backends with a backends key. `serves?/2` has a clause for
-  # each role this release serves and none other, so a table that names a
-  # role it does not serve crashes every boot.
-  @spec node_roles!(keyword()) :: roles()
-  def node_roles!(env) when is_list(env) do
-    Prima.LocusRoles.names()
-    |> Map.new(&{&1, serves?(&1, env)})
-    |> roles!()
-  end
-
-  defp serves?(:runtime, env), do: get_in(env, [:runtime, :service_key]) != nil
-  defp serves?(:builds, env), do: Keyword.get(env, :request_key) != nil
-  defp serves?(:backends, env), do: Keyword.get(env, :backends_key) != nil
+  # serves: builds with a builds key, backends with a backends key.
+  @spec node_roles(keyword()) :: roles()
+  def node_roles(env) when is_list(env),
+    do: %{
+      builds: Keyword.get(env, :request_key) != nil,
+      backends: Keyword.get(env, :backends_key) != nil
+    }
 
   @doc false
   # The release's one log setting, applied on a release node whatever role
   # it serves. `config/locus_runtime.exs` is the only writer of
   # `:log_level` and it writes it on every boot it lets through, so the key
   # is set exactly when this is a release boot. A `mix` boot or the test
-  # suite never reads that file and keeps the logger its config files set,
-  # the test suite's in-VM runtime included. A runner is no boot of this
-  # release, and never comes here.
+  # suite never reads that file and keeps the logger its config files set.
   @spec release_logging(roles()) :: :ok
   def release_logging(roles) do
     if served?(roles) and Application.fetch_env(:locus, :log_level) != :error,
@@ -118,49 +98,14 @@ defmodule Locus.Application do
       else: :ok
   end
 
-  @doc """
-  The roles a service node serves, from which keys it holds, raising when
-  it holds the runtime key and either other key: the refusal names
-  `LOCUS_RUNTIME_KEY` and each other key variable held, and every role's
-  `--role` of cyfr-locus (`Prima.LocusRoles`).
-  """
-  @spec roles!(roles()) :: roles()
-  def roles!(%{runtime: runtime?, builds: builds?, backends: backends?} = roles)
-      when is_boolean(runtime?) and is_boolean(builds?) and is_boolean(backends?) do
-    if runtime? and (builds? or backends?) do
-      held =
-        [if(builds?, do: "LOCUS_BUILDS_KEY"), if(backends?, do: "LOCUS_BACKENDS_KEY")]
-        |> Enum.reject(&is_nil/1)
-
-      raise ArgumentError,
-            "[Locus] FATAL: a server holding LOCUS_RUNTIME_KEY serves the runtime alone, and " <>
-              "this one also holds #{Enum.join(held, " and ")}: the runtime's runners have " <>
-              "no network, so it shares no server, key or network with a role that has open " <>
-              "egress. Give each role a process of its own (cyfr-locus serve's " <>
-              "#{roles()})."
-    end
-
-    roles
-  end
-
-  # Every role's `--role` of cyfr-locus, in the table's order: `a, b and c`.
-  defp roles do
-    {last, others} =
-      Prima.LocusRoles.roles() |> Enum.map(&"--role #{&1.name}:…") |> List.pop_at(-1)
-
-    Enum.join(others, ", ") <> " and " <> last
-  end
-
-  defp served?(%{runtime: runtime?, builds: builds?, backends: backends?}),
-    do: runtime? or builds? or backends?
+  defp served?(%{builds: builds?, backends: backends?}), do: builds? or backends?
 
   @doc """
   The children of `Locus.Supervisor` for a node that serves `roles`,
   started by cyfr-locus or not, under the direct launcher this build has
   (`Locus.Executor.direct_launcher/0`, `nil` in every build but the test
   one's). Serving builds or backends without the keeper and without a
-  direct launcher raises: the boot is refused. The runtime checks its own
-  keeper when its supervisor starts (`Locus.Runtime.start_service/0`).
+  direct launcher raises: the boot is refused.
   """
   @spec children(roles(), boolean(), module() | nil) :: [
           Supervisor.child_spec() | {module(), keyword()} | module()
@@ -184,25 +129,12 @@ defmodule Locus.Application do
   end
 
   def children(roles, keeper?, _direct_launcher) do
-    served(roles, [build_slots()] ++ if(keeper?, do: [keeper(roles)], else: []))
+    served(roles, [build_slots()] ++ if(keeper?, do: [Locus.Keeper], else: []))
   end
 
-  # The client of cyfr-locus, every role's: a runtime node's attaches its
-  # runners' relays where the runtime's settings say
-  # (`LOCUS_RUNTIME_ATTACH_DIR`), builds and backends at its default.
-  defp keeper(%{runtime: true}),
-    do: {Locus.Keeper, attach_dir: Locus.Runtime.Settings.pool!().attach_dir}
-
-  defp keeper(_roles), do: Locus.Keeper
-
-  defp served(%{runtime: runtime?, builds: builds?, backends: backends?} = roles, children) do
+  defp served(%{builds: builds?, backends: backends?} = roles, children) do
     children ++
-      for(
-        role <- [:runtime, :builds, :backends],
-        Map.fetch!(roles, role),
-        do: {Locus.Output, role}
-      ) ++
-      if(runtime?, do: Locus.Runtime.children(:service), else: []) ++
+      for(role <- [:builds, :backends], Map.fetch!(roles, role), do: {Locus.Output, role}) ++
       if(builds?, do: [listener()], else: []) ++
       if(backends?, do: Locus.Backends.children(), else: [])
   end

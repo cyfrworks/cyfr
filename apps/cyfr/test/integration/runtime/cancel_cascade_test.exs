@@ -3,7 +3,7 @@
 
 Code.require_file("support/nested_execution_helper.exs", __DIR__)
 
-defmodule Locus.Runtime.CancelCascadeTest do
+defmodule Cyfr.CancelCascadeTest do
   @moduledoc """
   Cancelling a formula ends everything it started. With a spawned child
   and a `run_stream` child in flight, a cancel leaves the formula's row
@@ -29,7 +29,7 @@ defmodule Locus.Runtime.CancelCascadeTest do
   import Ecto.Query, only: [from: 2]
 
   alias Cyfr.Test.{RuntimeService, TwoServices}
-  alias Locus.Runtime.Test.NestedExecution, as: Probe
+  alias Cyfr.Test.NestedExecution, as: Probe
   alias Sanctum.Consent.{Bootstrap}
 
   @moduletag timeout: 120_000

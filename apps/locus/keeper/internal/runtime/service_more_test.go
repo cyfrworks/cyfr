@@ -124,8 +124,7 @@ func (r *serviceRig) heldStart(a runtimetest.Attempt) (answered chan [2]string, 
 
 // A kill read while a start's assign is in flight, the assign then reaching
 // its runner: the runner is held all the same, the start answers 503, and
-// its end is reported naming its root and the child it said it started
-// (worker_service_pool_test :510).
+// its end is reported naming its root and the child it said it started.
 func TestAKillWhileAStartsAssignIsInFlightHoldsItsRunnerAndItsEndIsReported(t *testing.T) {
 	r := startService(t)
 	a := r.attempt(component(t, "echo.wasm"))
@@ -213,8 +212,7 @@ func TestAReportNamesEachAttemptOnce(t *testing.T) {
 // runner started a child, is still reported to CYFR, once, under the runner
 // the service assigned and naming the root it held: the handle releases
 // the runner with no grace, the runner leaves the pool, and the service
-// holds nothing of it. (runner_boundary_test "the service's handle dying
-// reaps the runner and reports it".)
+// holds nothing of it.
 func TestARunnerWhoseHandleFailsOnItsOwnIsReportedOnce(t *testing.T) {
 	r := startService(t, handlePanicsAtChild("exec_panic"))
 	a := r.attempt(component(t, "echo.wasm"))

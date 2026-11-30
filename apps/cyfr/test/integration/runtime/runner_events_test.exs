@@ -3,7 +3,7 @@
 
 Code.require_file("support/nested_execution_helper.exs", __DIR__)
 
-defmodule Locus.Runtime.RunnerEventsTest do
+defmodule Cyfr.RunnerEventsTest do
   @moduledoc """
   A runner's operator events reach the control plane, which emits them
   (`Opus.Host.RunnerEvents`): the runner writes each on its control
@@ -21,7 +21,7 @@ defmodule Locus.Runtime.RunnerEventsTest do
   import Prima.Test.Wait
 
   alias Cyfr.Test.{RuntimeService, TwoServices}
-  alias Locus.Runtime.Test.NestedExecution, as: Probe
+  alias Cyfr.Test.NestedExecution, as: Probe
   alias Sanctum.Consent.Bootstrap
 
   @moduletag timeout: 120_000

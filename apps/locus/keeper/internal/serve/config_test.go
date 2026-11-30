@@ -57,6 +57,52 @@ func TestParseArgs(t *testing.T) {
 	}
 }
 
+// A role --self-role names runs the keeper's own executable as `role
+// NAME`, and every other role the command after --; with every role named
+// no command is needed, and a role left with neither is refused.
+func TestASelfRoleRunsTheKeepersOwnExecutableAndTheOthersTheCommand(t *testing.T) {
+	cfg, err := ParseArgs(strings.Fields(theRoles + " --self-role runtime -- /app/bin/locus start"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, want := range [][]string{
+		{"/usr/local/bin/cyfr-locus", "role", "runtime"},
+		{"/app/bin/locus", "start"},
+		{"/app/bin/locus", "start"},
+	} {
+		if got := cfg.RoleArgv(cfg.Roles[i], "/usr/local/bin/cyfr-locus"); !reflect.DeepEqual(got, want) || cfg.Roles[i].Self != (i == 0) {
+			t.Errorf("role %s (self %t) runs %q, want %q", cfg.Roles[i].Name, cfg.Roles[i].Self, got, want)
+		}
+	}
+
+	all, err := ParseArgs(strings.Fields(theRoles + " --self-role runtime --self-role builds --self-role backends"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if all.Command != nil {
+		t.Errorf("every role a self role, the command is %q", all.Command)
+	}
+	for _, r := range all.Roles {
+		if got, want := all.RoleArgv(r, "/k"), []string{"/k", "role", r.Name}; !r.Self || !reflect.DeepEqual(got, want) {
+			t.Errorf("role %s (self %t) runs %q, want %q", r.Name, r.Self, got, want)
+		}
+	}
+
+	for args, why := range map[string]string{
+		theRoles + " --self-role runtime":                                  "role builds is no --self-role, so it runs the roles' command, which must follow --",
+		theRoles:                                                           "role runtime is no --self-role, so it runs the roles' command, which must follow --",
+		theRoles + " --self-role runtime --":                               "the roles' command is required after --",
+		theRoles + " --self-role runtime run":                              "the roles' command must follow --",
+		theRoles + " --self-role guest -- run":                             "--self-role guest names no --role",
+		theRoles + " --self-role runtime --self-role runtime -- run":       "--self-role runtime is named twice",
+		theRoles + " --self-role runtime --self-role builds --self-role x": "--self-role x names no --role",
+	} {
+		if _, err := ParseArgs(strings.Fields(args)); err == nil || err.Error() != why {
+			t.Errorf("%q: %v, want %q", args, err, why)
+		}
+	}
+}
+
 func TestParseRoleRefusals(t *testing.T) {
 	for _, value := range []string{
 		"a:100:4000", "a:100:4000:p:private:kept:x", "A:100:4000:p", "a_b:100:4000:p", "log:100:4000:p", "1a:100:4000:p",
@@ -201,6 +247,26 @@ func TestRoleEnvironHoldsTheRolesOwnAndNothingOfAnothers(t *testing.T) {
 		"RUSTUP_HOME": "/usr/local/rustup", "CARGO_HOME": "/usr/local/cargo",
 		"LOCUS_RUNTIME_KEY": "rk", "LOCUS_RUNTIME_PORT": "4200", "LOCUS_LOG_LEVEL": "info",
 		"RELEASE_TMP": "/run/locus/runtime", "HOME": "/run/locus/runtime", "KEEPER_CHANNEL": "socket:[4242]", "KEEPER_RUN_DIR": "/run/locus/runtime",
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("environ %q", got)
+	}
+}
+
+// A self role is no release: the BEAM's variables and RELEASE_TMP are
+// only a role's that runs the roles' command, and the image's locale and
+// toolchain variables every role's.
+func TestASelfRolesEnvironHoldsNoneOfTheBEAMs(t *testing.T) {
+	environ := []string{
+		"PATH=/usr/bin", "LANG=C.UTF-8", "LC_ALL=C.UTF-8", "LANGUAGE=en", "ELIXIR_ERL_OPTIONS=+fnu", "RELEASE_DISTRIBUTION=none", "RELEASE_TMP=/tmp",
+		"RUSTUP_HOME=/usr/local/rustup", "CARGO_HOME=/usr/local/cargo", "LOCUS_RUNTIME_KEY=rk", "LOCUS_LOG_LEVEL=info",
+	}
+	got := RoleEnviron(environ, RoleSpec{Name: "runtime", Self: true}, "/run/locus/runtime", "socket:[4242]")
+	want := map[string]string{
+		"PATH": "/usr/bin", "LANG": "C.UTF-8", "LC_ALL": "C.UTF-8", "LANGUAGE": "en",
+		"RUSTUP_HOME": "/usr/local/rustup", "CARGO_HOME": "/usr/local/cargo",
+		"LOCUS_RUNTIME_KEY": "rk", "LOCUS_LOG_LEVEL": "info",
+		"HOME": "/run/locus/runtime", "KEEPER_CHANNEL": "socket:[4242]", "KEEPER_RUN_DIR": "/run/locus/runtime",
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("environ %q", got)

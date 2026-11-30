@@ -21,9 +21,8 @@ import (
 )
 
 // The listener's door below its callbacks: what net/http would answer
-// itself, its bounds and its timeouts, and the spellings and framings it
-// answers otherwise than the Elixir listener (each a stated difference;
-// CYFR sends none of them).
+// itself, its bounds and its timeouts, and how it answers spellings and
+// framings CYFR never sends.
 
 // raw sends request on a connection of its own to addr and reads one answer
 // within wait.
@@ -53,8 +52,8 @@ func doorListener(t *testing.T) (string, runtimetest.ServiceKey) {
 }
 
 // An unsigned OPTIONS * is refused as any unknown request is: 404
-// not_found, its connection closed, as Elixir's listener answers it; never
-// net/http's own 200 on a connection kept open (the review's check).
+// not_found, its connection closed; never net/http's own 200 on a
+// connection kept open (the review's check).
 func TestAnOptionsStarIsRefusedAsAnyUnknownRequest(t *testing.T) {
 	addr, _ := doorListener(t)
 	a, err := raw(t, addr, "OPTIONS * HTTP/1.1\r\nHost: worker\r\nContent-Length: 4\r\n\r\nbody", 5*time.Second)
@@ -128,23 +127,19 @@ func TestABodyThatDoesNotArriveWholeWithinItsTimeIsAnswered408(t *testing.T) {
 	}
 }
 
-// What Go answers where the Elixir listener answers otherwise, each a
-// stated difference; CYFR sends none of these:
+// What Go answers to spellings and framings CYFR never sends:
 //   - the pool route spelled with a trailing slash, doubled slashes or a
 //     percent-encoded letter, and an absolute-form target on either route:
-//     Plug.Router matches them, Go answers 404 and closes;
+//     Go answers 404 and closes;
 //   - chunked beside a Content-Length, and two equal Content-Length
-//     headers: Bandit answers 400 before the plug runs; Go reads the body
-//     and serves the request (here a signed pool request, answered with the
-//     keeper's report);
+//     headers: Go reads the body and serves the request (here a signed pool
+//     request, answered with the keeper's report);
 //   - a request line of 10,100 bytes, a header of 10,100 and 61 headers,
-//     within MaxHeaderBytes: Bandit answers 414 or 431, Go serves them;
+//     within MaxHeaderBytes: Go serves them;
 //   - an Expect header other than 100-continue: net/http answers 417 before
-//     the handler sees the request, signed or not, where Elixir serves a
-//     signed one and answers an unsigned one 401;
-//   - no Host: both refuse it 400, in their own words;
-//   - an HTTP/2.0 version line that is no preface: Go answers 505, Bandit
-//     400.
+//     the handler sees the request, signed or not;
+//   - no Host: Go refuses it 400;
+//   - an HTTP/2.0 version line that is no preface: Go answers 505.
 func TestTheSpellingsAndFramingsGoAnswersOtherwiseThanElixir(t *testing.T) {
 	key := runtimetest.NewServiceKey(t, testService)
 	report := protocol.Report{Boot: strings.Repeat("a", 32), Wall: "given"}

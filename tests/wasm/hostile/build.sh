@@ -21,7 +21,7 @@
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd -P)"
-root="$(cd "$here/../../../../../../.." && pwd -P)"
+root="$(cd "$here/../../.." && pwd -P)"
 
 case "${1:-}" in
   --check | "") ;;

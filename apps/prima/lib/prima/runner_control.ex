@@ -373,7 +373,7 @@ defmodule Prima.RunnerControl do
   @doc """
   The most `event` frames of one runner its service forwards at once: a
   runner's budget starts full, and each event it forwards takes one;
-  past it, an event is dropped (`Locus.Runtime.RunnerProcess`).
+  past it, an event is dropped (the Go runtime's handle).
   """
   @spec event_burst() :: pos_integer()
   def event_burst, do: @event_burst

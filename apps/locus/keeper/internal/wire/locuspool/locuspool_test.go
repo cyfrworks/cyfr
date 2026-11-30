@@ -24,9 +24,8 @@ type headerCase struct {
 }
 
 // listenerCase is a request of the runtime's pool route over HTTP, which
-// today's Elixir listener runs (Locus.PoolRouteTest) and the Go listener
-// runs from N3: here, its refusal's status and error, and what of its
-// body is left unread.
+// the runtime's listener runs: here, its refusal's status and error, and
+// what of its body is left unread.
 type listenerCase struct {
 	Why           string  `json:"why"`
 	HTTP          bool    `json:"http"`
@@ -349,8 +348,8 @@ func reversed(cs []Counter) []Counter {
 }
 
 // Every listener case's refusal is answered with its status and error, as
-// the worker service answers it (Locus.Runtime.WorkerListener); the cases
-// themselves are run over HTTP by today's listener and by N3's.
+// the worker service answers it; the cases themselves are run over HTTP by
+// the runtime's listener.
 func TestEveryPoolRefusalIsAnsweredWithItsStatus(t *testing.T) {
 	w := load(t)
 	if len(w.Listener) < 15 {

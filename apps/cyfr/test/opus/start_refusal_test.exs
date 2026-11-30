@@ -16,10 +16,10 @@ defmodule Opus.StartRefusalTest do
   `Cyfr.Test.ScriptedWorkerTest` and `Cyfr.TwoWorkersTest`.)
 
   The worker service is a stub listener that answers `status` as a
-  refusing runtime does and `start` as the case needs; the sentence
-  is the one the runtime's keeper gives (`Prima.WorkerAPI.keeper_refusal/1`),
-  which the runtime's own suite shows its listener answering a start with
-  (its worker service pool test).
+  refusing runtime does and `start` as the case needs; the sentence is
+  `tests/fixtures/worker_api.json`'s keeper refusal for
+  `memory_unavailable`, which the Go runtime's own tests show it answering
+  a start with.
   """
 
   use ExUnit.Case, async: false
@@ -27,6 +27,18 @@ defmodule Opus.StartRefusalTest do
   alias Prima.Authority
   alias Prima.Authority.Blob
   alias Prima.WorkerWire
+
+  @vectors_path Path.expand("../../../../tests/fixtures/worker_api.json", __DIR__)
+  @external_resource @vectors_path
+
+  # The runtime's refusal of a start when its keeper cannot bound a runner,
+  # as the vector's `keeper_refusals` hold it.
+  @refusal (case Enum.find(
+                   Jason.decode!(File.read!(@vectors_path))["keeper_refusals"],
+                   &(&1["code"] == "memory_unavailable")
+                 ) do
+              %{"reason" => reason, "message" => message} -> %{reason: reason, message: message}
+            end)
 
   @service "wrk_refusing"
   @node "reagent:local.start-refusal"
@@ -94,7 +106,7 @@ defmodule Opus.StartRefusalTest do
         description: "A reagent no worker service starts"
       })
 
-    {:ok, ctx: ctx, refusal: Prima.WorkerAPI.keeper_refusal(:memory_unavailable)}
+    {:ok, ctx: ctx, refusal: @refusal}
   end
 
   defp serve!(start, refusal) do

@@ -3,13 +3,11 @@
 
 defmodule Locus.ListenerTest do
   @moduledoc """
-  What each of the island's three signed listeners answers before a
-  request runs, as one table: the runtime's worker listener
-  (`Locus.Runtime.WorkerListener`, cases R), the builds service
-  (`Locus.BuilderService`, the cases of `tests/fixtures/locus_builds.json`'s
-  listener section, and B10) and the backends service's
-  control, session and close routes (`Locus.Backends.Service`, cases C,
-  S, SH and CL).
+  What each of the island's signed listeners answers before a request
+  runs, as one table: the builds service (`Locus.BuilderService`, the
+  cases of `tests/fixtures/locus_builds.json`'s listener section, and B10)
+  and the backends service's control, session and close routes
+  (`Locus.Backends.Service`, cases C, S, SH and CL).
   Each case is driven against the real plug on a loopback port and asserts
   the answer's status, its exact body and its connection handling: "close"
   is a `connection: close` header and a socket the listener closed, "open"
@@ -31,9 +29,8 @@ defmodule Locus.ListenerTest do
 
   alias Locus.Backends.{Owners, Service}
   alias Locus.Listener
-  alias Locus.Runtime.Test.ScriptedHost
   alias Locus.Test.Wire
-  alias Prima.{BuilderProtocol, HostAPI, WorkerAuth, WorkerWire}
+  alias Prima.BuilderProtocol
   alias Prima.LocusBackends, as: LB
 
   @vectors Path.expand("../../../../tests/fixtures/locus_backends.json", __DIR__)
@@ -243,13 +240,6 @@ defmodule Locus.ListenerTest do
     end
   end
 
-  # Nothing arrives on the connection for `ms`.
-  defp silent(client, ms) do
-    assert client.buffer == ""
-    assert :gen_tcp.recv(client.socket, 0, ms) == {:error, :timeout}
-    client
-  end
-
   defp assert_closed(client) do
     assert client.buffer == ""
     assert {:error, reason} = :gen_tcp.recv(client.socket, 0, 5_000)
@@ -355,220 +345,11 @@ defmodule Locus.ListenerTest do
 
   defp system_now, do: System.system_time(:millisecond)
 
-  # ————— the runtime —————
-
   # A socket whose transport reports a shut to the test instead of making
   # one, so the deadline's helper can be observed without a connection.
   defmodule ShutReporter do
     @moduledoc false
     def shutdown(test, way), do: send(test, {:shut, way})
-  end
-
-  describe "the runtime's worker listener" do
-    setup do
-      host = ScriptedHost.start!()
-
-      server =
-        start_supervised!(
-          {Bandit,
-           plug: Locus.Runtime.WorkerListener, ip: {127, 0, 0, 1}, port: 0, startup_log: false}
-        )
-
-      {:ok, {_ip, port}} = ThousandIsland.listener_info(server)
-      {:ok, %{boot: boot}} = Locus.Runtime.WorkerService.status()
-      {:ok, port: port, host: host, key: ScriptedHost.dispatch_key(host), boot: boot}
-    end
-
-    test "every listener case of tests/fixtures/worker_api.json is answered as it says", ctx do
-      cases = @worker_api["listener"]
-      assert length(cases) >= 25
-      for c <- cases, do: listener_case(ctx, c)
-    end
-
-    test "a header for another service is malformed, and keeps no nonce", ctx do
-      nonce = nonce()
-      header = runtime_header(ctx, status_body(), service: "wrk_other", nonce: nonce)
-
-      client =
-        ctx.port
-        |> connect()
-        |> send_request("POST", status_route(), [{"x-cyfr-auth", header}], status_body(), :none)
-
-      assert_refused(client, 401, wl(:malformed), :close, @unread_ms)
-
-      # The same nonce, addressed to this service, is its first use.
-      assert_status_answered(ctx, connect(ctx.port), nonce: nonce)
-    end
-
-    test "an over-bound body is read to the bound before it is refused", ctx do
-      max = HostAPI.max_body_bytes()
-      huge = String.duplicate("x", max + 1)
-      header = runtime_header(ctx, huge)
-
-      client =
-        ctx.port
-        |> connect()
-        |> send_request("POST", status_route(), [{"x-cyfr-auth", header}], huge, :none)
-        |> silent(500)
-        |> send_bytes(binary_part(huge, 0, max))
-
-      {answer, client} = answer(client)
-      assert_answer(answer, 413, wl(:malformed), :close)
-
-      # The byte past the bound, sent after the refusal, is read and dropped
-      # before the listener closes the connection.
-      client |> send_bytes(binary_part(huge, max, 1)) |> assert_closed()
-    end
-
-    test "a body that cannot be read is malformed", ctx do
-      answer =
-        unread(Locus.Runtime.WorkerListener, [], status_route(), [
-          {"x-cyfr-auth", runtime_header(ctx, status_body())}
-        ])
-
-      assert_answer(answer, 400, wl(:malformed), :close)
-    end
-  end
-
-  defp status_route, do: WorkerWire.worker_route(:status)
-  defp status_body, do: Jason.encode!(WorkerWire.request_body(:status, %{}))
-
-  defp kill_body,
-    do: Jason.encode!(WorkerWire.request_body(:kill, %{"execution_id" => "exec_x"}))
-
-  defp wl(reason), do: ~s({"v":3,"error":"#{reason}"})
-
-  defp runtime_header(ctx, body, opts \\ []) do
-    request = %{
-      service: Keyword.get(opts, :service, "wrk_local"),
-      boot: ctx.boot,
-      ts: Keyword.get_lazy(opts, :ts, &system_now/0),
-      nonce: Keyword.get_lazy(opts, :nonce, &nonce/0)
-    }
-
-    {:ok, header} = WorkerAuth.request_header(Keyword.get(opts, :key, ctx.key), request, body)
-    header
-  end
-
-  # A signed status request on `client` is answered with the service's state.
-  defp assert_status_answered(ctx, client, opts \\ []) do
-    header = runtime_header(ctx, status_body(), opts)
-
-    client =
-      send_request(client, "POST", status_route(), [{"x-cyfr-auth", header}], status_body())
-
-    {answer, client} = answer(client)
-    assert answer.status == 200
-    assert %{"v" => 3, "ok" => %{"service" => "wrk_local"}} = Jason.decode!(answer.body)
-    client
-  end
-
-  # One listener case of the vector file, made of this service's listener:
-  # its header and body as the case says, its answer byte for byte, and a
-  # connection the answer keeps answering a status next. A case of
-  # several requests makes them one after another on one connection.
-  defp listener_case(ctx, %{"requests" => requests} = c) do
-    assert requests != [], c["name"]
-
-    client =
-      Enum.reduce(requests, connect(ctx.port), fn request, client ->
-        {answer, client} = listener_request(ctx, request, client)
-        assert {answer.status, answer.body} === {request["status"], request["answer"]}, c["name"]
-        assert answer.headers["connection"] == nil, c["name"]
-        client
-      end)
-
-    assert_status_answered(ctx, client)
-  end
-
-  defp listener_case(ctx, c) do
-    connection = if c["closes"], do: :close, else: :open
-    {answer, client} = listener_request(ctx, c, connect(ctx.port))
-
-    case {c["answer"], c["reading"]} do
-      {nil, "ok"} ->
-        assert answer.status === c["status"], c["name"]
-        assert %{"v" => 3, "ok" => %{"service" => "wrk_local"}} = Jason.decode!(answer.body)
-        assert answer.headers["connection"] == nil, c["name"]
-
-      {bytes, nil} when is_binary(bytes) ->
-        assert {answer.status, answer.body} === {c["status"], bytes}, c["name"]
-        assert_answer(answer, c["status"], bytes, connection)
-    end
-
-    if connection == :close, do: assert_closed(client), else: assert_status_answered(ctx, client)
-  end
-
-  # One request of a case on `client`, and its answer.
-  defp listener_request(ctx, c, client) do
-    body = listener_body(c["body"])
-    {client, headers} = listener_headers(ctx, c, body, client)
-    {sent, timeout} = if c["before_body"], do: {:none, @unread_ms}, else: {:all, 10_000}
-
-    without_credentials(c["credentials"] == false, fn ->
-      client
-      |> send_request(c["method"] || "POST", c["path"], headers, body, sent)
-      |> answer(timeout)
-    end)
-  end
-
-  defp listener_body(%{"json" => value}), do: Jason.encode!(value)
-  defp listener_body(%{"text" => text}), do: text
-  defp listener_body(%{"size" => bytes}), do: String.duplicate("x", bytes)
-
-  defp listener_headers(ctx, c, body, client) do
-    signed = fn opts -> runtime_header(ctx, body, opts) end
-    auth = &[{"x-cyfr-auth", &1}]
-
-    case c["header"] do
-      "none" ->
-        {client, []}
-
-      "twice" ->
-        header = signed.([])
-        {client, auth.(header) ++ auth.(header)}
-
-      "v2" ->
-        "v1 " <> rest = signed.([])
-        {client, auth.("v2 " <> rest)}
-
-      "text" ->
-        {client, auth.(c["header_text"])}
-
-      "signed" ->
-        ts = system_now() + (c["ts_offset_ms"] || 0)
-        {client, auth.(signed.(ts: ts, service: c["service"] || "wrk_local"))}
-
-      "other_key" ->
-        {client, auth.(signed.(key: ScriptedHost.dispatch_key(ctx.host, "wrk_other")))}
-
-      "other_body" ->
-        {client, auth.(runtime_header(ctx, kill_body()))}
-
-      "replay" ->
-        header = signed.([])
-        client = send_request(client, "POST", c["path"], auth.(header), kill_body())
-        {_answer, client} = assert_refused(client, 401, wl(:bad_mac), :open)
-        {client, auth.(header)}
-
-      "replay_answered" ->
-        nonce = nonce()
-        assert_status_answered(ctx, connect(ctx.port), nonce: nonce)
-        {client, auth.(signed.(nonce: nonce))}
-    end
-  end
-
-  defp without_credentials(false, run), do: run.()
-
-  defp without_credentials(true, run) do
-    credentials = Locus.Runtime.Credentials.current()
-    :persistent_term.erase({Locus.Runtime.Credentials, :current})
-
-    try do
-      run.()
-    after
-      Locus.Runtime.Credentials.install(credentials)
-    end
   end
 
   # ————— builds —————
