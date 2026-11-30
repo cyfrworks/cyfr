@@ -116,12 +116,32 @@ defmodule Locus.BuilderTest do
     end
   end
 
+  # A stand-in toolchain on a PATH of its own: `cargo`, and a `rustc`
+  # that names `libdir` as the target's library directory (or runs the
+  # body given for it).
+  defp stub_rust!(libdir, tools \\ ~w(cargo rustc)) do
+    dir = Path.join(System.tmp_dir!(), "stub-rust-#{System.unique_integer([:positive])}")
+    File.mkdir_p!(dir)
+    on_exit(fn -> File.rm_rf!(dir) end)
+
+    rustc = if is_tuple(libdir), do: elem(libdir, 1), else: "echo #{libdir}"
+
+    for tool <- tools do
+      body = if tool == "rustc", do: rustc, else: "exit 0"
+      File.write!(Path.join(dir, tool), "#!/bin/sh\n#{body}\n")
+      File.chmod!(Path.join(dir, tool), 0o755)
+    end
+
+    Prima.Test.Env.put_system_env("PATH", dir)
+    dir
+  end
+
   describe "toolchains" do
     test "each of the wire's languages reports whether its toolchain is here" do
       toolchains = Builder.available_toolchains()
 
       assert Map.keys(toolchains) |> Enum.sort() == Enum.sort(BuilderProtocol.languages())
-      assert toolchains.rust.command == "cargo-component"
+      assert toolchains.rust.command == "cargo"
       assert toolchains.javascript.command == "npm"
       assert is_boolean(toolchains.rust.available)
       assert is_boolean(toolchains.javascript.available)
@@ -131,6 +151,56 @@ defmodule Locus.BuilderTest do
                BuilderProtocol.encode_health(%{toolchains: toolchains})
 
       assert {:ok, {:health, %{toolchains: ^toolchains}}} = BuilderProtocol.read_line(line)
+    end
+
+    test "rust is available only where a build can run: cargo, rustc and the wasm target" do
+      # The target's library directory is missing: every build would fail.
+      stub_rust!("/nonexistent/wasm32-wasip2/lib")
+      refute Builder.available_toolchains().rust.available
+
+      libdir = Path.join(System.tmp_dir!(), "stub-libdir-#{System.unique_integer([:positive])}")
+      File.mkdir_p!(libdir)
+      on_exit(fn -> File.rm_rf!(libdir) end)
+
+      stub_rust!(libdir)
+      assert Builder.available_toolchains().rust.available
+
+      stub_rust!(libdir, ~w(rustc))
+      refute Builder.available_toolchains().rust.available
+
+      stub_rust!(libdir, ~w(cargo))
+      refute Builder.available_toolchains().rust.available
+    end
+
+    test "rust's target is asked of the default toolchain, whatever directory holds TMPDIR" do
+      libdir = Path.join(System.tmp_dir!(), "stub-libdir-#{System.unique_integer([:positive])}")
+      File.mkdir_p!(libdir)
+      on_exit(fn -> File.rm_rf!(libdir) end)
+
+      # A rustc as rustup answers: a rust-toolchain.toml in its working
+      # directory or an ancestor selects a toolchain with the target, and
+      # the default has none.
+      stub_rust!(
+        {:script,
+         """
+         d=$PWD
+         while :; do
+           if [ -f "$d/rust-toolchain.toml" ]; then echo #{libdir}; exit 0; fi
+           [ "$d" = / ] && break
+           d=${d%/*}
+           [ -n "$d" ] || d=/
+         done
+         echo /nonexistent/wasm32-wasip2/lib
+         """}
+      )
+
+      chosen = Path.join(System.tmp_dir!(), "chosen-#{System.unique_integer([:positive])}")
+      File.mkdir_p!(Path.join(chosen, "tmp"))
+      on_exit(fn -> File.rm_rf!(chosen) end)
+      File.write!(Path.join(chosen, "rust-toolchain.toml"), "[toolchain]\nchannel = \"stub\"\n")
+      Prima.Test.Env.put_system_env("TMPDIR", Path.join(chosen, "tmp"))
+
+      refute Builder.available_toolchains().rust.available
     end
 
     test "a language the builder does not speak has no toolchain" do
@@ -218,7 +288,7 @@ defmodule Locus.BuilderTest do
       on_exit(fn -> Application.delete_env(:locus, :cargo_seed) end)
     end
 
-    @tag :requires_cargo_component
+    @tag :requires_rust
     test "is a broken image: unavailable" do
       assert {:error, {:unavailable, sentence}} =
                Builder.prepare(rust(%{"src/lib.rs" => "pub fn hello() {}"}))
@@ -479,17 +549,25 @@ defmodule Locus.BuilderTest do
   end
 
   describe "a rust component" do
-    @describetag :requires_cargo_component
+    @describetag :requires_rust
     @describetag timeout: 900_000
 
-    @lib_rs """
-    #[allow(warnings)]
-    mod bindings;
+    # The client validates what a build answers (`Compendium.Builds.Client`),
+    # and this suite starts no application that installs its validator: it
+    # is installed for these tests, and the VM's validator, held or not,
+    # restored after each.
+    setup do
+      Prima.Test.Env.erase_persistent_term({Prima.ComponentFeatures, :validator})
+      :ok = Prima.ComponentFeatures.install!()
+    end
 
-    use bindings::exports::cyfr::reagent::compute::Guest;
+    @lib_rs """
+    wit_bindgen::generate!({ path: "wit", world: "reagent" });
+
+    use exports::cyfr::reagent::compute::Guest;
 
     struct MyReagent;
-    bindings::export!(MyReagent with_types_in bindings);
+    export!(MyReagent);
 
     impl Guest for MyReagent {
         fn compute(input: String) -> String {
@@ -508,7 +586,7 @@ defmodule Locus.BuilderTest do
       lock = BuilderProtocol.component_lockfile()
       assert Map.keys(outputs) |> Enum.sort() == Enum.sort([wasm, lock])
       assert {:ok, _} = Prima.Wasm.validate(outputs[wasm])
-      assert outputs[lock] =~ ~s(name = "wit-bindgen-rt")
+      assert outputs[lock] =~ ~s(name = "wit-bindgen"\nversion = "0.63.0"\n)
 
       assert Enum.dedup(Enum.map(progress.(), &elem(&1, 0))) --
                [:preparing, :compiling, :output, :validating] == []
@@ -518,9 +596,11 @@ defmodule Locus.BuilderTest do
       # A dependency the lock does not cover fails with cargo's own message;
       # `resolve` resolves afresh.
       cargo_toml =
-        :reagent
-        |> Builder.cargo_toml_for()
-        |> String.replace("[dependencies]\n", "[dependencies]\nsmallvec = \"1\"\n")
+        String.replace(
+          Prima.CargoToml.template(),
+          "[dependencies]\n",
+          "[dependencies]\nsmallvec = \"1\"\n"
+        )
 
       sources = %{
         "src/lib.rs" => @lib_rs,

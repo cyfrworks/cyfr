@@ -238,13 +238,12 @@ fn main() {
 }
 """
 
-LIB_RS = """#[allow(warnings)]
-mod bindings;
+LIB_RS = """wit_bindgen::generate!({ path: "wit", world: "reagent" });
 
-use bindings::exports::cyfr::reagent::compute::Guest;
+use exports::cyfr::reagent::compute::Guest;
 
 struct Hostile;
-bindings::export!(Hostile with_types_in bindings);
+export!(Hostile);
 
 impl Guest for Hostile {
     fn compute(input: String) -> String {

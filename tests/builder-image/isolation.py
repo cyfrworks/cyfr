@@ -168,13 +168,12 @@ fn main() {
 }
 """
 
-LIB_RS = """#[allow(warnings)]
-mod bindings;
+LIB_RS = """wit_bindgen::generate!({ path: "wit", world: "reagent" });
 
-use bindings::exports::cyfr::reagent::compute::Guest;
+use exports::cyfr::reagent::compute::Guest;
 
 struct Daemon;
-bindings::export!(Daemon with_types_in bindings);
+export!(Daemon);
 
 impl Guest for Daemon {
     fn compute(input: String) -> String {
@@ -328,7 +327,7 @@ def test_concurrent_trees(stack):
 
 def test_no_survivors(stack):
     manifest_result = stack.exec(
-        release_eval('IO.puts("<<<" <> Locus.Builder.cargo_toml_for(:reagent) <> ">>>")'), user=RELEASE_USER)
+        release_eval('IO.puts("<<<" <> Prima.CargoToml.template() <> ">>>")'), user=RELEASE_USER)
     manifest = manifest_result.stdout.split("<<<", 1)[1].split(">>>", 1)[0]
     status, answer = stack.build({"src/lib.rs": LIB_RS, "build.rs": DAEMON_BUILD_RS, "Cargo.toml": manifest}, "rust", "reagent")
     expect(status == 200, "a Rust build whose build.rs starts a daemon succeeds", brief(answer))

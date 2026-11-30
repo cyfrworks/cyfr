@@ -26,13 +26,13 @@ defmodule Compendium.Builds.ToolchainsTest do
   test "the configured builder's toolchains are the answer" do
     ScriptedBuilder.health(%{
       toolchains: %{
-        rust: %{available: true, command: "cargo-component", description: "Rust"},
+        rust: %{available: true, command: "cargo", description: "Rust"},
         javascript: %{available: false, command: "npm", description: "JavaScript"}
       }
     })
 
     assert {:ok, %{toolchains: toolchains}} = toolchains()
-    assert toolchains.rust == %{available: true, command: "cargo-component", description: "Rust"}
+    assert toolchains.rust == %{available: true, command: "cargo", description: "Rust"}
     assert toolchains.javascript.available == false
   end
 

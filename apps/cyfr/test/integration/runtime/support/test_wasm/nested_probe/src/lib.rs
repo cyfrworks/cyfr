@@ -6,11 +6,10 @@
 // response is echoed back verbatim so tests can characterize exactly what the
 // host did. See ../README.md for the rebuild procedure.
 
-#[allow(warnings)]
-mod bindings;
+wit_bindgen::generate!({ path: "wit", world: "formula" });
 
-use bindings::cyfr::formula::invoke;
-use bindings::exports::cyfr::formula::run::Guest;
+use cyfr::formula::invoke;
+use exports::cyfr::formula::run::Guest;
 
 use serde_json::{json, Value};
 
@@ -25,7 +24,7 @@ impl Guest for Component {
     }
 }
 
-bindings::export!(Component with_types_in bindings);
+export!(Component);
 
 // Must match the ref the test helper publishes the probe under.
 const SELF_REF: &str = "formula:local.nested-probe:0.1.0";

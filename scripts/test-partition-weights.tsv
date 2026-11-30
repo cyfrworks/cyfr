@@ -370,7 +370,6 @@
 0.3	apps/cyfr/test/cyfr/two_services_wire_test.exs
 0.0	apps/cyfr/test/cyfr/version_drift_test.exs
 12.9	apps/cyfr/test/cyfr/vocabulary_drift_test.exs
-0.3	apps/cyfr/test/cyfr/wit_abi_drift_test.exs
 11.0	apps/cyfr/test/cyfr/with_else_scope_test.exs
 1.8	apps/cyfr/test/cyfr_web/context_guard_roster_test.exs
 6.9	apps/cyfr/test/cyfr_web/context_guard_test.exs
@@ -799,7 +798,6 @@
 0.1	apps/prima/test/prima/canvas/shape_test.exs
 0.3	apps/prima/test/prima/canvas_prefs_test.exs
 0.0	apps/prima/test/prima/caps_test.exs
-0.0	apps/prima/test/prima/cargo_toml_test.exs
 0.9	apps/prima/test/prima/cidr_test.exs
 0.1	apps/prima/test/prima/code_lines_test.exs
 0.8	apps/prima/test/prima/component_features_test.exs
