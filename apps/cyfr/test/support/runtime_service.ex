@@ -259,9 +259,15 @@ defmodule Cyfr.Test.RuntimeService do
   # order asked: a CONT asked while a STOP's request is outstanding is asked
   # once that request has been answered, whatever became of the test that
   # asked for the STOP. A request that never ends raises the asker's call
-  # timeout, and the owner still asks nothing out of order.
-  defp signal(post, id, name),
-    do: GenServer.call(__MODULE__, {:signal, post, id, name}, call_ms())
+  # timeout, and the owner still asks nothing out of order. A request that
+  # fails is raised here, in the asker: the owner hands it back and lives
+  # on, and with it the role, for every later test.
+  defp signal(post, id, name) do
+    case GenServer.call(__MODULE__, {:signal, post, id, name}, call_ms()) do
+      {:ok, sent} -> sent
+      {:raised, kind, reason, stacktrace} -> :erlang.raise(kind, reason, stacktrace)
+    end
+  end
 
   @doc false
   # The control's signal route at the role's address, read now by the
@@ -490,7 +496,12 @@ defmodule Cyfr.Test.RuntimeService do
   def handle_call(:restart, _from, state), do: again(state)
   def handle_call(:lines, _from, state), do: {:reply, :queue.to_list(state.lines), state}
   def handle_call(:os_pid, _from, state), do: {:reply, state.os_pid, state}
-  def handle_call({:signal, post, id, name}, _from, state), do: {:reply, post.(id, name), state}
+
+  def handle_call({:signal, post, id, name}, _from, state) do
+    {:reply, {:ok, post.(id, name)}, state}
+  catch
+    kind, reason -> {:reply, {:raised, kind, reason, __STACKTRACE__}, state}
+  end
 
   @impl true
   def handle_info({os, {:data, data}}, %{os: os} = state), do: {:noreply, read(state, data)}

@@ -111,6 +111,21 @@ defmodule Cyfr.Test.RuntimeServiceTest do
     refute_received {:post, _, "TERM"}
   end
 
+  # A post that fails is the asking test's alone: the role's owner hands it
+  # back, the asker raises it in its words, and the owner, and the role it
+  # holds, answer the next call.
+  test "a signal's post that raises reaches its asker, and the role's owner lives on" do
+    owner = GenServer.whereis(RuntimeService)
+    post = fn _id, _name -> raise "the signal route could not be reached" end
+
+    assert_raise RuntimeError, "the signal route could not be reached", fn ->
+      RuntimeService.signal_runner!("runner_9", "STOP", post)
+    end
+
+    assert GenServer.whereis(RuntimeService) == owner
+    assert is_list(RuntimeService.runners())
+  end
+
   # Each request is a process of its own, as the control's route answers
   # beside the test that asked it: it outlives the test that started it.
   # The STOP's request is held just before it is answered until the test
