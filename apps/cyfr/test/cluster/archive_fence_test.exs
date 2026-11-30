@@ -10,11 +10,12 @@ defmodule Cyfr.Cluster.ArchiveFenceTest do
 
   The archive retires the grant every attempt in the athanor stores, in the
   archiving member's transaction. What keeps the other member's attempt
-  from acting on is the rows, not the announcement: its renewal, its
-  storage write and its completion are refused `lost` under a grant that
-  no longer stands, and a reopen brings none of them back. The sweep on
-  the archiving member finds the retired attempt by its stamp alone and
-  cancels it once; the member that never heard overwrites nothing after.
+  from acting on is the rows, not the announcement: its renewal and its
+  storage write are refused `lost` under a grant that no longer stands,
+  and a reopen brings none of them back. The sweep on the archiving member
+  finds the retired attempt by its stamp alone and cancels it once; the
+  member that never heard overwrites nothing after, its completion
+  refused `ended`, since the cancel ended the row (`Prima.HostAPI`).
   """
 
   use Cyfr.Cluster.Case, async: false
@@ -77,8 +78,9 @@ defmodule Cyfr.Cluster.ArchiveFenceTest do
     Cell.heal(:a, :b)
 
     # The member that never heard can neither complete it nor move it: the
-    # cancel stands as the one terminal write.
-    assert %{"error" => "lost"} = Cell.call(:a, Holder, :complete, [:fenced])
+    # cancel stands as the one terminal write, and a call on the row it
+    # ended is answered ended.
+    assert %{"error" => "ended"} = Cell.call(:a, Holder, :complete, [:fenced])
     assert Cell.call(:a, Cyfr.Cluster.Boot, :sweep, []) == :ok
     assert Observer.execution(held.execution_id)["status"] == "cancelled"
     assert Observer.execution(held.execution_id)["completed_at"] == cancelled_at
