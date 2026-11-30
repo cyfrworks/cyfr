@@ -36,9 +36,9 @@ A tincture is private unless it has an active public consent profile. The `profi
 
 ## Tincture or Canvas
 
-A tincture opens over a canvas, or is one, and its manifest says which: the `tincture.desktop` block makes it a canvas, the person's desktop page, and a tincture without the block opens over one. A tincture opens over a canvas as a window, a tile or full, and reaches what its grant names: components, system actions, streams without a shape and origins of its own. A canvas is the person's own page beneath the other tinctures: it fills the screen, reads the canvas-readable streams and feeds its block names, offers the controls its block declares, and reaches nothing of its own. Make a tincture for a tool that does something, and a canvas for a page that shows what is happening, with a few controls on it. `canvas.catalog` lists what a canvas may read; a canvas's block names only what its page opens.
+A tincture opens over a canvas, or is one, and its manifest says which: the `tincture.desktop` block makes it a canvas, the person's desktop page, and a tincture without the block opens over one. A tincture without a desktop block opens over a canvas as a window, a tile or full, and reaches what its grant names: components, system actions, streams without a shape and origins of its own. A canvas is the person's own page beneath the other tinctures: it fills the screen, reads the canvas-readable streams and feeds its block names, offers the controls its block declares, and reaches nothing of its own. Make a tincture without a desktop block for a tool that does something, and a canvas for a page that shows what is happening, with a few controls on it. `canvas.catalog` lists what a canvas may read; a canvas's block names only what its page opens.
 
-| Field | Tincture | Canvas | What it does | Bounds |
+| Field | Tincture without a desktop block | Canvas | What it does | Bounds |
 |---|---|---|---|---|
 | `tincture.entry` | yes | yes | the page the frame opens | a safe relative path; a canvas's is `index.html`, or `dist/index.html` when it is built |
 | `tincture.build` | yes | yes | `{"tool": "vite"}`: the version is built from its lockfile | a canvas's only with `dist/index.html` |
@@ -57,9 +57,9 @@ A tincture opens over a canvas, or is one, and its manifest says which: the `tin
 | `tincture.desktop.prefs` | no | yes | the schema of the canvas's preferences document | 32 widgets, 16 fields each |
 | `tincture.desktop.chrome` | no | yes | the chrome declaration, read as tokens ([The chrome declaration](#the-chrome-declaration)) | a `.css` file in the version, at most 16,384 bytes |
 
-Every key of the desktop block is optional. A tincture's grant covers its frame's capabilities and background, its streams and its actions; a canvas's covers its `data`, its `feeds` and its `controls`. A version that declares more asks again, and one that changes only a size hint, its subjects, its `prefs` or its `chrome` asks nothing again.
+Every key of the desktop block is optional. The grant of a tincture without a desktop block covers its frame's capabilities and background, its streams and its actions; a canvas's covers its `data`, its `feeds` and its `controls`. A version that declares more asks again, and one that changes only a size hint, its subjects, its `prefs` or its `chrome` asks nothing again.
 
-The smallest tincture and the smallest canvas that reads something:
+The smallest tincture without a desktop block and the smallest canvas that reads something:
 
 ```json
 {"type": "tincture", "name": "viewer", "version": "0.1.0",
