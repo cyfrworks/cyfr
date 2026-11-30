@@ -92,6 +92,7 @@ socket.bind(Number(port), () => {
 });
 """
 REUSE_PORT = "45000"
+ROUTES = "/run/cyfr-guard/routes"
 
 
 def fields(text):
@@ -120,7 +121,11 @@ def connect(c, owner, targets, **session):
 
 def routes(stack):
     """The guard's record of every route it holds: its guard's end, sp<slot>, to the rules recorded for it."""
-    listed = stack.guard_exec('for f in /run/cyfr-guard/routes/sp*; do [ -f "$f" ] && printf "== %s\\n" "${f##*/}" && cat "$f"; done; true')
+    # Each route is read before its header is printed, and a route still there that does not read fails the
+    # reading; one withdrawn between the listing and its read is no route.
+    listed = stack.guard_exec(f'for f in {ROUTES}/sp*; do [ -f "$f" ] || continue; '
+                              'if r=$(cat "$f"); then printf "== %s\\n" "${f##*/}"; if [ -n "$r" ]; then printf "%s\\n" "$r"; fi; '
+                              'elif [ -e "$f" ]; then exit 1; fi; done')
     out, iface = {}, None
     for line in read_output(listed, "the guard's routes").splitlines():
         if line.startswith("== "):

@@ -152,6 +152,27 @@ class GuardReads(unittest.TestCase):
         self.assertEqual(egress.routes(self.guard(0, "== sp3\n-A CYFR_GUARD_R3 -j REJECT\n")),
                          {"sp3": ["-A CYFR_GUARD_R3 -j REJECT"]})
 
+    def routes_read(self, cat):
+        """egress.routes's own script run by sh over a folder of two routes, sp3 and sp4, with `cat` defined first."""
+        folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, folder)
+        for slot in (3, 4):
+            with open(os.path.join(folder, f"sp{slot}"), "w") as route:
+                route.write(f"-A CYFR_GUARD_R{slot} -j REJECT\n")
+        shell = mock.Mock(guard_exec=lambda script: subprocess.run(["sh", "-c", f"{cat}\n{script}"], capture_output=True,
+                                                                   text=True))
+        with mock.patch.object(egress, "ROUTES", folder):
+            return egress.routes(shell)
+
+    def test_a_route_that_is_there_and_does_not_read_fails_the_routes(self):
+        with self.assertRaises(SystemExit):
+            self.routes_read('cat() { case "$1" in */sp3) return 1;; esac; command cat "$1"; }')
+
+    def test_a_route_withdrawn_before_its_read_is_no_route(self):
+        self.assertEqual(self.routes_read('cat() { case "$1" in */sp3) rm -f "$1"; return 1;; esac; command cat "$1"; }'),
+                         {"sp4": ["-A CYFR_GUARD_R4 -j REJECT"]})
+        self.assertEqual(self.routes_read(""), {"sp3": ["-A CYFR_GUARD_R3 -j REJECT"], "sp4": ["-A CYFR_GUARD_R4 -j REJECT"]})
+
     def test_a_failed_read_of_the_connection_table_is_no_kernel_without_one(self):
         with self.assertRaises(SystemExit):
             egress.connections_of(self.guard(1, ""), "10.200.0.2")
