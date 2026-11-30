@@ -282,6 +282,42 @@ defmodule Locus.BuilderTest do
     end
   end
 
+  describe "a reagent's outputs" do
+    # A stand-in cargo that writes the crate's WebAssembly file and leaves
+    # a file under wit/ that is no WIT, so a build runs the shared script
+    # to its output archive without a Rust toolchain.
+    setup do
+      dir = stub_rust!(System.tmp_dir!())
+
+      File.write!(Path.join(dir, "cargo"), """
+      #!/bin/sh
+      mkdir -p target/wasm32-wasip2/release
+      printf '\\000asm' > target/wasm32-wasip2/release/cyfr_reagent.wasm
+      echo notes > wit/notes.txt
+      """)
+
+      Prima.Test.Env.put_system_env("PATH", dir <> ":/usr/bin:/bin")
+      :ok
+    end
+
+    test "are reagent.wasm and the WIT folder it was built against, nothing else under wit/" do
+      world = "package a:b;\nworld reagent { include cyfr:host/reagent@1.0.0; }\n"
+
+      assert {:ok, %{language: :rust, target_type: :reagent, outputs: outputs}} =
+               build(rust(%{"src/lib.rs" => "", "wit/world.wit" => world}))
+
+      host_wit =
+        Map.new(Prima.WIT.files(), fn {segments, content} ->
+          {Path.join(["wit" | Prima.WIT.deps_dir()] ++ segments), content}
+        end)
+
+      assert outputs ==
+               host_wit
+               |> Map.put("wit/world.wit", world)
+               |> Map.put(BuilderProtocol.reagent_wasm(), "\0asm")
+    end
+  end
+
   describe "a request that makes no build is malformed, and nothing runs" do
     test "no sources" do
       assert {:error, {:malformed, "sources name no files"}} = Builder.prepare(rust(%{}))
@@ -680,8 +716,8 @@ defmodule Locus.BuilderTest do
       assert {:ok, %{language: :rust, target_type: :reagent, outputs: outputs}} =
                build(rust(@sources), on_progress: on_progress)
 
-      wasm = BuilderProtocol.component_wasm()
-      lock = BuilderProtocol.component_lockfile()
+      wasm = BuilderProtocol.reagent_wasm()
+      lock = BuilderProtocol.reagent_lockfile()
       assert wasm == "reagent.wasm"
 
       # The WIT folder the build compiled against: the reagent's own world

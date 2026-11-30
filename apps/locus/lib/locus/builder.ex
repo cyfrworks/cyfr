@@ -28,8 +28,9 @@ defmodule Locus.Builder do
   into `$HOME/src`. The toolchain runs there with `CARGO_HOME` and the npm
   cache under `$HOME`, writing to stderr, which is the build log. Its
   products leave as a ustar archive (names of at most 255 bytes, no
-  extended headers) on stdout: the reagent and the `Cargo.lock` it used,
-  or a tincture's `dist/`. That archive is untrusted and is read as it arrives
+  extended headers) on stdout: the reagent, the `Cargo.lock` it used and
+  the WIT files of its crate's `wit/` as it was built, or a tincture's
+  `dist/`. That archive is untrusted and is read as it arrives
   (`Locus.Archive`), a relay frame at a time: only its regular files are
   read, each name must be a safe relative path, and its files and bytes
   are held to the wire's output bounds, each file's name, the count and
@@ -83,8 +84,10 @@ defmodule Locus.Builder do
   `{:ok, %{language, target_type, outputs}}` once every output line was
   taken, where `outputs` names each file with its size and digest, in the
   order its archive held them (a reagent's are
-  `Prima.BuilderProtocol.component_wasm/0` and, when the build left one,
-  `component_lockfile/0`, a tincture's the files of its `dist/`); or
+  `Prima.BuilderProtocol.reagent_wasm/0`, `reagent_lockfile/0` when the
+  build left one, and its WIT files under `reagent_wit/0`, which the
+  builder only carries: registration compares them with the binary; a
+  tincture's the files of its `dist/`); or
   `{:error, refusal}`, a `t:Prima.BuilderProtocol.refusal/0`:
 
   | Refusal | When |
@@ -676,11 +679,18 @@ defmodule Locus.Builder do
   defp taken(_taken), do: :ok
 
   # The path an archive entry is sent under, or nil for one that is no
-  # output: a reagent's WASM and lockfile, a tincture's `dist/` files.
-  defp output_path(%{language: :rust, wasm: wasm}, wasm), do: BuilderProtocol.component_wasm()
+  # output: a reagent's WASM, its lockfile and its WIT files, kept under
+  # their own paths; a tincture's `dist/` files.
+  defp output_path(%{language: :rust, wasm: wasm}, wasm), do: BuilderProtocol.reagent_wasm()
 
-  defp output_path(%{language: :rust}, "Cargo.lock"), do: BuilderProtocol.component_lockfile()
-  defp output_path(%{language: :rust}, _name), do: nil
+  defp output_path(%{language: :rust}, "Cargo.lock"), do: BuilderProtocol.reagent_lockfile()
+
+  defp output_path(%{language: :rust}, name) do
+    if String.starts_with?(name, BuilderProtocol.reagent_wit() <> "/") and
+         BuilderProtocol.reagent_output?(name),
+       do: name
+  end
+
   defp output_path(%{language: :javascript}, "dist/" <> rel) when rel != "", do: rel
   defp output_path(%{language: :javascript}, _name), do: nil
 
@@ -711,7 +721,7 @@ defmodule Locus.Builder do
   defp outputs(%{language: :rust, wasm: wasm}, stream, on_progress) do
     sent = Enum.reverse(stream.sent)
 
-    if Enum.any?(sent, &(&1.path == BuilderProtocol.component_wasm())),
+    if Enum.any?(sent, &(&1.path == BuilderProtocol.reagent_wasm())),
       do: {:ok, sent},
       else: refused_output(on_progress, :compiling, "cargo exited 0 without producing #{wasm}")
   end
