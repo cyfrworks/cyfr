@@ -3,14 +3,15 @@
 defmodule Sanctum.WebhookEntriesTest do
   # The two webhook entries above Sanctum: the ingress lookup a delivery's
   # slug makes before any caller is known, and the removal cascade's
-  # disable. Rows are written past `create/2`, which asks the component
-  # domain whether the target exists, and this suite has none.
+  # disable; and `create/2`'s checks of its own arguments, which it makes
+  # before it asks the component domain whether the target exists. Rows
+  # are written past `create/2`, since this suite has no component domain.
   use ExUnit.Case, async: false
 
   alias Sanctum.CipherAAD
   alias Sanctum.Webhook
 
-  @target "reagent:local.hook-target"
+  @target "r:local.hook-target"
 
   setup tags do
     Arca.Test.Sandbox.setup!(tags)
@@ -31,6 +32,7 @@ defmodule Sanctum.WebhookEntriesTest do
         name: name,
         slug: slug,
         target_ref: Keyword.get(opts, :target_ref, @target <> ":1.0.0"),
+        function: "api#on-push",
         secret_encrypted: Keyword.get(opts, :secret_encrypted, seal(ctx, name, secret)),
         athanor_id: ctx.athanor_id,
         profile_id: "prof_fixture",
@@ -82,6 +84,68 @@ defmodule Sanctum.WebhookEntriesTest do
           "CREATE TRIGGER refuse_disabling BEFORE UPDATE ON webhooks " <>
             "WHEN OLD.name = '#{name}' BEGIN SELECT RAISE(ABORT, 'refused'); END"
         )
+    end
+  end
+
+  describe "create/2's arguments, checked before anything is read" do
+    # The suite's component-facts port answers every fact unavailable, so
+    # a create that reached the target's read would refuse with that
+    # outage: each refusal here is made before it.
+    defp create(ctx, overrides) do
+      Webhook.create(
+        ctx,
+        Map.merge(
+          %{
+            name: "args",
+            target_ref: @target,
+            function: "api#on-push",
+            profile_id: "prof_fixture",
+            replay_protection: "none"
+          },
+          overrides
+        )
+      )
+    end
+
+    test "a template that names webhook is refused, and nothing is written", %{ctx: ctx} do
+      assert {:error, :delivery_param_in_template} =
+               create(ctx, %{args_template: %{"webhook" => %{"body" => "forged"}}})
+
+      assert {:error, :delivery_param_in_template} =
+               create(ctx, %{args_template: %{"webhook" => nil, "channel" => "alerts"}})
+
+      assert {:error, :not_found} =
+               Arca.WebhookStorage.get_by_name(Sanctum.Context.actor(ctx), "args")
+
+      # The same template without it goes on to the target's read.
+      assert {:error, message} = create(ctx, %{args_template: %{"channel" => "alerts"}})
+      assert message =~ "Cannot use target_ref"
+    end
+
+    test "a target that is not a reagent is refused", %{ctx: ctx} do
+      for target <- [
+            "t:local.hook-target",
+            "t:local.hook-target:1.0.0",
+            "agent:local.hook-target"
+          ] do
+        assert {:error, {:invalid_argument, message}} = create(ctx, %{target_ref: target})
+
+        assert message ==
+                 "Cannot use target_ref '#{target}': a webhook calls a reagent, " <>
+                   "whose reference begins with r:"
+      end
+
+      assert {:error, "Cannot use target_ref 'local.hook-target': " <> _} =
+               create(ctx, %{target_ref: "local.hook-target"})
+    end
+
+    test "a function that is not one canonical name is refused", %{ctx: ctx} do
+      for function <- ["", "api#", "api#on_push", "api#on push", nil] do
+        assert {:error,
+                {:invalid_argument, "function must name one function of the reagent" <> _}} =
+                 create(ctx, %{function: function}),
+               inspect(function)
+      end
     end
   end
 
@@ -190,7 +254,7 @@ defmodule Sanctum.WebhookEntriesTest do
          %{ctx: ctx, other: other} do
       pinned = hook!(ctx, "pinned")
       versionless = hook!(ctx, "versionless", target_ref: @target)
-      elsewhere = hook!(ctx, "elsewhere", target_ref: "reagent:local.other-target:1.0.0")
+      elsewhere = hook!(ctx, "elsewhere", target_ref: "r:local.other-target:1.0.0")
       theirs = hook!(other, "theirs")
 
       assert {:ok, %{disabled: disabled}} = Webhook.disable_for_component(ctx, @target)

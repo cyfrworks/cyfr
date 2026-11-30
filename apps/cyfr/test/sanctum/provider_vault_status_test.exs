@@ -92,7 +92,7 @@ defmodule Sanctum.ProviderVaultStatusTest do
     {:ok, profile} =
       Arca.Test.Writers.put_profile(%{
         athanor_id: ctx.athanor_id,
-        source_ref: "formula:local.status-consumer",
+        source_ref: "r:local.status-consumer",
         kind: "owner",
         label: "default",
         status: "active"
@@ -118,7 +118,7 @@ defmodule Sanctum.ProviderVaultStatusTest do
         [
           %{
             binding_key:
-              Prima.Authority.Blob.binding_key("formula:local.status-consumer", "@ingress", nil),
+              Prima.Authority.Blob.binding_key("r:local.status-consumer", "@ingress", nil),
             vault_entry_id: bound_view.id,
             binding_digest: digest
           }

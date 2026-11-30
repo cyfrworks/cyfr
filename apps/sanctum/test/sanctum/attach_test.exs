@@ -27,7 +27,7 @@ defmodule Sanctum.AttachTest do
 
   @secret "sk-attach-material"
   @rule %{in: "header", name: "x-api-key", template: "{value}"}
-  @source "catalyst:local.attach-chat"
+  @source "r:local.attach-chat"
   @destination %{"hosts" => ["api.example.com"], "methods" => ["GET", "POST"]}
   @share_destination %{
     "hosts" => ["api.example.com"],
@@ -419,7 +419,7 @@ defmodule Sanctum.AttachTest do
     test "a borrowed binding answers to the lender's row as well", %{ctx: ctx} do
       entry = entry!(ctx)
       {lender_vault, lender_facts} = bound!(ctx, entry, lifetime: %{lifetime_kind: "once"})
-      key = "reagent:local.borrower|#{@source}|default"
+      key = "r:local.borrower|#{@source}|default"
 
       {profile_id, consent_id} =
         head!(ctx, [%{binding_key: key, via_label: "default"}])

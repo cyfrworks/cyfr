@@ -135,8 +135,8 @@ defmodule Sanctum.Authority.SchemaFreezeTest do
 
     key = fn need, slot ->
       Blob.binding_key(
-        "formula:local.daily-report",
-        "catalyst:supabase.com.database|" <> need,
+        "r:local.daily-report",
+        "r:supabase.com.database|" <> need,
         slot
       )
     end
@@ -144,11 +144,11 @@ defmodule Sanctum.Authority.SchemaFreezeTest do
     assert blob == %Blob{
              canonical: "jcs-1",
              nodes: %{
-               "formula:local.daily-report" => %Node{
+               "r:local.daily-report" => %Node{
                  limits: limits.("15m", 30),
                  edges: %{
                    "@ingress" => %Edge{},
-                   "catalyst:supabase.com.database|source" => %Edge{
+                   "r:supabase.com.database|source" => %Edge{
                      vault: %{
                        entry_id: "vault-entry-my-supabase",
                        binding_digest: "sha256:bind-my-supabase",
@@ -170,7 +170,7 @@ defmodule Sanctum.Authority.SchemaFreezeTest do
                      tools: [],
                      tool_servers: []
                    },
-                   "catalyst:supabase.com.database|dest" => %Edge{
+                   "r:supabase.com.database|dest" => %Edge{
                      vault: %{
                        entry_id: "vault-entry-warehouse",
                        binding_digest: "sha256:bind-warehouse",
@@ -218,7 +218,7 @@ defmodule Sanctum.Authority.SchemaFreezeTest do
                      },
                      egress: egress.("warehouse.supabase.co")
                    },
-                   "catalyst:supabase.com.database|lent" => %Edge{
+                   "r:supabase.com.database|lent" => %Edge{
                      vault: %{
                        entry_id: "vault-entry-lent",
                        binding_digest: "sha256:bind-lent",
@@ -230,11 +230,11 @@ defmodule Sanctum.Authority.SchemaFreezeTest do
                        lender: %{
                          profile_id: "prof-supabase",
                          consent_id: "consent-supabase-3",
-                         binding_key: "catalyst:supabase.com.database|@ingress|default"
+                         binding_key: "r:supabase.com.database|@ingress|default"
                        }
                      }
                    },
-                   "catalyst:supabase.com.database|public" => %Edge{
+                   "r:supabase.com.database|public" => %Edge{
                      vault: %{
                        provided: %{
                          destination: destination.(["public.supabase.co"], paths: ["/rest/v1"]),
@@ -245,7 +245,7 @@ defmodule Sanctum.Authority.SchemaFreezeTest do
                    }
                  }
                },
-               "catalyst:supabase.com.database" => %Node{
+               "r:supabase.com.database" => %Node{
                  limits: limits.("30s", 10),
                  edges: %{}
                }
@@ -261,12 +261,12 @@ defmodule Sanctum.Authority.SchemaFreezeTest do
         %{
           profile_id: "prof-daily-report",
           consent_id: "consent-rev-2",
-          source_ref: "formula:local.daily-report",
+          source_ref: "r:local.daily-report",
           kind: :owner,
           invoke_mode: :open_inert,
           activation: %{
-            "formula:local.daily-report" => "sha256:act-f",
-            "catalyst:supabase.com.database" => "sha256:act-c"
+            "r:local.daily-report" => "sha256:act-f",
+            "r:supabase.com.database" => "sha256:act-c"
           }
         },
         blob,
@@ -276,7 +276,7 @@ defmodule Sanctum.Authority.SchemaFreezeTest do
     source_invoke =
       {:invoke,
        %{
-         reference: "catalyst:supabase.com.database",
+         reference: "r:supabase.com.database",
          need: "source",
          activation_digest: "sha256:act-c",
          declared_needs: ["source", "dest"]
@@ -290,7 +290,7 @@ defmodule Sanctum.Authority.SchemaFreezeTest do
     dest_invoke =
       {:invoke,
        %{
-         reference: "catalyst:supabase.com.database",
+         reference: "r:supabase.com.database",
          need: "dest",
          activation_digest: "sha256:act-c",
          declared_needs: ["source", "dest"]

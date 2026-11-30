@@ -295,7 +295,7 @@ defmodule Sanctum.Consent.ShapeDerivation do
   would report the wrong thing. A source whose own manifest does not
   decode is not an unresolvable world but a damaged row: its closure would
   resolve to the source alone, so it is refused as corrupt instead.
-  An outage reading the closure refuses as `{:unavailable, "Components"}`:
+  An outage reading the closure refuses as `{:unavailable, "The Compendium"}`:
   it establishes no dependency set from which a consent can be derived.
   """
   @spec dependency_releases(Sanctum.Context.t(), map(), String.t()) ::
@@ -315,7 +315,7 @@ defmodule Sanctum.Consent.ShapeDerivation do
           {:ok, graph}
 
         {:error, reason} when Components.is_outage(reason) ->
-          {:error, {:unavailable, "Components"}}
+          {:error, {:unavailable, "The Compendium"}}
 
         _unresolvable ->
           {:ok, %{}}
@@ -372,13 +372,12 @@ defmodule Sanctum.Consent.ShapeDerivation do
     end
   end
 
-  # A manifest's own `type` is the publisher's word, which the registry
-  # does not hold to the type the component was published as; the node's
-  # key is. A key that does not read as an agent's asks for no tool only
-  # an agent asks for (`Prima.Manifest.Caps.agent_only_tools/0`).
+  # The node's key says whether it is an agent's, never its manifest: a
+  # key that does not read as an agent's asks for no tool only an agent
+  # asks for (`Prima.Manifest.Caps.agent_only_tools/0`).
   defp agent_only(caps, source_ref) do
     case Prima.ComponentRef.parse(source_ref) do
-      {:ok, %Prima.ComponentRef{type: "agent"}} -> caps
+      {:ok, %Prima.ComponentRef{kind: "agent"}} -> caps
       _other -> %{caps | tools: caps.tools -- [@provider_search | @exact_only]}
     end
   end
@@ -393,17 +392,17 @@ defmodule Sanctum.Consent.ShapeDerivation do
       {:ok, row, manifest}
     else
       {:error, reason} when Components.is_outage(reason) ->
-        {:error, {:unavailable, "Components"}}
+        {:error, {:unavailable, "The Compendium"}}
 
       error ->
         error
     end
   end
 
-  defp row(ctx, ref, :latest), do: Components.get_latest(ctx, ref.name, ref.namespace, ref.type)
+  defp row(ctx, ref, :latest), do: Components.get_latest(ctx, ref.name, ref.namespace, ref.kind)
 
   defp row(ctx, ref, version),
-    do: Components.get_component(ctx, ref.name, version, ref.namespace, ref.type)
+    do: Components.get_component(ctx, ref.name, version, ref.namespace, ref.kind)
 
   @doc """
   Expand tool patterns against the registered tool catalog. Grants are
@@ -463,7 +462,7 @@ defmodule Sanctum.Consent.ShapeDerivation do
           "#{source_ref} declares the vault need \"#{need.name}\" without #{list}; " <>
             "a vault need names the #{list} it reads"}}
       else
-        _named_or_component_typed -> nil
+        _named_or_reagent_need -> nil
       end
     end)
   end

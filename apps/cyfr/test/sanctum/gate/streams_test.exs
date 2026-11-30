@@ -246,7 +246,7 @@ defmodule Sanctum.Gate.StreamsTest do
         id: "cmp_#{name}_#{System.unique_integer([:positive])}",
         name: name,
         version: "1.0.0",
-        component_type: "tincture",
+        kind: "t",
         description: name,
         tags: "[]",
         digest: digest,

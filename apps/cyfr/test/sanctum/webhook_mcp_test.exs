@@ -14,14 +14,14 @@ defmodule Sanctum.WebhookMCPTest do
     # Webhook create/update validates target_ref existence; register the
     # refs these tests point at.
     for name <- ["handler", "original", "updated"] do
-      Sanctum.Test.ComponentHelpers.register_test_component(name, "1.0.0", "formula", %{})
+      Sanctum.Test.ComponentHelpers.register_test_component(name, "1.0.0", "r", %{})
     end
 
     # A webhook binds a consented profile at create; seed one per target.
     ctx = Sanctum.TestContext.local()
 
     for name <- ["handler", "original", "updated"] do
-      Sanctum.Test.ConsentFixtures.bindable_profile(ctx, "f:local.#{name}",
+      Sanctum.Test.ConsentFixtures.bindable_profile(ctx, "r:local.#{name}",
         profile_id: "prof-#{name}"
       )
     end
@@ -64,7 +64,8 @@ defmodule Sanctum.WebhookMCPTest do
           "action" => "create",
           "name" => "github-push",
           "replay_protection" => "none",
-          "target_ref" => "f:local.handler",
+          "target_ref" => "r:local.handler",
+          "function" => "api#on-push",
           "profile_id" => "prof-handler"
         })
 
@@ -85,7 +86,8 @@ defmodule Sanctum.WebhookMCPTest do
           "action" => "create",
           "name" => "stripe",
           "replay_protection" => "none",
-          "target_ref" => "f:local.handler",
+          "target_ref" => "r:local.handler",
+          "function" => "api#on-push",
           "profile_id" => "prof-handler"
         })
 
@@ -104,7 +106,8 @@ defmodule Sanctum.WebhookMCPTest do
         "action" => "create",
         "name" => "dup",
         "replay_protection" => "none",
-        "target_ref" => "f:local.handler",
+        "target_ref" => "r:local.handler",
+        "function" => "api#on-push",
         "profile_id" => "prof-handler"
       })
 
@@ -113,7 +116,8 @@ defmodule Sanctum.WebhookMCPTest do
           "action" => "create",
           "name" => "dup",
           "replay_protection" => "none",
-          "target_ref" => "f:local.handler",
+          "target_ref" => "r:local.handler",
+          "function" => "api#on-push",
           "profile_id" => "prof-handler"
         })
 
@@ -122,18 +126,40 @@ defmodule Sanctum.WebhookMCPTest do
                Sanctum.Refusals.classify(reason)
     end
 
-    test "rejects reserved input_template key", %{ctx: ctx} do
-      {:error, msg} =
+    test "a template that names webhook is refused in its own sentence", %{ctx: ctx} do
+      {:error, refusal} =
         handle(ctx, %{
           "action" => "create",
           "name" => "reserved",
           "replay_protection" => "none",
-          "target_ref" => "f:local.handler",
+          "target_ref" => "r:local.handler",
+          "function" => "api#on-push",
           "profile_id" => "prof-handler",
-          "input_template" => %{"_webhook" => "no"}
+          "args_template" => %{"webhook" => "forged"}
         })
 
-      assert msg =~ "_webhook"
+      assert %Prima.Refusal{
+               class: :invalid_argument,
+               reason: :delivery_param_in_template,
+               message:
+                 "args_template must not name webhook: that parameter receives the delivery " <>
+                   "itself, never a template's value"
+             } = refusal
+
+      assert {:error, _not_found} = handle(ctx, %{"action" => "get", "name" => "reserved"})
+    end
+
+    test "a create without a function names what is missing", %{ctx: ctx} do
+      {:error, msg} =
+        handle(ctx, %{
+          "action" => "create",
+          "name" => "no-function",
+          "replay_protection" => "none",
+          "target_ref" => "r:local.handler",
+          "profile_id" => "prof-handler"
+        })
+
+      assert msg == "Missing required arguments: name, target_ref and function"
     end
 
     test "accepts custom signature_header and stores it lowercased", %{ctx: ctx} do
@@ -142,7 +168,8 @@ defmodule Sanctum.WebhookMCPTest do
           "action" => "create",
           "name" => "github-style",
           "replay_protection" => "none",
-          "target_ref" => "f:local.handler",
+          "target_ref" => "r:local.handler",
+          "function" => "api#on-push",
           "profile_id" => "prof-handler",
           "signature_header" => "X-Hub-Signature-256"
         })
@@ -157,7 +184,8 @@ defmodule Sanctum.WebhookMCPTest do
         "action" => "create",
         "name" => "g",
         "replay_protection" => "none",
-        "target_ref" => "f:local.handler",
+        "target_ref" => "r:local.handler",
+        "function" => "api#on-push",
         "profile_id" => "prof-handler"
       })
 
@@ -184,7 +212,8 @@ defmodule Sanctum.WebhookMCPTest do
           "action" => "create",
           "name" => "u",
           "replay_protection" => "none",
-          "target_ref" => "f:local.original",
+          "target_ref" => "r:local.original",
+          "function" => "api#on-push",
           "profile_id" => "prof-original"
         })
 
@@ -192,11 +221,11 @@ defmodule Sanctum.WebhookMCPTest do
                handle(ctx, %{
                  "action" => "update",
                  "name" => "u",
-                 "target_ref" => "f:local.updated"
+                 "target_ref" => "r:local.updated"
                })
 
       {:ok, hook} = handle(ctx, %{"action" => "get", "name" => "u"})
-      assert hook.target_ref == "f:local.updated"
+      assert hook.target_ref == "r:local.updated"
 
       # Same secret still verifies — rotate did NOT happen.
       {:ok, row} = Sanctum.Webhook.resolve_ingress(hook.slug)
@@ -216,7 +245,8 @@ defmodule Sanctum.WebhookMCPTest do
         "action" => "create",
         "name" => "x",
         "replay_protection" => "none",
-        "target_ref" => "f:local.handler",
+        "target_ref" => "r:local.handler",
+        "function" => "api#on-push",
         "profile_id" => "prof-handler"
       })
 
@@ -236,7 +266,8 @@ defmodule Sanctum.WebhookMCPTest do
         "action" => "create",
         "name" => "r",
         "replay_protection" => "none",
-        "target_ref" => "f:local.handler",
+        "target_ref" => "r:local.handler",
+        "function" => "api#on-push",
         "profile_id" => "prof-handler"
       })
 
@@ -265,7 +296,8 @@ defmodule Sanctum.WebhookMCPTest do
           "action" => "create",
           "name" => "rot",
           "replay_protection" => "none",
-          "target_ref" => "f:local.handler",
+          "target_ref" => "r:local.handler",
+          "function" => "api#on-push",
           "profile_id" => "prof-handler"
         })
 
@@ -319,7 +351,8 @@ defmodule Sanctum.WebhookMCPTest do
                  "action" => "create",
                  "name" => "unowned",
                  "replay_protection" => "none",
-                 "target_ref" => "f:local.handler",
+                 "target_ref" => "r:local.handler",
+                 "function" => "api#on-push",
                  "profile_id" => "prof-handler"
                })
 
@@ -333,7 +366,8 @@ defmodule Sanctum.WebhookMCPTest do
           "action" => "create",
           "name" => "kept",
           "replay_protection" => "none",
-          "target_ref" => "f:local.handler",
+          "target_ref" => "r:local.handler",
+          "function" => "api#on-push",
           "profile_id" => "prof-handler"
         })
 
@@ -355,7 +389,8 @@ defmodule Sanctum.WebhookMCPTest do
           "action" => "create",
           "name" => "held-unowned",
           "replay_protection" => "none",
-          "target_ref" => "f:local.handler",
+          "target_ref" => "r:local.handler",
+          "function" => "api#on-push",
           "profile_id" => "prof-handler"
         })
 
@@ -401,7 +436,8 @@ defmodule Sanctum.WebhookMCPTest do
           "action" => "create",
           "name" => "held",
           "replay_protection" => "none",
-          "target_ref" => "f:local.handler",
+          "target_ref" => "r:local.handler",
+          "function" => "api#on-push",
           "profile_id" => "prof-handler"
         })
 
@@ -449,14 +485,15 @@ defmodule Sanctum.WebhookMCPTest do
       "action" => "create",
       "name" => "refused-hook",
       "replay_protection" => "none",
-      "target_ref" => "f:local.handler",
+      "target_ref" => "r:local.handler",
+      "function" => "api#on-push",
       "profile_id" => "prof-handler"
     }
 
     @repoint %{
       "action" => "update",
       "name" => "bound-hook",
-      "target_ref" => "f:local.handler",
+      "target_ref" => "r:local.handler",
       "profile_id" => "prof-handler"
     }
 
@@ -512,7 +549,8 @@ defmodule Sanctum.WebhookMCPTest do
           "action" => "create",
           "name" => "bound-hook",
           "replay_protection" => "none",
-          "target_ref" => "f:local.handler",
+          "target_ref" => "r:local.handler",
+          "function" => "api#on-push",
           "profile_id" => "prof-handler"
         })
 

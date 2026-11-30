@@ -39,16 +39,21 @@ defmodule Sanctum.Providers.Webhook do
             Arg.new("target_ref", :string,
               required: true,
               description:
-                "Component reference to invoke on inbound delivery (e.g. 'f:local.handle-github-push')"
+                "The reagent a delivery calls, by its reference (e.g. 'r:alice.handle-github-push' or 'r:alice.handle-github-push:1.0.0')"
+            ),
+            Arg.new("function", :string,
+              required: true,
+              description:
+                "The reagent's function a delivery calls, by its name (e.g. 'api#on-push'). A function with a parameter named webhook receives the delivery there: its headers, body and metadata."
             ),
             Arg.new("profile_id", :string,
               required: true,
               description:
                 "Profile the webhook fires under (required on create). Deliveries run with this profile's consented authority; binding takes the consent authorization class, so an interactive session or a paired device is needed: no operation gives an API key the consent capability."
             ),
-            Arg.new("input_template", {:map, Arg.new(nil, :json)},
+            Arg.new("args_template", {:map, Arg.new(nil, :json)},
               description:
-                "JSON object merged into the invocation envelope. The reserved key '_webhook' is set by the controller and must not be present here. Max 16 KB."
+                "The function's arguments by parameter name, as a JSON object, passed on every delivery. It never names webhook, the parameter the delivery fills. Max 16 KB."
             ),
             Arg.new("signature_header", :string,
               description:
@@ -60,7 +65,7 @@ defmodule Sanctum.Providers.Webhook do
             ),
             Arg.new("idempotency_key_header", :string,
               description:
-                "HTTP header carrying a unique event id (e.g. 'x-github-delivery' for GitHub, the Stripe event id for Stripe). When set, repeat deliveries with the same id short-circuit to a 200 with status 'duplicate' for as long as the delivery record is retained (the retention scheduler's cadence; unbounded when retention is off), and deliveries MISSING the header are refused with 400. Left unset, a sender's own retries each run the bound component again. Empty string clears the field."
+                "HTTP header carrying a unique event id (e.g. 'x-github-delivery' for GitHub, the Stripe event id for Stripe). When set, repeat deliveries with the same id short-circuit to a 200 with status 'duplicate' for as long as the delivery record is retained (the retention scheduler's cadence; unbounded when retention is off), and deliveries MISSING the header are refused with 400. Left unset, a sender's own retries each run the bound reagent again. Empty string clears the field."
             ),
             Arg.new("replay_protection", :string,
               description:
@@ -109,15 +114,19 @@ defmodule Sanctum.Providers.Webhook do
             ),
             Arg.new("target_ref", :string,
               description:
-                "Component reference to invoke on inbound delivery (e.g. 'f:local.handle-github-push')"
+                "The reagent a delivery calls, by its reference (e.g. 'r:alice.handle-github-push' or 'r:alice.handle-github-push:1.0.0')"
+            ),
+            Arg.new("function", :string,
+              description:
+                "The reagent's function a delivery calls, by its name (e.g. 'api#on-push'). A function with a parameter named webhook receives the delivery there: its headers, body and metadata."
             ),
             Arg.new("profile_id", :string,
               description:
                 "Profile the webhook fires under (required on create). Deliveries run with this profile's consented authority; binding takes the consent authorization class, so an interactive session or a paired device is needed: no operation gives an API key the consent capability."
             ),
-            Arg.new("input_template", {:map, Arg.new(nil, :json)},
+            Arg.new("args_template", {:map, Arg.new(nil, :json)},
               description:
-                "JSON object merged into the invocation envelope. The reserved key '_webhook' is set by the controller and must not be present here. Max 16 KB."
+                "The function's arguments by parameter name, as a JSON object, passed on every delivery. It never names webhook, the parameter the delivery fills. Max 16 KB."
             ),
             Arg.new("signature_header", :string,
               description:
@@ -129,7 +138,7 @@ defmodule Sanctum.Providers.Webhook do
             ),
             Arg.new("idempotency_key_header", :string,
               description:
-                "HTTP header carrying a unique event id (e.g. 'x-github-delivery' for GitHub, the Stripe event id for Stripe). When set, repeat deliveries with the same id short-circuit to a 200 with status 'duplicate' for as long as the delivery record is retained (the retention scheduler's cadence; unbounded when retention is off), and deliveries MISSING the header are refused with 400. Left unset, a sender's own retries each run the bound component again. Empty string clears the field."
+                "HTTP header carrying a unique event id (e.g. 'x-github-delivery' for GitHub, the Stripe event id for Stripe). When set, repeat deliveries with the same id short-circuit to a 200 with status 'duplicate' for as long as the delivery record is retained (the retention scheduler's cadence; unbounded when retention is off), and deliveries MISSING the header are refused with 400. Left unset, a sender's own retries each run the bound reagent again. Empty string clears the field."
             ),
             Arg.new("replay_protection", :string,
               description:
@@ -195,7 +204,7 @@ defmodule Sanctum.Providers.Webhook do
         )
       ],
       description:
-        "Manage inbound webhooks — stable URLs that accept HMAC-SHA256-signed POSTs and dispatch to a target component. Secrets are returned plaintext exactly once on create/rotate.",
+        "Manage inbound webhooks — stable URLs that accept HMAC-SHA256-signed POSTs and call a function of a target reagent. Secrets are returned plaintext exactly once on create/rotate.",
       title: "Webhook Management"
     )
   end
@@ -227,9 +236,15 @@ defmodule Sanctum.Providers.Webhook do
 
   def handle(
         %Context{} = ctx,
-        %{"action" => "create", "name" => name, "target_ref" => target_ref} = args
+        %{
+          "action" => "create",
+          "name" => name,
+          "target_ref" => target_ref,
+          "function" => function
+        } =
+          args
       ) do
-    opts = build_webhook_opts(args, %{name: name, target_ref: target_ref})
+    opts = build_webhook_opts(args, %{name: name, target_ref: target_ref, function: function})
 
     case Sanctum.Webhook.create(ctx, opts) do
       {:ok, result} ->
@@ -239,20 +254,23 @@ defmodule Sanctum.Providers.Webhook do
       {:error, :already_exists} ->
         {:error, {:conflict, "Webhook already exists: #{name}"}}
 
-      {:error, :reserved_key} ->
-        {:error, "input_template must not contain reserved key '_webhook'"}
+      {:error, reason}
+      when reason in [
+             :delivery_param_in_template,
+             :args_template_too_large,
+             :invalid_args_template
+           ] ->
+        {:error, template_refusal(reason)}
 
-      {:error, :input_template_too_large} ->
-        {:error, "input_template exceeds 16 KB limit"}
-
-      {:error, :invalid_input_template} ->
-        {:error, "input_template is invalid"}
+      # A target or a function the webhook cannot call, in its sentence.
+      {:error, {:invalid_argument, message}} = refused when is_binary(message) ->
+        refused
 
       {:error, :replay_protection_required} ->
         {:error,
          "Name a timestamp_header or an idempotency_key_header, or pass " <>
            "replay_protection: \"none\" to accept replayed deliveries. Without one, a " <>
-           "signed body captured off the wire re-fires the bound component indefinitely."}
+           "signed body captured off the wire re-fires the bound reagent indefinitely."}
 
       {:error, reason} when is_binary(reason) ->
         {:error, reason}
@@ -286,7 +304,7 @@ defmodule Sanctum.Providers.Webhook do
   end
 
   def handle(_ctx, %{"action" => "create"}) do
-    {:error, "Missing required arguments: name and target_ref"}
+    {:error, "Missing required arguments: name, target_ref and function"}
   end
 
   def handle(%Context{} = ctx, %{"action" => "update", "name" => name} = args) do
@@ -302,16 +320,19 @@ defmodule Sanctum.Providers.Webhook do
 
       {:error, :no_fields} ->
         {:error,
-         "No mutable fields supplied. Allowed: target_ref, signature_header, input_template, description, rate_limit"}
+         "No mutable fields supplied. Allowed: target_ref, function, profile_id, signature_header, timestamp_header, idempotency_key_header, args_template, description, rate_limit"}
 
-      {:error, :reserved_key} ->
-        {:error, "input_template must not contain reserved key '_webhook'"}
+      {:error, reason}
+      when reason in [
+             :delivery_param_in_template,
+             :args_template_too_large,
+             :invalid_args_template
+           ] ->
+        {:error, template_refusal(reason)}
 
-      {:error, :input_template_too_large} ->
-        {:error, "input_template exceeds 16 KB limit"}
-
-      {:error, :invalid_input_template} ->
-        {:error, "input_template is invalid"}
+      # A target or a function the webhook cannot call, in its sentence.
+      {:error, {:invalid_argument, message}} = refused when is_binary(message) ->
+        refused
 
       {:error, %Prima.Refusal{}} = refused ->
         refused
@@ -410,6 +431,30 @@ defmodule Sanctum.Providers.Webhook do
 
   # --- helpers ---
 
+  # A template's refusals, each in its sentence.
+  defp template_refusal(:delivery_param_in_template),
+    do: %Prima.Refusal{
+      class: :invalid_argument,
+      reason: :delivery_param_in_template,
+      message:
+        "args_template must not name webhook: that parameter receives the delivery " <>
+          "itself, never a template's value"
+    }
+
+  defp template_refusal(:args_template_too_large),
+    do: %Prima.Refusal{
+      class: :invalid_argument,
+      reason: :args_template_too_large,
+      message: "args_template exceeds 16 KB limit"
+    }
+
+  defp template_refusal(:invalid_args_template),
+    do: %Prima.Refusal{
+      class: :invalid_argument,
+      reason: :invalid_args_template,
+      message: "args_template must be a JSON object of arguments by parameter name"
+    }
+
   # A re-enable's refusals, each in the sentence the person reads; the
   # confirmation's own answers pass as they are.
   defp reenable_refusal(:not_found),
@@ -452,8 +497,9 @@ defmodule Sanctum.Providers.Webhook do
     Enum.reduce(
       [
         {"target_ref", :target_ref},
+        {"function", :function},
         {"profile_id", :profile_id},
-        {"input_template", :input_template},
+        {"args_template", :args_template},
         {"signature_header", :signature_header},
         {"timestamp_header", :timestamp_header},
         {"idempotency_key_header", :idempotency_key_header},

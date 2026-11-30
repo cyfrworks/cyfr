@@ -250,12 +250,12 @@ defmodule Sanctum.ContextFocusTest do
     {:ok, _} =
       Arca.Test.Writers.record_start(%{
         id: b_exec,
-        reference: "formula:local.test:1.0.0",
+        reference: "r:local.test:1.0.0",
         user_id: "github|https://github.com|someone",
         athanor_id: b.id,
         started_at: DateTime.utc_now(),
         status: "running",
-        component_type: "formula"
+        function: "api#run"
       })
 
     b_ctx = ctx.("github|https://github.com|someone", b.id, false)

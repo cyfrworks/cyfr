@@ -65,7 +65,7 @@ defmodule Sanctum.Consent.TinctureGrant do
 
   defp pinned(reference) do
     case Prima.ComponentRef.parse(reference) do
-      {:ok, %{type: "tincture", version: version} = ref} when is_binary(version) -> {:ok, ref}
+      {:ok, %{kind: "t", version: version} = ref} when is_binary(version) -> {:ok, ref}
       _other -> {:error, {:refused, {:invalid_reference, reference}}}
     end
   end
@@ -105,7 +105,7 @@ defmodule Sanctum.Consent.TinctureGrant do
   end
 
   defp version_row(ctx, ref) do
-    case Components.get_component(ctx, ref.name, ref.version, ref.namespace, ref.type) do
+    case Components.get_component(ctx, ref.name, ref.version, ref.namespace, ref.kind) do
       {:ok, row} -> {:ok, row}
       {:error, reason} when Components.is_outage(reason) -> {:error, :unavailable}
       {:error, reason} -> {:error, {:refused, reason}}

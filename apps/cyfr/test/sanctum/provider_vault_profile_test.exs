@@ -68,13 +68,13 @@ defmodule Sanctum.ProviderVaultProfileTest do
     {:ok, plan} =
       Sanctum.Provider.handle("profile", ctx, %{
         "action" => "plan",
-        "ref" => "reagent:local.mcp-walk"
+        "ref" => "r:local.mcp-walk"
       })
 
     assert plan.expected_consent_revision == 0
 
     decisions = %{
-      "ref" => "reagent:local.mcp-walk",
+      "ref" => "r:local.mcp-walk",
       "bindings" => [
         %{
           "need" => "@ingress",
@@ -104,7 +104,7 @@ defmodule Sanctum.ProviderVaultProfileTest do
     {:ok, %{profiles: [profile]}} =
       Sanctum.Provider.handle("profile", ctx, %{
         "action" => "list",
-        "ref" => "reagent:local.mcp-walk"
+        "ref" => "r:local.mcp-walk"
       })
 
     assert profile.head_revision == 1
@@ -127,7 +127,7 @@ defmodule Sanctum.ProviderVaultProfileTest do
   @tag :capture_log
   test "profile.list says whether each head is present, missing, damaged or unavailable",
        %{ctx: ctx} do
-    ref = "reagent:local.list-heads"
+    ref = "r:local.list-heads"
 
     :ok =
       Sanctum.Test.ConsentFixtures.seed_head!(
@@ -180,7 +180,7 @@ defmodule Sanctum.ProviderVaultProfileTest do
   @tag :capture_log
   test "profile.list lists a profile row that does not decode as damaged, its head unread",
        %{ctx: ctx} do
-    ref = "reagent:local.list-damaged"
+    ref = "r:local.list-damaged"
 
     list = fn ->
       {:ok, %{profiles: profiles}} =
@@ -251,12 +251,12 @@ defmodule Sanctum.ProviderVaultProfileTest do
         type: "reagent"
       })
 
-    decisions = %{"ref" => "reagent:local.mcp-conflict"}
+    decisions = %{"ref" => "r:local.mcp-conflict"}
 
     {:ok, plan} =
       Sanctum.Provider.handle("profile", ctx, %{
         "action" => "plan",
-        "ref" => "reagent:local.mcp-conflict"
+        "ref" => "r:local.mcp-conflict"
       })
 
     {:ok, preview} =
@@ -424,7 +424,7 @@ defmodule Sanctum.ProviderVaultProfileTest do
     preview = fn bindings ->
       Sanctum.Provider.handle("profile", ctx, %{
         "action" => "preview",
-        "decisions" => %{"ref" => "reagent:local.mcp-keyed", "bindings" => bindings}
+        "decisions" => %{"ref" => "r:local.mcp-keyed", "bindings" => bindings}
       })
     end
 
@@ -481,7 +481,7 @@ defmodule Sanctum.ProviderVaultProfileTest do
     for {name, manifest} <- [
           {"mcp-shared", keyed},
           {"mcp-shared-app",
-           %{"dependencies" => %{"static" => [%{"ref" => "reagent:local.mcp-shared"}]}}}
+           %{"dependencies" => %{"static" => [%{"ref" => "r:local.mcp-shared"}]}}}
         ] do
       {:ok, _} =
         Compendium.Registry.publish_bytes(alice.ctx, @wasm, %{
@@ -505,7 +505,7 @@ defmodule Sanctum.ProviderVaultProfileTest do
 
     assert {:ok, %{rows: rows}} =
              preview.(alice.ctx, %{
-               "ref" => "reagent:local.mcp-shared",
+               "ref" => "r:local.mcp-shared",
                "bindings" => [%{"need" => "api_key", "share_id" => share.id}]
              })
 
@@ -513,8 +513,8 @@ defmodule Sanctum.ProviderVaultProfileTest do
 
     assert {:ok, %{rows: rows}} =
              preview.(alice.ctx, %{
-               "ref" => "reagent:local.mcp-shared-app",
-               "selections" => [%{"dep" => "reagent:local.mcp-shared", "share_id" => share.id}]
+               "ref" => "r:local.mcp-shared-app",
+               "selections" => [%{"dep" => "r:local.mcp-shared", "share_id" => share.id}]
              })
 
     assert source.(rows) == [{"Shared by Terry", "share"}]
@@ -533,7 +533,7 @@ defmodule Sanctum.ProviderVaultProfileTest do
 
     assert {:error, "share_not_offered: " <> why} =
              preview.(terry.ctx, %{
-               "ref" => "reagent:local.mcp-shared",
+               "ref" => "r:local.mcp-shared",
                "bindings" => [%{"need" => "api_key", "share_id" => share.id}]
              })
 
@@ -572,7 +572,7 @@ defmodule Sanctum.ProviderVaultProfileTest do
         manifest: keyed
       })
 
-    dep = "reagent:local.mcp-named-dep"
+    dep = "r:local.mcp-named-dep"
 
     {:ok, _} =
       Compendium.Registry.publish_bytes(ctx, @wasm, %{
@@ -588,7 +588,7 @@ defmodule Sanctum.ProviderVaultProfileTest do
           })
       })
 
-    ref = "reagent:local.mcp-named-app"
+    ref = "r:local.mcp-named-app"
 
     [default, work] =
       for name <- ["named-default", "named-work"] do
@@ -720,11 +720,11 @@ defmodule Sanctum.ProviderVaultProfileTest do
     {:ok, plan} =
       Sanctum.Provider.handle("profile", ctx, %{
         "action" => "plan",
-        "ref" => "reagent:local.mcp-locked"
+        "ref" => "r:local.mcp-locked"
       })
 
     decisions = %{
-      "ref" => "reagent:local.mcp-locked",
+      "ref" => "r:local.mcp-locked",
       "bindings" => [%{"need" => "@ingress", "entry_id" => entry.id}]
     }
 
@@ -762,7 +762,7 @@ defmodule Sanctum.ProviderVaultProfileTest do
     assert {:ok, %{profiles: []}} =
              Sanctum.Provider.handle("profile", ctx, %{
                "action" => "list",
-               "ref" => "reagent:local.mcp-locked"
+               "ref" => "r:local.mcp-locked"
              })
   end
 
@@ -771,7 +771,7 @@ defmodule Sanctum.ProviderVaultProfileTest do
   # default and its account "Work": the profile at revision 1, and the
   # entries a and c (openai.com), d and b (anthropic.com).
   defp granted_two_needs!(ctx, name) do
-    ref = "reagent:local.#{name}"
+    ref = "r:local.#{name}"
     attach = %{"in" => "header", "name" => "Authorization", "template" => "Bearer {value}"}
 
     {:ok, _} =

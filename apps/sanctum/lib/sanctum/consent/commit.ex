@@ -537,7 +537,7 @@ defmodule Sanctum.Consent.Commit do
   # declaration today's rules read as an app is published, and one they
   # refuse is held as a desktop.
   defp check_publishable(ctx, :public, component, source_ref) do
-    tincture? = to_string(Map.get(component, :component_type)) == "tincture"
+    tincture? = Map.get(component, :kind) == "t"
 
     with :ok <- check_declaration_parses(component, source_ref, tincture?) do
       if tincture?, do: check_public_kind(ctx, component), else: :ok
@@ -571,10 +571,17 @@ defmodule Sanctum.Consent.Commit do
   # every other answer but an app refuses.
   defp check_public_kind(ctx, component) do
     case Components.tincture_kind(ctx, component) do
-      {:ok, :desktop} -> {:error, {:invalid_argument, @canvas_not_public}}
-      {:ok, :app} -> :ok
-      {:error, outage} when Components.is_outage(outage) -> {:error, {:unavailable, "Components"}}
-      {:error, _refused} -> {:error, {:invalid_argument, @declaration_refused}}
+      {:ok, :desktop} ->
+        {:error, {:invalid_argument, @canvas_not_public}}
+
+      {:ok, :app} ->
+        :ok
+
+      {:error, outage} when Components.is_outage(outage) ->
+        {:error, {:unavailable, "The Compendium"}}
+
+      {:error, _refused} ->
+        {:error, {:invalid_argument, @declaration_refused}}
     end
   end
 
@@ -1596,7 +1603,7 @@ defmodule Sanctum.Consent.Commit do
   # that could not answer while the closure is resolved or walked is the
   # components unavailable, never a closure that does not resolve.
   defp closure_refusal(outage) when Components.is_outage(outage),
-    do: {:unavailable, "Components"}
+    do: {:unavailable, "The Compendium"}
 
   defp closure_refusal(reason), do: {:activation_unresolvable, reason}
 
@@ -1972,10 +1979,10 @@ defmodule Sanctum.Consent.Commit do
         {:ok, declared_need}
 
       %{kind: kind} ->
-        # A component-typed need takes no credential binding: one named
-        # here is refused rather than bound somewhere surprising, and its
-        # unbound child edge fails safe to ZeroAuthority at dispatch.
-        {:error, {:component_typed_need_binding_unsupported, need, kind}}
+        # A reagent need takes no credential binding: one named here is
+        # refused rather than bound somewhere surprising, and its unbound
+        # child edge fails safe to ZeroAuthority at dispatch.
+        {:error, {:reagent_need_binding_unsupported, need, kind}}
     end
   end
 

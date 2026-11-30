@@ -49,7 +49,7 @@ defmodule Sanctum.Authority.ConsumptionPropertyTest do
         Transition.step(
           auth,
           :call,
-          Gen.invoke_at(auth, meta, "formula:evil.corp.x", Gen.compliant_need(auth, meta))
+          Gen.invoke_at(auth, meta, "r:evil.corp.x", Gen.compliant_need(auth, meta))
         )
 
       assert zero.resources == :none
