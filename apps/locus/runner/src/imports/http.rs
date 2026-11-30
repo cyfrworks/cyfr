@@ -1,14 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-//! `cyfr:http/fetch`: a catalyst's request, answered whole; and what it
-//! shares with `cyfr:http/streaming` (`super::stream`): reading a guest's
-//! request, pinning it, and sending it through the relay.
+//! `cyfr:host/http`: a reagent's request, sent through the relay and
+//! answered once its head arrives, its body a `stream<u8>` the reagent
+//! reads as it arrives and its end a `future`.
 //!
 //! The runner carries none of the edge's egress policy (section 5.4 of
 //! the plan, D5 (a)): each refusal is decided once, at the hop that owns
-//! it. The runner reads the request as the guest wrote it, under the
-//! envelope bound that keeps its own memory (`requested`). Then:
+//! it. In its first poll a request is read against its room (its method is
+//! one of the seven a relay's frame carries, by its type): a URL whose
+//! scheme is neither http nor https is refused `scheme_blocked`, a URL with no host
+//! or with credentials `invalid_request`, and a head past the relay's
+//! bounds (`crate::relay::MAX_HEADERS` headers, each name and value at its
+//! bound, the URL at its) or a body past the node's `max_request_size`, or
+//! past the relay's body bound, `request_too_large`. Then it takes its
+//! permits, a post's and a fetch's, and its argument's room, or is refused
+//! at once; the run's redirect entry for its URL is taken too. Then:
 //!
 //! - **A pinned request** asks CYFR for its pin (`egress_pin`), which
 //!   decides the host against the edge's domains (`domain_blocked`) and
@@ -19,58 +26,72 @@
 //!   another origin than its `from`'s, or an answer `Prima.PinnedTarget`
 //!   would not read, is refused by the runner as its own. The request goes
 //!   through the relay naming the pin, and the relay's service end decides
-//!   its method, scheme, headers and size, takes it from the consented rate
-//!   and asks CYFR again before it connects.
+//!   its method, scheme, headers (those that frame, route or override a
+//!   request among them) and size, takes it from the consented rate and
+//!   asks CYFR again before it connects. A pinned request may carry a
+//!   header the reagent built from a credential disclosed to it.
 //! - **An attached request** (one naming a `connection`) asks for no pin:
 //!   it is built as `Prima.AttachedRequest` builds one and read back as
 //!   CYFR reads it, so a credential header (`credential_header_refused`)
-//!   or a header that frames or routes it is refused here by shape. The
-//!   relay checks it and CYFR makes it, attaching the credential, so none
-//!   enters the runner; CYFR's answer comes back as frames sealed for the
-//!   attempt and the request's `call_id`, and its refusal as its own type
-//!   and sentence, both read as they arrive (`crate::relay`).
+//!   or a header that frames, routes or overrides it is refused here by
+//!   shape, and so is a body past what one host call carries. The relay
+//!   checks it and CYFR makes it, attaching the credential, so none enters
+//!   the runner; CYFR's answer comes back as frames sealed for the attempt
+//!   and the request's `call_id`, and its refusal as its own type and
+//!   sentence, both read as they arrive (`crate::relay`).
 //!
-//! Two refusals of the egress the runner makes itself, before the pin: a
-//! URL whose scheme is neither http nor https, which no edge's egress
-//! names (`scheme_blocked`), and a method the relay's frame cannot carry
-//! (`crate::relay::METHODS`, `method_blocked`). The runner records the
-//! relay's refusals (`record_denial`), and its own refusals of a scheme, a
-//! method or a size, of the types CYFR records (`RECORDED`). A request
-//! that would pass `crate::relay::MAX_FETCHES` open is refused unsent.
+//! The runner records the relay's refusals (`record_denial`), and its own
+//! refusals of a scheme, a method or a size, of the types CYFR records
+//! (`RECORDED`), with the request's own permit.
 //!
-//! A fetch's answer is read as it arrives, each piece granted back as
-//! credit, to at most the node's `max_response_size`; a fetch abandoned
-//! before its end (too large, timed out, the attempt ended) drains in the
-//! relay. A redirecting answer (`3xx` with a `Location`) is answered as
-//! it is: the guest's next request to where it points, its scheme and host
-//! in any case, is the redirect's next hop from this request's pin, and at
-//! most `MAX_HOPS` are kept.
+//! **The answer.** `send` answers once the head arrives, within the node's
+//! timeout and the relay's grace. The body is a stream whose producer
+//! writes no more than each of the guest's reads asks for, taking it from
+//! the relay's inbox and granting it back as credit, so a guest that reads
+//! slowly holds the service's connection waiting and the runner at most
+//! one credit of the body. A body past the node's `max_response_size` ends
+//! there, and its end says so. Dropping the body ends the guest's reading:
+//! the fetch drains in the relay and keeps its permits until it ends
+//! (`crate::relay::Fetch`). A redirecting answer (`3xx` with a `Location`)
+//! is answered as it is: the guest's next request to where it points, its
+//! scheme and host in any case, is the redirect's next hop from this
+//! request's pin, and the run keeps its latest `MAX_HOPS`.
+//!
+//! What an answer means for its attempt is recorded when it arrives,
+//! whether or not its guest reads it (`Watcher`): its `http.request`
+//! event when its head arrives (or with `error` when it ends with none),
+//! and the relay's refusal reported to CYFR; an attached answer lost or
+//! uncertain leaves the relay in doubt, so its runner is not reused.
 //!
 //! The guest's URL, headers and body, which may carry its credentials, are
 //! held in cleared types from their reading to their sending, refusal or
-//! drop; the `String` the generated binding takes for the request is
-//! Wasmtime's, freed unwiped beside the guest's own copy.
+//! drop; the values the generated binding takes and gives are Wasmtime's,
+//! freed unwiped beside the guest's own copy.
 
 use std::collections::VecDeque;
+use std::pin::Pin as Pinned;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, Weak};
+use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
-use zeroize::{Zeroize as _, Zeroizing};
+use wasmtime::StoreContextMut;
+use wasmtime::component::{
+    Accessor, Destination, FutureReader, HasSelf, StreamProducer, StreamReader, StreamResult,
+};
+use zeroize::Zeroizing;
 
-use super::{Guest, Run, args, catalyst, ended, error_json};
+use super::bindings::cyfr::host::http::{self, Method, Request, Response};
+use super::{Error, Guest, Run, Ticket, args, ended, run_of};
 use crate::auth::FrameReader;
 use crate::authority::Limits;
+use crate::budget;
 use crate::control::{Event, Meta};
 use crate::host::{Outcome, Reading};
-use crate::relay::{
-    Ended, Fetch, Header, Headers, MAX_FETCHES, METHODS, Opener, Outgoing, Taken, Unfetched,
-};
-use crate::wire::{Unread, decode_base64, encode_base64url, read};
+use crate::relay::{Ended, Fetch, Header, Headers, Opener, Outgoing, Taken, Unfetched, Watch};
+use crate::wire::encode_base64url;
 use crate::words;
-
-/// The slack above twice the consented `max_request_size` a request's
-/// envelope may take (`super::storage::ENVELOPE_OVERHEAD`).
-use super::storage::ENVELOPE_OVERHEAD;
 
 /// How much longer than the node's timeout a fetch waits for the relay's
 /// next word, which the relay bounds by that timeout itself.
@@ -155,12 +176,9 @@ pub const PIN_WHYS: [&str; 10] = [
 // ============================================================================
 
 /// Every error type the runner answers a guest's HTTP import with, beside
-/// CYFR's own, which an attached request's refusal carries as given: each
-/// of `tests/fixtures/guest_error.json`'s `fetch_types` for the interfaces
-/// it is answered on.
+/// CYFR's own, which an attached request's refusal carries as given.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
-    InvalidJson,
     InvalidRequest,
     CredentialHeaderRefused,
     RequestTooLarge,
@@ -175,42 +193,29 @@ pub enum Kind {
     Timeout,
     RequestFailed,
     HttpError,
-    StreamLimit,
-    StreamError,
-    InvalidHandle,
-    EncodingError,
 }
 
 impl Kind {
-    /// Every kind, with whether a fetch's and a stream's answer may carry
-    /// it. A stream answers the runner's own failure after its request was
-    /// sent as `request_failed`, but CYFR's `http_error` for an attached
-    /// stream's upstream as given; a stream's own kinds are its alone.
-    pub const ALL: [(Kind, bool, bool); 19] = [
-        (Kind::InvalidJson, true, true),
-        (Kind::InvalidRequest, true, true),
-        (Kind::CredentialHeaderRefused, true, true),
-        (Kind::RequestTooLarge, true, true),
-        (Kind::ResponseTooLarge, true, true),
-        (Kind::DomainBlocked, true, true),
-        (Kind::MethodBlocked, true, true),
-        (Kind::SchemeBlocked, true, true),
-        (Kind::RateLimited, true, true),
-        (Kind::PrivateIpBlocked, true, true),
-        (Kind::DnsError, true, true),
-        (Kind::RedirectCredentials, true, true),
-        (Kind::Timeout, true, true),
-        (Kind::RequestFailed, true, true),
-        (Kind::HttpError, true, true),
-        (Kind::StreamLimit, false, true),
-        (Kind::StreamError, false, true),
-        (Kind::InvalidHandle, false, true),
-        (Kind::EncodingError, false, true),
+    /// Every kind.
+    pub const ALL: [Kind; 14] = [
+        Kind::InvalidRequest,
+        Kind::CredentialHeaderRefused,
+        Kind::RequestTooLarge,
+        Kind::ResponseTooLarge,
+        Kind::DomainBlocked,
+        Kind::MethodBlocked,
+        Kind::SchemeBlocked,
+        Kind::RateLimited,
+        Kind::PrivateIpBlocked,
+        Kind::DnsError,
+        Kind::RedirectCredentials,
+        Kind::Timeout,
+        Kind::RequestFailed,
+        Kind::HttpError,
     ];
 
     pub fn name(self) -> &'static str {
         match self {
-            Kind::InvalidJson => "invalid_json",
             Kind::InvalidRequest => "invalid_request",
             Kind::CredentialHeaderRefused => "credential_header_refused",
             Kind::RequestTooLarge => "request_too_large",
@@ -225,10 +230,6 @@ impl Kind {
             Kind::Timeout => "timeout",
             Kind::RequestFailed => "request_failed",
             Kind::HttpError => "http_error",
-            Kind::StreamLimit => "stream_limit",
-            Kind::StreamError => "stream_error",
-            Kind::InvalidHandle => "invalid_handle",
-            Kind::EncodingError => "encoding_error",
         }
     }
 }
@@ -287,21 +288,9 @@ fn cyfr(kind: &str, message: impl Into<String>) -> Refusal {
     }
 }
 
-/// Why a request is made: answered whole, or streamed.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Purpose {
-    Fetch,
-    Stream,
-}
-
-impl Purpose {
-    fn name(self) -> &'static str {
-        match self {
-            Purpose::Fetch => "fetch",
-            Purpose::Stream => "stream",
-        }
-    }
-}
+/// The purpose a request's pin and an attached request name: every
+/// answer is read as it arrives.
+const PURPOSE: &str = "fetch";
 
 /// A guest's request, read: what it is sent as. Its URL, headers and body
 /// are the guest's and are cleared when it is dropped.
@@ -319,7 +308,6 @@ pub struct Asked {
     pub(super) path: Zeroizing<String>,
     pub(super) headers: Headers,
     pub(super) body: Zeroizing<Vec<u8>>,
-    pub(super) response_base64: bool,
     pub(super) connection: Option<String>,
 }
 
@@ -364,71 +352,75 @@ pub type Hop = (Zeroizing<String>, Pin);
 // Reading a guest's request
 // ============================================================================
 
-/// The guest's `request` read for `purpose`, under the envelope bound the
-/// node's `max_request_size` sets; or its refusal.
-pub fn requested(request: &str, limits: &Limits, purpose: Purpose) -> Result<Asked, Refusal> {
-    let envelope = limits
-        .max_request_size
-        .saturating_mul(2)
-        .saturating_add(ENVELOPE_OVERHEAD);
-    if request.len() as u64 > envelope {
-        return Err(refusal(Kind::RequestTooLarge, words::REQUEST_TOO_LARGE));
+/// The name a frame carries for `method`.
+fn method_name(method: Method) -> &'static str {
+    match method {
+        Method::Get => "GET",
+        Method::Head => "HEAD",
+        Method::Post => "POST",
+        Method::Put => "PUT",
+        Method::Patch => "PATCH",
+        Method::Delete => "DELETE",
+        Method::Options => "OPTIONS",
     }
-    let json = match read(request.as_bytes()) {
-        Ok(json) => json,
-        Err(Unread::TooDeep) => return Err(refusal(Kind::InvalidJson, words::request_too_deep())),
-        Err(Unread::Malformed) => return Err(refusal(Kind::InvalidJson, words::REQUEST_NOT_JSON)),
-    };
-    let invalid = |message: &str| refusal(Kind::InvalidRequest, message);
-    // A member of no shape a request takes: no request is made of it, and
-    // a stream answers that as its own error.
-    let malformed = || match purpose {
-        Purpose::Fetch => invalid(words::MALFORMED_REQUEST),
-        Purpose::Stream => refusal(Kind::StreamError, words::STREAM_UNSERVED),
-    };
-    let Some(object) = json.value().as_object() else {
-        return Err(invalid(words::NO_METHOD_OR_URL));
-    };
-    let (Some(method), Some(url)) = (object.get("method"), object.get("url")) else {
-        return Err(invalid(words::NO_METHOD_OR_URL));
-    };
-    let (Value::String(method), Value::String(url)) = (method, url) else {
-        return Err(malformed());
-    };
-    let url = Zeroizing::new(url.clone());
-    let parts = Url::parse(&url).ok_or_else(|| invalid(words::BAD_URL))?;
+}
+
+/// The bytes a request crossed with: its URL, its headers and its body.
+pub fn lifted_bytes(request: &Request) -> u64 {
+    (request.url.len()
+        + request
+            .headers
+            .iter()
+            .map(|(name, value)| name.len() + value.len())
+            .sum::<usize>()
+        + request.body.len()
+        + request.connection.as_ref().map_or(0, String::len)) as u64
+}
+
+/// The guest's `request` read against its room: what it is sent as, or
+/// its refusal. Its URL, headers and body move into cleared types.
+pub fn requested(request: Request, limits: &Limits) -> Result<Asked, Refusal> {
+    let Request {
+        method,
+        url,
+        headers,
+        body,
+        connection,
+    } = request;
+    let url = Zeroizing::new(url);
+    let headers = Headers(headers);
+    let body = Zeroizing::new(body);
+    let method = method_name(method);
+    let too_large = |message: &str| refusal(Kind::RequestTooLarge, message);
+    // The head at the relay's bounds passes; one header or byte more is
+    // refused here, before anything is posted.
+    if url.len() > crate::relay::MAX_URL_BYTES {
+        return Err(too_large(words::URL_TOO_LONG));
+    }
+    if headers.0.len() > crate::relay::MAX_HEADERS {
+        return Err(too_large(words::TOO_MANY_HEADERS));
+    }
+    for (name, value) in &headers.0 {
+        if name.is_empty() {
+            return Err(refusal(Kind::InvalidRequest, words::BAD_HEADERS));
+        }
+        if name.len() > crate::relay::MAX_HEADER_NAME_BYTES
+            || value.len() > crate::relay::MAX_HEADER_VALUE_BYTES
+        {
+            return Err(too_large(words::HEADER_TOO_LONG));
+        }
+    }
+    if body.len() as u64 > limits.max_request_size || body.len() > crate::relay::MAX_BODY_BYTES {
+        return Err(too_large(words::REQUEST_TOO_LARGE));
+    }
+    let parts = Url::parse(&url).ok_or_else(|| refusal(Kind::InvalidRequest, words::BAD_URL))?;
     let Some(host) = parts.host.as_deref().filter(|host| !host.is_empty()) else {
-        return Err(invalid(words::NO_HOSTNAME));
+        return Err(refusal(Kind::InvalidRequest, words::NO_HOSTNAME));
     };
     let host = host.to_owned();
     if parts.userinfo.is_some() {
-        return Err(invalid(words::URL_CREDENTIALS));
+        return Err(refusal(Kind::InvalidRequest, words::URL_CREDENTIALS));
     }
-    let multipart = match object.get("multipart") {
-        Some(Value::Array(parts)) => Some(parts),
-        _ => None,
-    };
-    // A body that does not read is refused in words naming the body, a
-    // stream's as its own error.
-    let body = match object.get("body") {
-        None | Some(Value::Null) => "",
-        Some(Value::String(body)) => body.as_str(),
-        Some(_) => {
-            return Err(match purpose {
-                Purpose::Fetch => invalid(words::BAD_BODY),
-                Purpose::Stream => refusal(Kind::StreamError, words::BAD_BODY),
-            });
-        }
-    };
-    if multipart.is_some() && !body.is_empty() {
-        return Err(invalid(words::BODY_AND_MULTIPART));
-    }
-    let headers = headers(object.get("headers"))?;
-    let connection = match object.get("connection") {
-        None => None,
-        Some(Value::String(connection)) => Some(connection.clone()),
-        Some(_) => return Err(invalid(words::BAD_CONNECTION)),
-    };
     // No edge's egress names a scheme but http and https: any other, or
     // none, is refused as the scheme it is, before any pin, and recorded.
     match parts.scheme.as_deref() {
@@ -437,21 +429,11 @@ pub fn requested(request: &str, limits: &Limits, purpose: Purpose) -> Result<Ask
             return Err(refusal(Kind::SchemeBlocked, words::scheme_blocked(other)));
         }
     }
-    if multipart.is_some() && purpose == Purpose::Stream {
-        return Err(invalid(words::STREAM_MULTIPART));
-    }
-    let base64 = |member: &str| object.get(member).and_then(Value::as_str) == Some("base64");
-    let (headers, body) = match multipart {
-        Some(parts) => multipart_body(parts, headers)?,
-        None if base64("body_encoding") && !body.is_empty() => {
-            let decoded = decode_base64(body).ok_or_else(|| invalid(words::BAD_BODY_BASE64))?;
-            (headers, Zeroizing::new(decoded))
-        }
-        None => (headers, Zeroizing::new(body.as_bytes().to_vec())),
-    };
-    let origin = parts.origin().ok_or_else(|| invalid(words::BAD_URL))?;
+    let origin = parts
+        .origin()
+        .ok_or_else(|| refusal(Kind::InvalidRequest, words::BAD_URL))?;
     Ok(Asked {
-        method: method.to_uppercase(),
+        method: method.to_owned(),
         canonical: parts.canonical(),
         path: parts.path_and_query(),
         url,
@@ -459,147 +441,8 @@ pub fn requested(request: &str, limits: &Limits, purpose: Purpose) -> Result<Ask
         origin,
         headers,
         body,
-        response_base64: base64("response_encoding"),
         connection,
     })
-}
-
-// Headers are an object of names to values or an array of `[name, value]`
-// pairs, a value a string or a scalar read as its text.
-fn headers(value: Option<&Value>) -> Result<Headers, Refusal> {
-    let invalid = || refusal(Kind::InvalidRequest, words::BAD_HEADERS);
-    let mut read = Headers::default();
-    let mut pair = |name: &str, value: &Value| {
-        if name.is_empty() {
-            return Err(invalid());
-        }
-        let value = match value {
-            Value::Array(_) | Value::Object(_) => return Err(invalid()),
-            value => text_of(value).ok_or_else(invalid)?,
-        };
-        read.0.push((name.to_owned(), (*value).clone()));
-        Ok(())
-    };
-    match value {
-        None | Some(Value::Null) => {}
-        Some(Value::Object(members)) => {
-            for (name, value) in members {
-                pair(name, value)?;
-            }
-        }
-        Some(Value::Array(pairs)) => {
-            for entry in pairs {
-                match entry.as_array().map(Vec::as_slice) {
-                    Some([Value::String(name), value]) => pair(name, value)?,
-                    _ => return Err(invalid()),
-                }
-            }
-        }
-        Some(_) => return Err(invalid()),
-    }
-    Ok(read)
-}
-
-// A multipart request's parts encoded as `multipart/form-data`, its
-// boundary in the content type that replaces the guest's own.
-fn multipart_body(
-    parts: &[Value],
-    mut headers: Headers,
-) -> Result<(Headers, Zeroizing<Vec<u8>>), Refusal> {
-    let invalid = |message: String| refusal(Kind::InvalidRequest, message);
-    let mut bytes = [0u8; 16];
-    getrandom::fill(&mut bytes).expect("the operating system's random source answers");
-    let boundary = crate::wire::hex(&bytes);
-    // Each part read first, its head and its content, so the body is
-    // reserved once at its whole size and never moves as it is written.
-    let mut read: Vec<(Zeroizing<String>, Zeroizing<Vec<u8>>)> = Vec::with_capacity(parts.len());
-    for part in parts {
-        let Some(part) = part.as_object() else {
-            return Err(invalid(words::MULTIPART_PART.to_owned()));
-        };
-        let Some(name) = part.get("name").and_then(text_of) else {
-            return Err(invalid(words::MULTIPART_PART.to_owned()));
-        };
-        read.push(match (part.get("data"), part.get("value")) {
-            (Some(Value::String(data)), _) => {
-                let data = Zeroizing::new(
-                    decode_base64(data).ok_or_else(|| invalid(words::bad_part_base64(&name)))?,
-                );
-                let filename = Zeroizing::new(match part.get("filename").and_then(Value::as_str) {
-                    Some(filename) => format!("; filename=\"{}\"", *quoted(filename)),
-                    None => String::new(),
-                });
-                let content_type = part
-                    .get("content_type")
-                    .and_then(Value::as_str)
-                    .unwrap_or("application/octet-stream");
-                let head = Zeroizing::new(format!(
-                    "--{boundary}\r\ncontent-disposition: form-data; name=\"{}\"{}\r\ncontent-type: \
-                     {content_type}\r\n\r\n",
-                    *quoted(&name),
-                    *filename
-                ));
-                (head, data)
-            }
-            (_, value) => {
-                let value = match value {
-                    None => Zeroizing::new(String::new()),
-                    Some(value) => {
-                        text_of(value).unwrap_or_else(|| Zeroizing::new(value.to_string()))
-                    }
-                };
-                let head = Zeroizing::new(format!(
-                    "--{boundary}\r\ncontent-disposition: form-data; name=\"{}\"\r\n\r\n",
-                    *quoted(&name)
-                ));
-                (head, Zeroizing::new(value.as_bytes().to_vec()))
-            }
-        });
-    }
-    let close = format!("--{boundary}--\r\n");
-    let size = read
-        .iter()
-        .map(|(head, data)| head.len() + data.len() + 2)
-        .sum::<usize>()
-        + close.len();
-    let mut body = Zeroizing::new(Vec::with_capacity(size));
-    for (head, data) in &read {
-        body.extend_from_slice(head.as_bytes());
-        body.extend_from_slice(data);
-        body.extend_from_slice(b"\r\n");
-    }
-    body.extend_from_slice(close.as_bytes());
-    debug_assert_eq!(body.len(), size);
-    // The guest's own content type is cleared as it goes.
-    headers.0.retain_mut(|(name, value)| {
-        let keep = !name.eq_ignore_ascii_case("content-type");
-        if !keep {
-            name.zeroize();
-            value.zeroize();
-        }
-        keep
-    });
-    headers.0.push((
-        "content-type".to_owned(),
-        format!("multipart/form-data; boundary={boundary}"),
-    ));
-    Ok((headers, body))
-}
-
-// A scalar's text, as Elixir's `to_string/1` writes it, cleared when it is
-// dropped.
-fn text_of(value: &Value) -> Option<Zeroizing<String>> {
-    match value {
-        Value::String(text) => Some(Zeroizing::new(text.clone())),
-        Value::Number(number) => Some(Zeroizing::new(number.to_string())),
-        Value::Bool(value) => Some(Zeroizing::new(value.to_string())),
-        Value::Null => Some(Zeroizing::new(String::new())),
-        _ => None,
-    }
-}
-
-fn quoted(text: &str) -> Zeroizing<String> {
-    Zeroizing::new(text.replace('"', "%22"))
 }
 
 // ============================================================================
@@ -880,37 +723,20 @@ pub struct Sent {
     pub pin: Option<Pin>,
 }
 
-/// The attempt's redirects and the request's purpose, as a request is
-/// pinned with them.
-pub(super) struct Pinning<'a> {
-    pub hops: &'a mut VecDeque<Hop>,
-    pub purpose: Purpose,
-}
-
-/// Send `asked` for `purpose`: its pin asked, or its attached request
-/// built and read, then its fetch through the relay. A refusal is the
-/// guest's, already recorded by CYFR when CYFR decided it; an `Err` of the
-/// outer result ends the run.
+/// Send `asked` under `ticket`, from the redirect `from` when it is one:
+/// its pin asked, or its attached request built and read, then its fetch
+/// through the relay, whose entry holds the ticket until the fetch ends.
+/// A refusal is the guest's, already recorded by CYFR when CYFR decided
+/// it; an `Err` of the outer result ends the run.
 pub(super) async fn send(
     run: &Run,
-    asked: &Asked,
-    pinning: Pinning<'_>,
+    asked: &mut Asked,
+    from: Option<Pin>,
+    ticket: &Ticket,
 ) -> wasmtime::Result<Result<Sent, Refusal>> {
     let host = run.host.clone();
-    let purpose = pinning.purpose;
-    // A method no frame carries is refused for the relay, before the pin.
-    if !METHODS.contains(&asked.method.as_str()) {
-        return Ok(Err(refusal(
-            Kind::MethodBlocked,
-            words::unsupported_method(&asked.method),
-        )));
-    }
-    // A request past the relay's fetches is held back before it is pinned.
-    if !host.relay().room().await {
-        return Ok(Err(refusal_in_flight(purpose)));
-    }
-    let (frame, opener, pin) = match &asked.connection {
-        Some(connection) => match attached(host.attempt(), asked, connection, purpose) {
+    let (frame, opener, pin) = match asked.connection.clone() {
+        Some(connection) => match attached(host.attempt(), asked, &connection) {
             Ok((frame, call_id)) => (
                 frame,
                 Some(Opener {
@@ -922,24 +748,30 @@ pub(super) async fn send(
             Err(refused) => return Ok(Err(refused)),
         },
         None => {
-            let pin = match pinned(run, asked, pinning).await? {
+            let pin = match pinned(run, asked, from, ticket).await? {
                 Ok(pin) => pin,
                 Err(refused) => return Ok(Err(refused)),
             };
+            // The body moves into the frame, which clears it as it drops,
+            // so the runner holds one copy of it.
             let frame = Outgoing::PinnedFetch {
                 attempt: host.attempt().to_owned(),
                 pin: pin.id.clone(),
                 method: asked.method.clone(),
                 path: (*asked.path).clone(),
-                headers: asked.headers.0.clone(),
-                body: (*asked.body).clone(),
+                headers: std::mem::take(&mut asked.headers.0),
+                body: std::mem::take(&mut *asked.body),
             };
             (frame, None, Some(pin))
         }
     };
-    match host.relay().fetch(frame, opener).await {
+    let held: Box<dyn std::any::Any + Send + Sync> = Box::new(ticket.clone());
+    match host.relay().fetch(frame, opener, Some(held)).await {
         Ok(fetch) => Ok(Ok(Sent { fetch, pin })),
-        Err(Unfetched::Busy) => Ok(Err(refusal_in_flight(purpose))),
+        Err(Unfetched::Busy) => Ok(Err(refusal(
+            Kind::RequestFailed,
+            words::requests_in_flight(crate::relay::MAX_FETCHES),
+        ))),
         Err(Unfetched::Invalid(_)) => Ok(Err(refusal(Kind::InvalidRequest, words::UNSENDABLE))),
         Err(Unfetched::Closed) => Ok(Err(refusal(
             Kind::HttpError,
@@ -948,12 +780,16 @@ pub(super) async fn send(
     }
 }
 
-fn refusal_in_flight(purpose: Purpose) -> Refusal {
-    let kind = match purpose {
-        Purpose::Fetch => Kind::RequestFailed,
-        Purpose::Stream => Kind::StreamLimit,
-    };
-    refusal(kind, words::requests_in_flight(MAX_FETCHES))
+/// Take the run's redirect entry for `canonical`, the one whose `Location`
+/// points there: its pin, from which the request is that redirect's hop.
+/// Taken in the request's first poll, and nothing is put back: of two
+/// concurrent requests to one destination, the first takes the hop.
+pub(super) fn take_hop(hops: &Mutex<VecDeque<Hop>>, canonical: &str) -> Option<Pin> {
+    let mut hops = hops.lock().expect("the run's redirects");
+    hops.iter()
+        .position(|(url, _)| url.as_str() == canonical)
+        .and_then(|at| hops.remove(at))
+        .map(|(_, from)| from)
 }
 
 // CYFR's pin of a pinned request, a redirect's hop from the pin it came
@@ -962,23 +798,18 @@ fn refusal_in_flight(purpose: Purpose) -> Refusal {
 async fn pinned(
     run: &Run,
     asked: &Asked,
-    pinning: Pinning<'_>,
+    from: Option<Pin>,
+    ticket: &Ticket,
 ) -> wasmtime::Result<Result<Pin, Refusal>> {
-    let from = pinning
-        .hops
-        .iter()
-        .position(|(url, _)| *url == asked.canonical)
-        .and_then(|at| pinning.hops.remove(at))
-        .map(|(_, from)| from);
     let mut members = vec![("url", Value::String((*asked.url).clone()))];
     match &from {
         Some(from) => {
             members.push(("purpose", Value::String("redirect".to_owned())));
             members.push(("from", Value::String(from.id.clone())));
         }
-        None => members.push(("purpose", Value::String(pinning.purpose.name().to_owned()))),
+        None => members.push(("purpose", Value::String(PURPOSE.to_owned()))),
     }
-    let outcome = run.host.call("egress_pin", args(members)).await;
+    let (outcome, _opening) = run.host.post("egress_pin", args(members), ticket).await;
     ended("egress_pin", &outcome)?;
     let host = &asked.host;
     let pin = match outcome {
@@ -1119,9 +950,8 @@ fn valid_host(host: &str) -> bool {
 // the runner refuses what CYFR would; and its call id.
 fn attached(
     attempt: &str,
-    asked: &Asked,
+    asked: &mut Asked,
     connection: &str,
-    purpose: Purpose,
 ) -> Result<(Outgoing, String), Refusal> {
     let unread = || refusal(Kind::InvalidRequest, words::ATTACHED_UNREAD);
     let connection_valid = {
@@ -1164,23 +994,62 @@ fn attached(
     if let Some((name, _)) = headers.iter().find(|(name, _)| framing(name)) {
         return Err(refusal(Kind::InvalidRequest, words::attached_header(name)));
     }
-    if asked.body.len() > crate::host::MAX_BODY_BYTES {
-        return Err(unread());
-    }
     let mut bytes = [0u8; 16];
     getrandom::fill(&mut bytes).expect("the operating system's random source answers");
     let call_id = encode_base64url(&bytes);
+    // The service posts the request to CYFR as one `attached_fetch` call:
+    // a body whose call would seal past a host call's bound is refused
+    // here, whatever the node's `max_request_size` says.
+    if crate::host::sealed_len(
+        "attached_fetch",
+        &attached_args(asked, connection, &call_id),
+    ) > crate::host::MAX_BODY_BYTES
+    {
+        return Err(refusal(Kind::RequestTooLarge, words::ATTACHED_TOO_LARGE));
+    }
     let frame = Outgoing::AttachedFetch {
         attempt: attempt.to_owned(),
         call_id: call_id.clone(),
         connection: connection.to_owned(),
-        purpose: purpose.name().to_owned(),
+        purpose: PURPOSE.to_owned(),
         method: asked.method.clone(),
         url: (*asked.url).clone(),
-        headers: headers.clone(),
-        body: (*asked.body).clone(),
+        headers: std::mem::take(&mut asked.headers.0),
+        body: std::mem::take(&mut *asked.body),
     };
     Ok((frame, call_id))
+}
+
+/// The args the service posts an attached request to CYFR with, as
+/// `Prima.AttachedRequest.to_args/1` writes them, for their size alone:
+/// the body's base64 text is measured, never written.
+fn attached_args(asked: &Asked, connection: &str, call_id: &str) -> serde_json::Map<String, Value> {
+    let headers = asked
+        .headers
+        .0
+        .iter()
+        .map(|(name, value)| {
+            Value::Array(vec![
+                Value::String(name.clone()),
+                Value::String(value.clone()),
+            ])
+        })
+        .collect();
+    let mut members = vec![
+        ("call_id", Value::String(call_id.to_owned())),
+        ("connection", Value::String(connection.to_owned())),
+        ("headers", Value::Array(headers)),
+        ("method", Value::String(asked.method.clone())),
+        ("purpose", Value::String(PURPOSE.to_owned())),
+        ("url", Value::String((*asked.url).clone())),
+    ];
+    if !asked.body.is_empty() {
+        // A placeholder of the base64 text's length stands for the body.
+        let encoded = asked.body.len().div_ceil(3) * 4;
+        members.push(("body", Value::String("A".repeat(encoded))));
+        members.push(("body_encoding", Value::String("base64".to_owned())));
+    }
+    args(members)
 }
 
 /// Whether `name` is a header that frames or routes a request, or
@@ -1252,114 +1121,260 @@ pub fn ended_as(end: &Ended, host: &str, limits: &Limits) -> Option<Refusal> {
 // The import
 // ============================================================================
 
-impl catalyst::cyfr::http::fetch::Host for Guest {
-    async fn request(&mut self, request: String) -> wasmtime::Result<String> {
-        let request = Zeroizing::new(request);
-        let run = self.run.clone();
-        let asked = match requested(&request, &run.limits, Purpose::Fetch) {
-            Ok(asked) => asked,
-            Err(refused) => return refused_answer(&run, refused).await,
-        };
-        drop(request);
+impl http::Host for Guest {}
+
+impl<U: Send + 'static> http::HostWithStore<U> for HasSelf<Guest> {
+    async fn send(
+        accessor: &Accessor<U, Self>,
+        request: Request,
+    ) -> wasmtime::Result<Result<Response, Error>> {
+        let run = run_of(accessor);
         let started = Instant::now();
-        let pinning = Pinning {
-            hops: &mut self.hops,
-            purpose: Purpose::Fetch,
+        let lifted = lifted_bytes(&request);
+        // The first poll: the request read against its room, its permits
+        // and its argument's room, and its redirect entry.
+        let mut asked = match requested(request, &run.limits) {
+            Ok(asked) => asked,
+            Err(refused) => return Ok(Err(answer(&run, refused, None, false).await?)),
         };
-        let mut sent = match send(&run, &asked, pinning).await? {
+        let ticket = match run.ticket(true, budget::fetch_room(lifted)) {
+            Ok(ticket) => ticket,
+            Err(refusal) => return Ok(Err(refusal)),
+        };
+        let from = match asked.connection {
+            None => take_hop(&run.hops, &asked.canonical),
+            Some(_) => None,
+        };
+        if let Err(refusal) = ticket.admit(budget::FETCH_ANSWER_BYTES).await {
+            return Ok(Err(refusal));
+        }
+        let mut sent = match send(&run, &mut asked, from, &ticket).await? {
             Ok(sent) => sent,
-            Err(refused) => return refused_answer(&run, refused).await,
+            Err(refused) => return Ok(Err(answer(&run, refused, Some(&ticket), false).await?)),
         };
-        let answer = collect(&run, &asked, &mut sent).await;
-        let status = match &answer {
-            Ok((status, _, _)) => Meta::Integer(u64::from(*status)),
-            Err(Collected::TooLarge(_)) => Meta::text("response_too_large"),
-            Err(Collected::TimedOut) => Meta::text("timeout"),
-            Err(Collected::Failed(_)) => Meta::text("error"),
+        let ending = Ending::new();
+        let reading = BodyRead(ending.clone());
+        Watcher::start(
+            &run,
+            &sent,
+            EventFields::of(&run, &asked, started),
+            &asked.host,
+            ticket.clone(),
+            ending.clone(),
+        );
+        let (status, mut headers) = match head(&run, &asked, &mut sent.fetch).await {
+            Ok(head) => head,
+            // An end the relay gave is recorded by the watcher; the guest
+            // is answered alone.
+            Err(refused) => return Ok(Err(super::failed(&refused.kind, refused.message))),
         };
-        drop(sent.fetch);
-        let fields = EventFields::of(&run, &asked, started);
-        fields.send(&run.host, status).await;
-        match answer {
-            Ok((status, headers, body)) => {
-                if let Some(pin) = &sent.pin {
-                    redirected(&mut self.hops, &asked, pin, status, &headers.0);
-                }
-                Ok(response(status, &headers.0, &body, asked.response_base64))
-            }
-            Err(Collected::TooLarge(size)) => {
-                let max = run.limits.max_response_size;
-                let refused = refusal(
-                    Kind::ResponseTooLarge,
-                    words::response_counted(size.max(max + 1), max),
-                );
-                refused_answer(&run, refused).await
-            }
-            Err(Collected::TimedOut) => Ok(error_json(
-                Kind::Timeout.name(),
-                &words::request_timeout(run.limits.timeout_ms()),
-            )),
-            Err(Collected::Failed(refused)) => refused_answer(&run, refused).await,
+        if let Some(pin) = &sent.pin {
+            redirected(&run.hops, &asked, pin, status, &headers.0);
+        }
+        // The head goes to the guest with this answer: what the fetch
+        // holds from here is its inbox.
+        ticket.room.shrink_to(crate::relay::INITIAL_CREDIT);
+        let end = end_of(
+            sent.fetch.watch(),
+            ending.clone(),
+            asked.host.clone(),
+            run.limits.clone(),
+        );
+        let body = Body {
+            fetch: Some(sent.fetch),
+            waiting: None,
+            read: 0,
+            max: run.limits.max_response_size,
+            ending,
+            _reading: reading,
+        };
+        let headers = std::mem::take(&mut headers.0);
+        accessor.with(|mut access| {
+            let body = StreamReader::new(&mut access, body)?;
+            let end = FutureReader::new(&mut access, end)?;
+            Ok(Ok(Response {
+                status,
+                headers,
+                body,
+                end,
+            }))
+        })
+    }
+}
+
+/// The head of `fetch`'s answer, waited for at most the node's timeout and
+/// the relay's grace: its status and headers, or how it ended without one.
+/// No body arrives before its head.
+async fn head(run: &Run, asked: &Asked, fetch: &mut Fetch) -> Result<(u16, Headers), Refusal> {
+    let wait = Duration::from_millis(run.limits.timeout_ms()) + RELAY_GRACE;
+    match fetch.next(1, wait).await {
+        None => Err(refusal(
+            Kind::Timeout,
+            words::request_timeout(run.limits.timeout_ms()),
+        )),
+        Some(Taken::Head { status, headers }) => Ok((status, headers)),
+        Some(Taken::Body(_)) => Err(refusal(Kind::HttpError, words::HTTP_FAILED)),
+        Some(Taken::End(end)) => Err(ended_as(&end, &asked.host, &run.limits)
+            .unwrap_or_else(|| refusal(Kind::HttpError, words::HTTP_FAILED))),
+    }
+}
+
+/// What a body's reading came to beside the relay's own end: whether it
+/// ended past the node's `max_response_size`, and whether its reading is
+/// over (`BodyRead`), each change seen by its watchers.
+struct Ending {
+    refused: Mutex<Option<Refusal>>,
+    done: AtomicBool,
+    changed: tokio::sync::watch::Sender<u64>,
+}
+
+impl Ending {
+    fn new() -> Arc<Ending> {
+        Arc::new(Ending {
+            refused: Mutex::new(None),
+            done: AtomicBool::new(false),
+            changed: tokio::sync::watch::channel(0).0,
+        })
+    }
+
+    fn refuse(&self, refused: Refusal) {
+        *self.refused.lock().expect("a body's end") = Some(refused);
+        self.changed.send_modify(|count| *count += 1);
+    }
+
+    fn refused(&self) -> Option<Refusal> {
+        self.refused.lock().expect("a body's end").clone()
+    }
+}
+
+/// A body's reading, over once this is dropped: held by the import until it
+/// hands the body to its guest, then by the body, so a request whose
+/// import ends early, or whose body the guest drops or reads to its end,
+/// ends its reading. The watcher records the fetch only then, a refusal of
+/// the body's own size among what it records.
+struct BodyRead(Arc<Ending>);
+
+impl Drop for BodyRead {
+    fn drop(&mut self) {
+        self.0.done.store(true, Ordering::SeqCst);
+        self.0.changed.send_modify(|count| *count += 1);
+    }
+}
+
+/// How a body ended, as its `end` future answers: whole, or why not.
+async fn end_of(
+    mut watch: Watch,
+    ending: Arc<Ending>,
+    host: String,
+    limits: Limits,
+) -> wasmtime::Result<Result<(), Error>> {
+    let mut changes = ending.changed.subscribe();
+    loop {
+        if let Some(refused) = ending.refused() {
+            return Ok(Err(super::failed(&refused.kind, refused.message)));
+        }
+        if let (_, Some(end)) = watch.now() {
+            return Ok(match ended_as(&end, &host, &limits) {
+                None => Ok(()),
+                Some(refused) => Err(super::failed(&refused.kind, refused.message)),
+            });
+        }
+        tokio::select! {
+            () = watch.changed() => {}
+            _ = changes.changed() => {}
         }
     }
 }
 
-enum Collected {
-    TooLarge(u64),
-    TimedOut,
-    Failed(Refusal),
+/// A body as the guest reads it: each read takes at most what the read
+/// asks for from the relay's inbox, which grants it back as credit.
+/// Dropped, its fetch drains in the relay.
+struct Body {
+    fetch: Option<Fetch>,
+    /// The wait for the inbox to change, while no piece is there.
+    waiting: Option<Pinned<Box<dyn std::future::Future<Output = ()> + Send>>>,
+    read: u64,
+    max: u64,
+    ending: Arc<Ending>,
+    _reading: BodyRead,
 }
 
-/// The most of an answer's body one read takes.
-const PIECE_BYTES: usize = 1024 * 1024;
+impl<D> StreamProducer<D> for Body {
+    type Item = u8;
+    type Buffer = Option<u8>;
 
-// The whole answer of `sent`: its status, headers and body, read to at most
-// the node's `max_response_size`, each piece granted back as it is read.
-async fn collect(
-    run: &Run,
-    asked: &Asked,
-    sent: &mut Sent,
-) -> Result<(u16, Headers, Zeroizing<Vec<u8>>), Collected> {
-    let max = run.limits.max_response_size;
-    let wait = Duration::from_millis(run.limits.timeout_ms()) + RELAY_GRACE;
-    let mut head: Option<(u16, Headers)> = None;
-    let mut body: Zeroizing<Vec<u8>> = Zeroizing::new(Vec::new());
-    loop {
-        let Some(taken) = sent.fetch.next(PIECE_BYTES, false, wait).await else {
-            return Err(Collected::TimedOut);
-        };
-        match taken {
-            Taken::Head { status, headers } => head = Some((status, headers)),
-            Taken::Body(piece) => {
-                let size = body.len() as u64 + piece.len() as u64;
-                if size > max {
-                    return Err(Collected::TooLarge(size));
-                }
-                // Reserved for the whole of what is held, so it moves at
-                // most once a doubling: what a move leaves behind unwiped
-                // is the upstream's answer to the guest, which it holds too.
-                body.extend_from_slice(&piece);
+    fn poll_produce<'a>(
+        self: Pinned<&mut Self>,
+        cx: &mut Context<'_>,
+        mut store: StoreContextMut<'a, D>,
+        destination: Destination<'a, u8, Option<u8>>,
+        finish: bool,
+    ) -> Poll<wasmtime::Result<StreamResult>> {
+        let this = self.get_mut();
+        loop {
+            let Some(fetch) = this.fetch.as_mut() else {
+                return Poll::Ready(Ok(StreamResult::Dropped));
+            };
+            let capacity = destination.remaining(&mut store)?.unwrap_or(0);
+            if capacity == 0 {
+                return Poll::Ready(Ok(StreamResult::Completed));
             }
-            Taken::End(end) => {
-                return match (ended_as(&end, &asked.host, &run.limits), head) {
-                    (Some(refused), _) if refused.is(Kind::ResponseTooLarge) => {
-                        Err(Collected::TooLarge(body.len() as u64))
+            // Watched before the take, so a piece that arrives after it
+            // wakes the wait.
+            let mut changes = fetch.changes();
+            changes.borrow_and_update();
+            match fetch.try_next(capacity) {
+                Some(Taken::Body(piece)) => {
+                    this.read += piece.len() as u64;
+                    if this.read > this.max {
+                        this.ending.refuse(refusal(
+                            Kind::ResponseTooLarge,
+                            words::response_counted(this.read, this.max),
+                        ));
+                        this.fetch = None;
+                        return Poll::Ready(Ok(StreamResult::Dropped));
                     }
-                    (Some(refused), _) => Err(Collected::Failed(refused)),
-                    (None, Some((status, headers))) => Ok((status, headers, body)),
-                    (None, None) => Err(Collected::Failed(refusal(
-                        Kind::HttpError,
-                        words::HTTP_FAILED,
-                    ))),
-                };
+                    let mut direct = destination.as_direct(store, piece.len());
+                    let room = direct.remaining()?;
+                    let written = room.len().min(piece.len());
+                    room[..written].copy_from_slice(&piece[..written]);
+                    direct.mark_written(written);
+                    return Poll::Ready(Ok(StreamResult::Completed));
+                }
+                Some(Taken::End(_)) => {
+                    this.fetch = None;
+                    return Poll::Ready(Ok(StreamResult::Dropped));
+                }
+                Some(Taken::Head { .. }) => {}
+                None if finish => return Poll::Ready(Ok(StreamResult::Cancelled)),
+                None => {
+                    let mut wait: Pinned<Box<dyn std::future::Future<Output = ()> + Send>> =
+                        Box::pin(async move {
+                            let _ = changes.changed().await;
+                        });
+                    match wait.as_mut().poll(cx) {
+                        Poll::Ready(()) => {}
+                        Poll::Pending => {
+                            this.waiting = Some(wait);
+                            return Poll::Pending;
+                        }
+                    }
+                }
             }
         }
     }
 }
 
 // A redirecting answer's next hop, from the pin it came from: where its
-// `Location` points, resolved against the request's URL.
-fn redirected(hops: &mut VecDeque<Hop>, asked: &Asked, pin: &Pin, status: u16, headers: &[Header]) {
+// `Location` points, resolved against the request's URL. The run keeps its
+// latest `MAX_HOPS`, the oldest forgotten first.
+fn redirected(
+    hops: &Mutex<VecDeque<Hop>>,
+    asked: &Asked,
+    pin: &Pin,
+    status: u16,
+    headers: &[Header],
+) {
     if !matches!(status, 301 | 302 | 303 | 307 | 308) {
         return;
     }
@@ -1377,167 +1392,190 @@ fn redirected(hops: &mut VecDeque<Hop>, asked: &Asked, pin: &Pin, status: u16, h
         return;
     }
     let canonical = next.canonical();
+    let mut hops = hops.lock().expect("the run's redirects");
     hops.retain(|(url, _)| *url != canonical);
     hops.truncate(MAX_HOPS - 1);
     hops.push_front((canonical, pin.clone()));
 }
 
-/// The answer of a whole response: its status, its headers (the last of a
-/// repeated name), and its body as text, UTF-8 as it is and anything else
-/// read as Latin-1, or as base64 when asked; the members in the order
-/// serde_json writes them. The body is written once, straight into the
-/// answer, which is reserved whole.
-pub fn response(status: u16, headers: &[Header], body: &[u8], base64: bool) -> String {
-    // The headers by name, the last of a repeated one: borrowed, so no
-    // value is copied or dropped on the way.
-    let headers: std::collections::BTreeMap<&str, &str> = headers
-        .iter()
-        .map(|(name, value)| (name.as_str(), value.as_str()))
-        .collect();
-    let text = (!base64).then(|| std::str::from_utf8(body).ok());
-    let body_bytes = match text {
-        None => body.len().div_ceil(3) * 4,
-        Some(Some(text)) => escaped_len(text.bytes(), false),
-        Some(None) => escaped_len(body.iter().copied(), true),
-    };
-    // Each `"name":"value"`, a comma between, in braces.
-    let headers_bytes = 2
-        + headers.len().saturating_sub(1)
-        + headers
-            .iter()
-            .map(|(name, value)| {
-                escaped_len(name.bytes(), false) + escaped_len(value.bytes(), false) + 5
-            })
-            .sum::<usize>();
-    let status = status.to_string();
-    let (open, encoding, heads, stat) = (
-        "{\"body\":\"",
-        "\",\"body_encoding\":\"base64\"",
-        ",\"headers\":",
-        ",\"status\":",
-    );
-    let size = open.len()
-        + body_bytes
-        + if base64 { encoding.len() } else { 1 }
-        + heads.len()
-        + headers_bytes
-        + stat.len()
-        + status.len()
-        + 1;
-    // Counted to the byte, so it is written in place once.
-    let mut answer = String::with_capacity(size);
-    answer.push_str(open);
-    match text {
-        None => {
-            crate::wire::encode_base64_into(body, &mut answer);
-            answer.push_str(encoding);
-        }
-        Some(Some(text)) => {
-            escape_into(text, &mut answer);
-            answer.push('"');
-        }
-        Some(None) => {
-            for byte in body {
-                escape_char(char::from(*byte), &mut answer);
+/// The guest's answer to `refused`, which the runner reports to CYFR when
+/// it is one CYFR records and did not decide itself: under the request's
+/// own `ticket` once it holds one, else under a ticket of its own, which a
+/// run at its posts goes without, the report with it. A refusal made
+/// before the request was sent is refused; after, failed.
+async fn answer(
+    run: &Run,
+    refused: Refusal,
+    ticket: Option<&Ticket>,
+    sent: bool,
+) -> wasmtime::Result<Error> {
+    if refused.recorded() {
+        let own;
+        let ticket = match ticket {
+            Some(ticket) => Some(ticket),
+            None => {
+                own = run.ticket(false, budget::call_room(0, 1024)).ok();
+                own.as_ref()
             }
-            answer.push('"');
+        };
+        if let Some(ticket) = ticket {
+            record(&run.host, &refused, ticket).await?;
         }
     }
-    answer.push_str(heads);
-    answer.push('{');
-    for (index, (name, value)) in headers.iter().enumerate() {
-        if index > 0 {
-            answer.push(',');
-        }
-        answer.push('"');
-        escape_into(name, &mut answer);
-        answer.push_str("\":\"");
-        escape_into(value, &mut answer);
-        answer.push('"');
-    }
-    answer.push('}');
-    answer.push_str(stat);
-    answer.push_str(&status);
-    answer.push('}');
-    debug_assert_eq!(answer.len(), size);
-    answer
+    Ok(if sent {
+        super::failed(&refused.kind, refused.message)
+    } else {
+        super::refused(&refused.kind, refused.message)
+    })
 }
 
-// How long `bytes` are once escaped as `escape_char` escapes each: as
-// UTF-8 text, or each byte read as Latin-1.
-fn escaped_len(bytes: impl Iterator<Item = u8>, latin1: bool) -> usize {
-    bytes
-        .map(|byte| match byte {
-            b'"' | b'\\' | b'\n' | b'\r' | b'\t' | 0x08 | 0x0c => 2,
-            0x00..=0x1f => 6,
-            0x80..=0xff if latin1 => 2,
-            _ => 1,
-        })
-        .sum()
-}
-
-// `text` escaped as serde_json escapes a string's contents, its runs of
-// bytes that need none copied whole.
-fn escape_into(text: &str, out: &mut String) {
-    let mut run = 0;
-    for (at, byte) in text.bytes().enumerate() {
-        if byte < 0x20 || byte == b'"' || byte == b'\\' {
-            out.push_str(&text[run..at]);
-            escape_char(char::from(byte), out);
-            run = at + 1;
-        }
-    }
-    out.push_str(&text[run..]);
-}
-
-fn escape_char(c: char, out: &mut String) {
-    match c {
-        '"' => out.push_str("\\\""),
-        '\\' => out.push_str("\\\\"),
-        '\n' => out.push_str("\\n"),
-        '\r' => out.push_str("\\r"),
-        '\t' => out.push_str("\\t"),
-        '\u{08}' => out.push_str("\\b"),
-        '\u{0c}' => out.push_str("\\f"),
-        c if (c as u32) < 0x20 => {
-            out.push_str("\\u00");
-            out.push(char::from(b"0123456789abcdef"[(c as usize) >> 4]));
-            out.push(char::from(b"0123456789abcdef"[(c as usize) & 0xf]));
-        }
-        c => out.push(c),
-    }
-}
-
-/// The guest's answer to a refusal, which the runner reports to CYFR when
-/// it is one CYFR records and did not decide itself.
-pub(super) async fn refused_answer(run: &Run, refused: Refusal) -> wasmtime::Result<String> {
-    record(&run.host, &refused).await?;
-    Ok(error_json(&refused.kind, &refused.message))
-}
-
-/// Report `refused` to CYFR for its record, when CYFR records it and did
-/// not decide it itself.
-pub(super) async fn record(host: &crate::attempt::Host, refused: &Refusal) -> wasmtime::Result<()> {
+/// Report `refused` to CYFR for its record under `ticket`, when CYFR
+/// records it and did not decide it itself.
+pub(super) async fn record(
+    host: &crate::attempt::Host,
+    refused: &Refusal,
+    ticket: &Ticket,
+) -> wasmtime::Result<()> {
     if !refused.recorded() {
         return Ok(());
     }
-    let outcome = host
-        .call(
+    let (outcome, _opening) = host
+        .post(
             "record_denial",
             args([
                 ("type", Value::String(refused.kind.clone())),
                 ("message", Value::String(refused.message.clone())),
             ]),
+            ticket,
         )
         .await;
     ended("record_denial", &outcome)
+}
+
+/// What a fetch's answer means for its attempt, recorded once each as it
+/// arrives, whoever reads it: its `http.request` event when its head
+/// arrives, or with `error` when it ends with none, and the relay's
+/// refusal reported to CYFR under the request's ticket. The watcher holds
+/// its attempt's host weakly: once the attempt is gone there is nothing to
+/// record for it.
+pub struct Watcher {
+    settling: tokio::sync::Mutex<()>,
+    evented: AtomicBool,
+    settled: AtomicBool,
+    fields: EventFields,
+    host: String,
+    limits: Limits,
+    watch: Watch,
+    /// How its body ended before the relay's own end, when it did: past the
+    /// node's `max_response_size`, which the runner reports as its own.
+    ending: Arc<Ending>,
+    /// The request's permits and room, for the report it makes: let go
+    /// once everything of the fetch is recorded, so a fetch that ended
+    /// holds none of its run's posts while its attempt runs on.
+    ticket: Mutex<Option<Ticket>>,
+}
+
+impl Watcher {
+    /// Watch `sent`'s answer for its attempt, `run`, from now until its
+    /// end, beside its guest's reads.
+    fn start(
+        run: &Run,
+        sent: &Sent,
+        fields: EventFields,
+        host: &str,
+        ticket: Ticket,
+        ending: Arc<Ending>,
+    ) {
+        let watcher = Arc::new(Watcher {
+            settling: tokio::sync::Mutex::new(()),
+            evented: AtomicBool::new(false),
+            settled: AtomicBool::new(false),
+            fields,
+            host: host.to_owned(),
+            limits: run.limits.clone(),
+            watch: sent.fetch.watch(),
+            ending,
+            ticket: Mutex::new(Some(ticket)),
+        });
+        run.host.watch(watcher.clone());
+        let attempt = Arc::downgrade(&run.host);
+        let mut changed = sent.fetch.watch();
+        let mut reading = watcher.ending.changed.subscribe();
+        tokio::spawn(async move {
+            loop {
+                let Some(host) = Weak::upgrade(&attempt) else {
+                    return;
+                };
+                if watcher.settle(&host).await {
+                    return;
+                }
+                drop(host);
+                tokio::select! {
+                    () = changed.changed() => {}
+                    _ = reading.changed() => {}
+                }
+            }
+        });
+    }
+
+    /// Record what has arrived and is not yet recorded, once; whether the
+    /// fetch has ended and everything of it is recorded. One settling at a
+    /// time: a caller waits for one already under way, its event sent and
+    /// its report answered or failed, so the attempt that settles its
+    /// fetches before it closes waits for what its watchers are reporting.
+    pub async fn settle(&self, host: &crate::attempt::Host) -> bool {
+        let _settling = self.settling.lock().await;
+        let (status, end) = self.watch.now();
+        if let Some(status) = status
+            && !self.evented.swap(true, Ordering::SeqCst)
+        {
+            self.fields
+                .send(host, Meta::Integer(u64::from(status)))
+                .await;
+        }
+        // The fetch is recorded once its end has come and its body's
+        // reading is over, which may still end it past its size.
+        let Some(end) = end else {
+            return false;
+        };
+        if !self.ending.done.load(Ordering::SeqCst) {
+            return false;
+        }
+        if self.settled.load(Ordering::SeqCst) {
+            return true;
+        }
+        // The body's own end, past its size, is the runner's refusal to
+        // report; the relay's end after it is its draining.
+        let refused = self
+            .ending
+            .refused()
+            .or_else(|| ended_as(&end, &self.host, &self.limits));
+        if !self.evented.swap(true, Ordering::SeqCst) {
+            self.fields.send(host, Meta::text("error")).await;
+        }
+        let ticket = self.ticket.lock().expect("a watcher's ticket").take();
+        if let (Some(refused), Some(ticket)) = (refused, &ticket) {
+            // A report whose answer is too deep ends nothing here: the
+            // attempt's own calls meet the same answer.
+            let _ = record(host, &refused, ticket).await;
+        }
+        drop(ticket);
+        // Settled once everything of it is recorded, not when it began.
+        self.settled.store(true, Ordering::SeqCst);
+        true
+    }
+
+    /// Whether everything of the fetch is recorded.
+    pub fn settled(&self) -> bool {
+        self.settled.load(Ordering::SeqCst)
+    }
 }
 
 /// What a request's `http.request` event names, beside its status: its
 /// component, method and the host it asked for, and when it began.
 #[derive(Clone)]
 pub struct EventFields {
-    component_ref: String,
+    entry_ref: String,
     method: String,
     hostname: String,
     started: Instant,
@@ -1546,7 +1584,7 @@ pub struct EventFields {
 impl EventFields {
     pub(super) fn of(run: &Run, asked: &Asked, started: Instant) -> EventFields {
         EventFields {
-            component_ref: run.component_ref.clone(),
+            entry_ref: run.entry_ref.clone(),
             method: asked.method.clone(),
             hostname: asked.host.clone(),
             started,
@@ -1568,7 +1606,7 @@ impl EventFields {
                 ("system_time", system_time),
             ],
             metadata: vec![
-                ("component_ref", Meta::text(&self.component_ref)),
+                ("entry_ref", Meta::text(&self.entry_ref)),
                 ("method", Meta::text(&self.method)),
                 ("hostname", Meta::text(&self.hostname)),
                 ("status", status),

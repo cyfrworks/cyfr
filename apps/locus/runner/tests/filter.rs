@@ -8,7 +8,7 @@
 //! past its bounds, ends the child with SIGSYS; an abort stays an abort; a
 //! failed write is its error; the calls the runner makes run.
 //!
-//! The binary's own tests (`process.rs`, `formula.rs`, `requests.rs`,
+//! The binary's own tests (`process.rs`, `invoke.rs`, `requests.rs`,
 //! `engine.rs`) run the real runner, which installs the filter in `main`:
 //! every one of them runs under it.
 

@@ -4,12 +4,12 @@
 ;; A guest of WASI's own HTTP: it imports `wasi:http/outgoing-handler`'s
 ;; `handle` and the types of `wasi:http/types` that `handle` names, as a
 ;; guest built for `wasi:http` does, and would answer {"instantiated":true}.
-;; It never calls `handle`: importing it is what is refused. No component
-;; type is given `wasi:http` (a catalyst's requests go through
-;; `cyfr:http`), so every type's instantiation refuses it, naming the
-;; first import it cannot satisfy, `wasi:http/types`. It exports its one
-;; function as a reagent's `compute` and a catalyst's and a formula's
-;; `run`. A component text, built by `build.sh` (README.md).
+;; It never calls `handle`: importing it is what is refused. A run is
+;; given no `wasi:http` (a reagent's requests go through `cyfr:host/http`),
+;; so its instantiation refuses it, naming the first import it cannot
+;; satisfy, `wasi:http/types`. Its one function is `compute`, exported at
+;; the root (`wit/hostile.wit`). A component text, built by `build.sh`
+;; (README.md).
 (component
   (import "wasi:http/types@0.2.0" (instance $types
     (export "outgoing-request" (type (sub resource)))
@@ -91,9 +91,4 @@
   (func $compute (param "input" string) (result string)
     (canon lift (core func $i "compute")
       (memory (core memory $i "memory")) (realloc (core func $i "cabi_realloc"))))
-  ;; One function under each type's export, so every type is refused it.
-  (instance $compute-instance (export "compute" (func $compute)))
-  (instance $run-instance (export "run" (func $compute)))
-  (export "cyfr:reagent/compute@0.1.0" (instance $compute-instance))
-  (export "cyfr:catalyst/run@0.1.0" (instance $run-instance))
-  (export "cyfr:formula/run@0.1.0" (instance $run-instance)))
+  (export "compute" (func $compute)))

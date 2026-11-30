@@ -1,0 +1,39 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+package test:question-probe@0.1.0;
+
+/// The question probe: a reagent that asks its person before each
+/// statement it is handed (`cyfr:host/ask`), and reports each answer.
+world reagent {
+    include cyfr:host/reagent@1.0.0;
+
+    export api: interface {
+        /// What became of one statement.
+        enum outcome {
+            /// Not one of the two shapes the probe reads: nobody was asked.
+            declined,
+            /// Allowed, by the person or by a permission of theirs: the
+            /// statement counts as run.
+            allowed,
+            /// Denied, by the person or by a permission of theirs.
+            denied,
+            /// Nobody can be asked for the run, and no permission covers it.
+            unattended,
+            /// The action is not declared, or the request is malformed.
+            invalid,
+            /// CYFR could not ask or record just now.
+            unavailable,
+        }
+
+        /// One statement and what became of it.
+        record asked {
+            statement: string,
+            answer: outcome,
+        }
+
+        /// Ask about each statement on its own, in order, and run each
+        /// one allowed.
+        run: async func(statements: list<string>) -> list<asked>;
+    }
+}

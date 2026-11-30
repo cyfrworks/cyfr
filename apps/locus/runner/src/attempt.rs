@@ -9,20 +9,23 @@
 //!    answered the run's vault fields. An attach CYFR answers with a
 //!    required setup or a failure closed the attempt there; any other
 //!    refusal, or no answer, leaves it open, to CYFR;
-//! 2. reads the authority the assignment carries (`crate::authority`) and
-//!    its component's type, and sends `engine.authority_entered`;
-//! 3. runs its component under its budget, the assignment's `timeout_ms`
+//! 2. reads the authority the assignment carries (`crate::authority`), and
+//!    sends `engine.authority_entered`;
+//! 3. runs its reagent's function, the one its input (the call document,
+//!    `Prima.Call`) names, under its budget, the assignment's `timeout_ms`
 //!    and no more than what is left of its subtree's `deadline`: the
-//!    component's bytes are fetched by digest only when no compile of that
+//!    reagent's bytes are fetched by digest only when no compile of that
 //!    digest is kept (`crate::engine`), and are run only if they hash to
 //!    it. While it runs, its lease is renewed every minute (`watch`);
-//! 4. closes the attempt: `complete` with the guest's output, or `fail`
-//!    with a sentence (`crate::words`), marked `abandoned` when the runner
-//!    stopped the component's call, at its budget or a lost lease. An
-//!    output whose complete is past the host's bound on a call's body
+//! 4. lets its last batch of events finish (`crate::imports::events`) and
+//!    closes the attempt: `complete` with the function's result in its
+//!    JSON form, whatever its type says, or `fail` with a sentence
+//!    (`crate::words`), marked `abandoned` when the runner stopped the
+//!    reagent's call, at its budget or a lost lease. A result whose
+//!    complete is past the host's bound on a call's body
 //!    (`crate::host::MAX_BODY_BYTES`) is closed with `fail` instead.
 //!
-//! A formula's child is an attempt too (`crate::subtree::Tree`), started
+//! A reagent's child is an attempt too (`crate::subtree::Tree`), started
 //! from what its admission answered: claimed for this runner as CYFR
 //! admitted it, it does not attach, and its vault fields are the
 //! admission's. A child is stopped as a budget stops a call, closing
@@ -44,23 +47,23 @@ use crate::assignment::Assignment;
 use crate::auth::AttemptKeys;
 use crate::authority;
 use crate::control::{Event, Meta, Writer};
-use crate::engine::{Engine, Failure, Kind};
+use crate::engine::{Engine, Failure};
 use crate::host::{self, Caller, Op, Outcome, Post, Reading};
-use crate::imports::Run;
+use crate::imports::{Run, Ticket};
 use crate::relay::Relay;
-use crate::wire::{Json, MAX_OUTPUT_DEPTH, Unread, decode_base64, read, scan};
+use crate::wire::{Json, decode_base64, read};
 use crate::words;
 
 /// How often a running attempt renews its lease.
 pub const LEASE_TICK: Duration = Duration::from_secs(60);
 
 /// What an attempt starts with: its assignment's token and what it reads
-/// as, the input its digest binds (a JSON object), and the attempt's keys
-/// as its service opened them.
+/// as, the input its digest binds (the call document's bytes, a JSON
+/// object), and the attempt's keys as its service opened them.
 pub struct Start {
     pub token: Zeroizing<String>,
     pub assignment: Assignment,
-    pub input: Json,
+    pub input: Zeroizing<Vec<u8>>,
     pub keys: AttemptKeys,
     /// A child's vault fields, as its admission answered them; none for a
     /// root, which attaches.
@@ -79,7 +82,7 @@ pub struct Runner {
     /// The runner's id, and the boot of the service it presents from.
     pub runner_id: String,
     pub boot: String,
-    /// The subtree the attempt is of, which its formula's children join.
+    /// The subtree the attempt is of, which its reagent's children join.
     pub tree: Arc<crate::subtree::Tree>,
 }
 
@@ -94,9 +97,9 @@ pub struct Ended {
 }
 
 /// What an attempt's waiter is answered, as its close was recorded (a
-/// formula's call of a child, or its task): the output as its JSON text,
-/// the failure, or for a run the runner stopped, a failure whose effect is
-/// not known. Each is a peer's, held cleared and printed by no `Debug`.
+/// parent reagent's call of a child): the result as its JSON text, the
+/// failure, or for a run the runner stopped, a failure whose effect is not
+/// known. Each is a peer's, held cleared and printed by no `Debug`.
 #[derive(PartialEq)]
 pub enum Answer {
     Output(Zeroizing<Vec<u8>>),
@@ -127,10 +130,11 @@ pub struct Host {
     control: Writer,
     lost: std::sync::atomic::AtomicBool,
     notes: std::sync::Mutex<std::collections::BTreeMap<&'static str, u64>>,
-    /// The attempt's streams whose answers are still to be recorded.
-    watchers: std::sync::Mutex<Vec<Arc<crate::imports::stream::Watcher>>>,
-    /// The formula's tasks that were stopped, until each has ended.
-    stopping: std::sync::Mutex<Vec<tokio::task::JoinHandle<()>>>,
+    /// The attempt's fetches whose answers are still to be recorded.
+    watchers: std::sync::Mutex<Vec<Arc<crate::imports::http::Watcher>>>,
+    /// The answers of the children its guest stopped by dropping their
+    /// calls, each sent once that child has closed.
+    stopped: std::sync::Mutex<Vec<tokio::sync::oneshot::Receiver<Answer>>>,
 }
 
 impl Host {
@@ -142,7 +146,7 @@ impl Host {
             lost: std::sync::atomic::AtomicBool::new(false),
             notes: std::sync::Mutex::new(std::collections::BTreeMap::new()),
             watchers: std::sync::Mutex::new(Vec::new()),
-            stopping: std::sync::Mutex::new(Vec::new()),
+            stopped: std::sync::Mutex::new(Vec::new()),
         }
     }
 
@@ -176,43 +180,69 @@ impl Host {
     /// Whether a call of the attempt ended lost or uncertain: what it did
     /// is unknown, and so is what its guest holds, so its runner is not
     /// reused.
-    /// Record that something of the attempt may have acted unseen (a task
-    /// stopped while its call was out): its runner is not reused.
-    pub fn doubt(&self) {
-        self.lost.store(true, std::sync::atomic::Ordering::Relaxed);
-    }
-
-    /// Keep `task`, which was told to stop, until it has: the attempt does
-    /// not close before it.
-    pub fn stopping(&self, task: tokio::task::JoinHandle<()>) {
-        let mut stopping = self.stopping.lock().expect("the attempt's tasks");
-        stopping.retain(|task| !task.is_finished());
-        stopping.push(task);
-    }
-
-    /// Wait until every task of the attempt's that was told to stop has
-    /// ended, before the attempt closes.
-    pub async fn settle_tasks(&self) {
-        let tasks = std::mem::take(&mut *self.stopping.lock().expect("the attempt's tasks"));
-        for task in tasks {
-            let _ = task.await;
-        }
-    }
-
     pub fn lost(&self) -> bool {
         self.lost.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     /// Make the host call `op` with `args`, whose strings (a token, a
-    /// guest's output or content) are cleared once the call has ended.
+    /// guest's output or content) are cleared once the call has ended: one
+    /// of the runner's own, which takes none of its run's permits.
     pub async fn call(&self, op: &'static str, args: Map<String, Value>) -> Outcome {
-        let op = Op::named(op).expect("a callback of the host API");
         let mut poster = self.relay.poster(&self.caller.keys.attempt.attempt);
+        self.posted(op, args, &mut poster).await
+    }
+
+    /// Make the host call `op` with `args` for a guest's import, under the
+    /// permit and room it took in its first poll (`ticket`): its first try
+    /// is that post, and the relay's entry holds the ticket until its answer
+    /// arrives, whoever waits for it. A try asked again is another post,
+    /// under another permit of the run's, taken then or the try is not
+    /// posted.
+    ///
+    /// Its answer is opened and read under the run's one opening, taken when
+    /// the answer arrives and never while the call waits for it: the
+    /// opening is answered beside the outcome, for the import to hold until
+    /// it hands its typed value to Wasmtime.
+    pub async fn post(
+        &self,
+        op: &'static str,
+        args: Map<String, Value>,
+        ticket: &Ticket,
+    ) -> (Outcome, crate::imports::Opening) {
+        self.post_batch(op, args, vec![ticket.clone()]).await
+    }
+
+    /// `post` for a call that carries several of the guest's operations (a
+    /// batch of events), each with its own ticket.
+    pub async fn post_batch(
+        &self,
+        op: &'static str,
+        args: Map<String, Value>,
+        tickets: Vec<Ticket>,
+    ) -> (Outcome, crate::imports::Opening) {
+        let mut poster = Ticketed {
+            poster: self.relay.poster(&self.caller.keys.attempt.attempt),
+            opening: tickets.first().map(|ticket| ticket.opening.clone()),
+            tickets: Some(tickets),
+            tried: false,
+            turn: None,
+        };
+        let outcome = self.posted(op, args, &mut poster).await;
+        (outcome, poster.turn.take())
+    }
+
+    async fn posted(
+        &self,
+        op: &'static str,
+        args: Map<String, Value>,
+        poster: &mut impl Post,
+    ) -> Outcome {
+        let op = Op::named(op).expect("a callback of the host API");
         let args = Json::from_value(Value::Object(args));
         let Value::Object(members) = args.value() else {
             unreachable!("an object")
         };
-        let outcome = host::call(&mut poster, &self.caller, op, members).await;
+        let outcome = host::call(poster, &self.caller, op, members).await;
         // An answer nested past the bound reached the runner unread: what
         // CYFR did is as unknown as for a lost one.
         let ended = match outcome {
@@ -264,18 +294,18 @@ impl Host {
         }
     }
 
-    /// Keep `watcher` among the attempt's streams to record, forgetting
+    /// Keep `watcher` among the attempt's fetches to record, forgetting
     /// those already recorded whole.
-    pub fn watch(&self, watcher: Arc<crate::imports::stream::Watcher>) {
+    pub fn watch(&self, watcher: Arc<crate::imports::http::Watcher>) {
         let mut watchers = self.watchers.lock().expect("the attempt's watchers");
         watchers.retain(|watcher| !watcher.settled());
         watchers.push(watcher);
     }
 
-    /// Record what has arrived of each of the attempt's streams and is not
-    /// yet recorded, before the attempt closes: a stream's answer that
-    /// arrived while its guest ran is the attempt's, read or not.
-    pub async fn settle_streams(&self) {
+    /// Record what has arrived of each of the attempt's fetches and is not
+    /// yet recorded, before the attempt closes: an answer that arrived
+    /// while its guest ran is the attempt's, read or not.
+    pub async fn settle_fetches(&self) {
         let watchers = self
             .watchers
             .lock()
@@ -283,6 +313,24 @@ impl Host {
             .clone();
         for watcher in watchers {
             watcher.settle(self).await;
+        }
+    }
+
+    /// Keep the answer to come of a child its guest stopped: the attempt
+    /// closes only once that child has.
+    pub fn awaiting(&self, answer: tokio::sync::oneshot::Receiver<Answer>) {
+        self.stopped
+            .lock()
+            .expect("the attempt's stopped children")
+            .push(answer);
+    }
+
+    /// Wait until every child the guest stopped has closed.
+    async fn settle_children(&self) {
+        let stopped =
+            std::mem::take(&mut *self.stopped.lock().expect("the attempt's stopped children"));
+        for answer in stopped {
+            let _ = answer.await;
         }
     }
 
@@ -311,6 +359,87 @@ impl Host {
 
     pub fn fence(&self) -> u64 {
         self.caller.keys.attempt.fence
+    }
+}
+
+/// A guest's import's poster: its first try's place holds the tickets its
+/// import took (`crate::budget`), so the relay's entry holds them until
+/// the call's answer. A try asked again is another post: it takes another
+/// permit of the run's, now, or is not posted.
+struct Ticketed {
+    poster: crate::relay::Poster,
+    tickets: Option<Vec<Ticket>>,
+    /// Whether its first try was placed: a later one is a retry.
+    tried: bool,
+    /// The run's opening, and this call's turn at it once an answer has
+    /// arrived.
+    opening: Option<Arc<tokio::sync::Mutex<()>>>,
+    turn: crate::imports::Opening,
+}
+
+impl Post for Ticketed {
+    fn place(&mut self, op: Op) -> impl std::future::Future<Output = Option<host::Place>> {
+        let held = match self.tickets.as_ref() {
+            None => None,
+            Some(tickets) if !tickets.is_empty() => {
+                let first = self.tried;
+                self.tried = true;
+                Some(
+                    tickets
+                        .iter()
+                        .map(|ticket| {
+                            let ticket = if first {
+                                // A retry: its own permit, its room shared.
+                                let permit = ticket.permit.budget().permit(false).ok()?;
+                                Ticket {
+                                    permit,
+                                    room: ticket.room.clone(),
+                                    opening: ticket.opening.clone(),
+                                }
+                            } else {
+                                ticket.clone()
+                            };
+                            Some(Box::new(ticket) as Box<dyn std::any::Any + Send + Sync>)
+                        })
+                        .collect::<Option<Vec<_>>>(),
+                )
+            }
+            Some(_) => None,
+        };
+        let place = self.poster.place(op);
+        async move {
+            let held = match held {
+                Some(Some(held)) => held,
+                // A retry the run has no permit for is not posted.
+                Some(None) => return None,
+                None => Vec::new(),
+            };
+            Some(place.await?.holding(held))
+        }
+    }
+
+    fn post(
+        &mut self,
+        op: Op,
+        header: String,
+        body: Vec<u8>,
+        place: host::Place,
+    ) -> impl std::future::Future<Output = Option<host::Reached>> {
+        let posted = self.poster.post(op, header, body, place);
+        let opening = self.opening.clone();
+        let turn = &mut self.turn;
+        // A try asked again holds no turn of the last while it waits.
+        *turn = None;
+        async move {
+            let reached = posted.await?;
+            // The answer has arrived: it waits for the run's one opening,
+            // holding only its sealed text, which its room counts. A call
+            // dropped before this is never opened.
+            if let Some(opening) = opening {
+                *turn = Some(opening.lock_owned().await);
+            }
+            Some(reached)
+        }
     }
 }
 
@@ -359,18 +488,12 @@ async fn attempt(
         },
     };
     let reference = &assignment.component.reference;
-    let (authority, kind) = match (
-        authority::read(&assignment.authority),
-        Kind::named(&assignment.component.kind),
-    ) {
-        (Ok(authority), Some(kind)) => (authority, kind),
-        _ => {
-            crate::log_line!(
-                "cyfr-runner: {} cannot run its assignment",
-                assignment.execution_id
-            );
-            return close(host, Run_::Failed(words::UNRUNNABLE.to_owned())).await;
-        }
+    let Ok(authority) = authority::read(&assignment.authority) else {
+        crate::log_line!(
+            "cyfr-runner: {} cannot run its assignment",
+            assignment.execution_id
+        );
+        return close(host, Run_::Failed(words::UNRUNNABLE.to_owned())).await;
     };
     host.event(Event {
         name: "engine.authority_entered",
@@ -384,14 +507,19 @@ async fn attempt(
     let budget_ms = budget_ms(assignment, now_ms());
     let imports = Arc::new(Run {
         host: host.clone(),
-        component_ref: reference.clone(),
+        entry_ref: reference.clone(),
         limits: authority.limits,
         fields,
         attached: authority.attached_fields,
         runner: runner.clone(),
-        intercepted: assignment.intercepted.clone(),
+        budget: crate::budget::Budget::new(),
+        asks: std::sync::atomic::AtomicU64::new(0),
+        sleeping: std::sync::atomic::AtomicBool::new(false),
+        hops: std::sync::Mutex::new(std::collections::VecDeque::new()),
+        events: crate::imports::events::Queue::new(),
+        opening: Arc::new(tokio::sync::Mutex::new(())),
     });
-    // The component's work runs on a worker thread; its budget, lease and
+    // The reagent's work runs on a worker thread; its budget, lease and
     // stop are watched here, on the runner's thread, and whichever ends
     // first ends it: the work is aborted, its store dropped with it, on
     // every way out of this attempt, its own abort included.
@@ -399,12 +527,10 @@ async fn attempt(
         runner.engine.clone(),
         host.clone(),
         assignment.component.digest.clone(),
-        kind,
-        imports,
-        // The guest's input may carry what it fetches with: held cleared.
-        Zeroizing::new(
-            serde_json::to_string(start.input.value()).expect("a JSON value is written"),
-        ),
+        imports.clone(),
+        // The call document, held cleared: its arguments may carry what
+        // the reagent fetches with.
+        Zeroizing::new(start.input.to_vec()),
     ));
     let mut work = Work(work);
     let mut poster = runner.relay.poster(host.attempt());
@@ -427,10 +553,12 @@ async fn attempt(
         () = stop.stopped() => Run_::Stopped(words::CANCELLED.to_owned()),
     };
     // A stopped call's store is gone before its attempt closes: nothing of
-    // the guest runs on past its close.
+    // the guest runs on past its close. Its events' last batch is answered
+    // before the close, which CYFR records after them.
     if !finished {
         work.stop().await;
     }
+    imports.events.drained().await;
     close(host, outcome).await
 }
 
@@ -528,12 +656,11 @@ async fn execute(
     engine: Arc<Engine>,
     host: Arc<Host>,
     digest: String,
-    kind: Kind,
     imports: Arc<Run>,
-    input: Zeroizing<String>,
+    input: Zeroizing<Vec<u8>>,
 ) -> Run_ {
     // A node that consents no memory at all runs nothing: its store could
-    // hold no memory, and nothing of the component is fetched for it.
+    // hold no memory, and nothing of the reagent is fetched for it.
     if imports.limits.max_memory_bytes == 0 {
         return Run_::Failed(words::NO_MEMORY.to_owned());
     }
@@ -553,26 +680,16 @@ async fn execute(
         }
     };
     drop(turn);
-    match engine.run(kind, &component, imports, &input).await {
-        Ok(output) if scan(output.as_bytes()).depth > MAX_OUTPUT_DEPTH => {
-            Run_::Failed(words::output_too_deep())
-        }
+    match engine.run(&component, imports, input).await {
+        // The result's text is the boundary's own JSON (`crate::boundary`):
+        // nested no deeper than the component model's types, far under the
+        // depth a document is read to, and no integer past 20 digits.
         Ok(output) => match read(output.as_bytes()) {
             Ok(json) => Run_::Output(json),
-            Err(Unread::TooDeep) => Run_::Failed(words::output_too_deep()),
-            Err(Unread::Malformed) => Run_::Failed(not_json(&output)),
+            Err(_) => unreachable!("the boundary writes JSON a reader reads"),
         },
         Err(Failure::Ended(sentence)) => Run_::Failed(sentence),
         Err(Failure::Refused(sentence)) => Run_::Failed(sentence),
-    }
-}
-
-// The reader's reason a guest's output is no JSON: what it met and where,
-// never the output's bytes.
-fn not_json(output: &str) -> String {
-    match crate::wire::malformed(output.as_bytes()) {
-        Some(reason) => format!("{}: {reason}", words::OUTPUT_NOT_JSON),
-        None => words::OUTPUT_NOT_JSON.to_owned(),
     }
 }
 
@@ -600,8 +717,10 @@ async fn fetch(host: &Host, digest: &str) -> Result<Vec<u8>, String> {
 }
 
 async fn close(host: &Host, outcome: Run_) -> (Ended, Answer) {
-    host.settle_tasks().await;
-    host.settle_streams().await;
+    // A child ends before its parent: the children the guest stopped have
+    // closed before the parent closes.
+    host.settle_children().await;
+    host.settle_fetches().await;
     let (op, fields, stopped) = match outcome {
         Run_::Output(mut output) => (
             "complete",
@@ -631,6 +750,7 @@ async fn close(host: &Host, outcome: Run_) -> (Ended, Answer) {
     } else {
         op
     };
+    let ended_elsewhere = matches!(answer, Outcome::Answered(Reading::Refused("ended")));
     // A complete CYFR answers with the output as recorded, or with a
     // failure it recorded instead; a fail with the failure as recorded. A
     // run the runner stopped is answered as one whose effect is not known.
@@ -648,6 +768,17 @@ async fn close(host: &Host, outcome: Run_) -> (Ended, Answer) {
         },
         _ => None,
     };
+    // A close CYFR refuses because another's write already ended the row
+    // (its cancel, a lapse, its parent's close) is closed by that write:
+    // the attempt is fenced, as a cancelled child is, and its subtree goes
+    // on, whichever of the refusal and the keeper's cancel arrives first.
+    if recorded.is_none() && ended_elsewhere {
+        let ended = Ended {
+            closed: true,
+            unclean: true,
+        };
+        return (ended, Answer::failed(words::ENDED_ELSEWHERE));
+    }
     if recorded.is_none() {
         crate::log_line!(
             "cyfr-runner: {}'s {op} was refused or not answered",

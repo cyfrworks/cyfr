@@ -1,14 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-//! A guest's requests against the real binary and a scripted service end
-//! (`support`): its fetches and streams, pinned by CYFR and attached by
-//! CYFR, their redirects and drains, and each refusal decided once, at the
-//! hop that owns it (D5 (a)), and recorded once.
-
-// A test prints its own diagnostics to the test harness's standard error
-// (`clippy.toml` refuses `eprintln!` in the runner).
-#![allow(clippy::disallowed_macros)]
+//! A reagent's requests, `cyfr:host/http`'s `send`, on the real binary and
+//! a scripted service end (`support`): the test reagent
+//! (`tests/wasm/probe`) sends them, pinned by CYFR or attached by CYFR, and
+//! reads their answers as each test says. Each refusal is decided once, at
+//! the hop that owns it (D5 (a)), and recorded once. Beside them, in this
+//! process: the relay's places, a host call's signing, and the pure parts
+//! of a URL a redirect is known by.
+//!
+//! Posts and permits, rooms, the head at the relay's bounds and two sends
+//! awaited together are `tests/posts.rs`'s.
 
 mod support;
 
@@ -16,39 +18,108 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
-use cyfr_runner::relay::MAX_FETCHES;
+use cyfr_runner::imports::http::{RELAY_GRACE, Url, remove_dot_segments};
+use cyfr_runner::relay::INITIAL_CREDIT;
+use cyfr_runner::wire::{decode_base64, decode_base64url, encode_base64};
 use cyfr_runner::words;
-use support::{HOSTILE, Job, Reply, Service, Upstream, pin, standard};
+use support::{Job, PROBE, Reply, Service, Upstream, call, pin, standard};
 
 const SOON: Duration = Duration::from_secs(60);
 
-/// A catalyst that sends its input as its one request and answers its
-/// answer.
-fn fetching(request: &Value) -> Job {
+/// The host the tests' requests name.
+const HOST: &str = "api.example.test";
+
+// ============================================================================
+// The probe's requests
+// ============================================================================
+
+/// The probe's function `function` with `args`, on a node of its own whose
+/// limits are the zero limits with `limits` in their place.
+fn probe(function: &str, args: Value, limits: Value) -> Job {
     Job::new(
-        "catalyst",
-        &format!("{HOSTILE}/attached_header_probe.wasm"),
-        &request.to_string(),
+        PROBE,
+        &call(&format!("test:probe/api@0.1.0#{function}"), args),
     )
+    .bound(limits)
 }
 
-/// CYFR's answers, each `egress_pin` answered a pin of `host` named
-/// `pin_1`, `pin_2` and on.
-fn pinning(host: &'static str) -> support::Script {
-    let mut pins = 0;
-    Box::new(move |call, job| match call.op.as_str() {
-        "egress_pin" => {
-            pins += 1;
-            pin(&format!("pin_{pins}"), "https", host)
-        }
-        _ => standard(call, job),
-    })
+/// The probe sending `ops` one after another, on a node of its own.
+fn in_turn(ops: Vec<Value>) -> Job {
+    probe("in-turn", json!({"ops": ops}), json!({}))
 }
 
-/// The run's output and its close, once the runner reports the subtree
-/// complete, and every event it sent before. Each line is awaited a minute,
-/// or the attempt's budget when that is longer.
-fn completed(service: &Service, job: &Job) -> (Value, Value, Vec<Value>) {
+/// A GET of `url`, its body read whole and its end waited for.
+fn get(url: &str) -> Value {
+    json!({"fetch": {"method": "get", "url": url, "headers": [], "body": "", "fill": 0,
+                     "end": true}})
+}
+
+/// `op`'s request with `members` in place of its own.
+fn with(mut op: Value, members: Value) -> Value {
+    for (name, value) in members.as_object().expect("members") {
+        op["fetch"][name] = value.clone();
+    }
+    op
+}
+
+/// `get` of `url` naming the connection `api_key`: CYFR makes it.
+fn attached(url: &str) -> Value {
+    with(get(url), json!({"connection": "api_key"}))
+}
+
+/// The URL of `path` on `HOST`.
+fn at(path: &str) -> String {
+    format!("https://{HOST}{path}")
+}
+
+/// What a run came to once the runner reports its subtree complete.
+struct Ran {
+    output: Value,
+    /// The runner's `complete` line.
+    complete: Value,
+    /// Every event it sent before.
+    events: Vec<Value>,
+}
+
+impl Ran {
+    /// The result of the run's `at`th op.
+    fn result(&self, at: usize) -> &Value {
+        &self.output["results"][at]
+    }
+
+    /// What the run's `at`th request's answer came to.
+    fn fetched(&self, at: usize) -> &Value {
+        &self.output["results"][at]["ok"]["fetched"]
+    }
+
+    /// Whether the runner may be reused.
+    fn clean(&self) -> bool {
+        self.complete["clean"] == json!(true)
+    }
+
+    /// The run's `http.request` events, in order.
+    fn http_events(&self) -> Vec<&Value> {
+        self.events
+            .iter()
+            .filter(|event| event["name"] == "http.request")
+            .collect()
+    }
+
+    /// The statuses those events name, sorted.
+    fn http_statuses(&self) -> Vec<Value> {
+        let mut statuses: Vec<Value> = self
+            .http_events()
+            .iter()
+            .map(|event| event["metadata"]["status"].clone())
+            .collect();
+        statuses.sort_by_key(Value::to_string);
+        statuses
+    }
+}
+
+/// The run once the runner reports its subtree complete; each line is
+/// awaited a minute, or the attempt's budget when that is longer.
+fn completed(service: &Service, job: &Job) -> Ran {
     let wait = SOON.max(Duration::from_millis(job.timeout_ms));
     let mut events = Vec::new();
     let complete = loop {
@@ -64,15 +135,40 @@ fn completed(service: &Service, job: &Job) -> (Value, Value, Vec<Value>) {
     assert_eq!(
         close.len(),
         1,
-        "{:?}; stderr: {}",
+        "{:?}; {:?}; stderr: {}",
         service.ops(),
+        service
+            .calls_of("fail")
+            .first()
+            .map(|fail| fail.args.clone()),
         service.errors()
     );
     let outcome = close[0].args["outcome"].clone();
     assert_eq!(outcome["execution_id"], json!(job.execution_id));
-    (outcome["output"].clone(), complete, events)
+    Ran {
+        output: outcome["output"].clone(),
+        complete,
+        events,
+    }
 }
 
+/// An op's result: CYFR's refusal of `kind`, before anything was done.
+fn refused(kind: &str, message: &str) -> Value {
+    json!({"err": {"refused": {"kind": kind, "message": message, "remediation": null}}})
+}
+
+/// An op's result, or a body's end: CYFR's failure of `kind`, after the
+/// request was sent.
+fn failed(kind: &str, message: &str) -> Value {
+    json!({"err": {"failed": {"kind": kind, "message": message, "remediation": null}}})
+}
+
+/// A refusal as the runner reports it to CYFR's record.
+fn denial(kind: &str, message: &str) -> Value {
+    json!({"type": kind, "message": message})
+}
+
+/// The refusals the runner reported, in order.
 fn denials(service: &Service) -> Vec<Value> {
     service
         .calls_of("record_denial")
@@ -81,6 +177,21 @@ fn denials(service: &Service) -> Vec<Value> {
         .collect()
 }
 
+/// The pins the runner asked for, in order.
+fn pins(service: &Service) -> Vec<Value> {
+    service
+        .calls_of("egress_pin")
+        .into_iter()
+        .map(|call| call.args)
+        .collect()
+}
+
+/// The bytes of an answer's body the probe kept.
+fn body(fetched: &Value) -> Vec<u8> {
+    decode_base64(fetched["body"].as_str().expect("a body")).expect("base64")
+}
+
+/// The bytes the runner granted back, every fetch's.
 fn credit(service: &Service) -> u64 {
     service
         .frames_of("credit")
@@ -89,463 +200,140 @@ fn credit(service: &Service) -> u64 {
         .sum()
 }
 
-#[test]
-fn a_pinned_fetch_is_pinned_by_cyfr_sent_naming_the_pin_and_answered_whole() {
-    let mut service = Service::start();
-    let job = fetching(
-        &json!({"method": "get", "url": "https://api.example.test/v1/items?page=2",
-                               "headers": {"accept": "application/json"}}),
-    );
-    service.assign_fetching(
-        &job,
-        pinning("api.example.test"),
-        Box::new(|_fetch, _job| {
-            vec![
-                Upstream::Head(
-                    200,
-                    vec![("content-type", "application/json".to_owned())],
-                    b"{\"ok\"".to_vec(),
-                ),
-                Upstream::Chunk(b":true}".to_vec()),
-                Upstream::End(None),
-            ]
-        }),
-    );
-    let (output, complete, events) = completed(&service, &job);
-    assert_eq!(
-        output,
-        json!({"status": 200, "headers": {"content-type": "application/json"},
-               "body": "{\"ok\":true}"})
-    );
-    assert_eq!(complete["clean"], json!(true), "{complete}");
-    assert_eq!(
-        service.calls_of("egress_pin")[0].args,
-        json!({"url": "https://api.example.test/v1/items?page=2", "purpose": "fetch"})
-    );
-    let fetch = &service.frames_of("fetch")[0];
-    assert_eq!(
-        (
-            &fetch["pin"],
-            &fetch["method"],
-            &fetch["path"],
-            &fetch["headers"]
-        ),
-        (
-            &json!("pin_1"),
-            &json!("GET"),
-            &json!("/v1/items?page=2"),
-            &json!([["accept", "application/json"]])
-        )
-    );
-    let http: Vec<&Value> = events
-        .iter()
-        .filter(|event| event["name"] == "http.request")
-        .collect();
-    assert_eq!(http.len(), 1);
-    assert_eq!(
-        http[0]["metadata"],
-        json!({"component_ref": job.reference, "method": "GET",
-               "hostname": "api.example.test", "status": 200})
-    );
+/// The bytes the runner granted back for the run's `at`th fetch.
+fn granted(service: &Service, at: usize) -> u64 {
+    let re = service.frames_of("fetch")[at]["seq"]
+        .as_u64()
+        .expect("a seq");
+    support::granted(&service.frames, re)
 }
 
-#[test]
-fn a_host_outside_the_domains_is_refused_by_cyfrs_pin_for_its_domain_and_recorded_there_alone() {
-    // A request forbidden for its method and for its host alike: the
-    // runner checks neither, CYFR's pin refuses the host, and CYFR has
-    // recorded the refusal, so the runner reports nothing.
-    let mut service = Service::start();
-    let job =
-        fetching(&json!({"method": "DELETE", "url": "https://outside.example.org/v1?k=sk-1"}));
-    service.assign(
-        &job,
-        Box::new(|call, job| match call.op.as_str() {
-            "egress_pin" => Reply::Error("domain", json!({})),
-            _ => standard(call, job),
-        }),
-    );
-    let (output, _, _) = completed(&service, &job);
-    assert_eq!(
-        output,
-        json!({"error": {"type": "domain_blocked",
-                         "message": "HTTP egress refused: outside.example.org is not in the egress domains"}})
-    );
-    assert_eq!(
-        service.ops(),
-        ["attach", "fetch_artifact", "egress_pin", "complete"]
-    );
-    assert!(service.frames_of("fetch").is_empty());
+// ============================================================================
+// CYFR's answers and the upstream's
+// ============================================================================
+
+/// A pin CYFR answers, `id`, of `scheme`, `host` and `port`: an IPv6 host
+/// in brackets beside its address.
+fn pin_of(id: &str, scheme: &str, host: &str, port: u16) -> Reply {
+    let (ip, family) = match host.strip_prefix('[').and_then(|h| h.strip_suffix(']')) {
+        Some(address) => (address.to_owned(), 6),
+        None => ("203.0.113.10".to_owned(), 4),
+    };
+    Reply::Ok(
+        json!({"id": id, "ip": ip, "family": family, "scheme": scheme, "port": port,
+                     "host": host, "expires_at": support::now_ms() + 30_000}),
+    )
 }
 
-#[test]
-fn each_pin_cyfr_refuses_answers_the_guest_naming_the_host_and_is_recorded_by_cyfr_alone() {
-    for (why, kind, message) in [
-        (
-            "denied",
-            "private_ip_blocked",
-            words::pin_denied("api.example.test"),
-        ),
-        (
-            "metadata",
-            "private_ip_blocked",
-            words::pin_metadata("api.example.test"),
-        ),
-        (
-            "resolution",
-            "dns_error",
-            words::pin_resolution("api.example.test"),
-        ),
-        ("malformed", "invalid_request", words::BAD_URL.to_owned()),
-        (
-            "unavailable",
-            "dns_error",
-            words::pin_unavailable("api.example.test"),
-        ),
-        ("lost", "dns_error", words::PIN_NOT_CURRENT.to_owned()),
-    ] {
-        let mut service = Service::start();
-        let job = fetching(&json!({"method": "GET", "url": "https://api.example.test/x"}));
-        service.assign(
-            &job,
-            Box::new(move |call, job| match call.op.as_str() {
-                "egress_pin" => Reply::Error(why, json!({})),
-                _ => standard(call, job),
-            }),
-        );
-        let (output, _, _) = completed(&service, &job);
-        assert_eq!(
-            output,
-            json!({"error": {"type": kind, "message": message}}),
-            "{why}"
-        );
-        assert!(denials(&service).is_empty(), "{why}");
-        assert!(service.frames_of("fetch").is_empty(), "{why}");
-    }
+/// The host `url` names.
+fn host_of(url: &str) -> String {
+    Url::parse(url).and_then(|url| url.host).expect("a host")
 }
 
-#[test]
-fn a_pin_naming_another_origin_than_the_urls_is_refused_unsent() {
-    let mut service = Service::start();
-    let job = fetching(&json!({"method": "GET", "url": "https://api.example.test/x"}));
-    service.assign(&job, pinning("other.example.test"));
-    let (output, _, _) = completed(&service, &job);
-    assert_eq!(
-        output,
-        json!({"error": {"type": "dns_error", "message": words::pin_elsewhere("api.example.test")}})
-    );
-    assert!(service.frames_of("fetch").is_empty());
-}
-
-#[test]
-fn the_relays_refusal_of_a_pinned_request_is_the_guests_and_reported_once() {
-    for (code, kind, message, recorded) in [
-        (
-            "method_blocked",
-            "method_blocked",
-            words::SERVICE_METHOD,
-            true,
-        ),
-        (
-            "scheme_blocked",
-            "scheme_blocked",
-            words::SERVICE_SCHEME,
-            true,
-        ),
-        (
-            "request_too_large",
-            "request_too_large",
-            words::SERVICE_SIZE,
-            true,
-        ),
-        ("rate_limited", "rate_limited", words::RATE_LIMITED, true),
-        (
-            "invalid_request",
-            "invalid_request",
-            words::SERVICE_HEADER,
-            false,
-        ),
-    ] {
-        let mut service = Service::start();
-        let job = fetching(&json!({"method": "GET", "url": "https://api.example.test/x"}));
-        service.assign_fetching(
-            &job,
-            pinning("api.example.test"),
-            Box::new(move |_fetch, _job| vec![Upstream::End(Some(code))]),
-        );
-        let (output, _, _) = completed(&service, &job);
-        assert_eq!(
-            output,
-            json!({"error": {"type": kind, "message": message}}),
-            "{code}"
-        );
-        let expected: Vec<Value> = if recorded {
-            vec![json!({"type": kind, "message": message})]
-        } else {
-            Vec::new()
-        };
-        assert_eq!(denials(&service), expected, "{code}");
-    }
-}
-
-#[test]
-fn a_request_that_does_not_read_is_refused_and_asks_nothing() {
-    let mut service = Service::start();
-    let job = fetching(&json!({"note": "no request"}));
-    service.assign(&job, Box::new(standard));
-    let (output, _, _) = completed(&service, &job);
-    assert_eq!(
-        output,
-        json!({"error": {"type": "invalid_request", "message": words::NO_METHOD_OR_URL}})
-    );
-    assert_eq!(service.ops(), ["attach", "fetch_artifact", "complete"]);
-}
-
-#[test]
-fn an_answer_past_max_response_size_is_refused_reported_and_drained() {
-    let mut service = Service::start();
-    let job = fetching(&json!({"method": "GET", "url": "https://api.example.test/big"}));
-    let piece = 4 * 1024 * 1024;
-    service.assign_fetching(
-        &job,
-        pinning("api.example.test"),
-        Box::new(move |_fetch, _job| {
-            vec![
-                Upstream::Head(200, Vec::new(), vec![b'a'; piece]),
-                Upstream::Chunk(vec![b'b'; 2 * 1024 * 1024]),
-                // Past the guest's abandonment, granted back as it comes.
-                Upstream::Chunk(vec![b'c'; 1024]),
-            ]
-        }),
-    );
-    let (output, complete, _) = completed(&service, &job);
-    let max = 5_242_880;
-    let message = words::response_counted(6 * 1024 * 1024, max);
-    assert_eq!(
-        output,
-        json!({"error": {"type": "response_too_large", "message": message}})
-    );
-    assert_eq!(
-        denials(&service),
-        [json!({"type": "response_too_large", "message": message})]
-    );
-    // The fetch is still the relay's until its end: the runner is not
-    // reused, and what it received is granted back.
-    assert_eq!(complete["clean"], json!(false), "{complete}");
-    let sent = (piece + 2 * 1024 * 1024 + 1024) as u64;
-    support::eventually(|| credit(&service) == sent);
-}
-
-#[test]
-fn a_redirect_is_the_guests_next_request_pinned_from_the_pin_it_came_from() {
-    // The redirect points back at the URL asked, so the guest's second
-    // request is its hop.
-    let mut service = Service::start();
-    let job = Job::new(
-        "catalyst",
-        &format!("{HOSTILE}/fetch_twice.wasm"),
-        &json!({"method": "GET", "url": "https://API.example.test:443/a/b?q=1"}).to_string(),
-    );
-    let mut answered = 0;
-    service.assign_fetching(
-        &job,
-        pinning("api.example.test"),
-        Box::new(move |_fetch, _job| {
-            answered += 1;
-            if answered == 1 {
-                vec![
-                    Upstream::Head(
-                        302,
-                        vec![("Location", "../a/./b?q=1".to_owned())],
-                        Vec::new(),
-                    ),
-                    Upstream::End(None),
-                ]
-            } else {
-                vec![
-                    Upstream::Head(200, Vec::new(), b"there".to_vec()),
-                    Upstream::End(None),
-                ]
-            }
-        }),
-    );
-    let (output, _, _) = completed(&service, &job);
-    assert_eq!(
-        output,
-        json!({"status": 200, "headers": {}, "body": "there"})
-    );
-    let pins: Vec<Value> = service
-        .calls_of("egress_pin")
-        .into_iter()
-        .map(|call| call.args)
-        .collect();
-    assert_eq!(
-        pins,
-        [
-            json!({"url": "https://API.example.test:443/a/b?q=1", "purpose": "fetch"}),
-            json!({"url": "https://API.example.test:443/a/b?q=1", "purpose": "redirect",
-                   "from": "pin_1"}),
-        ]
-    );
-}
-
-#[test]
-fn a_redirects_hop_pinned_on_another_origin_than_its_pin_is_refused_unsent() {
-    let mut service = Service::start();
-    let job = Job::new(
-        "catalyst",
-        &format!("{HOSTILE}/fetch_twice.wasm"),
-        &json!({"method": "GET", "url": "https://api.example.test/a"}).to_string(),
-    );
+/// CYFR's answers, each `egress_pin` a pin of the host its URL names on
+/// its scheme's default port, `pin_1`, `pin_2` and on.
+fn pinning() -> support::Script {
     let mut pins = 0;
-    service.assign_fetching(
-        &job,
-        Box::new(move |call, job| match call.op.as_str() {
-            // The hop's pin names the URL's host, on another port than
-            // the pin it came from: the runner refuses it as its own.
-            "egress_pin" => {
-                pins += 1;
-                if pins == 1 {
-                    pin("pin_1", "https", "api.example.test")
-                } else {
-                    Reply::Ok(json!({"id": "pin_2", "ip": "203.0.113.10", "family": 4,
-                                     "scheme": "http", "port": 80, "host": "api.example.test",
-                                     "expires_at": support::now_ms() + 30_000}))
-                }
-            }
-            _ => standard(call, job),
-        }),
-        Box::new(|_fetch, _job| {
-            vec![
-                Upstream::Head(301, vec![("location", "/a".to_owned())], Vec::new()),
-                Upstream::End(None),
-            ]
-        }),
-    );
-    let (output, _, _) = completed(&service, &job);
-    // The hop's own URL is https: a pin of http names another origin.
-    assert_eq!(
-        output,
-        json!({"error": {"type": "dns_error", "message": words::pin_elsewhere("api.example.test")}})
-    );
-    assert_eq!(service.frames_of("fetch").len(), 1);
+    Box::new(move |call, job| match call.op.as_str() {
+        "egress_pin" => {
+            pins += 1;
+            let url = call.args["url"].as_str().expect("a url");
+            let scheme = Url::parse(url)
+                .and_then(|url| url.scheme)
+                .expect("a scheme");
+            pin(&format!("pin_{pins}"), &scheme, &host_of(url))
+        }
+        _ => standard(call, job),
+    })
 }
 
-/// A catalyst whose one request names the connection `api_key`.
-fn attaching(extra: Value) -> Job {
-    let mut request = json!({"method": "POST", "url": "https://api.example.test/v1/charge",
-                             "connection": "api_key", "body": "{\"amount\":1}"});
-    request
-        .as_object_mut()
-        .expect("an object")
-        .extend(extra.as_object().expect("an object").clone());
-    fetching(&request)
+/// CYFR's answers, each `egress_pin` the reply `pinned` gives for its URL.
+fn pinned_by(pinned: impl Fn(&str) -> Reply + Send + 'static) -> support::Script {
+    Box::new(move |call, job| match call.op.as_str() {
+        "egress_pin" => pinned(call.args["url"].as_str().expect("a url")),
+        _ => standard(call, job),
+    })
 }
 
-#[test]
-fn an_attached_request_is_cyfrs_to_make_and_its_answer_opens_for_its_call_id_alone() {
-    let mut service = Service::start();
-    let job = attaching(json!({"headers": {"content-type": "application/json"}}));
-    service.assign_fetching(
-        &job,
-        Box::new(standard),
-        Box::new(|fetch, job| {
-            let call_id = fetch["call_id"].as_str().expect("a call id");
-            let head = json!({"status": 201, "headers": [["content-type", "application/json"]]});
-            vec![
-                Upstream::Frame(support::seal_frame(
-                    job,
-                    call_id,
-                    0,
-                    "head",
-                    head.to_string().as_bytes(),
-                )),
-                Upstream::Frame(support::seal_frame(job, call_id, 1, "chunk", b"{\"id\":7}")),
-                Upstream::Frame(support::seal_frame(job, call_id, 2, "end", b"")),
-                Upstream::End(None),
-            ]
-        }),
-    );
-    let (output, complete, _) = completed(&service, &job);
-    assert_eq!(
-        output,
-        json!({"status": 201, "headers": {"content-type": "application/json"}, "body": "{\"id\":7}"})
-    );
-    assert_eq!(complete["clean"], json!(true), "{complete}");
-    // No pin is asked: CYFR pins the request it makes.
-    assert!(service.calls_of("egress_pin").is_empty());
-    let fetch = &service.frames_of("fetch")[0];
-    assert_eq!(
-        (
-            &fetch["connection"],
-            &fetch["purpose"],
-            &fetch["method"],
-            &fetch["url"]
-        ),
-        (
-            &json!("api_key"),
-            &json!("fetch"),
-            &json!("POST"),
-            &json!("https://api.example.test/v1/charge")
-        )
-    );
-    assert_eq!(
-        fetch["body"],
-        json!(cyfr_runner::wire::encode_base64(b"{\"amount\":1}"))
-    );
+/// The upstream's answers to the fetches in the order they come, and
+/// nothing for any after.
+fn answers(answers: Vec<Vec<Upstream>>) -> support::Fetches {
+    let mut answers = answers.into_iter();
+    Box::new(move |_fetch, _job| answers.next().unwrap_or_default())
 }
 
-#[test]
-fn an_attached_answer_sealed_for_another_call_reads_as_no_answer() {
-    let mut service = Service::start();
-    let job = attaching(json!({}));
-    service.assign_fetching(
-        &job,
-        Box::new(standard),
-        Box::new(|_fetch, job| {
-            let head = json!({"status": 200, "headers": []});
-            vec![Upstream::Frame(support::seal_frame(
-                job,
-                "ICEiIyQlJicoKSorLC0uLw",
-                0,
-                "head",
-                head.to_string().as_bytes(),
-            ))]
-        }),
-    );
-    let (output, _, _) = completed(&service, &job);
-    assert_eq!(
-        output,
-        json!({"error": {"type": "http_error", "message": words::HTTP_FAILED}})
-    );
+/// The path and query a fetch names: a pinned fetch's `path`, an attached
+/// one's URL's.
+fn path_of(fetch: &Value) -> String {
+    match fetch["path"].as_str() {
+        Some(path) => path.to_owned(),
+        None => {
+            let url = fetch["url"].as_str().expect("a path or a URL");
+            (*Url::parse(url).expect("a URL").path_and_query()).clone()
+        }
+    }
 }
 
-#[test]
-fn cyfrs_refusal_of_an_attached_request_is_its_own_type_and_sentence_and_recorded_by_cyfr_alone() {
-    let mut service = Service::start();
-    let job = attaching(json!({}));
-    service.assign_fetching(
-        &job,
-        Box::new(standard),
-        Box::new(|fetch, job| {
-            let call_id = fetch["call_id"].as_str().expect("a call id");
-            vec![
-                support::attached_refusal(
-                    job,
-                    call_id,
-                    "connection_not_granted",
-                    "The connection is not granted.",
-                ),
-                Upstream::End(Some("refused")),
-            ]
-        }),
-    );
-    let (output, _, _) = completed(&service, &job);
-    assert_eq!(
-        output,
-        json!({"error": {"type": "connection_not_granted",
-                         "message": "The connection is not granted."}})
-    );
-    assert!(denials(&service).is_empty());
+/// The upstream's answer to each fetch, by the path it names.
+fn by_path(
+    answer: impl Fn(&str, &Value, &Job) -> Vec<Upstream> + Send + 'static,
+) -> support::Fetches {
+    Box::new(move |fetch, job| answer(&path_of(fetch), fetch, job))
+}
+
+/// An upstream's whole answer: `ok` with status 200.
+fn ok() -> Vec<Upstream> {
+    vec![
+        Upstream::Head(200, Vec::new(), b"ok".to_vec()),
+        Upstream::End(None),
+    ]
+}
+
+/// The call id an attached fetch names.
+fn call_id(fetch: &Value) -> &str {
+    fetch["call_id"].as_str().expect("a call id")
+}
+
+/// One of the attached `fetch`'s answer frames, as CYFR seals it for its
+/// call id.
+fn sealed(fetch: &Value, job: &Job, seq: u64, kind: &str, plain: &[u8]) -> Vec<u8> {
+    support::seal_frame(job, call_id(fetch), seq, kind, plain)
+}
+
+/// CYFR's whole answer to the attached `fetch`: `status`, `headers` and
+/// `body`, sealed for its call id.
+fn attached_answer(
+    fetch: &Value,
+    job: &Job,
+    status: u16,
+    headers: Value,
+    body: &[u8],
+) -> Vec<Upstream> {
+    let head = json!({"status": status, "headers": headers}).to_string();
+    vec![
+        Upstream::Frame(sealed(fetch, job, 0, "head", head.as_bytes())),
+        Upstream::Frame(sealed(fetch, job, 1, "chunk", body)),
+        Upstream::Frame(sealed(fetch, job, 2, "end", b"")),
+        Upstream::End(None),
+    ]
+}
+
+/// `pieces`, each with the credit it spends, sent only once the runner's
+/// credit covers it, as a service sends them, then the fetch's end once
+/// every byte sent was granted back; and the bytes they spent.
+fn credited(pieces: Vec<(Upstream, usize)>) -> (Vec<Upstream>, u64) {
+    let mut answer = Vec::new();
+    let mut sent = 0u64;
+    for (piece, bytes) in pieces {
+        sent += bytes as u64;
+        if sent > INITIAL_CREDIT {
+            answer.push(Upstream::AfterCredit(sent - INITIAL_CREDIT));
+        }
+        answer.push(piece);
+    }
+    answer.push(Upstream::AfterCredit(sent));
+    answer.push(Upstream::End(None));
+    (answer, sent)
 }
 
 /// The sentence CYFR answers an attached request it refuses as `kind`
@@ -561,10 +349,7 @@ fn cyfrs_sentence(kind: &str) -> String {
         .find(|call| call["callback"] == "attached_fetch")
         .expect("an attached_fetch call");
     let body: Value = serde_json::from_str(call["body"].as_str().expect("a body")).expect("JSON");
-    let url = body["args"]["url"].as_str().expect("a url");
-    let host = cyfr_runner::imports::http::Url::parse(url)
-        .and_then(|url| url.host)
-        .expect("a host");
+    let host = host_of(body["args"]["url"].as_str().expect("a url"));
     call["refusals"]
         .as_array()
         .expect("the refusals")
@@ -582,109 +367,1619 @@ fn cyfrs_sentence(kind: &str) -> String {
         .unwrap_or_else(|| panic!("host_api.json refuses no attached request {kind}"))
 }
 
-#[test]
-fn a_credential_header_or_a_framing_header_beside_a_connection_is_refused_by_shape_unsent() {
-    for (headers, kind, message) in [
-        (
-            json!({"Authorization": "Bearer guest-supplied"}),
-            "credential_header_refused",
-            cyfrs_sentence("credential_header_refused"),
-        ),
-        (
-            json!({"COOKIE": "a=b"}),
-            "credential_header_refused",
-            cyfrs_sentence("credential_header_refused"),
-        ),
-        (
-            json!({"Host": "other.test"}),
-            "invalid_request",
-            words::attached_header("Host"),
-        ),
-    ] {
-        let mut service = Service::start();
-        let job = attaching(json!({"headers": headers}));
-        service.assign(&job, Box::new(standard));
-        let (output, _, _) = completed(&service, &job);
-        assert_eq!(
-            output,
-            json!({"error": {"type": kind, "message": message}}),
-            "{headers}"
-        );
-        assert!(service.frames_of("fetch").is_empty(), "{headers}");
-        // Neither is a policy decision of CYFR's: nothing is reported.
-        assert!(denials(&service).is_empty(), "{headers}");
-    }
-}
+// ============================================================================
+// A pinned request
+// ============================================================================
 
 #[test]
-fn an_attached_request_the_relay_refuses_is_refused_as_its_rule_says_and_reported() {
+fn a_pinned_request_is_pinned_by_cyfr_sent_naming_the_pin_and_answered_as_its_head_arrives() {
+    // A header the reagent built from a credential disclosed to it rides a
+    // pinned request as it is, and so does a name that repeats.
+    let headers = json!([
+        ["accept", "application/json"],
+        ["Authorization", "Bearer sk_test"],
+        ["accept", "text/plain"]
+    ]);
+    let posted = b"raw \x00\xff bytes";
     let mut service = Service::start();
-    let job = attaching(json!({}));
+    let job = in_turn(vec![
+        with(get(&at("/v1/items?page=2")), json!({"headers": headers})),
+        with(
+            get(&at("/v1/items")),
+            json!({"method": "post", "body": encode_base64(posted)}),
+        ),
+    ]);
     service.assign_fetching(
         &job,
-        Box::new(standard),
-        Box::new(|_fetch, _job| vec![Upstream::End(Some("method_blocked"))]),
-    );
-    let (output, _, _) = completed(&service, &job);
-    assert_eq!(
-        output,
-        json!({"error": {"type": "method_blocked", "message": words::SERVICE_METHOD}})
-    );
-    assert_eq!(
-        denials(&service),
-        [json!({"type": "method_blocked", "message": words::SERVICE_METHOD})]
-    );
-}
-
-#[test]
-fn an_attached_answer_lost_on_its_way_leaves_the_runner_unclean() {
-    let mut service = Service::start();
-    let job = attaching(json!({}));
-    service.assign_fetching(
-        &job,
-        Box::new(standard),
-        Box::new(|_fetch, _job| vec![Upstream::End(Some("uncertain"))]),
-    );
-    let (output, complete, _) = completed(&service, &job);
-    assert_eq!(
-        output,
-        json!({"error": {"type": "http_error", "message": words::HTTP_FAILED}})
-    );
-    assert_eq!(complete["clean"], json!(false), "{complete}");
-}
-
-#[test]
-fn an_attached_answer_that_ends_before_its_own_end_hands_the_guest_nothing_of_it() {
-    // Its head and a chunk, then the service's end with no code: CYFR's
-    // answer is short of its `end` frame, so none of it is the guest's.
-    let mut service = Service::start();
-    let job = attaching(json!({}));
-    service.assign_fetching(
-        &job,
-        Box::new(standard),
-        Box::new(|fetch, job| {
-            let call_id = fetch["call_id"].as_str().expect("a call id");
-            let head = json!({"status": 200, "headers": []}).to_string();
+        pinning(),
+        Box::new(|_fetch, _job| {
             vec![
-                Upstream::Frame(support::seal_frame(
-                    job,
-                    call_id,
-                    0,
-                    "head",
-                    head.as_bytes(),
-                )),
-                Upstream::Frame(support::seal_frame(job, call_id, 1, "chunk", b"part")),
+                Upstream::Head(
+                    200,
+                    vec![("content-type", "application/json".to_owned())],
+                    b"{\"ok\"".to_vec(),
+                ),
+                Upstream::Chunk(b":true}".to_vec()),
                 Upstream::End(None),
             ]
         }),
     );
-    let (output, complete, _) = completed(&service, &job);
+    let ran = completed(&service, &job);
+    for request in 0..2 {
+        let fetched = ran.fetched(request);
+        assert_eq!(
+            (
+                &fetched["status"],
+                &fetched["headers"],
+                &fetched["length"],
+                &fetched["end"]
+            ),
+            (
+                &json!(200),
+                &json!([["content-type", "application/json"]]),
+                &json!(11),
+                &json!("ok")
+            ),
+            "{}",
+            ran.output
+        );
+        assert_eq!(body(fetched), b"{\"ok\":true}");
+    }
+    assert!(ran.clean(), "{}", ran.complete);
     assert_eq!(
-        output,
-        json!({"error": {"type": "http_error", "message": "HTTP request failed"}})
+        pins(&service),
+        [
+            json!({"url": at("/v1/items?page=2"), "purpose": "fetch"}),
+            json!({"url": at("/v1/items"), "purpose": "fetch"}),
+        ]
+    );
+    let sent = service.frames_of("fetch");
+    assert_eq!(
+        (
+            &sent[0]["pin"],
+            &sent[0]["method"],
+            &sent[0]["path"],
+            &sent[0]["headers"],
+            &sent[0]["body"]
+        ),
+        (
+            &json!("pin_1"),
+            &json!("GET"),
+            &json!("/v1/items?page=2"),
+            &headers,
+            &json!("")
+        )
+    );
+    assert_eq!(
+        (&sent[1]["pin"], &sent[1]["method"], &sent[1]["path"]),
+        (&json!("pin_2"), &json!("POST"), &json!("/v1/items"))
+    );
+    assert_eq!(
+        decode_base64(sent[1]["body"].as_str().expect("a body")).expect("base64"),
+        posted
+    );
+    let http = ran.http_events();
+    assert_eq!(http.len(), 2);
+    assert_eq!(
+        http[0]["metadata"],
+        json!({"entry_ref": job.reference, "method": "GET", "hostname": HOST,
+               "status": 200})
+    );
+    assert_eq!(http[1]["metadata"]["method"], "POST");
+    assert!(denials(&service).is_empty());
+}
+
+#[test]
+fn a_host_outside_the_domains_is_refused_by_cyfrs_pin_and_recorded_by_cyfr_alone() {
+    // A request forbidden for its method and for its host alike: the
+    // runner checks neither, CYFR's pin refuses the host, and CYFR has
+    // recorded the refusal, so the runner reports nothing.
+    let mut service = Service::start();
+    let job = in_turn(vec![with(
+        get("https://outside.example.org/v1?k=sk-1"),
+        json!({"method": "delete"}),
+    )]);
+    service.assign(&job, pinned_by(|_url| Reply::Error("domain", json!({}))));
+    let ran = completed(&service, &job);
+    assert_eq!(
+        *ran.result(0),
+        refused("domain_blocked", &words::pin_domain("outside.example.org"))
+    );
+    assert_eq!(
+        service.ops(),
+        ["attach", "fetch_artifact", "egress_pin", "complete"]
+    );
+    assert!(service.frames_of("fetch").is_empty());
+    assert!(ran.http_events().is_empty());
+}
+
+#[test]
+fn each_pin_cyfr_refuses_answers_the_guest_naming_the_host_and_is_recorded_by_cyfr_alone() {
+    // CYFR's refusals are its own and recorded already; a pin it could not
+    // give (`unavailable`, or its answer lost) is the runner's own refusal,
+    // of a type CYFR records none of.
+    const WHYS: [&str; 6] = [
+        "denied",
+        "metadata",
+        "resolution",
+        "malformed",
+        "unavailable",
+        "lost",
+    ];
+    let expected = [
+        ("private_ip_blocked", words::pin_denied(HOST)),
+        ("private_ip_blocked", words::pin_metadata(HOST)),
+        ("dns_error", words::pin_resolution(HOST)),
+        ("invalid_request", words::BAD_URL.to_owned()),
+        ("dns_error", words::pin_unavailable(HOST)),
+        ("dns_error", words::PIN_NOT_CURRENT.to_owned()),
+    ];
+    let mut service = Service::start();
+    let job = in_turn(
+        WHYS.iter()
+            .map(|why| get(&at(&format!("/{why}"))))
+            .collect(),
+    );
+    service.assign(
+        &job,
+        pinned_by(|url| {
+            let why = WHYS
+                .iter()
+                .find(|why| url.ends_with(&format!("/{why}")))
+                .expect("a reason");
+            Reply::Error(why, json!({}))
+        }),
+    );
+    let ran = completed(&service, &job);
+    for (index, (why, (kind, message))) in WHYS.iter().zip(&expected).enumerate() {
+        assert_eq!(*ran.result(index), refused(kind, message), "{why}");
+    }
+    assert!(denials(&service).is_empty());
+    assert!(service.frames_of("fetch").is_empty());
+}
+
+#[test]
+fn a_pin_naming_another_origin_than_the_urls_or_one_prima_would_not_read_is_refused_unsent() {
+    // The second is an IPv4 address beside family 6.
+    let mut service = Service::start();
+    let job = in_turn(vec![get(&at("/elsewhere")), get(&at("/unread"))]);
+    service.assign(
+        &job,
+        pinned_by(|url| {
+            if url.ends_with("/elsewhere") {
+                pin("pin_1", "https", "other.example.test")
+            } else {
+                Reply::Ok(json!({"id": "pin_2", "ip": "203.0.113.10", "family": 6,
+                                 "scheme": "https", "port": 443, "host": HOST,
+                                 "expires_at": support::now_ms() + 30_000}))
+            }
+        }),
+    );
+    let ran = completed(&service, &job);
+    assert_eq!(
+        *ran.result(0),
+        refused("dns_error", &words::pin_elsewhere(HOST))
+    );
+    assert_eq!(*ran.result(1), refused("dns_error", words::PIN_NOT_CURRENT));
+    assert!(service.frames_of("fetch").is_empty());
+    assert!(service.frames_of("close").is_empty());
+    assert!(denials(&service).is_empty());
+}
+
+#[test]
+fn the_relays_refusal_of_a_pinned_request_fails_it_and_is_reported_once_when_cyfr_records_its_kind()
+{
+    // The relay's service end decides a pinned request's method, scheme,
+    // headers, size, rate and address; the runner records each of its
+    // refusals CYFR records, through the request's watcher.
+    const CODES: [&str; 8] = [
+        "method_blocked",
+        "scheme_blocked",
+        "request_too_large",
+        "rate_limited",
+        "domain_blocked",
+        "private_ip_blocked",
+        "response_too_large",
+        "invalid_request",
+    ];
+    let expected = [
+        (words::SERVICE_METHOD.to_owned(), true),
+        (words::SERVICE_SCHEME.to_owned(), true),
+        (words::SERVICE_SIZE.to_owned(), true),
+        (words::RATE_LIMITED.to_owned(), true),
+        (words::service_domain(HOST), true),
+        (words::SERVICE_METADATA.to_owned(), true),
+        (words::response_too_large(5_242_880), true),
+        (words::SERVICE_HEADER.to_owned(), false),
+    ];
+    let mut service = Service::start();
+    let job = in_turn(
+        CODES
+            .iter()
+            .map(|code| get(&at(&format!("/{code}"))))
+            .collect(),
+    );
+    service.assign_fetching(
+        &job,
+        pinning(),
+        by_path(|path, _fetch, _job| {
+            let code = CODES
+                .iter()
+                .find(|code| path == format!("/{code}"))
+                .expect("a code");
+            vec![Upstream::End(Some(*code))]
+        }),
+    );
+    let ran = completed(&service, &job);
+    let mut recorded = Vec::new();
+    for (index, (code, (message, records))) in CODES.iter().zip(&expected).enumerate() {
+        assert_eq!(*ran.result(index), failed(code, message), "{code}");
+        if *records {
+            recorded.push(denial(code, message));
+        }
+    }
+    let mut reported = denials(&service);
+    reported.sort_by_key(Value::to_string);
+    recorded.sort_by_key(Value::to_string);
+    assert_eq!(reported, recorded);
+    // Each ended with no head: its event says so.
+    assert_eq!(ran.http_statuses(), vec![json!("error"); CODES.len()]);
+}
+
+#[test]
+fn a_url_that_does_not_read_is_refused_in_the_runners_words_unpinned_and_unreported() {
+    // The sentence names none of a URL's credentials; a header with no
+    // name is refused with it, before anything is asked.
+    let cases = [
+        ("not-a-url", words::NO_HOSTNAME),
+        ("http:///path", words::NO_HOSTNAME),
+        (
+            "http://user:secret@api.example.test/x",
+            words::URL_CREDENTIALS,
+        ),
+        ("http://user@api.example.test/x", words::URL_CREDENTIALS),
+        ("http://:@api.example.test/x", words::URL_CREDENTIALS),
+        ("https://api.example.test:port/x", words::BAD_URL),
+        ("https://api.example.test:0/x", words::BAD_URL),
+        ("https://api.example.test:65536/x", words::BAD_URL),
+    ];
+    let mut ops: Vec<Value> = cases.iter().map(|(url, _)| get(url)).collect();
+    ops.push(with(get(&at("/x")), json!({"headers": [["", "a"]]})));
+    let mut service = Service::start();
+    let job = in_turn(ops);
+    service.assign(&job, Box::new(standard));
+    let ran = completed(&service, &job);
+    for (index, (url, message)) in cases.iter().enumerate() {
+        assert_eq!(
+            *ran.result(index),
+            refused("invalid_request", message),
+            "{url}"
+        );
+    }
+    assert_eq!(
+        *ran.result(cases.len()),
+        refused("invalid_request", words::BAD_HEADERS)
+    );
+    assert_eq!(service.ops(), ["attach", "fetch_artifact", "complete"]);
+}
+
+#[test]
+fn a_url_of_a_scheme_no_edge_admits_is_refused_scheme_blocked_and_recorded_unpinned() {
+    // A reagent's URL names http or https: any other scheme is outside
+    // every edge's egress schemes, refused as the scheme it is and
+    // recorded as a scheme refusal, before any pin is asked.
+    let cases = [
+        ("ftp://api.example.test/file", Some("ftp")),
+        ("FTP://api.example.test:21/file", Some("ftp")),
+        ("ws://api.example.test/socket", Some("ws")),
+        // A host and no scheme.
+        ("//api.example.test/file", None),
+    ];
+    let mut service = Service::start();
+    let job = in_turn(cases.iter().map(|(url, _)| get(url)).collect());
+    service.assign(&job, Box::new(standard));
+    let ran = completed(&service, &job);
+    let mut recorded = Vec::new();
+    for (index, (url, scheme)) in cases.iter().enumerate() {
+        let sentence = words::scheme_blocked(*scheme);
+        assert_eq!(
+            *ran.result(index),
+            refused("scheme_blocked", &sentence),
+            "{url}"
+        );
+        recorded.push(denial("scheme_blocked", &sentence));
+    }
+    assert_eq!(denials(&service), recorded);
+    assert!(pins(&service).is_empty());
+    assert!(service.frames_of("fetch").is_empty());
+}
+
+#[test]
+fn a_request_the_runner_refuses_in_its_own_words_is_answered_the_guest_error_vectors_sentence() {
+    // `tests/fixtures/guest_error.json`'s `fetch_refusals`, each sentence
+    // naming what the reagent's author changes. A case whose request holds
+    // a member of no typed form (a body that is no text) is refused by the
+    // world's types before any import, and is not sent.
+    let vector = support::fixture("guest_error.json");
+    let cases: Vec<(Value, Value)> = vector["fetch_refusals"]
+        .as_array()
+        .expect("the fetch refusals")
+        .iter()
+        .filter_map(|case| {
+            let request = case["request"].as_object()?;
+            if request
+                .keys()
+                .any(|member| member != "method" && member != "url")
+            {
+                return None;
+            }
+            let method = request["method"].as_str()?.to_ascii_lowercase();
+            let op = with(get(request["url"].as_str()?), json!({"method": method}));
+            let kind = case["type"].as_str().expect("a type");
+            let message = case["message"].as_str().expect("a message");
+            Some((op, refused(kind, message)))
+        })
+        .collect();
+    assert!(!cases.is_empty());
+    let mut service = Service::start();
+    let job = in_turn(cases.iter().map(|(op, _)| op.clone()).collect());
+    service.assign(&job, Box::new(standard));
+    let ran = completed(&service, &job);
+    for (index, (op, expected)) in cases.iter().enumerate() {
+        assert_eq!(ran.result(index), expected, "{op}");
+    }
+    assert!(service.frames_of("fetch").is_empty());
+}
+
+#[test]
+fn a_body_of_max_request_size_is_sent_and_one_byte_more_is_refused_recorded_and_unpinned() {
+    let mut service = Service::start();
+    let post =
+        |path: &str, fill: u64| with(get(&at(path)), json!({"method": "post", "fill": fill}));
+    let job = probe(
+        "in-turn",
+        json!({"ops": [post("/fits", 1_000), post("/over", 1_001)]}),
+        json!({"max_request_size": 1_000}),
+    );
+    service.assign_fetching(&job, pinning(), Box::new(|_fetch, _job| ok()));
+    let ran = completed(&service, &job);
+    assert_eq!(ran.fetched(0)["status"], json!(200), "{}", ran.output);
+    assert_eq!(
+        *ran.result(1),
+        refused("request_too_large", words::REQUEST_TOO_LARGE)
+    );
+    assert_eq!(
+        denials(&service),
+        [denial("request_too_large", words::REQUEST_TOO_LARGE)]
+    );
+    assert_eq!(pins(&service).len(), 1);
+    let sent = service.frames_of("fetch");
+    let bytes = decode_base64(sent[0]["body"].as_str().expect("a body")).expect("base64");
+    assert_eq!(bytes, (0..1_000u64).map(|at| at as u8).collect::<Vec<u8>>());
+}
+
+#[test]
+fn a_request_the_relays_frame_cannot_carry_is_refused_unsent_and_unreported() {
+    // A header value with a control byte, which no frame carries.
+    let mut service = Service::start();
+    let job = in_turn(vec![with(
+        get(&at("/x")),
+        json!({"headers": [["x-note", "a\u{1}b"]]}),
+    )]);
+    service.assign(&job, pinning());
+    let ran = completed(&service, &job);
+    assert_eq!(
+        *ran.result(0),
+        refused("invalid_request", words::UNSENDABLE)
+    );
+    assert!(service.frames_of("fetch").is_empty());
+    assert!(denials(&service).is_empty());
+}
+
+// ============================================================================
+// How a request ends before its head
+// ============================================================================
+
+#[test]
+fn a_connect_names_the_shorter_of_its_limits_and_a_wait_for_the_answer_the_requests() {
+    // A timeout is no refusal CYFR records.
+    for (timeout, ends) in [
+        (
+            "1s",
+            vec![("connect_timeout", words::connect_timeout(1_000))],
+        ),
+        (
+            "30s",
+            vec![
+                ("connect_timeout", words::connect_timeout(5_000)),
+                ("timeout", words::request_timeout(30_000)),
+            ],
+        ),
+    ] {
+        let codes: Vec<&'static str> = ends.iter().map(|(code, _)| *code).collect();
+        let mut service = Service::start();
+        let ops = codes
+            .iter()
+            .map(|code| get(&at(&format!("/{code}"))))
+            .collect::<Vec<_>>();
+        let job = probe("in-turn", json!({"ops": ops}), json!({"timeout": timeout}));
+        service.assign_fetching(
+            &job,
+            pinning(),
+            by_path(move |path, _fetch, _job| {
+                let code = codes
+                    .iter()
+                    .find(|code| path == format!("/{code}"))
+                    .expect("a code");
+                vec![Upstream::End(Some(*code))]
+            }),
+        );
+        let ran = completed(&service, &job);
+        for (index, (code, message)) in ends.iter().enumerate() {
+            assert_eq!(
+                *ran.result(index),
+                failed("timeout", message),
+                "{timeout}: {code}"
+            );
+        }
+        assert!(denials(&service).is_empty(), "{timeout}");
+    }
+}
+
+#[test]
+fn a_request_whose_head_does_not_come_within_its_timeout_and_the_relays_grace_fails_timeout() {
+    // A node whose timeout is one second, and an upstream that answers
+    // nothing.
+    let mut service = Service::start();
+    let job = probe(
+        "in-turn",
+        json!({"ops": [get(&at("/silent"))]}),
+        json!({"timeout": "1s"}),
+    );
+    service.assign_fetching(&job, pinning(), support::silent_fetches());
+    let ran = completed(&service, &job);
+    assert_eq!(
+        *ran.result(0),
+        failed("timeout", &words::request_timeout(1_000))
+    );
+    let waited = ran.output["millis"].as_u64().expect("its time");
+    let bound = 1_000 + u64::try_from(RELAY_GRACE.as_millis()).expect("a grace");
+    assert!(
+        (bound..bound + 10_000).contains(&waited),
+        "waited {waited} ms for a head bound at {bound} ms"
+    );
+    assert!(denials(&service).is_empty());
+}
+
+#[test]
+fn a_pin_code_off_the_roster_or_a_transports_code_fails_the_request_as_the_http_error_it_names() {
+    // A pinned fetch the transport lost is no doubt of CYFR's: the runner
+    // is reused.
+    const CODES: [&str; 5] = [
+        "pin_future",
+        "econnrefused",
+        "http_error",
+        "fetch_failed",
+        "lost",
+    ];
+    let expected = [
+        words::http_failed("pin_future"),
+        words::http_failed("econnrefused"),
+        words::HTTP_FAILED.to_owned(),
+        words::HTTP_FAILED.to_owned(),
+        words::HTTP_FAILED.to_owned(),
+    ];
+    let mut service = Service::start();
+    let job = in_turn(
+        CODES
+            .iter()
+            .map(|code| get(&at(&format!("/{code}"))))
+            .collect(),
+    );
+    service.assign_fetching(
+        &job,
+        pinning(),
+        by_path(|path, _fetch, _job| {
+            let code = CODES
+                .iter()
+                .find(|code| path == format!("/{code}"))
+                .expect("a code");
+            vec![Upstream::End(Some(*code))]
+        }),
+    );
+    let ran = completed(&service, &job);
+    for (index, (code, message)) in CODES.iter().zip(&expected).enumerate() {
+        assert_eq!(*ran.result(index), failed("http_error", message), "{code}");
+    }
+    assert!(denials(&service).is_empty());
+    assert!(ran.clean(), "{}", ran.complete);
+}
+
+#[test]
+fn each_pin_code_the_relay_ends_a_fetch_with_fails_it_as_that_refused_pin_and_reports_nothing() {
+    // CYFR decides the send again at the relay's own ask. Its refusal there
+    // is the reagent's and recorded by CYFR already; a pin the service
+    // could not take (`unavailable`, `lost`, `elsewhere`, `expired`) is the
+    // runner's own refusal, of a type CYFR records none of.
+    const CODES: [&str; 10] = [
+        "pin_domain",
+        "pin_denied",
+        "pin_metadata",
+        "pin_resolution",
+        "pin_redirect_credentials",
+        "pin_malformed",
+        "pin_unavailable",
+        "pin_lost",
+        "pin_elsewhere",
+        "pin_expired",
+    ];
+    let expected = [
+        (
+            "domain_blocked",
+            cyfrs_sentence("domain_blocked").replace("{host}", HOST),
+        ),
+        ("private_ip_blocked", words::pin_denied(HOST)),
+        ("private_ip_blocked", words::pin_metadata(HOST)),
+        ("dns_error", words::pin_resolution(HOST)),
+        ("redirect_credentials", words::redirect_refused(HOST)),
+        ("invalid_request", words::BAD_URL.to_owned()),
+        ("dns_error", words::pin_unavailable(HOST)),
+        ("dns_error", words::PIN_NOT_CURRENT.to_owned()),
+        ("dns_error", words::pin_elsewhere(HOST)),
+        ("dns_error", words::pin_expired(HOST)),
+    ];
+    let mut service = Service::start();
+    let job = in_turn(
+        CODES
+            .iter()
+            .map(|code| get(&at(&format!("/{code}"))))
+            .collect(),
+    );
+    service.assign_fetching(
+        &job,
+        pinning(),
+        by_path(|path, _fetch, _job| {
+            let code = CODES
+                .iter()
+                .find(|code| path == format!("/{code}"))
+                .expect("a code");
+            vec![Upstream::End(Some(*code))]
+        }),
+    );
+    let ran = completed(&service, &job);
+    for (index, (code, (kind, message))) in CODES.iter().zip(&expected).enumerate() {
+        assert_eq!(*ran.result(index), failed(kind, message), "{code}");
+    }
+    assert_eq!(pins(&service).len(), CODES.len());
+    assert_eq!(service.frames_of("fetch").len(), CODES.len());
+    assert!(denials(&service).is_empty());
+}
+
+#[test]
+fn the_service_ending_the_relay_in_the_middle_of_a_fetch_ends_the_runner_naming_the_attempt() {
+    let mut service = Service::start();
+    let job = in_turn(vec![get(&at("/x"))]);
+    service.assign_fetching(
+        &job,
+        pinning(),
+        answers(vec![vec![
+            Upstream::Head(200, Vec::new(), b"part".to_vec()),
+            Upstream::Close,
+        ]]),
+    );
+    let exit = service.frame(SOON);
+    assert_eq!(
+        exit,
+        json!({"v": 1, "type": "exit", "runner": support::RUNNER, "open": [job.attempt]})
+    );
+    assert_eq!(service.exit(SOON).code(), Some(1));
+}
+
+// ============================================================================
+// The body
+// ============================================================================
+
+#[test]
+fn a_body_of_exactly_max_response_size_is_read_whole_and_one_byte_more_ends_response_too_large_reported()
+ {
+    // A node whose answers are at most 100 bytes: one of 101 arrives in one
+    // piece, and the reagent reads none of it.
+    let mut service = Service::start();
+    let job = probe(
+        "in-turn",
+        json!({"ops": [get(&at("/100")), get(&at("/101")), get(&at("/0"))]}),
+        json!({"max_response_size": 100}),
+    );
+    service.assign_fetching(
+        &job,
+        pinning(),
+        by_path(|path, _fetch, _job| {
+            let bytes: usize = path[1..].parse().expect("a size");
+            vec![
+                Upstream::Head(200, Vec::new(), vec![b'a'; bytes]),
+                Upstream::End(None),
+            ]
+        }),
+    );
+    let ran = completed(&service, &job);
+    assert_eq!(body(ran.fetched(0)), vec![b'a'; 100]);
+    assert_eq!(ran.fetched(0)["end"], json!("ok"));
+    let message = words::response_counted(101, 100);
+    assert_eq!(
+        (&ran.fetched(1)["status"], &ran.fetched(1)["length"]),
+        (&json!(200), &json!(0))
+    );
+    assert_eq!(
+        ran.fetched(1)["end"],
+        failed("response_too_large", &message)
+    );
+    assert_eq!(
+        (&ran.fetched(2)["length"], &ran.fetched(2)["end"]),
+        (&json!(0), &json!("ok"))
+    );
+    // The runner's own refusal of a size, of a type CYFR records.
+    assert_eq!(
+        denials(&service),
+        [denial("response_too_large", &message)],
+        "the body the runner ended past max_response_size was not reported"
+    );
+}
+
+#[test]
+fn a_body_past_max_response_size_ends_there_and_drains_every_byte_granted_back() {
+    // Each piece is sent once the runner granted back what came before, so
+    // the reagent's reads are the pieces: the second takes it past 100
+    // bytes. What arrives after is granted back as it comes, and the fetch,
+    // open still, is the relay's until its end: the runner is not reused.
+    let mut service = Service::start();
+    let job = probe(
+        "in-turn",
+        json!({"ops": [get(&at("/big"))]}),
+        json!({"max_response_size": 100}),
+    );
+    service.assign_fetching(
+        &job,
+        pinning(),
+        answers(vec![vec![
+            Upstream::Head(200, Vec::new(), vec![b'a'; 60]),
+            Upstream::AfterCredit(60),
+            Upstream::Chunk(vec![b'b'; 60]),
+            Upstream::AfterCredit(120),
+            Upstream::Chunk(vec![b'c'; 1_000]),
+        ]]),
+    );
+    let ran = completed(&service, &job);
+    assert_eq!(body(ran.fetched(0)), vec![b'a'; 60]);
+    assert_eq!(
+        ran.fetched(0)["end"],
+        failed("response_too_large", &words::response_counted(120, 100))
+    );
+    assert!(!ran.clean(), "{}", ran.complete);
+    support::eventually(|| credit(&service) == 1_120);
+}
+
+#[test]
+fn a_body_read_in_part_or_not_at_all_and_dropped_drains_its_fetch_every_byte_granted_back() {
+    // The reagent reads 1,000 bytes of one answer and none of another, and
+    // drops each body: each fetch drains, what it held and what arrives
+    // after granted back. The service ends each once every byte it sent
+    // was granted back, and the end still comes to the reagent waiting for
+    // it.
+    let mut service = Service::start();
+    let job = in_turn(vec![
+        with(get(&at("/part")), json!({"read": 1_000, "keep": 0})),
+        with(get(&at("/unread")), json!({"read": 0})),
+    ]);
+    service.assign_fetching(
+        &job,
+        pinning(),
+        Box::new(|_fetch, _job| {
+            vec![
+                Upstream::Head(200, Vec::new(), vec![b'x'; 100_000]),
+                Upstream::AfterCredit(100_000),
+                Upstream::Chunk(vec![b'y'; 50_000]),
+                Upstream::AfterCredit(150_000),
+                Upstream::End(None),
+            ]
+        }),
+    );
+    let ran = completed(&service, &job);
+    for (index, read) in [(0, 1_000), (1, 0)] {
+        let fetched = ran.fetched(index);
+        assert_eq!(
+            (&fetched["length"], &fetched["body"], &fetched["end"]),
+            (&json!(read), &json!(""), &json!("ok")),
+            "{}",
+            ran.output
+        );
+        assert_eq!(granted(&service, index), 150_000, "{index}");
+    }
+    assert!(ran.clean(), "{}", ran.complete);
+    assert_eq!(ran.http_statuses(), [json!(200), json!(200)]);
+}
+
+#[test]
+fn a_body_is_its_bytes_as_they_arrive_however_the_upstream_cuts_them() {
+    // No text is read: an invalid byte, and a character whose bytes arrive
+    // apart, pass as they are.
+    let mut service = Service::start();
+    let job = in_turn(vec![get(&at("/bytes"))]);
+    service.assign_fetching(
+        &job,
+        pinning(),
+        answers(vec![vec![
+            Upstream::Head(200, Vec::new(), vec![0xff]),
+            Upstream::Chunk(vec![0xc3]),
+            Upstream::Pause(Duration::from_millis(300)),
+            Upstream::Chunk(vec![0xa9, 0x00, 0x80]),
+            Upstream::End(None),
+        ]]),
+    );
+    let ran = completed(&service, &job);
+    assert_eq!(body(ran.fetched(0)), [0xff, 0xc3, 0xa9, 0x00, 0x80]);
+    assert_eq!(ran.fetched(0)["end"], json!("ok"));
+}
+
+#[test]
+fn a_body_that_outlives_its_pin_reads_on_to_its_end() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    let expires = Arc::new(AtomicU64::new(0));
+    let pinned = expires.clone();
+    let mut service = Service::start();
+    let long = at("/long");
+    let job = in_turn(vec![get(&long)]);
+    service.assign_fetching(
+        &job,
+        pinned_by(move |_url| {
+            let expires_at = support::now_ms() + 1_000;
+            pinned.store(expires_at, Ordering::SeqCst);
+            Reply::Ok(json!({"id": "pin_1", "ip": "203.0.113.10", "family": 4,
+                             "scheme": "https", "port": 443, "host": HOST,
+                             "expires_at": expires_at}))
+        }),
+        // The rest of the answer comes half a second past the pin's expiry.
+        answers(vec![vec![
+            Upstream::Head(200, Vec::new(), b"first ".to_vec()),
+            Upstream::Pause(Duration::from_millis(1_500)),
+            Upstream::Chunk(b"last".to_vec()),
+            Upstream::End(None),
+        ]]),
+    );
+    let ran = completed(&service, &job);
+    let ended_at = support::now_ms();
+    assert_eq!(body(ran.fetched(0)), b"first last");
+    assert_eq!(ran.fetched(0)["end"], json!("ok"));
+    let expired = expires.load(Ordering::SeqCst);
+    assert!(
+        ended_at > expired,
+        "ended {ended_at}, its pin expired {expired}"
+    );
+    // The one pin a request asks for, when it is sent.
+    assert_eq!(pins(&service), [json!({"url": long, "purpose": "fetch"})]);
+}
+
+#[test]
+fn an_answer_past_one_credit_window_is_read_whole_granted_back_pinned_by_its_body_attached_by_its_frames()
+ {
+    // Seven tenths of a window more than a window: a pinned answer in
+    // pieces of 64 KiB, its credit spent by its body's bytes; an attached
+    // one in frames of 32 KiB, its credit spent by each frame's bytes.
+    let window = usize::try_from(INITIAL_CREDIT).expect("a size");
+    let whole: Vec<u8> = (0..window + window * 7 / 10)
+        .map(|at| b'a' + u8::try_from(at % 26).expect("a letter"))
+        .collect();
+    let sent = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let totals = sent.clone();
+    let answered = whole.clone();
+    let mut service = Service::start();
+    let job = probe(
+        "in-turn",
+        json!({"ops": [with(get(&at("/pinned")), json!({"keep": 64})),
+                       with(attached(&at("/attached")), json!({"keep": 64}))]}),
+        json!({"max_response_size": 3 * INITIAL_CREDIT}),
+    );
+    service.assign_fetching(
+        &job,
+        pinning(),
+        Box::new(move |fetch, job| {
+            let pieces: Vec<(Upstream, usize)> = if fetch.get("call_id").is_some() {
+                let head = json!({"status": 200, "headers": []}).to_string();
+                let mut frames = vec![sealed(fetch, job, 0, "head", head.as_bytes())];
+                for (seq, chunk) in answered.chunks(32 * 1024).enumerate() {
+                    frames.push(sealed(fetch, job, seq as u64 + 1, "chunk", chunk));
+                }
+                let seq = frames.len() as u64;
+                frames.push(sealed(fetch, job, seq, "end", b""));
+                frames
+                    .into_iter()
+                    .map(|frame| {
+                        let bytes = frame.len();
+                        (Upstream::Frame(frame), bytes)
+                    })
+                    .collect()
+            } else {
+                answered
+                    .chunks(64 * 1024)
+                    .enumerate()
+                    .map(|(index, piece)| {
+                        let upstream = if index == 0 {
+                            Upstream::Head(200, Vec::new(), piece.to_vec())
+                        } else {
+                            Upstream::Chunk(piece.to_vec())
+                        };
+                        (upstream, piece.len())
+                    })
+                    .collect()
+            };
+            let (answer, bytes) = credited(pieces);
+            totals.lock().expect("the totals").push(bytes);
+            answer
+        }),
+    );
+    let ran = completed(&service, &job);
+    for index in 0..2 {
+        let fetched = ran.fetched(index);
+        assert_eq!(
+            (&fetched["status"], &fetched["length"], &fetched["end"]),
+            (&json!(200), &json!(whole.len()), &json!("ok")),
+            "{index}"
+        );
+        assert_eq!(body(fetched), whole[..64], "{index}");
+    }
+    // Every byte each spent was granted back, so the service ended each.
+    let sent = sent.lock().expect("the totals").clone();
+    assert!(sent.iter().all(|bytes| *bytes > INITIAL_CREDIT), "{sent:?}");
+    support::eventually(|| granted(&service, 0) == sent[0] && granted(&service, 1) == sent[1]);
+}
+
+// ============================================================================
+// Redirects
+// ============================================================================
+
+#[test]
+fn a_redirect_is_answered_as_it_is_and_the_next_request_to_its_location_is_its_hop_from_its_pin() {
+    // The redirect points back at the URL asked, however its library spells
+    // it, so the reagent's second request is its hop.
+    let asked = "https://API.example.test:443/a/b?q=1";
+    let mut service = Service::start();
+    let job = in_turn(vec![get(asked), get(asked)]);
+    service.assign_fetching(
+        &job,
+        pinning(),
+        answers(vec![
+            vec![
+                Upstream::Head(
+                    302,
+                    vec![("Location", "../a/./b?q=1".to_owned())],
+                    b"moved".to_vec(),
+                ),
+                Upstream::End(None),
+            ],
+            vec![
+                Upstream::Head(200, Vec::new(), b"there".to_vec()),
+                Upstream::End(None),
+            ],
+        ]),
+    );
+    let ran = completed(&service, &job);
+    let moved = ran.fetched(0);
+    assert_eq!(
+        (&moved["status"], &moved["headers"], &moved["end"]),
+        (
+            &json!(302),
+            &json!([["Location", "../a/./b?q=1"]]),
+            &json!("ok")
+        )
+    );
+    assert_eq!(body(moved), b"moved");
+    assert_eq!(body(ran.fetched(1)), b"there");
+    assert_eq!(
+        pins(&service),
+        [
+            json!({"url": asked, "purpose": "fetch"}),
+            json!({"url": asked, "purpose": "redirect", "from": "pin_1"}),
+        ]
+    );
+    let sent: Vec<Value> = service
+        .frames_of("fetch")
+        .iter()
+        .map(|fetch| fetch["pin"].clone())
+        .collect();
+    assert_eq!(sent, [json!("pin_1"), json!("pin_2")]);
+}
+
+#[test]
+fn a_redirects_hop_is_known_by_its_host_in_any_case() {
+    // A library that lowercases the Location's host asks the hop as the
+    // redirect's, and CYFR decides it against its pin.
+    let mut service = Service::start();
+    let job = in_turn(vec![get(&at("/a")), get(&at("/a"))]);
+    service.assign_fetching(
+        &job,
+        pinning(),
+        answers(vec![
+            vec![
+                Upstream::Head(
+                    302,
+                    vec![("Location", "HTTPS://API.Example.TEST/a".to_owned())],
+                    Vec::new(),
+                ),
+                Upstream::End(None),
+            ],
+            ok(),
+        ]),
+    );
+    let _ = completed(&service, &job);
+    assert_eq!(
+        pins(&service)[1],
+        json!({"url": at("/a"), "purpose": "redirect", "from": "pin_1"})
+    );
+}
+
+#[test]
+fn a_same_origin_hop_carries_the_requests_credentials() {
+    let landing = at("/landing");
+    let headers = json!([
+        ["Authorization", "Bearer sk_test"],
+        ["Cookie", "session=1"],
+        ["x-trace", "t"]
+    ]);
+    let request = with(get(&landing), json!({"headers": headers}));
+    let mut service = Service::start();
+    let job = in_turn(vec![request.clone(), request]);
+    service.assign_fetching(
+        &job,
+        pinning(),
+        answers(vec![
+            vec![
+                Upstream::Head(302, vec![("location", "/landing".to_owned())], Vec::new()),
+                Upstream::End(None),
+            ],
+            vec![
+                Upstream::Head(200, Vec::new(), b"landed".to_vec()),
+                Upstream::End(None),
+            ],
+        ]),
+    );
+    let ran = completed(&service, &job);
+    assert_eq!(body(ran.fetched(1)), b"landed");
+    assert_eq!(
+        pins(&service),
+        [
+            json!({"url": landing, "purpose": "fetch"}),
+            json!({"url": landing, "purpose": "redirect", "from": "pin_1"}),
+        ]
+    );
+    let sent: Vec<(Value, Value)> = service
+        .frames_of("fetch")
+        .iter()
+        .map(|fetch| (fetch["pin"].clone(), fetch["headers"].clone()))
+        .collect();
+    assert_eq!(
+        sent,
+        [(json!("pin_1"), headers.clone()), (json!("pin_2"), headers)]
+    );
+}
+
+#[test]
+fn a_hop_cyfr_pins_on_another_origin_than_its_pin_is_refused_unsent_and_the_next_request_there_is_the_reagents_own()
+ {
+    let start = at("/redirect");
+    let elsewhere = "https://other.example.test/elsewhere";
+    let credentials = json!([["Authorization", "Bearer sk_test"]]);
+    let hop = with(get(elsewhere), json!({"headers": credentials}));
+    let mut service = Service::start();
+    let job = in_turn(vec![
+        with(get(&start), json!({"headers": credentials})),
+        hop.clone(),
+        hop,
+    ]);
+    service.assign_fetching(
+        &job,
+        pinning(),
+        answers(vec![
+            vec![
+                Upstream::Head(302, vec![("location", elsewhere.to_owned())], Vec::new()),
+                Upstream::End(None),
+            ],
+            vec![
+                Upstream::Head(200, Vec::new(), b"reached".to_vec()),
+                Upstream::End(None),
+            ],
+        ]),
+    );
+    let ran = completed(&service, &job);
+    assert_eq!(
+        (&ran.fetched(0)["status"], &ran.fetched(0)["headers"]),
+        (&json!(302), &json!([["location", elsewhere]]))
+    );
+    // CYFR pins the hop on its own origin, which is not its pin's.
+    assert_eq!(
+        *ran.result(1),
+        refused(
+            "redirect_credentials",
+            &words::redirect_refused("other.example.test")
+        )
+    );
+    // The hop was the redirect's alone: the reagent's next request there
+    // is its own, and carries what it sends.
+    assert_eq!(body(ran.fetched(2)), b"reached");
+    assert_eq!(
+        pins(&service),
+        [
+            json!({"url": start, "purpose": "fetch"}),
+            json!({"url": elsewhere, "purpose": "redirect", "from": "pin_1"}),
+            json!({"url": elsewhere, "purpose": "fetch"}),
+        ]
+    );
+    let sent = service.frames_of("fetch");
+    assert_eq!(sent.len(), 2);
+    assert_eq!(
+        (&sent[1]["pin"], &sent[1]["headers"]),
+        (&json!("pin_3"), &credentials)
+    );
+    // No refusal CYFR records (`Opus.Host.Storage`'s denials take no
+    // `redirect_credentials`): nothing is reported.
+    assert!(denials(&service).is_empty());
+}
+
+#[test]
+fn cyfrs_refusal_of_a_hop_is_redirect_credentials_naming_its_host_unsent_and_unreported() {
+    let login = "https://login.other.test/session";
+    let credentials = json!([["Authorization", "Bearer sk_test"], ["Cookie", "session=1"]]);
+    let mut service = Service::start();
+    let job = in_turn(vec![
+        with(get(&at("/redirect")), json!({"headers": credentials})),
+        with(get(login), json!({"headers": credentials})),
+    ]);
+    service.assign_fetching(
+        &job,
+        pinned_by(move |url| {
+            if url == login {
+                Reply::Error("redirect_credentials", json!({}))
+            } else {
+                pin("pin_1", "https", HOST)
+            }
+        }),
+        answers(vec![vec![
+            Upstream::Head(302, vec![("location", login.to_owned())], Vec::new()),
+            Upstream::End(None),
+        ]]),
+    );
+    let ran = completed(&service, &job);
+    assert_eq!(ran.fetched(0)["status"], json!(302));
+    assert_eq!(
+        *ran.result(1),
+        refused(
+            "redirect_credentials",
+            &words::redirect_refused("login.other.test")
+        )
+    );
+    assert_eq!(
+        pins(&service)[1],
+        json!({"url": login, "purpose": "redirect", "from": "pin_1"})
+    );
+    assert_eq!(service.frames_of("fetch").len(), 1);
+    assert!(denials(&service).is_empty());
+}
+
+#[test]
+fn a_hops_pin_on_another_port_scheme_or_ipv6_host_than_its_pins_is_refused_unsent_and_the_same_origin_spelled_otherwise_is_sent()
+ {
+    // The reagent's request, the pin CYFR answers it, where its redirect
+    // points, the hop's pin (on the hop's own origin) and the host the
+    // refusal names, or none for a hop on its pin's origin.
+    type Origin = (&'static str, &'static str, u16);
+    const CASES: [(&str, Origin, &str, Origin, Option<&str>); 5] = [
+        (
+            "https://api.example.test/a1",
+            ("https", "api.example.test", 443),
+            "https://api.example.test:8443/b",
+            ("https", "api.example.test", 8443),
+            Some("api.example.test"),
+        ),
+        (
+            "https://api.example.test:8080/a2",
+            ("https", "api.example.test", 8080),
+            "http://api.example.test:8080/b",
+            ("http", "api.example.test", 8080),
+            Some("api.example.test"),
+        ),
+        (
+            "https://[2001:db8::1]/a3",
+            ("https", "[2001:db8::1]", 443),
+            "https://[2001:db8::2]/b",
+            ("https", "[2001:db8::2]", 443),
+            Some("2001:db8::2"),
+        ),
+        (
+            "https://api.example.test/a4",
+            ("https", "api.example.test", 443),
+            "https://API.example.test:443/c",
+            ("https", "api.example.test", 443),
+            None,
+        ),
+        (
+            "https://[2001:db8::1]/a5",
+            ("https", "[2001:db8::1]", 443),
+            "https://[2001:DB8:0::1]:443/c",
+            ("https", "[2001:db8::1]", 443),
+            None,
+        ),
+    ];
+    let credentials = json!([["Authorization", "Bearer sk_test"]]);
+    let ops = CASES
+        .iter()
+        .flat_map(|(start, _, hop, _, _)| {
+            [
+                with(get(start), json!({"headers": credentials})),
+                with(get(hop), json!({"headers": credentials})),
+            ]
+        })
+        .collect();
+    let mut service = Service::start();
+    let job = in_turn(ops);
+    service.assign_fetching(
+        &job,
+        pinned_by(|url| {
+            for (index, (start, from, hop, pinned, _)) in CASES.iter().enumerate() {
+                let ((scheme, host, port), name) = if url == *start {
+                    (from, "start")
+                } else if url == *hop {
+                    (pinned, "hop")
+                } else {
+                    continue;
+                };
+                return pin_of(&format!("{name}_{index}"), scheme, host, *port);
+            }
+            unreachable!("a pin of no case's URL: {url}")
+        }),
+        Box::new(|fetch, _job| {
+            let pin = fetch["pin"].as_str().expect("a pin");
+            match pin.strip_prefix("start_") {
+                Some(index) => {
+                    let (_, _, hop, _, _) = CASES[index.parse::<usize>().expect("an index")];
+                    vec![
+                        Upstream::Head(302, vec![("location", hop.to_owned())], Vec::new()),
+                        Upstream::End(None),
+                    ]
+                }
+                None => ok(),
+            }
+        }),
+    );
+    let ran = completed(&service, &job);
+    let asked = pins(&service);
+    let sent = service.frames_of("fetch");
+    for (index, (_, _, hop, _, refusal)) in CASES.iter().enumerate() {
+        assert_eq!(ran.fetched(2 * index)["status"], json!(302), "{hop}");
+        assert_eq!(
+            asked[2 * index + 1],
+            json!({"url": hop, "purpose": "redirect", "from": format!("start_{index}")}),
+            "{hop}"
+        );
+        let followed = sent
+            .iter()
+            .find(|fetch| fetch["pin"] == json!(format!("hop_{index}")));
+        match refusal {
+            Some(host) => {
+                assert_eq!(
+                    *ran.result(2 * index + 1),
+                    refused("redirect_credentials", &words::redirect_refused(host)),
+                    "{hop}"
+                );
+                assert!(followed.is_none(), "{hop}");
+            }
+            None => {
+                assert_eq!(body(ran.fetched(2 * index + 1)), b"ok", "{hop}");
+                assert_eq!(
+                    followed.map(|fetch| fetch["headers"].clone()),
+                    Some(credentials.clone()),
+                    "{hop}"
+                );
+            }
+        }
+    }
+    assert!(denials(&service).is_empty());
+}
+
+#[test]
+fn a_run_keeps_its_latest_eight_redirects_the_oldest_forgotten_first() {
+    // Nine redirects, none followed: a request to where the first points
+    // is the reagent's own, to where the second or the ninth points their
+    // hop.
+    let mut ops: Vec<Value> = (0..9)
+        .map(|index| get(&at(&format!("/r{index}"))))
+        .collect();
+    ops.extend([get(&at("/n0")), get(&at("/n1")), get(&at("/n8"))]);
+    let mut service = Service::start();
+    let job = in_turn(ops);
+    service.assign_fetching(
+        &job,
+        pinning(),
+        by_path(|path, _fetch, _job| match path.strip_prefix("/r") {
+            Some(index) => vec![
+                Upstream::Head(302, vec![("location", format!("/n{index}"))], Vec::new()),
+                Upstream::End(None),
+            ],
+            None => ok(),
+        }),
+    );
+    let ran = completed(&service, &job);
+    for index in 9..12 {
+        assert_eq!(body(ran.fetched(index)), b"ok", "{}", ran.output);
+    }
+    assert_eq!(
+        pins(&service)[9..],
+        [
+            json!({"url": at("/n0"), "purpose": "fetch"}),
+            json!({"url": at("/n1"), "purpose": "redirect", "from": "pin_2"}),
+            json!({"url": at("/n8"), "purpose": "redirect", "from": "pin_9"}),
+        ]
+    );
+}
+
+#[test]
+fn the_relays_metadata_refusal_of_a_hop_fails_it_private_ip_blocked_and_is_reported_once() {
+    // The relay's connection, not the runner, refuses a metadata address
+    // however CYFR pinned it, and ends the fetch the runner sent with its
+    // code.
+    let latest = at("/latest");
+    let mut service = Service::start();
+    let job = in_turn(vec![get(&latest), get(&latest)]);
+    service.assign_fetching(
+        &job,
+        pinning(),
+        answers(vec![
+            vec![
+                Upstream::Head(302, vec![("location", "/latest".to_owned())], Vec::new()),
+                Upstream::End(None),
+            ],
+            vec![Upstream::End(Some("private_ip_blocked"))],
+        ]),
+    );
+    let ran = completed(&service, &job);
+    assert_eq!(
+        *ran.result(1),
+        failed("private_ip_blocked", words::SERVICE_METADATA)
+    );
+    assert_eq!(
+        pins(&service)[1],
+        json!({"url": latest, "purpose": "redirect", "from": "pin_1"})
+    );
+    assert_eq!(
+        denials(&service),
+        [denial("private_ip_blocked", words::SERVICE_METADATA)]
+    );
+}
+
+// ============================================================================
+// An attached request
+// ============================================================================
+
+#[test]
+fn an_attached_request_is_cyfrs_to_make_and_its_answer_opens_for_its_call_id_alone() {
+    let charge = at("/v1/charge");
+    let mut service = Service::start();
+    let job = in_turn(vec![
+        with(
+            attached(&charge),
+            json!({"method": "post", "headers": [["content-type", "application/json"]],
+                   "body": encode_base64(b"{\"amount\":1}")}),
+        ),
+        attached(&charge),
+    ]);
+    service.assign_fetching(
+        &job,
+        Box::new(standard),
+        Box::new(|fetch, job| {
+            attached_answer(
+                fetch,
+                job,
+                201,
+                json!([["content-type", "application/json"]]),
+                b"{\"id\":7}",
+            )
+        }),
+    );
+    let ran = completed(&service, &job);
+    for index in 0..2 {
+        let fetched = ran.fetched(index);
+        assert_eq!(
+            (&fetched["status"], &fetched["headers"], &fetched["end"]),
+            (
+                &json!(201),
+                &json!([["content-type", "application/json"]]),
+                &json!("ok")
+            ),
+            "{}",
+            ran.output
+        );
+        assert_eq!(body(fetched), b"{\"id\":7}");
+    }
+    assert!(ran.clean(), "{}", ran.complete);
+    // No pin is asked: CYFR pins the request it makes.
+    assert!(pins(&service).is_empty());
+    let sent = service.frames_of("fetch");
+    assert_eq!(
+        (
+            &sent[0]["connection"],
+            &sent[0]["purpose"],
+            &sent[0]["method"],
+            &sent[0]["url"],
+            &sent[0]["headers"]
+        ),
+        (
+            &json!("api_key"),
+            &json!("fetch"),
+            &json!("POST"),
+            &json!(charge),
+            &json!([["content-type", "application/json"]])
+        )
+    );
+    assert_eq!(
+        decode_base64(sent[0]["body"].as_str().expect("a body")).expect("base64"),
+        b"{\"amount\":1}"
+    );
+    // Each attached request carries a call id of its own, sixteen bytes in
+    // base64url as CYFR reads one.
+    let ids: Vec<&str> = sent.iter().map(call_id).collect();
+    assert_ne!(ids[0], ids[1]);
+    for id in &ids {
+        assert_eq!(
+            (id.len(), decode_base64url(id).map(|bytes| bytes.len())),
+            (22, Some(16)),
+            "{id}"
+        );
+    }
+    assert_eq!(
+        ran.http_events()[0]["metadata"],
+        json!({"entry_ref": job.reference, "method": "POST", "hostname": HOST,
+               "status": 201})
+    );
+}
+
+#[test]
+fn an_attached_answer_sealed_for_another_call_reads_as_no_answer() {
+    let mut service = Service::start();
+    let job = in_turn(vec![attached(&at("/v1/charge"))]);
+    service.assign_fetching(
+        &job,
+        Box::new(standard),
+        Box::new(|_fetch, job| {
+            let head = json!({"status": 200, "headers": []}).to_string();
+            vec![Upstream::Frame(support::seal_frame(
+                job,
+                "ICEiIyQlJicoKSorLC0uLw",
+                0,
+                "head",
+                head.as_bytes(),
+            ))]
+        }),
+    );
+    let ran = completed(&service, &job);
+    assert_eq!(*ran.result(0), failed("http_error", words::HTTP_FAILED));
+    assert!(denials(&service).is_empty());
+}
+
+#[test]
+fn cyfrs_refusal_of_an_attached_request_is_its_own_type_and_sentence_and_recorded_by_cyfr_alone() {
+    let mut service = Service::start();
+    let job = in_turn(vec![attached(&at("/v1/charge"))]);
+    service.assign_fetching(
+        &job,
+        Box::new(standard),
+        Box::new(|fetch, job| {
+            vec![
+                support::attached_refusal(
+                    job,
+                    call_id(fetch),
+                    "connection_not_granted",
+                    "The connection is not granted.",
+                ),
+                Upstream::End(Some("refused")),
+            ]
+        }),
+    );
+    let ran = completed(&service, &job);
+    assert_eq!(
+        *ran.result(0),
+        failed("connection_not_granted", "The connection is not granted.")
+    );
+    assert!(denials(&service).is_empty());
+    assert_eq!(ran.http_statuses(), [json!("error")]);
+}
+
+#[test]
+fn a_credential_or_framing_or_override_header_is_refused_by_shape_beside_a_connection_alone() {
+    // Beside a connection, CYFR attaches the credential and the request is
+    // read as CYFR reads it: neither refusal is a policy decision of
+    // CYFR's, so nothing is reported. Without one, the same headers are
+    // sent, and the relay's service end decides them.
+    let credential = cyfrs_sentence("credential_header_refused");
+    let cases = [
+        (
+            json!([["Authorization", "Bearer guest-supplied"]]),
+            "credential_header_refused",
+            credential.clone(),
+        ),
+        (
+            json!([["COOKIE", "a=b"]]),
+            "credential_header_refused",
+            credential.clone(),
+        ),
+        (
+            json!([["x-api-key", "k"]]),
+            "credential_header_refused",
+            credential,
+        ),
+        (
+            json!([["Host", "other.test"]]),
+            "invalid_request",
+            words::attached_header("Host"),
+        ),
+        (
+            json!([["X-Forwarded-For", "203.0.113.7"]]),
+            "invalid_request",
+            words::attached_header("X-Forwarded-For"),
+        ),
+        (
+            json!([["X-HTTP-Method-Override", "DELETE"]]),
+            "invalid_request",
+            words::attached_header("X-HTTP-Method-Override"),
+        ),
+    ];
+    let pinned_headers = json!([
+        ["Authorization", "Bearer sk_test"],
+        ["Host", "other.test"],
+        ["X-Forwarded-For", "203.0.113.7"]
+    ]);
+    let mut ops: Vec<Value> = cases
+        .iter()
+        .map(|(headers, _, _)| with(attached(&at("/v1/charge")), json!({"headers": headers})))
+        .collect();
+    ops.push(with(
+        get(&at("/pinned")),
+        json!({"headers": pinned_headers}),
+    ));
+    let mut service = Service::start();
+    let job = in_turn(ops);
+    service.assign_fetching(
+        &job,
+        pinning(),
+        Box::new(|_fetch, _job| vec![Upstream::End(Some("invalid_request"))]),
+    );
+    let ran = completed(&service, &job);
+    for (index, (headers, kind, message)) in cases.iter().enumerate() {
+        assert_eq!(*ran.result(index), refused(kind, message), "{headers}");
+    }
+    assert_eq!(
+        *ran.result(cases.len()),
+        failed("invalid_request", words::SERVICE_HEADER)
+    );
+    let sent = service.frames_of("fetch");
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0]["headers"], pinned_headers);
+    assert!(denials(&service).is_empty());
+}
+
+#[test]
+fn a_connection_that_names_no_need_is_refused_unsent_and_unreported() {
+    // Neither is a refusal CYFR records (`Opus.Host.Storage`'s denials take
+    // no `invalid_request`).
+    let long = "a".repeat(40);
+    let connections = ["Not A Need", "API KEY", "", "1key", long.as_str()];
+    let mut service = Service::start();
+    let job = in_turn(
+        connections
+            .iter()
+            .map(|connection| with(get(&at("/x")), json!({"connection": connection})))
+            .collect(),
+    );
+    service.assign(&job, Box::new(standard));
+    let ran = completed(&service, &job);
+    for (index, connection) in connections.iter().enumerate() {
+        assert_eq!(
+            *ran.result(index),
+            refused("invalid_request", words::ATTACHED_UNREAD),
+            "{connection}"
+        );
+    }
+    assert_eq!(service.ops(), ["attach", "fetch_artifact", "complete"]);
+    assert!(service.frames_of("fetch").is_empty());
+}
+
+#[test]
+fn an_attached_request_the_relay_refuses_fails_as_its_rule_says_naming_the_host_asked_and_is_reported()
+ {
+    // D5 (a) keeps the asked host in the reagent's words and the report,
+    // for an attached request too.
+    let mut service = Service::start();
+    let job = in_turn(vec![
+        attached(&at("/method_blocked")),
+        attached(&at("/domain_blocked")),
+    ]);
+    service.assign_fetching(
+        &job,
+        Box::new(standard),
+        by_path(|path, _fetch, _job| {
+            let code = if path == "/method_blocked" {
+                "method_blocked"
+            } else {
+                "domain_blocked"
+            };
+            vec![Upstream::End(Some(code))]
+        }),
+    );
+    let ran = completed(&service, &job);
+    let domain = words::service_domain(HOST);
+    assert_eq!(
+        *ran.result(0),
+        failed("method_blocked", words::SERVICE_METHOD)
+    );
+    assert_eq!(*ran.result(1), failed("domain_blocked", &domain));
+    assert_eq!(
+        denials(&service),
+        [
+            denial("method_blocked", words::SERVICE_METHOD),
+            denial("domain_blocked", &domain)
+        ]
+    );
+}
+
+#[test]
+fn an_attached_answer_lost_or_uncertain_leaves_the_runner_unclean_and_one_refused_does_not() {
+    // What CYFR did is unknown: the runner is not reused, though nothing of
+    // the relay is outstanding.
+    for (code, result, clean) in [
+        ("uncertain", failed("http_error", words::HTTP_FAILED), false),
+        ("lost", failed("http_error", words::HTTP_FAILED), false),
+        (
+            "method_blocked",
+            failed("method_blocked", words::SERVICE_METHOD),
+            true,
+        ),
+    ] {
+        let mut service = Service::start();
+        let job = in_turn(vec![attached(&at("/v1/charge"))]);
+        service.assign_fetching(
+            &job,
+            Box::new(standard),
+            Box::new(move |_fetch, _job| vec![Upstream::End(Some(code))]),
+        );
+        let ran = completed(&service, &job);
+        assert_eq!(*ran.result(0), result, "{code}");
+        assert_eq!(ran.clean(), clean, "{code}: {}", ran.complete);
+    }
+}
+
+#[test]
+fn an_attached_answer_that_ends_before_its_own_end_says_so_at_its_end() {
+    // Its head and a chunk, then the service's end with no code: CYFR's
+    // answer is short of its `end` frame.
+    let mut service = Service::start();
+    let job = in_turn(vec![attached(&at("/v1/charge"))]);
+    service.assign_fetching(
+        &job,
+        Box::new(standard),
+        Box::new(|fetch, job| {
+            let head = json!({"status": 200, "headers": []}).to_string();
+            vec![
+                Upstream::Frame(sealed(fetch, job, 0, "head", head.as_bytes())),
+                Upstream::Frame(sealed(fetch, job, 1, "chunk", b"part")),
+                Upstream::End(None),
+            ]
+        }),
+    );
+    let ran = completed(&service, &job);
+    assert_eq!(body(ran.fetched(0)), b"part");
+    assert_eq!(
+        ran.fetched(0)["end"],
+        failed("http_error", words::HTTP_FAILED)
     );
     // CYFR answered what it was asked: the runner is reused.
-    assert_eq!(complete["clean"], json!(true), "{complete}");
+    assert!(ran.clean(), "{}", ran.complete);
     assert!(denials(&service).is_empty());
 }
 
@@ -694,8 +1989,8 @@ fn cyfrs_lost_refusal_of_an_attached_request_leaves_the_runner_unclean_and_its_u
     // CYFR's `lost`: what it did is unknown, as of a lost host call. Its
     // `unavailable` (a member that does not hold the control plane) did
     // nothing, and a guest error naming no call id is no answer to this
-    // call: the guest reads either as a failed request, and the runner is
-    // reused.
+    // call: the reagent reads either as a failed request, and the runner
+    // is reused.
     for (answer, clean) in [
         (json!({"v": 3, "error": "lost"}), false),
         (json!({"v": 3, "error": "unavailable"}), true),
@@ -706,240 +2001,205 @@ fn cyfrs_lost_refusal_of_an_attached_request_leaves_the_runner_unclean_and_its_u
         ),
     ] {
         let mut service = Service::start();
-        let job = attaching(json!({}));
-        let refused = answer.clone();
+        let job = in_turn(vec![attached(&at("/v1/charge"))]);
+        let refusal = answer.clone();
         service.assign_fetching(
             &job,
             Box::new(standard),
             Box::new(move |_fetch, job| {
                 vec![
-                    support::answered_refusal(job, &refused, &support::Signed::default()),
+                    support::answered_refusal(job, &refusal, &support::Signed::default()),
                     Upstream::End(Some("refused")),
                 ]
             }),
         );
-        let (output, complete, _) = completed(&service, &job);
+        let ran = completed(&service, &job);
         assert_eq!(
-            output,
-            json!({"error": {"type": "http_error", "message": "HTTP request failed"}}),
+            *ran.result(0),
+            failed("http_error", words::HTTP_FAILED),
             "{answer}"
         );
-        assert_eq!(complete["clean"], json!(clean), "{answer}: {complete}");
+        assert_eq!(ran.clean(), clean, "{answer}: {}", ran.complete);
         assert!(denials(&service).is_empty(), "{answer}");
     }
 }
 
 #[test]
-fn a_guest_that_reads_part_of_a_stream_and_closes_it_completes_normally() {
+fn an_attached_refusal_is_verified_as_it_arrives_within_its_headers_window() {
+    // One signed 25 s before it arrives is CYFR's; one signed past the
+    // header's 30 s window is no answer.
     let mut service = Service::start();
-    let job = Job::new(
-        "catalyst",
-        &format!("{HOSTILE}/stream_once.wasm"),
-        &json!({"method": "POST", "url": "https://api.example.test/v1/chat",
-                "body": "{\"stream\":true}"})
-        .to_string(),
-    );
+    let job = in_turn(vec![attached(&at("/fresh")), attached(&at("/stale"))]);
     service.assign_fetching(
         &job,
-        pinning("api.example.test"),
-        Box::new(|_fetch, _job| {
-            // More than one read takes: the guest reads part of it.
+        Box::new(standard),
+        by_path(|path, fetch, job| {
+            let signed = support::Signed {
+                age_ms: if path == "/fresh" { 25_000 } else { 31_000 },
+                ..Default::default()
+            };
             vec![
-                Upstream::Head(200, Vec::new(), Vec::new()),
-                Upstream::Chunk(b"data: one\n".repeat(30_000)),
+                support::refusal_as(
+                    job,
+                    call_id(fetch),
+                    "connection_not_granted",
+                    "Not granted.",
+                    &signed,
+                ),
+                Upstream::End(Some("refused")),
             ]
         }),
     );
-    let (output, _, events) = completed(&service, &job);
-    let read = output["data"].as_str().expect("the read's data");
-    assert_eq!(read.len(), cyfr_runner::imports::stream::PIECE_BYTES);
-    assert!(read.starts_with("data: one\n"));
+    let ran = completed(&service, &job);
     assert_eq!(
-        (&output["done"], &output["status"]),
-        (&json!(false), &json!(200))
+        *ran.result(0),
+        failed("connection_not_granted", "Not granted.")
     );
-    assert_eq!(
-        service.calls_of("complete")[0].args["outcome"]["status"],
-        "completed"
-    );
-    assert_eq!(
-        service.calls_of("egress_pin")[0].args,
-        json!({"url": "https://api.example.test/v1/chat", "purpose": "stream"})
-    );
-    assert!(
-        events
-            .iter()
-            .any(|event| event["name"] == "http.request"
-                && event["metadata"]["status"] == json!(200))
-    );
-    // The piece the guest read is granted as it read it, and the rest that
-    // arrived with it and was never read as the stream drains.
-    support::eventually(|| credit(&service) == 300_000);
+    assert_eq!(*ran.result(1), failed("http_error", words::HTTP_FAILED));
 }
 
 #[test]
-fn a_guest_opening_and_closing_streams_against_a_slow_upstream_is_refused_the_one_past_the_relays_fetches_and_goes_on()
- {
+fn an_attached_refusal_that_is_not_its_calls_reads_as_no_answer() {
+    // Another key's header, another attempt's, another call id's.
+    let other = Job::new(PROBE, "{}");
     let mut service = Service::start();
-    let job = Job::new(
-        "catalyst",
-        &format!("{HOSTILE}/stream_flood.wasm"),
-        &json!({"method": "GET", "url": "https://api.example.test/events"}).to_string(),
-    );
-    // Each stream's upstream answers its head and never ends.
+    let job = in_turn(vec![
+        attached(&at("/key")),
+        attached(&at("/attempt")),
+        attached(&at("/call")),
+    ]);
     service.assign_fetching(
         &job,
-        pinning("api.example.test"),
-        Box::new(|_fetch, _job| vec![Upstream::Head(200, Vec::new(), b"x".to_vec())]),
+        Box::new(standard),
+        by_path(move |path, fetch, job| {
+            let (id, signed) = match path {
+                "/key" => (
+                    call_id(fetch).to_owned(),
+                    support::Signed {
+                        call_key: Some(other.call_key),
+                        ..Default::default()
+                    },
+                ),
+                "/attempt" => (
+                    call_id(fetch).to_owned(),
+                    support::Signed {
+                        attempt: Some(other.attempt()),
+                        ..Default::default()
+                    },
+                ),
+                _ => (
+                    "ICEiIyQlJicoKSorLC0uLw".to_owned(),
+                    support::Signed::default(),
+                ),
+            };
+            vec![
+                support::refusal_as(job, &id, "connection_not_granted", "No.", &signed),
+                Upstream::End(Some("refused")),
+            ]
+        }),
     );
-    let (output, _, _) = completed(&service, &job);
-    assert_eq!(
-        output,
-        json!({"error": {"type": "stream_limit", "message": words::requests_in_flight(MAX_FETCHES)}})
-    );
-    // The relay carried exactly its most, and was not closed: the attempt
-    // went on to its close.
-    assert_eq!(service.frames_of("fetch").len(), MAX_FETCHES);
-    assert!(service.frames_of("close").is_empty());
-    assert_eq!(
-        service.calls_of("complete")[0].args["outcome"]["status"],
-        "completed"
-    );
-    // The one past them was refused before it was pinned.
-    assert_eq!(service.calls_of("egress_pin").len(), MAX_FETCHES);
-}
-
-#[test]
-fn a_request_that_is_no_json_answers_invalid_json_and_one_past_its_envelope_is_too_large() {
-    use cyfr_runner::authority::Limits;
-    use cyfr_runner::imports::http::{Purpose, requested};
-    let limits = Limits::zero();
-    let refused = requested("{\"method\": ", &limits, Purpose::Fetch).err();
-    assert_eq!(
-        refused.map(|refused| (refused.kind, refused.message)),
-        Some((
-            "invalid_json".to_owned(),
-            words::REQUEST_NOT_JSON.to_owned()
-        ))
-    );
-    let envelope = 2 * limits.max_request_size as usize + 4096;
-    let over = format!("{{\"pad\":\"{}\"}}", "a".repeat(envelope));
-    let refused = requested(&over, &limits, Purpose::Fetch).err();
-    assert_eq!(
-        refused.map(|refused| refused.kind),
-        Some("request_too_large".to_owned())
-    );
-}
-
-// ============================================================================
-// The review's cases (R3's first round)
-// ============================================================================
-
-/// A stream guest of `name` sending `request` for each of its streams.
-fn streaming(name: &str, request: &Value) -> Job {
-    Job::new(
-        "catalyst",
-        &format!("{HOSTILE}/{name}.wasm"),
-        &request.to_string(),
-    )
-}
-
-/// The upstream's answers to the fetches in the order they come: the
-/// first fetch's, the second's, and nothing for any after.
-fn in_turn(answers: Vec<Vec<Upstream>>) -> support::Fetches {
-    let mut answers = answers.into_iter();
-    Box::new(move |_fetch, _job| answers.next().unwrap_or_default())
-}
-
-fn http_events(events: &[Value]) -> Vec<Value> {
-    events
+    let ran = completed(&service, &job);
+    for (index, case) in ["another key", "another attempt", "another call id"]
         .iter()
-        .filter(|event| event["name"] == "http.request")
-        .map(|event| event["metadata"]["status"].clone())
-        .collect()
+        .enumerate()
+    {
+        assert_eq!(
+            *ran.result(index),
+            failed("http_error", words::HTTP_FAILED),
+            "{case}"
+        );
+    }
+    assert!(denials(&service).is_empty());
 }
 
-/// The runner's peak resident memory while `run` runs, sampled every 20 ms.
-fn peak_while<T>(pid: u32, run: impl FnOnce() -> T) -> (u64, T) {
-    use std::sync::Arc;
-    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-    let running = Arc::new(AtomicBool::new(true));
-    let peak = Arc::new(AtomicU64::new(0));
-    let sampler = {
-        let (running, peak) = (running.clone(), peak.clone());
-        std::thread::spawn(move || {
-            while running.load(Ordering::Relaxed) {
-                peak.fetch_max(support::resident_kib(pid), Ordering::Relaxed);
-                std::thread::sleep(Duration::from_millis(20)); // sleep-ok: samples a process's memory while it works, until told to stop
-            }
-        })
-    };
-    let out = run();
-    running.store(false, Ordering::Relaxed);
-    sampler.join().expect("the sampler");
-    (peak.load(Ordering::Relaxed), out)
-}
-
-/// One stream's answer of `bytes` cut into `chunks`, held unread while its
-/// guest reads another for six seconds: the runner's peak in KiB.
-fn held_unread(bytes: usize, chunks: usize) -> (u64, Duration) {
+#[test]
+fn an_attached_answers_error_frame_keeps_cyfrs_type_and_sentence() {
     let mut service = Service::start();
-    let job = streaming(
-        "stream_hold",
-        &json!({"method": "GET", "url": "https://api.example.test/events"}),
+    let job = in_turn(vec![attached(&at("/events"))]);
+    service.assign_fetching(
+        &job,
+        Box::new(standard),
+        Box::new(|fetch, job| {
+            let error =
+                json!({"type": "http_error", "message": "The upstream reset the connection."});
+            vec![
+                Upstream::Frame(sealed(fetch, job, 0, "error", error.to_string().as_bytes())),
+                Upstream::End(None),
+            ]
+        }),
     );
-    // A slow runner's test build decodes a frame in some tens of
-    // microseconds on the runner's one thread, beside the guest's reads:
-    // this host's attempt takes some 12 s, a hosted runner's at most 25 s,
-    // and the budget, which `completed` waits too, is seven times that.
-    let job = Job {
-        timeout_ms: 180_000,
-        ..job
-    };
-    let piece = bytes / chunks;
-    let mut first = vec![Upstream::Head(200, Vec::new(), Vec::new())];
-    first.extend((0..chunks).map(|_| Upstream::Chunk(vec![b'a'; piece])));
-    let started = std::time::Instant::now();
-    service.assign_fetching(&job, pinning("api.example.test"), in_turn(vec![first]));
-    let pid = service.pid();
-    let (peak, (output, _, _)) = peak_while(pid, || completed(&service, &job));
-    assert_eq!(output, json!({"data": "", "done": false}));
-    (peak, started.elapsed())
-}
-
-/// How many one-byte chunks the unread stream is fed: enough that a frame
-/// held as its own allocation stands well clear of the bytes held whole,
-/// few enough that a slow runner's test build feeds them well inside the
-/// attempt's budget (the body gives the measured margin).
-const HELD_CHUNKS: usize = 300_000;
-
-#[test]
-fn a_stream_held_unread_holds_its_body_as_bytes_however_the_upstream_cuts_it() {
-    // Item 1: the same bytes whole, and as one-byte chunks, each frame
-    // some 90 bytes on the wire.
-    let chunks: usize = std::env::var("CYFR_HELD_CHUNKS")
-        .ok()
-        .and_then(|chunks| chunks.parse().ok())
-        .unwrap_or(HELD_CHUNKS);
-    let (whole, _) = held_unread(chunks, 1);
-    let (pieces, took) = held_unread(chunks, chunks);
-    eprintln!(
-        "held unread: one chunk {whole} KiB, {chunks} chunks {pieces} KiB, the attempt {} ms",
-        took.as_millis()
+    let ran = completed(&service, &job);
+    assert_eq!(
+        *ran.result(0),
+        failed("http_error", "The upstream reset the connection.")
     );
-    assert!(
-        pieces <= whole + 3 * 1024,
-        "{chunks} one-byte chunks held {pieces} KiB against {whole} KiB whole"
-    );
+    assert!(denials(&service).is_empty());
 }
 
 #[test]
-fn a_stream_closed_unread_still_reports_the_relays_refusal_and_sends_its_event() {
-    // Item 2: the first stream is closed before its answer arrives.
-    for (first, denials_expected, events_expected) in [
+fn an_attached_frame_that_does_not_read_ends_the_answer_there_and_every_byte_after_is_granted_back()
+{
+    // The service ends the fetch only once every byte it sent was granted
+    // back: a runner that held any back would hold the fetch open.
+    let sent = std::sync::Arc::new(std::sync::Mutex::new(0u64));
+    let total = sent.clone();
+    let mut service = Service::start();
+    let job = in_turn(vec![with(
+        attached(&at("/v1/chat")),
+        json!({"method": "post", "body": encode_base64(b"{}")}),
+    )]);
+    service.assign_fetching(
+        &job,
+        Box::new(standard),
+        Box::new(move |fetch, job| {
+            let head = json!({"status": 200, "headers": []}).to_string();
+            let frames = vec![
+                sealed(fetch, job, 0, "head", head.as_bytes()),
+                sealed(fetch, job, 1, "chunk", b"data: a\n\n"),
+                // A chunk's kind byte before what is no sealed frame: the
+                // answer ends here, and nothing after it is read.
+                b"cforged".to_vec(),
+                sealed(fetch, job, 2, "chunk", &[b'b'; 40_000]),
+                sealed(fetch, job, 3, "end", b""),
+            ];
+            let (answer, bytes) = credited(
+                frames
+                    .into_iter()
+                    .map(|frame| {
+                        let bytes = frame.len();
+                        (Upstream::Frame(frame), bytes)
+                    })
+                    .collect(),
+            );
+            *total.lock().expect("the total") = bytes;
+            answer
+        }),
+    );
+    let ran = completed(&service, &job);
+    assert_eq!(body(ran.fetched(0)), b"data: a\n\n");
+    assert_eq!(
+        ran.fetched(0)["end"],
+        failed("http_error", words::HTTP_FAILED)
+    );
+    assert!(denials(&service).is_empty());
+    let sent = *sent.lock().expect("the total");
+    support::eventually(|| granted(&service, 0) == sent);
+}
+
+// ============================================================================
+// What an answer means for its attempt, read or not
+// ============================================================================
+
+#[test]
+fn a_request_dropped_before_its_answer_still_sends_its_event_and_reports_the_relays_refusal() {
+    // The reagent drops its first request a second after sending it, which
+    // its pin and fetch take some milliseconds of, before its answer arrives
+    // two and a half seconds after the fetch, and sends a second; the
+    // first's answer is recorded as it arrives.
+    for (first, reported, statuses) in [
         (
             vec![Upstream::End(Some("method_blocked"))],
-            vec![json!({"type": "method_blocked", "message": words::SERVICE_METHOD})],
+            vec![denial("method_blocked", words::SERVICE_METHOD)],
             vec![json!("error"), json!(200)],
         ),
         (
@@ -948,89 +2208,67 @@ fn a_stream_closed_unread_still_reports_the_relays_refusal_and_sends_its_event()
                 Upstream::End(None),
             ],
             Vec::new(),
-            vec![json!(201), json!(200)],
+            vec![json!(200), json!(201)],
         ),
     ] {
+        let mut late = vec![Upstream::Pause(Duration::from_millis(2_500))];
+        late.extend(first);
         let mut service = Service::start();
-        let job = streaming(
-            "stream_closed",
-            &json!({"method": "GET", "url": "https://api.example.test/events"}),
+        let job = probe(
+            "dropping",
+            json!({"ops": [get(&at("/first"))], "after": 1_000, "then": [get(&at("/second"))]}),
+            json!({}),
         );
-        let second = vec![
-            Upstream::Head(200, Vec::new(), b"b".to_vec()),
-            Upstream::End(None),
-        ];
-        service.assign_fetching(
-            &job,
-            pinning("api.example.test"),
-            in_turn(vec![first, second]),
-        );
-        let (output, complete, events) = completed(&service, &job);
-        assert_eq!(output, json!({"data": "b", "done": false, "status": 200}));
-        assert_eq!(denials(&service), denials_expected);
-        let mut statuses = http_events(&events);
-        statuses.sort_by_key(Value::to_string);
-        let mut expected = events_expected;
+        service.assign_fetching(&job, pinning(), answers(vec![late, ok()]));
+        let ran = completed(&service, &job);
+        let results = ran.output["results"].as_array().expect("the results");
+        assert_eq!(results.len(), 1, "{}", ran.output);
+        assert_eq!(body(ran.fetched(0)), b"ok");
+        assert_eq!(denials(&service), reported);
+        let mut expected = statuses;
         expected.sort_by_key(Value::to_string);
-        assert_eq!(statuses, expected);
-        assert_eq!(complete["clean"], json!(true), "{complete}");
+        assert_eq!(ran.http_statuses(), expected);
+        assert!(ran.clean(), "{}", ran.complete);
     }
 }
 
 #[test]
-fn a_stream_dropped_with_its_store_still_reports_and_an_attached_one_lost_leaves_the_runner_unclean()
- {
-    // Item 2: the first stream is left open and unread when its run ends.
+fn an_attempt_waits_for_a_watchers_report_before_it_completes() {
+    // The relay's refusal arrives at once and the reagent returns, and CYFR
+    // answers its report two seconds later: the attempt completes only once
+    // the report is answered.
     let mut service = Service::start();
-    let job = streaming(
-        "stream_aside",
-        &json!({"method": "GET", "url": "https://api.example.test/events"}),
-    );
+    let job = in_turn(vec![get(&at("/x"))]);
+    let mut pins = 0;
     service.assign_fetching(
         &job,
-        pinning("api.example.test"),
-        in_turn(vec![
-            vec![Upstream::End(Some("rate_limited"))],
-            vec![
-                Upstream::Head(200, Vec::new(), b"b".to_vec()),
-                Upstream::End(None),
-            ],
-        ]),
+        Box::new(move |call, job| match call.op.as_str() {
+            "egress_pin" => {
+                pins += 1;
+                pin(&format!("pin_{pins}"), "https", HOST)
+            }
+            "record_denial" => Reply::Later(Duration::from_secs(2), json!(true)),
+            _ => standard(call, job),
+        }),
+        answers(vec![vec![Upstream::End(Some("method_blocked"))]]),
     );
-    let (_, complete, events) = completed(&service, &job);
+    let ran = completed(&service, &job);
     assert_eq!(
-        denials(&service),
-        [json!({"type": "rate_limited", "message": words::RATE_LIMITED})]
+        *ran.result(0),
+        failed("method_blocked", words::SERVICE_METHOD)
     );
-    assert!(http_events(&events).contains(&json!("error")), "{events:?}");
-    assert_eq!(complete["clean"], json!(true), "{complete}");
-
-    // An attached stream whose answer ended uncertain, dropped unread: what
-    // CYFR did is unknown, so the runner is not reused, though nothing of
-    // the relay is outstanding. Ended `refused` instead, it is.
-    for (code, clean) in [
-        ("uncertain", false),
-        ("lost", false),
-        ("method_blocked", true),
-    ] {
-        let mut service = Service::start();
-        let job = streaming(
-            "stream_aside",
-            &json!({"method": "GET", "url": "https://api.example.test/events",
-                    "connection": "api_key"}),
-        );
-        service.assign_fetching(
-            &job,
-            Box::new(standard),
-            in_turn(vec![
-                vec![Upstream::End(Some(code))],
-                vec![Upstream::End(Some("bad_frame"))],
-            ]),
-        );
-        let (_, complete, _) = completed(&service, &job);
-        assert_eq!(complete["clean"], json!(clean), "{code}: {complete}");
-    }
+    let ops = service.ops();
+    let answered = ops.iter().position(|op| op == "answered:record_denial");
+    let complete = ops.iter().position(|op| op == "complete");
+    assert!(
+        answered.is_some() && answered < complete,
+        "the attempt completed before its report was answered: {ops:?}"
+    );
 }
+
+// ============================================================================
+// The relay's places and a host call's signing, in this process
+// ============================================================================
 
 #[tokio::test]
 async fn guests_calls_take_no_more_than_their_share_and_the_runners_own_still_find_a_place() {
@@ -1067,7 +2305,7 @@ async fn guests_calls_take_no_more_than_their_share_and_the_runners_own_still_fi
 #[tokio::test]
 async fn a_host_call_past_the_relays_places_waits_unsigned_and_one_whose_caller_left_is_never_sent()
 {
-    // Item 3, at the relay's end: a service that answers nothing.
+    // A service that answers nothing.
     use cyfr_runner::host::{Op, Post as _};
     use cyfr_runner::relay::{MAX_CALLS, Relay};
     use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
@@ -1097,6 +2335,9 @@ async fn a_host_call_past_the_relays_places_waits_unsigned_and_one_whose_caller_
         let mut kinds = Vec::new();
         while at + 4 <= bytes.len() {
             let length = u32::from_be_bytes(bytes[at..at + 4].try_into().expect("four")) as usize;
+            if at + 4 + length > bytes.len() {
+                break;
+            }
             let frame: Value =
                 serde_json::from_slice(&bytes[at + 4..at + 4 + length]).expect("a frame");
             kinds.push(frame["kind"].as_str().expect("a kind").to_owned());
@@ -1140,72 +2381,55 @@ async fn a_host_call_past_the_relays_places_waits_unsigned_and_one_whose_caller_
     assert!(more.is_err(), "a call was sent for a caller that left");
 }
 
-#[test]
-fn the_largest_request_and_answer_the_limits_allow_hold_the_thread_within_a_bound() {
-    // Item 4: the platform's ceilings, 10 MiB a request and 50 MiB an
-    // answer (`Prima.Limits.Ceiling`), each read or written in one go on
-    // the runner's thread.
-    use cyfr_runner::authority::Limits;
-    use cyfr_runner::imports::http::{Purpose, remove_dot_segments, requested, response};
-    use std::time::Instant;
-    let limits = Limits {
-        max_request_size: 10 * 1024 * 1024,
-        max_response_size: 50 * 1024 * 1024,
-        ..Limits::zero()
+#[tokio::test]
+async fn a_host_call_is_signed_only_once_it_has_its_place() {
+    // The header's time is the place's, not the call's start.
+    use cyfr_runner::host::{self, Op, Place, Post, Reached};
+    struct Slow {
+        placed_at: u64,
+        signed_at: Option<u64>,
+    }
+    impl Post for Slow {
+        async fn place(&mut self, _op: Op) -> Option<Place> {
+            tokio::time::sleep(Duration::from_millis(300)).await; // sleep-ok: a place that comes 300 ms later, as the test scripts it
+            self.placed_at = support::now_ms();
+            Some(Place::free())
+        }
+
+        async fn post(
+            &mut self,
+            _op: Op,
+            header: String,
+            _body: Vec<u8>,
+            _place: Place,
+        ) -> Option<Reached> {
+            self.signed_at = Some(support::call_fields(&header).ts);
+            None
+        }
+    }
+    let job = Job::new(PROBE, "{}");
+    let caller = support::caller(&job);
+    let mut post = Slow {
+        placed_at: 0,
+        signed_at: None,
     };
-    let envelope = (2 * limits.max_request_size + 4096) as usize;
-    // A multipart request of small parts, the costliest to read and encode.
-    let part = json!({"name": "p", "data": cyfr_runner::wire::encode_base64(&[7u8; 600])});
-    let count = envelope / (part.to_string().len() + 1) - 8;
-    let request = json!({"method": "POST", "url": "https://api.example.test/x",
-                         "multipart": vec![part; count]})
-    .to_string();
-    assert!(request.len() <= envelope);
-    let started = Instant::now();
-    assert!(requested(&request, &limits, Purpose::Fetch).is_ok());
-    let read_ms = started.elapsed().as_millis();
-    // An answer of the largest body, no UTF-8, read as Latin-1, and then
-    // as base64.
-    let body = vec![0xe9u8; limits.max_response_size as usize];
-    let started = Instant::now();
-    let text = response(200, &[], &body, false);
-    let text_ms = started.elapsed().as_millis();
-    let started = Instant::now();
-    let base64 = response(200, &[], &body, true);
-    let base64_ms = started.elapsed().as_millis();
-    // Each answer is the JSON a reader reads back to its body.
-    let read: Value = serde_json::from_str(&text).expect("an answer");
-    assert_eq!(read["body"].as_str().map(str::len), Some(body.len() * 2));
-    let read: Value = serde_json::from_str(&base64).expect("an answer");
-    assert_eq!(
-        read["body"]
-            .as_str()
-            .and_then(cyfr_runner::wire::decode_base64),
-        Some(body.clone())
+    let started = support::now_ms();
+    let op = Op::named("release_child").expect("a callback");
+    let _ = host::call(&mut post, &caller, op, &serde_json::Map::new()).await;
+    let signed = post.signed_at.expect("posted");
+    assert!(
+        signed >= post.placed_at && signed >= started + 300,
+        "signed {signed}, placed {}",
+        post.placed_at
     );
-    // A redirect's path of 400,000 segments, half of them dots: one pass.
-    let path = "/a/..".repeat(200_000);
-    let started = Instant::now();
-    assert_eq!(remove_dot_segments(&path), "/");
-    let dots_ms = started.elapsed().as_millis();
-    eprintln!(
-        "request read {read_ms} ms, text answer {text_ms} ms, base64 answer {base64_ms} ms, \
-         dots {dots_ms} ms"
-    );
-    // Each bound stands at least five times its figure on a hosted
-    // runner, whose test build is some 2.4 times slower than this host's
-    // (here: about 0.9 s, 1.3 s, 0.2 s and 28 ms), and far under what a
-    // quadratic reading or writing takes (the quadratic dot removal took
-    // 1,957 ms). The body gives the release binary's figures.
-    assert!(read_ms < 15_000, "request read: {read_ms} ms");
-    assert!(text_ms < 20_000, "text answer: {text_ms} ms");
-    assert!(base64_ms < 3_000, "base64 answer: {base64_ms} ms");
-    assert!(dots_ms < 500, "dots: {dots_ms} ms");
 }
+
+// ============================================================================
+// A URL, as a redirect's hop is known by it
+// ============================================================================
 
 #[test]
 fn dot_segments_are_removed_as_rfc_3986_removes_them() {
-    use cyfr_runner::imports::http::remove_dot_segments;
     for (path, removed) in [
         ("/a/b/c/./../../g", "/a/g"),
         ("mid/content=5/../6", "mid/6"),
@@ -1222,282 +2446,127 @@ fn dot_segments_are_removed_as_rfc_3986_removes_them() {
 }
 
 #[test]
-fn a_redirects_location_query_is_left_at_most_once_after_its_attempt_closes() {
-    // After the attempt closes, a scan of the runner's writable memory finds
-    // each needle at most once; before the answer's headers were held
-    // cleared it found the `Location`'s query twice. A scan shows what is
-    // found and attributes it to nothing, and freed memory is often reused,
-    // so it shows no copy absent: the copies the runner makes are held
-    // cleared by reading.
-    let path = "PPNEEDLEPATHtok-0123456789abcdefPP";
-    let query = "QQNEEDLEQUERYsk-live-0123456789abcdefQQ";
-    let header = "HHNEEDLEHEADERBearer-0123456789abcdefHH";
-    let mut service = Service::start();
-    let job = fetching(&json!({"method": "POST",
-        "url": format!("https://api.example.test/v1/{path}/items?api_key={query}"),
-        "headers": {"authorization": header}, "body": "{}"}));
-    service.assign_fetching(
-        &job,
-        pinning("api.example.test"),
-        in_turn(vec![vec![
-            Upstream::Head(
-                302,
-                vec![("location", format!("/next?code={query}"))],
-                Vec::new(),
-            ),
-            Upstream::End(None),
-        ]]),
-    );
-    let _ = completed(&service, &job);
-    let needles: [&[u8]; 4] = [
-        support::RUNNER.as_bytes(),
-        path.as_bytes(),
-        query.as_bytes(),
-        header.as_bytes(),
-    ];
-    let found = support::scan(service.pid(), &needles);
-    assert!(found[0] > 0, "the scan read the runner's memory: {found:?}");
-    for (needle, count) in ["path", "query", "header"].iter().zip(&found[1..]) {
-        assert!(*count <= 1, "the {needle} is left {count} times: {found:?}");
+fn a_redirects_path_of_400_000_segments_is_resolved_in_one_pass() {
+    // Half of them dots. The bound stands far over a hosted runner's test
+    // build (about 28 ms here) and far under what a quadratic removal
+    // takes (1,957 ms).
+    let path = "/a/..".repeat(200_000);
+    let started = std::time::Instant::now();
+    assert_eq!(remove_dot_segments(&path), "/");
+    let took = started.elapsed();
+    assert!(took < Duration::from_millis(500), "dots: {took:?}");
+}
+
+#[test]
+fn a_reference_is_resolved_against_its_url_as_rfc_3986_resolves_it() {
+    // RFC 3986, section 5.4: the normal and abnormal examples, against
+    // its base.
+    let base = Url::parse("http://a/b/c/d;p?q").expect("a URL");
+    for (reference, resolved) in [
+        ("g:h", "g:h"),
+        ("g", "http://a/b/c/g"),
+        ("./g", "http://a/b/c/g"),
+        ("g/", "http://a/b/c/g/"),
+        ("/g", "http://a/g"),
+        ("//g", "http://g"),
+        ("?y", "http://a/b/c/d;p?y"),
+        ("g?y", "http://a/b/c/g?y"),
+        ("#s", "http://a/b/c/d;p?q#s"),
+        ("g#s", "http://a/b/c/g#s"),
+        ("g?y#s", "http://a/b/c/g?y#s"),
+        (";x", "http://a/b/c/;x"),
+        ("g;x", "http://a/b/c/g;x"),
+        ("g;x?y#s", "http://a/b/c/g;x?y#s"),
+        ("", "http://a/b/c/d;p?q"),
+        (".", "http://a/b/c/"),
+        ("./", "http://a/b/c/"),
+        ("..", "http://a/b/"),
+        ("../", "http://a/b/"),
+        ("../g", "http://a/b/g"),
+        ("../..", "http://a/"),
+        ("../../", "http://a/"),
+        ("../../g", "http://a/g"),
+        ("../../../g", "http://a/g"),
+        ("../../../../g", "http://a/g"),
+        ("/./g", "http://a/g"),
+        ("/../g", "http://a/g"),
+        ("g.", "http://a/b/c/g."),
+        (".g", "http://a/b/c/.g"),
+        ("g..", "http://a/b/c/g.."),
+        ("..g", "http://a/b/c/..g"),
+        ("./../g", "http://a/b/g"),
+        ("./g/.", "http://a/b/c/g/"),
+        ("g/./h", "http://a/b/c/g/h"),
+        ("g/../h", "http://a/b/c/h"),
+        ("g;x=1/./y", "http://a/b/c/g;x=1/y"),
+        ("g;x=1/../y", "http://a/b/c/y"),
+        ("g?y/./x", "http://a/b/c/g?y/./x"),
+        ("g?y/../x", "http://a/b/c/g?y/../x"),
+        ("g#s/./x", "http://a/b/c/g#s/./x"),
+        ("g#s/../x", "http://a/b/c/g#s/../x"),
+        ("http:g", "http:g"),
+    ] {
+        let reference = Url::parse(reference).expect("a reference");
+        assert_eq!(
+            base.merge(&reference).canonical().as_str(),
+            resolved,
+            "{resolved}"
+        );
     }
 }
 
 #[test]
-fn an_attached_refusal_is_verified_as_it_arrives_however_late_it_is_read() {
-    // Item 6: the refusal is 25 s old when it arrives and read some six
-    // seconds later, past the header's 30 s window.
-    let mut service = Service::start();
-    let job = streaming(
-        "stream_late",
-        &json!({"method": "GET", "url": "https://api.example.test/events",
-                "connection": "api_key"}),
-    );
-    let mut fetches = 0;
-    service.assign_fetching(
-        &job,
-        Box::new(standard),
-        Box::new(move |fetch, job| {
-            fetches += 1;
-            if fetches > 1 {
-                return Vec::new();
-            }
-            let call_id = fetch["call_id"].as_str().expect("a call id");
-            let signed = support::Signed {
-                age_ms: 25_000,
-                ..Default::default()
-            };
-            vec![
-                support::refusal_as(
-                    job,
-                    call_id,
-                    "connection_not_granted",
-                    "Not granted.",
-                    &signed,
-                ),
-                Upstream::End(Some("refused")),
-            ]
-        }),
-    );
-    let (output, _, _) = completed(&service, &job);
-    assert_eq!(
-        output,
-        json!({"error": {"type": "connection_not_granted", "message": "Not granted."}})
-    );
-}
-
-#[test]
-fn an_attached_refusal_that_is_not_its_calls_reads_as_no_answer() {
-    // Item 13: another key's header, another attempt's, another call id's.
-    let other = Job::new(
-        "catalyst",
-        &format!("{HOSTILE}/attached_header_probe.wasm"),
-        "{}",
-    );
-    for case in ["another key", "another attempt", "another call id"] {
-        let mut service = Service::start();
-        let job = attaching(json!({}));
-        let other = other.clone();
-        service.assign_fetching(
-            &job,
-            Box::new(standard),
-            Box::new(move |fetch, job| {
-                let call_id = fetch["call_id"].as_str().expect("a call id");
-                let (call_id, signed) = match case {
-                    "another key" => (
-                        call_id.to_owned(),
-                        support::Signed {
-                            call_key: Some(other.call_key),
-                            ..Default::default()
-                        },
-                    ),
-                    "another attempt" => (
-                        call_id.to_owned(),
-                        support::Signed {
-                            attempt: Some(other.attempt()),
-                            ..Default::default()
-                        },
-                    ),
-                    _ => (
-                        "ICEiIyQlJicoKSorLC0uLw".to_owned(),
-                        support::Signed::default(),
-                    ),
-                };
-                vec![
-                    support::refusal_as(job, &call_id, "connection_not_granted", "No.", &signed),
-                    Upstream::End(Some("refused")),
-                ]
-            }),
-        );
-        let (output, _, _) = completed(&service, &job);
+fn a_urls_spelling_its_hop_is_known_by_ignores_its_scheme_and_hosts_case_and_a_default_port() {
+    for (url, canonical) in [
+        (
+            "HTTPS://API.Example.TEST:443/a/b?q=1#f",
+            "https://api.example.test/a/b?q=1#f",
+        ),
+        ("http://api.example.test:80", "http://api.example.test"),
+        (
+            "http://api.example.test:8080/x",
+            "http://api.example.test:8080/x",
+        ),
+        (
+            "https://[2001:DB8::1]:8443/x",
+            "https://[2001:db8::1]:8443/x",
+        ),
+    ] {
         assert_eq!(
-            output,
-            json!({"error": {"type": "http_error", "message": words::HTTP_FAILED}}),
-            "{case}"
+            Url::parse(url).expect("a URL").canonical().as_str(),
+            canonical,
+            "{url}"
         );
-        assert!(denials(&service).is_empty(), "{case}");
     }
-}
-
-#[test]
-fn an_attached_streams_upstream_failure_keeps_cyfrs_type_and_a_connect_timeout_its_own_words() {
-    // Item 7: CYFR's signed `http_error` passes as given.
-    let mut service = Service::start();
-    let job = streaming(
-        "stream_once",
-        &json!({"method": "GET", "url": "https://api.example.test/events",
-                "connection": "api_key"}),
-    );
-    service.assign_fetching(
-        &job,
-        Box::new(standard),
-        Box::new(|fetch, job| {
-            let call_id = fetch["call_id"].as_str().expect("a call id");
-            let error =
-                json!({"type": "http_error", "message": "The upstream reset the connection."});
-            vec![
-                Upstream::Frame(support::seal_frame(
-                    job,
-                    call_id,
-                    0,
-                    "error",
-                    error.to_string().as_bytes(),
-                )),
-                Upstream::End(None),
-            ]
-        }),
-    );
-    let (output, _, _) = completed(&service, &job);
-    assert_eq!(
-        output,
-        json!({"error": {"type": "http_error", "message": "The upstream reset the connection."}})
-    );
-    // A pinned stream whose connection timed out says so.
-    let mut service = Service::start();
-    let job = streaming(
-        "stream_once",
-        &json!({"method": "GET", "url": "https://api.example.test/e"}),
-    );
-    service.assign_fetching(
-        &job,
-        pinning("api.example.test"),
-        in_turn(vec![vec![Upstream::End(Some("connect_timeout"))]]),
-    );
-    let (output, _, _) = completed(&service, &job);
-    assert_eq!(
-        output,
-        json!({"error": {"type": "timeout", "message": words::connect_timeout(5_000)}})
-    );
-}
-
-#[test]
-fn an_attached_requests_domain_refusal_by_the_relay_names_the_host_it_asked_for() {
-    // Item 7: D5 (a) keeps the asked host in the guest's words and the
-    // report, for an attached request too.
-    let mut service = Service::start();
-    let job = attaching(json!({}));
-    service.assign_fetching(
-        &job,
-        Box::new(standard),
-        in_turn(vec![vec![Upstream::End(Some("domain_blocked"))]]),
-    );
-    let (output, _, _) = completed(&service, &job);
-    let message = "HTTP egress refused by the worker service's check: api.example.test is not in \
-                   the egress domains";
-    assert_eq!(
-        output,
-        json!({"error": {"type": "domain_blocked", "message": message}})
-    );
-    assert_eq!(
-        denials(&service),
-        [json!({"type": "domain_blocked", "message": message})]
-    );
-}
-
-#[test]
-fn a_method_no_frame_carries_is_refused_for_the_relay_before_its_pin_and_reported() {
-    // Item 7: the one refusal the runner makes for the relay.
-    for method in ["TRACE", "CONNECT", "PROPFIND"] {
-        let mut service = Service::start();
-        let job = fetching(&json!({"method": method, "url": "https://api.example.test/x"}));
-        service.assign(&job, pinning("api.example.test"));
-        let (output, _, _) = completed(&service, &job);
-        let message = words::unsupported_method(method);
-        assert_eq!(
-            output,
-            json!({"error": {"type": "method_blocked", "message": message}})
-        );
-        assert_eq!(
-            denials(&service),
-            [json!({"type": "method_blocked", "message": message})]
-        );
-        assert!(service.calls_of("egress_pin").is_empty(), "{method}");
-        assert!(service.frames_of("fetch").is_empty(), "{method}");
+    // An origin is its scheme, host and effective port; an IPv6 host is
+    // the address however it is spelled.
+    let origin = |url: &str| {
+        Url::parse(url)
+            .and_then(|url| url.origin())
+            .expect("an origin")
+    };
+    assert!(origin("https://[2001:DB8:0::1]:443/a").same(&origin("https://[2001:db8::1]/b")));
+    assert!(origin("https://API.example.test/a").same(&origin("https://api.example.test:443/")));
+    assert!(!origin("https://api.example.test/").same(&origin("http://api.example.test:443/")));
+    assert!(!origin("https://api.example.test/").same(&origin("https://api.example.test:8443/")));
+    // A URL with no scheme a request may name, no host, or credentials is
+    // never a hop.
+    for url in [
+        "ftp://api.example.test/x",
+        "https:///x",
+        "https://user@api.example.test/x",
+    ] {
+        assert!(!Url::parse(url).expect("a URL").admissible(), "{url}");
     }
-}
-
-#[test]
-fn a_pin_code_off_the_roster_is_the_transports_failure_it_names() {
-    // Item 7.
-    let mut service = Service::start();
-    let job = fetching(&json!({"method": "GET", "url": "https://api.example.test/x"}));
-    service.assign_fetching(
-        &job,
-        pinning("api.example.test"),
-        in_turn(vec![vec![Upstream::End(Some("pin_future"))]]),
+    assert!(
+        Url::parse("https://api.example.test/x")
+            .expect("a URL")
+            .admissible()
     );
-    let (output, _, _) = completed(&service, &job);
-    assert_eq!(
-        output,
-        json!({"error": {"type": "http_error", "message": words::http_failed("pin_future")}})
-    );
-}
-
-#[test]
-fn a_pin_answer_prima_would_not_read_is_a_failed_pin_and_sends_nothing() {
-    // Item 8: an IPv4 address beside family 6, as reviewer A's case.
-    let mut service = Service::start();
-    let job = fetching(&json!({"method": "GET", "url": "https://api.example.test/x"}));
-    service.assign(
-        &job,
-        Box::new(|call, job| match call.op.as_str() {
-            "egress_pin" => Reply::Ok(json!({"id": "pin_1", "ip": "203.0.113.10", "family": 6,
-                "scheme": "https", "port": 443, "host": "api.example.test",
-                "expires_at": support::now_ms() + 30_000})),
-            _ => standard(call, job),
-        }),
-    );
-    let (output, _, _) = completed(&service, &job);
-    assert_eq!(
-        output,
-        json!({"error": {"type": "dns_error", "message": words::PIN_NOT_CURRENT}})
-    );
-    assert!(service.frames_of("fetch").is_empty());
-    assert!(service.frames_of("close").is_empty());
 }
 
 #[test]
 fn a_positive_duration_of_any_size_stays_positive() {
-    // Item 9.
     use cyfr_runner::authority::duration_ms;
     let horizon = i64::try_from(cyfr_runner::wire::MAX_INTEGER).expect("under 2^63");
     for (text, ms) in [
@@ -1526,2008 +2595,87 @@ fn a_positive_duration_of_any_size_stays_positive() {
     assert_eq!(limits.timeout_ms(), cyfr_runner::wire::MAX_INTEGER);
 }
 
-#[test]
-fn a_redirects_hop_is_known_by_its_host_in_any_case() {
-    // Item 10: a library that lowercases the Location's host asks the hop
-    // as the redirect's, and CYFR decides it against its pin.
-    let mut service = Service::start();
-    let job = Job::new(
-        "catalyst",
-        &format!("{HOSTILE}/fetch_twice.wasm"),
-        &json!({"method": "GET", "url": "https://api.example.test/a"}).to_string(),
-    );
-    service.assign_fetching(
-        &job,
-        pinning("api.example.test"),
-        in_turn(vec![
-            vec![
-                Upstream::Head(
-                    302,
-                    vec![("Location", "HTTPS://API.Example.TEST/a".to_owned())],
-                    Vec::new(),
-                ),
-                Upstream::End(None),
-            ],
-            vec![
-                Upstream::Head(200, Vec::new(), b"there".to_vec()),
-                Upstream::End(None),
-            ],
-        ]),
-    );
-    let _ = completed(&service, &job);
-    assert_eq!(
-        service.calls_of("egress_pin")[1].args,
-        json!({"url": "https://api.example.test/a", "purpose": "redirect", "from": "pin_1"})
-    );
-}
-
-#[test]
-fn a_request_that_is_no_json_answers_invalid_json_through_the_import_and_reports_nothing() {
-    // Item 12, the row of pull request 644.
-    let mut service = Service::start();
-    let job = Job::new("catalyst", &format!("{HOSTILE}/fetch_garbage.wasm"), "{}");
-    service.assign(&job, Box::new(standard));
-    let (output, _, _) = completed(&service, &job);
-    assert_eq!(
-        output,
-        json!({"error": {"type": "invalid_json", "message": words::REQUEST_NOT_JSON}})
-    );
-    assert_eq!(service.ops(), ["attach", "fetch_artifact", "complete"]);
-}
-
-#[test]
-fn the_service_ending_the_relay_in_the_middle_of_a_fetch_ends_the_runner_naming_the_attempt() {
-    // Item 13.
-    let mut service = Service::start();
-    let job = fetching(&json!({"method": "GET", "url": "https://api.example.test/x"}));
-    service.assign_fetching(
-        &job,
-        pinning("api.example.test"),
-        in_turn(vec![vec![
-            Upstream::Head(200, Vec::new(), b"part".to_vec()),
-            Upstream::Close,
-        ]]),
-    );
-    let exit = service.frame(SOON);
-    assert_eq!(
-        exit,
-        json!({"v": 1, "type": "exit", "runner": support::RUNNER, "open": [job.attempt]})
-    );
-    assert_eq!(service.exit(SOON).code(), Some(1));
-}
-
-#[test]
-fn a_stream_past_its_timeout_or_its_size_is_refused_once() {
-    // Item 13: a node whose timeout is one second; the first stream is
-    // read six seconds after it opened.
-    let mut service = Service::start();
-    let job = streaming(
-        "stream_late",
-        &json!({"method": "GET", "url": "https://api.example.test/events"}),
-    )
-    .bound(json!({"timeout": "1s"}));
-    service.assign_fetching(&job, pinning("api.example.test"), support::silent_fetches());
-    let (output, _, _) = completed(&service, &job);
-    assert_eq!(
-        output,
-        json!({"error": {"type": "timeout", "message": words::stream_timed_out(1)}})
-    );
-    // A node whose answers are at most 100 bytes.
-    let mut service = Service::start();
-    let job = streaming(
-        "stream_once",
-        &json!({"method": "GET", "url": "https://api.example.test/e"}),
-    )
-    .bound(json!({"max_response_size": 100}));
-    service.assign_fetching(
-        &job,
-        pinning("api.example.test"),
-        in_turn(vec![vec![Upstream::Head(200, Vec::new(), vec![b'a'; 150])]]),
-    );
-    let (output, _, _) = completed(&service, &job);
-    let message = words::stream_counted(150, 100);
-    assert_eq!(
-        output,
-        json!({"error": {"type": "response_too_large", "message": message}})
-    );
-    assert_eq!(
-        denials(&service),
-        [json!({"type": "response_too_large", "message": message})]
-    );
-}
-
-#[test]
-fn a_fourth_open_stream_is_refused() {
-    // Item 13.
-    let mut service = Service::start();
-    let job = streaming(
-        "stream_pile",
-        &json!({"method": "GET", "url": "https://api.example.test/e"}),
-    );
-    service.assign_fetching(&job, pinning("api.example.test"), support::silent_fetches());
-    let (output, _, _) = completed(&service, &job);
-    assert_eq!(
-        output,
-        json!({"error": {"type": "stream_limit", "message": words::STREAM_LIMIT}})
-    );
-    assert_eq!(service.frames_of("fetch").len(), 3);
-}
-
-#[test]
-fn a_request_the_relays_frame_cannot_carry_is_refused_unsent() {
-    // Item 13: a header value with a control byte, which no frame carries.
-    let mut service = Service::start();
-    let job = fetching(
-        &json!({"method": "GET", "url": "https://api.example.test/x",
-                               "headers": {"x-note": "a\u{1}b"}}),
-    );
-    service.assign(&job, pinning("api.example.test"));
-    let (output, _, _) = completed(&service, &job);
-    assert_eq!(
-        output,
-        json!({"error": {"type": "invalid_request", "message": words::UNSENDABLE}})
-    );
-    assert!(service.frames_of("fetch").is_empty());
-}
-
-#[test]
-fn streams_closed_while_they_drain_keep_no_buffer() {
-    // Item 2: sixteen streams each given one byte and closed, each still
-    // the relay's until its end, against one whole fetch.
-    let mut service = Service::start();
-    let job = fetching(&json!({"method": "GET", "url": "https://api.example.test/x"}));
-    service.assign_fetching(
-        &job,
-        pinning("api.example.test"),
-        in_turn(vec![vec![
-            Upstream::Head(200, Vec::new(), b"x".to_vec()),
-            Upstream::End(None),
-        ]]),
-    );
-    let pid = service.pid();
-    let (alone, _) = peak_while(pid, || completed(&service, &job));
-    let mut service = Service::start();
-    let job = streaming(
-        "stream_flood",
-        &json!({"method": "GET", "url": "https://api.example.test/events"}),
-    );
-    service.assign_fetching(
-        &job,
-        pinning("api.example.test"),
-        Box::new(|_fetch, _job| vec![Upstream::Head(200, Vec::new(), b"x".to_vec())]),
-    );
-    let pid = service.pid();
-    let (flood, (output, _, _)) = peak_while(pid, || completed(&service, &job));
-    assert_eq!(output["error"]["type"], "stream_limit");
-    let after = support::resident_kib(pid);
-    eprintln!("draining: one fetch {alone} KiB; sixteen draining {flood} KiB, {after} KiB after");
-    assert!(
-        flood <= alone + 6 * 1024 && after <= alone + 6 * 1024,
-        "sixteen draining streams held {flood} KiB ({after} KiB after) against {alone} KiB"
-    );
-}
-
-#[test]
-fn an_attempt_waits_for_a_watchers_report_before_it_completes() {
-    // Item 3: the relay's refusal of the first stream arrives at once, and
-    // CYFR answers its report two seconds later, after the guest has
-    // returned: the attempt completes only once the report is answered.
-    let mut service = Service::start();
-    let job = streaming(
-        "stream_aside",
-        &json!({"method": "GET", "url": "https://api.example.test/events"}),
-    );
-    let mut pins = 0;
-    service.assign_fetching(
-        &job,
-        Box::new(move |call, job| match call.op.as_str() {
-            "egress_pin" => {
-                pins += 1;
-                pin(&format!("pin_{pins}"), "https", "api.example.test")
-            }
-            "record_denial" => Reply::Later(Duration::from_secs(2), json!(true)),
-            _ => standard(call, job),
-        }),
-        in_turn(vec![
-            vec![Upstream::End(Some("method_blocked"))],
-            vec![
-                Upstream::Head(200, Vec::new(), b"b".to_vec()),
-                Upstream::End(None),
-            ],
-        ]),
-    );
-    let _ = completed(&service, &job);
-    let ops = service.ops();
-    let answered = ops.iter().position(|op| op == "answered:record_denial");
-    let complete = ops.iter().position(|op| op == "complete");
-    assert!(
-        answered.is_some() && answered < complete,
-        "the attempt completed before its report was answered: {ops:?}"
-    );
-}
-
-#[test]
-fn a_streams_valid_text_is_read_before_the_invalid_byte_after_it() {
-    // Item 6: a whole event and an invalid byte arrive together.
-    let mut service = Service::start();
-    let job = streaming(
-        "stream_once",
-        &json!({"method": "GET", "url": "https://api.example.test/e"}),
-    );
-    let mut data = b"data: ready\n\n".to_vec();
-    data.push(0xff);
-    service.assign_fetching(
-        &job,
-        pinning("api.example.test"),
-        in_turn(vec![vec![
-            Upstream::Head(200, Vec::new(), Vec::new()),
-            Upstream::Chunk(data),
-        ]]),
-    );
-    let (output, _, _) = completed(&service, &job);
-    assert_eq!(
-        output,
-        json!({"data": "data: ready\n\n", "done": false, "status": 200})
-    );
-}
-
-#[test]
-fn an_answer_is_written_into_a_reservation_counted_to_the_byte() {
-    // Item 8: control characters, which escape to six bytes each, quotes,
-    // text outside ASCII, Latin-1, and repeated headers.
-    use cyfr_runner::imports::http::response;
-    use std::time::Instant;
-    let headers = vec![
-        ("x-a".to_owned(), "1\u{1}\"".to_owned()),
-        ("x-a".to_owned(), "two".to_owned()),
-        ("x-b".to_owned(), "\u{e9}t\u{e9}".to_owned()),
-    ];
-    let mut text = vec![0x01u8; 1024];
-    text.extend_from_slice("\"\\\n\u{e9}".as_bytes());
-    for (body, base64) in [
-        (text.clone(), false),
-        (vec![0xe9u8, 0x01, b'"'], false),
-        (text.clone(), true),
-        (Vec::new(), false),
-    ] {
-        let answer = response(200, &headers, &body, base64);
-        assert_eq!(answer.capacity(), answer.len(), "{body:?}");
-        let read: Value = serde_json::from_str(&answer).expect("an answer");
-        assert_eq!(
-            read["headers"],
-            json!({"x-a": "two", "x-b": "\u{e9}t\u{e9}"})
-        );
-        assert_eq!(read["status"], json!(200));
-    }
-    // The largest answer of control characters the ceiling allows, 50 MiB
-    // escaped to 300 MiB, timed.
-    let body = vec![0x01u8; 50 * 1024 * 1024];
-    let started = Instant::now();
-    let answer = response(200, &[], &body, false);
-    let ms = started.elapsed().as_millis();
-    eprintln!(
-        "an answer of 50 MiB of control characters: {} bytes in {ms} ms",
-        answer.len()
-    );
-    // The proof is the reservation; the time is printed, and the body
-    // gives the release binary's.
-    assert_eq!(answer.capacity(), answer.len());
-}
-
-#[tokio::test]
-async fn a_host_call_is_signed_only_once_it_has_its_place() {
-    // Item 9: the header's time is the place's, not the call's start.
-    use cyfr_runner::host::{self, Op, Place, Post, Reached};
-    struct Slow {
-        placed_at: u64,
-        signed_at: Option<u64>,
-    }
-    impl Post for Slow {
-        async fn place(&mut self, _op: cyfr_runner::host::Op) -> Option<Place> {
-            tokio::time::sleep(Duration::from_millis(300)).await;
-            self.placed_at = support::now_ms();
-            Some(Place::free())
-        }
-
-        async fn post(
-            &mut self,
-            _op: Op,
-            header: String,
-            _body: Vec<u8>,
-            _place: Place,
-        ) -> Option<Reached> {
-            self.signed_at = Some(support::call_fields(&header).ts);
-            None
-        }
-    }
-    let job = Job::new("catalyst", &format!("{HOSTILE}/vault_probe.wasm"), "{}");
-    let caller = support::caller(&job);
-    let mut post = Slow {
-        placed_at: 0,
-        signed_at: None,
-    };
-    let started = support::now_ms();
-    let op = Op::named("release_child").expect("a callback");
-    let _ = host::call(&mut post, &caller, op, &serde_json::Map::new()).await;
-    let signed = post.signed_at.expect("posted");
-    assert!(
-        signed >= post.placed_at && signed >= started + 300,
-        "signed {signed}, placed {}",
-        post.placed_at
-    );
-}
-
-#[test]
-fn a_streams_event_is_read_whole_before_whatever_tail_follows_it() {
-    // A: an invalid byte, a stray continuation byte, and the first byte of
-    // a character the stream then ends without. The first read takes the
-    // whole event, the next answers the tail's error.
-    let event = b"data: ready\n\n".to_vec();
-    for (tail, ended) in [(0xffu8, false), (0x80, false), (0xc3, true)] {
-        let mut chunk = event.clone();
-        chunk.push(tail);
-        let upstream = move || {
-            let mut sent = vec![
-                Upstream::Head(200, Vec::new(), Vec::new()),
-                Upstream::Chunk(chunk.clone()),
-            ];
-            if ended {
-                sent.push(Upstream::End(None));
-            }
-            sent
-        };
-        for (guest, expected) in [
-            (
-                "stream_once",
-                json!({"data": "data: ready\n\n", "done": false, "status": 200}),
-            ),
-            ("stream_twice", not_encoded()),
-        ] {
-            let mut service = Service::start();
-            let job = streaming(
-                guest,
-                &json!({"method": "GET", "url": "https://api.example.test/e"}),
-            );
-            service.assign_fetching(&job, pinning("api.example.test"), in_turn(vec![upstream()]));
-            let (output, _, _) = completed(&service, &job);
-            assert_eq!(output, expected, "{tail:#x}, {guest}");
-        }
-    }
-}
-
-#[test]
-fn a_character_whose_bytes_arrive_apart_is_read_whole() {
-    // A: the first byte of `é`, then its second after a pause.
-    let mut service = Service::start();
-    let job = streaming(
-        "stream_until",
-        &json!({"method": "GET", "url": "https://api.example.test/e"}),
-    );
-    service.assign_fetching(
-        &job,
-        pinning("api.example.test"),
-        in_turn(vec![vec![
-            Upstream::Head(200, Vec::new(), Vec::new()),
-            Upstream::Chunk(vec![0xc3]),
-            Upstream::Pause(Duration::from_millis(400)),
-            Upstream::Chunk(vec![0xa9]),
-        ]]),
-    );
-    let (output, _, _) = completed(&service, &job);
-    assert_eq!(
-        output,
-        json!({"data": "\u{e9}", "done": false, "status": 200})
-    );
-}
-
-#[test]
-fn an_invalid_byte_at_a_streams_front_is_taken_alone_and_the_text_after_it_kept() {
-    // A: the invalid byte answers the first read, the event the next.
-    let mut chunk = vec![0xffu8];
-    chunk.extend_from_slice(b"data: next\n\n");
-    for (guest, expected) in [
-        ("stream_once", not_encoded()),
-        (
-            "stream_twice",
-            json!({"data": "data: next\n\n", "done": false, "status": 200}),
-        ),
-    ] {
-        let mut service = Service::start();
-        let job = streaming(
-            guest,
-            &json!({"method": "GET", "url": "https://api.example.test/e"}),
-        );
-        let chunk = chunk.clone();
-        service.assign_fetching(
-            &job,
-            pinning("api.example.test"),
-            in_turn(vec![vec![
-                Upstream::Head(200, Vec::new(), Vec::new()),
-                Upstream::Chunk(chunk),
-            ]]),
-        );
-        let (output, _, _) = completed(&service, &job);
-        assert_eq!(output, expected, "{guest}");
-    }
-}
-
 // ============================================================================
-// A guest's imports called in this process
+// What is left of a request once its attempt closes
 // ============================================================================
 
-/// A run's guest in this process, its HTTP imports called as the engine
-/// calls them, over a real relay whose far end is the scripted service end
-/// (`support::relay_fetching`): the calls CYFR was sent, and every frame of
-/// the relay's, are the service end's record.
-struct InProcess {
-    guest: cyfr_runner::imports::Guest,
-    calls: std::sync::Arc<std::sync::Mutex<Vec<support::Call>>>,
-    frames: std::sync::Arc<std::sync::Mutex<Vec<Value>>>,
-    /// The run's relay.
-    relay: cyfr_runner::relay::Relay,
-    /// The control channel the run's events are written to, held open.
-    _events: tokio::io::DuplexStream,
-}
-
-/// A guest on a node of `limits` whose host calls `script` answers and
-/// whose fetches `fetches` answers.
-async fn in_process(
-    script: support::Script,
-    fetches: support::Fetches,
-    limits: cyfr_runner::authority::Limits,
-) -> InProcess {
-    use std::sync::{Arc, Mutex};
-    let job = Job::new(
-        "catalyst",
-        &format!("{HOSTILE}/attached_header_probe.wasm"),
-        "{}",
-    );
-    let (ours, theirs) = std::os::unix::net::UnixStream::pair().expect("a socket pair");
-    let calls = Arc::new(Mutex::new(Vec::new()));
-    let frames = Arc::new(Mutex::new(Vec::new()));
-    let (recorded, seen, served) = (calls.clone(), frames.clone(), job.clone());
-    std::thread::Builder::new()
-        .stack_size(64 * 1024 * 1024)
-        .spawn(move || support::relay_fetching(theirs, served, script, fetches, recorded, seen))
-        .expect("the service end");
-    ours.set_nonblocking(true).expect("a nonblocking socket");
-    let (reader, writer) = tokio::net::UnixStream::from_std(ours)
-        .expect("a socket")
-        .into_split();
-    let relay = cyfr_runner::relay::Relay::start(reader, writer);
-    relay
-        .bind(&job.attempt)
-        .await
-        .expect("the relay carries the attempt");
-    let (events, written) = tokio::io::duplex(1 << 20);
-    let control = cyfr_runner::control::Writer::start(written);
-    let host = Arc::new(cyfr_runner::attempt::Host::new(
-        support::caller(&job),
-        relay.clone(),
-        control.clone(),
-    ));
-    let runner = cyfr_runner::attempt::Runner {
-        engine: cyfr_runner::engine::Engine::new().expect("an engine"),
-        relay: relay.clone(),
-        control,
-        runner_id: support::RUNNER.to_owned(),
-        boot: support::BOOT.to_owned(),
-        tree: cyfr_runner::subtree::Tree::unserved(support::ATHANOR, &job.execution_id),
-    };
-    let run = cyfr_runner::imports::Run {
-        host,
-        component_ref: job.reference.clone(),
-        limits,
-        fields: std::collections::BTreeMap::new(),
-        attached: std::collections::BTreeSet::new(),
-        runner,
-        intercepted: Vec::new(),
-    };
-    InProcess {
-        guest: cyfr_runner::imports::Guest::new(Arc::new(run)),
-        calls,
-        frames,
-        relay,
-        _events: events,
-    }
-}
-
-impl InProcess {
-    /// The fetch import's answer to `request`.
-    async fn fetch(&mut self, request: &Value) -> Value {
-        use cyfr_runner::imports::catalyst::cyfr::http::fetch::Host as _;
-        let answer = self
-            .guest
-            .request(request.to_string())
-            .await
-            .expect("the import answers");
-        serde_json::from_str(&answer).expect("a JSON answer")
-    }
-
-    /// The streaming import's answer to `request`.
-    async fn open(&mut self, request: &Value) -> Value {
-        use cyfr_runner::imports::catalyst::cyfr::http::streaming::Host as _;
-        let answer = self
-            .guest
-            .request(request.to_string())
-            .await
-            .expect("the import answers");
-        serde_json::from_str(&answer).expect("a JSON answer")
-    }
-
-    async fn read(&mut self, handle: &str) -> Value {
-        use cyfr_runner::imports::catalyst::cyfr::http::streaming::Host as _;
-        let answer = self
-            .guest
-            .read(handle.to_owned())
-            .await
-            .expect("the import answers");
-        serde_json::from_str(&answer).expect("a JSON answer")
-    }
-
-    async fn close(&mut self, handle: &str) -> Value {
-        use cyfr_runner::imports::catalyst::cyfr::http::streaming::Host as _;
-        let answer = self
-            .guest
-            .close(handle.to_owned())
-            .await
-            .expect("the import answers");
-        serde_json::from_str(&answer).expect("a JSON answer")
-    }
-
-    /// The ops of the calls CYFR was sent so far, in order.
-    fn ops(&self) -> Vec<String> {
-        self.calls
-            .lock()
-            .expect("the calls")
-            .iter()
-            .map(|call| call.op.clone())
-            .collect()
-    }
-
-    /// The args of the calls of `op` CYFR was sent so far.
-    fn calls_of(&self, op: &str) -> Vec<Value> {
-        self.calls
-            .lock()
-            .expect("the calls")
-            .iter()
-            .filter(|call| call.op == op)
-            .map(|call| call.args.clone())
-            .collect()
-    }
-
-    /// The relay's frames of `kind` the runner sent so far.
-    fn frames_of(&self, kind: &str) -> Vec<Value> {
-        self.frames
-            .lock()
-            .expect("the frames")
-            .iter()
-            .filter(|frame| frame["kind"] == kind)
-            .cloned()
-            .collect()
-    }
-}
-
-/// Run `test` on a current-thread runtime on the stack the runner's own
-/// runtime has.
-fn in_a_runtime<F: std::future::Future<Output = ()> + 'static>(
-    test: impl FnOnce() -> F + Send + 'static,
-) {
-    std::thread::Builder::new()
-        .stack_size(cyfr_runner::wire::STACK_BYTES)
-        .spawn(move || {
-            tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build()
-                .expect("a runtime")
-                .block_on(test());
-        })
-        .expect("a test thread")
-        .join()
-        .expect("the test passes");
-}
-
-/// The error envelope a guest is answered with.
-fn refusal(kind: &str, message: &str) -> Value {
-    json!({"error": {"type": kind, "message": message}})
-}
-
-/// What a guest is answered for a value no answer can encode
-/// (`tests/fixtures/guest_error.json`'s `fallback`).
-fn not_encoded() -> Value {
-    support::fixture("guest_error.json")["fallback"]["answer"].clone()
-}
-
-/// An upstream's whole answer, `ok` with status 200, and what the guest
-/// reads of it.
-fn ok() -> Vec<Upstream> {
-    vec![
-        Upstream::Head(200, Vec::new(), b"ok".to_vec()),
-        Upstream::End(None),
-    ]
-}
-
-fn ok_answer() -> Value {
-    json!({"status": 200, "headers": {}, "body": "ok"})
-}
-
-/// The same answer to the attached `fetch`, as CYFR seals it for its call
-/// id.
-fn attached_ok(fetch: &Value, job: &Job) -> Vec<Upstream> {
-    let call_id = fetch["call_id"].as_str().expect("a call id");
-    let head = json!({"status": 200, "headers": []}).to_string();
-    vec![
-        Upstream::Frame(support::seal_frame(
-            job,
-            call_id,
-            0,
-            "head",
-            head.as_bytes(),
-        )),
-        Upstream::Frame(support::seal_frame(job, call_id, 1, "chunk", b"ok")),
-        Upstream::Frame(support::seal_frame(job, call_id, 2, "end", b"")),
-        Upstream::End(None),
-    ]
-}
-
-/// CYFR's answers, each `egress_pin` answered a pin of the host its URL
-/// names, `pin_1`, `pin_2` and on.
-fn pinning_each() -> support::Script {
-    let mut pins = 0;
-    Box::new(move |call, job| match call.op.as_str() {
-        "egress_pin" => {
-            pins += 1;
-            let url = call.args["url"].as_str().expect("a url");
-            let host = cyfr_runner::imports::http::Url::parse(url)
-                .and_then(|url| url.host)
-                .expect("a host");
-            pin(&format!("pin_{pins}"), "https", &host)
-        }
-        _ => standard(call, job),
-    })
-}
-
-// ============================================================================
-// What the runner's own reading refuses
-// ============================================================================
-
-#[test]
-fn a_request_whose_method_or_url_does_not_read_is_refused_in_the_runners_words_and_asks_nothing() {
-    // The guest writes the request, so no member's type is to be trusted:
-    // each answers a typed refusal, and the guest goes on.
-    in_a_runtime(|| async move {
-        let mut guest = in_process(Box::new(standard), support::silent_fetches(), zero()).await;
-        let charges = "https://api.example.test/v1/charges";
-        for (request, message) in [
-            (
-                json!({"method": 1, "url": charges}),
-                words::MALFORMED_REQUEST,
-            ),
-            (
-                json!({"method": null, "url": charges}),
-                words::MALFORMED_REQUEST,
-            ),
-            (json!({"method": "GET", "url": 2}), words::MALFORMED_REQUEST),
-            (
-                json!({"method": "GET", "url": {"href": "https://x.test"}}),
-                words::MALFORMED_REQUEST,
-            ),
-            (
-                json!({"method": "GET", "url": "not-a-url"}),
-                words::NO_HOSTNAME,
-            ),
-            (
-                json!({"method": "GET", "url": "http:///path"}),
-                words::NO_HOSTNAME,
-            ),
-            // The sentence names none of a URL's credentials.
-            (
-                json!({"method": "GET", "url": "http://user:secret@api.example.test/x"}),
-                words::URL_CREDENTIALS,
-            ),
-            (
-                json!({"method": "GET", "url": "http://user@api.example.test/x"}),
-                words::URL_CREDENTIALS,
-            ),
-            (
-                json!({"method": "GET", "url": "http://:@api.example.test/x"}),
-                words::URL_CREDENTIALS,
-            ),
-        ] {
-            assert_eq!(
-                guest.fetch(&request).await,
-                refusal("invalid_request", message),
-                "{request}"
-            );
-        }
-        // Refused before any pin: nothing is asked of CYFR or sent.
-        assert_eq!(guest.ops(), Vec::<String>::new());
-        assert!(guest.frames_of("fetch").is_empty());
-    });
-}
-
-#[test]
-fn a_request_with_an_integer_past_cyfrs_bound_is_no_json_and_asks_nothing() {
-    // CYFR reads an integer of at most `max_integer_chars` characters
-    // (`tests/fixtures/wire_json.json`), and so does the runner a guest's
-    // request: one longer is no JSON, as the request was to the reader
-    // before.
-    in_a_runtime(|| async move {
-        let longest = cyfr_runner::wire::MAX_INTEGER_CHARS;
-        let request = |digits: usize| -> Value {
-            serde_json::from_str(&format!(
-                r#"{{"method":"GET","url":"https://api.example.test/v1","n":{}}}"#,
-                "9".repeat(digits)
-            ))
-            .expect("JSON")
-        };
-        let mut guest = in_process(Box::new(standard), support::silent_fetches(), zero()).await;
-        let refused = refusal("invalid_json", words::REQUEST_NOT_JSON);
-        assert_eq!(guest.fetch(&request(longest + 1)).await, refused);
-        assert_eq!(guest.open(&request(longest + 1)).await, refused);
-        assert_eq!(guest.ops(), Vec::<String>::new());
-        // One within the bound reads, and asks for its pin.
-        let _ = guest.fetch(&request(longest)).await;
-        assert_eq!(guest.ops(), ["egress_pin"]);
-    });
-}
-
-#[test]
-fn a_url_of_a_scheme_no_edge_admits_is_refused_scheme_blocked_and_recorded_unpinned() {
-    // A guest's URL names http or https: any other scheme is outside every
-    // edge's egress schemes, refused as the scheme it is and recorded as a
-    // scheme refusal, before any pin is asked.
-    in_a_runtime(|| async move {
-        let mut guest = in_process(Box::new(standard), support::silent_fetches(), zero()).await;
-        for (url, scheme) in [
-            ("ftp://api.example.test/file", Some("ftp")),
-            ("FTP://api.example.test:21/file", Some("ftp")),
-            ("ws://api.example.test/socket", Some("ws")),
-            // A host and no scheme.
-            ("//api.example.test/file", None),
-        ] {
-            let only = "and only http and https URLs are fetched";
-            let sentence = match scheme {
-                Some(scheme) => {
-                    format!("HTTP egress refused: the URL's scheme is {scheme}, {only}")
-                }
-                None => format!("HTTP egress refused: the URL has no scheme, {only}"),
-            };
-            let request = json!({"method": "GET", "url": url});
-            assert_eq!(
-                guest.fetch(&request).await,
-                refusal("scheme_blocked", &sentence),
-                "{url}"
-            );
-            assert_eq!(
-                guest.open(&request).await,
-                refusal("scheme_blocked", &sentence),
-                "{url}"
-            );
-            let recorded = json!({"message": sentence, "type": "scheme_blocked"});
-            assert_eq!(
-                guest.calls_of("record_denial")[..],
-                [recorded.clone(), recorded],
-                "{url}"
-            );
-            guest.calls.lock().expect("the calls").clear();
-        }
-        assert!(guest.frames_of("fetch").is_empty());
-    });
-}
-
-#[test]
-fn a_fetch_the_runner_refuses_in_its_own_words_is_answered_the_guest_error_vectors_sentence() {
-    // `tests/fixtures/guest_error.json`'s `fetch_refusals`: each sentence
-    // names what the guest's author changes.
-    let vector = support::fixture("guest_error.json");
-    let cases = vector["fetch_refusals"]
-        .as_array()
-        .expect("the fetch refusals")
-        .clone();
-    assert!(!cases.is_empty());
-    in_a_runtime(move || async move {
-        let mut guest = in_process(Box::new(standard), support::silent_fetches(), zero()).await;
-        for case in &cases {
-            let kind = case["type"].as_str().expect("a type");
-            let message = case["message"].as_str().expect("a message");
-            assert_eq!(
-                guest.fetch(&case["request"]).await,
-                refusal(kind, message),
-                "{}",
-                case["why"]
-            );
-        }
-        assert!(guest.frames_of("fetch").is_empty());
-    });
-}
-
-#[test]
-fn a_stream_request_whose_members_are_of_no_shape_a_request_takes_is_a_stream_error() {
-    // A request whose method or URL is no text, or whose body is neither
-    // text nor null, is one no request is made of: a fetch is answered
-    // invalid_request, and a stream the stream's own error, in the words
-    // `tests/fixtures/guest_error.json` holds, a body's naming the body.
-    let vector = support::fixture("guest_error.json");
-    let streamed = vector["encode_error"]
-        .as_array()
-        .expect("the encode cases")
-        .iter()
-        .find(|case| case["type"] == "stream_error")
-        .expect("a stream_error case")["answer"]
-        .clone();
-    in_a_runtime(move || async move {
-        let mut guest = in_process(Box::new(standard), support::silent_fetches(), zero()).await;
-        let url = "https://api.example.test/v1/stream";
-        for request in [
-            json!({"method": 1, "url": url}),
-            json!({"method": null, "url": url}),
-            json!({"method": "GET", "url": 2}),
-        ] {
-            assert_eq!(guest.open(&request).await, streamed, "{request}");
-            assert_eq!(
-                guest.fetch(&request).await,
-                refusal("invalid_request", words::MALFORMED_REQUEST),
-                "{request}"
-            );
-        }
-        let body = "Invalid body: a string, or null for none";
-        for value in [json!(5), json!(false), json!(true), json!({}), json!([])] {
-            let request = json!({"method": "POST", "url": url, "body": value});
-            assert_eq!(
-                guest.open(&request).await,
-                refusal("stream_error", body),
-                "{request}"
-            );
-            assert_eq!(
-                guest.fetch(&request).await,
-                refusal("invalid_request", body),
-                "{request}"
-            );
-        }
-        assert_eq!(guest.ops(), Vec::<String>::new());
-    });
-}
-
-#[test]
-fn a_body_or_multipart_that_does_not_read_is_refused_in_the_runners_words_and_asks_nothing() {
-    in_a_runtime(|| async move {
-        let mut guest = in_process(Box::new(standard), support::silent_fetches(), zero()).await;
-        let speech = "https://api.example.test/v1/audio/speech";
-        let transcriptions = "https://api.example.test/v1/audio/transcriptions";
-        for (request, message) in [
-            (
-                json!({"method": "POST", "url": speech, "body": "not-valid-base64!!!",
-                       "body_encoding": "base64"}),
-                words::BAD_BODY_BASE64.to_owned(),
-            ),
-            (
-                json!({"method": "POST", "url": transcriptions, "body": "some body",
-                       "multipart": [{"name": "model", "value": "whisper-1"}]}),
-                words::BODY_AND_MULTIPART.to_owned(),
-            ),
-            (
-                json!({"method": "POST", "url": transcriptions, "multipart": [
-                    {"name": "file", "filename": "audio.mp3", "content_type": "audio/mpeg",
-                     "data": "not-valid!!!"},
-                    {"name": "model", "value": "whisper-1"}]}),
-                words::bad_part_base64("file"),
-            ),
-            (
-                json!({"method": "POST", "url": transcriptions,
-                       "multipart": [{"value": "whisper-1"}]}),
-                words::MULTIPART_PART.to_owned(),
-            ),
-        ] {
-            assert_eq!(
-                guest.fetch(&request).await,
-                refusal("invalid_request", &message),
-                "{request}"
-            );
-        }
-        assert_eq!(guest.ops(), Vec::<String>::new());
-        assert!(guest.frames_of("fetch").is_empty());
-    });
-}
-
-#[test]
-fn headers_read_as_an_object_or_as_pairs_and_any_other_shape_is_refused_before_the_pin() {
-    in_a_runtime(|| async move {
-        let mut guest = in_process(
-            pinning("api.example.test"),
-            Box::new(|_fetch, _job| ok()),
-            zero(),
-        )
-        .await;
-        let url = "https://api.example.test/x";
-        // Pairs in order, a scalar value as its text; `null` as none.
-        for headers in [
-            json!([["Accept", "a"], ["X-Count", 2], ["accept", "b"]]),
-            Value::Null,
-        ] {
-            let request = json!({"method": "GET", "url": url, "headers": headers});
-            assert_eq!(guest.fetch(&request).await, ok_answer(), "{headers}");
-        }
-        let sent: Vec<Value> = guest
-            .frames_of("fetch")
-            .iter()
-            .map(|fetch| fetch["headers"].clone())
-            .collect();
-        assert_eq!(
-            sent,
-            [
-                json!([["Accept", "a"], ["X-Count", "2"], ["accept", "b"]]),
-                json!([])
-            ]
-        );
-        for headers in [
-            json!([["Authorization"]]),
-            json!([["Authorization", "Bearer a", "extra"]]),
-            json!([{"Authorization": "Bearer a"}]),
-            json!(["Authorization: Bearer a"]),
-            json!([[1, "a"]]),
-            json!([["", "a"]]),
-            json!([["X-Nested", ["a"]]]),
-            json!({"X-Nested": {"a": "b"}}),
-            // Neither an object nor an array: never read as no headers.
-            json!("Authorization: Bearer t"),
-            json!(42),
-            json!(true),
-        ] {
-            let request = json!({"method": "GET", "url": url, "headers": headers});
-            assert_eq!(
-                guest.fetch(&request).await,
-                refusal("invalid_request", words::BAD_HEADERS),
-                "{headers}"
-            );
-        }
-        // CYFR was asked a pin for the two that read, and nothing else.
-        assert_eq!(guest.ops(), ["egress_pin", "egress_pin"]);
-        assert_eq!(guest.frames_of("fetch").len(), 2);
-    });
-}
-
-#[test]
-fn a_connection_that_is_no_text_or_names_no_need_is_refused_unsent_and_unreported() {
-    // Neither is a refusal CYFR records (`Opus.Host.Storage`'s denials take
-    // no `invalid_request`): nothing is reported.
-    in_a_runtime(|| async move {
-        let mut guest = in_process(Box::new(standard), support::silent_fetches(), zero()).await;
-        let url = "https://api.example.test/x";
-        assert_eq!(
-            guest
-                .fetch(&json!({"method": "GET", "url": url, "connection": 7}))
-                .await,
-            refusal("invalid_request", words::BAD_CONNECTION)
-        );
-        let long = "a".repeat(40);
-        for connection in ["Not A Need", "API KEY", "", "1key", long.as_str()] {
-            let request = json!({"method": "GET", "url": url, "connection": connection});
-            assert_eq!(
-                guest.fetch(&request).await,
-                refusal("invalid_request", words::ATTACHED_UNREAD),
-                "{connection}"
-            );
-        }
-        assert_eq!(guest.ops(), Vec::<String>::new());
-        assert!(guest.frames_of("fetch").is_empty());
-    });
-}
-
-#[test]
-fn a_stream_with_multipart_is_refused_before_its_pin() {
-    in_a_runtime(|| async move {
-        let mut guest = in_process(
-            pinning("api.example.test"),
-            support::silent_fetches(),
-            zero(),
-        )
-        .await;
-        let request = json!({"method": "POST",
-            "url": "https://api.example.test/v1/audio/transcriptions", "headers": {}, "body": "",
-            "multipart": [{"name": "model", "value": "whisper-1"}]});
-        assert_eq!(
-            guest.open(&request).await,
-            refusal("invalid_request", words::STREAM_MULTIPART)
-        );
-        assert_eq!(guest.ops(), Vec::<String>::new());
-        assert!(guest.frames_of("fetch").is_empty());
-    });
-}
-
-#[test]
-fn a_request_past_its_envelope_is_too_large_before_it_is_parsed() {
-    // No JSON, and nested past the depth a document is read to: read first,
-    // it would answer invalid_json.
-    use cyfr_runner::imports::http::{Purpose, requested};
-    let read = |request: &str, max_request_size: u64, purpose: Purpose| {
-        let limits = cyfr_runner::authority::Limits {
-            max_request_size,
-            ..zero()
-        };
-        requested(request, &limits, purpose)
-            .err()
-            .map(|refused| (refused.kind, refused.message))
-    };
-    let past = "{".repeat(32_768);
-    for (max, purpose) in [
-        (16, Purpose::Fetch),
-        (64, Purpose::Fetch),
-        (16, Purpose::Stream),
-    ] {
-        assert_eq!(
-            read(&past, max, purpose),
-            Some((
-                "request_too_large".to_owned(),
-                words::REQUEST_TOO_LARGE.to_owned()
-            )),
-            "{max}, {purpose:?}"
-        );
-    }
-    // Within its envelope, the same text is read, and is no JSON.
-    assert_eq!(
-        read(&"{".repeat(100), 16, Purpose::Fetch),
-        Some((
-            "invalid_json".to_owned(),
-            words::REQUEST_NOT_JSON.to_owned()
-        ))
-    );
-}
-
-// ============================================================================
-// What a request is sent as
-// ============================================================================
-
-#[test]
-fn a_base64_body_is_sent_decoded_a_multipart_one_as_form_data_and_each_attached_request_has_its_own_call_id()
- {
-    use cyfr_runner::wire::{decode_base64, decode_base64url, encode_base64};
-    in_a_runtime(|| async move {
-        let mut guest = in_process(
-            pinning("api.example.test"),
-            Box::new(|fetch, job| match fetch.get("call_id") {
-                Some(_) => attached_ok(fetch, job),
-                None => ok(),
-            }),
-            zero(),
-        )
-        .await;
-        let url = "https://api.example.test/v1/x";
-        let pinned = json!({"method": "POST", "url": url,
-                            "body": encode_base64(b"raw bytes"), "body_encoding": "base64"});
-        let mut attached = pinned.clone();
-        attached["connection"] = json!("api_key");
-        let multipart = json!({"method": "POST", "url": url, "connection": "api_key",
-            "multipart": [{"name": "model", "value": "whisper-1"},
-                          {"name": "file", "filename": "a.txt", "data": encode_base64(b"abc")}]});
-        for request in [&pinned, &attached, &multipart] {
-            assert_eq!(guest.fetch(request).await, ok_answer(), "{request}");
-        }
-        let sent = guest.frames_of("fetch");
-        assert_eq!(sent.len(), 3);
-        let body = |fetch: &Value| {
-            decode_base64(fetch["body"].as_str().expect("a body")).expect("a base64 body")
-        };
-        assert_eq!(body(&sent[0]), b"raw bytes");
-        assert_eq!(body(&sent[1]), b"raw bytes");
-        // The parts encoded as `multipart/form-data`, the boundary in the
-        // one content type.
-        let headers = sent[2]["headers"].as_array().expect("headers");
-        assert_eq!(headers.len(), 1, "{headers:?}");
-        assert_eq!(headers[0][0], "content-type");
-        let boundary = headers[0][1]
-            .as_str()
-            .and_then(|value| value.strip_prefix("multipart/form-data; boundary="))
-            .expect("a multipart content type");
-        assert_eq!(
-            String::from_utf8(body(&sent[2])).expect("a text body"),
-            format!(
-                "--{boundary}\r\ncontent-disposition: form-data; name=\"model\"\r\n\r\n\
-                 whisper-1\r\n--{boundary}\r\ncontent-disposition: form-data; name=\"file\"; \
-                 filename=\"a.txt\"\r\ncontent-type: application/octet-stream\r\n\r\nabc\r\n\
-                 --{boundary}--\r\n"
-            )
-        );
-        // Each attached request carries a call id of its own, sixteen bytes
-        // in base64url as CYFR reads one.
-        let ids: Vec<&str> = sent[1..]
-            .iter()
-            .map(|fetch| fetch["call_id"].as_str().expect("a call id"))
-            .collect();
-        assert_ne!(ids[0], ids[1]);
-        for id in &ids {
-            assert_eq!(
-                (id.len(), decode_base64url(id).map(|bytes| bytes.len())),
-                (22, Some(16)),
-                "{id}"
-            );
-        }
-        // An attached request asks no pin.
-        assert_eq!(guest.ops(), ["egress_pin"]);
-    });
-}
-
-#[test]
-fn an_answer_asked_in_base64_is_answered_with_its_body_encoding() {
+/// What a scan of the runner's writable memory finds once a request's
+/// attempt has closed: how many times its own reference, the request's
+/// path, its header, its URL's query, the redirect's `Location` beside the
+/// run's output, and the run's output (the reagent's answer, which carries
+/// the `Location` as the probe answered it) are left. The query rides the
+/// URL and the `Location` alike, each counted where it stands.
+fn left_after_a_redirect() -> [usize; 6] {
+    let path = "PPNEEDLEPATHtok-0123456789abcdefPP";
+    let query = "QQNEEDLEQUERYsk-live-0123456789abcdefQQ";
+    let header = "HHNEEDLEHEADERBearer-0123456789abcdefHH";
     let mut service = Service::start();
-    let job = fetching(
-        &json!({"method": "GET", "url": "https://api.example.test/v1/speech",
-                               "response_encoding": "base64"}),
-    );
+    let job = in_turn(vec![with(
+        get(&at(&format!("/v1/{path}/items?api_key={query}"))),
+        json!({"method": "post", "headers": [["authorization", header]],
+               "body": encode_base64(b"{}"), "keep": 0}),
+    )]);
     service.assign_fetching(
         &job,
-        pinning("api.example.test"),
-        in_turn(vec![vec![
+        pinning(),
+        answers(vec![vec![
             Upstream::Head(
-                200,
-                vec![("content-type", "audio/mpeg".to_owned())],
-                b"binary audio data".to_vec(),
+                302,
+                vec![("location", format!("/next?code={query}"))],
+                Vec::new(),
             ),
             Upstream::End(None),
         ]]),
     );
-    let (output, _, _) = completed(&service, &job);
-    assert_eq!(
-        output,
-        json!({"status": 200, "headers": {"content-type": "audio/mpeg"},
-               "body": cyfr_runner::wire::encode_base64(b"binary audio data"),
-               "body_encoding": "base64"})
-    );
-}
-
-// ============================================================================
-// How a request ends
-// ============================================================================
-
-#[test]
-fn a_connect_names_the_shorter_of_its_limits_and_a_wait_for_the_answer_the_requests() {
-    in_a_runtime(|| async move {
-        for (timeout, code, message) in [
-            ("1s", "connect_timeout", words::connect_timeout(1_000)),
-            ("30s", "timeout", words::request_timeout(30_000)),
-        ] {
-            let limits = cyfr_runner::authority::Limits {
-                timeout: timeout.to_owned(),
-                ..zero()
-            };
-            let mut guest = in_process(
-                pinning("api.example.test"),
-                in_turn(vec![vec![Upstream::End(Some(code))]]),
-                limits,
-            )
-            .await;
-            let request = json!({"method": "GET", "url": "https://api.example.test/x"});
-            assert_eq!(
-                guest.fetch(&request).await,
-                refusal("timeout", &message),
-                "{code}"
-            );
-            // A timeout is no refusal CYFR records.
-            assert_eq!(guest.ops(), ["egress_pin"], "{code}");
-        }
-    });
-}
-
-#[test]
-fn the_relays_metadata_refusal_answers_private_ip_blocked_for_a_fetch_and_a_hop_and_is_reported_once()
- {
-    // The relay's connection, not the runner, refuses a metadata address
-    // however CYFR pinned it, and ends the fetch the runner sent with its
-    // code.
-    let refused = refusal("private_ip_blocked", words::SERVICE_METADATA);
-    let mut service = Service::start();
-    let job = fetching(&json!({"method": "GET", "url": "https://meta.example.test/latest"}));
-    service.assign_fetching(
-        &job,
-        pinning("meta.example.test"),
-        in_turn(vec![vec![Upstream::End(Some("private_ip_blocked"))]]),
-    );
-    let (output, _, _) = completed(&service, &job);
-    assert_eq!(output, refused);
-    assert_eq!(denials(&service), [refused["error"].clone()]);
-
-    // A redirect's hop, pinned from the pin it came from.
-    let url = "https://api.example.test/latest";
-    let mut service = Service::start();
-    let job = Job::new(
-        "catalyst",
-        &format!("{HOSTILE}/fetch_twice.wasm"),
-        &json!({"method": "GET", "url": url}).to_string(),
-    );
-    service.assign_fetching(
-        &job,
-        pinning("api.example.test"),
-        in_turn(vec![
-            vec![
-                Upstream::Head(302, vec![("location", "/latest".to_owned())], Vec::new()),
-                Upstream::End(None),
-            ],
-            vec![Upstream::End(Some("private_ip_blocked"))],
-        ]),
-    );
-    let (output, _, _) = completed(&service, &job);
-    assert_eq!(output, refused);
-    assert_eq!(
-        service.calls_of("egress_pin")[1].args,
-        json!({"url": url, "purpose": "redirect", "from": "pin_1"})
-    );
-    assert_eq!(denials(&service), [refused["error"].clone()]);
-}
-
-#[test]
-fn each_pin_code_the_relay_ends_a_fetch_with_answers_as_that_refused_pin_and_reports_nothing() {
-    // CYFR decides the send again at the relay's own ask. Its refusal there
-    // is the guest's and recorded by CYFR already; a pin the service could
-    // not take (`unavailable`, `lost`, `elsewhere`, `expired`) is the
-    // runner's own refusal, of a type CYFR records none of.
-    let host = "api.example.test";
-    let cases = [
-        (
-            "pin_domain",
-            "domain_blocked",
-            cyfrs_sentence("domain_blocked").replace("{host}", host),
-        ),
-        ("pin_denied", "private_ip_blocked", words::pin_denied(host)),
-        (
-            "pin_metadata",
-            "private_ip_blocked",
-            words::pin_metadata(host),
-        ),
-        ("pin_resolution", "dns_error", words::pin_resolution(host)),
-        (
-            "pin_redirect_credentials",
-            "redirect_credentials",
-            words::redirect_refused(host),
-        ),
-        (
-            "pin_malformed",
-            "invalid_request",
-            words::BAD_URL.to_owned(),
-        ),
-        ("pin_unavailable", "dns_error", words::pin_unavailable(host)),
-        ("pin_lost", "dns_error", words::PIN_NOT_CURRENT.to_owned()),
-        ("pin_elsewhere", "dns_error", words::pin_elsewhere(host)),
-        ("pin_expired", "dns_error", words::pin_expired(host)),
+    let _ = completed(&service, &job);
+    let in_url = format!("api_key={query}");
+    let location = format!("code={query}");
+    // The `Location` as the output's JSON text writes it, closing its pair.
+    let in_output = format!("code={query}\"]");
+    let needles: [&[u8]; 6] = [
+        support::RUNNER.as_bytes(),
+        path.as_bytes(),
+        header.as_bytes(),
+        in_url.as_bytes(),
+        location.as_bytes(),
+        in_output.as_bytes(),
     ];
-    in_a_runtime(move || async move {
-        let ends = cases
-            .iter()
-            .map(|(code, _, _)| vec![Upstream::End(Some(*code))])
-            .collect();
-        let mut guest = in_process(pinning(host), in_turn(ends), zero()).await;
-        let request = json!({"method": "GET", "url": "https://api.example.test/x"});
-        for (code, kind, message) in &cases {
-            assert_eq!(
-                guest.fetch(&request).await,
-                refusal(kind, message),
-                "{code}"
-            );
-        }
-        assert_eq!(guest.ops(), vec!["egress_pin"; cases.len()]);
-        assert_eq!(guest.frames_of("fetch").len(), cases.len());
-    });
+    let found = support::scan(service.pid(), &needles);
+    assert!(found[0] > 0, "the scan read the runner's memory: {found:?}");
+    let mut left = [0; 6];
+    left.copy_from_slice(&found);
+    // The `Location` beside the output: its copies the output's text holds
+    // are the output's.
+    left[4] -= left[5];
+    left
 }
 
 #[test]
-fn a_stream_whose_request_fails_before_its_head_reads_request_failed() {
-    for (code, message) in [
-        ("econnrefused", words::http_failed("econnrefused")),
-        ("http_error", words::HTTP_FAILED.to_owned()),
-    ] {
-        let mut service = Service::start();
-        let job = streaming(
-            "stream_until",
-            &json!({"method": "GET", "url": "https://api.example.test/refused"}),
-        );
-        service.assign_fetching(
-            &job,
-            pinning("api.example.test"),
-            in_turn(vec![vec![Upstream::End(Some(code))]]),
-        );
-        let (output, _, _) = completed(&service, &job);
-        assert_eq!(output, refusal("request_failed", &message), "{code}");
-        assert!(denials(&service).is_empty(), "{code}");
-    }
-}
-
-#[test]
-fn a_frame_that_does_not_read_hands_a_fetch_nothing_of_its_answer_and_a_stream_nothing_from_it_on()
-{
-    in_a_runtime(|| async move {
-        let mut guest = in_process(
-            Box::new(standard),
-            Box::new(|fetch, job| {
-                let call_id = fetch["call_id"].as_str().expect("a call id");
-                let sealed = |seq, kind, plain: &[u8]| {
-                    Upstream::Frame(support::seal_frame(job, call_id, seq, kind, plain))
-                };
-                let head = json!({"status": 200, "headers": []}).to_string();
-                vec![
-                    sealed(0, "head", head.as_bytes()),
-                    sealed(1, "chunk", b"data: a\n\n"),
-                    // A chunk's kind byte before what is no sealed frame:
-                    // the answer ends here, and nothing after it is read.
-                    Upstream::Frame(b"cforged".to_vec()),
-                    sealed(2, "chunk", b"data: b\n\n"),
-                    sealed(3, "end", b""),
-                    Upstream::End(None),
-                ]
-            }),
-            zero(),
-        )
-        .await;
-        let request = json!({"method": "POST", "url": "https://api.example.test/v1/chat",
-                             "connection": "api_key", "body": "{}"});
-        assert_eq!(
-            guest.fetch(&request).await,
-            refusal("http_error", words::HTTP_FAILED)
-        );
-        let opened = guest.open(&request).await;
-        let handle = opened["handle"].as_str().expect("a handle").to_owned();
-        let mut data = String::new();
-        let mut error = None;
-        for _ in 0..100 {
-            let read = guest.read(&handle).await;
-            if let Some(refused) = read.get("error") {
-                error = Some(refused.clone());
-                break;
-            }
-            assert_eq!(read["done"], json!(false), "{read}");
-            data.push_str(read["data"].as_str().expect("data"));
-        }
-        assert_eq!(data, "data: a\n\n");
-        assert_eq!(
-            error,
-            Some(json!({"type": "request_failed", "message": words::HTTP_FAILED}))
-        );
-        assert!(guest.calls_of("record_denial").is_empty());
-    });
-}
-
-// ============================================================================
-// A redirect the guest follows
-// ============================================================================
-
-#[test]
-fn a_same_origin_hop_carries_the_requests_credentials() {
-    let url = "https://api.example.test/landing";
-    let credentials = json!({"Authorization": "Bearer sk_test", "Cookie": "session=1",
-                             "x-trace": "t"});
-    let mut service = Service::start();
-    let job = Job::new(
-        "catalyst",
-        &format!("{HOSTILE}/fetch_twice.wasm"),
-        &json!({"method": "GET", "url": url, "headers": credentials}).to_string(),
-    );
-    service.assign_fetching(
-        &job,
-        pinning("api.example.test"),
-        in_turn(vec![
-            vec![
-                Upstream::Head(302, vec![("location", "/landing".to_owned())], Vec::new()),
-                Upstream::End(None),
-            ],
-            vec![
-                Upstream::Head(200, Vec::new(), b"landed".to_vec()),
-                Upstream::End(None),
-            ],
-        ]),
-    );
-    let (output, _, _) = completed(&service, &job);
-    assert_eq!(
-        output,
-        json!({"status": 200, "headers": {}, "body": "landed"})
-    );
-    let pins: Vec<Value> = service
-        .calls_of("egress_pin")
-        .into_iter()
-        .map(|call| call.args)
-        .collect();
-    assert_eq!(
-        pins,
-        [
-            json!({"url": url, "purpose": "fetch"}),
-            json!({"url": url, "purpose": "redirect", "from": "pin_1"}),
-        ]
-    );
-    let sent: Vec<(Value, Value)> = service
-        .frames_of("fetch")
+fn a_requests_url_and_headers_and_its_redirects_location_are_left_at_most_once_after_its_attempt_closes()
+ {
+    // A scan shows what is found and attributes it to nothing, and freed
+    // memory is often reused, so it shows no copy absent: the copies the
+    // runner makes are held cleared by reading. Before an answer's headers
+    // were held cleared, the `Location`'s query was found twice.
+    let left = left_after_a_redirect();
+    for (needle, count) in ["path", "header", "URL's query", "Location"]
         .iter()
-        .map(|fetch| (fetch["pin"].clone(), fetch["headers"].clone()))
-        .collect();
-    let headers = json!([
-        ["Authorization", "Bearer sk_test"],
-        ["Cookie", "session=1"],
-        ["x-trace", "t"]
-    ]);
+        .zip(&left[1..5])
+    {
+        assert!(*count <= 1, "the {needle} is left {count} times: {left:?}");
+    }
+}
+
+#[test]
+fn the_runs_output_carrying_an_answers_location_is_not_left_after_its_attempt_closes() {
+    // The reagent's answer may carry what it fetched with: the attempt
+    // clears a guest's output once its close has ended, as it clears the
+    // arguments the call was built with. Its JSON text is the runner's
+    // own, so no copy of it is left.
+    let left = left_after_a_redirect();
     assert_eq!(
-        sent,
-        [(json!("pin_1"), headers.clone()), (json!("pin_2"), headers)]
+        left[5], 0,
+        "the run's output is left {} times once its attempt closed: {left:?}",
+        left[5]
     );
-}
-
-#[test]
-fn a_hop_cyfr_pins_on_another_origin_than_its_pin_is_refused_unsent_and_the_next_request_there_is_the_guests_own()
- {
-    in_a_runtime(|| async move {
-        let elsewhere = "https://other.example.test/elsewhere";
-        let mut guest = in_process(
-            pinning_each(),
-            in_turn(vec![
-                vec![
-                    Upstream::Head(302, vec![("location", elsewhere.to_owned())], Vec::new()),
-                    Upstream::End(None),
-                ],
-                vec![
-                    Upstream::Head(200, Vec::new(), b"reached".to_vec()),
-                    Upstream::End(None),
-                ],
-            ]),
-            zero(),
-        )
-        .await;
-        let start = "https://api.example.test/redirect";
-        let credentials = json!({"Authorization": "Bearer sk_test"});
-        let hop = json!({"method": "GET", "url": elsewhere, "headers": credentials});
-        assert_eq!(
-            guest
-                .fetch(&json!({"method": "GET", "url": start, "headers": credentials}))
-                .await,
-            json!({"status": 302, "headers": {"location": elsewhere}, "body": ""})
-        );
-        // CYFR pins the hop on its own origin, which is not its pin's.
-        assert_eq!(
-            guest.fetch(&hop).await,
-            refusal(
-                "redirect_credentials",
-                &words::redirect_refused("other.example.test")
-            )
-        );
-        assert_eq!(guest.frames_of("fetch").len(), 1);
-        // The hop was the redirect's alone: the guest's next request there
-        // is its own, and carries what it sends.
-        assert_eq!(
-            guest.fetch(&hop).await,
-            json!({"status": 200, "headers": {}, "body": "reached"})
-        );
-        assert_eq!(
-            guest.calls_of("egress_pin"),
-            [
-                json!({"url": start, "purpose": "fetch"}),
-                json!({"url": elsewhere, "purpose": "redirect", "from": "pin_1"}),
-                json!({"url": elsewhere, "purpose": "fetch"}),
-            ]
-        );
-        let sent = guest.frames_of("fetch");
-        assert_eq!(
-            (&sent[1]["pin"], &sent[1]["headers"]),
-            (
-                &json!("pin_3"),
-                &json!([["Authorization", "Bearer sk_test"]])
-            )
-        );
-        // No refusal CYFR records (`Opus.Host.Storage`'s denials take no
-        // `redirect_credentials`): nothing is reported.
-        assert_eq!(guest.ops(), ["egress_pin"; 3]);
-    });
-}
-
-#[test]
-fn cyfrs_refusal_of_a_hop_is_redirect_credentials_naming_its_host_unsent_and_unreported() {
-    in_a_runtime(|| async move {
-        let mut pins = 0;
-        let mut guest = in_process(
-            Box::new(move |call, job| match call.op.as_str() {
-                "egress_pin" => {
-                    pins += 1;
-                    if pins == 1 {
-                        pin("pin_1", "https", "api.example.test")
-                    } else {
-                        Reply::Error("redirect_credentials", json!({}))
-                    }
-                }
-                _ => standard(call, job),
-            }),
-            in_turn(vec![vec![
-                Upstream::Head(
-                    302,
-                    vec![("location", "https://login.other.test/session".to_owned())],
-                    Vec::new(),
-                ),
-                Upstream::End(None),
-            ]]),
-            zero(),
-        )
-        .await;
-        let credentials = json!({"Authorization": "Bearer sk_test", "Cookie": "session=1"});
-        let start = json!({"method": "GET", "url": "https://api.example.test/redirect",
-                           "headers": credentials});
-        assert_eq!(guest.fetch(&start).await["status"], json!(302));
-        let hop = json!({"method": "GET", "url": "https://login.other.test/session",
-                         "headers": credentials});
-        assert_eq!(
-            guest.fetch(&hop).await,
-            refusal(
-                "redirect_credentials",
-                &words::redirect_refused("login.other.test")
-            )
-        );
-        assert_eq!(
-            guest.calls_of("egress_pin")[1],
-            json!({"url": "https://login.other.test/session", "purpose": "redirect",
-                   "from": "pin_1"})
-        );
-        assert_eq!(guest.frames_of("fetch").len(), 1);
-        assert_eq!(guest.ops(), ["egress_pin", "egress_pin"]);
-    });
-}
-
-/// A pin CYFR answers, `id`, of `scheme`, `host` and `port`: an IPv6 host
-/// in brackets beside its address.
-fn pin_of(id: &str, scheme: &str, host: &str, port: u16) -> Reply {
-    let (ip, family) = match host.strip_prefix('[').and_then(|h| h.strip_suffix(']')) {
-        Some(address) => (address.to_owned(), 6),
-        None => ("203.0.113.10".to_owned(), 4),
-    };
-    let pin = json!({"id": id, "ip": ip, "family": family, "scheme": scheme, "port": port,
-                     "host": host, "expires_at": support::now_ms() + 30_000});
-    Reply::Ok(pin)
-}
-
-#[test]
-fn a_hops_pin_on_another_port_scheme_or_ipv6_host_than_its_pins_is_refused_unsent_and_the_same_origin_spelled_otherwise_is_sent()
- {
-    // The guest's request, the pin CYFR answers it, where its redirect
-    // points, the hop's pin (on the hop's own origin) and the host the
-    // refusal names, or none for a hop on its pin's origin.
-    type Case = (
-        &'static str,
-        (&'static str, &'static str, u16),
-        &'static str,
-        (&'static str, &'static str, u16),
-        Option<&'static str>,
-    );
-    let cases: [Case; 5] = [
-        (
-            "https://api.example.test/a",
-            ("https", "api.example.test", 443),
-            "https://api.example.test:8443/b",
-            ("https", "api.example.test", 8443),
-            Some("api.example.test"),
-        ),
-        (
-            "https://api.example.test:8080/a",
-            ("https", "api.example.test", 8080),
-            "http://api.example.test:8080/b",
-            ("http", "api.example.test", 8080),
-            Some("api.example.test"),
-        ),
-        (
-            "https://[2001:db8::1]/a",
-            ("https", "[2001:db8::1]", 443),
-            "https://[2001:db8::2]/b",
-            ("https", "[2001:db8::2]", 443),
-            Some("2001:db8::2"),
-        ),
-        (
-            "https://api.example.test/a",
-            ("https", "api.example.test", 443),
-            "https://API.example.test:443/c",
-            ("https", "api.example.test", 443),
-            None,
-        ),
-        (
-            "https://[2001:db8::1]/a",
-            ("https", "[2001:db8::1]", 443),
-            "https://[2001:DB8:0::1]:443/c",
-            ("https", "[2001:db8::1]", 443),
-            None,
-        ),
-    ];
-    in_a_runtime(move || async move {
-        for (start, from, hop, pinned, refused) in cases {
-            let mut pins = 0;
-            let mut guest = in_process(
-                Box::new(move |call, job| match call.op.as_str() {
-                    "egress_pin" => {
-                        pins += 1;
-                        let (scheme, host, port) = if pins == 1 { from } else { pinned };
-                        pin_of(&format!("pin_{pins}"), scheme, host, port)
-                    }
-                    _ => standard(call, job),
-                }),
-                in_turn(vec![
-                    vec![
-                        Upstream::Head(302, vec![("location", hop.to_owned())], Vec::new()),
-                        Upstream::End(None),
-                    ],
-                    ok(),
-                ]),
-                zero(),
-            )
-            .await;
-            let credentials = json!({"Authorization": "Bearer sk_test"});
-            let first = guest
-                .fetch(&json!({"method": "GET", "url": start, "headers": credentials}))
-                .await;
-            assert_eq!(first["status"], json!(302), "{hop}: {first}");
-            let followed = guest
-                .fetch(&json!({"method": "GET", "url": hop, "headers": credentials}))
-                .await;
-            assert_eq!(
-                guest.calls_of("egress_pin")[1],
-                json!({"url": hop, "purpose": "redirect", "from": "pin_1"}),
-                "{hop}"
-            );
-            let sent = guest.frames_of("fetch");
-            match refused {
-                Some(host) => {
-                    assert_eq!(
-                        followed,
-                        refusal("redirect_credentials", &words::redirect_refused(host)),
-                        "{hop}"
-                    );
-                    assert_eq!(sent.len(), 1, "{hop}");
-                }
-                None => {
-                    assert_eq!(followed, ok_answer(), "{hop}");
-                    assert_eq!(
-                        (&sent[1]["pin"], &sent[1]["headers"]),
-                        (
-                            &json!("pin_2"),
-                            &json!([["Authorization", "Bearer sk_test"]])
-                        ),
-                        "{hop}"
-                    );
-                }
-            }
-            assert_eq!(guest.ops(), ["egress_pin", "egress_pin"], "{hop}");
-        }
-    });
-}
-
-// ============================================================================
-// A stream's handles and its pin
-// ============================================================================
-
-#[test]
-fn a_read_of_a_handle_that_does_not_exist_is_invalid_handle_and_its_close_is_ok() {
-    in_a_runtime(|| async move {
-        let mut guest = in_process(Box::new(standard), support::silent_fetches(), zero()).await;
-        assert_eq!(
-            guest.read("nonexistent-handle").await,
-            refusal(
-                "invalid_handle",
-                &words::unknown_handle("nonexistent-handle")
-            )
-        );
-        for _ in 0..2 {
-            assert_eq!(guest.close("nonexistent-handle").await, json!({"ok": true}));
-        }
-        assert_eq!(guest.ops(), Vec::<String>::new());
-    });
-}
-
-#[test]
-fn a_stream_that_outlives_its_pin_reads_on_to_its_end() {
-    use std::sync::Arc;
-    use std::sync::atomic::{AtomicU64, Ordering};
-    in_a_runtime(|| async move {
-        let expires = Arc::new(AtomicU64::new(0));
-        let pinned = expires.clone();
-        let script: support::Script = Box::new(move |call, job| match call.op.as_str() {
-            "egress_pin" => {
-                let expires_at = support::now_ms() + 1_000;
-                pinned.store(expires_at, Ordering::SeqCst);
-                Reply::Ok(json!({"id": "pin_1", "ip": "203.0.113.10", "family": 4,
-                                 "scheme": "https", "port": 443, "host": "api.example.test",
-                                 "expires_at": expires_at}))
-            }
-            _ => standard(call, job),
-        });
-        // The rest of the answer comes half a second past the pin's expiry.
-        let fetches = in_turn(vec![vec![
-            Upstream::Head(200, Vec::new(), b"first ".to_vec()),
-            Upstream::Pause(Duration::from_millis(1_500)),
-            Upstream::Chunk(b"last".to_vec()),
-            Upstream::End(None),
-        ]]);
-        let mut guest = in_process(script, fetches, zero()).await;
-        let url = "https://api.example.test/long";
-        let opened = guest.open(&json!({"method": "GET", "url": url})).await;
-        let handle = opened["handle"].as_str().expect("a handle").to_owned();
-        let mut data = String::new();
-        let mut ended_at = None;
-        for _ in 0..200 {
-            let read = guest.read(&handle).await;
-            assert!(read.get("error").is_none(), "{read}");
-            data.push_str(read["data"].as_str().expect("data"));
-            if read["done"] == json!(true) {
-                ended_at = Some(support::now_ms());
-                break;
-            }
-        }
-        assert_eq!(data, "first last");
-        let ended_at = ended_at.expect("the stream ended");
-        let expired = expires.load(Ordering::SeqCst);
-        assert!(
-            ended_at > expired,
-            "ended {ended_at}, its pin expired {expired}"
-        );
-        // The one pin the runner asks for a stream, when it opens.
-        assert_eq!(
-            guest.calls_of("egress_pin"),
-            [json!({"url": url, "purpose": "stream"})]
-        );
-    });
-}
-
-// ============================================================================
-// The envelope, the answer's bound and the relay's credit
-// ============================================================================
-
-/// A fetch request of exactly `bytes` bytes, its padding in a member the
-/// request does not read.
-fn padded_request(bytes: usize) -> String {
-    let (head, tail) = (
-        r#"{"method":"GET","url":"https://api.example.test/x","pad":""#,
-        r#""}"#,
-    );
-    format!(
-        "{head}{}{tail}",
-        "a".repeat(bytes - head.len() - tail.len())
-    )
-}
-
-#[test]
-fn a_request_of_exactly_twice_its_limit_and_4096_bytes_is_read_and_one_byte_more_refused() {
-    use cyfr_runner::imports::http::{Purpose, requested};
-    // The node's limit, a zero limit, whose envelope holds the framing
-    // alone, and a small one.
-    for max in [zero().max_request_size, 0, 3_000] {
-        let limits = cyfr_runner::authority::Limits {
-            max_request_size: max,
-            ..zero()
-        };
-        let envelope = usize::try_from(2 * max + 4096).expect("a size");
-        for purpose in [Purpose::Fetch, Purpose::Stream] {
-            assert!(
-                requested(&padded_request(envelope), &limits, purpose).is_ok(),
-                "{max}: {envelope} bytes"
-            );
-            let refused = requested(&padded_request(envelope + 1), &limits, purpose).err();
-            assert_eq!(
-                refused.map(|refused| (refused.kind, refused.message)),
-                Some((
-                    "request_too_large".to_owned(),
-                    "Request exceeds the consented max_request_size for this component.".to_owned()
-                )),
-                "{max}: {} bytes",
-                envelope + 1
-            );
-        }
-    }
-}
-
-#[test]
-fn an_answer_of_exactly_max_response_size_is_answered_one_byte_more_refused_and_none_answered() {
-    in_a_runtime(|| async move {
-        let limits = cyfr_runner::authority::Limits {
-            max_response_size: 100,
-            ..zero()
-        };
-        let answer = |bytes: usize| {
-            vec![
-                Upstream::Head(200, Vec::new(), vec![b'a'; bytes]),
-                Upstream::End(None),
-            ]
-        };
-        let mut guest = in_process(
-            pinning("api.example.test"),
-            in_turn(vec![answer(100), answer(101), answer(0)]),
-            limits,
-        )
-        .await;
-        let request = json!({"method": "GET", "url": "https://api.example.test/x"});
-        assert_eq!(
-            guest.fetch(&request).await,
-            json!({"status": 200, "headers": {}, "body": "a".repeat(100)})
-        );
-        let refused = refusal(
-            "response_too_large",
-            "Response body (101 bytes) exceeds limit (100 bytes)",
-        );
-        assert_eq!(guest.fetch(&request).await, refused);
-        assert_eq!(
-            guest.fetch(&request).await,
-            json!({"status": 200, "headers": {}, "body": ""})
-        );
-        assert_eq!(guest.calls_of("record_denial"), [refused["error"].clone()]);
-    });
-}
-
-/// An attached answer of `body` for `fetch`, sealed for its call id in
-/// chunks of `piece` bytes, each frame sent only once the runner's credit
-/// covers it, as the service sends one, and its end once every byte sent
-/// was granted back; and the bytes of its frames in all.
-fn attached_answer(fetch: &Value, job: &Job, body: &[u8], piece: usize) -> (Vec<Upstream>, u64) {
-    let call_id = fetch["call_id"].as_str().expect("a call id");
-    let head = json!({"status": 200, "headers": []}).to_string();
-    let mut frames = vec![support::seal_frame(
-        job,
-        call_id,
-        0,
-        "head",
-        head.as_bytes(),
-    )];
-    for (seq, chunk) in body.chunks(piece).enumerate() {
-        frames.push(support::seal_frame(
-            job,
-            call_id,
-            seq as u64 + 1,
-            "chunk",
-            chunk,
-        ));
-    }
-    let seq = frames.len() as u64;
-    frames.push(support::seal_frame(job, call_id, seq, "end", b""));
-    credited(frames)
-}
-
-/// Wait on the runtime until `holds` holds, within a minute: what it looks
-/// for is the runner's relay's, which runs on the same runtime.
-async fn until(mut holds: impl AsyncFnMut() -> bool) {
-    let until = std::time::Instant::now() + Duration::from_secs(60);
-    while !holds().await {
-        assert!(
-            std::time::Instant::now() < until,
-            "the condition did not hold within a minute"
-        );
-        tokio::time::sleep(Duration::from_millis(20)).await; // sleep-ok: polls the relay, bounded by a minute
-    }
-}
-
-/// `frames`, each sent only once the runner's credit covers it, then the
-/// fetch's end once every byte sent was granted back; and the bytes sent.
-fn credited(frames: Vec<Vec<u8>>) -> (Vec<Upstream>, u64) {
-    let window = cyfr_runner::relay::INITIAL_CREDIT;
-    let mut answer = Vec::new();
-    let mut sent = 0u64;
-    for frame in frames {
-        sent += frame.len() as u64;
-        if sent > window {
-            answer.push(Upstream::AfterCredit(sent - window));
-        }
-        answer.push(Upstream::Frame(frame));
-    }
-    answer.push(Upstream::AfterCredit(sent));
-    answer.push(Upstream::End(None));
-    (answer, sent)
-}
-
-#[test]
-fn an_attached_answer_past_one_credit_window_completes_granted_back_by_its_frames_bytes() {
-    use std::sync::{Arc, Mutex};
-    in_a_runtime(|| async move {
-        let window = usize::try_from(cyfr_runner::relay::INITIAL_CREDIT).expect("a size");
-        // Seven tenths of a window more than a window, in frames under the
-        // attached frame's bound.
-        let body: Vec<u8> = (0..window + window * 7 / 10)
-            .map(|at| b'a' + u8::try_from(at % 26).expect("a letter"))
-            .collect();
-        let expected = String::from_utf8(body.clone()).expect("text");
-        let sent = Arc::new(Mutex::new(0u64));
-        let total = sent.clone();
-        let limits = cyfr_runner::authority::Limits {
-            max_response_size: 3 * window as u64,
-            ..zero()
-        };
-        let mut guest = in_process(
-            Box::new(standard),
-            Box::new(move |fetch, job| {
-                let (answer, bytes) = attached_answer(fetch, job, &body, 32 * 1024);
-                *total.lock().expect("the total") = bytes;
-                answer
-            }),
-            limits,
-        )
-        .await;
-        let request = json!({"method": "GET", "url": "https://api.example.test/v1/big",
-                             "connection": "api_key"});
-        let answer = guest.fetch(&request).await;
-        assert_eq!(
-            answer["status"],
-            json!(200),
-            "{}",
-            &answer.to_string()[..200]
-        );
-        assert!(
-            answer["body"] == expected.as_str(),
-            "the body arrived whole"
-        );
-        let sent = *sent.lock().expect("the total");
-        assert!(sent > window as u64, "{sent}");
-        // Every frame's bytes were granted back, so the service ended the
-        // fetch: nothing is outstanding on the channel.
-        let re = guest.frames_of("fetch")[0]["seq"].as_u64().expect("a seq");
-        until(async || support::granted(&guest.frames, re) == sent).await;
-        until(async || guest.relay.idle().await).await;
-        assert_eq!(support::granted(&guest.frames, re), sent);
-    });
-}
-
-#[test]
-fn after_an_attached_frame_that_does_not_read_the_runner_grants_back_the_rest_and_its_channel_goes_idle()
- {
-    // The service ends the fetch only once every byte it sent was granted
-    // back: a runner that held any back would hold the fetch open.
-    use std::sync::{Arc, Mutex};
-    in_a_runtime(|| async move {
-        let sent = Arc::new(Mutex::new(0u64));
-        let total = sent.clone();
-        let mut guest = in_process(
-            Box::new(standard),
-            Box::new(move |fetch, job| {
-                let call_id = fetch["call_id"].as_str().expect("a call id");
-                let head = json!({"status": 200, "headers": []}).to_string();
-                let (answer, bytes) = credited(vec![
-                    support::seal_frame(job, call_id, 0, "head", head.as_bytes()),
-                    support::seal_frame(job, call_id, 1, "chunk", b"part"),
-                    b"cforged".to_vec(),
-                    support::seal_frame(job, call_id, 2, "chunk", &[b'b'; 40_000]),
-                    support::seal_frame(job, call_id, 3, "end", b""),
-                ]);
-                *total.lock().expect("the total") = bytes;
-                answer
-            }),
-            zero(),
-        )
-        .await;
-        let request = json!({"method": "POST", "url": "https://api.example.test/v1/chat",
-                             "connection": "api_key", "body": "{}"});
-        assert_eq!(
-            guest.fetch(&request).await,
-            refusal("http_error", "HTTP request failed")
-        );
-        let sent = *sent.lock().expect("the total");
-        let re = guest.frames_of("fetch")[0]["seq"].as_u64().expect("a seq");
-        until(async || guest.relay.idle().await).await;
-        assert_eq!(support::granted(&guest.frames, re), sent);
-        assert!(guest.calls_of("record_denial").is_empty());
-    });
-}
-
-#[test]
-fn an_open_stream_its_guest_has_not_read_is_granted_nothing_and_a_read_exactly_what_it_took() {
-    in_a_runtime(|| async move {
-        let window = usize::try_from(cyfr_runner::relay::INITIAL_CREDIT).expect("a size");
-        // The stream's whole window, then two fetches whose answers come
-        // after it on the relay: each read only once the runner read what
-        // came before it.
-        let stream = std::iter::once(Upstream::Head(200, Vec::new(), Vec::new()))
-            .chain((0..5).map(|_| Upstream::Chunk(vec![b'a'; window / 5])))
-            .collect();
-        let mut guest = in_process(pinning_each(), in_turn(vec![stream, ok(), ok()]), zero()).await;
-        let opened = guest
-            .open(&json!({"method": "GET", "url": "https://api.example.test/events"}))
-            .await;
-        let handle = opened["handle"].as_str().expect("a handle").to_owned();
-        let barrier = json!({"method": "GET", "url": "https://api.example.test/barrier"});
-        assert_eq!(guest.fetch(&barrier).await, ok_answer());
-        // The service end records each frame before it answers it, and the
-        // barrier's answer came after the stream's fetch on the relay: the
-        // stream's frame is recorded now, not yet when `open` answered.
-        let re = guest.frames_of("fetch")[0]["seq"].as_u64().expect("a seq");
-        assert_eq!(support::granted(&guest.frames, re), 0, "nothing was read");
-        let read = guest.read(&handle).await;
-        let took = read["data"].as_str().expect("data").len() as u64;
-        assert!(took > 0, "{read}");
-        assert_eq!(guest.fetch(&barrier).await, ok_answer());
-        assert_eq!(support::granted(&guest.frames, re), took);
-    });
-}
-
-/// The limits of an unbound authority.
-fn zero() -> cyfr_runner::authority::Limits {
-    cyfr_runner::authority::Limits::zero()
 }

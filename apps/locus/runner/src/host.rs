@@ -72,6 +72,18 @@ const CALLBACKS: [(&str, Retry, u64); 16] = [
     ("question_wait", Retry::Idempotent, 30_000),
 ];
 
+/// The callbacks whose answer may be large: a storage operation's (a
+/// read's contents, a list's names) and a tool's result, each up to a host
+/// answer's bound. Their answers are read as raw text, never as a tree
+/// (`crate::wire::raw_ok`): a tree of an answer of tiny elements holds about
+/// thirty times its text. Every other callback's answer is CYFR's own small
+/// object (a pin, a token, a question's answer, a child's admission of a
+/// few strings, an emit's replies), whose tree holds about its text, at
+/// most a host answer's small ceiling of it, which one opening's fixed term
+/// (`crate::budget::OPENING_BYTES`) holds many times over: those keep the
+/// tree reading.
+const LARGE_ANSWERS: [&str; 2] = ["storage", "tool_call"];
+
 /// The callbacks a guest's import makes on its behalf.
 const GUEST_CALLS: [&str; 9] = [
     "push_deltas",
@@ -85,8 +97,11 @@ const GUEST_CALLS: [&str; 9] = [
     "question_wait",
 ];
 
-/// The refusals by name any callback's answer may be.
-pub const REFUSALS: [&str; 7] = [
+/// The refusals by name any callback's answer may be. `ended` is CYFR's
+/// word for a call on an attempt whose row another's write already ended
+/// (a cancel, a lapse, its parent's close): final, the row's end recorded
+/// by that write.
+pub const REFUSALS: [&str; 8] = [
     "lost",
     "unavailable",
     "replayed",
@@ -94,6 +109,7 @@ pub const REFUSALS: [&str; 7] = [
     "bad_mac",
     "claim_expired",
     "not_found",
+    "ended",
 ];
 
 /// The refusals by name only an `egress_pin` answer may be
@@ -142,6 +158,11 @@ impl Op {
         GUEST_CALLS.contains(&self.name())
     }
 
+    /// Whether its answer is read as raw text (`LARGE_ANSWERS`).
+    pub fn large(self) -> bool {
+        LARGE_ANSWERS.contains(&self.name())
+    }
+
     /// How long an answer is waited for before the try is lost.
     pub fn timeout(self) -> Duration {
         Duration::from_millis(CALLBACKS[self.0].2)
@@ -157,11 +178,13 @@ pub struct Reached {
 }
 
 /// A place among the host calls the relay carries, which a call holds from
-/// before it is signed until its answer.
+/// before it is signed until its answer, with what its run holds for it
+/// (`crate::budget`'s permits and room) until then too.
 pub struct Place {
     // Held, never read: dropped, each frees its place.
     _permit: Option<tokio::sync::OwnedSemaphorePermit>,
     _guest: Option<tokio::sync::OwnedSemaphorePermit>,
+    _held: Vec<Box<dyn std::any::Any + Send + Sync>>,
 }
 
 impl Place {
@@ -170,6 +193,7 @@ impl Place {
         Place {
             _permit: Some(permit),
             _guest: None,
+            _held: Vec::new(),
         }
     }
 
@@ -182,6 +206,7 @@ impl Place {
         Place {
             _permit: Some(permit),
             _guest: Some(guest),
+            _held: Vec::new(),
         }
     }
 
@@ -190,8 +215,40 @@ impl Place {
         Place {
             _permit: None,
             _guest: None,
+            _held: Vec::new(),
         }
     }
+
+    /// The place, holding `held` too until it is freed.
+    pub fn holding(mut self, held: Vec<Box<dyn std::any::Any + Send + Sync>>) -> Place {
+        self._held.extend(held);
+        self
+    }
+}
+
+/// The length of the body a host call `op` with `args` posts, before it is
+/// sealed (`crate::wire::request_body`).
+pub fn body_len(op: &str, args: &Map<String, Value>) -> usize {
+    format!(
+        "{{\"v\":{},\"op\":{},\"args\":",
+        wire::VERSION,
+        wire::json_string(op)
+    )
+    .len()
+        + wire::json_len(args)
+        + 1
+}
+
+/// The length of a sealed body of `body` bytes: its IV, tag and ciphertext
+/// in unpadded base64url (`crate::auth::seal_call`).
+pub fn sealed_text_len(body: usize) -> usize {
+    (4 * (crate::auth::IV_BYTES + crate::auth::TAG_BYTES + body)).div_ceil(3)
+}
+
+/// The length of the sealed body a host call `op` with `args` posts, which
+/// is past the host's bound when it is past `MAX_BODY_BYTES`.
+pub fn sealed_len(op: &str, args: &Map<String, Value>) -> usize {
+    sealed_text_len(body_len(op, args))
 }
 
 /// The relay's half of a host call: wait for a place to post it in, none
@@ -224,6 +281,12 @@ pub struct Caller {
 pub enum Reading {
     /// The answer's value.
     Ok(Json),
+    /// A large answer's value, as its text: the answer's opened text, and
+    /// where in it the value is (`crate::wire::raw_ok`).
+    Raw {
+        text: Zeroizing<Vec<u8>>,
+        at: std::ops::Range<usize>,
+    },
     /// A refusal by its name.
     Refused(&'static str),
     /// A guest error: its type and message, and its remediation when it
@@ -244,6 +307,7 @@ impl std::fmt::Debug for Reading {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Reading::Ok(_) => f.write_str("Ok(..)"),
+            Reading::Raw { .. } => f.write_str("Raw(..)"),
             Reading::Refused(name) => f.debug_tuple("Refused").field(name).finish(),
             Reading::GuestError { .. } => f.write_str("GuestError(..)"),
             Reading::SetupRequired(_) => f.write_str("SetupRequired(..)"),
@@ -345,15 +409,20 @@ async fn placed(
 
 fn read(caller: &Caller, op: Op, fields: &CallFields, reached: Reached) -> Try {
     match reached.status {
-        200 => match open_call(&caller.keys.seal, Direction::Answer, fields, &reached.body) {
-            Ok(plain) => match answered(op, &plain) {
-                Ok(reading) => Try::Final(Outcome::Answered(reading)),
-                Err(Unanswered::OtherVersion) => Try::Final(Outcome::Lost),
-                Err(Unanswered::TooDeep) => Try::Final(Outcome::TooDeep),
-                Err(Unanswered::Lost) => Try::Lost,
-            },
-            Err(_) => Try::Lost,
-        },
+        200 => {
+            let opened = open_call(&caller.keys.seal, Direction::Answer, fields, &reached.body);
+            // The sealed text goes as soon as it is opened.
+            drop(reached);
+            match opened {
+                Ok(plain) => match answered(op, plain) {
+                    Ok(reading) => Try::Final(Outcome::Answered(reading)),
+                    Err(Unanswered::OtherVersion) => Try::Final(Outcome::Lost),
+                    Err(Unanswered::TooDeep) => Try::Final(Outcome::TooDeep),
+                    Err(Unanswered::Lost) => Try::Lost,
+                },
+                Err(_) => Try::Lost,
+            }
+        }
         413 => Try::Final(Outcome::TooLarge),
         // A listener that cannot read the header answers plain, at its own
         // version.
@@ -381,9 +450,18 @@ pub enum Unanswered {
     TooDeep,
 }
 
-/// The reading of `op`'s opened answer `plain`.
-pub fn answered(op: Op, plain: &[u8]) -> Result<Reading, Unanswered> {
-    let answer = match wire::read(plain) {
+/// The reading of `op`'s opened answer `plain`: a large answer's value as
+/// its text, any other answer as a tree.
+pub fn answered(op: Op, plain: Zeroizing<Vec<u8>>) -> Result<Reading, Unanswered> {
+    if op.large() {
+        match wire::raw_ok(&plain) {
+            Ok(Some(at)) => return Ok(Reading::Raw { text: plain, at }),
+            Ok(None) => {}
+            Err(Unread::TooDeep) => return Err(Unanswered::TooDeep),
+            Err(Unread::Malformed) => return Err(Unanswered::Lost),
+        }
+    }
+    let answer = match wire::read(&plain) {
         Ok(json) => read_answer(json).ok_or(Unanswered::Lost)?,
         Err(Unread::TooDeep) => return Err(Unanswered::TooDeep),
         Err(Unread::Malformed) => return Err(Unanswered::Lost),

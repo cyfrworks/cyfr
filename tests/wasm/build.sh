@@ -5,9 +5,9 @@
 # Build math, echo and spin from their .wat, in a scratch directory, with
 # `_tools/wasm-tools` at the version scripts/wasm-tools.sh pins, and
 # nothing else: each core module parsed and stripped of its custom
-# sections; math kept a core module, echo and spin given the reagent
-# world's WIT and made components, which record the version of the tool
-# that made them.
+# sections; math kept a core module, echo and spin given the world of
+# hostile/wit/, whose one function is `compute` at the root, and made
+# components, which record the version of the tool that made them.
 #
 # Usage, from anywhere in the repository:
 #   build.sh            build and write each .wasm
@@ -40,8 +40,9 @@ case "$("$wasm_tools" --version 2>/dev/null)" in
     ;;
 esac
 
-# Each fixture and the world it is a component of, or `core`.
-fixtures="math:core echo:reagent spin:reagent"
+# Each fixture and what it is: `core`, kept a core module, or `component`,
+# a component of hostile/wit/'s world.
+fixtures="math:core echo:component spin:component"
 
 # Every source and binary here is a fixture's, so none goes unbuilt.
 for file in "$here"/*.wat "$here"/*.wasm; do
@@ -62,14 +63,14 @@ trap 'exit 130' INT
 
 for entry in $fixtures; do
   name="${entry%%:*}"
-  world="${entry##*:}"
+  what="${entry##*:}"
   "$wasm_tools" parse "$here/$name.wat" -o "$work/$name.parsed.wasm"
-  if [ "$world" = core ]; then
+  if [ "$what" = core ]; then
     "$wasm_tools" strip --all "$work/$name.parsed.wasm" -o "$work/$name.wasm"
     continue
   fi
   "$wasm_tools" strip --all "$work/$name.parsed.wasm" -o "$work/$name.core.wasm"
-  "$wasm_tools" component embed "$root/wit/$world" --world "$world" "$work/$name.core.wasm" \
+  "$wasm_tools" component embed "$here/hostile/wit" --world hostile "$work/$name.core.wasm" \
     -o "$work/$name.embedded.wasm"
   "$wasm_tools" component new "$work/$name.embedded.wasm" -o "$work/$name.wasm"
 done
