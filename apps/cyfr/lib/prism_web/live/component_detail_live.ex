@@ -757,7 +757,10 @@ defmodule PrismWeb.ComponentDetailLive do
   defp type_text(%{"option" => inner}), do: "option<#{type_text(inner)}>"
   defp type_text(%{"tuple" => types}), do: "tuple<#{Enum.map_join(types, ", ", &type_text/1)}>"
 
+  # WIT's four results: `result`, `result<T>`, `result<_, E>` and
+  # `result<T, E>`; `_` stands only for an ok side that has no type.
   defp type_text(%{"result" => %{"ok" => nil, "err" => nil}}), do: "result"
+  defp type_text(%{"result" => %{"ok" => ok, "err" => nil}}), do: "result<#{type_text(ok)}>"
 
   defp type_text(%{"result" => %{"ok" => ok, "err" => err}}),
     do: "result<#{type_text(ok)}, #{type_text(err)}>"
