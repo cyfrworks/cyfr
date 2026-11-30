@@ -136,8 +136,8 @@ func RequestBody(callback string, args any) wirejson.Ordered {
 
 // ReadRequestBody is the callback and args a decoded body carries, read as
 // a callback of callbacks. The version is read first: an object whose v is
-// absent or not the integer 3 is ErrUnknownVersion. A body that is not an
-// object, has a member besides v, op and args, names no callback of
+// absent or not the integer Version is ErrUnknownVersion. A body that is
+// not an object, has a member besides v, op and args, names no callback of
 // callbacks, or whose args is not an object is ErrMalformed.
 func ReadRequestBody(callbacks []string, body any) (string, map[string]any, error) {
 	o, ok := body.(map[string]any)
