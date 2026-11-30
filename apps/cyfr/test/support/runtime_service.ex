@@ -291,8 +291,18 @@ defmodule Cyfr.Test.RuntimeService do
     end
   end
 
+  # Every signal's command is run by the role's owner, one at a time in the
+  # order asked: a CONT asked while a STOP's command is outstanding is sent
+  # after that command has ended, whatever became of the test that asked
+  # for the STOP. A command that never ends raises the asker's call
+  # timeout, and the owner still sends nothing out of order.
   defp signal(kill, name, os_pid) when is_integer(os_pid) and os_pid > 0,
-    do: kill.(["-" <> name, Integer.to_string(os_pid)])
+    do:
+      GenServer.call(
+        __MODULE__,
+        {:signal, kill, ["-" <> name, Integer.to_string(os_pid)]},
+        call_ms()
+      )
 
   # `kill` reads nothing from the environment, so it inherits none of it.
   defp kill(args), do: System.cmd("kill", args, env: bare_env(), stderr_to_stdout: true)
@@ -498,6 +508,7 @@ defmodule Cyfr.Test.RuntimeService do
   def handle_call(:restart, _from, state), do: again(state)
   def handle_call(:lines, _from, state), do: {:reply, :queue.to_list(state.lines), state}
   def handle_call(:os_pid, _from, state), do: {:reply, state.os_pid, state}
+  def handle_call({:signal, kill, args}, _from, state), do: {:reply, kill.(args), state}
 
   @impl true
   def handle_info({os, {:data, data}}, %{os: os} = state), do: {:noreply, read(state, data)}

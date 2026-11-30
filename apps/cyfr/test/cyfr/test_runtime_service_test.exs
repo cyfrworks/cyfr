@@ -11,7 +11,8 @@ defmodule Cyfr.Test.RuntimeServiceTest do
   refused. The helper takes its routes and states from the vector as it
   compiles. A runner the control lists with pid 0 reads with none, and
   `signal_runner!/2` signals a runner only once it is listed with its pid;
-  `stop_runner!/1` registers the CONT before it sends the STOP.
+  `stop_runner!/1` registers the CONT before it sends the STOP, and the
+  role's owner sends a runner's signals one at a time, in the order asked.
   A line the role logs reaches this VM's log at its level, as
   the in-VM service's did, so a test's captured log holds it.
   """
@@ -107,27 +108,55 @@ defmodule Cyfr.Test.RuntimeServiceTest do
     refute_received {:kill, _}
   end
 
-  test "stop_runner! registers its runner's CONT before the STOP, so a test ended in the STOP leaves it running" do
+  # Each command is a process of its own, as `kill` is an OS process of its
+  # own: it outlives the test that started it. The STOP's command is held
+  # just before it delivers until the test releases it.
+  test "stop_runner!'s CONT, registered before the STOP and asked while its command is held, is sent after it" do
+    {:ok, record} = Agent.start_link(fn -> [] end)
     test = self()
     read = fn -> RuntimeService.decoded("runners", 200, listed(4242)) end
 
-    # The STOP's command never answers: the test is ended in it, as by its
-    # timeout.
     kill = fn args ->
-      send(test, {:kill, args})
-      if hd(args) == "-STOP", do: receive(do: (:never -> {"", 0})), else: {"", 0}
+      command =
+        spawn(fn ->
+          if hd(args) == "-STOP", do: receive(do: (:deliver -> :ok))
+          Agent.update(record, &(&1 ++ [args]))
+        end)
+
+      if hd(args) == "-STOP", do: send(test, {:stop_command, command})
+      ref = Process.monitor(command)
+
+      receive do
+        {:DOWN, ^ref, :process, _, _} -> {"", 0}
+      end
     end
 
-    on_exit = fn restore -> send(test, {:on_exit, restore}) end
+    on_exit = fn restore ->
+      Agent.update(record, &(&1 ++ [:cont_registered]))
+      send(test, {:on_exit, restore})
+    end
 
     stopping =
       spawn(fn -> RuntimeService.stop_runner!("runner_9", read, kill, 5_000, on_exit) end)
 
-    assert {:on_exit, restore} = next_message!()
-    assert {:kill, ["-STOP", "4242"]} = next_message!()
+    assert_receive {:on_exit, restore}, 5_000
+    assert_receive {:stop_command, command}, 5_000
+
+    # The test is ended while the STOP's command is outstanding, and its
+    # teardown asks for the CONT, before the STOP is delivered.
     Process.exit(stopping, :kill)
-    restore.()
-    assert {:kill, ["-CONT", "4242"]} = next_message!()
+    continuing = Task.async(restore)
+    owner = GenServer.whereis(RuntimeService)
+
+    wait_until(fn ->
+      ["-CONT", "4242"] in Agent.get(record, & &1) or
+        Enum.any?(queued(owner), &match?({:"$gen_call", _, {:signal, _, ["-CONT", "4242"]}}, &1))
+    end)
+
+    send(command, :deliver)
+    Task.await(continuing, 10_000)
+
+    assert Agent.get(record, & &1) == [:cont_registered, ["-STOP", "4242"], ["-CONT", "4242"]]
   end
 
   test "a line the role logs reaches this VM's log at its level" do
@@ -230,14 +259,6 @@ defmodule Cyfr.Test.RuntimeServiceTest do
           }
         ]
       })
-
-  defp next_message! do
-    receive do
-      message -> message
-    after
-      5_000 -> flunk("no message within 5 s")
-    end
-  end
 
   defp recording_kill do
     test = self()
