@@ -67,6 +67,16 @@ type vectors struct {
 		Text string  `json:"text"`
 		Base *string `json:"base" wire:"null,required"`
 	} `json:"host_urls"`
+	KeeperRefusals []struct {
+		Why    string  `json:"why"`
+		Code   *string `json:"code" wire:"null,required"`
+		Answer string  `json:"answer"`
+		// Held by workerapi's test, which reads each refusal itself.
+		Reason     json.RawMessage `json:"reason"`
+		Message    json.RawMessage `json:"message"`
+		Held       json.RawMessage `json:"held" wire:"optional"`
+		ElixirOnly bool            `json:"elixir_only" wire:"optional"`
+	} `json:"keeper_refusals"`
 }
 
 func load(t *testing.T) vectors {
@@ -218,6 +228,31 @@ func TestEveryAnswerAndBodyIsWrittenAsPrimaWritesIt(t *testing.T) {
 		if got := written(t, w); got != c.Bytes {
 			t.Errorf("%s: %s, want %s", c.Why, got, c.Bytes)
 		}
+	}
+}
+
+// A start refused for each of the keeper's refusals is answered the 503
+// the vector names, byte for byte: held alone for room, the refusal's
+// reason and sentence for any other.
+func TestEveryKeeperRefusalIsAnsweredTheStartsRefusalPrimaReads(t *testing.T) {
+	v := load(t)
+	answered := map[string]bool{}
+	for _, c := range v.KeeperRefusals {
+		if c.ElixirOnly {
+			continue
+		}
+		var held map[string]any
+		if len(c.Held) > 0 {
+			held = read(t, c.Held).(map[string]any)
+		}
+		w := StartRefusal(workerapi.KeeperRefusal(*c.Code, held))
+		if got := written(t, w); got != c.Answer {
+			t.Errorf("%s: %s, want %s", c.Why, got, c.Answer)
+		}
+		answered[w[1].Value.(string)] = true
+	}
+	if !answered["unavailable"] || !answered["no_memory"] {
+		t.Errorf("the vector's refusals answer only %v", answered)
 	}
 }
 

@@ -44,14 +44,14 @@ defmodule Opus.WorkerClient do
   (`Prima.LocusPool.read_held/1`) says what holds the memory, and the
   service started nothing; one whose `held` does not read stays lost. And
   a `start` refused `503`
-  `{"v": 3, "error": "unavailable", "message": sentence}`, the worker service's
-  account of why no runner can take it (its keeper refuses runners,
-  `t:Prima.WorkerAPI.refusal/0`), is `{:error, {:unavailable, sentence}}`,
-  since the service answers it only once it has decided to start nothing.
-  A `503` without a sentence, or with one that is not a refusal's
-  (`Prima.WorkerAPI.valid_refusal_message?/1`), stays lost: the listener
-  answers it too when its call into the service timed out, after which the
-  service may still start the run.
+  `{"v": 3, "error": "unavailable", "message": sentence, "reason": code}`,
+  the worker service's account of why no runner can take it (its keeper
+  refuses runners, `t:Prima.WorkerAPI.refusal/0`, as its status carries
+  it), is `{:error, {:unavailable, refusal}}`, since the service answers it
+  only once it has decided to start nothing. A `503` without a refusal, or
+  with members that do not read as one (`Prima.WorkerAPI.read_refusal/1`),
+  stays lost: the listener answers it too when its call into the service
+  timed out, after which the service may still start the run.
   """
 
   alias Prima.{HostAPI, WorkerAPI, WorkerAuth, WorkerWire}
@@ -71,16 +71,17 @@ defmodule Opus.WorkerClient do
   @doc """
   Start an assignment on `endpoint` (`c:Prima.WorkerAPI.start/3`): `input`
   is the execution's input bytes and `sealed_keys` the attempt's keys
-  sealed for that worker service. `{:error, {:unavailable, sentence}}` is
+  sealed for that worker service. `{:error, {:unavailable, refusal}}` is
   the worker service's refusal of the start: it started nothing, and
-  `sentence` says why.
+  `refusal` (`t:Prima.WorkerAPI.refusal/0`) says why, by its reason and
+  its keeper's sentence.
   """
   @spec start(WorkerAPI.endpoint(), Prima.Assignment.token(), binary(), String.t()) ::
           :ok
           | {:error,
              :malformed
              | :not_found
-             | {:unavailable, String.t()}
+             | {:unavailable, WorkerAPI.refusal()}
              | {:no_memory, Prima.LocusPool.held()}
              | transport_refusal()}
   def start(%{id: id, url: url} = endpoint, token, input, sealed_keys)
@@ -283,9 +284,9 @@ defmodule Opus.WorkerClient do
     end
   end
 
-  # The worker service's refusal of a start, with the sentence it names,
-  # or for room with what holds the memory; any other 503 is no answer of
-  # the service's.
+  # The worker service's refusal of a start, with the keeper's refusal it
+  # carries, or for room with what holds the memory; any other 503 is no
+  # answer of the service's.
   defp refused_start(resp, max_bytes) do
     with {:ok, raw} <- Prima.BoundedBody.read(resp, max_bytes) do
       raw |> read() |> refused_start()
@@ -294,10 +295,11 @@ defmodule Opus.WorkerClient do
     end
   end
 
-  defp refused_start({:error, "unavailable", %{"message" => sentence}}) do
-    if WorkerAPI.valid_refusal_message?(sentence),
-      do: {:error, {:unavailable, sentence}},
-      else: {:error, :lost}
+  defp refused_start({:error, "unavailable", fields}) do
+    case WorkerAPI.read_refusal(fields) do
+      {:ok, refusal} -> {:error, {:unavailable, refusal}}
+      :error -> {:error, :lost}
+    end
   end
 
   defp refused_start({:error, "no_memory", %{"held" => wire} = fields})

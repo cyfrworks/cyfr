@@ -624,7 +624,7 @@ func TestAStartFindingEveryUidHeldByRunnersAtWorkIsNeverAcceptedForARunnerWithNo
 		r.waitUntil("its report", func() bool { return len(r.reports()) > 0 })
 	}
 	r.awaitReports()
-	capacity := `{"v":3,"error":"unavailable","message":"cyfr-locus refused to start a runner (capacity)"}`
+	capacity := `{"v":3,"error":"unavailable","message":"cyfr-locus refused to start a runner (capacity)","reason":"capacity"}`
 	if status != 503 || answer != capacity || spawns != 2 || len(r.reports()) > 0 {
 		t.Fatalf("the start was answered %d %s, the keeper was asked %d spawns on 2 uids, and the host saw %v",
 			status, answer, spawns, r.reports())

@@ -94,10 +94,12 @@ defmodule Prima.WorkerAPI do
   cannot bound a runner's memory and CPU), and `message`, a sentence for the
   operator naming what the deployment lacks. While it refuses, a `start`
   no fresh or idle runner can take asks the keeper for a runner and waits
-  for that spawn: it is refused `unavailable` with the keeper's sentence
-  for that spawn, or given the runner. A refusal for room (`no_memory`)
-  also carries, inside the worker service, the keeper's `held`, which a
-  start refused for it answers (`c:start/3`) and a status never carries.
+  for that spawn: it is refused `unavailable` with the keeper's refusal
+  of that spawn, or given the runner. A status and a start refused for it
+  carry its `reason` and `message` alike (`refusal_to_wire/1`,
+  `read_refusal/1`). A refusal for room (`no_memory`) also carries, inside
+  the worker service, the keeper's `held`, which a start refused for it
+  answers in their place (`c:start/3`) and a status never carries.
   """
   @type refusal :: %{
           required(:reason) => String.t(),
@@ -107,19 +109,18 @@ defmodule Prima.WorkerAPI do
 
   @runner_states [:fresh, :idle, :busy, :tainted]
   @status_members ~w(service boot runners attempts memory_bytes refusal)
-  @refusal_members ~w(reason message)
   @reason ~r/\A[a-z][a-z0-9_]{0,63}\z/
   @max_message_bytes 1024
   # The keeper's refusals of a runner that a run's failure names, by code
   # (`runner_refusal/1`): CYFR's words, never the keeper's, each a sentence
-  # that stands alone. A runner holds one of its machine's runtime uids, so
-  # `capacity`, no uid free, is that many runs at once on the machine that
-  # would have run it, whichever of a CYFR's machines that is.
-  @runs_at_once Enum.count(Prima.LocusRoles.role!(:runtime).uids)
+  # that stands alone. `capacity` is every runner of the machine that would
+  # have run it at work, whichever of a CYFR's machines that is; how many
+  # that is, is that machine's own setting, which CYFR does not know, so
+  # the words name no count.
   @runner_refusals %{
     "capacity" =>
-      "Nothing ran: the machine that would run it already runs #{@runs_at_once} runs at " <>
-        "once, as many as it can.",
+      "Nothing ran: the machine that would run it is already running as many runs at " <>
+        "once as it can. Try again shortly.",
     "memory_unavailable" =>
       "Nothing ran: its memory and CPU could not be bounded where it would run.",
     "exec_failed" => "Nothing ran: it could not be started.",
@@ -203,7 +204,7 @@ defmodule Prima.WorkerAPI do
   def read_status(%{"runners" => %{} = runners, "refusal" => refusal} = wire) do
     with true <- Enum.sort(Map.keys(wire)) == Enum.sort(@status_members),
          {:ok, runners} <- read_runners(runners),
-         {:ok, refusal} <- read_refusal(refusal) do
+         {:ok, refusal} <- read_status_refusal(refusal) do
       status = %{
         service: wire["service"],
         boot: wire["boot"],
@@ -229,24 +230,33 @@ defmodule Prima.WorkerAPI do
       else: :error
   end
 
-  defp read_refusal(nil), do: {:ok, nil}
+  defp read_status_refusal(nil), do: {:ok, nil}
+  defp read_status_refusal(refusal), do: read_refusal(refusal)
 
-  defp read_refusal(%{} = refusal) do
-    if Enum.sort(Map.keys(refusal)) == Enum.sort(@refusal_members),
-      do: {:ok, %{reason: refusal["reason"], message: refusal["message"]}},
-      else: :error
+  @doc """
+  The `t:refusal/0` a JSON object spells, as `refusal_to_wire/1` writes it,
+  or `:error`: its `reason`, a code's shape, and its `message`, a sentence
+  `valid_refusal_message?/1` accepts, and no member more. A status carries
+  it as its `refusal` (`read_status/1`), and a start refused for it carries
+  its two members beside the error (`c:start/3`).
+  """
+  @spec read_refusal(term()) :: {:ok, refusal()} | :error
+  def read_refusal(%{"reason" => reason, "message" => message} = wire)
+      when map_size(wire) == 2 and not is_struct(wire) do
+    refusal = %{reason: reason, message: message}
+    if refusal?(refusal), do: {:ok, refusal}, else: :error
   end
 
-  defp read_refusal(_refusal), do: :error
+  def read_refusal(_wire), do: :error
 
   @doc """
   What a run its runner never took says of the keeper's refusal of that
   runner, by the refusal's code (`t:refusal/0`'s `reason`), which a worker
   service's report carries and nothing beside it
-  (`c:Prima.HostAPI.runner_exited/5`): a sentence of CYFR's own for each
-  code of this list, which the run's failure says alone, and `nil` for any
-  other, which the run's failure names no reason for. A service sends no
-  code outside the list.
+  (`c:Prima.HostAPI.runner_exited/5`) and a start refused for it answers
+  (`c:start/3`): a sentence of CYFR's own for each code of this list, which
+  the run's failure says alone whichever way the refusal came, and `nil`
+  for any other. A report carries no code outside the list.
   """
   @spec runner_refusal(term()) :: String.t() | nil
   def runner_refusal(code), do: Map.get(@runner_refusals, code)
@@ -258,7 +268,8 @@ defmodule Prima.WorkerAPI do
   names what the deployment lacks; `{:no_memory, held}`, a place refused for
   room, keeps the keeper's `held`; any other code of a code's shape is
   named as it was sent, and anything else is `refused`. The vectors are
-  `tests/fixtures/worker_api.json`'s `keeper_refusals`.
+  `tests/fixtures/worker_api.json`'s `keeper_refusals`, each with the `503`
+  a start refused for it is answered.
   """
   @spec keeper_refusal(term()) :: refusal()
   def keeper_refusal(:memory_unavailable),
@@ -294,13 +305,18 @@ defmodule Prima.WorkerAPI do
       "runners" => Map.new(@runner_states, &{Atom.to_string(&1), Map.fetch!(status.runners, &1)}),
       "attempts" => status.attempts,
       "memory_bytes" => status.memory_bytes,
-      "refusal" => refusal_to_wire(status.refusal)
+      "refusal" => if(status.refusal, do: refusal_to_wire(status.refusal))
     }
   end
 
-  defp refusal_to_wire(nil), do: nil
-
-  defp refusal_to_wire(%{reason: reason, message: message}),
+  @doc """
+  `refusal` as a status and a start refused for it carry it: its `reason`
+  and its `message`, which `read_refusal/1` reads back. A refusal for room
+  keeps its `held` inside the worker service; a start refused for it
+  answers `held` in their place (`c:start/3`).
+  """
+  @spec refusal_to_wire(refusal()) :: %{String.t() => String.t()}
+  def refusal_to_wire(%{reason: reason, message: message}),
     do: %{"reason" => reason, "message" => message}
 
   @doc """
@@ -313,13 +329,15 @@ defmodule Prima.WorkerAPI do
   or another boot of this one, the input does not match its digest or the
   keys do not open as its attempt on this worker service. `:unavailable`
   means no runner could be given the assignment: none could be started,
-  and with a sentence when the worker service knows why (its keeper
-  refuses runners, `t:refusal/0`). Its listener refuses an unavailable
-  start `503`, naming the sentence when there is one. CYFR reads a `503`
-  naming a refusal's sentence (`valid_refusal_message?/1`) as this
-  refusal, a definite one: the worker service started nothing, and the
-  run is closed failed with the sentence. A `503` without one is a lost
-  answer, reconciled against the attempt's claim, since the listener
+  and with the keeper's refusal when the worker service knows why (its
+  keeper refuses runners, `t:refusal/0`). Its listener refuses an
+  unavailable start `503`, with the refusal's `reason` and `message`
+  beside the error when there is one (`refusal_to_wire/1`). CYFR reads a
+  `503` carrying a refusal (`read_refusal/1`) as this refusal, a definite
+  one: the worker service started nothing, and the run is closed failed
+  with CYFR's words for its reason (`runner_refusal/1`), the words of a
+  run refused after its start, or with the refusal's sentence for a reason
+  without them. A `503` without one is a lost answer, reconciled against the attempt's claim, since the listener
   answers one too when its call into the worker service timed out, after
   which the run may still start. `{:no_memory, held}` means the keeper
   found no room for the start's runner within its wait: nothing started,
@@ -333,7 +351,7 @@ defmodule Prima.WorkerAPI do
               | {:error,
                  :malformed
                  | :unavailable
-                 | {:unavailable, String.t()}
+                 | {:unavailable, refusal()}
                  | {:no_memory, Prima.LocusPool.held()}}
 
   @doc """

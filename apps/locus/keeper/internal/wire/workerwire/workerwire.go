@@ -172,6 +172,18 @@ func Error(name string, fields map[string]any) wirejson.Ordered {
 	return out
 }
 
+// StartRefusal is the answer a start refused for r is given at 503
+// (Prima.WorkerAPI's start/3): no_memory with the keeper's held alone for
+// a refusal for room that keeps it, and unavailable with the refusal's
+// reason and message (Refusal.Fields) for any other, which CYFR reads as
+// Prima.WorkerAPI.read_refusal/1 does.
+func StartRefusal(r workerapi.Refusal) wirejson.Ordered {
+	if r.Reason == "no_memory" && r.Held != nil {
+		return Error("no_memory", map[string]any{"held": r.Held})
+	}
+	return Error("unavailable", r.Fields())
+}
+
 // Reading is what an answer says.
 type Reading int
 

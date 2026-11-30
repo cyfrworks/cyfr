@@ -911,7 +911,8 @@ defmodule Opus.HostTest do
       assert %{"ok" => true} = report(fixture, args: %{"refusal" => "capacity"})
 
       said =
-        "Nothing ran: the machine that would run it already runs 8 runs at once, as many as it can."
+        "Nothing ran: the machine that would run it is already running as many runs at once " <>
+          "as it can. Try again shortly."
 
       assert {:error, ^said} = AttemptWaiter.await(fixture.pid, fixture.close)
       assert %{status: "failed", error_message: ^said} = row(fixture)

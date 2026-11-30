@@ -39,6 +39,8 @@ type vectors struct {
 		Message    string          `json:"message"`
 		Held       json.RawMessage `json:"held" wire:"optional"`
 		ElixirOnly bool            `json:"elixir_only" wire:"optional"`
+		// Held by workerwire's test, which writes the start's answer.
+		Answer json.RawMessage `json:"answer"`
 	} `json:"keeper_refusals"`
 	ReportRefusals struct {
 		Carried    []string `json:"carried"`

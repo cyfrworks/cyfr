@@ -54,6 +54,12 @@ type Refusal struct {
 	Held    map[string]any
 }
 
+// Fields is the refusal as a status and a start refused for it carry it,
+// its reason and its message (Prima.WorkerAPI.refusal_to_wire/1).
+func (r Refusal) Fields() map[string]any {
+	return map[string]any{"reason": r.Reason, "message": r.Message}
+}
+
 // Status is a worker service's state, as its status answer carries it.
 type Status struct {
 	Service     string
@@ -111,7 +117,7 @@ func (s Status) Wire() (map[string]any, error) {
 		if !code.MatchString(r.Reason) || !ValidRefusalMessage(r.Message) || r.Held != nil {
 			return nil, ErrInvalid
 		}
-		refusal = map[string]any{"reason": r.Reason, "message": r.Message}
+		refusal = r.Fields()
 	}
 	return map[string]any{
 		"service": s.Service, "boot": s.Boot, "runners": runners,
