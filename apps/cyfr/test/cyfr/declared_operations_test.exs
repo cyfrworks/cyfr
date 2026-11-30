@@ -91,8 +91,8 @@ defmodule Cyfr.DeclaredOperationsTest do
   describe "an argument that names, narrows or bounds" do
     test "a grant's narrowing is decided, and a grant names no origins", %{ctx: ctx} do
       decisions = %{
-        "ref" => "reagent:local.no-such-component",
-        "subset" => %{"reagent:local.x" => %{"egress" => %{"domains" => []}}}
+        "ref" => "r:local.no-such-component",
+        "subset" => %{"r:local.x" => %{"egress" => %{"domains" => []}}}
       }
 
       # Decoded and carried into the walk, which finds no such component.

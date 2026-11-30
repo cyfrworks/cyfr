@@ -243,10 +243,10 @@ defmodule Cyfr.Cluster.Fixtures do
       Arca.Execution.admit(
         %{
           id: Prima.UUID7.execution_id(),
-          reference: "formula:local.cluster:1.0.0",
+          reference: "r:local.cluster:1.0.0",
           user_id: "usr_cluster",
           athanor_id: athanor_id,
-          component_type: "formula",
+          function: "api#run",
           origin: :programmatic
         },
         [reservation: %{budget_id: budget_id, cap: cap}] ++ standing(athanor_id)
@@ -302,8 +302,8 @@ defmodule Cyfr.Cluster.Fixtures do
         athanor_id: athanor_id,
         name: "cluster-#{System.unique_integer([:positive])}",
         cron_expression: "0 * * * *",
-        reference: "reagent:local.cluster:1.0.0",
-        resolved_reference: "reagent:local.cluster:1.0.0",
+        reference: "r:local.cluster:1.0.0",
+        resolved_reference: "r:local.cluster:1.0.0",
         profile_id: "prof_cluster",
         next_run_at: DateTime.add(DateTime.utc_now(), -seconds_ago, :second),
         cap: 1_000
@@ -560,10 +560,10 @@ defmodule Cyfr.Cluster.Fixtures do
       Arca.Execution.admit(
         %{
           id: Prima.UUID7.execution_id(),
-          reference: "reagent:local.cluster-stream:0.1.0",
+          reference: "r:local.cluster-stream:0.1.0",
           user_id: "usr_cluster",
           athanor_id: athanor_id,
-          component_type: "reagent",
+          function: "api#run",
           origin: :programmatic
         },
         standing(athanor_id)

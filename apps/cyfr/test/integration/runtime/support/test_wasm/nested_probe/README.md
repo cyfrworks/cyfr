@@ -3,60 +3,68 @@
 
 # nested-probe
 
-A minimal `cyfr:formula` world component (`export run; import invoke`) used
-by `Cyfr.Test.NestedExecution` to build **real** nested WASM executions in
-tests.
+A reagent (`wit/nested-probe.wit`, package `local:nested-probe`) that
+drives `cyfr:host/invoke`, `events` and `clock` on command, used by
+`Cyfr.Test.NestedExecution` to make **real** nested runs in tests. It
+exports two functions, under the plain-named interface `api`:
 
-Input selects the operation:
+- `api#echo(input)` answers `input`, a JSON document as text, calling
+  nothing.
+- `api#steps(steps)` runs its steps in order and answers one result per
+  step, as CYFR answered it: a call's answer for `call` and `wait`, none
+  for the other steps, or CYFR's error, each in the JSON form of
+  `result<option<json>, error>`.
 
 ```jsonc
-{"op": "echo"}                                       // no host calls
-{"op": "call",  "request": {"tool": "…", "action": "…", "args": {}}}
-{"op": "spawn_await",     "request": {…}}            // spawn + await
-{"op": "spawn_await_all", "requests": [{…}, …]}      // spawn N + await-all
-{"op": "emit",  "payload": {…}}
-{"op": "chain", "depth": 2, "leaf": {…request…}}     // self-invoke N deep
-{"op": "steps", "steps": [                           // several, in order
-  {"call": {…}}, {"spawn": {…}}, {"emit": {…}},
-  {"await": 1}, {"await_all": [1, 2]}, {"poll": 1}, {"cancel": "task_1"}
-]}                                                   // a task by the index of
-                                                     // the step that spawned
-                                                     // it, or by its id
+{"function": "api#steps", "args": {"steps": [
+  {"call": {"run": {"reference": "r:local.nested-probe:0.1.0",
+                    "function": "api#echo", "args": "{\"input\":\"{}\"}",
+                    "need": null, "connection": null}}},
+  {"start": {"tool": {"name": "notes", "action": "list", "args": "{}"}}},
+  {"wait": 1},                      // the call step 1 began
+  {"start": {…}}, {"drop": 3},      // dropping a begun call stops it
+  {"emit": "{\"probe\":true}"},
+  {"sleep": 50},
+  "trap"                            // the run fails as it runs, every call
+]}}                                 // begun and not settled outstanding
 ```
 
-Raw host responses are returned verbatim in `result_raw` / `emit_raw`, and
-a `steps` run's in `results`, one per step, so tests characterize exactly
-what the host did.
+A call is `invoke.run`'s `child` (`run`) or `invoke.tool`'s arguments
+(`tool`). `start` makes its call and goes on, so calls begun one after
+another run side by side until a `wait` or `drop` names each by the index
+of the step that began it. A call begun and neither waited for nor dropped
+is dropped when the steps end. A `wait` or `drop` that names no `start`
+still outstanding traps. A chain of nested runs is a `call` of the probe's
+own `api#steps` whose arguments hold the next level's steps.
 
 ## Rebuilding
 
-The binary is checked in; rebuild whenever `src/lib.rs` or `Cargo.lock`
-changes, and record the digests the build prints below: the probe's test
-holds `src/lib.rs`, `Cargo.lock` and `nested_probe.wasm` to them, so a
-source change without a rebuild fails.
+The binary is checked in; rebuild whenever `src/lib.rs`, `Cargo.lock` or
+`wit/` changes, or the canonical `Cargo.toml` (`Prima.CargoToml`), and
+record the digests the build prints below: the probe's test holds
+`src/lib.rs`, `Cargo.lock` and `nested_probe.wasm` to them, so a source
+change without a rebuild fails.
 
 ```sh
 apps/cyfr/test/integration/runtime/support/test_wasm/nested_probe/build.sh          # build and write
 apps/cyfr/test/integration/runtime/support/test_wasm/nested_probe/build.sh --check  # build and compare
 ```
 
-`build.sh` lays the crate out in a scratch directory with the canonical `Cargo.toml` (`Prima.CargoToml.template()`) and the formula
-world's WIT (`wit/formula`), builds it `--locked` to `Cargo.lock` with
-`cargo build --release --target wasm32-wasip2`, and remaps the
-scratch directory and the Cargo home out of the paths rustc embeds, so the
-bytes carry nothing of where they were built. `build.sh` runs
-`apps/cyfr/test/support/test_wasm/build-fixture.sh`, the one pin of the
-toolchain (rustc and its `wasm32-wasip2` target), which
+`build.sh` lays the crate out in a scratch directory with the canonical
+`Cargo.toml` (`Prima.CargoToml.template()`) and the probe's `wit/`, builds
+it `--locked` to `Cargo.lock` with `cargo build --release --target
+wasm32-wasip2`, and remaps the scratch directory and the Cargo home out of
+the paths rustc embeds, so the bytes carry nothing of where they were
+built. `build.sh` runs `apps/cyfr/test/support/test_wasm/build-fixture.sh`,
+the one pin of the toolchain (rustc and its `wasm32-wasip2` target), which
 refuses a missing or other one by name.
 
-It reads crates.io for the crates `Cargo.lock` names. If the probe's
-version ever changes, update `SELF_REF` in `src/lib.rs` and `@probe_ref` in
-`../../nested_execution_helper.exs` together.
+It reads crates.io for the crates `Cargo.lock` names.
 
 ## Digests
 
 ```
-src/lib.rs        sha256:8406dd0dc18dfc788430814c6e230e7cf9ab0e2c96567af06cffcb39d371acfc
-Cargo.lock        sha256:ffbbca29e41fa0f156304471e038055c13740c2e9b3d9dbdcded59be5d168054
-nested_probe.wasm sha256:e27d97e754fa2bf126274790093166b3d466e83c89c367d10bbc1a2839293810
+src/lib.rs        sha256:59ed73c22ceac9c86a20dd47b9693b7425271465bb005230de5b1921b482e73a
+Cargo.lock        sha256:24b586f70cfac61901743f244ff48a68caec682abf49a4469f03752f1662bdaf
+nested_probe.wasm sha256:68a70b19e46f9cb2aea17ed7df4830459c3d2d18d22fe119ccec8fe60184da83
 ```

@@ -36,7 +36,7 @@ defmodule PrismWeb.ShellCanvasTest do
   alias Prism.Frames
 
   # The shipped canvas's versions, as the seed holds them.
-  @seed_canvas Path.expand("../../../../../seed/components/tinctures/local/canvas", __DIR__)
+  @seed_canvas Path.expand("../../../../../seed/entries/local/t/canvas", __DIR__)
 
   setup %{conn: conn} do
     user = test_user()
@@ -67,13 +67,12 @@ defmodule PrismWeb.ShellCanvasTest do
 
     manifest = %{
       "name" => name,
-      "type" => "tincture",
       "version" => version,
       "publisher" => publisher,
       "tincture" => tincture
     }
 
-    Arca.Test.UnitFixtures.tenant_component!(ctx, "tincture", publisher, name, version,
+    Arca.Test.UnitFixtures.tenant_component!(ctx, "t", publisher, name, version,
       manifest: manifest,
       files: files
     )
@@ -87,7 +86,7 @@ defmodule PrismWeb.ShellCanvasTest do
         id: "cmp_#{name}_#{System.unique_integer([:positive])}",
         name: name,
         version: version,
-        component_type: "tincture",
+        kind: "t",
         description: name,
         tags: "[]",
         digest: digest,
@@ -106,7 +105,7 @@ defmodule PrismWeb.ShellCanvasTest do
     acknowledged!(ctx)
 
     if Keyword.get(opts, :granted, true),
-      do: Sanctum.Test.ConsentFixtures.grant_tincture!(ctx, "tincture:#{publisher}.#{name}")
+      do: Sanctum.Test.ConsentFixtures.grant_tincture!(ctx, "t:#{publisher}.#{name}")
 
     Prism.TinctureRegistry.reload_athanor(ctx.athanor_id)
     release_digest
@@ -118,10 +117,10 @@ defmodule PrismWeb.ShellCanvasTest do
   # over them from the units the fixtures commit.
   defp acknowledged!(ctx) do
     actor = Sanctum.Context.actor(ctx)
-    {:ok, token} = Arca.StorageProjectionChanges.snapshot(actor, "components")
+    {:ok, token} = Arca.StorageProjectionChanges.snapshot(actor, "entries")
 
     {:ok, :acknowledged} =
-      Arca.StorageProjectionChanges.replace(actor, "components", token, fn -> :acknowledged end)
+      Arca.StorageProjectionChanges.replace(actor, "entries", token, fn -> :acknowledged end)
 
     :ok
   end
@@ -138,7 +137,7 @@ defmodule PrismWeb.ShellCanvasTest do
   defp unlay!(ctx, name) do
     cleared =
       Arca.Overlay.with_internal_writes(fn ->
-        Arca.delete_tree(Sanctum.Context.actor(ctx), ["components", "tinctures", "local", name])
+        Arca.delete_tree(Sanctum.Context.actor(ctx), ["entries", "local", "t", name])
       end)
 
     true = cleared in [:ok, {:error, :not_found}]
@@ -191,9 +190,9 @@ defmodule PrismWeb.ShellCanvasTest do
     actor = Sanctum.Context.actor(ctx)
 
     {:ok, :deleted} =
-      Arca.Overlay.drop_unit(actor, ["components", "tinctures", "local", name, version])
+      Arca.Overlay.drop_unit(actor, ["entries", "local", "t", name, version])
 
-    :ok = Arca.ComponentStorage.delete_component(actor, name, version, "local", "tincture")
+    :ok = Arca.ComponentStorage.delete_component(actor, name, version, "local", "t")
     Prism.TinctureRegistry.reload_athanor(ctx.athanor_id)
   end
 
@@ -581,8 +580,8 @@ defmodule PrismWeb.ShellCanvasTest do
     versions!(ctx, "notes-canvas", %{working: "1.0.0"})
 
     layout!(user, athanor, [
-      entry("main", "tincture:local.markets", main_postures),
-      entry("work", "tincture:local.notes-canvas")
+      entry("main", "t:local.markets", main_postures),
+      entry("work", "t:local.notes-canvas")
     ])
 
     digest
@@ -593,7 +592,7 @@ defmodule PrismWeb.ShellCanvasTest do
   # it, which freezes it while it stays the visible canvas.
   defp hidden_canvas!(conn, ctx, user, athanor, hidden_by) do
     tincture!(ctx, "app-dash")
-    full = %{"desk" => posture([app("tincture:local.app-dash", "full", 0, true)])}
+    full = %{"desk" => posture([app("t:local.app-dash", "full", 0, true)])}
     two_canvases!(ctx, user, athanor, if(hidden_by == :full_frame, do: full, else: %{}))
     canvas!(ctx, "markets", "1.0.1")
     versions!(ctx, "markets", %{working: "1.0.1", kept: "1.0.0"})
@@ -603,7 +602,7 @@ defmodule PrismWeb.ShellCanvasTest do
 
     case hidden_by do
       :switch -> render_hook(view, "switch_canvas", %{"canvas" => "work"})
-      :full_frame -> canvas_verb!(view, main.id, :open, %{"ref" => "tincture:local.app-dash"})
+      :full_frame -> canvas_verb!(view, main.id, :open, %{"ref" => "t:local.app-dash"})
     end
 
     assert %{state: :frozen, visible: false} = canvas(view)
@@ -620,16 +619,16 @@ defmodule PrismWeb.ShellCanvasTest do
   # shows it.
   defp opened_hidden!(conn, ctx, user, athanor) do
     tincture!(ctx, "app-dash")
-    full = %{"desk" => posture([app("tincture:local.app-dash", "full", 0, true)])}
+    full = %{"desk" => posture([app("t:local.app-dash", "full", 0, true)])}
     two_canvases!(ctx, user, athanor, full)
     view = shell!(conn)
     first = canvas(view)
-    canvas_verb!(view, first.id, :open, %{"ref" => "tincture:local.app-dash"})
+    canvas_verb!(view, first.id, :open, %{"ref" => "t:local.app-dash"})
     assert %{state: :frozen} = canvas(view)
 
     layout!(user, athanor, [
-      entry("main", "tincture:local.notes-canvas", full),
-      entry("work", "tincture:local.markets")
+      entry("main", "t:local.notes-canvas", full),
+      entry("work", "t:local.markets")
     ])
 
     settle!(view, fn -> match?(%{reference: %{name: "notes-canvas"}}, canvas(view)) end)
@@ -734,7 +733,7 @@ defmodule PrismWeb.ShellCanvasTest do
       assert_push_event(view, "canvas_installed", %{frame: ^main_id, tinctures: installed})
 
       assert installed == [
-               %{ref: "tincture:local.app-dash", name: "app-dash", icon: nil, open: false}
+               %{ref: "t:local.app-dash", name: "app-dash", icon: nil, open: false}
              ]
 
       render_hook(view, "frame_handshake", %{"frame" => main.id})
@@ -750,8 +749,8 @@ defmodule PrismWeb.ShellCanvasTest do
       tincture!(ctx, "word-dash", %{"icon" => "palette"})
 
       layout!(user, athanor, [
-        entry("main", "tincture:local.markets", %{
-          "desk" => posture([app("tincture:local.app-dash", "window")])
+        entry("main", "t:local.markets", %{
+          "desk" => posture([app("t:local.app-dash", "window")])
         })
       ])
 
@@ -759,16 +758,16 @@ defmodule PrismWeb.ShellCanvasTest do
       assert %{state: :live, id: main_id} = canvas(view)
 
       assert %{visible: true} =
-               Frames.get(frames(view), {:app, "main", "tincture:local.app-dash"})
+               Frames.get(frames(view), {:app, "main", "t:local.app-dash"})
 
       _reply = handshake!(view, main_id)
 
       assert_push_event(view, "canvas_installed", %{frame: ^main_id, tinctures: installed})
 
       assert installed == [
-               %{ref: "tincture:local.app-dash", name: "app-dash", icon: "🧭", open: true},
-               %{ref: "tincture:local.plain-dash", name: "plain-dash", icon: nil, open: false},
-               %{ref: "tincture:local.word-dash", name: "word-dash", icon: nil, open: false}
+               %{ref: "t:local.app-dash", name: "app-dash", icon: "🧭", open: true},
+               %{ref: "t:local.plain-dash", name: "plain-dash", icon: nil, open: false},
+               %{ref: "t:local.word-dash", name: "word-dash", icon: nil, open: false}
              ]
     end
 
@@ -796,11 +795,11 @@ defmodule PrismWeb.ShellCanvasTest do
       tincture!(ctx, "clock")
 
       layout!(user, athanor, [
-        entry("main", "tincture:local.no-canvas", %{
+        entry("main", "t:local.no-canvas", %{
           "desk" =>
             posture([
-              app("tincture:local.app-dash", "window"),
-              app("tincture:local.clock", "tile", 1)
+              app("t:local.app-dash", "window"),
+              app("t:local.clock", "tile", 1)
             ])
         })
       ])
@@ -812,10 +811,10 @@ defmodule PrismWeb.ShellCanvasTest do
       assert render(view) =~ ~s(id="shell-picker")
 
       assert %{state: :live, visible: true, placement: {:window, %{x: 1000, w: 3000}}} =
-               Frames.get(frames(view), {:app, "main", "tincture:local.app-dash"})
+               Frames.get(frames(view), {:app, "main", "t:local.app-dash"})
 
       assert %{state: :live, visible: true, placement: {:tile, :right, 2500}} =
-               Frames.get(frames(view), {:app, "main", "tincture:local.clock"})
+               Frames.get(frames(view), {:app, "main", "t:local.clock"})
     end
 
     test "a new person sees the shipped canvas", %{conn: conn, ctx: ctx} do
@@ -865,20 +864,20 @@ defmodule PrismWeb.ShellCanvasTest do
       tincture!(ctx, "app-dash")
 
       two_canvases!(ctx, user, athanor, %{
-        "desk" => posture([app("tincture:local.app-dash", "full", 0, true)])
+        "desk" => posture([app("t:local.app-dash", "full", 0, true)])
       })
 
       view = shell!(conn)
       main = canvas(view)
       id = main.id
 
-      canvas_verb!(view, id, :open, %{"ref" => "tincture:local.app-dash"})
+      canvas_verb!(view, id, :open, %{"ref" => "t:local.app-dash"})
       assert %{state: :frozen, visible: false} = canvas(view)
       assert row(id).state == "suspended"
       assert_push_event(view, "frame_state", %{frame: ^id, state: "frozen"})
 
       assert %{state: :live, visible: true, placement: :full} =
-               Frames.get(frames(view), {:app, "main", "tincture:local.app-dash"})
+               Frames.get(frames(view), {:app, "main", "t:local.app-dash"})
 
       render_click(view, "close_active_tincture", %{})
       assert %{id: ^id, state: :live, visible: true} = canvas(view)
@@ -890,14 +889,14 @@ defmodule PrismWeb.ShellCanvasTest do
       tincture!(ctx, "app-dash")
 
       two_canvases!(ctx, user, athanor, %{
-        "desk" => posture([app("tincture:local.app-dash", "full", 0, true)])
+        "desk" => posture([app("t:local.app-dash", "full", 0, true)])
       })
 
       view = shell!(conn)
 
       refute has_element?(view, ~s([data-canvas-place="canvas"][inert]))
 
-      canvas_verb!(view, canvas(view).id, :open, %{"ref" => "tincture:local.app-dash"})
+      canvas_verb!(view, canvas(view).id, :open, %{"ref" => "t:local.app-dash"})
 
       # Every canvas layer under the full frame.
       assert has_element?(view, ~s([data-canvas-place="canvas"][inert]))
@@ -927,11 +926,11 @@ defmodule PrismWeb.ShellCanvasTest do
       tincture!(ctx, "app-dash")
 
       two_canvases!(ctx, user, athanor, %{
-        "desk" => posture([app("tincture:local.app-dash", "full", 0, true)])
+        "desk" => posture([app("t:local.app-dash", "full", 0, true)])
       })
 
       view = shell!(conn)
-      canvas_verb!(view, canvas(view).id, :open, %{"ref" => "tincture:local.app-dash"})
+      canvas_verb!(view, canvas(view).id, :open, %{"ref" => "t:local.app-dash"})
       html = render(view)
 
       assert html =~ ~r/data-canvas-place="full".*role="toolbar" aria-label="Tincture controls"/s
@@ -962,14 +961,14 @@ defmodule PrismWeb.ShellCanvasTest do
       canvas!(ctx, "notes-canvas")
       versions!(ctx, "markets", %{working: "1.0.0"})
       versions!(ctx, "notes-canvas", %{working: "1.0.0"})
-      layout!(user, athanor, [entry("main", "tincture:local.markets")])
+      layout!(user, athanor, [entry("main", "t:local.markets")])
       view = shell!(conn)
       assert %{reference: %{name: "markets"}} = canvas(view)
 
       # Another person arranges their own layout, in their own athanor.
       other = test_user()
       theirs = Sanctum.Test.People.athanor!(other.user_id)
-      layout!(other, theirs, [entry("main", "tincture:local.notes-canvas")])
+      layout!(other, theirs, [entry("main", "t:local.notes-canvas")])
       _ = render(view)
       assert %{reference: %{name: "markets"}} = canvas(view)
 
@@ -980,7 +979,7 @@ defmodule PrismWeb.ShellCanvasTest do
 
       # The same person, from another session.
       old = canvas(view).id
-      layout!(user, athanor, [entry("main", "tincture:local.notes-canvas")])
+      layout!(user, athanor, [entry("main", "t:local.notes-canvas")])
       settle!(view, fn -> match?(%{reference: %{name: "notes-canvas"}}, canvas(view)) end)
 
       assert %{reference: %{name: "notes-canvas"}, state: :live} = canvas(view)
@@ -991,14 +990,14 @@ defmodule PrismWeb.ShellCanvasTest do
          %{conn: conn, ctx: ctx, user: user, athanor: athanor} do
       canvas!(ctx, "markets")
       versions!(ctx, "markets", %{working: "1.0.0"})
-      layout!(user, athanor, [entry("main", "tincture:local.markets")])
+      layout!(user, athanor, [entry("main", "t:local.markets")])
       view = shell!(conn)
       assert %{state: :live, reference: %{version: "1.0.0"}} = main = canvas(view)
 
       # A newer version installed after the shell listed its tinctures, and
       # a fresh canvas id on the same tincture in main's place.
       canvas!(ctx, "markets", "1.0.1")
-      layout!(user, athanor, [entry("fresh", "tincture:local.markets")])
+      layout!(user, athanor, [entry("fresh", "t:local.markets")])
 
       settle!(view, fn ->
         Frames.visible_canvas(frames(view)) == "fresh" and
@@ -1017,7 +1016,7 @@ defmodule PrismWeb.ShellCanvasTest do
     test "a version written during a validation is validated once that validation ends, before the working version opens",
          %{conn: conn, ctx: ctx, user: user, athanor: athanor} do
       canvas!(ctx, "markets", "1.1.0")
-      layout!(user, athanor, [entry("main", "tincture:local.markets")])
+      layout!(user, athanor, [entry("main", "t:local.markets")])
       view = shell!(conn)
       assert %{state: :live, reference: %{version: "1.1.0"}} = first = validation(view)
 
@@ -1047,7 +1046,7 @@ defmodule PrismWeb.ShellCanvasTest do
     test "a validation that ends with no newer version written opens the working version and starts no trial",
          %{conn: conn, ctx: ctx, user: user, athanor: athanor} do
       canvas!(ctx, "markets", "1.1.0")
-      layout!(user, athanor, [entry("main", "tincture:local.markets")])
+      layout!(user, athanor, [entry("main", "t:local.markets")])
       view = shell!(conn)
       assert %{state: :live, reference: %{version: "1.1.0"}} = first = validation(view)
 
@@ -1064,7 +1063,7 @@ defmodule PrismWeb.ShellCanvasTest do
       canvas!(ctx, "markets", "1.0.0")
       versions!(ctx, "markets", %{working: "1.0.0"})
       canvas!(ctx, "markets", "1.1.0")
-      layout!(user, athanor, [entry("main", "tincture:local.markets")])
+      layout!(user, athanor, [entry("main", "t:local.markets")])
       view = shell!(conn)
       assert %{reference: %{version: "1.1.0"}} = first = validation(view)
 
@@ -1084,7 +1083,7 @@ defmodule PrismWeb.ShellCanvasTest do
       canvas!(ctx, "markets", "1.0.0")
       versions!(ctx, "markets", %{working: "1.0.0"})
       canvas!(ctx, "markets", "1.1.0")
-      layout!(user, athanor, [entry("main", "tincture:local.markets")])
+      layout!(user, athanor, [entry("main", "t:local.markets")])
       view = shell!(conn)
       assert %{reference: %{version: "1.1.0"}} = first = validation(view)
 
@@ -1109,7 +1108,7 @@ defmodule PrismWeb.ShellCanvasTest do
         canvas!(ctx, "markets", "1.0.0")
         versions!(ctx, "markets", %{working: "1.0.0"})
         canvas!(ctx, "markets", "1.1.0")
-        layout!(user, athanor, [entry("main", "tincture:local.markets")])
+        layout!(user, athanor, [entry("main", "t:local.markets")])
         view = shell!(conn)
         assert %{reference: %{version: "1.1.0"}} = first = validation(view)
 
@@ -1147,7 +1146,7 @@ defmodule PrismWeb.ShellCanvasTest do
       canvas!(ctx, "markets", "1.0.0")
       versions!(ctx, "markets", %{working: "1.0.0"})
       canvas!(ctx, "markets", "1.1.0")
-      layout!(user, athanor, [entry("main", "tincture:local.markets")])
+      layout!(user, athanor, [entry("main", "t:local.markets")])
       view = shell!(conn)
       assert %{reference: %{version: "1.1.0"}} = first = validation(view)
 
@@ -1176,7 +1175,7 @@ defmodule PrismWeb.ShellCanvasTest do
          %{conn: conn, ctx: ctx, user: user, athanor: athanor} do
       canvas!(ctx, "markets")
       versions!(ctx, "markets", %{working: "1.0.0"})
-      layout!(user, athanor, [entry("main", "tincture:local.markets")])
+      layout!(user, athanor, [entry("main", "t:local.markets")])
       view = shell!(conn)
       assert %{state: :live} = canvas(view)
 
@@ -1185,8 +1184,8 @@ defmodule PrismWeb.ShellCanvasTest do
       canvas!(ctx, "notes-canvas")
 
       layout!(user, athanor, [
-        entry("main", "tincture:local.markets"),
-        entry("work", "tincture:local.notes-canvas")
+        entry("main", "t:local.markets"),
+        entry("work", "t:local.notes-canvas")
       ])
 
       settle!(view, fn -> Enum.any?(assigns(view).arrangement || [], &(&1.id == "work")) end)
@@ -1208,8 +1207,8 @@ defmodule PrismWeb.ShellCanvasTest do
       versions!(ctx, "markets", %{working: "1.0.0"})
 
       layout!(user, athanor, [
-        entry("main", "tincture:local.markets"),
-        entry("ghost", "tincture:local.no-canvas")
+        entry("main", "t:local.markets"),
+        entry("ghost", "t:local.no-canvas")
       ])
 
       view = shell!(conn)
@@ -1236,7 +1235,7 @@ defmodule PrismWeb.ShellCanvasTest do
          %{conn: conn, ctx: ctx, user: user, athanor: athanor} do
       canvas!(ctx, "markets")
       versions!(ctx, "markets", %{working: "1.0.0"})
-      layout!(user, athanor, [entry("main", "tincture:local.markets")])
+      layout!(user, athanor, [entry("main", "t:local.markets")])
       view = shell!(conn)
       assert %{state: :live} = canvas(view)
 
@@ -1245,8 +1244,8 @@ defmodule PrismWeb.ShellCanvasTest do
       tincture!(ctx, "plain-dash")
 
       layout!(user, athanor, [
-        entry("main", "tincture:local.markets"),
-        entry("work", "tincture:local.plain-dash")
+        entry("main", "t:local.markets"),
+        entry("work", "t:local.plain-dash")
       ])
 
       settle!(view, fn -> Enum.any?(assigns(view).arrangement || [], &(&1.id == "work")) end)
@@ -1261,13 +1260,13 @@ defmodule PrismWeb.ShellCanvasTest do
       canvas!(ctx, "markets")
       versions!(ctx, "markets", %{working: "1.0.0"})
       tincture!(ctx, "plain-dash")
-      layout!(user, athanor, [entry("main", "tincture:local.markets")])
+      layout!(user, athanor, [entry("main", "t:local.markets")])
       view = shell!(conn)
       assert %{state: :live} = canvas(view)
 
       layout!(user, athanor, [
-        entry("main", "tincture:local.markets"),
-        entry("work", "tincture:local.plain-dash")
+        entry("main", "t:local.markets"),
+        entry("work", "t:local.plain-dash")
       ])
 
       settle!(view, fn -> Enum.any?(assigns(view).arrangement || [], &(&1.id == "work")) end)
@@ -1282,7 +1281,7 @@ defmodule PrismWeb.ShellCanvasTest do
       canvas!(ctx, "markets")
       versions!(ctx, "markets", %{working: "1.0.0"})
       tincture!(ctx, "plain-dash")
-      layout!(user, athanor, [entry("main", "tincture:local.markets")])
+      layout!(user, athanor, [entry("main", "t:local.markets")])
       view = shell!(conn)
       assert %{state: :live} = canvas(view)
       assert Enum.any?(assigns(view).tinctures, &(&1.name == "plain-dash"))
@@ -1292,8 +1291,8 @@ defmodule PrismWeb.ShellCanvasTest do
       unlay!(ctx, "plain-dash")
 
       layout!(user, athanor, [
-        entry("main", "tincture:local.markets"),
-        entry("work", "tincture:local.plain-dash")
+        entry("main", "t:local.markets"),
+        entry("work", "t:local.plain-dash")
       ])
 
       settle!(view, fn -> Enum.any?(assigns(view).arrangement || [], &(&1.id == "work")) end)
@@ -1313,8 +1312,8 @@ defmodule PrismWeb.ShellCanvasTest do
       tincture!(ctx, "app-dash")
 
       layout!(user, athanor, [
-        entry("main", "tincture:local.markets"),
-        entry("work", "tincture:local.notes-canvas")
+        entry("main", "t:local.markets"),
+        entry("work", "t:local.notes-canvas")
       ])
 
       view = shell!(conn)
@@ -1349,8 +1348,8 @@ defmodule PrismWeb.ShellCanvasTest do
       tincture!(ctx, "app-dash")
 
       layout!(user, athanor, [
-        entry("main", "tincture:local.markets"),
-        entry("work", "tincture:local.notes-canvas")
+        entry("main", "t:local.markets"),
+        entry("work", "t:local.notes-canvas")
       ])
 
       view = shell!(conn)
@@ -1382,8 +1381,8 @@ defmodule PrismWeb.ShellCanvasTest do
       tincture!(ctx, "app-dash")
 
       layout!(user, athanor, [
-        entry("main", "tincture:local.markets"),
-        entry("work", "tincture:local.notes-canvas")
+        entry("main", "t:local.markets"),
+        entry("work", "t:local.notes-canvas")
       ])
 
       view = shell!(conn)
@@ -1413,8 +1412,8 @@ defmodule PrismWeb.ShellCanvasTest do
       tincture!(ctx, "plain-dash")
 
       layout!(user, athanor, [
-        entry("main", "tincture:local.markets"),
-        entry("work", "tincture:local.notes-canvas")
+        entry("main", "t:local.markets"),
+        entry("work", "t:local.notes-canvas")
       ])
 
       view = shell!(conn)
@@ -1442,7 +1441,7 @@ defmodule PrismWeb.ShellCanvasTest do
          %{conn: conn, ctx: ctx, user: user, athanor: athanor} do
       canvas!(ctx, "markets")
       versions!(ctx, "markets", %{working: "1.0.0"})
-      layout!(user, athanor, [entry("main", "tincture:local.markets")])
+      layout!(user, athanor, [entry("main", "t:local.markets")])
       view = shell!(conn)
       assert %{state: :live} = canvas(view)
 
@@ -1498,12 +1497,12 @@ defmodule PrismWeb.ShellCanvasTest do
       tincture!(ctx, "app-dash")
 
       two_canvases!(ctx, user, athanor, %{
-        "desk" => posture([app("tincture:local.app-dash", "window")])
+        "desk" => posture([app("t:local.app-dash", "window")])
       })
 
       view = shell!(conn)
       main = canvas(view)
-      column = Frames.get(frames(view), {:app, "main", "tincture:local.app-dash"})
+      column = Frames.get(frames(view), {:app, "main", "t:local.app-dash"})
       assert %{state: :live, visible: true} = column
 
       html = render(view)
@@ -1527,7 +1526,7 @@ defmodule PrismWeb.ShellCanvasTest do
       assert_push_event(view, "frame_state", %{frame: ^main_id, state: "frozen"})
 
       assert %{state: :frozen, visible: false} =
-               Frames.get(frames(view), {:app, "main", "tincture:local.app-dash"})
+               Frames.get(frames(view), {:app, "main", "t:local.app-dash"})
 
       # At the last canvas, next goes nowhere.
       render_hook(view, "switch_canvas", %{"direction" => "next"})
@@ -1583,7 +1582,7 @@ defmodule PrismWeb.ShellCanvasTest do
                canvas_stream(socket, 2, bearer, "runs.changes")
 
       before = dropped(view)
-      canvas_verb!(view, main.id, :open, %{"ref" => "tincture:local.app-dash"})
+      canvas_verb!(view, main.id, :open, %{"ref" => "t:local.app-dash"})
 
       canvas_verb!(view, main.id, :press, %{
         "binding" => "feed_01a09fee-2e4f-7a5b-9c6d-7e8f9a0b1c2d",
@@ -1591,7 +1590,7 @@ defmodule PrismWeb.ShellCanvasTest do
       })
 
       assert dropped(view) == before + 2
-      refute Enum.any?(opened(view), &match?(%{key: {:app, _, "tincture:local.app-dash"}}, &1))
+      refute Enum.any?(opened(view), &match?(%{key: {:app, _, "t:local.app-dash"}}, &1))
 
       # Shown again, its credential resumes and a new open reads again,
       # holding one subscription.
@@ -1757,7 +1756,7 @@ defmodule PrismWeb.ShellCanvasTest do
       )
 
       deadline_setting!(900)
-      Sanctum.Test.ConsentFixtures.grant_tincture!(ctx, "tincture:local.markets", 2)
+      Sanctum.Test.ConsentFixtures.grant_tincture!(ctx, "t:local.markets", 2)
       _ = frame_pushes(view, main_id)
       render_hook(view, "switch_canvas", %{"canvas" => "main"})
 
@@ -1809,8 +1808,8 @@ defmodule PrismWeb.ShellCanvasTest do
       versions!(ctx, "notes-canvas", %{working: "1.0.0"})
 
       layout!(user, athanor, [
-        entry("main", "tincture:local.markets"),
-        entry("work", "tincture:local.notes-canvas")
+        entry("main", "t:local.markets"),
+        entry("work", "t:local.notes-canvas")
       ])
 
       view = shell!(conn)
@@ -1841,14 +1840,14 @@ defmodule PrismWeb.ShellCanvasTest do
       canvas!(ctx, "markets")
       canvas!(ctx, "notes-canvas")
       versions!(ctx, "notes-canvas", %{working: "1.0.0"})
-      layout!(user, athanor, [entry("main", "tincture:local.markets")])
+      layout!(user, athanor, [entry("main", "t:local.markets")])
 
       view = shell!(conn)
       trial = validation(view)
       assert %{state: :live, reference: %{name: "markets"}} = trial
 
       # Given another tincture, the canvas opens as that tincture's versions say.
-      layout!(user, athanor, [entry("main", "tincture:local.notes-canvas")])
+      layout!(user, athanor, [entry("main", "t:local.notes-canvas")])
       settle!(view, fn -> match?(%{reference: %{name: "notes-canvas"}}, canvas(view)) end)
 
       assert validation(view) == nil
@@ -1857,15 +1856,15 @@ defmodule PrismWeb.ShellCanvasTest do
 
       # Given back, it is trialled anew; dropped, its trial goes the same way.
       layout!(user, athanor, [
-        entry("main", "tincture:local.markets"),
-        entry("work", "tincture:local.notes-canvas")
+        entry("main", "t:local.markets"),
+        entry("work", "t:local.notes-canvas")
       ])
 
       settle!(view, fn -> match?(%{state: :live}, validation(view)) end)
       again = validation(view)
       refute again.id == trial.id
 
-      layout!(user, athanor, [entry("work", "tincture:local.notes-canvas")])
+      layout!(user, athanor, [entry("work", "t:local.notes-canvas")])
       settle!(view, fn -> match?(%{state: :live}, canvas(view, "work")) end)
 
       assert validation(view) == nil
@@ -1883,7 +1882,7 @@ defmodule PrismWeb.ShellCanvasTest do
     end
 
     defp chooser(name, publisher \\ "local"),
-      do: ~s([id="chooser-tincture:#{publisher}.#{name}:1.0.0"])
+      do: ~s([id="chooser-t:#{publisher}.#{name}:1.0.0"])
 
     defp layout_tinctures(user, athanor) do
       {:ok, %{document: document}} = Compendium.Providers.Layout.read(person(user, athanor))
@@ -1911,8 +1910,8 @@ defmodule PrismWeb.ShellCanvasTest do
       wait_until(
         fn ->
           layout_tinctures(user, athanor) == [
-            {"main", "tincture:local.garden"},
-            {"work", "tincture:local.notes-canvas"}
+            {"main", "t:local.garden"},
+            {"work", "t:local.notes-canvas"}
           ]
         end,
         2_000,
@@ -1961,7 +1960,7 @@ defmodule PrismWeb.ShellCanvasTest do
       view |> element(chooser("garden", "alice") <> " button") |> render_click()
 
       wait_until(
-        fn -> {"main", "tincture:alice.garden"} in layout_tinctures(user, athanor) end,
+        fn -> {"main", "t:alice.garden"} in layout_tinctures(user, athanor) end,
         2_000,
         "alice's garden to be written"
       )
@@ -1970,7 +1969,7 @@ defmodule PrismWeb.ShellCanvasTest do
       view |> element(chooser("garden") <> " button") |> render_click()
 
       wait_until(
-        fn -> {"main", "tincture:local.garden"} in layout_tinctures(user, athanor) end,
+        fn -> {"main", "t:local.garden"} in layout_tinctures(user, athanor) end,
         2_000,
         "the local garden to be written"
       )
@@ -1994,7 +1993,7 @@ defmodule PrismWeb.ShellCanvasTest do
           %{
             id: "prof_#{String.replace(name, "-", "_")}",
             kind: :owner,
-            source_ref: "tincture:local.#{name}",
+            source_ref: "t:local.#{name}",
             label: "owner",
             status: status
           },
@@ -2006,8 +2005,8 @@ defmodule PrismWeb.ShellCanvasTest do
             invoke_mode: :open_inert,
             shape_digest: :live,
             commit_digest: "sha256:commit",
-            resolved_policy: Sanctum.Test.ConsentFixtures.empty_policy("tincture:local.#{name}"),
-            activation: %{"tincture:local.#{name}" => "sha256:act"}
+            resolved_policy: Sanctum.Test.ConsentFixtures.empty_policy("t:local.#{name}"),
+            activation: %{"t:local.#{name}" => "sha256:act"}
           }
         )
     end
@@ -2025,7 +2024,7 @@ defmodule PrismWeb.ShellCanvasTest do
         granted: false
       )
 
-      layout!(user, athanor, [entry("main", "tincture:local.markets")])
+      layout!(user, athanor, [entry("main", "t:local.markets")])
       view = shell!(conn)
 
       # The grant names 1.0.0's streams: 1.0.1's trial opens nothing and
@@ -2059,14 +2058,14 @@ defmodule PrismWeb.ShellCanvasTest do
         granted: false
       )
 
-      layout!(user, athanor, [entry("main", "tincture:local.markets")])
+      layout!(user, athanor, [entry("main", "t:local.markets")])
       view = shell!(conn)
 
       # 1.0.1's trial asks for 1.0.1's grant; granted, it is trialled, and
       # it fails.
       settle!(view, fn -> assigns(view).grant_prompts != %{} end)
       assert render(view) =~ "Grant markets"
-      assert render(view) =~ "tincture:local.markets:1.0.1"
+      assert render(view) =~ "t:local.markets:1.0.1"
 
       view
       |> element(~s(#system-layer-desktop-dialog button[phx-click="confirm"]))
@@ -2082,7 +2081,7 @@ defmodule PrismWeb.ShellCanvasTest do
       assert validation(view) == nil
       assert %{working: "1.0.0", failed: %{version: "1.0.1"}} = versions(ctx, "markets")
       assert render(view) =~ "Grant markets"
-      assert render(view) =~ "tincture:local.markets:1.0.0"
+      assert render(view) =~ "t:local.markets:1.0.0"
 
       view
       |> element(~s(#system-layer-desktop-dialog button[phx-click="confirm"]))
@@ -2100,7 +2099,7 @@ defmodule PrismWeb.ShellCanvasTest do
 
       layout!(user, athanor, [])
       settle!(view, fn -> canvas(view) == nil end)
-      layout!(user, athanor, [entry("main", "tincture:local.markets")])
+      layout!(user, athanor, [entry("main", "t:local.markets")])
       settle!(view, fn -> match?(%{state: :live}, canvas(view)) end)
       assert %{reference: %{version: "1.0.0"}} = canvas(view)
       assert assigns(view).grant_prompts == %{}
@@ -2111,7 +2110,7 @@ defmodule PrismWeb.ShellCanvasTest do
          %{conn: conn, ctx: ctx, user: user, athanor: athanor} do
       canvas!(ctx, "markets")
       owner_head!(ctx, :needs_consent)
-      layout!(user, athanor, [entry("main", "tincture:local.markets")])
+      layout!(user, athanor, [entry("main", "t:local.markets")])
 
       view = shell!(conn)
 
@@ -2141,7 +2140,7 @@ defmodule PrismWeb.ShellCanvasTest do
       # the canvas is validated again under the grant now held.
       layout!(user, athanor, [])
       settle!(view, fn -> canvas(view) == nil end)
-      layout!(user, athanor, [entry("main", "tincture:local.markets")])
+      layout!(user, athanor, [entry("main", "t:local.markets")])
       settle!(view, fn -> assigns(view).grant_prompts != %{} end)
       assert validation(view) == nil
 
@@ -2165,8 +2164,8 @@ defmodule PrismWeb.ShellCanvasTest do
         versions!(ctx, "notes-canvas", %{working: "1.0.0"})
 
         layout!(user, athanor, [
-          entry("main", "tincture:local.markets"),
-          entry("work", "tincture:local.notes-canvas")
+          entry("main", "t:local.markets"),
+          entry("work", "t:local.notes-canvas")
         ])
 
         # The grant waits for the person: before the trial opens, so its
@@ -2195,8 +2194,8 @@ defmodule PrismWeb.ShellCanvasTest do
         owner_head!(ctx, :active)
 
         layout!(user, athanor, [
-          entry("main", "tincture:local.markets"),
-          entry("work", "tincture:local.notes-canvas")
+          entry("main", "t:local.markets"),
+          entry("work", "t:local.notes-canvas")
         ])
 
         settle!(view, fn -> match?(%{state: :live}, validation(view)) end)
@@ -2234,8 +2233,8 @@ defmodule PrismWeb.ShellCanvasTest do
       versions!(ctx, "notes-canvas", %{working: "1.0.0"})
 
       layout!(user, athanor, [
-        entry("main", "tincture:local.markets"),
-        entry("work", "tincture:local.notes-canvas")
+        entry("main", "t:local.markets"),
+        entry("work", "t:local.notes-canvas")
       ])
 
       slot = claimant!()
@@ -2252,8 +2251,8 @@ defmodule PrismWeb.ShellCanvasTest do
       owner_head!(ctx, :active)
 
       layout!(user, athanor, [
-        entry("main", "tincture:local.markets"),
-        entry("work", "tincture:local.notes-canvas")
+        entry("main", "t:local.markets"),
+        entry("work", "t:local.notes-canvas")
       ])
 
       settle!(view, fn -> match?(%{state: :live}, validation(view)) end)
@@ -2309,7 +2308,7 @@ defmodule PrismWeb.ShellCanvasTest do
       canvas!(ctx, "markets")
       versions!(ctx, "markets", %{working: "1.0.0"})
       owner_head!(ctx, :needs_consent)
-      layout!(user, athanor, [entry("main", "tincture:local.markets")])
+      layout!(user, athanor, [entry("main", "t:local.markets")])
 
       view = shell!(conn)
 
@@ -2328,7 +2327,7 @@ defmodule PrismWeb.ShellCanvasTest do
       # A layout change while the prompt is open decides the canvas again,
       # refused again, and asks nothing more: the open prompt stands.
       first_id = first.id
-      layout!(user, athanor, [entry("main", "tincture:local.markets")])
+      layout!(user, athanor, [entry("main", "t:local.markets")])
 
       settle!(view, fn ->
         case canvas(view) do
@@ -2351,7 +2350,7 @@ defmodule PrismWeb.ShellCanvasTest do
       assert assigns(view).fallbacks == %{}
 
       # A layout change decides the canvas again: refused, it asks once more.
-      layout!(user, athanor, [entry("main", "tincture:local.markets")])
+      layout!(user, athanor, [entry("main", "t:local.markets")])
       settle!(view, fn -> assigns(view).grant_prompts != %{} end)
 
       assert %{state: :refused, refusal: :ungranted} = again = canvas(view)
@@ -2373,8 +2372,8 @@ defmodule PrismWeb.ShellCanvasTest do
       owner_head!(ctx, :needs_consent)
 
       layout!(user, athanor, [
-        entry("main", "tincture:local.markets"),
-        entry("work", "tincture:local.notes-canvas")
+        entry("main", "t:local.markets"),
+        entry("work", "t:local.notes-canvas")
       ])
 
       view = shell!(conn)
@@ -2414,7 +2413,7 @@ defmodule PrismWeb.ShellCanvasTest do
       canvas!(ctx, "markets")
       versions!(ctx, "markets", %{working: "1.0.0"})
       owner_head!(ctx, :needs_consent)
-      layout!(user, athanor, [entry("main", "tincture:local.markets")])
+      layout!(user, athanor, [entry("main", "t:local.markets")])
 
       view = shell!(conn)
       assert %{state: :refused, refusal: :ungranted} = first = canvas(view)
@@ -2423,7 +2422,7 @@ defmodule PrismWeb.ShellCanvasTest do
                Map.to_list(assigns(view).grant_prompts)
 
       first_id = first.id
-      layout!(user, athanor, [entry("main", "tincture:local.markets")])
+      layout!(user, athanor, [entry("main", "t:local.markets")])
 
       settle!(view, fn ->
         case canvas(view) do
@@ -2451,7 +2450,7 @@ defmodule PrismWeb.ShellCanvasTest do
       canvas!(ctx, "markets")
       versions!(ctx, "markets", %{working: "1.0.0"})
       owner_head!(ctx, :needs_consent)
-      layout!(user, athanor, [entry("main", "tincture:local.markets")])
+      layout!(user, athanor, [entry("main", "t:local.markets")])
 
       view = shell!(conn)
       assert %{state: :refused, refusal: :ungranted} = refused = canvas(view)
@@ -2477,7 +2476,7 @@ defmodule PrismWeb.ShellCanvasTest do
       versions!(ctx, "notes-canvas", %{working: "1.0.0"})
       owner_head!(ctx, "markets", :needs_consent)
       owner_head!(ctx, "notes-canvas", :needs_consent)
-      layout!(user, athanor, [entry("main", "tincture:local.markets")])
+      layout!(user, athanor, [entry("main", "t:local.markets")])
 
       view = shell!(conn)
       assert %{state: :refused, refusal: :ungranted, reference: %{name: "markets"}} = canvas(view)
@@ -2487,7 +2486,7 @@ defmodule PrismWeb.ShellCanvasTest do
 
       assert render(view) =~ "Grant markets"
 
-      layout!(user, athanor, [entry("main", "tincture:local.notes-canvas")])
+      layout!(user, athanor, [entry("main", "t:local.notes-canvas")])
       settle!(view, fn -> match?(%{reference: %{name: "notes-canvas"}}, canvas(view)) end)
 
       assert %{state: :refused, refusal: :ungranted} = refused = canvas(view)
@@ -2523,7 +2522,7 @@ defmodule PrismWeb.ShellCanvasTest do
       versions!(ctx, "markets", %{working: "1.0.0"})
       versions!(ctx, "notes-canvas", %{working: "1.0.0"})
       owner_head!(ctx, "markets", :needs_consent)
-      layout!(user, athanor, [entry("main", "tincture:local.markets")])
+      layout!(user, athanor, [entry("main", "t:local.markets")])
 
       view = shell!(conn)
       assert %{state: :refused, reference: %{name: "markets"}} = canvas(view)
@@ -2531,7 +2530,7 @@ defmodule PrismWeb.ShellCanvasTest do
       assert [{markets, {{:activation, "main"}, "iframe_markets"}}] =
                Map.to_list(assigns(view).grant_prompts)
 
-      layout!(user, athanor, [entry("main", "tincture:local.notes-canvas")])
+      layout!(user, athanor, [entry("main", "t:local.notes-canvas")])
       settle!(view, fn -> match?(%{reference: %{name: "notes-canvas"}}, canvas(view)) end)
 
       assert %{state: :live} = canvas(view)
@@ -2565,7 +2564,7 @@ defmodule PrismWeb.ShellCanvasTest do
             render_hook(view, "switch_canvas", %{"canvas" => "work"})
 
           "the layout dropping it" ->
-            layout!(user, athanor, [entry("work", "tincture:local.notes-canvas")])
+            layout!(user, athanor, [entry("work", "t:local.notes-canvas")])
             settle!(view, fn -> Frames.visible_canvas(frames(view)) == "work" end)
         end
 
@@ -2583,8 +2582,8 @@ defmodule PrismWeb.ShellCanvasTest do
 
           "the layout dropping it" ->
             layout!(user, athanor, [
-              entry("main", "tincture:local.markets"),
-              entry("work", "tincture:local.notes-canvas")
+              entry("main", "t:local.markets"),
+              entry("work", "t:local.notes-canvas")
             ])
 
             settle!(view, fn -> Enum.any?(assigns(view).arrangement, &(&1.id == "main")) end)
@@ -2610,8 +2609,8 @@ defmodule PrismWeb.ShellCanvasTest do
       two_canvases!(ctx, user, athanor, %{
         "desk" =>
           posture([
-            app("tincture:local.full-dash", "full", 0, true),
-            app("tincture:local.clock", "window", 1, true)
+            app("t:local.full-dash", "full", 0, true),
+            app("t:local.clock", "window", 1, true)
           ]),
         "hand" => posture([])
       })
@@ -2625,34 +2624,34 @@ defmodule PrismWeb.ShellCanvasTest do
       id = canvas(view).id
 
       # A minimised app is placed but not opened with the canvas.
-      assert Frames.get(frames(view), {:app, "main", "tincture:local.clock"}) == nil
-      assert Frames.get(frames(view), {:app, "main", "tincture:local.full-dash"}) == nil
+      assert Frames.get(frames(view), {:app, "main", "t:local.clock"}) == nil
+      assert Frames.get(frames(view), {:app, "main", "t:local.full-dash"}) == nil
 
-      canvas_verb!(view, id, :open, %{"ref" => "tincture:local.full-dash"})
+      canvas_verb!(view, id, :open, %{"ref" => "t:local.full-dash"})
 
       assert %{placement: :full, visible: true, state: :live} =
-               Frames.get(frames(view), {:app, "main", "tincture:local.full-dash"})
+               Frames.get(frames(view), {:app, "main", "t:local.full-dash"})
 
       # Closing it closes the app on the layout too.
       render_click(view, "close_active_tincture", %{})
-      assert Frames.get(frames(view), {:app, "main", "tincture:local.full-dash"}) == nil
+      assert Frames.get(frames(view), {:app, "main", "t:local.full-dash"}) == nil
 
-      canvas_verb!(view, id, :open, %{"ref" => "tincture:local.loose-dash"})
-      canvas_verb!(view, id, :open, %{"ref" => "tincture:local.column-dash"})
+      canvas_verb!(view, id, :open, %{"ref" => "t:local.loose-dash"})
+      canvas_verb!(view, id, :open, %{"ref" => "t:local.column-dash"})
 
       assert %{placement: {:window, loose}, visible: true} =
-               Frames.get(frames(view), {:app, "main", "tincture:local.loose-dash"})
+               Frames.get(frames(view), {:app, "main", "t:local.loose-dash"})
 
       assert %{placement: {:window, column}, visible: true} =
-               Frames.get(frames(view), {:app, "main", "tincture:local.column-dash"})
+               Frames.get(frames(view), {:app, "main", "t:local.column-dash"})
 
       assert column.x > loose.x
 
       # The minimised window, asked for, comes back where it stood.
-      canvas_verb!(view, id, :open, %{"ref" => "tincture:local.clock"})
+      canvas_verb!(view, id, :open, %{"ref" => "t:local.clock"})
 
       assert %{placement: {:window, %{x: 1000, y: 1000}}, visible: true} =
-               Frames.get(frames(view), {:app, "main", "tincture:local.clock"})
+               Frames.get(frames(view), {:app, "main", "t:local.clock"})
 
       # Every open is the person's, written once the gestures settle.
       send(view.pid, :write_layout)
@@ -2662,9 +2661,9 @@ defmodule PrismWeb.ShellCanvasTest do
                Compendium.layout(person_of(view), "desk")
 
       assert Enum.map(main.apps, &{&1.tincture, &1.minimised}) == [
-               {"tincture:local.loose-dash", false},
-               {"tincture:local.column-dash", false},
-               {"tincture:local.clock", false}
+               {"t:local.loose-dash", false},
+               {"t:local.column-dash", false},
+               {"t:local.clock", false}
              ]
 
       assert dropped(view) == 0
@@ -2675,10 +2674,10 @@ defmodule PrismWeb.ShellCanvasTest do
       view |> element("#canvas-hook") |> render_hook("posture", %{"posture" => "hand"})
       settle!(view, fn -> assigns(view).posture == "hand" end)
 
-      canvas_verb!(view, canvas(view).id, :open, %{"ref" => "tincture:local.loose-dash"})
+      canvas_verb!(view, canvas(view).id, :open, %{"ref" => "t:local.loose-dash"})
 
       assert %{placement: :full, visible: true} =
-               Frames.get(frames(view), {:app, "main", "tincture:local.loose-dash"})
+               Frames.get(frames(view), {:app, "main", "t:local.loose-dash"})
     end
 
     test "an open with an extra key, of an unlisted tincture or a canvas, or from a hidden canvas, is dropped",
@@ -2693,18 +2692,18 @@ defmodule PrismWeb.ShellCanvasTest do
           "v" => 1,
           "verb" => "open",
           "frame" => main,
-          "args" => %{"ref" => "tincture:local.loose-dash", "place" => "full"}
+          "args" => %{"ref" => "t:local.loose-dash", "place" => "full"}
         }
       })
 
-      canvas_verb!(view, main, :open, %{"ref" => "tincture:local.nobody"})
-      canvas_verb!(view, main, :open, %{"ref" => "tincture:local.notes-canvas"})
+      canvas_verb!(view, main, :open, %{"ref" => "t:local.nobody"})
+      canvas_verb!(view, main, :open, %{"ref" => "t:local.notes-canvas"})
 
       render_hook(view, "switch_canvas", %{"canvas" => "work"})
-      canvas_verb!(view, main, :open, %{"ref" => "tincture:local.loose-dash"})
+      canvas_verb!(view, main, :open, %{"ref" => "t:local.loose-dash"})
 
       assert dropped(view) == 4
-      refute Enum.any?(opened(view), &match?(%{key: {:app, _, "tincture:local.loose-dash"}}, &1))
+      refute Enum.any?(opened(view), &match?(%{key: {:app, _, "t:local.loose-dash"}}, &1))
     end
 
     test "every open is answered under its call: opened, refused for a tincture not listed, cancelled for an input already honoured",
@@ -2712,10 +2711,10 @@ defmodule PrismWeb.ShellCanvasTest do
       view = shell!(conn)
       main = canvas(view).id
 
-      canvas_verb!(view, main, :open, %{"ref" => "tincture:local.loose-dash", "call" => 41})
+      canvas_verb!(view, main, :open, %{"ref" => "t:local.loose-dash", "call" => 41})
       assert answer!(view, main, "opened") == %{"call" => 41, "outcome" => "opened"}
 
-      canvas_verb!(view, main, :open, %{"ref" => "tincture:local.nobody", "call" => 42})
+      canvas_verb!(view, main, :open, %{"ref" => "t:local.nobody", "call" => 42})
 
       assert answer!(view, main, "opened") ==
                %{"call" => 42, "outcome" => "refused", "reason" => "not_found"}
@@ -2733,9 +2732,9 @@ defmodule PrismWeb.ShellCanvasTest do
         })
       end
 
-      open.("tincture:local.column-dash", 43)
+      open.("t:local.column-dash", 43)
       assert answer!(view, main, "opened") == %{"call" => 43, "outcome" => "opened"}
-      open.("tincture:local.full-dash", 44)
+      open.("t:local.full-dash", 44)
       assert answer!(view, main, "opened") == %{"call" => 44, "outcome" => "cancelled"}
     end
 
@@ -2764,7 +2763,7 @@ defmodule PrismWeb.ShellCanvasTest do
         "frame" => main,
         "message" =>
           Prima.TinctureWire.shell_message(:open, "frm_another_frame", %{
-            "ref" => "tincture:local.loose-dash"
+            "ref" => "t:local.loose-dash"
           })
       })
 
@@ -2775,7 +2774,7 @@ defmodule PrismWeb.ShellCanvasTest do
       assert dropped(view) == 3
       assert %{state: :live} = canvas(view)
       assert assigns(view).fallbacks == %{}
-      refute Enum.any?(opened(view), &match?(%{key: {:app, _, "tincture:local.loose-dash"}}, &1))
+      refute Enum.any?(opened(view), &match?(%{key: {:app, _, "t:local.loose-dash"}}, &1))
     end
   end
 
@@ -2882,25 +2881,29 @@ defmodule PrismWeb.ShellCanvasTest do
   end
 
   describe "a canvas's grant" do
-    # A catalyst installed in the athanor, which no frame opens, with no
+    # A reagent installed in the athanor, which no frame opens, with no
     # grant of the person's yet, and `manifest`'s declarations. Answers its
     # versionless reference.
-    defp catalyst!(ctx, manifest \\ %{}) do
+    defp reagent!(ctx, manifest \\ %{}) do
       name = "canvas-grant-#{System.unique_integer([:positive])}"
 
       {:ok, _} =
-        Compendium.Registry.publish_bytes(ctx, Cyfr.Test.Guests.wasm(:catalyst), %{
-          name: name,
-          version: "0.1.0",
-          type: "catalyst",
-          description: "A component a canvas asks a grant for",
-          manifest: Jason.encode!(manifest)
-        })
+        Compendium.Registry.publish_bytes(
+          ctx,
+          Cyfr.Test.Guests.wasm(:reagent),
+          %{
+            name: name,
+            version: "0.1.0",
+            description: "A reagent a canvas asks a grant for",
+            manifest: Jason.encode!(manifest)
+          },
+          unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+        )
 
-      "catalyst:local.#{name}"
+      "r:local.#{name}"
     end
 
-    # A connection the catalyst needs, which a grant binds to an entry.
+    # A connection the reagent needs, which a grant binds to an entry.
     @needs_account %{
       "needs" => %{
         "api_key" => %{
@@ -2921,12 +2924,12 @@ defmodule PrismWeb.ShellCanvasTest do
 
     setup %{ctx: ctx, user: user, athanor: athanor} do
       two_canvases!(ctx, user, athanor, %{"desk" => posture([]), "hand" => posture([])})
-      {:ok, catalyst: catalyst!(ctx)}
+      {:ok, reagent: reagent!(ctx)}
     end
 
     test "a grant whose account binding has passed its until is offered again from the canvas, to renew it",
          %{conn: conn, ctx: ctx} do
-      catalyst = catalyst!(ctx, @needs_account)
+      reagent = reagent!(ctx, @needs_account)
       view = shell!(conn)
       person = person_of(view)
 
@@ -2942,7 +2945,7 @@ defmodule PrismWeb.ShellCanvasTest do
       ahead = DateTime.utc_now() |> DateTime.add(3600) |> DateTime.truncate(:second)
 
       decisions = %{
-        ref: catalyst,
+        ref: reagent,
         bindings: [
           %{
             need: "api_key",
@@ -2952,7 +2955,7 @@ defmodule PrismWeb.ShellCanvasTest do
         ]
       }
 
-      {:ok, plan} = Sanctum.Consent.Plan.plan(person, %{ref: catalyst})
+      {:ok, plan} = Sanctum.Consent.Plan.plan(person, %{ref: reagent})
       {:ok, preview} = Sanctum.Consent.Commit.preview(person, decisions)
 
       {:ok, _} =
@@ -2964,7 +2967,7 @@ defmodule PrismWeb.ShellCanvasTest do
           expected_consent_revision: plan.expected_consent_revision
         })
 
-      {:ok, [profile]} = Sanctum.Consent.profiles(person, catalyst)
+      {:ok, [profile]} = Sanctum.Consent.profiles(person, reagent)
       {:ok, head} = Sanctum.Consent.head_consent(person, profile.id)
       [binding] = head.vault_refs
       resource = %{binding_key: binding.binding_key}
@@ -2985,17 +2988,17 @@ defmodule PrismWeb.ShellCanvasTest do
       assert {:error, :grant_expired} = Sanctum.Attach.lifetime(person, resource, use)
 
       assert {:ok, %{consent: %{ready: false}}} =
-               Compendium.Component.setup_plan(person, catalyst)
+               Compendium.Component.setup_plan(person, reagent)
 
-      canvas_verb!(view, canvas(view).id, :grant, %{"ref" => catalyst})
+      canvas_verb!(view, canvas(view).id, :grant, %{"ref" => reagent})
       assert has_element?(view, ~s(#system-layer-desktop-dialog [data-kind="grant"]))
       assert dropped(view) == 0
     end
 
     test "confirmed, the grant is made and no frame opens, even after a switch of canvas",
-         %{conn: conn, catalyst: catalyst} do
+         %{conn: conn, reagent: reagent} do
       view = shell!(conn)
-      canvas_verb!(view, canvas(view).id, :grant, %{"ref" => catalyst})
+      canvas_verb!(view, canvas(view).id, :grant, %{"ref" => reagent})
       render_hook(view, "switch_canvas", %{"canvas" => "work"})
       before = Enum.map(opened(view), & &1.id)
 
@@ -3008,17 +3011,17 @@ defmodule PrismWeb.ShellCanvasTest do
       assert Enum.map(opened(view), & &1.id) == before
 
       assert {:ok, %{consent: %{ready: true}}} =
-               Compendium.Component.setup_plan(person_of(view), catalyst)
+               Compendium.Component.setup_plan(person_of(view), reagent)
 
       assert dropped(view) == 0
     end
 
-    test "a validation frame's grant is dropped", %{conn: conn, ctx: ctx, catalyst: catalyst} do
+    test "a validation frame's grant is dropped", %{conn: conn, ctx: ctx, reagent: reagent} do
       canvas!(ctx, "markets", "1.0.1")
       view = shell!(conn)
       assert trial = validation(view)
 
-      canvas_verb!(view, trial.id, :grant, %{"ref" => catalyst})
+      canvas_verb!(view, trial.id, :grant, %{"ref" => reagent})
 
       assert assigns(view).grant_prompts == %{}
       assert dropped(view) == 1
@@ -3026,11 +3029,11 @@ defmodule PrismWeb.ShellCanvasTest do
     end
 
     test "a canvas frozen under a full app cannot ask for a grant",
-         %{conn: conn, ctx: ctx, user: user, athanor: athanor, catalyst: catalyst} do
+         %{conn: conn, ctx: ctx, user: user, athanor: athanor, reagent: reagent} do
       view = hidden_canvas!(conn, ctx, user, athanor, :full_frame)
       assert %{state: :frozen} = main = canvas(view)
 
-      canvas_verb!(view, main.id, :grant, %{"ref" => catalyst})
+      canvas_verb!(view, main.id, :grant, %{"ref" => reagent})
 
       assert assigns(view).grant_prompts == %{}
       assert dropped(view) == 1
@@ -3043,11 +3046,11 @@ defmodule PrismWeb.ShellCanvasTest do
       view = shell!(conn)
       main = canvas(view).id
 
-      canvas_verb!(view, main, :open, %{"ref" => "tincture:local.grant-app"})
+      canvas_verb!(view, main, :open, %{"ref" => "t:local.grant-app"})
       assert map_size(assigns(view).grant_prompts) == 1
       assert has_element?(view, ~s(#system-layer-desktop-dialog [data-kind="grant"]))
 
-      canvas_verb!(view, main, :grant, %{"ref" => "tincture:local.grant-app"})
+      canvas_verb!(view, main, :grant, %{"ref" => "t:local.grant-app"})
       assert map_size(assigns(view).grant_prompts) == 1
       assert dropped(view) == 1
 
@@ -3056,19 +3059,19 @@ defmodule PrismWeb.ShellCanvasTest do
       refute has_element?(view, ~s(#system-layer-desktop-dialog [data-kind="grant"]))
     end
 
-    test "for an installed catalyst with no frame, the system layer offers the grant, and its outcome opens no frame",
-         %{conn: conn, catalyst: catalyst} do
+    test "for an installed reagent with no frame, the system layer offers the grant, and its outcome opens no frame",
+         %{conn: conn, reagent: reagent} do
       view = shell!(conn)
       main = canvas(view).id
       before = Enum.map(opened(view), & &1.id)
 
-      canvas_verb!(view, main, :grant, %{"ref" => catalyst})
+      canvas_verb!(view, main, :grant, %{"ref" => reagent})
 
-      assert [{_prompt, {{:component, ^catalyst}, nil}}] =
+      assert [{_prompt, {{:component, ^reagent}, nil}}] =
                Map.to_list(assigns(view).grant_prompts)
 
       assert has_element?(view, ~s(#system-layer-desktop-dialog [data-kind="grant"]))
-      assert render(view) =~ catalyst
+      assert render(view) =~ reagent
       assert dropped(view) == 0
 
       # Dismissed, nothing opens and the canvas stays live; asked again at
@@ -3078,9 +3081,9 @@ defmodule PrismWeb.ShellCanvasTest do
       assert Enum.map(opened(view), & &1.id) == before
       assert %{state: :live} = canvas(view)
 
-      canvas_verb!(view, main, :grant, %{"ref" => catalyst <> ":0.1.0"})
+      canvas_verb!(view, main, :grant, %{"ref" => reagent <> ":0.1.0"})
 
-      assert [{_prompt, {{:component, ^catalyst}, nil}}] =
+      assert [{_prompt, {{:component, ^reagent}, nil}}] =
                Map.to_list(assigns(view).grant_prompts)
 
       assert dropped(view) == 0
@@ -3088,31 +3091,31 @@ defmodule PrismWeb.ShellCanvasTest do
 
     test "asked again while its offer is open, nothing more is offered", %{
       conn: conn,
-      catalyst: catalyst
+      reagent: reagent
     } do
       view = shell!(conn)
       main = canvas(view).id
 
-      canvas_verb!(view, main, :grant, %{"ref" => catalyst})
-      canvas_verb!(view, main, :grant, %{"ref" => catalyst <> ":0.1.0"})
+      canvas_verb!(view, main, :grant, %{"ref" => reagent})
+      canvas_verb!(view, main, :grant, %{"ref" => reagent <> ":0.1.0"})
 
       assert map_size(assigns(view).grant_prompts) == 1
       assert dropped(view) == 1
     end
 
     test "a reference that names nothing installed, or a component granted with nothing its grant needs missing, is dropped and offers nothing",
-         %{conn: conn, catalyst: catalyst} do
+         %{conn: conn, reagent: reagent} do
       view = shell!(conn)
       main = canvas(view).id
 
-      canvas_verb!(view, main, :grant, %{"ref" => "catalyst:local.nobody"})
-      canvas_verb!(view, main, :grant, %{"ref" => catalyst <> ":9.9.9"})
+      canvas_verb!(view, main, :grant, %{"ref" => "reagent:local.nobody"})
+      canvas_verb!(view, main, :grant, %{"ref" => reagent <> ":9.9.9"})
 
       # Granted through the walk, and needing nothing more: its setup plan
       # reads ready, as its run stands on the grant.
       person = person_of(view)
-      decisions = %{ref: catalyst}
-      {:ok, plan} = Sanctum.Consent.Plan.plan(person, %{ref: catalyst})
+      decisions = %{ref: reagent}
+      {:ok, plan} = Sanctum.Consent.Plan.plan(person, %{ref: reagent})
       {:ok, preview} = Sanctum.Consent.Commit.preview(person, decisions)
 
       {:ok, _} =
@@ -3124,10 +3127,10 @@ defmodule PrismWeb.ShellCanvasTest do
           expected_consent_revision: plan.expected_consent_revision
         })
 
-      assert {:ok, %{consent: %{ready: true}}} = Compendium.Component.setup_plan(person, catalyst)
-      assert {:ok, _authority} = Opus.Admission.authority_for(person, :default, catalyst)
+      assert {:ok, %{consent: %{ready: true}}} = Compendium.Component.setup_plan(person, reagent)
+      assert {:ok, _authority} = Opus.Admission.authority_for(person, :default, reagent)
 
-      canvas_verb!(view, main, :grant, %{"ref" => catalyst})
+      canvas_verb!(view, main, :grant, %{"ref" => reagent})
 
       assert assigns(view).grant_prompts == %{}
       refute has_element?(view, ~s(#system-layer-desktop-dialog [data-kind="grant"]))
@@ -3136,18 +3139,18 @@ defmodule PrismWeb.ShellCanvasTest do
 
     test "a component granted with the account it needs missing is offered again, the sheet asking for the account",
          %{conn: conn, ctx: ctx} do
-      catalyst = catalyst!(ctx, @needs_account)
-      _profile = Sanctum.Test.ConsentFixtures.bindable_profile(ctx, catalyst)
+      reagent = reagent!(ctx, @needs_account)
+      _profile = Sanctum.Test.ConsentFixtures.bindable_profile(ctx, reagent)
 
       view = shell!(conn)
 
       # Granted, its connection unbound: its setup plan does not read ready.
       assert {:ok, %{consent: %{ready: false}}} =
-               Compendium.Component.setup_plan(person_of(view), catalyst)
+               Compendium.Component.setup_plan(person_of(view), reagent)
 
-      canvas_verb!(view, canvas(view).id, :grant, %{"ref" => catalyst})
+      canvas_verb!(view, canvas(view).id, :grant, %{"ref" => reagent})
 
-      assert [{_prompt, {{:component, ^catalyst}, nil}}] =
+      assert [{_prompt, {{:component, ^reagent}, nil}}] =
                Map.to_list(assigns(view).grant_prompts)
 
       assert has_element?(view, ~s(#system-layer-desktop-dialog [data-kind="grant"]))
@@ -3155,12 +3158,12 @@ defmodule PrismWeb.ShellCanvasTest do
       assert dropped(view) == 0
     end
 
-    test "from a canvas the glass does not show, it is dropped", %{conn: conn, catalyst: catalyst} do
+    test "from a canvas the glass does not show, it is dropped", %{conn: conn, reagent: reagent} do
       view = shell!(conn)
       main = canvas(view).id
 
       render_hook(view, "switch_canvas", %{"canvas" => "work"})
-      canvas_verb!(view, main, :grant, %{"ref" => catalyst})
+      canvas_verb!(view, main, :grant, %{"ref" => reagent})
 
       assert assigns(view).grant_prompts == %{}
       assert dropped(view) == 1
@@ -3174,8 +3177,8 @@ defmodule PrismWeb.ShellCanvasTest do
         Prima.Feed.Binding.validate(%{
           "name" => name,
           "label" => "A feed",
-          "reference" => "catalyst:local.markets",
-          "operation" => "quote",
+          "reference" => "r:local.markets",
+          "function" => "quote",
           "args" => %{},
           "interval_minutes" => 5,
           "result_shape" => %{"type" => "json"},
@@ -3185,7 +3188,7 @@ defmodule PrismWeb.ShellCanvasTest do
       {:ok, row} =
         Arca.CronSchedule.create_feed(Sanctum.Context.actor(ctx), %{
           binding: binding,
-          resolved_reference: "catalyst:local.markets:1.0.0",
+          resolved_reference: "r:local.markets:1.0.0",
           profile_id: "prof_feed_#{name}",
           cap: 10
         })
@@ -3209,8 +3212,8 @@ defmodule PrismWeb.ShellCanvasTest do
       versions!(ctx, "notes-canvas", %{working: "1.0.0"})
 
       layout!(user, athanor, [
-        entry("main", "tincture:local.markets"),
-        entry("work", "tincture:local.notes-canvas")
+        entry("main", "t:local.markets"),
+        entry("work", "t:local.notes-canvas")
       ])
 
       {:ok, btc: feed!(ctx, "btc"), eth: feed!(ctx, "eth")}
@@ -3258,10 +3261,10 @@ defmodule PrismWeb.ShellCanvasTest do
          %{conn: conn, ctx: ctx, btc: btc} do
       tincture!(ctx, "app-dash")
       view = shell!(conn)
-      canvas_verb!(view, canvas(view).id, :open, %{"ref" => "tincture:local.app-dash"})
+      canvas_verb!(view, canvas(view).id, :open, %{"ref" => "t:local.app-dash"})
 
       assert %{id: app, state: :live, visible: true} =
-               Frames.get(frames(view), {:app, "main", "tincture:local.app-dash"})
+               Frames.get(frames(view), {:app, "main", "t:local.app-dash"})
 
       before = dropped(view)
       canvas_verb!(view, app, :press, %{"binding" => btc, "action" => "refresh"})
@@ -3305,7 +3308,7 @@ defmodule PrismWeb.ShellCanvasTest do
       tincture!(ctx, "app-dash")
 
       two_canvases!(ctx, user, athanor, %{
-        "desk" => posture([app("tincture:local.app-dash", "window")])
+        "desk" => posture([app("t:local.app-dash", "window")])
       })
 
       view = shell!(conn)
@@ -3552,7 +3555,7 @@ defmodule PrismWeb.ShellCanvasTest do
       tincture!(ctx, "app-dash")
 
       two_canvases!(ctx, user, athanor, %{
-        "desk" => posture([app("tincture:local.app-dash", "window")])
+        "desk" => posture([app("t:local.app-dash", "window")])
       })
 
       view = shell!(conn)
@@ -3704,7 +3707,7 @@ defmodule PrismWeb.ShellCanvasTest do
     } do
       # Named as the layout's canvas, but not declared as one.
       tincture!(ctx, "plain-dash")
-      layout!(user, athanor, [entry("main", "tincture:local.plain-dash")])
+      layout!(user, athanor, [entry("main", "t:local.plain-dash")])
       view = shell!(conn)
 
       assert %{reason: :not_ready} = fallback(view)
@@ -3725,7 +3728,7 @@ defmodule PrismWeb.ShellCanvasTest do
 
       canvas!(ctx, "markets", "1.0.1")
       versions!(ctx, "markets", %{working: "1.0.0", kept: "1.0.1"})
-      layout!(user, athanor, [entry("main", "tincture:local.markets")])
+      layout!(user, athanor, [entry("main", "t:local.markets")])
       view = shell!(conn)
 
       assert %{reason: :not_ready} = fallback(view)
@@ -3765,8 +3768,8 @@ defmodule PrismWeb.ShellCanvasTest do
       versions!(ctx, "notes-canvas", %{working: "1.0.0"})
 
       layout!(user, athanor, [
-        entry("main", "tincture:local.markets"),
-        entry("work", "tincture:local.notes-canvas")
+        entry("main", "t:local.markets"),
+        entry("work", "t:local.notes-canvas")
       ])
 
       view = shell!(conn)
@@ -3793,7 +3796,7 @@ defmodule PrismWeb.ShellCanvasTest do
       tincture!(ctx, "app-dash")
 
       two_canvases!(ctx, user, athanor, %{
-        "desk" => posture([app("tincture:local.app-dash", "window")])
+        "desk" => posture([app("t:local.app-dash", "window")])
       })
 
       actor = Sanctum.Context.actor(person(user, athanor))
@@ -3843,7 +3846,7 @@ defmodule PrismWeb.ShellCanvasTest do
       render_hook(view, "frame_gone", %{"frame" => canvas(view).id})
       view |> element("#canvas-hook") |> render_hook("posture", %{"posture" => "hand"})
       settle!(view, fn -> assigns(view).posture == "hand" end)
-      open!(view, "tincture:local.app-dash")
+      open!(view, "t:local.app-dash")
 
       assert %{placement: :full, visible: true} = app_frame(view, "app-dash")
       assert %{reason: :gone} = fallback(view)
@@ -3865,7 +3868,7 @@ defmodule PrismWeb.ShellCanvasTest do
       tincture!(ctx, "fallback-app")
       canvas!(ctx, "markets")
       versions!(ctx, "markets", %{working: "1.0.0"})
-      layout!(user, athanor, [entry("main", "tincture:local.markets")])
+      layout!(user, athanor, [entry("main", "t:local.markets")])
       {:ok, %{revision: layout_revision}} = Compendium.layout(person(user, athanor), "desk")
 
       view = shell!(conn)
@@ -3884,7 +3887,7 @@ defmodule PrismWeb.ShellCanvasTest do
       # A publication that only arranges, the canvas's tincture kept, keeps
       # the shipped canvas: saving a gesture never opens the failed one.
       shipped_id = canvas(view).id
-      layout!(user, athanor, [entry("main", "tincture:local.markets", %{"desk" => posture([])})])
+      layout!(user, athanor, [entry("main", "t:local.markets", %{"desk" => posture([])})])
       settle!(view, fn -> assigns(view).layout_base.revision == layout_revision + 1 end)
       assert %{id: ^shipped_id, reference: %{name: "canvas"}} = canvas(view)
 
@@ -3893,8 +3896,8 @@ defmodule PrismWeb.ShellCanvasTest do
       # revision, it lets it go all the same.
       canvas!(ctx, "markets-two")
       versions!(ctx, "markets-two", %{working: "1.0.0"})
-      open!(view, "tincture:local.fallback-app")
-      layout!(user, athanor, [entry("main", "tincture:local.markets-two")])
+      open!(view, "t:local.fallback-app")
+      layout!(user, athanor, [entry("main", "t:local.markets-two")])
       send(view.pid, :write_layout)
       _ = render(view)
       assert assigns(view).pending == []
@@ -3913,7 +3916,7 @@ defmodule PrismWeb.ShellCanvasTest do
       shipped!(ctx)
       canvas!(ctx, "markets")
       versions!(ctx, "markets", %{working: "1.0.0"})
-      layout!(user, athanor, [entry("main", "tincture:local.markets")])
+      layout!(user, athanor, [entry("main", "t:local.markets")])
       {:ok, %{revision: revision}} = Compendium.layout(person(user, athanor), "desk")
 
       view = shell!(conn)
@@ -3928,7 +3931,7 @@ defmodule PrismWeb.ShellCanvasTest do
       {view, revision, refused}
     end
 
-    test "refused for want of its grant, it asks for tincture:local.canvas's grant; confirmed, the shipped canvas opens live and nothing is written",
+    test "refused for want of its grant, it asks for t:local.canvas's grant; confirmed, the shipped canvas opens live and nothing is written",
          %{conn: conn, ctx: ctx, user: user, athanor: athanor} do
       {view, revision, refused} = shipped_ungranted!(conn, ctx, user, athanor)
 
@@ -3977,7 +3980,7 @@ defmodule PrismWeb.ShellCanvasTest do
       canvas!(ctx, "markets")
       versions!(ctx, "markets", %{working: "1.0.0"})
       owner_head!(ctx, :needs_consent)
-      layout!(user, athanor, [entry("main", "tincture:local.markets")])
+      layout!(user, athanor, [entry("main", "t:local.markets")])
 
       view = shell!(conn)
       assert %{state: :refused, refusal: :ungranted} = refused = canvas(view)
@@ -4001,7 +4004,7 @@ defmodule PrismWeb.ShellCanvasTest do
       shipped!(ctx)
       canvas!(ctx, "markets")
       versions!(ctx, "markets", %{working: "1.0.0"})
-      layout!(user, athanor, [entry("main", "tincture:local.markets")])
+      layout!(user, athanor, [entry("main", "t:local.markets")])
 
       view = shell!(conn)
       render_hook(view, "frame_gone", %{"frame" => canvas(view).id})
@@ -4022,7 +4025,7 @@ defmodule PrismWeb.ShellCanvasTest do
          %{conn: conn, ctx: ctx, user: user, athanor: athanor} do
       canvas!(ctx, "markets")
       versions!(ctx, "markets", %{working: "1.0.0"})
-      layout!(user, athanor, [entry("main", "tincture:local.markets")])
+      layout!(user, athanor, [entry("main", "t:local.markets")])
       view = shell!(conn)
       assert %{state: :live} = live = canvas(view)
 
@@ -4038,7 +4041,7 @@ defmodule PrismWeb.ShellCanvasTest do
          %{conn: conn, ctx: ctx, user: user, athanor: athanor} do
       canvas!(ctx, "markets")
       versions!(ctx, "markets", %{working: "1.0.0"})
-      layout!(user, athanor, [entry("main", "tincture:local.markets")])
+      layout!(user, athanor, [entry("main", "t:local.markets")])
       break_layout!(ctx, user, athanor)
 
       view = shell!(conn)
@@ -4055,7 +4058,7 @@ defmodule PrismWeb.ShellCanvasTest do
       shipped!(ctx)
       canvas!(ctx, "markets")
       versions!(ctx, "markets", %{working: "1.0.0"})
-      layout!(user, athanor, [entry("main", "tincture:local.markets")])
+      layout!(user, athanor, [entry("main", "t:local.markets")])
 
       view = shell!(conn)
       assert %{state: :live, reference: %{name: "markets"}} = canvas(view)
@@ -4092,8 +4095,8 @@ defmodule PrismWeb.ShellCanvasTest do
 
       placed =
         posture([
-          app("tincture:local.app-dash", "window", 0),
-          app("tincture:local.side-dash", "tile", 1)
+          app("t:local.app-dash", "window", 0),
+          app("t:local.side-dash", "tile", 1)
         ])
 
       two_canvases!(ctx, user, athanor, %{"desk" => placed, "hand" => placed})
@@ -4104,7 +4107,7 @@ defmodule PrismWeb.ShellCanvasTest do
     end
 
     defp app_frame(view, name),
-      do: Frames.get(frames(view), {:app, "main", "tincture:local.#{name}"})
+      do: Frames.get(frames(view), {:app, "main", "t:local.#{name}"})
 
     # A settled gesture as the canvas hook sends it, which nothing answers.
     defp gesture!(view, event, params), do: render_hook(view, event, params)
@@ -4121,7 +4124,7 @@ defmodule PrismWeb.ShellCanvasTest do
 
     defp stored_app(user, athanor, name) do
       %{arrangement: [main | _]} = stored(user, athanor)
-      Enum.find(main.apps, &(&1.tincture == "tincture:local.#{name}"))
+      Enum.find(main.apps, &(&1.tincture == "t:local.#{name}"))
     end
 
     defp identity(frame), do: Map.take(frame, [:id, :credential_id, :src])
@@ -4189,7 +4192,7 @@ defmodule PrismWeb.ShellCanvasTest do
       end
 
       assert %{placement: :full, visible: true} = app_frame(view, "app-dash")
-      assert %{key: {:app, "main", "tincture:local.app-dash"}} = Frames.active(frames(view))
+      assert %{key: {:app, "main", "t:local.app-dash"}} = Frames.active(frames(view))
       assert {:ok, _} = verify(bearer)
 
       written!(view)
@@ -4210,7 +4213,7 @@ defmodule PrismWeb.ShellCanvasTest do
       assert_push_event(view, "canvas_installed", %{frame: ^main_id, tinctures: installed})
       assert %{open: true} = Enum.find(installed, &(&1.name == "app-dash"))
 
-      gesture!(view, "app_restore", %{"ref" => "tincture:local.app-dash"})
+      gesture!(view, "app_restore", %{"ref" => "t:local.app-dash"})
       assert %{minimised: false, visible: true} = app_frame(view, "app-dash")
       assert identity(app_frame(view, "app-dash")) == identity(dash)
       assert_push_event(view, "canvas_installed", %{frame: ^main_id})
@@ -4221,7 +4224,7 @@ defmodule PrismWeb.ShellCanvasTest do
       assert_push_event(view, "canvas_installed", %{frame: ^main_id, tinctures: installed})
       assert %{open: false} = Enum.find(installed, &(&1.name == "app-dash"))
 
-      open!(view, "tincture:local.loose-dash")
+      open!(view, "t:local.loose-dash")
       assert %{placement: {:window, _}, visible: true} = app_frame(view, "loose-dash")
       assert_push_event(view, "canvas_installed", %{frame: ^main_id, tinctures: installed})
       assert %{open: true} = Enum.find(installed, &(&1.name == "loose-dash"))
@@ -4248,8 +4251,8 @@ defmodule PrismWeb.ShellCanvasTest do
             {"frame_tile", %{"frame" => dash.id, "share" => 2000}},
             {"frame_tile", %{"frame" => dash.id, "side" => "top", "share" => 2000}},
             {"frame_raise", %{"frame" => canvas(view).id}},
-            {"app_restore", %{"ref" => "tincture:local.nobody"}},
-            {"app_restore", %{"ref" => "tincture:local.loose-dash"}}
+            {"app_restore", %{"ref" => "t:local.nobody"}},
+            {"app_restore", %{"ref" => "t:local.loose-dash"}}
           ] do
         gesture!(view, event, params)
         assert frames(view) == before, inspect({event, params})
@@ -4280,14 +4283,14 @@ defmodule PrismWeb.ShellCanvasTest do
       # Another screen of the person arranges meanwhile: it closes the tile
       # and opens another app.
       layout!(user, athanor, [
-        entry("main", "tincture:local.markets", %{
+        entry("main", "t:local.markets", %{
           "desk" =>
             posture([
-              app("tincture:local.app-dash", "window", 0),
-              app("tincture:local.loose-dash", "tile", 1)
+              app("t:local.app-dash", "window", 0),
+              app("t:local.loose-dash", "tile", 1)
             ])
         }),
-        entry("work", "tincture:local.notes-canvas")
+        entry("work", "t:local.notes-canvas")
       ])
 
       assert_receive %Cyfr.Bus.LayoutPublished{revision: 2}
@@ -4315,18 +4318,18 @@ defmodule PrismWeb.ShellCanvasTest do
       view = shell!(conn)
       dash = app_frame(view, "app-dash")
       gesture!(view, "frame_full", %{"frame" => dash.id})
-      assert %{key: {:app, "main", "tincture:local.app-dash"}} = Frames.active(frames(view))
+      assert %{key: {:app, "main", "t:local.app-dash"}} = Frames.active(frames(view))
       assert %{visible: false} = app_frame(view, "side-dash")
 
       # From the shelf, the canvas being hidden under the full app.
-      gesture!(view, "app_restore", %{"ref" => "tincture:local.side-dash"})
+      gesture!(view, "app_restore", %{"ref" => "t:local.side-dash"})
       assert Frames.active(frames(view)) == nil
       assert %{visible: true, state: :live} = app_frame(view, "side-dash")
       assert %{visible: false, placement: :full} = app_frame(view, "app-dash")
       assert %{state: :live, visible: true} = canvas(view)
 
       gesture!(view, "frame_raise", %{"frame" => dash.id})
-      assert %{key: {:app, "main", "tincture:local.app-dash"}} = Frames.active(frames(view))
+      assert %{key: {:app, "main", "t:local.app-dash"}} = Frames.active(frames(view))
     end
 
     test "windows stack by their rank, distinct whatever orders the layout holds",
@@ -4343,14 +4346,14 @@ defmodule PrismWeb.ShellCanvasTest do
 
       for {a, b} <- [{100, 200}, {300, 200}] do
         layout!(user, athanor, [
-          entry("main", "tincture:local.markets", %{
+          entry("main", "t:local.markets", %{
             "desk" =>
               posture([
-                app("tincture:local.app-dash", "window", a),
-                app("tincture:local.side-dash", "window", b)
+                app("t:local.app-dash", "window", a),
+                app("t:local.side-dash", "window", b)
               ])
           }),
-          entry("work", "tincture:local.notes-canvas")
+          entry("work", "t:local.notes-canvas")
         ])
 
         settle!(view, fn -> app_frame(view, "app-dash").stack == a end)
@@ -4399,7 +4402,7 @@ defmodule PrismWeb.ShellCanvasTest do
       assert_push_event(view, "canvas_installed", %{frame: ^work_id, tinctures: told})
       assert %{open: false} = Enum.find(told, &(&1.name == "app-dash"))
 
-      open!(view, "tincture:local.loose-dash")
+      open!(view, "t:local.loose-dash")
       assert_push_event(view, "canvas_installed", %{frame: ^main_id, tinctures: hidden})
       assert %{open: true} = Enum.find(hidden, &(&1.name == "app-dash"))
       assert %{open: false} = Enum.find(hidden, &(&1.name == "loose-dash"))
@@ -4420,15 +4423,15 @@ defmodule PrismWeb.ShellCanvasTest do
       assert %{open: false} = Enum.find(initial, &(&1.name == "loose-dash"))
 
       layout!(user, athanor, [
-        entry("main", "tincture:local.markets", %{
+        entry("main", "t:local.markets", %{
           "desk" =>
             posture([
-              app("tincture:local.app-dash", "window", 0),
-              app("tincture:local.side-dash", "tile", 1),
-              app("tincture:local.loose-dash", "window", 2)
+              app("t:local.app-dash", "window", 0),
+              app("t:local.side-dash", "tile", 1),
+              app("t:local.loose-dash", "window", 2)
             ])
         }),
-        entry("work", "tincture:local.notes-canvas")
+        entry("work", "t:local.notes-canvas")
       ])
 
       settle!(view, fn ->
@@ -4444,11 +4447,11 @@ defmodule PrismWeb.ShellCanvasTest do
     test "a change of posture tells the canvas its open apps again",
          %{conn: conn, user: user, athanor: athanor} do
       layout!(user, athanor, [
-        entry("main", "tincture:local.markets", %{
-          "desk" => posture([app("tincture:local.app-dash", "window", 0)]),
+        entry("main", "t:local.markets", %{
+          "desk" => posture([app("t:local.app-dash", "window", 0)]),
           "hand" => posture([])
         }),
-        entry("work", "tincture:local.notes-canvas")
+        entry("work", "t:local.notes-canvas")
       ])
 
       view = shell!(conn)
@@ -4477,13 +4480,13 @@ defmodule PrismWeb.ShellCanvasTest do
           name = "many-#{n}"
           tincture!(ctx, name)
 
-          app("tincture:local.#{name}", "window", n)
+          app("t:local.#{name}", "window", n)
           |> Map.put("geometry", %{"x" => 0, "y" => 0, "w" => 10_000, "h" => 10_000})
         end
 
       layout!(user, athanor, [
-        entry("main", "tincture:local.markets", %{"desk" => posture(apps)}),
-        entry("work", "tincture:local.notes-canvas")
+        entry("main", "t:local.markets", %{"desk" => posture(apps)}),
+        entry("work", "t:local.notes-canvas")
       ])
 
       view = shell!(conn)
@@ -4531,10 +4534,10 @@ defmodule PrismWeb.ShellCanvasTest do
       assert render(view) =~ "Your arrangement could not be saved"
 
       layout!(user, athanor, [
-        entry("main", "tincture:local.markets", %{
-          "desk" => posture([app("tincture:local.app-dash", "tile", 0)])
+        entry("main", "t:local.markets", %{
+          "desk" => posture([app("t:local.app-dash", "tile", 0)])
         }),
-        entry("work", "tincture:local.notes-canvas")
+        entry("work", "t:local.notes-canvas")
       ])
 
       settle!(view, fn -> assigns(view).layout_base.revision == 2 end)
@@ -4545,7 +4548,7 @@ defmodule PrismWeb.ShellCanvasTest do
     test "a window opened just before a switch is saved though another screen published meanwhile",
          %{conn: conn, user: user, athanor: athanor} do
       view = shell!(conn)
-      open!(view, "tincture:local.loose-dash")
+      open!(view, "t:local.loose-dash")
       assert %{placement: {:window, geometry}} = app_frame(view, "loose-dash")
       Process.cancel_timer(assigns(view).write_timer)
       assert assigns(view).pending != []
@@ -4554,14 +4557,14 @@ defmodule PrismWeb.ShellCanvasTest do
       # Another screen publishes before the save: the view still holds the
       # revision it read.
       layout!(user, athanor, [
-        entry("main", "tincture:local.markets", %{
+        entry("main", "t:local.markets", %{
           "desk" =>
             posture([
-              app("tincture:local.app-dash", "window", 0),
-              app("tincture:local.side-dash", "tile", 1)
+              app("t:local.app-dash", "window", 0),
+              app("t:local.side-dash", "tile", 1)
             ])
         }),
-        entry("work", "tincture:local.notes-canvas")
+        entry("work", "t:local.notes-canvas")
       ])
 
       assert stored(user, athanor).revision == revision + 1
@@ -4582,7 +4585,7 @@ defmodule PrismWeb.ShellCanvasTest do
     test "a window survives a reload of the document, even inside the write window",
          %{conn: conn, user: user, athanor: athanor} do
       view = shell!(conn)
-      open!(view, "tincture:local.loose-dash")
+      open!(view, "t:local.loose-dash")
       assert %{placement: {:window, geometry}, id: first_id} = app_frame(view, "loose-dash")
       assert assigns(view).pending != []
 

@@ -77,7 +77,7 @@ defmodule Compendium.Builds.StagedBuildTest do
 
     assert {:ok, %{files: ^outputs, digest: digest, size: size}} =
              Builds.build_staged(ctx, @sources,
-               reference: "tincture:local.staged",
+               reference: "t:local.staged",
                on_progress: &send(test, {:progress, &1})
              )
 

@@ -30,7 +30,7 @@ defmodule Sanctum.Consent.Plan do
   its limits, and a tincture's frame, streams and system actions:
   what a narrowing is chosen from, none of it narrowed yet.
 
-  `asks` are the actions the closure's catalysts declare they ask their
+  `asks` are the actions the closure's reagents declare they ask their
   person about before doing them (`Prima.Manifest.Asks`), each `%{node,
   name, title}`: the source's own first, in its manifest's order, then
   each dependency's by node. They are the developer's claim, which
@@ -54,13 +54,13 @@ defmodule Sanctum.Consent.Plan do
   (`head_narrowing/4`, the one definition `Sanctum.Consent.Commit.grant/2`
   re-issues too), so a re-grant opens as narrow as its head, and a method
   newly asked for, or a dependency a release added, opens off; and, when
-  the component's shape moved since the head, `shape_diff`, the head as
+  the source's shape moved since the head, `shape_diff`, the head as
   the person narrowed it against the live ask, every node of the closure,
   each entry naming its node and whether the head never held it or the
   ask no longer names it (`Sanctum.Consent.ShapeDiff`, read against the
   ask the narrowing is); and `head_decisions`, what the head decided that
   no choice of a walk restates, in the decisions' wire shape: its
-  `invoke_mode` and, for a component, whose tool servers are the caller's
+  `invoke_mode` and, for an entry, whose tool servers are the caller's
   choice, its `tool_servers` by name and patterns, which a re-grant sends
   with its own choices so it renews them as they were, never as the
   defaults; and `head_tool_servers_gone`, by name, each of those servers
@@ -99,8 +99,8 @@ defmodule Sanctum.Consent.Plan do
       qualifier. `field_names` are the entry's, sorted, and `fields` the
       automatic map from each field the need reads to the entry field
       that answers it (`field_map/2`), nil when the person must choose
-      it. A share has no component policy and is a candidate wherever it
-      fits. A need the component reads itself — a disclose-only need,
+      it. A share has no reagent policy and is a candidate wherever it
+      fits. A need the reagent reads itself — a disclose-only need,
       which declares no `attach`, the `@ingress` slot of a manifest
       declaring no needs, and a `disclose: true` need — is met by a
       disclosed entry of the athanor alone, never by a share. Candidates
@@ -113,7 +113,7 @@ defmodule Sanctum.Consent.Plan do
       is never a default. A default suggests; it never binds.
     * `choice_required` — true only when several candidates match and
       none is suggested.
-    * `attach_only_held` — for a need the component reads itself, true
+    * `attach_only_held` — for a need the reagent reads itself, true
       when it has no candidate and an attach-only entry of the athanor
       fits it, which is why nothing can meet it; false otherwise.
     * `source` — `"provided"` for a dependency's need the node's
@@ -121,10 +121,10 @@ defmodule Sanctum.Consent.Plan do
       and takes no candidate; otherwise the suggested candidate's source,
       or nil.
     * `newer_shipped` — for a disclose-only need, the newer version the
-      install media ships of the component (`Components.newer_shipped/2`),
+      install media ships of the entry (`Components.newer_shipped/2`),
       or nil.
 
-  Each declared need, the app's own and a dependency's, also names what a
+  Each declared need, the source's own and a dependency's, also names what a
   surface prefills a new entry for it from: its `kind` and `provider` (the
   type's qualifier), `disclose_only` (it declares no attach rule),
   `disclose` (true only where it declares `disclose: true`), and the
@@ -134,7 +134,7 @@ defmodule Sanctum.Consent.Plan do
   lending profile's binding projects.
 
   `warnings` names, for each required need nothing can meet, the need
-  and the hosts it calls, and for a disclose-only need that the component reads
+  and the hosts it calls, and for a disclose-only need that the reagent reads
   the value itself, with the newer shipped version when there is one; and
   each `provides` entry that provides nothing (a need its dependency does
   not declare, or declares with no attach rule) and each dependency the
@@ -165,7 +165,7 @@ defmodule Sanctum.Consent.Plan do
   # proof (120s) is the short-lived one; the plan token only pins facts.
   @plan_ttl_ms 600_000
 
-  # The needs a binding meets, an entry's; the others name a component.
+  # The needs a binding meets, an entry's; the others name a reagent.
   @credential_kinds Prima.Manifest.Needs.binding_kinds()
 
   @type t :: %{
@@ -249,10 +249,10 @@ defmodule Sanctum.Consent.Plan do
   `:owner_not_standing`).
 
   The plan's own reads refuse on their terms, as `Prima.Refusal` rows
-  them, so an outage never reads as an absence: a component the athanor
+  them, so an outage never reads as an absence: an entry the athanor
   no longer holds is `{:not_found, {:component, source_ref}}`; a store
   that could not answer is that store unavailable, `{:unavailable,
-  "Components"}` for the component's rows and its closure, `{:unavailable,
+  "The Compendium"}` for the entry's rows and its closure, `{:unavailable,
   "Consent profiles"}` for its profiles and head, `{:unavailable,
   "Vault"}` for the entries and defaults a need is met from,
   `{:unavailable, "Tool servers"}` for the tool servers its head grants,
@@ -347,14 +347,14 @@ defmodule Sanctum.Consent.Plan do
   # Shared with the commit path: the tool servers an agent source's own
   # tools name, each `server:tool` (`Compendium.AgentSource`), each server
   # with exactly the tools named as its patterns. They are its grant's
-  # tool-server decisions, shown and chosen by no caller. Nil for a
-  # component, whose grant's servers are the caller's choice among the
+  # tool-server decisions, shown and chosen by no caller. Nil for an
+  # entry, whose grant's servers are the caller's choice among the
   # athanor's.
   @spec declared_tool_servers(String.t(), map()) ::
           [%{server_name: String.t(), tool_patterns: [String.t()]}] | nil
   def declared_tool_servers(source_ref, manifest) do
     case Prima.ComponentRef.parse(source_ref) do
-      {:ok, %Prima.ComponentRef{type: "agent"}} -> servers_of(declared_tools(manifest))
+      {:ok, %Prima.ComponentRef{kind: "agent"}} -> servers_of(declared_tools(manifest))
       _component -> nil
     end
   end
@@ -377,7 +377,7 @@ defmodule Sanctum.Consent.Plan do
   defp declared_tools(_manifest), do: []
 
   # What a plan offers a grant's tool servers from: an agent source's own,
-  # or, for a component, every server of the athanor.
+  # or, for an entry, every server of the athanor.
   defp tool_server_candidates(ctx, source_ref, manifest) do
     case declared_tool_servers(source_ref, manifest) do
       nil ->
@@ -450,14 +450,14 @@ defmodule Sanctum.Consent.Plan do
     end
   end
 
-  # The non-component stores' declared outage terms; component reads use
-  # the component-facts port's classification.
+  # The other stores' declared outage terms; entry reads use
+  # the entry-facts port's classification.
   @outages [:database_error, :unavailable]
 
   @doc false
   # The source's newest row, or the row of `version`, as the plan, the
   # preview, the commit and the grant read it: a store that could not
-  # answer is the components unavailable, never a component that is not
+  # answer is the Compendium unavailable, never an entry that is not
   # there; any other refusal, one the athanor does not hold among them, is
   # `{:component_not_found, reason}`.
   def fetch_component(ctx, source_ref, version \\ nil) do
@@ -465,8 +465,11 @@ defmodule Sanctum.Consent.Plan do
          {:ok, component} <- row(ctx, parsed, version) do
       {:ok, component}
     else
-      {:error, outage} when Components.is_outage(outage) -> {:error, {:unavailable, "Components"}}
-      {:error, reason} -> {:error, {:component_not_found, reason}}
+      {:error, outage} when Components.is_outage(outage) ->
+        {:error, {:unavailable, "The Compendium"}}
+
+      {:error, reason} ->
+        {:error, {:component_not_found, reason}}
     end
   end
 
@@ -478,12 +481,12 @@ defmodule Sanctum.Consent.Plan do
   end
 
   defp row(ctx, parsed, nil),
-    do: Components.get_latest(ctx, parsed.name, parsed.namespace, parsed.type)
+    do: Components.get_latest(ctx, parsed.name, parsed.namespace, parsed.kind)
 
   defp row(ctx, parsed, version),
-    do: Components.get_component(ctx, parsed.name, version, parsed.namespace, parsed.type)
+    do: Components.get_component(ctx, parsed.name, version, parsed.namespace, parsed.kind)
 
-  # The source's row as a plan reads it: a component the athanor does not
+  # The source's row as a plan reads it: an entry the athanor does not
   # hold, or a version of it the athanor does not hold, is not found under
   # the reference the person asked for (`Prima.Refusal`'s row), and the
   # rest as `fetch_component/3` answers it.
@@ -499,7 +502,7 @@ defmodule Sanctum.Consent.Plan do
 
   # A read the plan makes, refused on its terms (`Prima.Refusal`'s rows):
   # a store that could not answer is that store unavailable, so an outage
-  # never reads as an absence or a sentence; a component the athanor no
+  # never reads as an absence or a sentence; an entry the athanor no
   # longer holds is not found; every other refusal, a damaged manifest's
   # `{:corrupt, {:manifest, ref}}` among them, is the read's own.
 
@@ -507,7 +510,7 @@ defmodule Sanctum.Consent.Plan do
     do: {:error, {:not_found, {:component, source_ref}}}
 
   defp read({:error, outage}, {:components, _source_ref}) when Components.is_outage(outage),
-    do: {:error, {:unavailable, "Components"}}
+    do: {:error, {:unavailable, "The Compendium"}}
 
   defp read({:error, outage}, :profiles) when outage in @outages,
     do: {:error, {:unavailable, "Consent profiles"}}
@@ -534,7 +537,7 @@ defmodule Sanctum.Consent.Plan do
   # Declared needs become the sheet's rows — the operator sees each
   # need's reason, never the developer's key names — each with what can
   # meet it and what the plan suggests (`need_choice/2`). A manifest with
-  # no needs block keeps the single ingress slot, which the component
+  # no needs block keeps the single ingress slot, which the reagent
   # reads itself.
   defp need_rows(ctx, sources, {component, manifest}) do
     newer = fn -> newer_shipped(ctx, component) end
@@ -544,7 +547,7 @@ defmodule Sanctum.Consent.Plan do
         [
           %{
             need: Prima.Authority.Blob.ingress_key(),
-            reason: "credentials this component may use when invoked",
+            reason: "credentials this source may use when invoked",
             required: false,
             hosts: nil,
             paths: nil,
@@ -575,7 +578,7 @@ defmodule Sanctum.Consent.Plan do
 
   # What a declared need says of the entry that can meet it, which a
   # surface prefills a new entry from: its kind and provider, whether the
-  # component reads the value itself, and the destination it declares.
+  # reagent reads the value itself, and the destination it declares.
   defp prefill(need) do
     %{
       kind: need.kind,
@@ -623,7 +626,7 @@ defmodule Sanctum.Consent.Plan do
     })
   end
 
-  # Why a need the component reads itself has no candidate: an entry of
+  # Why a need the reagent reads itself has no candidate: an entry of
   # the athanor fits it and is attach-only.
   defp attach_only_held?(_sources, nil, _candidates), do: false
 
@@ -640,7 +643,7 @@ defmodule Sanctum.Consent.Plan do
 
   # A required credential need nothing can meet is satisfiable only after
   # the person creates an entry — say so up front, naming the need and
-  # the hosts it calls; a need the component reads itself says so, and names
+  # the hosts it calls; a need the reagent reads itself says so, and names
   # the newer version the media ships when there is one. Then what the
   # closure's `provides` blocks cannot provide.
   defp need_warnings(needs, provided_notes) do
@@ -652,7 +655,7 @@ defmodule Sanctum.Consent.Plan do
   end
 
   defp need_warning(%{disclose_only: true} = need) do
-    "The #{need.need} credential needs a disclosed #{kind_words(need)}: the component reads " <>
+    "The #{need.need} credential needs a disclosed #{kind_words(need)}: the reagent reads " <>
       "the value itself, and the vault has no disclosed one yet" <> newer_words(need) <> "."
   end
 
@@ -769,7 +772,7 @@ defmodule Sanctum.Consent.Plan do
       Enum.flat_map(sources.own, &own_candidate(&1, need)) ++
         Enum.flat_map(sources.shares, &share_candidate(&1, need))
 
-  # A need the component reads itself is met by a disclosed entry alone.
+  # A need the reagent reads itself is met by a disclosed entry alone.
   defp reads_itself?(nil), do: true
 
   defp reads_itself?(need),
@@ -795,8 +798,8 @@ defmodule Sanctum.Consent.Plan do
        else: []
   end
 
-  # A share has no component policy: it meets any need it fits, on any
-  # node, and never one the component reads itself, since it is attach-only.
+  # A share has no reagent policy: it meets any need it fits, on any
+  # node, and never one the reagent reads itself, since it is attach-only.
   defp share_candidate(_share, nil), do: []
 
   defp share_candidate(share, need) do
@@ -1258,7 +1261,7 @@ defmodule Sanctum.Consent.Plan do
           {:error, damage}
 
         {:error, outage} when Components.is_outage(outage) ->
-          {:error, {:unavailable, "Components"}}
+          {:error, {:unavailable, "The Compendium"}}
 
         {:error, _unresolved} ->
           {:ok, nil}
@@ -1301,7 +1304,7 @@ defmodule Sanctum.Consent.Plan do
         do: %{name: server.server_name, digest: server.server_digest, record: server.record}
   end
 
-  # The head's invoke mode, and a component's tool servers as the caller
+  # The head's invoke mode, and an entry's tool servers as the caller
   # chose them, each the athanor can still grant: an agent source's are
   # its tools' own (`declared_tool_servers/2`), derived again by every
   # walk.
@@ -1326,7 +1329,7 @@ defmodule Sanctum.Consent.Plan do
   defp head_tool_servers_gone({_kept, gone}), do: Enum.map(gone, & &1.server_name)
   defp head_tool_servers_gone(nil), do: []
 
-  # A component's head servers, split into those the athanor can still
+  # An entry's head servers, split into those the athanor can still
   # grant and those it cannot, by the read a commit verifies a server by
   # (`held_server_digest/2`): gone when the athanor holds no such row or
   # its configuration no longer digests; a read that failed refuses the
@@ -1428,15 +1431,15 @@ defmodule Sanctum.Consent.Plan do
   # The activation closure's graph and the rows it resolved, or what keeps
   # it from resolving: the reason's tag and the ref the resolution names
   # as missing, if any. A store that could not answer while the closure
-  # is walked refuses as the components unavailable: read as unresolved,
-  # the walk would say to install components that exist.
+  # is walked refuses as the Compendium unavailable: read as unresolved,
+  # the walk would say to install reagents that exist.
   defp closure(ctx, component) do
     case resolve_closure(ctx, component) do
       {:ok, {graph, rows}} ->
         {:ok, {{:ok, graph}, rows}}
 
       {:error, outage} when Components.is_outage(outage) ->
-        {:error, {:unavailable, "Components"}}
+        {:error, {:unavailable, "The Compendium"}}
 
       {:error, reason} ->
         {:ok, {{:unresolved, unresolved_reason(reason)}, %{}}}
@@ -1505,7 +1508,7 @@ defmodule Sanctum.Consent.Plan do
           {:cont, {:ok, rows}}
 
         {:error, :not_found} ->
-          dep_key = Prima.ComponentRef.build(dep.dep_type, dep.dep_namespace, dep.dep_name)
+          dep_key = Prima.ComponentRef.build(dep.dep_kind, dep.dep_namespace, dep.dep_name)
           {:halt, {:error, {:incomplete, {:unresolvable_dependency, dep_key}}}}
 
         {:error, _} = refused ->
@@ -1515,10 +1518,10 @@ defmodule Sanctum.Consent.Plan do
   end
 
   defp dependency_row(ctx, %{dep_version: version} = dep) when is_binary(version),
-    do: Components.get_component(ctx, dep.dep_name, version, dep.dep_namespace, dep.dep_type)
+    do: Components.get_component(ctx, dep.dep_name, version, dep.dep_namespace, dep.dep_kind)
 
   defp dependency_row(ctx, dep),
-    do: Components.get_latest(ctx, dep.dep_name, dep.dep_namespace, dep.dep_type)
+    do: Components.get_latest(ctx, dep.dep_name, dep.dep_namespace, dep.dep_kind)
 
   defp unresolved_reason({:activation_moved, key}),
     do: %{reason: "activation_moved", missing: key}
@@ -1557,7 +1560,7 @@ defmodule Sanctum.Consent.Plan do
     end
   end
 
-  # What each catalyst of the closure says it asks before doing, the
+  # What each reagent of the closure says it asks before doing, the
   # source's own first, then each dependency's by node.
   defp declared_asks({:unresolved, _unresolved}, _source, _closure_rows), do: {:ok, []}
 

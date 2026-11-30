@@ -37,7 +37,8 @@ defmodule Sanctum.Consent.FlowTest do
       Compendium.Registry.publish_bytes(
         ctx,
         @wasm,
-        Map.merge(%{name: name, version: version, type: "reagent"}, attrs)
+        Map.merge(%{name: name, version: version}, attrs),
+        unit_files: Cyfr.Test.Guests.unit_files(:reagent)
       )
 
     component
@@ -106,7 +107,7 @@ defmodule Sanctum.Consent.FlowTest do
     test "binds a credential to an unmoved owner consent as the next revision", %{ctx: ctx} do
       publish!(ctx, "flow-grant")
       entry = entry!(ctx)
-      ref = "reagent:local.flow-grant"
+      ref = "r:local.flow-grant"
       assert {:ok, %{profile_id: profile_id, revision: 1}} = walk!(ctx, ref)
 
       grant = %{
@@ -130,7 +131,6 @@ defmodule Sanctum.Consent.FlowTest do
           Jason.encode!(%{
             "name" => "flow-grant",
             "version" => "1.1.0",
-            "type" => "reagent",
             "caps" => %{"egress" => %{"domains" => ["api.example"], "methods" => ["GET"]}}
           })
       })
@@ -150,7 +150,7 @@ defmodule Sanctum.Consent.FlowTest do
       assert person.confirmation_id == nil
 
       assert {:ok, %{profile_id: profile_id, revision: 1}} =
-               walk!(person, "reagent:local.flow-grant-session")
+               walk!(person, "r:local.flow-grant-session")
 
       assert {:ok, %{revision: 2}} =
                Commit.grant(person, %{
@@ -165,7 +165,7 @@ defmodule Sanctum.Consent.FlowTest do
     test "only an active owner profile takes a grant", %{ctx: ctx} do
       publish!(ctx, "flow-grant-owner")
       entry = entry!(ctx)
-      assert {:ok, %{profile_id: profile_id}} = walk!(ctx, "reagent:local.flow-grant-owner")
+      assert {:ok, %{profile_id: profile_id}} = walk!(ctx, "r:local.flow-grant-owner")
 
       :ok =
         Arca.ProfileStorage.revoke_by_person(Sanctum.Context.actor(ctx), profile_id)
@@ -184,14 +184,14 @@ defmodule Sanctum.Consent.FlowTest do
       publish!(ctx, "flow-happy")
       entry = entry!(ctx)
 
-      {:ok, plan} = Plan.plan(ctx, %{ref: "reagent:local.flow-happy"})
+      {:ok, plan} = Plan.plan(ctx, %{ref: "r:local.flow-happy"})
       assert plan.expected_consent_revision == 0
       assert plan.profile_id == nil
       assert Enum.any?(plan.candidates, &(&1.id == entry.id))
       assert [%{need: "@ingress"}] = plan.needs
 
       decisions = %{
-        ref: "reagent:local.flow-happy",
+        ref: "r:local.flow-happy",
         bindings: [
           %{
             need: "@ingress",
@@ -206,7 +206,7 @@ defmodule Sanctum.Consent.FlowTest do
       assert [
                %{
                  "kind" => "credential",
-                 "node" => "reagent:local.flow-happy",
+                 "node" => "r:local.flow-happy",
                  "values" => %{
                    "name" => entry_name,
                    "edge" => "@ingress",
@@ -231,11 +231,11 @@ defmodule Sanctum.Consent.FlowTest do
       # The revision loads through the production source into an Authority
       # whose ingress edge carries the bound vault resource, projected.
       {:ok, [profile]} =
-        Arca.ConsentStorage.profiles(Sanctum.Context.actor(ctx), "reagent:local.flow-happy")
+        Arca.ConsentStorage.profiles(Sanctum.Context.actor(ctx), "r:local.flow-happy")
 
       assert profile.status == :active
 
-      {:ok, component} = Compendium.Registry.get_latest(ctx, "flow-happy", "local", "reagent")
+      {:ok, component} = Compendium.Registry.get_latest(ctx, "flow-happy", "local", "r")
       {:ok, live} = Compendium.Activation.resolve_verified(ctx, component)
 
       assert {:ok, %Authority{} = auth, _stamp} =
@@ -247,7 +247,7 @@ defmodule Sanctum.Consent.FlowTest do
       # The binding is the athanor's own, keyed where it sits; a manifest
       # declaring no need is disclose-only, so nothing is attached.
       assert auth.resources.vault.scope == "athanor"
-      assert auth.resources.vault.binding_key == "reagent:local.flow-happy|@ingress|default"
+      assert auth.resources.vault.binding_key == "r:local.flow-happy|@ingress|default"
       assert auth.resources.vault.attach == nil
 
       {:ok, consent} = Arca.ConsentStorage.head_consent(Sanctum.Context.actor(ctx), profile.id)
@@ -257,7 +257,7 @@ defmodule Sanctum.Consent.FlowTest do
 
       assert [
                %{
-                 binding_key: "reagent:local.flow-happy|@ingress|default",
+                 binding_key: "r:local.flow-happy|@ingress|default",
                  scope: "athanor",
                  vault_entry_id: ^entry_id,
                  binding_digest: ^digest,
@@ -271,10 +271,10 @@ defmodule Sanctum.Consent.FlowTest do
     test "a second walk writes a delta revision and advances the head", %{ctx: ctx} do
       publish!(ctx, "flow-delta")
 
-      assert {:ok, %{revision: 1}} = walk!(ctx, "reagent:local.flow-delta")
+      assert {:ok, %{revision: 1}} = walk!(ctx, "r:local.flow-delta")
 
       assert {:ok, %{revision: 2, profile_id: profile_id}} =
-               walk!(ctx, "reagent:local.flow-delta")
+               walk!(ctx, "r:local.flow-delta")
 
       {:ok, consent} = Arca.ConsentStorage.head_consent(Sanctum.Context.actor(ctx), profile_id)
       assert consent.revision == 2
@@ -282,7 +282,7 @@ defmodule Sanctum.Consent.FlowTest do
 
     test "granted_via records the interactive class", %{ctx: ctx} do
       publish!(ctx, "flow-via")
-      {:ok, %{profile_id: profile_id}} = walk!(ctx, "reagent:local.flow-via")
+      {:ok, %{profile_id: profile_id}} = walk!(ctx, "r:local.flow-via")
 
       {:ok, head, _refs} = Arca.ConsentStorage.get_head(Sanctum.Context.actor(ctx), profile_id)
       assert head.granted_via == "interactive"
@@ -294,7 +294,7 @@ defmodule Sanctum.Consent.FlowTest do
     test "an id-shaped label is refused on the sheet by every verb, with the insert's shape",
          %{ctx: ctx} do
       publish!(ctx, "flow-label")
-      ref = "reagent:local.flow-label"
+      ref = "r:local.flow-label"
       sneaky = %{ref: ref, label: "prof_sneaky"}
 
       assert {:error, {:invalid_label, "prof_sneaky"}} = Plan.plan(ctx, sneaky)
@@ -323,12 +323,12 @@ defmodule Sanctum.Consent.FlowTest do
     test "a plan staged against a superseded revision is stale", %{ctx: ctx} do
       publish!(ctx, "flow-stale")
 
-      {:ok, stale_plan} = Plan.plan(ctx, %{ref: "reagent:local.flow-stale"})
+      {:ok, stale_plan} = Plan.plan(ctx, %{ref: "r:local.flow-stale"})
 
       # Someone else finishes a walk first.
-      {:ok, _} = walk!(ctx, "reagent:local.flow-stale")
+      {:ok, _} = walk!(ctx, "r:local.flow-stale")
 
-      decisions = %{ref: "reagent:local.flow-stale"}
+      decisions = %{ref: "r:local.flow-stale"}
       {:ok, preview} = Commit.preview(ctx, decisions)
 
       assert {:error, {:consent_conflict, %{cause: :stale_plan, actual_revision: 1}}} =
@@ -346,11 +346,11 @@ defmodule Sanctum.Consent.FlowTest do
       entry = entry!(ctx)
 
       decisions = %{
-        ref: "reagent:local.flow-rebind",
+        ref: "r:local.flow-rebind",
         bindings: [%{need: "@ingress", entry_id: entry.id}]
       }
 
-      {:ok, plan} = Plan.plan(ctx, %{ref: "reagent:local.flow-rebind"})
+      {:ok, plan} = Plan.plan(ctx, %{ref: "r:local.flow-rebind"})
       {:ok, preview} = Commit.preview(ctx, decisions)
 
       {:ok, _} =
@@ -372,14 +372,14 @@ defmodule Sanctum.Consent.FlowTest do
     test "a shape move between plan and commit burns the plan token as digest_changed",
          %{ctx: ctx} do
       publish!(ctx, "flow-shape")
-      {:ok, plan} = Plan.plan(ctx, %{ref: "reagent:local.flow-shape"})
+      {:ok, plan} = Plan.plan(ctx, %{ref: "r:local.flow-shape"})
 
       # A new release widens its ask — the live shape moves.
       publish!(ctx, "flow-shape", "1.0.1", %{
-        manifest: Jason.encode!(%{"caps" => %{"tools" => ["component.search"]}})
+        manifest: Jason.encode!(%{"caps" => %{"tools" => ["entry.search"]}})
       })
 
-      decisions = %{ref: "reagent:local.flow-shape"}
+      decisions = %{ref: "r:local.flow-shape"}
       {:ok, preview} = Commit.preview(ctx, decisions)
 
       assert {:error, {:consent_conflict, %{cause: :digest_changed}}} =
@@ -395,8 +395,8 @@ defmodule Sanctum.Consent.FlowTest do
     test "a committed walk cannot be replayed — the tokens are burned", %{ctx: ctx} do
       publish!(ctx, "flow-replay")
 
-      {:ok, plan} = Plan.plan(ctx, %{ref: "reagent:local.flow-replay"})
-      decisions = %{ref: "reagent:local.flow-replay"}
+      {:ok, plan} = Plan.plan(ctx, %{ref: "r:local.flow-replay"})
+      decisions = %{ref: "r:local.flow-replay"}
       {:ok, preview} = Commit.preview(ctx, decisions)
 
       params = %{
@@ -418,8 +418,8 @@ defmodule Sanctum.Consent.FlowTest do
   describe "authorization" do
     test "an api_key without a capability cannot commit", %{ctx: ctx} do
       publish!(ctx, "flow-key")
-      {:ok, plan} = Plan.plan(ctx, %{ref: "reagent:local.flow-key"})
-      decisions = %{ref: "reagent:local.flow-key"}
+      {:ok, plan} = Plan.plan(ctx, %{ref: "r:local.flow-key"})
+      decisions = %{ref: "r:local.flow-key"}
       {:ok, preview} = Commit.preview(ctx, decisions)
 
       key_ctx = %{ctx | auth_method: :api_key}
@@ -437,7 +437,7 @@ defmodule Sanctum.Consent.FlowTest do
     test "a guest-planed context is refused at staging", %{ctx: ctx} do
       guest = Sanctum.Context.enter_guest(ctx)
 
-      assert {:error, :guest_plane} = Plan.plan(guest, %{ref: "reagent:local.anything"})
+      assert {:error, :guest_plane} = Plan.plan(guest, %{ref: "r:local.anything"})
     end
   end
 
@@ -447,7 +447,7 @@ defmodule Sanctum.Consent.FlowTest do
       entry = entry!(ctx)
 
       {:ok, %{profile_id: profile_id}} =
-        walk!(ctx, "reagent:local.flow-reauth", %{
+        walk!(ctx, "r:local.flow-reauth", %{
           bindings: [%{need: "@ingress", entry_id: entry.id}]
         })
 
@@ -463,7 +463,7 @@ defmodule Sanctum.Consent.FlowTest do
 
       # Re-consenting with the rebound entry unblocks it.
       assert {:ok, %{revision: 2}} =
-               walk!(ctx, "reagent:local.flow-reauth", %{
+               walk!(ctx, "r:local.flow-reauth", %{
                  bindings: [%{need: "@ingress", entry_id: entry.id}]
                })
 
@@ -486,11 +486,11 @@ defmodule Sanctum.Consent.FlowTest do
 
       {:ok, expected_digest} = Sanctum.ToolServerDigest.from_server(server)
 
-      {:ok, plan} = Plan.plan(ctx, %{ref: "reagent:local.flow-mcp"})
+      {:ok, plan} = Plan.plan(ctx, %{ref: "r:local.flow-mcp"})
       assert Enum.any?(plan.tool_server_candidates, &(&1.name == "flowsrv"))
 
       decisions = %{
-        ref: "reagent:local.flow-mcp",
+        ref: "r:local.flow-mcp",
         tool_servers: [%{server_name: "flowsrv", tool_patterns: ["issues.*"]}]
       }
 
@@ -509,7 +509,7 @@ defmodule Sanctum.Consent.FlowTest do
       blob = Jason.decode!(head.resolved_policy)
 
       [grant] =
-        get_in(blob, ["nodes", "reagent:local.flow-mcp", "edges", "@ingress", "tool_servers"])
+        get_in(blob, ["nodes", "r:local.flow-mcp", "edges", "@ingress", "tool_servers"])
 
       assert grant["server_digest"] == expected_digest
       assert grant["server_name"] == "flowsrv"
@@ -520,7 +520,7 @@ defmodule Sanctum.Consent.FlowTest do
            "carries a literal's value",
          %{ctx: ctx} do
       publish!(ctx, "flow-mcp-record")
-      ref = "reagent:local.flow-mcp-record"
+      ref = "r:local.flow-mcp-record"
       literal = "tenant-literal-#{System.unique_integer([:positive])}"
 
       {:ok, server} =
@@ -585,7 +585,7 @@ defmodule Sanctum.Consent.FlowTest do
            "no longer holds",
          %{ctx: ctx} do
       publish!(ctx, "flow-mcp-regrant")
-      ref = "reagent:local.flow-mcp-regrant"
+      ref = "r:local.flow-mcp-regrant"
       actor = Sanctum.Context.actor(ctx)
 
       for name <- ["regrantsrv", "gonesrv"] do
@@ -681,7 +681,7 @@ defmodule Sanctum.Consent.FlowTest do
     test "a head's tool server whose read fails refuses the plan, never reads as gone",
          %{ctx: ctx} do
       publish!(ctx, "flow-mcp-unread")
-      ref = "reagent:local.flow-mcp-unread"
+      ref = "r:local.flow-mcp-unread"
 
       {:ok, _server} =
         Arca.McpServerStorage.insert(Sanctum.Context.actor(ctx), %{
@@ -711,7 +711,7 @@ defmodule Sanctum.Consent.FlowTest do
 
       assert {:error, {:tool_server_not_found, "ghost"}} =
                Commit.preview(ctx, %{
-                 ref: "reagent:local.flow-mcp-ghost",
+                 ref: "r:local.flow-mcp-ghost",
                  tool_servers: [%{server_name: "ghost"}]
                })
     end
@@ -736,7 +736,7 @@ defmodule Sanctum.Consent.FlowTest do
       entry = entry!(ctx)
 
       {:ok, %{profile_id: owner_id}} =
-        walk!(ctx, "reagent:local.flow-pub", %{
+        walk!(ctx, "r:local.flow-pub", %{
           bindings: [%{need: "@ingress", entry_id: entry.id}]
         })
 
@@ -756,7 +756,7 @@ defmodule Sanctum.Consent.FlowTest do
       assert ref_entry == entry.id
 
       blob = Jason.decode!(head.resolved_policy)
-      source = blob["nodes"]["reagent:local.flow-pub"]
+      source = blob["nodes"]["r:local.flow-pub"]
       assert source["limits"]["timeout"] == "30s"
       assert source["limits"]["max_concurrent_tasks"] == 1
       assert source["limits"]["max_memory_bytes"] == 67_108_864
@@ -767,7 +767,7 @@ defmodule Sanctum.Consent.FlowTest do
       assert ingress["vault"]["entry_id"] == entry.id
 
       {:ok, profiles} =
-        Arca.ConsentStorage.profiles(Sanctum.Context.actor(ctx), "reagent:local.flow-pub")
+        Arca.ConsentStorage.profiles(Sanctum.Context.actor(ctx), "r:local.flow-pub")
 
       public = Enum.find(profiles, &(&1.kind == :public))
       assert public.id == public_id
@@ -783,14 +783,13 @@ defmodule Sanctum.Consent.FlowTest do
           Jason.encode!(%{
             "name" => "flow-pub-widen",
             "version" => "1.0.0",
-            "type" => "reagent",
             "caps" => %{
               "storage" => %{"paths" => ["data/"], "actions" => ["read", "write", "delete"]}
             }
           })
       })
 
-      {:ok, %{profile_id: owner_id}} = walk!(ctx, "reagent:local.flow-pub-widen", %{})
+      {:ok, %{profile_id: owner_id}} = walk!(ctx, "r:local.flow-pub-widen", %{})
 
       # Approve a read-only publish. `durable_storage: false` is what makes
       # `publish_edge/4` filter every edge's storage actions down to
@@ -827,13 +826,13 @@ defmodule Sanctum.Consent.FlowTest do
 
       # The approved read-only grant is what actually landed.
       {:ok, profiles} =
-        Arca.ConsentStorage.profiles(Sanctum.Context.actor(ctx), "reagent:local.flow-pub-widen")
+        Arca.ConsentStorage.profiles(Sanctum.Context.actor(ctx), "r:local.flow-pub-widen")
 
       public = Enum.find(profiles, &(&1.kind == :public))
       {:ok, head, _refs} = Arca.ConsentStorage.get_head(Sanctum.Context.actor(ctx), public.id)
 
       actions =
-        Jason.decode!(head.resolved_policy)["nodes"]["reagent:local.flow-pub-widen"]["edges"][
+        Jason.decode!(head.resolved_policy)["nodes"]["r:local.flow-pub-widen"]["edges"][
           "@ingress"
         ]["storage"]["actions"]
 
@@ -849,7 +848,7 @@ defmodule Sanctum.Consent.FlowTest do
       publish!(ctx, "flow-pub-digest")
 
       {:ok, %{profile_id: owner_id}} =
-        walk!(ctx, "reagent:local.flow-pub-digest", %{})
+        walk!(ctx, "r:local.flow-pub-digest", %{})
 
       {:ok, head, _refs} = Arca.ConsentStorage.get_head(Sanctum.Context.actor(ctx), owner_id)
 
@@ -862,7 +861,7 @@ defmodule Sanctum.Consent.FlowTest do
       entry = entry!(ctx)
 
       {:ok, %{profile_id: owner_id}} =
-        walk!(ctx, "reagent:local.flow-pub-bare", %{
+        walk!(ctx, "r:local.flow-pub-bare", %{
           bindings: [%{need: "@ingress", entry_id: entry.id}]
         })
 
@@ -873,7 +872,7 @@ defmodule Sanctum.Consent.FlowTest do
       assert refs == []
 
       blob = Jason.decode!(head.resolved_policy)
-      refute get_in(blob, ["nodes", "reagent:local.flow-pub-bare", "edges", "@ingress", "vault"])
+      refute get_in(blob, ["nodes", "r:local.flow-pub-bare", "edges", "@ingress", "vault"])
     end
 
     test "publish requires a living owner profile", %{ctx: ctx} do
@@ -888,7 +887,7 @@ defmodule Sanctum.Consent.FlowTest do
 
       assert {:error, {:unknown_need, "dest"}} =
                Commit.preview(ctx, %{
-                 ref: "reagent:local.flow-need",
+                 ref: "r:local.flow-need",
                  bindings: [%{need: "dest", entry_id: entry.id}]
                })
     end
@@ -900,7 +899,7 @@ defmodule Sanctum.Consent.FlowTest do
 
       assert {:error, {:entry_unavailable, _, "revoked"}} =
                Commit.preview(ctx, %{
-                 ref: "reagent:local.flow-revoked",
+                 ref: "r:local.flow-revoked",
                  bindings: [%{need: "@ingress", entry_id: entry.id}]
                })
     end
@@ -935,7 +934,7 @@ defmodule Sanctum.Consent.FlowTest do
       manifest:
         Jason.encode!(
           Map.merge(
-            %{"name" => name, "version" => "1.0.0", "type" => "reagent"},
+            %{"name" => name, "version" => "1.0.0"},
             @private_egress_manifest
           )
         )
@@ -944,19 +943,16 @@ defmodule Sanctum.Consent.FlowTest do
 
   defp publish_needs!(ctx, name) do
     publish!(ctx, name, "1.0.0", %{
-      manifest:
-        Jason.encode!(
-          Map.merge(%{"name" => name, "version" => "1.0.0", "type" => "reagent"}, @needs_manifest)
-        )
+      manifest: Jason.encode!(Map.merge(%{"name" => name, "version" => "1.0.0"}, @needs_manifest))
     })
   end
 
   defp ship!(ctx, name, manifest \\ %{}) do
     {:ok, row} =
-      Arca.Test.UnitFixtures.ship_and_register!(ctx, "reagent", "local", name, "1.0.0",
+      Arca.Test.UnitFixtures.ship_and_register!(ctx, "r", "local", name, "1.0.0",
         manifest:
           Map.merge(
-            %{"name" => name, "type" => "reagent", "version" => "1.0.0", "publisher" => "local"},
+            %{"name" => name, "version" => "1.0.0", "publisher" => "local"},
             manifest
           ),
         wasm: @wasm
@@ -969,7 +965,7 @@ defmodule Sanctum.Consent.FlowTest do
     test "the plan shows the declared need's reason, never key names", %{ctx: ctx} do
       publish_needs!(ctx, "flow-needs-plan")
 
-      {:ok, plan} = Plan.plan(ctx, %{ref: "reagent:local.flow-needs-plan"})
+      {:ok, plan} = Plan.plan(ctx, %{ref: "r:local.flow-needs-plan"})
 
       assert [need] = plan.needs
       assert need.need == "api_key"
@@ -987,7 +983,7 @@ defmodule Sanctum.Consent.FlowTest do
     test "the rows disclose private egress, schemes and the node's limits",
          %{ctx: ctx} do
       publish_private_egress!(ctx, "flow-private-egress")
-      ref = "reagent:local.flow-private-egress"
+      ref = "r:local.flow-private-egress"
 
       {:ok, preview} = Commit.preview(ctx, %{ref: ref})
       rows = Enum.group_by(preview.rows, &{&1["kind"], &1["node"]}, & &1["values"])
@@ -1007,7 +1003,7 @@ defmodule Sanctum.Consent.FlowTest do
          %{ctx: ctx} do
       publish_needs!(ctx, "flow-needs-wire")
       entry = entry!(ctx, %{fields: %{"ANTHROPIC_API_KEY" => "sk-wire", "OTHER" => "x"}})
-      ref = "reagent:local.flow-needs-wire"
+      ref = "r:local.flow-needs-wire"
 
       decisions = %{"bindings" => [%{"need" => "api_key", "entry_id" => entry.id}], "ref" => ref}
 
@@ -1027,7 +1023,7 @@ defmodule Sanctum.Consent.FlowTest do
       {:ok, [profile]} = Arca.ConsentStorage.profiles(Sanctum.Context.actor(ctx), ref)
 
       {:ok, component} =
-        Compendium.Registry.get_latest(ctx, "flow-needs-wire", "local", "reagent")
+        Compendium.Registry.get_latest(ctx, "flow-needs-wire", "local", "r")
 
       {:ok, live} = Compendium.Activation.resolve_verified(ctx, component)
       {:ok, auth, _} = Loader.load_root(ctx, profile, live: {:ok, live})
@@ -1044,15 +1040,15 @@ defmodule Sanctum.Consent.FlowTest do
       entry = entry!(ctx, %{fields: %{"ANTHROPIC_API_KEY" => "sk-1"}})
 
       assert {:ok, %{revision: 1}} =
-               walk!(ctx, "reagent:local.flow-needs-bind", %{
+               walk!(ctx, "r:local.flow-needs-bind", %{
                  bindings: [%{need: "api_key", entry_id: entry.id}]
                })
 
       {:ok, [profile]} =
-        Arca.ConsentStorage.profiles(Sanctum.Context.actor(ctx), "reagent:local.flow-needs-bind")
+        Arca.ConsentStorage.profiles(Sanctum.Context.actor(ctx), "r:local.flow-needs-bind")
 
       {:ok, component} =
-        Compendium.Registry.get_latest(ctx, "flow-needs-bind", "local", "reagent")
+        Compendium.Registry.get_latest(ctx, "flow-needs-bind", "local", "r")
 
       {:ok, live} = Compendium.Activation.resolve_verified(ctx, component)
 
@@ -1071,7 +1067,7 @@ defmodule Sanctum.Consent.FlowTest do
     test "an explicit empty projection is refused, never read as every field", %{ctx: ctx} do
       publish_needs!(ctx, "flow-needs-empty")
       entry = entry!(ctx, %{fields: %{"ANTHROPIC_API_KEY" => "sk-1"}})
-      ref = "reagent:local.flow-needs-empty"
+      ref = "r:local.flow-needs-empty"
 
       # An empty field map names none of the need's fields.
       assert {:error, {:invalid_field_map, "api_key"}} =
@@ -1095,7 +1091,7 @@ defmodule Sanctum.Consent.FlowTest do
 
       assert {:error, {:invalid_argument, message}} =
                Commit.preview(ctx, %{
-                 ref: "reagent:local.flow-needs-scopes",
+                 ref: "r:local.flow-needs-scopes",
                  bindings: [%{need: "api_key", entry_id: entry.id, scopes: ["s"]}]
                })
 
@@ -1106,7 +1102,7 @@ defmodule Sanctum.Consent.FlowTest do
          %{ctx: ctx} do
       publish!(ctx, "flow-ingress-named")
       entry = entry!(ctx)
-      ref = "reagent:local.flow-ingress-named"
+      ref = "r:local.flow-ingress-named"
 
       assert {:ok, %{revision: 1}} =
                walk!(ctx, ref, %{bindings: [%{need: "@ingress", entry_id: entry.id}]})
@@ -1114,7 +1110,7 @@ defmodule Sanctum.Consent.FlowTest do
       {:ok, [profile]} = Arca.ConsentStorage.profiles(Sanctum.Context.actor(ctx), ref)
 
       {:ok, component} =
-        Compendium.Registry.get_latest(ctx, "flow-ingress-named", "local", "reagent")
+        Compendium.Registry.get_latest(ctx, "flow-ingress-named", "local", "r")
 
       {:ok, live} = Compendium.Activation.resolve_verified(ctx, component)
       {:ok, auth, _} = Loader.load_root(ctx, profile, live: {:ok, live})
@@ -1139,7 +1135,7 @@ defmodule Sanctum.Consent.FlowTest do
 
       {:ok, preview} =
         Commit.preview(ctx, %{
-          ref: "reagent:local.flow-needs-sheet",
+          ref: "r:local.flow-needs-sheet",
           bindings: [%{need: "api_key", entry_id: entry.id}]
         })
 
@@ -1149,7 +1145,7 @@ defmodule Sanctum.Consent.FlowTest do
 
       assert [
                %{
-                 "node" => "reagent:local.flow-needs-sheet",
+                 "node" => "r:local.flow-needs-sheet",
                  "values" => %{
                    "name" => ^entry_name,
                    "edge" => "@ingress",
@@ -1166,13 +1162,13 @@ defmodule Sanctum.Consent.FlowTest do
 
       assert {:error, {:unknown_need, "@ingress"}} =
                Commit.preview(ctx, %{
-                 ref: "reagent:local.flow-needs-implicit",
+                 ref: "r:local.flow-needs-implicit",
                  bindings: [%{need: "@ingress", entry_id: entry.id}]
                })
 
       assert {:error, {:unknown_need, "dest"}} =
                Commit.preview(ctx, %{
-                 ref: "reagent:local.flow-needs-implicit",
+                 ref: "r:local.flow-needs-implicit",
                  bindings: [%{need: "dest", entry_id: entry.id}]
                })
     end
@@ -1185,7 +1181,7 @@ defmodule Sanctum.Consent.FlowTest do
       # Two defaults of one need: the second names no account to ride as.
       assert {:error, {:invalid_argument, why}} =
                Commit.preview(ctx, %{
-                 ref: "reagent:local.flow-needs-two",
+                 ref: "r:local.flow-needs-two",
                  bindings: [
                    %{need: "api_key", entry_id: a.id},
                    %{need: "api_key", entry_id: b.id}
@@ -1202,7 +1198,6 @@ defmodule Sanctum.Consent.FlowTest do
           Jason.encode!(%{
             "name" => "flow-needs-pair",
             "version" => "1.0.0",
-            "type" => "reagent",
             "needs" => %{
               "api_key" => @needs_manifest["needs"]["api_key"],
               "other_key" => @needs_manifest["needs"]["api_key"]
@@ -1212,12 +1207,12 @@ defmodule Sanctum.Consent.FlowTest do
       })
 
       sentence =
-        "reagent:local.flow-needs-pair's own calls carry one need's credentials: " <>
+        "r:local.flow-needs-pair's own calls carry one need's credentials: " <>
           "bind api_key or other_key, not both"
 
       assert {:error, {:invalid_argument, ^sentence} = reason} =
                Commit.preview(ctx, %{
-                 ref: "reagent:local.flow-needs-pair",
+                 ref: "r:local.flow-needs-pair",
                  bindings: [
                    %{need: "other_key", entry_id: b.id},
                    %{need: "api_key", entry_id: a.id}
@@ -1239,7 +1234,7 @@ defmodule Sanctum.Consent.FlowTest do
 
       assert {:error, {:invalid_argument, why}} =
                Commit.preview(ctx, %{
-                 ref: "reagent:local.flow-implicit-two",
+                 ref: "r:local.flow-implicit-two",
                  bindings: [
                    %{need: "@ingress", entry_id: a.id},
                    %{need: "@ingress", entry_id: b.id}
@@ -1251,7 +1246,7 @@ defmodule Sanctum.Consent.FlowTest do
       # One still binds.
       assert {:ok, preview} =
                Commit.preview(ctx, %{
-                 ref: "reagent:local.flow-implicit-two",
+                 ref: "r:local.flow-implicit-two",
                  bindings: [%{need: "@ingress", entry_id: a.id}]
                })
 
@@ -1264,7 +1259,7 @@ defmodule Sanctum.Consent.FlowTest do
       {:ok, _} = Sanctum.Consent.Bootstrap.run(ctx)
 
       # Bootstrapped with nothing bound: the required need is unmet.
-      {:ok, plan} = Compendium.Component.setup_plan(ctx, "reagent:local.flow-needs-ready")
+      {:ok, plan} = Compendium.Component.setup_plan(ctx, "r:local.flow-needs-ready")
       refute plan.ready
       assert Enum.any?(plan.consent.needs, &(&1[:need] == "api_key" and not &1.satisfied))
 
@@ -1272,11 +1267,11 @@ defmodule Sanctum.Consent.FlowTest do
       entry = entry!(ctx, %{fields: %{"ANTHROPIC_API_KEY" => "sk-2"}})
 
       assert {:ok, _} =
-               walk!(ctx, "reagent:local.flow-needs-ready", %{
+               walk!(ctx, "r:local.flow-needs-ready", %{
                  bindings: [%{need: "api_key", entry_id: entry.id}]
                })
 
-      {:ok, plan} = Compendium.Component.setup_plan(ctx, "reagent:local.flow-needs-ready")
+      {:ok, plan} = Compendium.Component.setup_plan(ctx, "r:local.flow-needs-ready")
       assert plan.ready
     end
   end
@@ -1285,7 +1280,7 @@ defmodule Sanctum.Consent.FlowTest do
     # Proofs must distinguish profile labels even when their policy blobs are identical.
     test "a proof minted for one label does not commit under another", %{ctx: ctx} do
       publish!(ctx, "flow-labelled")
-      ref = "reagent:local.flow-labelled"
+      ref = "r:local.flow-labelled"
 
       prod = %{ref: ref, label: "prod"}
       {:ok, plan} = Plan.plan(ctx, %{ref: ref, label: "prod"})
@@ -1309,7 +1304,7 @@ defmodule Sanctum.Consent.FlowTest do
 
     test "the label is part of the digest, so the two differ", %{ctx: ctx} do
       publish!(ctx, "flow-label-digest")
-      ref = "reagent:local.flow-label-digest"
+      ref = "r:local.flow-label-digest"
 
       {:ok, prod} = Commit.preview(ctx, %{ref: ref, label: "prod"})
       {:ok, staging} = Commit.preview(ctx, %{ref: ref, label: "staging"})
@@ -1322,14 +1317,14 @@ defmodule Sanctum.Consent.FlowTest do
     # Verify blob digests on both commit and bootstrap writes.
     test "an operator walk and a machine mint both store one", %{ctx: ctx} do
       publish!(ctx, "flow-walked")
-      {:ok, _} = walk!(ctx, "reagent:local.flow-walked")
+      {:ok, _} = walk!(ctx, "r:local.flow-walked")
 
       Cyfr.Test.SeedBundle.isolate!()
       ship!(ctx, "flow-machine")
       {:ok, %{minted: minted}} = Sanctum.Consent.Bootstrap.run(ctx)
-      assert "reagent:local.flow-machine" in minted
+      assert "r:local.flow-machine" in minted
 
-      for ref <- ["reagent:local.flow-walked", "reagent:local.flow-machine"] do
+      for ref <- ["r:local.flow-walked", "r:local.flow-machine"] do
         {:ok, [profile]} = Arca.ConsentStorage.profiles(Sanctum.Context.actor(ctx), ref)
         {:ok, consent} = Arca.ConsentStorage.head_consent(Sanctum.Context.actor(ctx), profile.id)
 
@@ -1350,7 +1345,7 @@ defmodule Sanctum.Consent.FlowTest do
          %{ctx: ctx} do
       publish_needs!(ctx, "flow-list-projection")
       entry = entry!(ctx, %{fields: %{"ANTHROPIC_API_KEY" => "sk-listed"}})
-      ref = "reagent:local.flow-list-projection"
+      ref = "r:local.flow-list-projection"
 
       {:ok, %{profile_id: profile_id}} =
         walk!(ctx, ref, %{bindings: [%{need: "api_key", entry_id: entry.id}]})

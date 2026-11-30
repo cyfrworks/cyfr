@@ -3,15 +3,15 @@
 
 defmodule Compendium.AutoIndexer do
   @moduledoc """
-  Batch scanner for registering local components.
+  Batch scanner for registering local entries.
 
-  Discovers component directories containing a `cyfr-manifest.json` and
-  corresponding `.wasm` file, then registers them in the Compendium registry
-  with `source: "filesystem"`.
+  Discovers version directories containing a `cyfr-manifest.json` (and, for
+  a reagent, its `reagent.wasm`), then registers them in the Compendium
+  registry with `source: "filesystem"`.
 
   A scan is triggered when an athanor is provisioned and at every boot sync
   (`Compendium.Provisioning`, once the shipped bundle is copied into the
-  athanor), by `component.register`, and from the Components page.
+  athanor), by `entry.register`, and from the Compendium page.
 
   ## Security
 
@@ -21,7 +21,7 @@ defmodule Compendium.AutoIndexer do
 
   ## Through the projection
 
-  A scan is one reconciliation of the `components` root
+  A scan is one reconciliation of the `entries` root
   (`Compendium.ProjectionReconciler.reconcile/3`) naming every version
   directory the walk discovered and every unit a `filesystem` row names:
   each is derived from the tree and replaced with its acknowledgment in
@@ -41,27 +41,27 @@ defmodule Compendium.AutoIndexer do
 
   alias Compendium.{ComponentPath, ProjectionReconciler}
 
-  @root "components"
+  @root "entries"
 
   @doc """
-  Scan the context's athanor's `components/` tree via
-  `Arca.list_recursive/2` and register all discovered local components.
+  Scan the context's athanor's `entries/` tree via
+  `Arca.list_recursive/2` and register every local entry discovered.
 
   Identical behaviour on the Local FS adapter and any configured object-store
   adapter — discovery and content reads both flow through Arca.
 
   ## Returns
 
-  `{:ok, summary}` — a map with counts and per-component details:
-  - `:components` - List of per-component results (name, version, type, status)
-  - `:registered` - Number of newly registered components
-  - `:unchanged` - Number of components skipped (digest unchanged)
+  `{:ok, summary}` — a map with counts and per-entry details:
+  - `:entries` - List of per-entry results (name, version, kind, status)
+  - `:registered` - Number of newly registered entries
+  - `:unchanged` - Number of entries skipped (digest unchanged)
   - `:pruned` - Number of stale entries removed
   - `:errors` - Number of registration failures
-  - `:total` - Total components discovered
+  - `:total` - Total entries discovered
   - `:elapsed_ms` - Time taken in milliseconds
 
-  Or `{:error, {:discovery_failed, reason}}` when the components tree
+  Or `{:error, {:discovery_failed, reason}}` when the entry tree
   cannot be listed at all. A discovery outage registers nothing and —
   critically — prunes nothing: an unreadable tree is not an empty one,
   and treating it as empty would delete every filesystem-sourced row.
@@ -120,7 +120,7 @@ defmodule Compendium.AutoIndexer do
     results =
       Enum.reduce(
         version_segment_lists,
-        %{registered: 0, unchanged: 0, errors: 0, by_type: %{}, components: []},
+        %{registered: 0, unchanged: 0, errors: 0, entries: []},
         fn segs, stats ->
           count(stats, segs, Map.get(outcomes, unit_key(segs), :pending))
         end
@@ -136,15 +136,8 @@ defmodule Compendium.AutoIndexer do
     elapsed = System.monotonic_time(:millisecond) - start_time
     total = results.registered + results.unchanged
 
-    type_summary =
-      results.by_type
-      |> Enum.map(fn {type, count} -> "#{count} #{type}s" end)
-      |> Enum.join(", ")
-
     if results.registered > 0 do
-      Logger.info(
-        "[AutoIndexer] Registered #{results.registered} components (#{type_summary}) in #{elapsed}ms"
-      )
+      Logger.info("[AutoIndexer] Registered #{results.registered} entries in #{elapsed}ms")
     end
 
     if pruned > 0 do
@@ -152,11 +145,11 @@ defmodule Compendium.AutoIndexer do
     end
 
     if results.errors > 0 do
-      Logger.warning("[AutoIndexer] #{results.errors} components failed to register")
+      Logger.warning("[AutoIndexer] #{results.errors} entries failed to register")
     end
 
     summary = %{
-      components: Enum.reverse(results.components),
+      entries: Enum.reverse(results.entries),
       registered: results.registered,
       unchanged: results.unchanged,
       pruned: pruned,
@@ -174,29 +167,16 @@ defmodule Compendium.AutoIndexer do
     if prune_error, do: Map.put(summary, :prune_error, inspect(prune_error)), else: summary
   end
 
-  defp count(stats, _segs, {:registered, component}) do
-    type_count = Map.get(stats.by_type, component.component_type, 0) + 1
-
-    entry = %{
-      name: component.name,
-      version: component.version,
-      type: component.component_type,
-      status: "registered"
-    }
-
-    %{
-      stats
-      | registered: stats.registered + 1,
-        by_type: Map.put(stats.by_type, component.component_type, type_count),
-        components: [entry | stats.components]
-    }
+  defp count(stats, _segs, {:registered, row}) do
+    entry = %{name: row.name, version: row.version, kind: row.kind, status: "registered"}
+    %{stats | registered: stats.registered + 1, entries: [entry | stats.entries]}
   end
 
   defp count(stats, segs, unchanged) when unchanged in [:unchanged, {:kept, :direct}] do
     case extract_segment_metadata(segs) do
-      {:ok, name, version, type, _publisher} ->
-        entry = %{name: name, version: version, type: type, status: "unchanged"}
-        %{stats | unchanged: stats.unchanged + 1, components: [entry | stats.components]}
+      {:ok, name, version, kind, _publisher} ->
+        entry = %{name: name, version: version, kind: kind, status: "unchanged"}
+        %{stats | unchanged: stats.unchanged + 1, entries: [entry | stats.entries]}
 
       _ ->
         %{stats | unchanged: stats.unchanged + 1}
@@ -216,11 +196,11 @@ defmodule Compendium.AutoIndexer do
 
     error_entry =
       case extract_segment_metadata(segs) do
-        {:ok, name, version, type, _publisher} ->
+        {:ok, name, version, kind, _publisher} ->
           %{
             name: name,
             version: version,
-            type: type,
+            kind: kind,
             status: "error",
             error: Sanctum.Refusals.render(reason)
           }
@@ -229,13 +209,13 @@ defmodule Compendium.AutoIndexer do
           %{
             name: List.last(segs) || "unknown",
             version: "unknown",
-            type: "unknown",
+            kind: "unknown",
             status: "error",
             error: Sanctum.Refusals.render(reason)
           }
       end
 
-    %{stats | errors: stats.errors + 1, components: [error_entry | stats.components]}
+    %{stats | errors: stats.errors + 1, entries: [error_entry | stats.entries]}
   end
 
   defp unit_key(segments) do
@@ -249,12 +229,12 @@ defmodule Compendium.AutoIndexer do
 
   @doc """
   The manifest-bearing local version directories of the athanor's
-  `components/` union, as segment lists — the BUILD plane's roster.
+  `entries/` union, as segment lists — the BUILD plane's roster.
 
   Two planes, deliberately: registry rows are the INVOCATION plane (the
-  Components page, consent, execution — a row exists only once an
+  Compendium page, consent, execution — a row exists only once an
   artifact validates), while this walk is the BUILD plane — a freshly
-  scaffolded component has a manifest but no compiled artifact yet, so it
+  scaffolded reagent has a manifest but no compiled artifact yet, so it
   lives here before it can ever earn a row. `scan/1` registers from this
   same walk; the build picker (`PrismWeb.BuildsLive`) lists it directly.
 
@@ -297,8 +277,8 @@ defmodule Compendium.AutoIndexer do
 
   defp extract_segment_metadata(segments) do
     case Compendium.ComponentPath.parse(segments) do
-      {:ok, %{rest: [], type: type, publisher: publisher, name: name, version: version}} ->
-        {:ok, name, version, type, publisher}
+      {:ok, %{rest: [], kind: kind, publisher: publisher, name: name, version: version}} ->
+        {:ok, name, version, kind, publisher}
 
       _not_a_version_dir ->
         :error

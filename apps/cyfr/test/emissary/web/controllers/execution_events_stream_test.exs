@@ -28,10 +28,10 @@ defmodule Emissary.Web.ExecutionEventsStreamTest do
       Arca.Execution.admit(
         %{
           id: Prima.UUID7.execution_id(),
-          reference: "reagent:local.sse:0.1.0",
+          reference: "r:local.sse:0.1.0",
           user_id: ctx.user_id,
           athanor_id: ctx.athanor_id,
-          component_type: "reagent",
+          function: "api#run",
           origin: :programmatic
         },
         Cyfr.Test.AttemptFixtures.standing(ctx.athanor_id)

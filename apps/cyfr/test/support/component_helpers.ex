@@ -5,12 +5,13 @@ defmodule Sanctum.Test.ComponentHelpers do
   @moduledoc false
 
   @doc """
-  Registers a test component in the component_store with the given manifest.
-  Used by tests that need a registered component for target-ref existence
-  checks. Pass a ctx to register under a specific tenant (defaults to the
-  local test tenant).
+  Registers a test entry's row with the given manifest, `kind` its letter
+  (`"r"` or `"t"`). Used by tests that need a registered entry for
+  target-ref existence checks. Pass a ctx to register under a specific
+  tenant (defaults to the local test tenant).
   """
-  def register_test_component(name, version, type, manifest, ctx \\ nil) do
+  def register_test_component(name, version, kind, manifest, ctx \\ nil)
+      when kind in ["r", "t"] do
     ctx = ctx || Sanctum.TestContext.local()
     now = DateTime.utc_now() |> DateTime.truncate(:microsecond)
     digest = "sha256:test"
@@ -18,11 +19,11 @@ defmodule Sanctum.Test.ComponentHelpers do
 
     attrs = %{
       id:
-        "test_#{:crypto.hash(:sha256, "#{name}#{version}#{type}#{ctx.athanor_id}") |> Base.encode16(case: :lower) |> binary_part(0, 16)}",
+        "test_#{:crypto.hash(:sha256, "#{name}#{version}#{kind}#{ctx.athanor_id}") |> Base.encode16(case: :lower) |> binary_part(0, 16)}",
       name: name,
       version: version,
-      component_type: type,
-      description: "Test component",
+      kind: kind,
+      description: "Test entry",
       tags: "[]",
       digest: digest,
       release_digest: release_digest,

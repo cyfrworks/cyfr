@@ -222,7 +222,9 @@ defmodule Prima.RefusalTest do
     {{:attestation_failed, :unknown_source}, :forbidden},
     {{:core_module, "The binary is a core WebAssembly module, not a component."},
      :invalid_argument},
-    {{:setup_required, :registry_binding}, :setup_required},
+    {{:wit_mismatch, "api#fetch: params[0].type"}, :invalid_argument},
+    {:wit_invalid, :invalid_argument},
+    {{:component_unreadable, "sha256:" <> String.duplicate("a", 64)}, :invalid_argument},
     {{:invoke_denied, :depth_cap}, :forbidden},
     {{:invoke_denied, :invoke_budget_exhausted}, :forbidden},
     {{:invoke_denied, :edge_only}, :forbidden},
@@ -250,7 +252,7 @@ defmodule Prima.RefusalTest do
     {:not_addressable, :forbidden},
     {:not_in_a_turn, :forbidden},
     {:aqua_line_by_person, :forbidden},
-    {:schedule_by_component, :forbidden},
+    {:schedule_by_reagent, :forbidden},
     {:schedule_turn_not_yours, :forbidden},
     {:schedule_by_page, :forbidden},
     {:schedule_turn_ended, :conflict},
@@ -956,8 +958,8 @@ defmodule Prima.RefusalTest do
       assert Refusal.message({:attestation_failed, :unknown_source}) ==
                "The entry's signature could not be verified; signed pulls are required."
 
-      assert Refusal.message({:setup_required, :registry_binding}) ==
-               "The entry has no registry binding; register it again."
+      assert Refusal.message({:wit_mismatch, "api#fetch: params[0].type"}) ==
+               "The reagent's WIT folder does not describe its component: api#fetch: params[0].type."
 
       # The digest rides in the reason, not the sentence.
       assert Refusal.message({:corrupt, {:artifact, "sha256:ab12"}}) ==

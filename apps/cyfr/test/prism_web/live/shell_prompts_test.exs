@@ -70,13 +70,12 @@ defmodule PrismWeb.ShellPromptsTest do
   defp lay!(ctx, name, tincture, files) do
     manifest = %{
       "name" => name,
-      "type" => "tincture",
       "version" => "1.0.0",
       "publisher" => "local",
       "tincture" => tincture
     }
 
-    Arca.Test.UnitFixtures.tenant_component!(ctx, "tincture", "local", name, "1.0.0",
+    Arca.Test.UnitFixtures.tenant_component!(ctx, "t", "local", name, "1.0.0",
       manifest: manifest,
       files: files
     )
@@ -90,7 +89,7 @@ defmodule PrismWeb.ShellPromptsTest do
         id: "cmp_#{name}_#{System.unique_integer([:positive])}",
         name: name,
         version: "1.0.0",
-        component_type: "tincture",
+        kind: "t",
         description: name,
         tags: "[]",
         digest: digest,
@@ -107,7 +106,7 @@ defmodule PrismWeb.ShellPromptsTest do
       })
 
     acknowledged!(ctx)
-    Sanctum.Test.ConsentFixtures.grant_tincture!(ctx, "tincture:local.#{name}")
+    Sanctum.Test.ConsentFixtures.grant_tincture!(ctx, "t:local.#{name}")
     Prism.TinctureRegistry.reload_athanor(ctx.athanor_id)
     release_digest
   end
@@ -118,10 +117,10 @@ defmodule PrismWeb.ShellPromptsTest do
   # over them from the units the fixtures commit.
   defp acknowledged!(ctx) do
     actor = Sanctum.Context.actor(ctx)
-    {:ok, token} = Arca.StorageProjectionChanges.snapshot(actor, "components")
+    {:ok, token} = Arca.StorageProjectionChanges.snapshot(actor, "entries")
 
     {:ok, :acknowledged} =
-      Arca.StorageProjectionChanges.replace(actor, "components", token, fn -> :acknowledged end)
+      Arca.StorageProjectionChanges.replace(actor, "entries", token, fn -> :acknowledged end)
 
     :ok
   end
@@ -163,7 +162,7 @@ defmodule PrismWeb.ShellPromptsTest do
         apps =
           for {tincture, ^id} <- Enum.sort(@placed),
               do: %{
-                "tincture" => "tincture:local.#{tincture}",
+                "tincture" => "t:local.#{tincture}",
                 "placement" => "full",
                 "order" => 0,
                 "minimised" => true
@@ -173,7 +172,7 @@ defmodule PrismWeb.ShellPromptsTest do
 
         %{
           "id" => id,
-          "tincture" => "tincture:local.#{name}",
+          "tincture" => "t:local.#{name}",
           "postures" => %{"desk" => posture, "hand" => posture}
         }
       end
@@ -265,7 +264,7 @@ defmodule PrismWeb.ShellPromptsTest do
 
       _not_shown ->
         canvas = Frames.get(frames(view), {:canvas, canvas_id})
-        ref = "tincture:local.#{name}"
+        ref = "t:local.#{name}"
 
         render_hook(view, "frame_verb", %{
           "input" => System.unique_integer([:positive, :monotonic]),
@@ -280,7 +279,7 @@ defmodule PrismWeb.ShellPromptsTest do
   end
 
   defp full(view, name),
-    do: Frames.get(frames(view), {:app, Map.fetch!(@placed, name), "tincture:local.#{name}"})
+    do: Frames.get(frames(view), {:app, Map.fetch!(@placed, name), "t:local.#{name}"})
 
   defp verb!(view, frame_id, verb, args),
     do:
@@ -608,7 +607,7 @@ defmodule PrismWeb.ShellPromptsTest do
           %{
             id: "prof_blocked_dash",
             kind: :owner,
-            source_ref: "tincture:local.blocked-dash",
+            source_ref: "t:local.blocked-dash",
             label: "owner",
             status: :needs_consent
           },

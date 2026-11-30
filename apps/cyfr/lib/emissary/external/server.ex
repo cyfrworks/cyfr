@@ -79,7 +79,7 @@ defmodule Emissary.External.Server do
   three causes did, `Prima.Refusal`'s `{:memory, name, cause}`), and the
   next call opens the session again, initializing the program afresh. A
   session refused for room says that this CYFR has not enough memory free,
-  and names no program, size or sum: a component calling the tool is told
+  and names no program, size or sum: a reagent calling the tool is told
   as much as anyone. The tools listed stay listed meanwhile.
 
   One member of the cell runs an owner; a member that does not hold its
@@ -1582,7 +1582,7 @@ defmodule Emissary.External.Server do
   defp upstream(state, body), do: http_post(state, body)
 
   # A start refused for room says so and no more: its words reach whoever
-  # called the tool, a component in a chain among them, which is untrusted
+  # called the tool, a reagent in a chain among them, which is untrusted
   # code, so they name no program, size or sum (the person reads those on
   # Aqua's turn, the terminal and the Aqua page). Tagged so that its log
   # line says only that it was refused for room.
@@ -1592,7 +1592,7 @@ defmodule Emissary.External.Server do
   defp backends_words(_state, reason), do: backends_reason(reason)
 
   # What holds the memory is withheld here: the tool server's caller may
-  # be a component, which is told no name, size or sum.
+  # be a reagent, which is told no name, size or sum.
   defp no_room(state, :memory),
     do: {:no_room, Prima.Refusal.message({:program_full, state.name, :withheld, %{}})}
 

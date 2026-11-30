@@ -13,7 +13,7 @@ defmodule Sanctum.Unauthorized do
   tries it before `Prima.Refusal`'s table, which does not know it.
 
   It also carries the consent loader's refusals that reach a surface
-  (`Sanctum.Consent.Loader`): an app's own head, or a profile it borrows
+  (`Sanctum.Consent.Loader`): a source's own head, or a profile it borrows
   a key from, that the store could not answer (class `unavailable`) or
   that is stored outside the closed vocabulary (class `corrupt`).
   """
@@ -160,11 +160,11 @@ defmodule Sanctum.Unauthorized do
   end
 
   def message({:guest_plane, permission}, _) do
-    "Unauthorized: a call from inside a running component cannot use '#{permission}'"
+    "Unauthorized: a call from inside a running reagent cannot use '#{permission}'"
   end
 
   def message({:guest_plane_call, name}, _) do
-    "Unauthorized: a call from inside a running component cannot call '#{name}'"
+    "Unauthorized: a call from inside a running reagent cannot call '#{name}'"
   end
 
   def message({:tool_auth_required, name}, _) do

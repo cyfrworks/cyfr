@@ -3,8 +3,10 @@
 
 defmodule Aqua.ModelsTest do
   @moduledoc """
-  The model listing's refusals: the listing reads the athanor's catalysts
-  through the component domain's facade and refuses as it refuses, and a
+  Aqua's brains are a fixed list, `r:local.openai` and
+  `r:local.openrouter`, each read at its newest installed release: only
+  they are offered, and a reagent of any other name is none, whatever
+  it exports. The listing refuses as the Compendium's reads refuse, and a
   model status needs a context and keeps a damaged or unreadable consent
   apart from a key to connect, and a brain whose grant is all it needs
   asks for the grant. The assistant's root roster is
@@ -23,7 +25,62 @@ defmodule Aqua.ModelsTest do
     :ok
   end
 
-  test "the listing refuses a caller the component facts refuse, and runs nothing" do
+  test "Aqua's brains are the two seeded model reagents, and each ships in the seed" do
+    assert Aqua.Models.brains() == ["r:local.openai", "r:local.openrouter"]
+
+    for brain <- Aqua.Models.brains() do
+      {:ok, %{kind: "r", namespace: "local", name: name}} =
+        Prima.ComponentRef.normalize_flexible(brain)
+
+      # A version ships with its manifest beside its component.
+      shipped =
+        for manifest <-
+              Path.wildcard(
+                Path.join([seed_root(), "local", "r", name, "*", "cyfr-manifest.json"])
+              ),
+            File.regular?(Path.join(Path.dirname(manifest), "reagent.wasm")),
+            do: manifest
+
+      assert shipped != [], "#{brain} ships no version under seed/entries"
+    end
+  end
+
+  test "a brain is one of the list by name or at a release, and nothing else is" do
+    assert Aqua.Models.brain?("r:local.openai")
+    assert Aqua.Models.brain?("r:local.openrouter:2.0.0")
+    refute Aqua.Models.brain?("r:local.chat-fixture")
+    refute Aqua.Models.brain?("r:alice.openai")
+    refute Aqua.Models.brain?("t:local.openai")
+    refute Aqua.Models.brain?("catalyst:local.openai")
+    refute Aqua.Models.brain?(nil)
+  end
+
+  # Only the list is offered: a person's own reagent that speaks the same
+  # interface is listed nowhere, and an agent naming it has no brain.
+  test "only the listed brains are offered; a person's own model:chat reagent is not" do
+    ctx = storage_root!("models_offered")
+    brain!(ctx, "openai", %{})
+    brain!(ctx, "openrouter", %{})
+    brain!(ctx, "mybrain", %{})
+
+    {:ok, providers} = Aqua.providers(ctx)
+
+    assert providers |> Enum.map(&{&1.provider, &1.ref}) |> Enum.sort() ==
+             [{"openai", "r:local.openai"}, {"openrouter", "r:local.openrouter"}]
+
+    {:ok, catalogue} = Aqua.models(ctx)
+
+    assert catalogue["refs"] == %{
+             "openai" => "r:local.openai",
+             "openrouter" => "r:local.openrouter"
+           }
+
+    agents = [%{"name" => "mine", "brain_ref" => "r:local.mybrain", "model" => "m"}]
+    assert Aqua.model_status(ctx, agents) == %{"mine" => {:missing, "r:local.mybrain"}}
+    assert Aqua.brain_options(ctx, hd(agents)) == {:error, :brain_not_found}
+  end
+
+  test "the listing refuses a caller the Compendium's reads refuse, and runs nothing" do
     local = Sanctum.TestContext.local()
 
     anonymous = %{local | authenticated: false}
@@ -38,37 +95,32 @@ defmodule Aqua.ModelsTest do
     assert {:error, :forbidden} = Aqua.models(Context.enter_guest(local))
   end
 
-  test "a models run reads as its list, the provider's refusal, or no answer about the key" do
-    envelope = &{:ok, %{result: &1}}
+  test "a models run reads as its list, the provider's decline, or no answer about the key" do
+    assert Aqua.Models.listed({:ok, %{"ok" => [%{"id" => "m-1"}, %{"id" => ""}]}}) ==
+             {:ok, ["m-1"]}
 
-    assert Aqua.Models.listed(
-             envelope.(%{
-               "status" => 200,
-               "data" => %{"models" => [%{"id" => "m-1"}, %{"id" => ""}]}
-             })
-           ) == {:ok, ["m-1"]}
+    assert Aqua.Models.listed({:ok, %{"ok" => []}}) == {:ok, []}
 
-    assert Aqua.Models.listed(envelope.(%{"status" => 200, "data" => %{"models" => []}})) ==
-             {:ok, []}
+    # The provider declined: its words are the brain's result, its refusal.
+    declined = %{"kind" => "authentication", "message" => "invalid x-api-key", "provider" => nil}
+    assert Aqua.Models.listed({:ok, %{"err" => declined}}) == {:refused, "invalid x-api-key"}
 
-    # The catalyst's own error ended the run: its sentence is all that is kept.
-    assert Aqua.Models.listed({:error, "invalid x-api-key"}) == {:refused, "invalid x-api-key"}
-
-    assert Aqua.Models.listed({:error, %{"message" => "invalid x-api-key"}}) ==
-             {:refused, "invalid x-api-key"}
-
-    # No run, and an answer that is no list, refused nothing.
+    # A run that broke is CYFR's error, never the provider's: no run, a
+    # sentence CYFR gave, and an answer that is no list declined nothing.
     assert Aqua.Models.listed({:error, :connection_not_granted}) ==
              {:error, Prima.Refusal.message(:connection_not_granted)}
 
-    assert Aqua.Models.listed(envelope.(%{"status" => 200, "data" => %{}})) ==
-             {:error, "the catalyst answered no model list"}
+    assert Aqua.Models.listed({:error, "the call does not fit at args.model"}) ==
+             {:error, "the call does not fit at args.model"}
 
-    assert {:error, "the catalyst answered something that is not the envelope" <> _} =
-             Aqua.Models.listed(envelope.(%{"ran" => true}))
+    assert Aqua.Models.listed({:ok, %{"ok" => %{}}}) ==
+             {:error, "the brain answered no model list"}
+
+    assert Aqua.Models.listed({:ok, %{"status" => 200, "data" => %{"models" => []}}}) ==
+             {:error, "the brain answered no model list"}
   end
 
-  test "an athanor whose component index is behind answers unavailable, not an empty listing" do
+  test "an athanor whose entry index is behind answers unavailable, not an empty listing" do
     n = System.unique_integer([:positive])
     user = "local|idp|models-#{n}"
 
@@ -86,17 +138,17 @@ defmodule Aqua.ModelsTest do
     {:ok, _pending} =
       Arca.StorageProjectionChanges.begin_edit(
         Context.actor(ctx),
-        "components",
-        "catalysts/local/claude/1.0.0"
+        "entries",
+        "local/r/openai/2.0.0"
       )
 
     assert {:error, :unavailable} = Aqua.models(ctx)
   end
 
-  # A catalyst listing that cannot be read is not an empty one: whether
-  # any agent's brain is installed is not known, so none reads as a model
-  # to install.
-  test "a catalyst listing that cannot be read leaves every agent's brain unread" do
+  # A brain lookup that cannot be read is not an empty one: whether an
+  # agent's brain is installed is not known, so none reads as a model to
+  # install. A reagent the list does not name is no brain, read or not.
+  test "a brain lookup that cannot be read leaves every listed agent's brain unread" do
     n = System.unique_integer([:positive])
     user = "local|idp|models-unread-#{n}"
 
@@ -110,28 +162,28 @@ defmodule Aqua.ModelsTest do
     ctx = %{Sanctum.TestContext.local() | user_id: user, athanor_id: athanor.id}
 
     agents = [
-      %{"name" => "aqua", "catalyst_ref" => "catalyst:local.claude"},
-      %{"name" => "explorer", "catalyst_ref" => "catalyst:local.other"},
-      %{"name" => "brainless", "catalyst_ref" => nil}
+      %{"name" => "aqua", "brain_ref" => "r:local.openai"},
+      %{"name" => "explorer", "brain_ref" => "r:local.other"},
+      %{"name" => "brainless", "brain_ref" => nil}
     ]
 
     assert Aqua.model_status(ctx, agents) == %{
-             "aqua" => {:missing, "catalyst:local.claude"},
-             "explorer" => {:missing, "catalyst:local.other"}
+             "aqua" => {:missing, "r:local.openai"},
+             "explorer" => {:missing, "r:local.other"}
            }
 
     {:ok, _pending} =
       Arca.StorageProjectionChanges.begin_edit(
         Context.actor(ctx),
-        "components",
-        "catalysts/local/claude/1.0.0"
+        "entries",
+        "local/r/openai/2.0.0"
       )
 
-    assert {:error, :catalyst_lookup_failed} = Aqua.AgentConfig.catalyst_listing(ctx)
+    assert {:error, :unavailable} = Aqua.Models.installed(ctx)
 
     assert Aqua.model_status(ctx, agents) == %{
-             "aqua" => {:model_unavailable, "catalyst:local.claude"},
-             "explorer" => {:model_unavailable, "catalyst:local.other"}
+             "aqua" => {:model_unavailable, "r:local.openai"},
+             "explorer" => {:missing, "r:local.other"}
            }
   end
 
@@ -165,14 +217,14 @@ defmodule Aqua.ModelsTest do
     end
 
     assert Aqua.known_program(ctx, agent) == %{account: :signed_out, listing: listing}
-    assert Aqua.known_program(ctx, %{"catalyst_ref" => "catalyst:local.x"}) == nothing
+    assert Aqua.known_program(ctx, %{"brain_ref" => "r:local.openai"}) == nothing
 
     {:ok, _raised} = Arca.McpServerStorage.bump_epoch(actor, row.id)
     assert Aqua.known_program(ctx, agent) == nothing
   end
 
   test "a model status needs a context" do
-    assert Aqua.model_status(nil, [%{"name" => "aqua", "catalyst_ref" => "catalyst:local.x"}]) ==
+    assert Aqua.model_status(nil, [%{"name" => "aqua", "brain_ref" => "r:local.openai"}]) ==
              %{}
   end
 
@@ -257,9 +309,9 @@ defmodule Aqua.ModelsTest do
   # it does not need, both before its first grant and after a revocation.
   test "a brain whose grant is all it needs asks for the grant, never granted or revoked" do
     ctx = storage_root!("models_grant_only")
-    chat_brain!(ctx, "open", %{})
+    brain!(ctx, "openrouter", %{})
 
-    chat_brain!(ctx, "keyed", %{
+    brain!(ctx, "openai", %{
       "api_key" => %{
         "type" => "api_key:keyed.test",
         "reason" => "to call the model with your key",
@@ -269,13 +321,13 @@ defmodule Aqua.ModelsTest do
       }
     })
 
-    assert states(ctx) == %{"keyed" => :needs_key, "open" => :needs_grant}
+    assert states(ctx) == %{"openai" => :needs_key, "openrouter" => :needs_grant}
 
-    commit!(ctx, "catalyst:local.open", %{})
-    assert states(ctx) == %{"keyed" => :needs_key, "open" => :ready}
+    commit!(ctx, "r:local.openrouter", %{})
+    assert states(ctx) == %{"openai" => :needs_key, "openrouter" => :ready}
 
-    {:ok, %{revoked: [_]}} = Sanctum.Consent.revoke_source(ctx, "catalyst:local.open")
-    assert states(ctx) == %{"keyed" => :needs_key, "open" => :needs_grant}
+    {:ok, %{revoked: [_]}} = Sanctum.Consent.revoke_source(ctx, "r:local.openrouter")
+    assert states(ctx) == %{"openai" => :needs_key, "openrouter" => :needs_grant}
   end
 
   # The limit: an ungranted plan carries no binding, so a brain whose key
@@ -284,7 +336,7 @@ defmodule Aqua.ModelsTest do
   test "a keyed brain whose grant was revoked asks for its key" do
     ctx = storage_root!("models_revoked_key")
 
-    chat_brain!(ctx, "keyed", %{
+    brain!(ctx, "openai", %{
       "api_key" => %{
         "type" => "api_key:keyed.test",
         "reason" => "to call the model with your key",
@@ -294,11 +346,11 @@ defmodule Aqua.ModelsTest do
       }
     })
 
-    ConsentFixtures.bind_key!(ctx, "catalyst:local.keyed", %{"KEYED_API_KEY" => "k-test"})
-    assert states(ctx) == %{"keyed" => :ready}
+    ConsentFixtures.bind_key!(ctx, "r:local.openai", %{"KEYED_API_KEY" => "k-test"})
+    assert states(ctx) == %{"openai" => :ready}
 
-    {:ok, %{revoked: [_]}} = Sanctum.Consent.revoke_source(ctx, "catalyst:local.keyed")
-    assert states(ctx) == %{"keyed" => :needs_key}
+    {:ok, %{revoked: [_]}} = Sanctum.Consent.revoke_source(ctx, "r:local.openai")
+    assert states(ctx) == %{"openai" => :needs_key}
   end
 
   # The removal at a test's end: a root it cannot remove fails the test with
@@ -325,33 +377,39 @@ defmodule Aqua.ModelsTest do
     assert error.message =~ ~r/  locked\/late\.bin: regular, 5 bytes, modified \d{4}-/
   end
 
-  # A catalyst that speaks `model/chat@1` with `needs`, published under
-  # the test's storage root.
-  defp chat_brain!(ctx, name, needs) do
+  # A reagent named `name` with `needs`, registered under the test's
+  # storage root from the chat fixture's component and WIT folder
+  # (`Cyfr.Test.ChatFixture`), which exports `model:chat/chat@1.0.0`: one
+  # of Aqua's brains when `name` is one of the list, and a person's own
+  # reagent speaking the same interface otherwise.
+  defp brain!(ctx, name, needs) do
     {:ok, _} =
-      Compendium.Registry.publish_bytes(ctx, Cyfr.Test.Guests.wasm(:catalyst), %{
-        name: name,
-        version: "0.1.0",
-        type: "catalyst",
-        manifest:
-          Jason.encode!(%{
-            "contracts" => [Prima.Model.chat_contract()],
-            "needs" => needs,
-            "caps" => %{
-              "egress" => %{"domains" => Enum.flat_map(Map.values(needs), &(&1["hosts"] || []))}
-            }
-          })
-      })
+      Compendium.Registry.publish_bytes(
+        ctx,
+        Cyfr.Test.Guests.wasm(:chat_fixture),
+        %{
+          name: name,
+          version: "0.1.0",
+          manifest:
+            Jason.encode!(%{
+              "needs" => needs,
+              "caps" => %{
+                "egress" => %{
+                  "domains" => Enum.flat_map(Map.values(needs), &(&1["hosts"] || []))
+                }
+              }
+            })
+        },
+        unit_files: Cyfr.Test.Guests.unit_files(:chat_fixture)
+      )
   end
+
+  defp seed_root, do: Path.expand("../../../../seed/entries", __DIR__)
 
   # The state each of the test's own brains reads in Aqua's setup.
   defp states(ctx) do
     {:ok, providers} = Aqua.providers(ctx)
-
-    for %{provider: p, state: state} <- providers,
-        p in ["open", "keyed"],
-        into: %{},
-        do: {p, state}
+    Map.new(providers, &{&1.provider, &1.state})
   end
 
   defp commit!(ctx, ref, over) do
@@ -427,9 +485,9 @@ defmodule Aqua.ModelsTest do
     end)
   end
 
-  # A model catalyst whose one need is a key, published under a storage
-  # root of the test's own: the context, its ref, the id its owner
-  # profile takes, and a read of its status as the soul names it.
+  # A brain whose one need is a key, published under a storage root of
+  # the test's own: the context, its ref, the id its owner profile takes,
+  # and a read of its status as the soul names it.
   defp status_model! do
     test_path =
       Path.join(System.tmp_dir!(), "models_status_#{System.unique_integer([:positive])}")
@@ -448,29 +506,19 @@ defmodule Aqua.ModelsTest do
     fills_end_first!()
 
     ctx = Sanctum.TestContext.local()
-    ref = "catalyst:local.statusmodel"
+    ref = "r:local.openai"
 
-    {:ok, _} =
-      Compendium.Registry.publish_bytes(ctx, Cyfr.Test.Guests.wasm(:catalyst), %{
-        name: "statusmodel",
-        version: "0.1.0",
-        type: "catalyst",
-        manifest:
-          Jason.encode!(%{
-            "needs" => %{
-              "api_key" => %{
-                "type" => "api_key:statusmodel.test",
-                "reason" => "to call the model with your key",
-                "fields" => ["STATUSMODEL_API_KEY"],
-                "required" => true,
-                "hosts" => ["api.statusmodel.test"]
-              }
-            },
-            "caps" => %{"egress" => %{"domains" => ["api.statusmodel.test"]}}
-          })
-      })
+    brain!(ctx, "openai", %{
+      "api_key" => %{
+        "type" => "api_key:statusmodel.test",
+        "reason" => "to call the model with your key",
+        "fields" => ["STATUSMODEL_API_KEY"],
+        "required" => true,
+        "hosts" => ["api.statusmodel.test"]
+      }
+    })
 
-    soul = [%{"name" => "aqua", "type" => Compendium.agent_soul_type(), "catalyst_ref" => ref}]
+    soul = [%{"name" => "aqua", "type" => Compendium.agent_soul_type(), "brain_ref" => ref}]
     {ctx, ref, "prof_statusmodel", fn -> Map.fetch!(Aqua.model_status(ctx, soul), "aqua") end}
   end
 end

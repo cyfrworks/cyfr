@@ -47,13 +47,12 @@ defmodule PrismWeb.ShellDesktopTest do
   defp lay!(ctx, name, version, tincture, files) do
     manifest = %{
       "name" => name,
-      "type" => "tincture",
       "version" => version,
       "publisher" => "local",
       "tincture" => tincture
     }
 
-    Arca.Test.UnitFixtures.tenant_component!(ctx, "tincture", "local", name, version,
+    Arca.Test.UnitFixtures.tenant_component!(ctx, "t", "local", name, version,
       manifest: manifest,
       files: files
     )
@@ -67,7 +66,7 @@ defmodule PrismWeb.ShellDesktopTest do
         id: "cmp_#{name}_#{System.unique_integer([:positive])}",
         name: name,
         version: version,
-        component_type: "tincture",
+        kind: "t",
         description: name,
         tags: "[]",
         digest: digest,
@@ -84,12 +83,12 @@ defmodule PrismWeb.ShellDesktopTest do
       })
 
     actor = Sanctum.Context.actor(ctx)
-    {:ok, token} = Arca.StorageProjectionChanges.snapshot(actor, "components")
+    {:ok, token} = Arca.StorageProjectionChanges.snapshot(actor, "entries")
 
     {:ok, :acknowledged} =
-      Arca.StorageProjectionChanges.replace(actor, "components", token, fn -> :acknowledged end)
+      Arca.StorageProjectionChanges.replace(actor, "entries", token, fn -> :acknowledged end)
 
-    Sanctum.Test.ConsentFixtures.grant_tincture!(ctx, "tincture:local.#{name}")
+    Sanctum.Test.ConsentFixtures.grant_tincture!(ctx, "t:local.#{name}")
     Prism.TinctureRegistry.reload_athanor(ctx.athanor_id)
     release_digest
   end
@@ -162,8 +161,8 @@ defmodule PrismWeb.ShellDesktopTest do
         athanor_id: ctx.athanor_id,
         name: name,
         cron_expression: "0 3 * * *",
-        reference: "reagent:local.#{name}",
-        resolved_reference: "reagent:local.#{name}:1.0.0",
+        reference: "r:local.#{name}",
+        resolved_reference: "r:local.#{name}:1.0.0",
         profile_id: "prof-#{name}",
         next_run_at: DateTime.add(DateTime.utc_now(), 3_600, :second),
         cap: 0
@@ -256,7 +255,7 @@ defmodule PrismWeb.ShellDesktopTest do
   describe "the handshake" do
     setup %{ctx: ctx, user: user, athanor: athanor} do
       desktop!(ctx, "markets", %{"data" => ["runs.changes"], "prefs" => @prefs})
-      layout!(user, athanor, [entry("main", "tincture:local.markets")])
+      layout!(user, athanor, [entry("main", "t:local.markets")])
       :ok
     end
 
@@ -305,7 +304,7 @@ defmodule PrismWeb.ShellDesktopTest do
   describe "one input of the person's" do
     setup %{ctx: ctx, user: user, athanor: athanor} do
       desktop!(ctx, "markets", %{"data" => ["runs.changes"], "prefs" => @prefs})
-      layout!(user, athanor, [entry("main", "tincture:local.markets")])
+      layout!(user, athanor, [entry("main", "t:local.markets")])
       :ok
     end
 
@@ -352,7 +351,7 @@ defmodule PrismWeb.ShellDesktopTest do
   describe "the preferences" do
     setup %{ctx: ctx, user: user, athanor: athanor} do
       desktop!(ctx, "markets", %{"data" => ["runs.changes"], "prefs" => @prefs})
-      layout!(user, athanor, [entry("main", "tincture:local.markets")])
+      layout!(user, athanor, [entry("main", "t:local.markets")])
       :ok
     end
 
@@ -474,7 +473,7 @@ defmodule PrismWeb.ShellDesktopTest do
         ]
       })
 
-      layout!(user, athanor, [entry("main", "tincture:local.markets")])
+      layout!(user, athanor, [entry("main", "t:local.markets")])
       {:ok, digest: schedule!(ctx, user, "digest"), other: schedule!(ctx, user, "other")}
     end
 
@@ -571,7 +570,7 @@ defmodule PrismWeb.ShellDesktopTest do
       })
 
       app!(ctx, "planner")
-      layout!(user, athanor, [entry("main", "tincture:local.markets")])
+      layout!(user, athanor, [entry("main", "t:local.markets")])
       {:ok, digest: schedule!(ctx, user, "digest")}
     end
 
@@ -980,8 +979,8 @@ defmodule PrismWeb.ShellDesktopTest do
          %{conn: conn, ctx: ctx, digest: digest} do
       view = shell!(conn)
       main = canvas(view).id
-      verb!(view, main, :open, %{"ref" => "tincture:local.planner"})
-      app = Frames.get(frames(view), {:app, "main", "tincture:local.planner"})
+      verb!(view, main, :open, %{"ref" => "t:local.planner"})
+      app = Frames.get(frames(view), {:app, "main", "t:local.planner"})
 
       verb!(view, app.id, :request, rename(digest, "from-the-app", 21))
       assert %{"call" => 21} = answer!(view, app.id, "requested")
@@ -1000,8 +999,8 @@ defmodule PrismWeb.ShellDesktopTest do
          %{conn: conn, ctx: ctx, user: user, digest: digest} do
       view = shell!(conn)
       main = canvas(view).id
-      verb!(view, main, :open, %{"ref" => "tincture:local.planner"})
-      app = Frames.get(frames(view), {:app, "main", "tincture:local.planner"})
+      verb!(view, main, :open, %{"ref" => "t:local.planner"})
+      app = Frames.get(frames(view), {:app, "main", "t:local.planner"})
 
       verb!(view, app.id, :request, rename(digest, "orphan", 23))
       assert %{"call" => 23} = answer!(view, app.id, "requested")
@@ -1035,8 +1034,8 @@ defmodule PrismWeb.ShellDesktopTest do
       desktop!(ctx, "plain", %{"data" => ["runs.changes"]})
 
       layout!(user, athanor, [
-        entry("main", "tincture:local.styled"),
-        entry("work", "tincture:local.plain")
+        entry("main", "t:local.styled"),
+        entry("work", "t:local.plain")
       ])
 
       :ok
@@ -1072,8 +1071,8 @@ defmodule PrismWeb.ShellDesktopTest do
       view = shell!(conn)
       assert_push_event(view, "chrome", %{chrome: %{}})
 
-      verb!(view, canvas(view).id, :open, %{"ref" => "tincture:local.notes"})
-      app = Frames.get(frames(view), {:app, "main", "tincture:local.notes"})
+      verb!(view, canvas(view).id, :open, %{"ref" => "t:local.notes"})
+      app = Frames.get(frames(view), {:app, "main", "t:local.notes"})
       render_hook(view, "frame_full", %{"frame" => app.id})
       assert_push_event(view, "chrome", %{chrome: nil})
 
@@ -1099,7 +1098,7 @@ defmodule PrismWeb.ShellDesktopTest do
       desktop!(ctx, "markets", %{"data" => ["runs.changes"], "prefs" => @prefs})
       app!(ctx, "run-view", %{"subjects" => ["run"]})
       app!(ctx, "plain-view")
-      layout!(user, athanor, [entry("main", "tincture:local.markets")])
+      layout!(user, athanor, [entry("main", "t:local.markets")])
       :ok
     end
 
@@ -1346,19 +1345,19 @@ defmodule PrismWeb.ShellDesktopTest do
       handshake!(view, main)
 
       verb!(view, main, :open, %{
-        "ref" => "tincture:local.plain-view",
+        "ref" => "t:local.plain-view",
         "subject" => subject,
         "call" => 7
       })
 
       assert dropped(view) == 1
-      refute Frames.get(frames(view), {:app, "main", "tincture:local.plain-view"})
+      refute Frames.get(frames(view), {:app, "main", "t:local.plain-view"})
 
       assert answer!(view, main, "opened") ==
                %{"call" => 7, "outcome" => "refused", "reason" => "invalid_argument"}
 
-      verb!(view, main, :open, %{"ref" => "tincture:local.run-view", "subject" => subject})
-      app = Frames.get(frames(view), {:app, "main", "tincture:local.run-view"})
+      verb!(view, main, :open, %{"ref" => "t:local.run-view", "subject" => subject})
+      app = Frames.get(frames(view), {:app, "main", "t:local.run-view"})
       assert app.subject == subject
       assert handshake!(view, app.id)["subject"] == subject
 
@@ -1372,19 +1371,19 @@ defmodule PrismWeb.ShellDesktopTest do
         view,
         app_id,
         :open,
-        %{"ref" => "tincture:local.plain-view", "subject" => subject, "call" => 8},
+        %{"ref" => "t:local.plain-view", "subject" => subject, "call" => 8},
         nil
       )
 
       assert answer!(view, app_id, "opened") ==
                %{"call" => 8, "outcome" => "refused", "reason" => "not_found"}
 
-      verb!(view, app_id, :open, %{"ref" => "tincture:local.nobody", "call" => 9}, nil)
+      verb!(view, app_id, :open, %{"ref" => "t:local.nobody", "call" => 9}, nil)
 
       assert answer!(view, app_id, "opened") ==
                %{"call" => 9, "outcome" => "refused", "reason" => "not_found"}
 
-      verb!(view, app_id, :open, %{"ref" => "tincture:local.plain-view", "call" => 10}, nil)
+      verb!(view, app_id, :open, %{"ref" => "t:local.plain-view", "call" => 10}, nil)
       assert answer!(view, app_id, "opened") == %{"call" => 10, "outcome" => "opened"}
     end
 
@@ -1394,12 +1393,12 @@ defmodule PrismWeb.ShellDesktopTest do
       first = %{"kind" => "run", "id" => "exec_first"}
       second = %{"kind" => "run", "id" => "exec_second"}
 
-      verb!(view, main, :open, %{"ref" => "tincture:local.run-view", "subject" => first})
-      opened = Frames.get(frames(view), {:app, "main", "tincture:local.run-view"})
+      verb!(view, main, :open, %{"ref" => "t:local.run-view", "subject" => first})
+      opened = Frames.get(frames(view), {:app, "main", "t:local.run-view"})
       assert handshake!(view, opened.id)["subject"] == first
 
-      verb!(view, main, :open, %{"ref" => "tincture:local.run-view", "subject" => second})
-      current = Frames.get(frames(view), {:app, "main", "tincture:local.run-view"})
+      verb!(view, main, :open, %{"ref" => "t:local.run-view", "subject" => second})
+      current = Frames.get(frames(view), {:app, "main", "t:local.run-view"})
 
       # The same frame, told the new subject through its bridge.
       assert current.id == opened.id

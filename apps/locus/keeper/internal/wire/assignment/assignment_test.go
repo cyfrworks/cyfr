@@ -106,16 +106,11 @@ func payloadOf(a Assignment) map[string]any {
 	for _, n := range a.Component.DeclaredNeeds {
 		needs = append(needs, n)
 	}
-	component := map[string]any{"ref": a.Component.Ref, "type": a.Component.Type, "digest": a.Component.Digest, "declared_needs": needs}
+	component := map[string]any{"ref": a.Component.Ref, "digest": a.Component.Digest, "declared_needs": needs}
 	if a.Component.ActivationDigest != "" {
 		component["activation_digest"] = a.Component.ActivationDigest
 	}
 	p["component"] = component
-	intercepted := []any{}
-	for _, n := range a.Intercepted {
-		intercepted = append(intercepted, n)
-	}
-	p["intercepted"] = intercepted
 	return p
 }
 

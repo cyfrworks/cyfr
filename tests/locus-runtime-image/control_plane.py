@@ -115,7 +115,7 @@ with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "fixtur
 # The sentences CYFR refuses an attached request with (`Prima.Refusal`).
 ATTACHED_REFUSALS = {
     "credential_header_refused": "A request that names a connection carries no credential header.",
-    "connection_not_granted": "This account is not granted to the component; grant it first.",
+    "connection_not_granted": "This account is not granted to the reagent; grant it first.",
     "destination_mismatch": "The request goes outside the destination its credential is bound to.",
 }
 
@@ -581,14 +581,16 @@ class ControlPlane:
     # Minting
     # ------------------------------------------------------------------
 
-    def mint(self, boot, component_type, ref, wasm, input_, athanor_id, timeout_ms, intercepted=(), secrets=None, parent=None, lease_ms=LEASE_MS, authority=None, attached=None):
-        """An attempt on this control plane, as CYFR mints one for the worker service on `boot`, under `authority` (the zero authority when None).
+    def mint(self, boot, ref, wasm, call, athanor_id, timeout_ms, secrets=None, parent=None, lease_ms=LEASE_MS, authority=None, attached=None):
+        """An attempt of reagent `ref` on this control plane, as CYFR mints one for the worker service on `boot`, under
+        `authority` (the zero authority when None): its input is the call document `call`, `{"function", "args"}`
+        (Prima.Call), whose bytes' digest the assignment signs.
         `attached` names the connections its attached requests may make: each a need's name to
         `{"value", "attach": {"in", "name", "template"}, "hosts": [host]}`."""
         now = auth.now_ms()
         execution_id = auth.new_id("exec")
         attempt_id = auth.new_id("att")
-        input_json = json.dumps(input_, separators=(",", ":"))
+        input_json = json.dumps(call, separators=(",", ":"))
         artifact_digest = auth.digest(wasm)
         attempt = {
             "athanor_id": athanor_id,
@@ -614,12 +616,11 @@ class ControlPlane:
             "athanor_id": athanor_id,
             "actor": ACTOR,
             "authority": authority or ZERO_AUTHORITY,
-            "component": {"ref": ref, "type": component_type, "digest": artifact_digest, "declared_needs": []},
+            "component": {"ref": ref, "digest": artifact_digest, "declared_needs": []},
             "input_digest": auth.digest(input_json.encode()),
             "timeout_ms": timeout_ms,
             "deadline": now + timeout_ms,
             "lease_until": now + lease_ms,
-            "intercepted": list(intercepted),
         }
         if parent:
             wire["parent_execution_id"] = parent["execution_id"]

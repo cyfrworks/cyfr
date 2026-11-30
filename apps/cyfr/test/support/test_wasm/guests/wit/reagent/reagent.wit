@@ -1,0 +1,21 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+/// The suite's plainest reagent, built from `reagent.wat` by `build.sh`.
+package local:reagent@0.1.0;
+
+/// The plainest reagent: it imports nothing and answers at once.
+world reagent {
+    include cyfr:host/reagent@1.0.0;
+
+    export api: interface {
+        /// What a run answers.
+        record outcome {
+            ran: bool,
+        }
+
+        /// Answer `ran`, or trap when `trap` is true, so a run of it fails
+        /// as it runs.
+        run: func(trap: option<bool>) -> outcome;
+    }
+}

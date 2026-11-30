@@ -1,5 +1,5 @@
 {
-  "comment": "The vectors pinning Prima.TinctureWire: the requests a tincture's frame posts to the endpoint, each with the frame credential as a bearer in the authorization header and a JSON body carrying v, the wire version; one request a public tincture's page posts with no bearer, naming the tincture as public; the answer each is given; one refusal, the projection of a Prima.Refusal a frame may read; the stream connection's messages (`connection`): what a frame sends over it and what the endpoint answers, how the page's handler hears each answer, and the messages the endpoint refuses; how the SDK rejects a subscription that opens no stream, for each answer it can get (`stream_rejections`: no connection, or a refusal of a class in `no_answer_classes`, is unavailable, anything else its refusal); a message of each shell verb the frame posts over its MessagePort (`shell`, `press`, `failed` and `grant` among them, which the shell takes from a canvas alone, and `request`, which it takes from any frame), and the messages the wire refuses, each for the reason `why` gives (`shell_invalid`); and a canvas's part of the wire (`canvas`): the stages a failure names, the shell's handshake replies, the shell's messages to a canvas and a canvas open's paths, its own comment saying who builds and reads each. Prima's test (apps/prima/test/prima/tincture_wire_test.exs) reads every section; the console's API error test (apps/cyfr/test/cyfr_web/controllers/api_error_test.exs) reads `stream_rejections`' `no_answer_classes`, exactly the classes answered with a server error; the SDK's JavaScript tests (apps/cyfr/assets/test/sdk/, through its support.mjs, wire.test.mjs among them) the console bridge's (apps/cyfr/assets/test/canvas/hook.test.mjs) and the shipped canvas's (apps/cyfr/assets/test/canvas/shipped_canvas.test.mjs) read the sections their side holds: every body decodes and encodes back to itself, every answer reads back, every connection message the frame sends is the one its encoder writes and every answer is heard as its events, every message decodes and every refused one is refused, every valid handshake reply is the one Prism builds and no refused one is, and every path is the one built. `stream_events` holds stream payloads as a canvas reads them, by stream: `runs.changes` a run a person started still running (no `ended_at`, no `error`, `origin` `interactive`, not `retryable`) and one a schedule started that ended failed (its `ended_at`, its error's `class` and `cause`, `origin` `schedule`, `retryable`), each time ISO 8601 UTC; the runs stream's owner's test (apps/cyfr/test/opus/providers/feed_test.exs) builds each from a run's payload and finds it in the stream's shape and projection, and the shipped canvas's test folds them as it folds a run; `threads.changes` a shared thread (its `unread` a count of the messages someone else posted after the person last had it open, its `archived` null since only a thread of the athanor is archived) and a daily thread, the person's with their Aqua (titled with its date, its `unread` a count of the posts past its read mark the person did not send, not archived), each `last_activity` ISO 8601 UTC; the threads stream's owner's test (apps/cyfr/test/aqua/streams_test.exs) builds each from a listing's payload and reads it back as a canvas reads it, in the stream's shape and projection, and the switchboard desktop's test (apps/cyfr/assets/test/canvas/switchboard_desktop.test.mjs) folds them whole as it folds a thread.",
+  "comment": "The vectors pinning Prima.TinctureWire: the requests a tincture's frame posts to the endpoint, each with the frame credential as a bearer in the authorization header and a JSON body carrying v, the wire version; one request a public tincture's page posts with no bearer, naming the tincture as public; the answer each is given; one refusal, the projection of a Prima.Refusal a frame may read; the stream connection's messages (`connection`): what a frame sends over it and what the endpoint answers, how the page's handler hears each answer, and the messages the endpoint refuses; how the SDK rejects a subscription that opens no stream, for each answer it can get (`stream_rejections`: no connection, or a refusal of a class in `no_answer_classes`, is unavailable, anything else its refusal); a message of each shell verb the frame posts over its MessagePort (`shell`, `press`, `failed` and `grant` among them, which the shell takes from a canvas alone, and `request`, which it takes from any frame), and the messages the wire refuses, each for the reason `why` gives (`shell_invalid`); and a canvas's part of the wire (`canvas`): the stages a failure names, the shell's handshake replies, the shell's messages to a canvas and a canvas open's paths, its own comment saying who builds and reads each. Prima's test (apps/prima/test/prima/tincture_wire_test.exs) reads every section; the console's API error test (apps/cyfr/test/cyfr_web/controllers/api_error_test.exs) reads `stream_rejections`' `no_answer_classes`, exactly the classes answered with a server error; the SDK's JavaScript tests (apps/cyfr/assets/test/sdk/, through its support.mjs, wire.test.mjs among them) the console bridge's (apps/cyfr/assets/test/canvas/hook.test.mjs) and the shipped canvas's (apps/cyfr/assets/test/canvas/shipped_canvas.test.mjs) read the sections their side holds: every body decodes and encodes back to itself, every answer reads back, every connection message the frame sends is the one its encoder writes and every answer is heard as its events, every message decodes and every refused one is refused, every valid handshake reply is the one Prism builds and no refused one is, and every path is the one built. `stream_events` holds stream payloads as a canvas reads them, by stream: `runs.changes`, each run naming its reference and the function it called, a run a person started still running (no `ended_at`, no `error`, `origin` `interactive`, not `retryable`) and one a schedule started that ended failed (its `ended_at`, its error's `class` and `cause`, `origin` `schedule`, `retryable`), each time ISO 8601 UTC; the runs stream's owner's test (apps/cyfr/test/opus/providers/feed_test.exs) builds each from a run's payload and finds it in the stream's shape and projection, and the shipped canvas's test folds them as it folds a run; `threads.changes` a shared thread (its `unread` a count of the messages someone else posted after the person last had it open, its `archived` null since only a thread of the athanor is archived) and a daily thread, the person's with their Aqua (titled with its date, its `unread` a count of the posts past its read mark the person did not send, not archived), each `last_activity` ISO 8601 UTC; the threads stream's owner's test (apps/cyfr/test/aqua/streams_test.exs) builds each from a listing's payload and reads it back as a canvas reads it, in the stream's shape and projection.",
   "version": 1,
   "bearer_header": "authorization",
   "routes": {
@@ -93,9 +93,9 @@
     }
   },
   "connection": {
-    "comment": "A frame's stream connection: one WebSocket per frame, at `paths.app` for an app and at a canvas open's `socket_path` (`canvas.paths`) for a canvas, one JSON text frame per message. `from_frame` are the messages a frame sends: a subscribe carries the subscription's number, the newest frame credential, the stream and its subject; an unsubscribe its number alone. `to_frame` are the endpoint's answers, in the order one connection sends them, and `heard` what the page's handler hears of them, `{id, event, data}` per event in order, then whether each subscription ended: an `ended` before `subscribed` is that subscription's refusal (see `stream_rejections`), and one after it carrying `error` is heard as a last event named `refusal`, its data the error. `refused` are frame messages the endpoint refuses, each for the reason `why` gives: `subscription` when the message's number reads, so only that subscription is refused (answered `ended` with an invalid_argument error), `connection` when it does not, so the connection closes with the code `unreadable`. A connection carries at most `max_subscriptions` subscriptions at once, takes no frame message over `max_message_bytes` payload bytes, counted across every WebSocket frame it arrives in (closing with `too_big`), and closes when it has held none for `idle_ms`.",
+    "comment": "A frame's stream connection: one WebSocket per frame, at `paths.tincture` for a tincture and at a canvas open's `socket_path` (`canvas.paths`) for a canvas, one JSON text frame per message. `from_frame` are the messages a frame sends: a subscribe carries the subscription's number, the newest frame credential, the stream and its subject; an unsubscribe its number alone. `to_frame` are the endpoint's answers, in the order one connection sends them, and `heard` what the page's handler hears of them, `{id, event, data}` per event in order, then whether each subscription ended: an `ended` before `subscribed` is that subscription's refusal (see `stream_rejections`), and one after it carrying `error` is heard as a last event named `refusal`, its data the error. `refused` are frame messages the endpoint refuses, each for the reason `why` gives: `subscription` when the message's number reads, so only that subscription is refused (answered `ended` with an invalid_argument error), `connection` when it does not, so the connection closes with the code `unreadable`. A connection carries at most `max_subscriptions` subscriptions at once, takes no frame message over `max_message_bytes` payload bytes, counted across every WebSocket frame it arrives in (closing with `too_big`), and closes when it has held none for `idle_ms`.",
     "paths": {
-      "app": "/_f/v1/socket"
+      "tincture": "/_f/v1/socket"
     },
     "max_subscriptions": 32,
     "max_message_bytes": 4096,
@@ -568,7 +568,7 @@
           "execution_id": "exec_vector_running",
           "parent_execution_id": null,
           "reference": "r:local.weather:1.0.0",
-          "component_type": "catalyst",
+          "function": "api#forecast",
           "duration_ms": null,
           "started_at": "2026-11-09T10:00:00.000001Z",
           "ended_at": null,
@@ -586,7 +586,7 @@
           "execution_id": "exec_vector_failed",
           "parent_execution_id": null,
           "reference": "r:local.weather:1.0.0",
-          "component_type": "catalyst",
+          "function": "api#forecast",
           "duration_ms": 1500,
           "started_at": "2026-11-09T10:00:00.000001Z",
           "ended_at": "2026-11-09T10:00:01.500001Z",
@@ -1520,7 +1520,7 @@
     }
   ],
   "canvas": {
-    "comment": "A canvas frame's part of the tincture wire. `verbs` are the shell verbs the shell takes from a canvas alone. `handshake` is the shell's answer to a canvas frame's handshake, built by Prism.Frames on the server and read by the console's bridge, which posts its `canvas` block to the frame as the `canvas` message and its credential as every frame's. A canvas block is exactly mode, data_path, streams, prefs (exactly document, an object, and revision, a whole number from 0), appearance (exactly mode, light or dark; accent, lowercase #rrggbb; locale, a language tag; time_zone, a zone name; and safe_areas, exactly top, right, bottom and left, whole CSS pixels to 512) and person (exactly name, 1 to 128 code points with no control character, or null). `to_frame` are the messages the bridge posts to a frame over its port, each exactly v, verb, frame and args, read by the SDK: a canvas's open, what the shell tells it, its answers `pressed` (exactly control, call and outcome, accepted, refused or cancelled, with reason, a refusal's class, exactly when refused) and `prefs` (exactly call, outcome, saved, stale, refused or cancelled, document and revision, with reason exactly when refused), each carrying back the call number the frame's press or write was sent with, the answers to a request (and to a press of a control the person approves first) `requested` (exactly call and request, a request id) and `decided` (exactly call and outcome, approved, refused or cancelled, with reason exactly when refused, declined or a refusal's class, and, when cancelled, perhaps too_soon, busy, expired or dismissed), which an app's frame is posted too, and an app's `subject`. An `installed` tincture is exactly ref, name, icon (an emoji of 1 to 16 code points, or null) and open (a boolean). A canvas's `streams` are its version's declared streams, at most 64 distinct pairs of exactly `name` and `subject` (a string or null). `paths` are a canvas open's page, data prefix and stream connection. Every invalid row is refused for the reason `why` gives.",
+    "comment": "A canvas frame's part of the tincture wire. `verbs` are the shell verbs the shell takes from a canvas alone. `handshake` is the shell's answer to a canvas frame's handshake, built by Prism.Frames on the server and read by the console's bridge, which posts its `canvas` block to the frame as the `canvas` message and its credential as every frame's. A canvas block is exactly mode, data_path, streams, prefs (exactly document, an object, and revision, a whole number from 0), appearance (exactly mode, light or dark; accent, lowercase #rrggbb; locale, a language tag; time_zone, a zone name; and safe_areas, exactly top, right, bottom and left, whole CSS pixels to 512) and person (exactly name, 1 to 128 code points with no control character, or null). `to_frame` are the messages the bridge posts to a frame over its port, each exactly v, verb, frame and args, read by the SDK: a canvas's open, what the shell tells it, its answers `pressed` (exactly control, call and outcome, accepted, refused or cancelled, with reason, a refusal's class, exactly when refused) and `prefs` (exactly call, outcome, saved, stale, refused or cancelled, document and revision, with reason exactly when refused), each carrying back the call number the frame's press or write was sent with, the answers to a request (and to a press of a control the person approves first) `requested` (exactly call and request, a request id) and `decided` (exactly call and outcome, approved, refused or cancelled, with reason exactly when refused, declined or a refusal's class, and, when cancelled, perhaps too_soon, busy, expired or dismissed), which a tincture's frame is posted too, and a tincture's `subject`. An `installed` tincture is exactly ref, name, icon (an emoji of 1 to 16 code points, or null) and open (a boolean). A canvas's `streams` are its version's declared streams, at most 64 distinct pairs of exactly `name` and `subject` (a string or null). `paths` are a canvas open's page, data prefix and stream connection. Every invalid row is refused for the reason `why` gives.",
     "stages": [
       "load",
       "runtime"
@@ -1568,7 +1568,7 @@
                         "h": 4000
                       }
                     },
-                    "apps": {
+                    "tinctures": {
                       "on": false
                     }
                   },
@@ -1952,7 +1952,7 @@
                         "h": 4000
                       }
                     },
-                    "apps": {
+                    "tinctures": {
                       "on": false
                     }
                   },
@@ -2823,7 +2823,7 @@
                         "h": 4000
                       }
                     },
-                    "apps": {
+                    "tinctures": {
                       "on": false
                     }
                   },
@@ -2884,7 +2884,7 @@
                         "h": 4000
                       }
                     },
-                    "apps": {
+                    "tinctures": {
                       "on": false
                     }
                   },
@@ -2946,7 +2946,7 @@
                         "h": 4000
                       }
                     },
-                    "apps": {
+                    "tinctures": {
                       "on": false
                     }
                   },
@@ -3052,7 +3052,7 @@
                         "h": 4000
                       }
                     },
-                    "apps": {
+                    "tinctures": {
                       "on": false
                     }
                   },
@@ -3115,7 +3115,7 @@
                         "h": 4000
                       }
                     },
-                    "apps": {
+                    "tinctures": {
                       "on": false
                     }
                   },
@@ -3177,7 +3177,7 @@
                         "h": 4000
                       }
                     },
-                    "apps": {
+                    "tinctures": {
                       "on": false
                     }
                   },
@@ -3239,7 +3239,7 @@
                         "h": 4000
                       }
                     },
-                    "apps": {
+                    "tinctures": {
                       "on": false
                     }
                   },
@@ -3301,7 +3301,7 @@
                         "h": 4000
                       }
                     },
-                    "apps": {
+                    "tinctures": {
                       "on": false
                     }
                   },
@@ -3363,7 +3363,7 @@
                         "h": 4000
                       }
                     },
-                    "apps": {
+                    "tinctures": {
                       "on": false
                     }
                   },
@@ -3425,7 +3425,7 @@
                         "h": 4000
                       }
                     },
-                    "apps": {
+                    "tinctures": {
                       "on": false
                     }
                   },
@@ -3487,7 +3487,7 @@
                         "h": 4000
                       }
                     },
-                    "apps": {
+                    "tinctures": {
                       "on": false
                     }
                   },
@@ -3549,7 +3549,7 @@
                         "h": 4000
                       }
                     },
-                    "apps": {
+                    "tinctures": {
                       "on": false
                     }
                   },
@@ -3610,7 +3610,7 @@
                         "h": 4000
                       }
                     },
-                    "apps": {
+                    "tinctures": {
                       "on": false
                     }
                   },
@@ -3671,7 +3671,7 @@
                         "h": 4000
                       }
                     },
-                    "apps": {
+                    "tinctures": {
                       "on": false
                     }
                   },
@@ -3734,7 +3734,7 @@
                         "h": 4000
                       }
                     },
-                    "apps": {
+                    "tinctures": {
                       "on": false
                     }
                   },
@@ -3796,7 +3796,7 @@
                         "h": 4000
                       }
                     },
-                    "apps": {
+                    "tinctures": {
                       "on": false
                     }
                   },
@@ -3858,7 +3858,7 @@
                         "h": 4000
                       }
                     },
-                    "apps": {
+                    "tinctures": {
                       "on": false
                     }
                   },
@@ -3920,7 +3920,7 @@
                         "h": 4000
                       }
                     },
-                    "apps": {
+                    "tinctures": {
                       "on": false
                     }
                   },
@@ -4024,7 +4024,7 @@
                         "h": 4000
                       }
                     },
-                    "apps": {
+                    "tinctures": {
                       "on": false
                     }
                   },
@@ -4411,7 +4411,7 @@
                         "h": 4000
                       }
                     },
-                    "apps": {
+                    "tinctures": {
                       "on": false
                     }
                   },
@@ -4607,7 +4607,7 @@
                       "h": 4000
                     }
                   },
-                  "apps": {
+                  "tinctures": {
                     "on": false
                   }
                 },
@@ -6794,7 +6794,7 @@
     }
   },
   "app_handshake": {
-    "comment": "The shell's answer to an app frame's handshake, built by Prism.Frames with Prima.TinctureWire.frame_handshake/2 and read by the console's bridge: exactly the frame credential, and the subject the app was opened on when it was opened on one. Every invalid row is refused for the reason `why` gives.",
+    "comment": "The shell's answer to a tincture frame's handshake, built by Prism.Frames with Prima.TinctureWire.frame_handshake/2 and read by the console's bridge: exactly the frame credential, and the subject the tincture was opened on when it was opened on one. Every invalid row is refused for the reason `why` gives.",
     "valid": [
       {
         "reply": {

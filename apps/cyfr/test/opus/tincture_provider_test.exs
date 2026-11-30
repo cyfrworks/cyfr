@@ -7,12 +7,12 @@ defmodule Opus.Providers.TinctureTest do
   what the gate makes of the declaration. `invoke_public` serves any
   caller and `invoke_protected` an authenticated one; neither is reachable
   from a running chain or a guest-planed context; the arguments name the
-  tincture, the dependency and its input and nothing that could select a
-  tenant, a profile or a route — the public action names the tincture by
-  its public address, which confers no authority; and the gate files one
-  request-log row per call, naming the action. `/mcp` lists and serves
-  them as it does any declared operation, to an anonymous caller of no
-  athanor too.
+  tincture, the dependency, its function and the function's arguments,
+  and nothing that could select a tenant, a profile or a route — the
+  public action names the tincture by its public address, which confers
+  no authority; and the gate files one request-log row per call, naming
+  the action. `/mcp` lists and serves them as it does any declared
+  operation, to an anonymous caller of no athanor too.
   """
 
   use Emissary.Web.ConnCase, async: false
@@ -26,8 +26,8 @@ defmodule Opus.Providers.TinctureTest do
   alias Sanctum.Context
   alias Sanctum.Test.ConsentFixtures
 
-  @dep "reagent:local.tinc-mcp-dep"
-  @dep_ref "reagent:local.tinc-mcp-dep:0.1.0"
+  @dep "r:local.tinc-mcp-dep"
+  @dep_ref "r:local.tinc-mcp-dep:0.1.0"
   # `Sanctum.TestContext.athanor!/0`'s route slug: the fixture athanor's
   # public address.
   @address "@test"
@@ -42,8 +42,9 @@ defmodule Opus.Providers.TinctureTest do
       "action" => action,
       "publisher" => "local",
       "tincture_name" => "no-such-tincture",
-      "reference" => "reagent:local.echo:1.0.0",
-      "input" => %{}
+      "reference" => "r:local.echo:1.0.0",
+      "function" => "api#run",
+      "args" => %{}
     }
     |> Map.merge(if action == "invoke_public", do: %{"athanor" => @address}, else: %{})
     |> Map.merge(extra)
@@ -76,7 +77,8 @@ defmodule Opus.Providers.TinctureTest do
         {"publisher", :string, true},
         {"tincture_name", :string, true},
         {"reference", :string, true},
-        {"input", {:map, Prima.Arg.new(nil, :json)}, true}
+        {"function", :string, true},
+        {"args", {:map, Prima.Arg.new(nil, :json)}, true}
       ]
 
       # The public action names the tincture by its public address; the
@@ -262,11 +264,15 @@ defmodule Opus.Providers.TinctureTest do
       end)
 
       {:ok, _dep} =
-        Compendium.Registry.publish_bytes(ctx, Cyfr.Test.Guests.wasm(:reagent), %{
-          name: "tinc-mcp-dep",
-          version: "0.1.0",
-          type: "reagent"
-        })
+        Compendium.Registry.publish_bytes(
+          ctx,
+          Cyfr.Test.Guests.wasm(:reagent),
+          %{
+            name: "tinc-mcp-dep",
+            version: "0.1.0"
+          },
+          unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+        )
 
       {:ok, ctx: ctx}
     end
@@ -346,7 +352,7 @@ defmodule Opus.Providers.TinctureTest do
         id: "cmp_#{name}_#{System.unique_integer([:positive])}",
         name: name,
         version: "1.0.0",
-        component_type: "tincture",
+        kind: "t",
         description: name,
         tags: "[]",
         digest: digest,
@@ -362,7 +368,7 @@ defmodule Opus.Providers.TinctureTest do
         updated_at: now
       })
 
-    "tincture:local.#{name}"
+    "t:local.#{name}"
   end
 
   # An active public profile for the tincture `node`, with a head consent

@@ -12,11 +12,10 @@ defmodule Compendium.Builds.TinctureSaveTest do
   alias Compendium.ComponentPath
   alias Cyfr.Test.ScriptedBuilder
 
-  @base ComponentPath.version_dir("tincture", "local", "saver", "0.1.0")
+  @base ComponentPath.version_dir("t", "local", "saver", "0.1.0")
   @manifest Jason.encode!(%{
               "name" => "saver",
               "version" => "0.1.0",
-              "type" => "tincture",
               "tincture" => %{"entry" => "dist/index.html", "build" => %{"tool" => "vite"}}
             })
 
@@ -62,7 +61,7 @@ defmodule Compendium.Builds.TinctureSaveTest do
     defp compile(ctx) do
       Compendium.Builds.Provider.handle("build", ctx, %{
         "action" => "compile",
-        "reference" => "tincture:local.saver:0.1.0"
+        "reference" => "t:local.saver:0.1.0"
       })
     end
 

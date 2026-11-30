@@ -3,9 +3,9 @@
 
 defmodule Compendium.Provisioning do
   @moduledoc """
-  Filling an athanor's component athanor: the seed bundle copied into its
-  `components/` and registered as rows, the shipped Aqua tree checked
-  well-formed and copied into its `aqua/`, the published components the
+  Filling an athanor's Compendium: the seed bundle copied into its
+  `entries/` and registered as rows, the shipped Aqua tree checked
+  well-formed and copied into its `aqua/`, the published entries the
   bundle depends on pulled from the registry, and the athanor's agents
   indexed — so the athanor's Aqua answers from the first prompt. The seed
   tree is the shipped default: what a release ships later is offered,
@@ -13,7 +13,7 @@ defmodule Compendium.Provisioning do
 
   The registry pull runs as the person whose sign-in caused it, so their
   pull credential is used; a seed context pulls anonymously, which serves
-  public components.
+  public entries.
 
   ## Who asks, and who answers
 
@@ -46,12 +46,12 @@ defmodule Compendium.Provisioning do
 
   A sign-in runs the local half in its own request, before the person's
   session exists, so the athanor a person first reaches already holds the
-  shipped components' consents, the shipped canvas's among them, however
+  shipped entries' consents, the shipped canvas's among them, however
   slow or unreachable the registry is. That request waits on no registry.
   A local half that fails is recorded on the row like any failed fill, and
   the sign-in goes on.
 
-  The first walk mints nothing while any installed component declares an
+  The first walk mints nothing while any installed entry declares an
   optional dependency that is not installed. A pull could add that node to
   a closure the walk had already minted, and the registry half's walk
   revises a moved shape only over nodes the seed ships or the head
@@ -70,7 +70,7 @@ defmodule Compendium.Provisioning do
   (`:provisioning_required_pull_budget_ms`); optional pulls under a
   shorter fixed one. A walk cut short stops where it is: what landed stays
   registered, the failure is recorded on the row, and the next attempt
-  finds what is still missing by reading every installed component's
+  finds what is still missing by reading every installed entry's
   manifest. A pull runs beside the attempt rather than inside it, so it is
   started and stopped by the athanor's claim
   (`Sanctum.Provisioning.bounded_work/3`) and never outlives it.
@@ -78,7 +78,7 @@ defmodule Compendium.Provisioning do
 
   require Logger
 
-  alias Compendium.{AutoIndexer, Pull}
+  alias Compendium.{AutoIndexer, ComponentPath, Pull}
   alias Sanctum.Context
   alias Sanctum.Provisioning, as: Athanor
 
@@ -89,8 +89,8 @@ defmodule Compendium.Provisioning do
   @sync_wait_ms 30_000
   @sync_poll_ms 250
 
-  # The bundle's optional dependencies — the model catalysts — are pulled
-  # as a courtesy with a budget of their own.
+  # The bundle's optional dependencies are pulled as a courtesy with a
+  # budget of their own.
   @optional_pull_budget_ms 10_000
 
   # ---------------------------------------------------------------------------
@@ -315,7 +315,7 @@ defmodule Compendium.Provisioning do
   # ---------------------------------------------------------------------------
 
   @doc """
-  Copy a shipped component version into the context's athanor — a newer
+  Copy a shipped entry's version into the context's athanor — a newer
   version a release brought, or one the athanor lacks — register it and
   mint its baseline consent, as the first fill did for what shipped then.
   A `local` ref names what the server ships; a versionless ref takes the
@@ -323,7 +323,7 @@ defmodule Compendium.Provisioning do
   does: `{:error, :not_shipped}` for a version the seed does not carry.
   """
   @spec install_shipped(Context.t(), String.t()) ::
-          {:ok, %{status: String.t(), component_ref: String.t()}} | {:error, term()}
+          {:ok, %{status: String.t(), entry_ref: String.t()}} | {:error, term()}
   def install_shipped(%Context{athanor_id: athanor_id} = ctx, reference)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(reference) do
     # The same claim every other filler takes: this mints consent, and a
@@ -333,7 +333,7 @@ defmodule Compendium.Provisioning do
     # beats queueing behind a fill. Released with no verdict on readiness.
     Athanor.under_claim(athanor_id, "install_shipped", fn claim ->
       with {:ok, pulled} <- Pull.pull_shipped(ctx, reference, claim: fence(claim)),
-           :ok <- Athanor.bootstrap_consents_for(ctx, claim, pulled.component_ref) do
+           :ok <- Athanor.bootstrap_consents_for(ctx, claim, pulled.entry_ref) do
         {:ok, pulled}
       else
         {:error, :claim_lost} -> Athanor.lost(athanor_id)
@@ -457,13 +457,13 @@ defmodule Compendium.Provisioning do
   defp heal_shipped(ctx, athanor_id, claim) do
     actor = Context.actor(ctx)
 
-    with {:ok, statuses} <- Arca.Overlay.unit_statuses(actor, "components"),
+    with {:ok, statuses} <- Arca.Overlay.unit_statuses(actor, ComponentPath.root()),
          {:ok, rows} <- Arca.ComponentStorage.list_components(actor, limit: :none) do
       registered =
         MapSet.new(rows, fn row ->
-          Compendium.ComponentPath.version_dir(
-            row.component_type,
-            Compendium.ComponentPath.normalize_publisher(row.publisher),
+          ComponentPath.version_dir(
+            row.kind,
+            ComponentPath.normalize_publisher(row.publisher),
             row.name,
             row.version
           )
@@ -560,7 +560,7 @@ defmodule Compendium.Provisioning do
   # The bundle copied in and registered as rows: every shipped version
   # directory the athanor does not hold is copied from the seed
   # (`Arca.Overlay.materialize_shipped/3`) under the attempt's claim and
-  # slot, then the scan walks the athanor's `components/` and mints a row
+  # slot, then the scan walks the athanor's `entries/` and mints a row
   # per version directory. An install without its bundle cannot provision
   # anyone; say so rather than minting an empty athanor.
   defp register_bundle(athanor_id, claim) do
@@ -569,8 +569,8 @@ defmodule Compendium.Provisioning do
 
     with :ok <- bundle_present(actor),
          {:ok, _copied} <-
-           Arca.Overlay.materialize_shipped(actor, "components", claim: fence(claim)) do
-      # A component that fails registration is logged by the scan and
+           Arca.Overlay.materialize_shipped(actor, ComponentPath.root(), claim: fence(claim)) do
+      # An entry that fails registration is logged by the scan and
       # skipped; the consent bootstrap's minting gate is what decides
       # whether what registered is enough to provision. A discovery outage
       # is the scan's own typed error and fails the provisioning step
@@ -580,7 +580,7 @@ defmodule Compendium.Provisioning do
   end
 
   defp bundle_present(actor) do
-    case Arca.list_recursive(actor, Arca.Storage.seed_prefix("components")) do
+    case Arca.list_recursive(actor, Arca.Storage.seed_prefix(ComponentPath.root())) do
       {:ok, [_ | _]} -> :ok
       {:ok, []} -> {:error, :bundle_missing}
       {:error, reason} -> {:error, {:bundle_unreadable, reason}}
@@ -633,7 +633,7 @@ defmodule Compendium.Provisioning do
   # under — never a slot read again since.
   defp fence(claim), do: %{owner: claim.owner, fence: claim.fence, slot: claim.slot}
 
-  # The bundle's required dependencies — everything a local component
+  # The bundle's required dependencies — everything a local entry
   # declares it cannot run without — pulled under the attempt's deadline.
   # A pull that fails, times out or exits is a provisioning failure at the
   # closure step, retried by the next attempt.
@@ -650,12 +650,11 @@ defmodule Compendium.Provisioning do
     end
   end
 
-  # The bundle's optional dependencies — the model catalysts — are pulled
-  # from the registry as a courtesy with a budget: a registry that is slow
-  # or unreachable leaves the athanor provisioned on what the bundle ships, its
-  # activations covering what is there, and the catalysts arrive when a
-  # model is connected. An optional dependency that fails to pull is never
-  # a provisioning failure.
+  # The bundle's optional dependencies are pulled from the registry as a
+  # courtesy with a budget: a registry that is slow or unreachable leaves
+  # the athanor provisioned on what the bundle ships, its activations
+  # covering what is there. An optional dependency that fails to pull is
+  # never a provisioning failure.
   defp pull_optional_deps(ctx, claim) do
     optional =
       with {:ok, all} <- missing_bundle_deps(ctx, :all),
@@ -699,7 +698,7 @@ defmodule Compendium.Provisioning do
   # whole walk, in a task of the provisioning supervisor's. Past the
   # deadline the task is killed where it is — under the claim, so the
   # attempt has stopped before the claim settles. The
-  # components it registered before the cut stay, and `missing_bundle_deps/2`
+  # entries it registered before the cut stay, and `missing_bundle_deps/2`
   # lists what is installed, so the next attempt finds what is still
   # missing below them. A task that exits is reported, never the caller's
   # crash: a seed sync at boot must not take the server down.
@@ -720,19 +719,19 @@ defmodule Compendium.Provisioning do
     end)
   end
 
-  # Every static dependency the athanor's components declare that is not
+  # Every static dependency the athanor's entries declare that is not
   # present; `include: :required` names those the bundle cannot run
   # without, `:all` adds the optional ones, and `:optional` names the
-  # optional ones alone, each as a component declares it.
+  # optional ones alone, each as an entry declares it.
   #
-  # Every component, not only the seeded ones: `Compendium.Pull` walks a
+  # Every entry, not only the seeded ones: `Compendium.Pull` walks a
   # closure by recursion and treats an already-present ref as done, so a
-  # pull cut short between a component and its own dependency would leave
-  # that dependency undiscoverable — the component is present, and nothing
+  # pull cut short between an entry and its own dependency would leave
+  # that dependency undiscoverable — the entry is present, and nothing
   # would re-read its manifest. Listing what is installed, whoever
   # published it, is what makes an interrupted closure heal on the next
   # attempt.
-  # A component whose dependencies do not read, or a listing the store
+  # An entry whose dependencies do not read, or a listing the store
   # cannot answer, leaves the closure unknown: `{:error, {:closure, ...}}`,
   # never "nothing missing".
   defp missing_bundle_deps(ctx, include) do

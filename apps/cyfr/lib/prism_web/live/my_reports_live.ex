@@ -222,8 +222,8 @@ defmodule PrismWeb.MyReportsLive do
       is_binary(r["target_namespace"]) and r["target_namespace"] != "" ->
         "ns:" <> r["target_namespace"]
 
-      is_binary(r["target_component_id"]) and r["target_component_id"] != "" ->
-        "comp:" <> r["target_component_id"]
+      is_binary(r["target_entry_id"]) and r["target_entry_id"] != "" ->
+        "entry:" <> r["target_entry_id"]
 
       true ->
         "(no target)"

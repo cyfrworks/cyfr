@@ -233,6 +233,76 @@ func TestEveryAnswerOutcomeIsTheCallersAsTheVectorsSay(t *testing.T) {
 	}
 }
 
+// Every refusal the vectors' calls are answered with is the caller's
+// answer, read on its one try and never asked again, by the name CYFR gave
+// it: ended among them, the answer that another's write already ended the
+// attempt's row. unknown_version alone is no answer: a host at another
+// version, lost and never asked again.
+func TestEveryRefusalTheVectorsCallsAreAnsweredWithIsAnAnswer(t *testing.T) {
+	top := load(t)
+	var fields map[string]json.RawMessage
+	wiretest.Value(t, top.Calls[0]["fields"], &fields)
+	seal, _ := macenvelope.DecodeRoot(top.Keys["attempt_seal_hex"])
+	base := message(t, fields)
+	named := map[string]bool{}
+	for _, c := range top.Calls {
+		var text string
+		wiretest.Value(t, c["body"], &text)
+		var body struct {
+			Op string `json:"op"`
+		}
+		if err := json.Unmarshal([]byte(text), &body); err != nil {
+			t.Fatal(err)
+		}
+		var refusals []struct {
+			Answer string `json:"answer"`
+		}
+		if raw, given := c["refusals"]; given {
+			if err := json.Unmarshal(raw, &refusals); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for _, refusal := range refusals {
+			var answer struct {
+				Error string `json:"error"`
+			}
+			if err := json.Unmarshal([]byte(refusal.Answer), &answer); err != nil || answer.Error == "" {
+				t.Fatalf("%s: a refusal %q", body.Op, refusal.Answer)
+			}
+			r, err := Call(body.Op, seal, func() (macenvelope.Message, Sent) {
+				sealed, err := workerauth.SealCall(seal, workerauth.Answer, base, []byte(refusal.Answer))
+				if err != nil {
+					t.Fatal(err)
+				}
+				return base, Sent{Arrived: true, Status: 200, Body: []byte(sealed)}
+			})
+			want := "refused " + answer.Error
+			switch answer.Error {
+			case "unknown_version":
+				want = "lost"
+			case "guest_error", "setup_required", "failed":
+				want = answer.Error
+			}
+			got := ""
+			switch {
+			case r.Outcome == Lost && r.OtherVersion:
+				got = "lost"
+			case r.Outcome == Answered && r.Reading.Kind == "refused":
+				got = "refused " + r.Reading.Name
+			case r.Outcome == Answered:
+				got = r.Reading.Kind
+			}
+			if err != nil || r.Posted != 1 || got != want {
+				t.Errorf("%s answered %s: %v, posted %d, read as %q; want %q", body.Op, refusal.Answer, err, r.Posted, got, want)
+			}
+			named[answer.Error] = true
+		}
+	}
+	if !named["ended"] {
+		t.Error("no call of the vectors is refused ended")
+	}
+}
+
 // A worker service's reports meet what each try met by the same rule, their
 // answers plain: every idempotent vector played as runner_exited and every
 // never-retried one as report_events.

@@ -21,7 +21,6 @@ defmodule Prism.TinctureRegistryTest do
 
     manifest = %{
       "name" => "test-dash",
-      "type" => "tincture",
       "version" => "1.0.0",
       "publisher" => "local",
       "description" => "Test Dashboard",
@@ -30,10 +29,6 @@ defmodule Prism.TinctureRegistryTest do
         "icon" => "chart-line",
         "public" => true,
         "window" => %{"width" => 800, "height" => 600}
-      },
-      "schema" => %{
-        "tables" => %{},
-        "queries" => %{}
       }
     }
 
@@ -58,7 +53,7 @@ defmodule Prism.TinctureRegistryTest do
   # A tincture unit committed in `athanor_id`'s tree through the facade,
   # the one way a unit lands. Returns its path segments.
   defp lay!(athanor_id, publisher, name, version, manifest, files \\ []) do
-    UnitFixtures.tenant_component!(fixture_ctx(athanor_id), "tincture", publisher, name, version,
+    UnitFixtures.tenant_component!(fixture_ctx(athanor_id), "t", publisher, name, version,
       manifest: manifest,
       files: files
     )
@@ -147,7 +142,6 @@ defmodule Prism.TinctureRegistryTest do
 
         manifest = %{
           "name" => name,
-          "type" => "tincture",
           "version" => "1.0.0",
           "publisher" => "local",
           "tincture" => %{"entry" => "index.html", "window" => window}
@@ -197,7 +191,6 @@ defmodule Prism.TinctureRegistryTest do
       # Add a newer version
       manifest = %{
         "name" => "test-dash",
-        "type" => "tincture",
         "version" => "2.0.0",
         "publisher" => "local",
         "description" => "Test Dashboard v2",
@@ -223,7 +216,6 @@ defmodule Prism.TinctureRegistryTest do
       for version <- ["1.0.0-rc1", "1.0.0"] do
         manifest = %{
           "name" => "test-pre",
-          "type" => "tincture",
           "version" => version,
           "publisher" => "local",
           "description" => "Prerelease ordering",
@@ -261,7 +253,6 @@ defmodule Prism.TinctureRegistryTest do
 
       lay!(other.id, "bystander", "other-dash", "0.1.0", %{
         "name" => "other-dash",
-        "type" => "tincture",
         "version" => "0.1.0",
         "publisher" => "bystander",
         "tincture" => %{"entry" => "index.html"}
@@ -277,13 +268,12 @@ defmodule Prism.TinctureRegistryTest do
 
       lay!("ath_test", "local", "scoped-add", "0.1.0", %{
         "name" => "scoped-add",
-        "type" => "tincture",
         "version" => "0.1.0",
         "publisher" => "local",
         "tincture" => %{"entry" => "index.html"}
       })
 
-      assert {:ok, _} = Compendium.acknowledged_projection_epoch(lookup("ath_test"), "components")
+      assert {:ok, _} = Compendium.acknowledged_projection_epoch(lookup("ath_test"), "entries")
       assert held(name, "ath_test") == ["test-dash"]
       :ok = TinctureRegistry.reload_athanor(name, "ath_test")
       assert held(name, "ath_test") == ["scoped-add", "test-dash"]
@@ -307,7 +297,7 @@ defmodule Prism.TinctureRegistryTest do
 
       unheard!(pid, Sanctum.Context.actor(lookup("ath_test")))
       :ok = Arca.delete_tree(Sanctum.Context.actor(fixture_ctx("ath_test")), unit)
-      assert {:ok, _} = Compendium.acknowledged_projection_epoch(lookup("ath_test"), "components")
+      assert {:ok, _} = Compendium.acknowledged_projection_epoch(lookup("ath_test"), "entries")
       assert held(name, "ath_test") == ["test-dash"]
       :ok = TinctureRegistry.reload_athanor(name, "ath_test")
       assert held(name, "ath_test") == []
@@ -330,7 +320,6 @@ defmodule Prism.TinctureRegistryTest do
 
       manifest = %{
         "name" => "acme-dash",
-        "type" => "tincture",
         "version" => "0.1.0",
         "publisher" => "acme",
         "tincture" => %{"entry" => "index.html"}
@@ -372,7 +361,6 @@ defmodule Prism.TinctureRegistryTest do
       for athanor_id <- [archived.id, "ath_ghost"] do
         manifest = %{
           "name" => "orphan",
-          "type" => "tincture",
           "version" => "0.1.0",
           "publisher" => "local",
           "tincture" => %{"entry" => "index.html"}
@@ -398,17 +386,16 @@ defmodule Prism.TinctureRegistryTest do
       # A tincture-shaped manifest inside the bundle source must never be
       # scanned: the roster walk only enumerates athanor rows.
       seed_dir = Path.join(base, "seed_fixture")
-      bundle_dir = Path.join(seed_dir, "components")
+      bundle_dir = Path.join(seed_dir, "entries")
       prev_seed = Application.get_env(:arca, :seed_path)
       Application.put_env(:arca, :seed_path, seed_dir)
       on_exit(fn -> Application.put_env(:arca, :seed_path, prev_seed) end)
 
-      dir = Path.join([bundle_dir, "tinctures", "local", "bundled", "0.1.0"])
+      dir = Path.join([bundle_dir, "local", "t", "bundled", "0.1.0"])
       File.mkdir_p!(dir)
 
       manifest = %{
         "name" => "bundled",
-        "type" => "tincture",
         "version" => "0.1.0",
         "publisher" => "local",
         "tincture" => %{"entry" => "index.html"}
@@ -440,16 +427,15 @@ defmodule Prism.TinctureRegistryTest do
     end
   end
 
-  describe "skips non-tincture manifests" do
-    test "ignores type=app manifests" do
-      manifest = %{
-        "name" => "legacy-app",
-        "type" => "app",
-        "version" => "1.0.0",
-        "publisher" => "local"
-      }
+  describe "skips manifests that are not a tincture's" do
+    test "ignores a reagent of a tincture's name, and a manifest with no tincture block" do
+      reagent = %{"name" => "plain-tool", "version" => "1.0.0", "publisher" => "local"}
 
-      lay!("ath_test", "local", "legacy-app", "1.0.0", manifest)
+      UnitFixtures.tenant_component!(fixture_ctx("ath_test"), "r", "local", "plain-tool", "1.0.0",
+        manifest: reagent
+      )
+
+      lay!("ath_test", "local", "plain-tool", "1.0.0", reagent)
 
       name = :test_skip_app
       {:ok, pid} = TinctureRegistry.start_link(name: name)
@@ -458,7 +444,7 @@ defmodule Prism.TinctureRegistryTest do
 
       tinctures = TinctureRegistry.list_tinctures(name, lookup("ath_test"))
       names = Enum.map(tinctures, & &1.name)
-      refute "legacy-app" in names
+      refute "plain-tool" in names
 
       GenServer.stop(pid)
     end
@@ -471,7 +457,6 @@ defmodule Prism.TinctureRegistryTest do
     test "rejects tincture with manifest-declared PNG icon" do
       manifest = %{
         "name" => "has-png-icon",
-        "type" => "tincture",
         "version" => "1.0.0",
         "publisher" => "local",
         "tincture" => %{
@@ -498,7 +483,6 @@ defmodule Prism.TinctureRegistryTest do
     test "rejects tincture with JPEG preview" do
       manifest = %{
         "name" => "has-jpg-preview",
-        "type" => "tincture",
         "version" => "1.0.0",
         "publisher" => "local",
         "tincture" => %{
@@ -525,7 +509,6 @@ defmodule Prism.TinctureRegistryTest do
     test "rejects tincture with convention-discovered PNG icon" do
       manifest = %{
         "name" => "conv-png",
-        "type" => "tincture",
         "version" => "1.0.0",
         "publisher" => "local",
         "tincture" => %{"entry" => "index.html"}
@@ -553,7 +536,6 @@ defmodule Prism.TinctureRegistryTest do
     test "allows SVG icon" do
       manifest = %{
         "name" => "svg-ok",
-        "type" => "tincture",
         "version" => "1.0.0",
         "publisher" => "local",
         "tincture" => %{
@@ -580,7 +562,6 @@ defmodule Prism.TinctureRegistryTest do
     test "extension check is case-insensitive" do
       manifest = %{
         "name" => "upper-png",
-        "type" => "tincture",
         "version" => "1.0.0",
         "publisher" => "local",
         "tincture" => %{
@@ -609,7 +590,6 @@ defmodule Prism.TinctureRegistryTest do
     defp lay(name, tincture) do
       manifest = %{
         "name" => name,
-        "type" => "tincture",
         "version" => "1.0.0",
         "publisher" => "local",
         "tincture" => Map.put(tincture, "entry", "index.html")
@@ -657,7 +637,6 @@ defmodule Prism.TinctureRegistryTest do
     test "a canvas is listed with its frame and its page as its entry, and wears no chrome it names none of" do
       manifest = %{
         "name" => "home-canvas",
-        "type" => "tincture",
         "version" => "1.0.0",
         "publisher" => "local",
         "tincture" => %{
@@ -680,7 +659,6 @@ defmodule Prism.TinctureRegistryTest do
       manifest = fn version ->
         %{
           "name" => "dressed",
-          "type" => "tincture",
           "version" => version,
           "publisher" => "local",
           "tincture" => %{"entry" => "index.html", "desktop" => %{"chrome" => "chrome.css"}}
@@ -699,7 +677,6 @@ defmodule Prism.TinctureRegistryTest do
     test "a desktop whose chrome no longer reads wears the default, nil on its row" do
       manifest = %{
         "name" => "undressed",
-        "type" => "tincture",
         "version" => "1.0.0",
         "publisher" => "local",
         "tincture" => %{"entry" => "index.html", "desktop" => %{"chrome" => "chrome.css"}}
@@ -751,7 +728,7 @@ defmodule Prism.TinctureRegistryTest do
   end
 
   describe "the registry's acknowledged epoch" do
-    # Another member's commit: it moves the athanor's components epoch, and
+    # Another member's commit: it moves the athanor's entries epoch, and
     # its announcement goes out on that member's bus, never this node's. The
     # registry is made that member's bystander from inside its own process
     # (`:sys.replace_state/2` runs the function there): it stops listening
@@ -786,7 +763,6 @@ defmodule Prism.TinctureRegistryTest do
 
       lay!("ath_test", "local", "quiet-dash", "0.1.0", %{
         "name" => "quiet-dash",
-        "type" => "tincture",
         "version" => "0.1.0",
         "publisher" => "local",
         "tincture" => %{"entry" => "index.html"}
@@ -794,7 +770,7 @@ defmodule Prism.TinctureRegistryTest do
 
       # The commit is acknowledged, and announced, before the registry is
       # read again.
-      assert {:ok, _moved} = Compendium.acknowledged_projection_epoch(ctx, "components")
+      assert {:ok, _moved} = Compendium.acknowledged_projection_epoch(ctx, "entries")
       assert_receive %Cyfr.Bus.Tinctures{kind: :changed}, 5_000
 
       # The registry heard nothing and rescanned nothing: its table still

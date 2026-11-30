@@ -2,24 +2,24 @@
 
 How to use CYFR as your application backend.
 
-> **See also**: [Component Guide](component-guide.md) for building WASM components and tincture frontends. A tincture is a page that runs in its own sealed frame on your screen, with only what you grant it. This guide covers the other side — connecting your app to CYFR via HTTP, serving tinctures, and feeding data to frontend displays.
+> **See also**: the [Reagent Guide](reagent-guide.md) for building reagents and the [Tincture Guide](tincture-guide.md) for tincture frontends. A reagent is a small program CYFR runs for you in a sealed sandbox; it reaches only what you grant it. A tincture is a page that runs in its own sealed frame on your screen, with only what you grant it. The Compendium is the catalogue of everything you can run or open here. An entry is anything in the Compendium: a reagent or a tincture. An entry's name begins with its kind: r: for a reagent, t: for a tincture. This guide covers the other side — connecting your app to CYFR via HTTP, serving tinctures, and feeding data to frontend displays.
 
 ---
 
 ## How CYFR Works as an App Backend
 
-CYFR exposes a single HTTP endpoint that speaks [MCP](https://modelcontextprotocol.io/) (Model Context Protocol) over JSON-RPC 2.0. Your application sends a POST request, CYFR authenticates it, routes it to the right WASM component, executes it in a sandbox, and returns the result.
+CYFR exposes a single HTTP endpoint that speaks [MCP](https://modelcontextprotocol.io/) (Model Context Protocol) over JSON-RPC 2.0. Your application sends a POST request, CYFR authenticates it, routes it to the right reagent's function, runs it in a sandbox, and returns the result.
 
 ```
 Your App                         CYFR Server                    Sandbox
 ───────                         ───────────                    ───────
 POST /mcp  ──────────────────>  Authenticate (API key / session)
   Authorization: Bearer            │
-  cyfr_sk_...                      ├── Resolve component reference
+  cyfr_sk_...                      ├── Resolve entry reference
                                    ├── Load the granted capability (domains, rate limits)
                                    ├── Resolve bound vault entries (credentials)
                                    │
-                                   └── Execute WASM ──────────>  [Component]
+                                   └── Execute WASM ──────────>  [Reagent]
                                                                     │
                                    <──────── Result ───────────────┘
   <──── JSON-RPC response ─────
@@ -44,7 +44,7 @@ CYFR supports two authentication methods. Choose the one that fits your use case
 
 An API key is how a script, a backend or CI/CD acts as you in your athanor. There is one kind, `cyfr_sk_`: what it may do is fixed when you make it, its permissions ticked from a preset and, if you like, the only tools it may run. Left without tools, it runs any tool you granted. Keep it out of browser code and out of source: anyone holding it acts as you within what it may do, until you revoke it.
 
-A key carries out what you approved and never approves anything itself. A person's interactive acts — vault writes, consent grants, defining or changing an MCP server, pushing a component, registering a name, minting push tokens, changing a registry namespace, its tokens or members, filing a report or an appeal — take a signed-in session instead. Of the registry's, claiming a name or a publisher namespace, verifying a publisher namespace, minting push tokens and filing an appeal are requests a key of the person's account signs; the registry's other requests, for a namespace's tokens, members and components and for reports, go under the person's stored push token.
+A key carries out what you approved and never approves anything itself. A person's interactive acts — vault writes, consent grants, defining or changing an MCP server, pushing an entry, registering a name, minting push tokens, changing a registry namespace, its tokens or members, filing a report or an appeal — take a signed-in session instead. Of the registry's, claiming a name or a publisher namespace, verifying a publisher namespace, minting push tokens and filing an appeal are requests a key of the person's account signs; the registry's other requests, for a namespace's tokens, members and entries and for reports, go under the person's stored push token.
 
 API keys are generated as cryptographically random tokens. CYFR only stores a SHA-256 hash — the raw key is shown once at creation time and cannot be retrieved later.
 
@@ -76,10 +76,10 @@ Lifecycle** below.
 cyfr key create --name "node-backend"
 
 # Runs one tool and nothing else, whatever its version
-cyfr key create --name "weather-script" --tool "c:local.weather"
+cyfr key create --name "web-reader" --tool "r:local.http"
 
-# Builds components
-cyfr key create --name "builder" --scope "execute,component_read,storage_read,component_manage,storage_write"
+# Builds reagents and tinctures
+cyfr key create --name "builder" --scope "execute,entry_read,storage_read,entry_manage,storage_write"
 
 # Manages keys and webhooks, from CI/CD's addresses only
 cyfr key create --name "github-actions" --scope "admin" --ip-allowlist "140.82.112.0/20"
@@ -96,8 +96,8 @@ Or via MCP:
     "name": "key",
     "arguments": {
       "action": "create",
-      "name": "weather-script",
-      "tools": ["c:local.weather"]
+      "name": "web-reader",
+      "tools": ["r:local.http"]
     }
   }
 }
@@ -108,9 +108,9 @@ Response (the raw key is shown **only once**):
 ```json
 {
   "api_key": "cyfr_sk_aBcDeFgHiJkLmNoPqRsTuVwXyZ012345",
-  "name": "weather-script",
-  "scope": ["execute", "component_read", "storage_read"],
-  "tools": ["catalyst:local.weather"],
+  "name": "web-reader",
+  "scope": ["execute", "entry_read", "storage_read"],
+  "tools": ["r:local.http"],
   "created_at": "2025-02-13T..."
 }
 ```
@@ -121,11 +121,11 @@ A key's permissions control what operations it can perform. Each is shown on the
 
 | Scope | On the Page | What It Allows |
 |-------|-------------|----------------|
-| `execute` | Run tools | Run components, manage schedules, compile builds |
-| `component_read` | Read components | Get component blobs, discover components |
+| `execute` | Run tools | Run reagents, manage schedules, compile builds |
+| `entry_read` | Read reagents and tinctures | Get an entry's blobs, discover entries |
 | `storage_read` | Read files, runs and logs | View execution records, a run's events and logs, MCP logs, enforcement logs, retention config; a key's own runs need it |
-| `component_manage` | Build and publish components | Pull, push, register, create, fork, delete, reset, deprecate and yank components; claim and verify publishers, mint and manage registry push tokens and members; change Aqua souls, roles, guides and scrolls and their skills. A scroll is a set of written instructions Aqua follows. |
-| `storage_write` | Write files | Set retention policies; write, edit and delete component source; write, delete, offer, accept, decline and withdraw files |
+| `entry_manage` | Build and publish reagents and tinctures | Pull, push, register, create, fork, delete, reset, deprecate and yank entries; claim and verify publishers, mint and manage registry push tokens and members; change Aqua souls, roles, guides and scrolls and their skills. A scroll is a set of written instructions Aqua follows. |
+| `storage_write` | Write files | Set retention policies; write, edit and delete an entry's source; write, delete, offer, accept, decline and withdraw files |
 | `admin` | Manage keys, webhooks and programs | API key management, webhooks, retention cleanup, operating saved MCP servers (get, test, refresh, restart, enable, disable, delete) |
 | `vault_read` | List OAuth clients | `oauth.list`: the names of the OAuth providers the athanor has client credentials for, who stored them and when; never the secret |
 
@@ -137,13 +137,13 @@ A key's permissions are ticked from a preset; the first is what a key made witho
 
 | Preset | Permissions |
 |--------|-------------|
-| Run tools and read their runs | `["execute", "component_read", "storage_read"]` |
-| Build components | `["execute", "component_read", "storage_read", "component_manage", "storage_write"]` |
+| Run tools and read their runs | `["execute", "entry_read", "storage_read"]` |
+| Build reagents and tinctures | `["execute", "entry_read", "storage_read", "entry_manage", "storage_write"]` |
 | Manage keys and webhooks | `["admin"]` |
 
 #### Tools
 
-`tools` names the only tools a key may run: each a component reference without its version (`c:local.weather`), so the key keeps running it across updates, or an outside server's tool by the name `tools/list` gives it (`greeter:hello`). What a named tool runs as its own dependencies stands on your grant of it. A run of any other tool (started, streamed or retried with the key), the route of a tincture not named, and a call to an outside tool not named are refused, and `tools/list` shows the key only the outside tools it names: "This API key may run only the tools named when it was made, and this is not one of them." Left empty, the key runs any tool you granted.
+`tools` names the only tools a key may run: each an entry reference without its version (`r:local.http`), so the key keeps running it across updates, or an outside server's tool by the name `tools/list` gives it (`greeter:hello`). What a named tool runs as its own dependencies stands on your grant of it. A run of any other tool (started, streamed or retried with the key), the route of a tincture not named, and a call to an outside tool not named are refused, and `tools/list` shows the key only the outside tools it names: "This API key may run only the tools named when it was made, and this is not one of them." Left empty, the key runs any tool you granted.
 
 ### IP Allowlist
 
@@ -181,15 +181,15 @@ Lists all keys with their name, permissions (`scope`), tools and creation date. 
 
 ## API Keys vs the Vault
 
-Two different credential types serve two different purposes: API keys authenticate your **app** to **CYFR**; **vault entries** hold the credentials **components** use to reach third-party APIs. A vault entry is bound to a component through a consent revision — the component names a *role* (a manifest `need`), the operator picks which entry satisfies it, and the component only ever sees the projected fields, never the entry itself.
+Two different credential types serve two different purposes: API keys authenticate your **app** to **CYFR**; **vault entries** hold the credentials **reagents** use to reach third-party APIs. A vault entry is bound to a reagent through a consent revision — the reagent names a *role* (a manifest `need`), the operator picks which vault entry satisfies it, and the reagent only ever sees the projected fields, never the vault entry itself.
 
 | | API Keys | Vault entries (`api_key` / `bundle`) | Vault entries (`oauth`) |
 |---|----------|-----------------------------------|----------------------|
-| **Purpose** | Authenticate your **app** to **CYFR** | Authenticate **components** to **service APIs** | Authenticate **components** to **user-scoped APIs** |
+| **Purpose** | Authenticate your **app** to **CYFR** | Authenticate **reagents** to **service APIs** | Authenticate **reagents** to **user-scoped APIs** |
 | **Example** | `cyfr_sk_...` in your backend's env | `STRIPE_API_KEY=sk-live-...` | Google/Slack grants |
-| **Who uses it** | Your app (in the `Authorization` header) | WASM components (the host attaches the entry, or the component reads it when its need discloses it) | WASM components (via `cyfr:oauth/token`) |
+| **Who uses it** | Your app (in the `Authorization` header) | Reagents (the host attaches the entry, or the reagent reads it when its need discloses it) | Reagents (via `cyfr:host/secrets`'s `token`) |
 | **Stored where** | Your app's environment | CYFR's vault (sealed, encrypted at rest) | CYFR's vault (sealed, encrypted at rest) |
-| **Managed by** | `cyfr key create/revoke/rotate` | `vault` verbs + console Vault page; bound on the Components page's **Grant access** (a page of the dev view: Settings, Preferences, Mode) | `vault.authorize` (browser grant) + `oauth.set_client` (provider app creds); bound on the Components page's **Grant access** |
+| **Managed by** | `cyfr key create/revoke/rotate` | `vault` verbs + console Vault page; bound on the Compendium page's **Grant access** (a page of the dev view: Settings, Preferences, Mode) | `vault.authorize` (browser grant) + `oauth.set_client` (provider app creds); bound on the Compendium page's **Grant access** |
 | **Lifecycle** | Static — set once | Static — rotate without re-consent | Dynamic — host auto-refreshes |
 
 **Example flow:**
@@ -200,10 +200,10 @@ Your React App                    CYFR                        Stripe API
 POST /mcp
   Authorization: Bearer          Validates your API key
   cyfr_sk_abc123...              (authenticates your app)
-  Body: run stripe catalyst  ──>
+  Body: run stripe reagent   ──>
                                  Resolves STRIPE_API_KEY from
                                  the vault entry bound to the
-                                 component's need at consent
+                                 reagent's need at consent
                                                           ──> GET /v1/charges
                                                               Authorization: Bearer
                                                               sk-live-xyz789...
@@ -243,9 +243,9 @@ so there is nowhere else to say it:
     "name": "execution",
     "arguments": {
       "action": "run",
-      "reference": "catalyst:local.claude:1.0.0",
-      "input": {"operation": "messages.create", "params": {"model": "claude-sonnet-4-5-20250514", "messages": [{"role": "user", "content": "Hello"}]}},
-      "type": "catalyst"
+      "reference": "r:local.http:2.0.0",
+      "function": "api#read",
+      "args": {"url": "https://example.com"}
     },
     "_meta": {
       "io.modelcontextprotocol/protocolVersion": "2026-07-28",
@@ -375,7 +375,7 @@ table after them they are every code the server can put on the wire.
 | -33304 | `rate_limited` | Too many requests — back off and retry. Honour `Retry-After` when present |
 | -33305 | `request_cancelled` | The call was cancelled |
 | -33501 | `setup_required` | A dependency needs configuring before this can run ([Readiness and typed errors](#readiness-and-typed-errors)) |
-| -33502 | `consent_required` | The caller has no consent for this component |
+| -33502 | `consent_required` | The caller has no consent for this entry |
 | -33503 | `consent_conflict` | Consent exists but does not cover what was asked |
 | -33505 | `confirmation_required` | A sensitive change waits for the person's fresh confirmation and nothing was changed; `error.data.payload.id` is the asking client's own secret for this request — keep it, and never log or show it. The person confirms it with a fresh proof; `confirmation.pending` lists the pending confirmation by its ref, never by that id, and names the client that asked. Once it is confirmed, repeat the same `tools/call` with `params._meta["cyfr/confirmationId"]` set to that id, never as an argument: a repeat before the proof answers the same id and changes nothing, and a value not spelled `cnf_` and 43 base64url characters is refused `-32602` at HTTP 400 ([Readiness and typed errors](#readiness-and-typed-errors)) |
 
@@ -391,7 +391,7 @@ refusal: a failed validation of the arguments, an unknown tool or a missing
 refusal keeps its code wherever it was raised. Everything else a tool refuses
 once it ran arrives as a **successful** JSON-RPC response whose
 `result.isError` is `true` and whose content carries the sentence —
-including a component that does not resolve and a registry that is
+including an entry that does not resolve and a registry that is
 unreachable. Branch on `result.isError` for those, not on a code.
 
 **Standard codes.** JSON-RPC's own, and the ones MCP reserves:
@@ -407,7 +407,7 @@ unreachable. Branch on `result.isError` for those, not on a code.
 | -32020 | `header_mismatch` | 400 | A required MCP header is missing or disagrees with the body ([Required Headers](#required-headers)) |
 | -32022 | `unsupported_protocol_version` | 400 | `error.data.supported` lists the revisions the server speaks |
 
-> **MCP Tool Reference**: For a complete mapping of CLI commands to MCP tool/action pairs (useful when building HTTP integrations), see [CLI → MCP Tool Reference](component-guide.md#cli--mcp-tool-reference) in the Component Guide.
+> **MCP Tool Reference**: For a complete mapping of CLI commands to MCP tool/action pairs (useful when building HTTP integrations), see [CLI → MCP Tool Reference](reagent-guide.md#cli--mcp-tool-reference) in the Reagent Guide.
 
 ### Public Tools (No Auth Required)
 
@@ -424,15 +424,15 @@ one annotation. It is short:
 
 That is the whole list, and it does **not** widen on a server without an
 auth provider: a request with no credential is an unauthenticated context
-either way. In particular `component.search`/`inspect`/`categories`,
+either way. In particular `entry.search`/`inspect`/`categories`,
 `aqua.list`/`get`, and the `registry` identity actions all need a session
 or an API key.
 
 MCP resources follow the same rule. `resources/list` and
 `resources/templates/list` are open metadata, but a `resources/read` is
 admitted by the one operation that declares the URI's scheme, through the
-same gate as a tool call: `compendium://` by `component.read_resource`
-(`component_read`), `opus://` by `execution.read_resource` and `arca://` by
+same gate as a tool call: `compendium://` by `entry.read_resource`
+(`entry_read`), `opus://` by `execution.read_resource` and `arca://` by
 `resource.read` (both `storage_read`), and `sanctum://identity` and
 `sanctum://permissions` by `session.read_resource`, the one resource read an
 uncredentialed caller may make. A read the gate refuses for authentication
@@ -447,7 +447,7 @@ has not yet claimed a namespace: the registry's policy reads
 (`registry.legal_version`, `registry.legal_page`). Those are not public —
 they need the session — but they do not need a claimed identity.
 
-Everything else — `execution.*`, `build.*`, `schedule.*`, `vault.*`, `oauth.*`, `key.*`, `webhook.*`, `profile.*`, `record.*`, `mcp_log.*`, `policy_log.*`, `decision.*`, `retention.*`, `component.register`, `component.push`, `component.pull`, `component.create`, `component.delete`, `component.get_blob`, `component.discover`, `component.read_resource`, `resource.read`, `system.notify` — returns error code `-33001` (`auth_required`) if the session is not authenticated.
+Everything else — `execution.*`, `build.*`, `schedule.*`, `vault.*`, `oauth.*`, `key.*`, `webhook.*`, `profile.*`, `record.*`, `mcp_log.*`, `policy_log.*`, `decision.*`, `retention.*`, `entry.register`, `entry.push`, `entry.pull`, `entry.create`, `entry.delete`, `entry.get_blob`, `entry.discover`, `entry.read_resource`, `resource.read`, `system.notify` — returns error code `-33001` (`auth_required`) if the session is not authenticated.
 
 ---
 
@@ -459,10 +459,10 @@ A key acts as you, so it never goes into browser code. Narrowed to the one tool 
 
 ```javascript
 const CYFR_URL = "https://your-cyfr-server.example.com/mcp";
-const CYFR_KEY = process.env.CYFR_TOKEN; // cyfr_sk_..., made with --tool c:local.claude
+const CYFR_KEY = process.env.CYFR_TOKEN; // cyfr_sk_..., made with --tool r:local.http
 const PROTOCOL_VERSION = "2026-07-28";
 
-async function runComponent(reference, input, type = "catalyst") {
+async function runReagent(reference, fn, args = {}) {
   const response = await fetch(CYFR_URL, {
     method: "POST",
     headers: {
@@ -480,7 +480,7 @@ async function runComponent(reference, input, type = "catalyst") {
       method: "tools/call",
       params: {
         name: "execution",
-        arguments: { action: "run", reference, input, type },
+        arguments: { action: "run", reference, function: fn, args },
         _meta: {
           "io.modelcontextprotocol/protocolVersion": PROTOCOL_VERSION,
           "io.modelcontextprotocol/clientCapabilities": {},
@@ -491,11 +491,8 @@ async function runComponent(reference, input, type = "catalyst") {
   return response.json();
 }
 
-// Call a component
-const result = await runComponent(
-  "catalyst:local.claude:1.0.0",
-  { operation: "messages.create", params: { model: "claude-sonnet-4-5-20250514", messages: [{ role: "user", content: "Hello" }] } }
-);
+// Call one of a reagent's functions with its arguments
+const result = await runReagent("r:local.http:2.0.0", "api#read", { url: "https://example.com" });
 ```
 
 ### Node.js Backend with a Key
@@ -540,19 +537,19 @@ async function cyfr(toolName, args) {
   return data.result;
 }
 
-// Execute a component
+// Run a reagent's function
 const result = await cyfr("execution", {
   action: "run",
-  reference: "reagent:local.json-transform:1.0.0",
-  input: { data: [1, 2, 3] },
-  type: "reagent",
+  reference: "r:local.json-transform:1.0.0",
+  function: "api#transform",
+  args: { data: [1, 2, 3] },
 });
 
-// Search for components
-const components = await cyfr("component", {
+// Search for reagents
+const reagents = await cyfr("entry", {
   action: "search",
   query: "sentiment analysis",
-  type: "reagent",
+  kind: "r",
 });
 ```
 
@@ -565,17 +562,17 @@ Admin keys are for automation. Always use an IP allowlist.
 ```yaml
 # GitHub Actions example
 jobs:
-  deploy-component:
+  deploy-reagent:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
-      - name: Build and test component
+      - name: Build and test the reagent
         env:
           CYFR_TOKEN: ${{ secrets.CYFR_KEY }}
         run: |
-          cyfr --url https://your-cyfr-server.example.com build compile reagent:local.my-tool:0.1.0
-          cyfr --url https://your-cyfr-server.example.com run reagent:local.my-tool:0.1.0 --input '{"test": true}'
+          cyfr --url https://your-cyfr-server.example.com build compile r:local.my-tool:0.1.0
+          cyfr --url https://your-cyfr-server.example.com run r:local.my-tool:0.1.0 api#check --args '{"test": true}'
 ```
 
 **Raw HTTP alternative:**
@@ -583,15 +580,15 @@ jobs:
 ```yaml
 # GitHub Actions example
 jobs:
-  deploy-component:
+  deploy-reagent:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
-      - name: Compile and register component
+      - name: Compile and register the reagent
         env:
           CYFR_URL: ${{ secrets.CYFR_URL }}
-          CYFR_KEY: ${{ secrets.CYFR_KEY }}  # cyfr_sk_..., made from "Build components"
+          CYFR_KEY: ${{ secrets.CYFR_KEY }}  # cyfr_sk_..., made from "Build reagents and tinctures"
         run: |
           curl -X POST "$CYFR_URL/mcp" \
             -H "Content-Type: application/json" \
@@ -608,7 +605,7 @@ jobs:
                 "name": "build",
                 "arguments": {
                   "action": "compile",
-                  "reference": "reagent:local.my-tool:0.1.0"
+                  "reference": "r:local.my-tool:0.1.0"
                 },
                 "_meta": {
                   "io.modelcontextprotocol/protocolVersion": "2026-07-28",
@@ -662,12 +659,12 @@ def cyfr_call(tool_name, arguments):
         raise Exception(f"CYFR error {data['error']['code']}: {data['error']['message']}")
     return data["result"]
 
-# Execute a component
+# Run a reagent's function
 result = cyfr_call("execution", {
     "action": "run",
-    "reference": "catalyst:local.claude:1.0.0",
-    "input": {"operation": "messages.create", "params": {"model": "claude-sonnet-4-5-20250514"}},
-    "type": "catalyst",
+    "reference": "r:local.http:2.0.0",
+    "function": "api#read",
+    "args": {"url": "https://example.com"},
 })
 ```
 
@@ -675,53 +672,50 @@ result = cyfr_call("execution", {
 
 ## Building an Application on CYFR
 
-The examples above show CYFR as a tool server your app calls into. But CYFR's component
-model maps directly to traditional backend architecture — Formulas are your controllers,
-Catalysts are your service clients, Reagents are your utilities. When your business logic
-is HTTP API calls and data transformations, CYFR can serve as the primary backend.
+The examples above show CYFR as a tool server your app calls into. But reagents map directly
+to traditional backend architecture — a reagent that calls others is your controller, a reagent
+that calls a service is your service client, a reagent that only computes is your utility. When
+your business logic is HTTP API calls and data transformations, CYFR can serve as the primary backend.
 
-### Component Roles in an Application
+### Reagents in an Application
 
-If you're coming from a Next.js or Express backend, here's how your code maps to CYFR components:
+If you're coming from a Next.js or Express backend, here's how your code maps to reagents:
 
-| Traditional Backend | CYFR Component | Reference |
-|---------------------|----------------|-----------|
-| `app/api/users/route.ts` (API route) | Formula | `f:local.users-api:0.1.0` |
-| `lib/supabase.ts` (DB client) | Catalyst | `c:local.supabase:0.2.0` |
-| `lib/stripe.ts` (payment client) | Catalyst | `c:local.stripe:0.1.0` |
-| `lib/validators.ts` (input validation) | Reagent | `r:local.user-validator:0.1.0` |
-| `lib/pricing.ts` (pure calculation) | Reagent | `r:local.price-calculator:0.1.0` |
+| Traditional Backend | Reagent | Reference |
+|---------------------|---------|-----------|
+| `app/api/users/route.ts` (API route) | calls the reagents below | `r:local.users-api:0.1.0` |
+| `lib/supabase.ts` (DB client) | calls a service with a credential CYFR attaches | `r:local.supabase:0.2.0` |
+| `lib/stripe.ts` (payment client) | calls a service with a credential CYFR attaches | `r:local.stripe:0.1.0` |
+| `lib/validators.ts` (input validation) | computes, reaching nothing | `r:local.user-validator:0.1.0` |
+| `lib/pricing.ts` (pure calculation) | computes, reaching nothing | `r:local.price-calculator:0.1.0` |
 
-**Decision guide — which component type?**
+Every one is the same kind of entry. What sets them apart is what each manifest asks for and its grant holds:
 
-- **Calls an external service?** → Catalyst (HTTP calls governed by host policy)
-- **Pure computation, no side effects?** → Reagent (no policy needed, no network access)
-- **Coordinates multiple components?** → Formula (orchestrates Catalysts + Reagents)
+- **Calls an external service?** → the hosts it reaches (`caps.egress`) and the credential it needs (`needs`), which CYFR attaches to the request
+- **Pure computation, no side effects?** → nothing: a reagent asking for nothing reaches nothing
+- **Coordinates other reagents?** → each reagent it calls, named in its manifest's `dependencies.static`; each is an edge of its grant, and it runs them side by side with the Component Model's async calls
 
 ### Naming Conventions
 
-- **Formulas** — name by resource: `users-api`, `orders-api`, `auth-api`
-- **Catalysts** — name by service: `supabase`, `stripe`, `sendgrid`
-- **Reagents** — name by function: `user-validator`, `price-calculator`, `markdown-renderer`
+- **Reagents that coordinate** — name by resource: `users-api`, `orders-api`, `auth-api`
+- **Reagents that call a service** — name by service: `supabase`, `stripe`, `sendgrid`
+- **Reagents that compute** — name by function: `user-validator`, `price-calculator`, `markdown-renderer`
 
 ```
-data/athanors/{athanor_id}/components/
-├── formulas/local/
-│   ├── users-api/0.1.0/
-│   └── orders-api/0.1.0/
-├── catalysts/local/
-│   ├── supabase/0.2.0/
-│   └── stripe/0.1.0/
-└── reagents/local/
-    ├── user-validator/0.1.0/
-    └── price-calculator/0.1.0/
+data/athanors/{athanor_id}/entries/local/r/
+├── users-api/0.1.0/
+├── orders-api/0.1.0/
+├── supabase/0.2.0/
+├── stripe/0.1.0/
+├── user-validator/0.1.0/
+└── price-calculator/0.1.0/
 ```
 
-> Use `cyfr new <type> <name>` to scaffold each component. See the [Component Guide](component-guide.md#scaffold-with-cyfr-new) for details.
+> Use `cyfr new reagent <name>` to scaffold each one. See the [Reagent Guide](reagent-guide.md) for details.
 
 ### Execution Event Streaming
 
-For long-running formula executions (e.g., agentic loops), CYFR supports real-time event streaming so frontends can show progressive updates instead of waiting for the full result.
+For long-running reagents (e.g., agentic loops), CYFR supports real-time event streaming so frontends can show progressive updates instead of waiting for the full result.
 
 **Starting a streaming execution:**
 
@@ -730,8 +724,9 @@ Use `execution.run_stream` instead of `execution.run`. It returns as soon as the
 ```json
 {
   "action": "run_stream",
-  "reference": "formula:local.agent:0.4.0",
-  "input": {"task": "Build a REST API", "model": "claude-sonnet-4-5-20250514"}
+  "reference": "r:local.agent:0.4.0",
+  "function": "api#run",
+  "args": {"task": "Build a REST API"}
 }
 // Response:
 {"execution_id": "exec_abc123", "stream_url": "/api/executions/exec_abc123/events"}
@@ -739,13 +734,13 @@ Use `execution.run_stream` instead of `execution.run`. It returns as soon as the
 
 **Consuming events via SSE:**
 
-Connect to the SSE endpoint to receive events as the formula executes:
+Connect to the SSE endpoint to receive events as the reagent runs:
 
 ```bash
 curl -N -H "Authorization: Bearer $CYFR_TOKEN" http://h-<16 characters>.localhost:4000/api/executions/exec_abc123/events
 ```
 
-Events use standard SSE format with `event:` set to the event type. An execution's lifecycle (`execution.started`, `execution.completed`, `execution.failed`, `execution.cancelled`, `execution.lapsed`, `execution.result_lost`) is durable — each is a numbered row, and its `id` is that number. What a formula streams while it runs (`emit`) is a delta under the last durable event: its `id` is `<durable>.<n>`, and deltas are not replayed after a server restart.
+Events use standard SSE format with `event:` set to the event type. An execution's lifecycle (`execution.started`, `execution.completed`, `execution.failed`, `execution.cancelled`, `execution.lapsed`, `execution.result_lost`) is durable — each is a numbered row, and its `id` is that number. What a reagent streams while it runs (`emit`) is a delta under the last durable event: its `id` is `<durable>.<n>`, and deltas are not replayed after a server restart.
 
 ```
 id: 1
@@ -771,21 +766,21 @@ Reading a run needs `storage_read` beside `execute`: the stream, `execution.logs
 
 **Setup required events (during streaming):**
 
-When a formula invokes a sub-component whose consent isn't satisfiable — a need with no live vault entry bound, or a shape that drifted past its approved consent — the system automatically emits a `setup_required` event with machine-readable fix instructions:
+When a reagent calls a child whose consent isn't satisfiable — a need with no live vault entry bound, or a shape that drifted past its approved consent — the system automatically emits a `setup_required` event with machine-readable fix instructions:
 
 ```
 id: 1.5
 event: emit
-data: {"kind":"setup_required","component_ref":"catalyst:local.stripe:0.1.0","issues":[{"type":"unbound_need","need":"api_key","message":"The need \"api_key\" has no live credential bound","fix":{"tool":"profile","action":"plan","args":{"ref":"catalyst:local.stripe:0.1.0"}}}],"message":"Setup required: catalyst:local.stripe:0.1.0 needs a vault entry for \"api_key\" — grant it a profile first"}
+data: {"kind":"setup_required","entry_ref":"r:local.stripe:0.1.0","issues":[{"type":"unbound_need","need":"api_key","message":"The need \"api_key\" has no live credential bound","fix":{"tool":"profile","action":"plan","args":{"ref":"r:local.stripe:0.1.0"}}}],"message":"Setup required: r:local.stripe:0.1.0 needs a vault entry for \"api_key\" — grant it a profile first"}
 ```
 
-Each issue's `fix` object contains the MCP tool, action, and args to start the consent walk. Frontends can use these to render one-click fix buttons. A run with no grant to stand on surfaces the same way with issue type `consent_required`, its message saying why: never granted, revoked, or asking for more than the grant holds. The formula still fails — the event is informational so consumers can act on it.
+Each issue's `fix` object contains the MCP tool, action, and args to start the consent walk. Frontends can use these to render one-click fix buttons. A run with no grant to stand on surfaces the same way with issue type `consent_required`, its message saying why: never granted, revoked, or asking for more than the grant holds. The child's call still answers CYFR's error — the event is informational so consumers can act on it.
 
-**Checking readiness up front** — `component.setup_plan` answers "can this run?" from the consent. Its `consent` section carries the profile (`profile_id`, `revision`, `scope`) and one row per need — `satisfied` plus a human-readable `detail` ("bound to my-anthropic-key", "no vault entry bound for 'api_key' — grant one to continue", "was rebound since this consent — re-approve to continue"). Top-level `ready` is true only when the profile is active and every need is bound to a live, digest-matching vault entry.
+**Checking readiness up front** — `entry.setup_plan` answers "can this run?" from the consent. Its `consent` section carries the profile (`profile_id`, `revision`, `scope`) and one row per need — `satisfied` plus a human-readable `detail` ("bound to my-anthropic-key", "no vault entry bound for 'api_key' — grant one to continue", "was rebound since this consent — re-approve to continue"). Top-level `ready` is true only when the profile is active and every need is bound to a live, digest-matching vault entry.
 
 ### Scheduling Recurring Executions
 
-CYFR supports cron-based scheduling for recurring component execution. A person makes a schedule on the Schedules page, or with the MCP `schedule` tool's `create`; the page's **Edit** changes its name, time, input and what it runs, and the `cyfr schedule` CLI commands list, update, pause, resume and delete them. Each schedule is bound to a consented execution profile by `profile_id`, which `schedule.get` and `schedule.list` show; `cyfr profile list <ref>` shows that component's profile IDs. Pointing a schedule at another component or profile (`schedule.update`'s `reference` or `profile_id`) is the same act as binding it, which a person does on the page and no API key can, so `cyfr schedule update` changes only the name, the time, the input and the missed-run policy.
+CYFR supports cron-based scheduling for recurring runs of a reagent's function. A person makes a schedule on the Schedules page, or with the MCP `schedule` tool's `create`; the page's **Edit** changes its name, time, input and what it runs, and the `cyfr schedule` CLI commands list, update, pause, resume and delete them. Each schedule is bound to a consented execution profile by `profile_id`, which `schedule.get` and `schedule.list` show; `cyfr profile list <ref>` shows that reagent's profile IDs. Pointing a schedule at another reagent or profile (`schedule.update`'s `reference` or `profile_id`) is the same act as binding it, which a person does on the page and no API key can, so `cyfr schedule update` changes only the name, the time, the input and the missed-run policy.
 
 **Creating a schedule via MCP:**
 
@@ -798,15 +793,17 @@ CYFR supports cron-based scheduling for recurring component execution. A person 
       "action": "create",
       "name": "daily-report",
       "cron_expression": "0 9 * * *",
-      "reference": "formula:local.report:1.0.0",
+      "reference": "r:local.report:1.0.0",
       "profile_id": "prof_...",
-      "input": {"format": "summary"},
+      "input": {"function": "api#daily", "args": {"format": "summary"}},
       "missed_runs": "catch_up",
       "catch_up_limit": 3
     }
   }
 }
 ```
+
+A schedule's `input` is the call it makes, `{"function": …, "args": {…}}`, read strictly: nothing else may stand beside the two. A schedule that holds a line for Aqua keeps `{"line": …}`.
 
 **Missed runs:** `missed_runs` declares what becomes of due times the server missed while it was down. `skip`, the default, fires none of them: the schedule resumes at its next time. `catch_up` fires up to `catch_up_limit` of them (1 to 24, required with `catch_up` and refused with `skip`), oldest first, one after another, then resumes at its next time; a restart part-way through carries on where it stopped. A due time is missed only when it is more than about half a minute late, so a schedule that fires a few seconds late fires as usual under either policy. A due time a `forbid` schedule held back that long behind its previous, still running, run is missed too. Each due time fires at most once. `schedule.update` takes the same two arguments, and `schedule.get` and `schedule.list` show them.
 
@@ -837,7 +834,7 @@ cyfr schedule update <schedule_id> --missed-runs skip
 
 **Constraints:** An athanor holds at most the operator's `max_schedules_per_athanor` schedules, a paused one included (1,000 unless the operator sets it, and 0 removes the ceiling). Minimum interval is 1 minute.
 
-**Running a failed run again:** `execution.retry` takes the `execution_id` of a failed run a schedule or a feed started and runs it again as a new run with the same pinned component, the input it was given and its profile, at the consent revision it ran under. It answers as soon as the new run is admitted, `{"status": "accepted", "execution_id": …, "retry_of": …}` with the new run's id and the failed run, which stands as it was; the new run goes on by itself as a run a schedule fired does, and its outcome, completed, failed or cancelled, is the run's own, on its record and on `runs.changes`, never the retry's answer. The new run is the caller's own, recording the caller's origin. It refuses another athanor's run as not found, a run that did not fail and a run anything but a schedule or a feed started as conflicts (only those runs are repeated exactly from what they recorded: no launch's sources and no named account), a run whose outcome is uncertain as a conflict (its attempt ended without the run's own failure, such as a lapse, a lost result or a restore, so it may have completed what it did and is not known to have failed), a run whose input is no longer kept as unavailable, and a run whose grant has changed since (a new revision, or a profile that no longer stands) as a conflict, each with nothing run. A desktop may offer it as a control ([Tincture Guide](tincture-guide.md)).
+**Running a failed run again:** `execution.retry` takes the `execution_id` of a failed run a schedule or a feed started and runs it again as a new run with the same pinned reagent, the input it was given and its profile, at the consent revision it ran under. It answers as soon as the new run is admitted, `{"status": "accepted", "execution_id": …, "retry_of": …}` with the new run's id and the failed run, which stands as it was; the new run goes on by itself as a run a schedule fired does, and its outcome, completed, failed or cancelled, is the run's own, on its record and on `runs.changes`, never the retry's answer. The new run is the caller's own, recording the caller's origin. It refuses another athanor's run as not found, a run that did not fail and a run anything but a schedule or a feed started as conflicts (only those runs are repeated exactly from what they recorded: no launch's sources and no named account), a run whose outcome is uncertain as a conflict (its attempt ended without the run's own failure, such as a lapse, a lost result or a restore, so it may have completed what it did and is not known to have failed), a run whose input is no longer kept as unavailable, and a run whose grant has changed since (a new revision, or a profile that no longer stands) as a conflict, each with nothing run. A desktop may offer it as a control ([Tincture Guide](tincture-guide.md)).
 
 ### MCP Request Logs
 
@@ -850,7 +847,7 @@ cyfr log get <call_id>                     # Full details for a specific log ent
 cyfr log correlate <request_id>            # Find related log entries and decisions
 ```
 
-Every call the server admitted or refused is also recorded once as an admission decision under its call ID — all but discovery (`tools.list`, `system.status`), the audit's own reads (every `decision`, `mcp_log` and `record` action) and the reads the shell makes of the caller's own state on its own initiative (`file.offers`), which are not recorded when admitted; a refusal of any call is recorded — with how the admitted work ended — whichever route it arrived by: `/mcp`, a tincture's routes, a webhook, an execution's event stream, a schedule's fire, or a running component's call to a tool, and a refusal made before the gate (an unknown tool, a bad credential, a rate limit) as much as one the gate makes. The entries that decide for themselves without the gate, the browser's sign-in, a device's own entries and the OAuth callback, record each refusal they make, and nothing for a request they admit. Recording never changes a call's outcome: a decision the server could not write is counted (the `cyfr_sanctum_decision_lost_total` metric), never retried, and a decision with no recorded end has an unknown outcome, not a success. Inspect decisions via Sanctum's `decision` tool (service `sanctum`) or `cyfr decision` CLI commands. An athanor's decisions are its person's; a platform admin reads the host's own, the ones made before any athanor was resolved, under **Decisions about the host** on the Settings page (`decision.list_global`), and never an athanor's:
+Every call the server admitted or refused is also recorded once as an admission decision under its call ID — all but discovery (`tools.list`, `system.status`), the audit's own reads (every `decision`, `mcp_log` and `record` action) and the reads the shell makes of the caller's own state on its own initiative (`file.offers`), which are not recorded when admitted; a refusal of any call is recorded — with how the admitted work ended — whichever route it arrived by: `/mcp`, a tincture's routes, a webhook, an execution's event stream, a schedule's fire, or a running reagent's call to a tool, and a refusal made before the gate (an unknown tool, a bad credential, a rate limit) as much as one the gate makes. The entries that decide for themselves without the gate, the browser's sign-in, a device's own entries and the OAuth callback, record each refusal they make, and nothing for a request they admit. Recording never changes a call's outcome: a decision the server could not write is counted (the `cyfr_sanctum_decision_lost_total` metric), never retried, and a decision with no recorded end has an unknown outcome, not a success. Inspect decisions via Sanctum's `decision` tool (service `sanctum`) or `cyfr decision` CLI commands. An athanor's decisions are its person's; a platform admin reads the host's own, the ones made before any athanor was resolved, under **Decisions about the host** on the Settings page (`decision.list_global`), and never an athanor's:
 
 ```bash
 cyfr decision list --admission refused     # Recent refusals
@@ -860,82 +857,83 @@ cyfr decision correlate <request_id>       # A request's decisions, logs and exe
 
 ### Concrete Example: User Management
 
-A complete walkthrough of building user CRUD operations on CYFR.
+A complete walkthrough of building user CRUD operations on CYFR. Each reagent's functions are in its WIT; `json` is `cyfr:host/types`'s JSON text.
 
-#### 1. Supabase Catalyst (`c:local.supabase:0.2.0`)
+#### 1. Supabase reagent (`r:local.supabase:0.2.0`)
 
 Handles all database operations via Supabase's REST API.
 
 **Setup:**
 
 ```bash
-# Create the catalyst project (if starting fresh)
-cyfr new catalyst supabase --version 0.2.0
+# Create the reagent project (if starting fresh)
+cyfr new reagent supabase --version 0.2.0
 ```
 
-Grant it on the Components page: open `c:local.supabase` and choose **Grant access**, then pick a vault entry for each need and approve the capability ask.
+Grant it on the Compendium page: open `r:local.supabase` and choose **Grant access**, then pick a vault entry for each need and approve the capability ask.
 
-Create the vault entry first (console Vault page, or `vault.create` with fields `SUPABASE_URL` + `SUPABASE_SERVICE_KEY`, a `destination` naming your project's host, and `disclose: true`, since the catalyst reads the fields itself). If you own the Supabase project, you can skip the vault entry entirely and pass the URL and anon key as call arguments — the sealed path is for values that must not appear in logs.
+Create the vault entry first (console Vault page, or `vault.create` with fields `SUPABASE_URL` + `SUPABASE_SERVICE_KEY`, a `destination` naming your project's host, and `disclose: true`, since the reagent reads the fields itself). If you own the Supabase project, you can skip the vault entry entirely and pass the URL and anon key as call arguments — the sealed path is for values that must not appear in logs.
 
-**Input/output contract:**
-
-```
-Input:  { "table": "users", "action": "select|insert|update|delete", "params": {...} }
-Output: { "data": [...], "error": null } or { "data": null, "error": "..." }
-```
-
-#### 2. User Validator Reagent (`r:local.user-validator:0.1.0`)
-
-Pure validation logic — no secrets, no network, no policy needed.
-
-**Input/output contract:**
+**Functions:**
 
 ```
-Input:  { "action": "validate_create", "data": { "email": "...", "name": "..." } }
-Output: { "valid": true } or { "valid": false, "errors": ["email is required", ...] }
+api#select(table: string, query: option<string>) -> result<list<json>, string>
+api#insert(table: string, row: json) -> result<json, string>
 ```
 
-#### 3. Users API Formula (`f:local.users-api:0.1.0`)
+#### 2. User validator reagent (`r:local.user-validator:0.1.0`)
 
-Orchestrates the validator and database catalyst.
+Pure validation logic — no secrets, no network, nothing in its grant.
+
+**Functions:**
+
+```
+api#validate-create(email: string, name: string) -> result<_, list<string>>
+```
+
+A JSON caller sends `{"email": "...", "name": "..."}` and receives `"ok"` or `{"err": ["email is required", ...]}`: either is the run's result, and the run completes.
+
+#### 3. Users API reagent (`r:local.users-api:0.1.0`)
+
+Orchestrates the validator and the database reagent.
 
 **Setup:**
 
-The formula declares `"caps": {"tools": ["execution.run"]}` in its manifest; granting it on the Components page (open `f:local.users-api` and choose **Grant access**) approves that ask.
+Its manifest names both in `dependencies.static`; granting it on the Compendium page (open `r:local.users-api` and choose **Grant access**) approves those two edges.
 
-**Pseudocode flow:**
+**Its function and its flow:**
 
 ```
-receive input: { "action": "create", "data": { "email": "alice@example.com", "name": "Alice" } }
+api#create(email: string, name: string) -> result<json, failure>
 
-1. Call r:local.user-validator:0.1.0
-   → { "action": "validate_create", "data": input.data }
-   → if invalid, return { "error": "validation_failed", "details": errors }
+1. invoke.run(r:local.user-validator:0.1.0, api#validate-create, {"email": …, "name": …})
+   → {"err": errors}: return err(invalid(errors))
 
-2. Call c:local.supabase:0.2.0
-   → { "table": "users", "action": "insert", "params": { "body": input.data } }
-   → if error, return { "error": "db_error", "details": error }
+2. invoke.run(r:local.supabase:0.2.0, api#insert, {"table": "users", "row": {"email": …, "name": …}})
+   → {"err": message}: return err(database(message))
 
-3. Return { "user": data[0], "status": "created" }
+3. return ok(the inserted row)
 ```
 
-#### 4. Frontend Calls the Formula
+`invoke.run` answers `ok` with the child's result as JSON, its `err` case included, and CYFR's `error` only when the child's run broke or was refused.
+
+#### 4. Frontend calls it
 
 ```javascript
-// Your React/Next.js app calls the Formula via MCP
-const result = await runComponent(
-  "formula:local.users-api:0.1.0",
-  { action: "create", data: { email: "alice@example.com", name: "Alice" } },
-  "formula"
+// Your React/Next.js app calls the reagent's function via MCP
+const result = await runReagent(
+  "r:local.users-api:0.1.0",
+  "api#create",
+  { email: "alice@example.com", name: "Alice" }
 );
-// result → { "user": { "id": 1, "email": "alice@example.com", "name": "Alice" }, "status": "created" }
+// the run's result → {"ok": {"id": 1, "email": "alice@example.com", "name": "Alice"}}
 ```
 
 ### Structuring CRUD Operations
 
-**Option A: One Formula per resource** — simpler. Input includes `"action": "create|read|update|delete"`. Good for small apps (e.g., `f:local.users-api:0.1.0`).
+**Option A: One reagent per resource** — simpler: one function per action, `api#create`, `api#read`, `api#update`, `api#delete`. Good for small apps (e.g., `r:local.users-api:0.1.0`).
 
-**Option B: One Formula per operation** — finer-grained policy, rate limits, and audit per operation. Use when different operations need different security postures (e.g., a key narrowed to `f:local.users-list` cannot run `f:local.users-delete`).
+**Option B: One reagent per action** — finer-grained policy, rate limits, and audit per action. A key is narrowed by reference, never by function, so use this when different actions need different security postures (e.g., a key narrowed to `r:local.users-list` cannot run `r:local.users-delete`).
 
 ### Where Application Data Lives
 
@@ -944,9 +942,9 @@ CYFR has two kinds of storage — don't confuse them:
 | Storage | What Goes There | Managed By |
 |---------|-----------------|------------|
 | **CYFR-managed** | Vault entries, consents, audit logs, API keys, sessions | CYFR |
-| **Your external DB** (Supabase, Neon, PlanetScale, …) | Users, orders, products — your domain data | Your Catalysts |
+| **Your external DB** (Supabase, Neon, PlanetScale, …) | Users, orders, products — your domain data | Your reagents |
 
-Your application data stays in the external database. Tinctures invoke backend components via `cyfr.invoke()` — the component fetches from your real data source and returns results. If you stop using CYFR tomorrow, your data is still in your database where it always was. CYFR governs *access* to your data, it doesn't *store* your data.
+Your application data stays in the external database. Tinctures call backend reagents via `cyfr.invoke()` — the reagent fetches from your real data source and returns results. If you stop using CYFR tomorrow, your data is still in your database where it always was. CYFR governs *access* to your data, it doesn't *store* your data.
 
 ### Sending a copy of a file (`file` tool)
 
@@ -964,11 +962,11 @@ An offer ends once: accepted, declined, withdrawn or expired, whichever lands fi
 
 ---
 
-## Granting Components: Vault Entries & Consent
+## Granting Reagents: Vault Entries & Consent
 
-Before a component can run, an operator grants it: which **vault entries** satisfy its manifest `needs`, and how much of its `caps` ask to approve. Nothing auto-applies — the manifest is an ask, and a human commits every grant. The interactive path is the Components page: open the component and choose **Grant access**; everything below is the same flow over MCP.
+Before a reagent can run, an operator grants it: which **vault entries** satisfy its manifest `needs`, and how much of its `caps` ask to approve. Nothing auto-applies — the manifest is an ask, and a human commits every grant. The interactive path is the Compendium page: open the reagent and choose **Grant access**; everything below is the same flow over MCP.
 
-`cyfr register` scans and registers local components, auto-pulling any missing published dependencies. Grant each component afterwards — a catalyst with nothing granted is rejected with a `consent_required` or `setup_required` error. Every root run needs a granted profile.
+`cyfr register` scans and registers local entries, auto-pulling any missing published dependencies. Grant each reagent afterwards — a reagent with nothing granted is rejected with a `consent_required` or `setup_required` error. Every root run needs a granted profile.
 
 ### The vault (`vault` tool)
 
@@ -987,7 +985,7 @@ A vault entry holds credential material — sealed at rest, never returned by an
 | `revoke` | `id` | Kill the material; dependent profiles report not-ready |
 | `delete` | `id` | Remove the entry |
 
-**Every entry names its destination.** `destination` is required at `create` and at a new entry's `authorize`, and there is no default: `hosts` (exact names, or `*.` and a name), and optionally `scheme` (`https` unless `http` is stated), `port`, `methods` and `paths` (prefixes beginning with `/`). An entry is attach-only unless `disclose` is `true`: its value is never handed to a component. CYFR attaches it, by the need's attach rule, to a request the component makes naming the need as its `connection` and bound for the entry's destination, and a component asking for the value itself (`cyfr:vault/read`, `cyfr:oauth/token`) is refused `disclosure_refused`. Set `disclose: true` only for a component that must read the values itself. Both are binding fields, so moving either is a `rebind`. An external MCP server definition is refused, at create, at update and again when it connects, when a header names an entry whose destination does not cover its URL, or when a program's backend environment names an attach-only entry; nothing is unsealed first.
+**Every entry names its destination.** `destination` is required at `create` and at a new entry's `authorize`, and there is no default: `hosts` (exact names, or `*.` and a name), and optionally `scheme` (`https` unless `http` is stated), `port`, `methods` and `paths` (prefixes beginning with `/`). An entry is attach-only unless `disclose` is `true`: its value is never handed to a reagent. CYFR attaches it, by the need's attach rule, to a request the reagent makes naming the need as its `connection` and bound for the entry's destination, and a reagent asking for the value itself (`cyfr:host/secrets`'s `get` or `token`) is refused `disclosure_refused`. Set `disclose: true` only for a reagent that must read the values itself. Both are binding fields, so moving either is a `rebind`. An external MCP server definition is refused, at create, at update and again when it connects, when a header names an entry whose destination does not cover its URL, or when a program's backend environment names an attach-only entry; nothing is unsealed first.
 
 ```json
 {
@@ -1005,7 +1003,7 @@ A vault entry holds credential material — sealed at rest, never returned by an
 }
 ```
 
-Vault mutations require an interactive session — components, tincture frames and guest-plane callers can never reach these verbs; `list` needs a surface that could finish a consent walk. A tincture never takes a secret itself: `cyfr.credential(name)` has the shell prompt the person, and the shell's prompt makes the `create`.
+Vault mutations require an interactive session — reagents, tincture frames and guest-plane callers can never reach these verbs; `list` needs a surface that could finish a consent walk. A tincture never takes a secret itself: `cyfr.credential(name)` has the shell prompt the person, and the shell's prompt makes the `create`.
 
 Entering or rotating the material (`create`, `rotate`) also requires fresh
 `credential_entry` confirmation for that exact change, and so does a
@@ -1016,13 +1014,13 @@ what each moved part was, and its confirmation names the binding it was
 asked over: when the entry is rebound in between, the repeat asks again.
 A rebind that narrows the binding, a grant that binds an existing entry
 and a provider default change need only the session; none enters
-material or grants an unbound component access.
+material or grants an unbound reagent access.
 
-**OAuth is entry-keyed, not component-keyed.** Provider endpoints live on the vault entry (`google` is a built-in preset), and your OAuth app's client credentials are set once per provider with `oauth.set_client` (`provider`, `client_id`, `client_secret`) — operator configuration, not a manifest concern. The app lists `<return address>/auth/oauth/callback` as its redirect URI: the browser address when the server has one, otherwise `http://localhost:<CYFR_PORT>`, where the connect is finished in a browser on the server's own machine; the Vault page shows it, and `oauth.list` answers it beside the stored clients and the preset providers. A grant for a provider with no client set is refused for it before anything is confirmed. The component declares a need of type `oauth:<provider>` with the scopes it requires. With `attach`, it names the connection on its request and CYFR attaches the token; a need that reads `get_access_token("<provider>")` requires an explicitly disclosed entry and receives short-lived, auto-refreshed tokens. The endpoints are immutable after creation. A projection narrower than the entry's scopes is refused.
+**OAuth is entry-keyed, not reagent-keyed.** Provider endpoints live on the vault entry (`google` is a built-in preset), and your OAuth app's client credentials are set once per provider with `oauth.set_client` (`provider`, `client_id`, `client_secret`) — operator configuration, not a manifest concern. The app lists `<return address>/auth/oauth/callback` as its redirect URI: the browser address when the server has one, otherwise `http://localhost:<CYFR_PORT>`, where the connect is finished in a browser on the server's own machine; the Vault page shows it, and `oauth.list` answers it beside the stored clients and the preset providers. A grant for a provider with no client set is refused for it before anything is confirmed. The reagent declares a need of type `oauth:<provider>` with the scopes it requires. With `attach`, it names the connection on its request and CYFR attaches the token; a need that reads `get_access_token("<provider>")` requires an explicitly disclosed entry and receives short-lived, auto-refreshed tokens. The endpoints are immutable after creation. A projection narrower than the entry's scopes is refused.
 
 ### Shares (`share` tool)
 
-A share offers one attach-only entry of your own vault to everyone on this CYFR or to one shared thread you sit in. It holds no material and copies nothing: it names the entry, its audience and its caps. The people it is offered to grant it to their own components, and CYFR attaches the key to each of their requests within the entry's destination and never discloses it. A key is shared, and its shares are read and managed, from your own athanor alone (`not_own_athanor` otherwise).
+A share offers one attach-only entry of your own vault to everyone on this CYFR or to one shared thread you sit in. It holds no material and copies nothing: it names the entry, its audience and its caps. The people it is offered to grant it to their own reagents, and CYFR attaches the key to each of their requests within the entry's destination and never discloses it. A key is shared, and its shares are read and managed, from your own athanor alone (`not_own_athanor` otherwise).
 
 An entry can be shared while it is active (`entry_unavailable` otherwise), attach-only (`disclosed_not_shareable`), an `api_key` or a `bundle` (`kind_not_shareable`), and its destination names its `methods` and `paths` as well as its hosts (`destination_incomplete`: rebind the entry first). One entry holds at most one active share per audience (`already_shared`).
 
@@ -1042,18 +1040,18 @@ The audience is `everyone`, every active person on this CYFR, or `thread` with t
 
 **Caps.** A share's caps are its own, each counted per UTC day: `person_daily` for each person, `total_daily` for everyone together. A cap absent or `null` is no limit, `0` admits no use, and `N` admits at most `N` requests that day. There is no platform default. Use is counted in requests at each attach whatever the caps, so `usage` names everyone who used the share. A request past a set cap is refused `connection_cap` until the next midnight UTC.
 
-**Using a key shared with you.** Grant the component in your own athanor. The shares offered to you are candidates on your grant sheet, each named "Shared by" its owner, and a binding names one as `share_id` ([the consent walk](#the-consent-walk-profile-tool)). A shared key meets only a need CYFR attaches, never one the component reads itself, and it is never a provider default. A request through it is refused, with nothing counted, when you do not stand, when its owner does not stand (`owner_not_standing`: "This key is not available."), when the share is revoked or no longer offered to you (`not_offered`), when its entry moved from the digest your grant approved, or when the request goes outside the entry's destination (`destination_mismatch`).
+**Using a key shared with you.** Grant the reagent in your own athanor. The shares offered to you are candidates on your grant sheet, each named "Shared by" its owner, and a binding names one as `share_id` ([the consent walk](#the-consent-walk-profile-tool)). A shared key meets only a need CYFR attaches, never one the reagent reads itself, and it is never a provider default. A request through it is refused, with nothing counted, when you do not stand, when its owner does not stand (`owner_not_standing`: "This key is not available."), when the share is revoked or no longer offered to you (`not_offered`), when its entry moved from the digest your grant approved, or when the request goes outside the entry's destination (`destination_mismatch`).
 
 **When the owner changes the entry or the share.** Rotating the entry changes nothing for recipients. Rebinding it blocks every grant that binds one of its shares, in every athanor, until it is given again, and while the entry is shared a rebind is refused that turns disclosure on (`shared`) or leaves its destination without methods or paths (`shared_destination_incomplete`). Revoking or deleting the entry revokes every share of it. A share is never deleted: a revoked share stays, so a grant that bound it reads it no longer offered, and sharing the entry again makes a new share. Your shares are revoked when you are denied, when a leave ends your standing here, and when your own athanor is archived. A declared restore revokes every share: share the entry again once you have rotated it, and its recipients grant again.
 
-**The administrator's keys.** A platform administrator shares a key from their own vault with everyone, as anyone shares one. A new person's first sign-in to their own athanor binds a shipped catalyst's key, its one need that CYFR attaches, to the newest of the administrator's active shares to everyone that fits it: of the need's kind, with a destination that covers the hosts and paths the need declares, and with fields the automatic map covers. When none fits, the sign-in binds nothing. An uncapped share to everyone is a key every person on this CYFR may use without limit, and the sharing sheet says so.
+**The administrator's keys.** A platform administrator shares a key from their own vault with everyone, as anyone shares one. A new person's first sign-in to their own athanor binds a shipped model reagent's key, its one need that CYFR attaches, to the newest of the administrator's active shares to everyone that fits it: of the need's kind, with a destination that covers the hosts and paths the need declares, and with fields the automatic map covers. When none fits, the sign-in binds nothing. An uncapped share to everyone is a key every person on this CYFR may use without limit, and the sharing sheet says so.
 
 ### The consent walk (`profile` tool)
 
 Granting is a three-step walk — nothing is granted outside it:
 
 ```
-plan     {ref}                            → the component's needs + caps ask as
+plan     {ref}                            → the reagent's needs + caps ask as
                                             preview rows, candidate vault
                                             entries, a plan_token
 preview  {decisions}                      → the grant as typed rows, the head's
@@ -1063,30 +1061,30 @@ commit   {decisions, plan_token, proof,
           expected_consent_revision}      → an immutable consent revision
 ```
 
-`preview` exists so the approval proof binds the exact commit digest that was rendered — a decision changed after approval cannot ride on the old approval. `commit` CAS-checks the head revision, so concurrent grants conflict instead of clobbering. Decisions carry the bindings (`[{need, entry_id | share_id, name, lifetime, renew, fields, scopes}]`), the selections that fill a dependency's need (`[{dep, from, label | entry_id | share_id, need, name, fields, lifetime, renew}]`), the scope (`versionless` covers every release of the line — the default; `pinned` names one), a `subset` that narrows the ask per component and resource kind (exact domains, methods, schemes, private ranges, storage paths and actions, tools, and limits under the ask and the ceiling; a superset is refused). A grant says what the component may reach and use, never who may start it. A binding's or an entry selection's `fields` is its field map, an object from each field the need reads to the entry field that answers it: absent, it is the automatic map (each name to itself when the entry holds every one, or the need's one field to the entry's one field), and a binding with none is refused `fields_unmapped`; a map that misses or adds a need field, or names a field the entry lacks, is refused `invalid_field_map`. A label selection names no `fields`: the dependency reads under the lending profile's own map. The preview's credential rows show each map and the commit digest covers it.
+`preview` exists so the approval proof binds the exact commit digest that was rendered — a decision changed after approval cannot ride on the old approval. `commit` CAS-checks the head revision, so concurrent grants conflict instead of clobbering. Decisions carry the bindings (`[{need, entry_id | share_id, name, lifetime, renew, fields, scopes}]`), the selections that fill a dependency's need (`[{dep, from, label | entry_id | share_id, need, name, fields, lifetime, renew}]`), the scope (`versionless` covers every release of the line — the default; `pinned` names one), a `subset` that narrows the ask per reagent and resource kind (exact domains, methods, schemes, private ranges, storage paths and actions, tools, and limits under the ask and the ceiling; a superset is refused). A grant says what the reagent may reach and use, never who may start it. A binding's or an entry selection's `fields` is its field map, an object from each field the need reads to the entry field that answers it: absent, it is the automatic map (each name to itself when the entry holds every one, or the need's one field to the entry's one field), and a binding with none is refused `fields_unmapped`; a map that misses or adds a need field, or names a field the entry lacks, is refused `invalid_field_map`. A label selection names no `fields`: the dependency reads under the lending profile's own map. The preview's credential rows show each map and the commit digest covers it.
 
-**Each need's choice.** In the plan, every need and every need of a dependency lists its `candidates`: your active entries and the keys shared with you (`share_id`, each naming its `owner`) of the need's kind whose destination covers the hosts the need declares, and each path it declares, whatever the entry's name or label (an `api_key` need for `api.openai.com` is met by an `api_key` entry whose hosts are `api.openai.com` or `*.openai.com`), each with its `source` (`own` or `share`), destination, `fit` (`exact` when every need host is one of the entry's hosts as written, `wildcard` when one is matched only by a `*.` host), `label_match` (its label is the need type's qualifier), whether it is disclosed, its `field_names` and `fields`, the automatic map, `null` when the person must choose one. An entry holding no field is no candidate for a need that reads one. A need the component reads itself — one that declares no `attach` rule, or `disclose: true` — is met by a disclosed entry of yours alone, never by a shared key, and the plan names the newer shipped version (`newer_shipped`) where an update would attach it instead. Candidates come ranked: a label equal to the need type's qualifier first, then an exact fit before a wildcard one, your own entries before shared keys, then by name. `suggested` is the athanor's default for the need type's qualifier when it is a candidate (`vault/set_default`), else the only candidate (a shared key is never a default); `choice_required` is true only when several match and none is suggested, and only then is the person asked. A dependency's need the component's own `provides` covers answers `source: "provided"` with its destination and no candidates. Each declared need, the component's and a dependency's, also names its `kind` and `provider`, `disclose_only` (it declares no `attach` rule), `disclose` (it declares `disclose: true`), and the `hosts` and `paths` it declares (`null` for paths it declares none of), which a surface prefills a new entry from. A need the component reads itself names `attach_only_held`, true when it has no candidate because the entries of yours that fit it are attach-only. A dependency's lending profiles (its row's `candidates`) each name the field map (`fields`, `{}` for none) and the OAuth `scopes` (`[]` for none) their binding lends. A plan for a profile with a head names `head_bindings`: each binding's `binding_key`, the field map the head holds for it (`fields`, absent for a lent binding), what it binds (its `entry_id`, `share_id` or a lending profile's `label`, and which of them as `source`: `own`, `share` or `label`), where it sits (the `node` and `edge` its key names, the `dep` a dependency's edge reaches and the account's `connection`, as a preview's `removed` names them), the `need` it was bound for (absent when that cannot be told), its `lifetime` and whether a root has `consumed` it, so a consumed `once` binding can be granted again with `renew`; a binding whose key cannot be read names none of `source`, `node`, `edge`, `dep`, `connection` and `need`. `head_narrowing` names the head's narrowing per component in the decisions' `subset` shape, clamped to the current ask. A re-grant opens from that narrowing: a method newly asked for, or a newly added dependency, opens off. `head_decisions` names what the head decided that a walk's choices do not restate, in the decisions' shape: its `invoke_mode` and, for a component, its `tool_servers`, each by `server_name` and `tool_patterns` (an agent's are its own tools', never chosen). A decision left out is its default (`open_inert`, no tool servers), so a re-grant sends these with its choices to renew them as they were. A head's tool server the athanor can no longer grant (removed, or its configuration no longer digests) is left out of them and named in `head_tool_servers_gone`: the re-grant renews without it, and the sheet lists it among what the grant removes. When the shape moved, `shape_diff` compares every component of the narrowed head with the current ask; each difference names its component (`node`) and marks a new or dropped dependency (`new`, `dropped`).
+**Each need's choice.** In the plan, every need and every need of a dependency lists its `candidates`: your active entries and the keys shared with you (`share_id`, each naming its `owner`) of the need's kind whose destination covers the hosts the need declares, and each path it declares, whatever the entry's name or label (an `api_key` need for `api.openai.com` is met by an `api_key` entry whose hosts are `api.openai.com` or `*.openai.com`), each with its `source` (`own` or `share`), destination, `fit` (`exact` when every need host is one of the entry's hosts as written, `wildcard` when one is matched only by a `*.` host), `label_match` (its label is the need type's qualifier), whether it is disclosed, its `field_names` and `fields`, the automatic map, `null` when the person must choose one. An entry holding no field is no candidate for a need that reads one. A need the reagent reads itself — one that declares no `attach` rule, or `disclose: true` — is met by a disclosed entry of yours alone, never by a shared key, and the plan names the newer shipped version (`newer_shipped`) where an update would attach it instead. Candidates come ranked: a label equal to the need type's qualifier first, then an exact fit before a wildcard one, your own entries before shared keys, then by name. `suggested` is the athanor's default for the need type's qualifier when it is a candidate (`vault/set_default`), else the only candidate (a shared key is never a default); `choice_required` is true only when several match and none is suggested, and only then is the person asked. A dependency's need the reagent's own `provides` covers answers `source: "provided"` with its destination and no candidates. Each declared need, the reagent's and a dependency's, also names its `kind` and `provider`, `disclose_only` (it declares no `attach` rule), `disclose` (it declares `disclose: true`), and the `hosts` and `paths` it declares (`null` for paths it declares none of), which a surface prefills a new entry from. A need the reagent reads itself names `attach_only_held`, true when it has no candidate because the entries of yours that fit it are attach-only. A dependency's lending profiles (its row's `candidates`) each name the field map (`fields`, `{}` for none) and the OAuth `scopes` (`[]` for none) their binding lends. A plan for a profile with a head names `head_bindings`: each binding's `binding_key`, the field map the head holds for it (`fields`, absent for a lent binding), what it binds (its `entry_id`, `share_id` or a lending profile's `label`, and which of them as `source`: `own`, `share` or `label`), where it sits (the `node` and `edge` its key names, the `dep` a dependency's edge reaches and the account's `connection`, as a preview's `removed` names them), the `need` it was bound for (absent when that cannot be told), its `lifetime` and whether a root has `consumed` it, so a consumed `once` binding can be granted again with `renew`; a binding whose key cannot be read names none of `source`, `node`, `edge`, `dep`, `connection` and `need`. `head_narrowing` names the head's narrowing per reagent in the decisions' `subset` shape, clamped to the current ask. A re-grant opens from that narrowing: a method newly asked for, or a newly added dependency, opens off. `head_decisions` names what the head decided that a walk's choices do not restate, in the decisions' shape: its `invoke_mode` and, for a reagent, its `tool_servers`, each by `server_name` and `tool_patterns` (an agent's are its own tools', never chosen). A decision left out is its default (`open_inert`, no tool servers), so a re-grant sends these with its choices to renew them as they were. A head's tool server the athanor can no longer grant (removed, or its configuration no longer digests) is left out of them and named in `head_tool_servers_gone`: the re-grant renews without it, and the sheet lists it among what the grant removes. When the shape moved, `shape_diff` compares every reagent of the narrowed head with the current ask; each difference names its reagent (`node`) and marks a new or dropped dependency (`new`, `dropped`).
 
-**Binding.** A binding names exactly one of `entry_id` and `share_id`; an entry of another kind, or whose destination does not cover the hosts and paths the need declares, is refused `entry_mismatch`, an attach-only entry bound where the component reads the value `disclosure_refused`, a shared key not offered to you `share_not_offered`, one whose owner does not stand `owner_not_standing`, a binding with no field map and none automatic `fields_unmapped`, and a map that is not total over the need's fields or names a field the entry lacks `invalid_field_map`, each naming the need. A grant's bindings fill one need: one names no `name` and is the default, and each other names its account (`name`) and rides beside it, so a call can name one. Each binding, and each selection, carries its `lifetime` — `{"kind": "standing"}` (the default), `{"kind": "until", "until": "<RFC 3339 UTC, at most 24 hours ahead>"}` or `{"kind": "once"}` (one root run) — and `renew: true` makes a consumed `once` binding usable again; both are part of what the commit digest binds. A selection names a lender profile by `label`, or binds an entry to the dependency's edge directly (`entry_id` or `share_id`, with `need` when the dependency declares several); a need the component provides takes no selection. A dependency's edge may bind named accounts as the component's own calls do: one selection of the edge names no `name` and is its default, an entry chosen here, and each other names its account (`name`, 1 to 128 bytes of text without a `|` or a control character) and an entry (never a `label`) for the default's need, checked as the default is and with a lifetime of its own, so a call through that edge can name one. A name used twice on one edge, compared by Unicode's full lowercase mapping, accounts beside no default or beside a key a lending profile lends, and accounts for another need than the default's are each refused as `invalid_argument`, naming the dependency; `profile/grant` re-issues the head's named accounts as they stand, and `publish` refuses an edge it would keep that carries them. On the command line, `--entry 'api_key|Work=vlt_abc:1h'` and `--selection 'reagent:local.db|Work=vlt_def'` name an account after the need or dependency: the value splits at its last `=`, and what precedes it at its first `|`. A flag names its slot alone, the default or one account, and a slot no flag names takes what it would take with no flags: the grant's own binding, else the plan's suggestion for a required need.
+**Binding.** A binding names exactly one of `entry_id` and `share_id`; an entry of another kind, or whose destination does not cover the hosts and paths the need declares, is refused `entry_mismatch`, an attach-only entry bound where the reagent reads the value `disclosure_refused`, a shared key not offered to you `share_not_offered`, one whose owner does not stand `owner_not_standing`, a binding with no field map and none automatic `fields_unmapped`, and a map that is not total over the need's fields or names a field the entry lacks `invalid_field_map`, each naming the need. A grant's bindings fill one need: one names no `name` and is the default, and each other names its account (`name`) and rides beside it, so a call can name one. Each binding, and each selection, carries its `lifetime` — `{"kind": "standing"}` (the default), `{"kind": "until", "until": "<RFC 3339 UTC, at most 24 hours ahead>"}` or `{"kind": "once"}` (one root run) — and `renew: true` makes a consumed `once` binding usable again; both are part of what the commit digest binds. A selection names a lender profile by `label`, or binds an entry to the dependency's edge directly (`entry_id` or `share_id`, with `need` when the dependency declares several); a need the reagent provides takes no selection. A dependency's edge may bind named accounts as the reagent's own calls do: one selection of the edge names no `name` and is its default, an entry chosen here, and each other names its account (`name`, 1 to 128 bytes of text without a `|` or a control character) and an entry (never a `label`) for the default's need, checked as the default is and with a lifetime of its own, so a call through that edge can name one. A name used twice on one edge, compared by Unicode's full lowercase mapping, accounts beside no default or beside a key a lending profile lends, and accounts for another need than the default's are each refused as `invalid_argument`, naming the dependency; `profile/grant` re-issues the head's named accounts as they stand, and `publish` refuses an edge it would keep that carries them. On the command line, `--entry 'api_key|Work=vlt_abc:1h'` and `--selection 'r:local.db|Work=vlt_def'` name an account after the need or dependency: the value splits at its last `=`, and what precedes it at its first `|`. A flag names its slot alone, the default or one account, and a slot no flag names takes what it would take with no flags: the grant's own binding, else the plan's suggestion for a required need.
 
-**Naming an account on a call.** A formula's child call or spawn names the account it asks its dependency's edge for as `connection`, beside `reference` and `input`: `{"tool": "execution", "action": "run", "args": {"reference": "c:local.mailer:1.0.0", "input": {...}, "connection": "Work"}}`. The child holds that account's binding where it would hold the edge's default, and a call naming none holds the default. Names compare by Unicode's full lowercase mapping, as a grant compares them, so a call naming `work` holds the account bound as `Work`. CYFR decides which names are one account, by its own Unicode tables: a command line built on other tables may send two spellings of one account in a grant, and CYFR then refuses that grant as `invalid_argument`, naming both spellings. An account the edge does not bind is refused `connection_not_granted`, a grant to make, and no default is used in its place. A run started outside a chain (`execution.run` over MCP, the API or the command line) names the account its own calls use the same way: its root holds the binding its profile binds under that name for the component's own calls, in place of the default, and that binding's lifetime is the one checked and, for `once`, consumed. A name the profile does not bind is refused `connection_not_granted` before anything runs, never run under the default. `execution.run_stream` declares no `connection`, and one naming it is refused as an unknown argument.
+**Naming an account on a call.** A reagent's child call names the account it asks its dependency's edge for as `connection`, beside `reference`, `function` and `args` in `cyfr:host/invoke`'s `child`: `{reference: "r:local.mailer:1.0.0", function: "api#send", args: "{…}", need: none, connection: some("Work")}`. The child holds that account's binding where it would hold the edge's default, and a call naming none holds the default. Names compare by Unicode's full lowercase mapping, as a grant compares them, so a call naming `work` holds the account bound as `Work`. CYFR decides which names are one account, by its own Unicode tables: a command line built on other tables may send two spellings of one account in a grant, and CYFR then refuses that grant as `invalid_argument`, naming both spellings. An account the edge does not bind is refused `connection_not_granted`, a grant to make, and no default is used in its place. A run started outside a chain (`execution.run` over MCP, the API or the command line) names the account its own calls use the same way: its root holds the binding its profile binds under that name for the reagent's own calls, in place of the default, and that binding's lifetime is the one checked and, for `once`, consumed. A name the profile does not bind is refused `connection_not_granted` before anything runs, never run under the default. `execution.run_stream` declares no `connection`, and one naming it is refused as an unknown argument.
 
-**An assistant's launch.** An `execution.run` an agent proposes for a component is a launch. It is refused when the agent is not offered `execution.run`, and an offered launch runs with nothing asked, as the turn's person, on the component's own grant: a component with no grant answers `consent_required`, with its setup path. A launch naming an account (`connection`) has it resolved on the component's own profile as it is decided: the decision binds the name as its binding stores it, whatever case the launch spelled it in, and the entry it resolved to. Before the launch runs, the name is resolved again. A damaged or lost head refuses the launch as damage, with its human-readable refusal sentence, never as a stale decision or setup to make. A store that cannot answer refuses as unavailable. An account on a readable head that now resolves to another entry or another stored name, or is no longer bound, refuses as a stale decision with nothing run, to be proposed again. A name the component's profile does not bind ends the turn as setup required, naming the account: the person grants it on the component's own profile, and the retry is a new turn.
+**An assistant's launch.** An `execution.run` an agent proposes for a reagent is a launch. It is refused when the agent is not offered `execution.run`, and an offered launch runs with nothing asked, as the turn's person, on the reagent's own grant: a reagent with no grant answers `consent_required`, with its setup path. A launch naming an account (`connection`) has it resolved on the reagent's own profile as it is decided: the decision binds the name as its binding stores it, whatever case the launch spelled it in, and the entry it resolved to. Before the launch runs, the name is resolved again. A damaged or lost head refuses the launch as damage, with its human-readable refusal sentence, never as a stale decision or setup to make. A store that cannot answer refuses as unavailable. An account on a readable head that now resolves to another entry or another stored name, or is no longer bound, refuses as a stale decision with nothing run, to be proposed again. A name the reagent's profile does not bind ends the turn as setup required, naming the account: the person grants it on the reagent's own profile, and the retry is a new turn.
 
-**The preview is typed rows.** It answers `v`, `rows`, `removed` and `commit_digest` (the `Prima.ConsentPreview` document, whose shape `tests/fixtures/consent_preview.json` pins), beside the `proof` and `expected_consent_revision` a commit presents. `removed` lists every binding of the profile's head the revision drops, empty when it drops none: a binding whose key the revision no longer binds, or binds for another need, as a grant for another need of the component's own calls drops its default and its accounts. Each item names its `binding_key`, the `node` and `edge` it sits on, its `connection` for a named account, the `need` it was bound for (`null` when that cannot be told), exactly one of `entry_id`, `share_id` or `via` (the lending profile's label), and the entry's `name` and `source` when the entry can be read; items are sorted by `binding_key`, and the commit digest covers them, so a commit whose preview did not show a removal is refused. Each row is one resource an edge of the grant gives — a credential and its projection, egress, storage, tools, tool servers, limits, and for a tincture its frame capabilities, placement, background permission, streams and system actions, and for a desktop its controls, each with its label, the operation it runs and where its one choice is picked from — with the component it belongs to and whether a decision narrowed it. Render the rows yourself; there is no prose summary. Explanatory text, such as a need's reason, is shown but not bound, so rewording it invalidates no grant.
+**The preview is typed rows.** It answers `v`, `rows`, `removed` and `commit_digest` (the `Prima.ConsentPreview` document, whose shape `tests/fixtures/consent_preview.json` pins), beside the `proof` and `expected_consent_revision` a commit presents. `removed` lists every binding of the profile's head the revision drops, empty when it drops none: a binding whose key the revision no longer binds, or binds for another need, as a grant for another need of the reagent's own calls drops its default and its accounts. Each item names its `binding_key`, the `node` and `edge` it sits on, its `connection` for a named account, the `need` it was bound for (`null` when that cannot be told), exactly one of `entry_id`, `share_id` or `via` (the lending profile's label), and the entry's `name` and `source` when the entry can be read; items are sorted by `binding_key`, and the commit digest covers them, so a commit whose preview did not show a removal is refused. Each row is one resource an edge of the grant gives — a credential and its projection, egress, storage, tools, tool servers, limits, and for a tincture its frame capabilities, placement, background permission, streams and system actions, and for a desktop its controls, each with its label, the operation it runs and where its one choice is picked from — with the entry it belongs to and whether a decision narrowed it. Render the rows yourself; there is no prose summary. Explanatory text, such as a need's reason, is shown but not bound, so rewording it invalidates no grant.
 
-**Origins.** Every run records the origin of the path that admitted it, whatever credential it holds: `interactive` for Prism under a session or a paired device (a tincture's frame and a public tincture's page included), `programmatic` for the HTTP API and MCP, `schedule` for a schedule's fire, `webhook` for a webhook delivery. A child runs under its root's origin. The origin is for the record: a run stands on the grant of the person it acts as, whatever started it, so a component you granted runs from the screen, from a script with your key, on a schedule you made and from a webhook you made.
+**Origins.** Every run records the origin of the path that admitted it, whatever credential it holds: `interactive` for Prism under a session or a paired device (a tincture's frame and a public tincture's page included), `programmatic` for the HTTP API and MCP, `schedule` for a schedule's fire, `webhook` for a webhook delivery. A child runs under its root's origin. The origin is for the record: a run stands on the grant of the person it acts as, whatever started it, so a reagent you granted runs from the screen, from a script with your key, on a schedule you made and from a webhook you made.
 
 | Action | Key args | Returns |
 |--------|----------|---------|
-| `plan` | `ref` | needs and dependency needs, each with its `kind`, `provider`, `disclose_only`, `disclose`, `hosts`, `paths`, `candidates`, `suggested`, `choice_required` and `source`; the head's `head_bindings`, `head_narrowing` (its narrowing clamped to the current ask) and `head_decisions` (its invoke mode and a component's tool servers) with `head_tool_servers_gone`, and `shape_diff` when the shape moved; caps ask, candidate vault entries, `plan_token` |
+| `plan` | `ref` | needs and dependency needs, each with its `kind`, `provider`, `disclose_only`, `disclose`, `hosts`, `paths`, `candidates`, `suggested`, `choice_required` and `source`; the head's `head_bindings`, `head_narrowing` (its narrowing clamped to the current ask) and `head_decisions` (its invoke mode and a reagent's tool servers) with `head_tool_servers_gone`, and `shape_diff` when the shape moved; caps ask, candidate vault entries, `plan_token` |
 | `preview` | `decisions` | `v`, `rows`, `removed`, `commit_digest`, `proof`, `expected_consent_revision` |
 | `commit` | `decisions`, `plan_token`, `proof`, `commit_digest`, `expected_consent_revision` | the new consent revision |
-| `grant` | `profile_id`, `bindings`, `expected_consent_revision` | the new consent revision and `removed` — binds vault entries to needs on an active owner profile whose component has not changed shape, CAS-checked like `commit`; a moved shape needs the walk again. The grant's full decisions are the bindings it names with the head's dependency selections and narrowing, which it re-issues, so `removed` lists what the whole revision drops, as `preview` lists it for those decisions, and never a dependency's binding the grant carries |
-| `publish` | `profile_id`, `need_ids`, `durable_storage` | a `plan_token` for `commit` — stages a public profile from an owner profile, keeping credentials only for `need_ids`, and only a standing binding of your own entry: a binding that lives `until` a time or `once`, named accounts and a key shared with you are refused. A canvas is refused as `invalid_argument`: it is the person's own data page, so no public profile is staged for one. `commit` finishes it under a person's own signed-in session or a paired device, never an API key: with the session's token as the bearer, `publish`, then `preview` with the `decisions` it answered, then `commit` with those decisions, its `plan_token` and the preview's `proof`, `commit_digest` and `expected_consent_revision` makes the public profile, and revoking the component's last active public profile makes it private again. No page in Prism, the CYFR app or the command line makes a tincture public yet, and none hands a program the session |
+| `grant` | `profile_id`, `bindings`, `expected_consent_revision` | the new consent revision and `removed` — binds vault entries to needs on an active owner profile whose reagent has not changed shape, CAS-checked like `commit`; a moved shape needs the walk again. The grant's full decisions are the bindings it names with the head's dependency selections and narrowing, which it re-issues, so `removed` lists what the whole revision drops, as `preview` lists it for those decisions, and never a dependency's binding the grant carries |
+| `publish` | `profile_id`, `need_ids`, `durable_storage` | a `plan_token` for `commit` — stages a public profile from an owner profile, keeping credentials only for `need_ids`, and only a standing binding of your own entry: a binding that lives `until` a time or `once`, named accounts and a key shared with you are refused. A canvas is refused as `invalid_argument`: it is the person's own data page, so no public profile is staged for one. `commit` finishes it under a person's own signed-in session or a paired device, never an API key: with the session's token as the bearer, `publish`, then `preview` with the `decisions` it answered, then `commit` with those decisions, its `plan_token` and the preview's `proof`, `commit_digest` and `expected_consent_revision` makes the public profile, and revoking the entry's last active public profile makes it private again. No page in Prism, the CYFR app or the command line makes a tincture public yet, and none hands a program the session |
 | `list` | `ref` | profiles + head revisions |
 | `grants` | one of `domain`, `path`, `entry_id` | the athanor's active grants whose resources reach that egress domain, storage path or vault entry, read as the enforcement point admits them: wildcard domains included, a path by prefix, an entry by the revision's vault references, and a narrowed grant only as far as it was narrowed |
-| `revoke` | `profile_id` | revoked — effective on the next run. Once you have said no to a component's default grant, only your own consent grants it again; CYFR never does it for you, however many updates, removals and installs follow |
+| `revoke` | `profile_id` | revoked — effective on the next run. Once you have said no to an entry's default grant, only your own consent grants it again; CYFR never does it for you, however many updates, removals and installs follow |
 
 An API key may run `publish` and `preview`; its `commit` is refused (`This key carries no consent capability`): finishing needs a signed-in session or a paired device.
 
@@ -1094,14 +1092,14 @@ An API key may run `publish` and `preview`; its `commit` is refused (`This key c
 
 ### Readiness and typed errors
 
-`component.setup_plan` answers "can this run?" before you invoke: its `consent` section lists the profile and one row per need (`satisfied` + a human-readable `detail`), and top-level `ready` is true only when the profile is active and every need is bound to a live, digest-matching vault entry.
+`entry.setup_plan` answers "can this run?" before you invoke: its `consent` section lists the profile and one row per need (`satisfied` + a human-readable `detail`), and top-level `ready` is true only when the profile is active and every need is bound to a live, digest-matching vault entry.
 
 Four typed errors cross every surface (MCP, HTTP, CLI, consoles) with normative payloads:
 
 | Error | Payload | Meaning / next step |
 |-------|---------|---------------------|
-| `setup_required` | `{profile_id, node_ref, need, reason}` | Names the unbound need — grant a vault entry for it (`profile.plan`, or the component's **Grant access** on the Components page) |
-| `consent_required` | `{cause, ref}` | The run has no grant to stand on, and `cause` says why, for the component `ref` names: `no_grant` when nobody has granted it or its default grant was ended only by removing the component, `revoked` when you have ever revoked its default grant, `shape_moved` when its ask changed since approval. A `shape_moved` payload also carries the head's `profile_id`, `current_revision` and `shape_diff`, which shows each component's changes, naming its `node` and marking new or dropped dependencies with `new` or `dropped`. Grant it, or review and grant again. A reference that names no component is `not_found` instead |
+| `setup_required` | `{profile_id, node_ref, need, reason}` | Names the unbound need — grant a vault entry for it (`profile.plan`, or the entry's **Grant access** on the Compendium page) |
+| `consent_required` | `{cause, ref}` | The run has no grant to stand on, and `cause` says why, for the entry `ref` names: `no_grant` when nobody has granted it or its default grant was ended only by removing the entry, `revoked` when you have ever revoked its default grant, `shape_moved` when its ask changed since approval. A `shape_moved` payload also carries the head's `profile_id`, `current_revision` and `shape_diff`, which shows each reagent's changes, naming its `node` and marking new or dropped dependencies with `new` or `dropped`. Grant it, or review and grant again. A reference that names no entry is `not_found` instead |
 | `consent_conflict` | `{expected_revision, actual_revision, cause}` | `stale_plan` → re-run plan; `digest_changed` → re-run preview; `race` → retry commit |
 | `confirmation_required` | `{id, operation, expires_at}` | A sensitive change needs the person's fresh confirmation before `expires_at`; nothing was changed, and it is no denial. `id` is the asking client's own secret for this one request: keep it, and never log or show it. The person confirms it with a fresh proof; `confirmation.pending` lists the pending confirmation by its ref, derived one way from `id`, never by `id` itself, and names the client that asked. Over MCP the asking client then repeats the same `tools/call` with `params._meta["cyfr/confirmationId"]` set to `id`, which no request log records; a repeat before the proof answers the same `id` and opens nothing, and a repeat after it completes the change once. The CLI repeats for you on a terminal: it shows the ref and repeats each time you press Enter. A plain HTTP endpoint carries no repeat |
 
@@ -1113,16 +1111,18 @@ The committed consent is the runtime capability — `ask ∩ operator choices �
 
 - **Domains** — exact (`"api.stripe.com"`) or wildcard (`"*.stripe.com"`); deny-by-default. Schemes default to https-only.
 - **Private IPs** — all private/reserved ranges blocked (SSRF prevention) unless the ask carried `egress.private_ips` and the operator approved it. `169.254.0.0/16` (link-local / cloud metadata) is always blocked.
-- **Addresses** — the engine resolves no name. CYFR resolves each outbound host and pins the address the engine connects to, under the execution's grant (`egress_pin`); `CYFR_PRIVATE_EGRESS_TARGETS` is CYFR's own and never applies to a component. The engine follows no redirect: a component's next request to a `Location` is the redirect's next hop, pinned from the request it came from, and a hop to another scheme or host is refused as `redirect_credentials`, so a request's credentials never cross origins.
-- **Storage** — granted `storage.paths` (directory prefixes end with `/`, must start with `data/` or `components/`) and `storage.actions`; empty = hard deny. A path is spelled as storage reaches it: no empty segment (`data//secrets/`), no `.` or `..` segment, and a folder ends in exactly one `/`. A manifest spelling a path otherwise is refused when it is published, and a grant already stored under such a spelling is refused at every run until it is granted again; the server lists those grants at boot and tells each athanor that holds one.
-- **Tools (formulas)** — granted patterns (`"execution.run"`, `"component.*"`, `"*"`) expand to the concrete action list at commit; a tool added to the platform later never widens an existing consent. Discovery via `{"tool": "tools", "action": "list"}`.
-- **Limits** — `timeout`, `rate_limit`, sizes, `max_concurrent_tasks`; the manifest's suggestions as adjusted by the operator, capped by the ceiling. Defaults when unasked: catalyst `"3m"`, formula `"5m"`, reagent `"1m"`, rate limit `{"requests": 100, "window": "1m"}`, memory 64 MB, request 1 MB, response 5 MB.
+- **Addresses** — the engine resolves no name. CYFR resolves each outbound host and pins the address the engine connects to, under the execution's grant (`egress_pin`); `CYFR_PRIVATE_EGRESS_TARGETS` is CYFR's own and never applies to a reagent. The engine follows no redirect: a reagent's next request to a `Location` is the redirect's next hop, pinned from the request it came from, and a hop to another scheme or host is refused as `redirect_credentials`, so a request's credentials never cross origins.
+- **Storage** — granted `storage.paths` (directory prefixes end with `/`, must start with `data/` or `entries/`) and `storage.actions`; empty = hard deny. A path is spelled as storage reaches it: no empty segment (`data//secrets/`), no `.` or `..` segment, and a folder ends in exactly one `/`. A manifest spelling a path otherwise is refused when it is published, and a grant already stored under such a spelling is refused at every run until it is granted again; the server lists those grants at boot and tells each athanor that holds one.
+- **Tools** — granted patterns (`"execution.run"`, `"entry.*"`, `"*"`) expand to the concrete action list at commit; a tool added to the platform later never widens an existing consent. Discovery via `{"tool": "tools", "action": "list"}`.
+- **Limits** — `timeout`, `rate_limit`, sizes, `max_concurrent_tasks`; the manifest's suggestions as adjusted by the operator, capped by the ceiling. Defaults when unasked: timeout `"3m"`, rate limit `{"requests": 100, "window": "1m"}`, memory 64 MB, request 1 MB, response 5 MB.
 
 ---
 
 ## Inbound Webhooks
 
 A webhook (`webhook` tool, or the console's Webhooks page) is a `POST /hooks/:slug` a sender signs with HMAC-SHA256 under the webhook's secret. The signature header, `x-cyfr-signature` unless the webhook names another `signature_header`, carries `sha256=` and the lowercase hex HMAC of the exact body. A webhook that names a `timestamp_header` signs the time as well: that header carries the time the delivery is sent in Unix seconds, the HMAC is over `<time>.<body>` (the time, a dot, the body), and a time further from now than `webhook_max_skew_seconds` (300 by default) is refused as a replay.
+
+A webhook names what each delivery runs: a reagent (`target_ref`, an `r:` reference), one of its functions (`function`, its canonical name, such as `api#on-push`), the profile its deliveries run under (`profile_id`) and an `args_template`, an object of arguments by parameter name (`{}` by default, at most 16 KB). A delivery calls that function in one of two forms. A function that declares a parameter `webhook` of the record `cyfr:host/types.webhook-request` receives the delivery there, beside the template's arguments: the headers CYFR passes on, lower-case and in the order received (`content-type`, `user-agent`, `x-github-event`, `x-github-delivery`, `x-gitlab-event` and `x-request-id`, never a signature header), the body, the body again when it is a JSON document, the webhook's slug and name, when the delivery was received and its request id. Any other function is an ordinary call with the template's arguments. A template that names `webhook` is refused at creation and at delivery, so no template field stands in for delivery data, and a body that is not UTF-8 text is refused `400` before any reagent runs.
 
 ```bash
 # SECRET is exported, so the signer reads it from its environment: a key
@@ -1158,15 +1158,15 @@ A path under `/_s/` or `/_c/v1/` carries a credential: no proxy in front of CYFR
 
 Tinctures don't have their own database. They get data two ways:
 
-- **Live data** — call your backend components from the browser with `cyfr.invoke()` (see the SDK in the [Tincture Guide](tincture-guide.md)). The component fetches from your real data source server-side and returns the result; credentials and consent are enforced for you.
+- **Live data** — call your backend reagents from the browser with `cyfr.invoke()` (see the SDK in the [Tincture Guide](tincture-guide.md)). The reagent fetches from your real data source server-side and returns the result; credentials and consent are enforced for you.
 - **Static seed data** — ship a JSON file (or any served type) as a static asset in the tincture and read it client-side. It's just another shipped file; CYFR serves it like any other asset.
 
 A typical live-data pipeline:
 
 ```
-1. Catalyst (yfinance)        → fetches stock data from a market API
-2. Formula  (stock-feed)      → calls the catalyst, aggregates results
-3. Tincture (stock-dashboard) → cyfr.invoke("f:local.stock-feed", "quote", {symbol: "AAPL"})
+1. Reagent  (yfinance)        → fetches stock data from a market API
+2. Reagent  (stock-feed)      → calls yfinance, aggregates results
+3. Tincture (stock-dashboard) → cyfr.invoke("r:local.stock-feed", "api#quote", {symbol: "AAPL"})
                                  receives data, renders the chart in the browser
 ```
 
@@ -1184,25 +1184,25 @@ A canvas is a tincture whose manifest carries the `tincture.desktop` block: the 
 
 ### The layout (`layout` tool)
 
-A person's layout is their canvases in order and, over each, per posture (`hand` or `desk`), the tinctures open over it and where each stands: the version-3 document `Prima.Layout` defines, `{version: 3, canvases: [{id, tincture, postures: {hand|desk: {apps: [{tincture, placement, order, minimised, ...}]}}}]}`. It holds at most 8 canvases, each with a short lowercase `id` and a tincture of its own, and per canvas and posture at most 32 tinctures, each at most once. Each has its `placement`, an `order` from 0 to 1,000,000 (the stacking order of windows, the left-to-right order of tiles) and whether it is `minimised`, and exactly the keys its placement takes: a `window` its `geometry`, `{x, y, w, h}` in hundredths of a percent of the tinctures' area, the screen between the top bar and the shelf (`x` and `y` from 0, `w` and `h` from 1, each to 10000); a `tile` its `side`, `left` or `right`, and its `share` of that area's width, 1 to 10000; a `full` one nothing more. A posture a canvas does not name places nothing. Each tincture is a versionless reference, so the layout follows a tincture's new versions. An unknown key anywhere, or a document of any other version, is refused. The layout names tinctures, placements and geometry and nothing else, so editing it can only arrange: it never names an operation, a stream or a grant.
+A person's layout is their canvases in order and, over each, per posture (`hand` or `desk`), the tinctures open over it and where each stands: the version-3 document `Prima.Layout` defines, `{version: 3, canvases: [{id, tincture, postures: {hand|desk: {tinctures: [{tincture, placement, order, minimised, ...}]}}}]}`. It holds at most 8 canvases, each with a short lowercase `id` and a tincture of its own, and per canvas and posture at most 32 tinctures, each at most once. Each has its `placement`, an `order` from 0 to 1,000,000 (the stacking order of windows, the left-to-right order of tiles) and whether it is `minimised`, and exactly the keys its placement takes: a `window` its `geometry`, `{x, y, w, h}` in hundredths of a percent of the tinctures' area, the screen between the top bar and the shelf (`x` and `y` from 0, `w` and `h` from 1, each to 10000); a `tile` its `side`, `left` or `right`, and its `share` of that area's width, 1 to 10000; a `full` one nothing more. A posture a canvas does not name places nothing. Each tincture is a versionless reference, so the layout follows a tincture's new versions. An unknown key anywhere, or a document of any other version, is refused. The layout names tinctures, placements and geometry and nothing else, so editing it can only arrange: it never names an operation, a stream or a grant.
 
 | Action | Key args | What it does |
 |--------|----------|--------------|
-| `get` | `posture` (optional, `hand` or `desk`) | The caller's document, its `revision` and `digest`, and `shipped_default`: a person who never arranged one gets the shipped layout, one canvas `main` on `tincture:local.canvas`, at revision 0, and a person whose stored document is of a version this CYFR does not read gets it at that document's revision, so their next `edit` replaces it. With a `posture`, also that posture's `arrangement`: every canvas in order, each with the tinctures open over it |
+| `get` | `posture` (optional, `hand` or `desk`) | The caller's document, its `revision` and `digest`, and `shipped_default`: a person who never arranged one gets the shipped layout, one canvas `main` on `t:local.canvas`, at revision 0, and a person whose stored document is of a version this CYFR does not read gets it at that document's revision, so their next `edit` replaces it. With a `posture`, also that posture's `arrangement`: every canvas in order, each with the tinctures open over it |
 | `edit` | `document` (the whole document), `revision` (the one `get` answered) | Publish the document, held to its shape, at that revision. A layout published since refuses the edit as a `conflict`, merging nothing; otherwise it answers the new `revision` and `digest`. Every shell the person has open reads the layout again when the edit is announced, or on its next posture change or reconnect when the announcement does not go out |
 
-A layout is a person's: a caller that is not one is refused as `invalid_argument`. `edit` is reached by the CLI, the API, a device paired with the person and the console's Canvas, which writes each arrangement the person makes, for the person, and from a run by an agent that is offered it and whose grant names it exactly. No tincture declares it among its actions, a manifest of any type but an agent's that names it in `caps.tools` is refused, and no pattern (`*`, `layout.*`) grants it, so no other component's grant holds it.
+A layout is a person's: a caller that is not one is refused as `invalid_argument`. `edit` is reached by the CLI, the API, a device paired with the person and the console's Canvas, which writes each arrangement the person makes, for the person, and from a run by an agent that is offered it and whose grant names it exactly. No tincture declares it among its actions, a manifest of any kind but an agent's that names it in `caps.tools` is refused, and no pattern (`*`, `layout.*`) grants it, so no other entry's grant holds it.
 
 ### Feeds (`feed` tool)
 
-A feed is one operation of an installed catalyst, reagent or formula, run with fixed arguments on an interval, whose result a canvas reads by the feed's name. Its result is the `data` of the operation's 2xx `{status, data}` envelope, held to the shape the component's manifest declares for that operation (`results`, the [Component Guide](component-guide.md)); an error envelope, a status outside 2xx or an output that is no envelope is refused, and a refused result changes nothing. A feed fires as a schedule does, under its profile, with the `schedule` origin, and an athanor holds at most the operator's `max_feeds_per_athanor` live feeds (1,000 unless the operator sets it, and 0 removes the ceiling), counted apart from its schedules.
+A feed is one function of an installed reagent, run with fixed arguments on an interval, whose result a canvas reads by the feed's name. Its result is the function's result itself, held to the shape the reagent's manifest declares for that function (`results`, the [Reagent Guide](reagent-guide.md)); a result outside that shape is refused, the run completing all the same, and a refused result changes nothing. A feed fires as a schedule does, under its profile, with the `schedule` origin, and an athanor holds at most the operator's `max_feeds_per_athanor` live feeds (1,000 unless the operator sets it, and 0 removes the ceiling), counted apart from its schedules.
 
 | Action | Key args | What it does |
 |--------|----------|--------------|
-| `bind` | `name`, `label`, `reference` (versionless), `profile_id`, `operation`, `args` (a JSON object), `interval_minutes` (1, 2, 3, 4, 5, 6, 10, 12, 15, 20, 30 or 60), `actions` (up to 8 of `{name, label, kind}`: `refresh` reruns the feed, `run` runs its own `operation` with its own `args` and publishes nothing, and a `run` may name in `pick` the one argument of its operation, absent from its `args`, that a press's picked value fills) | Pin the installed version, copy the operation's declared result shape into the binding, check that the caller may bind the profile, whose grant its fires stand on, then create the feed. Answers its `binding` id, `feed` name, `label`, `interval_minutes` and `actions`, never its arguments. Refused `forbidden` (`feed_cap`) past the athanor's feed ceiling, `conflict` for a name a live feed holds, `not_found` for a component not installed, `invalid_argument` for an operation with no declared result shape. It is external in kind, and the assistant binds one as any offered call |
-| `list` | — | The athanor's live feeds: each `binding`, `feed`, `label`, `reference`, `operation`, `interval_minutes`, `result_shape`, `actions` (`name`, `label`, `kind`), and the `revision` and time (`at`) of its last accepted result. Never a feed's arguments or a result's value |
+| `bind` | `name`, `label`, `reference` (versionless), `profile_id`, `function`, `args` (a JSON object), `interval_minutes` (1, 2, 3, 4, 5, 6, 10, 12, 15, 20, 30 or 60), `actions` (up to 8 of `{name, label, kind}`: `refresh` reruns the feed, `run` runs its own `function` with its own `args` and publishes nothing, and a `run` may name in `pick` the one argument of its function, absent from its `args`, that a press's picked value fills) | Pin the installed version, copy the function's declared result shape into the binding, check that the caller may bind the profile, whose grant its fires stand on, then create the feed. Answers its `binding` id, `feed` name, `label`, `interval_minutes` and `actions`, never its arguments. Refused `forbidden` (`feed_cap`) past the athanor's feed ceiling, `conflict` for a name a live feed holds, `not_found` for a reagent not installed, `invalid_argument` for a function with no declared result shape. It is external in kind, and the assistant binds one as any offered call |
+| `list` | — | The athanor's live feeds: each `binding`, `feed`, `label`, `reference`, `function`, `interval_minutes`, `result_shape`, `actions` (`name`, `label`, `kind`), and the `revision` and time (`at`) of its last accepted result. Never a feed's arguments or a result's value |
 | `remove` | `binding` | Remove the feed. Its name is free again, and binding it again is a new binding id. A fire in flight finds it gone and writes nothing |
-| `press` | `binding`, `action_name`, `pick` (optional) | Run one of the feed's actions under the feed's profile. A `refresh` claims a fresh revision, accepts the run's result as a fire does and publishes it, answering the `revision`; a `run` publishes nothing and answers its `execution_id` and `status`. `pick` is the value a desktop's control picked, given exactly when the action names a `pick`, which a refresh never does: the run's operation takes it as the argument the action's `pick` names, and a press that gives a value where none is named, or none where one is, is `invalid_argument` before anything runs. A binding id that is no longer live is `not_found`, so a control drawn before a removal or rebind never presses the new binding. External only, never from a chain: from a canvas it runs only on a press of the visible canvas that the shell forwards within moments of the person's own input, never from a script on its own, and sends here, and the CLI and the API reach it as any external operation |
+| `press` | `binding`, `action_name`, `pick` (optional) | Run one of the feed's actions under the feed's profile. A `refresh` claims a fresh revision, accepts the run's result as a fire does and publishes it, answering the `revision`; a `run` publishes nothing and answers its `execution_id` and `status`. `pick` is the value a desktop's control picked, given exactly when the action names a `pick`, which a refresh never does: the run's function takes it as the argument the action's `pick` names, and a press that gives a value where none is named, or none where one is, is `invalid_argument` before anything runs. A binding id that is no longer live is `not_found`, so a control drawn before a removal or rebind never presses the new binding. External only, never from a chain: from a canvas it runs only on a press of the visible canvas that the shell forwards within moments of the person's own input, never from a script on its own, and sends here, and the CLI and the API reach it as any external operation |
 
 A canvas's code has no verb that binds, changes or refreshes a feed: it reads feeds, and from a canvas only a press the shell forwards within moments of the person's own input, never from a script on its own, reaches `press`; the CLI and the API reach `press` as any external operation.
 
@@ -1211,16 +1211,16 @@ Eleven streams carry what a canvas reads. Each declares a shape, which `canvas.c
 | Stream | Subject | Each event |
 |--------|---------|------------|
 | `feed.results` | A feed's name. It selects which payloads are delivered on the athanor's one feeds topic, and only a canvas's frame opens the stream | `binding`, `feed`, `revision`, `at`, `result`, `label`, `actions` (`name`, `label`): an accepted result, published only after it was kept. Never the feed's arguments. The refresh is the feed's last accepted result |
-| `runs.changes` | — | `kind` (`started`, `completed`, `failed`, `cancelled`), `execution_id`, `parent_execution_id`, `reference`, `component_type`, `duration_ms`, `started_at` (when the run was admitted, ISO 8601 UTC), `ended_at` (when it ended, null while it runs), `error` (`class` and `cause`, never the sentence, which may carry a component's own words; every cause is listed with its readable sentence as the labels of its enum in the shape `canvas.catalog` answers; a run keeps the class it failed in, so a refresh reads the cause the live event carried, and a component's own failure is `internal`, read as `failed`), `origin` (who started it: `interactive`, `programmatic`, `schedule` or `webhook`; null for a run another run started), `retryable` (whether `execution.retry` runs it again, by the rule the retry answers by). Never a run's input or output. The refresh is the athanor's 20 newest runs |
+| `runs.changes` | — | `kind` (`started`, `completed`, `failed`, `cancelled`), `execution_id`, `parent_execution_id`, `reference`, `function`, `duration_ms`, `started_at` (when the run was admitted, ISO 8601 UTC), `ended_at` (when it ended, null while it runs), `error` (`class` and `cause`, never the sentence, which may carry a reagent's own words; every cause is listed with its readable sentence as the labels of its enum in the shape `canvas.catalog` answers; a run keeps the class it failed in, so a refresh reads the cause the live event carried, and a run the reagent itself broke, by a trap, is `internal`, read as `failed`), `origin` (who started it: `interactive`, `programmatic`, `schedule` or `webhook`; null for a run another run started), `retryable` (whether `execution.retry` runs it again, by the rule the retry answers by). Never a run's input or output. The refresh is the athanor's 20 newest runs |
 | `schedules.changes` | — | `kind` (`changed`, `removed`), `schedule_id`, `name`, `reference`, `cron_expression`, `status`, `next_run_at`, `last_run_at`, `run_count`, `error_count`: a schedule as a committed create, edit, pause, resume or run left it, and `removed` with the schedule as it was when it is deleted. Never its input, metadata or profile. The refresh is every live schedule of the athanor, paused ones included, each as `changed` |
 | `schedule_runs.changes` | — | `kind` (`fired`, `failed`), `schedule_id`, `occurrence_id`, `execution_id`, `scheduled_for`, `reason` (`class` and `cause`, listed as a run's are): an occurrence of a schedule fired or failed, keyed by its `occurrence_id`; a schedule that failed before it claimed any occurrence is told with none, a change no item holds; a feed's fire is not a schedule run. The refresh is the athanor's 20 newest occurrences of schedules, oldest first, a `failed` or `uncertain` one as `failed` and any other as `fired`, each with no `reason` |
 | `activity.changes` | — | `kind` (`started`, `ended`), `id` (the job's own id, its key), `member` (the crew agent's name), `asked_by` (the asking person's public name, `Aqua` for the soul, or the asking agent's name), `title` (the short title `crew.ask` gave the job, at most 64 characters, or null), `since`, `status` (the job's turn state): a crew member's job as it is accepted, starts and ends. Never the task's text or a person's id. The refresh is every open job of the athanor's crew, oldest first, each `started` |
-| `attention.changes` | The holder's own user id, supplied when the open names none | `kind` (`grant_request`, `confirmation`, `question`, `failed_run`, `failed_schedule`, `file_offer`, or `removed` for an item that stopped waiting), `id`, `label` (the record's own name), `since`, `destination` (`kind` `page` with a `page` of the Dashboard's `executions`, `schedules` or `files`, each of which a canvas opens with `cyfr.settings(page, ref)`, and the record's `ref`, or `kind` `ref` with a confirmation's, a question's or a request's `ref`, which the system layer already shows), `outcome` (on `removed`, how the item left: `expired` when its time ran out, `withdrawn` for a voided confirmation, a question whose run ended before its deadline, a withdrawn offer, a deleted schedule or a request whose frame closed, and `resolved` for every other end; null on a waiting item): what waits for the person, each a reference to a record its owner keeps — a frame's request waiting in the prompt CYFR shows above every frame, by the operation it asks for (or the component a grant names), held by the shell that shows it, an open confirmation by its operation, a component's open question by the component's name and the action it asks about ("tables wants to delete a table"), a reference whose newest top-level run failed (its `id` the reference, settled by that reference's next run), a schedule whose latest occurrence failed (settled by its next completed run or its deletion), an offer of files to the person. Never a message, a credential, a diagnostic sentence or an operator's item. The refresh is every item waiting now, at most 20 failed runs |
-| `components.changes` | — | `kind` (`installed`, `removed`, `pushed`, `changed`), `ref` (versionless), `type`, `name`, `icon`, `version`, `update_available`, `grant_current`: the athanor's installed components on the registry's own topic. The refresh is every installed version as `component.list` reads it, each `installed`, with its icon hint, whether a newer shipped version exists and whether a tincture's grant is current (`null` for a type granted through profiles); a live `removed` names the version by `ref`, `type`, `name` and `version`, and an `installed`, a `pushed` or a `changed` (a grant committed or revoked, or any other registry change) reaches a canvas as a fresh picture in its place, so it holds each version whole. Whether a tincture is open over a canvas is the shell's `installed` push |
+| `attention.changes` | The holder's own user id, supplied when the open names none | `kind` (`grant_request`, `confirmation`, `question`, `failed_run`, `failed_schedule`, `file_offer`, or `removed` for an item that stopped waiting), `id`, `label` (the record's own name), `since`, `destination` (`kind` `page` with a `page` of the Dashboard's `executions`, `schedules` or `files`, each of which a canvas opens with `cyfr.settings(page, ref)`, and the record's `ref`, or `kind` `ref` with a confirmation's, a question's or a request's `ref`, which the system layer already shows), `outcome` (on `removed`, how the item left: `expired` when its time ran out, `withdrawn` for a voided confirmation, a question whose run ended before its deadline, a withdrawn offer, a deleted schedule or a request whose frame closed, and `resolved` for every other end; null on a waiting item): what waits for the person, each a reference to a record its owner keeps — a frame's request waiting in the prompt CYFR shows above every frame, by the operation it asks for (or the entry a grant names), held by the shell that shows it, an open confirmation by its operation, a reagent's open question by the reagent's name and the action it asks about ("tables wants to delete a table"), a reference whose newest top-level run failed (its `id` the reference, settled by that reference's next run), a schedule whose latest occurrence failed (settled by its next completed run or its deletion), an offer of files to the person. Never a message, a credential, a diagnostic sentence or an operator's item. The refresh is every item waiting now, at most 20 failed runs |
+| `entries.changes` | — | `kind` (`installed`, `removed`, `pushed`, `changed`), `ref` (versionless, its kind the reference's letter), `name`, `icon`, `version`, `update_available`, `grant_current`: the athanor's installed entries on the registry's own topic. The refresh is every installed version as `entry.list` reads it, each `installed`, with its icon hint, whether a newer shipped version exists and whether a tincture's grant is current (`null` for a reagent, granted through profiles); a live `removed` names the version by `ref`, `name` and `version`, and an `installed`, a `pushed` or a `changed` (a grant committed or revoked, or any other registry change) reaches a canvas as a fresh picture in its place, so it holds each version whole. Whether a tincture is open over a canvas is the shell's `installed` push |
 | `vault.changes` | — | `kind` (`changed`, `removed`), `name`, `type` (the entry's credential kind), `status` (`fine`, `needs_reauthorisation`): each standing vault entry as a committed write left it, `removed` by name once a delete, a revoke or a rename takes the name away. Never a value, a field, a destination or a last use. The refresh is every standing entry as `changed` |
 | `threads.changes` | The holder's own user id, supplied when the open names none | `kind` (`daily` or `workspace` for a thread of the person's athanor with Aqua, `shared`, or `removed` for a thread that left the person's list), `id`, `title` (a daily thread's is its date), `people` (public names: a display name, else the `@handle`, never an email or an id), `last_activity`, `waits_on_you` (a workspace thread of the person's athanor that needs them), `unread` (how many of the thread's posts the person did not send arrived after the newest one they have had open), `archived` (whether a thread of the person's athanor is archived, shown behind the list's Archived filter; null for a shared thread): the person's daily and workspace threads and the active shared threads they sit in, as a create, a message, a turn's end, an archive or the person's own read mark left them, and `removed` on a delete, a shared thread's archive or a leave. Never a message. The refresh is that list, the latest activity first: the latest 200 threads of the athanor not archived and the latest 200 archived, an older one found by search |
-| `files.changes` | — | `kind` (`file`, `offer`, or `removed` for an item that left), `id` (a file's path in the athanor's tree, like `data/reports/q3.csv`, or an offer's id), `name` (the file's own name, or an offer's first file's), `type` (that file's media type, as the download route serves it), `changed_at` (when a file's last write or delete settled, or when an offer was made), `from` (an offer's sender by public name; `null` for a file): the person's files under `data/` as each committed write, delete or guest's settlement left them, and the offers of files waiting for the person's answer. `removed` names a file deleted, a folder deleted whole, which takes every file at or under its path, or an offer accepted, declined, withdrawn or expired, and reaches a canvas as a fresh picture in its place, since the next newest file takes a removed one's place. Only `data/` is listed: the other folders are a component's, Aqua's, a note's or a thread's, which their own pages and streams show. Never a file's contents, a download link or a person's id. The refresh is the 20 newest files, newest first, then the waiting offers, oldest first |
-| `system.changes` | — | `kind` (`changed`), `health` (`ok`, `degraded` when a service does not answer, `low_storage` when the CYFR's storage reserve is spent and it takes in no new bytes), `storage_used` and `storage_cap` (the athanor's stored bytes and its cap, `null` when none is set), `model_connected` (Aqua's own brain can answer), `crew_ready` and `crew_total` (the crew members whose brain can answer, of all of them), `version` (the running CYFR's), `update_available` (the release channel `cyfr update` reads lists a newer release; `null` until it has been read, at most once a day): one whole status, told again when a fact of it moves, rechecked every minute and at once when a key or a component of the athanor changes. Never a key, an address or a service's own message. The refresh is the status now |
+| `files.changes` | — | `kind` (`file`, `offer`, or `removed` for an item that left), `id` (a file's path in the athanor's tree, like `data/reports/q3.csv`, or an offer's id), `name` (the file's own name, or an offer's first file's), `type` (that file's media type, as the download route serves it), `changed_at` (when a file's last write or delete settled, or when an offer was made), `from` (an offer's sender by public name; `null` for a file): the person's files under `data/` as each committed write, delete or guest's settlement left them, and the offers of files waiting for the person's answer. `removed` names a file deleted, a folder deleted whole, which takes every file at or under its path, or an offer accepted, declined, withdrawn or expired, and reaches a canvas as a fresh picture in its place, since the next newest file takes a removed one's place. Only `data/` is listed: the other folders are an entry's, Aqua's, a note's or a thread's, which their own pages and streams show. Never a file's contents, a download link or a person's id. The refresh is the 20 newest files, newest first, then the waiting offers, oldest first |
+| `system.changes` | — | `kind` (`changed`), `health` (`ok`, `degraded` when a service does not answer, `low_storage` when the CYFR's storage reserve is spent and it takes in no new bytes), `storage_used` and `storage_cap` (the athanor's stored bytes and its cap, `null` when none is set), `model_connected` (Aqua's own brain can answer), `crew_ready` and `crew_total` (the crew members whose brain can answer, of all of them), `version` (the running CYFR's), `update_available` (the release channel `cyfr update` reads lists a newer release; `null` until it has been read, at most once a day): one whole status, told again when a fact of it moves, rechecked every minute and at once when a key or an entry of the athanor changes. Never a key, an address or a service's own message. The refresh is the status now |
 
 ---
 
@@ -1308,7 +1308,9 @@ What a cluster changes for a client and an operator:
   server died is settled by the attempt lease (180 s) and the sweeper.
 - **Every server names its own address.** `CYFR_HOST_API_URL` is the
   address a worker service reaches *this* server's host API at, and a
-  cluster refuses to boot without it. Every assignment a server issues
+  cluster refuses to boot without it. It names a host name or an IPv4
+  address: a worker calls CYFR over IPv4 alone, so an address whose host
+  is an IPv6 literal refuses the boot. Every assignment a server issues
   carries that address and that server's boot, and a worker posts an
   attempt's host calls and its runner's exit report there, naming that
   server in every header. A server that is not the one named refuses the
@@ -1337,7 +1339,7 @@ What a cluster changes for a client and an operator:
 
 ### Execution workers
 
-Components run on worker services CYFR reaches over HTTP (Locus's runtime
+Reagents run on worker services CYFR reaches over HTTP (Locus's runtime
 role, in the `locus` compose service). `cyfr init` mints the root into
 `.env` and derives the runtime's key from it. Compose hands Locus the
 worker's id, its key and the host API's URL from `.env`, and the keeper
@@ -1359,7 +1361,7 @@ grant enforces](#what-a-grant-enforces)).
 
 ### Builds
 
-Components and tinctures are built in Locus's builds role, which CYFR
+Reagents and tinctures are built in Locus's builds role, which CYFR
 reaches over a signed wire. Builds are on after `cyfr init`, which mints
 `CYFR_LOCUS_BUILDS_KEY` into `.env`: with the key set, the keeper starts the
 role, and CYFR reaches it at the host of `CYFR_LOCUS_BACKENDS_URL` on port
@@ -1416,7 +1418,9 @@ address on that network, which the runtime's role process alone reaches.
 
 The runtime takes `LOCUS_RUNTIME_SERVICE_ID`, `LOCUS_RUNTIME_KEY` and
 `LOCUS_RUNTIME_HOST_API_URL` as `.env.example` documents them, and the two
-below, which compose fixes for it. Its runners run under the keeper's
+below, which compose fixes for it. The runtime calls CYFR over IPv4 alone:
+`LOCUS_RUNTIME_HOST_API_URL` names a host name or an IPv4 address, and one
+whose host is an IPv6 literal is refused at the role's start. Its runners run under the keeper's
 relay `runner` pool and, as every role and spawn does, under the keeper's
 seccomp profile. CYFR lists the worker in
 `CYFR_LOCUS_RUNTIME_WORKERS` under its service id at the URL of this
@@ -1455,7 +1459,7 @@ cgroup v2 host** and the container's `security_opt: writable-cgroups=true`,
 which the shipped `docker-compose.yml` sets and which adds no capability.
 Without it nothing runs unbounded and nothing runs: `cyfr-locus` refuses
 to start, saying it can make no cgroup group for a role, and the container
-restart-loops, so no component runs, every build is
+restart-loops, so no reagent runs, every build is
 refused as `unavailable`, and no program starts.
 
 Docker marks the `locus` container `OOMKilled` whenever a runner, a build
@@ -1476,15 +1480,15 @@ This assumes you've completed the Quick Start in the [README](README.md) (instal
 cyfr up
 export CYFR_TOKEN=cyfr_sk_...
 
-# 2a. Use existing components (e.g., the shipped Claude catalyst)
+# 2a. Use the shipped reagents (e.g., the openai model reagent)
 cyfr register
-#     Grant it: on Components, open c:local.claude and choose Grant access
+#     Grant it: on Compendium, open r:local.openai and choose Grant access
 
-# 2b. Or create a new component from scratch
-cyfr new catalyst my-api
-#     Edit data/athanors/{athanor_id}/components/catalysts/local/my-api/0.1.0/src/src/lib.rs
-cyfr build compile catalyst:local.my-api:0.1.0
-#     Grant it: on Components, open catalyst:local.my-api and choose Grant access
+# 2b. Or create a new reagent from scratch
+cyfr new reagent my-api
+#     Edit data/athanors/{athanor_id}/entries/local/r/my-api/0.1.0/src/src/lib.rs
+cyfr build compile r:local.my-api:0.1.0
+#     Grant it: on Compendium, open r:local.my-api and choose Grant access
 
 # 3. Create an API key for your app (confirm it in Prism or on the box)
 cyfr key create --name "my-app"
@@ -1493,22 +1497,22 @@ cyfr key create --name "my-app"
 #    Authorization: Bearer cyfr_sk_...
 ```
 
-The Prism console is served at the server's private address, `http://h-<16 characters>.localhost:4000` on its own machine (`cyfr init`, `cyfr up` and `cyfr access status` print it), and at its browser address when it has one, the same endpoint as the API: the desktop at `/`, and each athanor's pages under `/a/<athanor>/…`, each opening over the desktop, among them its executions, activities, builds and components, each updating as a run progresses.
+The Prism console is served at the server's private address, `http://h-<16 characters>.localhost:4000` on its own machine (`cyfr init`, `cyfr up` and `cyfr access status` print it), and at its browser address when it has one, the same endpoint as the API: the desktop at `/`, and each athanor's pages under `/a/<athanor>/…`, each opening over the desktop, among them its executions, activities, builds and the Compendium, each updating as a run progresses.
 
-From here, your app can POST to `/mcp` with the API key and execute any component you've configured.
+From here, your app can POST to `/mcp` with the API key and run any reagent you've granted.
 
 ### Development Workflow
 
-**WASM components** — when iterating, the core loop is:
+**Reagents** — when iterating, the core loop is:
 
 ```
-edit source → cyfr build compile <ref> → cyfr run <ref>
+edit source → cyfr build compile <ref> → cyfr run <ref> <function> --args <json>
 ```
 
-- `cyfr new <type> <name>` scaffolds a new component project (run once)
-- `cyfr build compile` compiles, saves the `.wasm` binary, and auto-registers in one step
-- `cyfr register` is only needed if you build components manually outside of `cyfr build compile`
-- Components installed via `cyfr pull` are written into the athanor's component tree (`data/athanors/{athanor_id}/components/`) and indexed automatically
+- `cyfr new reagent <name>` scaffolds a new reagent project (run once)
+- `cyfr build compile` compiles, saves `reagent.wasm` with its `wit/` folder, and auto-registers it with its functions in one step
+- `cyfr register` is only needed if you build reagents manually outside of `cyfr build compile`
+- Reagents and tinctures installed via `cyfr pull` are written into the athanor's entry tree (`data/athanors/{athanor_id}/entries/`) and indexed automatically
 
 **Tinctures** — vanilla (no compile step) or React (requires build):
 
@@ -1520,7 +1524,7 @@ React:    cyfr new tincture <name> --template react   → edit src/App.tsx → c
 - `cyfr new tincture <name>` scaffolds vanilla HTML/JS/CSS (SDK is auto-injected at serve time)
 - `cyfr new tincture <name> --template react` scaffolds a React + TypeScript + Vite project (`cyfr build compile` builds it and registers it)
 - Built tinctures run `npm ci && npm run build` via Locus, installing exactly what `package-lock.json` pins — output is static HTML/JS/CSS, no runtime dependency
-- Tinctures invoke backend components via `cyfr.invoke()` — declare dependencies in manifest `dependencies.static`
+- Tinctures call backend reagents via `cyfr.invoke()` — declare dependencies in manifest `dependencies.static`
 - Open it in the console at `/a/<athanor>/canvas`
 
-See the [Component Guide](component-guide.md) for the full development loop and component authoring details.
+See the [Reagent Guide](reagent-guide.md) for the full development loop and reagent authoring details.

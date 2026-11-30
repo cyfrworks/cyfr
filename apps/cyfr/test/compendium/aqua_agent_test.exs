@@ -24,7 +24,7 @@ defmodule Compendium.AquaAgentTest do
         description: "writes things — carefully: with \"quotes\" and colons",
         avoid: "numbers: never",
         disabled: false,
-        catalyst_ref: "catalyst:moonmoon69.claude",
+        brain_ref: "r:moonmoon69.claude",
         program: nil,
         model: "claude-sonnet-5-5",
         options: %{"effort" => "high", "budget" => 8, "thinking" => true, "label" => "true"},
@@ -44,7 +44,7 @@ defmodule Compendium.AquaAgentTest do
         %{
           name: "aqua",
           avoid: "",
-          catalyst_ref: nil,
+          brain_ref: nil,
           model: nil,
           options: %{},
           tools: ["files.read", "github:search", "native_search", "web.fetch"],
@@ -130,31 +130,31 @@ defmodule Compendium.AquaAgentTest do
                "Nothing else in the file needs to change."
   end
 
-  # A brain is named once: a catalyst or a program row by its name, whose
+  # A brain is named once: a reagent or a program row by its name, whose
   # model is one its harness lists.
-  test "a brain named as a program round-trips, and a file naming a catalyst too refuses" do
-    coder = member(%{catalyst_ref: nil, program: "claude", model: "opus"})
+  test "a brain named as a program round-trips, and a file naming a reagent too refuses" do
+    coder = member(%{brain_ref: nil, program: "claude", model: "opus"})
 
     binary = AquaAgent.serialize(coder)
     assert binary =~ "\nprogram: claude\n"
-    refute binary =~ "catalyst_ref"
+    refute binary =~ "brain_ref"
     assert {:ok, ^coder} = AquaAgent.parse("scribe", binary)
     assert AquaAgent.serialize(coder) == binary
 
-    assert {:error, :catalyst_and_program} =
+    assert {:error, :reagent_and_program} =
              AquaAgent.parse(
                "scribe",
-               "---\ncatalyst_ref: catalyst:local.claude\nprogram: claude\n---\n"
+               "---\nbrain_ref: r:local.claude\nprogram: claude\n---\n"
              )
 
-    # A blank one names none, as a blank catalyst does.
-    assert {:ok, %{catalyst_ref: "catalyst:local.claude", program: nil}} =
+    # A blank one names none, as a blank reagent does.
+    assert {:ok, %{brain_ref: "r:local.claude", program: nil}} =
              AquaAgent.parse(
                "scribe",
-               "---\ncatalyst_ref: catalyst:local.claude\nprogram: \"\"\n---\n"
+               "---\nbrain_ref: r:local.claude\nprogram: \"\"\n---\n"
              )
 
-    assert {:ok, %{catalyst_ref: nil, program: nil}} =
+    assert {:ok, %{brain_ref: nil, program: nil}} =
              AquaAgent.parse("scribe", "---\ntitle: X\n---\n")
   end
 
@@ -183,7 +183,7 @@ defmodule Compendium.AquaAgentTest do
   # the sentence that says what to delete (no old key is read).
   test "the soul names the member it runs on and no brain: a brain, model or options refuses it" do
     for line <- [
-          "catalyst_ref: catalyst:local.claude",
+          "brain_ref: r:local.claude",
           "program: claude",
           "model: claude-sonnet-5-5",
           "options:\n  effort: high"
@@ -194,10 +194,10 @@ defmodule Compendium.AquaAgentTest do
     end
 
     # A crew member's file names its brain, as before.
-    assert {:ok, %{catalyst_ref: "catalyst:local.claude"}} =
-             AquaAgent.parse("scribe", "---\ncatalyst_ref: catalyst:local.claude\n---\n")
+    assert {:ok, %{brain_ref: "r:local.claude"}} =
+             AquaAgent.parse("scribe", "---\nbrain_ref: r:local.claude\n---\n")
 
-    assert {:ok, %{member: "scribe", catalyst_ref: nil, model: nil, holder: nil}} =
+    assert {:ok, %{member: "scribe", brain_ref: nil, model: nil, holder: nil}} =
              AquaAgent.parse("aqua", "---\ntitle: Aqua\nmember: scribe\n---\n\nprompt\n")
 
     assert {:ok, %{member: nil}} =
@@ -227,7 +227,7 @@ defmodule Compendium.AquaAgentTest do
 
     assert AquaAgent.seated(soul(), {:ok, scribe}) == %{
              soul()
-             | catalyst_ref: scribe.catalyst_ref,
+             | brain_ref: scribe.brain_ref,
                program: nil,
                model: scribe.model,
                options: scribe.options,
@@ -265,7 +265,7 @@ defmodule Compendium.AquaAgentTest do
 
     for moved <- [
           %{scribe | model: "claude-opus-5-5"},
-          %{scribe | catalyst_ref: "catalyst:local.gemini"},
+          %{scribe | brain_ref: "r:local.gemini"},
           %{scribe | options: %{}}
         ] do
       {:ok, other} = AquaAgent.capability_digest(AquaAgent.seated(soul(), {:ok, moved}))
@@ -361,7 +361,7 @@ defmodule Compendium.AquaAgentTest do
       description: "Looks around",
       avoid: "Writing",
       disabled: false,
-      catalyst_ref: "catalyst:moonmoon69.claude",
+      brain_ref: "r:moonmoon69.claude",
       model: "claude-sonnet-5-5",
       options: %{},
       tools: ["files.read"],
@@ -371,7 +371,7 @@ defmodule Compendium.AquaAgentTest do
     manifest = AquaAgent.to_manifest(scout)
     assert manifest["name"] == "scout"
     assert manifest["type"] == AquaAgent.crew_type()
-    assert manifest["catalyst_ref"] == "catalyst:moonmoon69.claude"
+    assert manifest["brain_ref"] == "r:moonmoon69.claude"
     assert manifest["tools"] == ["files.read"]
     refute Map.has_key?(manifest, "options")
     refute Map.has_key?(manifest, "prompt")
@@ -402,12 +402,12 @@ defmodule Compendium.AquaAgentTest do
            }
 
     # A brain that is a program is named by the name its file declares:
-    # another name is another capability, and neither is the catalyst's.
-    coder = Map.merge(scout, %{catalyst_ref: nil, program: "claude"})
+    # another name is another capability, and neither is the reagent's.
+    coder = Map.merge(scout, %{brain_ref: nil, program: "claude"})
 
     manifest = AquaAgent.to_manifest(coder)
     assert manifest["program"] == "claude"
-    refute Map.has_key?(manifest, "catalyst_ref")
+    refute Map.has_key?(manifest, "brain_ref")
     refute Map.has_key?(AquaAgent.to_manifest(scout), "program")
 
     {:ok, programmed} = AquaAgent.capability_digest(coder)

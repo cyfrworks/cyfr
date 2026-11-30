@@ -85,8 +85,8 @@ defmodule Cyfr.CrossLanguageDriftTest do
     # those that read as the causes, so a class that comes to read as
     # another cause, or a cause renamed, fails here until the canvas's
     # lists are changed with it.
-    canvas = Cyfr.Test.SeedBundle.local_unit!("tinctures", "canvas")
-    model = read!("seed/components/#{canvas.rel}/src/model.ts")
+    canvas = Cyfr.Test.SeedBundle.local_unit!("t", "canvas")
+    model = read!("seed/entries/#{canvas.rel}/src/model.ts")
 
     list = fn name ->
       [list] = Regex.run(~r/export const #{name} = \[(.*?)\];/s, model, capture: :all_but_first)
@@ -421,7 +421,8 @@ defmodule Cyfr.CrossLanguageDriftTest do
       {"apps/locus/runner/tests/engine.rs", ~w(read refused)},
       {"apps/locus/runner/tests/process.rs", ~w(read)},
       {"apps/prima/test/prima/authority_test.exs",
-       ~w(version read refused durations egress ceiling)}
+       ~w(version read refused durations egress ceiling)},
+      {"tests/locus-runtime-image/memory.py", ~w(ceiling)}
     ],
     "brain_wire.json" => [
       {"apps/cyfr/test/opus/brain/wire_test.exs",
@@ -458,6 +459,7 @@ defmodule Cyfr.CrossLanguageDriftTest do
     ],
     "component_refs.json" => [
       {"apps/codex/internal/ref/ref_fixture_test.go", ~w(cases version_ordering)},
+      {"apps/prima/test/prima/component_ref_test.exs", ~w(cases)},
       {"apps/cyfr/assets/test/sdk/wire.test.mjs", ~w(tincture_urls)},
       {"apps/prima/test/prima/tincture_wire_test.exs", ~w(tincture_urls)}
     ],
@@ -516,10 +518,9 @@ defmodule Cyfr.CrossLanguageDriftTest do
     "guest_error.json" => [
       {"apps/cyfr/test/compendium/guide_protocol_drift_test.exs", ~w(invoke_types)},
       {"apps/cyfr/test/cyfr/docs_drift_test.exs", ~w(envelope fallback fetch_types)},
-      {"apps/locus/runner/tests/formula.rs", ~w(setup_required render)},
-      {"apps/locus/runner/tests/imports.rs", ~w(encode_error)},
-      {"apps/locus/runner/tests/requests.rs", ~w(fallback encode_error fetch_refusals)},
-      {"apps/locus/runner/tests/vectors.rs", ~w(fetch_types invoke_types invoke_passed_on)},
+      {"apps/locus/runner/tests/invoke.rs", ~w(setup_required)},
+      {"apps/locus/runner/tests/requests.rs", ~w(fetch_refusals)},
+      {"apps/locus/runner/tests/vectors.rs", ~w(fetch_types)},
       {"apps/prima/test/prima/wit_response_vectors_test.exs", ~w(envelope fallback)}
     ],
     "host_api.json" => [
@@ -542,8 +543,8 @@ defmodule Cyfr.CrossLanguageDriftTest do
        ~w(pin_answer_refusals pin_expiry pin_requests pin_purposes pin_refusal_names)},
       {"apps/locus/keeper/internal/wire/workerauth/frames_test.go",
        ~w(frame_cases frame_splits frame_body_bytes)},
-      {"apps/locus/runner/tests/formula.rs", ~w(connection_cases)},
       {"apps/locus/runner/tests/imports.rs", ~w(question_cases)},
+      {"apps/locus/runner/tests/invoke.rs", ~w(connection_cases)},
       {"apps/locus/runner/tests/requests.rs", ~w(calls)},
       {"apps/locus/runner/tests/vectors.rs",
        ~w(version max_body_bytes retries timeouts_ms keys calls connection_cases question_cases answer_outcomes frame_cases framing_headers override_headers override_prefixes credential_headers pin_answer_refusals)},
@@ -559,6 +560,7 @@ defmodule Cyfr.CrossLanguageDriftTest do
       {"apps/prima/test/prima/worker_wire_test.exs",
        ~w(version auth_header routes calls body_refusals report events_report egress_pin_cases egress_pin_internal_purposes)},
       {"tests/locus-runtime-image/control_plane.py", ~w()},
+      {"tests/locus-runtime-image/memory.py", ~w(max_answer_bytes)},
       {"tests/locus-runtime-image/runners.py", ~w(report)},
       {"tests/locus-runtime-image/worker_auth.py",
        ~w(version auth_header routes retries timeouts_ms window_ms standing keys calls pre_body_refusals body_refusals report events_report retry_identity connection_cases question_cases egress_pin_cases egress_policy_cases egress_pin_internal_purposes frame_cases framing_headers override_headers override_prefixes credential_headers)}
@@ -584,7 +586,10 @@ defmodule Cyfr.CrossLanguageDriftTest do
       {"tests/registry-stand-in/standin_test.py", ~w(chains directory entries)}
     ],
     "json_form.json" => [
-      {"apps/prima/test/prima/json_form_test.exs", ~w(types functions mismatches schemas)}
+      {"apps/cyfr/assets/test/sdk/client.test.mjs", ~w(types)},
+      {"apps/locus/runner/tests/boundary.rs", ~w(types functions schemas)},
+      {"apps/prima/test/prima/json_form_test.exs", ~w(types functions mismatches schemas)},
+      {"tests/wasm/json_form/build.sh", ~w(types)}
     ],
     "keeper_protocol.json" => [
       {"apps/codex/cmd/snapshot_homes_test.go", ~w(athanor_ids)},
@@ -645,7 +650,7 @@ defmodule Cyfr.CrossLanguageDriftTest do
       {"apps/cyfr/test/support/scripted_builder.ex", ~w(key_hex request_key_hex lines)},
       {"apps/locus/keeper/internal/builds/log_test.go", ~w(log counted)},
       {"apps/locus/keeper/internal/wire/builderprotocol/builderprotocol_test.go",
-       ~w(version domain service label auth_header window_ms routes statuses bounds languages language_for stages component_wasm component_lockfile key_hex request_key_hex key_text request health_request lines auth_rejected auth_accepted invalid_requests invalid_health_requests request_reads writes log invalid_lines)},
+       ~w(version domain service label auth_header window_ms routes statuses bounds languages language_for stages reagent_wasm reagent_lockfile reagent_wit key_hex request_key_hex key_text request health_request lines auth_rejected auth_accepted invalid_requests invalid_health_requests request_reads writes log invalid_lines)},
       {"apps/locus/keeper/internal/wire/pathsafety/pathsafety_test.go", ~w(paths)},
       {"apps/locus/test/locus/backends/auth_test.exs",
        ~w(auth_header routes key_hex backends_key_hex request auth_rejected)},
@@ -655,7 +660,7 @@ defmodule Cyfr.CrossLanguageDriftTest do
       {"apps/locus/test/locus/listener_test.exs",
        ~w(request key_hex backends_request_key_hex listener)},
       {"apps/prima/test/prima/builder_protocol_test.exs",
-       ~w(version domain service label auth_header window_ms routes statuses bounds languages language_for stages component_wasm component_lockfile key_hex request_key_hex backends_key_hex backends_request_key_hex key_text request health_request lines invalid_requests invalid_health_requests request_reads invalid_lines auth_rejected auth_accepted writes)},
+       ~w(version domain service label auth_header window_ms routes statuses bounds languages language_for stages reagent_wasm reagent_lockfile reagent_wit key_hex request_key_hex backends_key_hex backends_request_key_hex key_text request health_request lines invalid_requests invalid_health_requests request_reads invalid_lines auth_rejected auth_accepted writes)},
       {"tests/builder-image/stack.py",
        ~w(version service label auth_header routes statuses key_hex request_key_hex request)},
       {"tests/builder-image/stack_test.py", ~w(lines)}
@@ -708,8 +713,10 @@ defmodule Cyfr.CrossLanguageDriftTest do
        ~w(protocol_version supported meta error_codes consent_tags)}
     ],
     "model_chat.json" => [
+      {"apps/cyfr/test/aqua/model_chat_test.exs", ~w(calls results normalizations)},
       {"apps/prima/test/prima/model_test.exs",
-       ~w(option_kinds valid_describes invalid_describes valid_chat_requests invalid_chat_requests calls results normalizations)}
+       ~w(option_kinds valid_describes invalid_describes valid_chat_requests invalid_chat_requests)},
+      {"seed/entries/local/r/openai/2.0.0/src/src/form.rs", ~w(calls results normalizations)}
     ],
     "recovery_code.json" => [
       {"apps/codex/internal/account/wire_test.go", ~w(refused spellings valid)},
@@ -724,6 +731,7 @@ defmodule Cyfr.CrossLanguageDriftTest do
       {"apps/codex/internal/account/wire_test.go", ~w(answers envelopes keys requests slugs)},
       {"apps/cyfr/assets/test/account/registry.test.mjs",
        ~w(answers codes envelopes keys requests)},
+      {"apps/cyfr/test/compendium/oci/manifest_test.exs", ~w(oci)},
       {"apps/cyfr/test/compendium/registry/client_sync_test.exs", ~w(entries)},
       {"apps/prima/test/prima/handle_answer_test.exs", ~w(answers identity slugs)},
       {"apps/prima/test/prima/registry_request_test.exs",
@@ -753,7 +761,6 @@ defmodule Cyfr.CrossLanguageDriftTest do
       {"apps/locus/keeper/internal/runnerwire/control_test.go",
        ~w(version max_line_bytes max_input_bytes max_input_depth max_open valid invalid decode_only events)},
       {"apps/locus/keeper/internal/runtime/environment_test.go", ~w(environment)},
-      {"apps/locus/runner/tests/formula.rs", ~w(events)},
       {"apps/locus/runner/tests/process.rs", ~w(max_line_bytes invalid environment)},
       {"apps/locus/runner/tests/vectors.rs",
        ~w(version max_line_bytes max_input_bytes max_input_depth max_open valid invalid decode_only environment events)},
@@ -773,7 +780,8 @@ defmodule Cyfr.CrossLanguageDriftTest do
        ~w(version attempt max_body_bytes max_frame_bytes initial_credit max_headers max_header_name_bytes max_header_value_bytes max_signed_header_bytes max_attached_frame_bytes ops methods purposes max_path_bytes max_url_bytes max_calls max_fetches max_call_depth codes exchange refusals encode_refusals)},
       {"apps/prima/test/prima/runner_relay_test.exs",
        ~w(version attempt max_body_bytes max_frame_bytes initial_credit max_headers max_header_name_bytes max_header_value_bytes max_signed_header_bytes max_attached_frame_bytes ops methods purposes max_path_bytes max_url_bytes max_calls max_fetches max_call_depth codes counted exchange refusals encode_refusals)},
-      {"tests/locus-runtime-image/namespace_test.py", ~w(exchange)}
+      {"tests/locus-runtime-image/namespace_test.py", ~w(exchange)},
+      {"tests/locus-runtime-image/runners.py", ~w(initial_credit)}
     ],
     "setup-folders.json" => [
       {"apps/codex/cmd/setup_test.go", ~w(systems taken refused)},
@@ -794,10 +802,8 @@ defmodule Cyfr.CrossLanguageDriftTest do
     ],
     "tincture_wire.json" => [
       {"apps/cyfr/assets/test/canvas/hook.test.mjs", ~w(shell shell_invalid canvas.handshake)},
-      {"apps/cyfr/assets/test/canvas/night_desktop.test.mjs", ~w(canvas)},
       {"apps/cyfr/assets/test/canvas/shipped_canvas.test.mjs",
        ~w(stream_rejections stream_events)},
-      {"apps/cyfr/assets/test/canvas/switchboard_desktop.test.mjs", ~w(stream_events)},
       {"apps/cyfr/assets/test/sdk/client.test.mjs", ~w(connection stream_rejections delivery)},
       {"apps/cyfr/assets/test/sdk/support.mjs", ~w()},
       {"apps/cyfr/assets/test/sdk/wire.test.mjs",
@@ -806,6 +812,7 @@ defmodule Cyfr.CrossLanguageDriftTest do
       {"apps/cyfr/test/cyfr_web/controllers/api_error_test.exs", ~w(stream_rejections)},
       {"apps/cyfr/test/emissary/web/frame_socket_test.exs", ~w(stream_rejections)},
       {"apps/cyfr/test/opus/providers/feed_test.exs", ~w(stream_events)},
+      {"apps/cyfr/test/opus/tincture_test.exs", ~w(requests answers)},
       {"apps/prima/test/prima/tincture_wire_test.exs",
        ~w(version bearer_header routes requests public_request answers refusal connection stream_rejections delivery shell shell_invalid canvas function_names)}
     ],
@@ -825,15 +832,16 @@ defmodule Cyfr.CrossLanguageDriftTest do
       {"apps/locus/keeper/internal/wire/workerapi/workerapi_test.go",
        ~w(version routes retries timeouts_ms status keeper_refusals report_refusals)},
       {"apps/locus/keeper/internal/wire/workerwire/workerwire_test.go",
-       ~w(version routes max_body_bytes max_report_attempts requests request_bodies answers answer_writes base_urls)},
+       ~w(version routes max_body_bytes max_report_attempts requests request_bodies answers answer_writes base_urls host_urls)},
+      {"apps/locus/runner/tests/vectors.rs", ~w(host_urls)},
       {"apps/locus/test/locus/listener_test.exs", ~w(nonces window_ms)},
       {"apps/prima/test/prima/worker_api_test.exs",
        ~w(version routes retries timeouts_ms requests max_body_bytes window_ms keeper_refusals report_refusals)},
       {"apps/prima/test/prima/worker_protocol_test.exs", ~w(retries timeouts_ms status)},
       {"apps/prima/test/prima/worker_wire_test.exs",
-       ~w(version routes requests request_bodies answers answer_writes base_urls max_report_attempts)},
+       ~w(version routes requests request_bodies answers answer_writes base_urls host_urls max_report_attempts)},
       {"tests/desktop-proof/media/proof.js", ~w(version routes status)},
-      {"tests/locus-runtime-image/runners.py", ~w(status)},
+      {"tests/locus-runtime-image/runners.py", ~w()},
       {"tests/locus-runtime-image/worker_auth.py",
        ~w(version routes retries timeouts_ms requests status request_bodies answers)}
     ],
@@ -935,7 +943,7 @@ defmodule Cyfr.CrossLanguageDriftTest do
       ".go" -> [~r/json:"#{key}"/]
       ext when ext in [".py", ".sh"] -> [~r/\["#{key}"\]/, ~r/\.get\("#{key}"/]
       ".mjs" -> [~r/\.#{key}\b/, ~r/\["#{key}"\]/]
-      ".rs" -> [~r/\["#{key}"\]/]
+      ".rs" -> [~r/\["#{key}"\]/, ~r/\("#{key}"\)/]
       _elixir -> [~r/\["#{key}"\]/, ~r/"#{key}" =>/, ~r/"#{key}"\)/]
     end
   end
@@ -1036,8 +1044,8 @@ defmodule Cyfr.CrossLanguageDriftTest do
     refute test_path?("apps/codex/internal/shell/device.go")
     assert test_path?("apps/cyfr/assets/test/account/pages.test.mjs")
     assert test_path?("tests/compose-proof/predicates.sh")
-    assert test_path?("seed/components/catalysts/local/claude/1.4.4/src/src/chat.rs")
-    assert "seed/components/catalysts/local/claude/1.4.4/src/src/chat.rs" in files
+    assert test_path?("seed/entries/local/r/openai/2.0.0/src/src/chat.rs")
+    assert "seed/entries/local/r/openai/2.0.0/src/src/chat.rs" in files
   end
 
   # ==========================================================================
@@ -1193,7 +1201,8 @@ defmodule Cyfr.CrossLanguageDriftTest do
       System.cmd(
         "git",
         ["ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", pattern],
-        cd: @root
+        cd: @root,
+        env: [{"GIT_DIR", nil}, {"GIT_WORK_TREE", nil}, {"GIT_INDEX_FILE", nil}]
       )
 
     String.split(out, <<0>>, trim: true)

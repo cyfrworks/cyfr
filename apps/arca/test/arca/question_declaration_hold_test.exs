@@ -580,7 +580,7 @@ defmodule Arca.QuestionDeclarationHoldTest do
 
     removing =
       actor!(:wild, [discovered: discovers?], fn ->
-        ComponentStorage.delete_component(actor, name, "1.0.0")
+        ComponentStorage.delete_component(actor, name, "1.0.0", nil, "r")
       end)
 
     wild_backend = backend_of!(:wild)

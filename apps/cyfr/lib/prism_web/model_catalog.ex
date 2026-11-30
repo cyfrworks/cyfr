@@ -8,9 +8,9 @@ defmodule PrismWeb.ModelCatalog do
   Callers use `load/1` to request models and `parse/1` to decode the
   resulting message.
 
-  The catalogue is `Aqua.models/1`: every installed catalyst
-  that speaks `model/chat@1`, asked for its models with the key the
-  athanor bound on it. A pane asks for it on every mount — every thread
+  The catalogue is `Aqua.models/1`: each of Aqua's brains, the model
+  reagents of its fixed list (`Aqua.Models`), asked for its models with
+  the key the athanor bound on it. A pane asks for it on every mount — every thread
   switch — so a run's answer is kept per athanor in `Arca.Cache` for a
   short while (`ttl_ms/0`): a hit is delivered to the caller's mailbox at
   once, with no run and no deadline armed, and a key bound or dropped in

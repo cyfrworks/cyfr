@@ -33,19 +33,18 @@ defmodule Compendium.ActivationTest do
 
   defp publish!(ctx, name, opts \\ []) do
     manifest = Keyword.get(opts, :manifest)
-    type = Keyword.get(opts, :type, "reagent")
 
     {:ok, component} =
       Registry.publish_bytes(
         ctx,
-        Keyword.get_lazy(opts, :bytes, fn -> Cyfr.Test.Guests.wasm(type) end),
+        Keyword.get_lazy(opts, :bytes, fn -> Cyfr.Test.Guests.wasm(:reagent) end),
         %{
           name: name,
           version: Keyword.get(opts, :version, "1.0.0"),
-          type: type,
           manifest: manifest && Jason.encode!(manifest)
         },
-        allow_overwrite: true
+        allow_overwrite: true,
+        unit_files: Cyfr.Test.Guests.unit_files(:reagent)
       )
 
     component
@@ -54,13 +53,11 @@ defmodule Compendium.ActivationTest do
   # A local rebuild: new bytes at an unchanged version, registered from the
   # filesystem — the ingress the immutability rule deliberately exempts.
   defp rebuild_locally(ctx, name) do
-    segments = ["components", "reagents", "local", name, "1.0.0"]
-
-    Arca.Test.UnitFixtures.lay_unit!(ctx, segments, [
-      {"reagent.wasm", @wasm_variant},
-      {"cyfr-manifest.json",
-       Jason.encode!(%{"name" => name, "version" => "1.0.0", "type" => "reagent"})}
-    ])
+    segments =
+      Arca.Test.UnitFixtures.tenant_component!(ctx, "r", "local", name, "1.0.0",
+        manifest: %{"name" => name, "version" => "1.0.0"},
+        wasm: @wasm_variant
+      )
 
     {:ok, _} = Registry.register_from_arca(ctx, segments)
     :ok
@@ -68,7 +65,7 @@ defmodule Compendium.ActivationTest do
 
   defp row!(ctx, name, version \\ "1.0.0") do
     {:ok, row} =
-      Arca.ComponentStorage.get_component(Sanctum.Context.actor(ctx), name, version, "local")
+      Arca.ComponentStorage.get_component(Sanctum.Context.actor(ctx), name, version, "local", "r")
 
     row
   end
@@ -94,7 +91,7 @@ defmodule Compendium.ActivationTest do
       component = publish!(ctx, "leaf")
 
       assert {:ok, %{digest: digest, graph: graph}} = Activation.resolve(ctx, component)
-      assert graph == %{"reagent:local.leaf" => component.release_digest}
+      assert graph == %{"r:local.leaf" => component.release_digest}
       assert "sha256:" <> _ = digest
     end
 
@@ -104,12 +101,11 @@ defmodule Compendium.ActivationTest do
 
       root =
         publish!(ctx, "root",
-          type: "formula",
           manifest: %{
             "dependencies" => %{
               "static" => [
-                %{"ref" => "reagent:local.dep-a:1.0.0"},
-                %{"ref" => "reagent:local.dep-b:1.0.0"}
+                %{"ref" => "r:local.dep-a:1.0.0"},
+                %{"ref" => "r:local.dep-b:1.0.0"}
               ]
             }
           }
@@ -118,21 +114,20 @@ defmodule Compendium.ActivationTest do
       assert {:ok, %{graph: graph}} = Activation.resolve(ctx, root)
 
       assert Map.keys(graph) |> Enum.sort() == [
-               "formula:local.root",
-               "reagent:local.dep-a",
-               "reagent:local.dep-b"
+               "r:local.root",
+               "r:local.dep-a",
+               "r:local.dep-b"
              ]
 
       # Version never appears in a key — code identity is the digest.
       refute Enum.any?(Map.keys(graph), &String.contains?(&1, ":1.0.0"))
-      assert graph["reagent:local.dep-a"] == row!(ctx, "dep-a").release_digest
+      assert graph["r:local.dep-a"] == row!(ctx, "dep-a").release_digest
     end
 
     test "keys match the Authority blob's node-key grammar", %{ctx: ctx} do
       root =
         publish!(ctx, "grammar",
-          type: "formula",
-          manifest: %{"dependencies" => %{"static" => [%{"ref" => "reagent:local.leaf:1.0.0"}]}}
+          manifest: %{"dependencies" => %{"static" => [%{"ref" => "r:local.leaf:1.0.0"}]}}
         )
 
       publish!(ctx, "leaf")
@@ -168,14 +163,13 @@ defmodule Compendium.ActivationTest do
 
       root =
         publish!(ctx, "pinner",
-          type: "formula",
-          manifest: %{"dependencies" => %{"static" => [%{"ref" => "reagent:local.pinned:1.0.0"}]}}
+          manifest: %{"dependencies" => %{"static" => [%{"ref" => "r:local.pinned:1.0.0"}]}}
         )
 
       {:ok, %{graph: graph}} = Activation.resolve(ctx, root)
 
-      assert graph["reagent:local.pinned"] == row!(ctx, "pinned", "1.0.0").release_digest
-      refute graph["reagent:local.pinned"] == v2.release_digest
+      assert graph["r:local.pinned"] == row!(ctx, "pinned", "1.0.0").release_digest
+      refute graph["r:local.pinned"] == v2.release_digest
     end
 
     test "a versionless dependency resolves to the semver-latest release, not row order", %{
@@ -191,38 +185,35 @@ defmodule Compendium.ActivationTest do
       publish!(ctx, "multi-ver",
         version: "1.10.0",
         manifest: %{
-          "dependencies" => %{"static" => [%{"ref" => "reagent:local.marker:1.0.0"}]}
+          "dependencies" => %{"static" => [%{"ref" => "r:local.marker:1.0.0"}]}
         }
       )
 
       root =
         publish!(ctx, "latest-root",
-          type: "formula",
-          manifest: %{"dependencies" => %{"static" => [%{"ref" => "reagent:local.multi-ver"}]}}
+          manifest: %{"dependencies" => %{"static" => [%{"ref" => "r:local.multi-ver"}]}}
         )
 
       assert {:ok, %{graph: graph}} = Activation.resolve(ctx, root)
 
-      assert graph["reagent:local.multi-ver"] == row!(ctx, "multi-ver", "1.10.0").release_digest
-      refute graph["reagent:local.multi-ver"] == row!(ctx, "multi-ver", "1.2.0").release_digest
-      assert Map.has_key?(graph, "reagent:local.marker")
+      assert graph["r:local.multi-ver"] == row!(ctx, "multi-ver", "1.10.0").release_digest
+      refute graph["r:local.multi-ver"] == row!(ctx, "multi-ver", "1.2.0").release_digest
+      assert Map.has_key?(graph, "r:local.marker")
     end
 
     test "cycles and diamonds terminate", %{ctx: ctx} do
       # a -> b -> a
       publish!(ctx, "cyc-b",
-        type: "formula",
-        manifest: %{"dependencies" => %{"static" => [%{"ref" => "formula:local.cyc-a:1.0.0"}]}}
+        manifest: %{"dependencies" => %{"static" => [%{"ref" => "r:local.cyc-a:1.0.0"}]}}
       )
 
       root =
         publish!(ctx, "cyc-a",
-          type: "formula",
-          manifest: %{"dependencies" => %{"static" => [%{"ref" => "formula:local.cyc-b:1.0.0"}]}}
+          manifest: %{"dependencies" => %{"static" => [%{"ref" => "r:local.cyc-b:1.0.0"}]}}
         )
 
       assert {:ok, %{graph: graph}} = Activation.resolve(ctx, root)
-      assert Map.keys(graph) |> Enum.sort() == ["formula:local.cyc-a", "formula:local.cyc-b"]
+      assert Map.keys(graph) |> Enum.sort() == ["r:local.cyc-a", "r:local.cyc-b"]
     end
   end
 
@@ -234,37 +225,35 @@ defmodule Compendium.ActivationTest do
     test "a missing dependency makes the whole activation incomplete", %{ctx: ctx} do
       root =
         publish!(ctx, "orphan",
-          type: "formula",
-          manifest: %{"dependencies" => %{"static" => [%{"ref" => "reagent:local.absent:1.0.0"}]}}
+          manifest: %{"dependencies" => %{"static" => [%{"ref" => "r:local.absent:1.0.0"}]}}
         )
 
       # The refusal names the dependency that is not installed, at name level.
-      assert {:error, {:incomplete, {:unresolvable_dependency, "reagent:local.absent"}}} =
+      assert {:error, {:incomplete, {:unresolvable_dependency, "r:local.absent"}}} =
                Activation.resolve(ctx, root)
 
-      assert {:error, {:incomplete, {:unresolvable_dependency, "reagent:local.absent"}}} =
+      assert {:error, {:incomplete, {:unresolvable_dependency, "r:local.absent"}}} =
                Activation.resolve_verified(ctx, root)
     end
 
     test "a missing OPTIONAL dependency is absent from the graph, not a refusal", %{ctx: ctx} do
-      leaf = publish!(ctx, "present", type: "reagent")
+      leaf = publish!(ctx, "present")
 
       root =
         publish!(ctx, "tolerant",
-          type: "formula",
           manifest: %{
             "dependencies" => %{
               "static" => [
-                %{"ref" => "reagent:local.present:1.0.0"},
-                %{"ref" => "catalyst:local.absent:1.0.0", "optional" => true}
+                %{"ref" => "r:local.present:1.0.0"},
+                %{"ref" => "r:local.absent:1.0.0", "optional" => true}
               ]
             }
           }
         )
 
       assert {:ok, %{graph: graph}} = Activation.resolve(ctx, root)
-      assert Map.keys(graph) |> Enum.sort() == ["formula:local.tolerant", "reagent:local.present"]
-      assert graph["reagent:local.present"] == leaf.release_digest
+      assert Map.keys(graph) |> Enum.sort() == ["r:local.tolerant", "r:local.present"]
+      assert graph["r:local.present"] == leaf.release_digest
     end
 
     test "a damaged row without a release digest makes the activation incomplete",
@@ -272,7 +261,7 @@ defmodule Compendium.ActivationTest do
       component = publish!(ctx, "undigested")
       damaged = %{component | release_digest: nil}
 
-      assert {:error, {:incomplete, {:missing_release_digest, "reagent:local.undigested"}}} =
+      assert {:error, {:incomplete, {:missing_release_digest, "r:local.undigested"}}} =
                Activation.resolve(ctx, damaged)
     end
   end
@@ -287,8 +276,7 @@ defmodule Compendium.ActivationTest do
 
       root =
         publish!(ctx, "hashed",
-          type: "formula",
-          manifest: %{"dependencies" => %{"static" => [%{"ref" => "reagent:local.dep-a:1.0.0"}]}}
+          manifest: %{"dependencies" => %{"static" => [%{"ref" => "r:local.dep-a:1.0.0"}]}}
         )
 
       {:ok, %{digest: digest, graph: graph}} = Activation.resolve(ctx, root)
@@ -303,9 +291,8 @@ defmodule Compendium.ActivationTest do
 
       root =
         publish!(ctx, "rebuild-watcher",
-          type: "formula",
           manifest: %{
-            "dependencies" => %{"static" => [%{"ref" => "reagent:local.rebuilt-dep:1.0.0"}]}
+            "dependencies" => %{"static" => [%{"ref" => "r:local.rebuilt-dep:1.0.0"}]}
           }
         )
 
@@ -354,7 +341,7 @@ defmodule Compendium.ActivationTest do
           "verified-forged",
           "1.0.0",
           "local",
-          "reagent"
+          "r"
         )
 
       assert {:ok, %{nodes: nodes}} = Activation.resolve_verified(ctx, row)
@@ -374,7 +361,7 @@ defmodule Compendium.ActivationTest do
       corrupt_manifest!(ctx, "torn-root")
       root = row!(ctx, "torn-root")
 
-      damage = {:error, {:corrupt, {:manifest, "reagent:local.torn-root"}}}
+      damage = {:error, {:corrupt, {:manifest, "r:local.torn-root"}}}
       assert Activation.resolve_verified(ctx, root) == damage
       assert Activation.resolve(ctx, root) == damage
     end
@@ -384,15 +371,14 @@ defmodule Compendium.ActivationTest do
 
       root =
         publish!(ctx, "torn-dependent",
-          type: "formula",
           manifest: %{
-            "dependencies" => %{"static" => [%{"ref" => "reagent:local.torn-dep:1.0.0"}]}
+            "dependencies" => %{"static" => [%{"ref" => "r:local.torn-dep:1.0.0"}]}
           }
         )
 
       corrupt_manifest!(ctx, "torn-dep")
 
-      damage = {:error, {:corrupt, {:manifest, "reagent:local.torn-dep"}}}
+      damage = {:error, {:corrupt, {:manifest, "r:local.torn-dep"}}}
       assert Activation.resolve_verified(ctx, root) == damage
       assert Activation.resolve(ctx, root) == damage
     end
@@ -402,7 +388,6 @@ defmodule Compendium.ActivationTest do
     test "fails the resolution with its own error, never as an absent dependency", %{ctx: ctx} do
       root =
         publish!(ctx, "agent-caller",
-          type: "formula",
           manifest: %{
             "dependencies" => %{
               "static" => [%{"ref" => "agent:local.aqua", "optional" => true}]
@@ -413,7 +398,7 @@ defmodule Compendium.ActivationTest do
       # Aqua's is the one agent that is a source: with no Aqua in the tree,
       # an optional dependency that is not there is absent.
       assert {:ok, %{graph: graph}} = Activation.resolve(ctx, root)
-      assert Map.keys(graph) == ["formula:local.agent-caller"]
+      assert Map.keys(graph) == ["r:local.agent-caller"]
 
       # A roster that cannot be read says nothing about whether the agent
       # is there.
@@ -432,8 +417,8 @@ defmodule Compendium.ActivationTest do
       {:ok, _pending} =
         Arca.StorageProjectionChanges.begin_edit(
           Sanctum.Context.actor(ctx),
-          "components",
-          "reagents/local/behind/1.0.0"
+          "entries",
+          "local/r/behind/1.0.0"
         )
 
       assert {:error, :projection_unavailable} = Activation.resolve(ctx, component)

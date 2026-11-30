@@ -7,7 +7,7 @@
 // scripts run:
 //
 //   cyfr.ready()
-//   const result = await cyfr.invoke("c:local.weather:1.0.0", "run", {city: "Lisbon"})
+//   const result = await cyfr.invoke("r:local.weather:1.0.0", "api#forecast", {city: "Lisbon"})
 //
 // Its listeners are registered here, before the page loads, so the shell's
 // handshake on the frame's load always finds them, and every uncaught error

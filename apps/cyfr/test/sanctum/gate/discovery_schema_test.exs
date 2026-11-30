@@ -4,9 +4,9 @@
 defmodule Sanctum.Gate.DiscoverySchemaTest do
   @moduledoc """
   Every registered tool's discovery schema is one a model API accepts.
-  Anthropic refuses `oneOf`, `anyOf` and `allOf` at the top level of a
-  tool's input schema, and the Claude catalyst forwards a tool schema
-  verbatim, so the catalog renders one flat object per tool.
+  Some refuse `oneOf`, `anyOf` and `allOf` at the top level of a tool's
+  input schema (Anthropic's does), and a model reagent forwards a tool
+  schema verbatim, so the catalog renders one flat object per tool.
   """
 
   use ExUnit.Case, async: false

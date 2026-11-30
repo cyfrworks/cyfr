@@ -35,7 +35,7 @@ defmodule Cyfr.Cluster.WorkerWatchTest do
   use Cyfr.Cluster.Case, async: false
 
   @kind "worker_watch"
-  @reference "reagent:local.cluster-watch:1.0.0"
+  @reference "r:local.cluster-watch:1.0.0"
 
   # The case's watch: a 1 s poll, a 2 s lease (twice the poll, so one
   # missed poll does not lose it), and three misses to the threshold.

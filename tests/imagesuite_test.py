@@ -407,6 +407,9 @@ class SuiteObservations(unittest.TestCase):
     def test_runtime_memory_cgroup_reads(self):
         self.run_entry("locus-runtime-image", "memory_test.py")
 
+    def test_runtime_runner_observations(self):
+        self.run_entry("locus-runtime-image", "runners_test.py")
+
 
 # Every `.stdout` taken straight from an exec or guard_exec result in the
 # suites, outside their read helpers, by the suite's file and the function
@@ -792,7 +795,7 @@ class PoolBounds(unittest.TestCase):
 
     def test_a_runner_and_a_session_take_half_of_the_work_never_under_their_least(self):
         least = imagesuite.LEAST_CAP_BYTES
-        self.assertEqual(least, {"runner": 400 * self.MIB, "session": 384 * self.MIB})
+        self.assertEqual(least, {"runner": 416 * self.MIB, "session": 384 * self.MIB})
         self.assertEqual([imagesuite.cap_bytes(kind, 0) for kind in ("warm", "run", "program", "terminal")],
                          [least["runner"], least["runner"], least["session"], least["session"]])
         self.assertEqual(imagesuite.cap_bytes("run", 2 * least["runner"] + 1), least["runner"])

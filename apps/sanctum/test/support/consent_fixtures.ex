@@ -161,7 +161,7 @@ defmodule Sanctum.Test.ConsentFixtures do
   # a consent reads it.
   defp declared_need!(ctx, ref, need) do
     {:ok, cref} = Prima.ComponentRef.parse(ref)
-    {:ok, row} = Sanctum.Consent.Components.get_latest(ctx, cref.name, cref.namespace, cref.type)
+    {:ok, row} = Sanctum.Consent.Components.get_latest(ctx, cref.name, cref.namespace, cref.kind)
     {:ok, manifest} = Prima.Manifest.decode_strict(Map.get(row, :manifest))
     Enum.find(Prima.Manifest.Needs.from_manifest(manifest), &(&1.name == need))
   end

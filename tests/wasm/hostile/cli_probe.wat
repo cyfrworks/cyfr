@@ -11,9 +11,9 @@
 ;; the number of arguments and of environment variables. A run is given
 ;; WASI with no standard input or output, arguments or environment, so a
 ;; run answers {"stdin":"closed","stdout":"ok","stderr":"ok","args":0,
-;; "env":0}: what it writes is taken and goes nowhere. It exports its one
-;; function as a reagent's `compute` and a catalyst's and a formula's
-;; `run`, so every type runs it.
+;; "env":0}: what it writes is taken and goes nowhere. Its one function is
+;; `compute`, exported at the root (`wit/hostile.wit`), and what it writes
+;; is its `input`'s text.
 ;;
 ;; `$libc` holds the memory and a bump allocator, which the lowered
 ;; imports that hand back a list allocate through. Each stream call's
@@ -178,9 +178,4 @@
   (func $compute (param "input" string) (result string)
     (canon lift (core func $i "compute")
       (memory (core memory $libc "memory")) (realloc (core func $libc "cabi_realloc"))))
-  ;; One function under each type's export, so every type runs it.
-  (instance $compute-instance (export "compute" (func $compute)))
-  (instance $run-instance (export "run" (func $compute)))
-  (export "cyfr:reagent/compute@0.1.0" (instance $compute-instance))
-  (export "cyfr:catalyst/run@0.1.0" (instance $run-instance))
-  (export "cyfr:formula/run@0.1.0" (instance $run-instance)))
+  (export "compute" (func $compute)))

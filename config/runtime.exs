@@ -68,7 +68,7 @@ if config_env() != :test do
               "use json, or leave it unset for plain text."
   end
 
-  # The pinned wasm-tools every component is validated with
+  # The pinned wasm-tools every reagent is validated with
   # (`Prima.ComponentFeatures`), by absolute path; the application checks
   # it as it starts, and a path naming no executable refuses the boot.
   if wasm_tools = env_str.("CYFR_WASM_TOOLS", nil) do
@@ -79,7 +79,7 @@ if config_env() != :test do
   # random bytes as 64 hexadecimal digits (`openssl rand -hex 32`), the one
   # secret `mix cyfr.locus.runtime_key <service_id>` derives a worker
   # service's key from. A malformed root refuses the boot. Unset, no worker
-  # service can authenticate to this server, so no component runs, and the
+  # service can authenticate to this server, so no reagent runs, and the
   # boot says so. A `mix` boot is no exception: it runs CYFR alone, and its
   # runtime is a container holding a key derived from this root
   # (CONTRIBUTING.md, "Running from source"). This file never evaluates
@@ -90,7 +90,7 @@ if config_env() != :test do
         IO.puts(
           :stderr,
           "[warning] CYFR_LOCUS_RUNTIME_ROOT is not set: no worker service can authenticate to " <>
-            "this server, so no component runs. Generate one with `openssl rand -hex 32` " <>
+            "this server, so no reagent runs. Generate one with `openssl rand -hex 32` " <>
             "and give each worker service the key `mix cyfr.locus.runtime_key` derives from it."
         )
 
@@ -287,8 +287,8 @@ if config_env() != :test do
   # (`bin/cyfr eval "Cyfr.Release.migrate()"`), turn it off.
   config :arca, :auto_migrate, env_bool.("CYFR_AUTO_MIGRATE", true)
 
-  # Whether a pull refuses a component whose OCI signature cannot be
-  # verified (default: false — the component is stored as unverified and
+  # Whether a pull refuses an entry whose OCI signature cannot be
+  # verified (default: false — the entry is stored as unverified and
   # the recorded attestation is checked again at execution time).
   config :cyfr, :require_signed_pulls, env_bool.("CYFR_REQUIRE_SIGNED_PULLS", false)
 
@@ -548,12 +548,12 @@ if config_env() != :test do
   # endpoint. Empty refuses every private target; the link-local metadata
   # range is refused regardless.
   #
-  # It does not reach components. A guest's outbound target is pinned by
+  # It does not reach reagents. A guest's outbound target is pinned by
   # the control plane under the attempt's admitted authority
   # (`Opus.Host.Egress`), whose `egress.private_ips` is the only
   # private-address grant it reads, so a LAN device is reachable from a
   # chain only as an MCP server on this list, never as a URL the bundled
-  # http catalyst fetches.
+  # http reagent fetches.
   config :sanctum, :private_egress_targets, env_list.("CYFR_PRIVATE_EGRESS_TARGETS")
 
   # Registry URL (REST API) and OCI Registry URL (OCI Distribution endpoint).
@@ -627,7 +627,7 @@ if config_env() != :test do
 
   if String.downcase(oci_registry_url_config) == "none" or
        not Sanctum.oci_registry_url?(oci_registry_url_config) do
-    raise "[Cyfr] FATAL: CYFR_OCI_REGISTRY_URL must name the OCI registry components " <>
+    raise "[Cyfr] FATAL: CYFR_OCI_REGISTRY_URL must name the OCI registry entries " <>
             "are pulled from: a host name, an IPv4 address or a bracketed IPv6 address, " <>
             "with an optional port."
   end

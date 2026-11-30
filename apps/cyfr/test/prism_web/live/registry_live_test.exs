@@ -88,8 +88,8 @@ defmodule PrismWeb.RegistryLiveTest do
   end
 
   # cyfr.run filters a listing by `namespace`: asked by any other key it
-  # answers the whole registry's newest components.
-  test "the page lists a namespace's components by asking the registry for that namespace",
+  # answers the whole registry's newest entries.
+  test "the page lists a namespace's entries by asking the registry for that namespace",
        %{conn: conn, user: user} do
     ctx = %{Sanctum.TestContext.local() | user_id: user.user_id, athanor_id: seated_athanor().id}
 
@@ -105,33 +105,32 @@ defmodule PrismWeb.RegistryLiveTest do
     {view, _html} = mount_athanor(conn, "/registry")
     render_async(view, 5_000)
 
-    assert_receive {:registry_request,
-                    %{method: "GET", path: "/v1/components?namespace=acme.dev"}},
+    assert_receive {:registry_request, %{method: "GET", path: "/v1/entries?namespace=acme.dev"}},
                    5_000
   end
 
-  # The registry holds another publisher's component beside the person's
+  # The registry holds another publisher's entry beside the person's
   # own: asked by namespace it answers only the namespace's, and the page
   # lists what it was answered, under that namespace.
-  test "the page lists the person's own components, never another publisher's",
+  test "the page lists the person's own entries, never another publisher's",
        %{conn: conn, user: user} do
     row = fn slug, name ->
       %{
         "id" => "cmp_#{name}",
         "name" => name,
         "version" => "1.0.0",
-        "component_type" => "reagent",
+        "kind" => "r",
         "namespace_slug" => slug,
         "status" => "active"
       }
     end
 
     listing = fn rows ->
-      {200, Jason.encode!(%{"components" => rows, "total" => length(rows)})}
+      {200, Jason.encode!(%{"entries" => rows, "total" => length(rows)})}
     end
 
     RegistryStub.start!(fn
-      %{method: "GET", path: "/v1/components?" <> query} ->
+      %{method: "GET", path: "/v1/entries?" <> query} ->
         case URI.decode_query(query) do
           %{"namespace" => "acme.dev"} -> listing.([row.("acme.dev", "acme-widget")])
           %{"namespace" => _other} -> listing.([])
@@ -171,14 +170,14 @@ defmodule PrismWeb.RegistryLiveTest do
     refute html =~ "provider"
 
     html =
-      render_submit(view, "submit-appeal", %{"argument" => "This named the wrong component."})
+      render_submit(view, "submit-appeal", %{"argument" => "This named the wrong entry."})
 
     assert %Prima.RegistryRequest{
              operation: "appeal.file",
              body: %{
                "action_type" => "takedown",
                "action_ref" => "cmp_taken_down",
-               "argument" => "This named the wrong component."
+               "argument" => "This named the wrong entry."
              }
            } = hopped(view, user)
 
@@ -214,7 +213,7 @@ defmodule PrismWeb.RegistryLiveTest do
 
     render_async(view, 5_000)
     html = render(view)
-    assert html =~ "Components you&#39;ve published to the registry."
+    assert html =~ "Entries you&#39;ve published to the registry."
     assert terms_line(view) =~ "The account service's terms: version"
     refute html =~ "cyfr.run"
   end
@@ -311,7 +310,7 @@ defmodule PrismWeb.RegistryLiveTest do
       test = self()
 
       RegistryStub.start!(fn
-        %{method: "POST", path: "/v1/components/" <> _} ->
+        %{method: "POST", path: "/v1/entries/" <> _} ->
           send(test, {:held, self()})
 
           receive do
@@ -363,7 +362,7 @@ defmodule PrismWeb.RegistryLiveTest do
     test "a yank held past the browser's wait answers at once, says so, is sent once, and its answer reloads the page",
          %{conn: conn, user: user} do
       held_yank!(user)
-      reference = "reagent:#{user.namespace}.held:1.0.0"
+      reference = "r:#{user.namespace}.held:1.0.0"
       {view, _html} = mount_athanor(conn, "/registry")
       render_async(view, @answered_ms)
       registry_requests()
@@ -821,7 +820,7 @@ defmodule PrismWeb.RegistryLiveTest do
           assert Jason.decode!(body) == %{
                    "category" => "spam",
                    "target_namespace" => "spam.example",
-                   "target_component_id" => nil,
+                   "target_entry_id" => nil,
                    "details" => "Floods search.",
                    "attestations_signed" => false
                  }

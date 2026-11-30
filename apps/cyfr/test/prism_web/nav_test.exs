@@ -21,12 +21,12 @@ defmodule PrismWeb.NavTest do
     keys = Enum.map(Nav.items("dev"), & &1.key)
 
     for key <-
-          ~w(files executions enforcements components builds registry api_keys webhooks reports) do
+          ~w(files executions enforcements compendium builds registry api_keys webhooks reports) do
       assert key in keys, "dev lacks #{key}"
     end
 
     titles = Nav.sections("dev") |> Enum.map(&elem(&1, 0))
-    assert titles == [nil, "Observability", "Components", "Configuration", "Other"]
+    assert titles == [nil, "Observability", "Entries", "Configuration", "Other"]
   end
 
   test "a mode shows its pages, a record under one and the desktop, and nothing else" do
@@ -109,8 +109,10 @@ defmodule PrismWeb.NavTest do
     end
 
     assert Nav.page?(Nav.href("/executions?id=exec_a", "home"))
-    assert Nav.page?(Nav.href("/components/local.weather-app", "home"))
+    assert Nav.page?(Nav.href("/compendium/r:local.weather:1.0.0", "home"))
     refute Nav.page?(Nav.href("/etc/passwd", "home"))
-    refute Nav.page?(Nav.href("/components/not/a/page", "home"))
+    refute Nav.page?(Nav.href("/compendium/not/a/page", "home"))
+    refute Nav.page?(Nav.href("/components", "home"))
+    refute Nav.page?(Nav.href("/components/r:local.weather:1.0.0", "home"))
   end
 end

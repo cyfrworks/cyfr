@@ -18,6 +18,8 @@ pub mod assignment;
 pub mod attempt;
 pub mod auth;
 pub mod authority;
+pub mod boundary;
+pub mod budget;
 pub mod control;
 pub mod engine;
 pub mod filter;

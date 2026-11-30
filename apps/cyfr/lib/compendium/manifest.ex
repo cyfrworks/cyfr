@@ -3,10 +3,10 @@
 
 defmodule Compendium.Manifest do
   @moduledoc """
-  The component domain's manifest vocabulary: the suggested categories.
+  The Compendium's manifest vocabulary: the suggested categories.
 
-  What a manifest may declare, its contracts and the one validator every
-  write boundary runs are the shared contract `Prima.Manifest`.
+  What a manifest may declare and the one validator every write boundary
+  runs are the shared contract `Prima.Manifest`.
   """
 
   @doc """

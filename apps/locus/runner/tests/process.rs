@@ -2,9 +2,14 @@
 // Copyright 2026 CYFR Works Inc.
 
 //! The real binary against a scripted service end (`support`): a reagent
-//! and a catalyst from `assign` to `complete`, the runner's identity taken
-//! from its environment, and each way a runner's subtree or the runner
-//! itself ends.
+//! from `assign` to `complete`, called through its call document, the
+//! runner's identity taken from its environment, and each way a runner's
+//! subtree or the runner itself ends.
+//!
+//! The engine-bound guests (`tests/wasm/hostile`, `echo` and `spin`)
+//! export one root `compute: func(input: string) -> string`, so a run's
+//! output is the JSON string it answers; what a run asks of its imports is
+//! asked by the test reagent (`tests/wasm/probe`).
 
 // A test prints its own diagnostics to the test harness's standard error
 // (`clippy.toml` refuses `eprintln!` in the runner).
@@ -17,18 +22,73 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 use cyfr_runner::control::Message;
-use support::{HOSTILE, Job, Reply, Service, TEST_WASM, standard};
+use support::{HOSTILE, Job, PROBE, Reply, Service, TEST_WASM, call, standard};
 
 const SOON: Duration = Duration::from_secs(60);
+
+/// The call document of an engine-bound guest's `compute` on `input`.
+fn compute(input: &str) -> String {
+    call("compute", json!({"input": input}))
+}
+
+/// A job running the engine-bound guest at `path` on `input`.
+fn guest(path: &str, input: &str) -> Job {
+    Job::new(path, &compute(input))
+}
+
+/// The hostile guest `name`'s path.
+fn hostile(name: &str) -> String {
+    format!("{HOSTILE}/{name}.wasm")
+}
+
+/// `tests/wasm`'s guest `name`'s path.
+fn test_wasm(name: &str) -> String {
+    format!("{TEST_WASM}/{name}.wasm")
+}
+
+/// The test reagent's function `function` with `args`.
+fn probe(function: &str, args: Value) -> Job {
+    Job::new(
+        PROBE,
+        &call(&format!("test:probe/api@0.1.0#{function}"), args),
+    )
+}
+
+/// The output the run's `complete` recorded.
+fn output(service: &Service) -> Value {
+    let complete = service.calls_of("complete");
+    assert_eq!(
+        complete.len(),
+        1,
+        "{:?}; {:?}; stderr: {}",
+        service.ops(),
+        service
+            .calls_of("fail")
+            .first()
+            .map(|fail| fail.args.clone()),
+        service.errors()
+    );
+    complete[0].args["outcome"]["output"].clone()
+}
+
+/// The JSON an engine-bound guest's text output spells.
+fn spelled(service: &Service) -> Value {
+    let output = output(service);
+    let text = output
+        .as_str()
+        .unwrap_or_else(|| panic!("a text: {output}"));
+    serde_json::from_str(text).unwrap_or_else(|error| panic!("{text:?}: {error}"))
+}
+
+/// A refusal of an op's result in the probe's answer: its whole refusal.
+fn refusal(result: &Value) -> &Value {
+    &result["err"]["refused"]
+}
 
 #[test]
 fn a_reagent_runs_from_assign_to_complete() {
     let mut service = Service::start();
-    let job = Job::new(
-        "reagent",
-        &format!("{TEST_WASM}/echo.wasm"),
-        r#"{"a":1,"b":[2,3]}"#,
-    );
+    let job = guest(&test_wasm("echo"), r#"{"a":1,"b":[2,3]}"#);
     service.assign(&job, Box::new(standard));
     let complete = service.frame(SOON);
     assert_eq!(
@@ -37,10 +97,11 @@ fn a_reagent_runs_from_assign_to_complete() {
     );
     assert_eq!(service.ops(), ["attach", "fetch_artifact", "complete"]);
     let complete = &service.calls_of("complete")[0];
+    // The output is the text compute answered, as the JSON string it is.
     assert_eq!(
         complete.args,
         json!({"outcome": {"attempt": job.attempt, "execution_id": job.execution_id, "fence": 2,
-                           "output": {"a": 1, "b": [2, 3]}, "status": "completed"}})
+                           "output": r#"{"a":1,"b":[2,3]}"#, "status": "completed"}})
     );
     // Every call presents the runner and the boot its environment names.
     assert_eq!(complete.attempt, job.attempt);
@@ -49,9 +110,41 @@ fn a_reagent_runs_from_assign_to_complete() {
 }
 
 #[test]
-fn a_catalyst_reads_its_vault_and_reports_each_refusal_once() {
+fn a_call_document_the_reagent_cannot_take_fails_its_attempt_clean_in_the_boundarys_sentence() {
+    // A function the reagent does not export, and an argument not of its
+    // parameter's type: each fetched, refused before any call, and closed
+    // failed in a sentence naming the place, never the value.
+    for (input, error) in [
+        (
+            call("summarize", json!({"input": "x"})),
+            "function: the reagent exports no function by that name",
+        ),
+        (
+            call("compute", json!({"input": 7})),
+            "args/input: a string is a JSON string",
+        ),
+    ] {
+        let job = Job::new(&test_wasm("echo"), &input);
+        let (service, frame, fail) = failed(&job);
+        assert_eq!(frame["clean"], true, "{input}");
+        assert_eq!(
+            service.ops(),
+            ["attach", "fetch_artifact", "fail"],
+            "{input}"
+        );
+        assert_eq!(fail.expect("a fail")["error"], error, "{input}");
+    }
+}
+
+#[test]
+fn a_reagent_reads_its_secrets_and_reports_each_refusal_once() {
     let mut service = Service::start();
-    let job = Job::new("catalyst", &format!("{HOSTILE}/vault_probe.wasm"), "{}");
+    let long = "N".repeat(257);
+    let job = probe(
+        "in-turn",
+        json!({"ops": [{"secret": "PROBE_KEY"}, {"secret": "PROBE_HIDDEN"}, {"secret": long},
+                       {"secret": "PROBE\nKEY"}]}),
+    );
     service.assign(
         &job,
         Box::new(|call, job| match call.op.as_str() {
@@ -61,8 +154,18 @@ fn a_catalyst_reads_its_vault_and_reports_each_refusal_once() {
     );
     let complete = service.frame(SOON);
     assert_eq!(complete["clean"], Value::Bool(true), "{complete}");
-    let output = &service.calls_of("complete")[0].args["outcome"]["output"];
-    assert_eq!(output, &json!({"status": 200, "data": {"read": "OEEE"}}));
+    let output = output(&service);
+    let results = output["results"].as_array().expect("the results");
+    assert_eq!(results[0], json!({"ok": {"text": "the-value"}}), "{output}");
+    assert_eq!(
+        refusal(&results[1]),
+        &json!({"kind": "secret_denied", "remediation": null,
+                "message": format!("access-denied: PROBE_HIDDEN not granted to {}", job.reference)}),
+        "{output}"
+    );
+    for result in &results[2..] {
+        assert_eq!(refusal(result)["kind"], "secret_denied", "{output}");
+    }
     // The ungranted name is reported; the overlong and the control-byte
     // names are refused unreported.
     let denials: Vec<Value> = service
@@ -77,14 +180,21 @@ fn a_catalyst_reads_its_vault_and_reports_each_refusal_once() {
 }
 
 #[test]
-fn a_vault_value_and_the_names_the_contract_bounds_out_are_in_nothing_the_runner_sends() {
+fn a_secret_value_and_the_names_the_contract_bounds_out_are_in_nothing_the_runner_sends() {
     // Every call the service end opened (its op, signed header and opened
     // body), every relay frame and every control line, the events the
-    // service forwards to CYFR among them.
+    // service forwards to CYFR among them. The output the complete carries
+    // is the reagent's own words, which hold what its reads were answered,
+    // the value and each refusal's sentence: it is checked for that, and
+    // left out of the scan.
     let value = "sk-probe-7c1d0e";
     let long = "N".repeat(257);
     let mut service = Service::start();
-    let job = Job::new("catalyst", &format!("{HOSTILE}/vault_probe.wasm"), "{}");
+    let job = probe(
+        "in-turn",
+        json!({"ops": [{"secret": "PROBE_KEY"}, {"secret": "PROBE_HIDDEN"}, {"secret": long},
+                       {"secret": "PROBE\nKEY"}]}),
+    );
     service.assign(
         &job,
         Box::new(move |call, job| match call.op.as_str() {
@@ -112,15 +222,25 @@ fn a_vault_value_and_the_names_the_contract_bounds_out_are_in_nothing_the_runner
             .relay_ended
             .load(std::sync::atomic::Ordering::SeqCst)
     });
-    // The guest was handed the value: it read the field it was granted.
-    let output = &service.calls_of("complete")[0].args["outcome"]["output"];
-    assert_eq!(output, &json!({"status": 200, "data": {"read": "OEEE"}}));
+    // The reagent was handed the value: it read the field it was granted.
+    let output = output(&service);
+    assert_eq!(
+        output["results"][0],
+        json!({"ok": {"text": value}}),
+        "{output}"
+    );
     let mut sent: Vec<String> = service
         .calls
         .lock()
         .expect("the calls")
         .iter()
-        .map(|call| format!("{} {} {}", call.op, call.header, call.args))
+        .map(|call| {
+            let mut args = call.args.clone();
+            if call.op == "complete" {
+                args["outcome"]["output"] = Value::Null;
+            }
+            format!("{} {} {}", call.op, call.header, args)
+        })
         .collect();
     sent.extend(
         service
@@ -147,7 +267,7 @@ fn a_vault_value_and_the_names_the_contract_bounds_out_are_in_nothing_the_runner
     }
 }
 
-/// Run `job` to its close under `script`, answering the `fail` CYFR was
+/// Run `job` to its close under `standard`, answering the `fail` CYFR was
 /// asked to record, or none for a completed run.
 fn failed(job: &Job) -> (Service, Value, Option<Value>) {
     let mut service = Service::start();
@@ -160,39 +280,37 @@ fn failed(job: &Job) -> (Service, Value, Option<Value>) {
     (service, frame, fail)
 }
 
+/// A trap of `compute`, in its own words.
+const TRAP: &str =
+    "Component call failed for compute: wasm trap: wasm `unreachable` instruction executed";
+
 #[test]
 fn a_trap_closes_the_attempt_in_the_traps_own_words() {
-    let job = Job::new(
-        "reagent",
-        &format!("{HOSTILE}/trapper.wasm"),
-        r#"{"trap":true}"#,
-    );
+    let job = guest(&hostile("trapper"), r#"{"trap":true}"#);
     let (_service, frame, fail) = failed(&job);
     assert_eq!(frame["clean"], true);
     let fail = fail.expect("a fail");
-    assert_eq!(
-        fail["error"],
-        "Component call failed for cyfr:reagent/compute@0.1.0: wasm trap: wasm `unreachable` \
-         instruction executed"
-    );
+    assert_eq!(fail["error"], TRAP);
     assert_eq!(fail["abandoned"], false);
+    // Any other input runs to its answer.
+    let job = guest(&hostile("trapper"), "{}");
+    let (service, _frame, fail) = failed(&job);
+    assert!(fail.is_none(), "{fail:?}");
+    assert_eq!(spelled(&service), json!({"ran": true}));
 }
 
 #[test]
 fn a_trap_after_the_store_refused_memory_at_the_nodes_limit_says_so() {
-    // F4: a component that runs out of memory and one that crashes end in
+    // F4: a reagent that runs out of memory and one that crashes end in
     // the same trap; the store knows which was refused memory at the node's
     // consent, and the sentence says so with the limit, in MiB when whole.
     const MIB: u64 = 1024 * 1024;
-    const TRAP: &str = "Component call failed for cyfr:reagent/compute@0.1.0: wasm trap: wasm \
-                        `unreachable` instruction executed";
     for (consent, limit) in [
         (64 * MIB, "64 MiB"),
         (8 * MIB, "8 MiB"),
         (70_000_000, "70000000 byte"),
     ] {
-        let job = Job::new("reagent", &format!("{HOSTILE}/exhaust.wasm"), "{}")
-            .bound(json!({"max_memory_bytes": consent}));
+        let job = guest(&hostile("exhaust"), "{}").bound(json!({"max_memory_bytes": consent}));
         let (_service, frame, fail) = failed(&job);
         assert_eq!(frame["clean"], true, "{consent}");
         assert_eq!(
@@ -206,14 +324,14 @@ fn a_trap_after_the_store_refused_memory_at_the_nodes_limit_says_so() {
     }
     // Refused by its memory's own declared maximum, below the node's
     // consent: the trap's words alone, as a crash's.
-    let job = Job::new("reagent", &format!("{HOSTILE}/exhaust_declared.wasm"), "{}");
+    let job = guest(&hostile("exhaust_declared"), "{}");
     let (_service, _frame, fail) = failed(&job);
     assert_eq!(fail.expect("a fail")["error"], TRAP);
 }
 
 #[test]
 fn a_run_past_its_budget_is_stopped_and_its_runner_is_not_clean() {
-    let mut job = Job::new("reagent", &format!("{TEST_WASM}/spin.wasm"), "{}");
+    let mut job = guest(&test_wasm("spin"), "{}");
     job.timeout_ms = 1_000;
     let (_service, frame, fail) = failed(&job);
     assert_eq!(
@@ -229,7 +347,7 @@ fn a_run_past_its_budget_is_stopped_and_its_runner_is_not_clean() {
 fn the_store_refuses_a_second_memory_and_a_table_past_its_bound_in_the_engines_words() {
     // D4 (b): the store's first crossing, in the engine's words, which name
     // the count or size crossed and nothing of the guest's.
-    for (guest, words) in [
+    for (name, words) in [
         (
             "extra_memory",
             "resource limit exceeded: memory count too high at 2",
@@ -239,20 +357,19 @@ fn the_store_refuses_a_second_memory_and_a_table_past_its_bound_in_the_engines_w
             "table minimum size of 20001 elements exceeds table limits",
         ),
     ] {
-        let job = Job::new("reagent", &format!("{HOSTILE}/{guest}.wasm"), "{}");
+        let job = guest(&hostile(name), "{}");
         let (_service, frame, fail) = failed(&job);
-        assert_eq!(frame["clean"], true, "{guest}");
+        assert_eq!(frame["clean"], true, "{name}");
         assert_eq!(
             fail.expect("a fail")["error"],
             format!("Component instantiation failed: {words}"),
-            "{guest}"
+            "{name}"
         );
     }
     // A refused growth answers the guest -1: it reaches the bounds exactly.
-    let job = Job::new("reagent", &format!("{HOSTILE}/grower.wasm"), "{}");
+    let job = guest(&hostile("grower"), "{}");
     let (service, _frame, _fail) = failed(&job);
-    let output = &service.calls_of("complete")[0].args["outcome"]["output"];
-    assert_eq!(output, &json!({"pages": 1024, "table": 20000}));
+    assert_eq!(spelled(&service), json!({"pages": 1024, "table": 20000}));
 }
 
 #[test]
@@ -261,15 +378,13 @@ fn a_memory_consent_below_the_default_or_above_it_bounds_growth_exactly_at_it() 
     // is: below the default, the default, and above it.
     const MIB: u64 = 1024 * 1024;
     for consent in [8 * MIB, 64 * MIB, 128 * MIB] {
-        let job = Job::new("reagent", &format!("{HOSTILE}/grower.wasm"), "{}")
-            .bound(json!({"max_memory_bytes": consent}));
+        let job = guest(&hostile("grower"), "{}").bound(json!({"max_memory_bytes": consent}));
         let (service, frame, fail) = failed(&job);
         assert_eq!(frame["clean"], true, "{consent}");
         assert!(fail.is_none(), "{consent}: {fail:?}");
-        let output = &service.calls_of("complete")[0].args["outcome"]["output"];
         assert_eq!(
-            output,
-            &json!({"pages": consent / 65_536, "table": 20000}),
+            spelled(&service),
+            json!({"pages": consent / 65_536, "table": 20000}),
             "{consent}"
         );
     }
@@ -280,7 +395,7 @@ fn the_store_holds_ten_tables_and_ten_instances_and_refuses_the_eleventh() {
     // Each guest makes its eleventh at its last core instance, the ten
     // before it held: the store refuses the first crossing, at the count
     // reached.
-    for (guest, words) in [
+    for (name, words) in [
         (
             "many_tables",
             "resource limit exceeded: table count too high at 11",
@@ -290,18 +405,18 @@ fn the_store_holds_ten_tables_and_ten_instances_and_refuses_the_eleventh() {
             "resource limit exceeded: instance count too high at 11",
         ),
     ] {
-        let job = Job::new("reagent", &format!("{HOSTILE}/{guest}.wasm"), "{}");
+        let job = guest(&hostile(name), "{}");
         let (service, frame, fail) = failed(&job);
-        assert_eq!(frame["clean"], true, "{guest}");
+        assert_eq!(frame["clean"], true, "{name}");
         assert_eq!(
             fail.expect("a fail")["error"],
             format!("Component instantiation failed: {words}"),
-            "{guest}"
+            "{name}"
         );
         assert_eq!(
             service.ops(),
             ["attach", "fetch_artifact", "fail"],
-            "{guest}"
+            "{name}"
         );
     }
 }
@@ -309,12 +424,12 @@ fn the_store_holds_ten_tables_and_ten_instances_and_refuses_the_eleventh() {
 #[test]
 fn a_components_bytes_run_only_when_they_are_its_digest() {
     let mut service = Service::start();
-    let job = Job::new("reagent", &format!("{TEST_WASM}/echo.wasm"), "{}");
+    let job = guest(&test_wasm("echo"), "{}");
     service.assign(
         &job,
         Box::new(|call, job| match call.op.as_str() {
             "fetch_artifact" => Reply::Ok(Value::String(cyfr_runner::wire::encode_base64(
-                &support::bytes(&format!("{TEST_WASM}/spin.wasm")),
+                &support::bytes(&test_wasm("spin")),
             ))),
             _ => standard(call, job),
         }),
@@ -329,7 +444,7 @@ fn a_components_bytes_run_only_when_they_are_its_digest() {
 #[test]
 fn a_component_whose_bytes_are_not_answered_fails_to_fetch() {
     let mut service = Service::start();
-    let job = Job::new("reagent", &format!("{TEST_WASM}/echo.wasm"), "{}");
+    let job = guest(&test_wasm("echo"), "{}");
     service.assign(
         &job,
         Box::new(|call, job| match call.op.as_str() {
@@ -347,7 +462,7 @@ fn a_component_whose_bytes_are_not_answered_fails_to_fetch() {
 #[test]
 fn a_close_cyfr_refuses_ends_the_runner_with_an_exit_naming_the_attempt() {
     let mut service = Service::start();
-    let job = Job::new("reagent", &format!("{TEST_WASM}/echo.wasm"), "{}");
+    let job = guest(&test_wasm("echo"), "{}");
     service.assign(
         &job,
         Box::new(|call, job| match call.op.as_str() {
@@ -366,7 +481,7 @@ fn a_close_cyfr_refuses_ends_the_runner_with_an_exit_naming_the_attempt() {
 #[test]
 fn an_attach_cyfr_refuses_leaves_the_attempt_open_and_ends_the_runner() {
     let mut service = Service::start();
-    let job = Job::new("reagent", &format!("{TEST_WASM}/echo.wasm"), "{}");
+    let job = guest(&test_wasm("echo"), "{}");
     service.assign(
         &job,
         Box::new(|call, job| match call.op.as_str() {
@@ -384,7 +499,7 @@ fn an_attach_cyfr_refuses_leaves_the_attempt_open_and_ends_the_runner() {
 #[test]
 fn an_attach_cyfr_answers_with_a_required_setup_has_closed_the_attempt() {
     let mut service = Service::start();
-    let job = Job::new("reagent", &format!("{TEST_WASM}/echo.wasm"), "{}");
+    let job = guest(&test_wasm("echo"), "{}");
     service.assign(
         &job,
         Box::new(|call, job| match call.op.as_str() {
@@ -401,7 +516,7 @@ fn an_attach_cyfr_answers_with_a_required_setup_has_closed_the_attempt() {
 #[test]
 fn the_relays_end_ends_the_runner_with_an_exit_naming_what_it_held() {
     let mut service = Service::start();
-    let job = Job::new("reagent", &format!("{TEST_WASM}/echo.wasm"), "{}");
+    let job = guest(&test_wasm("echo"), "{}");
     service.assign(
         &job,
         Box::new(|call, job| match call.op.as_str() {
@@ -424,14 +539,14 @@ fn a_runner_whose_standard_error_is_closed_ends_with_its_own_status_and_its_exit
     // would with its log read: 0 after a clean complete and its channel's
     // end, 1 with its exit frame after the relay's end.
     let mut service = Service::start_with_stderr_closed();
-    let job = Job::new("reagent", &format!("{TEST_WASM}/echo.wasm"), "{}");
+    let job = guest(&test_wasm("echo"), "{}");
     service.assign(&job, Box::new(standard));
     assert_eq!(service.frame(SOON)["type"], "complete");
     service.close_control();
     assert_eq!(service.exit(SOON).code(), Some(0));
 
     let mut service = Service::start_with_stderr_closed();
-    let job = Job::new("reagent", &format!("{TEST_WASM}/echo.wasm"), "{}");
+    let job = guest(&test_wasm("echo"), "{}");
     service.assign(
         &job,
         Box::new(|call, job| match call.op.as_str() {
@@ -451,7 +566,7 @@ fn the_relays_end_while_a_guest_runs_ends_the_runner_at_once() {
     // The guest spins and makes no call: only the relay's end tells the
     // runner it can reach nothing, well before the run's budget.
     let mut service = Service::start();
-    let job = Job::new("reagent", &format!("{TEST_WASM}/spin.wasm"), "{}");
+    let job = guest(&test_wasm("spin"), "{}");
     service.assign(
         &job,
         Box::new(|call, job| match call.op.as_str() {
@@ -524,7 +639,7 @@ fn the_runner_runs_under_its_own_two_filters() {
 #[test]
 fn an_assignment_for_another_service_ends_the_runner_unread() {
     let mut service = Service::start_with(&[("RUNTIME_SERVICE_ID", "wrk_another")]);
-    let job = Job::new("reagent", &format!("{TEST_WASM}/echo.wasm"), "{}");
+    let job = guest(&test_wasm("echo"), "{}");
     service.assign(&job, Box::new(standard));
     assert_eq!(service.exit(SOON).code(), Some(1));
     assert!(service.rest(Duration::from_millis(200)).is_empty());
@@ -534,7 +649,7 @@ fn an_assignment_for_another_service_ends_the_runner_unread() {
 #[test]
 fn the_channels_end_while_a_subtree_runs_ends_the_runner_once_it_completes() {
     let mut service = Service::start();
-    let job = Job::new("reagent", &format!("{TEST_WASM}/echo.wasm"), "{}");
+    let job = guest(&test_wasm("echo"), "{}");
     service.assign(&job, Box::new(standard));
     service.close_control();
     let complete = service.frame(SOON);
@@ -545,9 +660,14 @@ fn the_channels_end_while_a_subtree_runs_ends_the_runner_once_it_completes() {
 #[test]
 fn the_runner_sends_its_engine_event_and_its_storage_events_on_its_control_channel() {
     let mut service = Service::start();
-    let mut job = Job::new("catalyst", &format!("{HOSTILE}/storage_flood.wasm"), "{}");
-    job.timeout_ms = 300;
-    service.assign(&job, Box::new(standard));
+    let job = probe("in-turn", json!({"ops": [{"exists": "notes/a.txt"}]}));
+    service.assign(
+        &job,
+        Box::new(|call, job| match call.op.as_str() {
+            "storage" => Reply::Ok(json!({"path": call.args["path"], "exists": true})),
+            _ => standard(call, job),
+        }),
+    );
     let event = service.line(SOON);
     assert_eq!(
         event,
@@ -560,16 +680,21 @@ fn the_runner_sends_its_engine_event_and_its_storage_events_on_its_control_chann
     assert_eq!(
         storage,
         json!({"v": 1, "type": "event", "name": "storage.call", "measurements": {"duration_ms": null},
-               "metadata": {"component_ref": job.reference, "action": "unknown", "status": "error"}})
+               "metadata": {"entry_ref": job.reference, "action": "exists", "status": "ok"}})
     );
+    assert_eq!(service.frame(SOON)["type"], "complete");
+    assert_eq!(output(&service)["results"], json!([{"ok": {"flag": true}}]));
 }
 
 #[test]
 fn a_denial_report_whose_answer_is_lost_is_sent_once_and_the_run_goes_on() {
     // record_denial is never asked again: its lost answer leaves it
-    // uncertain, and the guest is told it was refused all the same.
+    // uncertain, and the reagent is told it was refused all the same.
     let mut service = Service::start();
-    let job = Job::new("catalyst", &format!("{HOSTILE}/vault_probe.wasm"), "{}");
+    let job = probe(
+        "in-turn",
+        json!({"ops": [{"secret": "PROBE_KEY"}, {"secret": "PROBE_HIDDEN"}]}),
+    );
     service.assign(
         &job,
         Box::new(|call, job| match call.op.as_str() {
@@ -585,8 +710,10 @@ fn a_denial_report_whose_answer_is_lost_is_sent_once_and_the_run_goes_on() {
         json!({"v": 1, "type": "complete", "execution_id": job.execution_id, "clean": false})
     );
     assert_eq!(service.calls_of("record_denial").len(), 1);
-    let output = &service.calls_of("complete")[0].args["outcome"]["output"];
-    assert_eq!(output, &json!({"status": 200, "data": {"read": "OEEE"}}));
+    let output = output(&service);
+    let results = output["results"].as_array().expect("the results");
+    assert_eq!(results[0], json!({"ok": {"text": "the-value"}}), "{output}");
+    assert_eq!(refusal(&results[1])["kind"], "secret_denied", "{output}");
     // Uncertain, never asked again: not lost after a second try.
     service.close_control();
     let _ = service.exit(SOON);
@@ -605,7 +732,7 @@ fn a_renewal_whose_answer_is_lost_is_sent_again_and_the_run_goes_on() {
     // The one case that waits a whole lease tick (60 s): no setting exists
     // to shorten it.
     let mut service = Service::start();
-    let mut job = Job::new("reagent", &format!("{TEST_WASM}/spin.wasm"), "{}");
+    let mut job = guest(&test_wasm("spin"), "{}");
     job.timeout_ms = 62_000;
     let mut renewals = 0;
     service.assign(
@@ -634,77 +761,127 @@ fn a_renewal_whose_answer_is_lost_is_sent_again_and_the_run_goes_on() {
     assert_eq!(fail["error"], "Execution timeout after 62000ms");
 }
 
+#[test]
+fn a_reagent_importing_cyfr_host_interfaces_its_grant_lacks_runs_and_cyfr_refuses_each_call() {
+    // Every reagent links every interface of cyfr:host: what its grant
+    // reaches is CYFR's to decide, call by call. The probe imports them
+    // all, instantiates and runs; CYFR refuses its storage, tool and token
+    // calls, and each refusal reaches it in CYFR's own kind and words.
+    let mut service = Service::start();
+    let job = probe(
+        "in-turn",
+        json!({"ops": [{"exists": "notes/a.txt"}, {"tool": ["compendium", "search", "{}"]},
+                       {"token": "github"}]}),
+    );
+    let refusals = [
+        (
+            "storage",
+            "storage_path_denied",
+            "Storage refused: notes/a.txt is outside the grant",
+        ),
+        (
+            "tool_call",
+            "tool_denied",
+            "tool not granted on this node's consent",
+        ),
+        (
+            "oauth_token",
+            "connection_not_granted",
+            "the named account is not bound on this edge",
+        ),
+    ];
+    service.assign(
+        &job,
+        Box::new(
+            move |call, job| match refusals.iter().find(|(op, _, _)| *op == call.op) {
+                Some((_, kind, message)) => {
+                    Reply::Error("guest_error", json!({"type": kind, "message": message}))
+                }
+                None => standard(call, job),
+            },
+        ),
+    );
+    let complete = service.frame(SOON);
+    assert_eq!(
+        complete,
+        json!({"v": 1, "type": "complete", "execution_id": job.execution_id, "clean": true})
+    );
+    assert_eq!(
+        service.ops(),
+        [
+            "attach",
+            "fetch_artifact",
+            "storage",
+            "tool_call",
+            "oauth_token",
+            "complete"
+        ]
+    );
+    let output = output(&service);
+    let results = output["results"].as_array().expect("the results");
+    assert_eq!(results.len(), refusals.len(), "{output}");
+    for (result, (_, kind, message)) in results.iter().zip(refusals) {
+        assert_eq!(
+            refusal(result),
+            &json!({"kind": kind, "message": message, "remediation": null}),
+            "{output}"
+        );
+    }
+}
+
 // ============================================================================
 // A document nested past the depth it is read to
 // ============================================================================
 
-use cyfr_runner::wire::{MAX_DEPTH, MAX_OUTPUT_DEPTH};
+use cyfr_runner::wire::MAX_DEPTH;
 
 #[test]
-fn a_guests_output_at_the_depth_bound_is_read_and_one_past_it_is_refused() {
-    // The test reads the output as CYFR does, at any depth, so it runs on a
-    // stack of its own.
-    support::deep_stack(guests_output_at_the_bound);
-}
-
-fn guests_output_at_the_bound() {
-    // nested_output answers its input's length in nested arrays.
-    let input = |depth: usize| format!(r#"{{"p":"{}"}}"#, "x".repeat(depth - 8));
-    // A guest's output is read one level under the bound, so CYFR's answer
-    // recording it reads too.
-    let job = Job::new(
-        "reagent",
-        &format!("{HOSTILE}/nested_output.wasm"),
-        &input(MAX_OUTPUT_DEPTH),
-    );
-    let (service, frame, fail) = failed(&job);
-    assert_eq!(
-        frame["type"],
-        "complete",
-        "{}; {:?}",
-        service.errors(),
-        service.ops()
-    );
-    assert!(fail.is_none(), "{fail:?}");
-    let output = &service.calls_of("complete")[0].args["outcome"]["output"];
-    assert_eq!(output.to_string(), support::nested(MAX_OUTPUT_DEPTH));
-
-    let job = Job::new(
-        "reagent",
-        &format!("{HOSTILE}/nested_output.wasm"),
-        &input(MAX_OUTPUT_DEPTH + 1),
-    );
-    let (_service, frame, fail) = failed(&job);
-    assert_eq!(frame["type"], "complete");
-    assert_eq!(
-        fail.expect("a fail")["error"],
-        format!(
-            "Component returned invalid JSON output: it is nested deeper than {MAX_OUTPUT_DEPTH} levels"
-        )
-    );
+fn a_reagents_text_output_is_recorded_as_its_string_whatever_json_it_spells() {
+    // nested_output answers its input's length in nested arrays, and
+    // big_integer its input's length in nines: text spelling JSON nested
+    // past the depth a guest's output is read to, and an integer past the
+    // characters CYFR reads one to (`tests/fixtures/wire_json.json`). Each
+    // is a reagent's `string`, written as one JSON string and recorded
+    // whole, its text read for neither. A typed result nests no deeper
+    // than the component model's types (100 levels), far under the bound,
+    // and holds no integer past 20 digits, so no reagent's output meets
+    // either bound.
+    let past = |length: usize| format!("{:x<length$}", "");
+    for (name, input, spelled) in [
+        (
+            "nested_output",
+            past(MAX_DEPTH + 1),
+            support::nested(MAX_DEPTH + 1),
+        ),
+        (
+            "big_integer",
+            past(cyfr_runner::wire::MAX_INTEGER_CHARS + 1),
+            "9".repeat(cyfr_runner::wire::MAX_INTEGER_CHARS + 1),
+        ),
+    ] {
+        let job = guest(&hostile(name), &input);
+        let (service, frame, fail) = failed(&job);
+        assert_eq!(
+            frame,
+            json!({"v": 1, "type": "complete", "execution_id": job.execution_id, "clean": true}),
+            "{name}: {}",
+            service.errors()
+        );
+        assert!(fail.is_none(), "{name}: {fail:?}");
+        assert_eq!(output(&service), Value::String(spelled), "{name}");
+    }
 }
 
 #[test]
 fn a_guests_output_past_the_room_its_close_carries_fails_its_attempt_in_its_sentence() {
-    // formula_probe answers its one tool call's answer as its output. A
-    // complete's body, sealed, spans at most `MAX_BODY_BYTES` (1 MiB of
-    // base64url, about 768 KiB of JSON): an output of 700 KiB is recorded
-    // whole, and one of 800 KiB fails its attempt, which CYFR records, its
-    // complete never posted.
-    let probe = "tests/wasm/formula_probe/formula_probe.wasm";
-    let steps = json!({"steps": [{"fn": "call",
-                                  "arg": {"tool": "compendium", "action": "search", "args": {}}}]});
+    // The probe's echo answers its text. A complete's body, sealed, spans
+    // at most `MAX_BODY_BYTES` (1 MiB of base64url, about 768 KiB of JSON):
+    // an output of 700 KiB is recorded whole, and one of 800 KiB fails its
+    // attempt, which CYFR records, its complete never posted.
     let run = |bytes: usize| {
-        let job = Job::new("formula", probe, &steps.to_string())
-            .bound(json!({"max_concurrent_tasks": 1, "batch_timeout": "30s"}));
+        let job = probe("echo", json!({"text": "x".repeat(bytes)}));
         let mut service = Service::start();
-        service.assign(
-            &job,
-            Box::new(move |call, job| match call.op.as_str() {
-                "tool_call" => Reply::Ok(json!({"text": "x".repeat(bytes)})),
-                _ => standard(call, job),
-            }),
-        );
+        service.assign(&job, Box::new(standard));
         let frame = service.frame(SOON);
         (service, job, frame)
     };
@@ -715,11 +892,8 @@ fn a_guests_output_past_the_room_its_close_carries_fails_its_attempt_in_its_sent
         json!({"v": 1, "type": "complete", "execution_id": job.execution_id, "clean": true})
     );
     assert!(service.calls_of("fail").is_empty(), "{:?}", service.ops());
-    let output = &service.calls_of("complete")[0].args["outcome"]["output"];
     assert_eq!(
-        output["answers"][0]["output"]["text"]
-            .as_str()
-            .map(str::len),
+        output(&service).as_str().map(str::len),
         Some(700 * 1024),
         "{:?}",
         service.ops()
@@ -745,95 +919,6 @@ fn a_guests_output_past_the_room_its_close_carries_fails_its_attempt_in_its_sent
 }
 
 #[test]
-fn a_guests_integer_past_cyfrs_bound_fails_its_attempt_clean_and_the_runner_runs_the_next() {
-    // big_integer answers its input's length in nines. CYFR reads an
-    // integer of at most `max_integer_chars` characters
-    // (`tests/fixtures/wire_json.json`): one longer is refused before it is
-    // sent, the attempt closes failed in the invalid-output sentence, and
-    // the runner, clean, takes its next assignment.
-    let longest = cyfr_runner::wire::MAX_INTEGER_CHARS;
-    let input = |digits: usize| format!(r#"{{"p":"{}"}}"#, "x".repeat(digits - 8));
-    let mut service = Service::start();
-    let past = Job::new(
-        "reagent",
-        &format!("{HOSTILE}/big_integer.wasm"),
-        &input(longest + 1),
-    );
-    service.assign(&past, Box::new(standard));
-    assert_eq!(
-        service.frame(SOON),
-        json!({"v": 1, "type": "complete", "execution_id": past.execution_id, "clean": true}),
-        "{}",
-        service.errors()
-    );
-    assert!(
-        service.calls_of("complete").is_empty(),
-        "{:?}",
-        service.ops()
-    );
-    let fail = &service.calls_of("fail")[0].args["outcome"];
-    assert_eq!(fail["abandoned"], false);
-    assert_eq!(
-        fail["error"],
-        format!(
-            "Component returned invalid JSON output: an integer longer than {longest} characters \
-             at line 1 column {}",
-            longest + 1
-        )
-    );
-    let within = past.child(
-        "reagent",
-        &format!("{HOSTILE}/big_integer.wasm"),
-        &input(longest),
-    );
-    past.family.lock().expect("the family").push(within.clone());
-    service.send_line(&cyfr_runner::control::encode(&within.assign()).expect("an assign"));
-    assert_eq!(
-        service.frame(SOON),
-        json!({"v": 1, "type": "complete", "execution_id": within.execution_id, "clean": true})
-    );
-    let completed = service.calls_of("complete");
-    assert_eq!(completed.len(), 1, "{:?}", service.ops());
-    assert_eq!(completed[0].attempt, within.attempt);
-    assert_eq!(
-        completed[0].args["outcome"]["output"].to_string(),
-        "9".repeat(longest)
-    );
-    service.close_control();
-    assert_eq!(service.exit(SOON).code(), Some(0));
-}
-
-#[test]
-fn a_component_using_threads_is_refused_in_prima_s_sentence() {
-    // An atomic instruction and a shared memory, each the threads feature
-    // (`tests/fixtures/component_features.json`), refused as Prima refuses
-    // it at admission.
-    let v = support::fixture("component_features.json");
-    let mut refused = Vec::new();
-    for case in v["cases"].as_array().expect("the cases") {
-        if case["feature"] != "threads" {
-            continue;
-        }
-        let path = case["path"]
-            .as_str()
-            .expect("a threads case names its file");
-        refused.push(path.to_owned());
-        let job = Job::new("reagent", path, "{}");
-        let (_service, frame, fail) = failed(&job);
-        assert_eq!(frame["clean"], true, "{path}");
-        assert_eq!(
-            fail.expect("a fail")["error"],
-            v["sentences"]["component_feature_refused"]
-                .as_str()
-                .expect("a sentence")
-                .replace("{digest}", &job.digest()),
-            "{path}"
-        );
-    }
-    assert_eq!(refused.len(), 2, "{refused:?}");
-}
-
-#[test]
 fn a_host_answer_at_the_depth_bound_is_read_and_one_past_it_ends_the_attempt() {
     // An answer nested past the bound ends its attempt in a sentence, and
     // the runner goes on: its fetch's answer here, `{"v":3,"ok":[...]}`.
@@ -850,7 +935,7 @@ fn a_host_answer_at_the_depth_bound_is_read_and_one_past_it_ends_the_attempt() {
         ),
     ] {
         let mut service = Service::start();
-        let job = Job::new("reagent", &format!("{TEST_WASM}/echo.wasm"), "{}");
+        let job = guest(&test_wasm("echo"), "{}");
         let answer = format!(r#"{{"v":3,"ok":{}}}"#, support::nested(depth - 1));
         service.assign(
             &job,
@@ -885,7 +970,7 @@ fn a_control_line_nested_past_the_depth_bound_is_refused_and_the_runner_goes_on(
         let line = format!(r#"{{"x":{}}}"#, support::nested(depth - 1));
         service.send_line(format!("{line}\n").as_bytes());
     }
-    let job = Job::new("reagent", &format!("{TEST_WASM}/echo.wasm"), "{}");
+    let job = guest(&test_wasm("echo"), "{}");
     service.assign(&job, Box::new(standard));
     assert_eq!(service.frame(SOON)["type"], "complete");
     service.close_control();
@@ -898,7 +983,7 @@ fn a_control_line_nested_past_the_depth_bound_is_refused_and_the_runner_goes_on(
 #[test]
 fn a_relay_frame_nested_past_the_depth_bound_closes_the_relay_and_ends_the_runner_in_order() {
     let mut service = Service::start();
-    let job = Job::new("reagent", &format!("{TEST_WASM}/echo.wasm"), "{}");
+    let job = guest(&test_wasm("echo"), "{}");
     let frame = format!(r#"{{"v":1,"x":{}}}"#, support::nested(MAX_DEPTH));
     service.assign(
         &job,
@@ -940,7 +1025,7 @@ fn a_frame_the_runner_refuses_is_answered_with_a_close_naming_its_code_and_nothi
     assert!(cases.len() >= 5, "{cases:?}");
     for (json, code) in cases {
         let mut service = Service::start();
-        let job = Job::new("reagent", &format!("{TEST_WASM}/echo.wasm"), "{}");
+        let job = guest(&test_wasm("echo"), "{}");
         let frame = json.clone().into_bytes();
         service.assign(
             &job,
@@ -1001,7 +1086,7 @@ fn a_frame_of_the_runners_own_sent_to_it_is_logged_ignored_and_the_runner_goes_o
         };
         service.send_line(line.as_bytes());
     }
-    let job = Job::new("reagent", &format!("{TEST_WASM}/echo.wasm"), "{}");
+    let job = guest(&test_wasm("echo"), "{}");
     service.assign(&job, Box::new(standard));
     assert_eq!(
         service.frame(SOON),
@@ -1059,7 +1144,7 @@ use support::Scripted;
 
 fn scripted(script: support::Script) -> Scripted {
     Scripted {
-        job: Job::new("reagent", &format!("{TEST_WASM}/echo.wasm"), "{}"),
+        job: guest(&test_wasm("echo"), "{}"),
         script,
         calls: Vec::new(),
     }
@@ -1190,32 +1275,68 @@ async fn the_watch_renews_every_minute_until_its_lease_lapses() {
 // The classifier, through the binary
 // ============================================================================
 
+/// A feature vector case's bytes: its file's, or its `hex`.
+fn case_bytes(case: &Value) -> Vec<u8> {
+    match (case["path"].as_str(), case["hex"].as_str()) {
+        (Some(path), None) => support::bytes(path),
+        (None, Some(hex)) => (0..hex.len())
+            .step_by(2)
+            .map(|at| u8::from_str_radix(&hex[at..at + 2], 16).expect("hex"))
+            .collect(),
+        _ => panic!("a case names a path or hex bytes: {case}"),
+    }
+}
+
+/// The feature vector's sentence `name` for the reagent of `digest`.
+fn sentence(v: &Value, name: &str, digest: &str) -> String {
+    v["sentences"][name]
+        .as_str()
+        .expect("a sentence")
+        .replace("{digest}", digest)
+}
+
 #[test]
 fn a_component_is_refused_for_a_feature_for_invalid_bytes_or_by_the_engines_compile() {
     let v = support::fixture("component_features.json");
-    let sentence = |name: &str, digest: &str| {
-        v["sentences"][name]
-            .as_str()
-            .expect("a sentence")
-            .replace("{digest}", digest)
-    };
-    // Policy-refused: valid only with component-model async.
-    let job = Job::new("reagent", &format!("{HOSTILE}/async_lift.wasm"), "{}");
-    let (_service, _frame, fail) = failed(&job);
-    assert_eq!(
-        fail.expect("a fail")["error"],
-        sentence("component_feature_refused", &job.digest())
-    );
+    let refused: Vec<&str> = cyfr_runner::engine::REFUSED
+        .iter()
+        .map(|(name, _)| *name)
+        .collect();
+    // Policy-refused: valid only with a feature the runner's engine
+    // refuses, each case of the vector's such feature, by its file or its
+    // bytes.
+    let cases: Vec<&Value> = v["cases"]
+        .as_array()
+        .expect("the cases")
+        .iter()
+        .filter(|case| {
+            case["outcome"] == "reagent_feature_refused"
+                && refused.contains(&case["feature"].as_str().unwrap_or(""))
+        })
+        .collect();
+    assert!(cases.len() >= 8, "{cases:?}");
+    for case in cases {
+        let why = case["why"].as_str().expect("a why");
+        let mut job = guest(&test_wasm("echo"), "{}");
+        job.component = case_bytes(case);
+        let (service, _frame, fail) = failed(&job);
+        assert_eq!(
+            fail.expect("a fail")["error"],
+            sentence(&v, "reagent_feature_refused", &job.digest()),
+            "{why}"
+        );
+        assert_eq!(service.ops(), ["attach", "fetch_artifact", "fail"], "{why}");
+    }
     // Invalid: no WebAssembly with any feature.
-    let mut job = Job::new("reagent", &format!("{TEST_WASM}/echo.wasm"), "{}");
+    let mut job = guest(&test_wasm("echo"), "{}");
     job.component = b"not wasm".to_vec();
     let (_service, _frame, fail) = failed(&job);
     assert_eq!(
         fail.expect("a fail")["error"],
-        sentence("component_invalid", &job.digest())
+        sentence(&v, "component_invalid", &job.digest())
     );
     // Admitted, and not compiled: a core module is valid WebAssembly.
-    let job = Job::new("reagent", &format!("{TEST_WASM}/math.wasm"), "{}");
+    let job = guest(&test_wasm("math"), "{}");
     let (_service, _frame, fail) = failed(&job);
     let error = fail.expect("a fail")["error"]
         .as_str()
@@ -1232,13 +1353,39 @@ fn a_component_is_refused_for_a_feature_for_invalid_bytes_or_by_the_engines_comp
 }
 
 #[test]
+fn a_component_using_threads_is_refused_in_prima_s_sentence() {
+    // An atomic instruction and a shared memory, each the threads feature
+    // (`tests/fixtures/component_features.json`), refused as Prima refuses
+    // it at admission.
+    let v = support::fixture("component_features.json");
+    let mut refused = Vec::new();
+    for case in v["cases"].as_array().expect("the cases") {
+        if case["feature"] != "threads" {
+            continue;
+        }
+        let path = case["path"]
+            .as_str()
+            .expect("a threads case names its file");
+        refused.push(path.to_owned());
+        let job = guest(path, "{}");
+        let (_service, frame, fail) = failed(&job);
+        assert_eq!(frame["clean"], true, "{path}");
+        assert_eq!(
+            fail.expect("a fail")["error"],
+            sentence(&v, "reagent_feature_refused", &job.digest()),
+            "{path}"
+        );
+    }
+    assert_eq!(refused.len(), 2, "{refused:?}");
+}
+
+#[test]
 fn every_admitted_case_of_the_feature_vector_compiles_and_runs_in_the_runners_engine() {
-    // Every case the vector admits, each run as a reagent: the engine
-    // refuses no more than Prima admits. A component compiles and
-    // instantiates, and its call returns or traps; a core module is
-    // admitted and is no component to run, and the engine's compile refuses
-    // it in its own words. The cases whose answers are known are checked
-    // for them.
+    // Every case the vector admits, each run: the engine refuses no more
+    // than Prima admits. A component compiles and instantiates, and its
+    // call returns or traps; a core module is admitted and is no component
+    // to run, and the engine's compile refuses it in its own words. The
+    // cases whose answers are known are checked for them.
     let v = support::fixture("component_features.json");
     let mut admitted = Vec::new();
     for case in v["cases"].as_array().expect("the cases") {
@@ -1253,7 +1400,7 @@ fn every_admitted_case_of_the_feature_vector_compiles_and_runs_in_the_runners_en
             .and_then(std::ffi::OsStr::to_str)
             .expect("a file name");
         admitted.push(name.to_owned());
-        let job = Job::new("reagent", path, "{}");
+        let job = guest(path, "{}");
         let (service, frame, fail) = failed(&job);
         assert_eq!(frame["clean"], true, "{name}");
         if !wasmtime::wasmparser::Parser::is_component(&job.component) {
@@ -1269,23 +1416,21 @@ fn every_admitted_case_of_the_feature_vector_compiles_and_runs_in_the_runners_en
         if let Some(fail) = &fail {
             let error = fail["error"].as_str().expect("a sentence");
             assert!(
-                error.starts_with("Component returned invalid JSON output: ")
-                    || error.starts_with("Component call failed for "),
+                error.starts_with("Component call failed for "),
                 "{name} did not run: {error}"
             );
         }
         match name {
             "wide_arithmetic" => {
                 assert!(fail.is_none(), "{fail:?}");
-                let output = &service.calls_of("complete")[0].args["outcome"]["output"];
-                assert_eq!(output, &json!({"carried": true}));
+                assert_eq!(spelled(&service), json!({"carried": true}));
             }
-            // It answers the empty string: the call returned from the guest,
-            // and the runner read its answer.
-            "sync_lift" => assert_eq!(
-                fail.expect("a fail")["error"],
-                "Component returned invalid JSON output: EOF while parsing a value at line 1 column 0"
-            ),
+            // It answers the empty text: the call returned from the guest,
+            // and the runner wrote its answer.
+            "sync_lift" => {
+                assert!(fail.is_none(), "{fail:?}");
+                assert_eq!(output(&service), json!(""));
+            }
             _ => {}
         }
     }
@@ -1297,17 +1442,16 @@ fn every_admitted_case_of_the_feature_vector_compiles_and_runs_in_the_runners_en
 #[test]
 fn a_digest_whose_compile_failed_is_fetched_and_compiled_again_by_its_next_attempt() {
     // math.wasm is admitted and is no component, so its every compile
-    // fails. A compile kept would spare the next attempt its fetch, as
-    // formula.rs's a_second_subtree_for_the_same_athanor_reuses_the_runner_and_its_compile
-    // shows for one that compiled.
+    // fails. A compile kept would spare the next attempt its fetch, as one
+    // that compiled is.
     let mut service = Service::start();
-    let first = Job::new("reagent", &format!("{TEST_WASM}/math.wasm"), "{}");
+    let first = guest(&test_wasm("math"), "{}");
     service.assign(&first, Box::new(standard));
     assert_eq!(
         service.frame(SOON),
         json!({"v": 1, "type": "complete", "execution_id": first.execution_id, "clean": true})
     );
-    let second = first.child("reagent", &format!("{TEST_WASM}/math.wasm"), "{}");
+    let second = first.child(&test_wasm("math"), &compute("{}"));
     first
         .family
         .lock()
@@ -1342,126 +1486,54 @@ fn a_digest_whose_compile_failed_is_fetched_and_compiled_again_by_its_next_attem
     );
 }
 
-#[test]
-fn a_shipped_catalyst_runs_its_describe() {
-    let job = Job::new(
-        "catalyst",
-        "seed/components/catalysts/local/claude/1.4.4/catalyst.wasm",
-        r#"{"operation":"describe","params":{}}"#,
-    );
-    let (service, frame, fail) = failed(&job);
-    assert_eq!(frame["clean"], true);
-    assert!(fail.is_none(), "{fail:?}");
-    let output = &service.calls_of("complete")[0].args["outcome"]["output"];
-    assert_eq!(output["data"]["contracts"], json!(["model/chat@1"]));
-}
-
-/// Prima's component types and those of them that execute
-/// (`Prima.ComponentRef.valid_types/0` and `executable_types/0`), read
-/// where they are defined, the one definition of both.
-fn prima_component_types() -> (Vec<String>, Vec<String>) {
-    let path = "apps/prima/lib/prima/component_ref.ex";
-    let source = String::from_utf8(support::bytes(path)).expect("UTF-8");
-    let between = |from: &str, to: &str| -> String {
-        let start = source
-            .find(from)
-            .unwrap_or_else(|| panic!("{path} no longer has {from:?}: read its rosters again"))
-            + from.len();
-        let length = source[start..].find(to).expect("the roster's end");
-        source[start..start + length].to_owned()
-    };
-    let valid: Vec<String> = between("@valid_types ~w(", ")")
-        .split_whitespace()
-        .map(str::to_owned)
-        .collect();
-    let not_run: Vec<String> = between("def executable_types, do: @valid_types -- [", "]")
-        .split(',')
-        .map(|name| name.trim().trim_matches('"').to_owned())
-        .collect();
-    let executable = valid
-        .iter()
-        .filter(|name| !not_run.contains(name))
-        .cloned()
-        .collect();
-    (valid, executable)
-}
-
-#[test]
-fn each_types_export_is_the_one_its_world_in_wit_exports_by_name_and_version() {
-    use cyfr_runner::engine::Kind;
-    for kind in KINDS {
-        let path = format!("wit/{kind}/world.wit");
-        let world = String::from_utf8(support::bytes(&path)).expect("UTF-8");
-        let package = world
-            .lines()
-            .find_map(|line| line.trim().strip_prefix("package ")?.strip_suffix(';'))
-            .unwrap_or_else(|| panic!("{path} names no package"));
-        let (name, version) = package.split_once('@').expect("a versioned package");
-        let block = world
-            .split_once(&format!("world {kind} {{"))
-            .unwrap_or_else(|| panic!("{path} has no world {kind}"))
-            .1;
-        let block = &block[..block.find('}').expect("the world's end")];
-        let exports: Vec<&str> = block
-            .lines()
-            .filter_map(|line| line.trim().strip_prefix("export ")?.strip_suffix(';'))
-            .collect();
-        assert_eq!(exports.len(), 1, "{path}: {exports:?}");
-        assert_eq!(
-            Kind::named(kind).expect("a kind the runner runs").export(),
-            format!("{name}/{}@{version}", exports[0]),
-            "{path}"
-        );
-    }
-}
-
-#[test]
-fn the_runner_runs_exactly_primas_executable_types_and_closes_any_other_unrunnable() {
-    use cyfr_runner::engine::Kind;
-    let (valid, executable) = prima_component_types();
-    assert_eq!(executable, ["catalyst", "reagent", "formula"]);
-    for name in &valid {
-        assert_eq!(
-            Kind::named(name).is_some(),
-            executable.contains(name),
-            "{name}"
-        );
-    }
-    // A type CYFR's assignment reader admits and no runner runs, and one of
-    // no roster: attached, closed in the runner's sentence, nothing fetched.
-    for kind in ["tincture", "widget"] {
-        assert!(!executable.iter().any(|name| name == kind));
-        let job = Job::new(kind, &format!("{TEST_WASM}/echo.wasm"), "{}");
-        let (service, frame, fail) = failed(&job);
-        assert_eq!(
-            frame,
-            json!({"v": 1, "type": "complete", "execution_id": job.execution_id, "clean": true}),
-            "{kind}"
-        );
-        assert_eq!(
-            fail.expect("a fail")["error"],
-            "Execution error: the assignment could not be run",
-            "{kind}"
-        );
-        assert_eq!(service.ops(), ["attach", "fail"], "{kind}");
-    }
-}
-
 // ============================================================================
 // What a guest can make the runner hold or write
 // ============================================================================
 
 /// The most resident memory a runner (built for its tests) holds while a
-/// guest floods it with events: what it holds running an ordinary
-/// catalyst, and room besides.
+/// guest floods it with events: what it holds running an ordinary reagent,
+/// and room besides.
 const FLOOD_RESIDENT_KIB: u64 = 192 * 1024;
+
+/// A runner that has run the probe once and keeps its compile, so a run of
+/// the probe assigned to it next spends its budget in the probe alone,
+/// none of it fetching or compiling: the first job, whose family the next
+/// joins (`assign_next`).
+fn warmed(service: &mut Service) -> Job {
+    let first = probe("echo", json!({"text": ""}));
+    service.assign(&first, Box::new(standard));
+    assert_eq!(
+        service.frame(SOON),
+        json!({"v": 1, "type": "complete", "execution_id": first.execution_id, "clean": true})
+    );
+    first
+}
+
+/// Assign `next`, a child of `first`'s family, to the runner `first` ran
+/// on: the probe's compile is kept, so its bytes are not fetched again.
+fn assign_next(service: &mut Service, first: &Job, next: &Job) {
+    first.family.lock().expect("the family").push(next.clone());
+    service.send_line(&cyfr_runner::control::encode(&next.assign()).expect("an assign"));
+}
 
 #[test]
 fn a_guest_flooding_its_events_is_paced_and_its_close_follows_its_fail() {
+    // The probe writes forever on a node consenting no request bytes: each
+    // write is refused in its first poll, before any host call, and is one
+    // `storage.call` event.
     let mut service = Service::start();
-    let mut job = Job::new("catalyst", &format!("{HOSTILE}/storage_flood.wasm"), "{}");
+    let first = warmed(&mut service);
+    let mut job = first
+        .child(
+            PROBE,
+            &call(
+                "test:probe/api@0.1.0#repeat",
+                json!({"op": {"write-filled": ["flood.bin", 1]}, "times": 1u64 << 50}),
+            ),
+        )
+        .bound(json!({"max_request_size": 0}));
     job.timeout_ms = 3_000;
-    service.assign(&job, Box::new(standard));
+    assign_next(&mut service, &first, &job);
     let pid = service.pid();
     let mut highest = 0;
     let mut events = 0u64;
@@ -1496,15 +1568,36 @@ fn a_guest_flooding_its_events_is_paced_and_its_close_follows_its_fail() {
         service.calls_of("fail")[0].args["outcome"]["error"],
         "Execution timeout after 3000ms"
     );
+    assert_eq!(
+        service.ops(),
+        ["attach", "fetch_artifact", "complete", "attach", "fail"]
+    );
 }
 
 #[test]
 fn a_guest_causing_one_log_line_after_another_is_logged_once_with_a_count() {
+    // The probe asks forever for a secret by a name carrying a control
+    // byte: each read is refused unreported, and is one line the runner
+    // would log.
     let mut service = Service::start();
-    let mut job = Job::new("catalyst", &format!("{HOSTILE}/vault_log_flood.wasm"), "{}");
+    let first = warmed(&mut service);
+    let mut job = first.child(
+        PROBE,
+        &call(
+            "test:probe/api@0.1.0#repeat",
+            json!({"op": {"secret": "PROBE\nKEY"}, "times": 1u64 << 50}),
+        ),
+    );
     job.timeout_ms = 1_000;
-    service.assign(&job, Box::new(standard));
-    assert_eq!(service.frame(SOON)["type"], "complete");
+    assign_next(&mut service, &first, &job);
+    assert_eq!(
+        service.frame(SOON),
+        json!({"v": 1, "type": "complete", "execution_id": job.execution_id, "clean": false})
+    );
+    assert_eq!(
+        service.calls_of("fail")[0].args["outcome"]["error"],
+        "Execution timeout after 1000ms"
+    );
     service.close_control();
     assert_eq!(service.exit(SOON).code(), Some(0));
     let errors = service.errors();
@@ -1513,8 +1606,12 @@ fn a_guest_causing_one_log_line_after_another_is_logged_once_with_a_count() {
         .filter(|line| line.contains("no field name"))
         .collect();
     assert_eq!(named.len(), 2, "{errors}");
-    assert!(
-        named[0].contains("asked its vault for a name that is no field name"),
+    assert_eq!(
+        named[0],
+        format!(
+            "cyfr-runner: {} asked for a secret by a name that is no field name",
+            job.reference
+        ),
         "{errors}"
     );
     assert!(
@@ -1523,6 +1620,10 @@ fn a_guest_causing_one_log_line_after_another_is_logged_once_with_a_count() {
             job.execution_id
         )) && named[1].ends_with(" more times"),
         "{errors}"
+    );
+    assert_eq!(
+        service.ops(),
+        ["attach", "fetch_artifact", "complete", "attach", "fail"]
     );
     assert!(errors.len() < 4096, "{} bytes of log", errors.len());
 }
@@ -1537,7 +1638,7 @@ fn a_budget_ends_its_attempt_whatever_the_compile_thread_is_doing() {
     // runs on the runner's own thread, so the budget ends the run on time
     // and the runner is not reused.
     let mut service = Service::start();
-    let mut job = Job::new("reagent", &format!("{HOSTILE}/slow_validate.wasm"), "{}");
+    let mut job = guest(&hostile("slow_validate"), "{}");
     job.timeout_ms = 300;
     let started = std::time::Instant::now();
     service.assign(&job, Box::new(standard));
@@ -1567,7 +1668,7 @@ fn a_node_consenting_no_memory_runs_nothing_and_fetches_nothing() {
         .iter()
         .find(|case| case["limits"]["max_memory_bytes"] == 0)
         .expect("a case consenting no memory");
-    let mut job = Job::new("reagent", &format!("{TEST_WASM}/echo.wasm"), "{}");
+    let mut job = guest(&test_wasm("echo"), "{}");
     job.authority = zero["authority"].clone();
     let (service, frame, fail) = failed(&job);
     assert_eq!(frame["type"], "complete");
@@ -1578,34 +1679,18 @@ fn a_node_consenting_no_memory_runs_nothing_and_fetches_nothing() {
     );
 }
 
-#[test]
-fn sockets_are_refused_to_every_guest() {
-    for kind in KINDS {
-        let job = Job::new(kind, &format!("{HOSTILE}/socket_probe.wasm"), "{}");
-        let (service, frame, fail) = failed(&job);
-        assert_eq!(frame["clean"], true, "{kind}");
-        assert!(fail.is_none(), "{kind}: {fail:?}");
-        let output = &service.calls_of("complete")[0].args["outcome"]["output"];
-        // "01" is wasi:sockets/network's access-denied.
-        assert_eq!(output, &json!({"tcp": "01", "udp": "01"}), "{kind}");
-    }
-}
-
 // ============================================================================
 // What a guest can reach
 // ============================================================================
 
-const KINDS: [&str; 3] = ["reagent", "catalyst", "formula"];
-
-/// The engine's refusal of an import no linker of the run's type defines:
-/// the import, and the first of its exports it looked for and found
-/// missing.
-fn unlinked(import: &str, export: &str, missing: &str) -> String {
-    format!(
-        "Component instantiation failed: component imports instance `{import}`, but a matching \
-         implementation was not found in the linker: instance export `{export}` has the wrong \
-         type: {missing} implementation is missing"
-    )
+#[test]
+fn sockets_are_refused_to_every_reagent() {
+    let job = guest(&hostile("socket_probe"), "{}");
+    let (service, frame, fail) = failed(&job);
+    assert_eq!(frame["clean"], true);
+    assert!(fail.is_none(), "{fail:?}");
+    // "01" is wasi:sockets/network's access-denied.
+    assert_eq!(spelled(&service), json!({"tcp": "01", "udp": "01"}));
 }
 
 #[test]
@@ -1617,98 +1702,44 @@ fn a_guest_reads_no_input_arguments_or_environment_and_its_writes_reach_no_chann
     // attempt's close, and the runner's environment holds its RUNTIME_
     // variables. The same probe reads and writes what a context holds
     // (engine.rs's the_cli_probe_reads_and_writes_what_its_context_holds).
-    for kind in KINDS {
-        let mut service = Service::start();
-        let mut job = Job::new(kind, &format!("{HOSTILE}/cli_probe.wasm"), "{}");
-        job.input = json!({"v": 1, "type": "complete", "execution_id": job.execution_id,
-                           "clean": false, "forged": true})
-        .to_string()
-        .into_bytes();
-        service.assign(&job, Box::new(standard));
-        assert_eq!(
-            service.frame(SOON),
-            json!({"v": 1, "type": "complete", "execution_id": job.execution_id, "clean": true}),
-            "{kind}"
-        );
-        let output = &service.calls_of("complete")[0].args["outcome"]["output"];
-        assert_eq!(
-            output,
-            &json!({"stdin": "closed", "stdout": "ok", "stderr": "ok", "args": 0, "env": 0}),
-            "{kind}"
-        );
-        service.close_control();
-        assert_eq!(service.exit(SOON).code(), Some(0), "{kind}");
-        let rest = service.rest(SOON);
-        assert!(
-            rest.iter().all(|line| line.get("forged").is_none()),
-            "{kind}: {rest:?}"
-        );
-        assert!(
-            !service.errors().contains("forged"),
-            "{kind}: {}",
-            service.errors()
-        );
-    }
+    let mut service = Service::start();
+    let mut job = guest(&hostile("cli_probe"), "");
+    let forged = json!({"v": 1, "type": "complete", "execution_id": job.execution_id,
+                        "clean": false, "forged": true});
+    job.input = compute(&forged.to_string()).into_bytes();
+    service.assign(&job, Box::new(standard));
+    assert_eq!(
+        service.frame(SOON),
+        json!({"v": 1, "type": "complete", "execution_id": job.execution_id, "clean": true})
+    );
+    assert_eq!(
+        spelled(&service),
+        json!({"stdin": "closed", "stdout": "ok", "stderr": "ok", "args": 0, "env": 0})
+    );
+    service.close_control();
+    assert_eq!(service.exit(SOON).code(), Some(0));
+    let rest = service.rest(SOON);
+    assert!(
+        rest.iter().all(|line| line.get("forged").is_none()),
+        "{rest:?}"
+    );
+    assert!(!service.errors().contains("forged"), "{}", service.errors());
 }
 
 #[test]
-fn a_guest_importing_wasis_own_http_is_refused_at_instantiation_whatever_its_type() {
-    for kind in KINDS {
-        let job = Job::new(kind, &format!("{HOSTILE}/http_probe.wasm"), "{}");
-        let (service, frame, fail) = failed(&job);
-        assert_eq!(frame["clean"], true, "{kind}");
-        assert_eq!(
-            fail.expect("a fail")["error"],
-            unlinked("wasi:http/types@0.2.0", "outgoing-request", "resource"),
-            "{kind}"
-        );
-        assert_eq!(
-            service.ops(),
-            ["attach", "fetch_artifact", "fail"],
-            "{kind}"
-        );
-    }
-}
-
-#[test]
-fn a_reagent_or_a_formula_importing_cyfrs_http_or_question_is_refused_and_nothing_is_asked() {
-    // Each guest is a catalyst, whose linker has the import: requests.rs
-    // runs fetch_twice and stream_once as one, and CYFR's question tests
-    // the question probe. Neither other type's linker has it.
-    let question = format!("{TEST_WASM}/question_probe/question_probe.wasm");
-    for kind in ["reagent", "formula"] {
-        for (guest, import, export) in [
-            (
-                format!("{HOSTILE}/fetch_twice.wasm"),
-                "cyfr:http/fetch@0.1.0",
-                "request",
-            ),
-            (
-                format!("{HOSTILE}/stream_once.wasm"),
-                "cyfr:http/streaming@0.1.0",
-                "request",
-            ),
-            (question.clone(), "cyfr:question/ask@0.1.0", "ask"),
-        ] {
-            let job = Job::new(
-                kind,
-                &guest,
-                r#"{"operation":"run","params":{"statements":["DROP TABLE users"]}}"#,
-            );
-            let (service, frame, fail) = failed(&job);
-            assert_eq!(frame["clean"], true, "{kind} {guest}");
-            assert_eq!(
-                fail.expect("a fail")["error"],
-                unlinked(import, export, "function"),
-                "{kind} {guest}"
-            );
-            assert_eq!(
-                service.ops(),
-                ["attach", "fetch_artifact", "fail"],
-                "{kind} {guest}"
-            );
-        }
-    }
+fn a_reagent_importing_wasis_own_http_is_refused_at_instantiation() {
+    let job = guest(&hostile("http_probe"), "{}");
+    let (service, frame, fail) = failed(&job);
+    assert_eq!(frame["clean"], true);
+    // The engine's refusal of an import no linker defines: the import, and
+    // the first of its exports it looked for and found missing.
+    assert_eq!(
+        fail.expect("a fail")["error"],
+        "Component instantiation failed: component imports instance `wasi:http/types@0.2.0`, \
+         but a matching implementation was not found in the linker: instance export \
+         `outgoing-request` has the wrong type: resource implementation is missing"
+    );
+    assert_eq!(service.ops(), ["attach", "fetch_artifact", "fail"]);
 }
 
 // ============================================================================
@@ -1813,7 +1844,7 @@ fn every_environment_the_vectors_refuse_ends_the_binary_before_it_reads_or_write
             .stderr(std::process::Stdio::piped())
             .spawn()
             .expect("the runner runs");
-        let job = Job::new("reagent", &format!("{TEST_WASM}/echo.wasm"), "{}");
+        let job = guest(&test_wasm("echo"), "{}");
         let line = cyfr_runner::control::encode(&job.assign()).expect("an assign");
         let _ = std::io::Write::write_all(child.stdin.as_mut().expect("its input"), &line);
         let output = child.wait_with_output().expect("the runner ends");
@@ -1831,7 +1862,7 @@ fn every_environment_the_vectors_refuse_ends_the_binary_before_it_reads_or_write
 #[test]
 fn the_runner_adopts_descriptor_3_as_its_control_channel() {
     let mut service = Service::start_on(support::Control::Descriptor3, &[]);
-    let job = Job::new("reagent", &format!("{TEST_WASM}/echo.wasm"), r#"{"a":1}"#);
+    let job = guest(&test_wasm("echo"), r#"{"a":1}"#);
     service.assign(&job, Box::new(standard));
     assert_eq!(service.frame(SOON)["clean"], true);
     service.close_control();
@@ -1839,20 +1870,23 @@ fn the_runner_adopts_descriptor_3_as_its_control_channel() {
 }
 
 #[test]
-fn nothing_of_the_token_or_the_keys_is_left_in_the_runners_memory_after_its_close() {
+fn nothing_of_the_token_the_keys_the_input_or_an_unread_secret_is_left_in_the_runners_memory() {
+    // P6's heap scan, after the attempt's close.
     let mut service = Service::start_on(support::Control::Descriptor3, &[]);
-    // The input carries what a guest might fetch with, past the first 16
-    // bytes of the text it is written to, which an allocator overwrites
-    // once that text is freed.
+    // The input carries what a reagent might fetch with, in a string
+    // argument past the first 32 bytes of the text it is written to, which
+    // an allocator overwrites once that text is freed. The probe takes the
+    // op and never makes it: whatever holds the text after the close is
+    // the runner's own.
     let input = "INPUTNEEDLEsk-live-0123456789abcdef";
-    let job = Job::new(
-        "catalyst",
-        &format!("{HOSTILE}/vault_probe.wasm"),
-        &json!({"a_padding": "0123456789abcdef0123456789abcdef", "note": input}).to_string(),
+    let job = probe(
+        "repeat",
+        json!({"op": {"exists": format!("0123456789abcdef0123456789abcdef{input}")},
+               "times": 0}),
     );
-    // A vault field attach answers that the guest never reads: the runner
+    // A secret attach answers that the reagent never reads: the runner
     // holds it in the run's fields, cleared before the store goes. Looked
-    // for past its first 16 bytes too. A value the guest reads crosses to
+    // for past its first 16 bytes too. A value a reagent reads crosses to
     // it as the plain `String` the generated binding takes, which this
     // scan neither holds the runner to nor looks for (`imports/mod.rs`).
     let unread = "vault-value-head-VAULTNEEDLEsk-live-fedcba9876543210";
@@ -1872,9 +1906,8 @@ fn nothing_of_the_token_or_the_keys_is_left_in_the_runners_memory_after_its_clos
         }),
     );
     assert_eq!(service.frame(SOON)["clean"], true);
-    // The guest was handed the value: it read the field it was granted.
-    let output = &service.calls_of("complete")[0].args["outcome"]["output"];
-    assert_eq!(output, &json!({"status": 200, "data": {"read": "OEEE"}}));
+    assert_eq!(output(&service), json!(0));
+    assert_eq!(service.ops(), ["attach", "fetch_artifact", "complete"]);
     let call_hex = cyfr_runner::wire::hex(&job.call_key);
     let seal_hex = cyfr_runner::wire::hex(&job.seal_key);
     let needles: [&[u8]; 8] = [
@@ -1891,10 +1924,15 @@ fn nothing_of_the_token_or_the_keys_is_left_in_the_runners_memory_after_its_clos
     // The scan finds what is there: the runner's own id.
     assert!(found[0] > 0, "the scan read the runner's memory: {found:?}");
     assert_eq!(
-        &found[1..],
-        &[0, 0, 0, 0, 0, 0, 0],
-        "token, keys' hex, keys' bytes, input, unread vault value"
+        (&found[1..6], found[7]),
+        (&[0, 0, 0, 0, 0][..], 0),
+        "token, keys' hex, keys' bytes, unread secret"
     );
+    // The input's string argument: the call document and the runner's own
+    // values built from it are wiped; the one copy left is Wasmtime's own,
+    // which it makes of the values at the call and frees unwiped, the
+    // limit `crate::imports` documents beside a lowered vault value's.
+    assert_eq!(found[6], 1, "the input's string, Wasmtime's copy alone");
 }
 
 // ============================================================================
@@ -1931,7 +1969,7 @@ fn a_partial_control_line_of_exactly_the_bound_waits_for_its_newline_and_one_byt
     let mut service = Service::start();
     service.send_line(&vec![b'x'; bound]);
     service.send_line(b"\n");
-    let job = Job::new("reagent", &format!("{TEST_WASM}/echo.wasm"), "{}");
+    let job = guest(&test_wasm("echo"), "{}");
     service.assign(&job, Box::new(standard));
     assert_eq!(service.frame(SOON)["clean"], true);
     service.close_control();
@@ -2000,7 +2038,7 @@ async fn a_complete_the_control_channel_does_not_take_ends_the_runner_unsent() {
     std::fs::create_dir_all(&dir).expect("a test folder");
     let socket = dir.join("relay.sock");
     let listener = std::os::unix::net::UnixListener::bind(&socket).expect("the relay socket");
-    let job = Job::new("reagent", &format!("{TEST_WASM}/echo.wasm"), "{}");
+    let job = guest(&test_wasm("echo"), "{}");
     let calls = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     let (served, recorded) = (job.clone(), calls.clone());
     std::thread::spawn(move || {

@@ -279,7 +279,7 @@ defmodule PrismWeb.ApiKeysLive do
 
           <div>
             <label class="block text-xs text-gray-500 uppercase mb-1">Only these tools</label>
-            <.input name="tools" value={@key_tools} placeholder="c:local.my-tool, c:local.other" />
+            <.input name="tools" value={@key_tools} placeholder="r:local.my-tool, r:local.other" />
             <p class="mt-1 text-xs text-gray-500">
               Leave empty and the key runs any tool you granted.
             </p>

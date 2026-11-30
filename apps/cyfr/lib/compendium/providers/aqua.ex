@@ -26,13 +26,13 @@ defmodule Compendium.Providers.Aqua do
   # What a save of a proposed new scroll names it made against.
   @against_none "none"
 
-  # Find the repository root by mix.exs and component-guide.md for compile-time
+  # Find the repository root by mix.exs and reagent-guide.md for compile-time
   # document embedding. Fail compilation if the root cannot be found.
   # arca:bypass-ok=C — compile-time repo-root discovery.
   project_root_walk =
     Enum.reduce_while(1..10, Path.expand(__DIR__), fn _, dir ->
       if File.exists?(Path.join(dir, "mix.exs")) and
-           File.exists?(Path.join(dir, "component-guide.md")) do
+           File.exists?(Path.join(dir, "reagent-guide.md")) do
         {:halt, {:found, dir}}
       else
         {:cont, Path.expand(Path.join(dir, ".."))}
@@ -45,16 +45,16 @@ defmodule Compendium.Providers.Aqua do
 
                    _walked_off ->
                      raise "Compendium.Providers.Aqua: no repo root with " <>
-                             "component-guide.md found above #{Path.expand(__DIR__)} — " <>
+                             "reagent-guide.md found above #{Path.expand(__DIR__)} — " <>
                              "are the guide files present in the build context?"
                  end)
 
   # Documentation guides (arca:bypass-ok=C — compile-time embed; runtime never reads).
-  @external_resource Path.join(@project_root, "component-guide.md")
+  @external_resource Path.join(@project_root, "reagent-guide.md")
   @external_resource Path.join(@project_root, "tincture-guide.md")
   @external_resource Path.join(@project_root, "integration-guide.md")
   # arca:bypass-ok=C — compile-time embed; runtime never reads these files.
-  @component_guide File.read!(Path.join(@project_root, "component-guide.md"))
+  @reagent_guide File.read!(Path.join(@project_root, "reagent-guide.md"))
   @tincture_guide File.read!(Path.join(@project_root, "tincture-guide.md"))
   @integration_guide File.read!(Path.join(@project_root, "integration-guide.md"))
 
@@ -100,7 +100,7 @@ defmodule Compendium.Providers.Aqua do
           [
             Arg.new("detail", :boolean,
               description:
-                "For list: include each agent's full fields (model, catalyst_ref, program, options, avoid, tools, disabled, and the soul's prompt as content) — one call instead of a get per agent"
+                "For list: include each agent's full fields (model, brain_ref, program, options, avoid, tools, disabled, and the soul's prompt as content) — one call instead of a get per agent"
             ),
             Arg.new("include_disabled", :boolean,
               description:
@@ -141,12 +141,13 @@ defmodule Compendium.Providers.Aqua do
               description:
                 "What a crew member is good at, which the soul reads when it hands a job (create/update), or the one line a scroll's index shows (skill_create/skill_update)"
             ),
-            Arg.new("catalyst_ref", :string,
-              description: "Versionless catalyst reference (for create/update actions)"
+            Arg.new("brain_ref", :string,
+              description:
+                "The reagent this agent's brain runs on, at its name, like r:local.openrouter (for create/update actions)"
             ),
             Arg.new("program", :string,
               description:
-                "The name of the program on the Programs page this agent's brain runs in, a driven program with a kept folder, in place of catalyst_ref; a name the athanor has no program of yet is kept, and the agent's card offers to install it (for create/update actions)"
+                "The name of the program on the Programs page this agent's brain runs in, a driven program with a kept folder, in place of brain_ref; a name the athanor has no program of yet is kept, and the agent's card offers to install it (for create/update actions)"
             ),
             Arg.new("model", :string,
               description: "Model identifier (for create/update actions)"
@@ -163,7 +164,7 @@ defmodule Compendium.Providers.Aqua do
           kind: :write,
           planes: [:external],
           consent: :interactive,
-          permission: :component_manage
+          permission: :entry_manage
         ),
         Operation.new(
           "aqua",
@@ -184,14 +185,15 @@ defmodule Compendium.Providers.Aqua do
               description:
                 "What a crew member is good at, which the soul reads when it hands a job (create/update), or the one line a scroll's index shows (skill_create/skill_update)"
             ),
-            Arg.new("catalyst_ref", :string,
+            Arg.new("brain_ref", :string,
               nullable: true,
-              description: "Versionless catalyst reference (for create/update actions)"
+              description:
+                "The reagent this agent's brain runs on, at its name, like r:local.openrouter (for create/update actions)"
             ),
             Arg.new("program", :string,
               nullable: true,
               description:
-                "The name of the program on the Programs page this agent's brain runs in, a driven program with a kept folder, in place of catalyst_ref; a name the athanor has no program of yet is kept, and the agent's card offers to install it (for create/update actions)"
+                "The name of the program on the Programs page this agent's brain runs in, a driven program with a kept folder, in place of brain_ref; a name the athanor has no program of yet is kept, and the agent's card offers to install it (for create/update actions)"
             ),
             Arg.new("model", :string,
               nullable: true,
@@ -247,7 +249,7 @@ defmodule Compendium.Providers.Aqua do
           kind: :write,
           planes: [:external],
           consent: :interactive,
-          permission: :component_manage
+          permission: :entry_manage
         ),
         Operation.new(
           "aqua",
@@ -263,7 +265,7 @@ defmodule Compendium.Providers.Aqua do
           kind: :destructive,
           planes: [:external],
           consent: :interactive,
-          permission: :component_manage
+          permission: :entry_manage
         ),
         Operation.new(
           "aqua",
@@ -282,7 +284,7 @@ defmodule Compendium.Providers.Aqua do
           kind: :destructive,
           planes: [:external],
           consent: :interactive,
-          permission: :component_manage
+          permission: :entry_manage
         ),
         Operation.new("aqua", "status", "Where each of Aqua's files came from", [],
           kind: :read,
@@ -345,7 +347,7 @@ defmodule Compendium.Providers.Aqua do
           kind: :write,
           planes: [:external, :in_chain],
           consent: :interactive,
-          permission: :component_manage
+          permission: :entry_manage
         ),
         Operation.new(
           "aqua",
@@ -374,7 +376,7 @@ defmodule Compendium.Providers.Aqua do
           kind: :write,
           planes: [:external, :in_chain],
           consent: :interactive,
-          permission: :component_manage
+          permission: :entry_manage
         ),
         Operation.new(
           "aqua",
@@ -406,7 +408,7 @@ defmodule Compendium.Providers.Aqua do
           kind: :write,
           planes: [:external, :in_chain],
           consent: :interactive,
-          permission: :component_manage
+          permission: :entry_manage
         ),
         Operation.new(
           "aqua",
@@ -422,7 +424,7 @@ defmodule Compendium.Providers.Aqua do
           kind: :destructive,
           planes: [:external],
           consent: :interactive,
-          permission: :component_manage
+          permission: :entry_manage
         ),
         # A turn's wait for a time, held as long as it takes
         # (`Prima.Operation`'s `waits`): no effect, so a post answers it
@@ -458,10 +460,10 @@ defmodule Compendium.Providers.Aqua do
 
     doc_guides = [
       %{
-        name: "component-guide",
-        title: "Component Guide",
+        name: "reagent-guide",
+        title: "Reagent Guide",
         type: "doc",
-        description: "Building WASM components (catalysts, reagents, formulas) for CYFR"
+        description: "Building reagents, the WebAssembly programs CYFR runs, for CYFR"
       },
       %{
         name: "tincture-guide",
@@ -510,7 +512,7 @@ defmodule Compendium.Providers.Aqua do
             base
             |> Map.merge(%{
               model: agent.model,
-              catalyst_ref: agent.catalyst_ref,
+              brain_ref: agent.brain_ref,
               program: agent.program,
               options: agent.options,
               avoid: agent.avoid,
@@ -542,10 +544,10 @@ defmodule Compendium.Providers.Aqua do
   # --- get ---
 
   def handle(_ctx, %{"action" => "get", "name" => name})
-      when name in ["component-guide", "tincture-guide", "integration-guide"] do
+      when name in ["reagent-guide", "tincture-guide", "integration-guide"] do
     content =
       case name do
-        "component-guide" -> @component_guide
+        "reagent-guide" -> @reagent_guide
         "tincture-guide" -> @tincture_guide
         "integration-guide" -> @integration_guide
       end
@@ -575,7 +577,7 @@ defmodule Compendium.Providers.Aqua do
          description: agent.description,
          avoid: agent.avoid,
          tools: agent.tools,
-         catalyst_ref: agent.catalyst_ref,
+         brain_ref: agent.brain_ref,
          program: agent.program,
          model: agent.model,
          options: agent.options,
@@ -607,7 +609,7 @@ defmodule Compendium.Providers.Aqua do
          :ok <- no_crew_tools(name, args),
          :ok <- no_crew_prompt(name, args),
          :ok <- validate_options(args["options"]),
-         :ok <- one_brain(%{catalyst_ref: args["catalyst_ref"], program: args["program"]}) do
+         :ok <- one_brain(%{brain_ref: args["brain_ref"], program: args["program"]}) do
       create_member(ctx, name, args)
     end
   end
@@ -1267,7 +1269,7 @@ defmodule Compendium.Providers.Aqua do
       description: Map.get(args, "description", ""),
       avoid: Map.get(args, "avoid", ""),
       disabled: false,
-      catalyst_ref: args["catalyst_ref"],
+      brain_ref: args["brain_ref"],
       program: args["program"],
       model: args["model"],
       options: args["options"] || %{},
@@ -1354,7 +1356,7 @@ defmodule Compendium.Providers.Aqua do
     |> maybe_update(args, "description", :description, "")
     |> maybe_update(args, "avoid", :avoid, "")
     |> maybe_update(args, "tools", :tools, [])
-    |> maybe_update(args, "catalyst_ref", :catalyst_ref, nil)
+    |> maybe_update(args, "brain_ref", :brain_ref, nil)
     |> maybe_update(args, "program", :program, nil)
     |> maybe_update(args, "model", :model, nil)
     |> maybe_update(args, "options", :options, %{})
@@ -1625,7 +1627,7 @@ defmodule Compendium.Providers.Aqua do
   # own (`Compendium.AquaAgent`): a write that gives it one is refused,
   # never dropped, with where the brain is set instead. A crew member
   # names no member.
-  @seat_brain_args ~w(catalyst_ref program model options options_patch)
+  @seat_brain_args ~w(brain_ref program model options options_patch)
 
   defp no_seat_brain(name, args) do
     cond do
@@ -1655,7 +1657,7 @@ defmodule Compendium.Providers.Aqua do
   defp validate_member(_name, _args), do: :ok
 
   # An agent names its brain once (`Compendium.AquaAgent.check_brain/1`):
-  # a write that would name both a catalyst and a program is refused here,
+  # a write that would name both a reagent and a program is refused here,
   # never landed as a file that would not parse back. On update it is the
   # agent the write makes that is judged, the fields the call leaves out
   # read from the file as it is.
@@ -1664,11 +1666,11 @@ defmodule Compendium.Providers.Aqua do
       :ok ->
         :ok
 
-      {:error, :catalyst_and_program} ->
+      {:error, :reagent_and_program} ->
         {:error,
          {:invalid_argument,
-          "An agent's brain is a catalyst or a program, never both — " <>
-            "give catalyst_ref or program, and clear the other"}}
+          "An agent's brain is a reagent or a program, never both — " <>
+            "give brain_ref or program, and clear the other"}}
     end
   end
 

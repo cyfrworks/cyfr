@@ -57,12 +57,11 @@ defmodule Arca.ComponentStorage do
         }
 
   @doc """
-  Get an entry by name and version, with optional publisher and kind filters.
+  Get an entry of `kind` by name and version, of `publisher` when one is
+  given (nil for any publisher).
 
   Returns `{:ok, row}` or `{:error, :not_found}`.
   """
-  def get_component(actor, name, version, publisher \\ nil, kind \\ nil)
-
   def get_component(
         %Prima.Actor{athanor_id: athanor_id} = actor,
         name,
@@ -71,9 +70,9 @@ defmodule Arca.ComponentStorage do
         kind
       )
       when is_binary(athanor_id) and athanor_id != "" and is_binary(name) and is_binary(version) do
-    # `limit: 1` over a filter that may match two rows (the same
-    # name:version can exist as a reagent and a tincture) — the order_by
-    # keeps the pick deterministic on every adapter.
+    # `limit: 1` over a filter that may match two rows (one kind's
+    # name:version under two publishers, when no publisher is given) — the
+    # order_by keeps the pick deterministic on every adapter.
     query =
       from(c in Component,
         where: c.name == ^name and c.version == ^version,
@@ -83,8 +82,7 @@ defmodule Arca.ComponentStorage do
       |> where_tenant(actor)
 
     query = if publisher, do: from(c in query, where: c.publisher == ^publisher), else: query
-
-    query = if kind, do: from(c in query, where: c.kind == ^kind), else: query
+    query = from(c in query, where: c.kind == ^kind)
 
     rescuing_db("get_component", fn ->
       case Arca.Repo.one(query) do
@@ -398,13 +396,11 @@ defmodule Arca.ComponentStorage do
   end
 
   @doc """
-  Delete an entry by name and version, with optional publisher and kind
-  filters, in one transaction with the standing answers of each entry
-  whose last installed release of its kind it removes
-  (`Arca.Questions.delete_component!/4`).
+  Delete an entry of `kind` by name and version, of `publisher` when one
+  is given (nil for any publisher), in one transaction with the standing
+  answers of each entry whose last installed release of its kind it
+  removes (`Arca.Questions.delete_component!/4`).
   """
-  def delete_component(actor, name, version, publisher \\ nil, kind \\ nil)
-
   def delete_component(
         %Prima.Actor{athanor_id: athanor_id} = actor,
         name,
@@ -418,7 +414,7 @@ defmodule Arca.ComponentStorage do
       |> where_tenant(actor)
 
     query = if publisher, do: from(c in query, where: c.publisher == ^publisher), else: query
-    query = if kind, do: from(c in query, where: c.kind == ^kind), else: query
+    query = from(c in query, where: c.kind == ^kind)
 
     rescuing_db("delete_component", fn ->
       {:ok, :ok} =
@@ -614,10 +610,9 @@ defmodule Arca.ComponentStorage do
   def list_components(%Prima.Actor{}, _opts), do: {:error, :no_athanor}
 
   @doc """
-  Check if an entry exists by name and version, with optional publisher and kind filters.
+  Check if an entry of `kind` exists by name and version, of `publisher`
+  when one is given (nil for any publisher).
   """
-  def exists?(actor, name, version, publisher \\ nil, kind \\ nil)
-
   def exists?(
         %Prima.Actor{athanor_id: athanor_id} = actor,
         name,

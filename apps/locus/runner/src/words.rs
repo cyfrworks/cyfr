@@ -10,7 +10,7 @@
 //! `tests/fixtures/component_features.json` by the engine's test.
 
 use crate::host::MAX_BODY_BYTES;
-use crate::wire::{MAX_DEPTH, MAX_OUTPUT_DEPTH};
+use crate::wire::MAX_DEPTH;
 
 /// An attempt whose lease CYFR no longer holds for it.
 pub const LEASE_LOST: &str = "Execution lease lost: the row is no longer this attempt's to finish";
@@ -34,6 +34,11 @@ pub const CANCELLED: &str = "Execution cancelled before it completed";
 /// What a waiter is answered of an attempt left open, or of a child the
 /// runner could not run to its close.
 pub const ENDED: &str = "Execution attempt ended before it closed";
+
+/// What a waiter is answered of an attempt whose row another's write
+/// ended before its close was recorded: a cancel, a lapse or its parent's
+/// close.
+pub const ENDED_ELSEWHERE: &str = "Execution attempt was ended by CYFR before its close";
 
 /// The uncertain end of a call never asked again.
 pub const UNCERTAIN: &str = "The call's answer was lost and its effect is unknown";
@@ -79,22 +84,12 @@ pub fn out_of_memory(sentence: &str, limit: u64) -> String {
     )
 }
 
-/// A guest's output that is no JSON value as Prima reads one.
-pub const OUTPUT_NOT_JSON: &str = "Component returned invalid JSON output";
-
 /// A guest's output whose complete would be past the host's bound on a
 /// call's body.
 pub fn output_too_large() -> String {
     format!(
         "Component returned output too large to record: its close is past the {MAX_BODY_BYTES} \
          bytes a host call carries, about 768 KiB of JSON"
-    )
-}
-
-/// A guest's output nested past the depth it is read to.
-pub fn output_too_deep() -> String {
-    format!(
-        "Component returned invalid JSON output: it is nested deeper than {MAX_OUTPUT_DEPTH} levels"
     )
 }
 
@@ -110,43 +105,100 @@ pub fn request_too_deep() -> String {
 }
 
 // ============================================================================
-// A guest's requests (`cyfr:http/fetch`, `cyfr:http/streaming`)
+// The run's host budget (`crate::budget`)
+// ============================================================================
+//
+// The kinds of CYFR's refusals the runner makes itself. A guest reads a
+// refusal's kind, and a person its sentence.
+
+/// A post refused a permit.
+pub const POSTS_KIND: &str = "posts_in_flight";
+/// A post refused its room.
+pub const ROOM_KIND: &str = "host_budget";
+/// An argument past its room.
+pub const TOO_LARGE_KIND: &str = "request_too_large";
+/// An argument that does not read.
+pub const INVALID_KIND: &str = "invalid_request";
+/// A sleep while another is pending.
+pub const SLEEP_KIND: &str = "sleep_pending";
+/// CYFR's storage, unable to answer.
+pub const STORAGE_KIND: &str = "storage_error";
+/// CYFR's credential store, unable to answer.
+pub const CREDENTIALS_KIND: &str = "credentials_unavailable";
+/// A host call CYFR did not answer as one.
+pub const DISPATCH_KIND: &str = "dispatch_error";
+/// A child whose run broke.
+pub const CHILD_KIND: &str = "child_failed";
+/// A call that needs a setup of the person's first.
+pub const SETUP_KIND: &str = "setup_required";
+
+/// A post past the run's `most` posts in flight.
+pub fn posts_in_flight(most: usize) -> String {
+    format!("The call was not made: the run has {most} calls in flight, the most it may")
+}
+
+/// A fetch past the run's `most` fetches in flight.
+pub fn fetches_in_flight(most: usize) -> String {
+    format!("The request was not sent: the run has {most} requests in flight, the most it may")
+}
+
+/// An argument that does not fit the run's host budget beside what its
+/// calls in flight hold.
+pub const ARGUMENT_NO_ROOM: &str =
+    "The call was not made: its arguments do not fit beside what the run's calls in flight hold";
+
+/// An answer's room that will not come.
+pub const ANSWER_NO_ROOM: &str = "The call was not made: the room its answer needs will not come while the run's calls hold theirs";
+
+/// A call's arguments past the run's host budget.
+pub fn arguments_past_budget() -> String {
+    "Execution error: the function's arguments do not fit the run's host budget".to_owned()
+}
+
+/// A function the reagent does not export.
+pub fn no_function(name: &str) -> String {
+    format!("Execution error: the reagent exports no function {name}")
+}
+
+/// A trap at a crossing past the run's hostcall fuel.
+pub fn crossing_past_fuel(sentence: &str, fuel: u64) -> String {
+    format!(
+        "{sentence}. A value crossing from the reagent to CYFR was past the {fuel} bytes one \
+         crossing may take"
+    )
+}
+
+/// A sleep while another of the run's is pending.
+pub const SLEEP_PENDING: &str = "A sleep is pending: a run has one sleep at a time";
+
+// ============================================================================
+// A reagent's imports
 // ============================================================================
 //
 // A sentence names the host the guest asked for, never its URL, whose path
 // and query can carry a credential; nor a header's value.
 
-/// A request past its envelope bound, or past the consented size when the
-/// worker service's check refused it.
+/// A request past its node's `max_request_size`, or the relay's bound, or
+/// the worker service's check.
 pub const REQUEST_TOO_LARGE: &str =
     "Request exceeds the consented max_request_size for this component.";
 
-/// A request that is no JSON.
-pub const REQUEST_NOT_JSON: &str = "Invalid JSON request";
+/// A request's head past the relay's bounds.
+pub const URL_TOO_LONG: &str = "Request refused: its URL is longer than 8192 bytes";
+pub const TOO_MANY_HEADERS: &str = "Request refused: it has more than 128 headers";
+pub const HEADER_TOO_LONG: &str =
+    "Request refused: a header's name is longer than 256 bytes or its value longer than 8192";
 
 /// A request that does not read as one.
-pub const MALFORMED_REQUEST: &str = "Malformed HTTP request.";
-pub const NO_METHOD_OR_URL: &str = "Invalid request: must include 'method' and 'url'";
 pub const NO_HOSTNAME: &str = "Invalid URL: missing hostname";
 pub const URL_CREDENTIALS: &str = "Invalid URL: URL credentials are refused";
 pub const BAD_URL: &str = "Invalid URL";
-pub const BODY_AND_MULTIPART: &str = "Request cannot have both 'body' and 'multipart'";
-pub const BAD_BODY: &str = "Invalid body: a string, or null for none";
-pub const BAD_HEADERS: &str =
-    "Invalid headers: an object of names to values, or an array of [name, value] pairs";
-pub const BAD_CONNECTION: &str = "Invalid connection: the name of a need, as a string";
-pub const BAD_BODY_BASE64: &str = "Invalid base64 in request body";
-pub const MULTIPART_PART: &str = "Multipart part must include 'name' and either 'data' or 'value'";
-pub const STREAM_MULTIPART: &str = "Streaming requests do not support 'multipart'";
-/// A stream's request of no shape a request takes: its method or URL no
-/// text.
-pub const STREAM_UNSERVED: &str = "The streaming request could not be served.";
+pub const BAD_HEADERS: &str = "Invalid headers: a header's name is empty";
 pub const UNSENDABLE: &str = "The request cannot be sent: its path or headers are malformed";
 
-/// A multipart part whose data is no base64, by the part's name.
-pub fn bad_part_base64(name: &str) -> String {
-    format!("Invalid base64 in multipart part '{name}'")
-}
+/// An attached request whose call to CYFR would be past a host call's bound.
+pub const ATTACHED_TOO_LARGE: &str =
+    "Request refused: a request that names a connection carries at most one host call's body";
 
 /// An attached request carrying a credential header of its own
 /// (`Prima.Refusal`'s `credential_header_refused`).
@@ -169,9 +221,6 @@ pub fn requests_in_flight(most: usize) -> String {
          relay carries"
     )
 }
-
-/// A stream past the three an execution holds open.
-pub const STREAM_LIMIT: &str = "Maximum concurrent streams (3) exceeded";
 
 /// A pin CYFR refused, and why, for a request to `host`.
 pub fn pin_domain(host: &str) -> String {
@@ -261,73 +310,50 @@ pub fn http_failed(code: &str) -> String {
     format!("HTTP request failed: {code}")
 }
 
-/// A stream's ends.
-pub fn unknown_handle(handle: &str) -> String {
-    format!("Unknown stream handle: {handle}")
-}
-pub fn stream_timed_out(seconds: u64) -> String {
-    format!("Stream timed out after {seconds}s")
-}
-pub fn stream_idle(seconds: u64) -> String {
-    format!("No stream data for {seconds}s")
-}
-pub fn stream_too_large(max: u64) -> String {
-    format!("Stream response exceeds limit ({max} bytes)")
-}
-pub fn stream_counted(size: u64, max: u64) -> String {
-    format!("Stream response ({size} bytes) exceeds limit ({max} bytes)")
+/// A storage write past its node's `max_request_size`.
+pub fn storage_too_large(max: u64) -> String {
+    format!("Storage refused: the contents are past the consented max_request_size ({max} bytes)")
 }
 
-// ============================================================================
-// A formula's invoke (`cyfr:formula/invoke`)
-// ============================================================================
+/// A storage write whose call would be past a host call's bound.
+pub fn storage_past_call(max: usize) -> String {
+    format!("Storage refused: the contents are past what one call of {max} bytes carries")
+}
+
+pub const STORAGE_UNAVAILABLE: &str = "Storage refused: the execution store is unavailable.";
+pub const LIST_TOO_LARGE: &str =
+    "Storage refused: the list names more than one answer holds; list a narrower prefix";
+pub const STORAGE_NOT_CURRENT: &str = "Storage refused: the execution attempt is not current.";
+
+/// A token call naming no provider, or one past its bound.
+pub const PROVIDER_NAME: &str = "A provider's name is 1 to 256 bytes";
+pub const CREDENTIALS_UNAVAILABLE: &str = "the credential store is unavailable";
+
+/// An event past its node's `max_request_size`, or past one call.
+pub const EVENT_TOO_LARGE: &str =
+    "Event exceeds the consented max_request_size for this component.";
+pub const EMIT_FAILED: &str = "The emit call failed.";
 
 /// A host call CYFR did not answer as one, or refused in no words of its own.
 pub const CALL_FAILED: &str = "The call failed.";
 
-/// A request past the envelope its node's `max_request_size` allows.
+/// A child's or a tool's arguments past their room.
 pub const INVOKE_TOO_LARGE: &str =
     "Request exceeds the consented max_request_size for this component.";
 
-pub const NO_TOOL_OR_ACTION: &str = "Request must include 'tool' (string) and 'action' (string)";
-pub const ARGS_NOT_MAP: &str = "args must be a map";
-pub const NO_TASK_IDS: &str = "Request must include 'task_ids' array";
-pub const EMPTY_TASK_IDS: &str = "task_ids array must be non-empty";
-pub const TASKS_EXCEEDED: &str = "Maximum concurrent tasks exceeded";
-pub const TASK_TIMED_OUT: &str = "Task timed out";
-pub const ALL_TIMED_OUT: &str = "All tasks timed out";
-pub const UNEXPECTED_RESULT: &str = "Unexpected result";
-pub const UNEXPECTED_FORMAT: &str = "Unexpected result format";
+/// A child that names no reagent.
+pub const NO_REFERENCE: &str = "A child names its reagent's reference";
 
-/// The sentence a task's end renders as, for a task the formula cancelled
-/// (`Prima.Refusal`'s `:cancelled`).
-pub const TASK_CANCELLED: &str = "The call was cancelled";
+/// A call that needs a setup of the person's first, its remediation the
+/// setup's payload.
+pub const SETUP_REQUIRED: &str = "The call needs a setup first";
 
-/// A task id a formula's tracker does not hold, as `Prima.GuestError`
-/// renders a reason it does not know.
-pub const UNKNOWN_REASON: &str = "the call failed";
+/// An argument of `what` that is no JSON object.
+pub fn not_object(what: &str) -> String {
+    format!("{what} is a JSON object")
+}
 
-pub fn no_reference(name: &str) -> String {
-    format!("{name} requires a 'reference'")
-}
-pub fn input_not_object(name: &str) -> String {
-    format!("{name} requires 'input' to be an object")
-}
-pub fn connection_not_name(name: &str) -> String {
-    format!("{name} requires 'connection' to be an account's name")
-}
-pub fn no_dispatch(name: &str) -> String {
-    format!("{name} has no host dispatch")
-}
-pub fn not_spawnable(name: &str) -> String {
-    format!("{name} cannot be spawned")
-}
-pub fn too_many_task_ids(most: u64) -> String {
-    format!("task_ids exceeds the concurrent-task limit ({most})")
-}
-pub fn unknown_task(task_id: &str) -> String {
-    format!("Unknown task_id: {task_id}")
-}
-pub fn already_completed(task_id: &str) -> String {
-    format!("Task {task_id} already completed")
+/// An argument of `what` that is no JSON.
+pub fn not_json(what: &str) -> String {
+    format!("{what} is not valid JSON")
 }

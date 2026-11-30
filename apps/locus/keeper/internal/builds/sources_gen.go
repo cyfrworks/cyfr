@@ -12,10 +12,10 @@ type Source struct {
 	Text string
 }
 
-// Template is the Cargo.toml a Rust build writes where its sources
-// carry none, the same for every type.
+// Template is the Cargo.toml a reagent's build writes where its sources
+// carry none.
 const Template = "[package]\n" +
-	"name = \"cyfr-component\"\n" +
+	"name = \"cyfr-reagent\"\n" +
 	"version = \"0.1.0\"\n" +
 	"edition = \"2021\"\n" +
 	"\n" +
@@ -23,7 +23,8 @@ const Template = "[package]\n" +
 	"crate-type = [\"cdylib\"]\n" +
 	"\n" +
 	"[dependencies]\n" +
-	"wit-bindgen = { version = \"=0.63.0\", default-features = false, features = [\"macros\", \"realloc\", \"std\"] }\n" +
+	"wit-bindgen = { version = \"=0.63.0\", default-features = false, features = [\"macros\", \"realloc\", \"async\", \"std\"] }\n" +
+	"futures = \"0.3.31\"\n" +
 	"serde_json = \"1.0\"\n" +
 	"\n" +
 	"[profile.release]\n" +
@@ -32,261 +33,252 @@ const Template = "[package]\n" +
 	"codegen-units = 1\n" +
 	"strip = true\n"
 
-// wit are the WIT files each Rust component type compiles against, by
-// path in the build's project, in byte order. It is unexported, so no
-// other package can change what a build compiles against.
-var wit = map[string][]Source{
-	"catalyst": {
-		{Path: "wit/deps/cyfr-emit/events.wit", Text: "// SPDX-License-Identifier: Apache-2.0\n" +
-			"// Copyright 2026 CYFR Works Inc.\n" +
-			"\n" +
-			"package cyfr:emit@0.1.0;\n" +
-			"\n" +
-			"/// Events a running component pushes to its execution's event stream\n" +
-			"/// before it answers. The host checks each event's size and the\n" +
-			"/// execution's emit budget, masks every credential the execution was\n" +
-			"/// handed out of it, and numbers it on the stream. A refused event never\n" +
-			"/// stops the run.\n" +
-			"///\n" +
-			"/// A `model/chat@1` catalyst's `chat` emits the contract's stream events:\n" +
-			"/// `text.delta {text}`, `tool_call.start {index, id, name}`,\n" +
-			"/// `tool_call.delta {index, arguments}`, `tool_call.end {index}`,\n" +
-			"/// `usage {usage}`, `stop {stop_reason}` and `error {error}`.\n" +
-			"interface events {\n" +
-			"    /// Push one event, a JSON object.\n" +
-			"    /// Response: {\"ok\": true, \"sequence\": \"N.n\"} naming the last event the\n" +
-			"    /// host released, {\"ok\": true} when a delta's text is held back to mask\n" +
-			"    /// a credential across deltas, or {\"error\": {\"type\": \"...\", \"message\": \"...\"}}.\n" +
-			"    emit: func(json-event: string) -> string;\n" +
-			"}\n"},
-		{Path: "wit/deps/cyfr-http/interfaces.wit", Text: "// SPDX-License-Identifier: Apache-2.0\n" +
-			"// Copyright 2026 CYFR Works Inc.\n" +
-			"\n" +
-			"package cyfr:http@0.1.0;\n" +
-			"\n" +
-			"/// Synchronous HTTP request/response. The host enforces domain allowlisting,\n" +
-			"/// rate limits, SSRF prevention, and size limits before executing the request.\n" +
-			"/// Input and output are JSON-encoded strings.\n" +
-			"interface fetch {\n" +
-			"    /// Execute an HTTP request. JSON format:\n" +
-			"    /// Request: {\"method\": \"GET\", \"url\": \"...\", \"headers\": {...}, \"body\": \"...\"}\n" +
-			"    /// Response: {\"status\": 200, \"headers\": {...}, \"body\": \"...\"} or\n" +
-			"    /// {\"error\": {\"type\": \"...\", \"message\": \"...\"}}\n" +
-			"    ///\n" +
-			"    /// A request may name a \"connection\": the name of the manifest need it\n" +
-			"    /// satisfies. CYFR then makes the request itself and attaches the\n" +
-			"    /// credential bound to that need, as the need's attach rule places it,\n" +
-			"    /// so the request carries no credential header and the component never\n" +
-			"    /// holds the value.\n" +
-			"    request: func(json-request: string) -> string;\n" +
-			"}\n" +
-			"\n" +
-			"/// Polling-based streaming HTTP for consuming SSE and other streaming responses.\n" +
-			"/// All the same policy enforcement as fetch applies, and a request may name a\n" +
-			"/// \"connection\" as a fetch request does.\n" +
-			"interface streaming {\n" +
-			"    /// Start a streaming HTTP request. Returns a JSON handle ID.\n" +
-			"    request: func(json-request: string) -> string;\n" +
-			"    /// Read next chunk. Returns {\"data\": \"...\", \"done\": false} or {\"data\": \"\", \"done\": true}.\n" +
-			"    read: func(handle: string) -> string;\n" +
-			"    /// Close and clean up the stream.\n" +
-			"    close: func(handle: string) -> string;\n" +
-			"}\n"},
-		{Path: "wit/deps/cyfr-oauth/token.wit", Text: "// SPDX-License-Identifier: Apache-2.0\n" +
-			"// Copyright 2026 CYFR Works Inc.\n" +
-			"\n" +
-			"package cyfr:oauth@0.1.0;\n" +
-			"\n" +
-			"/// Host-managed OAuth token access.\n" +
-			"/// The host handles the full OAuth lifecycle (authorization, token exchange,\n" +
-			"/// refresh). WASM components only receive short-lived access tokens.\n" +
-			"interface token {\n" +
-			"    /// Get an access token through the consented vault edge for the named provider.\n" +
-			"    /// Declare its role in the manifest needs/caps blocks.\n" +
-			"    /// Returns ok(access_token) or err(error_message).\n" +
-			"    /// An authorization_required error requires completing the OAuth consent flow.\n" +
-			"    get-access-token: func(provider: string) -> result<string, string>;\n" +
-			"}\n"},
-		{Path: "wit/deps/cyfr-question/ask.wit", Text: "// SPDX-License-Identifier: Apache-2.0\n" +
-			"// Copyright 2026 CYFR Works Inc.\n" +
-			"\n" +
-			"package cyfr:question@0.1.0;\n" +
-			"\n" +
-			"/// Ask before an action that cannot be undone, and wait for the answer.\n" +
-			"/// Only `allowed` lets the action go ahead.\n" +
-			"interface ask {\n" +
-			"    record request {\n" +
-			"        /// A name this component's manifest declares under `asks`.\n" +
-			"        action: string,\n" +
-			"        /// One line, at most 200 characters, that finishes the person's\n" +
-			"        /// card after \"and it will\", lower-case and with no full stop of\n" +
-			"        /// its own: \"drop the table users in the project acme\".\n" +
-			"        /// A control or format character refuses the request.\n" +
-			"        summary: string,\n" +
-			"        /// The exact operation, shown whole. Line breaks and\n" +
-			"        /// tabs are kept; any other control or format character refuses it.\n" +
-			"        operation: string,\n" +
-			"    }\n" +
-			"\n" +
-			"    enum unanswered {\n" +
-			"        /// Nobody can be asked for this run, and no permission covers it.\n" +
-			"        unattended,\n" +
-			"        /// The action is not declared, or the request is malformed.\n" +
-			"        invalid,\n" +
-			"        /// CYFR could not ask or record just now.\n" +
-			"        unavailable,\n" +
-			"    }\n" +
-			"\n" +
-			"    variant answer {\n" +
-			"        /// Allowed, by the person now or by a permission of theirs.\n" +
-			"        allowed,\n" +
-			"        /// Denied, by the person now or by a permission of theirs.\n" +
-			"        denied,\n" +
-			"        none(unanswered),\n" +
-			"    }\n" +
-			"\n" +
-			"    ask: func(r: request) -> answer;\n" +
-			"}\n"},
-		{Path: "wit/deps/cyfr-storage/files.wit", Text: "// SPDX-License-Identifier: Apache-2.0\n" +
-			"// Copyright 2026 CYFR Works Inc.\n" +
-			"\n" +
-			"package cyfr:storage@0.1.0;\n" +
-			"\n" +
-			"/// File storage operations. The host enforces path safety, allowed_storage_paths\n" +
-			"/// policy, and user-scoped path isolation. Input and output are JSON-encoded strings.\n" +
-			"interface files {\n" +
-			"    /// Execute a storage operation. JSON format:\n" +
-			"    /// Read:   {\"action\": \"read\", \"path\": \"data/file.txt\"}\n" +
-			"    /// Write:  {\"action\": \"write\", \"path\": \"data/file.txt\", \"content\": \"<base64>\"}\n" +
-			"    /// Append: {\"action\": \"append\", \"path\": \"data/log.txt\", \"content\": \"<base64>\"}\n" +
-			"    /// List:   {\"action\": \"list\", \"path\": \"data/\"}\n" +
-			"    /// Delete: {\"action\": \"delete\", \"path\": \"data/file.txt\"}\n" +
-			"    /// Exists: {\"action\": \"exists\", \"path\": \"data/file.txt\"}\n" +
-			"    ///\n" +
-			"    /// Response: {\"status\": \"ok\", ...} or {\"error\": {\"type\": \"...\", \"message\": \"...\"}}\n" +
-			"    call: func(json-request: string) -> string;\n" +
-			"}\n"},
-		{Path: "wit/deps/cyfr-vault/read.wit", Text: "// SPDX-License-Identifier: Apache-2.0\n" +
-			"// Copyright 2026 CYFR Works Inc.\n" +
-			"\n" +
-			"package cyfr:vault@0.1.0;\n" +
-			"\n" +
-			"interface read {\n" +
-			"    /// Retrieve a bound credential field by name.\n" +
-			"    /// Returns ok(value) on success, or err(\"access-denied: {name}\") if\n" +
-			"    /// the field is not granted to this component.\n" +
-			"    get: func(name: string) -> result<string, string>;\n" +
-			"}\n"},
-		{Path: "wit/world.wit", Text: "// SPDX-License-Identifier: Apache-2.0\n" +
-			"// Copyright 2026 CYFR Works Inc.\n" +
-			"\n" +
-			"package cyfr:catalyst@0.1.0;\n" +
-			"\n" +
-			"interface run {\n" +
-			"    /// Execute the catalyst with JSON input, returning JSON output.\n" +
-			"    ///\n" +
-			"    /// The input is `{\"operation\": \"...\", \"params\": {...}}` and the output\n" +
-			"    /// `{\"status\": N, \"data\": ...}` or `{\"status\": N, \"error\": {\"type\",\n" +
-			"    /// \"message\"}}`. A manifest may declare `contracts` — named sets of\n" +
-			"    /// operations a host asks for by name; `model/chat@1` is `chat`,\n" +
-			"    /// `describe` and `models` (see component-guide.md, \"Model catalysts\").\n" +
-			"    run: func(input: string) -> string;\n" +
-			"}\n" +
-			"\n" +
-			"world catalyst {\n" +
-			"    export run;\n" +
-			"    import cyfr:http/fetch@0.1.0;\n" +
-			"    import cyfr:http/streaming@0.1.0;\n" +
-			"    import cyfr:vault/read@0.1.0;\n" +
-			"    import cyfr:storage/files@0.1.0;\n" +
-			"    import cyfr:oauth/token@0.1.0;\n" +
-			"    import cyfr:emit/events@0.1.0;\n" +
-			"    import cyfr:question/ask@0.1.0;\n" +
-			"}\n"},
-	},
-	"formula": {
-		{Path: "wit/world.wit", Text: "// SPDX-License-Identifier: Apache-2.0\n" +
-			"// Copyright 2026 CYFR Works Inc.\n" +
-			"\n" +
-			"package cyfr:formula@0.1.0;\n" +
-			"\n" +
-			"interface run {\n" +
-			"    /// Execute formula orchestration logic with JSON input, returning JSON output.\n" +
-			"    run: func(input: string) -> string;\n" +
-			"}\n" +
-			"\n" +
-			"/// Host function for dispatching MCP tool calls from a Formula.\n" +
-			"interface invoke {\n" +
-			"    /// Synchronous MCP tool call (blocks until complete)\n" +
-			"    /// Request: {\"tool\": \"execution\", \"action\": \"run\", \"args\": {\"reference\": \"...\", \"input\": {...}, \"type\": \"catalyst\"}}\n" +
-			"    /// Response: {\"status\": \"completed\", \"output\": {...}} or {\"error\": {...}}\n" +
-			"    call: func(json-request: string) -> string;\n" +
-			"\n" +
-			"    /// Spawn an async MCP tool call, return task ID immediately\n" +
-			"    /// Request: {\"tool\": \"execution\", \"action\": \"run\", \"args\": {\"reference\": \"...\", \"input\": {...}, \"type\": \"catalyst\"}}\n" +
-			"    /// Response: {\"task_id\": \"abc123\"} or {\"error\": {...}}\n" +
-			"    spawn: func(json-request: string) -> string;\n" +
-			"\n" +
-			"    /// Block until a specific task completes\n" +
-			"    /// Response: {\"status\": \"completed\", \"output\": {...}, \"task_id\": \"...\", \"duration_ms\": N}\n" +
-			"    ///        or {\"status\": \"error\", \"error\": {...}, \"task_id\": \"...\", \"duration_ms\": N}\n" +
-			"    await: func(task-id: string) -> string;\n" +
-			"\n" +
-			"    /// Block until ALL tasks complete, return all results\n" +
-			"    /// Request: {\"task_ids\": [\"id1\", \"id2\", ...]}\n" +
-			"    /// Response: {\"results\": [{...}, ...], \"count\": N}\n" +
-			"    await-all: func(json-request: string) -> string;\n" +
-			"\n" +
-			"    /// Block until the FIRST of the tasks finishes, completed or failed,\n" +
-			"    /// and return its result; the others stay pending\n" +
-			"    /// Request: {\"task_ids\": [\"id1\", \"id2\", ...]}\n" +
-			"    /// Response: {\"result\": {\"status\": \"completed\", \"output\": {...}, ...}\n" +
-			"    ///           or {\"status\": \"error\", \"error\": {...}, ...},\n" +
-			"    ///           \"task_id\": \"...\", \"pending\": [\"id2\", \"id3\"]}\n" +
-			"    ///        or {\"status\": \"error\", \"error\": {\"type\": \"timeout\", ...}, \"pending\": [...]}\n" +
-			"    ///           when none finishes in time\n" +
-			"    await-any: func(json-request: string) -> string;\n" +
-			"\n" +
-			"    /// Non-blocking check if a task is done\n" +
-			"    /// Response: {\"status\": \"pending\"} or {\"status\": \"completed\", ...} or {\"status\": \"error\", ...}\n" +
-			"    poll: func(task-id: string) -> string;\n" +
-			"\n" +
-			"    /// Cancel a spawned task. Returns status.\n" +
-			"    /// Response: {\"cancelled\": true, \"task_id\": \"...\"} or {\"error\": {...}}\n" +
-			"    cancel: func(task-id: string) -> string;\n" +
-			"\n" +
-			"    /// Push an intermediate event to the execution's event stream, which\n" +
-			"    /// its subscribers (SSE clients, LiveView, CLI) read. The call returns\n" +
-			"    /// once the host has answered: it checks, masks and numbers the event\n" +
-			"    /// as for `cyfr:emit/events.emit`. The wait for that answer is bounded\n" +
-			"    /// by the host call timeout of 30 seconds. A lost answer is never asked\n" +
-			"    /// for again, since the host may already have pushed the event, and\n" +
-			"    /// returns an `uncertain` error; any other unanswered emit returns an\n" +
-			"    /// error too.\n" +
-			"    /// Response: {\"ok\": true, \"sequence\": \"N.n\"}, {\"ok\": true} when a\n" +
-			"    /// streamed delta's text is held back, or {\"error\": {...}}\n" +
-			"    emit: func(json-event: string) -> string;\n" +
-			"}\n" +
-			"\n" +
-			"world formula {\n" +
-			"    export run;\n" +
-			"    import invoke;\n" +
-			"}\n"},
-	},
-	"reagent": {
-		{Path: "wit/world.wit", Text: "// SPDX-License-Identifier: Apache-2.0\n" +
-			"// Copyright 2026 CYFR Works Inc.\n" +
-			"\n" +
-			"package cyfr:reagent@0.1.0;\n" +
-			"\n" +
-			"interface compute {\n" +
-			"    /// Execute a pure computation with JSON input, returning JSON output.\n" +
-			"    /// No side effects, no I/O, fully deterministic.\n" +
-			"    compute: func(input: string) -> string;\n" +
-			"}\n" +
-			"\n" +
-			"world reagent {\n" +
-			"    export compute;\n" +
-			"}\n"},
-	},
+// wit are cyfr:host's WIT files (Prima.WIT.files/0), each by its path in
+// the build's project, under wit/deps/cyfr-host/ (Prima.WIT.deps_dir/0),
+// in byte order. It is unexported, so no other package can change what a
+// build compiles against.
+var wit = []Source{
+	{Path: "wit/deps/cyfr-host/host.wit", Text: "// SPDX-License-Identifier: Apache-2.0\n" +
+		"// Copyright 2026 CYFR Works Inc.\n" +
+		"\n" +
+		"/// What CYFR offers a reagent: the one world a reagent's own world\n" +
+		"/// includes (`include cyfr:host/reagent@1.0.0;`), beside the interfaces it\n" +
+		"/// exports, which are its own and which CYFR does not read.\n" +
+		"///\n" +
+		"/// Every import waits on CYFR, the relay or time, so every function is\n" +
+		"/// async: a reagent awaits several at once with the Component Model's own\n" +
+		"/// async calls. CYFR decides each call under the run's grant; a reagent\n" +
+		"/// that is refused learns why from the call's `error`, except an `ask`,\n" +
+		"/// whose answer says why it went unanswered.\n" +
+		"package cyfr:host@1.0.0;\n" +
+		"\n" +
+		"/// The types every interface shares.\n" +
+		"interface types {\n" +
+		"    /// A JSON document as text. Its schema is that of whoever reads it: a\n" +
+		"    /// child reagent's function, a catalog tool, or the run's stream.\n" +
+		"    type json = string;\n" +
+		"\n" +
+		"    /// CYFR's account of a call that did not succeed: a name from CYFR's\n" +
+		"    /// error reference, a sentence for a person, and, where CYFR knows\n" +
+		"    /// one, what would let the call succeed.\n" +
+		"    record refusal {\n" +
+		"        kind: string,\n" +
+		"        message: string,\n" +
+		"        remediation: option<json>,\n" +
+		"    }\n" +
+		"\n" +
+		"    /// How a call of CYFR's did not succeed.\n" +
+		"    variant error {\n" +
+		"        /// Refused before anything was done.\n" +
+		"        refused(refusal),\n" +
+		"        /// Done or begun, and failed: an upstream's answer, a timeout, a\n" +
+		"        /// bound.\n" +
+		"        failed(refusal),\n" +
+		"        /// It may have had its effect; CYFR's answer was lost. The\n" +
+		"        /// operation names what was asked.\n" +
+		"        uncertain(string),\n" +
+		"    }\n" +
+		"\n" +
+		"    /// A webhook's delivery, handed to a function that declares a\n" +
+		"    /// parameter `webhook` of this type.\n" +
+		"    record webhook-request {\n" +
+		"        /// The request's headers CYFR passes on, lower-case names, in the\n" +
+		"        /// order received: only `content-type`, `user-agent`,\n" +
+		"        /// `x-github-event`, `x-github-delivery`, `x-gitlab-event` and\n" +
+		"        /// `x-request-id`. No signature header is passed on.\n" +
+		"        headers: list<tuple<string, string>>,\n" +
+		"        /// The body as received. A delivery whose body is not UTF-8 text\n" +
+		"        /// is refused before any reagent runs.\n" +
+		"        body: string,\n" +
+		"        /// The body again when it is a JSON document, none otherwise.\n" +
+		"        body-json: option<json>,\n" +
+		"        /// The webhook's slug, from its address.\n" +
+		"        webhook-slug: string,\n" +
+		"        /// The webhook's name.\n" +
+		"        webhook-name: string,\n" +
+		"        /// When CYFR received the delivery, as an ISO 8601 time in UTC.\n" +
+		"        received-at: string,\n" +
+		"        /// CYFR's id for the delivery's request.\n" +
+		"        request-id: string,\n" +
+		"    }\n" +
+		"}\n" +
+		"\n" +
+		"/// HTTP requests, made under the run's grant: its domains, methods and\n" +
+		"/// schemes, its rate, and its private-address policy. CYFR resolves every\n" +
+		"/// host itself and connects only to the address it pinned.\n" +
+		"interface http {\n" +
+		"    use types.{error};\n" +
+		"\n" +
+		"    enum method { get, head, post, put, patch, delete, options }\n" +
+		"\n" +
+		"    record request {\n" +
+		"        method: method,\n" +
+		"        url: string,\n" +
+		"        /// Name and value pairs, in order; a name may repeat. A header\n" +
+		"        /// that frames the message, routes it or overrides its method is\n" +
+		"        /// refused. On a request that names a `connection`, so is one\n" +
+		"        /// that carries a credential: CYFR attaches the credential\n" +
+		"        /// itself. A request without one may carry a header the reagent\n" +
+		"        /// built from a credential disclosed to it.\n" +
+		"        headers: list<tuple<string, string>>,\n" +
+		"        body: list<u8>,\n" +
+		"        /// The name of the manifest need whose credential CYFR attaches.\n" +
+		"        /// CYFR makes the request itself, and the reagent never holds the\n" +
+		"        /// value.\n" +
+		"        connection: option<string>,\n" +
+		"    }\n" +
+		"\n" +
+		"    record response {\n" +
+		"        status: u16,\n" +
+		"        headers: list<tuple<string, string>>,\n" +
+		"        /// The body, read as it arrives. Dropping it ends the reagent's\n" +
+		"        /// reading; the request may still drain, and it keeps its place\n" +
+		"        /// among the run's four fetches until it ends.\n" +
+		"        body: stream<u8>,\n" +
+		"        /// How the body ended: whole, or why not.\n" +
+		"        end: future<result<_, error>>,\n" +
+		"    }\n" +
+		"\n" +
+		"    /// Send a request and answer once its head arrives. A redirect is\n" +
+		"    /// answered as it is; a request of the reagent's own to its\n" +
+		"    /// `location` is checked as that redirect's next hop. A run keeps its\n" +
+		"    /// latest 8 redirects.\n" +
+		"    send: async func(request: request) -> result<response, error>;\n" +
+		"}\n" +
+		"\n" +
+		"/// Files under the paths the run's grant names, in the athanor's storage.\n" +
+		"/// A directory's path ends in `/`.\n" +
+		"interface storage {\n" +
+		"    use types.{error};\n" +
+		"\n" +
+		"    read: async func(path: string) -> result<list<u8>, error>;\n" +
+		"    /// Replace the file's contents; answers the bytes written.\n" +
+		"    write: async func(path: string, contents: list<u8>) -> result<u64, error>;\n" +
+		"    /// Add to the end of the file, creating it; answers the bytes written.\n" +
+		"    append: async func(path: string, contents: list<u8>) -> result<u64, error>;\n" +
+		"    /// The paths directly under `prefix`.\n" +
+		"    %list: async func(prefix: string) -> result<list<string>, error>;\n" +
+		"    /// Whether there was a file to delete.\n" +
+		"    delete: async func(path: string) -> result<bool, error>;\n" +
+		"    exists: async func(path: string) -> result<bool, error>;\n" +
+		"}\n" +
+		"\n" +
+		"/// Credentials the run's grant discloses. A credential CYFR only attaches\n" +
+		"/// is never disclosed: name its need as a request's `connection` instead.\n" +
+		"interface secrets {\n" +
+		"    use types.{error};\n" +
+		"\n" +
+		"    /// A field of the bound credential. A field the grant does not\n" +
+		"    /// disclose is refused, and the refusal is recorded first.\n" +
+		"    get: async func(name: string) -> result<string, error>;\n" +
+		"    /// A current access token for `provider`, through the run's grant.\n" +
+		"    token: async func(provider: string) -> result<string, error>;\n" +
+		"}\n" +
+		"\n" +
+		"/// The run's event stream, which its callers read while it runs.\n" +
+		"interface events {\n" +
+		"    use types.{json, error};\n" +
+		"\n" +
+		"    /// Push one event, a JSON object, in call order. CYFR checks its size\n" +
+		"    /// and the run's emit budget, masks every credential the run was\n" +
+		"    /// handed out of it, and numbers it. Success carries nothing: not the\n" +
+		"    /// event's number on the stream, and not whether masking held part of\n" +
+		"    /// it back. An event is never sent twice: a lost answer is\n" +
+		"    /// `uncertain`, and the event is then on the stream once or not at\n" +
+		"    /// all.\n" +
+		"    emit: async func(event: json) -> result<_, error>;\n" +
+		"}\n" +
+		"\n" +
+		"/// Ask a person before an action that cannot be undone, and wait for the\n" +
+		"/// answer. Only `allowed` lets the action go ahead. An ask has no\n" +
+		"/// `error`: an ask CYFR could not make or record, or whose answer was\n" +
+		"/// lost, is `none(unavailable)`.\n" +
+		"interface ask {\n" +
+		"    record request {\n" +
+		"        /// A name the reagent's manifest declares under `asks`.\n" +
+		"        action: string,\n" +
+		"        /// One line, at most 200 characters, that finishes the person's\n" +
+		"        /// card after \"and it will\", lower-case and with no full stop of\n" +
+		"        /// its own: \"drop the table users in the project acme\". A control\n" +
+		"        /// or format character refuses the request.\n" +
+		"        summary: string,\n" +
+		"        /// The exact operation, shown whole. Line breaks and tabs are\n" +
+		"        /// kept; any other control or format character refuses it.\n" +
+		"        operation: string,\n" +
+		"    }\n" +
+		"\n" +
+		"    enum unanswered {\n" +
+		"        /// Nobody can be asked for this run, and no permission covers it.\n" +
+		"        unattended,\n" +
+		"        /// The action is not declared, or the request is malformed.\n" +
+		"        invalid,\n" +
+		"        /// CYFR could not ask or record just now.\n" +
+		"        unavailable,\n" +
+		"    }\n" +
+		"\n" +
+		"    variant answer {\n" +
+		"        /// Allowed, by the person now or by a permission of theirs.\n" +
+		"        allowed,\n" +
+		"        /// Denied, by the person now or by a permission of theirs.\n" +
+		"        denied,\n" +
+		"        none(unanswered),\n" +
+		"    }\n" +
+		"\n" +
+		"    ask: async func(request: request) -> answer;\n" +
+		"}\n" +
+		"\n" +
+		"/// Other reagents and CYFR's catalog tools, under the run's grant. Each\n" +
+		"/// child and tool call takes a place in the root run's budget until it\n" +
+		"/// ends.\n" +
+		"interface invoke {\n" +
+		"    use types.{json, error};\n" +
+		"\n" +
+		"    record child {\n" +
+		"        /// The reagent, as the manifest's `dependencies` names it:\n" +
+		"        /// `r:publisher.name:version`.\n" +
+		"        reference: string,\n" +
+		"        /// The function's canonical name: its interface, `#`, and the\n" +
+		"        /// function, as `api#forecast` or `model:chat/chat@1.0.0#chat`.\n" +
+		"        function: string,\n" +
+		"        /// The arguments, as a JSON object keyed by parameter name.\n" +
+		"        args: json,\n" +
+		"        /// The need whose edge the child runs through, when the manifest\n" +
+		"        /// names one.\n" +
+		"        need: option<string>,\n" +
+		"        /// The account the child's own edge binds, by name; none for the\n" +
+		"        /// edge's default. No credential travels in `args`.\n" +
+		"        connection: option<string>,\n" +
+		"    }\n" +
+		"\n" +
+		"    /// Run a child and wait for its result, the JSON form of what its\n" +
+		"    /// function returned, an `err` case included. `error` is CYFR's alone:\n" +
+		"    /// the child was refused, or its run broke. Dropping the call stops\n" +
+		"    /// the child.\n" +
+		"    run: async func(child: child) -> result<json, error>;\n" +
+		"\n" +
+		"    /// Call a catalog tool the grant names, as `name` and `action`, with\n" +
+		"    /// `args` a JSON object; answers the tool's result.\n" +
+		"    tool: async func(name: string, action: string, args: json) -> result<json, error>;\n" +
+		"}\n" +
+		"\n" +
+		"/// Time.\n" +
+		"interface clock {\n" +
+		"    use types.{error};\n" +
+		"\n" +
+		"    /// Wait so many milliseconds. A run has one sleep at a time: a second\n" +
+		"    /// while one is pending is refused.\n" +
+		"    sleep: async func(milliseconds: u64) -> result<_, error>;\n" +
+		"}\n" +
+		"\n" +
+		"/// Everything CYFR offers a reagent. A reagent includes it in its own\n" +
+		"/// world; only the functions it uses become its imports.\n" +
+		"world reagent {\n" +
+		"    import http;\n" +
+		"    import storage;\n" +
+		"    import secrets;\n" +
+		"    import events;\n" +
+		"    import ask;\n" +
+		"    import invoke;\n" +
+		"    import clock;\n" +
+		"}\n"},
 }

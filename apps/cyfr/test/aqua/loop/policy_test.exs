@@ -20,7 +20,7 @@ defmodule Aqua.Loop.PolicyTest do
   end
 
   # Every call of section 2's table, offered: a soul's read, a write, an
-  # execute, a destructive and an external action, a component's launch,
+  # execute, a destructive and an external action, a reagent's launch,
   # a model's program start, the browser's external and write actions,
   # the notes writes, the workspace thread's writes, a hand-off, a post
   # and an outside server's tool.
@@ -36,7 +36,12 @@ defmodule Aqua.Loop.PolicyTest do
     {"a file delete", "files", %{"action" => "delete", "path" => "a"}},
     {"a web post", "http", %{"action" => "post", "url" => "https://example.com/"}},
     {"a launch", "execution",
-     %{"action" => "run", "reference" => "reagent:local.app:1.0.0", "input" => %{}}},
+     %{
+       "action" => "run",
+       "reference" => "r:local.app:1.0.0",
+       "function" => "api#run",
+       "args" => %{}
+     }},
     {"a model's program start", "program", %{"action" => "start", "program" => "srv_1"}},
     {"the browser's open", "browser", %{"action" => "open", "url" => "https://example.com/"}},
     {"the browser's click", "browser", %{"action" => "click", "ref" => "e1"}},
@@ -117,7 +122,7 @@ defmodule Aqua.Loop.PolicyTest do
              Policy.decide(tool, offered, @opts)
   end
 
-  test "a launch naming no component is refused" do
+  test "a launch naming no entry is refused" do
     bad = resolve!("execution", %{"action" => "run", "reference" => "not a ref"})
     offered = Aqua.Offered.resolve(["execution.run"], {:ok, true})
 
@@ -125,7 +130,13 @@ defmodule Aqua.Loop.PolicyTest do
   end
 
   test "a launch's decision is its call and its account, and binds nothing of what the turn read" do
-    args = %{"action" => "run", "reference" => "reagent:local.app:1.0.0", "input" => %{}}
+    args = %{
+      "action" => "run",
+      "reference" => "r:local.app:1.0.0",
+      "function" => "api#run",
+      "args" => %{}
+    }
+
     launch = resolve!("execution", args)
     offered = Aqua.Offered.resolve(["execution.run"], {:ok, true})
 
@@ -251,11 +262,11 @@ defmodule Aqua.Loop.PolicyTest do
     test "an action that declares no threads, and one nothing declares, carries none" do
       ctx = ctx()
       list = %Binding.Call{kind: :catalog, tool: "feed", action: "list", args: %{}}
-      push = %Binding.Call{kind: :catalog, tool: "component", action: "push", args: %{}}
+      push = %Binding.Call{kind: :catalog, tool: "entry", action: "push", args: %{}}
       unknown = %Binding.Call{kind: :catalog, tool: "nonesuch", action: "read", args: %{}}
 
       assert %Prima.Operation{threads: nil} = operation("feed", "list")
-      assert %Prima.Operation{threads: nil, planes: [:external]} = operation("component", "push")
+      assert %Prima.Operation{threads: nil, planes: [:external]} = operation("entry", "push")
       assert Policy.threads_of(list, {:ok, %{feeds: []}}, ctx) == []
       assert Policy.threads_of(push, {:ok, %{}}, ctx) == []
       assert Policy.threads_of(unknown, {:ok, %{}}, ctx) == []
@@ -268,8 +279,8 @@ defmodule Aqua.Loop.PolicyTest do
       search = %Binding.Call{kind: :catalog, tool: "thread", action: "search", args: %{}}
       events = %Binding.Call{kind: :catalog, tool: "thread", action: "events", args: %{}}
       file = %Binding.Call{kind: :catalog, tool: "file", action: "read", args: %{}}
-      read = resolve!("source", %{"action" => "read", "path" => "components/x"})
-      write = resolve!("source", %{"action" => "write", "path" => "components/x"})
+      read = resolve!("source", %{"action" => "read", "path" => "entries/x"})
+      write = resolve!("source", %{"action" => "write", "path" => "entries/x"})
       note = resolve!("notes", %{"action" => "read", "name" => "plan"})
       keep = resolve!("notes", %{"action" => "keep", "name" => "plan", "content" => "c"})
       list = resolve!("feed", %{"action" => "list"})
@@ -287,7 +298,7 @@ defmodule Aqua.Loop.PolicyTest do
       assert Policy.threads_of(file, {:ok, %{content: "x"}}, ctx) == []
 
       assert Policy.threads_of(read, {:ok, %{content: "fn main() {}"}}, ctx) == []
-      assert Policy.threads_of(write, {:ok, %{written: "components/x"}}, ctx) == []
+      assert Policy.threads_of(write, {:ok, %{written: "entries/x"}}, ctx) == []
       assert Policy.threads_of(note, {:ok, %{name: "plan", content: "fares rise"}}, ctx) == []
       assert Policy.threads_of(keep, {:ok, %{kept: "plan", replaced: false}}, ctx) == []
 
@@ -313,8 +324,8 @@ defmodule Aqua.Loop.PolicyTest do
       search = %Binding.Call{kind: :catalog, tool: "thread", action: "search", args: %{}}
       namespace = resolve!("registry", %{"action" => "get_namespace", "slug" => "acme"})
       note = resolve!("notes", %{"action" => "read", "name" => "plan"})
-      read = resolve!("source", %{"action" => "read", "path" => "components/x"})
-      write = resolve!("source", %{"action" => "write", "path" => "components/x"})
+      read = resolve!("source", %{"action" => "read", "path" => "entries/x"})
+      write = resolve!("source", %{"action" => "write", "path" => "entries/x"})
 
       failures = [
         {:error, admission},
@@ -384,7 +395,7 @@ defmodule Aqua.Loop.PolicyTest do
   test "each call's answer is a scroll, CYFR's own, or outside" do
     rows = [
       {:scroll, "aqua.skill_get", %{"name" => "research"}},
-      {:own, "aqua.get", %{"name" => "component-guide"}},
+      {:own, "aqua.get", %{"name" => "reagent-guide"}},
       {:own, "aqua.skill_list", %{}},
       {:own, "notes.read", %{"name" => "todo"}},
       {:own, "crew.ask", %{"member" => "planner", "task" => "t"}},
@@ -400,8 +411,8 @@ defmodule Aqua.Loop.PolicyTest do
       {:outside, "http.get", %{"url" => "https://example.com/"}},
       {:outside, "browser.read", %{}},
       {:outside, "program.start", %{"program" => "gh"}},
-      {:outside, "execution.run", %{"reference" => "component:local.app:1.0.0"}},
-      {:outside, "component.search", %{"query" => "x"}},
+      {:outside, "execution.run", %{"reference" => "r:local.app:1.0.0", "function" => "api#run"}},
+      {:outside, "entry.search", %{"query" => "x"}},
       {:outside, "vault.list", %{}}
     ]
 

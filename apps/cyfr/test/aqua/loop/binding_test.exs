@@ -4,7 +4,7 @@
 defmodule Aqua.Loop.BindingTest do
   @moduledoc """
   One table from a model-visible call to what runs it: hands on their
-  catalysts with the canonical operation, catalog actions in-chain,
+  reagents with the canonical operation, catalog actions in-chain,
   external servers under their wire name, the `ui` event, and an
   `execution.run` that is a hand, a refused agent, or a launch. A call
   with a null argument is refused.
@@ -15,18 +15,17 @@ defmodule Aqua.Loop.BindingTest do
   alias Aqua.Loop.Binding
   alias Aqua.Loop.Binding.Call
 
-  test "a hand resolves to its catalyst with the canonical operation" do
+  test "a hand resolves to its reagent with the canonical operation" do
     assert {:ok,
-            %Call{kind: :hand, tool: "files", action: "read", target: "catalyst:local.files"} =
-              call} =
+            %Call{kind: :hand, tool: "files", action: "read", target: "r:local.files"} = call} =
              Binding.resolve("files.read", %{"path" => "notes/a.md"}, tool_call_id: "c1")
 
     assert call.tool_call_id == "c1" and call.model_name == "files.read"
 
     assert {:ok,
             %{
-              catalyst: "catalyst:local.files",
-              input: %{"action" => "read_lines", "path" => "notes/a.md"}
+              reagent: "r:local.files",
+              call: %{"function" => "api#read-lines", "args" => %{"path" => "notes/a.md"}}
             }} =
              Binding.child_input(call)
 
@@ -37,16 +36,27 @@ defmodule Aqua.Loop.BindingTest do
     assert {:error, message} = Binding.resolve("files.edit", %{"path" => "data/storage/k.json"})
     assert message =~ "no storage equivalent"
 
-    assert {:ok, %Call{kind: :hand, tool: "http", action: "get", target: "catalyst:local.http"}} =
+    assert {:ok, %Call{kind: :hand, tool: "http", action: "get", target: "r:local.http"}} =
              Binding.resolve("http.get", %{"url" => "https://example.com"})
   end
 
   test "an execution.run is a hand, a refused agent, or a launch" do
     assert {:ok, %Call{kind: :hand, tool: "files", action: "read"}} =
              Binding.resolve("execution.run", %{
-               "reference" => "catalyst:local.files:0.1.0",
-               "input" => %{"action" => "read_lines", "path" => "a.txt"}
+               "reference" => "r:local.files:1.0.0",
+               "function" => "api#read-lines",
+               "args" => %{"path" => "a.txt"}
              })
+
+    # A function of a hand's reagent no hand calls is refused, never run.
+    assert {:error, message} =
+             Binding.resolve("execution.run", %{
+               "reference" => "r:local.files",
+               "function" => "api#append",
+               "args" => %{"path" => "a.txt", "content" => "eA=="}
+             })
+
+    assert message =~ "is not a call Aqua's hands make"
 
     assert {:error, message} =
              Binding.resolve("execution.run", %{"reference" => "agent:local.builder"})
@@ -58,11 +68,12 @@ defmodule Aqua.Loop.BindingTest do
               kind: :launch,
               tool: "execution",
               action: "run",
-              target: "formula:local.demo:1.0.0"
+              target: "r:local.demo:1.0.0"
             }} =
              Binding.resolve("execution.run", %{
-               "reference" => "formula:local.demo:1.0.0",
-               "input" => %{}
+               "reference" => "r:local.demo:1.0.0",
+               "function" => "api#run",
+               "args" => %{}
              })
   end
 
@@ -191,13 +202,49 @@ defmodule Aqua.Loop.BindingTest do
   test "a result renders as the text the model reads, bounded" do
     {:ok, hand} = Binding.resolve("files.read", %{"path" => "a"})
 
-    assert %{text: "line 1", is_error: false} =
-             Binding.render(hand, {:ok, %{output: %{"data" => "line 1"}}})
+    lines = %{"content" => "1\tline 1", "start" => 1, "end" => 1, "total-lines" => 1}
 
-    assert %{text: "line 1", is_error: false} =
-             Binding.render(hand, {:ok, %{output: ~s({"data":"line 1"})}})
+    assert %{text: text, is_error: false} =
+             Binding.render(hand, {:ok, %{output: %{"ok" => lines}}})
 
+    assert Jason.decode!(text) == lines
+
+    # The reagent's own failure is its result, which the model reads as an
+    # error; CYFR's error names its source.
+    failure = %{"refused" => %{"reason" => "not_found", "message" => "no a"}}
+
+    assert %{text: "Error: " <> said, is_error: true} =
+             Binding.render(hand, {:ok, %{output: %{"err" => failure}}})
+
+    assert Jason.decode!(said) == failure
     assert %{text: "Error: " <> _, is_error: true} = Binding.render(hand, {:error, "boom"})
+
+    # An http method's body reads as its text.
+    {:ok, get} = Binding.resolve("http.get", %{"url" => "https://example.com"})
+
+    response = %{
+      "status" => 200,
+      "content-type" => "text/plain",
+      "headers" => [],
+      "body" => "aGk=",
+      "truncated" => false
+    }
+
+    assert %{text: text} = Binding.render(get, {:ok, %{output: %{"ok" => response}}})
+    assert Jason.decode!(text)["body"] == "hi"
+
+    # A launched reagent's result is read for nothing: the model reads it whole.
+    {:ok, launch} =
+      Binding.resolve("execution.run", %{
+        "reference" => "r:local.demo",
+        "function" => "api#run",
+        "args" => %{}
+      })
+
+    assert %{text: text, is_error: false} =
+             Binding.render(launch, {:ok, %{output: %{"err" => "the reagent's own"}}})
+
+    assert Jason.decode!(text) == %{"err" => "the reagent's own"}
 
     {:ok, ext} = Binding.resolve("github__search", %{})
 
@@ -212,7 +259,7 @@ defmodule Aqua.Loop.BindingTest do
   end
 
   test "a launch and the ui event are not dispatched by the table" do
-    {:ok, launch} = Binding.resolve("execution.run", %{"reference" => "formula:local.demo:1.0.0"})
+    {:ok, launch} = Binding.resolve("execution.run", %{"reference" => "r:local.demo:1.0.0"})
     assert {:error, {:not_dispatchable, :launch}} = Binding.dispatch(launch, %{})
     {:ok, ui} = Binding.resolve("ui", %{"action" => "navigate"})
     assert {:error, {:not_dispatchable, :ui}} = Binding.dispatch(ui, %{})

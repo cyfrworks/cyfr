@@ -12,7 +12,9 @@ defmodule Opus.ProviderTest do
   alias Sanctum.Context
   alias Sanctum.Test.ConsentFixtures
 
-  @test_ref "reagent:local.test-math:0.1.0"
+  @test_ref "r:local.test-math:0.1.0"
+  # A call of the guest's one function, with no args.
+  @call %{"function" => "api#run", "args" => %{}}
 
   setup tags do
     # Use a test-specific base path to avoid state leaking between tests
@@ -56,7 +58,7 @@ defmodule Opus.ProviderTest do
         name: "test-math",
         version: "0.1.0",
         type: "reagent",
-        description: "Test math component"
+        description: "Test math reagent"
       })
 
     {:ok, _} = Sanctum.Consent.Bootstrap.run(ctx)
@@ -88,7 +90,8 @@ defmodule Opus.ProviderTest do
                  Provider.handle("execution", ctx, %{
                    "action" => action,
                    "reference" => "agent:local.aqua",
-                   "input" => %{}
+                   "function" => "api#run",
+                   "args" => %{}
                  })
 
         assert message =~ "thread.send"
@@ -98,7 +101,8 @@ defmodule Opus.ProviderTest do
                Sanctum.Gate.call_external("execution", ctx, %{
                  "action" => "run",
                  "reference" => "agent:local.aqua",
-                 "input" => %{}
+                 "function" => "api#run",
+                 "args" => %{}
                })
     end
 
@@ -150,9 +154,10 @@ defmodule Opus.ProviderTest do
   # ============================================================================
   # Execution Tool - Run Action
   #
-  # The reagent guest answers `{"ran":true}` to any input but
-  # `{"trap":true}`, on which it traps; a run either way writes its record
-  # started and then completed or failed, which is what these cases inspect.
+  # The reagent guest's `api#run` answers `{"ran":true}` unless its args
+  # are `{"trap":true}`, on which it traps; a run either way writes its
+  # record started and then completed or failed, which is what these cases
+  # inspect.
   # ============================================================================
 
   describe "a run over the API" do
@@ -160,7 +165,8 @@ defmodule Opus.ProviderTest do
       Provider.handle("execution", ctx, %{
         "action" => "run",
         "reference" => ref,
-        "input" => %{"a" => 1, "b" => 2}
+        "function" => "api#run",
+        "args" => %{}
       })
     end
 
@@ -177,45 +183,49 @@ defmodule Opus.ProviderTest do
                Arca.Repo.get!(Arca.Schemas.Execution, id)
     end
 
-    test "a reference naming no component is not found, recording nothing", %{ctx: ctx} do
-      missing = "reagent:local.test-mat"
+    test "a reference naming no reagent is not found, recording nothing", %{ctx: ctx} do
+      missing = "r:local.test-mat"
 
       assert run(ctx, missing) == {:error, {:not_found, {:component, missing}}}
       assert {:ok, %{count: 0}} = Provider.handle("execution", ctx, %{"action" => "list"})
     end
 
-    test "a component never granted, and one whose grant was revoked, each say so",
+    test "a reagent never granted, and one whose grant was revoked, each say so",
          %{ctx: ctx, ref: ref} do
       {:ok, _} =
-        Compendium.Registry.publish_bytes(ctx, Cyfr.Test.Guests.wasm(:reagent), %{
-          name: "never-granted",
-          version: "0.1.0",
-          type: "reagent"
-        })
+        Compendium.Registry.publish_bytes(
+          ctx,
+          Cyfr.Test.Guests.wasm(:reagent),
+          %{
+            name: "never-granted",
+            version: "0.1.0"
+          },
+          unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+        )
 
-      assert run(ctx, "reagent:local.never-granted:0.1.0") ==
-               {:error,
-                {:consent_required, %{cause: :no_grant, ref: "reagent:local.never-granted"}}}
+      assert run(ctx, "r:local.never-granted:0.1.0") ==
+               {:error, {:consent_required, %{cause: :no_grant, ref: "r:local.never-granted"}}}
 
       # The person revokes it.
-      {:ok, [%{id: profile_id}]} = Sanctum.Consent.profiles(ctx, "reagent:local.test-math")
+      {:ok, [%{id: profile_id}]} = Sanctum.Consent.profiles(ctx, "r:local.test-math")
       :ok = Arca.ProfileStorage.revoke_by_person(Sanctum.Context.actor(ctx), profile_id)
 
       assert run(ctx, ref) ==
-               {:error, {:consent_required, %{cause: :revoked, ref: "reagent:local.test-math"}}}
+               {:error, {:consent_required, %{cause: :revoked, ref: "r:local.test-math"}}}
 
       assert {:ok, %{count: 0}} = Provider.handle("execution", ctx, %{"action" => "list"})
     end
   end
 
   describe "execution tool - run action" do
-    test "executes registered component and creates failed record", %{ctx: ctx, ref: ref} do
-      # The guest traps on this input, so the run fails as it runs.
+    test "executes registered reagent and creates failed record", %{ctx: ctx, ref: ref} do
+      # The guest traps on these args, so the run fails as it runs.
       _result =
         Provider.handle("execution", ctx, %{
           "action" => "run",
           "reference" => ref,
-          "input" => %{"trap" => true}
+          "function" => "api#run",
+          "args" => %{"trap" => true}
         })
 
       # List to get the execution record
@@ -226,14 +236,14 @@ defmodule Opus.ProviderTest do
       assert String.starts_with?(execution.execution_id, "exec_")
       assert execution.status == "failed"
 
-      # Get detailed logs to verify component_type and error
+      # Get detailed logs to verify the function and error
       {:ok, logs_result} =
         Provider.handle("execution", ctx, %{
           "action" => "logs",
           "execution_id" => execution.execution_id
         })
 
-      assert logs_result.component_type == "reagent"
+      assert logs_result.function == "api#run"
       assert logs_result.status == "failed"
       assert logs_result.error =~ "Component call failed"
     end
@@ -243,21 +253,23 @@ defmodule Opus.ProviderTest do
         Provider.handle("execution", ctx, %{
           "action" => "run",
           "reference" => "",
-          "input" => %{}
+          "function" => "api#run",
+          "args" => %{}
         })
 
       assert err_msg(msg) =~ "cannot be empty"
     end
 
-    test "returns error for unregistered component", %{ctx: ctx} do
+    test "returns error for unregistered reagent", %{ctx: ctx} do
       # A reference naming nothing installed in the caller's athanor is not
       # found, before any grant is asked about.
-      ref = "reagent:local.nonexistent:0.1.0"
+      ref = "r:local.nonexistent:0.1.0"
 
       assert Provider.handle("execution", ctx, %{
                "action" => "run",
                "reference" => ref,
-               "input" => %{"a" => 1, "b" => 2}
+               "function" => "api#run",
+               "args" => %{}
              }) == {:error, {:not_found, {:component, ref}}}
     end
 
@@ -272,7 +284,8 @@ defmodule Opus.ProviderTest do
         Provider.handle("execution", caller, %{
           "action" => "run",
           "reference" => ref <> ":1.0.0",
-          "input" => %{"a" => 1, "b" => 2},
+          "function" => "api#run",
+          "args" => %{},
           "connection" => connection
         })
       end
@@ -303,31 +316,6 @@ defmodule Opus.ProviderTest do
       assert %{reference: reference} = Arca.Repo.get!(Arca.Schemas.Execution, id)
       assert String.starts_with?(reference, ref)
     end
-
-    test "respects component type parameter", %{ctx: ctx, ref: ref} do
-      # Component type is extracted from the reference before execution,
-      # so it should be present in the record even though execution fails
-      _result =
-        Provider.handle("execution", ctx, %{
-          "action" => "run",
-          "reference" => ref,
-          "input" => %{"a" => 1, "b" => 2},
-          "type" => "reagent"
-        })
-
-      {:ok, list_result} = Provider.handle("execution", ctx, %{"action" => "list"})
-      assert list_result.count >= 1
-
-      execution = hd(list_result.executions)
-
-      {:ok, logs_result} =
-        Provider.handle("execution", ctx, %{
-          "action" => "logs",
-          "execution_id" => execution.execution_id
-        })
-
-      assert logs_result.component_type == "reagent"
-    end
   end
 
   # ============================================================================
@@ -345,12 +333,12 @@ defmodule Opus.ProviderTest do
     # tool result whose text is their sentence; the gate's decision log
     # records the class of each.
 
-    @lender "catalyst:local.lend-key"
+    @lender "r:local.lend-key"
 
     test "a head the store cannot answer is unavailable", %{ctx: ctx, ref: ref} do
       call = fn ->
         Arca.Repo.query!("ALTER TABLE consents RENAME TO consents_unavailable")
-        answer = over_mcp(ctx, %{"reference" => ref, "input" => %{}})
+        answer = over_mcp(ctx, %{"reference" => ref, "function" => "api#run", "args" => %{}})
         Arca.Repo.query!("ALTER TABLE consents_unavailable RENAME TO consents")
         answer
       end
@@ -370,7 +358,7 @@ defmodule Opus.ProviderTest do
 
       rpc_error!(
         ctx,
-        fn -> over_mcp(ctx, %{"reference" => ref, "input" => %{}}) end,
+        fn -> over_mcp(ctx, %{"reference" => ref, "function" => "api#run", "args" => %{}}) end,
         -33104,
         "This consent is damaged and cannot be used — revoke profile " <>
           "#{profile_id} and grant it again.",
@@ -385,7 +373,7 @@ defmodule Opus.ProviderTest do
       # whole, so only the lender's read meets the outage.
       call = fn ->
         away_after_head!("profiles", "consent-lent-root")
-        answer = over_mcp(ctx, %{"reference" => root, "input" => %{}})
+        answer = over_mcp(ctx, %{"reference" => root, "function" => "api#run", "args" => %{}})
         Arca.Repo.query!("ALTER TABLE profiles_unavailable RENAME TO profiles")
         answer
       end
@@ -405,7 +393,7 @@ defmodule Opus.ProviderTest do
 
       rpc_error!(
         ctx,
-        fn -> over_mcp(ctx, %{"reference" => root, "input" => %{}}) end,
+        fn -> over_mcp(ctx, %{"reference" => root, "function" => "api#run", "args" => %{}}) end,
         -33104,
         "A profile that lends a key here is damaged and cannot lend its key — " <>
           "revoke profile prof-lend-key and grant it again.",
@@ -416,7 +404,7 @@ defmodule Opus.ProviderTest do
     test "a profile list the store cannot answer is unavailable", %{ctx: ctx, ref: ref} do
       call = fn ->
         Arca.Repo.query!("ALTER TABLE profiles RENAME TO profiles_unavailable")
-        answer = over_mcp(ctx, %{"reference" => ref, "input" => %{}})
+        answer = over_mcp(ctx, %{"reference" => ref, "function" => "api#run", "args" => %{}})
         Arca.Repo.query!("ALTER TABLE profiles_unavailable RENAME TO profiles")
         answer
       end
@@ -434,7 +422,7 @@ defmodule Opus.ProviderTest do
 
       failed_tool!(
         ctx,
-        fn -> over_mcp(ctx, %{"reference" => ref, "input" => %{}}) end,
+        fn -> over_mcp(ctx, %{"reference" => ref, "function" => "api#run", "args" => %{}}) end,
         "The stored profile is damaged and cannot be used.",
         "corrupt"
       )
@@ -535,7 +523,7 @@ defmodule Opus.ProviderTest do
 
       failed_tool!(
         ctx,
-        fn -> over_mcp(ctx, %{"reference" => ref, "input" => %{}}) end,
+        fn -> over_mcp(ctx, %{"reference" => ref, "function" => "api#run", "args" => %{}}) end,
         "The component graph this run needs is stored damaged and cannot be used.",
         "corrupt"
       )
@@ -546,39 +534,40 @@ defmodule Opus.ProviderTest do
       assert Provider.handle("execution", ctx, %{
                "action" => "run",
                "reference" => ref,
-               "input" => %{}
+               "function" => "api#run",
+               "args" => %{}
              }) == {:error, {:corrupt, {:component_graph, ref}}}
 
       assert started(ctx) == before
     end
 
-    test "a head whose grant holds no node for the run's own component is a damaged head",
+    test "a head whose grant holds no node for the run's own reagent is a damaged head",
          %{ctx: ctx, ref: ref} do
       profile_id = own_profile_id(ctx)
 
       rewrite_grant!(ctx, profile_id, fn %{"nodes" => nodes} = policy ->
-        {node, others} = Map.pop!(nodes, "reagent:local.test-math")
-        %{policy | "nodes" => Map.put(others, "reagent:local.not-test-math", node)}
+        {node, others} = Map.pop!(nodes, "r:local.test-math")
+        %{policy | "nodes" => Map.put(others, "r:local.not-test-math", node)}
       end)
 
-      assert {:error, {:unknown_source_node, "reagent:local.test-math"}} = own_load(ctx, ref)
+      assert {:error, {:unknown_source_node, "r:local.test-math"}} = own_load(ctx, ref)
 
       damaged_head!(ctx, ref, profile_id)
     end
 
-    test "a head whose grant holds no ingress for the run's own component is a damaged head",
+    test "a head whose grant holds no ingress for the run's own reagent is a damaged head",
          %{ctx: ctx, ref: ref} do
       profile_id = own_profile_id(ctx)
 
       rewrite_grant!(
         ctx,
         profile_id,
-        &update_in(&1, ["nodes", "reagent:local.test-math", "edges"], fn edges ->
+        &update_in(&1, ["nodes", "r:local.test-math", "edges"], fn edges ->
           Map.delete(edges, "@ingress")
         end)
       )
 
-      assert {:error, {:missing_ingress, "reagent:local.test-math"}} = own_load(ctx, ref)
+      assert {:error, {:missing_ingress, "r:local.test-math"}} = own_load(ctx, ref)
 
       damaged_head!(ctx, ref, profile_id)
     end
@@ -597,7 +586,12 @@ defmodule Opus.ProviderTest do
       failed_tool!(
         ctx,
         fn ->
-          over_mcp(ctx, %{"reference" => ref, "input" => %{}, "profile" => profile_id})
+          over_mcp(ctx, %{
+            "reference" => ref,
+            "function" => "api#run",
+            "args" => %{},
+            "profile" => profile_id
+          })
         end,
         "The stored profile is damaged and cannot be used.",
         "corrupt"
@@ -609,18 +603,18 @@ defmodule Opus.ProviderTest do
       # The component's registry row was read within its cache's minutes,
       # as by an earlier run; the cached row answers no run the index has
       # not caught up with.
-      assert {:ok, _ref, _type, _component} = Opus.Admission.inspect_component(ctx, ref)
+      assert {:ok, _ref, _entry} = Opus.Admission.inspect_component(ctx, ref)
 
       {:ok, _pending} =
         Arca.StorageProjectionChanges.begin_edit(
           Context.actor(ctx),
-          "components",
-          "reagents/local/test-math/0.1.0"
+          hd(Prima.ComponentPath.base_prefix()),
+          "local/r/test-math/0.1.0"
         )
 
       failed_tool!(
         ctx,
-        fn -> over_mcp(ctx, %{"reference" => ref, "input" => %{}}) end,
+        fn -> over_mcp(ctx, %{"reference" => ref, "function" => "api#run", "args" => %{}}) end,
         "The component index is catching up with its files — retry shortly",
         "unavailable"
       )
@@ -646,7 +640,9 @@ defmodule Opus.ProviderTest do
 
           failed_tool!(
             ctx,
-            fn -> over_mcp(ctx, %{"reference" => ref, "input" => %{}}) end,
+            fn ->
+              over_mcp(ctx, %{"reference" => ref, "function" => "api#run", "args" => %{}})
+            end,
             "The component graph this run needs is stored damaged and cannot be used.",
             "corrupt"
           )
@@ -657,7 +653,8 @@ defmodule Opus.ProviderTest do
           assert Provider.handle("execution", ctx, %{
                    "action" => "run",
                    "reference" => ref,
-                   "input" => %{}
+                   "function" => "api#run",
+                   "args" => %{}
                  }) == {:error, {:corrupt, {:component_graph, ref}}}
 
           assert started(ctx) == before
@@ -695,7 +692,7 @@ defmodule Opus.ProviderTest do
         %{
           "name" => "aqua",
           "type" => Compendium.agent_soul_type(),
-          "catalyst_ref" => "catalyst:local.claude"
+          "catalyst_ref" => "r:local.claude"
         }
       ]
 
@@ -742,7 +739,8 @@ defmodule Opus.ProviderTest do
                Provider.handle("execution", ctx, %{
                  "action" => "run",
                  "reference" => ref,
-                 "input" => %{"a" => 1, "b" => 2}
+                 "function" => "api#run",
+                 "args" => %{}
                })
 
       assert_receive {:fill_requested, _athanor_id, "first_need", _in_transaction}
@@ -753,7 +751,8 @@ defmodule Opus.ProviderTest do
       Provider.handle("execution", ctx, %{
         "action" => "run",
         "reference" => ref,
-        "input" => %{"a" => 1, "b" => 2}
+        "function" => "api#run",
+        "args" => %{}
       })
 
       assert elem(started(ctx), 0) == executions + 1
@@ -765,7 +764,7 @@ defmodule Opus.ProviderTest do
     } do
       failed_tool!(
         ctx,
-        fn -> over_mcp(ctx, %{"reference" => ref, "input" => %{}}) end,
+        fn -> over_mcp(ctx, %{"reference" => ref, "function" => "api#run", "args" => %{}}) end,
         "This athanor is still being prepared — retry shortly",
         "unavailable"
       )
@@ -780,7 +779,7 @@ defmodule Opus.ProviderTest do
     test "execution.run_stream answers the run's refusal and leaves what it leaves",
          %{ctx: ctx, ref: ref} do
       before = {started(ctx), slots(ctx)}
-      args = %{"reference" => ref, "input" => %{"a" => 1, "b" => 2}}
+      args = %{"reference" => ref, "function" => "api#run", "args" => %{}}
 
       assert Provider.handle("execution", ctx, Map.put(args, "action", "run_stream")) ==
                {:error, :not_provisioned}
@@ -828,8 +827,8 @@ defmodule Opus.ProviderTest do
               profile_id: profile.id
             ]
 
-        {:ok, {admitted, _endpoint, _input, _opts}, id} =
-          Opus.Dispatch.admit(ctx, ref, %{"a" => 1, "b" => 2}, opts)
+        {:ok, {admitted, _endpoint, _opts}, id} =
+          Opus.Dispatch.admit(ctx, ref, @call, opts)
 
         %{current_attempt: attempt} = Arca.Repo.get!(Arca.Schemas.Execution, id)
         budget = authority.budget.id
@@ -856,8 +855,13 @@ defmodule Opus.ProviderTest do
       ctx: ctx,
       ref: ref
     } do
-      # Over the consented max_request_size: refused once the row stands.
-      args = %{"reference" => ref, "input" => %{"a" => String.duplicate("x", 1_100_000)}}
+      # Over the consented max_request_size: refused once the row stands,
+      # before any runner reads its args.
+      args = %{
+        "reference" => ref,
+        "function" => "api#run",
+        "args" => %{"trap" => String.duplicate("x", 1_100_000)}
+      }
 
       {run, run_rows} = refused_with(ctx, Map.put(args, "action", "run"))
       {stream, stream_rows} = refused_with(ctx, Map.put(args, "action", "run_stream"))
@@ -871,7 +875,7 @@ defmodule Opus.ProviderTest do
       ctx: ctx,
       ref: ref
     } do
-      args = %{"reference" => ref, "input" => %{"a" => 1, "b" => 2}}
+      args = %{"reference" => ref, "function" => "api#run", "args" => %{}}
 
       {:ok, %{execution_id: streamed}} =
         Provider.handle("execution", ctx, Map.put(args, "action", "run_stream"))
@@ -986,7 +990,7 @@ defmodule Opus.ProviderTest do
   defp damaged_head!(ctx, ref, profile_id) do
     rpc_error!(
       ctx,
-      fn -> over_mcp(ctx, %{"reference" => ref, "input" => %{}}) end,
+      fn -> over_mcp(ctx, %{"reference" => ref, "function" => "api#run", "args" => %{}}) end,
       -33104,
       "This consent is damaged and cannot be used — revoke profile " <>
         "#{profile_id} and grant it again.",
@@ -1069,9 +1073,9 @@ defmodule Opus.ProviderTest do
      )}
   end
 
-  # The profile the bootstrap minted for the setup's component.
+  # The profile the bootstrap minted for the setup's reagent.
   defp own_profile_id(ctx) do
-    {:ok, [%{id: id}]} = Sanctum.Consent.profiles(ctx, "reagent:local.test-math")
+    {:ok, [%{id: id}]} = Sanctum.Consent.profiles(ctx, "r:local.test-math")
     id
   end
 
@@ -1089,13 +1093,17 @@ defmodule Opus.ProviderTest do
   # run over the API. Answers the root's reference.
   defp lending_root!(ctx) do
     {:ok, component} =
-      Compendium.Registry.publish_bytes(ctx, Cyfr.Test.Guests.wasm(:reagent), %{
-        name: "lent-root",
-        version: "0.1.0",
-        type: "reagent"
-      })
+      Compendium.Registry.publish_bytes(
+        ctx,
+        Cyfr.Test.Guests.wasm(:reagent),
+        %{
+          name: "lent-root",
+          version: "0.1.0"
+        },
+        unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+      )
 
-    root = "reagent:local.lent-root"
+    root = "r:local.lent-root"
     limits = Prima.Test.AuthorityFixtures.limits_map()
     lender_key = Prima.Authority.Blob.binding_key(@lender, "@ingress", nil)
 
@@ -1205,13 +1213,17 @@ defmodule Opus.ProviderTest do
   # stored bindings the same two. Answers the root's reference.
   defp bound_twice_root!(ctx) do
     {:ok, component} =
-      Compendium.Registry.publish_bytes(ctx, Cyfr.Test.Guests.wasm(:reagent), %{
-        name: "twice-root",
-        version: "0.1.0",
-        type: "reagent"
-      })
+      Compendium.Registry.publish_bytes(
+        ctx,
+        Cyfr.Test.Guests.wasm(:reagent),
+        %{
+          name: "twice-root",
+          version: "0.1.0"
+        },
+        unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+      )
 
-    root = "reagent:local.twice-root"
+    root = "r:local.twice-root"
     limits = Prima.Test.AuthorityFixtures.limits_map()
     ingress_key = Prima.Authority.Blob.binding_key(root, "@ingress", nil)
     edge_key = Prima.Authority.Blob.binding_key(root, @lender, nil)
@@ -1325,8 +1337,8 @@ defmodule Opus.ProviderTest do
             {:ok, _pending} =
               Arca.StorageProjectionChanges.begin_edit(
                 Context.actor(ctx),
-                "components",
-                "catalysts/local/claude/1.0.0"
+                hd(Prima.ComponentPath.base_prefix()),
+                "local/r/claude/1.0.0"
               )
           end
         end,
@@ -1353,7 +1365,8 @@ defmodule Opus.ProviderTest do
         Provider.handle("execution", ctx, %{
           "action" => "run",
           "reference" => ref,
-          "input" => %{"trap" => true}
+          "function" => "api#run",
+          "args" => %{"trap" => true}
         })
 
       # Now list should show the failed record
@@ -1368,11 +1381,12 @@ defmodule Opus.ProviderTest do
     test "filters by status", %{ctx: ctx, ref: ref} do
       # One run the guest traps on, which fails, and one it answers, which
       # completes.
-      for input <- [%{"trap" => true}, %{"a" => 1, "b" => 1}] do
+      for args <- [%{"trap" => true}, %{}] do
         Provider.handle("execution", ctx, %{
           "action" => "run",
           "reference" => ref,
-          "input" => input
+          "function" => "api#run",
+          "args" => args
         })
       end
 
@@ -1398,7 +1412,7 @@ defmodule Opus.ProviderTest do
       now = NaiveDateTime.utc_now()
       [paused, running, foreign] = for _ <- 1..3, do: Prima.UUID7.execution_id()
 
-      reference = "reagent:local.filter:1.0.0"
+      reference = "r:local.filter:1.0.0"
 
       for {id, status, athanor} <- [
             {paused, "paused", ctx.athanor_id},
@@ -1427,11 +1441,12 @@ defmodule Opus.ProviderTest do
     end
 
     test "respects limit parameter", %{ctx: ctx, ref: ref} do
-      for i <- 1..3 do
+      for _ <- 1..3 do
         Provider.handle("execution", ctx, %{
           "action" => "run",
           "reference" => ref,
-          "input" => %{"a" => i, "b" => 1}
+          "function" => "api#run",
+          "args" => %{}
         })
       end
 
@@ -1451,7 +1466,8 @@ defmodule Opus.ProviderTest do
         Provider.handle("execution", ctx, %{
           "action" => "run",
           "reference" => ref,
-          "input" => %{"trap" => true}
+          "function" => "api#run",
+          "args" => %{"trap" => true}
         })
 
       # Get execution_id from list
@@ -1493,17 +1509,17 @@ defmodule Opus.ProviderTest do
 
   # Logs, cancel and retry read the run's record, which needs
   # `:storage_read` beside the operations' `:execute`. A caller without
-  # it, and a caller inside a running component, is told so before any row
+  # it, and a caller inside a running reagent, is told so before any row
   # is read, the same for its own run, an unknown id and another athanor's
   # run, and nothing is cancelled.
   describe "execution tool - reading a run without storage_read" do
     test "logs, cancel and retry name the permission whatever the id", %{ctx: ctx} do
-      own = Opus.Record.new(ctx, "reagent:local.reader:1.0.0", %{})
+      own = Opus.Record.new(ctx, "r:local.reader:1.0.0", @call, function: "api#run")
       :ok = Opus.Record.write_started(ctx, own)
 
       other = %{ctx | athanor_id: ctx.athanor_id <> "_other", user_id: ctx.user_id <> "_other"}
       Arca.Test.Actor.athanor!(other.athanor_id)
-      foreign = Opus.Record.new(other, "reagent:local.reader:1.0.0", %{})
+      foreign = Opus.Record.new(other, "r:local.reader:1.0.0", @call, function: "api#run")
       :ok = Opus.Record.write_started(other, foreign)
 
       execute_only = %{ctx | permissions: MapSet.new([:execute])}
@@ -1578,7 +1594,8 @@ defmodule Opus.ProviderTest do
         Provider.handle("execution", ctx, %{
           "action" => "run",
           "reference" => ref,
-          "input" => %{"trap" => true}
+          "function" => "api#run",
+          "args" => %{"trap" => true}
         })
 
       # Get execution_id from list
@@ -1604,15 +1621,15 @@ defmodule Opus.ProviderTest do
   # ============================================================================
 
   describe "an execution row stored damaged" do
-    # A row its writer admitted, then given a type outside the set the
+    # A row its writer admitted, then given a kind outside the set the
     # row's writers stamp: every read of it is refused as damage.
     setup %{ctx: ctx} do
-      record = Opus.Record.new(ctx, "reagent:local.damaged:1.0.0", %{})
+      record = Opus.Record.new(ctx, "r:local.damaged:1.0.0", @call, function: "api#run")
       :ok = Opus.Record.write_started(ctx, record)
 
       {1, _} =
         from(e in "executions", where: e.id == ^record.id)
-        |> Arca.Repo.update_all(set: [component_type: "widget"])
+        |> Arca.Repo.update_all(set: [kind: "widget"])
 
       {:ok, damaged: record.id}
     end
@@ -1669,9 +1686,9 @@ defmodule Opus.ProviderTest do
     @tag capture_log: true
     test "outside the caller's chain it answers as any stranger's row does",
          %{ctx: ctx, damaged: id} do
-      root = Opus.Record.new(ctx, "reagent:local.caller:1.0.0", %{})
+      root = Opus.Record.new(ctx, "r:local.caller:1.0.0", @call, function: "api#run")
       :ok = Opus.Record.write_started(ctx, root)
-      intact = Opus.Record.new(ctx, "reagent:local.stranger:1.0.0", %{})
+      intact = Opus.Record.new(ctx, "r:local.stranger:1.0.0", @call, function: "api#run")
       :ok = Opus.Record.write_started(ctx, intact)
       lineage = %{"root_execution_id" => root.id}
 
@@ -1794,7 +1811,8 @@ defmodule Opus.ProviderTest do
                Sanctum.Gate.call_external("execution", restricted_ctx, %{
                  "action" => "run",
                  "reference" => ref,
-                 "input" => %{"a" => 1, "b" => 2}
+                 "function" => "api#run",
+                 "args" => %{}
                })
     end
 
@@ -1852,7 +1870,8 @@ defmodule Opus.ProviderTest do
                Provider.handle("execution", ctx, %{
                  "action" => "run",
                  "reference" => ref,
-                 "input" => %{"a" => 10, "b" => 5},
+                 "function" => "api#run",
+                 "args" => %{},
                  "verify" => %{
                    "identity" => "test@example.com",
                    "issuer" => "https://github.com/login/oauth"
@@ -1865,7 +1884,8 @@ defmodule Opus.ProviderTest do
                Provider.handle("execution", ctx, %{
                  "action" => "run",
                  "reference" => ref,
-                 "input" => %{"a" => 3, "b" => 7}
+                 "function" => "api#run",
+                 "args" => %{}
                })
     end
   end
@@ -1883,7 +1903,8 @@ defmodule Opus.ProviderTest do
         Provider.handle("execution", ctx, %{
           "action" => "run",
           "reference" => ref,
-          "input" => %{"trap" => true}
+          "function" => "api#run",
+          "args" => %{"trap" => true}
         })
 
       {:ok, list_result} = Provider.handle("execution", ctx, %{"action" => "list"})
@@ -1906,14 +1927,16 @@ defmodule Opus.ProviderTest do
         Provider.handle("execution", ctx, %{
           "action" => "run",
           "reference" => ref,
-          "input" => %{"a" => 1, "b" => 1}
+          "function" => "api#run",
+          "args" => %{}
         })
 
       _result2 =
         Provider.handle("execution", ctx, %{
           "action" => "run",
           "reference" => ref,
-          "input" => %{"a" => 2, "b" => 2}
+          "function" => "api#run",
+          "args" => %{}
         })
 
       # List both executions and check their digests via logs
@@ -1941,13 +1964,18 @@ defmodule Opus.ProviderTest do
   # ============================================================================
 
   describe "execution tool - error handling" do
-    test "handles unregistered component gracefully", %{ctx: ctx} do
+    test "handles unregistered reagent gracefully", %{ctx: ctx} do
       # A reference naming nothing installed reads as itself, not as a
       # grant to make.
-      ref = "reagent:local.nonexistent-component:0.1.0"
+      ref = "r:local.nonexistent-component:0.1.0"
 
       result =
-        Provider.handle("execution", ctx, %{"action" => "run", "reference" => ref, "input" => %{}})
+        Provider.handle("execution", ctx, %{
+          "action" => "run",
+          "reference" => ref,
+          "function" => "api#run",
+          "args" => %{}
+        })
 
       assert result == {:error, {:not_found, {:component, ref}}}
       assert err_msg(elem(result, 1)) == "Component not found: #{ref}"
@@ -1958,7 +1986,8 @@ defmodule Opus.ProviderTest do
         Provider.handle("execution", ctx, %{
           "action" => "run",
           "reference" => "",
-          "input" => %{}
+          "function" => "api#run",
+          "args" => %{}
         })
 
       assert err_msg(msg) =~ "cannot be empty"
@@ -1978,7 +2007,8 @@ defmodule Opus.ProviderTest do
         Provider.handle("execution", ctx, %{
           "action" => "run",
           "reference" => ref,
-          "input" => %{"a" => 1, "b" => 1}
+          "function" => "api#run",
+          "args" => %{}
         })
 
       # Get execution_id from list
@@ -1997,7 +2027,8 @@ defmodule Opus.ProviderTest do
         Provider.handle("execution", ctx, %{
           "action" => "run",
           "reference" => ref,
-          "input" => %{"trap" => true}
+          "function" => "api#run",
+          "args" => %{"trap" => true}
         })
 
       # Get execution_id from list
@@ -2011,15 +2042,16 @@ defmodule Opus.ProviderTest do
       assert db_record.completed_at != nil
     end
 
-    test "an unregistered component is refused before any record is written", %{ctx: ctx} do
+    test "an unregistered reagent is refused before any record is written", %{ctx: ctx} do
       # It is not found before a record could be written; a failed record is
       # the trapping run's, above.
-      ref = "reagent:local.unregistered-crash:0.1.0"
+      ref = "r:local.unregistered-crash:0.1.0"
 
       assert Provider.handle("execution", ctx, %{
                "action" => "run",
                "reference" => ref,
-               "input" => %{}
+               "function" => "api#run",
+               "args" => %{}
              }) == {:error, {:not_found, {:component, ref}}}
 
       assert Arca.Execution.list(Prima.Actor.in_athanor(ctx.athanor_id),
@@ -2064,30 +2096,32 @@ defmodule Opus.ProviderTest do
       ctx: ctx,
       ref: ref
     } do
-      # The guest traps on this input.
+      # The guest traps on these args.
       _result =
         Provider.handle("execution", ctx, %{
           "action" => "run",
           "reference" => ref,
-          "input" => %{"trap" => true}
+          "function" => "api#run",
+          "args" => %{"trap" => true}
         })
 
       assert_receive {:telemetry, [:cyfr, :opus, :execute, :start], _, start_meta}
-      assert start_meta.component_type == :reagent
+      assert start_meta.function == "api#run"
 
       assert_receive {:telemetry, [:cyfr, :opus, :execute, :exception], _, exception_meta}
       assert exception_meta.outcome == :failure
     end
 
-    test "a component that never resolves opens no execution span", %{ctx: ctx} do
+    test "a reagent that never resolves opens no execution span", %{ctx: ctx} do
       # A reference naming nothing installed is not found before the
       # executor is reached.
-      ref = "reagent:local.unregistered-telemetry:0.1.0"
+      ref = "r:local.unregistered-telemetry:0.1.0"
 
       assert Provider.handle("execution", ctx, %{
                "action" => "run",
                "reference" => ref,
-               "input" => %{}
+               "function" => "api#run",
+               "args" => %{}
              }) == {:error, {:not_found, {:component, ref}}}
 
       # And no span is opened for it. A `:start` with no `:stop` or
@@ -2102,7 +2136,7 @@ defmodule Opus.ProviderTest do
   # ============================================================================
   # Resource Provider
   #
-  # The runs here are given the input the guest traps on, so resource reads
+  # The runs here are given the args the guest traps on, so resource reads
   # return the failed execution record with status "failed" and no output.
   # ============================================================================
 
@@ -2121,7 +2155,8 @@ defmodule Opus.ProviderTest do
         Provider.handle("execution", ctx, %{
           "action" => "run",
           "reference" => ref,
-          "input" => %{"trap" => true}
+          "function" => "api#run",
+          "args" => %{"trap" => true}
         })
 
       # Get execution_id from list
@@ -2137,7 +2172,7 @@ defmodule Opus.ProviderTest do
 
       assert parsed["execution_id"] == execution_id
       assert parsed["status"] == "failed"
-      assert parsed["component_type"] == "reagent"
+      assert parsed["function"] == "api#run"
       assert is_binary(parsed["component_digest"])
     end
 
@@ -2154,7 +2189,8 @@ defmodule Opus.ProviderTest do
         Provider.handle("execution", ctx, %{
           "action" => "run",
           "reference" => ref,
-          "input" => %{"a" => 1, "b" => 1}
+          "function" => "api#run",
+          "args" => %{}
         })
 
       # Get execution_id from list
@@ -2177,7 +2213,8 @@ defmodule Opus.ProviderTest do
         Provider.handle("execution", ctx, %{
           "action" => "run",
           "reference" => ref,
-          "input" => %{"trap" => true}
+          "function" => "api#run",
+          "args" => %{"trap" => true}
         })
 
       # Get execution_id from list
@@ -2192,7 +2229,7 @@ defmodule Opus.ProviderTest do
       assert is_binary(content)
       assert content =~ "=== Execution #{execution_id} ==="
       assert content =~ "Status: failed"
-      assert content =~ "Component Type: reagent"
+      assert content =~ "Function: api#run"
       assert content =~ "Error:"
     end
 
@@ -2244,12 +2281,16 @@ defmodule Opus.ProviderTest do
     }
 
     {:ok, _component} =
-      Compendium.Registry.publish_bytes(person, Cyfr.Test.Guests.wasm(:reagent), %{
-        name: name,
-        version: "1.0.0",
-        type: "reagent",
-        manifest: Jason.encode!(manifest)
-      })
+      Compendium.Registry.publish_bytes(
+        person,
+        Cyfr.Test.Guests.wasm(:reagent),
+        %{
+          name: name,
+          version: "1.0.0",
+          manifest: Jason.encode!(manifest)
+        },
+        unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+      )
 
     entry = fn label ->
       {:ok, view} =
@@ -2265,7 +2306,7 @@ defmodule Opus.ProviderTest do
       view
     end
 
-    ref = "reagent:local." <> name
+    ref = "r:local." <> name
 
     decisions = %{
       ref: ref,

@@ -50,7 +50,7 @@ defmodule Sanctum.Providers.McpLog do
             [
               Arg.new("request_id", :string,
                 description:
-                  "The ingress request. Groups a whole chain: the call an ingress received and every tool a running component reached beneath it."
+                  "The ingress request. Groups a whole chain: the call an ingress received and every tool a running reagent reached beneath it."
               ),
               Arg.new("tool", :string, description: "Tool name filter"),
               Arg.new("since", :string,
@@ -89,7 +89,7 @@ defmodule Sanctum.Providers.McpLog do
               Arg.new("request_id", :string,
                 required: true,
                 description:
-                  "The ingress request. Groups a whole chain: the call an ingress received and every tool a running component reached beneath it."
+                  "The ingress request. Groups a whole chain: the call an ingress received and every tool a running reagent reached beneath it."
               )
             ],
             kind: :read,

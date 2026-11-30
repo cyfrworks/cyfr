@@ -354,7 +354,7 @@
         },
         %{
           verb: "GET",
-          path: "/a/:athanor/components",
+          path: "/a/:athanor/compendium",
           plug: "Phoenix.LiveView.Plug",
           plug_opts: ":index",
           auth: "browser_authenticated",
@@ -363,7 +363,7 @@
         },
         %{
           verb: "GET",
-          path: "/a/:athanor/components/:ref",
+          path: "/a/:athanor/compendium/:ref",
           plug: "Phoenix.LiveView.Plug",
           plug_opts: ":show",
           auth: "browser_authenticated",

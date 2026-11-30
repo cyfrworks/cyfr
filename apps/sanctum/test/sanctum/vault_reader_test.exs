@@ -127,7 +127,7 @@ defmodule Sanctum.VaultReaderTest do
             assert {:error, :corrupt} = VaultReader.fetch(ctx, edge, @dispense)
           end)
 
-        assert log =~ "consent to the component again"
+        assert log =~ "consent to the reagent again"
         refute log =~ "sealed-"
       end
 
@@ -362,7 +362,7 @@ defmodule Sanctum.VaultReaderTest do
   # `lifetime`; answers the resource carrying that key and the use a run
   # under the head dispenses for.
   defp bound(ctx, resource, lifetime) do
-    key = "catalyst:local.reader-lifetime|@ingress|default"
+    key = "r:local.reader-lifetime|@ingress|default"
     profile_id = "prof-reader-#{System.unique_integer([:positive])}"
     consent_id = Prima.UUID7.generate_id("cons")
 
@@ -371,7 +371,7 @@ defmodule Sanctum.VaultReaderTest do
         ctx,
         %{
           id: profile_id,
-          source_ref: "catalyst:local.reader-lifetime",
+          source_ref: "r:local.reader-lifetime",
           kind: :owner,
           label: profile_id
         },
@@ -495,7 +495,7 @@ defmodule Sanctum.VaultReaderTest do
       assert {:error, :grant_expired} =
                VaultReader.fetch(
                  ctx,
-                 %{resource | binding_key: "catalyst:local.reader-lifetime|@ingress|name:x"},
+                 %{resource | binding_key: "r:local.reader-lifetime|@ingress|name:x"},
                  use
                )
     end
@@ -835,7 +835,7 @@ defmodule Sanctum.VaultReaderTest do
             assert {:error, :corrupt} = VaultReader.oauth_token(ctx, edge, "google", @dispense)
           end)
 
-        assert log =~ "consent to the component again"
+        assert log =~ "consent to the reagent again"
         refute log =~ "tok-live"
       end
 

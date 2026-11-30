@@ -41,7 +41,7 @@ defmodule Sanctum.Consent.TinctureGrant do
   Why the version opens nothing: `:ungranted` while the person has to
   consent (again), `:unavailable` when the grant or the version could not
   be read, and `{:refused, reason}` for a damaged profile, head,
-  component graph or stored manifest, or an activation the installed
+  activation graph or stored manifest, or an activation the installed
   world cannot resolve, which no consent repairs here.
   """
   @type refusal :: :ungranted | :unavailable | {:refused, term()}
@@ -65,7 +65,7 @@ defmodule Sanctum.Consent.TinctureGrant do
 
   defp pinned(reference) do
     case Prima.ComponentRef.parse(reference) do
-      {:ok, %{type: "tincture", version: version} = ref} when is_binary(version) -> {:ok, ref}
+      {:ok, %{kind: "t", version: version} = ref} when is_binary(version) -> {:ok, ref}
       _other -> {:error, {:refused, {:invalid_reference, reference}}}
     end
   end
@@ -105,7 +105,7 @@ defmodule Sanctum.Consent.TinctureGrant do
   end
 
   defp version_row(ctx, ref) do
-    case Components.get_component(ctx, ref.name, ref.version, ref.namespace, ref.type) do
+    case Components.get_component(ctx, ref.name, ref.version, ref.namespace, ref.kind) do
       {:ok, row} -> {:ok, row}
       {:error, reason} when Components.is_outage(reason) -> {:error, :unavailable}
       {:error, reason} -> {:error, {:refused, reason}}
@@ -159,7 +159,7 @@ defmodule Sanctum.Consent.TinctureGrant do
     end
   end
 
-  # The app's own damage reads as every reader of its head reads it
+  # The tincture's own damage reads as every reader of its head reads it
   # (`Sanctum.Consent.Loader.damage_refusal/3`); any other reason stands.
   defp damage(reason, %{id: profile_id, source_ref: source_ref}) do
     if Loader.damage?(reason),

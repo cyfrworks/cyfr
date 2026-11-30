@@ -1,0 +1,125 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+package test:probe@0.1.0;
+
+/// The runner's test reagent: each function drives the runner's imports
+/// as a test asks, and answers what each import answered.
+interface api {
+    use cyfr:host/types@1.0.0.{error};
+    use cyfr:host/http@1.0.0.{method};
+    use cyfr:host/ask@1.0.0.{request as question, answer};
+    use cyfr:host/invoke@1.0.0.{child};
+
+    /// A request, and how much of its answer to read.
+    record fetch {
+        method: method,
+        url: string,
+        headers: list<tuple<string, string>>,
+        body: list<u8>,
+        /// So many bytes more of the body, made by the probe: a body
+        /// larger than a JSON caller can hand it.
+        fill: u64,
+        connection: option<string>,
+        /// The body's bytes to read before dropping it; none reads it whole.
+        read: option<u64>,
+        /// Whether to wait for the body's end.
+        end: bool,
+        /// At most so many of the bytes read are answered; none answers
+        /// them all.
+        keep: option<u64>,
+    }
+
+    /// What a request's answer came to.
+    record fetched {
+        status: u16,
+        headers: list<tuple<string, string>>,
+        body: list<u8>,
+        /// How many bytes of the body were read.
+        length: u64,
+        /// The body's end, when it was waited for.
+        end: option<result<_, error>>,
+    }
+
+    /// One call of an import.
+    variant op {
+        fetch(fetch),
+        read(string),
+        write(tuple<string, list<u8>>),
+        append(tuple<string, list<u8>>),
+        /// A write of so many bytes, made by the probe.
+        write-filled(tuple<string, u64>),
+        %list(string),
+        delete(string),
+        exists(string),
+        secret(string),
+        token(string),
+        emit(string),
+        ask(question),
+        child(child),
+        tool(tuple<string, string, string>),
+        sleep(u64),
+        /// Grow the guest's linear memory to the engine's ceiling and keep
+        /// every page of it touched until the run ends, so many bytes of it
+        /// left free to the probe's allocator for the answers that follow;
+        /// answers the memory's size in bytes, once one page more was
+        /// refused.
+        fill(u64),
+    }
+
+    /// What one call answered.
+    variant done {
+        fetched(fetched),
+        bytes(list<u8>),
+        size(u64),
+        paths(list<string>),
+        flag(bool),
+        text(string),
+        nothing,
+        answered(answer),
+    }
+
+    /// Each call's answer, in order, and how long they all took.
+    record ran {
+        results: list<result<done, error>>,
+        millis: u64,
+    }
+
+    /// Make every call at once.
+    together: async func(ops: list<op>) -> ran;
+    /// Make the calls one after another.
+    in-turn: async func(ops: list<op>) -> ran;
+    /// Start `ops` together, drop every one still pending after `after`
+    /// milliseconds, then make `then` together.
+    dropping: async func(ops: list<op>, after: u64, then: list<op>) -> ran;
+
+    /// Make every call at once, and answer each answer's size in its
+    /// place: the bytes of a body read, a read, a text or the listed names
+    /// together, a size as it is, and 0 for anything else. For answers
+    /// larger than a run's result may carry.
+    sizes: async func(ops: list<op>) -> list<result<u64, error>>;
+
+    /// Make one call `times` times, one after another, and answer how many
+    /// were answered ok: a guest flooding an import.
+    repeat: async func(op: op, times: u64) -> u64;
+
+    /// The bytes it was handed, counted.
+    take-bytes: func(data: list<u8>) -> u64;
+    /// The numbers it was handed, counted.
+    take-numbers: func(data: list<u32>) -> u64;
+    /// So many bytes, each its index's low byte.
+    give-bytes: func(length: u64) -> list<u8>;
+    /// So many numbers, each its index.
+    give-numbers: func(length: u64) -> list<u32>;
+    /// Its text, unchanged.
+    echo: func(text: string) -> string;
+    /// Never returns: only the run's budget ends it.
+    spin: func();
+    /// Traps.
+    trap: func();
+}
+
+world probe {
+    include cyfr:host/reagent@1.0.0;
+    export api;
+}

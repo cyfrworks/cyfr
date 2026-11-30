@@ -16,7 +16,7 @@ its own; `memory.py --measure` stays a manual measurement.
 
 | Suite | What it shows |
 |---|---|
-| `runners.py` | runners ended at their bounds, settlement and cleanup, a run's two computing children on a runner of one processor and of two, the relay, pinned egress, attached requests and the shipped model catalysts' requests, the service's own memory within its count under a burst of answers and a fetch, the queue age of a fresh runner, and `memory.py`'s cases |
+| `runners.py` | runners ended at their bounds, settlement and cleanup, a run's two computing children on a runner of one processor and of two, the relay, pinned egress, attached requests and the shipped model reagents' requests, the service's own memory within its count under a burst of answers and a fetch, the queue age of a fresh runner, and `memory.py`'s cases |
 | `memory.py` | every runner in a memory group of its own at the service's bound, and no runner at all without `writable-cgroups=true`; `--measure` prints each workload's group peak |
 | `namespace.py` | each runner in a user and network namespace of its own, with no route out; it fails before its first step where `user.max_user_namespaces` is 0, or where `kernel.apparmor_restrict_unprivileged_userns` is 1 and `docker info` lists no `name=apparmor` security option |
 | `canary.py` | the credential canary: a credential CYFR attaches to a guest's request reaches neither the runner nor the worker service |
@@ -26,9 +26,10 @@ observer that reads inside the container), `control_plane.py` (CYFR's host
 API as the tests script it) and `worker_auth.py` (`Prima.WorkerAuth`, held
 to `tests/fixtures/`' vectors); `stack.py` builds on `tests/imagesuite.py`,
 which the builder and backends image suites share too, and which
-`tests/imagesuite_test.py` checks without Docker. `hog.wat` is the memory
-case's guest, built to `hog.wasm` by `build.sh`, whose digests `memory.py`
-records.
+`tests/imagesuite_test.py` checks without Docker. The guests are the
+runner's own test reagents under `tests/wasm/`: the probe
+(`tests/wasm/probe/`), whose calls hold memory, fetch, read the vault and
+run children, and `echo` and `spin`.
 
 ## Running
 
@@ -62,12 +63,11 @@ stops at the first `FAIL:`.
 
 ## The credential canary
 
-`canary.py`'s scenario `credential_canary` runs the hostile
-`credential_canary` catalyst
-(`tests/wasm/hostile/`), which names its connection
-on one request to an upstream on this machine that reflects the request's
-headers and body, asks its vault for the attached field, and writes
-everything it saw to an event and its output. The control plane attaches
+`canary.py`'s scenario `credential_canary` runs the probe reagent
+(`tests/wasm/probe/`), whose call names its connection on one request to
+an upstream on this machine that reflects the request's headers and body,
+asks its vault for the attached field, and writes everything it saw to an
+event and its output. The control plane attaches
 a canary value as CYFR does and masks it out of the answer. While the
 attempt's close is held, the observer reads the runner's process memory
 (`/proc/PID/mem`, every readable mapping), the worker service's, and the

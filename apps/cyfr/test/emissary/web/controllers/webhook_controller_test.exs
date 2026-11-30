@@ -44,7 +44,7 @@ defmodule Emissary.Web.WebhookControllerTest do
   end
 
   setup do
-    # Each hook targets a unique registered-but-artifact-less component:
+    # Each hook targets a unique registered-but-artifact-less reagent:
     # create-time target validation passes, while execution still fails
     # cleanly (blob fetch finds nothing). The controller dispatches async,
     # so that failure surfaces as `[:invoke, :stop]` telemetry with
@@ -73,15 +73,18 @@ defmodule Emissary.Web.WebhookControllerTest do
 
   defp create_hook!(ctx, name, opts \\ %{}) do
     comp = "wh-target-#{System.unique_integer([:positive])}"
-    Sanctum.Test.ComponentHelpers.register_test_component(comp, "1.0.0", "formula", %{})
+    Sanctum.Test.ComponentHelpers.register_test_component(comp, "1.0.0", "r", %{})
     # A webhook's runs are webhook runs: the grant names them.
     profile =
-      Sanctum.Test.ConsentFixtures.bindable_profile(ctx, "f:local.#{comp}")
+      Sanctum.Test.ConsentFixtures.bindable_profile(ctx, "r:local.#{comp}")
 
     {:ok, result} =
       Sanctum.TestContext.create_webhook(
         ctx,
-        Map.merge(%{name: name, target_ref: "f:local.#{comp}", profile_id: profile}, opts)
+        Map.merge(
+          %{name: name, target_ref: "r:local.#{comp}", function: "api#run", profile_id: profile},
+          opts
+        )
         |> Map.put_new(:replay_protection, "none")
       )
 
@@ -93,6 +96,19 @@ defmodule Emissary.Web.WebhookControllerTest do
   defp unbind_query(slug) do
     import Ecto.Query, only: [where: 3]
     where(Arca.Schemas.Webhook, [w], w.slug == ^slug)
+  end
+
+  # The functions document an entry's row holds, replaced as stored
+  # (`Arca.Schemas.Component`).
+  defp put_functions!(name, functions) do
+    import Ecto.Query, only: [where: 3]
+
+    {1, _} =
+      Arca.Schemas.Component
+      |> where([e], e.name == ^name and e.kind == "r")
+      |> Arca.Repo.update_all(set: [functions: Jason.encode!(functions)])
+
+    :ok
   end
 
   defp hmac_hex(secret, body) do
@@ -191,22 +207,17 @@ defmodule Emissary.Web.WebhookControllerTest do
 
       comp = "wh-chan-#{n}"
 
-      Sanctum.Test.ComponentHelpers.register_test_component(
-        comp,
-        "1.0.0",
-        "formula",
-        %{},
-        in_athanor
-      )
+      Sanctum.Test.ComponentHelpers.register_test_component(comp, "1.0.0", "r", %{}, in_athanor)
 
       profile =
-        Sanctum.Test.ConsentFixtures.bindable_profile(in_athanor, "f:local.#{comp}")
+        Sanctum.Test.ConsentFixtures.bindable_profile(in_athanor, "r:local.#{comp}")
 
       {:ok, %{slug: slug, secret: secret}} =
         Sanctum.TestContext.create_webhook(in_athanor, %{
           name: "channel",
           replay_protection: "none",
-          target_ref: "f:local.#{comp}",
+          target_ref: "r:local.#{comp}",
+          function: "api#run",
           profile_id: profile
         })
 
@@ -301,7 +312,7 @@ defmodule Emissary.Web.WebhookControllerTest do
       conn = post_signed(conn, slug, secret, body, "x-hub-signature-256")
 
       # Signature OK → controller accepts and dispatches async → 200 accepted.
-      # A missing component is the run's refusal, reported by telemetry.
+      # A missing artifact is the run's refusal, reported by telemetry.
       assert conn.status == 200
       response = json_response(conn, 200)
       assert response["status"] == "accepted"
@@ -317,7 +328,7 @@ defmodule Emissary.Web.WebhookControllerTest do
   end
 
   describe "POST /hooks/:slug — async dispatch on valid signature" do
-    test "returns 200 accepted with request_id immediately; missing component surfaces via :invoke, :stop telemetry",
+    test "returns 200 accepted with request_id immediately; a missing artifact surfaces via :invoke, :stop telemetry",
          %{
            conn: conn,
            ctx: ctx
@@ -360,22 +371,22 @@ defmodule Emissary.Web.WebhookControllerTest do
       assert message =~ ~r/not.?null/i
     end
 
-    test "valid signature with input_template merges into invoke envelope", %{
+    test "a valid signature with an args_template is accepted and its run reported", %{
       conn: conn,
       ctx: ctx
     } do
       %{slug: slug, secret: secret} =
         create_hook!(ctx, "with-template", %{
-          input_template: %{"channel" => "alerts", "priority" => "high"}
+          args_template: %{"channel" => "alerts", "priority" => "high"}
         })
 
       body = ~s({"event":"deploy"})
 
       conn = post_signed(conn, slug, secret, body)
 
-      # 200 accepted; the merge/envelope path is exercised by the spawned
-      # task and surfaces as `[:invoke, :stop]` (status: :error because the
-      # target component doesn't exist).
+      # 200 accepted; the call is built by the spawned task and surfaces as
+      # `[:invoke, :stop]` (status: :error because the target has no
+      # artifact).
       assert conn.status == 200
       request_id = json_response(conn, 200)["request_id"]
 
@@ -438,32 +449,27 @@ defmodule Emissary.Web.WebhookControllerTest do
                        %{status: :error, error: ^sentence}}
     end
 
-    # A hook whose target runs: a published component, its profile's head
-    # consent activating that release, and a scripted worker service that
-    # answers the run.
-    @catalyst_wasm_path Path.expand(
-                          "../../../../../../tests/wasm/hostile/attached_header_probe.wasm",
-                          __DIR__
-                        )
-
+    # A hook whose target runs: the suite's guest published as a reagent,
+    # its profile's head consent activating that release, and a scripted
+    # worker service that answers the run. `:functions` replaces the
+    # functions document registration derived: the scripted worker never
+    # runs the guest, so the stored document alone decides the call.
     defp runnable_hook!(ctx, opts \\ %{}) do
-      {type, opts} = Map.pop(opts, :test_component_type, "reagent")
       {limits, opts} = Map.pop(opts, :limits, %{})
-
-      wasm =
-        if type == "catalyst",
-          do: File.read!(@catalyst_wasm_path),
-          else: Cyfr.Test.Guests.wasm(type)
+      {functions, opts} = Map.pop(opts, :functions)
 
       name = "wh-run-#{System.unique_integer([:positive])}"
-      reference = "#{type}:local.#{name}"
+      reference = "r:local.#{name}"
 
       {:ok, component} =
-        Compendium.Registry.publish_bytes(ctx, wasm, %{
-          name: name,
-          version: "1.0.0",
-          type: type
-        })
+        Compendium.Registry.publish_bytes(
+          ctx,
+          Cyfr.Test.Guests.wasm(:reagent),
+          %{name: name, version: "1.0.0"},
+          unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+        )
+
+      if functions, do: put_functions!(name, functions)
 
       profile_id = "prof_#{name}"
 
@@ -519,6 +525,7 @@ defmodule Emissary.Web.WebhookControllerTest do
             %{
               name: "audited",
               target_ref: "#{reference}:1.0.0",
+              function: "api#run",
               profile_id: profile_id,
               replay_protection: "none"
             },
@@ -589,8 +596,7 @@ defmodule Emissary.Web.WebhookControllerTest do
     } do
       %{slug: slug, secret: secret} =
         runnable_hook!(ctx, %{
-          idempotency_key_header: "X-Cyfr-Delivery",
-          test_component_type: "catalyst"
+          idempotency_key_header: "X-Cyfr-Delivery"
         })
 
       # End spawned work before the helper restores worker routing and the
@@ -626,8 +632,8 @@ defmodule Emissary.Web.WebhookControllerTest do
 
       body = ~s({"event":"once-even-when-the-answer-is-unknown"})
       key = "evt-uncertain-#{System.unique_integer([:positive])}"
-      # The scripted worker exposes duplicate admission of a catalyst;
-      # this check does not claim an actual upstream side effect occurred.
+      # The scripted worker exposes duplicate admission of a run; this check
+      # does not claim an actual upstream side effect occurred.
       :ok = Cyfr.Test.ScriptedWorker.script([{:probe, self()}, :hang])
 
       first =
@@ -694,7 +700,6 @@ defmodule Emissary.Web.WebhookControllerTest do
       %{slug: slug, secret: secret} =
         runnable_hook!(ctx, %{
           idempotency_key_header: "X-Cyfr-Delivery",
-          test_component_type: "catalyst",
           limits: %{"timeout" => "2s"}
         })
 
@@ -770,19 +775,19 @@ defmodule Emissary.Web.WebhookControllerTest do
       refute_received {:decision_lost, _}
     end
 
-    test "a delivery whose target no worker service runs is refused 503 while another component's answers",
+    test "a delivery whose target no worker service runs is refused 503 while another reagent's answers",
          %{conn: conn, ctx: ctx} do
       watch_losses()
       %{slug: slug, secret: secret} = create_hook!(ctx, "no-worker-for-target")
 
-      # The boot's healthy worker service, routed to another component
-      # alone: an engine answers, and none runs this hook's target.
+      # The boot's healthy worker service, routed to another reagent alone:
+      # an engine answers, and none runs this hook's target.
       previous = Application.get_env(:cyfr, :locus_runtime_workers)
       [endpoint | _] = previous
       on_exit(fn -> Application.put_env(:cyfr, :locus_runtime_workers, previous) end)
 
       Application.put_env(:cyfr, :locus_runtime_workers, [
-        Map.put(endpoint, :components, ["formula:local.another-component"])
+        Map.put(endpoint, :components, ["r:local.another-reagent"])
       ])
 
       assert Opus.available?()
@@ -845,6 +850,181 @@ defmodule Emissary.Web.WebhookControllerTest do
       assert row.status == "error"
 
       refute_received {:decision_lost, _}
+    end
+  end
+
+  describe "POST /hooks/:slug — the call a delivery makes" do
+    # `api#deliver(note: string, webhook: webhook-request)`, its record
+    # written as registration writes `cyfr:host/types.webhook-request`.
+    @delivering [
+      %{
+        "name" => "api#deliver",
+        "docs" => "",
+        "params" => [
+          %{"name" => "note", "type" => "string"},
+          %{
+            "name" => "webhook",
+            "type" => %{
+              "record" => %{
+                "name" => "webhook-request",
+                "docs" => "",
+                "fields" =>
+                  for(
+                    {name, type} <- [
+                      {"headers", %{"list" => %{"tuple" => ["string", "string"]}}},
+                      {"body", "string"},
+                      {"body-json", %{"option" => "string"}},
+                      {"webhook-slug", "string"},
+                      {"webhook-name", "string"},
+                      {"received-at", "string"},
+                      {"request-id", "string"}
+                    ],
+                    do: %{"name" => name, "type" => type, "docs" => ""}
+                  )
+              }
+            }
+          }
+        ],
+        "result" => nil,
+        "json" => true
+      }
+    ]
+
+    defp delivered!(request_id) do
+      assert_receive {:telemetry, [:cyfr, :emissary, :webhook, :invoke, :stop], _,
+                      %{request_id: ^request_id, status: :ok}},
+                     5_000
+
+      assert [%{input: input}] = Cyfr.Test.ScriptedWorker.calls()
+      input
+    end
+
+    test "a function that declares webhook receives the delivery beside the template's arguments, no signature or credential header among its headers",
+         %{conn: conn, ctx: ctx} do
+      %{slug: slug, secret: secret} =
+        runnable_hook!(ctx, %{
+          functions: @delivering,
+          function: "api#deliver",
+          args_template: %{"note" => "from the template"}
+        })
+
+      body = ~s({"action":"opened"})
+
+      # The request's headers in the order sent, one name twice; the
+      # signature this webhook verifies with is appended by `post_signed`.
+      conn = %{
+        conn
+        | req_headers: [
+            {"content-type", "application/json"},
+            {"user-agent", "GitHub-Hookshot/1"},
+            {"x-github-event", "pull_request"},
+            {"authorization", "Bearer not-for-the-reagent"},
+            {"x-github-event", "ping"},
+            {"x-hub-signature-256", "sha256=another-scheme"},
+            {"stripe-signature", "t=1,v1=another-scheme"},
+            {"x-github-delivery", "d-1"},
+            {"x-request-id", "rq-1"}
+          ]
+      }
+
+      request_id = json_response(post_signed(conn, slug, secret, body), 200)["request_id"]
+
+      assert %{"function" => "api#deliver", "args" => args} = delivered!(request_id)
+      assert Map.keys(args) |> Enum.sort() == ["note", "webhook"]
+      assert args["note"] == "from the template"
+
+      delivery = args["webhook"]
+
+      assert delivery["headers"] == [
+               ["content-type", "application/json"],
+               ["user-agent", "GitHub-Hookshot/1"],
+               ["x-github-event", "pull_request"],
+               ["x-github-event", "ping"],
+               ["x-github-delivery", "d-1"],
+               ["x-request-id", "rq-1"]
+             ]
+
+      assert delivery["body"] == body
+      assert delivery["body-json"] == body
+      assert delivery["webhook-slug"] == slug
+      assert delivery["webhook-name"] == "audited"
+      assert delivery["request-id"] == request_id
+      assert {:ok, _at, 0} = DateTime.from_iso8601(delivery["received-at"])
+
+      assert Map.keys(delivery) |> Enum.sort() ==
+               ~w(body body-json headers received-at request-id webhook-name webhook-slug)
+    end
+
+    test "a body that is not JSON arrives as text, its body-json none",
+         %{conn: conn, ctx: ctx} do
+      %{slug: slug, secret: secret} =
+        runnable_hook!(ctx, %{functions: @delivering, function: "api#deliver"})
+
+      body = "event=push&ref=main"
+      sig = "sha256=" <> hmac_hex(secret, body)
+
+      response =
+        conn
+        |> put_req_header("content-type", "application/x-www-form-urlencoded")
+        |> put_req_header("x-cyfr-signature", sig)
+        |> post("/hooks/" <> slug, body)
+        |> json_response(200)
+
+      assert %{"args" => %{"webhook" => delivery}} = delivered!(response["request_id"])
+      assert delivery["body"] == body
+      assert delivery["body-json"] == nil
+    end
+
+    test "a function that does not declare webhook is an ordinary call with the template's arguments",
+         %{conn: conn, ctx: ctx} do
+      # The guest's own `api#run(trap: option<bool>)`, as registration
+      # derived it.
+      %{slug: slug, secret: secret} =
+        runnable_hook!(ctx, %{args_template: %{"trap" => false}})
+
+      request_id =
+        json_response(post_signed(conn, slug, secret, ~s({"event":"x"})), 200)["request_id"]
+
+      assert delivered!(request_id) == %{"function" => "api#run", "args" => %{"trap" => false}}
+    end
+
+    test "a stored template that names webhook is refused at dispatch and nothing runs",
+         %{conn: conn, ctx: ctx} do
+      %{slug: slug, secret: secret} =
+        runnable_hook!(ctx, %{functions: @delivering, function: "api#deliver"})
+
+      # Creation refuses such a template; a row written past it is refused
+      # here too, so no template field stands in for the delivery.
+      forged = Jason.encode!(%{"note" => "n", "webhook" => %{"body" => "forged"}})
+      {1, _} = Arca.Repo.update_all(unbind_query(slug), set: [args_template: forged])
+
+      conn = post_signed(conn, slug, secret, ~s({"event":"x"}))
+
+      assert json_response(conn, 500)["code"] == "internal"
+      assert Cyfr.Test.ScriptedWorker.calls() == []
+      refute_received {:telemetry, [:cyfr, :emissary, :webhook, :invoke, :stop], _, _}
+    end
+
+    test "a body that is not UTF-8 is refused 400 before any reagent runs",
+         %{conn: conn, ctx: ctx} do
+      %{slug: slug, secret: secret} =
+        runnable_hook!(ctx, %{functions: @delivering, function: "api#deliver"})
+
+      for {type, body} <- [
+            {"application/json", <<"{\"event\":\"", 0xFF, "\"}">>},
+            {"application/x-www-form-urlencoded", "event=%FF"}
+          ] do
+        sig = "sha256=" <> hmac_hex(secret, body)
+
+        assert_error_sent 400, fn ->
+          conn
+          |> put_req_header("content-type", type)
+          |> put_req_header("x-cyfr-signature", sig)
+          |> post("/hooks/" <> slug, body)
+        end
+      end
+
+      assert Cyfr.Test.ScriptedWorker.calls() == []
     end
   end
 end

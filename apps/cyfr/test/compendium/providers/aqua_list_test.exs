@@ -126,11 +126,11 @@ defmodule Compendium.Providers.AquaListTest do
       Arca.put(
         Sanctum.Context.actor(ctx),
         Compendium.AquaPath.crew_file("explorer"),
-        "---\ntitle: Explorer\ncatalyst_ref: catalyst:local.gemini\nmodel: gemini-pro-latest\n---\n"
+        "---\ntitle: Explorer\nbrain_ref: r:local.openrouter\nmodel: google/gemini-2.5-pro\n---\n"
       )
   end
 
-  @guides ["component-guide", "tincture-guide", "integration-guide"]
+  @guides ["reagent-guide", "tincture-guide", "integration-guide"]
 
   test "the list answers the soul, the crew and the guides", %{ctx: ctx} do
     explorer!(ctx)

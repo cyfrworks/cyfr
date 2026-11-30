@@ -81,7 +81,6 @@ defmodule Sanctum.TinctureAccessTest do
 
     pub_manifest = %{
       "name" => "public-dash",
-      "type" => "tincture",
       "version" => "1.0.0",
       "publisher" => "local",
       "description" => "Public Dashboard",
@@ -89,16 +88,6 @@ defmodule Sanctum.TinctureAccessTest do
         "entry" => "index.html",
         "public" => true,
         "window" => %{"width" => 800, "height" => 600}
-      },
-      "schema" => %{
-        "tables" => %{},
-        "queries" => %{
-          "latest" => %{
-            "sql" => "SELECT 1",
-            "params" => %{},
-            "cache_ttl" => 60
-          }
-        }
       }
     }
 
@@ -112,7 +101,6 @@ defmodule Sanctum.TinctureAccessTest do
 
     priv_manifest = %{
       "name" => "private-dash",
-      "type" => "tincture",
       "version" => "1.0.0",
       "publisher" => "local",
       "description" => "Private Dashboard",
@@ -120,10 +108,6 @@ defmodule Sanctum.TinctureAccessTest do
         "entry" => "index.html",
         "public" => false,
         "window" => %{"width" => 800, "height" => 600}
-      },
-      "schema" => %{
-        "tables" => %{},
-        "queries" => %{}
       }
     }
 
@@ -139,7 +123,7 @@ defmodule Sanctum.TinctureAccessTest do
         id: "test_pub_dash_#{:rand.uniform(1_000_000)}",
         name: "public-dash",
         version: "1.0.0",
-        component_type: "tincture",
+        kind: "t",
         description: "Public Dashboard",
         tags: "[]",
         digest: "sha256:test_pub",
@@ -160,7 +144,7 @@ defmodule Sanctum.TinctureAccessTest do
         id: "test_priv_dash_#{:rand.uniform(1_000_000)}",
         name: "private-dash",
         version: "1.0.0",
-        component_type: "tincture",
+        kind: "t",
         description: "Private Dashboard",
         tags: "[]",
         digest: "sha256:test_priv",
@@ -178,7 +162,7 @@ defmodule Sanctum.TinctureAccessTest do
 
     # Public-ness is a published profile: the public tincture gets one,
     # the private one stays profile-less.
-    pub_ref = "tincture:local.public-dash"
+    pub_ref = "t:local.public-dash"
 
     {:ok, _} =
       Arca.Test.Writers.put_profile(%{
@@ -206,7 +190,7 @@ defmodule Sanctum.TinctureAccessTest do
   defp tincture_dir(name) do
     Arca.Adapters.Local.build_path(
       Sanctum.Context.actor(Sanctum.TestContext.local()),
-      ["components", "tinctures", "local", name, "1.0.0"]
+      ["entries", "local", "t", name, "1.0.0"]
     )
   end
 
@@ -299,7 +283,7 @@ defmodule Sanctum.TinctureAccessTest do
             id: "test_#{name}_#{:rand.uniform(1_000_000)}",
             name: name,
             version: "1.0.0",
-            component_type: "tincture",
+            kind: "t",
             description: name,
             tags: "[]",
             digest: "sha256:test_#{name}",
@@ -320,7 +304,7 @@ defmodule Sanctum.TinctureAccessTest do
           Arca.Test.Writers.put_profile(%{
             id: "prof_#{name}_#{:rand.uniform(1_000_000)}",
             athanor_id: ctx.athanor_id,
-            source_ref: "tincture:local.#{name}",
+            source_ref: "t:local.#{name}",
             kind: "public",
             label: "public",
             status: "active"
@@ -344,7 +328,7 @@ defmodule Sanctum.TinctureAccessTest do
         assert {:ok, _} = read(unquote(read))
 
         # The public read reaches the facts only past the public profile.
-        Arca.Repo.query!("ALTER TABLE components RENAME TO components_unavailable")
+        Arca.Repo.query!("ALTER TABLE entries RENAME TO entries_unavailable")
         assert read(unquote(read)) == {:error, :unavailable}
       end
 
@@ -377,7 +361,7 @@ defmodule Sanctum.TinctureAccessTest do
         end)
 
       assert log =~
-               "[TinctureAccess] component facts unreadable for local/public-dash: :no_athanor"
+               "[TinctureAccess] entry facts unreadable for local/public-dash: :no_athanor"
 
       # An error carrying storage text: the warning names its kind alone.
       real = Sanctum.Consent.Components.impl!()
@@ -399,7 +383,7 @@ defmodule Sanctum.TinctureAccessTest do
       refute log =~ RaisingFacts.canary()
 
       assert log =~
-               "[TinctureAccess] component facts unreadable for local/public-dash: RuntimeError"
+               "[TinctureAccess] entry facts unreadable for local/public-dash: RuntimeError"
 
       # A map shaped like an exception whose `__struct__` is not a module:
       # no kind can be read from it, so the warning says so and nothing else.
@@ -420,14 +404,14 @@ defmodule Sanctum.TinctureAccessTest do
       refute log =~ RaisingFacts.canary()
 
       assert log =~
-               "[TinctureAccess] component facts unreadable for local/public-dash: :unknown"
+               "[TinctureAccess] entry facts unreadable for local/public-dash: :unknown"
     end
 
     # A tincture with no public profile is refused before the facts are
     # read: private and absent stay one answer.
     for name <- ["private-dash", "nonexistent"] do
       test "a component-facts outage leaves a tincture with no public profile not found: #{name}" do
-        Arca.Repo.query!("ALTER TABLE components RENAME TO components_unavailable")
+        Arca.Repo.query!("ALTER TABLE entries RENAME TO entries_unavailable")
 
         assert TinctureAccess.get_public(public_ctx(), "local", unquote(name)) ==
                  {:error, :not_found}

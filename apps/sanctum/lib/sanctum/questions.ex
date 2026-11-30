@@ -3,10 +3,10 @@
 
 defmodule Sanctum.Questions do
   @moduledoc """
-  A component's questions to its person, and the answers that stand.
+  A reagent's questions to its person, and the answers that stand.
 
-  A catalyst asks before an action its manifest declares (`asks`,
-  `Prima.Manifest.Asks`), and waits. This module decides the ask, owns
+  Any reagent asks before an action its manifest declares (`asks`,
+  `Prima.Manifest.Asks`, valid on a reagent's manifest alone), and waits. This module decides the ask, owns
   the answer door and the standing answers, and announces what moves; the
   rows are `Arca.Questions`'. The host's side of the call
   (`Opus.Host.Question`) checks the attempt is live and paces the asks;
@@ -30,9 +30,10 @@ defmodule Sanctum.Questions do
     3. The ask was already decided: its row, keyed by the attempt and the
        ask's number, answers what it holds, whatever changed since; the
        same number with other content is `none(invalid)`.
-    4. The action is declared by the running release's manifest: the
-       component's row at the run's version, with the run's release
-       digest. Otherwise `none(invalid)`.
+    4. The run is a reagent's (an `r:` reference), and the action is
+       declared by the running release's manifest: the reagent's row at
+       the run's version, with the run's release digest. Otherwise
+       `none(invalid)`.
 
   An ask that passes is admitted: decided by the first of a permission
   that covers it (the row is written answered, naming it), a root whose
@@ -46,14 +47,16 @@ defmodule Sanctum.Questions do
   ## Permissions
 
   A standing answer covers an ask with the same athanor, person,
-  component and action, a deadline still to come, a caller that is any or
+  reagent and action, a deadline still to come, a caller that is any or
   the run's own, and, for an allow, the digest of the declaration it was
   given under equal to the running release's: a reworded title asks
   again, and a deny stays. The one for this caller beats the one for any
   caller; an unknown caller is covered only by an answer for any. A
-  person removes one (`forget/2`); a catalyst's go in the transaction
+  person removes one (`forget/2`); a reagent's go in the transaction
   that removes its last installed release (`Arca.ComponentStorage`).
-  A permission answers its component's asks and nothing else: it adds no
+  Standing answers are keyed by the entry's kind too, and every one here
+  is a reagent's (`r`), since only a reagent asks.
+  A permission answers its reagent's asks and nothing else: it adds no
   reach to the grant the run stands on and satisfies no fresh
   confirmation, and an allow answers the ask without the person, so it
   removes the one check before that action.
@@ -76,12 +79,12 @@ defmodule Sanctum.Questions do
 
   A standing answer, from a card or set beforehand, is written only while,
   inside its own write and before any proof is spent, an installed release
-  of the component is held that declares its action under the digest it
-  stores (`Arca.ComponentStorage.hold_declaring/5`): a card's under its
+  of the reagent is held that declares its action under the digest it
+  stores (`Arca.ComponentStorage.hold_declaring/6`): a card's under its
   question's own words, a set's under the words its person was shown. A
-  card whose component has left can still be answered once, which leaves
+  card whose reagent has left can still be answered once, which leaves
   no permission; an answer that would last is refused, and the question
-  stays open. That holds whether the component has left or only reworded
+  stays open. That holds whether the reagent has left or only reworded
   the action in every version still installed.
 
   ## What is announced
@@ -101,6 +104,9 @@ defmodule Sanctum.Questions do
 
   require Components
 
+  # Only a reagent asks, so every question and standing answer here is a
+  # reagent's (`Prima.Manifest.Asks`).
+  @kind "r"
   @summary_max 200
   @wait_ceiling_ms 20_000
   @poll_ms 500
@@ -114,11 +120,11 @@ defmodule Sanctum.Questions do
   # tab; an operation keeps those, and the line and paragraph separators.
   @unprintable_but_lines ~r/[^\P{Cc}\n\r\t]|\p{Cf}/u
 
-  @typedoc "What the asking component is told."
+  @typedoc "What the asking reagent is told."
   @type answer :: :allowed | :denied | {:none, :unattended | :invalid | :unavailable}
 
   @typedoc """
-  The run that asks: its execution, attempt and root, its component's
+  The run that asks: its execution, attempt and root, its reagent's
   versioned reference and release digest, its caller's text
   (`Prima.Question.Caller`) and its deadline.
   """
@@ -126,7 +132,7 @@ defmodule Sanctum.Questions do
           execution_id: String.t(),
           attempt_id: String.t(),
           root_execution_id: String.t(),
-          component_ref: String.t(),
+          reagent_ref: String.t(),
           release_digest: String.t(),
           caller: String.t(),
           deadline: DateTime.t()
@@ -184,7 +190,7 @@ defmodule Sanctum.Questions do
     with :ok <- well_formed(run, ask_no, request),
          :ok <- if(person?(ctx), do: :ok, else: {:error, :unattended}),
          :none <- find(ctx, run.attempt_id, ask_no, request.request_digest),
-         {:ok, component} <- component(run.component_ref),
+         {:ok, component} <- reagent(run.reagent_ref),
          {:ok, declaration} <- declared(ctx, component, run, request.action) do
       admit(ctx, run, ask_no, request, component, declaration)
     else
@@ -295,7 +301,7 @@ defmodule Sanctum.Questions do
     with :ok <- answerer(ctx),
          {:ok, row} <- own(Store.get(actor, ref), ref),
          :ok <- open(row),
-         {:ok, component} <- component(row.component_ref),
+         {:ok, component} <- reagent(row.reagent_ref),
          {:ok, standing} <- lasting(row, component, answer) do
       change =
         if widest?(standing),
@@ -307,7 +313,7 @@ defmodule Sanctum.Questions do
             })
 
       # An answer that lasts is written only while a release of the
-      # component still declares the action in the question's own words,
+      # reagent still declares the action in the question's own words,
       # held inside the write before any proof is spent; one given once
       # leaves no permission and needs none.
       confirmed(ctx, change, fn verify ->
@@ -333,7 +339,7 @@ defmodule Sanctum.Questions do
   end
 
   @doc """
-  The context's person's standing answers for the component `publisher`
+  The context's person's standing answers for the reagent `publisher`
   and `name`, and the callers its questions to them have had:
   `{:ok, %{answers: rows, callers: texts}}`.
   """
@@ -343,8 +349,8 @@ defmodule Sanctum.Questions do
     actor = Context.actor(ctx)
 
     with :ok <- answerer(ctx),
-         {:ok, answers} <- read(Store.standing(actor, ctx.user_id, publisher, name)),
-         {:ok, callers} <- read(Store.callers(actor, ctx.user_id, publisher, name)) do
+         {:ok, answers} <- read(Store.standing(actor, ctx.user_id, publisher, @kind, name)),
+         {:ok, callers} <- read(Store.callers(actor, ctx.user_id, publisher, @kind, name)) do
       {:ok, %{answers: answers, callers: callers}}
     else
       {:error, reason} -> refusal(reason, nil)
@@ -354,15 +360,15 @@ defmodule Sanctum.Questions do
   @doc """
   Set the context's person's standing answer `standing`
   (`Prima.Question.Standing`) for the action `action` of the installed
-  catalyst `publisher` and `name`, under `declaration_digest`, the digest
+  reagent `publisher` and `name`, under `declaration_digest`, the digest
   of the action's name and title the person was shown
   (`Prima.Manifest.Asks.digest/1`), replacing the answer of the same
   caller. The digest is stored only when an installed version of the
-  catalyst declares the action with exactly those words, read through the
-  component-facts port, and is refused otherwise, or when the port cannot
+  reagent declares the action with exactly those words, read through the
+  entry-facts port, and is refused otherwise, or when the port cannot
   answer: an answer never binds words the person did not see, and no
   other version's are put in their place. Inside the write, an installed
-  version declaring those words is held (`Arca.ComponentStorage.hold_declaring/5`),
+  version declaring those words is held (`Arca.ComponentStorage.hold_declaring/6`),
   so a removal, or a republication in other words, either finds the
   answer for its cleanup or refuses it. A caller of `unknown` is
   refused: it is covered only by an answer for any caller. `{:ok, row}`;
@@ -380,6 +386,7 @@ defmodule Sanctum.Questions do
          {:ok, title} <- shown_declaration(ctx, publisher, name, action, declaration_digest) do
       row = %{
         publisher: publisher,
+        kind: @kind,
         name: name,
         action: action,
         declaration_digest: declaration_digest,
@@ -465,7 +472,7 @@ defmodule Sanctum.Questions do
            execution_id: execution_id,
            attempt_id: attempt_id,
            root_execution_id: root_id,
-           component_ref: component_ref,
+           reagent_ref: reagent_ref,
            release_digest: release_digest,
            caller: caller,
            deadline: %DateTime{}
@@ -478,7 +485,7 @@ defmodule Sanctum.Questions do
            request_digest: request_digest
          } <- request,
          true <- is_integer(ask_no) and ask_no > 0,
-         true <- Enum.all?([execution_id, attempt_id, root_id, component_ref], &text?/1),
+         true <- Enum.all?([execution_id, attempt_id, root_id, reagent_ref], &text?/1),
          true <- text?(release_digest) and Regex.match?(@release_digest, release_digest),
          true <- text?(request_digest) and Regex.match?(@digest, request_digest),
          true <- is_boolean(masked),
@@ -512,22 +519,23 @@ defmodule Sanctum.Questions do
   defp person?(%Context{user_id: user_id, athanor_id: athanor_id}),
     do: Prima.PersonId.person?(user_id) and is_binary(athanor_id) and athanor_id != ""
 
-  defp component(component_ref) do
-    case Prima.ComponentRef.parse(component_ref) do
-      {:ok, %Prima.ComponentRef{type: "catalyst"} = parsed} -> {:ok, parsed}
+  # Only a reagent asks: an `r:` reference, pinned to the running version.
+  defp reagent(reagent_ref) do
+    case Prima.ComponentRef.parse(reagent_ref) do
+      {:ok, %Prima.ComponentRef{kind: @kind} = parsed} -> {:ok, parsed}
       _other -> {:error, :invalid}
     end
   end
 
-  # The action as the running release declares it: the component's row
-  # at the run's version, holding the run's release digest.
+  # The action as the running release declares it: the reagent's row at
+  # the run's version, holding the run's release digest.
   defp declared(ctx, component, %{release_digest: running}, action) do
     case Components.get_component(
            ctx,
            component.name,
            component.version,
            component.namespace,
-           "catalyst"
+           @kind
          ) do
       {:ok, %{release_digest: ^running, manifest: manifest}} ->
         declaration(manifest, action)
@@ -564,7 +572,7 @@ defmodule Sanctum.Questions do
           root_execution_id: run.root_execution_id,
           ask_no: ask_no,
           request_digest: request.request_digest,
-          component_ref: run.component_ref,
+          reagent_ref: run.reagent_ref,
           release_digest: run.release_digest,
           action: declaration.name,
           title: declaration.title,
@@ -608,7 +616,13 @@ defmodule Sanctum.Questions do
   # The first that applies: a permission that covers the ask, nobody who
   # can be asked, or the question opens.
   defp first_state(ctx, run, component, declaration) do
-    case Store.standing(Context.actor(ctx), ctx.user_id, component.namespace, component.name) do
+    case Store.standing(
+           Context.actor(ctx),
+           ctx.user_id,
+           component.namespace,
+           @kind,
+           component.name
+         ) do
       {:ok, rows} ->
         case covering(rows, declaration, run.caller) do
           %{effect: effect, id: id} ->
@@ -709,6 +723,7 @@ defmodule Sanctum.Questions do
       {:ok,
        %{
          publisher: component.namespace,
+         kind: @kind,
          name: component.name,
          action: row.action,
          declaration_digest: Asks.digest(%{name: row.action, title: row.title}),
@@ -736,20 +751,20 @@ defmodule Sanctum.Questions do
     if DateTime.compare(until, DateTime.utc_now()) == :gt, do: :ok, else: {:error, :until_passed}
   end
 
-  # The installed version of the catalyst that declares `action` under
+  # The installed version of the reagent that declares `action` under
   # exactly `digest`, the words the person was shown, and its title, read
-  # through the component-facts port: the newest first, then each other
+  # through the entry-facts port: the newest first, then each other
   # installed version. None declaring it so is `:undeclared`, whatever
   # another version says; a port that cannot answer refuses.
   defp shown_declaration(ctx, publisher, name, action, digest) do
-    with {:ok, newest} <- facts(Components.get_latest(ctx, name, publisher, "catalyst")) do
+    with {:ok, newest} <- facts(Components.get_latest(ctx, name, publisher, @kind)) do
       case shown_in(newest, action, digest) do
         {:ok, shown} -> {:ok, shown}
         :none -> shown_in_older(ctx, publisher, name, newest.version, action, digest)
       end
     else
       {:error, :not_found} ->
-        {:error, {:not_found, "component", Prima.ComponentRef.build("catalyst", publisher, name)}}
+        {:error, {:not_found, "reagent", Prima.ComponentRef.build(@kind, publisher, name)}}
 
       {:error, :unavailable} ->
         {:error, :unavailable}
@@ -762,7 +777,7 @@ defmodule Sanctum.Questions do
     case Arca.ComponentStorage.list_components(Context.actor(ctx),
            name: name,
            publisher: publisher,
-           component_type: "catalyst",
+           kind: @kind,
            limit: :none
          ) do
       {:ok, rows} ->
@@ -771,7 +786,7 @@ defmodule Sanctum.Questions do
         |> Enum.uniq()
         |> Enum.reject(&(&1 == newest))
         |> Enum.reduce_while({:error, :undeclared}, fn version, undeclared ->
-          case facts(Components.get_component(ctx, name, version, publisher, "catalyst")) do
+          case facts(Components.get_component(ctx, name, version, publisher, @kind)) do
             {:ok, row} ->
               case shown_in(row, action, digest) do
                 {:ok, shown} -> {:halt, {:ok, shown}}
@@ -805,9 +820,9 @@ defmodule Sanctum.Questions do
   end
 
   # The rule every standing answer is written under: inside its own
-  # write, an installed release of the component is held that declares
-  # its action under the digest it stores
-  # (`Arca.ComponentStorage.hold_declaring/5`). None is `gone`, the door's
+  # write, an installed release of the reagent is held that declares its
+  # action under the digest it stores
+  # (`Arca.ComponentStorage.hold_declaring/6`). None is `gone`, the door's
   # own refusal.
   defp declared_still(_ctx, nil, _gone), do: :ok
 
@@ -815,6 +830,7 @@ defmodule Sanctum.Questions do
     case Arca.ComponentStorage.hold_declaring(
            Context.actor(ctx),
            standing.publisher,
+           standing.kind,
            standing.name,
            standing.action,
            standing.declaration_digest
@@ -829,7 +845,7 @@ defmodule Sanctum.Questions do
   defp widest?(_answer), do: false
 
   # The change a fresh confirmation binds: the operation, the answer as
-  # written and the declaration's digest, with the component and the
+  # written and the declaration's digest, with the reagent and the
   # action's title for its preview.
   defp change(operation, component, title, arguments) do
     %{
@@ -858,7 +874,7 @@ defmodule Sanctum.Questions do
   # ---------------------------------------------------------------------------
 
   defp preview(row) do
-    {:ok, component} = Prima.ComponentRef.parse(row.component_ref)
+    {:ok, component} = Prima.ComponentRef.parse(row.reagent_ref)
 
     %Preview{
       publisher: component.namespace,
@@ -875,7 +891,7 @@ defmodule Sanctum.Questions do
   end
 
   defp label(row) do
-    {:ok, component} = Prima.ComponentRef.parse(row.component_ref)
+    {:ok, component} = Prima.ComponentRef.parse(row.reagent_ref)
     "#{component.name} wants to #{row.title}"
   end
 
@@ -898,7 +914,7 @@ defmodule Sanctum.Questions do
       refused(
         :invalid_argument,
         :undeclared,
-        "No installed version of this component says it asks before " <>
+        "No installed version of this reagent says it asks before " <>
           "#{inspect(action)} in the words you were shown"
       )
 
@@ -916,7 +932,7 @@ defmodule Sanctum.Questions do
       refused(
         :unauthenticated,
         :unauthenticated,
-        "Only a person signed in here, or on a device of theirs, can answer a component"
+        "Only a person signed in here, or on a device of theirs, can answer a reagent"
       )
 
   defp refusal(:invalid, _ref), do: refusal(:unavailable, nil)

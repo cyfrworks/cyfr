@@ -897,13 +897,17 @@ defmodule PrismWeb.AquaPanelLiveTest do
     name = "panel-grant-#{System.unique_integer([:positive])}"
 
     {:ok, _} =
-      Compendium.Registry.publish_bytes(me, Cyfr.Test.Guests.wasm(:catalyst), %{
-        name: name,
-        version: "0.1.0",
-        type: "catalyst",
-        description: "A component a turn asks a grant for",
-        manifest: Jason.encode!(%{})
-      })
+      Compendium.Registry.publish_bytes(
+        me,
+        Cyfr.Test.Guests.wasm(:reagent),
+        %{
+          name: name,
+          version: "0.1.0",
+          description: "A reagent a turn asks a grant for",
+          manifest: Jason.encode!(%{})
+        },
+        unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+      )
 
     # The desktop has its own layer, beside the shared thread the chat
     # shows; the panel is on today's thread.
@@ -917,7 +921,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
       athanor_id: mine.id,
       thread_id: you_thread.id,
       kind: :consent_required,
-      data: %{ref: "catalyst:local.#{name}:0.1.0", user_id: user.user_id}
+      data: %{ref: "r:local.#{name}:0.1.0", user_id: user.user_id}
     })
 
     render(pane)
@@ -954,7 +958,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
     )
 
     # Granted in the person's own athanor.
-    assert {:ok, [_profile | _]} = Sanctum.Consent.profiles(me, "catalyst:local.#{name}")
+    assert {:ok, [_profile | _]} = Sanctum.Consent.profiles(me, "r:local.#{name}")
     assert :sys.get_state(pane.pid).socket.assigns.grant_prompt == nil
 
     Cyfr.Test.Sandbox.end_views()

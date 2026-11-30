@@ -25,8 +25,9 @@ defmodule Aqua.SeatTest do
   alias Cyfr.Test.ScriptedWorker
 
   @soul "agent:local.aqua"
-  @model "catalyst:local.claude"
-  @gemini "catalyst:local.gemini"
+  @model "r:local.openai"
+  @openrouter "r:local.openrouter"
+  @chat Aqua.ModelChat.functions().chat
   @context "\n\n---\n\n## Runtime Context\n\n"
   # A rebuilt turn whose pins moved since its root was claimed.
   @moved_on "The turn moved on — read the thread again and retry"
@@ -52,14 +53,14 @@ defmodule Aqua.SeatTest do
     tree = Path.join([Application.fetch_env!(:arca, :base_path) | segments])
     on_exit(fn -> File.rm_rf!(tree) end)
 
-    # The seed's Aqua runs on its own crew member on the Claude catalyst
+    # The seed's Aqua runs on its own crew member on the openai brain
     # (`Cyfr.Test.SeedBundle.seat!/2`), beside two more members of the
-    # seed's own to choose: one on Gemini and one on a program.
-    seed = Cyfr.Test.SeedBundle.lay!(~w(claude gemini files http))
+    # seed's own to choose: one on openrouter and one on a program.
+    seed = Cyfr.Test.SeedBundle.lay!(~w(openai openrouter files http))
 
     :ok =
       Cyfr.Test.SeedBundle.member!(seed, "explorer",
-        catalyst_ref: @gemini,
+        brain_ref: @openrouter,
         model: "gemini-pro-latest"
       )
 
@@ -73,14 +74,9 @@ defmodule Aqua.SeatTest do
     Cyfr.Test.Sandbox.stop_work_on_exit()
     {:ok, %{provisioned_at: %DateTime{}}} = Sanctum.Provisioning.provision(athanor, ctx)
 
-    Sanctum.Test.ConsentFixtures.bind_key!(ctx, @model, %{"ANTHROPIC_API_KEY" => "sk-test"})
+    Sanctum.Test.ConsentFixtures.bind_key!(ctx, @model, %{"OPENAI_API_KEY" => "sk-test"})
 
-    ScriptedWorker.fresh_limits!(ctx, [
-      @model,
-      @gemini,
-      "catalyst:local.files",
-      "catalyst:local.http"
-    ])
+    ScriptedWorker.fresh_limits!(ctx, [@model, @openrouter, "r:local.files", "r:local.http"])
 
     {:ok, room} = Arca.Test.Days.thread(Sanctum.Context.actor(ctx))
     :ok = Aqua.Runner.subscribe(room.id, ctx.athanor_id)
@@ -125,9 +121,14 @@ defmodule Aqua.SeatTest do
   defp chats(ctx, name) do
     Enum.filter(
       ScriptedWorker.calls(),
-      &(&1.input["operation"] == "chat" and worker_of(ctx, &1) == name)
+      &(&1.input["function"] == @chat and worker_of(ctx, &1) == name)
     )
   end
+
+  # The chat request a brain's call carried, in the interface's JSON form
+  # (`Aqua.ModelChat.chat/1`).
+  defp request_of(%{input: %{"function" => @chat, "args" => %{"request" => request}}}),
+    do: request
 
   defp worker_of(ctx, %{execution_id: id}) do
     case Arca.Execution.get_tenant(actor(ctx), id) do
@@ -153,7 +154,7 @@ defmodule Aqua.SeatTest do
   end
 
   # Aqua's consent given again as a person gives it, its brain's key the
-  # one the catalyst's own profile binds.
+  # one the brain's own profile binds.
   defp consent!(ctx, ref, selections) do
     decisions = %{ref: ref, selections: selections}
     {:ok, plan} = Sanctum.Consent.Plan.plan(ctx, %{ref: ref})
@@ -330,7 +331,8 @@ defmodule Aqua.SeatTest do
     turn = accept!(ctx, room, "say hello to the fern")
     assert :completed = run(ctx, turn)
 
-    assert [%{input: %{"params" => params}}] = chats(ctx, "aqua")
+    assert [chat] = chats(ctx, "aqua")
+    params = request_of(chat)
     assert chats(ctx, holder) == []
     assert params["model"] == "claude-sonnet-5-5"
 
@@ -362,7 +364,7 @@ defmodule Aqua.SeatTest do
 
     {:ok, pinned} = Tape.turn(ctx, turn.id)
     assert %{agent: "aqua"} = pinned
-    assert String.starts_with?(pinned.catalyst_ref, @model <> ":")
+    assert String.starts_with?(pinned.brain_ref, @model <> ":")
   end
 
   # The athanor's rules file rides a model brain's system prompt: the
@@ -380,7 +382,7 @@ defmodule Aqua.SeatTest do
     second = accept!(ctx, room, "second")
     assert :completed = run(ctx, second)
 
-    assert [%{input: %{"params" => one}}, %{input: %{"params" => two}}] = chats(ctx, "aqua")
+    assert [one, two] = Enum.map(chats(ctx, "aqua"), &request_of/1)
     assert one["system"] =~ "\n\n---\n\n## Rules\n\n"
     assert one["system"] =~ shipped
     assert two["system"] =~ "`aqua/rules.md`:\n\nAnswer in French.\n\n---\n\n"
@@ -414,7 +416,8 @@ defmodule Aqua.SeatTest do
     turn = accept!(ctx, child, "tidy the notes", holder)
     assert :completed = run(ctx, turn)
 
-    assert [%{input: %{"params" => %{"system" => system}}}] = chats(ctx, holder)
+    assert [chat] = chats(ctx, holder)
+    %{"system" => system} = request_of(chat)
     assert chats(ctx, "aqua") == []
     [opening, _context] = String.split(system, @context, parts: 2)
 
@@ -429,7 +432,7 @@ defmodule Aqua.SeatTest do
     # Its own turn's crew.ask of a member that is ready reaches the
     # admission rule, which only Aqua's turn in a daily or workspace thread
     # passes: refused, nothing written.
-    Sanctum.Test.ConsentFixtures.bind_key!(ctx, @gemini, %{"GEMINI_API_KEY" => "g-test"})
+    Sanctum.Test.ConsentFixtures.bind_key!(ctx, @openrouter, %{"OPENROUTER_API_KEY" => "g-test"})
     assert :ok = Aqua.Crew.ready(ctx, "explorer")
     asking = accept!(ctx, child, "get explorer to help", holder)
     assert :completed = run(ctx, asking)
@@ -454,12 +457,15 @@ defmodule Aqua.SeatTest do
          "new brain at once, with that brain's key",
        %{ctx: ctx, room: room, holder: holder} do
     start_supervised!(
-      {ScriptedWorker, ref: [@model, @gemini], script: [reply("Aqua."), reply("The member.")]}
+      {ScriptedWorker, ref: [@model, @openrouter], script: [reply("Aqua."), reply("The member.")]}
     )
 
     {:ok, %{revision: revision}} = grant_head(ctx)
-    key = Sanctum.Test.ConsentFixtures.bind_key!(ctx, @gemini, %{"GEMINI_API_KEY" => "g-test"})
-    :ok = member!(ctx, holder, %{"catalyst_ref" => @gemini, "model" => "gemini-pro-latest"})
+
+    key =
+      Sanctum.Test.ConsentFixtures.bind_key!(ctx, @openrouter, %{"OPENROUTER_API_KEY" => "g-test"})
+
+    :ok = member!(ctx, holder, %{"brain_ref" => @openrouter, "model" => "gemini-pro-latest"})
 
     aqua = accept!(ctx, room, "hello")
     assert :completed = run(ctx, aqua)
@@ -468,10 +474,9 @@ defmodule Aqua.SeatTest do
     assert :completed = run(ctx, done)
 
     for name <- ["aqua", holder] do
-      assert [%{input: %{"params" => %{"model" => "gemini-pro-latest"}}, authority: authority}] =
-               chats(ctx, name)
-
-      assert authority.chain == [@gemini, @gemini]
+      assert [%{authority: authority} = chat] = chats(ctx, name)
+      assert %{"model" => "gemini-pro-latest"} = request_of(chat)
+      assert authority.chain == [@openrouter, @openrouter]
       assert authority.resources.vault.entry_id == key.id
     end
 
@@ -485,7 +490,7 @@ defmodule Aqua.SeatTest do
   # brain under the same grant.
   # The crew's grant is Aqua's whatever brain its member runs on: Aqua on a
   # member whose brain is a program that stands reads the grant's stale
-  # state, as Aqua on a catalyst does, and its refused turn says so and
+  # state, as Aqua on a reagent brain does, and its refused turn says so and
   # asks for the grant.
   test "Aqua on a program brain reads the crew's stale grant, and its refused turn asks for it",
        %{ctx: ctx, room: room} do
@@ -525,7 +530,7 @@ defmodule Aqua.SeatTest do
   # state whatever brain its member runs on, the brain's own grant
   # standing: never the brain's to connect and never ready. A member on
   # that brain reads its brain alone.
-  test "Aqua without its grant reads that state on a program brain and on a catalyst",
+  test "Aqua without its grant reads that state on a program brain and on a reagent brain",
        %{ctx: ctx, holder: holder} do
     {:ok, _row} =
       Arca.McpServerStorage.insert(actor(ctx), %{
@@ -539,21 +544,21 @@ defmodule Aqua.SeatTest do
       })
 
     on_program = [%{"name" => "aqua", "program" => "claude"}]
-    on_catalyst = [%{"name" => "aqua", "catalyst_ref" => @model}]
-    member = [%{"name" => holder, "catalyst_ref" => @model}]
+    on_reagent = [%{"name" => "aqua", "brain_ref" => @model}]
+    member = [%{"name" => holder, "brain_ref" => @model}]
     assert %{"aqua" => {:ready, "claude"}} = Aqua.Models.model_status(ctx, on_program)
-    assert %{"aqua" => {:ready, _}} = Aqua.Models.model_status(ctx, on_catalyst)
+    assert %{"aqua" => {:ready, _}} = Aqua.Models.model_status(ctx, on_reagent)
 
     {:ok, %{revoked: [_ | _]}} = Sanctum.Consent.revoke_source(ctx, @soul)
 
     assert %{"aqua" => {:consent_absent, "claude"}} = Aqua.Models.model_status(ctx, on_program)
-    assert %{"aqua" => {:consent_absent, resolved}} = Aqua.Models.model_status(ctx, on_catalyst)
+    assert %{"aqua" => {:consent_absent, resolved}} = Aqua.Models.model_status(ctx, on_reagent)
     assert String.starts_with?(resolved, @model <> ":")
     assert %{^holder => {:ready, _}} = Aqua.Models.model_status(ctx, member)
   end
 
   # A catalog action Aqua's list does not reach, of a tool no bundled
-  # catalyst serves, so granting it adds no dependency.
+  # reagent serves, so granting it adds no dependency.
   defp ungranted_action(ctx) do
     {:ok, soul} = Compendium.AquaAgent.get(ctx, "aqua")
     held = Sanctum.Consent.ShapeDerivation.expand_tools(soul.tools)
@@ -569,7 +574,7 @@ defmodule Aqua.SeatTest do
   test "a member chosen during a turn does not retarget it; the next turn runs on the new one, asking nothing",
        %{ctx: ctx, room: room, holder: holder} do
     start_supervised!(
-      {ScriptedWorker, ref: [@model, @gemini], script: [reply("First."), reply("Third.")]}
+      {ScriptedWorker, ref: [@model, @openrouter], script: [reply("First."), reply("Third.")]}
     )
 
     first = accept!(ctx, room, "first")
@@ -581,7 +586,7 @@ defmodule Aqua.SeatTest do
 
     {:ok, spec} = Aqua.Loop.Turn.build(ctx, pinned, authority: authority, excerpt?: false)
     assert %{state: :held, name: ^holder} = spec.agent["holder"]
-    assert String.starts_with?(spec.catalyst, @model <> ":")
+    assert String.starts_with?(spec.brain_ref, @model <> ":")
     assert spec.model == "claude-sonnet-5-5"
 
     # The next turn is the new member's: its brain and model.
@@ -589,7 +594,7 @@ defmodule Aqua.SeatTest do
 
     assert %{
              member: "explorer",
-             catalyst_ref: @gemini,
+             brain_ref: @openrouter,
              model: "gemini-pro-latest",
              holder: %{name: "explorer", state: :held}
            } = next.agent
@@ -598,14 +603,14 @@ defmodule Aqua.SeatTest do
     # on the new member's brain and model under the same grant.
     assert {:ok, again} = Opus.authority_for(ctx, :default, @soul)
     assert again.consent_id == authority.consent_id
-    Sanctum.Test.ConsentFixtures.bind_key!(ctx, @gemini, %{"GEMINI_API_KEY" => "g-test"})
+    Sanctum.Test.ConsentFixtures.bind_key!(ctx, @openrouter, %{"OPENROUTER_API_KEY" => "g-test"})
     third = accept!(ctx, room, "third")
     assert :completed = run(ctx, third)
 
     assert ["claude-sonnet-5-5", "gemini-pro-latest"] =
-             Enum.map(chats(ctx, "aqua"), & &1.input["params"]["model"])
+             Enum.map(chats(ctx, "aqua"), &request_of(&1)["model"])
 
-    assert {:ok, %{agent: "aqua", catalyst_ref: @gemini <> ":" <> _}} = Tape.turn(ctx, third.id)
+    assert {:ok, %{agent: "aqua", brain_ref: @openrouter <> ":" <> _}} = Tape.turn(ctx, third.id)
     assert answers(ctx, room, third.id) == ["Third."]
   end
 
@@ -635,7 +640,7 @@ defmodule Aqua.SeatTest do
           "action" => "create",
           "name" => "twin",
           "title" => "Twin",
-          "catalyst_ref" => @model,
+          "brain_ref" => @model,
           "model" => "claude-opus-5-5"
         })
 
@@ -675,7 +680,7 @@ defmodule Aqua.SeatTest do
       # The first turn's call, the second's and the third's held and
       # taken-over ones: each on the member the pin names.
       assert List.duplicate("claude-sonnet-5-5", 5) ==
-               Enum.map(chats(ctx, "aqua"), & &1.input["params"]["model"])
+               Enum.map(chats(ctx, "aqua"), &request_of(&1)["model"])
 
       # The file names the new member, and the grant is the one it was.
       assert {:ok, %{agent: %{holder: %{name: "explorer", state: :held}}}} =
@@ -724,7 +729,7 @@ defmodule Aqua.SeatTest do
       assert answers(ctx, room, model) ++ answers(ctx, room, access) == []
 
       assert List.duplicate("claude-sonnet-5-5", 3) ==
-               Enum.map(chats(ctx, "aqua"), & &1.input["params"]["model"])
+               Enum.map(chats(ctx, "aqua"), &request_of(&1)["model"])
     end
 
     # A member's turn keeps the revision of the crew's grant it was claimed
@@ -770,7 +775,7 @@ defmodule Aqua.SeatTest do
       assert {:ok, %{agent: ^holder, brain_profile_id: brain, brain_consent_id: pinned}} =
                Tape.turn(ctx, job)
 
-      Sanctum.Test.ConsentFixtures.bind_key!(ctx, @model, %{"ANTHROPIC_API_KEY" => "sk-newer"})
+      Sanctum.Test.ConsentFixtures.bind_key!(ctx, @model, %{"OPENAI_API_KEY" => "sk-newer"})
 
       assert {:ok, %{profile_id: ^brain, consent_id: newer}} =
                Opus.authority_for(ctx, :default, @model)
@@ -799,7 +804,7 @@ defmodule Aqua.SeatTest do
 
       {:ok, %{profile_id: brain, consent_id: before}} = Opus.authority_for(ctx, :default, @model)
       {turn, pids} = open_turn!(ctx, room, "first")
-      Sanctum.Test.ConsentFixtures.bind_key!(ctx, @model, %{"ANTHROPIC_API_KEY" => "sk-newer"})
+      Sanctum.Test.ConsentFixtures.bind_key!(ctx, @model, %{"OPENAI_API_KEY" => "sk-newer"})
 
       assert {:ok, %{profile_id: ^brain, consent_id: newer}} =
                Opus.authority_for(ctx, :default, @model)
@@ -864,7 +869,7 @@ defmodule Aqua.SeatTest do
       hold_at_pinned_agent_read!()
       {turn, pids} = open_turn!(ctx, room, "first")
       assert {:ok, %{status: "running"}} = Tape.turn(ctx, turn)
-      Sanctum.Test.ConsentFixtures.bind_key!(ctx, @model, %{"ANTHROPIC_API_KEY" => "sk-newer"})
+      Sanctum.Test.ConsentFixtures.bind_key!(ctx, @model, %{"OPENAI_API_KEY" => "sk-newer"})
       refute match?({:ok, %{consent_id: ^before}}, Opus.authority_for(ctx, :default, @model))
 
       _ = take_over!(pids)
@@ -890,7 +895,7 @@ defmodule Aqua.SeatTest do
       moves = [
         fn ->
           Sanctum.Test.ConsentFixtures.bind_key!(ctx, @model, %{
-            "ANTHROPIC_API_KEY" => "sk-newer"
+            "OPENAI_API_KEY" => "sk-newer"
           })
         end,
         fn ->
@@ -953,13 +958,12 @@ defmodule Aqua.SeatTest do
 
     assert answers(ctx, room, turn) == ["A square."]
 
-    assert [%{input: %{"params" => %{"model" => "claude-sonnet-5-5"} = params}}] =
-             chats(ctx, "aqua")
-
+    assert [chat] = chats(ctx, "aqua")
+    assert %{"model" => "claude-sonnet-5-5"} = params = request_of(chat)
     assert params |> inspect() |> String.contains?("image/png")
   end
 
-  # The start decides the brain once: the brain's catalogue entry unread
+  # The start decides the brain once: the brain's entry unread
   # at the start and read again by the time the turn would build, the post
   # is refused at its start with the brain's sentence, as its line and its
   # error, and never completes with nothing said. The listing is unread
@@ -972,13 +976,12 @@ defmodule Aqua.SeatTest do
          "with a line, never completed empty when a later read finds it",
        %{ctx: ctx, room: room} do
     script!([reply("Answered without a pin.")])
-    {:ok, listing} = Aqua.AgentConfig.catalyst_listing(ctx)
-    {:ok, release} = Aqua.AgentConfig.resolve_catalyst(listing, @model)
+    {:ok, release} = Aqua.Models.release(ctx, @model)
 
     {:ok, %{namespace: namespace, name: name, version: version}} =
       Prima.ComponentRef.parse(release)
 
-    unit = "catalysts/#{namespace}/#{name}/#{version}"
+    unit = "#{namespace}/r/#{name}/#{version}"
     actor = actor(ctx)
     test = self()
     hide = "seat-test-hide-#{System.unique_integer([:positive])}"
@@ -987,7 +990,7 @@ defmodule Aqua.SeatTest do
 
     finish = fn pending ->
       {:ok, _generation} =
-        Arca.StorageProjectionChanges.finish_edit(actor, "components", unit, pending)
+        Arca.StorageProjectionChanges.finish_edit(actor, "entries", unit, pending)
     end
 
     :ok =
@@ -1001,7 +1004,7 @@ defmodule Aqua.SeatTest do
 
             Process.get(hide) == :armed and query =~ ~s(FROM "messages") ->
               :telemetry.detach(hide)
-              {:ok, pending} = Arca.StorageProjectionChanges.begin_edit(actor, "components", unit)
+              {:ok, pending} = Arca.StorageProjectionChanges.begin_edit(actor, "entries", unit)
               Process.put(hide, pending)
               send(test, {:hidden, pending})
 
@@ -1052,7 +1055,7 @@ defmodule Aqua.SeatTest do
     script!([reply("Under default.")])
     {:ok, %{profile_id: default, consent_id: granted}} = Opus.authority_for(ctx, :default, @model)
 
-    Sanctum.Test.ConsentFixtures.bind_key!(ctx, @model, %{"ANTHROPIC_API_KEY" => "sk-work"},
+    Sanctum.Test.ConsentFixtures.bind_key!(ctx, @model, %{"OPENAI_API_KEY" => "sk-work"},
       label: "work"
     )
 
@@ -1177,7 +1180,7 @@ defmodule Aqua.SeatTest do
       Arca.put(
         actor(ctx),
         file,
-        "---\ncatalyst_ref: #{@model}\nmodel: claude-sonnet-5-5\n" <> rest
+        "---\nbrain_ref: #{@model}\nmodel: claude-sonnet-5-5\n" <> rest
       )
 
     {:ok, _} = Compendium.AgentIndex.sync(ctx)
@@ -1197,7 +1200,7 @@ defmodule Aqua.SeatTest do
   test "the aqua tool sets Aqua's member and refuses it a brain; a crew member names no member",
        %{ctx: ctx, holder: holder} do
     for {key, value} <- [
-          {"catalyst_ref", @model},
+          {"brain_ref", @model},
           {"program", "claude"},
           {"model", "opus"},
           {"options", %{"effort" => "high"}},
@@ -1229,13 +1232,13 @@ defmodule Aqua.SeatTest do
 
     :ok = aqua!(ctx, %{"member" => "explorer"})
 
-    assert {:ok, %{"member" => "explorer", "catalyst_ref" => @gemini} = got} =
+    assert {:ok, %{"member" => "explorer", "brain_ref" => @openrouter} = got} =
              Cyfr.Test.AquaTool.call(ctx, %{"action" => "get", "name" => "aqua"})
 
     refute Map.has_key?(got, "member_refusal")
 
     {:ok, aqua} = Arca.get(actor(ctx), Compendium.AquaPath.soul_file())
     assert aqua =~ "\nmember: explorer\n"
-    refute aqua =~ "catalyst_ref"
+    refute aqua =~ "brain_ref"
   end
 end

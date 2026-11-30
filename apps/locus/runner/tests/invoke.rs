@@ -1,0 +1,2486 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+//! `cyfr:host/invoke` on the real binary and a scripted service end
+//! (`support`): a reagent's children, each admitted by CYFR and run as an
+//! attempt of its runner's subtree, and its catalog tool calls; the
+//! subtree's cancels, its close and the runner's reuse after it. The
+//! parent is the test reagent (`tests/wasm/probe`), whose `child` and
+//! `tool` ops make the calls; a child is a run of the probe too, or of
+//! another digest where a test needs one.
+//!
+//! The args of `admit_child`, `release_child` and `tool_call` asserted
+//! here are the shapes the runner sends today, ahead of the HostAPI
+//! wire's (each such assertion says so).
+
+// A test prints its own diagnostics to the test harness's standard error
+// (`clippy.toml` refuses `eprintln!` in the runner).
+#![allow(clippy::disallowed_macros)]
+
+mod support;
+
+use std::collections::VecDeque;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use serde_json::{Value, json};
+
+use cyfr_runner::control;
+use cyfr_runner::words;
+use support::{Job, PROBE, Reply, Service, TEST_WASM, Upstream, call, pin, standard};
+
+const SOON: Duration = Duration::from_secs(60);
+
+/// The probe's interface.
+const API: &str = "test:probe/api@0.1.0";
+
+/// The reference a parent names its child by: CYFR resolves it, and the
+/// runner hands it on as it is.
+const REFERENCE: &str = "r:local.probe:0.1.0";
+
+/// The probe's function `name`, by its canonical name.
+fn function(name: &str) -> String {
+    format!("{API}#{name}")
+}
+
+/// A root running the probe's `name` with `args`, on a node of its own.
+fn probe(name: &str, args: Value) -> Job {
+    Job::new(PROBE, &call(&function(name), args)).bound(json!({}))
+}
+
+/// A child of `parent`'s subtree running the probe's `name` with `args`.
+fn child(parent: &Job, name: &str, args: Value) -> Job {
+    parent.child(PROBE, &call(&function(name), args))
+}
+
+/// The probe's op running its own `name` with `args` as a child.
+fn run(name: &str, args: &Value) -> Value {
+    json!({"child": {"reference": REFERENCE, "function": function(name),
+                     "args": args.to_string()}})
+}
+
+/// The probe's op running a child whose args are the text `args`, as given.
+fn run_text(reference: &str, args: &str) -> Value {
+    json!({"child": {"reference": reference, "function": function("echo"), "args": args}})
+}
+
+/// The probe's op calling the catalog tool `name`'s `action` with `args`.
+fn tool(name: &str, action: &str, args: &Value) -> Value {
+    tool_text(name, action, &args.to_string())
+}
+
+/// The probe's op calling a tool whose args are the text `args`, as given.
+fn tool_text(name: &str, action: &str, args: &str) -> Value {
+    json!({"tool": [name, action, args]})
+}
+
+/// CYFR's answers: each `admit_child` answered with the next of `children`
+/// admitted under its caller's keys, each `release_child` confirmed, the
+/// rest as `standard` answers them.
+fn admitting(children: Vec<Job>) -> support::Script {
+    let children = Arc::new(Mutex::new(VecDeque::from(children)));
+    Box::new(move |call, job| match call.op.as_str() {
+        "admit_child" => match children.lock().expect("the children").pop_front() {
+            Some(child) => Reply::Ok(job.of(&call.attempt).admitted(&child)),
+            None => Reply::Error(
+                "guest_error",
+                json!({"type": "dispatch_error", "message": "no child scripted"}),
+            ),
+        },
+        "release_child" => Reply::Ok(json!(true)),
+        _ => standard(call, job),
+    })
+}
+
+/// What the runner wrote on its control channel as a test read it: the
+/// `child` frames and the events.
+#[derive(Default)]
+struct Seen {
+    children: Vec<Value>,
+    events: Vec<Value>,
+}
+
+impl Seen {
+    /// Read lines until one `wanted` holds for, which is answered, keeping
+    /// each child frame and event read on the way.
+    fn until(&mut self, service: &Service, wanted: impl Fn(&Value) -> bool) -> Value {
+        loop {
+            let line = service.line(SOON);
+            match line["type"].as_str() {
+                Some("event") => self.events.push(line.clone()),
+                Some("child") => self.children.push(line.clone()),
+                _ => {}
+            }
+            if wanted(&line) {
+                return line;
+            }
+        }
+    }
+
+    /// The subtree's last frame: `complete` or `exit`.
+    fn last(&mut self, service: &Service) -> Value {
+        self.until(service, |line| {
+            matches!(line["type"].as_str(), Some("complete" | "exit"))
+        })
+    }
+
+    /// Each `invoke.run` and `invoke.tool` event, in order: its name and
+    /// its metadata.
+    fn invoked(&self) -> Vec<(String, Value)> {
+        self.events
+            .iter()
+            .filter(|event| ended(event, "invoke.run") || ended(event, "invoke.tool"))
+            .map(|event| {
+                let name = event["name"].as_str().unwrap_or_default().to_owned();
+                (name, event["metadata"].clone())
+            })
+            .collect()
+    }
+}
+
+/// Whether `line` is the event of a call of `name` (`invoke.run` or
+/// `invoke.tool`) that ended.
+fn ended(line: &Value, name: &str) -> bool {
+    line["name"] == name
+}
+
+/// The calls of `op` the attempt `job` made.
+fn calls(service: &Service, op: &str, job: &Job) -> Vec<support::Call> {
+    service
+        .calls_of(op)
+        .into_iter()
+        .filter(|call| call.attempt == job.attempt)
+        .collect()
+}
+
+/// Whether nothing of `job`'s attempt reached CYFR.
+fn ran_nothing(service: &Service, job: &Job) -> bool {
+    service
+        .calls
+        .lock()
+        .expect("the calls")
+        .iter()
+        .all(|call| call.attempt != job.attempt)
+}
+
+/// `job`'s output, as its one close recorded it.
+fn output(service: &Service, job: &Job) -> Value {
+    let close = calls(service, "complete", job);
+    assert_eq!(
+        close.len(),
+        1,
+        "one close of {}: {:?}; {:?}; stderr: {}",
+        job.execution_id,
+        service.ops(),
+        calls(service, "fail", job)
+            .first()
+            .map(|fail| fail.args.clone()),
+        service.errors()
+    );
+    close[0].args["outcome"]["output"].clone()
+}
+
+/// What each of the probe's calls answered, in order.
+fn results(service: &Service, job: &Job) -> Vec<Value> {
+    output(service, job)["results"]
+        .as_array()
+        .expect("the probe's results")
+        .clone()
+}
+
+/// The document a call answered `ok`: its text, read.
+fn answered(result: &Value) -> Value {
+    let text = result["ok"]["text"]
+        .as_str()
+        .unwrap_or_else(|| panic!("an ok text: {result}"));
+    serde_json::from_str(text).unwrap_or_else(|_| panic!("JSON: {text}"))
+}
+
+/// An op's result: refused before anything was done.
+fn refused(kind: &str, message: &str) -> Value {
+    json!({"err": {"refused": {"kind": kind, "message": message, "remediation": null}}})
+}
+
+/// An op's result: done or begun, and failed.
+fn failed(kind: &str, message: &str) -> Value {
+    json!({"err": {"failed": {"kind": kind, "message": message, "remediation": null}}})
+}
+
+/// An op's result: its effect not known.
+fn uncertain(what: &str) -> Value {
+    json!({"err": {"uncertain": what}})
+}
+
+/// The child key an `admit_child` named, taken out of its args: what is
+/// left is the rest of what the parent asked (wire-dependent).
+fn keyed(admit: &support::Call) -> (String, Value) {
+    let mut args = admit.args.clone();
+    let key = args
+        .as_object_mut()
+        .expect("args")
+        .remove("child_key")
+        .and_then(|key| key.as_str().map(str::to_owned))
+        .expect("a child key");
+    (key, args)
+}
+
+/// What `found` finds within `within`, polled; none when it finds nothing
+/// in that time.
+fn waited<T>(within: Duration, mut found: impl FnMut() -> Option<T>) -> Option<T> {
+    let until = Instant::now() + within;
+    loop {
+        if let Some(found) = found() {
+            return Some(found);
+        }
+        if Instant::now() >= until {
+            return None;
+        }
+        std::thread::sleep(Duration::from_millis(20)); // sleep-ok: polls what the runner reaches, bounded by `within`
+    }
+}
+
+/// The `cancel_child` line the keeper sends for `child`, which CYFR's
+/// script does not hold fenced (unlike `Job::cancel`).
+fn cancel_line(child: &Job) -> Vec<u8> {
+    control::encode(&control::Message::CancelChild {
+        execution_id: child.execution_id.clone(),
+    })
+    .expect("a cancel_child frame")
+}
+
+// ============================================================================
+// A child's run
+// ============================================================================
+
+#[test]
+fn a_child_runs_in_its_parents_runner_announced_and_answers_its_results_json_form() {
+    let mut service = Service::start();
+    let job = probe(
+        "in-turn",
+        json!({"ops": [run("echo", &json!({"text": "hi"}))]}),
+    );
+    let child = child(&job, "echo", json!({"text": "hi"}));
+    service.assign(&job, admitting(vec![child.clone()]));
+    let mut seen = Seen::default();
+    let last = seen.last(&service);
+    assert_eq!(last["type"], "complete", "{last}");
+    assert_eq!(last["clean"], json!(true), "{last}");
+    assert_eq!(
+        seen.children,
+        [
+            json!({"v": 1, "type": "child", "execution_id": child.execution_id,
+                "attempt": child.attempt})
+        ]
+    );
+    assert_eq!(results(&service, &job), [json!({"ok": {"text": "\"hi\""}})]);
+    // The child is claimed at its admission: it does not attach, runs on
+    // its parent's compile of the same digest, and closes under its own
+    // keys with its function's result.
+    assert!(calls(&service, "attach", &child).is_empty());
+    assert!(calls(&service, "fetch_artifact", &child).is_empty());
+    assert_eq!(output(&service, &child), json!("hi"));
+    // Wire-dependent: the admission's args, its key the runner's own.
+    let admit = calls(&service, "admit_child", &job);
+    assert_eq!(admit.len(), 1, "{:?}", service.ops());
+    let (key, asked) = keyed(&admit[0]);
+    assert_eq!(
+        key.len(),
+        24,
+        "18 random bytes in unpadded base64url: {key}"
+    );
+    assert_eq!(
+        asked,
+        json!({"args": {"text": "hi"}, "function": function("echo"), "need": null,
+               "reference": REFERENCE})
+    );
+    assert_eq!(
+        seen.invoked(),
+        [(
+            "invoke.run".to_owned(),
+            json!({"parent_execution_id": job.execution_id})
+        )]
+    );
+}
+
+#[test]
+fn a_childs_result_answers_its_parent_ok_whatever_its_case_and_a_broken_run_answers_failed() {
+    // C5: what a child's function returned completes its run, an `err`
+    // within it or CYFR's record of an `err` case included; only a run
+    // that broke is CYFR's error, `failed`.
+    let mut service = Service::start();
+    let job = probe(
+        "in-turn",
+        json!({"ops": [
+            run("in-turn", &json!({"ops": [{"secret": "NONE"}]})),
+            run("echo", &json!({"text": "x"})),
+            run("trap", &json!({})),
+        ]}),
+    );
+    let refusing = child(&job, "in-turn", json!({"ops": [{"secret": "NONE"}]}));
+    let declined = child(&job, "echo", json!({"text": "x"}));
+    let trapping = child(&job, "trap", json!({}));
+    let mut admitted = admitting(vec![refusing.clone(), declined.clone(), trapping.clone()]);
+    let recorded = declined.attempt.clone();
+    service.assign(
+        &job,
+        Box::new(move |call, job| {
+            // CYFR stores the value and hands it back as recorded.
+            if call.op == "complete" && call.attempt == recorded {
+                return Reply::Ok(json!({"err": "declined"}));
+            }
+            admitted(call, job)
+        }),
+    );
+    let last = Seen::default().last(&service);
+    assert_eq!(last["type"], "complete", "{last}");
+    let results = results(&service, &job);
+    assert_eq!(
+        answered(&results[0])["results"],
+        json!([refused(
+            "secret_denied",
+            "access-denied: NONE not granted to r:local.test:0.1.0"
+        )]),
+        "{results:?}"
+    );
+    assert_eq!(answered(&results[1]), json!({"err": "declined"}));
+    let trap = calls(&service, "fail", &trapping);
+    assert_eq!(trap.len(), 1, "{:?}", service.ops());
+    let sentence = trap[0].args["outcome"]["error"]
+        .as_str()
+        .expect("a sentence");
+    assert!(
+        sentence.starts_with(&format!("Component call failed for {}", function("trap"))),
+        "{sentence}"
+    );
+    assert_eq!(results[2], failed(words::CHILD_KIND, sentence));
+}
+
+#[test]
+fn a_child_runs_children_of_its_own_under_its_own_keys() {
+    let mut service = Service::start();
+    let inner = json!({"ops": [run("echo", &json!({"text": "deep"}))]});
+    let job = probe("in-turn", json!({"ops": [run("in-turn", &inner)]}));
+    let middle = child(&job, "in-turn", inner);
+    let grandchild = child(&job, "echo", json!({"text": "deep"}));
+    service.assign(&job, admitting(vec![middle.clone(), grandchild.clone()]));
+    let mut seen = Seen::default();
+    let last = seen.last(&service);
+    assert_eq!(last["clean"], json!(true), "{last}");
+    let started: Vec<&Value> = seen
+        .children
+        .iter()
+        .map(|frame| &frame["execution_id"])
+        .collect();
+    assert_eq!(
+        started,
+        [&json!(middle.execution_id), &json!(grandchild.execution_id)]
+    );
+    // The grandchild is the child's to admit, its keys sealed under the
+    // child's.
+    assert_eq!(calls(&service, "admit_child", &job).len(), 1);
+    assert_eq!(calls(&service, "admit_child", &middle).len(), 1);
+    assert_eq!(output(&service, &grandchild), json!("deep"));
+    let results = results(&service, &job);
+    assert_eq!(
+        answered(&results[0])["results"],
+        json!([{"ok": {"text": "\"deep\""}}])
+    );
+}
+
+#[test]
+fn an_admission_whose_answer_is_lost_is_asked_again_under_its_key_and_yields_one_child() {
+    let mut service = Service::start();
+    let job = probe(
+        "in-turn",
+        json!({"ops": [run("echo", &json!({"text": "x"}))]}),
+    );
+    let child = child(&job, "echo", json!({"text": "x"}));
+    let given = child.clone();
+    let mut asked = 0;
+    service.assign(
+        &job,
+        Box::new(move |call, job| match call.op.as_str() {
+            "admit_child" => {
+                asked += 1;
+                let answer = job.of(&call.attempt).admitted(&given);
+                // CYFR admitted it the first time; its answer is lost on
+                // the way.
+                if asked == 1 {
+                    Reply::Dropped
+                } else {
+                    Reply::Ok(answer)
+                }
+            }
+            _ => standard(call, job),
+        }),
+    );
+    let mut seen = Seen::default();
+    let last = seen.last(&service);
+    assert_eq!(last["type"], "complete", "{last}");
+    let admits = calls(&service, "admit_child", &job);
+    assert_eq!(admits.len(), 2, "{:?}", service.ops());
+    // Wire-dependent: the same args, its key among them, both times.
+    assert_eq!(admits[0].args, admits[1].args);
+    assert_eq!(seen.children.len(), 1, "{:?}", seen.children);
+    assert_eq!(seen.children[0]["execution_id"], json!(child.execution_id));
+    assert_eq!(results(&service, &job), [json!({"ok": {"text": "\"x\""}})]);
+}
+
+// ============================================================================
+// An admission that does not run here
+// ============================================================================
+
+/// An admission of `child` whose answer `spoil` changes: the guest is
+/// answered as a call that failed, the child is given back once by its
+/// key, and nothing of it runs.
+fn given_back(name: &str, child: Job, spoil: fn(&mut Value)) {
+    let mut service = Service::start();
+    let job = probe(
+        "in-turn",
+        json!({"ops": [run("echo", &json!({"text": "x"}))]}),
+    );
+    let given = child.clone();
+    service.assign(
+        &job,
+        Box::new(move |call, job| match call.op.as_str() {
+            "admit_child" => {
+                let mut answer = job.of(&call.attempt).admitted(&given);
+                spoil(&mut answer);
+                Reply::Ok(answer)
+            }
+            "release_child" => Reply::Ok(json!(true)),
+            _ => standard(call, job),
+        }),
+    );
+    let mut seen = Seen::default();
+    let last = seen.last(&service);
+    assert_eq!(last["type"], "complete", "{name}: {last}");
+    // CYFR confirmed the child given back: nothing of it is left.
+    assert_eq!(last["clean"], json!(true), "{name}: {last}");
+    assert_eq!(
+        results(&service, &job),
+        [failed(words::DISPATCH_KIND, words::CALL_FAILED)],
+        "{name}"
+    );
+    let admitted = calls(&service, "admit_child", &job);
+    let released = calls(&service, "release_child", &job);
+    assert_eq!(released.len(), 1, "{name}: {:?}", service.ops());
+    // Wire-dependent: a release names the child by its key alone.
+    assert_eq!(
+        released[0].args,
+        json!({"child_key": admitted[0].args["child_key"]}),
+        "{name}"
+    );
+    assert!(seen.children.is_empty(), "{name}: {:?}", seen.children);
+    assert!(
+        ran_nothing(&service, &child),
+        "{name}: nothing of the child runs"
+    );
+}
+
+/// A child of a parent of its own, which `given_back` admits under its
+/// parent: the family a child joins is its admitter's.
+fn echo_child() -> Job {
+    let parent = probe("in-turn", json!({"ops": []}));
+    child(&parent, "echo", json!({"text": "x"}))
+}
+
+/// A child whose keys name its attempt with `field` changed to `value`.
+fn keys_naming(field: &str, value: Value) -> Job {
+    let mut child = echo_child();
+    let mut named = json!({
+        "athanor_id": child.athanor, "execution_id": child.execution_id,
+        "attempt": child.attempt, "fence": 2, "generation": 7, "service": child.service,
+    });
+    named[field] = value;
+    let text = |name: &str| named[name].as_str().expect("a string").to_owned();
+    child.keys_attempt = Some(cyfr_runner::auth::Attempt {
+        athanor_id: text("athanor_id"),
+        execution_id: text("execution_id"),
+        attempt: text("attempt"),
+        fence: named["fence"].as_u64().expect("a fence"),
+        generation: named["generation"].as_u64().expect("a generation"),
+        service: text("service"),
+    });
+    child
+}
+
+#[test]
+fn an_admission_whose_keys_do_not_open_is_given_back() {
+    given_back("keys", echo_child(), |answer| {
+        // Sealed under a key that is not the parent's.
+        let keys = cyfr_runner::auth::AttemptKeys {
+            attempt: cyfr_runner::auth::Attempt {
+                athanor_id: support::ATHANOR.to_owned(),
+                execution_id: "exec_test-sealed".to_owned(),
+                attempt: "att_test-sealed".to_owned(),
+                fence: 2,
+                generation: 7,
+                service: support::SERVICE.to_owned(),
+            },
+            call: support::random_key().into(),
+            seal: support::random_key().into(),
+        };
+        answer["attempt_keys"] = json!(support::sealed_attempt_keys(&support::random_key(), &keys));
+    });
+}
+
+#[test]
+fn an_admission_whose_keys_name_another_attempt_fence_generation_athanor_execution_or_service_is_given_back()
+ {
+    let mut another = echo_child();
+    let mut other = another.attempt();
+    other.attempt = "att_test-another".to_owned();
+    another.keys_attempt = Some(other);
+    given_back("attempt", another, |_| {});
+    given_back("fence", keys_naming("fence", json!(3)), |_| {});
+    given_back("generation", keys_naming("generation", json!(8)), |_| {});
+    given_back(
+        "keys' athanor",
+        keys_naming("athanor_id", json!("ath_test-keys")),
+        |_| {},
+    );
+    given_back(
+        "keys' execution",
+        keys_naming("execution_id", json!("exec_test-keys")),
+        |_| {},
+    );
+    given_back(
+        "keys' service",
+        keys_naming("service", json!("wrk_keysservice")),
+        |_| {},
+    );
+}
+
+#[test]
+fn an_admission_for_another_runner_or_athanor_is_given_back() {
+    let mut service = echo_child();
+    service.service = "wrk_anotherservice".to_owned();
+    given_back("service", service, |_| {});
+    let mut boot = echo_child();
+    boot.boot = "boot_test-another".to_owned();
+    given_back("boot", boot, |_| {});
+    let mut member = echo_child();
+    member.member = "cyfr@127.0.0.2#boot_test-member".to_owned();
+    given_back("member", member, |_| {});
+    let mut athanor = echo_child();
+    athanor.athanor = "ath_test-another".to_owned();
+    given_back("athanor", athanor, |_| {});
+}
+
+#[test]
+fn an_admission_whose_input_is_not_its_digests_or_no_object_is_given_back() {
+    given_back("digest", echo_child(), |answer| {
+        answer["input"] = json!(r#"{"other":true}"#);
+    });
+    // Its digest is the input's own: only its shape is refused.
+    let parent = probe("in-turn", json!({"ops": []}));
+    given_back("object", parent.child(PROBE, "[1]"), |_| {});
+}
+
+#[test]
+fn an_admission_without_its_keys_input_or_projection_is_given_back() {
+    for member in ["attempt_keys", "input", "secrets"] {
+        let mut service = Service::start();
+        let job = probe(
+            "in-turn",
+            json!({"ops": [run("echo", &json!({"text": "x"}))]}),
+        );
+        let child = child(&job, "echo", json!({"text": "x"}));
+        let given = child.clone();
+        service.assign(
+            &job,
+            Box::new(move |call, job| match call.op.as_str() {
+                "admit_child" => {
+                    let mut answer = job.of(&call.attempt).admitted(&given);
+                    answer.as_object_mut().expect("an answer").remove(member);
+                    Reply::Ok(answer)
+                }
+                "release_child" => Reply::Ok(json!(true)),
+                _ => standard(call, job),
+            }),
+        );
+        let last = Seen::default().last(&service);
+        assert_eq!(last["clean"], json!(true), "{member}: {last}");
+        assert_eq!(
+            results(&service, &job),
+            [failed(words::DISPATCH_KIND, words::CALL_FAILED)],
+            "{member}"
+        );
+        assert_eq!(
+            calls(&service, "release_child", &job).len(),
+            1,
+            "{member}: {:?}",
+            service.ops()
+        );
+        assert!(ran_nothing(&service, &child), "{member}");
+    }
+}
+
+#[test]
+fn an_admission_whose_assignment_does_not_read_is_neither_started_nor_given_back() {
+    let mut service = Service::start();
+    let job = probe(
+        "in-turn",
+        json!({"ops": [run("echo", &json!({"text": "x"}))]}),
+    );
+    let child = child(&job, "echo", json!({"text": "x"}));
+    let given = child.clone();
+    service.assign(
+        &job,
+        Box::new(move |call, job| match call.op.as_str() {
+            "admit_child" => {
+                let mut answer = job.of(&call.attempt).admitted(&given);
+                answer["assignment"] = json!("not.a token");
+                Reply::Ok(answer)
+            }
+            _ => standard(call, job),
+        }),
+    );
+    let mut seen = Seen::default();
+    let last = seen.last(&service);
+    assert_eq!(
+        results(&service, &job),
+        [failed(words::DISPATCH_KIND, words::CALL_FAILED)]
+    );
+    // It names no child to give back: it is left to its parent's close,
+    // and the runner holds nothing of it.
+    assert!(calls(&service, "release_child", &job).is_empty());
+    assert!(seen.children.is_empty(), "{:?}", seen.children);
+    assert!(ran_nothing(&service, &child));
+    assert_eq!(last["clean"], json!(true), "{last}");
+}
+
+/// A parent whose one child CYFR admits with an input that is not its
+/// digest's, and whose release CYFR answers as `release` says.
+fn released_as(release: fn() -> Reply) -> (Service, Job, Value) {
+    let mut service = Service::start();
+    let job = probe(
+        "in-turn",
+        json!({"ops": [run("echo", &json!({"text": "x"}))]}),
+    );
+    let child = child(&job, "echo", json!({"text": "x"}));
+    service.assign(
+        &job,
+        Box::new(move |call, job| match call.op.as_str() {
+            "admit_child" => {
+                let mut answer = job.of(&call.attempt).admitted(&child);
+                answer["input"] = json!("null");
+                Reply::Ok(answer)
+            }
+            "release_child" => release(),
+            _ => standard(call, job),
+        }),
+    );
+    let last = Seen::default().last(&service);
+    (service, job, last)
+}
+
+#[test]
+fn a_release_cyfr_refuses_is_asked_once_and_leaves_the_child_to_its_parents_close() {
+    let (service, job, last) = released_as(|| Reply::Error("unavailable", json!({})));
+    assert_eq!(calls(&service, "release_child", &job).len(), 1);
+    assert_eq!(
+        results(&service, &job),
+        [failed(words::DISPATCH_KIND, words::CALL_FAILED)]
+    );
+    // CYFR's answer decides nothing here: nothing of the child is the
+    // runner's.
+    assert_eq!(last["type"], "complete", "{last}");
+    assert_eq!(last["clean"], json!(true), "{last}");
+}
+
+#[test]
+fn a_release_whose_answer_is_lost_is_asked_again_and_leaves_the_runner_not_clean() {
+    let (service, job, last) = released_as(|| Reply::Dropped);
+    assert_eq!(calls(&service, "release_child", &job).len(), 2);
+    assert_eq!(
+        results(&service, &job),
+        [failed(words::DISPATCH_KIND, words::CALL_FAILED)]
+    );
+    assert_eq!(last["type"], "complete", "{last}");
+    assert_eq!(last["clean"], json!(false), "{last}");
+}
+
+#[test]
+fn a_release_answered_past_the_depth_bound_ends_its_parents_run_and_leaves_the_runner_not_clean() {
+    let (service, job, last) = released_as(|| {
+        Reply::Plain(
+            format!(
+                r#"{{"v":3,"ok":{}}}"#,
+                support::nested(cyfr_runner::wire::MAX_DEPTH)
+            )
+            .into_bytes(),
+        )
+    });
+    assert_eq!(calls(&service, "release_child", &job).len(), 1);
+    assert_eq!(
+        calls(&service, "fail", &job)[0].args["outcome"]["error"],
+        words::answer_too_deep("release_child")
+    );
+    assert_eq!(last["clean"], json!(false), "{last}");
+}
+
+// ============================================================================
+// What CYFR refuses
+// ============================================================================
+
+#[test]
+fn a_child_asks_cyfr_for_the_account_and_need_it_names_and_is_answered_cyfrs_refusal_as_it_is() {
+    // CYFR refuses each as host_api.json's `named` connection case.
+    let v = support::fixture("host_api.json");
+    let named = v["connection_cases"]
+        .as_array()
+        .expect("the connection cases")
+        .iter()
+        .find(|case| case["name"] == "named")
+        .expect("the named case");
+    let answer = named["answer"].as_str().expect("an answer").to_owned();
+    let refusal: Value = serde_json::from_str(&answer).expect("JSON");
+    let echo = |need: Option<&str>, connection: Option<&str>| {
+        let mut op = run("echo", &json!({"text": "x"}));
+        if let Some(need) = need {
+            op["child"]["need"] = json!(need);
+        }
+        if let Some(connection) = connection {
+            op["child"]["connection"] = json!(connection);
+        }
+        op
+    };
+    let mut service = Service::start();
+    let job = probe(
+        "in-turn",
+        json!({"ops": [echo(Some("api_key"), Some("Work")), echo(None, Some("Home")),
+                       echo(None, None)]}),
+    );
+    service.assign(
+        &job,
+        Box::new(move |call, job| match call.op.as_str() {
+            "admit_child" => Reply::Plain(answer.clone().into_bytes()),
+            _ => standard(call, job),
+        }),
+    );
+    let mut seen = Seen::default();
+    let last = seen.last(&service);
+    assert_eq!(last["clean"], json!(true), "{last}");
+    let denied = refused(
+        "connection_not_granted",
+        refusal["message"].as_str().expect("a sentence"),
+    );
+    assert_eq!(results(&service, &job), vec![denied; 3]);
+    assert!(seen.children.is_empty());
+    // Wire-dependent: each admission's args whole but its child key, the
+    // need and connection as named, a connection left out when none is.
+    let sent: Vec<Value> = calls(&service, "admit_child", &job)
+        .iter()
+        .map(|admit| keyed(admit).1)
+        .collect();
+    let asked = |need: Value, connection: Option<&str>| {
+        let mut args = json!({"args": {"text": "x"}, "function": function("echo"),
+                              "need": need, "reference": REFERENCE});
+        if let Some(connection) = connection {
+            args["connection"] = json!(connection);
+        }
+        args
+    };
+    assert_eq!(
+        sent,
+        [
+            asked(json!("api_key"), Some("Work")),
+            asked(Value::Null, Some("Home")),
+            asked(Value::Null, None),
+        ]
+    );
+}
+
+#[test]
+fn a_child_or_tool_refused_for_a_setup_is_handed_the_setup_as_its_remediation() {
+    // The guest error vectors' setup refusals (tests/fixtures/
+    // guest_error.json's `setup_required`): CYFR refuses a tool call with
+    // each case's message and remediation, handed on as CYFR gave them;
+    // and CYFR's own `setup_required`, its payload the remediation.
+    let vectors = support::fixture("guest_error.json");
+    let cases = vectors["setup_required"]
+        .as_array()
+        .expect("setup_required")
+        .clone();
+    assert!(!cases.is_empty());
+    let payload = json!({"need": "api_key", "component_ref": "r:local.probe:0.1.0"});
+    let mut ops: Vec<Value> = (0..cases.len())
+        .map(|n| tool("component", &format!("setup_{n}"), &json!({})))
+        .collect();
+    ops.push(tool("component", "setup", &json!({})));
+    ops.push(run("echo", &json!({"text": "x"})));
+    let mut service = Service::start();
+    let job = probe("in-turn", json!({"ops": ops}));
+    let (given, setup) = (cases.clone(), payload.clone());
+    service.assign(
+        &job,
+        Box::new(move |call: &support::Call, job: &Job| {
+            let action = call.args["args"]["action"].as_str().unwrap_or("");
+            match (call.op.as_str(), action.strip_prefix("setup_")) {
+                ("tool_call", Some(n)) => {
+                    let case = &given[n.parse::<usize>().expect("a case")];
+                    Reply::Error(
+                        "guest_error",
+                        json!({"type": "setup_required", "message": case["message"],
+                               "remediation": case["remediation"]}),
+                    )
+                }
+                ("tool_call" | "admit_child", _) => {
+                    Reply::Error("setup_required", json!({"payload": setup}))
+                }
+                _ => standard(call, job),
+            }
+        }),
+    );
+    let last = Seen::default().last(&service);
+    assert_eq!(last["type"], "complete", "{last}");
+    let results = results(&service, &job);
+    assert_eq!(results.len(), cases.len() + 2);
+    let remediation = |result: &Value| -> Value {
+        let text = result["err"]["refused"]["remediation"]
+            .as_str()
+            .unwrap_or_else(|| panic!("a remediation: {result}"));
+        serde_json::from_str(text).expect("JSON text")
+    };
+    for (result, case) in results.iter().zip(&cases) {
+        assert_eq!(
+            result["err"]["refused"]["kind"], "setup_required",
+            "{result}"
+        );
+        assert_eq!(result["err"]["refused"]["message"], case["message"]);
+        assert_eq!(remediation(result), case["remediation"]);
+    }
+    for result in &results[cases.len()..] {
+        assert_eq!(
+            result["err"]["refused"]["kind"],
+            words::SETUP_KIND,
+            "{result}"
+        );
+        assert_eq!(result["err"]["refused"]["message"], words::SETUP_REQUIRED);
+        assert_eq!(remediation(result), payload);
+    }
+}
+
+#[test]
+fn tool_calls_answer_cyfrs_results_and_refusals_as_they_are() {
+    let mut service = Service::start();
+    let job = probe(
+        "in-turn",
+        json!({"ops": [
+            tool("component", "search", &json!({"q": 1})),
+            tool("component", "denied", &json!({})),
+            tool("component", "busy", &json!({})),
+            tool("component", "lost", &json!({})),
+        ]}),
+    );
+    service.assign(
+        &job,
+        Box::new(|call, job| match call.op.as_str() {
+            "tool_call" => match call.args["args"]["action"].as_str() {
+                Some("search") => Reply::Ok(json!({"hits": [{"n": 1}]})),
+                Some("denied") => Reply::Error(
+                    "guest_error",
+                    json!({"type": "tool_denied", "message": "Not granted"}),
+                ),
+                Some("busy") => Reply::Error("unavailable", json!({})),
+                _ => Reply::Dropped,
+            },
+            _ => standard(call, job),
+        }),
+    );
+    let last = Seen::default().last(&service);
+    assert_eq!(last["type"], "complete", "{last}");
+    let results = results(&service, &job);
+    assert_eq!(answered(&results[0]), json!({"hits": [{"n": 1}]}));
+    assert_eq!(
+        results[1..],
+        [
+            refused("tool_denied", "Not granted"),
+            failed(words::DISPATCH_KIND, words::CALL_FAILED),
+            // A tool call is never asked again: one whose answer is lost
+            // may have had its effect.
+            uncertain("tool_call"),
+        ]
+    );
+    let tools = calls(&service, "tool_call", &job);
+    assert_eq!(tools.len(), 4, "{:?}", service.ops());
+    // Wire-dependent: the tool's name, and its args with the action among
+    // them.
+    assert_eq!(
+        tools[0].args,
+        json!({"args": {"q": 1, "action": "search"}, "name": "component"})
+    );
+    // The lost answer leaves what the run did unknown.
+    assert_eq!(last["clean"], json!(false), "{last}");
+}
+
+#[test]
+fn a_tool_call_its_guest_drops_whose_answer_comes_after_its_run_leaves_the_runner_not_clean() {
+    let mut service = Service::start();
+    let job = probe(
+        "dropping",
+        json!({"ops": [tool("component", "work", &json!({}))], "after": 100,
+               "then": [tool("component", "after", &json!({}))]}),
+    );
+    service.assign(
+        &job,
+        Box::new(|call, job| match call.op.as_str() {
+            "tool_call" if call.args["args"]["action"] == "work" => {
+                Reply::Later(Duration::from_secs(3), json!(true))
+            }
+            "tool_call" => Reply::Ok(json!(true)),
+            _ => standard(call, job),
+        }),
+    );
+    let last = Seen::default().last(&service);
+    // The dropped call was out: it may have had its effect, and its answer
+    // came after the run closed.
+    support::eventually(|| service.ops().iter().any(|op| op == "answered:tool_call"));
+    let posted = service.ops();
+    let at = |op: &str| posted.iter().position(|posted| posted == op);
+    assert!(
+        at("complete") < at("answered:tool_call"),
+        "the answer came before the close: {posted:?}"
+    );
+    assert_eq!(
+        output(&service, &job)["results"],
+        json!([{"ok": {"text": "true"}}])
+    );
+    assert_eq!(last["type"], "complete", "{last}");
+    assert_eq!(last["clean"], json!(false), "{last}");
+}
+
+#[test]
+fn each_child_and_tool_call_is_an_event_under_the_run_that_made_it_whatever_it_answered() {
+    let mut service = Service::start();
+    let job = probe(
+        "in-turn",
+        json!({"ops": [
+            run("echo", &json!({"text": "x"})),
+            run("echo", &json!({"text": "x"})),
+            tool("component", "search", &json!({})),
+            tool("component", "denied", &json!({})),
+            tool("mcp:github", "list", &json!({})),
+        ]}),
+    );
+    // CYFR admits the first child and refuses the second.
+    let mut admissions = VecDeque::from([Some(child(&job, "echo", json!({"text": "x"}))), None]);
+    service.assign(
+        &job,
+        Box::new(move |call, job| match call.op.as_str() {
+            "admit_child" => match admissions.pop_front().flatten() {
+                Some(child) => Reply::Ok(job.of(&call.attempt).admitted(&child)),
+                None => Reply::Error(
+                    "guest_error",
+                    json!({"type": "tool_denied", "message": "Denied by edge_only"}),
+                ),
+            },
+            "tool_call" => match call.args["args"]["action"].as_str() {
+                Some("denied") => Reply::Error(
+                    "guest_error",
+                    json!({"type": "tool_denied", "message": "Not granted"}),
+                ),
+                _ => Reply::Ok(json!({"hits": []})),
+            },
+            _ => standard(call, job),
+        }),
+    );
+    let mut seen = Seen::default();
+    let last = seen.last(&service);
+    assert_eq!(last["type"], "complete", "{last}");
+    assert_eq!(
+        results(&service, &job)[1],
+        refused("tool_denied", "Denied by edge_only")
+    );
+    // Each call's end is an event under the execution that made it,
+    // whatever it answered.
+    let event = |name: &str| {
+        (
+            name.to_owned(),
+            json!({"parent_execution_id": job.execution_id}),
+        )
+    };
+    assert_eq!(
+        seen.invoked(),
+        [
+            event("invoke.run"),
+            event("invoke.run"),
+            event("invoke.tool"),
+            event("invoke.tool"),
+            event("invoke.tool"),
+        ]
+    );
+    for event in seen
+        .events
+        .iter()
+        .filter(|event| ended(event, "invoke.run") || ended(event, "invoke.tool"))
+    {
+        assert!(event["measurements"]["duration_ms"].is_u64(), "{event}");
+    }
+}
+
+// ============================================================================
+// What the runner refuses before CYFR is asked
+// ============================================================================
+
+#[test]
+fn args_that_do_not_read_or_a_child_naming_no_reagent_are_refused_and_reach_nobody() {
+    let bound = 10_000;
+    let deep = support::nested(cyfr_runner::wire::MAX_DEPTH + 1);
+    assert!(
+        deep.len() <= bound,
+        "the deep args are within the size bound"
+    );
+    let large = format!(r#"{{"a":"{}"}}"#, "x".repeat(bound - 7));
+    assert_eq!(large.len(), bound + 1);
+    let longest = cyfr_runner::wire::MAX_INTEGER_CHARS;
+    let integer = |digits: usize| format!(r#"{{"n":{}}}"#, "9".repeat(digits));
+    let job = Job::new(
+        PROBE,
+        &call(
+            &function("in-turn"),
+            json!({"ops": [
+                run_text(REFERENCE, "not json"),
+                run_text(REFERENCE, "[1]"),
+                run_text(REFERENCE, &deep),
+                run_text(REFERENCE, &large),
+                run_text(REFERENCE, &integer(longest + 1)),
+                run_text("", "{}"),
+                tool_text("component", "search", "not json"),
+                tool_text("component", "search", "[1]"),
+                tool_text("component", "search", &deep),
+                tool_text("component", "search", &large),
+                tool_text("component", "search", &integer(longest + 1)),
+                // CYFR reads an integer of at most `max_integer_chars`
+                // characters (`tests/fixtures/wire_json.json`): this one
+                // reaches it whole.
+                tool_text("component", "search", &integer(longest)),
+            ]}),
+        ),
+    )
+    .bound(json!({"max_request_size": bound}));
+    let mut service = Service::start();
+    service.assign(
+        &job,
+        Box::new(|call, job| match call.op.as_str() {
+            "tool_call" => Reply::Ok(json!(true)),
+            _ => standard(call, job),
+        }),
+    );
+    let last = Seen::default().last(&service);
+    assert_eq!(last["clean"], json!(true), "{last}");
+    let not_json = refused(words::INVALID_KIND, &words::not_json("args"));
+    let not_object = refused(words::INVALID_KIND, &words::not_object("args"));
+    let too_deep = refused(words::INVALID_KIND, &words::request_too_deep());
+    let too_large = refused(words::TOO_LARGE_KIND, words::INVOKE_TOO_LARGE);
+    let refusals = [
+        not_json.clone(),
+        not_object.clone(),
+        too_deep.clone(),
+        too_large.clone(),
+        not_json.clone(),
+    ];
+    let mut expected: Vec<Value> = refusals.to_vec();
+    expected.push(refused(words::INVALID_KIND, words::NO_REFERENCE));
+    expected.extend(refusals);
+    expected.push(json!({"ok": {"text": "true"}}));
+    assert_eq!(results(&service, &job), expected);
+    // Only the tool call within every bound reached CYFR, its integer whole.
+    assert_eq!(
+        service.ops(),
+        ["attach", "fetch_artifact", "tool_call", "complete"]
+    );
+    assert_eq!(
+        calls(&service, "tool_call", &job)[0].args["args"]["n"].to_string(),
+        "9".repeat(longest)
+    );
+}
+
+#[test]
+fn args_of_exactly_the_nodes_max_request_size_are_sent_and_one_byte_more_refused() {
+    let bound = 64;
+    let padded = |bytes: usize| format!(r#"{{"pad":"{}"}}"#, "a".repeat(bytes - 10));
+    assert_eq!(padded(bound).len(), bound);
+    let job = Job::new(
+        PROBE,
+        &call(
+            &function("in-turn"),
+            json!({"ops": [
+                tool_text("component", "search", &padded(bound)),
+                tool_text("component", "search", &padded(bound + 1)),
+                run_text(REFERENCE, &padded(bound)),
+                run_text(REFERENCE, &padded(bound + 1)),
+            ]}),
+        ),
+    )
+    .bound(json!({"max_request_size": bound}));
+    let mut service = Service::start();
+    service.assign(
+        &job,
+        Box::new(|call, job| match call.op.as_str() {
+            "tool_call" => Reply::Ok(json!({"hits": []})),
+            "admit_child" => Reply::Error(
+                "guest_error",
+                json!({"type": "tool_denied", "message": "Not granted"}),
+            ),
+            _ => standard(call, job),
+        }),
+    );
+    let last = Seen::default().last(&service);
+    assert_eq!(last["clean"], json!(true), "{last}");
+    let too_large = refused(words::TOO_LARGE_KIND, words::INVOKE_TOO_LARGE);
+    assert_eq!(
+        results(&service, &job),
+        [
+            json!({"ok": {"text": r#"{"hits":[]}"#}}),
+            too_large.clone(),
+            refused("tool_denied", "Not granted"),
+            too_large,
+        ]
+    );
+    assert_eq!(calls(&service, "tool_call", &job).len(), 1);
+    assert_eq!(calls(&service, "admit_child", &job).len(), 1);
+}
+
+/// The largest run of `A`s, as the args `{"a":"AAA…"}`, that `op`'s call
+/// made of `call` carries within the host's bound on a call's body.
+fn largest_args(
+    op: &str,
+    call: impl Fn(serde_json::Map<String, Value>) -> serde_json::Map<String, Value>,
+) -> usize {
+    let sealed = |length: usize| {
+        let args = cyfr_runner::imports::args([("a", Value::String("A".repeat(length)))]);
+        cyfr_runner::host::sealed_len(op, &call(args))
+    };
+    let (mut low, mut high) = (0, cyfr_runner::host::MAX_BODY_BYTES);
+    while low < high {
+        let middle = (low + high).div_ceil(2);
+        if sealed(middle) <= cyfr_runner::host::MAX_BODY_BYTES {
+            low = middle;
+        } else {
+            high = middle - 1;
+        }
+    }
+    low
+}
+
+#[test]
+fn args_on_each_side_of_one_host_calls_room_are_sent_or_refused_at_the_import() {
+    // Whatever the node's max_request_size says, a child's or a tool's
+    // call is at most one host call's body: the largest args that seal
+    // within it are sent, one byte more refused before anything is posted.
+    let tool_fits = largest_args("tool_call", |mut args| {
+        args.insert("action".to_owned(), json!("search"));
+        cyfr_runner::imports::args([("args", Value::Object(args)), ("name", json!("component"))])
+    });
+    let child_fits = largest_args("admit_child", |args| {
+        cyfr_runner::imports::args([
+            ("args", Value::Object(args)),
+            // A child key's length: 18 bytes in unpadded base64url.
+            ("child_key", json!("k".repeat(24))),
+            ("function", json!(function("echo"))),
+            ("need", Value::Null),
+            ("reference", json!(REFERENCE)),
+        ])
+    });
+    let text = |length: usize| format!(r#"{{"a":"{}"}}"#, "A".repeat(length));
+    let too_large = refused(words::TOO_LARGE_KIND, words::INVOKE_TOO_LARGE);
+    // Each on a run of its own: the call document holds the args of both
+    // its calls while it runs, and one call at the bound holds most of
+    // what the run's posts may reserve.
+    let sides: [(&str, Value, Value, Value); 2] = [
+        (
+            "tool_call",
+            tool_text("component", "search", &text(tool_fits)),
+            tool_text("component", "search", &text(tool_fits + 1)),
+            json!({"ok": {"text": "true"}}),
+        ),
+        (
+            "admit_child",
+            run_text(REFERENCE, &text(child_fits)),
+            run_text(REFERENCE, &text(child_fits + 1)),
+            refused("tool_denied", "Not granted"),
+        ),
+    ];
+    for (op, fits, past, answer) in sides {
+        let job = Job::new(
+            PROBE,
+            &call(&function("in-turn"), json!({"ops": [fits, past]})),
+        )
+        .bound(json!({"max_request_size": 10_485_760}));
+        let mut service = Service::start();
+        service.assign(
+            &job,
+            Box::new(|call, job| match call.op.as_str() {
+                "tool_call" => Reply::Ok(json!(true)),
+                "admit_child" => Reply::Error(
+                    "guest_error",
+                    json!({"type": "tool_denied", "message": "Not granted"}),
+                ),
+                _ => standard(call, job),
+            }),
+        );
+        let last = Seen::default().last(&service);
+        assert_eq!(last["type"], "complete", "{op}: {last}");
+        assert_eq!(results(&service, &job), [answer, too_large.clone()], "{op}");
+        assert_eq!(calls(&service, op, &job).len(), 1, "{op}");
+    }
+    eprintln!(
+        "one host call carries {tool_fits} bytes of a tool's args, {child_fits} of a child's"
+    );
+    for fits in [tool_fits, child_fits] {
+        assert!((760 * 1024..=768 * 1024).contains(&fits), "{fits}");
+    }
+}
+
+// ============================================================================
+// A child stopped
+// ============================================================================
+
+#[test]
+fn a_call_its_guest_drops_stops_its_child_which_closes_abandoned_before_its_parent_closes() {
+    let mut service = Service::start();
+    let job = probe(
+        "dropping",
+        json!({"ops": [run("spin", &json!({}))], "after": 3_000, "then": []}),
+    );
+    let child = child(&job, "spin", json!({}));
+    service.assign(&job, admitting(vec![child.clone()]));
+    let mut seen = Seen::default();
+    let last = seen.last(&service);
+    assert_eq!(last["type"], "complete", "{last}");
+    assert_eq!(last["clean"], json!(false), "{last}");
+    assert_eq!(seen.children.len(), 1, "the child started before its drop");
+    let fail = calls(&service, "fail", &child);
+    assert_eq!(fail.len(), 1, "{:?}", service.ops());
+    assert_eq!(fail[0].args["outcome"]["abandoned"], json!(true));
+    assert_eq!(fail[0].args["outcome"]["error"], words::CANCELLED);
+    // The parent's run goes on past the drop, and its close waits for the
+    // child's.
+    assert_eq!(output(&service, &job)["results"], json!([]));
+    let posted = service.ops();
+    let at = |op: &str, job: &Job| {
+        service
+            .calls
+            .lock()
+            .expect("the calls")
+            .iter()
+            .position(|call| call.op == op && call.attempt == job.attempt)
+            .expect("a close")
+    };
+    assert!(
+        at("fail", &child) < at("complete", &job),
+        "the parent closed before its child: {posted:?}"
+    );
+}
+
+#[test]
+fn a_parent_stopped_while_its_child_runs_stops_the_child_which_closes_abandoned() {
+    let mut service = Service::start();
+    let mut job = probe("in-turn", json!({"ops": [run("spin", &json!({}))]}));
+    // Long enough for the parent's compile on a loaded host, which its
+    // budget counts.
+    job.timeout_ms = 8_000;
+    let mut child = child(&job, "spin", json!({}));
+    child.timeout_ms = 120_000;
+    service.assign(&job, admitting(vec![child.clone()]));
+    let stopped = waited(Duration::from_secs(40), || {
+        calls(&service, "fail", &child).first().cloned()
+    });
+    assert!(
+        stopped.is_some(),
+        "the child ran on past its parent: {:?}",
+        service.ops()
+    );
+    let last = Seen::default().last(&service);
+    assert_eq!(last["type"], "complete", "{last}");
+    assert_eq!(last["clean"], json!(false), "{last}");
+    assert_eq!(
+        calls(&service, "fail", &job)[0].args["outcome"]["error"],
+        words::timeout(8_000)
+    );
+    let fail = calls(&service, "fail", &child);
+    assert_eq!(fail.len(), 1, "{:?}", service.ops());
+    assert_eq!(fail[0].args["outcome"]["abandoned"], json!(true));
+    assert_eq!(fail[0].args["outcome"]["error"], words::CANCELLED);
+}
+
+#[test]
+fn a_renewal_answered_lost_for_a_child_stops_it_and_its_children_and_its_parent_runs_on() {
+    // The one case here that waits a whole lease tick (60 s): no setting
+    // exists to shorten it. CYFR answers the middle child's renewal `lost`
+    // and every other attempt's with a lease: that child's run stops, and
+    // its own child with it, each closing abandoned; the root is answered
+    // a call that did not succeed, makes its next call and completes.
+    let mut service = Service::start();
+    let inner = json!({"ops": [{"sleep": 110_000}]});
+    let middle_ops = json!({"ops": [run("in-turn", &inner)]});
+    // Each on a node whose timeout outlasts a lease tick, since a sleep
+    // waits at most its node's timeout.
+    let node = json!({"timeout": "2m"});
+    let mut job = probe(
+        "in-turn",
+        json!({"ops": [run("in-turn", &middle_ops), {"sleep": 1}]}),
+    )
+    .bound(node.clone());
+    job.timeout_ms = 120_000;
+    let mut middle = child(&job, "in-turn", middle_ops).bound(node.clone());
+    middle.timeout_ms = 120_000;
+    let mut grandchild = child(&job, "in-turn", inner).bound(node);
+    grandchild.timeout_ms = 120_000;
+    let lost = middle.attempt.clone();
+    let mut admit = admitting(vec![middle.clone(), grandchild.clone()]);
+    service.assign(
+        &job,
+        Box::new(move |call, job| match call.op.as_str() {
+            "renew" if call.args["attempts"] == json!([lost]) => {
+                let mut renewals = serde_json::Map::new();
+                renewals.insert(lost.clone(), json!("lost"));
+                Reply::Ok(Value::Object(renewals))
+            }
+            _ => admit(call, job),
+        }),
+    );
+    let completed = waited(Duration::from_secs(100), || {
+        calls(&service, "complete", &job).first().cloned()
+    });
+    assert!(
+        completed.is_some(),
+        "the root did not complete: {:?}",
+        service.ops()
+    );
+    let last = Seen::default().last(&service);
+    assert_eq!(last["type"], "complete", "{last}");
+    assert_eq!(last["clean"], json!(false), "{last}");
+    for (stopped, sentence) in [
+        (&middle, words::LEASE_LOST),
+        (&grandchild, words::CANCELLED),
+    ] {
+        let fail = calls(&service, "fail", stopped);
+        assert_eq!(fail.len(), 1, "{:?}", service.ops());
+        assert_eq!(fail[0].args["outcome"]["abandoned"], json!(true));
+        assert_eq!(fail[0].args["outcome"]["error"], sentence);
+    }
+    assert!(!calls(&service, "renew", &job).is_empty());
+    assert!(calls(&service, "fail", &job).is_empty());
+    let results = results(&service, &job);
+    assert!(results[0].get("err").is_some(), "{results:?}");
+    assert_eq!(results[1], json!({"ok": "nothing"}));
+}
+
+#[test]
+fn a_cancelled_child_with_a_fetch_outstanding_closes_abandoned_and_its_sibling_completes() {
+    let mut service = Service::start();
+    let fetching = json!({"ops": [{"fetch": {"method": "get",
+        "url": "https://api.example.test/slow", "headers": [], "body": "", "fill": 0,
+        "end": true}}]});
+    let job = probe(
+        "together",
+        json!({"ops": [run("in-turn", &fetching), run("echo", &json!({"text": "sibling"}))]}),
+    );
+    let fetcher = child(&job, "in-turn", fetching);
+    let sibling = child(&job, "echo", json!({"text": "sibling"}));
+    let piece = 64 * 1024;
+    let (fetched_tx, fetched) = std::sync::mpsc::channel::<()>();
+    let fetched_tx = Mutex::new(fetched_tx);
+    let mut admitted = admitting(vec![fetcher.clone(), sibling.clone()]);
+    service.assign_fetching(
+        &job,
+        Box::new(move |call, job| match call.op.as_str() {
+            "egress_pin" => pin("pin_1", "https", "api.example.test"),
+            _ => admitted(call, job),
+        }),
+        Box::new(move |_fetch, _job| {
+            let _ = fetched_tx.lock().expect("the signal").send(());
+            // Part of the answer, and its end never: the fetch stays open.
+            vec![Upstream::Head(200, Vec::new(), vec![b'a'; piece])]
+        }),
+    );
+    fetched.recv_timeout(SOON).expect("the child's fetch");
+    // A cancel naming the root is ignored; one naming the child stops it.
+    service.send_line(&cancel_line(&job));
+    service.send_line(&job.cancel(&fetcher));
+    let last = Seen::default().last(&service);
+    assert_eq!(last["type"], "complete", "{last}");
+    assert_eq!(last["execution_id"], json!(job.execution_id));
+    assert_eq!(last["clean"], json!(false), "{last}");
+    let fail = calls(&service, "fail", &fetcher);
+    assert_eq!(fail.len(), 1, "{:?}", service.ops());
+    assert_eq!(fail[0].args["outcome"]["abandoned"], json!(true));
+    assert_eq!(fail[0].args["outcome"]["error"], words::CANCELLED);
+    // The cancel fenced it: CYFR refused its close, which ends nothing,
+    // and its parent is answered that its effect is not known.
+    assert_eq!(
+        results(&service, &job),
+        [
+            uncertain(words::CANCELLED),
+            json!({"ok": {"text": "\"sibling\""}})
+        ]
+    );
+    // The fetch is the relay's until its end, and what it received is
+    // granted back as the runner drains it.
+    support::eventually(|| {
+        service
+            .frames_of("credit")
+            .iter()
+            .map(|frame| frame["bytes"].as_u64().expect("bytes"))
+            .sum::<u64>()
+            == piece as u64
+    });
+    // Nothing of the subtree is used again: its runner takes no other.
+    let next = job.child(PROBE, &call(&function("echo"), json!({"text": "next"})));
+    job.family.lock().expect("the family").push(next.clone());
+    service.send_line(&control::encode(&next.assign()).expect("an assign"));
+    assert_eq!(service.exit(SOON).code(), Some(1));
+    let said: Vec<Value> = service
+        .rest(Duration::from_secs(5))
+        .into_iter()
+        .filter(|line| line["type"] != "event")
+        .collect();
+    assert_eq!(
+        said,
+        [json!({"v": 1, "type": "exit", "runner": support::RUNNER, "open": []})],
+        "the runner refused the next subtree in its exit"
+    );
+    assert!(calls(&service, "attach", &next).is_empty());
+    assert!(
+        service
+            .errors()
+            .contains("after a subtree completed not clean")
+    );
+}
+
+#[test]
+fn a_cancel_naming_the_root_or_no_child_of_the_subtree_is_ignored_and_it_completes_clean() {
+    let mut service = Service::start();
+    let root = probe("echo", json!({"text": "n"}));
+    let go = Arc::new(Mutex::new(false));
+    let held = go.clone();
+    service.assign(
+        &root,
+        Box::new(move |call, job| match call.op.as_str() {
+            // The root's bytes are held until both cancels are sent: the
+            // subtree runs as they arrive.
+            "fetch_artifact" => {
+                let held = held.clone();
+                Reply::When(
+                    Box::new(move || *held.lock().expect("go")),
+                    Value::String(cyfr_runner::wire::encode_base64(&job.component)),
+                )
+            }
+            _ => standard(call, job),
+        }),
+    );
+    support::eventually(|| !service.calls_of("fetch_artifact").is_empty());
+    let elsewhere = "exec_test-elsewhere";
+    for execution_id in [elsewhere, root.execution_id.as_str()] {
+        let cancel = control::Message::CancelChild {
+            execution_id: execution_id.to_owned(),
+        };
+        service.send_line(&control::encode(&cancel).expect("a cancel_child frame"));
+    }
+    *go.lock().expect("go") = true;
+    assert_eq!(
+        service.frame(SOON),
+        json!({"v": 1, "type": "complete", "execution_id": root.execution_id, "clean": true})
+    );
+    assert_eq!(output(&service, &root), json!("n"));
+    assert_eq!(service.exit_after_close(SOON).code(), Some(0));
+    // The root's cancel was read while the subtree ran, so the one before
+    // it on the channel was too.
+    let log = service.errors();
+    assert!(
+        log.contains(&format!(
+            "cancel_child names the subtree's root {}; ignored",
+            root.execution_id
+        )),
+        "{log}"
+    );
+    assert!(
+        log.contains(&format!(
+            "cancel_child names no child here ({elsewhere}); ignored"
+        )),
+        "{log}"
+    );
+}
+
+#[test]
+fn a_cancelled_childs_close_cyfr_refuses_as_lost_ends_nothing() {
+    let mut service = Service::start();
+    let job = probe("in-turn", json!({"ops": [run("spin", &json!({}))]}));
+    let child = child(&job, "spin", json!({}));
+    service.assign(&job, admitting(vec![child.clone()]));
+    let mut seen = Seen::default();
+    seen.until(&service, |line| line["type"] == "child");
+    service.send_line(&job.cancel(&child));
+    let last = seen.last(&service);
+    // The cancel fenced it: its refused close is the service's to report.
+    assert_eq!(last["type"], "complete", "{last}");
+    assert_eq!(last["clean"], json!(false), "{last}");
+    assert_eq!(calls(&service, "fail", &child).len(), 1);
+    assert_eq!(results(&service, &job), [uncertain(words::CANCELLED)]);
+}
+
+#[test]
+fn a_cancel_that_races_a_childs_close_leaves_the_runner_not_clean() {
+    let mut service = Service::start();
+    let job = probe(
+        "in-turn",
+        json!({"ops": [run("echo", &json!({"text": "x"}))]}),
+    );
+    let child = child(&job, "echo", json!({"text": "x"}));
+    let closing = child.attempt.clone();
+    let (complete_tx, complete_seen) = std::sync::mpsc::channel::<()>();
+    let complete_tx = Mutex::new(complete_tx);
+    let mut admitted = admitting(vec![child.clone()]);
+    service.assign(
+        &job,
+        Box::new(move |call, job| {
+            if call.op == "complete" && call.attempt == closing {
+                let _ = complete_tx.lock().expect("the signal").send(());
+                // The child's close is in flight while the cancel arrives.
+                return Reply::Later(
+                    Duration::from_secs(1),
+                    call.args["outcome"]["output"].clone(),
+                );
+            }
+            admitted(call, job)
+        }),
+    );
+    complete_seen.recv_timeout(SOON).expect("the child's close");
+    // Not `job.cancel`: CYFR still takes this close, which raced the cancel.
+    service.send_line(&cancel_line(&child));
+    let last = Seen::default().last(&service);
+    assert_eq!(last["type"], "complete", "{last}");
+    assert_eq!(results(&service, &job), [json!({"ok": {"text": "\"x\""}})]);
+    // The child closed as it ran; only the cancel keeps the runner from
+    // reuse.
+    assert_eq!(last["clean"], json!(false), "{last}");
+}
+
+// A close CYFR refuses as `ended` (#4048): the child's row was ended by
+// another's write (its cancel, a lapse, its parent's close), which recorded
+// its end. That write closed the child: its subtree goes on, its parent's
+// call answered failed, and the root completes, whichever of the refusal
+// and the keeper's cancel the runner reads first.
+
+#[test]
+fn a_childs_close_cyfr_refuses_as_ended_before_any_cancel_fences_it_closed_and_the_root_completes()
+{
+    let mut service = Service::start();
+    let job = probe(
+        "together",
+        json!({"ops": [run("echo", &json!({"text": "x"})),
+                       tool("component", "wait", &json!({}))]}),
+    );
+    let child = child(&job, "echo", json!({"text": "x"}));
+    let ending = child.attempt.clone();
+    let go = Arc::new(Mutex::new(false));
+    let held = go.clone();
+    let mut admitted = admitting(vec![child.clone()]);
+    service.assign(
+        &job,
+        Box::new(move |call, job| {
+            if call.attempt == ending && call.op == "complete" {
+                return Reply::Error("ended", json!({}));
+            }
+            if call.op == "tool_call" {
+                // The parent runs on until the child's answer is read and
+                // the keeper's cancel after it.
+                let held = held.clone();
+                return Reply::When(Box::new(move || *held.lock().expect("go")), json!(true));
+            }
+            admitted(call, job)
+        }),
+    );
+    let mut seen = Seen::default();
+    let answered = seen.until(&service, |line| {
+        ended(line, "invoke.run") || line["type"] == "exit"
+    });
+    // An open close would have ended the subtree here.
+    assert_eq!(answered["type"], "event", "{answered}");
+    // The keeper's cancel comes after the refusal.
+    service.send_line(&cancel_line(&child));
+    *go.lock().expect("go") = true;
+    let last = seen.last(&service);
+    assert_eq!(
+        last,
+        json!({"v": 1, "type": "complete", "execution_id": job.execution_id, "clean": false})
+    );
+    assert_eq!(
+        results(&service, &job),
+        [
+            failed(words::CHILD_KIND, words::ENDED_ELSEWHERE),
+            json!({"ok": {"text": "true"}})
+        ]
+    );
+    // Its close was asked once and not again: the refusal is final.
+    assert_eq!(calls(&service, "complete", &child).len(), 1);
+    assert!(calls(&service, "fail", &child).is_empty());
+    assert_eq!(service.exit_after_close(SOON).code(), Some(0));
+}
+
+#[test]
+fn a_childs_close_cyfr_refuses_as_ended_after_its_cancel_fences_it_closed_and_the_root_completes() {
+    let mut service = Service::start();
+    let job = probe("in-turn", json!({"ops": [run("spin", &json!({}))]}));
+    let child = child(&job, "spin", json!({}));
+    let ending = child.attempt.clone();
+    let mut admitted = admitting(vec![child.clone()]);
+    service.assign(
+        &job,
+        Box::new(move |call, job| {
+            if call.attempt == ending && call.op == "fail" {
+                return Reply::Error("ended", json!({}));
+            }
+            admitted(call, job)
+        }),
+    );
+    let mut seen = Seen::default();
+    seen.until(&service, |line| line["type"] == "child");
+    // The keeper's cancel comes first; the refusal of the close it causes
+    // after it.
+    service.send_line(&cancel_line(&child));
+    let last = seen.last(&service);
+    assert_eq!(
+        last,
+        json!({"v": 1, "type": "complete", "execution_id": job.execution_id, "clean": false})
+    );
+    let fail = calls(&service, "fail", &child);
+    assert_eq!(fail.len(), 1, "{:?}", service.ops());
+    assert_eq!(fail[0].args["outcome"]["abandoned"], json!(true));
+    assert_eq!(fail[0].args["outcome"]["error"], words::CANCELLED);
+    assert_eq!(
+        results(&service, &job),
+        [failed(words::CHILD_KIND, words::ENDED_ELSEWHERE)]
+    );
+}
+
+#[test]
+fn a_child_left_open_ends_the_subtree_with_an_exit_naming_every_open_attempt() {
+    let mut service = Service::start();
+    let job = probe(
+        "together",
+        json!({"ops": [run("spin", &json!({})), run("echo", &json!({"text": "x"}))]}),
+    );
+    let mut spinner = child(&job, "spin", json!({}));
+    spinner.timeout_ms = 60_000;
+    let refused = child(&job, "echo", json!({"text": "x"}));
+    let mut admitted = admitting(vec![spinner.clone(), refused.clone()]);
+    let refused_attempt = refused.attempt.clone();
+    service.assign(
+        &job,
+        Box::new(move |call, job| {
+            if call.op == "complete" && call.attempt == refused_attempt {
+                return Reply::Error("lost", json!({}));
+            }
+            admitted(call, job)
+        }),
+    );
+    let last = Seen::default().last(&service);
+    assert_eq!(last["type"], "exit", "{last}");
+    let mut open: Vec<String> = last["open"]
+        .as_array()
+        .expect("open")
+        .iter()
+        .map(|attempt| attempt.as_str().expect("an attempt").to_owned())
+        .collect();
+    open.sort();
+    let mut expected = vec![
+        job.attempt.clone(),
+        spinner.attempt.clone(),
+        refused.attempt.clone(),
+    ];
+    expected.sort();
+    assert_eq!(open, expected);
+    assert_eq!(service.exit(SOON).code(), Some(1));
+}
+
+#[test]
+fn a_child_admitted_again_while_it_runs_is_left_as_it_is_and_the_runner_not_clean() {
+    let mut service = Service::start();
+    let job = probe(
+        "together",
+        json!({"ops": [run("spin", &json!({})), run("spin", &json!({}))]}),
+    );
+    let child = child(&job, "spin", json!({}));
+    let twice = child.clone();
+    service.assign(
+        &job,
+        Box::new(move |call, job| match call.op.as_str() {
+            // CYFR answers the second admission with the child it admitted
+            // first.
+            "admit_child" => Reply::Ok(job.of(&call.attempt).admitted(&twice)),
+            "release_child" => Reply::Ok(json!(true)),
+            _ => standard(call, job),
+        }),
+    );
+    let mut seen = Seen::default();
+    seen.until(&service, |line| ended(line, "invoke.run"));
+    service.send_line(&job.cancel(&child));
+    let last = seen.last(&service);
+    assert_eq!(last["type"], "complete", "{last}");
+    assert_eq!(last["clean"], json!(false), "{last}");
+    assert_eq!(seen.children.len(), 1, "{:?}", seen.children);
+    let mut results = results(&service, &job);
+    results.sort_by_key(Value::to_string);
+    let mut expected = vec![
+        failed(words::DISPATCH_KIND, words::CALL_FAILED),
+        uncertain(words::CANCELLED),
+    ];
+    expected.sort_by_key(Value::to_string);
+    assert_eq!(results, expected);
+    // The running child is not given back nor failed for the second
+    // answer: it closes once, at its own cancel.
+    assert!(calls(&service, "release_child", &job).is_empty());
+    let fail = calls(&service, "fail", &child);
+    assert_eq!(fail.len(), 1, "{:?}", service.ops());
+    assert_eq!(fail[0].args["outcome"]["error"], words::CANCELLED);
+}
+
+#[test]
+fn a_child_past_the_attempts_one_exit_names_is_not_started_and_is_given_back() {
+    // A subtree runs at most `control::MAX_OPEN` attempts at once. A run
+    // holds twelve children at once (their answers' rooms), so the subtree
+    // fills in three levels below its root: eleven children of twelve
+    // children each, sleeping leaves under those, and beside them a late
+    // child, which asks for one child more once the rest run. CYFR's
+    // answer decides each child's input, by the function its parent named.
+    const LEVEL: usize = 12;
+    let big = LEVEL - 1;
+    let leaves = control::MAX_OPEN - 2 - big - big * LEVEL;
+    let (wide, narrow) = (leaves % (big * LEVEL), leaves / (big * LEVEL));
+    let ops =
+        |count: usize, name: &str| -> Value { json!({"ops": vec![run(name, &json!({})); count]}) };
+    let mut root_ops = vec![run("together", &json!({})); big];
+    root_ops.push(run("in-turn", &json!({})));
+    let mut job = probe("together", json!({"ops": root_ops}));
+    job.timeout_ms = 300_000;
+    let mut levels = std::collections::BTreeMap::from([(job.attempt.clone(), 0usize)]);
+    let mut grown = 0;
+    let go = Arc::new(Mutex::new(false));
+    let held = go.clone();
+    let late = Arc::new(Mutex::new(None::<Job>));
+    let late_child = late.clone();
+    let mut service = Service::start();
+    service.assign(
+        &job,
+        Box::new(move |call, job| match call.op.as_str() {
+            "admit_child" => {
+                let level = levels[&call.attempt] + 1;
+                let named = call.args["function"].as_str().expect("a function");
+                let (name, args) = match named.strip_prefix(&format!("{API}#")) {
+                    Some("together") if level == 1 => ("together", ops(LEVEL, "together")),
+                    Some("together") => {
+                        grown += 1;
+                        let count = narrow + usize::from(grown <= wide);
+                        ("together", ops(count, "in-turn"))
+                    }
+                    Some("in-turn") if level == 1 => (
+                        "in-turn",
+                        json!({"ops": [tool("component", "wait", &json!({})),
+                                       run("echo", &json!({"text": "x"}))]}),
+                    ),
+                    Some("in-turn") => ("in-turn", json!({"ops": [{"sleep": 600_000}]})),
+                    _ => ("echo", json!({"text": "x"})),
+                };
+                let mut child = child(job, name, args);
+                child.timeout_ms = 300_000;
+                levels.insert(child.attempt.clone(), level);
+                if level == 1 && name == "in-turn" {
+                    *late_child.lock().expect("the late child") = Some(child.clone());
+                }
+                Reply::Ok(job.of(&call.attempt).admitted(&child))
+            }
+            "release_child" => Reply::Ok(json!(true)),
+            "tool_call" => {
+                let held = held.clone();
+                Reply::When(Box::new(move || *held.lock().expect("go")), json!(true))
+            }
+            _ => standard(call, job),
+        }),
+    );
+    // Every attempt but the one past them runs: the late child asks for it.
+    let mut seen = Seen::default();
+    while seen.children.len() < control::MAX_OPEN - 1 {
+        seen.until(&service, |line| line["type"] == "child");
+    }
+    eprintln!(
+        "{} children started, the runner peaking at {} KiB",
+        seen.children.len(),
+        support::peak_kib(service.pid())
+    );
+    *go.lock().expect("go") = true;
+    let late = late
+        .lock()
+        .expect("the late child")
+        .clone()
+        .expect("the late child");
+    support::eventually(|| !calls(&service, "complete", &late).is_empty());
+    assert_eq!(
+        results(&service, &late),
+        [
+            json!({"ok": {"text": "true"}}),
+            failed(words::DISPATCH_KIND, words::CALL_FAILED)
+        ]
+    );
+    // It was given back by its key, and ran nothing.
+    let asked = calls(&service, "admit_child", &late);
+    let released = service.calls_of("release_child");
+    assert_eq!(released.len(), 1, "{:?}", service.ops());
+    assert_eq!(released[0].attempt, late.attempt);
+    // Wire-dependent: a release names the child by its key alone.
+    assert_eq!(
+        released[0].args,
+        json!({"child_key": asked[0].args["child_key"]})
+    );
+    let family = job.family.lock().expect("the family");
+    let past = family.last().expect("the child past them");
+    assert!(ran_nothing(&service, past));
+    assert!(
+        seen.children
+            .iter()
+            .all(|frame| frame["attempt"] != json!(past.attempt))
+    );
+}
+
+// ============================================================================
+// A child's frame
+// ============================================================================
+
+/// Serve `job`'s assign in this process, its control lines written to
+/// `writer` and its relay's calls answered by `script` on a thread of the
+/// service end's, each recorded in `calls`: the runner's exit status.
+async fn serve_here<W>(
+    job: &Job,
+    script: support::Script,
+    calls: Arc<Mutex<Vec<support::Call>>>,
+    writer: W,
+) -> u8
+where
+    W: tokio::io::AsyncWrite + Unpin + Send + 'static,
+{
+    use cyfr_runner::control::{Environment, Lines, Writer};
+    use tokio::io::AsyncWriteExt as _;
+    let (up, down) = std::os::unix::net::UnixStream::pair().expect("a pair");
+    down.set_nonblocking(true).expect("nonblocking");
+    let relay = tokio::net::UnixStream::from_std(down).expect("a stream");
+    let served = job.clone();
+    std::thread::Builder::new()
+        .stack_size(64 * 1024 * 1024)
+        .spawn(move || support::relay(up, served, script, calls))
+        .expect("the service end");
+    let (mut lines, read) = tokio::io::duplex(1 << 20);
+    lines
+        .write_all(&control::encode(&job.assign()).expect("an assign"))
+        .await
+        .expect("written");
+    drop(lines);
+    let environment = Environment {
+        runner_id: support::RUNNER.to_owned(),
+        service_id: support::SERVICE.to_owned(),
+        boot: support::BOOT.to_owned(),
+        control_fd: 0,
+        relay: control::Relay::Fd(4),
+    };
+    cyfr_runner::subtree::serve(
+        environment,
+        cyfr_runner::engine::Engine::new().expect("an engine"),
+        Lines::new(read),
+        Writer::start(writer),
+        Some(relay),
+    )
+    .await
+}
+
+#[tokio::test]
+async fn a_child_whose_frame_is_not_written_runs_nothing_and_is_given_back() {
+    // A control channel that takes every line but a child's.
+    struct RejectChild;
+    impl tokio::io::AsyncWrite for RejectChild {
+        fn poll_write(
+            self: std::pin::Pin<&mut Self>,
+            _: &mut std::task::Context<'_>,
+            bytes: &[u8],
+        ) -> std::task::Poll<std::io::Result<usize>> {
+            let line: Value = serde_json::from_slice(bytes).expect("a line");
+            std::task::Poll::Ready(if line["type"] == "child" {
+                Err(std::io::ErrorKind::BrokenPipe.into())
+            } else {
+                Ok(bytes.len())
+            })
+        }
+        fn poll_flush(
+            self: std::pin::Pin<&mut Self>,
+            _: &mut std::task::Context<'_>,
+        ) -> std::task::Poll<std::io::Result<()>> {
+            std::task::Poll::Ready(Ok(()))
+        }
+        fn poll_shutdown(
+            self: std::pin::Pin<&mut Self>,
+            _: &mut std::task::Context<'_>,
+        ) -> std::task::Poll<std::io::Result<()>> {
+            std::task::Poll::Ready(Ok(()))
+        }
+    }
+
+    let parent = probe(
+        "in-turn",
+        json!({"ops": [run("echo", &json!({"text": "x"}))]}),
+    );
+    let child = child(&parent, "echo", json!({"text": "x"}));
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let status = serve_here(
+        &parent,
+        admitting(vec![child.clone()]),
+        calls.clone(),
+        RejectChild,
+    )
+    .await;
+    // The channel that took no child frame takes no complete either.
+    assert_eq!(status, 1);
+    let calls = calls.lock().expect("the calls").clone();
+    let of_child: Vec<&str> = calls
+        .iter()
+        .filter(|call| call.attempt == child.attempt)
+        .map(|call| call.op.as_str())
+        .collect();
+    assert!(of_child.is_empty(), "the child ran: {of_child:?}");
+    let released: Vec<&support::Call> = calls
+        .iter()
+        .filter(|call| call.op == "release_child")
+        .collect();
+    assert_eq!(released.len(), 1, "{calls:?}");
+    let admitted: Vec<&support::Call> = calls
+        .iter()
+        .filter(|call| call.op == "admit_child")
+        .collect();
+    // Wire-dependent: a release names the child by its key alone.
+    assert_eq!(
+        released[0].args,
+        json!({"child_key": admitted[0].args["child_key"]})
+    );
+    let results = calls
+        .iter()
+        .find(|call| call.op == "complete" && call.attempt == parent.attempt)
+        .expect("the parent's close")
+        .args["outcome"]["output"]["results"]
+        .clone();
+    assert_eq!(
+        results,
+        json!([failed(words::DISPATCH_KIND, words::CALL_FAILED)])
+    );
+}
+
+#[tokio::test]
+async fn a_parent_stopped_while_its_childs_frame_is_written_runs_nothing_of_the_child_and_leaves_it_to_its_close()
+ {
+    use std::future::Future as _;
+
+    // A control channel that holds a child's line unwritten until the
+    // parent's close is posted (or, at the latest, for `HELD`), and
+    // records every line it takes.
+    const HELD: Duration = Duration::from_secs(60);
+    struct HoldChild {
+        closed: Arc<dyn Fn() -> bool + Send + Sync>,
+        since: Option<Instant>,
+        retry: std::pin::Pin<Box<tokio::time::Sleep>>,
+        lines: Arc<Mutex<Vec<Value>>>,
+    }
+    impl tokio::io::AsyncWrite for HoldChild {
+        fn poll_write(
+            mut self: std::pin::Pin<&mut Self>,
+            context: &mut std::task::Context<'_>,
+            bytes: &[u8],
+        ) -> std::task::Poll<std::io::Result<usize>> {
+            let line: Value = serde_json::from_slice(bytes).expect("a line");
+            if line["type"] == "child" {
+                let since = *self.since.get_or_insert_with(Instant::now);
+                if !(self.closed)() && since.elapsed() < HELD {
+                    // Polled again soon: the hold ends on what the service
+                    // end records.
+                    let retry = tokio::time::Instant::now() + Duration::from_millis(20);
+                    self.retry.as_mut().reset(retry);
+                    let _ = self.retry.as_mut().poll(context);
+                    return std::task::Poll::Pending;
+                }
+            }
+            self.lines.lock().expect("the lines").push(line);
+            std::task::Poll::Ready(Ok(bytes.len()))
+        }
+        fn poll_flush(
+            self: std::pin::Pin<&mut Self>,
+            _: &mut std::task::Context<'_>,
+        ) -> std::task::Poll<std::io::Result<()>> {
+            std::task::Poll::Ready(Ok(()))
+        }
+        fn poll_shutdown(
+            self: std::pin::Pin<&mut Self>,
+            _: &mut std::task::Context<'_>,
+        ) -> std::task::Poll<std::io::Result<()>> {
+            std::task::Poll::Ready(Ok(()))
+        }
+    }
+
+    // The parent's budget ends while its child's frame is held.
+    let mut parent = probe(
+        "in-turn",
+        json!({"ops": [run("echo", &json!({"text": "x"}))]}),
+    );
+    parent.timeout_ms = 8_000;
+    let child = child(&parent, "echo", json!({"text": "x"}));
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let written = Arc::new(Mutex::new(Vec::new()));
+    let watched = calls.clone();
+    let parent_attempt = parent.attempt.clone();
+    let closed = move || {
+        watched
+            .lock()
+            .expect("the calls")
+            .iter()
+            .any(|call: &support::Call| call.attempt == parent_attempt && call.op == "fail")
+    };
+    let status = serve_here(
+        &parent,
+        admitting(vec![child.clone()]),
+        calls.clone(),
+        HoldChild {
+            closed: Arc::new(closed),
+            since: None,
+            retry: Box::pin(tokio::time::sleep(Duration::ZERO)),
+            lines: written.clone(),
+        },
+    )
+    .await;
+    let calls = calls.lock().expect("the calls").clone();
+    let lines = written.lock().expect("the lines").clone();
+    let ops: Vec<&str> = calls.iter().map(|call| call.op.as_str()).collect();
+    assert!(
+        ops.contains(&"admit_child"),
+        "the child was admitted: {ops:?}"
+    );
+    // The parent's stop ends only its own work: it closes, the subtree
+    // completes, not clean for the stop, and the child, which ran nothing,
+    // is left to the parent's close, which settles what CYFR admitted.
+    assert_eq!(status, 0, "{lines:?}; {ops:?}");
+    assert_eq!(
+        *lines.last().expect("a line"),
+        json!({"v": 1, "type": "complete", "execution_id": parent.execution_id, "clean": false})
+    );
+    let fail: Vec<&support::Call> = calls
+        .iter()
+        .filter(|call| call.attempt == parent.attempt && call.op == "fail")
+        .collect();
+    assert_eq!(fail.len(), 1, "{ops:?}");
+    assert_eq!(fail[0].args["outcome"]["abandoned"], true);
+    assert_eq!(fail[0].args["outcome"]["error"], words::timeout(8_000));
+    assert!(!ops.contains(&"release_child"), "{ops:?}");
+    let of_child: Vec<&str> = calls
+        .iter()
+        .filter(|call| call.attempt == child.attempt)
+        .map(|call| call.op.as_str())
+        .collect();
+    assert!(of_child.is_empty(), "the child ran: {of_child:?}");
+}
+
+// ============================================================================
+// What a child holds
+// ============================================================================
+
+#[test]
+fn a_childs_recorded_failure_is_printed_by_no_debug() {
+    let marker = "review-only-recorded-message";
+    let answer = cyfr_runner::attempt::Answer::Failed(zeroize::Zeroizing::new(marker.to_owned()));
+    assert!(!format!("{answer:?}").contains(marker));
+}
+
+#[test]
+fn a_child_reads_its_own_vault_fields_and_not_its_parents_and_no_value_reaches_the_log() {
+    let mut service = Service::start();
+    let reads = json!({"ops": [{"secret": "PROBE_KEY"}, {"secret": "PROBE_HIDDEN"}]});
+    let job = probe(
+        "in-turn",
+        json!({"ops": [run("in-turn", &reads), run("in-turn", &reads)]}),
+    );
+    let value = "the-childs-value-7c1d0e";
+    let mut given = child(&job, "in-turn", reads.clone());
+    given.secrets = json!({"PROBE_KEY": value});
+    let bare = child(&job, "in-turn", reads);
+    let mut admitted = admitting(vec![given, bare]);
+    service.assign(
+        &job,
+        Box::new(move |call, job| match call.op.as_str() {
+            // The parent's own fields, which no child is handed.
+            "attach" => Reply::Ok(json!({"PROBE_KEY": "the-parents", "PROBE_HIDDEN": "too"})),
+            _ => admitted(call, job),
+        }),
+    );
+    let last = Seen::default().last(&service);
+    assert_eq!(last["type"], "complete", "{last}");
+    let denied = |name: &str| {
+        refused(
+            "secret_denied",
+            &format!("access-denied: {name} not granted to r:local.test:0.1.0"),
+        )
+    };
+    let results = results(&service, &job);
+    assert_eq!(
+        answered(&results[0])["results"],
+        json!([{"ok": {"text": value}}, denied("PROBE_HIDDEN")])
+    );
+    assert_eq!(
+        answered(&results[1])["results"],
+        json!([denied("PROBE_KEY"), denied("PROBE_HIDDEN")])
+    );
+    assert_eq!(service.exit_after_close(SOON).code(), Some(0));
+    let log = service.errors();
+    assert!(
+        !log.contains(value),
+        "the child's value is in the log: {log}"
+    );
+}
+
+#[test]
+fn nothing_of_a_childs_token_or_keys_is_left_in_the_runners_memory_after_its_subtree() {
+    // On descriptor 3, as the keeper hands it: standard input is read
+    // through a buffer of Tokio's own, which keeps the root's assign, and
+    // every token's first bytes are alike.
+    let mut service = Service::start_on(support::Control::Descriptor3, &[]);
+    let job = probe(
+        "in-turn",
+        json!({"ops": [run("echo", &json!({"text": "x"}))]}),
+    );
+    let child = child(&job, "echo", json!({"text": "x"}));
+    let token = Arc::new(Mutex::new(String::new()));
+    let kept = token.clone();
+    let mut admitted = admitting(vec![child.clone()]);
+    service.assign(
+        &job,
+        Box::new(move |call, job| {
+            let reply = admitted(call, job);
+            if call.op == "admit_child"
+                && let Reply::Ok(answer) = &reply
+            {
+                *kept.lock().expect("the token") =
+                    answer["assignment"].as_str().expect("a token").to_owned();
+            }
+            reply
+        }),
+    );
+    let last = Seen::default().last(&service);
+    assert_eq!(last["clean"], json!(true), "{last}");
+    let token = token.lock().expect("the token").clone();
+    let call_hex = cyfr_runner::wire::hex(&child.call_key);
+    let seal_hex = cyfr_runner::wire::hex(&child.seal_key);
+    let needles: [&[u8]; 6] = [
+        support::RUNNER.as_bytes(),
+        &token.as_bytes()[..64],
+        call_hex.as_bytes(),
+        seal_hex.as_bytes(),
+        &child.call_key,
+        &child.seal_key,
+    ];
+    let found = support::scan(service.pid(), &needles);
+    // The scan finds what is there: the runner's own id.
+    assert!(found[0] > 0, "the scan read the runner's memory: {found:?}");
+    assert_eq!(
+        &found[1..],
+        &[0, 0, 0, 0, 0],
+        "token, keys' hex, keys' bytes"
+    );
+}
+
+#[test]
+fn a_subtree_of_many_children_one_after_another_holds_what_one_holds() {
+    let mut service = Service::start();
+    let ops: Vec<Value> = (0..60)
+        .map(|_| run("echo", &json!({"text": "x"})))
+        .collect();
+    let job = probe("in-turn", json!({"ops": ops}));
+    let children: Vec<Job> = (0..60)
+        .map(|_| child(&job, "echo", json!({"text": "x"})))
+        .collect();
+    service.assign(&job, admitting(children));
+    let mut seen = Seen::default();
+    let last = seen.last(&service);
+    assert_eq!(last["clean"], json!(true), "{last}");
+    assert_eq!(seen.children.len(), 60);
+    assert_eq!(service.exit_after_close(SOON).code(), Some(0));
+    let errors = service.errors();
+    let line = format!(
+        "{} completed, holding 0 attempt records, its relay carrying 1 attempts",
+        job.execution_id
+    );
+    assert!(errors.contains(&line), "{errors}");
+}
+
+#[test]
+fn children_of_one_new_digest_fetch_and_compile_it_once() {
+    let mut service = Service::start();
+    let echo = format!("{TEST_WASM}/echo.wasm");
+    let compute = json!({"child": {"reference": "r:local.echo:0.1.0", "function": "compute",
+                                   "args": r#"{"input":"x"}"#}});
+    let job = probe("together", json!({"ops": vec![compute; 4]}));
+    let children: Vec<Job> = (0..4)
+        .map(|_| job.child(&echo, &call("compute", json!({"input": "x"}))))
+        .collect();
+    service.assign(&job, admitting(children.clone()));
+    let last = Seen::default().last(&service);
+    assert_eq!(last["clean"], json!(true), "{last}");
+    assert_eq!(
+        results(&service, &job),
+        vec![json!({"ok": {"text": "\"x\""}}); 4]
+    );
+    let fetched: usize = children
+        .iter()
+        .map(|child| calls(&service, "fetch_artifact", child).len())
+        .sum();
+    assert_eq!(fetched, 1, "{:?}", service.ops());
+}
+
+// ============================================================================
+// A child's time beside its siblings
+// ============================================================================
+
+#[test]
+fn a_childs_tool_calls_keep_their_pace_beside_a_computing_sibling_on_one_processor() {
+    // A worker serving its timers and I/O only every 61st poll took 17.5 s
+    // for 40 such calls (about 0.6 s a call); serving them at every poll,
+    // about 0.6 s for all 40.
+    const CALLS: usize = 40;
+    let mut service = Service::start_held(1);
+    let searches: Vec<Value> = (0..CALLS)
+        .map(|_| tool("component", "search", &json!({})))
+        .collect();
+    let calling = json!({"ops": searches});
+    let mut job = probe(
+        "together",
+        json!({"ops": [run("spin", &json!({})), run("in-turn", &calling)]}),
+    );
+    job.timeout_ms = 120_000;
+    let mut spinner = child(&job, "spin", json!({}));
+    spinner.timeout_ms = 120_000;
+    let mut caller = child(&job, "in-turn", calling);
+    caller.timeout_ms = 120_000;
+    let times = Arc::new(Mutex::new(Vec::<Instant>::new()));
+    let seen = times.clone();
+    let mut admitted = admitting(vec![spinner, caller]);
+    service.assign(
+        &job,
+        Box::new(move |call, job| {
+            if call.op == "tool_call" {
+                seen.lock().expect("the times").push(Instant::now());
+                return Reply::Ok(json!({"hits": []}));
+            }
+            admitted(call, job)
+        }),
+    );
+    let took = waited(Duration::from_secs(60), || {
+        let times = times.lock().expect("the times");
+        (times.len() == CALLS).then(|| times[CALLS - 1] - times[0])
+    })
+    .unwrap_or_else(|| panic!("the {CALLS} calls did not all come within a minute"));
+    eprintln!("{CALLS} tool calls beside one computing sibling, on one processor: {took:?}");
+    assert!(
+        took < Duration::from_secs(8),
+        "{CALLS} calls took {took:?} beside a computing sibling"
+    );
+}
+
+#[test]
+fn a_childs_budget_keeps_its_time_beside_a_computing_sibling_on_one_processor() {
+    let mut service = Service::start_held(1);
+    let mut job = probe(
+        "together",
+        json!({"ops": [run("spin", &json!({})), run("spin", &json!({}))]}),
+    );
+    job.timeout_ms = 60_000;
+    // The first child admitted has a budget of one second; the other
+    // computes on.
+    let mut timed = child(&job, "spin", json!({}));
+    timed.timeout_ms = 1_000;
+    let mut other = child(&job, "spin", json!({}));
+    other.timeout_ms = 60_000;
+    let at = Arc::new(Mutex::new((None::<Instant>, None::<Instant>)));
+    let seen = at.clone();
+    let watched = timed.attempt.clone();
+    let mut admitted = admitting(vec![timed, other]);
+    service.assign(
+        &job,
+        Box::new(move |call, job| {
+            let reply = admitted(call, job);
+            let mut at = seen.lock().expect("the times");
+            if call.op == "admit_child" && at.0.is_none() {
+                // Its admission answered: its start follows.
+                at.0 = Some(Instant::now());
+            }
+            if call.op == "fail" && call.attempt == watched {
+                at.1 = Some(Instant::now());
+            }
+            reply
+        }),
+    );
+    let closed = waited(Duration::from_secs(30), || {
+        let at = at.lock().expect("the times");
+        match *at {
+            (Some(admitted), Some(failed)) => Some(failed - admitted),
+            _ => None,
+        }
+    })
+    .expect("the timed child closed within 30 s");
+    eprintln!(
+        "a 1000 ms budget beside a computing sibling, on one processor: closed {closed:?} after its admission"
+    );
+    // Its budget counts from its start: the close comes within a few ticks
+    // of it, not 0.5 s late as when timers waited 61 polls.
+    assert!(
+        closed < Duration::from_millis(1_400),
+        "a 1000 ms budget closed {closed:?} after its admission"
+    );
+}
+
+#[test]
+fn guests_held_calls_never_keep_a_siblings_close_from_the_relay() {
+    // Three children each hold their sixteen posts unanswered, token
+    // calls whose small answers let a run have all sixteen out at once:
+    // all the places the relay gives guests' calls. A sibling's close is
+    // the runner's own, and takes a place of its own at once.
+    let flooders = cyfr_runner::relay::MAX_GUEST_CALLS / cyfr_runner::budget::POSTS;
+    let holds: Vec<Value> = (0..cyfr_runner::budget::POSTS)
+        .map(|at| json!({"token": format!("provider_{at}")}))
+        .collect();
+    let flood = json!({"ops": holds});
+    let mut ops = vec![run("spin", &json!({}))];
+    ops.extend((0..flooders).map(|_| run("together", &flood)));
+    let mut job = probe("together", json!({"ops": ops}));
+    job.timeout_ms = 120_000;
+    let mut spinner = child(&job, "spin", json!({}));
+    spinner.timeout_ms = 3_000;
+    let mut children = vec![spinner.clone()];
+    children.extend((0..flooders).map(|_| child(&job, "together", flood.clone())));
+    let held = Arc::new(Mutex::new(0usize));
+    let counted = held.clone();
+    let failed_at = Arc::new(Mutex::new(None::<Instant>));
+    let closed = failed_at.clone();
+    let spinning = spinner.attempt.clone();
+    let mut admitted = admitting(children);
+    let mut service = Service::start();
+    let started = Instant::now();
+    service.assign(
+        &job,
+        Box::new(move |call, job| {
+            if call.op == "oauth_token" {
+                *counted.lock().expect("held") += 1;
+                return Reply::Silent;
+            }
+            if call.op == "fail" && call.attempt == spinning {
+                *closed.lock().expect("closed") = Some(Instant::now());
+            }
+            admitted(call, job)
+        }),
+    );
+    let at = waited(Duration::from_secs(40), || {
+        *failed_at.lock().expect("closed")
+    });
+    let held = *held.lock().expect("held");
+    let at = at.unwrap_or_else(|| {
+        panic!(
+            "the sibling's close never came beside {held} held calls: {:?}",
+            service.ops()
+        )
+    });
+    eprintln!(
+        "{held} guests' calls held: the sibling's close came {:?} after the assign",
+        at - started
+    );
+    // Its 3 s budget and its start: far short of the 60 s two lost tries
+    // of its close would take.
+    assert!(
+        at - started < Duration::from_secs(25),
+        "the sibling's close came {:?} after the assign",
+        at - started
+    );
+    assert_eq!(held, cyfr_runner::relay::MAX_GUEST_CALLS, "the calls held");
+}
+
+// ============================================================================
+// The runner's reuse
+// ============================================================================
+
+#[test]
+fn a_second_subtree_for_the_same_athanor_reuses_the_runner_and_its_compile() {
+    let mut service = Service::start();
+    let first = probe("echo", json!({"text": "1"}));
+    service.assign(&first, Box::new(standard));
+    assert_eq!(
+        service.frame(SOON),
+        json!({"v": 1, "type": "complete", "execution_id": first.execution_id, "clean": true})
+    );
+    let second = first
+        .child(PROBE, &call(&function("echo"), json!({"text": "2"})))
+        .bound(json!({}));
+    first
+        .family
+        .lock()
+        .expect("the family")
+        .push(second.clone());
+    service.send_line(&control::encode(&second.assign()).expect("an assign"));
+    assert_eq!(
+        service.frame(SOON),
+        json!({"v": 1, "type": "complete", "execution_id": second.execution_id, "clean": true})
+    );
+    assert_eq!(calls(&service, "attach", &second).len(), 1);
+    assert_eq!(output(&service, &second), json!("2"));
+    // The compile of the first subtree's component is the second's.
+    assert_eq!(
+        service.calls_of("fetch_artifact").len(),
+        1,
+        "{:?}",
+        service.ops()
+    );
+}
+
+#[test]
+fn an_assign_for_another_athanor_than_the_runners_first_runs_nothing() {
+    let mut service = Service::start();
+    let first = probe("echo", json!({"text": "1"}));
+    service.assign(&first, Box::new(standard));
+    assert_eq!(service.frame(SOON)["clean"], json!(true));
+    let mut other = probe("echo", json!({"text": "2"}));
+    other.athanor = "ath_test-another".to_owned();
+    first.family.lock().expect("the family").push(other.clone());
+    service.send_line(&control::encode(&other.assign()).expect("an assign"));
+    assert_eq!(
+        service.frame(SOON),
+        json!({"v": 1, "type": "exit", "runner": support::RUNNER, "open": []})
+    );
+    assert_eq!(service.exit(SOON).code(), Some(1));
+    assert!(calls(&service, "attach", &other).is_empty());
+    assert!(
+        service
+            .errors()
+            .contains("for another athanor than its first subtree's")
+    );
+}
+
+#[test]
+fn an_assign_after_a_subtree_completed_not_clean_runs_nothing() {
+    let mut service = Service::start();
+    let mut first = probe("spin", json!({}));
+    first.timeout_ms = 1_000;
+    service.assign(&first, Box::new(standard));
+    assert_eq!(service.frame(SOON)["clean"], json!(false));
+    let next = first
+        .child(PROBE, &call(&function("echo"), json!({"text": "x"})))
+        .bound(json!({}));
+    first.family.lock().expect("the family").push(next.clone());
+    service.send_line(&control::encode(&next.assign()).expect("an assign"));
+    assert_eq!(
+        service.frame(SOON),
+        json!({"v": 1, "type": "exit", "runner": support::RUNNER, "open": []})
+    );
+    assert_eq!(service.exit(SOON).code(), Some(1));
+    assert!(calls(&service, "attach", &next).is_empty());
+}

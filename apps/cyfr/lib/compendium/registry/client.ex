@@ -9,7 +9,7 @@ defmodule Compendium.Registry.Client do
   tokens) and `Compendium.Registry.CredentialStore` (persists those tokens).
   This module talks the wire protocol; the other two own local state.
 
-  Handles search, discover, component metadata, namespace, tokens and
+  Handles search, discover, entry metadata, namespace, tokens and
   members endpoints (`/v1/*`), and sends every operation a key of the
   person's account signed (`signed/2`, `Prima.RegistryRequest`): no
   identity provider's token is ever sent. Push and pull use OCI protocol
@@ -34,20 +34,19 @@ defmodule Compendium.Registry.Client do
   @type corrupt :: {:corrupt, :registry_credential}
 
   @doc """
-  Search for components on the cyfr.run registry.
+  Search for entries on the cyfr.run registry.
 
-  Sends GET /v1/components with query parameters (q, type, category, tags, license, limit, offset).
-  Auth is not required for search (public endpoint).
+  Sends GET /v1/entries with query parameters (q, kind, category, license,
+  limit, offset, tags). Auth is not required for search (public endpoint).
   """
   @spec search(Context.t(), map()) :: {:ok, map()} | {:error, Errors.t() | corrupt()}
   def search(%Context{} = ctx, params) when is_map(params) do
-    query = build_search_query(params)
-    path = "/v1/components" <> query
+    path = "/v1/entries" <> build_search_query(params)
 
     case request(:get, path, [], nil, ctx) do
       {:ok, 200, _headers, body} ->
         case listing(body) do
-          {:ok, components, total} -> {:ok, %{components: components, total: total}}
+          {:ok, entries, total} -> {:ok, %{entries: entries, total: total}}
           {:error, reason} -> {:error, Errors.parse_error("search", reason)}
         end
 
@@ -63,23 +62,22 @@ defmodule Compendium.Registry.Client do
   end
 
   @doc """
-  Discover components on the cyfr.run registry.
+  Discover entries on the cyfr.run registry.
 
-  Sends GET /v1/components, filtered by `namespace` and `type` when given.
+  Sends GET /v1/entries, filtered by `namespace` and `kind` when given.
   """
   @spec discover(Context.t(), map()) :: {:ok, map()} | {:error, Errors.t() | corrupt()}
   def discover(%Context{} = ctx, params) when is_map(params) do
-    query = build_discover_query(params)
-    path = "/v1/components" <> query
+    path = "/v1/entries" <> build_discover_query(params)
 
     case request(:get, path, [], nil, ctx) do
       {:ok, 200, _headers, body} ->
         case listing(body) do
-          {:ok, components, total} ->
+          {:ok, entries, total} ->
             {:ok,
              %{
                registry: Compendium.RegistryHost.canonical_host(),
-               components: components,
+               entries: entries,
                total: total
              }}
 
@@ -99,48 +97,50 @@ defmodule Compendium.Registry.Client do
   end
 
   @doc """
-  Get component metadata from the cyfr.run index.
+  Get an entry's metadata from the cyfr.run index, by its kind's letter,
+  namespace, name and version.
 
-  Sends GET /v1/components/:type/:publisher/:name/:version.
+  Sends GET /v1/entries/:namespace/:kind/:name/:version.
   """
   @spec get_component(Context.t(), String.t(), String.t(), String.t(), String.t()) ::
           {:ok, map()} | {:error, Errors.t() | corrupt()}
-  def get_component(%Context{} = ctx, type, publisher, name, version) do
-    component_at(
-      ctx,
-      publisher,
-      "/v1/components/#{seg(type)}/#{seg(publisher)}/#{seg(name)}/#{seg(version)}"
-    )
+  def get_component(%Context{} = ctx, kind, namespace, name, version) do
+    entry_at(ctx, namespace, entry_path(namespace, kind, name) <> "/" <> seg(version))
   end
 
   @doc """
   The newest release the registry holds eligible for a pull that names no
-  version: GET /v1/components/:type/:publisher/:name. The registry decides
+  version: GET /v1/entries/:namespace/:kind/:name. The registry decides
   eligibility (active or deprecated, never yanked or taken down) and
   answers 404 when no release is eligible.
   """
   @spec get_latest_component(Context.t(), String.t(), String.t(), String.t()) ::
           {:ok, map()} | {:error, Errors.t() | corrupt()}
-  def get_latest_component(%Context{} = ctx, type, publisher, name) do
-    component_at(ctx, publisher, "/v1/components/#{seg(type)}/#{seg(publisher)}/#{seg(name)}")
+  def get_latest_component(%Context{} = ctx, kind, namespace, name) do
+    entry_at(ctx, namespace, entry_path(namespace, kind, name))
   end
 
-  # A component read carries the push token of the namespace that owns it,
+  # An entry's route: one segment order for reads and moderation alike,
+  # the namespace first and the kind as its letter.
+  defp entry_path(namespace, kind, name),
+    do: "/v1/entries/#{seg(namespace)}/#{seg(kind)}/#{seg(name)}"
+
+  # An entry read carries the push token of the namespace that owns it,
   # chosen as an OCI pull of it chooses (`Compendium.OCI.Auth`), so a
-  # private component's read and its pull speak as the same credential.
-  defp component_at(ctx, publisher, path) do
+  # private entry's read and its pull speak as the same credential.
+  defp entry_at(ctx, namespace, path) do
     registry = Compendium.RegistryHost.canonical_host()
 
     answer =
-      with {:ok, auth} <- Compendium.OCI.Auth.auth_headers(registry, "", publisher, ctx) do
+      with {:ok, auth} <- Compendium.OCI.Auth.auth_headers(registry, "", namespace, ctx) do
         Transport.request(:get, url(path), auth, nil)
       end
 
     case answer do
       {:ok, 200, _headers, body} ->
         case Jason.decode(body) do
-          {:ok, component} when is_map(component) ->
-            {:ok, component}
+          {:ok, entry} when is_map(entry) ->
+            {:ok, entry}
 
           {:ok, unexpected} ->
             {:error, Errors.parse_error("get_component", unexpected)}
@@ -362,19 +362,19 @@ defmodule Compendium.Registry.Client do
     Transport.request(:get, url, headers, nil) |> interpret_response("list_members")
   end
 
-  # -- Component status moderation (deprecate / yank) --
+  # -- Entry status moderation (deprecate / yank) --
 
   @doc """
-  Call `POST /v1/components/{slug}/{type}/{name}/{version}/deprecate`.
+  Call `POST /v1/entries/{namespace}/{kind}/{name}/{version}/deprecate`.
 
-  Marks a component version as deprecated. Pinned pulls still succeed with a
-  warning header; non-pinned resolution demotes deprecated versions behind
-  active ones. Reason is required and surfaced on pull.
+  Marks an entry's version as deprecated. Pinned pulls still succeed with
+  a warning header; non-pinned resolution demotes deprecated versions
+  behind active ones. Reason is required and surfaced on pull.
 
-  Auth: push token for `{slug}` (the component's owning namespace). Token
-  namespace must match the URL slug or server returns 403 NAMESPACE_MISMATCH.
+  Auth: push token for `{namespace}` (the entry's owning namespace). Token
+  namespace must match the URL's or server returns 403 NAMESPACE_MISMATCH.
 
-  Errors: `:taken_down_locked` (409) when the component is already taken down,
+  Errors: `:taken_down_locked` (409) when the entry is already taken down,
   `:not_found` (404) when the version doesn't exist, `:invalid_reason` (400).
   """
   @spec deprecate_component(
@@ -386,31 +386,31 @@ defmodule Compendium.Registry.Client do
           String.t()
         ) ::
           {:ok, map()} | {:error, Errors.t()}
-  def deprecate_component(slug, type, name, version, reason, bearer_token) do
-    transition_component_status(slug, type, name, version, "deprecate", reason, bearer_token)
+  def deprecate_component(namespace, kind, name, version, reason, bearer_token) do
+    transition_status(namespace, kind, name, version, "deprecate", reason, bearer_token)
   end
 
   @doc """
-  Call `POST /v1/components/{slug}/{type}/{name}/{version}/yank`.
+  Call `POST /v1/entries/{namespace}/{kind}/{name}/{version}/yank`.
 
-  Marks a component version as yanked — stronger signal than deprecate.
+  Marks an entry's version as yanked — stronger signal than deprecate.
   Yanked versions are excluded from search and non-pinned resolution; pinned
   pulls still succeed (reproducibility). Reason optional (empty string allowed).
 
-  Auth: push token for `{slug}` scoped to the component's owning namespace.
+  Auth: push token for `{namespace}`, the entry's owning namespace.
   """
   @spec yank_component(String.t(), String.t(), String.t(), String.t(), String.t(), String.t()) ::
           {:ok, map()} | {:error, Errors.t()}
-  def yank_component(slug, type, name, version, reason, bearer_token) do
-    transition_component_status(slug, type, name, version, "yank", reason, bearer_token)
+  def yank_component(namespace, kind, name, version, reason, bearer_token) do
+    transition_status(namespace, kind, name, version, "yank", reason, bearer_token)
   end
 
-  defp transition_component_status(slug, type, name, version, action, reason, bearer_token) do
+  defp transition_status(namespace, kind, name, version, action, reason, bearer_token) do
     body = Jason.encode!(%{reason: reason})
 
     headers = json_headers() ++ bearer(bearer_token)
 
-    url = url("/v1/components/#{seg(slug)}/#{seg(type)}/#{seg(name)}/#{seg(version)}/#{action}")
+    url = url(entry_path(namespace, kind, name) <> "/#{seg(version)}/#{action}")
 
     Transport.request(:post, url, headers, body)
     |> interpret_response("#{action}_component")
@@ -424,7 +424,7 @@ defmodule Compendium.Registry.Client do
   details, and `attestations_signed`, whether the person made the
   statement a copyright claim carries.
 
-  At least one of `target_namespace` or `target_component_id` must be set.
+  At least one of `target_namespace` or `target_entry_id` must be set.
   """
   @spec create_abuse_report(
           String.t(),
@@ -437,7 +437,7 @@ defmodule Compendium.Registry.Client do
   def create_abuse_report(
         category,
         target_namespace,
-        target_component_id,
+        target_entry_id,
         details,
         attestations_signed,
         bearer_token
@@ -447,7 +447,7 @@ defmodule Compendium.Registry.Client do
       Jason.encode!(%{
         category: category,
         target_namespace: target_namespace,
-        target_component_id: target_component_id,
+        target_entry_id: target_entry_id,
         details: details,
         attestations_signed: attestations_signed
       })
@@ -609,7 +609,7 @@ defmodule Compendium.Registry.Client do
     pairs =
       [
         {"q", params[:query]},
-        {"type", params[:type]},
+        {"kind", params[:kind]},
         {"category", params[:category]},
         {"license", params[:license]},
         {"limit", params[:limit]},
@@ -637,7 +637,7 @@ defmodule Compendium.Registry.Client do
     pairs =
       [
         {"namespace", params[:namespace]},
-        {"type", params[:type]},
+        {"kind", params[:kind]},
         {"limit", params[:limit]}
       ]
       |> Enum.reject(fn {_k, v} -> is_nil(v) end)
@@ -649,21 +649,21 @@ defmodule Compendium.Registry.Client do
     end
   end
 
-  # A cyfr.run component entry as the atom-keyed row a tool result
-  # carries (`PrismWeb.Ops`' contract): the fields named here, and nothing
-  # else of the entry. The wire names the owning slug `namespace_slug`;
-  # the row carries it under that name and as `publisher`, the name every
-  # local row uses, so a merged listing reads one field for both.
-  @component_fields ~w(id name version component_type namespace_slug description digest
-                       size tags category license status status_reason)a
+  # A cyfr.run entry as the atom-keyed row a tool result carries
+  # (`PrismWeb.Ops`' contract): the fields named here, and nothing else of
+  # the entry. The wire names the owning slug `namespace_slug`; the row
+  # carries it under that name and as `publisher`, the name every local
+  # row uses, so a merged listing reads one field for both.
+  @entry_fields ~w(id name version kind namespace_slug description digest
+                   size tags category license status status_reason)a
 
-  # A `/v1/components` answer: its entries, each an object, and its total.
+  # A `/v1/entries` answer: its entries, each an object, and its total.
   defp listing(body) do
     case Jason.decode(body) do
-      {:ok, %{"components" => entries, "total" => total} = answer}
+      {:ok, %{"entries" => entries, "total" => total} = answer}
       when is_list(entries) and is_integer(total) ->
         if Enum.all?(entries, &is_map/1),
-          do: {:ok, Enum.map(entries, &component_row/1), total},
+          do: {:ok, Enum.map(entries, &entry_row/1), total},
           else: {:error, answer}
 
       {:ok, unexpected} ->
@@ -674,9 +674,9 @@ defmodule Compendium.Registry.Client do
     end
   end
 
-  defp component_row(entry) do
+  defp entry_row(entry) do
     row =
-      for field <- @component_fields, Map.has_key?(entry, Atom.to_string(field)), into: %{} do
+      for field <- @entry_fields, Map.has_key?(entry, Atom.to_string(field)), into: %{} do
         {field, Map.fetch!(entry, Atom.to_string(field))}
       end
 
