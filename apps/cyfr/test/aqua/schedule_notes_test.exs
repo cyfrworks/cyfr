@@ -39,7 +39,7 @@ defmodule Aqua.ScheduleNotesTest do
   alias Opus.Schedules.Scheduler
   alias Sanctum.Test.ConsentFixtures
 
-  @reference "reagent:local.notes"
+  @reference "r:local.notes"
 
   setup tags do
     Cyfr.Test.Sandbox.setup!(tags)
@@ -733,7 +733,7 @@ defmodule Aqua.ScheduleNotesSchedulerTest do
   alias Prima.Test.AuthorityFixtures
   alias Sanctum.Test.ConsentFixtures
 
-  @reference "reagent:local.test"
+  @reference "r:local.test"
   @profile_id "prof_test"
 
   setup do
@@ -783,12 +783,13 @@ defmodule Aqua.ScheduleNotesSchedulerTest do
   end
 
   defp granted!(ctx) do
-    {:ok, component} =
-      Compendium.Registry.publish_bytes(ctx, Cyfr.Test.Guests.wasm(:reagent), %{
-        name: "test",
-        version: "1.0.0",
-        type: "reagent"
-      })
+    {:ok, entry} =
+      Compendium.Registry.publish_bytes(
+        ctx,
+        Cyfr.Test.Guests.wasm(:reagent),
+        %{name: "test", version: "1.0.0"},
+        unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+      )
 
     :ok =
       ConsentFixtures.seed_head!(
@@ -818,7 +819,7 @@ defmodule Aqua.ScheduleNotesSchedulerTest do
                 }
               }
             }),
-          activation: %{@reference => component.release_digest},
+          activation: %{@reference => entry.release_digest},
           vault_refs: []
         }
       )
@@ -838,9 +839,11 @@ defmodule Aqua.ScheduleNotesSchedulerTest do
         athanor_id: ctx.athanor_id,
         name: "sched-#{System.unique_integer([:positive])}",
         cron_expression: "0 * * * *",
-        reference: "reagent:local.test:1.0.0",
-        resolved_reference: "reagent:local.test:1.0.0",
+        reference: "r:local.test:1.0.0",
+        resolved_reference: "r:local.test:1.0.0",
         profile_id: @profile_id,
+        # A reagent's schedule carries the call it runs in its input.
+        input: ~s({"function":"api#run","args":{}}),
         metadata: ~s({"keep_outcome": true, "note_name": "nightly-run"}),
         next_run_at: DateTime.add(DateTime.utc_now(), 3600, :second),
         cap: 1_000
@@ -851,7 +854,7 @@ defmodule Aqua.ScheduleNotesSchedulerTest do
         set: [next_run_at: DateTime.add(DateTime.utc_now(), -5, :second)]
       )
 
-    start_supervised!({ScriptedWorker, ref: @reference, script: [%{"ran" => true}]})
+    start_supervised!({ScriptedWorker, ref: @reference, script: [{:output, %{"ran" => true}}]})
     start_supervised!(Scheduler)
 
     wait_until(

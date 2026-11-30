@@ -26,7 +26,8 @@ defmodule Aqua.NudgeTest do
   alias Cyfr.Bus.ThreadEvent
   alias Cyfr.Test.ScriptedWorker
 
-  @model "catalyst:local.claude"
+  @model "r:local.openai"
+  @chat Aqua.ModelChat.functions().chat
   # At any instant the person's date in @east (UTC+14) is one or two days
   # after their date in @west (UTC-12).
   @west "Etc/GMT+12"
@@ -43,12 +44,12 @@ defmodule Aqua.NudgeTest do
     tree = Path.join([Application.fetch_env!(:arca, :base_path) | segments])
     on_exit(fn -> File.rm_rf!(tree) end)
 
-    Cyfr.Test.SeedBundle.lay!(~w(claude files http))
+    Cyfr.Test.SeedBundle.lay!(~w(openai files http))
     Cyfr.Test.Sandbox.stop_work_on_exit()
 
     {:ok, %{provisioned_at: %DateTime{}}} = Sanctum.Provisioning.provision(athanor, ctx)
-    Sanctum.Test.ConsentFixtures.bind_key!(ctx, @model, %{"ANTHROPIC_API_KEY" => "sk-test"})
-    ScriptedWorker.fresh_limits!(ctx, [@model, "catalyst:local.files", "catalyst:local.http"])
+    Sanctum.Test.ConsentFixtures.bind_key!(ctx, @model, %{"OPENAI_API_KEY" => "sk-test"})
+    ScriptedWorker.fresh_limits!(ctx, [@model, "r:local.files", "r:local.http"])
 
     {:ok, daily} = Arca.Test.Days.thread(actor(ctx))
     {:ok, ctx: ctx, daily: daily}
@@ -151,8 +152,8 @@ defmodule Aqua.NudgeTest do
 
   # What each chat call of the model was sent, oldest first.
   defp sent do
-    for %{input: %{"operation" => "chat"} = input} <- ScriptedWorker.calls(),
-        do: Jason.encode!(input["params"]["messages"])
+    for %{input: %{"function" => @chat} = input} <- ScriptedWorker.calls(),
+        do: Jason.encode!(input["args"]["request"]["messages"])
   end
 
   test "a workspace thread whose turn ended with nothing said is nudged after the quiet period, " <>
@@ -181,14 +182,14 @@ defmodule Aqua.NudgeTest do
     # Aqua's file names none of its own. Their model calls run under the
     # brain's own grant.
     for id <- [opening, turn_id] do
-      assert {:ok, %{agent: "aqua", catalyst_ref: @model <> ":" <> _}} = Tape.turn(ctx, id)
+      assert {:ok, %{agent: "aqua", brain_ref: @model <> ":" <> _}} = Tape.turn(ctx, id)
     end
 
     assert [{@model, "claude-sonnet-5-5"}] =
              Enum.uniq(
-               for %{input: %{"operation" => "chat"} = input, authority: authority} <-
+               for %{input: %{"function" => @chat} = input, authority: authority} <-
                      ScriptedWorker.calls(),
-                   do: {hd(authority.chain), input["params"]["model"]}
+                   do: {hd(authority.chain), input["args"]["request"]["model"]}
              )
 
     # It ended with no report: the thread still works, and is not quiet
@@ -449,7 +450,7 @@ defmodule Aqua.NudgeTest do
        %{ctx: ctx} do
     start_supervised!(
       {ScriptedWorker,
-       ref: [@model, "catalyst:local.http"],
+       ref: [@model, "r:local.http"],
        script: [
          call("c1", "http", %{"action" => "get", "url" => "https://example.test/x"}),
          {:crash, :before_response},
@@ -840,7 +841,7 @@ defmodule Aqua.NudgeTest do
         actor(ctx),
         Compendium.AquaPath.crew_file(name),
         "---\ntitle: #{name}\ndescription: Plans.\navoid: Building.\n" <>
-          "catalyst_ref: #{@model}\nmodel: claude-sonnet-5-5\n---\n"
+          "brain_ref: #{@model}\nmodel: claude-sonnet-5-5\n---\n"
       )
 
     {:ok, _} = Compendium.AgentIndex.sync(ctx)

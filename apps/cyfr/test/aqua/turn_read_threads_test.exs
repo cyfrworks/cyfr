@@ -7,16 +7,16 @@ defmodule Aqua.TurnReadThreadsTest do
   whose posts it came to hold, grown through the real loop by every way
   those posts reach it — a read or a search of a thread, an earlier turn
   of its own thread whose rows it sends, a report a
-  workspace thread delivered, another turn's reply, a file a launched app
-  wrote, the answer of a launched app that read it and a listing of the
+  workspace thread delivered, another turn's reply, a file a launched
+  reagent wrote, the answer of a launched reagent that read it and a listing of the
   turn's own runs, whose errors may quote them — and what deleting one of
   them undoes: each result that carried its posts is blanked, and each
   thread with a turn that read it loses the compactions written since and
   its brain session. A file read and a run's logs, which declare the
   threads they carry too, are refused to a turn.
 
-  The model and a launched app are scripted, and so are the HTTP and
-  files hands unless a test runs the files catalyst on the runtime;
+  The model and a launched reagent are scripted, and so are the HTTP and
+  files hands unless a test runs the files reagent on the runtime;
   everything else — the loop, the gate and the crew's delivery — is real.
   """
 
@@ -30,9 +30,10 @@ defmodule Aqua.TurnReadThreadsTest do
   alias Cyfr.Test.{AttemptFixtures, ScriptedWorker}
 
   @soul "agent:local.aqua"
-  @model "catalyst:local.claude"
-  @http "catalyst:local.http"
-  @files "catalyst:local.files"
+  @model "r:local.openai"
+  @http "r:local.http"
+  @files "r:local.files"
+  @chat Aqua.ModelChat.functions().chat
   @model_id "scripted-small"
   @window 40_000
   @full 21_000
@@ -132,7 +133,7 @@ defmodule Aqua.TurnReadThreadsTest do
 
       script!([
         calls([{"f1", "files", %{"action" => "list", "path" => "data"}}]),
-        %{"entries" => []},
+        {:ok, []},
         reply("They said hello.")
       ])
 
@@ -232,7 +233,7 @@ defmodule Aqua.TurnReadThreadsTest do
       assert read_threads(ctx, turn) == []
     end
 
-    test "a run's logs are refused: a call from inside a running component cannot use " <>
+    test "a run's logs are refused: a call from inside a running chain cannot use " <>
            "storage_read",
          %{ctx: ctx, thread: daily} do
       logged = started!(ctx, ["thr_fares"])
@@ -1004,8 +1005,8 @@ defmodule Aqua.TurnReadThreadsTest do
       assert_forgotten(ctx, daily, kept)
     end
 
-    test "a launched component's object: an app launched from a turn that read the thread wrote " <>
-           "a file, and the turn read the file",
+    test "a launched reagent's object: a reagent launched from a turn that read the thread " <>
+           "wrote a file, and the turn read the file",
          %{ctx: ctx, thread: daily} do
       gone = fares!(ctx)
       %{launcher: launcher, root: root} = launched_writing!(ctx, gone, "data/fares.txt")
@@ -1043,8 +1044,8 @@ defmodule Aqua.TurnReadThreadsTest do
       assert_forgotten(ctx, daily, kept)
     end
 
-    test "a launched component's output: a turn launched an app whose run read the file an app " <>
-           "launched from a turn that read the thread wrote, and the turn read its answer",
+    test "a launched reagent's output: a turn launched a reagent whose run read the file a " <>
+           "reagent launched from a turn that read the thread wrote, and the turn read its answer",
          %{ctx: ctx, thread: daily} do
       actor = Sanctum.Context.actor(ctx)
       gone = fares!(ctx)
@@ -1054,18 +1055,23 @@ defmodule Aqua.TurnReadThreadsTest do
 
       reading = app!(ctx, ["read"])
       say!(ctx, daily, "call the plumber on Thursday")
-      reader = accept!(ctx, daily, "@aqua run the app that reads the fares file")
+      reader = accept!(ctx, daily, "@aqua run the reagent that reads the fares file")
 
       # The reader's turn read nothing of `gone` when it launched: only the
-      # app's answer brings it.
+      # reagent's answer brings it.
       script!(
         [
           calls([
             {"c1", "execution",
-             %{"action" => "run", "reference" => reading <> ":1.0.0", "input" => %{}}}
+             %{
+               "action" => "run",
+               "reference" => reading <> ":1.0.0",
+               "function" => "api#run",
+               "args" => %{}
+             }}
           ]),
           {:hold, self()},
-          %{"read" => "the fares rise on Monday"},
+          {:output, %{"read" => "the fares rise on Monday"}},
           calls([{"s1", "thread", %{"action" => "search", "q" => "plumber"}}]),
           reply("It read that they rise.")
         ],
@@ -1197,7 +1203,6 @@ defmodule Aqua.TurnReadThreadsTest do
           reference: "agent:local.aqua",
           user_id: ctx.user_id,
           athanor_id: ctx.athanor_id,
-          component_type: "agent",
           kind: "turn",
           turn_id: turn.id,
           origin: :interactive
@@ -1220,7 +1225,7 @@ defmodule Aqua.TurnReadThreadsTest do
   end
 
   # A turn of a daily thread of its own that reads `gone`'s events and
-  # then launches an app of the person's own through the loop
+  # then launches a reagent of the person's own through the loop
   # (`execution.run`, decided and run at once by `Aqua.Launch`,
   # which seeds the root with the turn's read threads), whose run writes
   # `path` through its own guest storage call before it answers. Answers
@@ -1228,17 +1233,22 @@ defmodule Aqua.TurnReadThreadsTest do
   defp launched_writing!(ctx, gone, path) do
     app = app!(ctx, ["write"])
     {:ok, launching} = Arca.Test.Days.thread(Sanctum.Context.actor(ctx))
-    launcher = accept!(ctx, launching, "@aqua read the fares, then run the app")
+    launcher = accept!(ctx, launching, "@aqua read the fares, then run the reagent")
 
     script!(
       [
         calls([{"e1", "thread", %{"action" => "events", "thread" => gone.id}}]),
         calls([
           {"c1", "execution",
-           %{"action" => "run", "reference" => app <> ":1.0.0", "input" => %{}}}
+           %{
+             "action" => "run",
+             "reference" => app <> ":1.0.0",
+             "function" => "api#run",
+             "args" => %{}
+           }}
         ]),
         {:hold, self()},
-        %{"answered" => true},
+        {:output, %{"answered" => true}},
         reply("Launched.")
       ],
       [@model, app]
@@ -1259,7 +1269,7 @@ defmodule Aqua.TurnReadThreadsTest do
     %{launcher: launcher, root: root}
   end
 
-  # `turn` run through the loop while its script holds the run of the app
+  # `turn` run through the loop while its script holds the run of the reagent
   # it launches once that run attached: `as_run` acts as the run, with the
   # host-call fields of its attempt, before it answers. Answers the
   # launched root's id.
@@ -1272,27 +1282,21 @@ defmodule Aqua.TurnReadThreadsTest do
     root
   end
 
-  # An app of the person's own whose one ask is `actions` under `data/`,
-  # granted through the consent walk as a person grants it.
+  # A reagent of the person's own whose one ask is `actions` under
+  # `data/`, granted through the consent walk as a person grants it.
   defp app!(ctx, actions) do
     name = "data-app-#{System.unique_integer([:positive])}"
+    manifest = %{"caps" => %{"storage" => %{"paths" => ["data/"], "actions" => actions}}}
 
-    manifest = %{
-      "name" => name,
-      "version" => "1.0.0",
-      "type" => "reagent",
-      "caps" => %{"storage" => %{"paths" => ["data/"], "actions" => actions}}
-    }
+    {:ok, _entry} =
+      Compendium.Registry.publish_bytes(
+        ctx,
+        Cyfr.Test.Guests.wasm(:reagent),
+        %{name: name, version: "1.0.0", manifest: Jason.encode!(manifest)},
+        unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+      )
 
-    {:ok, _component} =
-      Compendium.Registry.publish_bytes(ctx, Cyfr.Test.Guests.wasm(:reagent), %{
-        name: name,
-        version: "1.0.0",
-        type: "reagent",
-        manifest: Jason.encode!(manifest)
-      })
-
-    app = "reagent:local." <> name
+    app = "r:local." <> name
     decisions = %{ref: app, bindings: []}
     {:ok, plan} = Sanctum.Consent.Plan.plan(ctx, %{ref: app})
     {:ok, preview} = Sanctum.Consent.Commit.preview(ctx, decisions)
@@ -1336,8 +1340,11 @@ defmodule Aqua.TurnReadThreadsTest do
     id = Opus.Record.generate_id()
 
     record =
-      Opus.Record.new(ctx, "formula:local.read-threads:0.1.0", %{},
-        component_type: :formula,
+      Opus.Record.new(
+        ctx,
+        "r:local.read-threads:0.1.0",
+        %{"function" => "api#run", "args" => %{}},
+        function: "api#run",
         execution_id: id,
         launch: %{read_threads: threads, execution_id: id, agent: "aqua"}
       )
@@ -1559,8 +1566,11 @@ defmodule Aqua.TurnReadThreadsTest do
       "usage" => %{"input_tokens" => 10, "output_tokens" => 5}
     }
 
+  # Each chat request a brain's call carried, in the interface's JSON form
+  # (`Aqua.ModelChat.chat/1`).
   defp chat_requests do
-    for %{input: %{"operation" => "chat", "params" => params}} <- ScriptedWorker.calls(),
-        do: params
+    for %{input: %{"function" => @chat, "args" => %{"request" => request}}} <-
+          ScriptedWorker.calls(),
+        do: request
   end
 end
