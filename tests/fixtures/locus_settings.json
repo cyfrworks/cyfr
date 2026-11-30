@@ -17,7 +17,7 @@
     {
       "accepted": "an http or https URL with a host name or IPv4 address and no path",
       "default": null,
-      "grammar": "worker_api.json base_urls",
+      "grammar": "worker_api.json host_urls",
       "name": "LOCUS_RUNTIME_HOST_API_URL",
       "required": true,
       "setting": "host_url"
