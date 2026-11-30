@@ -21,7 +21,8 @@ defmodule Aqua.ProgramToolTest do
   alias Cyfr.Test.ScriptedBackends, as: Scripted
   alias Cyfr.Test.ScriptedWorker
 
-  @model "catalyst:local.claude"
+  @model "r:local.openai"
+  @chat Aqua.ModelChat.functions().chat
   @model_id "scripted-small"
   @root :crypto.strong_rand_bytes(32)
 
@@ -236,17 +237,19 @@ defmodule Aqua.ProgramToolTest do
     Enum.find(steps, &String.ends_with?(&1.idempotency_key || "", ":" <> call_id))
   end
 
-  # What the model was handed last as a tool's result, decoded.
+  # What the model was handed last as a tool's result, decoded: the last
+  # chat call's request, in the interface's JSON form.
   defp last_tool_result do
     %{"messages" => messages} =
       List.last(
-        for %{input: %{"operation" => "chat", "params" => params}} <- ScriptedWorker.calls(),
-            do: params
+        for %{input: %{"function" => @chat, "args" => %{"request" => request}}} <-
+              ScriptedWorker.calls(),
+            do: request
       )
 
     [%{"content" => content} | _] =
       for %{"role" => "tool", "content" => results} <- Enum.reverse(messages),
-          %{"type" => "tool_result"} = result <- results,
+          %{"tool-result" => result} <- results,
           do: result
 
     # A program's output is outside data, in its outside frame

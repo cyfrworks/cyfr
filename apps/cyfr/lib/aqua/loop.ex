@@ -2973,6 +2973,11 @@ defmodule Aqua.Loop do
   def describe({:describe_failed, :misfit}),
     do: "The brain's answer to describe was not model:chat's, so the model could not be described"
 
+  # A describe run that broke reads as CYFR's own sentence for it: a brain
+  # exporting no model:chat is refused by the runtime at the call's function.
+  def describe({:describe_failed, message}) when is_binary(message),
+    do: "The model could not be described: #{message}"
+
   def describe(:misfit), do: "The brain's answer was not model:chat's, so it was not used"
 
   def describe({:setup_required, {app, _need, account}}),

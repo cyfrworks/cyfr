@@ -49,7 +49,7 @@ defmodule Aqua.ConsentStatusTest do
   end
 
   test "a source with no row and no profile has no consent to judge", %{ctx: ctx} do
-    assert {:ok, :absent} = ConsentStatus.state(ctx, "formula:local.nothing-here")
+    assert {:ok, :absent} = ConsentStatus.state(ctx, "r:local.nothing-here")
 
     # The soul of an athanor whose tree holds none.
     assert {:ok, :absent} = ConsentStatus.state(ctx, Prima.AgentRef.soul_ref())
@@ -63,7 +63,7 @@ defmodule Aqua.ConsentStatusTest do
   test "a context that names no athanor is refused, never read as current", %{ctx: ctx} do
     unfocused = %{ctx | athanor_id: nil}
 
-    assert {:error, :forbidden} = ConsentStatus.state(unfocused, "formula:local.x")
+    assert {:error, :forbidden} = ConsentStatus.state(unfocused, "r:local.x")
     assert {:error, :forbidden} = ConsentStatus.state(unfocused, Prima.AgentRef.soul_ref())
     assert {:error, :forbidden} = Aqua.stale_consent_refs(unfocused)
   end
@@ -85,14 +85,15 @@ defmodule Aqua.ConsentStatusTest do
   @tag :capture_log
   test "a head the store cannot answer is an outage; a damaged or missing one is damage",
        %{ctx: ctx} do
-    ref = "reagent:local.status-head"
+    ref = "r:local.status-head"
 
     {:ok, _} =
-      Compendium.Registry.publish_bytes(ctx, @wasm, %{
-        name: "status-head",
-        version: "1.0.0",
-        type: "reagent"
-      })
+      Compendium.Registry.publish_bytes(
+        ctx,
+        @wasm,
+        %{name: "status-head", version: "1.0.0"},
+        unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+      )
 
     profile = %{
       id: "prof-status-head",
@@ -142,9 +143,9 @@ defmodule Aqua.ConsentStatusTest do
           {{:head_corrupt, "prof_x"}, {:error, :corrupt}},
           {{:no_head_consent, "prof_x"}, {:error, :corrupt}},
           {{:blob_digest_mismatch, "sha256:0"}, {:error, :corrupt}},
-          {{:lender_corrupt, "catalyst:local.claude", "prof_y"}, {:error, :corrupt}},
+          {{:lender_corrupt, "r:local.openai", "prof_y"}, {:error, :corrupt}},
           {{:head_unavailable, "prof_x"}, {:error, :unavailable}},
-          {{:lender_unavailable, "catalyst:local.claude"}, {:error, :unavailable}},
+          {{:lender_unavailable, "r:local.openai"}, {:error, :unavailable}},
           {:database_error, {:error, :unavailable}}
         ] do
       assert {reason, ConsentStatus.classify_refusal(reason)} == {reason, reading}

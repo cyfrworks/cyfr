@@ -36,7 +36,7 @@ defmodule Aqua.AgentConfigTest do
     {:ok, guide} =
       Sanctum.Gate.call_external("aqua", ctx, %{"action" => "get", "name" => name})
 
-    Map.take(Aqua.AgentConfig.stringify_deep(guide), ["tools"])
+    Map.take(AgentConfig.stringify_deep(guide), ["tools"])
   end
 
   # Every Aqua unit the athanor holds is an unedited copy of what ships.
@@ -50,27 +50,5 @@ defmodule Aqua.AgentConfigTest do
     assert "files.read" in tools
     assert Arca.exists?(Sanctum.Context.actor(ctx), Compendium.AquaPath.agent_file("aqua"))
     assert pristine?(ctx)
-  end
-
-  test "a catalyst the athanor holds resolves to its newest installed release", %{ctx: ctx} do
-    for version <- ["9.0.0", "10.0.0"] do
-      {:ok, _} =
-        Compendium.Registry.publish_bytes(ctx, Cyfr.Test.Guests.wasm(:catalyst), %{
-          name: "resolver-model",
-          version: version,
-          type: "catalyst",
-          description: "Test catalyst"
-        })
-    end
-
-    # `component.list` names a row by `component_ref`. A resolver reading any
-    # other key matches nothing, and every installed model reads as missing.
-    {:ok, listing} = AgentConfig.catalyst_listing(ctx)
-
-    assert {:ok, "catalyst:local.resolver-model:10.0.0"} =
-             AgentConfig.resolve_catalyst(listing, "catalyst:local.resolver-model")
-
-    assert {:error, :catalyst_not_found} =
-             AgentConfig.resolve_catalyst(listing, "catalyst:local.absent")
   end
 end

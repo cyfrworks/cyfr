@@ -3,13 +3,13 @@
 
 defmodule Aqua.LaunchTest do
   @moduledoc """
-  A launch is an `execution.run` of a component that a member offered it
+  A launch is an `execution.run` of a reagent that a member offered it
   runs at once. Decided on the call its step's row records, it runs once
   as the turn's person, under the origin the turn's row stores — a
   programmatic turn's launch stays programmatic, and no turn is written
   without an origin — under the account its decision resolved, seeded
   with the turn's read threads as its row holds them when the launch is
-  dispatched, on whatever grant its app roots at when it runs. An app
+  dispatched, on whatever grant its reagent roots at when it runs. A reagent
   with no grant is answered by the gate that it is not granted, and a
   grant that cannot be read refuses as the damage it is. Nothing is
   checked of where the turn's material came from: egress refuses no send
@@ -29,9 +29,12 @@ defmodule Aqua.LaunchTest do
   alias Sanctum.Consent.Bootstrap
 
   @soul "agent:local.aqua"
-  # A shipped application that roots its own consent: whatever it
-  # answers, its root's row is written as the launch admitted it.
-  @application "formula:local.list-models"
+  # The function a test reagent of the person's own is launched with: the
+  # suite's guest's (`Cyfr.Test.Guests`).
+  @function "api#run"
+  # The runner's test reagent's function that makes the calls its `ops`
+  # name one after another (`tests/wasm/probe/wit/probe.wit`).
+  @probe_function "test:probe/api@0.1.0#in-turn"
 
   setup tags do
     Arca.Cache.init()
@@ -52,7 +55,7 @@ defmodule Aqua.LaunchTest do
       end
     end)
 
-    Cyfr.Test.SeedBundle.lay!(~w(claude files http), formulas: ~w(list-models))
+    Cyfr.Test.SeedBundle.lay!(~w(openai files http))
 
     ctx = person!()
     Sanctum.TestContext.ready!(ctx.athanor_id)
@@ -117,7 +120,6 @@ defmodule Aqua.LaunchTest do
           reference: @soul,
           user_id: sender.user_id,
           athanor_id: sender.athanor_id,
-          component_type: "agent",
           kind: "turn",
           turn_id: turn.id,
           origin: sender.origin
@@ -205,10 +207,10 @@ defmodule Aqua.LaunchTest do
   defp read!(ctx, turn, threads),
     do: {:ok, _} = Tape.record_model_intent(ctx, turn, %{threads: threads})
 
-  defp launched(ctx) do
+  defp launched(ctx, app) do
     Arca.Repo.all(
       from(e in Arca.Schemas.Execution,
-        where: e.athanor_id == ^ctx.athanor_id and like(e.reference, ^"#{@application}%"),
+        where: e.athanor_id == ^ctx.athanor_id and like(e.reference, ^"#{app}%"),
         select: %{user_id: e.user_id, origin: e.origin, parent: e.parent_execution_id}
       )
     )
@@ -219,12 +221,14 @@ defmodule Aqua.LaunchTest do
     thread: thread,
     pins: pins
   } do
+    # A reagent of the person's own that roots its own grant: whatever it
+    # answers, its root's row is written as the launch admitted it.
+    %{app: app, args: args} = quiet_app!(ctx)
     turn = started!(%{ctx | origin: :interactive}, thread, pins)
-    args = %{"reference" => @application, "input" => %{}}
     step = launch_step!(ctx, turn, args)
     dispatched = Launch.run(ctx, step, decided!(ctx, turn, args))
 
-    assert [%{user_id: user_id, origin: "interactive", parent: nil}] = launched(ctx),
+    assert [%{user_id: user_id, origin: "interactive", parent: nil}] = launched(ctx, app),
            "launch answered #{inspect(dispatched)}"
 
     assert user_id == turn.requested_by
@@ -242,10 +246,7 @@ defmodule Aqua.LaunchTest do
   # A launch naming an account
   # ---------------------------------------------------------------------------
 
-  @probe Path.expand(
-           "../../../../tests/wasm/hostile/attached_header_probe.wasm",
-           __DIR__
-         )
+  @probe Path.expand("../../../../tests/wasm/probe", __DIR__)
   @default_secret "sk-launch-default-0c1d"
   @named_secret "sk-launch-supabase2-7e9a"
   @rule %{"in" => "header", "name" => "x-api-key", "template" => "{value}"}
@@ -291,9 +292,10 @@ defmodule Aqua.LaunchTest do
     port
   end
 
-  # The attached-request probe, published as an app of the person's own
-  # whose need `api_key` is attached by the rule: it sends its input as
-  # its one request and answers what it got.
+  # The runner's test reagent (`tests/wasm/probe`), published from its
+  # component and its WIT folder as a reagent of the person's own whose
+  # need `api_key` is attached by the rule: a fetch op naming the need as
+  # its connection is sent with the credential CYFR attaches.
   defp publish_probe!(ctx) do
     name = "launch-probe-#{System.unique_integer([:positive])}"
 
@@ -307,7 +309,6 @@ defmodule Aqua.LaunchTest do
     manifest = %{
       "name" => name,
       "version" => "1.0.0",
-      "type" => "catalyst",
       "needs" => %{
         "api_key" => %{
           "type" => "api_key:upstream.test",
@@ -320,28 +321,42 @@ defmodule Aqua.LaunchTest do
       "caps" => %{"egress" => egress}
     }
 
-    {:ok, _component} =
-      Compendium.Registry.publish_bytes(ctx, File.read!(@probe), %{
-        name: name,
-        version: "1.0.0",
-        type: "catalyst",
-        manifest: Jason.encode!(manifest)
-      })
+    {:ok, _entry} =
+      Compendium.Registry.publish_bytes(
+        ctx,
+        File.read!(Path.join(@probe, "probe.wasm")),
+        %{name: name, version: "1.0.0", manifest: Jason.encode!(manifest)},
+        unit_files: probe_unit_files()
+      )
 
-    "catalyst:local." <> name
+    "r:local." <> name
   end
 
-  # A launch of `probe` whose one request is a GET of the upstream's
-  # `/hello`, attached with its need's account.
+  # The probe's WIT folder as the unit files a registration takes.
+  defp probe_unit_files do
+    root = Path.join(@probe, "wit")
+
+    for path <- Enum.sort(Path.wildcard(Path.join(root, "**/*.wit"))),
+        do: {["wit" | Path.split(Path.relative_to(path, root))], File.read!(path)}
+  end
+
+  # A launch of `probe` whose one op is a GET of the upstream's `/hello`
+  # on the connection `api_key`, attached with its need's account.
   defp probe_args(probe, port) do
+    fetch = %{
+      "method" => "get",
+      "url" => "http://127.0.0.1:#{port}/hello",
+      "headers" => [["accept", "text/plain"]],
+      "body" => "",
+      "fill" => 0,
+      "connection" => "api_key",
+      "end" => true
+    }
+
     %{
       "reference" => probe <> ":1.0.0",
-      "input" => %{
-        "connection" => "api_key",
-        "method" => "GET",
-        "url" => "http://127.0.0.1:#{port}/hello",
-        "headers" => %{"accept" => "text/plain"}
-      }
+      "function" => @probe_function,
+      "args" => %{"ops" => [%{"fetch" => fetch}]}
     }
   end
 
@@ -363,7 +378,7 @@ defmodule Aqua.LaunchTest do
     entry
   end
 
-  # An app of the person's own whose need is disclosed to it: a launch that
+  # A reagent of the person's own whose need is disclosed to it: a launch that
   # names an account is refused or admitted before anything of it runs.
   defp publish_app!(ctx) do
     name = "launch-app-#{System.unique_integer([:positive])}"
@@ -371,7 +386,6 @@ defmodule Aqua.LaunchTest do
     manifest = %{
       "name" => name,
       "version" => "1.0.0",
-      "type" => "reagent",
       "needs" => %{
         "api_key" => %{
           "type" => "api_key:example.com",
@@ -383,15 +397,15 @@ defmodule Aqua.LaunchTest do
       "caps" => %{"egress" => %{"domains" => ["api.example.com"]}}
     }
 
-    {:ok, _component} =
-      Compendium.Registry.publish_bytes(ctx, Cyfr.Test.Guests.wasm(:reagent), %{
-        name: name,
-        version: "1.0.0",
-        type: "reagent",
-        manifest: Jason.encode!(manifest)
-      })
+    {:ok, _entry} =
+      Compendium.Registry.publish_bytes(
+        ctx,
+        Cyfr.Test.Guests.wasm(:reagent),
+        %{name: name, version: "1.0.0", manifest: Jason.encode!(manifest)},
+        unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+      )
 
-    "reagent:local." <> name
+    "r:local." <> name
   end
 
   defp disclosed_entry!(ctx, label) do
@@ -499,7 +513,7 @@ defmodule Aqua.LaunchTest do
     assert {:ok, %{execution_id: execution_id}} = Launch.run(ctx, step, decided)
     assert is_binary(execution_id)
 
-    # CYFR attached the named account's value to the request the app made,
+    # CYFR attached the named account's value to the request the reagent made,
     # never the default's.
     sent = upstream!()
     assert sent.path == "/hello"
@@ -535,7 +549,14 @@ defmodule Aqua.LaunchTest do
     grant!(ctx, app, work_on.("Work", work.id))
 
     turn = started!(%{ctx | origin: :interactive}, thread, pins)
-    named = %{"reference" => app <> ":1.0.0", "input" => %{}, "connection" => "Work"}
+
+    named = %{
+      "reference" => app <> ":1.0.0",
+      "function" => @function,
+      "args" => %{},
+      "connection" => "Work"
+    }
+
     plain = Map.delete(named, "connection")
 
     # Decided on Work's entry; the grant has since moved Work to another.
@@ -554,7 +575,7 @@ defmodule Aqua.LaunchTest do
     unnamed = %{decided!(ctx, turn, plain) | account: %{vault_entry: other.id, name: "Work"}}
     ran_nothing!(ctx, step, unnamed, app, @decided_default)
 
-    # The name is gone from the app's grant.
+    # The name is gone from the reagent's grant.
     step = launch_step!(ctx, turn, named)
     decided = decided!(ctx, turn, named)
     grant!(ctx, app, [%{need: "api_key", entry_id: default.id}])
@@ -585,7 +606,7 @@ defmodule Aqua.LaunchTest do
   @root_load {Sanctum.Consent.Loader, :load_root, 3}
   @attempt_open {Opus.Attempt, :open, 1}
 
-  # An app whose own calls bind a default and `Work`, with a third entry
+  # A reagent whose own calls bind a default and `Work`, with a third entry
   # a later grant can move `Work` to; and a launch of it naming `Work`.
   defp work_app!(ctx) do
     app = publish_app!(ctx)
@@ -603,7 +624,12 @@ defmodule Aqua.LaunchTest do
       default: default,
       work: work,
       other: other,
-      args: %{"reference" => app <> ":1.0.0", "input" => %{}, "connection" => "Work"}
+      args: %{
+        "reference" => app <> ":1.0.0",
+        "function" => @function,
+        "args" => %{},
+        "connection" => "Work"
+      }
     }
   end
 
@@ -650,7 +676,7 @@ defmodule Aqua.LaunchTest do
   defp args_of(calls, {module, function, _arity}),
     do: for({^module, ^function, args} <- calls, do: args)
 
-  # A launch of `work_app!/1`'s app naming `Work`, decided on Work's
+  # A launch of `work_app!/1`'s reagent naming `Work`, decided on Work's
   # entry: the fixture, with the step the loop hands the dispatcher and
   # its decision.
   defp decided_work_launch!(ctx, thread, pins) do
@@ -665,7 +691,7 @@ defmodule Aqua.LaunchTest do
     Map.merge(fixture, %{step: step, decided: decided})
   end
 
-  # The app's grant becomes `bindings` at the gate's admission of the
+  # The reagent's grant becomes `bindings` at the gate's admission of the
   # dispatched call: past the dispatcher's own check, and before the
   # provider builds the run's root.
   defp regrant_at_admission!(ctx, app, bindings) do
@@ -829,31 +855,40 @@ defmodule Aqua.LaunchTest do
   # What the launch carries: the turn's read threads, on the grant as it stands
   # ---------------------------------------------------------------------------
 
-  # An app of the person's own granted with a default entry alone: its one
+  # A reagent of the person's own granted with a default entry alone: its one
   # exit is `api.example.com`.
   defp granted_app!(ctx) do
     app = publish_app!(ctx)
     default = disclosed_entry!(ctx, "default")
     grant!(ctx, app, [%{need: "api_key", entry_id: default.id}])
-    %{app: app, default: default, args: %{"reference" => app <> ":1.0.0", "input" => %{}}}
+
+    %{
+      app: app,
+      default: default,
+      args: %{"reference" => app <> ":1.0.0", "function" => @function, "args" => %{}}
+    }
   end
 
-  # An app of the person's own with no exit at all, no egress and no tool
+  # A reagent of the person's own with no exit at all, no egress and no tool
   # server, granted with nothing to bind.
   defp quiet_app!(ctx) do
     name = "quiet-app-#{System.unique_integer([:positive])}"
 
-    {:ok, _component} =
-      Compendium.Registry.publish_bytes(ctx, Cyfr.Test.Guests.wasm(:reagent), %{
-        name: name,
-        version: "1.0.0",
-        type: "reagent",
-        manifest: Jason.encode!(%{"name" => name, "version" => "1.0.0", "type" => "reagent"})
-      })
+    {:ok, _entry} =
+      Compendium.Registry.publish_bytes(
+        ctx,
+        Cyfr.Test.Guests.wasm(:reagent),
+        %{
+          name: name,
+          version: "1.0.0",
+          manifest: Jason.encode!(%{"name" => name, "version" => "1.0.0"})
+        },
+        unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+      )
 
-    app = "reagent:local." <> name
+    app = "r:local." <> name
     grant!(ctx, app, [])
-    %{app: app, args: %{"reference" => app <> ":1.0.0", "input" => %{}}}
+    %{app: app, args: %{"reference" => app <> ":1.0.0", "function" => @function, "args" => %{}}}
   end
 
   defp consent_of(ctx, app) do
@@ -861,18 +896,18 @@ defmodule Aqua.LaunchTest do
     consent_id
   end
 
-  test "a decided launch runs on the grant its app roots at when it runs: one granted since " <>
+  test "a decided launch runs on the grant its reagent roots at when it runs: one granted since " <>
          "the decision runs on that grant, seeded with the turn's read threads",
        %{ctx: ctx, thread: thread, pins: pins} do
     Cyfr.Test.Sandbox.stop_work_on_exit()
     on_exit(fn -> Prima.Test.Slots.clear_unreaped(Opus.Slots, ctx.athanor_id) end)
 
     app = publish_app!(ctx)
-    args = %{"reference" => app <> ":1.0.0", "input" => %{}}
+    args = %{"reference" => app <> ":1.0.0", "function" => @function, "args" => %{}}
     turn = started!(%{ctx | origin: :interactive}, thread, pins)
     read!(ctx, turn, ["thr_read"])
 
-    # Decided while the app has no grant: the decision reads none.
+    # Decided while the reagent has no grant: the decision reads none.
     root_id = Prima.UUID7.execution_id()
     step = launch_step!(ctx, turn, args, root_id)
     decided = decided!(ctx, turn, args)
@@ -987,7 +1022,7 @@ defmodule Aqua.LaunchTest do
     apps = [
       granted_app!(ctx).args,
       quiet_app!(ctx).args,
-      %{"reference" => ungranted <> ":1.0.0", "input" => %{}}
+      %{"reference" => ungranted <> ":1.0.0", "function" => @function, "args" => %{}}
     ]
 
     turn = started!(%{ctx | origin: :interactive}, thread, pins)
@@ -1074,7 +1109,7 @@ defmodule Aqua.LaunchTest do
   end
 
   test "a launch naming an account decides on the entry it resolves to, and a name " <>
-         "its app does not bind is setup required",
+         "its reagent does not bind is setup required",
        %{ctx: ctx, thread: thread, pins: pins} do
     %{app: app, work: work, args: args} = work_app!(ctx)
     turn = started!(%{ctx | origin: :interactive}, thread, pins)
@@ -1087,7 +1122,7 @@ defmodule Aqua.LaunchTest do
              {:setup_required, versioned, {nil, "Home"}}
   end
 
-  test "a launch naming an account of an app with no grant is setup required, and " <>
+  test "a launch naming an account of a reagent with no grant is setup required, and " <>
          "one naming a profile that cannot be told is refused, never a setup",
        %{ctx: ctx, thread: thread, pins: pins} do
     %{app: app, args: args} = granted_app!(ctx)
@@ -1104,14 +1139,14 @@ defmodule Aqua.LaunchTest do
                 Aqua.Ops.render_refusal({:not_found, "elsewhere"})}
   end
 
-  test "a launch of an app with no grant runs on none: the gate answers that the " <>
-         "app is not granted, and nothing of it runs",
+  test "a launch of a reagent with no grant runs on none: the gate answers that the " <>
+         "reagent is not granted, and nothing of it runs",
        %{ctx: ctx, thread: thread, pins: pins} do
     Cyfr.Test.Sandbox.stop_work_on_exit()
     on_exit(fn -> Prima.Test.Slots.clear_unreaped(Opus.Slots, ctx.athanor_id) end)
 
     app = publish_app!(ctx)
-    args = %{"reference" => app <> ":1.0.0", "input" => %{}}
+    args = %{"reference" => app <> ":1.0.0", "function" => @function, "args" => %{}}
     turn = started!(%{ctx | origin: :interactive}, thread, pins)
     step = launch_step!(ctx, turn, args)
     refused = {:consent_required, %{cause: :no_grant, ref: app}}
@@ -1131,17 +1166,17 @@ defmodule Aqua.LaunchTest do
     turn = started!(%{ctx | origin: :interactive}, thread, pins)
     decided = decided!(ctx, turn, args)
 
-    soul = %{"reference" => @soul, "input" => %{}}
+    soul = %{"reference" => @soul, "function" => @function, "args" => %{}}
     agent = launch_step!(ctx, turn, soul)
 
     assert Launch.run(ctx, agent, handed(decided, soul)) ==
              {:refused, {:invalid_argument, "an agent is not a tool to run"}}
 
-    files = %{"reference" => "catalyst:local.files", "input" => %{}}
+    files = %{"reference" => "r:local.files", "function" => "api#read-text", "args" => %{}}
     hand = launch_step!(ctx, turn, files)
 
     assert Launch.run(ctx, hand, handed(decided, files)) ==
-             {:refused, {:invalid_argument, "catalyst:local.files is a hand, not a launch"}}
+             {:refused, {:invalid_argument, "r:local.files is a hand, not a launch"}}
 
     # A step recorded for anything but a launch, or naming no call, records
     # none: nothing runs.
@@ -1175,7 +1210,7 @@ defmodule Aqua.LaunchTest do
       "the call this run was decided on is not the one its step recorded, so nothing ran"
 
     for other <- [
-          handed(decided, Map.put(args, "input", %{"n" => 1})),
+          handed(decided, Map.put(args, "args", %{"n" => 1})),
           %{decided | call: %{action: "run_stream", args: args}},
           handed(decided, Map.put(args, "connection", "Work"))
         ] do
@@ -1195,7 +1230,7 @@ defmodule Aqua.LaunchTest do
   end
 
   # ---------------------------------------------------------------------------
-  # The app's own head read damaged
+  # The reagent's own head read damaged
   # ---------------------------------------------------------------------------
 
   @zero_digest "sha256:" <> String.duplicate("0", 64)
@@ -1222,7 +1257,7 @@ defmodule Aqua.LaunchTest do
   # a head stored damaged since the launch was decided is that damage, in
   # its own class and sentence, never a stale launch to propose again and
   # never an outcome that could not be confirmed. Nothing reaches the gate.
-  test "a launch naming an account over the app's own head stored damaged is refused as the " <>
+  test "a launch naming an account over the reagent's own head stored damaged is refused as the " <>
          "damaged head, with nothing started",
        %{ctx: ctx, thread: thread, pins: pins} do
     %{app: app, step: step, decided: decided} = decided_work_launch!(ctx, thread, pins)
@@ -1258,7 +1293,7 @@ defmodule Aqua.LaunchTest do
   # or an active profile that lost its head, refuses the call in the
   # damaged head's sentence, never a setup to make over a profile that
   # exists.
-  test "a launch naming an account over the app's own head stored damaged, or lost, is " <>
+  test "a launch naming an account over the reagent's own head stored damaged, or lost, is " <>
          "refused as the damaged head",
        %{ctx: ctx} do
     for damage <- [
@@ -1281,8 +1316,8 @@ defmodule Aqua.LaunchTest do
     end
   end
 
-  test "a launch whose app's grant cannot be read is decided, and its root refuses " <>
-         "it as the damaged head, never as an app to grant",
+  test "a launch whose reagent's grant cannot be read is decided, and its root refuses " <>
+         "it as the damaged head, never as a reagent to grant",
        %{ctx: ctx, thread: thread, pins: pins} do
     Cyfr.Test.Sandbox.stop_work_on_exit()
     on_exit(fn -> Prima.Test.Slots.clear_unreaped(Opus.Slots, ctx.athanor_id) end)

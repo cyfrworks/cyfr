@@ -13,7 +13,7 @@ defmodule Aqua.PageCallsTest do
   A tincture's page calls only what its manifest declares, and a call it
   does not declare leaves no step; a plain page's call is held to no
   declaration. A call is decided in the turn it joins or opens, and
-  nothing asks: what Aqua is offered runs at once, a component whatever
+  nothing asks: what Aqua is offered runs at once, a reagent whatever
   of the page its grant lets out. A call Aqua is not offered is refused,
   and a turn a schedule started is decided as any other. A request that is gone
   runs nothing, a call its runner dies holding is answered unavailable,
@@ -35,8 +35,9 @@ defmodule Aqua.PageCallsTest do
   alias Opus.Programs
 
   @soul "agent:local.aqua"
-  @model "catalyst:local.claude"
-  @http "catalyst:local.http"
+  @model "r:local.openai"
+  @http "r:local.http"
+  @chat Aqua.ModelChat.functions().chat
   @root :crypto.strong_rand_bytes(32)
 
   setup do
@@ -63,7 +64,7 @@ defmodule Aqua.PageCallsTest do
       end
     end)
 
-    Cyfr.Test.SeedBundle.lay!(~w(claude files http))
+    Cyfr.Test.SeedBundle.lay!(~w(openai files http))
     # The runners stop before their tree is removed and the seed restored.
     Cyfr.Test.Sandbox.stop_work_on_exit()
 
@@ -78,7 +79,7 @@ defmodule Aqua.PageCallsTest do
     # Filled, as a person's athanor stands once its fill has run; the
     # soul's consent is among what it minted.
     {:ok, %{provisioned_at: %DateTime{}}} = Sanctum.Provisioning.provision(athanor, ctx)
-    Sanctum.Test.ConsentFixtures.bind_key!(ctx, @model, %{"ANTHROPIC_API_KEY" => "sk-test"})
+    Sanctum.Test.ConsentFixtures.bind_key!(ctx, @model, %{"OPENAI_API_KEY" => "sk-test"})
     browser_row!(ctx)
 
     {:ok, ctx: ctx, driver: driver}
@@ -110,7 +111,7 @@ defmodule Aqua.PageCallsTest do
     row
   end
 
-  # The scripted worker answers the model and every app of `apps`, from
+  # The scripted worker answers the model and every reagent of `apps`, from
   # one script consumed in order across their runs.
   defp worker!(apps), do: start_supervised!({ScriptedWorker, ref: [@model | apps], script: []})
 
@@ -177,27 +178,23 @@ defmodule Aqua.PageCallsTest do
 
   @html %{"html" => "<p>a page Aqua wrote</p>"}
 
-  # An app of the person's own, granted with nothing to bind: with no
+  # A reagent of the person's own, granted with nothing to bind: with no
   # egress at all, or with the egress `caps` declare.
   defp app!(ctx, caps \\ nil, grant? \\ true) do
     name = "page-app-#{System.unique_integer([:positive])}"
 
     manifest =
-      Prima.MapUtil.put_present(
-        %{"name" => name, "version" => "1.0.0", "type" => "reagent"},
-        "caps",
-        caps
+      Prima.MapUtil.put_present(%{"name" => name, "version" => "1.0.0"}, "caps", caps)
+
+    {:ok, _entry} =
+      Compendium.Registry.publish_bytes(
+        ctx,
+        Cyfr.Test.Guests.wasm(:reagent),
+        %{name: name, version: "1.0.0", manifest: Jason.encode!(manifest)},
+        unit_files: Cyfr.Test.Guests.unit_files(:reagent)
       )
 
-    {:ok, _component} =
-      Compendium.Registry.publish_bytes(ctx, Cyfr.Test.Guests.wasm(:reagent), %{
-        name: name,
-        version: "1.0.0",
-        type: "reagent",
-        manifest: Jason.encode!(manifest)
-      })
-
-    ref = "reagent:local." <> name
+    ref = "r:local." <> name
     if grant?, do: walk!(ctx, %{ref: ref, bindings: []})
     ref
   end
@@ -243,7 +240,6 @@ defmodule Aqua.PageCallsTest do
 
     manifest = %{
       "name" => name,
-      "type" => "tincture",
       "version" => "1.0.0",
       "publisher" => "local",
       "description" => name,
@@ -252,19 +248,20 @@ defmodule Aqua.PageCallsTest do
     }
 
     unit =
-      Arca.Test.UnitFixtures.tenant_component!(ctx, "tincture", "local", name, "1.0.0",
+      Arca.Test.UnitFixtures.tenant_component!(ctx, "t", "local", name, "1.0.0",
         manifest: manifest,
         files: [{"index.html", "<html><head></head><body>t</body></html>"}]
       )
 
     {:ok, _registered} = Compendium.Registry.register_from_arca(ctx, unit)
-    "tincture:local.#{name}:1.0.0"
+    "t:local.#{name}:1.0.0"
   end
 
-  # The page in `thread`'s window calls `invoke` of `ref`, or the action
-  # `operation`, as its SDK posts the call; `id` is the driver's.
+  # The page in `thread`'s window calls `invoke` of `ref`'s function `go`,
+  # or the action `operation`, as its SDK posts the call; `id` is the
+  # driver's.
   defp invoke(driver, thread, id, ref, args \\ %{}) do
-    body = Prima.TinctureWire.request(:invoke, %{ref: ref, operation: "go", args: args})
+    body = Prima.TinctureWire.request(:invoke, %{ref: ref, function: "go", args: args})
     :ok = Driver.call(driver, id, thread.id, put_of(thread), "invoke", Jason.encode!(body))
   end
 
@@ -292,8 +289,15 @@ defmodule Aqua.PageCallsTest do
       "error" => %{"class" => "forbidden", "message" => message, "stage" => "execution"}
     }
 
-  # What a fetch the page asked for answers it: the fetch's data.
-  @fetched %{"body" => "x", "status" => 200}
+  # What a fetch the page asked for answers: the http reagent's response,
+  # which the page is handed whole as the hand's result.
+  @fetched %{
+    "status" => 200,
+    "content-type" => "text/plain",
+    "headers" => [],
+    "body" => "eA==",
+    "truncated" => false
+  }
   @get %{"url" => "https://example.test/x"}
   @keep %{"name" => "from-page", "content" => "x"}
 
@@ -301,7 +305,7 @@ defmodule Aqua.PageCallsTest do
   # `notes.keep` after it proposed as a step of that work, which waits
   # for the work's next round. Answers the held fetch and the work.
   defp held_fetch!(ctx, driver, room, put) do
-    ScriptedWorker.script([{:hold, self()}, @fetched])
+    ScriptedWorker.script([{:hold, self()}, {:ok, @fetched}])
     action(driver, room, 1, "http.get", @get)
     assert_receive {:scripted_probe, fetch, _child}, 60_000
     action(driver, room, 2, "notes.keep", @keep)
@@ -327,7 +331,7 @@ defmodule Aqua.PageCallsTest do
     )
   end
 
-  # Work of its own opened on the page's launch of `app`, the app's run
+  # Work of its own opened on the page's launch of `app`, the reagent's run
   # held with the work paused around it, and a second launch of it
   # waiting in the runner, no step yet. Answers the held run and the work.
   defp held_launch!(ctx, driver, room, put, app) do
@@ -426,9 +430,9 @@ defmodule Aqua.PageCallsTest do
     )
   end
 
-  # The runs the worker was handed of an app the page invoked.
-  defp app_runs, do: Enum.count(ScriptedWorker.calls(), &(&1.input["operation"] == "go"))
-  defp chats, do: Enum.count(ScriptedWorker.calls(), &(&1.input["operation"] == "chat"))
+  # The runs the worker was handed of a reagent the page invoked.
+  defp app_runs, do: Enum.count(ScriptedWorker.calls(), &(&1.input["function"] == "go"))
+  defp chats, do: Enum.count(ScriptedWorker.calls(), &(&1.input["function"] == @chat))
 
   # The requests of the page's calls in `thread`, as their rows name them,
   # oldest first.
@@ -484,7 +488,7 @@ defmodule Aqua.PageCallsTest do
       dispatch_state: "closed",
       outcome: outcome,
       generation: 0,
-      recovery: if(name in ["component.list", "crew.list"], do: "replay_safe"),
+      recovery: if(name in ["entry.list", "crew.list"], do: "replay_safe"),
       idempotency_key: "page_call:#{turn_id}:#{request}",
       error: error,
       cancel_requested?: false,
@@ -498,9 +502,9 @@ defmodule Aqua.PageCallsTest do
   # ---------------------------------------------------------------------------
 
   # A turn opened on a page's call asks no model, so it needs no brain:
-  # the brain's own grant taken away once the pages are open, a component
+  # the brain's own grant taken away once the pages are open, a reagent
   # call and a catalog call still run.
-  test "a granted component with no egress, or with egress, runs once in two workspace " <>
+  test "a granted reagent with no egress, or with egress, runs once in two workspace " <>
          "threads, as a model's launch runs, with the brain's grant taken away",
        %{ctx: ctx, driver: driver} do
     quiet = app!(ctx)
@@ -558,7 +562,8 @@ defmodule Aqua.PageCallsTest do
                "name" => "execution.run",
                "arguments" => %{
                  "reference" => reference,
-                 "input" => %{"operation" => "go", "params" => %{"n" => ^id}}
+                 "function" => "go",
+                 "args" => %{"n" => ^id}
                },
                "tool" => "execution",
                "action" => "run",
@@ -588,19 +593,19 @@ defmodule Aqua.PageCallsTest do
   # What a page is held to
   # ---------------------------------------------------------------------------
 
-  test "a tincture's page is refused a component or an action it does not declare, and " <>
+  test "a tincture's page is refused a reagent or an action it does not declare, and " <>
          "the refusal leaves no step",
        %{ctx: ctx, driver: driver} do
     declared = app!(ctx)
     undeclared = app!(ctx)
     worker!([declared, undeclared])
     room = workspace!(ctx)
-    put = put!(ctx, room, %{"tincture" => tincture!(ctx, [declared], ["component.list"])})
+    put = put!(ctx, room, %{"tincture" => tincture!(ctx, [declared], ["entry.list"])})
 
     invoke(driver, room, 1, undeclared <> ":1.0.0")
     action(driver, room, 2, "crew.list")
 
-    for {id, what} <- [{1, "component"}, {2, "action"}] do
+    for {id, what} <- [{1, "reagent"}, {2, "action"}] do
       assert answered!(id) ==
                {403,
                 %{
@@ -622,7 +627,7 @@ defmodule Aqua.PageCallsTest do
     ScriptedWorker.script([{:output, %{"declared" => true}}])
     invoke(driver, room, 3, declared <> ":1.0.0")
     assert answered!(3) == {200, result(%{"declared" => true})}
-    action(driver, room, 4, "component.list")
+    action(driver, room, 4, "entry.list")
     assert {200, %{"ok" => true}} = answered!(4)
     assert [_one] = runs_of(ctx, declared)
   end
@@ -704,7 +709,7 @@ defmodule Aqua.PageCallsTest do
     # Granted, the launch would run but for the tools.
     unoffer!(ctx, ["crew.list", "execution.run"])
 
-    action(driver, room, 1, "component.list")
+    action(driver, room, 1, "entry.list")
     assert {200, %{"ok" => true}} = answered!(1)
     settled!(ctx, room)
     action(driver, room, 2, "crew.list")
@@ -722,7 +727,7 @@ defmodule Aqua.PageCallsTest do
              turns_after(ctx, room, put)
 
     assert [steps!(ctx, first), steps!(ctx, second), steps!(ctx, third)] == [
-             [page_step(1, first, offered, "component.list", "ok")],
+             [page_step(1, first, offered, "entry.list", "ok")],
              [
                page_step(
                  1,
@@ -748,7 +753,7 @@ defmodule Aqua.PageCallsTest do
     assert runs_of(ctx, app) == [] and app_runs() == 0
   end
 
-  test "a component with egress runs at once each time, once, with nothing asked",
+  test "a reagent with egress runs at once each time, once, with nothing asked",
        %{ctx: ctx, driver: driver} do
     app = app!(ctx, @exit)
     worker!([app])
@@ -815,7 +820,7 @@ defmodule Aqua.PageCallsTest do
     skipped!(ctx, work, 2)
     send(fetch, :continue)
 
-    assert answered!(1) == {200, result(@fetched)}
+    assert answered!(1) == {200, result(%{"ok" => @fetched})}
     assert %{status: "completed"} = ended!(ctx, work)
     # The runner hears the work's end after the rows say it.
     settled!(ctx, room)
@@ -967,7 +972,7 @@ defmodule Aqua.PageCallsTest do
     assert_receive %ThreadEvent{kind: :turn_paused, data: %{turn_id: work, reason: :uncertain}},
                    60_000
 
-    action(driver, room, 2, "component.list")
+    action(driver, room, 2, "entry.list")
     waiting!(room, 1)
 
     runner = Runner.whereis(room.id)
@@ -1007,9 +1012,9 @@ defmodule Aqua.PageCallsTest do
     room = workspace!(ctx)
     put = put!(ctx, room, @html)
 
-    action(driver, room, 1, "component.list")
+    action(driver, room, 1, "entry.list")
     assert {200, %{"ok" => true}} = answered!(1)
-    action(driver, room, 2, "component.list")
+    action(driver, room, 2, "entry.list")
     assert {429, %{"ok" => false, "error" => %{"class" => "rate_limited"}}} = answered!(2)
 
     assert [{turn, [%{outcome: "ok"}]}] = turns_after(ctx, room, put)
@@ -1054,7 +1059,7 @@ defmodule Aqua.PageCallsTest do
     assert app_runs() == 2 and length(runs_of(ctx, app)) == 2
   end
 
-  test "a component with no grant is answered consent_required, and the thread asks for its grant",
+  test "a reagent with no grant is answered consent_required, and the thread asks for its grant",
        %{ctx: ctx, driver: driver} do
     app = app!(ctx, nil, false)
     worker!([app])

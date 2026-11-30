@@ -832,7 +832,6 @@ defmodule Aqua.StreamsTest do
           reference: "agent:local.#{turn.agent}",
           user_id: ctx.user_id,
           athanor_id: ctx.athanor_id,
-          component_type: "agent",
           kind: "turn",
           turn_id: turn.id,
           origin: :interactive

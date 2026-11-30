@@ -347,7 +347,7 @@ defmodule Aqua.ChoicesTest do
           actor(ctx),
           Compendium.AquaPath.crew_file("builder"),
           "---\ntitle: builder\ndescription: Builds.\navoid: Nothing.\n" <>
-            "catalyst_ref: catalyst:local.claude\nmodel: claude-sonnet-5-5\n---\n"
+            "brain_ref: r:local.openai\nmodel: claude-sonnet-5-5\n---\n"
         )
 
       {:ok, _} = Compendium.AgentIndex.sync(ctx)
