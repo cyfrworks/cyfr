@@ -3,8 +3,9 @@
 
 defmodule PrismWeb.ComponentDetailLiveTest do
   @moduledoc """
-  The component detail page renders what `component/inspect` answers,
-  its dependencies as the tree the resolver reads.
+  The entry page renders what `entry/inspect` answers: the reagent's
+  functions, a run of one, its dependencies as the tree the resolver
+  reads, and the actions it asks about.
   """
   use PrismWeb.ConnCase, async: false
 
@@ -41,53 +42,41 @@ defmodule PrismWeb.ComponentDetailLiveTest do
     :ok
   end
 
-  defp publish_reportable!(ctx) do
+  # The test guest (`api#run(trap: option<bool>) -> {ran: bool}`)
+  # published as the reagent `r:local.<name>:1.0.0` with `manifest`,
+  # beside its WIT folder.
+  defp publish!(ctx, name, manifest \\ %{}) do
     {:ok, _} =
       Compendium.Registry.publish_bytes(
         ctx,
-        Cyfr.Test.Guests.wasm(:reagent),
+        Cyfr.Test.Guests.wasm(),
         %{
-          name: "reportable",
+          name: name,
           version: "1.0.0",
-          type: "reagent",
-          publisher: "local",
-          description: "",
-          tags: [],
-          manifest: "{}"
-        },
-        source: "filesystem"
-      )
-  end
-
-  test "a component with dependencies renders each one", %{conn: conn, ctx: ctx} do
-    manifest = %{
-      "dependencies" => %{
-        "static" => [
-          %{"ref" => "reagent:local.missing-dep:1.0.0"},
-          %{"ref" => "reagent:local.optional-dep:1.0.0", "optional" => true}
-        ]
-      }
-    }
-
-    {:ok, _} =
-      Compendium.Registry.publish_bytes(
-        ctx,
-        Cyfr.Test.Guests.wasm(:reagent),
-        %{
-          name: "with-deps",
-          version: "1.0.0",
-          type: "reagent",
           publisher: "local",
           description: "",
           tags: [],
           manifest: Jason.encode!(manifest)
         },
-        source: "filesystem"
+        unit_files: Cyfr.Test.Guests.wit_files()
       )
+  end
 
-    {_view, html} = mount_athanor(conn, "/components/reagent:local.with-deps:1.0.0")
+  defp publish_reportable!(ctx), do: publish!(ctx, "reportable")
+
+  test "an entry with dependencies renders each one", %{conn: conn, ctx: ctx} do
+    publish!(ctx, "with-deps", %{
+      "dependencies" => %{
+        "static" => [
+          %{"ref" => "r:local.missing-dep:1.0.0"},
+          %{"ref" => "r:local.optional-dep:1.0.0", "optional" => true}
+        ]
+      }
+    })
+
+    {_view, html} = mount_athanor(conn, "/compendium/r:local.with-deps:1.0.0")
     assert html =~ "Dependencies"
-    assert html =~ "reagent:local.missing-dep:1.0.0"
+    assert html =~ "r:local.missing-dep:1.0.0"
     assert html =~ ~r{optional-dep:1\.0\.0</span>\s*<span[^>]*>optional</span>}
     refute html =~ ~r{missing-dep:1\.0\.0</span>\s*<span[^>]*>optional</span>}
   end
@@ -97,8 +86,8 @@ defmodule PrismWeb.ComponentDetailLiveTest do
   test "a report goes to the registry's moderators, never cyfr.run's", %{conn: conn, ctx: ctx} do
     publish_reportable!(ctx)
 
-    {view, html} = mount_athanor(conn, "/components/reagent:local.reportable:1.0.0")
-    assert html =~ "Report this component to the registry&#39;s moderators"
+    {view, html} = mount_athanor(conn, "/compendium/r:local.reportable:1.0.0")
+    assert html =~ "Report this entry to the registry&#39;s moderators"
 
     render_click(view, "open_report", %{})
     html = render(view)
@@ -124,7 +113,7 @@ defmodule PrismWeb.ComponentDetailLiveTest do
       end
 
       Sanctum.Test.RegistryStub.start!(fn
-        %{method: "GET", path: "/v1/components/" <> _ = path} ->
+        %{method: "GET", path: "/v1/entries/" <> _ = path} ->
           hold.(path)
           {200, Jason.encode!(%{"id" => "cmp_reportable"})}
 
@@ -144,7 +133,7 @@ defmodule PrismWeb.ComponentDetailLiveTest do
     end
 
     defp reporting!(conn) do
-      {view, _html} = mount_athanor(conn, "/components/reagent:local.reportable:1.0.0")
+      {view, _html} = mount_athanor(conn, "/compendium/r:local.reportable:1.0.0")
       render_click(view, "open_report", %{})
       view
     end
@@ -226,7 +215,7 @@ defmodule PrismWeb.ComponentDetailLiveTest do
                %{
                  "category" => "dmca",
                  "target_namespace" => nil,
-                 "target_component_id" => "cmp_reportable",
+                 "target_entry_id" => "cmp_reportable",
                  "details" => "It copies my published work.",
                  "attestations_signed" => true
                }
@@ -364,7 +353,7 @@ defmodule PrismWeb.ComponentDetailLiveTest do
     test "a report sent again from a reopened page while the first is in flight is filed as a second",
          %{conn: conn, ctx: ctx, user: user} do
       publish_reportable!(ctx)
-      registry!(ctx, user, "/v1/components/reagent/local/reportable/1.0.0")
+      registry!(ctx, user, "/v1/entries/local/r/reportable/1.0.0")
       view = reporting!(conn)
       assert is_binary(submitted(view))
       assert_receive {:held, first}, @answered_ms
@@ -394,7 +383,7 @@ defmodule PrismWeb.ComponentDetailLiveTest do
     test "a report the person left while it was sent is filed once",
          %{conn: conn, ctx: ctx, user: user} do
       publish_reportable!(ctx)
-      registry!(ctx, user, "/v1/components/reagent/local/reportable/1.0.0")
+      registry!(ctx, user, "/v1/entries/local/r/reportable/1.0.0")
       view = reporting!(conn)
 
       assert is_binary(submitted(view))
@@ -422,16 +411,18 @@ defmodule PrismWeb.ComponentDetailLiveTest do
       Cyfr.Test.SeedBundle.isolate!()
 
       {:ok, _} =
-        Arca.Test.UnitFixtures.ship_bytes!(ctx, Cyfr.Test.Guests.wasm(:reagent), %{
+        Arca.Test.UnitFixtures.ship_bytes!(ctx, Cyfr.Test.Guests.wasm(), %{
           name: "run-probe",
           version: "0.1.0",
-          type: "reagent",
-          description: "answers every input but a trap"
+          description: "answers every call but a trap",
+          unit_files: Cyfr.Test.Guests.wit_files()
         })
 
       {:ok, _} = Sanctum.Consent.Bootstrap.run(ctx)
       :ok
     end
+
+    @page "/compendium/r:local.run-probe:0.1.0"
 
     defp runs(ctx) do
       {:ok, %{count: count}} =
@@ -440,10 +431,28 @@ defmodule PrismWeb.ComponentDetailLiveTest do
       count
     end
 
-    test "sends typed JSON as the run's input and shows the run's result", %{conn: conn} do
-      {view, _html} = mount_athanor(conn, "/components/reagent:local.run-probe:0.1.0")
+    defp run!(view, args),
+      do:
+        view
+        |> form("#run-form", %{"function" => "api#run", "args" => args})
+        |> render_submit()
 
-      view |> form("#run-form", %{"input" => ~s({"a": 1})}) |> render_submit()
+    test "lists the reagent's functions, each with its signature", %{conn: conn} do
+      {view, html} = mount_athanor(conn, @page)
+
+      assert has_element?(view, ~s([data-test="function"][data-name="api#run"]))
+      assert html =~ "api#run(trap: option&lt;bool&gt;) -&gt;"
+      assert has_element?(view, ~s(#run-form select[name="function"] option[value="api#run"]))
+      assert has_element?(view, ~s([data-glossary="reagent"]))
+      assert has_element?(view, ~s([data-glossary="reference"]))
+    end
+
+    test "runs the function it names with the arguments typed and shows the run's result", %{
+      conn: conn
+    } do
+      {view, _html} = mount_athanor(conn, @page)
+
+      run!(view, ~s({"trap": false}))
 
       wait_until(fn -> has_element?(view, "#run-result") end, @run_ms, "the run's result")
       assert has_element?(view, "#run-result", "Completed")
@@ -452,14 +461,14 @@ defmodule PrismWeb.ComponentDetailLiveTest do
     end
 
     test "a run that fails says so, and the form takes the next run", %{conn: conn} do
-      {view, _html} = mount_athanor(conn, "/components/reagent:local.run-probe:0.1.0")
+      {view, _html} = mount_athanor(conn, @page)
 
-      view |> form("#run-form", %{"input" => ~s({"trap": true})}) |> render_submit()
+      run!(view, ~s({"trap": true}))
       wait_until(fn -> not has_element?(view, "#run-going") end, @run_ms, "the run's end")
       assert has_element?(view, "#run-result", "Failed") or has_element?(view, "#run-error")
       refute has_element?(view, "#run-result pre", ~s("ran": true))
 
-      view |> form("#run-form", %{"input" => ~s({"a": 1})}) |> render_submit()
+      run!(view, "")
 
       wait_until(
         fn -> has_element?(view, "#run-result", "Completed") end,
@@ -470,15 +479,30 @@ defmodule PrismWeb.ComponentDetailLiveTest do
       refute has_element?(view, "#run-error")
     end
 
-    test "input that is not a JSON object runs nothing and says why", %{conn: conn, ctx: ctx} do
-      {view, _html} = mount_athanor(conn, "/components/reagent:local.run-probe:0.1.0")
+    # The form's text is read where it first enters CYFR, as raw text: a
+    # member written twice is refused with its path, never resolved to
+    # one of its values.
+    test "arguments that are not one JSON object, or repeat a member, run nothing and say why",
+         %{conn: conn, ctx: ctx} do
+      {view, _html} = mount_athanor(conn, @page)
       before = runs(ctx)
 
-      view |> form("#run-form", %{"input" => "[1, 2]"}) |> render_submit()
-      assert has_element?(view, "#run-error", "The input must be a JSON object")
+      run!(view, "[1, 2]")
+      assert has_element?(view, "#run-error", "The arguments must be a JSON object")
 
-      view |> form("#run-form", %{"input" => "{oops"}) |> render_submit()
-      assert has_element?(view, "#run-error", "The input is not valid JSON.")
+      run!(view, "{oops")
+      assert has_element?(view, "#run-error", "The arguments are not valid JSON.")
+
+      run!(view, ~s({"trap": false, "trap": true}))
+      assert has_element?(view, "#run-error", "repeated member at /trap")
+
+      run!(view, ~s({"trap": false, "deep": {"a": 1, "a": 2}}))
+      assert has_element?(view, "#run-error", "repeated member at /deep/a")
+
+      # A name the form never offers, as a forged event would send it.
+      render_submit(view, "execute", %{"function" => "not a function", "args" => "{}"})
+
+      assert has_element?(view, "#run-error", "Choose one of the reagent's functions")
 
       refute has_element?(view, "#run-result")
       assert runs(ctx) == before
@@ -487,9 +511,7 @@ defmodule PrismWeb.ComponentDetailLiveTest do
     @tag :capture_log
     test "a grant whose head the store cannot answer says so and offers to read it again",
          %{conn: conn} do
-      path = "/components/reagent:local.run-probe:0.1.0"
-
-      {view, _html} = mount_athanor(conn, path)
+      {view, _html} = mount_athanor(conn, @page)
       assert has_element?(view, "#grants li", "Granted · revision")
 
       # One read of the grants once the heads cannot be read, the list's own.
@@ -502,8 +524,8 @@ defmodule PrismWeb.ComponentDetailLiveTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
-    test "lists the component's grants, each with Revoke", %{conn: conn} do
-      {view, _html} = mount_athanor(conn, "/components/reagent:local.run-probe:0.1.0")
+    test "lists the reagent's grants, each with Revoke", %{conn: conn} do
+      {view, _html} = mount_athanor(conn, @page)
 
       assert has_element?(view, "#grants li", "Your grant")
       assert has_element?(view, "#grants li button", "Revoke")
@@ -518,9 +540,17 @@ defmodule PrismWeb.ComponentDetailLiveTest do
              __DIR__
            )
 
-    @page "/components/catalyst:local.question-probe:1.0.0"
+    @page "/compendium/r:local.question-probe:1.0.0"
 
-    # The question probe (`test_wasm/question_probe`), which asks before
+    # The question probe's WIT folder, published beside it.
+    defp probe_wit do
+      wit = Path.join(Path.dirname(@probe), "wit")
+
+      for file <- Path.wildcard(Path.join(wit, "**/*.wit")),
+          do: {Path.split(Path.relative_to(file, Path.dirname(wit))), File.read!(file)}
+    end
+
+    # The question probe (`tests/wasm/question_probe`), which asks before
     # each statement it is handed and reports what it was told, run by
     # the runtime from the page as a person starts it.
     setup %{ctx: ctx} do
@@ -531,24 +561,24 @@ defmodule PrismWeb.ComponentDetailLiveTest do
         Arca.Test.UnitFixtures.ship_bytes!(ctx, File.read!(@probe), %{
           name: "question-probe",
           version: "1.0.0",
-          type: "catalyst",
-          manifest: %{"asks" => Q.asks()}
+          manifest: %{"asks" => Q.asks()},
+          unit_files: probe_wit()
         })
 
-      # A second component of the same athanor, to move the page to.
+      # A second reagent of the same athanor, to move the page to.
       {:ok, _} =
-        Arca.Test.UnitFixtures.ship_bytes!(ctx, Cyfr.Test.Guests.wasm(:reagent), %{
+        Arca.Test.UnitFixtures.ship_bytes!(ctx, Cyfr.Test.Guests.wasm(), %{
           name: "run-probe",
           version: "0.1.0",
-          type: "reagent",
-          description: "answers every input but a trap"
+          description: "answers every call but a trap",
+          unit_files: Cyfr.Test.Guests.wit_files()
         })
 
       {:ok, _} = Sanctum.Consent.Bootstrap.run(ctx)
       :ok
     end
 
-    @other "/components/reagent:local.run-probe:0.1.0"
+    @other "/compendium/r:local.run-probe:0.1.0"
 
     defp patch!(view, path), do: render_patch(view, PrismWeb.ConnCase.athanor_path(path, nil))
 
@@ -583,13 +613,12 @@ defmodule PrismWeb.ComponentDetailLiveTest do
       )
     end
 
-    defp statements(list),
-      do: Jason.encode!(%{"operation" => "run", "params" => %{"statements" => list}})
+    defp statements(list), do: Jason.encode!(%{"statements" => list})
 
     # The run form's submit, as the browser pushes it: waited on no
     # longer than the browser waits (`@push_timeout_ms`).
     defp start(view, list) do
-      form = form(view, "#run-form", %{"input" => statements(list)})
+      form = form(view, "#run-form", %{"function" => "api#run", "args" => statements(list)})
       task = Task.async(fn -> render_submit(form) end)
 
       case Task.yield(task, @push_timeout_ms) do
@@ -615,7 +644,6 @@ defmodule PrismWeb.ComponentDetailLiveTest do
       |> LazyHTML.from_fragment()
       |> LazyHTML.text()
       |> Jason.decode!()
-      |> get_in(["data", "results"])
       |> Enum.map(& &1["answer"])
     end
 
@@ -693,7 +721,7 @@ defmodule PrismWeb.ComponentDetailLiveTest do
       assert [_one] = probe_runs(ctx)
     end
 
-    test "a run whose page moved to another component shows its result on neither page, " <>
+    test "a run whose page moved to another entry shows its result on neither page, " <>
            "and the other's form runs on its own",
          %{conn: conn, ctx: ctx} do
       {view, _html} = mount_athanor(conn, @page)
@@ -701,7 +729,7 @@ defmodule PrismWeb.ComponentDetailLiveTest do
       card!(view)
 
       patch!(view, @other)
-      assert has_element?(view, "h2", "reagent:local.run-probe:0.1.0")
+      assert has_element?(view, "h2", "r:local.run-probe:0.1.0")
       assert free?(view)
 
       # The first run, answered on its card, ends on Executions alone.
@@ -712,13 +740,13 @@ defmodule PrismWeb.ComponentDetailLiveTest do
       assert [%{state: "allowed"}] = Arca.Repo.all(questions_of(id))
       assert free?(view)
 
-      # The other component's own run shows on its page.
-      view |> form("#run-form", %{"input" => ~s({"a": 1})}) |> render_submit()
+      # The other reagent's own run shows on its page.
+      view |> form("#run-form", %{"function" => "api#run", "args" => "{}"}) |> render_submit()
       wait_until(fn -> has_element?(view, "#run-result", "Completed") end, @run_ms, "its run")
       assert has_element?(view, "#run-result pre", ~s("ran": true))
     end
 
-    test "a page that comes back to a component while its run still goes shows its result " <>
+    test "a page that comes back to an entry while its run still goes shows its result " <>
            "on Executions alone",
          %{conn: conn, ctx: ctx} do
       {view, _html} = mount_athanor(conn, @page)
@@ -763,7 +791,7 @@ defmodule PrismWeb.ComponentDetailLiveTest do
     end
   end
 
-  describe "a catalyst's permissions" do
+  describe "a reagent's permissions" do
     alias Cyfr.Test.QuestionFixtures, as: Q
     alias Sanctum.TestContext.Authenticator
 
@@ -781,10 +809,10 @@ defmodule PrismWeb.ComponentDetailLiveTest do
           authenticated: true
         )
 
-      %{person: person, component: Q.catalyst!(person)}
+      %{person: person, component: Q.reagent!(person)}
     end
 
-    @page "/components/catalyst:local.tables:1.0.0"
+    @page "/compendium/r:local.tables:1.0.0"
 
     defp permission(view, action),
       do: element(view, ~s([data-test="permission"][data-action="#{action}"]))
@@ -926,6 +954,7 @@ defmodule PrismWeb.ComponentDetailLiveTest do
             Map.merge(
               %{
                 publisher: "local",
+                kind: "r",
                 name: "tables",
                 caller: "any",
                 effect: "allow",
@@ -971,7 +1000,7 @@ defmodule PrismWeb.ComponentDetailLiveTest do
       conn: conn,
       person: person
     } do
-      Q.catalyst!(person, "tables", "2.0.0", [
+      Q.reagent!(person, "tables", "2.0.0", [
         %{"name" => "delete_table", "title" => "delete every table"}
       ])
 
@@ -998,7 +1027,7 @@ defmodule PrismWeb.ComponentDetailLiveTest do
       {view, _html} = mount_athanor(conn, @page)
 
       # The version the page showed is replaced by one that rewords it.
-      Q.catalyst!(person, "tables", "2.0.0", [
+      Q.reagent!(person, "tables", "2.0.0", [
         %{"name" => "delete_table", "title" => "delete every table"}
       ])
 
@@ -1008,7 +1037,7 @@ defmodule PrismWeb.ComponentDetailLiveTest do
           "tables",
           "1.0.0",
           "local",
-          "catalyst"
+          "r"
         )
 
       set!(view, "delete_table", %{"effect" => "allow", "caller" => "any", "lasts" => "hour"})
@@ -1134,12 +1163,12 @@ defmodule PrismWeb.ComponentDetailLiveTest do
       assert [%{action: "delete_rows"}] = Q.standing(person)
     end
 
-    test "an answer for another component's question leaves this page's list as it was", %{
+    test "an answer for another reagent's question leaves this page's list as it was", %{
       conn: conn,
       user: user,
       person: person
     } do
-      other_component = Q.catalyst!(person, "rows")
+      other_component = Q.reagent!(person, "rows")
       {view, _html} = mount_athanor(conn, @page)
       other = other_screen!(user)
       {_run, ref} = Q.open!(person, other_component)
@@ -1159,29 +1188,20 @@ defmodule PrismWeb.ComponentDetailLiveTest do
       person: person
     } do
       # Published, not shipped with the server, so it can be deleted.
-      {:ok, _} =
-        Compendium.Registry.publish_bytes(ctx, Cyfr.Test.Guests.wasm(:catalyst), %{
-          name: "removable",
-          version: "1.0.0",
-          type: "catalyst",
-          publisher: "local",
-          manifest:
-            Jason.encode!(%{
-              "name" => "removable",
-              "type" => "catalyst",
-              "version" => "1.0.0",
-              "publisher" => "local",
-              "asks" => Q.asks()
-            })
-        })
+      publish!(ctx, "removable", %{
+        "name" => "removable",
+        "version" => "1.0.0",
+        "publisher" => "local",
+        "asks" => Q.asks()
+      })
 
-      {view, _html} = mount_athanor(conn, "/components/catalyst:local.removable:1.0.0")
+      {view, _html} = mount_athanor(conn, "/compendium/r:local.removable:1.0.0")
       set!(view, "delete_table", %{"effect" => "allow", "caller" => "any", "lasts" => "hour"})
       assert answers(view, "delete_table") == [{"allow", "any"}]
 
       assert {:ok, _deleted} =
-               PrismWeb.Ops.call_tool(person, "component/delete", %{
-                 "reference" => "catalyst:local.removable:1.0.0"
+               PrismWeb.Ops.call_tool(person, "entry/delete", %{
+                 "reference" => "r:local.removable:1.0.0"
                })
 
       assert Q.standing(person, "removable") == []
@@ -1239,6 +1259,7 @@ defmodule PrismWeb.ComponentDetailLiveTest do
             Sanctum.Context.actor(person),
             %{
               publisher: "local",
+              kind: "r",
               name: "tables",
               action: action,
               declaration_digest:
@@ -1266,9 +1287,12 @@ defmodule PrismWeb.ComponentDetailLiveTest do
       assert Enum.uniq(rows) == rows
     end
 
-    test "a reagent's page lists no permissions", %{conn: conn, ctx: ctx} do
+    test "a reagent that declares no action and keeps no answer lists no permissions", %{
+      conn: conn,
+      ctx: ctx
+    } do
       publish_reportable!(ctx)
-      {view, _html} = mount_athanor(conn, "/components/reagent:local.reportable:1.0.0")
+      {view, _html} = mount_athanor(conn, "/compendium/r:local.reportable:1.0.0")
       refute has_element?(view, ~s([data-test="permissions"]))
     end
   end
