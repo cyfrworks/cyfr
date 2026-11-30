@@ -57,7 +57,6 @@ defmodule Arca.Schemas.Turn do
     field :program, :string
     field :options, :string
     field :window_upto_seq, :integer
-    field :active_ms, :integer, default: 0
     field :paused_at, :utc_datetime_usec
     field :paused_reason, :string
     field :launch_step_id, :string

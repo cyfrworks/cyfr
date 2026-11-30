@@ -2848,7 +2848,6 @@ defmodule Arca.Repo.Migrations.Baseline do
       add :options, :text
       # The consumption boundary: the transcript a turn reads.
       add :window_upto_seq, :integer
-      add :active_ms, :integer, null: false, default: 0
       add :paused_at, :utc_datetime_usec
       # launch
       add :paused_reason, :string

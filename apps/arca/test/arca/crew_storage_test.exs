@@ -444,10 +444,9 @@ defmodule Arca.CrewStorageTest do
       assert ended.fence == turn.fence + 1
       assert ended.error == nil
       assert %DateTime{} = ended.ended_at
-      assert ended.active_ms >= turn.active_ms
 
-      assert Map.drop(ended, [:status, :fence, :ended_at, :active_ms]) ==
-               Map.drop(turn, [:status, :fence, :ended_at, :active_ms])
+      assert Map.drop(ended, [:status, :fence, :ended_at]) ==
+               Map.drop(turn, [:status, :fence, :ended_at])
     end
 
     test "a job delivered while the stop chose its turns is ended with its request",
