@@ -3,13 +3,17 @@
 
 defmodule Arca.Test.UnitFixtures do
   @moduledoc """
-  Lay component units for tests WITHOUT spelling the physical layout:
-  the version-dir shape is `Compendium.ComponentPath`'s, and where a
-  unit's bytes are kept is `Arca.Overlay`'s — a committed revision's
-  prefix, resolved through the unit's row. Tests that hand-build
-  `["components", ...]` trees, or read a unit's files off the disk,
-  re-spell what those modules exist to own, and every layout change
-  breaks each spelling.
+  Lay entry units for tests WITHOUT spelling the physical layout: the
+  version-dir shape is `Compendium.ComponentPath`'s, and where a unit's
+  bytes are kept is `Arca.Overlay`'s — a committed revision's prefix,
+  resolved through the unit's row. Tests that hand-build `["entries",
+  ...]` trees, or read a unit's files off the disk, re-spell what those
+  modules exist to own, and every layout change breaks each spelling.
+
+  A unit is named by its kind's letter (`"r"` a reagent, `"t"` a
+  tincture), its publisher, name and version. A reagent's unit holds the
+  suite's reagent guest (`Cyfr.Test.Guests`) and its WIT folder unless the
+  test gives its own, since registration refuses a reagent without one.
 
   A tenant unit lands through the facade, the one way a unit lands
   (`Arca.Overlay.commit_unit/4`): its row committed, its revision in its
@@ -21,52 +25,36 @@ defmodule Arca.Test.UnitFixtures do
   """
 
   alias Compendium.ComponentPath
+  alias Cyfr.Test.Guests
 
   @doc """
-  Lay a complete component unit under the context's athanor: one commit
-  of the manifest, the artifact and the extra files. Returns the unit's
-  path segments.
+  Lay a complete entry unit under the context's athanor: one commit of
+  the manifest, the artifact and the extra files. `kind` is the entry's
+  letter. Returns the unit's path segments.
 
   Options:
-    * `manifest:` — the manifest map (default: a minimal valid one), or
-      the manifest's bytes as given, for a manifest that is not JSON
-    * `wasm:` — artifact bytes, or `false` to omit the artifact
+    * `manifest:` — the manifest map (default: a minimal valid one, a
+      tincture's with an empty `tincture` block), or the manifest's bytes
+      as given, for a manifest that is not JSON
+    * `wasm:` — a reagent's artifact bytes (default: the suite's reagent
+      guest), or `false` to omit the artifact
+    * `unit_files:` — a reagent's WIT folder as `{["wit" | segments],
+      bytes}` pairs (default: the reagent guest's, `Guests.unit_files/1`)
+    * `wit:` — `false` to lay a reagent without a WIT folder
     * `files:` — extra `{relative_path, content}` entries, the path a
       string with `/` between its segments
   """
-  def tenant_component!(ctx, type, publisher, name, version, opts \\ []) do
-    unit = ComponentPath.version_dir(type, publisher, name, version)
+  def tenant_component!(ctx, kind, publisher, name, version, opts \\ []) do
+    unit = ComponentPath.version_dir(kind, publisher, name, version)
 
     {:ok, _written} =
       Arca.Overlay.commit_unit(
         Sanctum.Context.actor(ctx),
         unit,
-        {:files, unit_files(type, publisher, name, version, opts)},
+        {:files, unit_files(kind, publisher, name, version, opts)},
         cap: :exempt
       )
 
-    unit
-  end
-
-  @doc """
-  Lay and register a model catalyst under the context's athanor that
-  needs nothing of the person; its artifact is the test catalyst guest.
-  Returns the unit's path segments.
-  """
-  def chat_catalyst!(ctx, name) do
-    unit =
-      tenant_component!(ctx, "catalyst", "local", name, "0.1.0",
-        manifest: %{
-          "name" => name,
-          "type" => "catalyst",
-          "version" => "0.1.0",
-          "publisher" => "local",
-          "contracts" => [Prima.Model.chat_contract()]
-        },
-        wasm: Cyfr.Test.Guests.wasm(:catalyst)
-      )
-
-    {:ok, _} = Compendium.Registry.register_from_arca(ctx, unit)
     unit
   end
 
@@ -109,16 +97,16 @@ defmodule Arca.Test.UnitFixtures do
   end
 
   @doc """
-  Lay a component unit in the SEED tree (`:seed_path`) — install media
-  the overlay reads through. Same options as `tenant_component!/6`.
-  Returns the unit's absolute directory in the seed tree.
+  Lay an entry unit in the SEED tree (`:seed_path`) — install media the
+  overlay reads through. Same options as `tenant_component!/6`. Returns
+  the unit's absolute directory in the seed tree.
   """
-  def seed_component!(type, publisher, name, version, opts \\ []) do
+  def seed_component!(kind, publisher, name, version, opts \\ []) do
     seed = Application.fetch_env!(:arca, :seed_path)
-    dir = Path.join([seed | ComponentPath.version_dir(type, publisher, name, version)])
+    dir = Path.join([seed | ComponentPath.version_dir(kind, publisher, name, version)])
     File.mkdir_p!(dir)
 
-    for {rel, content} <- unit_files(type, publisher, name, version, opts) do
+    for {rel, content} <- unit_files(kind, publisher, name, version, opts) do
       path = Path.join([dir | rel])
       File.mkdir_p!(Path.dirname(path))
       File.write!(path, content)
@@ -131,54 +119,75 @@ defmodule Arca.Test.UnitFixtures do
   Lay a unit in the seed tree, copy it into the athanor, and register it.
   `:seed_path` must be a writable tree, not the tracked repo seed.
   """
-  def ship_and_register!(ctx, type, publisher, name, version, opts \\ []) do
-    seed_component!(type, publisher, name, version, opts)
-    unit = ComponentPath.version_dir(type, publisher, name, version)
+  def ship_and_register!(ctx, kind, publisher, name, version, opts \\ []) do
+    seed_component!(kind, publisher, name, version, opts)
+    unit = ComponentPath.version_dir(kind, publisher, name, version)
     :ok = Arca.Overlay.pull_shipped(Sanctum.Context.actor(ctx), unit)
     Compendium.Registry.register_from_arca(ctx, unit)
   end
 
+  @ship_bytes_keys ~w(name version publisher description manifest unit_files)a
+
   @doc """
-  Plant `wasm` in a writable seed tree and register it, so bootstrap
-  can mint it. `:seed_path` must already be a private tree.
+  Plant a reagent's `wasm` in a writable seed tree and register it, so
+  bootstrap can mint it. `:seed_path` must already be a private tree.
+  `metadata` names the reagent (`name`, `version`, `publisher`, default
+  local), its `description`, a `manifest` (a map or its JSON text) the
+  names are merged into, and its WIT folder as `unit_files` (default: the
+  reagent guest's); any other key raises.
   """
   def ship_bytes!(ctx, wasm, metadata) when is_binary(wasm) and is_map(metadata) do
-    type = metadata[:type] || metadata["type"]
-    name = metadata[:name] || metadata["name"]
-    version = metadata[:version] || metadata["version"]
-    publisher = metadata[:publisher] || metadata["publisher"] || "local"
+    metadata = Map.new(metadata, fn {key, value} -> {ship_bytes_key!(key), value} end)
+    name = metadata[:name]
+    version = metadata[:version]
+    publisher = metadata[:publisher] || "local"
 
     manifest =
-      case metadata[:manifest] || metadata["manifest"] do
+      case metadata[:manifest] do
         json when is_binary(json) -> Jason.decode!(json)
         map when is_map(map) -> map
-        _ -> %{}
+        nil -> %{}
       end
-      |> Map.merge(%{
-        "name" => name,
-        "type" => type,
-        "version" => version,
-        "publisher" => publisher
-      })
+      |> Map.merge(%{"name" => name, "version" => version, "publisher" => publisher})
+      |> then(fn manifest ->
+        case metadata[:description] do
+          nil -> manifest
+          description -> Map.put(manifest, "description", description)
+        end
+      end)
 
-    ship_and_register!(ctx, type, publisher, name, version, manifest: manifest, wasm: wasm)
+    opts =
+      [manifest: manifest, wasm: wasm] ++
+        if(metadata[:unit_files], do: [unit_files: metadata[:unit_files]], else: [])
+
+    ship_and_register!(ctx, "r", publisher, name, version, opts)
   end
 
-  # The unit's files as `{segments, bytes}`: the manifest, the artifact
-  # (a tincture's artifact is its directory itself, `artifact_path/4` —
-  # its files arrive via `files:`; the WASM types get a default binary)
-  # and the extras.
-  defp unit_files(type, publisher, name, version, opts) do
+  defp ship_bytes_key!(key) when is_binary(key), do: ship_bytes_key!(String.to_atom(key))
+  defp ship_bytes_key!(key) when key in @ship_bytes_keys, do: key
+
+  defp ship_bytes_key!(key),
+    do: raise(ArgumentError, "ship_bytes! takes no #{inspect(key)}: #{inspect(@ship_bytes_keys)}")
+
+  # The unit's files as `{segments, bytes}`: the manifest, a reagent's
+  # artifact and WIT folder (a tincture's artifact is its directory
+  # itself, `artifact_path/4` — its files arrive via `files:`) and the
+  # extras.
+  defp unit_files(kind, publisher, name, version, opts) when kind in ["r", "t"] do
     manifest =
       case Keyword.get(opts, :manifest) do
         nil ->
-          Jason.encode!(%{
-            "name" => name,
-            "type" => type,
-            "version" => version,
-            "publisher" => publisher,
-            "description" => "Test #{name}"
-          })
+          Jason.encode!(
+            Map.merge(
+              %{
+                "name" => name,
+                "version" => version,
+                "publisher" => publisher,
+                "description" => "Test #{name}"
+              },
+              if(kind == "t", do: %{"tincture" => %{}}, else: %{})
+            )
+          )
 
         map when is_map(map) ->
           Jason.encode!(map)
@@ -188,19 +197,21 @@ defmodule Arca.Test.UnitFixtures do
       end
 
     artifact =
-      case {type, Keyword.get(opts, :wasm, <<0>>)} do
-        {"tincture", _} ->
-          []
+      case {kind, Keyword.get(opts, :wasm, Guests.wasm(:reagent))} do
+        {"t", _} -> []
+        {"r", false} -> []
+        {"r", bytes} -> [{[List.last(ComponentPath.wasm_path(publisher, name, version))], bytes}]
+      end
 
-        {_, false} ->
-          []
-
-        {_, bytes} ->
-          [{[List.last(ComponentPath.wasm_path(type, publisher, name, version))], bytes}]
+    wit =
+      cond do
+        kind == "t" -> []
+        Keyword.get(opts, :wit) == false -> []
+        true -> Keyword.get(opts, :unit_files, Guests.unit_files(:reagent))
       end
 
     extras = for {rel, content} <- Keyword.get(opts, :files, []), do: {segments(rel), content}
-    [{[ComponentPath.manifest_name()], manifest}] ++ artifact ++ extras
+    [{[ComponentPath.manifest_name()], manifest}] ++ artifact ++ wit ++ extras
   end
 
   defp segments(relative), do: relative |> String.split("/") |> Enum.reject(&(&1 == ""))

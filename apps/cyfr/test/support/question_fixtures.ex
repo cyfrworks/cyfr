@@ -3,7 +3,7 @@
 
 defmodule Cyfr.Test.QuestionFixtures do
   @moduledoc """
-  A component's questions opened with no runner: a catalyst that declares
+  A reagent's questions opened with no runner: a reagent that declares
   actions shipped into a person's athanor, a running root of it with its
   current attempt, and an ask decided by `Sanctum.Questions.ask/4` as the
   host would hand it on; and the run's end closing its questions and
@@ -20,7 +20,7 @@ defmodule Cyfr.Test.QuestionFixtures do
     %{"name" => "delete_rows", "title" => "delete rows from a table"}
   ]
 
-  @doc "The actions the fixture's catalyst declares."
+  @doc "The actions the fixture's reagent declares."
   def asks, do: @asks
 
   @doc """
@@ -43,34 +43,33 @@ defmodule Cyfr.Test.QuestionFixtures do
   end
 
   @doc """
-  The catalyst `local.<name>` at `version`, declaring `asks`, shipped and
-  registered in `ctx`'s athanor: its registry row.
+  The reagent `r:local.<name>` at `version`, declaring `asks`, shipped
+  and registered in `ctx`'s athanor: its registry row. Its artifact is the
+  suite's reagent guest, with its WIT folder.
   """
-  def catalyst!(ctx, name \\ "tables", version \\ "1.0.0", asks \\ @asks) do
+  def reagent!(ctx, name \\ "tables", version \\ "1.0.0", asks \\ @asks) do
     manifest = %{
       "name" => name,
-      "type" => "catalyst",
       "version" => version,
       "publisher" => "local",
       "asks" => asks
     }
 
-    {:ok, component} =
-      Arca.Test.UnitFixtures.ship_and_register!(ctx, "catalyst", "local", name, version,
-        manifest: manifest,
-        wasm: Cyfr.Test.Guests.wasm("catalyst")
+    {:ok, reagent} =
+      Arca.Test.UnitFixtures.ship_and_register!(ctx, "r", "local", name, version,
+        manifest: manifest
       )
 
-    component
+    reagent
   end
 
   @doc """
-  A running root of `component` in `ctx`'s athanor, as the host hands it
-  to an ask: `opts` may name its `caller` (a caller's text) and `deadline`.
+  A running root of `reagent` in `ctx`'s athanor, as the host hands it to
+  an ask: `opts` may name its `caller` (a caller's text) and `deadline`.
   """
-  def run!(ctx, component, opts \\ []) do
+  def run!(ctx, reagent, opts \\ []) do
     id = Prima.UUID7.execution_id()
-    reference = "catalyst:local.#{component.name}:#{component.version}"
+    reference = Prima.ComponentRef.build("r", "local", reagent.name, reagent.version)
 
     {:ok, grant} =
       Sanctum.ExecutionStanding.capture(
@@ -85,7 +84,7 @@ defmodule Cyfr.Test.QuestionFixtures do
           reference: reference,
           user_id: ctx.user_id,
           athanor_id: ctx.athanor_id,
-          component_type: "catalyst",
+          function: "api#run",
           origin: :interactive
         },
         boot_id: "node@test",
@@ -98,8 +97,8 @@ defmodule Cyfr.Test.QuestionFixtures do
       execution_id: id,
       attempt_id: attempt.attempt,
       root_execution_id: id,
-      component_ref: reference,
-      release_digest: component.release_digest,
+      reagent_ref: reference,
+      release_digest: reagent.release_digest,
       caller: Keyword.get(opts, :caller, "person"),
       deadline: Keyword.get(opts, :deadline, DateTime.add(DateTime.utc_now(), 600, :second))
     }
@@ -126,12 +125,12 @@ defmodule Cyfr.Test.QuestionFixtures do
   end
 
   @doc """
-  A question opened by a run of `component` under `ctx`, an interactive
+  A question opened by a run of `reagent` under `ctx`, an interactive
   root: `{run, ref}`. `opts` names the run's `caller` and `deadline` and
   the request's fields (`request`).
   """
-  def open!(ctx, component, opts \\ []) do
-    run = run!(ctx, component, opts)
+  def open!(ctx, reagent, opts \\ []) do
+    run = run!(ctx, reagent, opts)
 
     assert {:pending, ref} =
              Sanctum.Questions.ask(
@@ -170,9 +169,9 @@ defmodule Cyfr.Test.QuestionFixtures do
     row
   end
 
-  @doc "The person's standing answers for the catalyst `local.<name>`."
+  @doc "The person's standing answers for the reagent `r:local.<name>`."
   def standing(ctx, name \\ "tables") do
-    {:ok, rows} = Arca.Questions.standing(Context.actor(ctx), ctx.user_id, "local", name)
+    {:ok, rows} = Arca.Questions.standing(Context.actor(ctx), ctx.user_id, "local", "r", name)
     rows
   end
 end

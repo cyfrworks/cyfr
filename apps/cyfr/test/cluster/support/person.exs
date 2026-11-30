@@ -11,7 +11,7 @@ defmodule Cyfr.Cluster.Person do
   whose context each member establishes from the session token as the
   console does (`context/1`), in an athanor filled through the explicit
   provision verb on the member that makes the person, which answers once
-  the fill has run there: the fixture's Aqua tree and shipped catalysts copied in,
+  the fill has run there: the fixture's Aqua tree and shipped reagents copied in,
   indexed, and Aqua's grant and the model's own consented; a crew member
   holds none of its own. The model's key is then entered and
   bound through the consent walk (`person!/0`). What such a
@@ -20,9 +20,9 @@ defmodule Cyfr.Cluster.Person do
   walk (`plan/2`, `commit/3`) and the gate (`call/3`), on whichever member
   a case names.
 
-  The model the turns run on is the shipped Claude catalyst, served by
+  The model the turns run on is the shipped openai reagent, served by
   each member's scripted worker service (`Cyfr.Cluster.Boot.start_worker!/1`),
-  so the component is the only stand-in. The seed tree the athanor is
+  so the reagent is the only stand-in. The seed tree the athanor is
   filled from is the run's own (`seed!/0`), laid once by the control node
   and read by both members: the suite's seed seats Aqua on a crew member that runs the
   scripted model.
@@ -49,11 +49,11 @@ defmodule Cyfr.Cluster.Person do
             ]}
 
   @soul "agent:local.aqua"
-  @model "catalyst:local.claude"
-  # The shipped catalysts a person's first turn on the soul reaches.
-  @catalysts ~w(claude files http)
+  @model "r:local.openai"
+  # The shipped reagents a person's first turn on the soul reaches.
+  @reagents ~w(openai files http)
 
-  @doc "The model catalyst the turns run on, which a member's scripted worker serves."
+  @doc "The model reagent the turns run on, which a member's scripted worker serves."
   @spec model() :: String.t()
   def model, do: @model
 
@@ -64,7 +64,7 @@ defmodule Cyfr.Cluster.Person do
   @doc """
   The run's seed tree: the repository's Aqua tree seated on the scripted
   model, and the newest shipped
-  version of each catalyst a turn on the soul reaches, without build
+  version of each reagent a turn on the soul reaches, without build
   droppings. Laid once per run, at a path the run's own prefix names
   (`Cyfr.Cluster.Store.prefix/0`), under the run's temporary directory;
   a tree is whole once its marker is written, which is last. Both members
@@ -90,12 +90,12 @@ defmodule Cyfr.Cluster.Person do
     repo = Path.expand("../../../../../seed", __DIR__)
     File.mkdir_p!(dir)
     File.cp_r!(Path.join(repo, "aqua"), Path.join(dir, "aqua"))
-    Cyfr.Test.SeedBundle.seat!(dir, catalyst_ref: @model)
+    Cyfr.Test.SeedBundle.seat!(dir, brain_ref: @model)
 
-    for name <- @catalysts do
-      unit = Cyfr.Test.SeedBundle.local_unit!(repo, "catalysts", name)
-      source = Path.join([repo, "components", unit.rel])
-      target = Path.join([dir, "components", unit.rel])
+    for name <- @reagents do
+      unit = Cyfr.Test.SeedBundle.local_unit!(repo, "r", name)
+      source = Path.join([repo, "entries", unit.rel])
+      target = Path.join([dir, "entries", unit.rel])
 
       for file <- Path.wildcard(Path.join(source, "**"), match_dot: false),
           not File.dir?(file),
@@ -132,7 +132,7 @@ defmodule Cyfr.Cluster.Person do
     {:ok, []} = Arca.ConsentStorage.profiles(actor, member)
 
     entry =
-      Sanctum.Test.ConsentFixtures.bind_key!(ctx, @model, %{"ANTHROPIC_API_KEY" => "sk-test"})
+      Sanctum.Test.ConsentFixtures.bind_key!(ctx, @model, %{"OPENAI_API_KEY" => "sk-test"})
 
     Map.put(person, :key_entry_id, entry.id)
   end
@@ -152,7 +152,7 @@ defmodule Cyfr.Cluster.Person do
         Sanctum.Context.actor(ctx),
         Compendium.AquaPath.crew_file(name),
         "---\ntitle: #{name}\ndescription: Plans.\navoid: Building.\n" <>
-          "catalyst_ref: #{@model}\nmodel: claude-sonnet-5-5\n---\n"
+          "brain_ref: #{@model}\nmodel: claude-sonnet-5-5\n---\n"
       )
 
     {:ok, _} = Compendium.AgentIndex.sync(ctx)

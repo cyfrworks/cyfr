@@ -259,7 +259,7 @@ defmodule Cyfr.GenServerCatchallTest do
     for message <- [@unexpected_msg, {:random, "payload"}] do
       test "survives #{inspect(message)} and logs it" do
         ctx = Sanctum.TestContext.local()
-        record = Opus.Record.new(ctx, "catalyst:local.catchall:0.1.0", %{})
+        record = Opus.Record.new(ctx, "r:local.catchall:0.1.0", %{})
         test = self()
 
         waiter =
@@ -270,7 +270,7 @@ defmodule Cyfr.GenServerCatchallTest do
                 attempt: record.attempt,
                 ctx: ctx,
                 authority: Prima.Authority.zero(),
-                component_ref: "catalyst:local.catchall:0.1.0",
+                component_ref: "r:local.catchall:0.1.0",
                 close: %Opus.Close{ctx: ctx, record: record, admission: []},
                 worker: Cyfr.Test.AttemptFixtures.unreachable_worker("wrk_catchall"),
                 boot_id: Opus.Record.boot_id()

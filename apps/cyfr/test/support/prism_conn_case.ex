@@ -41,17 +41,18 @@ defmodule PrismWeb.ConnCase do
 
   @doc """
   Make `athanor_id` an athanor a turn can run in: the shipped tree and the
-  catalysts the soul runs on, laid in a seed of the test's own
-  (`Cyfr.Test.SeedBundle.lay!/2`), copied in, indexed, the baseline
+  reagents the soul runs on (its brain `r:local.openai`, and the files and
+  http reagents), laid in a seed of the test's own
+  (`Cyfr.Test.SeedBundle.lay!/1`), copied in, indexed, the baseline
   consents a turn pins minted, the soul's and its brain's, as a fill leaves
-  them, and a key connected to the Claude catalyst, which its runs unseal
+  them, and a key connected to the openai reagent, which its runs unseal
   when they attach.
   `user_id` is the athanor's person, whom the bootstrap runs as. The
   context it answers is that person in Prism, so its origin is
   `interactive`, as a turn sent from the console is.
   """
   def ready_athanor!(athanor_id, user_id) do
-    Cyfr.Test.SeedBundle.lay!(~w(claude files http))
+    Cyfr.Test.SeedBundle.lay!(~w(openai files http))
     ctx = %{Sanctum.TestContext.local(:prism) | user_id: user_id, athanor_id: athanor_id}
     :ok = Sanctum.TestContext.shipped!(athanor_id)
     # A sign-in before the bundle was laid (`log_in_user/3`) copied in the
@@ -66,8 +67,8 @@ defmodule PrismWeb.ConnCase do
     # The soul roots: the consent a turn pins exists, whoever minted it.
     {:ok, _} = Opus.authority_for(ctx, :default, Prima.AgentRef.soul_ref())
 
-    Sanctum.Test.ConsentFixtures.bind_key!(ctx, "catalyst:local.claude", %{
-      "ANTHROPIC_API_KEY" => "sk-test"
+    Sanctum.Test.ConsentFixtures.bind_key!(ctx, "r:local.openai", %{
+      "OPENAI_API_KEY" => "sk-test"
     })
 
     ctx
@@ -75,7 +76,7 @@ defmodule PrismWeb.ConnCase do
 
   @doc """
   Dispatch this test's runs to the scripted worker service, scripting the
-  bundled Claude catalyst: starting it puts its endpoint ahead of the
+  bundled openai reagent, the soul's brain: starting it puts its endpoint ahead of the
   configured worker services, which are restored on exit. Answers the
   scripted worker service's pid.
   """
@@ -87,11 +88,11 @@ defmodule PrismWeb.ConnCase do
     end)
 
     ExUnit.Callbacks.start_supervised!(
-      {Cyfr.Test.ScriptedWorker, ref: "catalyst:local.claude", script: items}
+      {Cyfr.Test.ScriptedWorker, ref: "r:local.openai", script: items}
     )
   end
 
-  @doc "A `model/chat@1` reply with `text` alone."
+  @doc "A chat reply in `Prima.Model`'s grammar with `text` alone."
   def model_reply(text) do
     %{
       "content" => [%{"type" => "text", "text" => text}],
@@ -100,7 +101,7 @@ defmodule PrismWeb.ConnCase do
     }
   end
 
-  @doc "A `model/chat@1` reply with one tool call."
+  @doc "A chat reply in `Prima.Model`'s grammar with one tool call."
   def model_call(id, name, args) do
     %{
       "content" => [%{"type" => "tool_call", "id" => id, "name" => name, "arguments" => args}],
@@ -109,18 +110,26 @@ defmodule PrismWeb.ConnCase do
     }
   end
 
-  @doc "The chat requests the scripted model answered, oldest first."
+  @chat "model:chat/chat@1.0.0#chat"
+
+  @doc """
+  The chat requests the scripted model answered, oldest first: each
+  `model:chat`'s `request` in its JSON form.
+  """
   def model_requests do
-    Cyfr.Test.ScriptedWorker.calls()
-    |> Enum.filter(&(&1.input["operation"] == "chat"))
-    |> Enum.map(& &1.input["params"])
+    for %{input: %{"function" => @chat, "args" => %{"request" => request}}} <-
+          Cyfr.Test.ScriptedWorker.calls(),
+        do: request
   end
 
-  @doc "The text of every block of every message of a chat request."
+  @doc """
+  The text of every block of every message of a chat request: a text
+  block's text and a tool result's content.
+  """
   def request_text(request) do
     request["messages"]
     |> Enum.flat_map(& &1["content"])
-    |> Enum.map(&(&1["text"] || &1["content"] || ""))
+    |> Enum.map(&(&1["text"] || get_in(&1, ["tool-result", "content"]) || ""))
     |> Enum.join("\n")
   end
 

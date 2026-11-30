@@ -33,8 +33,8 @@ defmodule Cyfr.Cluster.ScheduleTest do
             athanor_id: athanor.id,
             name: "cluster-armed-#{System.unique_integer([:positive])}",
             cron_expression: "0 * * * *",
-            reference: "reagent:local.cluster:1.0.0",
-            resolved_reference: "reagent:local.cluster:1.0.0",
+            reference: "r:local.cluster:1.0.0",
+            resolved_reference: "r:local.cluster:1.0.0",
             profile_id: "prof_cluster",
             next_run_at: DateTime.add(DateTime.utc_now(), -1, :second),
             cap: 1_000

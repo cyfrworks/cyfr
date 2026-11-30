@@ -109,13 +109,12 @@ defmodule Cyfr.BuilderSourcesTaskTest do
     end)
   end
 
-  # Each in a directory nested under a type's folder.
-  def add(root), do: File.write!(wit(root, ["deps", "cyfr-emit", "added.wit"]), "// added\n")
+  # Each in wit/ itself, where cyfr:host's files are.
+  def add(root), do: File.write!(wit(root, "added.wit"), "// added\n")
 
-  def change(root),
-    do: File.write!(wit(root, ["deps", "cyfr-emit", "events.wit"]), "// changed\n", [:append])
+  def change(root), do: File.write!(wit(root, "host.wit"), "// changed\n", [:append])
 
-  def remove(root), do: File.rm!(wit(root, ["deps", "cyfr-emit", "events.wit"]))
+  def remove(root), do: File.rm!(wit(root, "host.wit"))
 
-  defp wit(root, segments), do: Path.join([root, "wit", "catalyst" | segments])
+  defp wit(root, name), do: Path.join([root, "wit", name])
 end
