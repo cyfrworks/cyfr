@@ -162,6 +162,7 @@ defmodule Prima.HostAPITest do
       for refused <- [
             %{"posts" => [post]},
             [Map.put(post, "op", "complete")],
+            [Map.put(post, "op", "take_rate")],
             [Map.put(post, "op", "attached_fetch")],
             [Map.put(post, "op", "report_events")],
             [Map.put(post, "key", "")],

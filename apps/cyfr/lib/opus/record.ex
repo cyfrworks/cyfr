@@ -1119,8 +1119,9 @@ defmodule Opus.Record do
   # ===========================================================================
 
   # A row's stored status and type are closed sets (the status CHECK, and
-  # the types its writers stamp), and its input, output and host policy
-  # are JSON or SQL NULL; a row holding anything else is damaged, refused
+  # the types its writers stamp), its input, output and host policy are
+  # JSON or SQL NULL, and its uncertain posts a list of posts or SQL NULL;
+  # a row holding anything else is damaged, refused
   # `{:corrupt, {:execution, id}}` rather than read as something it is not.
   @spec from_row(map()) :: {:ok, t()} | {:error, {:corrupt, {:execution, String.t()}}}
   defp from_row(result) when is_map(result) do
@@ -1129,10 +1130,17 @@ defmodule Opus.Record do
          {:ok, input} <- stored_json(result, :input),
          {:ok, output} <- stored_json(result, :output),
          {:ok, host_policy} <- stored_json(result, :host_policy),
+         {:ok, uncertain} <- stored_uncertain(result),
          {:ok, caller} <- stored_caller(result) do
       # An input the read does not select (a listing selects no payload
       # column) reads as empty.
-      json = %{input: input || %{}, output: output, host_policy: host_policy}
+      json = %{
+        input: input || %{},
+        output: output,
+        host_policy: host_policy,
+        uncertain_posts: uncertain
+      }
+
       {:ok, record_of(result, status, component_type, json, caller)}
     else
       :error ->
@@ -1207,6 +1215,7 @@ defmodule Opus.Record do
       kind: result[:kind],
       turn_id: result[:turn_id],
       schedule_id: result[:schedule_id],
+      uncertain_posts: json.uncertain_posts,
       read_threads: Arca.Execution.row_threads(result)
     }
   end
@@ -1224,6 +1233,21 @@ defmodule Opus.Record do
           {:ok, value} -> {:ok, value}
           {:error, _not_json} -> {:not_json, column}
         end
+    end
+  end
+
+  # The posts a close named uncertain, as `with_uncertain/2` wrote them:
+  # SQL NULL, an end no runner reported (or a listing, which does not
+  # select the column), reads as nil, and an empty list as an empty list.
+  # Stored text that is not such a list is damage.
+  defp stored_uncertain(result) do
+    with {:ok, posts} when is_list(posts) <- stored_json(result, :uncertain_posts),
+         {:ok, read} <- Prima.HostAPI.read_uncertain(posts) do
+      {:ok, read}
+    else
+      {:ok, nil} -> {:ok, nil}
+      {:not_json, _column} = damaged -> damaged
+      _not_posts -> {:not_json, :uncertain_posts}
     end
   end
 

@@ -8,28 +8,23 @@ defmodule Cyfr.Integration.Runtime.UncertainPostsTest do
   reports all lost on the suite's wire, so nothing reaches CYFR through
   its telemetry.
 
-  The first emit of the step stub (`Cyfr.Test.TwoServices.stub/0`), a
-  call never asked again, reaches CYFR, which pushes its event, and its
-  answer is held on the wire past the runner's wait for it: the runner
-  gives it up as uncertain, the stub goes on and the runner posts its
-  complete, which the wire holds before CYFR sees it. The emit's answer
-  goes on only then, after the runner stopped waiting, and the complete
-  closes the row naming the emit by the nonce its header carried.
-
-  The hostile `stream_once` (`tests/wasm/hostile/`) opens a pinned stream
-  to a loopback upstream that answers its head and a chunk and never ends,
-  reads it once, closes it and completes: the row names the fetch by its
-  pin.
+  The hostile `stream_emit` (`tests/wasm/hostile/`) emits one event, a
+  call never asked again, which reaches CYFR; CYFR pushes it and its
+  answer is held on the wire past the runner's wait for it, so the runner
+  gives it up as uncertain. The guest goes on: it opens a pinned stream to
+  a loopback upstream that answers its head and a chunk and never ends,
+  reads it once, closes it and completes, and the wire holds the complete
+  before CYFR sees it. The emit's answer goes on only then, after the
+  runner stopped waiting, and the complete closes the row naming the emit
+  by the nonce its header carried and the stream by its pin.
   """
 
   use ExUnit.Case, async: false
 
   import Cyfr.Test.TwoServices,
     only: [
-      arm!: 2,
       calls: 2,
       hold!: 3,
-      lay_seed!: 1,
       plan!: 2,
       release!: 1,
       seen: 1,
@@ -38,22 +33,12 @@ defmodule Cyfr.Integration.Runtime.UncertainPostsTest do
     ]
 
   alias Cyfr.Test.TwoServices
-  alias Sanctum.Consent.{Bootstrap, Commit, Plan}
+  alias Sanctum.Consent.{Commit, Plan}
 
   @moduletag timeout: 180_000
   @moduletag :capture_log
 
-  @stub TwoServices.stub()
-  @stub_emits [
-    %{"type" => "text.delta", "text" => "The stub "},
-    %{"type" => "text.delta", "text" => "answers "},
-    %{"type" => "text.delta", "text" => "at "},
-    %{"type" => "text.delta", "text" => "once."},
-    %{"type" => "usage", "usage" => %{"input_tokens" => 1, "output_tokens" => 4}},
-    %{"type" => "stop", "stop_reason" => "end_turn"}
-  ]
-
-  @stream_once Path.expand("../../../../../tests/wasm/hostile/stream_once.wasm", __DIR__)
+  @stream_emit Path.expand("../../../../../tests/wasm/hostile/stream_emit.wasm", __DIR__)
 
   defmodule Stalling do
     @moduledoc """
@@ -90,70 +75,16 @@ defmodule Cyfr.Integration.Runtime.UncertainPostsTest do
     on_exit(fn -> File.rm_rf!(run_dir) end)
 
     Prima.Test.Env.put_app_env(:arca, :base_path, Path.join(run_dir, "data"))
-    ctx = Sanctum.TestContext.local(:prism)
     Cyfr.Test.Sandbox.stop_work_on_exit()
-    Sanctum.TestContext.ready!(ctx.athanor_id)
-
-    Prima.Test.Env.put_app_env(:arca, :seed_path, lay_seed!(Path.join(run_dir, "seed")))
-    :ok = Sanctum.TestContext.shipped!(ctx.athanor_id)
-    {:ok, %{errors: 0}} = Compendium.AutoIndexer.scan(ctx: ctx)
-    {:ok, _} = Compendium.AgentIndex.sync(ctx)
-    {:ok, %{minted: minted}} = Bootstrap.run(ctx)
-    assert @stub in minted
 
     # The worker service's reports of its runners' events are lost on the
     # wire, each of them.
     plan!(:report_events, List.duplicate(:drop, 10_000))
-
-    {:ok, ctx: ctx}
+    :ok
   end
 
-  test "an emit answered after its runner stopped waiting is named in the close and recorded " <>
-         "with its row",
-       %{ctx: ctx} do
-    _secrets = arm!(ctx, key: "k-#{System.unique_integer([:positive])}", token: "t-unused")
-    id = Prima.UUID7.execution_id()
-    hold_first_answer!(:push_deltas, id)
-    hold!(:complete, id, once: true)
-    run = start!(ctx, @stub, %{"operation" => "chat", "params" => %{}}, id)
-
-    assert_receive {:answer_held, emit}, 30_000
-    # The runner gives the emit up at its wait (`Prima.HostAPI.request_timeout_ms/1`),
-    # the stub goes on, and its complete arrives with the emit's answer
-    # still held.
-    assert_receive {:held, ^id, close}, 90_000
-    send(emit, :answer)
-    settled!()
-    release!(close)
-
-    assert {:ok, %{output: %{"data" => %{"content" => [%{"text" => _}]}}}} =
-             Task.await(run, 60_000)
-
-    settled!()
-
-    [late] =
-      for %{args: %{"deltas" => [%{"event" => event}]}} = call <- calls(:push_deltas, id),
-          Jason.decode!(event) == hd(@stub_emits),
-          do: call
-
-    # CYFR acted on the emit and answered it, late: its event is on the
-    # stream in its place.
-    assert %{"ok" => [reply]} = late.answer
-    assert %{"ok" => true} = Jason.decode!(reply)
-
-    assert %{
-             posts: posts(id),
-             replayed: emits(Opus.Events.since(id, {0, 0}, ctx.athanor_id)),
-             reports: reports_lost()
-           } == %{
-             posts: [%{"key" => late.fields.nonce, "op" => "push_deltas"}],
-             replayed: @stub_emits,
-             reports: [:drop]
-           }
-  end
-
-  test "a stream its guest closed before its end is named in the close by its pin and " <>
-         "recorded with its row" do
+  test "an emit answered after its runner stopped waiting and a stream closed before its end " <>
+         "are named in the close and recorded with its row" do
     upstream =
       start_supervised!(
         {Bandit, plug: Stalling, scheme: :http, ip: {127, 0, 0, 1}, port: 0, startup_log: false}
@@ -162,8 +93,10 @@ defmodule Cyfr.Integration.Runtime.UncertainPostsTest do
     {:ok, {_ip, port}} = ThousandIsland.listener_info(upstream)
     {ctx, _user} = Sanctum.TestContext.person!(Sanctum.TestContext.local(:prism))
     Sanctum.TestContext.ready!(ctx.athanor_id)
-    ref = publish_stream_once!(ctx)
+    ref = publish_stream_emit!(ctx)
     id = Prima.UUID7.execution_id()
+    hold_first_answer!(:push_deltas, id)
+    hold!(:complete, id, once: true)
 
     run =
       start!(
@@ -173,16 +106,88 @@ defmodule Cyfr.Integration.Runtime.UncertainPostsTest do
         id
       )
 
-    assert {:ok, %{output: %{"done" => false, "status" => 200}}} = Task.await(run, 60_000)
+    assert_receive {:answer_held, emit}, 30_000
+    # The runner gives the emit up at its wait (`Prima.HostAPI.request_timeout_ms/1`),
+    # the guest goes on, and its complete arrives with the emit's answer
+    # still held.
+    assert_receive {:held, ^id, close}, 90_000
+    send(emit, :answer)
     settled!()
+    before_close = DateTime.utc_now()
+    release!(close)
+
+    output = %{"status" => 200, "data" => "data: one\n", "done" => false}
+    assert {:ok, %{output: ^output}} = Task.await(run, 60_000)
+    after_close = DateTime.utc_now()
+    settled!()
+
+    # CYFR acted on the emit and answered it, late: its event is on the
+    # stream in its place.
+    [late] = calls(:push_deltas, id)
+    assert %{"ok" => [reply]} = late.answer
+    assert %{"ok" => true} = Jason.decode!(reply)
 
     # The runner's pin, which its fetch names, then the one the worker
     # service asks for itself before it connects.
     assert [pin, _service_pin] =
              for(%{answer: %{"ok" => %{"id" => pin}}} <- calls(:egress_pin, id), do: pin)
 
-    assert %{posts: posts(id), reports: reports_lost()} ==
-             %{posts: [%{"key" => pin, "op" => "fetch"}], reports: [:drop]}
+    posts = [
+      %{"key" => late.fields.nonce, "op" => "push_deltas"},
+      %{"key" => pin, "op" => "fetch"}
+    ]
+
+    [complete] = calls(:complete, id)
+    row = Arca.Execution.get_tenant(Sanctum.Context.actor(ctx), id)
+    encoded = Prima.Json.safe_encode(output)
+
+    assert %{
+             close: complete.args,
+             row:
+               Map.take(row, [
+                 :status,
+                 :completed_at,
+                 :duration_ms,
+                 :error_message,
+                 :error_class,
+                 :output,
+                 :uncertain_posts
+               ]),
+             replayed: emits(Opus.Events.since(id, {0, 0}, ctx.athanor_id)),
+             reports: reports_lost()
+           } == %{
+             close: %{
+               "outcome" => %{
+                 "attempt" => row.current_attempt,
+                 "execution_id" => id,
+                 "fence" => complete.fields.fence,
+                 "output" => output,
+                 "status" => "completed",
+                 "uncertain" => posts
+               }
+             },
+             row: %{
+               status: "completed",
+               completed_at: row.completed_at,
+               duration_ms: DateTime.diff(row.completed_at, row.started_at, :millisecond),
+               error_message: nil,
+               error_class: nil,
+               output:
+                 Jason.encode!(%{
+                   "envelope" => "v1",
+                   "output_hash" => Prima.Digest.sha256(encoded),
+                   "bytes" => byte_size(encoded),
+                   "usage" => nil
+                 }),
+               uncertain_posts: Jason.encode!(posts)
+             },
+             replayed: [%{"type" => "stream.opening"}],
+             reports: [:drop]
+           }
+
+    # The row was closed by the complete the test let go.
+    assert DateTime.compare(row.completed_at, before_close) != :lt and
+             DateTime.compare(row.completed_at, after_close) != :gt
   end
 
   # A root of `ref` handed `input`, run by the runtime in a task under the
@@ -232,16 +237,12 @@ defmodule Cyfr.Integration.Runtime.UncertainPostsTest do
     end)
   end
 
-  # The posts the row of `id` records its runner could not know the effect of.
-  defp posts(id),
-    do: Jason.decode!(Arca.Repo.get!(Arca.Schemas.Execution, id).uncertain_posts)
-
   defp emits(events), do: for(%{type: "emit", data: data} <- events, do: data)
 
-  # `stream_once`, published as a catalyst of the person's own whose egress
+  # `stream_emit`, published as a catalyst of the person's own whose egress
   # is the loopback upstream, under the person's consent.
-  defp publish_stream_once!(ctx) do
-    name = "stream-once-#{System.unique_integer([:positive])}"
+  defp publish_stream_emit!(ctx) do
+    name = "stream-emit-#{System.unique_integer([:positive])}"
 
     egress = %{
       "domains" => ["127.0.0.1"],
@@ -258,7 +259,7 @@ defmodule Cyfr.Integration.Runtime.UncertainPostsTest do
     }
 
     {:ok, _component} =
-      Compendium.Registry.publish_bytes(ctx, File.read!(@stream_once), %{
+      Compendium.Registry.publish_bytes(ctx, File.read!(@stream_emit), %{
         name: name,
         version: "1.0.0",
         type: "catalyst",

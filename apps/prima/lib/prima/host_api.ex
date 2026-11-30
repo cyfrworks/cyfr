@@ -321,21 +321,30 @@ defmodule Prima.HostAPI do
 
   @doc """
   What an outcome's uncertain posts (`Prima.Outcome`) may name as their
-  `op`: each callback of the `:never` class a runner posts as a host call,
-  keyed by the nonce its header carried, and `fetch`, a request on its
-  relay (`Prima.RunnerRelay`), keyed by its `call_id` or, for a pinned
-  one, its pin's `id`. A runner names a call that ended uncertain, its
-  answer lost or come after the runner stopped waiting, and a fetch whose
+  `op`: `fetch`, a request on its relay (`Prima.RunnerRelay`), keyed by its
+  `call_id` or, for a pinned one, its pin's `id`; then each callback of the
+  `:never` class a runner posts as a host call, keyed by the nonce its
+  header carried. A runner names a call still waiting for its answer, or
+  whose answer was lost or came after it stopped waiting, and a fetch whose
   end had not reached it when its attempt closed: what each did is not
   known to it.
+
+  The calls are derived from what a runner can post: the operations a
+  relay's `host_call` names (`Prima.RunnerRelay.ops/0`) but any the relay
+  closes on (a close code of `Prima.RunnerRelay.close_codes/0`, as
+  `take_rate`, the worker service's own), so the list names no operation a
+  runner cannot post.
   """
   @spec uncertain_ops() :: [String.t(), ...]
   def uncertain_ops do
+    closes = Enum.map(Prima.RunnerRelay.close_codes(), &elem(&1, 0))
+
     calls =
-      for callback <- @callbacks,
-          callback not in [:attached_fetch | reports()],
-          retry(callback) == :never,
-          do: Atom.to_string(callback)
+      for op <- Prima.RunnerRelay.ops(),
+          retry(op) == :never,
+          name = Atom.to_string(op),
+          name not in closes,
+          do: name
 
     ["fetch" | calls]
   end

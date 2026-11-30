@@ -22,7 +22,7 @@ defmodule Prima.Outcome do
   records in the close's own terminal write.
   """
 
-  @enforce_keys [:execution_id, :attempt, :fence, :status]
+  @enforce_keys [:execution_id, :attempt, :fence, :status, :uncertain]
   defstruct [
     :execution_id,
     :attempt,
@@ -30,8 +30,8 @@ defmodule Prima.Outcome do
     :status,
     :output,
     :error,
-    abandoned: false,
-    uncertain: []
+    :uncertain,
+    abandoned: false
   ]
 
   @typedoc """

@@ -22,10 +22,11 @@
 //!    output whose complete is past the host's bound on a call's body
 //!    (`crate::host::MAX_BODY_BYTES`) is closed with `fail` instead. Either
 //!    names what the attempt cannot know the effect of (`uncertain`): each
-//!    call never asked again that ended uncertain, by its operation and the
-//!    nonce its signed header carried, and each fetch whose end has not
-//!    arrived, as `fetch` by its call id or its pin's id
-//!    (`crate::relay::Relay::unseen`), so CYFR records them with the close.
+//!    call never asked again that ended uncertain or still waits for its
+//!    answer, by its operation and the nonce its signed header carried, and
+//!    each fetch whose end has not arrived, as `fetch` by its call id or its
+//!    pin's id (`crate::relay::Relay::unseen`), so CYFR records them with
+//!    the close.
 //!
 //! A formula's child is an attempt too (`crate::subtree::Tree`), started
 //! from what its admission answered: claimed for this runner as CYFR
@@ -131,8 +132,11 @@ pub struct Host {
     relay: Relay,
     control: Writer,
     lost: std::sync::atomic::AtomicBool,
-    /// The calls never asked again that ended uncertain: each operation and
-    /// the nonce it was posted under.
+    /// The calls never asked again that were posted and are not answered,
+    /// in the order they were posted: each operation and the nonce it was
+    /// posted under. A call is named as it is posted and taken off once its
+    /// answer is read, so one still waiting when the attempt closes, at its
+    /// budget or a lost lease, is named as one that ended uncertain.
     uncertain: std::sync::Mutex<Vec<(&'static str, String)>>,
     notes: std::sync::Mutex<std::collections::BTreeMap<&'static str, u64>>,
     /// The attempt's streams whose answers are still to be recorded.
@@ -218,6 +222,7 @@ impl Host {
         let op = Op::named(op).expect("a callback of the host API");
         let mut posting = Posting {
             poster: self.relay.poster(&self.caller.keys.attempt.attempt),
+            uncertain: &self.uncertain,
             nonce: None,
         };
         let args = Json::from_value(Value::Object(args));
@@ -225,14 +230,13 @@ impl Host {
             unreachable!("an object")
         };
         let outcome = host::call(&mut posting, &self.caller, op, members).await;
-        // A call never asked again is uncertain on its one try: the nonce
-        // it was posted under names it to CYFR. One that never reached the
-        // relay was posted under none.
-        if let (Outcome::Uncertain, Some(nonce)) = (&outcome, posting.nonce) {
+        // A call never asked again stays named only when it ended
+        // uncertain; any other end was read from CYFR's answer.
+        if let (false, Some(nonce)) = (matches!(outcome, Outcome::Uncertain), posting.nonce) {
             self.uncertain
                 .lock()
                 .expect("the attempt's uncertain calls")
-                .push((op.name(), nonce));
+                .retain(|(_, posted)| *posted != nonce);
         }
         // An answer nested past the bound reached the runner unread: what
         // CYFR did is as unknown as for a lost one.
@@ -308,9 +312,10 @@ impl Host {
     }
 
     /// What the attempt cannot know the effect of, as its close names it:
-    /// each call never asked again that ended uncertain, by its operation
-    /// and nonce, then each of its fetches whose end has not arrived, as
-    /// `fetch` by its call id or its pin's id, each `{"key", "op"}`.
+    /// each call never asked again that ended uncertain or still waits for
+    /// its answer, by its operation and nonce, then each of its fetches
+    /// whose end has not arrived, as `fetch` by its call id or its pin's
+    /// id, each `{"key", "op"}`.
     pub async fn uncertain(&self) -> Value {
         let calls = self
             .uncertain
@@ -362,13 +367,15 @@ impl Host {
 }
 
 /// An attempt's poster that keeps the nonce of the call it last posted,
-/// read from the call's signed header.
-struct Posting {
+/// read from the call's signed header, and names a call never asked again
+/// in the attempt's uncertain calls before it is sent.
+struct Posting<'a> {
     poster: crate::relay::Poster,
+    uncertain: &'a std::sync::Mutex<Vec<(&'static str, String)>>,
     nonce: Option<String>,
 }
 
-impl Post for Posting {
+impl Post for Posting<'_> {
     fn place(&mut self, op: Op) -> impl std::future::Future<Output = Option<host::Place>> {
         self.poster.place(op)
     }
@@ -384,6 +391,12 @@ impl Post for Posting {
             .split(' ')
             .find_map(|token| token.strip_prefix("nonce="))
             .map(str::to_owned);
+        if let (host::Retry::Never, Some(nonce)) = (op.retry(), &self.nonce) {
+            self.uncertain
+                .lock()
+                .expect("the attempt's uncertain calls")
+                .push((op.name(), nonce.clone()));
+        }
         self.poster.post(op, header, body, place)
     }
 }

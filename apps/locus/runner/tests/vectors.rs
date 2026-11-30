@@ -1310,11 +1310,19 @@ fn host_each_callbacks_class_and_timeout_are_the_vectors() {
         .collect();
     assert_eq!(theirs, ["attached_fetch", "report_events", "runner_exited"]);
     // What a close may name uncertain: a fetch, then each call the runner
-    // never asks again.
+    // can post and never asks again, which is none its relay closes on
+    // (take_rate, the service's own).
+    let relay = fixture("runner_relay.json");
+    let closes: Vec<&str> = relay["codes"]["close"]
+        .as_array()
+        .expect("the relay's close codes")
+        .iter()
+        .map(|code| s(&code["code"]))
+        .collect();
     let uncertain: Vec<&str> = std::iter::once("fetch")
         .chain(
             Op::all()
-                .filter(|op| op.retry() == Retry::Never)
+                .filter(|op| op.retry() == Retry::Never && !closes.contains(&op.name()))
                 .map(Op::name),
         )
         .collect();

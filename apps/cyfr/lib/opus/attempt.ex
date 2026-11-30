@@ -1583,11 +1583,10 @@ defmodule Opus.Attempt do
   defp run({:complete, %Outcome{status: :completed} = outcome}, state) do
     if names_outcome?(state, outcome) do
       secrets = masking_set(state)
-
-      close = Close.recording(state.close, outcome.uncertain)
+      state = recording(state, outcome)
 
       close_run(state, &completed_answer/1, fn ->
-        Close.complete(close, secrets, outcome.output)
+        Close.complete(state.close, secrets, outcome.output)
       end)
     else
       refuse_outcome(state)
@@ -1602,12 +1601,13 @@ defmodule Opus.Attempt do
     if names_outcome?(state, outcome) do
       if outcome.abandoned, do: note_unreaped(state.ctx.athanor_id, state.execution_id)
 
-      close = Close.recording(state.close, outcome.uncertain)
+      state = recording(state, outcome)
 
       close_run(state, &failed_answer/1, fn ->
         if outcome.abandoned,
-          do: Close.abandoned(close, masking_set(state), outcome.error || "Execution failed"),
-          else: Close.fail(close, masking_set(state), outcome.error)
+          do:
+            Close.abandoned(state.close, masking_set(state), outcome.error || "Execution failed"),
+          else: Close.fail(state.close, masking_set(state), outcome.error)
       end)
     else
       refuse_outcome(state)
@@ -1657,6 +1657,12 @@ defmodule Opus.Attempt do
   end
 
   defp run(_op, state), do: {:reply, {:error, :lost}, state}
+
+  # The run's close as its runner's outcome ends it, naming the posts the
+  # runner cannot know the effect of, so whichever terminal write ends the
+  # row, the close's own or the fallback after an exception, records them.
+  defp recording(state, %Outcome{uncertain: uncertain}),
+    do: %{state | close: Close.recording(state.close, uncertain)}
 
   defp names_outcome?(state, %Outcome{} = outcome) do
     outcome.execution_id == state.execution_id and outcome.attempt == state.attempt and
