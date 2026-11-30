@@ -670,15 +670,12 @@ defmodule Opus.GuestStorage do
   defp response_size(%Limits{}, _what, _size), do: :ok
 
   # The answer crosses back to the runner as one host answer, sealed, so
-  # it must fit the bound every host answer has on its way: CYFR's and the
-  # relay frame's, the bound an artifact is held to as well
-  # (`Prima.HostAPI.max_artifact_bytes/0`). Sealing only lengthens an
-  # answer, so the longest text whose seal fits is at most three quarters
-  # of the bound.
+  # its text is held to the bound every host answer's is
+  # (`Prima.HostAPI.max_answer_text_bytes/0`).
   defp answer_room(answer, what, size) do
     text = byte_size(Jason.encode!(Prima.WorkerWire.ok(answer)))
 
-    if text <= max_answer_text() do
+    if text <= Prima.HostAPI.max_answer_text_bytes() do
       :ok
     else
       guest_error(
@@ -686,11 +683,6 @@ defmodule Opus.GuestStorage do
         "Storage #{what} (#{size} bytes) exceeds what one answer carries back"
       )
     end
-  end
-
-  defp max_answer_text do
-    max = min(Prima.HostAPI.max_answer_bytes(), Prima.RunnerRelay.max_answer_body_bytes())
-    Enum.find(div(3 * max, 4)..0//-1, &(Prima.WorkerAuth.sealed_bytes(&1) <= max))
   end
 
   # An adapter's reason names the backend and how it failed: the guest is

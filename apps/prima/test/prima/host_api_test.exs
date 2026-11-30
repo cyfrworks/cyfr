@@ -767,6 +767,14 @@ defmodule Prima.HostAPITest do
       assert fits <= RunnerRelay.max_answer_body_bytes()
       assert over > min(HostAPI.max_answer_bytes(), RunnerRelay.max_answer_body_bytes())
     end
+
+    test "an answer's text bound is the longest whose seal fits every bound on its way" do
+      text = HostAPI.max_answer_text_bytes()
+      bound = min(HostAPI.max_answer_bytes(), RunnerRelay.max_answer_body_bytes())
+
+      assert WorkerAuth.sealed_bytes(text) <= bound
+      assert WorkerAuth.sealed_bytes(text + 1) > bound
+    end
   end
 
   describe "the egress policy vectors" do
