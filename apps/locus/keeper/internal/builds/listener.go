@@ -62,12 +62,15 @@ func (s *Service) Handler() http.Handler { return handler{s} }
 type handler struct{ s *Service }
 
 func (h handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	now := h.s.o.Now()
+	// now is the listener's clock, which a header's window and a budget
+	// are read against; arrived is the same instant on this machine's
+	// monotonic clock, which a build's deadline is fixed from.
+	now, arrived := h.s.o.Now(), time.Now()
 	path := listener.Route(r)
 	switch {
 	case listener.Preface(w, r):
 	case r.Method == http.MethodPost && path == builderprotocol.BuildRoute:
-		h.build(w, r, now)
+		h.build(w, r, now, arrived)
 	case r.Method == http.MethodPost && path == builderprotocol.HealthRoute:
 		h.health(w, r)
 	case r.Method == http.MethodPost && path == locuspool.Route:
@@ -78,8 +81,10 @@ func (h handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// build serves a build request.
-func (h handler) build(w http.ResponseWriter, r *http.Request, now time.Time) {
+// build serves a build request that arrived at now, the listener's clock,
+// and at arrived: its deadline is fixed as it arrived, so the time its body
+// takes to come is spent from its budget (Locus.BuilderService).
+func (h handler) build(w http.ResponseWriter, r *http.Request, now, arrived time.Time) {
 	const op = "a build request"
 	unauthorized := func(reason string) {
 		beforeBody(w)
@@ -121,7 +126,7 @@ func (h handler) build(w http.ResponseWriter, r *http.Request, now time.Time) {
 		h.refuse(w, op, builderprotocol.Timeout(0))
 		return
 	}
-	b := build{req: req, budgetMs: budgetMs, deadline: time.Now().Add(time.Duration(budgetMs) * time.Millisecond)}
+	b := build{req: req, budgetMs: budgetMs, deadline: arrived.Add(time.Duration(budgetMs) * time.Millisecond)}
 	out := make(chan line)
 	go h.s.own(r.Context(), b, out)
 	h.answer(w, r, b, out)

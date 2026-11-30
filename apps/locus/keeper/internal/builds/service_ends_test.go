@@ -4,8 +4,10 @@
 package builds
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -17,6 +19,7 @@ import (
 	"github.com/cyfr/locus/keeper/internal/keeperclient"
 	"github.com/cyfr/locus/keeper/internal/protocol"
 	"github.com/cyfr/locus/keeper/internal/wire/builderprotocol"
+	"github.com/cyfr/locus/keeper/internal/wire/macenvelope"
 )
 
 // Every exit path of a build at its service (plan 17.2), and the Elixir
@@ -62,6 +65,22 @@ func feedOutput(sp keptSpawn, data []byte, after ...keeperclient.Event) <-chan s
 		}
 	}()
 	return done
+}
+
+// timeoutBudget is the budget a timeout line names, -1 for a line that is
+// no timeout.
+func timeoutBudget(t *testing.T, line string) int {
+	t.Helper()
+	var l struct {
+		Class  string `json:"class"`
+		Reason struct {
+			BudgetMs int `json:"budget_ms"`
+		} `json:"reason"`
+	}
+	if err := json.Unmarshal([]byte(line), &l); err != nil || l.Class != "timeout" {
+		return -1
+	}
+	return l.Reason.BudgetMs
 }
 
 // A build that runs streams its progress, then its files, then its result,
@@ -172,14 +191,7 @@ func TestABuildPastItsDeadlineIsReleasedAndAnsweredTimeoutAtReleased(t *testing.
 	}
 	sp.events <- released()
 	lines := c.rest()
-	var timeout struct {
-		Class  string `json:"class"`
-		Reason struct {
-			BudgetMs int `json:"budget_ms"`
-		} `json:"reason"`
-	}
-	if err := json.Unmarshal([]byte(lines[len(lines)-1]), &timeout); err != nil || timeout.Class != "timeout" ||
-		timeout.Reason.BudgetMs < 1000 || timeout.Reason.BudgetMs > 2000 {
+	if budget := timeoutBudget(t, lines[len(lines)-1]); budget < 1000 || budget > 2000 {
 		t.Fatalf("answered %s", lines[len(lines)-1])
 	}
 	r.slotsHeld(0)
@@ -218,18 +230,23 @@ func TestALogThatEndsMidLineAtTheDeadlineIsReadThenTheTimeout(t *testing.T) {
 }
 
 // A build that waited for room ends at the deadline its request set, its
-// wait spent from its budget: timeout as its terminal line, nothing
-// spawned, its place dropped and its slot back (builder_service_test.exs:698).
+// wait spent from its budget: timeout naming its budget as its terminal
+// line, answered within 2 s of its deadline, nothing spawned, its place
+// dropped and its slot back (builder_service_test.exs:698).
 func TestABuildThatWaitedForRoomEndsAtItsDeadline(t *testing.T) {
 	r := startService(t, nil, nil)
 	full, _ := r.s.o.Count.Ask(context.Background(), int64(answeringBytes()))
 	defer full.Return()
-	c := r.build(rustBody("ath_a", time.Second))
+	deadline := time.Now().Add(2 * time.Second)
+	c := r.build(rustBody("ath_a", 2*time.Second))
 	if c.resp.StatusCode != http.StatusOK {
 		t.Fatalf("answered %d", c.resp.StatusCode)
 	}
 	lines := c.rest()
-	if len(lines) != 1 || !strings.Contains(lines[0], `"timeout"`) {
+	if past := time.Since(deadline); past > 2*time.Second {
+		t.Errorf("answered %v past its deadline", past)
+	}
+	if len(lines) != 1 || timeoutBudget(t, lines[0]) < 1000 || timeoutBudget(t, lines[0]) > 2000 {
 		t.Fatalf("answered %q", lines)
 	}
 	places, drops := r.k.asked()
@@ -237,6 +254,37 @@ func TestABuildThatWaitedForRoomEndsAtItsDeadline(t *testing.T) {
 		t.Fatalf("placed %v, dropped %v, %d spawned", places, drops, len(r.k.spawns))
 	}
 	r.slotsHeld(0)
+}
+
+// A build's deadline is fixed as its request arrives, so the time its body
+// takes to come is spent from its budget (builder_service.ex's budget, and
+// RunOptions.Deadline): a request whose deadline is 4 s ahead and whose
+// body takes 3 s to arrive, waiting for room the count never gives, is
+// answered timeout about 4 s after it arrived, never 7.
+func TestABuildsDeadlineIsFixedAsItsRequestArrives(t *testing.T) {
+	r := startService(t, nil, nil)
+	full, _ := r.s.o.Count.Ask(context.Background(), int64(answeringBytes()))
+	defer full.Return()
+	body := rustBody("ath_a", 4*time.Second)
+	cn := dial(t, r.addr)
+	arrived := time.Now()
+	cn.send([]byte(fmt.Sprintf("POST %s HTTP/1.1\r\nHost: b\r\n%s: %s\r\nContent-Length: %d\r\n\r\n%s",
+		builderprotocol.BuildRoute, macenvelope.AuthHeader, r.header(body, "n_arrives"), len(body), body[:len(body)/2])))
+	time.Sleep(3 * time.Second) // sleep-ok: a client whose body takes 3 s to arrive
+	cn.send(body[len(body)/2:])
+	_ = cn.c.SetReadDeadline(time.Now().Add(bounded))
+	resp, err := http.ReadResponse(cn.br, nil)
+	if err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("answered %v, %v", resp, err)
+	}
+	c := &client{t: t, c: cn.c, resp: resp, lines: bufio.NewReader(resp.Body)}
+	lines := c.rest()
+	if took := time.Since(arrived); took > 5500*time.Millisecond {
+		t.Errorf("the timeout came %v after the request arrived; its deadline was 4 s after", took)
+	}
+	if len(lines) != 1 || timeoutBudget(t, lines[0]) < 3000 || timeoutBudget(t, lines[0]) > 4000 {
+		t.Fatalf("answered %q", lines)
+	}
 }
 
 // A build whose deadline passed before its room is answered timeout as
