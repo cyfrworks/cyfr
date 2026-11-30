@@ -163,11 +163,10 @@ defmodule Arca.Test.UnitFixtures do
     ship_and_register!(ctx, "r", publisher, name, version, opts)
   end
 
-  defp ship_bytes_key!(key) when is_binary(key), do: ship_bytes_key!(String.to_atom(key))
-  defp ship_bytes_key!(key) when key in @ship_bytes_keys, do: key
-
-  defp ship_bytes_key!(key),
-    do: raise(ArgumentError, "ship_bytes! takes no #{inspect(key)}: #{inspect(@ship_bytes_keys)}")
+  defp ship_bytes_key!(key) do
+    Enum.find(@ship_bytes_keys, &(&1 == key or Atom.to_string(&1) == key)) ||
+      raise ArgumentError, "ship_bytes! takes no #{inspect(key)}: #{inspect(@ship_bytes_keys)}"
+  end
 
   # The unit's files as `{segments, bytes}`: the manifest, a reagent's
   # artifact and WIT folder (a tincture's artifact is its directory

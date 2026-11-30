@@ -932,8 +932,10 @@ defmodule Opus.Provider do
   # stays typed, so the caller is answered in its own class (unavailable
   # or corrupt) and sentence, never as an authority error or a grant to
   # make: the loader's head and lender refusals (`Sanctum.Unauthorized`),
-  # and admission's own reads of the profile rows, the component index
-  # and the component graph (`Prima.Refusal`).
+  # and admission's own reads of the profile rows, the entry index and
+  # the graph of reagents (`Prima.Refusal`). Any read answered as an
+  # outage of what it names, `{:unavailable, subject}`, keeps that class
+  # by its shape, whatever the subject's words.
   defp format_root_result({:error, {:head_unavailable, _profile_id}} = refused), do: refused
   defp format_root_result({:error, {:head_corrupt, _profile_id}} = refused), do: refused
   defp format_root_result({:error, {:lender_unavailable, _target}} = refused), do: refused
@@ -942,9 +944,11 @@ defmodule Opus.Provider do
     do: refused
 
   defp format_root_result({:error, :projection_unavailable} = refused), do: refused
-  defp format_root_result({:error, {:unavailable, "Consent profiles"}} = refused), do: refused
+
+  defp format_root_result({:error, {:unavailable, subject}} = refused) when is_binary(subject),
+    do: refused
+
   defp format_root_result({:error, {:corrupt, {:profile, _id}}} = refused), do: refused
-  defp format_root_result({:error, {:unavailable, "The component graph"}} = refused), do: refused
   defp format_root_result({:error, {:corrupt, {:component_graph, _ref}}} = refused), do: refused
 
   # The chain wraps a ref-grammar refusal (`Prima.ComponentRef`'s crafted

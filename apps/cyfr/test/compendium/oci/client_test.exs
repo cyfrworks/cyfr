@@ -522,7 +522,7 @@ defmodule Compendium.OCI.ClientTest do
         kind: "r",
         source: Compendium.Source.oci(),
         auth_note:
-          "You are pulling anonymously from #{ctx.registry}. Private components will not " <>
+          "You are pulling anonymously from #{ctx.registry}. Private entries will not " <>
             "be accessible. Sync your push tokens on the Registry page."
       }
     end
@@ -826,7 +826,7 @@ defmodule Compendium.OCI.ClientTest do
     end
 
     defp run(ctx, verify \\ nil) do
-      args = %{"action" => "run", "reference" => @run_ref, "input" => %{"a" => 1, "b" => 2}}
+      args = %{"action" => "run", "reference" => @run_ref, "function" => "api#run", "args" => %{}}
       args = if verify, do: Map.put(args, "verify", verify), else: args
       Sanctum.Gate.call_external("execution", Sanctum.TestContext.via(ctx.a, :mcp), args)
     end

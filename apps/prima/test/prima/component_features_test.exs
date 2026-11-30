@@ -256,7 +256,7 @@ defmodule Prima.ComponentFeaturesTest do
     end
 
     test "with no validator installed, it is unavailable" do
-      :persistent_term.erase({ComponentFeatures, :validator})
+      Prima.Test.Env.erase_persistent_term({ComponentFeatures, :validator})
 
       log =
         capture_log(fn ->

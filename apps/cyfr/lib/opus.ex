@@ -353,7 +353,7 @@ defmodule Opus do
   @spec run_child(Authority.t(), String.t(), String.t() | nil, map(), keyword()) ::
           {:ok, map()} | {:error, term()}
   def run_child(%Authority{} = authority, reference, need, input, opts) when is_list(opts) do
-    clock = StepSpans.start(reference, opts)
+    clock = StepSpans.start(reference, input["function"], opts)
 
     try do
       opts = opts |> Keyword.put(:step_spans, clock) |> Charge.identify()

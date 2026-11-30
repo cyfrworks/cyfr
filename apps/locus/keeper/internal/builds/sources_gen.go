@@ -25,7 +25,6 @@ const Template = "[package]\n" +
 	"[dependencies]\n" +
 	"wit-bindgen = { version = \"=0.63.0\", default-features = false, features = [\"macros\", \"realloc\", \"async\", \"std\"] }\n" +
 	"futures = \"0.3.31\"\n" +
-	"serde_json = \"1.0\"\n" +
 	"\n" +
 	"[profile.release]\n" +
 	"opt-level = \"s\"\n" +

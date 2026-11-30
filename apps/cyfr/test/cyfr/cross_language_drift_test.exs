@@ -188,7 +188,6 @@ defmodule Cyfr.CrossLanguageDriftTest do
   end
 
   test "the Go ref constants match Prima.ComponentRef's" do
-    elixir = read!("apps/prima/lib/prima/component_ref.ex")
     go = read!("apps/codex/internal/ref/ref.go")
 
     # The length caps the regex test cannot see: Go's named constants, and
@@ -218,27 +217,25 @@ defmodule Cyfr.CrossLanguageDriftTest do
     refute Prima.ComponentRef.valid_personal_slug?(slug.(personal + 1))
 
     publisher = cap.("publisherSlugMaxLen")
-    assert :ok = Prima.ComponentRef.validate("c:#{host.(publisher)}.widget:1.0.0")
-    assert {:error, _} = Prima.ComponentRef.validate("c:#{host.(publisher + 1)}.widget:1.0.0")
+    assert :ok = Prima.ComponentRef.validate("r:#{host.(publisher)}.widget:1.0.0")
+    assert {:error, _} = Prima.ComponentRef.validate("r:#{host.(publisher + 1)}.widget:1.0.0")
 
     name = cap.("nameMaxLen")
-    assert :ok = Prima.ComponentRef.validate("c:alice.#{slug.(name)}:1.0.0")
-    assert {:error, _} = Prima.ComponentRef.validate("c:alice.#{slug.(name + 1)}:1.0.0")
+    assert :ok = Prima.ComponentRef.validate("r:alice.#{slug.(name)}:1.0.0")
+    assert {:error, _} = Prima.ComponentRef.validate("r:alice.#{slug.(name + 1)}:1.0.0")
 
-    # Derived, not spelled: a literal roster here goes green for a fifth
-    # component kind while checking nothing about it.
-    for type <- Prima.ComponentRef.valid_types() do
-      assert elixir =~ ~s("#{type}"), "type #{type} missing from Elixir roster"
-      assert go =~ ~s("#{type}":), "type #{type} missing from Go roster"
-    end
+    # Derived, not spelled: the CLI's kind letters are Prima's entry kinds,
+    # and the word it shows for each is the one the glossary's reference
+    # sentence gives that letter, so a third kind on either side alone
+    # fails here.
+    [_, words] = Regex.run(~r/var kindWords = map\[string\]string\{(.*?)\}/s, go)
+    go_words = ~r/"([a-z])": "([a-z]+)"/ |> Regex.scan(words, capture: :all_but_first)
 
-    for {short, full} <- [
-          {"c", "catalyst"},
-          {"r", "reagent"},
-          {"f", "formula"},
-          {"t", "tincture"}
-        ] do
-      assert go =~ ~s("#{short}": "#{full}")
+    assert Enum.sort(Enum.map(go_words, &hd/1)) == Enum.sort(Prima.ComponentRef.kinds())
+
+    for [kind, word] <- go_words do
+      assert Prima.Glossary.sentence(:reference) =~ "#{kind}: for a #{word}",
+             "the CLI calls #{kind}: a #{word}, and the glossary does not"
     end
   end
 
@@ -885,8 +882,6 @@ defmodule Cyfr.CrossLanguageDriftTest do
   # line and read none of it, each with what it does with the name. Exact:
   # an entry the scan no longer finds fails as well.
   @named_not_read %{
-    {"json_form.json", "apps/cyfr/test/integration/runtime/support/nested_execution_helper.exs"} =>
-      "its moduledoc names the JSON form the probe's steps answer in",
     {"keeper_protocol.json", "tests/builder-image/memory.py"} =>
       "its docstring names the protocol its keeper client speaks",
     {"locus_builds.json", "apps/cyfr/test/cyfr/stack_shape_test.exs"} =>

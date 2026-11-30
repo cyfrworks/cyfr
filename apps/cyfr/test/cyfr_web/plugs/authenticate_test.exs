@@ -349,9 +349,9 @@ defmodule CyfrWeb.Plugs.AuthenticateTest do
       ctx = conn.assigns[:context]
 
       assert ctx.auth_method == :api_key
-      # Application keys get default scopes: execute, component_read, storage_read
+      # Application keys get default scopes: execute, entry_read, storage_read
       assert ctx.permissions ==
-               MapSet.new([:execute, :component_read, :storage_read])
+               MapSet.new([:execute, :entry_read, :storage_read])
     end
 
     test "returns 401 for invalid API key", %{conn: conn} do

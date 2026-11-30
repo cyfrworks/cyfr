@@ -11,7 +11,8 @@ unless Code.ensure_loaded?(Cyfr.Test.NestedExecution) do
     Its two functions (`wit/nested-probe.wit`): `api#echo` answers its
     `input`, a JSON text, calling nothing (`echo/1`); `api#steps` runs its
     steps in order (`steps/1`) and answers one result for each in its JSON
-    form (`tests/fixtures/json_form.json`): `{"ok": null}` for a step that
+    form, each case a member named for it and an absent value null:
+    `{"ok": null}` for a step that
     answers nothing, `{"ok": text}` for a call's answer, the JSON text of
     what CYFR answered (a child's result in its JSON form, its `err` case
     included, or a tool's result), and `{"err": error}` for CYFR's error
