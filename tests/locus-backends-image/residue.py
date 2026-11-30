@@ -36,7 +36,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from harness import (  # noqa: E402
-    HOME_ROOT, KEPT_FIRST, KEPT_LAST, KEPT_ROOT, POOL_FIRST, PROBE, RELEASE, RELEASE_BIN, ROLE,
+    HOME_ROOT, KEPT_FIRST, KEPT_LAST, KEPT_ROOT, LIVE, POOL_FIRST, PROBE, RELEASE, RELEASE_BIN, ROLE,
     RUN_DIR, Stack, build_canary, eventually, expect, owner_of, probe, require_docker, run,
 )
 import imagesuite  # noqa: E402
@@ -81,13 +81,16 @@ def ipc_namespace(stack, pid):
 def namespace_holders(stack, namespace):
     """Every process of the container whose IPC namespace is `namespace` or that holds a descriptor of it, read by
     the observer; a namespace no process holds is freed by the kernel with every object in it."""
-    script = f"""
+    script = f"""{LIVE}
       for d in /proc/[0-9]*; do
+        ls "$d/fd" > /dev/null 2>&1 || {{ live "$d" && exit 1; continue; }}
         for l in "$d/ns/ipc" "$d"/fd/*; do
-          [ "$(readlink "$l" 2>/dev/null)" = '{namespace}' ] && echo "${{d#/proc/}}"
+          [ -L "$l" ] || continue
+          if t=$(readlink "$l" 2>/dev/null); then [ "$t" = '{namespace}' ] && echo "${{d#/proc/}}"
+          elif [ -L "$l" ] && live "$d"; then exit 1; fi
         done
-      done | sort -u"""
-    return read_output(stack.observe(script), f"the holders of {namespace}").split()
+      done; true"""
+    return sorted(set(read_output(stack.observe(script), f"the holders of {namespace}").split()))
 
 
 def sync_probe(c, owner):

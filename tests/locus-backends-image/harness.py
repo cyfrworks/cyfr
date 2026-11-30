@@ -995,6 +995,12 @@ def require_docker():
                  "writable-cgroups=true, which bounds every backend, needs Docker Engine 28 or later on cgroup v2")
 
 
+# A shell function for a scan of /proc: whether the process at the path ($1, /proc/<pid>) is still there and no zombie.
+# A scan drops an entry it could not read only when it is not: one gone between the listing and its read, or a
+# zombie, whose namespaces and descriptors are already released. A live entry that does not read fails the scan.
+LIVE = """live() { s=$(sed 's/.*) //;s/ .*//' "$1/stat" 2>/dev/null); [ "$s" != Z ] && [ -e "$1" ]; }"""
+
+
 class Stack(imagesuite.Stack):
     def __init__(self, project, image, canary_dir=None, guard_tools_dir=None, names=False, devices=False):
         super().__init__(project)
@@ -1264,8 +1270,10 @@ class Stack(imagesuite.Stack):
         """The container's entry (processes) for the process of the space `who` (a probe's whoami) whose command line
         is `cmd`, the probe's own by default, or None: a space numbers its processes apart, so the container finds
         the space by its pid namespace, which the observer reads."""
-        script = (f"for d in /proc/[0-9]*; do [ \"$(readlink $d/ns/pid 2>/dev/null)\" = '{who['pidns']}' ] && "
-                  f"[ \"$(tr '\\0' ' ' < $d/cmdline 2>/dev/null | sed 's/ $//')\" = '{cmd}' ] && echo ${{d#/proc/}}; done; true")
+        script = (f"{LIVE}\nfor d in /proc/[0-9]*; do "
+                  f"if n=$(readlink \"$d/ns/pid\" 2>/dev/null) && c=$(tr '\\0' ' ' 2>/dev/null < \"$d/cmdline\"); then "
+                  f"[ \"$n\" = '{who['pidns']}' ] && [ \"${{c% }}\" = '{cmd}' ] && echo ${{d#/proc/}}; "
+                  f"elif live \"$d\"; then exit 1; fi; done; true")
         found = listing(run("docker", "exec", "--privileged", "-u", "0", target or self.container, "sh", "-c", script,
                             check=False), "the scan for the space's pid namespace").split()
         procs = {p["pid"]: p for p in self.processes(target)}

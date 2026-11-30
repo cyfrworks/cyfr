@@ -35,6 +35,8 @@ import e2e  # noqa: E402
 import egress  # noqa: E402
 import harness  # noqa: E402
 import isolation  # noqa: E402
+import residue  # noqa: E402
+import vm  # noqa: E402
 import imagesuite  # noqa: E402
 
 CONTAINER = "cyfr-locus-1"
@@ -136,6 +138,59 @@ class Outside(Stub):
     def test_the_process_the_scan_found_is_the_control(self):
         found = self.observed(subprocess.CompletedProcess([], 0, "4242\n", "")).outside({"pidns": "pid:[4026531836]"})
         self.assertEqual(found["pid"], 4242)
+
+
+class Scans(unittest.TestCase):
+    """The scans of /proc that declare an absence: an entry gone or a zombie is dropped, a live one that does not
+    read fails the scan. Each scan's own script runs here by sh over this machine's /proc, with one command failing."""
+
+    def shell(self, failing):
+        return lambda script: subprocess.run(["sh", "-c", f"{failing}() {{ return 1; }}\n{script}"], capture_output=True,
+                                             text=True)
+
+    def live(self, path):
+        return subprocess.run(["sh", "-c", f'{harness.LIVE}\nlive "$1"', "sh", path]).returncode == 0
+
+    def test_a_live_process_is_live_and_one_gone_or_a_zombie_is_not(self):
+        self.assertTrue(self.live(f"/proc/{os.getpid()}"))
+        zombie = subprocess.Popen(["true"])
+        self.addCleanup(zombie.wait)
+        harness.eventually(lambda: open(f"/proc/{zombie.pid}/stat").read().rsplit(") ", 1)[1].startswith("Z"),
+                           "the child to end unreaped", timeout_s=10)
+        self.assertFalse(self.live(f"/proc/{zombie.pid}"))
+        zombie.wait()
+        self.assertFalse(self.live(f"/proc/{zombie.pid}"))
+
+    def test_a_live_process_whose_namespace_does_not_read_fails_the_space_scan(self):
+        observed = harness.Stack.__new__(harness.Stack)
+        observed.container = CONTAINER
+        scan = self.shell("readlink")
+        with mock.patch.object(harness, "run", lambda *args, **_kw: scan(args[-1])), \
+                self.assertRaises(SystemExit) as failed:
+            observed.outside({"pidns": "pid:[4026531836]"})
+        self.assertIn("the scan for the space's pid namespace", str(failed.exception.code))
+
+    def test_a_live_descriptor_that_does_not_read_fails_the_holders_scan(self):
+        with self.assertRaises(SystemExit) as failed:
+            residue.namespace_holders(mock.Mock(observe=self.shell("readlink")), "ipc:[4026531839]")
+        self.assertIn("the holders of ipc:[4026531839]", str(failed.exception.code))
+
+    def test_a_live_status_that_does_not_read_fails_the_machine_scan(self):
+        scan = self.shell("awk")
+        with mock.patch.object(vm, "run", lambda *args, **_kw: scan(args[-1])), self.assertRaises(SystemExit) as failed:
+            vm.processes(CONTAINER)
+        self.assertIn(f"the processes of {CONTAINER}", str(failed.exception.code))
+
+    def test_every_scan_reads_this_machines_own_processes(self):
+        # The control: with nothing failing, each scan reads this machine's /proc where it can, its own process found.
+        own = subprocess.run(["sh", "-c", 'readlink /proc/$$/ns/ipc'], capture_output=True, text=True).stdout.strip()
+        scan = residue.namespace_holders(mock.Mock(observe=lambda script: subprocess.run(
+            ["sh", "-c", script.replace("/proc/[0-9]*", f"/proc/{os.getpid()}")], capture_output=True, text=True)), own)
+        self.assertEqual(scan, [str(os.getpid())])
+        listed = mock.patch.object(vm, "run", lambda *args, **_kw: subprocess.run(
+            ["sh", "-c", args[-1].replace("/proc/[0-9]*", f"/proc/{os.getpid()}")], capture_output=True, text=True))
+        with listed:
+            self.assertEqual([pid for pid, *_ in vm.processes(CONTAINER)], [str(os.getpid())])
 
 
 class GuardReads(unittest.TestCase):

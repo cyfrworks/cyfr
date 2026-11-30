@@ -340,9 +340,11 @@ def booted(code, report, stderr, what):
 def processes(container):
     """The container's processes, as (pid, uid, comm, cmdline)."""
     out = read_output(run("docker", "exec", container, "sh", "-c",
-                          "for d in /proc/[0-9]*; do [ -r $d/status ] || continue; "
-                          "printf '%s\\t%s\\t%s\\t%s\\n' \"${d#/proc/}\" \"$(awk '/^Uid:/ {print $2}' $d/status)\" "
-                          "\"$(cat $d/comm)\" \"$(tr '\\0' ' ' < $d/cmdline)\"; done", check=False),
+                          "for d in /proc/[0-9]*; do "
+                          "if u=$(awk '/^Uid:/ {print $2}' \"$d/status\" 2>/dev/null) && m=$(cat \"$d/comm\" 2>/dev/null) "
+                          "&& c=$(tr '\\0' ' ' 2>/dev/null < \"$d/cmdline\"); then "
+                          "printf '%s\\t%s\\t%s\\t%s\\n' \"${d#/proc/}\" \"$u\" \"$m\" \"$c\"; "
+                          "elif [ -e \"$d\" ]; then exit 1; fi; done", check=False),
                       f"the processes of {container}")
     return [tuple(line.split("\t", 3)) for line in out.splitlines() if line.count("\t") == 3]
 
