@@ -5,7 +5,7 @@
 # Check that the shipped canvas's dist/ is its sources' build:
 #   scripts/check-seed-canvas.sh [--write]
 #
-# Each version under seed/components/tinctures/local/canvas is built as
+# Each version under seed/entries/local/t/canvas is built as
 # Locus's builder builds a tincture, by the builder's own build script and
 # notices script, the files both builders read
 # (apps/locus/keeper/internal/builds/scripts): the version's
@@ -84,7 +84,7 @@ for name in $toolchain_env; do
 done
 
 versions=()
-for vdir in seed/components/tinctures/local/canvas/*/; do
+for vdir in seed/entries/local/t/canvas/*/; do
   [ -f "$vdir/package.json" ] && versions+=("${vdir%/}")
 done
 if [ "${#versions[@]}" -eq 0 ]; then
