@@ -866,8 +866,12 @@ defmodule Cyfr.Test.ScriptedWorker do
     end
   end
 
+  # A runner's close always names its uncertain posts: a scripted one has
+  # none unless `fields` names them.
   defp outcome(runner, status, fields) do
-    Map.merge(fields, %{
+    %{"uncertain" => []}
+    |> Map.merge(fields)
+    |> Map.merge(%{
       "execution_id" => runner.assignment.execution_id,
       "attempt" => runner.assignment.attempt,
       "fence" => runner.assignment.fence,

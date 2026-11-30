@@ -40,7 +40,8 @@ fn a_reagent_runs_from_assign_to_complete() {
     assert_eq!(
         complete.args,
         json!({"outcome": {"attempt": job.attempt, "execution_id": job.execution_id, "fence": 2,
-                           "output": {"a": 1, "b": [2, 3]}, "status": "completed"}})
+                           "output": {"a": 1, "b": [2, 3]}, "status": "completed",
+                           "uncertain": []}})
     );
     // Every call presents the runner and the boot its environment names.
     assert_eq!(complete.attempt, job.attempt);
@@ -696,7 +697,7 @@ fn a_guests_output_past_the_room_its_close_carries_fails_its_attempt_in_its_sent
                                   "arg": {"tool": "compendium", "action": "search", "args": {}}}]});
     let run = |bytes: usize| {
         let job = Job::new("formula", probe, &steps.to_string())
-            .bound(json!({"max_concurrent_tasks": 1, "batch_timeout": "30s"}));
+            .bound(json!({"max_concurrent_tasks": 1}));
         let mut service = Service::start();
         service.assign(
             &job,
@@ -738,7 +739,7 @@ fn a_guests_output_past_the_room_its_close_carries_fails_its_attempt_in_its_sent
     assert_eq!(
         service.calls_of("fail")[0].args["outcome"],
         json!({"attempt": job.attempt, "execution_id": job.execution_id, "fence": 2,
-               "abandoned": false, "status": "failed",
+               "abandoned": false, "status": "failed", "uncertain": [],
                "error": "Component returned output too large to record: its close is past the \
                          1048576 bytes a host call carries, about 768 KiB of JSON"})
     );

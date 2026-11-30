@@ -8,6 +8,7 @@ package runtime
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -308,7 +309,10 @@ func (p *poolRig) waiting(execution string) bool {
 	return false
 }
 
-func TestWithEveryUidHeldTheOldestKeptRunnerGivesWayToAnotherAthanorsStartServedBeforeTheFloorIsRefilled(t *testing.T) {
+// With every uid held by kept runners no warm runner stands and none gives way
+// for one: a new athanor's start takes the oldest kept runner's uid, waits for
+// its retirement and its own spawn, and no floor follows.
+func TestWithEveryUidHeldByKeptRunnersANewAthanorsStartTakesTheOldestKeptRunnersUidAndNoneGivesWayForTheFloor(t *testing.T) {
 	k := newPoolKeeper(t)
 	k.uids = 3
 	var clock atomic.Int64
@@ -322,12 +326,14 @@ func TestWithEveryUidHeldTheOldestKeptRunnerGivesWayToAnotherAthanorsStartServed
 	var label any
 	var c *Handle
 	k.neverRetired(a.ID(), func() {
-		// The floor's runner taken, the refill finds every uid held: ath_a's,
-		// the oldest kept, gives way.
+		// The floor's runner taken, every uid is held: no kept runner gives
+		// way for the floor.
 		c = p.take("ath_c", "exec_c")
-		p.waitUntil("ath_a's release", func() bool { return slicesEqual(k.released(), []string{a.ID() + " 0"}) })
-		// ath_d's start waits for its uid, ahead of the refill.
+		p.waitCounts("fresh 0 idle 2 busy 1 tainted 0")
+		equal(t, "the releases and spawns once the floor's runner is taken", []any{k.released(), len(k.spawned())}, []any{[]string(nil), 3})
+		// ath_d's start takes ath_a's uid, the oldest kept, and waits for it.
 		label = p.ask("ath_d", "exec_d", soon())
+		p.waitUntil("ath_a's release", func() bool { return slicesEqual(k.released(), []string{a.ID() + " 0"}) })
 		p.waitUntil("ath_d's wait", func() bool { return p.waiting("exec_d") })
 		equal(t, "the spawns and ath_b's state", []any{len(k.spawned()), p.state(b)}, []any{3, "idle"})
 	})
@@ -336,16 +342,17 @@ func TestWithEveryUidHeldTheOldestKeptRunnerGivesWayToAnotherAthanorsStartServed
 		t.Fatalf("ath_d's start got %v (%v)", d, err)
 	}
 	p.left(a)
-	p.left(b)
-	p.waitCounts("fresh 1 idle 0 busy 2 tainted 0")
-	equal(t, "the releases", k.released(), []string{a.ID() + " 0", b.ID() + " 0"})
-	p.fresh()
-	equal(t, "the spawns", len(k.spawned()), 5)
+	p.spawnOf(d)
+	p.waitCounts("fresh 0 idle 1 busy 2 tainted 0")
+	equal(t, "the releases, ath_b's state, the spawns", []any{k.released(), p.state(b), len(k.spawned())},
+		[]any{[]string{a.ID() + " 0"}, "idle", 4})
 }
 
 func slicesEqual(a, b []string) bool { return strings.Join(a, "\n") == strings.Join(b, "\n") }
 
-func TestARefillReleasesOnlyTheUidsItIsShort(t *testing.T) {
+// The floor's refill takes only a free uid: with every uid held it releases no
+// kept runner, and the floor stands again once a uid frees.
+func TestTheFloorsRefillTakesOnlyAFreeUidAndStandsAgainWhenOneFrees(t *testing.T) {
 	k := newPoolKeeper(t)
 	k.uids = 4
 	var clock atomic.Int64
@@ -353,39 +360,45 @@ func TestARefillReleasesOnlyTheUidsItIsShort(t *testing.T) {
 	kept := p.kept(&clock, "ath_a", "ath_b", "ath_c")
 	a, b, c := kept[0], kept[1], kept[2]
 	p.waitCounts("fresh 1 idle 3 busy 0 tainted 0")
-	k.neverRetired(a.ID(), func() {
-		p.take("ath_d", "exec_d")
-		p.waitUntil("ath_a's release", func() bool { return len(k.released()) == 1 })
-		// ath_b takes its own before ath_a's is gone: ath_a's going covers the
-		// uid the refill is short, so ath_c's stays kept.
-		if again := p.take("ath_b", "exec_b2"); again != b {
-			t.Fatal("ath_b's take got another runner")
-		}
-		equal(t, "the states and releases", []any{p.state(a), p.state(c), k.released()},
-			[]any{"retiring", "idle", []string{a.ID() + " 0"}})
-	})
+	// The floor's runner attached, its spawn has reached the keeper.
+	p.fresh()
+	p.take("ath_d", "exec_d")
+	p.waitCounts("fresh 0 idle 3 busy 1 tainted 0")
+	equal(t, "the states, releases and spawns", []any{p.state(a), p.state(b), p.state(c), k.released(), len(k.spawned())},
+		[]any{"idle", "idle", "idle", []string(nil), 4})
+	// ath_a's runner past its idle time frees its uid: the floor stands on it.
+	clock.Store(int64(16 * time.Minute / time.Millisecond))
+	p.idleDue(a)
 	p.left(a)
-	p.waitCounts("fresh 1 idle 1 busy 2 tainted 0")
-	equal(t, "ath_c's state and the releases", []any{p.state(c), k.released()}, []any{"idle", []string{a.ID() + " 0"}})
+	p.fresh()
+	p.waitCounts("fresh 1 idle 2 busy 1 tainted 0")
+	equal(t, "the releases and spawns", []any{k.released(), len(k.spawned())}, []any{[]string{a.ID() + " 0"}, 5})
 }
 
-func TestTheFloorComesBeforeAKeptRunnerWithEveryUidAtWork(t *testing.T) {
+func TestWithEveryUidAtWorkARunnerThatEndsCleanlyIsKeptForItsAthanorAndNoFloorTakesItsUid(t *testing.T) {
 	k := newPoolKeeper(t)
 	k.uids = 3
 	p := startPool(t, k)
 	first := p.take("ath_1", "exec_1")
-	p.take("ath_2", "exec_2")
-	p.take("ath_3", "exec_3")
+	second := p.take("ath_2", "exec_2")
+	third := p.take("ath_3", "exec_3")
 	p.waitCounts("fresh 0 idle 0 busy 3 tainted 0")
-	// One ends cleanly: kept, it is the only runner that can give way, and a
-	// fresh one stands again.
+	// One ends cleanly: kept for its athanor, which takes it back; no fresh
+	// runner is made on its uid.
 	p.complete(first, "exec_1", true)
-	p.left(first)
-	p.waitCounts("fresh 1 idle 0 busy 2 tainted 0")
-	equal(t, "the releases", k.released(), []string{first.ID() + " 0"})
+	p.waitCounts("fresh 0 idle 1 busy 2 tainted 0")
+	if again := p.take("ath_1", "exec_1b"); again != first {
+		t.Fatalf("ath_1's next take got %v, not its kept runner %v", again, first)
+	}
+	// Taken busy, a runner may still be placing: its spawn is awaited.
+	p.spawnOf(second)
+	p.spawnOf(third)
+	equal(t, "the releases and spawns", []any{k.released(), len(k.spawned())}, []any{[]string(nil), 3})
 }
 
-func TestTheFloorComesBeforeAKeptRunnerAnOlderKeptRunnerGivesWayAndTheOneJustKeptStays(t *testing.T) {
+// A new athanor's start takes the oldest kept runner's uid and no other: a
+// runner kept while it waits stays kept, and so does every other.
+func TestANewAthanorsStartTakesOnlyTheOldestKeptRunnersUidAndARunnerKeptMeanwhileStays(t *testing.T) {
 	k := newPoolKeeper(t)
 	k.uids = 4
 	var clock atomic.Int64
@@ -394,27 +407,26 @@ func TestTheFloorComesBeforeAKeptRunnerAnOlderKeptRunnerGivesWayAndTheOneJustKep
 	x, y := kept[0], kept[1]
 	b := p.take("ath_b", "exec_b")
 	p.waitCounts("fresh 1 idle 2 busy 1 tainted 0")
+	p.take("ath_d", "exec_d")
+	p.waitCounts("fresh 0 idle 2 busy 2 tainted 0")
 	var label any
 	k.neverRetired(x.ID(), func() {
-		p.take("ath_d", "exec_d")
-		p.waitUntil("ath_x's release", func() bool { return len(k.released()) == 1 })
 		label = p.ask("ath_e", "exec_e", soon())
+		p.waitUntil("ath_x's release", func() bool { return len(k.released()) == 1 })
 		p.waitUntil("ath_e's wait", func() bool { return p.waiting("exec_e") })
-		// ath_b's runner ends cleanly and is kept: the floor comes first, and
-		// ath_y's, the older, gives way.
+		// ath_b's runner ends cleanly and is kept: no floor takes a uid,
+		// and ath_y's stays kept.
 		clock.Store(3)
 		p.complete(b, "exec_b", true)
-		p.waitUntil("ath_y's release", func() bool {
-			return slicesEqual(k.released(), []string{x.ID() + " 0", y.ID() + " 0"})
-		})
-		equal(t, "ath_b's state", p.state(b), "idle")
+		p.waitUntil("ath_b's runner kept", func() bool { return p.state(b) == "idle" })
+		equal(t, "the releases and ath_y's state", []any{k.released(), p.state(y)}, []any{[]string{x.ID() + " 0"}, "idle"})
 	})
 	if _, err := p.answer(label); err != nil {
 		t.Fatalf("ath_e's start answered %v", err)
 	}
-	p.left(y)
-	p.waitCounts("fresh 1 idle 1 busy 2 tainted 0")
-	equal(t, "ath_b's state", p.state(b), "idle")
+	p.left(x)
+	p.waitCounts("fresh 0 idle 2 busy 2 tainted 0")
+	equal(t, "the states of ath_b's and ath_y's runners", []any{p.state(b), p.state(y)}, []any{"idle", "idle"})
 }
 
 func TestAStartWithdrawnOrPastItsDeadlineWhileItWaitsForAUidLeavesNothingOfIt(t *testing.T) {
@@ -425,9 +437,11 @@ func TestAStartWithdrawnOrPastItsDeadlineWhileItWaitsForAUidLeavesNothingOfIt(t 
 	kept := p.kept(&clock, "ath_a", "ath_b")
 	a, b := kept[0], kept[1]
 	k.neverRetired(a.ID(), func() {
+		// The floor's runner taken, ath_d's start takes ath_a's uid, the
+		// oldest kept, and waits for it.
 		p.take("ath_c", "exec_c")
-		p.waitUntil("ath_a's release", func() bool { return len(k.released()) == 1 })
 		killed := p.ask("ath_d", "exec_d", soon())
+		p.waitUntil("ath_a's release", func() bool { return len(k.released()) == 1 })
 		p.waitUntil("ath_d's wait", func() bool { return p.waiting("exec_d") })
 		p.pool.Withdraw("exec_d")
 		if _, err := p.answer(killed); !errors.Is(err, ErrWithdrawn) {
@@ -645,11 +659,11 @@ func TestASecondTakeWaitingForAUidLeavesTheFirstsWaitAndBothAreAnswered(t *testi
 	a := p.idle("ath_a", "exec_a")
 	p.fresh()
 	k.neverRetired(a.ID(), func() {
-		// The floor's runner taken, every uid held: ath_a's kept runner goes
-		// for the refill, and is held being ended.
+		// The floor's runner taken, every uid held: the first take has
+		// ath_a's kept runner give way for its uid, held being ended.
 		p.take("ath_b", "exec_b")
-		p.waitUntil("ath_a's release", func() bool { return slicesEqual(k.released(), []string{a.ID() + " 0"}) })
 		first := p.ask("ath_c", "exec_c", time.Now().Add(time.Second))
+		p.waitUntil("ath_a's release", func() bool { return slicesEqual(k.released(), []string{a.ID() + " 0"}) })
 		p.waitUntil("the first take's wait", func() bool { return p.waiting("exec_c") })
 		second := p.ask("ath_d", "exec_d", time.Now().Add(time.Second))
 		h, err := p.answer(second)
@@ -659,4 +673,28 @@ func TestASecondTakeWaitingForAUidLeavesTheFirstsWaitAndBothAreAnswered(t *testi
 		}
 		_, _ = p.answer(first)
 	})
+}
+
+// As many athanors as the pool has uids, each running again and again, keep
+// their own runners: the warm floor's refill takes no kept runner's uid, so a
+// runner is spawned once for each athanor and never again.
+func TestAsManyAthanorsAsUidsEachRunningAgainKeepTheirRunnersAndNoneIsSpawnedAgain(t *testing.T) {
+	k := newPoolKeeper(t)
+	k.uids = 4
+	p := startPool(t, k)
+	athanors := []string{"ath_1", "ath_2", "ath_3", "ath_4"}
+	own := map[string]*Handle{}
+	for round := range 6 {
+		for _, athanor := range athanors {
+			execution := fmt.Sprintf("exec_%s_%d", athanor, round)
+			h := p.take(athanor, execution)
+			if before, ok := own[athanor]; ok && h != before {
+				t.Errorf("round %d: %s's take got another runner than its own", round, athanor)
+			}
+			own[athanor] = h
+			p.complete(h, execution, true)
+			_ = p.pool.Status()
+		}
+	}
+	equal(t, "the spawns asked for 4 athanors running 6 times each on 4 uids", len(k.spawned()), 4)
 }

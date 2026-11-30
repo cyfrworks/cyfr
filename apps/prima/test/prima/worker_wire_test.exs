@@ -230,6 +230,34 @@ defmodule Prima.WorkerWireTest do
       end
     end
 
+    test "every text read as a base URL is dialed at the host and port written in it" do
+      texts = for %{"text" => text} <- @worker["base_urls"] ++ @worker["host_urls"], do: text
+
+      for text <- texts, {:ok, base} <- [WorkerWire.base_url(text)] do
+        [scheme, authority] = String.split(base, "://", parts: 2)
+
+        {host, port} =
+          case String.replace_prefix(authority, "@", "") do
+            "[" <> bracketed ->
+              bracketed |> String.split("]", parts: 2) |> List.to_tuple()
+
+            name ->
+              case String.split(name, ":", parts: 2) do
+                [host] -> {host, ""}
+                [host, digits] -> {host, ":" <> digits}
+              end
+          end
+
+        port =
+          case port do
+            "" -> URI.default_port(String.downcase(scheme))
+            ":" <> digits -> String.to_integer(digits)
+          end
+
+        assert %URI{host: ^host, port: ^port} = URI.parse(text), inspect(text)
+      end
+    end
+
     test "every address CYFR is called at reads as its base, or is none: no bracketed host" do
       assert length(@worker["host_urls"]) >= 10
 

@@ -679,7 +679,14 @@ defmodule Opus.RecordTest do
       assert Enum.sort(Arca.Execution.start_fields()) ==
                Enum.sort(
                  Arca.Execution.fields() --
-                   [:completed_at, :duration_ms, :error_message, :error_class, :output]
+                   [
+                     :completed_at,
+                     :duration_ms,
+                     :error_message,
+                     :error_class,
+                     :output,
+                     :uncertain_posts
+                   ]
                )
     end
   end

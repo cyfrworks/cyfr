@@ -146,6 +146,36 @@ defmodule Prima.HostAPITest do
       assert @vectors["window_ms"] == WorkerAuth.window_ms()
     end
 
+    test "a close's uncertain posts name the vector's operations, and read whole or not at all" do
+      assert @vectors["uncertain_ops"] == HostAPI.uncertain_ops()
+
+      for %{"callback" => op, "body" => body} <- @vectors["calls"], op in ["complete", "fail"] do
+        %{"args" => %{"outcome" => %{"uncertain" => posts}}} = Jason.decode!(body)
+
+        assert HostAPI.read_uncertain(posts) ==
+                 {:ok, Enum.map(posts, &%{op: &1["op"], key: &1["key"]})},
+               op
+      end
+
+      post = %{"op" => "storage", "key" => "n_storage"}
+
+      for refused <- [
+            %{"posts" => [post]},
+            [Map.put(post, "op", "complete")],
+            [Map.put(post, "op", "take_rate")],
+            [Map.put(post, "op", "attached_fetch")],
+            [Map.put(post, "op", "report_events")],
+            [Map.put(post, "key", "")],
+            [Map.put(post, "key", String.duplicate("k", 129))],
+            [Map.put(post, "key", "n=storage")],
+            [Map.put(post, "at", 1)],
+            [Map.delete(post, "key")],
+            [post, "storage"]
+          ] do
+        assert HostAPI.read_uncertain(refused) == :error, inspect(refused)
+      end
+    end
+
     test "hold one call of every runner callback, each reproducing and verifying" do
       callbacks = Enum.map(@vectors["calls"], & &1["callback"])
 

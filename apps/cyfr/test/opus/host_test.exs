@@ -47,6 +47,17 @@ defmodule Opus.HostTest do
   @external_resource @vectors_path
   @vectors @vectors_path |> File.read!() |> Jason.decode!()
 
+  # The columns a terminal write sets (`Arca.Schemas.Execution.complete_changeset/2`).
+  @terminal_columns [
+    :status,
+    :completed_at,
+    :duration_ms,
+    :error_message,
+    :error_class,
+    :output,
+    :uncertain_posts
+  ]
+
   setup tags do
     Cyfr.Test.Sandbox.setup!(tags)
     :ok
@@ -403,6 +414,106 @@ defmodule Opus.HostTest do
     end
 
     @tag :capture_log
+    test "a complete or a fail without its uncertain posts closes nothing" do
+      fixture = AttemptFixtures.attached!(ctx: Sanctum.TestContext.local(:api))
+
+      for {op, status, fields} <- [
+            {"complete", "completed", %{"output" => "done"}},
+            {"fail", "failed", %{"error" => "boom", "abandoned" => false}}
+          ] do
+        outcome = fixture |> AttemptFixtures.outcome(status, fields) |> Map.delete("uncertain")
+        answer = AttemptFixtures.call(fixture, op, %{"outcome" => outcome})
+        stored = row(fixture)
+
+        assert {answer, stored.status, stored.uncertain_posts} ==
+                 {%{"v" => 3, "error" => "lost"}, "running", nil},
+               op
+      end
+
+      assert Process.alive?(fixture.pid)
+    end
+
+    @tag :capture_log
+    test "an outcome whose uncertain posts do not read closes nothing" do
+      fixture = AttemptFixtures.attached!(ctx: Sanctum.TestContext.local(:api))
+      post = %{"op" => "storage", "key" => "n_storage"}
+
+      for uncertain <- [
+            nil,
+            %{"posts" => [post]},
+            [Map.put(post, "op", "complete")],
+            [Map.put(post, "op", "take_rate")],
+            [Map.put(post, "key", "n storage")],
+            [Map.put(post, "key", String.duplicate("k", 129))],
+            [Map.put(post, "at", 1)],
+            [post, "storage"]
+          ] do
+        outcome = AttemptFixtures.outcome(fixture, "completed", %{"uncertain" => uncertain})
+
+        assert %{"error" => "lost"} =
+                 AttemptFixtures.call(fixture, "complete", %{"outcome" => outcome}),
+               inspect(uncertain)
+      end
+
+      assert row(fixture).status == "running"
+      assert Process.alive?(fixture.pid)
+    end
+
+    test "the owner's record reads back the posts a close recorded, none as none and NULL as nil" do
+      ctx = Sanctum.TestContext.local(:api)
+      post = %{"op" => "storage", "key" => "n_storage"}
+
+      read =
+        for uncertain <- [[post], []] do
+          fixture = AttemptFixtures.attached!(ctx: ctx)
+
+          wire =
+            AttemptFixtures.outcome(fixture, "completed", %{
+              "output" => "done",
+              "uncertain" => uncertain
+            })
+
+          assert %{"ok" => "done"} =
+                   AttemptFixtures.call(fixture, "complete", %{"outcome" => wire})
+
+          {:ok, record} = Opus.Record.get(ctx, fixture.execution_id)
+          {record.status, record.uncertain_posts}
+        end
+
+      # A row no close has ended keeps SQL NULL.
+      open = AttemptFixtures.attached!(ctx: ctx)
+      {:ok, running} = Opus.Record.get(ctx, open.execution_id)
+
+      assert read ++ [{running.status, running.uncertain_posts}] == [
+               {:completed, [%{op: "storage", key: "n_storage"}]},
+               {:completed, []},
+               {:running, nil}
+             ]
+    end
+
+    @tag :capture_log
+    test "a close that raises before its terminal write fails the row with the posts it named" do
+      ctx = Sanctum.TestContext.local(:api)
+      fixture = AttemptFixtures.attached!(ctx: ctx)
+      post = %{"op" => "storage", "key" => "n_storage"}
+
+      wire =
+        AttemptFixtures.outcome(fixture, "completed", %{"output" => "done", "uncertain" => [post]})
+
+      # The node's limits gone, the completion raises before it writes:
+      # the fallback's failure is the row's terminal write.
+      :sys.replace_state(fixture.pid, fn state ->
+        %{state | close: %{state.close | limits: nil}}
+      end)
+
+      answer = AttemptFixtures.call(fixture, "complete", %{"outcome" => wire})
+      stored = Arca.Execution.get_tenant(Sanctum.Context.actor(ctx), fixture.execution_id)
+
+      assert {answer["error"], stored.status, stored.uncertain_posts} ==
+               {"failed", "failed", Jason.encode!([post])}
+    end
+
+    @tag :capture_log
     test "an outcome naming another attempt closes nothing" do
       fixture = AttemptFixtures.attached!(ctx: Sanctum.TestContext.local(:api))
       outcome = %{AttemptFixtures.outcome(fixture, "completed", %{}) | "fence" => 7}
@@ -518,7 +629,7 @@ defmodule Opus.HostTest do
 
   describe "rates and tokens" do
     test "take_rate counts the node's consented rate, only under its own bucket" do
-      limits = %{Prima.Limits.defaults(:catalyst) | rate_limit: %{requests: 1, window: "1m"}}
+      limits = %{Prima.Limits.defaults() | rate_limit: %{requests: 1, window: "1m"}}
       fixture = AttemptFixtures.attached!(ctx: Sanctum.TestContext.local(:api), limits: limits)
       bucket = "http:" <> fixture.component_ref
 
@@ -1295,6 +1406,16 @@ defmodule Opus.HostTest do
         end
 
         assert expected(op) == answer_name(answer), op
+
+        # A close writes its terminal row whole, the posts its outcome
+        # names uncertain with it, read as the row's owner reads it.
+        if op in ["complete", "fail"] do
+          stored =
+            Arca.Execution.get_tenant(Sanctum.Context.actor(fixture.ctx), fixture.execution_id)
+
+          assert Map.take(stored, @terminal_columns) == terminal_row(op, args["outcome"], stored),
+                 op
+        end
       end
     end
 
@@ -1705,6 +1826,42 @@ defmodule Opus.HostTest do
   # A live attempt for the vector of `op`: attached, and holding what the
   # vector's answer needs where that is cheap to hold (its vault field, a
   # rate of one request).
+  # The terminal row a vector's close writes: what varies is the time it
+  # closed at, and its duration is that time less the row's start.
+  defp terminal_row(op, outcome, stored) do
+    ended = %{
+      completed_at: stored.completed_at,
+      duration_ms: DateTime.diff(stored.completed_at, stored.started_at, :millisecond),
+      uncertain_posts: Jason.encode!(outcome["uncertain"])
+    }
+
+    case op do
+      "complete" ->
+        encoded = Prima.Json.safe_encode(outcome["output"])
+
+        Map.merge(ended, %{
+          status: "completed",
+          error_message: nil,
+          error_class: nil,
+          output:
+            Jason.encode!(%{
+              "envelope" => "v1",
+              "output_hash" => Prima.Digest.sha256(encoded),
+              "bytes" => byte_size(encoded),
+              "usage" => nil
+            })
+        })
+
+      "fail" ->
+        Map.merge(ended, %{
+          status: "failed",
+          error_message: outcome["error"],
+          error_class: "internal",
+          output: nil
+        })
+    end
+  end
+
   defp vector_fixture("attach") do
     AttemptFixtures.attached!(
       ctx: Sanctum.TestContext.local(:api),
@@ -1714,7 +1871,7 @@ defmodule Opus.HostTest do
   end
 
   defp vector_fixture("take_rate") do
-    limits = %{Prima.Limits.defaults(:catalyst) | rate_limit: %{requests: 1, window: "1m"}}
+    limits = %{Prima.Limits.defaults() | rate_limit: %{requests: 1, window: "1m"}}
     AttemptFixtures.attached!(ctx: Sanctum.TestContext.local(:api), limits: limits)
   end
 

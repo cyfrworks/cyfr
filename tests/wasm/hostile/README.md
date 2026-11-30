@@ -16,7 +16,8 @@ each of them as invalid WebAssembly rather than as a refused feature's
 plays). The tests that run them are the runner crate's
 (`apps/locus/runner/tests/`); `Cyfr.MemoryBoundTest`,
 `Cyfr.SecretAuditTest`, `Cyfr.AttachedFetchTest`,
-`Cyfr.FormulaHostCallsTest`, `Opus.Schedules.SchedulerTest`,
+`Cyfr.FormulaHostCallsTest`, `Cyfr.Integration.Runtime.UncertainPostsTest`,
+`Opus.Schedules.SchedulerTest`,
 `CyfrWeb.WebhookFlowIntegrationTest`, `Aqua.LaunchTest` and
 `Compendium.ComponentFeaturesAdmissionTest` in CYFR's; and the worker
 image's `tests/locus-runtime-image/runners.py` and
@@ -60,6 +61,7 @@ image's `tests/locus-runtime-image/runners.py` and
 | `fetch_garbage` | catalyst | hands its fetch the text `{"method":`, which is no JSON, and answers the fetch's answer |
 | `stream_twice` | catalyst | opens a stream, reads it twice and answers the second read |
 | `stream_until` | catalyst | opens a stream and reads it until a read hands data, an error or the end, and answers that read |
+| `stream_emit` | catalyst | emits one event, then does as `stream_once` does: a guest whose run posts a call never asked again and closes a stream before its end |
 | `cli_probe` | reagent, catalyst, formula | reads its standard input, writes its input to its standard output and error, and answers what each did and how many arguments and environment variables it has |
 | `http_probe` | reagent, catalyst, formula | imports `wasi:http/outgoing-handler` and the types it names; refused at instantiation, no type being given `wasi:http` |
 | `many_tables` | reagent | defines eleven tables over three core instances, one past the store's bound, the eleventh in the last |
@@ -160,6 +162,8 @@ stream_twice.wat           sha256:79fb683d2a1670350c5f80fddd874b63eb7e45e056c8a4
 stream_twice.wasm          sha256:451be323de707ba2a913d320a2b99103b623e1699acbe460d5fd3122abc6428f
 stream_until.wat           sha256:2c3d7e80e5b4ea81b67d75c1e2fd68d7770851359b95c489c619fd14705b5a3d
 stream_until.wasm          sha256:5c6d6471e2f48e7eee3a5a3f54be528d023084ad16ae7565b11fa6969bc261fc
+stream_emit.wat            sha256:f56a48ec94e7606dd9b48272b998fb3733dced25f754bcea62f7101e248b061c
+stream_emit.wasm           sha256:26a2f749e2bd9ad79bf56478592e51233d1d2125a7c641513364d2e43a7fe751
 cli_probe.wat              sha256:3f51e54b8ff16cebd470b0a8e9c9abe327ff92757a390c12b78798ab0e9880c6
 cli_probe.wasm             sha256:ac4d34de4f678b832a27c0dd0742c124f6d6974789db3c7d984fa25422a7f01b
 http_probe.wat             sha256:03c9d95c6fed72549242cdd21485c631b235110782df8732156996df1528c7f9

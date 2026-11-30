@@ -63,7 +63,7 @@ defmodule Compendium.Providers.SourceTest do
     scope = %{
       ctx: ctx,
       edge: %Edge{storage: %{paths: ["components/"], actions: ["write", "append", "delete"]}},
-      limits: Prima.Limits.defaults(:reagent),
+      limits: Prima.Limits.defaults(),
       quota: nil,
       hold: fn %{io: io} ->
         case io.() do
