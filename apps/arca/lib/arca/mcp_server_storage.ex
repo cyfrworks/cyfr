@@ -476,19 +476,12 @@ defmodule Arca.McpServerStorage do
   @doc """
   Where the rows `ids` stand, whatever athanor holds each, for the
   programs controller's sweep of the kept homes a box holds: each id that
-  names a row maps to its athanor, whether it is a program with a kept
-  home, and whether its athanor is archived. An id that names no row is
-  absent. Nothing of a row's definition is read.
+  names a row maps to its athanor and whether it is a program with a kept
+  home. An id that names no row is absent. Nothing of a row's definition
+  is read.
   """
   @spec standing([String.t()]) ::
-          {:ok,
-           %{
-             String.t() => %{
-               athanor_id: String.t(),
-               kept: boolean(),
-               athanor_archived: boolean()
-             }
-           }}
+          {:ok, %{String.t() => %{athanor_id: String.t(), kept: boolean()}}}
           | {:error, :database_error}
   # arca:unscoped-ok a box names its kept homes by row id alone, so the sweep reads each id's own athanor back and answers no definition.
   def standing(ids) when is_list(ids) do
@@ -496,21 +489,14 @@ defmodule Arca.McpServerStorage do
       rows =
         Arca.Repo.all(
           from(s in McpServer,
-            left_join: a in Athanor,
-            on: a.id == s.athanor_id,
             where: s.id in ^Enum.uniq(ids),
-            select: {s.id, s.athanor_id, s.transport, s.home, a.status}
+            select: {s.id, s.athanor_id, s.transport, s.home}
           )
         )
 
       {:ok,
-       Map.new(rows, fn {id, athanor_id, transport, home, athanor_status} ->
-         {id,
-          %{
-            athanor_id: athanor_id,
-            kept: transport == "program" and home == "kept",
-            athanor_archived: athanor_status == "archived"
-          }}
+       Map.new(rows, fn {id, athanor_id, transport, home} ->
+         {id, %{athanor_id: athanor_id, kept: transport == "program" and home == "kept"}}
        end)}
     end)
   end
