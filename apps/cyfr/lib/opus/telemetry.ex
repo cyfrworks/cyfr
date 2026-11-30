@@ -194,8 +194,8 @@ defmodule Opus.Telemetry do
   `ended_at` and `duration_ms`. Measurements: `duration` and
   `system_time`. Metadata: `execution_id`, `request_id`, `reference` and
   `function` (the stored ones, `function` nil when the scan read none),
-  `user_id`, `athanor_id`, `outcome: :failure`, `started_at` and the
-  failure's fields.
+  `user_id`, `athanor_id`, `parent_execution_id` (nil for a root),
+  `outcome: :failure`, `started_at` and the failure's fields.
   """
   @spec row_failed(map(), %{
           error: String.t(),
@@ -214,6 +214,9 @@ defmodule Opus.Telemetry do
         function: Map.get(row, :function),
         user_id: row.user_id,
         athanor_id: row.athanor_id,
+        # nil for a root; a chain's children name their parent, so a tray
+        # counts a piece of work once.
+        parent_execution_id: row.parent_execution_id,
         outcome: :failure,
         error: failure.error,
         error_class: failure.error_class,
