@@ -266,3 +266,20 @@ func TestTheKeepersLinesOfTheWrongShapeAreIgnoredAndTheRightOnesHeard(t *testing
 	_, err := r.answer()
 	refusalIs(t, err, builderprotocol.FailedStatus(1))
 }
+
+// A build that exits 0 having read none of its stdin, its relay ending
+// while the run's stdin is still being written, is answered by its exit:
+// its whole archive was read, and the failed write cut nothing.
+func TestABuildThatExitsBeforeItsStdinIsAllWrittenIsAnsweredByItsExit(t *testing.T) {
+	r := startRelayRun(t, tincturePlan(t, 8<<20), time.Now().Add(time.Minute), false, nil)
+	time.Sleep(300 * time.Millisecond) // sleep-ok: the run's stdin fills the socket of a relay that reads none of it
+	r.ends(framesOf(t,
+		[2]any{frame.StreamStdout, tarOf(true, hdr{name: "dist/index.html", data: []byte("hi\n")})},
+		[2]any{frame.StreamStdout, []byte{}},
+		[2]any{frame.StreamStderr, []byte{}}))
+	r.exitedAndReleased(0)
+	built, err := r.answer()
+	if err != nil || len(built.Outputs) != 1 || built.Outputs[0].Path != "index.html" {
+		t.Fatalf("%+v, %v", built, err)
+	}
+}

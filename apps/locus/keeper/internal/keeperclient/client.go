@@ -83,10 +83,14 @@
 // is refused at once (ErrBusy). A write made before the relay attaches is
 // written once it attaches, in order, before the zero-length frame that
 // opens a control spawn's relay stream, or refused at the spawn's end. A
-// write that fails, past its bound or on a connection its relay closed,
-// closes the connection: what the connection had already delivered reaches
-// the owner before the close, and what was still unread in its socket is
-// lost with it, as a line is when the spawn dies before writing it.
+// write the relay does not take within its bound is this client's own cut:
+// it closes the connection, and what the connection had already delivered
+// reaches the owner before the close, and what was still unread in its
+// socket is lost with it, as a line is when the spawn dies before writing
+// it. A write that fails otherwise, on a connection its relay closed, is
+// that connection's end, which its reader reads to the last byte the relay
+// sent. After a failed write the writer writes nothing more on the
+// connection, and answers each later write with that failure.
 //
 // # The channel's loss
 //

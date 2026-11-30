@@ -184,9 +184,11 @@ func (s *Spawn) String() string {
 // Format is String under every verb: no field of the spawn is shown.
 func (s *Spawn) Format(f fmt.State, _ rune) { _, _ = io.WriteString(f, s.String()) }
 
-// Cut is whether this client closed the spawn's connection under its
-// reader, a write that failed or an owner that took nothing for DrainBound
-// once its end began, so that what the connection had not read was lost.
+// Cut is whether this client closed the spawn's live connection under its
+// reader, a write the relay did not take within WriteBound or an owner that
+// took nothing for DrainBound once its end began, so that what the
+// connection had not read was lost. A connection its relay closed, or its
+// reader had read to its end, was not cut.
 func (s *Spawn) Cut() bool {
 	defer fatal("Spawn.Cut")
 	s.mu.Lock()
@@ -646,8 +648,13 @@ func (s *Spawn) attached(conn net.Conn) bool {
 // writeLoop writes the connection's writes one at a time in the order they
 // came, a frame at a time under WriteBound, until stop closes, when it
 // refuses what is left. A write whose caller stopped waiting before it
-// begins is not written. A write that fails closes the connection.
+// begins is not written. A frame not taken within WriteBound is the
+// client's own cut, which closes the connection under its reader; any other
+// failure is the connection's end, which its reader reads. After a failed
+// write nothing more is written on the connection: each later write is
+// answered at once with that failure.
 func (s *Spawn) writeLoop(conn net.Conn, writes <-chan *write, stop <-chan struct{}) {
+	var failed error // the write that failed, which every later one is answered with
 	for {
 		select {
 		case <-stop:
@@ -665,18 +672,26 @@ func (s *Spawn) writeLoop(conn net.Conn, writes <-chan *write, stop <-chan struc
 			return
 		case w := <-writes:
 			var err error
-			if w.ctx != nil && w.ctx.Err() != nil {
+			switch {
+			case failed != nil:
+				err = failed
+			case w.ctx != nil && w.ctx.Err() != nil:
 				err = errNotWritten
-			} else {
+			default:
 				for _, f := range w.frames {
 					_ = conn.SetWriteDeadline(time.Now().Add(WriteBound))
 					if _, err = conn.Write(f); err != nil {
 						break
 					}
 				}
+				if err != nil {
+					failed = err
+					if errors.Is(err, os.ErrDeadlineExceeded) {
+						s.breakConn(conn)
+					}
+				}
 			}
 			if err != nil && err != errNotWritten {
-				s.breakConn(conn)
 				if w.stream == frame.StreamStdin {
 					// The cause is kept under ErrStdinClosed: a frame the
 					// relay did not take within WriteBound is
@@ -716,16 +731,16 @@ func (s *Spawn) readLoop(conn net.Conn) {
 		draining, done := s.draining, s.done
 		s.mu.Unlock()
 		if done {
-			_ = conn.Close()
 			s.connGone(false)
+			_ = conn.Close()
 			return
 		}
 		var handed, fault bool
 		held, handed, fault = s.take(held, scratch)
 		switch {
 		case fault:
-			_ = conn.Close()
 			s.connGone(true)
+			_ = conn.Close()
 			return
 		case handed:
 			continue
@@ -733,8 +748,8 @@ func (s *Spawn) readLoop(conn net.Conn) {
 			if draining && errors.Is(end, os.ErrDeadlineExceeded) {
 				s.c.log.Warn("a released spawn's relay left its connection open past %v: it is closed, and what it had not read is lost", DrainBound)
 			}
-			_ = conn.Close()
 			s.connGone(false)
+			_ = conn.Close()
 			return
 		}
 		n, err := conn.Read(buf)
@@ -745,10 +760,14 @@ func (s *Spawn) readLoop(conn net.Conn) {
 
 // breakConn closes conn under its reader, which then reads its end
 // whatever the owner owes: what the connection delivered before is
-// handed already, and what its socket held unread is lost with it.
+// handed already, and what its socket held unread is lost with it. Only a
+// connection still the spawn's live one is so cut (Cut): one its reader
+// has ended, its end read, lost nothing.
 func (s *Spawn) breakConn(conn net.Conn) {
 	s.mu.Lock()
-	s.broken = true
+	if s.conn == conn {
+		s.broken = true
+	}
 	s.mu.Unlock()
 	_ = conn.Close()
 	s.kickReader()
