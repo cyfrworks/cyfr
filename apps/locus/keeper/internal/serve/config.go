@@ -538,18 +538,19 @@ var (
 	releaseEnv = []string{"ELIXIR_ERL_OPTIONS", "RELEASE_DISTRIBUTION"}
 )
 
-// cpuLimitEnv and runnerProcessorsEnv are the keeper's alone: a role's
-// processors, and the floor's role's runners' each, which their groups hold
-// and the role never reads.
+// cpuLimitEnv, runnerProcessorsEnv and runnersEnv are the keeper's alone: a
+// role's processors, and the floor's role's runners' each and their count,
+// which their groups and its pool hold and the role never reads.
 const (
 	cpuLimitEnv         = "CPU_LIMIT"
 	runnerProcessorsEnv = "RUNNER_PROCESSORS"
+	runnersEnv          = "RUNNERS"
 )
 
 // RoleEnviron is a role process's whole environment, built from nothing:
 // imageEnv's variables as environ has them, every variable of the role's
 // own (LOCUS_<NAME>_…, its key among them) but its processors and, for the
-// floor's role, its runners', every LOCUS_LOG_ variable, HOME naming its
+// floor's role, its runners' and their count, every LOCUS_LOG_ variable, HOME naming its
 // run folder, ChannelEnv naming its channel socket and RunDirEnv its run
 // folder; and for a role that is no self role, releaseEnv's variables as
 // environ has them and RELEASE_TMP naming its run folder. No other role's
@@ -562,7 +563,7 @@ func RoleEnviron(environ []string, r RoleSpec, runDir, channel string) map[strin
 		switch {
 		case slices.Contains(imageEnv, name), strings.HasPrefix(name, "LOCUS_LOG_"):
 		case slices.Contains(releaseEnv, name) && !r.Self:
-		case isOwn && own != cpuLimitEnv && (own != runnerProcessorsEnv || !r.Floor):
+		case isOwn && own != cpuLimitEnv && ((own != runnerProcessorsEnv && own != runnersEnv) || !r.Floor):
 		default:
 			continue
 		}
@@ -657,6 +658,46 @@ func RunnerProcessors(environ []string, r RoleSpec, workCPU uint64, machine int)
 		processors = n
 	}
 	return processors, nil
+}
+
+// DefaultRunners is the floor's role's runners where its LOCUS_<NAME>_RUNNERS
+// is absent or empty, or its pool's range where that holds fewer.
+const DefaultRunners = 8
+
+// Runners answers c with the pool of its floor's role narrowed to that
+// role's runners, the first LOCUS_<NAME>_RUNNERS uids of the range its
+// --pool names: a whole number from 1 to the range's size, absent or empty
+// DefaultRunners. Each runner holds a uid of its own, so the count is how
+// many runners, the warm one among them, are at once; the role's pool reads
+// it as its pool's size, and no uid past it is the keeper's. Anything else
+// is refused by its name and the range, never its value. A config with no
+// floor's role is answered as it is.
+func (c Config) Runners(environ []string) (Config, error) {
+	at := slices.IndexFunc(c.Roles, func(r RoleSpec) bool { return r.Floor })
+	if at < 0 {
+		return c, nil
+	}
+	r := c.Roles[at]
+	p := slices.IndexFunc(c.Pools, func(s pool.Spec) bool { return s.Name == r.Pool })
+	spec := c.Pools[p]
+	name := r.envPrefix() + runnersEnv
+	runners := min(DefaultRunners, spec.Size())
+	for _, kv := range environ {
+		key, value, _ := strings.Cut(kv, "=")
+		if value == "" || key != name {
+			continue
+		}
+		n, err := strconv.Atoi(value)
+		if err != nil || value != strconv.Itoa(n) || n < 1 || n > spec.Size() {
+			return Config{}, fmt.Errorf("%s is not a whole number from 1 to %d, the runners pool %s holds (uids %d to %d)",
+				name, spec.Size(), spec.Name, spec.First, spec.Last)
+		}
+		runners = n
+	}
+	spec.Last = spec.First + runners - 1
+	c.Pools = slices.Clone(c.Pools)
+	c.Pools[p] = spec
+	return c, nil
 }
 
 // The pool's two numbers, the keeper's alone (no role reads them): the

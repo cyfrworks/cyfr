@@ -932,6 +932,30 @@ func TestServeRefusesRunnersProcessorsPastTheCeiling(t *testing.T) {
 	}
 }
 
+// A keeper given a count of runners its floor's role's pool cannot hold, or
+// none at all, refuses its boot by the setting's name and the range, never
+// its value, before it looks at its privileges; 1 and the whole range are
+// taken, the boot going on to the next check, the missing key.
+func TestServeRefusesRunnersPastThePoolsRange(t *testing.T) {
+	const args = "--role runtime:10011:4200:runner:private:floor --role builds:10012:4100:build --pool runner:30101-30164:relay --pool build:30001-30016:routed --home-root /var/lib/locus/homes --guard /run/g -- /app/bin/locus start"
+	t.Setenv("LOCUS_RUNTIME_KEY", "secret-key")
+	const sentence = "refusing to start: LOCUS_RUNTIME_RUNNERS is not a whole number from 1 to 64, the runners pool runner holds (uids 30101 to 30164)"
+	for _, bad := range []string{"65", "0", "eight"} {
+		t.Setenv("LOCUS_RUNTIME_RUNNERS", bad)
+		if code, logged := mainLogs(t, args); code != ExitConfig || !strings.Contains(logged, sentence) || strings.Contains(logged, "secret-key") ||
+			strings.Contains(logged, "LOCUS_RUNTIME_RUNNERS="+bad) || strings.Contains(logged, `"`+bad+`"`) {
+			t.Fatalf("%s runners: exit %d, logged %q", bad, code, logged)
+		}
+	}
+	t.Setenv("LOCUS_RUNTIME_KEY", "")
+	for _, good := range []string{"1", "64", ""} {
+		t.Setenv("LOCUS_RUNTIME_RUNNERS", good)
+		if code, logged := mainLogs(t, args); code != ExitConfig || !strings.Contains(logged, "no role's key is set") || strings.Contains(logged, "RUNNERS") {
+			t.Fatalf("%q runners: exit %d, logged %q", good, code, logged)
+		}
+	}
+}
+
 // A keeper given no --kept-homes refuses every home request as unavailable
 // on the channel, before any helper runs, and a request after them is still
 // handled.

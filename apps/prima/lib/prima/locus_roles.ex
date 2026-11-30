@@ -234,7 +234,7 @@ defmodule Prima.LocusRoles do
       home_size: "256m",
       pool: "runner",
       user_prefix: "locus-runner",
-      uids: 30_101..30_108,
+      uids: 30_101..30_164,
       reach: "relay",
       kept_root: nil,
       kept_volume: nil,

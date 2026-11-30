@@ -804,7 +804,7 @@ def measure(image, rounds):
                 print(f"round {n + 1}: {label}: runner {runner['runner']} peaked at {mib(group_['peak'])} "
                       f"({group_['peak']} bytes; {summary}{extra}); it holds now {brief_stat(group_stat(stack, runner['uid']))}",
                       flush=True)
-                # The idle runner retires, so the pool's eight uids are never exhausted.
+                # The idle runner retires, so the pool's uids are never exhausted.
                 time.sleep(stack.idle_ttl_ms / 1000 + 0.5)
             athanor = f"ath_measure_{n}_all"
             runners = set()
