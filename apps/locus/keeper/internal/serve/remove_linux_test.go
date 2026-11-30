@@ -9,6 +9,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"net/netip"
@@ -81,11 +82,10 @@ func recordOf(kept *home.Kept, athanor string) []byte {
 	return data
 }
 
-// removedWhole fails t unless athanor's disk is gone whole, as the keeper's
-// index and its kept root show it: no record, no image or folder, no packs,
-// no home indexed.
-func (k *vmKeeper) removedWhole(t *testing.T, athanor string, homes ...string) {
-	t.Helper()
+// leftOf says what of athanor's disk is still there, as the keeper's index
+// and its kept root show it, "" once it is gone whole: no record, no image
+// or folder, no packs, no home indexed.
+func (k *vmKeeper) leftOf(athanor string, homes ...string) string {
 	k.s.mu.Lock()
 	indexed := k.s.disks[athanor] != nil
 	var stillHomes []string
@@ -96,13 +96,22 @@ func (k *vmKeeper) removedWhole(t *testing.T, athanor string, homes ...string) {
 	}
 	k.s.mu.Unlock()
 	if indexed || stillHomes != nil {
-		t.Fatalf("the keeper's index still holds the removed disk %t, its homes %v", indexed, stillHomes)
+		return fmt.Sprintf("the keeper's index still holds the removed disk %t, its homes %v", indexed, stillHomes)
 	}
 	for what, path := range map[string]string{"record": filepath.Join(k.kept.Root, home.DisksDir, home.Person(athanor)+".json"),
 		"image": k.kept.ImagePath(athanor), "folder": k.kept.DiskPath(athanor), "packs": packsOf(k.kept, athanor)} {
 		if !gone(path) {
-			t.Fatalf("the removed disk's %s is still there: %s", what, path)
+			return fmt.Sprintf("the removed disk's %s is still there: %s", what, path)
 		}
+	}
+	return ""
+}
+
+// removedWhole fails t unless athanor's disk is gone whole (leftOf).
+func (k *vmKeeper) removedWhole(t *testing.T, athanor string, homes ...string) {
+	t.Helper()
+	if left := k.leftOf(athanor, homes...); left != "" {
+		t.Fatal(left)
 	}
 }
 
@@ -256,8 +265,9 @@ func TestARemovalWhoseVMOutlivesItsBoundIsFinishedAtItsRelease(t *testing.T) {
 	}
 
 	close(gate)
-	vmEventually(t, "the removal's end at its VM's release", func() bool { return gone(k.kept.ImagePath("ath_a")) && recordOf(k.kept, "ath_a") == nil })
-	k.removedWhole(t, "ath_a", "vlt_a1")
+	// The record goes before the index lets the disk go: the wait is for
+	// all of it.
+	vmEventually(t, "the removal's end at its VM's release", func() bool { return k.leftOf("ath_a", "vlt_a1") == "" })
 	if k.guest.booted()[1].ended() {
 		t.Fatal("another person's VM ended with the removal")
 	}

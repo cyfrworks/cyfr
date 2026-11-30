@@ -54,13 +54,14 @@ func TestABootBegunBeforeTheMarkEndsItsOwnVMAndTheRemovalFinishes(t *testing.T) 
 	if len(booted) != 1 {
 		t.Fatalf("%d VMs booted, want the one begun before the mark", len(booted))
 	}
+	// The record goes before the index lets the disk go: the wait is for
+	// all of it.
 	vmEventually(t, "the removal's end at the VM's release", func() bool {
-		return booted[0].ended() && recordOf(k.kept, "ath_a") == nil
+		return booted[0].ended() && k.leftOf("ath_a", "vlt_a1") == ""
 	})
 	if how := booted[0].HowEnded(); how != vm.EndKilled {
 		t.Fatalf("the VM set after the mark ended %s, want killed", how)
 	}
-	k.removedWhole(t, "ath_a", "vlt_a1")
 }
 
 // A scratch session's start claimed its place before the removal's mark
