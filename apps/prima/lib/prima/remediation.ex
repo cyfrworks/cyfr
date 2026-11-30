@@ -80,17 +80,24 @@ defmodule Prima.Remediation do
   def analyze(_reason), do: :not_setup_error
 
   # The payload's reason is the vault's own term for what is missing; the
-  # issues carry the fix, so the sentence names only the reference and the
-  # need, whatever the reference's kind.
-  defp setup_message(ref, ""), do: "#{ref} needs setup before it can run"
-  defp setup_message(ref, need), do: "#{ref} needs a vault entry for \"#{need}\""
+  # issues carry the fix, so the sentence names only its subject and the
+  # need, whatever the subject's kind.
+  defp setup_message(ref, ""), do: "#{subject(ref)} needs setup before it can run"
+  defp setup_message(ref, need), do: "#{subject(ref)} needs a vault entry for \"#{need}\""
 
   # Why a run has no grant to stand on (`Sanctum.Consent`'s errors).
-  defp consent_message(ref, "no_grant"), do: "#{ref} has not been granted yet"
+  defp consent_message(ref, "no_grant"),
+    do: "#{subject(ref)} has not been granted yet; grant it to continue"
 
   defp consent_message(ref, "revoked"),
-    do: "#{ref}'s grant was revoked; grant it again to continue"
+    do: "#{subject(ref)}'s grant was revoked; grant it again to continue"
 
   defp consent_message(ref, _moved),
-    do: "#{ref} asks for more than its grant holds; review and grant it again to continue"
+    do:
+      "#{subject(ref)} asks for more than its grant holds; review and grant it again to continue"
+
+  # A sentence's subject: the reference it is about, or, for a payload that
+  # names none, the component the failed run asked for.
+  defp subject(""), do: "This component"
+  defp subject(ref), do: ref
 end

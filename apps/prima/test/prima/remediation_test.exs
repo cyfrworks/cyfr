@@ -47,7 +47,7 @@ defmodule Prima.RemediationTest do
       ref = "reagent:local.weather"
 
       for {cause, message} <- [
-            {:no_grant, "reagent:local.weather has not been granted yet"},
+            {:no_grant, "reagent:local.weather has not been granted yet; grant it to continue"},
             {:revoked, "reagent:local.weather's grant was revoked; grant it again to continue"},
             {:shape_moved,
              "reagent:local.weather asks for more than its grant holds; review and grant it again to continue"}
@@ -70,6 +70,30 @@ defmodule Prima.RemediationTest do
                       }
                     ]
                   }}
+      end
+    end
+  end
+
+  describe "a payload that names no reference" do
+    # Each sentence still has its subject and its fix.
+    test "every message reads whole" do
+      for {payload, message} <- [
+            {%{need: "api_key"}, ~s(This component needs a vault entry for "api_key")},
+            {%{need: ""}, "This component needs setup before it can run"}
+          ] do
+        assert {:setup_required, %{"message" => ^message}} =
+                 Remediation.analyze({:setup_required, payload})
+      end
+
+      for {cause, message} <- [
+            {:no_grant, "This component has not been granted yet; grant it to continue"},
+            {:revoked, "This component's grant was revoked; grant it again to continue"},
+            {:shape_moved,
+             "This component asks for more than its grant holds; review and grant it again " <>
+               "to continue"}
+          ] do
+        assert {:setup_required, %{"message" => ^message, "issues" => [%{"message" => ^message}]}} =
+                 Remediation.analyze({:consent_required, %{cause: cause}})
       end
     end
   end
