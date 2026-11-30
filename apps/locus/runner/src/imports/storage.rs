@@ -1,180 +1,239 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-//! `cyfr:storage/files`: a catalyst's storage operation, which CYFR runs
-//! for the attempt (`Prima.HostAPI`'s `storage`). The import bounds the
-//! request by the node's limits, reads it and asks CYFR; what the
-//! operation may reach (actions, paths, scopes, sizes, quotas) is CYFR's
-//! to decide, while the attempt still holds its row.
+//! `cyfr:host/storage`: a file operation CYFR runs for the attempt
+//! (`Prima.HostAPI`'s `storage`), under the paths the run's grant names.
+//! What it may reach (actions, paths, scopes, sizes, quotas) is CYFR's to
+//! decide, while the attempt still holds its row.
 //!
-//! A guest's request is `{"action": a, "path": p}` with `"content"`
-//! (base64) for a write or append; `list` and `exists` without a path, or
-//! with a null one, name the scope's listing (`""`). Success answers CYFR's members with
-//! `"status": "ok"`. A refusal answers the error envelope: CYFR's own;
-//! `request_too_large` past the envelope bound; `invalid_json`,
-//! `invalid_request` or `unknown_action` for a request that does not read;
-//! `storage_error` when the attempt no longer holds its row or CYFR's
-//! store cannot answer; and `storage_uncertain` when CYFR may have run the
-//! operation and its answer was lost, since a write may be at the path.
-//! Every refusal but `storage_uncertain` wrote nothing. Each call is a
-//! `storage.call` event.
+//! In its first poll an operation reads its arguments against its room: a
+//! write's or append's contents whose call would seal past a host call's
+//! bound (`crate::host::MAX_BODY_BYTES`), whatever the node's
+//! `max_request_size` says, or past `max_request_size` itself, is refused
+//! `request_too_large`, before anything is posted. A read names only a
+//! path, so its size is checked by the storage owner against the lesser of
+//! `max_response_size` and a host answer's room. Then it takes its permit
+//! and room, waits in the run's line for its answer's room, and asks CYFR.
+//!
+//! CYFR's own refusal is answered as it is (`refused`); the attempt no
+//! longer holding its row, or CYFR's store unable to answer, is
+//! `storage_error`; a call whose answer was lost is `uncertain`, since a
+//! write may be at the path. Each call is a `storage.call` event.
 
 use std::time::Instant;
 
-use serde_json::{Map, Value};
+use serde_json::Value;
+use wasmtime::component::{Accessor, HasSelf};
 
-use super::{Guest, catalyst, ended, error_json};
+use super::bindings::cyfr::host::storage;
+use super::{Error, Guest, Run, Ticket, args, ended, refused, run_of};
+use crate::budget;
 use crate::control::{Event, Meta};
 use crate::host::{Outcome, Reading};
-use crate::wire::{Unread, read};
-use crate::words::{UNCERTAIN, request_too_deep};
+use crate::wire::{decode_base64, encode_base64};
+use crate::words;
 
-/// The slack above twice the consented `max_request_size` a guest's
-/// request text may take before it is read: room for base64's growth and
-/// the JSON around a request at the bound. Every import that reads a
-/// guest's request bounds it so.
-pub const ENVELOPE_OVERHEAD: u64 = 4096;
+impl storage::Host for Guest {}
 
-const ACTIONS: [&str; 6] = ["read", "write", "append", "list", "delete", "exists"];
-
-impl catalyst::cyfr::storage::files::Host for Guest {
-    async fn call(&mut self, request: String) -> wasmtime::Result<String> {
-        let run = self.run.clone();
-        let started = Instant::now();
-        let (action, answer, end) = match requested(&request, run.limits.max_request_size) {
-            Ok((action, args)) => {
-                let outcome = run.host.call("storage", args).await;
-                match ended("storage", &outcome) {
-                    // CYFR's answer nested too deep ends the run, once its
-                    // call's event is sent, as an error.
-                    Err(end) => (action, Err(not_current()), Some(end)),
-                    Ok(()) => (action, stored(outcome), None),
-                }
-            }
-            Err(refused) => ("unknown".to_owned(), Err(refused), None),
-        };
-        let status = if answer.is_ok() { "ok" } else { "error" };
-        run.host
-            .event(Event {
-                name: "storage.call",
-                measurements: vec![("duration_ms", elapsed_ms(started))],
-                metadata: vec![
-                    ("component_ref", Meta::text(&run.component_ref)),
-                    ("action", Meta::text(&action)),
-                    ("status", Meta::text(status)),
-                ],
-            })
-            .await;
-        if let Some(end) = end {
-            return Err(end);
-        }
-        Ok(match answer {
-            Ok(mut members) => {
-                members.insert("status".to_owned(), Value::String("ok".to_owned()));
-                Value::Object(members).to_string()
-            }
-            Err((kind, message)) => error_json(&kind, &message),
-        })
+impl<U: Send + 'static> storage::HostWithStore<U> for HasSelf<Guest> {
+    async fn read(
+        accessor: &Accessor<U, Self>,
+        path: String,
+    ) -> wasmtime::Result<Result<Vec<u8>, Error>> {
+        let run = run_of(accessor);
+        let answer = operate(&run, "read", path, None).await?;
+        Ok(answer.and_then(|mut members| {
+            let content = members
+                .take_member("content")
+                .and_then(|content| content.value().as_str().and_then(decode_base64));
+            content.ok_or_else(not_current)
+        }))
     }
-}
 
-type Refusal = (String, String);
-
-fn refusal(kind: &str, message: impl Into<String>) -> Refusal {
-    (kind.to_owned(), message.into())
-}
-
-// The operation's name and the call's args, or the guest's refusal.
-fn requested(
-    request: &str,
-    max_request_size: u64,
-) -> Result<(String, Map<String, Value>), Refusal> {
-    let envelope = max_request_size
-        .saturating_mul(2)
-        .saturating_add(ENVELOPE_OVERHEAD);
-    if request.len() as u64 > envelope {
-        return Err(refusal(
-            "request_too_large",
-            "Request exceeds the consented max_request_size for this component.",
-        ));
+    async fn write(
+        accessor: &Accessor<U, Self>,
+        path: String,
+        contents: Vec<u8>,
+    ) -> wasmtime::Result<Result<u64, Error>> {
+        let run = run_of(accessor);
+        let answer = operate(&run, "write", path, Some(contents)).await?;
+        Ok(answer.and_then(|members| size(&members)))
     }
-    let json = match read(request.as_bytes()) {
-        Ok(json) => json,
-        Err(Unread::TooDeep) => return Err(refusal("invalid_json", request_too_deep())),
-        Err(Unread::Malformed) => return Err(refusal("invalid_json", "Invalid JSON request")),
-    };
-    let Some(Value::String(action)) = json.value().get("action") else {
-        return Err(refusal(
-            "invalid_request",
-            "Request must include 'action' (string)",
-        ));
-    };
-    if !ACTIONS.contains(&action.as_str()) {
-        return Err(refusal(
-            "unknown_action",
-            format!(
-                "Unknown storage action: {action}. Use: read, write, append, list, delete, or \
-                 exists"
-            ),
-        ));
-    }
-    let path = match json.value().get("path") {
-        Some(Value::String(path)) => path.clone(),
-        // An omitted path and a null one alike name the scope's listing.
-        None | Some(Value::Null) if matches!(action.as_str(), "list" | "exists") => String::new(),
-        _ => {
-            return Err(refusal(
-                "invalid_request",
-                format!("Request must include 'path' (string) for action '{action}'"),
-            ));
-        }
-    };
-    let mut args = Map::new();
-    match json.value().get("content") {
-        None | Some(Value::Null) => {}
-        Some(Value::String(content)) => {
-            args.insert("content".to_owned(), Value::String(content.clone()));
-        }
-        Some(_) => {
-            return Err(refusal(
-                "invalid_request",
-                "'content' must be a base64 string.",
-            ));
-        }
-    }
-    args.insert("action".to_owned(), Value::String(action.clone()));
-    args.insert("path".to_owned(), Value::String(path));
-    Ok((action.clone(), args))
-}
 
-fn stored(outcome: Outcome) -> Result<Map<String, Value>, Refusal> {
-    match outcome {
-        Outcome::Answered(Reading::Ok(members)) => match members.value() {
-            Value::Object(members) => Ok(members.clone()),
+    async fn append(
+        accessor: &Accessor<U, Self>,
+        path: String,
+        contents: Vec<u8>,
+    ) -> wasmtime::Result<Result<u64, Error>> {
+        let run = run_of(accessor);
+        let answer = operate(&run, "append", path, Some(contents)).await?;
+        Ok(answer.and_then(|members| size(&members)))
+    }
+
+    async fn list(
+        accessor: &Accessor<U, Self>,
+        prefix: String,
+    ) -> wasmtime::Result<Result<Vec<String>, Error>> {
+        let run = run_of(accessor);
+        let answer = operate(&run, "list", prefix, None).await?;
+        Ok(answer.and_then(|members| match members.value().get("files") {
+            Some(Value::Array(files)) => files
+                .iter()
+                .map(|file| file.as_str().map(str::to_owned))
+                .collect::<Option<Vec<String>>>()
+                .ok_or_else(not_current),
             _ => Err(not_current()),
-        },
+        }))
+    }
+
+    async fn delete(
+        accessor: &Accessor<U, Self>,
+        path: String,
+    ) -> wasmtime::Result<Result<bool, Error>> {
+        let run = run_of(accessor);
+        let answer = operate(&run, "delete", path, None).await?;
+        Ok(answer.and_then(|members| flag(&members, "deleted")))
+    }
+
+    async fn exists(
+        accessor: &Accessor<U, Self>,
+        path: String,
+    ) -> wasmtime::Result<Result<bool, Error>> {
+        let run = run_of(accessor);
+        let answer = operate(&run, "exists", path, None).await?;
+        Ok(answer.and_then(|members| flag(&members, "exists")))
+    }
+}
+
+/// The answer's room of `action`: a read's or a list's is a host answer's
+/// bound, any other a small acknowledgement.
+fn answer_room(action: &str) -> u64 {
+    budget::answer_room(match action {
+        "read" | "list" => budget::LARGE_ANSWER_BYTES,
+        _ => budget::SMALL_ANSWER_BYTES,
+    })
+}
+
+/// Run `action` on `path`, with `contents` for a write or an append: CYFR's
+/// answer's members, or the guest's refusal. An `Err` of the outer result
+/// ends the run.
+async fn operate(
+    run: &Run,
+    action: &'static str,
+    path: String,
+    contents: Option<Vec<u8>>,
+) -> wasmtime::Result<Result<crate::wire::Json, Error>> {
+    let started = Instant::now();
+    let answer = match first_poll(run, action, path, contents) {
+        Err(refusal) => Ok(Err(refusal)),
+        Ok((call, ticket)) => asked(run, action, call, ticket).await,
+    };
+    let status = if matches!(answer, Ok(Ok(_))) {
+        "ok"
+    } else {
+        "error"
+    };
+    run.host
+        .event(Event {
+            name: "storage.call",
+            measurements: vec![("duration_ms", elapsed_ms(started))],
+            metadata: vec![
+                ("component_ref", Meta::text(&run.component_ref)),
+                ("action", Meta::text(action)),
+                ("status", Meta::text(status)),
+            ],
+        })
+        .await;
+    answer
+}
+
+/// What the import does before its first await: the call's args read
+/// against its room, its permit and its argument's room.
+fn first_poll(
+    run: &Run,
+    action: &'static str,
+    path: String,
+    contents: Option<Vec<u8>>,
+) -> Result<(serde_json::Map<String, Value>, Ticket), Error> {
+    let lifted = (path.len() + contents.as_ref().map_or(0, Vec::len)) as u64;
+    if let Some(contents) = &contents
+        && contents.len() as u64 > run.limits.max_request_size
+    {
+        return Err(refused(
+            words::TOO_LARGE_KIND,
+            words::storage_too_large(run.limits.max_request_size),
+        ));
+    }
+    let mut members = vec![
+        ("action", Value::String(action.to_owned())),
+        ("path", Value::String(path)),
+    ];
+    if let Some(contents) = contents {
+        members.push(("content", Value::String(encode_base64(&contents))));
+    }
+    let call = args(members);
+    let text = crate::wire::json_len(&call) as u64;
+    if crate::host::sealed_len("storage", &call) > crate::host::MAX_BODY_BYTES {
+        return Err(refused(
+            words::TOO_LARGE_KIND,
+            words::storage_past_call(crate::host::MAX_BODY_BYTES),
+        ));
+    }
+    let ticket = run.ticket(false, budget::call_room(lifted, text))?;
+    Ok((call, ticket))
+}
+
+async fn asked(
+    run: &Run,
+    action: &'static str,
+    call: serde_json::Map<String, Value>,
+    ticket: Ticket,
+) -> wasmtime::Result<Result<crate::wire::Json, Error>> {
+    if let Err(refusal) = ticket.admit(answer_room(action)).await {
+        return Ok(Err(refusal));
+    }
+    let outcome = run.host.post("storage", call, &ticket).await;
+    ended("storage", &outcome)?;
+    Ok(stored(outcome))
+}
+
+fn stored(outcome: Outcome) -> Result<crate::wire::Json, Error> {
+    match outcome {
+        Outcome::Answered(Reading::Ok(members)) if members.value().is_object() => Ok(members),
         Outcome::Answered(Reading::GuestError {
             kind,
             message,
-            remediation: None,
-        }) => Err(refusal(kind.as_str(), message.as_str())),
-        Outcome::Answered(Reading::Refused("unavailable")) => Err(refusal(
-            "storage_error",
-            "Storage refused: the execution store is unavailable.",
+            remediation,
+        }) => Err(super::invoke::cyfr_refusal(&kind, &message, remediation)),
+        Outcome::Answered(Reading::Refused("unavailable")) => Err(super::failed(
+            words::STORAGE_KIND,
+            words::STORAGE_UNAVAILABLE,
         )),
-        Outcome::Uncertain => Err(refusal(
-            "storage_uncertain",
-            format!("{UNCERTAIN} — read the path back before writing it again."),
-        )),
+        Outcome::Uncertain => Err(super::uncertain("storage")),
         _ => Err(not_current()),
     }
 }
 
-fn not_current() -> Refusal {
-    refusal(
-        "storage_error",
-        "Storage refused: the execution attempt is not current.",
-    )
+fn not_current() -> Error {
+    super::failed(words::STORAGE_KIND, words::STORAGE_NOT_CURRENT)
+}
+
+// A write's or append's size, as CYFR answered it.
+fn size(members: &crate::wire::Json) -> Result<u64, Error> {
+    members
+        .value()
+        .get("size")
+        .and_then(Value::as_u64)
+        .ok_or_else(not_current)
+}
+
+// A flag of CYFR's answer.
+fn flag(members: &crate::wire::Json, name: &str) -> Result<bool, Error> {
+    members
+        .value()
+        .get(name)
+        .and_then(Value::as_bool)
+        .ok_or_else(not_current)
 }
 
 /// Milliseconds since `started`.

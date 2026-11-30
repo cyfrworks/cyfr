@@ -118,6 +118,15 @@ pub fn encode_base64_into(bytes: &[u8], text: &mut String) {
     BASE64.encode_string(bytes, text);
 }
 
+/// `bytes` in padded standard base64, written into `out`, which is exactly
+/// their encoded length.
+pub fn encode_base64_slice(bytes: &[u8], out: &mut [u8]) {
+    let written = BASE64
+        .encode_slice(bytes, out)
+        .expect("room for the encoded bytes");
+    debug_assert_eq!(written, out.len());
+}
+
 /// `bytes` in unpadded base64url.
 pub fn encode_base64url(bytes: &[u8]) -> String {
     BASE64URL.encode(bytes)
@@ -593,6 +602,12 @@ pub fn to_bytes(value: &Value) -> Zeroizing<Vec<u8>> {
     let mut bytes = Zeroizing::new(Vec::with_capacity(json_len(value)));
     serde_json::to_writer(&mut *bytes, value).expect("a JSON value is written");
     bytes
+}
+
+/// `value` as JSON text, for a guest: a value it is handed is its own to
+/// hold, so it is not cleared.
+pub fn to_text(value: &Value) -> String {
+    serde_json::to_string(value).expect("a JSON value is written")
 }
 
 /// How many bytes `value` is as JSON, counted without writing it.

@@ -157,11 +157,13 @@ pub struct Reached {
 }
 
 /// A place among the host calls the relay carries, which a call holds from
-/// before it is signed until its answer.
+/// before it is signed until its answer, with what its run holds for it
+/// (`crate::budget`'s permits and room) until then too.
 pub struct Place {
     // Held, never read: dropped, each frees its place.
     _permit: Option<tokio::sync::OwnedSemaphorePermit>,
     _guest: Option<tokio::sync::OwnedSemaphorePermit>,
+    _held: Vec<Box<dyn std::any::Any + Send + Sync>>,
 }
 
 impl Place {
@@ -170,6 +172,7 @@ impl Place {
         Place {
             _permit: Some(permit),
             _guest: None,
+            _held: Vec::new(),
         }
     }
 
@@ -182,6 +185,7 @@ impl Place {
         Place {
             _permit: Some(permit),
             _guest: Some(guest),
+            _held: Vec::new(),
         }
     }
 
@@ -190,8 +194,40 @@ impl Place {
         Place {
             _permit: None,
             _guest: None,
+            _held: Vec::new(),
         }
     }
+
+    /// The place, holding `held` too until it is freed.
+    pub fn holding(mut self, held: Vec<Box<dyn std::any::Any + Send + Sync>>) -> Place {
+        self._held.extend(held);
+        self
+    }
+}
+
+/// The length of the body a host call `op` with `args` posts, before it is
+/// sealed (`crate::wire::request_body`).
+pub fn body_len(op: &str, args: &Map<String, Value>) -> usize {
+    format!(
+        "{{\"v\":{},\"op\":{},\"args\":",
+        wire::VERSION,
+        wire::json_string(op)
+    )
+    .len()
+        + wire::json_len(args)
+        + 1
+}
+
+/// The length of a sealed body of `body` bytes: its IV, tag and ciphertext
+/// in unpadded base64url (`crate::auth::seal_call`).
+pub fn sealed_text_len(body: usize) -> usize {
+    (4 * (crate::auth::IV_BYTES + crate::auth::TAG_BYTES + body)).div_ceil(3)
+}
+
+/// The length of the sealed body a host call `op` with `args` posts, which
+/// is past the host's bound when it is past `MAX_BODY_BYTES`.
+pub fn sealed_len(op: &str, args: &Map<String, Value>) -> usize {
+    sealed_text_len(body_len(op, args))
 }
 
 /// The relay's half of a host call: wait for a place to post it in, none

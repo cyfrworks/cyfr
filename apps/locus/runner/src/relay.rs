@@ -502,7 +502,7 @@ impl Channel {
             json.extend_from_slice(b",\"");
             json.extend_from_slice(name.as_bytes());
             json.extend_from_slice(b"\":");
-            json.extend_from_slice(value.as_bytes());
+            value.write_into(&mut json);
         }
         json.push(b'}');
         debug_assert_eq!(json.len(), 4 + length);
@@ -734,10 +734,48 @@ fn spend(fetch: &mut Open, bytes: usize) -> Result<(), Refusal> {
 
 /// A frame's members as written: each name and its JSON, in wire order,
 /// cleared when dropped.
-type Members = Vec<(&'static str, Zeroizing<String>)>;
+type Members<'a> = Vec<(&'static str, Member<'a>)>;
+
+/// A member's value as it is written: JSON text, or a body, which is
+/// written as base64 straight into the frame, so a frame never holds its
+/// body a third time as a text of its own.
+enum Member<'a> {
+    Text(Zeroizing<String>),
+    Body(&'a [u8]),
+}
+
+impl Member<'_> {
+    /// How many bytes it takes in the frame.
+    fn len(&self) -> usize {
+        match self {
+            Member::Text(text) => text.len(),
+            Member::Body(body) => body.len().div_ceil(3) * 4 + 2,
+        }
+    }
+
+    /// Write it at the end of `frame`, which has room for it.
+    fn write_into(&self, frame: &mut Vec<u8>) {
+        match self {
+            Member::Text(text) => frame.extend_from_slice(text.as_bytes()),
+            Member::Body(body) => {
+                frame.push(b'"');
+                let at = frame.len();
+                frame.resize(at + body.len().div_ceil(3) * 4, 0);
+                crate::wire::encode_base64_slice(body, &mut frame[at..]);
+                frame.push(b'"');
+            }
+        }
+    }
+}
+
+impl From<Zeroizing<String>> for Member<'_> {
+    fn from(text: Zeroizing<String>) -> Self {
+        Member::Text(text)
+    }
+}
 
 /// A frame's attempt, kind and members as written, in wire order.
-fn written(frame: &Outgoing) -> Result<(&str, &'static str, Members), Invalid> {
+fn written(frame: &Outgoing) -> Result<(&str, &'static str, Members<'_>), Invalid> {
     let attempt = match frame {
         Outgoing::HostCall { attempt, .. }
         | Outgoing::PinnedFetch { attempt, .. }
@@ -755,9 +793,9 @@ fn written(frame: &Outgoing) -> Result<(&str, &'static str, Members), Invalid> {
                 attempt,
                 "host_call",
                 vec![
-                    ("op", text(op.name())),
-                    ("header", text(header)),
-                    ("body", body_text(body)?),
+                    ("op", text(op.name()).into()),
+                    ("header", text(header).into()),
+                    ("body", body_member(body)?),
                 ],
             )
         }
@@ -776,11 +814,11 @@ fn written(frame: &Outgoing) -> Result<(&str, &'static str, Members), Invalid> {
                 attempt,
                 "fetch",
                 vec![
-                    ("pin", text(pin)),
-                    ("method", text(method)),
-                    ("path", text(path)),
-                    ("headers", headers_text(headers)?),
-                    ("body", body_text(body)?),
+                    ("pin", text(pin).into()),
+                    ("method", text(method).into()),
+                    ("path", text(path).into()),
+                    ("headers", headers_text(headers)?.into()),
+                    ("body", body_member(body)?),
                 ],
             )
         }
@@ -806,13 +844,13 @@ fn written(frame: &Outgoing) -> Result<(&str, &'static str, Members), Invalid> {
                 attempt,
                 "fetch",
                 vec![
-                    ("call_id", text(call_id)),
-                    ("connection", text(connection)),
-                    ("purpose", text(purpose)),
-                    ("method", text(method)),
-                    ("url", text(url)),
-                    ("headers", headers_text(headers)?),
-                    ("body", body_text(body)?),
+                    ("call_id", text(call_id).into()),
+                    ("connection", text(connection).into()),
+                    ("purpose", text(purpose).into()),
+                    ("method", text(method).into()),
+                    ("url", text(url).into()),
+                    ("headers", headers_text(headers)?.into()),
+                    ("body", body_member(body)?),
                 ],
             )
         }
@@ -823,14 +861,14 @@ fn written(frame: &Outgoing) -> Result<(&str, &'static str, Members), Invalid> {
                 attempt,
                 "credit",
                 vec![
-                    ("re", Zeroizing::new(re.to_string())),
-                    ("bytes", Zeroizing::new(bytes.to_string())),
+                    ("re", Zeroizing::new(re.to_string()).into()),
+                    ("bytes", Zeroizing::new(bytes.to_string()).into()),
                 ],
             )
         }
         Outgoing::Close { reason, .. } => {
             check(is_code(reason), "reason")?;
-            (attempt, "close", vec![("reason", text(reason))])
+            (attempt, "close", vec![("reason", text(reason).into())])
         }
     })
 }
@@ -924,16 +962,12 @@ fn signed_header(text: &str) -> bool {
     text.len() <= MAX_SIGNED_HEADER_BYTES && is_signed_header(text)
 }
 
-fn body_text(body: &[u8]) -> Result<Zeroizing<String>, Invalid> {
+fn body_member(body: &[u8]) -> Result<Member<'_>, Invalid> {
     if body.len() > MAX_BODY_BYTES {
         return Err(Invalid("body"));
     }
     // Base64 needs no escaping: it is quoted as it is written.
-    let mut written = Zeroizing::new(String::with_capacity(body.len().div_ceil(3) * 4 + 2));
-    written.push('"');
-    crate::wire::encode_base64_into(body, &mut written);
-    written.push('"');
-    Ok(written)
+    Ok(Member::Body(body))
 }
 
 fn headers_text(headers: &[Header]) -> Result<Zeroizing<String>, Invalid> {
@@ -1179,10 +1213,8 @@ enum Command {
     Fetch {
         frame: Box<Outgoing>,
         opener: Option<Box<Opener>>,
+        held: Option<Box<dyn std::any::Any + Send + Sync>>,
         reply: tokio::sync::oneshot::Sender<Result<Fetch, Unfetched>>,
-    },
-    Room {
-        reply: tokio::sync::oneshot::Sender<bool>,
     },
     Credit {
         re: u64,
@@ -1329,6 +1361,18 @@ impl Watch {
 }
 
 impl Fetch {
+    /// The next of the answer as it stands, at most `most` bytes of its
+    /// body, without waiting: none when nothing is there yet. A body piece
+    /// taken is granted back to the service.
+    pub fn try_next(&mut self, most: usize) -> Option<Taken> {
+        self.take(most, false)
+    }
+
+    /// A receiver that sees each change of the inbox from now on.
+    pub fn changes(&self) -> tokio::sync::watch::Receiver<u64> {
+        self.shared.changed.subscribe()
+    }
+
     /// One who watches this fetch's inbox.
     pub fn watch(&self) -> Watch {
         Watch {
@@ -1407,7 +1451,10 @@ fn take_front(
     text: bool,
     ended: bool,
 ) -> Option<Zeroizing<Vec<u8>>> {
-    let mut cut = body.len().min(most.max(4));
+    let mut cut = body.len().min(if text { most.max(4) } else { most });
+    if cut == 0 {
+        return None;
+    }
     if text && let Err(error) = std::str::from_utf8(&body[..cut]) {
         match (error.valid_up_to(), error.error_len()) {
             (0, Some(invalid)) => cut = invalid,
@@ -1521,19 +1568,17 @@ impl Relay {
         answer.await.unwrap_or(false)
     }
 
-    /// Whether another fetch may be sent now: fewer than `MAX_FETCHES` are
-    /// open on an open relay.
-    pub async fn room(&self) -> bool {
-        let (reply, answer) = tokio::sync::oneshot::channel();
-        if self.commands.send(Command::Room { reply }).is_err() {
-            return false;
-        }
-        answer.await.unwrap_or(false)
-    }
-
     /// Send `frame`, a pinned or an attached fetch, and own it; an attached
-    /// fetch's answer is opened by `opener` as it arrives.
-    pub async fn fetch(&self, frame: Outgoing, opener: Option<Opener>) -> Result<Fetch, Unfetched> {
+    /// fetch's answer is opened by `opener` as it arrives. The fetch's entry
+    /// keeps `held` (the permits and room of the run that sent it,
+    /// `crate::budget`) until the fetch ends, whether or not its owner still
+    /// reads it.
+    pub async fn fetch(
+        &self,
+        frame: Outgoing,
+        opener: Option<Opener>,
+        held: Option<Box<dyn std::any::Any + Send + Sync>>,
+    ) -> Result<Fetch, Unfetched> {
         debug_assert!(matches!(
             frame,
             Outgoing::PinnedFetch { .. } | Outgoing::AttachedFetch { .. }
@@ -1542,6 +1587,7 @@ impl Relay {
         let command = Command::Fetch {
             frame: Box::new(frame),
             opener: opener.map(Box::new),
+            held,
             reply,
         };
         if self.commands.send(command).is_err() {
@@ -1636,12 +1682,13 @@ async fn write_frames<W>(
     }
 }
 
-/// A fetch as the relay holds it: its inbox, and how much of its answer it
-/// received and granted back.
+/// A fetch as the relay holds it: its inbox, how much of its answer it
+/// received and granted back, and what its sender holds until it ends.
 struct Owned {
     shared: std::sync::Arc<Shared>,
     received: u64,
     granted: u64,
+    _held: Option<Box<dyn std::any::Any + Send + Sync>>,
 }
 
 /// A host call sent and not yet answered: who waits for its answer, and the
@@ -1717,6 +1764,7 @@ impl Serving {
         &mut self,
         frame: Outgoing,
         opener: Option<Opener>,
+        held: Option<Box<dyn std::any::Any + Send + Sync>>,
         reply: tokio::sync::oneshot::Sender<Result<Fetch, Unfetched>>,
     ) -> Result<(), Ends> {
         let Some(open) = self.channel.as_mut() else {
@@ -1762,6 +1810,7 @@ impl Serving {
                 shared: shared.clone(),
                 received: 0,
                 granted: 0,
+                _held: held,
             },
         );
         let fetch = Fetch {
@@ -2083,19 +2132,11 @@ async fn serve<R>(
                         let _ = reply.send(idle);
                         Ok(())
                     }
-                    Command::Room { reply } => {
-                        let room = serving
-                            .channel
-                            .as_ref()
-                            .is_some_and(|open| open.open_fetches() < MAX_FETCHES);
-                        let _ = reply.send(room);
-                        Ok(())
-                    }
                     Command::Call { attempt, op, header, body, place, reply } => {
                         serving.call(attempt, op, header, body, place, reply)
                     }
-                    Command::Fetch { frame, opener, reply } => {
-                        serving.fetch(*frame, opener.map(|opener| *opener), reply)
+                    Command::Fetch { frame, opener, held, reply } => {
+                        serving.fetch(*frame, opener.map(|opener| *opener), held, reply)
                     }
                     Command::Credit { re, bytes } => serving.grant(re, bytes),
                     Command::Abandon { re } => serving.abandon(re),
@@ -2160,7 +2201,7 @@ async fn serve<R>(
             Command::Bind { reply, .. } => {
                 let _ = reply.send(Err(Rebind::Busy));
             }
-            Command::Idle { reply } | Command::Room { reply } | Command::Admit { reply, .. } => {
+            Command::Idle { reply } | Command::Admit { reply, .. } => {
                 let _ = reply.send(false);
             }
             Command::Carried { reply } => {
