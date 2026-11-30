@@ -80,9 +80,10 @@ func (d *DirectLauncher) Ask(ctx context.Context, req protocol.Request) (any, er
 // Drop has nothing to free: no place is held.
 func (d *DirectLauncher) Drop(string) {}
 
-// Close ends every runner still running, its process group killed now even
-// when a release's grace was running, as the role ends, and returns once
-// each has been reaped: no runner of its writes anything after it. The wait
+// Close ends every runner still running, killed now through its process
+// handle even when a release's grace was running, as the role ends, and
+// returns once each has been reaped and its group signalled by its waiter:
+// no runner of its writes anything after it. The wait
 // has no timer of its own: a killed runner is reaped by its own Wait, which
 // a kill ends; the test binary's timeout is the last bound. No shipped
 // binary compiles this (the directlaunch tag).
@@ -142,6 +143,7 @@ func (d *DirectLauncher) forget(s *directSpawn) {
 type directSpawn struct {
 	id     string
 	pid    int
+	proc   *os.Process // its handle: a kill through it never reaches a pid reaped
 	home   string
 	forget func(*directSpawn)
 
@@ -211,7 +213,7 @@ func startDirect(id string, argv []string, env map[string]string, forget func(*d
 		os.RemoveAll(home)
 		return nil, err
 	}
-	s := &directSpawn{id: id, pid: cmd.Process.Pid, home: home, forget: forget,
+	s := &directSpawn{id: id, pid: cmd.Process.Pid, proc: cmd.Process, home: home, forget: forget,
 		control: controlParent, relay: relayParent, stderr: stderr, reaped: make(chan struct{})}
 	s.cond = sync.NewCond(&s.mu)
 	s.push(keeperclient.Event{Kind: keeperclient.EventSpawned, SpawnID: id, PID: s.pid})
@@ -486,24 +488,24 @@ func (s *directSpawn) Release(graceMs int64) {
 	})
 }
 
-// kill ends the runner's group now: a release asked with a grace has its
-// kill brought forward, and one not yet asked is asked with none.
+// kill ends the runner now, through its process handle, which the runtime
+// refuses once the runner has been waited for: a release asked with a grace
+// has its kill brought forward, and one not yet asked is asked with none.
+// The rest of its group is its waiter's, which signals the group once the
+// runner has exited and before it is told reaped.
 func (s *directSpawn) kill() {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	if !s.releaseAsk {
 		s.releaseAsk = true
 		if s.exited {
 			s.releaseLocked()
+			s.mu.Unlock()
 			return
 		}
 	}
 	if s.killTimer != nil {
 		s.killTimer.Stop()
 	}
-	select {
-	case <-s.reaped:
-	default:
-		_ = syscall.Kill(-s.pid, syscall.SIGKILL)
-	}
+	s.mu.Unlock()
+	_ = s.proc.Kill()
 }
