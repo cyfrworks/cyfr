@@ -10,7 +10,8 @@ defmodule Cyfr.BuilderSourcesTaskTest do
   tree the task still fails, saying to recompile, since the embed is then
   the stale side. An unmoved copy is current, and a generated file edited
   alone is stale. Each test works in a folder of its own, claimed so that
-  no other test or BEAM holds it.
+  no other test or BEAM holds it; a folder that cannot be made fails the
+  test with its reason.
   """
 
   use ExUnit.Case, async: true
@@ -54,6 +55,21 @@ defmodule Cyfr.BuilderSourcesTaskTest do
     assert File.read!(marker) == "another's\n"
   end
 
+  test "a folder its parent cannot hold fails the claim with its reason, the next name untried",
+       %{
+         root: root
+       } do
+    parent = Path.join(root, "a-file")
+    File.write!(parent, "")
+    next = Path.join(root, "next")
+
+    assert_raise RuntimeError, "cannot claim #{parent}/folder: not a directory", fn ->
+      claim([Path.join(parent, "folder"), next])
+    end
+
+    refute File.exists?(next)
+  end
+
   for {move, change} <- [added: :add, changed: :change, removed: :remove] do
     test "a WIT file #{move} makes the file and the embed stale, then the embed", %{root: root} do
       apply(__MODULE__, unquote(change), [root])
@@ -72,7 +88,17 @@ defmodule Cyfr.BuilderSourcesTaskTest do
 
   # A folder made without its parents, so one that exists, another test's
   # or another BEAM's under the same TMPDIR, is passed over, never shared.
-  defp claim(names), do: Enum.find_value(names, &(File.mkdir(&1) == :ok and &1))
+  # Only a name already there is passed over: any other refusal to make the
+  # folder fails the claim at once with its reason.
+  defp claim(names) do
+    Enum.find_value(names, fn path ->
+      case File.mkdir(path) do
+        :ok -> path
+        {:error, :eexist} -> nil
+        {:error, reason} -> raise "cannot claim #{path}: #{:file.format_error(reason)}"
+      end
+    end)
+  end
 
   defp names do
     Stream.repeatedly(fn ->
