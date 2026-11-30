@@ -127,7 +127,7 @@ defmodule Opus.Host.ChildrenTest do
 
   # A root authority bound at the caller: `tools` on its ingress edge,
   # `edges` its consented invoke targets, `kind: :public` for edge_only.
-  defp authority(opts \\ []) do
+  defp authority(opts) do
     tools = Keyword.get(opts, :tools, [])
     edges = Keyword.get(opts, :edges, %{})
     kind = Keyword.get(opts, :kind, :owner)
