@@ -1481,6 +1481,22 @@ fn a_cancelled_child_with_a_fetch_outstanding_closes_abandoned_and_its_sibling_c
             .errors()
             .contains("after a subtree completed not clean")
     );
+    // The guest was told only the operation it asked; CYFR's sentence for
+    // the stopped child is the runner's log's, once for the attempt.
+    let log = service.errors();
+    let stopped: Vec<&str> = log
+        .lines()
+        .filter(|line| line.contains("'s child was stopped"))
+        .collect();
+    assert_eq!(
+        stopped,
+        [format!(
+            "cyfr-runner: {}'s child was stopped, its effect not known: {}",
+            job.execution_id,
+            words::CANCELLED
+        )],
+        "{log}"
+    );
 }
 
 #[test]
