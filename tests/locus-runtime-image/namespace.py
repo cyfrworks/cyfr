@@ -461,9 +461,15 @@ class Attach:
     def mount(self):
         return f"{self.dir}:{self.MOUNT}"
 
+    # The most one frame carries (the keeper's frame.MaxPayload, apps/locus/keeper/internal/frame/frame.go): the
+    # keeper refuses a longer one and ends the connection, so a writer splits larger data.
+    MAX_PAYLOAD = 64 << 10
+
     @staticmethod
     def send(conn, stream, payload=b""):
-        conn.sendall(bytes([stream]) + struct.pack(">I", len(payload)) + payload)
+        """`payload` on `stream`, in frames of at most MAX_PAYLOAD bytes; an empty payload is the stream's one end frame."""
+        pieces = [payload[i : i + Attach.MAX_PAYLOAD] for i in range(0, len(payload), Attach.MAX_PAYLOAD)] or [b""]
+        conn.sendall(b"".join(bytes([stream]) + struct.pack(">I", len(piece)) + piece for piece in pieces))
 
     @staticmethod
     def read(conn):
