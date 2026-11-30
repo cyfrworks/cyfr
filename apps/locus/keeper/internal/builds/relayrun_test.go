@@ -1,0 +1,216 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+package builds
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"net"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/cyfr/locus/keeper/internal/frame"
+	"github.com/cyfr/locus/keeper/internal/protocol"
+	"github.com/cyfr/locus/keeper/internal/wire/builderprotocol"
+)
+
+// A build's run through the role's own client, on a channel and a relay
+// the test plays: what the run makes of what keeperclient makes of the
+// wire.
+
+const relaySpawnID = "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"
+
+// relayRun is one Run through a real client whose keeper and relay the
+// test is.
+type relayRun struct {
+	t      *testing.T
+	keeper net.Conn
+	lines  *bufio.Reader
+	relay  net.Conn
+	budget uint64
+	done   chan struct{}
+	built  Built
+	err    error
+	mu     sync.Mutex
+	heard  []string
+}
+
+// startRelayRun runs plan, its deadline at deadline, until its relay has
+// attached: the spawn answered made, the relay dialed with its token and,
+// when readStdin, the run's stdin read to its end. Each output's path and
+// each line of the build's log the run hands is heard in order, once hold
+// (when not nil) returned for it.
+func startRelayRun(t *testing.T, plan *Plan, deadline time.Time, readStdin bool, hold func(heard string)) *relayRun {
+	t.Helper()
+	c, keeper, lines := channelPeer(t)
+	r := &relayRun{t: t, keeper: keeper, lines: lines, budget: uint64(time.Until(deadline).Milliseconds()), done: make(chan struct{})}
+	go func() {
+		defer close(r.done)
+		r.built, r.err = Run(context.Background(), Keepers(c), plan, RunOptions{Place: "build-1", Deadline: deadline,
+			BudgetMs: r.budget, Cap: testCap, Log: &testLog{}, Hand: func(line []byte) error {
+				var l struct{ Type, Stage, Path, Message string }
+				if err := json.Unmarshal(line, &l); err != nil {
+					return err
+				}
+				heard := ""
+				switch {
+				case l.Type == "output":
+					heard = "output:" + l.Path
+				case l.Stage == stageOutput:
+					heard = "log:" + l.Message
+				default:
+					return nil
+				}
+				if hold != nil {
+					hold(heard)
+				}
+				r.mu.Lock()
+				r.heard = append(r.heard, heard)
+				r.mu.Unlock()
+				return nil
+			}})
+	}()
+	req := r.request(10 * time.Second)
+	r.reply(protocol.NewSpawned(req.ID, relaySpawnID, 20001, 41))
+	relay, err := net.Dial("unix", req.Attach.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { relay.Close() })
+	if err := frame.Write(relay, frame.StreamAttach, []byte(req.Attach.Token)); err != nil {
+		t.Fatal(err)
+	}
+	if readStdin {
+		_ = relay.SetReadDeadline(time.Now().Add(10 * time.Second))
+		buf := make([]byte, frame.MaxPayload)
+		for {
+			stream, data, err := frame.Read(relay, buf)
+			if err != nil {
+				t.Fatalf("the run's stdin: %v", err)
+			}
+			if stream == frame.StreamStdin && len(data) == 0 {
+				break
+			}
+		}
+	}
+	r.relay = relay
+	return r
+}
+
+// request is the client's next line on the keeper's channel, read within
+// wait.
+func (r *relayRun) request(wait time.Duration) protocol.Request {
+	r.t.Helper()
+	_ = r.keeper.SetReadDeadline(time.Now().Add(wait))
+	line, err := r.lines.ReadBytes('\n')
+	if err != nil {
+		r.t.Fatalf("no line from the client: %v", err)
+	}
+	req, perr := protocol.ParseRequest(line[:len(line)-1])
+	if perr != nil {
+		r.t.Fatal(perr.Detail)
+	}
+	return *req
+}
+
+func (r *relayRun) reply(msg any) {
+	r.t.Helper()
+	line, err := protocol.Encode(msg)
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	if _, err := r.keeper.Write(line); err != nil {
+		r.t.Fatal(err)
+	}
+}
+
+// ends writes wire to the relay's connection in one write and closes it:
+// the build wrote it and ended.
+func (r *relayRun) ends(wire []byte) {
+	r.t.Helper()
+	if _, err := r.relay.Write(wire); err != nil {
+		r.t.Fatal(err)
+	}
+	r.relay.Close()
+}
+
+// exitedAndReleased is the keeper's exit, at code, and release.
+func (r *relayRun) exitedAndReleased(code int) {
+	r.reply(protocol.NewExited(relaySpawnID, &code, nil, nil))
+	r.reply(protocol.NewReleased(relaySpawnID))
+}
+
+func (r *relayRun) answer() (Built, error) {
+	r.t.Helper()
+	select {
+	case <-r.done:
+	case <-time.After(30 * time.Second):
+		r.t.Fatal("no answer")
+	}
+	return r.built, r.err
+}
+
+func (r *relayRun) said() string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return strings.Join(r.heard, ",")
+}
+
+func framesOf(t *testing.T, frames ...[2]any) []byte {
+	t.Helper()
+	var wire []byte
+	for _, f := range frames {
+		var err error
+		if wire, err = frame.Append(wire, f[0].(byte), f[1].([]byte)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return wire
+}
+
+// What one read of the build's connection carries reaches the build in the
+// order the relay wrote it: an output, a line of its log, the next output
+// (keeper.ex's each_frame).
+func TestOneReadsFramesReachTheBuildInTheRelaysOrder(t *testing.T) {
+	r := startRelayRun(t, tincturePlan(t, 10), time.Now().Add(time.Minute), true, nil)
+	r.ends(framesOf(t,
+		[2]any{frame.StreamStdout, tarOf(false, hdr{name: "dist/a", data: []byte("a")})},
+		[2]any{frame.StreamStderr, []byte("between\n")},
+		[2]any{frame.StreamStdout, tarOf(true, hdr{name: "dist/b", data: []byte("b")})}))
+	r.exitedAndReleased(0)
+	if built, err := r.answer(); err != nil || len(built.Outputs) != 2 {
+		t.Fatalf("%+v, %v", built, err)
+	}
+	if got := r.said(); got != "output:a,log:between,output:b" {
+		t.Fatalf("heard %s", got)
+	}
+}
+
+// Stdout read past the deadline is the timeout frame by frame: the frame
+// after one whose output's hand spent the rest of the budget, though the
+// same read carried both, is not handed, and the build is released with no
+// grace and answered timeout (keeper.ex's on_frame).
+func TestAFramePastTheDeadlineIsTheTimeoutThoughOneReadCarriedIt(t *testing.T) {
+	deadline := time.Now().Add(5 * time.Second)
+	r := startRelayRun(t, tincturePlan(t, 10), deadline, true, func(heard string) {
+		if heard == "output:a" {
+			time.Sleep(time.Until(deadline) + 100*time.Millisecond) // sleep-ok: the first output's hand spends the rest of the budget
+		}
+	})
+	r.ends(framesOf(t,
+		[2]any{frame.StreamStdout, tarOf(false, hdr{name: "dist/a", data: []byte("a")})},
+		[2]any{frame.StreamStdout, tarOf(true, hdr{name: "dist/b", data: []byte("b")})}))
+	if req := r.request(10 * time.Second); req.Type != protocol.TypeRelease || req.GraceMs == nil || *req.GraceMs != 0 {
+		t.Fatalf("the client sent %+v", req)
+	}
+	r.exitedAndReleased(0)
+	_, err := r.answer()
+	refusalIs(t, err, builderprotocol.Timeout(r.budget))
+	if got := r.said(); got != "output:a" {
+		t.Fatalf("heard %s", got)
+	}
+}

@@ -452,8 +452,9 @@ func (r *run) data(e keeperclient.Event) {
 		}
 		return nil
 	}
-	// A read joins the payloads of up to two frames, and an output line
-	// carries one frame's bytes at most (outputLineBytes).
+	// keeperclient and the direct launcher hand one frame's payload an
+	// event at most, and an output line carries one frame's bytes at most
+	// (outputLineBytes): a longer event is taken a frame's bytes at a time.
 	for data := e.Data; len(data) > 0; {
 		n := min(len(data), frame.MaxPayload)
 		if err := r.out.take(data[:n], say, hand); err != nil {

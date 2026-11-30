@@ -33,8 +33,8 @@ const (
 	EventRefused
 	// EventAttached: the spawn's relay connected and presented its token.
 	EventAttached
-	// EventData: one read's payloads of one stream (Stream, Data), owed
-	// the owner's word (Spawn.Taken) before the connection is read again.
+	// EventData: one frame's payload of one stream (Stream, Data), owed
+	// the owner's word (Spawn.Taken) before the next frame is handed.
 	EventData
 	// EventControlClosed: the spawn's control channel ended.
 	EventControlClosed
@@ -252,10 +252,11 @@ func (s *Spawn) pushLocked(e Event) {
 	}
 }
 
-// Taken is the owner's word that it took one data event: once it took
-// every one of the last read, the connection is read again. A take
-// restarts the drain's clock on what the owner still owes, and one that
-// leaves nothing owed stops it: the next read handed starts it anew.
+// Taken is the owner's word that it took one data event: the next frame
+// is handed then, and the connection read again once every whole frame of
+// the last read was. A take restarts the drain's clock on what the owner
+// still owes, and one that leaves nothing owed stops it: the next frame
+// handed starts it anew.
 func (s *Spawn) Taken() {
 	defer fatal("Spawn.Taken")
 	s.mu.Lock()
@@ -688,14 +689,18 @@ func (s *Spawn) writeLoop(conn net.Conn, writes <-chan *write, stop <-chan struc
 	}
 }
 
-// readLoop reads the connection one read at a time, reading again only
-// once the owner took every data event of the last, or, from the keeper's
-// `released`, without its word until the connection ends, within
-// DrainBound. Its end, a fault among the ways, is the connection's.
+// readLoop reads the connection one read at a time and hands its owner
+// what it carried a frame at a time, in the connection's order: the next
+// only once the owner took the last, or, from the keeper's `released` or a
+// cut, without its word until the connection ends, within DrainBound; and
+// it reads again only once every whole frame of the last read was handed.
+// Its end, a fault among the ways, is the connection's, after what came
+// before it.
 func (s *Spawn) readLoop(conn net.Conn) {
 	buf := make([]byte, frame.HeaderSize+frame.MaxPayload)
 	scratch := make([]byte, frame.MaxPayload)
-	var partial []byte
+	var held []byte // read and not yet handed: whole frames, then part of one
+	var end error   // the read that ended the connection, after held
 	for {
 		s.mu.Lock()
 		for s.owed > 0 && !s.draining && !s.done && !s.broken {
@@ -710,24 +715,26 @@ func (s *Spawn) readLoop(conn net.Conn) {
 			s.connGone(false)
 			return
 		}
-		n, err := conn.Read(buf)
-		if n > 0 {
-			var fault bool
-			partial, fault = s.take(append(partial, buf[:n]...), scratch)
-			if fault {
-				_ = conn.Close()
-				s.connGone(true)
-				return
-			}
-		}
-		if err != nil {
-			if draining && errors.Is(err, os.ErrDeadlineExceeded) {
+		var handed, fault bool
+		held, handed, fault = s.take(held, scratch)
+		switch {
+		case fault:
+			_ = conn.Close()
+			s.connGone(true)
+			return
+		case handed:
+			continue
+		case end != nil:
+			if draining && errors.Is(end, os.ErrDeadlineExceeded) {
 				s.c.log.Warn("a released spawn's relay left its connection open past %v: it is closed, and what it had not read is lost", DrainBound)
 			}
 			_ = conn.Close()
 			s.connGone(false)
 			return
 		}
+		n, err := conn.Read(buf)
+		held = append(held, buf[:n]...)
+		end = err
 	}
 }
 
@@ -742,71 +749,48 @@ func (s *Spawn) breakConn(conn net.Conn) {
 	s.kickReader()
 }
 
-// take hands the owner the whole frames of data, one event a stream with
-// that stream's payloads joined, in the order the streams first come, then
-// the ends of streams they carried, and answers what is left of a frame not
-// yet whole and whether a frame was at fault, after what came before it.
-func (s *Spawn) take(data, scratch []byte) (rest []byte, fault bool) {
+// take hands the owner the first whole frame of data that carries a
+// stream's bytes, as one data event, after the ends of streams that come
+// before it, and answers what is left after it, whether it handed one, and
+// whether a frame was at fault, after what came before it. What is left of
+// a frame not yet whole is kept, copied.
+func (s *Spawn) take(data, scratch []byte) (rest []byte, handed, fault bool) {
 	r := bytes.NewReader(data)
-	type piece struct {
-		stream byte
-		data   []byte
-	}
-	var pieces []piece
-	var ends []EventKind
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for {
 		at := len(data) - r.Len()
 		stream, payload, err := frame.Read(r, scratch)
 		if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
-			rest = append([]byte(nil), data[at:]...)
-			break
+			return append([]byte(nil), data[at:]...), false, false
 		}
 		if err != nil {
-			fault = true
-			break
+			return nil, false, true
 		}
 		switch {
 		case (stream == frame.StreamStdout || stream == frame.StreamStderr) && len(payload) == 0:
 		case stream == frame.StreamStdout || stream == frame.StreamStderr,
 			s.control && (stream == frame.StreamControl || stream == frame.StreamRelay) && len(payload) > 0:
-			i := 0
-			for i < len(pieces) && pieces[i].stream != stream {
-				i++
+			s.pushLocked(Event{Kind: EventData, SpawnID: s.spawnID, Stream: stream, Data: append([]byte(nil), payload...)})
+			s.owed++
+			if s.owingSince.IsZero() {
+				s.owingSince = time.Now()
 			}
-			if i == len(pieces) {
-				pieces = append(pieces, piece{stream: stream})
-			}
-			pieces[i].data = append(pieces[i].data, payload...)
+			return data[len(data)-r.Len():], true, false
 		case s.control && stream == frame.StreamControl:
 			if s.controlOpen {
 				s.controlOpen = false
-				ends = append(ends, EventControlClosed)
+				s.pushLocked(Event{Kind: EventControlClosed, SpawnID: s.spawnID})
 			}
 		case s.control && stream == frame.StreamRelay:
 			if s.relayOpen {
 				s.relayOpen = false
-				ends = append(ends, EventRelayClosed)
+				s.pushLocked(Event{Kind: EventRelayClosed, SpawnID: s.spawnID})
 			}
 		default:
-			fault = true
-		}
-		if fault {
-			break
+			return nil, false, true
 		}
 	}
-	for _, p := range pieces {
-		s.pushLocked(Event{Kind: EventData, SpawnID: s.spawnID, Stream: p.stream, Data: p.data})
-		s.owed++
-		if s.owingSince.IsZero() {
-			s.owingSince = time.Now()
-		}
-	}
-	for _, kind := range ends {
-		s.pushLocked(Event{Kind: kind, SpawnID: s.spawnID})
-	}
-	return rest, fault
 }
 
 // connGone ends what the connection held: its writer, whose waiting writes

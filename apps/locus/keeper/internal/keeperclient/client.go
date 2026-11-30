@@ -53,13 +53,15 @@
 // released by the keeper, whose `released` follows.
 //
 // A relay's connection is read one read at a time, of at most one frame's
-// bytes beside a frame left partial by the last, and read again only once
-// the owner has said with Taken that it took every data event of the last
-// read: each read reaches the owner as one event a stream, holding that
-// stream's payloads of the read joined, then the ends of streams the read
-// carried. What the relay writes past that waits in the socket, then in the
-// relay, and the spawn's own writes behind it, so nothing a spawn writes
-// waits in this role's memory uncounted. What the connection carried before
+// bytes beside a frame left partial by the last, and what it carried
+// reaches the owner a frame at a time, in the order the connection carried
+// it: each frame of a stream's bytes as one data event, the next handed
+// only once the owner has said with Taken that it took the last, and the
+// ends of streams where they came; the connection is read again only once
+// every whole frame of the last read was handed. What the relay writes past
+// that waits in the socket, then in the relay, and the spawn's own writes
+// behind it, so nothing a spawn writes waits in this role's memory
+// uncounted. What the connection carried before
 // its end reaches the owner before the end, the exit and the release: an
 // exit the keeper reports while the connection is open is held until the
 // connection ends, and at the keeper's `released`, sent once the relay has

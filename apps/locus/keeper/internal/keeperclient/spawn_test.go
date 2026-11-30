@@ -161,6 +161,38 @@ func promptOwnerAtItsEnd(t *testing.T, stale bool) {
 func TestAPromptOwnerKeepsTheLastFrameAfterAFreshRead(t *testing.T) { promptOwnerAtItsEnd(t, false) }
 func TestAPromptOwnerKeepsTheLastFrameAfterAnOldRead(t *testing.T)  { promptOwnerAtItsEnd(t, true) }
 
+// What one read of a relay's connection carries reaches the owner a frame
+// at a time, in the order the relay wrote it, each frame of a stream's
+// bytes one data event, and the next only on the owner's word for the last
+// (keeper.ex's each_frame).
+func TestOneReadsFramesReachTheOwnerInTheRelaysOrderEachOnItsWord(t *testing.T) {
+	c, p, _ := newPeer(t)
+	sp, relay := attachedProgram(t, c, p)
+	sent := []struct {
+		stream byte
+		data   string
+	}{{frame.StreamStdout, "a"}, {frame.StreamStderr, "between"}, {frame.StreamStdout, "b"}}
+	var wire []byte
+	for _, f := range sent {
+		wire, _ = frame.Append(wire, f.stream, []byte(f.data))
+	}
+	if _, err := relay.Write(wire); err != nil {
+		t.Fatal(err)
+	}
+	for i, want := range sent {
+		e := next(t, sp)
+		if e.Kind != EventData || e.Stream != want.stream || string(e.Data) != want.data {
+			t.Fatalf("frame %d: heard %+v %q, want stream %d %q", i, e, e.Data, want.stream, want.data)
+		}
+		if i < len(sent)-1 {
+			if e, silent := quiet(sp, 300*time.Millisecond); !silent {
+				t.Fatalf("before the owner's word for frame %d, heard %+v", i, e)
+			}
+		}
+		sp.Taken()
+	}
+}
+
 // A spawn's frames after its leader's exit reach its owner before the exit:
 // the exit waits behind what the owner still owes its word for, and the
 // connection is read on its word.
