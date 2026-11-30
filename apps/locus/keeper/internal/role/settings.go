@@ -85,7 +85,7 @@ const maxWholeLength = 12
 var variables = append([]Variable{
 	{Name: "LOCUS_RUNTIME_SERVICE_ID", Setting: "service_id", Accepted: "`wrk_` followed by 1 to 64 letters, digits, `_` or `-`", Default: "wrk_local"},
 	{Name: "LOCUS_RUNTIME_KEY", Setting: "service_key", Accepted: "exactly 64 hexadecimal digits (the derived worker key)", Required: true},
-	{Name: "LOCUS_RUNTIME_HOST_API_URL", Setting: "host_url", Accepted: "an http or https URL with a host and no path", Required: true},
+	{Name: "LOCUS_RUNTIME_HOST_API_URL", Setting: "host_url", Accepted: "an http or https URL with a host name or IPv4 address and no path", Required: true},
 	{Name: "LOCUS_RUNTIME_BIND", Setting: "bind", Accepted: "an IPv4 or IPv6 address", Default: "127.0.0.1"},
 	{Name: "LOCUS_RUNTIME_PORT", Setting: "port", Accepted: "an integer from 0 to 65535", Default: 4200, Min: 0, Max: 65535, MaxLength: maxWholeLength},
 	{Name: "LOCUS_RUNTIME_IDLE_TTL_MS", Setting: "idle_ttl_ms", Accepted: "a whole number of milliseconds", Default: 900000, Min: 1, Max: 86400000, MaxLength: maxWholeLength},
@@ -130,7 +130,9 @@ var (
 // the white space around it trimmed and a value of white space alone
 // unset, or refuses them with the message the boot prints: it names the
 // variable, never the key. A control-plane name or a LOCUS_ name the role
-// does not read refuses whatever its value. The attach directory is the
+// does not read refuses whatever its value. The host API's URL is
+// refused where its host is bracketed, since no call to one is sent. The
+// attach directory is the
 // run folder KEEPER_RUN_DIR names, read as written, where
 // LOCUS_RUNTIME_ATTACH_DIR names none, and DefaultAttachDir where neither
 // does.
@@ -170,7 +172,7 @@ func Runtime(environ []string) (Settings, error) {
 	if !ok {
 		return Settings{}, errors.New("LOCUS_RUNTIME_HOST_API_URL is not set")
 	}
-	if _, ok := workerwire.BaseURL(url); !ok {
+	if _, ok := workerwire.BaseURL(url); !ok || bracketed(url) {
 		return Settings{}, malformed("LOCUS_RUNTIME_HOST_API_URL")
 	}
 	s.HostURL = url
@@ -203,6 +205,17 @@ func Runtime(environ []string) (Settings, error) {
 		return Settings{}, err
 	}
 	return s, nil
+}
+
+// bracketed is a base URL whose host is written in brackets: an IPv6
+// literal in any spelling, a zone or an embedded IPv4 address among them,
+// or any other text there. The role calls CYFR over IPv4 alone
+// (runtime.HostClient), so no call to such a host is ever sent. url is
+// one workerwire.BaseURL takes, whose authority follows its scheme's //
+// and begins with its host, since it holds no user information.
+func bracketed(url string) bool {
+	_, authority, _ := strings.Cut(url, "//")
+	return strings.HasPrefix(authority, "[")
 }
 
 // BuildsSettings are the builds role's, read from its environment by

@@ -1416,7 +1416,9 @@ address on that network, which the runtime's role process alone reaches.
 
 The runtime takes `LOCUS_RUNTIME_SERVICE_ID`, `LOCUS_RUNTIME_KEY` and
 `LOCUS_RUNTIME_HOST_API_URL` as `.env.example` documents them, and the two
-below, which compose fixes for it. Its runners run under the keeper's
+below, which compose fixes for it. The runtime calls CYFR over IPv4 alone:
+`LOCUS_RUNTIME_HOST_API_URL` names a host name or an IPv4 address, and one
+whose host is an IPv6 literal is refused at the role's start. Its runners run under the keeper's
 relay `runner` pool and, as every role and spawn does, under the keeper's
 seccomp profile. CYFR lists the worker in
 `CYFR_LOCUS_RUNTIME_WORKERS` under its service id at the URL of this
