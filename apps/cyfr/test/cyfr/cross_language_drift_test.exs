@@ -885,8 +885,6 @@ defmodule Cyfr.CrossLanguageDriftTest do
   # line and read none of it, each with what it does with the name. Exact:
   # an entry the scan no longer finds fails as well.
   @named_not_read %{
-    {"json_form.json", "apps/cyfr/test/integration/runtime/support/nested_execution_helper.exs"} =>
-      "its moduledoc names the JSON form the probe's steps answer in",
     {"keeper_protocol.json", "tests/builder-image/memory.py"} =>
       "its docstring names the protocol its keeper client speaks",
     {"locus_builds.json", "apps/cyfr/test/cyfr/stack_shape_test.exs"} =>
