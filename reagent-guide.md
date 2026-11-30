@@ -991,7 +991,7 @@ tool: async func(name: string, action: string, args: json) -> result<json, error
 
 `run` runs a child and waits for its result, the JSON form of what its function returned, an `err` case included. `error` is CYFR's alone: the child was refused, or its run broke. Dropping the call stops the child. A child's events go on its own stream; its parent sees only its result. No credential travels in `args`: the child reads its own, under its own grant.
 
-`tool` calls a catalog tool the grant names (`caps.tools`), as `name` and `action`, with `args` a JSON object, and answers the tool's result. Each child and tool call takes a place in the root run's budget (`max_concurrent_tasks`) until it ends; past it, the next is refused.
+`tool` calls a catalog tool the grant names (`caps.tools`), as `name` and `action`, with `args` a JSON object, and answers the tool's result. Each child and tool call takes a place in the root run's budget (`max_concurrent_tasks`) until it ends; past it, the next is refused as `resource_limit`.
 
 When a parent's run ends — completed, failed, cancelled or lapsed — every descendant still live under it ends with it and gives its place back.
 
@@ -1009,8 +1009,7 @@ What `run` and `tool` are refused or failed with, as the refusal's `kind`:
 | `credential_holder` | The reagent can read its credential (disclosed to it at attach, or a token dispensed since), so it calls no reagent, itself included, and no tool |
 | `dispatch_error` | The dispatched call itself failed (a bad reference, refused by the host) |
 | `child_failed` | The child's run broke: a trap, a timeout, a bound, a refusal by CYFR. Its sentence is the child's error |
-| `invoke_budget_exhausted` | The root run's `max_concurrent_tasks` children and tool calls are all live |
-| `resource_limit` | The emit size or rate was exceeded |
+| `resource_limit` | The root run's `max_concurrent_tasks` children and tool calls are all live, or the emit size or rate was exceeded |
 | `timeout` | The call outlasted the run's time |
 | `tool_denied` | The tool is not covered by the granted tool patterns |
 | `encoding_error` | A tool's result could not be encoded as JSON |
@@ -1106,7 +1105,7 @@ answers:
 }}
 ```
 
-`model` carries the model's `context-window` and, where known, `max-output-tokens`, and `max-input-tokens` where the provider bounds a request's input on its own, below what the window leaves once the output is reserved; the assistant never sends a request past it. `options` declares what a caller may set per request (each a `name`, a `kind` — one of an `enum`'s values, a `string`, an `integer` or a `boolean` — and an optional `default`). A model the reagent does not know is declined `unknown-model`, and so is a model name outside the provider's id grammar — ASCII letters, digits, `.`, `_`, `-`, plus only the separators that provider's ids use, at most 128 bytes, with no `.` or `..` segment — in `describe` and `chat` alike, before any request is made. The assistant sizes every request against this answer, and a turn whose model cannot be described does not start.
+`model` carries the model's `context-window` and, where known, `max-output-tokens`, and `max-input-tokens` where the provider bounds a request's input on its own, below what the window leaves once the output is reserved; the assistant never sends a request past it. `options` declares what a caller may set per request (each a `name`, a `kind` — one of an `enum`'s values, a `string`, an `integer` or a `boolean` — and an optional `default`). A model the reagent does not know is declined `unknown-model`, and so is a model name outside the provider's id grammar — ASCII letters, digits, `.`, `_`, `-`, plus only the separators that provider's ids use, at most 128 bytes, with no `.` or `..` segment — in `describe` and `chat` alike, before any request is made. Aqua reads `model`'s `context-window` (which it requires), `max-output-tokens` and `max-input-tokens`, and `provider-tools`, `media-types`, `streaming`, `default-max-tokens` and `options` (each one's `name`, `kind` and `default`); it sizes every request against this answer, and a turn whose model cannot be described does not start.
 
 **`models`** — the models the bound key can reach:
 
