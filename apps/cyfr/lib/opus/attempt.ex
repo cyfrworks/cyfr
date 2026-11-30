@@ -33,9 +33,7 @@ defmodule Opus.Attempt do
     and its limits;
   - what its guest's children and catalog tools are decided under
     (`Opus.Host.Children`): the run's authority, its root, the
-    declared needs and activation digest the resolver gave its reagent,
-    and the delegation roster its admitted input carries
-    (`Opus.Delegation`);
+    declared needs and activation digest the resolver gave its reagent;
   - what its assignment is signed from, so a child admitted under a key
     its runner minted is handed to that runner again (`admitted/2`);
   - the worker service the run is dispatched to (its
@@ -265,7 +263,6 @@ defmodule Opus.Attempt do
                 :run_deadline,
                 :release_digest,
                 declared_needs: [],
-                roster: [],
                 held_invoke: nil,
                 runner_killed: false,
                 ended_seen: false,
@@ -301,9 +298,8 @@ defmodule Opus.Attempt do
   component's reference, its root, the admission decision
   its row was started under (`call_id`, the parent call of every call its
   guest makes; nil when none was recorded), the declared needs and
-  activation digest the resolver gave its reagent, the delegation
-  roster its admitted input carries, the endpoint of the worker service it
-  runs on, its subtree deadline and its node's limits.
+  activation digest the resolver gave its reagent, the endpoint of the
+  worker service it runs on, its subtree deadline and its node's limits.
   """
   @type chain :: %{
           ctx: Context.t(),
@@ -314,7 +310,6 @@ defmodule Opus.Attempt do
           call_id: String.t() | nil,
           declared_needs: [String.t()],
           activation_digest: String.t() | nil,
-          roster: [map()],
           worker: Prima.WorkerAPI.endpoint(),
           deadline: non_neg_integer() | nil,
           limits: Prima.Limits.t()
@@ -361,8 +356,7 @@ defmodule Opus.Attempt do
   default the execution's), `:root_execution_id` (default the execution's),
   `:call_id` (the admission decision the row was started under, as the row
   records it), `:declared_needs` (default `[]`) and `:activation_digest` (the
-  resolver's, for its guest's children), `:roster` (the delegation roster
-  of its admitted input, default `[]`), `:step_spans`, `:service_id` and
+  resolver's, for its guest's children), `:step_spans`, `:service_id` and
   `:boot_id` (the id and the boot of that worker service), `:deadline` (the
   run's subtree deadline in Unix ms, which caps its children's), `:digest` (the digest of the
   component's artifact, which the runner fetches), `:release_digest` (the
@@ -531,8 +525,9 @@ defmodule Opus.Attempt do
   not have been
   presented before, and the attempt row must still be held by it
   (`Arca.ExecutionAttempts.held?/4`). A caller that fails the first two is
-  `:lost`; a row no longer held is `:lost` and stops the attempt; a store
-  that cannot answer is `:unavailable`.
+  `:lost`; a row no longer held stops the attempt and is `:ended` when
+  another write ended it under the caller's claim (`ended?/1`), else
+  `:lost`; a store that cannot answer is `:unavailable`.
 
   - `:chain` answers what the run's guest's children and catalog tools are
     decided under (`t:chain/0`). Before it does, the row must also be live
@@ -577,10 +572,11 @@ defmodule Opus.Attempt do
     its reagent. A storage write records its intent, runs the store call
     outside any transaction and settles the intent against the same hold
     (`Arca.ExecutionAttempts.while_held/6`): one the attempt does not hold
-    its row for is `:lost`, touches nothing and stops the attempt, and one
-    whose hold ended while the store call was in flight, or whose store
-    could not say what it did, is `storage_uncertain` to the guest —
-    never answered as written and never as refused.
+    its row for is answered as a row no longer held is, touches nothing
+    and stops the attempt, and one whose hold ended while the store call
+    was in flight, or whose store could not say what it did, is
+    `storage_uncertain` to the guest — never answered as written and
+    never as refused.
 
   An outcome or delta naming another attempt than the caller's is refused
   without closing anything.
@@ -788,7 +784,6 @@ defmodule Opus.Attempt do
       declared_needs: Keyword.get(opts, :declared_needs, []),
       activation_digest: Keyword.get(opts, :activation_digest),
       release_digest: Keyword.get(opts, :release_digest),
-      roster: Keyword.get(opts, :roster, []),
       worker: Keyword.fetch!(opts, :worker),
       service_id: Keyword.get(opts, :service_id),
       boot_id: Keyword.get(opts, :boot_id),
@@ -956,16 +951,6 @@ defmodule Opus.Attempt do
     end
   end
 
-  # What a call on a row no longer held answers: `ended` when another
-  # write ended it under the caller's claim (`ended?/1`), else `lost`.
-  defp gone(caller) do
-    case ended?(caller) do
-      true -> :ended
-      false -> :lost
-      :unavailable -> :unavailable
-    end
-  end
-
   defp handle_owned({:call, caller, op}, state) do
     with :ok <- claimant(state, caller),
          {:ok, noted} <- fresh_nonce(state, caller) do
@@ -977,6 +962,16 @@ defmodule Opus.Attempt do
       end
     else
       :lost -> {:reply, {:error, :lost}, state}
+    end
+  end
+
+  # What a call on a row no longer held answers: `ended` when another
+  # write ended it under the caller's claim (`ended?/1`), else `lost`.
+  defp gone(caller) do
+    case ended?(caller) do
+      true -> :ended
+      false -> :lost
+      :unavailable -> :unavailable
     end
   end
 
@@ -1602,7 +1597,6 @@ defmodule Opus.Attempt do
       call_id: state.call_id,
       declared_needs: state.declared_needs,
       activation_digest: state.activation_digest,
-      roster: state.roster,
       worker: state.worker,
       deadline: state.deadline,
       limits: state.limits
@@ -1694,8 +1688,12 @@ defmodule Opus.Attempt do
   # the bytes come back (`Arca.ExecutionAttempts.while_held/6`).
   defp run(op, state) when elem(op, 0) in [:storage, :fetch_artifact, :record_denial] do
     case Host.Storage.run(op, host_storage(state)) do
-      {:error, :lost} -> {:stop, :normal, {:error, :lost}, release_holds(state)}
-      reply -> {:reply, reply, state}
+      {:error, :lost} ->
+        {:stop, :normal, {:error, gone(audit_identity(state, state.claimed_by))},
+         release_holds(state)}
+
+      reply ->
+        {:reply, reply, state}
     end
   end
 

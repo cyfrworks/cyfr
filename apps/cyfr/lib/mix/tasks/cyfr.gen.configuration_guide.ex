@@ -70,6 +70,13 @@ defmodule Mix.Tasks.Cyfr.Gen.ConfigurationGuide do
     same on every server, and a platform admin changes it on Prism's
     Settings page or through the `settings` tool.
 
+    Several names below concern the reagents and tinctures the server runs and
+    opens. #{Prima.Glossary.sentence(:reagent)}
+    #{Prima.Glossary.sentence(:tincture)}
+    #{Prima.Glossary.sentence(:compendium)}
+    #{Prima.Glossary.sentence(:entry)}
+    #{Prima.Glossary.sentence(:reference)}
+
     `.env.example` is the starting `.env`: the keys and addresses `cyfr init`
     writes, and the deployment choices commented out. The Locus services'
     own settings, the runtime's among them, are in `.env.locus.example`, one

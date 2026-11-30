@@ -351,7 +351,7 @@ defmodule Opus.Providers.FeedTest do
       assert %Prima.Refusal{class: :invalid_argument, message: other_profile} =
                refused(call(ctx, bind_args("btc", %{"profile_id" => other})))
 
-      assert other_profile == "profile binding refused: the profile belongs to another component"
+      assert other_profile == "profile binding refused: the profile belongs to another reagent"
 
       assert {:ok, _} = call(ctx, bind_args("btc"))
 
@@ -405,7 +405,7 @@ defmodule Opus.Providers.FeedTest do
       binding_refused!(
         ctx,
         :unavailable,
-        "the component's profiles cannot be read right now — try again"
+        "the reagent's profiles cannot be read right now — try again"
       )
 
       Arca.Repo.query!("ALTER TABLE profiles_unavailable RENAME TO profiles")
@@ -1144,12 +1144,16 @@ defmodule Opus.Providers.FeedTest do
   # The reagent, its `api#quote` function's result shape declared.
   defp published!(ctx) do
     {:ok, component} =
-      Compendium.Registry.publish_bytes(ctx, Cyfr.Test.Guests.wasm(:reagent), %{
-        name: "markets",
-        version: "1.0.0",
-        type: "reagent",
-        manifest: Jason.encode!(%{"results" => %{"api#quote" => @price}})
-      })
+      Compendium.Registry.publish_bytes(
+        ctx,
+        Cyfr.Test.Guests.wasm(:reagent),
+        %{
+          name: "markets",
+          version: "1.0.0",
+          manifest: Jason.encode!(%{"results" => %{"api#quote" => @price}})
+        },
+        unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+      )
 
     component.release_digest
   end

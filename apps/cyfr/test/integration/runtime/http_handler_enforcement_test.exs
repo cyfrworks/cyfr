@@ -6,11 +6,12 @@ defmodule Cyfr.EgressDenialTest do
   A runner reports each refusal of its egress checks with its attempt's
   `record_denial` host call, which holds no context of its own. CYFR
   records the policy decisions among them for the audit trail, once each,
-  in the attempt's athanor and for the attempt's component, and records
+  in the attempt's athanor and under its run's reference, and records
   nothing for a refusal that is no policy decision, such as a request's
-  shape, or for an attempt it no longer holds. Since the engine resolves
-  nothing, the pin CYFR refuses for a name that does not resolve is its own
-  denial of the attempt, naming the host.
+  shape, or for an attempt another write has ended, which is answered
+  `ended`. Since the engine resolves nothing, the pin CYFR refuses for a
+  name that does not resolve is its own denial of the attempt, naming the
+  host.
   """
 
   use ExUnit.Case, async: false
@@ -48,11 +49,11 @@ defmodule Cyfr.EgressDenialTest do
     |> Prima.Actor.in_athanor()
     |> Arca.PolicyLog.list(limit: 50)
     |> then(fn {:ok, rows} -> rows end)
-    |> Enum.filter(&(&1.component_ref == attempt.component_ref))
+    |> Enum.filter(&(&1.entry_ref == attempt.component_ref))
   end
 
   test "a reported domain refusal records one domain_blocked enforcement row" do
-    attempt = attached("catalyst:local.audited-egress:1.0.0")
+    attempt = attached("r:local.audited-egress:1.0.0")
 
     assert {:ok, true} =
              denial(attempt, "domain_blocked", "host evil.example.net is not allowed")
@@ -60,12 +61,11 @@ defmodule Cyfr.EgressDenialTest do
     assert [row] = rows_for(attempt)
     assert row.event_type == "domain_blocked"
     assert row.decision == "denied"
-    assert row.component_type == "catalyst"
     assert row.decision_reason =~ "evil.example.net"
   end
 
   test "a reported method refusal records one method_blocked enforcement row" do
-    attempt = attached("catalyst:local.audited-method:1.0.0")
+    attempt = attached("r:local.audited-method:1.0.0")
 
     assert {:ok, true} = denial(attempt, "method_blocked", "method DELETE is not allowed")
 
@@ -75,7 +75,7 @@ defmodule Cyfr.EgressDenialTest do
   end
 
   test "a reported credential-header refusal is no policy decision, and records nothing" do
-    attempt = attached("catalyst:local.audited-shape:1.0.0")
+    attempt = attached("r:local.audited-shape:1.0.0")
 
     assert {:ok, true} =
              denial(
@@ -88,7 +88,7 @@ defmodule Cyfr.EgressDenialTest do
   end
 
   test "a name the control plane cannot pin is its denial, naming the host" do
-    attempt = attached("catalyst:local.audited-dns:1.0.0")
+    attempt = attached("r:local.audited-dns:1.0.0")
 
     # `.test` is reserved and never resolves (RFC 6761): the pin the engine
     # asks the control plane for is refused as a resolution failure, which
@@ -104,11 +104,11 @@ defmodule Cyfr.EgressDenialTest do
     assert row.decision_reason =~ "nonexistent.test"
   end
 
-  test "a refusal reported for an attempt that is no longer held records nothing" do
-    attempt = attached("catalyst:local.audited-closed:1.0.0")
+  test "a refusal reported for an attempt a cancel ended is answered ended and records nothing" do
+    attempt = attached("r:local.audited-closed:1.0.0")
     assert {:ok, %{cancelled: true}} = Opus.cancel(attempt.ctx, attempt.execution_id)
 
-    assert {:error, "lost", _fields} = denial(attempt, "domain_blocked", "blocked")
+    assert {:error, "ended", _fields} = denial(attempt, "domain_blocked", "blocked")
     assert rows_for(attempt) == []
   end
 end

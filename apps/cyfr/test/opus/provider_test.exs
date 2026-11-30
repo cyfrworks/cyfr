@@ -57,8 +57,8 @@ defmodule Opus.ProviderTest do
       Arca.Test.UnitFixtures.ship_bytes!(ctx, wasm_bytes, %{
         name: "test-math",
         version: "0.1.0",
-        type: "reagent",
-        description: "Test math reagent"
+        description: "Test math reagent",
+        unit_files: Cyfr.Test.Guests.unit_files(:reagent)
       })
 
     {:ok, _} = Sanctum.Consent.Bootstrap.run(ctx)
@@ -193,11 +193,15 @@ defmodule Opus.ProviderTest do
     test "a reagent never granted, and one whose grant was revoked, each say so",
          %{ctx: ctx, ref: ref} do
       {:ok, _} =
-        Compendium.Registry.publish_bytes(ctx, Cyfr.Test.Guests.wasm(:reagent), %{
-          name: "never-granted",
-          version: "0.1.0",
-          type: "reagent"
-        })
+        Compendium.Registry.publish_bytes(
+          ctx,
+          Cyfr.Test.Guests.wasm(:reagent),
+          %{
+            name: "never-granted",
+            version: "0.1.0"
+          },
+          unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+        )
 
       assert run(ctx, "r:local.never-granted:0.1.0") ==
                {:error, {:consent_required, %{cause: :no_grant, ref: "r:local.never-granted"}}}
@@ -1089,11 +1093,15 @@ defmodule Opus.ProviderTest do
   # run over the API. Answers the root's reference.
   defp lending_root!(ctx) do
     {:ok, component} =
-      Compendium.Registry.publish_bytes(ctx, Cyfr.Test.Guests.wasm(:reagent), %{
-        name: "lent-root",
-        version: "0.1.0",
-        type: "reagent"
-      })
+      Compendium.Registry.publish_bytes(
+        ctx,
+        Cyfr.Test.Guests.wasm(:reagent),
+        %{
+          name: "lent-root",
+          version: "0.1.0"
+        },
+        unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+      )
 
     root = "r:local.lent-root"
     limits = Prima.Test.AuthorityFixtures.limits_map()
@@ -1205,11 +1213,15 @@ defmodule Opus.ProviderTest do
   # stored bindings the same two. Answers the root's reference.
   defp bound_twice_root!(ctx) do
     {:ok, component} =
-      Compendium.Registry.publish_bytes(ctx, Cyfr.Test.Guests.wasm(:reagent), %{
-        name: "twice-root",
-        version: "0.1.0",
-        type: "reagent"
-      })
+      Compendium.Registry.publish_bytes(
+        ctx,
+        Cyfr.Test.Guests.wasm(:reagent),
+        %{
+          name: "twice-root",
+          version: "0.1.0"
+        },
+        unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+      )
 
     root = "r:local.twice-root"
     limits = Prima.Test.AuthorityFixtures.limits_map()
@@ -2269,12 +2281,16 @@ defmodule Opus.ProviderTest do
     }
 
     {:ok, _component} =
-      Compendium.Registry.publish_bytes(person, Cyfr.Test.Guests.wasm(:reagent), %{
-        name: name,
-        version: "1.0.0",
-        type: "reagent",
-        manifest: Jason.encode!(manifest)
-      })
+      Compendium.Registry.publish_bytes(
+        person,
+        Cyfr.Test.Guests.wasm(:reagent),
+        %{
+          name: name,
+          version: "1.0.0",
+          manifest: Jason.encode!(manifest)
+        },
+        unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+      )
 
     entry = fn label ->
       {:ok, view} =

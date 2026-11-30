@@ -54,7 +54,7 @@ defmodule Opus.CredentialedIngressGateTest do
   # An authority whose ingress edge grants NO vault resource — the shape
   # every ingress produces when its profile's consent named no credential.
   defp ungranted_authority do
-    node = "formula:local.gate-probe"
+    node = "r:local.gate-probe"
 
     graph = %{
       "canonical" => "jcs-1",

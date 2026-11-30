@@ -89,14 +89,14 @@ defmodule CyfrWeb.ContextGuardRosterTest do
     "live/shared_thread_live.ex" => {1, [{"live/shared_thread_live.ex", :add}]},
     # A refresh of the tinctures, and a shelf program's Close.
     "live/shell_live.ex" => {2, [{"live/shell_live.ex", :deliver}]},
-    # A model catalyst's install, answered to the page; each open
+    # A brain's install, answered to the page; each open
     # editor's options; the person's MCP servers asked, each answer sent
     # to the section as it lands and the batch's end; and the judgement of
     # what a turn would hand, answered to the agents section itself.
     "live/aqua_live/agents_component.ex" =>
       {4,
        [
-         {"live/aqua_live.ex", :catalyst_installed},
+         {"live/aqua_live.ex", :brain_installed},
          {"live/aqua_live/agents_component.ex", :brain_options},
          {"live/aqua_live/agents_component.ex", :offered},
          {"live/aqua_live/agents_component.ex", :offerings},

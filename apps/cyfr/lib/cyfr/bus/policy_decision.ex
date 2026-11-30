@@ -10,7 +10,7 @@ defmodule Cyfr.Bus.PolicyDecision do
   alias Cyfr.Bus.Payload
 
   @kinds [:changed]
-  @fields [:event_type, :decision, :component_ref]
+  @fields [:event_type, :decision, :entry_ref]
 
   @enforce_keys [:athanor_id, :kind]
   defstruct [:athanor_id, :kind | @fields]
@@ -22,7 +22,7 @@ defmodule Cyfr.Bus.PolicyDecision do
           kind: kind(),
           event_type: String.t() | nil,
           decision: String.t() | nil,
-          component_ref: String.t() | nil
+          entry_ref: String.t() | nil
         }
 
   @doc "The closed union of what this payload says happened."

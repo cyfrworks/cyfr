@@ -3,11 +3,11 @@
 
 Code.require_file("support/formula_host_helper.exs", __DIR__)
 
-defmodule Cyfr.FormulaCatalogCallsTest do
+defmodule Cyfr.ReagentCatalogCallsTest do
   @moduledoc """
-  What CYFR answers a formula's catalog tool calls.
+  What CYFR answers a reagent's catalog tool calls.
 
-  Every dispatch is a host call of the formula's attempt (`tool_call`),
+  Every dispatch is a host call of the reagent's attempt (`tool_call`),
   decided by CYFR under the authority it holds for that attempt: a catalog
   tool goes through `Sanctum.Gate.call_in_chain/5`, where the grant is the
   consented edge's tool list — exact `tool.action` entries,
@@ -19,13 +19,13 @@ defmodule Cyfr.FormulaCatalogCallsTest do
   alias Prima.Authority
   alias Prima.Authority.Blob
 
-  @mcp_node "formula:local.mcp-root"
+  @mcp_node "r:local.mcp-root"
 
   setup tags do
     Cyfr.Test.Sandbox.setup!(tags)
     Arca.Cache.init()
 
-    test_dir = Path.join(System.tmp_dir!(), "formula_handler_mcp_test_#{:rand.uniform(100_000)}")
+    test_dir = Path.join(System.tmp_dir!(), "catalog_calls_test_#{:rand.uniform(100_000)}")
     File.mkdir_p!(test_dir)
     original_base_path = Application.get_env(:arca, :base_path)
     Application.put_env(:arca, :base_path, test_dir)
@@ -83,12 +83,12 @@ defmodule Cyfr.FormulaCatalogCallsTest do
     auth
   end
 
-  # A formula's attempt under `auth`, admitted in `ctx`.
+  # A reagent's attempt under `auth`, admitted in `ctx`.
   defp host!(ctx, auth),
     do: FormulaHost.attached!(ctx: ctx, authority: auth, component_ref: "#{@mcp_node}:0.1.0")
 
   # CYFR's answer to the catalog call `tool.action` with `args` of a
-  # formula's attempt admitted in `ctx` under `auth`.
+  # reagent's attempt admitted in `ctx` under `auth`.
   defp call!(ctx, auth, tool, action, args \\ %{}),
     do: FormulaHost.tool_call(host!(ctx, auth), tool, action, args)
 
@@ -105,21 +105,21 @@ defmodule Cyfr.FormulaCatalogCallsTest do
                 "type" => "dispatch_error",
                 "message" => "Denied by chain authority: tool not granted on this node's consent"
               }} =
-               call!(ctx, authority(tools: ["storage.read"]), "component", "search", %{
+               call!(ctx, authority(tools: ["storage.read"]), "entry", "search", %{
                  "query" => "test"
                })
     end
 
     test "denies every tool when the edge grants none", %{ctx: ctx} do
       assert {:error, "guest_error", %{"type" => "dispatch_error", "message" => message}} =
-               call!(ctx, authority(tools: []), "component", "search")
+               call!(ctx, authority(tools: []), "entry", "search")
 
       assert message =~ "Denied by chain authority"
     end
 
     test "allows a granted tool action", %{ctx: ctx} do
       assert {:ok, _output} =
-               call!(ctx, authority(tools: ["component.search"]), "component", "search", %{
+               call!(ctx, authority(tools: ["entry.search"]), "entry", "search", %{
                  "query" => "test"
                })
     end
@@ -193,14 +193,10 @@ defmodule Cyfr.FormulaCatalogCallsTest do
 
   describe "a child's admission" do
     test "an off-edge child under open_inert gets past the transition decision", %{ctx: ctx} do
-      # This fails at the executor level (no such component), but the
+      # This fails at the executor level (no such reagent), but the
       # invoke must get past the transition decision — never a denial.
       assert {:error, "guest_error", %{"type" => type}} =
-               FormulaHost.admit_child(
-                 host!(ctx, authority()),
-                 "reagent:test.nonexistent:0.1.0",
-                 "call"
-               )
+               FormulaHost.admit_child(host!(ctx, authority()), "r:test.nonexistent:0.1.0")
 
       refute type == "tool_denied"
     end

@@ -6,20 +6,19 @@ Code.require_file("support/formula_host_helper.exs", __DIR__)
 
 defmodule Cyfr.BudgetConcurrencyTest do
   @moduledoc """
-  A root's invoke budget bounds a formula's spawned children however they
-  race: under a cap of 2, five concurrent admissions of a child, asked
-  over the wire as a formula's runner asks for a spawn (`admit_child`,
-  spawn-shaped), never hold more than 2 in flight or 2 admitted charges,
-  the rest are refused `resource_limit`, and once the admitted children
-  close every hold is given back — the in-flight count, the charge rows,
-  the reservation's count and the child slots. CYFR decides each
-  admission under the authority it holds for the formula's attempt.
+  A root's invoke budget bounds a reagent's children however their
+  admissions race: under a cap of 2, five concurrent admissions of a
+  child, asked over the wire as a reagent's runner asks for one
+  (`admit_child`), never hold more than 2 in flight or 2 admitted
+  charges, the rest are refused `resource_limit`, and once the admitted
+  children close every hold is given back — the in-flight count, the
+  charge rows, the reservation's count and the child slots. CYFR decides
+  each admission under the authority it holds for the parent's attempt.
 
-  A guest spawns one child at a time, so the race is the host's: five
-  runners' worth of admissions at once, each posted by the test as one
-  host call of the formula's attempt (`Cyfr.Test.FormulaHost`), and each
-  admitted child closed by the test as the runner it was handed to does,
-  its outcome sent with the keys its admission handed over.
+  The race is the host's: five admissions at once, each posted by the
+  test as one host call of the parent's attempt (`Cyfr.Test.FormulaHost`),
+  and each admitted child closed by the test as the runner it was handed
+  to does, its outcome sent with the keys its admission handed over.
   """
 
   use ExUnit.Case, async: false
@@ -34,9 +33,9 @@ defmodule Cyfr.BudgetConcurrencyTest do
   @moduletag timeout: 120_000
   @moduletag :capture_log
 
-  @probe_node "formula:local.nested-probe"
+  @probe_node "r:local.nested-probe"
   @cap 2
-  @spawns 5
+  @admissions 5
 
   setup tags do
     Arca.Cache.init()
@@ -69,37 +68,33 @@ defmodule Cyfr.BudgetConcurrencyTest do
     {:ok, authority} = Opus.authority_for(ctx, :default, @probe_node)
     authority = %{authority | budget: Budget.new(@cap)}
 
-    formula =
+    parent =
       FormulaHost.attached!(ctx: ctx, authority: authority, component_ref: Probe.probe_ref())
 
-    {:ok, ctx: ctx, authority: authority, formula: formula}
+    {:ok, ctx: ctx, authority: authority, parent: parent}
   end
 
-  test "five concurrent spawns under a cap of 2 never hold more than 2, and give everything back",
-       %{ctx: ctx, authority: authority, formula: formula} do
-    root_id = formula.execution_id
+  test "five concurrent child admissions under a cap of 2 never hold more than 2, and give everything back",
+       %{ctx: ctx, authority: authority, parent: parent} do
+    root_id = parent.execution_id
     children_before = Prima.Slots.status(Opus.Slots).child_active
     sampler = sample(ctx, authority)
     test_pid = self()
 
-    for n <- 1..@spawns do
+    for n <- 1..@admissions do
       spawn_link(fn ->
-        admitted =
-          FormulaHost.admit_child(formula, Probe.probe_ref(), "spawn", %{
-            "input" => %{"op" => "echo", "n" => n}
-          })
-
+        admitted = FormulaHost.admit_child(parent, Probe.probe_ref(), Probe.echo(%{"n" => n}))
         send(test_pid, {:admitted, admitted})
       end)
     end
 
     answers =
-      for _ <- 1..@spawns do
+      for _ <- 1..@admissions do
         assert_receive {:admitted, answer}, 30_000
         answer
       end
 
-    children = for {:ok, admitted} <- answers, do: HostCaller.child(formula, admitted)
+    children = for {:ok, admitted} <- answers, do: HostCaller.child(parent, admitted)
     refused = for {:error, refusal, fields} <- answers, do: {refusal, fields}
 
     assert length(children) == @cap
@@ -113,7 +108,7 @@ defmodule Cyfr.BudgetConcurrencyTest do
                     "Invocation denied: " <>
                       Prima.Authority.Transition.deny_message(:invoke_budget_exhausted)
                 }},
-               @spawns - @cap
+               @admissions - @cap
              )
 
     assert Sanctum.TestContext.invoke_budget(authority).in_flight == @cap
@@ -160,7 +155,7 @@ defmodule Cyfr.BudgetConcurrencyTest do
   end
 
   # The highest in-flight count and admitted-charge count seen while the
-  # spawns race.
+  # admissions race.
   defp sample(ctx, authority) do
     test_pid = self()
 

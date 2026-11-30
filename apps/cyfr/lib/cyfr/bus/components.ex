@@ -3,23 +3,24 @@
 
 defmodule Cyfr.Bus.Components do
   @moduledoc """
-  The athanor's component registry changed, on `Cyfr.Bus.components/1`:
-  a version installed or removed after its registration committed, one
-  pushed to a registry, or the registry otherwise changed. The console's
-  readers re-read the registry on any kind. `installed`, `removed` and
-  `pushed` name the version (`ref`, `type`, `name`, `version`); `icon`,
-  `update_available` and `grant_current` are what the listing reads for
-  a version, carried only where a reader of the listing built the
-  payload (`components.changes`' refresh), and nil on the bridge's live
-  events. `changed` asks a reader to read again: after a grant of a
-  component moved it names that component (`ref`, `type`, `name`), and
-  after any other registry change it names none.
+  The athanor's entries changed, on `Cyfr.Bus.components/1`: a version
+  installed or removed after its registration committed, one pushed to a
+  registry, or the registry otherwise changed. The console's readers
+  re-read the registry on any kind. `installed`, `removed` and `pushed`
+  name the version (`ref`, `name`, `version`), its `ref` the versionless
+  reference whose letter is the entry's kind; `icon`, `update_available`
+  and `grant_current` are what the listing reads for a version, carried
+  only where a reader of the listing built the payload
+  (`entries.changes`' refresh), and nil on the bridge's live events.
+  `changed` asks a reader to read again: after a grant of an entry moved
+  it names that entry (`ref`, `name`), and after any other registry
+  change it names none.
   """
 
   alias Cyfr.Bus.Payload
 
   @kinds [:installed, :removed, :pushed, :changed]
-  @fields [:ref, :type, :name, :icon, :version, :update_available, :grant_current]
+  @fields [:ref, :name, :icon, :version, :update_available, :grant_current]
 
   @enforce_keys [:athanor_id, :kind]
   defstruct [:athanor_id, :kind, :revision, :at | @fields]
@@ -32,7 +33,6 @@ defmodule Cyfr.Bus.Components do
           revision: non_neg_integer(),
           at: DateTime.t(),
           ref: String.t() | nil,
-          type: String.t() | nil,
           name: String.t() | nil,
           icon: String.t() | nil,
           version: String.t() | nil,

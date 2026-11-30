@@ -5,12 +5,12 @@ Code.require_file("support/formula_host_helper.exs", __DIR__)
 
 defmodule Cyfr.CredentialHolderTest do
   @moduledoc """
-  A run that can read its credential runs no component, itself included,
+  A run that can read its credential runs no reagent, itself included,
   and calls no tool (`Prima.Authority.credential_holder?/2`): one whose
   entry Sanctum said at attach was disclosed, or one dispensed a token
   since, for the rest of its life.
 
-  Formula attempts are bound alike, each to an OAuth entry through a
+  Two attempts are bound alike, each to an OAuth entry through a
   projection naming only its scopes, so their attach reads no field and
   hands nothing over: one entry disclosed, another attach-only. Each
   posts, as its runner's worker service posts them, a call of itself, a
@@ -34,9 +34,9 @@ defmodule Cyfr.CredentialHolderTest do
 
   @moduletag :capture_log
 
-  @self_node "formula:local.cr-holder"
+  @self_node "r:local.cr-holder"
   @self_ref @self_node <> ":0.1.0"
-  @other_ref "reagent:local.cr-target:0.1.0"
+  @other_ref "r:local.cr-target:0.1.0"
   @disclosed_token "tok-disclosed-0c4e7a19"
   @attached_token "tok-attached-canary-9b52d3e8"
 
@@ -52,14 +52,14 @@ defmodule Cyfr.CredentialHolderTest do
 
     ctx = Sanctum.TestContext.local(:api)
 
-    for {name, type} <- [{"cr-holder", "formula"}, {"cr-target", "reagent"}] do
-      {:ok, _component} =
-        Compendium.Registry.publish_bytes(ctx, Cyfr.Test.Guests.wasm(type), %{
-          name: name,
-          version: "0.1.0",
-          type: type,
-          description: "Credential holder test #{type}"
-        })
+    for name <- ["cr-holder", "cr-target"] do
+      {:ok, _entry} =
+        Compendium.Registry.publish_bytes(
+          ctx,
+          Cyfr.Test.Guests.wasm(:reagent),
+          %{name: name, version: "0.1.0", description: "Credential holder test reagent"},
+          unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+        )
     end
 
     on_exit(fn -> Prima.Test.Slots.clear_unreaped(Opus.Slots, ctx.athanor_id) end)
@@ -69,14 +69,14 @@ defmodule Cyfr.CredentialHolderTest do
     {:ok, ctx: ctx}
   end
 
-  # The formula's attempt, bound at its own node with the catalog's
+  # The reagent's attempt, bound at its own node with the catalog's
   # `tools.list` granted on its ingress, its edge's vault an OAuth entry
   # holding `token` whose projection names its scopes alone, disclosed or
   # attach-only. With `status:`, the entry is in that status when the
   # runner attaches.
   defp host!(ctx, disclose, token, opts \\ []) do
-    {:ok, _ref, _type, component} = Opus.Admission.inspect_component(ctx, @self_ref)
-    activation = component["release_digest"]
+    {:ok, _ref, reagent} = Opus.Admission.inspect_component(ctx, @self_ref)
+    activation = reagent["release_digest"]
 
     {:ok, blob} =
       Blob.parse(%{
@@ -139,15 +139,14 @@ defmodule Cyfr.CredentialHolderTest do
   defp refused,
     do: %{"type" => "credential_holder", "message" => Prima.Refusal.message(:credential_holder)}
 
-  # A call of itself, an edge-less child, each called and spawned, and a
-  # tool call: each refused `credential_holder`.
+  # A call of itself, an edge-less child and a tool call: each refused
+  # `credential_holder`.
   defp assert_holder!(host) do
     refused = refused()
 
-    for guest_fn <- ["call", "spawn"], reference <- [@self_ref, @other_ref] do
-      assert {:error, "guest_error", ^refused} =
-               FormulaHost.admit_child(host, reference, guest_fn),
-             "#{guest_fn} of #{reference}"
+    for reference <- [@self_ref, @other_ref] do
+      assert {:error, "guest_error", ^refused} = FormulaHost.admit_child(host, reference),
+             "a child of #{reference}"
     end
 
     assert {:error, "guest_error", ^refused} = FormulaHost.tool_call(host, "tools", "list")
@@ -269,14 +268,14 @@ defmodule Cyfr.CredentialHolderTest do
 
     # A call of itself keeps its cursor and binding; an edge-less child is
     # admitted inert.
-    assert {:ok, admitted} = FormulaHost.admit_child(host, @self_ref, "call")
+    assert {:ok, admitted} = FormulaHost.admit_child(host, @self_ref)
     self_child = release!(host, admitted)
     {:ok, assignment} = Prima.Assignment.read(admitted["assignment"])
     {:ok, self_authority} = Authority.from_wire(assignment.authority)
     assert self_authority.cursor == {:bound, @self_node}
     assert self_authority.resources.vault.entry_id == host.authority.resources.vault.entry_id
 
-    assert {:ok, admitted} = FormulaHost.admit_child(host, @other_ref, "call")
+    assert {:ok, admitted} = FormulaHost.admit_child(host, @other_ref)
     other_child = release!(host, admitted)
     {:ok, assignment} = Prima.Assignment.read(admitted["assignment"])
     assert {:ok, %{cursor: :unbound}} = Authority.from_wire(assignment.authority)
@@ -306,7 +305,7 @@ defmodule Cyfr.CredentialHolderTest do
     assert host.secrets == %{}
 
     # Nothing reached it: it holds nothing and keeps its work.
-    assert {:ok, admitted} = FormulaHost.admit_child(host, @other_ref, "call")
+    assert {:ok, admitted} = FormulaHost.admit_child(host, @other_ref)
     release!(host, admitted)
     assert {:ok, _listed} = FormulaHost.tool_call(host, "tools", "list")
 
@@ -354,7 +353,7 @@ defmodule Cyfr.CredentialHolderAquaTest do
     seed = Fixture.lay_seed!(Path.join(run_dir, "seed"), mode: :disclosed)
     Prima.Test.Env.put_app_env(:arca, :base_path, Path.join(run_dir, "data"))
     Prima.Test.Env.put_app_env(:arca, :seed_path, seed)
-    # The seed names no published component, and nothing may be dialled.
+    # The seed names no published entry, and nothing may be dialled.
     Prima.Test.Env.put_app_env(:cyfr, :registry_url, "127.0.0.1:19")
 
     # The turn's work stops before the paths it runs under are restored.

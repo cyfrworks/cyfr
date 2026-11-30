@@ -56,6 +56,8 @@ defmodule Opus.ArchiveFenceTest do
   # One page of the sweep's retired scan (`Opus.Sweeper`).
   @retired_page 50
 
+  @call %{"function" => "api#run", "args" => %{}}
+
   setup tags do
     Cyfr.Test.Sandbox.setup!(tags)
     Arca.Cache.init()
@@ -193,7 +195,7 @@ defmodule Opus.ArchiveFenceTest do
         take_rate: attached(ctx),
         push_deltas: attached(ctx),
         fetch_artifact: attached(ctx),
-        admit_child: attached(ctx, component_type: :formula)
+        admit_child: attached(ctx)
       }
 
       archive!(athanor)
@@ -219,9 +221,10 @@ defmodule Opus.ArchiveFenceTest do
         end,
         admit_child: fn f ->
           AttemptFixtures.call(f, "admit_child", %{
-            "reference" => "reagent:local.fence-child:0.1.0",
-            "input" => %{},
-            "guest_fn" => "spawn",
+            "reference" => "r:local.fence-child:0.1.0",
+            "need" => nil,
+            "function" => "api#run",
+            "args" => %{},
             "child_key" => "ck_#{System.unique_integer([:positive])}"
           })
         end
@@ -231,7 +234,7 @@ defmodule Opus.ArchiveFenceTest do
         assert %{"error" => "lost"} = calls[effect].(fixture), "#{effect} was admitted"
       end
 
-      # No child was admitted under the retired formula.
+      # No child was admitted under the retired run.
       refute Arca.Repo.exists?(
                from(e in Arca.Schemas.Execution,
                  where: e.parent_execution_id == ^fixtures.admit_child.execution_id
@@ -310,7 +313,8 @@ defmodule Opus.ArchiveFenceTest do
       # A child never refreshes its parent's standing: one admitted under
       # the old root's row now is refused.
       child =
-        Record.new(ctx, "reagent:local.fence-child:0.1.0", %{},
+        Record.new(ctx, "r:local.fence-child:0.1.0", @call,
+          function: @call["function"],
           parent_execution_id: old.execution_id,
           root_execution_id: old.execution_id
         )
@@ -325,10 +329,10 @@ defmodule Opus.ArchiveFenceTest do
     test "missing generation refuses; no default repairs it", %{ctx: ctx} do
       attrs = %{
         id: Prima.UUID7.execution_id(),
-        reference: "reagent:local.fence:0.1.0",
+        reference: "r:local.fence:0.1.0",
         user_id: ctx.user_id,
         athanor_id: ctx.athanor_id,
-        component_type: "reagent"
+        function: @call["function"]
       }
 
       assert {:error, :missing_grant} = Arca.Execution.admit(attrs, [])
@@ -525,10 +529,10 @@ defmodule Opus.ArchiveFenceTest do
       Arca.Execution.admit(
         %{
           id: Prima.UUID7.execution_id(),
-          reference: "reagent:local.fence-root:0.1.0",
+          reference: "r:local.fence-root:0.1.0",
           user_id: ctx.user_id,
           athanor_id: ctx.athanor_id,
-          component_type: "formula",
+          function: @call["function"],
           origin: ctx.origin
         },
         grant: grant,
@@ -543,10 +547,10 @@ defmodule Opus.ArchiveFenceTest do
       Arca.Execution.admit(
         %{
           id: Prima.UUID7.execution_id(),
-          reference: "reagent:local.fence-child:0.1.0",
+          reference: "r:local.fence-child:0.1.0",
           user_id: ctx.user_id,
           athanor_id: ctx.athanor_id,
-          component_type: "reagent",
+          function: @call["function"],
           parent_execution_id: parent,
           root_execution_id: parent
         },
@@ -576,7 +580,6 @@ defmodule Opus.ArchiveFenceTest do
           reference: "agent:local.aqua",
           user_id: ctx.user_id,
           athanor_id: ctx.athanor_id,
-          component_type: "agent",
           kind: "turn",
           turn_id: turn.id,
           origin: :programmatic
@@ -638,7 +641,7 @@ defmodule Opus.ArchiveFenceTest do
   defp refusal_sentence, do: "An in-chain call names the execution that makes it"
 
   defp status_authority do
-    node = "formula:local.fence-gate"
+    node = "r:local.fence-gate"
 
     graph = %{
       "canonical" => "jcs-1",

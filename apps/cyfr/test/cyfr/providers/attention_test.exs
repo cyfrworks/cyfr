@@ -231,22 +231,22 @@ defmodule Cyfr.Providers.AttentionTest do
       t = ~U[2026-11-01 10:00:00.000000Z]
 
       # settled: failed, then completed later.
-      run!(actor, me, "reagent:local.settled:1.0.0", "failed", t)
-      run!(actor, me, "reagent:local.settled:1.0.0", "completed", DateTime.add(t, 60))
+      run!(actor, me, "r:local.settled:1.0.0", "failed", t)
+      run!(actor, me, "r:local.settled:1.0.0", "completed", DateTime.add(t, 60))
       # standing: completed, then failed twice; the newest failure stands.
-      run!(actor, me, "reagent:local.standing:1.0.0", "completed", t)
-      run!(actor, me, "reagent:local.standing:1.0.0", "failed", DateTime.add(t, 60))
-      newest = run!(actor, me, "reagent:local.standing:1.0.0", "failed", DateTime.add(t, 120))
+      run!(actor, me, "r:local.standing:1.0.0", "completed", t)
+      run!(actor, me, "r:local.standing:1.0.0", "failed", DateTime.add(t, 60))
+      newest = run!(actor, me, "r:local.standing:1.0.0", "failed", DateTime.add(t, 120))
       # a child's failure is its root's work; another person's is theirs.
-      run!(actor, me, "reagent:local.child:1.0.0", "failed", t, parent: newest.id)
-      run!(actor, "usr_someone_else", "reagent:local.theirs:1.0.0", "failed", t)
+      run!(actor, me, "r:local.child:1.0.0", "failed", t, parent: newest.id)
+      run!(actor, "usr_someone_else", "r:local.theirs:1.0.0", "failed", t)
 
       assert [item] = refreshed(ctx)
 
       assert item == %{
                "kind" => "failed_run",
-               "id" => "reagent:local.standing:1.0.0",
-               "label" => "reagent:local.standing:1.0.0",
+               "id" => "r:local.standing:1.0.0",
+               "label" => "r:local.standing:1.0.0",
                "since" => DateTime.to_iso8601(DateTime.add(t, 120)),
                "destination" => %{"kind" => "page", "page" => "executions", "ref" => newest.id},
                "outcome" => nil
@@ -257,13 +257,13 @@ defmodule Cyfr.Providers.AttentionTest do
       t = ~U[2026-11-01 10:00:00.000000Z]
 
       for n <- 1..22,
-          do: run!(actor, ctx.user_id, "reagent:local.r#{n}:1.0.0", "failed", DateTime.add(t, n))
+          do: run!(actor, ctx.user_id, "r:local.r#{n}:1.0.0", "failed", DateTime.add(t, n))
 
       ids = ctx |> refreshed() |> Enum.map(& &1["id"])
       assert length(ids) == 20
-      refute "reagent:local.r1:1.0.0" in ids
-      refute "reagent:local.r2:1.0.0" in ids
-      assert "reagent:local.r22:1.0.0" in ids
+      refute "r:local.r1:1.0.0" in ids
+      refute "r:local.r2:1.0.0" in ids
+      assert "r:local.r22:1.0.0" in ids
     end
 
     test "lists a schedule whose latest ended occurrence failed, and no other", %{
@@ -324,7 +324,7 @@ defmodule Cyfr.Providers.AttentionTest do
     test "is every kind at once, oldest first", %{ctx: ctx, actor: actor, other_ctx: other_ctx} do
       confirmation!(ctx)
       question!(ctx)
-      run!(actor, ctx.user_id, "reagent:local.x:1.0.0", "failed", ~U[2026-01-01 00:00:00.000000Z])
+      run!(actor, ctx.user_id, "r:local.x:1.0.0", "failed", ~U[2026-01-01 00:00:00.000000Z])
       schedule = schedule!(actor, ctx.user_id, "s")
       occurrence!(actor, schedule.id, ~U[2026-01-02 00:00:00.000000Z], "failed")
       offer!(other_ctx, ctx.user_id, ["f.csv"])
@@ -345,7 +345,7 @@ defmodule Cyfr.Providers.AttentionTest do
     } do
       other = Context.actor(other_ctx)
       confirmation!(other_ctx)
-      run!(other, other_ctx.user_id, "reagent:local.x:1.0.0", "failed", DateTime.utc_now())
+      run!(other, other_ctx.user_id, "r:local.x:1.0.0", "failed", DateTime.utc_now())
       offer!(ctx, other_ctx.user_id, ["to-them.csv"])
 
       assert {:ok, []} = Provider.waiting(ctx, ctx.user_id)
@@ -407,8 +407,8 @@ defmodule Cyfr.Providers.AttentionTest do
       ctx: ctx
     } do
       Q.isolate!()
-      component = Q.catalyst!(ctx)
-      {_run, ref} = Q.open!(ctx, component, request: %{operation: @private})
+      reagent = Q.reagent!(ctx)
+      {_run, ref} = Q.open!(ctx, reagent, request: %{operation: @private})
       assert_receive %Attention{kind: :question, id: ^ref} = entered
       assert [read_as(entered)] == refreshed(ctx)
       refute inspect(entered) =~ @private
@@ -446,7 +446,7 @@ defmodule Cyfr.Providers.AttentionTest do
 
     test "a failed top-level run enters as its reference's item, and the reference's next end settles it",
          %{ctx: ctx, actor: actor} do
-      reference = "reagent:local.flaky:1.0.0"
+      reference = "r:local.flaky:1.0.0"
       failed = run!(actor, ctx.user_id, reference, "failed", DateTime.utc_now())
       execute(:exception, actor, ctx.user_id, failed.id, reference, error: "boom #{@private}")
 
@@ -462,7 +462,7 @@ defmodule Cyfr.Providers.AttentionTest do
     end
 
     test "a child's failure or completion, and a cancel, tell nothing", %{ctx: ctx, actor: actor} do
-      reference = "reagent:local.child:1.0.0"
+      reference = "r:local.child:1.0.0"
       run!(actor, ctx.user_id, reference, "failed", DateTime.utc_now())
 
       execute(:exception, actor, ctx.user_id, "exec_child", reference, parent_execution_id: "e0")
@@ -576,8 +576,8 @@ defmodule Cyfr.Providers.AttentionTest do
       :ok = Bus.subscribe(actor, Bus.attention(actor, other_ctx.user_id))
 
       confirmation!(ctx)
-      failed = run!(actor, ctx.user_id, "reagent:local.x:1.0.0", "failed", DateTime.utc_now())
-      execute(:exception, actor, ctx.user_id, failed.id, "reagent:local.x:1.0.0")
+      failed = run!(actor, ctx.user_id, "r:local.x:1.0.0", "failed", DateTime.utc_now())
+      execute(:exception, actor, ctx.user_id, failed.id, "r:local.x:1.0.0")
 
       refute_receive %Attention{}, 300
     end
@@ -601,7 +601,7 @@ defmodule Cyfr.Providers.AttentionTest do
     test "no item names a person", %{ctx: ctx, actor: actor, other_ctx: other_ctx} do
       :ok = Cyfr.Requests.open(ctx, Prima.UUID7.request_id(), "feed.bind")
       confirmation!(ctx)
-      run!(actor, ctx.user_id, "reagent:local.x:1.0.0", "failed", DateTime.utc_now())
+      run!(actor, ctx.user_id, "r:local.x:1.0.0", "failed", DateTime.utc_now())
       offer!(other_ctx, ctx.user_id, ["f.csv"])
 
       text = inspect(refreshed(ctx))
@@ -673,7 +673,7 @@ defmodule Cyfr.Providers.AttentionTest do
   # answers its ref. Its operation carries the private marker.
   defp question!(ctx) do
     Q.isolate!()
-    {_run, ref} = Q.open!(ctx, Q.catalyst!(ctx), request: %{operation: @private})
+    {_run, ref} = Q.open!(ctx, Q.reagent!(ctx), request: %{operation: @private})
     ref
   end
 
@@ -702,9 +702,8 @@ defmodule Cyfr.Providers.AttentionTest do
       Map.merge(
         %{
           execution_id: id,
-          component: reference,
           reference: reference,
-          component_type: :reagent,
+          function: "api#run",
           user_id: user_id,
           athanor_id: actor.athanor_id,
           parent_execution_id: nil,
@@ -723,8 +722,8 @@ defmodule Cyfr.Providers.AttentionTest do
         athanor_id: actor.athanor_id,
         name: name,
         cron_expression: "0 * * * *",
-        reference: "reagent:local.test:1.0.0",
-        resolved_reference: "reagent:local.test:1.0.0",
+        reference: "r:local.test:1.0.0",
+        resolved_reference: "r:local.test:1.0.0",
         input: Jason.encode!(%{"secret" => @private}),
         next_run_at: DateTime.add(DateTime.utc_now(), 3_600, :second),
         profile_id: "prof-cron",

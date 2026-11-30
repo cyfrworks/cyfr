@@ -12,12 +12,13 @@ defmodule Opus.Host.Children do
   what CYFR holds for the calling attempt (`Opus.Attempt`): the
   authority its run was admitted under, the context its guest's calls run
   in, its root, the declared needs and activation digest the resolver gave
-  its reagent, and the delegation roster its admitted input carries. The
-  runner's copy of the authority, of the run's input and of its
-  lineage is never read: nothing in a body stands in for them, and the
-  lineage is the verified header's. The calling attempt must be held by
+  its reagent. The runner's copy of the authority, of the run's input and
+  of its lineage is never read: nothing in a body stands in for them, and
+  the lineage is the verified header's. The calling attempt must be held by
   the calling runner and live, with no cancel asked of it and its execution
-  running (`Arca.ExecutionAttempts.live?/4`); otherwise the call is `lost`.
+  running (`Arca.ExecutionAttempts.live?/4`): a call on an attempt whose
+  row another write ended under the caller's claim is `ended`
+  (`Opus.Attempt.ended?/1`), and any other is `lost`.
 
   ## A run that can read its credential
 
@@ -43,10 +44,9 @@ defmodule Opus.Host.Children do
   asks its edge for: the caller's authority is stepped with it, so the child holds that
   account's binding, or the edge's default when the body names none, and
   an account the edge does not bind is refused `connection_not_granted`,
-  setup required, with no default in its place. The child's input is
-  checked against the caller's roster
-  (`Opus.Delegation.input/4`), then the child is admitted for the
-  calling runner under that key (`Opus.admit_child/5`): the
+  setup required, with no default in its place. The child is admitted
+  with that call document for the calling runner under that key
+  (`Opus.admit_child/5`): the
   caller's authority is stepped, the child's charge is taken, the child's
   limits, rates, policy and attestation are applied, its row is admitted
   under the calling attempt's barrier carrying the key, and its attempt is
@@ -114,7 +114,7 @@ defmodule Opus.Host.Children do
 
   require Logger
 
-  alias Opus.{Attempt, Delegation, Events, Keys}
+  alias Opus.{Attempt, Events, Keys}
   alias Prima.WorkerAuth
 
   @attempt_fields [:athanor_id, :execution_id, :attempt, :fence, :generation, :service]
@@ -217,7 +217,7 @@ defmodule Opus.Host.Children do
   @doc """
   Run a decoded operation for `caller`, the verified header of a host call
   from the reagent's runner. Answers `{:ok, value}` for the host call's
-  answer, a guest error refusal, or `{:error, :lost | :unavailable}`.
+  answer, a guest error refusal, or `{:error, :ended | :lost | :unavailable}`.
   """
   @spec call(Attempt.caller(), op()) :: {:ok, term()} | {:error, term()}
   def call(caller, {:admit_child, child}) do
@@ -350,24 +350,21 @@ defmodule Opus.Host.Children do
   # The answer's input is the one CYFR admitted the child with: on a
   # repeat under the key, the one recorded, not what the retry carries.
   defp admit(caller, chain, child) do
-    with {:ok, input} <-
-           Delegation.input(child.reference, child.call, chain.component_ref, chain.roster) do
-      Opus.admit_child(chain.authority, child.reference, child.need, input,
-        ctx: chain.ctx,
-        parent_execution_id: caller.execution_id,
-        root_execution_id: chain.root_execution_id,
-        attempt: caller.attempt,
-        child_key: child.child_key,
-        connection: child.connection,
-        declared_needs: chain.declared_needs,
-        activation_digest: chain.activation_digest,
-        runner: caller.runner,
-        service_id: caller.service,
-        boot_id: caller.boot,
-        worker: chain.worker,
-        parent_deadline: chain.deadline
-      )
-    end
+    Opus.admit_child(chain.authority, child.reference, child.need, child.call,
+      ctx: chain.ctx,
+      parent_execution_id: caller.execution_id,
+      root_execution_id: chain.root_execution_id,
+      attempt: caller.attempt,
+      child_key: child.child_key,
+      connection: child.connection,
+      declared_needs: chain.declared_needs,
+      activation_digest: chain.activation_digest,
+      runner: caller.runner,
+      service_id: caller.service,
+      boot_id: caller.boot,
+      worker: chain.worker,
+      parent_deadline: chain.deadline
+    )
   end
 
   # The child's keys cross sealed under the calling attempt's seal key,
@@ -401,9 +398,6 @@ defmodule Opus.Host.Children do
 
   # The chain's authority refused: its own sentence
   # (`Prima.Authority.Transition.deny_message/1`), never the reason's name.
-  defp child_refusal({:delegation_refused, _why} = refusal),
-    do: guest_error(:tool_denied, "Invocation denied: " <> deny_message(refusal))
-
   defp child_refusal({:invoke_denied, reason})
        when reason in [:depth_cap, :invoke_budget_exhausted],
        do: guest_error(:resource_limit, "Invocation denied: " <> deny_message(reason))

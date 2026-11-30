@@ -60,8 +60,8 @@ defmodule Opus.CallDocumentTest do
       Arca.Test.UnitFixtures.ship_bytes!(ctx, Cyfr.Test.Guests.wasm(:echo), %{
         name: "echo",
         version: "0.1.0",
-        type: "reagent",
-        description: "Answers its arguments as it received them"
+        description: "Answers its arguments as it received them",
+        unit_files: Cyfr.Test.Guests.unit_files(:echo)
       })
 
     {:ok, _} = Sanctum.Consent.Bootstrap.run(ctx)

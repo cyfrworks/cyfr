@@ -56,11 +56,15 @@ defmodule Opus.TinctureTest do
     on_exit(fn -> Prima.Test.Slots.clear_unreaped(Opus.Slots, ctx.athanor_id) end)
 
     {:ok, dep} =
-      Compendium.Registry.publish_bytes(ctx, Cyfr.Test.Guests.wasm(:reagent), %{
-        name: "tinc-dep",
-        version: "0.1.0",
-        type: "reagent"
-      })
+      Compendium.Registry.publish_bytes(
+        ctx,
+        Cyfr.Test.Guests.wasm(:reagent),
+        %{
+          name: "tinc-dep",
+          version: "0.1.0"
+        },
+        unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+      )
 
     {:ok, ctx: ctx, dep: dep}
   end
@@ -310,11 +314,15 @@ defmodule Opus.TinctureTest do
       owner_b = %{ctx | athanor_id: other.id}
 
       {:ok, _dep} =
-        Compendium.Registry.publish_bytes(owner_b, Cyfr.Test.Guests.wasm(:reagent), %{
-          name: "tinc-dep",
-          version: "0.1.0",
-          type: "reagent"
-        })
+        Compendium.Registry.publish_bytes(
+          owner_b,
+          Cyfr.Test.Guests.wasm(:reagent),
+          %{
+            name: "tinc-dep",
+            version: "0.1.0"
+          },
+          unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+        )
 
       node = tincture!(owner_b, "tinc-across")
       _public = profile!(owner_b, node, :public)

@@ -3,13 +3,14 @@
 
 defmodule Cyfr.ModelsCatalogueTest do
   @moduledoc """
-  The console's model listing is a fan-out over the installed catalysts
-  that speak `model/chat@1`, through the catalog: every such catalyst is
-  named under `refs` at its versionless ref, one with no key connected is
-  not run and lands under `errors` with the refusal its run would meet,
-  one with a key is run, and a catalyst that speaks no contract is not
-  asked at all. Opening Aqua's panel on an installation with no key
-  leaves no failed run and nothing waiting on the person.
+  The console's model listing is a fan-out over Aqua's brains, the fixed
+  list `r:local.openai` and `r:local.openrouter`, through the catalog:
+  every installed brain is named under `refs` by its name, one with no
+  key connected is not run and lands under `errors` with the refusal its
+  run would meet, one with a key is run, and an installed reagent that is
+  not a brain is not asked at all. Opening Aqua's panel on an
+  installation with no key leaves no failed run and nothing waiting on
+  the person.
   """
 
   use ExUnit.Case, async: false
@@ -42,7 +43,7 @@ defmodule Cyfr.ModelsCatalogueTest do
     {:ok, ctx: Sanctum.TestContext.local(:api)}
   end
 
-  test "every contract catalyst is listed; one without a key is an error, not a provider", %{
+  test "every installed brain is listed; one without a key is an error, not a provider", %{
     ctx: ctx
   } do
     models = install!(ctx)
@@ -52,7 +53,7 @@ defmodule Cyfr.ModelsCatalogueTest do
     expected_refs = Map.new(models, &{&1.name, &1.ref})
     assert catalogue["refs"] == expected_refs
 
-    # No key is bound: no catalyst is run, and the refusal its listing
+    # No key is bound: no brain is run, and the refusal its listing
     # would meet is the provider's row.
     assert executions(ctx) == []
     assert catalogue["models"] == %{}
@@ -88,11 +89,11 @@ defmodule Cyfr.ModelsCatalogueTest do
     assert Enum.filter(waiting, &(to_string(&1.kind) == "failed_run")) == []
   end
 
-  # Consent still decides what runs: a catalyst with its key bound is
+  # Consent still decides what runs: a brain with its key bound is
   # asked, and only it.
-  test "a catalyst whose key is bound is still run", %{ctx: ctx} do
+  test "a brain whose key is bound is still run", %{ctx: ctx} do
     install!(ctx)
-    ref = "catalyst:local.openai"
+    ref = "r:local.openai"
 
     {:ok, entry} =
       Sanctum.TestContext.create_vault(ctx, %{
@@ -111,14 +112,19 @@ defmodule Cyfr.ModelsCatalogueTest do
     refute catalogue["errors"]["openai"] == Prima.Refusal.message(:connection_not_granted)
   end
 
-  # The seed's model catalysts and its files catalyst (which speaks no
-  # contract), installed and consented by the bootstrap, nothing bound.
+  # Aqua's brains as the seed ships them and its files reagent, which is no
+  # brain, installed and consented by the bootstrap, nothing bound.
   defp install!(ctx) do
-    models = SeedBundle.model_chat_units(@seed_root)
-    files = SeedBundle.local_unit!(@seed_root, "catalysts", "files")
+    models =
+      for brain <- Aqua.Models.brains() do
+        {:ok, %{name: name}} = Prima.ComponentRef.parse(brain)
+        SeedBundle.local_unit!(@seed_root, "r", name)
+      end
+
+    files = SeedBundle.local_unit!(@seed_root, "r", "files")
 
     for unit <- models ++ [files] do
-      segments = ["components" | String.split(unit.rel, "/")]
+      segments = Compendium.ComponentPath.version_dir("r", "local", unit.name, unit.version)
       :ok = Arca.Overlay.pull_shipped(Sanctum.Context.actor(ctx), segments)
       {:ok, _} = Compendium.Registry.register_from_arca(ctx, segments)
     end

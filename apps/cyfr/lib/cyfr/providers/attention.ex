@@ -19,7 +19,7 @@ defmodule Cyfr.Providers.Attention do
   |---|---|---|---|---|---|
   | `grant_request` | a frame's request of the person, waiting in the shell that presents it (`Cyfr.Requests`) | the request | the operation it asks for, or the component a grant names | asked | asked; decided, expired, or withdrawn with its frame |
   | `confirmation` | the person's open confirmation of a sensitive change | its ref | its operation | opened | opened; consumed, cancelled, voided or expired |
-  | `question` | a component's open question to the person before an action (`Sanctum.Questions`) | its ref | the component's name and the action's title: "<name> wants to <title>" | opened | opened; answered, expired, or withdrawn with its run |
+  | `question` | a reagent's open question to the person before an action (`Sanctum.Questions`) | its ref | the reagent's name and the action's title: "<name> wants to <title>" | opened | opened; answered, expired, or withdrawn with its run |
   | `failed_run` | the newest failed top-level run of a reference the person ran, that no later run of it ended after | the reference | the reference | its end | failed; the reference's next top-level run's end |
   | `failed_schedule` | a schedule of the person whose latest ended occurrence failed or is uncertain | the schedule | its name | that occurrence's due time | failed; its next completed run or its deletion |
   | `file_offer` | an offer to the person, offered and unexpired | the offer | its first file's name | made | offered; accepted, declined, withdrawn or expired |

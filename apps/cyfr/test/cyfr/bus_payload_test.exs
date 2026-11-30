@@ -62,9 +62,9 @@ defmodule Cyfr.BusPayloadTest do
   # One representative of every struct, built the way its producer builds it.
   defp samples do
     [
-      Execution.new(@actor, :failed, execution_id: "e", error: "boom", component_type: :reagent),
+      Execution.new(@actor, :failed, execution_id: "e", error: "boom", function: "api#run"),
       Request.new(@actor, :logged, request_id: "r", method: "tools/call", status: :success),
-      Components.new(@actor, :installed, ref: "catalyst:local.c", name: "c", version: "1.0.0"),
+      Components.new(@actor, :installed, ref: "r:local.c", name: "c", version: "1.0.0"),
       Build.new(@actor, :stopped, build_id: "b", status: :error, error: :timeout),
       ScheduleRun.new(@actor, :failed,
         schedule_id: "s",
@@ -73,7 +73,7 @@ defmodule Cyfr.BusPayloadTest do
         reason: "no slot"
       ),
       FeedRun.new(@actor, :fired, binding: "feed_1", occurrence_id: "o", execution_id: "e"),
-      Tinctures.new(@actor, :invoke_stopped, tincture_ref: "tincture:local.t", status: :ok),
+      Tinctures.new(@actor, :invoke_stopped, tincture_ref: "t:local.t", status: :ok),
       PolicyDecision.new(@actor, :changed, event_type: "rate_limit", decision: "denied"),
       Webhooks.new(@actor, :changed),
       ApiKeys.new(@actor, :changed),
@@ -81,7 +81,7 @@ defmodule Cyfr.BusPayloadTest do
       Schedules.new(@actor, :removed,
         schedule_id: "s",
         name: "nightly",
-        reference: "reagent:local.x",
+        reference: "r:local.x",
         cron_expression: "0 3 * * *",
         status: "paused",
         next_run_at: ~U[2026-10-28 03:00:00Z],
@@ -100,7 +100,7 @@ defmodule Cyfr.BusPayloadTest do
         timestamp: "2026-09-24T00:00:00Z",
         data: %{"type" => "text.delta", "text" => "hi"},
         origin: "guest",
-        node: "reagent:local.x"
+        node: "r:local.x"
       }),
       ThreadEvent.new(@actor, "thr", :message, %{id: "m", kind: "text", content: "hi"}),
       LayoutPublished.new(@actor, "usr_1", 4),
@@ -129,7 +129,7 @@ defmodule Cyfr.BusPayloadTest do
         request: "pcl_payload",
         op: "invoke",
         body: ~s({"v":1}),
-        put: %{turn_id: "trn_payload", tincture: "tincture:local.viewer:1.0.0"}
+        put: %{turn_id: "trn_payload", tincture: "t:local.viewer:1.0.0"}
       ),
       CrewPending.new(@actor),
       VaultEntry.new(@actor, :changed, name: "github", type: "api_key", status: "fine"),
@@ -141,7 +141,7 @@ defmodule Cyfr.BusPayloadTest do
       ),
       Attention.new(@actor, :failed_run,
         id: "exe_payload",
-        label: "reagent:local.x",
+        label: "r:local.x",
         since: ~U[2026-11-09 09:00:00Z],
         destination: %{kind: "page", page: "runs"}
       ),

@@ -181,7 +181,7 @@ your-project/
             ├── entries/    # {publisher}/{kind}/{name}/{version}/, the kind its letter
             │   └── local/
             │       ├── r/       # Bundled reagents: files, http, openai, openrouter, and your own
-            │       └── t/       # Bundled tinctures: the canvas, the desktops, the examples, and your own
+            │       └── t/       # Bundled tinctures: the canvas, the examples, and your own
             ├── aqua/       # The athanor's own Aqua: the soul, its crew, its packs of scrolls
             ├── threads/  # Chat attachment files
             ├── notes/      # What was kept out of a thread — host-only, no guest scope
@@ -237,9 +237,9 @@ cyfr pull r:acme.weather
 ```
 
 Reagents and tinctures ship bundled under the `local` publisher: the files,
-http, openai and openrouter reagents, the canvas, its desktops and example
-tinctures. Each athanor gets its own copy when it is provisioned, and a
-newer shipped version is offered on the Compendium page and pulled with
+http, openai and openrouter reagents, the canvas and example tinctures. Each
+athanor gets its own copy when it is provisioned, and a newer shipped
+version is offered on the Compendium page and pulled with
 `cyfr pull r:local.<name>`. Entries from other publishers arrive from the
 registry with `cyfr pull`. Use `cyfr list` / `cyfr search` to see what's
 available (`--kind r` or `--kind t` narrows either), then grant one on the
@@ -291,7 +291,7 @@ cyfr new reagent my-api
 cyfr build compile r:local.my-api:0.1.0
 
 # Run one of its functions
-cyfr run r:local.my-api api#run --args '{}'
+cyfr run r:local.my-api api#greet --args '{"name": "world"}'
 ```
 
 The development loop is: **edit source → `cyfr build compile <ref>` → `cyfr run <ref> <function>`**. A reagent is a plain Cargo crate for `wasm32-wasip2` that imports what it uses of `cyfr:host` and exports typed functions of its own; each compile saves `reagent.wasm` with the crate's `wit/` folder, auto-registers the reagent with its functions, cleans build artifacts, and pulls any missing dependencies. A Rust build is locked to the reagent's `Cargo.lock` after its first build; compile with `--resolve` after changing a dependency.
