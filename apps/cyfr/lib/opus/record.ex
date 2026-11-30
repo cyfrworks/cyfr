@@ -1254,9 +1254,10 @@ defmodule Opus.Record do
     }
   end
 
-  # The row keeps an envelope of every output — its digest, its size and
-  # the usage a planner reads — and the payload store keeps the bytes,
-  # under the execution's retention class, for as long as retention does.
+  # The row keeps an envelope of every output — its digest and its size,
+  # nothing read of the result itself (a reagent's result is its own) —
+  # and the payload store keeps the bytes, under the execution's retention
+  # class, for as long as retention does.
   defp persisted_output(%__MODULE__{output: nil}), do: nil
 
   defp persisted_output(%__MODULE__{output: output}) do
@@ -1265,8 +1266,7 @@ defmodule Opus.Record do
     %{
       "envelope" => "v1",
       "output_hash" => Prima.Digest.sha256(encoded),
-      "bytes" => byte_size(encoded),
-      "usage" => usage_of(output)
+      "bytes" => byte_size(encoded)
     }
   end
 
@@ -1309,12 +1309,6 @@ defmodule Opus.Record do
       {:error, reason} -> {:error, {:payload_not_retained, reason}}
     end
   end
-
-  # Usage is what a `model/chat@1` answer carries in its data
-  # (`{"status": 200, "data": {..., "usage": {...}}}`); no other output
-  # has a usage of its own.
-  defp usage_of(%{"status" => 200, "data" => %{"usage" => usage}}), do: usage
-  defp usage_of(_output), do: nil
 
   # The row's shape has one owner: the storage row (`Arca.Execution.fields/0`).
   # The read map carries every column except the lease mechanics, which belong to the
