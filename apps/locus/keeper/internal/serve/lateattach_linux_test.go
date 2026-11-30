@@ -148,8 +148,7 @@ func (l *handleLog) String() string {
 
 // A runner that dies at boot faster than the role's handshake of its
 // relay, as the previous test's spawn does: the runtime's handle logs its
-// last lines, then tells its exit and its release; neither is told before
-// the handshake. It rests on the same 500 ms window.
+// last lines, then tells its release. It rests on the same 500 ms window.
 func TestARunnerThatDiesBeforeItsHandshakeHasItsLastLinesLogged(t *testing.T) {
 	ck := newClientKeeper(t, false)
 	stand := standInAt(t, filepath.Join(filepath.Dir(ck.homes), "client"), ck.c.role.account)
@@ -172,13 +171,14 @@ func TestARunnerThatDiesBeforeItsHandshakeHasItsLastLinesLogged(t *testing.T) {
 			}
 		}
 	}
-	ck.forgotten(t)
-	if until(runtime.RunnerExited, 500*time.Millisecond) {
-		t.Fatalf("the runner's exit was told before its relay's handshake: %s", log)
+	if !until(runtime.RunnerExited, 30*time.Second) {
+		t.Fatalf("the runner's exit was not told: %s", log)
 	}
+	ck.forgotten(t)
+	released := until(runtime.RunnerReleased, 500*time.Millisecond)
 	stand.handOn(t)
-	if !until(runtime.RunnerExited, 30*time.Second) || !until(runtime.RunnerReleased, 30*time.Second) {
-		t.Fatalf("the runner's exit and release were not told: %s", log)
+	if !released && !until(runtime.RunnerReleased, 30*time.Second) {
+		t.Fatalf("the runner's release was not told: %s", log)
 	}
 	if !strings.Contains(log.String(), `runner rn-late-1: "the runner could not start"`) {
 		t.Fatalf("the runner's last line was not logged:\n%s", log)
@@ -194,11 +194,10 @@ func (l *runtimeLog) String() string {
 
 // A runner whose relay cannot dial the client's attach socket, on the
 // runtime's own pool: it exits at once, its control channel's end read, and
-// the keeper retires it. The client tells its exit and its release
-// together, a drain bound after the keeper's release, having waited for an
-// attach that never comes: until then the pool holds it untainted, and its
-// retirement bound (runtime's retireBound, 10 s from the taint) starts only
-// then, so the pool never says it unretired.
+// the client tells its release a drain bound after the keeper's, waiting
+// for an attach that never comes. That is inside the pool's retirement
+// bound (runtime's retireBound, 10 s from the runner's taint): the pool
+// never says it unretired.
 func TestARunnerWhoseRelayCannotDialIsReleasedWithinThePoolsRetirementBound(t *testing.T) {
 	ck := runtimeKeeper(t, admission.FloorBytes)
 	dir := filepath.Join(filepath.Dir(ck.homes), "client")
@@ -218,38 +217,26 @@ func TestARunnerWhoseRelayCannotDialIsReleasedWithinThePoolsRetirementBound(t *t
 	}
 	t.Cleanup(restore)
 	p, _, log := runtimePool(t, ck, `cat <&3 >/dev/null; exit 3`)
-	spawns := func() int {
-		ck.s.mu.Lock()
-		defer ck.s.mu.Unlock()
-		return len(ck.s.spawns)
-	}
+	tainted := func() uint64 { return p.Status().Runners["tainted"] }
 	poll := func(what string, done func() bool) time.Time {
 		for until := time.Now().Add(60 * time.Second); !done(); {
 			if time.Now().After(until) {
 				t.Fatalf("%s: the pool counted %v; the log: %s", what, p.Status().Runners, log)
 			}
-			time.Sleep(10 * time.Millisecond) // sleep-ok: a bounded poll of the keeper's spawns and the pool's counts
+			time.Sleep(10 * time.Millisecond) // sleep-ok: a bounded poll of the pool's counts
 		}
 		return time.Now()
 	}
 	// The floor's runner: its relay finds no socket, so its control channel
-	// ends unread and it exits; the keeper retires it and sends its exit and
-	// release. Its refill, made as the pool hears its end, finds the socket
-	// again.
-	poll("the runner's spawn", func() bool { return spawns() == 1 })
-	at := poll("the keeper's release of it", func() bool { return spawns() == 0 })
+	// ends unread and it exits, tainted. Its refill, a refill backoff later,
+	// finds the socket again.
+	at := poll("the runner whose relay cannot dial", func() bool { return tainted() == 1 })
 	restore()
-	time.Sleep(time.Until(at.Add(time.Second))) // sleep-ok: well inside the client's wait for an attach
-	if n := p.Status().Runners["tainted"]; n != 0 {
-		t.Fatalf("a second after the keeper's release, the pool counted %d runner tainted: its exit was told before its release", n)
+	took := poll("its release", func() bool { return tainted() == 0 }).Sub(at)
+	if took < keeperclient.DrainBound-250*time.Millisecond || took > keeperclient.DrainBound+3*time.Second {
+		t.Fatalf("released %v after its taint; the log: %s", took, log)
 	}
-	// The pool refills once it hears the runner's end, its exit with its
-	// release: the refill's spawn marks when it heard.
-	gone := poll("its exit and release, and the refill", func() bool { return spawns() == 1 })
-	if took := gone.Sub(at); took < keeperclient.DrainBound-250*time.Millisecond || took > keeperclient.DrainBound+3*time.Second {
-		t.Fatalf("its end told %v after the keeper's release; the log: %s", took, log)
-	}
-	time.Sleep(time.Until(gone.Add(11 * time.Second))) // sleep-ok: past the pool's retirement bound from the taint
+	time.Sleep(time.Until(at.Add(11 * time.Second))) // sleep-ok: past the pool's retirement bound from the taint
 	if strings.Contains(log.String(), "within the retirement bound") {
 		t.Fatalf("the pool said a runner unretired: %s", log)
 	}

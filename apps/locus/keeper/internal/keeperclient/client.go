@@ -44,12 +44,20 @@
 // made or refused, its leader's exit, its release) and the relay's (the
 // relay attached, what each read of its connection carried, the ends of
 // the control channel and the relay stream). So a runner's data may come
-// before the keeper's `spawned`. Two orders are the client's own. A
-// spawn's exit is told once its relay has attached and its connection has
-// ended, or, where no relay attached, when its release is told: never
-// before data the owner has yet to be handed. And at a connection's end
-// its streams' ends come first, then a held exit, then a fault, then the
-// release, last. A spawn refused before the keeper made
+// before the keeper's `spawned`. Two orders are the client's own. An exit
+// the keeper reports while the relay's connection is open is held until
+// the connection ends; where no relay has attached, the spawn's kind
+// decides. A spawn with no control channel (a build) speaks only through
+// its relay's streams, so its exit waits for them: it is told once a relay
+// attaches and its connection ends, or, where none attached, when its
+// release is told, never before data its owner has yet to be handed. A
+// spawn with a control channel (a runner) has its exit told as the keeper
+// reports it: its owner learns from the exit that the runner is dead and
+// must give it no more work, and a release the keeper may hold would leave
+// it counted alive; a late relay's lines, which only a log reads, then
+// follow its exit. And at a connection's end its streams' ends come first,
+// then a held exit, then a fault, then the release, last. A spawn refused
+// before the keeper made
 // anything of it has nothing after its refusal; one refused once made is
 // released by the keeper, whose `released` follows.
 //

@@ -517,18 +517,20 @@ func (s *Spawn) refuseHeldLocked() {
 }
 
 // exited is the keeper's `exited`, held so that it follows what the relay
-// carried: while the relay's connection is open, until it ends; while no
-// relay has attached, until one attaches and its connection ends, or until
-// the release is told with none attached (noLateAttach). Each wait ends at
-// a bound there is: the connection's end, which from the exit's report an
-// owner that takes nothing meets at DrainBound (watchDrainLocked) and a
-// relay that stays open at DrainBound from the keeper's `released`; the
-// late attach's DrainBound from that `released`; or the channel's loss.
+// carried: while the relay's connection is open, until it ends; and, of a
+// spawn with no control channel, while no relay has attached, until one
+// attaches and its connection ends, or until the release is told with none
+// attached (releasedByKeeper, noLateAttach). The package comment says why
+// the two kinds differ. Each wait ends at a bound there is: the
+// connection's end, which from the exit's report an owner that takes
+// nothing meets at DrainBound (watchDrainLocked) and a relay that stays
+// open at DrainBound from the keeper's `released`; the late attach's
+// DrainBound from that `released`; or the channel's loss.
 func (s *Spawn) exited(r protocol.Exited) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	e := Event{Kind: EventExited, SpawnID: r.SpawnID, Exit: r}
-	if s.conn != nil || !s.attachedOnce {
+	if s.conn != nil || !s.control && !s.attachedOnce {
 		s.exit = &e
 		s.ending = true
 		s.watchDrainLocked()
