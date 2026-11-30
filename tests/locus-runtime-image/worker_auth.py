@@ -1074,6 +1074,33 @@ def _check_answer(text, what):
     assert read_answer(text) is not None, f"{what}: the answer reads"
 
 
+UNCERTAIN_KEY = re.compile(r"\A[A-Za-z0-9_-]{1,128}\Z")
+
+
+def check_uncertain_ops(v, relay_path):
+    """host_api.json's uncertain_ops: fetch, then each operation a runner
+    can post as a host call whose class is never, in runner_relay.json's
+    order of ops, none of them one of its close codes (take_rate, the
+    worker service's own, closes the relay)."""
+    with open(relay_path, encoding="utf-8") as f:
+        relay = json.load(f)
+    closes = {code["code"] for code in relay["codes"]["close"]}
+    calls = [op for op in relay["ops"] if v["retries"][op] == "never" and op not in closes]
+    assert v["uncertain_ops"] == ["fetch", *calls], f"host_api: uncertain_ops {v['uncertain_ops']}, not {['fetch', *calls]}"
+    return v["uncertain_ops"]
+
+
+def check_uncertain(outcome, ops, what):
+    """A close's outcome carries uncertain, always: a list of posts, each
+    exactly op and key, its op one of uncertain_ops and its key 1 to 128
+    characters of unpadded base64url."""
+    assert isinstance(outcome.get("uncertain"), list), f"{what}: the outcome carries uncertain"
+    for post in outcome["uncertain"]:
+        assert isinstance(post, dict) and set(post) == {"op", "key"}, f"{what}: {post} is op and key"
+        assert post["op"] in ops, f"{what}: {post['op']} is no uncertain op"
+        assert isinstance(post["key"], str) and UNCERTAIN_KEY.match(post["key"]), f"{what}: {post['key']!r} is no key"
+
+
 def check_host_api(path, primitives):
     """Reproduce every call of the HostAPI message vectors from its fields
     under the fixed keys: its body, its seal in the body direction, its
@@ -1119,6 +1146,7 @@ def check_host_api(path, primitives):
 
     callbacks = [call["callback"] for call in v["calls"]]
     assert sorted(callbacks) == sorted(c for c in v["routes"] if c not in ("runner_exited", "report_events")), "host_api: one call per host callback"
+    uncertain_ops = check_uncertain_ops(v, os.path.join(os.path.dirname(path), "runner_relay.json"))
     for call in v["calls"]:
         args = reproduce(call, f"host_api {call['callback']}", call["callback"])
         for refusal in call["refusals"]:
@@ -1126,6 +1154,8 @@ def check_host_api(path, primitives):
             assert read_answer(refusal["answer"])[0] == "error", f"host_api {call['callback']}: a refusal is an error"
         if call["callback"] == "attached_fetch":
             check_attached_call(call, args, root, header_rosters(v))
+        if call["callback"] in ("complete", "fail"):
+            check_uncertain(args["outcome"], uncertain_ops, f"host_api {call['callback']}")
 
     check_frame_cases(v["frame_cases"], root, v["calls"][0]["fields"])
 

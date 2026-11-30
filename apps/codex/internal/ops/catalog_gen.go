@@ -17,10 +17,10 @@ const (
 	Browser            = "browser"
 	Build              = "build"
 	Canvas             = "canvas"
-	Component          = "component"
 	Confirmation       = "confirmation"
 	Decision           = "decision"
 	Door               = "door"
+	Entry              = "entry"
 	Execution          = "execution"
 	Feed               = "feed"
 	File               = "file"
@@ -85,24 +85,6 @@ const (
 	CanvasRestore           = "restore"
 	CanvasVersions          = "versions"
 	CanvasWrite             = "write"
-	ComponentCategories     = "categories"
-	ComponentCreate         = "create"
-	ComponentDelete         = "delete"
-	ComponentDeprecate      = "deprecate"
-	ComponentDiscover       = "discover"
-	ComponentFork           = "fork"
-	ComponentGetBlob        = "get_blob"
-	ComponentInspect        = "inspect"
-	ComponentList           = "list"
-	ComponentPull           = "pull"
-	ComponentPush           = "push"
-	ComponentReadResource   = "read_resource"
-	ComponentRegister       = "register"
-	ComponentReset          = "reset"
-	ComponentSearch         = "search"
-	ComponentSetupPlan      = "setup_plan"
-	ComponentStatus         = "status"
-	ComponentYank           = "yank"
 	ConfirmationCancel      = "cancel"
 	ConfirmationConfirm     = "confirm"
 	ConfirmationPending     = "pending"
@@ -120,6 +102,24 @@ const (
 	DoorRemove              = "remove"
 	DoorRequests            = "requests"
 	DoorResolve             = "resolve"
+	EntryCategories         = "categories"
+	EntryCreate             = "create"
+	EntryDelete             = "delete"
+	EntryDeprecate          = "deprecate"
+	EntryDiscover           = "discover"
+	EntryFork               = "fork"
+	EntryGetBlob            = "get_blob"
+	EntryInspect            = "inspect"
+	EntryList               = "list"
+	EntryPull               = "pull"
+	EntryPush               = "push"
+	EntryReadResource       = "read_resource"
+	EntryRegister           = "register"
+	EntryReset              = "reset"
+	EntrySearch             = "search"
+	EntrySetupPlan          = "setup_plan"
+	EntryStatus             = "status"
+	EntryYank               = "yank"
 	ExecutionCancel         = "cancel"
 	ExecutionList           = "list"
 	ExecutionLogs           = "logs"
@@ -315,10 +315,10 @@ var Actions = map[string][]string{
 	"browser":             {"status", "turn_off", "turn_on", "watch"},
 	"build":               {"compile", "status", "toolchains", "validate"},
 	"canvas":              {"activate", "catalog", "restore", "versions", "write"},
-	"component":           {"categories", "create", "delete", "deprecate", "discover", "fork", "get_blob", "inspect", "list", "pull", "push", "read_resource", "register", "reset", "search", "setup_plan", "status", "yank"},
 	"confirmation":        {"cancel", "confirm", "pending", "request"},
 	"decision":            {"correlate", "get", "get_global", "list", "list_global"},
 	"door":                {"allow", "clear_admin", "deny", "list", "mark_admin", "remove", "requests", "resolve"},
+	"entry":               {"categories", "create", "delete", "deprecate", "discover", "fork", "get_blob", "inspect", "list", "pull", "push", "read_resource", "register", "reset", "search", "setup_plan", "status", "yank"},
 	"execution":           {"cancel", "list", "logs", "read_resource", "retry", "run", "run_stream", "status", "usage"},
 	"feed":                {"bind", "list", "press", "remove"},
 	"file":                {"accept", "decline", "delete", "list", "move", "offer", "offers", "read", "withdraw", "write"},
@@ -355,6 +355,31 @@ var Actions = map[string][]string{
 // BindingKinds lists every need kind a consent binds: the credential kinds.
 var BindingKinds = []string{"api_key", "oauth", "bundle"}
 
+// KeyDefaultPermissions lists the permissions an API key made without any holds.
+var KeyDefaultPermissions = []string{"execute", "entry_read", "storage_read"}
+
+// KeyPermissions lists each permission an API key may hold, its name
+// then what it lets the key do, in reading order (Sanctum.ApiKey).
+var KeyPermissions = [][2]string{
+	{"execute", "Run tools"},
+	{"entry_read", "Read reagents and tinctures"},
+	{"storage_read", "Read files, runs and logs"},
+	{"entry_manage", "Build and publish reagents and tinctures"},
+	{"storage_write", "Write files"},
+	{"admin", "Manage keys, webhooks and programs"},
+	{"vault_read", "List OAuth clients"},
+}
+
+// Glossary holds the plain sentence for each of CYFR's words the help
+// shows, by word (Prima.Glossary).
+var Glossary = map[string]string{
+	"compendium": "The Compendium is the catalogue of everything you can run or open here.",
+	"entry":      "An entry is anything in the Compendium: a reagent or a tincture.",
+	"reagent":    "A reagent is a small program CYFR runs for you in a sealed sandbox; it reaches only what you grant it.",
+	"tincture":   "A tincture is a page that runs in its own sealed frame on your screen, with only what you grant it.",
+	"reference":  "An entry's name begins with its kind: r: for a reagent, t: for a tincture.",
+}
+
 // AquaCreateArgs carries arguments for aqua.create.
 type AquaCreateArgs struct {
 	// Soul ('aqua'), crew member or guide (for get/update/delete/reset), or a scroll by its pack and its name, like 'mine:research' (for the skill_* actions)
@@ -363,9 +388,9 @@ type AquaCreateArgs struct {
 	Title Field[string] `json:"title,omitzero"`
 	// What a crew member is good at, which the soul reads when it hands a job (create/update), or the one line a scroll's index shows (skill_create/skill_update)
 	Description Field[string] `json:"description,omitzero"`
-	// Versionless catalyst reference (for create/update actions)
-	CatalystRef Field[string] `json:"catalyst_ref,omitzero"`
-	// The name of the program on the Programs page this agent's brain runs in, a driven program with a kept folder, in place of catalyst_ref; a name the athanor has no program of yet is kept, and the agent's card offers to install it (for create/update actions)
+	// The reagent this agent's brain runs on, at its name, like r:local.openrouter (for create/update actions)
+	BrainRef Field[string] `json:"brain_ref,omitzero"`
+	// The name of the program on the Programs page this agent's brain runs in, a driven program with a kept folder, in place of brain_ref; a name the athanor has no program of yet is kept, and the agent's card offers to install it (for create/update actions)
 	Program Field[string] `json:"program,omitzero"`
 	// Model identifier (for create/update actions)
 	Model Field[string] `json:"model,omitzero"`
@@ -416,7 +441,7 @@ func (args AquaGetArgs) MarshalJSON() ([]byte, error) {
 
 // AquaListArgs carries arguments for aqua.list.
 type AquaListArgs struct {
-	// For list: include each agent's full fields (model, catalyst_ref, program, options, avoid, tools, disabled, and the soul's prompt as content) — one call instead of a get per agent
+	// For list: include each agent's full fields (model, brain_ref, program, options, avoid, tools, disabled, and the soul's prompt as content) — one call instead of a get per agent
 	Detail Field[bool] `json:"detail,omitzero"`
 	// For list: include crew members set aside with disabled: true, which the roster otherwise leaves out
 	IncludeDisabled Field[bool] `json:"include_disabled,omitzero"`
@@ -581,9 +606,9 @@ type AquaUpdateArgs struct {
 	Title Field[*string] `json:"title,omitzero"`
 	// What a crew member is good at, which the soul reads when it hands a job (create/update), or the one line a scroll's index shows (skill_create/skill_update)
 	Description Field[*string] `json:"description,omitzero"`
-	// Versionless catalyst reference (for create/update actions)
-	CatalystRef Field[*string] `json:"catalyst_ref,omitzero"`
-	// The name of the program on the Programs page this agent's brain runs in, a driven program with a kept folder, in place of catalyst_ref; a name the athanor has no program of yet is kept, and the agent's card offers to install it (for create/update actions)
+	// The reagent this agent's brain runs on, at its name, like r:local.openrouter (for create/update actions)
+	BrainRef Field[*string] `json:"brain_ref,omitzero"`
+	// The name of the program on the Programs page this agent's brain runs in, a driven program with a kept folder, in place of brain_ref; a name the athanor has no program of yet is kept, and the agent's card offers to install it (for create/update actions)
 	Program Field[*string] `json:"program,omitzero"`
 	// Model identifier (for create/update actions)
 	Model Field[*string] `json:"model,omitzero"`
@@ -725,13 +750,13 @@ func (args BrowserWatchArgs) MarshalJSON() ([]byte, error) {
 
 // BuildCompileArgs carries arguments for build.compile.
 type BuildCompileArgs struct {
-	// Component reference to compile, e.g. 'catalyst:local.my-api:0.1.0' (compile action)
+	// The reference of the entry to compile, a reagent or a built tincture, e.g. 'r:local.my-api:0.1.0' (compile action)
 	Reference string `json:"reference"`
 	// compile only: return a build_id immediately and run the build in the background; poll with action=status or subscribe to the build:<id> topic
 	Async Field[bool] `json:"async,omitzero"`
 	// Build identifier — optional for compile (minted when absent), required for status
 	BuildId Field[string] `json:"build_id,omitzero"`
-	// compile only, Rust: resolve the crates afresh and keep the new Cargo.lock — needed after a dependency changes; otherwise a component with a Cargo.lock builds locked to it
+	// compile only, a reagent: resolve the crates afresh and keep the new Cargo.lock — needed after a dependency changes; otherwise a reagent with a Cargo.lock builds locked to it
 	Resolve Field[bool] `json:"resolve,omitzero"`
 }
 
@@ -853,7 +878,7 @@ func (args CanvasVersionsArgs) MarshalJSON() ([]byte, error) {
 
 // CanvasWriteArgs carries arguments for canvas.write.
 type CanvasWriteArgs struct {
-	// write: the canvas's name, a component name; a new name is a new canvas
+	// write: the canvas's name, an entry's name; a new name is a new canvas
 	Name string `json:"name"`
 	// write: the page's template: vanilla (index.html and its own files) or react (built with Vite from index.html, src/ and public/)
 	Template string `json:"template"`
@@ -878,312 +903,6 @@ func (args CanvasWriteArgs) MarshalJSON() ([]byte, error) {
 		Action string `json:"action"`
 		fields
 	}{Action: CanvasWrite, fields: fields(args)})
-}
-
-// ComponentCategoriesArgs carries arguments for component.categories.
-type ComponentCategoriesArgs struct {
-}
-
-// MarshalJSON supplies the operation's fixed action discriminator.
-func (args ComponentCategoriesArgs) MarshalJSON() ([]byte, error) {
-	type fields ComponentCategoriesArgs
-	return json.Marshal(struct {
-		Action string `json:"action"`
-		fields
-	}{Action: ComponentCategories, fields: fields(args)})
-}
-
-// ComponentCreateArgs carries arguments for component.create.
-type ComponentCreateArgs struct {
-	// Component name, lowercase alphanumeric with hyphens (create/fork action)
-	Name string `json:"name"`
-	// Component type (required for create action, optional filter for search/list)
-	Type string `json:"type"`
-	// Semver version (create/fork action)
-	Version Field[string] `json:"version,omitzero"`
-	// Scaffold template (tincture only): vanilla HTML/JS/CSS, Vite, or React on Vite; the built two ship the lockfile their build installs from. Omit for vanilla.
-	Template Field[string] `json:"template,omitzero"`
-}
-
-// MarshalJSON supplies the operation's fixed action discriminator.
-func (args ComponentCreateArgs) MarshalJSON() ([]byte, error) {
-	type fields ComponentCreateArgs
-	return json.Marshal(struct {
-		Action string `json:"action"`
-		fields
-	}{Action: ComponentCreate, fields: fields(args)})
-}
-
-// ComponentDeleteArgs carries arguments for component.delete.
-type ComponentDeleteArgs struct {
-	// Component reference in format type:namespace.name:version (e.g. catalyst:moonmoon69.airtable:0.1.0). Use the component_ref value from search/list results. For status, omit it for a whole-athanor overview (provenance, shipped versions and superseded flags per component).
-	Reference string `json:"reference"`
-}
-
-// MarshalJSON supplies the operation's fixed action discriminator.
-func (args ComponentDeleteArgs) MarshalJSON() ([]byte, error) {
-	type fields ComponentDeleteArgs
-	return json.Marshal(struct {
-		Action string `json:"action"`
-		fields
-	}{Action: ComponentDelete, fields: fields(args)})
-}
-
-// ComponentDeprecateArgs carries arguments for component.deprecate.
-type ComponentDeprecateArgs struct {
-	// Component reference in format type:namespace.name:version (e.g. catalyst:moonmoon69.airtable:0.1.0). Use the component_ref value from search/list results. For status, omit it for a whole-athanor overview (provenance, shipped versions and superseded flags per component).
-	Reference string `json:"reference"`
-	// Human-readable explanation surfaced to pullers (deprecate/yank). Required for deprecate; optional for yank. Max 256 chars.
-	Reason string `json:"reason"`
-}
-
-// MarshalJSON supplies the operation's fixed action discriminator.
-func (args ComponentDeprecateArgs) MarshalJSON() ([]byte, error) {
-	type fields ComponentDeprecateArgs
-	return json.Marshal(struct {
-		Action string `json:"action"`
-		fields
-	}{Action: ComponentDeprecate, fields: fields(args)})
-}
-
-// ComponentDiscoverArgs carries arguments for component.discover.
-type ComponentDiscoverArgs struct {
-	// Publisher namespace filter (discover action)
-	Namespace Field[string] `json:"namespace,omitzero"`
-	// Component type (required for create action, optional filter for search/list)
-	Type Field[string] `json:"type,omitzero"`
-}
-
-// MarshalJSON supplies the operation's fixed action discriminator.
-func (args ComponentDiscoverArgs) MarshalJSON() ([]byte, error) {
-	type fields ComponentDiscoverArgs
-	return json.Marshal(struct {
-		Action string `json:"action"`
-		fields
-	}{Action: ComponentDiscover, fields: fields(args)})
-}
-
-// ComponentForkArgs carries arguments for component.fork.
-type ComponentForkArgs struct {
-	// Component reference in format type:namespace.name:version (e.g. catalyst:moonmoon69.airtable:0.1.0). Use the component_ref value from search/list results. For status, omit it for a whole-athanor overview (provenance, shipped versions and superseded flags per component).
-	Reference string `json:"reference"`
-	// Component name, lowercase alphanumeric with hyphens (create/fork action)
-	Name Field[string] `json:"name,omitzero"`
-	// Semver version (create/fork action)
-	Version Field[string] `json:"version,omitzero"`
-}
-
-// MarshalJSON supplies the operation's fixed action discriminator.
-func (args ComponentForkArgs) MarshalJSON() ([]byte, error) {
-	type fields ComponentForkArgs
-	return json.Marshal(struct {
-		Action string `json:"action"`
-		fields
-	}{Action: ComponentFork, fields: fields(args)})
-}
-
-// ComponentGetBlobArgs carries arguments for component.get_blob.
-type ComponentGetBlobArgs struct {
-	// Component digest (get_blob action)
-	Digest string `json:"digest"`
-}
-
-// MarshalJSON supplies the operation's fixed action discriminator.
-func (args ComponentGetBlobArgs) MarshalJSON() ([]byte, error) {
-	type fields ComponentGetBlobArgs
-	return json.Marshal(struct {
-		Action string `json:"action"`
-		fields
-	}{Action: ComponentGetBlob, fields: fields(args)})
-}
-
-// ComponentInspectArgs carries arguments for component.inspect.
-type ComponentInspectArgs struct {
-	// Component reference in format type:namespace.name:version (e.g. catalyst:moonmoon69.airtable:0.1.0). Use the component_ref value from search/list results. For status, omit it for a whole-athanor overview (provenance, shipped versions and superseded flags per component).
-	Reference string `json:"reference"`
-	// Include README.md content in inspect result (default false)
-	IncludeReadme Field[bool] `json:"include_readme,omitzero"`
-}
-
-// MarshalJSON supplies the operation's fixed action discriminator.
-func (args ComponentInspectArgs) MarshalJSON() ([]byte, error) {
-	type fields ComponentInspectArgs
-	return json.Marshal(struct {
-		Action string `json:"action"`
-		fields
-	}{Action: ComponentInspect, fields: fields(args)})
-}
-
-// ComponentListArgs carries arguments for component.list.
-type ComponentListArgs struct {
-	// Component type (required for create action, optional filter for search/list)
-	Type Field[string] `json:"type,omitzero"`
-	// Maximum results to return (search action)
-	Limit Field[int] `json:"limit,omitzero"`
-}
-
-// MarshalJSON supplies the operation's fixed action discriminator.
-func (args ComponentListArgs) MarshalJSON() ([]byte, error) {
-	type fields ComponentListArgs
-	return json.Marshal(struct {
-		Action string `json:"action"`
-		fields
-	}{Action: ComponentList, fields: fields(args)})
-}
-
-// ComponentPullArgs carries arguments for component.pull.
-type ComponentPullArgs struct {
-	// Component reference in format type:namespace.name:version (e.g. catalyst:moonmoon69.airtable:0.1.0). Use the component_ref value from search/list results. For status, omit it for a whole-athanor overview (provenance, shipped versions and superseded flags per component).
-	Reference string `json:"reference"`
-	// Correlation ID for transfer progress events
-	ProgressId Field[string] `json:"progress_id,omitzero"`
-}
-
-// MarshalJSON supplies the operation's fixed action discriminator.
-func (args ComponentPullArgs) MarshalJSON() ([]byte, error) {
-	type fields ComponentPullArgs
-	return json.Marshal(struct {
-		Action string `json:"action"`
-		fields
-	}{Action: ComponentPull, fields: fields(args)})
-}
-
-// ComponentPushArgs carries arguments for component.push.
-type ComponentPushArgs struct {
-	// Component reference in format type:namespace.name:version (e.g. catalyst:moonmoon69.airtable:0.1.0). Use the component_ref value from search/list results. For status, omit it for a whole-athanor overview (provenance, shipped versions and superseded flags per component).
-	Reference string `json:"reference"`
-	// OCI registry hostname for push (e.g., ghcr.io)
-	Registry Field[string] `json:"registry,omitzero"`
-	// Correlation ID for transfer progress events
-	ProgressId Field[string] `json:"progress_id,omitzero"`
-}
-
-// MarshalJSON supplies the operation's fixed action discriminator.
-func (args ComponentPushArgs) MarshalJSON() ([]byte, error) {
-	type fields ComponentPushArgs
-	return json.Marshal(struct {
-		Action string `json:"action"`
-		fields
-	}{Action: ComponentPush, fields: fields(args)})
-}
-
-// ComponentReadResourceArgs carries arguments for component.read_resource.
-type ComponentReadResourceArgs struct {
-	// compendium://components/{reference} for a component's metadata, or compendium://assets/{reference}/{path} for one of its files
-	Uri string `json:"uri"`
-}
-
-// MarshalJSON supplies the operation's fixed action discriminator.
-func (args ComponentReadResourceArgs) MarshalJSON() ([]byte, error) {
-	type fields ComponentReadResourceArgs
-	return json.Marshal(struct {
-		Action string `json:"action"`
-		fields
-	}{Action: ComponentReadResource, fields: fields(args)})
-}
-
-// ComponentRegisterArgs carries arguments for component.register.
-type ComponentRegisterArgs struct {
-	// Correlation ID for registration progress events
-	RegisterId Field[string] `json:"register_id,omitzero"`
-}
-
-// MarshalJSON supplies the operation's fixed action discriminator.
-func (args ComponentRegisterArgs) MarshalJSON() ([]byte, error) {
-	type fields ComponentRegisterArgs
-	return json.Marshal(struct {
-		Action string `json:"action"`
-		fields
-	}{Action: ComponentRegister, fields: fields(args)})
-}
-
-// ComponentResetArgs carries arguments for component.reset.
-type ComponentResetArgs struct {
-	// Component reference in format type:namespace.name:version (e.g. catalyst:moonmoon69.airtable:0.1.0). Use the component_ref value from search/list results. For status, omit it for a whole-athanor overview (provenance, shipped versions and superseded flags per component).
-	Reference string `json:"reference"`
-}
-
-// MarshalJSON supplies the operation's fixed action discriminator.
-func (args ComponentResetArgs) MarshalJSON() ([]byte, error) {
-	type fields ComponentResetArgs
-	return json.Marshal(struct {
-		Action string `json:"action"`
-		fields
-	}{Action: ComponentReset, fields: fields(args)})
-}
-
-// ComponentSearchArgs carries arguments for component.search.
-type ComponentSearchArgs struct {
-	// Search query (search action)
-	Query Field[string] `json:"query,omitzero"`
-	// Component type (required for create action, optional filter for search/list)
-	Type Field[string] `json:"type,omitzero"`
-	// Filter by category (search action)
-	Category Field[string] `json:"category,omitzero"`
-	// Filter by tags, AND logic (search action)
-	Tags Field[[]string] `json:"tags,omitzero"`
-	// Filter by license, SPDX identifier (search action)
-	License Field[string] `json:"license,omitzero"`
-	// Maximum results to return (search action)
-	Limit Field[int] `json:"limit,omitzero"`
-	// Search scope: 'local' (skip remote), 'remote' (remote only), 'all' (default, both)
-	Source Field[string] `json:"source,omitzero"`
-}
-
-// MarshalJSON supplies the operation's fixed action discriminator.
-func (args ComponentSearchArgs) MarshalJSON() ([]byte, error) {
-	type fields ComponentSearchArgs
-	return json.Marshal(struct {
-		Action string `json:"action"`
-		fields
-	}{Action: ComponentSearch, fields: fields(args)})
-}
-
-// ComponentSetupPlanArgs carries arguments for component.setup_plan.
-type ComponentSetupPlanArgs struct {
-	// Component reference in format type:namespace.name:version (e.g. catalyst:moonmoon69.airtable:0.1.0). Use the component_ref value from search/list results. For status, omit it for a whole-athanor overview (provenance, shipped versions and superseded flags per component).
-	Reference string `json:"reference"`
-}
-
-// MarshalJSON supplies the operation's fixed action discriminator.
-func (args ComponentSetupPlanArgs) MarshalJSON() ([]byte, error) {
-	type fields ComponentSetupPlanArgs
-	return json.Marshal(struct {
-		Action string `json:"action"`
-		fields
-	}{Action: ComponentSetupPlan, fields: fields(args)})
-}
-
-// ComponentStatusArgs carries arguments for component.status.
-type ComponentStatusArgs struct {
-	// Component reference in format type:namespace.name:version (e.g. catalyst:moonmoon69.airtable:0.1.0). Use the component_ref value from search/list results. For status, omit it for a whole-athanor overview (provenance, shipped versions and superseded flags per component).
-	Reference Field[string] `json:"reference,omitzero"`
-}
-
-// MarshalJSON supplies the operation's fixed action discriminator.
-func (args ComponentStatusArgs) MarshalJSON() ([]byte, error) {
-	type fields ComponentStatusArgs
-	return json.Marshal(struct {
-		Action string `json:"action"`
-		fields
-	}{Action: ComponentStatus, fields: fields(args)})
-}
-
-// ComponentYankArgs carries arguments for component.yank.
-type ComponentYankArgs struct {
-	// Component reference in format type:namespace.name:version (e.g. catalyst:moonmoon69.airtable:0.1.0). Use the component_ref value from search/list results. For status, omit it for a whole-athanor overview (provenance, shipped versions and superseded flags per component).
-	Reference string `json:"reference"`
-	// Human-readable explanation surfaced to pullers (deprecate/yank). Required for deprecate; optional for yank. Max 256 chars.
-	Reason Field[string] `json:"reason,omitzero"`
-}
-
-// MarshalJSON supplies the operation's fixed action discriminator.
-func (args ComponentYankArgs) MarshalJSON() ([]byte, error) {
-	type fields ComponentYankArgs
-	return json.Marshal(struct {
-		Action string `json:"action"`
-		fields
-	}{Action: ComponentYank, fields: fields(args)})
 }
 
 // ConfirmationCancelArgs carries arguments for confirmation.cancel.
@@ -1250,7 +969,7 @@ func (args ConfirmationRequestArgs) MarshalJSON() ([]byte, error) {
 
 // DecisionCorrelateArgs carries arguments for decision.correlate.
 type DecisionCorrelateArgs struct {
-	// The ingress request. Groups a whole chain: the call an ingress received and every tool a running component reached beneath it.
+	// The ingress request. Groups a whole chain: the call an ingress received and every tool a running reagent reached beneath it.
 	RequestId string `json:"request_id"`
 }
 
@@ -1295,7 +1014,7 @@ func (args DecisionGetGlobalArgs) MarshalJSON() ([]byte, error) {
 
 // DecisionListArgs carries arguments for decision.list.
 type DecisionListArgs struct {
-	// The ingress request. Groups a whole chain: the call an ingress received and every tool a running component reached beneath it.
+	// The ingress request. Groups a whole chain: the call an ingress received and every tool a running reagent reached beneath it.
 	RequestId Field[string] `json:"request_id,omitzero"`
 	// Tool name filter
 	Tool Field[string] `json:"tool,omitzero"`
@@ -1320,7 +1039,7 @@ func (args DecisionListArgs) MarshalJSON() ([]byte, error) {
 
 // DecisionListGlobalArgs carries arguments for decision.list_global.
 type DecisionListGlobalArgs struct {
-	// The ingress request. Groups a whole chain: the call an ingress received and every tool a running component reached beneath it.
+	// The ingress request. Groups a whole chain: the call an ingress received and every tool a running reagent reached beneath it.
 	RequestId Field[string] `json:"request_id,omitzero"`
 	// Tool name filter
 	Tool Field[string] `json:"tool,omitzero"`
@@ -1465,6 +1184,312 @@ func (args DoorResolveArgs) MarshalJSON() ([]byte, error) {
 	}{Action: DoorResolve, fields: fields(args)})
 }
 
+// EntryCategoriesArgs carries arguments for entry.categories.
+type EntryCategoriesArgs struct {
+}
+
+// MarshalJSON supplies the operation's fixed action discriminator.
+func (args EntryCategoriesArgs) MarshalJSON() ([]byte, error) {
+	type fields EntryCategoriesArgs
+	return json.Marshal(struct {
+		Action string `json:"action"`
+		fields
+	}{Action: EntryCategories, fields: fields(args)})
+}
+
+// EntryCreateArgs carries arguments for entry.create.
+type EntryCreateArgs struct {
+	// Entry name, lowercase alphanumeric with hyphens (create/fork action)
+	Name string `json:"name"`
+	// An entry's kind: r for a reagent, t for a tincture (required for create; a filter for search, list and discover)
+	Kind string `json:"kind"`
+	// Semver version (create/fork action)
+	Version Field[string] `json:"version,omitzero"`
+	// Scaffold template (a tincture only): vanilla HTML/JS/CSS, Vite, or React on Vite; the built two ship the lockfile their build installs from. Omit for vanilla.
+	Template Field[string] `json:"template,omitzero"`
+}
+
+// MarshalJSON supplies the operation's fixed action discriminator.
+func (args EntryCreateArgs) MarshalJSON() ([]byte, error) {
+	type fields EntryCreateArgs
+	return json.Marshal(struct {
+		Action string `json:"action"`
+		fields
+	}{Action: EntryCreate, fields: fields(args)})
+}
+
+// EntryDeleteArgs carries arguments for entry.delete.
+type EntryDeleteArgs struct {
+	// An entry's reference, kind:publisher.name:version, its kind r for a reagent or t for a tincture (e.g. r:moonmoon69.airtable:0.1.0). Use the entry_ref value from search/list results. For status, omit it for a whole-athanor overview (provenance, shipped versions and superseded flags per entry).
+	Reference string `json:"reference"`
+}
+
+// MarshalJSON supplies the operation's fixed action discriminator.
+func (args EntryDeleteArgs) MarshalJSON() ([]byte, error) {
+	type fields EntryDeleteArgs
+	return json.Marshal(struct {
+		Action string `json:"action"`
+		fields
+	}{Action: EntryDelete, fields: fields(args)})
+}
+
+// EntryDeprecateArgs carries arguments for entry.deprecate.
+type EntryDeprecateArgs struct {
+	// An entry's reference, kind:publisher.name:version, its kind r for a reagent or t for a tincture (e.g. r:moonmoon69.airtable:0.1.0). Use the entry_ref value from search/list results. For status, omit it for a whole-athanor overview (provenance, shipped versions and superseded flags per entry).
+	Reference string `json:"reference"`
+	// Human-readable explanation surfaced to pullers (deprecate/yank). Required for deprecate; optional for yank. Max 256 chars.
+	Reason string `json:"reason"`
+}
+
+// MarshalJSON supplies the operation's fixed action discriminator.
+func (args EntryDeprecateArgs) MarshalJSON() ([]byte, error) {
+	type fields EntryDeprecateArgs
+	return json.Marshal(struct {
+		Action string `json:"action"`
+		fields
+	}{Action: EntryDeprecate, fields: fields(args)})
+}
+
+// EntryDiscoverArgs carries arguments for entry.discover.
+type EntryDiscoverArgs struct {
+	// Publisher namespace filter (discover action)
+	Namespace Field[string] `json:"namespace,omitzero"`
+	// An entry's kind: r for a reagent, t for a tincture (required for create; a filter for search, list and discover)
+	Kind Field[string] `json:"kind,omitzero"`
+}
+
+// MarshalJSON supplies the operation's fixed action discriminator.
+func (args EntryDiscoverArgs) MarshalJSON() ([]byte, error) {
+	type fields EntryDiscoverArgs
+	return json.Marshal(struct {
+		Action string `json:"action"`
+		fields
+	}{Action: EntryDiscover, fields: fields(args)})
+}
+
+// EntryForkArgs carries arguments for entry.fork.
+type EntryForkArgs struct {
+	// An entry's reference, kind:publisher.name:version, its kind r for a reagent or t for a tincture (e.g. r:moonmoon69.airtable:0.1.0). Use the entry_ref value from search/list results. For status, omit it for a whole-athanor overview (provenance, shipped versions and superseded flags per entry).
+	Reference string `json:"reference"`
+	// Entry name, lowercase alphanumeric with hyphens (create/fork action)
+	Name Field[string] `json:"name,omitzero"`
+	// Semver version (create/fork action)
+	Version Field[string] `json:"version,omitzero"`
+}
+
+// MarshalJSON supplies the operation's fixed action discriminator.
+func (args EntryForkArgs) MarshalJSON() ([]byte, error) {
+	type fields EntryForkArgs
+	return json.Marshal(struct {
+		Action string `json:"action"`
+		fields
+	}{Action: EntryFork, fields: fields(args)})
+}
+
+// EntryGetBlobArgs carries arguments for entry.get_blob.
+type EntryGetBlobArgs struct {
+	// A reagent's digest (get_blob action)
+	Digest string `json:"digest"`
+}
+
+// MarshalJSON supplies the operation's fixed action discriminator.
+func (args EntryGetBlobArgs) MarshalJSON() ([]byte, error) {
+	type fields EntryGetBlobArgs
+	return json.Marshal(struct {
+		Action string `json:"action"`
+		fields
+	}{Action: EntryGetBlob, fields: fields(args)})
+}
+
+// EntryInspectArgs carries arguments for entry.inspect.
+type EntryInspectArgs struct {
+	// An entry's reference, kind:publisher.name:version, its kind r for a reagent or t for a tincture (e.g. r:moonmoon69.airtable:0.1.0). Use the entry_ref value from search/list results. For status, omit it for a whole-athanor overview (provenance, shipped versions and superseded flags per entry).
+	Reference string `json:"reference"`
+	// Include README.md content in inspect result (default false)
+	IncludeReadme Field[bool] `json:"include_readme,omitzero"`
+}
+
+// MarshalJSON supplies the operation's fixed action discriminator.
+func (args EntryInspectArgs) MarshalJSON() ([]byte, error) {
+	type fields EntryInspectArgs
+	return json.Marshal(struct {
+		Action string `json:"action"`
+		fields
+	}{Action: EntryInspect, fields: fields(args)})
+}
+
+// EntryListArgs carries arguments for entry.list.
+type EntryListArgs struct {
+	// An entry's kind: r for a reagent, t for a tincture (required for create; a filter for search, list and discover)
+	Kind Field[string] `json:"kind,omitzero"`
+	// Maximum results to return (search action)
+	Limit Field[int] `json:"limit,omitzero"`
+}
+
+// MarshalJSON supplies the operation's fixed action discriminator.
+func (args EntryListArgs) MarshalJSON() ([]byte, error) {
+	type fields EntryListArgs
+	return json.Marshal(struct {
+		Action string `json:"action"`
+		fields
+	}{Action: EntryList, fields: fields(args)})
+}
+
+// EntryPullArgs carries arguments for entry.pull.
+type EntryPullArgs struct {
+	// An entry's reference, kind:publisher.name:version, its kind r for a reagent or t for a tincture (e.g. r:moonmoon69.airtable:0.1.0). Use the entry_ref value from search/list results. For status, omit it for a whole-athanor overview (provenance, shipped versions and superseded flags per entry).
+	Reference string `json:"reference"`
+	// Correlation ID for transfer progress events
+	ProgressId Field[string] `json:"progress_id,omitzero"`
+}
+
+// MarshalJSON supplies the operation's fixed action discriminator.
+func (args EntryPullArgs) MarshalJSON() ([]byte, error) {
+	type fields EntryPullArgs
+	return json.Marshal(struct {
+		Action string `json:"action"`
+		fields
+	}{Action: EntryPull, fields: fields(args)})
+}
+
+// EntryPushArgs carries arguments for entry.push.
+type EntryPushArgs struct {
+	// An entry's reference, kind:publisher.name:version, its kind r for a reagent or t for a tincture (e.g. r:moonmoon69.airtable:0.1.0). Use the entry_ref value from search/list results. For status, omit it for a whole-athanor overview (provenance, shipped versions and superseded flags per entry).
+	Reference string `json:"reference"`
+	// OCI registry hostname for push (e.g., ghcr.io)
+	Registry Field[string] `json:"registry,omitzero"`
+	// Correlation ID for transfer progress events
+	ProgressId Field[string] `json:"progress_id,omitzero"`
+}
+
+// MarshalJSON supplies the operation's fixed action discriminator.
+func (args EntryPushArgs) MarshalJSON() ([]byte, error) {
+	type fields EntryPushArgs
+	return json.Marshal(struct {
+		Action string `json:"action"`
+		fields
+	}{Action: EntryPush, fields: fields(args)})
+}
+
+// EntryReadResourceArgs carries arguments for entry.read_resource.
+type EntryReadResourceArgs struct {
+	// compendium://entries/{reference} for an entry's metadata, or compendium://assets/{reference}/{path} for one of its files
+	Uri string `json:"uri"`
+}
+
+// MarshalJSON supplies the operation's fixed action discriminator.
+func (args EntryReadResourceArgs) MarshalJSON() ([]byte, error) {
+	type fields EntryReadResourceArgs
+	return json.Marshal(struct {
+		Action string `json:"action"`
+		fields
+	}{Action: EntryReadResource, fields: fields(args)})
+}
+
+// EntryRegisterArgs carries arguments for entry.register.
+type EntryRegisterArgs struct {
+	// Correlation ID for registration progress events
+	RegisterId Field[string] `json:"register_id,omitzero"`
+}
+
+// MarshalJSON supplies the operation's fixed action discriminator.
+func (args EntryRegisterArgs) MarshalJSON() ([]byte, error) {
+	type fields EntryRegisterArgs
+	return json.Marshal(struct {
+		Action string `json:"action"`
+		fields
+	}{Action: EntryRegister, fields: fields(args)})
+}
+
+// EntryResetArgs carries arguments for entry.reset.
+type EntryResetArgs struct {
+	// An entry's reference, kind:publisher.name:version, its kind r for a reagent or t for a tincture (e.g. r:moonmoon69.airtable:0.1.0). Use the entry_ref value from search/list results. For status, omit it for a whole-athanor overview (provenance, shipped versions and superseded flags per entry).
+	Reference string `json:"reference"`
+}
+
+// MarshalJSON supplies the operation's fixed action discriminator.
+func (args EntryResetArgs) MarshalJSON() ([]byte, error) {
+	type fields EntryResetArgs
+	return json.Marshal(struct {
+		Action string `json:"action"`
+		fields
+	}{Action: EntryReset, fields: fields(args)})
+}
+
+// EntrySearchArgs carries arguments for entry.search.
+type EntrySearchArgs struct {
+	// Search query (search action)
+	Query Field[string] `json:"query,omitzero"`
+	// An entry's kind: r for a reagent, t for a tincture (required for create; a filter for search, list and discover)
+	Kind Field[string] `json:"kind,omitzero"`
+	// Filter by category (search action)
+	Category Field[string] `json:"category,omitzero"`
+	// Filter by tags, AND logic (search action)
+	Tags Field[[]string] `json:"tags,omitzero"`
+	// Filter by license, SPDX identifier (search action)
+	License Field[string] `json:"license,omitzero"`
+	// Maximum results to return (search action)
+	Limit Field[int] `json:"limit,omitzero"`
+	// Search scope: 'local' (skip remote), 'remote' (remote only), 'all' (default, both)
+	Source Field[string] `json:"source,omitzero"`
+}
+
+// MarshalJSON supplies the operation's fixed action discriminator.
+func (args EntrySearchArgs) MarshalJSON() ([]byte, error) {
+	type fields EntrySearchArgs
+	return json.Marshal(struct {
+		Action string `json:"action"`
+		fields
+	}{Action: EntrySearch, fields: fields(args)})
+}
+
+// EntrySetupPlanArgs carries arguments for entry.setup_plan.
+type EntrySetupPlanArgs struct {
+	// An entry's reference, kind:publisher.name:version, its kind r for a reagent or t for a tincture (e.g. r:moonmoon69.airtable:0.1.0). Use the entry_ref value from search/list results. For status, omit it for a whole-athanor overview (provenance, shipped versions and superseded flags per entry).
+	Reference string `json:"reference"`
+}
+
+// MarshalJSON supplies the operation's fixed action discriminator.
+func (args EntrySetupPlanArgs) MarshalJSON() ([]byte, error) {
+	type fields EntrySetupPlanArgs
+	return json.Marshal(struct {
+		Action string `json:"action"`
+		fields
+	}{Action: EntrySetupPlan, fields: fields(args)})
+}
+
+// EntryStatusArgs carries arguments for entry.status.
+type EntryStatusArgs struct {
+	// An entry's reference, kind:publisher.name:version, its kind r for a reagent or t for a tincture (e.g. r:moonmoon69.airtable:0.1.0). Use the entry_ref value from search/list results. For status, omit it for a whole-athanor overview (provenance, shipped versions and superseded flags per entry).
+	Reference Field[string] `json:"reference,omitzero"`
+}
+
+// MarshalJSON supplies the operation's fixed action discriminator.
+func (args EntryStatusArgs) MarshalJSON() ([]byte, error) {
+	type fields EntryStatusArgs
+	return json.Marshal(struct {
+		Action string `json:"action"`
+		fields
+	}{Action: EntryStatus, fields: fields(args)})
+}
+
+// EntryYankArgs carries arguments for entry.yank.
+type EntryYankArgs struct {
+	// An entry's reference, kind:publisher.name:version, its kind r for a reagent or t for a tincture (e.g. r:moonmoon69.airtable:0.1.0). Use the entry_ref value from search/list results. For status, omit it for a whole-athanor overview (provenance, shipped versions and superseded flags per entry).
+	Reference string `json:"reference"`
+	// Human-readable explanation surfaced to pullers (deprecate/yank). Required for deprecate; optional for yank. Max 256 chars.
+	Reason Field[string] `json:"reason,omitzero"`
+}
+
+// MarshalJSON supplies the operation's fixed action discriminator.
+func (args EntryYankArgs) MarshalJSON() ([]byte, error) {
+	type fields EntryYankArgs
+	return json.Marshal(struct {
+		Action string `json:"action"`
+		fields
+	}{Action: EntryYank, fields: fields(args)})
+}
+
 // ExecutionCancelArgs carries arguments for execution.cancel.
 type ExecutionCancelArgs struct {
 	// Execution ID (logs/cancel actions)
@@ -1529,7 +1554,7 @@ func (args ExecutionReadResourceArgs) MarshalJSON() ([]byte, error) {
 
 // ExecutionRetryArgs carries arguments for execution.retry.
 type ExecutionRetryArgs struct {
-	// retry: the failed run to run again, one a schedule or a feed started; it runs as a new run with the same component, input and grant, answered accepted with the new run's id once it starts
+	// retry: the failed run to run again, one a schedule or a feed started; it runs as a new run with the same reagent, call and grant, answered accepted with the new run's id once it starts
 	ExecutionId string `json:"execution_id"`
 }
 
@@ -1544,17 +1569,17 @@ func (args ExecutionRetryArgs) MarshalJSON() ([]byte, error) {
 
 // ExecutionRunArgs carries arguments for execution.run.
 type ExecutionRunArgs struct {
-	// Component reference string (e.g., 'catalyst:local.claude:0.2.0')
+	// The reagent's reference (e.g. 'r:local.http:2.0.0')
 	Reference string `json:"reference"`
-	// Input data to pass to the component (run action)
-	Input Field[map[string]any] `json:"input,omitzero"`
-	// Asserted component type — must match the registry's type, which is authoritative (run action)
-	Type Field[string] `json:"type,omitzero"`
+	// The function to call, by its canonical name: the exported interface's name, '#', then the function (e.g. 'api#fetch'), or the function's name alone when the reagent exports it itself
+	Function string `json:"function"`
+	// The function's arguments, a JSON object keyed by parameter name; an optional parameter may be left out. Omitted is {}
+	Args Field[map[string]any] `json:"args,omitzero"`
 	// Optional signature verification requirements (run action)
 	Verify Field[ExecutionRunArgsVerify] `json:"verify,omitzero"`
 	// The owner profile ID or label; omitted selects the default owner profile
 	Profile Field[string] `json:"profile,omitzero"`
-	// The account the run's root or call uses, by the name it was granted under: a formula's child call asks its edge for it, and a run started outside a chain asks its profile's own calls for it. Omitted uses the default account. A name not granted is refused `connection_not_granted`.
+	// The account the run's root or call uses, by the name it was granted under: a reagent's child call asks its edge for it, and a run started outside a chain asks its profile's own calls for it. Omitted uses the default account. A name not granted is refused `connection_not_granted`.
 	Connection Field[string] `json:"connection,omitzero"`
 }
 
@@ -1568,9 +1593,9 @@ func (args ExecutionRunArgs) MarshalJSON() ([]byte, error) {
 }
 
 type ExecutionRunArgsVerify struct {
-	// The signer identity the component's row must record, exactly: a keyed signature records 'key:sha256:<hex>' of its key; a keyless one records none, so a pin on it is refused
+	// The signer identity the reagent's row must record, exactly: a keyed signature records 'key:sha256:<hex>' of its key; a keyless one records none, so a pin on it is refused
 	Identity Field[string] `json:"identity,omitzero"`
-	// The signer issuer the component's row must record, exactly: 'key' for a keyed signature; a keyless one records none, so a pin on it is refused
+	// The signer issuer the reagent's row must record, exactly: 'key' for a keyed signature; a keyless one records none, so a pin on it is refused
 	Issuer Field[string] `json:"issuer,omitzero"`
 }
 
@@ -1587,12 +1612,12 @@ func (args *ExecutionRunArgsVerify) UnmarshalJSON(data []byte) error {
 
 // ExecutionRunStreamArgs carries arguments for execution.run_stream.
 type ExecutionRunStreamArgs struct {
-	// Component reference string (e.g., 'catalyst:local.claude:0.2.0')
+	// The reagent's reference (e.g. 'r:local.http:2.0.0')
 	Reference string `json:"reference"`
-	// Input data to pass to the component (run action)
-	Input Field[map[string]any] `json:"input,omitzero"`
-	// Asserted component type — must match the registry's type, which is authoritative (run action)
-	Type Field[string] `json:"type,omitzero"`
+	// The function to call, by its canonical name: the exported interface's name, '#', then the function (e.g. 'api#fetch'), or the function's name alone when the reagent exports it itself
+	Function string `json:"function"`
+	// The function's arguments, a JSON object keyed by parameter name; an optional parameter may be left out. Omitted is {}
+	Args Field[map[string]any] `json:"args,omitzero"`
 	// Optional signature verification requirements (run action)
 	Verify Field[ExecutionRunStreamArgsVerify] `json:"verify,omitzero"`
 	// The owner profile ID or label; omitted selects the default owner profile
@@ -1609,9 +1634,9 @@ func (args ExecutionRunStreamArgs) MarshalJSON() ([]byte, error) {
 }
 
 type ExecutionRunStreamArgsVerify struct {
-	// The signer identity the component's row must record, exactly: a keyed signature records 'key:sha256:<hex>' of its key; a keyless one records none, so a pin on it is refused
+	// The signer identity the reagent's row must record, exactly: a keyed signature records 'key:sha256:<hex>' of its key; a keyless one records none, so a pin on it is refused
 	Identity Field[string] `json:"identity,omitzero"`
-	// The signer issuer the component's row must record, exactly: 'key' for a keyed signature; a keyless one records none, so a pin on it is refused
+	// The signer issuer the reagent's row must record, exactly: 'key' for a keyed signature; a keyless one records none, so a pin on it is refused
 	Issuer Field[string] `json:"issuer,omitzero"`
 }
 
@@ -1662,17 +1687,17 @@ type FeedBindArgs struct {
 	Name string `json:"name"`
 	// bind: the feed's label
 	Label string `json:"label"`
-	// bind: the catalyst, reagent or formula, versionless; its installed version is pinned
+	// bind: the reagent, versionless (e.g. 'r:local.http'); its installed version is pinned
 	Reference string `json:"reference"`
 	// bind: the profile the feed runs under; its grant must admit runs on a schedule
 	ProfileId string `json:"profile_id"`
-	// bind: the operation the feed runs, one the component's manifest declares a result shape for: the shape of the data of its 2xx {status, data} envelope
-	Operation string `json:"operation"`
-	// bind: the operation's fixed arguments, a JSON object
+	// bind: the function the feed calls, by its canonical name (e.g. 'api#forecast'), one the reagent's manifest declares a result shape for: the shape of its result
+	Function string `json:"function"`
+	// bind: the function's fixed arguments, a JSON object
 	Args any `json:"args"`
 	// bind: how often the feed runs, in minutes: 1, 2, 3, 4, 5, 6, 10, 12, 15, 20, 30, 60
 	IntervalMinutes int `json:"interval_minutes"`
-	// bind: up to 8 labelled actions a canvas may show as controls, [{name, label, kind}]: a refresh reruns the feed; a run runs its own operation and args and publishes nothing, and may name in pick the one argument of its operation, absent from its args, that a press's picked value fills
+	// bind: up to 8 labelled actions a canvas may show as controls, [{name, label, kind}]: a refresh reruns the feed; a run calls its own function with its own args and publishes nothing, and may name in pick the one argument of its function, absent from its args, that a press's picked value fills
 	Actions any `json:"actions"`
 }
 
@@ -1941,9 +1966,9 @@ func (args InvitationRevokeArgs) MarshalJSON() ([]byte, error) {
 type KeyCreateArgs struct {
 	// Human-readable name for the key
 	Name string `json:"name"`
-	// What the key may do, fixed once it is made; omitted, the first preset's: execute (Run tools), component_read (Read components), storage_read (Read files, runs and logs), component_manage (Build and publish components), storage_write (Write files), admin (Manage keys, webhooks and programs), vault_read (List OAuth clients)
+	// What the key may do, fixed once it is made; omitted, the first preset's: execute (Run tools), entry_read (Read reagents and tinctures), storage_read (Read files, runs and logs), entry_manage (Build and publish reagents and tinctures), storage_write (Write files), admin (Manage keys, webhooks and programs), vault_read (List OAuth clients)
 	Scope Field[[]string] `json:"scope,omitzero"`
-	// The only tools the key may run, each a component named without its version (c:local.my-tool) or an outside server's tool (server:tool), fixed once it is made; omitted, it runs any tool you granted
+	// The only tools the key may run, each an entry named without its version (r:local.my-tool) or an outside server's tool (server:tool), fixed once it is made; omitted, it runs any tool you granted
 	Tools Field[[]string] `json:"tools,omitzero"`
 	// List of allowed IPs/CIDRs (e.g., ['192.168.1.0/24', '10.0.0.1'])
 	IpAllowlist Field[[]string] `json:"ip_allowlist,omitzero"`
@@ -2033,7 +2058,7 @@ func (args KeyRotateArgs) MarshalJSON() ([]byte, error) {
 
 // LayoutEditArgs carries arguments for layout.edit.
 type LayoutEditArgs struct {
-	// edit: the whole layout document — {version: 3, canvases: [{id, tincture, postures: {hand|desk: {apps: [{tincture, placement: window|tile|full, order, minimised, and for a window geometry: {x, y, w, h}, for a tile side: left|right and share}]}}}]}, positions and sizes in hundredths of a percent of the viewport
+	// edit: the whole layout document — {version: 3, canvases: [{id, tincture, postures: {hand|desk: {tinctures: [{tincture, placement: window|tile|full, order, minimised, and for a window geometry: {x, y, w, h}, for a tile side: left|right and share}]}}}]}, positions and sizes in hundredths of a percent of the viewport
 	Document any `json:"document"`
 	// edit: the revision get answered; a layout published since refuses the edit
 	Revision int `json:"revision"`
@@ -2065,7 +2090,7 @@ func (args LayoutGetArgs) MarshalJSON() ([]byte, error) {
 
 // McpLogCorrelateArgs carries arguments for mcp_log.correlate.
 type McpLogCorrelateArgs struct {
-	// The ingress request. Groups a whole chain: the call an ingress received and every tool a running component reached beneath it.
+	// The ingress request. Groups a whole chain: the call an ingress received and every tool a running reagent reached beneath it.
 	RequestId string `json:"request_id"`
 }
 
@@ -2095,7 +2120,7 @@ func (args McpLogGetArgs) MarshalJSON() ([]byte, error) {
 
 // McpLogListArgs carries arguments for mcp_log.list.
 type McpLogListArgs struct {
-	// The ingress request. Groups a whole chain: the call an ingress received and every tool a running component reached beneath it.
+	// The ingress request. Groups a whole chain: the call an ingress received and every tool a running reagent reached beneath it.
 	RequestId Field[string] `json:"request_id,omitzero"`
 	// Tool name filter
 	Tool Field[string] `json:"tool,omitzero"`
@@ -2791,7 +2816,7 @@ type ProfileCommitArgsDecisions struct {
 	PublishFrom    Field[string]                                      `json:"publish_from,omitzero"`
 	NeedIds        Field[[]string]                                    `json:"need_ids,omitzero"`
 	DurableStorage Field[bool]                                        `json:"durable_storage,omitzero"`
-	// Per consent-graph component, the part of the ask granted; a missing kind or field keeps its ask, an empty set grants none
+	// Per consent-graph source, the part of the ask granted; a missing kind or field keeps its ask, an empty set grants none
 	Subset Field[map[string]ProfileCommitArgsDecisionsSubsetItem] `json:"subset,omitzero"`
 }
 
@@ -3093,7 +3118,7 @@ func (args ProfileGrantsArgs) MarshalJSON() ([]byte, error) {
 
 // ProfileListArgs carries arguments for profile.list.
 type ProfileListArgs struct {
-	// Component reference to grant (name-level or versioned)
+	// Source reference to grant (name-level or versioned)
 	Ref string `json:"ref"`
 }
 
@@ -3108,7 +3133,7 @@ func (args ProfileListArgs) MarshalJSON() ([]byte, error) {
 
 // ProfilePlanArgs carries arguments for profile.plan.
 type ProfilePlanArgs struct {
-	// Component reference to grant (name-level or versioned)
+	// Source reference to grant (name-level or versioned)
 	Ref  string        `json:"ref"`
 	Kind Field[string] `json:"kind,omitzero"`
 	// Profile label (default 'default')
@@ -3153,7 +3178,7 @@ type ProfilePreviewArgsDecisions struct {
 	PublishFrom    Field[string]                                       `json:"publish_from,omitzero"`
 	NeedIds        Field[[]string]                                     `json:"need_ids,omitzero"`
 	DurableStorage Field[bool]                                         `json:"durable_storage,omitzero"`
-	// Per consent-graph component, the part of the ask granted; a missing kind or field keeps its ask, an empty set grants none
+	// Per consent-graph source, the part of the ask granted; a missing kind or field keeps its ask, an empty set grants none
 	Subset Field[map[string]ProfilePreviewArgsDecisionsSubsetItem] `json:"subset,omitzero"`
 }
 
@@ -3422,9 +3447,9 @@ func (args QuestionAnswerArgs) MarshalJSON() ([]byte, error) {
 
 // QuestionAnswersArgs carries arguments for question.answers.
 type QuestionAnswersArgs struct {
-	// The component's publisher
+	// The reagent's publisher
 	Publisher string `json:"publisher"`
-	// The component's name
+	// The reagent's name
 	Name string `json:"name"`
 }
 
@@ -3469,11 +3494,11 @@ func (args QuestionPendingArgs) MarshalJSON() ([]byte, error) {
 
 // QuestionSetArgs carries arguments for question.set.
 type QuestionSetArgs struct {
-	// The component's publisher
+	// The reagent's publisher
 	Publisher string `json:"publisher"`
-	// The component's name
+	// The reagent's name
 	Name string `json:"name"`
-	// set: the action, as the component's manifest names it under asks
+	// set: the action, as the reagent's manifest names it under asks
 	ActionName string `json:"action_name"`
 	// set: the digest of the action's name and title as you were shown them (64 lowercase hexadecimal characters)
 	DeclarationDigest string `json:"declaration_digest"`
@@ -3549,7 +3574,7 @@ func (args RecordPayloadArgs) MarshalJSON() ([]byte, error) {
 type RegistryAppealArgs struct {
 	// Appeal action_type (for appeal action)
 	ActionType string `json:"action_type"`
-	// Appeal action_ref — the component's id, or your identifier for a ban (for appeal action)
+	// Appeal action_ref — the entry's id, or your identifier for a ban (for appeal action)
 	ActionRef string `json:"action_ref"`
 	// Appeal argument, ≤4000 bytes (for appeal action)
 	Argument string `json:"argument"`
@@ -3719,10 +3744,10 @@ type RegistryReportArgs struct {
 	Category string `json:"category"`
 	// Report details (for report action; max 4096 chars)
 	Details string `json:"details"`
-	// Namespace being reported (for report action; required if no target_component_ref)
+	// Namespace being reported (for report action; required if no target_entry_ref)
 	TargetNamespace Field[string] `json:"target_namespace,omitzero"`
-	// Component reference being reported (for report action; required if no target_namespace)
-	TargetComponentRef Field[string] `json:"target_component_ref,omitzero"`
+	// The reported entry's reference, r: a reagent or t: a tincture (for report action; required if no target_namespace)
+	TargetEntryRef Field[string] `json:"target_entry_ref,omitzero"`
 	// Whether the person ticked the report sheet's three acknowledgements; a dmca report is refused without it, and no other category carries it
 	AttestationsSigned Field[bool] `json:"attestations_signed,omitzero"`
 }
@@ -3952,11 +3977,11 @@ type ScheduleCreateArgs struct {
 	CronExpression Field[string] `json:"cron_expression,omitzero"`
 	// Instead of cron_expression, the one time it fires, ISO 8601 with its offset, e.g. '2026-11-26T09:00:00+01:00' (create/update): at least a minute and at most a year ahead, rounded up to the minute. It fires once, however late, and is then removed.
 	At Field[string] `json:"at,omitzero"`
-	// Component reference string, or agent:local.aqua for a line for Aqua (create/update)
+	// The reagent's reference (e.g. 'r:local.http'), or agent:local.aqua for a line for Aqua (create/update)
 	Reference string `json:"reference"`
-	// Profile the schedule fires under; its consent authorizes the binding (create, required for a component, refused for a line for Aqua; update). re_resolve re-authorizes the schedule's existing profile and ignores this argument.
+	// Profile the schedule fires under; its consent authorizes the binding (create, required for a reagent, refused for a line for Aqua; update). re_resolve re-authorizes the schedule's existing profile and ignores this argument.
 	ProfileId Field[string] `json:"profile_id,omitzero"`
-	// Input data to pass to the component, or {"line": text} for a line for Aqua (reference agent:local.aqua) (create/update)
+	// For a reagent, the call each fire runs: {"function": name, "args": {…}}, the function by its canonical name (e.g. 'api#fetch') and its arguments; for a line for Aqua (reference agent:local.aqua), {"line": text} (create/update)
 	Input Field[map[string]any] `json:"input,omitzero"`
 	// Optional metadata (create/update). `keep_outcome: true` files every completed run's output as a note in the schedule's athanor, named by `note_name` or, when unset, by the schedule's id; each run replaces the note before it.
 	Metadata Field[map[string]any] `json:"metadata,omitzero"`
@@ -4079,11 +4104,11 @@ type ScheduleUpdateArgs struct {
 	CronExpression Field[string] `json:"cron_expression,omitzero"`
 	// Instead of cron_expression, the one time it fires, ISO 8601 with its offset, e.g. '2026-11-26T09:00:00+01:00' (create/update): at least a minute and at most a year ahead, rounded up to the minute. It fires once, however late, and is then removed.
 	At Field[string] `json:"at,omitzero"`
-	// Component reference to run under the schedule profile
+	// The reagent's reference to run under the schedule's profile, or agent:local.aqua for a line for Aqua
 	Reference Field[string] `json:"reference,omitzero"`
 	// Profile the schedule fires under; its consent authorizes the binding (create, required; update). re_resolve re-authorizes the schedule's existing profile and ignores this argument.
 	ProfileId Field[string] `json:"profile_id,omitzero"`
-	// Input data to pass to the component, or {"line": text} for a line for Aqua (reference agent:local.aqua) (create/update)
+	// For a reagent, the call each fire runs: {"function": name, "args": {…}}, the function by its canonical name (e.g. 'api#fetch') and its arguments; for a line for Aqua (reference agent:local.aqua), {"line": text} (create/update)
 	Input Field[*map[string]any] `json:"input,omitzero"`
 	// Optional metadata (create/update). `keep_outcome: true` files every completed run's output as a note in the schedule's athanor, named by `note_name` or, when unset, by the schedule's id; each run replaces the note before it.
 	Metadata Field[*map[string]any] `json:"metadata,omitzero"`
@@ -5006,10 +5031,12 @@ type TinctureInvokeProtectedArgs struct {
 	Publisher string `json:"publisher"`
 	// The tincture's name
 	TinctureName string `json:"tincture_name"`
-	// The dependency to invoke, as the tincture's manifest declares it
+	// The reagent to invoke, as the tincture's manifest declares it
 	Reference string `json:"reference"`
-	// The input to pass to the dependency
-	Input map[string]any `json:"input"`
+	// The reagent's function to call, by its canonical name (e.g. 'api#forecast')
+	Function string `json:"function"`
+	// The function's arguments, a JSON object keyed by parameter name; an optional parameter may be left out
+	Args map[string]any `json:"args"`
 }
 
 // MarshalJSON supplies the operation's fixed action discriminator.
@@ -5029,10 +5056,12 @@ type TinctureInvokePublicArgs struct {
 	Publisher string `json:"publisher"`
 	// The tincture's name
 	TinctureName string `json:"tincture_name"`
-	// The dependency to invoke, as the tincture's manifest declares it
+	// The reagent to invoke, as the tincture's manifest declares it
 	Reference string `json:"reference"`
-	// The input to pass to the dependency
-	Input map[string]any `json:"input"`
+	// The reagent's function to call, by its canonical name (e.g. 'api#forecast')
+	Function string `json:"function"`
+	// The function's arguments, a JSON object keyed by parameter name; an optional parameter may be left out
+	Args map[string]any `json:"args"`
 }
 
 // MarshalJSON supplies the operation's fixed action discriminator.
@@ -5063,8 +5092,8 @@ func (args TinctureVisibilityGetArgs) MarshalJSON() ([]byte, error) {
 
 // ToolsListArgs carries arguments for tools.list.
 type ToolsListArgs struct {
-	// For list: preview available tools as seen by this component (e.g. 'formula:local.my-agent:0.1.0'). A component whose manifest declares caps.tools sees its in-chain plane; any other sees the full list.
-	ComponentRef Field[string] `json:"component_ref,omitzero"`
+	// For list: preview available tools as seen by this reagent (e.g. 'r:local.my-agent:0.1.0'). A reagent whose manifest declares caps.tools sees its in-chain plane; any other sees the full list.
+	EntryRef Field[string] `json:"entry_ref,omitzero"`
 }
 
 // MarshalJSON supplies the operation's fixed action discriminator.
@@ -5090,7 +5119,7 @@ type VaultAuthorizeArgs struct {
 	OauthEndpoints Field[VaultAuthorizeArgsOauthEndpoints] `json:"oauth_endpoints,omitzero"`
 	// A new entry's destination, where its token may go — required for a new entry
 	Destination Field[VaultAuthorizeArgsDestination] `json:"destination,omitzero"`
-	// A new entry's disclosure: true lets a component be dispensed its token; otherwise it is never handed to a component
+	// A new entry's disclosure: true lets a reagent be dispensed its token; otherwise it is never handed to a reagent
 	Disclose Field[bool] `json:"disclose,omitzero"`
 }
 
@@ -5161,7 +5190,7 @@ type VaultCreateArgs struct {
 	OauthEndpoints Field[VaultCreateArgsOauthEndpoints] `json:"oauth_endpoints,omitzero"`
 	// Binding field: where the material may go — required, never defaulted
 	Destination Field[VaultCreateArgsDestination] `json:"destination,omitzero"`
-	// Binding field: true lets a component read the fields; otherwise they are never handed to a component
+	// Binding field: true lets a reagent read the fields; otherwise they are never handed to a reagent
 	Disclose Field[bool] `json:"disclose,omitzero"`
 }
 
@@ -5253,7 +5282,7 @@ type VaultRebindArgs struct {
 	FieldNames Field[[]string] `json:"field_names,omitzero"`
 	// Binding field: where the material may go
 	Destination Field[VaultRebindArgsDestination] `json:"destination,omitzero"`
-	// Binding field: true lets a component read the fields; false makes the entry attach-only
+	// Binding field: true lets a reagent read the fields; false makes the entry attach-only
 	Disclose Field[bool] `json:"disclose,omitzero"`
 }
 
@@ -5375,17 +5404,19 @@ func (args VaultStatusArgs) MarshalJSON() ([]byte, error) {
 type WebhookCreateArgs struct {
 	// Human-readable name for the webhook (unique per tenant)
 	Name string `json:"name"`
-	// Component reference to invoke on inbound delivery (e.g. 'f:local.handle-github-push')
+	// The reagent a delivery calls, by its reference (e.g. 'r:alice.handle-github-push' or 'r:alice.handle-github-push:1.0.0')
 	TargetRef string `json:"target_ref"`
+	// The reagent's function a delivery calls, by its name (e.g. 'api#on-push'). A function with a parameter named webhook receives the delivery there: its headers, body and metadata.
+	Function string `json:"function"`
 	// Profile the webhook fires under (required on create). Deliveries run with this profile's consented authority; binding takes the consent authorization class, so an interactive session or a paired device is needed: no operation gives an API key the consent capability.
 	ProfileId string `json:"profile_id"`
-	// JSON object merged into the invocation envelope. The reserved key '_webhook' is set by the controller and must not be present here. Max 16 KB.
-	InputTemplate Field[map[string]any] `json:"input_template,omitzero"`
+	// The function's arguments by parameter name, as a JSON object, passed on every delivery. It never names webhook, the parameter the delivery fills. Max 16 KB.
+	ArgsTemplate Field[map[string]any] `json:"args_template,omitzero"`
 	// HTTP header carrying the HMAC signature (default 'x-cyfr-signature'). Use 'x-hub-signature-256' for GitHub, 'stripe-signature' for Stripe, etc.
 	SignatureHeader Field[string] `json:"signature_header,omitzero"`
 	// HTTP header carrying a unix-seconds timestamp for replay protection. When set, HMAC payload becomes '<ts>.<raw_body>' (Stripe-style) and requests outside ±5 min are rejected. Without it (and without idempotency_key_header) a captured delivery replays indefinitely — a signature stays valid forever — so create refuses unless you pass replay_protection: 'none'. Set it to whatever the sender emits ('stripe-signature' carries its own; GitHub has no timestamp header). Empty string clears the field.
 	TimestampHeader Field[string] `json:"timestamp_header,omitzero"`
-	// HTTP header carrying a unique event id (e.g. 'x-github-delivery' for GitHub, the Stripe event id for Stripe). When set, repeat deliveries with the same id short-circuit to a 200 with status 'duplicate' for as long as the delivery record is retained (the retention scheduler's cadence; unbounded when retention is off), and deliveries MISSING the header are refused with 400. Left unset, a sender's own retries each run the bound component again. Empty string clears the field.
+	// HTTP header carrying a unique event id (e.g. 'x-github-delivery' for GitHub, the Stripe event id for Stripe). When set, repeat deliveries with the same id short-circuit to a 200 with status 'duplicate' for as long as the delivery record is retained (the retention scheduler's cadence; unbounded when retention is off), and deliveries MISSING the header are refused with 400. Left unset, a sender's own retries each run the bound reagent again. Empty string clears the field.
 	IdempotencyKeyHeader Field[string] `json:"idempotency_key_header,omitzero"`
 	// Required on create when NEITHER timestamp_header NOR idempotency_key_header is set, and on any update that would clear the last one: pass 'none' to state that this webhook accepts replayed deliveries. There is no default — the decision has to be made rather than fallen into.
 	ReplayProtection Field[string] `json:"replay_protection,omitzero"`
@@ -5481,17 +5512,19 @@ func (args WebhookRotateArgs) MarshalJSON() ([]byte, error) {
 type WebhookUpdateArgs struct {
 	// Human-readable name for the webhook (unique per tenant)
 	Name string `json:"name"`
-	// Component reference to invoke on inbound delivery (e.g. 'f:local.handle-github-push')
+	// The reagent a delivery calls, by its reference (e.g. 'r:alice.handle-github-push' or 'r:alice.handle-github-push:1.0.0')
 	TargetRef Field[string] `json:"target_ref,omitzero"`
+	// The reagent's function a delivery calls, by its name (e.g. 'api#on-push'). A function with a parameter named webhook receives the delivery there: its headers, body and metadata.
+	Function Field[string] `json:"function,omitzero"`
 	// Profile the webhook fires under (required on create). Deliveries run with this profile's consented authority; binding takes the consent authorization class, so an interactive session or a paired device is needed: no operation gives an API key the consent capability.
 	ProfileId Field[string] `json:"profile_id,omitzero"`
-	// JSON object merged into the invocation envelope. The reserved key '_webhook' is set by the controller and must not be present here. Max 16 KB.
-	InputTemplate Field[map[string]any] `json:"input_template,omitzero"`
+	// The function's arguments by parameter name, as a JSON object, passed on every delivery. It never names webhook, the parameter the delivery fills. Max 16 KB.
+	ArgsTemplate Field[map[string]any] `json:"args_template,omitzero"`
 	// HTTP header carrying the HMAC signature (default 'x-cyfr-signature'). Use 'x-hub-signature-256' for GitHub, 'stripe-signature' for Stripe, etc.
 	SignatureHeader Field[string] `json:"signature_header,omitzero"`
 	// HTTP header carrying a unix-seconds timestamp for replay protection. When set, HMAC payload becomes '<ts>.<raw_body>' (Stripe-style) and requests outside ±5 min are rejected. Without it (and without idempotency_key_header) a captured delivery replays indefinitely — a signature stays valid forever — so create refuses unless you pass replay_protection: 'none'. Set it to whatever the sender emits ('stripe-signature' carries its own; GitHub has no timestamp header). Empty string clears the field.
 	TimestampHeader Field[string] `json:"timestamp_header,omitzero"`
-	// HTTP header carrying a unique event id (e.g. 'x-github-delivery' for GitHub, the Stripe event id for Stripe). When set, repeat deliveries with the same id short-circuit to a 200 with status 'duplicate' for as long as the delivery record is retained (the retention scheduler's cadence; unbounded when retention is off), and deliveries MISSING the header are refused with 400. Left unset, a sender's own retries each run the bound component again. Empty string clears the field.
+	// HTTP header carrying a unique event id (e.g. 'x-github-delivery' for GitHub, the Stripe event id for Stripe). When set, repeat deliveries with the same id short-circuit to a 200 with status 'duplicate' for as long as the delivery record is retained (the retention scheduler's cadence; unbounded when retention is off), and deliveries MISSING the header are refused with 400. Left unset, a sender's own retries each run the bound reagent again. Empty string clears the field.
 	IdempotencyKeyHeader Field[string] `json:"idempotency_key_header,omitzero"`
 	// Required on create when NEITHER timestamp_header NOR idempotency_key_header is set, and on any update that would clear the last one: pass 'none' to state that this webhook accepts replayed deliveries. There is no default — the decision has to be made rather than fallen into.
 	ReplayProtection Field[string] `json:"replay_protection,omitzero"`

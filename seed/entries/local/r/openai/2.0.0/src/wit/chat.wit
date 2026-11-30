@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-/// A conversation with a language model: the interface CYFR's two shipped
+/// An exchange with a language model: the interface CYFR's two shipped
 /// model reagents, openai and openrouter, export. It is theirs, not
 /// CYFR's: CYFR's assistant calls it by its qualified names, as any caller
 /// would. A later model reagent copies this file to speak it too.
