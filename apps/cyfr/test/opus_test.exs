@@ -53,7 +53,7 @@ defmodule OpusTest do
   end
 
   defp run(ctx) do
-    Opus.run_child(AuthorityFixtures.root!(), "reagent:local.off-graph:1.0.0", nil, %{}, ctx: ctx)
+    Opus.run_child(AuthorityFixtures.root!(), "r:local.off-graph:1.0.0", nil, %{}, ctx: ctx)
   end
 
   test "with no worker service configured, execution is unavailable and a run is refused", %{
@@ -72,7 +72,7 @@ defmodule OpusTest do
     Application.put_env(:cyfr, :locus_runtime_workers, [])
 
     assert {:error, :execution_unavailable} =
-             Opus.run_root(ctx, :default, "reagent:local.off-graph:1.0.0", %{}, [])
+             Opus.run_root(ctx, :default, "r:local.off-graph:1.0.0", %{}, [])
 
     assert Arca.Repo.all(Arca.Schemas.Execution) == []
     assert Arca.Repo.all(Arca.Schemas.PolicyLog) == []
@@ -95,7 +95,7 @@ defmodule OpusTest do
     narrowed = key_ctx.("one-tool", %{tools: ["r:local.named"]})
     open = key_ctx.("any-tool", %{})
 
-    for ref <- ["reagent:local.off-graph:1.0.0", "catalyst:local.named:1.0.0", "not a ref"] do
+    for ref <- ["r:local.off-graph:1.0.0", "t:local.named:1.0.0", "not a ref"] do
       assert {:error, :key_tool_not_named} = Opus.run_root(narrowed, :default, ref, %{}, [])
       assert {:error, :key_tool_not_named} = Opus.start_root(narrowed, :default, ref, %{}, [])
     end
@@ -103,10 +103,10 @@ defmodule OpusTest do
     # The named tool at any version, and any tool under a key with no
     # tools or under no key, passes the key and meets the next question.
     for {run_ctx, ref} <- [
-          {narrowed, "reagent:local.named:1.0.0"},
-          {narrowed, "reagent:local.named:2.1.0"},
-          {open, "reagent:local.off-graph:1.0.0"},
-          {issuer, "reagent:local.off-graph:1.0.0"}
+          {narrowed, "r:local.named:1.0.0"},
+          {narrowed, "r:local.named:2.1.0"},
+          {open, "r:local.off-graph:1.0.0"},
+          {issuer, "r:local.off-graph:1.0.0"}
         ] do
       assert {:error, :execution_unavailable} = Opus.run_root(run_ctx, :default, ref, %{}, [])
     end
@@ -132,7 +132,7 @@ defmodule OpusTest do
     :ok = Sanctum.ApiKey.revoke(issuer, "gone")
 
     assert {:error, :invalid_api_key} =
-             Opus.run_root(key_ctx, :default, "reagent:local.named:1.0.0", %{}, [])
+             Opus.run_root(key_ctx, :default, "r:local.named:1.0.0", %{}, [])
   end
 
   test "a configured worker service that does not answer leaves execution unavailable", %{
@@ -141,14 +141,14 @@ defmodule OpusTest do
     Application.put_env(
       :cyfr,
       :locus_runtime_workers,
-      ScriptedWorker.workers("reagent:local.ta", [])
+      ScriptedWorker.workers("r:local.ta", [])
     )
 
     assert [
              %{
                id: "wrk_scripted",
                url: "http://127.0.0.1:" <> _,
-               components: ["reagent:local.ta"]
+               components: ["r:local.ta"]
              }
            ] =
              Application.get_env(:cyfr, :locus_runtime_workers)
@@ -161,18 +161,18 @@ defmodule OpusTest do
     Application.put_env(
       :cyfr,
       :locus_runtime_workers,
-      ScriptedWorker.workers("reagent:local.ta", [])
+      ScriptedWorker.workers("r:local.ta", [])
     )
 
-    start_supervised!({ScriptedWorker, ref: "reagent:local.ta", script: []})
+    start_supervised!({ScriptedWorker, ref: "r:local.ta", script: []})
 
     assert Opus.available?()
 
     assert {:ok, %{service: "wrk_scripted", boot: boot, endpoint: endpoint}} =
-             Dispatch.worker("reagent:local.ta")
+             Dispatch.worker("r:local.ta")
 
     assert {:ok, %{boot: ^boot}} = ScriptedWorker.status()
-    assert endpoint == %{ScriptedWorker.endpoint() | components: ["reagent:local.ta"]}
+    assert endpoint == %{ScriptedWorker.endpoint() | components: ["r:local.ta"]}
   end
 
   test "a worker service that answers as another service is skipped" do
@@ -185,16 +185,16 @@ defmodule OpusTest do
     refute Opus.available?()
     assert {:error, :execution_unavailable} = Dispatch.worker()
 
-    start_supervised!({ScriptedWorker, ref: "reagent:local.ta", script: []})
+    start_supervised!({ScriptedWorker, ref: "r:local.ta", script: []})
 
     Application.put_env(:cyfr, :locus_runtime_workers, [
-      imposter | ScriptedWorker.workers("reagent:local.ta", [])
+      imposter | ScriptedWorker.workers("r:local.ta", [])
     ])
 
     assert {:ok, %{service: "wrk_scripted", endpoint: %{id: "wrk_scripted"}}} =
-             Dispatch.worker("reagent:local.ta")
+             Dispatch.worker("r:local.ta")
 
-    assert {:error, :execution_unavailable} = Dispatch.worker("reagent:local.other")
+    assert {:error, :execution_unavailable} = Dispatch.worker("r:local.other")
   end
 
   test "the test boot's worker services are endpoints, and the runtime holds the key CYFR derives for its id",
