@@ -118,7 +118,7 @@ handoff	runner-launch	1	1800	test	apps/locus/runner/**,rust-toolchain.toml,wit/*
 # and rustc with the wasm32-wasip2 target are (rustup's own PATH first),
 # each skipped by name elsewhere. test.yml's test job runs them on one
 # shard, where neither may skip.
-handoff	builds-launch	1	900	-	apps/locus/keeper/internal/builds/**,wit/**,apps/prima/lib/prima/cargo_toml.ex	cd apps/locus/keeper && env PATH="${CARGO_HOME:-$HOME/.cargo}/bin:$PATH" go vet -tags directlaunch ./internal/builds/... && env PATH="${CARGO_HOME:-$HOME/.cargo}/bin:$PATH" go test -tags directlaunch -count=1 ./internal/builds/...
+handoff	builds-launch	1	900	-	apps/locus/keeper/internal/builds/**,apps/locus/keeper/internal/listener/**,apps/locus/keeper/internal/count/**,wit/**,apps/prima/lib/prima/cargo_toml.ex	cd apps/locus/keeper && env PATH="${CARGO_HOME:-$HOME/.cargo}/bin:$PATH" go vet -tags directlaunch ./internal/builds/... && env PATH="${CARGO_HOME:-$HOME/.cargo}/bin:$PATH" go test -tags directlaunch -count=1 ./internal/builds/...
 # Locus compiled and tested from its declared apps alone, as the pull
 # request's island job does.
 handoff	locus-alone	1	900	-	named	env TMPDIR="$STAGE_LOGDIR" scripts/locus-island.sh
