@@ -1,13 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-// Package ref parses and validates CLI component references.
-// Types are catalyst, reagent, formula and tincture, with shorthands c, r, f and t.
-// Prima.ComponentRef performs full server validation.
+// Package ref parses and validates the CLI's entry references,
+// kind:namespace.name[:version]. The kind is one letter and its only
+// spelling: r for a reagent, t for a tincture. s: is reserved for scrolls
+// and refused until scrolls are entries. Prima.ComponentRef is the
+// grammar; tests/fixtures/component_refs.json binds the two.
 //
-// ParseRef splits the type at the first colon, version at the last colon,
-// and namespace/name at the last dot. Validate rejects @ anywhere in a ref;
-// personal namespaces are bare slugs and publisher namespaces may contain dots.
+// ParseRef splits the kind at the first colon, the version at the last
+// colon, and namespace from name at the last dot. Validate rejects @
+// anywhere in a ref; personal namespaces are bare slugs and publisher
+// namespaces may contain dots.
 package ref
 
 import (
@@ -17,20 +20,15 @@ import (
 	"strings"
 )
 
-// validTypes is the set of recognized component types.
-var validTypes = map[string]bool{
-	"catalyst": true,
-	"reagent":  true,
-	"formula":  true,
-	"tincture": true,
+// kindWords are the entry kinds, by letter, with the word a person reads.
+var kindWords = map[string]string{
+	"r": "reagent",
+	"t": "tincture",
 }
 
-// typeShorthands maps single-char shorthands to full type names.
-var typeShorthands = map[string]string{
-	"c": "catalyst",
-	"r": "reagent",
-	"f": "formula",
-	"t": "tincture",
+// KindWord is the word for an entry kind's letter, "" for no kind.
+func KindWord(kind string) string {
+	return kindWords[kind]
 }
 
 // personalSlugRegex matches GitHub-style bare slugs (personal + reserved).
@@ -48,7 +46,7 @@ const (
 	nameMaxLen          = 64
 )
 
-// nameRegex matches component names (1–64 chars lowercase alphanumerics with
+// nameRegex matches entry names (1–64 chars lowercase alphanumerics with
 // hyphens, no leading/trailing hyphen).
 var nameRegex = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,62}[a-z0-9])?$`)
 var singleCharNameRegex = regexp.MustCompile(`^[a-z0-9]$`)
@@ -58,41 +56,22 @@ var singleCharNameRegex = regexp.MustCompile(`^[a-z0-9]$`)
 // @version_regex — the cross-language drift test pins the spelling.
 var versionRegex = regexp.MustCompile(`^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-(0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*)(\.(0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*))*)?(\+[0-9a-zA-Z-]+(\.[0-9a-zA-Z-]+)*)?$`)
 
-// IsTypePrefix returns true if s is a known type name or shorthand.
-func IsTypePrefix(s string) bool {
-	if validTypes[s] {
-		return true
-	}
-	_, ok := typeShorthands[s]
-	return ok
-}
-
-// ExpandType expands a type shorthand to its full name.
-// If s is already a full type name or unknown, it is returned as-is.
-func ExpandType(s string) string {
-	if full, ok := typeShorthands[s]; ok {
-		return full
-	}
-	return s
-}
-
-// ParsedRef holds the decomposed parts of a component reference string.
+// ParsedRef holds the decomposed parts of a reference.
 type ParsedRef struct {
-	Type       string
+	Kind       string
 	Namespace  string
 	Name       string
 	Version    string
 	HasVersion bool
 }
 
-// ParseRef splits a component reference string into its constituent parts.
-// It recognises typed refs (c:local.name:1.0.0) and canonical refs
-// (local.name:1.0.0) and bare names. HasVersion is false when the input
-// contained no version segment.
+// ParseRef splits a reference into its parts: r:local.name:1.0.0,
+// t:stripe.com.widget. HasVersion is false when the input contained no
+// version segment.
 //
 // ParseRef does NOT validate — it's a pure shape extractor. For strict
-// validation (reject '@', enforce three-shape namespace rules, check semver)
-// call [Validate] on the result.
+// validation (a kind, reject '@', enforce the namespace shapes, check
+// semver) call [Validate] on the result.
 func ParseRef(s string) ParsedRef {
 	s = strings.TrimSpace(s)
 	if s == "" {
@@ -101,16 +80,11 @@ func ParseRef(s string) ParsedRef {
 
 	var p ParsedRef
 
-	// Detect type prefix: the segment before the FIRST colon must not
-	// contain a dot and must be a recognised type/shorthand. First-colon
-	// here is intentional — the type prefix is always the leading short
-	// token (e.g. "c:" or "catalyst:").
-	if idx := strings.Index(s, ":"); idx >= 0 {
-		first := s[:idx]
-		if !strings.Contains(first, ".") && IsTypePrefix(first) {
-			p.Type = first
-			s = s[idx+1:]
-		}
+	// The kind is the segment before the FIRST colon, unless it holds a
+	// dot: then the reference has no kind, and the colon is the version's.
+	if idx := strings.Index(s, ":"); idx >= 0 && !strings.Contains(s[:idx], ".") {
+		p.Kind = s[:idx]
+		s = s[idx+1:]
 	}
 
 	// Remainder is "namespace.name[:version]" or "name[:version]".
@@ -145,17 +119,21 @@ func ParseRef(s string) ParsedRef {
 // failure short-circuits the rest of the checks.
 //
 // Validation covers:
+//   - The kind is r or t (s: is reserved for scrolls).
+//   - A namespace and a name, each in its shape.
 //   - No '@' anywhere in namespace, name, or version.
-//   - Namespace matches one of the three shapes (personal/publisher/reserved).
-//   - Name is 1–64 lowercase alphanumerics with hyphens (no leading/trailing).
-//   - Version (when present) is valid semver.
-//
-// A missing Type is NOT a validation error — many CLI code paths accept
-// typeless refs and infer the type elsewhere. Callers that require a type
-// check whether ParsedRef.Type is empty separately.
+//   - Version (when present) is valid semver; leaving it out names every
+//     version.
 func Validate(p ParsedRef) error {
-	if p.Name == "" {
-		return fmt.Errorf("invalid ref: name is required")
+	switch {
+	case p.Kind == "":
+		return fmt.Errorf("a reference begins with its kind: r: for a reagent, t: for a tincture (r:%s)", p.rest())
+	case p.Kind == "s":
+		return fmt.Errorf("s: is reserved for scrolls, which are not entries yet")
+	case kindWords[p.Kind] == "":
+		return fmt.Errorf("%s is not a kind: a reference begins with r: for a reagent or t: for a tincture (r:%s)", p.Kind, p.rest())
+	case p.Namespace == "" || p.Name == "":
+		return fmt.Errorf("a reference is kind:namespace.name[:version] (e.g. r:local.my-tool:1.0.0 or t:stripe.com.widget)")
 	}
 
 	// Reject @ in every segment; personal namespaces are bare slugs.
@@ -167,10 +145,8 @@ func Validate(p ParsedRef) error {
 		}
 	}
 
-	if p.Namespace != "" {
-		if err := ValidateNamespace(p.Namespace); err != nil {
-			return err
-		}
+	if err := ValidateNamespace(p.Namespace); err != nil {
+		return err
 	}
 
 	if err := validateName(p.Name); err != nil {
@@ -178,6 +154,9 @@ func Validate(p ParsedRef) error {
 	}
 
 	if p.HasVersion {
+		if p.Version == "latest" {
+			return fmt.Errorf("'latest' is not a version: leave the version out instead (e.g. r:local.my-tool)")
+		}
 		if !versionRegex.MatchString(p.Version) {
 			return fmt.Errorf("invalid version %q: must be semver (e.g. 1.2.3, 1.2.3-rc.1, 1.2.3+build)",
 				p.Version)
@@ -389,24 +368,19 @@ func comparePreIdent(a, b string) int {
 	}
 }
 
-// WithVersion returns the ref string rebuilt with the given version.
-// When the namespace is empty (bare name like "claude"), it defaults to "local",
-// and a shorthand type expands so the output matches canonical server format
-// (e.g. "catalyst:local.claude:0.1.0").
+// rest is the reference after its kind, as a person typed it.
+func (p ParsedRef) rest() string {
+	s := p.Name
+	if p.Namespace != "" {
+		s = p.Namespace + "." + s
+	}
+	if p.HasVersion {
+		s += ":" + p.Version
+	}
+	return s
+}
+
+// WithVersion is the reference pinned to version v.
 func (p ParsedRef) WithVersion(v string) string {
-	var b strings.Builder
-	if p.Type != "" {
-		b.WriteString(ExpandType(p.Type))
-		b.WriteByte(':')
-	}
-	ns := p.Namespace
-	if ns == "" {
-		ns = "local"
-	}
-	b.WriteString(ns)
-	b.WriteByte('.')
-	b.WriteString(p.Name)
-	b.WriteByte(':')
-	b.WriteString(v)
-	return b.String()
+	return p.Kind + ":" + p.Namespace + "." + p.Name + ":" + v
 }

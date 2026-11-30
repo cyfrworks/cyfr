@@ -4,6 +4,7 @@
 package cmd
 
 import (
+	"encoding/json"
 	"fmt"
 	"github.com/cyfr/codex/internal/ops"
 	"os"
@@ -23,35 +24,32 @@ func init() {
 
 var buildCmd = &cobra.Command{
 	Use:     "build",
-	Short:   "Build components",
-	GroupID: "component",
-	Long:    "Compile, validate, and manage component builds.",
+	Short:   "Build reagents and tinctures",
+	GroupID: "entries",
+	Long:    "Compile reagents and tinctures, validate a WebAssembly binary, and list the build toolchains.",
 }
 
 var buildCompileCmd = &cobra.Command{
-	Use:   "compile [type] <reference>",
-	Short: "Compile a component by reference",
-	Long: `Compile a scaffolded component's source code, save the output,
-and auto-register it. The component must already exist (use 'cyfr new' to scaffold).
+	Use:   "compile <reference>",
+	Short: "Compile a reagent or tincture",
+	Long: `Compile a scaffolded reagent's or tincture's source, save the output,
+and register it. It must already exist (use 'cyfr new' to scaffold).
 
-WASM types (catalyst, reagent, formula) compile Rust to WASM with plain Cargo.
-Tinctures with a React scaffold compile via npm + Vite to static HTML/JS/CSS.
+A reagent compiles Rust to WebAssembly with plain Cargo, into reagent.wasm
+and its WIT. A tincture with a Vite or React scaffold compiles via npm + Vite
+to static HTML/JS/CSS.
 
-A Rust component's first build resolves its crates and keeps the Cargo.lock
-it wrote; every later build is locked to it, so a dependency the lock does
-not cover is refused. After changing dependencies, compile with --resolve to
-resolve afresh and keep the new lock.
-
-The type can be given as a prefix (c:, r:, f:, t:) or as a separate first argument.`,
-	Example: `  cyfr build compile catalyst:local.my-api:0.1.0
-  cyfr build compile c local.my-api:0.1.0
+A reagent's first build resolves its crates and keeps the Cargo.lock it
+wrote; every later build is locked to it, so a dependency the lock does not
+cover is refused. After changing dependencies, compile with --resolve to
+resolve afresh and keep the new lock.`,
+	Example: `  cyfr build compile r:local.my-api:0.1.0
   cyfr build compile t:local.my-dashboard:0.1.0
-  cyfr build compile --resolve c:local.my-api:0.1.0`,
-	Args: cobra.RangeArgs(1, 2),
+  cyfr build compile --resolve r:local.my-api:0.1.0`,
+	Args: cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		client := newClient()
-		args = joinTypeShorthand(args)
-		normalized, err := resolveComponentRef(cmd.Context(), client, args[0])
+		normalized, err := resolveRef(cmd.Context(), client, args[0])
 		if err != nil {
 			return err
 		}
@@ -81,8 +79,8 @@ The type can be given as a prefix (c:, r:, f:, t:) or as a separate first argume
 		fmt.Printf("Status: %s\n", status)
 		fmt.Printf("Reference: %s\n", normalized)
 		fmt.Printf("Digest: %s\n", digest)
-		if s, ok := size.(float64); ok {
-			fmt.Printf("Size: %.0f bytes\n", s)
+		if s, ok := size.(json.Number); ok {
+			fmt.Printf("Size: %s bytes\n", s)
 		}
 		if note := registrationNote(strVal(result, "registration"), normalized); note != "" {
 			fmt.Println(note)
@@ -148,7 +146,7 @@ var buildValidateCmd = &cobra.Command{
 }
 
 // registrationNote is the line a compile prints while the server still
-// registers what it built, naming the command that shows the component
+// registers what it built, naming the command that shows the entry
 // once it is registered; none once registration is done.
 func registrationNote(registration, ref string) string {
 	if registration == "" || registration == "done" {

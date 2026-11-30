@@ -4,15 +4,17 @@
 package cmd
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
 )
 
-func TestParseInputTemplate_Inline(t *testing.T) {
-	got, err := parseInputTemplate(`{"channel":"alerts"}`, "")
+func TestParseArgsTemplate_Inline(t *testing.T) {
+	got, err := parseArgsTemplate(`{"channel":"alerts"}`, "")
 	if err != nil {
 		t.Fatalf("unexpected err: %v", err)
 	}
@@ -21,59 +23,47 @@ func TestParseInputTemplate_Inline(t *testing.T) {
 	}
 }
 
-func TestParseInputTemplate_File(t *testing.T) {
+func TestParseArgsTemplate_File(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "tmpl.json")
-	if err := os.WriteFile(path, []byte(`{"v":1}`), 0644); err != nil {
+	if err := os.WriteFile(path, []byte(`{"v":9007199254740993}`), 0644); err != nil {
 		t.Fatalf("write: %v", err)
 	}
 
-	got, err := parseInputTemplate("", path)
+	got, err := parseArgsTemplate("", path)
 	if err != nil {
 		t.Fatalf("unexpected err: %v", err)
 	}
-	if v, _ := got["v"].(float64); v != 1 {
-		t.Errorf("want v=1, got %v (%T)", got["v"], got["v"])
+	if v := got["v"]; v != json.Number("9007199254740993") {
+		t.Errorf("want v=9007199254740993 exactly, got %v (%T)", v, v)
 	}
 }
 
-func TestParseInputTemplate_BothMutuallyExclusive(t *testing.T) {
-	_, err := parseInputTemplate(`{}`, "/tmp/x.json")
+func TestParseArgsTemplate_BothMutuallyExclusive(t *testing.T) {
+	_, err := parseArgsTemplate(`{}`, "/tmp/x.json")
 	if err == nil || !strings.Contains(err.Error(), "mutually exclusive") {
 		t.Errorf("want mutually-exclusive error, got %v", err)
 	}
 }
 
-func TestParseInputTemplate_RejectsArray(t *testing.T) {
-	_, err := parseInputTemplate(`[1,2,3]`, "")
-	if err == nil || !strings.Contains(err.Error(), "JSON object") {
-		t.Errorf("want JSON-object error, got %v", err)
+func TestParseArgsTemplate_RefusesWhatIsNoObject(t *testing.T) {
+	for _, text := range []string{`[1,2,3]`, `"just a string"`, `{not json`, `{"a":1,"a":2}`} {
+		if _, err := parseArgsTemplate(text, ""); err == nil {
+			t.Errorf("%q was taken as a webhook's arguments", text)
+		}
 	}
 }
 
-func TestParseInputTemplate_RejectsScalar(t *testing.T) {
-	_, err := parseInputTemplate(`"just a string"`, "")
-	if err == nil {
-		t.Errorf("want error for scalar, got nil")
+// A template never names webhook: a delivery fills that parameter.
+func TestParseArgsTemplate_RefusesTheWebhookParameter(t *testing.T) {
+	_, err := parseArgsTemplate(`{"webhook":{"x":1}}`, "")
+	if err == nil || !strings.Contains(err.Error(), "webhook is the parameter a delivery fills") {
+		t.Errorf("want the webhook parameter refused, got %v", err)
 	}
 }
 
-func TestParseInputTemplate_RejectsInvalidJSON(t *testing.T) {
-	_, err := parseInputTemplate(`{not json`, "")
-	if err == nil || !strings.Contains(err.Error(), "valid JSON") {
-		t.Errorf("want JSON parse error, got %v", err)
-	}
-}
-
-func TestParseInputTemplate_RejectsReservedKey(t *testing.T) {
-	_, err := parseInputTemplate(`{"_webhook":{"x":1}}`, "")
-	if err == nil || !strings.Contains(err.Error(), "_webhook") {
-		t.Errorf("want reserved-key error, got %v", err)
-	}
-}
-
-func TestParseInputTemplate_EmptyReturnsNil(t *testing.T) {
-	got, err := parseInputTemplate("", "")
+func TestParseArgsTemplate_EmptyReturnsNil(t *testing.T) {
+	got, err := parseArgsTemplate("", "")
 	if err != nil {
 		t.Fatalf("unexpected err: %v", err)
 	}
@@ -82,13 +72,33 @@ func TestParseInputTemplate_EmptyReturnsNil(t *testing.T) {
 	}
 }
 
-func TestParseInputTemplate_EmptyObjectIsValid(t *testing.T) {
-	got, err := parseInputTemplate(`{}`, "")
+func TestParseArgsTemplate_EmptyObjectIsValid(t *testing.T) {
+	got, err := parseArgsTemplate(`{}`, "")
 	if err != nil {
 		t.Fatalf("unexpected err: %v", err)
 	}
 	if got == nil || len(got) != 0 {
 		t.Errorf("want empty map, got %v", got)
+	}
+}
+
+// `cyfr webhook update` sends the function and the arguments by their
+// names, and refuses a template that names webhook before any call.
+func TestWebhookUpdate_SendsFunctionAndArgsTemplate(t *testing.T) {
+	srv := newCLIServer(t, "", `{"name":"github-push"}`)
+	if _, err := runCLI(t, srv, "webhook", "update", "github-push", "--target", "r:local.on-push",
+		"--function", "api#on-push", "--args", `{"channel":"alerts"}`); err != nil {
+		t.Fatalf("cyfr webhook update: %v", err)
+	}
+	want := map[string]any{"action": "update", "name": "github-push", "target_ref": "r:local.on-push",
+		"function": "api#on-push", "args_template": map[string]any{"channel": "alerts"}}
+	if name, args := srv.call(0); name != "webhook" || !reflect.DeepEqual(args, want) {
+		t.Errorf("asked %s %v, want webhook %v", name, args, want)
+	}
+
+	refused := newCLIServer(t, "")
+	if _, err := runCLI(t, refused, "webhook", "update", "github-push", "--args", `{"webhook":{}}`); err == nil || refused.count() != 0 {
+		t.Errorf("a template naming webhook was sent (%d requests, %v)", refused.count(), err)
 	}
 }
 
@@ -151,7 +161,7 @@ func TestWebhookHelpSaysWhenTheOldSecretEnds(t *testing.T) {
 	for _, c := range []struct{ got, want string }{
 		{webhookRotateCmd.Long, "Generate a new HMAC secret. The old secret keeps working for a while after a rotation, so the sender's configuration can move to the new one; the answer says until when. 'cyfr webhook revoke' ends the webhook now. Run without arguments for interactive selection."},
 		{webhookRevokeCmd.Long, "Disable a webhook: its URL stops accepting POSTs now, whichever secret signs them, so revoking ends an old secret before the time a rotation leaves it is up. The audit trail is preserved. Run without arguments for interactive selection."},
-		{webhookCmd.Long, "Manage inbound webhook receivers.\n\nEach webhook is a stable URL at /hooks/<slug> that verifies an HMAC-SHA256\nsignature against a stored secret, answers as soon as it accepts the\ndelivery, and then runs a target component: the answer does not say how\nthe run ends. The webhook can carry a static \"input_template\" (JSON object)\nthat gets merged into the invocation payload alongside the request envelope\n(headers, body, metadata) under the reserved key '_webhook'."},
+		{webhookCmd.Long, "Manage inbound webhook receivers.\n\nEach webhook is a stable URL at /hooks/<slug> that verifies an HMAC-SHA256\nsignature against a stored secret, answers as soon as it accepts the\ndelivery, and then calls one function of a reagent: the answer does not say\nhow the run ends. The webhook can carry arguments every delivery passes\n(args_template, a JSON object by parameter name); a function with a\nparameter named webhook receives the delivery there: its headers, body and\nmetadata."},
 	} {
 		if c.got != c.want {
 			t.Errorf("the help says:\n%s\nwant:\n%s", c.got, c.want)
@@ -177,13 +187,13 @@ func TestRenderWebhookList_TableFormat(t *testing.T) {
 		"webhooks": []any{
 			map[string]any{
 				"name":       "github-push",
-				"target_ref": "f:local.gh",
+				"target_ref": "r:local.gh",
 				"url":        "https://cyfr.example.com/hooks/wh_a",
 				"created_at": "2026-05-04T10:00:00Z",
 			},
 			map[string]any{
 				"name":       "stripe",
-				"target_ref": "f:local.stripe",
+				"target_ref": "r:local.stripe",
 				"url":        "https://cyfr.example.com/hooks/wh_b",
 				"created_at": "2026-05-04T11:00:00Z",
 			},
@@ -192,7 +202,7 @@ func TestRenderWebhookList_TableFormat(t *testing.T) {
 
 	out := captureStdout(t, func() { renderWebhookList(result) })
 
-	for _, want := range []string{"NAME", "TARGET", "URL", "github-push", "f:local.gh", "stripe"} {
+	for _, want := range []string{"NAME", "TARGET", "URL", "github-push", "r:local.gh", "stripe"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("expected %q in table output, got:\n%s", want, out)
 		}
@@ -205,13 +215,14 @@ func TestRenderWebhookDetail(t *testing.T) {
 	result := map[string]any{
 		"name":                   "with-template",
 		"url":                    "https://cyfr.example.com/hooks/wh_x",
-		"target_ref":             "f:local.h",
+		"target_ref":             "r:local.h",
+		"function":               "api#on-push",
 		"signature_header":       "x-cyfr-signature",
 		"timestamp_header":       "x-cyfr-timestamp",
 		"idempotency_key_header": "x-github-delivery",
 		"rate_limit":             "100/1m",
 		"created_at":             "2026-05-04T10:00:00Z",
-		"input_template": map[string]any{
+		"args_template": map[string]any{
 			"channel": "alerts",
 		},
 	}
@@ -220,13 +231,14 @@ func TestRenderWebhookDetail(t *testing.T) {
 
 	want := "Webhook: with-template\n\n" +
 		"  URL:    https://cyfr.example.com/hooks/wh_x\n" +
-		"  Target:           f:local.h\n" +
+		"  Target:           r:local.h\n" +
+		"  Function:         api#on-push\n" +
 		"  Signature header: x-cyfr-signature\n" +
 		"  Timestamp header: x-cyfr-timestamp\n" +
 		"  Idempotency key:  x-github-delivery\n" +
 		"  Rate limit:       100/1m\n" +
 		"  Created:          2026-05-04T10:00:00Z\n" +
-		"  Input template:\n    {\n      \"channel\": \"alerts\"\n    }\n"
+		"  Arguments:\n    {\n      \"channel\": \"alerts\"\n    }\n"
 	if out != want {
 		t.Errorf("get printed:\n%s\nwant:\n%s", out, want)
 	}

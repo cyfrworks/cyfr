@@ -6,6 +6,7 @@ package cmd
 import (
 	"fmt"
 
+	"github.com/cyfr/codex/internal/ops"
 	"github.com/spf13/cobra"
 )
 
@@ -22,7 +23,7 @@ import (
 var groupCommandOrder = map[string][]string{
 	"server":   {"init", "setup", "access", "up", "down", "update", "backup", "restore", "uninstall", "apparmor-profile"},
 	"identity": {"whoami", "status", "athanor"},
-	"component": {
+	"entries": {
 		"new", "build", "search", "list", "inspect", "pull", "register",
 		"run", "fork", "remove", "schedule",
 		"tincture",
@@ -32,6 +33,13 @@ var groupCommandOrder = map[string][]string{
 		"log", "decision", "retention", "aqua", "mcp", "registry",
 		"notify", "context", "call",
 	},
+}
+
+// groupWords are the words a help group says first, each a sentence of
+// Prima.Glossary's (ops.Glossary): a person meets them here before any
+// command that uses them.
+var groupWords = map[string][]string{
+	"entries": {"compendium", "entry", "reagent", "tincture"},
 }
 
 // customUsage renders the help output with commands ordered by workflow
@@ -70,6 +78,12 @@ func customUsage(cmd *cobra.Command) error {
 		}
 		ordered := orderCommands(cmds, g.ID)
 		fmt.Fprintf(out, "%s\n", g.Title)
+		for _, word := range groupWords[g.ID] {
+			fmt.Fprintf(out, "  %s\n", ops.Glossary[word])
+		}
+		if len(groupWords[g.ID]) > 0 {
+			fmt.Fprintln(out)
+		}
 		for _, c := range ordered {
 			fmt.Fprintf(out, "  %-*s%s\n", nameWidth(ordered), c.Name(), c.Short)
 		}

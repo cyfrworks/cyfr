@@ -12,7 +12,8 @@ defmodule Mix.Tasks.Ops.Gen.Cli do
 
   The file also carries the rosters the CLI validates and classifies by,
   read from their owners: the need kinds a consent binds
-  (`Prima.Manifest.Needs.binding_kinds/0`).
+  (`Prima.Manifest.Needs.binding_kinds/0`); and the plain sentence for
+  each of CYFR's words its help shows (`Prima.Glossary.sentence/1`).
 
       mix ops.gen.cli
       mix ops.gen.cli --check
@@ -91,9 +92,18 @@ defmodule Mix.Tasks.Ops.Gen.Cli do
     ]
   end
 
-  @doc "Render explicit declarations and rosters, without starting the catalog."
-  @spec render([Prima.Operation.t()], [roster()]) :: String.t()
-  def render(operations, rosters \\ rosters()) do
+  # The words the CLI's help says, each with its sentence beside it.
+  @glossary_words [:compendium, :entry, :reagent, :tincture, :reference]
+
+  @doc "The sentences the file carries, by word, from `Prima.Glossary`."
+  @spec glossary() :: [{String.t(), String.t()}]
+  def glossary do
+    Enum.map(@glossary_words, &{Atom.to_string(&1), Prima.Glossary.sentence(&1)})
+  end
+
+  @doc "Render explicit declarations, rosters and sentences, without starting the catalog."
+  @spec render([Prima.Operation.t()], [roster()], [{String.t(), String.t()}]) :: String.t()
+  def render(operations, rosters \\ rosters(), glossary \\ glossary()) do
     operations = Enum.sort_by(operations, &{&1.tool, &1.action})
 
     by_tool =
@@ -125,6 +135,11 @@ defmodule Mix.Tasks.Ops.Gen.Cli do
         "// #{name} lists #{comment}.\nvar #{name} = []string{#{list}}\n"
       end)
 
+    sentences =
+      Enum.map_join(glossary, "\n", fn {word, sentence} ->
+        ~s(\t#{Jason.encode!(word)}: #{Jason.encode!(sentence)},)
+      end)
+
     """
     // SPDX-License-Identifier: Apache-2.0
     // Copyright 2026 CYFR Works Inc.
@@ -154,6 +169,12 @@ defmodule Mix.Tasks.Ops.Gen.Cli do
     }
 
     #{rosters}
+
+    // Glossary holds the plain sentence for each of CYFR's words the help
+    // shows, by word (Prima.Glossary).
+    var Glossary = map[string]string{
+    #{sentences}
+    }
 
     #{Enum.map_join(operations, "\n", &operation_struct/1)}
     """
