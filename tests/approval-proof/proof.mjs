@@ -1393,6 +1393,12 @@ async function main() {
         retold, resolved,
         state: namedState.compared })) return;
 
+    // Her prompt answered, she closes Aqua's panel with its ×: it keeps that
+    // it is open from page to page, and on a small screen it stands over the
+    // whole page below the shelf, the pages the steps after this one use.
+    await page.locator("#aqua-panel-close").click({ timeout: 30_000 });
+    await page.waitForSelector("#aqua-panel-sheet", { state: "detached", timeout: 30_000 });
+
     // -----------------------------------------------------------------------
     // revocation
     // -----------------------------------------------------------------------
