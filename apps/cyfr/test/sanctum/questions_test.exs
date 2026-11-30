@@ -214,7 +214,7 @@ defmodule Sanctum.QuestionsTest do
   end
 
   defp standing(ctx, publisher \\ "local", name \\ "tables") do
-    {:ok, rows} = Arca.Questions.standing(Context.actor(ctx), ctx.user_id, publisher, name)
+    {:ok, rows} = Arca.Questions.standing(Context.actor(ctx), ctx.user_id, publisher, "r", name)
     rows
   end
 
@@ -251,6 +251,7 @@ defmodule Sanctum.QuestionsTest do
         Map.merge(
           %{
             publisher: "local",
+            kind: "r",
             name: "tables",
             action: "delete_table",
             declaration_digest:
@@ -1536,6 +1537,7 @@ defmodule Sanctum.QuestionsTest do
     test "of the last reagent release deletes its answers, though a tincture of its name remains",
          person do
       actor = Context.actor(person.ctx)
+      now = DateTime.utc_now() |> DateTime.truncate(:microsecond)
 
       {:ok, _tincture} =
         Arca.ComponentStorage.put_component(actor, %{
@@ -1552,7 +1554,9 @@ defmodule Sanctum.QuestionsTest do
           publisher: "local",
           publisher_id: person.ctx.user_id,
           source: Compendium.Source.filesystem(),
-          signature_verified: false
+          signature_verified: false,
+          inserted_at: now,
+          updated_at: now
         })
 
       publish!(person.ctx, "1.0.0")

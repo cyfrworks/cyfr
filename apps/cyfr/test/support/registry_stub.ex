@@ -190,17 +190,18 @@ defmodule Cyfr.Test.RegistryStub do
     end)
   end
 
-  @doc "A signed-in caller of the `alice` namespace, its user id unique."
+  @doc """
+  A signed-in caller of the `alice` namespace, its user id unique: the
+  suite's signed-in person (`Sanctum.TestContext.local/0`) under another
+  id and namespace, holding every permission.
+  """
   def caller(user_id) do
-    Sanctum.Context.build(
-      user_id: "#{user_id}_#{System.unique_integer([:positive])}",
-      athanor_id: Sanctum.TestContext.local().athanor_id,
-      permissions: [:*],
-      scope: :athanor,
-      auth_method: :session,
-      namespace: "alice",
-      authenticated: true
-    )
+    %{
+      Sanctum.TestContext.local()
+      | user_id: "#{user_id}_#{System.unique_integer([:positive])}",
+        namespace: "alice",
+        permissions: MapSet.new([:*])
+    }
   end
 
   defp registry_state(manifest_json, blobs) do
