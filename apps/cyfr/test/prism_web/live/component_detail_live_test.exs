@@ -447,6 +447,47 @@ defmodule PrismWeb.ComponentDetailLiveTest do
       assert has_element?(view, ~s([data-glossary="reference"]))
     end
 
+    # WIT writes a result four ways, by which of its sides has a type; the
+    # page shows each signature as WIT does, from the functions document
+    # the entry stores (`Prima.JsonForm`).
+    test "shows each of WIT's results as WIT writes it", %{conn: conn, ctx: ctx} do
+      import Ecto.Query
+
+      result = fn ok, err -> %{"result" => %{"ok" => ok, "err" => err}} end
+
+      shapes = [
+        {"api#bare", result.(nil, nil), "api#bare() -> result"},
+        {"api#ok-only", result.("u32", nil), "api#ok-only() -> result<u32>"},
+        {"api#err-only", result.(nil, "string"), "api#err-only() -> result<_, string>"},
+        {"api#both", result.("u32", "string"), "api#both() -> result<u32, string>"}
+      ]
+
+      functions =
+        for {name, type, _signature} <- shapes,
+            do: %{"name" => name, "docs" => nil, "params" => [], "result" => type}
+
+      {1, _} =
+        Arca.Repo.update_all(
+          from(c in Arca.Schemas.Component,
+            where: c.athanor_id == ^ctx.athanor_id and c.name == "run-probe"
+          ),
+          set: [functions: Jason.encode!(functions)]
+        )
+
+      {view, _html} = mount_athanor(conn, @page)
+
+      for {name, _type, signature} <- shapes do
+        shown =
+          view
+          |> element(~s([data-test="function"][data-name="#{name}"] p.font-mono))
+          |> render()
+          |> LazyHTML.from_fragment()
+          |> LazyHTML.text()
+
+        assert shown == signature
+      end
+    end
+
     test "runs the function it names with the arguments typed and shows the run's result", %{
       conn: conn
     } do
