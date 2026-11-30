@@ -926,18 +926,24 @@ func TestABuildsPlace(t *testing.T) {
 // Two ends that both leave an archive cut short: a build that wrote a
 // short archive and exited 0 is failed, its output refused; a client that
 // cut the build's connection under its reader, taking nothing for its drain
-// bound once the build ended, is no fault of the build's: unavailable.
+// bound once the build ended, is no fault of the build's: unavailable. A
+// build that exited 7 is failed with its status, its connection cut or not:
+// the exit is its own end.
 func TestAShortArchiveIsFailedAndAConnectionCutByItsClientIsUnavailable(t *testing.T) {
-	for _, cut := range []bool{false, true} {
+	for _, c := range []struct {
+		cut  bool
+		code int
+		want builderprotocol.Refusal
+	}{
+		{false, 0, builderprotocol.FailedStatus(0)},
+		{true, 0, builderprotocol.Unavailable("cyfr-locus could not run the build (output_unread)")},
+		{true, 7, builderprotocol.FailedStatus(7)},
+	} {
 		synctest.Test(t, func(t *testing.T) {
-			h := startRun(t, tincturePlan(t, 10), time.Minute, func(h *harness) { h.sp.cut = cut })
-			h.push(spawned(), attached(), stdout(tarOf(false, hdr{name: "dist/a", data: []byte("x")})), exitedWith(0), released())
+			h := startRun(t, tincturePlan(t, 10), time.Minute, func(h *harness) { h.sp.cut = c.cut })
+			h.push(spawned(), attached(), stdout(tarOf(false, hdr{name: "dist/a", data: []byte("x")})), exitedWith(c.code), released())
 			_, err := h.answer()
-			if cut {
-				refusalIs(t, err, builderprotocol.Unavailable("cyfr-locus could not run the build (output_unread)"))
-				return
-			}
-			refusalIs(t, err, builderprotocol.FailedStatus(0))
+			refusalIs(t, err, c.want)
 		})
 	}
 }

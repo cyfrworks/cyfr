@@ -587,8 +587,10 @@ func (r *run) answer() (Built, error) {
 	case r.exit.Code != nil && *r.exit.Code != 0:
 		return Built{}, &Refused{builderprotocol.FailedStatus(int64(*r.exit.Code))}
 	case r.sp.Cut():
-		// The client closed the connection under its reader: what the
-		// build wrote was not all read, and the build is not at fault.
+		// A failing exit or a signal, above, is the build's own end, and
+		// answered as that whether or not its connection was cut. An exit 0
+		// whose connection the client cut under its reader is not the
+		// build's: what it wrote was not all read.
 		r.o.Log.Error("a build's output was not all read: its connection was closed under its reader")
 		return Built{}, unavailable("cyfr-locus could not run the build (output_unread)")
 	}
