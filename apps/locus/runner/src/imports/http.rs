@@ -7,9 +7,9 @@
 //!
 //! The runner carries none of the edge's egress policy (section 5.4 of
 //! the plan, D5 (a)): each refusal is decided once, at the hop that owns
-//! it. In its first poll a request is read against its room: a method the
-//! relay's frame cannot carry is refused `method_blocked`, a URL whose
-//! scheme is neither http nor https `scheme_blocked`, a URL with no host
+//! it. In its first poll a request is read against its room (its method is
+//! one of the seven a relay's frame carries, by its type): a URL whose
+//! scheme is neither http nor https is refused `scheme_blocked`, a URL with no host
 //! or with credentials `invalid_request`, and a head past the relay's
 //! bounds (`crate::relay::MAX_HEADERS` headers, each name and value at its
 //! bound, the URL at its) or a body past the node's `max_request_size`, or
@@ -1152,12 +1152,15 @@ impl<U: Send + 'static> http::HostWithStore<U> for HasSelf<Guest> {
             Ok(sent) => sent,
             Err(refused) => return Ok(Err(answer(&run, refused, Some(&ticket), false).await?)),
         };
+        let ending = Ending::new();
+        let reading = BodyRead(ending.clone());
         Watcher::start(
             &run,
             &sent,
             EventFields::of(&run, &asked, started),
             &asked.host,
             ticket.clone(),
+            ending.clone(),
         );
         let (status, mut headers) = match head(&run, &asked, &mut sent.fetch).await {
             Ok(head) => head,
@@ -1171,7 +1174,6 @@ impl<U: Send + 'static> http::HostWithStore<U> for HasSelf<Guest> {
         // The head goes to the guest with this answer: what the fetch
         // holds from here is its inbox.
         ticket.room.shrink_to(crate::relay::INITIAL_CREDIT);
-        let ending = Arc::new(Ending::default());
         let end = end_of(
             sent.fetch.watch(),
             ending.clone(),
@@ -1184,6 +1186,7 @@ impl<U: Send + 'static> http::HostWithStore<U> for HasSelf<Guest> {
             read: 0,
             max: run.limits.max_response_size,
             ending,
+            _reading: reading,
         };
         let headers = std::mem::take(&mut headers.0);
         accessor.with(|mut access| {
@@ -1216,12 +1219,46 @@ async fn head(run: &Run, asked: &Asked, fetch: &mut Fetch) -> Result<(u16, Heade
     }
 }
 
-/// What ended a body before the relay's own end: past the node's
-/// `max_response_size`.
-#[derive(Default)]
+/// What a body's reading came to beside the relay's own end: whether it
+/// ended past the node's `max_response_size`, and whether its reading is
+/// over (`BodyRead`), each change seen by its watchers.
 struct Ending {
     refused: Mutex<Option<Refusal>>,
-    notify: tokio::sync::Notify,
+    done: AtomicBool,
+    changed: tokio::sync::watch::Sender<u64>,
+}
+
+impl Ending {
+    fn new() -> Arc<Ending> {
+        Arc::new(Ending {
+            refused: Mutex::new(None),
+            done: AtomicBool::new(false),
+            changed: tokio::sync::watch::channel(0).0,
+        })
+    }
+
+    fn refuse(&self, refused: Refusal) {
+        *self.refused.lock().expect("a body's end") = Some(refused);
+        self.changed.send_modify(|count| *count += 1);
+    }
+
+    fn refused(&self) -> Option<Refusal> {
+        self.refused.lock().expect("a body's end").clone()
+    }
+}
+
+/// A body's reading, over once this is dropped: held by the import until it
+/// hands the body to its guest, then by the body, so a request whose
+/// import ends early, or whose body the guest drops or reads to its end,
+/// ends its reading. The watcher records the fetch only then, a refusal of
+/// the body's own size among what it records.
+struct BodyRead(Arc<Ending>);
+
+impl Drop for BodyRead {
+    fn drop(&mut self) {
+        self.0.done.store(true, Ordering::SeqCst);
+        self.0.changed.send_modify(|count| *count += 1);
+    }
 }
 
 /// How a body ended, as its `end` future answers: whole, or why not.
@@ -1231,8 +1268,9 @@ async fn end_of(
     host: String,
     limits: Limits,
 ) -> wasmtime::Result<Result<(), Error>> {
+    let mut changes = ending.changed.subscribe();
     loop {
-        if let Some(refused) = ending.refused.lock().expect("a body's end").take() {
+        if let Some(refused) = ending.refused() {
             return Ok(Err(super::failed(&refused.kind, refused.message)));
         }
         if let (_, Some(end)) = watch.now() {
@@ -1243,7 +1281,7 @@ async fn end_of(
         }
         tokio::select! {
             () = watch.changed() => {}
-            () = ending.notify.notified() => {}
+            _ = changes.changed() => {}
         }
     }
 }
@@ -1258,6 +1296,7 @@ struct Body {
     read: u64,
     max: u64,
     ending: Arc<Ending>,
+    _reading: BodyRead,
 }
 
 impl<D> StreamProducer<D> for Body {
@@ -1288,11 +1327,10 @@ impl<D> StreamProducer<D> for Body {
                 Some(Taken::Body(piece)) => {
                     this.read += piece.len() as u64;
                     if this.read > this.max {
-                        *this.ending.refused.lock().expect("a body's end") = Some(refusal(
+                        this.ending.refuse(refusal(
                             Kind::ResponseTooLarge,
                             words::response_counted(this.read, this.max),
                         ));
-                        this.ending.notify.notify_one();
                         this.fetch = None;
                         return Poll::Ready(Ok(StreamResult::Dropped));
                     }
@@ -1428,6 +1466,9 @@ pub struct Watcher {
     host: String,
     limits: Limits,
     watch: Watch,
+    /// How its body ended before the relay's own end, when it did: past the
+    /// node's `max_response_size`, which the runner reports as its own.
+    ending: Arc<Ending>,
     /// The request's permits and room, for the report it makes: let go
     /// once everything of the fetch is recorded, so a fetch that ended
     /// holds none of its run's posts while its attempt runs on.
@@ -1437,7 +1478,14 @@ pub struct Watcher {
 impl Watcher {
     /// Watch `sent`'s answer for its attempt, `run`, from now until its
     /// end, beside its guest's reads.
-    fn start(run: &Run, sent: &Sent, fields: EventFields, host: &str, ticket: Ticket) {
+    fn start(
+        run: &Run,
+        sent: &Sent,
+        fields: EventFields,
+        host: &str,
+        ticket: Ticket,
+        ending: Arc<Ending>,
+    ) {
         let watcher = Arc::new(Watcher {
             settling: tokio::sync::Mutex::new(()),
             evented: AtomicBool::new(false),
@@ -1446,11 +1494,13 @@ impl Watcher {
             host: host.to_owned(),
             limits: run.limits.clone(),
             watch: sent.fetch.watch(),
+            ending,
             ticket: Mutex::new(Some(ticket)),
         });
         run.host.watch(watcher.clone());
         let attempt = Arc::downgrade(&run.host);
         let mut changed = sent.fetch.watch();
+        let mut reading = watcher.ending.changed.subscribe();
         tokio::spawn(async move {
             loop {
                 let Some(host) = Weak::upgrade(&attempt) else {
@@ -1460,7 +1510,10 @@ impl Watcher {
                     return;
                 }
                 drop(host);
-                changed.changed().await;
+                tokio::select! {
+                    () = changed.changed() => {}
+                    _ = reading.changed() => {}
+                }
             }
         });
     }
@@ -1480,13 +1533,23 @@ impl Watcher {
                 .send(host, Meta::Integer(u64::from(status)))
                 .await;
         }
+        // The fetch is recorded once its end has come and its body's
+        // reading is over, which may still end it past its size.
         let Some(end) = end else {
             return false;
         };
+        if !self.ending.done.load(Ordering::SeqCst) {
+            return false;
+        }
         if self.settled.load(Ordering::SeqCst) {
             return true;
         }
-        let refused = ended_as(&end, &self.host, &self.limits);
+        // The body's own end, past its size, is the runner's refusal to
+        // report; the relay's end after it is its draining.
+        let refused = self
+            .ending
+            .refused()
+            .or_else(|| ended_as(&end, &self.host, &self.limits));
         if !self.evented.swap(true, Ordering::SeqCst) {
             self.fields.send(host, Meta::text("error")).await;
         }

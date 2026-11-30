@@ -280,13 +280,14 @@ impl Engine {
 
     /// Run the function of `component` that `input`, the call document,
     /// names, under `run`, with the document's arguments: the result's JSON
-    /// text, or why it gave none.
+    /// text, cleared when it is dropped as the result's values are once it
+    /// is written, or why it gave none.
     pub async fn run(
         &self,
         component: &Component,
         run: Arc<Run>,
         input: Zeroizing<Vec<u8>>,
-    ) -> Result<String, Failure> {
+    ) -> Result<Zeroizing<String>, Failure> {
         let function = crate::boundary::function_name(&input).map_err(refused)?;
         let export = crate::boundary::find(&self.engine, component, &function).map_err(refused)?;
         let args = crate::boundary::arguments(&export, &input, budget::HOST_BUDGET_BYTES)
@@ -335,7 +336,9 @@ impl Engine {
             return Err(failed(&function, &error, refused));
         }
         drop(store);
-        crate::boundary::result(&export, &results, OUTPUT_ROOM).map_err(refused)
+        let output = crate::boundary::result(&export, &results, OUTPUT_ROOM).map(Zeroizing::new);
+        wipe(&mut results);
+        output.map_err(refused)
     }
 }
 

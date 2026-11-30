@@ -1615,8 +1615,11 @@ impl<'de> Visitor<'de> for FlagName<'_, '_, '_> {
 /// most `room`.
 pub fn result(export: &Export, results: &[Val], room: usize) -> Result<String, Fault> {
     let types: Vec<Type> = export.ty.results().collect();
+    // Reserved at its room once, so the text never moves: a result may
+    // carry what the reagent fetched with, and a move would leave its old
+    // place unwiped.
     let mut out = Out {
-        text: String::new(),
+        text: String::with_capacity(room.min(crate::host::MAX_BODY_BYTES)),
         room,
         scratch: String::new(),
         refusal: None,
