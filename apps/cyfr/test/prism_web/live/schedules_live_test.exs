@@ -22,7 +22,9 @@ defmodule PrismWeb.SchedulesLiveTest do
           name: "schedule-target",
           version: "0.1.0",
           description: "Schedule target"
-        }, unit_files: @wit)
+        },
+        unit_files: @wit
+      )
 
     profile_id =
       Sanctum.Test.ConsentFixtures.bindable_profile(ctx, "r:local.schedule-target")
@@ -632,7 +634,9 @@ defmodule PrismWeb.SchedulesLiveTest do
             name: "other-target",
             version: "0.1.0",
             description: "Another target"
-          }, unit_files: @wit)
+          },
+          unit_files: @wit
+        )
 
       other_profile =
         Sanctum.Test.ConsentFixtures.bindable_profile(ctx, "r:local.other-target")
@@ -668,7 +672,9 @@ defmodule PrismWeb.SchedulesLiveTest do
             name: "uncovered",
             version: "0.1.0",
             description: "No grant covers it"
-          }, unit_files: @wit)
+          },
+          unit_files: @wit
+        )
 
       edit!(view, before.id)
       repoint = %{params | "reference" => "r:local.uncovered:0.1.0"}
@@ -827,7 +833,9 @@ defmodule PrismWeb.SchedulesLiveTest do
             name: "replacement",
             version: "0.1.0",
             description: "Another target"
-          }, unit_files: @wit)
+          },
+          unit_files: @wit
+        )
 
       profile = Sanctum.Test.ConsentFixtures.bindable_profile(ctx, "r:local.replacement")
 

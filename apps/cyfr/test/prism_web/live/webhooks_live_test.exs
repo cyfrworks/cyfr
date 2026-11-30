@@ -49,7 +49,9 @@ defmodule PrismWeb.WebhooksLiveTest do
             name: "hook-target",
             version: "0.1.0",
             description: "webhook target"
-          }, unit_files: @wit)
+          },
+          unit_files: @wit
+        )
 
       profile_id = Sanctum.Test.ConsentFixtures.bindable_profile(ctx, "r:local.hook-target")
 
@@ -231,7 +233,9 @@ defmodule PrismWeb.WebhooksLiveTest do
             name: "listed-target",
             version: "0.1.0",
             description: "webhook target"
-          }, unit_files: @wit)
+          },
+          unit_files: @wit
+        )
 
       profile_id =
         Sanctum.Test.ConsentFixtures.bindable_profile(ctx, "r:local.listed-target")

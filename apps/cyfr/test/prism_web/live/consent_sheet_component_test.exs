@@ -1031,7 +1031,9 @@ defmodule PrismWeb.ConsentSheetComponentTest do
                 },
                 "caps" => %{"egress" => %{"domains" => ["db.sheet.example"]}}
               })
-          }, unit_files: @wit)
+          },
+          unit_files: @wit
+        )
 
       params = %{
         name: "Database login",
@@ -2115,7 +2117,9 @@ defmodule PrismWeb.ConsentSheetComponentTest do
             version: "0.1.0",
             description: "A reagent that asks for a memory bound",
             manifest: Jason.encode!(%{"caps" => %{"limits" => %{"max_memory_bytes" => @ask}}})
-          }, unit_files: @wit)
+          },
+          unit_files: @wit
+        )
 
       context = :sys.get_state(view.pid).socket.assigns.context
       {:ok, grant} = PrismWeb.SystemLayer.grant_prompt(context, "g-cap", "r:local.#{name}")
@@ -2206,7 +2210,9 @@ defmodule PrismWeb.ConsentSheetComponentTest do
           %{
             name: name,
             version: "0.1.0"
-          }, unit_files: @wit)
+          },
+          unit_files: @wit
+        )
 
       for name <- ["regrantsrv", "gonesrv"] do
         {:ok, _server} =
@@ -2346,7 +2352,9 @@ defmodule PrismWeb.ConsentSheetComponentTest do
             version: "0.1.0",
             description: "A reagent that names egress",
             manifest: Jason.encode!(%{"caps" => caps})
-          }, unit_files: @wit)
+          },
+          unit_files: @wit
+        )
 
       context = :sys.get_state(view.pid).socket.assigns.context
       node = "r:local.#{name}"
@@ -2518,7 +2526,9 @@ defmodule PrismWeb.ConsentSheetComponentTest do
                 },
                 "caps" => %{"egress" => %{"domains" => ["api.openai.com"], "methods" => ["POST"]}}
               })
-          }, unit_files: @wit)
+          },
+          unit_files: @wit
+        )
 
       context = :sys.get_state(view.pid).socket.assigns.context
       node = "r:local.#{name}"

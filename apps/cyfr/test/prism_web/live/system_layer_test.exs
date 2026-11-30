@@ -605,7 +605,9 @@ defmodule PrismWeb.SystemLayerTest do
               },
               "caps" => %{"egress" => %{"domains" => ["api.example.com"]}}
             })
-        }, unit_files: @wit)
+        },
+        unit_files: @wit
+      )
 
     # The provider the need names; the reagent reads its key itself, so
     # the entry is disclosed.
@@ -663,7 +665,9 @@ defmodule PrismWeb.SystemLayerTest do
                 "limits" => %{"timeout" => "30s"}
               }
             })
-        }, unit_files: @wit)
+        },
+        unit_files: @wit
+      )
   end
 
   defp head!(local, name_ref) do
@@ -1110,7 +1114,9 @@ defmodule PrismWeb.SystemLayerTest do
           version: "0.1.0",
           description: "A reagent of the layer's tests",
           manifest: Jason.encode!(manifest)
-        }, unit_files: @wit)
+        },
+        unit_files: @wit
+      )
 
     "r:local.#{name}"
   end
@@ -2425,7 +2431,9 @@ defmodule PrismWeb.SystemLayerTest do
                   extra
                 )
               )
-          }, unit_files: @wit)
+          },
+          unit_files: @wit
+        )
 
       "r:local.#{name}"
     end
@@ -2718,7 +2726,9 @@ defmodule PrismWeb.SystemLayerTest do
                   "egress" => %{"domains" => ["api.dep.example"], "methods" => ~w(GET DELETE)}
                 }
               })
-          }, unit_files: @wit)
+          },
+          unit_files: @wit
+        )
 
       name = "layer-adding-#{n}"
       caps = %{"egress" => %{"domains" => ["api.regrant.example"], "methods" => ~w(GET POST)}}
@@ -2805,7 +2815,9 @@ defmodule PrismWeb.SystemLayerTest do
                   }
                 }
               })
-          }, unit_files: @wit)
+          },
+          unit_files: @wit
+        )
 
       {:ok, grant} = PrismWeb.SystemLayer.grant_prompt(view_context(view), "g-patch", app)
       assert grant.subject.decisions["subset"] == %{app => get_only, dep => get_only}
@@ -3042,7 +3054,9 @@ defmodule PrismWeb.SystemLayerTest do
                   extra
                 )
               )
-          }, unit_files: @wit)
+          },
+          unit_files: @wit
+        )
 
       "r:local.#{name}"
     end
@@ -3144,7 +3158,9 @@ defmodule PrismWeb.SystemLayerTest do
                   "egress" => %{"domains" => ["api.dep.example"], "methods" => ~w(GET DELETE)}
                 }
               })
-          }, unit_files: @wit)
+          },
+          unit_files: @wit
+        )
 
       name = "connect-src-#{n}"
       app = connectable!(local, name, "0.1.0", ~w(GET POST))
@@ -3224,7 +3240,9 @@ defmodule PrismWeb.SystemLayerTest do
                   "egress" => %{"domains" => ["api.dep.example"], "methods" => ~w(GET DELETE)}
                 }
               })
-          }, unit_files: @wit)
+          },
+          unit_files: @wit
+        )
 
       caps = %{"egress" => %{"domains" => ["api.regrant.example"], "methods" => ~w(GET POST)}}
       app = asking_caps!(local, "moved-src-#{n}", "0.1.0", caps)
@@ -3547,7 +3565,9 @@ defmodule PrismWeb.SystemLayerTest do
                   "egress" => %{"domains" => ["api.dep.example"], "methods" => ~w(GET DELETE)}
                 }
               })
-          }, unit_files: @wit)
+          },
+          unit_files: @wit
+        )
 
       app =
         asking_caps!(
@@ -3815,7 +3835,9 @@ defmodule PrismWeb.SystemLayerTest do
                 "caps" => %{"tools" => ["execution.run"]},
                 "dependencies" => %{"static" => [%{"ref" => "#{dep}:0.1.0"}]}
               })
-          }, unit_files: @wit)
+          },
+          unit_files: @wit
+        )
 
       {:ok, _} = commit_with!(local, ref, %{subset: %{dep => %{"egress" => %{"methods" => []}}}})
 
@@ -5999,7 +6021,9 @@ defmodule PrismWeb.SystemLayerTest do
             name: "hook-layer-target",
             version: "0.1.0",
             description: "webhook target"
-          }, unit_files: @wit)
+          },
+          unit_files: @wit
+        )
 
       ref = "r:local.hook-layer-target"
       profile_id = Sanctum.Test.ConsentFixtures.bindable_profile(local, ref)
