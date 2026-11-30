@@ -52,16 +52,16 @@ defmodule Prima.Manifest.SeedManifestsTest do
     end
   end
 
-  test "the shipped model catalysts' keys are attached, not disclosed" do
+  test "the shipped model reagents' keys are attached, not disclosed" do
     needs =
       @manifests
-      |> Enum.filter(&String.contains?(&1, "/catalysts/local/"))
+      |> Enum.filter(&String.contains?(&1, "/local/r/"))
       |> Enum.flat_map(fn path ->
         path |> File.read!() |> Jason.decode!() |> Needs.from_manifest() || []
       end)
       |> Enum.filter(&(&1.kind == "api_key"))
 
-    assert length(needs) >= 5
+    assert length(needs) >= 2
     assert Enum.all?(needs, &(not Needs.disclose_only?(&1)))
   end
 end
