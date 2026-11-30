@@ -1268,8 +1268,7 @@ defmodule Cyfr.DocsDriftTest do
   # guide's `uncertain` row quotes no sentence.
   @quoted_refusals [
     {{:reserved_path, ["aqua", ".staging"]}, "`{class}` (reserved path)"},
-    {:no_unit, "`storage_path_denied`"},
-    {{:uncertain, Sanctum.Dispatch.uncertain_message("<name>", :crashed)}, "`uncertain`"}
+    {:no_unit, "`storage_path_denied`"}
   ]
 
   test "reagent-guide's rows that quote a refusal hold its class and sentence" do
