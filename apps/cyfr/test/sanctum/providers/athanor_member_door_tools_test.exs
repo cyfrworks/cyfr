@@ -403,8 +403,12 @@ defmodule Sanctum.Providers.AthanorMemberDoorToolsTest do
     assert {:error, :denied} = Sanctum.Door.admit_identifier(identifier)
     assert {:ok, %{status: "denied"}} = Users.get(user.id)
 
+    # The list names the person a deny names, whose disk an administrator
+    # may remove, and no person beside an allow.
     assert {:ok, %{entries: entries}} = call(admin, "door", %{"action" => "list"})
-    assert Enum.any?(entries, &(&1.kind == "identifier" and &1.value == identifier))
+    assert %{kind: "identifier", person: person} = Enum.find(entries, &(&1.value == identifier))
+    assert person == user.id
+    refute Map.has_key?(Enum.find(entries, &(&1.value == other)), :person)
 
     # Allowing the identifier again restores the person.
     assert {:ok, %{effect: "allow", restored: 1}} =
@@ -430,6 +434,10 @@ defmodule Sanctum.Providers.AthanorMemberDoorToolsTest do
 
     assert {:ok, %{effect: "deny", kind: "identifier", ejected: 0, invites_withdrawn: 2}} =
              call(admin, "door", %{"action" => "deny", "value" => identifier})
+
+    # A deny of someone who never joined names no person: no disk is theirs.
+    assert {:ok, %{entries: entries}} = call(admin, "door", %{"action" => "list"})
+    refute Map.has_key?(Enum.find(entries, &(&1.value == identifier)), :person)
 
     # The seat does not outlive the eject: each thread's people no longer
     # name the identifier, and alice still sits in both.

@@ -309,6 +309,12 @@ defmodule PrismWeb.SystemLayer do
                    (is_tuple(reason) and tuple_size(reason) == 2 and
                       elem(reason, 0) == :withdraw_failed)
 
+  # A change's own answer that its outcome is unknown.
+  defguardp is_uncertain(reason)
+            when (is_struct(reason, Prima.Refusal) and
+                    :erlang.map_get(:class, reason) == :uncertain) or
+                   (is_tuple(reason) and tuple_size(reason) == 2 and elem(reason, 0) == :uncertain)
+
   defguardp is_unwithdrawn(outcome)
             when is_tuple(outcome) and tuple_size(outcome) == 2 and elem(outcome, 0) == :refused and
                    is_withdraw_failed(elem(outcome, 1))
@@ -709,9 +715,11 @@ defmodule PrismWeb.SystemLayer do
 
   # A repeat's answer, told to the layer: the same secret is still waiting;
   # another one means the record no longer answers this change, which is
-  # cancelled and asked for again; a completed change is the outcome; and
-  # a refused one is released, its record cancelled and its refusal the
-  # outcome, so its proof never stays behind confirmed.
+  # cancelled and asked for again; a completed change is the outcome; a
+  # change whose outcome is unknown used its approval, so nothing is
+  # withdrawn and the outcome is its own sentence, never a refusal; and
+  # any other refused one is released, its record cancelled and its
+  # refusal the outcome, so its proof never stays behind confirmed.
   defp settle_held(socket, held, result) do
     prompt_id = Prompt.confirmation_id(held.ref)
 
@@ -726,6 +734,10 @@ defmodule PrismWeb.SystemLayer do
 
       {:ok, _value} ->
         outcome(held, :completed)
+        drop_ask(socket, prompt_id)
+
+      {:error, reason} when is_uncertain(reason) ->
+        outcome(held, {:uncertain, reason})
         drop_ask(socket, prompt_id)
 
       {:error, reason} ->
@@ -3818,6 +3830,7 @@ defmodule PrismWeb.SystemLayer do
   defp named(_asker), do: ""
 
   defp status_name({:refused, _reason}), do: "refused"
+  defp status_name({:uncertain, _reason}), do: "uncertain"
   defp status_name({:ended, kind}), do: Atom.to_string(kind)
   defp status_name(status) when is_atom(status), do: Atom.to_string(status)
 
@@ -3847,6 +3860,9 @@ defmodule PrismWeb.SystemLayer do
     do: "The form sent again no longer reads, so the approval was withdrawn. Nothing was changed."
 
   defp status(%{status: {:refused, reason}}), do: "Refused: " <> Ops.error_message(reason)
+
+  # What the change said of an outcome it could not learn, as it said it.
+  defp status(%{status: {:uncertain, reason}}), do: Ops.error_message(reason)
   defp status(%{status: {:ended, :cancelled}}), do: "Cancelled. Nothing was changed."
 
   defp status(%{status: {:ended, :voided}}),

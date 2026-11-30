@@ -166,6 +166,7 @@ const (
 	McpServersList          = "list"
 	McpServersOpen          = "open"
 	McpServersRefresh       = "refresh"
+	McpServersRemoveDisk    = "remove_disk"
 	McpServersResetHome     = "reset_home"
 	McpServersRestart       = "restart"
 	McpServersTest          = "test"
@@ -326,7 +327,7 @@ var Actions = map[string][]string{
 	"key":                 {"create", "get", "list", "reenable", "revoke", "rotate"},
 	"layout":              {"edit", "get"},
 	"mcp_log":             {"correlate", "get", "list", "stats"},
-	"mcp_servers":         {"create", "delete", "disable", "enable", "get", "list", "open", "refresh", "reset_home", "restart", "test", "update"},
+	"mcp_servers":         {"create", "delete", "disable", "enable", "get", "list", "open", "refresh", "remove_disk", "reset_home", "restart", "test", "update"},
 	"notes":               {"forget", "keep", "list", "pin", "read", "search"},
 	"oauth":               {"delete_client", "list", "set_client"},
 	"pairing":             {"allow_again", "approve", "installs", "list", "remove", "renew", "resolve", "waiting"},
@@ -2320,6 +2321,21 @@ func (args McpServersRefreshArgs) MarshalJSON() ([]byte, error) {
 		Action string `json:"action"`
 		fields
 	}{Action: McpServersRefresh, fields: fields(args)})
+}
+
+// McpServersRemoveDiskArgs carries arguments for mcp_servers.remove_disk.
+type McpServersRemoveDiskArgs struct {
+	// The id (usr_…) of a person whose athanor is archived; their files in /work, every program's folder and those programs' sign-ins are removed
+	Person string `json:"person"`
+}
+
+// MarshalJSON supplies the operation's fixed action discriminator.
+func (args McpServersRemoveDiskArgs) MarshalJSON() ([]byte, error) {
+	type fields McpServersRemoveDiskArgs
+	return json.Marshal(struct {
+		Action string `json:"action"`
+		fields
+	}{Action: McpServersRemoveDisk, fields: fields(args)})
 }
 
 // McpServersResetHomeArgs carries arguments for mcp_servers.reset_home.

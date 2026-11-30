@@ -372,6 +372,26 @@ defmodule Sanctum.Consent do
   def confirm_program_definition(%Sanctum.Context{}, _change), do: {:error, :invalid_request}
 
   @doc """
+  Decide `change`, a platform administrator's removal of an archived
+  person's disk (`disk_removal`, `Sanctum.Pairing`): its operation, its
+  exact arguments, the person by id, and its preview, the person by name
+  (`Sanctum.Consent.Authz.confirm/3`). The removal is decided by
+  `Opus.Programs.remove_disk/2`, which no Sanctum module may name, so it
+  asks for and consumes this one action here, for
+  `mcp_servers.remove_disk` alone; any other operation is
+  `{:error, :invalid_request}`.
+  """
+  @spec confirm_disk_removal(Sanctum.Context.t(), Sanctum.Consent.Authz.change()) ::
+          :ok | {:error, term()}
+  def confirm_disk_removal(
+        %Sanctum.Context{} = ctx,
+        %{operation: "mcp_servers.remove_disk"} = change
+      ),
+      do: Sanctum.Consent.Authz.confirm(ctx, :disk_removal, change)
+
+  def confirm_disk_removal(%Sanctum.Context{}, _change), do: {:error, :invalid_request}
+
+  @doc """
   The context's own person's confirmations of sensitive changes still
   open in its athanor, oldest first, each as its public `ref`
   (`Prima.Confirmation.ref/1`), the operation it confirms and when it

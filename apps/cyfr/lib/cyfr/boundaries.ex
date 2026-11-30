@@ -1972,7 +1972,9 @@ defmodule Cyfr.Boundaries do
     # that owns its data (vault, shares, api keys, pairing),
     # while a program row is written by Emissary's provider through Arca,
     # so no Sanctum module decides it; `confirm_program_definition/2` asks
-    # for and consumes that one action only.
+    # for and consumes that one action only. A person's disk is removed by
+    # `Opus.Programs.remove_disk/2`, which no Sanctum module may name;
+    # `confirm_disk_removal/2` asks for and consumes `disk_removal` only.
     # `authorize_interactive/1`: a program's terminal session is reached
     # only by its person at a screen, as the gate reads an interactive
     # caller (`Opus.Programs`); `authorize_interactive_in_chain/1`: or by
@@ -1982,6 +1984,7 @@ defmodule Cyfr.Boundaries do
       authorize_interactive: 1,
       authorize_interactive_in_chain: 1,
       binding_live: 4,
+      confirm_disk_removal: 2,
       confirm_program_definition: 2,
       head_consent: 2,
       head_stands: 4,

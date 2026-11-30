@@ -120,10 +120,17 @@ defmodule Prima.LocusBackends do
   it, before anything is removed. It is answered `state` `removed` once
   that is done or there was no disk, and `removing` where the person's
   work, their VM among it, had not ended within its bound, which the
-  keeper finishes by itself.
+  keeper goes on with, trying again at each of its starts.
   It is refused `conflict` while an `open` of that athanor, a change of
-  one of its homes or another removal of its disk is under way, and
-  `unavailable` where the keeper keeps no homes or refused it.
+  one of its homes or another removal of its disk is under way, nothing
+  changed. Any other answer, `unavailable` among them, says nothing of
+  the disk: the keeper may have marked the removal, which it then goes
+  on with, or not. `unavailable` is the answer where the
+  keeper keeps no homes, refused the removal, lost its channel, or did
+  not answer within `remove_disk_wait_ms/0`, the bound the service
+  answers a `remove_disk` within; a caller that waits past it hears the
+  service's answer. Asked again, a removal answers the same: `removed`
+  once there is no disk.
 
   A `home`, a `remove_disk` and a `homes` are applied in the order of
   their sequence like every control message, but their work runs beside
@@ -363,6 +370,11 @@ defmodule Prima.LocusBackends do
   @max_session_bytes 16_777_216
   @max_recv_wait_ms 30_000
   @close_wait_ms 17_000
+  # Holds a removal's two steps in the service: its sessions' stops, within
+  # the close's wait, then the keeper client's own wait for the keeper's
+  # answer (Locus.Keeper, 120 s), whose barrier and retirement have no
+  # bound of their own.
+  @remove_disk_wait_ms 180_000
   @max_status_owners 64
   # A put's part is one keeper line's (`Prima.KeeperProtocol`), so a part's
   # seq means one thing on both wires.
@@ -397,6 +409,7 @@ defmodule Prima.LocusBackends do
     max_session_bytes: @max_session_bytes,
     max_recv_wait_ms: @max_recv_wait_ms,
     close_wait_ms: @close_wait_ms,
+    remove_disk_wait_ms: @remove_disk_wait_ms,
     max_status_owners: @max_status_owners,
     max_status_answer_bytes: @max_status_answer_bytes,
     max_pack_part_bytes: @max_pack_part_bytes,
@@ -1017,6 +1030,13 @@ defmodule Prima.LocusBackends do
   """
   @spec close_wait_ms() :: pos_integer()
   def close_wait_ms, do: @close_wait_ms
+
+  @doc """
+  How long the service may take to answer a `remove_disk`: past it, it
+  answers `unavailable`, the removal's outcome unknown.
+  """
+  @spec remove_disk_wait_ms() :: pos_integer()
+  def remove_disk_wait_ms, do: @remove_disk_wait_ms
 
   @doc """
   A lifetime's text, of the service's `boot` and told from every other by
