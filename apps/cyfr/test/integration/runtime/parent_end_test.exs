@@ -308,20 +308,62 @@ defmodule Cyfr.ParentEndTest do
                verify: &Sanctum.ExecutionStanding.stamp_only/1
              )
 
-    # The rows and charges are settled already; the child still holds its
-    # node slot, its runner untold.
+    # The rows and charges are settled already.
     assert ended(ctx, child_id) == @settled
     {:ok, rows} = Arca.BudgetReservations.charges(Sanctum.Context.actor(ctx), authority.budget.id)
     assert rows == []
-    assert Process.alive?(Attempt.whereis(child_id))
 
-    # Its next host call finds its attempt fenced, and the runner ends it.
+    # The child's attempt reads its row ended and stops what runs it, and
+    # its next host call finds its attempt fenced, whichever comes first.
     release_held!()
 
     assert_stopped(runner, [root_id, child_id])
     assert ended(ctx, child_id) == @settled
     assert_budget(ctx, authority, [], children)
     assert {:root, {:error, _cancelled}} = await_root(root)
+  end
+
+  test "a closer gone after its commit leaves nothing held of a child whose admission's answers were both lost",
+       %{ctx: ctx, children: children} do
+    root_id = Prima.UUID7.execution_id()
+
+    # The root's admission of its child is answered twice and both answers
+    # are lost: CYFR admitted the child, and its runner never learns it.
+    # The root is held at its completion, so the cancel finds it running.
+    TwoServices.plan!(:admit_child, [:forward_then_drop, :forward_then_drop])
+    TwoServices.hold!(:complete, root_id, once: true)
+    root = start_root(ctx, root_id, steps([%{"spawn" => run(echo())}]))
+    assert_receive {:held, ^root_id, close}, 30_000
+    assert [child_id] = children_of(root_id)
+    assert TwoServices.seen(:admit_child) == [:forward_then_drop, :forward_then_drop]
+    authority = TwoServices.entered(root_id)
+    runner = runner_of(ctx, root_id)
+    assert_budget(ctx, authority, [child_id], children)
+
+    # The cancel's terminal write commits, and nothing after it runs: no
+    # announcement, no slot given back, no stop.
+    %{current_attempt: attempt} = Arca.Repo.get!(Arca.Schemas.Execution, root_id)
+
+    assert {:ok, %{status: "cancelled", settled: [%{id: ^child_id, charges: [_charge]}]}} =
+             Arca.Execution.record_end(
+               Sanctum.Context.actor(ctx),
+               root_id,
+               "cancelled",
+               %{completed_at: DateTime.utc_now(), duration_ms: 1},
+               attempt,
+               grant: :stored,
+               verify: &Sanctum.ExecutionStanding.stamp_only/1
+             )
+
+    assert ended(ctx, child_id) == @settled
+
+    # The root's runner ends, and no report of a runner's end names the
+    # child: its attempt reads its row ended, finds nothing running it and
+    # gives back what it held, with no sweep.
+    TwoServices.release!(close)
+    assert {:root, {:error, _cancelled}} = await_root(root)
+    assert_stopped(runner, [root_id, child_id])
+    assert_budget(ctx, authority, [], children)
   end
 
   test "a parent cancelled while its child's stop is under way settles the child, and nothing waits on its lease",

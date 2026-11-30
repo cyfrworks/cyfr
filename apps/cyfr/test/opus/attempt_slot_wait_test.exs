@@ -256,7 +256,7 @@ defmodule Opus.AttemptSlotWaitTest do
 
       # The cancel again, and the stop it ends with delivered again.
       assert {:error, :not_cancellable} = Opus.cancel(ctx, queued)
-      assert :ok = Dispatch.stop(queued, ctx.athanor_id)
+      assert :ok = Dispatch.stop(queued)
       assert_accounting(held, [sibling], 1)
       assert is_pid(Attempt.whereis(sibling))
 
@@ -300,7 +300,7 @@ defmodule Opus.AttemptSlotWaitTest do
       assert_accounting(%{held | children: held.children - 1}, [sibling], 1)
 
       # The rest of the cancel finds nothing to stop and releases nothing.
-      assert :ok = Dispatch.stop(queued, ctx.athanor_id)
+      assert :ok = Dispatch.stop(queued)
       assert_accounting(%{held | children: held.children - 1}, [sibling], 1)
       assert_slots(%{available: 1, queued: 0})
 

@@ -484,7 +484,7 @@ defmodule Cyfr.Test.ScriptedWorkerTest do
 
     # A kill of a run no runner runs finds nothing, and is no failure.
     assert {:error, :not_found} = WorkerClient.kill(ScriptedWorker.endpoint(), "exec_none")
-    assert :ok = Dispatch.stop("exec_none", ctx.athanor_id)
+    assert :ok = Dispatch.stop("exec_none")
     assert ScriptedWorker.kills() == ["exec_none"]
   end
 

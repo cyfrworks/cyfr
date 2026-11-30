@@ -25,7 +25,7 @@ defmodule Opus.TurnRoot do
   The slot is one of the execution slots (`Prima.Slots`, the instance
   `Opus.Slots`), keyed by the athanor. It is taken together with
   the registry entry that lets a cancel find the holder
-  (`Opus.Dispatch.stop/2`), and both are given back together. A
+  (`Opus.Dispatch.stop/1`), and both are given back together. A
   claim or an adoption reads its row once it holds both: a root whose row
   ended while it waited for the slot, when a cancel found no holder to
   stop, gives them straight back and is refused. A cancel that finds the

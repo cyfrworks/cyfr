@@ -255,7 +255,7 @@ defmodule Opus.Sweeper do
       Logger.info("[Opus.Sweeper] retired turn #{ended.id} ended cancelled")
       Opus.Programs.end_turn(actor.athanor_id, ended.id)
       Dispatch.settled(ended.settled)
-      Dispatch.stop(execution_id, actor.athanor_id)
+      Dispatch.stop(execution_id)
     else
       {:error, reason} ->
         Logger.warning("[Opus.Sweeper] retired turn #{turn_id} was not ended: #{inspect(reason)}")
