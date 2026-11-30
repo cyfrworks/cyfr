@@ -5,14 +5,14 @@ defmodule PrismWeb.SchedulesLiveTest do
   use PrismWeb.ConnCase, async: false
 
   # The test guest's WIT folder, as a publish carries it beside the binary.
-  @wit for {rel, bytes} <- Cyfr.Test.Guests.wit_files(), do: {Path.split(rel), bytes}
+  @wit Cyfr.Test.Guests.unit_files(:reagent)
 
   setup %{conn: conn} do
     user = test_user()
     conn = log_in_user(conn, user)
     ctx = %{Sanctum.TestContext.local() | athanor_id: seated_athanor().id, user_id: user.user_id}
 
-    wasm = Cyfr.Test.Guests.wasm()
+    wasm = Cyfr.Test.Guests.wasm(:reagent)
 
     {:ok, _} =
       Compendium.Registry.publish_bytes(ctx, wasm, %{
@@ -617,7 +617,7 @@ defmodule PrismWeb.SchedulesLiveTest do
       before = made!(view, ctx, params)
 
       {:ok, _} =
-        Compendium.Registry.publish_bytes(ctx, Cyfr.Test.Guests.wasm(), %{
+        Compendium.Registry.publish_bytes(ctx, Cyfr.Test.Guests.wasm(:reagent), %{
           name: "other-target",
           version: "0.1.0",
           description: "Another target"
@@ -650,7 +650,7 @@ defmodule PrismWeb.SchedulesLiveTest do
       before = made!(view, ctx, params)
 
       {:ok, _} =
-        Compendium.Registry.publish_bytes(ctx, Cyfr.Test.Guests.wasm(), %{
+        Compendium.Registry.publish_bytes(ctx, Cyfr.Test.Guests.wasm(:reagent), %{
           name: "uncovered",
           version: "0.1.0",
           description: "No grant covers it"
@@ -806,7 +806,7 @@ defmodule PrismWeb.SchedulesLiveTest do
       edit!(view, opened.id)
 
       {:ok, _} =
-        Compendium.Registry.publish_bytes(ctx, Cyfr.Test.Guests.wasm(), %{
+        Compendium.Registry.publish_bytes(ctx, Cyfr.Test.Guests.wasm(:reagent), %{
           name: "replacement",
           version: "0.1.0",
           description: "Another target"

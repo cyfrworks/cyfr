@@ -16,7 +16,7 @@ defmodule PrismWeb.WebhooksLiveTest do
   use PrismWeb.ConnCase, async: false
 
   # The test guest's WIT folder, as a publish carries it beside the binary.
-  @wit for {rel, bytes} <- Cyfr.Test.Guests.wit_files(), do: {Path.split(rel), bytes}
+  @wit Cyfr.Test.Guests.unit_files(:reagent)
 
   import Phoenix.LiveViewTest
   import Prima.Test.Wait
@@ -39,7 +39,7 @@ defmodule PrismWeb.WebhooksLiveTest do
           user_id: user.user_id
       }
 
-      wasm = Cyfr.Test.Guests.wasm()
+      wasm = Cyfr.Test.Guests.wasm(:reagent)
 
       {:ok, _} =
         Compendium.Registry.publish_bytes(ctx, wasm, %{
@@ -221,7 +221,7 @@ defmodule PrismWeb.WebhooksLiveTest do
       }
 
       {:ok, _} =
-        Compendium.Registry.publish_bytes(ctx, Cyfr.Test.Guests.wasm(), %{
+        Compendium.Registry.publish_bytes(ctx, Cyfr.Test.Guests.wasm(:reagent), %{
           name: "listed-target",
           version: "0.1.0",
           description: "webhook target"

@@ -164,7 +164,7 @@ defmodule PrismWeb.SystemLayerTest do
   use PrismWeb.ConnCase, async: false
 
   # The test guest's WIT folder, as a publish carries it beside the binary.
-  @wit for {rel, bytes} <- Cyfr.Test.Guests.wit_files(), do: {Path.split(rel), bytes}
+  @wit Cyfr.Test.Guests.unit_files(:reagent)
 
   import ExUnit.CaptureLog
   import Ecto.Query, only: [from: 2]
@@ -576,7 +576,7 @@ defmodule PrismWeb.SystemLayerTest do
   # Grants
   # ---------------------------------------------------------------------------
 
-  @wasm Cyfr.Test.Guests.wasm()
+  @wasm Cyfr.Test.Guests.wasm(:reagent)
 
   # A reagent in the person's athanor whose one credential need no
   # grant has bound yet, and a vault entry that can meet it.
@@ -585,7 +585,7 @@ defmodule PrismWeb.SystemLayerTest do
     name = "layer-needs-key-#{System.unique_integer([:positive])}"
 
     {:ok, _} =
-      Compendium.Registry.publish_bytes(local, Cyfr.Test.Guests.wasm(), %{
+      Compendium.Registry.publish_bytes(local, Cyfr.Test.Guests.wasm(:reagent), %{
         name: name,
         version: "0.1.0",
         description: "A reagent that needs a key",
@@ -644,7 +644,7 @@ defmodule PrismWeb.SystemLayerTest do
 
   defp publish_asking!(local, name, version, domains) do
     {:ok, _} =
-      Compendium.Registry.publish_bytes(local, Cyfr.Test.Guests.wasm(), %{
+      Compendium.Registry.publish_bytes(local, Cyfr.Test.Guests.wasm(:reagent), %{
         name: name,
         version: version,
         description: "A reagent that asks for more",
@@ -1096,7 +1096,7 @@ defmodule PrismWeb.SystemLayerTest do
   # A reagent in the person's athanor with `manifest`, as `ref`.
   defp publish_reagent!(local, name, manifest) do
     {:ok, _} =
-      Compendium.Registry.publish_bytes(local, Cyfr.Test.Guests.wasm(), %{
+      Compendium.Registry.publish_bytes(local, Cyfr.Test.Guests.wasm(:reagent), %{
         name: name,
         version: "0.1.0",
         description: "A reagent of the layer's tests",
@@ -2386,7 +2386,7 @@ defmodule PrismWeb.SystemLayerTest do
     # its key is for the hosts of `caps`' egress domains.
     defp asking_caps!(local, name, version, caps, extra \\ %{}) do
       {:ok, _} =
-        Compendium.Registry.publish_bytes(local, Cyfr.Test.Guests.wasm(), %{
+        Compendium.Registry.publish_bytes(local, Cyfr.Test.Guests.wasm(:reagent), %{
           name: name,
           version: version,
           description: "A reagent asking for methods",
@@ -2982,7 +2982,7 @@ defmodule PrismWeb.SystemLayerTest do
       attach = fn header -> %{"in" => "header", "name" => header, "template" => "{value}"} end
 
       {:ok, _} =
-        Compendium.Registry.publish_bytes(local, Cyfr.Test.Guests.wasm(), %{
+        Compendium.Registry.publish_bytes(local, Cyfr.Test.Guests.wasm(:reagent), %{
           name: name,
           version: version,
           description: "a reagent with a key to connect",
@@ -3771,7 +3771,7 @@ defmodule PrismWeb.SystemLayerTest do
       ref = "r:local.#{caller}"
 
       {:ok, _} =
-        Compendium.Registry.publish_bytes(local, Cyfr.Test.Guests.wasm(), %{
+        Compendium.Registry.publish_bytes(local, Cyfr.Test.Guests.wasm(:reagent), %{
           name: caller,
           version: "1.0.0",
           manifest:
@@ -5953,7 +5953,7 @@ defmodule PrismWeb.SystemLayerTest do
     test "a webhook the page asked for is made once its confirmation is proven, with no grant " <>
            "prompt",
          %{conn: conn, local: local} do
-      wasm = Cyfr.Test.Guests.wasm()
+      wasm = Cyfr.Test.Guests.wasm(:reagent)
 
       {:ok, _} =
         Compendium.Registry.publish_bytes(local, wasm, %{

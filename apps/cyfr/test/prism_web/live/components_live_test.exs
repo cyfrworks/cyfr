@@ -23,16 +23,15 @@ defmodule PrismWeb.ComponentsLiveTest do
   @ref "r:local.shelf-tool"
   @profile "prof_shelf_tool"
 
-  @valid_wasm Cyfr.Test.Guests.wasm()
+  @valid_wasm Cyfr.Test.Guests.wasm(:reagent)
 
   @version_dir ["entries", "local", "r", "shelf-tool", "1.0.0"]
 
-  # The guest's WIT folder, written into the unit folder `dir`
-  # (`Cyfr.Test.Guests.wit_files/0`: each file's path relative to the
-  # unit, and its bytes).
+  # The guest's WIT folder, written into the unit folder `dir` as a
+  # unit's files are laid: each file's segments under the unit.
   defp lay_wit!(dir) do
-    for {rel, bytes} <- Cyfr.Test.Guests.wit_files() do
-      path = Path.join(dir, rel)
+    for {segments, bytes} <- Cyfr.Test.Guests.unit_files(:reagent) do
+      path = Path.join([dir | segments])
       File.mkdir_p!(Path.dirname(path))
       File.write!(path, bytes)
     end
@@ -280,13 +279,13 @@ defmodule PrismWeb.ComponentsLiveTest do
       Arca.Test.UnitFixtures.ship_and_register!(ctx, "r", "local", "shelf-model", "1.0.0",
         manifest: manifest.("1.0.0"),
         wasm: @valid_wasm,
-        files: Cyfr.Test.Guests.wit_files()
+        unit_files: Cyfr.Test.Guests.unit_files(:reagent)
       )
 
     Arca.Test.UnitFixtures.seed_component!("r", "local", "shelf-model", "1.1.0",
       manifest: manifest.("1.1.0"),
       wasm: @valid_wasm,
-      files: Cyfr.Test.Guests.wit_files()
+      unit_files: Cyfr.Test.Guests.unit_files(:reagent)
     )
 
     grant = fn ->
@@ -652,7 +651,7 @@ defmodule PrismWeb.ComponentsLiveTest do
             "publisher" => "local"
           }),
         wasm: @valid_wasm,
-        files: Cyfr.Test.Guests.wit_files()
+        unit_files: Cyfr.Test.Guests.unit_files(:reagent)
       )
   end
 
@@ -829,8 +828,7 @@ defmodule PrismWeb.ComponentsLiveTest do
           tags: ["distinctive-tag"],
           manifest: Jason.encode!(%{})
         },
-        unit_files:
-          for({rel, bytes} <- Cyfr.Test.Guests.wit_files(), do: {Path.split(rel), bytes})
+        unit_files: Cyfr.Test.Guests.unit_files(:reagent)
       )
 
     {view, _html} = mount_athanor(conn, "/compendium")

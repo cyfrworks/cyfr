@@ -44,7 +44,7 @@ defmodule PrismWeb.ConsentSheetComponentTest do
   use PrismWeb.ConnCase, async: false
 
   # The test guest's WIT folder, as a publish carries it beside the binary.
-  @wit for {rel, bytes} <- Cyfr.Test.Guests.wit_files(), do: {Path.split(rel), bytes}
+  @wit Cyfr.Test.Guests.unit_files(:reagent)
 
   import Ecto.Query, only: [from: 2]
 
@@ -1011,7 +1011,7 @@ defmodule PrismWeb.ConsentSheetComponentTest do
       # A need the reagent reads itself, of two fields: the entry holds
       # one by the same name, and the other under a name of its own.
       {:ok, _} =
-        Compendium.Registry.publish_bytes(local, Cyfr.Test.Guests.wasm(), %{
+        Compendium.Registry.publish_bytes(local, Cyfr.Test.Guests.wasm(:reagent), %{
           name: name,
           version: "0.1.0",
           description: "A reagent reading two fields",
@@ -2104,7 +2104,7 @@ defmodule PrismWeb.ConsentSheetComponentTest do
       name = "sheet-cap-#{System.unique_integer([:positive])}"
 
       {:ok, _} =
-        Compendium.Registry.publish_bytes(local, Cyfr.Test.Guests.wasm(), %{
+        Compendium.Registry.publish_bytes(local, Cyfr.Test.Guests.wasm(:reagent), %{
           name: name,
           version: "0.1.0",
           description: "A reagent that asks for a memory bound",
@@ -2194,7 +2194,7 @@ defmodule PrismWeb.ConsentSheetComponentTest do
       ref = "r:local.#{name}"
 
       {:ok, _} =
-        Compendium.Registry.publish_bytes(local, Cyfr.Test.Guests.wasm(), %{
+        Compendium.Registry.publish_bytes(local, Cyfr.Test.Guests.wasm(:reagent), %{
           name: name,
           version: "0.1.0",
         }, unit_files: @wit)
@@ -2329,7 +2329,7 @@ defmodule PrismWeb.ConsentSheetComponentTest do
       caps = %{"egress" => %{"domains" => ["api.egress.example", "cdn.egress.example"]}}
 
       {:ok, _} =
-        Compendium.Registry.publish_bytes(local, Cyfr.Test.Guests.wasm(), %{
+        Compendium.Registry.publish_bytes(local, Cyfr.Test.Guests.wasm(:reagent), %{
           name: name,
           version: "0.1.0",
           description: "A reagent that names egress",
@@ -2481,7 +2481,7 @@ defmodule PrismWeb.ConsentSheetComponentTest do
       name = "sheet-shared-#{System.unique_integer([:positive])}"
 
       {:ok, _} =
-        Compendium.Registry.publish_bytes(local, Cyfr.Test.Guests.wasm(), %{
+        Compendium.Registry.publish_bytes(local, Cyfr.Test.Guests.wasm(:reagent), %{
           name: name,
           version: "0.1.0",
           description: "A reagent calling the model with a key CYFR attaches",

@@ -44,8 +44,8 @@ defmodule PrismWeb.VaultLiveTest do
     {:ok, _} =
       Arca.Test.UnitFixtures.ship_and_register!(seed_ctx(), "r", "local", name, version,
         manifest: manifest,
-        wasm: Cyfr.Test.Guests.wasm(),
-        files: Cyfr.Test.Guests.wit_files()
+        wasm: Cyfr.Test.Guests.wasm(:reagent),
+        unit_files: Cyfr.Test.Guests.unit_files(:reagent)
       )
 
     :ok

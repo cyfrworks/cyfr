@@ -44,13 +44,12 @@ defmodule PrismWeb.ComponentDetailLiveTest do
 
   # The test guest (`api#run(trap: option<bool>) -> {ran: bool}`)
   # published as the reagent `r:local.<name>:1.0.0` with `manifest`,
-  # beside its WIT folder (`Cyfr.Test.Guests.wit_files/0`, relative path
-  # and bytes, as a shipped unit's files are given).
+  # beside its WIT folder.
   defp publish!(ctx, name, manifest \\ %{}) do
     {:ok, _} =
       Compendium.Registry.publish_bytes(
         ctx,
-        Cyfr.Test.Guests.wasm(),
+        Cyfr.Test.Guests.wasm(:reagent),
         %{
           name: name,
           version: "1.0.0",
@@ -59,8 +58,7 @@ defmodule PrismWeb.ComponentDetailLiveTest do
           tags: [],
           manifest: Jason.encode!(manifest)
         },
-        unit_files:
-          for({rel, bytes} <- Cyfr.Test.Guests.wit_files(), do: {Path.split(rel), bytes})
+        unit_files: Cyfr.Test.Guests.unit_files(:reagent)
       )
   end
 
@@ -413,11 +411,11 @@ defmodule PrismWeb.ComponentDetailLiveTest do
       Cyfr.Test.SeedBundle.isolate!()
 
       {:ok, _} =
-        Arca.Test.UnitFixtures.ship_bytes!(ctx, Cyfr.Test.Guests.wasm(), %{
+        Arca.Test.UnitFixtures.ship_bytes!(ctx, Cyfr.Test.Guests.wasm(:reagent), %{
           name: "run-probe",
           version: "0.1.0",
           description: "answers every call but a trap",
-          files: Cyfr.Test.Guests.wit_files()
+          unit_files: Cyfr.Test.Guests.unit_files(:reagent)
         })
 
       {:ok, _} = Sanctum.Consent.Bootstrap.run(ctx)
@@ -544,13 +542,13 @@ defmodule PrismWeb.ComponentDetailLiveTest do
 
     @page "/compendium/r:local.question-probe:1.0.0"
 
-    # The question probe's WIT folder, shipped beside it: each file's path
-    # relative to the unit, and its bytes.
+    # The question probe's WIT folder, shipped beside it as a unit's files
+    # are: each file's segments under the unit, and its bytes.
     defp probe_wit do
       dir = Path.dirname(@probe)
 
       for file <- Path.wildcard(Path.join(dir, "wit/**/*.wit")),
-          do: {Path.relative_to(file, dir), File.read!(file)}
+          do: {Path.split(Path.relative_to(file, dir)), File.read!(file)}
     end
 
     # The question probe (`tests/wasm/question_probe`), which asks before
@@ -565,16 +563,16 @@ defmodule PrismWeb.ComponentDetailLiveTest do
           name: "question-probe",
           version: "1.0.0",
           manifest: %{"asks" => Q.asks()},
-          files: probe_wit()
+          unit_files: probe_wit()
         })
 
       # A second reagent of the same athanor, to move the page to.
       {:ok, _} =
-        Arca.Test.UnitFixtures.ship_bytes!(ctx, Cyfr.Test.Guests.wasm(), %{
+        Arca.Test.UnitFixtures.ship_bytes!(ctx, Cyfr.Test.Guests.wasm(:reagent), %{
           name: "run-probe",
           version: "0.1.0",
           description: "answers every call but a trap",
-          files: Cyfr.Test.Guests.wit_files()
+          unit_files: Cyfr.Test.Guests.unit_files(:reagent)
         })
 
       {:ok, _} = Sanctum.Consent.Bootstrap.run(ctx)
