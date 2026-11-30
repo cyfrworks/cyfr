@@ -2358,6 +2358,73 @@ fn requests_every_fetch_end_code_answers_the_guest_in_a_type_of_its_interface() 
 }
 
 #[test]
+fn guest_error_the_kinds_the_runner_gives_a_call_itself_are_the_vectors() {
+    // The kinds the runner names a refusal or failure with, as `words`
+    // spells them, held to the vector's sections, so a kind renamed on
+    // either side fails here: any import's before it reaches CYFR, each
+    // interface's own, and a child's or tool's, which with those CYFR
+    // alone renders and the runner hands on are the invoke types exactly.
+    use cyfr_runner::words;
+    let types = fixture("guest_error.json");
+    let listed = |section: &Value, name: &str| -> BTreeSet<String> {
+        cases(section, name)
+            .iter()
+            .map(|kind| s(kind).to_owned())
+            .collect()
+    };
+    let named = |kinds: &[&str]| -> BTreeSet<String> {
+        kinds.iter().map(|kind| (*kind).to_owned()).collect()
+    };
+    assert_eq!(
+        listed(&types["any_types"], "any_types"),
+        named(&[words::POSTS_KIND, words::ROOM_KIND])
+    );
+    let imports = &types["import_types"];
+    let interfaces = [
+        (
+            "storage",
+            named(&[words::TOO_LARGE_KIND, words::STORAGE_KIND]),
+        ),
+        (
+            "secrets",
+            named(&[words::INVALID_KIND, words::CREDENTIALS_KIND]),
+        ),
+        (
+            "events",
+            named(&[words::TOO_LARGE_KIND, words::DISPATCH_KIND]),
+        ),
+        ("clock", named(&[words::SLEEP_KIND])),
+    ];
+    for (interface, kinds) in &interfaces {
+        assert_eq!(
+            listed(&imports[*interface], interface),
+            *kinds,
+            "{interface}"
+        );
+    }
+    assert_eq!(
+        imports.as_object().map(serde_json::Map::len),
+        Some(interfaces.len())
+    );
+    let invoke = listed(&types["invoke_types"], "invoke_types");
+    let passed_on = listed(&types["invoke_passed_on"], "invoke_passed_on");
+    let own = named(&[
+        words::INVALID_KIND,
+        words::TOO_LARGE_KIND,
+        words::DISPATCH_KIND,
+        words::CHILD_KIND,
+    ]);
+    assert!(own.is_disjoint(&passed_on), "{own:?} and {passed_on:?}");
+    assert_eq!(
+        own.union(&passed_on).cloned().collect::<BTreeSet<_>>(),
+        invoke
+    );
+    // A setup CYFR asks for is its own refusal, which the runner hands on
+    // under this kind.
+    assert!(passed_on.contains(words::SETUP_KIND));
+}
+
+#[test]
 fn requests_the_header_rosters_are_the_vectors() {
     use cyfr_runner::imports::http;
     let v = fixture("host_api.json");

@@ -1688,6 +1688,36 @@ fn a_guest_flooding_its_events_is_paced_and_its_close_follows_its_fail() {
         service.ops(),
         ["attach", "fetch_artifact", "complete", "attach", "fail"]
     );
+    // Past the runner's events' budget an event is dropped and noted: the
+    // first in a line of its own, the rest counted at the attempt's end.
+    service.close_control();
+    assert_eq!(service.exit(SOON).code(), Some(0));
+    let errors = service.errors();
+    let said: Vec<&str> = errors
+        .lines()
+        .filter(|line| line.contains("past the runner's budget"))
+        .collect();
+    assert_eq!(said.len(), 2, "{errors}");
+    assert_eq!(
+        said[0],
+        format!(
+            "cyfr-runner: {}'s events are past the runner's budget of {} at once and {} a \
+             second; the event storage.call and the rest past it are not sent",
+            job.execution_id,
+            cyfr_runner::control::EVENT_BURST,
+            cyfr_runner::control::EVENTS_PER_SECOND
+        ),
+        "{errors}"
+    );
+    let more: u64 = said[1]
+        .strip_prefix(&format!(
+            "cyfr-runner: {} logged an event past the runner's budget ",
+            job.execution_id
+        ))
+        .and_then(|rest| rest.strip_suffix(" more times"))
+        .and_then(|count| count.parse().ok())
+        .unwrap_or_else(|| panic!("{errors}"));
+    assert!(more > 0, "{errors}");
 }
 
 #[test]

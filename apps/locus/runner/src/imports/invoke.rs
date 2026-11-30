@@ -281,7 +281,20 @@ async fn run_child(
         Some(Answer::Output(mut output)) => {
             String::from_utf8(std::mem::take(&mut *output)).map_err(|_| call_failed())
         }
-        Some(Answer::Uncertain(message)) => Err(super::Error::Uncertain(message.to_string())),
+        // A child stopped with its work possibly still running: the guest
+        // is told the operation it asked, and the sentence why goes to the
+        // log (`wit/host.wit`'s `uncertain`).
+        Some(Answer::Uncertain(message)) => {
+            let host = &run.host;
+            host.note("a child whose effect is not known", || {
+                format!(
+                    "{}'s child was stopped, its effect not known: {}",
+                    host.execution_id(),
+                    message.as_str()
+                )
+            });
+            Err(super::uncertain("admit_child"))
+        }
         Some(Answer::Failed(message)) => Err(failed(words::CHILD_KIND, message.as_str())),
         None => Err(failed(words::CHILD_KIND, words::ENDED)),
     })

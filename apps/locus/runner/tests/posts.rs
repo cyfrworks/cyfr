@@ -12,7 +12,10 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
+use cyfr_runner::boundary::VAL_BYTES;
 use cyfr_runner::budget;
+use cyfr_runner::wire::decode_base64;
+use cyfr_runner::words;
 use support::{Job, PROBE, Reply, Service, Upstream, call, pin, standard};
 
 const SOON: Duration = Duration::from_secs(60);
@@ -267,6 +270,45 @@ fn two_storage_reads_are_answered_at_once_and_the_third_waits_for_one_to_retire(
         first_answer.is_some_and(|answer| calls[1] < answer && answer < calls[2]),
         "{order:?}"
     );
+}
+
+#[test]
+fn a_read_behind_emits_holding_its_room_waits_for_them_to_retire_and_is_answered() {
+    // An emit takes its whole room at its call, admitted at once: two
+    // large ones leave no room for a read's answer beside them, so the
+    // read waits in the line for them to retire, never refused while
+    // they are still to.
+    let event = format!(r#"{{"p":"{}"}}"#, "A".repeat(620_000));
+    let text = cyfr_runner::wire::json_len(&event) as u64 + 256;
+    let emit = budget::call_room(event.len() as u64, text) + budget::SMALL_ANSWER_BYTES;
+    assert!(2 * emit + budget::LARGE_ANSWER_BYTES > budget::RESERVE_BYTES);
+    let mut service = Service::start();
+    let job = Job::new(
+        PROBE,
+        &call(
+            "test:probe/api@0.1.0#together",
+            json!({"ops": [{"emit": event}, {"emit": event}, {"read": "notes/a.txt"}]}),
+        ),
+    )
+    .bound(json!({"max_request_size": 10_485_760}));
+    service.assign(
+        &job,
+        Box::new(|call, job| match call.op.as_str() {
+            "push_deltas" => {
+                let deltas = call.args["deltas"].as_array().map_or(0, Vec::len);
+                Reply::Ok(json!(vec![r#"{"ok":true}"#; deltas]))
+            }
+            "storage" => Reply::Ok(json!({"path": "notes/a.txt", "content": "b2s=", "size": 2})),
+            _ => standard(call, job),
+        }),
+    );
+    let output = completed(&service, &job);
+    assert_eq!(
+        output["results"],
+        json!([{"ok": "nothing"}, {"ok": "nothing"}, {"ok": {"bytes": "b2s="}}]),
+        "{output}"
+    );
+    assert_eq!(service.calls_of("storage").len(), 1);
 }
 
 #[test]
@@ -596,6 +638,76 @@ fn largest_write(path: &str) -> u64 {
     low as u64
 }
 
+#[test]
+fn an_attached_body_on_each_side_of_one_calls_room_is_sent_or_refused_at_the_import() {
+    // P2 (c)'s attached half: CYFR makes a request that names a connection
+    // as one host call, so the largest body whose call seals within a host
+    // call's bound is sent, and one byte more is refused before anything
+    // is sent, whatever the node's max_request_size says.
+    let url = "https://api.example.test/upload";
+    let fits = largest_attached_body(url, "api_key");
+    let attached = |fill: u64| {
+        json!({"fetch": {"method": "post", "url": url, "headers": [], "body": "", "fill": fill,
+                         "connection": "api_key", "end": true}})
+    };
+    let mut service = Service::start();
+    let job = Job::new(
+        PROBE,
+        &call(
+            "test:probe/api@0.1.0#in-turn",
+            json!({"ops": [attached(fits), attached(fits + 1)]}),
+        ),
+    )
+    .bound(json!({"max_request_size": 10_485_760}));
+    service.assign_fetching(
+        &job,
+        Box::new(standard),
+        Box::new(|_fetch, _job| vec![Upstream::End(None)]),
+    );
+    let output = completed(&service, &job);
+    let results = output["results"].as_array().expect("the results");
+    assert_eq!(
+        results[1]["err"]["refused"],
+        json!({"kind": "request_too_large", "message": words::ATTACHED_TOO_LARGE,
+               "remediation": null}),
+        "{output}"
+    );
+    let sent = service.frames_of("fetch");
+    assert_eq!(sent.len(), 1, "{output}");
+    let body = decode_base64(sent[0]["body"].as_str().expect("a body")).expect("base64");
+    assert_eq!(body.len() as u64, fits);
+    assert!((570 * 1024..=576 * 1024).contains(&fits), "{fits}");
+}
+
+/// The largest body a request naming `connection` carries in the one host
+/// call CYFR makes it with, from that call's own encoding
+/// (`Prima.AttachedRequest.to_args/1`).
+fn largest_attached_body(url: &str, connection: &str) -> u64 {
+    let sealed = |length: usize| {
+        let call = cyfr_runner::imports::args([
+            ("call_id", Value::String("A".repeat(22))),
+            ("connection", Value::String(connection.to_owned())),
+            ("headers", Value::Array(Vec::new())),
+            ("method", Value::String("POST".to_owned())),
+            ("purpose", Value::String("fetch".to_owned())),
+            ("url", Value::String(url.to_owned())),
+            ("body", Value::String("A".repeat(length.div_ceil(3) * 4))),
+            ("body_encoding", Value::String("base64".to_owned())),
+        ]);
+        cyfr_runner::host::sealed_len("attached_fetch", &call)
+    };
+    let (mut low, mut high) = (0, cyfr_runner::host::MAX_BODY_BYTES);
+    while low < high {
+        let middle = (low + high).div_ceil(2);
+        if sealed(middle) <= cyfr_runner::host::MAX_BODY_BYTES {
+            low = middle;
+        } else {
+            high = middle - 1;
+        }
+    }
+    low as u64
+}
+
 /// The run's sentence, when it failed: its `fail`'s error.
 fn failure(service: &Service, job: &Job) -> String {
     let wait = SOON.max(Duration::from_millis(job.timeout_ms));
@@ -625,7 +737,7 @@ fn a_list_u8_argument_passes_at_the_budgets_threshold_and_one_byte_more_is_refus
     // Built, the arguments hold 48 bytes for the list and for each byte,
     // and the call holds them while it lasts: what its posts may reserve
     // beside them is what is left.
-    let built = budget::VAL_BYTES * (n + 1);
+    let built = VAL_BYTES * (n + 1);
     let left = budget::RESERVE_BYTES - built;
     assert_eq!(
         (n / 1024, built / 1024 / 1024, left / 1024 / 1024),
@@ -648,7 +760,7 @@ fn a_list_u8_argument_passes_at_the_budgets_threshold_and_one_byte_more_is_refus
 fn a_list_u8_result_passes_at_the_fuels_threshold_and_one_byte_more_is_refused() {
     // C4 outward: the result's lift is held to the store's hostcall fuel,
     // a value's 48 bytes for each element.
-    let n = budget::FUEL_BYTES / budget::VAL_BYTES;
+    let n = budget::FUEL_BYTES / VAL_BYTES;
     assert_eq!(n / 1000, 132);
     for (length, passes) in [(n, true), (n + 1, false)] {
         let mut service = Service::start();
