@@ -91,13 +91,13 @@ defmodule Cyfr.DeclaredOperationsTest do
   describe "an argument that names, narrows or bounds" do
     test "a grant's narrowing is decided, and a grant names no origins", %{ctx: ctx} do
       decisions = %{
-        "ref" => "r:local.no-such-component",
+        "ref" => "r:local.no-such-entry",
         "subset" => %{"r:local.x" => %{"egress" => %{"domains" => []}}}
       }
 
-      # Decoded and carried into the walk, which finds no such component.
+      # Decoded and carried into the walk, which finds no such entry.
       assert call(ctx, "profile", "preview", %{"decisions" => decisions}) ==
-               {:error, "component_not_found"}
+               {:error, "entry_not_found"}
 
       origins = Map.put(decisions, "origins", ["interactive"])
 

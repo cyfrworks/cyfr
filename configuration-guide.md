@@ -10,6 +10,13 @@ with a restart. A **platform setting** is stored in the database, the
 same on every server, and a platform admin changes it on Prism's
 Settings page or through the `settings` tool.
 
+Several names below concern the reagents and tinctures the server runs and
+opens. A reagent is a small program CYFR runs for you in a sealed sandbox; it reaches only what you grant it.
+A tincture is a page that runs in its own sealed frame on your screen, with only what you grant it.
+The Compendium is the catalogue of everything you can run or open here.
+An entry is anything in the Compendium: a reagent or a tincture.
+An entry's name begins with its kind: r: for a reagent, t: for a tincture.
+
 `.env.example` is the starting `.env`: the keys and addresses `cyfr init`
 writes, and the deployment choices commented out. The Locus services'
 own settings, the runtime's among them, are in `.env.locus.example`, one
@@ -66,8 +73,8 @@ value is literal throughout, an open `$(` included.
 | `CYFR_LOG_FORMAT` | `json` for structured logs; unset, plain text. |
 | `CYFR_MCP_ALLOWED_ORIGINS` | Extra origins, comma-separated, the MCP endpoint's Origin check accepts beside the address the request came in at: the private address on this computer, the browser address through the proxy. A localhost origin without a port admits it on any port. |
 | `CYFR_METRICS_TOKEN` | The bearer token a `/metrics` scrape must present; unset, an enabled endpoint is unauthenticated, so bind it privately or allowlist it at the proxy. |
-| `CYFR_OCI_REGISTRY_URL` | The OCI registry components are pulled from and pushed to: a host name, an IPv4 address or a bracketed IPv6 address, with an optional port and no path (default `registry.` before `CYFR_REGISTRY_URL`'s host and port); any other value, and `none` in any case, refuses the boot. |
-| `CYFR_LOCUS_RUNTIME_ROOT` | The worker root, 32 random bytes as 64 hexadecimal digits, read by cyfr alone; every worker service's key derives from it. `cyfr init` mints it, every server of a cluster holds the same one, and without it no component runs. |
+| `CYFR_OCI_REGISTRY_URL` | The OCI registry entries are pulled from and pushed to: a host name, an IPv4 address or a bracketed IPv6 address, with an optional port and no path (default `registry.` before `CYFR_REGISTRY_URL`'s host and port); any other value, and `none` in any case, refuses the boot. |
+| `CYFR_LOCUS_RUNTIME_ROOT` | The worker root, 32 random bytes as 64 hexadecimal digits, read by cyfr alone; every worker service's key derives from it. `cyfr init` mints it, every server of a cluster holds the same one, and without it no reagent runs. |
 | `CYFR_LOCUS_RUNTIME_WORKERS` | The worker services runs are dispatched to, comma-separated `<service_id>=<url>` entries tried in order; compose sets `wrk_locus=http://locus:4200`, and outside compose the default is a worker on this machine. |
 | `CYFR_OTEL_ENABLED` | OpenTelemetry traces over OTLP to `OTEL_EXPORTER_OTLP_ENDPOINT` (default off). Each span is scrubbed of tincture credentials before export, and the boot refuses an `OTEL_TRACES_EXPORTER` that would replace the scrubbing exporter. |
 | `CYFR_PORT` | The loopback listener's port (default 4000), which the stack publishes on this machine's loopback alone, and the port of CYFR's private address. |
@@ -77,8 +84,8 @@ value is literal throughout, an open `$(` included.
 | `CYFR_PROXY_PORT` | The proxy listener's port (default 4001), which the stack publishes only with `proxy`, at `CYFR_PROXY_PUBLISH`. |
 | `CYFR_PROXY_PUBLISH` | Where the stack publishes the proxy listener with a `proxy` browser address, for your own proxy to forward to: an IPv4 loopback address of this machine and a port (default `127.0.0.1:4001`), which `cyfr access browser proxy --publish` writes; any other kind refuses it, and so does an address off the IPv4 loopback (an IPv6 one included: Docker's IPv6 publication does not reach the listener) or the loopback listener's own `127.0.0.1` on `CYFR_PORT`. A stated limit: every program on this machine that can connect to the published port counts as your proxy: CYFR sees Docker's gateway as the peer and cannot tell one local program from another. With `CYFR_TRUSTED_PROXY_HOPS=0` no forwarded address is believed, and every caller counts as one address. With one hop or more, or a `CYFR_TRUSTED_PROXY_CIDRS` that covers Docker's gateway, any such program chooses the client address CYFR uses for its per-address limits and for an API key's address allowlist. Credentials are still required either way, and the scheme is the listener's, not a header's. |
 | `CYFR_PUBLIC_URL` | CYFR's browser address, exactly `https://<CYFR_HOST>`, which `cyfr access browser` writes with the kind; with none CYFR has no such setting and no browser address. A webhook's URL, a copied address and an invitation's link are at it when it is set, and at the private address when it is not. |
-| `CYFR_REGISTRY_URL` | The component registry: a host name or IPv4 address, with an optional port and an optional path a proxy serves it under, whose segments are not empty and which does not end in `/` (default `cyfr.run` in every build), which a person's registry requests are signed for and names resolve at. Every CYFR names one and calls it: cyfr.run, or a registry its operator runs. A registry it cannot reach is answered as unavailable, and an athanor fills from what CYFR ships without it. An IPv6 address is not one, since a signed registry request names its registry by a host name's grammar; any other value, and `none` in any case, refuses the boot. |
-| `CYFR_REQUIRE_SIGNED_PULLS` | Refuse a component pull whose OCI signature cannot be verified (default off: the component is stored as unverified). |
+| `CYFR_REGISTRY_URL` | The registry: a host name or IPv4 address, with an optional port and an optional path a proxy serves it under, whose segments are not empty and which does not end in `/` (default `cyfr.run` in every build), which a person's registry requests are signed for and names resolve at. Every CYFR names one and calls it: cyfr.run, or a registry its operator runs. A registry it cannot reach is answered as unavailable, and an athanor fills from what CYFR ships without it. An IPv6 address is not one, since a signed registry request names its registry by a host name's grammar; any other value, and `none` in any case, refuses the boot. |
+| `CYFR_REQUIRE_SIGNED_PULLS` | Refuse an entry pull whose OCI signature cannot be verified (default off: the entry is stored as unverified). |
 | `CYFR_S3_ACCESS_KEY_ID` | The object store's access key ID, with `CYFR_STORAGE=s3`. |
 | `CYFR_S3_BUCKET` | The object store's bucket, with `CYFR_STORAGE=s3`. |
 | `CYFR_S3_ENDPOINT` | The endpoint of a non-AWS object store (MinIO and the like), usually with `CYFR_S3_PATH_STYLE=on`. |
@@ -88,7 +95,7 @@ value is literal throughout, an open `$(` included.
 | `CYFR_S3_REGION` | The object store's region, with `CYFR_STORAGE=s3`. |
 | `CYFR_S3_SECRET_ACCESS_KEY` | The object store's secret access key, with `CYFR_STORAGE=s3`. |
 | `CYFR_SECRET_KEY_BASE` | The key base that signs sessions (`openssl rand -base64 48`), which `cyfr init` mints. Production requires it, and a value that is blank or shorter than 64 bytes refuses the boot. Unless `CYFR_CRYPTO_KEYRING` is set, the at-rest keyring derives from it, so a new key leaves everything sealed under the old one unreadable and a restored data directory needs the same value. |
-| `CYFR_SEED_PATH` | The seed tree read in place: the component bundle under `components/` and the Aqua template under `aqua/` (default `seed`; the image sets its own). |
+| `CYFR_SEED_PATH` | The seed tree read in place: the shipped entries under `entries/` and the Aqua template under `aqua/` (default `seed`; the image sets its own). |
 | `CYFR_SESSION_SALT` | The session cookie's signing salt; unset, derived from `CYFR_SECRET_KEY_BASE`. Set it only to keep sessions across a key-base rotation. |
 | `CYFR_SETUP_TOKEN` | The installation's setup token, exactly 64 lowercase hexadecimal characters, which `cyfr init` and the CYFR app's setup write into `.env` and nothing removes. It admits the installation's first person, its administrator, with their account, through the setup link (`/setup#<token>`) or the box's own screen, binding the installation to that account, and from then on it opens nothing; unset, setup opens nothing. A malformed value refuses the boot, which never prints it. |
 | `CYFR_STORAGE` | `s3` for S3-compatible object storage, which needs the bucket, region and both keys; unset, the local filesystem under `CYFR_DATA_PATH`. |
@@ -97,7 +104,7 @@ value is literal throughout, an open `$(` included.
 | `CYFR_TAILNET_NODE_ID` | The tailnet machine's stable node ID, 1 to 128 letters, digits, `.`, `_` and `-`, which `cyfr access browser tailnet` reads from Tailscale and writes, and against which every start checks the running machine before Tailscale Serve opens. A tailnet browser address requires it, and any other kind refuses it. |
 | `CYFR_TRUSTED_PROXY_CIDRS` | The proxies whose forwarded headers the proxy listener trusts, comma-separated addresses or CIDRs, which take precedence over `CYFR_TRUSTED_PROXY_HOPS`; the stack names Caddy's and Tailscale's addresses on its `edge` network, and with `proxy` only what `.env` states. The loopback listener trusts none, and an entry that is neither refuses the boot. |
 | `CYFR_TRUSTED_PROXY_HOPS` | The proxy hops in front of the proxy listener when `CYFR_TRUSTED_PROXY_CIDRS` is unset (default 1; 0 to 16). With `proxy` there is no default: the boot refuses to start until `.env` states this or `CYFR_TRUSTED_PROXY_CIDRS`, and since your proxy reaches the stack through Docker's published port, which CYFR sees as Docker's own address, the hops are the one to state. Too few resolves client addresses to a proxy, so API-key address allowlists fail closed. |
-| `CYFR_WASM_TOOLS` | The absolute path of the pinned `wasm-tools` every component is validated with before it is stored or compiled (default `/usr/local/bin/wasm-tools`, where the image installs it; `scripts/wasm-tools.sh` installs the pinned release). A path that names no executable refuses the boot. |
+| `CYFR_WASM_TOOLS` | The absolute path of the pinned `wasm-tools` every reagent is validated with before it is stored or compiled (default `/usr/local/bin/wasm-tools`, where the image installs it; `scripts/wasm-tools.sh` installs the pinned release). A path that names no executable refuses the boot. |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | The OTLP endpoint traces go to (default `http://localhost:4318`). Not under the prefix; listed so every name the boot reads is documented in one place. |
 
 ## Platform settings
@@ -176,7 +183,7 @@ private half there beside its public half.
 
 | Variable | What it sets |
 |---|---|
-| `CYFR_CPU_LIMIT` | The cyfr container's CPU limit (default 4): the control plane's own share of the host, since components run in Locus's runtime role under `LOCUS_RUNTIME_CPU_LIMIT`. |
+| `CYFR_CPU_LIMIT` | The cyfr container's CPU limit (default 4): the control plane's own share of the host, since reagents run in Locus's runtime role under `LOCUS_RUNTIME_CPU_LIMIT`. |
 | `CYFR_LINK_KEY` | The private half of this CYFR's tunnel key and its pre-shared key, `privkey:<64 hex>,psk:<64 hex>`, which `cyfr init` mints beside `CYFR_LINK_PUBLIC` and compose hands the link service: a secret, which no release reads. |
 | `CYFR_LOCUS_APPARMOR` | The AppArmor profile the Locus container runs under on a host with AppArmor, by its name, `cyfr-locus-` and 12 hex digits of its content's hash: `cyfr init` and `cyfr update` write the profile built into `cyfr` here and load it, and a host without AppArmor ignores it. |
 | `CYFR_LOCUS_KVM` | The KVM device a person's VM runs on, `/dev/kvm`, or empty, written with `CYFR_LOCUS_TUN`: both set where this machine has both devices, both empty where it lacks either. No setting: `cyfr init` writes them for a CYFR it makes, `cyfr update` from what the machine has, saying first what giving them the first time removes, and `cyfr restore` as this machine ran them; `cyfr up`, `cyfr backup` and `cyfr access` refuse a device the machine does not have. Empty, the Locus container is given `/dev/null` at `/dev/kvm`, and each person's work runs in its own space. |
