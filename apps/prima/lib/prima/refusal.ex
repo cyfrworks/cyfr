@@ -1101,6 +1101,10 @@ defmodule Prima.Refusal do
       {:uncertain,
        "The call was lost — what was asked may or may not have been done; check before asking again"}
 
+  # A host call on a run another write already ended (a cancel, a lapse,
+  # its parent's close): final, and never asked again (`Prima.HostAPI`).
+  defp row(:ended), do: {:cancelled, "The run had already ended — nothing more was done for it"}
+
   # What a runner's wire carries: a guest error already rendered on the
   # other side, a failure sentence, a setup signal.
   defp row({:guest_error, type, message}) when is_binary(type) and is_binary(message),
@@ -1214,7 +1218,7 @@ defmodule Prima.Refusal do
   end
 
   defp row({tag, _detail} = refusal)
-       when tag in [:delegation_refused, :invoke_invalid, :invalid_need] do
+       when tag in [:invoke_invalid, :invalid_need] do
     if Prima.Authority.Transition.refusal?(refusal),
       do: {:forbidden, Prima.Authority.Transition.deny_message(refusal)}
   end

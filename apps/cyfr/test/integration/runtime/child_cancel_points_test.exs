@@ -60,8 +60,7 @@ defmodule Cyfr.ChildCancelPointsTest do
     test_path =
       Path.join(System.tmp_dir!(), "child_cancel_points_#{System.unique_integer([:positive])}")
 
-    previous = Application.get_env(:arca, :base_path)
-    Application.put_env(:arca, :base_path, test_path)
+    Prima.Test.Env.put_app_env(:arca, :base_path, test_path)
 
     # An athanor of its own: the kills counted against it are this test's.
     ctx = %{Sanctum.TestContext.local(:api) | athanor_id: Prima.UUID7.generate_id("ath")}
@@ -70,10 +69,6 @@ defmodule Cyfr.ChildCancelPointsTest do
     on_exit(fn ->
       Prima.Test.Slots.clear_unreaped(@slots, ctx.athanor_id)
       File.rm_rf!(test_path)
-
-      if previous,
-        do: Application.put_env(:arca, :base_path, previous),
-        else: Application.delete_env(:arca, :base_path)
     end)
 
     Cyfr.Test.Sandbox.stop_work_on_exit()

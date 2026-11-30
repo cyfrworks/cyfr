@@ -306,7 +306,7 @@ defmodule Cyfr.RuntimeConfigWiringTest do
 
           assert warning =~
                    "CYFR_LOCUS_RUNTIME_ROOT is not set: no worker service can " <>
-                     "authenticate to this server, so no component runs."
+                     "authenticate to this server, so no reagent runs."
 
           assert warning =~ "`openssl rand -hex 32`"
           assert warning =~ "`mix cyfr.locus.runtime_key`"

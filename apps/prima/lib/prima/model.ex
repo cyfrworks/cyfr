@@ -4,7 +4,7 @@
 defmodule Prima.Model do
   @moduledoc """
   CYFR's own chat grammar: what Aqua's harness and Opus's program-brain
-  wire speak of a conversation with a model. It names no reagent's
+  wire speak of an exchange with a model. It names no reagent's
   interface, and the runner, the registry and publish checks do not read
   it. Aqua's brains, the shipped model reagents, export their own
   interface, `model:chat/chat@1.0.0` (its WIT is in the model crate,

@@ -580,14 +580,13 @@ defmodule Prima.HostAPI do
   and `args` (`Prima.Call`); a `function` that is not a canonical name, or
   `args` that are not an object, is refused as the guest error
   `invalid_request`. CYFR steps the authority it holds for the caller's
-  attempt, checks the delegation roster its admitted input carries,
-  charges the root budget for the child, applies limits, rates, policy and
-  attestation, writes the child's row under the caller's attempt, claims
-  the child for the caller's runner and unseals its secrets. A child is
-  one async call: its guest awaits it or drops it. The child runs in the
-  caller's runner, which closes its attempt; what the child holds goes
-  back at its terminal write. The caller's attempt must be live: no cancel
-  asked of it and its execution running.
+  attempt, charges the root budget for the child, applies limits, rates,
+  policy and attestation, writes the child's row under the caller's
+  attempt, claims the child for the caller's runner and unseals its
+  secrets. A child is one async call: its guest awaits it or drops it.
+  The child runs in the caller's runner, which closes its attempt; what
+  the child holds goes back at its terminal write. The caller's attempt
+  must be live: no cancel asked of it and its execution running.
 
   `child_key` is the runner's key for this child (`t:child_key/0`). A
   repeat under the caller's attempt with the same key answers the child

@@ -4,9 +4,9 @@
 defmodule Cyfr.Integration.Runtime.EmitAckLostTest do
   @moduledoc """
   An emit CYFR accepted whose acknowledgement is lost on the way back to
-  the runner. The step stub, a model catalyst the runtime runs for real,
-  emits four text deltas, its usage and its stop, and ignores every emit
-  answer as the shipped models do. The suite's wire forwards the stub's
+  the runner. The step stub, a model reagent the runtime runs for real
+  (`model:chat`'s `chat`), emits four text deltas, its usage and its stop,
+  and ignores every emit answer as the shipped models do. The suite's wire forwards the stub's
   first `push_deltas` and answers 502 in place of CYFR's answer, so CYFR
   has pushed the event and charged the root's emit budget before the
   runner hears nothing. The event is on the stream once, the budget is
@@ -25,6 +25,7 @@ defmodule Cyfr.Integration.Runtime.EmitAckLostTest do
   @moduletag :capture_log
 
   @stub TwoServices.stub()
+  @chat "model:chat/chat@1.0.0#chat"
   @stub_text "The stub answers at once."
   # The stub's events, whole and in the order it emits them: its four text
   # deltas, its usage and its stop.
@@ -69,7 +70,7 @@ defmodule Cyfr.Integration.Runtime.EmitAckLostTest do
     :ok = Opus.subscribe_events(id, ctx)
 
     assert {:ok, result} = Opus.run_root(ctx, :default, @stub, chat(), execution_id: id)
-    assert %{"data" => %{"content" => [%{"text" => @stub_text}]}} = result.output
+    assert %{"ok" => %{"content" => [%{"text" => @stub_text}]}} = result.output
 
     settled!()
 
@@ -91,7 +92,9 @@ defmodule Cyfr.Integration.Runtime.EmitAckLostTest do
            }
   end
 
-  defp chat, do: %{"operation" => "chat", "params" => %{}}
+  defp chat do
+    %{"function" => @chat, "args" => %{"request" => %{"model" => "step-stub", "messages" => []}}}
+  end
 
   defp live_events do
     receive do
