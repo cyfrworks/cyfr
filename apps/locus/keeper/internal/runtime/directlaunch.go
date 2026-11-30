@@ -41,6 +41,9 @@ import (
 // runs as it is.
 type DirectLauncher struct {
 	runner string
+	// start starts one runner: startDirect, but in a test that holds a start
+	// at its registration.
+	start func(id string, argv []string, env map[string]string, forget func(*directSpawn)) (*directSpawn, error)
 
 	mu    sync.Mutex
 	seq   int
@@ -50,7 +53,7 @@ type DirectLauncher struct {
 
 // NewDirectLauncher runs runner where the service names the runner program.
 func NewDirectLauncher(runner string) *DirectLauncher {
-	return &DirectLauncher{runner: runner, live: map[*directSpawn]bool{}}
+	return &DirectLauncher{runner: runner, start: startDirect, live: map[*directSpawn]bool{}}
 }
 
 // Place places every runner at once, with no memory bound.
@@ -104,7 +107,9 @@ func (d *DirectLauncher) Close() {
 }
 
 // Spawn starts req's runner and answers its handle; a runner that cannot be
-// started is refused here.
+// started is refused here, and so is one whose launcher has closed: before
+// it starts, or while it started, when its runner is ended and reaped
+// before the refusal, since Close did not see it.
 func (d *DirectLauncher) Spawn(req protocol.Request) (Spawn, error) {
 	argv := req.Argv
 	if slices.Equal(argv, RunnerCommand) {
@@ -121,11 +126,17 @@ func (d *DirectLauncher) Spawn(req protocol.Request) (Spawn, error) {
 	d.seq++
 	id := "direct-" + strconv.Itoa(d.seq)
 	d.mu.Unlock()
-	s, err := startDirect(id, argv, req.Env, d.forget)
+	s, err := d.start(id, argv, req.Env, d.forget)
 	if err != nil {
 		return nil, err
 	}
 	d.mu.Lock()
+	if d.ended {
+		d.mu.Unlock()
+		s.kill()
+		<-s.reaped
+		return nil, errors.New("runtime: the direct launcher has ended")
+	}
 	d.live[s] = true
 	d.mu.Unlock()
 	return s, nil
