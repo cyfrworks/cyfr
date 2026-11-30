@@ -2155,22 +2155,97 @@ defmodule Cyfr.DocsDriftTest do
     end
   end
 
-  # Where a guide introduces one of CYFR's words, it says the word's plain
-  # sentence, the one `Prima.Glossary` holds, word for word.
-  @glossary_guides [
-    {"README.md", [:tincture, :canvas, :scroll]},
-    {"tincture-guide.md", [:tincture, :canvas]},
-    {"integration-guide.md", [:tincture]},
-    {"component-guide.md", [:tincture]}
-  ]
+  # Each guide says one of CYFR's words first in the paragraph that holds
+  # the word's plain sentence, the one `Prima.Glossary` holds, word for
+  # word. A use is prose: a paragraph, a list item or a table row, with
+  # fenced code, inline code, link targets and comments taken out, so a
+  # name in code (`cyfr:canvas`, a file tree) is none.
+  @glossary_words %{
+    tincture: ~r/\btinctures?\b/i,
+    canvas: ~r/\bcanvas(es)?\b/i,
+    scroll: ~r/\bscrolls?\b/i
+  }
 
-  test "each guide introduces its words with the glossary's sentences" do
-    for {file, words} <- @glossary_guides, word <- words do
-      text = SourceTree.read(Path.join(@repo_root, file))
+  # configuration-guide.md is the settings roster's render
+  # (`mix cyfr.gen.configuration_guide`): its rows are the roster's
+  # sentences, which the switch rewrites with the rest of its words, so its
+  # tincture waits for the switch.
+  @glossary_left_to_switch ~w(configuration-guide.md)
 
-      assert text =~ Prima.Glossary.sentence(word),
-             "#{file} does not say #{inspect(Prima.Glossary.sentence(word))}"
+  defp glossary_guides do
+    [
+      "README.md"
+      | Enum.map(SourceTree.files!(Path.join(@repo_root, "*-guide.md")), &Path.basename/1)
+    ]
+    |> Enum.sort()
+  end
+
+  test "each guide says its words first where it says their glossary sentences" do
+    guides = glossary_guides()
+    assert @glossary_left_to_switch -- guides == []
+
+    for file <- guides -- @glossary_left_to_switch,
+        {word, use} <- @glossary_words,
+        paragraphs = file |> then(&SourceTree.read(Path.join(@repo_root, &1))) |> paragraphs(),
+        first = Enum.find(paragraphs, &Regex.match?(use, prose(&1))),
+        first != nil do
+      assert String.contains?(first, Prima.Glossary.sentence(word)),
+             "#{file} first says #{word} in a paragraph without " <>
+               "#{inspect(Prima.Glossary.sentence(word))}:\n#{first}"
     end
+  end
+
+  test "the guide left to the switch still says a glossary word without its sentence" do
+    for file <- @glossary_left_to_switch do
+      paragraphs = file |> then(&SourceTree.read(Path.join(@repo_root, &1))) |> paragraphs()
+
+      assert Enum.any?(@glossary_words, fn {word, use} ->
+               first = Enum.find(paragraphs, &Regex.match?(use, prose(&1)))
+               first != nil and not String.contains?(first, Prima.Glossary.sentence(word))
+             end),
+             "#{file} now says its words with their sentences: take it off the roster"
+    end
+  end
+
+  # A guide's paragraphs, each one line: its prose split at blank lines,
+  # headings and HTML lines, a list item or a table row each its own, and
+  # fenced code and comments taken out.
+  defp paragraphs(text) do
+    lines =
+      text
+      |> String.replace(~r/```.*?```/s, "")
+      |> String.replace(~r/<!--.*?-->/s, "")
+      |> String.split("\n")
+
+    {done, open} =
+      Enum.reduce(lines, {[], []}, fn line, {done, open} ->
+        stripped = String.trim(line)
+
+        cond do
+          stripped == "" or String.starts_with?(stripped, ["#", "<"]) ->
+            {close(done, open), []}
+
+          String.starts_with?(stripped, "|") ->
+            {[stripped | close(done, open)], []}
+
+          Regex.match?(~r/^\s*([-*]|\d+\.)\s/, line) ->
+            {close(done, open), [stripped]}
+
+          true ->
+            {done, [stripped | open]}
+        end
+      end)
+
+    done |> close(open) |> Enum.reverse()
+  end
+
+  defp close(done, []), do: done
+  defp close(done, open), do: [open |> Enum.reverse() |> Enum.join(" ") | done]
+
+  defp prose(paragraph) do
+    paragraph
+    |> String.replace(~r/`[^`]*`/, "")
+    |> String.replace(~r/\]\([^)]*\)/, "]")
   end
 
   test "the SDK's calls are the wire's request kinds and shell verbs" do

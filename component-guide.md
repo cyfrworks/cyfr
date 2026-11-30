@@ -1,6 +1,6 @@
 # Component Reference
 
-Build, test, and run WASM components for CYFR. WASM components are sandboxed WebAssembly modules that export a single function taking JSON in, returning JSON out, built with the [Component Model](https://component-model.bytecodealliance.org/) targeting **WASI Preview 2** (`wasm32-wasip2`). Any language that compiles to WASM works — all examples use Rust, built with plain Cargo. For tinctures, see the [Tincture Reference](tincture-guide.md): A tincture is a page that runs in its own sealed frame on your screen, with only what you grant it.
+Build, test, and run WASM components for CYFR. WASM components are sandboxed WebAssembly modules that export a single function taking JSON in, returning JSON out, built with the [Component Model](https://component-model.bytecodealliance.org/) targeting **WASI Preview 2** (`wasm32-wasip2`). Any language that compiles to WASM works — all examples use Rust, built with plain Cargo. For tinctures, see the [Tincture Reference](tincture-guide.md): A tincture is a page that runs in its own sealed frame on your screen, with only what you grant it. A canvas is the tincture beneath the others: your desktop page. Aqua's own tree, with its scrolls, follows the components' model ([Bundled Components and Upgrades](#bundled-components-and-upgrades)): A scroll is a set of written instructions Aqua follows.
 
 ---
 

@@ -27,7 +27,7 @@ POST /mcp  ──────────────────>  Authenticate
 
 Every CLI command that talks to a server (`cyfr run`, `cyfr call`, etc.) uses this same endpoint. AI agents, frontends, backend services, and CI/CD pipelines all use the same interface.
 
-The server has one HTTP endpoint (`:4000`), and three sets of routes share it: `/mcp`, the MCP interface this guide describes; the ingress routes — sign-in and sign-out under `/auth`, tinctures under `/t`, `/_s` and `/_f`, canvas pages under `/_c`, the health checks under `/api/health`, an execution's event stream (`/api/executions/:id/events`), inbound webhooks (`/hooks`), and a device's channel (`/device`); and the Prism console at `/`. Each operation, whichever route reaches it, is admitted or refused by one gate against one table of operations, and an operation the table does not declare is refused.
+The server has one HTTP endpoint (`:4000`), and three sets of routes share it: `/mcp`, the MCP interface this guide describes; the ingress routes — sign-in and sign-out under `/auth`, tinctures under `/t`, `/_s` and `/_f`, canvas pages under `/_c`, the health checks under `/api/health`, an execution's event stream (`/api/executions/:id/events`), inbound webhooks (`/hooks`), and a device's channel (`/device`); and the Prism console at `/`. A canvas is the tincture beneath the others: your desktop page. Each operation, whichever route reaches it, is admitted or refused by one gate against one table of operations, and an operation the table does not declare is refused.
 
 ---
 
@@ -124,7 +124,7 @@ A key's permissions control what operations it can perform. Each is shown on the
 | `execute` | Run tools | Run components, manage schedules, compile builds |
 | `component_read` | Read components | Get component blobs, discover components |
 | `storage_read` | Read files, runs and logs | View execution records, a run's events and logs, MCP logs, enforcement logs, retention config; a key's own runs need it |
-| `component_manage` | Build and publish components | Pull, push, register, create, fork, delete, reset, deprecate and yank components; claim and verify publishers, mint and manage registry push tokens and members; change Aqua souls, roles, guides and scrolls and their skills |
+| `component_manage` | Build and publish components | Pull, push, register, create, fork, delete, reset, deprecate and yank components; claim and verify publishers, mint and manage registry push tokens and members; change Aqua souls, roles, guides and scrolls and their skills. A scroll is a set of written instructions Aqua follows. |
 | `storage_write` | Write files | Set retention policies; write, edit and delete component source; write, delete, offer, accept, decline and withdraw files |
 | `admin` | Manage keys, webhooks and programs | API key management, webhooks, retention cleanup, operating saved MCP servers (get, test, refresh, restart, enable, disable, delete) |
 | `vault_read` | List OAuth clients | `oauth.list`: the names of the OAuth providers the athanor has client credentials for, who stored them and when; never the secret |
