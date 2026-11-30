@@ -4,21 +4,24 @@
 defmodule Sanctum.Consent.BootstrapGoldenTest do
   @moduledoc """
   What baseline consent grants, pinned: every athanor is minted from the
-  tracked bundle, and each executable local component and each shipped
-  agent gets one consent whose blob (`resolved_policy`, already JCS) is a
-  pure function of the bundle's manifests and the shipped agent files. This compares those blobs byte for byte against
+  tracked bundle, and each local entry and each shipped agent gets one
+  consent whose blob (`resolved_policy`, already JCS) is a pure function
+  of the bundle's manifests and the shipped agent files. This compares
+  those blobs byte for byte against
   `test/support/fixtures/consent_golden.json` — a diff is a deliberate
   change to what strangers on a `*` server are granted, and is bumped by
-  re-recording (`CYFR_GOLDEN_RECORD=1 mix test <this file>`).
+  re-recording: `CYFR_GOLDEN_RECORD=1 scripts/heavy-check.sh --
+  scripts/test-partitioned.sh -n 1 -a sqlite -- <this file>` writes the
+  file and fails, and the same command without the variable passes.
 
   Two cases are pinned: the server's own mint of an athanor, which binds
   no key, and a person's first sign-in to their own athanor while the
   platform administrator shares with everyone one key with no label, for
-  Anthropic's API host. The newest shipped model catalysts have CYFR
-  attach their key (their `api_key` need declares an attach rule), so
-  that sign-in binds the administrator's share on claude's ingress, whose
-  need's host its source's destination covers, and every other blob is
-  the first case's.
+  OpenAI's API host. The shipped model reagents have CYFR attach their
+  key (their `api_key` need declares an attach rule), so that sign-in
+  binds the administrator's share on openai's ingress, whose need's host
+  its source's destination covers, and every other blob is the first
+  case's.
 
   Only the blob is golden: the activation and its digests move with every
   wasm rebuild, so they are asserted present, not pinned.
@@ -29,13 +32,13 @@ defmodule Sanctum.Consent.BootstrapGoldenTest do
   alias Sanctum.Consent.{Bootstrap}
 
   @repo_root Path.expand("../../../../..", __DIR__)
-  @bundle Path.join(@repo_root, "seed/components")
+  @bundle Path.join(@repo_root, "seed/entries")
   @golden Path.expand("../../support/fixtures/consent_golden.json", __DIR__)
 
   @without "no_share"
   @with_one "one_administrator_share"
 
-  @anthropic ~s({"hosts":["api.anthropic.com"],"methods":["POST"],"paths":["/v1/"],"scheme":"https"})
+  @openai_api ~s({"hosts":["api.openai.com"],"methods":["POST"],"paths":["/v1/"],"scheme":"https"})
 
   setup tags do
     Cyfr.Test.Sandbox.setup!(tags)
@@ -94,7 +97,7 @@ defmodule Sanctum.Consent.BootstrapGoldenTest do
   end
 
   # The platform administrator's attach-only key with no label, for
-  # Anthropic's API host, shared with everyone under a fixed id, since the
+  # OpenAI's API host, shared with everyone under a fixed id, since the
   # binding the blob pins names it: the row written whole, as
   # `Arca.Shares.create/3` writes one but for its minted id.
   defp administrator_share! do
@@ -104,8 +107,8 @@ defmodule Sanctum.Consent.BootstrapGoldenTest do
     attrs = %{
       kind: "api_key",
       provider_hint: "",
-      field_names: ~s(["ANTHROPIC_API_KEY"]),
-      destination: @anthropic,
+      field_names: ~s(["OPENAI_API_KEY"]),
+      destination: @openai_api,
       attach_only: true
     }
 
@@ -139,7 +142,7 @@ defmodule Sanctum.Consent.BootstrapGoldenTest do
     end)
   end
 
-  test "the consent blob minted per bundle component is byte-stable" do
+  test "the consent blob minted per bundle entry is byte-stable" do
     # The server's own mint: `granted_by` is the constant "system:bootstrap".
     seeded = filled!("Golden")
     {:ok, %{minted: minted}} = Bootstrap.run(seeded)
@@ -148,7 +151,7 @@ defmodule Sanctum.Consent.BootstrapGoldenTest do
 
     # A person's first sign-in to their own athanor while the platform
     # administrator shares with everyone one key, with no label, whose
-    # destination is a shipped catalyst's host.
+    # destination is a shipped reagent's host.
     share = administrator_share!()
     person = own_filled!()
     {:ok, %{minted: offered_minted}} = Bootstrap.run(person)
@@ -168,7 +171,7 @@ defmodule Sanctum.Consent.BootstrapGoldenTest do
 
     for {case_name, case_blobs} <- blobs do
       assert Map.keys(case_blobs) |> Enum.sort() == Map.keys(golden[case_name]) |> Enum.sort(),
-             "the set of bundle components bootstrap mints for changed (#{case_name})"
+             "the set of bundle entries bootstrap mints for changed (#{case_name})"
 
       for {ref, blob} <- case_blobs do
         assert blob == golden[case_name][ref],
@@ -177,15 +180,15 @@ defmodule Sanctum.Consent.BootstrapGoldenTest do
       end
     end
 
-    # The share binds the one catalyst whose need calls the host its
+    # The share binds the one reagent whose need calls the host its
     # source's destination names, and nothing else moves.
-    claude = "r:local.claude"
-    assert Map.delete(with_one, claude) == Map.delete(without, claude)
+    openai = "r:local.openai"
+    assert Map.delete(with_one, openai) == Map.delete(without, openai)
 
-    assert [^claude] =
+    assert [^openai] =
              for({ref, blob} <- with_one, blob =~ ~s("scope":"share"), do: ref)
 
-    assert with_one[claude] =~ ~s("entry_id":"#{share.id}")
+    assert with_one[openai] =~ ~s("entry_id":"#{share.id}")
   end
 
   defp copy_bundle!(dest) do
