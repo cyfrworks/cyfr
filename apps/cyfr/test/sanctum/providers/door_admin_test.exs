@@ -123,6 +123,32 @@ defmodule Sanctum.Providers.DoorAdminTest do
     refute Tenancy.platform_admin?(mira.id)
   end
 
+  test "a proof given while an administrator stays unspent once the mark is taken away, and the mark given back lets it be used once",
+       %{admin: admin, ops: ops, mira: mira} do
+    {:ok, _} = Sanctum.TestContext.ensure_platform(mira.id)
+    {:ok, ops_row} = Users.get(ops.id)
+
+    for {action, marked?} <- [{"mark_admin", true}, {"clear_admin", false}] do
+      assert {:error, {:confirmation_required, %{id: id}}} = door(admin, action, ops.id)
+      {:ok, _} = Users.clear_platform_admin(ops_row, mira.id)
+      row = Sanctum.TestContext.prove!(admin, id)
+      proved = %{admin | confirmation_id: id}
+
+      assert {:error, :platform_admin_required} = door(proved, action, ops.id)
+
+      assert {:ok, %{state: "confirmed"}} =
+               Arca.PendingConfirmations.get(Sanctum.Context.actor(admin), row.ref)
+
+      {:ok, _} = Users.mark_platform_admin(ops_row, mira.id)
+      assert {:ok, %{platform_admin: ^marked?}} = door(proved, action, ops.id)
+
+      assert {:ok, %{state: "consumed"}} =
+               Arca.PendingConfirmations.get(Sanctum.Context.actor(admin), row.ref)
+
+      assert {:error, {:confirmation_required, _}} = door(proved, action, ops.id)
+    end
+  end
+
   test "a deny of the person by their id refuses their marking", %{admin: admin, mira: mira} do
     {:ok, _} = Sanctum.Door.Store.deny("person", mira.id, admin.user_id)
 

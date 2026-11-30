@@ -905,6 +905,26 @@ func TestConfirm_DrawsTheHomesPreviewAndNeedsTheSecretAgain(t *testing.T) {
 	}
 }
 
+// A removal of a person's disk is confirmed on this device knowing what
+// goes: the home's preview carries it in its details, and the device draws
+// every detail.
+func TestConfirm_DrawsWhatARemovalOfAPersonsDiskTakes(t *testing.T) {
+	home, b, _ := confirmable(t)
+	said := "Remove @mira's disk? Their files in /work, every program's folder with the programs " +
+		"they installed there, and those programs' sign-ins are removed from this CYFR. This " +
+		"cannot be undone."
+	home.mu.Lock()
+	home.pending["cnr_2"] = map[string]any{"operation": "mcp_servers.remove_disk", "preview": map[string]any{
+		"operation": "mcp_servers.remove_disk", "resource": "@mira", "athanor": "Household",
+		"details": map[string]any{"name": "@mira", "consequences": said},
+	}}
+	home.mu.Unlock()
+	page := html.UnescapeString(body(b.do(http.MethodGet, "/confirm?ref=cnr_2", "", nil)))
+	if !strings.Contains(page, said) {
+		t.Fatalf("the confirmation page does not say what goes:\n%s", page)
+	}
+}
+
 func TestConfirm_CancelTimeoutOrAChangedPreviewSignsNothing(t *testing.T) {
 	home, b, p := confirmable(t)
 	decide := func(decision string) string {

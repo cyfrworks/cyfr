@@ -41,6 +41,11 @@ defmodule Opus.Programs do
   the brain sessions threads kept for the home are forgotten, so a member
   whose brain ran there starts a new one.
 
+  An archive retires no home: a person let in again finds their programs
+  signed in. A platform administrator removes an archived person's disk
+  whole by their own confirmed act (`remove_disk/2`): every kept home of
+  theirs, their `/work` and the service's copy of their packs.
+
   ## Terminals
 
   `start/3` runs a program row's command, with the words its caller gives
@@ -261,6 +266,223 @@ defmodule Opus.Programs do
       Opus.Brain.forgotten(athanor_id, forgotten)
     end
   end
+
+  @doc """
+  A platform administrator's removal of the disk of `person_id`'s own
+  athanor, which must be archived: every kept home on it, its `/work`
+  and the service's copy of the person's packs (`Prima.LocusBackends`,
+  `remove_disk`). It is `mcp_servers.remove_disk`'s decision, in this
+  order: the caller a platform administrator as their row reads now
+  (`Sanctum.Tenancy.revalidate/1`), the person (a person's id, `usr_…`),
+  their own athanor, read
+  archived where a read that fails refuses and never reads as archived,
+  and only then the administrator's fresh confirmation
+  (`Sanctum.Consent.confirm_disk_removal/2`), bound to the person, whose
+  preview says what goes, so a protected device that confirms it shows
+  the same words as the Settings sheet. The
+  box reads the athanor archived again before every send
+  (`Opus.Programs.Box`, "Messages"), and nothing sends the ask again by
+  itself: asking again is another act, confirmed again.
+
+  Answers `{:ok, %{person: id, name: name, disk: :removed | :removing,
+  threads: :forgotten | :unforgotten}}`: `:removing` where the person's
+  work had not all ended within the service's bound, the removal then
+  going on, tried again at each start of the service. `name` is the person's `@name`, or nil, as each
+  refusal made once the person is read carries it, `{reason, name}`.
+  Refusals before anything is sent: `:platform_admin_required`,
+  `{:invalid_argument, _}`, `{:not_found, "Person", id}`,
+  `{:unavailable, _}` for a store that did not answer, the
+  confirmation's own, `{:not_archived, name}`, and from the box
+  `:backends_not_configured`, `:control_plane_lost` and `:athanor_unread`;
+  then `{:conflict, name}`, the service busy with something of that
+  athanor's, another removal among them, nothing changed; and
+  `{:unanswered, name}`, sent with no answer that says what became of
+  the disk: its outcome unknown.
+
+  What in this CYFR points at the disk is fixed as the removal is asked
+  (`pointers/1`): each thread's saved brain session of each of the
+  athanor's program rows, and each transcript cleanup owed for one. On `:removed`, `:removing` and `:unanswered`
+  those, and only those, are cleared (`clear_pointers/2`) by the box,
+  which hears the answer, so a caller that stops waiting leaves none
+  resuming onto a disk that may be gone, and a session saved since, the
+  person let in again meanwhile, stays; a caller whose box ended before
+  the answer clears them too, and clearing them twice changes nothing the
+  second time. One that neither cleared, the caller and the box both
+  gone, is cleared by the next removal asked. `threads: :unforgotten`
+  where the store could not, which a removal asked again does.
+  """
+  @spec remove_disk(Sanctum.Context.t(), String.t()) ::
+          {:ok,
+           %{
+             person: String.t(),
+             name: String.t() | nil,
+             disk: :removed | :removing,
+             threads: :forgotten | :unforgotten
+           }}
+          | {:error, term()}
+  def remove_disk(%Sanctum.Context{} = ctx, person_id) when is_binary(person_id) do
+    with {:ok, ctx} <- administering(ctx),
+         {:ok, person} <- removal_person(person_id),
+         {:ok, athanor_id} <- archived_athanor(person),
+         :ok <- Sanctum.Consent.confirm_disk_removal(ctx, disk_removal(person)) do
+      name = at_name(person)
+
+      case ask_removal(athanor_id, pointers(athanor_id)) do
+        {:ok, disk, threads} ->
+          {:ok, %{person: person.id, name: name, disk: disk, threads: threads}}
+
+        {:error, :unanswered} ->
+          {:error, {:unanswered, name}}
+
+        {:error, reason} when reason in [:conflict, :not_archived] ->
+          {:error, {reason, name}}
+
+        {:error, _refused} = refused ->
+          refused
+      end
+    end
+  end
+
+  @doc """
+  The answer to a removal of the disk of the person `name` (`@name`, or
+  nil) whose outcome is unknown: sent, and no answer said what became of
+  the disk. It is `mcp_servers.remove_disk`'s, and a page's whose call
+  ended before any answer reached it, so both say the same.
+  """
+  @spec unknown_removal(String.t() | nil) :: {:uncertain, String.t()}
+  def unknown_removal(name) do
+    whose = if is_binary(name), do: name <> "'s", else: "the person's"
+
+    {:uncertain,
+     "CYFR did not hear back, so it cannot say whether #{whose} disk is removed. If the " <>
+       "removal began, CYFR goes on with it, and tries again each time it starts. Ask " <>
+       "again to see whether it is done."}
+  end
+
+  # The caller's standing as it is now, never a mark the context carried
+  # in: another administrator may have taken it away since.
+  defp administering(ctx) do
+    case Sanctum.Tenancy.revalidate(ctx) do
+      {:ok, %Sanctum.Context{authenticated: true, platform_admin: true} = current} ->
+        {:ok, current}
+
+      {:ok, _current} ->
+        {:error, :platform_admin_required}
+
+      {:error, _unanswered} ->
+        {:error, {:unavailable, "The people store"}}
+    end
+  end
+
+  defp removal_person(person_id) do
+    if Prima.PersonId.person?(person_id) do
+      case Sanctum.Tenancy.Users.get(person_id) do
+        {:ok, person} -> {:ok, person}
+        {:error, :not_found} -> {:error, {:not_found, "Person", person_id}}
+        {:error, _unanswered} -> {:error, {:unavailable, "The people store"}}
+      end
+    else
+      {:error, {:invalid_argument, "A person is named by their id (usr_…)"}}
+    end
+  end
+
+  # Read strictly: a read that fails is no archive.
+  defp archived_athanor(person) do
+    case Sanctum.Tenancy.Athanors.get_by_owner(person.id) do
+      {:ok, %{id: id, status: "archived"}} -> {:ok, id}
+      {:ok, %{}} -> {:error, {:not_archived, at_name(person)}}
+      {:error, :not_found} -> {:error, {:not_found, "Athanor", at_name(person) || person.id}}
+      {:error, _unanswered} -> {:error, {:unavailable, "The athanor store"}}
+    end
+  end
+
+  # The change the administrator confirms: the person by id, shown by
+  # name, and what goes, in the preview every surface that confirms it
+  # draws, the Settings sheet and a protected device alike.
+  defp disk_removal(person) do
+    shown = at_name(person) || person.id
+
+    %{
+      operation: "mcp_servers.remove_disk",
+      arguments: %{"person" => person.id},
+      resource: shown,
+      details: %{"name" => shown, "consequences" => consequences(shown)}
+    }
+  end
+
+  defp consequences(shown),
+    do:
+      "Remove #{shown}'s disk? Their files in /work, every program's folder with the programs " <>
+        "they installed there, and those programs' sign-ins are removed from this CYFR. This " <>
+        "cannot be undone. Snapshots that contain this disk keep their copy until you delete " <>
+        "them, and restoring one brings back their athanor and their disk as they were then. " <>
+        "If you let #{shown} in again, they start with an empty disk (their programs are " <>
+        "still listed, and each is signed in again)."
+
+  defp at_name(%{namespace: name}) when is_binary(name) and name != "", do: "@" <> name
+  defp at_name(_person), do: nil
+
+  # A call that ends after the ask was queued leaves the outcome unknown;
+  # only no box at all sends nothing. The box clears what pointed at the
+  # disk once it hears the answer, whoever still waits for it; a box that
+  # ended before then may have cleared it or not, so the caller clears it
+  # too, which changes nothing a second time.
+  defp ask_removal(athanor_id, pointers) do
+    case box_pid(box_of(athanor_id)) do
+      nil ->
+        {:error, :backends_not_configured}
+
+      pid ->
+        GenServer.call(pid, {:remove_disk, athanor_id, pointers}, Box.disk_call_timeout_ms())
+    end
+  catch
+    :exit, _ ->
+      _ = clear_pointers(athanor_id, pointers)
+      {:error, :unanswered}
+  end
+
+  # What in this CYFR points at the athanor's disk as its removal is
+  # asked: each thread's saved brain session of each of its program rows
+  # (`Arca.ThreadStorage.saved_sessions/2`), and each cleanup of a
+  # transcript owed for one (`Opus.Brain.Cleanup.owed/2`), which would
+  # open its program on whatever disk the person has next. Fixed here, so
+  # the clearing clears these and nothing saved or owed since; `:unread`
+  # where the store did not answer, which clears nothing.
+  defp pointers(athanor_id) do
+    actor = Prima.Actor.in_athanor(athanor_id)
+
+    with {:ok, rows} <- Arca.McpServerStorage.list(actor),
+         ids = program_ids(rows),
+         {:ok, sessions} <- Arca.ThreadStorage.saved_sessions(actor, ids),
+         {:ok, cleanups} <- Opus.Brain.Cleanup.owed(athanor_id, ids) do
+      {:ok, %{sessions: sessions, cleanups: cleanups}}
+    else
+      _unread -> :unread
+    end
+  end
+
+  defp program_ids(rows), do: for(%{transport: "program", id: id} <- rows, do: id)
+
+  @doc false
+  # Clear what pointed at the athanor's disk as its removal was asked
+  # (`pointers/1`), once the disk is removed or may be: each of those
+  # sessions while its thread still holds it
+  # (`Arca.ThreadStorage.clear_sessions/2`), no program asked to remove a
+  # transcript the disk took, and each of those cleanups settled as the
+  # removal's (`Opus.Brain.Cleanup.gone/2`). `Opus.Programs.Box` runs it
+  # when it hears the answer, and a caller whose box ended before then.
+  @spec clear_pointers(String.t(), {:ok, map()} | :unread) :: :forgotten | :unforgotten
+  def clear_pointers(athanor_id, {:ok, %{sessions: sessions, cleanups: cleanups}}) do
+    with {:ok, _cleared} <-
+           Arca.ThreadStorage.clear_sessions(Prima.Actor.in_athanor(athanor_id), sessions),
+         :ok <- Opus.Brain.Cleanup.gone(athanor_id, cleanups) do
+      :forgotten
+    else
+      {:error, _unsettled} -> :unforgotten
+    end
+  end
+
+  def clear_pointers(_athanor_id, :unread), do: :unforgotten
 
   @doc "The ids of every kept home the box holds, as its `homes` answer names them."
   @spec homes() :: {:ok, [String.t()]} | {:error, term()}

@@ -79,6 +79,9 @@ defmodule Cyfr.Test.ScriptedBackends do
 
   A `homes` message answers the kept homes the script holds (`homes`, a
   set: each an open names, until its retire; `set(fake, :homes, …)`).
+  A `remove_disk` ends every session of the athanor's owners, as Locus
+  does first, and answers `state` `removed`, or what
+  `set(fake, :disk, "removing")` names.
 
   The person's packs are held as the keeper holds them, one generation
   for each set digest of each athanor (`generations/2`). A `packs_hold`
@@ -719,6 +722,20 @@ defmodule Cyfr.Test.ScriptedBackends do
     st = Agent.get(agent, & &1)
     state = if op == "reset", do: "empty", else: "absent"
     control_answer(conn, st, %{"home_id" => home_id, "state" => state})
+  end
+
+  defp handle(conn, agent, %{"type" => "remove_disk", "athanor" => athanor}, _fields) do
+    Agent.update(agent, fn st ->
+      sessions =
+        Map.new(st.sessions, fn {id, s} ->
+          if elem(s.owner, 0) == athanor, do: {id, %{s | running: false}}, else: {id, s}
+        end)
+
+      %{st | sessions: sessions}
+    end)
+
+    st = Agent.get(agent, & &1)
+    control_answer(conn, st, %{"athanor" => athanor, "state" => Map.get(st, :disk, "removed")})
   end
 
   defp handle(conn, agent, %{"type" => "homes"}, _fields) do

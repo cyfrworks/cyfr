@@ -188,6 +188,7 @@
     "max_status_answer_bytes": 1048576,
     "max_status_owners": 64,
     "nonce_window_ms": 30000,
+    "remove_disk_wait_ms": 180000,
     "restart_backoff_ms": [
       1000,
       2000,

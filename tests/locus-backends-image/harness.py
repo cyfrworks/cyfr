@@ -537,7 +537,8 @@ class Controller:
         # What a close names of each session opened here.
         self._opened = {}
 
-    def control(self, message, generation=None, seq=None, boot=None, ts=None, key=None, version=VERSION):
+    def control(self, message, generation=None, seq=None, boot=None, ts=None, key=None, version=VERSION,
+                timeout=60):
         """Posts a control message at the protocol version: (status, answer, boot)."""
         body = wire_json({**message, "version": version})
         if seq is None:
@@ -551,7 +552,8 @@ class Controller:
             "ts": ts or now_ms(),
         }
         header = control_header(key or control_key(self.key), fields, body)
-        return post(self.base + ROUTES["control"], {"content-type": "application/json", AUTH_HEADER: header}, body)
+        return post(self.base + ROUTES["control"], {"content-type": "application/json", AUTH_HEADER: header}, body,
+                    timeout=timeout)
 
     def hello(self, **options):
         answer = self.control({"type": "hello", "g": options.get("generation") or self.generation,
@@ -596,8 +598,11 @@ class Controller:
         return self.control({"type": "home", "op": op, "athanor": athanor, "home_id": home_id}, **options)
 
     def remove_disk(self, athanor, **options):
-        """Removes `athanor`'s person's disk whole, as an administrator's act asks: (status, answer, boot)."""
-        return self.control({"type": "remove_disk", "athanor": athanor}, **options)
+        """Removes `athanor`'s person's disk whole, as an administrator's act asks: (status, answer, boot).
+
+        Waits past the service's own bound, as CYFR does, so the service's answer is what it reads."""
+        return self.control({"type": "remove_disk", "athanor": athanor},
+                            timeout=BOUNDS["remove_disk_wait_ms"] / 1000 + 10, **options)
 
     def running(self, owner, lease_ms=30_000):
         """Renews `owner`, which the service runs from its sync on, and answers its renewed entry."""
