@@ -79,7 +79,7 @@ defmodule Arca.Adapters.S3 do
 
   A guest's write whose outcome is unknown is never settled `failed`
   (`Arca.ExecutionAttempts.while_held/5`) and never answered as refused:
-  the guest is told `storage_uncertain` and reads the path back.
+  the guest's call ends uncertain, and the guest reads the path back.
 
   ## Conditional writes
 
