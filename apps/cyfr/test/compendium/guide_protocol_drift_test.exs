@@ -163,9 +163,11 @@ defmodule Compendium.GuideProtocolDriftTest do
 
     [_, table] = String.split(guide, "#### Invoke Refusal Kinds", parts: 2)
     [table, _] = String.split(table, "\n\n| Case |", parts: 2)
+    # The rows under the header's rule: the header names the field.
+    [_header, rows] = String.split(table, ~r/^\|-+\|-+\|$/m, parts: 2)
 
     documented =
-      Regex.scan(~r/^\| `(\w+)` \|/m, table)
+      Regex.scan(~r/^\| `(\w+)` \|/m, rows)
       |> Enum.map(fn [_, t] -> t end)
       |> Enum.sort()
 
