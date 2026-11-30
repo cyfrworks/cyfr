@@ -1789,8 +1789,8 @@
     },
     {
       "body": "{\"athanor_id\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"deadline\":1789305519602,\"language\":\"rust\",\"resolve\":false,\"sources\":[{\"base64\":\"W3BhY2thZ2VdCm5hbWUgPSAidmVjdG9yIgp2ZXJzaW9uID0gIjAuMS4wIgo=\",\"path\":\"Cargo.toml\"},{\"base64\":\"Ly8gdGhlIHZlY3RvciByZWFnZW50Cg==\",\"path\":\"src/lib.rs\"}],\"target_type\":\"reagent\",\"version\":4}",
-      "header": "v1 kind=request ts=1789305249602 nonce=n\u0001x body=893bef2b5c844a62743af3b9849ef4ea4a331454ef3767a10b2f997f3fcaa213 mac=eaUhNav6NdzyM6hC_ULt-_Ya_JlmdMNsWKLAB6Cf3Wg",
-      "name": "nonce_with_a_control_byte",
+      "header": "v1 kind=request ts=1789305249602 nonce=né body=893bef2b5c844a62743af3b9849ef4ea4a331454ef3767a10b2f997f3fcaa213 mac=eaUhNav6NdzyM6hC_ULt-_Ya_JlmdMNsWKLAB6Cf3Wg",
+      "name": "nonce_not_ascii",
       "now": 1789305249602,
       "refusal": "malformed"
     },
@@ -1817,7 +1817,7 @@
     },
     {
       "body": "{\"athanor_id\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"deadline\":1789305519602,\"language\":\"rust\",\"resolve\":false,\"sources\":[{\"base64\":\"W3BhY2thZ2VdCm5hbWUgPSAidmVjdG9yIgp2ZXJzaW9uID0gIjAuMS4wIgo=\",\"path\":\"Cargo.toml\"},{\"base64\":\"Ly8gdGhlIHZlY3RvciByZWFnZW50Cg==\",\"path\":\"src/lib.rs\"}],\"target_type\":\"reagent\",\"version\":4}",
-      "header": "v1 kind=request ts=1789305249602 nonce=n_5c3e9a1b body=893bef2b5c844a62743af3b9849ef4ea4a331454ef3767a10b2f997f3fcaa213 mac=eaUhNav6NdzyM6hC_ULt-_Ya_JlmdMNsWKLAB6Cf3Wg                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                ",
+      "header": "v1 kind=request ts=1789305249602 nonce=n_5c3e9a1b body=893bef2b5c844a62743af3b9849ef4ea4a331454ef3767a10b2f997f3fcaa213 mac=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
       "name": "past_the_longest_header",
       "now": 1789305249602,
       "refusal": "malformed"

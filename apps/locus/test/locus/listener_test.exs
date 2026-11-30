@@ -575,21 +575,11 @@ defmodule Locus.ListenerTest do
 
   describe "the builds service" do
     setup do
-      previous = Application.fetch_env(:locus, :request_key)
-      Application.put_env(:locus, :request_key, BuilderProtocol.request_key(@builds_key))
-
-      on_exit(fn ->
-        case previous do
-          {:ok, key} -> Application.put_env(:locus, :request_key, key)
-          :error -> Application.delete_env(:locus, :request_key)
-        end
-      end)
+      Prima.Test.Env.put_app_env(:locus, :request_key, BuilderProtocol.request_key(@builds_key))
 
       # No toolchain on PATH: a request that reads within its budget is
       # answered unavailable, with nothing run.
-      path = System.get_env("PATH")
-      System.put_env("PATH", "/nonexistent")
-      on_exit(fn -> System.put_env("PATH", path) end)
+      Prima.Test.Env.put_system_env("PATH", "/nonexistent")
 
       server =
         start_supervised!(
@@ -609,18 +599,9 @@ defmodule Locus.ListenerTest do
       assert @builds["listener"] != []
 
       for c <- @builds["listener"] do
-        if c["keyless"] do
-          key = Application.fetch_env!(:locus, :request_key)
-          Application.delete_env(:locus, :request_key)
-
-          try do
-            builds_case(ctx.port, c)
-          after
-            Application.put_env(:locus, :request_key, key)
-          end
-        else
-          builds_case(ctx.port, c)
-        end
+        if c["keyless"],
+          do: Prima.Test.Env.without_app_env(:locus, :request_key, fn -> builds_case(ctx.port, c) end),
+          else: builds_case(ctx.port, c)
       end
     end
   end
