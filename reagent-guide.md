@@ -1032,7 +1032,7 @@ What `run` and `tool` are refused or failed with, as the refusal's `kind`:
 
 | Case | Cause |
 |------------|-------|
-| `uncertain` | The call may have taken effect and no result says whether it did: its handler stopped once it may have acted ("Tool <name> crashed; its outcome is unknown", or exited, timed out or was cancelled), a child it ran was stopped with its work possibly still running, or the host call's answer was lost. Check before repeating it |
+| `uncertain` | The call may have taken effect and no result says whether it did: its handler stopped once it may have acted (it crashed, exited, timed out or was cancelled), a child it ran was stopped with its work possibly still running, or the host call's answer was lost. The case names only the operation that was asked; CYFR's sentence for why goes to its log. Check before repeating it |
 
 `setup_required` refusals carry a `remediation` with machine-readable fix actions (naming the unbound need, with a `fix` pointing at `profile.plan`). A reagent can surface it to its person through `emit` or in its result.
 

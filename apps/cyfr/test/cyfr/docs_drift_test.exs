@@ -1261,10 +1261,11 @@ defmodule Cyfr.DocsDriftTest do
   # the refusal's class, so a row that names its class holds that too.
   # A write into a version directory no committed revision names reaches a
   # storage guest as `storage_path_denied` with the `:no_unit` sentence
-  # (`Opus.GuestStorage`); an in-chain call whose handler stopped once it
-  # may have acted reaches a reagent as `uncertain` with the gate's
-  # sentence (`Sanctum.Dispatch.uncertain_message/2`, through
-  # `Opus.Host.Children`).
+  # (`Opus.GuestStorage`). An in-chain call whose handler stopped once it
+  # may have acted reaches a reagent as the WIT's `uncertain` case naming
+  # only the operation; the gate's sentence
+  # (`Sanctum.Dispatch.uncertain_message/2`) goes to CYFR's log, so the
+  # guide's `uncertain` row quotes no sentence.
   @quoted_refusals [
     {{:reserved_path, ["aqua", ".staging"]}, "`{class}` (reserved path)"},
     {:no_unit, "`storage_path_denied`"},
