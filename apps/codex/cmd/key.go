@@ -24,9 +24,19 @@ func init() {
 	keyCmd.AddCommand(keyRotateCmd)
 
 	keyCreateCmd.Flags().String("name", "", "Key name (required in non-interactive mode)")
-	keyCreateCmd.Flags().StringSlice("scope", nil, "What the key may do (execute, entry_read, storage_read, entry_manage, storage_write, admin, vault_read)")
+	keyCreateCmd.Flags().StringSlice("scope", nil, "What the key may do ("+strings.Join(keyPermissionNames(), ", ")+")")
 	keyCreateCmd.Flags().StringSlice("tool", nil, "The only tools the key may run, each named without its version (r:local.my-tool)")
 	keyCreateCmd.Flags().StringSlice("ip-allowlist", nil, "Allowed IPs/CIDRs")
+}
+
+// keyPermissionNames are the permissions a key may hold, by name, in
+// Sanctum's reading order (ops.KeyPermissions).
+func keyPermissionNames() []string {
+	names := make([]string, 0, len(ops.KeyPermissions))
+	for _, p := range ops.KeyPermissions {
+		names = append(names, p[0])
+	}
+	return names
 }
 
 var keyCmd = &cobra.Command{
@@ -42,8 +52,8 @@ var keyCreateCmd = &cobra.Command{
 	Long: `Generate a new API key with the given name. What it may do is fixed once it is made.
 Run without --name for an interactive form.
 
-Without --scope the key may run tools and read their runs (execute, entry_read,
-storage_read). Without --tool it runs any tool you granted.`,
+Without --scope the key may run tools and read their runs (` + strings.Join(ops.KeyDefaultPermissions, ", ") + `).
+Without --tool it runs any tool you granted.`,
 	Example: `  cyfr key create --name ci-runner
   cyfr key create --name deploy --tool r:local.ship
   cyfr key create --name builder --scope execute,entry_read,storage_read,entry_manage,storage_write
