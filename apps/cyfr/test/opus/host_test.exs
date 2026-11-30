@@ -518,7 +518,7 @@ defmodule Opus.HostTest do
 
   describe "rates and tokens" do
     test "take_rate counts the node's consented rate, only under its own bucket" do
-      limits = %{Prima.Limits.defaults(:catalyst) | rate_limit: %{requests: 1, window: "1m"}}
+      limits = %{Prima.Limits.defaults() | rate_limit: %{requests: 1, window: "1m"}}
       fixture = AttemptFixtures.attached!(ctx: Sanctum.TestContext.local(:api), limits: limits)
       bucket = "http:" <> fixture.component_ref
 
@@ -1714,7 +1714,7 @@ defmodule Opus.HostTest do
   end
 
   defp vector_fixture("take_rate") do
-    limits = %{Prima.Limits.defaults(:catalyst) | rate_limit: %{requests: 1, window: "1m"}}
+    limits = %{Prima.Limits.defaults() | rate_limit: %{requests: 1, window: "1m"}}
     AttemptFixtures.attached!(ctx: Sanctum.TestContext.local(:api), limits: limits)
   end
 

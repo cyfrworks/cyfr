@@ -37,9 +37,9 @@
 //! `cancel`) are a formula's own, numbered `task_1` on, at most the node's
 //! `max_concurrent_tasks` held at once, a finished task's result counted
 //! until it is awaited. A task is a spawned child, admitted before it takes
-//! a task, or a spawned tool call. Awaits wait at most the node's
-//! `batch_timeout`; a task an await gives up on, and a task cancelled, is
-//! stopped. When the formula's store is dropped (its run ended, however),
+//! a task, or a spawned tool call. An await waits at most the node's
+//! `timeout`, the run's own; a task an await gives up on, and a task
+//! cancelled, is stopped. When the formula's store is dropped (its run ended, however),
 //! every task still running is stopped. A stopped child closes
 //! `abandoned`; a stopped tool call may have reached CYFR, so its runner is
 //! not reused; and the formula's attempt closes only once each stopped task
@@ -68,7 +68,6 @@ use super::formula_world::cyfr::formula::invoke;
 use super::storage::{ENVELOPE_OVERHEAD, elapsed_ms};
 use super::{Guest, Run, args, ended};
 use crate::attempt::{Answer, Fields, Host, Start};
-use crate::authority::duration_ms;
 use crate::control::{Event, Meta};
 use crate::host::{Outcome, Reading};
 use crate::subtree::{Stop, StopOnDrop, Unstarted};
@@ -827,9 +826,9 @@ async fn tool_call(
 }
 
 impl Guest {
-    fn batch_timeout(&self) -> Duration {
-        let ms = duration_ms(&self.run.limits.batch_timeout).unwrap_or(0);
-        Duration::from_millis(u64::try_from(ms).unwrap_or(0))
+    // How long an await waits: the node's timeout, the run's own.
+    fn await_timeout(&self) -> Duration {
+        Duration::from_millis(self.run.limits.timeout_ms())
     }
 
     fn intercepted(&self, name: &str) -> bool {
@@ -1047,7 +1046,7 @@ impl invoke::Host for Guest {
     async fn await_(&mut self, task_id: String) -> wasmtime::Result<String> {
         let host = self.run.host.clone();
         let started = Instant::now();
-        let deadline = tokio::time::Instant::now() + self.batch_timeout();
+        let deadline = tokio::time::Instant::now() + self.await_timeout();
         self.tasks.refresh();
         let Some(result) = self.tasks.take(&task_id, deadline).await else {
             return Ok(text(error(
@@ -1094,7 +1093,7 @@ impl invoke::Host for Guest {
         }
         let host = self.run.host.clone();
         let started = Instant::now();
-        let deadline = tokio::time::Instant::now() + self.batch_timeout();
+        let deadline = tokio::time::Instant::now() + self.await_timeout();
         self.tasks.refresh();
         let mut results = Vec::with_capacity(ids.len());
         let mut timed_out = 0u64;
@@ -1135,7 +1134,7 @@ impl invoke::Host for Guest {
         };
         let host = self.run.host.clone();
         let started = Instant::now();
-        let deadline = tokio::time::Instant::now() + self.batch_timeout();
+        let deadline = tokio::time::Instant::now() + self.await_timeout();
         self.tasks.refresh();
         // The first finished, in the guest's order; else the first of the
         // running to finish before the deadline. The others stay.

@@ -26,7 +26,7 @@ defmodule Prism.ConsentChoices do
 
   @integer_limits ~w(max_memory_bytes max_request_size max_response_size max_concurrent_tasks)
   @mib 1_048_576
-  @duration_limits ~w(timeout batch_timeout)
+  @duration_limits ~w(timeout)
 
   # The needs a binding meets, each an entry's; any other names a
   # component.
@@ -1152,7 +1152,6 @@ defmodule Prism.ConsentChoices do
   end
 
   def limit_label("timeout"), do: "Timeout"
-  def limit_label("batch_timeout"), do: "Batch timeout"
   def limit_label("max_memory_bytes"), do: "Memory (MiB)"
   def limit_label("max_request_size"), do: "Request size (bytes)"
   def limit_label("max_response_size"), do: "Response size (bytes)"

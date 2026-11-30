@@ -62,7 +62,7 @@ defmodule Opus.GuestStorageTest do
     scope = %{
       ctx: ctx,
       edge: edge,
-      limits: Keyword.get_lazy(opts, :limits, fn -> Prima.Limits.defaults(:reagent) end),
+      limits: Keyword.get_lazy(opts, :limits, fn -> Prima.Limits.defaults() end),
       quota: Keyword.get(opts, :quota),
       hold: Keyword.get(opts, :hold, &held(ctx, &1))
     }
@@ -804,12 +804,12 @@ defmodule Opus.GuestStorageTest do
       public = %{Authority.zero() | profile_kind: :public}
 
       assert %{quota: quota} =
-               GuestStorage.scope(ctx, public, Prima.Limits.defaults(:reagent), hold)
+               GuestStorage.scope(ctx, public, Prima.Limits.defaults(), hold)
 
       assert quota == Application.fetch_env!(:cyfr, :public_storage_quota)
 
       assert %{quota: nil, edge: nil} =
-               GuestStorage.scope(ctx, Authority.zero(), Prima.Limits.defaults(:reagent), hold)
+               GuestStorage.scope(ctx, Authority.zero(), Prima.Limits.defaults(), hold)
     end
   end
 

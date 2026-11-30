@@ -68,7 +68,7 @@ defmodule Arca.PublishedUnitConsumersTest do
     scope = %{
       ctx: ctx,
       edge: %Prima.Authority.Blob.Edge{storage: %{paths: ["components/"], actions: ["write"]}},
-      limits: Prima.Limits.defaults(:reagent),
+      limits: Prima.Limits.defaults(),
       quota: %{max_bytes: held, max_files: 100},
       hold: fn %{io: io} ->
         case io.() do

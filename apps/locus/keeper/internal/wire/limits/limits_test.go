@@ -92,7 +92,7 @@ func TestEveryDurationReadsAsPrimaReadsIt(t *testing.T) {
 // and sign decide.
 func TestATimeoutOfAnySizeReads(t *testing.T) {
 	limits := map[string]any{
-		"timeout": "99999999999999999999h", "batch_timeout": "-0", "max_memory_bytes": wirejson.Number("1"),
+		"timeout": "99999999999999999999h", "max_memory_bytes": wirejson.Number("1"),
 		"max_request_size": wirejson.Number("1"), "max_response_size": wirejson.Number("1"),
 		"max_concurrent_tasks": wirejson.Number("1"),
 		"rate_limit":           map[string]any{"requests": wirejson.Number("1"), "window": "1m"},
@@ -100,14 +100,14 @@ func TestATimeoutOfAnySizeReads(t *testing.T) {
 	if _, err := Read(limits); err != nil {
 		t.Errorf("refused: %v", err)
 	}
-	for field, bad := range map[string]string{"timeout": "-1s", "batch_timeout": "1x"} {
+	for timeout, reads := range map[string]bool{"-0": true, "-1s": false, "1x": false} {
 		changed := map[string]any{}
 		for k, v := range limits {
 			changed[k] = v
 		}
-		changed[field] = bad
-		if _, err := Read(changed); err == nil {
-			t.Errorf("%s %q read", field, bad)
+		changed["timeout"] = timeout
+		if _, err := Read(changed); (err == nil) != reads {
+			t.Errorf("timeout %q: %v", timeout, err)
 		}
 	}
 }

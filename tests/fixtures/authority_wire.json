@@ -15,7 +15,6 @@
         "invoke_mode": "open_inert"
       },
       "limits": {
-        "batch_timeout": "30s",
         "max_concurrent_tasks": 1,
         "max_memory_bytes": 67108864,
         "max_request_size": 1048576,
@@ -44,7 +43,6 @@
         "invoke_mode": "open_inert"
       },
       "limits": {
-        "batch_timeout": "30s",
         "max_concurrent_tasks": 1,
         "max_memory_bytes": 67108864,
         "max_request_size": 1048576,
@@ -82,7 +80,6 @@
             "catalyst:supabase.com.database": {
               "edges": {},
               "limits": {
-                "batch_timeout": "2m",
                 "max_concurrent_tasks": 4,
                 "max_memory_bytes": 33554432,
                 "max_request_size": 524288,
@@ -99,7 +96,6 @@
                 "@ingress": {}
               },
               "limits": {
-                "batch_timeout": "2m",
                 "max_concurrent_tasks": 4,
                 "max_memory_bytes": 33554432,
                 "max_request_size": 524288,
@@ -119,7 +115,6 @@
         "source_ref": "formula:local.daily-report"
       },
       "limits": {
-        "batch_timeout": "2m",
         "max_concurrent_tasks": 4,
         "max_memory_bytes": 33554432,
         "max_request_size": 524288,
@@ -157,7 +152,6 @@
             "catalyst:supabase.com.database": {
               "edges": {},
               "limits": {
-                "batch_timeout": "2m",
                 "max_concurrent_tasks": 4,
                 "max_memory_bytes": 33554432,
                 "max_request_size": 524288,
@@ -174,7 +168,6 @@
                 "@ingress": {}
               },
               "limits": {
-                "batch_timeout": "2m",
                 "max_concurrent_tasks": 4,
                 "max_memory_bytes": 33554432,
                 "max_request_size": 524288,
@@ -193,7 +186,6 @@
         "source_ref": "formula:local.daily-report"
       },
       "limits": {
-        "batch_timeout": "2m",
         "max_concurrent_tasks": 4,
         "max_memory_bytes": 33554432,
         "max_request_size": 524288,
@@ -231,7 +223,6 @@
             "catalyst:supabase.com.database": {
               "edges": {},
               "limits": {
-                "batch_timeout": "2m",
                 "max_concurrent_tasks": 4,
                 "max_memory_bytes": 33554432,
                 "max_request_size": 524288,
@@ -283,7 +274,6 @@
                 }
               },
               "limits": {
-                "batch_timeout": "5m",
                 "max_concurrent_tasks": 30,
                 "max_memory_bytes": 67108864,
                 "max_request_size": 1048576,
@@ -338,7 +328,6 @@
         "source_ref": "formula:local.daily-report"
       },
       "limits": {
-        "batch_timeout": "5m",
         "max_concurrent_tasks": 30,
         "max_memory_bytes": 67108864,
         "max_request_size": 1048576,
@@ -379,7 +368,6 @@
             "catalyst:supabase.com.database": {
               "edges": {},
               "limits": {
-                "batch_timeout": "2m",
                 "max_concurrent_tasks": 4,
                 "max_memory_bytes": 33554432,
                 "max_request_size": 524288,
@@ -462,7 +450,6 @@
                 }
               },
               "limits": {
-                "batch_timeout": "5m",
                 "max_concurrent_tasks": 30,
                 "max_memory_bytes": 67108864,
                 "max_request_size": 1048576,
@@ -548,7 +535,6 @@
         "source_ref": "formula:local.daily-report"
       },
       "limits": {
-        "batch_timeout": "5m",
         "max_concurrent_tasks": 30,
         "max_memory_bytes": 67108864,
         "max_request_size": 1048576,
@@ -590,7 +576,6 @@
             "catalyst:supabase.com.database": {
               "edges": {},
               "limits": {
-                "batch_timeout": "2m",
                 "max_concurrent_tasks": 4,
                 "max_memory_bytes": 33554432,
                 "max_request_size": 524288,
@@ -674,7 +659,6 @@
                 }
               },
               "limits": {
-                "batch_timeout": "5m",
                 "max_concurrent_tasks": 30,
                 "max_memory_bytes": 67108864,
                 "max_request_size": 1048576,
@@ -718,7 +702,6 @@
         "source_ref": "formula:local.daily-report"
       },
       "limits": {
-        "batch_timeout": "2m",
         "max_concurrent_tasks": 4,
         "max_memory_bytes": 33554432,
         "max_request_size": 524288,
@@ -759,7 +742,6 @@
             "catalyst:supabase.com.database": {
               "edges": {},
               "limits": {
-                "batch_timeout": "2m",
                 "max_concurrent_tasks": 4,
                 "max_memory_bytes": 33554432,
                 "max_request_size": 524288,
@@ -843,7 +825,6 @@
                 }
               },
               "limits": {
-                "batch_timeout": "5m",
                 "max_concurrent_tasks": 30,
                 "max_memory_bytes": 67108864,
                 "max_request_size": 1048576,
@@ -888,7 +869,6 @@
         "source_ref": "formula:local.daily-report"
       },
       "limits": {
-        "batch_timeout": "2m",
         "max_concurrent_tasks": 4,
         "max_memory_bytes": 33554432,
         "max_request_size": 524288,
@@ -929,7 +909,6 @@
             "catalyst:supabase.com.database": {
               "edges": {},
               "limits": {
-                "batch_timeout": "2m",
                 "max_concurrent_tasks": 4,
                 "max_memory_bytes": 33554432,
                 "max_request_size": 524288,
@@ -953,7 +932,6 @@
                 }
               },
               "limits": {
-                "batch_timeout": "5m",
                 "max_concurrent_tasks": 30,
                 "max_memory_bytes": 67108864,
                 "max_request_size": 1048576,
@@ -980,7 +958,6 @@
         "source_ref": "formula:local.daily-report"
       },
       "limits": {
-        "batch_timeout": "5m",
         "max_concurrent_tasks": 30,
         "max_memory_bytes": 67108864,
         "max_request_size": 1048576,
@@ -1018,7 +995,6 @@
             "catalyst:supabase.com.database": {
               "edges": {},
               "limits": {
-                "batch_timeout": "2m",
                 "max_concurrent_tasks": 4,
                 "max_memory_bytes": 33554432,
                 "max_request_size": 524288,
@@ -1054,7 +1030,6 @@
                 }
               },
               "limits": {
-                "batch_timeout": "5m",
                 "max_concurrent_tasks": 30,
                 "max_memory_bytes": 67108864,
                 "max_request_size": 1048576,
@@ -1093,7 +1068,6 @@
         "source_ref": "formula:local.daily-report"
       },
       "limits": {
-        "batch_timeout": "5m",
         "max_concurrent_tasks": 30,
         "max_memory_bytes": 67108864,
         "max_request_size": 1048576,
@@ -1131,7 +1105,6 @@
             "catalyst:supabase.com.database": {
               "edges": {},
               "limits": {
-                "batch_timeout": "2m",
                 "max_concurrent_tasks": 4,
                 "max_memory_bytes": 33554432,
                 "max_request_size": 524288,
@@ -1148,7 +1121,6 @@
                 "@ingress": {}
               },
               "limits": {
-                "batch_timeout": "2m",
                 "max_concurrent_tasks": 4,
                 "max_memory_bytes": 0,
                 "max_request_size": 524288,
@@ -1167,7 +1139,6 @@
         "source_ref": "formula:local.daily-report"
       },
       "limits": {
-        "batch_timeout": "2m",
         "max_concurrent_tasks": 4,
         "max_memory_bytes": 0,
         "max_request_size": 524288,
@@ -1205,7 +1176,6 @@
             "catalyst:supabase.com.database": {
               "edges": {},
               "limits": {
-                "batch_timeout": "2m",
                 "max_concurrent_tasks": 4,
                 "max_memory_bytes": 33554432,
                 "max_request_size": 524288,
@@ -1222,14 +1192,13 @@
                 "@ingress": {}
               },
               "limits": {
-                "batch_timeout": "+2m",
                 "max_concurrent_tasks": 4,
                 "max_memory_bytes": 33554432,
                 "max_request_size": 524288,
                 "max_response_size": 2097152,
                 "rate_limit": {
                   "requests": 20,
-                  "window": "500ms"
+                  "window": "+500ms"
                 },
                 "timeout": "90"
               }
@@ -1241,14 +1210,13 @@
         "source_ref": "formula:local.daily-report"
       },
       "limits": {
-        "batch_timeout": "+2m",
         "max_concurrent_tasks": 4,
         "max_memory_bytes": 33554432,
         "max_request_size": 524288,
         "max_response_size": 2097152,
         "rate_limit": {
           "requests": 20,
-          "window": "500ms"
+          "window": "+500ms"
         },
         "timeout": "90"
       },
@@ -1281,7 +1249,6 @@
             "catalyst:supabase.com.database": {
               "edges": {},
               "limits": {
-                "batch_timeout": "2m",
                 "max_concurrent_tasks": 4,
                 "max_memory_bytes": 33554432,
                 "max_request_size": 524288,
@@ -1333,7 +1300,6 @@
                 }
               },
               "limits": {
-                "batch_timeout": "5m",
                 "max_concurrent_tasks": 30,
                 "max_memory_bytes": 67108864,
                 "max_request_size": 1048576,
@@ -1426,7 +1392,6 @@
             "catalyst:supabase.com.database": {
               "edges": {},
               "limits": {
-                "batch_timeout": "2m",
                 "max_concurrent_tasks": 4,
                 "max_memory_bytes": 33554432,
                 "max_request_size": 524288,
@@ -1478,7 +1443,6 @@
                 }
               },
               "limits": {
-                "batch_timeout": "5m",
                 "max_concurrent_tasks": 30,
                 "max_memory_bytes": 67108864,
                 "max_request_size": 1048576,
@@ -1558,7 +1522,6 @@
             "catalyst:supabase.com.database": {
               "edges": {},
               "limits": {
-                "batch_timeout": "2m",
                 "max_concurrent_tasks": 4,
                 "max_memory_bytes": 33554432,
                 "max_request_size": 524288,
@@ -1610,7 +1573,6 @@
                 }
               },
               "limits": {
-                "batch_timeout": "5m",
                 "max_concurrent_tasks": 30,
                 "max_memory_bytes": 67108864,
                 "max_request_size": 1048576,
@@ -1690,7 +1652,6 @@
             "catalyst:supabase.com.database": {
               "edges": {},
               "limits": {
-                "batch_timeout": "2m",
                 "max_concurrent_tasks": 4,
                 "max_memory_bytes": 33554432,
                 "max_request_size": 524288,
@@ -1742,7 +1703,6 @@
                 }
               },
               "limits": {
-                "batch_timeout": "5m",
                 "max_concurrent_tasks": 30,
                 "max_memory_bytes": 67108864,
                 "max_request_size": 1048576,
@@ -1823,7 +1783,6 @@
             "catalyst:supabase.com.database": {
               "edges": {},
               "limits": {
-                "batch_timeout": "2m",
                 "max_concurrent_tasks": 4,
                 "max_memory_bytes": 33554432,
                 "max_request_size": 524288,
@@ -1875,7 +1834,6 @@
                 }
               },
               "limits": {
-                "batch_timeout": "5m",
                 "max_concurrent_tasks": 30,
                 "max_memory_bytes": 67108864,
                 "max_request_size": 1048576,
@@ -1952,7 +1910,6 @@
             "catalyst:supabase.com.database": {
               "edges": {},
               "limits": {
-                "batch_timeout": "2m",
                 "max_concurrent_tasks": 4,
                 "max_memory_bytes": 33554432,
                 "max_request_size": 524288,
@@ -2004,7 +1961,6 @@
                 }
               },
               "limits": {
-                "batch_timeout": "5m",
                 "max_concurrent_tasks": 30,
                 "max_memory_bytes": 67108864,
                 "max_request_size": 1048576,
@@ -2084,7 +2040,6 @@
             "catalyst:supabase.com.database": {
               "edges": {},
               "limits": {
-                "batch_timeout": "2m",
                 "max_concurrent_tasks": 4,
                 "max_memory_bytes": 33554432,
                 "max_request_size": 524288,
@@ -2143,8 +2098,7 @@
                 "rate_limit": {
                   "requests": 100,
                   "window": "1m"
-                },
-                "timeout": "15m"
+                }
               }
             }
           }
@@ -2215,7 +2169,6 @@
             "catalyst:supabase.com.database": {
               "edges": {},
               "limits": {
-                "batch_timeout": "2m",
                 "max_concurrent_tasks": 4,
                 "max_memory_bytes": 33554432,
                 "max_request_size": 524288,
@@ -2267,7 +2220,6 @@
                 }
               },
               "limits": {
-                "batch_timeout": "5m",
                 "max_concurrent_tasks": 30,
                 "max_memory_bytes": "64MiB",
                 "max_request_size": 1048576,
@@ -2347,7 +2299,6 @@
             "catalyst:supabase.com.database": {
               "edges": {},
               "limits": {
-                "batch_timeout": "2m",
                 "max_concurrent_tasks": 4,
                 "max_memory_bytes": 33554432,
                 "max_request_size": 524288,
@@ -2399,7 +2350,6 @@
                 }
               },
               "limits": {
-                "batch_timeout": "5m",
                 "max_concurrent_tasks": 30,
                 "max_memory_bytes": 67108864,
                 "max_request_size": 1048576,
@@ -2479,7 +2429,6 @@
             "catalyst:supabase.com.database": {
               "edges": {},
               "limits": {
-                "batch_timeout": "2m",
                 "max_concurrent_tasks": 4,
                 "max_memory_bytes": 33554432,
                 "max_request_size": 524288,
@@ -2531,7 +2480,6 @@
                 }
               },
               "limits": {
-                "batch_timeout": "5m",
                 "max_concurrent_tasks": 30,
                 "max_memory_bytes": 67108864,
                 "max_request_size": 1048576,
@@ -2611,7 +2559,6 @@
             "catalyst:supabase.com.database": {
               "edges": {},
               "limits": {
-                "batch_timeout": "2m",
                 "max_concurrent_tasks": 4,
                 "max_memory_bytes": 33554432,
                 "max_request_size": 524288,
@@ -2628,7 +2575,6 @@
                 "@ingress": {}
               },
               "limits": {
-                "batch_timeout": "2m",
                 "max_concurrent_tasks": 4,
                 "max_memory_bytes": 33554432,
                 "max_request_size": 524288,
@@ -2672,7 +2618,6 @@
             "catalyst:supabase.com.database": {
               "edges": {},
               "limits": {
-                "batch_timeout": "2m",
                 "max_concurrent_tasks": 4,
                 "max_memory_bytes": 33554432,
                 "max_request_size": 524288,
@@ -2689,7 +2634,6 @@
                 "@ingress": {}
               },
               "limits": {
-                "batch_timeout": "2m",
                 "max_concurrent_tasks": 4,
                 "max_memory_bytes": 33554432,
                 "max_request_size": 524288,
@@ -2733,7 +2677,6 @@
             "catalyst:supabase.com.database": {
               "edges": {},
               "limits": {
-                "batch_timeout": "2m",
                 "max_concurrent_tasks": 4,
                 "max_memory_bytes": 33554432,
                 "max_request_size": 524288,
@@ -2750,7 +2693,6 @@
                 "@ingress": {}
               },
               "limits": {
-                "batch_timeout": "5mm",
                 "max_concurrent_tasks": 4,
                 "max_memory_bytes": 33554432,
                 "max_request_size": 524288,
@@ -2759,7 +2701,7 @@
                   "requests": 20,
                   "window": "10s"
                 },
-                "timeout": "45s"
+                "timeout": "5mm"
               }
             }
           }
@@ -2794,7 +2736,6 @@
             "catalyst:supabase.com.database": {
               "edges": {},
               "limits": {
-                "batch_timeout": "2m",
                 "max_concurrent_tasks": 4,
                 "max_memory_bytes": 33554432,
                 "max_request_size": 524288,
@@ -2811,7 +2752,6 @@
                 "@ingress": {}
               },
               "limits": {
-                "batch_timeout": "2m",
                 "max_concurrent_tasks": 4,
                 "max_memory_bytes": 33554432,
                 "max_request_size": 524288,
@@ -2855,7 +2795,6 @@
             "catalyst:supabase.com.database": {
               "edges": {},
               "limits": {
-                "batch_timeout": "2m",
                 "max_concurrent_tasks": 4,
                 "max_memory_bytes": 33554432,
                 "max_request_size": 524288,
@@ -2872,7 +2811,6 @@
                 "@ingress": {}
               },
               "limits": {
-                "batch_timeout": "2m",
                 "max_concurrent_tasks": 4,
                 "max_memory_bytes": 33554432,
                 "max_request_size": 524288,
@@ -2883,6 +2821,66 @@
                 },
                 "timeout": "45s",
                 "spare_bytes": 1
+              }
+            }
+          }
+        },
+        "profile_id": "prof_01a09fee-0000-7000-8000-000000000001",
+        "profile_kind": "owner",
+        "source_ref": "formula:local.daily-report"
+      }
+    },
+    {
+      "why": "a node's limits carrying batch_timeout, a limit Prima no longer has",
+      "authority": {
+        "activation": {
+          "catalyst:supabase.com.database": "sha256:act-catalyst",
+          "formula:local.daily-report": "sha256:act-formula"
+        },
+        "budget": {
+          "id": "bgt_AAAAAAAAAAHKmY6r"
+        },
+        "chain": [
+          "formula:local.daily-report"
+        ],
+        "consent_id": "cns_01a09fee-0000-7000-8000-000000000002",
+        "cursor": {
+          "bound": "formula:local.daily-report"
+        },
+        "depth": 0,
+        "invoke_mode": "open_inert",
+        "policy": {
+          "canonical": "jcs-1",
+          "nodes": {
+            "catalyst:supabase.com.database": {
+              "edges": {},
+              "limits": {
+                "max_concurrent_tasks": 4,
+                "max_memory_bytes": 33554432,
+                "max_request_size": 524288,
+                "max_response_size": 2097152,
+                "rate_limit": {
+                  "requests": 20,
+                  "window": "10s"
+                },
+                "timeout": "45s"
+              }
+            },
+            "formula:local.daily-report": {
+              "edges": {
+                "@ingress": {}
+              },
+              "limits": {
+                "max_concurrent_tasks": 4,
+                "max_memory_bytes": 33554432,
+                "max_request_size": 524288,
+                "max_response_size": 2097152,
+                "rate_limit": {
+                  "requests": 20,
+                  "window": "10s"
+                },
+                "timeout": "45s",
+                "batch_timeout": "5m"
               }
             }
           }
@@ -2917,7 +2915,6 @@
             "catalyst:supabase.com.database": {
               "edges": {},
               "limits": {
-                "batch_timeout": "2m",
                 "max_concurrent_tasks": 4,
                 "max_memory_bytes": 33554432,
                 "max_request_size": 524288,
@@ -2934,7 +2931,6 @@
                 "@ingress": {}
               },
               "limits": {
-                "batch_timeout": "2m",
                 "max_concurrent_tasks": 4,
                 "max_memory_bytes": 33554432,
                 "max_request_size": 524288,
@@ -2979,7 +2975,6 @@
             "catalyst:supabase.com.database": {
               "edges": {},
               "limits": {
-                "batch_timeout": "2m",
                 "max_concurrent_tasks": 4,
                 "max_memory_bytes": 33554432,
                 "max_request_size": 524288,
@@ -2996,7 +2991,6 @@
                 "@ingress": {}
               },
               "limits": {
-                "batch_timeout": "2m",
                 "max_concurrent_tasks": 4,
                 "max_memory_bytes": 33554432,
                 "max_request_size": -1,
@@ -3040,7 +3034,6 @@
             "catalyst:supabase.com.database": {
               "edges": {},
               "limits": {
-                "batch_timeout": "2m",
                 "max_concurrent_tasks": 4,
                 "max_memory_bytes": 33554432,
                 "max_request_size": 524288,
@@ -3057,7 +3050,6 @@
                 "@ingress": {}
               },
               "limits": {
-                "batch_timeout": "2m",
                 "max_concurrent_tasks": 4,
                 "max_memory_bytes": 33554432,
                 "max_request_size": 9007199254740992,
@@ -3101,7 +3093,6 @@
             "catalyst:supabase.com.database": {
               "edges": {},
               "limits": {
-                "batch_timeout": "2m",
                 "max_concurrent_tasks": 4,
                 "max_memory_bytes": 33554432,
                 "max_request_size": 524288,
@@ -3118,7 +3109,6 @@
                 "@ingress": {}
               },
               "limits": {
-                "batch_timeout": "2m",
                 "max_concurrent_tasks": 4,
                 "max_memory_bytes": 33554432,
                 "max_request_size": 524288,
@@ -3162,7 +3152,6 @@
             "catalyst:supabase.com.database": {
               "edges": {},
               "limits": {
-                "batch_timeout": "2m",
                 "max_concurrent_tasks": 4,
                 "max_memory_bytes": 33554432,
                 "max_request_size": 524288,
@@ -3214,7 +3203,6 @@
                 }
               },
               "limits": {
-                "batch_timeout": "5m",
                 "max_concurrent_tasks": 30,
                 "max_memory_bytes": 67108864,
                 "max_request_size": 1048576,
@@ -3295,7 +3283,6 @@
             "catalyst:supabase.com.database": {
               "edges": {},
               "limits": {
-                "batch_timeout": "2m",
                 "max_concurrent_tasks": 4,
                 "max_memory_bytes": 33554432,
                 "max_request_size": 524288,
@@ -3378,7 +3365,6 @@
                 }
               },
               "limits": {
-                "batch_timeout": "5m",
                 "max_concurrent_tasks": 30,
                 "max_memory_bytes": 67108864,
                 "max_request_size": 1048576,
@@ -3679,7 +3665,6 @@
             "catalyst:supabase.com.database": {
               "edges": {},
               "limits": {
-                "batch_timeout": "2m",
                 "max_concurrent_tasks": 4,
                 "max_memory_bytes": 33554432,
                 "max_request_size": 524288,
@@ -3731,7 +3716,6 @@
                 }
               },
               "limits": {
-                "batch_timeout": "5m",
                 "max_concurrent_tasks": 30,
                 "max_memory_bytes": 67108864,
                 "max_request_size": 1048576,
@@ -3833,7 +3817,6 @@
             "catalyst:supabase.com.database": {
               "edges": {},
               "limits": {
-                "batch_timeout": "2m",
                 "max_concurrent_tasks": 4,
                 "max_memory_bytes": 33554432,
                 "max_request_size": 524288,
@@ -3885,7 +3868,6 @@
                 }
               },
               "limits": {
-                "batch_timeout": "5m",
                 "max_concurrent_tasks": 30,
                 "max_memory_bytes": 67108864,
                 "max_request_size": 1048576,
@@ -3969,7 +3951,6 @@
             "catalyst:supabase.com.database": {
               "edges": {},
               "limits": {
-                "batch_timeout": "2m",
                 "max_concurrent_tasks": 4,
                 "max_memory_bytes": 33554432,
                 "max_request_size": 524288,
@@ -4021,7 +4002,6 @@
                 }
               },
               "limits": {
-                "batch_timeout": "5m",
                 "max_concurrent_tasks": 30,
                 "max_memory_bytes": 67108864,
                 "max_request_size": 1048576,
@@ -4098,7 +4078,6 @@
             "catalyst:supabase.com.database": {
               "edges": {},
               "limits": {
-                "batch_timeout": "2m",
                 "max_concurrent_tasks": 4,
                 "max_memory_bytes": 33554432,
                 "max_request_size": 524288,
@@ -4150,7 +4129,6 @@
                 }
               },
               "limits": {
-                "batch_timeout": "5m",
                 "max_concurrent_tasks": 30,
                 "max_memory_bytes": 67108864,
                 "max_request_size": 1048576,
@@ -4242,7 +4220,6 @@
             "catalyst:supabase.com.database": {
               "edges": {},
               "limits": {
-                "batch_timeout": "2m",
                 "max_concurrent_tasks": 4,
                 "max_memory_bytes": 33554432,
                 "max_request_size": 524288,
@@ -4294,7 +4271,6 @@
                 }
               },
               "limits": {
-                "batch_timeout": "5m",
                 "max_concurrent_tasks": 30,
                 "max_memory_bytes": 67108864,
                 "max_request_size": 1048576,
@@ -4370,7 +4346,6 @@
             "catalyst:supabase.com.database": {
               "edges": {},
               "limits": {
-                "batch_timeout": "2m",
                 "max_concurrent_tasks": 4,
                 "max_memory_bytes": 33554432,
                 "max_request_size": 524288,
@@ -4422,7 +4397,6 @@
                 }
               },
               "limits": {
-                "batch_timeout": "5m",
                 "max_concurrent_tasks": 30,
                 "max_memory_bytes": 67108864,
                 "max_request_size": 1048576,
@@ -4494,7 +4468,6 @@
             "catalyst:supabase.com.database": {
               "edges": {},
               "limits": {
-                "batch_timeout": "2m",
                 "max_concurrent_tasks": 4,
                 "max_memory_bytes": 33554432,
                 "max_request_size": 524288,
@@ -4546,7 +4519,6 @@
                 }
               },
               "limits": {
-                "batch_timeout": "5m",
                 "max_concurrent_tasks": 30,
                 "max_memory_bytes": 67108864,
                 "max_request_size": 1048576,
@@ -4620,7 +4592,6 @@
             "catalyst:supabase.com.database": {
               "edges": {},
               "limits": {
-                "batch_timeout": "2m",
                 "max_concurrent_tasks": 4,
                 "max_memory_bytes": 33554432,
                 "max_request_size": 524288,
@@ -4672,7 +4643,6 @@
                 }
               },
               "limits": {
-                "batch_timeout": "5m",
                 "max_concurrent_tasks": 30,
                 "max_memory_bytes": 67108864,
                 "max_request_size": 1048576,
@@ -4746,7 +4716,6 @@
             "catalyst:supabase.com.database": {
               "edges": {},
               "limits": {
-                "batch_timeout": "2m",
                 "max_concurrent_tasks": 4,
                 "max_memory_bytes": 33554432,
                 "max_request_size": 524288,
@@ -4798,7 +4767,6 @@
                 }
               },
               "limits": {
-                "batch_timeout": "5m",
                 "max_concurrent_tasks": 30,
                 "max_memory_bytes": 67108864,
                 "max_request_size": 1048576,
@@ -4875,7 +4843,6 @@
             "catalyst:supabase.com.database": {
               "edges": {},
               "limits": {
-                "batch_timeout": "2m",
                 "max_concurrent_tasks": 4,
                 "max_memory_bytes": 33554432,
                 "max_request_size": 524288,
@@ -4927,7 +4894,6 @@
                 }
               },
               "limits": {
-                "batch_timeout": "5m",
                 "max_concurrent_tasks": 30,
                 "max_memory_bytes": 67108864,
                 "max_request_size": 1048576,
@@ -5003,7 +4969,6 @@
             "catalyst:supabase.com.database": {
               "edges": {},
               "limits": {
-                "batch_timeout": "2m",
                 "max_concurrent_tasks": 4,
                 "max_memory_bytes": 33554432,
                 "max_request_size": 524288,
@@ -5055,7 +5020,6 @@
                 }
               },
               "limits": {
-                "batch_timeout": "5m",
                 "max_concurrent_tasks": 30,
                 "max_memory_bytes": 67108864,
                 "max_request_size": 1048576,
@@ -5134,7 +5098,6 @@
             "catalyst:supabase.com.database": {
               "edges": {},
               "limits": {
-                "batch_timeout": "2m",
                 "max_concurrent_tasks": 4,
                 "max_memory_bytes": 33554432,
                 "max_request_size": 524288,
@@ -5186,7 +5149,6 @@
                 }
               },
               "limits": {
-                "batch_timeout": "5m",
                 "max_concurrent_tasks": 30,
                 "max_memory_bytes": 67108864,
                 "max_request_size": 1048576,
@@ -5254,7 +5216,6 @@
   ],
   "ceiling": {
     "timeout": "30m",
-    "batch_timeout": "30m",
     "max_memory_bytes": 268435456,
     "max_request_size": 10485760,
     "max_response_size": 52428800,
