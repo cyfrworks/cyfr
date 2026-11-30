@@ -188,9 +188,7 @@ defmodule Opus.Schedules.Provider do
                 description:
                   "Profile the schedule fires under; its consent authorizes the binding (create, required for a reagent, refused for a line for Aqua; update). re_resolve re-authorizes the schedule's existing profile and ignores this argument."
               ),
-              Arg.new("input", {:map, Arg.new(nil, :json)},
-                description: @input_description
-              ),
+              Arg.new("input", {:map, Arg.new(nil, :json)}, description: @input_description),
               Arg.new("metadata", {:map, Arg.new(nil, :json)},
                 description:
                   "Optional metadata (create/update). `keep_outcome: true` files every completed run's output as a note in the schedule's athanor, named by `note_name` or, when unset, by the schedule's id; each run replaces the note before it."

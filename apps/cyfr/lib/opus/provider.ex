@@ -766,7 +766,6 @@ defmodule Opus.Provider do
     {:error, {:invalid_argument, "Missing required argument: profile_id"}}
   end
 
-
   # Admit the run, then answer its id and stream URL while it goes on in
   # the background (`Opus.start_root/5`); the caller follows the SSE
   # endpoint for its events. A run admission refuses answers that refusal
@@ -872,9 +871,8 @@ defmodule Opus.Provider do
   end
 
   defp ungranted(ctx, reference) do
-    with {:ok, component_ref, _type, _component} <-
-           Opus.Admission.inspect_component(ctx, reference),
-         {:ok, name_ref} <- Prima.ComponentRef.to_name_ref(component_ref) do
+    with {:ok, entry_ref, _entry} <- Opus.Admission.inspect_component(ctx, reference),
+         {:ok, name_ref} <- Prima.ComponentRef.to_name_ref(entry_ref) do
       case Sanctum.Consent.ungranted(ctx, name_ref) do
         {:ok, cause} -> {:error, {:consent_required, %{cause: cause, ref: name_ref}}}
         {:error, _unanswered} -> {:error, {:unavailable, "Profiles"}}
@@ -935,8 +933,8 @@ defmodule Opus.Provider do
   # stays typed, so the caller is answered in its own class (unavailable
   # or corrupt) and sentence, never as an authority error or a grant to
   # make: the loader's head and lender refusals (`Sanctum.Unauthorized`),
-  # and admission's own reads of the profile rows, the entry index
-  # and the entry graph (`Prima.Refusal`).
+  # and admission's own reads of the profile rows, the component index
+  # and the component graph (`Prima.Refusal`).
   defp format_root_result({:error, {:head_unavailable, _profile_id}} = refused), do: refused
   defp format_root_result({:error, {:head_corrupt, _profile_id}} = refused), do: refused
   defp format_root_result({:error, {:lender_unavailable, _target}} = refused), do: refused
