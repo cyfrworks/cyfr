@@ -7,6 +7,7 @@ import (
 	"context"
 
 	"charm.land/huh/v2"
+	"github.com/cyfr/codex/internal/ops"
 )
 
 // KeyCreateForm holds the collected values for key creation.
@@ -15,6 +16,16 @@ type KeyCreateForm struct {
 	Scopes      []string
 	Tools       string
 	IPAllowlist string
+}
+
+// permissionOptions are the permissions a key may hold, each by what it
+// lets the key do, in Sanctum's reading order (ops.KeyPermissions).
+func permissionOptions() []huh.Option[string] {
+	options := make([]huh.Option[string], 0, len(ops.KeyPermissions))
+	for _, p := range ops.KeyPermissions {
+		options = append(options, huh.NewOption(p[1], p[0]))
+	}
+	return options
 }
 
 // RunKeyCreateForm presents a multi-field form for creating an API key.
@@ -32,15 +43,7 @@ func RunKeyCreateForm(ctx context.Context) (*KeyCreateForm, error) {
 			huh.NewMultiSelect[string]().
 				Title("What it may do").
 				Description("Leave empty to run tools and read their runs").
-				Options(
-					huh.NewOption("Run tools", "execute"),
-					huh.NewOption("Read reagents and tinctures", "entry_read"),
-					huh.NewOption("Read files, runs and logs", "storage_read"),
-					huh.NewOption("Build and publish reagents and tinctures", "entry_manage"),
-					huh.NewOption("Write files", "storage_write"),
-					huh.NewOption("Manage keys, webhooks and programs", "admin"),
-					huh.NewOption("List OAuth clients", "vault_read"),
-				).
+				Options(permissionOptions()...).
 				Value(&f.Scopes),
 
 			huh.NewInput().

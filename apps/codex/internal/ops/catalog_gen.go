@@ -355,6 +355,21 @@ var Actions = map[string][]string{
 // BindingKinds lists every need kind a consent binds: the credential kinds.
 var BindingKinds = []string{"api_key", "oauth", "bundle"}
 
+// KeyDefaultPermissions lists the permissions an API key made without any holds.
+var KeyDefaultPermissions = []string{"execute", "entry_read", "storage_read"}
+
+// KeyPermissions lists each permission an API key may hold, its name
+// then what it lets the key do, in reading order (Sanctum.ApiKey).
+var KeyPermissions = [][2]string{
+	{"execute", "Run tools"},
+	{"entry_read", "Read reagents and tinctures"},
+	{"storage_read", "Read files, runs and logs"},
+	{"entry_manage", "Build and publish reagents and tinctures"},
+	{"storage_write", "Write files"},
+	{"admin", "Manage keys, webhooks and programs"},
+	{"vault_read", "List OAuth clients"},
+}
+
 // Glossary holds the plain sentence for each of CYFR's words the help
 // shows, by word (Prima.Glossary).
 var Glossary = map[string]string{
