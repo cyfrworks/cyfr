@@ -172,7 +172,8 @@ defmodule Compendium.AgentSourceTest do
     # of its tools by its name.
     assert "native_search" in tools
     assert tools == Enum.sort(tools)
-    refute Map.has_key?(manifest, "agent")
+    # Its agent block declares the kind and names no brain or model.
+    assert manifest["agent"] == %{}
     refute Map.has_key?(manifest, "model")
 
     # The hands its tools name, and no brain, the one Aqua's member runs
@@ -182,8 +183,28 @@ defmodule Compendium.AgentSourceTest do
              ~w(r:local.files r:local.http)
 
     # A brain installed, one CYFR does not ship, moves nothing of it.
-    Arca.Test.UnitFixtures.chat_reagent!(ctx, "made")
+    {:ok, _} =
+      Registry.publish_bytes(
+        ctx,
+        Cyfr.Test.Guests.wasm(:chat_fixture),
+        %{name: "made", version: "1.0.0"},
+        unit_files: Cyfr.Test.Guests.unit_files(:chat_fixture)
+      )
+
     assert {:ok, ^soul} = AgentSource.latest_row(ctx, "aqua")
+  end
+
+  # Without its agent block the manifest reads as a reagent's, whose caps
+  # refuse the tools only an agent asks for, and consent calls it corrupt.
+  test "the grant's manifest is an agent's: the tools only an agent asks for validate", %{
+    ctx: ctx
+  } do
+    {:ok, soul} = AgentSource.latest_row(ctx, "aqua")
+    manifest = soul.manifest
+
+    assert Prima.Manifest.kind(manifest) == {:ok, "agent"}
+    assert Enum.any?(manifest["caps"]["tools"], &(&1 in Prima.Manifest.Caps.agent_only_tools()))
+    assert Prima.Manifest.Caps.validate(manifest, &Arca.Storage.valid_guest_path?/1) == :ok
   end
 
   test "the grant's activation walks the hands, and no brain or crew member", %{
