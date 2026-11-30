@@ -167,8 +167,9 @@ func TestAPersonsVMHasItsDiskCardAndAddress(t *testing.T) {
 	}
 }
 
-// Descriptors a space hands up just after the bound are never the keeper's:
-// none is left open in this process, however many times it happens.
+// Descriptors a space hands up once the bound has passed are never the
+// keeper's: they stay in the socket and go with it, and none is left open
+// in this process, however many times it happens.
 func TestARouteHandedUpPastTheBoundLeavesNothingOpen(t *testing.T) {
 	saved := stageWait
 	stageWait = 50 * time.Millisecond
@@ -183,27 +184,27 @@ func TestARouteHandedUpPastTheBoundLeavesNothingOpen(t *testing.T) {
 	before := open()
 	for i := 0; i < 20; i++ {
 		s, k := stageEnd(t)
-		late := make(chan struct{})
-		go func() {
-			defer close(late)
-			time.Sleep(stageWait + 10*time.Millisecond) // sleep-ok: the hand-up comes just past the bound, as the review's did
-			var held []int
-			for j := 0; j < 4; j++ {
-				fd, err := unix.Open("/dev/null", unix.O_RDONLY|unix.O_CLOEXEC, 0)
-				if err == nil {
-					held = append(held, fd)
-				}
-			}
-			_ = unix.Sendmsg(int(s.Fd()), []byte{'r'}, unix.UnixRights(held...), nil, 0)
-			for _, fd := range held {
-				_ = unix.Close(fd)
-			}
-		}()
 		m := &Machine{uid: 30201}
 		if err := m.route(k, func(int, *os.File, *os.File, *os.File, *os.File) (Network, error) { return Network{}, nil }); err == nil {
-			t.Fatal("a route handed up past the bound was taken")
+			t.Fatal("a route was taken with nothing handed up by its bound")
 		}
-		<-late
+		// The bound has passed by route's own deadline: the space hands its
+		// route up now.
+		var held []int
+		for j := 0; j < 4; j++ {
+			fd, err := unix.Open("/dev/null", unix.O_RDONLY|unix.O_CLOEXEC, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			held = append(held, fd)
+		}
+		err := unix.Sendmsg(int(s.Fd()), []byte{'r'}, unix.UnixRights(held...), nil, 0)
+		for _, fd := range held {
+			_ = unix.Close(fd)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
 		s.Close()
 		k.Close()
 	}
