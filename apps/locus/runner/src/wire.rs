@@ -738,11 +738,22 @@ fn split_authority(authority: &str) -> (Option<&str>, Option<&str>, Option<&str>
     ((!userinfo.is_empty()).then_some(userinfo), host, port)
 }
 
-/// Whether `text` is a base URL a route is appended to as it is
-/// (`Prima.WorkerWire.base_url/1`): an `http` or `https` URL with a host,
-/// and nothing after its authority.
-pub fn is_base_url(text: &str) -> bool {
+/// Whether `text` is the address CYFR's host API is called at, as a
+/// route is appended to it (`Prima.WorkerWire.host_url/1`): an `http` or
+/// `https` URL with a host, nothing after its authority, and a host not
+/// written in brackets. A worker calls CYFR over IPv4 alone, so an IPv6
+/// literal in any spelling, a zone or an embedded IPv4 address among
+/// them, is never an address it calls; the brackets are read on the text,
+/// where the authority, after an empty user information, begins with `[`,
+/// since a zone's `%` is not a bracketed host to the parser.
+pub fn is_host_url(text: &str) -> bool {
     let uri = parse_uri(text);
+    let bracketed = text.split_once("//").is_some_and(|(_, authority)| {
+        authority
+            .strip_prefix('@')
+            .unwrap_or(authority)
+            .starts_with('[')
+    });
     matches!(uri.scheme.as_deref(), Some("http" | "https"))
         && uri.host.is_some_and(|host| !host.is_empty())
         && matches!(uri.path, None | Some("/"))
@@ -750,6 +761,7 @@ pub fn is_base_url(text: &str) -> bool {
         && uri.fragment.is_none()
         && uri.userinfo.is_none()
         && !text.ends_with('/')
+        && !bracketed
 }
 
 /// Whether `text` is a URL a guest's request may name

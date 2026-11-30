@@ -1233,6 +1233,24 @@ fn assignment_json(read: &Assignment) -> Value {
     object
 }
 
+/// Every address CYFR is called at reads as Prima reads it
+/// (`worker_api.json`'s `host_urls`), taken only in the form that is its
+/// own base: a host not written in brackets, so no IPv6 literal.
+#[test]
+fn host_urls_read_as_prima_reads_them() {
+    let v = fixture("worker_api.json");
+    let urls = cases(&v["host_urls"], "host_urls");
+    assert!(urls.len() >= 10, "{} host URLs", urls.len());
+    for case in urls {
+        let text = s(&case["text"]);
+        assert_eq!(
+            wire::is_host_url(text),
+            case["base"].as_str() == Some(text),
+            "{text:?}"
+        );
+    }
+}
+
 #[test]
 fn auth_every_assignment_read_reads_as_its_payload_or_is_refused_with_its_reason() {
     let v = fixture("worker_auth.json");

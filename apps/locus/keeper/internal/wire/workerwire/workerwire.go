@@ -88,6 +88,26 @@ func BaseURL(text string) (string, bool) {
 	return strings.TrimRight(text, "/"), true
 }
 
+// HostURL is the base URL text spells as the address CYFR's host API is
+// called at (Prima.WorkerWire.host_url/1): a BaseURL whose host is not
+// written in brackets. A worker calls CYFR over IPv4 alone, so an IPv6
+// literal in any spelling, a zone or an embedded IPv4 address among them,
+// is never an address it calls. The brackets are read on the text, where
+// the authority, after an empty user information, begins with [, since a
+// zone's % is not a bracketed host to the parser and leaves a host that
+// is not the literal.
+func HostURL(text string) (string, bool) {
+	base, ok := BaseURL(text)
+	if !ok {
+		return "", false
+	}
+	_, authority, _ := strings.Cut(text, "//")
+	if strings.HasPrefix(strings.TrimPrefix(authority, "@"), "[") {
+		return "", false
+	}
+	return base, true
+}
+
 // RequestBody is the request body for callback with args: v, then op,
 // then args, in that order as it is written.
 func RequestBody(callback string, args any) wirejson.Ordered {

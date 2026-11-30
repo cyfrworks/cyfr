@@ -264,6 +264,23 @@ defmodule Cyfr.RuntimeConfigTest do
       end
     end
 
+    test "an address whose host is an IPv6 literal refuses the boot: a worker calls CYFR over IPv4 alone" do
+      for bad <- ["http://[fd00::1]", "http://[fe80::1%25eth0]:4300", "https://[::1]:4300"] do
+        assert {:error, message} =
+                 RuntimeConfig.resolve_host_api(env(%{"CYFR_HOST_API_URL" => bad}))
+
+        assert message ==
+                 "CYFR_HOST_API_URL=#{inspect(bad)} is not an http or https URL with a host " <>
+                   "name or IPv4 address and no path (the address a worker service reaches " <>
+                   "this server's host API at, such as http://cyfr:4300)."
+      end
+
+      assert {:ok, %{url: "http://172.16.231.2:4300"}} =
+               RuntimeConfig.resolve_host_api(
+                 env(%{"CYFR_HOST_API_URL" => "http://172.16.231.2:4300"})
+               )
+    end
+
     test "an IPv4 or IPv6 address and a port from 1 to 65535" do
       assert {:ok, %{bind: {0, 0, 0, 0}, port: 4301}} =
                RuntimeConfig.resolve_host_api(

@@ -185,6 +185,27 @@ defmodule Prima.WorkerWire do
 
   def base_url(_text), do: :error
 
+  @doc """
+  The base URL `text` spells as the address CYFR's host API is called at,
+  or `:error`: a `base_url/1` whose host is not written in brackets. A
+  worker calls CYFR over IPv4 alone, so an IPv6 literal in any spelling, a
+  zone or an embedded IPv4 address among them, is never an address it
+  calls. The brackets are read on the text, where the authority, after an
+  empty user information, begins with `[`, since a zone's `%` is not a
+  bracketed host to `URI.parse/1` and leaves a host that is not the
+  literal.
+  """
+  @spec host_url(term()) :: {:ok, String.t()} | :error
+  def host_url(text) do
+    with {:ok, base} <- base_url(text),
+         [_scheme, authority] <- String.split(text, "//", parts: 2),
+         false <- authority |> String.replace_prefix("@", "") |> String.starts_with?("[") do
+      {:ok, base}
+    else
+      _ -> :error
+    end
+  end
+
   @doc "The route a host call of `callback` is posted to on CYFR."
   @spec host_route(callback()) :: String.t()
   def host_route(callback) when is_map_key(@host_routes, callback),
