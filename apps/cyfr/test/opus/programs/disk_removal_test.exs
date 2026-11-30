@@ -651,6 +651,83 @@ defmodule Opus.Programs.DiskRemovalTest do
     end
   end
 
+  describe "a program held before the removal" do
+    # A program of `person`'s that loads no packs, held by the test process:
+    # its grant, synced while their athanor is open.
+    defp held_program!(person) do
+      athanor = Sanctum.Test.People.athanor!(person).id
+      actor = Arca.Test.Actor.local(athanor_id: athanor, user_id: person.id)
+
+      {:ok, row} =
+        Arca.McpServerStorage.insert(actor, %{
+          cap: 0,
+          name: "github",
+          transport: "program",
+          mark: "driven",
+          url: nil,
+          home: "kept",
+          config_json:
+            Jason.encode!(%{
+              "command" => "npx -y @modelcontextprotocol/server-github",
+              "env" => %{}
+            })
+        })
+
+      {:ok, grant} =
+        Opus.Programs.hold(%{athanor_id: athanor, server_id: row.id, epoch: row.epoch})
+
+      assert_receive {:control, "sync", _sync, _fields}, 2_000
+      grant
+    end
+
+    # The holder's open of a new lifetime of the program.
+    defp opened(grant) do
+      lifetime =
+        Opus.Programs.lifetime(grant, %{
+          program: Opus.Programs.Definition.program_name(),
+          key: "k#{System.unique_integer([:positive])}"
+        })
+
+      Opus.Programs.box_open(lifetime, self(), %{}, System.system_time(:millisecond) + 15_000)
+    end
+
+    for {outcome, refusal} <- [removed: nil, unknown: "unavailable", conflict: "conflict"] do
+      @tag outcome: outcome, refusal: refusal
+      test "opens #{if outcome == :conflict, do: "as before", else: "nothing"} once the removal is #{outcome}, and a neighbour's opens as before",
+           %{admin: admin, mira: mira, nell: nell, athanor: athanor, fake: fake} = context do
+        mine = held_program!(mira)
+        theirs = held_program!(nell)
+        neighbour = Sanctum.Test.People.athanor!(nell).id
+        deny!(mira)
+        if context.refusal, do: Scripted.refuse_once(fake, "remove_disk", context.refusal)
+        answer = confirmed_removal(admin, mira.id)
+
+        case context.outcome do
+          :removed -> assert {:ok, %{disk: "removed"}} = answer
+          :unknown -> assert {:error, {:uncertain, _sentence}} = answer
+          :conflict -> assert {:error, {:conflict, _sentence}} = answer
+        end
+
+        if context.outcome == :conflict do
+          assert {:ok, _session} = opened(mine)
+
+          assert_receive {:session, "open", %{"owner" => %{"athanor" => ^athanor}}, _fields},
+                         2_000
+        else
+          assert {:error, :not_held} = opened(mine)
+
+          refute_receive {:session, "open", %{"owner" => %{"athanor" => ^athanor}}, _fields},
+                         300
+        end
+
+        assert {:ok, _session} = opened(theirs)
+
+        assert_receive {:session, "open", %{"owner" => %{"athanor" => ^neighbour}}, _fields},
+                       2_000
+      end
+    end
+  end
+
   describe "an answer that did not come is unknown, never done and never failed" do
     defp unknown!(result, who) do
       assert {:error, {:uncertain, sentence} = reason} = result

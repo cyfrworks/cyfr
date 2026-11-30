@@ -150,8 +150,10 @@ defmodule Opus.Brain.Cleanup do
 
   @doc """
   Work `athanor_id`'s pending records under the consumer's claim on it,
-  oldest first. Answers the count of each receipt outcome written and of
-  the records left `owed`; `:busy` when another holder has the claim;
+  oldest first. Answers how many records it did each thing for, by the
+  outcome it receipted (`applied`, `superseded`), and how many it left
+  `owed`; a record another writer receipted first keeps that receipt,
+  and is counted as what the drain did; `:busy` when another holder has the claim;
   `{:stopped, reason}` when the claim or the slot was lost, after the
   outcomes before it. The claim is given up when the drain ends. Never
   raises.
@@ -261,9 +263,11 @@ defmodule Opus.Brain.Cleanup do
   def gone(athanor_id, sources) when is_binary(athanor_id) and is_list(sources),
     do: Arca.ConsumerReceipts.supersede(Prima.Actor.in_athanor(athanor_id), @consumer, sources)
 
-  # `{:ok, outcome}`: a receipt's outcome once it is written, or `"owed"`
-  # for a record left for the next drain; `{:stop, reason}` when the
-  # receipt could not be written under the claim and the slot.
+  # `{:ok, outcome}`: the outcome the drain receipted the record with, or
+  # `"owed"` for a record left for the next drain; a record another writer
+  # receipted first keeps that receipt, and this answers what the drain
+  # did. `{:stop, reason}` when the receipt could not be written under the
+  # claim and the slot.
   defp work(actor, record, claim) do
     case Opus.Brain.forget(record) do
       :forgot -> receipted(actor, record, claim, "applied")

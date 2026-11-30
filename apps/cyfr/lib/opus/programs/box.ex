@@ -105,7 +105,9 @@ defmodule Opus.Programs.Box do
       `removing` a task the box owns clears what pointed at the disk as
       the removal was asked, which the ask carries
       (`Opus.Programs.clear_pointers/2`), before it answers, so a caller
-      that stopped waiting stops nothing;
+      that stopped waiting stops nothing; and every owner of the athanor
+      is revoked, so a holder granted before the removal opens nothing
+      after it;
     * `status` for `mcp_servers.get`, naming one owner, refused as
       `{:error, :too_many_owners}` or `{:error, :status_too_large}` past the
       wire's bounds, never cut.
@@ -1977,7 +1979,7 @@ defmodule Opus.Programs.Box do
          {:http, 200, _boot, %{athanor: athanor, state: disk}}
        ) do
     tell_threads(athanor, pointers, from, {:ok, disk})
-    state
+    revoke_athanor(state, athanor)
   end
 
   defp settle_job(state, {:disk, _athanor, _pointers, from}, _spec, result)
@@ -1990,13 +1992,13 @@ defmodule Opus.Programs.Box do
     case refusal(result) do
       :conflict ->
         GenServer.reply(from, {:error, :conflict})
+        state
 
       _unknown ->
         log_failure("remove_disk", result)
         tell_threads(athanor, pointers, from, {:error, :unanswered})
+        revoke_athanor(state, athanor)
     end
-
-    state
   end
 
   # The homes' list, the same way: one out at a time, answering those that
@@ -2025,6 +2027,14 @@ defmodule Opus.Programs.Box do
   defp settle_job(state, {:status, _key, from}, _spec, result) do
     GenServer.reply(from, {:error, refusal(result)})
     state
+  end
+
+  # A disk removed, or that may be: every owner of the athanor is revoked
+  # as a release revokes one, so a holder granted before the removal opens
+  # nothing after it, and a later hold is a sync, which reads the archive.
+  defp revoke_athanor(state, athanor) do
+    keys = for {{^athanor, _server} = key, _entry} <- state.owners, do: key
+    keys |> Enum.reduce(state, &revoke(&2, &1)) |> enqueue_release()
   end
 
   # A disk removed, or that may be: what pointed at it as the removal was
