@@ -235,6 +235,29 @@ func TestABuildThatWaitedForRoomEndsAtItsDeadline(t *testing.T) {
 	r.slotsHeld(0)
 }
 
+// A build whose deadline passed before its room is answered timeout as
+// its terminal line without asking the count, nothing spawned, its slot
+// back (plan 17.2, builder_service.ex's room).
+func TestABuildWhoseDeadlinePassedBeforeRoomIsAnsweredTimeoutNothingSpawned(t *testing.T) {
+	r := startService(t, nil, nil)
+	r.k.place = func(ctx context.Context, _ protocol.Request) (Placed, error) {
+		time.Sleep(1500 * time.Millisecond) // sleep-ok: the keeper's room comes past the build's deadline
+		return Placed{}, nil
+	}
+	// A tincture's toolchain is checked with no probe, which a deadline
+	// already past would answer before the stream.
+	withNode(t)
+	c := r.build(buildBody("ath_a", "javascript", "tincture", time.Second, "package.json", "{}", "package-lock.json", "{}"))
+	if c.resp.StatusCode != http.StatusOK {
+		t.Fatalf("answered %d", c.resp.StatusCode)
+	}
+	lines := c.rest()
+	if len(lines) != 1 || !strings.Contains(lines[0], `"timeout"`) || len(r.k.spawns) != 0 {
+		t.Fatalf("answered %q, %d spawned", lines, len(r.k.spawns))
+	}
+	r.slotsHeld(0)
+}
+
 // answeringBytes is the builds role's count's bound.
 func answeringBytes() uint64 { return 8_388_608 }
 
