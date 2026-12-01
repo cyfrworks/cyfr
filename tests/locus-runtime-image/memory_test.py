@@ -125,7 +125,7 @@ class ReadGroup(unittest.TestCase):
     FIELDS = {"memory.max": "1048576", "memory.swap.max": "max", "memory.oom.group": "0", "memory.peak": "0",
               "memory.current": "4096", "memory.events": "oom 0\noom_kill 0"}
 
-    def group(self, tr_status):
+    def group(self, tr_status, removed=False):
         root = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, root)
         fs = os.path.join(root, "fs")
@@ -138,7 +138,10 @@ class ReadGroup(unittest.TestCase):
         os.makedirs(bindir)
         tool = os.path.join(bindir, "tr")
         with open(tool, "w") as f:
-            f.write(f"#!/bin/sh\nprintf 'oom 0 oom_kill 0 '\nexit {tr_status}\n")
+            # The events are read last: `removed` takes the group away as they are read, as the keeper's removal of
+            # a retiring runner's group does between two of its reads.
+            gone = f"rm -r '{os.path.join(fs, role, f'keeper-{UID}')}'\n" if removed else ""
+            f.write(f"#!/bin/sh\n{gone}printf 'oom 0 oom_kill 0 '\nexit {tr_status}\n")
         os.chmod(tool, 0o700)
 
         class Shell:
@@ -156,6 +159,9 @@ class ReadGroup(unittest.TestCase):
 
     def test_the_group_that_was_read_is_the_control(self):
         self.assertEqual(self.group(0)["events"], {"oom": 0, "oom_kill": 0})
+
+    def test_a_group_removed_while_it_is_read_is_absent(self):
+        self.assertIsNone(self.group(1, removed=True))
 
 
 
