@@ -4,6 +4,7 @@
 package backends
 
 import (
+	"math"
 	"sync"
 	"time"
 )
@@ -41,8 +42,22 @@ func after(c Clock, d time.Duration) (<-chan struct{}, func()) {
 	return ch, func() { t.Stop() }
 }
 
-// ms is n milliseconds.
+// ms is n milliseconds of one of the role's own bounds.
 func ms[N int64 | uint64 | int](n N) time.Duration { return time.Duration(n) * time.Millisecond }
+
+// wireMs is n milliseconds of a period a message carries: a lease, an idle
+// period, a read's wait. The wire's reader bounds each far inside
+// time.Duration's range; the check keeps the conversion in range by
+// itself.
+func wireMs(n uint64) time.Duration {
+	if n <= maxDurationMs {
+		return time.Duration(n) * time.Millisecond
+	}
+	return time.Duration(maxDurationMs) * time.Millisecond
+}
+
+// maxDurationMs is the most whole milliseconds a time.Duration holds.
+const maxDurationMs = uint64(math.MaxInt64 / int64(time.Millisecond))
 
 // unixMs is t in Unix milliseconds, the instant a header's ts is read
 // against.

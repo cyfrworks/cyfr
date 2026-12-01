@@ -346,8 +346,8 @@ func (s *Service) reached(inv lb.Invoke, owner lb.OwnerRef, e uint64, id, mode s
 // answer is written.
 func (s *Service) read(ctx context.Context, ss *session, past, maxWait uint64, terminal bool) (answer, *count.Grant) {
 	clock := s.o.Clock
-	end := clock.Now().Add(ms(maxWait))
-	bound, stopBound := after(clock, ms(maxWait))
+	end := clock.Now().Add(wireMs(maxWait))
+	bound, stopBound := after(clock, wireMs(maxWait))
 	defer stopBound()
 	var rd reading
 	for {

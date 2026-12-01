@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"io"
 	stdlog "log"
+	"math"
 	"net"
 	"net/http"
 	"os"
@@ -217,6 +218,20 @@ func TestASessionsOwnPanicEndsItAlone(t *testing.T) {
 	status := c.Control(t, "status", map[string]any{"owners": []map[string]any{{"athanor": "ath_a", "server": "mcp_a"}}})
 	if !strings.Contains(status.Raw, `"restarts":0`) {
 		t.Fatalf("a session the service ended counted a crash: %s", status.Raw)
+	}
+}
+
+// A period a message carries past a time.Duration's range is held at the
+// most a Duration holds, never wrapped below zero.
+func TestAWirePeriodPastADurationsRangeIsHeldAtItsMost(t *testing.T) {
+	most := time.Duration(math.MaxInt64/int64(time.Millisecond)) * time.Millisecond
+	for _, n := range []uint64{math.MaxUint64, math.MaxInt64, maxDurationMs + 1, maxDurationMs} {
+		if got := wireMs(n); got != most {
+			t.Errorf("a period of %d ms is %v, not %v", n, got, most)
+		}
+	}
+	if got := wireMs(1500); got != 1500*time.Millisecond {
+		t.Errorf("a period of 1500 ms is %v", got)
 	}
 }
 

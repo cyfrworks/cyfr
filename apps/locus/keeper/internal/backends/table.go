@@ -291,8 +291,8 @@ func (t *table) syncLocked(h lb.Control, m *lb.Sync, fx *later) answer {
 		case v == own.v && own.lapsed:
 			return refuse("lapsed")
 		case v == own.v:
-			own.idle, own.ceiling = ms(m.IdleMs), m.AthanorMemoryBytes
-			t.leaseLocked(own, now.Add(ms(m.LeaseMs)))
+			own.idle, own.ceiling = wireMs(m.IdleMs), m.AthanorMemoryBytes
+			t.leaseLocked(own, now.Add(wireMs(m.LeaseMs)))
 			return t.syncAnswerLocked(own)
 		}
 	}
@@ -307,13 +307,13 @@ func (t *table) syncLocked(h lb.Control, m *lb.Sync, fx *later) answer {
 	if own != nil {
 		t.retireLocked(own, fx)
 	}
-	own = &owner{route: r, v: v, programs: m.Programs, env: env, secrets: lb.Secrets(env), idle: ms(m.IdleMs),
+	own = &owner{route: r, v: v, programs: m.Programs, env: env, secrets: lb.Secrets(env), idle: wireMs(m.IdleMs),
 		ceiling: m.AthanorMemoryBytes, progs: map[string]*programState{}, crashes: map[gateKey]*crashRecord{}}
 	for _, p := range m.Programs {
 		own.progs[p.Name] = &programState{homes: map[string]bool{}}
 	}
 	t.owners[r] = own
-	t.leaseLocked(own, now.Add(ms(m.LeaseMs)))
+	t.leaseLocked(own, now.Add(wireMs(m.LeaseMs)))
 	return t.syncAnswerLocked(own)
 }
 
@@ -403,7 +403,7 @@ func (t *table) renewLocked(h lb.Control, m *lb.Renew, fx *later) answer {
 			a.Unknown = append(a.Unknown, entry)
 			continue
 		}
-		t.leaseLocked(own, now.Add(ms(m.LeaseMs)))
+		t.leaseLocked(own, now.Add(wireMs(m.LeaseMs)))
 		a.Renewed = append(a.Renewed, lb.RenewedOwner{Athanor: entry.Athanor, Server: entry.Server, E: entry.E, State: "running"})
 	}
 	return written(lb.WriteRenew(a))
