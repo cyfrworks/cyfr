@@ -293,19 +293,34 @@ defmodule Cyfr.CellTest do
       expire(node)
       peer = live_peer!(node)
 
-      # The renew is a revival, refused while the other server lives.
+      # The renew is a revival, refused while the other server lives, and
+      # the loss is recorded: no slot and no generation an assignment could
+      # be signed under.
       tick(pid)
       refute ControlPlane.held?()
+      assert ControlPlane.held() == :none
+      assert ControlPlane.generation() == {:error, :unavailable}
+      assert Opus.Keys.generation() == {:error, :unavailable}
       assert {:ok, %{owner: owner, fence: fence}} = ControlPlane.slot(node)
       assert {owner, fence} == {mine.owner, mine.fence}
 
-      # A successor took this member's own row over and lapsed: the renew
-      # answers :taken and the reclaim's take is refused too.
+      # The next tick finds nothing held and asks through a take, refused
+      # while the other server lives.
+      tick(pid)
+      assert ControlPlane.held() == :none
+
+      # A successor took this member's own row over and lapsed while the
+      # member still believed it held: the renew answers :taken and the
+      # reclaim's take is refused too.
       past = DateTime.add(Arca.ServerMetaStorage.now!(), -1_000, :millisecond)
 
       Arca.Repo.update_all(from(l in CellLease, where: l.node == ^node),
         set: [owner: "boot-successor", fence: fence + 1, lease_until: past]
       )
+
+      ControlPlane.record_slot(mine)
+      ControlPlane.record_generation(mine.generation)
+      ControlPlane.record({:held, 60_000})
 
       tick(pid)
       refute ControlPlane.held?()

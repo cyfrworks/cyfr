@@ -134,8 +134,10 @@ defmodule Arca.ControlPlane do
   One server holds a database. Ownership is acquired or revived only
   while no row under another node stands live on the database's clock:
   `take/3`, and a `renew/1` that finds its own lease run out (a
-  revival), answer `{:busy, row}` with that row, write nothing and
-  record nothing. The check and the write it admits are one transaction,
+  revival), answer `{:busy, row}` with that row and write nothing. A
+  refused take records nothing; a refused revival records the loss, as a
+  renewal that finds its row taken does, so the member holds no slot and
+  no generation and its next act is a take. The check and the write it admits are one transaction,
   after `Arca.Repo.transaction_lock/1` on a key of the control plane's
   own and the database clock read after that lock was won: two first
   takes under two node keys share no row, so on PostgreSQL only the lock
@@ -399,8 +401,9 @@ defmodule Arca.ControlPlane do
   member believed had already lapsed on its own countdown, so it admitted
   nothing in the gap. Such a renewal is a revival, and it is admitted as a
   take is: while a row under another node stands live it answers
-  `{:busy, row}`, writes nothing and records nothing, so the member stays
-  fenced (see "One server"). A take that judged the lease run out holds
+  `{:busy, row}` and writes nothing, and the loss is recorded before it
+  returns, so the member holds no slot and no generation and its next act
+  is a take (see "One server"). A take that judged the lease run out holds
   the row `FOR UPDATE` and raises its fence, so a renewal written after
   it matches no row and answers `:taken`.
 
@@ -446,8 +449,15 @@ defmodule Arca.ControlPlane do
     revival? = lease != nil and DateTime.compare(lease, now) != :gt
 
     case if(revival?, do: other_live(slot.node, now), else: nil) do
-      nil -> renew_row(slot, lease_ms, now)
-      row -> {:busy, row}
+      nil ->
+        renew_row(slot, lease_ms, now)
+
+      row ->
+        # Recorded as the refusal answers, inside the transaction, as a
+        # renewal that finds its row taken records it: another server holds
+        # the database whether or not this transaction commits.
+        lost()
+        {:busy, row}
     end
   end
 

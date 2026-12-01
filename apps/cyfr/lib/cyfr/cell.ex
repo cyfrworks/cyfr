@@ -128,7 +128,8 @@ defmodule Cyfr.Cell do
 
       {:busy, row} ->
         # This member's lease ran out and another server holds the
-        # database: the revival was refused, and this member stays fenced.
+        # database: the revival was refused and the loss recorded, so the
+        # next tick asks again through a take.
         Logger.error(
           "[Cyfr.Cell] #{row.owner} on #{row.node} holds this database; this server " <>
             "admits nothing while it does"

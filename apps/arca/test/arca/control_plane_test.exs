@@ -366,30 +366,45 @@ defmodule Arca.ControlPlaneTest do
     end
 
     test "a renewal of a lapsed lease is a revival: refused beside a live slot under another " <>
-           "node, whatever its release, recording nothing and staying fenced",
+           "node, whatever its release, recording the loss; the next take wins once the other " <>
+           "server's lease ends",
          %{node: node} do
+      claimed_here(true)
+
       for release <- [Prima.Version.current(), "0.0.0-other"] do
-        assert {:ok, mine} = ControlPlane.take(node, "boot_a", 60_000)
-        expire(node)
-        :ok = ControlPlane.record(:lost)
-        {:ok, row} = ControlPlane.slot(node)
+        mine_node = node <> "-" <> release
+        assert {:ok, mine} = ControlPlane.take(mine_node, "boot_a", 60_000)
+        assert ControlPlane.generation() == {:ok, mine.generation}
+        expire(mine_node)
+        {:ok, row} = ControlPlane.slot(mine_node)
 
         # Another server took the database while this one's lease stood
         # run out.
-        peer = node <> "-peer-" <> release
+        peer = mine_node <> "-peer"
         peer!(peer, release, 60_000)
-        before = standing()
 
         assert {:busy, %{node: ^peer}} = ControlPlane.renew(60_000)
-        assert ControlPlane.slot(node) == {:ok, row}
-        assert standing() == before
+        assert ControlPlane.slot(mine_node) == {:ok, row}
+
+        # The loss is recorded: no slot, no generation to sign under.
         refute ControlPlane.held?()
-        assert ControlPlane.held() == {:ok, mine}
+        assert ControlPlane.held() == :none
+        assert ControlPlane.generation() == {:error, :unavailable}
+        assert ControlPlane.renew(60_000) == :unclaimed
 
         assert Arca.Repo.locking_transaction(fn -> ControlPlane.verify_held(mine) end) ==
                  {:ok, :lost}
 
+        # Refused while the other server lives; once its lease ends, the
+        # next take wins a generation above both.
+        assert {:busy, %{node: ^peer}} = ControlPlane.take(mine_node, "boot_a", 60_000)
         expire(peer)
+        {:ok, peer_row} = ControlPlane.slot(peer)
+        assert {:ok, won} = ControlPlane.take(mine_node, "boot_a", 60_000)
+        assert won.generation > mine.generation and won.generation > peer_row.generation
+        assert ControlPlane.generation() == {:ok, won.generation}
+
+        expire(mine_node)
       end
     end
 
