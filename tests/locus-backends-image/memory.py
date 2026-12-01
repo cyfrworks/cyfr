@@ -103,8 +103,9 @@ GO_HEAP_GROWTH = 2
 # did: ten rounds on this tree's image on the verification host
 # (2026-12-01) rose 223.5 to 264.2 MB in the flood, 89% of that line, and
 # 58.1 to 81.4 MB in a stop, 76% of its; GitHub's runners read the flood
-# alike (232.0 and 239.6 MB on the run that first held the Go role here).
-# The slack lifts the flood's line a quarter above its highest reading. A
+# alike (256.9 and 259.8 MB on the two runs of the pull request that set
+# it). The slack lifts the flood's line a quarter above its highest
+# reading here. A
 # role that kept every line it buffered rose 832.6 to 869.2 MB in the flood
 # and 1,582 to 1,781 MB in a stop, in three rounds, each past its line. The
 # readings are in the pull request that set it.
@@ -145,10 +146,13 @@ def allowance(spawns):
     measured, above that. No session writes stderr or an unfinished line,
     and what the service writes its sessions is a line at a time.
 
-    The red side rests on the counts and on Go's default collector: a role
-    whose unread count did not hold its bound keeps every session's 8 MiB,
-    four times the count, past the line whatever its heap does; a memory
-    limit or a lower GOGC set in the role needs this case measured again.
+    The line catches a role that holds more than its counts let it: one
+    that kept every line it buffered rose 832.6 to 869.2 MB in the flood,
+    past the line in every round. A role whose unread count did not hold
+    its bound need not cross it (32 sessions' 8 MiB is 268,435,456 bytes,
+    below the line); the flood's own check of the unread bound, on the
+    lines each session kept, refuses that role first. A memory limit or a
+    lower GOGC set in the role needs this case measured again.
     """
     return ((GO_HEAP_GROWTH + 1) * held(spawns) + spawns * SHARED["relay_queue_bytes"]
             + BACKENDS_SLACK)
