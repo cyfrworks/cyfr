@@ -1,0 +1,29 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 CYFR Works Inc.
+
+defmodule Cyfr.Instances.Registry do
+  @moduledoc """
+  The host's registry of openings, unique keys: `{:owner, id}` names the
+  owner of a CYFR's one opening, which callers in this BEAM asking for the
+  same id join, and `{:gate, id}` its gate, whose value is
+  `{activation, state}` so a gate's standing is read from the table and
+  never by a call.
+  """
+
+  @doc false
+  @spec child_spec(term()) :: Supervisor.child_spec()
+  def child_spec(_arg), do: Registry.child_spec(keys: :unique, name: __MODULE__)
+
+  @doc "The `:via` name of `key` in this registry, with `value` registered beside it."
+  @spec via(term(), term()) :: {:via, Registry, {module(), term(), term()}}
+  def via(key, value), do: {:via, Registry, {__MODULE__, key, value}}
+
+  @doc "The process registered under `key` and its value, or `:error`."
+  @spec lookup(term()) :: {:ok, pid(), term()} | :error
+  def lookup(key) do
+    case Registry.lookup(__MODULE__, key) do
+      [{pid, value}] -> {:ok, pid, value}
+      [] -> :error
+    end
+  end
+end
