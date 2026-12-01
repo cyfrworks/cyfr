@@ -1509,8 +1509,7 @@ defmodule Compendium.Registry do
   defp validate_publish_namespace("cyfr", %Context{platform_admin: true}), do: :ok
 
   defp validate_publish_namespace("cyfr", %Context{}) do
-    {:error,
-     {:namespace_reserved, "the 'cyfr' namespace is reserved for CYFR's own entries"}}
+    {:error, {:namespace_reserved, "the 'cyfr' namespace is reserved for CYFR's own entries"}}
   end
 
   defp validate_publish_namespace(_publisher, _ctx), do: :ok

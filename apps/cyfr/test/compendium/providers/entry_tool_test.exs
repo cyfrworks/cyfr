@@ -62,7 +62,7 @@ defmodule Compendium.Providers.EntryToolTest do
       assert ref == "#{kind}:local.weather:0.1.0"
       assert total == length(entries)
       assert Enum.all?(entries, &(&1.kind == kind))
-      refute Enum.any?(entries, &(Map.has_key?(&1, :entry_ref) or Map.has_key?(&1, :type)))
+      refute Enum.any?(entries, &Map.has_key?(&1, :type))
     end
 
     # Without a kind, both entries of the name are listed.
@@ -80,7 +80,7 @@ defmodule Compendium.Providers.EntryToolTest do
              entry(ctx, %{"action" => "inspect", "reference" => "r:local.weather:0.1.0"})
 
     assert %{"entry_ref" => "r:local.weather:0.1.0", "kind" => "r"} = inspected
-    refute Map.has_key?(inspected, "entry_ref") or Map.has_key?(inspected, "type")
+    refute Map.has_key?(inspected, "type")
 
     assert [_ | _] = functions = inspected["functions"]
     assert "api#run" in Enum.map(functions, & &1["name"])

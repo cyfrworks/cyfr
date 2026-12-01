@@ -792,7 +792,7 @@ defmodule Emissary.Web.WebhookControllerTest do
       on_exit(fn -> Application.put_env(:cyfr, :locus_runtime_workers, previous) end)
 
       Application.put_env(:cyfr, :locus_runtime_workers, [
-        Map.put(endpoint, :components, ["r:local.another-reagent"])
+        Map.put(endpoint, :reagents, ["r:local.another-reagent"])
       ])
 
       assert Opus.available?()

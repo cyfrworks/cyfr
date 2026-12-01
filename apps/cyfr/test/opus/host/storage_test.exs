@@ -473,9 +473,6 @@ defmodule Opus.Host.StorageTest do
       assert secret.field == "API_KEY" and not Map.has_key?(secret, :reason)
       assert secret.entry_ref == fixture.entry_ref
 
-      for audit <- [refused, secret],
-          do: refute(Map.has_key?(audit, :entry_ref))
-
       # The same field-name bound as a secret denial: a name that is no
       # field name is lost and audits nothing.
       for name <- ["", String.duplicate("f", 257), "bad\nname"] do

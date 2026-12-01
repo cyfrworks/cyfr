@@ -153,7 +153,7 @@ unit_stays='apps/codex/cmd/program.go	// --cask avoids the same-name formula->ca
 apps/codex/cmd/machine_test.go	fmt.Printf("{\"formulae\":[],\"casks\":[{\"token\":\"cyfr\",\"version\":%q,\"sha256\":%q}]}\n", strings.TrimSpace(string(to)), strings.TrimSpace(string(sum)))
 tests/ci-release-graph.py	("a Homebrew formula", lambda c: c.update(brews=[{"name": "cyfr"}])),
 apps/cyfr/assets/test/canvas/shipped_canvas.test.mjs	assert.doesNotMatch(body, /(?<![\w/])(apps?|components?|catalysts?|formulas?)(?![\w/])/i)
-apps/cyfr/test/cyfr/seed_bundle_test.exs	@retired_word ~r/\b(catalysts?|formulas?|components?|entry_ref)\b/i
+apps/cyfr/test/cyfr/seed_bundle_test.exs	@retired_word ~r/\b(catalysts?|formulas?|components?|component_ref)\b/i
 apps/cyfr/test/cyfr/seed_bundle_test.exs	@retired_reference ~r/\b(catalyst|formula|reagent|tincture|c|f):[a-z0-9][a-z0-9-]*\./
 apps/cyfr/test/cyfr/seed_bundle_test.exs	assert "a catalyst, the Formula" =~ @retired_word'
 unit_excl=':(exclude)apps/cyfr/assets/vendor/highlight.min.js :(exclude)apps/cyfr/assets/vendor/github-dark.css'

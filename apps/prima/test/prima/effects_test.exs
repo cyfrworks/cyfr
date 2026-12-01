@@ -60,11 +60,11 @@ defmodule Prima.EffectsTest do
   @primitives [
     Prima.Boot,
     Prima.Caps,
-    Prima.ReagentFeatures,
     Prima.JsonFormatter,
     Prima.LogFilter,
     Prima.LoggerContext,
     Prima.RateLimiter,
+    Prima.ReagentFeatures,
     Prima.Slots
   ]
 
@@ -198,10 +198,10 @@ defmodule Prima.EffectsTest do
          %{modules: modules} do
       assert reaching(modules, :logger) ==
                [
-                 Prima.ReagentFeatures,
                  Prima.LogFilter,
                  Prima.LoggerContext,
                  Prima.RateLimiter,
+                 Prima.ReagentFeatures,
                  Prima.Slots
                ]
     end
@@ -220,7 +220,7 @@ defmodule Prima.EffectsTest do
       assert reaching(modules, :app_spec) == []
 
       assert reaching(modules, :app_env) ==
-               [Prima.ReagentFeatures, Prima.JsonFormatter, Prima.TestSeam]
+               [Prima.JsonFormatter, Prima.ReagentFeatures, Prima.TestSeam]
     end
 
     test "a compile-time row's beam reaches nothing" do

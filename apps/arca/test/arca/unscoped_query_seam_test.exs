@@ -176,7 +176,10 @@ defmodule Arca.UnscopedQuerySeamTest do
   defp skip_clause(<<?,, _::binary>> = text, 0, false), do: text
   defp skip_clause(<<_, rest::binary>>, depth, call?), do: skip_clause(rest, depth, call?)
 
-  defp queried_schemas(body, enclosing, tenant_schemas, by_short) do
+  # A name the file aliases `as:` another module names that module, never
+  # the tenant-keyed schema whose last segment it happens to spell; the
+  # scan does not follow it to the module it names.
+  defp queried_schemas(body, enclosing, tenant_schemas, by_short, renamed) do
     named = Regex.scan(~r/\b([A-Z][\w.]*)\b/, body) |> Enum.map(&Enum.at(&1, 1))
 
     from_self =
@@ -186,9 +189,11 @@ defmodule Arca.UnscopedQuerySeamTest do
 
     named
     |> Enum.map(fn name ->
-      if MapSet.member?(tenant_schemas, name),
-        do: name,
-        else: Map.get(by_short, name |> String.split(".") |> List.last())
+      cond do
+        MapSet.member?(tenant_schemas, name) -> name
+        MapSet.member?(renamed, name) -> nil
+        true -> Map.get(by_short, name |> String.split(".") |> List.last())
+      end
     end)
     |> Enum.concat(from_self)
     |> Enum.filter(&(&1 && MapSet.member?(tenant_schemas, &1)))
@@ -207,7 +212,8 @@ defmodule Arca.UnscopedQuerySeamTest do
         body =~ verbs,
         not (own_clauses(body) =~ @scoped),
         not (body =~ @tag_marker),
-        tables = queried_schemas(body, enclosing, schemas, by_short),
+        renamed = MapSet.new(Regex.scan(~r/alias [\w.]+, as: (\w+)/, source), &Enum.at(&1, 1)),
+        tables = queried_schemas(body, enclosing, schemas, by_short, renamed),
         tables != [] do
       head = body |> String.split("\n") |> hd() |> String.trim()
       "#{Path.relative_to(path, @root)}:#{line}: #{head} (#{Enum.join(tables, ", ")})"
@@ -266,6 +272,32 @@ defmodule Arca.UnscopedQuerySeamTest do
       scoped = String.replace(source, "where: r.id", "where: r.athanor_id == ^x and r.id")
       assert offenders([{path, scoped}], schemas) == []
     end
+  end
+
+  # Planted: a module that aliases a table outside the tenant roster `as:`
+  # a tenant-keyed table's last segment queries that table, not the
+  # tenant-keyed one, as Arca.Doors queries ServerAllowlistEntry as Entry.
+  test "a name aliased as: another module is read as that module" do
+    schemas = tenant_schemas()
+    table = schemas |> Enum.sort() |> hd()
+    short = table |> String.split(".") |> List.last()
+
+    planted = fn alias_line ->
+      {"apps/arca/lib/arca/aliased_probe.ex",
+       """
+       defmodule Arca.AliasedProbe do
+         #{alias_line}
+         def planted(x) do
+           Repo.all(from(r in #{short}, where: r.id == ^x))
+         end
+       end
+       """}
+    end
+
+    assert offenders([planted.("alias Arca.Schemas.ServerAllowlistEntry, as: #{short}")], schemas) ==
+             []
+
+    assert length(offenders([planted.("alias #{table}")], schemas)) == 1
   end
 
   # Planted: explain under `analyze: true` executes the query it plans, a

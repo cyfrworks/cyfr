@@ -294,7 +294,7 @@ defmodule Cyfr.Test.SeedBundleTest do
 
   # The kinds and the reference forms the switch retired: a word, and a
   # reference by a long kind word or a retired letter.
-  @retired_word ~r/\b(catalysts?|formulas?|components?|entry_ref)\b/i
+  @retired_word ~r/\b(catalysts?|formulas?|components?|component_ref)\b/i
   @retired_reference ~r/\b(catalyst|formula|reagent|tincture|c|f):[a-z0-9][a-z0-9-]*\./
 
   test "Aqua's soul and scrolls speak of reagents and tinctures, never of the kinds before them" do

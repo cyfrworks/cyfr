@@ -1197,7 +1197,7 @@ defmodule PrismWeb.VaultLiveTest do
 
       # No value of the key is asked for, and no reagent policy offered.
       refute has_element?(view, sheet <> ~s( input[type="password"]))
-      refute render(view) =~ "reagent policy"
+      refute render(view) =~ "component policy"
 
       view
       |> form(sheet, %{

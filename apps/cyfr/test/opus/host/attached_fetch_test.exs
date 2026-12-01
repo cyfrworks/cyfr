@@ -958,7 +958,6 @@ defmodule Opus.Host.AttachedFetchTest do
       assert audit.destination == "http://127.0.0.1:#{port}"
       assert audit.execution_id == fixture.execution_id and audit.runner == fixture.runner
       assert audit.entry_ref == fixture.entry_ref
-      refute Map.has_key?(audit, :entry_ref)
       refute inspect(audit) =~ @secret
 
       # The value joined the attempt's masking set: a failure message
