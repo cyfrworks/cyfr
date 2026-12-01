@@ -69,13 +69,10 @@ defmodule Cyfr.Instances do
   @doc "Every live opening."
   @spec open_instances() :: [Instance.t()]
   def open_instances do
-    Registry.select(Openings, [
-      {{{:gate, :"$1"}, :"$4", {:"$2", :"$3"}},
-       [{:orelse, {:==, :"$3", :open}, {:==, :"$3", :closing}}], [{{:"$1", :"$2", :"$4"}}]}
-    ])
-    # A gate that died is listed until the registry handles its exit.
-    |> Enum.filter(fn {_id, _activation, gate} -> Process.alive?(gate) end)
-    |> Enum.map(fn {id, activation, _gate} -> %Instance{id: id, activation: activation} end)
+    for {id, _gate, {activation, state}} <- Openings.live(:gate),
+        state in [:open, :closing] do
+      %Instance{id: id, activation: activation}
+    end
     |> Enum.sort_by(& &1.id)
   end
 
@@ -84,14 +81,15 @@ defmodule Cyfr.Instances do
   def live?(%Instance{} = instance), do: Gate.state(instance) in [:open, :closing]
 
   # Exclusive by database, storage and browser host against every CYFR this
-  # BEAM holds an owner for, read from the registry's table. An owner of the
-  # same id is its own opening, which the caller joins.
+  # BEAM holds a live owner for, read from the registry's table: an owner
+  # that has just ended holds nothing. An owner of the same id is its own
+  # opening, which the caller joins.
   defp exclusive(%Description{id: id} = description) do
     mine = Owner.footprint(description)
 
-    Registry.select(Openings, [{{{:owner, :"$1"}, :_, :"$2"}, [], [{{:"$1", :"$2"}}]}])
-    |> Enum.reject(fn {other, _footprint} -> other == id end)
-    |> Enum.find_value(:ok, fn {_other, theirs} ->
+    Openings.live(:owner)
+    |> Enum.reject(fn {other, _owner, _footprint} -> other == id end)
+    |> Enum.find_value(:ok, fn {_other, _owner, theirs} ->
       cond do
         overlaps?(mine.database, theirs.database) -> {:error, {:shared, :database}}
         storage_overlaps?(mine.storage, theirs.storage) -> {:error, {:shared, :storage}}
