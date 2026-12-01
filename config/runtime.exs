@@ -360,11 +360,6 @@ if config_env() != :test do
     proxy -> config :cyfr, CyfrWeb.Endpoint, proxy: listener.(proxy)
   end
 
-  # The link (CYFR_LINK): while it is on, the endpoint serves its tunnel
-  # listener on the Unix socket the link service reaches it at
-  # (CYFR_LINK_SOCKET, `CyfrWeb.Ingress`), and opens its control channel
-  # only to a request that carries CYFR_LINK_SECRET (`Sanctum.Link`); a
-  # secret of another form refuses the boot.
   # Whether this CYFR's link is on, and its tunnel key's public half:
   # its description's `link` (`Cyfr.RuntimeConfig.instance_description/0`).
   config :cyfr,
@@ -374,6 +369,11 @@ if config_env() != :test do
            else: {:on, Cyfr.RuntimeConfig.link_public(sourced["CYFR_LINK_PUBLIC"])}
          )
 
+  # The link (CYFR_LINK): while it is on, the endpoint serves its tunnel
+  # listener on the Unix socket the link service reaches it at
+  # (CYFR_LINK_SOCKET, `CyfrWeb.Ingress`), and opens its control channel
+  # only to a request that carries CYFR_LINK_SECRET (`Sanctum.Link`); a
+  # secret of another form refuses the boot.
   case access.listeners.tunnel do
     :none ->
       :ok

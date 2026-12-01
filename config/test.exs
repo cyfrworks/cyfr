@@ -276,12 +276,12 @@ config :cyfr,
 config :sanctum,
   secret_key_base: "test_dev_key_base_min_64_chars_for_aes256_key_derivation_padding!"
 
-# The suite's at-rest keyring, its own: nothing derives one from the key
-# base (config/runtime.exs, which the suite does not read, requires
-# CYFR_CRYPTO_KEYRING of a release).
 # The suite's CYFR id: its database records it.
 config :cyfr, :instance_id, "testtesttesttest"
 
+# The suite's at-rest keyring, its own: nothing derives one from the key
+# base (config/runtime.exs, which the suite does not read, requires
+# CYFR_CRYPTO_KEYRING of a release).
 config :sanctum, :crypto_keyring, %{
   primary: "default",
   keys: %{"default" => :crypto.hash(:sha256, "cyfr-suite-keyring")}

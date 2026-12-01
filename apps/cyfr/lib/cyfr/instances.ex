@@ -34,7 +34,17 @@ defmodule Cyfr.Instances do
   another.
   """
   @spec open(Description.t()) :: {:ok, Instance.t()} | {:error, term()}
-  def open(%Description{} = description) do
+  def open(%Description{id: id} = description) do
+    # An owner registers its name before its opening runs, so a caller
+    # that finds one waits for that opening's own answer, refusal included,
+    # rather than queueing behind it at the supervisor to start another.
+    case Openings.lookup({:owner, id}) do
+      {:ok, owner, _footprint} -> Owner.instance(owner)
+      :error -> start(description)
+    end
+  end
+
+  defp start(description) do
     with :ok <- exclusive(description) do
       case DynamicSupervisor.start_child(Cyfr.Instances.Supervisor, {Owner, description}) do
         {:ok, owner} -> Owner.instance(owner)
