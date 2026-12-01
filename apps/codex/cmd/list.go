@@ -31,11 +31,14 @@ var listCmd = &cobra.Command{
 	RunE: func(cmd *cobra.Command, args []string) error {
 		client := newClient()
 		toolArgs := ops.EntryListArgs{}
+		filtered := false
 		if kind, _ := cmd.Flags().GetString("kind"); kind != "" {
 			toolArgs.Kind = ops.Value(kind)
+			filtered = true
 		}
 		if embeddable, _ := cmd.Flags().GetBool("embeddable"); embeddable {
 			toolArgs.Embeddable = ops.Value(true)
+			filtered = true
 		}
 		result, err := client.CallTool(cmd.Context(), ops.Entry, toolArgs)
 		if err != nil {
@@ -48,6 +51,10 @@ var listCmd = &cobra.Command{
 
 		entries, ok := result["entries"].([]any)
 		if !ok || len(entries) == 0 {
+			if filtered {
+				fmt.Println("Nothing installed matches the filter.")
+				return nil
+			}
 			fmt.Println("Nothing is installed.")
 			fmt.Println("\nHint: use 'cyfr register' to index local entries or 'cyfr pull <ref>' to download from the registry.")
 			return nil

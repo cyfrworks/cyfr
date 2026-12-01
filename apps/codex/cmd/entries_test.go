@@ -5,7 +5,9 @@ package cmd
 
 import (
 	"bytes"
+	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -139,5 +141,45 @@ func TestListAndSearch_Embeddable(t *testing.T) {
 	if name, args := srv.call(0); name != "entry" ||
 		!reflect.DeepEqual(args, map[string]any{"action": "search", "query": "indicators", "embeddable": true}) {
 		t.Errorf("cyfr search --embeddable asked %s %v", name, args)
+	}
+}
+
+// An empty listing says nothing is installed only when nothing narrowed
+// it: under --kind or --embeddable it says nothing installed matches.
+func TestList_EmptySaysWhetherAFilterNarrowedIt(t *testing.T) {
+	empty := `{"entries":[],"total":0}`
+
+	forgetFlags(t, "list")
+	out, err := runCLI(t, newCLIServer(t, "", empty), "list")
+	if err != nil {
+		t.Fatalf("cyfr list: %v", err)
+	}
+	if !strings.HasPrefix(out, "Nothing is installed.\n") || strings.Contains(out, "matches") {
+		t.Errorf("cyfr list with nothing installed printed:\n%s", out)
+	}
+
+	for _, filter := range [][]string{{"--kind", "r"}, {"--embeddable"}, {"--kind", "t", "--embeddable"}} {
+		forgetFlags(t, "list")
+		out, err := runCLI(t, newCLIServer(t, "", empty), append([]string{"list"}, filter...)...)
+		if err != nil {
+			t.Fatalf("cyfr list %v: %v", filter, err)
+		}
+		if out != "Nothing installed matches the filter.\n" {
+			t.Errorf("cyfr list %v with no match printed:\n%s", filter, out)
+		}
+	}
+}
+
+// cyfr inspect prints the entry's digest, the one a reagent's embeds pins
+// a library at, from the entry tool's answer.
+func TestInspect_PrintsTheDigest(t *testing.T) {
+	forgetFlags(t, "inspect")
+	answer := `{"entry_ref":"r:local.indicators:0.1.0","kind":"r","digest":"sha256:716b"}`
+	out, err := runCLI(t, newCLIServer(t, "", answer), "inspect", "r:local.indicators:0.1.0")
+	if err != nil {
+		t.Fatalf("cyfr inspect: %v", err)
+	}
+	if want := fmt.Sprintf("%-20s %s", "digest:", "sha256:716b"); !slices.Contains(strings.Split(out, "\n"), want) {
+		t.Errorf("cyfr inspect printed no line %q:\n%s", want, out)
 	}
 }
