@@ -277,7 +277,9 @@ defmodule Locus.ConfigTest do
     assert Config.refused_environment(env(%{"CYFR_DATABASE_URL" => "x"})) == []
 
     assert {:error, message} =
-             Config.from_env(env(%{"CYFR_CRYPTO_KEYRING" => "x", "CYFR_LOCUS_RUNTIME_ROOT" => "y"}))
+             Config.from_env(
+               env(%{"CYFR_CRYPTO_KEYRING" => "x", "CYFR_LOCUS_RUNTIME_ROOT" => "y"})
+             )
 
     assert message =~ "CYFR_CRYPTO_KEYRING, CYFR_LOCUS_RUNTIME_ROOT"
   end
