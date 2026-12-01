@@ -6,9 +6,9 @@ defmodule Cyfr.Release do
   Release tasks — the operator's hands on the database when the server is
   not the one to touch it.
 
-  By default the server migrates on boot (`CYFR_AUTO_MIGRATE=on`). An
-  operator who wants the schema step in their own hands sets
-  `CYFR_AUTO_MIGRATE=off` and runs these from the release:
+  The server migrates a fresh database at its boot and checks an existing
+  one. An operator makes the schema offline, with no server running, from
+  the release:
 
       bin/cyfr eval "Cyfr.Release.migrate()"
 

@@ -22,7 +22,7 @@ defmodule Compendium.CanvasTest do
 
   Racing writers are held after they read the versions document, observed
   through the repository's query telemetry, and released together: both
-  have read one revision before either publishes, on either adapter. The
+  have read one revision before either publishes. The
   builds service is `Cyfr.Test.ScriptedBuilder`, and a build is held
   through its script while the test looks at what is allocated.
   """

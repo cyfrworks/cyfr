@@ -192,22 +192,10 @@ defmodule Sanctum.PairingTest do
   defp fail_on!(table, event) do
     name = "pairing_fail_#{table}_#{String.downcase(event)}"
 
-    if Arca.Test.Adapter.sqlite?() do
-      Arca.Repo.query!(
-        "CREATE TRIGGER #{name} BEFORE #{event} ON #{table} " <>
-          "BEGIN SELECT RAISE(ABORT, 'injected #{event} failure'); END"
-      )
-    else
-      Arca.Repo.query!(
-        "CREATE FUNCTION #{name}() RETURNS trigger LANGUAGE plpgsql AS " <>
-          "$$ BEGIN RAISE EXCEPTION 'injected #{event} failure'; END $$"
-      )
-
-      Arca.Repo.query!(
-        "CREATE TRIGGER #{name} BEFORE #{event} ON #{table} " <>
-          "FOR EACH ROW EXECUTE FUNCTION #{name}()"
-      )
-    end
+    Arca.Repo.query!(
+      "CREATE TRIGGER #{name} BEFORE #{event} ON #{table} " <>
+        "BEGIN SELECT RAISE(ABORT, 'injected #{event} failure'); END"
+    )
   end
 
   # Whole rows of the person's clients, oldest first: which client, what

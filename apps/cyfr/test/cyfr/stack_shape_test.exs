@@ -2202,18 +2202,21 @@ defmodule Cyfr.StackShapeTest do
     refute example =~ ~r/CYFR_LOCUS_RUNTIME_ROOT|CYFR_DATABASE_UR[L]|CYFR_CRYPTO_KEYRIN[G]=/
   end
 
-  # One server runs on a database: nothing in the stack forms a cluster of
-  # servers, so no application depends on the library that would discover
-  # one, and the lock file holds none of it.
-  test "no application depends on libcluster" do
+  # One server runs on one SQLite file: nothing in the stack forms a
+  # cluster of servers or speaks to a database server, so no application
+  # depends on the library that would discover one or on PostgreSQL's
+  # driver, and the lock file holds neither.
+  test "no application depends on libcluster or postgrex" do
     manifests = [Path.join(@root, "mix.exs") | Path.wildcard(Path.join(@root, "apps/*/mix.exs"))]
 
-    for path <- manifests do
-      refute File.read!(path) =~ ":libcluster",
-             "#{Path.relative_to(path, @root)} names libcluster"
-    end
+    for library <- ~w(libcluster postgrex) do
+      for path <- manifests do
+        refute File.read!(path) =~ ":#{library}",
+               "#{Path.relative_to(path, @root)} names #{library}"
+      end
 
-    refute read!("mix.lock") =~ ~s("libcluster":)
+      refute read!("mix.lock") =~ ~s("#{library}":)
+    end
   end
 
   test "the compose file's profiles are domain and tailnet" do

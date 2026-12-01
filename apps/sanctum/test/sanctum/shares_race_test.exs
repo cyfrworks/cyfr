@@ -7,10 +7,9 @@ defmodule Sanctum.SharesRaceTest do
   connection of its own: inside the sandbox one shared connection would
   serialize what the case is about. A narrowing takes no lock of its own,
   so the use's claim, which reads the share's row under its lock, holds it
-  to the audience the resolution admitted the person under. On PostgreSQL
-  the claim is seen waiting on the row the holder took; on SQLite the
-  holder's write lock is what it waits for. Every row the case writes is
-  removed when it ends.
+  to the audience the resolution admitted the person under. The claim
+  waits for the holder's write lock. Every row the case writes is removed
+  when it ends.
   """
 
   use ExUnit.Case, async: false
@@ -90,15 +89,14 @@ defmodule Sanctum.SharesRaceTest do
     {:ok, approved} = Sanctum.VaultReader.binding_digest(source)
     parent = self()
 
-    # The holder takes the share's row as a revoke would, waits until the
-    # use is seen waiting on it, then narrows the share to a thread Alice
-    # is not in, and commits.
+    # The holder takes the share's row as a revoke would, waits while the
+    # use stands unanswered behind its write lock, then narrows the share
+    # to a thread Alice is not in, and commits.
     holder =
       Task.async(fn ->
         unboxed(fn ->
           Arca.Repo.locking_transaction(fn ->
             from(s in Arca.Schemas.Share, where: s.id == ^share.id, select: s.id)
-            |> Arca.QueryHelpers.for_update()
             |> Arca.Repo.one!()
 
             send(parent, {:held, self()})
@@ -121,11 +119,6 @@ defmodule Sanctum.SharesRaceTest do
     use =
       Task.async(fn ->
         unboxed(fn ->
-          if Arca.Test.Adapter.postgres?() do
-            %{rows: [[pid]]} = Arca.Repo.query!("SELECT pg_backend_pid()")
-            send(parent, {:backend, pid})
-          end
-
           Sanctum.Shares.resolve(
             context(alice),
             share.id,
@@ -136,12 +129,7 @@ defmodule Sanctum.SharesRaceTest do
         end)
       end)
 
-    if Arca.Test.Adapter.postgres?() do
-      assert_receive {:backend, pid}, 10_000
-      :ok = Arca.Test.LockWait.await_lock_wait!(pid, ["shares", "FOR SHARE"])
-    else
-      assert Task.yield(use, 300) == nil
-    end
+    assert Task.yield(use, 300) == nil
 
     send(holding, :narrow)
     assert {:ok, {:ok, %{audience: "thread"}}} = Task.await(holder, 15_000)

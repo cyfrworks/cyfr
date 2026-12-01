@@ -2208,53 +2208,18 @@ defmodule Aqua.RunnerTest do
     end
   end
 
-  # The trigger and function are transactional test state. The fault is
-  # removed before retry; sandbox rollback also removes them on failure.
+  # The trigger is transactional test state. The fault is removed before
+  # retry; sandbox rollback also removes it on failure.
   defp refuse_turn_writes(id) do
     id = String.replace(id, "'", "''")
 
-    statements = %{
-      Ecto.Adapters.Postgres => [
-        """
-        CREATE FUNCTION stop_refusal() RETURNS trigger LANGUAGE plpgsql AS $$
-        BEGIN
-          IF OLD.id = '#{id}' THEN RAISE EXCEPTION 'test turn write refused'; END IF;
-          RETURN NEW;
-        END $$
-        """,
-        """
-        CREATE TRIGGER stop_refusal BEFORE UPDATE ON turns
-        FOR EACH ROW EXECUTE FUNCTION stop_refusal()
-        """
-      ],
-      Ecto.Adapters.SQLite3 => [
-        """
-        CREATE TRIGGER stop_refusal BEFORE UPDATE ON turns WHEN OLD.id = '#{id}'
-        BEGIN SELECT RAISE(ABORT, 'test turn write refused'); END
-        """
-      ]
-    }
-
-    Enum.each(
-      Map.fetch!(statements, Arca.Repo.__adapter__()),
-      &Ecto.Adapters.SQL.query!(Arca.Repo, &1)
-    )
+    Ecto.Adapters.SQL.query!(Arca.Repo, """
+    CREATE TRIGGER stop_refusal BEFORE UPDATE ON turns WHEN OLD.id = '#{id}'
+    BEGIN SELECT RAISE(ABORT, 'test turn write refused'); END
+    """)
   end
 
-  defp allow_turn_writes do
-    statements = %{
-      Ecto.Adapters.Postgres => [
-        "DROP TRIGGER stop_refusal ON turns",
-        "DROP FUNCTION stop_refusal()"
-      ],
-      Ecto.Adapters.SQLite3 => ["DROP TRIGGER stop_refusal"]
-    }
-
-    Enum.each(
-      Map.fetch!(statements, Arca.Repo.__adapter__()),
-      &Ecto.Adapters.SQL.query!(Arca.Repo, &1)
-    )
-  end
+  defp allow_turn_writes, do: Ecto.Adapters.SQL.query!(Arca.Repo, "DROP TRIGGER stop_refusal")
 
   test "a turn another process on this boot holds is left to it, and recovered once it is gone while this boot owns the control plane",
        %{ctx: ctx, thread: thread} do

@@ -9782,49 +9782,18 @@ defmodule Aqua.ProgramTest do
   end
 
   # The store refuses the end of the turn `id`, whatever it is. The trigger
-  # and function are transactional test state.
+  # is transactional test state.
   defp refuse_end!(id, refused \\ ~w(completed failed cancelled uncertain)) do
     refused = Enum.map_join(refused, ", ", &"'#{&1}'")
 
-    statements = %{
-      Ecto.Adapters.Postgres => [
-        """
-        CREATE FUNCTION test_end_refusal() RETURNS trigger LANGUAGE plpgsql AS $$
-        BEGIN
-          IF OLD.id = '#{id}' AND NEW.status IN (#{refused}) THEN
-            RAISE EXCEPTION 'test end refused';
-          END IF;
-          RETURN NEW;
-        END $$
-        """,
-        """
-        CREATE TRIGGER test_end_refusal BEFORE UPDATE ON turns
-        FOR EACH ROW EXECUTE FUNCTION test_end_refusal()
-        """
-      ],
-      Ecto.Adapters.SQLite3 => [
-        """
-        CREATE TRIGGER test_end_refusal BEFORE UPDATE ON turns
-        WHEN OLD.id = '#{id}' AND NEW.status IN (#{refused})
-        BEGIN SELECT RAISE(ABORT, 'test end refused'); END
-        """
-      ]
-    }
-
-    statements |> Map.fetch!(Arca.Repo.__adapter__()) |> Enum.each(&Arca.Repo.query!/1)
+    Arca.Repo.query!("""
+    CREATE TRIGGER test_end_refusal BEFORE UPDATE ON turns
+    WHEN OLD.id = '#{id}' AND NEW.status IN (#{refused})
+    BEGIN SELECT RAISE(ABORT, 'test end refused'); END
+    """)
   end
 
-  defp allow_end! do
-    statements = %{
-      Ecto.Adapters.Postgres => [
-        "DROP TRIGGER test_end_refusal ON turns",
-        "DROP FUNCTION test_end_refusal()"
-      ],
-      Ecto.Adapters.SQLite3 => ["DROP TRIGGER test_end_refusal"]
-    }
-
-    statements |> Map.fetch!(Arca.Repo.__adapter__()) |> Enum.each(&Arca.Repo.query!/1)
-  end
+  defp allow_end!, do: Arca.Repo.query!("DROP TRIGGER test_end_refusal")
 
   # The worker running the loop's call, once it runs.
   defp worker!(loop) do

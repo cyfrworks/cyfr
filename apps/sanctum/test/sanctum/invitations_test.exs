@@ -633,17 +633,14 @@ end
 defmodule Sanctum.InvitationsRaceTest do
   @moduledoc """
   A deny that commits on another connection while a known person's
-  redemption runs: after the caller's check of the door and before the
-  redemption's write, and, on PostgreSQL, inside the redemption's
-  transaction before its allow. Either way the deny wins: the redemption
-  rolls back with the invitation unspent, no seat in the thread it names
-  and no allow.
+  redemption runs, after the caller's check of the door and before the
+  redemption's write. The deny wins: the redemption rolls back with the
+  invitation unspent, no seat in the thread it names and no allow.
   """
 
   use ExUnit.Case, async: false
 
   import Ecto.Query, only: [from: 2]
-  import Arca.Test.Adapter, only: [postgres?: 0]
 
   alias Arca.Schemas.{
     Athanor,
@@ -750,49 +747,6 @@ defmodule Sanctum.InvitationsRaceTest do
 
     assert {:error, {:door, :denied}} = Task.await(redeeming, 25_000)
     assert state(context) == %{redeemed_by: nil, seats: 0, door: []}
-  end
-
-  @tag :postgres
-  test "a deny committed inside the redemption, after its conditional write, wins",
-       %{hash: hash, carol: carol, identifier: identifier} = context do
-    assert postgres?()
-    test = self()
-    handler = "invitations-race-#{System.unique_integer([:positive])}"
-
-    :ok =
-      :telemetry.attach(
-        handler,
-        [:arca, :repo, :query],
-        fn _event, _measurements, metadata, _config ->
-          if Process.get(:redeeming) and metadata[:source] == "invitations" and
-               String.starts_with?(metadata[:query] || "", "UPDATE") do
-            Process.delete(:redeeming)
-            send(test, :redeemed_uncommitted)
-
-            receive do
-              :go -> :ok
-            end
-          end
-        end,
-        nil
-      )
-
-    on_exit(fn -> :telemetry.detach(handler) end)
-
-    redeeming =
-      Task.async(fn ->
-        unboxed(fn ->
-          Process.put(:redeeming, true)
-          Invitations.redeem_for(hash, carol.id)
-        end)
-      end)
-
-    assert_receive :redeemed_uncommitted, 10_000
-    {:ok, _deny} = unboxed(fn -> Store.deny("identifier", identifier, "ops") end)
-    send(redeeming.pid, :go)
-
-    assert {:error, {:door, :denied}} = Task.await(redeeming, 25_000)
-    assert state(context) == %{redeemed_by: nil, seats: 0, door: ["deny"]}
   end
 
   # The issuer, by the email the case gave them, and the newcomer, by

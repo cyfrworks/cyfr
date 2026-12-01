@@ -28,8 +28,7 @@ defmodule Sanctum.DoorTest do
   defp identifier(n), do: "per_" <> Prima.Digest.sha256_hex("door-#{n}")
 
   # `fun` run while `table` cannot be read, renamed away and back in the
-  # test's own transaction (the sandbox keeps a failed read from spoiling
-  # it on PostgreSQL).
+  # test's own transaction.
   defp unreadable(table, fun) do
     Arca.Repo.query!("ALTER TABLE #{table} RENAME TO #{table}_unavailable")
     result = fun.()
@@ -778,9 +777,7 @@ defmodule Sanctum.DoorTest do
     # Absent data, denied access and unavailable infrastructure are three
     # answers, and the door is where the difference decides who gets in.
     # Dropping the table inside the sandbox transaction is the one way to
-    # make the store fail the way it would in an outage; Postgres aborts
-    # the transaction on the first such failure, so each case here reads
-    # the door and then stops rather than asserting on other tables.
+    # make the store fail the way it would in an outage.
     defp drop_door do
       Arca.Repo.query!("DROP TABLE server_allowlist")
     end

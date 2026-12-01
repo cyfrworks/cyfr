@@ -511,10 +511,10 @@ With `--no-interactive` it asks nothing and the screen keeps its login prompt. T
 - **In the app.** On a desktop, and on the box's own screen while it is unlocked, **Update** at the foot of the app's list of CYFRs opens **Update CYFR** over the CYFR shown: it names the app's release and the newest, and what updating does. Its button runs the same `cyfr update`, by the app's own `cyfr`, apart from the app, which closes, is replaced and opens again at the new release, with **Update CYFR** showing what the update said, kept for this account alone in `~/.cyfr/device/update.log` until the next update; **Update CYFR** opened from the list shows it on request, with when it was last written. On Linux it goes through CYFR's update service where its socket takes your account, and says so; where it does not, and `sudo` would ask for a password, it says why and shows the line to run in a terminal instead. On the box's screen the service stops the screen, installs the new release and starts the screen again, which comes back locked; a lock closes **Update CYFR**. The app's update leaves the CYFR set up on this computer on its release, as `cyfr update` answered no leaves it: once the app has opened again, **Update CYFR** offers that CYFR's change as `cyfr update` shows it, and its button makes the change only where that CYFR's folder, its release and its `docker-compose.yml` are still as they were read for it.
 - **CYFR.** In CYFR's directory it then fetches the release's `release.json` and its signature and verifies them: signed keyless by the release workflow of that version's tag, naming that version. Without network access to the release, or with a manifest that does not verify, it refuses and changes nothing, as it refuses a `docker-compose.yml` without a service named `cyfr` and a service running `ghcr.io/cyfrworks/cyfr-locus` (`cyfr init --force` regenerates the file and keeps `.env`). `docker-compose.yml` is the release's own: the update replaces yours with the new release's, so an edit of yours is carried over by hand from the snapshot. Before anything stops it compares your file with the one the release CYFR runs shipped, image lines aside; a file you changed is said, its differing lines (no environment value) and, in a sentence of its own, each managed service whose volumes differ, since the stack would start without the data the folders you mount there hold, and it asks `Replace docker-compose.yml with release <version>'s and update this CYFR?`, the answer defaulting to no. `--yes` does not answer that question: with no terminal to ask on, the update refuses with the same words. It then shows the release CYFR is on, that the release's `docker-compose.yml` replaces yours, each managed image that changes, by its repository, each image line of yours it does not manage, which the new file does not keep, and where the release notes are, and asks before changing anything (`--yes` makes the change without asking; with no terminal and no `--yes` it shows the change and makes none; answered no, it changes nothing and exits 0). A CYFR already on the program's release is not switched again, with no stop and no snapshot: it is started as `cyfr up` starts it and waited for whole, so an update run again after one whose services did not come up waits again. A CYFR on a newer release than the program, by its compose file's tags or by the release its running cyfr reports, is refused before anything stops, since older code never starts over a database a newer release migrated: restore a snapshot of the older release instead. A CYFR whose database was built from another schema than the release's, which its manifest names by fingerprint, is refused before it asks and before it takes the stack's lock, so the refusal changes nothing: the fingerprint is read through the running cyfr, or offline from its image while cyfr is stopped, in a one-off container that mounts nothing and never pulls, and the refusal says how to start over, since there is no upgrade path between schemas. An answer that does not read refuses as well. Once confirmed, in order, it:
 
-1. fetches and verifies the release's scaffold files, its `docker-compose.yml` and `.env.example` among them, without writing them, and pulls every image the release's `docker-compose.yml` manages by the manifest's digest while the stack still runs; a failed pull changes nothing. It names the storage root it will snapshot as compose resolves it. On PostgreSQL it first reads the server's major through a client image the CLI pins by digest, one for each of PostgreSQL 14 to 18, and pulls the pin of that major for the dump; a server of another major refuses the update before anything changes;
+1. fetches and verifies the release's scaffold files, its `docker-compose.yml` and `.env.example` among them, without writing them, and pulls every image the release's `docker-compose.yml` manages by the manifest's digest while the stack still runs; a failed pull changes nothing. It names the storage root it will snapshot as compose resolves it;
 2. refuses while a server outside this stack holds a live slot on [its database](#one-server-per-database), whatever its release, naming it;
 3. cancels a tailnet join waiting for approval, stops every service, printing how long each took (the update holds the stack's lock, `.cyfr/lock` in the project directory, from before its first docker call to its end, as `cyfr restore` and `cyfr access` do, and `cyfr up` holds it across its own start: `cyfr up` refuses while an update runs, and an update refuses while a start runs), and reads the database's slots with the server stopped: any server still holding one after a lease (15 s) starts the old stack again and ends the update;
-4. copies the CYFR into `backups/<timestamp>/`: the database (the SQLite file, or a `pg_dump` in the PostgreSQL server's own major version), the storage root, every person's kept folders and `/work` with each program's sign-in (part `homes`, the `homes` volume whole), the relay region the link runs on (part `link-region`, once the link has started), every managed scaffold file the release replaces as it stood (part `scaffold`, the seccomp profiles among them), the keyring, `.env` and `docker-compose.yml` as it stood (part `compose`), with `snapshot.json` written last, so a backup without it is incomplete; before anything stops, the update refuses a snapshot the disk that holds `backups/` has not the room for. `backups/` ignores itself for git, since a snapshot holds the keyring and every program's sign-in; An object store (`CYFR_STORAGE=s3`) is outside the snapshot: it relies on the bucket's own versioning;
+4. copies the CYFR into `backups/<timestamp>/`: the database's SQLite file, the storage root, every person's kept folders and `/work` with each program's sign-in (part `homes`, the `homes` volume whole), the relay region the link runs on (part `link-region`, once the link has started), every managed scaffold file the release replaces as it stood (part `scaffold`, the seccomp profiles among them), the keyring, `.env` and `docker-compose.yml` as it stood (part `compose`), with `snapshot.json` written last, so a backup without it is incomplete; before anything stops, the update refuses a snapshot the disk that holds `backups/` has not the room for. `backups/` ignores itself for git, since a snapshot holds the keyring and every program's sign-in; An object store (`CYFR_STORAGE=s3`) is outside the snapshot: it relies on the bucket's own versioning;
 5. writes the managed scaffold files and changes `.env` by the two releases' `.env.example` (read from their verified scaffolds, never the project's own copy, which `cyfr init` laid down and no update replaces): a line holding the old release's shipped value, where the new release ships another, takes the new value, a line you set that names a service of the old release's `docker-compose.yml` the new one does not run, as a URL, a host and port or an `id=URL` item of a list, is named by its key, its line and the service, never its value, with the exact edit (the release's host in that service's place, the rest of the line kept) and that CYFR cannot reach that host until each such line is changed and `cyfr up` is run, and left, and a setting assigned more than once is yours, none of its lines changed, and named with its lines. It then writes the release's `docker-compose.yml` in place of yours, its `image:` lines naming `ghcr.io/cyfrworks/cyfr` and `ghcr.io/cyfrworks/cyfr-locus` at the release's version and digest and the bundled caddy and tailscale at their tags and the digest, and says where the snapshot keeps the file it replaced; a failure of either puts the scaffold files and `.env` back from the snapshot and starts the old stack again. It then starts the stack and waits for cyfr's readiness, then, under the settings that start read, for every service of the stack within one 150 s deadline: healthy where it has a health check, running where it has none. A release that fails to start, or a service that does not come up, leaves the stack stopped, since old code never starts over migrated bytes, and the update prints the services that did not come up with `docker compose logs <service>`, the refusal a service's boot logged, the backup's path and `cyfr restore <backup>`.
 
 A second server on the same database is refused at boot, naming the live one. `cyfr init` run again in the project adds a key a newer stack needs that `.env` lacks, and changes nothing else. From a source checkout without the CLI: `docker compose pull && docker compose up -d` (add `--profile domain` or `--profile tailnet` for a domain or tailnet address; `proxy` cannot be started this way, since cyfr itself publishes its proxy listener), which is outside the supported path (below). Check the [release notes](https://github.com/cyfrworks/cyfr/releases) first: there is no compatibility layer for behaviour, and a release says what it changes for a running server. A database built from an earlier version of the schema is not carried forward: `cyfr update` refuses before it stops anything, and the server refuses to boot on it and names the database to recreate.
@@ -886,23 +886,12 @@ the accounts it keeps last: [identity-guide.md](identity-guide.md) says
 what each loss costs, and what a CYFR with no account service it can reach
 cannot do.
 
-### Postgres (bring your own)
+### The database
 
-The default database is embedded SQLite (`./data/cyfr.db`). Postgres is
-opt-in, and the Ecto adapter is chosen at **build time** — the published
-Docker image is SQLite-built, so a Postgres deployment needs an image built
-with `CYFR_DATABASE=postgres`. At runtime point it at your database:
-
-```bash
-CYFR_DATABASE_URL=postgres://user:pass@host:5432/cyfr
-```
-
-`CYFR_DATABASE_URL` is required for a Postgres build (no localhost fallback).
-Both adapters run as blocking legs in CI.
-
-The server migrates the schema on boot. An operator who wants that step in
-their own hands sets `CYFR_AUTO_MIGRATE=off` and runs it from the release
-before starting:
+The database is one SQLite file, `./data/cyfr.db` unless
+`CYFR_DATABASE_PATH` names another. The server makes the schema of a fresh
+file at its boot and refuses a file built from another schema, naming it.
+To make the schema with no server running, from the release:
 
 ```bash
 bin/cyfr eval "Cyfr.Release.migrate()"
@@ -996,7 +985,6 @@ What to back up depends on the backends you configured:
 | Backend | What holds state | Backup |
 |---|---|---|
 | SQLite (default) | `./data` (database, encrypted secrets, every athanor's entries and files, caches) | `cyfr backup`, which stops a running stack for the snapshot and starts it again. Copying `./data` while the stack runs risks a torn SQLite snapshot. |
-| Postgres | your database + `./data` for files | `cyfr backup`, which dumps the database with `pg_dump` beside the `./data` copy |
 | S3 | the bucket + the database | enable bucket versioning/replication; `cyfr backup` holds the database but not the bucket |
 
 A restore needs the **same `CYFR_SECRET_KEY_BASE`** — secrets are encrypted
@@ -1009,8 +997,8 @@ separately from the data backup if you can, and exclude `erl_crash.dump` and
 from process memory.
 
 **`cyfr backup`** takes the snapshot `cyfr update` takes before it changes
-anything, into `backups/<UTC timestamp>/`: the database (the SQLite file, or
-a `pg_dump` of PostgreSQL), the local storage root, every person's kept
+anything, into `backups/<UTC timestamp>/`: the database's SQLite file, the
+local storage root, every person's kept
 folders and `/work` with each program's sign-in (the `homes` volume whole),
 the managed scaffold files the directory holds, the keyring, `.env` and
 `docker-compose.yml`, with `snapshot.json` written last. It takes the
@@ -1029,8 +1017,7 @@ layout it cannot put back, stops the stack and bars the server from starting
 before anything lands: it sets `CYFR_RESTORE_INCOMPLETE` in `.env`, which
 the image's entrypoint, `cyfr up` and `cyfr update` refuse, and removes the
 stopped `cyfr` container. It refuses while any server of its database still
-runs, on any host and of any release, or while the PostgreSQL server is of
-a major the CLI pins no client image for, and otherwise puts back the managed
+runs, on any host and of any release, and otherwise puts back the managed
 scaffold files as they stood when the snapshot was taken, the database, the storage
 root (each nested mount's bytes at its own source), every person's kept
 folders and `/work` (the `homes` volume emptied, then written back whole,

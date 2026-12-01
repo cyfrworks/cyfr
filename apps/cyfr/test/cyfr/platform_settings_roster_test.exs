@@ -878,7 +878,6 @@ defmodule Cyfr.PlatformSettingsRosterTest do
     %{
       "CYFR_SECRET_KEY_BASE" => Base.encode64(:crypto.strong_rand_bytes(48)),
       "RELEASE_NAME" => "cyfr",
-      "CYFR_DATABASE" => nil,
       "CYFR_BROWSER" => "none"
     }
   end
@@ -1027,6 +1026,18 @@ defmodule Cyfr.PlatformSettingsRosterTest do
       with_env(%{"CYFR_CLUSTER_DATABASE_URL" => "postgres://cell"}, fn ->
         assert refusal!() =~ "CYFR_CLUSTER_DATABASE_URL is not a variable this server reads"
       end)
+    end
+
+    test "PostgreSQL's settings and the boot's migration switch, which no server reads, each stop the boot naming it" do
+      for name <- ~w(CYFR_DATABASE CYFR_DATABASE_URL CYFR_DB_SSL CYFR_AUTO_MIGRATE) do
+        with_env(%{name => "x"}, fn ->
+          assert refusal!() =~ "[Cyfr] FATAL: #{name} is not a variable this server reads"
+        end)
+
+        with_env_file([name <> "=x"], fn ->
+          assert refusal!() =~ "[Cyfr] FATAL: #{name} is not a variable this server reads"
+        end)
+      end
     end
 
     test "a boot whose environment carries the restore's bar empty, as the restore's offline evals run, is not refused" do

@@ -800,11 +800,10 @@ defmodule Compendium.Registry do
   name, under its publisher (`local` when `nil`).
 
   The single "latest" ordering every resolver shares: semver-aware sort in
-  Elixir over the complete version set (adapter row order is never the
-  authority — `"1.10.0"` sorts before `"1.2.0"` lexically but after it
+  Elixir over the complete version set (the database's row order is never
+  the authority — `"1.10.0"` sorts before `"1.2.0"` lexically but after it
   semantically), with `inserted_at` as the tiebreak. Activation digests are
-  computed from this pick, so it must be deterministic and identical on
-  every adapter.
+  computed from this pick, so it must be deterministic.
 
   The kind `"agent"`, a grant source (`Prima.EntryRef.source_kinds/0`),
   is answered by `Compendium.AgentSource`: never a registry row.

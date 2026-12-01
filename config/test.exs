@@ -25,13 +25,10 @@ config :cyfr, CyfrWeb.Endpoint,
 config :cyfr, transport_retry_base_ms: 5
 config :sanctum, directory_request_ms: 5_000
 
-# The decision log's database budget (`Arca.DecisionLog`). On PostgreSQL
-# its writer is bounded by the pool's timeout, and the pool closes a
-# connection held past it; a sync test's shared sandbox is that test's
-# only connection, so one audit write a loaded runner keeps past the
-# production 500 ms would end the test's database mid-test. The budget's
-# own tests, each writer on a connection of its own, set the production
-# figure and read `Arca.DecisionLog.budget_ms/0`.
+# The decision log's database budget (`Arca.DecisionLog`): its caller
+# waits at most this long for an audit write, which a loaded runner can
+# keep past the production 500 ms. The budget's own tests set the
+# production figure and read `Arca.DecisionLog.budget_ms/0`.
 config :arca, decision_log_budget_ms: 5_000
 
 # The server's private address on the endpoint's port above, the first
@@ -107,44 +104,25 @@ config :ex_unit,
         )
     )
 
-# Arca for tests, on the sandboxed pool. The adapter is the build's
-# (`config/database_choice.exs` reads CYFR_DATABASE); the per-adapter opts
-# must match (SQLite-only keys break a Postgres connect, and Postgres needs
-# a URL or hostname/credentials to authenticate).
+# Arca for tests, on the sandboxed pool.
 #
 # The sandbox funnels every process a test spawns through the one connection
 # it owns, so a burst of concurrent tasks each writing an audit row queues on
 # it. The production queue drop target (50 ms) is tuned for a real pool and
 # would drop those requests under load; give the single shared connection room.
-case Cyfr.ConfigEnv.DatabaseChoice.choice!() do
-  :sqlite ->
-    config :arca, Arca.Repo,
-      database: Path.join(test_run_root, "test.db"),
-      pool: Ecto.Adapters.SQL.Sandbox,
-      pool_size: 20,
-      ownership_timeout: 60_000,
-      queue_target: 500,
-      queue_interval: 5_000,
-      journal_mode: :wal,
-      # Long enough for writers to wait out contention between concurrent
-      # test fixtures, and below DBConnection's 15 s client timeout: a
-      # statement still waiting inside the driver when the client gives up
-      # has its connection closed under it, which crashes the VM.
-      busy_timeout: 10_000
-
-  :postgres ->
-    # A partitioned run that names no URL still gets one database per
-    # partition; `scripts/test-partitioned.sh` names them explicitly.
-    config :arca, Arca.Repo,
-      url:
-        System.get_env("CYFR_DATABASE_URL") ||
-          "postgres://cyfr:cyfr@localhost:5432/cyfr_test_p#{test_partition}",
-      pool: Ecto.Adapters.SQL.Sandbox,
-      pool_size: 20,
-      ownership_timeout: 60_000,
-      queue_target: 500,
-      queue_interval: 5_000
-end
+config :arca, Arca.Repo,
+  database: Path.join(test_run_root, "test.db"),
+  pool: Ecto.Adapters.SQL.Sandbox,
+  pool_size: 20,
+  ownership_timeout: 60_000,
+  queue_target: 500,
+  queue_interval: 5_000,
+  journal_mode: :wal,
+  # Long enough for writers to wait out contention between concurrent
+  # test fixtures, and below DBConnection's 15 s client timeout: a
+  # statement still waiting inside the driver when the client gives up
+  # has its connection closed under it, which crashes the VM.
+  busy_timeout: 10_000
 
 # Disable auto-migration in tests — mix aliases handle ecto.migrate
 config :arca, auto_migrate: false

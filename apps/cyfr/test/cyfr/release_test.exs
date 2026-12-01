@@ -107,22 +107,10 @@ defmodule Cyfr.ReleaseTest do
       restore_id = Cyfr.Release.mark_restore()
       name = "release_restore_fail"
 
-      if Arca.Test.Adapter.sqlite?() do
-        Arca.Repo.query!(
-          "CREATE TRIGGER #{name} BEFORE DELETE ON server_meta " <>
-            "BEGIN SELECT RAISE(ABORT, 'injected failure'); END"
-        )
-      else
-        Arca.Repo.query!(
-          "CREATE FUNCTION #{name}() RETURNS trigger LANGUAGE plpgsql AS " <>
-            "$$ BEGIN RAISE EXCEPTION 'injected failure'; END $$"
-        )
-
-        Arca.Repo.query!(
-          "CREATE TRIGGER #{name} BEFORE DELETE ON server_meta " <>
-            "FOR EACH ROW EXECUTE FUNCTION #{name}()"
-        )
-      end
+      Arca.Repo.query!(
+        "CREATE TRIGGER #{name} BEFORE DELETE ON server_meta " <>
+          "BEGIN SELECT RAISE(ABORT, 'injected failure'); END"
+      )
 
       assert {:error, {:restore_refused, :database_error}} = Cyfr.Application.declared_restore()
       assert {:ok, ^restore_id} = Arca.ServerMetaStorage.get("restore_pending")

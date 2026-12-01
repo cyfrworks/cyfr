@@ -423,11 +423,6 @@ defmodule Arca.ExecutionAttemptsClaimTest do
     :ok
   end
 
-  # An outage, simulated: the table is gone. Postgres drops the tables that
-  # reference `executions` along with it.
-  defp drop_executions! do
-    if Arca.repo_adapter() == Ecto.Adapters.Postgres,
-      do: Arca.Repo.query!("DROP TABLE executions CASCADE"),
-      else: Arca.Repo.query!("DROP TABLE executions")
-  end
+  # An outage, simulated: the table is gone.
+  defp drop_executions!, do: Arca.Repo.query!("DROP TABLE executions")
 end

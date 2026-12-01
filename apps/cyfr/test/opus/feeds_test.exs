@@ -1192,21 +1192,17 @@ end
 defmodule Opus.FeedsRaceTest do
   @moduledoc """
   Binds racing for an athanor's last feed slots, on connections of their
-  own: inside the sandbox one shared connection would serialize them. On
-  PostgreSQL every bind is held behind a transaction that locks the
-  athanor's row until each is seen waiting on it, so all of them race for
-  the row when it is let go; SQLite's one write lock admits one
-  transaction at a time, so there they run as concurrent processes. The
-  case works in an athanor of its own, whose rows it deletes when it ends.
+  own: inside the sandbox one shared connection would serialize them.
+  SQLite's one write lock admits one transaction at a time, so they race
+  as concurrent processes. The case works in an athanor of its own, whose
+  rows it deletes when it ends.
   """
 
   use ExUnit.Case, async: false
 
   import Ecto.Query, only: [from: 2]
-  import Arca.Test.Adapter, only: [postgres?: 0]
 
   alias Arca.CronSchedule
-  alias Arca.Test.LockWait
   alias Ecto.Adapters.SQL.Sandbox
 
   @binds 16
@@ -1231,13 +1227,10 @@ defmodule Opus.FeedsRaceTest do
 
   test "concurrent binds stop at the cap", %{actor: actor} do
     cap = @cap
-    test = self()
 
     bind = fn name ->
       Task.async(fn ->
         unboxed(fn ->
-          if postgres?(), do: send(test, {:backend, backend_pid()})
-
           CronSchedule.create_feed(actor, %{
             binding: feed_binding(name),
             resolved_reference: "r:local.markets:1.0.0",
@@ -1248,27 +1241,7 @@ defmodule Opus.FeedsRaceTest do
       end)
     end
 
-    answers =
-      if postgres?() do
-        holder =
-          holding(fn ->
-            from(a in Arca.Schemas.Athanor, where: a.id == ^actor.athanor_id)
-            |> Arca.QueryHelpers.for_update()
-            |> Arca.Repo.one()
-          end)
-
-        binders = for i <- 1..@binds, do: bind.("race-#{i}")
-
-        for _ <- binders do
-          assert_receive {:backend, backend}, 15_000
-          LockWait.await_lock_wait!(backend, [], timeout_ms: 10_000)
-        end
-
-        release(holder)
-        Enum.map(binders, &Task.await(&1, 30_000))
-      else
-        for(i <- 1..@binds, do: bind.("race-#{i}")) |> Enum.map(&Task.await(&1, 30_000))
-      end
+    answers = for(i <- 1..@binds, do: bind.("race-#{i}")) |> Enum.map(&Task.await(&1, 30_000))
 
     assert Enum.count(answers, &match?({:ok, _}, &1)) == cap
     assert Enum.count(answers, &(&1 == {:error, :feed_cap})) == @binds - cap
@@ -1292,38 +1265,4 @@ defmodule Opus.FeedsRaceTest do
   end
 
   defp unboxed(fun), do: Sandbox.unboxed_run(Arca.Repo, fun)
-
-  # Run `lock` in a transaction of its own and hold it open until
-  # `release/1`.
-  defp holding(lock) do
-    test = self()
-
-    task =
-      Task.async(fn ->
-        unboxed(fn ->
-          Arca.Repo.transaction(fn ->
-            result = lock.()
-            send(test, {:holding, self()})
-
-            receive do
-              :commit -> result
-            end
-          end)
-        end)
-      end)
-
-    assert_receive {:holding, _pid}, 15_000
-    task
-  end
-
-  defp release(task) do
-    send(task.pid, :commit)
-    Task.await(task, 30_000)
-  end
-
-  # The backend of the current connection, so another can watch it wait.
-  defp backend_pid do
-    %{rows: [[pid]]} = Arca.Repo.query!("SELECT pg_backend_pid()")
-    pid
-  end
 end

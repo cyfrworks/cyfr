@@ -795,9 +795,7 @@ defmodule Emissary.Web.TinctureDataControllerTest do
       assert %{class: "invalid_argument"} = refused(conn, :action)
     end
 
-    # One outage and one request per test: on PostgreSQL the failed read
-    # aborts the test's transaction, so a second request would meet that,
-    # not the outage. Every kind is admitted through the same caller.
+    # Every kind is admitted through the same caller.
     for kind <- [:invoke, :action] do
       test "a registry that cannot answer for it is refused unavailable at admission: #{kind}",
            %{address: address} do

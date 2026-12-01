@@ -74,7 +74,7 @@ defmodule Sanctum.Policy.EnforcementAuditTest do
     assert row.need == "@ingress"
     assert row.cursor_state == "bound:r:local.audited"
     assert row.value_source == "vault:vlt_123"
-    # Lists have no native column on either adapter — text + Jason.
+    # Lists have no native column — text + Jason.
     assert Jason.decode!(row.chain) == ["r:local.audited", "r:local.gmail"]
   end
 

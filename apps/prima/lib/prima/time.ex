@@ -11,7 +11,7 @@ defmodule Prima.Time do
 
   @doc """
   ISO-8601 for a `DateTime` or `NaiveDateTime` (rendered as UTC, `Z`
-  appended — the schema stores UTC on both adapters); `nil` for nil; an
+  appended — the schema stores UTC); `nil` for nil; an
   already-formatted string passes through.
   """
   @spec iso8601(DateTime.t() | NaiveDateTime.t() | String.t() | nil) :: String.t() | nil

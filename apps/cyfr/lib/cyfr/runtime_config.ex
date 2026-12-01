@@ -39,7 +39,7 @@ defmodule Cyfr.RuntimeConfig do
   @secret_key_base_bytes 64
 
   # The storage reserve's default and ceiling: 64 MiB holds a revocation's
-  # rows and the log or WAL growth it causes on either adapter, and 1 TiB
+  # rows and the WAL growth it causes, and 1 TiB
   # is past any reserve a home would keep.
   @default_storage_reserve_bytes 64 * 1024 * 1024
   @max_storage_reserve_bytes 1024 * 1024 * 1024 * 1024
@@ -224,7 +224,7 @@ defmodule Cyfr.RuntimeConfig do
       `aqua/`
       (default `"seed"`)
     * `CYFR_DATABASE_PATH` — the SQLite file (default `cyfr.db` under the
-      data root; ignored on Postgres)
+      data root)
 
   Every path comes back expanded. Set-or-default, never silent fallback: an
   unset variable takes its default, a set-but-blank one fails the boot.
@@ -255,50 +255,44 @@ defmodule Cyfr.RuntimeConfig do
 
   @doc """
   Resolve the storage reserve (`Cyfr.StorageReserve`) for a deployment
-  whose database is `database` (`Arca.adapter_facts/0`'s `adapter`) and
-  whose SQLite file, under SQLite, is `database_path`:
+  whose SQLite file is `database_path`:
 
     * `CYFR_STORAGE_RESERVE_BYTES` — the mark and the reserve file's size,
       a whole number of bytes from 1 to 1 TiB (default 64 MiB). 0 is
       refused: a home with no reserve has no room left to revoke in, a
       security bound rather than a capacity ceiling.
     * `CYFR_STORAGE_RESERVE_PATH` — the directory holding the reserve file,
-      whose filesystem the reserve guards. Under SQLite it defaults to the
-      database's directory; under PostgreSQL it has no default, and unset
-      no file is kept.
+      whose filesystem the reserve guards (default the database's
+      directory).
 
   Whether the path exists, is writable and reports its free space is the
   boot's check on the host it runs on (`Cyfr.StorageReserve`). Returns
-  `{:ok, %{bytes: _, path: path | nil}}` or `{:error, message}`.
+  `{:ok, %{bytes: _, path: path}}` or `{:error, message}`.
   """
-  @spec resolve_storage_reserve(getenv, :sqlite | :postgres, Path.t()) ::
-          {:ok, %{bytes: pos_integer(), path: Path.t() | nil}} | {:error, String.t()}
-  def resolve_storage_reserve(getenv, database, database_path)
-      when is_function(getenv, 1) and database in [:sqlite, :postgres] and
-             is_binary(database_path) do
+  @spec resolve_storage_reserve(getenv, Path.t()) ::
+          {:ok, %{bytes: pos_integer(), path: Path.t()}} | {:error, String.t()}
+  def resolve_storage_reserve(getenv, database_path)
+      when is_function(getenv, 1) and is_binary(database_path) do
     with {:ok, bytes} <-
            Prima.EnvValue.bytes(
              getenv,
              "CYFR_STORAGE_RESERVE_BYTES",
              1..@max_storage_reserve_bytes
            ),
-         {:ok, path} <- storage_reserve_path(getenv, database, database_path) do
+         {:ok, path} <- storage_reserve_path(getenv, database_path) do
       {:ok, %{bytes: bytes || @default_storage_reserve_bytes, path: path}}
     end
   end
 
-  defp storage_reserve_path(getenv, database, database_path) do
+  defp storage_reserve_path(getenv, database_path) do
     case getenv.("CYFR_STORAGE_RESERVE_PATH") do
-      nil when database == :sqlite -> {:ok, Path.dirname(Path.expand(database_path))}
-      nil -> {:ok, nil}
+      nil -> {:ok, Path.dirname(Path.expand(database_path))}
       _set -> path_var(getenv, "CYFR_STORAGE_RESERVE_PATH", nil)
     end
   end
 
   @doc """
-  Resolve `CYFR_DB_POOL_SIZE` (default 20, must be a positive integer) —
-  one parser for both database adapters, so the same value cannot boot one
-  and refuse the other.
+  Resolve `CYFR_DB_POOL_SIZE` (default 20, must be a positive integer).
   """
   @spec resolve_pool_size(getenv) :: {:ok, pos_integer()} | {:error, String.t()}
   def resolve_pool_size(getenv) when is_function(getenv, 1),
@@ -368,30 +362,6 @@ defmodule Cyfr.RuntimeConfig do
     else
       {:error, message} -> {:error, message}
       _missing -> {:error, "CYFR_STORAGE=s3 requires #{Enum.join(missing, ", ")}."}
-    end
-  end
-
-  @doc """
-  Resolve Postgres connection options for `config :arca, Arca.Repo`.
-
-  Postgres builds carry no connection config from `config.exs`, so a
-  `CYFR_DATABASE_URL` is required — its absence is a hard error rather than a
-  silent attempt against a default localhost. `pool_size` and `ssl` are
-  optional overrides.
-  """
-  @spec resolve_postgres(getenv) :: {:ok, keyword()} | {:error, String.t()}
-  def resolve_postgres(getenv) when is_function(getenv, 1) do
-    case blank_to_nil(getenv.("CYFR_DATABASE_URL")) do
-      nil ->
-        {:error,
-         "CYFR_DATABASE=postgres requires CYFR_DATABASE_URL " <>
-           "(e.g. postgres://user:pass@host:5432/dbname)."}
-
-      url ->
-        with {:ok, pool_size} <- parse_pool_size(getenv.("CYFR_DB_POOL_SIZE")),
-             {:ok, ssl} <- Prima.EnvValue.switch(getenv, "CYFR_DB_SSL", false) do
-          {:ok, [url: url, pool_size: pool_size, ssl: ssl]}
-        end
     end
   end
 

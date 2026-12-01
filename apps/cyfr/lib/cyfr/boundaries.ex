@@ -277,17 +277,15 @@ defmodule Cyfr.Boundaries do
   end
 
   # The database adapter is Arca's to name: its repository and its rows
-  # are built for one, and a layer above that needs to know which asks
-  # `Arca.adapter_facts/0`, whose answer stays the same if an adapter
-  # module is renamed or a third one is added.
+  # are built for it, and a layer above asks Arca what it needs to know of
+  # the database.
   @adapter_names %{
     namespace: "Ecto.Adapters",
     owner: "apps/arca/lib",
     reason:
-      "nothing above Arca names the database adapter: a layer above branches on " <>
-        "`Arca.adapter_facts/0`'s `adapter`, `:sqlite` or `:postgres`. The dependency " <>
-        "graph cannot hold this, since every application that depends on Arca reaches " <>
-        "Ecto through it, and an adapter module sits outside every layer."
+      "nothing above Arca names the database adapter: a layer above asks Arca. The " <>
+        "dependency graph cannot hold this, since every application that depends on Arca " <>
+        "reaches Ecto through it, and an adapter module sits outside every layer."
   }
 
   @doc """

@@ -11,7 +11,7 @@ defmodule Sanctum.Consent.BootstrapGoldenTest do
   `test/support/fixtures/consent_golden.json` — a diff is a deliberate
   change to what strangers on a `*` server are granted, and is bumped by
   re-recording: `CYFR_GOLDEN_RECORD=1 scripts/heavy-check.sh --
-  scripts/test-partitioned.sh -n 1 -a sqlite -- <this file>` writes the
+  scripts/test-partitioned.sh -n 1 -- <this file>` writes the
   file and fails, and the same command without the variable passes.
 
   Two cases are pinned: the server's own mint of an athanor, which binds

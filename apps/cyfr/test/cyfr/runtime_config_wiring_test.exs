@@ -105,7 +105,7 @@ defmodule Cyfr.RuntimeConfigWiringTest do
             {"0", false},
             {"yes", false}
           ] do
-        with_env(%{"CYFR_DATABASE" => nil, "CYFR_NO_UPDATE_CHECK" => value}, fn ->
+        with_env(%{"CYFR_NO_UPDATE_CHECK" => value}, fn ->
           assert Keyword.fetch!(read_prod_config!()[:cyfr], :release_channel_enabled) == enabled,
                  "CYFR_NO_UPDATE_CHECK=#{inspect(value)}"
         end)
@@ -115,55 +115,36 @@ defmodule Cyfr.RuntimeConfigWiringTest do
 
   describe "the prod branch evaluates" do
     test "with only the required secrets set" do
-      with_env(%{"CYFR_DATABASE" => nil}, fn ->
-        config = read_prod_config!()
+      config = read_prod_config!()
 
-        assert is_list(config)
-        assert Keyword.has_key?(config, :cyfr)
-      end)
+      assert is_list(config)
+      assert Keyword.has_key?(config, :cyfr)
     end
 
-    test "and keeps the storage reserve beside the SQLite file, and nowhere by default on PostgreSQL" do
+    test "and keeps the storage reserve beside the SQLite file" do
       with_env(
         %{
-          "CYFR_DATABASE" => nil,
           "CYFR_STORAGE_RESERVE_PATH" => nil,
           "CYFR_DATABASE_PATH" => "/srv/cyfr/db/cyfr.db"
         },
         fn ->
           cyfr = read_prod_config!()[:cyfr]
-
-          case Arca.adapter_facts().adapter do
-            :sqlite -> assert Keyword.fetch!(cyfr, :storage_reserve_path) == "/srv/cyfr/db"
-            :postgres -> assert Keyword.fetch!(cyfr, :storage_reserve_path) == nil
-          end
+          assert Keyword.fetch!(cyfr, :storage_reserve_path) == "/srv/cyfr/db"
         end
       )
     end
 
-    test "and supplies connection config for the adapter that was built" do
-      with_env(%{"CYFR_DATABASE" => nil}, fn ->
-        repo_config = read_prod_config!() |> get_in([:arca, Arca.Repo])
+    test "and supplies the SQLite file's connection config" do
+      repo_config = read_prod_config!() |> get_in([:arca, Arca.Repo])
 
-        assert is_list(repo_config)
+      assert is_list(repo_config)
+      assert Keyword.has_key?(repo_config, :database)
+      assert repo_config[:journal_mode] == :wal
 
-        case Arca.repo_adapter() do
-          Ecto.Adapters.SQLite3 ->
-            # SQLite-only keys must be present here and never in a Postgres
-            # build — the split config.exs documents.
-            assert Keyword.has_key?(repo_config, :database)
-            assert repo_config[:journal_mode] == :wal
-
-          Ecto.Adapters.Postgres ->
-            assert Keyword.has_key?(repo_config, :url)
-            refute Keyword.has_key?(repo_config, :journal_mode)
-        end
-
-        # The busy timeout is the pool's lock-wait deadline, config.exs's
-        # value (`Arca.Repo.busy_timeout_ms/0`); the runtime file does not
-        # restate it for either adapter.
-        refute Keyword.has_key?(repo_config, :busy_timeout)
-      end)
+      # The busy timeout is the pool's lock-wait deadline, config.exs's
+      # value (`Arca.Repo.busy_timeout_ms/0`); the runtime file does not
+      # restate it.
+      refute Keyword.has_key?(repo_config, :busy_timeout)
     end
   end
 
@@ -943,71 +924,6 @@ defmodule Cyfr.RuntimeConfigWiringTest do
           (via == "" and rel == "apps/cyfr/lib/opus/keys.ex" and
              line =~ ~r/^\s*(def|@spec) locus_runtime_key\(/)
       end)
-  end
-
-  describe "CYFR_DATABASE — the one setting `.env` cannot decide" do
-    # Verify .env selection agrees with the compile-time adapter; Ecto cannot switch adapters at runtime.
-
-    test "agreeing with the built adapter is accepted" do
-      built =
-        case Arca.repo_adapter() do
-          Ecto.Adapters.SQLite3 -> "sqlite"
-          Ecto.Adapters.Postgres -> "postgres"
-        end
-
-      with_env(%{"CYFR_DATABASE" => built}, fn ->
-        assert is_list(read_prod_config!())
-      end)
-    end
-
-    test "asking for the adapter that was NOT built refuses the boot" do
-      other =
-        case Arca.repo_adapter() do
-          Ecto.Adapters.SQLite3 -> "postgres"
-          Ecto.Adapters.Postgres -> "sqlite"
-        end
-
-      with_env(%{"CYFR_DATABASE" => other}, fn ->
-        error = assert_raise RuntimeError, fn -> read_prod_config!() end
-
-        assert Exception.message(error) =~ "CYFR_DATABASE=#{other} but this release was built"
-        assert Exception.message(error) =~ "chosen when the release is COMPILED"
-      end)
-    end
-
-    test "an unrecognised value refuses the boot, naming the built adapter" do
-      built = Atom.to_string(Arca.adapter_facts().adapter)
-
-      with_env(%{"CYFR_DATABASE" => "mysql"}, fn ->
-        error = assert_raise RuntimeError, fn -> read_prod_config!() end
-
-        assert Exception.message(error) =~
-                 "CYFR_DATABASE=mysql but this release was built for #{built}"
-      end)
-
-      with_env(%{"CYFR_DATABASE" => String.upcase(built)}, fn ->
-        assert is_list(read_prod_config!())
-      end)
-    end
-
-    # The value's grammar is `config/database_choice.exs`'s alone: the
-    # boot compares what it reads with the built adapter and parses nothing.
-    test "config/database_choice.exs is the one file that spells the adapters' names" do
-      spellers =
-        for path <- Path.wildcard(Path.join(@root, "config/*.exs")),
-            File.read!(path) =~ ~r/"(sqlite|postgres)"/,
-            do: Path.basename(path)
-
-      assert spellers == ["database_choice.exs"]
-    end
-
-    test "an empty value is a blank line, not a request" do
-      # Copying `.env.example` leaves `CYFR_DATABASE=` behind; that must read
-      # as "unset", matching the blank-vs-unset doctrine this file documents.
-      with_env(%{"CYFR_DATABASE" => ""}, fn ->
-        assert is_list(read_prod_config!())
-      end)
-    end
   end
 
   describe "the worker wire" do

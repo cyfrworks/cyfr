@@ -1,9 +1,6 @@
 # SPDX-License-Identifier: FSL-1.1-Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 
-# The other adapter's tests are excluded (`Arca.Test.Adapter`).
-ExUnit.configure(exclude: Arca.Test.Adapter.exclusions())
-
 # The cap port every capped write asks. In an umbrella run the host's boot
 # (`Cyfr.Application`) installed it before this file runs; Sanctum's own
 # build has no host, so the suite installs the one implementation itself,

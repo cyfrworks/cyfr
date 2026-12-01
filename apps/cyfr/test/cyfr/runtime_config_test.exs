@@ -54,8 +54,9 @@ defmodule Cyfr.RuntimeConfigTest do
       assert {:ok, 20} = RuntimeConfig.resolve_pool_size(env(%{}))
       assert {:ok, 64} = RuntimeConfig.resolve_pool_size(env(%{"CYFR_DB_POOL_SIZE" => "64"}))
 
-      # One parser for both adapters: the value that refuses a Postgres boot
-      # must refuse a SQLite boot identically.
+      # Set-or-default, never silent fallback: quietly serving 20
+      # connections to an operator who asked for 200 is a capacity
+      # incident found under load, not at boot.
       for bad <- ["nope", "0", "-4", "12x", "1.5"] do
         assert {:error, message} =
                  RuntimeConfig.resolve_pool_size(env(%{"CYFR_DB_POOL_SIZE" => bad}))
@@ -416,72 +417,6 @@ defmodule Cyfr.RuntimeConfigTest do
 
       assert message =~ "CYFR_LOCUS_BACKENDS_URL"
       refute message =~ @key_hex
-    end
-  end
-
-  describe "resolve_postgres/1" do
-    test "url present => opts with defaults" do
-      assert {:ok, opts} =
-               RuntimeConfig.resolve_postgres(
-                 env(%{"CYFR_DATABASE_URL" => "postgres://u:p@h:5432/db"})
-               )
-
-      assert opts[:url] == "postgres://u:p@h:5432/db"
-      assert opts[:pool_size] == 20
-      assert opts[:ssl] == false
-    end
-
-    test "honors pool size and ssl overrides" do
-      assert {:ok, opts} =
-               RuntimeConfig.resolve_postgres(
-                 env(%{
-                   "CYFR_DATABASE_URL" => "postgres://u:p@h:5432/db",
-                   "CYFR_DB_POOL_SIZE" => "10",
-                   "CYFR_DB_SSL" => "on"
-                 })
-               )
-
-      assert opts[:pool_size] == 10
-      assert opts[:ssl] == true
-    end
-
-    test "CYFR_DB_SSL is a switch: on, and any other spelling refuses" do
-      url = %{"CYFR_DATABASE_URL" => "postgres://u:p@h:5432/db"}
-
-      assert {:ok, opts} = RuntimeConfig.resolve_postgres(env(Map.put(url, "CYFR_DB_SSL", "on")))
-      assert opts[:ssl] == true
-
-      for other <- ~w(yes 1 TRUE) do
-        assert {:error, _message} =
-                 RuntimeConfig.resolve_postgres(env(Map.put(url, "CYFR_DB_SSL", other)))
-      end
-
-      assert {:error, message} =
-               RuntimeConfig.resolve_postgres(env(Map.put(url, "CYFR_DB_SSL", "enabled")))
-
-      assert message =~ "CYFR_DB_SSL"
-    end
-
-    # Set-or-default, never silent fallback: quietly serving 20 connections
-    # to an operator who asked for 200 is a capacity incident found under
-    # load, not at boot.
-    test "a malformed pool size fails the boot instead of defaulting" do
-      for bad <- ["nope", "0", "-4", "12x", "1.5"] do
-        assert {:error, message} =
-                 RuntimeConfig.resolve_postgres(
-                   env(%{
-                     "CYFR_DATABASE_URL" => "postgres://u:p@h:5432/db",
-                     "CYFR_DB_POOL_SIZE" => bad
-                   })
-                 )
-
-        assert message =~ "CYFR_DB_POOL_SIZE"
-      end
-    end
-
-    test "missing url => error (no silent localhost attempt)" do
-      assert {:error, msg} = RuntimeConfig.resolve_postgres(env(%{}))
-      assert msg =~ "CYFR_DATABASE_URL"
     end
   end
 

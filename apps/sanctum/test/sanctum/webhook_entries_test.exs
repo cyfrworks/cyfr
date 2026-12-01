@@ -64,27 +64,10 @@ defmodule Sanctum.WebhookEntriesTest do
   # A store that refuses to disable one row, mid-statement: the write fails
   # after it has begun, the way an outage partway through would.
   defp refuse_disabling!(name) do
-    case Arca.Repo.adapter() do
-      Ecto.Adapters.Postgres ->
-        Arca.Repo.query!("""
-        CREATE FUNCTION refuse_disabling() RETURNS trigger AS $$
-        BEGIN
-          IF OLD.name = '#{name}' THEN RAISE EXCEPTION 'refused'; END IF;
-          RETURN NEW;
-        END $$ LANGUAGE plpgsql
-        """)
-
-        Arca.Repo.query!(
-          "CREATE TRIGGER refuse_disabling BEFORE UPDATE ON webhooks " <>
-            "FOR EACH ROW EXECUTE FUNCTION refuse_disabling()"
-        )
-
-      Ecto.Adapters.SQLite3 ->
-        Arca.Repo.query!(
-          "CREATE TRIGGER refuse_disabling BEFORE UPDATE ON webhooks " <>
-            "WHEN OLD.name = '#{name}' BEGIN SELECT RAISE(ABORT, 'refused'); END"
-        )
-    end
+    Arca.Repo.query!(
+      "CREATE TRIGGER refuse_disabling BEFORE UPDATE ON webhooks " <>
+        "WHEN OLD.name = '#{name}' BEGIN SELECT RAISE(ABORT, 'refused'); END"
+    )
   end
 
   describe "create/2's arguments, checked before anything is read" do

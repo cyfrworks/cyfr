@@ -1166,7 +1166,7 @@ defmodule Aqua.Providers.ThreadTest do
                search(ctx, %{"q" => "log", "before" => "msg_not_here"})
     end
 
-    test "equal-time posts use the same id order on both adapters", %{ctx: ctx, thread: daily} do
+    test "equal-time posts are ordered by their ids' bytes", %{ctx: ctx, thread: daily} do
       a = say!(ctx, daily, "tie search", %{id: "msg_a"})
       b = say!(ctx, daily, "tie search", %{id: "msg_B"})
       at = ~U[2026-01-01 01:02:03.123456Z]

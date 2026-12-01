@@ -1255,8 +1255,8 @@ themselves.
 
 ### Platform admins
 
-CYFR is one product: deploy it as-is (sqlite, local FS) or configure
-Postgres / a custom registry.
+CYFR is one product: deploy it as-is (SQLite, local FS) or configure
+S3 storage / a custom registry.
 
 The installation's first person, made by its setup, is its platform
 administrator, a mark on their person that no other

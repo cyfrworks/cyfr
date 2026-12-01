@@ -59,7 +59,7 @@ The order describes dependencies, not a request's path. Codex shares no code wit
 
 ### Arca: persistence
 
-- The repo and every schema, query and transaction, on SQLite and PostgreSQL alike; nothing above Arca names the adapter.
+- The repo on one SQLite file, and every schema, query and transaction; nothing above Arca names the adapter.
 - Blobs behind one storage abstraction (`Arca.Storage`), and storage revisions.
 - Leases, the server's lease row, job claims, the cache, retention and the durable outbox (§4.3).
 - The security rows (§6.2), and the records and files providers.
@@ -249,7 +249,7 @@ A standing or credential change reaches a new admission at once, and an open str
 
 ### 6.7 Schema
 
-One baseline migration is the schema, on both adapters alike, and a database runs only under the release whose schema fingerprint it records. *Not built yet:* a schema upgrade path.
+One baseline migration is the schema, and a database runs only under the release whose schema fingerprint it records. *Not built yet:* a schema upgrade path.
 
 ### 6.8 Configuration and settings
 

@@ -218,7 +218,6 @@ defmodule Cyfr.NoRealCyfrRunTest do
       "CYFR_REGISTRY_URL" => nil,
       "CYFR_DIRECTORY_URL" => nil,
       "CYFR_OCI_REGISTRY_URL" => nil,
-      "CYFR_DATABASE" => nil,
       "RELEASE_ROOT" => nil,
       "CYFR_SECRET_KEY_BASE" => Base.encode64(:crypto.strong_rand_bytes(48)),
       "RELEASE_NAME" => "cyfr"

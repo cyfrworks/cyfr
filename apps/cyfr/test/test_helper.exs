@@ -33,11 +33,9 @@ end
 # :long is a test that must outlast a clock of minutes to fail on it
 # (`Aqua.Loop.ModelWaitTest`'s hand consented past five minutes); the
 # nightly includes it (`.github/workflows/test.yml`).
-# The other adapter's tests are excluded too (`Arca.Test.Adapter`).
 ExUnit.configure(
   exclude:
-    [:s3_integration, :public_dns, :benchmark, :boundary_plant, :long] ++
-      toolchain_excludes ++ Arca.Test.Adapter.exclusions()
+    [:s3_integration, :public_dns, :benchmark, :boundary_plant, :long] ++ toolchain_excludes
 )
 
 # The runtime role runs beside CYFR, the test build of `cyfr-locus role

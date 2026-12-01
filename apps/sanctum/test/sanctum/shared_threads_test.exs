@@ -822,9 +822,6 @@ defmodule Sanctum.SharedThreadsReadThenWriteTest do
   own transaction: a person removed meanwhile changes nothing, and a pair
   is made only while its two still share a thread. Also: a message's file
   is found by its message, however many came before it.
-
-  The pause is outside any transaction, so it holds on SQLite as on
-  PostgreSQL.
   """
 
   use ExUnit.Case, async: false
@@ -915,8 +912,8 @@ defmodule Sanctum.SharedThreadsReadThenWriteTest do
 
   # `act` runs in a task that pauses right after its first read of the
   # thread's people; `by` removes `member` meanwhile; then `act` goes on
-  # and its answer is returned. On SQLite the task shares the case's
-  # sandboxed connection, so the removal runs between its statements.
+  # and its answer is returned. The task shares the case's sandboxed
+  # connection, so the removal runs between its statements.
   defp removed_meanwhile(act, by, thread, member) do
     test = self()
 
