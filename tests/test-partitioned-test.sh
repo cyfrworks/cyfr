@@ -772,8 +772,8 @@ rm -f "$TRACE"/cyfr-t.*-p*
 COVER_EXPORTS=1 "${clean[@]}" bash "$runner" -n 2 --cover >"$scratch/cover" 2>&1 || fail "a --cover run failed: $(cat "$scratch/cover")"
 run=$(cover_run)
 for i in 1 2; do
-  [ "$(sed -n '5,9p' "$TRACE/$run-p$i" | tr '\n' ' ')" = "test --no-compile --cover --export-coverage $run-p$i " ] ||
-    fail "partition $i was not given its export ahead of the rest: $(sed -n '5,$p' "$TRACE/$run-p$i" | tr '\n' ' ')"
+  [ "$(sed -n '4,8p' "$TRACE/$run-p$i" | tr '\n' ' ')" = "test --no-compile --cover --export-coverage $run-p$i " ] ||
+    fail "partition $i was not given its export ahead of the rest: $(sed -n '4,$p' "$TRACE/$run-p$i" | tr '\n' ' ')"
 done
 [ "$(sort "$TRACE/coverage-merged" | tr '\n' ' ')" = "apps/one/cover/$run-p1.coverdata apps/one/cover/$run-p2.coverdata apps/two/cover/$run-p1.coverdata apps/two/cover/$run-p2.coverdata " ] ||
   fail "the merge read $(tr '\n' ' ' < "$TRACE/coverage-merged")"
