@@ -2,12 +2,12 @@
 ;; Copyright 2026 CYFR Works Inc.
 ;;
 ;; A reagent whose bytes define one linear memory, in a module it
-;; instantiates twice. The runner's reading of its bytes counts the one
-;; memory they define, which a reagent with no libraries may hold; its
-;; second instance makes a second memory, and the run's store, holding one
-;; (`apps/locus/runner`, `imports::Guest`), refuses it at the count it
-;; reached, 2. Were it run, it would answer {"ran":true}. A component
-;; text, built by `build.sh` (README.md).
+;; instantiates twice: its instantiation would make two memories, one past
+;; what a reagent with no libraries may hold, so the runner, counting what
+;; its instantiation would make (`apps/locus/runner`), refuses it before
+;; its instantiation, in its own sentence; nothing of it runs. Were it
+;; run, it would answer {"ran":true}. A component text, built by
+;; `build.sh` (README.md).
 (component
   (core module $m
     (memory (export "memory") 1)

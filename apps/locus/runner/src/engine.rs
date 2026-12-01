@@ -35,12 +35,13 @@
 //! (`tests/fixtures/reagent_features.json`). Nothing validates on the
 //! runner's own thread, so an attempt's budget, its lease and both
 //! channels run on whatever the compile thread is doing. A compile is
-//! kept for 15 minutes by digest, and leaves when they pass; beside it is
-//! kept how many core memories the bytes define (`defined_memories`).
+//! kept for 15 minutes by digest, and leaves when they pass.
 //!
-//! **A run** of a reagent whose bytes define more memories than one more
-//! than the libraries its assignment says CYFR verified in it is refused
-//! before anything else, in its sentence (`words::memories_past_libraries`).
+//! **A run** of a reagent whose instantiation would make more memories
+//! than one more than the libraries its assignment says CYFR verified in
+//! it is refused before anything else, in its sentence
+//! (`words::memories_past_libraries`); so is one the engine cannot count
+//! before instantiating it, in its own (`words::memories_uncounted`).
 //! Otherwise it calls the function its call document names
 //! (`crate::boundary`): its arguments are built from the document's JSON
 //! within the run's host budget (`crate::budget::HOST_BUDGET_BYTES`),
@@ -76,7 +77,7 @@ use std::time::Duration;
 
 use sha2::Digest as _;
 use wasmtime::component::{Component, HasSelf, Linker, Val};
-use wasmtime::wasmparser::{Parser, Payload, Validator, WasmFeatures};
+use wasmtime::wasmparser::{Validator, WasmFeatures};
 use wasmtime::{Config, OptLevel, Store, Trap};
 use zeroize::Zeroizing;
 
@@ -179,36 +180,13 @@ pub fn digest(bytes: &[u8]) -> String {
     format!("sha256:{}", crate::wire::hex(&sha2::Sha256::digest(bytes)))
 }
 
-/// A reagent's compile, and what the runner read of its bytes beside it.
-#[derive(Clone)]
-pub struct Compiled {
-    component: Component,
-    /// How many core memories its bytes define (`defined_memories`).
-    memories: usize,
-}
-
-/// How many core memories `bytes`, a component, define: every memory
-/// section's count, in every core module nested anywhere in it. An
-/// imported memory is not defined, and a module instantiated twice is
-/// counted once: the store's count of memories bounds what instantiation
-/// makes (`crate::imports::Guest`).
-fn defined_memories(bytes: &[u8]) -> wasmtime::wasmparser::Result<usize> {
-    let mut memories = 0;
-    for payload in Parser::new(0).parse_all(bytes) {
-        if let Payload::MemorySection(section) = payload? {
-            memories += section.count() as usize;
-        }
-    }
-    Ok(memories)
-}
-
 /// The engine every run of a runner shares: its configuration, its one
 /// linker, its compile thread and the compiles it keeps.
 pub struct Engine {
     engine: wasmtime::Engine,
     linker: Linker<Guest>,
     compiler: Compiler,
-    kept: Arc<Mutex<HashMap<String, (Compiled, u64)>>>,
+    kept: Arc<Mutex<HashMap<String, (Component, u64)>>>,
     compiles: std::sync::atomic::AtomicU64,
     /// Each digest whose bytes are being fetched or compiled, by the one
     /// attempt doing so; the others wait for its compile.
@@ -269,18 +247,18 @@ impl Engine {
     }
 
     /// The compile kept for `digest`, if one is.
-    pub fn kept(&self, digest: &str) -> Option<Compiled> {
+    pub fn kept(&self, digest: &str) -> Option<Component> {
         let kept = self.kept.lock().expect("the kept compiles");
         kept.get(digest)
-            .map(|(compiled, _compile)| compiled.clone())
+            .map(|(component, _compile)| component.clone())
     }
 
     /// Compile `bytes`, which hash to `digest`, on the compile thread, and
-    /// keep the compile with the memories they define; or the sentence why
-    /// not, a refused compile classified there. A caller that stops waiting
-    /// leaves the compile to run out on its thread.
-    pub async fn compile(&self, digest: &str, bytes: Vec<u8>) -> Result<Compiled, String> {
-        let compiled = self.compiler.compile(digest, bytes).await?;
+    /// keep the compile; or the sentence why not, a refused compile
+    /// classified there. A caller that stops waiting leaves the compile to
+    /// run out on its thread.
+    pub async fn compile(&self, digest: &str, bytes: Vec<u8>) -> Result<Component, String> {
+        let component = self.compiler.compile(digest, bytes).await?;
         // Each compile is one entry, and its own timer removes it when its
         // time passes, whether or not the runner looks it up again: a
         // compile of the same digest after it is another entry and timer.
@@ -290,7 +268,7 @@ impl Engine {
         self.kept
             .lock()
             .expect("the kept compiles")
-            .insert(digest.to_owned(), (compiled.clone(), compile));
+            .insert(digest.to_owned(), (component.clone(), compile));
         let kept = Arc::downgrade(&self.kept);
         let digest = digest.to_owned();
         let until = tokio::time::Instant::now() + KEPT_FOR;
@@ -300,36 +278,43 @@ impl Engine {
                 let mut kept = kept.lock().expect("the kept compiles");
                 if kept
                     .get(&digest)
-                    .is_some_and(|(_compiled, at)| *at == compile)
+                    .is_some_and(|(_component, at)| *at == compile)
                 {
                     kept.remove(&digest);
                 }
             }
         });
-        Ok(compiled)
+        Ok(component)
     }
 
-    /// Run the function of `compiled` that `input`, the call document,
+    /// Run the function of `component` that `input`, the call document,
     /// names, under `run`, with the document's arguments: the result's JSON
     /// text, cleared when it is dropped as the result's values are once it
     /// is written, or why it gave none.
     pub async fn run(
         &self,
-        compiled: &Compiled,
+        component: &Component,
         run: Arc<Run>,
         input: Zeroizing<Vec<u8>>,
     ) -> Result<Zeroizing<String>, Failure> {
         // The run's store holds one memory more than the libraries CYFR
-        // verified in the reagent: bytes that define more are refused
-        // before anything of them is instantiated. Fewer run.
-        if compiled.memories > 1 + run.libraries {
+        // verified in the reagent: a reagent whose instantiation would make
+        // more is refused before anything of it is instantiated. Fewer run.
+        // The engine's count is every memory each core module the reagent
+        // instantiates defines, once per instantiation, as the store counts
+        // them; it has none for a reagent that instantiates a module it
+        // imports, which is refused rather than guessed.
+        let Some(resources) = component.resources_required() else {
+            return Err(Failure::Refused(words::memories_uncounted(&run.entry_ref)));
+        };
+        let memories = resources.num_memories as usize;
+        if memories > 1 + run.libraries {
             return Err(Failure::Refused(words::memories_past_libraries(
                 &run.entry_ref,
-                compiled.memories,
+                memories,
                 run.libraries,
             )));
         }
-        let component = &compiled.component;
         let function = crate::boundary::function_name(&input).map_err(refused)?;
         let export = crate::boundary::find(&self.engine, component, &function).map_err(refused)?;
         let arguments = crate::boundary::arguments(&export, &input, budget::HOST_BUDGET_BYTES)
@@ -481,7 +466,7 @@ struct Compiler {
 type Job = (
     String,
     Vec<u8>,
-    tokio::sync::oneshot::Sender<Result<Compiled, String>>,
+    tokio::sync::oneshot::Sender<Result<Component, String>>,
 );
 
 impl Compiler {
@@ -505,21 +490,13 @@ impl Compiler {
                             }
                         }
                     });
-                    let compiled = compiled.and_then(|component| {
-                        let memories = defined_memories(&bytes)
-                            .map_err(|error| words::not_compiled(&error.to_string()))?;
-                        Ok(Compiled {
-                            component,
-                            memories,
-                        })
-                    });
                     let _ = reply.send(compiled);
                 }
             })?;
         Ok(Compiler { jobs })
     }
 
-    async fn compile(&self, digest: &str, bytes: Vec<u8>) -> Result<Compiled, String> {
+    async fn compile(&self, digest: &str, bytes: Vec<u8>) -> Result<Component, String> {
         let (reply, compiled) = tokio::sync::oneshot::channel();
         self.jobs
             .send((digest.to_owned(), bytes, reply))

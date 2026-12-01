@@ -347,12 +347,13 @@ fn a_run_past_its_budget_is_stopped_and_its_runner_is_not_clean() {
 }
 
 #[test]
-fn a_second_memory_is_refused_by_the_reading_or_the_store_and_a_wide_table_by_the_store() {
-    // D4 (b): a second memory its bytes define is refused before
-    // instantiation, in the runner's sentence; one its bytes define once
-    // and instantiate twice is the store's first crossing, as a table past
-    // its bound is, in the engine's words, which name the count or size
-    // crossed and nothing of the guest's.
+fn a_second_memory_instantiation_would_make_is_refused_before_it_and_a_wide_table_by_the_store() {
+    // D4 (b): the runner counts the memories the reagent's instantiation
+    // would make, and refuses a second before instantiation, in its
+    // sentence: one its bytes define beside the first, or the one memory
+    // of a module its bytes define once and instantiate twice. A table
+    // past its bound is the store's crossing, in the engine's words, which
+    // name the size crossed and nothing of the guest's.
     for (name, error) in [
         (
             "extra_memory",
@@ -361,7 +362,8 @@ fn a_second_memory_is_refused_by_the_reading_or_the_store_and_a_wide_table_by_th
         ),
         (
             "memory_twice",
-            "Reagent instantiation failed: resource limit exceeded: memory count too high at 2",
+            "The reagent r:local.test:0.1.0 holds 2 memories, and the 0 libraries CYFR \
+             verified in it allow at most 1.",
         ),
         (
             "wide_table",
@@ -378,6 +380,32 @@ fn a_second_memory_is_refused_by_the_reading_or_the_store_and_a_wide_table_by_th
     let job = guest(&hostile("grower"), "{}");
     let (service, _frame, _fail) = failed(&job);
     assert_eq!(spelled(&service), json!({"pages": 1024, "table": 20000}));
+}
+
+#[test]
+fn a_module_never_instantiated_makes_no_memory_and_an_imported_one_is_refused_uncounted() {
+    // A module the reagent defines and never instantiates makes no memory:
+    // the one its instantiation makes is what a reagent with no libraries
+    // may hold, and it runs.
+    let job = guest(&hostile("unused_module"), "{}");
+    let (service, frame, fail) = failed(&job);
+    assert_eq!(frame["clean"], true);
+    assert!(fail.is_none(), "{fail:?}");
+    assert_eq!(spelled(&service), json!({"ran": true}));
+    // What a module it imports would make is not known before it is given
+    // one: the runner refuses it before instantiation rather than guess.
+    let job = guest(&hostile("imported_module"), "{}");
+    let (service, frame, fail) = failed(&job);
+    assert_eq!(frame["clean"], true);
+    let fail = fail.expect("a fail");
+    assert_eq!(
+        fail["error"],
+        "The reagent r:local.test:0.1.0 instantiates a module it imports, so the memories it \
+         would hold cannot be counted before it runs; build it with every module it \
+         instantiates inside it."
+    );
+    assert_eq!(fail["abandoned"], false);
+    assert_eq!(service.ops(), ["attach", "fetch_artifact", "fail"]);
 }
 
 #[test]
