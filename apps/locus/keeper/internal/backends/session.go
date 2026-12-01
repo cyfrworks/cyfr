@@ -61,6 +61,10 @@ type session struct {
 	life    lifeKey
 	open    lb.Open
 	out     *output // under the buffers' lock
+	// ctx is the session's own, on the role's, ended once the service ends
+	// the session or it holds nothing more: its ask for a place waits on it.
+	ctx    context.Context
+	cancel context.CancelFunc
 
 	stage    stage
 	placed   bool
@@ -140,10 +144,11 @@ func (s *session) prepare() bool {
 		case <-t.ctx.Done():
 		}
 	}
-	if !t.preparing(s) {
+	req, ok := t.preparing(s)
+	if !ok {
 		return false
 	}
-	err := t.keeper.Place(t.ctx, s.placeRequest())
+	err := t.keeper.Place(s.ctx, req)
 	if !t.placed(s, err) {
 		return false
 	}
@@ -155,18 +160,18 @@ func (s *session) prepare() bool {
 			return false
 		}
 	}
-	req, ok := t.spawning(s)
+	spawnReq, ok := t.spawning(s)
 	if !ok {
 		return false
 	}
-	sp, err := t.keeper.Spawn(req)
+	sp, err := t.keeper.Spawn(spawnReq)
 	return t.spawnAsked(s, sp, err)
 }
 
-// placeRequest is the session's place: of kind program, or terminal for a
-// terminal, of its owner's athanor and row, named by its id, under its
-// athanor's ceiling where the sync named one.
-func (s *session) placeRequest() protocol.Request {
+// placeRequestLocked is the session's place: of kind program, or terminal
+// for a terminal, of its owner's athanor and row, named by its id, under
+// its athanor's ceiling where the sync named one, as the table holds it.
+func (s *session) placeRequestLocked() protocol.Request {
 	kind := protocol.KindProgram
 	if s.open.Mode == "terminal" {
 		kind = protocol.KindTerminal

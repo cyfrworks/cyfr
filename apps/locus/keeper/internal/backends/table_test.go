@@ -1,0 +1,494 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+package backends
+
+import (
+	"context"
+	"encoding/json"
+	"runtime"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+	"weak"
+
+	"github.com/cyfr/locus/keeper/internal/backends/backendstest"
+	"github.com/cyfr/locus/keeper/internal/protocol"
+	lb "github.com/cyfr/locus/keeper/internal/wire/locusbackends"
+	"github.com/cyfr/locus/keeper/internal/wire/macenvelope"
+)
+
+// The table's own rules where a step of the vector cannot reach: a keeper
+// that holds a drop, a release, a homes list or a packs ask, and what the
+// table keeps once an owner is gone. Each runs a role of its own over real
+// connections, as the sequences do.
+
+// ownerRig is a role and a client of it, with owners synced as tests need.
+type ownerRig struct {
+	*rig
+	c  *backendstest.Client
+	wg sync.WaitGroup // requests sent apart, each answered before the role ends
+}
+
+func newOwnerRig(t *testing.T, g given) *ownerRig {
+	t.Helper()
+	v := loadVectors(t)
+	r := newRig(t, v, g)
+	root, _ := macenvelope.DecodeRoot(v.KeyHex)
+	o := &ownerRig{rig: r, c: &backendstest.Client{Root: root, Base: "http://" + r.addr, G: 3, CyfrBoot: "boot_k2", Boot: r.boot,
+		Now: func() int64 { return r.clock.Now().UnixMilli() }}}
+	t.Cleanup(o.wg.Wait) // before the role's own cleanup, which ends its server
+	return o
+}
+
+// async sends a request apart, its answer on the channel; the test's held
+// keeper is let go (deferred) before its cleanup waits for the answer.
+func (r *ownerRig) async(send func() backendstest.Answer) <-chan backendstest.Answer {
+	done := make(chan backendstest.Answer, 1)
+	r.wg.Add(1)
+	go func() {
+		defer r.wg.Done()
+		done <- send()
+	}()
+	return done
+}
+
+// program is a program of one name, its home and the members extra adds.
+func program(home string, extra map[string]any) []map[string]any {
+	p := map[string]any{"name": "fetch", "command": "true", "env_names": []string{"API_TOKEN"}, "home": home}
+	for k, v := range extra {
+		p[k] = v
+	}
+	return []map[string]any{p}
+}
+
+const canary = "sk-canary-0123456789"
+
+func (r *ownerRig) sync(t *testing.T, o lb.Owner, idleMs uint64, programs []map[string]any) {
+	t.Helper()
+	if a := r.c.Sync(t, o, 60_000, idleMs, programs, map[string]map[string]string{"fetch": {"API_TOKEN": canary}}); a.Status != 200 {
+		t.Fatalf("sync: %s", a.Raw)
+	}
+}
+
+func (r *ownerRig) openOf(t *testing.T, o lb.Owner, n int, extra map[string]any) backendstest.Answer {
+	t.Helper()
+	m := map[string]any{"program": "fetch", "key": "k", "mode": "run", "lifetime": r.c.Lifetime(n), "argv": []string{}}
+	for k, v := range extra {
+		m[k] = v
+	}
+	return r.c.Session(t, o, "open", m)
+}
+
+func (r *ownerRig) open(t *testing.T, o lb.Owner, n int, extra map[string]any) string {
+	t.Helper()
+	a := r.openOf(t, o, n, extra)
+	if a.Status != 200 {
+		t.Fatalf("open: %s", a.Raw)
+	}
+	return a.Body["session"].(string)
+}
+
+// waitParks waits, within a bound, until n requests have begun to wait.
+func (r *rig) waitParks(t *testing.T, n int64) {
+	t.Helper()
+	for deadline := time.Now().Add(5 * time.Second); r.parks.Load() < n; {
+		if time.Now().After(deadline) {
+			t.Fatalf("%d requests waited, not %d", r.parks.Load(), n)
+		}
+		time.Sleep(time.Millisecond) // sleep-ok: polls for a request's wait, bounded
+	}
+}
+
+// noAnswer fails if done answers within the time an answer the role owes
+// no step would take to come.
+func noAnswer(t *testing.T, done <-chan backendstest.Answer, what string) {
+	t.Helper()
+	select {
+	case a := <-done:
+		t.Fatalf("%s answered %s", what, a.Raw)
+	case <-time.After(200 * time.Millisecond): // sleep-ok: every bound runs on the scripted clock, so an answer due to no step comes at once
+	}
+}
+
+func answerWithin(t *testing.T, done <-chan backendstest.Answer, what string) backendstest.Answer {
+	t.Helper()
+	select {
+	case a := <-done:
+		return a
+	case <-time.After(5 * time.Second):
+		t.Fatalf("%s was not answered", what)
+	}
+	return backendstest.Answer{}
+}
+
+// ————— a keeper that holds what a test says —————
+
+type holdingKeeper struct {
+	Keeper
+	kind             string // the ask held: drop, release, home_list or packs_hold
+	entered, proceed chan struct{}
+}
+
+func holding(r *rig, kind string) *holdingKeeper {
+	k := &holdingKeeper{Keeper: r.keeper, kind: kind, entered: make(chan struct{}), proceed: make(chan struct{})}
+	r.svc.t.keeper = k
+	return k
+}
+
+func (k *holdingKeeper) hold() { close(k.entered); <-k.proceed }
+
+func (k *holdingKeeper) Drop(id string) {
+	if k.kind == "drop" {
+		k.hold()
+	}
+	k.Keeper.Drop(id)
+}
+
+func (k *holdingKeeper) Spawn(req protocol.Request) (Spawn, error) {
+	sp, err := k.Keeper.Spawn(req)
+	if err != nil || k.kind != "release" {
+		return sp, err
+	}
+	return &holdingSpawn{Spawn: sp, k: k}, nil
+}
+
+func (k *holdingKeeper) Ask(ctx context.Context, req protocol.Request) (any, error) {
+	if k.kind == "packs_hold" && req.Type == protocol.TypePacksHold {
+		close(k.entered)
+		select {
+		case <-k.proceed:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	reply, err := k.Keeper.Ask(ctx, req)
+	if k.kind == "home_list" && req.Type == protocol.TypeHomeList {
+		k.hold() // answered, the answer held on its way back
+	}
+	return reply, err
+}
+
+type holdingSpawn struct {
+	Spawn
+	k *holdingKeeper
+}
+
+func (s *holdingSpawn) Release(graceMs int64) { s.k.hold(); s.Spawn.Release(graceMs) }
+
+// waitHeld waits, within a bound, until an ask of kind is held.
+func (k *scriptKeeper) waitHeld(t *testing.T, kind string) {
+	t.Helper()
+	for deadline := time.Now().Add(5 * time.Second); ; {
+		k.mu.Lock()
+		n := len(k.held[kind])
+		k.mu.Unlock()
+		if n > 0 {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("no %s ask was held", kind)
+		}
+		time.Sleep(time.Millisecond) // sleep-ok: polls for the role's held ask, bounded
+	}
+}
+
+// ————— the tests —————
+
+// A session ended once its place is made, before its spawn, holds its
+// place until the keeper's drop of it is done: a close of its lifetime
+// answers closed only then.
+func TestASessionEndedBeforeItsSpawnHoldsItsPlaceUntilItsDropIsDone(t *testing.T) {
+	r := newOwnerRig(t, given{Keeper: keeperGiven{"home_measure": json.RawMessage(`["held"]`)}})
+	o := r.c.Owner("ath_a", "mcp_a", 1)
+	r.sync(t, o, 600_000, program("kept", map[string]any{"home_max_bytes": 1 << 20}))
+	k := holding(r.rig, "drop")
+	defer close(k.proceed)
+	life := map[string]any{"program": "fetch", "home_id": "vlt_one", "key": "k", "mode": "run", "lifetime": r.c.Lifetime(1)}
+	r.async(func() backendstest.Answer { return r.openOf(t, o, 1, map[string]any{"home_id": "vlt_one"}) })
+	r.keeper.waitHeld(t, "home_measure")
+	r.waitParks(t, 1)
+	closed := r.async(func() backendstest.Answer { return r.c.Close(t, o, life) })
+	r.waitParks(t, 2)
+	r.keeper.answerHeld("home_measure", "unavailable")
+	<-k.entered
+	noAnswer(t, closed, "the close, while the place's drop was not done,")
+	k.proceed <- struct{}{}
+	if a := answerWithin(t, closed, "the close"); a.Status != 200 || r.keeper.saw()["places"] != 0 {
+		t.Fatalf("the close answered %s with %v places held", a.Raw, r.keeper.saw()["places"])
+	}
+}
+
+// A close of a lifetime whose place is still asked for withdraws the ask:
+// it answers closed with no place of it held, the keeper's answer to the
+// ask reaching no one.
+func TestACloseWhileItsPlaceIsAskedWithdrawsTheAsk(t *testing.T) {
+	r := newOwnerRig(t, given{Keeper: keeperGiven{"places": json.RawMessage(`["held"]`)}})
+	o := r.c.Owner("ath_a", "mcp_a", 1)
+	r.sync(t, o, 600_000, program("scratch", nil))
+	r.async(func() backendstest.Answer { return r.openOf(t, o, 1, nil) })
+	r.keeper.waitHeld(t, "places")
+	r.waitParks(t, 1)
+	closed := r.async(func() backendstest.Answer {
+		return r.c.Close(t, o, map[string]any{"program": "fetch", "key": "k", "mode": "run", "lifetime": r.c.Lifetime(1)})
+	})
+	select {
+	case a := <-closed:
+		if a.Status != 200 || r.keeper.saw()["places"] != 0 {
+			t.Fatalf("the close answered %s with %v places held", a.Raw, r.keeper.saw()["places"])
+		}
+	case <-time.After(5 * time.Second):
+		r.keeper.answerHeld("places", "placed")
+		t.Fatalf("the close waited for the place's ask: %s", (<-closed).Raw)
+	}
+}
+
+// Sessions opened and released, version after version, leave no more
+// behind than the routed version holds: a lifetime's record goes with its
+// retired version, and a retried open of that version is refused at the
+// listener, starting nothing.
+func TestTheSessionsKeptDoNotGrowWithSessionsOpenedAndReleased(t *testing.T) {
+	r := newOwnerRig(t, given{})
+	const versions = 100
+	for e := uint64(1); e <= versions; e++ {
+		o := r.c.Owner("ath_a", "mcp_a", e)
+		r.sync(t, o, 600_000, program("scratch", nil))
+		id := r.open(t, o, int(e), nil)
+		r.process(t, "write", process{Session: id, Stderr: json.RawMessage(`"` + strings.Repeat("e", 4096) + `"`)})
+		r.process(t, "end", process{Session: id, Released: true})
+	}
+	r.c.Sync(t, r.c.Owner("ath_a", "mcp_a", versions+1), 60_000, 600_000, program("scratch", nil),
+		map[string]map[string]string{"fetch": {"API_TOKEN": canary}})
+	tab := r.svc.t
+	tab.mu.Lock()
+	lifetimes, owners, live := len(tab.lifetimes), len(tab.owners), len(tab.live)
+	tab.mu.Unlock()
+	b := r.svc.bufs
+	b.mu.Lock()
+	outs, total := len(b.outs), b.total
+	b.mu.Unlock()
+	if lifetimes != 0 || owners != 1 || live != 0 || outs != 0 || total != 0 {
+		t.Fatalf("after %d versions each of one session: %d lifetimes, %d owners, %d live, %d outputs holding %d bytes",
+			versions, lifetimes, owners, live, outs, total)
+	}
+	spawns := r.keeper.saw()["spawns"]
+	if a := r.openOf(t, r.c.Owner("ath_a", "mcp_a", 1), 1, nil); a.Code() != "stale_epoch" || r.keeper.saw()["spawns"] != spawns {
+		t.Fatalf("a retried open of a retired version answered %s", a.Raw)
+	}
+}
+
+// A removal answers at its bound while a release it asked is still being
+// written to the keeper.
+func TestARemovalAnswersAtItsBoundWhileItsReleasesAreWritten(t *testing.T) {
+	r := newOwnerRig(t, given{})
+	o := r.c.Owner("ath_a", "mcp_a", 1)
+	r.sync(t, o, 600_000, program("scratch", nil))
+	k := holding(r.rig, "release")
+	defer close(k.proceed)
+	r.open(t, o, 1, nil)
+	done := r.async(func() backendstest.Answer { return r.c.Control(t, "remove_disk", map[string]any{"athanor": o.Athanor}) })
+	<-k.entered
+	r.clock.Advance(ms(lb.RemoveDiskWaitMs))
+	if a := answerWithin(t, done, "the removal"); a.Code() != "unavailable" {
+		t.Fatalf("the removal at its bound answered %s", a.Raw)
+	}
+}
+
+// A close answers at its bound from its arrival while the release it asked
+// is still being written to the keeper.
+func TestACloseAnswersAtItsBoundWhileItsReleaseIsWritten(t *testing.T) {
+	r := newOwnerRig(t, given{})
+	o := r.c.Owner("ath_a", "mcp_a", 1)
+	r.sync(t, o, 600_000, program("scratch", nil))
+	k := holding(r.rig, "release")
+	defer close(k.proceed)
+	r.open(t, o, 1, nil)
+	done := r.async(func() backendstest.Answer {
+		return r.c.Close(t, o, map[string]any{"program": "fetch", "key": "k", "mode": "run", "lifetime": r.c.Lifetime(1)})
+	})
+	<-k.entered
+	r.clock.Advance(ms(lb.CloseWaitMs))
+	if a := answerWithin(t, done, "the close"); a.Code() != "unavailable" {
+		t.Fatalf("the close at its bound answered %s", a.Raw)
+	}
+}
+
+// The sweep ends only sessions that ran when it asked for the keeper's
+// list: a home made after the list was taken keeps its session.
+func TestTheSweepEndsOnlySessionsThatRanWhenItAskedForTheList(t *testing.T) {
+	r := newOwnerRig(t, given{})
+	o := r.c.Owner("ath_a", "mcp_a", 1)
+	r.sync(t, o, 600_000, program("kept", nil))
+	r.open(t, o, 1, map[string]any{"home_id": "vlt_one"})
+	k := holding(r.rig, "home_list")
+	swept := make(chan struct{})
+	go func() { r.svc.t.sweep(); close(swept) }()
+	<-k.entered
+	second := r.open(t, o, 2, map[string]any{"home_id": "vlt_two", "key": "k2"})
+	close(k.proceed)
+	<-swept
+	tab := r.svc.t
+	tab.mu.Lock()
+	defer tab.mu.Unlock()
+	for _, s := range tab.owners[route{o.Athanor, o.Server}].sessions {
+		if s.id == second && s.cause != causeNone {
+			t.Fatalf("the session of a home made after the list was asked was ended (cause %d)", s.cause)
+		}
+	}
+}
+
+// A session's place is asked for under the athanor's ceiling as the table
+// held it: a sync at the same version, applied while the place is asked,
+// is no race. The test learns that the place is asked by time alone, since
+// learning it through a lock would order the two for the race detector.
+func TestAPlaceIsAskedUnderTheCeilingTheTableHeld(t *testing.T) {
+	r := newOwnerRig(t, given{Keeper: keeperGiven{"places": json.RawMessage(`["held"]`)}})
+	o := r.c.Owner("ath_a", "mcp_a", 1)
+	r.sync(t, o, 600_000, program("scratch", nil))
+	opened := r.async(func() backendstest.Answer { return r.openOf(t, o, 1, nil) })
+	time.Sleep(100 * time.Millisecond) // sleep-ok: the place is asked by then; a lock here would hide the race this test is for
+	r.sync(t, o, 600_000, program("scratch", nil))
+	r.keeper.answerHeld("places", "placed")
+	if a := answerWithin(t, opened, "the open"); a.Status != 200 {
+		t.Fatalf("open: %s", a.Raw)
+	}
+}
+
+// A retired owner leaves nothing behind once its sessions are released:
+// its sessions' output leaves the unread count, its lifetimes keep only
+// that they are over, and nothing the role holds keeps the owner, its
+// environment or its secrets.
+func TestARetiredOwnerLeavesNothingOnceItsSessionsAreReleased(t *testing.T) {
+	r := newOwnerRig(t, given{})
+	o := r.c.Owner("ath_a", "mcp_a", 1)
+	r.sync(t, o, 600_000, program("scratch", nil))
+	id := r.open(t, o, 1, nil)
+	running := r.open(t, o, 2, map[string]any{"key": "k2"})
+	r.process(t, "write", process{Session: id, Stdout: json.RawMessage(`"one line ` + canary + `\n"`)})
+	r.process(t, "end", process{Session: id, Exited: &struct {
+		Code   *int    `json:"code"`
+		Signal *string `json:"signal"`
+		Memory *string `json:"memory"`
+	}{Code: ptr(0)}, Released: true})
+	tab := r.svc.t
+	tab.mu.Lock()
+	own := tab.owners[route{o.Athanor, o.Server}]
+	gone, out := weak.Make(own), weak.Make(own.sessions[0].out)
+	own = nil
+	tab.mu.Unlock()
+	if a := r.c.Control(t, "release", map[string]any{"owners": []map[string]any{{"athanor": o.Athanor, "server": o.Server, "e": 1}}}); a.Status != 200 {
+		t.Fatal(a.Raw)
+	}
+	r.process(t, "end", process{Session: running, Released: true})
+	r.clock.Advance(0) // lets go of the stopped timers the scripted clock still lists
+	b := r.svc.bufs
+	b.mu.Lock()
+	outs, total := len(b.outs), b.total
+	b.mu.Unlock()
+	if outs != 0 || total != 0 {
+		t.Errorf("the unread count still holds %d outputs, %d bytes", outs, total)
+	}
+	tab.mu.Lock()
+	for _, lt := range tab.lifetimes {
+		if lt.s != nil || !lt.over {
+			t.Errorf("a lifetime of the retired owner holds its session (over %v)", lt.over)
+		}
+	}
+	tab.mu.Unlock()
+	for i := 0; i < 10 && (gone.Value() != nil || out.Value() != nil); i++ {
+		runtime.GC()
+	}
+	if gone.Value() != nil || out.Value() != nil {
+		t.Errorf("the role still holds the retired owner (%v) or its session's output and secrets (%v)", gone.Value() != nil, out.Value() != nil)
+	}
+}
+
+// A session's id is minted with the table's lock let go.
+func TestASessionsIDIsMintedOutsideTheTablesLock(t *testing.T) {
+	r := newOwnerRig(t, given{})
+	o := r.c.Owner("ath_a", "mcp_a", 1)
+	r.sync(t, o, 600_000, program("scratch", nil))
+	tab := r.svc.t
+	mint := tab.mintID
+	locked := make(chan bool, 1)
+	tab.mintID = func() string {
+		if tab.mu.TryLock() {
+			tab.mu.Unlock()
+			locked <- false
+		} else {
+			locked <- true
+		}
+		return mint()
+	}
+	r.open(t, o, 1, nil)
+	if <-locked {
+		t.Error("a session's id was minted under the table's lock")
+	}
+}
+
+// A packs request whose caller has left stops waiting for the keeper.
+func TestAPacksRequestWhoseCallerLeftStopsWaiting(t *testing.T) {
+	r := newOwnerRig(t, given{})
+	o := r.c.Owner("ath_a", "mcp_a", 1)
+	r.sync(t, o, 600_000, program("scratch", map[string]any{"packs": true}))
+	k := holding(r.rig, "packs_hold")
+	defer close(k.proceed)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		r.svc.t.packs(ctx, lb.Invoke{Owner: o}, &lb.PacksHold{Program: "fetch", Mode: "run", Key: "k",
+			Lifetime: r.c.Lifetime(1), Digest: "sha256:" + strings.Repeat("a", 64)})
+	}()
+	<-k.entered
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the packs request waited on for the keeper after its caller left")
+	}
+}
+
+// A home's change names an id this boot has not made or found for its
+// athanor: the keeper is asked to make it for that athanor first, which
+// it refuses for a home another athanor's disk holds.
+func TestAHomeChangeOfAnIDNotHeldThisBootMakesItForItsAthanorFirst(t *testing.T) {
+	r := newOwnerRig(t, given{})
+	if a := r.c.Control(t, "home", map[string]any{"op": "reset", "athanor": "ath_a", "home_id": "vlt_one"}); a.Status != 200 {
+		t.Fatalf("reset: %s", a.Raw)
+	}
+	r.keeper.mu.Lock()
+	asks := strings.Join(r.keeper.homeAsks, ", ")
+	r.keeper.mu.Unlock()
+	if want := "home_make vlt_one ath_a, home_reset vlt_one"; asks != want {
+		t.Fatalf("the keeper was asked %q, not %q", asks, want)
+	}
+}
+
+// An open naming a kept home another athanor holds this boot is refused,
+// asking the keeper nothing and touching nothing of the other athanor's.
+func TestAnOpenOfAHomeAnotherAthanorHoldsTouchesNothingOfIt(t *testing.T) {
+	r := newOwnerRig(t, given{})
+	a, b := r.c.Owner("ath_a", "mcp_a", 1), r.c.Owner("ath_b", "mcp_b", 1)
+	capped := program("kept", map[string]any{"home_max_bytes": 1 << 20})
+	r.sync(t, a, 600_000, capped)
+	r.sync(t, b, 600_000, capped)
+	held := r.open(t, a, 1, map[string]any{"home_id": "vlt_one"})
+	r.keeper.mu.Lock()
+	asked := len(r.keeper.homeAsks)
+	r.keeper.mu.Unlock()
+	if got := r.openOf(t, b, 2, map[string]any{"home_id": "vlt_one"}); got.Status == 200 {
+		t.Fatalf("an open of another athanor's home answered %s", got.Raw)
+	}
+	r.keeper.mu.Lock()
+	after := append([]string{}, r.keeper.homeAsks[asked:]...)
+	r.keeper.mu.Unlock()
+	saw := r.keeper.saw()
+	if len(after) != 0 || saw["places"] != 1 || saw["releases"] != 0 {
+		t.Fatalf("the keeper was asked %+v, holds %v places, and was asked %v releases", after, saw["places"], saw["releases"])
+	}
+	if got := r.c.Session(t, a, "send", map[string]any{"session": held, "lines": []string{"x"}}); got.Body["status"] != "running" {
+		t.Fatalf("the home's own session answered %s", got.Raw)
+	}
+}

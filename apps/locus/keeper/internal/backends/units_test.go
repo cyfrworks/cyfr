@@ -37,7 +37,7 @@ func TestTheNoncesFallAfterTheWindow(t *testing.T) {
 		for i := 0; i < 100; i++ {
 			inv := lb.Invoke{Owner: lb.Owner{Athanor: "ath_a", Server: "mcp_a", Generation: 1, Epoch: v},
 				Nonce: "n" + strconv.Itoa(i), Ts: uint64(now)}
-			if code := n.record(inv, now); code != "" {
+			if code := claim(n, inv, now); code != "" {
 				t.Fatalf("nonce %d of version %d: %s", i, v, code)
 			}
 		}
@@ -46,22 +46,25 @@ func TestTheNoncesFallAfterTheWindow(t *testing.T) {
 		t.Fatalf("%d nonces live, want 300", got)
 	}
 	last := lb.Invoke{Owner: lb.Owner{Athanor: "ath_a", Server: "mcp_a", Generation: 1, Epoch: 1}, Nonce: "n0", Ts: uint64(now)}
-	if code := n.check(last, now+lb.NonceWindowMs); code != "replay" {
+	if code := claim(n, last, now+lb.NonceWindowMs); code != "replay" {
 		t.Fatalf("at the window's last millisecond a nonce is %q, want replay", code)
 	}
-	if code := n.check(last, now+lb.NonceWindowMs+1); code != "" {
+	if got := n.size(); got != 300 {
+		t.Fatalf("%d nonces live at the window's last millisecond, want 300", got)
+	}
+	if code := claim(n, last, now+lb.NonceWindowMs+1); code != "" {
 		t.Fatalf("past the window a nonce is %q", code)
 	}
-	if got := n.size(); got != 0 {
-		t.Fatalf("%d nonces live past the window, want none", got)
+	if got := n.size(); got != 1 {
+		t.Fatalf("%d nonces live past the window, want only the one just claimed", got)
 	}
 	full := lb.Owner{Athanor: "ath_a", Server: "mcp_b", Generation: 1, Epoch: 1}
 	for i := 0; i < lb.MaxNonces; i++ {
-		if code := n.record(lb.Invoke{Owner: full, Nonce: "f" + strconv.Itoa(i), Ts: uint64(now)}, now); code != "" {
+		if code := claim(n, lb.Invoke{Owner: full, Nonce: "f" + strconv.Itoa(i), Ts: uint64(now)}, now); code != "" {
 			t.Fatalf("nonce %d: %s", i, code)
 		}
 	}
-	if code := n.check(lb.Invoke{Owner: full, Nonce: "one more", Ts: uint64(now)}, now); code != "nonce_cache_full" {
+	if code := claim(n, lb.Invoke{Owner: full, Nonce: "one more", Ts: uint64(now)}, now); code != "nonce_cache_full" {
 		t.Fatalf("a version at its bound answers %q", code)
 	}
 }

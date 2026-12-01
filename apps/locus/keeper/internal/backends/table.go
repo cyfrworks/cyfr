@@ -12,14 +12,19 @@ package backends
 //  2. Nothing waits and nothing does I/O while the lock is held: a method
 //     decides under it and gathers what follows (a release, a drop, a
 //     keeper ask) in a later, run once it is let go.
-//  3. Every keeper ask runs on a goroutine of its own (a job), on the
-//     role's context, and its result comes back under the lock; a waiter
-//     waits on a channel the table closes, with its own bound on the role's
-//     clock and its request's context.
+//  3. Every keeper ask runs on a goroutine of its own (a job, a session's
+//     own, or a release's), on the role's context, a session's place on
+//     the session's, which its ending ends, and its result comes back under
+//     the lock; a waiter waits on a channel the table closes, with its own
+//     bound on the role's clock and its request's context.
 //
 // Every method of the table defers fatal first: a fault under its lock may
 // leave the owners' state, which is authority, half changed, so the role
 // ends and the keeper starts it again with a new boot.
+//
+// The locks are taken in one order: the nonces' (which judges an owner's
+// standing under it), the table's, then the buffers'. None is taken while
+// a later one is held.
 
 import (
 	"context"
@@ -65,9 +70,10 @@ type owner struct {
 	ceiling  uint64
 	lapsed   bool
 	retired  bool
-	sessions []*session // oldest first, at most lb.MaxSessions
+	sessions []*session // oldest first, at most lb.MaxSessions; a retired owner's until each is released
 	progs    map[string]*programState
 	crashes  map[gateKey]*crashRecord
+	lives    map[lifeKey]struct{} // the lifetimes recorded of this version
 }
 
 // programState is what a status reports of one program of an owner.
@@ -84,8 +90,19 @@ type crashRecord struct {
 	failed bool
 }
 
-// lifetime is one lifetime of this boot: the session that runs or ran it,
-// none for a lifetime closed before its open came, and whether it is over.
+// lifetime is one lifetime of this boot: the session that runs it, until
+// that session holds nothing more, and whether it is over. Once over and
+// its session gone, the record is the lifetime's identity alone (its
+// lifeKey), so an open of it retried however late starts nothing.
+//
+// What bounds the records: each belongs to the owner version that signs
+// for it (owner.lives), and they go together once that version is retired
+// and its last session released. A retried open of a retired version is
+// refused at the listener (stale_epoch or unknown_owner, before its body)
+// and again by the table's owner check before any lifetime is looked up,
+// and a close of one records nothing (close), so no record of a retired
+// version is wanted. The records of the boot are those of its routed
+// versions and of the retired ones still draining.
 type lifetime struct {
 	s    *session
 	over bool
@@ -125,9 +142,9 @@ type table struct {
 	mintID  func() string
 	running sync.WaitGroup
 	// parked, nil but in the tests, is told each time a request begins to
-	// wait, everything it did before its wait applied: the sequence
-	// harness sends a request's next step only then.
-	parked func()
+	// wait, everything it did before its wait applied, with the request's
+	// context: the sequence harness sends a request's next step only then.
+	parked func(ctx context.Context)
 
 	mark      *version // the control messages' (g, seq) applied last
 	owners    map[route]*owner
@@ -152,10 +169,10 @@ func newTable(ctx context.Context, o Options, bufs *buffers) *table {
 
 // ————— the listener's checks —————
 
-// park is a request beginning to wait.
-func (t *table) park() {
+// park is the request of ctx beginning to wait.
+func (t *table) park(ctx context.Context) {
 	if t.parked != nil {
-		t.parked()
+		t.parked(ctx)
 	}
 }
 
@@ -291,7 +308,16 @@ func (t *table) syncLocked(h lb.Control, m *lb.Sync, fx *later) answer {
 		case v == own.v && own.lapsed:
 			return refuse("lapsed")
 		case v == own.v:
-			own.idle, own.ceiling = wireMs(m.IdleMs), m.AthanorMemoryBytes
+			own.ceiling = m.AthanorMemoryBytes
+			if idle := wireMs(m.IdleMs); idle != own.idle {
+				own.idle = idle
+				for _, s := range own.sessions {
+					if s.idle != nil && s.stage == stageRunning && s.cause == causeNone {
+						s.idle.Stop()
+						t.armIdleLocked(s, max(s.lastUse.Add(idle).Sub(now), 0))
+					}
+				}
+			}
 			t.leaseLocked(own, now.Add(wireMs(m.LeaseMs)))
 			return t.syncAnswerLocked(own)
 		}
@@ -308,7 +334,8 @@ func (t *table) syncLocked(h lb.Control, m *lb.Sync, fx *later) answer {
 		t.retireLocked(own, fx)
 	}
 	own = &owner{route: r, v: v, programs: m.Programs, env: env, secrets: lb.Secrets(env), idle: wireMs(m.IdleMs),
-		ceiling: m.AthanorMemoryBytes, progs: map[string]*programState{}, crashes: map[gateKey]*crashRecord{}}
+		ceiling: m.AthanorMemoryBytes, progs: map[string]*programState{}, crashes: map[gateKey]*crashRecord{},
+		lives: map[lifeKey]struct{}{}}
 	for _, p := range m.Programs {
 		own.progs[p.Name] = &programState{homes: map[string]bool{}}
 	}
@@ -377,7 +404,8 @@ func (t *table) lapseIfPassedLocked(own *owner, fx *later) {
 }
 
 // retireLocked takes own out of routing at once; its sessions end with
-// the stop grace.
+// the stop grace, and each leaves the table and the unread count once it
+// holds nothing (forgetLocked), those that hold nothing already now.
 func (t *table) retireLocked(own *owner, fx *later) {
 	if t.owners[own.route] == own {
 		delete(t.owners, own.route)
@@ -386,9 +414,36 @@ func (t *table) retireLocked(own *owner, fx *later) {
 	if own.lease != nil {
 		own.lease.Stop()
 	}
-	for _, s := range own.sessions {
-		t.endLocked(s, causeOwner, lb.StopGraceMs, fx)
+	for _, s := range slices.Clone(own.sessions) {
+		if s.stage == stageReleased || s.stage == stageRefused {
+			t.forgetLocked(s)
+		} else {
+			t.endLocked(s, causeOwner, lb.StopGraceMs, fx)
+		}
 	}
+	t.drainedLocked(own)
+}
+
+// forgetLocked takes s, which holds nothing, out of its owner's sessions
+// and its output out of the unread count: no message reaches it again.
+func (t *table) forgetLocked(s *session) {
+	own := s.owner
+	if i := slices.Index(own.sessions, s); i >= 0 {
+		own.sessions = slices.Delete(own.sessions, i, i+1)
+	}
+	t.bufs.forget(s.out)
+}
+
+// drainedLocked lets go of a retired owner's lifetime records once its
+// last session is gone: nothing of it is reachable then.
+func (t *table) drainedLocked(own *owner) {
+	if !own.retired || len(own.sessions) > 0 {
+		return
+	}
+	for lk := range own.lives {
+		delete(t.lifetimes, lk)
+	}
+	own.lives = nil
 }
 
 func (t *table) renewLocked(h lb.Control, m *lb.Renew, fx *later) answer {
@@ -514,7 +569,7 @@ func (t *table) programReportLocked(own *owner, p lb.Program) lb.ProgramReport {
 		var measured uint64
 		any := false
 		for id := range ps.homes {
-			if h := t.homes[id]; h != nil {
+			if h := t.homes[id]; h != nil && h.athanor == own.athanor {
 				if h.measure != nil {
 					measured += *h.measure
 					any = true
@@ -534,20 +589,35 @@ func (t *table) programReportLocked(own *owner, p lb.Program) lb.ProgramReport {
 // ————— a session's end, by the service —————
 
 // endLocked ends s for c, its process released with grace once the lock
-// is let go; a session not yet spawned is refused at its next step. The
-// first cause stands.
+// is let go; a session not yet spawned is refused at its next step, its
+// ask for a place withdrawn. The first cause stands.
 func (t *table) endLocked(s *session, c cause, grace int64, fx *later) {
 	if s.cause != causeNone || s.stage >= stageEnded {
 		return
 	}
 	s.cause, s.grace = c, grace
 	close(s.stopped)
+	s.cancel()
 	if s.idle != nil {
 		s.idle.Stop()
 	}
 	if sp := s.spawn; sp != nil {
-		fx.add(func() { sp.Release(grace) })
+		t.releaseLater(sp, grace, fx)
 	}
+}
+
+// releaseLater asks sp's release with grace once the lock is let go, on a
+// goroutine of its own, as every keeper ask is: a write to the keeper may
+// wait out the channel's write bound, and no request's answer waits on it.
+// Only the keeper's released frees what the session held.
+func (t *table) releaseLater(sp Spawn, grace int64, fx *later) {
+	fx.add(func() {
+		t.running.Add(1)
+		go func() {
+			defer t.running.Done()
+			sp.Release(grace)
+		}()
+	})
 }
 
 // end is endLocked for a session's own goroutine: its relay lost or not

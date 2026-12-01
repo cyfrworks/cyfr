@@ -6,6 +6,7 @@ package backends
 import (
 	"context"
 	"net/http"
+	"time"
 
 	"github.com/cyfr/locus/keeper/internal/count"
 	"github.com/cyfr/locus/keeper/internal/listener"
@@ -191,7 +192,7 @@ func (s *Service) control(w http.ResponseWriter, r *http.Request) {
 	}
 	a, wait := s.t.control(h, m)
 	if wait != nil {
-		s.t.park()
+		s.t.park(r.Context())
 		select {
 		case a = <-wait:
 		case <-r.Context().Done():
@@ -199,64 +200,80 @@ func (s *Service) control(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if a.code == "" && m.Type() == "status" {
-		grant, ok := s.count.Ask(r.Context(), int64(len(a.body)))
-		if !ok {
+		grant, ok := s.room(r.Context(), int64(len(a.body)), ms(lb.CloseWaitMs))
+		switch {
+		case ok:
+			defer grant.Return()
+		case r.Context().Err() != nil:
 			return
+		default:
+			a = refuse("unavailable")
 		}
-		defer grant.Return()
 	}
 	s.write(w, a)
 }
 
+// room is the answering count's grant of cost within wait on the role's
+// clock, or false where none came by its end or the request's.
+func (s *Service) room(ctx context.Context, cost int64, wait time.Duration) (*count.Grant, bool) {
+	askCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	stop := s.o.Clock.AfterFunc(wait, cancel)
+	defer stop.Stop()
+	s.t.park(ctx)
+	return s.count.Ask(askCtx, cost)
+}
+
 // ————— sessions and closes —————
 
-// invoke verifies a session message's or a close's header and its body:
-// the header under its owner version's key, the service's boot, the
-// owner's standing (for a session message), its nonce before the body and
-// again once the body proves the one hashed, recorded then. false where it
-// was refused.
+// invoke verifies a session message's or a close's header and its body.
+// Before the body, at one instant (nonces.admit): the header under its
+// owner version's key and within its window, the service's boot, the
+// owner's standing (for a session message), and its nonce, claimed. Then
+// the body, its hash and the owner's standing again; a refusal there
+// withdraws the claim, so the nonce is recorded once the body proves the
+// one hashed. false where it was refused.
 func (s *Service) invoke(w http.ResponseWriter, r *http.Request, max int, standing bool) (lb.Invoke, []byte, bool) {
 	header, ok := listener.AuthHeader(r)
 	if !ok || s.o.Keys.Zero() {
 		s.before(w, "unauthorized")
 		return lb.Invoke{}, nil, false
 	}
-	inv, hash, reason := s.o.Keys.VerifyInvoke(header, s.now())
-	if reason != "" {
-		s.before(w, "unauthorized")
-		return lb.Invoke{}, nil, false
-	}
-	if inv.Boot != s.o.Boot {
-		s.before(w, "stale_boot")
-		return lb.Invoke{}, nil, false
-	}
-	if standing {
-		if code := s.t.ownerCode(inv.Owner); code != "" {
-			s.before(w, code)
-			return lb.Invoke{}, nil, false
+	var hash string
+	inv, claim, code := s.nonces.admit(s.now, func(now int64) (lb.Invoke, string) {
+		inv, h, reason := s.o.Keys.VerifyInvoke(header, now)
+		switch {
+		case reason != "":
+			return inv, "unauthorized"
+		case inv.Boot != s.o.Boot:
+			return inv, "stale_boot"
 		}
-	}
-	if code := s.nonces.check(inv, s.now()); code != "" {
+		hash = h
+		if standing {
+			return inv, s.t.ownerCode(inv.Owner)
+		}
+		return inv, ""
+	})
+	if code != "" {
 		s.before(w, code)
 		return lb.Invoke{}, nil, false
 	}
 	body, ok := s.body(w, r, max)
 	if !ok {
+		s.nonces.withdraw(claim)
 		return lb.Invoke{}, nil, false
 	}
 	if !lb.VerifyBody(hash, body) {
+		s.nonces.withdraw(claim)
 		s.write(w, refuse("unauthorized"))
 		return lb.Invoke{}, nil, false
 	}
 	if standing {
 		if code := s.t.ownerCode(inv.Owner); code != "" {
+			s.nonces.withdraw(claim)
 			s.write(w, refuse(code))
 			return lb.Invoke{}, nil, false
 		}
-	}
-	if code := s.nonces.record(inv, s.now()); code != "" {
-		s.write(w, refuse(code))
-		return lb.Invoke{}, nil, false
 	}
 	return inv, body, true
 }
@@ -342,8 +359,8 @@ func (s *Service) reached(inv lb.Invoke, owner lb.OwnerRef, e uint64, id, mode s
 // read answers a recv or an output: the entries past past once there is
 // one or the process ended, waiting up to maxWait, then the answering
 // count's grant for their cost within the same wait; with no grant by its
-// end, no entries and the rest as it stands. The grant is held until the
-// answer is written.
+// end, no entries and the session as it stands then (dropped, running and
+// its end read again). The grant is held until the answer is written.
 func (s *Service) read(ctx context.Context, ss *session, past, maxWait uint64, terminal bool) (answer, *count.Grant) {
 	clock := s.o.Clock
 	end := clock.Now().Add(wireMs(maxWait))
@@ -357,7 +374,7 @@ func (s *Service) read(ctx context.Context, ss *session, past, maxWait uint64, t
 		if ready {
 			break
 		}
-		s.t.park()
+		s.t.park(ctx)
 		select {
 		case <-wake:
 			continue
@@ -369,17 +386,13 @@ func (s *Service) read(ctx context.Context, ss *session, past, maxWait uint64, t
 	}
 	var grant *count.Grant
 	if rd.cost > 0 {
-		askCtx, cancel := context.WithCancel(ctx)
-		stop := clock.AfterFunc(end.Sub(clock.Now()), cancel)
-		s.t.park()
 		var granted bool
-		grant, granted = s.count.Ask(askCtx, int64(rd.cost))
-		stop.Stop()
-		cancel()
+		grant, granted = s.room(ctx, int64(rd.cost), end.Sub(clock.Now()))
 		if !granted {
 			if ctx.Err() != nil {
 				return answer{}, nil
 			}
+			rd, _, _ = s.bufs.read(ss.out, past, lb.MaxSessionBytes)
 			rd.entries = nil
 		}
 	}

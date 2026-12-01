@@ -42,6 +42,7 @@ type output struct {
 	exitCode *int
 	endedBy  string
 	wake     chan struct{}
+	gone     bool // forgotten: never charged to the count again
 }
 
 func newBuffers(bound uint64) *buffers {
@@ -63,11 +64,13 @@ func (b *buffers) open(id string, terminal bool, secrets []string) *output {
 	return o
 }
 
-// forget takes a forgotten session's output out of the count.
+// forget takes a forgotten session's output out of the count for good: a
+// read or a write that still holds it charges nothing.
 func (b *buffers) forget(o *output) {
 	b.mu.Lock()
 	b.total -= b.outs[o]
 	delete(b.outs, o)
+	o.gone = true
 	b.mu.Unlock()
 }
 
@@ -171,6 +174,9 @@ func (b *buffers) changedLocked(o *output) {
 }
 
 func (b *buffers) chargeLocked(o *output) {
+	if o.gone {
+		return
+	}
 	held := o.buf.Held()
 	b.total = b.total - b.outs[o] + held
 	b.outs[o] = held

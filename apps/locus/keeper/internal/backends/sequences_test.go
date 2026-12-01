@@ -181,13 +181,19 @@ type rig struct {
 
 	mu      sync.Mutex
 	pending map[string]*pendingRequest
-	parks   atomic.Int64 // requests that began to wait
+	byAddr  map[string]*pendingRequest // a step's request by its connection's address
+	parks   atomic.Int64               // requests that began to wait
 }
 
 type pendingRequest struct {
-	done chan struct{}
-	res  result
+	done  chan struct{}
+	res   result
+	parks atomic.Int64 // its own waits begun
 }
+
+// parkKey carries a step's request in its context, so a wait the table
+// tells is counted to the request that waits.
+type parkKey struct{}
 
 type result struct {
 	status int
@@ -204,7 +210,7 @@ func newRig(t *testing.T, v vectors, g given) *rig {
 		boot = v.boot(t)
 	}
 	r := &rig{t: t, v: v, boot: boot, clock: newTestClock(1789305250000), pending: map[string]*pendingRequest{},
-		reading: make(chan struct{}, 16)}
+		byAddr: map[string]*pendingRequest{}, reading: make(chan struct{}, 16)}
 	r.keeper = newScriptKeeper(t, g.Keeper, g.Pool, g.Room, g.StderrBytes)
 	var keys lb.Keys
 	if !g.Keyless {
@@ -233,7 +239,12 @@ func newRig(t *testing.T, v vectors, g given) *rig {
 			ids = ids[1:]
 			return id
 		}})
-	r.svc.t.parked = func() { r.parks.Add(1) }
+	r.svc.t.parked = func(ctx context.Context) {
+		r.parks.Add(1)
+		if p, ok := ctx.Value(parkKey{}).(*pendingRequest); ok {
+			p.parks.Add(1)
+		}
+	}
 	if g.AnswerRoom != nil {
 		r.setRoom(*g.AnswerRoom)
 	}
@@ -244,6 +255,12 @@ func newRig(t *testing.T, v vectors, g given) *rig {
 	r.addr = ln.Addr().String()
 	srv := listener.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		req.Body = &signalBody{ReadCloser: req.Body, reading: r.reading}
+		r.mu.Lock()
+		p := r.byAddr[req.RemoteAddr]
+		r.mu.Unlock()
+		if p != nil {
+			req = req.WithContext(context.WithValue(req.Context(), parkKey{}, p))
+		}
 		r.svc.ServeHTTP(w, req)
 	}), stdlog.New(io.Discard, "", 0))
 	go func() { _ = srv.Serve(ln) }()
@@ -336,14 +353,13 @@ func (r *rig) step(t *testing.T, i int, st step) {
 		r.pending[st.ID] = p
 		r.mu.Unlock()
 		r.setNow(st)
-		before := r.parks.Load()
 		go func() {
-			p.res = r.send(st, nil)
+			p.res = r.send(st, nil, p)
 			close(p.done)
 		}()
 		// The next step goes once this request waits, all it did applied,
 		// or once it was answered.
-		for deadline := time.Now().Add(10 * time.Second); r.parks.Load() == before; {
+		for deadline := time.Now().Add(10 * time.Second); p.parks.Load() == 0; {
 			select {
 			case <-p.done:
 				return
@@ -355,7 +371,7 @@ func (r *rig) step(t *testing.T, i int, st step) {
 		}
 	default:
 		r.setNow(st)
-		r.expect(t, where, st, r.send(st, nil))
+		r.expect(t, where, st, r.send(st, nil, nil))
 	}
 }
 
@@ -481,13 +497,24 @@ var routePaths = map[string]string{"health": lb.HealthRoute, "control": lb.Contr
 
 // send sends st on a connection of its own and reads its answer. A held
 // request (held not nil) has its head sent, then waits for held before
-// its body is.
-func (r *rig) send(st step, held <-chan struct{}) result {
+// its body is. A step's request p has the waits it begins counted to it.
+func (r *rig) send(st step, held <-chan struct{}, p *pendingRequest) result {
 	conn, err := net.Dial("tcp", r.addr)
 	if err != nil {
 		return result{err: err}
 	}
 	defer conn.Close()
+	if p != nil {
+		addr := conn.LocalAddr().String()
+		r.mu.Lock()
+		r.byAddr[addr] = p
+		r.mu.Unlock()
+		defer func() {
+			r.mu.Lock()
+			delete(r.byAddr, addr)
+			r.mu.Unlock()
+		}()
+	}
 	_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
 	method, path := "POST", routePaths[st.Route]
 	if st.Method != "" {
@@ -597,7 +624,7 @@ func (r *rig) fence(t *testing.T, c fenceCase) {
 				<-r.reading
 			}
 			heldDone = make(chan result, 1)
-			go func(m step) { heldDone <- r.send(m, release) }(m)
+			go func(m step) { heldDone <- r.send(m, release, nil) }(m)
 			select {
 			case <-r.reading:
 			case <-time.After(10 * time.Second):
@@ -605,7 +632,7 @@ func (r *rig) fence(t *testing.T, c fenceCase) {
 			}
 			continue
 		}
-		res := r.send(m, nil)
+		res := r.send(m, nil, nil)
 		if i == refused {
 			r.refusedAs(t, i, c, m, res)
 			return
@@ -653,11 +680,18 @@ func (r *rig) holdNonces(t *testing.T, steps []step, n int) {
 		}
 		for i := 0; i < n; i++ {
 			held := lb.Invoke{Owner: inv.Owner, Nonce: "held-" + strconv.Itoa(i), Ts: uint64(st.Now) + 3_600_000}
-			if code := r.svc.nonces.record(held, st.Now); code != "" {
+			if code := claim(r.svc.nonces, held, st.Now); code != "" {
 				t.Fatalf("the rig could not hold nonce %d: %s", i, code)
 			}
 		}
 		return
 	}
 	t.Fatal("no session message names the owner whose nonces are held")
+}
+
+// claim claims inv's nonce at now as an admitted request does, its header
+// taken as judged.
+func claim(n *nonces, inv lb.Invoke, now int64) string {
+	_, _, code := n.admit(func() int64 { return now }, func(int64) (lb.Invoke, string) { return inv, "" })
+	return code
 }

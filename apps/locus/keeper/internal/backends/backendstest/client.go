@@ -75,7 +75,8 @@ func (c *Client) now() int64 {
 	return time.Now().UnixMilli()
 }
 
-func (c *Client) post(t testing.TB, route, header string, body []byte) Answer {
+// Post sends body under header on route, as it was signed.
+func (c *Client) Post(t testing.TB, route, header string, body []byte) Answer {
 	t.Helper()
 	req, err := http.NewRequest(http.MethodPost, c.Base+route, bytes.NewReader(body))
 	if err != nil {
@@ -111,7 +112,7 @@ func (c *Client) Control(t testing.TB, typ string, members map[string]any) Answe
 	if err != nil {
 		t.Fatal(err)
 	}
-	return c.post(t, lb.ControlRoute, header, body)
+	return c.Post(t, lb.ControlRoute, header, body)
 }
 
 // Hello says hello and takes the service's boot.
@@ -162,6 +163,14 @@ func (c *Client) Close(t testing.TB, o lb.Owner, members map[string]any) Answer 
 
 func (c *Client) invoke(t testing.TB, route string, o lb.Owner, members map[string]any) Answer {
 	t.Helper()
+	header, body := c.Signed(t, o, members)
+	return c.Post(t, route, header, body)
+}
+
+// Signed is a session message's or a close's header and body, members
+// signed now under o's key with a nonce of its own, for Post to send.
+func (c *Client) Signed(t testing.TB, o lb.Owner, members map[string]any) (string, []byte) {
+	t.Helper()
 	members["version"], members["e"] = lb.Version, o.Epoch
 	members["owner"] = map[string]any{"athanor": o.Athanor, "server": o.Server}
 	body, err := json.Marshal(members)
@@ -178,7 +187,7 @@ func (c *Client) invoke(t testing.TB, route string, o lb.Owner, members map[stri
 	if err != nil {
 		t.Fatal(err)
 	}
-	return c.post(t, route, header, body)
+	return header, body
 }
 
 // Lifetime is the n-th lifetime of this client for the service's boot.

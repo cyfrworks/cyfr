@@ -16,32 +16,48 @@ import (
 // another nonce_cache_full. A version's nonces outlive its owner, since a
 // close asks nothing of its owner's standing.
 //
+// One instant judges a request: admit reads the clock under the nonces'
+// lock and, at that instant, judges the header (its window, its key, its
+// boot, its owner's standing), lets go of every nonce past its end and
+// looks its nonce up. So the readings of the clock that judge headers and
+// let nonces go come in the order of the lock, and no request finds a
+// nonce gone while its own header stands within the window. A header that
+// passes has its nonce claimed at once: a claim is the nonce's record, and
+// a request refused later (its body past its bound or not the one signed,
+// its owner no longer standing) withdraws its own, so of two requests
+// carrying one nonce together exactly one is answered, and a nonce is
+// spent only by a request answered.
+//
 // What bounds the whole: a nonce is kept only through its header's ts plus
 // lb.NonceWindowMs (at that last millisecond it is still replay), and a
 // header verifies only while its ts is within lb.WindowMs of the clock, so
-// every nonce is let go at most two windows after it was recorded, and at
+// every nonce is let go at most two windows after it was claimed, and at
 // most lb.MaxNonces of one version are live at once. The set is bounded
-// by time: every check lets go of each nonce past its end, oldest end
+// by time: every admission lets go of each nonce past its end, oldest end
 // first, whatever its version.
 type nonces struct {
 	mu   sync.Mutex
-	live map[lb.Owner]map[string]int64 // each version's nonces, by the instant each is kept through
+	live map[lb.Owner]map[string]*nonceRec // each version's live nonces
 	ends nonceEnds
+	n    int // live nonces, of every version
 }
 
-type nonceEnd struct {
-	owner lb.Owner
-	nonce string
-	until int64
+// nonceRec is one nonce claimed: kept through until, unless withdrawn.
+type nonceRec struct {
+	owner     lb.Owner
+	nonce     string
+	until     int64
+	withdrawn bool
 }
 
-// nonceEnds is a heap of nonces by the instant each is kept through.
-type nonceEnds []nonceEnd
+// nonceEnds is a heap of the nonces claimed, by the instant each is kept
+// through.
+type nonceEnds []*nonceRec
 
 func (h nonceEnds) Len() int           { return len(h) }
 func (h nonceEnds) Less(i, j int) bool { return h[i].until < h[j].until }
 func (h nonceEnds) Swap(i, j int)      { h[i], h[j] = h[j], h[i] }
-func (h *nonceEnds) Push(x any)        { *h = append(*h, x.(nonceEnd)) }
+func (h *nonceEnds) Push(x any)        { *h = append(*h, x.(*nonceRec)) }
 func (h *nonceEnds) Pop() any {
 	old := *h
 	x := old[len(old)-1]
@@ -49,58 +65,66 @@ func (h *nonceEnds) Pop() any {
 	return x
 }
 
-func newNonces() *nonces { return &nonces{live: map[lb.Owner]map[string]int64{}} }
+func newNonces() *nonces { return &nonces{live: map[lb.Owner]map[string]*nonceRec{}} }
 
-// check is why inv's nonce is refused at now, "" for none, recording
-// nothing.
-func (n *nonces) check(inv lb.Invoke, now int64) string {
+// admit judges a request at one instant, now() read under the lock: judge
+// answers the header's invoke and its refusal at that instant, and a
+// header it passes has its nonce looked up at the same instant, refused
+// replay or nonce_cache_full, else claimed. The claim is answered for a
+// later withdraw.
+func (n *nonces) admit(now func() int64, judge func(now int64) (lb.Invoke, string)) (lb.Invoke, *nonceRec, string) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	return n.codeLocked(inv, now)
-}
-
-// record keeps inv's nonce through its ts plus the window, or answers why
-// it is refused.
-func (n *nonces) record(inv lb.Invoke, now int64) string {
-	n.mu.Lock()
-	defer n.mu.Unlock()
-	if code := n.codeLocked(inv, now); code != "" {
-		return code
+	at := now()
+	inv, code := judge(at)
+	if code != "" {
+		return inv, nil, code
 	}
-	held := n.live[inv.Owner]
-	if held == nil {
-		held = map[string]int64{}
-		n.live[inv.Owner] = held
-	}
-	until := int64(inv.Ts) + lb.NonceWindowMs
-	held[inv.Nonce] = until
-	heap.Push(&n.ends, nonceEnd{inv.Owner, inv.Nonce, until})
-	return ""
-}
-
-func (n *nonces) codeLocked(inv lb.Invoke, now int64) string {
-	n.sweepLocked(now)
+	n.sweepLocked(at)
 	held := n.live[inv.Owner]
 	if _, seen := held[inv.Nonce]; seen {
-		return "replay"
+		return inv, nil, "replay"
 	}
 	if len(held) >= lb.MaxNonces {
-		return "nonce_cache_full"
+		return inv, nil, "nonce_cache_full"
 	}
-	return ""
+	if held == nil {
+		held = map[string]*nonceRec{}
+		n.live[inv.Owner] = held
+	}
+	rec := &nonceRec{owner: inv.Owner, nonce: inv.Nonce, until: int64(inv.Ts) + lb.NonceWindowMs}
+	held[inv.Nonce] = rec
+	heap.Push(&n.ends, rec)
+	n.n++
+	return inv, rec, ""
+}
+
+// withdraw lets go of a claim whose request was refused after it.
+func (n *nonces) withdraw(rec *nonceRec) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.forgetLocked(rec)
+}
+
+func (n *nonces) forgetLocked(rec *nonceRec) {
+	if rec.withdrawn {
+		return
+	}
+	rec.withdrawn = true
+	n.n--
+	held := n.live[rec.owner]
+	if held[rec.nonce] == rec {
+		delete(held, rec.nonce)
+		if len(held) == 0 {
+			delete(n.live, rec.owner)
+		}
+	}
 }
 
 // sweepLocked lets go of every nonce kept through an instant before now.
 func (n *nonces) sweepLocked(now int64) {
 	for len(n.ends) > 0 && n.ends[0].until < now {
-		e := heap.Pop(&n.ends).(nonceEnd)
-		held := n.live[e.owner]
-		if held[e.nonce] == e.until {
-			delete(held, e.nonce)
-			if len(held) == 0 {
-				delete(n.live, e.owner)
-			}
-		}
+		n.forgetLocked(heap.Pop(&n.ends).(*nonceRec))
 	}
 }
 
@@ -108,5 +132,5 @@ func (n *nonces) sweepLocked(now int64) {
 func (n *nonces) size() int {
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	return len(n.ends)
+	return n.n
 }
