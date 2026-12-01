@@ -21,7 +21,7 @@ defmodule Prima.Manifest.Embeds do
   A list of at most `max/0` entries, each exactly a `reference` and a
   `digest`: the reference a reagent's, with its version
   (`r:publisher.name:x.y.z`, `Prima.EntryRef`'s canonical spelling, every
-  part of it valid by `Prima.EntryRef.validate/1`), and the digest
+  part of it valid by that grammar), and the digest
   `sha256:` and 64 lowercase hexadecimal digits. No reference and no
   digest is named twice, no reference is the reagent's own, and the block
   is valid only on a reagent's manifest. It is apart from `dependencies`,
@@ -29,9 +29,11 @@ defmodule Prima.Manifest.Embeds do
   covers it (`Compendium.ReleaseDigest`).
 
   A reagent's own reference is known to the manifest alone only when it
-  declares its `publisher`, `name` and `version`; registration and the
-  build know it from the entry's folder or its publish, and hold the
-  block to it (`validate/2`).
+  declares its `publisher`, `name` and `version`. Registration knows it
+  from the entry's folder or its publish, and holds the block to it
+  through the manifest's validator (`Prima.Manifest.validate/3`'s
+  `:reference`); the build knows it from the reference it builds
+  (`validate/2`). Each applies this one rule.
 
   ## The count: who computes it, where it rests, who signs and trusts it
 
@@ -187,25 +189,44 @@ defmodule Prima.Manifest.Embeds do
 
   @reference_shape "an embeds reference is a reagent's with its version, as r:publisher.name:1.0.0"
 
-  # Why `reference` is not a reagent's pinned reference in its one
-  # spelling, or nil. Every part of it is held to the reference grammar's
-  # owner (`Prima.EntryRef`), whose reason the sentence gives.
-  defp unpinned(reference) when is_binary(reference) do
-    with {:ok, %Prima.EntryRef{kind: "r", version: version} = parsed} when is_binary(version) <-
-           Prima.EntryRef.parse(reference),
-         ^reference <- Prima.EntryRef.to_string(parsed),
-         :ok <- Prima.EntryRef.validate(reference) do
-      nil
-    else
-      {:error, reason} ->
-        "embeds pins #{Prima.Manifest.show(reference)}, which is no valid reference: #{reason}"
+  @publisher_shape "its publisher must be a personal name such as alice, or a domain such as " <>
+                     "stripe.com"
 
-      _another_entry_or_spelling ->
+  # Why `reference` is not a reagent's pinned reference in its one
+  # spelling, or nil. Every part of it is held to the reference grammar
+  # (`Prima.EntryRef`; the parser holds the kind and the version). The
+  # reference is named once, as `Prima.Manifest.show/1` names a value, and
+  # the words after it hold none of it: the grammar's reasons for text
+  # that does not parse and for a publisher can quote the reference or
+  # its labels, so they are told in fixed words, and only a name's
+  # reason, which quotes nothing, is passed on.
+  defp unpinned(reference) when is_binary(reference) do
+    case Prima.EntryRef.parse(reference) do
+      {:ok, %Prima.EntryRef{kind: "r", version: version} = parsed} when is_binary(version) ->
+        if Prima.EntryRef.to_string(parsed) == reference,
+          do: invalid_part(reference, parsed),
+          else: @reference_shape
+
+      {:ok, _another_entry_or_every_version} ->
         @reference_shape
+
+      {:error, _reason_quoting_it} ->
+        invalid(reference, @reference_shape)
     end
   end
 
   defp unpinned(_reference), do: @reference_shape
+
+  defp invalid_part(reference, %Prima.EntryRef{namespace: publisher, name: name}) do
+    case {Prima.EntryRef.validate_namespace(publisher), Prima.EntryRef.validate_name(name)} do
+      {:ok, :ok} -> nil
+      {:ok, {:error, reason}} -> invalid(reference, reason)
+      {{:error, _reason_quoting_its_labels}, _name} -> invalid(reference, @publisher_shape)
+    end
+  end
+
+  defp invalid(reference, words),
+    do: "embeds pins #{Prima.Manifest.show(reference)}, which is no valid reference: #{words}"
 
   @doc """
   The pins a manifest names, in its order. An absent block names none,

@@ -98,6 +98,53 @@ defmodule Prima.Manifest.EmbedsTest do
                "name must be lowercase alphanumeric with hyphens, cannot start/end with hyphen"
     end
 
+    # A value with a newline and a terminal escape, a 4,004 character one,
+    # the 300 character one a reviewer sent, and a publisher label longer
+    # than a label may be: the grammar's reason for each but the name's
+    # quotes the reference, or the label and the publisher.
+    test "a pin that is no valid reference is named once, printable and bounded, and the " <>
+           "words after it hold none of it" do
+      short = "probe\n\e[31mred"
+      long = String.duplicate("marker-", 572)
+      label = String.duplicate("x", 70)
+
+      no_reference =
+        "an embeds reference is a reagent's with its version, as r:publisher.name:1.0.0"
+
+      no_publisher =
+        "its publisher must be a personal name such as alice, or a domain such as stripe.com"
+
+      for {raw, words} <- [
+            {String.duplicate("x", 300), no_reference},
+            {short, no_reference},
+            {long, no_reference},
+            {"reagent:" <> short, no_reference},
+            {"r" <> long <> ":local.indicators:0.1.0", no_reference},
+            {"r:#{label}.com.indicators:0.1.0", no_publisher},
+            {"r:pro\e[31mbe.com.indicators:0.1.0", no_publisher},
+            {"r:local.#{long}:0.1.0", "name must be at most 64 characters"}
+          ] do
+        said = sentence([pin(raw, @indicators)])
+
+        assert said ==
+                 "embeds pins #{Manifest.show(raw)}, which is no valid reference: #{words}",
+               said
+
+        refute String.contains?(said, ["\n", "\e", String.slice(long, 0, 70), label]), said
+      end
+    end
+
+    test "a long misspelled pin is named by its length in the manifest's refusal" do
+      raw = String.duplicate("x", 300)
+
+      assert {:error, {:invalid_manifest, [failure]}} =
+               Manifest.validate(%{"embeds" => [pin(raw, @indicators)]}, fn _ -> true end)
+
+      words = Manifest.words(failure)
+      assert words =~ "a string of 300 characters"
+      refute String.contains?(words, String.duplicate("x", 65))
+    end
+
     test "a reagent that pins its own reference is refused, at the manifest and at its entry" do
       own = %{
         "name" => "averages",
@@ -119,10 +166,18 @@ defmodule Prima.Manifest.EmbedsTest do
                {:error, {:invalid_manifest, [elem(self_pin, 1)]}}
 
       # One that does not declare it all is refused against the entry's
-      # own, as registration and the build know it.
+      # own, as registration and the build know it: registration through
+      # the one manifest validator, given that reference.
       undeclared = Map.delete(own, "publisher")
       assert Embeds.validate(undeclared) == :ok
       assert Embeds.validate(undeclared, "r:local.averages:0.1.0") == self_pin
+
+      assert Manifest.validate(undeclared, fn _ -> true end, reference: "r:local.averages:0.1.0") ==
+               {:error, {:invalid_manifest, [elem(self_pin, 1)]}}
+
+      # The entry's reference is the one held to, whatever the manifest
+      # declares: published as alice's, local's own reference is another's.
+      assert Manifest.validate(own, fn _ -> true end, reference: "r:alice.averages:0.1.0") == :ok
 
       # Another version of the same reagent is another reagent.
       assert Embeds.validate(Map.put(own, "version", "0.2.0")) == :ok

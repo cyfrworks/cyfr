@@ -252,9 +252,8 @@ defmodule Prima.Manifest do
         reagent's (`Prima.Manifest.Asks.validate/1`);
       * a malformed `embeds` block — more than
         `Prima.Manifest.Embeds.max/0` libraries among it, or a pin of the
-        reference the manifest declares for itself — or one on a
-        manifest that is not a reagent's
-        (`Prima.Manifest.Embeds.validate/1`);
+        reagent's own reference — or one on a manifest that is not a
+        reagent's (`Prima.Manifest.Embeds.validate/2`);
       * a malformed `dependencies` block, which feeds activation-graph and
         release-digest validation;
       * a malformed `provides` block, or one naming a dependency
@@ -264,10 +263,20 @@ defmodule Prima.Manifest do
 
   A value that is not a map declares nothing and passes; decoding is
   `decode_strict/1`'s.
+
+  ## Options
+
+    * `:reference` — the entry's own pinned reference, as the caller
+      that registers or publishes it knows it, which the `embeds` block
+      is held to; without it, the reference the manifest declares by its
+      `publisher`, `name` and `version`, when it names all three
+      (`Prima.Manifest.Embeds.validate/1`).
   """
-  @spec validate(term(), Caps.storage_path_check()) :: :ok | {:error, error()}
-  def validate(manifest, storage_path_ok?)
-      when is_map(manifest) and is_function(storage_path_ok?, 1) do
+  @spec validate(term(), Caps.storage_path_check(), keyword()) :: :ok | {:error, error()}
+  def validate(manifest, storage_path_ok?, opts \\ [])
+
+  def validate(manifest, storage_path_ok?, opts)
+      when is_map(manifest) and is_function(storage_path_ok?, 1) and is_list(opts) do
     with :ok <- reject_unknown_keys(manifest),
          :ok <- one_kind(manifest),
          :ok <- Needs.validate(manifest),
@@ -277,7 +286,7 @@ defmodule Prima.Manifest do
          :ok <- validate_examples_block(manifest),
          :ok <- validate_agent_block(manifest),
          :ok <- Asks.validate(manifest),
-         :ok <- Embeds.validate(manifest),
+         :ok <- validate_embeds_block(manifest, opts),
          :ok <- validate_dependencies_block(manifest),
          :ok <- Provides.validate(manifest) do
       :ok
@@ -286,7 +295,16 @@ defmodule Prima.Manifest do
     end
   end
 
-  def validate(_manifest, storage_path_ok?) when is_function(storage_path_ok?, 1), do: :ok
+  def validate(_manifest, storage_path_ok?, opts)
+      when is_function(storage_path_ok?, 1) and is_list(opts),
+      do: :ok
+
+  defp validate_embeds_block(manifest, opts) do
+    case Keyword.fetch(opts, :reference) do
+      {:ok, reference} -> Embeds.validate(manifest, reference)
+      :error -> Embeds.validate(manifest)
+    end
+  end
 
   @doc """
   Whether a `tincture.connect` entry is a bare domain with an optional

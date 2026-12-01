@@ -169,9 +169,8 @@ defmodule Compendium.Registry do
          :ok <- validate_publish_origin(publisher, Keyword.get(opts, :origin)),
          manifest_bytes = Map.get(metadata, :manifest) || Map.get(metadata, "manifest"),
          {:ok, manifest_map} <- decode_manifest_strict(manifest_bytes),
-         :ok <- validate_manifest_grammar(manifest_map),
+         :ok <- validate_manifest_grammar(manifest_map, {"r", publisher, name, version}),
          :ok <- validate_manifest_kind(manifest_map, "r"),
-         :ok <- validate_own_pins(manifest_map, {"r", publisher, name, version}),
          {:ok, warnings} <- check_provides(ctx, manifest_map),
          {:ok, validation} <- validate_reagent(wasm_bytes, wit_files(unit_files), manifest_map),
          # Before the unit commit: a refused republish must leave no bytes
@@ -357,7 +356,7 @@ defmodule Compendium.Registry do
          # the archive's own, and the unit installs it and the row records it.
          {:ok, manifest_bytes} <- required_manifest(metadata),
          {:ok, manifest_map} <- decode_manifest_strict(manifest_bytes),
-         :ok <- validate_manifest_grammar(manifest_map),
+         :ok <- validate_manifest_grammar(manifest_map, {"t", publisher, name, version}),
          :ok <- validate_manifest_kind(manifest_map, "t"),
          {:ok, warnings} <- check_provides(ctx, manifest_map),
          {:ok, validation} <-
@@ -588,9 +587,8 @@ defmodule Compendium.Registry do
          {:ok, manifest} <- read_manifest_arca(ctx, segments),
          :ok <- validate_register_namespace(publisher),
          :ok <- validate_manifest_identity(manifest, publisher, name, version),
-         :ok <- validate_manifest_grammar(manifest),
+         :ok <- validate_manifest_grammar(manifest, key),
          :ok <- validate_manifest_kind(manifest, kind),
-         :ok <- validate_own_pins(manifest, key),
          :ok <- validate_name(name),
          :ok <- validate_version(version),
          {:ok, validation} <- validate_artifact_arca(ctx, segments, kind, manifest) do
@@ -1653,28 +1651,21 @@ defmodule Compendium.Registry do
 
   # The needs/caps blocks are digest-covered manifest vocabulary; a manifest
   # carrying a malformed block is refused at every register/publish ingress
-  # — through the ONE validator, `Prima.Manifest.validate/2` (closed key
+  # — through the ONE validator, `Prima.Manifest.validate/3` (closed key
   # roster, needs/caps owners), with the storage layer's guest-path
   # predicate. Its refusal is this surface's, as the validator answers it,
   # and `Prima.Refusal` words it (`Prima.Manifest.words/1`).
   # The blocks' grammar alone: what a unit the tree registers is held to,
-  # its dependencies registered in whatever order the scan meets them.
-  defp validate_manifest_grammar(manifest),
-    do: Prima.Manifest.validate(manifest, &Arca.Storage.valid_guest_path?/1)
-
-  # A reagent's embeds pins no reference of its own, which its manifest
-  # alone shows only when it declares all of its identity: held here to
-  # the reference the entry registers as, from its folder or its publish
-  # (`Prima.Manifest.Embeds.validate/2`), and refused as its grammar is.
-  defp validate_own_pins(manifest, {kind, publisher, name, version}) do
-    case Prima.Manifest.Embeds.validate(
-           manifest,
-           Prima.EntryRef.build(kind, publisher, name, version)
-         ) do
-      :ok -> :ok
-      {:error, refused} -> {:error, {:invalid_manifest, [refused]}}
-    end
-  end
+  # its dependencies registered in whatever order the scan meets them. A
+  # reagent's embeds pins no reference of its own, which its manifest
+  # alone shows only when it declares all of its identity, so the block is
+  # held to the reference the entry registers as, from its folder or its
+  # publish.
+  defp validate_manifest_grammar(manifest, {kind, publisher, name, version}),
+    do:
+      Prima.Manifest.validate(manifest, &Arca.Storage.valid_guest_path?/1,
+        reference: Prima.EntryRef.build(kind, publisher, name, version)
+      )
 
   # Each `provides` entry names a need its dependency declares, as a
   # credential need with an attach rule, at the version that resolves

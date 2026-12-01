@@ -525,7 +525,9 @@ The library's interface is gone from the outside of the built file: callers see 
 
 | When | Sentence |
 |---|---|
-| a pin that is no valid reference | `The manifest is refused: embeds pins "r:local.BAD:1.0.0", which is no valid reference: name must be lowercase alphanumeric with hyphens, cannot start/end with hyphen.` |
+| a pin that does not read as a reference | `The manifest is refused: embeds pins "indicators", which is no valid reference: an embeds reference is a reagent's with its version, as r:publisher.name:1.0.0.` |
+| a pin whose name is not valid | `The manifest is refused: embeds pins "r:local.BAD:1.0.0", which is no valid reference: name must be lowercase alphanumeric with hyphens, cannot start/end with hyphen.` |
+| a pin whose publisher is not valid | `The manifest is refused: embeds pins "r:Alice.indicators:0.1.0", which is no valid reference: its publisher must be a personal name such as alice, or a domain such as stripe.com.` |
 | a pin of your reagent itself | `The manifest is refused: embeds pins "r:local.averages:0.1.0", which is this reagent itself; a reagent embeds other reagents, never itself.` |
 | a third library | `The manifest is refused: embeds names 3 libraries; a reagent embeds at most 2, so name 2 or fewer.` |
 | a library not in your athanor's Compendium (another person's included) | `embeds pins r:local.indicators:0.1.0, which is not in this athanor's Compendium.` |
