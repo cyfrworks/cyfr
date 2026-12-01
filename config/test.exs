@@ -124,9 +124,6 @@ config :arca, Arca.Repo,
   # has its connection closed under it, which crashes the VM.
   busy_timeout: 10_000
 
-# Disable auto-migration in tests — mix aliases handle ecto.migrate
-config :arca, auto_migrate: false
-
 # The suite's fake servers (`Cyfr.Test.HTTPStub`, a local registry) live on loopback; the
 # operator's private-egress allowlist names them, as it would name a real
 # internal host. Tests that exercise the refusal override this.

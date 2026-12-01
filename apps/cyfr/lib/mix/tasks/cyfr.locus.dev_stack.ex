@@ -416,17 +416,8 @@ defmodule Mix.Tasks.Cyfr.Locus.DevStack do
   defp new_database(env) do
     getenv = fn name -> set(env, name) end
 
-    with {:ok, %{database_path: path}} <- Cyfr.RuntimeConfig.resolve_paths(getenv) do
-      case Arca.database_exists(database: path) do
-        {:ok, exists?} ->
-          {:ok, not exists?}
-
-        {:error, reason} ->
-          {:error,
-           "Whether the database file #{path} exists could not be read " <>
-             "(#{Prima.LoggerContext.shape(reason)})."}
-      end
-    end
+    with {:ok, %{database_path: path}} <- Cyfr.RuntimeConfig.resolve_paths(getenv),
+         do: {:ok, not Arca.database_exists?(database: path)}
   end
 
   # The names and values a mix boot reads: the .env file at the project

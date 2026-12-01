@@ -25,7 +25,6 @@
 0.3	apps/arca/test/arca/canvas_versions_test.exs
 0.1	apps/arca/test/arca/cipher_rotation_test.exs
 1.1	apps/arca/test/arca/consent_storage_test.exs
-0.0	apps/arca/test/arca/consumer_receipts_lease_wait_test.exs
 6.1	apps/arca/test/arca/control_plane_test.exs
 0.4	apps/arca/test/arca/copy_tree_test.exs
 2.6	apps/arca/test/arca/credential_bindings_test.exs
@@ -43,7 +42,6 @@
 0.1	apps/arca/test/arca/ensure_roots_test.exs
 0.7	apps/arca/test/arca/execution_attempts_test.exs
 0.0	apps/arca/test/arca/execution_events_test.exs
-0.0	apps/arca/test/arca/execution_lock_order_test.exs
 0.1	apps/arca/test/arca/execution_read_threads_test.exs
 0.9	apps/arca/test/arca/execution_standing_test.exs
 0.7	apps/arca/test/arca/execution_test.exs
@@ -60,7 +58,6 @@
 0.0	apps/arca/test/arca/log_filter_boot_test.exs
 0.3	apps/arca/test/arca/mcp_log_test.exs
 0.9	apps/arca/test/arca/mcp_server_storage_test.exs
-0.0	apps/arca/test/arca/object_revisions_lock_test.exs
 0.0	apps/arca/test/arca/object_revisions_s3_test.exs
 1.6	apps/arca/test/arca/object_revisions_test.exs
 26.9	apps/arca/test/arca/one_fence_test.exs
