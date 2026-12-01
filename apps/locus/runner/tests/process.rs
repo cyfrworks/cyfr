@@ -437,7 +437,7 @@ fn the_store_holds_ten_tables_and_ten_instances_and_refuses_the_eleventh() {
 fn embedder(libraries: u64, function: &str, args: Value) -> Job {
     let mut job = Job::new(
         &format!("{TEST_WASM}/embed/embedder.wasm"),
-        &call(&format!("test:embedder/api@0.1.0#{function}"), args),
+        &call(&format!("api#{function}"), args),
     );
     job.libraries = libraries;
     job
