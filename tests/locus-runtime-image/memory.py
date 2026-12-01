@@ -68,9 +68,13 @@ platform's ceiling beside its runner.
 Usage: tests/locus-runtime-image/memory.py IMAGE [--measure [ROUNDS]] [bound|pool|unavailable]...
 """
 
+import ast
 import base64
+import functools
 import json
+import operator
 import os
+import re
 import secrets
 import subprocess
 import sys
@@ -114,39 +118,91 @@ with open(os.path.join(ROOT, "tests", "fixtures", "host_api.json")) as _host:
 # What the probe at the ceiling leaves its allocator for the two answers'
 # values, each about 2.8 MiB, and the write's contents.
 PEAK_SPARE = 16 * MIB
-# What a run's admitted posts may reserve together, and a post's rooms
-# (apps/locus/runner/src/budget.rs: RESERVE_BYTES, which its tests pin,
-# call_room and SMALL_ANSWER_BYTES; a read's answer room is a host
-# answer's bound).
-POSTS_SHARE = 13_798_912
-SMALL_ANSWER_BYTES = 64 * 1024
+# The run's host budget as the runner derives it (apps/locus/runner/src/budget.rs, C4), read from the runner's own
+# text: budget.rs's constants, each a sum, product or quotient of numbers, of the constants before it and of the
+# relay's and the host API's bounds (relay.rs, host.rs), and its call_room, a host call's argument room. What a run's
+# admitted posts may reserve together is RESERVE_BYTES.
+RUNNER_SOURCE = os.path.join(ROOT, "apps", "locus", "runner", "src")
+# Rust's integer arithmetic over figures that are never negative.
+OPERATORS = {ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul, ast.FloorDiv: operator.floordiv}
+
+
+def figure(expression, names):
+    """The value of a Rust constant expression over `names`, or a ValueError for one the rig does not read."""
+    text = " ".join(re.sub(r"\s+as\s+(u64|usize)\b", "", expression).replace("::", "__").split())
+    try:
+        tree = ast.parse(text.replace("/", "//"), mode="eval").body
+    except SyntaxError:
+        raise ValueError(f"{expression!r} is not a figure the rig reads") from None
+
+    def walk(node):
+        if isinstance(node, ast.Constant) and isinstance(node.value, int):
+            return node.value
+        if isinstance(node, ast.Name) and node.id in names:
+            return names[node.id]
+        if isinstance(node, ast.BinOp) and type(node.op) in OPERATORS:
+            return OPERATORS[type(node.op)](walk(node.left), walk(node.right))
+        raise ValueError(f"{expression!r} is not a figure the rig reads")
+
+    return walk(tree)
+
+
+def constants(source, names=None, prefix=""):
+    """The constants of a Rust `source` the rig can read, by name with `prefix`, beside `names`. One written
+    otherwise is left out: budget() stops the case on one it needs, rather than misfill the share."""
+    names = dict(names or {})
+    for name, expression in re.findall(r"^(?:pub )?const ([A-Z_]+): (?:u64|usize) =\s*(.+?);", source, re.M | re.S):
+        try:
+            names[prefix + name] = figure(expression, names)
+        except ValueError:
+            continue
+    return names
+
+
+@functools.cache
+def budget():
+    """budget.rs's figures, and a host call's argument room as its call_room counts it."""
+    def read(name):
+        with open(os.path.join(RUNNER_SOURCE, name)) as source:
+            return source.read()
+
+    bounds = {**constants(read("relay.rs"), prefix="relay__"), **constants(read("host.rs"), prefix="crate__host__")}
+    source = read("budget.rs")
+    figures = {name: value for name, value in constants(source, bounds).items() if "__" not in name}
+    room = re.search(r"pub const fn call_room\(lifted: u64, args_text: u64\) -> u64 \{\s*(.+?)\s*\}", source, re.S)
+    missing = {"RESERVE_BYTES", "LARGE_ANSWER_BYTES", "SMALL_ANSWER_BYTES"} - set(figures) | ({"call_room"} if room is None else set())
+    if missing:
+        raise ValueError(f"budget.rs: the rig cannot read {sorted(missing)}")
+    return figures, lambda lifted, args_text: figure(room.group(1), {"lifted": lifted, "args_text": args_text})
 
 
 def call_room(lifted, args):
-    """A host call's argument room: what was lifted, and six times the JSON text of its args."""
-    return lifted + 6 * len(json.dumps(args, separators=(",", ":"))) + 4096
+    """A host call's argument room: what was lifted, and its args' JSON text as budget.rs's call_room counts it."""
+    return budget()[1](lifted, len(json.dumps(args, separators=(",", ":"))))
 
 
-def storage_room(action, path, contents=0, answer=SMALL_ANSWER_BYTES):
+def storage_room(action, path, contents=0, answer=None):
     """A storage post's whole room, its argument's and its answer's, `contents` bytes written."""
     args = {"action": action, "path": path}
     if contents:
         args["content"] = base64.b64encode(bytes(contents)).decode()
-    return call_room(len(path) + contents, args) + answer
+    return call_room(len(path) + contents, args) + (budget()[0]["SMALL_ANSWER_BYTES"] if answer is None else answer)
 
 
 def full_share(reads, witness, write):
     """The posts that fill the posts' share: the large reads at `reads`, and a write at `write` whose contents leave
     the share holding the witness's argument and not its answer, the gap's middle; and what each leaves."""
-    left = POSTS_SHARE - sum(storage_room("read", path, answer=MAX_ANSWER_BYTES) for path in reads)
+    figures = budget()[0]
+    left = figures["RESERVE_BYTES"] - sum(storage_room("read", path, answer=figures["LARGE_ANSWER_BYTES"]) for path in reads)
     argument = storage_room("exists", witness, answer=0)
-    target = left - (argument + SMALL_ANSWER_BYTES // 2)
+    target = left - (argument + figures["SMALL_ANSWER_BYTES"] // 2)
     low, high = 0, left
     while low < high:
         middle = (low + high + 1) // 2
         low, high = (middle, high) if storage_room("write", write, middle) <= target else (low, middle - 1)
-    return {"contents": low, "after_reads": left, "after_write": left - storage_room("write", write, low),
-            "witness_argument": argument, "witness": argument + SMALL_ANSWER_BYTES}
+    return {"share": figures["RESERVE_BYTES"], "contents": low, "after_reads": left,
+            "after_write": left - storage_room("write", write, low), "witness_argument": argument,
+            "witness": argument + figures["SMALL_ANSWER_BYTES"]}
 # What one child holds once every page is touched: all the linear memory
 # the engine lets one run have under the zero authority it runs under, of
 # which it leaves its allocator a little for its last emit.
@@ -584,7 +640,7 @@ def peak_case(stack, plane, bound, fresh):
             expect(posted.wait(BOOT_S) and sorted(seen) == sorted(reads + (write,)),
                    f"the probe holds its memory and its posts fill their share: both reads and a write of "
                    f"{share['contents']} bytes are posted at once, leaving {share['after_write']} of the share's "
-                   f"{POSTS_SHARE} bytes, under the {share['witness']} the witness's post takes", seen)
+                   f"{share['share']} bytes, under the {share['witness']} the witness's post takes", seen)
             filled = read_group(stack, runner["uid"])
             released["t"] = plane.elapsed()
             answer.set()

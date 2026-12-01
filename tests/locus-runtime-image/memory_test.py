@@ -166,8 +166,23 @@ class Guests(unittest.TestCase):
 
 
 class FullShare(unittest.TestCase):
-    """The peak case's posts fill their share: what the reads and the write leave takes the witness's argument and
-    not its answer, so the witness waits in the line."""
+    """The peak case's posts fill their share, as budget.rs's own text derives it: what the reads and the write leave
+    takes the witness's argument and not its answer, so the witness waits in the line."""
+
+    def test_the_figures_read_from_budget_rs_are_the_ones_its_crate_pins(self):
+        figures, room = memory.budget()
+        # apps/locus/runner/tests/budget.rs pins these.
+        self.assertEqual((figures["RESERVE_BYTES"], figures["HOST_BUDGET_BYTES"], figures["FETCH_ANSWER_BYTES"]),
+                         (13_798_912, 24 * 1024 * 1024, 2_144_512))
+        self.assertEqual(room(6, 33), 6 + 6 * 33 + 4096)
+
+    def test_a_figure_the_rig_cannot_read_is_left_out(self):
+        read = memory.constants("const A: u64 = 2 * 1024;\npub const B: usize = A + relay::C as u64;\n"
+                                "pub const D: u64 = budget_of(1);\npub const E: u64 = D + 1;\n", {"relay__C": 3})
+        self.assertEqual(read, {"relay__C": 3, "A": 2048, "B": 2051})
+        with self.assertRaises(ValueError):
+            memory.figure("x.div_ceil(3)", {"x": 1})
+
 
     def test_the_write_leaves_the_witness_its_argument_and_not_its_answer(self):
         share = memory.full_share(("held/1", "held/2"), "held/4", "held/3")
@@ -175,6 +190,7 @@ class FullShare(unittest.TestCase):
         self.assertLessEqual(share["contents"], 1_048_576)
         self.assertLess(share["witness_argument"], share["after_write"])
         self.assertLess(share["after_write"], share["witness"])
+        # The review's arithmetic (post 10064): the two reads leave 3,304,552 bytes.
         self.assertEqual(share["after_reads"], 3_304_552)
 
 
