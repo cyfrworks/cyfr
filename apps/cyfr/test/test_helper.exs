@@ -1,13 +1,24 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 
+# The builds role runs beside CYFR, the test build of `cyfr-locus role
+# builds` as a child process of this VM, on a loopback port of its own,
+# its builds plain children of it with this machine's toolchains; a test
+# that builds points this server at it (`Cyfr.Test.LocusService.configure!/0`),
+# and the build crosses the build wire as a deployment's does. It ends when
+# this suite does, and with this VM.
+Cyfr.Test.LocusService.serve!()
+ExUnit.after_suite(fn _ -> Cyfr.Test.LocusService.stop!() end)
+
 # :s3_integration requires MinIO, and :public_dns the public resolver;
 # each runs only when explicitly selected. A real build needs its
-# toolchain: :requires_rust runs where the builder answers that a Rust
-# build can run (`Locus.Builder.toolchain_available?/1`), as in CI's test
-# job, and is excluded, and said so, where it cannot. CYFR starts only with
-# its validator, so that is never missing here.
-toolchain_excludes = if Locus.Builder.toolchain_available?(:rust), do: [], else: [:requires_rust]
+# toolchain: :requires_rust runs where the builds role's health answers
+# that a Rust build can run (`Cyfr.Test.LocusService.toolchain_available?/1`,
+# the check the builder makes before each build), as in CI's test job, and
+# is excluded, and said so, where it cannot. CYFR starts only with its
+# validator, so that is never missing here.
+toolchain_excludes =
+  if Cyfr.Test.LocusService.toolchain_available?(:rust), do: [], else: [:requires_rust]
 
 if toolchain_excludes != [] do
   IO.puts("cyfr: skipping #{inspect(toolchain_excludes)} — toolchain not found")
@@ -39,16 +50,6 @@ ExUnit.configure(
 # and here each is pointed at the other, so every run the suite dispatches
 # crosses the wire as a deployment's does (`Cyfr.Test.RuntimeService`).
 Cyfr.Test.RuntimeService.wire!()
-
-# The Locus builds service is up beside them too, serving builds on a
-# loopback port of its own once given its key; a test that builds points
-# this server at it (`Cyfr.Test.LocusService.configure!/0`), and the build
-# crosses the build wire as a deployment's does. An umbrella run takes the
-# apps in dependency order (prima, arca, locus, sanctum, cyfr), so Locus's
-# own suite has run in this VM before this one; the service stops serving
-# when this suite ends, leaving Locus as this suite found it.
-Cyfr.Test.LocusService.serve!()
-ExUnit.after_suite(fn _ -> Cyfr.Test.LocusService.stop!() end)
 
 # The platform settings the boot installed, with the suite's own values
 # over the roster's defaults (`Cyfr.Test.Settings.suite/0`); a test sets
