@@ -695,7 +695,7 @@ defmodule Aqua.ScheduleNotesTest do
 
   defp take_over!(%{node: node, generation: generation, fence: fence}) do
     {1, _} =
-      Arca.Repo.update_all(from(l in Arca.Schemas.CellLease, where: l.node == ^node),
+      Arca.Repo.update_all(from(l in Arca.Schemas.Lease, where: l.node == ^node),
         set: [owner: node <> "#boot_b", generation: generation + 1, fence: fence + 1]
       )
 
@@ -706,7 +706,7 @@ defmodule Aqua.ScheduleNotesTest do
     past = DateTime.add(Arca.ServerMetaStorage.now!(), -1_000, :millisecond)
 
     {1, _} =
-      Arca.Repo.update_all(from(l in Arca.Schemas.CellLease, where: l.node == ^node),
+      Arca.Repo.update_all(from(l in Arca.Schemas.Lease, where: l.node == ^node),
         set: [lease_until: past]
       )
 

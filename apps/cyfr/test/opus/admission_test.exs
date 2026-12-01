@@ -1387,7 +1387,7 @@ defmodule Opus.AdmissionTest do
     end
   end
 
-  describe "the cell's standing" do
+  describe "the opening's standing" do
     test "a member that holds no slot admits nothing, and asking costs no query", %{ctx: ctx} do
       Arca.ControlPlane.record(:lost)
       on_exit(fn -> Arca.ControlPlane.record(:unclaimed) end)
@@ -1493,7 +1493,7 @@ defmodule Opus.AdmissionTest do
   # standing is left as it was.
   defp take_over!(%{node: node, generation: generation}) do
     {1, _} =
-      Ecto.Query.from(l in Arca.Schemas.CellLease, where: l.node == ^node)
+      Ecto.Query.from(l in Arca.Schemas.Lease, where: l.node == ^node)
       |> Arca.Repo.update_all(set: [owner: node <> "#boot_b", generation: generation + 1])
 
     :ok

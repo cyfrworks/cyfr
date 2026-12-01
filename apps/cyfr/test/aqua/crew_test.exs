@@ -2245,7 +2245,7 @@ defmodule Aqua.CrewTest do
   # finds and nothing cached does.
   defp lapse!(slot) do
     {1, _} =
-      from(l in Arca.Schemas.CellLease, where: l.node == ^slot.node)
+      from(l in Arca.Schemas.Lease, where: l.node == ^slot.node)
       |> Arca.Repo.update_all(set: [lease_until: ~U[2000-01-01 00:00:00.000000Z]])
 
     assert Arca.ControlPlane.held?()

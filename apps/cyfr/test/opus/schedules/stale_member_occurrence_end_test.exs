@@ -245,7 +245,7 @@ defmodule Opus.Schedules.StaleMemberOccurrenceEndTest do
   # lease does; this member's cached standing does not hear of it.
   defp take_over!(%{node: node, generation: generation}) do
     {1, _} =
-      Arca.Repo.update_all(from(l in Arca.Schemas.CellLease, where: l.node == ^node),
+      Arca.Repo.update_all(from(l in Arca.Schemas.Lease, where: l.node == ^node),
         set: [owner: node <> "#boot_b", generation: generation + 1]
       )
 

@@ -1817,7 +1817,7 @@ defmodule Sanctum.ProvisioningTest do
       import Ecto.Query, only: [from: 2]
 
       {1, _} =
-        Arca.Repo.update_all(from(l in Arca.Schemas.CellLease, where: l.node == ^node), set: set)
+        Arca.Repo.update_all(from(l in Arca.Schemas.Lease, where: l.node == ^node), set: set)
 
       :ok
     end

@@ -29,7 +29,10 @@ defmodule Aqua.SupervisorTest do
       |> Enum.map(&Supervisor.child_spec(&1, []))
       |> Enum.find(&(&1.id == Aqua.RunnerRecovery))
 
-    assert %{start: {Aqua.RunnerRecovery, :start_link, _}, restart: :permanent} = recovery
+    # A process that lives as long as the group, restarted whenever it
+    # stops: a child spec's restart is permanent unless it says otherwise.
+    assert %{start: {Aqua.RunnerRecovery, :start_link, _}} = recovery
+    assert Map.get(recovery, :restart, :permanent) == :permanent
   end
 
   test "the open opening is recovered at the start, and each new opening once" do

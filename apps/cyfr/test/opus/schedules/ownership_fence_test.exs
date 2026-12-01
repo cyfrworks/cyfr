@@ -1245,6 +1245,8 @@ defmodule Opus.Schedules.OwnershipFenceTest do
       on_exit(fn -> :sys.resume(Opus.Schedules.TaskSupervisor) end)
       scheduler = scheduler!()
       {occurrence_id, _released} = left_to_recovery!(scheduler, actor, schedule, slot)
+      # The row was taken again, under the next generation.
+      {:ok, generation} = Arca.ControlPlane.generation()
       no_pass!(scheduler)
       age!(occurrence_id)
       reads = watch_recovery_reads()
@@ -1260,7 +1262,7 @@ defmodule Opus.Schedules.OwnershipFenceTest do
       assert is_integer(Process.read_timer(state.standing_ref))
 
       # Held again, the next standing pass reaches it.
-      renewed!(slot)
+      renewed!(%{slot | generation: generation})
       standing_fires!(scheduler)
       assert_received {^reads, :read}
 
@@ -1747,13 +1749,14 @@ defmodule Opus.Schedules.OwnershipFenceTest do
     occurrence.id
   end
 
-  # This member's lease runs out on the store's clock with no successor: the
-  # row still names it, so its own renew takes the slot back.
+  # This opening's lease runs out on the store's clock with no successor:
+  # the row still names it, and nothing renews it back (`renew/1` answers
+  # `:lost`).
   defp lapse!(%{node: node}) do
     past = DateTime.add(Arca.ServerMetaStorage.now!(), -1_000, :millisecond)
 
     {1, _} =
-      Arca.Repo.update_all(from(l in Arca.Schemas.CellLease, where: l.node == ^node),
+      Arca.Repo.update_all(from(l in Arca.Schemas.Lease, where: l.node == ^node),
         set: [lease_until: past]
       )
 
@@ -1763,8 +1766,11 @@ defmodule Opus.Schedules.OwnershipFenceTest do
   # A live member leaves its claimed occurrence to recovery. The claim is
   # made while the slot holds, and the run is held before its admission
   # (the task supervisor is suspended by the caller); the lease lapses with
-  # no successor, so the admission's own check refuses the run, and the
-  # member renews once the run has exited. Answers the occurrence's id and
+  # no successor, so the admission's own check refuses the run, and once
+  # the run has exited the row is taken again under the same activation,
+  # so the occurrence's claimant is live again: the test's stand-in for a
+  # claimant that left its claim to recovery and still lives, since no
+  # renewal revives a lapsed lease. Answers the occurrence's id and
   # the monotonic instant the run was let go, after its claim.
   defp left_to_recovery!(scheduler, actor, schedule, slot) do
     wait_until(fn -> match?([%{state: "claimed"}], occurrences(actor, schedule.id)) end)
@@ -1773,7 +1779,7 @@ defmodule Opus.Schedules.OwnershipFenceTest do
     released = System.monotonic_time(:millisecond)
     :ok = :sys.resume(Opus.Schedules.TaskSupervisor)
     wait_until(fn -> :sys.get_state(scheduler).tasks == %{} end)
-    assert {:ok, _} = Arca.ControlPlane.renew(60_000)
+    assert {:ok, _} = Arca.ControlPlane.take(slot.node, activation(), 60_000)
 
     # Left claimed by this live boot, never invoked.
     boot = activation()
@@ -1841,7 +1847,7 @@ defmodule Opus.Schedules.OwnershipFenceTest do
   # between it and the row.
   defp take_over!(%{node: node, generation: generation}) do
     {1, _} =
-      Arca.Repo.update_all(from(l in Arca.Schemas.CellLease, where: l.node == ^node),
+      Arca.Repo.update_all(from(l in Arca.Schemas.Lease, where: l.node == ^node),
         set: [owner: node <> "#boot_b", generation: generation + 1]
       )
 
@@ -2100,7 +2106,7 @@ defmodule Opus.Schedules.OwnershipFenceFeedsTest do
   # still believes it holds it.
   defp take_over!(%{node: node, generation: generation}) do
     {1, _} =
-      Arca.Repo.update_all(from(l in Arca.Schemas.CellLease, where: l.node == ^node),
+      Arca.Repo.update_all(from(l in Arca.Schemas.Lease, where: l.node == ^node),
         set: [owner: node <> "#boot_b", generation: generation + 1]
       )
 
