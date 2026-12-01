@@ -115,10 +115,12 @@ defmodule Cyfr.RuntimeConfigWiringTest do
 
   describe "the prod branch evaluates" do
     test "with only the required secrets set" do
-      config = read_prod_config!()
+      with_env(%{}, fn ->
+        config = read_prod_config!()
 
-      assert is_list(config)
-      assert Keyword.has_key?(config, :cyfr)
+        assert is_list(config)
+        assert Keyword.has_key?(config, :cyfr)
+      end)
     end
 
     test "and keeps the storage reserve beside the SQLite file" do
@@ -135,16 +137,18 @@ defmodule Cyfr.RuntimeConfigWiringTest do
     end
 
     test "and supplies the SQLite file's connection config" do
-      repo_config = read_prod_config!() |> get_in([:arca, Arca.Repo])
+      with_env(%{}, fn ->
+        repo_config = read_prod_config!() |> get_in([:arca, Arca.Repo])
 
-      assert is_list(repo_config)
-      assert Keyword.has_key?(repo_config, :database)
-      assert repo_config[:journal_mode] == :wal
+        assert is_list(repo_config)
+        assert Keyword.has_key?(repo_config, :database)
+        assert repo_config[:journal_mode] == :wal
 
-      # The busy timeout is the pool's lock-wait deadline, config.exs's
-      # value (`Arca.Repo.busy_timeout_ms/0`); the runtime file does not
-      # restate it.
-      refute Keyword.has_key?(repo_config, :busy_timeout)
+        # The busy timeout is the pool's lock-wait deadline, config.exs's
+        # value (`Arca.Repo.busy_timeout_ms/0`); the runtime file does not
+        # restate it.
+        refute Keyword.has_key?(repo_config, :busy_timeout)
+      end)
     end
   end
 
