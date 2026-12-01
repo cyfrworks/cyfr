@@ -324,6 +324,7 @@ mkdir -p "$scratch/cell"
   printf 'CYFR_PORT=%s\n' "$port"
   echo "CYFR_SECRET_KEY_BASE=key-base-Q7w9e2r4t6y8u0i1o3p5"
   echo "CYFR_LOCUS_BACKENDS_KEY=backends-key-5f1e9d3c7b"
+  echo "CYFR_REGISTRY_URL=https://cyfr:reg-pass-8642@registry.example/"
 } >"$scratch/cell/.env"
 printf '{"primary":"k1","keys":{"k1":"keyring-key-A1b2C3d4E5f6="}}' >"$scratch/cell/keyring.json"
 cat >"$scratch/build/rel/cyfr/bin/cyfr" <<SH
@@ -331,6 +332,7 @@ cat >"$scratch/build/rel/cyfr/bin/cyfr" <<SH
 case "\$1" in
   start)
     echo "key base \$CYFR_SECRET_KEY_BASE, backends \$CYFR_LOCUS_BACKENDS_KEY"
+    echo "registry at \$CYFR_REGISTRY_URL, password reg-pass-8642"
     echo "keyring \$CYFR_CRYPTO_KEYRING, key keyring-key-A1b2C3d4E5f6="
     echo "authorization: Bearer bearer-cred-9753"
     echo \$\$ >"\$PWD/stub.pid"; exec python3 "$scratch/serve.py" hang 127.0.0.1 "\$CYFR_PORT" ;;
@@ -348,7 +350,7 @@ has "did not answer /api/health/ready on 127.0.0.1:$port within ${ready}s" "the 
 has "cell $scratch/cell" "the failure names the cell"
 has "----- boot log of cell $scratch/cell -----" "the failure prints the boot log"
 has "[secret]" "the boot log's secrets are masked"
-for secret in key-base-Q7w9e2r4t6y8u0i1o3p5 backends-key-5f1e9d3c7b keyring-key-A1b2C3d4E5f6 bearer-cred-9753; do
+for secret in key-base-Q7w9e2r4t6y8u0i1o3p5 backends-key-5f1e9d3c7b reg-pass-8642 keyring-key-A1b2C3d4E5f6 bearer-cred-9753; do
   if grep -qF -- "$secret" "$scratch/out"; then cat "$scratch/out" >&2; fail "the failed start's boot log shows $secret"; fi
 done
 # The window, one probe, and the stop of a listener that ends on `stop`.

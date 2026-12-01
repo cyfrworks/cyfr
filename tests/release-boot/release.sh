@@ -525,8 +525,8 @@ LOG_SECRETS=()
 # Standard input on standard output with nothing cell `$1` or the run
 # holds secret, through the proofs' one redaction (REDACTION's `redact`):
 # it is given every value of the cell's deployment file whose
-# name says key, secret, root, password, token or URL, the cell's keyring
-# and each of its keys, and LOG_SECRETS,
+# name says key, secret, root, password, token or URL, the password such a
+# URL carries, the cell's keyring and each of its keys, and LOG_SECRETS,
 # and it masks a bearer credential and the values its rules name. The
 # values travel in the environment, never on a command line. A log that
 # cannot be redacted is not printed: the function fails instead.
@@ -544,7 +544,12 @@ const secrets = process.env.REDACT_SECRETS.split("\n");
 for (const line of read(".env").split("\n")) {
   const at = line.indexOf("=");
   if (at < 0 || !/KEY|SECRET|ROOT|PASSWORD|TOKEN|URL/.test(line.slice(0, at))) continue;
-  secrets.push(line.slice(at + 1));
+  const value = line.slice(at + 1);
+  secrets.push(value);
+  try {
+    const { password } = new URL(value);
+    if (password) secrets.push(password, decodeURIComponent(password));
+  } catch {}
 }
 const keyring = read("keyring.json").trim();
 if (keyring) {
