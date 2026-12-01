@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-Apache-2.0
+# SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 defmodule Sanctum.Consent.ReadEntriesTest do
   # The consent rows a domain or a surface may learn about, and only

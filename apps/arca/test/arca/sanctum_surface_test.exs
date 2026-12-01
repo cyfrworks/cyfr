@@ -6,10 +6,10 @@ defmodule Arca.SanctumSurfaceTest do
   What the storage layer actually needs from the auth domain, written down.
 
   Sanctum→Arca is ordinary layering (the auth domain persists through the
-  storage layer). Arca→Sanctum would point BACK UP — a cycle that also
-  spans the license boundary, `lib/arca` being Apache-2.0 and
-  `lib/sanctum` FSL. The roster below is empty, and this test keeps it
-  that way.
+  storage layer). Arca→Sanctum would point BACK UP — a cycle from the
+  storage layer into the authority it serves, and Arca would no longer
+  compile and test from Prima alone. The roster below is empty, and this
+  test keeps it that way.
 
   Same shape as the island rosters in `Cyfr.Boundaries`: pinned in both
   directions. A new Arca→Sanctum reach fails here until someone decides it
@@ -62,8 +62,8 @@ defmodule Arca.SanctumSurfaceTest do
 
            #{Enum.map_join(extra, "\n", &"  #{&1}")}
 
-           This cycle spans the license boundary (Apache-2.0 storage calling
-           the FSL auth domain), so it widens only by decision: add the
+           This cycle points back up (the storage layer calling the auth
+           domain it serves), so it widens only by decision: add the
            namespace with a line saying why the storage layer needs it, or
            move the shared piece to Prima (`Prima.`).
            """
