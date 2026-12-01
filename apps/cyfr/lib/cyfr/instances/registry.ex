@@ -30,4 +30,16 @@ defmodule Cyfr.Instances.Registry do
       [] -> :error
     end
   end
+
+  @doc """
+  Every live process registered under a key `{kind, id}`, as `{id, pid,
+  value}`: a process that has already died is left out, as `lookup/1`
+  leaves it out.
+  """
+  @spec live(:owner | :gate) :: [{term(), pid(), term()}]
+  def live(kind) when kind in [:owner, :gate] do
+    __MODULE__
+    |> Registry.select([{{{kind, :"$1"}, :"$2", :"$3"}, [], [{{:"$1", :"$2", :"$3"}}]}])
+    |> Enum.filter(fn {_id, pid, _value} -> Process.alive?(pid) end)
+  end
 end
