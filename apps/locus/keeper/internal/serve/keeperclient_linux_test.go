@@ -8,6 +8,7 @@ package serve
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"net"
@@ -24,6 +25,7 @@ import (
 	"github.com/cyfr/locus/keeper/guard"
 	"github.com/cyfr/locus/keeper/internal/frame"
 	"github.com/cyfr/locus/keeper/internal/keeperclient"
+	"github.com/cyfr/locus/keeper/internal/packview"
 	"github.com/cyfr/locus/keeper/internal/protocol"
 )
 
@@ -838,4 +840,148 @@ func TestASpawnOfMuchMarkupIsAnsweredByTheKeeper(t *testing.T) {
 		t.Fatalf("heard %+v", e)
 	}
 	untilDone(t, sp)
+}
+
+// keptClientKeeper is keptKeeper serving a Go role's client, the role the
+// image's backends role is: given homes, a person's packs and disks.
+func keptClientKeeper(t *testing.T) *clientKeeper {
+	t.Helper()
+	ck := clientKeeperOf(t, keptKeeper(t))
+	ck.s.packs = packview.New(filepath.Join(ck.s.cfg.Kept.Root, packview.DirName))
+	return ck
+}
+
+// ask is the client's ask of req, answered within a bound sized for a
+// loaded runner.
+func (ck *clientKeeper) ask(t *testing.T, req protocol.Request) any {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	reply, err := ck.client.Ask(ctx, req)
+	if err != nil {
+		t.Fatalf("%s: %v", req.Type, err)
+	}
+	return reply
+}
+
+// A terminal spawn's process sees the size the client's Resize sets: the
+// keeper sets the pseudo-terminal's size, the kernel signals the process
+// group, and the process reads the size from its terminal.
+func TestAResizeReachesATerminalsProcess(t *testing.T) {
+	ck := newClientKeeper(t, true)
+	ck.place(t, "t1")
+	rows, cols := uint64(24), uint64(80)
+	script := `trap 'stty size' WINCH; echo ready; while :; do sleep 0.1; done`
+	sp, err := ck.client.Spawn(protocol.Request{Place: "t1", Pool: "runner", Argv: []string{"/bin/sh", "-c", script}, Pty: &protocol.PtySize{Rows: &rows, Cols: &cols}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { sp.Release(0) })
+	read := func(want string) {
+		t.Helper()
+		var got []byte
+		for !bytes.Contains(got, []byte(want)) {
+			e := hear(t, sp)
+			if e.Kind != keeperclient.EventData {
+				if e.Kind == keeperclient.EventSpawned || e.Kind == keeperclient.EventAttached {
+					continue
+				}
+				t.Fatalf("waiting for %q after %q, heard %+v", want, got, e)
+			}
+			got = append(got, e.Data...)
+			sp.Taken()
+		}
+	}
+	read("ready")
+	if err := sp.Resize(40, 100); err != nil {
+		t.Fatal(err)
+	}
+	read("40 100")
+}
+
+// The home requests of the client's Ask reach the kept role's disks: a home
+// made on its person's disk under the disk's uid, measured, listed, reset
+// and retired.
+func TestAHomeIsMadeMeasuredListedResetAndRetiredByAsk(t *testing.T) {
+	ck := keptClientKeeper(t)
+	id := "vlt_asked"
+	made := ck.ask(t, protocol.Request{Type: protocol.TypeHomeMake, Home: id, Athanor: ck.athanorOf(id)})
+	if m, ok := made.(protocol.HomeMade); !ok || m.UID != testKeptFirst {
+		t.Fatalf("home_make answered %+v", made)
+	}
+	if err := os.WriteFile(filepath.Join(ck.keptPath(id), "kept"), bytes.Repeat([]byte("k"), 1<<16), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if m, ok := ck.ask(t, protocol.Request{Type: protocol.TypeHomeMeasure, Home: id}).(protocol.HomeMeasured); !ok || m.Bytes < 1<<16 {
+		t.Fatalf("home_measure answered %+v", m)
+	}
+	if l, ok := ck.ask(t, protocol.Request{Type: protocol.TypeHomeList}).(protocol.Homes); !ok || !slices.Equal(l.IDs, []string{id}) || l.Next != "" {
+		t.Fatalf("home_list answered %+v", l)
+	}
+	if r, ok := ck.ask(t, protocol.Request{Type: protocol.TypeHomeReset, Home: id}).(protocol.HomeMade); !ok || r.UID != testKeptFirst {
+		t.Fatalf("home_reset answered %+v", r)
+	}
+	if m, ok := ck.ask(t, protocol.Request{Type: protocol.TypeHomeMeasure, Home: id}).(protocol.HomeMeasured); !ok || m.Bytes >= 1<<16 {
+		t.Fatalf("after its reset the home measured %+v", m)
+	}
+	if _, ok := ck.ask(t, protocol.Request{Type: protocol.TypeHomeRetire, Home: id}).(protocol.HomeRetired); !ok {
+		t.Fatal("home_retire was not answered home_retired")
+	}
+	if l, ok := ck.ask(t, protocol.Request{Type: protocol.TypeHomeList}).(protocol.Homes); !ok || len(l.IDs) != 0 {
+		t.Fatalf("after its retirement home_list answered %+v", l)
+	}
+}
+
+// A person's packs are held and put through the client's Ask: a hold of a
+// generation not written is missing, a put's parts taken and its last
+// held, and a hold then held.
+func TestPacksAreHeldAndPutByAsk(t *testing.T) {
+	ck := keptClientKeeper(t)
+	digest := setDigest("asked")
+	hold := protocol.Request{Type: protocol.TypePacksHold, Athanor: testAthanor, Lifetime: "lt_1", Digest: digest}
+	if r, ok := ck.ask(t, hold).(protocol.PacksReply); !ok || r.State != protocol.PacksMissing {
+		t.Fatalf("a hold of a generation not written answered %+v", r)
+	}
+	stream := packStream(t, map[string]string{"p/a": strings.Repeat("x", protocol.MaxPackPartBytes+1)})
+	var states []string
+	for seq := 0; len(stream) > 0; seq++ {
+		n := min(len(stream), protocol.MaxPackPartBytes)
+		sq, last, data := uint64(seq), n == len(stream), base64.StdEncoding.EncodeToString(stream[:n])
+		part := protocol.Request{Type: protocol.TypePacksPut, Athanor: testAthanor, Lifetime: "lt_1", Digest: digest, Seq: &sq, Last: &last, Data: &data}
+		r, ok := ck.ask(t, part).(protocol.PacksReply)
+		if !ok {
+			t.Fatalf("part %d was not answered packs", seq)
+		}
+		states = append(states, r.State)
+		stream = stream[n:]
+	}
+	if len(states) < 2 || states[0] != protocol.PacksTaken || states[len(states)-1] != protocol.PacksHeld {
+		t.Fatalf("the put's parts answered %v", states)
+	}
+	hold.Lifetime = "lt_2"
+	if r, ok := ck.ask(t, hold).(protocol.PacksReply); !ok || r.State != protocol.PacksHeld {
+		t.Fatalf("a hold of the written generation answered %+v", r)
+	}
+}
+
+// A person's disk is removed through the client's Ask, answered removed,
+// and answers the same when asked again; its home is listed no more.
+func TestADiskIsRemovedByAskAndAnswersTheSameAgain(t *testing.T) {
+	ck := keptClientKeeper(t)
+	id := "vlt_removed"
+	athanor := ck.athanorOf(id)
+	if _, ok := ck.ask(t, protocol.Request{Type: protocol.TypeHomeMake, Home: id, Athanor: athanor}).(protocol.HomeMade); !ok {
+		t.Fatal("home_make was not answered home_made")
+	}
+	for _, ask := range []string{"d1", "d2"} {
+		if r, ok := ck.ask(t, protocol.Request{Type: protocol.TypeDiskRemove, Athanor: athanor}).(protocol.DiskReply); !ok || r.State != protocol.DiskRemoved {
+			t.Fatalf("the removal %s answered %+v", ask, r)
+		}
+	}
+	if !gone(ck.s.cfg.Kept.DiskPath(athanor)) {
+		t.Fatal("the removed disk's folder is still there")
+	}
+	if l, ok := ck.ask(t, protocol.Request{Type: protocol.TypeHomeList}).(protocol.Homes); !ok || len(l.IDs) != 0 {
+		t.Fatalf("after the removal home_list answered %+v", l)
+	}
 }
