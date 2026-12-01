@@ -23,7 +23,7 @@ under `apps/enterprise/` will be FSL-1.1-Apache-2.0, and everywhere else
 they are Apache-2.0. Until `apps/enterprise/` exists, all of CYFR's own
 code and documentation is Apache-2.0. The ordinary CYFR release and the
 public images are built from the core and carry none of the hosting
-application. CYFR's own source files of the types the
+application. The source files the
 [license-lint CI](.github/workflows/license-lint.yml) checks carry an
 in-band `SPDX-License-Identifier` header (there is no `REUSE.toml`), and
 that workflow enforces the boundary mechanically.
@@ -73,7 +73,7 @@ whose "Permitted Purpose" section reads:
 >    Conditions.
 
 What you may do for a Permitted Purpose, and on what conditions, is the
-text's "License Grant", "Patents", "Redistribution" and "Trademark"
+text's "License Grant", "Patents", "Redistribution" and "Trademarks"
 sections.
 
 The FSL **irrevocably** grants an additional Apache 2.0 license to each

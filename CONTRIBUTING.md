@@ -32,13 +32,18 @@ syntax:
 
 (use `FSL-1.1-Apache-2.0` only for files inside `apps/enterprise/`).
 
-The `license-lint` workflow enforces this boundary on every pull request,
-through [`scripts/ci/license-boundary.py`](scripts/ci/license-boundary.py),
-whose header states the rules: a source file of a checked type (Elixir, Go,
-WIT, the console's JavaScript and the backends image suite, and those types
-anywhere under `apps/enterprise/`) without exactly its directory's header
-fails CI, and so does an FSL header in any file outside `apps/enterprise/`
-or another license's header in any file inside it.
+The `license-lint` workflow checks this on every pull request with
+[`scripts/ci/license-boundary.py`](scripts/ci/license-boundary.py). A
+header is a line holding only the SPDX identifier, with at most a comment
+opener before it and a closer after it. Every Elixir, Go, Python,
+JavaScript and WIT file must carry exactly one header in its first five
+lines, before any code: `FSL-1.1-Apache-2.0` under `apps/enterprise/`,
+`Apache-2.0` elsewhere, but for the paths the script names as not checked.
+No file outside `apps/enterprise/` may hold an FSL header line, and none
+inside it a header line of another license, but for the files the script
+names as examples. Each image's Dockerfile must set the
+`org.opencontainers.image.licenses` label to `Apache-2.0` on every line
+that sets it, at least once after its last `FROM` line.
 
 ## Running from source
 

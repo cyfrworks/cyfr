@@ -1399,8 +1399,8 @@ cosign verify-blob \
 The CYFR core, including authentication, policy and the vault, is open
 source under the **[Apache License 2.0](LICENSES/Apache-2.0.txt)**. You may
 run, study, change, redistribute and offer it, for any purpose, keeping its
-license and notices. CYFR's own source files of the types the
-`license-lint` workflow checks carry `SPDX-License-Identifier` headers;
+license and notices. The source files the `license-lint` workflow checks
+carry `SPDX-License-Identifier` headers;
 third parties' code and media in the tree keep the licenses they carry. See
 [`LICENSE`](LICENSE) for the top-level pointer and
 [`FAIR_SOURCE.md`](FAIR_SOURCE.md) for the practical Q&A.

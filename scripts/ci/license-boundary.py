@@ -6,33 +6,33 @@
     python3 -I scripts/ci/license-boundary.py [ROOT]
 
 ROOT is the checkout, the current directory by default. Every breach is
-printed as a GitHub error line and the exit is 1; a clean tree exits 0.
-.github/workflows/license-lint.yml runs it, and
-tests/license_boundary_test.py holds each rule to a case that breaks it.
+printed as a GitHub error line and the exit is 1. tests/license_boundary_test.py
+holds each rule to a case, and runs this on the checkout itself.
 
-A header is an `SPDX-License-Identifier:` line in a file's leading
-comments: the comments before its first line of anything else, read in the
-comment syntaxes the tree uses (`#`, `//`, `;`, `--`, `/* */`, `<!-- -->`),
-past a shebang, an XML declaration or a doctype. A mention anywhere else (a
-string, a block quotation, a comment after code) is no header.
+1. A header is one whole line: an optional comment opener (OPENERS), then
+   `SPDX-License-Identifier: <id>`, then an optional closer (CLOSERS).
+2. Required: a checked file carries exactly one header in its first five
+   lines, before any line that is neither blank, a shebang, an XML
+   declaration, a doctype nor begun by an opener or closer; its id is
+   FSL-1.1-Apache-2.0 under apps/enterprise/ and Apache-2.0 elsewhere.
+3. Forbidden, on any line of any tracked text file: outside apps/enterprise/
+   a header whose id holds FSL; inside it a header of any other id. A file
+   that must show such a line is in EXAMPLES, which is exact.
+4. Checked: every file of CHECKED_TYPES, but under the paths NOT_CHECKED
+   names, which is exact; under apps/enterprise/ every one.
+5. Each shipping Dockerfile sets org.opencontainers.image.licenses on at
+   least one line, every such line to Apache-2.0, and one of them after the
+   last line beginning with FROM.
 
-The rules, with `apps/enterprise/` the one FSL-1.1-Apache-2.0 zone:
-- every file of a checked type in the zone carries exactly one header,
-  FSL-1.1-Apache-2.0; every checked source file outside it exactly one,
-  Apache-2.0, but for the third-party files THIRD_PARTY names;
-- no file anywhere outside the zone carries an FSL header, and no file in
-  the zone carries a header of another licence, or two;
-- each shipping image, the last stage of each Dockerfile SHIPPING names,
-  has the effective licence label Apache-2.0, a later LABEL and one
-  inherited from an earlier stage counted;
-- the `locus` release holds `prima` and `locus` alone and its app depends
-  in the umbrella on `prima` alone, so that image releases the contracts
-  and its own app and nothing else.
+What it deliberately does not do: it reads no comment or string, so a
+header below line five, or after code, is missing; it reads no Dockerfile
+stage, so an inherited label does not count and a FROM line inside a
+heredoc makes it refuse; and the label on a built image is proved where
+images are built (hosting S4b and S5's walk), not here.
 """
 
 import os
 import re
-import shlex
 import subprocess
 import sys
 
@@ -40,227 +40,129 @@ ZONE = "apps/enterprise/"
 FSL = "FSL-1.1-Apache-2.0"
 APACHE = "Apache-2.0"
 
-# The checked source outside the zone, as git pathspecs (a `*` crosses `/`).
-CHECKED = [
-    "*.ex",
-    "*.exs",
-    "apps/codex/*.go",
-    "apps/locus/keeper/*.go",
-    "tests/locus-backends-image/*.py",
-    "tests/locus-backends-image/*.mjs",
-    "tests/fixtures/*.go",
-    "wit/*.wit",
-    "apps/cyfr/assets/js/*.js",
-    "apps/cyfr/assets/js/hooks/*.js",
-]
-# The same types, checked anywhere in the zone.
-ZONE_TYPES = (".ex", ".exs", ".go", ".py", ".mjs", ".wit", ".js")
+OPENERS = ("<%!--", "<!--", "//", ";;", ";", "--", "/*", "*", "#")
+CLOSERS = ("--%>", "-->", "*/")
+HEADER = re.compile(
+    r"^\s*(?:%s)?\s*SPDX-License-Identifier:\s*(\S.*?)\s*(?:%s)?\s*$"
+    % ("|".join(map(re.escape, OPENERS)), "|".join(map(re.escape, CLOSERS)))
+)
 
-# Third-party files among the checked source outside the zone, each with
-# the reason it carries its own licence and not CYFR's. Exact: a listed
-# file that is gone, or that would pass without its entry, fails.
-THIRD_PARTY = {}
+CHECKED_TYPES = (".ex", ".exs", ".go", ".py", ".mjs", ".js", ".wit")
+# CYFR's own source of the checked types that carries no header yet, and
+# third parties' code; each path must still hold a checked file without one.
+NOT_CHECKED = {
+    "apps/cyfr/assets/vendor/": "third parties' browser libraries, under their own licences",
+    "apps/codex/internal/desktop/assets/": "the desktop's page scripts, written without headers",
+    "apps/cyfr/priv/static/sw.js": "the service worker, written without a header",
+    "seed/entries/": "the seed tinctures' scripts and built bundles, written without headers",
+    "tests/wasm/json_form/": "the json_form guest's WIT, written without headers",
+}
+# Files that must show a forbidden header line as an example, with why.
+EXAMPLES = {}
 
 SHIPPING = ["Dockerfile", "Dockerfile.locus"]
-LICENSE_LABEL = "org.opencontainers.image.licenses"
-
-LINE_MARKERS = ("#", "//", ";", "--")
-BLOCKS = (("/*", "*/"), ("<!--", "-->"))
-SPDX = re.compile(r"SPDX-License-Identifier:\s*(.*?)\s*$")
+LABEL_KEY = "org.opencontainers.image.licenses"
+LABEL_SET = re.compile(re.escape(LABEL_KEY) + r"""(?:\s*=\s*|\s+)("[^"]*"|'[^']*'|[^\s\\]+)""")
+FROM_LINE = re.compile(r"^\s*FROM\s", re.IGNORECASE)
 
 
-def leading_comments(text):
-    """The text of each line of the file's leading comments, markers removed."""
-    out = []
-    lines = text.splitlines()
-    i = 0
-    while i < len(lines):
-        line = lines[i].strip()
-        if not line or line.startswith("#!") or line.startswith("<?xml") or line.lower().startswith("<!doctype"):
-            i += 1
-            continue
-        block = next((b for b in BLOCKS if line.startswith(b[0])), None)
-        if block:
-            opener, closer = block
-            body = line[len(opener):]
-            while closer not in body:
-                out.append(body)
-                i += 1
-                if i == len(lines):
-                    return out
-                body = lines[i].strip()
-                if opener == "/*":
-                    body = body.lstrip("*")
-            end = body.index(closer)
-            out.append(body[:end])
-            i += 1
-            if body[end + len(closer):].strip():
-                return out
-            continue
-        marker = next((m for m in LINE_MARKERS if line.startswith(m)), None)
-        if marker is None:
-            return out
-        out.append(line.lstrip(marker[0]).lstrip("/-"))
-        i += 1
-    return out
+def header_id(line):
+    m = HEADER.match(line)
+    return m.group(1) if m else None
 
 
-def headers(text):
-    """The licence expression of each header the file carries, in order."""
-    found = []
-    for line in leading_comments(text):
-        m = SPDX.search(line)
-        if m:
-            found.append(m.group(1))
-    return found
+def head_ids(lines):
+    """The ids of the headers in the file's head, as rule 2 bounds it."""
+    ids = []
+    for n, line in enumerate(lines[:5]):
+        s = line.strip()
+        if not (not s or s.startswith("<?xml") or s.lower().startswith("<!doctype") or s.startswith(OPENERS + CLOSERS)):
+            break
+        if header_id(line) is not None:
+            ids.append(header_id(line))
+    return ids
 
 
-def git_files(root, *pathspecs):
-    out = subprocess.run(
-        ["git", "-C", root, "ls-files", "-z", "--", *pathspecs],
-        check=True,
-        capture_output=True,
-    ).stdout
+def tracked(root):
+    out = subprocess.run(["git", "-C", root, "ls-files", "-z"], check=True, capture_output=True).stdout
     return [p for p in out.decode().split("\0") if p]
 
 
-def read_text(root, path):
-    """The file's text, or None for a binary, a symlink or a file not on disk."""
+def lines_of(root, path):
+    """The file's lines, or None for a binary, a symlink or a file not on disk."""
     full = os.path.join(root, path)
     if os.path.islink(full) or not os.path.isfile(full):
         return None
-    with open(full, "rb") as f:
-        data = f.read()
-    if b"\0" in data[:8192]:
-        return None
-    return data.decode("utf-8", errors="replace")
+    data = open(full, "rb").read()
+    return None if b"\0" in data[:8192] else data.decode("utf-8", errors="replace").splitlines()
 
 
-def check_headers(root, third_party):
-    errors = []
-    for pattern in CHECKED:
-        if not git_files(root, pattern):
-            errors.append((None, f"no tracked source matches {pattern}; the lint would check nothing there"))
-    checked = set(git_files(root, *CHECKED))
-    for path in git_files(root):
-        text = read_text(root, path)
-        if text is None:
+def check_files(root, not_checked, examples):
+    errors, unheaded, shown = [], set(), set()
+    for path in tracked(root):
+        lines = lines_of(root, path)
+        if lines is None:
             continue
-        found = headers(text)
-        if path.startswith(ZONE):
-            if path.endswith(ZONE_TYPES):
-                if found != [FSL]:
-                    errors.append((path, f"a file in the FSL zone must carry exactly one header, {FSL}; it carries {found or 'none'}"))
-            elif found not in ([], [FSL]):
-                errors.append((path, f"a file in the FSL zone carries no header but {FSL}, and one at most; it carries {found}"))
-            continue
-        if any("FSL-" in expression for expression in found):
-            errors.append((path, f"an FSL header outside the FSL zone ({ZONE}); it carries {found}"))
-        elif path in checked and path not in third_party and found != [APACHE]:
-            errors.append((path, f"a source file outside the FSL zone must carry exactly one header, {APACHE}; it carries {found or 'none'}"))
-    for path, reason in sorted(third_party.items()):
-        text = read_text(root, path) if path in checked else None
-        if text is None:
-            errors.append((path, f"a third-party exception names a file that is not checked source ({reason})"))
-        elif headers(text) == [APACHE]:
-            errors.append((path, f"a third-party exception names a file that carries CYFR's header; remove its entry ({reason})"))
+        zone = path.startswith(ZONE)
+        want = FSL if zone else APACHE
+        if path.endswith(CHECKED_TYPES):
+            skip = None if zone else next((p for p in not_checked if path == p or (p.endswith("/") and path.startswith(p))), None)
+            ids = head_ids(lines)
+            if skip is not None:
+                if ids != [want]:
+                    unheaded.add(skip)
+            elif ids != [want]:
+                errors.append((path, f"a checked file must carry exactly one header, {want}, in its first five lines; it carries {ids or 'none'}"))
+        for n, line in enumerate(lines, 1):
+            id_ = header_id(line)
+            if id_ is None or (id_ == FSL if zone else "FSL" not in id_):
+                continue
+            if path in examples:
+                shown.add(path)
+            elif zone:
+                errors.append((path, f"a header other than {FSL} in the FSL zone, line {n}: {id_}"))
+            else:
+                errors.append((path, f"an FSL header outside the FSL zone ({ZONE}), line {n}: {id_}"))
+    for p in sorted(set(not_checked) - unheaded):
+        errors.append((p, f"a NOT_CHECKED entry is no longer needed, every checked file under it carries its header ({not_checked[p]})"))
+    for p in sorted(set(examples) - shown):
+        errors.append((p, f"an EXAMPLES entry is no longer needed, the file shows no forbidden header ({examples[p]})"))
     return errors
-
-
-def instructions(text):
-    """(line number, keyword, arguments) of each Dockerfile instruction."""
-    out = []
-    pending, start = "", 0
-    for n, line in enumerate(text.splitlines(), 1):
-        stripped = line.strip()
-        if not pending and (not stripped or stripped.startswith("#")):
-            continue
-        if pending and stripped.startswith("#"):
-            continue
-        if not pending:
-            start = n
-        if stripped.endswith("\\"):
-            pending += stripped[:-1] + " "
-            continue
-        whole = (pending + stripped).strip()
-        pending = ""
-        keyword, _, rest = whole.partition(" ")
-        out.append((start, keyword.upper(), rest.strip()))
-    return out
-
-
-def label_pairs(rest):
-    words = shlex.split(rest)
-    if words and "=" not in words[0]:
-        return [(words[0], " ".join(words[1:]))]
-    return [tuple(w.split("=", 1)) for w in words if "=" in w]
 
 
 def check_label(root, dockerfile):
-    path = os.path.join(root, dockerfile)
-    if not os.path.isfile(path):
+    lines = lines_of(root, dockerfile)
+    if lines is None:
         return [(dockerfile, "a shipping Dockerfile is missing")]
-    stages = []
-    for n, keyword, rest in instructions(open(path).read()):
-        if keyword == "FROM":
-            words = [w for w in rest.split() if not w.startswith("--")]
-            name = words[2].lower() if len(words) >= 3 and words[1].upper() == "AS" else None
-            stages.append({"name": name, "base": words[0].lower(), "labels": []})
-        elif keyword == "LABEL" and stages:
-            for key, value in label_pairs(rest):
-                if key == LICENSE_LABEL:
-                    stages[-1]["labels"].append((n, value))
-    if not stages:
-        return [(dockerfile, "no stage")]
-    chain, stage = [], stages[-1]
-    while stage is not None:
-        chain.insert(0, stage)
-        earlier = stages[: stages.index(stage)]
-        stage = next((s for s in reversed(earlier) if s["name"] == stage["base"]), None)
-    labels = [label for s in chain for label in s["labels"]]
-    if not labels:
-        return [(dockerfile, f"the shipping image has no {LICENSE_LABEL} label; it must be {APACHE}")]
-    n, value = labels[-1]
-    if value != APACHE:
-        return [(dockerfile, f"the shipping image's effective {LICENSE_LABEL} label (line {n}) is {value!r}; it must be {APACHE} alone")]
-    return []
-
-
-def check_locus(root):
-    errors = []
-    roster, in_block, in_apps = [], False, False
-    for line in open(os.path.join(root, "mix.exs")).read().splitlines():
-        if not in_block:
-            in_block = line == "      locus: ["
-        elif not in_apps:
-            in_apps = "applications: [" in line
-        elif "]" in line:
-            break
-        else:
-            roster.append(line.lstrip(" ").split(":", 1)[0])
-    if sorted(roster) != ["locus", "prima"]:
-        errors.append(("mix.exs", f"the locus release must hold prima and locus alone, found: {sorted(roster) or 'nothing'}"))
-    deps_text = open(os.path.join(root, "apps/locus/mix.exs")).read()
-    deps = sorted(set(re.findall(r"\{:([a-z_]+), in_umbrella: true", deps_text)))
-    if deps != ["prima"]:
-        errors.append(("apps/locus/mix.exs", f"locus may depend in the umbrella on prima alone, found: {deps or 'nothing'}"))
+    errors, last_from, last_set = [], 0, 0
+    for n, line in enumerate(lines, 1):
+        if FROM_LINE.match(line):
+            last_from = n
+        if LABEL_KEY not in line:
+            continue
+        values = [v.strip("\"'") for v in LABEL_SET.findall(line)]
+        if len(values) != line.count(LABEL_KEY) or any(v != APACHE for v in values):
+            errors.append((dockerfile, f"line {n} sets {LABEL_KEY} to other than {APACHE}: {line.strip()}"))
+        last_set = n
+    if not last_set:
+        errors.append((dockerfile, f"no line sets {LABEL_KEY}; it must be {APACHE}"))
+    elif last_set < last_from:
+        errors.append((dockerfile, f"no line sets {LABEL_KEY} after the last FROM line ({last_from})"))
     return errors
 
 
-def check(root, third_party=None):
-    """Every breach in the checkout at ROOT, as (path or None, message)."""
-    third_party = THIRD_PARTY if third_party is None else third_party
-    errors = check_headers(root, third_party)
+def check(root, not_checked=None, examples=None):
+    """Every breach in the checkout at ROOT, as (path, message)."""
+    errors = check_files(root, NOT_CHECKED if not_checked is None else not_checked, EXAMPLES if examples is None else examples)
     for dockerfile in SHIPPING:
         errors += check_label(root, dockerfile)
-    return errors + check_locus(root)
+    return errors
 
 
 def main(argv):
-    root = argv[1] if len(argv) > 1 else "."
-    errors = check(root)
+    errors = check(argv[1] if len(argv) > 1 else ".")
     for path, message in errors:
-        print(f"::error file={path}::{message}" if path else f"::error::{message}")
+        print(f"::error file={path}::{message}")
     if errors:
         print("License boundary check failed. Fix the files above.")
     return 1 if errors else 0

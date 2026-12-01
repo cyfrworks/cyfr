@@ -14,7 +14,7 @@ of CYFR's own code and documentation is Apache-2.0 today.
 
 The boundary is the application directory: CYFR's own code and
 documentation under `apps/enterprise/` will be FSL-1.1-Apache-2.0, and
-everywhere else they are Apache-2.0. CYFR's own source files of the types
+everywhere else they are Apache-2.0. The source files
 `.github/workflows/license-lint.yml` checks carry an in-band
 `SPDX-License-Identifier` header (there is no `REUSE.toml`), and that
 workflow enforces the boundary mechanically. The canonical license texts

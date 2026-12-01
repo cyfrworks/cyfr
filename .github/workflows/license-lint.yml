@@ -30,10 +30,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      # The check's own cases, each rule broken once, before it judges the
-      # tree.
-      - name: Test the boundary check
-        run: python3 -I tests/license_boundary_test.py
-
+      # The check's own cases, each rule broken once, then the check on
+      # this checkout.
       - name: Assert the licence boundary
-        run: python3 -I scripts/ci/license-boundary.py
+        run: python3 -I tests/license_boundary_test.py
