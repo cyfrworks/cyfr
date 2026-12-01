@@ -60,6 +60,16 @@ defmodule Compendium.Builds do
   A build has 270 seconds: the deadline the builder is sent and the client
   holds, inside the five minutes a tool call may take.
 
+  ## A reagent's libraries
+
+  The libraries a reagent's manifest pins (`Prima.Manifest.Embeds`) are
+  resolved under the caller, in the caller's own athanor, and sent with
+  its sources: each one's bytes and the `.wit` files at the top of its
+  `wit/` folder, at most `Prima.BuilderProtocol.max_library_wit_files/0`
+  of them. The sources and the libraries are held to the one bound of
+  `Prima.BuilderProtocol.max_source_bytes/0` on what the libraries' files
+  measure in their units, before a byte of any library is read.
+
   ## Progress
 
   `:on_progress` is called with `t:progress/0` for each progress line the
@@ -401,8 +411,9 @@ defmodule Compendium.Builds do
     with {:ok, kind, name, version} <- parse_reference(reference),
          {:ok, version} <- resolve_version(ctx, reference, version),
          {:ok, sources} <- read_sources(ctx, kind, name, version),
-         {:ok, libraries} <- libraries(ctx, kind, name, version),
-         :ok <- within_inputs(sources, libraries) do
+         {:ok, pins} <- libraries(ctx, kind, name, version),
+         :ok <- within_inputs(sources, pins),
+         {:ok, libraries} <- read_libraries(ctx, pins) do
       unit = %{kind: kind, name: name, version: version, sources: sources, libraries: libraries}
 
       with {:ok, built} <- build(build, unit),
@@ -553,19 +564,22 @@ defmodule Compendium.Builds do
   # The libraries a reagent embeds
   # ---------------------------------------------------------------------------
 
-  # The libraries the unit's manifest pins (`Prima.Manifest.Embeds`), each
-  # resolved under the caller, in the caller's own athanor, as the build
-  # sends it (`Prima.BuilderProtocol`): its bytes, verified against its
-  # pin, and its own package's WIT. A tincture embeds none, and neither
-  # does a unit without a manifest, which registration refuses later.
+  # The libraries the unit's manifest pins (`Prima.Manifest.Embeds`), none
+  # of them the unit's own reference, each resolved under the caller, in
+  # the caller's own athanor, and measured: what the build would send of
+  # it, its bytes and its own package's WIT, by their stored sizes, so the
+  # inputs' bound is checked before a byte of any library is read
+  # (`read_libraries/2`). A tincture embeds none, and neither does a unit
+  # without a manifest, which registration refuses later.
   defp libraries(_ctx, "t", _name, _version), do: {:ok, []}
 
   defp libraries(ctx, "r", name, version) do
     path = EntryPath.manifest_path("r", publisher(), name, version)
+    own = Prima.EntryRef.build("r", publisher(), name, version)
 
     with {:ok, text} <- Arca.get(Context.actor(ctx), path),
          {:ok, manifest} <- Prima.Manifest.decode_strict(text) do
-      case Prima.Manifest.Embeds.validate(manifest) do
+      case Prima.Manifest.Embeds.validate(manifest, own) do
         :ok -> resolve_all(ctx, Prima.Manifest.Embeds.from_manifest(manifest))
         {:error, refused} -> {:error, {:invalid_manifest, [refused]}}
       end
@@ -574,19 +588,23 @@ defmodule Compendium.Builds do
     end
   end
 
-  defp resolve_all(ctx, pins) do
-    Enum.reduce_while(pins, {:ok, []}, fn pin, {:ok, resolved} ->
-      case resolve(ctx, pin) do
-        {:ok, library} -> {:cont, {:ok, resolved ++ [library]}}
+  defp resolve_all(ctx, pins), do: each(pins, &resolve(ctx, &1))
+
+  # Each of `items` through `fun`, in order, or the first refusal.
+  defp each(items, fun) do
+    Enum.reduce_while(items, {:ok, []}, fn item, {:ok, done} ->
+      case fun.(item) do
+        {:ok, result} -> {:cont, {:ok, done ++ [result]}}
         {:error, _} = refused -> {:halt, refused}
       end
     end)
   end
 
   # One pin, read as the caller reads the Compendium: the row of its
-  # reference in the caller's athanor, its bytes, and its WIT. A library
-  # of another athanor is never read, and the caller is told only what it
-  # is told of one that does not exist.
+  # reference in the caller's athanor, then the files of its unit the
+  # build sends, listed and measured, none of them read. A library of
+  # another athanor is never read, and the caller is told only what it is
+  # told of one that does not exist.
   defp resolve(ctx, %{reference: reference, digest: digest}) do
     {:ok, %Prima.EntryRef{namespace: publisher, name: name, version: version}} =
       Prima.EntryRef.parse(reference)
@@ -594,8 +612,8 @@ defmodule Compendium.Builds do
     with {:ok, row} <- library_row(ctx, reference, name, version, publisher),
          :ok <- pinned(reference, digest, row.digest),
          :ok <- embeddable(row, reference),
-         {:ok, wasm} <- library_bytes(ctx, reference, digest, row),
-         {:ok, wit} <- library_wit(ctx, reference, row) do
+         {:ok, wasm} <- measured_wasm(ctx, reference, row),
+         {:ok, wit} <- measured_wit(ctx, reference, row) do
       {:ok, %{reference: reference, digest: digest, wasm: wasm, wit: wit}}
     end
   end
@@ -622,24 +640,115 @@ defmodule Compendium.Builds do
     )
   end
 
-  # A stored manifest that does not read is damage, never a library that
-  # asks for nothing.
-  defp embeddable(%{manifest: manifest} = row, reference) when is_map(manifest) do
-    case Prima.Manifest.Embeds.why_not(manifest, row.imports || [], reference) do
+  defp embeddable(row, reference) do
+    case Prima.Manifest.Embeds.why_not(row.manifest, row.imports, reference) do
       :ok -> :ok
       {:error, sentence} -> refused(sentence)
     end
   end
 
-  defp embeddable(_row, reference),
-    do: refused("the manifest of #{reference} cannot be read; register it again")
-
-  # The bytes the row's unit holds, verified against the pin: a unit whose
-  # bytes moved since they were registered is not the library pinned.
-  defp library_bytes(ctx, reference, digest, row) do
+  # The library's component in its unit, `{path, bytes it holds}`.
+  defp measured_wasm(ctx, reference, row) do
     path = EntryPath.wasm_path(row.publisher, row.name, row.version)
 
-    with {:ok, bytes} <- Arca.get(Context.actor(ctx), path),
+    case Arca.usage(Context.actor(ctx), path) do
+      {:ok, %{files: 1, bytes: bytes}} -> {:ok, {path, bytes}}
+      _missing_or_unreadable -> unread_bytes(reference)
+    end
+  end
+
+  defp unread_bytes(reference),
+    do: refused("the bytes of #{reference} could not be read; register it again")
+
+  # A library's own package: the `.wit` files at the top of its version's
+  # `wit/` folder, not the packages under its `deps/`, each
+  # `{name, path, bytes it holds}`. They are counted from the folder's
+  # listing, and a library of more than a build sends is refused before
+  # any is measured.
+  defp measured_wit(ctx, reference, row) do
+    actor = Context.actor(ctx)
+    folder = EntryPath.wit_dir(row.publisher, row.name, row.version)
+    max = BuilderProtocol.max_library_wit_files()
+
+    names =
+      case Arca.list_typed(actor, folder) do
+        {:ok, entries} ->
+          for {file, :file} <- entries, String.ends_with?(file, ".wit"), do: file
+
+        {:error, _reason} ->
+          []
+      end
+
+    cond do
+      names == [] ->
+        refused("#{reference} has no WIT of its own in its wit/ folder to build against")
+
+      length(names) > max ->
+        refused(
+          "#{reference} has #{length(names)} WIT files at the top of its wit/ folder, and a " <>
+            "build sends at most #{max} of one library; put its package in #{max} files or fewer"
+        )
+
+      true ->
+        names
+        |> Enum.sort()
+        |> each(fn file ->
+          case Arca.usage(actor, folder ++ [file]) do
+            {:ok, %{files: 1, bytes: bytes}} -> {:ok, {file, folder ++ [file], bytes}}
+            _missing_or_unreadable -> unread_wit(reference)
+          end
+        end)
+    end
+  end
+
+  defp unread_wit(reference),
+    do: refused("the WIT of #{reference} could not be read; register it again")
+
+  # What a library is charged against the inputs' bound: its bytes and its
+  # WIT, as its unit holds them.
+  defp charged(%{wasm: {_path, bytes}, wit: wit}),
+    do: bytes + Enum.sum(for {_file, _path, size} <- wit, do: size)
+
+  # The sources and the libraries are the build's inputs together, under
+  # the one bound the builder reads them within, checked on what the
+  # libraries' files measure. Sources alone past it are the build wire's
+  # refusal, as they always were.
+  defp within_inputs(_sources, []), do: :ok
+
+  defp within_inputs(sources, pins) do
+    max = BuilderProtocol.max_source_bytes()
+    from_sources = Enum.sum(for {_path, bytes} <- sources, do: byte_size(bytes))
+    total = from_sources + Enum.sum(Enum.map(pins, &charged/1))
+
+    if total <= max do
+      :ok
+    else
+      named =
+        Enum.map_join(pins, " and ", &"#{&1.reference} (#{charged(&1)} bytes of WASM and WIT)")
+
+      refused(
+        "The sources (#{from_sources} bytes) and the libraries #{named} come to #{total} " <>
+          "bytes, and a build reads at most #{max} bytes (1 MiB) of sources and libraries " <>
+          "together; embed a smaller library or fewer, or make the sources smaller"
+      )
+    end
+  end
+
+  # The libraries the bound allowed, read: each one's bytes, verified
+  # against its pin (a unit whose bytes moved since they were registered is
+  # not the library pinned), and the WIT files it was measured by, as the
+  # build sends them (`Prima.BuilderProtocol`).
+  defp read_libraries(ctx, pins), do: each(pins, &read_library(Context.actor(ctx), &1))
+
+  defp read_library(actor, %{reference: reference, digest: digest, wasm: {path, _}, wit: wit}) do
+    with {:ok, wasm} <- library_bytes(actor, reference, digest, path),
+         {:ok, files} <- each(wit, &wit_file(actor, reference, &1)) do
+      {:ok, %{reference: reference, digest: digest, wasm: wasm, wit: Map.new(files)}}
+    end
+  end
+
+  defp library_bytes(actor, reference, digest, path) do
+    with {:ok, bytes} <- Arca.get(actor, path),
          ^digest <- Prima.Digest.sha256(bytes) do
       {:ok, bytes}
     else
@@ -647,62 +756,15 @@ defmodule Compendium.Builds do
         pinned(reference, digest, held)
 
       {:error, _reason} ->
-        refused("the bytes of #{reference} could not be read; register it again")
+        unread_bytes(reference)
     end
   end
 
-  # A library's own package: the `.wit` files at the top of its version's
-  # `wit/` folder, not the packages under its `deps/`.
-  defp library_wit(ctx, reference, row) do
-    folder = EntryPath.wit_dir(row.publisher, row.name, row.version)
-
-    files =
-      case Arca.read_subtree(Context.actor(ctx), folder) do
-        {:ok, pairs} ->
-          for {[file], bytes} <- pairs,
-              String.ends_with?(file, ".wit"),
-              into: %{},
-              do: {file, bytes}
-
-        {:error, _reason} ->
-          %{}
-      end
-
-    if files == %{},
-      do: refused("#{reference} has no WIT of its own in its wit/ folder to build against"),
-      else: {:ok, files}
-  end
-
-  # The sources and the libraries are the build's inputs together, under
-  # the one bound the builder reads them within. Sources alone past it are
-  # the build wire's refusal, as they always were.
-  defp within_inputs(_sources, []), do: :ok
-
-  defp within_inputs(sources, libraries) do
-    max = BuilderProtocol.max_source_bytes()
-
-    total =
-      Enum.sum(for({_path, bytes} <- sources, do: byte_size(bytes))) + inputs_size(libraries)
-
-    if total <= max do
-      :ok
-    else
-      named =
-        Enum.map_join(libraries, " and ", &"#{&1.reference} (#{byte_size(&1.wasm)} bytes)")
-
-      refused(
-        "The sources and the libraries #{named} come to #{total} bytes, and a build reads at " <>
-          "most #{max} bytes (1 MiB) of sources and libraries together; embed a smaller " <>
-          "library or fewer, or make the sources smaller"
-      )
+  defp wit_file(actor, reference, {file, path, _bytes}) do
+    case Arca.get(actor, path) do
+      {:ok, bytes} -> {:ok, {file, bytes}}
+      {:error, _reason} -> unread_wit(reference)
     end
-  end
-
-  defp inputs_size(libraries) do
-    Enum.sum(
-      for library <- libraries,
-          do: byte_size(library.wasm) + Enum.sum(for({_p, b} <- library.wit, do: byte_size(b)))
-    )
   end
 
   defp with_libraries(request, []), do: request

@@ -31,6 +31,8 @@ defmodule Compendium.BuildsTest do
 
   import Prima.Test.Wait
 
+  require Ecto.Query
+
   @wasm Cyfr.Test.Guests.wasm(:reagent)
   @reference "r:local.adder:0.1.0"
   @unit EntryPath.version_dir("r", "local", "adder", "0.1.0")
@@ -387,6 +389,92 @@ defmodule Compendium.BuildsTest do
 
       refute registered?(ctx)
       ScriptedBuilder.await_builds()
+    end
+  end
+
+  describe "a build's libraries, as their rows are stored" do
+    @embed Path.expand("../../../../../tests/wasm/embed", __DIR__)
+
+    defp embed_file(path), do: File.read!(Path.join([@embed | path]))
+
+    # The embedder's component, which composes indicators and stats, as the
+    # builder would answer it, with the WIT it was built against.
+    defp composed do
+      %{
+        language: :rust,
+        target_type: :reagent,
+        outputs: %{
+          "reagent.wasm" => embed_file(["embedder.wasm"]),
+          "wit/embedder.wit" => embed_file(["embedder", "wit", "embedder.wit"]),
+          "wit/deps/embeds-1/indicators.wit" =>
+            embed_file(["indicators", "wit", "indicators.wit"]),
+          "wit/deps/embeds-2/stats.wit" => embed_file(["stats", "wit", "stats.wit"])
+        },
+        diagnostics: []
+      }
+    end
+
+    # indicators, published with `manifest` (none when nil), and the adder
+    # pinning it.
+    defp indicators!(ctx, manifest) do
+      library = embed_file(["indicators.wasm"])
+
+      metadata =
+        %{name: "indicators", version: "0.1.0", description: "A library"}
+        |> then(&if(manifest, do: Map.put(&1, :manifest, Jason.encode!(manifest)), else: &1))
+
+      {:ok, _} =
+        Compendium.Registry.publish_bytes(ctx, library, metadata,
+          unit_files: [
+            {["wit", "indicators.wit"], embed_file(["indicators", "wit", "indicators.wit"])}
+          ]
+        )
+
+      digest = Prima.Digest.sha256(library)
+
+      manifest!(ctx, %{
+        "embeds" => [%{"reference" => "r:local.indicators:0.1.0", "digest" => digest}]
+      })
+
+      digest
+    end
+
+    test "a library published without a manifest asks for nothing, and the build embeds it",
+         %{ctx: ctx} do
+      digest = indicators!(ctx, nil)
+
+      assert {:ok, %{manifest: nil}} =
+               Compendium.Registry.get(ctx, "indicators", "0.1.0", "local", "r")
+
+      ScriptedBuilder.script([{:stream, [{:result, composed()}]}])
+
+      assert {:ok, %{registration: "registered"}} = compile(ctx)
+
+      assert [%{libraries: [%{reference: "r:local.indicators:0.1.0", digest: ^digest}]}] =
+               ScriptedBuilder.requests()
+
+      ScriptedBuilder.await_builds()
+    end
+
+    @tag :capture_log
+    test "a library whose stored imports do not read is refused before anything is sent",
+         %{ctx: ctx} do
+      indicators!(ctx, %{"name" => "indicators", "version" => "0.1.0"})
+
+      {1, _} =
+        Ecto.Query.from(e in Arca.Schemas.Entry,
+          where: e.athanor_id == ^ctx.athanor_id and e.name == "indicators"
+        )
+        |> Arca.Repo.update_all(set: [imports: "not json"])
+
+      assert {:error, reason} = compile(ctx)
+
+      assert Sanctum.Refusals.render(reason) ==
+               "r:local.indicators:0.1.0 cannot be embedded: its imports could not be read; " <>
+                 "register it again."
+
+      assert ScriptedBuilder.requests() == []
+      refute registered?(ctx)
     end
   end
 

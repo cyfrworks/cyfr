@@ -88,6 +88,47 @@ defmodule Prima.Manifest.EmbedsTest do
                  "lowercase hex digits"
     end
 
+    test "a pin's reference is held to the reference grammar, in its owner's reason" do
+      {:error, reason} = Prima.EntryRef.validate("r:local.BAD:1.0.0")
+
+      assert sentence([pin("r:local.BAD:1.0.0", @indicators)]) ==
+               ~s(embeds pins "r:local.BAD:1.0.0", which is no valid reference: ) <> reason
+
+      assert reason ==
+               "name must be lowercase alphanumeric with hyphens, cannot start/end with hyphen"
+    end
+
+    test "a reagent that pins its own reference is refused, at the manifest and at its entry" do
+      own = %{
+        "name" => "averages",
+        "publisher" => "local",
+        "version" => "0.1.0",
+        "embeds" => [pin("r:local.averages:0.1.0", @indicators)]
+      }
+
+      self_pin =
+        {:error,
+         {:invalid_embeds,
+          ~s(embeds pins "r:local.averages:0.1.0", which is this reagent itself; a reagent ) <>
+            "embeds other reagents, never itself"}}
+
+      # The manifest declares its own reference.
+      assert Embeds.validate(own) == self_pin
+
+      assert Manifest.validate(own, fn _ -> true end) ==
+               {:error, {:invalid_manifest, [elem(self_pin, 1)]}}
+
+      # One that does not declare it all is refused against the entry's
+      # own, as registration and the build know it.
+      undeclared = Map.delete(own, "publisher")
+      assert Embeds.validate(undeclared) == :ok
+      assert Embeds.validate(undeclared, "r:local.averages:0.1.0") == self_pin
+
+      # Another version of the same reagent is another reagent.
+      assert Embeds.validate(Map.put(own, "version", "0.2.0")) == :ok
+      assert Embeds.from_manifest(own) == []
+    end
+
     test "the block is a reagent's alone" do
       manifest = %{"tincture" => %{}, "embeds" => [pin("r:local.indicators:0.1.0", @indicators)]}
 
@@ -187,8 +228,38 @@ defmodule Prima.Manifest.EmbedsTest do
 
     test "only a reagent is a library, and what does not read is not embeddable" do
       refute Embeds.embeddable?(%{"tincture" => %{}}, [])
-      refute Embeds.embeddable?(nil, [])
       refute Embeds.embeddable?(%{}, nil)
+    end
+
+    test "a library with no manifest asks for nothing, and is embeddable if its imports are" do
+      assert Embeds.embeddable?(nil, @wasi)
+      assert Embeds.why_not(nil, @wasi, "r:local.indicators:0.1.0") == :ok
+
+      assert Embeds.why_not(nil, ["cyfr:host/http@1.0.0"], "r:local.indicators:0.1.0") ==
+               {:error,
+                "r:local.indicators:0.1.0 cannot be embedded: it imports cyfr:host/http@1.0.0, " <>
+                  "and an embedded library imports nothing beyond WASI 0.2"}
+    end
+
+    test "imports or a manifest as stored that do not read are unknown, never none" do
+      for imports <- [nil, ~s(["wasi:io/streams@0.2.12"), "not json", [1]] do
+        refute Embeds.embeddable?(%{}, imports), inspect(imports)
+
+        assert Embeds.why_not(%{}, imports, "r:local.indicators:0.1.0") ==
+                 {:error,
+                  "r:local.indicators:0.1.0 cannot be embedded: its imports could not be read; " <>
+                    "register it again"}
+      end
+
+      refute Embeds.embeddable?("{not json", @wasi)
+
+      assert Embeds.why_not("{not json", @wasi, "r:local.indicators:0.1.0") ==
+               {:error,
+                "r:local.indicators:0.1.0 cannot be embedded: its manifest could not be read; " <>
+                  "register it again"}
+
+      # A manifest stored as its JSON text reads as that manifest.
+      assert Embeds.embeddable?(~s({"description": "averages"}), @wasi)
     end
   end
 

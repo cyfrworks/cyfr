@@ -12,7 +12,7 @@ defmodule Prima.Manifest.Embeds do
       ]
 
   A library is a reagent of the embedder's own athanor that asks for
-  nothing (`embeddable?/2`). The build composes each one into the
+  nothing (`why_not/3`). The build composes each one into the
   reagent's file, where its interface is the reagent's own to call,
   typed; its calls are the reagent's, under the reagent's grant.
 
@@ -20,12 +20,18 @@ defmodule Prima.Manifest.Embeds do
 
   A list of at most `max/0` entries, each exactly a `reference` and a
   `digest`: the reference a reagent's, with its version
-  (`r:publisher.name:x.y.z`, `Prima.EntryRef`'s canonical spelling), and
-  the digest `sha256:` and 64 lowercase hexadecimal digits. No reference
-  and no digest is named twice, and the block is valid only on a
-  reagent's manifest. It is apart from `dependencies`, which names what a
-  reagent calls at run time, and the release digest covers it
-  (`Compendium.ReleaseDigest`).
+  (`r:publisher.name:x.y.z`, `Prima.EntryRef`'s canonical spelling, every
+  part of it valid by `Prima.EntryRef.validate/1`), and the digest
+  `sha256:` and 64 lowercase hexadecimal digits. No reference and no
+  digest is named twice, no reference is the reagent's own, and the block
+  is valid only on a reagent's manifest. It is apart from `dependencies`,
+  which names what a reagent calls at run time, and the release digest
+  covers it (`Compendium.ReleaseDigest`).
+
+  A reagent's own reference is known to the manifest alone only when it
+  declares its `publisher`, `name` and `version`; registration and the
+  build know it from the entry's folder or its publish, and hold the
+  block to it (`validate/2`).
 
   ## The count: who computes it, where it rests, who signs and trusts it
 
@@ -62,7 +68,7 @@ defmodule Prima.Manifest.Embeds do
   What the bytes prove, at every registration: each pinned library is
   nested in the file, by its digest, and imports only WASI 0.2. What
   they cannot prove: the library's own manifest, and the athanor it came
-  from. Those are the build's checks (`embeddable?/2`, made when
+  from. Those are the build's checks (`why_not/3`, made when
   `Compendium.Builds` resolves each pin under the caller, in the caller's
   own athanor, which answers a pin on another athanor's library as one
   that does not exist). A reagent pulled already composed carries only
@@ -90,21 +96,32 @@ defmodule Prima.Manifest.Embeds do
   def max, do: @max
 
   @doc """
-  Holds a decoded manifest's `embeds` block to its grammar. A manifest
-  without the key passes. Answers the first refusal as
-  `{:invalid_embeds, sentence}`, the form `Prima.Manifest`'s other block
-  checks answer.
+  Holds a decoded manifest's `embeds` block to its grammar, a pin of the
+  reagent's own reference among what it refuses: the reference the
+  manifest declares by its `publisher`, `name` and `version`, when it
+  names all three (`validate/2`). A manifest without the key passes.
+  Answers the first refusal as `{:invalid_embeds, sentence}`, the form
+  `Prima.Manifest`'s other block checks answer.
   """
   @spec validate(map()) :: :ok | {:error, {:invalid_embeds, String.t()}}
-  def validate(%{"embeds" => block} = manifest) do
+  def validate(manifest) when is_map(manifest), do: validate(manifest, declared(manifest))
+
+  @doc """
+  `validate/1`, holding the block to `reference`, the reagent's own
+  pinned reference as its entry knows it (registration from its folder or
+  its publish, the build from the reference it builds), or to none when
+  `nil`: a reagent is never a library of itself.
+  """
+  @spec validate(map(), String.t() | nil) :: :ok | {:error, {:invalid_embeds, String.t()}}
+  def validate(%{"embeds" => block} = manifest, reference) do
     if Prima.Manifest.kind(manifest) == {:ok, "r"},
-      do: validate_list(block),
+      do: validate_list(block, reference),
       else: refuse("embeds is only valid on a reagent's manifest")
   end
 
-  def validate(manifest) when is_map(manifest), do: :ok
+  def validate(manifest, _reference) when is_map(manifest), do: :ok
 
-  defp validate_list(list) when is_list(list) do
+  defp validate_list(list, own) when is_list(list) do
     references = Enum.map(list, &member(&1, "reference"))
     digests = Enum.map(list, &member(&1, "digest"))
 
@@ -115,8 +132,8 @@ defmodule Prima.Manifest.Embeds do
             "so name #{@max} or fewer"
         )
 
-      not Enum.all?(list, &pin?/1) ->
-        refuse(list |> Enum.reject(&pin?/1) |> hd() |> pin_sentence())
+      sentence = Enum.find_value(list, &pin_refusal/1) ->
+        refuse(sentence)
 
       references != Enum.uniq(references) ->
         refuse("embeds names #{hd(references -- Enum.uniq(references))} more than once")
@@ -124,40 +141,67 @@ defmodule Prima.Manifest.Embeds do
       digests != Enum.uniq(digests) ->
         refuse("embeds names the library #{hd(digests -- Enum.uniq(digests))} more than once")
 
+      own != nil and own in references ->
+        refuse(
+          "embeds pins #{Prima.Manifest.show(own)}, which is this reagent itself; a reagent " <>
+            "embeds other reagents, never itself"
+        )
+
       true ->
         :ok
     end
   end
 
-  defp validate_list(_other), do: refuse("embeds must be a list")
+  defp validate_list(_other, _own), do: refuse("embeds must be a list")
+
+  # The reference a manifest declares for itself, when it names all of it.
+  defp declared(%{"publisher" => publisher, "name" => name, "version" => version})
+       when is_binary(publisher) and is_binary(name) and is_binary(version),
+       do: Prima.EntryRef.build("r", publisher, name, version)
+
+  defp declared(_manifest), do: nil
 
   defp member(%{} = pin, key), do: Map.get(pin, key)
   defp member(_pin, _key), do: nil
 
-  defp pin?(%{"reference" => reference, "digest" => digest} = pin) when map_size(pin) == 2,
-    do: pinned_reagent?(reference) and is_binary(digest) and Regex.match?(@digest, digest)
+  # Why a pin is refused, or nil.
+  defp pin_refusal(%{"reference" => reference, "digest" => digest} = pin)
+       when map_size(pin) == 2 do
+    cond do
+      sentence = unpinned(reference) ->
+        sentence
 
-  defp pin?(_pin), do: false
+      not (is_binary(digest) and Regex.match?(@digest, digest)) ->
+        "embeds pins #{reference} by a digest that is not sha256: and 64 lowercase hex digits"
 
-  defp pinned_reagent?(reference) when is_binary(reference) do
-    case Prima.EntryRef.parse(reference) do
-      {:ok, %Prima.EntryRef{kind: "r", version: version} = parsed} when is_binary(version) ->
-        Prima.EntryRef.to_string(parsed) == reference
-
-      _ ->
-        false
+      true ->
+        nil
     end
   end
 
-  defp pinned_reagent?(_reference), do: false
+  defp pin_refusal(_pin), do: "each embeds entry is an object of exactly reference and digest"
 
-  defp pin_sentence(%{"reference" => reference, "digest" => _} = pin) when map_size(pin) == 2 do
-    if pinned_reagent?(reference),
-      do: "embeds pins #{reference} by a digest that is not sha256: and 64 lowercase hex digits",
-      else: "an embeds reference is a reagent's with its version, as r:publisher.name:1.0.0"
+  @reference_shape "an embeds reference is a reagent's with its version, as r:publisher.name:1.0.0"
+
+  # Why `reference` is not a reagent's pinned reference in its one
+  # spelling, or nil. Every part of it is held to the reference grammar's
+  # owner (`Prima.EntryRef`), whose reason the sentence gives.
+  defp unpinned(reference) when is_binary(reference) do
+    with {:ok, %Prima.EntryRef{kind: "r", version: version} = parsed} when is_binary(version) <-
+           Prima.EntryRef.parse(reference),
+         ^reference <- Prima.EntryRef.to_string(parsed),
+         :ok <- Prima.EntryRef.validate(reference) do
+      nil
+    else
+      {:error, reason} ->
+        "embeds pins #{Prima.Manifest.show(reference)}, which is no valid reference: #{reason}"
+
+      _another_entry_or_spelling ->
+        @reference_shape
+    end
   end
 
-  defp pin_sentence(_pin), do: "each embeds entry is an object of exactly reference and digest"
+  defp unpinned(_reference), do: @reference_shape
 
   @doc """
   The pins a manifest names, in its order. An absent block names none,
@@ -174,29 +218,44 @@ defmodule Prima.Manifest.Embeds do
 
   def from_manifest(_manifest), do: []
 
-  @doc """
-  Whether a library may be embedded, derived from its stored manifest and
-  its stored imports (the registry's row): it is a reagent that asks for
-  nothing — no `needs`, `caps`, `asks`, static `dependencies`, `provides`
-  or `embeds` — and every name it imports is a WASI 0.2 interface. A
-  manifest that does not read, or imports not read whole, are not
-  embeddable.
-  """
+  @doc "Whether a library may be embedded: `why_not/3`'s decision, as a boolean."
   @spec embeddable?(term(), term()) :: boolean()
-  def embeddable?(manifest, imports) when is_map(manifest) and is_list(imports),
-    do: why_not(manifest, imports) == :ok
-
-  def embeddable?(_manifest, _imports), do: false
+  def embeddable?(manifest, imports), do: why_not(manifest, imports) == :ok
 
   @doc """
-  Why the library `reference` may not be embedded, as the sentence its
-  embedder reads, or `:ok`: what `embeddable?/2` decides, the first
-  reason found.
-  """
-  @spec why_not(map(), [String.t()], String.t()) :: :ok | {:error, String.t()}
-  def why_not(manifest, imports, reference \\ "The library")
+  Whether the library `reference` may be embedded, decided from its
+  registry row as stored, `:ok` or the sentence its embedder reads: the
+  one decision, made by the build for each pin it resolves and by the
+  `embeddable` filter of list and search (`embeddable?/2`).
 
-  def why_not(manifest, imports, reference) when is_map(manifest) and is_list(imports) do
+  A library is a reagent that asks for nothing — no `needs`, `caps`,
+  `asks`, static `dependencies`, `provides` or `embeds` — and every name
+  it imports is a WASI 0.2 interface. `manifest` is the row's as stored:
+  one that is absent asks for nothing, as an empty one does, and one
+  that does not decode (`Prima.Manifest.decode_strict/1`) is damage,
+  never read as asking for nothing. `imports` is the row's import names,
+  known when they are a list of names; anything else is imports that
+  could not be read, unknown and never none, and not embeddable.
+  """
+  @spec why_not(term(), term(), String.t()) :: :ok | {:error, String.t()}
+  def why_not(stored_manifest, imports, reference \\ "The library") do
+    case Prima.Manifest.decode_strict(stored_manifest) do
+      {:ok, manifest} ->
+        if is_list(imports) and Enum.all?(imports, &is_binary/1),
+          do: decide(manifest, imports, reference),
+          else: unread(reference, "imports")
+
+      {:error, :malformed_manifest} ->
+        unread(reference, "manifest")
+    end
+  end
+
+  defp unread(reference, what),
+    do:
+      {:error,
+       "#{reference} cannot be embedded: its #{what} could not be read; register it again"}
+
+  defp decide(manifest, imports, reference) do
     cond do
       Prima.Manifest.kind(manifest) != {:ok, "r"} ->
         {:error, "#{reference} cannot be embedded: only a reagent is a library"}

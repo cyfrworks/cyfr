@@ -1,6 +1,29 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 
+defmodule Compendium.EmbedsTest.LibraryReads do
+  @moduledoc false
+  # A store that reads no byte of the units the test names: each read of
+  # one of their files is told to the test, and refused, so a build that
+  # read a library before its bound allowed it answers that refusal.
+  use Arca.Storage.TestDouble
+
+  def get(actor, path) do
+    case Application.get_env(:cyfr, __MODULE__) do
+      {test, names} when is_pid(test) ->
+        if Enum.any?(names, &(&1 in path)) do
+          send(test, {:library_read, path})
+          {:error, :eacces}
+        else
+          Arca.Adapters.Local.get(actor, path)
+        end
+
+      nil ->
+        Arca.Adapters.Local.get(actor, path)
+    end
+  end
+end
+
 defmodule Compendium.EmbedsTest do
   @moduledoc """
   Embedding without a Rust toolchain, through the public tools: the pins
@@ -21,6 +44,8 @@ defmodule Compendium.EmbedsTest do
   alias Compendium.Builds.Provider, as: Build
   alias Compendium.{EntryPath, Registry, ReleaseDigest}
   alias Cyfr.Test.LocusService
+
+  require Ecto.Query
 
   @moduletag timeout: 120_000
 
@@ -109,8 +134,9 @@ defmodule Compendium.EmbedsTest do
     ]
 
   # A reagent scaffolded as an author scaffolds one, its manifest then
-  # naming `embeds`, and compiled with the build tool.
-  defp compile_embedding(ctx, embeds, extra_sources) do
+  # naming `embeds` beside the identity keys `declared` it keeps, and
+  # compiled with the build tool.
+  defp compile_embedding(ctx, embeds, extra_sources, declared) do
     reference = "r:local.averages:0.1.0"
     base = EntryPath.version_dir("r", "local", "averages", "0.1.0")
     actor = Sanctum.Context.actor(ctx)
@@ -118,13 +144,10 @@ defmodule Compendium.EmbedsTest do
     if Arca.get(actor, base ++ ["src", "src", "lib.rs"]) == {:error, :not_found},
       do: {:ok, _} = Compendium.Scaffold.create(ctx, "averages", "r", "0.1.0")
 
-    manifest = %{
-      "name" => "averages",
-      "version" => "0.1.0",
-      "publisher" => "local",
-      "description" => "Averages through its libraries",
-      "embeds" => embeds
-    }
+    manifest =
+      %{"name" => "averages", "version" => "0.1.0", "publisher" => "local"}
+      |> Map.take(declared)
+      |> Map.merge(%{"description" => "Averages through its libraries", "embeds" => embeds})
 
     :ok =
       Arca.put(
@@ -139,10 +162,33 @@ defmodule Compendium.EmbedsTest do
     Build.handle("build", ctx, %{"action" => "compile", "reference" => reference})
   end
 
-  defp refusal(ctx, embeds, extra_sources \\ []) do
-    assert {:error, reason} = compile_embedding(ctx, embeds, extra_sources)
+  defp refusal(ctx, embeds, extra_sources \\ [], declared \\ ~w(name version publisher)) do
+    assert {:error, reason} = compile_embedding(ctx, embeds, extra_sources, declared)
     Sanctum.Refusals.render(reason)
   end
+
+  # From here on, a read of any file of the units `names` is refused and
+  # told to the test as `{:library_read, path}`.
+  defp observe_library_reads!(names) do
+    prev = Application.get_env(:arca, :storage_adapter)
+
+    on_exit(fn ->
+      Application.delete_env(:cyfr, Compendium.EmbedsTest.LibraryReads)
+
+      if prev,
+        do: Application.put_env(:arca, :storage_adapter, prev),
+        else: Application.delete_env(:arca, :storage_adapter)
+    end)
+
+    Application.put_env(:cyfr, Compendium.EmbedsTest.LibraryReads, {self(), names})
+    Application.put_env(:arca, :storage_adapter, Compendium.EmbedsTest.LibraryReads)
+  end
+
+  # What a library is charged against a build's input bound: its bytes and
+  # its WIT.
+  defp charged(name), do: byte_size(bytes(name)) + byte_size(wit(name))
+
+  @over_bound ~r/^The sources \((\d+) bytes\) and the libraries r:local\.indicators:0\.1\.0 \((\d+) bytes of WASM and WIT\) and r:local\.stats:0\.1\.0 \((\d+) bytes of WASM and WIT\) come to (\d+) bytes, and a build reads at most 1048576 bytes \(1 MiB\) of sources and libraries together; embed a smaller library or fewer, or make the sources smaller\.$/
 
   defp run(ctx, reference, function, args) do
     Opus.Provider.handle("execution", ctx, %{
@@ -225,14 +271,95 @@ defmodule Compendium.EmbedsTest do
              "r:local.caller:0.1.0 cannot be embedded: it imports #{first_host}, and an " <>
                "embedded library imports nothing beyond WASI 0.2."
 
-    # The sources and the libraries share the build's one input bound.
+    # The sources and the libraries share the build's one input bound, each
+    # library charged its bytes and its WIT.
     filler = String.duplicate("/", 1_048_576 - 64_000)
     sentence = refusal(ctx, two_pins(), [{["src", "filler.rs"], filler}])
 
-    sizes = for name <- ~w(indicators stats), do: byte_size(bytes(name))
+    assert sentence =~ @over_bound
 
-    assert sentence =~
-             ~r/^The sources and the libraries r:local\.indicators:0\.1\.0 \(#{Enum.at(sizes, 0)} bytes\) and r:local\.stats:0\.1\.0 \(#{Enum.at(sizes, 1)} bytes\) come to \d+ bytes, and a build reads at most 1048576 bytes \(1 MiB\) of sources and libraries together; embed a smaller library or fewer, or make the sources smaller\.$/
+    [sources, indicators, stats, total] =
+      @over_bound
+      |> Regex.run(sentence, capture: :all_but_first)
+      |> Enum.map(&String.to_integer/1)
+
+    assert {indicators, stats} == {charged("indicators"), charged("stats")}
+    assert total == sources + indicators + stats
+    assert sources <= 1_048_576
+  end
+
+  test "sources that fill the allowance are refused before a byte of any library is read",
+       %{ctx: ctx} do
+    :ok = libraries!(ctx)
+    observe_library_reads!(~w(indicators stats))
+
+    filler = String.duplicate("/", 1_048_576)
+    sentence = refusal(ctx, two_pins(), [{["src", "filler.rs"], filler}])
+
+    assert sentence =~ @over_bound
+
+    [sources, indicators, stats, total] =
+      @over_bound
+      |> Regex.run(sentence, capture: :all_but_first)
+      |> Enum.map(&String.to_integer/1)
+
+    assert {indicators, stats} == {charged("indicators"), charged("stats")}
+    assert total == sources + indicators + stats
+
+    # Neither library's bytes nor its WIT was read: the bound was checked on
+    # what their files measure.
+    refute_received {:library_read, _path}
+  end
+
+  test "a library of more WIT files than a build sends is refused before anything is sent",
+       %{ctx: ctx} do
+    parts = for n <- 1..64, do: {["wit", "part-#{n}.wit"], "// part #{n} of the package\n"}
+
+    {:ok, _} =
+      publish(ctx, "wide", bytes("indicators"), [
+        {["wit", "indicators.wit"], wit("indicators")} | parts
+      ])
+
+    assert refusal(ctx, [pin("r:local.wide:0.1.0", digest("indicators"))]) ==
+             "r:local.wide:0.1.0 has 65 WIT files at the top of its wit/ folder, and a build " <>
+               "sends at most 64 of one library; put its package in 64 files or fewer."
+  end
+
+  test "a reagent that pins its own reference is refused at registration and at the build",
+       %{ctx: ctx, other: other} do
+    sentence = fn reference ->
+      ~s(The manifest is refused: embeds pins "#{reference}", which is this reagent itself; ) <>
+        "a reagent embeds other reagents, never itself."
+    end
+
+    # The composed bytes hold indicators: its own reference pinned at that
+    # genuine nested digest. The manifest names no publisher, so the
+    # manifest alone does not say the pin is its own; registration does,
+    # from the reference it registers.
+    own = pin("r:local.embedder:0.1.0", digest("indicators"))
+
+    assert {:error, reason} =
+             publish(other, "embedder", bytes("embedder"), embedder_wit(), %{"embeds" => [own]})
+
+    assert Sanctum.Refusals.render(reason) == sentence.("r:local.embedder:0.1.0")
+
+    # Declaring its publisher too, the manifest check refuses it the same.
+    assert {:error, reason} =
+             publish(other, "embedder", bytes("embedder"), embedder_wit(), %{
+               "publisher" => "local",
+               "embeds" => [own]
+             })
+
+    assert Sanctum.Refusals.render(reason) == sentence.("r:local.embedder:0.1.0")
+    assert {:error, :not_found} = Registry.get(other, "embedder", "0.1.0", "local", "r")
+
+    # The build refuses it before any pin is resolved, from the reference it
+    # builds, the manifest naming no publisher.
+    :ok = libraries!(ctx)
+    self_pin = [pin("r:local.averages:0.1.0", digest("indicators"))]
+
+    assert refusal(ctx, self_pin, [], ~w(name version)) == sentence.("r:local.averages:0.1.0")
+    assert refusal(ctx, self_pin) == sentence.("r:local.averages:0.1.0")
   end
 
   # ---------------------------------------------------------------------------
@@ -355,6 +482,47 @@ defmodule Compendium.EmbedsTest do
 
     assert names.(Compendium.Providers.Entry.handle(ctx, %{"action" => "list"})) ==
              ["caller", "embedder", "indicators", "stats"]
+  end
+
+  @tag :capture_log
+  test "a library with no manifest is listed by its imports, and one whose imports do not read is not",
+       %{ctx: ctx} do
+    # Published without a manifest: its row holds none.
+    {:ok, _} =
+      Registry.publish_bytes(
+        ctx,
+        bytes("indicators"),
+        %{name: "bare", version: "0.1.0", description: "bare"},
+        unit_files: [{["wit", "indicators.wit"], wit("indicators")}]
+      )
+
+    assert {:ok, %{manifest: nil}} = Registry.get(ctx, "bare", "0.1.0", "local", "r")
+
+    # A library whose stored imports are damaged: unknown, never none.
+    {:ok, _} = publish(ctx, "stats", bytes("stats"), [{["wit", "stats.wit"], wit("stats")}])
+
+    {1, _} =
+      Ecto.Query.from(e in Arca.Schemas.Entry,
+        where: e.athanor_id == ^ctx.athanor_id and e.name == "stats"
+      )
+      |> Arca.Repo.update_all(set: [imports: "not json"])
+
+    names = fn {:ok, %{entries: entries}} -> entries |> Enum.map(& &1.name) |> Enum.sort() end
+
+    assert names.(
+             Compendium.Providers.Entry.handle(ctx, %{"action" => "list", "embeddable" => true})
+           ) == ["bare"]
+
+    assert names.(
+             Compendium.Providers.Entry.handle(ctx, %{
+               "action" => "search",
+               "query" => "",
+               "embeddable" => true
+             })
+           ) == ["bare"]
+
+    assert names.(Compendium.Providers.Entry.handle(ctx, %{"action" => "list"})) ==
+             ["bare", "stats"]
   end
 
   # The probe's WIT folder, CYFR's host package among its deps.

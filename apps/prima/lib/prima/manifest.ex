@@ -251,7 +251,8 @@ defmodule Prima.Manifest do
       * a malformed `asks` block, or one on a manifest that is not a
         reagent's (`Prima.Manifest.Asks.validate/1`);
       * a malformed `embeds` block — more than
-        `Prima.Manifest.Embeds.max/0` libraries among it — or one on a
+        `Prima.Manifest.Embeds.max/0` libraries among it, or a pin of the
+        reference the manifest declares for itself — or one on a
         manifest that is not a reagent's
         (`Prima.Manifest.Embeds.validate/1`);
       * a malformed `dependencies` block, which feeds activation-graph and

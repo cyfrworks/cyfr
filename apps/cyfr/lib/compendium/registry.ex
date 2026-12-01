@@ -171,6 +171,7 @@ defmodule Compendium.Registry do
          {:ok, manifest_map} <- decode_manifest_strict(manifest_bytes),
          :ok <- validate_manifest_grammar(manifest_map),
          :ok <- validate_manifest_kind(manifest_map, "r"),
+         :ok <- validate_own_pins(manifest_map, {"r", publisher, name, version}),
          {:ok, warnings} <- check_provides(ctx, manifest_map),
          {:ok, validation} <- validate_reagent(wasm_bytes, wit_files(unit_files), manifest_map),
          # Before the unit commit: a refused republish must leave no bytes
@@ -589,6 +590,7 @@ defmodule Compendium.Registry do
          :ok <- validate_manifest_identity(manifest, publisher, name, version),
          :ok <- validate_manifest_grammar(manifest),
          :ok <- validate_manifest_kind(manifest, kind),
+         :ok <- validate_own_pins(manifest, key),
          :ok <- validate_name(name),
          :ok <- validate_version(version),
          {:ok, validation} <- validate_artifact_arca(ctx, segments, kind, manifest) do
@@ -685,8 +687,8 @@ defmodule Compendium.Registry do
   - `:tags` - Tags filter (AND logic)
   - `:license` - License filter
   - `:embeddable` - `true` for only the reagents another may embed
-    (`Prima.Manifest.Embeds.embeddable?/2`, derived from each row's
-    manifest and imports as it is read)
+    (`Prima.Manifest.Embeds.why_not/3`, decided from each row's manifest
+    and imports as they are stored)
   - `:limit` - Max results (default 20)
 
   Answers `%{entries: rows, total: count}`. Every row this module
@@ -1442,9 +1444,26 @@ defmodule Compendium.Registry do
     |> Map.update(:tags, [], &decode_json/1)
     |> Map.update(:functions, nil, &decode_described/1)
     |> Map.update(:exports, nil, &decode_described/1)
-    |> Map.update(:imports, nil, &decode_described/1)
+    |> Map.update(:imports, nil, &decode_imports(&1, row))
     |> Map.update(:manifest, nil, &decode_manifest_json(&1, row))
   end
+
+  # Imports that do not decode are unknown, never none: they reach every
+  # reader as the text storage holds, which no reader takes for a list of
+  # names (`Prima.Manifest.Embeds.why_not/3`). The line names the entry,
+  # never the column's bytes.
+  defp decode_imports(value, row) when is_binary(value) do
+    case Prima.Json.decode(value) do
+      {:ok, list} when is_list(list) ->
+        list
+
+      _malformed ->
+        Logger.warning("[Compendium.Registry] imports malformed: #{entry_ref(row)}")
+        value
+    end
+  end
+
+  defp decode_imports(value, _row), do: value
 
   defp decode_described(nil), do: nil
   defp decode_described(value), do: decode_json(value)
@@ -1642,6 +1661,20 @@ defmodule Compendium.Registry do
   # its dependencies registered in whatever order the scan meets them.
   defp validate_manifest_grammar(manifest),
     do: Prima.Manifest.validate(manifest, &Arca.Storage.valid_guest_path?/1)
+
+  # A reagent's embeds pins no reference of its own, which its manifest
+  # alone shows only when it declares all of its identity: held here to
+  # the reference the entry registers as, from its folder or its publish
+  # (`Prima.Manifest.Embeds.validate/2`), and refused as its grammar is.
+  defp validate_own_pins(manifest, {kind, publisher, name, version}) do
+    case Prima.Manifest.Embeds.validate(
+           manifest,
+           Prima.EntryRef.build(kind, publisher, name, version)
+         ) do
+      :ok -> :ok
+      {:error, refused} -> {:error, {:invalid_manifest, [refused]}}
+    end
+  end
 
   # Each `provides` entry names a need its dependency declares, as a
   # credential need with an attach rule, at the version that resolves
