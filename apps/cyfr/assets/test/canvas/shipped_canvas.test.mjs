@@ -789,7 +789,7 @@ describe("what needs attention", () => {
     for (let i = 0; i < 15; i++) {
       items.push(failedFor(`g${i}`, `r:local.${names[i % 5]}:2.0.0`, "setup_required", "needs_setup"))
     }
-    items.push(failedFor("c1", "r:local.http:2.0.0", "unavailable", "unavailable"))
+    items.push(failedFor("c1", "r:local.http:2.0.1", "unavailable", "unavailable"))
     items.push(failedFor("c2", "r:local.openrouter:2.0.0", "unavailable", "unavailable"))
     for (let i = 0; i < 3; i++) items.push(run(`ok${i}`, "completed", {reference: "r:local.files:1.0.0", duration_ms: 289}))
     return folded(...items)

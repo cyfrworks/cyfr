@@ -18,7 +18,7 @@ defmodule Opus.GuestStorage do
   | `:write` | `path`, `content` (base64) | `path`, `written`, `size` |
   | `:append` | `path`, `content` (base64) | `path`, `appended`, `size` |
   | `:list` | `path` | `path`, `files` (directories end in `/`) |
-  | `:delete` | `path` | `path`, `deleted` |
+  | `:delete` | `path` | `path`, `deleted` (false when no file was there) |
   | `:exists` | `path` | `path`, `exists` |
 
   ## Checks, in order
@@ -87,7 +87,7 @@ defmodule Opus.GuestStorage do
   | `{:error, :lost}`: the attempt did not hold its row; nothing was recorded or written | `{:error, :lost}` |
   | `{:error, :unavailable}`: the database could not say; nothing was recorded or written | `{:error, :unavailable}` |
   | `{:ok, {:confirmed, :ok}}` | the operation's members |
-  | `{:ok, {:failed, {:error, reason}}}`: the store wrote nothing | the refusal of that reason: `not_found`, `storage_quota_exceeded` past the athanor's cap, `storage_unavailable` when its usage could not be read, `storage_conflict` for an append that kept losing to concurrent writers, else `storage_error` |
+  | `{:ok, {:failed, {:error, reason}}}`: the store wrote nothing | for a delete of a file that is not there, its answer with `deleted` false (`cyfr:host`'s `storage.delete` answers whether there was a file); otherwise the refusal of that reason: `not_found`, `storage_quota_exceeded` past the athanor's cap, `storage_unavailable` when its usage could not be read, `storage_conflict` for an append that kept losing to concurrent writers, else `storage_error` |
   | `{:ok, {:uncertain, reason}}`: the write may or may not be in the store, the attempt having lost its row while it was in flight or the store unable to say | nothing: `{:error, :unanswered}` |
 
   ## Answers
@@ -562,7 +562,7 @@ defmodule Opus.GuestStorage do
 
     case held(scope, %{op: :delete, path: physical, io: io}) do
       {:ok, {:confirmed, :ok}} -> {:ok, %{"path" => path, "deleted" => true}}
-      {:ok, {:failed, {:error, :not_found}}} -> guest_error(:not_found, "File not found: #{path}")
+      {:ok, {:failed, {:error, :not_found}}} -> {:ok, %{"path" => path, "deleted" => false}}
       {:ok, {:failed, {:error, :dead}}} -> dead("delete", path)
       {:ok, {:failed, {:error, reason}}} -> store_fault("delete file", reason)
       {:ok, {:uncertain, reason}} -> uncertain("delete", reason)
