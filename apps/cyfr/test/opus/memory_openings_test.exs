@@ -11,7 +11,6 @@ defmodule Opus.MemoryOpeningsTest do
   use ExUnit.Case, async: false
 
   alias Arca.JobClaims
-  alias Cyfr.Instances.Description
   alias Cyfr.Instances.Registry, as: Openings
 
   @moduletag :tmp_dir
@@ -19,7 +18,7 @@ defmodule Opus.MemoryOpeningsTest do
   setup :close_the_suites_opening
 
   test "a poll after the CYFR opened again claims under the new activation", %{tmp_dir: dir} do
-    description = %Description{
+    description = %{
       Cyfr.RuntimeConfig.instance_description()
       | id: Prima.Instance.new_id(),
         database: Path.join(dir, "cyfr.db"),

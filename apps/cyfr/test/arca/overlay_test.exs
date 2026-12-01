@@ -2129,7 +2129,7 @@ defmodule Arca.OverlayTest do
     end
 
     # Rows written straight: a lease that ran out, as time would leave it.
-    defp lapse_slot!(%{node: node}) do
+    defp lapse_slot!(%{node: _node}) do
       {1, _} =
         Arca.Repo.update_all(Arca.Schemas.Lease,
           set: [lease_until: DateTime.add(Arca.ServerMetaStorage.now!(), -60, :second)]

@@ -5,8 +5,6 @@ defmodule Compendium.RegistryRemoveCascadeTest do
   # Removal revokes profiles and disables registrations while retaining consents and vault entries.
   use ExUnit.Case, async: false
 
-  import Ecto.Query, only: [from: 2]
-
   @wasm Cyfr.Test.Guests.wasm(:reagent)
 
   setup tags do

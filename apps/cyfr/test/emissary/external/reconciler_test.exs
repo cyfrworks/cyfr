@@ -8,7 +8,6 @@ defmodule Emissary.External.ReconcilerTest do
   # resolved by name, and its destination is not what these cases test.
   @destination %{"hosts" => ["api.example.com"]}
 
-  import Ecto.Query, only: [from: 2]
   import ExUnit.CaptureLog
 
   alias Emissary.External.Reconciler
@@ -257,7 +256,7 @@ defmodule Emissary.External.ReconcilerTest do
     test "a slot that ran out with no successor raises nothing", %{
       ctx: ctx,
       entry: entry,
-      slot: slot
+      slot: _slot
     } do
       past = DateTime.add(Arca.ServerMetaStorage.now!(), -1_000, :millisecond)
 

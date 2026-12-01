@@ -642,14 +642,6 @@ defmodule Cyfr.StartupAdmissionBarrierTest do
   end
 
   @doc false
-  # The stand-in of a leaf that leaves no process: records that the
-  # supervisor started it, and answers `:ignore`.
-  def probe(id, test) do
-    send(test, {:started, id})
-    :ignore
-  end
-
-  @doc false
   # The opening's step as the tier starts it, in the tier's own process: it
   # says it is paused and runs the work the test hands it, the product's
   # step (`real/1`), answering what that answers.
@@ -842,15 +834,13 @@ defmodule Cyfr.StartupAdmissionBarrierTest do
   end
 
   # A leaf keeps the product's id, restart and shutdown: the opening's step
-  # is the paused product step, a leaf the product leaves
-  # no process for is the probe, and every other leaf is a live stand-in.
+  # is the paused product step, and every other leaf is a live stand-in.
   defp stand_in(child, test) do
     spec = child |> spec() |> Map.take([:id, :restart, :shutdown, :type])
 
     start =
       case spec.id do
         :open_at_boot -> {__MODULE__, :paused_step, [test]}
-        id when id in @no_process -> {__MODULE__, :probe, [id, test]}
         id -> {StandIn, :start_link, [id, test]}
       end
 

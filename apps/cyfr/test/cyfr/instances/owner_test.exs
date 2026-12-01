@@ -12,7 +12,6 @@ defmodule Cyfr.Instances.OwnerTest do
   # alone.
   use ExUnit.Case, async: false
 
-  alias Cyfr.Instances.Description
   alias Cyfr.Instances.Registry, as: Openings
 
   @moduletag :tmp_dir
@@ -61,7 +60,7 @@ defmodule Cyfr.Instances.OwnerTest do
   end
 
   defp description(dir) do
-    %Description{
+    %{
       Cyfr.RuntimeConfig.instance_description()
       | id: Prima.Instance.new_id(),
         database: Path.join(dir, "cyfr.db"),

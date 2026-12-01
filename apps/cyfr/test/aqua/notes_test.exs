@@ -446,7 +446,7 @@ defmodule Aqua.NotesStoreTest do
     :ok
   end
 
-  defp expire!(%{node: node}) do
+  defp expire!(%{node: _node}) do
     past = DateTime.add(Arca.ServerMetaStorage.now!(), -1_000, :millisecond)
 
     {1, _} =

@@ -277,7 +277,6 @@
 1.0	apps/cyfr/test/cyfr/bus_payload_test.exs
 16.4	apps/cyfr/test/cyfr/bus_source_scan_test.exs
 0.4	apps/cyfr/test/cyfr/bus_test.exs
-1.7	apps/cyfr/test/cyfr/cell_test.exs
 3.5	apps/cyfr/test/cyfr/entry_ref_grammar_test.exs
 0.6	apps/cyfr/test/cyfr/consent_preview_render_test.exs
 5.7	apps/cyfr/test/cyfr/context_swap_test.exs

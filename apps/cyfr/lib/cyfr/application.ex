@@ -742,15 +742,9 @@ defmodule Cyfr.Application do
     Supervisor.child_spec({Cyfr.SeedOffer, sync: &Compendium.sync_seeds/0}, restart: :temporary)
   end
 
-  # The boot gate, the seed offer and the no-person notice: a test seam
-  # (`Prima.TestSeam.value/2`), so only a build compiled with the test permission
-  # (`config/test.exs` alone sets it) omits them, when its switch turns
-  # boot work off; a release runs them whatever its configuration says.
-  defp boot_work?,
-    do:
-      Prima.TestSeam.value(true, fn ->
-        Application.get_env(:cyfr, :provisioning_boot_enabled, true)
-      end)
+  # The seed offer and the no-person notice are boot work, which a test
+  # build may turn off with the opening's own (`Cyfr.Instances.Owner.boot_work?/0`).
+  defp boot_work?, do: Cyfr.Instances.Owner.boot_work?()
 
   # The execution slots (`Opus.Slots`) boot on the caps the operator
   # configured (`CYFR_OPUS_MAX_CONCURRENT`,

@@ -219,7 +219,7 @@ defmodule Cyfr.Instances.Owner do
       {:error, reason} -> {:error, {id, reason}}
     end
   rescue
-    e -> {:error, {id, Exception.message(e)}}
+    e -> {:error, {id, Prima.LogFilter.exception_message(e)}}
   end
 
   defp keyring(%Description{keyring: %{ring: ring, accept: accept}}),
@@ -333,7 +333,9 @@ defmodule Cyfr.Instances.Owner do
   # dynamic supervisor as this owner's own name being taken, and the
   # caller would ask that other process for an instance.
   defp refusal({:shutdown, {:failed_to_start_child, id, {:already_started, _pid}}}),
-    do: {:already_running, "#{inspect(id)} is already running for another CYFR"}
+    do:
+      {:already_running,
+       "#{Prima.LogFilter.inspect_reason(id)} is already running for another CYFR"}
 
   defp refusal({:shutdown, {:failed_to_start_child, _id, reason}}), do: refusal(reason)
   defp refusal({:ended, reason}), do: {:ended, reason}
@@ -346,14 +348,17 @@ defmodule Cyfr.Instances.Owner do
   # The seams of the suite's own boot (`Prima.TestSeam.value/2`): a test
   # build that turns them off leaves out the database checks, which read
   # outside any test's sandbox, and the boot work, the declared restore
-  # and the reserve; a release runs them whatever its configuration says.
+  # and the reserve here and the seed offer and the no-person notice in
+  # `Cyfr.Application`; a release runs them whatever its configuration
+  # says.
   defp database_checks?,
     do:
       Prima.TestSeam.value(true, fn ->
         Application.get_env(:cyfr, :database_checks_enabled, true)
       end)
 
-  defp boot_work?,
+  @doc false
+  def boot_work?,
     do:
       Prima.TestSeam.value(true, fn ->
         Application.get_env(:cyfr, :provisioning_boot_enabled, true)

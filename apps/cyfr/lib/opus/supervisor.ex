@@ -40,7 +40,7 @@ defmodule Opus.Supervisor do
       [
         # Execution admission: the slots a member's own work holds, keyed
         # by athanor. The consented rate has no child here — its window is
-        # a row every member of the cell claims in (`Arca.RateWindows`), so
+        # a row of the CYFR's database (`Arca.RateWindows`), so
         # there is nothing in this boot to start, own or lose. 5 s: its
         # terminate reporting the holdings it drops.
         Supervisor.child_spec({Prima.Slots, name: Opus.Slots, max: max, key_max: key_max},

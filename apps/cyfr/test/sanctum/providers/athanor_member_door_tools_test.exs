@@ -8,8 +8,6 @@ defmodule Sanctum.Providers.AthanorMemberDoorToolsTest do
   """
   use ExUnit.Case, async: false
 
-  require Ecto.Query
-
   alias Sanctum.Refusals
   alias Sanctum.Context
   alias Sanctum.Tenancy.{Athanors, Users}

@@ -88,20 +88,20 @@ defmodule Sanctum.DeviceCerts do
   So, on every path:
 
     1. The source address's window is read without counting, this
-       node's and then the cell's, before any row or signature: a spent
+       server's and then the CYFR's, before any row or signature: a spent
        one refuses with nothing verified and nothing counted.
     2. The attempt is attributed when its proof verifies over the
        challenge under the device key the named paired-client row stores
        (the row read at any standing).
     3. An attributed attempt is charged to its client, 20 a minute, this
-       node's count and then the cell's; a connect only when it fails,
+       server's count and then the CYFR's; a connect only when it fails,
        before its certificate is checked its budget read without counting
        (`Prima.RateLimiter.peek/3`, `Arca.RequestRateWindows.check/5`), a
        renewal every time. A spent budget refuses `{:device_rate_limited,
        retry_after_ms}`.
     4. An attempt nothing attributes is charged to the source (20 a
-       minute) and the installation (200 a minute), this node's two
-       counts and then the cell's, and is refused with the word the
+       minute) and the installation (200 a minute), this server's two
+       counts and then the CYFR's, and is refused with the word the
        checks always gave it, or `{:rate_limited, retry_after_ms}` once
        either bound is spent.
 
@@ -894,8 +894,8 @@ defmodule Sanctum.DeviceCerts do
     end
   end
 
-  # The source's and then the installation's bounds, this node's before
-  # the cell's: past this node's installation count nothing more is
+  # The source's and then the installation's bounds, this server's before
+  # the CYFR's: past this server's installation count nothing more is
   # written, so a flood from many addresses writes at most the cap.
   defp claim_unattributed(family, source) do
     key = source_key(source)

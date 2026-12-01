@@ -23,8 +23,6 @@ defmodule Arca.StaleMemberUnitRemovalTest do
   # storage base path; each case restores them.
   use ExUnit.Case, async: false
 
-  import Ecto.Query, only: [from: 2]
-
   alias Arca.ControlPlane
   alias Arca.Schemas.Lease
   alias Arca.Storage.UnitLocator
@@ -317,7 +315,7 @@ defmodule Arca.StaleMemberUnitRemovalTest do
   end
 
   # The lease ran out on the database's clock, as time would leave it.
-  defp lapse_slot!(%{node: node}) do
+  defp lapse_slot!(%{node: _node}) do
     {1, _} =
       Arca.Repo.update_all(Lease,
         set: [lease_until: DateTime.add(Arca.ServerMetaStorage.now!(), -60, :second)]

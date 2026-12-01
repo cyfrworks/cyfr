@@ -208,7 +208,10 @@ defmodule Arca.Instance do
       Code.put_compiler_option(:ignore_module_conflict, conflicts)
     end
   rescue
-    e -> {:error, {:unopenable, "the database could not be migrated: #{Exception.message(e)}"}}
+    e ->
+      {:error,
+       {:unopenable,
+        "the database could not be migrated: #{Prima.LogFilter.exception_message(e)}"}}
   end
 
   defp fingerprint(database) do

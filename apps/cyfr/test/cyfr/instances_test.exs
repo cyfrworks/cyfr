@@ -28,23 +28,13 @@ defmodule Cyfr.InstancesTest do
     Arca.Test.Sandbox.setup!(tags)
     Process.flag(:trap_exit, true)
 
-    saved = for key <- keys(), do: {key, :persistent_term.get(key, :absent)}
-    for key <- keys(), do: :persistent_term.erase(key)
-
-    claim = Application.get_env(:arca, :control_plane_claim_enabled)
-    Application.put_env(:arca, :control_plane_claim_enabled, true)
-
-    on_exit(fn ->
-      for {key, value} <- saved, do: restore(key, value)
-      Application.put_env(:arca, :control_plane_claim_enabled, claim)
-    end)
+    for key <- keys(), do: Prima.Test.Env.erase_persistent_term(key)
+    Prima.Test.Env.put_app_env(:arca, :control_plane_claim_enabled, true)
 
     :ok
   end
 
   defp keys, do: [@standing_key, @generation_key, @slot_key]
-  defp restore(key, :absent), do: :persistent_term.erase(key)
-  defp restore(key, value), do: :persistent_term.put(key, value)
 
   defp activation, do: %Instance{id: Instance.new_id(), activation: Instance.new_activation()}
 
@@ -254,17 +244,6 @@ defmodule Cyfr.InstancesOpeningTest do
 
   @moduletag :tmp_dir
 
-  # What a case may change, put back at its end before the suite's CYFR
-  # opens again.
-  @env [
-    {:arca, :control_plane_claim_enabled},
-    {:cyfr, :database_checks_enabled},
-    {:cyfr, :provisioning_boot_enabled},
-    {:cyfr, :storage_reserve_bytes},
-    {:cyfr, :storage_reserve_path},
-    {:sanctum, :browser},
-    {:sanctum, :browser_address}
-  ]
   @terms [
     {Arca.ControlPlane, :standing},
     {Arca.ControlPlane, :generation},
@@ -273,39 +252,28 @@ defmodule Cyfr.InstancesOpeningTest do
 
   setup %{tmp_dir: dir} do
     suite = Cyfr.RuntimeConfig.instance_description()
-    env = for {app, key} <- @env, do: {app, key, Application.fetch_env(app, key)}
-    terms = for key <- @terms, do: {key, :persistent_term.get(key, :absent)}
     reserve = Arca.StorageReserve.state()
 
-    # Registered first, so it runs last: every other restore has run.
-    on_exit(fn -> reopen!(suite, env, terms, reserve) end)
+    # Registered first, so it runs last: every setting and term a case
+    # changes is put back first (`Prima.Test.Env`, whose restores register
+    # after this).
+    on_exit(fn -> reopen!(suite, reserve) end)
 
     :ok = close!(suite.id)
     assert Arca.Instance.current() == :none
 
     # Every case starts with no slot recorded and no claimant: each turns
     # on what its opening needs.
-    for key <- @terms, do: :persistent_term.erase(key)
+    for key <- @terms, do: Prima.Test.Env.erase_persistent_term(key)
     seams(claim: false, checks: false, boot_work: false)
 
     {:ok, dir: dir, suite: suite}
   end
 
-  defp reopen!(suite, env, terms, reserve) do
+  defp reopen!(suite, reserve) do
     for {_id, owner, _type, _modules} <- DynamicSupervisor.which_children(Instances.Supervisor),
         is_pid(owner),
         do: DynamicSupervisor.terminate_child(Instances.Supervisor, owner)
-
-    for {app, key, value} <- env do
-      case value do
-        {:ok, value} -> Application.put_env(app, key, value)
-        :error -> Application.delete_env(app, key)
-      end
-    end
-
-    for {key, value} <- terms do
-      if value == :absent, do: :persistent_term.erase(key), else: :persistent_term.put(key, value)
-    end
 
     :ok = Arca.StorageReserve.put(reserve)
 
@@ -329,9 +297,14 @@ defmodule Cyfr.InstancesOpeningTest do
   end
 
   defp seams(opts) do
-    Application.put_env(:arca, :control_plane_claim_enabled, Keyword.fetch!(opts, :claim))
-    Application.put_env(:cyfr, :database_checks_enabled, Keyword.fetch!(opts, :checks))
-    Application.put_env(:cyfr, :provisioning_boot_enabled, Keyword.fetch!(opts, :boot_work))
+    Prima.Test.Env.put_app_env(:arca, :control_plane_claim_enabled, Keyword.fetch!(opts, :claim))
+    Prima.Test.Env.put_app_env(:cyfr, :database_checks_enabled, Keyword.fetch!(opts, :checks))
+
+    Prima.Test.Env.put_app_env(
+      :cyfr,
+      :provisioning_boot_enabled,
+      Keyword.fetch!(opts, :boot_work)
+    )
   end
 
   # A CYFR of the case's own: the suite's description with another id, a
@@ -588,8 +561,8 @@ defmodule Cyfr.InstancesOpeningTest do
       seams(claim: false, checks: true, boot_work: false)
       private = suite.addresses.private
 
-      Application.put_env(:sanctum, :browser, :domain)
-      Application.put_env(:sanctum, :browser_address, "https://cyfr.example")
+      Prima.Test.Env.put_app_env(:sanctum, :browser, :domain)
+      Prima.Test.Env.put_app_env(:sanctum, :browser_address, "https://cyfr.example")
 
       description =
         description(suite, dir,
@@ -618,7 +591,7 @@ defmodule Cyfr.InstancesOpeningTest do
 
       # The browser address moved: what was signed in at the old one ends,
       # and what was signed in at the private address stands.
-      Application.put_env(:sanctum, :browser_address, "https://elsewhere.example")
+      Prima.Test.Env.put_app_env(:sanctum, :browser_address, "https://elsewhere.example")
 
       moved = %{
         description
@@ -638,8 +611,8 @@ defmodule Cyfr.InstancesOpeningTest do
 
       # A mark above any free space the storage root's filesystem can
       # report: the reading is below it.
-      Application.put_env(:cyfr, :storage_reserve_bytes, Bitwise.bsl(1, 62))
-      Application.put_env(:cyfr, :storage_reserve_path, nil)
+      Prima.Test.Env.put_app_env(:cyfr, :storage_reserve_bytes, Bitwise.bsl(1, 62))
+      Prima.Test.Env.put_app_env(:cyfr, :storage_reserve_path, nil)
       description = description(suite, dir)
 
       assert {:ok, instance} =

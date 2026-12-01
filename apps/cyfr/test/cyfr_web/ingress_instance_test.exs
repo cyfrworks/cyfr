@@ -65,20 +65,9 @@ defmodule CyfrWeb.IngressInstanceTest do
 
   setup do
     Process.register(self(), @observer)
-    trust = Application.fetch_env(:sanctum, :proxy_trust)
+    Prima.Test.Env.put_app_env(:sanctum, :proxy_trust, {:cidrs, ["127.0.0.1"]})
 
-    on_exit(fn ->
-      Application.delete_env(:cyfr, Endpoint)
-
-      case trust do
-        {:ok, value} -> Application.put_env(:sanctum, :proxy_trust, value)
-        :error -> Application.delete_env(:sanctum, :proxy_trust)
-      end
-    end)
-
-    Application.put_env(:sanctum, :proxy_trust, {:cidrs, ["127.0.0.1"]})
-
-    Application.put_env(:cyfr, Endpoint,
+    Prima.Test.Env.put_app_env(:cyfr, Endpoint,
       adapter: CyfrWeb.Ingress,
       http: [ip: @loopback, port: 0, startup_log: false],
       proxy: [ip: @loopback, port: 0],

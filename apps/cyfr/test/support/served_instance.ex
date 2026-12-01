@@ -36,8 +36,6 @@ defmodule CyfrWeb.ServedInstance do
     previous = :persistent_term.get({Resolver, :impl}, :not_installed)
 
     on_exit(fn ->
-      :persistent_term.erase(@answer)
-
       case previous do
         :not_installed -> Resolver.reset()
         module -> :persistent_term.put({Resolver, :impl}, module)
@@ -52,7 +50,7 @@ defmodule CyfrWeb.ServedInstance do
     )
 
     :ok = Gate.open(instance)
-    :persistent_term.put(@answer, {acquire, instance})
+    Prima.Test.Env.put_persistent_term(@answer, {acquire, instance})
     Resolver.install!(__MODULE__)
     instance
   end
