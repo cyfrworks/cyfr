@@ -110,7 +110,7 @@ defmodule Prima.LocusRoles do
   runs, which is the keeper's command line.
   """
 
-  @typedoc "A role of Locus's: the runtime is cyfr-locus's own role process, the others the `locus` release."
+  @typedoc "A role of Locus's, each one cyfr-locus's own role process."
   @type name :: :runtime | :builds | :backends
 
   @typedoc "The facts every role shares."
