@@ -181,6 +181,7 @@ defmodule Prima.RefusalTest do
     {{:invalid_reference, :empty}, :invalid_argument},
     {{:invalid_manifest, [{:invalid_needs, {:unknown_keys, "claude", ["program"]}}]},
      :invalid_argument},
+    {{:invalid_manifest, [{:invalid_embeds, "embeds must be a list"}]}, :invalid_argument},
     {{:invalid_manifest,
       [{:invalid_kind, "it declares both a tincture block and an agent block"}]},
      :invalid_argument},

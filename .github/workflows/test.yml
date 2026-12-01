@@ -246,6 +246,10 @@ jobs:
       # at `_tools/wasm-tools`, where the test configuration names it.
       - name: Install the pinned wasm-tools
         run: scripts/wasm-tools.sh install _tools
+      # The pinned wac the embedding fixtures are composed with
+      # (scripts/wac.sh), at `_tools/wac`, where their build script names it.
+      - name: Install the pinned wac
+        run: scripts/wac.sh install _tools
       # The steps below read the compiled application. The cache keeps
       # _build across commits, and incremental state can keep what the
       # tree no longer has, so this compile is forced as the test job's is.
@@ -645,12 +649,23 @@ jobs:
             installed="$(rustup target list --installed)"
             grep -qx wasm32-wasip2 <<<"$installed"
           )
+      # The pinned wac a reagent that embeds libraries is composed with
+      # (scripts/wac.sh), built by the toolchain just installed, at
+      # `_tools/wac` and on the PATH of every later step, where both
+      # builders look for it as they look for cargo.
+      - name: Install the pinned wac
+        run: |
+          set -euo pipefail
+          scripts/wac.sh install _tools
+          echo "$GITHUB_WORKSPACE/_tools" >> "$GITHUB_PATH"
       # The Go builder's tests in the test build (internal/builds, tagged
-      # directlaunch): its direct launcher builds a tincture with npm and a
+      # directlaunch): its direct launcher builds a tincture with npm, a
       # reagent with plain Cargo for wasm32-wasip2 on the toolchain
-      # just installed, once, on one shard. Here the two real builds must
-      # run and pass by name, where the stage table's builds-launch row may
-      # skip one for want of its toolchain.
+      # just installed, one that embeds two libraries composed with wac,
+      # and one whose library's WIT uses a package the reagent must supply,
+      # once, on one shard. Here the four real builds must run and pass by
+      # name, where the stage table's builds-launch row may skip one for
+      # want of its toolchain.
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         if: matrix.shard == 1 && matrix.db == 'sqlite'
         with:
@@ -662,7 +677,7 @@ jobs:
         run: |
           set -o pipefail
           go test -tags directlaunch -count=1 -v ./internal/builds/... 2>&1 | tee "$RUNNER_TEMP/builds-launch.log"
-          for t in TestATinctureBuildsWithNpm TestAReagentBuildsWithCargo; do
+          for t in TestATinctureBuildsWithNpm TestAReagentBuildsWithCargo TestAReagentThatEmbedsLibrariesBuildsWithCargoAndWac TestALibrarysWITUsesOnlyWhatTheEmbeddingReagentSupplies; do
             grep -q -- "--- PASS: $t " "$RUNNER_TEMP/builds-launch.log" || { echo "::error::the real build $t did not run and pass"; exit 1; }
           done
       - name: Install dependencies
@@ -967,10 +982,11 @@ jobs:
       # holding only the lock, Prima, the fetched deps, the WIT tree
       # (`Prima.WIT` embeds it), the protocol vectors, the shipped
       # reagents the Wasm validator's suite reads, the guests
-      # reagent_features.json names and the pinned wasm-tools the
-      # validator runs compiles it with warnings as errors and
-      # runs its suite. Standalone, the application loads only its own
-      # empty configuration.
+      # reagent_features.json names, the embedding fixtures' binaries
+      # (tests/wasm/embed/, which the embeds and Wasm suites read) and the
+      # pinned wasm-tools the validator runs compiles it with warnings as
+      # errors and runs its suite. Standalone, the application loads only
+      # its own empty configuration.
       - name: Compile and test Prima alone
         run: |
           set -euo pipefail
@@ -986,6 +1002,8 @@ jobs:
               mkdir -p "$island/$(dirname "$guest")"
               cp "$guest" "$island/$guest"
             done
+          mkdir -p "$island/tests/wasm/embed"
+          cp tests/wasm/embed/*.wasm "$island/tests/wasm/embed/"
           cd "$island/apps/prima"
           mix compile --warnings-as-errors
           mix test
@@ -1538,6 +1556,12 @@ jobs:
       # for one, nor an npm registry credential.
       - name: A tincture builds from its lockfile, its install scripts with no credential
         run: python3 tests/builder-image/lockfile.py cyfr-locus:smoke
+
+      # tests/wasm/embed's reagent, built with its two libraries, is
+      # composed with the image's wac: its reagent.wasm nests each
+      # library's bytes, found by their digest.
+      - name: A reagent that embeds libraries is composed with them
+        run: python3 tests/builder-image/embedding.py cyfr-locus:smoke
 
       - name: Whether the advisory checks block this run
         id: world

@@ -10,13 +10,15 @@
 //! component model's async and its newer features off by name: stackful
 //! async, the further async builtins, threading, error contexts, GC, maps,
 //! 64-bit memories, fixed-length lists and the name annotations; and
-//! compact imports. Epoch
-//! interruption and wide arithmetic are on; GC, threads and memory64 are
-//! off by name. Threads stay off whatever is built in: a runner gives a
-//! guest no second thread, and a wait on a shared memory parks the thread
-//! it runs on in Wasmtime's own code, where no epoch reaches it, so no
-//! budget could end it. Fuel is off, since epochs bound the wall clock the
-//! contract states; hostcall fuel bounds each crossing instead (below).
+//! compact imports. Epoch interruption and wide arithmetic are on; GC,
+//! threads, memory64 and custom page sizes are off by name, the last so
+//! every memory's pages are 64 KiB, as the store's memory bound counts
+//! them (`crate::imports::Guest`). Threads stay off whatever is built in:
+//! a runner gives a guest no second thread, and a wait on a shared memory
+//! parks the thread it runs on in Wasmtime's own code, where no epoch
+//! reaches it, so no budget could end it. Fuel is off, since epochs bound
+//! the wall clock the contract states; hostcall fuel bounds each crossing
+//! instead (below).
 //! Cranelift compiles at `OptLevel::None`, on one thread of the runner's
 //! own (`Compiler`), with no parallel compilation. Backtraces are off, so
 //! no error carries a guest's own function names. `tests/engine.rs`
@@ -35,14 +37,19 @@
 //! channels run on whatever the compile thread is doing. A compile is
 //! kept for 15 minutes by digest, and leaves when they pass.
 //!
-//! **A run** calls the function its call document names
+//! **A run** of a reagent whose instantiation would make more memories
+//! than one more than the libraries its assignment says CYFR verified in
+//! it is refused before anything else, in its sentence
+//! (`words::memories_past_libraries`); so is one the engine cannot count
+//! before instantiating it, in its own (`words::memories_uncounted`).
+//! Otherwise it calls the function its call document names
 //! (`crate::boundary`): its arguments are built from the document's JSON
 //! within the run's host budget (`crate::budget::HOST_BUDGET_BYTES`),
 //! counting the document, the built values, Wasmtime's copy of them and a
 //! decode; the document is let go before the call, and the built values,
 //! which the call borrows while it lasts, are held as a room of the run's
 //! budget, so the posts the run makes reserve what is left. The run has
-//! one store, its limits the one authority over its memory, tables and
+//! one store, its limits the one authority over its memories, tables and
 //! instances (`crate::imports::Guest`): a refused growth answers the guest
 //! -1, and an instantiation the store refuses reads "Reagent
 //! instantiation failed: " and the engine's words, as any other
@@ -56,8 +63,9 @@
 //! it may stop waiting and drop it, its store with it. Its result, the
 //! reagent's own whatever its type says, completes the run, written in its
 //! JSON form. A trap reads "Reagent call failed for <function>: " and
-//! the trap's own text. When the store refused the run's memory a growth
-//! past the node's `max_memory_bytes` before the trap, a sentence follows
+//! the trap's own text. When the store refused one of the run's memories a
+//! growth past the node's `max_memory_bytes`, which bounds them all
+//! together, before the trap, a sentence follows
 //! saying so, and that the reagent most likely ran out of memory (an
 //! allocator that cannot grow usually traps): the store knows of the
 //! refusal, never why the guest trapped, so a reagent that handled the -1
@@ -289,6 +297,24 @@ impl Engine {
         run: Arc<Run>,
         input: Zeroizing<Vec<u8>>,
     ) -> Result<Zeroizing<String>, Failure> {
+        // The run's store holds one memory more than the libraries CYFR
+        // verified in the reagent: a reagent whose instantiation would make
+        // more is refused before anything of it is instantiated. Fewer run.
+        // The engine's count is every memory each core module the reagent
+        // instantiates defines, once per instantiation, as the store counts
+        // them; it has none for a reagent that instantiates a module it
+        // imports, which is refused rather than guessed.
+        let Some(resources) = component.resources_required() else {
+            return Err(Failure::Refused(words::memories_uncounted(&run.entry_ref)));
+        };
+        let memories = resources.num_memories as usize;
+        if memories > 1 + run.libraries {
+            return Err(Failure::Refused(words::memories_past_libraries(
+                &run.entry_ref,
+                memories,
+                run.libraries,
+            )));
+        }
         let function = crate::boundary::function_name(&input).map_err(refused)?;
         let export = crate::boundary::find(&self.engine, component, &function).map_err(refused)?;
         let arguments = crate::boundary::arguments(&export, &input, budget::HOST_BUDGET_BYTES)
@@ -397,6 +423,7 @@ pub fn config() -> Config {
         .wasm_gc(false)
         .wasm_features(WasmFeatures::THREADS, false)
         .wasm_memory64(false)
+        .wasm_custom_page_sizes(false)
         .consume_fuel(false)
         .cranelift_opt_level(OptLevel::None)
         .wasm_backtrace_max_frames(None)

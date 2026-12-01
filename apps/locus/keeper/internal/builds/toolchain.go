@@ -110,6 +110,16 @@ func probeEnvironment(role []string, build map[string]string) []string {
 	return env
 }
 
+// noComposer is why a reagent that embeds libraries cannot be built here.
+const noComposer = "wac is not installed in this image, and a reagent that embeds libraries is composed with it"
+
+// composerAvailable is whether wac, which composes a reagent with the
+// libraries it embeds, is on the role's PATH, where cargo is looked for.
+func composerAvailable() bool {
+	_, err := exec.LookPath("wac")
+	return err == nil
+}
+
 // Toolchains is what each toolchain of the wire's languages reports on a
 // health answer, its probe run under ctx, the health request's: a probe ctx
 // ended reports its toolchain not available, to a client that is gone.

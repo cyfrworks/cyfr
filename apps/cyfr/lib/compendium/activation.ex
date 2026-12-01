@@ -186,6 +186,21 @@ defmodule Compendium.Activation do
     end
   end
 
+  @doc """
+  The check `resolve_verified/2` makes of each node, for one row read
+  alone: `:ok` when its stored release digest re-derives from its
+  artifact digest and its stored manifest, `:mismatch` otherwise, a row
+  with no release digest and one whose stored manifest does not decode
+  among them.
+  """
+  @spec integrity(map()) :: :ok | :mismatch
+  def integrity(row) when is_map(row) do
+    case Prima.Manifest.decode_strict(field(row, :manifest)) do
+      {:ok, manifest} -> integrity(row, manifest)
+      {:error, :malformed_manifest} -> :mismatch
+    end
+  end
+
   defp integrity(row, manifest) do
     case Compendium.ReleaseDigest.compute(field(row, :digest), manifest) do
       {:ok, recomputed} ->
