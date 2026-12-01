@@ -959,8 +959,8 @@ defmodule Cyfr.BoundariesTest do
     # A share is Sanctum's to administer and resolve through declared
     # operations and its own attach path: the host reaches it for the
     # retention cycle's usage sweep, which names no share and no person,
-    # and for the composition root's announcement of the shares a declared
-    # restore revoked.
+    # and for an opening's announcement of the shares a declared restore
+    # revoked.
     test "the host reaches the shares for the usage sweep and the restore's announcement alone" do
       assert Boundaries.sanctum_exports()["Sanctum.Shares"] == [announce_each: 3, sweep_usage: 0]
 
@@ -972,7 +972,7 @@ defmodule Cyfr.BoundariesTest do
             do: {module_name(path), function, arity}
 
       assert Enum.sort(reached) == [
-               {"Cyfr.Application", :announce_each, 3},
+               {"Cyfr.Instances.Owner", :announce_each, 3},
                {"Cyfr.RetentionScheduler", :sweep_usage, 0}
              ]
 

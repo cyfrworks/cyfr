@@ -18,11 +18,15 @@ defmodule Cyfr.Instances.Registry do
   @spec via(term(), term()) :: {:via, Registry, {module(), term(), term()}}
   def via(key, value), do: {:via, Registry, {__MODULE__, key, value}}
 
-  @doc "The process registered under `key` and its value, or `:error`."
+  @doc """
+  The live process registered under `key` and its value, or `:error`. The
+  registry drops a dead process's key only once it has handled the exit,
+  so a key whose process has already died is `:error` here too.
+  """
   @spec lookup(term()) :: {:ok, pid(), term()} | :error
   def lookup(key) do
     case Registry.lookup(__MODULE__, key) do
-      [{pid, value}] -> {:ok, pid, value}
+      [{pid, value}] -> if Process.alive?(pid), do: {:ok, pid, value}, else: :error
       [] -> :error
     end
   end

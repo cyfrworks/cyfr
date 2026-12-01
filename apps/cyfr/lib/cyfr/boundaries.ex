@@ -343,9 +343,9 @@ defmodule Cyfr.Boundaries do
 
   # The host files that run the declared restore's two halves through
   # `Arca.SecurityTransitions`, each a release-time entry with no person's
-  # context to call Sanctum under: the composition root, which consumes the
-  # marker at boot, and the release task that writes it.
-  @restore_entries ["apps/cyfr/lib/cyfr/application.ex", "apps/cyfr/lib/cyfr/release.ex"]
+  # context to call Sanctum under: a CYFR's opening, which consumes the
+  # marker before its gate opens, and the release task that writes it.
+  @restore_entries ["apps/cyfr/lib/cyfr/instances/owner.ex", "apps/cyfr/lib/cyfr/release.ex"]
 
   @surfaces [
     # --- the auth domain's callers ---
@@ -521,7 +521,7 @@ defmodule Cyfr.Boundaries do
           "store. " <>
           "`Sanctum.Shares` is " <>
           "`Cyfr.RetentionScheduler`'s periodic sweep of share usage days (`sweep_usage/0`), " <>
-          "which names no share and no person; and the composition root's announcement of " <>
+          "which names no share and no person; and an opening's announcement of " <>
           "the shares a declared restore revoked, from what its transition answered " <>
           "(`announce_each/3`). " <>
           "`Sanctum.Decisions` is `Cyfr.RetentionScheduler`'s purge of the host's own " <>
@@ -1266,8 +1266,8 @@ defmodule Cyfr.Boundaries do
       reason:
         "the declared restore runs at release time with no person's context: the " <>
           "release task (`Cyfr.Release.mark_restore/0`) writes its marker before the " <>
-          "application starts, and the composition root (`Cyfr.Application`) consumes it under " <>
-          "its slot before the gate opens, each through the transitions that own it " <>
+          "application starts, and a CYFR's opening (`Cyfr.Instances.Owner`) consumes it " <>
+          "under its lease before its gate opens, each through the transitions that own it " <>
           "(`Arca.SecurityTransitions.mark_restore/1`, `restore/1`). Every other security " <>
           "store stays Sanctum's to read from these files too. " <>
           "Boundary's exports are global and its membership is by name, so no declaration " <>
@@ -1941,7 +1941,6 @@ defmodule Cyfr.Boundaries do
       validate_arguments: 2,
       waits?: 2
     ],
-    "Sanctum.Cipher" => [keyring!: 0],
     "Sanctum.Cipher.Rotation" => [audit: 0, reencrypt_all: 1],
     "Sanctum.ClientIp" => [
       from_connect_info: 1,

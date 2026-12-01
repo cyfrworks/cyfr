@@ -70,10 +70,12 @@ defmodule Cyfr.Instances do
   @spec open_instances() :: [Instance.t()]
   def open_instances do
     Registry.select(Openings, [
-      {{{:gate, :"$1"}, :_, {:"$2", :"$3"}},
-       [{:orelse, {:==, :"$3", :open}, {:==, :"$3", :closing}}], [{{:"$1", :"$2"}}]}
+      {{{:gate, :"$1"}, :"$4", {:"$2", :"$3"}},
+       [{:orelse, {:==, :"$3", :open}, {:==, :"$3", :closing}}], [{{:"$1", :"$2", :"$4"}}]}
     ])
-    |> Enum.map(fn {id, activation} -> %Instance{id: id, activation: activation} end)
+    # A gate that died is listed until the registry handles its exit.
+    |> Enum.filter(fn {_id, _activation, gate} -> Process.alive?(gate) end)
+    |> Enum.map(fn {id, activation, _gate} -> %Instance{id: id, activation: activation} end)
     |> Enum.sort_by(& &1.id)
   end
 
