@@ -115,3 +115,29 @@ func TestListAndSearch_ByKind(t *testing.T) {
 		t.Errorf("cyfr search --kind t asked %s %v", name, args)
 	}
 }
+
+// TestListAndSearch_Embeddable: --embeddable asks the entry tool for the
+// reagents another may embed, and says nothing of it when not given.
+func TestListAndSearch_Embeddable(t *testing.T) {
+	rows := `{"entries":[{"entry_ref":"r:local.indicators:0.1.0","kind":"r","description":"Averages"}],"total":1}`
+
+	forgetFlags(t, "list")
+	srv := newCLIServer(t, "", rows)
+	if _, err := runCLI(t, srv, "list", "--embeddable"); err != nil {
+		t.Fatalf("cyfr list --embeddable: %v", err)
+	}
+	if name, args := srv.call(0); name != "entry" ||
+		!reflect.DeepEqual(args, map[string]any{"action": "list", "embeddable": true}) {
+		t.Errorf("cyfr list --embeddable asked %s %v", name, args)
+	}
+
+	forgetFlags(t, "search")
+	srv = newCLIServer(t, "", rows)
+	if _, err := runCLI(t, srv, "search", "indicators", "--embeddable"); err != nil {
+		t.Fatalf("cyfr search --embeddable: %v", err)
+	}
+	if name, args := srv.call(0); name != "entry" ||
+		!reflect.DeepEqual(args, map[string]any{"action": "search", "query": "indicators", "embeddable": true}) {
+		t.Errorf("cyfr search --embeddable asked %s %v", name, args)
+	}
+}

@@ -1227,8 +1227,8 @@ Commands marked with `[i]` support interactive selection when run without argume
 | `cyfr build compile <ref>` | Compile a reagent or tincture (auto-registers and auto-pulls dependencies) |
 | `cyfr build validate <base64>` | Validate a base64-encoded WASM binary |
 | `cyfr build toolchains` | List available build toolchains |
-| `cyfr search <query>` | Search the registry, `--kind r` or `--kind t` for one kind |
-| `cyfr list` | List installed entries, `--kind r` or `--kind t` for one kind |
+| `cyfr search <query>` | Search the registry, `--kind r` or `--kind t` for one kind, `--embeddable` for this athanor's reagents another may embed as a library |
+| `cyfr list` | List installed entries, `--kind r` or `--kind t` for one kind, `--embeddable` for the reagents another may embed as a library |
 | `cyfr inspect <ref>` | Show an entry's details, a reagent's functions with their schemas, declared needs/caps, and dependency tree `[i]` |
 | `cyfr pull <ref>` | Fetch an entry and its dependencies from the registry |
 | `cyfr register` | Scan and register all local entries (auto-pulls dependencies) |

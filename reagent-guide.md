@@ -368,6 +368,7 @@ The manifest is the entry's machine-readable contract. Its kind comes from its b
 | `examples` | object | Recommended | Copy-pasteable calls, keyed by canonical function name (see below) |
 | `defaults` | object | Optional | Vendor-recommended defaults baked into the manifest (see below) |
 | `dependencies` | object | If it runs other reagents | Static and dynamic dependency declarations |
+| `embeds` | object[] | If it embeds libraries | The libraries composed into the reagent when it is built, at most 2, each exactly a `reference` (a reagent's, with its version) and the `digest` of its bytes (see below) |
 | `license` | string | Optional | SPDX identifier for the entry's own code |
 | `tags` | array | Optional | Free-form discovery tags shown in search |
 | `category` | string | Optional | Registry category for browsing |
@@ -477,6 +478,59 @@ Behavior: `cyfr pull` and `cyfr build compile` fetch missing published dependenc
 - **Unpinned references** (`r:ns.name`) are the default. They resolve to the newest version and grants carry over across upgrades.
 - **Pinned references** (`r:ns.name:version`) are opt-in for reproducibility — use them in CI pipelines, audits, or when a specific compatible version is required.
 - A pinned reference fetches that exact version; an unpinned one resolves to the newest at pull or registration.
+
+### `embeds` Section
+
+A reagent may build up to two libraries into itself: reagents of your own athanor that it calls through their typed interfaces, composed into its one file when it is built, so it runs with no child run, no consent edge and no call through CYFR. `embeds` pins each one by reference and digest:
+
+```json
+"embeds": [
+  {"reference": "r:local.indicators:0.1.0", "digest": "sha256:716b…"},
+  {"reference": "r:local.stats:0.1.0", "digest": "sha256:d6ac…"}
+]
+```
+
+**What may be embedded.** A library is a reagent that asks for nothing: its manifest declares no `needs`, `caps`, `asks`, static `dependencies`, `provides` or `embeds`, and everything it imports is WASI 0.2 (`wasi:…@0.2.N`), nothing of `cyfr:host`. Its calls become your reagent's own, under your reagent's grant, so a library that asked for something would hold it through you. `cyfr list --embeddable` and `cyfr search <words> --embeddable` (the entry tool's `embeddable` filter) list the reagents of your athanor that may be embedded. A library's own reference and digest are in that listing and on its row.
+
+**How it is built.** `cyfr build compile` reads `embeds`, finds each library in your own athanor's Compendium, checks that its bytes are the digest pinned and that it may be embedded, and sends its bytes and its WIT to the builder with your sources. The builder lays each library's WIT at `wit/deps/embeds-1/`, `wit/deps/embeds-2/` in the order `embeds` names them, builds your crate, and composes the libraries into it (`wac plug`). Your world imports each library's interface by its own package name, and `generate_all` generates its bindings:
+
+```wit
+package local:averages;
+
+world reagent {
+    import test:indicators/api@0.1.0;
+    import test:stats/api@0.1.0;
+    export api;
+}
+```
+
+```rust
+wit_bindgen::generate!({ path: "wit", world: "reagent", generate_all });
+
+let averaged = test::indicators::api::ema(&series, 10);
+```
+
+The library's interface is gone from the outside of the built file: callers see your reagent's exports alone. A library's fix reaches your reagent when you rebuild it with the new digest pinned.
+
+**Limits.**
+
+- At most two libraries. A run holds one memory for your reagent and one for each library, under one total: the consented `max_memory_bytes` bounds all of them together, as it bounds one memory alone (see [Limits](#limits-capslimits)).
+- The sources and the libraries are the build's inputs together, at most 1,048,576 bytes (1 MiB): your sources, each library's bytes and each library's WIT. A library of a few tens of KiB leaves room; a large one may not (the shipped http reagent alone is 762 KiB).
+
+**What registration proves.** Every time the reagent is registered, a rebuild at the same version included, the registry finds each pinned library among the components nested in its file by its digest, and checks that each imports only WASI 0.2; the count of libraries the run may hold memories for is the number of pins, all found, read from the same row as the bytes they were found in. A reagent pulled already composed carries only what its bytes prove: the libraries' own manifests, and the athanor they came from, are checked when it is built, not when it is pulled.
+
+**What you may read.**
+
+| When | Sentence |
+|---|---|
+| a third library | `The manifest is refused: embeds names 3 libraries; a reagent embeds at most 2, so name 2 or fewer.` |
+| a library not in your athanor's Compendium (another person's included) | `embeds pins r:local.indicators:0.1.0, which is not in this athanor's Compendium.` |
+| a digest that is not the library's | `embeds pins r:local.indicators:0.1.0 at sha256:…, and this athanor's r:local.indicators:0.1.0 is sha256:…; pin the digest it holds, or the version that has the bytes you want.` |
+| a library that asks for something | `r:local.indicators:0.1.0 cannot be embedded: it declares needs, and an embedded library asks for nothing.` |
+| a library that imports beyond WASI 0.2 | `r:local.indicators:0.1.0 cannot be embedded: it imports cyfr:host/http@1.0.0, and an embedded library imports nothing beyond WASI 0.2.` |
+| the inputs past their bound | `The sources and the libraries r:local.indicators:0.1.0 (… bytes) come to … bytes, and a build reads at most 1048576 bytes (1 MiB) of sources and libraries together; embed a smaller library or fewer, or make the sources smaller.` |
+| a registered file that does not hold a pin | `The reagent does not hold r:local.indicators:0.1.0 at sha256:…, which its embeds pins; build it with the libraries embeds names.` |
+| a run of a file holding more memories than its libraries allow | `The reagent r:local.averages:0.1.0 holds 3 memories, and the 1 library CYFR verified in it allows at most 2.` |
 
 ### `results` Section
 
@@ -1066,9 +1120,9 @@ Every CLI command has a tool equivalent that a reagent, an agent or an HTTP clie
 | `cyfr build validate` | `build` | `validate` | `wasm_base64` |
 | `cyfr build toolchains` | `build` | `toolchains` | — |
 | `cyfr new` | `entry` | `create` | `kind`, `name`, `version`, `template` |
-| `cyfr search` | `entry` | `search` | `query`, `kind`, `category`, `tags`, `source`, `limit` |
+| `cyfr search` | `entry` | `search` | `query`, `kind`, `embeddable`, `category`, `tags`, `source`, `limit` |
 | `cyfr inspect` | `entry` | `inspect` | `reference` |
-| `cyfr list` | `entry` | `list` | `kind` |
+| `cyfr list` | `entry` | `list` | `kind`, `embeddable` |
 | — | `entry` | `setup_plan` | `reference` (shows the entry's needs and whether each is bound + live) |
 | — | `tools` | `list` | `entry_ref` (optional — filters to the reagent's consented tool allowlist) |
 | `cyfr schedule list` | `schedule` | `list` | `limit` |
@@ -1273,7 +1327,7 @@ Patterns are `"*"`, exact (`"execution.run"`), or prefix globs (`"entry.*"`). Pa
 
 `timeout` (a duration like `"30s"`, `"3m"`), `max_memory_bytes`, `max_request_size`, `max_response_size`, `max_concurrent_tasks` (integers), and `rate_limit` (`{"requests": N, "window": "1m"}`). These are *suggestions under the platform ceiling* — the operator can adjust them at commit, and nothing can exceed the ceiling. The timeout when unasked is `"3m"`. `max_concurrent_tasks` is the root run's budget: how many children and tool calls may be live under one root at once, the root's own included in its tree.
 
-**Memory and tables.** The engine gives a run one linear memory, and one more for each library composed into the reagent as CYFR verified it at registration; together they grow no further than the consented `max_memory_bytes` (64 MiB when unasked, at most the platform ceiling's 256 MiB). It gives at most ten tables of 20,000 elements each, in at most ten instances. A reagent whose bytes define more memories than its libraries allow is refused before it is instantiated: its run fails with `The reagent <ref> holds <n> memories, and the <c> libraries CYFR verified in it allow at most <c+1>.` One that makes more memories, tables or instances, or a memory or table larger than that, is refused when it is instantiated: its run fails with `Reagent instantiation failed: ` and the engine's own words. A `memory.grow` (or `table.grow`) past the bound is refused as WebAssembly specifies: the instruction answers the guest `-1` and the run goes on, so an allocator that cannot grow fails the way its language reports an allocation failure, usually a trap (Rust's reaches `unreachable`). Such a run reads `Reagent call failed for <function>: `, the trap's words, and then: `Before the trap, the reagent asked for more memory than its 64 MiB limit and was refused, so it most likely ran out of memory.`, with the consented limit (in MiB when it is a whole number of them, in bytes otherwise). A trap with no memory growth refused at that limit, such as a panic, reads with the trap's words alone. The runner knows of the refusal, not why the reagent trapped: one that handled the `-1` and later trapped for another reason reads with that sentence too. A growth refused only by a memory's own declared maximum is the reagent's limit, not the consent's, and adds nothing.
+**Memory and tables.** The engine gives a run one linear memory, and one more for each library composed into the reagent as CYFR verified it at registration (see [`embeds`](#embeds-section)); together they grow no further than the consented `max_memory_bytes` (64 MiB when unasked, at most the platform ceiling's 256 MiB). It gives at most ten tables of 20,000 elements each, in at most ten instances. A reagent whose bytes define more memories than its libraries allow is refused before it is instantiated: its run fails with `The reagent <ref> holds <n> memories, and the <c> libraries CYFR verified in it allow at most <c+1>.` A reagent holding fewer runs: the count is a ceiling. One that makes more memories, tables or instances, or a memory or table larger than that, is refused when it is instantiated: its run fails with `Reagent instantiation failed: ` and the engine's own words. A `memory.grow` (or `table.grow`) past the bound is refused as WebAssembly specifies: the instruction answers the guest `-1` and the run goes on, so an allocator that cannot grow fails the way its language reports an allocation failure, usually a trap (Rust's reaches `unreachable`). Such a run reads `Reagent call failed for <function>: `, the trap's words, and then: `Before the trap, the reagent asked for more memory than its 64 MiB limit and was refused, so it most likely ran out of memory.`, with the consented limit (in MiB when it is a whole number of them, in bytes otherwise). A trap with no memory growth refused at that limit, such as a panic, reads with the trap's words alone. The runner knows of the refusal, not why the reagent trapped: one that handled the `-1` and later trapped for another reason reads with that sentence too. A growth refused only by a memory's own declared maximum is the reagent's limit, not the consent's, and adds nothing.
 
 ### The run's host budget
 

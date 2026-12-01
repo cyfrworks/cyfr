@@ -14,6 +14,7 @@ import (
 
 func init() {
 	listCmd.Flags().String("kind", "", "List one kind: r for reagents, t for tinctures")
+	listCmd.Flags().Bool("embeddable", false, "List only the reagents another reagent may embed as a library")
 	rootCmd.AddCommand(listCmd)
 }
 
@@ -24,6 +25,7 @@ var listCmd = &cobra.Command{
 	Long:    "List the reagents and tinctures installed here, with each one's reference, kind and description.\n\n" + ops.Glossary["reference"],
 	Example: `  cyfr list
   cyfr list --kind r
+  cyfr list --embeddable
   cyfr list --json`,
 	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
@@ -31,6 +33,9 @@ var listCmd = &cobra.Command{
 		toolArgs := ops.EntryListArgs{}
 		if kind, _ := cmd.Flags().GetString("kind"); kind != "" {
 			toolArgs.Kind = ops.Value(kind)
+		}
+		if embeddable, _ := cmd.Flags().GetBool("embeddable"); embeddable {
+			toolArgs.Embeddable = ops.Value(true)
 		}
 		result, err := client.CallTool(cmd.Context(), ops.Entry, toolArgs)
 		if err != nil {

@@ -167,7 +167,7 @@ defmodule Compendium.Registry do
          {:ok, manifest_map} <- decode_manifest_strict(manifest_bytes),
          :ok <- validate_manifest_kind(manifest_map, "r"),
          {:ok, warnings} <- validate_manifest_capability_blocks(ctx, manifest_map),
-         {:ok, validation} <- validate_reagent(wasm_bytes, wit_files(unit_files)),
+         {:ok, validation} <- validate_reagent(wasm_bytes, wit_files(unit_files), manifest_map),
          # Before the unit commit: a refused republish must leave no bytes
          # behind for the scanner to pick up.
          :ok <-
@@ -583,7 +583,7 @@ defmodule Compendium.Registry do
          :ok <- validate_name(name),
          :ok <- validate_version(version),
          :ok <- validate_manifest_grammar(manifest),
-         {:ok, validation} <- validate_artifact_arca(ctx, segments, kind) do
+         {:ok, validation} <- validate_artifact_arca(ctx, segments, kind, manifest) do
       metadata = build_metadata_from_manifest(manifest)
       {:ok, manifest_json} = Jason.encode(manifest)
 
@@ -669,6 +669,9 @@ defmodule Compendium.Registry do
   - `:category` - Category filter
   - `:tags` - Tags filter (AND logic)
   - `:license` - License filter
+  - `:embeddable` - `true` for only the reagents another may embed
+    (`Prima.Manifest.Embeds.embeddable?/2`, derived from each row's
+    manifest and imports as it is read)
   - `:limit` - Max results (default 20)
 
   Answers `%{entries: rows, total: count}`. Every row this module
@@ -680,7 +683,9 @@ defmodule Compendium.Registry do
 
     # Apply tag/license filters before the result limit. Fetch the full
     # candidate set when these filters run in memory.
-    post_filtered? = filters[:tags] not in [nil, []] or not is_nil(filters[:license])
+    post_filtered? =
+      filters[:tags] not in [nil, []] or not is_nil(filters[:license]) or
+        filters[:embeddable] == true
 
     opts =
       [limit: if(post_filtered?, do: :none, else: limit)]
@@ -714,6 +719,7 @@ defmodule Compendium.Registry do
           |> decode_json_fields()
           |> filter_by_tags(filters[:tags])
           |> filter_by_license(filters[:license])
+          |> filter_embeddable(filters[:embeddable])
           |> Enum.take(limit)
 
         {:ok, %{entries: results, total: length(results)}}
@@ -1334,7 +1340,7 @@ defmodule Compendium.Registry do
   # ============================================================================
 
   # The row of an entry's key, from what its ingress validated: a reagent's
-  # validation carries its functions, exports and imports (`validate_reagent/2`),
+  # validation carries its functions, exports and imports (`validate_reagent/3`),
   # a tincture's none of them, stored null.
   defp build_entry(ctx, {kind, publisher, name, version}, metadata, validation, opts) do
     now = DateTime.utc_now()
@@ -1484,6 +1490,16 @@ defmodule Compendium.Registry do
       Enum.all?(tags, &(&1 in entry_tags))
     end)
   end
+
+  # A library is a reagent, embeddable as its row says: derived on read,
+  # never stored.
+  defp filter_embeddable(entries, true) do
+    Enum.filter(entries, fn entry ->
+      entry.kind == "r" and Prima.Manifest.Embeds.embeddable?(entry.manifest, entry.imports)
+    end)
+  end
+
+  defp filter_embeddable(entries, _not_asked), do: entries
 
   defp filter_by_license(entries, nil), do: entries
 
@@ -1762,17 +1778,17 @@ defmodule Compendium.Registry do
     end
   end
 
-  defp validate_artifact_arca(ctx, segments, "t") do
+  defp validate_artifact_arca(ctx, segments, "t", _manifest) do
     case Arca.read_subtree(Sanctum.Context.actor(ctx), segments) do
       {:ok, pairs} -> Compendium.TinctureValidator.validate_from_pairs(pairs)
       {:error, reason} -> {:error, {:tincture_read_error, reason}}
     end
   end
 
-  defp validate_artifact_arca(ctx, segments, "r") do
+  defp validate_artifact_arca(ctx, segments, "r", manifest) do
     with {:ok, wasm_bytes} <- read_wasm_binary_arca(ctx, segments),
          {:ok, wit_files} <- read_wit_arca(ctx, segments) do
-      validate_reagent(wasm_bytes, wit_files)
+      validate_reagent(wasm_bytes, wit_files, manifest)
     end
   end
 
@@ -1784,12 +1800,20 @@ defmodule Compendium.Registry do
 
   # A reagent's component checked and described, as every ingress of one
   # registers it: `Prima.Wasm.validate/1` (size, preamble, refused
-  # features, the names of its exports and imports), then its functions
-  # (`functions/2`). Answers the validation with `:functions` beside its
-  # `:exports` and `:imports`.
-  defp validate_reagent(wasm_bytes, wit_files) do
+  # features, the names of its exports and imports), the libraries its
+  # manifest's `embeds` pins proved from these bytes
+  # (`Prima.Manifest.Embeds.verify/2`), then its functions (`functions/2`).
+  # Answers the validation with `:functions` beside its `:exports` and
+  # `:imports`. Every row a reagent lands as is built from this answer and
+  # the manifest it checked, so a row's pins are always ones its own
+  # digest's bytes hold: the count admission signs (`Opus.Admission`)
+  # comes from no manifest these bytes did not prove, a same-version
+  # rebuild's included.
+  defp validate_reagent(wasm_bytes, wit_files, manifest) do
     with {:ok, validation} <- Validator.validate(wasm_bytes),
          :ok <- names_read_whole(validation),
+         {:ok, _count} <-
+           Prima.Manifest.Embeds.verify(validation, Prima.Manifest.Embeds.from_manifest(manifest)),
          {:ok, functions} <- functions(wasm_bytes, wit_files) do
       {:ok, Map.put(validation, :functions, functions)}
     end
