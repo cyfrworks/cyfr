@@ -4416,10 +4416,11 @@ defmodule Arca.TurnStorage do
   What a program turn owes its brain next, chosen from one view of its
   rows: the first recovery prompt it owes (`brain_notices/2`), else the
   first result of its asks, else the first post that waits
-  (`brain_posts/2`), or `:none`. One read transaction holds the turn's row
-  against its writers, so a result and a post that commit around the read
-  are both seen or neither is: a post never overtakes a result that was
-  owed before it.
+  (`brain_posts/2`), or `:none`. One read transaction reads a consistent
+  snapshot and holds nothing against writers, who may commit meanwhile;
+  every row it reads is of the snapshot, so a result and a post that
+  commit around the read are both seen or neither is: a post never
+  overtakes a result that was owed before it.
   """
   @spec brain_owed(Prima.Actor.t(), String.t()) ::
           {:ok, :none | {:notice | :answer | :post, map()}} | {:error, term()}
@@ -4445,7 +4446,7 @@ defmodule Arca.TurnStorage do
   defp owed_first({_owed, []}), do: []
   defp owed_first({owed, [item | _]}), do: {owed, item}
 
-  # The turn's row, as the read's snapshot holds it to the read's end
+  # The turn's row, as the read's snapshot has it
   # (`Arca.Repo.read_transaction/1`).
   # arca:db-raise-ok inside the caller's transaction
   defp shared_turn!(athanor_id, turn_id) do

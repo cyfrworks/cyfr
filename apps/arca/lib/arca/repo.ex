@@ -183,14 +183,13 @@ defmodule Arca.Repo do
     do: transaction(fun, [{@read_only, true}])
 
   @doc """
-  Take the server-wide lock named by `key` for the rest of the enclosing
-  transaction, for writers that hold no row in common and must still not
-  run their count and write at once (`Arca.AthanorCensus`). Raises
-  outside a transaction, where a lock would end with its own statement
-  and serialize nothing.
-
-  Every transaction that writes already holds the one write lock from its
-  start (`prepare_transaction/2`), so it takes no statement.
+  Assert that the caller runs inside a transaction, naming by `key` what
+  writers that hold no row in common must not run at once
+  (`Arca.AthanorCensus`). It takes no lock and no statement: a
+  `locking_transaction/2` already holds the database's one write lock from
+  its start (`prepare_transaction/2`), and that lock is what keeps such
+  writers apart. Inside a `read_transaction/1` it answers `:ok` and holds
+  nothing. Raises outside a transaction.
   """
   @spec transaction_lock(integer()) :: :ok
   # arca:db-raise-ok raises outside a transaction, as its doc says; its caller holds one

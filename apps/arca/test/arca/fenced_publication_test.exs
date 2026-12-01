@@ -801,6 +801,56 @@ defmodule Arca.FencedPublicationTest do
     test "stays under the lease margin" do
       assert FencedPublication.budget_ms() < ControlPlane.margin_ms()
     end
+
+    test "a publication whose transaction outran it rolls back whole", %{actor: actor, key: key} do
+      slot = slot!()
+      staged = stage!(actor, "v1")
+
+      assert {:error, :budget} =
+               FencedPublication.publish(document(actor, key, staged), 0, slot,
+                 verify: past_budget()
+               )
+
+      assert :not_found = FencedPublication.document(actor, key)
+      assert %StorageStaging{state: "reserved"} = staging(staged)
+      assert [] == floors(actor)
+    end
+
+    test "a removal whose transaction outran it removes nothing", %{actor: actor, key: key} do
+      slot = slot!()
+      staged = stage!(actor, "v1")
+      assert {:ok, 1} = FencedPublication.publish(document(actor, key, staged), 0, slot)
+      before = FencedPublication.document(actor, key)
+      floor = floors(actor)
+
+      assert {:error, :budget} =
+               FencedPublication.remove(removal(actor, key), 1, slot, verify: past_budget())
+
+      assert %{revision: 1} = before
+      assert FencedPublication.document(actor, key) == before
+      assert %StorageStaging{state: "published"} = staging(staged)
+      assert floors(actor) == floor
+    end
+  end
+
+  # The owner's check, answering :ok once the transaction's own clock has
+  # passed the budget, so the publishing statement comes after it.
+  defp past_budget do
+    fn ->
+      # sleep-ok: the transaction's monotonic clock must pass budget_ms/0 inside it
+      Process.sleep(FencedPublication.budget_ms() + 50)
+      :ok
+    end
+  end
+
+  # The athanor's revision floor rows, by its table's name.
+  defp floors(actor) do
+    Arca.Repo.all(
+      from(f in "fenced_document_floors",
+        where: f.athanor_id == ^actor.athanor_id,
+        select: f.floor
+      )
+    )
   end
 
   # ---- helpers ---------------------------------------------------------------
