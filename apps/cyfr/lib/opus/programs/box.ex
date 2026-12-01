@@ -881,7 +881,10 @@ defmodule Opus.Programs.Box do
           # The athanor ceiling the service last confirmed for this owner,
           # and the session opens waiting for it to be the one read.
           ceiling: :unconfirmed,
-          parked: []
+          parked: [],
+          # Whether its sync was answered lapsed and its version released
+          # to be synced again (settle_job/4), once until a sync lands.
+          relapsed?: false
         })
     end
   end
@@ -1834,6 +1837,7 @@ defmodule Opus.Programs.Box do
         entry = %{
           entry
           | live?: true,
+            relapsed?: false,
             generation: spec.generation,
             names: names,
             packs: packs,
@@ -1879,6 +1883,20 @@ defmodule Opus.Programs.Box do
 
       _entry when reason == :stale_boot ->
         enqueue(state, {:sync, key})
+
+      # The service holds this version lapsed: its lease ran out with no
+      # renewal (a machine that slept, a controller held past it). Its
+      # release retires it there, and the same version synced after it,
+      # which the release's lane sends first, is admitted afresh, its
+      # waiters answered by that sync: no holder, claim or epoch moves. A
+      # second lapse in a row is refused as any other, the release still
+      # owed with the claim's.
+      %{relapsed?: false} = entry when reason == :lapsed ->
+        state
+        |> put_owner(key, %{entry | relapsed?: true, live?: false})
+        |> pend_release(key, spec.epoch)
+        |> enqueue_release()
+        |> enqueue({:sync, key})
 
       entry ->
         log_failure("sync", result)
