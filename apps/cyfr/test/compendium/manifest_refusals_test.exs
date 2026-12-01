@@ -25,11 +25,15 @@ defmodule Compendium.ManifestRefusalsTest do
     {:ok, ctx: Sanctum.TestContext.local()}
   end
 
-  defp manifest(name, blocks),
-    do: Map.merge(%{"name" => name, "version" => "0.1.0"}, blocks)
+  @version "0.1.0"
+  @digest_covers "a digest covers text, whole numbers, true, false, lists and objects alone"
+  @one_object "a manifest is one JSON object of its keys, such as name and version"
 
-  # Each unit, its kind's letter and manifest, and the sentence the
-  # register answers it with.
+  defp manifest(name, blocks),
+    do: Jason.encode!(Map.merge(%{"name" => name, "version" => @version}, blocks))
+
+  # Each unit, its kind's letter and manifest's text, and the sentence
+  # every ingress answers it with after "The manifest is refused: ".
   defp refused_units do
     known = Enum.join(Prima.Manifest.known_keys(), ", ")
 
@@ -57,30 +61,48 @@ defmodule Compendium.ManifestRefusalsTest do
        }),
        "provides names r:local.db, which dependencies.static does not; add it there, " <>
          "or remove it from provides"},
-      # A tincture block beside an agent block, and an agent block on a
-      # reagent, are refused by the kind their place names before the
-      # blocks are read: the kind's refusal is what the person reads.
-      {"t", "two-kinds",
-       manifest("two-kinds", %{"tincture" => %{}, "agent" => %{"brain" => "r:local.openai"}}),
-       "the manifest has both a tincture and an agent block, so it declares no kind"},
-      {"r", "agent-block", manifest("agent-block", %{"agent" => 5}),
-       "the manifest declares an agent, and its reference's r: names a reagent"},
-      # Text that reads as no manifest, and a value the release digest
-      # cannot cover.
-      {"r", "not-json", "{not json", "#{Compendium.EntryPath.manifest_name()} is not valid JSON"},
+      # A tincture block beside an agent block, and an agent block with a
+      # key of no agent's, read as the block's own refusal, never as the
+      # kind the entry's place names.
+      {"t", "two-kinds", manifest("two-kinds", %{"tincture" => %{}, "agent" => %{}}),
+       "it declares both a tincture block and an agent block; keep the tincture block for " <>
+         "a tincture, or the agent block for an agent"},
+      {"r", "bad-agent", manifest("bad-agent", %{"agent" => %{"tools" => []}}),
+       "agent has no key tools; its keys are brain and model"},
+      {"r", "bad-caps", manifest("bad-caps", %{"caps" => %{"egress" => 5}}),
+       "caps.egress must be an object of domains, methods, schemes, private_ips, each a " <>
+         "list of text"},
+      {"r", "bad-needs", manifest("bad-needs", %{"needs" => 5}),
+       "needs must be an object of need names, each to the need it declares"},
+      {"r", "duplicate-asks",
+       manifest("duplicate-asks", %{
+         "asks" => List.duplicate(%{"name" => "notify", "title" => "Notify"}, 2)
+       }), "asks names notify more than once; name each action once"},
+      # Text that reads as no manifest.
+      {"r", "not-json", "{",
+       "it is not valid JSON: it ends before its JSON does; #{@one_object}"},
+      {"r", "json-list", "[]", "it is a JSON list, not an object; #{@one_object}"},
+      # Values the release digest cannot cover.
       {"r", "fraction",
        manifest("fraction", %{"dependencies" => %{"dynamic" => %{"weight" => 1.5}}}),
-       "dependencies.dynamic.weight holds a number with a fraction: give a whole number, " <>
-         "or the value as text; a digest covers text, whole numbers, true, false, lists " <>
-         "and objects alone"}
+       "dependencies.dynamic.weight is a number with a fraction: give a whole number, or " <>
+         "the value as text; #{@digest_covers}"},
+      {"r", "null-item", manifest("null-item", %{"dependencies" => %{"dynamic" => [nil]}}),
+       "dependencies.dynamic item 1 is null: remove it from the list; #{@digest_covers}"}
     ]
   end
 
-  test "register answers each refused manifest in its block's words", %{ctx: ctx} do
-    units = refused_units()
+  defp refused(reason), do: Sanctum.Refusals.classify(reason).message
 
-    for {kind, name, manifest, _sentence} <- units,
-        do: UnitFixtures.tenant_entry!(ctx, kind, "local", name, "0.1.0", manifest: manifest)
+  test "register answers each refused manifest in its block's words", %{ctx: ctx} do
+    units = [
+      {"r", "bad-identity", manifest("bad-identity", %{"name" => %{"wrong" => true}}),
+       "its name is an object, and must be text: bad-identity, as its folder names it"}
+      | refused_units()
+    ]
+
+    for {kind, name, text, _sentence} <- units,
+        do: UnitFixtures.tenant_entry!(ctx, kind, "local", name, @version, manifest: text)
 
     assert {:ok, %{entries: entries}} = Provider.handle("entry", ctx, %{"action" => "register"})
 
@@ -89,7 +111,7 @@ defmodule Compendium.ManifestRefusalsTest do
     answered = for entry <- entries, into: %{}, do: {entry.name, {entry.status, entry[:error]}}
 
     expected =
-      for {_kind, name, _manifest, sentence} <- units,
+      for {_kind, name, _text, sentence} <- units,
           into: %{},
           do: {name, {"error", "The manifest is refused: #{sentence}."}}
 
@@ -97,21 +119,144 @@ defmodule Compendium.ManifestRefusalsTest do
   end
 
   test "a publish, the ingress a pull lands through, answers in the block's words", %{ctx: ctx} do
-    for {blocks, sentence} <- [
-          {%{"results" => 5}, "results must be an object of function names to shapes"},
-          {%{"examples" => 5}, "examples must be an object of function names to examples"}
-        ] do
-      assert {:error, reason} =
-               Compendium.Registry.publish_bytes(ctx, Cyfr.Test.Guests.wasm(:reagent), %{
-                 name: "published",
-                 version: "0.1.0",
-                 manifest: Jason.encode!(manifest("published", blocks))
-               })
+    answered =
+      for {kind, name, text, _sentence} <- refused_units(), into: %{} do
+        metadata = %{name: name, version: @version, publisher: "alice", manifest: text}
 
-      assert %Prima.Refusal{class: :invalid_argument, message: message} =
-               Sanctum.Refusals.classify(reason)
+        result =
+          case kind do
+            "r" ->
+              Compendium.Registry.publish_bytes(ctx, Cyfr.Test.Guests.wasm(:reagent), metadata,
+                unit_files: Cyfr.Test.Guests.unit_files(:reagent),
+                origin: :remote
+              )
 
-      assert message == "The manifest is refused: #{sentence}."
-    end
+            "t" ->
+              Compendium.Registry.publish_tincture_archive(ctx, "", metadata)
+          end
+
+        assert {:error, reason} = result, name
+        {name, refused(reason)}
+      end
+
+    expected =
+      for {_kind, name, _text, sentence} <- refused_units(),
+          into: %{},
+          do: {name, "The manifest is refused: #{sentence}."}
+
+    assert answered == expected
+  end
+
+  test "a version registered with no manifest file reads where its manifest goes", %{ctx: ctx} do
+    unit = UnitFixtures.tenant_entry!(ctx, "r", "local", "no-manifest", @version)
+    :ok = Arca.delete(Sanctum.Context.actor(ctx), unit ++ [Compendium.EntryPath.manifest_name()])
+
+    assert {:error, reason} = Compendium.Registry.register_from_arca(ctx, unit, force: true)
+
+    assert %Prima.Refusal{class: :not_found, message: message} = Sanctum.Refusals.classify(reason)
+
+    assert message ==
+             "The manifest is missing: the version's folder holds no " <>
+               "#{Compendium.EntryPath.manifest_name()}; add one beside its files."
+  end
+
+  test "a shipped pull of a refused manifest answers its refusal", %{ctx: ctx} do
+    seed = Application.fetch_env!(:arca, :seed_path)
+    name = "shipped-refused-#{System.unique_integer([:positive])}"
+    dir = Path.join([seed | Compendium.EntryPath.name_dir("r", "local", name)])
+    on_exit(fn -> File.rm_rf!(dir) end)
+
+    UnitFixtures.seed_entry!("r", "local", name, @version,
+      manifest: manifest(name, %{"results" => 5})
+    )
+
+    assert {:error, reason} =
+             Provider.handle("entry", ctx, %{
+               "action" => "pull",
+               "reference" => "r:local.#{name}:#{@version}"
+             })
+
+    assert refused(reason) ==
+             "The manifest is refused: results must be an object of function names to shapes."
+  end
+end
+
+defmodule Compendium.ManifestRefusalsPullTest do
+  @moduledoc """
+  A pull from a registry reads a release's config blob, its manifest,
+  as every other ingress reads a manifest's text: one that is no
+  manifest answers the manifest's refusal, and a malformed block its
+  block's words.
+  """
+
+  use ExUnit.Case, async: false
+
+  alias Cyfr.Test.RegistryStub
+
+  @version "0.1.0"
+  @one_object "a manifest is one JSON object of its keys, such as name and version"
+
+  setup tags do
+    Cyfr.Test.Sandbox.setup!(tags)
+    RegistryStub.start(tags)
+  end
+
+  # A release of `name` whose config blob is `config`, beside the stub's
+  # reagent layers.
+  defp serve(agent, name, config) do
+    Agent.update(agent, fn state ->
+      descriptor = %{
+        "mediaType" => "application/vnd.cyfr.manifest.v1+json",
+        "size" => byte_size(config),
+        "digest" => Prima.Digest.sha256(config)
+      }
+
+      manifest = state.manifest |> Jason.decode!() |> Map.put("config", descriptor)
+
+      %{
+        state
+        | manifests: Map.put(state.manifests, {name, @version}, Jason.encode!(manifest)),
+          blobs: Map.put(state.blobs, descriptor["digest"], config)
+      }
+    end)
+  end
+
+  test "the entry tool's pull answers a refused config blob as the manifest's refusal", %{
+    a: ctx,
+    agent: agent,
+    registry: registry
+  } do
+    :ok = Arca.ensure_roots(Sanctum.Context.actor(ctx))
+    RegistryStub.allow(agent, ["Bearer tok_a"])
+
+    cases = [
+      {"not-json", "{", "it is not valid JSON: it ends before its JSON does; #{@one_object}"},
+      {"json-list", "[]", "it is a JSON list, not an object; #{@one_object}"},
+      {"bad-agent",
+       Jason.encode!(%{
+         "name" => "bad-agent",
+         "version" => @version,
+         "agent" => %{"tools" => []}
+       }), "agent has no key tools; its keys are brain and model"}
+    ]
+
+    answered =
+      for {name, config, _sentence} <- cases, into: %{} do
+        serve(agent, name, config)
+
+        assert {:error, reason} =
+                 Compendium.Provider.handle("entry", ctx, %{
+                   "action" => "pull",
+                   "reference" => "#{registry}/alice/r/#{name}:#{@version}"
+                 }),
+               name
+
+        {name, Sanctum.Refusals.classify(reason).message}
+      end
+
+    assert answered ==
+             Map.new(cases, fn {name, _config, sentence} ->
+               {name, "The manifest is refused: #{sentence}."}
+             end)
   end
 end

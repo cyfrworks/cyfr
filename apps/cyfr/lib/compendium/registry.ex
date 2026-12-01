@@ -97,6 +97,10 @@ defmodule Compendium.Registry do
 
   @root hd(Prima.EntryPath.base_prefix())
 
+  # A publish's manifest that is no text at all.
+  @not_json_text "it is not JSON text; a manifest is one JSON object of its keys, " <>
+                   "such as name and version"
+
   # ============================================================================
   # Public API
   # ============================================================================
@@ -165,8 +169,9 @@ defmodule Compendium.Registry do
          :ok <- validate_publish_origin(publisher, Keyword.get(opts, :origin)),
          manifest_bytes = Map.get(metadata, :manifest) || Map.get(metadata, "manifest"),
          {:ok, manifest_map} <- decode_manifest_strict(manifest_bytes),
+         :ok <- validate_manifest_grammar(manifest_map),
          :ok <- validate_manifest_kind(manifest_map, "r"),
-         {:ok, warnings} <- validate_manifest_capability_blocks(ctx, manifest_map),
+         {:ok, warnings} <- check_provides(ctx, manifest_map),
          {:ok, validation} <- validate_reagent(wasm_bytes, wit_files(unit_files)),
          # Before the unit commit: a refused republish must leave no bytes
          # behind for the scanner to pick up.
@@ -351,8 +356,9 @@ defmodule Compendium.Registry do
          # the archive's own, and the unit installs it and the row records it.
          {:ok, manifest_bytes} <- required_manifest(metadata),
          {:ok, manifest_map} <- decode_manifest_strict(manifest_bytes),
+         :ok <- validate_manifest_grammar(manifest_map),
          :ok <- validate_manifest_kind(manifest_map, "t"),
-         {:ok, warnings} <- validate_manifest_capability_blocks(ctx, manifest_map),
+         {:ok, warnings} <- check_provides(ctx, manifest_map),
          {:ok, validation} <-
            extract_and_store_tincture(ctx, archive_bytes, publisher, name, version,
              # The unit commit itself checks the storage cap against the
@@ -533,7 +539,9 @@ defmodule Compendium.Registry do
   defp removal(_existing, identity), do: [{:delete, identity}]
 
   defp missing_manifest,
-    do: {:missing_manifest, "#{EntryPath.manifest_name()} not found"}
+    do:
+      {:missing_manifest,
+       "the version's folder holds no #{EntryPath.manifest_name()}; add one beside its files"}
 
   defp same_release?(row, entry) do
     row.kind == entry.kind and row.digest == entry.digest and
@@ -579,10 +587,10 @@ defmodule Compendium.Registry do
          {:ok, manifest} <- read_manifest_arca(ctx, segments),
          :ok <- validate_register_namespace(publisher),
          :ok <- validate_manifest_identity(manifest, publisher, name, version),
+         :ok <- validate_manifest_grammar(manifest),
          :ok <- validate_manifest_kind(manifest, kind),
          :ok <- validate_name(name),
          :ok <- validate_version(version),
-         :ok <- validate_manifest_grammar(manifest),
          {:ok, validation} <- validate_artifact_arca(ctx, segments, kind) do
       metadata = build_metadata_from_manifest(manifest)
       {:ok, manifest_json} = Jason.encode(manifest)
@@ -626,17 +634,27 @@ defmodule Compendium.Registry do
         :ok
 
       {field, declared, actual} ->
-        {:error,
-         {:manifest_identity_mismatch,
-          "manifest #{field} #{inspect(declared)} disagrees with its directory (#{inspect(actual)})"}}
+        {:error, {:manifest_identity_mismatch, identity_words(field, declared, actual)}}
     end
   end
+
+  # The field as the manifest gives it and as the entry's folder names it,
+  # each as text, never a term's inspection.
+  defp identity_words(field, declared, actual) when is_binary(declared),
+    do: "its #{field} is #{declared}, and its folder names #{actual}: make them the same"
+
+  defp identity_words(field, declared, actual),
+    do:
+      "its #{field} is #{Prima.Manifest.show(declared)}, and must be text: " <>
+        "#{actual}, as its folder names it"
 
   # An entry's manifest declares the kind it registers as: its blocks
   # (`Prima.Manifest.kind/1`) and the letter its directory or ingress gives
   # are one kind, or the entry is refused — a page's bundle registered as a
   # reagent, or a reagent's component as a page, would be offered to every
-  # reader as the other.
+  # reader as the other. It runs after the grammar check, which refuses a
+  # manifest of two kinds and a malformed block in the block's own words,
+  # so a manifest reaching it declares one kind.
   defp validate_manifest_kind(manifest, kind) do
     case Prima.Manifest.kind(manifest) do
       {:ok, ^kind} ->
@@ -647,11 +665,6 @@ defmodule Compendium.Registry do
          {:manifest_identity_mismatch,
           "the manifest declares #{kind_words(declared)}, and its reference's #{kind}: " <>
             "names #{kind_words(kind)}"}}
-
-      :error ->
-        {:error,
-         {:manifest_identity_mismatch,
-          "the manifest has both a tincture and an agent block, so it declares no kind"}}
     end
   end
 
@@ -1583,10 +1596,12 @@ defmodule Compendium.Registry do
   # Every register path decodes the manifest strictly before this runs, so
   # the input is always nil or a map — a malformed manifest is rejected
   # upstream instead of silently passing validation with zero declarations.
+  defp decode_manifest_strict(text) when is_binary(text), do: Prima.Manifest.parse(text)
+
   defp decode_manifest_strict(manifest) do
     case Prima.Manifest.decode_strict(manifest) do
       {:ok, map} -> {:ok, map}
-      {:error, :malformed_manifest} -> {:error, {:invalid_manifest, "manifest is not valid JSON"}}
+      {:error, :malformed_manifest} -> {:error, {:invalid_manifest, @not_json_text}}
     end
   end
 
@@ -1594,7 +1609,7 @@ defmodule Compendium.Registry do
   defp required_manifest(metadata) do
     case get_required(metadata, :manifest) do
       {:ok, manifest} when is_binary(manifest) -> {:ok, manifest}
-      {:ok, _not_text} -> {:error, {:invalid_manifest, "manifest is not JSON text"}}
+      {:ok, _not_text} -> {:error, {:invalid_manifest, @not_json_text}}
       {:error, _} = missing -> missing
     end
   end
@@ -1605,13 +1620,6 @@ defmodule Compendium.Registry do
   # roster, needs/caps owners), with the storage layer's guest-path
   # predicate. Its refusal is this surface's, as the validator answers it,
   # and `Prima.Refusal` words it (`Prima.Manifest.words/1`).
-  # A publish's manifest: its blocks held to their grammar, and its
-  # `provides` block to the dependencies it names. Answers the publish's
-  # warnings.
-  defp validate_manifest_capability_blocks(ctx, manifest) do
-    with :ok <- validate_manifest_grammar(manifest), do: check_provides(ctx, manifest)
-  end
-
   # The blocks' grammar alone: what a unit the tree registers is held to,
   # its dependencies registered in whatever order the scan meets them.
   defp validate_manifest_grammar(manifest),
@@ -1720,20 +1728,10 @@ defmodule Compendium.Registry do
   defp read_manifest_arca(ctx, segments) do
     case Arca.get(Sanctum.Context.actor(ctx), segments ++ [EntryPath.manifest_name()]) do
       {:ok, content} ->
-        case Jason.decode(content) do
-          {:ok, manifest} when is_map(manifest) ->
-            {:ok, manifest}
-
-          # Valid JSON that is no object names nothing a manifest names.
-          {:ok, _not_an_object} ->
-            {:error, {:invalid_manifest, "#{EntryPath.manifest_name()} is not a JSON object"}}
-
-          {:error, _} ->
-            {:error, {:invalid_manifest, "#{EntryPath.manifest_name()} is not valid JSON"}}
-        end
+        Prima.Manifest.parse(content)
 
       {:error, :not_found} ->
-        {:error, {:missing_manifest, "#{EntryPath.manifest_name()} not found"}}
+        {:error, missing_manifest()}
 
       {:error, reason} ->
         {:error, {:manifest_read_error, reason}}

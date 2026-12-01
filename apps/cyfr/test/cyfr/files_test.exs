@@ -902,7 +902,8 @@ defmodule Arca.FilesTest do
     assert {:error, {:invalid_argument, message}} =
              Files.write(actor, manifest, ~s({"caps":"nope"}))
 
-    assert message == "cyfr-manifest.json: its caps are not valid"
+    assert message ==
+             "cyfr-manifest.json: caps must be an object of egress, storage, tools, limits"
 
     # A key the caps grammar does not hold is named, `flows` among them.
     assert {:error, {:invalid_argument, message}} =
@@ -912,7 +913,8 @@ defmodule Arca.FilesTest do
                ~s({"caps":{"flows":[{"from":"filed","to":"a.example"}]}})
              )
 
-    assert message == "cyfr-manifest.json: caps has no key flows"
+    assert message ==
+             "cyfr-manifest.json: caps has no key flows; its keys are egress, storage, tools, limits"
 
     # The storage-path predicate is the storage layer's own.
     assert {:error, {:invalid_argument, message}} =
@@ -923,9 +925,13 @@ defmodule Arca.FilesTest do
              )
 
     assert message ==
-             "cyfr-manifest.json: caps.storage.paths names aqua/, which is no guest scope"
+             "cyfr-manifest.json: caps.storage.paths names \"aqua/\", which is no guest " <>
+               "scope; name a path under a scope a reagent may reach, such as data/, or *"
 
-    assert {:error, {:invalid_argument, "cyfr-manifest.json is not a JSON object"}} =
+    assert {:error,
+            {:invalid_argument,
+             "cyfr-manifest.json: it is a JSON list, not an object; a manifest is one JSON " <>
+               "object of its keys, such as name and version"}} =
              Files.write(actor, manifest, "[1, 2]")
 
     # The same refusal through a serialized edit.

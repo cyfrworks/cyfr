@@ -252,8 +252,17 @@ defmodule Prima.ManifestTest do
       {%{"provides" => %{"r:local.db" => %{}}}, :invalid_provides,
        "provides names r:local.db, which dependencies.static does not; add it there, or " <>
          "remove it from provides"},
-      {%{"caps" => %{"flows" => []}}, :invalid_caps, "caps has no key flows"},
-      {%{"needs" => 7}, :invalid_needs, "its needs are not valid"}
+      {%{"caps" => %{"flows" => []}}, :invalid_caps,
+       "caps has no key flows; its keys are egress, storage, tools, limits"},
+      {%{"caps" => %{"egress" => 5}}, :invalid_caps,
+       "caps.egress must be an object of domains, methods, schemes, private_ips, each a " <>
+         "list of text"},
+      {%{"needs" => 7}, :invalid_needs,
+       "needs must be an object of need names, each to the need it declares"},
+      {%{"needs" => %{"api" => 7}}, :invalid_needs,
+       "needs.api must be an object with at least its type and its reason"},
+      {%{"asks" => List.duplicate(%{"name" => "notify", "title" => "Notify"}, 2)}, :invalid_asks,
+       "asks names notify more than once; name each action once"}
     ]
 
     test "each block refusal reads as its words, and Prima.Refusal says them" do

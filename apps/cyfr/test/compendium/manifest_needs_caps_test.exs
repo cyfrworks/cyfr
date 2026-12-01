@@ -301,7 +301,8 @@ defmodule Compendium.ManifestNeedsCapsTest do
 
       assert %Prima.Refusal{
                class: :invalid_argument,
-               message: "The manifest is refused: caps has no key flows."
+               message:
+                 "The manifest is refused: caps has no key flows; its keys are egress, storage, tools, limits."
              } = Sanctum.Refusals.classify(reason)
     end
 
@@ -419,7 +420,7 @@ defmodule Compendium.ManifestNeedsCapsTest do
                  Manifest.validate(%{"tincture" => %{"connect" => [bad]}}),
                "#{inspect(bad)} must refuse"
 
-        assert msg =~ inspect(bad)
+        assert msg =~ Prima.Manifest.show(bad)
       end
     end
 

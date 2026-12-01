@@ -84,7 +84,7 @@ defmodule Prima.Manifest.AsksTest do
 
     test "a duplicate name" do
       assert refused(reagent([entry("drop", "drop it"), entry("drop", "drop again")])) =~
-               ~s(asks names "drop" more than once)
+               "asks names drop more than once; name each action once"
     end
 
     test "a bad name" do

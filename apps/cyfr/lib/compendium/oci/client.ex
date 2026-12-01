@@ -849,13 +849,9 @@ defmodule Compendium.OCI.Client do
 
   defp pinned_version(entry_ref, _ref, _cyfr_manifest), do: {:ok, entry_ref}
 
-  defp parse_config(config_bytes) do
-    case Jason.decode(config_bytes) do
-      {:ok, config} when is_map(config) -> {:ok, config}
-      {:ok, _} -> {:error, "Config blob is not a JSON object"}
-      {:error, reason} -> {:error, "Failed to parse config blob: #{Exception.message(reason)}"}
-    end
-  end
+  # The config blob is the entry's manifest: text that is none reads as
+  # the manifest's refusal, as at every other ingress.
+  defp parse_config(config_bytes), do: Prima.Manifest.parse(config_bytes)
 
   # ============================================================================
   # Private: Optional Layer Fetch + Store

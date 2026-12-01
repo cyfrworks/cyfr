@@ -1409,6 +1409,12 @@ defmodule Compendium.Providers.Entry do
       "#{reference} was not copied: this athanor is being prepared right now. " <>
         "Try again in a moment."
 
+  # A shipped version whose manifest is refused keeps the refusal, so the
+  # person reads what is wrong with it.
+  defp shipped_pull_error(_reference, {tag, _detail} = refused)
+       when tag in [:invalid_manifest, :manifest_identity_mismatch, :missing_manifest],
+       do: refused
+
   defp shipped_pull_error(reference, reason) do
     Logger.error(
       "[Compendium.Providers.Entry] shipped pull of #{reference} failed: #{inspect(reason)}"

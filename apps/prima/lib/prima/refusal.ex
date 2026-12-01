@@ -533,6 +533,11 @@ defmodule Prima.Refusal do
   defp row({:manifest_identity_mismatch, sentence}) when is_binary(sentence),
     do: {:invalid_argument, "The manifest is refused: #{sentence}."}
 
+  # An entry's version registered with no manifest file, in the
+  # registry's sentence of where it goes.
+  defp row({:missing_manifest, sentence}) when is_binary(sentence),
+    do: {:not_found, "The manifest is missing: #{sentence}."}
+
   # An OAuth grant or refresh for a provider this athanor holds no OAuth
   # client for (`Sanctum.ProviderCredentials`): the client is set on the
   # Vault page, which shows the return address to register with it.

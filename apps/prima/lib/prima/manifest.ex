@@ -41,6 +41,8 @@ defmodule Prima.Manifest do
 
   @max_examples 16
 
+  @one_object "a manifest is one JSON object of its keys, such as name and version"
+
   # The blocks whose refusal is a term of their own, worded by their
   # owner's `words/1`; every other block's refusal is its sentence.
   @termed [:invalid_caps, :invalid_needs, :invalid_provides]
@@ -76,6 +78,63 @@ defmodule Prima.Manifest do
   def words({:invalid_needs, _detail} = failure), do: Needs.words(failure)
   def words({:invalid_provides, _detail} = failure), do: Provides.words(failure)
   def words({tag, sentence}) when is_failure(tag, sentence), do: sentence
+
+  @doc """
+  A value a refusal names, by its shape and never a term's inspection,
+  so a sentence stays a sentence: a short string as itself in quotes
+  (a control character as `?`), a longer one by its length, a number or
+  a boolean as itself, and anything else by its kind.
+
+      iex> Prima.Manifest.show("api.example.com")
+      ~s("api.example.com")
+
+      iex> Prima.Manifest.show(%{"a" => 1})
+      "an object"
+  """
+  @spec show(term()) :: String.t()
+  def show(value) when is_binary(value) and byte_size(value) <= 64,
+    do: ~s("#{String.replace(value, ~r/[\x00-\x1F\x7F]/u, "?")}")
+
+  def show(value) when is_binary(value), do: "a string of #{String.length(value)} characters"
+  def show(nil), do: "nothing"
+  def show(value) when is_number(value) or is_boolean(value), do: to_string(value)
+  def show(value) when is_list(value), do: "a list"
+  def show(value) when is_map(value), do: "an object"
+  def show(_value), do: "a value of another kind"
+
+  @doc """
+  An entry's manifest from its text, or the refusal a person reads for
+  text that is no manifest: text that is not JSON, named by where it
+  breaks and never by what it holds, or JSON that is no object. The one
+  reading of a manifest's text for every ingress: a register, a publish,
+  a pull's config blob and a write of the manifest file.
+  """
+  @spec parse(binary()) :: {:ok, map()} | {:error, {:invalid_manifest, String.t()}}
+  def parse(text) when is_binary(text) do
+    case Jason.decode(text) do
+      {:ok, manifest} when is_map(manifest) ->
+        {:ok, manifest}
+
+      {:ok, other} ->
+        {:error, {:invalid_manifest, "it is #{json_kind(other)}, not an object; #{@one_object}"}}
+
+      {:error, %Jason.DecodeError{position: position}} ->
+        {:error,
+         {:invalid_manifest,
+          "it is not valid JSON: #{where_it_breaks(text, position)}; #{@one_object}"}}
+    end
+  end
+
+  defp where_it_breaks(text, position) when position >= byte_size(text),
+    do: "it ends before its JSON does"
+
+  defp where_it_breaks(_text, position), do: "it breaks at byte #{position + 1}"
+
+  defp json_kind(list) when is_list(list), do: "a JSON list"
+  defp json_kind(text) when is_binary(text), do: "a JSON string"
+  defp json_kind(number) when is_number(number), do: "a JSON number"
+  defp json_kind(boolean) when is_boolean(boolean), do: "JSON true or false"
+  defp json_kind(nil), do: "JSON null"
 
   @doc "The closed top-level manifest key roster (docs derive from this)."
   @spec known_keys() :: [String.t()]
@@ -355,7 +414,7 @@ defmodule Prima.Manifest do
         {:error, {:invalid_tincture, "tincture.connect must be a list of domains"}}
 
       is_list(connect) and Enum.reject(connect, &valid_connect_domain?/1) != [] ->
-        bad = connect |> Enum.reject(&valid_connect_domain?/1) |> Enum.map(&shown/1)
+        bad = connect |> Enum.reject(&valid_connect_domain?/1) |> Enum.map(&show/1)
 
         {:error,
          {:invalid_tincture,
@@ -423,7 +482,7 @@ defmodule Prima.Manifest do
       index ->
         {:error,
          {:invalid_dependencies,
-          "dependencies.static entry #{index + 1} is #{shown(Enum.at(list, index))}; each " <>
+          "dependencies.static entry #{index + 1} is #{show(Enum.at(list, index))}; each " <>
             "entry is a reference such as r:local.helper, or an object whose ref is one"}}
     end
   end
@@ -435,13 +494,4 @@ defmodule Prima.Manifest do
   defp valid_dependency_entry?(entry) when is_binary(entry), do: true
   defp valid_dependency_entry?(%{"ref" => ref}) when is_binary(ref), do: true
   defp valid_dependency_entry?(_), do: false
-
-  # A refused value by its shape, never a term's inspection, so a
-  # sentence stays a sentence.
-  defp shown(value) when is_binary(value) and byte_size(value) <= 64, do: inspect(value)
-  defp shown(value) when is_binary(value), do: "a string of #{String.length(value)} characters"
-  defp shown(nil), do: "nothing"
-  defp shown(value) when is_number(value) or is_boolean(value), do: to_string(value)
-  defp shown(value) when is_list(value), do: "a list"
-  defp shown(value) when is_map(value), do: "an object"
 end

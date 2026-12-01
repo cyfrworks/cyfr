@@ -113,19 +113,98 @@ defmodule Prima.Manifest.Needs do
   def validate(manifest) when is_map(manifest), do: :ok
 
   @doc """
-  A `validate/1` refusal in a person's words: the key or the type it
-  refused, named with the need it sits in, and otherwise that the needs
-  are not valid. Never its term.
+  A `validate/1` refusal in a person's words: the need and the key it
+  refused, what is wrong with it and what it takes. Never its term.
   """
   @spec words(error()) :: String.t()
-  def words({:invalid_needs, {:unknown_keys, name, [_ | _] = keys}}) when is_binary(name),
-    do: "needs.#{name} has no key #{Enum.join(keys, ", ")}"
+  def words({:invalid_needs, {:not_a_map, _value}}),
+    do: "needs must be an object of need names, each to the need it declares"
 
-  def words({:invalid_needs, {:invalid_type, name, type}})
-      when is_binary(name) and is_binary(type),
-      do: "needs.#{name} has the type #{type}, which is no need type"
+  def words({:invalid_needs, {:need_not_a_map, name}}),
+    do: "needs.#{name} must be an object with at least its type and its reason"
+
+  def words({:invalid_needs, {:invalid_name, name}}),
+    do:
+      "needs names #{Prima.Manifest.show(name)}, which is no need's name: a lowercase " <>
+        "letter, then up to 31 lowercase letters, digits, _ or -"
+
+  def words({:invalid_needs, {:unknown_keys, name, [_ | _] = keys}}) when is_binary(name),
+    do:
+      "needs.#{name} has no key #{Enum.join(keys, ", ")}; its keys are " <>
+        Enum.join(@entry_keys, ", ")
+
+  def words({:invalid_needs, {:invalid_type, name, type}}) when is_binary(name),
+    do:
+      "needs.#{name} has the type #{Prima.Manifest.show(type)}, which is no need type; " <>
+        "a type is a kind and a provider, such as api_key:openai.com, its kind one of " <>
+        Enum.join(@kinds, ", ")
+
+  def words({:invalid_needs, {:reason_required, name}}),
+    do: "needs.#{name} must have a reason: the sentence a person reads when asked for it"
+
+  def words({:invalid_needs, {:invalid_list, name, key}}),
+    do: "needs.#{name}.#{key} must be a list of text, none of it empty"
+
+  def words({:invalid_needs, {:scopes_on_non_oauth, name}}),
+    do: "needs.#{name} has scopes, which only an oauth need has; remove them"
+
+  def words({:invalid_needs, {:invalid_required, name, _value}}),
+    do: "needs.#{name}.required must be true or false"
+
+  def words({:invalid_needs, {:invalid_disclose, name, _value}}),
+    do: "needs.#{name}.disclose must be true or false"
+
+  def words({:invalid_needs, {:not_a_credential, name, keys}}),
+    do:
+      "needs.#{name} names a reagent, which takes no #{Enum.join(keys, ", ")}; " <>
+        "remove #{if length(keys) == 1, do: "it", else: "them"}"
+
+  def words({:invalid_needs, {:hosts_required, name}}),
+    do: "needs.#{name} must name its hosts: where the reagent sends this credential"
+
+  def words({:invalid_needs, {:invalid_host, name, host}}),
+    do: "needs.#{name}.hosts names #{Prima.Manifest.show(host)}, which is no host name"
+
+  def words({:invalid_needs, {:invalid_path, name, path}}),
+    do:
+      "needs.#{name}.paths names #{Prima.Manifest.show(path)}, which is no path; " <>
+        "a path begins with /"
+
+  def words({:invalid_needs, {:too_many, name, key}}),
+    do: "needs.#{name}.#{key} names more than #{Prima.Destination.max_entries()} entries"
+
+  def words({:invalid_needs, {:invalid_attach, name, reason}}),
+    do: "needs.#{name}.attach #{attach_words(reason)}"
 
   def words({:invalid_needs, _detail}), do: "its needs are not valid"
+
+  defp attach_words(:malformed_attach),
+    do: "must be an object of in, name and template"
+
+  defp attach_words({:unknown_keys, keys}),
+    do: "has no key #{Enum.join(keys, ", ")}; its keys are in, name and template"
+
+  defp attach_words(:template_required),
+    do:
+      "names another place than the bearer header, so it needs a template holding " <>
+        "#{@placeholder}"
+
+  defp attach_words({:invalid_in, _where}), do: "must say in header or in query"
+
+  defp attach_words({:invalid_name, name}),
+    do: "names #{Prima.Manifest.show(name)}, which is no header name or query key"
+
+  defp attach_words({:reserved_header, name}),
+    do:
+      "names #{name}, a header that routes or frames the request and is never attached; " <>
+        "attach to another header"
+
+  defp attach_words({:invalid_template, _template}),
+    do:
+      "template must hold #{@placeholder} exactly once, with no control character, " <>
+        "in at most #{@max_template_bytes} bytes"
+
+  defp attach_words(_reason), do: "is not valid"
 
   @doc """
   The normalized needs for a decoded manifest: a sorted list of
@@ -252,7 +331,7 @@ defmodule Prima.Manifest.Needs do
         {:error, {:invalid_needs, {:invalid_name, name}}}
 
       not is_map(entry) ->
-        {:error, {:invalid_needs, {:not_a_map, name}}}
+        {:error, {:invalid_needs, {:need_not_a_map, name}}}
 
       true ->
         with :ok <- only_keys(entry, name),
