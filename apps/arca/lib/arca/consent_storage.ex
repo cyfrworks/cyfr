@@ -17,8 +17,8 @@ defmodule Arca.ConsentStorage do
   ## Consumption and replacement serialize on the profile
 
   `insert_revision/4` and `consume_once/5` each take the profile row's
-  lock (`Arca.QueryHelpers.for_update/1` inside
-  `Arca.Repo.locking_transaction/2`) before anything else. A consumption
+  lock (inside `Arca.Repo.locking_transaction/2`, which holds the
+  database's write lock from its start) before anything else. A consumption
   is admitted only against the profile's current head and writes that
   head's row alone; a superseding revision reads the superseded head's
   rows under the same lock and copies each `consumed_by_root` onto the
@@ -32,9 +32,9 @@ defmodule Arca.ConsentStorage do
 
   `insert_revision/4` and `mint_profile_with_revision/4` take, as their
   transaction's first steps and before the profile's lock or insert, a
-  shared lock (`Arca.QueryHelpers.for_share/1`) on every vault entry they
-  reach, the athanor's own and the source entry of every share they bind,
-  in one query over those `{athanor_id, id}` pairs in that order; then on
+  lock on every vault entry they reach, the athanor's own and the source
+  entry of every share they bind, in one query over those
+  `{athanor_id, id}` pairs in that order; then on
   every `mcp_servers` row of the athanor's whose tools the blob grants,
   in id order; then on every share they bind, in id order. They refuse with nothing written
   when an entry is not `active` (`{:error, {:entry_unavailable, status}}`)
@@ -179,7 +179,7 @@ defmodule Arca.ConsentStorage do
   row's keeps that row's `consumed_by_root` unless it says `renew`. The
   head then advances by compare-and-set as a second guard. Before the
   profile's lock, the vault entries and the shares the bindings reach are
-  locked shared and held to the module doc's rules, with nothing written
+  locked and held to the module doc's rules, with nothing written
   otherwise.
 
   `opts[:verify]` is a zero-arity function run **inside the transaction**,
@@ -404,7 +404,7 @@ defmodule Arca.ConsentStorage do
     do: Arca.Shares.own_athanor(Arca.Repo.get(Arca.Schemas.Athanor, athanor_id), person)
 
   # Every vault entry the bindings reach, the athanor's own and each
-  # share's source, held shared in `{athanor_id, id}` order to the end of
+  # share's source, held in `{athanor_id, id}` order to the end of
   # the transaction, before the shares and the profile: a rebind, which
   # writes the entry row by compare-and-set before it reads the heads that
   # depend on it, waits for this revision or is seen by the digest read
@@ -428,7 +428,6 @@ defmodule Arca.ConsentStorage do
             order_by: [v.athanor_id, v.id],
             select: {{v.athanor_id, v.id}, v.status, v.kind, v.binding_digest}
           )
-          |> Arca.QueryHelpers.for_share()
           |> Arca.Repo.all()
 
         held = Map.new(rows, fn {pair, status, _kind, digest} -> {pair, {status, digest}} end)
@@ -438,7 +437,7 @@ defmodule Arca.ConsentStorage do
     end
   end
 
-  # Every `mcp_servers` row the revision stands on, held shared in id
+  # Every `mcp_servers` row the revision stands on, held in id
   # order after the entries and before the shares: each row the blob
   # grants the tools of, by its name in the athanor. A delete of the row, which takes
   # it before it reads the heads that stand on it, waits for this revision
@@ -455,7 +454,6 @@ defmodule Arca.ConsentStorage do
         select: {s.id, s.name}
       )
       |> Arca.QueryHelpers.where_athanor(athanor_id)
-      |> Arca.QueryHelpers.for_share()
       |> Arca.Repo.all()
 
     held_names = Enum.map(held, &elem(&1, 1))
@@ -493,9 +491,9 @@ defmodule Arca.ConsentStorage do
     end)
   end
 
-  # Every share the bindings name, held shared in id order after the
+  # Every share the bindings name, held in id order after the
   # entries and before the profile: a share's revoke, which takes the row
-  # exclusive before it reads the heads that bind it, waits for this
+  # before it reads the heads that bind it, waits for this
   # revision or is refused here by the status. Each share binding is then
   # held to the audience its revision admitted it under, read from the
   # locked row (`Arca.Shares.same_audience?/2`): a narrowing takes no lock,
@@ -516,7 +514,6 @@ defmodule Arca.ConsentStorage do
         order_by: s.id,
         select: {s.id, {s.status, %{audience: s.audience, thread_id: s.thread_id}}}
       )
-      |> Arca.QueryHelpers.for_share()
       |> Arca.Repo.all()
       |> Map.new()
 
@@ -583,7 +580,6 @@ defmodule Arca.ConsentStorage do
   defp lock_profile!(athanor_id, profile_id) do
     from(p in Arca.Schemas.Profile, where: p.id == ^profile_id, select: p.head_consent_id)
     |> Arca.QueryHelpers.where_athanor(athanor_id)
-    |> Arca.QueryHelpers.for_update()
     |> Arca.Repo.one()
   end
 
@@ -1024,7 +1020,6 @@ defmodule Arca.ConsentStorage do
       order_by: [p.athanor_id, p.id],
       select: {p.athanor_id, p.id}
     )
-    |> Arca.QueryHelpers.for_update()
     |> Arca.Repo.all()
   end
 
@@ -1344,14 +1339,9 @@ defmodule Arca.ConsentStorage do
 
   The stamps are the writers' (`Arca.ProfileStorage`): each revocation
   stamps when it writes, inside its own transaction, and a revocation of a
-  row already revoked writes no new stamp. On SQLite those transactions
-  take the one write lock at their start, so the stamps follow the order
-  of the writes. Its limit is PostgreSQL's: two revocations of different
-  grants of one source lock only their own rows, so their transactions
-  can overlap, and the one that stamped later can commit first; then the
-  grant read as ending last is the one whose revocation stamped last, not
-  the one whose revocation committed last. It tells a person a sentence
-  and decides nothing, so the stamps stand as the order.
+  row already revoked writes no new stamp. Those transactions take the
+  one write lock at their start, so the stamps follow the order of the
+  writes.
   """
   @spec absence_cause(Prima.Actor.t(), String.t()) ::
           {:ok, :standing | :person | :removal | :never} | {:error, term()}

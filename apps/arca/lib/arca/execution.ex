@@ -95,7 +95,7 @@ defmodule Arca.Execution do
   Whether `reason` is the refusal of one of `admit/2`'s barriers: an
   expired hold, a superseded step, a parent that ended, an occurrence not
   claimed, a grant whose athanor no longer stands at its generation, an
-  admission that named no grant, or a member that no longer holds its
+  admission that named no grant, or a server that no longer holds its
   slot when the admission checks it in its own transaction (`:not_owner`).
   """
   @spec barrier_refusal?(term()) :: boolean()
@@ -176,14 +176,14 @@ defmodule Arca.Execution do
     The check's refusal is answered as itself; an admission missing
     either is `{:error, :missing_grant}`.
 
-  The member's slot is the last barrier. After the last lock the
-  transaction takes (the occurrence's start) and before the
-  `execution.started` event is appended, it reads the slot this member
-  believes it holds (`Arca.ControlPlane.member_slot/0`) and verifies it on
-  the database (`Arca.ControlPlane.verify_held/1`): a member whose slot was
-  taken over, even while the transaction waited on a lock, admits nothing
-  and is refused `{:error, :not_owner}`. Where no claimant runs the slot
-  is `:none` and the check passes.
+  The server's slot is the last barrier. After the transaction's last
+  write (the occurrence's start) and before the `execution.started`
+  event is appended, it reads the slot this server believes it holds
+  (`Arca.ControlPlane.member_slot/0`) and verifies it on the database
+  (`Arca.ControlPlane.verify_held/1`): a server whose slot was taken
+  over, even while the transaction waited for the write lock, admits
+  nothing and is refused `{:error, :not_owner}`. Where no claimant runs
+  the slot is `:none` and the check passes.
 
   Answers `{:ok, %{execution: row, attempt: row}}`, each a plain map; the
   execution's `event_seq` is the number of the `execution.started` event
@@ -335,8 +335,8 @@ defmodule Arca.Execution do
           Arca.Repo.rollback(:occurrence_not_claimed)
       end
 
-      # The member's slot, checked on the database after the last lock
-      # this transaction takes and before its event: the cached standing
+      # The server's slot, checked on the database after the last write
+      # this transaction makes before its event: the cached standing
       # its caller passed is never the authority, and a takeover that
       # committed while this transaction waited refuses it here.
       Arca.ControlPlane.verify_member!()
@@ -624,11 +624,11 @@ defmodule Arca.Execution do
   Join the thread ids `threads` into the read threads of the run `id` and
   of every ancestor up its admission chain (`parent_execution_id`),
   stopping below a turn root, whose read threads are its turns', in one
-  transaction: the rows are locked root first, read again under the lock
+  locking transaction: the rows are read root first under its write lock
   and written only where the list grows, so concurrent joins in one tree
-  neither deadlock nor lose an addition. Called before the bytes that
-  carry those threads' posts reach the run, so every byte a child hands
-  up is preceded by its ancestors holding its read threads.
+  run one at a time and never lose an addition. Called before the bytes
+  that carry those threads' posts reach the run, so every byte a child
+  hands up is preceded by its ancestors holding its read threads.
   `{:error, :not_found}` for no such row.
   """
   @spec join_threads(Prima.Actor.t(), String.t(), [String.t()]) ::
@@ -656,8 +656,8 @@ defmodule Arca.Execution do
 
   def join_threads(%Prima.Actor{}, _id, _threads), do: {:error, :not_found}
 
-  # The run and its ancestors up to the first turn root (excluded), locked
-  # root first and each joined under its own lock.
+  # The run and its ancestors up to the first turn root (excluded), read
+  # root first and each joined in turn.
   # arca:db-raise-ok inside the caller's transaction
   defp join_chain!(athanor_id, id, threads) do
     athanor_id
@@ -667,7 +667,6 @@ defmodule Arca.Execution do
         where: e.athanor_id == ^athanor_id and e.id == ^chain_id,
         select: e.read_threads
       )
-      |> Arca.QueryHelpers.for_update()
       |> Arca.Repo.all()
       |> case do
         [stored] ->
@@ -1061,20 +1060,15 @@ defmodule Arca.Execution do
   reservation an ancestor's settlement holds: the settlement takes the
   reservation only after every row and attempt of the tree.
 
-  Each writer writes a reservation's row once in its transaction: on
-  PostgreSQL a second update of a row the transaction already updated
-  re-checks its foreign key, taking its root's execution row (`FOR KEY
-  SHARE`), an execution row after a reservation, out of this order.
-
   ## Settlement
 
-  The fence goes level by level: each child row still open is locked,
-  then its attempt is closed failed (`error`), and only then are that
-  child's own children read. Child admission holds its immediate
-  parent's attempt row (`Arca.ExecutionAttempts.hold_for_child!/4`) and
-  needs it running, so a grandchild admitted meanwhile has either
-  committed before that close, and is read at the next level, or is
-  refused by it. On SQLite, writes are serialised.
+  The fence goes level by level: each child row still open is read, then
+  its attempt is closed failed (`error`), and only then are that child's
+  own children read. Child admission holds its immediate parent's
+  attempt row (`Arca.ExecutionAttempts.hold_for_child!/4`) and needs it
+  running, and the write lock runs it before or after the whole
+  settlement, so a grandchild admitted meanwhile has either committed
+  before that close, and is read at the next level, or is refused by it.
 
   Each descendant is failed "Parent execution ended" with error class
   `cancelled`, an `execution.failed` event and its own questions closed
@@ -1146,7 +1140,6 @@ defmodule Arca.Execution do
         order_by: [asc: e.id]
       )
       |> Arca.QueryHelpers.where_athanor(athanor_id)
-      |> Arca.QueryHelpers.for_update()
       |> Arca.Repo.all()
 
     Enum.each(children, &fence!(actor, &1))
@@ -1270,7 +1263,6 @@ defmodule Arca.Execution do
       # opposite order.
       open =
         from(e in Row, where: e.id == ^id and e.status in ^@open_statuses)
-        |> Arca.QueryHelpers.for_update()
 
       row =
         if grant,
@@ -1430,7 +1422,6 @@ defmodule Arca.Execution do
       execution =
         from(e in Row, where: e.id == ^id and e.status in ^@open_statuses)
         |> Arca.QueryHelpers.where_tenant_unless_platform(actor)
-        |> Arca.QueryHelpers.for_update()
         |> Arca.Repo.one()
 
       if is_nil(execution), do: Arca.Repo.rollback(:not_running)
@@ -1589,8 +1580,8 @@ defmodule Arca.Execution do
   `lease_until` beside it.
 
   Intentionally spans all tenants: the `Opus.Sweeper` GC must reap
-  orphaned rows left by a crashed runner — this node's or another
-  node's — when no tenant context can be reconstructed. System-internal
+  orphaned rows left by a crashed runner — this boot's or an earlier
+  one's — when no tenant context can be reconstructed. System-internal
   only — not reachable from a tenant request.
   """
   @spec list_stale_running(DateTime.t(), pos_integer()) :: [map()]

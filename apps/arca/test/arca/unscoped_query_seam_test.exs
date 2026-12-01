@@ -54,7 +54,6 @@ defmodule Arca.UnscopedQuerySeamTest do
               transaction update update! update_all)
   @not_queries %{
     "__adapter__" => "the adapter module",
-    "adapter" => "the configured adapter module",
     "busy_timeout_ms" => "a configuration read",
     "checked_out?" => "whether this process holds a connection",
     "checkout" => "holds one connection for a function, whose own queries the scan reads",
@@ -78,7 +77,7 @@ defmodule Arca.UnscopedQuerySeamTest do
     "start_link" => "starts the repository",
     "stop" => "stops the repository",
     "to_sql" => "renders a query without running it",
-    "transaction_lock" => "takes an advisory lock inside a transaction"
+    "transaction_lock" => "a server-wide lock inside a transaction, which its write lock holds"
   }
   # Longest first, and no name character after, so `get` is never read as
   # `get_by` and `exists?` and `query!` match with their punctuation.

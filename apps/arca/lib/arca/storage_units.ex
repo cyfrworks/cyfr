@@ -27,7 +27,7 @@ defmodule Arca.StorageUnits do
        (`Arca.Storage.UnitLocator.revision_prefix/2`), outside any
        transaction.
     3. `stamped_commit/6` is one short transaction: it verifies the writing
-       member still holds its slot in the cell, rechecks that the row is
+       server still holds its slot, rechecks that the row is
        the actor's athanor's and not retired, compares the pointer with
        the revision the writer staged against and the draft token with the
        writer's, moves the pointer and appends exactly one journal row. Of
@@ -42,17 +42,16 @@ defmodule Arca.StorageUnits do
        `:stale_writer` and has published nothing a reader will keep.
 
   A removal takes the same lease: `stamped_retire/4` verifies the
-  writing member's slot as a commit does, moves the row to `retiring`
+  writing server's slot as a commit does, moves the row to `retiring`
   under a token of its own, the deleter deletes the retired revision's
   prefix while it holds it, and `finish_retire/4` retires the row. A
   commit, a registration or another removal against a `retiring` row is
   refused `:stale_writer` while that token lives.
 
-  The draft's lifetime is judged on the cell's clock
-  (`Arca.ServerMetaStorage.now!/0`), as every lease in the cell is: the
-  instant a draft is registered, taken or given back is written from it
-  and compared against it, so members whose own clocks have drifted
-  agree which draft is live.
+  The draft's lifetime is judged on the database's clock
+  (`Arca.ServerMetaStorage.now!/0`), as every lease is: the instant a
+  draft is registered, taken or given back is written from it and
+  compared against it.
 
   `abandon_draft/3` gives a draft back without committing: a writer whose
   revision was refused or whose finish failed hands the unit back
@@ -227,26 +226,26 @@ defmodule Arca.StorageUnits do
   `:stale_revision` when the pointer moved, `:stale_writer` when the draft
   is no longer the writer's, `:missing_unit` for a row that is absent,
   retired, retiring or another athanor's, `:not_owner` when the writing
-  member no longer holds its slot in the cell.
+  server does not hold its slot.
 
-  The slot is the one this member holds as the commit begins
-  (`Arca.ControlPlane.member_slot/0`, a term read), and the transaction
-  verifies it live before it touches the row
-  (`Arca.ControlPlane.verify_held/1`, which holds the slot's lease row
-  until commit): a takeover of the member's slot either lands first, and
-  the pointer does not move, or waits until the commit has landed. A
-  member's cached standing outlives the row it stands for by up to a
+  The slot is the one this server holds as the commit begins
+  (`Arca.ControlPlane.member_slot/0`, a term read), and the locking
+  transaction verifies it live before it touches the row
+  (`Arca.ControlPlane.verify_held/1`): a takeover of the server's slot
+  either lands first, and the pointer does not move, or waits for the
+  transaction's write lock until the commit has landed. A server's
+  cached standing outlives the row it stands for by up to a
   renewal, so the cached check every gate makes on the way in is never
   what lets a pointer move.
 
   `:claim` in `opts` — `%{owner: owner, fence: fence, slot: slot}`, a
-  provisioning claim and the member slot it was taken under — makes the
+  provisioning claim and the server's slot it was taken under — makes the
   commit a provisioning attempt's: the transaction verifies THAT slot and
   holds THAT claim (`Arca.ProvisioningClaims.hold?/4`) in place of the
-  slot the member holds now, so an attempt whose member lost its slot, or
-  whose claim a successor took, moves no pointer even after the member
+  slot the server holds now, so an attempt whose server lost its slot, or
+  whose claim a successor took, moves no pointer even after the server
   has won a newer slot back. Either loss answers `{:error, :not_owner}`.
-  Without it the writer is the member as it stands.
+  Without it the writer is the server as it stands.
   """
   @spec stamped_commit(
           Prima.Actor.t(),
@@ -284,9 +283,9 @@ defmodule Arca.StorageUnits do
     end
   end
 
-  # Who a commit or a removal is written for: the member as it stands, or
+  # Who a commit or a removal is written for: the server as it stands, or
   # the provisioning attempt a claim names, with the slot it was taken
-  # under. A member that holds no slot is refused before any transaction.
+  # under. A server that holds no slot is refused before any transaction.
   defp writer(nil) do
     with {:ok, slot} <- Arca.ControlPlane.member_slot(), do: {:ok, {:member, slot}}
   end
@@ -295,7 +294,7 @@ defmodule Arca.StorageUnits do
        when is_binary(owner) and is_integer(fence),
        do: {:ok, {:claim, owner, fence, slot}}
 
-  # Inside the commit's or the removal's locking transaction: the member's
+  # Inside the commit's or the removal's locking transaction: the server's
   # slot verified live, or the attempt's slot verified and its claim held.
   defp writes?(_actor, {:member, slot}), do: Arca.ControlPlane.verify_held(slot) == :ok
 
@@ -387,10 +386,10 @@ defmodule Arca.StorageUnits do
   written: the caller asks again once that writer is done.
 
   The writer is verified before the row moves, in this transaction, as
-  `stamped_commit/6` verifies a commit's: the slot this member holds as
+  `stamped_commit/6` verifies a commit's: the slot this server holds as
   the removal begins (`Arca.ControlPlane.member_slot/0`), verified live
-  (`Arca.ControlPlane.verify_held/1`, which holds the slot's lease row
-  until commit), so a member whose slot a successor took over retires
+  in the locking transaction (`Arca.ControlPlane.verify_held/1`), so a
+  server whose slot a successor took over retires
   nothing and deletes nothing, however its cached standing reads, and is
   answered `{:error, :not_owner}`. `:claim` in `opts` is
   `stamped_commit/6`'s: a provisioning attempt's retirement — the cleanup
@@ -529,10 +528,10 @@ defmodule Arca.StorageUnits do
     )
   end
 
-  # One conditional update each, so the take is atomic on every adapter:
-  # a draft is free when nobody holds it, when this writer already does,
-  # or when its holder registered longer ago than the draft lives, on the
-  # cell's clock `now` was read from. A retired row, and a retiring one
+  # One conditional update each, so the take is atomic: a draft is free
+  # when nobody holds it, when this writer already does, or when its
+  # holder registered longer ago than the draft lives, on the database's
+  # clock `now` was read from. A retired row, and a retiring one
   # whose deleter's token has outlived the lifetime, come back as a draft
   # with no pointer.
   defp take_draft(athanor, root, unit_key, writer_token, now) do
@@ -562,7 +561,7 @@ defmodule Arca.StorageUnits do
     :ok
   end
 
-  # When a token registered before this moment, on the cell's clock, has
+  # When a token registered before this moment, on the database's clock, has
   # outlived the draft.
   defp expiry(now), do: DateTime.add(now, -@draft_ttl_ms, :millisecond)
 
@@ -628,13 +627,13 @@ defmodule Arca.StorageUnits do
 
   # The pointer move, the journal row and the projection generation share
   # one transaction, so none exists without the others. The writer is
-  # verified first — its slot under the lease row's shared lock, and an
-  # attempt's claim row held — so a writer that lost either moves no
-  # pointer and a takeover cannot land between the check and the move. The compare is the update's own WHERE: no
-  # read-then-write window, on either adapter. The unit row is locked by
-  # that update before the root's epoch is raised — the order every
-  # storage writer keeps — and the root and key the generation is stamped
-  # on are the row's, never the caller's struct's. The change is announced
+  # verified first — its slot, and an attempt's claim row held — under the
+  # transaction's write lock, so a writer that lost either moves no
+  # pointer and a takeover cannot land between the check and the move.
+  # The compare is the update's own WHERE: no read-then-write window. The
+  # unit row is updated before the root's epoch is raised — the order
+  # every storage writer keeps — and the root and key the generation is
+  # stamped on are the row's, never the caller's struct's. The change is announced
   # once it has committed.
   defp move_pointer(
          actor,

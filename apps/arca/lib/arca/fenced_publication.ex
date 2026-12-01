@@ -3,27 +3,25 @@
 
 defmodule Arca.FencedPublication do
   @moduledoc """
-  A write that lands only while its writer still owns its slot in the cell
-  and the resource still holds the revision the writer read.
+  A write that lands only while its writer still owns its slot on the
+  database and the resource still holds the revision the writer read.
 
   Named apart from `Arca.Overlay`'s unit publication: that one publishes a
   unit of a seeded root through `Arca.StorageUnits`; this one publishes a
-  row or a document under a member's ownership.
+  row or a document under the server's ownership.
 
   ## Three facts, each checked
 
     * **The resource revision the writer read** — a per-row counter,
       compared and raised by one in the publishing statement
-      (`WHERE revision = ?`). Two healthy members writing one resource
-      resolve as a conflict, `:stale`, and never by comparing their
-      generations.
+      (`WHERE revision = ?`). Two writers writing one resource resolve
+      as a conflict, `:stale`, and never by comparing generations.
     * **The writer's ownership** — its slot, `(node, owner, generation)`,
       verified live inside the publication's transaction by
-      `Arca.ControlPlane.verify_held/1`, which holds the lease row under a
-      shared lock until commit and reads the database's clock. A lease that
+      `Arca.ControlPlane.verify_held/1`, which reads the lease row and the
+      database's clock under the transaction's write lock. A lease that
       ran out with no successor refuses exactly as a takeover does
-      (`:not_owner`), and on PostgreSQL a member's publications do not
-      serialize on its own row.
+      (`:not_owner`).
     * **The lease row's `fence`** — the claimant's renewal token. It is
       never a publication's identity and is never read here, so an owner
       that renewed during a long write still publishes.
@@ -68,11 +66,9 @@ defmodule Arca.FencedPublication do
   revision it held before, and a writer holding a revision it read from
   the removed incarnation — an update, or a removal — is `:stale` against
   the new one. Creates and removals of an athanor's documents all take
-  that row, so they serialize per athanor. Both take it before the
-  document's row, so a removal never waits on the floor while holding
-  the document a create waits on, the deadlock the other order allows on
-  PostgreSQL. Both take it before the budget is checked, so a writer
-  that waited on the floor past its budget publishes nothing.
+  that row, and the write lock runs them one at a time. Both take it
+  before the document's row and before the budget is checked, so a
+  writer that waited past its budget publishes nothing.
 
   A writer that read a document as absent creates it whatever was
   created and removed there since its read: creating what is absent is
@@ -102,7 +98,7 @@ defmodule Arca.FencedPublication do
   alias Arca.Schemas.{FencedDocument, FencedDocumentFloor, StorageStaging}
 
   # The budget must stay under `Arca.ControlPlane.margin_ms/0` (1000 ms):
-  # the margin is what a member gives up of every lease it wins, so a
+  # the margin is what the server gives up of every lease it wins, so a
   # publication that verified the lease and reaches its publishing
   # statement within the budget commits inside the lease the database
   # granted, not on the successor's side of it.
@@ -184,11 +180,7 @@ defmodule Arca.FencedPublication do
     * `verify:` — a zero-arity check that must hold at commit, asked
       first, before the slot is verified: it may take the owner's own
       locks (a job claim's fence, the rows its authority rests on) and
-      read under them. Those rows are locked before the lease row's
-      shared lock, the order the schedule writers keep (the schedule
-      claim and `Arca.CronSchedule`'s writes lock their row, then verify
-      the slot), so the two never wait on each other in a cycle on
-      PostgreSQL. Its refusal writes nothing.
+      read under them. Its refusal writes nothing.
     * `also:` — the owner's row written beside the publication, handed
       the revision the resource now holds, run after the publishing
       statement or after a replay of it is recognized, so a retried
@@ -347,8 +339,8 @@ defmodule Arca.FencedPublication do
 
   @doc """
   Every document in the actor's athanor whose key begins with `prefix`,
-  as the plain maps `document/2` answers, ordered by key (bytewise, the
-  same on either adapter). An empty prefix lists them all.
+  as the plain maps `document/2` answers, ordered by key (bytewise). An
+  empty prefix lists them all.
   """
   @spec list(Prima.Actor.t(), String.t()) ::
           {:ok, [map()]} | {:error, :no_athanor | :database_error}
@@ -356,7 +348,7 @@ defmodule Arca.FencedPublication do
       when is_binary(athanor_id) and athanor_id != "" and is_binary(prefix) do
     Arca.Repo.Errors.with_db_rescue("Arca.FencedPublication.list", fn ->
       # `substr` rather than `LIKE`: SQLite's `LIKE` folds ASCII case and
-      # both treat `%` and `_` as patterns, where a key prefix is bytes.
+      # treats `%` and `_` as patterns, where a key prefix is bytes.
       length = String.length(prefix)
 
       rows =
@@ -377,19 +369,13 @@ defmodule Arca.FencedPublication do
 
   # ---- the transaction ---------------------------------------------------------
 
-  # The owner's check first, under whatever row locks it takes; then
-  # ownership, under the lease row's shared lock; then the staged attempt,
-  # on the database's clock read after those locks were won; then the revision
-  # to write, a create's taken from the athanor's floor row, which it may
-  # wait for; then the budget, after every wait but the publishing
-  # statement's own; then the one statement that publishes, and the
-  # owner's row beside it. A replay recognized at the claim answers the
-  # revision it already published, and the owner's row is still written
-  # beside it. The owner's row locks come before the lease row's shared
-  # lock because the schedule writers (the claim, `Arca.CronSchedule`'s
-  # writes) lock their row and then verify the slot: the reverse order
-  # here would let a lease renewal queued between the two close a
-  # deadlock on PostgreSQL.
+  # The owner's check first; then ownership, from the lease row; then the
+  # staged attempt, on the database's clock read under the transaction's
+  # write lock; then the revision to write, a create's taken from the
+  # athanor's floor row; then the budget, just before the publishing
+  # statement; then the one statement that publishes, and the owner's row
+  # beside it. A replay recognized at the claim answers the revision it
+  # already published, and the owner's row is still written beside it.
   defp publication(target, revision_read, slot, started, verify, also) do
     with :ok <- ran(verify, []),
          :ok <- owned(slot),
@@ -528,8 +514,8 @@ defmodule Arca.FencedPublication do
   # The bytes the replaced revision named are handed to the sweep in the
   # same transaction: their staging row goes `deleting`, so the document
   # and its bytes change together or not at all. The blob key is read
-  # under the row's lock (the database's one write lock on SQLite), so it
-  # is the one the compare-and-set below replaces.
+  # under the database's one write lock, so it is the one the
+  # compare-and-set below replaces.
   defp commit(
          {:document, athanor_id, key, _staged, _digest},
          {blob_key, digest},
@@ -547,7 +533,6 @@ defmodule Arca.FencedPublication do
     with replaced when is_binary(replaced) <-
            current
            |> select_blob_key()
-           |> Arca.QueryHelpers.for_update()
            |> Arca.Repo.one(),
          {1, _} <- Arca.Repo.update_all(current, set: set) do
       if replaced != blob_key, do: retire(athanor_id, replaced, now)
@@ -573,7 +558,7 @@ defmodule Arca.FencedPublication do
   end
 
   # The removal's one statement: the reference row at the revision read,
-  # its blob key read under the row's lock first, and the bytes it named
+  # its blob key read first, and the bytes it named
   # handed to the sweep in the same transaction. A document at revision 0
   # is absent, so there is nothing at it to remove.
   #
@@ -590,7 +575,6 @@ defmodule Arca.FencedPublication do
     with blob_key when is_binary(blob_key) <-
            current
            |> select_blob_key()
-           |> Arca.QueryHelpers.for_update()
            |> Arca.Repo.one(),
          {1, _} <- Arca.Repo.delete_all(current) do
       retire(athanor_id, blob_key, Arca.ServerMetaStorage.now!())
@@ -605,9 +589,7 @@ defmodule Arca.FencedPublication do
   # The create's upsert: the athanor's floor taken and read back in the
   # one statement, written 0 where no removal has raised it. The update
   # sets the floor to itself rather than doing nothing: `DO NOTHING`
-  # neither locks the row on PostgreSQL nor returns it, and the lock is
-  # what makes a removal that would raise the floor wait for this create
-  # to end.
+  # returns no row to read the floor from.
   defp take_floor(athanor_id) do
     {1, [%{floor: floor}]} =
       Arca.Repo.insert_all(FencedDocumentFloor, [%{athanor_id: athanor_id, floor: 0}],
@@ -620,11 +602,8 @@ defmodule Arca.FencedPublication do
   end
 
   # The removal's upsert: the floor raised to `revision` where it stands
-  # below it, `GREATEST(floor, revision)` written the one way both
-  # adapters read. A floor already at or above it is left as it is, and
-  # its row is still taken (PostgreSQL locks a row its `ON CONFLICT DO
-  # UPDATE` matched whether or not the `WHERE` held; SQLite's one write
-  # lock is the transaction's already).
+  # below it, `GREATEST(floor, revision)` written as the update's
+  # condition. A floor already at or above it is left as it is.
   defp hold_floor(athanor_id, revision) do
     {_count, _} =
       Arca.Repo.insert_all(FencedDocumentFloor, [%{athanor_id: athanor_id, floor: revision}],

@@ -70,8 +70,8 @@ defmodule Arca.WebhookStorage do
   `verify:`, `Arca.SecurityTransitions.Issuance.held/2`): the row is then
   inserted in that transaction, once the caller's standing rows are
   locked and its policy agrees, and a refusal writes nothing. Either way
-  it is written only by a member that still owns its slot, and a stale
-  member writes nothing (`{:error, :not_owner}`).
+  it is written only by a server that still owns its slot, and a stale
+  server writes nothing (`{:error, :not_owner}`).
   """
   @spec create_webhook(map(), keyword()) :: :ok | {:error, term()}
   def create_webhook(attrs, opts \\ []) when is_list(opts) do
@@ -423,10 +423,10 @@ defmodule Arca.WebhookStorage do
   @doc """
   Re-enable the webhook `webhook_id` that a declared restore suspended, of
   the person `user_id` who created it, in the actor's athanor, in one
-  locking transaction: the webhook's row is locked first, then `verify:`
-  is asked with a plain map of it (never its secrets), and only on `:ok`
-  is the row written back unsuspended. `verify:` takes whatever the proof
-  locks after the webhook: the person's restore row, the kit's grant. Any
+  locking transaction: the webhook's row is read, then `verify:` is
+  asked with a plain map of it (never its secrets), and only on `:ok` is
+  the row written back unsuspended. `verify:` takes whatever the proof
+  reads after the webhook: the person's restore row, the kit's grant. Any
   other answer rolls the transaction back and is the refusal.
 
   A webhook that is not this person's in this athanor is `:not_found`; a
@@ -442,8 +442,8 @@ defmodule Arca.WebhookStorage do
              is_binary(webhook_id) and is_list(opts) do
     verify = Keyword.fetch!(opts, :verify)
 
-    # Under the live ownership fence, as every write of this member is
-    # (`Arca.Repo.owned/2`): a member whose slot was taken over writes
+    # Under the live ownership fence, as every write of this server is
+    # (`Arca.Repo.owned/2`): a server whose slot was taken over writes
     # nothing and answers `:not_owner`. The person first, then the row,
     # the order every re-enabling write takes.
     Arca.Repo.owned("Arca.WebhookStorage.reenable", fn ->
@@ -458,7 +458,6 @@ defmodule Arca.WebhookStorage do
     locked =
       from(w in Webhook, where: w.id == ^webhook_id and w.created_by == ^user_id)
       |> where_athanor(athanor_id)
-      |> Arca.QueryHelpers.for_update()
       |> Arca.Repo.one()
 
     case locked do

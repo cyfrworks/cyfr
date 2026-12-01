@@ -21,8 +21,7 @@ defmodule Arca.DecisionLog do
   Each runs on a connection of its own, in a process of its own, so it is
   never part of a caller's transaction: a caller's rollback cannot take an
   admission back with it. It must not be called from inside one either —
-  on SQLite the caller's transaction holds the one write lock this would
-  wait for.
+  the caller's transaction holds the one write lock this would wait for.
 
   ## The storage reserve
 
@@ -44,18 +43,16 @@ defmodule Arca.DecisionLog do
   fault frees its slot at its exit, though its native call may continue;
   that surviving native work and its cleanup are bounded by the
   connection pool, which disconnects a dead worker's connection and does
-  not lend it again until the driver's disconnect has finished. On
-  SQLite that disconnect cancels the call before it closes the
-  connection, so a running statement stops at its next progress check; a
-  lock wait under SQLite's own busy handler and I/O already under way
-  run to their end first (`Arca.WriteTurn`'s moduledoc). Each SQLite
-  worker takes its turn at the lock through `Arca.WriteTurn`, asked once
-  it holds its connection and within its deadline, so a renewal of the
-  member's lease goes ahead of every queued audit write.
+  not lend it again until the driver's disconnect has finished. That
+  disconnect cancels the call before it closes the connection, so a
+  running statement stops at its next progress check; a lock wait under
+  SQLite's own busy handler and I/O already under way run to their end
+  first (`Arca.WriteTurn`'s moduledoc). Each worker takes its turn at the
+  lock through `Arca.WriteTurn`, asked once it holds its connection and
+  within its deadline, so a renewal of the server's lease goes ahead of
+  every queued audit write.
 
-  The writing process has a bound of its own. On PostgreSQL it is the
-  caller's deadline: the pool closes a connection held past it, and the
-  statement's socket goes with it. On SQLite the pool's disconnect
+  The writing process has a bound of its own. The pool's disconnect
   cancels a statement still stepping inside the driver, ending the
   writer's transaction under it, and a connection closed under such a
   statement can crash the VM; the pool counts its deadline from the
@@ -107,9 +104,9 @@ defmodule Arca.DecisionLog do
   @writers Arca.DecisionLog.Writers
   @max_writers 16
 
-  # Above the lock-wait bound on SQLite, so that a writer that reaches the
+  # Above the lock-wait bound, so that a writer that reaches the
   # lock with its full time left can wait the bound out and still commit.
-  @sqlite_margin_ms 1_000
+  @lock_margin_ms 1_000
 
   # Beyond a worker's own bound, what its stop at shutdown allows for the
   # answer and the process's exit.
@@ -195,7 +192,7 @@ defmodule Arca.DecisionLog do
       when (is_nil(actor) or is_struct(actor, Prima.Actor)) and is_list(opts) do
     row = admission_row!(actor, decision)
     projection = projection!(actor, Keyword.get(opts, :mcp_log))
-    budgeted(:append, fn deadline -> write_admission(row, projection, deadline) end)
+    budgeted(:append, fn -> write_admission(row, projection) end)
   end
 
   @doc """
@@ -218,9 +215,7 @@ defmodule Arca.DecisionLog do
     projection = completion_projection!(actor, Keyword.get(opts, :mcp_log))
     tenant = tenant_of(actor)
 
-    budgeted(:finish, fn deadline ->
-      write_completion(tenant, call_id, record, projection, deadline)
-    end)
+    budgeted(:finish, fn -> write_completion(tenant, call_id, record, projection) end)
   end
 
   # The admission's columns, attributed to the actor. A decision that names
@@ -317,22 +312,22 @@ defmodule Arca.DecisionLog do
   # arca:unscoped-ok the row and its projection are stamped with the actor's athanor by
   # admission_row!/2 and projection!/2, and the conflict read is the stamped athanor's
   # (call_row/2 by owner/1).
-  defp write_admission(row, projection, deadline) do
-    {pool_ms, pool_deadline} = pool_bound(deadline)
+  defp write_admission(row, projection) do
+    {pool_ms, pool_deadline} = pool_bound()
 
     Arca.Repo.locking_transaction(
       fn ->
         case Arca.Repo.insert_all(Row, [row],
                on_conflict: :nothing,
                conflict_target: [:call_id],
-               timeout: db_timeout(deadline)
+               timeout: db_timeout()
              ) do
           {1, _} ->
             if projection do
               Arca.Repo.insert(projection,
                 on_conflict: :nothing,
                 conflict_target: :id,
-                timeout: db_timeout(deadline)
+                timeout: db_timeout()
               )
             end
 
@@ -340,7 +335,7 @@ defmodule Arca.DecisionLog do
 
           {0, _} ->
             existing =
-              Arca.Repo.one(call_row(owner(row), row.call_id), timeout: db_timeout(deadline))
+              Arca.Repo.one(call_row(owner(row), row.call_id), timeout: db_timeout())
 
             if same_admission?(existing, row), do: :ok, else: Arca.Repo.rollback(:conflict)
         end
@@ -355,12 +350,12 @@ defmodule Arca.DecisionLog do
   # athanor's, or the host's rows without one.
   # arca:unscoped-ok every read and write is of the tenant's own rows: the decision row by
   # call_row/2, its MCP projection by project_completion/4's athanor and call id.
-  defp write_completion(tenant, call_id, record, projection, deadline) do
-    {pool_ms, pool_deadline} = pool_bound(deadline)
+  defp write_completion(tenant, call_id, record, projection) do
+    {pool_ms, pool_deadline} = pool_bound()
 
     Arca.Repo.locking_transaction(
       fn ->
-        case Arca.Repo.one(call_row(tenant, call_id), timeout: db_timeout(deadline)) do
+        case Arca.Repo.one(call_row(tenant, call_id), timeout: db_timeout()) do
           nil ->
             Arca.Repo.rollback(:not_found)
 
@@ -368,14 +363,14 @@ defmodule Arca.DecisionLog do
             case Arca.Repo.update_all(
                    where(call_row(tenant, call_id), [r], is_nil(r.completion)),
                    [set: Map.to_list(record)],
-                   timeout: db_timeout(deadline)
+                   timeout: db_timeout()
                  ) do
               {1, _} ->
-                project_completion(tenant, call_id, projection, deadline)
+                project_completion(tenant, call_id, projection)
 
               # Another finish landed between the read and the write.
               {0, _} ->
-                same_or_conflict(tenant, call_id, record, deadline)
+                same_or_conflict(tenant, call_id, record)
             end
 
           %Row{} = row ->
@@ -388,8 +383,8 @@ defmodule Arca.DecisionLog do
     )
   end
 
-  defp same_or_conflict(tenant, call_id, record, deadline) do
-    row = Arca.Repo.one(call_row(tenant, call_id), timeout: db_timeout(deadline))
+  defp same_or_conflict(tenant, call_id, record) do
+    row = Arca.Repo.one(call_row(tenant, call_id), timeout: db_timeout())
     if same_completion?(row, record), do: :ok, else: Arca.Repo.rollback(:conflict)
   end
 
@@ -410,13 +405,13 @@ defmodule Arca.DecisionLog do
   defp call_row(:none, call_id),
     do: from(r in Row, where: r.call_id == ^call_id and is_nil(r.athanor_id))
 
-  defp project_completion(_tenant, _call_id, nil, _deadline), do: :ok
+  defp project_completion(_tenant, _call_id, nil), do: :ok
 
-  defp project_completion({:athanor, athanor_id}, call_id, set, deadline) do
+  defp project_completion({:athanor, athanor_id}, call_id, set) do
     Arca.Repo.update_all(
       from(l in Arca.Schemas.McpLog, where: l.id == ^call_id and l.athanor_id == ^athanor_id),
       [set: set],
-      timeout: db_timeout(deadline)
+      timeout: db_timeout()
     )
 
     :ok
@@ -510,12 +505,7 @@ defmodule Arca.DecisionLog do
   # How long a worker is given to finish at shutdown: its pool timeout, which
   # bounds its wait for a connection, its turn, the lock and the commit,
   # with a margin for the answer.
-  defp drain_ms do
-    case Arca.Repo.adapter() do
-      Ecto.Adapters.SQLite3 -> Arca.Repo.busy_timeout_ms() + @sqlite_margin_ms + @drain_margin_ms
-      _postgres -> budget_ms() + @drain_margin_ms
-    end
-  end
+  defp drain_ms, do: db_timeout() + @drain_margin_ms
 
   defp answer(_stage, {:ok, :ok}), do: :ok
   defp answer(stage, {:error, kind}) when is_atom(kind), do: {:error, failure(stage, kind)}
@@ -525,7 +515,7 @@ defmodule Arca.DecisionLog do
     if left(deadline) == 0 do
       {:error, :timeout}
     else
-      case write.(deadline) do
+      case write.() do
         {:ok, :ok} = ok -> ok
         {:error, kind} when kind in [:conflict, :not_found] -> {:error, kind}
         {:error, :rollback} -> rolled_back(stage, deadline)
@@ -579,9 +569,7 @@ defmodule Arca.DecisionLog do
 
   defp left(deadline), do: max(deadline - System.monotonic_time(:millisecond), 0)
 
-  # The writer's pool timeout. On PostgreSQL it is the caller's deadline:
-  # the pool closes a connection held past it, and the statement's socket
-  # goes with it. On SQLite the pool must never close a connection whose
+  # The writer's pool timeout. The pool must never close a connection whose
   # statement is still stepping inside the driver: its disconnect cancels
   # that statement, and a close under it can crash the VM. The pool counts
   # its deadline from the checkout request, so a wait for the connection
@@ -590,18 +578,13 @@ defmodule Arca.DecisionLog do
   # the transaction is told the absolute deadline (`:pool_deadline`), so
   # `Arca.Repo`'s lock step cuts its wait to what still fits before the pool
   # acts and refuses at once when nothing does. The caller's wait is the
-  # budget either way.
-  defp db_timeout(deadline) do
-    case Arca.Repo.adapter() do
-      Ecto.Adapters.SQLite3 -> Arca.Repo.busy_timeout_ms() + @sqlite_margin_ms
-      _postgres -> max(left(deadline), 1)
-    end
-  end
+  # budget.
+  defp db_timeout, do: Arca.Repo.busy_timeout_ms() + @lock_margin_ms
 
   # The pool timeout and the absolute instant it names, taken just before
   # the checkout request so the two agree.
-  defp pool_bound(deadline) do
-    pool_ms = db_timeout(deadline)
+  defp pool_bound do
+    pool_ms = db_timeout()
     {pool_ms, System.monotonic_time(:millisecond) + pool_ms}
   end
 

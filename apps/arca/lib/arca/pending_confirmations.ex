@@ -46,9 +46,8 @@ defmodule Arca.PendingConfirmations do
       expires. One opener holds at most eight open records in an athanor:
       at the bound, its oldest is voided as the new one is written, so
       whoever holds a credential cannot flood its person's pending list.
-      The count is read in the open's own transaction, so two opens racing
-      on PostgreSQL may each find room: the bound is soft under concurrent
-      opens, and the next open restores it.
+      The count is read in the open's own transaction, whose write lock
+      runs racing opens one at a time, so the bound holds.
     * `confirm/3` records the proof, a key of the person's account
       answering the record's request (`passkey` or `device`), with that
       key, the head it was verified under and the paired client that gave
@@ -75,7 +74,7 @@ defmodule Arca.PendingConfirmations do
   recovery every open record a key confirmed (`void_bound!/2`).
 
   Every function takes the actor first, and the athanor comes from the
-  actor. Confirming proves first that this member still owns its slot
+  actor. Confirming proves first that this server still owns its slot
   (`:not_owner`); consuming, cancelling and voiding only narrow.
   """
 
@@ -87,7 +86,7 @@ defmodule Arca.PendingConfirmations do
   alias Prima.Confirmation.Preview
 
   # Confirming widens what the record lets a change do, so its transaction
-  # first proves this member still owns its slot on the database's clock
+  # first proves this server still owns its slot on the database's clock
   # (`Arca.Repo.owned/2`): a stale owner confirms nothing.
 
   @open ~w(pending confirmed)
@@ -489,7 +488,6 @@ defmodule Arca.PendingConfirmations do
           p.user_id == ^person.user_id and p.standing == "active",
       select: p.id
     )
-    |> QueryHelpers.for_update()
     |> Arca.Repo.one()
     |> case do
       nil -> {:error, :revoked}
@@ -612,7 +610,6 @@ defmodule Arca.PendingConfirmations do
     PendingConfirmation
     |> QueryHelpers.where_tenant(actor)
     |> where([c], c.ref == ^ref)
-    |> QueryHelpers.for_update()
     |> Arca.Repo.one()
     |> found()
   end

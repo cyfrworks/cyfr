@@ -49,8 +49,7 @@ defmodule Arca.Retention.FencedStaging do
   would be).
 
   Every deletion is decided by a row's compare-and-set or by the bytes'
-  age, never by this member's standing in the cell, so the sweep runs on
-  any member.
+  age, never by this server's standing on its slot.
   """
   @behaviour Arca.Retention.Kind
 

@@ -18,7 +18,7 @@ defmodule Arca.PersonIdentities do
   session exists, which only the platform's actor makes. Refusals are
   `:not_found`, `:cross_tenant`, `:conflict` (a person already has a row,
   or the identifier is another person's), `{:invalid, errors}`,
-  `:not_owner` (a member that no longer owns its slot) and
+  `:not_owner` (a server that no longer owns its slot) and
   `:database_error`. Rows are plain maps (`Arca.Data`).
   """
 
@@ -27,7 +27,7 @@ defmodule Arca.PersonIdentities do
   alias Arca.Schemas.PersonIdentity
 
   # A write that widens what a person may sign: its transaction first proves
-  # this member still owns its slot on the database's clock
+  # this server still owns its slot on the database's clock
   # (`Arca.Repo.owned/2`), so a stale owner writes nothing.
 
   @typedoc "A person's identity row, as a plain map."
@@ -40,7 +40,7 @@ defmodule Arca.PersonIdentities do
 
   Written once per person: a second row is `{:error, :conflict}`. Runs in
   its own locking transaction, nested in a caller's (the `also:` closure
-  an admission passes `Arca.Users.mint/3`), and proves this member still
+  an admission passes `Arca.Users.mint/3`), and proves this server still
   owns its slot first.
   """
   @spec create(Prima.Actor.t(), map()) ::

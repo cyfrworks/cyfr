@@ -78,7 +78,7 @@ defmodule Arca.DirectoryHeads do
   alias Arca.Schemas.{DirectoryHead, PersonIdentity, SharedThreadMember, User}
 
   # Publishing a head decides which keys this home accepts, so each write
-  # first proves this member still owns its slot on the database's clock
+  # first proves this server still owns its slot on the database's clock
   # (`Arca.Repo.owned/2`): a stale owner publishes nothing.
 
   @typedoc "A cached head, as a plain map."
@@ -317,16 +317,13 @@ defmodule Arca.DirectoryHeads do
   # arca:db-raise-ok a transaction step: its callers rescue around the transaction.
   def lock_person!(user_id) when is_binary(user_id) do
     from(u in User, where: u.id == ^user_id, select: u.id)
-    |> Arca.QueryHelpers.for_update()
     |> Arca.Repo.one()
   end
 
   # ---- internals -------------------------------------------------------------
 
   # The heads to go are chosen by a subquery, and the delete names the age
-  # again on the row it reaches: on PostgreSQL a delete that waited on a
-  # refresh re-reads the refreshed row's own columns, never the subquery's
-  # choice, so a head verified meanwhile is kept.
+  # again on the row it reaches.
   # arca:unscoped-ok the platform's housekeeping keeps a head any shared thread's pending invitation names, whichever thread it is.
   defp unheld_swept(older_than_ms, limit) do
     before = DateTime.add(Arca.ServerMetaStorage.now!(), -older_than_ms, :millisecond)
@@ -446,7 +443,6 @@ defmodule Arca.DirectoryHeads do
 
   defp locked(identifier) do
     from(h in DirectoryHead, where: h.identifier == ^identifier)
-    |> Arca.QueryHelpers.for_update()
     |> Arca.Repo.one()
   end
 
@@ -464,7 +460,6 @@ defmodule Arca.DirectoryHeads do
     people = from(p in PersonIdentity, where: p.identifier == ^identifier, select: p.user_id)
 
     from(u in User, where: u.id in subquery(people), order_by: [asc: u.id], select: u.id)
-    |> Arca.QueryHelpers.for_update()
     |> Arca.Repo.all()
   end
 

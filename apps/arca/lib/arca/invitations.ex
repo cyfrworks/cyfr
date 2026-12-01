@@ -45,7 +45,6 @@ defmodule Arca.Invitations do
 
   import Ecto.Query
 
-  alias Arca.QueryHelpers
   alias Arca.Schemas.{Invitation, User}
 
   @typedoc "An invitation row, as a plain map."
@@ -61,7 +60,7 @@ defmodule Arca.Invitations do
   read from their row (the module doc).
 
   An invitation widens who reaches this CYFR, so it is written only by
-  the member holding the control plane's slot (`Arca.Repo.owned/2`).
+  the server holding the control plane's slot (`Arca.Repo.owned/2`).
   """
   @spec insert(Prima.Actor.t(), map()) ::
           {:ok, row()}
@@ -241,8 +240,8 @@ defmodule Arca.Invitations do
 
   @doc """
   `redeem/3` for a person who already exists, in one transaction of its
-  own under this member's slot (`Arca.Repo.owned/2`, `:not_owner` once
-  another member holds it): the conditional write, then `opts[:also]`, the higher
+  own under this server's slot (`Arca.Repo.owned/2`, `:not_owner` once
+  a successor holds it): the conditional write, then `opts[:also]`, the higher
   owner's closure (`ARCHITECTURE.md` §4.4), handed the redeemed row. It
   answers `:ok` or `{:error, reason}`, which rolls the redemption back
   with that reason, leaving the invitation open. `:not_found` when the
@@ -294,7 +293,6 @@ defmodule Arca.Invitations do
   # every standing transition takes them (`Arca.SecurityTransitions`).
   defp issuer_generation(user_id) do
     from(u in User, where: u.id == ^user_id, select: u.security_generation)
-    |> QueryHelpers.for_share()
     |> Arca.Repo.one()
     |> case do
       generation when is_integer(generation) -> {:ok, generation}

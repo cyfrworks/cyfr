@@ -251,9 +251,8 @@ defmodule Arca.SharedMessagesTest do
         error -> Exception.message(error)
       end
 
-    # The index's name on PostgreSQL, its columns on SQLite.
-    assert message =~
-             ~r/shared_messages_thread_id_seq_index|shared_messages\.thread_id, shared_messages\.seq/
+    # The unique index's columns.
+    assert message =~ ~r/shared_messages\.thread_id, shared_messages\.seq/
 
     assert {:ok, [%{content: "first"}]} = SharedMessages.list(server(), thread.id)
   end
@@ -275,9 +274,8 @@ defmodule Arca.SharedMessagesRaceTest do
   @moduledoc """
   Many people posting into one thread at once, on real connections
   outside the sandbox: every append lands, each on a `seq` of its own, and
-  the thread's messages are dense from 1. On PostgreSQL an appender that
-  read a last `seq` another took first writes nothing and takes the next;
-  on SQLite each waits for the one before it at its transaction's entry.
+  the thread's messages are dense from 1. Each appender waits for the one
+  before it at its transaction's entry.
   """
 
   use ExUnit.Case, async: false

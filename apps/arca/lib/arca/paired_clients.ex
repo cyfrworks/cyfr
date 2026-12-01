@@ -61,7 +61,7 @@ defmodule Arca.PairedClients do
   ## Ownership
 
   Recording a client widens what may be confirmed, so `record/2` runs in
-  a locking transaction that checks the member still owns its slot
+  a locking transaction that checks the server still owns its slot
   (`Arca.ControlPlane.verify_held/1`) before it writes: a stale owner
   writes nothing. A revocation or a removal only narrows, and is never
   refused for ownership; allowing a removed row again records no client,
@@ -154,7 +154,7 @@ defmodule Arca.PairedClients do
   errors}` for a missing or malformed field, `:stale_head` for a head that
   is not the cached head of the person's account, `:conflict` for a
   credential (or a reserved id) the athanor already records a client for,
-  `:not_owner` on a member that no longer owns its slot, and
+  `:not_owner` on a server that no longer owns its slot, and
   `:database_error` when the store cannot answer.
   """
   @spec record(Prima.Actor.t(), map()) ::
@@ -410,7 +410,6 @@ defmodule Arca.PairedClients do
       where: p.id == ^via and p.source_kind == "install" and p.standing == "active",
       select: p.id
     )
-    |> QueryHelpers.for_update()
     |> Arca.Repo.one()
     |> case do
       nil -> {:error, :client_not_active}
@@ -479,7 +478,7 @@ defmodule Arca.PairedClients do
   then the row's; `verify:` runs there, handed the row, and answers `:ok`
   or `{:error, reason}`, which writes nothing: the caller consumes its
   confirmation there, so the two commit or roll back together. A row
-  that is not the person's or not `removed` is `:not_found`; a member
+  that is not the person's or not `removed` is `:not_found`; a server
   that lost its slot is `:not_owner`, with nothing written.
   """
   @spec allow_again(Prima.Actor.t(), String.t(), String.t(), keyword()) ::
@@ -496,7 +495,6 @@ defmodule Arca.PairedClients do
       PairedClient
       |> QueryHelpers.where_tenant(actor)
       |> where([p], p.id == ^id and p.user_id == ^user_id)
-      |> QueryHelpers.for_update()
       |> Arca.Repo.one()
       |> case do
         %PairedClient{standing: "removed"} = row ->
@@ -667,7 +665,6 @@ defmodule Arca.PairedClients do
     |> validate_holder()
     |> validate_key_binding()
     |> Ecto.Changeset.unique_constraint([:athanor_id, :source_kind, :source_id])
-    |> Ecto.Changeset.unique_constraint(:id, name: :paired_clients_pkey)
     |> Ecto.Changeset.unique_constraint(:id, name: :paired_clients_id_index)
     |> Ecto.Changeset.unique_constraint([:athanor_id, :user_id, :device_public_key])
     |> Ecto.Changeset.unique_constraint(:tunnel_key)
@@ -798,7 +795,6 @@ defmodule Arca.PairedClients do
         PairedClient
         |> QueryHelpers.where_tenant(actor)
         |> where([p], p.id == ^id)
-        |> QueryHelpers.for_update()
         |> Arca.Repo.one()
         |> case do
           nil -> {:error, :not_found}
@@ -893,7 +889,6 @@ defmodule Arca.PairedClients do
             p.id == ^client_id and p.athanor_id == ^athanor_id and
               p.source_kind == "device_cert" and p.standing == "active"
           )
-          |> QueryHelpers.for_update()
           |> Arca.Repo.all()
         end)
 

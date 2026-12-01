@@ -65,8 +65,8 @@ defmodule Arca.ApiKeyStorage do
   creator's standing rests on and `verify:` is the caller's policy over
   them, asked with them locked. `attrs.athanor_id` names the owning
   athanor; `(athanor_id, name)` is unique among unrevoked keys, and a
-  violation answers `{:error, :already_exists}`. A member that no longer
-  owns its slot writes nothing (`{:error, :not_owner}`).
+  violation answers `{:error, :already_exists}`. A server that does not
+  own its slot writes nothing (`{:error, :not_owner}`).
   """
   @spec create_key(map(), keyword()) :: :ok | {:error, term()}
   def create_key(attrs, opts) when is_list(opts) do
@@ -313,12 +313,12 @@ defmodule Arca.ApiKeyStorage do
   @doc """
   Rotate a key, in the issuance transaction
   (`Arca.SecurityTransitions.Issuance`) under the rotating caller's
-  `lock:` and `verify:`: the key's row is locked last and retired —
+  `lock:` and `verify:`: the key's row is read last and retired —
   revoked, its hash replaced so the old secret matches no row — and a new
   row with the same name and settings carries the new secret. A rotation
   is a new credential: anything bound to the old row's id (a tincture
   token derived from it) is retired with it, and no row that follows can
-  take that id back. A member that no longer owns its slot rotates
+  take that id back. A server that does not own its slot rotates
   nothing (`{:error, :not_owner}`), and a suspended key is not rotated
   (`{:error, :suspended}`).
   """
@@ -349,7 +349,6 @@ defmodule Arca.ApiKeyStorage do
     current =
       from(k in ApiKey, where: k.name == ^name and k.revoked == ^false)
       |> where_athanor(athanor_id)
-      |> Arca.QueryHelpers.for_update()
       |> Arca.Repo.one()
 
     case current do
@@ -399,10 +398,10 @@ defmodule Arca.ApiKeyStorage do
   @doc """
   Re-enable the key `key_id` that a declared restore suspended, of the
   person `user_id` who created it, in the actor's athanor, in one locking
-  transaction: the key's row is locked first, then `verify:` is asked
-  with a plain map of it (never its hash), and only on `:ok` is the row
-  written back unsuspended. `verify:` takes whatever the proof locks after
-  the key: the person's restore row, the kit's grant. Any other answer
+  transaction: the key's row is read, then `verify:` is asked with a
+  plain map of it (never its hash), and only on `:ok` is the row written
+  back unsuspended. `verify:` takes whatever the proof reads after the
+  key: the person's restore row, the kit's grant. Any other answer
   rolls the transaction back and is the refusal.
 
   A key that is not this person's in this athanor is `:not_found`; a
@@ -418,8 +417,8 @@ defmodule Arca.ApiKeyStorage do
              is_binary(key_id) and is_list(opts) do
     verify = Keyword.fetch!(opts, :verify)
 
-    # Under the live ownership fence, as every write of this member is
-    # (`Arca.Repo.owned/2`): a member whose slot was taken over writes
+    # Under the live ownership fence, as every write of this server is
+    # (`Arca.Repo.owned/2`): a server whose slot was taken over writes
     # nothing and answers `:not_owner`. The person first, then the row,
     # the order every re-enabling write takes.
     Arca.Repo.owned("Arca.ApiKeyStorage.reenable", fn ->
@@ -434,7 +433,6 @@ defmodule Arca.ApiKeyStorage do
     locked =
       from(k in ApiKey, where: k.id == ^key_id and k.created_by == ^user_id)
       |> where_athanor(athanor_id)
-      |> Arca.QueryHelpers.for_update()
       |> Arca.Repo.one()
 
     case locked do

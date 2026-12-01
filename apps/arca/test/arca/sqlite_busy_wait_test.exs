@@ -12,7 +12,6 @@ defmodule Arca.SqliteBusyWaitTest do
   another process frees meanwhile once the wait ends, so a holder that
   frees a waiter's statements commits without waiting on the waiter.
   Every case runs under real connections, outside the sandbox.
-  PostgreSQL has no such lock, so the file runs on SQLite only.
   """
 
   use ExUnit.Case, async: false
@@ -23,8 +22,6 @@ defmodule Arca.SqliteBusyWaitTest do
   alias Arca.Schemas.JobClaim
   alias Ecto.Adapters.SQL.Sandbox
   alias Exqlite.Sqlite3
-
-  @moduletag :sqlite
 
   # `Arca.Repo`'s longest wait inside the driver for one attempt.
   @quantum_ms 100

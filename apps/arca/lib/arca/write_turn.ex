@@ -7,9 +7,8 @@ defmodule Arca.WriteTurn do
   lock: the decision log's audit writers (`:audit`) and the control
   plane's claim, renewal and release (`:control_plane`), so that audit
   traffic cannot consume the capacity renewal needs (`ARCHITECTURE.md`
-  §6.4). One process per node; a SQLite store has exactly one member, so
-  that is the whole order. PostgreSQL asks for no turn: the control
-  plane's own connection alone serves there.
+  §6.4). One process per server, and one server to a database, so that is
+  the whole order.
 
   ## What a turn is
 

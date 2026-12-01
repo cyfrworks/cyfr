@@ -61,24 +61,24 @@ defmodule Arca.Overlay do
   pointer cannot move under a release and a revision cannot be deleted
   under one: a second writer is refused `{:error, :stale_writer}` at step
   1 and asks again. A removal takes the same lease
-  (`Arca.StorageUnits.stamped_retire/4`), under the member's live slot
+  (`Arca.StorageUnits.stamped_retire/4`), under the server's live slot
   verified in its own transaction as a commit's is: its row is
   `retiring` under the deleter's token while the retired revision's
   prefix is deleted, a commit against it is refused, and the row is
   `retired` only once the delete has returned. A repair takes the lease
   too, and only when it is free.
 
-  On one node the lease is taken and held under one node-local lock on
-  the unit as well: a writer holds it from its registration to its
-  release, a removal from its retirement to its retired row, a repair
-  from its registration to its release, and a lease take finding the
-  lock held answers `{:error, :stale_writer}` at once rather than wait.
-  So on one node nothing takes a draft, however old its holder's token,
-  while the holder is inside its publication or removal; a stalled
-  holder's token can be taken only by another member or once the holder
-  is gone. Across members the lease alone is the fence, and a member
-  stalled past the draft's lifetime between its row read and its store
-  request changes nothing a reader keeps: a writer makes no store request
+  The lease is taken and held under one node-local lock on the unit as
+  well: a writer holds it from its registration to its release, a
+  removal from its retirement to its retired row, a repair from its
+  registration to its release, and a lease take finding the lock held
+  answers `{:error, :stale_writer}` at once rather than wait. So nothing
+  on the node takes a draft, however old its holder's token, while the
+  holder is inside its publication or removal; a stalled holder's token
+  can be taken only once the holder is gone. Where the lock does not
+  reach, the lease alone is the fence, and a writer stalled past the
+  draft's lifetime between its row read and its store request changes
+  nothing a reader keeps: a writer makes no store request
   after its commit, so a stalled writer's release is refused and its
   staged revision is the collector's; a remover's one request after its
   retirement names the revision it retired, which no successor's commit
@@ -231,7 +231,7 @@ defmodule Arca.Overlay do
 
   @doc """
   Run `fun` with every unit removal it makes held to `claim` — a
-  provisioning attempt's claim and the member slot it was taken under,
+  provisioning attempt's claim and the server's slot it was taken under,
   `%{owner: owner, fence: fence, slot: slot}`: the unit's retirement
   verifies that slot and holds that claim in its own transaction
   (`Arca.StorageUnits.stamped_retire/4`), and a removal by an attempt
@@ -463,9 +463,9 @@ defmodule Arca.Overlay do
   # and the unit's other prefixes are the collector's. The row is retired
   # last. Another writer's live draft, or a holder of the lock, refuses
   # the removal as `{:error, :stale_writer}`, with nothing deleted. The
-  # retirement lands only under the member's live slot, verified in its
+  # retirement lands only under the server's live slot, verified in its
   # own transaction as a commit's is (`Arca.StorageUnits.stamped_retire/4`):
-  # a member whose slot a successor took over is refused
+  # a server whose slot a successor took over is refused
   # `{:error, :not_owner}` with nothing retired and nothing deleted,
   # however its cached standing reads — the gate a removal passed on its
   # way in never stands in for it. Inside `with_claim/2` the retirement
@@ -510,7 +510,7 @@ defmodule Arca.Overlay do
   # still this deleter's `retiring` row: the retired revision's prefix is
   # deleted, the row read again, and the row retired. A token taken meanwhile —
   # the deleter's lease given back by the collector, or taken by another
-  # member — ends the removal as `{:error, :stale_writer}` with nothing
+  # writer — ends the removal as `{:error, :stale_writer}` with nothing
   # further deleted: what the taker staged is the taker's. The row is
   # retired whatever the delete answered: a refused delete leaves bytes a
   # later drop clears, never a unit a reader sees.
@@ -1397,7 +1397,7 @@ defmodule Arca.Overlay do
   unit — a publication staging or finishing, or another removal — and the
   caller asks again once it is done, which a writer that died holds off
   for the draft's lifetime (`Arca.StorageUnits.draft_ttl_ms/0`).
-  `{:error, :not_owner}` from a member whose slot is not live, with
+  `{:error, :not_owner}` from a server whose slot is not live, with
   nothing retired and nothing deleted.
   """
   @spec drop_unit(Prima.Actor.t(), Arca.Storage.path()) ::
@@ -1535,10 +1535,10 @@ defmodule Arca.Overlay do
       are nothing. A unit another writer is creating or removing refuses
       as `{:error, :stale_writer}`: ask again.
     * `claim:` — `%{owner: owner, fence: fence, slot: slot}`, the
-      provisioning claim a fill holds and the member slot it was taken
+      provisioning claim a fill holds and the server's slot it was taken
       under. The row commit then verifies that slot and holds that claim
       in its transaction (`Arca.StorageUnits.stamped_commit/6`) instead of
-      verifying the slot the member holds now, and refuses
+      verifying the slot the server holds now, and refuses
       `{:error, :not_owner}` once the attempt lost either.
   A file unit commits as `{:files, [{[], bytes}]}` and refuses
   `sentinel:`. A commit over existing tenant content replaces it whole
@@ -1551,12 +1551,12 @@ defmodule Arca.Overlay do
   way — `{:error, :stale_revision}` when another commit landed first,
   `{:error, :missing_unit}` when the unit was dropped under this writer,
   `{:error, :invalid_objects}` when what was staged is not what was
-  written, `{:error, :not_owner}` when this member no longer holds its
-  slot in the cell (`Arca.StorageUnits.stamped_commit/6`) — in each case nothing
+  written, `{:error, :not_owner}` when this server does not hold its
+  slot (`Arca.StorageUnits.stamped_commit/6`) — in each case nothing
   is published and the staged objects are removed. `{:error, :outcome_unknown}` from the commit leaves the
   staged objects where they are: the outcome is unknown.
   `{:error, :stale_writer}` after the commit is a writer whose draft was
-  taken between its commit and its release — by another member once the
+  taken between its commit and its release — by another writer once the
   token outlived the draft's lifetime, or by the collector giving back a
   draft that looked dead: the row is the taker's, and this revision's
   objects stay for collection.
@@ -2370,7 +2370,7 @@ defmodule Arca.Overlay do
   # `revision`, and the draft is released only while the pointer still
   # names it. Answers `{:served, revision, generation}` for `marked/4` to
   # mark outside the fence. The commit stands whatever happens here: a
-  # writer whose token was taken — by another member, or by the collector
+  # writer whose token was taken — by another writer, or by the collector
   # giving a dead-looking draft back — is told so, and its staged
   # revision stays for the collector; every other exit gives the draft
   # back, so repair can take it.

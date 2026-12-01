@@ -102,7 +102,7 @@ defmodule Arca.Retention.FileOffersTest do
   end
 
   # Five million days names a year past 9999, which SQLite stores and
-  # cannot load; two hundred million is one PostgreSQL cannot encode.
+  # cannot load; two hundred million names one further still.
   for days <- [5_000_000, 200_000_000] do
     test "an offer under file_offer_days #{days} stands max_days, and its recipient reads it",
          %{sender: sender, recipient: recipient} do

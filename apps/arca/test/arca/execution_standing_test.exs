@@ -245,13 +245,10 @@ defmodule Arca.ExecutionStandingLockTest do
   @moduledoc """
   An admission and the denial that archives the athanor, its person's,
   under two real connections, outside the sandbox, in both orders. Each
-  serializes on the athanor's row — on PostgreSQL by waiting on the row,
-  on SQLite by waiting at the lock its transaction takes at entry — and
+  serializes by waiting at the lock its transaction takes at entry, and
   the one that waits acts on what the other committed: an admission that
   committed first is retired by the archive, and one that waited reads
-  the archive and admits nothing. On PostgreSQL the checks hold the row
-  shared: two never wait for each other, and an archive waits for every
-  one of them.
+  the archive and admits nothing.
   """
 
   use ExUnit.Case, async: false
@@ -426,52 +423,6 @@ defmodule Arca.ExecutionStandingLockTest do
     # Had it acted on a read from before its wait, it would have admitted.
     assert {:error, :not_standing} = Task.await(admitter, 25_000)
     unboxed(fn -> refute Arca.Repo.get(Arca.Schemas.Execution, row.id) end)
-  end
-
-  @tag :postgres
-  test "two verifications share the athanor, and an archive waits behind either", %{
-    athanor_id: athanor_id,
-    owner_id: owner_id
-  } do
-    if Arca.Repo.adapter() == Ecto.Adapters.SQLite3 do
-      # One writer at a time: there is no shared row lock for two
-      # verifications to hold together.
-      :ok
-    else
-      test = self()
-      grant = unboxed(fn -> Actor.grant(athanor_id) end)
-
-      verification = fn label, transaction ->
-        Task.async(fn ->
-          unboxed(fn -> transaction.(fn -> holding(test, label).(grant) end) end)
-        end)
-      end
-
-      # A write's check and a read-only effect's check, each holding the
-      # athanor row until told to go.
-      writer = verification.(:writer, &Arca.Repo.locking_transaction/1)
-      assert_receive {:holding, :writer}, 5_000
-
-      reader = verification.(:reader, &Arca.Repo.read_transaction/1)
-      assert_receive {:holding, :reader}, 5_000
-
-      archiver = Task.async(fn -> unboxed(fn -> archive(owner_id, fn _ -> :ok end) end) end)
-      refute Task.yield(archiver, 300), "the archive locked an athanor two checks held"
-
-      send(writer.pid, :go)
-      assert {:ok, :ok} = Task.await(writer, 5_000)
-      refute Task.yield(archiver, 300), "the archive locked an athanor a check still held"
-
-      send(reader.pid, :go)
-      assert {:ok, :ok} = Task.await(reader, 5_000)
-      assert {:ok, %{archived_athanor_ids: [^athanor_id]}} = Task.await(archiver, 25_000)
-
-      # A check that begins after the archive reads its result.
-      assert {:ok, {:error, :not_standing}} =
-               unboxed(fn ->
-                 Arca.Repo.read_transaction(fn -> Actor.verify(grant) end)
-               end)
-    end
   end
 
   defp scan(athanor_id, cursor \\ nil, acc \\ []) do

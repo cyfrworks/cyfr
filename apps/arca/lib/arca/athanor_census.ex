@@ -10,17 +10,15 @@ defmodule Arca.AthanorCensus do
   that writes: a mint (`Arca.Athanors.mint/2`), an admission counting
   before the person whose athanor it mints (`Arca.Athanors.within_caps/2`),
   and the transition
-  that reopens an archived athanor (`Arca.SecurityTransitions.allow_user/3`). Row locks cannot serialize
-  them, because two mints hold no row in common and a count reads rows
-  nobody locks, so each takes this lock before it counts and two writers
-  at the last place cannot both count the place free.
+  that reopens an archived athanor
+  (`Arca.SecurityTransitions.allow_user/3`). Two mints hold no row in
+  common, so each takes this lock before it counts and two writers at
+  the last place cannot both count the place free.
 
-  On PostgreSQL it is a transaction-level advisory lock, released when the
-  transaction commits or rolls back. On SQLite every transaction that
-  writes already holds the database's one write lock from its start
-  (`Arca.Repo.locking_transaction/2`), so the lock takes no statement.
-  `Arca.Repo.transaction_lock/1` spells both, as the one home of the
-  adapters' locking statements (`Arca.LockingSeamTest`).
+  Every transaction that writes already holds the database's one write
+  lock from its start (`Arca.Repo.locking_transaction/2`), so the lock
+  takes no statement: `Arca.Repo.transaction_lock/1` names it, as the one
+  home of the locking statements (`Arca.LockingSeamTest`).
 
   It is the last lock its caller takes before the count: after the rows
   the caller already holds (the people a mint holds, the person or
@@ -29,11 +27,8 @@ defmodule Arca.AthanorCensus do
   person's row, which no other holder can take before it commits.
 
   Under the SQL sandbox a test's writes run inside one transaction that
-  lasts the whole test, so a test that mints, reopens or allows holds the
-  lock until it ends, and async tests that do so wait for each other on
-  PostgreSQL. A refused sandboxed mint gives the lock back when its
-  savepoint rolls back; one that lands keeps it. A test must not mint
-  both inside its sandbox and on a connection of its own
+  lasts the whole test and holds the write lock until it ends. A test
+  must not mint both inside its sandbox and on a connection of its own
   (`unboxed_run`): the unboxed mint blocks behind the sandbox's lock, the
   test cannot end while it blocks, and the mint fails at its own query
   timeout.
@@ -42,8 +37,7 @@ defmodule Arca.AthanorCensus do
   writers take it.
   """
 
-  # Fixed at compile time: one key for the server, shared by every node of
-  # a cell through the one database.
+  # Fixed at compile time: one key for the server.
   @key :erlang.phash2("arca:athanor_census")
 
   @doc """

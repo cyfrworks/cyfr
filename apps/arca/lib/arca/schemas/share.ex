@@ -18,8 +18,8 @@ defmodule Arca.Schemas.Share do
   @primary_key {:id, :string, autogenerate: false}
   @type t :: %__MODULE__{}
 
-  # The caps are 32-bit integers on PostgreSQL; a larger one is refused
-  # here on both adapters rather than by one driver alone.
+  # The largest cap a share holds, a signed 32-bit integer's ceiling; a
+  # larger one is refused here.
   @max_cap 2_147_483_647
   @audiences ~w(everyone thread)
 

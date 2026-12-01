@@ -3,7 +3,7 @@
 
 defmodule Arca.Schemas.JobClaim do
   @moduledoc """
-  Who is running one of the cell's singleton jobs: one row per
+  Who is running one of the server's singleton jobs: one row per
   `(kind, key)`, taken and renewed by compare-and-set on `(owner, fence)`
   against database time.
 

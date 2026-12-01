@@ -39,16 +39,16 @@ defmodule Arca.AgentStorage do
   `{:error, :cross_tenant}`. Each row is stamped with the actor's athanor.
 
   `:claim` in `opts` — `%{owner: owner, fence: fence, slot: slot}`, the
-  claim and the member slot it was taken under — makes the rewrite a
+  claim and the server's slot it was taken under — makes the rewrite a
   provisioning attempt's, and then the transaction that writes the rows
   is the one that holds both (`Arca.ProvisioningClaims.hold?/4`): a
-  rewrite whose claim a successor took, or whose member lost that slot,
+  rewrite whose claim a successor took, or whose server lost that slot,
   writes nothing and answers `{:error, :claim_lost}`. A claim that names
   no slot names `:none`, which holds only where no claimant runs. Without
   a claim the caller has no claim to lose — a person editing a crew member
   through the console — and the rewrite stands on its own. The guard is
   inside the transaction and not before it, because a provisioning
-  attempt's claim can lapse, and its member's slot be taken over, while a
+  attempt's claim can lapse, and its server's slot be taken over, while a
   sync is running.
   """
   @spec replace_projection(

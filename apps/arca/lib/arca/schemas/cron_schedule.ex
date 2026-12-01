@@ -21,7 +21,7 @@ defmodule Arca.Schemas.CronSchedule do
   up to the horizon `catch_up_until`; only `Arca.ScheduleOccurrences.claim/3`
   opens, walks and closes one, and a write that moves the cursor or the
   policy here closes it. The upper bound of the limit is the scheduler's
-  (`Opus.Schedules.Scheduler.max_catch_up/0`), held on each adapter by the
+  (`Opus.Schedules.Scheduler.max_catch_up/0`), held by the
   table's CHECK, which this changeset reads back as a validation error.
 
   A schedule whose reference is Aqua's (`aqua_line/0`) holds a line for
@@ -162,7 +162,6 @@ defmodule Arca.Schemas.CronSchedule do
     |> validate_inclusion(:concurrency, @concurrency)
     |> validate_missed_runs()
     |> validate_name()
-    |> unique_constraint(:name, name: :cron_schedules_athanor_kind_name_active)
     |> unique_constraint(:name, name: :cron_schedules_athanor_id_kind_name_index)
   end
 
@@ -170,8 +169,8 @@ defmodule Arca.Schemas.CronSchedule do
   The changeset a new feed is inserted through: of kind `feed`, with its
   binding's JSON text, a pinned version to run and a cursor to fire at.
   A live name the athanor's feeds already hold is a unique-constraint
-  error, declared in both adapters' spellings: PostgreSQL names the index,
-  and ecto_sqlite3 derives a name from the columns SQLite's error lists.
+  error, declared by the name ecto_sqlite3 derives from the columns
+  SQLite's error lists.
   A feed takes no missed-run policy and stays `skip`: a poll missed is
   covered by the next.
   """
@@ -211,7 +210,6 @@ defmodule Arca.Schemas.CronSchedule do
     ])
     |> validate_inclusion(:concurrency, @concurrency)
     |> validate_name()
-    |> unique_constraint(:name, name: :cron_schedules_athanor_kind_name_active)
     |> unique_constraint(:name, name: :cron_schedules_athanor_id_kind_name_index)
   end
 

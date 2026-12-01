@@ -50,7 +50,6 @@ defmodule Arca.Doors do
 
   import Ecto.Query, only: [from: 2]
 
-  alias Arca.QueryHelpers
   alias Arca.Schemas.ServerAllowlistEntry
 
   @columns [
@@ -137,10 +136,10 @@ defmodule Arca.Doors do
   def get(%Prima.Actor{}, id) when is_binary(id), do: {:error, :not_platform}
 
   @doc """
-  One entry by id, its row locked for the rest of the enclosing
-  transaction (`FOR UPDATE` on PostgreSQL; the write lock on SQLite), so
-  a change decided on what it reads is not written over by another
-  writer's change before it commits. Raises outside a transaction.
+  One entry by id, read inside the enclosing locking transaction, whose
+  write lock holds until it ends, so a change decided on what it reads is
+  not written over by another writer's change before it commits. Raises
+  outside a transaction.
   """
   @spec lock(Prima.Actor.t(), String.t()) :: {:ok, entry()} | {:error, :not_found} | refusal()
   # arca:db-raise-ok raises outside a transaction, as its doc says; its caller holds one
@@ -150,7 +149,6 @@ defmodule Arca.Doors do
 
     Arca.Repo.Errors.with_db_rescue("Arca.Doors.lock", fn ->
       case from(e in ServerAllowlistEntry, where: e.id == ^id)
-           |> QueryHelpers.for_update()
            |> Arca.Repo.one() do
         nil -> {:error, :not_found}
         entry -> {:ok, row(entry)}
@@ -217,12 +215,10 @@ defmodule Arca.Doors do
   conflict updates the row only where its effect is not `deny`. It runs
   in the caller's transaction, after the writes it follows.
 
-  On PostgreSQL the conflict takes the row lock a deny's update of that
-  row takes, so a deny that committed first is the row this write
-  re-reads and leaves, and a deny that comes later waits for this
-  transaction. On SQLite the transaction's write lock orders it against
-  every other write. `{:error, :denied}` when the row is a deny, the
-  caller's to roll its transaction back on.
+  The transaction's write lock orders it against every other write, so a
+  deny that committed first is the row this write finds and leaves, and
+  a deny that comes later waits for this transaction. `{:error, :denied}`
+  when the row is a deny, the caller's to roll its transaction back on.
   """
   @spec allow_unless_denied(Prima.Actor.t(), {String.t(), String.t()}, map()) ::
           {:ok, entry()} | {:error, :denied | {:invalid, map()} | :not_platform}
