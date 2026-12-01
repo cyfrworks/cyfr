@@ -2569,15 +2569,6 @@ defmodule Cyfr.Boundaries do
     # A boot switch with an in-code default; flipping it is a code change.
     telemetry_console_enabled: :default,
 
-    # The at-rest keyring: `Cyfr.Application` resolves it at boot, from
-    # `CYFR_CRYPTO_KEYRING` (which `runtime.exs` reads into
-    # `:cyfr, :crypto_keyring_json`) or derived from the master secret, and
-    # writes it here. A real lever, reached through the boot rather than a
-    # config file, which is why no file the umbrella reads declares it —
-    # the standalone Sanctum suite, which has no host to resolve one,
-    # carries a keyring of its own.
-    crypto_keyring: :operator,
-
     # Values the code owns, read with its own default and set by no
     # deployment: the execution payload store, the shared subtree read's
     # concurrency, the shared cache's budgets, the tincture archive's

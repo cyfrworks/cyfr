@@ -218,6 +218,8 @@ defmodule CyfrWeb.Plugs.ScrubTinctureCredentialsTest.Spans do
   defp runtime_otel_env(otel) do
     vars = %{
       "CYFR_SECRET_KEY_BASE" => Base.encode64(:crypto.strong_rand_bytes(48)),
+      "CYFR_CRYPTO_KEYRING" =>
+        ~s({"primary":"k1","keys":{"k1":"#{Base.encode64(:crypto.strong_rand_bytes(32))}"}}),
       "RELEASE_NAME" => "cyfr",
       "CYFR_OTEL_ENABLED" => otel,
       "OTEL_TRACES_EXPORTER" => nil

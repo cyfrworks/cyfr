@@ -809,4 +809,84 @@ defmodule Cyfr.RuntimeConfigTest do
                )
     end
   end
+
+  describe "crypto_keyring/2" do
+    defp keyring_json(keys, primary) do
+      Jason.encode!(%{
+        "primary" => primary,
+        "keys" => Map.new(keys, fn {label, bytes} -> {label, Base.encode64(bytes)} end)
+      })
+    end
+
+    defp material(seed), do: :crypto.hash(:sha256, seed)
+
+    defp keyring(json), do: RuntimeConfig.crypto_keyring(env(%{"CYFR_CRYPTO_KEYRING" => json}), true)
+
+    test "unset, a production boot is refused naming the setting; a development one keeps its own" do
+      for unset <- [nil, ""] do
+        assert {:error, message} =
+                 RuntimeConfig.crypto_keyring(env(%{"CYFR_CRYPTO_KEYRING" => unset}), true)
+
+        assert message =~ "CYFR_CRYPTO_KEYRING is not set"
+        assert message =~ "`cyfr init` writes one into each new .env"
+
+        assert {:ok, nil} =
+                 RuntimeConfig.crypto_keyring(env(%{"CYFR_CRYPTO_KEYRING" => unset}), false)
+      end
+    end
+
+    test "accepts a well-formed keyring" do
+      json = keyring_json(%{"k1" => material("a"), "k2" => material("b")}, "k2")
+
+      assert {:ok, %{primary: "k2", keys: keys}} = keyring(json)
+      assert keys == %{"k1" => material("a"), "k2" => material("b")}
+    end
+
+    test "refuses the same material under two labels — a rotation that is not one" do
+      # The derived key is a function of the material and the purpose, never
+      # the label, so these two labels are one key with two names.
+      # Re-encrypting onto "new" would leave every row under the key it
+      # already had while the rotation audit reported success.
+      shared = material("same")
+      json = keyring_json(%{"old" => shared, "new" => shared}, "new")
+
+      assert {:error, message} = keyring(json)
+      assert message =~ "reuses the same key material"
+    end
+
+    test "refuses a label the envelope's one length byte cannot describe" do
+      json = keyring_json(%{String.duplicate("x", 256) => material("a")}, "k")
+
+      assert {:error, message} = keyring(json)
+      assert message =~ "labels must be 1..255 bytes"
+    end
+
+    test "refuses an empty label — it decrypts but reads as unknown to the rotation audit" do
+      # An empty `primary` is the outer shape guard's; this is a valid
+      # primary alongside an empty-labelled key, which
+      # `Sanctum.Cipher.envelope/1` (llen > 0) cannot classify.
+      json = keyring_json(%{"k" => material("a"), "" => material("b")}, "k")
+
+      assert {:error, message} = keyring(json)
+      assert message =~ "empty key label"
+    end
+
+    test "refuses short material and a primary that names no key" do
+      short = Jason.encode!(%{"primary" => "k", "keys" => %{"k" => Base.encode64("tooshort")}})
+      assert {:error, message} = keyring(short)
+      assert message =~ "not >= 32 bytes"
+
+      orphan = keyring_json(%{"k" => material("a")}, "absent")
+      assert {:error, message} = keyring(orphan)
+      assert message =~ "is not in :keys"
+    end
+
+    test "refuses a value that is not the JSON form, never quoting it" do
+      for value <- ["not-a-keyring", ~s({"primary":"k"}), ~s({"primary":"k","keys":{"k":7}})] do
+        assert {:error, message} = keyring(value)
+        assert message =~ "CYFR_CRYPTO_KEYRING"
+        refute String.contains?(message, value)
+      end
+    end
+  end
 end

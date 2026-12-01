@@ -1761,20 +1761,15 @@ func (u *updater) readConfig() error {
 	}
 
 	// The keyring file is a dotenv file written by the engine's editor, so
-	// access.ReadEnvValues reads each value back exactly.
-	keyring := map[string]string{}
-	for _, name := range keyringSettings {
-		raw := cyfr.Environment[name]
-		if raw == nil || strings.TrimSpace(*raw) == "" {
-			continue
-		}
-		u.redactor().Hold(*raw)
-		keyring[name] = *raw
+	// access.ReadEnvValues reads the value back exactly. The keyring is
+	// the one key to a CYFR's data: nothing derives it, and no other
+	// setting stands in for it.
+	ring := cyfr.Environment[keyringVar]
+	if ring == nil || strings.TrimSpace(*ring) == "" {
+		return fmt.Errorf("%s is not set for cyfr, so a snapshot would hold no key to its data, and this release does not start without it; nothing was changed", keyringVar)
 	}
-	if len(keyring) == 0 {
-		return errors.New("Neither CYFR_CRYPTO_KEYRING nor CYFR_SECRET_KEY_BASE is set for cyfr, so a snapshot would hold no key to its data; nothing was changed")
-	}
-	keyringText, err := access.EditEnv(nil, keyring, nil)
+	u.redactor().Hold(*ring)
+	keyringText, err := access.EditEnv(nil, map[string]string{keyringVar: *ring}, nil)
 	if err != nil {
 		return engineFailure(err)
 	}
@@ -1794,9 +1789,9 @@ func (u *updater) readConfig() error {
 	return nil
 }
 
-// keyringSettings are the settings holding the keys to a cell's data, which
-// the snapshot's keyring file carries.
-var keyringSettings = []string{"CYFR_CRYPTO_KEYRING", "CYFR_SECRET_KEY_BASE"}
+// keyringVar is the setting holding the keys to a CYFR's data, which the
+// snapshot's keyring file carries.
+const keyringVar = "CYFR_CRYPTO_KEYRING"
 
 // s3OutsideSnapshot is the stated limit of a snapshot of a cell whose store
 // is S3.
@@ -2509,11 +2504,16 @@ func readRunningSchema(ctx context.Context, image string) (string, error) {
 		return "", errors.New("docker-compose.yml names no image for cyfr")
 	default:
 		// The release's runtime configuration needs a browser address, a
-		// key base and a tunnel key's public half to load; the key base is a
-		// throwaway, given through the environment so it is on no argv, and
-		// the public half one too, which names no address this read serves.
+		// key base, a keyring and a tunnel key's public half to load; the
+		// key base and the keyring are throwaways, given through the
+		// environment so they are on no argv, and the public half one too,
+		// which names no address this read serves. The read opens no data.
 		key := make([]byte, 48+32)
 		if _, err := rand.Read(key); err != nil {
+			return "", err
+		}
+		ring, err := generateKeyring()
+		if err != nil {
 			return "", err
 		}
 		// The container is named, so it is removed by its name however the
@@ -2522,9 +2522,9 @@ func readRunningSchema(ctx context.Context, image string) (string, error) {
 		// before it can remove it.
 		name := schemaContainerName()
 		defer removeSchemaContainer(name)
-		output, err = schemaDocker(ctx, []string{"CYFR_SECRET_KEY_BASE=" + hex.EncodeToString(key[:48]), "CYFR_LINK_PUBLIC=" + hex.EncodeToString(key[48:])},
+		output, err = schemaDocker(ctx, []string{"CYFR_SECRET_KEY_BASE=" + hex.EncodeToString(key[:48]), keyringVar + "=" + ring, "CYFR_LINK_PUBLIC=" + hex.EncodeToString(key[48:])},
 			access.ContainerRun("--rm", "--name", name, "--pull", "never", "--network", "none", "--read-only", "--user", "app",
-				"--entrypoint", "/usr/bin/timeout", "-e", "CYFR_BROWSER=none", "-e", "CYFR_SECRET_KEY_BASE", "-e", "CYFR_LINK_PUBLIC",
+				"--entrypoint", "/usr/bin/timeout", "-e", "CYFR_BROWSER=none", "-e", "CYFR_SECRET_KEY_BASE", "-e", keyringVar, "-e", "CYFR_LINK_PUBLIC",
 				image, schemaReadLife, "/app/bin/cyfr", "eval", schemaExpr)...)
 	}
 	return output, err

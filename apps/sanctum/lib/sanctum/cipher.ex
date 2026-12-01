@@ -7,10 +7,9 @@ defmodule Sanctum.Cipher do
   bundles, webhook HMAC secrets, registry push tokens): versioned, AAD-bound,
   keyring-rotatable AES-256-GCM.
 
-  The keyring (`:sanctum, :crypto_keyring`) is resolved at boot
-  (`resolve_crypto_keyring!/0`) — explicit via `CYFR_CRYPTO_KEYRING`, or
-  derived from `:secret_key_base` when that env var is absent
-  (single-operator installs work zero-config).
+  The keyring (`:sanctum, :crypto_keyring`) is the CYFR's own
+  `CYFR_CRYPTO_KEYRING`, parsed by `config/runtime.exs`; nothing derives
+  one, and a production boot without it is refused.
 
   ## Envelope (big-endian)
 

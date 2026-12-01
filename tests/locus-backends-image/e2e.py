@@ -57,6 +57,7 @@ the session routes:
 Prerequisites: harness.py's, and the app image. Usage: tests/locus-backends-image/e2e.py IMAGE
 """
 
+import base64
 import json
 import os
 import secrets
@@ -247,6 +248,11 @@ class CyfrStack(Stack):
                 # cyfr's private address; any 32 bytes are an X25519 key.
                 f"CYFR_LINK_PUBLIC={secrets.token_hex(32)}",
                 f"CYFR_SECRET_KEY_BASE={secrets.token_urlsafe(48)}",
+                # The keyring `cyfr init` mints: one key of 32 random bytes.
+                "CYFR_CRYPTO_KEYRING=" + json.dumps(
+                    {"primary": "k1", "keys": {"k1": base64.b64encode(secrets.token_bytes(32)).decode()}},
+                    separators=(",", ":"),
+                ),
                 f"CYFR_LOCUS_BACKENDS_KEY={self.key.hex()}",
                 f"CYFR_LOCUS_RUNTIME_ROOT={secrets.token_hex(32)}",
                 "CYFR_LOCUS_BUILDS_KEY=",

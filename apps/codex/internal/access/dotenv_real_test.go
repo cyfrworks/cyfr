@@ -179,9 +179,9 @@ func TestEditEnvWritesEveryKeyComposeReadsBack(t *testing.T) {
 	requireCompose(t)
 	t.Setenv("ACCESS_ROUND_TRIP", "expanded")
 	written := append(headKeys(),
-		"CYFR_RESTORE_INCOMPLETE",                     // restore's bar
-		"CYFR_CRYPTO_KEYRING", "CYFR_SECRET_KEY_BASE", // the snapshot keyring
-		"CYFR_CORS_ALLOWED_ORIGINS", "CYFR_SETUP_TOKEN", // init
+		"CYFR_RESTORE_INCOMPLETE",                                               // restore's bar
+		"CYFR_CRYPTO_KEYRING",                                                   // the snapshot keyring, and init's
+		"CYFR_SECRET_KEY_BASE", "CYFR_CORS_ALLOWED_ORIGINS", "CYFR_SETUP_TOKEN", // init
 		"LOCUS_RUNTIME_KEY", "CYFR_LOCUS_BACKENDS_KEY", "CYFR_LOCUS_BUILDS_KEY", "CYFR_PRIVATE_EGRESS_TARGETS",
 	)
 	values := []string{

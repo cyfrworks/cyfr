@@ -216,8 +216,8 @@ func readSnapshot(dir string) (*snapshotFiles, error) {
 		}
 		return nil, refuse("the keyring does not read (%v)", err)
 	}
-	if !slices.ContainsFunc(keyringSettings, func(name string) bool { _, ok := s.keyring[name]; return ok }) {
-		return nil, refuse("its keyring file holds neither %s", strings.Join(keyringSettings, " nor "))
+	if _, ok := s.keyring[keyringVar]; !ok {
+		return nil, refuse("its keyring file holds no %s, the one key to its data", keyringVar)
 	}
 	if s.parts[linkRegionPart] {
 		// The link service's own reader: what it refuses, the restored
@@ -958,19 +958,14 @@ func (r *restorer) readRestoredConfig() error {
 	}
 	r.declared = mounts
 
-	for _, name := range keyringSettings {
-		want, inSnapshot := r.snap.keyring[name]
-		raw := cyfr.Environment[name]
-		has := raw != nil && strings.TrimSpace(*raw) != ""
-		if has {
-			r.redactor().Hold(*raw)
-		}
-		if inSnapshot {
-			r.redactor().Hold(want)
-		}
-		if has != inSnapshot || has && *raw != want {
-			return refuse("its %s is not the one the snapshot's keyring file (%s) holds; set it as that file holds it, so the restored data can be read", name, r.snap.path("keyring"))
-		}
+	want := r.snap.keyring[keyringVar]
+	r.redactor().Hold(want)
+	got := cyfr.Environment[keyringVar]
+	if got != nil {
+		r.redactor().Hold(*got)
+	}
+	if got == nil || *got != want {
+		return refuse("its %s is not the one the snapshot's keyring file (%s) holds; set it as that file holds it, so the restored data can be read", keyringVar, r.snap.path("keyring"))
 	}
 	if c.image == "" {
 		return refuse("the cyfr service names no image, through which cyfr restore writes its storage")

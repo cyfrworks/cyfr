@@ -207,8 +207,14 @@ if config_env() != :test do
   {_entry, log_level} = Enum.find(settings, fn {entry, _value} -> entry.key == "log_level" end)
   config :logger, level: log_level || if(config_env() == :prod, do: :info, else: :debug)
 
-  # Load the explicit JSON keyring; unset derives a key from CYFR_SECRET_KEY_BASE.
-  config :cyfr, :crypto_keyring_json, env_str.("CYFR_CRYPTO_KEYRING", nil)
+  # The at-rest keyring, this CYFR's own and never derived: required in
+  # production, where unset refuses the boot naming it; development keeps
+  # its config file's keyring when unset (`Cyfr.RuntimeConfig.crypto_keyring/2`).
+  case Cyfr.RuntimeConfig.crypto_keyring(getenv, config_env() == :prod) do
+    {:ok, nil} -> :ok
+    {:ok, keyring} -> config :sanctum, :crypto_keyring, keyring
+    {:error, message} -> raise "[Cyfr] FATAL: #{message}"
+  end
 
   # Accept a keyring whose primary differs from the one this database was
   # sealed with, by naming its fingerprint — one boot, on purpose. See
@@ -293,8 +299,8 @@ if config_env() != :test do
   # trimming, or shorter than 64 bytes, refuses the boot in development as
   # in production (`Cyfr.RuntimeConfig.check_secret_key_base/1`), so a
   # short key fails here and not at the first session.
-  # This is the one read: the at-rest keyring, the endpoint and the
-  # derived salts all take the key base it accepts, byte for byte.
+  # This is the one read: the endpoint and the derived salts take the key
+  # base it accepts, byte for byte. No keyring derives from it.
   env_key_base = env_str.("CYFR_SECRET_KEY_BASE", nil)
 
   if env_key_base do

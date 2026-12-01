@@ -224,7 +224,7 @@
 #          .env, every file of the old scaffold and backups/ are as they
 #          were, and the old release serves the person's message.
 #          update-fail: the new release's image refuses its own boot (a
-#          keyring setting that is not its JSON, Cyfr.Application); the update
+#          keyring setting that is not its JSON, config/runtime.exs); the update
 #          ends non-zero with the stack left stopped, the boot's
 #          `[Cyfr] FATAL:` line and the one `cyfr restore SNAPSHOT` it
 #          prints, its snapshot complete, and that command, run as the
@@ -2579,11 +2579,13 @@ update_releases() {
   release_tag "ghcr.io/cyfrworks/cyfr:$OLD_VERSION" "$IMAGE"
   if [ "$CASE" = update-fail ]; then
     # The candidate's own boot refuses a keyring that is not its JSON with
-    # its FATAL line (Cyfr.Application); neither the shipped .env.example
-    # nor the compose file names the setting, so the image's reaches it.
+    # its FATAL line (config/runtime.exs). .env holds the home's keyring,
+    # which an image's ENV would not override, so the image's entrypoint
+    # sets it over .env's for the server's boot alone.
     release_build "ghcr.io/cyfrworks/cyfr:$NEW_VERSION" <<DOCKERFILE
 FROM $IMAGE
-ENV CYFR_CRYPTO_KEYRING=not-a-keyring
+ENTRYPOINT ["/usr/bin/env", "CYFR_CRYPTO_KEYRING=not-a-keyring", "/app/docker-entrypoint.sh"]
+CMD ["/app/bin/cyfr", "start"]
 DOCKERFILE
   else
     release_build "ghcr.io/cyfrworks/cyfr:$NEW_VERSION" <<DOCKERFILE

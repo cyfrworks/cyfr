@@ -5,8 +5,8 @@ defmodule Cyfr.KeyringFingerprint do
   @moduledoc """
   Which keyring this database was sealed with, checked at every boot.
 
-  Compares key material rather than labels: both derived and explicit keys
-  can use the label `default`. A mismatch refuses boot before new rows can
+  Compares key material rather than labels: two keyrings can name
+  different keys with one label. A mismatch refuses boot before new rows can
   be sealed under a key different from the database's recorded primary.
 
   The fingerprint is of the PRIMARY only — `sha256("cyfr-keyring-fingerprint|"
@@ -127,8 +127,8 @@ defmodule Cyfr.KeyringFingerprint do
 
     "[Cyfr] FATAL: the crypto keyring is not the one this database was sealed with — " <>
       "recorded fingerprint #{previous}, this boot's #{fingerprint}.#{accept_note} " <>
-      "An explicit CYFR_CRYPTO_KEYRING that went missing derives a different key under the same " <>
-      "label, and rows sealed before would fail to open while new writes succeed. Restore the " <>
+      "Under a different key, rows sealed before would fail to open while new writes succeed. " <>
+      "Restore the " <>
       "keyring, or — for a deliberate rotation that keeps the old label among its keys — set " <>
       "#{@accept_var}=#{fingerprint} for one boot, then re-seal every row " <>
       "(Cyfr.Release.rotate_cipher_keys/1). Accepting does not restore " <>

@@ -229,6 +229,8 @@ defmodule Cyfr.EnvFilesTest do
   defp with_release_env(dir, fun) do
     env = %{
       "CYFR_SECRET_KEY_BASE" => Base.encode64(:crypto.strong_rand_bytes(48)),
+      "CYFR_CRYPTO_KEYRING" =>
+        ~s({"primary":"k1","keys":{"k1":"#{Base.encode64(:crypto.strong_rand_bytes(32))}"}}),
       "RELEASE_NAME" => "cyfr",
       "RELEASE_ROOT" => dir,
       "CYFR_BROWSER" => "none",

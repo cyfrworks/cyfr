@@ -117,18 +117,6 @@ defmodule Cyfr.Application do
     Prima.Boot.mint()
     Opus.Keys.mint()
 
-    # Resolve the at-rest cipher keyring before anything seals a row. The
-    # `arca` application has already opened the database and run the
-    # migrations by now — neither seals anything — and
-    # `Cyfr.KeyringFingerprint.Check` below still compares this keyring
-    # with the one the database was sealed under before any work runs.
-    # Explicit `CYFR_CRYPTO_KEYRING` (JSON) wins; otherwise derive a
-    # single-key keyring from `:sanctum, :secret_key_base` so single-user
-    # deployments work zero-config. Rotating that secret invalidates every
-    # blob encrypted under the derived key — platform deployments should
-    # set an explicit keyring.
-    resolve_crypto_keyring!()
-
     # OpenTelemetry instrumentation for Phoenix and Bandit, once the SDK is
     # known to export through the configured exporter.
     if Application.get_env(:cyfr, :opentelemetry_enabled, false) do
@@ -589,10 +577,10 @@ defmodule Cyfr.Application do
   # facts: this member's pinned values and the store revision it polls.
   defp pre_gate do
     [
-      # The database's keyring is the one this boot resolved — before any
-      # worker reads a row or seals one under a different key wearing the
-      # same label. The schema check ran in `start/2`, before the
-      # settings' first read; this one needs the keyring resolved there.
+      # The database's keyring is the one this boot was configured with
+      # (`CYFR_CRYPTO_KEYRING`) — before any worker reads a row or seals
+      # one under a different key wearing the same label. The schema check
+      # ran in `start/2`, before the settings' first read.
       database_checks(),
       # This server's slot — claimed before anything that assumes it is
       # the only one holding this database, and the slot a declared
@@ -1200,166 +1188,5 @@ defmodule Cyfr.Application do
       {:ok, _bytes} -> :ok
       {:error, message} -> raise "[Cyfr] FATAL: #{message}"
     end
-  end
-
-  # Resolve and pin :sanctum, :crypto_keyring — the key the identity
-  # domain seals rows with, resolved here from the deployment's own
-  # environment. Nil or empty configuration derives a key labelled
-  # "default" from :secret_key_base; explicit JSON is parsed.
-  # KeyringFingerprint checks the result against the database before writes.
-  defp resolve_crypto_keyring! do
-    case Application.get_env(:sanctum, :crypto_keyring) do
-      %{primary: _, keys: _} = keyring when map_size(keyring.keys) > 0 ->
-        :ok
-
-      _ ->
-        # runtime.exs reads CYFR_CRYPTO_KEYRING from the .env file and the
-        # process environment alike into :crypto_keyring_json, blank as
-        # unset.
-        keyring =
-          case Application.get_env(:cyfr, :crypto_keyring_json) do
-            nil -> derive_keyring_from_secret_key_base!()
-            json -> parse_keyring_env!(json)
-          end
-
-        Application.put_env(:sanctum, :crypto_keyring, keyring)
-    end
-  end
-
-  defp derive_keyring_from_secret_key_base! do
-    keyring = derive_keyring!(Application.get_env(:sanctum, :secret_key_base))
-
-    # A supported zero-config posture — but in a release the operator
-    # should know their ciphertexts are keyed to the Phoenix secret:
-    # rotating CYFR_SECRET_KEY_BASE orphans every sealed blob. The
-    # neighbouring boot checks warn; so does this one.
-    if Cyfr.RuntimeConfig.release?() do
-      Logger.warning(
-        "[Cyfr] No CYFR_CRYPTO_KEYRING set — deriving the crypto keyring from " <>
-          "CYFR_SECRET_KEY_BASE. Rotating that secret will orphan everything " <>
-          "sealed under it; set an explicit CYFR_CRYPTO_KEYRING to decouple them."
-      )
-    end
-
-    keyring
-  end
-
-  @doc """
-  The at-rest keyring the boot derives from `key_base` when
-  CYFR_CRYPTO_KEYRING is unset: one key, `"default"`. Raises for a key
-  base the boot refuses; the key base is held to the rule
-  `config/runtime.exs` holds CYFR_SECRET_KEY_BASE to
-  (`Cyfr.RuntimeConfig.check_secret_key_base/1`), so a refusal here never
-  sends the operator to a value the boot then refuses.
-  """
-  @spec derive_keyring!(term()) :: %{primary: String.t(), keys: map()}
-  def derive_keyring!(key_base) do
-    case Cyfr.RuntimeConfig.check_secret_key_base(key_base) do
-      :ok ->
-        master = :crypto.hash(:sha256, "cyfr-cipher-keyring|" <> key_base)
-        %{primary: "default", keys: %{"default" => master}}
-
-      {:error, message} ->
-        raise """
-        [Cyfr] FATAL: cannot derive :crypto_keyring: #{message}. Or provide
-        CYFR_CRYPTO_KEYRING as JSON
-        `{"primary": "label", "keys": {"label": "<base64-32-bytes>"}}`.
-        """
-    end
-  end
-
-  @doc """
-  The at-rest keyring CYFR_CRYPTO_KEYRING names, as JSON
-  `{"primary": label, "keys": {label: base64 of at least 32 bytes}}`:
-  labels an envelope can carry, no two keys alike, and a primary that is
-  one of the keys. Raises naming what is wrong for any other value.
-  """
-  @spec parse_keyring_env!(String.t()) :: %{primary: String.t(), keys: map()}
-  def parse_keyring_env!(json) do
-    case Jason.decode(json) do
-      {:ok, %{"primary" => primary, "keys" => keys}}
-      when is_binary(primary) and primary != "" and is_map(keys) and map_size(keys) > 0 ->
-        decoded =
-          Map.new(keys, fn {label, b64} ->
-            validate_key_label!(label)
-
-            case Base.decode64(b64) do
-              {:ok, bin} when byte_size(bin) >= 32 ->
-                {label, bin}
-
-              _ ->
-                raise "[Cyfr] FATAL: CYFR_CRYPTO_KEYRING key #{inspect(label)} is not >= 32 bytes of base64"
-            end
-          end)
-
-        unless Map.has_key?(decoded, primary) do
-          raise "[Cyfr] FATAL: CYFR_CRYPTO_KEYRING primary #{inspect(primary)} is not in :keys"
-        end
-
-        refuse_duplicate_key_material!(decoded)
-
-        %{primary: primary, keys: decoded}
-
-      _ ->
-        raise "[Cyfr] FATAL: CYFR_CRYPTO_KEYRING must be JSON of the form " <>
-                ~s({"primary": "label", "keys": {"label": "<base64-32-bytes>"}})
-    end
-  end
-
-  # The envelope stores the label as `byte_size(label)::8`, so a label of 256
-  # bytes or more writes a length byte that does not describe it and produces
-  # ciphertext nothing can ever parse back. An empty label is refused for the
-  # matching reason at the other end: `Sanctum.Cipher.envelope/1` requires
-  # `llen > 0`, so a zero-length label decrypts fine but reads as `unknown` to
-  # the rotation audit and aborts a rotation run.
-  defp validate_key_label!(label) when is_binary(label) do
-    cond do
-      label == "" ->
-        raise "[Cyfr] FATAL: CYFR_CRYPTO_KEYRING contains an empty key label"
-
-      byte_size(label) > 255 ->
-        raise "[Cyfr] FATAL: CYFR_CRYPTO_KEYRING key label #{inspect(binary_part(label, 0, 32))}… " <>
-                "is #{byte_size(label)} bytes; the envelope stores the length in one byte, so " <>
-                "labels must be 1..255 bytes"
-
-      true ->
-        :ok
-    end
-  end
-
-  defp validate_key_label!(label) do
-    raise "[Cyfr] FATAL: CYFR_CRYPTO_KEYRING key label #{inspect(label)} is not a string"
-  end
-
-  # Two labels over the same bytes are not two keys. The derived key is a
-  # function of the master material and the purpose — not the label (the label
-  # is bound in the AAD, which is what stops a row from being read under
-  # another label, but it does not change the key). So "rotating" by adding a
-  # new label over the same material re-encrypts every row under the key it
-  # already had, while `Sanctum.Cipher.Rotation.audit/0` — which reports label
-  # distribution — calls the run a success. Refuse the shape at boot rather
-  # than let an operator believe they rotated.
-  defp refuse_duplicate_key_material!(decoded) do
-    duplicates =
-      decoded
-      |> Enum.group_by(fn {_label, material} -> material end, fn {label, _} -> label end)
-      |> Enum.filter(fn {_material, labels} -> length(labels) > 1 end)
-      |> Enum.map(fn {_material, labels} -> Enum.sort(labels) end)
-      |> Enum.sort()
-
-    if duplicates != [] do
-      raise """
-      [Cyfr] FATAL: CYFR_CRYPTO_KEYRING reuses the same key material under \
-      more than one label: #{inspect(duplicates)}.
-
-      The derived key depends on the material and the purpose, not on the \
-      label, so these labels are one key wearing several names. Re-encrypting \
-      onto one of them would report a completed rotation while leaving every \
-      row under the key it already had. Give the new label fresh material \
-      (32+ random bytes), or drop it.
-      """
-    end
-
-    :ok
   end
 end

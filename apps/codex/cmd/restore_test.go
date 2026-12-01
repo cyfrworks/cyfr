@@ -1122,7 +1122,10 @@ func TestRestoreRefusesASnapshotItCannotInvert(t *testing.T) {
 		{"part missing", remove("database-wal"), "lists database-wal, which is not there"},
 		{"entry unlisted", file("notes", "mine"), "holds notes"},
 		{"database not a SQLite file", file("database", "not a database"), "the database is not a SQLite file"},
-		{"keyring with no key", file("keyring", "OTHER='x'\n"), "holds neither"},
+		{"keyring with no key", file("keyring", "OTHER='x'\n"), "its keyring file holds no CYFR_CRYPTO_KEYRING"},
+		// An earlier release's snapshot held the key base its keyring was
+		// derived from; nothing derives one now.
+		{"keyring holding the key base alone", file("keyring", "CYFR_SECRET_KEY_BASE='"+keyBase+"'\n"), "its keyring file holds no CYFR_CRYPTO_KEYRING"},
 		{"no scaffold part", manifest(func(m map[string]any) {
 			m["parts"] = []any{"database", "database-wal", "storage", "keyring", ".env", "compose"}
 		}), "does not list the part scaffold"},

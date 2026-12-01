@@ -56,6 +56,8 @@ defmodule Cyfr.RuntimeEnvReadingTest do
     |> Map.new(&{&1, nil})
     |> Map.merge(%{
       "CYFR_SECRET_KEY_BASE" => Base.encode64(:crypto.strong_rand_bytes(48)),
+      "CYFR_CRYPTO_KEYRING" =>
+        ~s({"primary":"k1","keys":{"k1":"#{Base.encode64(:crypto.strong_rand_bytes(32))}"}}),
       "RELEASE_NAME" => "cyfr",
       "CYFR_BROWSER" => "none",
       # A tunnel key's public half, which every release names:
@@ -131,11 +133,14 @@ defmodule Cyfr.RuntimeEnvReadingTest do
   # value with none), and a switch is the strict parser's answer, refused when
   # it is not a switch.
   test "a blank value reads as unset, and a switch is read by the strict parser" do
-    with_env(%{"CYFR_REQUIRE_SIGNED_PULLS" => "", "CYFR_CRYPTO_KEYRING" => ""}, fn ->
-      cyfr = read_prod_config!()[:cyfr]
+    with_env(%{"CYFR_REQUIRE_SIGNED_PULLS" => ""}, fn ->
+      assert read_prod_config!()[:cyfr][:require_signed_pulls] == false
+    end)
 
-      assert cyfr[:require_signed_pulls] == false
-      assert cyfr[:crypto_keyring_json] == nil
+    # A blank keyring is no keyring, which a production boot refuses.
+    with_env(%{"CYFR_CRYPTO_KEYRING" => ""}, fn ->
+      message = Exception.message(assert_raise(RuntimeError, &read_prod_config!/0))
+      assert message =~ "[Cyfr] FATAL: CYFR_CRYPTO_KEYRING is not set"
     end)
 
     with_env(%{"CYFR_REQUIRE_SIGNED_PULLS" => "on"}, fn ->

@@ -220,6 +220,8 @@ defmodule Cyfr.NoRealCyfrRunTest do
       "CYFR_OCI_REGISTRY_URL" => nil,
       "RELEASE_ROOT" => nil,
       "CYFR_SECRET_KEY_BASE" => Base.encode64(:crypto.strong_rand_bytes(48)),
+      "CYFR_CRYPTO_KEYRING" =>
+        ~s({"primary":"k1","keys":{"k1":"#{Base.encode64(:crypto.strong_rand_bytes(32))}"}}),
       "RELEASE_NAME" => "cyfr"
     }
 

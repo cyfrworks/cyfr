@@ -104,9 +104,8 @@ defmodule Aqua.Reader do
   @doc """
   The thread's mark, `cyfr-` and 16 base32 characters: HMAC-SHA256 of the
   thread's id under a key derived from the server's secret under a label
-  of its own, as the at-rest keyring is
-  (`Cyfr.Application.derive_keyring!/1`). The same thread has the same
-  mark for as long as the secret stands, with nothing stored.
+  of its own. The same thread has the same mark for as long as the secret
+  stands, with nothing stored.
   """
   @spec mark(String.t()) :: String.t()
   def mark(thread_id) when is_binary(thread_id) do
