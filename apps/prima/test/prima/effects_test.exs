@@ -41,6 +41,9 @@ defmodule Prima.EffectsTest do
       {:primitive, [:app_env, :file, :logger, :persistent_term, :process, :system]},
     Prima.UUID7 => {:id, [:entropy, :wall_clock]},
     Prima.Hex => {:id, [:entropy]},
+    # A CYFR's id and each opening's activation (`new_id/0`,
+    # `new_activation/0`).
+    Prima.Instance => {:id, [:entropy]},
     # The credential grammar draws the random part of what it defines, so
     # the shape the sanitizer recognises and the shape the minters issue
     # cannot drift; its one draw is `drawn/2`.
@@ -74,6 +77,8 @@ defmodule Prima.EffectsTest do
   @id_entropy_pins [
     {Prima.UUID7, {:generate_at, 1}},
     {Prima.Hex, {:short, 0}},
+    {Prima.Instance, {:new_id, 0}},
+    {Prima.Instance, {:new_activation, 0}},
     {Prima.CredentialShape, {:drawn, 2}}
   ]
 
