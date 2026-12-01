@@ -70,8 +70,12 @@ defmodule Compendium.Builds do
   its sources: each one's bytes and the `.wit` files at the top of its
   `wit/` folder, at most `Prima.BuilderProtocol.max_library_wit_files/0`
   of them. The sources and the libraries are held to the one bound of
-  `Prima.BuilderProtocol.max_source_bytes/0` on what the libraries' files
-  measure in their units, before a byte of any library is read.
+  `Prima.BuilderProtocol.max_source_bytes/0` on what the libraries
+  measure, before a byte of any library is read: each one's bytes by the
+  size its registry row stores, its WIT by what its files hold in its
+  unit. A file then read holding more than it measured is refused, so
+  what the build keeps and sends of the libraries never passes what the
+  bound was checked on.
 
   ## Progress
 
@@ -571,10 +575,11 @@ defmodule Compendium.Builds do
   # The libraries the unit's manifest pins (`Prima.Manifest.Embeds`), none
   # of them the unit's own reference, each resolved under the caller, in
   # the caller's own athanor, and measured: what the build would send of
-  # it, its bytes and its own package's WIT, by their stored sizes, so the
-  # inputs' bound is checked before a byte of any library is read
-  # (`read_libraries/2`). A tincture embeds none, and neither does a unit
-  # without a manifest, which registration refuses later.
+  # it, its bytes by the size its row stores and its own package's WIT by
+  # what its files hold, so the inputs' bound is checked before a byte of
+  # any library is read (`read_libraries/2`). A tincture embeds none, and
+  # neither does a unit without a manifest, which registration refuses
+  # later.
   defp libraries(_ctx, "t", _name, _version), do: {:ok, []}
 
   defp libraries(ctx, "r", name, version) do
@@ -616,7 +621,7 @@ defmodule Compendium.Builds do
     with {:ok, row} <- library_row(ctx, reference, name, version, publisher),
          :ok <- pinned(reference, digest, row.digest),
          :ok <- embeddable(row, reference),
-         {:ok, wasm} <- measured_wasm(ctx, reference, row),
+         {:ok, wasm} <- measured_wasm(reference, row),
          {:ok, wit} <- measured_wit(ctx, reference, row) do
       {:ok, %{reference: reference, digest: digest, wasm: wasm, wit: wit}}
     end
@@ -651,15 +656,13 @@ defmodule Compendium.Builds do
     end
   end
 
-  # The library's component in its unit, `{path, bytes it holds}`.
-  defp measured_wasm(ctx, reference, row) do
-    path = EntryPath.wasm_path(row.publisher, row.name, row.version)
+  # The library's component in its unit, `{path, bytes}`: the size its
+  # row stores, which registration took of the bytes the row's digest
+  # names, the digest its pin was just held to (`pinned/3`).
+  defp measured_wasm(_reference, %{size: bytes} = row) when is_integer(bytes),
+    do: {:ok, {EntryPath.wasm_path(row.publisher, row.name, row.version), bytes}}
 
-    case Arca.usage(Context.actor(ctx), path) do
-      {:ok, %{files: 1, bytes: bytes}} -> {:ok, {path, bytes}}
-      _missing_or_unreadable -> unread_bytes(reference)
-    end
-  end
+  defp measured_wasm(reference, _row), do: unread_bytes(reference)
 
   defp unread_bytes(reference),
     do: refused("the bytes of #{reference} could not be read; register it again")
@@ -741,34 +744,53 @@ defmodule Compendium.Builds do
   # The libraries the bound allowed, read: each one's bytes, verified
   # against its pin (a unit whose bytes moved since they were registered is
   # not the library pinned), and the WIT files it was measured by, as the
-  # build sends them (`Prima.BuilderProtocol`).
+  # build sends them (`Prima.BuilderProtocol`). Each file is held to what
+  # it measured (`as_measured/4`) before anything of it is kept.
   defp read_libraries(ctx, pins), do: each(pins, &read_library(Context.actor(ctx), &1))
 
-  defp read_library(actor, %{reference: reference, digest: digest, wasm: {path, _}, wit: wit}) do
-    with {:ok, wasm} <- library_bytes(actor, reference, digest, path),
+  defp read_library(actor, %{reference: reference, digest: digest, wasm: wasm, wit: wit}) do
+    with {:ok, bytes} <- library_bytes(actor, reference, digest, wasm),
          {:ok, files} <- each(wit, &wit_file(actor, reference, &1)) do
-      {:ok, %{reference: reference, digest: digest, wasm: wasm, wit: Map.new(files)}}
+      {:ok, %{reference: reference, digest: digest, wasm: bytes, wit: Map.new(files)}}
     end
   end
 
-  defp library_bytes(actor, reference, digest, path) do
-    with {:ok, bytes} <- Arca.get(actor, path),
-         ^digest <- Prima.Digest.sha256(bytes) do
-      {:ok, bytes}
-    else
-      held when is_binary(held) ->
-        pinned(reference, digest, held)
+  defp library_bytes(actor, reference, digest, {path, measured}) do
+    case Arca.get(actor, path) do
+      {:ok, bytes} ->
+        with :ok <- as_measured(reference, EntryPath.wasm_name(), measured, bytes) do
+          held = Prima.Digest.sha256(bytes)
+          if held == digest, do: {:ok, bytes}, else: pinned(reference, digest, held)
+        end
 
       {:error, _reason} ->
         unread_bytes(reference)
     end
   end
 
-  defp wit_file(actor, reference, {file, path, _bytes}) do
+  defp wit_file(actor, reference, {file, path, measured}) do
     case Arca.get(actor, path) do
-      {:ok, bytes} -> {:ok, {file, bytes}}
-      {:error, _reason} -> unread_wit(reference)
+      {:ok, bytes} ->
+        with :ok <- as_measured(reference, "#{EntryPath.wit_name()}/#{file}", measured, bytes),
+             do: {:ok, {file, bytes}}
+
+      {:error, _reason} ->
+        unread_wit(reference)
     end
+  end
+
+  # Arca reads a file whole and has no bounded read, so a file that grew
+  # after it was measured, an edit landing between the two, is refused
+  # once read, before any of it is kept or sent: what the build keeps and
+  # sends of a library never passes what the bound was checked on.
+  defp as_measured(_reference, _file, measured, bytes) when byte_size(bytes) <= measured,
+    do: :ok
+
+  defp as_measured(reference, file, measured, bytes) do
+    refused(
+      "#{reference} changed while the build was reading it: its #{file} held #{measured} " <>
+        "bytes, then #{byte_size(bytes)}; build again"
+    )
   end
 
   defp with_libraries(request, []), do: request

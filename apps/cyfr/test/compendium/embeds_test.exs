@@ -5,7 +5,10 @@ defmodule Compendium.EmbedsTest.LibraryReads do
   @moduledoc false
   # A store that reads no byte of the units the test names: each read of
   # one of their files is told to the test, and refused, so a build that
-  # read a library before its bound allowed it answers that refusal.
+  # read a library before its bound allowed it answers that refusal. Or,
+  # configured `{:grown, name, extra}`, one whose `.wit` files of the unit
+  # `name` read with `extra` after their bytes, while their usage is what
+  # they hold: a file that grew after it was measured.
   use Arca.Storage.TestDouble
 
   def get(actor, path) do
@@ -16,6 +19,13 @@ defmodule Compendium.EmbedsTest.LibraryReads do
           {:error, :eacces}
         else
           Arca.Adapters.Local.get(actor, path)
+        end
+
+      {:grown, name, extra} ->
+        with {:ok, bytes} <- Arca.Adapters.Local.get(actor, path) do
+          if name in path and String.ends_with?(List.last(path), ".wit"),
+            do: {:ok, bytes <> extra},
+            else: {:ok, bytes}
         end
 
       nil ->
@@ -299,6 +309,45 @@ defmodule Compendium.EmbedsTest do
     # Neither library's bytes nor its WIT was read: the bound was checked on
     # what their files measure.
     refute_received {:library_read, _path}
+  end
+
+  test "a library's WIT file that grew after it was measured is refused, and nothing is sent",
+       %{ctx: ctx} do
+    :ok = libraries!(ctx)
+    test = self()
+    handler = "embeds-test-progress-#{System.unique_integer([:positive])}"
+
+    # A build the builder was sent reports its progress; one refused
+    # before it was sent reports none.
+    :telemetry.attach(
+      handler,
+      [:cyfr, :locus, :build, :progress],
+      fn _event, _measurements, meta, _config ->
+        if meta.athanor_id == ctx.athanor_id, do: send(test, {:progress, meta.phase})
+      end,
+      nil
+    )
+
+    on_exit(fn -> :telemetry.detach(handler) end)
+
+    extra = "// grown after it was measured\n"
+
+    Prima.Test.Env.put_app_env(
+      :cyfr,
+      Compendium.EmbedsTest.LibraryReads,
+      {:grown, "indicators", extra}
+    )
+
+    Prima.Test.Env.put_app_env(:arca, :storage_adapter, Compendium.EmbedsTest.LibraryReads)
+
+    measured = byte_size(wit("indicators"))
+
+    assert refusal(ctx, two_pins()) ==
+             "r:local.indicators:0.1.0 changed while the build was reading it: its " <>
+               "wit/indicators.wit held #{measured} bytes, then " <>
+               "#{measured + byte_size(extra)}; build again."
+
+    refute_received {:progress, _phase}
   end
 
   test "a library of more WIT files than a build sends is refused before anything is sent",
