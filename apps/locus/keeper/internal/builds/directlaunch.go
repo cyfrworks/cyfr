@@ -46,6 +46,9 @@ type DirectLauncher struct {
 	seq   int
 	live  map[*directSpawn]bool
 	ended bool
+	// starting counts the starts in flight: each is added under mu while the
+	// launcher has not ended, and done when its Spawn answers.
+	starting sync.WaitGroup
 }
 
 // NewDirectLauncher runs builds with their homes under root.
@@ -56,8 +59,10 @@ func NewDirectLauncher(root string) *DirectLauncher {
 // Close ends every build still running, killed now even when a release's
 // grace was running, as the role ends, and returns once each has been
 // reaped, what was left of its group killed by its waiter, and its home
-// removed: nothing of a build's group writes under the role's TMPDIR after
-// it. It waits for no build's owner: the home goes here, as its waiter
+// removed, and once every start in flight has answered, its build refused
+// and reaped and its home removed as well: nothing of a build's group
+// writes under the role's TMPDIR after it, for the role exits on its
+// return. It waits for no build's owner: the home goes here, as its waiter
 // removes it at the release. The wait has no timer of its own, and needs
 // none: the kill goes to the build's own pid too, which no change of group
 // escapes. A build stuck in the kernel, which no kill ends, is the one case
@@ -77,6 +82,7 @@ func (d *DirectLauncher) Close() {
 		<-s.child.Done()
 		os.RemoveAll(s.home)
 	}
+	d.starting.Wait()
 }
 
 // Place places every build at once, with no memory bound.
@@ -102,7 +108,8 @@ func (d *DirectLauncher) Ask(ctx context.Context, _ protocol.Request) (any, erro
 
 // Spawn starts req's build and answers its handle; one whose launcher has
 // closed is refused: before it starts, or while it started, when its build
-// is ended and reaped before the refusal, since Close did not see it.
+// is ended and reaped and its home removed before the refusal, which Close
+// waits for.
 func (d *DirectLauncher) Spawn(req protocol.Request) (Spawn, error) {
 	if len(req.Argv) == 0 {
 		return nil, errors.New("builds: a spawn names no program")
@@ -112,6 +119,8 @@ func (d *DirectLauncher) Spawn(req protocol.Request) (Spawn, error) {
 		d.mu.Unlock()
 		return nil, errors.New("builds: the direct launcher has ended")
 	}
+	d.starting.Add(1)
+	defer d.starting.Done()
 	d.seq++
 	id := "direct-" + strconv.Itoa(d.seq)
 	d.mu.Unlock()

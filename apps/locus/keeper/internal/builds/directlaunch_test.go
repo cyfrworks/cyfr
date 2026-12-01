@@ -521,8 +521,8 @@ func TestABuildInFlightIsEndedWithItsGroupAndItsHomeAtClose(t *testing.T) {
 
 // A start in flight when the launcher closes, its build started but not yet
 // registered, is refused, and its build is reaped and its home removed
-// before the start answers: once Close has returned and every start has
-// answered, nothing the launcher started lives.
+// before the start answers, which Close waits for: once Close has returned,
+// nothing the launcher started lives.
 func TestAStartInFlightWhenTheLauncherClosesLeavesNoBuild(t *testing.T) {
 	root := t.TempDir()
 	d := NewDirectLauncher(root)
@@ -553,8 +553,14 @@ func TestAStartInFlightWhenTheLauncherClosesLeavesNoBuild(t *testing.T) {
 		t.Fatal("the build did not start within 10 s")
 	}
 	t.Cleanup(s.child.Kill)
-	d.Close()
+	closed := make(chan struct{})
+	go func() { d.Close(); close(closed) }()
 	close(goOn)
+	select {
+	case <-closed:
+	case <-time.After(10 * time.Second):
+		t.Fatal("Close did not return within 10 s")
+	}
 	var a answer
 	select {
 	case a = <-answered:
@@ -571,5 +577,57 @@ func TestAStartInFlightWhenTheLauncherClosesLeavesNoBuild(t *testing.T) {
 	}
 	if left, err := os.ReadDir(root); err != nil || len(left) != 0 {
 		t.Fatalf("the refused start left %v under the launcher's root (%v)", left, err)
+	}
+}
+
+// Close returns only once a start it met in flight has been refused, its
+// build reaped and its home removed: the role exits on Close's return, so a
+// build left to its start's own refusal would never be ended.
+func TestCloseReturnsOnlyOnceAStartItMetInFlightIsReapedAndItsHomeGone(t *testing.T) {
+	root := t.TempDir()
+	d := NewDirectLauncher(root)
+	started := make(chan *directSpawn, 1)
+	goOn := make(chan struct{})
+	d.start = func(id, root string, argv []string, env map[string]string, forget func(*directSpawn)) (*directSpawn, error) {
+		s, err := startDirect(id, root, argv, env, forget)
+		if err == nil {
+			started <- s
+			<-goOn
+		}
+		return s, err
+	}
+	go func() { _, _ = d.Spawn(protocol.Request{Argv: []string{"/bin/sh", "-c", "exec sleep 60"}}) }()
+	var s *directSpawn
+	select {
+	case s = <-started:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the build did not start within 10 s")
+	}
+	t.Cleanup(s.child.Kill)
+	closed := make(chan struct{})
+	go func() { d.Close(); close(closed) }()
+	select {
+	case <-closed:
+		select {
+		case <-s.child.Done():
+		default:
+			entries, _ := os.ReadDir(root)
+			t.Errorf("Close returned with build %s, met in flight, unreaped and %d homes under its root", s.id, len(entries))
+		}
+	case <-time.After(500 * time.Millisecond): // the start is held: Close waits for it
+	}
+	close(goOn)
+	select {
+	case <-closed:
+	case <-time.After(10 * time.Second):
+		t.Fatal("Close did not return once the start went on")
+	}
+	select {
+	case <-s.child.Done():
+	default:
+		t.Fatal("Close returned with the start's build unreaped")
+	}
+	if left, _ := os.ReadDir(root); len(left) != 0 {
+		t.Fatalf("Close left %v under its root", left)
 	}
 }
