@@ -299,10 +299,13 @@ class Stack(imagesuite.Stack):
         """The runners: each pooled uid's cyfr-runner with the runner id and home its environment names, read by the observer (`observe`).
 
         A runner that exits between the listing's reads is no runner: once
-        its memory is released its environment reads empty or fails, and so
-        does its command line. Its command line still naming cyfr-runner
-        after its environment did not read is a runner that was not read,
-        and fails the listing."""
+        its memory is released its environment reads empty or fails. Its
+        exit is read from the kernel after the environment: its /proc entry
+        gone, or PF_EXITING (0x4) in its stat's flags, which do_exit sets
+        before it releases the memory and which no live process carries.
+        Any other environment that did not read, or a stat that did not
+        read while the entry stands, is a runner that was not read, and
+        fails the listing."""
         script = r"""
           for d in /proc/[0-9]*; do
             s="$(cat "$d/status" 2>/dev/null)" || continue
@@ -313,7 +316,12 @@ class Stack(imagesuite.Stack):
             runner="$(printf '%s\n' "$env" | sed -n 's/^RUNTIME_RUNNER_ID=//p')"
             home="$(printf '%s\n' "$env" | sed -n 's/^HOME=//p')"
             if [ -z "$runner" ] || [ -z "$home" ]; then
-              tr '\0' ' ' < "$d/cmdline" 2>/dev/null | grep -q 'cyfr-runner' || continue
+              if stat="$(cat "$d/stat" 2>/dev/null)"; then
+                set -- ${stat##*) }
+                [ $(( ${7:-0} & 4 )) -ne 0 ] && continue
+              elif [ ! -e "$d" ]; then
+                continue
+              fi
               runner=unread home=unread
             fi
             printf '%s|%s|%s|%s\n' "${d#/proc/}" "$uid" "$runner" "$home"

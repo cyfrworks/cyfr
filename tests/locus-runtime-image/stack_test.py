@@ -121,28 +121,33 @@ class Listings(unittest.TestCase):
                 self.assertIn("was not read", str(failed.exception.code))
 
     def test_a_runner_exiting_between_the_listings_reads_is_no_runner_and_a_live_one_unread_fails_it(self):
-        # The listing's own script over a process tree of one pooled runner. Its environment is a directory, which no
-        # read takes, or an empty file, as a runner whose memory is gone reads; `exits` empties its command line as
-        # the environment is read, as the kernel's release of its memory does.
-        def listed(environ, exits):
+        # The listing's own script over a process tree of one pooled runner. Its environment is `environ`: a directory,
+        # which no read takes, an empty file, as a runner whose memory is gone reads, or the environment as written.
+        # `ends` is what the runner does as its environment is read: "exits" sets PF_EXITING in its stat, as do_exit
+        # does before it releases the memory, "gone" removes its entry, as its reaping does, and None leaves it live.
+        # A stat that is a directory does not read. The tr shim knows the environment's read by its arguments, and
+        # fails every read of the command line after it, as the kernel may of a live process's (ENOMEM).
+        live_stat, exiting_stat = "4242 (cyfr runner) S 1 4242 4242 0 -1 4194560 0 0\n", "4242 (cyfr runner) S 1 4242 4242 0 -1 4194564 0 0\n"
+
+        def listed(environ, ends, stat=live_stat):
             root = tempfile.mkdtemp()
             self.addCleanup(shutil.rmtree, root)
             proc = os.path.join(root, "proc", "4242")
             os.makedirs(proc)
-            with open(os.path.join(proc, "status"), "w") as f:
-                f.write(f"Name:\tcyfr-runner\nUid:\t{stack.POOL_FIRST}\t{stack.POOL_FIRST}\t{stack.POOL_FIRST}\t{stack.POOL_FIRST}\n")
-            with open(os.path.join(proc, "cmdline"), "w") as f:
-                f.write("/usr/local/bin/cyfr-runner\0")
-            if environ is None:
-                os.makedirs(os.path.join(proc, "environ"))
-            else:
-                with open(os.path.join(proc, "environ"), "w") as f:
-                    f.write(environ)
+            files = {"status": f"Name:\tcyfr-runner\nUid:\t{stack.POOL_FIRST}\t{stack.POOL_FIRST}\t{stack.POOL_FIRST}\t{stack.POOL_FIRST}\n",
+                     "cmdline": "/usr/local/bin/cyfr-runner\0", "environ": environ, "stat": stat}
+            for name, contents in files.items():
+                if contents is None:
+                    os.makedirs(os.path.join(proc, name))
+                else:
+                    with open(os.path.join(proc, name), "w") as f:
+                        f.write(contents)
+            end = {"exits": f"printf '%s' '{exiting_stat}' > '{proc}/stat'", "gone": f"rm -r '{proc}'", None: ":"}[ends]
             bindir = os.path.join(root, "bin")
             os.makedirs(bindir)
             with open(os.path.join(bindir, "tr"), "w") as f:
-                f.write(f"#!/bin/sh\nif [ \"$(readlink /proc/$$/fd/0)\" = '{proc}/environ' ] && [ {int(exits)} = 1 ]; then "
-                        f": > '{proc}/cmdline'; fi\nexec {shutil.which('tr')} \"$@\"\n")
+                f.write(f"#!/bin/sh\nif [ \"$2\" = '\\n' ]; then : > '{root}/environ-read'; {end}; "
+                        f"elif [ -e '{root}/environ-read' ]; then exit 1; fi\nexec {shutil.which('tr')} \"$@\"\n")
             os.chmod(os.path.join(bindir, "tr"), 0o700)
 
             class Observed(stack.Stack):
@@ -154,14 +159,17 @@ class Listings(unittest.TestCase):
             return Observed.__new__(Observed).runner_processes()
 
         environ = f"RUNTIME_RUNNER_ID=run_01a1\0HOME={HOME}\0"
-        self.assertEqual(listed(environ, exits=False),
-                         [{"pid": 4242, "uid": stack.POOL_FIRST, "runner": "run_01a1", "home": HOME}])
-        for unread in (None, ""):
+        self.assertEqual(listed(environ, None), [{"pid": 4242, "uid": stack.POOL_FIRST, "runner": "run_01a1", "home": HOME}])
+        self.assertEqual(listed(environ, "exits"), [{"pid": 4242, "uid": stack.POOL_FIRST, "runner": "run_01a1", "home": HOME}])
+        for unread in (None, "", f"HOME={HOME}\0"):
             with self.subTest(environ=unread):
-                self.assertEqual(listed(unread, exits=True), [])
-                with self.assertRaises(SystemExit) as failed:
-                    listed(unread, exits=False)
-                self.assertIn(f"runner 4242's home (uid {stack.POOL_FIRST}) was not read", str(failed.exception.code))
+                self.assertEqual(listed(unread, "exits"), [])
+                self.assertEqual(listed(unread, "gone"), [])
+                for stat in (live_stat, None):
+                    with self.subTest(stat=stat):
+                        with self.assertRaises(SystemExit) as failed:
+                            listed(unread, None, stat)
+                        self.assertIn(f"runner 4242's home (uid {stack.POOL_FIRST}) was not read", str(failed.exception.code))
 
     def test_a_stopped_container_holds_no_process_and_no_home(self):
         observed = self.container(NOT_RUNNING, container_state=STOPPED)
