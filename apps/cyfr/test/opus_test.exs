@@ -175,6 +175,27 @@ defmodule OpusTest do
     assert endpoint == %{ScriptedWorker.endpoint() | reagents: ["r:local.ta"]}
   end
 
+  # The selector reads a restriction only as nil or a list: an endpoint
+  # written in any other shape, an older key among them, runs none, so a
+  # service restricted to another reagent is never chosen for this one.
+  test "an answering worker service whose restriction is not nil or a list runs no reagent" do
+    start_supervised!({ScriptedWorker, ref: "r:local.ta", script: []})
+    open = ScriptedWorker.endpoint()
+
+    Application.put_env(:cyfr, :locus_runtime_workers, [open])
+    assert {:ok, %{service: "wrk_scripted"}} = Dispatch.worker("r:local.ta")
+
+    for shape <- [
+          open |> Map.delete(:reagents) |> Map.put(:components, ["r:local.other"]),
+          Map.delete(open, :reagents),
+          %{open | reagents: "r:local.ta"}
+        ] do
+      Application.put_env(:cyfr, :locus_runtime_workers, [shape])
+      assert {:error, :execution_unavailable} = Dispatch.worker("r:local.ta"), inspect(shape)
+      assert {:ok, %{service: "wrk_scripted"}} = Dispatch.worker()
+    end
+  end
+
   test "a worker service that answers as another service is skipped" do
     listener =
       start_supervised!({ScriptedWorkerListener, worker: Elsewhere, service: "wrk_imposter"})

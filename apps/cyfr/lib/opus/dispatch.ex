@@ -340,7 +340,10 @@ defmodule Opus.Dispatch do
   nil) whose status answers its configured id, with the boot that status
   names; an entry that does not answer, or answers as another service, is
   skipped. Each entry is asked for its status now. `worker/1` also
-  requires the entry to run `reference`.
+  requires the entry to run `reference`: a `reagents` of nil runs any, a
+  list runs its members, and an entry of any other shape runs none, so a
+  restriction written in a shape this module does not read never widens
+  to every reagent.
   `{:error, :execution_unavailable}` when no entry qualifies or answers.
   """
   @spec worker() :: {:ok, worker()} | {:error, :execution_unavailable}
@@ -352,8 +355,9 @@ defmodule Opus.Dispatch do
 
     select(fn entry ->
       case entry do
+        %{reagents: nil} -> true
         %{reagents: names} when is_list(names) -> name != nil and name in names
-        _ -> true
+        _ -> false
       end
     end)
   end
