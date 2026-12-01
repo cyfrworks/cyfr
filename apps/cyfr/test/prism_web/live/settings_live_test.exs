@@ -1099,7 +1099,7 @@ defmodule PrismWeb.SettingsLiveTest do
 
     defp record!(counters, names, endpoint \\ "wrk_page", after_rev \\ 0, wall \\ :given) do
       {:ok, claim} =
-        Arca.JobClaims.claim("memory", Arca.JobClaims.cell_key(), "boot_page", 60_000)
+        Arca.JobClaims.claim("memory", Arca.JobClaims.instance_key(), "boot_page", 60_000)
 
       report = %{
         boot: @boot,

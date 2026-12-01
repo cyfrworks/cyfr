@@ -14,11 +14,12 @@ defmodule Arca.SchemaBaselineTest do
   ones the roster names as not athanor-scoped or reached through a
   parent, the athanors themselves, and the server's people and door.
 
-  The cases that exercise a claim — the cell's member slots, its job
-  claims, a thread's active turn — are about rows this case made, under
-  keys nothing else in the suite uses. A shared, cross-node table is
-  measured by its own delta and never by an absolute count, or the case
-  would be testing the order the suite happened to run in.
+  The cases that exercise a claim — the file's one lease row, its job
+  claims, a thread's active turn — are about rows this case made: the
+  lease row, which the suite's own opening never takes, and the others
+  under keys nothing else in the suite uses. A shared table is measured
+  by its own delta and never by an absolute count, or the case would be
+  testing the order the suite happened to run in.
   """
 
   use ExUnit.Case, async: false
@@ -430,7 +431,7 @@ defmodule Arca.SchemaBaselineTest do
           Arca.Schemas.StorageWriteIntent,
           Arca.Schemas.ObjectRevision,
           Arca.Schemas.ObjectGeneration,
-          Arca.Schemas.CellLease,
+          Arca.Schemas.Lease,
           Arca.Schemas.JobClaim,
           Arca.Schemas.RateWindow,
           Arca.Schemas.McpServer,
@@ -466,36 +467,36 @@ defmodule Arca.SchemaBaselineTest do
     assert {:ok, ^digest} = Arca.ServerMetaStorage.get(Arca.SchemaFingerprint.key())
   end
 
-  test "a cell slot is one member's while its lease stands, and a takeover fences its predecessor" do
-    columns = Map.new(columns("cell_leases"), &{&1.name, &1})
+  test "the lease is one row, one opening's while it stands, and a takeover fences its predecessor" do
+    columns = Map.new(columns("leases"), &{&1.name, &1})
 
-    for column <- ~w(owner generation fence lease_until taken_at),
+    for column <- ~w(node owner generation fence lease_until taken_at),
         do: assert(columns[column].not_null?)
 
-    node = "cell-#{System.unique_integer([:positive])}@test"
-    assert :ok = insert_row("cell_leases", lease_row(node, "boot_a", 60))
+    assert :ok = insert_row("leases", lease_row(1, "activation_a", 60))
 
-    # The slot is the node's, not a boot's: a second row for the same node
-    # is refused, so a member takes its predecessor's row over instead of
-    # opening a second one beside it.
-    assert :refused = insert_row("cell_leases", lease_row(node, "boot_b", 60))
+    # One row, whoever holds it: a successor takes its predecessor's row
+    # over instead of opening a second one beside it, under the same key
+    # or another.
+    assert :refused = insert_row("leases", lease_row(1, "activation_b", 60))
+    assert :refused = insert_row("leases", lease_row(2, "activation_b", 60))
 
     # A live lease is nobody else's to take.
-    assert took_over(node, "boot_b") == 0
-    assert %{owner: "boot_a", generation: 1, fence: 1} = lease(node)
+    assert took_over("activation_b") == 0
+    assert %{owner: "activation_a", generation: 1, fence: 1} = lease()
 
-    expire(node)
-    assert took_over(node, "boot_b") == 1
+    expire()
+    assert took_over("activation_b") == 1
 
     # The take raises both: the generation the successor stamps outward,
     # and the row's write token.
-    assert %{owner: "boot_b", generation: 2, fence: 2} = lease(node)
+    assert %{owner: "activation_b", generation: 2, fence: 2} = lease()
 
     # The predecessor still believes it holds, and writes nothing: its
     # renew names the fence it read.
-    assert renewed(node, "boot_a", 1) == 0
-    assert renewed(node, "boot_b", 2) == 1
-    assert %{owner: "boot_b", generation: 2, fence: 3} = lease(node)
+    assert renewed("activation_a", 1) == 0
+    assert renewed("activation_b", 2) == 1
+    assert %{owner: "activation_b", generation: 2, fence: 3} = lease()
   end
 
   test "a job claim is one per kind and key, taken over and never duplicated" do
@@ -698,11 +699,12 @@ defmodule Arca.SchemaBaselineTest do
     }
   end
 
-  defp lease_row(node, owner, lease_seconds) do
+  defp lease_row(id, owner, lease_seconds) do
     now = NaiveDateTime.utc_now()
 
     %{
-      node: node,
+      id: id,
+      node: "nonode@test",
       owner: owner,
       generation: 1,
       fence: 1,
@@ -714,44 +716,44 @@ defmodule Arca.SchemaBaselineTest do
     }
   end
 
-  defp lease(node) do
+  defp lease do
     [[owner, generation, fence]] =
-      query("SELECT owner, generation, fence FROM cell_leases WHERE node = ?", [node]).rows
+      query("SELECT owner, generation, fence FROM leases WHERE id = 1", []).rows
 
     %{owner: owner, generation: generation, fence: fence}
   end
 
-  defp expire(node) do
+  defp expire do
     past = NaiveDateTime.add(NaiveDateTime.utc_now(), -1, :second)
-    query("UPDATE cell_leases SET lease_until = ? WHERE node = ?", [past, node])
+    query("UPDATE leases SET lease_until = ? WHERE id = 1", [past])
   end
 
   # The take: only past the lease, and it raises both numbers at once.
-  defp took_over(node, owner) do
+  defp took_over(owner) do
     now = NaiveDateTime.utc_now()
 
     query(
       """
-      UPDATE cell_leases
+      UPDATE leases
          SET owner = ?, generation = generation + 1, fence = fence + 1,
              lease_until = ?, taken_at = ?, updated_at = ?
-       WHERE node = ? AND lease_until <= ?
+       WHERE id = 1 AND lease_until <= ?
       """,
-      [owner, NaiveDateTime.add(now, 60, :second), now, now, node, now]
+      [owner, NaiveDateTime.add(now, 60, :second), now, now, now]
     ).num_rows
   end
 
   # The renew: the fence the caller read is what admits it.
-  defp renewed(node, owner, fence) do
+  defp renewed(owner, fence) do
     now = NaiveDateTime.utc_now()
 
     query(
       """
-      UPDATE cell_leases
+      UPDATE leases
          SET lease_until = ?, fence = fence + 1, updated_at = ?
-       WHERE node = ? AND owner = ? AND fence = ?
+       WHERE id = 1 AND owner = ? AND fence = ?
       """,
-      [NaiveDateTime.add(now, 60, :second), now, node, owner, fence]
+      [NaiveDateTime.add(now, 60, :second), now, owner, fence]
     ).num_rows
   end
 

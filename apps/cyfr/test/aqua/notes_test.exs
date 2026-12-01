@@ -75,7 +75,7 @@ defmodule Aqua.NotesStoreTest do
 
   alias Aqua.Notes
   alias Aqua.NotesTest.Interleave
-  alias Arca.Schemas.CellLease
+  alias Arca.Schemas.Lease
 
   @standing [
     {Arca.ControlPlane, :standing},
@@ -210,7 +210,7 @@ defmodule Aqua.NotesStoreTest do
 
       # The lease row's table goes after the read: the publication's own
       # ownership check is the statement that cannot be answered.
-      Interleave.plant(fn -> Arca.Repo.query!("DROP TABLE cell_leases") end)
+      Interleave.plant(fn -> Arca.Repo.query!("DROP TABLE leases") end)
       assert {:error, {:unavailable, "Notes"}} = Notes.keep(ctx, "plan", "v2")
 
       assert %{revision: 1} = Arca.FencedPublication.document(actor, "notes/plan.md")
@@ -439,7 +439,7 @@ defmodule Aqua.NotesStoreTest do
 
   defp take_over!(%{node: node, generation: generation, fence: fence}) do
     {1, _} =
-      Arca.Repo.update_all(from(l in CellLease, where: l.node == ^node),
+      Arca.Repo.update_all(Lease,
         set: [owner: node <> "#boot_b", generation: generation + 1, fence: fence + 1]
       )
 
@@ -450,7 +450,7 @@ defmodule Aqua.NotesStoreTest do
     past = DateTime.add(Arca.ServerMetaStorage.now!(), -1_000, :millisecond)
 
     {1, _} =
-      Arca.Repo.update_all(from(l in CellLease, where: l.node == ^node),
+      Arca.Repo.update_all(Lease,
         set: [lease_until: past]
       )
 

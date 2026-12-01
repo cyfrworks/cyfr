@@ -26,7 +26,7 @@ defmodule Arca.StaleMemberUnitRemovalTest do
   import Ecto.Query, only: [from: 2]
 
   alias Arca.ControlPlane
-  alias Arca.Schemas.CellLease
+  alias Arca.Schemas.Lease
   alias Arca.Storage.UnitLocator
   alias Arca.StorageUnits
 
@@ -152,7 +152,7 @@ defmodule Arca.StaleMemberUnitRemovalTest do
 
         # The handler passed its entry gate under the slot. A takeover
         # lands while it is stopped before the unit's retirement: the
-        # lease runs out on the cell's clock and a successor boot takes
+        # lease runs out on the database's clock and a successor takes
         # the row.
         :ok = lapse_slot!(old)
         assert {:ok, successor} = ControlPlane.take(old.node, old.node <> "#boot_b", 60_000)
@@ -309,17 +309,17 @@ defmodule Arca.StaleMemberUnitRemovalTest do
   defp take_over!(%{node: node, generation: generation}) do
     {1, _} =
       Arca.Repo.update_all(
-        from(l in CellLease, where: l.node == ^node),
+        Lease,
         set: [owner: node <> "#boot_b", generation: generation + 1]
       )
 
     :ok
   end
 
-  # The lease ran out on the cell's clock, as time would leave it.
+  # The lease ran out on the database's clock, as time would leave it.
   defp lapse_slot!(%{node: node}) do
     {1, _} =
-      Arca.Repo.update_all(from(l in CellLease, where: l.node == ^node),
+      Arca.Repo.update_all(Lease,
         set: [lease_until: DateTime.add(Arca.ServerMetaStorage.now!(), -60, :second)]
       )
 

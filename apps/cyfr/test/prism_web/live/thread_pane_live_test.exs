@@ -4143,7 +4143,7 @@ defmodule PrismWeb.ThreadPaneLiveTest do
       for tag <- ~w(img b script i), do: refute(html =~ "<#{tag}")
     end
 
-    test "a pane opened while its thread's turn runs on another member draws that turn's " <>
+    test "a pane opened while its thread's turn runs in another opening draws that turn's " <>
            "rows from the bus, and never an older turn's",
          %{conn: conn, athanor: athanor, here: here, thread: thread} do
       Sanctum.TestContext.ready!(athanor.id)
@@ -4152,9 +4152,10 @@ defmodule PrismWeb.ThreadPaneLiveTest do
       boot = node <> "#boot"
       now = DateTime.utc_now()
 
-      # The peer's slot as its row, rolled back with the test: a take would
-      # record a slot of this member's that outlives it.
-      Arca.Repo.insert!(%Arca.Schemas.CellLease{
+      # The other opening's lease as its row, rolled back with the test: a
+      # take would record a slot of this opening's that outlives it.
+      Arca.Repo.insert!(%Arca.Schemas.Lease{
+        id: 1,
         node: node,
         owner: boot,
         generation: 1,

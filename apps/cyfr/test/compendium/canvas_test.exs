@@ -35,7 +35,7 @@ defmodule Compendium.CanvasTest do
   import Ecto.Query, only: [from: 2]
 
   alias Arca.CanvasVersions
-  alias Arca.Schemas.{CellLease, FrameCredential, StorageCommit, StorageUnit}
+  alias Arca.Schemas.{FrameCredential, Lease, StorageCommit, StorageUnit}
   alias Compendium.Canvas
   alias Compendium.EntryPath
   alias Cyfr.Test.ScriptedBuilder
@@ -699,7 +699,7 @@ defmodule Compendium.CanvasTest do
       # publication is refused. The successor's lease ran out first, since
       # one server holds the database.
       {1, _} =
-        Arca.Repo.update_all(from(l in CellLease, where: l.node == ^slot.node),
+        Arca.Repo.update_all(Lease,
           set: [lease_until: DateTime.add(Arca.ServerMetaStorage.now!(), -1_000, :millisecond)]
         )
 
@@ -1449,7 +1449,7 @@ defmodule Compendium.CanvasTest do
   # it, so only the writes' own live checks stand between it and a write.
   defp take_over!(slot, rows) do
     {^rows, _} =
-      Arca.Repo.update_all(from(l in CellLease, where: l.node == ^slot.node),
+      Arca.Repo.update_all(Lease,
         set: [owner: slot.node <> "#boot_b", generation: slot.generation + 1]
       )
 

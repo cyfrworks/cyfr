@@ -563,7 +563,7 @@ defmodule PrismWeb.ShellCanvasTest do
   # A successor takes the slot over; this member still believes it holds it.
   defp take_over!(slot) do
     {1, _} =
-      Arca.Repo.update_all(from(l in Arca.Schemas.CellLease, where: l.node == ^slot.node),
+      Arca.Repo.update_all(Arca.Schemas.Lease,
         set: [owner: slot.node <> "#boot_b", generation: slot.generation + 1]
       )
 
