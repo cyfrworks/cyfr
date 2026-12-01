@@ -335,9 +335,10 @@ defmodule Cyfr.StackShapeTest do
 
   # The command that serves Locus: cyfr-locus over every role and its pool,
   # the homes' root, the kept homes' root and range, and the guard's
-  # control, running each of @self_roles as cyfr-locus's own `role NAME`
-  # and starting the release for each other role.
-  defp keeper_argv(release, roles) do
+  # control, running each of `self_roles` as cyfr-locus's own `role NAME`
+  # and starting the release for each other role; where every role is a
+  # self role it names no release, as the keeper takes no `--` then.
+  defp keeper_argv(release, roles, self_roles \\ @self_roles) do
     ["cyfr-locus", "serve"] ++
       Enum.flat_map(roles, &["--role", role_spec(&1)]) ++
       Enum.flat_map(roles, &["--pool", pool_spec(&1)]) ++
@@ -347,8 +348,8 @@ defmodule Cyfr.StackShapeTest do
         &["--kept-homes", "#{&1.kept_root}:#{&1.kept_uids.first}-#{&1.kept_uids.last}"]
       ) ++
       ["--guard", @guard_control] ++
-      Enum.flat_map(@self_roles, &["--self-role", Atom.to_string(&1)]) ++
-      ["--", release.bin, "start"]
+      Enum.flat_map(self_roles, &["--self-role", Atom.to_string(&1)]) ++
+      if(Enum.all?(roles, &(&1.name in self_roles)), do: [], else: ["--", release.bin, "start"])
   end
 
   # ————— the role table, and every spelling of it —————
@@ -678,7 +679,17 @@ defmodule Cyfr.StackShapeTest do
             "${PROBE_DIR:?set PROBE_DIR}:/probe:ro",
             "${CANARY_DIR:?set CANARY_DIR}:/canary:ro"
           ],
-          "entrypoint" => chosen_pool_argv(release, roles, backends, "BACKENDS_POOL")
+          # The backends' suites run the Go backends role, which the
+          # image's entrypoint does not start yet: their keeper runs every
+          # role as its own.
+          "entrypoint" =>
+            chosen_pool_argv(
+              release,
+              roles,
+              backends,
+              "BACKENDS_POOL",
+              @self_roles ++ [:backends]
+            )
         }),
       # The runtime's suites take the image's entrypoint: the overlay names
       # none.
@@ -770,9 +781,10 @@ defmodule Cyfr.StackShapeTest do
   # The keeper's command where the suite chooses `role`'s pool's uids
   # through `variable` (`<pool>:${VARIABLE:?set VARIABLE}:<reach>`) and, for
   # the role that keeps homes, the kept homes' root and range, since the
-  # image suites run several stacks side by side.
-  defp chosen_pool_argv(release, roles, role, variable) do
-    argv = keeper_argv(release, roles)
+  # image suites run several stacks side by side; it runs `self_roles` as
+  # cyfr-locus's own (`keeper_argv/3`).
+  defp chosen_pool_argv(release, roles, role, variable, self_roles \\ @self_roles) do
+    argv = keeper_argv(release, roles, self_roles)
     at = Enum.find_index(argv, &(&1 == pool_spec(role)))
     argv = List.replace_at(argv, at, "#{role.pool}:${#{variable}:?set #{variable}}:#{role.reach}")
 
@@ -1603,9 +1615,9 @@ defmodule Cyfr.StackShapeTest do
       {"the backends overlay publishing another port, as tcp",
        {backends_overlay, ~s("127.0.0.1::#{backends.port}"),
         ~s("127.0.0.1::#{backends.port + 2}/tcp")}, [{backends_overlay, :port, :backends}]},
-      {"the backends overlay starting the release elsewhere, behind a comment",
-       {backends_overlay, ~s("--", "#{release.bin}", "start"]),
-        ~s("--", "/tmp/locus", "start"]  # the suite's release)},
+      {"the backends overlay starting the release for the backends, behind a comment",
+       {backends_overlay, ~s("--self-role", "backends"]),
+        ~s("--", "#{release.bin}", "start"]  # the suite's release)},
        [{backends_overlay, :entrypoint, :backends}]},
       {"the builds overlay without its entrypoint line",
        {builds_overlay, "\n    entrypoint: [\"cyfr-locus\"",

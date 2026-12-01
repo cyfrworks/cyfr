@@ -21,7 +21,11 @@
 # reach; and it enables IPv6 on the locus network, so the guard's IPv6
 # rules meet routed packets. The containers take the names compose gives
 # them from the project, so a run does not meet a deployed stack on the
-# same host.
+# same host. Its keeper's command is the image's entrypoint but for the
+# ranges the suite chooses and the backends role, which it runs as
+# cyfr-locus's own `role backends`, the Go role, where the image's
+# entrypoint still starts the release for it: every role is then a self
+# role, so the command names no release after `--`.
 services:
   locus:
     image: ${BACKENDS_IMAGE:?set BACKENDS_IMAGE}
@@ -30,7 +34,7 @@ services:
     volumes:
       - ${PROBE_DIR:?set PROBE_DIR}:/probe:ro
       - ${CANARY_DIR:?set CANARY_DIR}:/canary:ro
-    entrypoint: ["cyfr-locus", "serve", "--role", "runtime:10011:4200:runner:private:floor", "--role", "builds:10012:4100:build", "--role", "backends:10013:4101:backends:kept", "--pool", "runner:30101-30164:relay", "--pool", "build:30001-30016:routed", "--pool", "backends:${BACKENDS_POOL:?set BACKENDS_POOL}:routed", "--home-root", "/var/lib/locus/homes", "--kept-homes", "${KEPT_HOMES:?set KEPT_HOMES}", "--guard", "/run/cyfr-guard-control/guard.sock", "--self-role", "runtime", "--self-role", "builds", "--", "/app/bin/locus", "start"]
+    entrypoint: ["cyfr-locus", "serve", "--role", "runtime:10011:4200:runner:private:floor", "--role", "builds:10012:4100:build", "--role", "backends:10013:4101:backends:kept", "--pool", "runner:30101-30164:relay", "--pool", "build:30001-30016:routed", "--pool", "backends:${BACKENDS_POOL:?set BACKENDS_POOL}:routed", "--home-root", "/var/lib/locus/homes", "--kept-homes", "${KEPT_HOMES:?set KEPT_HOMES}", "--guard", "/run/cyfr-guard-control/guard.sock", "--self-role", "runtime", "--self-role", "builds", "--self-role", "backends"]
   locus-guard:
     image: ${BACKENDS_IMAGE:?set BACKENDS_IMAGE}
     container_name: !reset null
