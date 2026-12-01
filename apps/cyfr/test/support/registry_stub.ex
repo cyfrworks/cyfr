@@ -18,8 +18,12 @@ defmodule Cyfr.Test.RegistryStub do
   anonymous caller, 403 to a credential it does not know. It serves the
   guest reagent with its WIT folder as `alice/r/pinned` under every tag
   and pin; `publish/3` puts a release's own manifest under its tag, of
-  `pinned` or of another entry under `alice/r/`. Every request it sees
-  is recorded, and `requests/1` hands them over oldest first.
+  `pinned` or of another entry under `alice/r/`. It takes a push of an
+  entry under `alice/r/` as a registry does, each blob kept by the digest
+  its bytes hash to and the manifest under its tag, and serves them back
+  as it serves a published release; `uploaded/3` reads what a push
+  uploaded. Every request it sees is recorded, and `requests/1` hands
+  them over oldest first.
   """
 
   import ExUnit.Callbacks, only: [on_exit: 1, start_supervised!: 1, start_supervised!: 2]
@@ -46,7 +50,7 @@ defmodule Cyfr.Test.RegistryStub do
         end)
 
       cond do
-        (auth || :anonymous) in state.allowed -> serve(conn, state)
+        (auth || :anonymous) in state.allowed -> serve(conn, state, agent)
         auth == nil -> Plug.Conn.send_resp(conn, 401, "")
         true -> Plug.Conn.send_resp(conn, 403, "")
       end
@@ -61,7 +65,50 @@ defmodule Cyfr.Test.RegistryStub do
       Map.get(state.manifests, {name, ref}, default)
     end
 
-    defp serve(conn, state) do
+    # A push: an upload begun answers where its bytes go; the bytes are
+    # kept under the digest they hash to, refused when the digest the
+    # upload names is another; a manifest is kept under its tag.
+    defp serve(%{method: "POST"} = conn, _state, _agent) do
+      case conn.path_info do
+        ["v2", "alice", "r", name, "blobs", "uploads"] ->
+          id = System.unique_integer([:positive])
+
+          conn
+          |> Plug.Conn.put_resp_header("location", "/v2/alice/r/#{name}/blobs/uploads/#{id}")
+          |> Plug.Conn.send_resp(202, "")
+
+        _ ->
+          Plug.Conn.send_resp(conn, 404, "")
+      end
+    end
+
+    defp serve(%{method: "PUT"} = conn, _state, agent) do
+      {bytes, conn} = body(conn, "")
+
+      case conn.path_info do
+        ["v2", "alice", "r", _name, "blobs", "uploads", _id] ->
+          digest = Prima.Digest.sha256(bytes)
+
+          if Plug.Conn.fetch_query_params(conn).query_params["digest"] == digest do
+            Agent.update(agent, &%{&1 | blobs: Map.put(&1.blobs, digest, bytes)})
+            Plug.Conn.send_resp(conn, 201, "")
+          else
+            Plug.Conn.send_resp(conn, 400, "")
+          end
+
+        ["v2", "alice", "r", name, "manifests", tag] ->
+          Agent.update(agent, &%{&1 | manifests: Map.put(&1.manifests, {name, tag}, bytes)})
+
+          conn
+          |> Plug.Conn.put_resp_header("docker-content-digest", Prima.Digest.sha256(bytes))
+          |> Plug.Conn.send_resp(201, "")
+
+        _ ->
+          Plug.Conn.send_resp(conn, 404, "")
+      end
+    end
+
+    defp serve(conn, state, _agent) do
       case conn.path_info do
         # The OCI store's tag list keeps every published tag, a yanked
         # release's among them.
@@ -116,6 +163,13 @@ defmodule Cyfr.Test.RegistryStub do
 
         _ ->
           Plug.Conn.send_resp(conn, 404, "")
+      end
+    end
+
+    defp body(conn, read) do
+      case Plug.Conn.read_body(conn) do
+        {:ok, chunk, conn} -> {read <> chunk, conn}
+        {:more, chunk, conn} -> body(conn, read <> chunk)
       end
     end
   end
@@ -328,6 +382,23 @@ defmodule Cyfr.Test.RegistryStub do
   version: a yanked release is never it.
   """
   def newest_eligible(agent, version), do: Agent.update(agent, &%{&1 | latest: version})
+
+  @doc """
+  What a push of `name` uploaded under `tag`: its OCI manifest, decoded,
+  and the bytes of its config and of its content layer.
+  """
+  def uploaded(agent, name, tag) do
+    Agent.get(agent, fn state ->
+      manifest = state.manifests |> Map.fetch!({name, tag}) |> Jason.decode!()
+      [content | _described] = manifest["layers"]
+
+      %{
+        manifest: manifest,
+        config: Map.fetch!(state.blobs, manifest["config"]["digest"]),
+        content: Map.fetch!(state.blobs, content["digest"])
+      }
+    end)
+  end
 
   @doc "A tag's manifest as the registry serves it, `pinned`'s by default."
   def manifest_of(agent, tag, name \\ "pinned"),

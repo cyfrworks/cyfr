@@ -14,6 +14,7 @@ import (
 
 func init() {
 	listCmd.Flags().String("kind", "", "List one kind: r for reagents, t for tinctures")
+	listCmd.Flags().Bool("embeddable", false, "List only the reagents another reagent may embed as a library")
 	rootCmd.AddCommand(listCmd)
 }
 
@@ -24,13 +25,20 @@ var listCmd = &cobra.Command{
 	Long:    "List the reagents and tinctures installed here, with each one's reference, kind and description.\n\n" + ops.Glossary["reference"],
 	Example: `  cyfr list
   cyfr list --kind r
+  cyfr list --embeddable
   cyfr list --json`,
 	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		client := newClient()
 		toolArgs := ops.EntryListArgs{}
+		filtered := false
 		if kind, _ := cmd.Flags().GetString("kind"); kind != "" {
 			toolArgs.Kind = ops.Value(kind)
+			filtered = true
+		}
+		if embeddable, _ := cmd.Flags().GetBool("embeddable"); embeddable {
+			toolArgs.Embeddable = ops.Value(true)
+			filtered = true
 		}
 		result, err := client.CallTool(cmd.Context(), ops.Entry, toolArgs)
 		if err != nil {
@@ -43,6 +51,10 @@ var listCmd = &cobra.Command{
 
 		entries, ok := result["entries"].([]any)
 		if !ok || len(entries) == 0 {
+			if filtered {
+				fmt.Println("Nothing installed matches the filter.")
+				return nil
+			}
 			fmt.Println("Nothing is installed.")
 			fmt.Println("\nHint: use 'cyfr register' to index local entries or 'cyfr pull <ref>' to download from the registry.")
 			return nil

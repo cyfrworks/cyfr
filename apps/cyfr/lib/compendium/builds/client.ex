@@ -168,7 +168,7 @@ defmodule Compendium.Builds.Client do
 
     wire =
       request
-      |> Map.take([:athanor_id, :target_type, :resolve, :sources])
+      |> Map.take([:athanor_id, :target_type, :resolve, :sources, :libraries])
       |> Map.merge(%{language: BuilderProtocol.language_for(target_type), deadline: deadline})
 
     with {:ok, service} <- service(),

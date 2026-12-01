@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-Apache-2.0
+# SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 defmodule Sanctum.Consent.Loader do
   @moduledoc """
@@ -152,6 +152,46 @@ defmodule Sanctum.Consent.Loader do
   def damage_refusal({tag, _detail}, profile_id, _source_ref)
       when tag in @damage and is_binary(profile_id),
       do: {:head_corrupt, profile_id}
+
+  @typedoc """
+  Whose run needed the releases an integrity alarm names: a root, by the
+  profile whose static graph this loader verifies, or a run whose own row
+  admission checks outside that graph (`Opus.Admission`), a dynamic
+  child's above all, which has no profile: by its athanor and the
+  executions it is admitted under.
+  """
+  @type alarm_subject ::
+          %{profile_id: String.t()}
+          | %{
+              athanor_id: String.t(),
+              root_execution_id: String.t() | nil,
+              parent_execution_id: String.t() | nil
+            }
+
+  @doc """
+  Raises the activation integrity alarm for `nodes`, the references whose
+  release digest does not re-derive from their row's digest and manifest,
+  for `subject`: one error log line, and
+  `[:cyfr, :sanctum, :consent, :integrity_alarm]`, which the audit trail
+  records, measuring the nodes' `count`, with `nodes` and the subject's
+  fields as its metadata. The one alarm of a root's graph and a dynamic
+  child's row alike.
+  """
+  @spec integrity_alarm([String.t(), ...], alarm_subject()) :: :ok
+  def integrity_alarm([_ | _] = nodes, subject) when is_map(subject) do
+    named = Enum.map_join(subject, " ", fn {field, value} -> "#{field}=#{value}" end)
+
+    Logger.error(
+      "[Consent.Loader] activation integrity alarm — release digest does not " <>
+        "re-derive from its row: #{named} nodes=#{inspect(nodes)}"
+    )
+
+    :telemetry.execute(
+      [:cyfr, :sanctum, :consent, :integrity_alarm],
+      %{count: length(nodes)},
+      Map.put(subject, :nodes, nodes)
+    )
+  end
 
   @doc """
   Load the head consent of `profile` and build the root Authority.
@@ -802,17 +842,7 @@ defmodule Sanctum.Consent.Loader do
           end
 
         {:integrity_alarm, nodes} ->
-          Logger.error(
-            "[Consent.Loader] activation integrity alarm — release digest does not " <>
-              "re-derive from its row: profile=#{profile.id} nodes=#{inspect(nodes)}"
-          )
-
-          :telemetry.execute(
-            [:cyfr, :sanctum, :consent, :integrity_alarm],
-            %{count: length(nodes)},
-            %{profile_id: profile.id, nodes: nodes}
-          )
-
+          :ok = integrity_alarm(nodes, %{profile_id: profile.id})
           {:error, {:integrity_alarm, nodes}}
 
         {:setup_required, reason} ->

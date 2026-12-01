@@ -328,10 +328,14 @@ defmodule Opus.Admission do
   (`{:error, :not_standing}`); a version-less reference is resolved to
   the pinned one; the registry row must be a reagent's, its reference's
   letter `r` (a tincture is never run here, refused
-  `{:invalid_reference, sentence}` with no row); the node's consented
-  timeout must parse; the input's bytes (`Prima.Call.encode/1`) must fit
-  the node's `max_request_size`; the node's rate bucket (and, for a public
-  profile, the profile's and the caller's address buckets) must have room;
+  `{:invalid_reference, sentence}` with no row); the row's release
+  digest, a root's or a child's, must re-derive from its digest and
+  manifest, as each node of a root's static graph must when its consent
+  loads (refused `{:corrupt, {:entry_graph, ref}}` with no row, `ref` its
+  own reference); the node's consented timeout must parse; the input's
+  bytes (`Prima.Call.encode/1`) must fit the node's `max_request_size`;
+  the node's rate bucket (and, for a public profile, the profile's and
+  the caller's address buckets) must have room;
   the policy consultation is recorded; the bytes must match the registry
   digest and their attestation must satisfy `opts[:verify]` and the
   signed-pulls setting; the row is admitted with its barriers, the last
@@ -408,7 +412,8 @@ defmodule Opus.Admission do
          {:ok, grant} <- grant(ctx, opts),
          {:ok, pinned, resolution} <- resolve(ctx, reference),
          {:ok, entry_ref, entry} <- inspect_entry(ctx, pinned),
-         :ok <- reagent(entry_ref) do
+         :ok <- reagent(entry_ref),
+         :ok <- intact(ctx, entry_ref, entry, opts) do
       record = new_record(ctx, pinned, call, opts, entry, resolution)
 
       Prima.LoggerContext.set_execution_id(record.id)
@@ -492,6 +497,32 @@ defmodule Opus.Admission do
 
       {:error, reason} ->
         {:error, reason}
+    end
+  end
+
+  # The row a run is admitted from is the one its assignment is signed
+  # from, its count of libraries among it, so its release digest must
+  # re-derive from its digest and manifest (`Compendium.release_integrity/1`),
+  # the check the consent loader makes of each node of a root's static
+  # graph. A dynamic child lies outside that graph, so the row is checked
+  # here for every run, root and child alike; one that does not re-derive
+  # raises the root's integrity alarm (`Sanctum.Consent.Loader.integrity_alarm/2`),
+  # by the executions the run is admitted under, and is the run's damaged
+  # graph of reagents.
+  defp intact(ctx, entry_ref, entry, opts) do
+    case Compendium.release_integrity(activation_row(entry)) do
+      :ok ->
+        :ok
+
+      :mismatch ->
+        :ok =
+          Sanctum.Consent.Loader.integrity_alarm([entry_ref], %{
+            athanor_id: ctx.athanor_id,
+            root_execution_id: opts[:root_execution_id],
+            parent_execution_id: opts[:parent_execution_id]
+          })
+
+        {:error, {:corrupt, {:entry_graph, entry_ref}}}
     end
   end
 
@@ -1032,18 +1063,25 @@ defmodule Opus.Admission do
 
   # What the run's assignment is signed from. The declared needs and the
   # activation digest are the resolver's, from the manifest the host
-  # fetched, never the guest's.
+  # fetched, never the guest's. So is the count of libraries composed into
+  # the reagent: the pins of the row's manifest, which registration
+  # proved against this row's bytes before it wrote the row
+  # (`Prima.Manifest.Embeds.verify/2`), read from the same row as the
+  # digest the runner fetches by, whose release digest admission
+  # verified (`intact/2`). None is no member.
   defp assignment(run, input) do
+    reagent = %{
+      ref: run.entry_ref,
+      digest: run.entry["digest"],
+      declared_needs: declared_needs(run),
+      activation_digest: activation_digest(run)
+    }
+
     %{
       ctx: run.ctx,
       record: run.close.record,
       authority: run.opts[:authority],
-      reagent: %{
-        ref: run.entry_ref,
-        digest: run.entry["digest"],
-        declared_needs: declared_needs(run),
-        activation_digest: activation_digest(run)
-      },
+      reagent: with_libraries(reagent, libraries(run)),
       input: input,
       timeout_ms: run.timeout_ms,
       deadline: run.deadline,
@@ -1055,6 +1093,11 @@ defmodule Opus.Admission do
 
   defp activation_digest(run),
     do: run.opts[:activation_digest] || run.close.record.activation_digest
+
+  defp libraries(run), do: run |> manifest() |> Prima.Manifest.Embeds.from_manifest() |> length()
+
+  defp with_libraries(reagent, 0), do: reagent
+  defp with_libraries(reagent, count), do: Map.put(reagent, :libraries, count)
 
   # The needs a manifest declares name the reagent's own dependency roles
   # — the caller's vocabulary, never the callee's. Sorted for stability.

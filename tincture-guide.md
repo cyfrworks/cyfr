@@ -643,6 +643,6 @@ RECOMMENDED:
 - [ ] Every served file is a served type; no inline `<script>` of your own
 - [ ] `cyfr.ready()` is called from the tincture's script
 - [ ] A `package.json` ships with its `package-lock.json`, regenerated after every dependency change
-- [ ] Built tinctures: `vite.config.js` keeps `base: "./"`, and `cyfr build compile t:local.<name>:<version>` succeeds before registering
+- [ ] Built tinctures: `vite.config.js` keeps `base: "./"`, and `cyfr build compile t:local.<name>:<version>` succeeds: it registers the version before it answers, and a registration that refuses the version fails the build in the registration's own sentence, the built `dist/` kept
 - [ ] No secret, key or token in any file of the version
 - [ ] Public tinctures: the page works at its address with no session ([Private and Public](#private-and-public) says what makes one public)
