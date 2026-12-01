@@ -1957,7 +1957,7 @@ defmodule Compendium.Registry do
     Arca.Cache.delete_match(Arca.Cache.Keys.match_live_shape(Prima.Actor.in_athanor(athanor_id)))
 
     Logger.debug(
-      "[Compendium.Registry] Invalidated reagent execution caches for athanor #{athanor_id}"
+      "[Compendium.Registry] Invalidated entry execution caches for athanor #{athanor_id}"
     )
   end
 
