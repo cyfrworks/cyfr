@@ -753,12 +753,11 @@ defmodule Cyfr.Test.ScriptedBackends do
     %{st | sessions: sessions}
   end
 
-  # An owner whose lease ran out is lapsed, as Locus lapses one
-  # (`Locus.Backends.Owners`): its sessions end and it leaves the owners.
-  # Locus answers `lapsed` while a lapsed owner drains and `unknown_owner`
-  # once it is gone; a scripted session ends at once, so the drain does
-  # too, and only the message that finds the lease run out (Locus's own
-  # admission lapses an owner there) is told `lapsed`. Answers the owners
+  # An owner whose lease ran out is lapsed: its sessions end and it leaves
+  # the owners. A scripted session ends at once, so the drain does too, and
+  # only the message that finds the lease run out is told `lapsed`; the
+  # backends role keeps a lapsed owner routed and `lapsed` until something
+  # retires it (Prima.LocusBackends' text). Answers the owners
   # this call lapsed. Done before each message is answered, so a renewal
   # answers such an owner unknown and a release or a status names it no
   # more.

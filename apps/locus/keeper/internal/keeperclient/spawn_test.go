@@ -72,7 +72,7 @@ func attachedProgram(t *testing.T, c *Client, p *peer) (*Spawn, net.Conn) {
 // the drain's bound ago when stale, is told a new read just before its
 // spawn's end begins, and has the drain's bound to take it: a take that
 // leaves nothing owed stops the clock, and the next read handed starts it
-// anew (keeper.ex's Taken and hand_over).
+// anew.
 func drainClock(t *testing.T, begin func(t *testing.T, sp *Spawn, p *peer), stale bool) {
 	c, p, log := newPeer(t)
 	sp, relay := attachedSpawn(t, c, p)
@@ -300,7 +300,7 @@ func TestFromTheReleaseOnTheConnectionIsReadOnTheOwnersWordUntilTheRelayEnds(t *
 }
 
 // A release with a grace the keeper refuses is logged and sends nothing,
-// and leaves the spawn releasable (keeper.ex's release_spawn).
+// and leaves the spawn releasable.
 func TestAReleaseOfAGraceTheKeeperRefusesLeavesTheSpawnReleasable(t *testing.T) {
 	c, p, log := newPeer(t)
 	sp, _ := attachedSpawn(t, c, p)

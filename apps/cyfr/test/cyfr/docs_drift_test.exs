@@ -737,7 +737,7 @@ defmodule Cyfr.DocsDriftTest do
   # id, key and host URL interpolated from the project .env and its fixed
   # bind address and port, the builds and backends keys from .env's
   # CYFR_LOCUS_BUILDS_KEY and CYFR_LOCUS_BACKENDS_KEY, and each role's
-  # bounds. So a variable the locus release reads has one place an operator
+  # bounds. So a variable Locus reads has one place an operator
   # sets it, and the documentation is there alone:
   #
   #   * `.env.example`, for what compose interpolates from the project .env;

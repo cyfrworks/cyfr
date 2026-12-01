@@ -1178,7 +1178,7 @@ def vmm_killed(image):
         print(f"the sessions' last answers: {told}", flush=True)
         # The VMM's end is each session's `exited` with signal SIGKILL and, its group's counters showing no OOM kill,
         # memory null (serve's machineEnded and followGuest). The backends role takes it as an end by a signal
-        # (Locus.Backends.Backend's exit_end): a recv answers `running: false` with no `exit_code`, which only an
+        # (Prima.LocusBackends' text, "Session messages"): a recv answers `running: false` with no `exit_code`, which only an
         # exit of the process's own accord with a status carries, and no `ended_by`, which only a memory cause does.
         expect(all(not a["running"] and "exit_code" not in a and "ended_by" not in a for a in answers),
                "both sessions end with their VMM, each told it ended by a signal, with no exit status and no memory "
@@ -1187,8 +1187,8 @@ def vmm_killed(image):
                    "the VM to be released, its VMM and its group gone")
         program = c.program(owner)
         print(f"the program's status after the VMM's kill: {program}", flush=True)
-        # Each session's end counts as a crash of its key, whose error is the program's (Locus.Backends.Owners'
-        # crashed): the end by SIGKILL spelled as the role spells an exit with no status.
+        # Each session's end counts as a crash of its key, whose error is the program's (Prima.LocusBackends' text,
+        # "Crashes"): the end by SIGKILL spelled as the role spells an exit with no status.
         expect(program["error"] == "exited code=null signal=SIGKILL" and program["restarts"] == 2
                and program["sessions"] == 0 and program["status"] == "idle",
                "the program's status names the sessions' end by SIGKILL, counts both, and runs no session, no key "
@@ -1329,7 +1329,7 @@ def guard_lost_at_start(image):
         # the role's: 503 guard_unavailable where the session's widening of the VM's route or the start's last check
         # met the guard's loss (serve's joinMachine, startInMachine), 503 unavailable where the start's link to the
         # guest met the VM's end (serve's machineLink, guestLost), each the role's refusal by its code
-        # (Locus.Backends.Owners' spawn_refusal; the statuses of tests/fixtures/locus_backends.json).
+        # (the keeper_refusals and statuses of tests/fixtures/locus_backends.json).
         refusals = [(503, {"error": code, "version": VERSION}) for code in ("guard_unavailable", "unavailable")]
         expect((isinstance(result.get("error"), OSError) and not isinstance(result.get("error"), TimeoutError))
                or result.get("open") in refusals,

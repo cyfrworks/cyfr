@@ -333,7 +333,7 @@ func environment(environ []string, vars []Variable) (map[string]string, error) {
 		}
 	}
 	if len(refused) > 0 {
-		return nil, fmt.Errorf("the locus release must not see %s: the database, the keyring, the runtime's root and the control plane's builds and backends keys are CYFR's", strings.Join(refused, ", "))
+		return nil, fmt.Errorf("Locus must not see %s: the database, the keyring, the runtime's root and the control plane's builds and backends keys are CYFR's", strings.Join(refused, ", "))
 	}
 	var unknown []string
 	for _, name := range names {
@@ -347,7 +347,7 @@ func environment(environ []string, vars []Variable) (map[string]string, error) {
 		if len(unknown) == 1 {
 			verb = "is"
 		}
-		return nil, fmt.Errorf("%s %s not a variable the locus release reads: remove it, or use the name .env.locus.example gives", strings.Join(unknown, ", "), verb)
+		return nil, fmt.Errorf("%s %s not a variable Locus reads: remove it, or use the name .env.locus.example gives", strings.Join(unknown, ", "), verb)
 	}
 	return env, nil
 }
@@ -437,7 +437,7 @@ const (
 )
 
 // inspect is a refused value as Elixir's inspect/1 shows it, so a message
-// is Locus.Config's: a string whose first printableLimit characters are
+// is the settings vector's: a string whose first printableLimit characters are
 // printable (String.printable?/2) in double quotes, escaped as
 // Code.Identifier.escape/3 escapes it and ending in <> ... past the limit;
 // any other value its bytes in decimal, <<52, 49>>, ending in , ... past

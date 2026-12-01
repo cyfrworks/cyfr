@@ -91,7 +91,8 @@ defmodule Opus.Programs.Definition do
 
   def entry_names(_definition), do: []
 
-  # The command runs as `/bin/sh -c command` (Locus.Backends.Backend), so a
+  # The command runs as `/bin/sh -c command` (the backends role's
+  # `locusbackends.Spawn`), so a
   # vault-bound name the shell expands puts the disclosed value in a child's
   # argv, which every process of the program's own session can read. The forms
   # that compute a value at run time can expand any name. A

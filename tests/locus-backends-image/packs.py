@@ -220,7 +220,7 @@ def main():
                "another person's hold of the same digest finds nothing of theirs", held)
         status, answer = c.open(OTHER, "probe", key="a", home_id=OTHER_HOME, lifetime=lifetime, packs=digest)
         # The keeper refuses the spawn binding packs the person never put; the role answers a spawn refusal it does
-        # not name unavailable (Locus.Backends.Owners' spawn_refusal), as the image run reads it.
+        # not name unavailable (the keeper_refusals section of tests/fixtures/locus_backends.json).
         expect((status, answer) == refusal("unavailable"),
                "another person's open naming a generation they never put is refused unavailable", answer)
         theirs = c.mcp(OTHER, "probe", key="b", home_id=OTHER_HOME)

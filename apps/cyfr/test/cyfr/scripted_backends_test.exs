@@ -3,10 +3,12 @@
 
 defmodule Cyfr.Test.ScriptedBackendsTest do
   @moduledoc """
-  The scripted backends service lapses an owner as Locus does
-  (`Locus.Backends.Owners`): once the lease its sync set has run out, the
-  session message that finds it is refused `lapsed` and every later one
-  `unknown_owner`, since a scripted owner drains at once; a renewal
+  The scripted backends service lapses an owner at its lease's end: once
+  the lease its sync set has run out, the session message that finds it is
+  refused `lapsed` and every later one `unknown_owner`, since a scripted
+  owner drains at once and leaves the owners (the backends role keeps a
+  lapsed owner routed, `lapsed`, until a sync, a release, a reconcile or a
+  removal retires it: Prima.LocusBackends' text); a renewal
   answers it unknown and a release and a status name it no more, until a
   sync admits it again. A close asks for no owner: it ends only the
   lifetime it names, at the version that signed it. A client that went on using

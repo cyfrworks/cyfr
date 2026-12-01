@@ -170,7 +170,7 @@ def main():
         run("docker", "restart", stack.container)
         base = stack.published()
         status, answer, new_boot, _ = c.resend(captured, base)
-        # Each boot in the shape the role mints it (Locus.Backends.Owners' mint_boot): an empty header is no boot.
+        # Each boot in the shape the role mints it: an empty header is no boot.
         boots = [imagesuite.required(boot, r"bb_[0-9a-f]{32}", f"the {which} boot header").group(0)
                  for which, boot in (("captured", old_boot), ("restarted role's", new_boot))]
         expect((status, answer) == refusal("stale_boot") and boots[0] != boots[1],

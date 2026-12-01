@@ -29,7 +29,7 @@ CYFR is a home for a person's work with AI and a place to talk with other people
 
 ```
 L4  Trust island    Locus (the WASM runtime, builds, programs), under its keeper cyfr-locus
-                    its Elixir depends on Prima only, its Go and Rust on Prima's vector files;
+                    its Go and Rust depend on Prima's vector files alone;
                     reaches L1/L2 over signed, versioned protocols
 
 L3  Surfaces        Emissary (external protocols)   Prism (the screen)   Codex (CLI, the CYFR app)
@@ -53,7 +53,7 @@ The order describes dependencies, not a request's path. Codex shares no code wit
 ### Prima: shared contracts
 
 - The actor, authority data, operation declarations, refusals and the provider, host and worker behaviours.
-- The wire shapes and signing domains more than one part implements, such as the HostAPI, the WorkerAPI and the keeper's protocol.
+- The wire shapes and signing domains more than one part implements, such as the HostAPI and the WorkerAPI; the keeper's protocol is the keeper's own.
 - The pure network policy and the Locus role table (`Prima.LocusRoles`).
 - No persistence, no product policy and no process: its two process modules run under the applications that start them.
 
@@ -130,7 +130,7 @@ The order describes dependencies, not a request's path. Codex shares no code wit
 
 ### Apps and releases
 
-Two releases: `cyfr` (`prima`, `arca`, `sanctum`, `cyfr`) and `locus` (`prima`, `locus`). Sanctum is an app apart because its licence boundary is an application directory; `cyfr` hosts Host, the domains and the surfaces under Boundary declarations. The keeper, whose binary also runs the runtime and builds roles, its drivers and `codex` are Go modules, the CYFR app wrapping `codex`'s binary; the runner, `cyfr-runner`, is a Rust crate.
+One release, `cyfr` (`prima`, `arca`, `sanctum`, `cyfr`). Sanctum is an app apart because its licence boundary is an application directory; `cyfr` hosts Host, the domains and the surfaces under Boundary declarations. The keeper, whose binary also runs every Locus role, its drivers and `codex` are Go modules, the CYFR app wrapping `codex`'s binary; the runner, `cyfr-runner`, is a Rust crate.
 
 ## 4. How modules talk
 
