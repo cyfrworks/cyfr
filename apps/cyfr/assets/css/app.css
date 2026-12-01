@@ -135,7 +135,7 @@
 }
 
 /* The consent sheet (PrismWeb.ConsentSheetComponent): grant, the connection
- * picker, the delta — one walk, rendered from Components and Agents. */
+ * picker, the delta — one walk, rendered from the Compendium and Agents. */
 .consent-sheet { color: rgb(229 231 235); font-size: 0.875rem; }
 .consent-sheet h2 { font-size: 1rem; font-weight: 600; color: #fff; }
 .consent-sheet h3 {

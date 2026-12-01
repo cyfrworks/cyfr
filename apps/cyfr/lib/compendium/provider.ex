@@ -153,8 +153,8 @@ defmodule Compendium.Provider do
 
   defp read_entry_metadata(ctx, reference) do
     case Compendium.Entry.resolve_entry(ctx, reference) do
-      {:ok, component, _ref} ->
-        case Jason.encode(component) do
+      {:ok, entry, _ref} ->
+        case Jason.encode(entry) do
           {:ok, json} -> {:ok, %{content: json, mimeType: Prima.MediaType.json()}}
           {:error, _} -> {:error, "Failed to encode the entry as JSON"}
         end
@@ -172,7 +172,7 @@ defmodule Compendium.Provider do
         # ingress refuses with a type, never a raise) before the resolved
         # ref builds the real segments.
         with {:ok, asset_segments} <- validate_asset_path(path),
-             {:ok, _component, ref} <- Compendium.Entry.resolve_entry(ctx, reference) do
+             {:ok, _entry, ref} <- Compendium.Entry.resolve_entry(ctx, reference) do
           asset_path =
             Compendium.EntryPath.version_dir(
               ref.kind,

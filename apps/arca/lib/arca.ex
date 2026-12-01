@@ -146,7 +146,7 @@ defmodule Arca do
       CanvasPrefs,
       CanvasVersions,
       CipherRotation,
-      ReagentStorage,
+      EntryStorage,
       ConsumerReceipts,
       ConsentProofStorage,
       ConsentStorage,

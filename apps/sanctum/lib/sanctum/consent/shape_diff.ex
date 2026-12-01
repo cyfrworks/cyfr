@@ -108,8 +108,8 @@ defmodule Sanctum.Consent.ShapeDiff do
   def compute(ctx, source_ref, resolved_policy, asked) do
     with {:ok, blob} <- Blob.parse(resolved_policy),
          {:ok, edge} <- Blob.ingress(blob, source_ref),
-         {:ok, component} <- Sanctum.Consent.Plan.fetch_entry(ctx, source_ref),
-         {:ok, manifest} <- manifest(component, source_ref),
+         {:ok, entry} <- Sanctum.Consent.Plan.fetch_entry(ctx, source_ref),
+         {:ok, manifest} <- manifest(entry, source_ref),
          {:ok, live} <- live_caps(source_ref, manifest) do
       own =
         Enum.map(

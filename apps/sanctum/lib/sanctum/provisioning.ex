@@ -863,7 +863,7 @@ defmodule Sanctum.Provisioning do
 
       {:unminted, unminted} ->
         if Enum.any?(unminted, fn {skipped_ref, _reason} ->
-             same_component?(skipped_ref, entry_ref)
+             same_entry?(skipped_ref, entry_ref)
            end),
            do: {:error, {:consent_not_minted, entry_ref}},
            else: :ok
@@ -883,7 +883,7 @@ defmodule Sanctum.Provisioning do
     end
   end
 
-  defp same_component?(a, b) do
+  defp same_entry?(a, b) do
     with {:ok, a_name} <- Prima.EntryRef.to_name_ref(a),
          {:ok, b_name} <- Prima.EntryRef.to_name_ref(b) do
       a_name == b_name

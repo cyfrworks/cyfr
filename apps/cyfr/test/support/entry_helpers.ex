@@ -38,6 +38,6 @@ defmodule Sanctum.Test.EntryHelpers do
       updated_at: now
     }
 
-    Arca.ReagentStorage.put_entry(Sanctum.Context.actor(ctx), attrs)
+    Arca.EntryStorage.put_entry(Sanctum.Context.actor(ctx), attrs)
   end
 end

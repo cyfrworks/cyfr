@@ -337,7 +337,7 @@ defmodule Arca.SecurityTransitionsRestoreTest do
       athanor_id: athanor_id,
       profile_id: profile_id,
       revision: 1,
-      scope: "component",
+      scope: "entry",
       shape_digest: "sha256:shape",
       commit_digest: "sha256:commit-#{uniq()}",
       resolved_policy: "{}",

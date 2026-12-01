@@ -3,11 +3,11 @@
 
 defmodule PrismWeb.GrantsComponent do
   @moduledoc """
-  A component's grants, each with Revoke: the one list Components' expanded
-  row and the component's own page both draw.
+  An entry's grants, each with Revoke: the one list the Compendium's expanded
+  row and the entry's own page both draw.
 
-  The grants are the component's profiles in the person's athanor that are
-  not revoked, read through `profile.list` with the component's name-level
+  The grants are the entry's profiles in the person's athanor that are
+  not revoked, read through `profile.list` with the entry's name-level
   reference, and a press of Revoke calls `profile.revoke` with that
   profile's id. Both go through the gate as the person (`PrismWeb.Ops`), so
   the operations' own rules decide: a surface that cannot consent is
@@ -29,7 +29,7 @@ defmodule PrismWeb.GrantsComponent do
   end
 
   # The list is read when the component first mounts and whenever the
-  # parent hands it another component, on a current context
+  # parent hands it another entry, on a current context
   # (`CyfrWeb.ContextGuard.guard/2`), as every read and revoke here is.
   @impl true
   def update(assigns, socket) do

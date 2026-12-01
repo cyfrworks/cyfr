@@ -28,7 +28,7 @@ import (
 
 // A run on the checkout's runner, through its handle and relay: the runner
 // is placed warm, attaches, is assigned run for the athanor, attaches to
-// CYFR, fetches its component and completes clean through its relay, and
+// CYFR, fetches its reagent and completes clean through its relay, and
 // its place is made warm again, still the athanor's, before its owner hears
 // the completion. A release ends it: its channel's close, its exit and its
 // release, each told once, in that order.
@@ -37,7 +37,7 @@ func TestARunOnTheRealRunnerCompletesThroughItsHandleAndRelay(t *testing.T) {
 	h := r.start()
 	r.until(h, RunnerPlaced)
 	r.until(h, RunnerReady)
-	a := r.attempt(component(t, "echo.wasm"), func(o *runtimetest.AttemptOptions) {
+	a := r.attempt(reagent(t, "echo.wasm"), func(o *runtimetest.AttemptOptions) {
 		o.Input = []byte(`{"function":"compute","args":{"input":"hello"}}`)
 	})
 	if err := h.Assign(r.work(a)); err != nil {
@@ -80,7 +80,7 @@ func TestARunOnTheRealRunnerCompletesThroughItsHandleAndRelay(t *testing.T) {
 func TestAKeptRunnerRunsItsAthanorsNextSubtree(t *testing.T) {
 	r := newRig(t)
 	h := r.start()
-	echo := component(t, "echo.wasm")
+	echo := reagent(t, "echo.wasm")
 	for i := range 2 {
 		a := r.attempt(echo)
 		if err := h.Assign(r.work(a)); err != nil {
@@ -100,7 +100,7 @@ func TestAKeptRunnerRunsItsAthanorsNextSubtree(t *testing.T) {
 func TestARunnersDeathIsToldOnceAfterItsLastFrames(t *testing.T) {
 	r := newRig(t)
 	h := r.start()
-	a := r.attempt(component(t, "spin.wasm"))
+	a := r.attempt(reagent(t, "spin.wasm"))
 	if err := h.Assign(r.work(a)); err != nil {
 		t.Fatal(err)
 	}
@@ -126,7 +126,7 @@ func TestTheWatchReleasesARunnerThatHoldsItsSubtreePastItsDeadline(t *testing.T)
 	t.Cleanup(func() { close(held) })
 	r.host.Answer("complete", runtimetest.Hold(held, runtimetest.Ok(true)))
 	h := r.start(func(o *HandleOptions) { o.WatchdogGrace = 500 * time.Millisecond })
-	a := r.attempt(component(t, "echo.wasm"), func(o *runtimetest.AttemptOptions) { o.Timeout = time.Second })
+	a := r.attempt(reagent(t, "echo.wasm"), func(o *runtimetest.AttemptOptions) { o.Timeout = time.Second })
 	if err := h.Assign(r.work(a)); err != nil {
 		t.Fatal(err)
 	}
@@ -147,7 +147,7 @@ func TestTheWatchReleasesARunnerThatHoldsItsSubtreePastItsDeadline(t *testing.T)
 func TestTheWatchLeavesARunnerWhoseHoldEndedAlone(t *testing.T) {
 	r := newRig(t)
 	h := r.start(func(o *HandleOptions) { o.WatchdogGrace = 200 * time.Millisecond })
-	a := r.attempt(component(t, "echo.wasm"), func(o *runtimetest.AttemptOptions) { o.Timeout = 2 * time.Second })
+	a := r.attempt(reagent(t, "echo.wasm"), func(o *runtimetest.AttemptOptions) { o.Timeout = 2 * time.Second })
 	if err := h.Assign(r.work(a)); err != nil {
 		t.Fatal(err)
 	}
@@ -178,7 +178,7 @@ func TestAControlWriteThatFailsBesideALiveRunnerFailsItOnce(t *testing.T) {
 	r := newRig(t)
 	h := r.start(fakeRunner("exec sleep 60"))
 	r.until(h, RunnerReady)
-	a := r.attempt(component(t, "echo.wasm"), func(o *runtimetest.AttemptOptions) {
+	a := r.attempt(reagent(t, "echo.wasm"), func(o *runtimetest.AttemptOptions) {
 		o.Input = []byte(`{"function":"compute","args":{"input":"` + strings.Repeat("a", 8<<20) + `"}}`)
 	})
 	w := r.work(a)
@@ -202,7 +202,7 @@ func TestARelayTheRunnerClosesEndsQuietly(t *testing.T) {
 	r := newRig(t)
 	h := r.start(fakeRunner("exec 4>&-; exec sleep 60"))
 	r.until(h, RunnerReady)
-	err := waitAssign(t, h, r.work(r.attempt(component(t, "echo.wasm"))), "relay closed")
+	err := waitAssign(t, h, r.work(r.attempt(reagent(t, "echo.wasm"))), "relay closed")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -314,7 +314,7 @@ func TestAPlaceTheKeeperRefusesLeavesNothing(t *testing.T) {
 	if refused := r.until(h, RunnerRefused); refused.ReleaseFollows {
 		t.Fatal("a refused place said a release follows")
 	}
-	err := h.Assign(r.work(r.attempt(component(t, "echo.wasm"))))
+	err := h.Assign(r.work(r.attempt(reagent(t, "echo.wasm"))))
 	var unsent *Unsent
 	if !errors.As(err, &unsent) || unsent.Reason != "refused: no_memory" {
 		t.Fatalf("the assign answered %v", err)
@@ -332,13 +332,13 @@ func TestAnAssignTheKeeperDoesNotApplyInTimeIsUnsent(t *testing.T) {
 	r.until(h, RunnerReady)
 	r.keeper.holdAssigns = true
 	started := time.Now()
-	err := h.Assign(r.work(r.attempt(component(t, "echo.wasm"))))
+	err := h.Assign(r.work(r.attempt(reagent(t, "echo.wasm"))))
 	var unsent *Unsent
 	if !errors.As(err, &unsent) || unsent.Reason != "assign: timeout" || time.Since(started) > assignWait+2*time.Second {
 		t.Fatalf("an unanswered assign answered %v after %v", err, time.Since(started))
 	}
 	r.keeper.holdAssigns, r.keeper.lateAssigns = false, 300*time.Millisecond
-	w := r.work(r.attempt(component(t, "echo.wasm")))
+	w := r.work(r.attempt(reagent(t, "echo.wasm")))
 	w.Deadline = time.Now().Add(100 * time.Millisecond)
 	if err := h.Assign(w); !errors.As(err, &unsent) || unsent.Reason != "past_deadline" {
 		t.Fatalf("an assign applied past its deadline answered %v", err)
@@ -363,7 +363,7 @@ func eventLine(t *testing.T, e runnerwire.Event) string {
 // first logged as it is dropped.
 func TestARunnersEventsAreForwardedForItsSubtreeWithinItsBudget(t *testing.T) {
 	r := newRig(t)
-	a := r.attempt(component(t, "echo.wasm"))
+	a := r.attempt(reagent(t, "echo.wasm"))
 	mine := runnerwire.Event{Name: "engine.authority_entered", Metadata: map[string]any{
 		"execution_id": a.Assignment.ExecutionID, "reference": "r:local.x:0.1.0"}}
 	other := runnerwire.Event{Name: "engine.authority_entered", Metadata: map[string]any{
@@ -416,7 +416,7 @@ func TestNoKeyTokenOrInputReachesALogOrAnError(t *testing.T) {
 	r := newRig(t)
 	h := r.start()
 	secret := "input-" + strconv.FormatInt(time.Now().UnixNano(), 36)
-	a := r.attempt(component(t, "echo.wasm"), func(o *runtimetest.AttemptOptions) {
+	a := r.attempt(reagent(t, "echo.wasm"), func(o *runtimetest.AttemptOptions) {
 		o.Input = []byte(`{"function":"compute","args":{"input":"` + secret + `"}}`)
 	})
 	w := r.work(a)
@@ -539,7 +539,7 @@ func TestAHandleThatDiesHoldingAnAssignAnswersItFailedNeverUnsent(t *testing.T) 
 		wrote := &atomic.Bool{}
 		h := r.start(func(o *HandleOptions) { o.Keeper = panickingWrites{scriptedKeeper: r.keeper, wrote: wrote} })
 		r.until(h, RunnerReady)
-		err := h.Assign(r.work(r.attempt(component(t, "echo.wasm"))))
+		err := h.Assign(r.work(r.attempt(reagent(t, "echo.wasm"))))
 		if !wrote.Load() || !errors.Is(err, ErrHandleFailed) {
 			t.Fatalf("an assign written whole before its handle died answered %v", err)
 		}
@@ -557,7 +557,7 @@ func TestAHandleThatDiesHoldingAnAssignAnswersItFailedNeverUnsent(t *testing.T) 
 			}
 		})
 		r.until(h, RunnerReady)
-		a := r.attempt(component(t, "echo.wasm"), func(o *runtimetest.AttemptOptions) {
+		a := r.attempt(reagent(t, "echo.wasm"), func(o *runtimetest.AttemptOptions) {
 			o.Input = []byte(`{"function":"compute","args":{"input":"` + strings.Repeat("a", 8<<20) + `"}}`)
 		})
 		if err := h.Assign(r.work(a)); !errors.Is(err, ErrHandleFailed) {
@@ -595,7 +595,7 @@ func TestAWorkNoLineCarriesLeavesThePlaceAsItWas(t *testing.T) {
 	r := newRig(t)
 	h := r.start()
 	r.until(h, RunnerReady)
-	big := r.attempt(component(t, "echo.wasm"), func(o *runtimetest.AttemptOptions) {
+	big := r.attempt(reagent(t, "echo.wasm"), func(o *runtimetest.AttemptOptions) {
 		o.Input = []byte(`{"function":"compute","args":{"input":"` + strings.Repeat("a", runnerwire.MaxInputBytes) + `"}}`)
 	})
 	var unsent *Unsent
@@ -605,7 +605,7 @@ func TestAWorkNoLineCarriesLeavesThePlaceAsItWas(t *testing.T) {
 	if kinds := r.keeper.placeKinds(); len(kinds) != 0 {
 		t.Fatalf("the place was assigned %v for a work no line carries", kinds)
 	}
-	if err := h.Assign(r.work(r.attempt(component(t, "echo.wasm")))); err != nil {
+	if err := h.Assign(r.work(r.attempt(reagent(t, "echo.wasm")))); err != nil {
 		t.Fatal(err)
 	}
 	if !isClean(r.until(h, RunnerMessage).Message) {
@@ -677,7 +677,7 @@ func TestTheWatchEndsAtTheRunnersEndHoweverItCame(t *testing.T) {
 			r := newRig(t)
 			h := r.start(fakeRunner(c.script), func(o *HandleOptions) { o.WatchdogGrace = 200 * time.Millisecond })
 			r.until(h, RunnerReady)
-			a := r.attempt(component(t, "echo.wasm"), func(o *runtimetest.AttemptOptions) { o.Timeout = time.Second })
+			a := r.attempt(reagent(t, "echo.wasm"), func(o *runtimetest.AttemptOptions) { o.Timeout = time.Second })
 			if err := h.Assign(r.work(a)); err != nil {
 				t.Fatal(err)
 			}
@@ -697,7 +697,7 @@ func TestAnAssignsWaitForTheKeeperEndsByItsDeadline(t *testing.T) {
 	h := r.start()
 	r.until(h, RunnerReady)
 	r.keeper.holdAssigns = true
-	w := r.work(r.attempt(component(t, "echo.wasm")))
+	w := r.work(r.attempt(reagent(t, "echo.wasm")))
 	w.Deadline = time.Now().Add(300 * time.Millisecond)
 	var unsent *Unsent
 	if err := h.Assign(w); !errors.As(err, &unsent) || unsent.Reason != "assign: timeout" {

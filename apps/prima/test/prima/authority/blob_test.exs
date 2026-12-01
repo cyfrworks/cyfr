@@ -144,7 +144,7 @@ defmodule Prima.Authority.BlobTest do
       assert dest.tools == []
     end
 
-    test "a projection's field map, keyed by the component's names, round-trips" do
+    test "a projection's field map, keyed by the reagent's names, round-trips" do
       blob = parse!(golden())
       {:ok, source} = Blob.lookup_edge(blob, @caller, @callee, "source")
 
@@ -668,7 +668,7 @@ defmodule Prima.Authority.BlobTest do
                inspect(projection)
       end
 
-      # Two of the component's names may read one entry field.
+      # Two of the reagent's names may read one entry field.
       assert {:ok, _blob} =
                Blob.parse(
                  with_vault(

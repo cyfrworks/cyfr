@@ -188,7 +188,7 @@ defmodule Cyfr.Test.ScriptedWorker do
   any reference: what a test hands an attempt as its `:worker`.
   """
   @spec endpoint() :: Prima.WorkerAPI.endpoint()
-  def endpoint, do: %{id: @service, url: url(), components: nil}
+  def endpoint, do: %{id: @service, url: url(), reagents: nil}
 
   @doc """
   The `config :cyfr, :locus_runtime_workers` list that routes the scripted `refs` (any
@@ -201,7 +201,7 @@ defmodule Cyfr.Test.ScriptedWorker do
 
   defp entries(names, configured, url) do
     others = Enum.reject(configured || [], &(is_map(&1) and &1[:id] == @service))
-    [%{id: @service, url: url, components: names} | others]
+    [%{id: @service, url: url, reagents: names} | others]
   end
 
   defp names(refs) do

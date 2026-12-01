@@ -189,7 +189,7 @@ defmodule Arca.StorageTest do
   end
 
   describe "authorize_path/2" do
-    test "an athanor's component tree is its own — the path is tenant-relative" do
+    test "an athanor's entry tree is its own — the path is tenant-relative" do
       actor = %Prima.Actor{user_id: "u", athanor_id: "ath_a", authenticated: true}
 
       assert :ok = Storage.authorize_path(actor, ["entries", "local", "r"])

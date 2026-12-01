@@ -3,7 +3,7 @@
 
 defmodule Compendium.Source do
   @moduledoc """
-  The ingress-channel vocabulary of the components table's `source`
+  The ingress-channel vocabulary of the entries table's `source`
   column — how a row's bytes arrived, never whose they are (that is
   derived from the tree; see `Compendium.Provenance`):
 
@@ -13,10 +13,10 @@ defmodule Compendium.Source do
 
   `remote?/1` is the one predicate provenance derives `:remote` from;
   `values/0` is the closed roster the row store enforces
-  (`Arca.ReagentStorage` refuses to write anything outside it).
+  (`Arca.EntryStorage` refuses to write anything outside it).
 
   The roster itself is `Prima.EntrySource`, where the row store reads
-  it too; this module is the component domain's spelling of it and the
+  it too; this module is the entry domain's spelling of it and the
   home of the provenance predicate.
   """
 

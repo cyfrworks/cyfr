@@ -153,7 +153,7 @@ defmodule PrismWeb.SystemLayerShareTest do
       assert values == [{["person_daily"], ["5"]}, {["total_daily"], [""]}]
     end
 
-    test "asks for no value and offers no component policy" do
+    test "asks for no value and offers no reagent policy" do
       html = sheet(true)
       refute html =~ ~s(type="password")
       refute html =~ ~s(name="fields")

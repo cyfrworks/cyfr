@@ -3,7 +3,7 @@
 
 defmodule Arca.Schemas.Entry do
   @moduledoc """
-  Ecto schema for the `entries` table (backs `Arca.ReagentStorage`):
+  Ecto schema for the `entries` table (backs `Arca.EntryStorage`):
   one entry of the Compendium, keyed by its publisher, kind, name and
   version. `kind` is the kind's letter (`Prima.EntryRef.kinds/0`).
   `functions` and `imports` are a reagent's JSON functions document

@@ -193,6 +193,6 @@ defmodule Prima.Test.AuthorityFixtures do
     end
   end
 
-  @doc "The formula's declared needs in the fixture manifest."
+  @doc "The caller's declared needs in the fixture manifest."
   def caller_needs, do: ["source", "dest"]
 end

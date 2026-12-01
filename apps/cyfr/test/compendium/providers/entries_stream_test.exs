@@ -22,7 +22,7 @@ defmodule Compendium.Providers.EntriesStreamTest do
     Cyfr.Test.Sandbox.setup!(tags)
 
     test_dir =
-      Path.join(System.tmp_dir!(), "cyfr_components_stream_#{System.unique_integer([:positive])}")
+      Path.join(System.tmp_dir!(), "cyfr_entries_stream_#{System.unique_integer([:positive])}")
 
     File.mkdir_p!(test_dir)
     on_exit(fn -> File.rm_rf!(test_dir) end)
@@ -153,7 +153,7 @@ defmodule Compendium.Providers.EntriesStreamTest do
   end
 
   test "a bare change asks the reader to read again, and still fits the shape" do
-    actor = Prima.Actor.in_athanor("ath_components_stream")
+    actor = Prima.Actor.in_athanor("ath_entries_stream")
     data = read_as(Entries.new(actor, :changed))
     assert data["kind"] == "changed"
     assert is_integer(data["revision"]) and is_binary(data["at"])
@@ -170,7 +170,7 @@ defmodule Compendium.Providers.EntriesStreamTest do
       projection: stream.projection,
       subject: nil,
       deadline: DateTime.utc_now(),
-      grant_id: "sgr_components"
+      grant_id: "sgr_entries"
     }
 
     payload = if is_struct(payload), do: Map.from_struct(payload), else: payload

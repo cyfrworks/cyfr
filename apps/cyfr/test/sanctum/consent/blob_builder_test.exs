@@ -68,7 +68,7 @@ defmodule Sanctum.Consent.BlobBuilderTest do
   defp publish!(ctx, name, manifest) do
     manifest = Map.merge(manifest, %{"name" => name, "version" => "1.0.0"})
 
-    {:ok, component} =
+    {:ok, entry} =
       Compendium.Registry.publish_bytes(
         ctx,
         @wasm,
@@ -80,7 +80,7 @@ defmodule Sanctum.Consent.BlobBuilderTest do
         unit_files: Cyfr.Test.Guests.unit_files(:reagent)
       )
 
-    component
+    entry
   end
 
   defp preview(ctx, subset, ref \\ @ref), do: Commit.preview(ctx, %{ref: ref, subset: subset})
@@ -413,7 +413,7 @@ defmodule Sanctum.Consent.BlobBuilderTest do
       {:ok, [owner]} = Arca.ConsentStorage.profiles(Sanctum.Context.actor(ctx), @ref)
       {:ok, staged} = Commit.stage_publish(ctx, %{profile_id: owner.id})
 
-      # The owner's grant, not the component's ask, is what a public twin
+      # The owner's grant, not the reagent's ask, is what a public twin
       # may narrow.
       wider = %{@ref => %{"egress" => %{"domains" => ["api.b.two.example"]}}}
 

@@ -540,20 +540,20 @@ defmodule Sanctum.Consent.Commit do
   # tincture's is asked through the entry-facts port: only a
   # declaration today's rules read as an app is published, and one they
   # refuse is held as a desktop.
-  defp check_publishable(ctx, :public, component, source_ref) do
-    tincture? = Map.get(component, :kind) == "t"
+  defp check_publishable(ctx, :public, entry, source_ref) do
+    tincture? = Map.get(entry, :kind) == "t"
 
-    with :ok <- check_declaration_parses(component, source_ref, tincture?) do
-      if tincture?, do: check_public_kind(ctx, component), else: :ok
+    with :ok <- check_declaration_parses(entry, source_ref, tincture?) do
+      if tincture?, do: check_public_kind(ctx, entry), else: :ok
     end
   end
 
-  defp check_publishable(_ctx, _kind, _component, _source_ref), do: :ok
+  defp check_publishable(_ctx, _kind, _entry, _source_ref), do: :ok
 
   # A tincture whose row stores no manifest is as damaged as one whose
   # manifest does not decode: neither holds a declaration to publish.
-  defp check_declaration_parses(component, source_ref, tincture?) do
-    stored = Map.get(component, :manifest)
+  defp check_declaration_parses(entry, source_ref, tincture?) do
+    stored = Map.get(entry, :manifest)
 
     if tincture? and is_nil(stored),
       do: {:error, {:corrupt, {:manifest, source_ref}}},
@@ -573,8 +573,8 @@ defmodule Sanctum.Consent.Commit do
 
   # An outage is the Compendium unavailable, as the closure's reads are;
   # every other answer but an app refuses.
-  defp check_public_kind(ctx, component) do
-    case Entries.tincture_kind(ctx, component) do
+  defp check_public_kind(ctx, entry) do
+    case Entries.tincture_kind(ctx, entry) do
       {:ok, :desktop} ->
         {:error, {:invalid_argument, @canvas_not_public}}
 
@@ -598,16 +598,16 @@ defmodule Sanctum.Consent.Commit do
     with :ok <- RootSelect.check_label(label),
          {:ok, subset} <- decided_subset(decisions),
          {:ok, source_ref, version} <- Plan.planned_source(Map.get(decisions, :ref, "")),
-         {:ok, component} <- Plan.fetch_entry(ctx, source_ref, version),
-         :ok <- check_publishable(ctx, kind, component, source_ref),
-         {:ok, activation} <- resolve_activation(ctx, component),
-         {:ok, closure_rows} <- resolve_closure_rows(ctx, component, activation),
+         {:ok, source_entry} <- Plan.fetch_entry(ctx, source_ref, version),
+         :ok <- check_publishable(ctx, kind, source_entry, source_ref),
+         {:ok, activation} <- resolve_activation(ctx, source_entry),
+         {:ok, closure_rows} <- resolve_closure_rows(ctx, source_entry, activation),
          :ok <- check_published_nodes(published, closure_rows, source_ref),
          {:ok, shape_input} <- ShapeDerivation.shape_input(ctx, source_ref, version || :latest),
-         {:ok, shape_digest} <- shape_for_scope(shape_input, scope, component),
+         {:ok, shape_digest} <- shape_for_scope(shape_input, scope, source_entry),
          {:ok, profile_id, expected_revision} <-
            Plan.locate_profile(ctx, source_ref, label, kind),
-         {:ok, declared} <- declared_needs(component, source_ref),
+         {:ok, declared} <- declared_needs(source_entry, source_ref),
          place = %{
            source_ref: source_ref,
            graph: activation.graph,
@@ -618,7 +618,7 @@ defmodule Sanctum.Consent.Commit do
          {:ok, bindings, entries} <- prepared_bindings(ctx, decisions, published, declared, place),
          {:ok, selections, lent} <-
            prepared_selections(ctx, decisions, published, place, provided),
-         {:ok, requested} <- tool_server_decisions(decisions, source_ref, component),
+         {:ok, requested} <- tool_server_decisions(decisions, source_ref, source_entry),
          {:ok, tool_servers} <- resolve_tool_servers(ctx, requested),
          # Build the blob before digest validation; preview renders these same bytes.
          blob_inputs = %{
@@ -657,7 +657,7 @@ defmodule Sanctum.Consent.Commit do
       {:ok,
        %{
          source_ref: source_ref,
-         component: component,
+         entry: source_entry,
          activation: activation,
          closure_rows: closure_rows,
          scope: scope,
@@ -746,10 +746,10 @@ defmodule Sanctum.Consent.Commit do
   # (`resolve_tool_servers/2`), which its digest leaves out: a turn's start
   # holds Aqua's grant to its list narrowed the same way as the server
   # exposes it then (`Aqua.Loop`), so an exposure that moved asks again.
-  defp tool_server_decisions(decisions, source_ref, component) do
+  defp tool_server_decisions(decisions, source_ref, entry) do
     chosen = Map.get(decisions, :tool_servers) || []
 
-    with {:ok, manifest} <- manifest(component, source_ref) do
+    with {:ok, manifest} <- manifest(entry, source_ref) do
       case {Plan.declared_tool_servers(source_ref, manifest), chosen} do
         {nil, chosen} ->
           {:ok, chosen}
@@ -1332,8 +1332,8 @@ defmodule Sanctum.Consent.Commit do
     end
   end
 
-  defp resolve_closure_rows(ctx, component, activation) do
-    case Plan.closure_rows(ctx, component, activation.graph) do
+  defp resolve_closure_rows(ctx, entry, activation) do
+    case Plan.closure_rows(ctx, entry, activation.graph) do
       {:ok, rows} -> {:ok, rows}
       {:error, reason} -> {:error, closure_refusal(reason)}
     end
@@ -1415,8 +1415,8 @@ defmodule Sanctum.Consent.Commit do
 
   defp lent_projection(_unprojected, dep, label), do: {:error, {:selection_unbound, dep, label}}
 
-  defp declared_needs(component, source_ref) do
-    with {:ok, manifest} <- manifest(component, source_ref),
+  defp declared_needs(entry, source_ref) do
+    with {:ok, manifest} <- manifest(entry, source_ref),
          do: {:ok, Prima.Manifest.Needs.from_manifest(manifest)}
   end
 
@@ -1596,8 +1596,8 @@ defmodule Sanctum.Consent.Commit do
   defp default_invoke_mode(:public), do: :edge_only
   defp default_invoke_mode(_), do: :open_inert
 
-  defp resolve_activation(ctx, component) do
-    case Entries.resolve_verified(ctx, component) do
+  defp resolve_activation(ctx, entry) do
+    case Entries.resolve_verified(ctx, entry) do
       {:ok, activation} -> {:ok, activation}
       {:error, reason} -> {:error, closure_refusal(reason)}
     end
@@ -1612,13 +1612,13 @@ defmodule Sanctum.Consent.Commit do
   defp closure_refusal(reason), do: {:activation_unresolvable, reason}
 
   # Pin by activation digest; retain the version for display.
-  defp shape_for_scope(shape_input, :versionless, _component) do
+  defp shape_for_scope(shape_input, :versionless, _entry) do
     ShapeDigest.compute(shape_input)
   end
 
   # Pinned profiles require a release digest.
-  defp shape_for_scope(shape_input, :pinned, component) do
-    case component.release_digest do
+  defp shape_for_scope(shape_input, :pinned, entry) do
+    case entry.release_digest do
       digest when is_binary(digest) and digest != "" ->
         shape_input
         |> Map.put(:scope, :pinned)
@@ -1626,7 +1626,7 @@ defmodule Sanctum.Consent.Commit do
         |> ShapeDigest.compute()
 
       _ ->
-        {:error, {:release_digest_missing, component.version}}
+        {:error, {:release_digest_missing, entry.version}}
     end
   end
 
@@ -2818,7 +2818,7 @@ defmodule Sanctum.Consent.Commit do
     end)
   end
 
-  defp pinned_version(%{scope: :pinned, component: component}), do: component.version
+  defp pinned_version(%{scope: :pinned, entry: entry}), do: entry.version
   defp pinned_version(_prep), do: ""
 
   defp current_head_id(ctx, profile_id) do

@@ -171,11 +171,11 @@ defmodule Prima.RefusalTest do
   # The authorization vocabulary (`Sanctum.Unauthorized`) classifies its
   # own reasons and is not here.
   @rostered [
-    {{:not_found, "component", "r:local.x:1.0.0"}, :not_found},
+    {{:not_found, "entry", "r:local.x:1.0.0"}, :not_found},
     {{:invalid_argument, "name is required"}, :invalid_argument},
     {{:conflict, "the draft moved on"}, :conflict},
     {{:unavailable, "Storage"}, :unavailable},
-    {{:not_found, {:component, "r:local.x:1.0.0"}}, :not_found},
+    {{:not_found, {:entry, "r:local.x:1.0.0"}}, :not_found},
     {{:not_found, {:blob, "sha256:ab12"}}, :not_found},
     {{:invalid_reference, "Invalid reference format: x"}, :invalid_argument},
     {{:invalid_reference, :empty}, :invalid_argument},
@@ -932,7 +932,7 @@ defmodule Prima.RefusalTest do
                "The stored retention settings are damaged."
     end
 
-    test "a run's damaged component graph is damage, named without its ref or a grant to make" do
+    test "a run's damaged entry graph is damage, named without its ref or a grant to make" do
       assert %Refusal{class: :corrupt, message: message} =
                Refusal.classify({:corrupt, {:component_graph, "r:local.secret-name:1.0.0"}})
 
@@ -963,7 +963,7 @@ defmodule Prima.RefusalTest do
       assert Refusal.message({:corrupt, {:artifact, "sha256:ab12"}}) ==
                "The entry's bytes do not match their recorded digest; register it again."
 
-      assert Refusal.message({:not_found, {:component, "r:local.x:1.0.0"}}) ==
+      assert Refusal.message({:not_found, {:entry, "r:local.x:1.0.0"}}) ==
                "Entry not found: r:local.x:1.0.0"
 
       assert Refusal.message({:invalid_reference, "Invalid reference format: x"}) =~

@@ -125,10 +125,10 @@ defmodule Compendium.Pull do
   damage and the error, never "nothing missing".
   """
   @spec missing_deps(Context.t(), map(), keyword()) :: {:ok, [String.t()]} | {:error, term()}
-  def missing_deps(%Context{} = ctx, component, opts \\ []) when is_map(component) do
-    with {:ok, manifest} <- Prima.Manifest.decode_strict(Map.get(component, :manifest)),
+  def missing_deps(%Context{} = ctx, entry, opts \\ []) when is_map(entry) do
+    with {:ok, manifest} <- Prima.Manifest.decode_strict(Map.get(entry, :manifest)),
          {:ok, deps} <-
-           DependencyResolver.extract_from_manifest(manifest, component_id(component)) do
+           DependencyResolver.extract_from_manifest(manifest, entry_id(entry)) do
       %{missing: missing, optional_missing: optional} =
         DependencyResolver.classify_availability(ctx, deps)
 
@@ -179,13 +179,13 @@ defmodule Compendium.Pull do
         on_progress.(ref, :pulling)
 
         case pull(ctx, ref, claim) do
-          {:ok, component} ->
+          {:ok, entry} ->
             on_progress.(ref, :pulled)
             outcome = %{outcome | pulled: [ref | outcome.pulled]}
 
             # A pulled release whose dependencies do not read leaves its
             # closure unknown, which is a failure, never an empty closure.
-            case missing_deps(ctx, component) do
+            case missing_deps(ctx, entry) do
               {:ok, deps} ->
                 Enum.reduce(deps, {outcome, visited}, fn dep, acc ->
                   walk(ctx, dep, acc, walker)
@@ -225,13 +225,13 @@ defmodule Compendium.Pull do
   defp pull(ctx, ref, claim) do
     with {:ok, oci_ref} <- oci_reference_for(ctx, ref),
          {:ok, %{entry_ref: pulled_ref}} <- Client.pull(ctx, oci_ref, claim),
-         {:ok, component, _} <- Compendium.Entry.resolve_entry(ctx, pulled_ref) do
-      {:ok, component}
+         {:ok, entry, _} <- Compendium.Entry.resolve_entry(ctx, pulled_ref) do
+      {:ok, entry}
     end
   end
 
-  defp component_id(%{id: id}) when is_binary(id), do: id
-  defp component_id(component), do: to_string(component[:name] || "entry")
+  defp entry_id(%{id: id}) when is_binary(id), do: id
+  defp entry_id(entry), do: to_string(entry[:name] || "entry")
 
   defp to_oci_ref(ctx, %Prima.EntryRef{version: nil} = cref) do
     with {:ok, version} <- latest_release(ctx, cref) do
@@ -256,14 +256,14 @@ defmodule Compendium.Pull do
       Compendium.Registry.Client.get_latest_entry(ctx, cref.kind, cref.namespace, cref.name)
 
     case answer do
-      {:ok, %{"version" => version} = component} ->
+      {:ok, %{"version" => version} = entry} ->
         case Prima.EntryRef.validate_version(version) do
           :ok -> {:ok, version}
-          {:error, _} -> unreadable(component)
+          {:error, _} -> unreadable(entry)
         end
 
-      {:ok, component} ->
-        unreadable(component)
+      {:ok, entry} ->
+        unreadable(entry)
 
       {:error, %Compendium.OCI.Errors{reason: :not_found}} ->
         {:error, {:not_found, "Release", Prima.EntryRef.to_string(cref)}}
@@ -279,10 +279,10 @@ defmodule Compendium.Pull do
   # An answer that names no version is a registry answer this CYFR cannot
   # read, refused as one (`Compendium.OCI.Errors.parse_error/2`), never a
   # tag to ask for.
-  defp unreadable(component) do
+  defp unreadable(entry) do
     {:error,
      Compendium.Providers.Shared.refusal(
-       Compendium.OCI.Errors.parse_error("get_latest_entry", component)
+       Compendium.OCI.Errors.parse_error("get_latest_entry", entry)
      )}
   end
 end

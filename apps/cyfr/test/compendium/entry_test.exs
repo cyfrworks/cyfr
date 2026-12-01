@@ -3,7 +3,7 @@
 
 defmodule Compendium.EntryTest do
   @moduledoc """
-  Entry resolution answers `{:not_found, {:component, ref}}` for an entry
+  Entry resolution answers `{:not_found, {:entry, ref}}` for an entry
   the registry does not hold and a human-readable
   `{:error, binary}` for a malformed reference or a storage fault.
   """
@@ -27,7 +27,7 @@ defmodule Compendium.EntryTest do
   end
 
   test "an unknown entry answers not-found", %{ctx: ctx} do
-    assert {:error, {:not_found, {:component, "r:local.no-such-thing:9.9.9"}} = reason} =
+    assert {:error, {:not_found, {:entry, "r:local.no-such-thing:9.9.9"}} = reason} =
              Entry.resolve_entry(ctx, "r:local.no-such-thing:9.9.9")
 
     assert Prima.Refusal.message(reason) == "Entry not found: r:local.no-such-thing:9.9.9"

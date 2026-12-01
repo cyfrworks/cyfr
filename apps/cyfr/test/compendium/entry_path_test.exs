@@ -175,8 +175,8 @@ defmodule Compendium.EntryPathTest do
 
     test "refuses the kind before the publisher and any other root" do
       assert EntryPath.parse(["entries", "r", "local", "x", "1.0.0"]) == :error
-      assert EntryPath.parse(["components", "local", "r", "x", "1.0.0"]) == :error
-      assert EntryPath.parse(["components", "reagents", "local", "x", "1.0.0"]) == :error
+      assert EntryPath.parse(["catalogue", "local", "r", "x", "1.0.0"]) == :error
+      assert EntryPath.parse(["catalogue", "reagents", "local", "x", "1.0.0"]) == :error
     end
   end
 

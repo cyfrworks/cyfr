@@ -62,7 +62,7 @@ fn the_refused_features_are_the_vectors() {
 }
 
 #[test]
-fn every_component_is_classified_as_prima_classifies_it_in_prima_s_sentence() {
+fn every_reagent_is_classified_as_prima_classifies_it_in_prima_s_sentence() {
     let v = support::fixture("reagent_features.json");
     let sentence =
         |name: &str, digest: &str| text(&v["sentences"][name]).replace("{digest}", digest);

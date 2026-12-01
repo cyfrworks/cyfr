@@ -3,7 +3,7 @@
 
 defmodule Compendium.Semver do
   @moduledoc """
-  The component domain's spelling of the one version ordering.
+  The entry domain's spelling of the one version ordering.
 
   The comparator itself is `Prima.Semver`, where the identity domain reads
   it too (`Prima.EntryRow.latest_of/1` orders rows with it): registered

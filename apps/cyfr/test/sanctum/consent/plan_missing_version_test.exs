@@ -4,7 +4,7 @@
 defmodule Sanctum.Consent.PlanMissingVersionTest do
   @moduledoc """
   A plan for a version the athanor does not hold names that version in
-  its refusal, not the component it does hold.
+  its refusal, not the entry it does hold.
   """
 
   use ExUnit.Case, async: false
@@ -14,7 +14,7 @@ defmodule Sanctum.Consent.PlanMissingVersionTest do
     {:ok, ctx: Sanctum.TestContext.local()}
   end
 
-  test "a missing selected version names that version, not the installed component line",
+  test "a missing selected version names that version, not the installed entry line",
        %{ctx: ctx} do
     name = "selected-version"
     name_ref = "t:local.#{name}"
@@ -32,7 +32,7 @@ defmodule Sanctum.Consent.PlanMissingVersionTest do
     now = DateTime.utc_now() |> DateTime.truncate(:microsecond)
 
     assert {:ok, _} =
-             Arca.ReagentStorage.put_entry(Sanctum.Context.actor(ctx), %{
+             Arca.EntryStorage.put_entry(Sanctum.Context.actor(ctx), %{
                id: "cmp_selected_#{System.unique_integer([:positive])}",
                name: name,
                version: "1.0.0",
@@ -55,7 +55,7 @@ defmodule Sanctum.Consent.PlanMissingVersionTest do
     assert {:ok, %{version: "1.0.0"}} =
              Sanctum.Consent.Plan.fetch_entry(ctx, name_ref)
 
-    assert {:error, {:not_found, {:component, ^requested}} = refusal} =
+    assert {:error, {:not_found, {:entry, ^requested}} = refusal} =
              Sanctum.Consent.Plan.plan(ctx, %{ref: requested})
 
     assert Prima.Refusal.classify(refusal).message == "Entry not found: #{requested}"

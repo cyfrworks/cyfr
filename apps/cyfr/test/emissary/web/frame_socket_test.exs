@@ -316,7 +316,7 @@ defmodule Emissary.Web.FrameSocketTest do
     now = DateTime.utc_now() |> DateTime.truncate(:microsecond)
 
     {:ok, _} =
-      Arca.ReagentStorage.put_entry(Sanctum.Context.actor(ctx), %{
+      Arca.EntryStorage.put_entry(Sanctum.Context.actor(ctx), %{
         id: "cmp_#{name}_#{System.unique_integer([:positive])}",
         name: name,
         version: @version,

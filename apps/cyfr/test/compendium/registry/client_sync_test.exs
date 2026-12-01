@@ -180,7 +180,7 @@ defmodule Compendium.Registry.ClientSyncTest do
 
     got =
       Prima.Test.Env.with_app_env(:cyfr, :registry_url, "127.0.0.1:#{stub.port}", fn ->
-        component_case(vector, ctx, stub)
+        entry_case(vector, ctx, stub)
       end)
 
     unless got == vector["result"],
@@ -191,7 +191,7 @@ defmodule Compendium.Registry.ClientSyncTest do
 
   # A case with no call is only the registry's: CYFR never sends its
   # request, and reads its answer as any call's.
-  defp component_case(
+  defp entry_case(
          %{"call" => nil, "request" => %{}, "answer" => answer, "result" => result},
          _ctx,
          _stub
@@ -202,7 +202,7 @@ defmodule Compendium.Registry.ClientSyncTest do
 
   # The stub tells the test what reached it and answers the case's answer;
   # the call's request is then held to the case's.
-  defp component_case(%{"request" => request, "answer" => answer} = vector, ctx, stub) do
+  defp entry_case(%{"request" => request, "answer" => answer} = vector, ctx, stub) do
     bearer = request["token_namespace"] && "cyfr_pt_" <> request["token_namespace"]
     parent = self()
     # This case's own mark: a message an earlier case's stub left is not its.
@@ -277,7 +277,7 @@ defmodule Compendium.Registry.ClientSyncTest do
     test "a search asks cyfr.run and answers the local rows, marked incomplete, when it refuses",
          %{ctx: ctx, stub: stub} do
       HTTPStub.expect_once(stub, "GET", "/v1/entries", fn conn ->
-        assert {"q", "nonexistent-component-xyz"} in query_pairs(conn)
+        assert {"q", "nonexistent-entry-xyz"} in query_pairs(conn)
         json_resp(conn, 403, %{"error" => "denied"})
       end)
 
@@ -285,7 +285,7 @@ defmodule Compendium.Registry.ClientSyncTest do
         with_log(fn ->
           Provider.handle("entry", ctx, %{
             "action" => "search",
-            "query" => "nonexistent-component-xyz"
+            "query" => "nonexistent-entry-xyz"
           })
         end)
 
@@ -315,7 +315,7 @@ defmodule Compendium.Registry.ClientSyncTest do
         Provider.handle("entry", ctx, %{
           "action" => "search",
           "source" => "local",
-          "query" => "nonexistent-component-xyz"
+          "query" => "nonexistent-entry-xyz"
         })
 
       assert is_list(result.entries)

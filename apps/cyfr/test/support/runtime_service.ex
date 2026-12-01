@@ -154,9 +154,9 @@ defmodule Cyfr.Test.RuntimeService do
     end
   end
 
-  @doc "The service's endpoint entry, running any component."
+  @doc "The service's endpoint entry, running any reagent."
   @spec endpoint() :: Prima.WorkerAPI.endpoint()
-  def endpoint, do: %{id: @service, url: url(), components: nil}
+  def endpoint, do: %{id: @service, url: url(), reagents: nil}
 
   @doc """
   The service's status, asked over the wire: signed as CYFR's own client

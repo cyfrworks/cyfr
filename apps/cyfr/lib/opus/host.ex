@@ -554,12 +554,12 @@ defmodule Opus.Host do
   @spec node_needs(Attempt.caller(), Attempt.chain()) ::
           {:ok, [map()]} | :error
   def node_needs(caller, chain) do
-    with {:ok, _ref, component} <-
+    with {:ok, _ref, entry} <-
            Opus.Admission.inspect_entry(chain.ctx, chain.entry_ref),
          digest when is_binary(digest) and digest != "" <-
-           trusted_digest(caller, chain, component),
-         true <- component["release_digest"] == digest,
-         {:ok, manifest} <- Prima.Manifest.decode_strict(component["manifest"]),
+           trusted_digest(caller, chain, entry),
+         true <- entry["release_digest"] == digest,
+         {:ok, manifest} <- Prima.Manifest.decode_strict(entry["manifest"]),
          needs when is_list(needs) <- Prima.Manifest.Needs.from_manifest(manifest) do
       {:ok, needs}
     else
@@ -567,14 +567,14 @@ defmodule Opus.Host do
     end
   end
 
-  defp trusted_digest(caller, %{authority: authority} = chain, component) do
+  defp trusted_digest(caller, %{authority: authority} = chain, entry) do
     if caller.execution_id == chain.root_execution_id do
       case Prima.Authority.current_node(authority) do
         {:ok, node} -> Map.get(authority.activation, node)
         :unbound -> nil
       end
     else
-      component["release_digest"]
+      entry["release_digest"]
     end
   end
 

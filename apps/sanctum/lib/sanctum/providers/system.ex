@@ -384,7 +384,7 @@ defmodule Sanctum.Providers.System do
         {:error, {:unavailable, "The Compendium"}}
 
       {:error, _not_held} ->
-        {:error, {:not_found, {:component, entry_ref}}}
+        {:error, {:not_found, {:entry, entry_ref}}}
     end
   end
 

@@ -44,7 +44,7 @@ defmodule Prima.EntryRefTest do
     end
 
     test "a long form is refused with the one-letter spelling" do
-      for long <- ~w(reagent tincture catalyst formula component) do
+      for long <- ~w(reagent tincture entry page scroll) do
         assert {:error, message} = EntryRef.parse("#{long}:local.x:1.0.0")
         assert message =~ "#{long} is not a kind"
         assert message =~ "(r:local.x:1.0.0)"

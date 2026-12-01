@@ -163,7 +163,7 @@ defmodule Compendium.OCI.ReferenceTest do
     test "refuses a repository that names no entry" do
       for repository <- [
             # A plural word for a kind.
-            "alice/catalysts/x",
+            "alice/tinctures/x",
             "alice/reagents/x",
             # A letter that is no entry kind's.
             "alice/c/x",
@@ -220,7 +220,7 @@ defmodule Compendium.OCI.ReferenceTest do
     end
 
     test "returns false for local paths" do
-      refute Reference.oci_ref?("./components/test.wasm")
+      refute Reference.oci_ref?("./reagents/test.wasm")
       refute Reference.oci_ref?("/absolute/path/test.wasm")
     end
 

@@ -7,16 +7,16 @@ defmodule Prima.EntryNamespace do
   shared by the two doors that write there: the guest storage boundary
   and the athanor's files.
 
-  A pulled component is fork-to-modify, never rewritten in place: the
+  A pulled entry is fork-to-modify, never rewritten in place: the
   registry would refuse to re-register the rewrite and the digest checks
   would refuse to run the bytes, so the write could only brick the
-  component against its row. Only the `local` publisher's units take
+  entry against its row. Only the `local` publisher's units take
   writes, and the refusal names the fork path instead.
 
   The refusal is a reason (`:not_local_namespace`) and its sentence is
   `message/2`, so every door that refuses says the same words. The other
-  namespace refusals (pull, register, fork, build) are the component
-  domain's.
+  namespace refusals (pull, register, fork, build) are the
+  Compendium's.
   """
 
   @typedoc "Why a write into an entry unit was refused."

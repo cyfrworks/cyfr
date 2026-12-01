@@ -120,12 +120,12 @@ defmodule Compendium.ProvenanceTest do
 
     {:ok, overview} = Provenance.overview(ctx)
 
-    bundled_entry = Enum.find(overview, &(&1.component.name == "bundled-tool"))
+    bundled_entry = Enum.find(overview, &(&1.entry.name == "bundled-tool"))
     assert bundled_entry.provenance == :bundled
     assert bundled_entry.shipped_versions == ["1.1.0", "1.0.0"]
     assert bundled_entry.superseded
 
-    remote_entry = Enum.find(overview, &(&1.component.name == "remote-tool"))
+    remote_entry = Enum.find(overview, &(&1.entry.name == "remote-tool"))
     assert remote_entry.provenance == :remote
     assert remote_entry.shipped_versions == []
     refute remote_entry.superseded

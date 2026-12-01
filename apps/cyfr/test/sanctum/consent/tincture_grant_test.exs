@@ -6,7 +6,7 @@ defmodule Sanctum.Consent.TinctureGrantTest do
 
   alias Sanctum.Consent.Entries
 
-  # The component domain's facts, but for a version whose stored manifest
+  # The Compendium domain's facts, but for a version whose stored manifest
   # the verified resolution finds does not decode.
   defmodule DamagedManifest do
     @moduledoc false
@@ -43,7 +43,7 @@ defmodule Sanctum.Consent.TinctureGrantTest do
     now = DateTime.utc_now() |> DateTime.truncate(:microsecond)
 
     {:ok, _} =
-      Arca.ReagentStorage.put_entry(Sanctum.Context.actor(ctx), %{
+      Arca.EntryStorage.put_entry(Sanctum.Context.actor(ctx), %{
         id: "cmp_#{name}_#{System.unique_integer([:positive])}",
         name: name,
         version: "1.0.0",

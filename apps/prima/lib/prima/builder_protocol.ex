@@ -847,7 +847,7 @@ defmodule Prima.BuilderProtocol do
     with :ok <- exact(wire, @result_fields, ""),
          {:ok, language, target_type} <- pairing(wire),
          {:ok, outputs} <- outputs_field(wire["outputs"]),
-         :ok <- component_outputs(language, Enum.map(outputs, & &1.path)) do
+         :ok <- entry_outputs(language, Enum.map(outputs, & &1.path)) do
       {:ok, {:result, %{language: language, target_type: target_type, outputs: outputs}}}
     end
   end
@@ -870,13 +870,13 @@ defmodule Prima.BuilderProtocol do
   # A reagent's outputs are its WASM, at most its lockfile, and its WIT
   # files; a tincture's are whatever it built. outputs_field/1 has already
   # refused a path named twice.
-  defp component_outputs(:rust, paths) do
+  defp entry_outputs(:rust, paths) do
     if @reagent_wasm in paths and Enum.all?(paths, &reagent_output?/1),
       do: :ok,
       else: {:error, {:invalid_field, "outputs"}}
   end
 
-  defp component_outputs(:javascript, _paths), do: :ok
+  defp entry_outputs(:javascript, _paths), do: :ok
 
   # ————— the stream of outputs —————
 

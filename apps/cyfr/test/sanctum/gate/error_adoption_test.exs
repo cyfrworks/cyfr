@@ -149,7 +149,7 @@ defmodule Sanctum.Gate.ErrorAdoptionTest do
     # Configured provider modules that fail to load.
     "apps/sanctum/lib/sanctum/catalog.ex" => 2,
     # The installed port module.
-    "apps/sanctum/lib/sanctum/consent/components.ex" => 1,
+    "apps/sanctum/lib/sanctum/consent/entries.ex" => 1,
     # The installed port module.
     "apps/sanctum/lib/sanctum/proxy.ex" => 1
   }

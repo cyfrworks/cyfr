@@ -357,7 +357,7 @@ defmodule Cyfr.SecurityTest do
                  "args" => @call["args"]
                })
 
-      assert msg == {:not_found, {:component, ref}}
+      assert msg == {:not_found, {:entry, ref}}
       refute Sanctum.Refusals.render(msg) =~ "Signature verification"
     end
   end

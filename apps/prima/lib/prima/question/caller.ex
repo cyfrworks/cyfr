@@ -3,7 +3,7 @@
 
 defmodule Prima.Question.Caller do
   @moduledoc """
-  Who started a run's root, as a component's question names it: `:person`,
+  Who started a run's root, as a reagent's question names it: `:person`,
   `{:device, id}`, `{:tincture, reference}`, `{:agent, name}`,
   `{:schedule, id}`, `{:webhook, id}`, `{:key, id}`, or `:unknown`. A child
   has its root's caller. The caller names the starter for a card and for a

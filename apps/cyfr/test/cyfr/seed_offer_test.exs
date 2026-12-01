@@ -372,7 +372,7 @@ defmodule Cyfr.SeedOfferTest do
     end
   end
 
-  # The work the boot's offer runs is the component domain's facade entry,
+  # The work the boot's offer runs is the Compendium domain's facade entry,
   # and the composition root names it: the host names no domain. A capture
   # is no call, so it is read off the compiled definitions of the offer
   # (`seed_offer/0`) and of the spec it starts (`seed_offer_spec/0`, which

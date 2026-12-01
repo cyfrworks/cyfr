@@ -5,7 +5,7 @@ defmodule Prima.Authority.Blob do
   The parsed, typed form of a consent revision's resolved policy blob.
 
   A blob is one JSON document per consent revision: a map of graph nodes
-  (name-level component refs) to their resolved limits and outgoing edges.
+  (name-level entry refs) to their resolved limits and outgoing edges.
   Edges are keyed by target ref plus named-need slot and carry the exact
   resources that edge grants — vault projection, egress, storage, expanded
   tool actions and tool servers. The reserved `"@ingress"` edge carries the
@@ -61,7 +61,7 @@ defmodule Prima.Authority.Blob do
     """
 
     @typedoc """
-    What a bound entry hands its component: `fields`, each field the
+    What a bound entry hands its reagent: `fields`, each field the
     need reads mapped to the entry field that answers it, and the
     OAuth `scopes` the token is dispensed for. Every bound entry, the
     default and each named account, carries one: a binding without it

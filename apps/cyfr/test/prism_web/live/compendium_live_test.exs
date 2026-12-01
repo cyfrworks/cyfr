@@ -40,7 +40,7 @@ defmodule PrismWeb.CompendiumLiveTest do
   setup %{conn: conn} do
     # A private seed tree shipping one reagent; the suite's shared seed
     # stays untouched.
-    base = Path.join(System.tmp_dir!(), "components_live_#{System.unique_integer([:positive])}")
+    base = Path.join(System.tmp_dir!(), "compendium_live_#{System.unique_integer([:positive])}")
     seed = Path.join(base, "seed")
     shipped = Path.join([seed, "entries", "local", "r", "shelf-tool", "1.0.0"])
     File.mkdir_p!(shipped)
@@ -764,7 +764,7 @@ defmodule PrismWeb.CompendiumLiveTest do
   # expand's inspect among them, answer as they would.
   defp refuse_next_setup_plan!(view) do
     pid = view.pid
-    handler = "components-live-refused-#{System.unique_integer([:positive])}"
+    handler = "compendium-live-refused-#{System.unique_integer([:positive])}"
 
     :ok =
       :telemetry.attach(

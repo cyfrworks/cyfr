@@ -63,7 +63,7 @@ defmodule Cyfr.EntryRefGrammarTest do
 
     assert offenders == [],
            """
-           These build a component reference by hand:
+           These build an entry reference by hand:
 
            #{Enum.map_join(offenders, "\n", &"  #{&1}")}
 

@@ -225,9 +225,7 @@ defmodule Prima.AuthorityTest do
                Authority.root(profile(%{invoke_mode: :always}), blob(), ceiling: @ceiling)
 
       assert {:error, {:invalid_profile, :activation}} =
-               Authority.root(profile(%{activation: %{@caller => 42}}), blob(),
-                 ceiling: @ceiling
-               )
+               Authority.root(profile(%{activation: %{@caller => 42}}), blob(), ceiling: @ceiling)
 
       assert {:error, {:invalid_profile, :not_a_map}} =
                Authority.root(nil, blob(), ceiling: @ceiling)

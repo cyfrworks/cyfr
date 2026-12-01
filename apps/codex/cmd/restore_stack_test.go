@@ -87,7 +87,7 @@ func writableIn(line string) []string {
 func TestTheRestoreWritesThroughTheStack(t *testing.T) {
 	nested, extra := t.TempDir(), t.TempDir()
 	r := newRestoreScenario(t, shippedCompose(t), nil, func(s *updateScenario) {
-		s.addVolume(map[string]any{"type": "bind", "source": nested, "target": "/app/data/components"})
+		s.addVolume(map[string]any{"type": "bind", "source": nested, "target": "/app/data/compendium"})
 		s.addVolume(map[string]any{"type": "bind", "source": extra, "target": "/app/extra"})
 	})
 	if out, err := r.restore(false); err != nil {
@@ -98,7 +98,7 @@ func TestTheRestoreWritesThroughTheStack(t *testing.T) {
 		ro := map[bool]string{true: "", false: ",readonly"}
 		return " --mount type=bind,source=" + filepath.Join(r.project, "data") + ",target=/app/data" +
 			" --mount type=bind,source=" + filepath.Join(r.project, "aqua") + ",target=/app/seed/aqua,readonly" +
-			" --mount type=bind,source=" + nested + ",target=/app/data/components" + ro[storage] +
+			" --mount type=bind,source=" + nested + ",target=/app/data/compendium" + ro[storage] +
 			" --mount type=bind,source=" + extra + ",target=/app/extra,readonly " + stackImage
 	}
 	tarArgs := " -x -f - -C /app/data --no-same-owner --no-overwrite-dir"
@@ -246,14 +246,14 @@ func snapshotStorage(t *testing.T, entries map[string]string) string {
 func TestTheStreamCyfrBuildsLandsInTheStorageAlone(t *testing.T) {
 	outside := t.TempDir()
 	w := &restoreWrite{
-		targets: map[string]byte{"/app/data/components": 'd', "/app/data/single": 'f'},
+		targets: map[string]byte{"/app/data/compendium": 'd', "/app/data/single": 'f'},
 		walls:   map[string]bool{"/app/data": true, "/app/data/db": true},
 		kept:    []string{"/app/data/db/cyfr.db", "/app/data/db/cyfr.db-wal", "/app/data/db/cyfr.db-shm", "/app/data/state"},
 	}
 	src := snapshotStorage(t, map[string]string{
 		"blobs/x":          "blob",
 		"planted":          "-> " + outside,
-		"components/c":     "component",
+		"compendium/c":     "reagent",
 		"single":           "one file",
 		"db/beside":        "beside the database",
 		"climb":            "-> ../../etc",
@@ -306,7 +306,7 @@ func TestTheStreamCyfrBuildsLandsInTheStorageAlone(t *testing.T) {
 			t.Errorf("%s is of type %c", h.Name, h.Typeflag)
 		}
 	}
-	want := []string{"-dash", "-dash/with space", "blobs", "blobs/x", "climb", "components", "components/c", "db", "db/beside", "planted"}
+	want := []string{"-dash", "-dash/with space", "blobs", "blobs/x", "climb", "compendium", "compendium/c", "db", "db/beside", "planted"}
 	if !slices.Equal(names, want) {
 		t.Errorf("the stream holds %q, want %q", names, want)
 	}
@@ -318,7 +318,7 @@ func TestTheStreamCyfrBuildsLandsInTheStorageAlone(t *testing.T) {
 	}{
 		{"a file where a folder is", map[string]string{"db": "a file"}, "The snapshot's storage holds db, which is not a directory, where the storage holds one"},
 		{"a link where a folder is", map[string]string{"db": "-> " + outside}, "The snapshot's storage holds db, which is not a directory, where the storage holds one"},
-		{"a file at a folder mount", map[string]string{"components": "a file"}, "The snapshot's storage holds components, which is not a directory, where a mount of the cyfr service is one"},
+		{"a file at a folder mount", map[string]string{"compendium": "a file"}, "The snapshot's storage holds compendium, which is not a directory, where a mount of the cyfr service is one"},
 		{"a link at a file mount", map[string]string{"single": "-> " + outside}, "The snapshot's storage holds single, which is not a file, where a mount of the cyfr service is one"},
 		{"the database", map[string]string{"db/cyfr.db": "another database"}, "The snapshot's storage holds db/cyfr.db, where the database's files or the access engine's state lie"},
 		{"under the state", map[string]string{"state/lock": "a lock"}, "The snapshot's storage holds state, where the database's files or the access engine's state lie"},
@@ -377,8 +377,8 @@ func TestRestoreRefusesAStorageThatWouldWriteThroughALink(t *testing.T) {
 func (r *restoreScenario) storageIs(extra map[string]string) {
 	r.t.Helper()
 	want := map[string]string{
-		"blobs": "", "blobs/x": "blob", "components": "", "components/acme": "", "components/acme/c.wasm": "component-bytes",
-		"current": "-> components/acme", "cyfr.db": sqliteBytes, "cyfr.db-wal": "sqlite-wal",
+		"blobs": "", "blobs/x": "blob", "compendium": "", "compendium/acme": "", "compendium/acme/c.wasm": "reagent-bytes",
+		"current": "-> compendium/acme", "cyfr.db": sqliteBytes, "cyfr.db-wal": "sqlite-wal",
 	}
 	for k, v := range extra {
 		if v == "<absent>" {
@@ -524,15 +524,15 @@ func TestRestorePullsTheSnapshotsImageWhenItIsNotThere(t *testing.T) {
 // the storage root's source as the person, and a nested bind's source and
 // its mount point in the root, and puts every part back.
 func TestRestoreMakesAMissingStorageRoot(t *testing.T) {
-	nested := filepath.Join(t.TempDir(), "components")
+	nested := filepath.Join(t.TempDir(), "compendium")
 	r := newRestoreScenario(t, shippedCompose(t), nil, func(s *updateScenario) {
-		if err := os.Rename(filepath.Join(s.project, "data", "components"), nested); err != nil {
+		if err := os.Rename(filepath.Join(s.project, "data", "compendium"), nested); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.Mkdir(filepath.Join(s.project, "data", "components"), 0o755); err != nil {
+		if err := os.Mkdir(filepath.Join(s.project, "data", "compendium"), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		s.addVolume(map[string]any{"type": "bind", "source": nested, "target": "/app/data/components"})
+		s.addVolume(map[string]any{"type": "bind", "source": nested, "target": "/app/data/compendium"})
 	})
 	for _, dir := range []string{filepath.Join(r.project, "data"), nested} {
 		if err := os.RemoveAll(dir); err != nil {
@@ -546,8 +546,8 @@ func TestRestoreMakesAMissingStorageRoot(t *testing.T) {
 	if !strings.Contains(out, "No database is at /app/data/cyfr.db yet") {
 		t.Errorf("the restore did not say no database is there:\n%s", out)
 	}
-	r.storageIs(map[string]string{"components/acme": "<absent>", "components/acme/c.wasm": "<absent>"})
-	if got := read(t, filepath.Join(nested, "acme", "c.wasm")); got != "component-bytes" {
+	r.storageIs(map[string]string{"compendium/acme": "<absent>", "compendium/acme/c.wasm": "<absent>"})
+	if got := read(t, filepath.Join(nested, "acme", "c.wasm")); got != "reagent-bytes" {
 		t.Errorf("the nested bind holds %q", got)
 	}
 }

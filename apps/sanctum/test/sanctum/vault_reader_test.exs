@@ -141,7 +141,7 @@ defmodule Sanctum.VaultReaderTest do
       resource = %{resource | projection: %{fields: map, scopes: []}}
 
       # Never the partial map with the url alone, and never a silent skip;
-      # the refusal names the component's field, not the entry's.
+      # the refusal names the reagent's field, not the entry's.
       assert {:error, {:missing_field, "SUPABASE_KEY"}} =
                VaultReader.fetch(ctx, resource, @dispense)
     end

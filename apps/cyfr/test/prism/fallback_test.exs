@@ -7,7 +7,7 @@ defmodule Prism.FallbackTest do
   tincture the layout names for it and the version its versions document
   keeps. It offers opening the canvas again, and the kept version while
   there is one; choosing the kept version asks to restore the canvas by its
-  component name.
+  entry name.
   """
 
   use ExUnit.Case, async: true

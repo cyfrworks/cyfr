@@ -12,7 +12,7 @@ defmodule Prima.Wasm do
 
   ## Validation Steps
 
-  1. Size limits - At most the largest component a runner can fetch
+  1. Size limits - At most the largest reagent a runner can fetch
      (`Prima.HostAPI.max_artifact_bytes/0`), refused
      `{:too_large, size, max}`
   2. Magic bytes check - Verify `\\0asm` header

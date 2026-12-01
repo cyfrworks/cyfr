@@ -77,16 +77,16 @@ var searchCmd = &cobra.Command{
 		var rows []searchRow
 
 		for _, c := range entries {
-			comp, ok := c.(map[string]any)
+			entry, ok := c.(map[string]any)
 			if !ok {
 				continue
 			}
 
 			// Build version display from server-provided fields
-			localVersion := strVal(comp, "local_version")
-			remoteLatest := strVal(comp, "remote_latest")
+			localVersion := strVal(entry, "local_version")
+			remoteLatest := strVal(entry, "remote_latest")
 			updateAvailable := false
-			if ua, ok := comp["update_available"].(bool); ok {
+			if ua, ok := entry["update_available"].(bool); ok {
 				updateAvailable = ua
 			}
 
@@ -99,13 +99,13 @@ var searchCmd = &cobra.Command{
 			case remoteLatest != "":
 				versionDisplay = remoteLatest + " (remote)"
 			default:
-				versionDisplay = strVal(comp, "version")
+				versionDisplay = strVal(entry, "version")
 			}
 
 			rows = append(rows, searchRow{
-				reference:   strVal(comp, "entry_ref"),
-				kind:        ref.KindWord(strVal(comp, "kind")),
-				description: strVal(comp, "description"),
+				reference:   strVal(entry, "entry_ref"),
+				kind:        ref.KindWord(strVal(entry, "kind")),
+				description: strVal(entry, "description"),
 				version:     versionDisplay,
 			})
 		}
@@ -127,13 +127,13 @@ var searchCmd = &cobra.Command{
 		if flagVersions {
 			fmt.Println()
 			for _, c := range entries {
-				comp, ok := c.(map[string]any)
+				entry, ok := c.(map[string]any)
 				if !ok {
 					continue
 				}
-				remoteVersions, _ := comp["remote_versions"].([]any)
+				remoteVersions, _ := entry["remote_versions"].([]any)
 				if len(remoteVersions) > 1 {
-					label := strVal(comp, "entry_ref")
+					label := strVal(entry, "entry_ref")
 					if p := ref.ParseRef(label); p.HasVersion {
 						label = strings.TrimSuffix(label, ":"+p.Version)
 					}

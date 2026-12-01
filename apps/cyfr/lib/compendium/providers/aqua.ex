@@ -1052,7 +1052,7 @@ defmodule Compendium.Providers.Aqua do
 
   # A turn's own call, as `program.wait` is: the person's running turn,
   # by the store's one rule (`Arca.TurnStorage.own_turn/3`), never a
-  # component's or a page's. Held in the gate's handler process until the
+  # reagent's or a page's. Held in the gate's handler process until the
   # time, which the gate bounds by nothing but the call's end
   # (`waits: true`): the turn's end, a Stop, a lost lease or a post
   # (`Aqua.Loop`) stop it.
@@ -1077,7 +1077,7 @@ defmodule Compendium.Providers.Aqua do
 
   # A proposal is a running turn's own call, by the store's one rule
   # (`Arca.TurnStorage.own_turn/3`), as a wait is: an open turn of the
-  # person's whose root made the call, running, never a component's call
+  # person's whose root made the call, running, never a reagent's call
   # or a page's through the turn, a call naming no turn, nor one of a turn
   # paused or not yet started.
   defp proposing_turn(%Context{user_id: user_id} = ctx, args) when is_binary(user_id) do

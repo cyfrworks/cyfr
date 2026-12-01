@@ -336,7 +336,7 @@ defmodule Opus.Dispatch do
   @doc """
   The worker service runs are dispatched to: the first entry of
   `config :cyfr, :locus_runtime_workers` (a `t:Prima.WorkerAPI.endpoint/0`, whose
-  `components` list names the name-level references it alone runs, or is
+  `reagents` list names the name-level references it alone runs, or is
   nil) whose status answers its configured id, with the boot that status
   names; an entry that does not answer, or answers as another service, is
   skipped. Each entry is asked for its status now. `worker/1` also
@@ -352,7 +352,7 @@ defmodule Opus.Dispatch do
 
     select(fn entry ->
       case entry do
-        %{components: names} when is_list(names) -> name != nil and name in names
+        %{reagents: names} when is_list(names) -> name != nil and name in names
         _ -> true
       end
     end)
@@ -371,7 +371,7 @@ defmodule Opus.Dispatch do
   end
 
   defp answering(%{id: id} = entry) do
-    endpoint = Map.put_new(entry, :components, nil)
+    endpoint = Map.put_new(entry, :reagents, nil)
 
     case WorkerClient.status(endpoint) do
       {:ok, %{service: ^id, boot: boot}} when is_binary(boot) ->

@@ -17,7 +17,7 @@ defmodule Prima.Semver do
   true only when BOTH sides parse — an unparsable seed directory name
   never supersedes anything.
 
-  The component domain spells it `Compendium.Semver`, which delegates
+  The Compendium spells it `Compendium.Semver`, which delegates
   here; the identity domain reads it through `Prima.EntryRow.latest_of/1`.
   """
 

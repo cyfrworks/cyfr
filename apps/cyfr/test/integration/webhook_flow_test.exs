@@ -57,15 +57,15 @@ defmodule CyfrWeb.WebhookFlowIntegrationTest do
   defp create_hook!(ctx, name, opts \\ %{}) do
     # Registered but artifact-less: create-time target validation passes,
     # execution fails cleanly, which is the path these tests observe.
-    comp = "wh-target-#{System.unique_integer([:positive])}"
-    Sanctum.Test.EntryHelpers.register_test_entry(comp, "1.0.0", "r", %{})
-    profile = Sanctum.Test.ConsentFixtures.bindable_profile(ctx, "r:local.#{comp}")
+    entry = "wh-target-#{System.unique_integer([:positive])}"
+    Sanctum.Test.EntryHelpers.register_test_entry(entry, "1.0.0", "r", %{})
+    profile = Sanctum.Test.ConsentFixtures.bindable_profile(ctx, "r:local.#{entry}")
 
     {:ok, result} =
       Sanctum.TestContext.create_webhook(
         ctx,
         Map.merge(
-          %{name: name, target_ref: "r:local.#{comp}", function: "api#run", profile_id: profile},
+          %{name: name, target_ref: "r:local.#{entry}", function: "api#run", profile_id: profile},
           opts
         )
         # After the merge, so a fixture naming a real header still wins.

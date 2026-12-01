@@ -151,8 +151,8 @@ defmodule Compendium.BuildsTest do
       assert {:ok, @lock} = Arca.get(Sanctum.Context.actor(ctx), @unit ++ ["src", "Cargo.lock"])
       wait_until(fn -> registered?(ctx) end, 10_000, "the built reagent to be registered")
 
-      assert {:ok, component} = Compendium.Registry.get(ctx, "adder", "0.1.0", "local", "r")
-      assert component.digest == real.digest
+      assert {:ok, entry} = Compendium.Registry.get(ctx, "adder", "0.1.0", "local", "r")
+      assert entry.digest == real.digest
       ScriptedBuilder.await_builds()
     end
 

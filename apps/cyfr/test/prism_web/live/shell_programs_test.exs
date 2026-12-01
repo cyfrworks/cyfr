@@ -73,7 +73,7 @@ defmodule PrismWeb.ShellProgramsTest do
     now = DateTime.utc_now() |> DateTime.truncate(:microsecond)
 
     {:ok, _} =
-      Arca.ReagentStorage.put_entry(Sanctum.Context.actor(ctx), %{
+      Arca.EntryStorage.put_entry(Sanctum.Context.actor(ctx), %{
         id: "cmp_markets_#{System.unique_integer([:positive])}",
         name: "markets",
         version: "1.0.0",

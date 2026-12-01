@@ -29,7 +29,7 @@ defmodule PrismWeb.CompendiumLive do
       |> assign(:active_nav, "compendium")
       # HEEx reads assigns, so expose the publisher as an assign.
       |> assign(:local_publisher, @local_publisher)
-      |> assign(:components, [])
+      |> assign(:entries, [])
       |> assign(:grouped, %{})
       |> assign(:kind_filter, nil)
       |> assign(:loading, true)
@@ -430,7 +430,7 @@ defmodule PrismWeb.CompendiumLive do
   # still being the expanded one — a row collapsed (or swapped) while the
   # fetch ran must not repaint.
   def handle_info({:load_expand, group}, socket) do
-    latest_ref = comp_ref(group.latest)
+    latest_ref = entry_ref(group.latest)
 
     # A refused inspection (a dependency stored damaged among its reasons)
     # is shown in the detail's place, and the card offers no grant.
@@ -550,7 +550,7 @@ defmodule PrismWeb.CompendiumLive do
   def handle_info({:push_complete, _ref, {:ok, result}}, socket) do
     socket = clear_task_timeout(socket, :push)
     unsubscribe_progress(socket)
-    oci_ref = comp_field(result, :oci_reference) || result[:oci_reference]
+    oci_ref = entry_field(result, :oci_reference) || result[:oci_reference]
 
     complete_entry = %{
       phase: :complete,
@@ -604,12 +604,12 @@ defmodule PrismWeb.CompendiumLive do
     # Try to find a matching group by checking name_ref or latest ref
     group =
       Enum.find(groups, fn g ->
-        g.name_ref == ref || comp_ref(g.latest) == ref ||
-          String.starts_with?(comp_ref(g.latest), ref)
+        g.name_ref == ref || entry_ref(g.latest) == ref ||
+          String.starts_with?(entry_ref(g.latest), ref)
       end)
 
     if group do
-      latest_ref = comp_ref(group.latest)
+      latest_ref = entry_ref(group.latest)
       send(self(), {:load_expand, group})
 
       {:noreply,
@@ -770,7 +770,7 @@ defmodule PrismWeb.CompendiumLive do
   defp assign_plan(socket, {:error, reason}),
     do: socket |> assign(:expanded_plan, nil) |> assign(:expanded_plan_refusal, reason)
 
-  defp need_type(need), do: "#{comp_field(need, :kind)}:#{comp_field(need, :qualifier)}"
+  defp need_type(need), do: "#{entry_field(need, :kind)}:#{entry_field(need, :qualifier)}"
 
   defp do_registry_search(socket, query) do
     args = %{"action" => "search", "query" => query, "limit" => 30}
@@ -840,9 +840,9 @@ defmodule PrismWeb.CompendiumLive do
     groups = group_by_entry(all_entries)
 
     # Recompute derived views when their source data changes.
-    installed_refs = all_entries |> Enum.map(&comp_ref/1) |> MapSet.new()
+    installed_refs = all_entries |> Enum.map(&entry_ref/1) |> MapSet.new()
 
-    installed_digests = Map.new(all_entries, &{comp_ref(&1), comp_field(&1, :digest)})
+    installed_digests = Map.new(all_entries, &{entry_ref(&1), entry_field(&1, :digest)})
 
     socket
     |> assign(:all_entries, all_entries)
@@ -870,7 +870,7 @@ defmodule PrismWeb.CompendiumLive do
         groups
         |> Task.async_stream(
           fn group ->
-            ref = comp_ref(group.latest)
+            ref = entry_ref(group.latest)
 
             result =
               try do
@@ -921,23 +921,23 @@ defmodule PrismWeb.CompendiumLive do
       |> Enum.into(%{})
 
     socket
-    |> assign(:components, groups)
+    |> assign(:entries, groups)
     |> assign(:grouped, grouped)
   end
 
-  defp group_by_entry(components),
-    do: Compendium.group_by_entry(components)
+  defp group_by_entry(entries),
+    do: Compendium.group_by_entry(entries)
 
   # --- Data helpers ---
 
-  defp search_install_status(comp, installed_refs, installed_digests) do
-    ref = build_search_ref(comp)
+  defp search_install_status(entry, installed_refs, installed_digests) do
+    ref = build_search_ref(entry)
 
     cond do
       # Check live installed state (refreshed after each pull)
       MapSet.member?(installed_refs, ref) ->
         local_digest = Map.get(installed_digests, ref)
-        remote_digest = comp_field(comp, :digest)
+        remote_digest = entry_field(entry, :digest)
 
         if local_digest && remote_digest && local_digest != remote_digest do
           :update_available
@@ -946,7 +946,7 @@ defmodule PrismWeb.CompendiumLive do
         end
 
       # Server-provided update hint from merged search
-      comp_field(comp, :update_available) == true ->
+      entry_field(entry, :update_available) == true ->
         :update_available
 
       true ->
@@ -954,16 +954,16 @@ defmodule PrismWeb.CompendiumLive do
     end
   end
 
-  defp build_search_ref(comp) do
-    ref = comp[:entry_ref]
-    if ref, do: ref, else: build_ref_from_fields(comp)
+  defp build_search_ref(entry) do
+    ref = entry[:entry_ref]
+    if ref, do: ref, else: build_ref_from_fields(entry)
   end
 
-  defp build_ref_from_fields(comp) do
-    kind = comp_field(comp, :kind)
-    name = comp_field(comp, :name)
-    publisher = comp_field(comp, :publisher) || comp_field(comp, :namespace_slug)
-    version = comp_field(comp, :version)
+  defp build_ref_from_fields(entry) do
+    kind = entry_field(entry, :kind)
+    name = entry_field(entry, :name)
+    publisher = entry_field(entry, :publisher) || entry_field(entry, :namespace_slug)
+    version = entry_field(entry, :version)
 
     # The one ref constructor. The hand-built ref here once DROPPED the
     # `local` namespace ("r:files:0.5.2"), which the parser rightly
@@ -1012,7 +1012,7 @@ defmodule PrismWeb.CompendiumLive do
   defp entries_count(count), do: "#{count} entries"
 
   # Every row of `entry.list` carries its versioned reference.
-  defp comp_ref(c), do: c.entry_ref
+  defp entry_ref(c), do: c.entry_ref
 
   # Strip the kind from a ref: "r:local.openai" -> "local.openai".
   #
@@ -1028,9 +1028,9 @@ defmodule PrismWeb.CompendiumLive do
   end
 
   # Extract publisher from an entry or ref
-  defp extract_publisher(comp) when is_map(comp) do
+  defp extract_publisher(entry) when is_map(entry) do
     Prima.EntryPath.normalize_publisher(
-      comp_field(comp, :publisher) || comp_field(comp, :namespace_slug)
+      entry_field(entry, :publisher) || entry_field(entry, :namespace_slug)
     )
   end
 
@@ -1060,7 +1060,7 @@ defmodule PrismWeb.CompendiumLive do
   # Get the latest version's versioned ref for API calls (setup_plan, etc.)
   defp latest_versioned_ref(socket) do
     case socket.assigns.expanded_versions do
-      [latest | _] -> comp_ref(latest)
+      [latest | _] -> entry_ref(latest)
       _ -> socket.assigns.expanded_ref
     end
   end
@@ -1070,8 +1070,8 @@ defmodule PrismWeb.CompendiumLive do
   # `entry/inspect` is the exception: it answers string keys
   # (`Compendium.Entry.inspect_entry/2`), so the expanded detail
   # is read by string.
-  defp comp_field(c, key) when is_map(c), do: c[key]
-  defp comp_field(_, _), do: nil
+  defp entry_field(c, key) when is_map(c), do: c[key]
+  defp entry_field(_, _), do: nil
 
   # The ref of the newest shipped version of a bundled row's line that
   # the athanor does not hold yet — what Update pulls — or nil: the
@@ -1079,11 +1079,11 @@ defmodule PrismWeb.CompendiumLive do
   # version, and a line whose newest shipped version is already held has
   # nothing to update to.
   defp newer_shipped_ref(ver, versions) do
-    with true <- comp_field(ver, :provenance) == "bundled",
-         [newest | _] <- comp_field(ver, :shipped_versions) || [],
-         true <- Prima.Semver.strictly_newer?(newest, comp_field(ver, :version)),
-         false <- Enum.any?(versions, &(comp_field(&1, :version) == newest)),
-         {:ok, cref} <- Prima.EntryRef.parse(comp_ref(ver)) do
+    with true <- entry_field(ver, :provenance) == "bundled",
+         [newest | _] <- entry_field(ver, :shipped_versions) || [],
+         true <- Prima.Semver.strictly_newer?(newest, entry_field(ver, :version)),
+         false <- Enum.any?(versions, &(entry_field(&1, :version) == newest)),
+         {:ok, cref} <- Prima.EntryRef.parse(entry_ref(ver)) do
       Prima.EntryRef.to_string(%Prima.EntryRef{cref | version: newest})
     else
       _ -> nil
@@ -1284,7 +1284,7 @@ defmodule PrismWeb.CompendiumLive do
                             search_install_status(ver, @installed_refs, @installed_digests) %>
                           <div class="flex items-center justify-between py-1.5">
                             <span class="font-mono text-xs text-gray-300">
-                              {comp_field(ver, :version)}
+                              {entry_field(ver, :version)}
                             </span>
                             <div class="flex items-center gap-2">
                               <span
@@ -1373,12 +1373,12 @@ defmodule PrismWeb.CompendiumLive do
 
       <div :if={@loading} class="text-center text-gray-500 py-12">Loading...</div>
 
-      <div :if={!@loading && @components == []} class="py-8">
+      <div :if={!@loading && @entries == []} class="py-8">
         <.empty_state message="No entries found" />
       </div>
 
       <!-- Grouped entry tables, one for each kind -->
-      <div :if={!@loading && @components != []} class="space-y-6">
+      <div :if={!@loading && @entries != []} class="space-y-6">
         <section :for={{kind, groups} <- @sorted_groups} data-kind={kind}>
           <div class="flex items-center gap-2 mb-1">
             <h3 class="text-sm font-semibold text-white">{kind_label(kind)}</h3>
@@ -1428,8 +1428,8 @@ defmodule PrismWeb.CompendiumLive do
                             :if={
                               Enum.any?(
                                 group.versions,
-                                &(comp_field(&1, :superseded) ||
-                                    comp_field(&1, :upstream_superseded))
+                                &(entry_field(&1, :superseded) ||
+                                    entry_field(&1, :upstream_superseded))
                               )
                             }
                             class="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium bg-emerald-900/50 text-emerald-300"
@@ -1456,7 +1456,7 @@ defmodule PrismWeb.CompendiumLive do
                             navigate={
                               PrismWeb.Focus.path(
                                 @athanor_route,
-                                "/compendium/" <> URI.encode(comp_ref(group.latest))
+                                "/compendium/" <> URI.encode(entry_ref(group.latest))
                               )
                             }
                             data-test="run-page"
@@ -1509,11 +1509,11 @@ defmodule PrismWeb.CompendiumLive do
                                 </thead>
                                 <tbody class="divide-y divide-gray-800/50">
                                   <%= for {ver, idx} <- Enum.with_index(@expanded_versions) do %>
-                                    <% ver_ref = comp_ref(ver) %>
+                                    <% ver_ref = entry_ref(ver) %>
                                     <tr class="hover:bg-gray-800/30">
                                       <td class="px-3 py-2 text-sm">
                                         <span class="font-mono text-white">
-                                          {comp_field(ver, :version)}
+                                          {entry_field(ver, :version)}
                                         </span>
                                         <span
                                           :if={idx == 0}
@@ -1521,7 +1521,7 @@ defmodule PrismWeb.CompendiumLive do
                                         >
                                           latest
                                         </span>
-                                        <% badge = provenance_badge(comp_field(ver, :provenance)) %>
+                                        <% badge = provenance_badge(entry_field(ver, :provenance)) %>
                                         <span
                                           :if={badge}
                                           class={"ml-1.5 inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium #{elem(badge, 1)}"}
@@ -1529,19 +1529,19 @@ defmodule PrismWeb.CompendiumLive do
                                           {elem(badge, 0)}
                                         </span>
                                         <span
-                                          :if={comp_field(ver, :upstream_superseded)}
+                                          :if={entry_field(ver, :upstream_superseded)}
                                           class="ml-1.5 inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium bg-emerald-900/50 text-emerald-300"
-                                          title={"forked from #{comp_field(ver, :forked_from)} — a newer upstream version is available locally"}
+                                          title={"forked from #{entry_field(ver, :forked_from)} — a newer upstream version is available locally"}
                                         >
                                           upstream updated
                                         </span>
                                       </td>
                                       <td class="px-3 py-2 text-sm text-gray-400">
-                                        {format_bytes(comp_field(ver, :size))}
+                                        {format_bytes(entry_field(ver, :size))}
                                       </td>
                                       <td class="px-3 py-2 text-sm text-gray-500 font-mono text-xs">
-                                        <span title={comp_field(ver, :digest) || ""}>
-                                          {(comp_field(ver, :digest) || "")
+                                        <span title={entry_field(ver, :digest) || ""}>
+                                          {(entry_field(ver, :digest) || "")
                                           |> to_string()
                                           |> String.slice(0..15)}...
                                         </span>
@@ -1573,7 +1573,7 @@ defmodule PrismWeb.CompendiumLive do
                                           </span>
                                           <.button
                                             :if={
-                                              comp_field(ver, :publisher) == @local_publisher &&
+                                              entry_field(ver, :publisher) == @local_publisher &&
                                                 !@pushing
                                             }
                                             variant="ghost"
@@ -1586,7 +1586,7 @@ defmodule PrismWeb.CompendiumLive do
                                           </.button>
                                           <.button
                                             :if={
-                                              comp_field(ver, :provenance) == "bundled" && !@pushing
+                                              entry_field(ver, :provenance) == "bundled" && !@pushing
                                             }
                                             variant="ghost"
                                             class="text-xs px-2 py-0.5 text-amber-400 hover:text-amber-300"
@@ -1598,7 +1598,7 @@ defmodule PrismWeb.CompendiumLive do
                                           </.button>
                                           <.button
                                             :if={
-                                              comp_field(ver, :provenance) != "bundled" && !@pushing
+                                              entry_field(ver, :provenance) != "bundled" && !@pushing
                                             }
                                             variant="ghost"
                                             class="text-xs px-2 py-0.5 text-red-400 hover:text-red-300"
@@ -1709,22 +1709,22 @@ defmodule PrismWeb.CompendiumLive do
                               >
                                 <div :for={need <- plan_field(@expanded_plan, :needs) || []}>
                                   <dt class="text-xs text-gray-500 uppercase flex items-center gap-2">
-                                    {comp_field(need, :name)}
+                                    {entry_field(need, :name)}
                                     <span class="font-mono normal-case text-gray-600">
                                       {need_type(need)}
                                     </span>
                                     <span
-                                      :if={comp_field(need, :required)}
+                                      :if={entry_field(need, :required)}
                                       class="text-red-400 normal-case"
                                     >
                                       required
                                     </span>
                                   </dt>
                                   <dd
-                                    :if={comp_field(need, :reason)}
+                                    :if={entry_field(need, :reason)}
                                     class="text-sm text-gray-300 mt-1"
                                   >
-                                    {comp_field(need, :reason)}
+                                    {entry_field(need, :reason)}
                                   </dd>
                                 </div>
                               </dl>
@@ -1744,7 +1744,7 @@ defmodule PrismWeb.CompendiumLive do
                                   :for={dep <- plan_field(@expanded_plan, :dependencies) || []}
                                   color="blue"
                                 >
-                                  {comp_field(dep, :ref)}
+                                  {entry_field(dep, :ref)}
                                 </.badge>
                               </dd>
                             </div>

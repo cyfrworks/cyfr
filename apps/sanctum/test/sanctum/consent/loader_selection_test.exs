@@ -58,7 +58,7 @@ defmodule Sanctum.Consent.LoaderSelectionTest do
     {:ok, ctx: ctx}
   end
 
-  # The catalyst's own profile: the person bound their key here.
+  # The callee's own profile: the person bound their key here.
   defp put_callee!(ctx, opts \\ []) do
     status = Keyword.get(opts, :status, :active)
     vault = Keyword.get(opts, :vault, @key_vault)
@@ -115,7 +115,7 @@ defmodule Sanctum.Consent.LoaderSelectionTest do
       })
   end
 
-  # The formula's profile: its edge to the catalyst selects the profile
+  # The caller's profile: its edge to the callee selects the profile
   # above. Its rows are the selection's own unless `refs` names others.
   defp put_caller!(ctx, selection, refs \\ nil) do
     profile = %{
@@ -133,7 +133,7 @@ defmodule Sanctum.Consent.LoaderSelectionTest do
           @caller => %{
             "limits" => Fixtures.limits_map(),
             "edges" => %{
-              "@ingress" => %{"tools" => ["component.list"]},
+              "@ingress" => %{"tools" => ["entry.list"]},
               @callee => %{
                 "vault" => selection,
                 "egress" => %{"domains" => ["api.anthropic.com"]}
@@ -234,7 +234,7 @@ defmodule Sanctum.Consent.LoaderSelectionTest do
       )
   end
 
-  test "the selection resolves to the catalyst's bound entry, and the child carries it",
+  test "the selection resolves to the callee's bound entry, and the child carries it",
        %{ctx: ctx} do
     put_callee!(ctx)
     profile = put_caller!(ctx, %{"via" => %{"label" => "default"}})
@@ -261,7 +261,7 @@ defmodule Sanctum.Consent.LoaderSelectionTest do
              }
            }
 
-    # The formula's own ingress lends nothing; its consent references no entry.
+    # The caller's own ingress lends nothing; its consent references no entry.
     assert authority.resources.vault == nil
 
     # In-chain the child gets exactly the resolved edge — the same rule as
@@ -341,7 +341,7 @@ defmodule Sanctum.Consent.LoaderSelectionTest do
 
     assert %{entry_id: "vault-anthropic"} = edge_vault(load!(ctx, profile))
 
-    # The person rebinds the catalyst to a differently shaped credential.
+    # The person rebinds the callee to a differently shaped credential.
     put_callee!(ctx, vault: Map.put(@key_vault, "binding_digest", "sha256:other"))
 
     assert %{via: %{label: "default", binding_digest: "sha256:anthropic"}} =
@@ -387,7 +387,7 @@ defmodule Sanctum.Consent.LoaderSelectionTest do
 
     assert %{projection: %{fields: ^lent, scopes: []}} = edge_vault(authority)
 
-    # The child the formula calls is handed the lender's map, so it reads
+    # The child the caller calls is handed the lender's map, so it reads
     # its own field names from the lender's entry fields.
     {:child, child} =
       Transition.step(authority, :call, Fixtures.invoke(@callee, need: nil, declared_needs: []))
@@ -446,7 +446,7 @@ defmodule Sanctum.Consent.LoaderSelectionTest do
     put_callee!(ctx, status: :needs_consent)
     assert %{via: _} = edge_vault(load!(ctx, profile))
 
-    # A profile of that label on another component is not the target's.
+    # A profile of that label on another entry is not the target's.
     put_callee!(ctx, source_ref: "r:local.other")
     assert %{via: _} = edge_vault(load!(ctx, profile))
 
@@ -466,8 +466,8 @@ defmodule Sanctum.Consent.LoaderSelectionTest do
   test "the same entry with two binding digests is refused", %{ctx: ctx} do
     role = "agent:local.web"
 
-    # The catalyst's own profile binds the entry under a digest that is not
-    # the one the formula's bound edge carries. The conflict arrives
+    # The callee's own profile binds the entry under a digest that is not
+    # the one the caller's bound edge carries. The conflict arrives
     # through resolution rather than through the stored refs, which is the
     # only way it can arrive at all: one consent cannot hold two reference
     # rows for one entry.

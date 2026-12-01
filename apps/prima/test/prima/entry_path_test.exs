@@ -20,7 +20,7 @@ defmodule Prima.EntryPathTest do
     end
 
     test "reads a publisher directory and anything under it, whatever the domain grammar says" do
-      # Positions only: a unit's validity is the component domain's
+      # Positions only: a unit's validity is the Compendium's
       # grammar, and a caller holds a unit that grammar located.
       assert EntryPath.publisher(["entries", "acme"]) == {:ok, "acme"}
       assert EntryPath.publisher(["entries", "acme", "r", "tool"]) == {:ok, "acme"}
@@ -30,7 +30,7 @@ defmodule Prima.EntryPathTest do
       for segments <- [
             [],
             ["entries"],
-            ["components", "r", "acme"],
+            ["reagents", "r", "acme"],
             ["data", "acme", "r", "tool", "1.0.0"],
             ["aqua", "roles", "writer.md"],
             ["aqua", "skills", "tidy", "SKILL.md"]

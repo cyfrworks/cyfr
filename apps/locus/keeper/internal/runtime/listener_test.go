@@ -278,7 +278,7 @@ func TestEveryStartOfTheVectorsIsAnsweredAsItSaysAndOnlyTheAcceptedOneRuns(t *te
 		t.Fatalf("%d start cases", len(cases))
 	}
 	r := startService(t, realRunners)
-	echo := component(t, "echo.wasm")
+	echo := reagent(t, "echo.wasm")
 	oks := 0
 	for _, c := range cases {
 		var change struct {

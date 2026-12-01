@@ -54,7 +54,7 @@ defmodule Sanctum.Gate.BulkContentRefusalLogTest do
       "data" => []
     }
 
-    # The declaration accepts this call. The handler refuses its component
+    # The declaration accepts this call. The handler refuses its entry
     # name, so no version is written and the request log still closes.
     {:ok, {_provider, definition}} = Sanctum.Catalog.lookup("canvas")
     assert {:ok, ^args} = Prima.Operation.cast(definition, args)

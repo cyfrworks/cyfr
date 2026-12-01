@@ -8,7 +8,7 @@ defmodule Prima.Authority.RootIngressTest do
   alias Prima.Authority.Transition
   alias Prima.Test.AuthorityFixtures, as: Fixtures
 
-  # Direct catalyst invocation receives resources through the synthetic @ingress edge.
+  # Direct reagent invocation receives resources through the synthetic @ingress edge.
 
   @callee "r:supabase.com.database"
 
@@ -40,7 +40,7 @@ defmodule Prima.Authority.RootIngressTest do
     blob
   end
 
-  test "a directly invoked catalyst receives exactly its @ingress resources" do
+  test "a directly invoked reagent receives exactly its @ingress resources" do
     blob = callee_rooted_blob()
 
     {:ok, auth} =

@@ -393,7 +393,7 @@ defmodule Cyfr.BusPayloadTest do
       end
 
       for class <- Prima.Refusal.classes() do
-        refusal = %Prima.Refusal{class: class, reason: :x, message: "a component's own words"}
+        refusal = %Prima.Refusal{class: class, reason: :x, message: "a reagent's own words"}
         cause = Cyfr.Bus.Payload.cause(class)
         assert cause in Cyfr.Bus.Payload.causes()
 

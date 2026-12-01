@@ -465,7 +465,7 @@ defmodule Prima.IdentityTest do
     test "a preview row with a key that is no string is refused, at the top and in its values" do
       row = %{
         "kind" => "tools",
-        "node" => "formula",
+        "node" => "caller",
         "values" => %{"tools" => ["execution.run"]},
         "narrowed" => false
       }

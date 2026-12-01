@@ -66,7 +66,7 @@ defmodule Sanctum.WebhookTest do
     # A webhook must never be registered against a ref that does not
     # exist: it would go live the moment anyone published that name,
     # because delivery resolves the ref again at request time. The row is
-    # read through the component-facts port, which answers the exact
+    # read through the entry-facts port, which answers the exact
     # version a pinned ref names — so a target pinned to a version the
     # athanor no longer holds is refused on its own terms, not admitted on
     # its name.

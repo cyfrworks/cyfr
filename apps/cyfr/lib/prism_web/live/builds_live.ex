@@ -16,7 +16,7 @@ defmodule PrismWeb.BuildsLive do
       |> assign(:active_nav, "builds")
       |> assign(:toolchains, [])
       |> assign(:reference, "")
-      |> assign(:components, [])
+      |> assign(:entries, [])
       |> assign(:build_output, nil)
       |> assign(:build_log, [])
       |> assign(:build_id, nil)
@@ -113,7 +113,7 @@ defmodule PrismWeb.BuildsLive do
     socket =
       case discover_local_entries(socket.assigns.context) do
         {:ok, entry_refs} ->
-          assign(socket, :components, entry_refs)
+          assign(socket, :entries, entry_refs)
 
         {:error, reason} ->
           # An unreadable tree is an outage, not an empty picker — say so
@@ -121,7 +121,7 @@ defmodule PrismWeb.BuildsLive do
           Logger.warning("[BuildsLive] entry discovery failed: #{inspect(reason)}")
 
           socket
-          |> assign(:components, [])
+          |> assign(:entries, [])
           |> put_flash(:error, "Entry discovery failed — storage is unreachable")
       end
 
@@ -249,7 +249,7 @@ defmodule PrismWeb.BuildsLive do
                 class="w-full rounded-lg bg-gray-800 border border-gray-700 px-4 py-2 text-sm text-white focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
               >
                 <option value="" selected={@reference == ""}>Select an entry...</option>
-                <option :for={ref <- @components} value={ref} selected={@reference == ref}>
+                <option :for={ref <- @entries} value={ref} selected={@reference == ref}>
                   {ref}
                 </option>
               </select>

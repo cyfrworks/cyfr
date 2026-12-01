@@ -393,7 +393,7 @@ defmodule Sanctum.Consent.CommitDigestTest do
   end
 
   describe "origins" do
-    test "a commit naming who may start the component has no digest" do
+    test "a commit naming who may start the entry has no digest" do
       assert CommitDigest.compute(Map.put(@base, :origins, [:interactive])) ==
                {:error, {:invalid_commit, :unknown_field, ":origins"}}
     end

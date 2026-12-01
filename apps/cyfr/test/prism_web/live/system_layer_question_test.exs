@@ -99,7 +99,7 @@ defmodule PrismWeb.SystemLayerQuestionTest do
         authenticated: true
       )
 
-    component = Q.reagent!(ctx)
+    reagent = Q.reagent!(ctx)
 
     test = self()
     handler = "question-answered-#{System.unique_integer([:positive])}"
@@ -131,7 +131,7 @@ defmodule PrismWeb.SystemLayerQuestionTest do
 
     on_exit(fn -> :telemetry.detach(dispatched) end)
 
-    %{conn: conn, user: user, athanor: athanor, ctx: ctx, component: component}
+    %{conn: conn, user: user, athanor: athanor, ctx: ctx, reagent: reagent}
   end
 
   # ---------------------------------------------------------------------------
@@ -239,7 +239,7 @@ defmodule PrismWeb.SystemLayerQuestionTest do
     test "is drawn on two screens of the person, and on one opened while it waits", setup do
       first = screen!(setup)
       second = screen!(setup)
-      {_run, ref} = Q.open!(setup.ctx, setup.component)
+      {_run, ref} = Q.open!(setup.ctx, setup.reagent)
       id = Prompt.question_id(ref)
 
       for view <- [first, second] do
@@ -305,7 +305,7 @@ defmodule PrismWeb.SystemLayerQuestionTest do
     test "takes its first focus on its heading, which is no Tab stop, and not on a choice or the block",
          setup do
       view = screen!(setup)
-      {_run, ref} = Q.open!(setup.ctx, setup.component)
+      {_run, ref} = Q.open!(setup.ctx, setup.reagent)
       shows!(view, Prompt.question_id(ref))
 
       # The browser half focuses the one element marked `data-focus-first`
@@ -321,7 +321,7 @@ defmodule PrismWeb.SystemLayerQuestionTest do
            "four on one line wide and two by two narrow, and wraps its line at a word",
          setup do
       view = screen!(setup)
-      {_run, ref} = Q.open!(setup.ctx, setup.component)
+      {_run, ref} = Q.open!(setup.ctx, setup.reagent)
       shows!(view, Prompt.question_id(ref))
       html = render(view)
 
@@ -380,7 +380,7 @@ defmodule PrismWeb.SystemLayerQuestionTest do
            "and left as the person sets it through every re-render, with the time left beside it",
          setup do
       view = screen!(setup)
-      {first_run, ref} = Q.open!(setup.ctx, setup.component)
+      {first_run, ref} = Q.open!(setup.ctx, setup.reagent)
       shows!(view, Prompt.question_id(ref))
       html = render(view)
 
@@ -405,7 +405,7 @@ defmodule PrismWeb.SystemLayerQuestionTest do
       assert find(details, ~s([data-test="question-countdown"])) == []
 
       # Another card queuing behind re-renders this one: the same Details.
-      {_second_run, second} = Q.open!(setup.ctx, setup.component)
+      {_second_run, second} = Q.open!(setup.ctx, setup.reagent)
 
       wait_until(
         fn -> length(layer_assigns(view).queue) == 1 end,
@@ -428,7 +428,7 @@ defmodule PrismWeb.SystemLayerQuestionTest do
     test "takes focus on its sentence, then Tab to the cross, Details, its operation and the groups",
          setup do
       view = screen!(setup)
-      {_run, ref} = Q.open!(setup.ctx, setup.component)
+      {_run, ref} = Q.open!(setup.ctx, setup.reagent)
       shows!(view, Prompt.question_id(ref))
 
       # In document order, which is the order Tab takes: the sentence the
@@ -449,7 +449,7 @@ defmodule PrismWeb.SystemLayerQuestionTest do
       desktop = screen!(setup, %{"listen" => :own})
       panel = screen!(setup, %{"listen" => false})
       page = screen!(setup)
-      {_run, ref} = Q.open!(setup.ctx, setup.component)
+      {_run, ref} = Q.open!(setup.ctx, setup.reagent)
 
       shows!(page, Prompt.question_id(ref))
       assert open_prompt(desktop) == nil
@@ -462,7 +462,7 @@ defmodule PrismWeb.SystemLayerQuestionTest do
 
     test "a fact heard again draws no second card", setup do
       view = screen!(setup)
-      {_run, ref} = Q.open!(setup.ctx, setup.component)
+      {_run, ref} = Q.open!(setup.ctx, setup.reagent)
       id = Prompt.question_id(ref)
       shows!(view, id)
 
@@ -483,7 +483,7 @@ defmodule PrismWeb.SystemLayerQuestionTest do
 
     test "a stream opened again reads what waits and draws no second card", setup do
       view = screen!(setup)
-      {_run, ref} = Q.open!(setup.ctx, setup.component)
+      {_run, ref} = Q.open!(setup.ctx, setup.reagent)
       id = Prompt.question_id(ref)
       shows!(view, id)
 
@@ -528,7 +528,7 @@ defmodule PrismWeb.SystemLayerQuestionTest do
              ["allow_once"]}
           ] do
         {run, ref} =
-          Q.open!(setup.ctx, setup.component,
+          Q.open!(setup.ctx, setup.reagent,
             caller: caller,
             request: %{summary: "drop the table users in the project acme"}
           )
@@ -549,10 +549,10 @@ defmodule PrismWeb.SystemLayerQuestionTest do
                ) ==
                  List.wrap(name)
 
-        assert [component] =
+        assert [reagent] =
                  find(html, ~s(#system-layer-title strong[data-test="question-component-name"]))
 
-        assert LazyHTML.text(component) == "tables"
+        assert LazyHTML.text(reagent) == "tables"
         [started_by] = find(html, ~s([data-test="question-started-by"]))
         assert String.trim(LazyHTML.text(started_by)) == words
 
@@ -619,7 +619,7 @@ defmodule PrismWeb.SystemLayerQuestionTest do
                })
 
       confirmation = Prompt.confirmation_id(Prima.Confirmation.ref(id))
-      {_run, ref} = Q.open!(setup.ctx, setup.component)
+      {_run, ref} = Q.open!(setup.ctx, setup.reagent)
       question = Prompt.question_id(ref)
       pages = signed_in_pages(workspace!(setup.ctx))
 
@@ -646,7 +646,7 @@ defmodule PrismWeb.SystemLayerQuestionTest do
     test "take the card's answer, and the page goes on", setup do
       for {entry, url} <- signed_in_pages(workspace!(setup.ctx)), entry != "/chat" do
         {:ok, view, _html} = live(setup.conn, url)
-        {_run, ref} = Q.open!(setup.ctx, setup.component)
+        {_run, ref} = Q.open!(setup.ctx, setup.reagent)
         id = Prompt.question_id(ref)
         shows!(view, id, "the card on #{entry}")
 
@@ -780,7 +780,7 @@ defmodule PrismWeb.SystemLayerQuestionTest do
         spawn_link(fn ->
           receive do
             {:read_held, view_pid} ->
-              {_run, ref} = Q.open!(setup.ctx, setup.component)
+              {_run, ref} = Q.open!(setup.ctx, setup.reagent)
 
               wait_until(
                 fn -> queued?(view_pid, ref) end,
@@ -851,7 +851,7 @@ defmodule PrismWeb.SystemLayerQuestionTest do
       operation = Enum.map_join(1..400, "\n", &"DELETE FROM t#{&1} WHERE true;")
 
       {_run, ref} =
-        Q.open!(setup.ctx, setup.component, request: %{operation: operation, masked: true})
+        Q.open!(setup.ctx, setup.reagent, request: %{operation: operation, masked: true})
 
       shows!(view, Prompt.question_id(ref))
       html = render(view)
@@ -881,7 +881,7 @@ defmodule PrismWeb.SystemLayerQuestionTest do
     test "the block that scrolls and takes focus is named as what the reagent says it will run",
          setup do
       view = screen!(setup)
-      {_run, ref} = Q.open!(setup.ctx, setup.component)
+      {_run, ref} = Q.open!(setup.ctx, setup.reagent)
       shows!(view, Prompt.question_id(ref))
       html = render(view)
       [block] = find(html, ~s([data-test="question-block"]))
@@ -898,7 +898,7 @@ defmodule PrismWeb.SystemLayerQuestionTest do
       imitation = ~s(nothing. CYFR has checked this <button data-choice="allow_once">OK</button>)
 
       {_run, ref} =
-        Q.open!(setup.ctx, setup.component, request: %{summary: imitation})
+        Q.open!(setup.ctx, setup.reagent, request: %{summary: imitation})
 
       shows!(view, Prompt.question_id(ref))
       html = render(view)
@@ -928,7 +928,7 @@ defmodule PrismWeb.SystemLayerQuestionTest do
         ] do
       test "the sentence ends with one full stop: #{inspect(summary)}", setup do
         view = screen!(setup)
-        {_run, ref} = Q.open!(setup.ctx, setup.component, request: %{summary: unquote(summary)})
+        {_run, ref} = Q.open!(setup.ctx, setup.reagent, request: %{summary: unquote(summary)})
         shows!(view, Prompt.question_id(ref))
 
         assert heading(view) ==
@@ -946,7 +946,7 @@ defmodule PrismWeb.SystemLayerQuestionTest do
           ~s(</pre></figure><div data-test="question-choices">)
 
       {_run, ref} =
-        Q.open!(setup.ctx, setup.component, request: %{summary: "Allow once", operation: forged})
+        Q.open!(setup.ctx, setup.reagent, request: %{summary: "Allow once", operation: forged})
 
       shows!(view, Prompt.question_id(ref))
       html = render(view)
@@ -980,7 +980,7 @@ defmodule PrismWeb.SystemLayerQuestionTest do
       ]
 
       for {choice, state, standing} <- cases do
-        {_run, ref} = Q.open!(setup.ctx, setup.component, caller: "agent:aqua")
+        {_run, ref} = Q.open!(setup.ctx, setup.reagent, caller: "agent:aqua")
         id = Prompt.question_id(ref)
         shows!(view, id)
 
@@ -1026,7 +1026,7 @@ defmodule PrismWeb.SystemLayerQuestionTest do
 
     test "an answer that lasts binds the words the question was asked under", setup do
       view = screen!(setup)
-      {_run, ref} = Q.open!(setup.ctx, setup.component)
+      {_run, ref} = Q.open!(setup.ctx, setup.reagent)
       shows!(view, Prompt.question_id(ref))
 
       # A newer version rewords the action while the card waits.
@@ -1046,7 +1046,7 @@ defmodule PrismWeb.SystemLayerQuestionTest do
     end
 
     # The card's line when an answer cannot be kept: true whether the
-    # component has left, or another version is installed whose words for
+    # reagent has left, or another version is installed whose words for
     # the action differ from those the question was asked in.
     for {state, leave} <- [
           gone: :delete,
@@ -1055,7 +1055,7 @@ defmodule PrismWeb.SystemLayerQuestionTest do
       test "an answer that would last is refused when no installed version asks in these words (#{state}); once still answers",
            setup do
         view = screen!(setup)
-        {_run, ref} = Q.open!(setup.ctx, setup.component)
+        {_run, ref} = Q.open!(setup.ctx, setup.reagent)
         id = Prompt.question_id(ref)
         shows!(view, id)
 
@@ -1066,7 +1066,7 @@ defmodule PrismWeb.SystemLayerQuestionTest do
         end
 
         :ok =
-          Arca.ReagentStorage.delete_entry(
+          Arca.EntryStorage.delete_entry(
             Context.actor(setup.ctx),
             "tables",
             "1.0.0",
@@ -1107,7 +1107,7 @@ defmodule PrismWeb.SystemLayerQuestionTest do
     # choice, as no button on this card does, answers nothing.
     test "a choice the card does not offer sends nothing", setup do
       view = screen!(setup)
-      {_run, ref} = Q.open!(setup.ctx, setup.component, caller: "unknown")
+      {_run, ref} = Q.open!(setup.ctx, setup.reagent, caller: "unknown")
       id = Prompt.question_id(ref)
       shows!(view, id)
 
@@ -1126,7 +1126,7 @@ defmodule PrismWeb.SystemLayerQuestionTest do
 
     test "closing the card without a choice is Don't allow, once", setup do
       view = screen!(setup)
-      {_run, ref} = Q.open!(setup.ctx, setup.component)
+      {_run, ref} = Q.open!(setup.ctx, setup.reagent)
       id = Prompt.question_id(ref)
       shows!(view, id)
 
@@ -1169,7 +1169,7 @@ defmodule PrismWeb.SystemLayerQuestionTest do
 
       # Covered: the question stays current, drawn again once uncovered.
       view = screen!(setup)
-      {_run, covered} = Q.open!(setup.ctx, setup.component)
+      {_run, covered} = Q.open!(setup.ctx, setup.reagent)
       covered_id = Prompt.question_id(covered)
       shows!(view, covered_id)
 
@@ -1191,7 +1191,7 @@ defmodule PrismWeb.SystemLayerQuestionTest do
         live_isolated(setup.conn, GuestHost, session: %{"context" => guest})
 
       {_run, unconfirmable} =
-        Q.open!(setup.ctx, setup.component, request: %{action: "delete_rows"})
+        Q.open!(setup.ctx, setup.reagent, request: %{action: "delete_rows"})
 
       unconfirmable_id = Prompt.question_id(unconfirmable)
 
@@ -1244,19 +1244,19 @@ defmodule PrismWeb.SystemLayerQuestionTest do
         assert open_prompt(view) != id
       end
 
-      {_run, plain} = Q.open!(setup.ctx, setup.component)
+      {_run, plain} = Q.open!(setup.ctx, setup.reagent)
       shows!(view, Prompt.question_id(plain))
       close.(plain)
 
-      {_run, unknown} = Q.open!(setup.ctx, setup.component, caller: "unknown")
+      {_run, unknown} = Q.open!(setup.ctx, setup.reagent, caller: "unknown")
       shows!(view, Prompt.question_id(unknown))
       close.(unknown)
 
-      {_run, once_only} = Q.open!(setup.ctx, setup.component)
+      {_run, once_only} = Q.open!(setup.ctx, setup.reagent)
       shows!(view, Prompt.question_id(once_only))
 
       :ok =
-        Arca.ReagentStorage.delete_entry(
+        Arca.EntryStorage.delete_entry(
           Context.actor(setup.ctx),
           "tables",
           "1.0.0",
@@ -1283,14 +1283,14 @@ defmodule PrismWeb.SystemLayerQuestionTest do
       first = screen!(setup)
       second = screen!(setup)
 
-      {_run, ref} = Q.open!(setup.ctx, setup.component)
+      {_run, ref} = Q.open!(setup.ctx, setup.reagent)
       shows!(first, Prompt.question_id(ref))
       shows!(second, Prompt.question_id(ref))
       choose(first, "allow_once")
       wait_until(fn -> open_prompt(second) == nil end, 2_000, "answered elsewhere")
 
       for stage <- [:expired, :withdrawn] do
-        {run, ref} = Q.open!(setup.ctx, setup.component)
+        {run, ref} = Q.open!(setup.ctx, setup.reagent)
         shows!(first, Prompt.question_id(ref))
         Q.end!(setup.ctx, run, stage)
         wait_until(fn -> open_prompt(first) == nil end, 2_000, "#{stage}")
@@ -1324,10 +1324,10 @@ defmodule PrismWeb.SystemLayerQuestionTest do
       end
 
       # Drawn, and a second queued behind it.
-      {_run, drawn} = Q.open!(setup.ctx, setup.component)
+      {_run, drawn} = Q.open!(setup.ctx, setup.reagent)
       drawn_id = Prompt.question_id(drawn)
       shows!(view, drawn_id)
-      {_run, queued} = Q.open!(setup.ctx, setup.component)
+      {_run, queued} = Q.open!(setup.ctx, setup.reagent)
       queued_id = Prompt.question_id(queued)
 
       wait_until(
@@ -1346,19 +1346,19 @@ defmodule PrismWeb.SystemLayerQuestionTest do
 
       # Never drawn: opened and answered while the page took no facts.
       :ok = :sys.suspend(view.pid)
-      {_run, unseen} = Q.open!(setup.ctx, setup.component)
+      {_run, unseen} = Q.open!(setup.ctx, setup.reagent)
       answer_elsewhere.(unseen)
       :ok = :sys.resume(view.pid)
       reported_once.(Prompt.question_id(unseen), :confirmed)
       assert open_prompt(view) == nil
 
       # Given here, and dismissed here.
-      {_run, here} = Q.open!(setup.ctx, setup.component)
+      {_run, here} = Q.open!(setup.ctx, setup.reagent)
       shows!(view, Prompt.question_id(here))
       choose(view, "allow_once")
       reported_once.(Prompt.question_id(here), :confirmed)
 
-      {_run, closed} = Q.open!(setup.ctx, setup.component)
+      {_run, closed} = Q.open!(setup.ctx, setup.reagent)
       closed_id = Prompt.question_id(closed)
       shows!(view, closed_id)
       view |> with_target("#system-layer") |> render_click("dismiss", %{"id" => closed_id})
@@ -1366,7 +1366,7 @@ defmodule PrismWeb.SystemLayerQuestionTest do
       reported_once.(closed_id, :dismissed)
 
       for stage <- [:expired, :withdrawn] do
-        {run, ref} = Q.open!(setup.ctx, setup.component)
+        {run, ref} = Q.open!(setup.ctx, setup.reagent)
         id = Prompt.question_id(ref)
         shows!(view, id)
         Q.end!(setup.ctx, run, stage)
@@ -1379,7 +1379,7 @@ defmodule PrismWeb.SystemLayerQuestionTest do
 
     test "a question no longer waiting takes its card away when it is answered", setup do
       view = screen!(setup)
-      {run, ref} = Q.open!(setup.ctx, setup.component)
+      {run, ref} = Q.open!(setup.ctx, setup.reagent)
       shows!(view, Prompt.question_id(ref))
 
       # The run ends and its announcement is lost: the answer is refused
@@ -1412,7 +1412,7 @@ defmodule PrismWeb.SystemLayerQuestionTest do
     # `prompt.changes` hears a question's ref and nothing more, and cannot
     # exchange the ref for what the question says.
     test "is refused question.pending for a ref it heard", setup do
-      {_run, ref} = Q.open!(setup.ctx, setup.component)
+      {_run, ref} = Q.open!(setup.ctx, setup.reagent)
 
       frame = %{
         setup.ctx
@@ -1436,7 +1436,7 @@ defmodule PrismWeb.SystemLayerQuestionTest do
     test "is confirmed inside the card that asked, and the answer is repeated once", setup do
       authenticator = Sanctum.TestContext.passkey!(setup.user.user_id)
       view = screen!(setup)
-      {_run, ref} = Q.open!(setup.ctx, setup.component)
+      {_run, ref} = Q.open!(setup.ctx, setup.reagent)
       id = Prompt.question_id(ref)
       shows!(view, id)
 
@@ -1478,7 +1478,7 @@ defmodule PrismWeb.SystemLayerQuestionTest do
       authenticator = Sanctum.TestContext.passkey!(setup.user.user_id)
       asking = screen!(setup)
       proving = screen!(setup)
-      {_run, first} = Q.open!(setup.ctx, setup.component)
+      {_run, first} = Q.open!(setup.ctx, setup.reagent)
       shows!(asking, Prompt.question_id(first))
       choose(asking, "allow_always_any_caller")
       original = waited_ref(asking)
@@ -1488,7 +1488,7 @@ defmodule PrismWeb.SystemLayerQuestionTest do
       # its confirmation steps in front of the first card on the asking
       # screen, whose own confirmation still waits.
       {_run, second} =
-        Q.open!(setup.ctx, setup.component, request: %{action: "delete_rows"})
+        Q.open!(setup.ctx, setup.reagent, request: %{action: "delete_rows"})
 
       assert {:error, {:confirmation_required, %{id: second_id}}} =
                PrismWeb.Ops.call_tool(view_context(proving), "question/answer", %{
@@ -1514,7 +1514,7 @@ defmodule PrismWeb.SystemLayerQuestionTest do
       authenticator = Sanctum.TestContext.passkey!(setup.user.user_id)
       asking = screen!(setup)
       proving = screen!(setup)
-      {_run, first} = Q.open!(setup.ctx, setup.component)
+      {_run, first} = Q.open!(setup.ctx, setup.reagent)
       first_card = Prompt.question_id(first)
       shows!(asking, first_card)
       choose(asking, "allow_always_any_caller")
@@ -1522,7 +1522,7 @@ defmodule PrismWeb.SystemLayerQuestionTest do
       shows!(proving, Prompt.confirmation_id(original), "the first confirmation")
 
       {_run, second} =
-        Q.open!(setup.ctx, setup.component, request: %{action: "delete_rows"})
+        Q.open!(setup.ctx, setup.reagent, request: %{action: "delete_rows"})
 
       assert {:error, {:confirmation_required, %{id: second_id}}} =
                PrismWeb.Ops.call_tool(view_context(proving), "question/answer", %{
@@ -1536,7 +1536,7 @@ defmodule PrismWeb.SystemLayerQuestionTest do
       # The release that declares the action leaves while the first card
       # waits behind: its answer, repeated once proved, is refused there.
       :ok =
-        Arca.ReagentStorage.delete_entry(
+        Arca.EntryStorage.delete_entry(
           Context.actor(setup.ctx),
           "tables",
           "1.0.0",
@@ -1582,7 +1582,7 @@ defmodule PrismWeb.SystemLayerQuestionTest do
            setup do
         asking = screen!(setup)
         proving = screen!(setup)
-        {_run, first} = Q.open!(setup.ctx, setup.component)
+        {_run, first} = Q.open!(setup.ctx, setup.reagent)
         first_card = Prompt.question_id(first)
         shows!(asking, first_card)
         choose(asking, "allow_always_any_caller")
@@ -1591,7 +1591,7 @@ defmodule PrismWeb.SystemLayerQuestionTest do
         # A second question's confirmation, asked from the other screen,
         # steps in front of the first card on the asking screen.
         {_run, second} =
-          Q.open!(setup.ctx, setup.component, request: %{action: "delete_rows"})
+          Q.open!(setup.ctx, setup.reagent, request: %{action: "delete_rows"})
 
         assert {:error, {:confirmation_required, %{id: second_id}}} =
                  PrismWeb.Ops.call_tool(view_context(proving), "question/answer", %{
@@ -1640,7 +1640,7 @@ defmodule PrismWeb.SystemLayerQuestionTest do
     test "withdrawn, the confirmation leaves the card and its choices come back unanswered",
          setup do
       view = screen!(setup)
-      {_run, ref} = Q.open!(setup.ctx, setup.component)
+      {_run, ref} = Q.open!(setup.ctx, setup.reagent)
       shows!(view, Prompt.question_id(ref))
       choose(view, "allow_always_any_caller")
       confirmation = waited_ref(view)
@@ -1671,7 +1671,7 @@ defmodule PrismWeb.SystemLayerQuestionTest do
          setup do
       asking = screen!(setup)
       other = screen!(setup)
-      {run, ref} = Q.open!(setup.ctx, setup.component)
+      {run, ref} = Q.open!(setup.ctx, setup.reagent)
       shows!(asking, Prompt.question_id(ref))
       choose(asking, "allow_always_any_caller")
       confirmation = waited_ref(asking)
@@ -1698,7 +1698,7 @@ defmodule PrismWeb.SystemLayerQuestionTest do
       authenticator = Sanctum.TestContext.passkey!(setup.user.user_id)
       asking = screen!(setup)
       other = screen!(setup)
-      {_run, ref} = Q.open!(setup.ctx, setup.component)
+      {_run, ref} = Q.open!(setup.ctx, setup.reagent)
       id = Prompt.question_id(ref)
       shows!(asking, id)
       shows!(other, id)
@@ -1729,7 +1729,7 @@ defmodule PrismWeb.SystemLayerQuestionTest do
          setup do
       asking = screen!(setup)
       other = screen!(setup)
-      {_run, ref} = Q.open!(setup.ctx, setup.component)
+      {_run, ref} = Q.open!(setup.ctx, setup.reagent)
       id = Prompt.question_id(ref)
       shows!(asking, id)
       shows!(other, id)
@@ -1760,7 +1760,7 @@ defmodule PrismWeb.SystemLayerQuestionTest do
          setup do
       asking = screen!(setup)
       other = screen!(setup)
-      {_run, ref} = Q.open!(setup.ctx, setup.component)
+      {_run, ref} = Q.open!(setup.ctx, setup.reagent)
       id = Prompt.question_id(ref)
       shows!(asking, id)
       shows!(other, id)
@@ -1792,7 +1792,7 @@ defmodule PrismWeb.SystemLayerQuestionTest do
     test "expired, the confirmation leaves the card and its choices come back unanswered",
          setup do
       view = screen!(setup)
-      {_run, ref} = Q.open!(setup.ctx, setup.component)
+      {_run, ref} = Q.open!(setup.ctx, setup.reagent)
       shows!(view, Prompt.question_id(ref))
       choose(view, "allow_always_any_caller")
       confirmation = waited_ref(view)

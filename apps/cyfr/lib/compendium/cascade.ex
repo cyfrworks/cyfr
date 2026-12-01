@@ -29,16 +29,16 @@ defmodule Compendium.Cascade do
   name's profiles and disable its registrations.
   """
   @spec name_removed(Context.t(), map()) :: :ok
-  def name_removed(%Context{} = ctx, comp) do
-    publisher = EntryPath.normalize_publisher(Map.get(comp, :publisher))
+  def name_removed(%Context{} = ctx, entry) do
+    publisher = EntryPath.normalize_publisher(Map.get(entry, :publisher))
 
-    unless Arca.ReagentStorage.has_remaining_versions?(
+    unless Arca.EntryStorage.has_remaining_versions?(
              Sanctum.Context.actor(ctx),
-             comp.name,
+             entry.name,
              publisher,
-             comp.kind
+             entry.kind
            ) do
-      name_ref = Prima.EntryRef.build(comp.kind, publisher, comp.name)
+      name_ref = Prima.EntryRef.build(entry.kind, publisher, entry.name)
 
       revoke_profiles(ctx, name_ref)
       disable_registrations(ctx, name_ref)

@@ -69,7 +69,7 @@ func TestBackupTakesTheUpdatesSnapshotAndStartsTheStackAgain(t *testing.T) {
 		"database":                        sqliteDatabase,
 		"database-wal":                    "sqlite-wal",
 		".env":                            scenarioEnv,
-		"storage/components/acme/c.wasm":  "component-bytes",
+		"storage/compendium/acme/c.wasm":  "reagent-bytes",
 		"storage/blobs/x":                 "blob",
 		"compose":                         string(s.compose),
 		"scaffold/keeper.seccomp.json":    oldScaffold["keeper.seccomp.json"],

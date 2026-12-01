@@ -379,10 +379,10 @@ fn args ->
       spec = Map.fetch!(asked.(ask), "spec")
       tincture = Map.fetch!(spec, "tincture")
 
-      {:ok, component} = Sanctum.Consent.Plan.fetch_entry(ctx, tincture)
-      {:ok, activation} = Sanctum.Consent.Entries.resolve(ctx, component)
+      {:ok, root_entry} = Sanctum.Consent.Plan.fetch_entry(ctx, tincture)
+      {:ok, activation} = Sanctum.Consent.Entries.resolve(ctx, root_entry)
       graph = activation.graph
-      {:ok, rows} = Sanctum.Consent.Plan.closure_rows(ctx, component, graph)
+      {:ok, rows} = Sanctum.Consent.Plan.closure_rows(ctx, root_entry, graph)
 
       manifest_of = fn key ->
         {:ok, manifest} =

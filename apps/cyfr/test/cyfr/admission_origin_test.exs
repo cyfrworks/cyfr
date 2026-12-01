@@ -1124,7 +1124,7 @@ defmodule Cyfr.AdmissionOriginTest do
     now = DateTime.utc_now() |> DateTime.truncate(:microsecond)
 
     {:ok, _} =
-      Arca.ReagentStorage.put_entry(Sanctum.Context.actor(ctx), %{
+      Arca.EntryStorage.put_entry(Sanctum.Context.actor(ctx), %{
         id: "cmp_#{name}_#{System.unique_integer([:positive])}",
         name: name,
         version: manifest["version"],
@@ -1181,8 +1181,8 @@ defmodule Cyfr.AdmissionOriginTest do
   # its edge to the dependency.
   defp tincture_profile!(ctx, node, kind) do
     id = "prof_#{kind}_#{System.unique_integer([:positive])}"
-    {:ok, component, _ref} = Compendium.Entry.resolve_entry(ctx, node)
-    {:ok, %{graph: activation}} = Compendium.Activation.resolve_verified(ctx, component)
+    {:ok, entry, _ref} = Compendium.Entry.resolve_entry(ctx, node)
+    {:ok, %{graph: activation}} = Compendium.Activation.resolve_verified(ctx, entry)
 
     :ok =
       Sanctum.Test.ConsentFixtures.seed_head!(

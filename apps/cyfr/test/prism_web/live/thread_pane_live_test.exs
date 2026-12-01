@@ -910,7 +910,7 @@ defmodule PrismWeb.ThreadPaneLiveTest do
     intents = [
       %{kind: "navigate", to: "/etc/passwd"},
       # Under a page the nav offers, but no route serves it.
-      %{kind: "navigate", to: "/components/not/a/page"},
+      %{kind: "navigate", to: "/compendium/not/a/page"},
       %{kind: "navigate", to: "/executions?id=exec_a"}
     ]
 
@@ -2254,7 +2254,7 @@ defmodule PrismWeb.ThreadPaneLiveTest do
   end
 
   # The athanor as a fill leaves it, its soul's model connected
-  # (`ready_athanor!/2`): the shipped Aqua tree and the components the
+  # (`ready_athanor!/2`): the shipped Aqua tree and the entries the
   # soul depends on (the suite's own seed tree ships the Aqua template
   # alone), the soul's consent selecting its model's default
   # profile, and a key bound to that profile. The seed path it moves is

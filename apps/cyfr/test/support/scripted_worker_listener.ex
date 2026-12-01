@@ -85,8 +85,8 @@ defmodule Cyfr.Test.ScriptedWorkerListener do
 
   @doc "The endpoint entry (`t:Prima.WorkerAPI.endpoint/0`) for the listener `pid` serving `service`."
   @spec endpoint(pid(), String.t(), [String.t()] | nil) :: WorkerAPI.endpoint()
-  def endpoint(pid, service, components \\ nil) when is_pid(pid) and is_binary(service),
-    do: %{id: service, url: url(pid), components: components}
+  def endpoint(pid, service, references \\ nil) when is_pid(pid) and is_binary(service),
+    do: %{id: service, url: url(pid), reagents: references}
 
   @impl Plug
   def init(opts), do: Map.new(Keyword.take(opts, [:worker, :service, :nonces]))

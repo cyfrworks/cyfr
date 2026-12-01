@@ -1570,7 +1570,7 @@
     ],
     "unwritten": [
       {
-        "why": "an http.request whose component reference, method and hostname are 256 control bytes each spans past max_line_bytes on the line: no line carries it, and none is written",
+        "why": "an http.request whose entry reference, method and hostname are 256 control bytes each spans past max_line_bytes on the line: no line carries it, and none is written",
         "message": {
           "type": "event",
           "name": "http.request",

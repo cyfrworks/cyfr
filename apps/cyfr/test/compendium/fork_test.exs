@@ -39,7 +39,7 @@ defmodule Compendium.ForkTest do
         else: []
       ) ++
         if(Keyword.get(opts, :with_readme, false),
-          do: [{"README.md", "# Test Component"}],
+          do: [{"README.md", "# Test Entry"}],
           else: []
         )
 
@@ -374,9 +374,7 @@ defmodule Compendium.ForkTest do
 
   describe "shipped files" do
     test "copies each file the version ships when forking a tincture", %{ctx: ctx} do
-      create_tincture_entry("acme", "db-dash", "1.0.0",
-        files: [{"data.db", "fake-sqlite-db"}]
-      )
+      create_tincture_entry("acme", "db-dash", "1.0.0", files: [{"data.db", "fake-sqlite-db"}])
 
       source_base = ["entries", "acme", "t", "db-dash", "1.0.0"]
 

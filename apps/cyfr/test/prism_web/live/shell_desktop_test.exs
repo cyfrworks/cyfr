@@ -62,7 +62,7 @@ defmodule PrismWeb.ShellDesktopTest do
     now = DateTime.utc_now() |> DateTime.truncate(:microsecond)
 
     {:ok, _} =
-      Arca.ReagentStorage.put_entry(Sanctum.Context.actor(ctx), %{
+      Arca.EntryStorage.put_entry(Sanctum.Context.actor(ctx), %{
         id: "cmp_#{name}_#{System.unique_integer([:positive])}",
         name: name,
         version: version,
@@ -1409,7 +1409,7 @@ defmodule PrismWeb.ShellDesktopTest do
   end
 
   # The person's preferences are written by the shell's `prefs` verb
-  # alone: the store's one writer is the component domain's, whose one
+  # alone: the store's one writer is the Compendium domain's, whose one
   # caller is the shell.
   test "the preferences are written only through the shell's prefs verb" do
     root = Path.expand("../../../../..", __DIR__)

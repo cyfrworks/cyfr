@@ -988,7 +988,7 @@ defmodule Sanctum.Providers.Profile do
   defp walk_refusal({:lender_unavailable, _dep} = unread), do: unread
   defp walk_refusal({:lender_corrupt, _dep, _profile_id} = damaged), do: damaged
   defp walk_refusal({:corrupt, {:profile, _profile_id}} = damaged), do: damaged
-  defp walk_refusal({:not_found, {:component, _ref}} = absent), do: absent
+  defp walk_refusal({:not_found, {:entry, _ref}} = absent), do: absent
   defp walk_refusal({:unavailable, store} = unread) when is_binary(store), do: unread
   defp walk_refusal({:corrupt, {:manifest, _ref}} = damaged), do: damaged
 

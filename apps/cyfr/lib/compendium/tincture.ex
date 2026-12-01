@@ -3,7 +3,7 @@
 
 defmodule Compendium.Tincture do
   @moduledoc """
-  The tincture rules the component domain owns: which file a tincture
+  The tincture rules the entry domain owns: which file a tincture
   serves as its entry, where its media live and how they are found, which
   extensions an asset may have, which files are never served, and the
   publish check a version passes before it is installed.
@@ -445,7 +445,7 @@ defmodule Compendium.Tincture do
   defp manifest(ctx, reference) do
     case Compendium.inspect_entry(ctx, reference) do
       {:ok, %{"manifest" => manifest}} when is_map(manifest) -> {:ok, manifest}
-      {:ok, _no_manifest} -> {:error, {:not_found, {:component, reference}}}
+      {:ok, _no_manifest} -> {:error, {:not_found, {:entry, reference}}}
       {:error, {:not_found, _what} = reason} -> {:error, reason}
       {:error, {:corrupt, _what} = reason} -> {:error, reason}
       {:error, _unanswered} -> {:error, {:unavailable, "The tincture's version"}}

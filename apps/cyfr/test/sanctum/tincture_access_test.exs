@@ -6,13 +6,13 @@ defmodule Sanctum.TinctureAccessTest do
 
   alias Sanctum.{Context, TinctureAccess}
 
-  # Component facts whose every read fails with an exception that carries
+  # Entry facts whose every read fails with an exception that carries
   # storage text, the `@canary`, in its message.
   defmodule RaisingFacts do
     @moduledoc false
     @behaviour Sanctum.Consent.Entries
 
-    # Filling is not what this stand-in is for: the component domain fills.
+    # Filling is not what this stand-in is for: the Compendium domain fills.
     @impl true
     defdelegate fill(athanor, ctx, entry_kind), to: Compendium.ConsentFacts
 
@@ -20,9 +20,9 @@ defmodule Sanctum.TinctureAccessTest do
     def canary, do: @canary
 
     @impl true
-    def resolve(_ctx, _component), do: failed()
+    def resolve(_ctx, _entry), do: failed()
     @impl true
-    def resolve_verified(_ctx, _component), do: failed()
+    def resolve_verified(_ctx, _entry), do: failed()
     @impl true
     def get_entry(_ctx, _name, _version, _publisher, _type), do: failed()
     @impl true
@@ -37,20 +37,20 @@ defmodule Sanctum.TinctureAccessTest do
     defp failed, do: {:error, %RuntimeError{message: @canary}}
   end
 
-  # Component facts whose every read fails with a map that looks like an
+  # Entry facts whose every read fails with a map that looks like an
   # exception but names no module: its `__struct__` is storage text.
   defmodule MalformedFacts do
     @moduledoc false
     @behaviour Sanctum.Consent.Entries
 
-    # Filling is not what this stand-in is for: the component domain fills.
+    # Filling is not what this stand-in is for: the Compendium domain fills.
     @impl true
     defdelegate fill(athanor, ctx, entry_kind), to: Compendium.ConsentFacts
 
     @impl true
-    def resolve(_ctx, _component), do: failed()
+    def resolve(_ctx, _entry), do: failed()
     @impl true
-    def resolve_verified(_ctx, _component), do: failed()
+    def resolve_verified(_ctx, _entry), do: failed()
     @impl true
     def get_entry(_ctx, _name, _version, _publisher, _type), do: failed()
     @impl true
@@ -117,9 +117,9 @@ defmodule Sanctum.TinctureAccessTest do
     ctx = Sanctum.TestContext.local()
     now = DateTime.utc_now() |> DateTime.truncate(:microsecond)
 
-    # Register components in SQLite so Compendium.Registry.get_latest finds them
+    # Register entries in SQLite so Compendium.Registry.get_latest finds them
     {:ok, _} =
-      Arca.ReagentStorage.put_entry(Sanctum.Context.actor(ctx), %{
+      Arca.EntryStorage.put_entry(Sanctum.Context.actor(ctx), %{
         id: "test_pub_dash_#{:rand.uniform(1_000_000)}",
         name: "public-dash",
         version: "1.0.0",
@@ -140,7 +140,7 @@ defmodule Sanctum.TinctureAccessTest do
       })
 
     {:ok, _} =
-      Arca.ReagentStorage.put_entry(Sanctum.Context.actor(ctx), %{
+      Arca.EntryStorage.put_entry(Sanctum.Context.actor(ctx), %{
         id: "test_priv_dash_#{:rand.uniform(1_000_000)}",
         name: "private-dash",
         version: "1.0.0",
@@ -279,7 +279,7 @@ defmodule Sanctum.TinctureAccessTest do
         File.write!(Path.join(dir, "index.html"), "<html></html>")
 
         {:ok, _} =
-          Arca.ReagentStorage.put_entry(Sanctum.Context.actor(ctx), %{
+          Arca.EntryStorage.put_entry(Sanctum.Context.actor(ctx), %{
             id: "test_#{name}_#{:rand.uniform(1_000_000)}",
             name: name,
             version: "1.0.0",
@@ -324,7 +324,7 @@ defmodule Sanctum.TinctureAccessTest do
     # aborts the test's transaction, so a second read would meet that, not
     # the outage.
     for read <- [:private, :public, :private_published] do
-      test "a component-facts outage is unavailable to the #{read} read, never not found or a raise" do
+      test "a entry-facts outage is unavailable to the #{read} read, never not found or a raise" do
         assert {:ok, _} = read(unquote(read))
 
         # The public read reaches the facts only past the public profile.
@@ -332,7 +332,7 @@ defmodule Sanctum.TinctureAccessTest do
         assert read(unquote(read)) == {:error, :unavailable}
       end
 
-      test "a component-facts port nothing installed is unavailable to the #{read} read" do
+      test "a entry-facts port nothing installed is unavailable to the #{read} read" do
         real = Sanctum.Consent.Entries.impl!()
         on_exit(fn -> Sanctum.Consent.Entries.install!(real) end)
 
@@ -349,7 +349,7 @@ defmodule Sanctum.TinctureAccessTest do
       end
     end
 
-    test "a component-facts answer that is neither a row nor absence is unavailable, and logged" do
+    test "a entry-facts answer that is neither a row nor absence is unavailable, and logged" do
       # A platform context working in no athanor holds `:storage_read` and
       # passes the tenant gate, and the facts answer it `:no_athanor`,
       # which is no outage the port names.
@@ -410,7 +410,7 @@ defmodule Sanctum.TinctureAccessTest do
     # A tincture with no public profile is refused before the facts are
     # read: private and absent stay one answer.
     for name <- ["private-dash", "nonexistent"] do
-      test "a component-facts outage leaves a tincture with no public profile not found: #{name}" do
+      test "a entry-facts outage leaves a tincture with no public profile not found: #{name}" do
         Arca.Repo.query!("ALTER TABLE entries RENAME TO entries_unavailable")
 
         assert TinctureAccess.get_public(public_ctx(), "local", unquote(name)) ==

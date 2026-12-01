@@ -205,8 +205,7 @@ defmodule Prism.Router do
             live "/executions", ExecutionsLive, :index, metadata: %{auth: :browser_authenticated}
             live "/compendium", CompendiumLive, :index, metadata: %{auth: :browser_authenticated}
 
-            live "/compendium/:ref", EntryLive, :show,
-              metadata: %{auth: :browser_authenticated}
+            live "/compendium/:ref", EntryLive, :show, metadata: %{auth: :browser_authenticated}
 
             live "/registry", RegistryLive, :index, metadata: %{auth: :browser_authenticated}
             live "/reports", MyReportsLive, :index, metadata: %{auth: :browser_authenticated}

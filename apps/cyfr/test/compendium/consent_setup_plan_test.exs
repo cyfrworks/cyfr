@@ -32,7 +32,7 @@ defmodule Compendium.ConsentSetupPlanTest do
   end
 
   defp publish!(ctx, name) do
-    {:ok, component} =
+    {:ok, entry} =
       Compendium.Registry.publish_bytes(
         ctx,
         @wasm,
@@ -43,7 +43,7 @@ defmodule Compendium.ConsentSetupPlanTest do
         unit_files: Cyfr.Test.Guests.unit_files(:reagent)
       )
 
-    component
+    entry
   end
 
   @dep "r:local.plan-dep"
@@ -61,7 +61,7 @@ defmodule Compendium.ConsentSetupPlanTest do
     manifest =
       Map.merge(%{"name" => name, "version" => "1.0.0"}, manifest_extra)
 
-    {:ok, component} =
+    {:ok, entry} =
       Compendium.Registry.publish_bytes(
         ctx,
         @wasm,
@@ -73,7 +73,7 @@ defmodule Compendium.ConsentSetupPlanTest do
         unit_files: Cyfr.Test.Guests.unit_files(:reagent)
       )
 
-    component
+    entry
   end
 
   # The consent walk a person makes: plan, preview, commit.
@@ -101,8 +101,8 @@ defmodule Compendium.ConsentSetupPlanTest do
     # The installed release's own verified activation, so the head stands
     # for the release a run starts: a plan reads ready only where a run is
     # admitted.
-    {:ok, component, _ref} = Compendium.Entry.resolve_entry(ctx, ref)
-    {:ok, %{graph: activation}} = Compendium.resolve_verified_activation(ctx, component)
+    {:ok, entry, _ref} = Compendium.Entry.resolve_entry(ctx, ref)
+    {:ok, %{graph: activation}} = Compendium.resolve_verified_activation(ctx, entry)
 
     nodes =
       if edges == %{},
@@ -235,7 +235,7 @@ defmodule Compendium.ConsentSetupPlanTest do
         kind: "api_key",
         fields: %{"k" => "v"},
         destination: %{"hosts" => ["api.example.com"]},
-        # A manifest declaring no need: the component reads its key.
+        # A manifest declaring no need: the reagent reads its key.
         disclose: true
       })
 
@@ -323,9 +323,9 @@ defmodule Compendium.ConsentSetupPlanTest do
            } = section.()
   end
 
-  # A run of a component with no grant to stand on is refused, so its plan
+  # A run of a reagent with no grant to stand on is refused, so its plan
   # is not ready, needs or none, and says whether it was ever granted.
-  test "a component never granted, and one whose grant was revoked, is not ready and says so",
+  test "an entry never granted, and one whose grant was revoked, is not ready and says so",
        %{ctx: ctx} do
     publish!(ctx, "plan-no-profile")
     ref = "r:local.plan-no-profile"
@@ -490,7 +490,7 @@ defmodule Compendium.ConsentSetupPlanTest do
         kind: "api_key",
         fields: %{"k" => "v"},
         destination: %{"hosts" => ["api.example.com"]},
-        # A manifest declaring no need: the component reads its key.
+        # A manifest declaring no need: the reagent reads its key.
         disclose: true
       })
 
@@ -587,7 +587,7 @@ defmodule Compendium.ConsentSetupPlanTest do
         kind: "api_key",
         fields: %{"k" => "v"},
         destination: %{"hosts" => ["api.example.com"]},
-        # A manifest declaring no need: the component reads its key.
+        # A manifest declaring no need: the reagent reads its key.
         disclose: true
       })
 
@@ -615,7 +615,7 @@ defmodule Compendium.ConsentSetupPlanTest do
         kind: "api_key",
         fields: %{"k" => "v"},
         destination: %{"hosts" => ["api.example.com"]},
-        # A manifest declaring no need: the component reads its key.
+        # A manifest declaring no need: the reagent reads its key.
         disclose: true
       })
 
@@ -644,7 +644,7 @@ defmodule Compendium.ConsentSetupPlanTest do
         kind: "api_key",
         fields: %{"k" => "v"},
         destination: %{"hosts" => ["api.example.com"]},
-        # A manifest declaring no need: the component reads its key.
+        # A manifest declaring no need: the reagent reads its key.
         disclose: true
       })
 
@@ -1084,7 +1084,7 @@ defmodule Compendium.ConsentSetupPlanTest do
     end
   end
 
-  test "an attach-only entry the component would read itself is not ready, and the remedy " <>
+  test "an attach-only entry the reagent would read itself is not ready, and the remedy " <>
          "is the update or disclosing it",
        %{ctx: ctx} do
     ref = "r:local.plan-reads"
@@ -1103,7 +1103,7 @@ defmodule Compendium.ConsentSetupPlanTest do
     key = Prima.Authority.Blob.binding_key(ref, "@ingress", nil)
 
     # A head whose slot, of a manifest declaring no need, is bound to an
-    # attach-only entry the component reads itself.
+    # attach-only entry the reagent reads itself.
     vault = %{
       "entry_id" => view.id,
       "binding_digest" => digest,

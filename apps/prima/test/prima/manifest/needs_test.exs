@@ -338,7 +338,7 @@ defmodule Prima.Manifest.NeedsTest do
         assert {:not_a_credential, "api_key", [^key]} = refused(entry)
       end
 
-      for type <- ~w(catalyst:local.files formula:local.files tincture:local.files r:local.files) do
+      for type <- ~w(entry:local.files x:local.files tincture:local.files r:local.files) do
         assert {:invalid_type, "api_key", ^type} = refused(%{"type" => type, "reason" => "r"})
       end
     end

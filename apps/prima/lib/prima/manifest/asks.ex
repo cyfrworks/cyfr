@@ -24,7 +24,7 @@ defmodule Prima.Manifest.Asks do
   manifest (`Prima.Manifest.kind/1`), even when it is empty.
 
   The list is the developer's claim: CYFR checks its shape and nothing
-  else, neither that the component asks nor that an action fits what it
+  else, neither that the reagent asks nor that an action fits what it
   does.
   """
 

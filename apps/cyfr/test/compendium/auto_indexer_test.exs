@@ -232,7 +232,7 @@ defmodule Compendium.AutoIndexerTest do
       assert result.registered == 1
 
       assert {:ok, %{name: "bundled"}} =
-               Arca.ReagentStorage.get_entry(
+               Arca.EntryStorage.get_entry(
                  Sanctum.Context.actor(ctx),
                  "bundled",
                  "0.1.0",
@@ -251,7 +251,7 @@ defmodule Compendium.AutoIndexerTest do
       assert rescan.pruned == 0
 
       assert {:ok, %{name: "bundled"}} =
-               Arca.ReagentStorage.get_entry(
+               Arca.EntryStorage.get_entry(
                  Sanctum.Context.actor(ctx),
                  "bundled",
                  "0.1.0",
@@ -267,7 +267,7 @@ defmodule Compendium.AutoIndexerTest do
       {:ok, %{registered: 1}} = AutoIndexer.scan(ctx: ctx)
 
       {:ok, row} =
-        Arca.ReagentStorage.get_entry(
+        Arca.EntryStorage.get_entry(
           Sanctum.Context.actor(ctx),
           "dep-regress",
           "1.0.0",
@@ -291,7 +291,7 @@ defmodule Compendium.AutoIndexerTest do
       {:ok, %{errors: 1}} = AutoIndexer.scan(ctx: ctx)
 
       assert {:ok, kept} =
-               Arca.ReagentStorage.get_entry(
+               Arca.EntryStorage.get_entry(
                  Sanctum.Context.actor(ctx),
                  "dep-regress",
                  "1.0.0",
@@ -330,7 +330,7 @@ defmodule Compendium.AutoIndexerTest do
         else: Application.delete_env(:arca, :storage_adapter)
 
       assert {:ok, %{name: "outage-survivor"}} =
-               Arca.ReagentStorage.get_entry(
+               Arca.EntryStorage.get_entry(
                  Sanctum.Context.actor(ctx),
                  "outage-survivor",
                  "1.0.0",

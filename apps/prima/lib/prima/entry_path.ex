@@ -10,7 +10,7 @@ defmodule Prima.EntryPath do
 
   The segments are tenant-relative — which athanor's tree they land in is
   decided by the actor handed to `Arca`, never by the path — so the shape
-  is data two sides share and nothing more. The component domain spells it
+  is data two sides share and nothing more. The Compendium spells it
   `Compendium.EntryPath`, which adds the parsing, the artifact names
   and the unit locator and delegates the shape here; the identity domain
   reads it here to say which directory a consent or a tincture grant
@@ -34,7 +34,7 @@ defmodule Prima.EntryPath do
 
   @doc """
   The default publisher segment — the `local` namespace every
-  locally-built and bundled component ships under. The one spelling;
+  locally-built and bundled entry ships under. The one spelling;
   callers that need the literal read it here.
 
   ## Examples
@@ -48,7 +48,7 @@ defmodule Prima.EntryPath do
 
   @doc """
   Canonical publisher segment default. `nil`/`""` collapse to the seeded
-  `local` namespace, so a component's path and its id never disagree
+  `local` namespace, so an entry's path and its id never disagree
   about an absent publisher.
 
   ## Examples
@@ -67,7 +67,7 @@ defmodule Prima.EntryPath do
   @doc """
   Whether a publisher segment names the local namespace — the
   highest-trust namespace, which only locally-built and bundled
-  components may enter.
+  entries may enter.
 
   ## Examples
 
@@ -98,13 +98,13 @@ defmodule Prima.EntryPath do
   end
 
   @doc """
-  The publisher segment of a path in the component tree, at or below a
+  The publisher segment of a path in the entry tree, at or below a
   publisher directory: the segment `version_dir/4` lays out after the
   root. `:error` for a path outside the tree or above that depth.
 
   This reads the layout's positions and nothing more. Whether the kind,
   publisher, name and version are ones the layout accepts is the
-  component domain's grammar (`Compendium.EntryPath.parse/1`); a
+  Compendium's grammar (`Compendium.EntryPath.parse/1`); a
   layer below it reads the publisher of a unit that grammar located
   (`Arca.Storage.locate/1`), as both storage doors' fork-to-modify rule
   (`Prima.EntryNamespace`) does.

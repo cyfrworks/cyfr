@@ -53,7 +53,7 @@ defmodule Opus.ProviderTest do
     Cyfr.Test.SeedBundle.isolate!()
     wasm_bytes = Cyfr.Test.Guests.wasm(:reagent)
 
-    {:ok, _component} =
+    {:ok, _entry} =
       Arca.Test.UnitFixtures.ship_bytes!(ctx, wasm_bytes, %{
         name: "test-math",
         version: "0.1.0",
@@ -186,7 +186,7 @@ defmodule Opus.ProviderTest do
     test "a reference naming no reagent is not found, recording nothing", %{ctx: ctx} do
       missing = "r:local.test-mat"
 
-      assert run(ctx, missing) == {:error, {:not_found, {:component, missing}}}
+      assert run(ctx, missing) == {:error, {:not_found, {:entry, missing}}}
       assert {:ok, %{count: 0}} = Provider.handle("execution", ctx, %{"action" => "list"})
     end
 
@@ -270,7 +270,7 @@ defmodule Opus.ProviderTest do
                "reference" => ref,
                "function" => "api#run",
                "args" => %{}
-             }) == {:error, {:not_found, {:component, ref}}}
+             }) == {:error, {:not_found, {:entry, ref}}}
     end
 
     test "a connection roots the run under the account its profile's ingress binds by that " <>
@@ -504,7 +504,7 @@ defmodule Opus.ProviderTest do
       damaged_head!(ctx, root, "prof-twice-root")
     end
 
-    # A release row that does not re-derive is the component's damage, which
+    # A release row that does not re-derive is the entry's damage, which
     # no grant repairs: never the damaged head, whose sentence says to
     # revoke and grant again.
     @tag :capture_log
@@ -600,7 +600,7 @@ defmodule Opus.ProviderTest do
 
     test "an entry index the store cannot give right now is unavailable, never a setup to make",
          %{ctx: ctx, ref: ref} do
-      # The component's registry row was read within its cache's minutes,
+      # The entry's registry row was read within its cache's minutes,
       # as by an earlier run; the cached row answers no run the index has
       # not caught up with.
       assert {:ok, _ref, _entry} = Opus.Admission.inspect_entry(ctx, ref)
@@ -1039,7 +1039,7 @@ defmodule Opus.ProviderTest do
     {:ok, name_ref} = Prima.EntryRef.to_name_ref(ref)
     {:ok, candidates} = Sanctum.Consent.profiles(ctx, name_ref)
     {:ok, profile} = Prima.Authority.RootSelect.select(candidates, selector)
-    {:ok, component, _ref} = Compendium.Entry.resolve_entry(ctx, ref)
+    {:ok, entry, _ref} = Compendium.Entry.resolve_entry(ctx, ref)
 
     shape =
       case Sanctum.Consent.ShapeDerivation.live_digest(ctx, profile.source_ref) do
@@ -1048,7 +1048,7 @@ defmodule Opus.ProviderTest do
       end
 
     Sanctum.Consent.Loader.load_root(ctx, profile,
-      live: Compendium.resolve_verified_activation(ctx, component),
+      live: Compendium.resolve_verified_activation(ctx, entry),
       live_shape_digest: shape
     )
   end
@@ -1125,7 +1125,7 @@ defmodule Opus.ProviderTest do
   # lender's own profile binds, labelled `default`; both grants admit a
   # run over the API. Answers the root's reference.
   defp lending_root!(ctx) do
-    {:ok, component} =
+    {:ok, entry} =
       Compendium.Registry.publish_bytes(
         ctx,
         Cyfr.Test.Guests.wasm(:reagent),
@@ -1227,7 +1227,7 @@ defmodule Opus.ProviderTest do
           shape_digest: "sha256:shape-lent-root",
           commit_digest: "sha256:commit-lent-root",
           resolved_policy: root_policy,
-          activation: %{root => component.release_digest},
+          activation: %{root => entry.release_digest},
           vault_refs: [
             %{
               binding_key: Prima.Authority.Blob.binding_key(root, @lender, nil),
@@ -1245,7 +1245,7 @@ defmodule Opus.ProviderTest do
   # its ingress and its edge to `@lender`, under two binding digests, its
   # stored bindings the same two. Answers the root's reference.
   defp bound_twice_root!(ctx) do
-    {:ok, component} =
+    {:ok, entry} =
       Compendium.Registry.publish_bytes(
         ctx,
         Cyfr.Test.Guests.wasm(:reagent),
@@ -1307,7 +1307,7 @@ defmodule Opus.ProviderTest do
           shape_digest: "sha256:shape-twice-root",
           commit_digest: "sha256:commit-twice-root",
           resolved_policy: policy,
-          activation: %{root => component.release_digest},
+          activation: %{root => entry.release_digest},
           vault_refs:
             for {key, digest} <- [
                   {ingress_key, "sha256:twice-one"},
@@ -2048,7 +2048,7 @@ defmodule Opus.ProviderTest do
     test "handles unregistered reagent gracefully", %{ctx: ctx} do
       # A reference naming nothing installed reads as itself, not as a
       # grant to make.
-      ref = "r:local.nonexistent-component:0.1.0"
+      ref = "r:local.nonexistent-entry:0.1.0"
 
       result =
         Provider.handle("execution", ctx, %{
@@ -2058,7 +2058,7 @@ defmodule Opus.ProviderTest do
           "args" => %{}
         })
 
-      assert result == {:error, {:not_found, {:component, ref}}}
+      assert result == {:error, {:not_found, {:entry, ref}}}
       assert err_msg(elem(result, 1)) == "Entry not found: #{ref}"
     end
 
@@ -2133,7 +2133,7 @@ defmodule Opus.ProviderTest do
                "reference" => ref,
                "function" => "api#run",
                "args" => %{}
-             }) == {:error, {:not_found, {:component, ref}}}
+             }) == {:error, {:not_found, {:entry, ref}}}
 
       assert Arca.Execution.list(Prima.Actor.in_athanor(ctx.athanor_id),
                user_id: ctx.user_id,
@@ -2203,7 +2203,7 @@ defmodule Opus.ProviderTest do
                "reference" => ref,
                "function" => "api#run",
                "args" => %{}
-             }) == {:error, {:not_found, {:component, ref}}}
+             }) == {:error, {:not_found, {:entry, ref}}}
 
       # And no span is opened for it. A `:start` with no `:stop` or
       # `:exception` is an execution that leaks — every consumer counting
@@ -2360,7 +2360,7 @@ defmodule Opus.ProviderTest do
       "caps" => %{"egress" => %{"domains" => ["api.example.com"]}}
     }
 
-    {:ok, _component} =
+    {:ok, _entry} =
       Compendium.Registry.publish_bytes(
         person,
         Cyfr.Test.Guests.wasm(:reagent),

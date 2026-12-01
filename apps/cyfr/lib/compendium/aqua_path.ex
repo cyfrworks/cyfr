@@ -4,7 +4,7 @@
 defmodule Compendium.AquaPath do
   @moduledoc """
   Path construction for the athanor's Aqua tree — the `aqua/` tenant
-  scope's one spelling, as `Compendium.EntryPath` is for `components/`
+  scope's one spelling, as `Compendium.EntryPath` is for `entries/`
   and `Arca.ThreadStorage.blob_root/1` for `threads/`.
 
   The tree holds one soul, the athanor's rules file, the crew, and the

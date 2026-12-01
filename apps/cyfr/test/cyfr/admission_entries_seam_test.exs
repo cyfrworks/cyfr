@@ -404,9 +404,9 @@ defmodule Cyfr.AdmissionEntriesSeamTest do
   # ==========================================================================
 
   defp hook!(ctx, opts) do
-    comp = unique("seam-target")
-    Sanctum.Test.EntryHelpers.register_test_entry(comp, "1.0.0", "r", %{}, ctx)
-    profile = Sanctum.Test.ConsentFixtures.bindable_profile(ctx, "r:local.#{comp}")
+    name = unique("seam-target")
+    Sanctum.Test.EntryHelpers.register_test_entry(name, "1.0.0", "r", %{}, ctx)
+    profile = Sanctum.Test.ConsentFixtures.bindable_profile(ctx, "r:local.#{name}")
 
     {:ok, hook} =
       Sanctum.TestContext.create_webhook(
@@ -414,7 +414,7 @@ defmodule Cyfr.AdmissionEntriesSeamTest do
         Map.merge(
           %{
             name: unique("seam"),
-            target_ref: "r:local.#{comp}",
+            target_ref: "r:local.#{name}",
             function: "api#run",
             profile_id: profile
           },

@@ -4,7 +4,7 @@ defmodule Prima.Authority.RootSelect do
   @moduledoc """
   Pure root-profile selection decisions.
 
-  Ingress adapters gather a component's candidate profiles and ask here
+  Ingress adapters gather an entry's candidate profiles and ask here
   which one roots the execution. Two rules, both fail-closed:
 
     * **Never guess.** With no explicit selector, only a *single* active

@@ -84,7 +84,7 @@ check() { if "$@"; then pass "$label"; else fail "$label"; fi; }
 v1=seed/entries/local/r/demo/1.0.0
 v2=seed/entries/local/r/demo/1.0.1
 
-# Two shipped versions of one component, the base of every seed case.
+# Two shipped versions of one reagent, the base of every seed case.
 seed_repo() {
   new_repo
   mkdir -p "$v1" "$v2"

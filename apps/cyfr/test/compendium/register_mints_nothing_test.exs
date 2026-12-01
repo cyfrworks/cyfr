@@ -74,7 +74,7 @@ defmodule Compendium.RegisterMintsNothingTest do
 
   describe "registering a reagent" do
     test "mints no profile and no consent — it stays uninvocable until a walk", %{ctx: ctx} do
-      {:ok, _component} =
+      {:ok, _entry} =
         Compendium.Registry.publish_bytes(
           ctx,
           @wasm,
@@ -111,7 +111,7 @@ defmodule Compendium.RegisterMintsNothingTest do
       # not the seed.
       Cyfr.Test.SeedBundle.isolate!()
 
-      {:ok, _component} =
+      {:ok, _entry} =
         Arca.Test.UnitFixtures.ship_and_register!(ctx, "r", "local", "seedish", "1.0.0",
           manifest: %{
             "name" => "seedish",

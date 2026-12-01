@@ -13,7 +13,7 @@ defmodule Prima.Authority.ChildNeverLoadsProfileTest do
   @callee "r:supabase.com.database"
 
   test "a callee with its own (broader) profile still receives only the caller's edge" do
-    # The supabase catalyst also has a standalone profile in this deployment,
+    # The supabase callee also has a standalone profile in this deployment,
     # consented with far broader authority. It must be invisible in-chain.
     callee_own_profile =
       Fixtures.profile(%{
@@ -36,7 +36,7 @@ defmodule Prima.Authority.ChildNeverLoadsProfileTest do
                   Fixtures.bound_vault(@callee, "@ingress", "vault-admin", "sha256:admin",
                     projection: %{"fields" => %{"url" => "url"}, "scopes" => []}
                   ),
-                "tools" => ["storage.read", "storage.write", "component.search"]
+                "tools" => ["storage.read", "storage.write", "entry.search"]
               }
             }
           }
@@ -62,7 +62,7 @@ defmodule Prima.Authority.ChildNeverLoadsProfileTest do
     refute child.resources.vault.entry_id == "vault-admin"
 
     assert {:deny, :tool_not_granted} =
-             Transition.step(child, :call, {:tool, %{tool: "component", action: "search"}})
+             Transition.step(child, :call, {:tool, %{tool: "entry", action: "search"}})
   end
 
   test "step/3 has no way to be handed a profile store" do

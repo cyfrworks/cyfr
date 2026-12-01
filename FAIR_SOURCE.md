@@ -22,7 +22,7 @@ decision is Sanctum's), so running CYFR means running the FSL part under
 its terms — the split governs what you may reuse elsewhere, not what boots
 alone. The persistence layer (`apps/arca`) does build alone, on the shared
 contracts, and carries no FSL file. The shared contracts
-(`apps/prima`: component references, limits, digests, canonical JSON,
+(`apps/prima`: entry references, limits, digests, canonical JSON,
 the authority an execution runs under as data — the consent policy blob, the
 transition relation, root-profile selection, its wire form — secret masking,
 and the other pure primitives every part of CYFR speaks) depend on no other

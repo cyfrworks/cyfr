@@ -4,8 +4,8 @@ defmodule Sanctum.WebhookEntriesTest do
   # The two webhook entries above Sanctum: the ingress lookup a delivery's
   # slug makes before any caller is known, and the removal cascade's
   # disable; and `create/2`'s checks of its own arguments, which it makes
-  # before it asks the component domain whether the target exists. Rows
-  # are written past `create/2`, since this suite has no component domain.
+  # before it asks the Compendium whether the target exists. Rows
+  # are written past `create/2`, since this suite has no Compendium.
   use ExUnit.Case, async: false
 
   alias Sanctum.CipherAAD
@@ -88,7 +88,7 @@ defmodule Sanctum.WebhookEntriesTest do
   end
 
   describe "create/2's arguments, checked before anything is read" do
-    # The suite's component-facts port answers every fact unavailable, so
+    # The suite's entry-facts port answers every fact unavailable, so
     # a create that reached the target's read would refuse with that
     # outage: each refusal here is made before it.
     defp create(ctx, overrides) do
@@ -252,7 +252,7 @@ defmodule Sanctum.WebhookEntriesTest do
   end
 
   describe "disable_for_entry/2" do
-    test "disables the caller's hooks on the component at any version, and no others",
+    test "disables the caller's hooks on the entry at any version, and no others",
          %{ctx: ctx, other: other} do
       pinned = hook!(ctx, "pinned")
       versionless = hook!(ctx, "versionless", target_ref: @target)

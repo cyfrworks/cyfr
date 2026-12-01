@@ -10,7 +10,7 @@ defmodule Compendium.ConsentSetupPlan do
   run would start, as the run's own load decides it
   (`Sanctum.Consent.head_stands/4`): a release whose shape moved since the
   grant is not ready. Rebinding or revocation can make it unready without
-  changing the manifest. A component with no profile is not ready either,
+  changing the manifest. An entry with no profile is not ready either,
   since a run has no grant to stand on: never granted, or revoked
   (`Sanctum.Consent.ungranted/2`). So `ready` and a run agree.
 
@@ -25,7 +25,7 @@ defmodule Compendium.ConsentSetupPlan do
   reached through a share, is said as one to read again, never as an
   entry that no longer exists or one the person cannot use.
 
-  An attach-only entry bound where the component reads the value itself
+  An attach-only entry bound where the reagent reads the value itself
   (its edge carries no attach rule: a need of a version published before
   attaching existed) is not ready, and the remedy named is the update —
   the newer version the install media ships when there is one — or
@@ -46,7 +46,7 @@ defmodule Compendium.ConsentSetupPlan do
 
   @doc """
   The consent section for a source ref whose installed release is
-  `component` (its registry row).
+  `row` (its registry row).
 
   A source with no profile a run could stand on is a section that is not
   ready, with `head_state` `"missing"` when it was never granted or
@@ -67,11 +67,11 @@ defmodule Compendium.ConsentSetupPlan do
   sentence a person can act on.
   """
   @spec section(Context.t(), String.t(), map()) :: map()
-  def section(%Context{} = ctx, source_ref, component) when is_map(component) do
+  def section(%Context{} = ctx, source_ref, row) when is_map(row) do
     with {:ok, name_ref} <- name_ref(source_ref),
          {:ok, entries} <- read_profiles(ctx, name_ref) do
       case Prima.Authority.RootSelect.candidates(entries, nil) do
-        {:ok, candidates} -> selected(ctx, name_ref, candidates, component)
+        {:ok, candidates} -> selected(ctx, name_ref, candidates, row)
         {:error, {:corrupt, {:profile, id}}} -> not_ready(id, :corrupt)
       end
     else
@@ -80,7 +80,7 @@ defmodule Compendium.ConsentSetupPlan do
     end
   end
 
-  # No profile a run could stand on: the run is refused, so the component
+  # No profile a run could stand on: the run is refused, so the entry
   # is not ready, and the section says whether it was ever granted.
   defp ungranted(ctx, name_ref) do
     case Sanctum.Consent.ungranted(ctx, name_ref) do
@@ -159,16 +159,16 @@ defmodule Compendium.ConsentSetupPlan do
   # it (a public twin is no grant of the person's runs); one owner waiting
   # for consent is described not ready; several active owners are the
   # ambiguity a run refuses.
-  defp selected(ctx, name_ref, entries, component) do
+  defp selected(ctx, name_ref, entries, row) do
     case Prima.Authority.RootSelect.select(entries, :default) do
       {:ok, profile} ->
-        describe(ctx, profile, component)
+        describe(ctx, profile, row)
 
       {:error, :no_profile} ->
         ungranted(ctx, name_ref)
 
       {:error, {:profile_unavailable, _status}} ->
-        describe(ctx, Enum.find(entries, &(&1.kind == :owner)), component)
+        describe(ctx, Enum.find(entries, &(&1.kind == :owner)), row)
 
       {:error, {:ambiguous, ids}} ->
         unset(
@@ -179,7 +179,7 @@ defmodule Compendium.ConsentSetupPlan do
     end
   end
 
-  defp describe(ctx, profile, component) do
+  defp describe(ctx, profile, row) do
     case Sanctum.Consent.head_consent(ctx, profile.id) do
       {:ok, consent} ->
         bound = check_needs(ctx, profile.id, consent)
@@ -195,7 +195,7 @@ defmodule Compendium.ConsentSetupPlan do
           needs: needs,
           ready: profile.status == :active and Enum.all?(needs, & &1.satisfied)
         }
-        |> stands(ctx, profile, consent, component)
+        |> stands(ctx, profile, consent, row)
 
       {:error, refused} ->
         {state, reason} = unread_head(refused, profile.id)
@@ -220,10 +220,10 @@ defmodule Compendium.ConsentSetupPlan do
   # that cannot be derived being unknown, which the decision asks again
   # for. A refusal the run would meet makes the section not ready, with
   # the sentence for it.
-  defp stands(%{ready: false} = section, _ctx, _profile, _consent, _component), do: section
+  defp stands(%{ready: false} = section, _ctx, _profile, _consent, _row), do: section
 
-  defp stands(section, ctx, profile, consent, component) do
-    live = live_activation(ctx, component)
+  defp stands(section, ctx, profile, consent, row) do
+    live = live_activation(ctx, row)
 
     shape =
       case Sanctum.Consent.ShapeDerivation.live_digest(ctx, profile.source_ref) do
@@ -240,8 +240,8 @@ defmodule Compendium.ConsentSetupPlan do
     end
   end
 
-  defp live_activation(ctx, component) do
-    case Compendium.resolve_verified_activation(ctx, component) do
+  defp live_activation(ctx, row) do
+    case Compendium.resolve_verified_activation(ctx, row) do
       {:ok, _verified} = verified -> verified
       {:error, {:incomplete, _}} = incomplete -> incomplete
       {:error, _unresolved} -> {:error, {:incomplete, :invalid_graph}}
@@ -319,7 +319,7 @@ defmodule Compendium.ConsentSetupPlan do
     end
   end
 
-  # The bindings the component reads itself: the bound entries whose edge
+  # The bindings the reagent reads itself: the bound entries whose edge
   # carries no attach rule. An unreadable policy names none, which leaves
   # every row to its own check.
   defp read_itself_keys(consent) do
@@ -338,7 +338,7 @@ defmodule Compendium.ConsentSetupPlan do
 
   defp remedy(ctx, binding_key) do
     with {:ok, {node, edge_key, _slot}} <- Prima.Authority.Blob.parse_binding_key(binding_key),
-         target = edge_component(node, edge_key),
+         target = edge_entry(node, edge_key),
          {:ok, cref} <- Prima.EntryRef.parse(target),
          {:ok, row} <- Compendium.Registry.get_latest(ctx, cref.name, cref.namespace, cref.kind),
          {:ok, version} when is_binary(version) <- Compendium.ConsentFacts.newer_shipped(ctx, row) do
@@ -348,7 +348,7 @@ defmodule Compendium.ConsentSetupPlan do
     end
   end
 
-  defp edge_component(node, edge_key) do
+  defp edge_entry(node, edge_key) do
     case Prima.Authority.Blob.edge_target(edge_key) do
       :ingress -> node
       {:ok, dep} -> dep
@@ -414,7 +414,7 @@ defmodule Compendium.ConsentSetupPlan do
   defp check_ref(_ctx, :malformed), do: {nil, false, "the binding names no entry"}
 
   # The athanor's own entry, live and still at the digest approved; under
-  # a binding the component reads itself (`read_itself`, that binding's
+  # a binding the reagent reads itself (`read_itself`, that binding's
   # key, nil otherwise), a disclosed one.
   defp usable(ctx, entry_id, digest, lent, read_itself) do
     # Use the shared vault resolution check for status and binding validity.

@@ -425,7 +425,7 @@ fn the_store_holds_ten_tables_and_ten_instances_and_refuses_the_eleventh() {
 }
 
 #[test]
-fn a_components_bytes_run_only_when_they_are_its_digest() {
+fn a_reagents_bytes_run_only_when_they_are_its_digest() {
     let mut service = Service::start();
     let job = guest(&test_wasm("echo"), "{}");
     service.assign(
@@ -445,7 +445,7 @@ fn a_components_bytes_run_only_when_they_are_its_digest() {
 }
 
 #[test]
-fn a_component_whose_bytes_are_not_answered_fails_to_fetch() {
+fn a_reagent_whose_bytes_are_not_answered_fails_to_fetch() {
     let mut service = Service::start();
     let job = guest(&test_wasm("echo"), "{}");
     service.assign(
@@ -574,7 +574,7 @@ fn the_relays_end_while_a_guest_runs_ends_the_runner_at_once() {
         &job,
         Box::new(|call, job| match call.op.as_str() {
             "fetch_artifact" => Reply::OkThenEnd(Value::String(cyfr_runner::wire::encode_base64(
-                &job.component,
+                &job.reagent,
             ))),
             _ => standard(call, job),
         }),
@@ -1433,7 +1433,7 @@ fn sentence(v: &Value, name: &str, digest: &str) -> String {
 }
 
 #[test]
-fn a_component_is_refused_for_a_feature_for_invalid_bytes_or_by_the_engines_compile() {
+fn a_reagent_is_refused_for_a_feature_for_invalid_bytes_or_by_the_engines_compile() {
     let v = support::fixture("reagent_features.json");
     let refused: Vec<&str> = cyfr_runner::engine::REFUSED
         .iter()
@@ -1455,7 +1455,7 @@ fn a_component_is_refused_for_a_feature_for_invalid_bytes_or_by_the_engines_comp
     for case in cases {
         let why = case["why"].as_str().expect("a why");
         let mut job = guest(&test_wasm("echo"), "{}");
-        job.component = case_bytes(case);
+        job.reagent = case_bytes(case);
         let (service, _frame, fail) = failed(&job);
         assert_eq!(
             fail.expect("a fail")["error"],
@@ -1466,7 +1466,7 @@ fn a_component_is_refused_for_a_feature_for_invalid_bytes_or_by_the_engines_comp
     }
     // Invalid: no WebAssembly with any feature.
     let mut job = guest(&test_wasm("echo"), "{}");
-    job.component = b"not wasm".to_vec();
+    job.reagent = b"not wasm".to_vec();
     let (_service, _frame, fail) = failed(&job);
     assert_eq!(
         fail.expect("a fail")["error"],
@@ -1490,7 +1490,7 @@ fn a_component_is_refused_for_a_feature_for_invalid_bytes_or_by_the_engines_comp
 }
 
 #[test]
-fn a_component_using_threads_is_refused_in_prima_s_sentence() {
+fn a_reagent_using_threads_is_refused_in_prima_s_sentence() {
     // An atomic instruction and a shared memory, each the threads feature
     // (`tests/fixtures/reagent_features.json`), refused as Prima refuses
     // it at admission.
@@ -1540,7 +1540,7 @@ fn every_admitted_case_of_the_feature_vector_compiles_and_runs_in_the_runners_en
         let job = guest(path, "{}");
         let (service, frame, fail) = failed(&job);
         assert_eq!(frame["clean"], true, "{name}");
-        if !wasmtime::wasmparser::Parser::is_component(&job.component) {
+        if !wasmtime::wasmparser::Parser::is_component(&job.reagent) {
             let error = fail.expect("a fail")["error"].clone();
             assert!(
                 error

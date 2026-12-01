@@ -49,7 +49,7 @@ defmodule Opus.AdmissionTest do
     Sanctum.TestContext.ready!(ctx.athanor_id)
     admin_ctx = Sanctum.TestContext.local()
 
-    root_component =
+    root_entry =
       publish!(admin_ctx, %{
         name: "chain-root",
         version: "0.1.0",
@@ -57,7 +57,7 @@ defmodule Opus.AdmissionTest do
       })
 
     # Give the target a distinct manifest digest so the call cannot match self-invocation.
-    _target_component =
+    _target_entry =
       publish!(admin_ctx, %{
         name: "chain-target",
         version: "0.1.0",
@@ -78,7 +78,7 @@ defmodule Opus.AdmissionTest do
         else: Application.delete_env(:arca, :base_path)
     end)
 
-    {:ok, ctx: ctx, root: root_component}
+    {:ok, ctx: ctx, root: root_entry}
   end
 
   # The suite's reagent guest, published with its WIT folder, which
@@ -191,7 +191,7 @@ defmodule Opus.AdmissionTest do
     )
   end
 
-  defp consent(root_component, overrides \\ %{}) do
+  defp consent(root_entry, overrides \\ %{}) do
     Map.merge(
       %{
         id: "consent-chain",
@@ -202,7 +202,7 @@ defmodule Opus.AdmissionTest do
         shape_digest: "sha256:shape-chain",
         commit_digest: "sha256:commit-chain",
         resolved_policy: blob_json(),
-        activation: %{@root_node => root_component.release_digest},
+        activation: %{@root_node => root_entry.release_digest},
         vault_refs: []
       },
       overrides
@@ -661,7 +661,7 @@ defmodule Opus.AdmissionTest do
 
       assert decision.bound?
       assert decision.reference == "#{@target_node}:0.1.0"
-      assert decision.component["entry_ref"] == "#{@target_node}:0.1.0"
+      assert decision.entry["entry_ref"] == "#{@target_node}:0.1.0"
       assert decision.authority.cursor == {:bound, @target_node}
       assert decision.authority.chain == [@root_node, @target_node]
     end
@@ -1106,7 +1106,7 @@ defmodule Opus.AdmissionTest do
     end
 
     test "an unresolvable reference answers Compendium's own refusal", %{ctx: ctx} do
-      assert {:error, {:not_found, {:component, "r:local.gone:1.0.0"}}} =
+      assert {:error, {:not_found, {:entry, "r:local.gone:1.0.0"}}} =
                Admission.inspect_entry(ctx, "r:local.gone:1.0.0")
     end
   end
@@ -1306,7 +1306,7 @@ defmodule Opus.AdmissionTest do
       actor = Sanctum.Context.actor(ctx)
 
       {:ok, row} =
-        Arca.ReagentStorage.get_entry(actor, "chain-target", "0.1.0", "local", "r")
+        Arca.EntryStorage.get_entry(actor, "chain-target", "0.1.0", "local", "r")
 
       # The row altered outside the publish path: it now records a digest
       # its stored bytes do not hash to.

@@ -201,7 +201,7 @@ defmodule Emissary.Web.TinctureDataControllerTest do
     now = DateTime.utc_now() |> DateTime.truncate(:microsecond)
 
     {:ok, _} =
-      Arca.ReagentStorage.put_entry(Sanctum.Context.actor(ctx), %{
+      Arca.EntryStorage.put_entry(Sanctum.Context.actor(ctx), %{
         id: "cmp_#{name}_#{System.unique_integer([:positive])}",
         name: name,
         version: Map.get(manifest, "version", @version),
@@ -674,8 +674,8 @@ defmodule Emissary.Web.TinctureDataControllerTest do
     # The tincture's owner profile, its head activating the tincture and
     # the reagent and granting the edge between them.
     defp owner_profile!(source, node, dep) do
-      {:ok, component, _ref} = Compendium.Entry.resolve_entry(source, node)
-      {:ok, %{graph: activation}} = Compendium.Activation.resolve_verified(source, component)
+      {:ok, entry, _ref} = Compendium.Entry.resolve_entry(source, node)
+      {:ok, %{graph: activation}} = Compendium.Activation.resolve_verified(source, entry)
       limits = Prima.Test.AuthorityFixtures.limits_map(%{})
 
       :ok =

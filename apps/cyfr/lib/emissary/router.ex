@@ -185,7 +185,7 @@ defmodule Emissary.Router do
         delete "/", MCPController, :method_not_allowed, metadata: %{auth: :authenticate_plug}
       end
 
-      # OAuth callback for catalyst OAuth providers (not user auth).
+      # OAuth callback for reagent OAuth providers (not user auth).
       scope "/auth/oauth", Emissary.Web do
         pipe_through [:oauth_callback, :oauth_callback_throttle]
 

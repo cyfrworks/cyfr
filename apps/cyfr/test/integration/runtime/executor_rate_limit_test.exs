@@ -75,7 +75,7 @@ defmodule Cyfr.ExecutorRateLimitTest do
     test "blocks execution when rate limit exceeded", %{ctx: ctx} do
       # Create a mock that simulates rate limiting
       # Since we can't easily test with real WASM, we test the rate limiter directly
-      entry_ref = "test-rate-limited-component"
+      entry_ref = "test-rate-limited-reagent"
 
       # Set up a very restrictive rate limit (1 request per minute)
       limit_source = %{rate_limit: %{requests: 1, window: "1m"}}
@@ -94,21 +94,21 @@ defmodule Cyfr.ExecutorRateLimitTest do
       :ok = Arca.RateWindows.clear(Context.actor(ctx), entry_ref)
     end
 
-    test "rate limiter tracks per athanor and component", %{ctx: ctx} do
-      entry_ref_a = "component-a-#{:rand.uniform(100_000)}"
-      entry_ref_b = "component-b-#{:rand.uniform(100_000)}"
+    test "rate limiter tracks per athanor and reagent", %{ctx: ctx} do
+      entry_ref_a = "reagent-a-#{:rand.uniform(100_000)}"
+      entry_ref_b = "reagent-b-#{:rand.uniform(100_000)}"
 
       limit_source = %{rate_limit: %{requests: 1, window: "1m"}}
 
-      # Request to component A
+      # Request to reagent A
       assert {:ok, _} =
                Opus.Rates.check(Context.actor(ctx), entry_ref_a, limit_source)
 
-      # Request to component B should still work (different component)
+      # Request to reagent B should still work (different reagent)
       assert {:ok, _} =
                Opus.Rates.check(Context.actor(ctx), entry_ref_b, limit_source)
 
-      # Second request to component A should be rate limited
+      # Second request to reagent A should be rate limited
       assert {:error, :rate_limited, _} =
                Opus.Rates.check(Context.actor(ctx), entry_ref_a, limit_source)
 
@@ -118,7 +118,7 @@ defmodule Cyfr.ExecutorRateLimitTest do
     end
 
     test "unlimited requests when no rate limit configured", %{ctx: ctx} do
-      entry_ref = "no-limit-component-#{:rand.uniform(100_000)}"
+      entry_ref = "no-limit-reagent-#{:rand.uniform(100_000)}"
 
       limit_source = %{rate_limit: nil}
 

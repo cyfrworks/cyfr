@@ -18,7 +18,7 @@ defmodule Cyfr.BusTest do
   @tenant_1 [
     :executions,
     :requests,
-    :components,
+    :entries,
     :builds,
     :schedule_runs,
     :tinctures,

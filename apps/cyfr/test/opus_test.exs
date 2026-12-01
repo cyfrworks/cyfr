@@ -3,7 +3,7 @@
 
 defmodule OpusTest do
   @moduledoc """
-  CYFR runs a component only on a worker service reached through its
+  CYFR runs a reagent only on a worker service reached through its
   endpoint: with none configured, or none that answers as its configured
   id, execution is unavailable and a run is refused before it is admitted;
   a configured worker service that answers its id makes it available, and
@@ -148,7 +148,7 @@ defmodule OpusTest do
              %{
                id: "wrk_scripted",
                url: "http://127.0.0.1:" <> _,
-               components: ["r:local.ta"]
+               reagents: ["r:local.ta"]
              }
            ] =
              Application.get_env(:cyfr, :locus_runtime_workers)
@@ -172,7 +172,7 @@ defmodule OpusTest do
              Dispatch.worker("r:local.ta")
 
     assert {:ok, %{boot: ^boot}} = ScriptedWorker.status()
-    assert endpoint == %{ScriptedWorker.endpoint() | components: ["r:local.ta"]}
+    assert endpoint == %{ScriptedWorker.endpoint() | reagents: ["r:local.ta"]}
   end
 
   test "a worker service that answers as another service is skipped" do
@@ -199,7 +199,7 @@ defmodule OpusTest do
 
   test "the test boot's worker services are endpoints, and the runtime holds the key CYFR derives for its id",
        %{configured: configured} do
-    assert [%{id: "wrk_local", url: url, components: nil} = endpoint] = configured
+    assert [%{id: "wrk_local", url: url, reagents: nil} = endpoint] = configured
     assert url == Cyfr.Test.RuntimeService.url()
     assert {:ok, %{service: "wrk_local"}} = Dispatch.worker()
     assert Application.get_env(:cyfr, :locus_runtime_root) == Keys.root()

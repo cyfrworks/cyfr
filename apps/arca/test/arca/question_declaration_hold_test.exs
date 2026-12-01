@@ -5,7 +5,7 @@ defmodule Arca.QuestionDeclarationHoldTest do
   @moduledoc """
   A standing answer is written only while, inside its own write, an
   installed release is held that declares its action under the digest it
-  stores (`Arca.ReagentStorage.hold_declaring/6`, in
+  stores (`Arca.EntryStorage.hold_declaring/6`, in
   `Arca.Questions.put_standing/3`'s `verify`), on connections of their
   own: inside the sandbox one shared connection would serialize the two
   writers the test is about. A removal that comes while the answer is
@@ -30,7 +30,7 @@ defmodule Arca.QuestionDeclarationHoldTest do
 
   import Ecto.Query, only: [from: 2]
 
-  alias Arca.{ReagentStorage, Questions}
+  alias Arca.{EntryStorage, Questions}
   alias Arca.Schemas.{Entry, QuestionAnswer}
   alias Ecto.Adapters.SQL.Sandbox
 
@@ -110,7 +110,7 @@ defmodule Arca.QuestionDeclarationHoldTest do
 
   defp held(actor, name, publisher \\ "acme"),
     do: fn ->
-      ReagentStorage.hold_declaring(
+      EntryStorage.hold_declaring(
         actor,
         publisher,
         "r",
@@ -253,7 +253,7 @@ defmodule Arca.QuestionDeclarationHoldTest do
         end)
 
   defp remove(actor, name, version),
-    do: fn -> ReagentStorage.delete_entry(actor, name, version, "acme", "r") end
+    do: fn -> EntryStorage.delete_entry(actor, name, version, "acme", "r") end
 
   test "a removal that comes while the answer is written waits for it, and deletes it",
        %{actor: actor, name: name} do
@@ -284,7 +284,7 @@ defmodule Arca.QuestionDeclarationHoldTest do
       Task.async(fn ->
         unboxed(fn ->
           send(test, {:removing, backend!()})
-          ReagentStorage.delete_entry(actor, name, "1.0.0", "acme", "r")
+          EntryStorage.delete_entry(actor, name, "1.0.0", "acme", "r")
         end)
       end)
 
@@ -339,7 +339,7 @@ defmodule Arca.QuestionDeclarationHoldTest do
               nil
             )
 
-          ReagentStorage.delete_entry(actor, name, "1.0.0", "acme", "r")
+          EntryStorage.delete_entry(actor, name, "1.0.0", "acme", "r")
         end)
       end)
 
@@ -366,7 +366,7 @@ defmodule Arca.QuestionDeclarationHoldTest do
        %{actor: actor, name: name} do
     assert :ok =
              unboxed(fn ->
-               ReagentStorage.delete_entry(actor, name, "1.0.0", "acme", "r")
+               EntryStorage.delete_entry(actor, name, "1.0.0", "acme", "r")
              end)
 
     assert {:error, :not_found} =
@@ -381,7 +381,7 @@ defmodule Arca.QuestionDeclarationHoldTest do
        %{actor: actor, name: name} do
     :ok =
       unboxed(fn ->
-        ReagentStorage.delete_entry(actor, name, "1.0.0", "acme", "r")
+        EntryStorage.delete_entry(actor, name, "1.0.0", "acme", "r")
       end)
 
     unboxed(fn -> release!(name, "1.0.0", "delete every table") end)
@@ -409,7 +409,7 @@ defmodule Arca.QuestionDeclarationHoldTest do
     # The one declaring them gone, the others declare other words.
     :ok =
       unboxed(fn ->
-        ReagentStorage.delete_entry(actor, name, "1.0.0", "acme", "r")
+        EntryStorage.delete_entry(actor, name, "1.0.0", "acme", "r")
       end)
 
     assert {:error, :not_found} = unboxed(fn -> held(actor, name).() end)
@@ -580,7 +580,7 @@ defmodule Arca.QuestionDeclarationHoldTest do
 
     removing =
       actor!(:wild, [discovered: discovers?], fn ->
-        ReagentStorage.delete_entry(actor, name, "1.0.0", nil, "r")
+        EntryStorage.delete_entry(actor, name, "1.0.0", nil, "r")
       end)
 
     wild_backend = backend_of!(:wild)
@@ -605,7 +605,7 @@ defmodule Arca.QuestionDeclarationHoldTest do
 
     other =
       actor!(:other, [checked: remains?], fn ->
-        ReagentStorage.delete_entry(actor, name, "2.0.0", "other", "r")
+        EntryStorage.delete_entry(actor, name, "2.0.0", "other", "r")
       end)
 
     assert {:paused, :checked} = state!(:other, backend_of!(:other))
@@ -655,7 +655,7 @@ defmodule Arca.QuestionDeclarationHoldTest do
       |> row("1.0.0", "delete every table", "acme")
       |> Map.merge(%{inserted_at: now, updated_at: now})
 
-    publishing = actor!(:publish, [], fn -> ReagentStorage.put_entry(actor, reworded) end)
+    publishing = actor!(:publish, [], fn -> EntryStorage.put_entry(actor, reworded) end)
 
     publish_at = state!(:publish, backend_of!(:publish))
 

@@ -180,7 +180,7 @@ defmodule Arca.ExecutionTest do
         athanor_id: @athanor,
         started_at: DateTime.utc_now(),
         status: "running",
-        kind: "component"
+        kind: "entry"
       }
 
       changeset = Row.start_changeset(attrs)
@@ -356,12 +356,12 @@ defmodule Arca.ExecutionTest do
         completed_at: DateTime.utc_now(),
         duration_ms: 50,
         status: "failed",
-        error_message: "Component crashed"
+        error_message: "Reagent crashed"
       }
 
       changeset = Row.complete_changeset(execution, attrs)
       assert changeset.valid?
-      assert Ecto.Changeset.get_field(changeset, :error_message) == "Component crashed"
+      assert Ecto.Changeset.get_field(changeset, :error_message) == "Reagent crashed"
     end
 
     test "keeps a failed error's refusal class, one of the refusal table's alone" do

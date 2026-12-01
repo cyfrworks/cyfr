@@ -41,7 +41,7 @@ defmodule Emissary.Web.TinctureControllerTest do
     now = DateTime.utc_now() |> DateTime.truncate(:microsecond)
 
     {:ok, _} =
-      Arca.ReagentStorage.put_entry(Sanctum.Context.actor(ctx), %{
+      Arca.EntryStorage.put_entry(Sanctum.Context.actor(ctx), %{
         id: "test_#{name}_#{:rand.uniform(1_000_000)}",
         name: name,
         version: "1.0.0",
@@ -226,7 +226,7 @@ defmodule Emissary.Web.TinctureControllerTest do
           {"built-dash", built_manifest}
         ] do
       {:ok, _} =
-        Arca.ReagentStorage.put_entry(Sanctum.Context.actor(ctx), %{
+        Arca.EntryStorage.put_entry(Sanctum.Context.actor(ctx), %{
           id: "test_#{name}_#{:rand.uniform(1_000_000)}",
           name: name,
           version: "1.0.0",
@@ -377,10 +377,10 @@ defmodule Emissary.Web.TinctureControllerTest do
       [csp] = get_resp_header(conn, "content-security-policy")
       [_, nonce] = Regex.run(~r/'nonce-([A-Za-z0-9_-]+)'/, csp)
 
-      {:ok, component} =
+      {:ok, entry} =
         Compendium.inspect_entry(Sanctum.TestContext.local(), "t:local.pub-dash:1.0.0")
 
-      manifest = component["manifest"]
+      manifest = entry["manifest"]
 
       # The policy is the frame's rules' derivation: connect-src names the
       # endpoint's origin, its WebSocket origin (`ws` for `http`, `wss` for
@@ -715,8 +715,8 @@ defmodule Emissary.Web.TinctureControllerTest do
       # the page is never a first-party page of this origin.
       [csp] = get_resp_header(page, "content-security-policy")
       [_, nonce] = Regex.run(~r/'nonce-([A-Za-z0-9_-]+)'/, csp)
-      {:ok, component} = Compendium.inspect_entry(ctx, "t:local.auth-dash:1.0.0")
-      manifest = component["manifest"]
+      {:ok, entry} = Compendium.inspect_entry(ctx, "t:local.auth-dash:1.0.0")
+      manifest = entry["manifest"]
 
       assert csp ==
                Compendium.tincture_frame_policy(manifest, %{

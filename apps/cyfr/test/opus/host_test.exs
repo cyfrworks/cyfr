@@ -1305,7 +1305,7 @@ defmodule Opus.HostTest do
       # What decides is host state; a request naming a policy, a digest or
       # a node of its own is no attached request.
       for {member, value} <- [
-            {"component_policy", "any"},
+            {"reagent_policy", "any"},
             {"activation_digest", "sha256:seed-openai"},
             {"node_ref", "r:local.openai:2.0.0"}
           ] do

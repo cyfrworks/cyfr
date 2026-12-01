@@ -138,8 +138,7 @@ defmodule Compendium.OCI.Reference do
          :ok <- Prima.EntryRef.validate_kind(kind),
          :ok <- Prima.EntryRef.validate_namespace(namespace),
          :ok <- Prima.EntryRef.validate_name(name) do
-      {:ok,
-       %Prima.EntryRef{kind: kind, namespace: namespace, name: name, version: tag || digest}}
+      {:ok, %Prima.EntryRef{kind: kind, namespace: namespace, name: name, version: tag || digest}}
     else
       _ ->
         {:error,

@@ -147,8 +147,8 @@ defmodule Sanctum.TinctureAccess do
   # exists: unavailable, never not found.
   defp lookup_tincture(ctx, publisher, tincture_name) do
     case Entries.get_latest(ctx, tincture_name, publisher, "t") do
-      {:ok, component} ->
-        enrich_with_segments(component)
+      {:ok, tincture} ->
+        enrich_with_segments(tincture)
 
       {:error, :not_found} ->
         {:error, :not_found}
@@ -175,18 +175,18 @@ defmodule Sanctum.TinctureAccess do
   defp error_kind(reason) when is_atom(reason), do: reason
   defp error_kind(_reason), do: :unknown
 
-  defp enrich_with_segments(component) do
-    with {:ok, manifest} <- decoded_manifest(Map.get(component, :manifest)) do
+  defp enrich_with_segments(tincture) do
+    with {:ok, manifest} <- decoded_manifest(Map.get(tincture, :manifest)) do
       segments =
         Prima.EntryPath.version_dir(
-          component.kind,
-          component.publisher,
-          component.name,
-          component.version
+          tincture.kind,
+          tincture.publisher,
+          tincture.name,
+          tincture.version
         )
 
       {:ok,
-       component
+       tincture
        |> Map.put(:segments, segments)
        |> Map.put(:manifest, manifest)}
     end

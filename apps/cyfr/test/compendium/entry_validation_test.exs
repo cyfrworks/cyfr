@@ -23,7 +23,7 @@ defmodule Compendium.EntryValidationTest do
     original_base_path = Application.fetch_env!(:arca, :base_path)
     on_exit(fn -> Application.put_env(:arca, :base_path, original_base_path) end)
 
-    test_path = Path.join(System.tmp_dir!(), "component_validation_#{:rand.uniform(1_000_000)}")
+    test_path = Path.join(System.tmp_dir!(), "entry_validation_#{:rand.uniform(1_000_000)}")
     on_exit(fn -> File.rm_rf!(test_path) end)
     Application.put_env(:arca, :base_path, test_path)
 

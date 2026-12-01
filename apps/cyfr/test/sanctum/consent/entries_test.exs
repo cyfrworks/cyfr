@@ -2,12 +2,12 @@
 # Copyright 2026 CYFR Works Inc.
 defmodule Sanctum.Consent.EntriesTest do
   @moduledoc """
-  The component-facts port, and the one thing it exists to keep straight.
+  The entry-facts port, and the one thing it exists to keep straight.
 
-  Consent is derived from what a component declares, and the identity
+  Consent is derived from what an entry declares, and the identity
   domain cannot read a manifest, an activation graph or the install media
   for itself. It asks through `Sanctum.Consent.Entries`, which the
-  component domain answers (`Compendium.ConsentFacts`).
+  Compendium domain answers (`Compendium.ConsentFacts`).
 
   An athanor whose facts cannot be read is not an athanor that holds
   nothing: a walk that mistook the two would skip every source as
@@ -15,7 +15,7 @@ defmodule Sanctum.Consent.EntriesTest do
   manifest at all would grant nothing and read as an entry that asks
   for nothing. So the port answers one word of its own, and these cases
   hold it apart from the two it must never be confused with — the
-  component does not exist, and the consent does not cover it.
+  entry does not exist, and the consent does not cover it.
   """
   use ExUnit.Case, async: false
 
@@ -29,7 +29,7 @@ defmodule Sanctum.Consent.EntriesTest do
     Arca.Cache.init()
     Cyfr.Test.Sandbox.setup!(tags)
 
-    test_path = Path.join(System.tmp_dir!(), "consent_components_#{:rand.uniform(1_000_000)}")
+    test_path = Path.join(System.tmp_dir!(), "consent_entries_#{:rand.uniform(1_000_000)}")
     original_base_path = Application.get_env(:arca, :base_path)
     Application.put_env(:arca, :base_path, test_path)
     Cyfr.Test.SeedBundle.isolate!()
@@ -59,21 +59,21 @@ defmodule Sanctum.Consent.EntriesTest do
   end
 
   defp ship!(ctx, name) do
-    {:ok, component} =
+    {:ok, entry} =
       Arca.Test.UnitFixtures.ship_and_register!(ctx, "r", "local", name, "1.0.0",
         manifest: %{
           "name" => name,
           "version" => "1.0.0",
           "publisher" => "local",
-          "description" => "component facts test"
+          "description" => "entry facts test"
         },
         wasm: Cyfr.Test.Guests.wasm(:reagent)
       )
 
-    component
+    entry
   end
 
-  test "the one implementation is the component domain's, and it answers the port" do
+  test "the one implementation is the Compendium domain's, and it answers the port" do
     assert Entries.impl!() == Compendium.ConsentFacts
 
     behaviours =
@@ -136,7 +136,7 @@ defmodule Sanctum.Consent.EntriesTest do
 
     assert {:ok, "1.2.0"} = Entries.newer_shipped(ctx, row)
 
-    # A component the media does not ship has none.
+    # An entry the media does not ship has none.
     {:ok, own} =
       Compendium.Registry.publish_bytes(
         ctx,
@@ -151,10 +151,10 @@ defmodule Sanctum.Consent.EntriesTest do
     assert {:ok, nil} = Entries.newer_shipped(ctx, own)
   end
 
-  test "unreadable facts, an absent component and a denial are three different words", %{ctx: ctx} do
+  test "unreadable facts, an absent entry and a denial are three different words", %{ctx: ctx} do
     ship!(ctx, "facts-present")
 
-    # The athanor holds no component by that name: `:not_found`.
+    # The athanor holds no entry by that name: `:not_found`.
     assert {:error, :not_found} = Entries.get_latest(ctx, "facts-absent", "local", "r")
 
     # It holds this one, at this version, and not at another.

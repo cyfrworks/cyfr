@@ -57,7 +57,7 @@ defmodule Compendium.Resolver do
   def resolve(%Context{} = ctx, ref) when is_binary(ref) do
     case EntryRef.normalize_flexible(ref) do
       {:ok, %EntryRef{version: nil}} ->
-        with {:ok, component, resolved} <- Compendium.Entry.resolve_entry(ctx, ref) do
+        with {:ok, entry, resolved} <- Compendium.Entry.resolve_entry(ctx, ref) do
           resolved_to =
             EntryRef.build(resolved.kind, resolved.namespace, resolved.name, resolved.version)
 
@@ -67,7 +67,7 @@ defmodule Compendium.Resolver do
              resolved_to: resolved_to,
              was_resolved: true,
              resolved_at: DateTime.utc_now(),
-             digest: component.digest
+             digest: entry.digest
            }}
         end
 

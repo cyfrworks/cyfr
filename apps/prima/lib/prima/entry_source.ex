@@ -3,14 +3,14 @@
 
 defmodule Prima.EntrySource do
   @moduledoc """
-  The ingress-channel vocabulary of a component row's `source` column —
+  The ingress-channel vocabulary of an entry row's `source` column —
   how its bytes arrived, never whose they are.
 
   - `"filesystem"` — minted by the scanner from the union: bundled seed
     units and an athanor's own (scaffolded, built, forked) alike.
   - `"oci"` — pulled from a remote registry (WASM and tinctures alike).
 
-  Two sides agree on the roster: the component domain classifies a row as
+  Two sides agree on the roster: the Compendium classifies a row as
   it writes it, and the row store refuses anything outside `values/0`.
   """
 

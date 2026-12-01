@@ -51,7 +51,7 @@ defmodule Arca.StorageAuthorizePathTest do
     {:ok, a: a, b: b, seed: seed}
   end
 
-  test "component paths are tenant-relative — the actor is the only addressing", %{a: a, b: b} do
+  test "entry paths are tenant-relative — the actor is the only addressing", %{a: a, b: b} do
     unit = ["entries", "local", "r", "x", "0.1.0"]
     path = unit ++ ["cyfr-manifest.json"]
 

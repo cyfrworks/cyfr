@@ -1074,7 +1074,7 @@ defmodule Opus.RecordTest do
       refute log =~ "stored damaged"
     end
 
-    for kind <- ["component", "widget"] do
+    for kind <- ["entry", "widget"] do
       @tag capture_log: true
       test "a row of kind #{inspect(kind)}, outside Arca.Execution.kinds/0, reads as damaged",
            %{ctx: ctx} do

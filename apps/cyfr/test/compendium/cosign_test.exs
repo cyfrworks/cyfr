@@ -35,7 +35,7 @@ defmodule Compendium.CosignTest do
 
   # Keyless verification against `.*` identity and `.*` issuer accepts a
   # signature from anyone who can obtain a Sigstore certificate — while the
-  # component row it feeds records `signature_verified: true`. An operator
+  # entry row it feeds records `signature_verified: true`. An operator
   # who wants keyless has to say whose signature counts, and the refusal
   # comes before cosign runs.
   describe "a verification names a signer" do

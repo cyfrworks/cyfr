@@ -3,7 +3,7 @@
 # Copyright 2026 CYFR Works Inc.
 #
 # The one pin of the cosign the app image carries, which
-# `Compendium.Cosign` runs from PATH to verify a pulled component's
+# `Compendium.Cosign` runs from PATH to verify a pulled reagent's
 # signature (CYFR_COSIGN_KEY, CYFR_COSIGN_IDENTITY and CYFR_COSIGN_ISSUER;
 # CYFR_REQUIRE_SIGNED_PULLS refuses a pull it cannot verify), and its
 # installer:

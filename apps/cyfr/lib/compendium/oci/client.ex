@@ -55,7 +55,7 @@ defmodule Compendium.OCI.Client do
   def pull(%Context{} = ctx, oci_ref, opts \\ []) when is_binary(oci_ref) and is_list(opts) do
     with {:ok, ref} <- Reference.parse(oci_ref),
          :ok <- Compendium.RegistryHost.validate_host(ref.registry),
-         # Resolve the component ref before any network I/O so a refused
+         # Resolve the entry ref before any network I/O so a refused
          # namespace costs nothing and, more importantly, can never be
          # reached by a ref shape that skips an earlier check.
          {:ok, entry_ref} <- Reference.to_entry_ref(ref),
@@ -84,7 +84,7 @@ defmodule Compendium.OCI.Client do
          {:ok, wit_files} <- wit_unit_files(wit_bytes),
          {:ok, source_files} <- source_unit_files(source_bytes),
          unit_files = wit_files ++ source_files ++ readme_unit_files(readme_bytes),
-         {:ok, component} <-
+         {:ok, entry} <-
            store_entry(
              {ctx, Keyword.take(opts, [:claim])},
              entry_ref,
@@ -102,10 +102,10 @@ defmodule Compendium.OCI.Client do
       result = %{
         status: "pulled",
         entry_ref: Prima.EntryRef.to_string(entry_ref),
-        digest: component.digest,
+        digest: entry.digest,
         manifest_digest: manifest_digest,
-        size: component.size,
-        kind: component.kind,
+        size: entry.size,
+        kind: entry.kind,
         source: Compendium.Source.oci()
       }
 
@@ -234,9 +234,9 @@ defmodule Compendium.OCI.Client do
   defp upload(ctx, cref, publisher, entry_ref_str, registry) do
     push_cref = %{cref | namespace: publisher}
 
-    with {:ok, component} <- get_local_entry(ctx, cref),
-         {:ok, content_bytes} <- get_entry_content(ctx, component),
-         {:ok, described} <- described_layers(ctx, component),
+    with {:ok, entry} <- get_local_entry(ctx, cref),
+         {:ok, content_bytes} <- get_entry_content(ctx, entry),
+         {:ok, described} <- described_layers(ctx, entry),
          {:ok, config_json} <- get_full_config(ctx, publisher, cref),
          {:ok, oci_ref} <- Reference.from_entry_ref(push_cref, registry),
          {:ok, _content_digest} <-
@@ -252,8 +252,8 @@ defmodule Compendium.OCI.Client do
            Manifest.build_annotations(%{
              name: cref.name,
              version: cref.version,
-             description: component[:description],
-             license: component[:license]
+             description: entry[:description],
+             license: entry[:license]
            }),
          layer_opts = described ++ build_layer_opts(readme_result, source_result),
          {:ok, manifest_json, _config_digest, _content_digest} <-
@@ -277,11 +277,11 @@ defmodule Compendium.OCI.Client do
   # sent.
   defp described_layers(_ctx, %{kind: "t"}), do: {:ok, []}
 
-  defp described_layers(ctx, %{kind: "r"} = component) do
+  defp described_layers(ctx, %{kind: "r"} = entry) do
     wit_dir =
-      Compendium.EntryPath.wit_dir(component.publisher, component.name, component.version)
+      Compendium.EntryPath.wit_dir(entry.publisher, entry.name, entry.version)
 
-    with {:ok, functions} <- Jason.encode(component.functions) do
+    with {:ok, functions} <- Jason.encode(entry.functions) do
       case collect_arca_files(ctx, wit_dir, wit_dir) do
         [] ->
           {:error, :wit_invalid}
@@ -597,15 +597,15 @@ defmodule Compendium.OCI.Client do
   end
 
   # ============================================================================
-  # Private: Component Storage
+  # Private: Entry Storage
   # ============================================================================
 
   # Verify OCI image signature via cosign. By default a verification failure
-  # is not fatal: the component is stored as unverified, and what it may then
+  # is not fatal: the entry is stored as unverified, and what it may then
   # do is decided at execution time by the same knob —
   # `Opus.Admission` reads the recorded attestation on
   # every path and refuses an unsigned row when signed pulls are required, so
-  # a component pulled before the knob was turned on does not keep running.
+  # a reagent pulled before the knob was turned on does not keep running.
   # With the knob off, running unsigned is the operator's accepted posture and
   # each such execution emits `[:cyfr, :opus, :execution, :unsigned]`.
   defp verify_signature(%Reference{} = ref, manifest_digest) do
@@ -685,8 +685,8 @@ defmodule Compendium.OCI.Client do
 
   defp get_local_entry(ctx, cref) do
     case Registry.get(ctx, cref.name, cref.version, cref.namespace, cref.kind) do
-      {:ok, component} ->
-        {:ok, component}
+      {:ok, entry} ->
+        {:ok, entry}
 
       {:error, :not_found} ->
         {:error, "Entry not found locally: #{Prima.EntryRef.to_string(cref)}"}
@@ -696,8 +696,8 @@ defmodule Compendium.OCI.Client do
     end
   end
 
-  defp get_wasm_bytes(ctx, component) do
-    digest = component.digest
+  defp get_wasm_bytes(ctx, entry) do
+    digest = entry.digest
 
     case Registry.get_blob(ctx, digest) do
       {:ok, bytes} -> {:ok, bytes}
@@ -705,11 +705,11 @@ defmodule Compendium.OCI.Client do
     end
   end
 
-  defp get_tincture_archive(ctx, component) do
-    publisher = Compendium.EntryPath.normalize_publisher(component[:publisher])
+  defp get_tincture_archive(ctx, entry) do
+    publisher = Compendium.EntryPath.normalize_publisher(entry[:publisher])
 
     version_dir =
-      Compendium.EntryPath.version_dir("t", publisher, component[:name], component[:version])
+      Compendium.EntryPath.version_dir("t", publisher, entry[:name], entry[:version])
 
     entries = collect_arca_files(ctx, version_dir, version_dir)
 
@@ -725,10 +725,10 @@ defmodule Compendium.OCI.Client do
     end
   end
 
-  defp get_entry_content(ctx, component) do
-    case component.kind do
-      "t" -> get_tincture_archive(ctx, component)
-      "r" -> get_wasm_bytes(ctx, component)
+  defp get_entry_content(ctx, entry) do
+    case entry.kind do
+      "t" -> get_tincture_archive(ctx, entry)
+      "r" -> get_wasm_bytes(ctx, entry)
     end
   end
 
@@ -837,7 +837,7 @@ defmodule Compendium.OCI.Client do
     end
   end
 
-  # A digest-pinned ref names no version: the component is stored under the
+  # A digest-pinned ref names no version: the entry is stored under the
   # version its own config declares, which the digest covers.
   defp pinned_version(entry_ref, %Reference{tag: nil, digest: digest}, cyfr_manifest)
        when is_binary(digest) do

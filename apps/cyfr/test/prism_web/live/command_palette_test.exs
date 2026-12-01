@@ -239,7 +239,7 @@ defmodule PrismWeb.CommandPaletteTest do
   # it is.
   defp entry_row!(ctx, name, inserted_at, description \\ nil, kind \\ "r", publisher \\ "local") do
     {:ok, _} =
-      Arca.ReagentStorage.put_entry(Sanctum.Context.actor(ctx), %{
+      Arca.EntryStorage.put_entry(Sanctum.Context.actor(ctx), %{
         id: "cmp_#{name}",
         name: name,
         version: "0.1.0",

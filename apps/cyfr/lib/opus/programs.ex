@@ -689,7 +689,7 @@ defmodule Opus.Programs do
   `{athanor, user, turn}` for a running turn of theirs that made the call
   itself, `{athanor, user, :browser}` for their browser, and `:stranger`
   for a caller that stands but is none of these (a key, a frame, a
-  component a turn started, a paused or superseded turn). Refused
+  reagent a turn started, a paused or superseded turn). Refused
   `:not_standing` for a person who no longer stands and `:unavailable`
   when the store cannot answer.
   """
@@ -1214,7 +1214,7 @@ defmodule Opus.Programs do
   # from) that the gate reads as interactive there
   # (`Sanctum.Consent.authorize_interactive_in_chain/1`, a person's own
   # sign-in; a key's chain is not); the call is the turn's own, not a
-  # component's it started (the lineage's parent is its root); its person
+  # reagent's it started (the lineage's parent is its root); its person
   # stands; and the store holds a running turn of the lineage's thread, in
   # the context's athanor, whose root is the lineage's root and which that
   # person asked for. A turn that is paused, ending or not yet
@@ -1223,7 +1223,7 @@ defmodule Opus.Programs do
   # (`Sanctum.Dispatch` drops what a guest sends under its names and stamps
   # its own), and which turn is the person's own is the store's one rule
   # (`Arca.TurnStorage.own_turn/3`): a page's call through the turn and a
-  # component's are none. Anything else is a stranger.
+  # reagent's are none. Anything else is a stranger.
   defp turn_of(%Sanctum.Context{plane: :guest, authenticated: true} = ctx, lineage)
        when is_binary(ctx.athanor_id) and ctx.athanor_id != "" and is_binary(ctx.user_id) and
               ctx.user_id != "" do

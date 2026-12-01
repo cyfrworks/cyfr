@@ -559,7 +559,7 @@ func (s *relayState) callFields(b *bound) macenvelope.Message {
 }
 
 // rate takes one request from the attempt's consented rate for its
-// component's HTTP bucket; anything but CYFR's true ends the fetch
+// entry's HTTP bucket; anything but CYFR's true ends the fetch
 // rate_limited.
 func (s *relayState) rate(ctx context.Context, b *bound) bool {
 	r, unsent := s.ownCall(ctx, b, "take_rate", map[string]any{"bucket": "http:" + b.componentRef})

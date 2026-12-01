@@ -490,7 +490,7 @@ defmodule Prism.TinctureRegistry do
 
   # Launch constraint: tinctures can't SURFACE raster image assets in the
   # discovery slots until CSAM hash matching (PhotoDNA) is live. Vector
-  # (.svg) is allowed. The roster is the component domain's rule map, read
+  # (.svg) is allowed. The roster is the Compendium's rule map, read
   # where it is used, so the serve gate and the listing cannot drift.
   defp blocked_image?(path) when is_binary(path) do
     ext = path |> Path.extname() |> String.downcase()

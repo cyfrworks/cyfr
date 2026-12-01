@@ -3,7 +3,7 @@
 
 defmodule Sanctum.Test.Entries do
   @moduledoc """
-  The component-facts port for a suite with no component domain.
+  The entry-facts port for a suite with no Compendium.
 
   The host installs `Compendium.ConsentFacts` at its boot. This suite
   boots Arca and Sanctum alone, and an uninstalled port raises where an
@@ -27,9 +27,9 @@ defmodule Sanctum.Test.Entries do
   end
 
   @impl true
-  def resolve(_ctx, _component), do: unavailable()
+  def resolve(_ctx, _entry), do: unavailable()
   @impl true
-  def resolve_verified(_ctx, _component), do: unavailable()
+  def resolve_verified(_ctx, _entry), do: unavailable()
   @impl true
   def get_entry(_ctx, _name, _version, _publisher, _type), do: unavailable()
   @impl true

@@ -355,7 +355,7 @@ impl exports::api::Guest for Echo {
 
 // Two builds' homes, Cargo homes and npm caches are each their own, under
 // the launcher's root, and go with their build: a stub cargo, the first
-// program the real component script runs once its sources are extracted,
+// program the real reagent script runs once its sources are extracted,
 // says them and leaves a file in its home (builder_env_test.exs:94).
 func TestTwoBuildsHomesCargoHomesAndNpmCachesAreTheirOwnAndGoWithThem(t *testing.T) {
 	stubs := t.TempDir()
@@ -412,7 +412,7 @@ func TestTwoBuildsHomesCargoHomesAndNpmCachesAreTheirOwnAndGoWithThem(t *testing
 
 // The environment a launched build received is the keeper's five names and
 // the build's three of the role's, nothing else of the role's: a stub
-// cargo, the first program the real component script runs after it has
+// cargo, the first program the real reagent script runs after it has
 // extracted its sources, says what it was given (builder_env_test.exs:69).
 func TestALaunchedBuildReceivesTheThreeNamesAndNoOther(t *testing.T) {
 	stubs := t.TempDir()

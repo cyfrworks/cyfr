@@ -73,7 +73,7 @@ defmodule Cyfr.PathSafetyTest do
 
     test "rejects .. traversal" do
       assert {:error, {:dot_segment, message}} =
-               PathSafety.validate_relative_path("components/agent/../../evil/x.wasm")
+               PathSafety.validate_relative_path("entries/agent/../../evil/x.wasm")
 
       assert message =~ ".."
     end

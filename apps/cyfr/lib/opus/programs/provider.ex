@@ -28,7 +28,7 @@ defmodule Opus.Programs.Provider do
   its own, so no call names another turn. The owner proves from the
   store that the lineage is an open turn of that thread, in the caller's
   athanor, asked for by the caller's person, whose root made the call
-  itself, so a component the turn started (a hand, an app it launched)
+  itself, so a reagent the turn started (a hand, an app it launched)
   reaches nothing. A turn reaches only the sessions it started.
 
   ## What a start runs

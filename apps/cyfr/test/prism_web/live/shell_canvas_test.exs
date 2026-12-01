@@ -59,7 +59,7 @@ defmodule PrismWeb.ShellCanvasTest do
 
   # ---- what the athanor holds -----------------------------------------------
 
-  # A tincture version laid in the athanor's tree with its component row:
+  # A tincture version laid in the athanor's tree with its entry row:
   # `tincture` its manifest's block, `files` its files, under `publisher`
   # (`local` unless named). Answers the row's release digest.
   defp lay!(ctx, name, version, tincture, files, opts \\ []) do
@@ -82,7 +82,7 @@ defmodule PrismWeb.ShellCanvasTest do
     now = DateTime.utc_now() |> DateTime.truncate(:microsecond)
 
     {:ok, _} =
-      Arca.ReagentStorage.put_entry(Sanctum.Context.actor(ctx), %{
+      Arca.EntryStorage.put_entry(Sanctum.Context.actor(ctx), %{
         id: "cmp_#{name}_#{System.unique_integer([:positive])}",
         name: name,
         version: version,
@@ -192,7 +192,7 @@ defmodule PrismWeb.ShellCanvasTest do
     {:ok, :deleted} =
       Arca.Overlay.drop_unit(actor, ["entries", "local", "t", name, version])
 
-    :ok = Arca.ReagentStorage.delete_entry(actor, name, version, "local", "t")
+    :ok = Arca.EntryStorage.delete_entry(actor, name, version, "local", "t")
     Prism.TinctureRegistry.reload_athanor(ctx.athanor_id)
   end
 
@@ -3067,7 +3067,7 @@ defmodule PrismWeb.ShellCanvasTest do
 
       canvas_verb!(view, main, :grant, %{"ref" => reagent})
 
-      assert [{_prompt, {{:component, ^reagent}, nil}}] =
+      assert [{_prompt, {{:entry, ^reagent}, nil}}] =
                Map.to_list(assigns(view).grant_prompts)
 
       assert has_element?(view, ~s(#system-layer-desktop-dialog [data-kind="grant"]))
@@ -3075,7 +3075,7 @@ defmodule PrismWeb.ShellCanvasTest do
       assert dropped(view) == 0
 
       # Dismissed, nothing opens and the canvas stays live; asked again at
-      # an installed version, the same component is offered.
+      # an installed version, the same reagent is offered.
       dismiss!(view)
       assert assigns(view).grant_prompts == %{}
       assert Enum.map(opened(view), & &1.id) == before
@@ -3083,7 +3083,7 @@ defmodule PrismWeb.ShellCanvasTest do
 
       canvas_verb!(view, main, :grant, %{"ref" => reagent <> ":0.1.0"})
 
-      assert [{_prompt, {{:component, ^reagent}, nil}}] =
+      assert [{_prompt, {{:entry, ^reagent}, nil}}] =
                Map.to_list(assigns(view).grant_prompts)
 
       assert dropped(view) == 0
@@ -3103,7 +3103,7 @@ defmodule PrismWeb.ShellCanvasTest do
       assert dropped(view) == 1
     end
 
-    test "a reference that names nothing installed, or a component granted with nothing its grant needs missing, is dropped and offers nothing",
+    test "a reference that names nothing installed, or a reagent granted with nothing its grant needs missing, is dropped and offers nothing",
          %{conn: conn, reagent: reagent} do
       view = shell!(conn)
       main = canvas(view).id
@@ -3137,7 +3137,7 @@ defmodule PrismWeb.ShellCanvasTest do
       assert dropped(view) == 3
     end
 
-    test "a component granted with the account it needs missing is offered again, the sheet asking for the account",
+    test "a reagent granted with the account it needs missing is offered again, the sheet asking for the account",
          %{conn: conn, ctx: ctx} do
       reagent = reagent!(ctx, @needs_account)
       _profile = Sanctum.Test.ConsentFixtures.bindable_profile(ctx, reagent)
@@ -3150,7 +3150,7 @@ defmodule PrismWeb.ShellCanvasTest do
 
       canvas_verb!(view, canvas(view).id, :grant, %{"ref" => reagent})
 
-      assert [{_prompt, {{:component, ^reagent}, nil}}] =
+      assert [{_prompt, {{:entry, ^reagent}, nil}}] =
                Map.to_list(assigns(view).grant_prompts)
 
       assert has_element?(view, ~s(#system-layer-desktop-dialog [data-kind="grant"]))

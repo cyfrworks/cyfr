@@ -670,7 +670,7 @@ defmodule Compendium.Providers.Registry do
   defp resolve_entry_id(ref) when is_binary(ref) do
     with {:ok, %Prima.EntryRef{} = r} <- Prima.EntryRef.parse(ref),
          :ok <- Shared.ensure_fully_qualified(r),
-         {:ok, comp} <-
+         {:ok, entry} <-
            Compendium.Registry.Client.get_entry(
              Sanctum.system_context(),
              r.kind,
@@ -678,7 +678,7 @@ defmodule Compendium.Providers.Registry do
              r.name,
              r.version
            ) do
-      {:ok, comp["id"]}
+      {:ok, entry["id"]}
     end
   end
 

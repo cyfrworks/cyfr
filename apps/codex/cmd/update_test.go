@@ -311,12 +311,12 @@ func newUpdateScenario(t *testing.T, compose []byte, env map[string]string) *upd
 	write("data/cyfr.db", "sqlite-main", 0644)
 	write("data/cyfr.db-wal", "sqlite-wal", 0644)
 	write("data/cyfr.db-shm", "sqlite-shm", 0644)
-	write("data/components/acme/c.wasm", "component-bytes", 0644)
+	write("data/compendium/acme/c.wasm", "reagent-bytes", 0644)
 	write("data/blobs/x", "blob", 0600)
 	for name, content := range oldScaffold {
 		write(name, content, 0644)
 	}
-	if err := os.Symlink("components/acme", filepath.Join("data", "current")); err != nil {
+	if err := os.Symlink("compendium/acme", filepath.Join("data", "current")); err != nil {
 		t.Fatal(err)
 	}
 
@@ -737,7 +737,7 @@ func TestUpdateRunsTheCeremonyInOrder(t *testing.T) {
 		"database":                        "sqlite-main",
 		"database-wal":                    "sqlite-wal",
 		".env":                            scenarioEnv,
-		"storage/components/acme/c.wasm":  "component-bytes",
+		"storage/compendium/acme/c.wasm":  "reagent-bytes",
 		"storage/blobs/x":                 "blob",
 		"compose":                         string(s.compose),
 		"scaffold/keeper.seccomp.json":    oldScaffold["keeper.seccomp.json"],
@@ -751,9 +751,9 @@ func TestUpdateRunsTheCeremonyInOrder(t *testing.T) {
 		checkMode(path, 0600)
 	}
 	checkMode(filepath.Join(dir, "storage"), 0700)
-	checkMode(filepath.Join(dir, "storage", "components"), 0700)
-	if link, err := os.Readlink(filepath.Join(dir, "storage", "current")); err != nil || link != "components/acme" {
-		t.Errorf("storage/current is %q (error %v), want the link components/acme", link, err)
+	checkMode(filepath.Join(dir, "storage", "compendium"), 0700)
+	if link, err := os.Readlink(filepath.Join(dir, "storage", "current")); err != nil || link != "compendium/acme" {
+		t.Errorf("storage/current is %q (error %v), want the link compendium/acme", link, err)
 	}
 	for _, name := range []string{"cyfr.db", "cyfr.db-wal", "cyfr.db-shm"} {
 		if _, err := os.Lstat(filepath.Join(dir, "storage", name)); !errors.Is(err, fs.ErrNotExist) {
@@ -1960,7 +1960,7 @@ func TestUpdateAsksBeforeReplacingAnEditedComposeFile(t *testing.T) {
 		"declined":    {edited, true, "no\n", false},
 		"no terminal": {edited, false, "", false},
 		"data bind":   {edit("      - ./data:/app/data\n", "      - /srv/cyfr-data:/app/data\n"), false, "", true},
-		"nested bind": {edit("      - ./data:/app/data\n", "      - ./data:/app/data\n      - /srv/components:/app/data/components\n"), false, "", true},
+		"nested bind": {edit("      - ./data:/app/data\n", "      - ./data:/app/data\n      - /srv/compendium:/app/data/compendium\n"), false, "", true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := newUpdateScenario(t, []byte(c.compose), nil)
@@ -2300,7 +2300,7 @@ func TestUpdateFinishesTheSwitchOnASignal(t *testing.T) {
 }
 
 // The storage root is what cyfr sees under it: a second bind at
-// /app/data/components covers the host's ./data/components, so the
+// /app/data/compendium covers the host's ./data/compendium, so the
 // snapshot holds the nested mount's bytes there and nothing of the covered
 // host directory, beside the rest of the root.
 func TestUpdateSnapshotsNestedStorageMount(t *testing.T) {
@@ -2308,24 +2308,24 @@ func TestUpdateSnapshotsNestedStorageMount(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(nested, "acme"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	want := "authoritative nested-mount component bytes"
+	want := "authoritative nested-mount reagent bytes"
 	if err := os.WriteFile(filepath.Join(nested, "acme", "c.wasm"), []byte(want), 0600); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(nested, "only-in-mount"), []byte("mounted"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	compose := strings.Replace(string(shippedCompose(t)), "      - ./data:/app/data\n", "      - ./data:/app/data\n      - "+nested+":/app/data/components\n", 1)
+	compose := strings.Replace(string(shippedCompose(t)), "      - ./data:/app/data\n", "      - ./data:/app/data\n      - "+nested+":/app/data/compendium\n", 1)
 	s := newUpdateScenario(t, []byte(compose), nil)
 	// Both releases ship the nested bind, so the updated stack reads the
-	// components where the snapshot found them; a bind the person added is
+	// compendium where the snapshot found them; a bind the person added is
 	// asked about first (TestUpdateAsksBeforeReplacingAnEditedComposeFile).
 	s.composes = map[string]string{"0.8.0": compose, testVersion: compose}
 	// A file only the covered host directory holds, which cyfr never sees.
-	if err := os.WriteFile(filepath.Join(s.project, "data", "components", "covered"), []byte("covered"), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(s.project, "data", "compendium", "covered"), []byte("covered"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	s.addVolume(map[string]any{"type": "bind", "source": nested, "target": "/app/data/components"})
+	s.addVolume(map[string]any{"type": "bind", "source": nested, "target": "/app/data/compendium"})
 
 	out, err := s.run(context.Background())
 	if err != nil {
@@ -2333,19 +2333,19 @@ func TestUpdateSnapshotsNestedStorageMount(t *testing.T) {
 	}
 	storage := filepath.Join(s.snapshotDir(), "storage")
 	for name, content := range map[string]string{
-		"components/acme/c.wasm":   want,
-		"components/only-in-mount": "mounted",
+		"compendium/acme/c.wasm":   want,
+		"compendium/only-in-mount": "mounted",
 		"blobs/x":                  "blob",
 	} {
 		if data, err := os.ReadFile(filepath.Join(storage, name)); err != nil || string(data) != content {
 			t.Errorf("storage/%s holds %q (error %v), want %q", name, data, err, content)
 		}
 	}
-	if _, err := os.Lstat(filepath.Join(storage, "components", "covered")); !errors.Is(err, fs.ErrNotExist) {
-		t.Errorf("storage/components holds the covered host file (%v)", err)
+	if _, err := os.Lstat(filepath.Join(storage, "compendium", "covered")); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("storage/compendium holds the covered host file (%v)", err)
 	}
-	if got := read(t, filepath.Join(s.project, "docker-compose.yml")); !strings.Contains(got, "      - "+nested+":/app/data/components\n") {
-		t.Errorf("the updated stack no longer binds the components the snapshot holds:\n%s", got)
+	if got := read(t, filepath.Join(s.project, "docker-compose.yml")); !strings.Contains(got, "      - "+nested+":/app/data/compendium\n") {
+		t.Errorf("the updated stack no longer binds the compendium the snapshot holds:\n%s", got)
 	}
 }
 
@@ -2356,9 +2356,9 @@ func TestUpdateRefusesANonBindMountUnderTheStorageRoot(t *testing.T) {
 	for _, kind := range []string{"volume", "tmpfs"} {
 		t.Run(kind, func(t *testing.T) {
 			s := newUpdateScenario(t, shippedCompose(t), nil)
-			s.addVolume(map[string]any{"type": kind, "source": "cyfr-components", "target": "/app/data/components"})
+			s.addVolume(map[string]any{"type": kind, "source": "cyfr-compendium", "target": "/app/data/compendium"})
 			out, err := s.run(context.Background())
-			if err == nil || !strings.Contains(err.Error(), kind+" mount at /app/data/components") {
+			if err == nil || !strings.Contains(err.Error(), kind+" mount at /app/data/compendium") {
 				t.Fatalf("update answered %v\n%s", err, out)
 			}
 			s.nothingStopped()
@@ -2469,8 +2469,8 @@ func TestUpdateRefusesEveryNonBindMountSource(t *testing.T) {
 		value     any
 		want      string
 	}{
-		{"tmpfs list", "tmpfs", []string{"/app/data/components:rw,size=64m"}, "tmpfs mount at /app/data/components"},
-		{"tmpfs path", "tmpfs", "/app/data/components", "tmpfs mount at /app/data/components"},
+		{"tmpfs list", "tmpfs", []string{"/app/data/compendium:rw,size=64m"}, "tmpfs mount at /app/data/compendium"},
+		{"tmpfs path", "tmpfs", "/app/data/compendium", "tmpfs mount at /app/data/compendium"},
 		{"tmpfs over the root", "tmpfs", []string{"/app/data"}, "on no bind mount"},
 		{"secret", "secrets", []map[string]any{{"source": "blob", "target": "/app/data/blobs/key"}}, "secret mount at /app/data/blobs/key"},
 		{"config", "configs", []map[string]any{{"source": "settings", "target": "/app/data/settings.json"}}, "config mount at /app/data/settings.json"},
@@ -2521,14 +2521,14 @@ func TestUpdateSnapshotsNestedMountsInAnyOrder(t *testing.T) {
 	write(child, "deep/c.wasm", "hidden-child")
 	write(deepest, "c.wasm", "deepest bytes")
 	compose := strings.Replace(string(shippedCompose(t)), "      - ./data:/app/data\n",
-		"      - ./data:/app/data\n      - "+deepest+":/app/data/components/acme/deep\n      - "+child+":/app/data/components/acme\n      - "+parent+":/app/data/components\n", 1)
+		"      - ./data:/app/data\n      - "+deepest+":/app/data/compendium/acme/deep\n      - "+child+":/app/data/compendium/acme\n      - "+parent+":/app/data/compendium\n", 1)
 	s := newUpdateScenario(t, []byte(compose), nil)
 	s.composes = map[string]string{"0.8.0": compose, testVersion: compose}
-	write(filepath.Join(s.project, "data"), "components/covered-root", "hidden")
+	write(filepath.Join(s.project, "data"), "compendium/covered-root", "hidden")
 	for _, v := range []map[string]any{
-		{"type": "bind", "source": deepest, "target": "/app/data/components/acme/deep"},
-		{"type": "bind", "source": child, "target": "/app/data/components/acme"},
-		{"type": "bind", "source": parent, "target": "/app/data/components"},
+		{"type": "bind", "source": deepest, "target": "/app/data/compendium/acme/deep"},
+		{"type": "bind", "source": child, "target": "/app/data/compendium/acme"},
+		{"type": "bind", "source": parent, "target": "/app/data/compendium"},
 	} {
 		s.addVolume(v)
 	}
@@ -2537,15 +2537,15 @@ func TestUpdateSnapshotsNestedMountsInAnyOrder(t *testing.T) {
 		t.Fatalf("update: %v\n%s", err, out)
 	}
 	for rel, want := range map[string]string{
-		"components/parent-only":      "parent",
-		"components/acme/child-only":  "child",
-		"components/acme/deep/c.wasm": "deepest bytes",
+		"compendium/parent-only":      "parent",
+		"compendium/acme/child-only":  "child",
+		"compendium/acme/deep/c.wasm": "deepest bytes",
 	} {
 		if got, err := os.ReadFile(filepath.Join(s.snapshotDir(), "storage", rel)); err != nil || string(got) != want {
 			t.Errorf("storage/%s holds %q (error %v), want %q", rel, got, err, want)
 		}
 	}
-	for _, rel := range []string{"components/covered-root", "components/acme/covered-parent", "components/acme/deep/covered-child"} {
+	for _, rel := range []string{"compendium/covered-root", "compendium/acme/covered-parent", "compendium/acme/deep/covered-child"} {
 		if _, err := os.Lstat(filepath.Join(s.snapshotDir(), "storage", rel)); !errors.Is(err, fs.ErrNotExist) {
 			t.Errorf("storage/%s, a covered file, is in the snapshot (%v)", rel, err)
 		}

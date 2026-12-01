@@ -87,7 +87,7 @@ defmodule Opus.TinctureTest do
     now = DateTime.utc_now() |> DateTime.truncate(:microsecond)
 
     {:ok, _} =
-      Arca.ReagentStorage.put_entry(Sanctum.Context.actor(ctx), %{
+      Arca.EntryStorage.put_entry(Sanctum.Context.actor(ctx), %{
         id: "cmp_#{name}_#{System.unique_integer([:positive])}",
         name: name,
         version: "1.0.0",
@@ -114,8 +114,8 @@ defmodule Opus.TinctureTest do
   # binds its edge to the dependency.
   defp profile!(ctx, node, kind, status \\ :active) do
     id = "prof_#{kind}_#{System.unique_integer([:positive])}"
-    {:ok, component, _ref} = Compendium.Entry.resolve_entry(ctx, node)
-    {:ok, %{graph: activation}} = Compendium.Activation.resolve_verified(ctx, component)
+    {:ok, entry, _ref} = Compendium.Entry.resolve_entry(ctx, node)
+    {:ok, %{graph: activation}} = Compendium.Activation.resolve_verified(ctx, entry)
 
     :ok =
       ConsentFixtures.seed_head!(
@@ -403,7 +403,7 @@ defmodule Opus.TinctureTest do
     end
 
     test "runs on its profile's grant with no static dependency declared", %{ctx: ctx} do
-      node = tincture!(ctx, "tinc-narrow", %{"actions" => ["component.search"]}, [])
+      node = tincture!(ctx, "tinc-narrow", %{"actions" => ["entry.search"]}, [])
       _owner = profile!(ctx, node, :owner)
       worker!([%{"answer" => 2}])
       ScriptedWorker.fresh_limits!(ctx, [@dep_ref])

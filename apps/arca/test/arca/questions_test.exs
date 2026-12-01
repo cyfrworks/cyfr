@@ -267,7 +267,7 @@ defmodule Arca.QuestionsTest do
     # A caller names a tincture's reference or an agent's name, and a
     # reference a publisher of up to 253 characters: neither is bounded at
     # 255, on either adapter.
-    test "a caller and a component reference past 255 characters are stored whole" do
+    test "a caller and a reagent reference past 255 characters are stored whole" do
       publisher = Enum.map_join(~w(a b c d), ".", &String.duplicate(&1, 60))
       ref = "r:#{publisher}.tables:1.0.0"
       caller = "tincture:" <> String.duplicate("t", 300)
@@ -513,7 +513,7 @@ defmodule Arca.QuestionsTest do
       assert {:error, :not_found} = Questions.delete_standing(actor(), row.id)
     end
 
-    test "delete_entry! removes the component's answers in the athanor, whoever gave them" do
+    test "delete_entry! removes the reagent's answers in the athanor, whoever gave them" do
       {:ok, _} = Questions.put_standing(actor(), standing(), verify: &ok/0)
       {:ok, _} = Questions.put_standing(actor(@athanor, "usr_two"), standing(), verify: &ok/0)
       {:ok, _} = Questions.put_standing(actor(), standing(%{name: "rows"}), verify: &ok/0)
@@ -533,7 +533,7 @@ defmodule Arca.QuestionsTest do
       assert {:ok, [_]} = Questions.standing(actor(@other), @person, "acme", "r", "tables")
     end
 
-    test "callers answers the distinct callers of the person's questions for a component" do
+    test "callers answers the distinct callers of the person's questions for a reagent" do
       run = run!()
       admit!(run, %{ask_no: 1, caller: "key:key_1"})
       admit!(run, %{ask_no: 2, caller: "key:key_1"})

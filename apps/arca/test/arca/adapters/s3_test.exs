@@ -856,7 +856,7 @@ defmodule Arca.Adapters.S3Test do
     end
   end
 
-  describe "component-prefix walks" do
+  describe "entry-prefix walks" do
     test "list_recursive returns logical leaves for an athanor's entries subtree", %{
       actor: actor
     } do

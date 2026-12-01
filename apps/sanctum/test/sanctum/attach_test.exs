@@ -252,7 +252,7 @@ defmodule Sanctum.AttachTest do
       assert {:ok, %{value: "org-1", masking: ["org-1"]}} =
                Attach.resolve(ctx, other, "api_key", url, facts)
 
-      # An entry field the material lacks is refused by the component's name.
+      # An entry field the material lacks is refused by the reagent's name.
       absent = %{vault | projection: %{fields: %{"GROK_API_KEY" => "SECRET"}, scopes: []}}
 
       assert {:error, {:missing_field, "GROK_API_KEY"}} =

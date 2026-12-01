@@ -3,7 +3,7 @@
 
 defmodule Compendium.Registry.CredentialStore do
   @moduledoc """
-  The component domain's door to a person's registry push tokens.
+  The entry domain's door to a person's registry push tokens.
 
   The tokens are identity's: `Sanctum.RegistryCredentials` seals, stores
   and opens them, keyed by the person the caller's context names. This

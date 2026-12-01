@@ -6,7 +6,7 @@ defmodule Sanctum.Consent.PlanTest do
   The plan answers the ask as `Prima.ConsentPreview` rows: one per resource
   each node of the closure asks for, its limits, and a tincture's frame,
   streams and system actions, none narrowed, in one order. It names no
-  one who may start the component: a grant never says.
+  one who may start the entry: a grant never says.
   """
 
   use ExUnit.Case, async: false
@@ -66,13 +66,13 @@ defmodule Sanctum.Consent.PlanTest do
         "publisher" => "local"
       })
 
-    {:ok, component} =
+    {:ok, reagent} =
       Arca.Test.UnitFixtures.ship_and_register!(ctx, "r", "local", name, version,
         manifest: manifest,
         wasm: @wasm
       )
 
-    component
+    reagent
   end
 
   # A tincture row written as the registry holds one, so a declaration the
@@ -90,7 +90,7 @@ defmodule Sanctum.Consent.PlanTest do
     now = DateTime.utc_now() |> DateTime.truncate(:microsecond)
 
     {:ok, _} =
-      Arca.ReagentStorage.put_entry(Sanctum.Context.actor(ctx), %{
+      Arca.EntryStorage.put_entry(Sanctum.Context.actor(ctx), %{
         id: "cmp_#{name}_#{System.unique_integer([:positive])}",
         name: name,
         version: version,
@@ -279,13 +279,13 @@ defmodule Sanctum.Consent.PlanTest do
           "publisher" => "local"
         })
 
-      {:ok, component} =
+      {:ok, reagent} =
         Arca.Test.UnitFixtures.ship_and_register!(ctx, "r", "local", name, version,
           manifest: manifest,
           wasm: Cyfr.Test.Guests.wasm(:reagent)
         )
 
-      component
+      reagent
     end
 
     defp asked(node, names),
@@ -782,7 +782,7 @@ defmodule Sanctum.Consent.PlanTest do
       assert [%{capability: "egress.domains", added: added, removed: []}] =
                Enum.filter(moved.shape_diff, &(&1.capability == "egress.domains"))
 
-      # b is what the person narrowed away, c what the component newly
+      # b is what the person narrowed away, c what the reagent newly
       # asks for: both are asked for and not granted.
       assert added == ["b.example", "c.example"]
     end
@@ -823,28 +823,28 @@ defmodule Sanctum.Consent.PlanTest do
     end
   end
 
-  # The installed component facts, answering as they do, except that the
+  # The installed entry facts, answering as they do, except that the
   # reads named in `{__MODULE__, :unanswered}` answer a store that could
   # not answer: the closure's resolution the plan reads (`:resolve`), the
   # verified one the preview, the commit and the grant read
-  # (`:resolve_verified`), and one component's row (`{:get_entry,
+  # (`:resolve_verified`), and one entry's row (`{:get_entry,
   # name}`). A counted read can fail only one reread after earlier facts
   # succeeded; its atomics counter is shared with MCP's dispatched process.
   defmodule UnansweredClosure do
     @moduledoc false
     @behaviour Sanctum.Consent.Entries
 
-    # Filling is not what this stand-in is for: the component domain fills.
+    # Filling is not what this stand-in is for: the Compendium domain fills.
     @impl true
     defdelegate fill(athanor, ctx, entry_kind), to: Compendium.ConsentFacts
 
     @impl true
-    def resolve(ctx, component),
-      do: answer(:resolve, fn -> real().resolve(ctx, component) end)
+    def resolve(ctx, entry),
+      do: answer(:resolve, fn -> real().resolve(ctx, entry) end)
 
     @impl true
-    def resolve_verified(ctx, component),
-      do: answer(:resolve_verified, fn -> real().resolve_verified(ctx, component) end)
+    def resolve_verified(ctx, entry),
+      do: answer(:resolve_verified, fn -> real().resolve_verified(ctx, entry) end)
 
     @impl true
     def get_entry(ctx, name, version, publisher, type),
@@ -900,7 +900,7 @@ defmodule Sanctum.Consent.PlanTest do
       :ok
     end
 
-    # The mail need declares no attach rule: the component reads its token
+    # The mail need declares no attach rule: the reagent reads its token
     # itself, so the entries that can meet it are disclosed.
     defp oauth_entry!(ctx, scopes, hosts \\ ["gmail.googleapis.com"]) do
       {:ok, view} =
@@ -1302,7 +1302,7 @@ defmodule Sanctum.Consent.PlanTest do
                offered_pair.id => {["org", "secret"], nil}
              }
 
-      # A need of two fields the component reads itself maps by equal
+      # A need of two fields the reagent reads itself maps by equal
       # names alone: an entry holding one of them, or one field of its
       # own, leaves the map to the person.
       publish!(
@@ -1530,7 +1530,7 @@ defmodule Sanctum.Consent.PlanTest do
                required: true
              } = signing
 
-      # A manifest declaring no needs has the slot the component reads
+      # A manifest declaring no needs has the slot the reagent reads
       # itself, which names no kind or provider and declares nothing.
       publish!(ctx, "plan-prefill-none", "1.0.0", %{})
       {:ok, plan} = Plan.plan(ctx, %{ref: "r:local.plan-prefill-none"})
@@ -2196,7 +2196,7 @@ defmodule Sanctum.Consent.PlanTest do
 
   defp failed_text(answer), do: answer
 
-  # The component facts with `reads` unanswered (`UnansweredClosure`) until
+  # The entry facts with `reads` unanswered (`UnansweredClosure`) until
   # the installed facts it returns are put back, or the test ends.
   defp unanswered!(reads, opts \\ []) do
     real = Sanctum.Consent.Entries.impl!()
@@ -2243,7 +2243,7 @@ defmodule Sanctum.Consent.PlanTest do
     }
   end
 
-  # A registered component whose stored manifest no longer decodes.
+  # A registered entry whose stored manifest no longer decodes.
   defp damage_manifest!(name) do
     Arca.Repo.query!("UPDATE entries SET manifest = '{not json' WHERE name = '#{name}'")
     Arca.Cache.delete_match(:_)
@@ -2252,13 +2252,13 @@ defmodule Sanctum.Consent.PlanTest do
   describe "the plan's own refusals" do
     # Each read the plan makes refuses on its terms, as an MCP client reads
     # `profile.plan`: the sentence of its class, and that class in the
-    # call's decision. An outage never reads as a component that is not
+    # call's decision. An outage never reads as an entry that is not
     # there, and none of them as an internal error.
     @refused "r:local.plan-refused"
 
-    test "a component the athanor does not hold is not found", %{ctx: ctx} do
+    test "an entry the athanor does not hold is not found", %{ctx: ctx} do
       ref = "r:local.plan-never-installed"
-      assert Plan.plan(ctx, %{ref: ref}) == {:error, {:not_found, {:component, ref}}}
+      assert Plan.plan(ctx, %{ref: ref}) == {:error, {:not_found, {:entry, ref}}}
 
       {response, decision} = profile_over_mcp(ctx, %{"action" => "plan", "ref" => ref})
       assert failed_text(response) == "Entry not found: #{ref}"
@@ -2318,12 +2318,12 @@ defmodule Sanctum.Consent.PlanTest do
       assert {:ok, %{needs: [%{need: "api_key"}]}} = Plan.plan(ctx, %{ref: @refused})
     end
 
-    # The components every verb of the walk reads first
-    # (`Plan.fetch_entry/2`): an outage there is the components
+    # The entries every verb of the walk reads first
+    # (`Plan.fetch_entry/2`): an outage there is the entries
     # unavailable at the preview, the commit and the grant too, never a
-    # component that is not there, and nothing is written.
+    # entry that is not there, and nothing is written.
     @tag :capture_log
-    test "a components outage refuses preview, commit and grant as the components " <>
+    test "an outage of the entries refuses preview, commit and grant as the entries " <>
            "unavailable, and nothing is written",
          %{ctx: ctx} do
       publish!(ctx, "plan-refused", "1.0.0", %{})
@@ -2393,9 +2393,9 @@ defmodule Sanctum.Consent.PlanTest do
 
     # A closure the store could not answer while it was walked is an
     # outage, never a closure that does not resolve: read as unresolved,
-    # the sheet would say to install components that exist.
+    # the sheet would say to install entries that exist.
     @tag :capture_log
-    test "an outage while the closure is walked refuses the plan as the components " <>
+    test "an outage while the closure is walked refuses the plan as the entries " <>
            "unavailable, never unresolved",
          %{ctx: ctx} do
       dep = "r:local.plan-unanswered-dep"
@@ -2422,11 +2422,11 @@ defmodule Sanctum.Consent.PlanTest do
 
     # The preview, the commit and the grant resolve the closure again, each
     # for itself (`Sanctum.Consent.Commit`): an outage there is the
-    # components unavailable too, never a closure whose dependencies cannot
+    # entries unavailable too, never a closure whose dependencies cannot
     # be resolved, and nothing is written.
     @tag :capture_log
     test "an outage while the preview, the commit or the grant resolves the closure refuses " <>
-           "it as the components unavailable, and nothing is written",
+           "it as the entries unavailable, and nothing is written",
          %{ctx: ctx} do
       dep = "r:local.plan-verified-dep"
       app = "r:local.plan-verified-app"
@@ -2537,7 +2537,7 @@ defmodule Sanctum.Consent.PlanTest do
     # through `Plan.closure_rows/3`.
     @tag :capture_log
     test "a dependency row the store cannot answer refuses the plan, the preview and the " <>
-           "commit as the components unavailable",
+           "commit as the entries unavailable",
          %{ctx: ctx} do
       dep = "r:local.plan-row-dep"
       app = "r:local.plan-row-app"

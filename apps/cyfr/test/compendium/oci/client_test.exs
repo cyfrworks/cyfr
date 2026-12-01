@@ -26,7 +26,7 @@ defmodule Compendium.OCI.ClientTest do
     test "oci_ref? rejects non-OCI references" do
       refute Reference.oci_ref?("r:local.claude:0.1.0")
       refute Reference.oci_ref?("local.claude:0.1.0")
-      refute Reference.oci_ref?("./components/test.wasm")
+      refute Reference.oci_ref?("./reagents/test.wasm")
       refute Reference.oci_ref?("/absolute/path.wasm")
     end
   end
@@ -662,12 +662,12 @@ defmodule Compendium.OCI.ClientTest do
       assert pin == ctx.pin
       assert asked(ctx) == ["#{ctx.registry}/#{@repo}@#{ctx.pin}"]
 
-      assert {:ok, component} = Compendium.Registry.get(ctx.a, "pinned", "1.0.0", "alice", "r")
-      assert component.signature_verified == true
+      assert {:ok, entry} = Compendium.Registry.get(ctx.a, "pinned", "1.0.0", "alice", "r")
+      assert entry.signature_verified == true
       # The answer's annotations claim a subject and issuer; a keyless
       # verification records neither.
-      assert component.signer_identity == nil
-      assert component.signer_issuer == nil
+      assert entry.signer_identity == nil
+      assert entry.signer_issuer == nil
     end
 
     @tag :capture_log
@@ -686,10 +686,10 @@ defmodule Compendium.OCI.ClientTest do
       assert asked(ctx) == ["#{ctx.registry}/#{@repo}@#{ctx.pin}"]
 
       fingerprint = :sha256 |> :crypto.hash(File.read!(key)) |> Base.encode16(case: :lower)
-      assert {:ok, component} = Compendium.Registry.get(ctx.a, "pinned", "1.0.0", "alice", "r")
-      assert component.signature_verified == true
-      assert component.signer_identity == "key:sha256:" <> fingerprint
-      assert component.signer_issuer == "key"
+      assert {:ok, entry} = Compendium.Registry.get(ctx.a, "pinned", "1.0.0", "alice", "r")
+      assert entry.signature_verified == true
+      assert entry.signer_identity == "key:sha256:" <> fingerprint
+      assert entry.signer_issuer == "key"
     end
 
     @tag :capture_log

@@ -3,20 +3,20 @@
 
 defmodule Prima.ReagentFeatures do
   @moduledoc """
-  The WebAssembly features a component may not use, and the check that
-  refuses one that does. Every component is validated with them turned
+  The WebAssembly features a reagent may not use, and the check that
+  refuses one that does. Every reagent is validated with them turned
   off before it is stored as runnable (`Prima.Wasm.validate/1`, which
   the registry's publish and registration and both builders call), by
   the pinned `wasm-tools` (`scripts/wasm-tools.sh`), and again when the
   runner compiles one (`apps/locus/runner`, its `engine` module): its
   engine is configured with every refused feature off, so its compile
-  refuses a component that uses one, and only then does the runner
-  validate the component as `check/1` does, to name that refusal in
+  refuses a reagent that uses one, and only then does the runner
+  validate the reagent as `check/1` does, to name that refusal in
   this module's sentence. `wasm-tools`' wasmparser is the engine's own
   release (0.263, which Wasmtime 51.0.0 and wasm-tools 1.263.0 both
   use), so both decode the async canonical options and builtins alike,
   and `tests/fixtures/reagent_features.json` holds the two to the
-  same answers. The refusal at compile is what holds a component stored
+  same answers. The refusal at compile is what holds a reagent stored
   before an admission check existed: no stored row runs a refused
   feature.
 
@@ -72,18 +72,18 @@ defmodule Prima.ReagentFeatures do
 
   `install!/0` reads the validator's absolute path (`config :prima,
   :wasm_tools`), never a PATH lookup, and refuses a path that is not an
-  executable file; each application that admits or compiles components
-  installs it as it starts. `check/1` hands it the component on its
+  executable file; each application that admits or compiles reagents
+  installs it as it starts. `check/1` hands it the reagent on its
   standard input, through `/bin/sh` and `head -c` of exactly the
-  component's size, so it reads to an end and nothing of the component
+  reagent's size, so it reads to an end and nothing of the reagent
   is written anywhere: the validator runs with an empty environment
   (`sh` and `head` named by absolute path) and a deadline at which its
   whole process group is killed. A process of its own, trapping exits,
   owns each run, so a port that fails ends the check and never its
   caller. Nothing the validator prints reaches a refusal or a log line:
-  it can quote the component's own names. The check fails closed: a
+  it can quote the reagent's own names. The check fails closed: a
   validator not installed, not started, killed at its deadline or ending
-  other than valid or invalid refuses the component. Calls are bounded by
+  other than valid or invalid refuses the reagent. Calls are bounded by
   their callers alone: one per publish, registration or build, and one
   per compile the runtime's cache misses.
 
@@ -91,7 +91,7 @@ defmodule Prima.ReagentFeatures do
 
   `wit/1` runs the same validator, under the same isolation, deadline and
   empty environment, as `wasm-tools component wit --json`: of a
-  component's bytes on its standard input, or of a WIT folder written for
+  reagent's bytes on its standard input, or of a WIT folder written for
   the run alone to a private temporary folder and removed after it. Its
   decoded answer is what `Prima.JsonForm.functions/2` compares
   (registration, `Compendium.Registry`). Its standard output is read up
@@ -118,7 +118,7 @@ defmodule Prima.ReagentFeatures do
 
   @refused Enum.flat_map(@families, &elem(&1, 1))
 
-  # How long one run may take before it is killed and the component
+  # How long one run may take before it is killed and the reagent
   # refused unchecked.
   @timeout_ms 10_000
 
@@ -127,7 +127,7 @@ defmodule Prima.ReagentFeatures do
 
   @key {__MODULE__, :validator}
 
-  @typedoc "Why a component was refused, as `Prima.Refusal` classifies it."
+  @typedoc "Why a reagent was refused, as `Prima.Refusal` classifies it."
   @type refusal ::
           {:reagent_feature_refused, String.t()}
           | {:component_invalid, String.t()}
@@ -136,7 +136,7 @@ defmodule Prima.ReagentFeatures do
   @typedoc "A WIT folder as unit files: each file's path segments under the folder, and its bytes."
   @type wit_folder :: {:folder, [{[String.t()], binary()}]}
 
-  @doc "The features a component may not use, by wasmparser's names."
+  @doc "The features a reagent may not use, by wasmparser's names."
   @spec refused() :: [String.t()]
   def refused, do: @refused
 
@@ -187,8 +187,8 @@ defmodule Prima.ReagentFeatures do
   defp executable(_path), do: {:error, "is not a path"}
 
   @doc """
-  `:ok` when the component uses none of the refused features and is
-  valid WebAssembly; otherwise the refusal, naming the component by its
+  `:ok` when the reagent uses none of the refused features and is
+  valid WebAssembly; otherwise the refusal, naming the reagent by its
   digest. The feature a refusal was for is in the log line alone.
   """
   @spec check(binary()) :: :ok | {:error, refusal()}
@@ -202,7 +202,7 @@ defmodule Prima.ReagentFeatures do
   end
 
   @doc """
-  `wasm-tools component wit --json` of a component's bytes or of a WIT
+  `wasm-tools component wit --json` of a reagent's bytes or of a WIT
   folder, decoded (see "A reagent's WIT" above).
   """
   @spec wit(binary() | wit_folder()) ::
@@ -351,7 +351,7 @@ defmodule Prima.ReagentFeatures do
   end
 
   # With every refused feature off first; only a refusal is asked again,
-  # with the validator's own defaults, so that a component it refuses
+  # with the validator's own defaults, so that a reagent it refuses
   # either way is invalid rather than a feature's, and then with each
   # family off alone, for the log line.
   defp classify(validator, bytes, digest) do
@@ -405,7 +405,7 @@ defmodule Prima.ReagentFeatures do
     {:error, :component_validator_unavailable}
   end
 
-  # `head -c` ends the validator's input after exactly the component's
+  # `head -c` ends the validator's input after exactly the reagent's
   # bytes: a port cannot close the write end of its program's input and
   # still read its exit status.
   @feed ~S(size=$0; validator=$1; shift; /usr/bin/head -c "$size" | "$validator" validate "$@")

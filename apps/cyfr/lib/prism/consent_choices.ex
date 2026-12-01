@@ -29,7 +29,7 @@ defmodule Prism.ConsentChoices do
   @duration_limits ~w(timeout)
 
   # The needs a binding meets, each an entry's; any other names a
-  # component.
+  # reagent.
   @credential_kinds Prima.Manifest.Needs.binding_kinds()
   # What a choice of an entry binds: the athanor's own or a key shared
   # with the person, each sent by its own id key.

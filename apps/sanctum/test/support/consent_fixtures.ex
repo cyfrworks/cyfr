@@ -5,7 +5,7 @@ defmodule Sanctum.Test.ConsentFixtures do
   @moduledoc """
   Seeds a bindable owner profile so tests can create profile-bound
   registrations (webhooks, schedules) without walking the full consent
-  sheet, and connects a key to a component through the full walk
+  sheet, and connects a key to a reagent through the full walk
   (`bind_key!/4`).
 
   `bindable_profile/3` writes the profile and its first revision the way
@@ -105,13 +105,13 @@ defmodule Sanctum.Test.ConsentFixtures do
 
   @doc """
   Connect a key to `ref` as a person does: a new vault entry holding
-  `fields`, bound to the component's `api_key` need through the consent
+  `fields`, bound to the reagent's `api_key` need through the consent
   walk (plan, preview, commit) under the profile `opts[:label]` (default
   `"default"`).
 
-  The component reads the key itself, so the entry is created disclosed
+  The reagent reads the key itself, so the entry is created disclosed
   (`disclose: true`), to `opts[:destination]` or the hosts the
-  component's `api_key` need calls, as a consent matches an entry to a
+  reagent's `api_key` need calls, as a consent matches an entry to a
   need, and labelled with the provider that need names. Answers the
   entry.
   """
@@ -157,7 +157,7 @@ defmodule Sanctum.Test.ConsentFixtures do
     entry
   end
 
-  # `ref`'s credential need `need`, read from the component's manifest as
+  # `ref`'s credential need `need`, read from the entry's manifest as
   # a consent reads it.
   defp declared_need!(ctx, ref, need) do
     {:ok, cref} = Prima.EntryRef.parse(ref)

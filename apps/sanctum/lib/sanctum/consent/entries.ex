@@ -206,13 +206,13 @@ defmodule Sanctum.Consent.Entries do
 
   @doc "The activation a source row's static closure resolves to."
   @spec resolve(Context.t(), map()) :: {:ok, activation()} | {:error, term()}
-  def resolve(%Context{} = ctx, component) when is_map(component),
-    do: call(& &1.resolve(ctx, component))
+  def resolve(%Context{} = ctx, entry) when is_map(entry),
+    do: call(& &1.resolve(ctx, entry))
 
   @doc "The verified activation of a source row's static closure."
   @spec resolve_verified(Context.t(), map()) :: {:ok, verified()} | {:error, term()}
-  def resolve_verified(%Context{} = ctx, component) when is_map(component),
-    do: call(& &1.resolve_verified(ctx, component))
+  def resolve_verified(%Context{} = ctx, entry) when is_map(entry),
+    do: call(& &1.resolve_verified(ctx, entry))
 
   @doc "The newest registry row for a name, publisher and kind (`r`, `t` or `agent`)."
   @spec get_latest(Context.t(), String.t(), String.t() | nil, String.t() | nil) ::

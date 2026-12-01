@@ -42,7 +42,7 @@ defmodule Opus.RunTest do
     Sanctum.TestContext.ready!(ctx.athanor_id)
 
     # Register the test reagent in Compendium so string references resolve
-    {:ok, component} =
+    {:ok, entry} =
       Compendium.Registry.publish_bytes(
         ctx,
         Cyfr.Test.Guests.wasm(:reagent),
@@ -86,7 +86,7 @@ defmodule Opus.RunTest do
               }
             }
           }),
-        activation: %{@test_node => component.release_digest},
+        activation: %{@test_node => entry.release_digest},
         vault_refs: []
       })
 

@@ -16,11 +16,11 @@ import_config "../../arca/config/config.exs"
 # `CYFR_LINK_PUBLIC` (`config/runtime.exs`).
 config :sanctum, :private_address, "http://h-xeypbemm44chehc5.localhost:4000"
 
-# The two ports this domain declares — the component facts a consent rests
+# The two ports this domain declares — the entry facts a consent rests
 # on (`Sanctum.Consent.Entries`) and proxied tool resolution
 # (`Sanctum.Proxy`) — are not configuration: the umbrella's boot installs
 # their implementations (`install!/1`). An uninstalled port refuses every
-# call through it, distinguishably from an absent component. Consent reads
+# call through it, distinguishably from an absent entry. Consent reads
 # the operation table from this application's own `Sanctum.Catalog`, which
 # refuses every read until the boot has loaded it.
 

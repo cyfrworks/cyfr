@@ -77,7 +77,7 @@ Arca.Test.SuiteBoot.boot!(seed: &Sanctum.TestContext.seed_athanors!/0, seed_temp
 # the machine that most needs it — green and red would look the same. On a
 # fresh checkout the snapshot is empty, so any stray write still fails.
 repo_root = Path.expand("../../..", __DIR__)
-watched_dirs = ["data", "data/athanors", "seed", "seed/components", "seed/aqua"]
+watched_dirs = ["data", "data/athanors", "seed", "seed/entries", "seed/aqua"]
 
 entries_under = fn dir ->
   path = Path.join(repo_root, dir)

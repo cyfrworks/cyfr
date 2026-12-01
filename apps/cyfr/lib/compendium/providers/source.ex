@@ -220,7 +220,7 @@ defmodule Compendium.Providers.Source do
     segments = String.split(path, "/", trim: true)
 
     with :ok <- safe(segments),
-         {:ok, parts} <- component(segments, action, path),
+         {:ok, parts} <- entry(segments, action, path),
          :ok <- local_publisher(parts.publisher) do
       {:ok, segments, parts}
     end
@@ -243,7 +243,7 @@ defmodule Compendium.Providers.Source do
   # version directories registration and the overlay recognise. `tree` also
   # lists an entry's name directory, the parent of its versions: the
   # path the parser reads as the parent of a version it would accept.
-  defp component(segments, action, path) do
+  defp entry(segments, action, path) do
     case Compendium.EntryPath.parse(segments) do
       {:ok, parts} ->
         {:ok, parts}

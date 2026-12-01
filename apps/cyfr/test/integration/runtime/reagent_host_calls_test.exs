@@ -75,7 +75,7 @@ defmodule Cyfr.ReagentHostCallsTest do
   end
 
   setup tags do
-    test_path = Path.join(System.tmp_dir!(), "formula_handler_test_#{:rand.uniform(100_000)}")
+    test_path = Path.join(System.tmp_dir!(), "reagent_handler_test_#{:rand.uniform(100_000)}")
     original_base_path = Application.get_env(:arca, :base_path)
     Application.put_env(:arca, :base_path, test_path)
 

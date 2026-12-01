@@ -109,7 +109,7 @@ defmodule Compendium.Providers.EntryToolTest do
   end
 
   test "a kind that is not an entry's letter is refused by the tool's argument", %{ctx: ctx} do
-    for kind <- ["reagent", "catalyst", "s"] do
+    for kind <- ["reagent", "tincture", "s"] do
       assert {:error, _} =
                Sanctum.Gate.call_external("entry", ctx, %{"action" => "list", "kind" => kind})
     end

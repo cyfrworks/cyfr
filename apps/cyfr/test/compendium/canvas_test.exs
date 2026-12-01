@@ -1161,7 +1161,7 @@ defmodule Compendium.CanvasTest do
     }
   end
 
-  # The React scaffold's page and sources, as `component.create` writes
+  # The React scaffold's page and sources, as `entry.create` writes
   # them, read back from the tincture it scaffolds.
   defp react_scaffold!(ctx) do
     {:ok, _} =

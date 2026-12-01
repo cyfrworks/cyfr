@@ -135,7 +135,7 @@ defmodule Compendium.ReleaseImmutabilityTest do
       assert {:ok, ^stored_before} = Arca.get(Sanctum.Context.actor(ctx), wasm_path)
 
       {:ok, row} =
-        Arca.ReagentStorage.get_entry(
+        Arca.EntryStorage.get_entry(
           Sanctum.Context.actor(ctx),
           "no-orphans",
           "1.0.0",
@@ -215,7 +215,7 @@ defmodule Compendium.ReleaseImmutabilityTest do
       refute registered == :unchanged
 
       {:ok, row} =
-        Arca.ReagentStorage.get_entry(
+        Arca.EntryStorage.get_entry(
           Sanctum.Context.actor(ctx),
           "rebuilt",
           "1.0.0",

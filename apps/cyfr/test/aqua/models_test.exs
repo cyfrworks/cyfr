@@ -51,7 +51,7 @@ defmodule Aqua.ModelsTest do
     refute Aqua.Models.brain?("r:local.chat-fixture")
     refute Aqua.Models.brain?("r:alice.openai")
     refute Aqua.Models.brain?("t:local.openai")
-    refute Aqua.Models.brain?("catalyst:local.openai")
+    refute Aqua.Models.brain?("reagent:local.openai")
     refute Aqua.Models.brain?(nil)
   end
 

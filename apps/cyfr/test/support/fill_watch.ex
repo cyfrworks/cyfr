@@ -3,7 +3,7 @@
 
 defmodule Cyfr.Test.FillWatch do
   @moduledoc """
-  The component-facts port as the host installs it, with every fill of a
+  The entry-facts port as the host installs it, with every fill of a
   watched athanor also told to the test watching it, as
   `{:fill_requested, athanor_id, entry_kind, in_transaction?}` — whether
   an Arca transaction was open in the process that asked.
@@ -47,9 +47,9 @@ defmodule Cyfr.Test.FillWatch do
   end
 
   @impl true
-  def resolve(ctx, component), do: real().resolve(ctx, component)
+  def resolve(ctx, entry), do: real().resolve(ctx, entry)
   @impl true
-  def resolve_verified(ctx, component), do: real().resolve_verified(ctx, component)
+  def resolve_verified(ctx, entry), do: real().resolve_verified(ctx, entry)
   @impl true
   def get_entry(ctx, name, version, publisher, type),
     do: real().get_entry(ctx, name, version, publisher, type)

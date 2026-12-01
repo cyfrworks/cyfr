@@ -3,12 +3,12 @@
 
 defmodule Prima.ReagentFeaturesTest do
   @moduledoc """
-  The validator a component passes before it is stored or compiled: the
+  The validator a reagent passes before it is stored or compiled: the
   pinned wasm-tools accepts each refused feature's name, a shipped
-  component passes it, and it fails closed. A validator not installed,
+  reagent passes it, and it fails closed. A validator not installed,
   answering other than valid or invalid, or past its deadline refuses the
-  component; it reads the component on its standard input with no
-  environment, and nothing of the component is written anywhere.
+  reagent; it reads the reagent on its standard input with no
+  environment, and nothing of the reagent is written anywhere.
 
   The shared vectors (`tests/fixtures/reagent_features.json`) hold the
   refused features and their families to the module's, each refusal's
@@ -88,13 +88,13 @@ defmodule Prima.ReagentFeaturesTest do
     ReagentFeatures.install!()
   end
 
-  test "the pinned validator accepts every refused feature's name, and a shipped component passes",
+  test "the pinned validator accepts every refused feature's name, and a shipped reagent passes",
        %{validator: validator} do
     bytes = File.read!(@reagent)
     assert ReagentFeatures.check(bytes) == :ok
 
     # An unknown name is a usage error (status 2), never a refusal of the
-    # component; each name the check passes is the pinned version's own.
+    # reagent; each name the check passes is the pinned version's own.
     for flag <- ReagentFeatures.refused() do
       assert {_output, 0} =
                System.cmd(validator, ["validate", "--features=-" <> flag, @reagent],
@@ -125,7 +125,7 @@ defmodule Prima.ReagentFeaturesTest do
     end
   end
 
-  test "with no validator installed, a component is refused unchecked" do
+  test "with no validator installed, a reagent is refused unchecked" do
     :persistent_term.erase({ReagentFeatures, :validator})
 
     log =
@@ -137,7 +137,7 @@ defmodule Prima.ReagentFeaturesTest do
     assert log =~ "no validator is installed"
   end
 
-  test "a validator that ends other than valid or invalid refuses the component" do
+  test "a validator that ends other than valid or invalid refuses the reagent" do
     {_dir, path} = fake!(fn _dir -> "/usr/bin/cat > /dev/null\nexit 3" end)
     install!(path)
 
@@ -150,7 +150,7 @@ defmodule Prima.ReagentFeaturesTest do
     assert log =~ "it ended with status 3"
   end
 
-  test "a validator that refuses with its own defaults too names the component invalid" do
+  test "a validator that refuses with its own defaults too names the reagent invalid" do
     {_dir, path} = fake!(fn _dir -> "/usr/bin/cat > /dev/null\nexit 1" end)
     install!(path)
     bytes = File.read!(@reagent)
@@ -161,7 +161,7 @@ defmodule Prima.ReagentFeaturesTest do
     end)
   end
 
-  test "a validator past its deadline is killed with its process group, and the component refused" do
+  test "a validator past its deadline is killed with its process group, and the reagent refused" do
     {dir, path} = fake!(&"echo $$ > #{&1}/pid\nexec /bin/sleep 30")
     install!(path)
 
@@ -176,7 +176,7 @@ defmodule Prima.ReagentFeaturesTest do
     Prima.Test.Wait.wait_until(fn -> not running?(pid) end, 5_000, "the validator to be gone")
   end
 
-  test "the validator reads the component on its input, with an empty environment" do
+  test "the validator reads the reagent on its input, with an empty environment" do
     {dir, path} =
       fake!(fn dir ->
         ~s"""
@@ -216,7 +216,7 @@ defmodule Prima.ReagentFeaturesTest do
     }
     """
 
-    test "reads a component's WIT and a folder's, as Prima.JsonForm compares them" do
+    test "reads a reagent's WIT and a folder's, as Prima.JsonForm compares them" do
       host = File.read!(Path.join(@root, "wit/host.wit"))
       http = File.read!(@reagent_wit)
 
@@ -238,9 +238,7 @@ defmodule Prima.ReagentFeaturesTest do
       capture_log(fn ->
         assert ReagentFeatures.wit("not a component") == {:error, :wit_invalid}
 
-        assert ReagentFeatures.wit(
-                 {:folder, [{["greet.wit"], "package local:greet;\nworld {"}]}
-               ) ==
+        assert ReagentFeatures.wit({:folder, [{["greet.wit"], "package local:greet;\nworld {"}]}) ==
                  {:error, :wit_invalid}
       end)
 
@@ -326,7 +324,7 @@ defmodule Prima.ReagentFeaturesTest do
     end
 
     test "each refusal's sentence is Prima.Refusal's, its digest in its place" do
-      digest = Prima.Digest.sha256("a component")
+      digest = Prima.Digest.sha256("a reagent")
 
       for {refusal, sentence} <- @vectors["sentences"] do
         assert Prima.Refusal.message({String.to_existing_atom(refusal), digest}) ==
@@ -380,7 +378,7 @@ defmodule Prima.ReagentFeaturesTest do
 
       # Every family is named but async's: the validator's own defaults
       # leave each of its features off now that base async is admitted, so
-      # a guest using one is an invalid component, refused before any
+      # a guest using one is an invalid reagent, refused before any
       # family is looked for.
       async = Map.fetch!(@vectors["families"], "async")
 

@@ -38,8 +38,8 @@ defmodule Sanctum.Consent.LoaderTest do
     )
   end
 
-  # A binding row of the fixture graph: the formula's edge into the
-  # catalyst under `need`, at the entry and digest the blob names.
+  # A binding row of the fixture graph: the caller's edge into the
+  # callee under `need`, at the entry and digest the blob names.
   defp ref(need, entry_id, digest) do
     %{
       binding_key:
@@ -392,7 +392,7 @@ defmodule Sanctum.Consent.LoaderTest do
 
     test "is refused at admission as a damaged blob, never rewritten", %{ctx: ctx} do
       profile = profile_summary()
-      formula = Fixtures.caller_ref()
+      caller = Fixtures.caller_ref()
 
       for path <- ["data//secrets/", "data/./secrets/", "data/../secrets/", "data/notes//"] do
         consent = with_paths(["data/ok/", path])
@@ -402,7 +402,7 @@ defmodule Sanctum.Consent.LoaderTest do
                  Loader.load_root(ctx, profile, live: live_for(consent.activation)),
                "#{path} was admitted"
 
-        assert {:invalid_blob, {:invalid_resource, ^formula, "@ingress", :storage, why}} = refusal
+        assert {:invalid_blob, {:invalid_resource, ^caller, "@ingress", :storage, why}} = refusal
         assert why =~ inspect(path)
         assert Loader.damage?(refusal)
 
@@ -591,7 +591,7 @@ defmodule Sanctum.Consent.LoaderTest do
     @source "r:local.own:1.0.0"
 
     # Every member of the family, with what a reader of the app's own head
-    # answers for it: the damaged profile, the damaged component graph (a
+    # answers for it: the damaged profile, the damaged entry graph (a
     # release no grant repairs) and otherwise the damaged head. Several of
     # them reach no reader but the run's root (`load_root/3` alone runs the
     # profile, activation and root checks), so the reading is pinned here
@@ -651,7 +651,7 @@ defmodule Sanctum.Consent.LoaderTest do
 
     # The stored states themselves: what the loader answers for a head
     # whose bytes fail their digest, and for a release that does not
-    # re-derive, reads as the damaged head and the damaged component graph.
+    # re-derive, reads as the damaged head and the damaged entry graph.
     @tag :capture_log
     test "the loader's own answers for a damaged head and a tampered release read so",
          %{ctx: ctx} do

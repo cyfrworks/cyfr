@@ -19,7 +19,7 @@ defmodule Sanctum.Gate.LiteralDriftTest do
   first preset, so a roster that moves makes the render stale.
 
   The one library site that dispatches by name across an app boundary
-  (the build host registering a compiled component) still spells a
+  (the build host registering a compiled reagent) still spells a
   literal pair; that pair is checked against the catalog here. The catalog
   is the loaded one, so the run needs every provider app.
   """

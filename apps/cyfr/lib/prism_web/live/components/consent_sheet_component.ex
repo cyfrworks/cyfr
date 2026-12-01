@@ -1393,7 +1393,7 @@ defmodule PrismWeb.ConsentSheetComponent do
             sheet={@id}
             slot_key={{:need, need.need, nil}}
             need={need}
-            component={@plan[:source_ref] || @ref}
+            entry={@plan[:source_ref] || @ref}
             from={@plan[:source_ref] || @ref}
             choice={Map.get(@choices, {:need, need.need, nil})}
             opened={MapSet.member?(@opened, {:need, need.need, nil})}
@@ -1421,7 +1421,7 @@ defmodule PrismWeb.ConsentSheetComponent do
               sheet={@id}
               slot_key={{:dep, row.from, row.dep}}
               need={need}
-              component={row.dep}
+              entry={row.dep}
               from={row.from}
               choice={Map.get(@choices, {:dep, row.from, row.dep})}
               opened={MapSet.member?(@opened, {:dep, row.from, row.dep})}
@@ -1444,7 +1444,7 @@ defmodule PrismWeb.ConsentSheetComponent do
             {if @approving?, do: "You are approving", else: "This #{@word} asks for"}
           </h4>
           <p :if={@shown == []} class="consent-sheet__empty">Nothing beyond its own limits.</p>
-          <p :if={component_writes?(@shown)} class="consent-sheet__warning" role="note">
+          <p :if={entry_writes?(@shown)} class="consent-sheet__warning" role="note">
             Can rewrite this athanor's own (local) entries — a rewritten entry
             re-registers on the next scan and runs at the same version.
           </p>
@@ -1572,7 +1572,7 @@ defmodule PrismWeb.ConsentSheetComponent do
   attr :sheet, :string, required: true
   attr :slot_key, :any, required: true
   attr :need, :map, required: true
-  attr :component, :string, required: true
+  attr :entry, :string, required: true
   attr :from, :string, required: true
   attr :choice, :map, default: nil
   attr :opened, :boolean, default: false
@@ -1699,7 +1699,7 @@ defmodule PrismWeb.ConsentSheetComponent do
         >
           {lender.entry_name}
           <span class="consent-sheet__fields">
-            {lender_words(@component, lender)}
+            {lender_words(@entry, lender)}
           </span>
         </button>
 
@@ -1735,7 +1735,7 @@ defmodule PrismWeb.ConsentSheetComponent do
         token={@token}
         candidate={@chosen_candidate}
         need={@need}
-        component={@component}
+        entry={@entry}
         choice={@choice}
         myself={@myself}
       />
@@ -1745,7 +1745,7 @@ defmodule PrismWeb.ConsentSheetComponent do
         class="consent-sheet__why"
         data-test="grant-why"
       >
-        {@component} reads the value itself, so only an entry you let it read can meet this
+        {@entry} reads the value itself, so only an entry you let it read can meet this
         need: your entries for {need_for(@need)} are attach-only, and it never holds their
         value.
       </p>
@@ -1781,14 +1781,14 @@ defmodule PrismWeb.ConsentSheetComponent do
       <p :if={is_binary(field(@need, :newer_shipped))} class="consent-sheet__update">
         <.link
           :if={@athanor_route}
-          navigate={compendium_path(@athanor_route, @component)}
+          navigate={compendium_path(@athanor_route, @entry)}
           data-test="grant-update"
           class="consent-sheet__link underline"
         >
-          Update {@component} to {field(@need, :newer_shipped)}
+          Update {@entry} to {field(@need, :newer_shipped)}
         </.link>
         <span :if={!@athanor_route} data-test="grant-update">
-          Update {@component} to {field(@need, :newer_shipped)} in the Compendium, in the dev view
+          Update {@entry} to {field(@need, :newer_shipped)} in the Compendium, in the dev view
           (Settings, Preferences, Mode)
         </span>
       </p>
@@ -1878,7 +1878,7 @@ defmodule PrismWeb.ConsentSheetComponent do
           token={account.token}
           candidate={Enum.find(@candidates, &(candidate_pick(&1) == account.pick))}
           need={@need}
-          component={@component}
+          entry={@entry}
           choice={account.choice}
           myself={@myself}
         />
@@ -1951,7 +1951,7 @@ defmodule PrismWeb.ConsentSheetComponent do
   attr :token, :string, required: true
   attr :candidate, :map, default: nil
   attr :need, :map, required: true
-  attr :component, :string, required: true
+  attr :entry, :string, required: true
   attr :choice, :map, default: nil
   attr :myself, :any, required: true
 
@@ -2002,7 +2002,7 @@ defmodule PrismWeb.ConsentSheetComponent do
         <input type="hidden" name="slot" value={@token} />
         <input type="hidden" name="need_field" value={need_field} />
         <label>
-          Which of {@candidate.name}'s fields does {@component} read as {need_field}?
+          Which of {@candidate.name}'s fields does {@entry} read as {need_field}?
           <select name="entry_field" class="bg-transparent">
             <option :if={!Map.has_key?(@answers, need_field)} value="" selected disabled></option>
             <option
@@ -2068,10 +2068,10 @@ defmodule PrismWeb.ConsentSheetComponent do
     end
   end
 
-  defp compendium_path(route, component) do
+  defp compendium_path(route, entry) do
     PrismWeb.Focus.path(
       route,
-      "/compendium?" <> URI.encode_query(%{"ref" => component, "setup" => "true"})
+      "/compendium?" <> URI.encode_query(%{"ref" => entry, "setup" => "true"})
     )
   end
 
@@ -3052,7 +3052,7 @@ defmodule PrismWeb.ConsentSheetComponent do
   # An entries/ write grant is code-mutation power on the local
   # namespace (pulled publishers are refused at the storage boundary) —
   # said in the sheet, so the operator grants it knowingly.
-  defp component_writes?(shown) do
+  defp entry_writes?(shown) do
     for {"storage", rows} <- shown, row <- rows, reduce: false do
       acc ->
         paths = row["values"]["paths"] || []

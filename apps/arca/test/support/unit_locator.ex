@@ -23,7 +23,7 @@ defmodule Arca.Test.UnitLocator do
   publisher — is the domain's to make and is not this double's business.
   """
 
-  defmodule Components do
+  defmodule Entries do
     @moduledoc "Stands in for `Compendium.EntryPath` (`entries/`)."
 
     @behaviour Arca.Storage.UnitLocator
@@ -73,7 +73,7 @@ defmodule Arca.Test.UnitLocator do
     def locate(_path), do: :above_unit
 
     # As the real locator answers: an aqua unit is created by writing its
-    # own file; an entry (the Components locator says nothing) is not.
+    # own file; an entry (the Entries locator says nothing) is not.
     @impl Arca.Storage.UnitLocator
     def creates_by_write?(_unit), do: true
 
@@ -92,5 +92,5 @@ defmodule Arca.Test.UnitLocator do
 
   @doc "The registry the suites install through `Arca.Storage.UnitLocator.install!/1`."
   @spec locators() :: %{String.t() => module()}
-  def locators, do: %{hd(Prima.EntryPath.base_prefix()) => Components, "aqua" => Aqua}
+  def locators, do: %{hd(Prima.EntryPath.base_prefix()) => Entries, "aqua" => Aqua}
 end

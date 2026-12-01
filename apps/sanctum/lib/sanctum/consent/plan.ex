@@ -250,7 +250,7 @@ defmodule Sanctum.Consent.Plan do
 
   The plan's own reads refuse on their terms, as `Prima.Refusal` rows
   them, so an outage never reads as an absence: an entry the athanor
-  no longer holds is `{:not_found, {:component, source_ref}}`; a store
+  no longer holds is `{:not_found, {:entry, source_ref}}`; a store
   that could not answer is that store unavailable, `{:unavailable,
   "The Compendium"}` for the entry's rows and its closure, `{:unavailable,
   "Consent profiles"}` for its profiles and head, `{:unavailable,
@@ -274,24 +274,24 @@ defmodule Sanctum.Consent.Plan do
     with :ok <- Authz.authorize_staging(ctx),
          :ok <- RootSelect.check_label(label),
          {:ok, source_ref, version} <- planned_source(ref),
-         {:ok, component} <- source_component(ctx, source_ref, version),
+         {:ok, entry} <- source_entry(ctx, source_ref, version),
          {:ok, shape_input} <-
            ctx
            |> ShapeDerivation.shape_input(source_ref, version || :latest)
-           |> read({:components, source_ref}),
+           |> read({:entries, source_ref}),
          {:ok, shape_digest} <- ShapeDigest.compute(shape_input),
          {:ok, profile_id, expected_revision, head} <-
            ctx |> locate_head(source_ref, label, kind) |> read(:profiles),
          stored = if(head, do: {:ok, head, profile_id}, else: :none),
-         {:ok, manifest} <- manifest(component, source_ref),
+         {:ok, manifest} <- manifest(entry, source_ref),
          {:ok, resources, limits} <-
            Sanctum.Consent.BlobBuilder.node_grant(source_ref, manifest),
-         {:ok, {closure, closure_rows}} <- closure(ctx, component),
+         {:ok, {closure, closure_rows}} <- closure(ctx, entry),
          {:ok, rows} <- ask_rows(closure, closure_rows),
-         {:ok, asks} <- declared_asks(closure, component, closure_rows),
+         {:ok, asks} <- declared_asks(closure, entry, closure_rows),
          {:ok, sources} <- ctx |> choice_sources() |> read(:vault),
          candidates = sources.own,
-         needs = need_rows(ctx, sources, {component, manifest}),
+         needs = need_rows(ctx, sources, {entry, manifest}),
          {:ok, {dependency_needs, provided_notes}} <-
            dependency_needs(ctx, sources, closure, closure_rows),
          {:ok, asked} <- held_ask(ctx, stored, source_ref, {closure, closure_rows}),
@@ -355,7 +355,7 @@ defmodule Sanctum.Consent.Plan do
   def declared_tool_servers(source_ref, manifest) do
     case Prima.EntryRef.parse(source_ref) do
       {:ok, %Prima.EntryRef{kind: "agent"}} -> servers_of(declared_tools(manifest))
-      _component -> nil
+      _entry -> nil
     end
   end
 
@@ -462,8 +462,8 @@ defmodule Sanctum.Consent.Plan do
   # `{:component_not_found, reason}`.
   def fetch_entry(ctx, source_ref, version \\ nil) do
     with {:ok, parsed} <- Prima.EntryRef.parse(source_ref),
-         {:ok, component} <- row(ctx, parsed, version) do
-      {:ok, component}
+         {:ok, entry} <- row(ctx, parsed, version) do
+      {:ok, entry}
     else
       {:error, outage} when Entries.is_outage(outage) ->
         {:error, {:unavailable, "The Compendium"}}
@@ -490,10 +490,10 @@ defmodule Sanctum.Consent.Plan do
   # hold, or a version of it the athanor does not hold, is not found under
   # the reference the person asked for (`Prima.Refusal`'s row), and the
   # rest as `fetch_entry/3` answers it.
-  defp source_component(ctx, source_ref, version) do
+  defp source_entry(ctx, source_ref, version) do
     case fetch_entry(ctx, source_ref, version) do
       {:error, {:component_not_found, :not_found}} ->
-        {:error, {:not_found, {:component, asked_ref(source_ref, version)}}}
+        {:error, {:not_found, {:entry, asked_ref(source_ref, version)}}}
 
       answer ->
         answer
@@ -506,10 +506,10 @@ defmodule Sanctum.Consent.Plan do
   # longer holds is not found; every other refusal, a damaged manifest's
   # `{:corrupt, {:manifest, ref}}` among them, is the read's own.
 
-  defp read({:error, :not_found}, {:components, source_ref}),
-    do: {:error, {:not_found, {:component, source_ref}}}
+  defp read({:error, :not_found}, {:entries, source_ref}),
+    do: {:error, {:not_found, {:entry, source_ref}}}
 
-  defp read({:error, outage}, {:components, _source_ref}) when Entries.is_outage(outage),
+  defp read({:error, outage}, {:entries, _source_ref}) when Entries.is_outage(outage),
     do: {:error, {:unavailable, "The Compendium"}}
 
   defp read({:error, outage}, :profiles) when outage in @outages,
@@ -539,8 +539,8 @@ defmodule Sanctum.Consent.Plan do
   # meet it and what the plan suggests (`need_choice/2`). A manifest with
   # no needs block keeps the single ingress slot, which the reagent
   # reads itself.
-  defp need_rows(ctx, sources, {component, manifest}) do
-    newer = fn -> newer_shipped(ctx, component) end
+  defp need_rows(ctx, sources, {entry, manifest}) do
+    newer = fn -> newer_shipped(ctx, entry) end
 
     case Prima.Manifest.Needs.from_manifest(manifest) do
       nil ->
@@ -601,8 +601,8 @@ defmodule Sanctum.Consent.Plan do
       else: Map.put(row, :newer_shipped, nil)
   end
 
-  defp newer_shipped(ctx, component) do
-    case Entries.newer_shipped(ctx, component) do
+  defp newer_shipped(ctx, entry) do
+    case Entries.newer_shipped(ctx, entry) do
       {:ok, version} -> version
       {:error, _unreadable} -> nil
     end
@@ -1252,8 +1252,8 @@ defmodule Sanctum.Consent.Plan do
   # `{:error, {:corrupt, {:manifest, node_key}}}`, never an ask of none.
   @spec asked_blob(Context.t(), String.t()) :: {:ok, String.t() | nil} | {:error, term()}
   def asked_blob(%Context{} = ctx, source_ref) do
-    with {:ok, component} <- fetch_entry(ctx, source_ref) do
-      case resolve_closure(ctx, component) do
+    with {:ok, entry} <- fetch_entry(ctx, source_ref) do
+      case resolve_closure(ctx, entry) do
         {:ok, {graph, rows}} ->
           ask(ctx, source_ref, {{:ok, graph}, rows})
 
@@ -1433,8 +1433,8 @@ defmodule Sanctum.Consent.Plan do
   # as missing, if any. A store that could not answer while the closure
   # is walked refuses as the Compendium unavailable: read as unresolved,
   # the walk would say to install reagents that exist.
-  defp closure(ctx, component) do
-    case resolve_closure(ctx, component) do
+  defp closure(ctx, entry) do
+    case resolve_closure(ctx, entry) do
       {:ok, {graph, rows}} ->
         {:ok, {{:ok, graph}, rows}}
 
@@ -1446,9 +1446,9 @@ defmodule Sanctum.Consent.Plan do
     end
   end
 
-  defp resolve_closure(ctx, component) do
-    with {:ok, %{graph: graph}} <- Entries.resolve(ctx, component),
-         {:ok, rows} <- closure_rows(ctx, component, graph),
+  defp resolve_closure(ctx, entry) do
+    with {:ok, %{graph: graph}} <- Entries.resolve(ctx, entry),
+         {:ok, rows} <- closure_rows(ctx, entry, graph),
          do: {:ok, {graph, rows}}
   end
 

@@ -144,15 +144,15 @@ defmodule Compendium.ProviderTest do
       })
 
   describe "entry.read_resource" do
-    test "reads component metadata resource", %{ctx: ctx} do
-      {:ok, _component} =
+    test "reads entry metadata resource", %{ctx: ctx} do
+      {:ok, _entry} =
         Registry.publish_bytes(
           ctx,
           @valid_wasm,
           %{
             name: "read-test",
             version: "1.0.0",
-            description: "A test component for read"
+            description: "A test entry for read"
           },
           unit_files: Cyfr.Test.Guests.unit_files(:reagent)
         )
@@ -167,13 +167,13 @@ defmodule Compendium.ProviderTest do
       assert is_binary(content["digest"])
     end
 
-    test "returns error for non-existent component", %{ctx: ctx} do
+    test "returns error for non-existent entry", %{ctx: ctx} do
       {:error, msg} = read(ctx, "compendium://entries/r:local.nonexistent:1.0.0")
       assert err_msg(msg) =~ "not found"
     end
 
     test "refuses anonymous reads before tenant resolution", %{ctx: ctx} do
-      {:ok, _component} =
+      {:ok, _entry} =
         Registry.publish_bytes(
           ctx,
           @valid_wasm,
@@ -209,8 +209,8 @@ defmodule Compendium.ProviderTest do
                read(anon, "compendium://assets/r:local.anon-read:1.0.0/README.md")
     end
 
-    test "reads asset from component directory", %{ctx: ctx} do
-      {:ok, _component} =
+    test "reads asset from entry directory", %{ctx: ctx} do
+      {:ok, _entry} =
         Registry.publish_bytes(
           ctx,
           @valid_wasm,
@@ -221,7 +221,7 @@ defmodule Compendium.ProviderTest do
           unit_files: Cyfr.Test.Guests.unit_files(:reagent)
         )
 
-      # An asset file inside the component's unit
+      # An asset file inside the entry's unit
       asset_content = ~s({"key": "value"})
 
       Arca.Test.UnitFixtures.unit_write!(
@@ -242,7 +242,7 @@ defmodule Compendium.ProviderTest do
     end
 
     test "a hostile asset path is a typed refusal, never a raise", %{ctx: ctx} do
-      {:ok, _component} =
+      {:ok, _entry} =
         Registry.publish_bytes(
           ctx,
           @valid_wasm,
@@ -277,7 +277,7 @@ defmodule Compendium.ProviderTest do
     end
 
     test "requires :entry_read, and a storage key does not have it", %{ctx: ctx} do
-      {:ok, _component} =
+      {:ok, _entry} =
         Registry.publish_bytes(
           ctx,
           @valid_wasm,
@@ -371,7 +371,7 @@ defmodule Compendium.ProviderTest do
       assert Provider.status() == %{"registry" => "unknown"}
     end
 
-    test "system.status reports the registry under the component domain's scope" do
+    test "system.status reports the registry under the Compendium domain's scope" do
       Application.put_env(:cyfr, :registry_health_probe, false)
 
       {:ok, result} =
@@ -472,14 +472,14 @@ defmodule Compendium.ProviderTest do
 
   describe "entry tool - inspect action" do
     test "inspect response includes entry_ref", %{ctx: ctx} do
-      {:ok, _component} =
+      {:ok, _entry} =
         Registry.publish_bytes(
           ctx,
           @valid_wasm,
           %{
             name: "ref-test",
             version: "1.0.0",
-            description: "Test component for ref"
+            description: "Test entry for ref"
           },
           unit_files: Cyfr.Test.Guests.unit_files(:reagent)
         )
@@ -494,14 +494,14 @@ defmodule Compendium.ProviderTest do
     end
 
     test "inspect response names the entry's kind by its letter", %{ctx: ctx} do
-      {:ok, _component} =
+      {:ok, _entry} =
         Registry.publish_bytes(
           ctx,
           @valid_wasm,
           %{
             name: "typed-ref-test",
             version: "1.0.0",
-            description: "Test component for typed ref"
+            description: "Test entry for typed ref"
           },
           unit_files: Cyfr.Test.Guests.unit_files(:reagent)
         )
@@ -516,7 +516,7 @@ defmodule Compendium.ProviderTest do
       assert result["kind"] == "r"
     end
 
-    test "returns error for non-existent component", %{ctx: ctx} do
+    test "returns error for non-existent entry", %{ctx: ctx} do
       {:error, msg} =
         Provider.handle("entry", ctx, %{
           "action" => "inspect",
@@ -537,37 +537,37 @@ defmodule Compendium.ProviderTest do
       refute err_msg(msg) =~ "cyfr.run"
     end
 
-    test "inspect with version-less ref to nonexistent component returns error", %{ctx: ctx} do
+    test "inspect with version-less ref to nonexistent entry returns error", %{ctx: ctx} do
       {:error, msg} =
         Provider.handle("entry", ctx, %{
           "action" => "inspect",
-          "reference" => "r:local.nonexistent-component"
+          "reference" => "r:local.nonexistent-entry"
         })
 
-      assert err_msg(msg) =~ "nonexistent-component"
+      assert err_msg(msg) =~ "nonexistent-entry"
     end
 
-    test "inspect with pinned ref to nonexistent component falls through to not-found", %{
+    test "inspect with pinned ref to nonexistent entry falls through to not-found", %{
       ctx: ctx
     } do
       {:error, msg} =
         Provider.handle("entry", ctx, %{
           "action" => "inspect",
-          "reference" => "r:local.nonexistent-component:1.0.0"
+          "reference" => "r:local.nonexistent-entry:1.0.0"
         })
 
-      assert err_msg(msg) =~ "not found" or err_msg(msg) =~ "Component not found"
+      assert err_msg(msg) =~ "not found" or err_msg(msg) =~ "Entry not found"
     end
 
     test "inspect with latest reference resolves to semantic version", %{ctx: ctx} do
-      {:ok, _component} =
+      {:ok, _entry} =
         Registry.publish_bytes(
           ctx,
           @valid_wasm,
           %{
             name: "version-resolve",
             version: "2.3.4",
-            description: "Test component for latest resolution"
+            description: "Test entry for latest resolution"
           },
           unit_files: Cyfr.Test.Guests.unit_files(:reagent)
         )
@@ -590,7 +590,7 @@ defmodule Compendium.ProviderTest do
   # ============================================================================
 
   describe "entry tool - pull action" do
-    test "rejects pull of a local component the server does not ship", %{ctx: ctx} do
+    test "rejects pull of a local entry the server does not ship", %{ctx: ctx} do
       {:error, msg} =
         Provider.handle("entry", ctx, %{
           "action" => "pull",
@@ -729,7 +729,7 @@ defmodule Compendium.ProviderTest do
       assert err_msg(msg) =~ "Version is required"
     end
 
-    test "push of a local component without a claimed namespace asks the user to claim one",
+    test "push of a local entry without a claimed namespace asks the user to claim one",
          %{ctx: ctx} do
       {:error, msg} =
         Provider.handle("entry", ctx, %{
@@ -816,7 +816,7 @@ defmodule Compendium.ProviderTest do
       assert {:error, :not_found} = Registry.CredentialStore.get(ctx, registry, "testns")
     end
 
-    test "push of a local component resolves the caller's claimed personal namespace",
+    test "push of a local entry resolves the caller's claimed personal namespace",
          %{ctx: ctx} do
       # A claimed namespace is on the users row; the push token beside it.
       {ctx, user} = Sanctum.TestContext.person!(ctx, %{email: "testns@example.com"})
@@ -838,7 +838,7 @@ defmodule Compendium.ProviderTest do
         })
 
       # Resolution succeeded (no claim/credential error); the push then fails only
-      # because the local component itself was never built in this test.
+      # because the local entry itself was never built in this test.
       refute err_msg(msg) =~ "no name recorded here"
       refute err_msg(msg) =~ "No push token"
       assert err_msg(msg) =~ "Entry not found locally"
@@ -1143,7 +1143,7 @@ defmodule Compendium.ProviderTest do
       )
     end
 
-    test "inspect component with no deps has no dependency fields", %{ctx: ctx} do
+    test "inspect entry with no deps has no dependency fields", %{ctx: ctx} do
       {:ok, _} =
         Registry.publish_bytes(
           ctx,
@@ -1364,7 +1364,7 @@ defmodule Compendium.ProviderTest do
     end
 
     test "returns setup plan for a reagent with declared needs", %{ctx: ctx, test_dir: test_dir} do
-      comp_dir =
+      entry_dir =
         setup_plan_entry(test_dir, "setup-claude", "0.2.0", %{
           "version" => "0.2.0",
           "description" => "Claude reagent for setup plan test",
@@ -1380,7 +1380,7 @@ defmodule Compendium.ProviderTest do
           "caps" => %{"egress" => %{"domains" => ["api.anthropic.com"]}}
         })
 
-      {:ok, _} = Registry.register_from_arca(ctx, comp_dir)
+      {:ok, _} = Registry.register_from_arca(ctx, entry_dir)
 
       {:ok, result} =
         Provider.handle("entry", ctx, %{
@@ -1404,15 +1404,15 @@ defmodule Compendium.ProviderTest do
       assert is_list(result.dependencies)
     end
 
-    test "a component with no needs is ready once granted, and not before",
+    test "a reagent with no needs is ready once granted, and not before",
          %{ctx: ctx, test_dir: test_dir} do
-      comp_dir =
+      entry_dir =
         setup_plan_entry(test_dir, "setup-web", "0.2.0", %{
           "version" => "0.2.0",
           "description" => "Web reagent with no needs block"
         })
 
-      {:ok, _} = Registry.register_from_arca(ctx, comp_dir)
+      {:ok, _} = Registry.register_from_arca(ctx, entry_dir)
 
       {:ok, result} =
         Provider.handle("entry", ctx, %{
@@ -1476,7 +1476,7 @@ defmodule Compendium.ProviderTest do
     end
 
     test "an optional need leaves the plan ready", %{ctx: ctx, test_dir: test_dir} do
-      comp_dir =
+      entry_dir =
         setup_plan_entry(test_dir, "ready-opt", "0.2.0", %{
           "version" => "0.2.0",
           "description" => "Readiness test (optional need)",
@@ -1492,7 +1492,7 @@ defmodule Compendium.ProviderTest do
           "caps" => %{"egress" => %{"domains" => ["api.example.com"]}}
         })
 
-      {:ok, _} = Registry.register_from_arca(ctx, comp_dir)
+      {:ok, _} = Registry.register_from_arca(ctx, entry_dir)
       grant!(ctx, "r:local.ready-opt")
 
       {:ok, result} =
@@ -1505,14 +1505,14 @@ defmodule Compendium.ProviderTest do
       assert result.ready == true
     end
 
-    test "returns error for nonexistent component", %{ctx: ctx} do
+    test "returns error for nonexistent entry", %{ctx: ctx} do
       {:error, msg} =
         Provider.handle("entry", ctx, %{
           "action" => "setup_plan",
           "reference" => "r:local.nonexistent:99.0.0"
         })
 
-      assert err_msg(msg) =~ "not found" or err_msg(msg) =~ "Component"
+      assert err_msg(msg) =~ "not found" or err_msg(msg) =~ "Entry"
     end
   end
 
@@ -1528,7 +1528,7 @@ defmodule Compendium.ProviderTest do
       assert result.total == 0
     end
 
-    test "list returns all installed components", %{ctx: ctx} do
+    test "list returns all installed entries", %{ctx: ctx} do
       {:ok, _} =
         Registry.publish_bytes(
           ctx,
@@ -1536,7 +1536,7 @@ defmodule Compendium.ProviderTest do
           %{
             name: "list-test-a",
             version: "1.0.0",
-            description: "First test component"
+            description: "First test entry"
           },
           unit_files: Cyfr.Test.Guests.unit_files(:reagent)
         )
@@ -1548,7 +1548,7 @@ defmodule Compendium.ProviderTest do
           %{
             name: "list-test-b",
             version: "1.0.0",
-            description: "Second test component"
+            description: "Second test entry"
           },
           unit_files: Cyfr.Test.Guests.unit_files(:reagent)
         )
@@ -1562,10 +1562,10 @@ defmodule Compendium.ProviderTest do
 
       # Every listed row carries its provenance and update facts — the
       # one data path the Compendium page consumes.
-      for comp <- result.entries do
-        assert comp[:provenance] in ["bundled", "user", "remote"]
-        assert is_boolean(comp[:superseded])
-        assert is_boolean(comp[:upstream_superseded])
+      for entry <- result.entries do
+        assert entry[:provenance] in ["bundled", "user", "remote"]
+        assert is_boolean(entry[:superseded])
+        assert is_boolean(entry[:upstream_superseded])
       end
     end
 
@@ -1599,16 +1599,16 @@ defmodule Compendium.ProviderTest do
           %{
             name: "list-source-test",
             version: "1.0.0",
-            description: "Component with source"
+            description: "Entry with source"
           },
           unit_files: Cyfr.Test.Guests.unit_files(:reagent)
         )
 
       {:ok, result} = Provider.handle("entry", ctx, %{"action" => "list"})
 
-      for comp <- result.entries do
-        source = comp[:source] || comp["source"]
-        assert source != nil, "component should have a source field"
+      for entry <- result.entries do
+        source = entry[:source] || entry["source"]
+        assert source != nil, "entry should have a source field"
       end
     end
   end
@@ -1618,7 +1618,7 @@ defmodule Compendium.ProviderTest do
   # ============================================================================
 
   describe "entry tool - delete action" do
-    test "removes a published component", %{ctx: ctx} do
+    test "removes a published entry", %{ctx: ctx} do
       {:ok, _} =
         Registry.publish_bytes(
           ctx,
@@ -1626,7 +1626,7 @@ defmodule Compendium.ProviderTest do
           %{
             name: "remove-test",
             version: "1.0.0",
-            description: "Component to remove"
+            description: "Entry to remove"
           },
           unit_files: Cyfr.Test.Guests.unit_files(:reagent)
         )
@@ -1658,10 +1658,10 @@ defmodule Compendium.ProviderTest do
       assert err_msg(msg) =~ "not found"
     end
 
-    test "removes a filesystem component", %{ctx: ctx} do
+    test "removes a filesystem entry", %{ctx: ctx} do
       manifest = %{
         "version" => "1.0.0",
-        "description" => "FS component to remove"
+        "description" => "FS entry to remove"
       }
 
       segments =
@@ -1681,7 +1681,7 @@ defmodule Compendium.ProviderTest do
       assert result.status == "deleted"
     end
 
-    test "returns error for non-existent component", %{ctx: ctx} do
+    test "returns error for non-existent entry", %{ctx: ctx} do
       {:error, msg} =
         Provider.handle("entry", ctx, %{
           "action" => "delete",
@@ -2136,7 +2136,7 @@ defmodule Compendium.ProviderTest do
 
   describe "entry inspect - include_readme" do
     test "inspect with include_readme returns readme content", %{ctx: ctx} do
-      readme_content = "# Readme Test Component\n\nThis is the README."
+      readme_content = "# Readme Test Entry\n\nThis is the README."
       manifest = %{"version" => "1.0.0", "name" => "readme-test"}
 
       segments =
@@ -2661,7 +2661,7 @@ defmodule Compendium.ProviderTest do
               %Prima.Refusal{stage: :admission, reason: {:missing_permission, :entry_manage}}} =
                Sanctum.Gate.call_external("entry", restricted_ctx, %{
                  "action" => "create",
-                 "name" => "test-comp",
+                 "name" => "test-entry",
                  "kind" => "r"
                })
     end

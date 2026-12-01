@@ -694,7 +694,7 @@ defmodule Cyfr.Test.TwoServices do
   end
 
   # The provider `ref`'s credential need is for: the qualifier of its
-  # type, read from the component's manifest as a consent reads it.
+  # type, read from the entry's manifest as a consent reads it.
   defp need_provider!(ctx, ref) do
     {:ok, cref} = Prima.EntryRef.parse(ref)
     {:ok, row} = Sanctum.Consent.Entries.get_latest(ctx, cref.name, cref.namespace, cref.kind)

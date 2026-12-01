@@ -183,7 +183,7 @@ defmodule Cyfr.Test.AttemptFixtures do
   """
   @spec unreachable_worker(String.t()) :: Prima.WorkerAPI.endpoint()
   def unreachable_worker(service_id) when is_binary(service_id),
-    do: %{id: service_id, url: "http://127.0.0.1:9", components: nil}
+    do: %{id: service_id, url: "http://127.0.0.1:9", reagents: nil}
 
   @doc """
   The grant options (`Arca.ExecutionStanding`) a test admits a root in

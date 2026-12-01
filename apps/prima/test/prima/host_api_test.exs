@@ -747,7 +747,7 @@ defmodule Prima.HostAPITest do
     end
   end
 
-  describe "the largest component a runner can fetch" do
+  describe "the largest reagent a runner can fetch" do
     # The `fetch_artifact` answer as CYFR writes it (`Opus.Host.Storage`):
     # the bytes in base64 as the answer's `ok`, sealed for the call.
     defp sealed_artifact_answer(bytes) do

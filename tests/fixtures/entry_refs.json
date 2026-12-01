@@ -78,9 +78,9 @@
       "why": "the kind is one letter: no long form"
     },
     {
-      "ref": "catalyst:local.hello:1.0.0",
+      "ref": "x:local.hello:1.0.0",
       "valid": false,
-      "why": "catalyst is no kind"
+      "why": "x is no kind"
     },
     {
       "ref": "c:local.hello:1.0.0",

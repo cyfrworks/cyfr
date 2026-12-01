@@ -26,7 +26,7 @@ defmodule Arca.SessionStorageTest do
         address: @address,
         email: "user@example.com",
         provider: "github",
-        permissions: "[\"execute\",\"component:read\"]",
+        permissions: "[\"execute\",\"entry:read\"]",
         expires_at: DateTime.add(DateTime.utc_now(), 3600, :second),
         token_prefix: "cyfr_"
       },

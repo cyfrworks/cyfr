@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 
-defmodule Arca.ReagentStorage do
+defmodule Arca.EntryStorage do
   @moduledoc """
   Storage operations for the Compendium's entries.
 
@@ -453,13 +453,13 @@ defmodule Arca.ReagentStorage do
 
     # Fail safe: on a store outage assume versions remain, so name-level
     # grants/policies are never deleted on an unanswerable read.
-    Arca.Repo.Errors.with_db_rescue("ReagentStorage.has_remaining_versions?", true, fn ->
+    Arca.Repo.Errors.with_db_rescue("EntryStorage.has_remaining_versions?", true, fn ->
       Arca.Repo.one(query) != nil
     end)
   end
 
   def has_remaining_versions?(%Prima.Actor{}, _name, _publisher, _kind),
-    do: Arca.QueryHelpers.no_athanor!("Arca.ReagentStorage.has_remaining_versions?/4")
+    do: Arca.QueryHelpers.no_athanor!("Arca.EntryStorage.has_remaining_versions?/4")
 
   # A removal's first step: the lock of every name it may remove a
   # release of (`Arca.Questions.lock_entry!/3`, which says why), before
@@ -628,7 +628,7 @@ defmodule Arca.ReagentStorage do
   end
 
   def exists?(%Prima.Actor{}, _name, _version, _publisher, _kind),
-    do: Arca.QueryHelpers.no_athanor!("Arca.ReagentStorage.exists?/5")
+    do: Arca.QueryHelpers.no_athanor!("Arca.EntryStorage.exists?/5")
 
   # The row's athanor is the context's; a caller cannot write into another.
   # One spelling for the whole storage layer: Arca.QueryHelpers.stamp_tenant!/2.
@@ -642,7 +642,7 @@ defmodule Arca.ReagentStorage do
   # Every entry point answers through here, so a row leaves as the plain
   # map `Arca.Data` projects.
   defp rescuing_db(op, fun) do
-    "ReagentStorage.#{op}"
+    "EntryStorage.#{op}"
     |> Arca.Repo.Errors.with_db_rescue(fun)
     |> Arca.Data.project()
   end

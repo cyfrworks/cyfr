@@ -514,7 +514,7 @@ defmodule Prima.EntryRef do
   def validate_publisher(publisher), do: validate_namespace(publisher)
 
   @doc """
-  Validate a component name string.
+  Validate an entry name string.
 
   Names must be 1–64 lowercase alphanumeric characters with hyphens,
   not starting or ending with a hyphen.

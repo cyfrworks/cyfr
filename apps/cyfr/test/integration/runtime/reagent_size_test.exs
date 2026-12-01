@@ -23,7 +23,7 @@ defmodule Cyfr.ReagentSizeTest do
     TwoServices.watch!()
 
     test_path =
-      Path.join(System.tmp_dir!(), "component_size_#{System.unique_integer([:positive])}")
+      Path.join(System.tmp_dir!(), "reagent_size_#{System.unique_integer([:positive])}")
 
     on_exit(fn -> File.rm_rf!(test_path) end)
     Prima.Test.Env.put_app_env(:arca, :base_path, test_path)

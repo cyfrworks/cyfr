@@ -226,7 +226,7 @@ defmodule Compendium.Providers.AquaConsentTest do
   end
 
   # Every proposal is a running turn's own call
-  # (`Arca.TurnStorage.own_turn/3`): a component a turn started, a page's
+  # (`Arca.TurnStorage.own_turn/3`): a reagent a turn started, a page's
   # call through the turn, a call naming no open turn of the person's, and
   # a call of a turn paused or not yet started propose nothing, a scroll or
   # a file alike; the running turn's own call proposes each.
@@ -242,11 +242,11 @@ defmodule Compendium.Providers.AquaConsentTest do
         "---\nname: fern\ndescription: d\n---\n\nWater it.\n"
       )
 
-    component = Cyfr.Test.AttemptFixtures.lineage!(ctx)
+    reagent = Cyfr.Test.AttemptFixtures.lineage!(ctx)
 
     callers = [
-      {"a component the turn started",
-       %{lineage | parent_execution_id: component.parent_execution_id, attempt: component.attempt}},
+      {"a reagent the turn started",
+       %{lineage | parent_execution_id: reagent.parent_execution_id, attempt: reagent.attempt}},
       {"a page through the turn", Map.put(lineage, :called_by_page, true)},
       {"a call naming no turn", caller!(ctx)},
       {"a paused turn", turn!(ctx, "paused")},

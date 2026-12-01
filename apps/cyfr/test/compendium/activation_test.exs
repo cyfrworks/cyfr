@@ -34,7 +34,7 @@ defmodule Compendium.ActivationTest do
   defp publish!(ctx, name, opts \\ []) do
     manifest = Keyword.get(opts, :manifest)
 
-    {:ok, component} =
+    {:ok, entry} =
       Registry.publish_bytes(
         ctx,
         Keyword.get_lazy(opts, :bytes, fn -> Cyfr.Test.Guests.wasm(:reagent) end),
@@ -47,7 +47,7 @@ defmodule Compendium.ActivationTest do
         unit_files: Cyfr.Test.Guests.unit_files(:reagent)
       )
 
-    component
+    entry
   end
 
   # A local rebuild: new bytes at an unchanged version, registered from the
@@ -65,7 +65,7 @@ defmodule Compendium.ActivationTest do
 
   defp row!(ctx, name, version \\ "1.0.0") do
     {:ok, row} =
-      Arca.ReagentStorage.get_entry(Sanctum.Context.actor(ctx), name, version, "local", "r")
+      Arca.EntryStorage.get_entry(Sanctum.Context.actor(ctx), name, version, "local", "r")
 
     row
   end
@@ -87,11 +87,11 @@ defmodule Compendium.ActivationTest do
   # ============================================================================
 
   describe "resolve/2" do
-    test "a leaf component activates as a single node", %{ctx: ctx} do
-      component = publish!(ctx, "leaf")
+    test "a leaf reagent activates as a single node", %{ctx: ctx} do
+      entry = publish!(ctx, "leaf")
 
-      assert {:ok, %{digest: digest, graph: graph}} = Activation.resolve(ctx, component)
-      assert graph == %{"r:local.leaf" => component.release_digest}
+      assert {:ok, %{digest: digest, graph: graph}} = Activation.resolve(ctx, entry)
+      assert graph == %{"r:local.leaf" => entry.release_digest}
       assert "sha256:" <> _ = digest
     end
 
@@ -257,8 +257,8 @@ defmodule Compendium.ActivationTest do
 
     test "a damaged row without a release digest makes the activation incomplete",
          %{ctx: ctx} do
-      component = publish!(ctx, "undigested")
-      damaged = %{component | release_digest: nil}
+      entry = publish!(ctx, "undigested")
+      damaged = %{entry | release_digest: nil}
 
       assert {:error, {:incomplete, {:missing_release_digest, "r:local.undigested"}}} =
                Activation.resolve(ctx, damaged)
@@ -311,10 +311,10 @@ defmodule Compendium.ActivationTest do
 
   describe "resolve_verified/2" do
     test "clean rows verify with the same digest and graph as resolve/2", %{ctx: ctx} do
-      component = publish!(ctx, "verified-leaf")
+      entry = publish!(ctx, "verified-leaf")
 
-      assert {:ok, plain} = Activation.resolve(ctx, component)
-      assert {:ok, verified} = Activation.resolve_verified(ctx, component)
+      assert {:ok, plain} = Activation.resolve(ctx, entry)
+      assert {:ok, verified} = Activation.resolve_verified(ctx, entry)
 
       assert verified.digest == plain.digest
       assert verified.graph == plain.graph
@@ -325,8 +325,8 @@ defmodule Compendium.ActivationTest do
     test "a release digest edited outside the publish path reports a mismatch", %{ctx: ctx} do
       import Ecto.Query
 
-      component = publish!(ctx, "verified-forged")
-      key = Prima.EntryRow.node_key(component)
+      entry = publish!(ctx, "verified-forged")
+      key = Prima.EntryRow.node_key(entry)
 
       {1, _} =
         Arca.Repo.update_all(
@@ -335,7 +335,7 @@ defmodule Compendium.ActivationTest do
         )
 
       {:ok, row} =
-        Arca.ReagentStorage.get_entry(
+        Arca.EntryStorage.get_entry(
           Sanctum.Context.actor(ctx),
           "verified-forged",
           "1.0.0",
@@ -409,8 +409,8 @@ defmodule Compendium.ActivationTest do
     end
 
     test "a registry behind its tree answers unavailable before the cache is asked", %{ctx: ctx} do
-      component = publish!(ctx, "behind")
-      assert {:ok, _} = Activation.resolve(ctx, component)
+      entry = publish!(ctx, "behind")
+      assert {:ok, _} = Activation.resolve(ctx, entry)
 
       # A change of a unit whose bytes are still moving.
       {:ok, _pending} =
@@ -420,8 +420,8 @@ defmodule Compendium.ActivationTest do
           "local/r/behind/1.0.0"
         )
 
-      assert {:error, :projection_unavailable} = Activation.resolve(ctx, component)
-      assert {:error, :projection_unavailable} = Activation.resolve_verified(ctx, component)
+      assert {:error, :projection_unavailable} = Activation.resolve(ctx, entry)
+      assert {:error, :projection_unavailable} = Activation.resolve_verified(ctx, entry)
     end
   end
 end

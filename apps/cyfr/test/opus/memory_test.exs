@@ -364,7 +364,7 @@ defmodule Opus.MemoryTest do
         Plug.Conn.send_resp(conn, 503, "no")
       end)
 
-      worker = %{id: "wrk_local", url: "http://127.0.0.1:#{stub.port}", components: nil}
+      worker = %{id: "wrk_local", url: "http://127.0.0.1:#{stub.port}", reagents: nil}
 
       endpoints = [
         %{name: worker.id, service: :runtime, ask: &Opus.WorkerClient.pool(worker, &1)}
@@ -424,7 +424,7 @@ defmodule Opus.MemoryTest do
         Plug.Conn.send_resp(conn, 200, answer)
       end)
 
-      worker = %{id: "wrk_local", url: "http://127.0.0.1:#{stub.port}", components: nil}
+      worker = %{id: "wrk_local", url: "http://127.0.0.1:#{stub.port}", reagents: nil}
 
       endpoints = [
         %{name: worker.id, service: :runtime, ask: &Opus.WorkerClient.pool(worker, &1)}
@@ -677,7 +677,7 @@ defmodule Opus.MemoryTest do
       end)
     end
 
-    test "the builds service is asked under its pool key, through the component domain's root",
+    test "the builds service is asked under its pool key, through the Compendium domain's root",
          %{alice: alice} do
       key = :crypto.strong_rand_bytes(32)
       stub = Cyfr.Test.HTTPStub.open()

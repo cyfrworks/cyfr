@@ -99,27 +99,27 @@ defmodule Compendium.RegistryTest do
 
   describe "publish_bytes/4" do
     test "publishes a reagent's component to the registry", %{ctx: ctx} do
-      {:ok, component} =
+      {:ok, entry} =
         publish(ctx, %{
           name: "test-tool",
           version: "1.0.0",
           description: "A test reagent"
         })
 
-      assert component.name == "test-tool"
-      assert component.version == "1.0.0"
-      assert component.description == "A test reagent"
-      assert component.kind == "r"
+      assert entry.name == "test-tool"
+      assert entry.version == "1.0.0"
+      assert entry.description == "A test reagent"
+      assert entry.kind == "r"
 
-      assert component.id ==
+      assert entry.id ==
                Compendium.EntryId.compute("r", "local", "test-tool", "1.0.0", ctx.athanor_id)
 
-      assert String.starts_with?(component.digest, "sha256:")
-      assert component.inserted_at != nil
+      assert String.starts_with?(entry.digest, "sha256:")
+      assert entry.inserted_at != nil
     end
 
     test "stores the component and its WIT folder in the entry's directory", %{ctx: ctx} do
-      {:ok, component} =
+      {:ok, entry} =
         publish(ctx, %{
           name: "blob-test",
           version: "1.0.0"
@@ -140,7 +140,7 @@ defmodule Compendium.RegistryTest do
       end
 
       # Also verify we can get it via get_blob
-      {:ok, blob} = Registry.get_blob(ctx, component.digest)
+      {:ok, blob} = Registry.get_blob(ctx, entry.digest)
       assert blob == @valid_wasm
     end
 
@@ -169,14 +169,14 @@ defmodule Compendium.RegistryTest do
         })
 
       # Publishing same name:version again should succeed for local publisher
-      {:ok, component} =
+      {:ok, entry} =
         publish(ctx, %{
           name: "overwrite-test",
           version: "1.0.0",
           description: "Updated"
         })
 
-      assert component.name == "overwrite-test"
+      assert entry.name == "overwrite-test"
     end
 
     test "rejects duplicate name:version for non-local publisher", %{ctx: ctx} do
@@ -241,7 +241,7 @@ defmodule Compendium.RegistryTest do
     end
 
     test "accepts metadata fields", %{ctx: ctx} do
-      {:ok, component} =
+      {:ok, entry} =
         publish(ctx, %{
           name: "meta-test",
           version: "1.0.0",
@@ -251,10 +251,10 @@ defmodule Compendium.RegistryTest do
           license: "MIT"
         })
 
-      assert component.kind == "r"
-      assert component.description == "Test description"
-      assert component.category == "utilities"
-      assert component.license == "MIT"
+      assert entry.kind == "r"
+      assert entry.description == "Test description"
+      assert entry.category == "utilities"
+      assert entry.license == "MIT"
     end
   end
 
@@ -309,7 +309,7 @@ defmodule Compendium.RegistryTest do
       assert [%{name: "tool-two", kind: "t", entry_ref: "t:local.tool-two:1.0.0"}] =
                tinctures.entries
 
-      for word <- ~w(reagent tincture catalyst s) do
+      for word <- ~w(reagent tincture entry s) do
         assert {:error, {:invalid_kind, _}} = Registry.search(ctx, %{kind: word})
       end
     end
@@ -366,10 +366,10 @@ defmodule Compendium.RegistryTest do
           version: "1.0.0"
         })
 
-      {:ok, component} = Registry.get(ctx, "get-test", "1.0.0", nil, "r")
+      {:ok, entry} = Registry.get(ctx, "get-test", "1.0.0", nil, "r")
 
-      assert component.name == "get-test"
-      assert component.version == "1.0.0"
+      assert entry.name == "get-test"
+      assert entry.version == "1.0.0"
     end
 
     test "rejects nil as version" do
@@ -406,10 +406,10 @@ defmodule Compendium.RegistryTest do
           version: "2.0.0"
         })
 
-      {:ok, component} = Registry.get_latest(ctx, "latest-test", nil, "r")
+      {:ok, entry} = Registry.get_latest(ctx, "latest-test", nil, "r")
 
       # Should get most recently published (2.0.0)
-      assert component.version == "2.0.0"
+      assert entry.version == "2.0.0"
     end
 
     test "returns error for a non-existent entry", %{ctx: ctx} do
@@ -430,9 +430,9 @@ defmodule Compendium.RegistryTest do
           version: "0.9.0"
         })
 
-      {:ok, component} = Registry.get_latest(ctx, "semver-test", nil, "r")
+      {:ok, entry} = Registry.get_latest(ctx, "semver-test", nil, "r")
 
-      assert component.version == "1.0.0"
+      assert entry.version == "1.0.0"
     end
 
     test "returns highest semver across many versions", %{ctx: ctx} do
@@ -444,9 +444,9 @@ defmodule Compendium.RegistryTest do
           })
       end
 
-      {:ok, component} = Registry.get_latest(ctx, "multi-semver", nil, "r")
+      {:ok, entry} = Registry.get_latest(ctx, "multi-semver", nil, "r")
 
-      assert component.version == "2.1.0"
+      assert entry.version == "2.1.0"
     end
   end
 
@@ -475,13 +475,13 @@ defmodule Compendium.RegistryTest do
 
   describe "get_blob/2" do
     test "retrieves blob by digest", %{ctx: ctx} do
-      {:ok, component} =
+      {:ok, entry} =
         publish(ctx, %{
           name: "blob-test",
           version: "1.0.0"
         })
 
-      {:ok, blob} = Registry.get_blob(ctx, component.digest)
+      {:ok, blob} = Registry.get_blob(ctx, entry.digest)
 
       assert blob == @valid_wasm
     end
@@ -587,8 +587,8 @@ defmodule Compendium.RegistryTest do
          %{ctx: ctx} do
       publish_db!(ctx)
 
-      assert {:ok, component} = publish_app(ctx, "app-ok", %{"database" => @provided})
-      refute Map.has_key?(component, :warnings)
+      assert {:ok, entry} = publish_app(ctx, "app-ok", %{"database" => @provided})
+      refute Map.has_key?(entry, :warnings)
 
       assert {:error, {:provides, {:undeclared, "r:local.db", "absent"}}} =
                publish_app(ctx, "app-absent", %{"absent" => @provided})
@@ -624,13 +624,13 @@ defmodule Compendium.RegistryTest do
 
   describe "publish_bytes/4 source field" do
     test "a publish of bytes lands a pulled row: source oci", %{ctx: ctx} do
-      {:ok, component} =
+      {:ok, entry} =
         publish(ctx, %{
           name: "pub-source",
           version: "1.0.0"
         })
 
-      assert component.source == "oci"
+      assert entry.source == "oci"
     end
   end
 
@@ -661,15 +661,15 @@ defmodule Compendium.RegistryTest do
       ctx: ctx,
       segments: segments
     } do
-      {:ok, component} = Registry.register_from_arca(ctx, segments)
+      {:ok, entry} = Registry.register_from_arca(ctx, segments)
 
-      assert component.name == "test-tool"
-      assert component.version == "0.1.0"
-      assert component.kind == "r"
-      assert component.source == "filesystem"
-      assert component.description == "A test reagent"
-      assert component.license == "MIT"
-      assert String.starts_with?(component.digest, "sha256:")
+      assert entry.name == "test-tool"
+      assert entry.version == "0.1.0"
+      assert entry.kind == "r"
+      assert entry.source == "filesystem"
+      assert entry.description == "A test reagent"
+      assert entry.license == "MIT"
+      assert String.starts_with?(entry.digest, "sha256:")
 
       # The guest's one function, as its WIT folder describes it.
       {:ok, row} = Registry.get(ctx, "test-tool", "0.1.0", nil, "r")
@@ -688,14 +688,14 @@ defmodule Compendium.RegistryTest do
     end
 
     test "skips unchanged entry", %{ctx: ctx, segments: segments} do
-      {:ok, _component} = Registry.register_from_arca(ctx, segments)
+      {:ok, _entry} = Registry.register_from_arca(ctx, segments)
 
       # Second registration should return :unchanged
       assert {:ok, :unchanged} = Registry.register_from_arca(ctx, segments)
     end
 
     test "re-registers when manifest changes", %{ctx: ctx, segments: segments} do
-      {:ok, _component} = Registry.register_from_arca(ctx, segments)
+      {:ok, _entry} = Registry.register_from_arca(ctx, segments)
 
       # Update manifest without changing the component
       manifest =
@@ -717,8 +717,8 @@ defmodule Compendium.RegistryTest do
     test "re-registers when force option is set", %{ctx: ctx, segments: segments} do
       {:ok, _} = Registry.register_from_arca(ctx, segments)
 
-      {:ok, component} = Registry.register_from_arca(ctx, segments, force: true)
-      assert component.name == "test-tool"
+      {:ok, entry} = Registry.register_from_arca(ctx, segments, force: true)
+      assert entry.name == "test-tool"
     end
 
     test "infers name and version from the segment path", %{ctx: ctx} do
@@ -734,11 +734,11 @@ defmodule Compendium.RegistryTest do
           wit_layout()
       )
 
-      {:ok, component} = Registry.register_from_arca(ctx, segments)
+      {:ok, entry} = Registry.register_from_arca(ctx, segments)
 
-      assert component.name == "inferred"
-      assert component.version == "2.0.0"
-      assert component.kind == "r"
+      assert entry.name == "inferred"
+      assert entry.version == "2.0.0"
+      assert entry.kind == "r"
     end
 
     test "refuses a manifest whose identity disagrees with its directory", %{ctx: ctx} do
@@ -796,7 +796,7 @@ defmodule Compendium.RegistryTest do
                )
 
       {:ok, rows} =
-        Arca.ReagentStorage.list_entries(Sanctum.Context.actor(ctx),
+        Arca.EntryStorage.list_entries(Sanctum.Context.actor(ctx),
           name: "weather",
           limit: :none
         )
@@ -906,17 +906,17 @@ defmodule Compendium.RegistryTest do
     } do
       {:ok, _} = Registry.register_from_arca(ctx, segments)
 
-      {:ok, component} =
+      {:ok, entry} =
         Compendium.Entry.inspect_entry(ctx, "r:local.test-tool:0.1.0")
 
       # The registry row arrives atom-keyed and the enrichment adds string
       # keys; the mixed map made readers grow `[:k] || ["k"]` — and the one
       # plain string read (the executor's signature_verified telemetry)
       # answered nil forever.
-      assert Enum.all?(Map.keys(component), &is_binary/1)
-      assert is_boolean(component["signature_verified"])
-      assert component["entry_ref"] == "r:local.test-tool:0.1.0"
-      assert component["digest"]
+      assert Enum.all?(Map.keys(entry), &is_binary/1)
+      assert is_boolean(entry["signature_verified"])
+      assert entry["entry_ref"] == "r:local.test-tool:0.1.0"
+      assert entry["digest"]
     end
 
     test "rejects non-local publisher namespaces", %{ctx: ctx} do
@@ -950,9 +950,9 @@ defmodule Compendium.RegistryTest do
                  cap: :exempt
                )
 
-      comp_dir = Arca.Adapters.Local.build_path(Sanctum.Context.actor(ctx), segments)
-      File.mkdir_p!(comp_dir)
-      File.write!(Path.join(comp_dir, "reagent.wasm"), @valid_wasm)
+      entry_dir = Arca.Adapters.Local.build_path(Sanctum.Context.actor(ctx), segments)
+      File.mkdir_p!(entry_dir)
+      File.write!(Path.join(entry_dir, "reagent.wasm"), @valid_wasm)
 
       assert {:error, _} = Registry.register_from_arca(ctx, segments)
       assert {:error, :not_found} = Registry.get(ctx, "no-manifest", "0.1.0", nil, "r")
@@ -998,8 +998,8 @@ defmodule Compendium.RegistryTest do
         })
 
       # Without a publisher, the local namespace's
-      {:ok, component} = Registry.get(ctx, "pub-test", "1.0.0", nil, "r")
-      assert component.publisher == "local"
+      {:ok, entry} = Registry.get(ctx, "pub-test", "1.0.0", nil, "r")
+      assert entry.publisher == "local"
 
       # With publisher "local", should return the local one
       {:ok, local_comp} = Registry.get(ctx, "pub-test", "1.0.0", "local", "r")
@@ -1060,14 +1060,14 @@ defmodule Compendium.RegistryTest do
           permissions: [:*]
         )
 
-      assert {:ok, component} =
+      assert {:ok, entry} =
                publish(platform_ctx, %{
                  name: "reserved-test",
                  version: "1.0.0",
                  publisher: "cyfr"
                })
 
-      assert component.publisher == "cyfr"
+      assert entry.publisher == "cyfr"
     end
   end
 
@@ -1076,25 +1076,25 @@ defmodule Compendium.RegistryTest do
       # Publish under athanor A
       ctx_a = %{ctx | athanor_id: "ath_a"}
 
-      {:ok, component} =
+      {:ok, entry} =
         publish(ctx_a, %{
           name: "athanor-scoped",
           version: "1.0.0"
         })
 
       # Retrieve with the same athanor — works
-      {:ok, blob} = Registry.get_blob(ctx_a, component.digest)
+      {:ok, blob} = Registry.get_blob(ctx_a, entry.digest)
       assert blob == @valid_wasm
 
       # Retrieve with a different athanor — the blob is not found (different path)
       ctx_b = %{ctx | athanor_id: "ath_b"}
-      assert {:error, :blob_not_found} = Registry.get_blob(ctx_b, component.digest)
+      assert {:error, :blob_not_found} = Registry.get_blob(ctx_b, entry.digest)
     end
 
     test "the test context stores under its own athanor", %{ctx: ctx} do
       assert ctx.athanor_id == Sanctum.TestContext.athanor_id()
 
-      {:ok, component} =
+      {:ok, entry} =
         publish(ctx, %{
           name: "core-mode",
           version: "1.0.0"
@@ -1107,14 +1107,14 @@ defmodule Compendium.RegistryTest do
       assert content == @valid_wasm
 
       # get_blob should also work
-      {:ok, blob} = Registry.get_blob(ctx, component.digest)
+      {:ok, blob} = Registry.get_blob(ctx, entry.digest)
       assert blob == @valid_wasm
     end
 
     test "another athanor stores under its own id (no extra prefix)", %{ctx: ctx} do
       ctx_other = %{ctx | athanor_id: "ath_myorg"}
 
-      {:ok, component} = publish(ctx_other, %{name: "ext-path-test", version: "1.0.0"})
+      {:ok, entry} = publish(ctx_other, %{name: "ext-path-test", version: "1.0.0"})
 
       # Verify stored at athanors/{athanor_id}/entries/{publisher}/{kind}/...
       storage_path = ["entries", "local", "r", "ext-path-test", "1.0.0", "reagent.wasm"]
@@ -1122,7 +1122,7 @@ defmodule Compendium.RegistryTest do
       {:ok, content} = Arca.get(Sanctum.Context.actor(ctx_other), storage_path)
       assert content == @valid_wasm
 
-      {:ok, blob} = Registry.get_blob(ctx_other, component.digest)
+      {:ok, blob} = Registry.get_blob(ctx_other, entry.digest)
       assert blob == @valid_wasm
     end
 
@@ -1165,12 +1165,12 @@ defmodule Compendium.RegistryTest do
           wit_layout()
       )
 
-      {:ok, component} = Registry.register_from_arca(ctx_other, segments)
+      {:ok, entry} = Registry.register_from_arca(ctx_other, segments)
 
-      assert component.name == "other-reg-test"
-      assert component.version == "0.1.0"
-      assert component.kind == "r"
-      assert component.source == "filesystem"
+      assert entry.name == "other-reg-test"
+      assert entry.version == "0.1.0"
+      assert entry.kind == "r"
+      assert entry.source == "filesystem"
     end
   end
 
@@ -1369,22 +1369,22 @@ defmodule Compendium.RegistryTest do
     end
 
     test "a non-local publisher passes the origin gate", %{ctx: ctx} do
-      assert {:ok, component} =
+      assert {:ok, entry} =
                publish(ctx, %{name: "remote-fine", version: "1.0.0", publisher: "acme"},
                  origin: :remote
                )
 
-      assert component.publisher == "acme"
+      assert entry.publisher == "acme"
     end
 
     test "local publishes without a remote origin keep working", %{ctx: ctx} do
-      assert {:ok, component} =
+      assert {:ok, entry} =
                publish(ctx, %{
                  name: "local-still-ok",
                  version: "1.0.0"
                })
 
-      assert component.publisher == "local"
+      assert entry.publisher == "local"
     end
 
     test "publish_tincture_archive refuses the local namespace unconditionally", %{ctx: ctx} do
@@ -1433,7 +1433,7 @@ defmodule Compendium.RegistryTest do
       archive =
         tincture_archive([{"cyfr-manifest.json", archived}, {"index.html", "<html></html>"}])
 
-      assert {:ok, component} =
+      assert {:ok, entry} =
                Registry.publish_tincture_archive(
                  ctx,
                  archive,
@@ -1451,13 +1451,13 @@ defmodule Compendium.RegistryTest do
       stored = Map.new(pairs, fn {segments, bytes} -> {Enum.join(segments, "/"), bytes} end)
 
       assert stored["cyfr-manifest.json"] == supplied
-      assert component.manifest == supplied
+      assert entry.manifest == supplied
 
       assert Map.keys(stored) |> Enum.sort() ==
                ~w(README.md cyfr-manifest.json index.html src/app.ts)
 
       assert {:ok, %{digest: digest}} = Compendium.TinctureValidator.validate_from_pairs(pairs)
-      assert digest == component.digest
+      assert digest == entry.digest
     end
 
     test "the manifest is the publish's, not the archive's: a publish without one is refused",
@@ -1615,7 +1615,7 @@ defmodule Compendium.RegistryTest do
     end
 
     test "publish_bytes takes a manifest whose blocks declare a reagent", %{ctx: ctx} do
-      assert {:ok, component} =
+      assert {:ok, entry} =
                publish(ctx, %{
                  name: "plain",
                  version: "1.0.0",
@@ -1623,7 +1623,7 @@ defmodule Compendium.RegistryTest do
                  manifest: Jason.encode!(%{"name" => "plain"})
                })
 
-      assert component.kind == "r"
+      assert entry.kind == "r"
     end
 
     test "publish_tincture_archive refuses a supplied manifest that declares a reagent", %{

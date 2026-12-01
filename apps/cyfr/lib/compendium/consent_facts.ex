@@ -33,11 +33,11 @@ defmodule Compendium.ConsentFacts do
   alias Sanctum.Context
 
   @impl Sanctum.Consent.Entries
-  def resolve(%Context{} = ctx, component), do: Activation.resolve(ctx, component)
+  def resolve(%Context{} = ctx, entry), do: Activation.resolve(ctx, entry)
 
   @impl Sanctum.Consent.Entries
-  def resolve_verified(%Context{} = ctx, component),
-    do: Activation.resolve_verified(ctx, component)
+  def resolve_verified(%Context{} = ctx, entry),
+    do: Activation.resolve_verified(ctx, entry)
 
   # The row with its manifest as storage holds it when it does not decode:
   # consent refuses that as corrupt (`{:corrupt, {:manifest, ref}}`), where

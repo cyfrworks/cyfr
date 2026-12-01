@@ -64,7 +64,7 @@ defmodule PrismWeb.ShellTinctureUrlTest do
      segment: Sanctum.Tenancy.Athanors.route_slug(athanor)}
   end
 
-  # The version's component row, as registration writes it: what the
+  # The version's entry row, as registration writes it: what the
   # shell reads the release digest from.
   defp register!(ctx, manifest) do
     digest = "sha256:" <> Base.encode16(:crypto.hash(:sha256, @tincture), case: :lower)
@@ -72,7 +72,7 @@ defmodule PrismWeb.ShellTinctureUrlTest do
     now = DateTime.utc_now() |> DateTime.truncate(:microsecond)
 
     {:ok, _} =
-      Arca.ReagentStorage.put_entry(Sanctum.Context.actor(ctx), %{
+      Arca.EntryStorage.put_entry(Sanctum.Context.actor(ctx), %{
         id: "cmp_#{@tincture}_#{System.unique_integer([:positive])}",
         name: @tincture,
         version: "1.0.0",

@@ -136,7 +136,7 @@ describe("an entry's reference and a function's name", () => {
   test("a subject's kinds are the manifest's", () => {
     assert.deepEqual([...SUBJECT_KINDS], ["run", "thread", "schedule", "entry", "file"])
     assert.equal(isSubject({kind: "entry", id: "r:local.weather:1.0.0"}), true)
-    assert.equal(isSubject({kind: "component", id: "r:local.weather:1.0.0"}), false)
+    assert.equal(isSubject({kind: "reagent", id: "r:local.weather:1.0.0"}), false)
   })
 })
 

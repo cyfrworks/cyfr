@@ -959,7 +959,7 @@ defmodule Arca.PublicationContract do
                "under its staging is no unit to any reader",
              %{actor: actor, unit: unit} do
           # A plain write into a unit that has no committed revision has
-          # nothing to land in: a component is made by its own verbs, its
+          # nothing to land in: an entry is made by its own verbs, its
           # sentinel included.
           assert {:error, :no_unit} = Arca.put(actor, unit ++ ["a.txt"], "hand-laid")
           assert {:error, :no_unit} = Arca.append(actor, unit ++ ["a.txt"], "hand-laid")

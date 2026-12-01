@@ -58,14 +58,14 @@ defmodule Opus.Schedules.SchedulerTest do
     Cyfr.Test.Sandbox.stop_work_on_exit()
 
     Sanctum.TestContext.ready!(ctx.athanor_id)
-    component = consented!(ctx)
-    {:ok, ctx: ctx, component: component}
+    entry = consented!(ctx)
+    {:ok, ctx: ctx, entry: entry}
   end
 
   # The scheduled reagent, registered, and the profile schedules name
   # with its head consent: the reagent's node under the fixture limits.
   defp consented!(ctx) do
-    {:ok, component} =
+    {:ok, entry} =
       Compendium.Registry.publish_bytes(
         ctx,
         Cyfr.Test.Guests.wasm(:reagent),
@@ -76,12 +76,12 @@ defmodule Opus.Schedules.SchedulerTest do
         unit_files: Cyfr.Test.Guests.unit_files(:reagent)
       )
 
-    granted!(ctx, component)
-    component
+    granted!(ctx, entry)
+    entry
   end
 
   # The profile's head consent, written again over whatever head it had.
-  defp granted!(ctx, component) do
+  defp granted!(ctx, entry) do
     profile = %{
       id: @profile_id,
       kind: :owner,
@@ -109,7 +109,7 @@ defmodule Opus.Schedules.SchedulerTest do
               }
             }
           }),
-        activation: %{@reference => component.release_digest},
+        activation: %{@reference => entry.release_digest},
         vault_refs: []
       })
   end
@@ -2169,7 +2169,7 @@ defmodule Opus.Schedules.SchedulerTest do
         }
       }
 
-      {:ok, _component} =
+      {:ok, _reagent} =
         Compendium.Registry.publish_bytes(
           walk,
           File.read!(@attached_probe),

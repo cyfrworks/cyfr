@@ -434,7 +434,7 @@ struct Compiler {
     jobs: std::sync::mpsc::Sender<Job>,
 }
 
-/// One compile: the component's digest and bytes, and where its compile
+/// One compile: the reagent's digest and bytes, and where its compile
 /// or sentence goes.
 type Job = (
     String,

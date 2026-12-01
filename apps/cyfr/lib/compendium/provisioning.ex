@@ -23,7 +23,7 @@ defmodule Compendium.Provisioning do
   calls down into. It never reads a tenancy row or mints a consent
   itself.
 
-  Identity asks for a fill through the component-facts port
+  Identity asks for a fill through the entry-facts port
   (`Sanctum.Consent.Entries.fill/3`, implemented by
   `Compendium.ConsentFacts`), and `request/3` here answers it. The
   answer is synchronous for the explicit `provision` verb — a person is
@@ -98,7 +98,7 @@ defmodule Compendium.Provisioning do
   # ---------------------------------------------------------------------------
 
   @doc """
-  The component-facts port's fill (`Sanctum.Consent.Entries.fill/3`).
+  The entry-facts port's fill (`Sanctum.Consent.Entries.fill/3`).
   `provision` is the explicit verb: the attempt runs here, in the asking
   process, and this answers with its outcome. `sign_in` runs the fill's
   local half here, then starts the whole fill as a hook does, and answers
@@ -458,7 +458,7 @@ defmodule Compendium.Provisioning do
     actor = Context.actor(ctx)
 
     with {:ok, statuses} <- Arca.Overlay.unit_statuses(actor, EntryPath.root()),
-         {:ok, rows} <- Arca.ReagentStorage.list_entries(actor, limit: :none) do
+         {:ok, rows} <- Arca.EntryStorage.list_entries(actor, limit: :none) do
       registered =
         MapSet.new(rows, fn row ->
           EntryPath.version_dir(
@@ -735,7 +735,7 @@ defmodule Compendium.Provisioning do
   # cannot answer, leaves the closure unknown: `{:error, {:closure, ...}}`,
   # never "nothing missing".
   defp missing_bundle_deps(ctx, include) do
-    case Arca.ReagentStorage.list_entries(Context.actor(ctx), limit: :none) do
+    case Arca.EntryStorage.list_entries(Context.actor(ctx), limit: :none) do
       {:ok, rows} ->
         rows
         |> Enum.reduce_while({:ok, []}, fn row, {:ok, acc} ->

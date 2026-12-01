@@ -341,7 +341,7 @@ defmodule Prima.Provider do
   `:external` — reachable from an external ingress: an HTTP MCP call, the
   console, the CLI. Authorized by caller identity plus tenant policy.
 
-  `:in_chain` — reachable from inside a running component. Authorized by the
+  `:in_chain` — reachable from inside a running reagent. Authorized by the
   current authority's granted resources *and* the caller's identity, never
   by identity alone.
 

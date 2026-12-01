@@ -63,7 +63,7 @@ defmodule PrismWeb.EntryLive do
      |> assign(:page_title, "Entry: #{ref}")
      |> assign(:ref, ref)
      |> assign(:kind, kind(ref))
-     |> assign(:component, nil)
+     |> assign(:entry, nil)
      |> assign(:readme, nil)
      |> assign(:function, nil)
      |> assign(:args, "")
@@ -92,13 +92,13 @@ defmodule PrismWeb.EntryLive do
   # unavailable for a moment among them, leaves `kept`: what the page
   # showed when it reads again, nothing on its first read.
   defp read_entry(%{assigns: %{ref: ref}} = socket, kept) do
-    component =
+    entry =
       case call_tool(socket, "entry/inspect", %{
              "reference" => ref,
              "include_readme" => true
            }) do
-        {:ok, comp} ->
-          comp
+        {:ok, entry} ->
+          entry
 
         {:error, {:not_found, _entry}} ->
           nil
@@ -109,8 +109,8 @@ defmodule PrismWeb.EntryLive do
       end
 
     socket
-    |> assign(:component, component)
-    |> assign(:readme, extract_readme(component))
+    |> assign(:entry, entry)
+    |> assign(:readme, extract_readme(entry))
     |> assign(:loading, false)
     |> load_permissions()
   end
@@ -150,10 +150,10 @@ defmodule PrismWeb.EntryLive do
   # them; nothing for a tincture, which never asks, or for a reagent that
   # declares none and keeps none. Sanctum keys the answers by publisher
   # and name, the kind being a reagent's.
-  defp load_permissions(%{assigns: %{kind: "r", component: %{} = component}} = socket) do
+  defp load_permissions(%{assigns: %{kind: "r", entry: %{} = entry}} = socket) do
     with {:ok, %{namespace: publisher, name: name}} <-
            Prima.EntryRef.parse(socket.assigns.ref),
-         {:ok, manifest} <- Prima.Manifest.decode_strict(component["manifest"]),
+         {:ok, manifest} <- Prima.Manifest.decode_strict(entry["manifest"]),
          {:ok, %{answers: answers, callers: callers}} <-
            call_tool(socket, "question/answers", %{"publisher" => publisher, "name" => name}) do
       declared = Asks.from_manifest(manifest)
@@ -179,8 +179,8 @@ defmodule PrismWeb.EntryLive do
 
   defp extract_readme(nil), do: nil
 
-  defp extract_readme(comp) do
-    case comp["readme"] do
+  defp extract_readme(entry) do
+    case entry["readme"] do
       r when is_binary(r) and r != "" -> r
       _ -> nil
     end
@@ -189,10 +189,10 @@ defmodule PrismWeb.EntryLive do
   # The functions `entry.inspect` lists, in its order; none for a
   # tincture or an entry that could not be read.
   defp listed(%{"functions" => functions}) when is_list(functions), do: functions
-  defp listed(_component), do: []
+  defp listed(_entry), do: []
 
   # The functions a JSON caller can run: those with a JSON form.
-  defp runnable(component), do: Enum.filter(listed(component), &(&1["json"] == true))
+  defp runnable(entry), do: Enum.filter(listed(entry), &(&1["json"] == true))
 
   # The run form names a function and its arguments, a JSON object keyed
   # by parameter name; an empty box runs the function with none. The
@@ -354,7 +354,7 @@ defmodule PrismWeb.EntryLive do
   # for it, and a new version may declare other actions.
   @impl true
   def handle_info(%Cyfr.Bus.Entries{}, socket),
-    do: {:noreply, read_entry(socket, socket.assigns.component)}
+    do: {:noreply, read_entry(socket, socket.assigns.entry)}
 
   def handle_info({:report_component, :submitted}, socket) do
     {:noreply, put_flash(socket, :info, "Report submitted. Thanks.")}
@@ -399,7 +399,7 @@ defmodule PrismWeb.EntryLive do
           </p>
         </div>
         <button
-          :if={!@loading && @component}
+          :if={!@loading && @entry}
           phx-click="open_report"
           class="shrink-0 px-3 py-1.5 text-xs rounded border border-gray-700 bg-gray-800 text-gray-300 hover:bg-red-900/40 hover:text-red-200 hover:border-red-800"
           title="Report this entry to the registry's moderators"
@@ -410,52 +410,52 @@ defmodule PrismWeb.EntryLive do
 
       <div :if={@loading} class="text-center text-gray-500 py-12">Loading...</div>
 
-      <div :if={!@loading && @component} class="space-y-6">
+      <div :if={!@loading && @entry} class="space-y-6">
         <!-- Metadata -->
         <.card>
           <dl class="grid grid-cols-2 md:grid-cols-4 gap-4">
             <div>
               <dt class="text-xs text-gray-500 uppercase">Name</dt>
               <dd class="text-sm text-white mt-1">
-                {@component["name"] || "-"}
+                {@entry["name"] || "-"}
               </dd>
             </div>
             <div>
               <dt class="text-xs text-gray-500 uppercase">Version</dt>
               <dd class="text-sm text-white mt-1">
-                {@component["version"] || "-"}
+                {@entry["version"] || "-"}
               </dd>
             </div>
             <div>
               <dt class="text-xs text-gray-500 uppercase">Category</dt>
               <dd class="text-sm text-white mt-1">
-                {@component["category"] || "-"}
+                {@entry["category"] || "-"}
               </dd>
             </div>
             <div>
               <dt class="text-xs text-gray-500 uppercase">Language</dt>
               <dd class="text-sm text-white mt-1">
-                {@component["language"] || "-"}
+                {@entry["language"] || "-"}
               </dd>
             </div>
           </dl>
         </.card>
 
         <!-- Description -->
-        <.card :if={@component["description"]}>
+        <.card :if={@entry["description"]}>
           <h3 class="text-sm font-medium text-gray-400 mb-2">Description</h3>
           <p class="text-sm text-gray-300">
-            {@component["description"]}
+            {@entry["description"]}
           </p>
         </.card>
 
         <!-- Functions -->
-        <.card :if={listed(@component) != []}>
-          <.functions functions={listed(@component)} />
+        <.card :if={listed(@entry) != []}>
+          <.functions functions={listed(@entry)} />
         </.card>
 
         <!-- Run -->
-        <.card :if={runnable(@component) != []}>
+        <.card :if={runnable(@entry) != []}>
           <h3 class="text-sm font-medium text-gray-400 mb-3">Run</h3>
           <form id="run-form" phx-submit="execute" class="space-y-3">
             <label class="block text-sm text-gray-300">
@@ -465,7 +465,7 @@ defmodule PrismWeb.EntryLive do
                 class="mt-1 block w-full rounded-lg bg-gray-800 border border-gray-700 px-3 py-2 font-mono text-sm text-white"
               >
                 <option
-                  :for={function <- runnable(@component)}
+                  :for={function <- runnable(@entry)}
                   value={function["name"]}
                   selected={function["name"] == @function}
                 >
@@ -525,13 +525,13 @@ defmodule PrismWeb.EntryLive do
         </.card>
 
         <!-- Dependencies -->
-        <.card :if={@component["dependencies"]}>
+        <.card :if={@entry["dependencies"]}>
           <h3 class="text-sm font-medium text-gray-400 mb-2">Dependencies</h3>
-          <.dependencies nodes={@component["dependencies"]} />
+          <.dependencies nodes={@entry["dependencies"]} />
         </.card>
       </div>
 
-      <div :if={!@loading && !@component}>
+      <div :if={!@loading && !@entry}>
         <.empty_state message="Entry not found" />
       </div>
 

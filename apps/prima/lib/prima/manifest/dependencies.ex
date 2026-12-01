@@ -3,14 +3,14 @@
 
 defmodule Prima.Manifest.Dependencies do
   @moduledoc """
-  The manifest `dependencies.static` block: the components a component
+  The manifest `dependencies.static` block: the entries an entry
   declares it reaches.
 
   Static dependencies are what an activation walks and what a consent's
-  blob carries an edge for, so the component domain writes them to rows
+  blob carries an edge for, so the Compendium writes them to rows
   and the identity domain reads them to name an edge — one parse, read by
   both. Dynamic dispatch is deliberately outside the block: a dynamically
-  reached component holds no authority, so there is nothing to declare.
+  reached reagent holds no authority, so there is nothing to declare.
 
   The manifest is decoded JSON, string-keyed. An entry is a ref string,
   or an object carrying `ref` and optionally `optional` and `reason`. A

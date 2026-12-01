@@ -293,8 +293,7 @@ defmodule Compendium.Scaffold do
 
   # The one spelling of a local reference — never hand-interpolated.
   defp local_ref(kind, name, version),
-    do:
-      Prima.EntryRef.build(kind, Compendium.EntryPath.default_publisher(), name, version)
+    do: Prima.EntryRef.build(kind, Compendium.EntryPath.default_publisher(), name, version)
 
   defp base_path(name, kind, version) do
     Compendium.EntryPath.version_dir(

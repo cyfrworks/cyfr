@@ -288,7 +288,7 @@ defmodule PrismWeb.CommandPaletteLiveComponent do
     ]
   end
 
-  defp context_actions(%{focused_resource: {:component, ref}}) do
+  defp context_actions(%{focused_resource: {:entry, ref}}) do
     [
       %{
         kind: :action,

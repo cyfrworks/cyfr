@@ -606,7 +606,7 @@ defmodule Compendium.Providers.Entry do
          {:ok, annotated} <- Compendium.Provenance.annotate(ctx, result.entries) do
       entries =
         Enum.map(annotated, fn annotation ->
-          annotation.component
+          annotation.entry
           |> Map.put(:provenance, Compendium.Provenance.label(annotation.provenance))
           |> Map.put(:shipped_versions, annotation.shipped_versions)
           |> Map.put(:superseded, annotation.superseded)
@@ -663,9 +663,7 @@ defmodule Compendium.Providers.Entry do
             refused
 
           {:error, reason} ->
-            Logger.error(
-              "[Compendium.Providers.Entry] entry.delete failed: #{inspect(reason)}"
-            )
+            Logger.error("[Compendium.Providers.Entry] entry.delete failed: #{inspect(reason)}")
 
             {:error, "Failed to delete #{reference}"}
         end
@@ -718,9 +716,9 @@ defmodule Compendium.Providers.Entry do
   def handle(%Context{} = ctx, %{"action" => "status", "reference" => reference}) do
     with {:ok, %{version: version} = cref} when is_binary(version) <-
            Prima.EntryRef.parse(reference),
-         {:ok, component} <- Registry.get(ctx, cref.name, cref.version, cref.namespace, cref.kind),
-         {:ok, overlay} <- Compendium.Provenance.status(ctx, component),
-         {:ok, shipped} <- status_shipped_versions(overlay, component, cref) do
+         {:ok, entry} <- Registry.get(ctx, cref.name, cref.version, cref.namespace, cref.kind),
+         {:ok, overlay} <- Compendium.Provenance.status(ctx, entry),
+         {:ok, shipped} <- status_shipped_versions(overlay, entry, cref) do
       drift =
         case overlay.drift do
           :pristine -> %{drift: "pristine"}
@@ -729,7 +727,7 @@ defmodule Compendium.Providers.Entry do
         end
 
       lineage =
-        case Compendium.Provenance.upstream_status(ctx, component) do
+        case Compendium.Provenance.upstream_status(ctx, entry) do
           nil ->
             %{}
 
@@ -784,7 +782,7 @@ defmodule Compendium.Providers.Entry do
       {:ok, overview} ->
         entries =
           Enum.map(overview, fn annotation ->
-            row = annotation.component
+            row = annotation.entry
 
             reference =
               Prima.EntryRef.build(
@@ -822,7 +820,7 @@ defmodule Compendium.Providers.Entry do
     {:ok, %{categories: Compendium.Manifest.known_categories()}}
   end
 
-  # Get blob action - get component WASM binary by digest
+  # Get blob action - get a reagent's WASM binary by digest
   def handle(%Context{} = ctx, %{"action" => "get_blob", "digest" => digest}) do
     case Registry.get_blob(ctx, digest) do
       {:ok, bytes} ->
@@ -1012,9 +1010,9 @@ defmodule Compendium.Providers.Entry do
     do: Prima.Refusal.classify(corrupt)
 
   defp finish_register(ctx, register_id, result) do
-    # Broadcast per-component status
-    Enum.each(result.entries, fn comp ->
-      %{status: status, name: name, version: version} = comp
+    # Broadcast per-entry status
+    Enum.each(result.entries, fn entry ->
+      %{status: status, name: name, version: version} = entry
 
       case status do
         "registered" ->
@@ -1106,9 +1104,9 @@ defmodule Compendium.Providers.Entry do
 
   # A remote row has no seed counterpart to catalog; everything else asks
   # the seed tree, and a listing fault propagates into the status error.
-  defp status_shipped_versions(%{provenance: :remote}, _component, _cref), do: {:ok, []}
+  defp status_shipped_versions(%{provenance: :remote}, _entry, _cref), do: {:ok, []}
 
-  defp status_shipped_versions(_overlay, _component, cref),
+  defp status_shipped_versions(_overlay, _entry, cref),
     do: Compendium.Provenance.shipped_versions(cref.kind, cref.name)
 
   # The entry registry is behind the tree and could not be brought up to
@@ -1139,8 +1137,8 @@ defmodule Compendium.Providers.Entry do
   # ============================================================================
 
   # Enrich a local pull result with auto-pulled dependencies.
-  defp enrich_pull_with_deps(ctx, component, result) do
-    with {:ok, manifest} <- decode_manifest(component.manifest, result.entry_ref) do
+  defp enrich_pull_with_deps(ctx, entry, result) do
+    with {:ok, manifest} <- decode_manifest(entry.manifest, result.entry_ref) do
       case Compendium.DependencyResolver.extract_from_manifest(manifest, result.entry_ref) do
         {:ok, []} -> {:ok, result}
         {:ok, deps} -> {:ok, auto_pull_deps(ctx, deps, result)}
@@ -1228,8 +1226,8 @@ defmodule Compendium.Providers.Entry do
   # any of them requires is required, whichever declared it first.
   defp registered_deps(ctx, entries) do
     entries
-    |> Enum.reduce_while({:ok, []}, fn comp, {:ok, acc} ->
-      case resolve_manifest_for_deps(ctx, comp) do
+    |> Enum.reduce_while({:ok, []}, fn entry, {:ok, acc} ->
+      case resolve_manifest_for_deps(ctx, entry) do
         {:ok, deps} -> {:cont, {:ok, acc ++ deps}}
         :skip -> {:cont, {:ok, acc}}
         {:error, _} = damaged -> {:halt, damaged}
@@ -1260,10 +1258,10 @@ defmodule Compendium.Providers.Entry do
     publisher = Compendium.EntryPath.default_publisher()
 
     case Registry.get(ctx, name, version, publisher, kind) do
-      {:ok, component} ->
+      {:ok, entry} ->
         ref = Prima.EntryRef.build(kind, publisher, name, version)
 
-        with {:ok, manifest} <- decode_manifest(component.manifest, ref) do
+        with {:ok, manifest} <- decode_manifest(entry.manifest, ref) do
           case Compendium.DependencyResolver.extract_from_manifest(manifest, ref) do
             {:ok, []} -> :skip
             {:ok, deps} -> {:ok, deps}
@@ -1284,9 +1282,7 @@ defmodule Compendium.Providers.Entry do
 
     on_progress = fn
       ref, :pulling ->
-        Logger.info(
-          "[Compendium.Providers.Entry] Auto-pulling dependency after register: #{ref}"
-        )
+        Logger.info("[Compendium.Providers.Entry] Auto-pulling dependency after register: #{ref}")
 
         broadcast_register_progress(ctx, register_id, :pulling, "Pulling #{ref}...")
 
@@ -1355,7 +1351,7 @@ defmodule Compendium.Providers.Entry do
     }
   end
 
-  # The registry changed after a state-changing component operation (pull,
+  # The registry changed after a state-changing entry operation (pull,
   # register, delete, new, publish) committed: every console view of it
   # re-reads.
   defp broadcast_entries_changed(ctx) do
@@ -1391,9 +1387,7 @@ defmodule Compendium.Providers.Entry do
         :ok
 
       {:error, reason} ->
-        Logger.warning(
-          "[Compendium.Providers.Entry] progress not published: #{inspect(reason)}"
-        )
+        Logger.warning("[Compendium.Providers.Entry] progress not published: #{inspect(reason)}")
     end
 
     :ok
@@ -1423,7 +1417,7 @@ defmodule Compendium.Providers.Entry do
     "Failed to pull #{reference}"
   end
 
-  # A component ref in the `local` namespace: the server's own shipped
+  # An entry ref in the `local` namespace: the server's own shipped
   # media, never a registry's.
   defp shipped_ref?(reference) do
     case Prima.EntryRef.parse(reference) do
@@ -1527,8 +1521,8 @@ defmodule Compendium.Providers.Entry do
   # Uses entry_ref from the pull result (not the OCI URL) for lookup.
   defp maybe_auto_pull_oci_deps(ctx, result) do
     case Compendium.Entry.resolve_entry(ctx, result.entry_ref) do
-      {:ok, component, _ref} ->
-        enrich_pull_with_deps(ctx, component, result)
+      {:ok, entry, _ref} ->
+        enrich_pull_with_deps(ctx, entry, result)
 
       _ ->
         {:ok, result}
@@ -1595,7 +1589,7 @@ defmodule Compendium.Providers.Entry do
 
   defp read_entry_readme(ctx, reference) do
     case Compendium.Entry.resolve_entry(ctx, reference) do
-      {:ok, _component, ref} ->
+      {:ok, _entry, ref} ->
         path =
           Compendium.EntryPath.file_path(
             ref.kind,
@@ -1625,17 +1619,17 @@ defmodule Compendium.Providers.Entry do
 
     # Build lookup of latest remote version per (name, publisher, kind)
     remote_by_identity =
-      Enum.reduce(remote_entries, %{}, fn comp, acc ->
-        key = entry_identity_key(comp)
-        version = comp[:version]
+      Enum.reduce(remote_entries, %{}, fn entry, acc ->
+        key = entry_identity_key(entry)
+        version = entry[:version]
 
         case Map.get(acc, key) do
           nil ->
-            Map.put(acc, key, {version, comp})
+            Map.put(acc, key, {version, entry})
 
-          {existing_version, _existing_comp} ->
+          {existing_version, _existing_entry} ->
             if Compendium.Semver.gt?(version, existing_version) do
-              Map.put(acc, key, {version, comp})
+              Map.put(acc, key, {version, entry})
             else
               acc
             end
@@ -1644,9 +1638,9 @@ defmodule Compendium.Providers.Entry do
 
     # Collect all remote versions per identity for version discovery
     remote_all_versions =
-      Enum.reduce(remote_entries, %{}, fn comp, acc ->
-        key = entry_identity_key(comp)
-        version = comp[:version]
+      Enum.reduce(remote_entries, %{}, fn entry, acc ->
+        key = entry_identity_key(entry)
+        version = entry[:version]
         Map.update(acc, key, [version], fn vs -> [version | vs] end)
       end)
 
@@ -1655,22 +1649,22 @@ defmodule Compendium.Providers.Entry do
 
     # Annotate local entries with remote version info
     annotated_local =
-      Enum.map(local_entries, fn comp ->
-        key = entry_identity_key(comp)
-        local_version = comp[:version]
+      Enum.map(local_entries, fn entry ->
+        key = entry_identity_key(entry)
+        local_version = entry[:version]
 
         case Map.get(remote_by_identity, key) do
-          {remote_version, _remote_comp} ->
+          {remote_version, _remote_entry} ->
             update_available = Compendium.Semver.gt?(remote_version, local_version)
 
-            comp
+            entry
             |> Map.put(:local_version, local_version)
             |> Map.put(:remote_latest, remote_version)
             |> Map.put(:update_available, update_available)
             |> Map.put(:remote_versions, Map.get(remote_all_versions, key, []))
 
           nil ->
-            comp
+            entry
             |> Map.put(:local_version, local_version)
             |> Map.put(:remote_latest, nil)
             |> Map.put(:update_available, false)
@@ -1682,8 +1676,8 @@ defmodule Compendium.Providers.Entry do
     remote_only =
       remote_by_identity
       |> Enum.reject(fn {key, _} -> MapSet.member?(local_identity_keys, key) end)
-      |> Enum.map(fn {key, {version, comp}} ->
-        comp
+      |> Enum.map(fn {key, {version, entry}} ->
+        entry
         |> Map.put(:local_version, nil)
         |> Map.put(:remote_latest, version)
         |> Map.put(:update_available, false)
@@ -1702,24 +1696,24 @@ defmodule Compendium.Providers.Entry do
      }}
   end
 
-  defp ensure_entry_ref(%{entry_ref: ref} = comp) when is_binary(ref), do: comp
+  defp ensure_entry_ref(%{entry_ref: ref} = entry) when is_binary(ref), do: entry
 
-  defp ensure_entry_ref(%{kind: kind, publisher: publisher, name: name} = comp)
+  defp ensure_entry_ref(%{kind: kind, publisher: publisher, name: name} = entry)
        when is_binary(kind) and is_binary(publisher) and is_binary(name),
        do:
          Map.put(
-           comp,
+           entry,
            :entry_ref,
-           Prima.EntryRef.build(kind, publisher, name, comp[:version])
+           Prima.EntryRef.build(kind, publisher, name, entry[:version])
          )
 
-  defp ensure_entry_ref(comp), do: comp
+  defp ensure_entry_ref(entry), do: entry
 
-  defp entry_identity_key(comp) when is_map(comp),
-    do: {comp[:name], comp[:publisher], comp[:kind]}
+  defp entry_identity_key(entry) when is_map(entry),
+    do: {entry[:name], entry[:publisher], entry[:kind]}
 
   # ============================================================================
-  # Tincture media enrichment (the `component list` answer)
+  # Tincture media enrichment (the `entry list` answer)
   # ============================================================================
 
   # Enrich the listed tincture rows with media files discovered via the
@@ -1741,14 +1735,14 @@ defmodule Compendium.Providers.Entry do
            publisher: publisher,
            name: name,
            version: version
-         } = component
+         } = entry
        ) do
     segments = Compendium.EntryPath.version_dir("t", publisher, name, version)
     discovered = Compendium.Tincture.media(ctx, segments)
-    %{component | manifest: merge_discovered_into_manifest(manifest, discovered)}
+    %{entry | manifest: merge_discovered_into_manifest(manifest, discovered)}
   end
 
-  defp enrich_entry_with_media(_ctx, component), do: component
+  defp enrich_entry_with_media(_ctx, entry), do: entry
 
   defp merge_discovered_into_manifest(manifest, discovered) do
     tincture_block = manifest["tincture"] || %{}
@@ -1844,7 +1838,7 @@ defmodule Compendium.Providers.Entry do
 
   def installed(%Context{}, _subject), do: {:error, :no_athanor}
 
-  defp installed_item(ctx, %{component: row} = annotation) do
+  defp installed_item(ctx, %{entry: row} = annotation) do
     %{
       kind: :installed,
       ref: Prima.EntryRef.build(row.kind, row.publisher, row.name),

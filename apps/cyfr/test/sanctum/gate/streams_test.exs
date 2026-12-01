@@ -10,13 +10,13 @@ defmodule Sanctum.Gate.StreamsTest do
   refuses an operation are refused, each as one decision. A filtering
   stream opens for a frame alone, and a stream that declares a shape opens
   for a frame only when the frame's version reads as a canvas: one
-  registry read through the component-facts port, made after every check
+  registry read through the entry-facts port, made after every check
   of the caller, and any other answer refuses. The table the providers
   declare is the only source, and the gate names no bus.
   """
 
   # Plants providers into the operation table, flips the member's slot
-  # and installs component facts of its own.
+  # and installs entry facts of its own.
   use ExUnit.Case, async: false
 
   import Ecto.Query, only: [from: 2]
@@ -25,13 +25,13 @@ defmodule Sanctum.Gate.StreamsTest do
   alias Sanctum.Consent.Entries
   alias Sanctum.Context
 
-  # The component domain's facts, each registry row read reported to the
+  # The Compendium domain's facts, each registry row read reported to the
   # process that made it.
   defmodule CountedFacts do
     @moduledoc false
     @behaviour Sanctum.Consent.Entries
 
-    # Filling is not what this stand-in is for: the component domain fills.
+    # Filling is not what this stand-in is for: the Compendium domain fills.
     @impl true
     defdelegate fill(athanor, ctx, entry_kind), to: Compendium.ConsentFacts
 
@@ -60,12 +60,12 @@ defmodule Sanctum.Gate.StreamsTest do
     defdelegate tincture_kind(ctx, row), to: Compendium.ConsentFacts
   end
 
-  # The component domain's facts, but for a placement it cannot read.
+  # The Compendium domain's facts, but for a placement it cannot read.
   defmodule PlacementUnavailable do
     @moduledoc false
     @behaviour Sanctum.Consent.Entries
 
-    # Filling is not what this stand-in is for: the component domain fills.
+    # Filling is not what this stand-in is for: the Compendium domain fills.
     @impl true
     defdelegate fill(athanor, ctx, entry_kind), to: Compendium.ConsentFacts
 
@@ -241,7 +241,7 @@ defmodule Sanctum.Gate.StreamsTest do
     now = DateTime.utc_now() |> DateTime.truncate(:microsecond)
 
     {:ok, _} =
-      Arca.ReagentStorage.put_entry(Context.actor(ctx), %{
+      Arca.EntryStorage.put_entry(Context.actor(ctx), %{
         id: "cmp_#{name}_#{System.unique_integer([:positive])}",
         name: name,
         version: "1.0.0",
@@ -272,7 +272,7 @@ defmodule Sanctum.Gate.StreamsTest do
     })
   end
 
-  # Runs `fun` with `facts` as the component-facts port, restoring the
+  # Runs `fun` with `facts` as the entry-facts port, restoring the
   # installed one however `fun` ends.
   defp with_facts(facts, fun) do
     real = Entries.impl!()

@@ -588,7 +588,7 @@ defmodule Compendium.Canvas do
   defp installed(ctx, name) do
     with :ok <- Compendium.ProjectionReconciler.await(ctx, "entries"),
          {:ok, rows} <-
-           Arca.ReagentStorage.list_entries(Context.actor(ctx),
+           Arca.EntryStorage.list_entries(Context.actor(ctx),
              name: name,
              publisher: EntryPath.default_publisher(),
              kind: @kind,
@@ -682,8 +682,8 @@ defmodule Compendium.Canvas do
   # credential was minted for.
   defp release_digest(ctx, name, version) do
     case Compendium.Entry.inspect_entry(ctx, reference(name, version)) do
-      {:ok, %{"release_digest" => "sha256:" <> _ = digest} = component} ->
-        if canvas_manifest?(component["manifest"]),
+      {:ok, %{"release_digest" => "sha256:" <> _ = digest} = entry} ->
+        if canvas_manifest?(entry["manifest"]),
           do: {:ok, digest},
           else: not_a_canvas_version(name, version)
 
@@ -887,7 +887,7 @@ defmodule Compendium.Canvas do
     unit = EntryPath.version_dir(@kind, EntryPath.default_publisher(), name, version)
 
     case Compendium.Registry.register_from_arca(ctx, unit) do
-      {:ok, _component} ->
+      {:ok, _entry} ->
         :ok
 
       {:error, sentence} when is_binary(sentence) ->

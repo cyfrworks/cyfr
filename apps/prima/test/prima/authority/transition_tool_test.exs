@@ -41,7 +41,7 @@ defmodule Prima.Authority.TransitionToolTest do
       assert {:deny, :tool_not_granted} = Transition.step(auth, :call, tool("storage", "write"))
 
       assert {:deny, :tool_not_granted} =
-               Transition.step(auth, :call, tool("component", "search"))
+               Transition.step(auth, :call, tool("entry", "search"))
 
       # Exact membership — no prefix or glob semantics on tool actions.
       assert {:deny, :tool_not_granted} = Transition.step(auth, :call, tool("storage", "rea"))
@@ -109,7 +109,7 @@ defmodule Prima.Authority.TransitionToolTest do
 
       assert Transition.tool_granted?(auth, "storage", "read")
       refute Transition.tool_granted?(auth, "storage", "write")
-      refute Transition.tool_granted?(auth, "component", "search")
+      refute Transition.tool_granted?(auth, "entry", "search")
       # Exact membership — no prefix semantics.
       refute Transition.tool_granted?(auth, "storage", "rea")
 

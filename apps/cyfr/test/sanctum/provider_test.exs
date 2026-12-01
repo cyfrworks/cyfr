@@ -830,7 +830,7 @@ defmodule Sanctum.ProviderTest do
   end
 
   defp ship_plan_entry!(ctx, name, manifest) do
-    {:ok, _component} =
+    {:ok, _entry} =
       Arca.Test.UnitFixtures.ship_and_register!(ctx, "r", "local", name, "1.0.0",
         manifest:
           Map.merge(manifest, %{

@@ -23,10 +23,10 @@ defmodule Arca.TenantIsolationTest do
   end
 
   # ============================================================================
-  # ReagentStorage Isolation
+  # EntryStorage Isolation
   # ============================================================================
 
-  describe "ReagentStorage tenant isolation" do
+  describe "EntryStorage tenant isolation" do
     test "create as A, B cannot see" do
       {ctx_a, ctx_b} = TestContext.two_contexts()
 
@@ -53,11 +53,11 @@ defmodule Arca.TenantIsolationTest do
         updated_at: DateTime.utc_now()
       }
 
-      {:ok, _} = Arca.ReagentStorage.put_entry(Sanctum.Context.actor(ctx_a), attrs)
+      {:ok, _} = Arca.EntryStorage.put_entry(Sanctum.Context.actor(ctx_a), attrs)
 
       # A can see it
-      {:ok, comp} =
-        Arca.ReagentStorage.get_entry(
+      {:ok, entry} =
+        Arca.EntryStorage.get_entry(
           Sanctum.Context.actor(ctx_a),
           "tenant-widget",
           "1.0.0",
@@ -65,11 +65,11 @@ defmodule Arca.TenantIsolationTest do
           "r"
         )
 
-      assert comp.name == "tenant-widget"
+      assert entry.name == "tenant-widget"
 
       # B cannot see it
       {:error, :not_found} =
-        Arca.ReagentStorage.get_entry(
+        Arca.EntryStorage.get_entry(
           Sanctum.Context.actor(ctx_b),
           "tenant-widget",
           "1.0.0",
@@ -78,11 +78,11 @@ defmodule Arca.TenantIsolationTest do
         )
 
       # list_entries for A includes it
-      {:ok, a_list} = Arca.ReagentStorage.list_entries(Sanctum.Context.actor(ctx_a))
+      {:ok, a_list} = Arca.EntryStorage.list_entries(Sanctum.Context.actor(ctx_a))
       assert Enum.any?(a_list, &(&1.name == "tenant-widget"))
 
       # list_entries for B does NOT include it
-      {:ok, b_list} = Arca.ReagentStorage.list_entries(Sanctum.Context.actor(ctx_b))
+      {:ok, b_list} = Arca.EntryStorage.list_entries(Sanctum.Context.actor(ctx_b))
       refute Enum.any?(b_list, &(&1.name == "tenant-widget"))
     end
 
@@ -112,9 +112,9 @@ defmodule Arca.TenantIsolationTest do
         updated_at: DateTime.utc_now()
       }
 
-      {:ok, _} = Arca.ReagentStorage.put_entry(Sanctum.Context.actor(ctx_a), attrs)
+      {:ok, _} = Arca.EntryStorage.put_entry(Sanctum.Context.actor(ctx_a), attrs)
 
-      assert Arca.ReagentStorage.exists?(
+      assert Arca.EntryStorage.exists?(
                Sanctum.Context.actor(ctx_a),
                "exists-widget",
                "1.0.0",
@@ -122,7 +122,7 @@ defmodule Arca.TenantIsolationTest do
                "r"
              )
 
-      refute Arca.ReagentStorage.exists?(
+      refute Arca.EntryStorage.exists?(
                Sanctum.Context.actor(ctx_b),
                "exists-widget",
                "1.0.0",
@@ -157,10 +157,10 @@ defmodule Arca.TenantIsolationTest do
         updated_at: DateTime.utc_now()
       }
 
-      {:ok, _} = Arca.ReagentStorage.put_entry(Sanctum.Context.actor(ctx_a), attrs)
+      {:ok, _} = Arca.EntryStorage.put_entry(Sanctum.Context.actor(ctx_a), attrs)
 
       # B tries to delete — should not affect A's entry
-      Arca.ReagentStorage.delete_entry(
+      Arca.EntryStorage.delete_entry(
         Sanctum.Context.actor(ctx_b),
         "delete-widget",
         "1.0.0",
@@ -169,7 +169,7 @@ defmodule Arca.TenantIsolationTest do
       )
 
       # A can still see it
-      assert Arca.ReagentStorage.exists?(
+      assert Arca.EntryStorage.exists?(
                Sanctum.Context.actor(ctx_a),
                "delete-widget",
                "1.0.0",
@@ -360,10 +360,10 @@ defmodule Arca.TenantIsolationTest do
   end
 
   # ============================================================================
-  # Component ID Collision (1a)
+  # Entry ID Collision (1a)
   # ============================================================================
 
-  describe "Component ID includes tenant fields" do
+  describe "Entry ID includes tenant fields" do
     test "two tenants registering the same entry get different IDs" do
       {ctx_a, ctx_b} = TestContext.two_contexts()
       now = DateTime.utc_now()
@@ -418,11 +418,11 @@ defmodule Arca.TenantIsolationTest do
       assert attrs_a.id != attrs_b.id
 
       # Both rows survive in the database
-      {:ok, _} = Arca.ReagentStorage.put_entry(Sanctum.Context.actor(ctx_a), attrs_a)
-      {:ok, _} = Arca.ReagentStorage.put_entry(Sanctum.Context.actor(ctx_b), attrs_b)
+      {:ok, _} = Arca.EntryStorage.put_entry(Sanctum.Context.actor(ctx_a), attrs_a)
+      {:ok, _} = Arca.EntryStorage.put_entry(Sanctum.Context.actor(ctx_b), attrs_b)
 
-      {:ok, comp_a} =
-        Arca.ReagentStorage.get_entry(
+      {:ok, entry_a} =
+        Arca.EntryStorage.get_entry(
           Sanctum.Context.actor(ctx_a),
           "shared-tool",
           "1.0.0",
@@ -430,8 +430,8 @@ defmodule Arca.TenantIsolationTest do
           "r"
         )
 
-      {:ok, comp_b} =
-        Arca.ReagentStorage.get_entry(
+      {:ok, entry_b} =
+        Arca.EntryStorage.get_entry(
           Sanctum.Context.actor(ctx_b),
           "shared-tool",
           "1.0.0",
@@ -439,9 +439,9 @@ defmodule Arca.TenantIsolationTest do
           "r"
         )
 
-      assert comp_a.description == "Same entry, tenant A"
-      assert comp_b.description == "Same entry, tenant B"
-      assert comp_a.id != comp_b.id
+      assert entry_a.description == "Same entry, tenant A"
+      assert entry_b.description == "Same entry, tenant B"
+      assert entry_a.id != entry_b.id
     end
   end
 

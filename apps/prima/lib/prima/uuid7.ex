@@ -144,7 +144,7 @@ defmodule Prima.UUID7 do
   @doc """
   Generate an execution ID (`exec_<uuid7>`).
 
-  An execution ID is generated for each component execution.
+  An execution ID is generated for each reagent execution.
   """
   @spec execution_id() :: String.t()
   def execution_id, do: generate_id("exec")

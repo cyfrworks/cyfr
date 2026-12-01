@@ -126,7 +126,7 @@ func snapshotWhole(t *testing.T, s *updateScenario) {
 	for name, content := range map[string]string{
 		"database":                       sqliteDatabase,
 		"database-wal":                   "sqlite-wal",
-		"storage/components/acme/c.wasm": "component-bytes",
+		"storage/compendium/acme/c.wasm": "reagent-bytes",
 		"storage/blobs/x":                "blob",
 	} {
 		info, statErr := os.Lstat(filepath.Join(dir, name))
@@ -134,8 +134,8 @@ func snapshotWhole(t *testing.T, s *updateScenario) {
 			t.Errorf("%s holds %q (error %v), mode %v, want %q at 0600", name, data, err, info, content)
 		}
 	}
-	if link, err := os.Readlink(filepath.Join(dir, "storage", "current")); err != nil || link != "components/acme" {
-		t.Errorf("storage/current is %q (error %v), want the link to components/acme", link, err)
+	if link, err := os.Readlink(filepath.Join(dir, "storage", "current")); err != nil || link != "compendium/acme" {
+		t.Errorf("storage/current is %q (error %v), want the link to compendium/acme", link, err)
 	}
 	for _, name := range []string{"storage/cyfr.db", "storage/cyfr.db-wal", "storage/cyfr.db-shm"} {
 		if _, err := os.Lstat(filepath.Join(dir, name)); !errors.Is(err, fs.ErrNotExist) {
@@ -175,11 +175,11 @@ func TestTheRealStackReadChangesNothingUnderData(t *testing.T) {
 	t.Cleanup(func() { sh("", "rm -rf /d/* /d/.[!.]*") })
 	megabytes := 400
 	sh("", fmt.Sprintf(`set -e
-mkdir -p /d/components/acme /d/blobs
+mkdir -p /d/compendium/acme /d/blobs
 i=0; while [ $i -lt %d ]; do head -c 1048576 /dev/urandom > /d/blobs/b$i; i=$((i+1)); done
 printf 'SQLite format 3\000 db' > /d/cyfr.db; printf wal > /d/active-wal; ln -s active-wal /d/cyfr.db-wal; printf shm > /d/cyfr.db-shm
 printf dash > /d/-dash; printf space > '/d/with space'
-printf wasm > /d/components/acme/c.wasm; ln -s components/acme /d/current
+printf wasm > /d/compendium/acme/c.wasm; ln -s compendium/acme /d/current
 chown -R 999:999 /d; chmod -R go-rwx /d; chmod 700 /d`, megabytes))
 	list := "find /d -printf '%p %U %G %m %A@ %T@ %C@\\n' | sort"
 	before := sh(":ro", list)
@@ -230,7 +230,7 @@ chown -R 999:999 /d; chmod -R go-rwx /d; chmod 700 /d`, megabytes))
 	if files != megabytes || bytesRead != int64(megabytes)<<20 {
 		t.Errorf("the snapshot holds %d blobs of %d bytes, want %d of 1 MiB", files, bytesRead, megabytes)
 	}
-	if link, err := os.Readlink(filepath.Join(snapshot, "storage", "current")); err != nil || link != "components/acme" {
+	if link, err := os.Readlink(filepath.Join(snapshot, "storage", "current")); err != nil || link != "compendium/acme" {
 		t.Errorf("storage/current is %q (%v)", link, err)
 	}
 	for name, want := range map[string]string{"database-wal": "wal", "storage/active-wal": "wal", "storage/-dash": "dash", "storage/with space": "space"} {
@@ -280,8 +280,8 @@ func snapshotIs(t *testing.T, s *updateScenario, want map[string]string) {
 // extra entries besides.
 func mainStorage(extra map[string]string) map[string]string {
 	want := map[string]string{
-		"storage": "", "storage/blobs": "", "storage/blobs/x": "blob", "storage/components": "",
-		"storage/components/acme": "", "storage/components/acme/c.wasm": "component-bytes", "storage/current": "-> components/acme",
+		"storage": "", "storage/blobs": "", "storage/blobs/x": "blob", "storage/compendium": "",
+		"storage/compendium/acme": "", "storage/compendium/acme/c.wasm": "reagent-bytes", "storage/current": "-> compendium/acme",
 	}
 	maps.Copy(want, extra)
 	return want

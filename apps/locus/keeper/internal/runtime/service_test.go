@@ -52,7 +52,7 @@ func (r *serviceRig) running(a runtimetest.Attempt) *Handle {
 // one, is malformed and starts nothing: the host sees no request.
 func TestAStartForAnotherServiceOrBootIsMalformedAndReachesNothing(t *testing.T) {
 	r := startService(t)
-	echo := component(t, "echo.wasm")
+	echo := reagent(t, "echo.wasm")
 	for _, a := range []runtimetest.Attempt{
 		r.attempt(echo, func(o *runtimetest.AttemptOptions) { o.Service = "wrk_other" }),
 		r.attempt(echo, func(o *runtimetest.AttemptOptions) { o.Boot = "boot_other" }),
@@ -74,7 +74,7 @@ func TestAStartForAnotherServiceOrBootIsMalformedAndReachesNothing(t *testing.T)
 // already runs, is malformed.
 func TestAStartWhoseInputOrKeysAreNotItsOwnOrWhoseExecutionRunsIsMalformed(t *testing.T) {
 	r := startService(t)
-	echo := component(t, "echo.wasm")
+	echo := reagent(t, "echo.wasm")
 	a := r.attempt(echo)
 	other := r.attempt(echo)
 	stranger := runtimetest.NewServiceKey(t, testService)
@@ -116,7 +116,7 @@ func TestAStartWhoseWriteReachedNothingIsSentToAnother(t *testing.T) {
 			r := startService(t)
 			first := r.fresh()
 			r.keeper.set(func(k *poolKeeper) { k.refuseWrite, k.refuseWrites = refusal, 1 })
-			a := r.attempt(component(t, "echo.wasm"))
+			a := r.attempt(reagent(t, "echo.wasm"))
 			r.started(a)
 			holder := r.runnerOf(a.Assignment.ExecutionID)
 			if holder == first {
@@ -135,7 +135,7 @@ func TestAStartWhoseWriteMayHaveArrivedIsNotSentAgain(t *testing.T) {
 	r := startService(t)
 	r.fresh()
 	r.keeper.set(func(k *poolKeeper) { k.refuseWrite, k.refuseWrites = errors.New("the connection broke mid-write"), 1 })
-	a := r.attempt(component(t, "echo.wasm"))
+	a := r.attempt(reagent(t, "echo.wasm"))
 	if status, answer := r.start(a); status != 503 || answer != unavailableAnswer {
 		t.Fatalf("the start was answered %d %s", status, answer)
 	}
@@ -153,7 +153,7 @@ func TestAStartWhoseHandleDiedHoldingItIsNotSentAgainAndTheServiceLives(t *testi
 	r := startService(t)
 	r.fresh()
 	r.keeper.set(func(k *poolKeeper) { k.panicRun = true })
-	a := r.attempt(component(t, "echo.wasm"))
+	a := r.attempt(reagent(t, "echo.wasm"))
 	if status, answer := r.start(a); status != 503 || answer != unavailableAnswer {
 		t.Fatalf("the start was answered %d %s", status, answer)
 	}
@@ -164,7 +164,7 @@ func TestAStartWhoseHandleDiedHoldingItIsNotSentAgainAndTheServiceLives(t *testi
 		t.Fatalf("the runners asked to run it: %v", asked)
 	}
 	r.keeper.set(func(k *poolKeeper) { k.panicRun = false })
-	r.started(r.attempt(component(t, "echo.wasm")))
+	r.started(r.attempt(reagent(t, "echo.wasm")))
 }
 
 // runAsks are the runners the keeper was asked to make run, in order.
@@ -188,7 +188,7 @@ func TestAStartWhoseKeeperLeavesBothAssignsUnansweredIsUnavailable(t *testing.T)
 	r := startService(t)
 	r.fresh()
 	r.keeper.set(func(k *poolKeeper) { k.holdRuns = true })
-	a := r.attempt(component(t, "echo.wasm"))
+	a := r.attempt(reagent(t, "echo.wasm"))
 	if status, answer := r.start(a); status != 503 || answer != unavailableAnswer {
 		t.Fatalf("the start was answered %d %s", status, answer)
 	}
@@ -212,7 +212,7 @@ func TestAStartWhoseKeeperLeavesBothAssignsUnansweredIsUnavailable(t *testing.T)
 		return strings.Contains(released, asked[0]) && strings.Contains(released, asked[1])
 	})
 	r.keeper.set(func(k *poolKeeper) { k.holdRuns = false })
-	next := r.attempt(component(t, "echo.wasm"))
+	next := r.attempt(reagent(t, "echo.wasm"))
 	holder := r.running(next)
 	if slices.Contains(asked, holder.ID()) {
 		t.Fatal("the next start went to a runner of the first")
@@ -224,7 +224,7 @@ func TestAStartWhoseKeeperLeavesBothAssignsUnansweredIsUnavailable(t *testing.T)
 // each refuse it unwritten, and it is unavailable, given to none.
 func TestAStartIsSentOnceMoreAndNoFurther(t *testing.T) {
 	r := startService(t)
-	echo := component(t, "echo.wasm")
+	echo := reagent(t, "echo.wasm")
 	first := r.attempt(echo)
 	h := r.running(first)
 	r.frame(h, runnerwire.Complete{ExecutionID: first.Assignment.ExecutionID, Clean: true})
@@ -253,7 +253,7 @@ func (r *serviceRig) waitingForRoom(second runtimetest.Attempt) (answered chan [
 	r.t.Helper()
 	r.fresh()
 	r.keeper.set(func(k *poolKeeper) { k.holdPlaces = true })
-	r.started(r.attempt(component(r.t, "echo.wasm")))
+	r.started(r.attempt(reagent(r.t, "echo.wasm")))
 	answered = make(chan [2]string, 1)
 	go func() {
 		status, answer := r.start(second)
@@ -270,7 +270,7 @@ func itoa(n int) string { return strconv.Itoa(n) }
 // past 5 s, and the service answers its status and kills meanwhile.
 func TestAStartWaitingForRoomIsServedOnceItsRunnerIsPlacedAndTheServiceAnswersMeanwhile(t *testing.T) {
 	r := startService(t)
-	second := r.attempt(component(t, "echo.wasm"))
+	second := r.attempt(reagent(t, "echo.wasm"))
 	answered, place := r.waitingForRoom(second)
 	if got := r.attempts(); len(got) != 1 {
 		t.Fatalf("while a start waits the service holds %v", got)
@@ -297,7 +297,7 @@ func TestAStartWaitingForRoomIsServedOnceItsRunnerIsPlacedAndTheServiceAnswersMe
 // room.
 func TestAStartTheKeeperFindsNoRoomForIsRefusedNoMemoryWithWhatHoldsIt(t *testing.T) {
 	r := startService(t)
-	second := r.attempt(component(t, "echo.wasm"))
+	second := r.attempt(reagent(t, "echo.wasm"))
 	answered, place := r.waitingForRoom(second)
 	select {
 	case a := <-answered:
@@ -320,7 +320,7 @@ func TestAStartTheKeeperFindsNoRoomForIsRefusedNoMemoryWithWhatHoldsIt(t *testin
 		t.Fatal("the refused start's work was given")
 	}
 	r.placeAll()
-	r.started(r.attempt(component(t, "echo.wasm")))
+	r.started(r.attempt(reagent(t, "echo.wasm")))
 }
 
 // placeAll ends the holding of places, answering each place held.
@@ -336,7 +336,7 @@ func (r *serviceRig) placeAll() {
 // sentence, its work given to no runner.
 func TestAKillOfAStartWaitingForRoomGivesItsPlaceUpAndItIsUnavailable(t *testing.T) {
 	r := startService(t)
-	second := r.attempt(component(t, "echo.wasm"))
+	second := r.attempt(reagent(t, "echo.wasm"))
 	answered, place := r.waitingForRoom(second)
 	if status, answer := r.kill(second.Assignment.ExecutionID); status != 200 || answer != okAnswer {
 		t.Fatalf("the kill was answered %d %s", status, answer)
@@ -356,7 +356,7 @@ func TestAKillOfAStartWaitingForRoomGivesItsPlaceUpAndItIsUnavailable(t *testing
 // not_found, and of what a runner of this boot held, ok again.
 func TestAKillReachesTheRunnerHoldingAChildAloneAndFindsNothingNoRunnerHolds(t *testing.T) {
 	r := startService(t)
-	echo := component(t, "echo.wasm")
+	echo := reagent(t, "echo.wasm")
 	a := r.attempt(echo, func(o *runtimetest.AttemptOptions) { o.AthanorID = "ath_a" })
 	b := r.attempt(echo, func(o *runtimetest.AttemptOptions) { o.AthanorID = "ath_b" })
 	ha, hb := r.running(a), r.running(b)
@@ -411,7 +411,7 @@ func (r *serviceRig) readBy(h *Handle) []string {
 // execution never here not_found.
 func TestAKillOfARootEndsItsRunnerWithTheGraceItsEndIsReportedOnceAndItIsOkAgain(t *testing.T) {
 	r := startService(t)
-	a := r.attempt(component(t, "echo.wasm"))
+	a := r.attempt(reagent(t, "echo.wasm"))
 	h := r.running(a)
 	if status, answer := r.kill(a.Assignment.ExecutionID); status != 200 || answer != okAnswer {
 		t.Fatalf("the kill was answered %d %s", status, answer)
@@ -445,7 +445,7 @@ func sorted(s []string) []string {
 // under the offered execution.
 func TestAKillOfferedBeforeARunnerWasAssignedLeavesItsUncleanCompletionReported(t *testing.T) {
 	r := startService(t)
-	echo := component(t, "echo.wasm")
+	echo := reagent(t, "echo.wasm")
 	first := r.running(r.attempt(echo, func(o *runtimetest.AttemptOptions) { o.AthanorID = "ath_first" }))
 	if status, answer := r.kill("exec_x"); status != 200 || answer != notFoundAnswer {
 		t.Fatalf("the kill was answered %d %s", status, answer)
@@ -468,7 +468,7 @@ func TestAKillOfferedBeforeARunnerWasAssignedLeavesItsUncleanCompletionReported(
 // open at CYFR as a cancel does.
 func TestAnUncleanCompletionIsReportedThoughNoChildWasCancelled(t *testing.T) {
 	r := startService(t)
-	a := r.attempt(component(t, "echo.wasm"))
+	a := r.attempt(reagent(t, "echo.wasm"))
 	h := r.running(a)
 	r.frame(h, runnerwire.Child{ExecutionID: "exec_child", Attempt: "att_child"},
 		runnerwire.Complete{ExecutionID: a.Assignment.ExecutionID, Clean: false})
@@ -498,7 +498,7 @@ func TestARunnerThatEndsWithoutAnExitIsReportedHoldingWhatItHeld(t *testing.T) {
 	} {
 		t.Run(c.why, func(t *testing.T) {
 			r := startService(t)
-			a := r.attempt(component(t, "echo.wasm"))
+			a := r.attempt(reagent(t, "echo.wasm"))
 			h := r.running(a)
 			r.frame(h, runnerwire.Child{ExecutionID: "exec_child", Attempt: "att_child"})
 			r.waitUntil("the child held", func() bool { return slices.Contains(r.attempts(), "att_child") })
@@ -521,7 +521,7 @@ func TestARunnerTheKeeperRefusedAfterItsStartIsReportedWithItsRefusalsCode(t *te
 	for code, want := range map[string]any{"capacity": "capacity", "uid_busy": nil} {
 		t.Run(code, func(t *testing.T) {
 			r := startService(t)
-			a := r.attempt(component(t, "echo.wasm"))
+			a := r.attempt(reagent(t, "echo.wasm"))
 			h := r.running(a)
 			r.spawnOf(h).inject(keeperclient.Event{Kind: keeperclient.EventRefused, Code: code})
 			report := r.report()
@@ -541,7 +541,7 @@ func TestAStartFindingEveryUidHeldByRunnersAtWorkIsNeverAcceptedForARunnerWithNo
 	r := startService(t, func(o *ServiceOptions) {
 		o.Keeper.(*poolKeeper).set(func(k *poolKeeper) { k.uids = 2 })
 	})
-	echo := component(t, "echo.wasm")
+	echo := reagent(t, "echo.wasm")
 	r.running(r.attempt(echo))
 	r.running(r.attempt(echo))
 	gate := make(chan struct{})
@@ -567,7 +567,7 @@ func TestAStartFindingEveryUidHeldByRunnersAtWorkIsNeverAcceptedForARunnerWithNo
 // the root, and the runner is never handed out again.
 func TestAnExitIsReportedUnderTheAssignedRunnerNamingWhatTheServiceHeld(t *testing.T) {
 	r := startService(t)
-	a := r.attempt(component(t, "echo.wasm"))
+	a := r.attempt(reagent(t, "echo.wasm"))
 	h := r.running(a)
 	r.frame(h, runnerwire.Child{ExecutionID: "exec_child", Attempt: "att_child"},
 		runnerwire.Child{ExecutionID: "exec_other", Attempt: "att_other"})
@@ -581,7 +581,7 @@ func TestAnExitIsReportedUnderTheAssignedRunnerNamingWhatTheServiceHeld(t *testi
 	equal(t, "the report's attempts", attemptsOf(report), []string{a.Assignment.Attempt, "att_child", "att_other", "att_unheld"})
 
 	r2 := startService(t)
-	b := r2.attempt(component(t, "echo.wasm"))
+	b := r2.attempt(reagent(t, "echo.wasm"))
 	hb := r2.running(b)
 	r2.frame(hb, runnerwire.Exit{Runner: hb.ID(), Open: []string{}})
 	equal(t, "the report's attempts", attemptsOf(r2.report()), []string{b.Assignment.Attempt})
@@ -594,7 +594,7 @@ func TestAnExitIsReportedUnderTheAssignedRunnerNamingWhatTheServiceHeld(t *testi
 // the root first, within the body's bound.
 func TestARunnerStartingAChildPastTheBoundIsEndedAndItsReportNamesWhatWasHeld(t *testing.T) {
 	r := startService(t)
-	a := r.attempt(component(t, "echo.wasm"))
+	a := r.attempt(reagent(t, "echo.wasm"))
 	h := r.running(a)
 	max := workerwire.MaxReportAttempts
 	var held []string
@@ -644,7 +644,7 @@ func longID(kind string, i int) string { return fmt.Sprintf("%s_%0*d", kind, 200
 // nothing, and it names the root first and every child the service held.
 func TestAnEndReportAtItsBoundWithEveryAttemptAtItsLongestFitsAndIsAccepted(t *testing.T) {
 	r := startService(t)
-	a := r.attempt(component(t, "echo.wasm"))
+	a := r.attempt(reagent(t, "echo.wasm"))
 	h := r.running(a)
 	max := workerwire.MaxReportAttempts
 	held := worstIDs(max - 1)
@@ -695,7 +695,7 @@ func worstIDs(n int) []string {
 // counted in the log.
 func TestAnExitsUnheldIdsFollowTheHeldOnesUpToTheBound(t *testing.T) {
 	r := startService(t)
-	a := r.attempt(component(t, "echo.wasm"))
+	a := r.attempt(reagent(t, "echo.wasm"))
 	h := r.running(a)
 	var frames []runnerwire.Message
 	var held []string
@@ -735,7 +735,7 @@ func TestAwaitingTheReportsAnswersOnceEveryReportInFlightIsAnswered(t *testing.T
 	r.host.Script("runner_exited", func(map[string]any, runtimetest.Call) runtimetest.Answer {
 		return runtimetest.Hold(release, runtimetest.Ok(true))
 	})
-	a := r.attempt(component(t, "echo.wasm"))
+	a := r.attempt(reagent(t, "echo.wasm"))
 	h := r.running(a)
 	r.frame(h, runnerwire.Exit{Runner: h.ID(), Open: []string{a.Assignment.Attempt}})
 	r.waitUntil("the report posted", func() bool { return len(r.reports()) == 1 })
@@ -756,7 +756,7 @@ func TestAReportEndsWithItsService(t *testing.T) {
 	r.host.Script("runner_exited", func(map[string]any, runtimetest.Call) runtimetest.Answer {
 		return runtimetest.Hold(make(chan struct{}), runtimetest.Ok(true))
 	})
-	a := r.attempt(component(t, "echo.wasm"))
+	a := r.attempt(reagent(t, "echo.wasm"))
 	h := r.running(a)
 	r.frame(h, runnerwire.Exit{Runner: h.ID(), Open: []string{a.Assignment.Attempt}})
 	r.waitUntil("the report posted", func() bool { return len(r.reports()) == 1 })
@@ -777,7 +777,7 @@ func TestAReportEndsWithItsService(t *testing.T) {
 // ends it, and nothing of the old subtree is reported.
 func TestARunnerHandedOutAgainHoldsTheNewSubtreeAlone(t *testing.T) {
 	r := startService(t)
-	echo := component(t, "echo.wasm")
+	echo := reagent(t, "echo.wasm")
 	first := r.attempt(echo)
 	h := r.running(first)
 	r.frame(h, runnerwire.Child{ExecutionID: "exec_first_child", Attempt: "att_first_child"},

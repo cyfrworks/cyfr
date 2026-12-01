@@ -372,7 +372,7 @@ defmodule Prima.Refusal do
   def http_status(class), do: Map.fetch!(@http_statuses, class)
 
   @doc """
-  The refusal of what a tincture does not declare: a component, an
+  The refusal of what a tincture does not declare: a reagent, an
   action, a stream, or, as a sentence, why it declares nothing it can
   reach. A frame's call is held to its declaration with it, and so is a
   page's call in Aqua's browser (`Aqua.PageCalls`).
@@ -495,7 +495,7 @@ defmodule Prima.Refusal do
   defp row({:not_found, resource, id}) when is_binary(resource) and is_binary(id),
     do: {:not_found, "#{resource} not found: #{id}"}
 
-  defp row({:not_found, {:component, ref}}) when is_binary(ref),
+  defp row({:not_found, {:entry, ref}}) when is_binary(ref),
     do: {:not_found, "Entry not found: #{ref}"}
 
   # The registry row names bytes the store no longer holds.
@@ -649,7 +649,7 @@ defmodule Prima.Refusal do
   defp row({:corrupt, {:execution, _id}}),
     do: {:corrupt, "The stored execution record is damaged."}
 
-  # A run's component graph whose stored rows do not hash, so the consent
+  # A run's entry graph whose stored rows do not hash, so the consent
   # cannot be judged against it. The ref rides in the reason; the sentence
   # names the damaged thing, never a grant to make.
   defp row({:corrupt, {:component_graph, _ref}}),
@@ -685,7 +685,7 @@ defmodule Prima.Refusal do
   defp row(:slot_not_held),
     do: {:not_owner, "This server does not hold its slot in the cluster — retry shortly"}
 
-  # The component index has not caught up with the tree it projects: an
+  # The entry index has not caught up with the tree it projects: an
   # answer from it would be stale, so none is given.
   defp row(:projection_unavailable),
     do: {:unavailable, "The entry index is catching up with its files — retry shortly"}
@@ -751,7 +751,7 @@ defmodule Prima.Refusal do
        "A page in Aqua's browser cannot make or change a schedule; Aqua or one of its members does, in its own turn"}
 
   # A wait (`aqua.wait`) is a turn's own call, as a program's wait is: a
-  # component's, a page's or a call of no running turn of the person's
+  # reagent's, a page's or a call of no running turn of the person's
   # waits for nothing (`Compendium.Providers.Aqua`).
   defp row(:wait_not_a_turn),
     do:
@@ -759,7 +759,7 @@ defmodule Prima.Refusal do
        "Only Aqua or one of its members waits, in a turn of its own; a reagent or a page cannot"}
 
   # A scroll or a file a chain proposes for the person's packs is a
-  # turn's own call: a component's, a page's or a call of no open turn of
+  # turn's own call: a reagent's, a page's or a call of no open turn of
   # the person's proposes nothing (`Compendium.Providers.Aqua`).
   defp row(:propose_not_a_turn),
     do:
@@ -1056,7 +1056,7 @@ defmodule Prima.Refusal do
   defp row(:missing_unit), do: {:not_found, "This unit was removed while it was being written"}
 
   # A plain write inside a unit no committed row names: nothing lands
-  # inside a unit before the unit exists, and a component exists by its
+  # inside a unit before the unit exists, and an entry exists by its
   # own verbs.
   defp row(:no_unit),
     do:
@@ -1114,7 +1114,7 @@ defmodule Prima.Refusal do
   # reason keeps and the sentence never names.
   defp row(reason) when is_map_key(@credential, reason), do: Map.fetch!(@credential, reason)
 
-  # A run that can read its credential runs no component, itself included,
+  # A run that can read its credential runs no reagent, itself included,
   # and calls no tool (`Prima.Authority.credential_holder?/2`); a guest
   # error of the same name reads as it.
   defp row(:credential_holder),
@@ -1126,7 +1126,7 @@ defmodule Prima.Refusal do
   defp row({:provider_mismatch, _provider}), do: Map.fetch!(@credential, :provider_mismatch)
   defp row({:connection_cap, _reset_at}), do: Map.fetch!(@credential, :connection_cap)
 
-  # A component's stored bytes that do not hash to the digest its registry
+  # An entry's stored bytes that do not hash to the digest its registry
   # row records: never run, and only registering it again repairs it.
   defp row({:corrupt, {:artifact, digest}}) when is_binary(digest),
     do: {:corrupt, "The entry's bytes do not match their recorded digest; register it again."}
@@ -1137,7 +1137,7 @@ defmodule Prima.Refusal do
   # line's. The digest is the one `Prima.Digest.sha256/1` computed of its
   # bytes, so nothing of the reagent is in the sentence.
   defp row({:reagent_feature_refused, digest}) when is_binary(digest) do
-    if component_digest?(digest),
+    if sha256_digest?(digest),
       do:
         {:invalid_argument,
          "The reagent #{digest} uses a WebAssembly feature this runtime does not admit: " <>
@@ -1145,7 +1145,7 @@ defmodule Prima.Refusal do
            "handling, threads, 64-bit memories or compact imports."}
   end
 
-  # A component larger than a runner can fetch (`Prima.Wasm`), refused
+  # A reagent larger than a runner can fetch (`Prima.Wasm`), refused
   # where it is published, registered or built.
   defp row({:too_large, size, max}) when is_integer(size) and is_integer(max),
     do:
@@ -1157,9 +1157,9 @@ defmodule Prima.Refusal do
   # or built (`Prima.Wasm`), refused in that module's own sentence.
   defp row({:core_module, sentence}) when is_binary(sentence), do: {:invalid_argument, sentence}
 
-  # A component the validator refuses with every feature it knows on.
+  # A reagent the validator refuses with every feature it knows on.
   defp row({:component_invalid, digest}) when is_binary(digest) do
-    if component_digest?(digest),
+    if sha256_digest?(digest),
       do: {:invalid_argument, "The reagent #{digest} is not valid WebAssembly."}
   end
 
@@ -1172,22 +1172,22 @@ defmodule Prima.Refusal do
     {:invalid_argument, "The reagent's WIT folder does not describe its component: #{detail}."}
   end
 
-  # A WIT folder, or a component's WIT, the validator does not read
+  # A WIT folder, or a reagent's WIT, the validator does not read
   # (`Prima.ReagentFeatures.wit/1`).
   defp row(:wit_invalid),
     do: {:invalid_argument, "The reagent's WIT could not be read; check its wit/ folder."}
 
-  # A component whose imports' or exports' names do not read whole
+  # A reagent whose imports' or exports' names do not read whole
   # (`Prima.Wasm.validate/1`'s complete), refused where it is registered.
   defp row({:component_unreadable, digest}) when is_binary(digest) do
-    if component_digest?(digest),
+    if sha256_digest?(digest),
       do:
         {:invalid_argument,
          "The reagent #{digest} names its imports or exports in a form that cannot be read."}
   end
 
   # The validator could not answer (not installed, not started, killed at
-  # its deadline): the component is refused unchecked.
+  # its deadline): the reagent is refused unchecked.
   defp row(:component_validator_unavailable),
     do:
       {:unavailable, "The reagent could not be checked, so it was not admitted; try again later."}
@@ -1196,7 +1196,7 @@ defmodule Prima.Refusal do
        when cause in [:signer_mismatch, :pinned_signer_unverified],
        do: {:forbidden, "The entry's signer is not the one this run pins."}
 
-  # A component whose signature or attestation does not verify.
+  # An entry whose signature or attestation does not verify.
   defp row({:attestation_failed, _what}),
     do: {:forbidden, "The entry's signature could not be verified; signed pulls are required."}
 
@@ -2065,7 +2065,7 @@ defmodule Prima.Refusal do
   defp signal_class(:consent_conflict), do: :conflict
   defp signal_class(:confirmation_required), do: :confirmation_required
 
-  defp component_digest?(digest), do: Regex.match?(~r/\Asha256:[0-9a-f]{64}\z/, digest)
+  defp sha256_digest?(digest), do: Regex.match?(~r/\Asha256:[0-9a-f]{64}\z/, digest)
 
   defp harness(member, :not_admitted),
     do: {:forbidden, "#{member} may not start for this work any more."}

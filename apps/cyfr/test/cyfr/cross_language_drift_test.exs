@@ -396,8 +396,8 @@ defmodule Cyfr.CrossLanguageDriftTest do
   # its text, so a reader that builds the name at runtime (from parts, or by
   # listing tests/fixtures) is out of its reach, as is one outside a test
   # path. A Rust source is a test path, since its tests sit in the file they
-  # test (a component's `src/`); its rows name the component's version
-  # directory, so a new version of a component that reads a vector is a new
+  # test (a reagent's `src/`); its rows name the reagent's version
+  # directory, so a new version of a reagent that reads a vector is a new
   # row, which the scan asks for.
   @vector_readers %{
     "access.json" => [

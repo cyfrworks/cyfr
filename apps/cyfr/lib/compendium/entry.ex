@@ -39,7 +39,7 @@ defmodule Compendium.Entry do
   @spec inspect_entry(Context.t(), String.t()) :: {:ok, map()} | {:error, term()}
   def inspect_entry(%Context{} = ctx, reference) when is_binary(reference) do
     case resolve_entry(ctx, reference) do
-      {:ok, component, ref} ->
+      {:ok, entry, ref} ->
         canonical = canonical_ref(ref)
 
         # ONE key type on the way out. The registry row arrives atom-keyed
@@ -47,7 +47,7 @@ defmodule Compendium.Entry do
         # string-keyed first: every reader of the answer reads one key
         # shape (`["signature_verified"]` among them).
         result =
-          component
+          entry
           |> Map.new(fn {k, v} -> {to_string(k), v} end)
           |> Map.put("entry_ref", canonical)
           |> Map.put("kind", ref.kind)
@@ -62,7 +62,7 @@ defmodule Compendium.Entry do
 
         if ref.kind == Prima.AgentRef.type(),
           do: {:ok, result},
-          else: maybe_enrich_with_dependencies(ctx, component, result)
+          else: maybe_enrich_with_dependencies(ctx, entry, result)
 
       {:error, reason} ->
         {:error, reason}
@@ -92,26 +92,26 @@ defmodule Compendium.Entry do
   @spec setup_plan(Context.t(), String.t()) :: {:ok, map()} | {:error, term()}
   def setup_plan(%Context{} = ctx, reference) when is_binary(reference) do
     case resolve_entry(ctx, reference) do
-      {:ok, component, ref} ->
+      {:ok, entry, ref} ->
         canonical_ref = canonical_ref(ref)
 
-        with {:ok, manifest} <- decode_manifest(component.manifest, canonical_ref),
-             do: setup_plan(ctx, component, ref, canonical_ref, manifest)
+        with {:ok, manifest} <- decode_manifest(entry.manifest, canonical_ref),
+             do: setup_plan(ctx, entry, ref, canonical_ref, manifest)
 
       {:error, reason} ->
         {:error, reason}
     end
   end
 
-  defp setup_plan(ctx, component, ref, canonical_ref, manifest) do
+  defp setup_plan(ctx, entry, ref, canonical_ref, manifest) do
     needs = declared_needs(manifest)
     deps = extract_dependency_refs(manifest)
 
-    description = component.description || manifest["description"]
+    description = entry.description || manifest["description"]
 
     # An entry answers "ready" from its consent, as a run would stand
     # on it (`Compendium.ConsentSetupPlan`).
-    consent = Compendium.ConsentSetupPlan.section(ctx, canonical_ref, component)
+    consent = Compendium.ConsentSetupPlan.section(ctx, canonical_ref, entry)
 
     {:ok,
      %{
@@ -135,7 +135,7 @@ defmodule Compendium.Entry do
   reference's kind, whether the ref is pinned (`Registry.get/5`) or
   versionless (`Registry.get_latest/4`, whose row already carries the
   manifest). An entry the registry does not hold is
-  `{:error, {:not_found, {:component, reference}}}`; a registry whose
+  `{:error, {:not_found, {:entry, reference}}}`; a registry whose
   index has not caught up with its files is the declared refusal
   `{:error, :projection_unavailable}` (`Compendium.ProjectionReconciler`),
   passed on as itself so every reader answers it as unavailable; a
@@ -148,8 +148,7 @@ defmodule Compendium.Entry do
   """
   @spec resolve_entry(Context.t(), term()) ::
           {:ok, map(), map()}
-          | {:error,
-             {:not_found, {:component, String.t()}} | :projection_unavailable | String.t()}
+          | {:error, {:not_found, {:entry, String.t()}} | :projection_unavailable | String.t()}
   def resolve_entry(%Context{} = ctx, reference) do
     case parse_reference(reference) do
       {:ok, namespace, name, version, kind} ->
@@ -163,12 +162,11 @@ defmodule Compendium.Entry do
           end
 
         case result do
-          {:ok, component} ->
-            {:ok, component,
-             %{namespace: namespace, name: name, version: component.version, kind: kind}}
+          {:ok, entry} ->
+            {:ok, entry, %{namespace: namespace, name: name, version: entry.version, kind: kind}}
 
           {:error, :not_found} ->
-            {:error, {:not_found, {:component, reference}}}
+            {:error, {:not_found, {:entry, reference}}}
 
           {:error, :projection_unavailable} = refused ->
             refused
@@ -236,19 +234,19 @@ defmodule Compendium.Entry do
   # Private — Dependency Enrichment
   # ============================================================================
 
-  defp maybe_enrich_with_dependencies(ctx, component, result) do
-    with {:ok, manifest} <- decode_manifest(component.manifest, result["entry_ref"]),
-         do: enrich_with_dependencies(ctx, component.id, manifest, result)
+  defp maybe_enrich_with_dependencies(ctx, entry, result) do
+    with {:ok, manifest} <- decode_manifest(entry.manifest, result["entry_ref"]),
+         do: enrich_with_dependencies(ctx, entry.id, manifest, result)
   end
 
-  defp enrich_with_dependencies(ctx, component_id, manifest, result) do
+  defp enrich_with_dependencies(ctx, entry_id, manifest, result) do
     static_deps = get_in(manifest, ["dependencies", "static"]) || []
     has_dynamic = Compendium.DependencyResolver.has_dynamic_deps?(manifest)
 
     if static_deps == [] and not has_dynamic do
       {:ok, result}
     else
-      case Compendium.DependencyResolver.resolve_tree(ctx, component_id, manifest) do
+      case Compendium.DependencyResolver.resolve_tree(ctx, entry_id, manifest) do
         {:ok, tree} ->
           flat_deps = flatten_dep_tree(tree)
           availability = Compendium.DependencyResolver.classify_availability(ctx, flat_deps)

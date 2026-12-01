@@ -42,7 +42,7 @@ defmodule Arca.Questions do
   replaces the old one; a deny for any caller also deletes that action's
   allows for single callers, in the same transaction. An entry's answers
   go in the transaction that removes its last installed release of its
-  kind (`Arca.ReagentStorage`). Every write and deletion of an entry's
+  kind (`Arca.EntryStorage`). Every write and deletion of an entry's
   answers, and every removal of its releases, runs under the lock of its
   publisher and name (`lock_entry!/3`), one lock for every kind.
   """
@@ -548,7 +548,7 @@ defmodule Arca.Questions do
 
   Every write and deletion of an entry's standing answers takes it
   (`put_standing/3`, `answer/5` with a standing answer, `delete_standing/2`),
-  and so does every removal of its releases (`Arca.ReagentStorage`), so
+  and so does every removal of its releases (`Arca.EntryStorage`), so
   all of them run one at a time for one name, whatever answer rows exist
   yet: a removal decides whether a release of the kind remains, and
   deletes the answers, with no answer written or deleted beside it.
@@ -570,7 +570,7 @@ defmodule Arca.Questions do
   # arca:db-raise-ok inside the caller's transaction
   def lock_entries!(actor, names) when athanor(actor) and is_list(names) do
     names
-    |> Enum.map(fn {publisher, name} -> component_key(actor.athanor_id, publisher, name) end)
+    |> Enum.map(fn {publisher, name} -> entry_key(actor.athanor_id, publisher, name) end)
     |> Enum.uniq()
     |> Enum.sort()
     |> Enum.each(&Arca.Repo.transaction_lock/1)
@@ -579,11 +579,11 @@ defmodule Arca.Questions do
   # The lock's key: 64 bits of a digest of the athanor, publisher and name,
   # none of which holds a NUL. Two names whose keys collide only wait for
   # each other.
-  defp component_key(athanor_id, publisher, name) do
+  defp entry_key(athanor_id, publisher, name) do
     <<key::signed-64, _rest::binary>> =
       :crypto.hash(
         :sha256,
-        Enum.join(["arca:question_component", athanor_id, publisher, name], <<0>>)
+        Enum.join(["arca:question_entry", athanor_id, publisher, name], <<0>>)
       )
 
     key
@@ -593,7 +593,7 @@ defmodule Arca.Questions do
   Delete every standing answer of the entry `publisher`, `kind` and
   `name` in the actor's athanor, whoever gave it, inside the caller's
   transaction: the transaction removed its last installed release of that
-  kind (`Arca.ReagentStorage`). Answers the count.
+  kind (`Arca.EntryStorage`). Answers the count.
   """
   @spec delete_entry!(Prima.Actor.t(), String.t(), String.t(), String.t()) ::
           non_neg_integer()

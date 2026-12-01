@@ -38,7 +38,7 @@ defmodule Opus.Attempt do
     its runner minted is handed to that runner again (`admitted/2`);
   - the worker service the run is dispatched to (its
     `t:Prima.WorkerAPI.endpoint/0` and boot id) and the digest of the
-    component its runner runs;
+    reagent its runner runs;
   - what the run holds while it is open: its execution slot
     (`take_slot/3`), and, for a child, the invoke-budget slot its
     waiter charged (taken over from the waiter) and its charge row.
@@ -295,7 +295,7 @@ defmodule Opus.Attempt do
   attach that the entry its edge binds is disclosed, or a token dispensed
   to it since; once true it stays true, and
   `Prima.Authority.credential_holder?/2` reads it), its
-  component's reference, its root, the admission decision
+  reagent's reference, its root, the admission decision
   its row was started under (`call_id`, the parent call of every call its
   guest makes; nil when none was recorded), the declared needs and
   activation digest the resolver gave its reagent, the endpoint of the
@@ -359,7 +359,7 @@ defmodule Opus.Attempt do
   resolver's, for its guest's children), `:step_spans`, `:service_id` and
   `:boot_id` (the id and the boot of that worker service), `:deadline` (the
   run's subtree deadline in Unix ms, which caps its children's), `:digest` (the digest of the
-  component's artifact, which the runner fetches), `:release_digest` (the
+  reagent's artifact, which the runner fetches), `:release_digest` (the
   release admission selected that artifact from, in the registry's
   `sha256:` spelling, which a question the run asks is bound to, root or
   child, however it was dispatched), `:held_invoke` (the key of a charged

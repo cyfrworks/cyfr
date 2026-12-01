@@ -56,7 +56,7 @@ defmodule Compendium.FacadeTest do
     {:ok, release_digest} = Compendium.ReleaseDigest.compute(digest, manifest)
 
     {:ok, _} =
-      Arca.ReagentStorage.put_entry(Context.actor(ctx), %{
+      Arca.EntryStorage.put_entry(Context.actor(ctx), %{
         id: "facade_#{name}_#{System.unique_integer([:positive])}",
         name: name,
         version: version,
@@ -101,11 +101,11 @@ defmodule Compendium.FacadeTest do
     agent_type_of: 1,
     agents: 1,
     # The athanor's rules file's path, which every brain's instructions
-    # read (`Aqua.Prompt`) through the component domain's root.
+    # read (`Aqua.Prompt`) through the Compendium domain's root.
     aqua_rules_file: 0,
     bring_in_pack: 4,
     # The builds service's report of who used what, which the record of it
-    # asks (`Opus.Memory`) through the component domain's root rather
+    # asks (`Opus.Memory`) through the Compendium domain's root rather
     # than a widened export of its builds client.
     builds_pool: 1,
     canvas_versions: 2,

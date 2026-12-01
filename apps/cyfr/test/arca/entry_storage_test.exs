@@ -1,10 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 
-defmodule Arca.ReagentStorageTest do
+defmodule Arca.EntryStorageTest do
   use ExUnit.Case, async: false
 
-  alias Arca.ReagentStorage
+  alias Arca.EntryStorage
 
   setup tags do
     Cyfr.Test.Sandbox.setup!(tags)
@@ -52,24 +52,24 @@ defmodule Arca.ReagentStorageTest do
       attrs = entry_attrs("forged", "1.0.0", %{source: "local"})
 
       assert_raise ArgumentError, ~r/unknown entry source/, fn ->
-        ReagentStorage.put_entry(actor, attrs)
+        EntryStorage.put_entry(actor, attrs)
       end
 
       assert_raise ArgumentError, ~r/unknown entry source/, fn ->
-        ReagentStorage.insert_entry(actor, attrs)
+        EntryStorage.insert_entry(actor, attrs)
       end
     end
 
-    test "stores and retrieves a component", %{actor: actor} do
-      attrs = entry_attrs("my-comp", "1.0.0")
-      assert {:ok, _} = ReagentStorage.put_entry(actor, attrs)
+    test "stores and retrieves an entry", %{actor: actor} do
+      attrs = entry_attrs("my-entry", "1.0.0")
+      assert {:ok, _} = EntryStorage.put_entry(actor, attrs)
 
-      assert {:ok, comp} =
-               ReagentStorage.get_entry(actor, "my-comp", "1.0.0", nil, "r")
+      assert {:ok, entry} =
+               EntryStorage.get_entry(actor, "my-entry", "1.0.0", nil, "r")
 
-      assert comp.name == "my-comp"
-      assert comp.version == "1.0.0"
-      assert comp.kind == "r"
+      assert entry.name == "my-entry"
+      assert entry.version == "1.0.0"
+      assert entry.kind == "r"
     end
 
     test "a reagent and a tincture of one publisher, name and version are two entries", %{
@@ -79,20 +79,20 @@ defmodule Arca.ReagentStorageTest do
       imports = ~s(["cyfr:host/http@1.0.0"])
 
       {:ok, _} =
-        ReagentStorage.put_entry(
+        EntryStorage.put_entry(
           actor,
           entry_attrs("twin", "1.0.0", %{functions: functions, imports: imports})
         )
 
       {:ok, _} =
-        ReagentStorage.put_entry(
+        EntryStorage.put_entry(
           actor,
           entry_attrs("twin", "1.0.0", %{id: Ecto.UUID.generate(), kind: "t"})
         )
 
       # A second write of the reagent replaces the reagent alone.
       {:ok, _} =
-        ReagentStorage.put_entry(
+        EntryStorage.put_entry(
           actor,
           entry_attrs("twin", "1.0.0", %{
             id: Ecto.UUID.generate(),
@@ -103,53 +103,53 @@ defmodule Arca.ReagentStorageTest do
         )
 
       assert {:ok, %{kind: "r", description: "again", functions: ^functions, imports: ^imports}} =
-               ReagentStorage.get_entry(actor, "twin", "1.0.0", "local", "r")
+               EntryStorage.get_entry(actor, "twin", "1.0.0", "local", "r")
 
       assert {:ok, %{kind: "t", functions: nil, imports: nil}} =
-               ReagentStorage.get_entry(actor, "twin", "1.0.0", "local", "t")
+               EntryStorage.get_entry(actor, "twin", "1.0.0", "local", "t")
     end
 
-    test "returns not_found for missing component", %{actor: actor} do
+    test "returns not_found for missing entry", %{actor: actor} do
       assert {:error, :not_found} =
-               ReagentStorage.get_entry(actor, "missing", "1.0.0", nil, "r")
+               EntryStorage.get_entry(actor, "missing", "1.0.0", nil, "r")
     end
 
     test "upserts on conflict", %{actor: actor} do
-      attrs = entry_attrs("upsert-comp", "1.0.0", %{description: "original"})
-      assert {:ok, _} = ReagentStorage.put_entry(actor, attrs)
+      attrs = entry_attrs("upsert-entry", "1.0.0", %{description: "original"})
+      assert {:ok, _} = EntryStorage.put_entry(actor, attrs)
 
       updated = %{attrs | description: "updated", id: attrs.id}
-      assert {:ok, _} = ReagentStorage.put_entry(actor, updated)
+      assert {:ok, _} = EntryStorage.put_entry(actor, updated)
 
-      assert {:ok, comp} =
-               ReagentStorage.get_entry(actor, "upsert-comp", "1.0.0", nil, "r")
+      assert {:ok, entry} =
+               EntryStorage.get_entry(actor, "upsert-entry", "1.0.0", nil, "r")
 
-      assert comp.description == "updated"
+      assert entry.description == "updated"
     end
 
-    # Component-identity validation moved to Compendium.Registry (the component
-    # domain); ReagentStorage persists already-validated attributes. Validation
+    # Entry-identity validation moved to Compendium.Registry (the Compendium
+    # domain); EntryStorage persists already-validated attributes. Validation
     # coverage now lives in Compendium.EntryValidationTest.
   end
 
   describe "get_entry/5 with publisher and kind filters" do
     test "filters by publisher", %{actor: actor} do
-      attrs = entry_attrs("pub-comp", "1.0.0", %{publisher: "acme"})
-      {:ok, _} = ReagentStorage.put_entry(actor, attrs)
+      attrs = entry_attrs("pub-entry", "1.0.0", %{publisher: "acme"})
+      {:ok, _} = EntryStorage.put_entry(actor, attrs)
 
       assert {:ok, _} =
-               ReagentStorage.get_entry(
+               EntryStorage.get_entry(
                  actor,
-                 "pub-comp",
+                 "pub-entry",
                  "1.0.0",
                  "acme",
                  "r"
                )
 
       assert {:error, :not_found} =
-               ReagentStorage.get_entry(
+               EntryStorage.get_entry(
                  actor,
-                 "pub-comp",
+                 "pub-entry",
                  "1.0.0",
                  "other",
                  "r"
@@ -157,22 +157,22 @@ defmodule Arca.ReagentStorageTest do
     end
 
     test "filters by kind", %{actor: actor} do
-      attrs = entry_attrs("typed-comp", "1.0.0", %{kind: "t"})
-      {:ok, _} = ReagentStorage.put_entry(actor, attrs)
+      attrs = entry_attrs("typed-entry", "1.0.0", %{kind: "t"})
+      {:ok, _} = EntryStorage.put_entry(actor, attrs)
 
       assert {:ok, _} =
-               ReagentStorage.get_entry(
+               EntryStorage.get_entry(
                  actor,
-                 "typed-comp",
+                 "typed-entry",
                  "1.0.0",
                  nil,
                  "t"
                )
 
       assert {:error, :not_found} =
-               ReagentStorage.get_entry(
+               EntryStorage.get_entry(
                  actor,
-                 "typed-comp",
+                 "typed-entry",
                  "1.0.0",
                  nil,
                  "r"
@@ -181,36 +181,36 @@ defmodule Arca.ReagentStorageTest do
   end
 
   describe "get_by_digest/2" do
-    test "retrieves component by digest", %{actor: actor} do
+    test "retrieves an entry by digest", %{actor: actor} do
       digest = "sha256:abc123unique"
-      attrs = entry_attrs("digest-comp", "1.0.0", %{digest: digest})
-      {:ok, _} = ReagentStorage.put_entry(actor, attrs)
+      attrs = entry_attrs("digest-entry", "1.0.0", %{digest: digest})
+      {:ok, _} = EntryStorage.put_entry(actor, attrs)
 
-      assert {:ok, comp} = ReagentStorage.get_by_digest(actor, digest)
-      assert comp.name == "digest-comp"
+      assert {:ok, entry} = EntryStorage.get_by_digest(actor, digest)
+      assert entry.name == "digest-entry"
     end
 
     test "returns not_found for unknown digest", %{actor: actor} do
       assert {:error, :not_found} =
-               ReagentStorage.get_by_digest(actor, "sha256:nonexistent")
+               EntryStorage.get_by_digest(actor, "sha256:nonexistent")
     end
   end
 
   describe "delete_entry/5" do
-    test "deletes a component", %{actor: actor} do
-      attrs = entry_attrs("del-comp", "1.0.0")
-      {:ok, _} = ReagentStorage.put_entry(actor, attrs)
+    test "deletes an entry", %{actor: actor} do
+      attrs = entry_attrs("del-entry", "1.0.0")
+      {:ok, _} = EntryStorage.put_entry(actor, attrs)
 
       assert :ok =
-               ReagentStorage.delete_entry(actor, "del-comp", "1.0.0", nil, "r")
+               EntryStorage.delete_entry(actor, "del-entry", "1.0.0", nil, "r")
 
       assert {:error, :not_found} =
-               ReagentStorage.get_entry(actor, "del-comp", "1.0.0", nil, "r")
+               EntryStorage.get_entry(actor, "del-entry", "1.0.0", nil, "r")
     end
 
-    test "delete of missing component returns ok", %{actor: actor} do
+    test "delete of missing entry returns ok", %{actor: actor} do
       assert :ok =
-               ReagentStorage.delete_entry(
+               EntryStorage.delete_entry(
                  actor,
                  "nonexistent",
                  "1.0.0",
@@ -221,180 +221,180 @@ defmodule Arca.ReagentStorageTest do
   end
 
   describe "list_entries/2" do
-    test "lists all components", %{actor: actor} do
+    test "lists all entries", %{actor: actor} do
       {:ok, _} =
-        ReagentStorage.put_entry(
+        EntryStorage.put_entry(
           actor,
           entry_attrs("list-a", "1.0.0")
         )
 
       {:ok, _} =
-        ReagentStorage.put_entry(
+        EntryStorage.put_entry(
           actor,
           entry_attrs("list-b", "2.0.0")
         )
 
-      assert {:ok, comps} = ReagentStorage.list_entries(actor)
-      names = Enum.map(comps, & &1.name)
+      assert {:ok, entries} = EntryStorage.list_entries(actor)
+      names = Enum.map(entries, & &1.name)
       assert "list-a" in names
       assert "list-b" in names
     end
 
     test "filters by name", %{actor: actor} do
       {:ok, _} =
-        ReagentStorage.put_entry(
+        EntryStorage.put_entry(
           actor,
           entry_attrs("filter-name", "1.0.0")
         )
 
       {:ok, _} =
-        ReagentStorage.put_entry(
+        EntryStorage.put_entry(
           actor,
           entry_attrs("other", "1.0.0")
         )
 
-      assert {:ok, comps} =
-               ReagentStorage.list_entries(actor, name: "filter-name")
+      assert {:ok, entries} =
+               EntryStorage.list_entries(actor, name: "filter-name")
 
-      assert length(comps) == 1
-      assert hd(comps).name == "filter-name"
+      assert length(entries) == 1
+      assert hd(entries).name == "filter-name"
     end
 
     test "filters by kind", %{actor: actor} do
       {:ok, _} =
-        ReagentStorage.put_entry(
+        EntryStorage.put_entry(
           actor,
           entry_attrs("rea", "1.0.0", %{kind: "r"})
         )
 
       {:ok, _} =
-        ReagentStorage.put_entry(
+        EntryStorage.put_entry(
           actor,
           entry_attrs("tin", "1.0.0", %{kind: "t"})
         )
 
-      assert {:ok, comps} =
-               ReagentStorage.list_entries(actor,
+      assert {:ok, entries} =
+               EntryStorage.list_entries(actor,
                  kind: "t"
                )
 
-      assert Enum.all?(comps, &(&1.kind == "t"))
+      assert Enum.all?(entries, &(&1.kind == "t"))
     end
 
     test "text search in name/description", %{actor: actor} do
       {:ok, _} =
-        ReagentStorage.put_entry(
+        EntryStorage.put_entry(
           actor,
           entry_attrs("search-target", "1.0.0", %{description: "findme widget"})
         )
 
       {:ok, _} =
-        ReagentStorage.put_entry(
+        EntryStorage.put_entry(
           actor,
-          entry_attrs("other-comp", "1.0.0", %{description: "nothing here"})
+          entry_attrs("other-entry", "1.0.0", %{description: "nothing here"})
         )
 
-      assert {:ok, comps} =
-               ReagentStorage.list_entries(actor, query: "findme")
+      assert {:ok, entries} =
+               EntryStorage.list_entries(actor, query: "findme")
 
-      assert length(comps) == 1
-      assert hd(comps).name == "search-target"
+      assert length(entries) == 1
+      assert hd(entries).name == "search-target"
     end
 
-    test "returns empty list when no components match", %{actor: actor} do
+    test "returns empty list when no entries match", %{actor: actor} do
       assert {:ok, []} =
-               ReagentStorage.list_entries(actor, name: "nonexistent")
+               EntryStorage.list_entries(actor, name: "nonexistent")
     end
 
     test "respects limit option", %{actor: actor} do
       for i <- 1..5 do
         {:ok, _} =
-          ReagentStorage.put_entry(
+          EntryStorage.put_entry(
             actor,
             entry_attrs("lim-#{i}", "1.0.0")
           )
       end
 
-      assert {:ok, comps} = ReagentStorage.list_entries(actor, limit: 2)
-      assert length(comps) == 2
+      assert {:ok, entries} = EntryStorage.list_entries(actor, limit: 2)
+      assert length(entries) == 2
     end
 
     test "limit: :none returns every row past the default page", %{actor: actor} do
       for i <- 1..105 do
         {:ok, _} =
-          ReagentStorage.put_entry(
+          EntryStorage.put_entry(
             actor,
             entry_attrs("all-#{i}", "1.0.0")
           )
       end
 
-      assert {:ok, paged} = ReagentStorage.list_entries(actor)
+      assert {:ok, paged} = EntryStorage.list_entries(actor)
       assert length(paged) == 100
 
-      assert {:ok, comps} =
-               ReagentStorage.list_entries(actor, limit: :none)
+      assert {:ok, entries} =
+               EntryStorage.list_entries(actor, limit: :none)
 
-      assert length(comps) == 105
+      assert length(entries) == 105
     end
   end
 
   describe "timestamp parsing" do
     test "get_entry returns DateTime structs for timestamps", %{actor: actor} do
       {:ok, _} =
-        ReagentStorage.put_entry(
+        EntryStorage.put_entry(
           actor,
-          entry_attrs("ts-comp", "1.0.0")
+          entry_attrs("ts-entry", "1.0.0")
         )
 
-      assert {:ok, comp} =
-               ReagentStorage.get_entry(actor, "ts-comp", "1.0.0", nil, "r")
+      assert {:ok, entry} =
+               EntryStorage.get_entry(actor, "ts-entry", "1.0.0", nil, "r")
 
-      assert %DateTime{} = comp.inserted_at
-      assert %DateTime{} = comp.updated_at
+      assert %DateTime{} = entry.inserted_at
+      assert %DateTime{} = entry.updated_at
     end
 
     test "list_entries returns DateTime structs for timestamps", %{actor: actor} do
       {:ok, _} =
-        ReagentStorage.put_entry(
+        EntryStorage.put_entry(
           actor,
           entry_attrs("ts-list", "1.0.0")
         )
 
-      assert {:ok, [comp | _]} =
-               ReagentStorage.list_entries(actor, name: "ts-list")
+      assert {:ok, [entry | _]} =
+               EntryStorage.list_entries(actor, name: "ts-list")
 
-      assert %DateTime{} = comp.inserted_at
-      assert %DateTime{} = comp.updated_at
+      assert %DateTime{} = entry.inserted_at
+      assert %DateTime{} = entry.updated_at
     end
 
     test "get_by_digest returns DateTime structs for timestamps", %{actor: actor} do
       digest = "sha256:ts_digest_test"
 
       {:ok, _} =
-        ReagentStorage.put_entry(
+        EntryStorage.put_entry(
           actor,
           entry_attrs("ts-digest", "1.0.0", %{digest: digest})
         )
 
-      assert {:ok, comp} = ReagentStorage.get_by_digest(actor, digest)
-      assert %DateTime{} = comp.inserted_at
-      assert %DateTime{} = comp.updated_at
+      assert {:ok, entry} = EntryStorage.get_by_digest(actor, digest)
+      assert %DateTime{} = entry.inserted_at
+      assert %DateTime{} = entry.updated_at
     end
   end
 
   describe "exists?/5" do
-    test "returns true for existing component", %{actor: actor} do
+    test "returns true for existing entry", %{actor: actor} do
       {:ok, _} =
-        ReagentStorage.put_entry(
+        EntryStorage.put_entry(
           actor,
-          entry_attrs("exists-comp", "1.0.0")
+          entry_attrs("exists-entry", "1.0.0")
         )
 
-      assert ReagentStorage.exists?(actor, "exists-comp", "1.0.0", nil, "r")
+      assert EntryStorage.exists?(actor, "exists-entry", "1.0.0", nil, "r")
     end
 
-    test "returns false for missing component", %{actor: actor} do
-      refute ReagentStorage.exists?(actor, "missing", "1.0.0", nil, "r")
+    test "returns false for missing entry", %{actor: actor} do
+      refute EntryStorage.exists?(actor, "missing", "1.0.0", nil, "r")
     end
   end
 
@@ -439,7 +439,7 @@ defmodule Arca.ReagentStorageTest do
     end
 
     defp names(actor) do
-      {:ok, rows} = ReagentStorage.list_entries(actor, limit: :none)
+      {:ok, rows} = EntryStorage.list_entries(actor, limit: :none)
       rows |> Enum.map(&{&1.name, &1.kind, &1.source}) |> Enum.sort()
     end
 
@@ -448,7 +448,7 @@ defmodule Arca.ReagentStorageTest do
       assert %{epoch: ^generation, acknowledged_epoch: 0} = standing(actor)
 
       assert {:ok, %{put: [_], deleted: []}} =
-               ReagentStorage.replace_projection(actor, token(actor), %{
+               EntryStorage.replace_projection(actor, token(actor), %{
                  put: [entry_attrs("proj", "1.0.0")],
                  delete: []
                })
@@ -460,10 +460,10 @@ defmodule Arca.ReagentStorageTest do
     test "a removal names kind, publisher, name and version, narrowed by source", %{
       projector: actor
     } do
-      {:ok, _} = ReagentStorage.put_entry(actor, entry_attrs("twin", "1.0.0"))
+      {:ok, _} = EntryStorage.put_entry(actor, entry_attrs("twin", "1.0.0"))
 
       {:ok, _} =
-        ReagentStorage.put_entry(
+        EntryStorage.put_entry(
           actor,
           entry_attrs("twin", "1.0.0", %{
             id: Ecto.UUID.generate(),
@@ -477,7 +477,7 @@ defmodule Arca.ReagentStorageTest do
       # The reagent's row is the filesystem's: a removal of the same kind,
       # name and version from another source leaves it.
       assert {:ok, %{deleted: []}} =
-               ReagentStorage.replace_projection(actor, token(actor), %{
+               EntryStorage.replace_projection(actor, token(actor), %{
                  put: [],
                  delete: [
                    %{
@@ -494,10 +494,10 @@ defmodule Arca.ReagentStorageTest do
     end
 
     test "a removal that names no kind removes nothing", %{projector: actor} do
-      {:ok, _} = ReagentStorage.put_entry(actor, entry_attrs("twin", "1.0.0"))
+      {:ok, _} = EntryStorage.put_entry(actor, entry_attrs("twin", "1.0.0"))
 
       {:ok, _} =
-        ReagentStorage.put_entry(
+        EntryStorage.put_entry(
           actor,
           entry_attrs("twin", "1.0.0", %{id: Ecto.UUID.generate(), kind: "t"})
         )
@@ -507,7 +507,7 @@ defmodule Arca.ReagentStorageTest do
       # The same name and version stand under both kinds: a removal
       # without its kind would take both.
       assert_raise FunctionClauseError, fn ->
-        ReagentStorage.replace_projection(actor, token(actor), %{
+        EntryStorage.replace_projection(actor, token(actor), %{
           put: [],
           delete: [%{publisher: "local", name: "twin", version: "1.0.0"}]
         })
@@ -518,13 +518,13 @@ defmodule Arca.ReagentStorageTest do
 
     @tag :capture_log
     test "the rows and the acknowledgment roll back together", %{projector: actor} do
-      {:ok, _} = ReagentStorage.put_entry(actor, entry_attrs("kept", "1.0.0"))
+      {:ok, _} = EntryStorage.put_entry(actor, entry_attrs("kept", "1.0.0"))
       generation = published!(actor, "local/r/kept/1.0.0")
 
       # `digest` is NOT NULL: the put fails after the removal ran, inside
       # the transaction that would have acknowledged the change.
       assert {:error, :database_error} =
-               ReagentStorage.replace_projection(actor, token(actor), %{
+               EntryStorage.replace_projection(actor, token(actor), %{
                  put: [entry_attrs("kept", "2.0.0", %{digest: nil})],
                  delete: [%{kind: "r", publisher: "local", name: "kept", version: "1.0.0"}]
                })
@@ -539,7 +539,7 @@ defmodule Arca.ReagentStorageTest do
       latest = published!(actor, "local/r/late/1.0.0")
 
       assert {:error, :generation_conflict} =
-               ReagentStorage.replace_projection(actor, stale, %{
+               EntryStorage.replace_projection(actor, stale, %{
                  put: [entry_attrs("early", "1.0.0")],
                  delete: []
                })
@@ -556,11 +556,11 @@ defmodule Arca.ReagentStorageTest do
       rows = %{put: [entry_attrs("mine", "1.0.0")], delete: []}
 
       for nobody <- [%Prima.Actor{athanor_id: nil}, %Prima.Actor{athanor_id: ""}] do
-        assert {:error, :no_athanor} = ReagentStorage.replace_projection(nobody, token, rows)
+        assert {:error, :no_athanor} = EntryStorage.replace_projection(nobody, token, rows)
       end
 
       other = %{actor | athanor_id: actor.athanor_id <> "_other"}
-      assert {:error, :cross_tenant} = ReagentStorage.replace_projection(other, token, rows)
+      assert {:error, :cross_tenant} = EntryStorage.replace_projection(other, token, rows)
       assert names(other) == []
       assert names(actor) == []
       assert %{acknowledged_epoch: 0} = standing(actor)
@@ -571,15 +571,15 @@ defmodule Arca.ReagentStorageTest do
     test "is refused before any query, nil and empty alike", %{actor: actor} do
       for anon <- [%{actor | athanor_id: nil}, %{actor | athanor_id: ""}] do
         assert {:error, :no_athanor} =
-                 ReagentStorage.put_entry(anon, entry_attrs("x", "1.0.0"))
+                 EntryStorage.put_entry(anon, entry_attrs("x", "1.0.0"))
 
         assert {:error, :no_athanor} =
-                 ReagentStorage.insert_entry(anon, entry_attrs("x", "1.0.0"))
+                 EntryStorage.insert_entry(anon, entry_attrs("x", "1.0.0"))
 
         assert {:error, :no_athanor} =
-                 ReagentStorage.get_entry(anon, "x", "1.0.0", nil, "r")
+                 EntryStorage.get_entry(anon, "x", "1.0.0", nil, "r")
 
-        assert {:error, :no_athanor} = ReagentStorage.list_entries(anon)
+        assert {:error, :no_athanor} = EntryStorage.list_entries(anon)
       end
     end
 
@@ -587,11 +587,11 @@ defmodule Arca.ReagentStorageTest do
       context = Sanctum.TestContext.local()
 
       assert_raise FunctionClauseError, fn ->
-        ReagentStorage.list_entries(context)
+        EntryStorage.list_entries(context)
       end
 
       assert_raise FunctionClauseError, fn ->
-        ReagentStorage.put_entry(
+        EntryStorage.put_entry(
           context,
           entry_attrs("x", "1.0.0")
         )

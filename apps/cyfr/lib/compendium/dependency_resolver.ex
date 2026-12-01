@@ -19,14 +19,14 @@ defmodule Compendium.DependencyResolver do
 
   The block's grammar is `Prima.Manifest.Dependencies`, which the consent
   blob reads too — a dependency a row records and an edge a consent
-  carries are one parse. `component_id` names the entry the dependencies
+  carries are one parse. `entry_id` names the entry the dependencies
   are read for; it does not change the parse. Each dependency names its
   kind's letter as `dep_kind`.
 
   Returns `{:ok, [dep_map]}` or `{:error, reason}`.
   """
   @spec extract_from_manifest(map() | nil, String.t()) :: {:ok, [map()]} | {:error, term()}
-  def extract_from_manifest(manifest, component_id) when is_binary(component_id),
+  def extract_from_manifest(manifest, entry_id) when is_binary(entry_id),
     do: Prima.Manifest.Dependencies.from_manifest(manifest)
 
   @doc """
@@ -39,16 +39,16 @@ defmodule Compendium.DependencyResolver do
   each annotated with their own sub-dependencies.
   """
   @spec resolve_tree(Context.t(), String.t(), map()) :: {:ok, list()} | {:error, term()}
-  def resolve_tree(%Context{} = ctx, component_id, manifest) do
-    do_resolve_tree(ctx, component_id, manifest, %{}, 0)
+  def resolve_tree(%Context{} = ctx, entry_id, manifest) do
+    do_resolve_tree(ctx, entry_id, manifest, %{}, 0)
   end
 
-  defp do_resolve_tree(_ctx, _component_id, _manifest, _visited, depth) when depth > @max_depth do
+  defp do_resolve_tree(_ctx, _entry_id, _manifest, _visited, depth) when depth > @max_depth do
     {:ok, []}
   end
 
-  defp do_resolve_tree(ctx, component_id, manifest, visited, depth) do
-    with {:ok, deps} <- extract_from_manifest(manifest, component_id) do
+  defp do_resolve_tree(ctx, entry_id, manifest, visited, depth) do
+    with {:ok, deps} <- extract_from_manifest(manifest, entry_id) do
       deps
       |> Enum.reduce_while({:ok, []}, fn dep, {:ok, nodes} ->
         case dep_node(ctx, dep, visited, depth) do
@@ -152,7 +152,7 @@ defmodule Compendium.DependencyResolver do
 
     if version == nil do
       # Versionless dep — check if any version exists
-      case Arca.ReagentStorage.list_entries(Sanctum.Context.actor(ctx),
+      case Arca.EntryStorage.list_entries(Sanctum.Context.actor(ctx),
              name: name,
              publisher: namespace,
              kind: kind
@@ -161,7 +161,7 @@ defmodule Compendium.DependencyResolver do
         _ -> false
       end
     else
-      Arca.ReagentStorage.exists?(Sanctum.Context.actor(ctx), name, version, namespace, kind)
+      Arca.EntryStorage.exists?(Sanctum.Context.actor(ctx), name, version, namespace, kind)
     end
   end
 
@@ -175,7 +175,7 @@ defmodule Compendium.DependencyResolver do
         # than whatever row the adapter happens to return first.
         Compendium.Registry.latest_row(ctx, name, namespace, kind)
       else
-        Arca.ReagentStorage.get_entry(
+        Arca.EntryStorage.get_entry(
           Sanctum.Context.actor(ctx),
           name,
           version,
@@ -185,9 +185,9 @@ defmodule Compendium.DependencyResolver do
       end
 
     case result do
-      {:ok, component} ->
-        with {:ok, manifest} <- Prima.Manifest.decode_strict(component.manifest),
-             do: {:ok, component.id, manifest}
+      {:ok, entry} ->
+        with {:ok, manifest} <- Prima.Manifest.decode_strict(entry.manifest),
+             do: {:ok, entry.id, manifest}
 
       {:error, _} = err ->
         err

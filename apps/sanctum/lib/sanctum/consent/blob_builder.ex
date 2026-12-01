@@ -316,7 +316,7 @@ defmodule Sanctum.Consent.BlobBuilder do
             {dep_key, %{"__dep__" => dep_key} = placeholder} ->
               # A dep key the activation graph does not carry is a
               # construction bug, thrown as a typed refusal: `Consent.Bootstrap`'s
-              # `run_components/2` catches only typed skips and refusals, and
+              # `run_entries/2` catches only typed skips and refusals, and
               # records this one rather than crashing its supervised task.
               case nodes[dep_key] do
                 nil ->

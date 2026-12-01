@@ -25,8 +25,8 @@ defmodule Emissary.MCP.MessageTest do
 
     test "each class answers with its code" do
       assert code({:invalid_argument, "x"}) == -32602
-      assert code({:not_found, "component", "x"}, :resources_read) == -32002
-      assert code({:not_found, "component", "x"}, :tools_call) == -32602
+      assert code({:not_found, "entry", "x"}, :resources_read) == -32002
+      assert code({:not_found, "entry", "x"}, :tools_call) == -32602
       assert code(:unauthenticated) == -33001
       assert code({:missing_permission, :execute}) == -33004
       assert code(:not_set_up) == -33501

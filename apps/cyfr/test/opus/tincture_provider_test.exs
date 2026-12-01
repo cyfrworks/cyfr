@@ -349,7 +349,7 @@ defmodule Opus.Providers.TinctureTest do
     now = DateTime.utc_now() |> DateTime.truncate(:microsecond)
 
     {:ok, _} =
-      Arca.ReagentStorage.put_entry(Sanctum.Context.actor(ctx), %{
+      Arca.EntryStorage.put_entry(Sanctum.Context.actor(ctx), %{
         id: "cmp_#{name}_#{System.unique_integer([:positive])}",
         name: name,
         version: "1.0.0",
@@ -376,8 +376,8 @@ defmodule Opus.Providers.TinctureTest do
   # binding its edge to the dependency.
   defp public_profile!(ctx, node) do
     id = "prof_public_#{System.unique_integer([:positive])}"
-    {:ok, component, _ref} = Compendium.Entry.resolve_entry(ctx, node)
-    {:ok, %{graph: activation}} = Compendium.Activation.resolve_verified(ctx, component)
+    {:ok, entry, _ref} = Compendium.Entry.resolve_entry(ctx, node)
+    {:ok, %{graph: activation}} = Compendium.Activation.resolve_verified(ctx, entry)
 
     :ok =
       ConsentFixtures.seed_head!(

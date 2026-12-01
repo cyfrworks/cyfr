@@ -163,9 +163,7 @@ defmodule Opus.Host.Storage do
   end
 
   def run({:fetch_artifact, _digest}, attempt) do
-    Logger.warning(
-      "[Opus.Host.Storage] refused an artifact that is not #{attempt.entry_ref}'s"
-    )
+    Logger.warning("[Opus.Host.Storage] refused an artifact that is not #{attempt.entry_ref}'s")
 
     {:error, :not_found}
   end

@@ -92,7 +92,7 @@ defmodule Compendium.AutoIndexer do
     # derived — as absent — and removed. A listing fault prunes nothing: the
     # discovered units still register, and the fault is reported.
     {rostered, prune_error} =
-      case Arca.ReagentStorage.list_entries(Sanctum.Context.actor(ctx),
+      case Arca.EntryStorage.list_entries(Sanctum.Context.actor(ctx),
              source: Compendium.Source.filesystem(),
              limit: :none
            ) do

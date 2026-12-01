@@ -209,7 +209,7 @@ defmodule Cyfr.TwoWorkersTest do
     test "a worker request's lost answer is retried once for kill and status, never for start" do
       start_supervised!({ScriptedWorker, ref: @scripted, script: []})
       wire = Wire.start!(ScriptedWorker.url())
-      endpoint = %{id: @other, url: wire.url, components: nil}
+      endpoint = %{id: @other, url: wire.url, reagents: nil}
 
       Wire.plan(wire, WorkerWire.worker_route(:status), [:forward_then_drop])
       assert {:ok, %{service: @other}} = WorkerClient.status(endpoint)

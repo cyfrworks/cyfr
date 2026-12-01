@@ -135,7 +135,7 @@ defmodule Compendium do
   defdelegate tincture_declaration(manifest), to: Rules, as: :validate_declaration
 
   @doc """
-  Whether a tincture's manifest may invoke a component, the rule a frame's
+  Whether a tincture's manifest may invoke a reagent, the rule a frame's
   invoke is admitted by (`Compendium.Tincture.Rules.invokes?/2`).
   """
   @spec tincture_invokes?(term(), term()) :: boolean()
@@ -264,7 +264,7 @@ defmodule Compendium do
 
   @doc """
   What a frame's request asks the person for, a grant of an installed
-  component or one of their own acts with the preview they approve it
+  reagent or one of their own acts with the preview they approve it
   on, or its refusal (`Compendium.Desktop.request/3`). Nothing is run.
   """
   @spec desktop_request(Context.t(), String.t(), map()) ::
@@ -405,7 +405,7 @@ defmodule Compendium do
   @spec local_source_refs(Context.t()) ::
           {:ok, [String.t()]} | {:error, :unavailable | :forbidden}
   def local_source_refs(%Context{} = ctx) do
-    case Arca.ReagentStorage.list_entries(Context.actor(ctx),
+    case Arca.EntryStorage.list_entries(Context.actor(ctx),
            publisher: Prima.EntryPath.default_publisher(),
            limit: :none
          ) do
@@ -468,7 +468,7 @@ defmodule Compendium do
   @doc "An entry's activation over the current projection (`Compendium.Activation.resolve/2`)."
   @spec resolve_activation(Context.t(), map()) ::
           {:ok, Activation.t()} | {:error, Activation.error()}
-  defdelegate resolve_activation(ctx, component), to: Activation, as: :resolve
+  defdelegate resolve_activation(ctx, entry), to: Activation, as: :resolve
 
   @doc "An entry's activation with every node's integrity verified (`Compendium.Activation.resolve_verified/2`)."
   @spec resolve_verified_activation(Context.t(), map()) ::
@@ -479,7 +479,7 @@ defmodule Compendium do
              nodes: %{String.t() => Activation.verified_node()}
            }}
           | {:error, Activation.error()}
-  defdelegate resolve_verified_activation(ctx, component), to: Activation, as: :resolve_verified
+  defdelegate resolve_verified_activation(ctx, entry), to: Activation, as: :resolve_verified
 
   @doc "A reagent's raw bytes by digest (`Compendium.Entry.get_blob/2`)."
   @spec get_blob(Context.t(), String.t()) :: {:ok, binary()} | {:error, :blob_not_found | term()}

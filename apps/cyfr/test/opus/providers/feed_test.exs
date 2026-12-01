@@ -1147,7 +1147,7 @@ defmodule Opus.Providers.FeedTest do
 
   # The reagent, its `api#quote` function's result shape declared.
   defp published!(ctx) do
-    {:ok, component} =
+    {:ok, entry} =
       Compendium.Registry.publish_bytes(
         ctx,
         Cyfr.Test.Guests.wasm(:reagent),
@@ -1159,7 +1159,7 @@ defmodule Opus.Providers.FeedTest do
         unit_files: Cyfr.Test.Guests.unit_files(:reagent)
       )
 
-    component.release_digest
+    entry.release_digest
   end
 
   defp consented!(ctx, release_digest, limits \\ %{}) do

@@ -188,18 +188,18 @@ defmodule Cyfr.RuntimeConfigTest do
 
   describe "resolve_workers/1 — the worker services, in order" do
     test "unset => the local runtime" do
-      assert {:ok, [%{id: "wrk_local", url: "http://127.0.0.1:4200", components: nil}]} =
+      assert {:ok, [%{id: "wrk_local", url: "http://127.0.0.1:4200", reagents: nil}]} =
                RuntimeConfig.resolve_workers(env(%{}))
 
       assert {:ok, [%{id: "wrk_local"}]} =
                RuntimeConfig.resolve_workers(env(%{"CYFR_LOCUS_RUNTIME_WORKERS" => " "}))
     end
 
-    test "entries are <service_id>=<url>, comma-separated, in order, each running any component" do
+    test "entries are <service_id>=<url>, comma-separated, in order, each running any reagent" do
       assert {:ok,
               [
-                %{id: "wrk_locus", url: "http://locus:4200", components: nil},
-                %{id: "wrk_b-2", url: "https://b.internal", components: nil}
+                %{id: "wrk_locus", url: "http://locus:4200", reagents: nil},
+                %{id: "wrk_b-2", url: "https://b.internal", reagents: nil}
               ]} =
                RuntimeConfig.resolve_workers(
                  env(%{

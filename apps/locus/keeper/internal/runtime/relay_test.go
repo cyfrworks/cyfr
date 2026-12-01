@@ -142,7 +142,7 @@ func relayOn(t *testing.T, host *runtimetest.Host, answering *count.Count, optio
 // when the assignment names none.
 func relayAt(t *testing.T, host *runtimetest.Host, answering *count.Count, configured string, options ...func(*runtimetest.AttemptOptions)) *relayRig {
 	t.Helper()
-	o := runtimetest.AttemptOptions{Service: testService, Boot: testBoot, Component: []byte("component")}
+	o := runtimetest.AttemptOptions{Service: testService, Boot: testBoot, Reagent: []byte("reagent")}
 	for _, option := range options {
 		option(&o)
 	}
@@ -559,7 +559,7 @@ func TestTheRelaysOrdinaryEndIsQuietAndARefusedFrameIsNot(t *testing.T) {
 // its parent's admit_child was answered, and not before.
 func TestAChildCYFRAdmitsIsCarried(t *testing.T) {
 	r := newRelayRig(t)
-	child := r.host.Attempt(runtimetest.AttemptOptions{Parent: &r.attempt, Component: []byte("child")})
+	child := r.host.Attempt(runtimetest.AttemptOptions{Parent: &r.attempt, Reagent: []byte("child")})
 	r.host.Answer("admit_child", runtimetest.Admitted(t, r.attempt, child))
 	r.send(call{op: "admit_child", args: map[string]any{"args": map[string]any{}, "child_key": "ck_1", "function": "compute",
 		"need": nil, "reference": "r:local.child:0.1.0"}})

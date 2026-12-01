@@ -776,7 +776,7 @@ defmodule Arca.ConsentStorageTest do
   end
 
   describe "the read side answers the actor's own tenant" do
-    # The consent domain reads a component's profiles and a profile's head
+    # The consent domain reads an entry's profiles and a profile's head
     # consent here, actor-first. Another tenant's actor holding
     # the right ids is the case that proves the scope is the actor's and not
     # the argument's: a profile id and a source ref are guessable strings.
@@ -914,7 +914,7 @@ defmodule Arca.ConsentStorageTest do
       assert ConsentStorage.revoked_by_person?(Prima.Actor.in_athanor(other), source) ==
                {:ok, false}
 
-      # The person granted it again, and the removal of the component then
+      # The person granted it again, and the removal of the entry then
       # revoked that grant: the person's no stands all the same.
       _ = profile!(athanor, "prof_removed")
       assert {:ok, ["prof_removed"]} = ProfileStorage.revoke_for_source(actor, source)

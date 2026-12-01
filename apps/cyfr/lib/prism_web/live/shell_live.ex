@@ -148,7 +148,7 @@ defmodule PrismWeb.ShellLive do
   or, open already, as it is opened again; `press`
   of a binding presses a feed's action through `feed.press` once the
   served version's declaration reads that feed, and `press` of a control
-  runs the call the component domain reads it as
+  runs the call the Compendium reads it as
   (`Compendium.desktop_control/4`) through the gate as the person when
   it runs directly, and asks the person for it as a request (below)
   otherwise; `request` asks the person for one of their own acts
@@ -301,9 +301,9 @@ defmodule PrismWeb.ShellLive do
   A frame asks the person for one of their own acts with `request`, an
   app's frame as a canvas's, only for an input of the person's in a frame
   they see, and a canvas also by pressing a control that asks
-  (`Compendium.Tincture.Rules.control_runs/1`). The component domain
+  (`Compendium.Tincture.Rules.control_runs/1`). The Compendium
   reads it (`Compendium.desktop_request/3`): a grant of an installed
-  component, offered through the generic grant path as `grant` is, or a
+  entry, offered through the generic grant path as `grant` is, or a
   call with the preview CYFR built of exactly it, which the system
   layer's request prompt shows above every frame naming the frame that
   asked and runs as the person once they approve it. The frame performs
@@ -585,7 +585,7 @@ defmodule PrismWeb.ShellLive do
     end
   end
 
-  # The scan walks the athanor's whole components tree and writes registry
+  # The scan walks the athanor's whole entries tree and writes registry
   # rows — off the LiveView process, one at a time per athanor. A click
   # while a scan runs rides the running one instead of stacking another.
   def handle_event("refresh_tinctures", _params, socket) do
@@ -1249,7 +1249,7 @@ defmodule PrismWeb.ShellLive do
 
   # ---- a desktop's controls ---------------------------------------------------
 
-  # A declared control the person pressed: the component domain reads it as
+  # A declared control the person pressed: the Compendium reads it as
   # the call it makes, against the served version's declaration, the
   # control rule and, for a pick, the stream's current state. A direct
   # call runs through the gate as the person, which decides whether they
@@ -1396,8 +1396,8 @@ defmodule PrismWeb.ShellLive do
   defp app_request(socket, frame, decoded, _input),
     do: socket |> drop_message() |> not_run(frame, decoded)
 
-  # A frame asked the person for one of their own acts: the component
-  # domain reads it as a grant of an installed component or as a call
+  # A frame asked the person for one of their own acts: the Compendium
+  # reads it as a grant of an installed entry or as a call
   # with CYFR's preview of it, and the system layer asks the person above
   # every frame, naming the frame. Nothing runs here until they decide.
   # One request of a frame waits at a time; another meanwhile is
@@ -1410,7 +1410,7 @@ defmodule PrismWeb.ShellLive do
       unasked(socket, frame, call, "cancelled", "busy")
     else
       case Compendium.desktop_request(socket.assigns.context, operation, args) do
-        {:ok, {:grant, component}} -> request_grant(socket, frame, call, component)
+        {:ok, {:grant, entry}} -> request_grant(socket, frame, call, entry)
         {:ok, {:asks, ask}} -> ask_person(socket, frame, call, ask)
         {:error, reason} -> unasked(socket, frame, call, "refused", refusal_class(reason))
       end
@@ -1422,30 +1422,30 @@ defmodule PrismWeb.ShellLive do
 
   # A grant is offered through the system layer's generic grant path (the
   # one Aqua's own asks take: Sanctum's preview, which the person confirms
-  # or not). One offer of a component stands at a time, whatever raised
-  # it; a component granted with nothing its grant needs missing has
+  # or not). One offer of an entry stands at a time, whatever raised
+  # it; an entry granted with nothing its grant needs missing has
   # nothing to ask (`conflict`). A grant with a connection it needs
   # missing is offered again: its sheet asks the person to connect it.
-  defp request_grant(socket, frame, call, component) do
+  defp request_grant(socket, frame, call, entry) do
     cond do
-      offering?(socket.assigns, component) ->
+      offering?(socket.assigns, entry) ->
         unasked(socket, frame, call, "cancelled", "busy")
 
-      granted_and_complete?(socket, component) ->
+      granted_and_complete?(socket, entry) ->
         unasked(socket, frame, call, "refused", "conflict")
 
       true ->
         {prompt_id, socket} = next_prompt_id(socket, "request")
         id = Prima.UUID7.request_id()
 
-        case PrismWeb.SystemLayer.grant_prompt(socket, prompt_id, component) do
+        case PrismWeb.SystemLayer.grant_prompt(socket, prompt_id, entry) do
           {:ok, prompt} ->
             subject = Map.merge(prompt.subject, %{asker: asker(socket, frame), request: id})
             show_prompt(%{prompt | subject: subject})
 
             socket
-            |> update(:grant_prompts, &Map.put(&1, prompt_id, {{:component, component}, nil}))
-            |> open_request(frame, call, prompt_id, id, :grant, component)
+            |> update(:grant_prompts, &Map.put(&1, prompt_id, {{:entry, entry}, nil}))
+            |> open_request(frame, call, prompt_id, id, :grant, entry)
 
           {:error, reason} ->
             unasked(socket, frame, call, "refused", refusal_class(reason))
@@ -1705,13 +1705,13 @@ defmodule PrismWeb.ShellLive do
 
   defp ready?(socket, %{id: id}), do: MapSet.member?(socket.assigns.canvas_ready, id)
 
-  # Whether a grant offer for `component` is open, whatever raised it: a
-  # canvas's request names the component; an app opened or a canvas shown
-  # whose grant waits names its card, whose reference is the component's.
-  defp offering?(%{grant_prompts: prompts, tinctures: cards}, component) do
+  # Whether a grant offer for `entry` is open, whatever raised it: a
+  # canvas's request names the entry; an app opened or a canvas shown
+  # whose grant waits names its card, whose reference is the entry's.
+  defp offering?(%{grant_prompts: prompts, tinctures: cards}, entry) do
     Enum.any?(prompts, fn
-      {_id, {{:component, offered}, _none}} -> offered == component
-      {_id, {_key, tincture_id}} -> offered_ref(cards, tincture_id) == component
+      {_id, {{:entry, offered}, _none}} -> offered == entry
+      {_id, {_key, tincture_id}} -> offered_ref(cards, tincture_id) == entry
     end)
   end
 
@@ -1722,14 +1722,14 @@ defmodule PrismWeb.ShellLive do
     end
   end
 
-  # Granted and complete: the component's setup plan holds the person's
+  # Granted and complete: the entry's setup plan holds the person's
   # grant and reads it ready, every need it binds still live. No grant, a
   # grant missing a connection, and a plan that cannot be read are not, so
   # the offer's own plan decides them.
-  defp granted_and_complete?(socket, component) do
+  defp granted_and_complete?(socket, entry) do
     case PrismWeb.Ops.call_tool(socket, "entry", %{
            "action" => "setup_plan",
-           "reference" => component
+           "reference" => entry
          }) do
       {:ok, %{consent: %{ready: true}}} -> true
       _not_complete -> false
@@ -2562,7 +2562,7 @@ defmodule PrismWeb.ShellLive do
     do: update(socket, :decisions, &Map.update(&1, canvas_id, 1, fn count -> count + 1 end))
 
   # The listed card at `version`: the listed one, or that version's own
-  # manifest read from its component row.
+  # manifest read from its entry row.
   defp card_at(_ctx, %{version: version} = card, version), do: {:ok, card}
 
   defp card_at(ctx, card, version) do
@@ -3034,7 +3034,7 @@ defmodule PrismWeb.ShellLive do
   end
 
   # A grant the canvas asked for opens nothing: no frame waited on it.
-  defp granted(socket, {{:component, _component}, nil}), do: socket
+  defp granted(socket, {{:entry, _entry}, nil}), do: socket
 
   defp granted(socket, {key, tincture_id}) do
     %{context: ctx, frames: frames} = socket.assigns

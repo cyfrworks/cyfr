@@ -19,13 +19,13 @@ pub const LEASE_LOST: &str = "Execution lease lost: the row is no longer this at
 pub const UNRUNNABLE: &str = "Execution error: the assignment could not be run";
 
 /// A run whose node consents no memory at all, refused before its
-/// component is fetched, as the engine before this one refused it.
+/// reagent is fetched, as the engine before this one refused it.
 pub const NO_MEMORY: &str = "Execution error: the engine raised an internal error";
 
-/// A component whose bytes CYFR did not answer.
+/// A reagent whose bytes CYFR did not answer.
 pub const NOT_FETCHED: &str = "Execution error: the component's bytes could not be fetched";
 
-/// A component whose bytes are not the digest's.
+/// A reagent whose bytes are not the digest's.
 pub const NOT_DIGEST: &str = "Execution error: the component's bytes do not match its digest";
 
 /// An attempt the runner stopped for its waiter or its service's cancel.
@@ -48,7 +48,7 @@ pub fn timeout(budget_ms: u64) -> String {
     format!("Execution timeout after {budget_ms}ms")
 }
 
-/// A component the engine did not compile: its words.
+/// A reagent the engine did not compile: its words.
 pub fn not_compiled(words: &str) -> String {
     format!(
         "Component compilation failed: {words}. Ensure the component is compiled as a WASI P2 \
@@ -56,7 +56,7 @@ pub fn not_compiled(words: &str) -> String {
     )
 }
 
-/// A component the engine did not instantiate, the store's refusals among
+/// A reagent the engine did not instantiate, the store's refusals among
 /// them: its words.
 pub fn not_instantiated(words: &str) -> String {
     format!("Component instantiation failed: {words}")

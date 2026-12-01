@@ -48,24 +48,24 @@ impl<U: Send + 'static> secrets::HostWithStore<U> for HasSelf<Guest> {
         if let Some(value) = run.fields.get(&name) {
             return Ok(Ok(value.as_str().to_owned()));
         }
-        let component = &run.entry_ref;
+        let reagent = &run.entry_ref;
         let (reason, sentence) = if run.attached.contains(&name) {
             (
                 words::DISCLOSURE_KIND,
                 format!(
                     "disclosure_refused: {name} is attached to requests by CYFR and never handed \
-                     to {component}"
+                     to {reagent}"
                 ),
             )
         } else {
             (
                 words::SECRET_DENIED_KIND,
-                format!("access-denied: {name} not granted to {component}"),
+                format!("access-denied: {name} not granted to {reagent}"),
             )
         };
         if !valid_field_name(&name) {
             run.host.note("a name that is no field name", || {
-                format!("{component} asked for a secret by a name that is no field name")
+                format!("{reagent} asked for a secret by a name that is no field name")
             });
             return Ok(Err(refused(reason, sentence)));
         }
@@ -82,13 +82,13 @@ impl<U: Send + 'static> secrets::HostWithStore<U> for HasSelf<Guest> {
             return Ok(Err(refusal));
         }
         run.host.note(reason, || {
-            format!("{component} was refused a vault field ({reason})")
+            format!("{reagent} was refused a vault field ({reason})")
         });
         let (outcome, _opening) = run.host.post("record_denial", report, &ticket).await;
         ended("record_denial", &outcome)?;
         if !matches!(outcome, Outcome::Answered(_)) {
             run.host.note("an unanswered denial report", || {
-                format!("{component}'s denial report was not answered")
+                format!("{reagent}'s denial report was not answered")
             });
         }
         Ok(Err(refused(reason, sentence)))

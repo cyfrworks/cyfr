@@ -151,7 +151,7 @@ defmodule PrismWeb.ShellLiveTest.GrantTest do
     refute html =~ "No apps installed"
   end
 
-  # A tincture version in the athanor's tree and its component row,
+  # A tincture version in the athanor's tree and its entry row,
   # declaring `needs` and `caps`.
   defp tincture!(ctx, name, needs, caps) do
     manifest = %{
@@ -173,7 +173,7 @@ defmodule PrismWeb.ShellLiveTest.GrantTest do
     now = DateTime.utc_now() |> DateTime.truncate(:microsecond)
 
     {:ok, _} =
-      Arca.ReagentStorage.put_entry(Sanctum.Context.actor(ctx), %{
+      Arca.EntryStorage.put_entry(Sanctum.Context.actor(ctx), %{
         id: "cmp_#{name}_#{System.unique_integer([:positive])}",
         name: name,
         version: "1.0.0",
@@ -269,7 +269,7 @@ defmodule PrismWeb.ShellLiveTest.GrantTest do
 
     blocked!(ctx, name)
 
-    # The component reads its key itself, so the entry is disclosed.
+    # The reagent reads its key itself, so the entry is disclosed.
     {:ok, entry} =
       Sanctum.TestContext.create_vault(ctx, %{
         name: "dash key #{System.unique_integer([:positive])}",

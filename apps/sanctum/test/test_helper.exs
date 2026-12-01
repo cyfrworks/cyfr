@@ -15,8 +15,8 @@ rescue
   Prima.Caps.NotInstalledError -> Prima.Caps.install!(Sanctum.Tenancy.Caps)
 end
 
-# The component-facts port, which every sign-in asks to fill the person's
-# athanor. Sanctum's own build has no component domain, so the suite
+# The entry-facts port, which every sign-in asks to fill the person's
+# athanor. Sanctum's own build has no Compendium, so the suite
 # installs one that fills nothing (`Sanctum.Test.Entries`) where no
 # boot installed the host's.
 Sanctum.Test.Entries.install!()

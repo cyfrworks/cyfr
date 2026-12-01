@@ -49,7 +49,7 @@ defmodule Opus.Host.AttachedFetch do
 
   Each refusal is a guest error naming the request's call id, answered
   before anything is emitted, and recorded as a denial of the attempt's
-  component (`Sanctum.Policy.Enforcement.record/1`), its reason led by
+  reagent (`Sanctum.Policy.Enforcement.record/1`), its reason led by
   `attached:` and naming the host, never the URL. A store that cannot
   answer is `unavailable`.
 

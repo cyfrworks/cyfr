@@ -6,7 +6,7 @@ defmodule Arca.RemovalRevokeRaceTest do
   A removal's revocation of a source (`Arca.ProfileStorage.revoke_for_source/2`)
   and its person's revocation of one of its profiles, under real
   concurrency, on connections of their own: the person's revocation sent
-  while the removal runs keeps its cause, `person`, so the component
+  while the removal runs keeps its cause, `person`, so the entry
   installed again is not granted over it.
 
   PostgreSQL only: SQLite takes its one write lock at each transaction's

@@ -33,7 +33,7 @@ defmodule Sanctum.Consent.FlowTest do
   end
 
   defp publish!(ctx, name, version \\ "1.0.0", attrs \\ %{}) do
-    {:ok, component} =
+    {:ok, reagent} =
       Compendium.Registry.publish_bytes(
         ctx,
         @wasm,
@@ -41,7 +41,7 @@ defmodule Sanctum.Consent.FlowTest do
         unit_files: Cyfr.Test.Guests.unit_files(:reagent)
       )
 
-    component
+    reagent
   end
 
   # Entering a credential is a sensitive change: the entry is created
@@ -235,8 +235,8 @@ defmodule Sanctum.Consent.FlowTest do
 
       assert profile.status == :active
 
-      {:ok, component} = Compendium.Registry.get_latest(ctx, "flow-happy", "local", "r")
-      {:ok, live} = Compendium.Activation.resolve_verified(ctx, component)
+      {:ok, reagent} = Compendium.Registry.get_latest(ctx, "flow-happy", "local", "r")
+      {:ok, live} = Compendium.Activation.resolve_verified(ctx, reagent)
 
       assert {:ok, %Authority{} = auth, _stamp} =
                Loader.load_root(ctx, profile, live: {:ok, live})
@@ -1022,10 +1022,10 @@ defmodule Sanctum.Consent.FlowTest do
 
       {:ok, [profile]} = Arca.ConsentStorage.profiles(Sanctum.Context.actor(ctx), ref)
 
-      {:ok, component} =
+      {:ok, reagent} =
         Compendium.Registry.get_latest(ctx, "flow-needs-wire", "local", "r")
 
-      {:ok, live} = Compendium.Activation.resolve_verified(ctx, component)
+      {:ok, live} = Compendium.Activation.resolve_verified(ctx, reagent)
       {:ok, auth, _} = Loader.load_root(ctx, profile, live: {:ok, live})
 
       # The manifest's declared subset, NOT every field of the entry.
@@ -1047,10 +1047,10 @@ defmodule Sanctum.Consent.FlowTest do
       {:ok, [profile]} =
         Arca.ConsentStorage.profiles(Sanctum.Context.actor(ctx), "r:local.flow-needs-bind")
 
-      {:ok, component} =
+      {:ok, reagent} =
         Compendium.Registry.get_latest(ctx, "flow-needs-bind", "local", "r")
 
-      {:ok, live} = Compendium.Activation.resolve_verified(ctx, component)
+      {:ok, live} = Compendium.Activation.resolve_verified(ctx, reagent)
 
       assert {:ok, auth, _stamp} =
                Loader.load_root(ctx, profile, live: {:ok, live})
@@ -1109,10 +1109,10 @@ defmodule Sanctum.Consent.FlowTest do
 
       {:ok, [profile]} = Arca.ConsentStorage.profiles(Sanctum.Context.actor(ctx), ref)
 
-      {:ok, component} =
+      {:ok, reagent} =
         Compendium.Registry.get_latest(ctx, "flow-ingress-named", "local", "r")
 
-      {:ok, live} = Compendium.Activation.resolve_verified(ctx, component)
+      {:ok, live} = Compendium.Activation.resolve_verified(ctx, reagent)
       {:ok, auth, _} = Loader.load_root(ctx, profile, live: {:ok, live})
 
       # The edge references its entry under a named projection, and the

@@ -338,7 +338,7 @@ defmodule Sanctum.Gate.CatalogTest do
       assert {:ok, %{kind: :destructive, resource: {"path", :storage_path}}} =
                Sanctum.Catalog.action_declaration("files.delete")
 
-      # The files page's own tool and a component's source name their path
+      # The files page's own tool and an entry's source name their path
       # the same way.
       for name <-
             ~w(file.list file.read file.write file.delete) ++

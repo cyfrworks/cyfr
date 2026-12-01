@@ -30,17 +30,17 @@ defmodule Compendium.Provenance do
   @type t :: :bundled | :bundled_modified | :user | :remote
 
   @doc """
-  Classify one registry row (an `Arca.ReagentStorage` component map).
+  Classify one registry row (an `Arca.EntryStorage` entry map).
   A storage outage answers `{:error, term}` — provenance derived from a
   tree that cannot be read is not provenance.
   """
   @spec of(Context.t(), map()) :: {:ok, t()} | {:error, term()}
-  def of(%Context{} = ctx, component) do
-    if Compendium.Source.remote?(Map.get(component, :source)) do
+  def of(%Context{} = ctx, entry) do
+    if Compendium.Source.remote?(Map.get(entry, :source)) do
       {:ok, :remote}
     else
       with {:ok, status} <-
-             Arca.Overlay.unit_status(Sanctum.Context.actor(ctx), version_dir(component)) do
+             Arca.Overlay.unit_status(Sanctum.Context.actor(ctx), version_dir(entry)) do
         {:ok, of_status(status)}
       end
     end
@@ -76,11 +76,11 @@ defmodule Compendium.Provenance do
   @spec status(Context.t(), map()) ::
           {:ok, %{provenance: t(), drift: :pristine | {:modified, map()} | nil}}
           | {:error, term()}
-  def status(%Context{} = ctx, component) do
-    if Compendium.Source.remote?(Map.get(component, :source)) do
+  def status(%Context{} = ctx, entry) do
+    if Compendium.Source.remote?(Map.get(entry, :source)) do
       {:ok, %{provenance: :remote, drift: nil}}
     else
-      unit_dir = version_dir(component)
+      unit_dir = version_dir(entry)
 
       case Arca.Overlay.unit_status(Sanctum.Context.actor(ctx), unit_dir) do
         {:ok, :shipped} ->
@@ -121,7 +121,7 @@ defmodule Compendium.Provenance do
           {:ok,
            [
              %{
-               component: map(),
+               entry: map(),
                provenance: t(),
                shipped_versions: [String.t()],
                superseded: boolean(),
@@ -159,7 +159,7 @@ defmodule Compendium.Provenance do
                 %{forked_from: forked, upstream_superseded: superseded}
             end
 
-          %{component: row} |> Map.merge(base) |> Map.merge(lineage)
+          %{entry: row} |> Map.merge(base) |> Map.merge(lineage)
         end)
 
       {:ok, annotated}
@@ -182,11 +182,11 @@ defmodule Compendium.Provenance do
             upstream_superseded: boolean()
           }
           | nil
-  def upstream_status(%Context{} = ctx, component) do
-    with forked when is_binary(forked) <- forked_from(component),
+  def upstream_status(%Context{} = ctx, entry) do
+    with forked when is_binary(forked) <- forked_from(entry),
          {:ok, %Prima.EntryRef{} = cref} <- Prima.EntryRef.parse(forked),
          {:ok, rows} <-
-           Arca.ReagentStorage.list_entries(Sanctum.Context.actor(ctx),
+           Arca.EntryStorage.list_entries(Sanctum.Context.actor(ctx),
              name: cref.name,
              publisher: cref.namespace,
              kind: cref.kind,
@@ -211,7 +211,7 @@ defmodule Compendium.Provenance do
   @spec overview(Context.t()) :: {:ok, [map()]} | {:error, term()}
   def overview(%Context{} = ctx) do
     with {:ok, rows} <-
-           Arca.ReagentStorage.list_entries(Sanctum.Context.actor(ctx), limit: :none) do
+           Arca.EntryStorage.list_entries(Sanctum.Context.actor(ctx), limit: :none) do
       annotate(ctx, rows)
     end
   end
@@ -289,13 +289,13 @@ defmodule Compendium.Provenance do
   under a seed-only key: a version directory is immutable.
   """
   @spec shipped_release_digest(map()) :: {:ok, String.t()} | {:error, term()}
-  def shipped_release_digest(component) when is_map(component) do
-    publisher = EntryPath.normalize_publisher(Map.get(component, :publisher))
-    name = Map.get(component, :name)
-    version = Map.get(component, :version)
+  def shipped_release_digest(entry) when is_map(entry) do
+    publisher = EntryPath.normalize_publisher(Map.get(entry, :publisher))
+    name = Map.get(entry, :name)
+    version = Map.get(entry, :version)
 
     cond do
-      Map.get(component, :kind) != "r" ->
+      Map.get(entry, :kind) != "r" ->
         {:error, :not_wasm_unit}
 
       not (is_binary(name) and name != "" and is_binary(version) and version != "") ->
@@ -336,12 +336,12 @@ defmodule Compendium.Provenance do
 
   @doc false
   @spec version_dir(map()) :: [String.t()]
-  def version_dir(component) do
+  def version_dir(entry) do
     EntryPath.version_dir(
-      Map.fetch!(component, :kind),
-      Map.get(component, :publisher),
-      component.name,
-      component.version
+      Map.fetch!(entry, :kind),
+      Map.get(entry, :publisher),
+      entry.name,
+      entry.version
     )
   end
 end

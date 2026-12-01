@@ -47,13 +47,13 @@ defmodule Sanctum.Consent.ShapeDerivationTest do
         "publisher" => "local"
       })
 
-    {:ok, component} =
+    {:ok, reagent} =
       Arca.Test.UnitFixtures.ship_and_register!(ctx, "r", "local", name, version,
         manifest: manifest,
         wasm: Cyfr.Test.Guests.wasm(:reagent)
       )
 
-    component
+    reagent
   end
 
   defp head!(ctx, source_ref) do
@@ -79,8 +79,8 @@ defmodule Sanctum.Consent.ShapeDerivationTest do
   end
 
   defp live!(ctx, name) do
-    {:ok, component} = Compendium.Registry.get_latest(ctx, name, "local", "r")
-    {:ok, live} = Compendium.Activation.resolve_verified(ctx, component)
+    {:ok, reagent} = Compendium.Registry.get_latest(ctx, name, "local", "r")
+    {:ok, live} = Compendium.Activation.resolve_verified(ctx, reagent)
     live
   end
 
@@ -495,7 +495,7 @@ defmodule Sanctum.Consent.ShapeDerivationTest do
       {:ok, release_digest} = Compendium.ReleaseDigest.compute(digest, manifest)
 
       assert {:ok, _} =
-               Arca.ReagentStorage.insert_entry(Sanctum.Context.actor(ctx), %{
+               Arca.EntryStorage.insert_entry(Sanctum.Context.actor(ctx), %{
                  id: Ecto.UUID.generate(),
                  name: "spoof",
                  version: "1.0.0",
@@ -937,7 +937,7 @@ defmodule Sanctum.Consent.ShapeDerivationTest do
       assert bare_input.caps["tincture.connect"] == []
     end
 
-    test "a component that declares no origin names it as empty, so a shape without the key " <>
+    test "an entry that declares no origin names it as empty, so a shape without the key " <>
            "is another digest",
          %{ctx: ctx} do
       publish!(ctx, "shape-originless", "1.0.0", %{
@@ -993,7 +993,7 @@ defmodule Sanctum.Consent.ShapeDerivationTest do
         assert {:error, {:invalid_argument, message} = reason} =
                  ShapeDerivation.shape_input(ctx, ref)
 
-        # The sentence names the component and the need, and renders as is.
+        # The sentence names the entry and the need, and renders as is.
         assert message =~ ref
         assert message =~ ~s("api_key")
 

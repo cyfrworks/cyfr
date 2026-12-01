@@ -669,7 +669,7 @@ defmodule Cyfr.Providers.AttentionTest do
     Prima.Confirmation.ref(id)
   end
 
-  # An open question of the person's, a component's ask with no runner:
+  # An open question of the person's, a reagent's ask with no runner:
   # answers its ref. Its operation carries the private marker.
   defp question!(ctx) do
     Q.isolate!()

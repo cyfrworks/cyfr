@@ -6,12 +6,12 @@ defmodule Compendium.NamespacePolicy do
   The one statement of the `local`-namespace trust policy.
 
   `local` is the highest-trust namespace: the scanner indexes it, the seed
-  bundle shows through the overlay there, and its components run without a
+  bundle shows through the overlay there, and its reagents run without a
   publisher signature. So the boundary rules are absolute — **remote
   content never enters `local`** (a pull may not name it, a remote-origin
   publish may not mint into it), **only `local` registers from the
   filesystem** (a scan may not mint rows for any other namespace), and
-  **a fork's source is never `local`** (forking is how a remote component
+  **a fork's source is never `local`** (forking is how a remote entry
   becomes a user-owned local line; a local source has nothing to cross).
 
   The *predicate* stays with the path vocabulary
@@ -19,7 +19,7 @@ defmodule Compendium.NamespacePolicy do
   refusals and their one canonical message each, so the policy is written
   down once instead of restated at every ingress (OCI pull, publish,
   directory registration, fork, build). The storage-write rule — a pulled
-  component is fork-to-modify, never rewritten in place — is the shared
+  entry is fork-to-modify, never rewritten in place — is the shared
   contract `Prima.EntryNamespace`, which the storage doors below this
   domain apply too.
   """

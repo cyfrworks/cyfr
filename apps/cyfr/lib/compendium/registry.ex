@@ -3,7 +3,7 @@
 
 defmodule Compendium.Registry do
   @moduledoc """
-  The athanor's entry index: rows (`Arca.ReagentStorage`, on
+  The athanor's entry index: rows (`Arca.EntryStorage`, on
   `Arca.Repo`) over bytes the overlay serves
   (`entries/{publisher}/{kind}/{name}/{version}/` —
   `Compendium.EntryPath` owns the shape, the tenant is never in the
@@ -186,7 +186,7 @@ defmodule Compendium.Registry do
              unit_files,
              Keyword.take(opts, [:claim])
            ),
-         {:ok, component} <-
+         {:ok, entry} <-
            land_row(ctx, {"r", publisher, name, version}, metadata, validation,
              manifest: manifest_bytes,
              manifest_map: manifest_map,
@@ -195,15 +195,15 @@ defmodule Compendium.Registry do
              rollback_unit: EntryPath.version_dir("r", publisher, name, version),
              claim: Keyword.get(opts, :claim)
            ) do
-      {:ok, with_warnings(component, warnings)}
+      {:ok, with_warnings(entry, warnings)}
     end
   end
 
   # What the publish says beside the row it landed: each `provides` entry
   # it could not check, and each value that reads like a key, which the
   # publisher has published by putting it there.
-  defp with_warnings(component, []), do: component
-  defp with_warnings(component, warnings), do: Map.put(component, :warnings, warnings)
+  defp with_warnings(entry, []), do: entry
+  defp with_warnings(entry, warnings), do: Map.put(entry, :warnings, warnings)
 
   # One unit commit before the row: the component, the unit's other files
   # (its WIT folder, a pull's README and src/ tree), and the manifest
@@ -237,7 +237,7 @@ defmodule Compendium.Registry do
   # broken store, and `:outcome_unknown` says the unit is not the
   # publish's to clean up: a commit whose outcome the store could not
   # state may stand. Nothing here deletes the unit after it — a delete
-  # would retire a row that may stand — and no component row lands, so
+  # would retire a row that may stand — and no entry row lands, so
   # the tree and the rows disagree only until the indexer registers what
   # it finds.
   defp commit_outcome(answer, write_failure) do
@@ -271,11 +271,11 @@ defmodule Compendium.Registry do
     build_opts = Keyword.take(opts, [:source, :manifest, :manifest_map])
 
     result =
-      with {:ok, component} <- build_entry(ctx, key, metadata, validation, build_opts),
-           :ok <- validate_dependencies(component, opts[:manifest]),
-           {:ok, _} <- save_entry(ctx, component, opts[:allow_overwrite], opts[:claim]) do
+      with {:ok, entry} <- build_entry(ctx, key, metadata, validation, build_opts),
+           :ok <- validate_dependencies(entry, opts[:manifest]),
+           {:ok, _} <- save_entry(ctx, entry, opts[:allow_overwrite], opts[:claim]) do
         invalidate_executor_caches(ctx)
-        {:ok, component}
+        {:ok, entry}
       end
 
     with {:error, _} = error <- result do
@@ -374,7 +374,7 @@ defmodule Compendium.Registry do
              unit_files: Keyword.get(opts, :unit_files, []),
              claim: Keyword.get(opts, :claim)
            ),
-         {:ok, component} <-
+         {:ok, entry} <-
            land_row(ctx, {"t", publisher, name, version}, metadata, validation,
              source: Compendium.Source.oci(),
              manifest: manifest_bytes,
@@ -383,7 +383,7 @@ defmodule Compendium.Registry do
              rollback_unit: EntryPath.version_dir("t", publisher, name, version),
              claim: Keyword.get(opts, :claim)
            ) do
-      {:ok, with_warnings(component, warnings)}
+      {:ok, with_warnings(entry, warnings)}
     end
   end
 
@@ -429,7 +429,7 @@ defmodule Compendium.Registry do
     end
   end
 
-  defp registered({:registered, component}), do: {:ok, component}
+  defp registered({:registered, entry}), do: {:ok, entry}
   defp registered(:unchanged), do: {:ok, :unchanged}
   defp registered({:kept, :direct}), do: {:ok, :unchanged}
   defp registered({:kept, {:error, reason}}), do: {:error, reason}
@@ -448,7 +448,7 @@ defmodule Compendium.Registry do
     asked = MapSet.new(Keyword.get(opts, :units, []))
 
     with {:ok, rows} <-
-           Arca.ReagentStorage.list_entries(Sanctum.Context.actor(ctx), limit: :none) do
+           Arca.EntryStorage.list_entries(Sanctum.Context.actor(ctx), limit: :none) do
       held = Enum.group_by(rows, &row_key/1)
 
       steps =
@@ -516,10 +516,10 @@ defmodule Compendium.Registry do
         else: filesystem
 
     case derive_unit(ctx, segments) do
-      {:ok, component} ->
-        if not force? and Enum.any?(existing, &same_release?(&1, component)),
+      {:ok, entry} ->
+        if not force? and Enum.any?(existing, &same_release?(&1, entry)),
           do: {:unchanged, []},
-          else: {{:registered, component}, [{:delete, replaced}, {:put, component}]}
+          else: {{:registered, entry}, [{:delete, replaced}, {:put, entry}]}
 
       {:error, {:missing_manifest, _} = reason} ->
         {{:removed, reason}, removal(existing, filesystem)}
@@ -535,9 +535,9 @@ defmodule Compendium.Registry do
   defp missing_manifest,
     do: {:missing_manifest, "#{EntryPath.manifest_name()} not found"}
 
-  defp same_release?(row, component) do
-    row.kind == component.kind and row.digest == component.digest and
-      row.manifest == component.manifest and row.functions == component.functions
+  defp same_release?(row, entry) do
+    row.kind == entry.kind and row.digest == entry.digest and
+      row.manifest == entry.manifest and row.functions == entry.functions
   end
 
   @doc false
@@ -552,16 +552,16 @@ defmodule Compendium.Registry do
     )
     |> Enum.each(&Compendium.Cascade.name_removed(ctx, &1))
 
-    for {:registered, component} <- Map.values(plan.outcomes) do
+    for {:registered, entry} <- Map.values(plan.outcomes) do
       :telemetry.execute(
         [:cyfr, :compendium, :component, :install],
         %{system_time: System.system_time()},
         %{
-          name: component.name,
-          version: component.version,
-          publisher: component.publisher,
-          kind: component.kind,
-          digest: component.digest,
+          name: entry.name,
+          version: entry.version,
+          publisher: entry.publisher,
+          kind: entry.kind,
+          digest: entry.digest,
           athanor_id: ctx.athanor_id,
           user_id: ctx.user_id
         }
@@ -587,7 +587,7 @@ defmodule Compendium.Registry do
       metadata = build_metadata_from_manifest(manifest)
       {:ok, manifest_json} = Jason.encode(manifest)
 
-      with {:ok, component} <-
+      with {:ok, entry} <-
              build_entry(ctx, key, metadata, validation,
                source: Compendium.Source.filesystem(),
                manifest: manifest_json,
@@ -595,8 +595,8 @@ defmodule Compendium.Registry do
              ),
            # Refs validate before any row moves: a manifest gone
            # dep-broken keeps the existing row standing.
-           :ok <- validate_dependencies(component, manifest),
-           do: {:ok, component}
+           :ok <- validate_dependencies(entry, manifest),
+           do: {:ok, entry}
     end
   end
 
@@ -707,7 +707,7 @@ defmodule Compendium.Registry do
   end
 
   defp search_rows(ctx, opts, filters, limit) do
-    case Arca.ReagentStorage.list_entries(Sanctum.Context.actor(ctx), opts) do
+    case Arca.EntryStorage.list_entries(Sanctum.Context.actor(ctx), opts) do
       {:ok, results} ->
         results =
           results
@@ -748,7 +748,7 @@ defmodule Compendium.Registry do
   end
 
   defp get_row(ctx, name, version, publisher, kind) do
-    case Arca.ReagentStorage.get_entry(
+    case Arca.EntryStorage.get_entry(
            Sanctum.Context.actor(ctx),
            name,
            version,
@@ -794,7 +794,7 @@ defmodule Compendium.Registry do
   The kind `"agent"`, a grant source (`Prima.EntryRef.source_kinds/0`),
   is answered by `Compendium.AgentSource`: never a registry row.
 
-  Returns the undecoded row (as `Arca.ReagentStorage` produced it);
+  Returns the undecoded row (as `Arca.EntryStorage` produced it);
   `get_latest/4` wraps it in the decoded document shape.
   """
   @spec latest_row(Context.t(), String.t(), String.t() | nil, String.t()) ::
@@ -823,7 +823,7 @@ defmodule Compendium.Registry do
       limit: :none
     ]
 
-    case Arca.ReagentStorage.list_entries(Sanctum.Context.actor(ctx), opts) do
+    case Arca.EntryStorage.list_entries(Sanctum.Context.actor(ctx), opts) do
       {:ok, []} -> {:error, :not_found}
       {:ok, rows} -> {:ok, latest_of(rows)}
       {:error, reason} -> {:error, reason}
@@ -851,16 +851,16 @@ defmodule Compendium.Registry do
 
   defp blob(ctx, digest) do
     # Direct digest lookup via indexed query (replaces O(n) linear scan)
-    case Arca.ReagentStorage.get_by_digest(Sanctum.Context.actor(ctx), digest) do
+    case Arca.EntryStorage.get_by_digest(Sanctum.Context.actor(ctx), digest) do
       {:ok, %{kind: "t"}} ->
         # Tinctures are directory-based, not single binary blobs
         {:error, :not_applicable}
 
-      {:ok, component} ->
-        path = EntryPath.wasm_path(component.publisher, component.name, component.version)
+      {:ok, entry} ->
+        path = EntryPath.wasm_path(entry.publisher, entry.name, entry.version)
 
         Logger.debug(
-          "[Registry.get_blob] Found #{component.name}:#{component.version}, reading path=#{inspect(path)}"
+          "[Registry.get_blob] Found #{entry.name}:#{entry.version}, reading path=#{inspect(path)}"
         )
 
         case Arca.get(Sanctum.Context.actor(ctx), path) do
@@ -877,7 +877,7 @@ defmodule Compendium.Registry do
               {:ok, content}
             else
               Logger.error(
-                "[Registry.get_blob] digest mismatch for #{component.name}:#{component.version} — " <>
+                "[Registry.get_blob] digest mismatch for #{entry.name}:#{entry.version} — " <>
                   "row says #{digest}, bytes hash to #{actual}"
               )
 
@@ -921,19 +921,19 @@ defmodule Compendium.Registry do
   end
 
   defp delete_row(ctx, name, version, publisher, kind) do
-    case Arca.ReagentStorage.get_entry(
+    case Arca.EntryStorage.get_entry(
            Sanctum.Context.actor(ctx),
            name,
            version,
            publisher,
            kind
          ) do
-      {:ok, component} ->
-        with {:ok, disposition} <- delete_disposition(ctx, component),
-             :ok <- cleanup_entry_associations(ctx, component) do
+      {:ok, entry} ->
+        with {:ok, disposition} <- delete_disposition(ctx, entry),
+             :ok <- cleanup_entry_associations(ctx, entry) do
           # Delete exactly the row that was dispositioned and whose bytes
           # were just removed: its whole key, kind included.
-          Arca.ReagentStorage.delete_entry(
+          Arca.EntryStorage.delete_entry(
             Sanctum.Context.actor(ctx),
             name,
             version,
@@ -941,7 +941,7 @@ defmodule Compendium.Registry do
             kind
           )
 
-          Compendium.Cascade.name_removed(ctx, component)
+          Compendium.Cascade.name_removed(ctx, entry)
           invalidate_executor_caches(ctx)
 
           :telemetry.execute(
@@ -969,10 +969,10 @@ defmodule Compendium.Registry do
   end
 
   # Provenance decides the refusals: a shipped copy is restored rather
-  # than deleted; the athanor's own work and a pulled component delete
+  # than deleted; the athanor's own work and a pulled entry delete
   # outright.
-  defp delete_disposition(ctx, component) do
-    case Compendium.Provenance.of(ctx, component) do
+  defp delete_disposition(ctx, entry) do
+    case Compendium.Provenance.of(ctx, entry) do
       {:ok, :bundled} -> {:error, :bundled}
       {:ok, own_or_remote} when own_or_remote in [:user, :remote] -> {:ok, :deleted}
       {:error, _} = error -> error
@@ -992,15 +992,15 @@ defmodule Compendium.Registry do
   def reset(%Context{} = ctx, name, version, publisher, kind)
       when is_binary(name) and is_binary(version) and is_binary(kind) do
     with :ok <- ProjectionReconciler.await(ctx, @root),
-         {:ok, component} <-
-           Arca.ReagentStorage.get_entry(
+         {:ok, entry} <-
+           Arca.EntryStorage.get_entry(
              Sanctum.Context.actor(ctx),
              name,
              version,
              EntryPath.normalize_publisher(publisher),
              kind
            ) do
-      unit = Compendium.Provenance.version_dir(component)
+      unit = Compendium.Provenance.version_dir(entry)
 
       case Arca.Overlay.pull_shipped(Sanctum.Context.actor(ctx), unit) do
         :ok ->
@@ -1073,7 +1073,7 @@ defmodule Compendium.Registry do
                 # the files stream from the scratch dir one at a time
                 # (lazy reads keep the memory bound), the tree's manifest
                 # is the sentinel and lands last, a partial write rolls
-                # back — the registry never records a healthy component
+                # back — the registry never records a healthy entry
                 # whose stored files miss its digest.
                 source =
                   {:files,
@@ -1258,12 +1258,12 @@ defmodule Compendium.Registry do
   # from the manifest at activation time (`Compendium.Activation`), so
   # nothing is stored here — a bad ref simply refuses the registration.
 
-  defp validate_dependencies(_component, nil), do: :ok
+  defp validate_dependencies(_entry, nil), do: :ok
 
-  defp validate_dependencies(component, manifest) when is_binary(manifest) do
+  defp validate_dependencies(entry, manifest) when is_binary(manifest) do
     case Jason.decode(manifest) do
       {:ok, decoded} ->
-        validate_dependencies(component, decoded)
+        validate_dependencies(entry, decoded)
 
       {:error, err} ->
         Logger.warning(
@@ -1274,10 +1274,10 @@ defmodule Compendium.Registry do
     end
   end
 
-  defp validate_dependencies(component, manifest) when is_map(manifest) do
-    component_id = component[:id] || component["id"]
+  defp validate_dependencies(entry, manifest) when is_map(manifest) do
+    entry_id = entry[:id] || entry["id"]
 
-    case DependencyResolver.extract_from_manifest(manifest, component_id) do
+    case DependencyResolver.extract_from_manifest(manifest, entry_id) do
       {:ok, _deps} ->
         :ok
 
@@ -1293,8 +1293,8 @@ defmodule Compendium.Registry do
 
   # For local publisher, allow overwrite (skip check_not_exists).
   # Other publishers reject duplicates.
-  defp put_entry(ctx, component, claim) do
-    Arca.ReagentStorage.put_entry(Sanctum.Context.actor(ctx), component, claims(claim))
+  defp put_entry(ctx, entry, claim) do
+    Arca.EntryStorage.put_entry(Sanctum.Context.actor(ctx), entry, claims(claim))
   end
 
   # A fill's claim, when the publish carries one, as a write's option.
@@ -1304,24 +1304,24 @@ defmodule Compendium.Registry do
   # Atomically insert or upsert depending on allow_overwrite.
   # For local publisher, always upsert (allow_overwrite semantics).
   # For non-local, use insert_entry to detect duplicates atomically.
-  defp save_entry(ctx, component, true = _allow_overwrite, claim) do
-    put_entry(ctx, component, claim)
+  defp save_entry(ctx, entry, true = _allow_overwrite, claim) do
+    put_entry(ctx, entry, claim)
   end
 
-  defp save_entry(ctx, component, false, claim) do
-    if EntryPath.local_publisher?(component.publisher) do
-      put_entry(ctx, component, claim)
+  defp save_entry(ctx, entry, false, claim) do
+    if EntryPath.local_publisher?(entry.publisher) do
+      put_entry(ctx, entry, claim)
     else
-      case Arca.ReagentStorage.insert_entry(
+      case Arca.EntryStorage.insert_entry(
              Sanctum.Context.actor(ctx),
-             component,
+             entry,
              claims(claim)
            ) do
         {:ok, _} = ok ->
           ok
 
         {:error, :already_exists} ->
-          {:error, {:already_exists, component.name, component.version}}
+          {:error, {:already_exists, entry.name, entry.version}}
 
         error ->
           error
@@ -1341,7 +1341,7 @@ defmodule Compendium.Registry do
     source = Keyword.fetch!(opts, :source)
     manifest = Keyword.get(opts, :manifest)
 
-    # Arca.ReagentStorage validates the source value when writing the row.
+    # Arca.EntryStorage validates the source value when writing the row.
 
     # Every ingress converges here, so this is the one place activation
     # identity is computed. Callers pass the already-decoded manifest so the
@@ -1350,7 +1350,7 @@ defmodule Compendium.Registry do
            Compendium.ReleaseDigest.compute(validation.digest, Keyword.get(opts, :manifest_map)),
          {:ok, tags_json} <- Jason.encode(Map.get(metadata, :tags, [])),
          {:ok, described} <- described_columns(kind, validation) do
-      component =
+      entry =
         Map.merge(described, %{
           id: Compendium.EntryId.compute(kind, publisher, name, version, ctx.athanor_id),
           name: name,
@@ -1376,10 +1376,10 @@ defmodule Compendium.Registry do
         })
 
       # Validate entry identity here — in the registry (the entry domain)
-      # — so Arca.ReagentStorage persists already-validated attributes. A
+      # — so Arca.EntryStorage persists already-validated attributes. A
       # validation error returns directly (not wrapped as a JSON-encode
       # failure, which only the `<-` clauses above produce).
-      with :ok <- validate_attrs(component), do: {:ok, component}
+      with :ok <- validate_attrs(entry), do: {:ok, entry}
     else
       # A manifest the canonicalizer refuses (a float or null in a security
       # block) is a malformed release, not an encoding accident — keep the
@@ -1411,7 +1411,7 @@ defmodule Compendium.Registry do
   end
 
   # Local entries arrive as the plain, atom-keyed rows
-  # `Arca.ReagentStorage` answers and remote entries as maps; either has
+  # `Arca.EntryStorage` answers and remote entries as maps; either has
   # its JSON-text columns decoded here, and its pinned reference added as
   # `:entry_ref`. A reagent's functions, exports and imports decode to
   # lists; a tincture's stay nil, since it has none.
@@ -1433,8 +1433,8 @@ defmodule Compendium.Registry do
 
   # A manifest that does not decode is damage, and reaches every reader as
   # the bytes storage holds: `Prima.Manifest.decode_strict/1` refuses them,
-  # where nil would read as a component that declares nothing. The line
-  # names the component, never the manifest's bytes.
+  # where nil would read as an entry that declares nothing. The line
+  # names the entry, never the manifest's bytes.
   defp decode_manifest_json(value, row) when is_binary(value) do
     case Prima.Json.decode(value) do
       {:ok, map} when is_map(map) ->
@@ -1446,14 +1446,14 @@ defmodule Compendium.Registry do
     end
   end
 
-  defp add_entry_ref(component), do: Map.put(component, :entry_ref, entry_ref(component))
+  defp add_entry_ref(entry), do: Map.put(entry, :entry_ref, entry_ref(entry))
 
-  defp entry_ref(component) do
+  defp entry_ref(entry) do
     Prima.EntryRef.build(
-      component[:kind],
-      EntryPath.normalize_publisher(component[:publisher]),
-      component[:name],
-      component[:version]
+      entry[:kind],
+      EntryPath.normalize_publisher(entry[:publisher]),
+      entry[:name],
+      entry[:version]
     )
   end
 
@@ -1475,20 +1475,20 @@ defmodule Compendium.Registry do
   # Filter Functions
   # ============================================================================
 
-  defp filter_by_tags(components, nil), do: components
-  defp filter_by_tags(components, []), do: components
+  defp filter_by_tags(entries, nil), do: entries
+  defp filter_by_tags(entries, []), do: entries
 
-  defp filter_by_tags(components, tags) do
-    Enum.filter(components, fn c ->
-      component_tags = Map.get(c, :tags, [])
-      Enum.all?(tags, &(&1 in component_tags))
+  defp filter_by_tags(entries, tags) do
+    Enum.filter(entries, fn c ->
+      entry_tags = Map.get(c, :tags, [])
+      Enum.all?(tags, &(&1 in entry_tags))
     end)
   end
 
-  defp filter_by_license(components, nil), do: components
+  defp filter_by_license(entries, nil), do: entries
 
-  defp filter_by_license(components, license) do
-    Enum.filter(components, &(&1.license == license))
+  defp filter_by_license(entries, license) do
+    Enum.filter(entries, &(&1.license == license))
   end
 
   # ============================================================================
@@ -1869,7 +1869,7 @@ defmodule Compendium.Registry do
   end
 
   defp release_status(ctx, {kind, publisher, name, version}, digest, manifest_json) do
-    case Arca.ReagentStorage.get_entry(
+    case Arca.EntryStorage.get_entry(
            Sanctum.Context.actor(ctx),
            name,
            version,
@@ -1909,20 +1909,20 @@ defmodule Compendium.Registry do
   # Cleanup Helpers
   # ============================================================================
 
-  defp cleanup_entry_associations(ctx, comp) do
-    kind = comp.kind
-    publisher = EntryPath.normalize_publisher(Map.get(comp, :publisher))
+  defp cleanup_entry_associations(ctx, entry) do
+    kind = entry.kind
+    publisher = EntryPath.normalize_publisher(Map.get(entry, :publisher))
 
     # Delete entire version directory (wasm, wit/, manifest, README, src/,
     # etc.) — and PROPAGATE a failure: the caller keeps the row when the
     # bytes survive, so DB and storage cannot diverge. (A missing tree is
     # `:ok` by the delete_tree contract.)
-    version_dir = EntryPath.version_dir(kind, publisher, comp.name, comp.version)
+    version_dir = EntryPath.version_dir(kind, publisher, entry.name, entry.version)
 
     case Arca.delete_tree(Sanctum.Context.actor(ctx), version_dir) do
       :ok ->
         # Clean up empty parent directories (name, kind, then publisher)
-        maybe_remove_empty_dir(ctx, EntryPath.name_dir(kind, publisher, comp.name))
+        maybe_remove_empty_dir(ctx, EntryPath.name_dir(kind, publisher, entry.name))
         maybe_remove_empty_dir(ctx, EntryPath.kind_dir(kind, publisher))
         maybe_remove_empty_dir(ctx, EntryPath.publisher_dir(publisher))
 
@@ -1941,7 +1941,7 @@ defmodule Compendium.Registry do
   @doc false
   def invalidate_executor_caches(%Context{athanor_id: athanor_id}) do
     # Every writer keys through Arca.Cache.Keys, so the sweep matches exactly
-    # what was written: component metadata (Opus.Admission), resolved
+    # what was written: entry metadata (Opus.Admission), resolved
     # activations (Compendium.Activation) and live shape digests
     # (Sanctum.Consent.ShapeDerivation) — all functions of this athanor's
     # registry. Compiled components are keyed by digest and need no sweep: a
@@ -1951,9 +1951,7 @@ defmodule Compendium.Registry do
     # that begins after it (`Arca.Cache.Epoch`); the drops are cleanup.
     Arca.Cache.Epoch.advance(Arca.Cache.Keys.registry_epoch(Prima.Actor.in_athanor(athanor_id)))
 
-    Arca.Cache.delete_match(
-      Arca.Cache.Keys.match_entry_meta(Prima.Actor.in_athanor(athanor_id))
-    )
+    Arca.Cache.delete_match(Arca.Cache.Keys.match_entry_meta(Prima.Actor.in_athanor(athanor_id)))
 
     Arca.Cache.delete_match(Arca.Cache.Keys.match_activation(Prima.Actor.in_athanor(athanor_id)))
 

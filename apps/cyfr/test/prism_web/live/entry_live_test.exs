@@ -883,7 +883,7 @@ defmodule PrismWeb.EntryLiveTest do
           authenticated: true
         )
 
-      %{person: person, component: Q.reagent!(person)}
+      %{person: person, reagent: Q.reagent!(person)}
     end
 
     @page "/compendium/r:local.tables:1.0.0"
@@ -950,11 +950,11 @@ defmodule PrismWeb.EntryLiveTest do
     test "offers the callers its questions have had, and sets an answer for one of them", %{
       conn: conn,
       person: person,
-      component: component
+      reagent: reagent
     } do
-      {run, _ref} = Q.open!(person, component, caller: "agent:aqua")
+      {run, _ref} = Q.open!(person, reagent, caller: "agent:aqua")
       Q.end!(person, run, :withdrawn)
-      {run, _ref} = Q.open!(person, component, caller: "unknown")
+      {run, _ref} = Q.open!(person, reagent, caller: "unknown")
       Q.end!(person, run, :withdrawn)
 
       {view, html} = mount_athanor(conn, @page)
@@ -1111,7 +1111,7 @@ defmodule PrismWeb.EntryLiveTest do
       render(view)
 
       :ok =
-        Arca.ReagentStorage.delete_entry(
+        Arca.EntryStorage.delete_entry(
           Sanctum.Context.actor(person),
           "tables",
           "1.0.0",
@@ -1132,10 +1132,10 @@ defmodule PrismWeb.EntryLiveTest do
     test "a permission given on the page's own card is listed at once", %{
       conn: conn,
       person: person,
-      component: component
+      reagent: reagent
     } do
       {view, _html} = mount_athanor(conn, @page)
-      {_run, ref} = Q.open!(person, component)
+      {_run, ref} = Q.open!(person, reagent)
 
       Prima.Test.Wait.wait_until(
         fn -> has_element?(view, ~s([data-test="question"][data-ref="#{ref}"])) end,
@@ -1181,11 +1181,11 @@ defmodule PrismWeb.EntryLiveTest do
       conn: conn,
       user: user,
       person: person,
-      component: component
+      reagent: reagent
     } do
       {view, _html} = mount_athanor(conn, @page)
       other = other_screen!(user)
-      {_run, ref} = Q.open!(person, component)
+      {_run, ref} = Q.open!(person, reagent)
       card!(view, ref)
       card!(other, ref)
 
@@ -1202,12 +1202,12 @@ defmodule PrismWeb.EntryLiveTest do
     # The first screen busy while the question opens and is answered on
     # the second: it never draws the card, and still reads its list again.
     test "a permission given on another screen while this one was busy is listed without a reload",
-         %{conn: conn, user: user, person: person, component: component} do
+         %{conn: conn, user: user, person: person, reagent: reagent} do
       {view, _html} = mount_athanor(conn, @page)
       other = other_screen!(user)
 
       :ok = :sys.suspend(view.pid)
-      {_run, ref} = Q.open!(person, component)
+      {_run, ref} = Q.open!(person, reagent)
       card!(other, ref)
       other |> element(~s([data-choice="allow_hour_this_caller"])) |> render_click()
       assert [_answer] = Q.standing(person)
@@ -1226,12 +1226,12 @@ defmodule PrismWeb.EntryLiveTest do
       conn: conn,
       user: user,
       person: person,
-      component: component
+      reagent: reagent
     } do
       {view, _html} = mount_athanor(conn, @page)
       set!(view, "delete_rows", %{"effect" => "deny", "caller" => "any", "lasts" => "always"})
       other = other_screen!(user)
-      {_run, ref} = Q.open!(person, component)
+      {_run, ref} = Q.open!(person, reagent)
       card!(view, ref)
 
       other |> element(~s([data-choice="allow_once"])) |> render_click()
@@ -1247,10 +1247,10 @@ defmodule PrismWeb.EntryLiveTest do
       user: user,
       person: person
     } do
-      other_component = Q.reagent!(person, "rows")
+      other_reagent = Q.reagent!(person, "rows")
       {view, _html} = mount_athanor(conn, @page)
       other = other_screen!(user)
-      {_run, ref} = Q.open!(person, other_component)
+      {_run, ref} = Q.open!(person, other_reagent)
       card!(view, ref)
 
       other |> element(~s([data-choice="allow_hour_this_caller"])) |> render_click()

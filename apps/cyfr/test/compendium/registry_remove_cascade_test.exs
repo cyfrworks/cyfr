@@ -32,12 +32,12 @@ defmodule Compendium.RegistryRemoveCascadeTest do
   defp publish!(ctx, name, version) do
     wit = Cyfr.Test.Guests.unit_files(:reagent)
 
-    {:ok, component} =
+    {:ok, entry} =
       Compendium.Registry.publish_bytes(ctx, @wasm, %{name: name, version: version},
         unit_files: wit
       )
 
-    component
+    entry
   end
 
   defp seed_profile!(ctx, name_ref) do
