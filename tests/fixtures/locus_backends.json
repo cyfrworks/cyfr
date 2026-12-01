@@ -6592,6 +6592,9 @@
           "route": "close"
         },
         {
+          "awaiting": "c1"
+        },
+        {
           "process": {
             "exited": {
               "signal": "SIGTERM"
