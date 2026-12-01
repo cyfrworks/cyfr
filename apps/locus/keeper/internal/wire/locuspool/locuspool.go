@@ -71,7 +71,7 @@ func envelope(service string) macenvelope.Envelope {
 
 // HeldPoolKey is service's pool key, derived over its pool label from the
 // key the service holds: the runtime's worker key, the builds service's
-// request key (Prima.LocusPool.held_pool_key/2).
+// request key (as Prima.LocusPool.pool_key/2 derives it).
 func HeldPoolKey(service string, held macenvelope.Key) macenvelope.Key {
 	return macenvelope.Derive(held, envelope(service).Prefix)
 }
