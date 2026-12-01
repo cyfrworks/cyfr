@@ -47,6 +47,16 @@ defmodule Compendium.Builds do
   not verify, and a caller cancelled or killed while the builder worked
   all leave the unit as it was.
 
+  A build ends when its entry is registered, before it answers: the
+  entry tool's register, through the catalog's dispatch, and the build
+  reads its own entry's outcome from it. Registered, or standing
+  unchanged, the build succeeds with that `registration`. Refused — a
+  manifest its validator refuses, pins its bytes do not hold, anything
+  registration refuses — the build is refused in that refusal's sentence,
+  saying the files it built are kept in the unit: `compile/3` answers the
+  refusal, a started build's row is recorded failed with it (`status/2`),
+  and the build page and the command line show it as a failure.
+
   A build has 270 seconds: the deadline the builder is sent and the client
   holds, inside the five minutes a tool call may take.
 
@@ -95,12 +105,14 @@ defmodule Compendium.Builds do
 
   @doc """
   Build `reference` (a local entry, its version resolved when absent),
-  publish its output and start its registration.
+  publish its output and register the entry.
 
   Answers the operation's result — `status`, `reference`, `digest`,
   `size`, `files`, `exports`, `language`, `target_type` and
-  `registration: "pending"` — or a refusal `Sanctum.Refusals.render/1`
-  renders.
+  `registration`, `"registered"` or `"unchanged"` — or a refusal
+  `Sanctum.Refusals.render/1` renders. A build whose entry registration
+  refuses is refused in the registration's sentence, its built files kept
+  in the unit (see "A build's life").
   """
   @spec compile(Context.t(), String.t(), [option()]) :: {:ok, map()} | {:error, term()}
   def compile(%Context{} = ctx, reference, opts \\ []) when is_binary(reference) do
@@ -394,10 +406,10 @@ defmodule Compendium.Builds do
       unit = %{kind: kind, name: name, version: version, sources: sources, libraries: libraries}
 
       with {:ok, built} <- build(build, unit),
-           :ok <- publish(ctx, unit, built) do
-        register(build)
+           :ok <- publish(ctx, unit, built),
+           {:ok, registration} <- register(ctx, unit) do
         progress(build, :complete, completed(built))
-        {:ok, result(build, built)}
+        {:ok, result(build, built, registration)}
       else
         {:error, _reason} = error ->
           progress(build, :error, "Build failed")
@@ -406,7 +418,7 @@ defmodule Compendium.Builds do
     end
   end
 
-  defp result(%{reference: reference}, built) do
+  defp result(%{reference: reference}, built, registration) do
     %{
       status: "compiled",
       reference: reference,
@@ -416,7 +428,7 @@ defmodule Compendium.Builds do
       exports: built.exports,
       language: built.language,
       target_type: built.target_type,
-      registration: "pending"
+      registration: registration
     }
   end
 
@@ -882,44 +894,40 @@ defmodule Compendium.Builds do
 
   # Registration goes through the catalog's dispatch, never a provider's
   # handler, so it takes the same authorization, timeout and request-log
-  # row as any other call; a registration that fails falls back to a scan.
-  # A started build's row carries the outcome; a build with no row told
-  # its caller `"pending"` and this is a no-op.
-  defp register(%{ctx: ctx, build_id: build_id}) do
-    logger_metadata = Prima.LoggerContext.capture()
+  # row as any other call. The build's answer is its own entry's outcome
+  # in that registration: another entry's refusal is that entry's, and
+  # not the build's.
+  defp register(ctx, unit) do
+    case Sanctum.Gate.call_external("entry", ctx, %{"action" => "register"}) do
+      {:ok, scanned} ->
+        scanned |> field(:entries) |> List.wrap() |> Enum.find(&own?(&1, unit)) |> registered()
 
-    started =
-      Task.Supervisor.start_child(@supervisor, fn ->
-        Prima.LoggerContext.restore(logger_metadata)
-
-        outcome =
-          case Sanctum.Gate.call_external("entry", ctx, %{"action" => "register"}) do
-            {:ok, _} ->
-              "done"
-
-            {:error, reason} ->
-              Logger.warning(
-                "[Compendium.Builds] registration after the build failed: #{inspect(reason)}"
-              )
-
-              Compendium.AutoIndexer.scan(ctx: ctx)
-              "indexed"
-          end
-
-        BuildRecords.record_registration(Context.actor(ctx), build_id, outcome)
-      end)
-
-    # A task the supervisor refused would leave the row reading
-    # `registration: "pending"` with nothing logged.
-    with {:error, reason} <- started do
-      Logger.warning(
-        "[Compendium.Builds] could not start registration for build #{build_id}: " <>
-          inspect(reason)
-      )
-
-      BuildRecords.record_registration(Context.actor(ctx), build_id, "failed")
+      {:error, _reason} = refused ->
+        refused
     end
-
-    :ok
   end
+
+  defp own?(entry, unit) do
+    field(entry, :kind) == unit.kind and field(entry, :name) == unit.name and
+      field(entry, :version) == unit.version
+  end
+
+  defp registered(nil),
+    do: kept("the entry index did not take it; register it again (cyfr register)")
+
+  defp registered(entry) do
+    case field(entry, :status) do
+      status when status in ["registered", "unchanged"] -> {:ok, status}
+      _refused -> kept(field(entry, :error) || "registration refused it")
+    end
+  end
+
+  defp kept(why) do
+    {:error,
+     {:invalid_argument,
+      "The build's files are saved in the entry, but the entry was not registered: " <> why}}
+  end
+
+  defp field(map, key) when is_map(map), do: Map.get(map, key, Map.get(map, Atom.to_string(key)))
+  defp field(_other, _key), do: nil
 end

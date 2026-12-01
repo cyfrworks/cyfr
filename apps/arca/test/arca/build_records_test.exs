@@ -55,27 +55,6 @@ defmodule Arca.BuildRecordsTest do
     refute Map.has_key?(record, "result")
   end
 
-  test "registration outcome lands on the finished row, and a missing row is a no-op", %{
-    actor: actor
-  } do
-    :ok = BuildRecords.record_started(actor, "build_r", "r:local.demo:0.1.0")
-
-    :ok =
-      BuildRecords.record_finished(actor, "build_r", "compiled", %{
-        "digest" => "sha256:abc",
-        "registration" => "pending"
-      })
-
-    :ok = BuildRecords.record_registration(actor, "build_r", "done")
-
-    assert {:ok, %{"result" => result}} = BuildRecords.get(actor, "build_r")
-    assert result["registration"] == "done"
-    assert result["digest"] == "sha256:abc"
-
-    # Sync builds have no row — the outcome went to the caller inline.
-    assert :ok = BuildRecords.record_registration(actor, "build_none", "done", 1)
-  end
-
   test "records are tenant-scoped", %{actor: actor} do
     :ok = BuildRecords.record_started(actor, "build_t", "r:local.demo:0.1.0")
 
@@ -118,23 +97,6 @@ defmodule Arca.BuildRecordsTest do
     assert again["status"] == "started"
     assert again["reference"] == "r:local.demo:0.2.0"
     refute Map.has_key?(again, "error")
-  end
-
-  test "a registration outcome cannot be written onto another athanor's row", %{actor: actor} do
-    :ok = BuildRecords.record_started(actor, "build_reg", "r:local.demo:0.1.0")
-
-    :ok =
-      BuildRecords.record_finished(actor, "build_reg", "compiled", %{
-        "digest" => "sha256:abc",
-        "registration" => "pending"
-      })
-
-    other = actor("ath_other_#{:rand.uniform(100_000)}")
-    # One attempt: a foreign row reads as no row, which is the no-op arm.
-    assert :ok = BuildRecords.record_registration(other, "build_reg", "stolen", 1)
-
-    assert {:ok, %{"result" => result}} = BuildRecords.get(actor, "build_reg")
-    assert result["registration"] == "pending"
   end
 
   test "prune keeps the newest rows of the actor's athanor and no one else's", %{actor: actor} do
@@ -232,7 +194,6 @@ defmodule Arca.BuildRecordsTest do
       assert {:error, :no_athanor} =
                BuildRecords.record_finished(nobody, "build_x", "failed", "no")
 
-      assert {:error, :no_athanor} = BuildRecords.record_registration(nobody, "build_x", "done")
       assert {:error, :no_athanor} = BuildRecords.prune(nobody, 10)
     end
 
@@ -253,7 +214,6 @@ defmodule Arca.BuildRecordsTest do
       assert {:error, :no_athanor} =
                BuildRecords.record_finished(empty, "build_x", "failed", "no")
 
-      assert {:error, :no_athanor} = BuildRecords.record_registration(empty, "build_x", "done")
       assert {:error, :no_athanor} = BuildRecords.prune(empty, 10)
     end
 

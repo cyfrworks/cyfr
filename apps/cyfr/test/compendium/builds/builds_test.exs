@@ -123,7 +123,7 @@ defmodule Compendium.BuildsTest do
                exports: real.exports,
                language: "rust",
                target_type: "reagent",
-               registration: "pending"
+               registration: "registered"
              }
 
       # The builder was sent the unit's build input and nothing else of it.
@@ -149,7 +149,9 @@ defmodule Compendium.BuildsTest do
       end
 
       assert {:ok, @lock} = Arca.get(Sanctum.Context.actor(ctx), @unit ++ ["src", "Cargo.lock"])
-      wait_until(fn -> registered?(ctx) end, 10_000, "the built reagent to be registered")
+
+      # Registered before the build answered.
+      assert registered?(ctx)
 
       assert {:ok, entry} = Compendium.Registry.get(ctx, "adder", "0.1.0", "local", "r")
       assert entry.digest == real.digest
@@ -182,7 +184,7 @@ defmodule Compendium.BuildsTest do
   end
 
   describe "a started build" do
-    test "answers its id at once; its row reads started, then carries the result and the registration",
+    test "answers its id at once; its row reads started, then carries the result with its registration",
          %{ctx: ctx} do
       test = self()
       ScriptedBuilder.script([{:stream, [{:hold, test}, {:result, reagent()}]}])
@@ -207,19 +209,10 @@ defmodule Compendium.BuildsTest do
         "the build's row to carry its result"
       )
 
+      # The row carries the registration with the result: the build ended
+      # once its entry was registered.
+      assert {:ok, %{"result" => %{"registration" => "registered"}}} = status(ctx, "build_row")
       assert {:ok, @wasm} = Arca.get(Sanctum.Context.actor(ctx), @wasm_path)
-
-      wait_until(
-        fn ->
-          match?(
-            {:ok, %{"result" => %{"registration" => "done"}}},
-            status(ctx, "build_row")
-          )
-        end,
-        10_000,
-        "the build's row to carry its registration"
-      )
-
       assert registered?(ctx)
       ScriptedBuilder.await_builds()
     end
@@ -284,6 +277,117 @@ defmodule Compendium.BuildsTest do
         _ -> nil
       end
     end) || flunk("no started build is running")
+  end
+
+  describe "a build whose own entry registration refuses" do
+    # The unit's manifest, as a sync or a hand edit can leave it: written
+    # past the files tool, whose own write would refuse it.
+    defp manifest!(ctx, blocks) do
+      manifest =
+        Map.merge(
+          %{"name" => "adder", "version" => "0.1.0", "publisher" => "local"},
+          blocks
+        )
+
+      :ok =
+        Arca.put(
+          Sanctum.Context.actor(ctx),
+          EntryPath.manifest_path("r", "local", "adder", "0.1.0"),
+          Jason.encode!(manifest)
+        )
+    end
+
+    @bad_need %{
+      "needs" => %{
+        "api_key" => %{
+          "type" => "api_key:example.com",
+          "reason" => "to call the example API",
+          "fields" => ["KEY"],
+          "program" => "x"
+        }
+      }
+    }
+
+    test "is refused in the registration's sentence, its built files kept: a manifest refusal",
+         %{ctx: ctx} do
+      manifest!(ctx, @bad_need)
+      ScriptedBuilder.script([{:stream, [{:result, reagent()}]}])
+
+      assert {:error, reason} = compile(ctx)
+
+      assert Sanctum.Refusals.render(reason) =~
+               ~r/^The build's files are saved in the entry, but the entry was not registered: The manifest is refused: needs\.api_key /
+
+      # The files it built are in the unit; no row stands for them.
+      assert {:ok, @wasm} = Arca.get(Sanctum.Context.actor(ctx), @wasm_path)
+      refute registered?(ctx)
+      ScriptedBuilder.await_builds()
+    end
+
+    test "is refused in the registration's sentence: pins the built bytes do not hold",
+         %{ctx: ctx} do
+      embed = Path.expand("../../../../../tests/wasm/embed", __DIR__)
+      library = File.read!(Path.join(embed, "indicators.wasm"))
+      wit = File.read!(Path.join([embed, "indicators", "wit", "indicators.wit"]))
+
+      {:ok, _} =
+        Compendium.Registry.publish_bytes(
+          ctx,
+          library,
+          %{
+            name: "indicators",
+            version: "0.1.0",
+            description: "A library",
+            manifest:
+              Jason.encode!(%{"name" => "indicators", "version" => "0.1.0", "description" => "x"})
+          },
+          unit_files: [{["wit", "indicators.wit"], wit}]
+        )
+
+      digest = Prima.Digest.sha256(library)
+
+      manifest!(ctx, %{
+        "embeds" => [%{"reference" => "r:local.indicators:0.1.0", "digest" => digest}]
+      })
+
+      # The builder answers a reagent with nothing composed into it.
+      ScriptedBuilder.script([{:stream, [{:result, reagent()}]}])
+
+      assert {:error, reason} = compile(ctx)
+
+      assert Sanctum.Refusals.render(reason) ==
+               "The build's files are saved in the entry, but the entry was not registered: " <>
+                 "The reagent does not hold r:local.indicators:0.1.0 at #{digest}, which its " <>
+                 "embeds pins; build it with the libraries embeds names."
+
+      # The library's bytes and WIT went to the builder with the sources.
+      assert [%{libraries: [%{reference: "r:local.indicators:0.1.0", digest: ^digest}]}] =
+               ScriptedBuilder.requests()
+
+      refute registered?(ctx)
+      ScriptedBuilder.await_builds()
+    end
+
+    test "started, its row is recorded failed with the registration's sentence", %{ctx: ctx} do
+      manifest!(ctx, @bad_need)
+      ScriptedBuilder.script([{:stream, [{:result, reagent()}]}])
+
+      assert {:ok, %{status: "started", build_id: build_id}} = compile(ctx, %{"async" => true})
+
+      wait_until(
+        fn -> match?({:ok, %{"status" => "failed"}}, status(ctx, build_id)) end,
+        10_000,
+        "the build's row to carry its refusal"
+      )
+
+      assert {:ok, %{"error" => error}} = status(ctx, build_id)
+
+      assert error =~
+               ~r/^The build's files are saved in the entry, but the entry was not registered: The manifest is refused: needs\.api_key /
+
+      refute registered?(ctx)
+      ScriptedBuilder.await_builds()
+    end
   end
 
   describe "a build whose caller goes away" do
