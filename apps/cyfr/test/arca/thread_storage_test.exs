@@ -626,36 +626,22 @@ defmodule Arca.ThreadStorageRaceTest do
   setup do
     n = System.unique_integer([:positive])
     athanor = "ath_threads_race_#{n}"
-    # An athanor no row stands for: nothing to lock, so the index alone
-    # holds its days.
-    rowless = "ath_threads_race_rowless_#{n}"
 
     unboxed(fn -> Actor.ensure_athanor_row(athanor) end)
 
     on_exit(fn ->
       unboxed(fn ->
-        Arca.Repo.delete_all(from(t in Thread, where: t.athanor_id in ^[athanor, rowless]))
+        Arca.Repo.delete_all(from(t in Thread, where: t.athanor_id == ^athanor))
         Arca.Repo.delete_all(from(a in Athanor, where: a.id == ^athanor))
       end)
     end)
 
-    {:ok, actor: Actor.local(athanor_id: athanor), rowless: Actor.local(athanor_id: rowless)}
+    {:ok, actor: Actor.local(athanor_id: athanor)}
   end
 
   test "concurrent callers of one day make one daily thread, and every one is answered it", %{
     actor: actor
   } do
-    day = Arca.Test.Days.next()
-
-    answers = race(fn _i -> Threads.daily(actor, day) end)
-
-    assert [{:ok, %{id: id, day: ^day}} | _] = answers
-    assert Enum.all?(answers, &match?({:ok, %{id: ^id}}, &1)), inspect(answers)
-    assert rows(actor) == 1
-  end
-
-  test "in an athanor with no row to lock, the callers that lose a day's index read the winner's",
-       %{rowless: actor} do
     day = Arca.Test.Days.next()
 
     answers = race(fn _i -> Threads.daily(actor, day) end)

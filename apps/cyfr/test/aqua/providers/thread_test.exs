@@ -895,6 +895,93 @@ defmodule Aqua.Providers.ThreadTest do
       assert {:error, {:not_found, "thread", _}} =
                call(ctx, %{"action" => "delete", "thread" => thread.id})
     end
+
+    # Deletion chooses the turns it stops before its transaction, and asks
+    # again under it: a turn that starts in a crew thread in between, on
+    # each of its three rounds, leaves the thread whole and the caller a
+    # refusal of its own, never the turn queue's. The turn is committed
+    # from the repo's query telemetry, which runs in the deleting process
+    # just after the selection.
+    test "a deletion that turns keep starting under refuses as the thread in use, the thread whole",
+         %{ctx: ctx, thread: room} do
+      actor = Sanctum.Context.actor(ctx)
+      {:ok, child} = Threads.crew_thread(actor, room.id, "planner")
+
+      turn! = fn ->
+        {:ok, %{turn: turn}} =
+          Arca.TurnStorage.accept_message(actor, child.id, %{
+            message: %{author: actor.user_id, sent_by: "person", content: "go"},
+            turn: %{agent: "planner", requested_by: actor.user_id, origin: :interactive}
+          })
+
+        turn
+      end
+
+      first = turn!.()
+      test = self()
+      handler = {__MODULE__, make_ref()}
+
+      :ok =
+        :telemetry.attach(
+          handler,
+          [:arca, :repo, :query],
+          fn _event, _measurements, metadata, _config ->
+            # The selection of the turns a deletion stops, outside its
+            # transaction, in this process alone; the turn's own queries
+            # never start another.
+            if self() == test and not Process.get(:committing, false) and
+                 not Arca.Repo.in_transaction?() and metadata[:source] == "turns" and
+                 String.starts_with?(metadata[:query], ~s(SELECT t0."id" FROM "turns")) do
+              Process.put(:committing, true)
+
+              try do
+                send(test, {:started, turn!.().id})
+              after
+                Process.put(:committing, false)
+              end
+            end
+          end,
+          nil
+        )
+
+      result =
+        try do
+          call(ctx, %{"action" => "delete", "thread" => room.id})
+        after
+          :telemetry.detach(handler)
+        end
+
+      started =
+        for _round <- 1..3 do
+          assert_received {:started, turn_id}
+          turn_id
+        end
+
+      refute_received {:started, _}
+
+      assert {:error, :thread_in_use} = result
+
+      assert Sanctum.Refusals.render(:thread_in_use) ==
+               "This thread is in use — try deleting it again in a moment"
+
+      refute Sanctum.Refusals.render(:thread_in_use) == Sanctum.Refusals.render(:busy)
+
+      assert {:ok, %{id: room_id, kind: "daily"}} = Threads.get(actor, room.id)
+      assert room_id == room.id
+      assert {:ok, %{id: child_id, kind: "crew"}} = Threads.get(actor, child.id)
+      assert child_id == child.id
+
+      turns =
+        Ecto.Query.from(t in Arca.Schemas.Turn,
+          where: t.thread_id == ^child.id,
+          select: {t.id, t.status}
+        )
+        |> Arca.Repo.all()
+        |> Map.new()
+
+      assert Map.keys(turns) |> Enum.sort() == Enum.sort([first.id | started])
+      assert Map.fetch!(turns, first.id) == first.status
+    end
   end
 
   # One action's own declaration, as `Prima.Operation.cast/2` applies it;

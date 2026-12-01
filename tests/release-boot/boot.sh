@@ -996,7 +996,7 @@ reserve_start() {
   closes=$((SECONDS + READY_TIMEOUT))
   until curl -fsS -m 5 -o "$RESERVE/ready.json" "http://127.0.0.1:$PORT/api/health/ready" 2>/dev/null; do
     if tail -n "+$((mark + 1))" "$RESERVE/boot.log" | grep -q "Kernel pid terminated\|Application cyfr exited\|application_start_failure"; then
-      fail "the reserve case's cell exited while booting"
+      fail "the reserve case's server exited while booting"
     fi
     [ "$SECONDS" -lt "$closes" ] || fail "the reserve case's cell did not answer readiness within $READY_TIMEOUT s"
     sleep 1
@@ -1013,7 +1013,7 @@ reserve_stop() {
   cell_directory_stop "$RESERVE"
 }
 
-step "the storage reserve: a cell on a size-limited filesystem"
+step "the storage reserve: a server on a size-limited filesystem"
 RESERVE="$WORK/reserve"
 cell_new "$RESERVE"
 mkdir -p "$RESERVE/tmp"
@@ -1041,7 +1041,7 @@ fill=$((free - RESERVE_BYTES + 8 * 1024 * 1024))
 fallocate -l "$fill" "$LIMITED/filler" || fail "the limited filesystem could not be filled"
 echo "free before the fill: $free bytes; after: $(free_bytes "$LIMITED") bytes"
 reserve_awaits depleted
-[ ! -e "$LIMITED/cyfr-storage-reserve" ] || fail "the depleted cell kept its reserve file"
+[ ! -e "$LIMITED/cyfr-storage-reserve" ] || fail "the depleted server kept its reserve file"
 before="$(free_bytes "$LIMITED")"
 echo "depleted, the reserve file freed: $before bytes free"
 
@@ -1055,7 +1055,7 @@ standing="$(field "$(reserve remove "$ROOT" "$reserve_token" "$client_id")" stan
 after="$(free_bytes "$LIMITED")"
 echo "pairing.remove, confirmed by the device's answer to its request -> $standing; it spent $((before - after)) bytes of the reserve"
 
-step "the depleted cell restarted: still depleted, the removal still there"
+step "the depleted server restarted: still depleted, the removal still there"
 reserve_stop
 reserve_start
 [ "$(field "$(reserve state)" state)" = depleted ] || fail "the restart reopened ordinary admission"
