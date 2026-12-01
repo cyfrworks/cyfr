@@ -22,7 +22,8 @@ holds each rule to a case, and runs this on the checkout itself.
    names, which is exact; under apps/enterprise/ every one.
 5. Each shipping Dockerfile sets org.opencontainers.image.licenses on at
    least one line, every such line to Apache-2.0, and one of them after the
-   last line beginning with FROM.
+   last line beginning with FROM. A line sets it when it is no comment
+   line (it does not begin with #) and names the key whole.
 6. The `locus` release holds `prima` and `locus` alone and its app depends
    in the umbrella on `prima` alone, so that image releases the contracts
    and its own app and nothing else.
@@ -65,7 +66,9 @@ EXAMPLES = {}
 
 SHIPPING = ["Dockerfile", "Dockerfile.locus"]
 LABEL_KEY = "org.opencontainers.image.licenses"
-LABEL_SET = re.compile(re.escape(LABEL_KEY) + r"""(?:\s*=\s*|\s+)("[^"]*"|'[^']*'|[^\s\\]+)""")
+# The key named whole, not as the tail or head of a longer key.
+LABEL_NAMED = re.compile(r"(?<![\w.-])" + re.escape(LABEL_KEY) + r"(?![\w.-])")
+LABEL_SET = re.compile(LABEL_NAMED.pattern + r"""(?:\s*=\s*|\s+)("[^"]*"|'[^']*'|[^\s\\]+)""")
 FROM_LINE = re.compile(r"^\s*FROM\s", re.IGNORECASE)
 
 
@@ -77,12 +80,13 @@ def header_id(line):
 def head_ids(lines):
     """The ids of the headers in the file's head, as rule 2 bounds it."""
     ids = []
-    for n, line in enumerate(lines[:5]):
+    for line in lines[:5]:
         s = line.strip()
-        if not (not s or s.startswith("<?xml") or s.lower().startswith("<!doctype") or s.startswith(OPENERS + CLOSERS)):
-            break
         if header_id(line) is not None:
             ids.append(header_id(line))
+            continue
+        if not (not s or s.startswith("<?xml") or s.lower().startswith("<!doctype") or s.startswith(OPENERS + CLOSERS)):
+            break
     return ids
 
 
@@ -141,10 +145,11 @@ def check_label(root, dockerfile):
     for n, line in enumerate(lines, 1):
         if FROM_LINE.match(line):
             last_from = n
-        if LABEL_KEY not in line:
+        named = len(LABEL_NAMED.findall(line))
+        if not named or line.lstrip().startswith("#"):
             continue
         values = [v.strip("\"'") for v in LABEL_SET.findall(line)]
-        if len(values) != line.count(LABEL_KEY) or any(v != APACHE for v in values):
+        if len(values) != named or any(v != APACHE for v in values):
             errors.append((dockerfile, f"line {n} sets {LABEL_KEY} to other than {APACHE}: {line.strip()}"))
         last_set = n
     if not last_set:

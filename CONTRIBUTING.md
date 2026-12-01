@@ -37,13 +37,15 @@ The `license-lint` workflow checks this on every pull request with
 header is a line holding only the SPDX identifier, with at most a comment
 opener before it and a closer after it. Every Elixir, Go, Python,
 JavaScript and WIT file must carry exactly one header in its first five
-lines, before any code: `FSL-1.1-Apache-2.0` under `apps/enterprise/`,
-`Apache-2.0` elsewhere, but for the paths the script names as not checked.
-No file outside `apps/enterprise/` may hold an FSL header line, and none
-inside it a header line of another license, but for the files the script
-names as examples. Each image's Dockerfile must set the
-`org.opencontainers.image.licenses` label to `Apache-2.0` on every line
-that sets it, at least once after its last `FROM` line.
+lines, every line before it blank, a shebang, an XML declaration, a
+doctype, or begun by a comment opener or closer: `FSL-1.1-Apache-2.0`
+under `apps/enterprise/`, `Apache-2.0` elsewhere, but for the paths the
+script names as not checked. No file outside `apps/enterprise/` may hold
+an FSL header line, and none inside it a header line of another license,
+but for the files the script names as examples. Each image's Dockerfile
+must set the `org.opencontainers.image.licenses` label to `Apache-2.0` on
+every line that sets it, at least once after its last `FROM` line; a
+comment line sets nothing.
 
 ## Running from source
 
