@@ -1634,7 +1634,9 @@ fn every_admitted_case_of_the_feature_vector_compiles_and_runs_in_the_runners_en
     // than Prima admits. A component compiles and instantiates, and its
     // call returns or traps; a core module is admitted and is no component
     // to run, and the engine's compile refuses it in its own words. The
-    // cases whose answers are known are checked for them.
+    // cases whose answers are known are checked for them. The embedding
+    // fixture runs as its assignment would run it, under its two
+    // libraries, and is called by a function of its own.
     let v = support::fixture("reagent_features.json");
     let mut admitted = Vec::new();
     for case in v["cases"].as_array().expect("the cases") {
@@ -1649,7 +1651,11 @@ fn every_admitted_case_of_the_feature_vector_compiles_and_runs_in_the_runners_en
             .and_then(std::ffi::OsStr::to_str)
             .expect("a file name");
         admitted.push(name.to_owned());
-        let job = guest(path, "{}");
+        let job = if name == "embedder" {
+            embedder(2, "mean", json!({"series": [2.0, 4.0]}))
+        } else {
+            guest(path, "{}")
+        };
         let (service, frame, fail) = failed(&job);
         assert_eq!(frame["clean"], true, "{name}");
         if !wasmtime::wasmparser::Parser::is_component(&job.reagent) {
@@ -1680,10 +1686,14 @@ fn every_admitted_case_of_the_feature_vector_compiles_and_runs_in_the_runners_en
                 assert!(fail.is_none(), "{fail:?}");
                 assert_eq!(output(&service), json!(""));
             }
+            "embedder" => {
+                assert!(fail.is_none(), "{fail:?}");
+                assert_eq!(output(&service), json!(3.0));
+            }
             _ => {}
         }
     }
-    for known in ["sync_lift", "wide_arithmetic", "math"] {
+    for known in ["sync_lift", "wide_arithmetic", "math", "embedder"] {
         assert!(admitted.iter().any(|name| name == known), "{known}");
     }
 }
