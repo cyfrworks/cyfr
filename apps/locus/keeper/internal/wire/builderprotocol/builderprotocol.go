@@ -16,8 +16,9 @@
 // and the missing one in the shape's order; then each member in the
 // shape's order. A request's sources are read in two passes: every
 // entry's members, path and name first, and the encoded bound, before any
-// of them is decoded. A line is written only when Prima's encoder would
-// write it, and as its bytes.
+// of them is decoded; its libraries, the one member it may leave out,
+// after them, each whole before the next. A line is written only when
+// Prima's encoder would write it, and as its bytes.
 //
 // Nothing a request carries reaches an error's text but through
 // ReadError.Sentence, the sentence the wire answers with, which quotes
@@ -25,7 +26,10 @@
 package builderprotocol
 
 import (
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
+	"maps"
 	"regexp"
 	"slices"
 	"sort"
@@ -52,8 +56,15 @@ const (
 	BuildRoute  = "/locus/v1/builds/build"
 	HealthRoute = "/locus/v1/builds/health"
 
-	MaxSourceBytes     = 1_048_576
-	MaxSourceFiles     = 512
+	// MaxSourceBytes bounds a request's inputs: its sources' bytes, and
+	// with them its libraries' bytes and their WIT's.
+	MaxSourceBytes = 1_048_576
+	MaxSourceFiles = 512
+	// MaxLibraries is the most libraries a request names
+	// (Prima.Manifest.Embeds.max/0), and MaxLibraryWitFiles the most WIT
+	// files one of them carries.
+	MaxLibraries       = 2
+	MaxLibraryWitFiles = 64
 	MaxRequestBytes    = 2_000_000
 	MaxOutputBytes     = 64 * 1_048_576
 	MaxOutputFiles     = 500
@@ -171,10 +182,11 @@ func VerifyBody(bodyHash string, body []byte) bool {
 //   - "unknown_field", "missing_field", "invalid_field": Name the member,
 //     by its path ("sources[2].path");
 //   - "unpaired": Language and TargetType;
-//   - "too_large" (What "request", "sources", "outputs", "chunk" or
-//     "line") and "too_many" (What "sources" or "outputs"): Bytes, the
-//     size or count seen, and Max;
-//   - "duplicate_path", "unsafe_path", "empty_chunk": Name the path.
+//   - "too_large" (What "request", "sources", "inputs", "outputs",
+//     "chunk" or "line") and "too_many" (What "sources", "libraries",
+//     "wit" or "outputs"): Bytes, the size or count seen, and Max;
+//   - "duplicate_path", "unsafe_path", "empty_chunk": Name the path;
+//   - "digest_mismatch": Name the library ("libraries[0]").
 type ReadError struct {
 	Kind       string
 	Name       string
@@ -207,9 +219,14 @@ func (e *ReadError) Sentence() string {
 			return "the request is " + n(e.Bytes, 10) + " bytes; at most " + n(e.Max, 10) + " are read"
 		case "line":
 			return "a line is " + n(e.Bytes, 10) + " bytes; at most " + n(e.Max, 10) + " are read"
+		case "inputs":
+			return "the sources and libraries total " + n(e.Bytes, 10) + " bytes; at most " + n(e.Max, 10) + " are read"
 		}
 		return e.What + " total " + n(e.Bytes, 10) + " bytes; at most " + n(e.Max, 10) + " are read"
 	case "too_many":
+		if e.What == "libraries" {
+			return "libraries name " + n(e.Bytes, 10) + "; at most " + n(e.Max, 10) + " are read"
+		}
 		return e.What + " name " + n(e.Bytes, 10) + " files; at most " + n(e.Max, 10) + " are read"
 	case "duplicate_path":
 		return e.Name + " is named twice"
@@ -217,6 +234,8 @@ func (e *ReadError) Sentence() string {
 		return e.Name + " is not a safe relative path"
 	case "empty_chunk":
 		return "an output line of " + e.Name + " carries no bytes"
+	case "digest_mismatch":
+		return "the digest of " + e.Name + " is not its bytes'"
 	}
 	return ""
 }
@@ -249,10 +268,21 @@ type Source struct {
 	Bytes []byte
 }
 
+// Library is a library the reagent a request builds embeds: its pinned
+// reagent reference, the digest of its bytes, the bytes, and the WIT files
+// of its own package in the body's order, each a plain .wit file name.
+type Library struct {
+	Reference string
+	Digest    string
+	Wasm      []byte
+	Wit       []Source
+}
+
 // Request is a build request as the builder reads it. Deadline is the
 // instant, in Unix ms, by which the build must have finished: a
 // non-negative integer of any size, as its decimal digits, none
-// truncated. Sources are in the body's order, each path named once.
+// truncated. Sources are in the body's order, each path named once, and
+// Libraries in the body's order, none where the body names none.
 type Request struct {
 	AthanorID  string
 	Language   string
@@ -260,8 +290,11 @@ type Request struct {
 	Resolve    bool
 	Deadline   string
 	Sources    []Source
+	Libraries  []Library
 }
 
+// requestFields are a request's members but libraries, which it may
+// leave out.
 var requestFields = []string{"version", "athanor_id", "language", "target_type", "resolve", "deadline", "sources"}
 
 // ReadRequest reads a build request's body strictly: its size, then
@@ -271,7 +304,9 @@ func ReadRequest(body []byte) (Request, *ReadError) {
 	if err != nil {
 		return Request{}, err
 	}
-	if err := exact(wire, requestFields, ""); err != nil {
+	members := maps.Clone(wire)
+	delete(members, "libraries")
+	if err := exact(members, requestFields, ""); err != nil {
 		return Request{}, err
 	}
 	var r Request
@@ -291,6 +326,15 @@ func ReadRequest(body []byte) (Request, *ReadError) {
 	}
 	if r.Sources, err = sources(wire["sources"]); err != nil {
 		return Request{}, err
+	}
+	total := int64(0)
+	for _, s := range r.Sources {
+		total += int64(len(s.Bytes))
+	}
+	if list, named := wire["libraries"]; named {
+		if r.Libraries, err = libraries(list, total); err != nil {
+			return Request{}, err
+		}
 	}
 	return r, nil
 }
@@ -450,6 +494,147 @@ func sources(v any) ([]Source, *ReadError) {
 		out = append(out, Source{Path: entry["path"].(string), Bytes: b})
 	}
 	return out, nil
+}
+
+// libraries reads a request's libraries after its sources, whose decoded
+// bytes are total: 1 to MaxLibraries of them, each whole before the next,
+// its reference and digest named by no library before it, its bytes and
+// its WIT counted with total against MaxSourceBytes.
+func libraries(v any, total int64) ([]Library, *ReadError) {
+	list, ok := v.([]any)
+	if !ok || len(list) == 0 {
+		return nil, field("invalid_field", "libraries")
+	}
+	if len(list) > MaxLibraries {
+		return nil, &ReadError{Kind: "too_many", What: "libraries", Bytes: int64(len(list)), Max: MaxLibraries}
+	}
+	read := make([]Library, 0, len(list))
+	for i, item := range list {
+		l, err := library(item, "libraries["+strconv.Itoa(i)+"]", read, &total)
+		if err != nil {
+			return nil, err
+		}
+		read = append(read, l)
+	}
+	return read, nil
+}
+
+// library reads one library as Prima reads it, adding its bytes and its
+// WIT's to total. Its bytes' text is named name.base64, as Prima names it.
+func library(item any, name string, read []Library, total *int64) (Library, *ReadError) {
+	entry, ok := item.(map[string]any)
+	if !ok {
+		return Library{}, field("invalid_field", name)
+	}
+	at := name + "."
+	if err := exact(entry, []string{"reference", "digest", "wasm", "wit"}, at); err != nil {
+		return Library{}, err
+	}
+	reference, ok := entry["reference"].(string)
+	if !ok || !pinnedReagent(reference) || slices.ContainsFunc(read, func(l Library) bool { return l.Reference == reference }) {
+		return Library{}, field("invalid_field", at+"reference")
+	}
+	sum, ok := entry["digest"].(string)
+	if !ok || !digest.MatchString(sum) || slices.ContainsFunc(read, func(l Library) bool { return l.Digest == sum }) {
+		return Library{}, field("invalid_field", at+"digest")
+	}
+	text, ok := entry["wasm"].(string)
+	if !ok {
+		return Library{}, field("invalid_field", at+"wasm")
+	}
+	// The body's own bound already holds what is decoded here.
+	wasm, ok := macenvelope.DecodeStd(text)
+	if !ok {
+		return Library{}, field("invalid_field", at+"base64")
+	}
+	if *total += int64(len(wasm)); *total > MaxSourceBytes {
+		return Library{}, &ReadError{Kind: "too_large", What: "inputs", Bytes: *total, Max: MaxSourceBytes}
+	}
+	if h := sha256.Sum256(wasm); "sha256:"+hex.EncodeToString(h[:]) != sum {
+		return Library{}, field("digest_mismatch", name)
+	}
+	wit, err := libraryWit(entry["wit"], at+"wit", total)
+	if err != nil {
+		return Library{}, err
+	}
+	return Library{Reference: reference, Digest: sum, Wasm: wasm, Wit: wit}, nil
+}
+
+// witName is a library's WIT file's path: a plain .wit file name, in no
+// folder.
+var witName = regexp.MustCompile(`\A[A-Za-z0-9][A-Za-z0-9_.-]{0,127}\.wit\z`)
+
+// libraryWit reads a library's WIT files as the sources' shapes are read,
+// 1 to MaxLibraryWitFiles entries, every entry's members, path and name;
+// then every path held to witName; then each decoded against what is left
+// of the bound, adding to total.
+func libraryWit(v any, name string, total *int64) ([]Source, *ReadError) {
+	list, ok := v.([]any)
+	if !ok || len(list) == 0 {
+		return nil, field("invalid_field", name)
+	}
+	if len(list) > MaxLibraryWitFiles {
+		return nil, &ReadError{Kind: "too_many", What: "wit", Bytes: int64(len(list)), Max: MaxLibraryWitFiles}
+	}
+	seen := map[string]bool{}
+	for i, item := range list {
+		at := name + "[" + strconv.Itoa(i) + "]"
+		entry, ok := item.(map[string]any)
+		if !ok {
+			return nil, field("invalid_field", at)
+		}
+		if err := exact(entry, []string{"path", "base64"}, at+"."); err != nil {
+			return nil, err
+		}
+		path, err := safePath(entry["path"], at+".")
+		if err != nil {
+			return nil, err
+		}
+		if seen[path] {
+			return nil, field("duplicate_path", path)
+		}
+		seen[path] = true
+		if _, ok := entry["base64"].(string); !ok {
+			return nil, field("invalid_field", at+".base64")
+		}
+	}
+	for i, item := range list {
+		if !witName.MatchString(item.(map[string]any)["path"].(string)) {
+			return nil, field("invalid_field", name+"["+strconv.Itoa(i)+"].path")
+		}
+	}
+	out := make([]Source, 0, len(list))
+	for i, item := range list {
+		entry := item.(map[string]any)
+		b, ok := macenvelope.DecodeStd(entry["base64"].(string))
+		if !ok {
+			return nil, field("invalid_field", name+"["+strconv.Itoa(i)+"].base64")
+		}
+		if *total += int64(len(b)); *total > MaxSourceBytes {
+			return nil, &ReadError{Kind: "too_large", What: "inputs", Bytes: *total, Max: MaxSourceBytes}
+		}
+		out = append(out, Source{Path: entry["path"].(string), Bytes: b})
+	}
+	return out, nil
+}
+
+// semver is a reference's version, strict semver as Prima.EntryRef reads
+// it.
+var semver = regexp.MustCompile(`\A(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-(0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*)(\.(0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*))*)?(\+[0-9a-zA-Z-]+(\.[0-9a-zA-Z-]+)*)?\z`)
+
+// pinnedReagent is whether ref is a reagent's reference at its version as
+// Prima.EntryRef parses it and spells it back the same: the kind r, a
+// version after the last colon in strict semver, and before it a
+// namespace and a name split at the last dot, neither empty. What Prima's
+// parse trims is whitespace at an end, where such a reference has none.
+func pinnedReagent(ref string) bool {
+	rest, ok := strings.CutPrefix(ref, "r:")
+	i := strings.LastIndex(rest, ":")
+	if !ok || i < 0 || !semver.MatchString(rest[i+1:]) {
+		return false
+	}
+	dot := strings.LastIndex(rest[:i], ".")
+	return dot > 0 && dot < i-1
 }
 
 // safePath is a path that is text, not empty and safe (pathsafety), named

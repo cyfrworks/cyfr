@@ -92,7 +92,10 @@ ARG RUSTUP_SHA_ARM64=e3853c5a252fca15252d07cb23a1bdd9377a8c6f3efa01531109281ae47
 
 # ---- The WASM runner, cyfr-runner (apps/locus/runner): built --locked
 # under the Rust release rust-toolchain.toml names, from the crate and the
-# WIT tree its bindings read; only the binary leaves this stage ----
+# WIT tree its bindings read; and wac, which a reagent's build composes the
+# libraries it embeds with, built under the same release by its one
+# installer (scripts/wac.sh, --locked at its pinned version). Only the two
+# binaries leave this stage ----
 FROM debian:trixie-slim@sha256:62bd423aeee912639ca8ee681c2b762cb3e25137e0a92b20be455898a9f034ad AS runner
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates curl gcc libc6-dev \
@@ -121,6 +124,8 @@ RUN ARCH=$(dpkg --print-architecture) \
     && /tmp/rustup-init -y --profile minimal --default-toolchain "$RUST_TOOLCHAIN" \
     && rm /tmp/rustup-init \
     && [ "$(rustc --version | cut -d' ' -f2)" = "$RUST_TOOLCHAIN" ]
+COPY scripts/wac.sh /tmp/wac.sh
+RUN bash /tmp/wac.sh install /out/wac
 COPY wit/ wit/
 COPY apps/locus/runner/ apps/locus/runner/
 # From the crate's own folder, so cargo reads its .cargo/config.toml and
@@ -459,6 +464,10 @@ COPY --from=relbuilder /app/_build/prod/rel/locus ./
 # The WASM runner the runtime's service starts every runner as (the Go
 # runtime's RunnerCommand).
 COPY --from=runner /out/cyfr-runner /usr/local/bin/cyfr-runner
+# wac, on the PATH every build runs with (the keeper's stage.Path), as the
+# Rust toolchain's commands are: a reagent that embeds libraries is
+# composed with it (apps/locus/keeper/internal/builds).
+COPY --from=runner /out/wac/wac /usr/local/bin/wac
 COPY LICENSE FAIR_SOURCE.md /app/
 COPY LICENSES/ /app/LICENSES/
 

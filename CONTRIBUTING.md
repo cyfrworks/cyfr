@@ -202,11 +202,16 @@ same worktree refuses, naming the run that holds it.
   answer reports too), and in Locus's suite where no validator is
   configured. CI runs them on both adapters, so install the
   target on rustup's default toolchain: a build runs outside the
-  checkout, where `rust-toolchain.toml` does not choose the toolchain. Checking the test
+  checkout, where `rust-toolchain.toml` does not choose the toolchain. A
+  build of a reagent that embeds libraries composes it with the pinned
+  `wac`, which the builders find on `PATH` as they find `cargo`:
+  `scripts/wac.sh install _tools` installs it at `_tools/wac`, and
+  `_tools` then goes on `PATH`. Checking the test
   WASM fixtures (`scripts/check-test-wasm.sh`, a handoff check too) also
   needs the Rust release their recipes pin (`rustc_version` in
   `apps/cyfr/test/support/test_wasm/build-fixture.sh`) with the same
-  target; a handoff check missing its toolchain reads `not run 69`.
+  target, and `_tools/wac` for the embedding fixtures; a handoff check
+  missing its toolchain reads `not run 69`.
 - The WASM runner's crate (`apps/locus/runner`) builds with the Rust
   release `rust-toolchain.toml` names and that release's `rustfmt` and
   `clippy` (`rustup component add rustfmt clippy`). `scripts/runner.sh
