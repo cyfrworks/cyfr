@@ -20,7 +20,7 @@ defmodule Sanctum.ValidationCredentialTest do
   import Ecto.Query, only: [from: 2]
   import ExUnit.CaptureLog, only: [with_log: 2]
 
-  alias Arca.Schemas.{CellLease, FrameCredential}
+  alias Arca.Schemas.{FrameCredential, Lease}
   alias Sanctum.Context
   alias Sanctum.TinctureAuth
 
@@ -263,7 +263,7 @@ defmodule Sanctum.ValidationCredentialTest do
       # holds it, so only the consume's own live check stands between it
       # and the write.
       {1, _} =
-        Arca.Repo.update_all(from(l in CellLease, where: l.node == ^slot.node),
+        Arca.Repo.update_all(Lease,
           set: [owner: slot.node <> "#boot_b", generation: slot.generation + 1]
         )
 

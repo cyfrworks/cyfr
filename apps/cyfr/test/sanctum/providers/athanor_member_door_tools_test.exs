@@ -207,7 +207,7 @@ defmodule Sanctum.Providers.AthanorMemberDoorToolsTest do
     # A successor takes the slot over while this member still reads it held.
     {1, _} =
       Arca.Repo.update_all(
-        Ecto.Query.from(l in Arca.Schemas.CellLease, where: l.node == ^slot.node),
+        Arca.Schemas.Lease,
         set: [owner: node <> "#boot_b", generation: slot.generation + 1]
       )
 
@@ -236,7 +236,7 @@ defmodule Sanctum.Providers.AthanorMemberDoorToolsTest do
 
     {1, _} =
       Arca.Repo.update_all(
-        Ecto.Query.from(l in Arca.Schemas.CellLease, where: l.node == ^slot.node),
+        Arca.Schemas.Lease,
         set: [owner: node <> "#boot_b", generation: slot.generation + 1]
       )
 

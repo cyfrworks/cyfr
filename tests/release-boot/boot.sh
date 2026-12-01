@@ -844,15 +844,15 @@ refused_with_suite_switch "$COPY" "$WORK/permission-refused.log" \
 step "a database built from another version of the schema is refused as that, before anything reads a row it lacks"
 # The copy's database is made what an older release's is: the recorded
 # fingerprint is another release's, and a column the settings' pin check
-# selects when it lists the cell's members (cell_leases.release) is gone.
-# The boot pins a setting (CYFR_LOG_LEVEL), so that check would list the
-# members: before the schema check preceded it, that read failed first and
+# selects when it reads the lease's holder (leases.release) is gone.
+# The boot pins a setting (CYFR_LOG_LEVEL), so that check would read the
+# holder: before the schema check preceded it, that read failed first and
 # the boot reported the pins unreadable instead of the database to
 # recreate. The boot runs under the refusal deadline: a release that does
 # not stop on its own is no refusal (`boot_refused`'s rule on 124 and 137).
 staled="$(cell_cyfr "$COPY" eval '{:ok, :ok, _} = Ecto.Migrator.with_repo(Arca.Repo, fn _ ->
   :ok = Arca.ServerMetaStorage.compare_and_put(Arca.SchemaFingerprint.key(), Arca.SchemaFingerprint.current(), "an-older-schema")
-  %{} = Ecto.Adapters.SQL.query!(Arca.Repo, "ALTER TABLE cell_leases DROP COLUMN release")
+  %{} = Ecto.Adapters.SQL.query!(Arca.Repo, "ALTER TABLE leases DROP COLUMN release")
   :ok
 end); IO.puts("STALE_SCHEMA=ok")' | grep -c '^STALE_SCHEMA=ok' || true)"
 [ "$staled" = 1 ] || fail "the copy's database could not be made an older schema's"

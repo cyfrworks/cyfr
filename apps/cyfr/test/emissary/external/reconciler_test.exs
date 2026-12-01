@@ -239,7 +239,7 @@ defmodule Emissary.External.ReconcilerTest do
       # The row names a successor; this member still believes it holds.
       {1, _} =
         Arca.Repo.update_all(
-          from(l in Arca.Schemas.CellLease, where: l.node == ^slot.node),
+          Arca.Schemas.Lease,
           set: [owner: slot.node <> "#boot_b", generation: slot.generation + 1, fence: 9]
         )
 
@@ -263,7 +263,7 @@ defmodule Emissary.External.ReconcilerTest do
 
       {1, _} =
         Arca.Repo.update_all(
-          from(l in Arca.Schemas.CellLease, where: l.node == ^slot.node),
+          Arca.Schemas.Lease,
           set: [lease_until: past]
         )
 

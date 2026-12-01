@@ -2121,7 +2121,7 @@ defmodule Arca.OverlayTest do
     defp take_over!(%{node: node, generation: generation}) do
       {1, _} =
         Arca.Repo.update_all(
-          from(l in Arca.Schemas.CellLease, where: l.node == ^node),
+          Arca.Schemas.Lease,
           set: [owner: node <> "#boot_b", generation: generation + 1]
         )
 
@@ -2131,7 +2131,7 @@ defmodule Arca.OverlayTest do
     # Rows written straight: a lease that ran out, as time would leave it.
     defp lapse_slot!(%{node: node}) do
       {1, _} =
-        Arca.Repo.update_all(from(l in Arca.Schemas.CellLease, where: l.node == ^node),
+        Arca.Repo.update_all(Arca.Schemas.Lease,
           set: [lease_until: DateTime.add(Arca.ServerMetaStorage.now!(), -60, :second)]
         )
 

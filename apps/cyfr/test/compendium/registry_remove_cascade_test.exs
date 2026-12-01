@@ -299,7 +299,7 @@ defmodule Compendium.RegistryRemoveCascadeTest do
   defp take_over!(%{node: node, generation: generation}) do
     {1, _} =
       Arca.Repo.update_all(
-        from(l in Arca.Schemas.CellLease, where: l.node == ^node),
+        Arca.Schemas.Lease,
         set: [owner: node <> "#boot_b", generation: generation + 1]
       )
 

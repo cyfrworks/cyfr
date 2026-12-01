@@ -19,7 +19,7 @@ defmodule Sanctum.DoorAdminsRaceTest do
   import Ecto.Query, only: [from: 2, where: 2]
 
   alias Arca.{ControlPlane, Doors}
-  alias Arca.Schemas.{CellLease, PersonIdentity, ServerAllowlistEntry, User}
+  alias Arca.Schemas.{Lease, PersonIdentity, ServerAllowlistEntry, User}
   alias Ecto.Adapters.SQL.Sandbox
   alias Sanctum.Door.Store
 
@@ -33,19 +33,20 @@ defmodule Sanctum.DoorAdminsRaceTest do
 
   # This member's slot, taken on a real connection so every connection
   # reads the lease; the process-wide standing and the claim switch are
-  # restored after the case, and the lease row is removed.
+  # restored after the case, and the lease row it took is removed.
   defp hold_slot! do
     for key <- [:standing, :generation, :slot],
         do: Prima.Test.Env.erase_persistent_term({ControlPlane, key})
 
     Prima.Test.Env.put_app_env(:arca, :control_plane_claim_enabled, true)
     node = "node-#{System.unique_integer([:positive])}"
+    owner = node <> "#boot"
 
     on_exit(fn ->
-      unboxed(fn -> Arca.Repo.delete_all(from(l in CellLease, where: l.node == ^node)) end)
+      unboxed(fn -> Arca.Repo.delete_all(where(Lease, owner: ^owner)) end)
     end)
 
-    {:ok, slot} = unboxed(fn -> ControlPlane.take(node, node <> "#boot", 60_000) end)
+    {:ok, slot} = unboxed(fn -> ControlPlane.take(node, owner, 60_000) end)
     slot
   end
 

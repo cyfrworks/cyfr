@@ -485,7 +485,7 @@ defmodule Sanctum.InvitationsTest do
       {:ok, slot} = Arca.ControlPlane.take(node, node <> "#old", 60_000)
 
       {1, _} =
-        Arca.Repo.update_all(from(l in Arca.Schemas.CellLease, where: l.node == ^slot.node),
+        Arca.Repo.update_all(Arca.Schemas.Lease,
           set: [owner: "successor", generation: slot.generation + 1]
         )
 

@@ -26,7 +26,7 @@ defmodule Arca.StaleMemberUnitRemovalTest do
   import Ecto.Query, only: [from: 2]
 
   alias Arca.ControlPlane
-  alias Arca.Schemas.CellLease
+  alias Arca.Schemas.Lease
   alias Arca.Storage.UnitLocator
   alias Arca.StorageUnits
 
@@ -309,7 +309,7 @@ defmodule Arca.StaleMemberUnitRemovalTest do
   defp take_over!(%{node: node, generation: generation}) do
     {1, _} =
       Arca.Repo.update_all(
-        from(l in CellLease, where: l.node == ^node),
+        Lease,
         set: [owner: node <> "#boot_b", generation: generation + 1]
       )
 
@@ -319,7 +319,7 @@ defmodule Arca.StaleMemberUnitRemovalTest do
   # The lease ran out on the cell's clock, as time would leave it.
   defp lapse_slot!(%{node: node}) do
     {1, _} =
-      Arca.Repo.update_all(from(l in CellLease, where: l.node == ^node),
+      Arca.Repo.update_all(Lease,
         set: [lease_until: DateTime.add(Arca.ServerMetaStorage.now!(), -60, :second)]
       )
 
