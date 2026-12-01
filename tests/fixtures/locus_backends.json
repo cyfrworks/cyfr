@@ -197,7 +197,8 @@
       16000
     ],
     "stderr_tail_bytes": 65536,
-    "stderr_tail_slack_bytes": 4096
+    "stderr_tail_slack_bytes": 4096,
+    "stop_grace_ms": 2000
   },
   "buffer": [
     {
@@ -1586,6 +1587,40 @@
         }
       ],
       "why": "a release of an older version leaves a newer one running"
+    },
+    {
+      "name": "a_release_compares_versions_in_order",
+      "steps": [
+        {
+          "answer": "{\"programs\":[{\"name\":\"fetch\",\"status\":\"idle\"}],\"status\":\"running\",\"version\":9}",
+          "body": "{\"e\":7,\"idle_ms\":600000,\"lease_ms\":30000,\"owner\":{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_01a09fee-07cc-791f-a598-e7f90608c9e2\"},\"programs\":[{\"command\":\"npx -y @modelcontextprotocol/server-fetch\",\"env_names\":[\"API_TOKEN\"],\"home\":\"scratch\",\"name\":\"fetch\"}],\"sealed\":\"oKGio6Slpqeoqaqr4Z_CbI7SNl21l05G0ZMY9he2pWi3q28spvh8DqL_Uv8ABZqNP0qqBG7d5sO5HfZ2qgy4eXct5mqmKnYRFVg\",\"type\":\"sync\",\"version\":9}",
+          "closes": false,
+          "headers": [
+            [
+              "x-cyfr-auth",
+              "v1 kind=control gen=3 seq=1 cyfr_boot=boot_01a09fea-f260-7d7d-9fa5-03bfc30f6653 boot=bb_4f3c2a1e9d8b7c6a5f4e3d2c1b0a9f8e ts=1789305250001 body=62d75d0a23af03ef65bb55118becf7cc7dca22108770c8b8abe71a8f291524a4 mac=TzGkDSbf4zm7oNq2tDPzhEnAzShbse2EO7E5kcIcsDc"
+            ]
+          ],
+          "now": 1789305250001,
+          "route": "control",
+          "status": 200
+        },
+        {
+          "answer": "{\"released\":[{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"e\":7,\"g\":3,\"server\":\"mcp_01a09fee-07cc-791f-a598-e7f90608c9e2\"}],\"version\":9}",
+          "body": "{\"owners\":[{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"e\":6,\"server\":\"mcp_01a09fee-07cc-791f-a598-e7f90608c9e2\"}],\"type\":\"release\",\"version\":9}",
+          "closes": false,
+          "headers": [
+            [
+              "x-cyfr-auth",
+              "v1 kind=control gen=4 seq=1 cyfr_boot=boot_01a09fea-f260-7d7d-9fa5-03bfc30f6653 boot=bb_4f3c2a1e9d8b7c6a5f4e3d2c1b0a9f8e ts=1789305250002 body=25c09e2548cd34a7970d6e73e69f086e800ae8d18b0161aa0c421911853f604f mac=-YeFOQpb9hf5dYPvlBycpC0pyVtPrRFp-y1iOVIAKQU"
+            ]
+          ],
+          "now": 1789305250002,
+          "route": "control",
+          "status": 200
+        }
+      ],
+      "why": "a release compares versions generation first: an owner at g 3 and e 7 is below a release at g 4 naming e 6, and is retired"
     },
     {
       "name": "a_reconcile_retires_every_owner_it_does_not_keep",

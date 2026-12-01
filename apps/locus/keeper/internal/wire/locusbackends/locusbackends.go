@@ -73,6 +73,7 @@ const (
 	MaxSessionBytes      = 16_777_216
 	MaxRecvWaitMs        = 30_000
 	CloseWaitMs          = 17_000
+	StopGraceMs          = 2_000
 	RemoveDiskWaitMs     = 180_000
 	MaxStatusOwners      = 64
 	MaxStatusAnswerBytes = MaxControlBytes

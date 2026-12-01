@@ -240,6 +240,10 @@ defmodule Prima.LocusBackends do
   | `reconcile` | each owner, running or lapsed, not at exactly the header's `g` and its `keep` entry's `e` is retired and answered `released`; an owner it keeps stays as it is, a lapsed one lapsed |
   | `status` | each named owner routed, running or draining, with its programs as their sessions stand |
 
+  A release compares versions in version order, generation first: an
+  owner at `g` 3 and `e` 7 is below a release whose header names `g` 4 and
+  whose entry names `e` 6, and is retired.
+
   Two syncs define the same programs when they name the same programs in
   the same order, each with the same members, its `env_names` compared
   as a set. A sync's sealed environment opens, for its owner version and
@@ -249,7 +253,7 @@ defmodule Prima.LocusBackends do
   sync is applied.
 
   An owner retired leaves routing at once and its sessions end with the
-  stop grace: its later messages are `stale_epoch` where a sync at a later
+  stop grace (`stop_grace_ms/0`): its later messages are `stale_epoch` where a sync at a later
   version of its row retired it, and `unknown_owner` where a release, a
   reconcile or a removal did. An owner is lapsed from its lease's end, at
   the very millisecond its sync's or renewal's instant plus `lease_ms`
@@ -552,7 +556,8 @@ defmodule Prima.LocusBackends do
   ended. It answers `{"status": "closed"}` (`encode_close_answer/1`,
   `read_close_answer/1`) once nothing of the lifetime is held, so `closed`
   means that its place is back and stays so. One whose place is not back
-  within `close_wait_ms/0`, the stop grace and the release bound together,
+  within `close_wait_ms/0`, the stop grace (`stop_grace_ms/0`) and the
+  release bound, `close_wait_ms/0` less the grace, together,
   is refused `unavailable`: the place stays held, and the same close sent
   again is answered `closed` once it is back.
 
@@ -635,6 +640,11 @@ defmodule Prima.LocusBackends do
   @max_session_bytes 16_777_216
   @max_recv_wait_ms 30_000
   @close_wait_ms 17_000
+  # What every process the service ends (a close, idle, its owner retired
+  # or lapsed, its home changed, its disk removed) has between being asked
+  # to stop and being killed; the rest of the close's wait is the release
+  # bound.
+  @stop_grace_ms 2_000
   # Holds a removal's two steps in the service: its sessions' stops, within
   # the close's wait, then the keeper's answer, whose barrier and
   # retirement have no bound of their own.
@@ -673,6 +683,7 @@ defmodule Prima.LocusBackends do
     max_session_bytes: @max_session_bytes,
     max_recv_wait_ms: @max_recv_wait_ms,
     close_wait_ms: @close_wait_ms,
+    stop_grace_ms: @stop_grace_ms,
     remove_disk_wait_ms: @remove_disk_wait_ms,
     max_status_owners: @max_status_owners,
     max_status_answer_bytes: @max_status_answer_bytes,
@@ -1294,6 +1305,15 @@ defmodule Prima.LocusBackends do
   """
   @spec close_wait_ms() :: pos_integer()
   def close_wait_ms, do: @close_wait_ms
+
+  @doc """
+  The stop grace: how long a process the service ends is given between
+  being asked to stop (`SIGTERM`) and being killed, for a close, idle, its
+  owner retired or lapsed, its home reset or retired and its disk removed.
+  A relay lost or not attached is ended with none.
+  """
+  @spec stop_grace_ms() :: pos_integer()
+  def stop_grace_ms, do: @stop_grace_ms
 
   @doc """
   How long the service may take to answer a `remove_disk`: past it, it
