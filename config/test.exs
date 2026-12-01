@@ -276,8 +276,9 @@ config :cyfr,
 config :sanctum,
   secret_key_base: "test_dev_key_base_min_64_chars_for_aes256_key_derivation_padding!"
 
-# The suite's CYFR id: its database records it.
-config :cyfr, :instance_id, "testtesttesttest"
+# The suite's CYFR id: its database records it, and Arca's suite opens the
+# same file under `Arca.Test.SuiteBoot.instance_id/0`, so the two are one.
+config :cyfr, :instance_id, "arcasuitearcasui"
 
 # The suite's at-rest keyring, its own: nothing derives one from the key
 # base (config/runtime.exs, which the suite does not read, requires
