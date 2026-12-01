@@ -82,17 +82,50 @@ defmodule Cyfr.Test.ScriptedBackendsTest do
     assert %{status: 200} = control(fake, root, 4, sync(root, 2))
     assert %{status: 200, body: %{"status" => "running"}} = open(fake, root, "next", 2)
 
-    for {seq, retire} <- [
-          {5, %{type: :reconcile, keep: []}},
-          {8, %{type: :remove_disk, athanor: @owner.athanor}}
+    # A reconcile answers the owner it retired; a removal answers its disk.
+    retired = %{"athanor" => @owner.athanor, "server" => @owner.server, "g" => 1, "e" => 2}
+
+    for {seq, retire, released} <- [
+          {5, %{type: :reconcile, keep: []}, [retired]},
+          {8, %{type: :remove_disk, athanor: @owner.athanor}, nil}
         ] do
       lapse!(fake)
-      assert %{status: 200} = control(fake, root, seq, retire)
+      assert %{status: 200, body: answer} = control(fake, root, seq, retire)
+      assert answer["released"] == released
 
       assert %{status: 200, body: %{"owners" => []}} =
                control(fake, root, seq + 1, %{type: :status, owners: [owner()]})
 
       assert %{status: 200} = control(fake, root, seq + 2, sync(root, 2))
+    end
+  end
+
+  # A lapsed owner is held to the sync's ordered rules before its lapse:
+  # a lower version is stale, another definition at its version a
+  # conflict, and only the same one lapsed; none of them retires it.
+  for {refused, asked} <- [
+        {"stale_epoch", "below its version"},
+        {"conflict", "at its version defining other programs"},
+        {"lapsed", "at its version defining the same programs"}
+      ] do
+    @tag refused: refused
+    test "a sync over a lapsed owner #{asked} is #{refused}", ctx do
+      %{fake: fake, root: root, refused: refused} = ctx
+      assert %{status: 200} = control(fake, root, 1, sync(root, 2))
+      lapse!(fake)
+      routed = sync(root, 2)
+
+      message =
+        case refused do
+          "stale_epoch" -> sync(root, 1)
+          "conflict" -> %{routed | programs: Enum.map(routed.programs, &%{&1 | command: "tee"})}
+          "lapsed" -> routed
+        end
+
+      assert %{status: 409, body: %{"error" => ^refused}} = control(fake, root, 2, message)
+
+      assert %{status: 200, body: %{"owners" => [%{"e" => 2, "state" => "draining"}]}} =
+               control(fake, root, 3, %{type: :status, owners: [owner()]})
     end
   end
 

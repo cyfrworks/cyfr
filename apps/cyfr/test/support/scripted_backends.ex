@@ -22,9 +22,12 @@ defmodule Cyfr.Test.ScriptedBackends do
   stays routed, its session messages and a sync at its version refused
   `lapsed`, a renewal answering it unknown and a status naming it
   `draining`, until a sync at another version, a release, a reconcile that
-  does not keep it or its disk's removal retires it. A sync at another
-  version, a reconcile that keeps none and a disk's removal end the
-  sessions of the owners they retire.
+  does not keep it or its disk's removal retires it. A sync follows the
+  wire's ordered rules, lapsed or not: below the routed version it is
+  `stale_epoch`, at it defining other programs `conflict`, at it while
+  the owner is lapsed `lapsed`. A sync at another version, a reconcile
+  that keeps none and a disk's removal end the sessions of the owners
+  they retire, and a release and a reconcile answer each one they retired.
   An open answers the session running for its lifetime, waits while
   another lifetime's runs under its key, and is refused `lifetime_over`
   for a lifetime closed, ended or of another boot than the one it runs.
@@ -588,22 +591,41 @@ defmodule Cyfr.Test.ScriptedBackends do
       for %{"athanor" => a, "server" => s, "e" => e} <- keep,
           do: {{a, s}, {fields.generation, e}}
 
-    Agent.update(agent, fn st ->
-      {owners, gone} = Map.split_with(st.owners, fn owner -> owner in kept end)
-      ended(retired(%{st | owners: owners}, Map.keys(gone)), Map.keys(gone))
-    end)
+    gone =
+      Agent.get_and_update(agent, fn st ->
+        {owners, gone} = Map.split_with(st.owners, fn owner -> owner in kept end)
+        {gone, ended(retired(%{st | owners: owners}, Map.keys(gone)), Map.keys(gone))}
+      end)
 
-    control_answer(conn, Agent.get(agent, & &1), %{"released" => []})
+    released =
+      for {{a, s}, {g, e}} <- gone,
+          do: %{"athanor" => a, "server" => s, "g" => g, "e" => e}
+
+    control_answer(conn, Agent.get(agent, & &1), %{"released" => released})
   end
 
+  # The wire's ordered rules (`Prima.LocusBackends`, "Applying a control
+  # message"), a lapsed owner's as any other's.
   defp handle(conn, agent, %{"type" => "sync"} = message, fields) do
     st = Agent.get(agent, & &1)
     %{"owner" => %{"athanor" => athanor, "server" => server}, "e" => e} = message
+    key = {athanor, server}
+    routed = Map.get(st.owners, key)
+    version = {fields.generation, e}
 
-    if MapSet.member?(st.lapsed, {athanor, server}) and
-         Map.get(st.owners, {athanor, server}) == {fields.generation, e},
-       do: refuse(conn, st, :lapsed),
-       else: sync(conn, agent, st, message, fields)
+    cond do
+      routed != nil and version < routed ->
+        refuse(conn, st, :stale_epoch)
+
+      routed == version and definition(st.programs[key]) != definition(message["programs"]) ->
+        refuse(conn, st, :conflict)
+
+      routed == version and MapSet.member?(st.lapsed, key) ->
+        refuse(conn, st, :lapsed)
+
+      true ->
+        sync(conn, agent, st, message, fields)
+    end
   end
 
   defp handle(conn, agent, %{"type" => "renew", "owners" => owners} = message, fields),
@@ -663,9 +685,14 @@ defmodule Cyfr.Test.ScriptedBackends do
     control_answer(conn, st, %{"homes" => st.homes |> MapSet.to_list() |> Enum.sort()})
   end
 
-  # A sync at a version the owner is not lapsed at: a sync at another
-  # version retires the owner it replaces, lapsed or not, and ends its
-  # sessions.
+  # Two syncs define the same programs when they name the same programs in
+  # the same order, each with the same members, its `env_names` a set.
+  defp definition(programs) do
+    for program <- programs, do: Map.update(program, "env_names", [], &Enum.sort(Enum.uniq(&1)))
+  end
+
+  # A sync admitted: one at another version retires the owner it replaces,
+  # lapsed or not, and ends its sessions.
   defp sync(conn, agent, st, message, fields) do
     %{"owner" => %{"athanor" => athanor, "server" => server}, "e" => e} = message
     owner = %{athanor: athanor, server: server, generation: fields.generation, epoch: e}
