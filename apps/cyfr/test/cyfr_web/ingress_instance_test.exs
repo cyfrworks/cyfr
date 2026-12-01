@@ -230,10 +230,10 @@ defmodule CyfrWeb.IngressInstanceTest do
 
       for host <- ["localhost", "127.0.0.1", "evil.example", @browser] do
         assert {"HTTP/1.1 200 OK", _headers, "served"} =
-                 answer(ports.loopback, "/api/health", [{"host", host}])
+                 answer(ports.loopback, "/", [{"host", host}])
 
         assert_received {:asked, %Route{entry: :loopback, host: ^host}}
-        assert_received {:reached, _handler, "/api/health"}
+        assert_received {:reached, _handler, "/"}
       end
 
       await_tickets(instance, 0)
@@ -270,6 +270,84 @@ defmodule CyfrWeb.IngressInstanceTest do
       assert {"HTTP/1.1 503 Service Unavailable", _headers,
               "This CYFR is being looked after. Try again later."} =
                answer(ports.loopback, "/", [{"host", "localhost"}])
+
+      refute_received {:reached, _handler, _path}
+    end
+  end
+
+  describe "the machine's health" do
+    # The product's endpoint behind its own loopback listener, on a port of
+    # its own: health is its controller's answer, not this test's.
+    defp product_loopback do
+      endpoint = CyfrWeb.Endpoint
+
+      [loopback] =
+        endpoint.config(:adapter).child_specs(endpoint,
+          otp_app: endpoint.config(:otp_app),
+          code_reloader: endpoint.config(:code_reloader),
+          http:
+            Keyword.merge(endpoint.config(:http),
+              ip: @loopback,
+              port: 0,
+              startup_log: false
+            )
+        )
+
+      loopback |> start_supervised!() |> port()
+    end
+
+    setup tags do
+      Cyfr.Test.Sandbox.setup!(tags)
+      :ok
+    end
+
+    test "on the loopback listener is answered with the gate shut, with no ticket and no CYFR chosen, naming its state" do
+      test = self()
+
+      instance =
+        ServedInstance.serve(
+          acquire: fn route, instance ->
+            send(test, {:asked, route})
+            {:ok, instance}
+          end
+        )
+
+      :ok = Gate.shut(instance)
+      port = product_loopback()
+
+      assert {"HTTP/1.1 200 OK", _headers, live} =
+               answer(port, "/api/health", [{"host", "localhost"}])
+
+      assert %{"status" => "ok"} = Jason.decode!(live)
+
+      assert {status, _headers, ready} =
+               answer(port, "/api/health/ready", [{"host", "localhost"}])
+
+      assert status in ["HTTP/1.1 200 OK", "HTTP/1.1 503 Service Unavailable"]
+
+      assert %{"status" => _ready_or_not, "checks" => %{"control_plane" => _}} =
+               Jason.decode!(ready)
+
+      refute_received {:asked, _route}
+
+      # Anything else on the same listener is a CYFR's request, refused
+      # while no opening admits it.
+      assert {"HTTP/1.1 503 Service Unavailable", _headers,
+              "This CYFR is being looked after. Try again later."} =
+               answer(port, "/", [{"host", "localhost"}])
+
+      assert_received {:asked, %Route{entry: :loopback}}
+    end
+
+    test "on the proxy listener under a host that is not the browser address's is 404, as any request" do
+      {_instance, ports} = serve(&ordinary/2)
+
+      for path <- ["/api/health", "/api/health/ready"] do
+        assert {"HTTP/1.1 404 Not Found", _headers, "Not found."} =
+                 answer(ports.proxy, path, [{"host", "evil.example"}])
+
+        assert_received {:asked, %Route{entry: :proxy, host: "evil.example"}}
+      end
 
       refute_received {:reached, _handler, _path}
     end

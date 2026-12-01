@@ -82,7 +82,11 @@ defmodule CyfrWeb.Ingress do
   served now 503, "This CYFR is being looked after. Try again later."
   On the proxy listener the host is the one the trusted proxy forwards,
   so a request for any host but a CYFR's browser address is refused
-  there. Choosing the CYFR discharges no other check: the origin check
+  there. The one request no CYFR is chosen for is the machine's health on
+  the loopback listener (`/api/health` and below), which a probe reads
+  whatever is open: it takes no ticket and says why it is not ready
+  rather than being refused. On the proxy and tunnel listeners health is
+  resolved like every other request. Choosing the CYFR discharges no other check: the origin check
   above and the tunnel's below run after it. A socket's connect asks the same question again from
   its `connect_info` (`acquire_connect/1`).
 
@@ -352,16 +356,27 @@ defmodule CyfrWeb.Ingress do
   def call(conn, {ingress, module, opts, sockets}) do
     conn = conn |> Sanctum.ClientIp.put_ingress(ingress) |> listener(ingress)
 
-    admitted(conn, Route.new(ingress, conn.host), fn conn ->
-      case socket_origin(conn, ingress, sockets) do
-        :ok ->
-          module.call(conn, opts)
+    if machine_health?(ingress, conn.path_info) do
+      module.call(conn, opts)
+    else
+      admitted(conn, Route.new(ingress, conn.host), fn conn ->
+        case socket_origin(conn, ingress, sockets) do
+          :ok ->
+            module.call(conn, opts)
 
-        {:refused, origin} ->
-          refuse_origin(conn, ingress, origin)
-      end
-    end)
+          {:refused, origin} ->
+            refuse_origin(conn, ingress, origin)
+        end
+      end)
+    end
   end
+
+  # The machine's health, asked on its own listener: answered whatever
+  # CYFR is open, with no ticket, so a probe reads why it is not ready (the
+  # lease lost, no opening live) and not a refusal. Elsewhere health is a
+  # CYFR's request like any other.
+  defp machine_health?(:loopback, ["api", "health" | _rest]), do: true
+  defp machine_health?(_ingress, _path), do: false
 
   @doc """
   The CYFR a socket's connect reaches, from its `connect_info` (the

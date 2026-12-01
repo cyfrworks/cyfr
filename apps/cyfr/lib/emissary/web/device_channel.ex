@@ -132,8 +132,8 @@ defmodule Emissary.Web.DeviceChannel do
   its handler, which takes only the renewal exchange's context.
 
   A proof goes to the verifier (`Sanctum.DeviceCerts`), whose first step
-  reads the address's bound without counting, this node's and then the
-  cell's, before any signature is checked. A proof made by the key the
+  reads the address's bound without counting, this server's and then the
+  database's, before any signature is checked. A proof made by the key the
   named client's row stores is that client's, and counts only against
   the client's own budget: a connect only when it fails, a renewal every
   time. Any other proof is no one's, and counts against the address and
