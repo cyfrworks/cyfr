@@ -297,3 +297,58 @@ func TestAConnectionPresentingAnUnknownTokenIsClosed(t *testing.T) {
 		t.Fatalf("a connection presenting an unknown token: read %d %v", n, err)
 	}
 }
+
+// A disk's removal is asked as every ask is, and answered by its `disk`
+// reply; one whose caller stopped waiting reaches no one when it comes.
+func TestADiskRemovalIsAnsweredByItsDiskReply(t *testing.T) {
+	c, p, _ := newPeer(t)
+	type answered struct {
+		reply any
+		err   error
+	}
+	got := make(chan answered, 1)
+	ask := func(ctx context.Context) {
+		go func() {
+			reply, err := c.Ask(ctx, protocol.Request{Type: protocol.TypeDiskRemove, Athanor: "ath_1"})
+			got <- answered{reply, err}
+		}()
+	}
+	ask(context.Background())
+	req := p.request(t)
+	if req.Type != protocol.TypeDiskRemove || req.Athanor != "ath_1" || req.ID == "" {
+		t.Fatalf("sent %+v", req)
+	}
+	p.reply(t, protocol.NewDiskReply(req.ID, protocol.DiskRemoving))
+	select {
+	case a := <-got:
+		if a.err != nil || a.reply != protocol.NewDiskReply(req.ID, protocol.DiskRemoving) {
+			t.Fatalf("answered %+v %v", a.reply, a.err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the removal's disk reply reached no one")
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	ask(ctx)
+	late := p.request(t)
+	cancel()
+	if a := <-got; !errors.Is(a.err, context.Canceled) {
+		t.Fatalf("a removal whose caller left answered %v", a.err)
+	}
+	p.reply(t, protocol.NewDiskReply(late.ID, protocol.DiskRemoved))
+	// A pool read answered after it: the reader has passed the late reply.
+	go func() {
+		reply, err := c.Ask(context.Background(), protocol.Request{Type: protocol.TypePool, Pool: "backends"})
+		got <- answered{reply, err}
+	}()
+	pool := p.request(t)
+	p.reply(t, protocol.NewPoolReply(pool.ID, "backends", 1, 1, 0))
+	if a := <-got; a.err != nil {
+		t.Fatal(a.err)
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.asks[late.ID] != nil {
+		t.Fatalf("the client follows %s after its late answer", late.ID)
+	}
+}

@@ -1,0 +1,599 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+package locusbackends
+
+import (
+	"encoding/base64"
+	"fmt"
+	"slices"
+
+	"github.com/cyfr/locus/keeper/internal/protocol"
+	"github.com/cyfr/locus/keeper/internal/wire/macenvelope"
+	"github.com/cyfr/locus/keeper/internal/wire/wirejson"
+)
+
+// Every writer here writes an answer as Prima's encode_answer/2,
+// encode_session_answer/2 and encode_close_answer/1 write it: its members
+// in the order of their names' bytes (wirejson), "version" among them, an
+// absent member not written. Each refuses, with a *ReadError, what Prima's
+// encoder refuses and where it refuses it, since Prima's encoder reads
+// the answer back before it writes it: the first member, in Prima's
+// order, that its reader would not read; then an answer past its bound
+// (a status answer past MaxStatusAnswerBytes is too_large status_answer,
+// refused whole, which Refusal answers status_too_large). Text that is no
+// UTF-8, which Jason refuses to write, is refused as
+// wirejson.ErrUnwritable.
+
+// ————— control answers —————
+
+// PoolStat is the box's pool as a hello's answer reports it.
+type PoolStat struct {
+	Size uint64 `json:"size"`
+	Free uint64 `json:"free"`
+}
+
+// HelloAnswer answers a hello.
+type HelloAnswer struct {
+	Boot string   `json:"boot"`
+	Pool PoolStat `json:"pool"`
+}
+
+// OwnerVersion is an owner at one generation and epoch, as an answer names
+// it.
+type OwnerVersion struct {
+	Athanor string `json:"athanor"`
+	Server  string `json:"server"`
+	G       uint64 `json:"g"`
+	E       uint64 `json:"e"`
+}
+
+// ReleasedAnswer answers a reconcile and a release alike: the owner
+// versions released.
+type ReleasedAnswer struct {
+	Released []OwnerVersion `json:"released"`
+}
+
+// ProgramSummary is one program as a sync's answer reports it: Status is
+// "idle", "running" or "failed".
+type ProgramSummary struct {
+	Name   string `json:"name"`
+	Status string `json:"status"`
+}
+
+// SyncAnswer answers a sync: Status is the owner's state, "running" or
+// "draining".
+type SyncAnswer struct {
+	Status   string           `json:"status"`
+	Programs []ProgramSummary `json:"programs"`
+}
+
+// RenewedOwner is an owner a renew renewed, with its state.
+type RenewedOwner struct {
+	Athanor string `json:"athanor"`
+	Server  string `json:"server"`
+	E       uint64 `json:"e"`
+	State   string `json:"state"`
+}
+
+// RenewAnswer answers a renew.
+type RenewAnswer struct {
+	Renewed []RenewedOwner `json:"renewed"`
+	Unknown []OwnerEpoch   `json:"unknown"`
+}
+
+// ProgramReport is one program as a status answer reports it. A scratch
+// program carries StderrTail and no StderrBytes, a kept one StderrBytes and
+// no StderrTail (its stderr may carry the person's own); Error and
+// HomeBytes are nil when absent.
+type ProgramReport struct {
+	Name        string  `json:"name"`
+	Status      string  `json:"status"`
+	Restarts    uint64  `json:"restarts"`
+	Error       *string `json:"error"`
+	StderrTail  *string `json:"stderr_tail"`
+	StderrBytes *uint64 `json:"stderr_bytes"`
+	Home        string  `json:"home"`
+	HomeBytes   *uint64 `json:"home_bytes"`
+	OverCap     bool    `json:"over_cap"`
+	Sessions    uint64  `json:"sessions"`
+}
+
+// OwnerReport is one owner as a status answer reports it.
+type OwnerReport struct {
+	Athanor     string          `json:"athanor"`
+	Server      string          `json:"server"`
+	G           uint64          `json:"g"`
+	E           uint64          `json:"e"`
+	State       string          `json:"state"`
+	LeaseMsLeft uint64          `json:"lease_ms_left"`
+	Programs    []ProgramReport `json:"programs"`
+}
+
+// StatusAnswer answers a status.
+type StatusAnswer struct {
+	Owners []OwnerReport `json:"owners"`
+}
+
+// HomeAnswer answers a home: State is "empty" or "absent".
+type HomeAnswer struct {
+	HomeID string `json:"home_id"`
+	State  string `json:"state"`
+}
+
+// HomesAnswer answers a homes: every kept home's id.
+type HomesAnswer struct {
+	Homes []string `json:"homes"`
+}
+
+// RemoveDiskAnswer answers a remove_disk: State is "removed" or
+// "removing".
+type RemoveDiskAnswer struct {
+	Athanor string `json:"athanor"`
+	State   string `json:"state"`
+}
+
+var (
+	homeStates = []string{"empty", "absent"}
+	diskStates = []string{"removed", "removing"}
+)
+
+// WriteHello writes a hello's answer.
+func WriteHello(a HelloAnswer) ([]byte, error) {
+	c := &checker{}
+	c.wantText(a.Boot, "boot")
+	c.wantCount(a.Pool.Size, "pool.size")
+	c.wantCount(a.Pool.Free, "pool.free")
+	return c.write(map[string]any{
+		"boot": a.Boot,
+		"pool": map[string]any{"size": a.Pool.Size, "free": a.Pool.Free},
+	}, "answer", MaxControlBytes)
+}
+
+// WriteReleased writes a reconcile's or a release's answer.
+func WriteReleased(a ReleasedAnswer) ([]byte, error) {
+	c := &checker{}
+	released := make([]any, len(a.Released))
+	for i, o := range a.Released {
+		p := at("released", i) + "."
+		c.wantText(o.Athanor, p+"athanor")
+		c.wantText(o.Server, p+"server")
+		c.wantPositive(o.G, p+"g")
+		c.wantPositive(o.E, p+"e")
+		released[i] = map[string]any{"athanor": o.Athanor, "server": o.Server, "g": o.G, "e": o.E}
+	}
+	return c.write(map[string]any{"released": released}, "answer", MaxControlBytes)
+}
+
+// WriteSync writes a sync's answer.
+func WriteSync(a SyncAnswer) ([]byte, error) {
+	c := &checker{}
+	c.wantOneOf(a.Status, ownerStates, "status")
+	if len(a.Programs) > MaxPrograms {
+		c.failWhat("too_many", "programs")
+	}
+	programs := make([]any, len(a.Programs))
+	for i, p := range a.Programs {
+		path := at("programs", i) + "."
+		c.wantProgramName(p.Name, path+"name")
+		c.wantOneOf(p.Status, programStatuses, path+"status")
+		programs[i] = map[string]any{"name": p.Name, "status": p.Status}
+	}
+	return c.write(map[string]any{"status": a.Status, "programs": programs}, "answer", MaxControlBytes)
+}
+
+// WriteRenew writes a renew's answer.
+func WriteRenew(a RenewAnswer) ([]byte, error) {
+	c := &checker{}
+	renewed := make([]any, len(a.Renewed))
+	for i, o := range a.Renewed {
+		p := at("renewed", i) + "."
+		c.wantText(o.Athanor, p+"athanor")
+		c.wantText(o.Server, p+"server")
+		c.wantPositive(o.E, p+"e")
+		c.wantOneOf(o.State, ownerStates, p+"state")
+		renewed[i] = map[string]any{"athanor": o.Athanor, "server": o.Server, "e": o.E, "state": o.State}
+	}
+	unknown := make([]any, len(a.Unknown))
+	for i, o := range a.Unknown {
+		p := at("unknown", i) + "."
+		c.wantText(o.Athanor, p+"athanor")
+		c.wantText(o.Server, p+"server")
+		c.wantPositive(o.E, p+"e")
+		unknown[i] = map[string]any{"athanor": o.Athanor, "server": o.Server, "e": o.E}
+	}
+	return c.write(map[string]any{"renewed": renewed, "unknown": unknown}, "answer", MaxControlBytes)
+}
+
+// WriteStatus writes a status's answer: at most MaxStatusOwners owners,
+// each of at most MaxPrograms programs, and at most MaxStatusAnswerBytes
+// as written, refused whole past any of them.
+func WriteStatus(a StatusAnswer) ([]byte, error) {
+	c := &checker{}
+	if len(a.Owners) > MaxStatusOwners {
+		c.failWhat("too_many", "owners")
+	}
+	owners := make([]any, len(a.Owners))
+	for i, o := range a.Owners {
+		p := at("owners", i) + "."
+		c.wantText(o.Athanor, p+"athanor")
+		c.wantText(o.Server, p+"server")
+		c.wantPositive(o.G, p+"g")
+		c.wantPositive(o.E, p+"e")
+		c.wantOneOf(o.State, ownerStates, p+"state")
+		c.wantCount(o.LeaseMsLeft, p+"lease_ms_left")
+		if len(o.Programs) > MaxPrograms {
+			c.failWhat("too_many", "programs")
+		}
+		programs := make([]any, len(o.Programs))
+		for j, r := range o.Programs {
+			programs[j] = c.programReport(r, at(p+"programs", j)+".")
+		}
+		owners[i] = map[string]any{
+			"athanor": o.Athanor, "server": o.Server, "g": o.G, "e": o.E,
+			"state": o.State, "lease_ms_left": o.LeaseMsLeft, "programs": programs,
+		}
+	}
+	return c.write(map[string]any{"owners": owners}, "status_answer", MaxStatusAnswerBytes)
+}
+
+// programReport is Prima's program_report/2, in its order: the stderr a
+// report carries is checked against its home, read just before it.
+func (c *checker) programReport(r ProgramReport, p string) map[string]any {
+	c.wantProgramName(r.Name, p+"name")
+	c.wantOneOf(r.Status, programStatuses, p+"status")
+	c.wantCount(r.Restarts, p+"restarts")
+	c.wantOneOf(r.Home, homeModes, p+"home")
+	switch r.Home {
+	case "scratch":
+		if r.StderrBytes != nil {
+			c.fail("unknown_field", p+"stderr_bytes")
+		}
+		if r.StderrTail == nil {
+			c.fail("invalid_field", p+"stderr_tail")
+		}
+	case "kept":
+		if r.StderrTail != nil {
+			c.fail("unknown_field", p+"stderr_tail")
+		}
+		if r.StderrBytes == nil {
+			c.fail("invalid_field", p+"stderr_bytes")
+		} else {
+			c.wantCount(*r.StderrBytes, p+"stderr_bytes")
+		}
+	}
+	if r.HomeBytes != nil {
+		c.wantCount(*r.HomeBytes, p+"home_bytes")
+	}
+	c.wantCount(r.Sessions, p+"sessions")
+	m := map[string]any{
+		"name": r.Name, "status": r.Status, "restarts": r.Restarts, "home": r.Home,
+		"over_cap": r.OverCap, "sessions": r.Sessions,
+	}
+	optional(m, "error", r.Error)
+	optional(m, "stderr_tail", r.StderrTail)
+	optional(m, "stderr_bytes", r.StderrBytes)
+	optional(m, "home_bytes", r.HomeBytes)
+	return m
+}
+
+// WriteHome writes a home's answer.
+func WriteHome(a HomeAnswer) ([]byte, error) {
+	c := &checker{}
+	c.homeID(a.HomeID, "home_id")
+	c.wantOneOf(a.State, homeStates, "state")
+	return c.write(map[string]any{"home_id": a.HomeID, "state": a.State}, "answer", MaxControlBytes)
+}
+
+// WriteHomes writes a homes's answer.
+func WriteHomes(a HomesAnswer) ([]byte, error) {
+	c := &checker{}
+	for i, id := range a.Homes {
+		c.homeID(id, at("homes", i))
+	}
+	homes := a.Homes
+	if homes == nil {
+		homes = []string{}
+	}
+	return c.write(map[string]any{"homes": homes}, "answer", MaxControlBytes)
+}
+
+// WriteRemoveDisk writes a remove_disk's answer.
+func WriteRemoveDisk(a RemoveDiskAnswer) ([]byte, error) {
+	c := &checker{}
+	c.wantText(a.Athanor, "athanor")
+	c.wantOneOf(a.State, diskStates, "state")
+	return c.write(map[string]any{"athanor": a.Athanor, "state": a.State}, "answer", MaxControlBytes)
+}
+
+// ————— session answers —————
+
+// OpenAnswer answers an open: the session running for its lifetime, and
+// whether it was running before (Resumed). Its status is running.
+type OpenAnswer struct {
+	Session string `json:"session"`
+	Resumed bool   `json:"resumed"`
+}
+
+// SessionStatus answers a send, an input and a resize: Status is
+// "running" or "ended", and EndedBy, "" when absent, what ended an ended
+// session's process for memory ("cap", "machine" or "either").
+type SessionStatus struct {
+	Status  string `json:"status"`
+	EndedBy string `json:"ended_by"`
+}
+
+// Line is one buffered line, by its sequence number.
+type Line struct {
+	Seq  uint64 `json:"seq"`
+	Text string `json:"text"`
+}
+
+// RecvAnswer answers a recv. ExitCode is nil when absent, and present only
+// once Running is false; EndedBy is as SessionStatus's.
+type RecvAnswer struct {
+	Lines    []Line `json:"lines"`
+	Dropped  uint64 `json:"dropped"`
+	Running  bool   `json:"running"`
+	ExitCode *int   `json:"exit_code"`
+	EndedBy  string `json:"ended_by"`
+}
+
+// Chunk is one buffered chunk of a terminal's bytes, by its sequence
+// number, written as standard base64.
+type Chunk struct {
+	Seq   uint64 `json:"seq"`
+	Bytes []byte `json:"bytes"`
+}
+
+// OutputAnswer answers an output, as RecvAnswer a recv.
+type OutputAnswer struct {
+	Chunks   []Chunk `json:"chunks"`
+	Dropped  uint64  `json:"dropped"`
+	Running  bool    `json:"running"`
+	ExitCode *int    `json:"exit_code"`
+	EndedBy  string  `json:"ended_by"`
+}
+
+// PacksAnswer answers a packs_hold (State "held" or "missing") and a
+// packs_put ("taken" or "held"). Digest names the generation held, and
+// only a held answer names one; "" is absent.
+type PacksAnswer struct {
+	State  string `json:"state"`
+	Digest string `json:"digest"`
+}
+
+var (
+	sessionStatuses = []string{"running", "ended"}
+	endCauses       = []string{"cap", "machine", "either"}
+	holdStates      = []string{"held", "missing"}
+	putStates       = []string{"taken", "held"}
+)
+
+// WriteOpen writes an open's answer.
+func WriteOpen(a OpenAnswer) ([]byte, error) {
+	c := &checker{}
+	c.sessionID(a.Session)
+	return c.write(map[string]any{"status": "running", "session": a.Session, "resumed": a.Resumed}, "session", MaxSessionBytes)
+}
+
+// WriteSessionStatus writes a send's, an input's or a resize's answer.
+func WriteSessionStatus(a SessionStatus) ([]byte, error) {
+	c := &checker{}
+	c.wantOneOf(a.Status, sessionStatuses, "status")
+	c.endedBy(a.EndedBy, a.Status == "running")
+	m := map[string]any{"status": a.Status}
+	optionalText(m, "ended_by", a.EndedBy)
+	return c.write(m, "session", MaxSessionBytes)
+}
+
+// WriteRecv writes a recv's answer: lines in rising sequence, each within
+// MaxLineBytes.
+func WriteRecv(a RecvAnswer) ([]byte, error) {
+	c := &checker{}
+	lines := make([]any, len(a.Lines))
+	var last uint64
+	for i, l := range a.Lines {
+		p := at("lines", i) + "."
+		c.wantPositive(l.Seq, p+"seq")
+		if l.Seq <= last {
+			c.fail("invalid_field", p+"seq")
+		}
+		if len(l.Text) > MaxLineBytes {
+			c.fail("invalid_field", p+"text")
+		}
+		last = l.Seq
+		lines[i] = map[string]any{"seq": l.Seq, "text": l.Text}
+	}
+	m := map[string]any{"lines": lines}
+	c.ended(m, a.Dropped, a.Running, a.ExitCode, a.EndedBy)
+	return c.write(m, "session", MaxSessionBytes)
+}
+
+// WriteOutput writes an output's answer: chunks in rising sequence, each
+// of 1 to MaxChunkBytes.
+func WriteOutput(a OutputAnswer) ([]byte, error) {
+	c := &checker{}
+	chunks := make([]any, len(a.Chunks))
+	var last uint64
+	for i, ch := range a.Chunks {
+		p := at("chunks", i) + "."
+		c.wantPositive(ch.Seq, p+"seq")
+		if ch.Seq <= last {
+			c.fail("invalid_field", p+"seq")
+		}
+		if len(ch.Bytes) == 0 || len(ch.Bytes) > MaxChunkBytes {
+			c.fail("invalid_field", p+"bytes")
+		}
+		last = ch.Seq
+		chunks[i] = map[string]any{"seq": ch.Seq, "bytes": base64.StdEncoding.EncodeToString(ch.Bytes)}
+	}
+	m := map[string]any{"chunks": chunks}
+	c.ended(m, a.Dropped, a.Running, a.ExitCode, a.EndedBy)
+	return c.write(m, "session", MaxSessionBytes)
+}
+
+// ended checks and sets what a recv's and an output's answers carry after
+// their lines or chunks, in Prima's order: dropped, running, an exit
+// status only of a session no longer running, then ended_by.
+func (c *checker) ended(m map[string]any, dropped uint64, running bool, exitCode *int, endedBy string) {
+	c.wantCount(dropped, "dropped")
+	if exitCode != nil {
+		if running || *exitCode < 0 || *exitCode > 255 {
+			c.fail("invalid_field", "exit_code")
+		}
+		m["exit_code"] = *exitCode
+	}
+	c.endedBy(endedBy, running)
+	m["dropped"] = dropped
+	m["running"] = running
+	optionalText(m, "ended_by", endedBy)
+}
+
+// endedBy is Prima's ended_by/2: a cause, present, only of a session that
+// ended.
+func (c *checker) endedBy(cause string, running bool) {
+	if cause != "" && (running || !slices.Contains(endCauses, cause)) {
+		c.fail("invalid_field", "ended_by")
+	}
+}
+
+// WritePacksHold writes a packs_hold's answer.
+func WritePacksHold(a PacksAnswer) ([]byte, error) { return writePacks(a, holdStates) }
+
+// WritePacksPut writes a packs_put's answer.
+func WritePacksPut(a PacksAnswer) ([]byte, error) { return writePacks(a, putStates) }
+
+// writePacks is Prima's packs_state/2: held names the generation held,
+// and no other state names one.
+func writePacks(a PacksAnswer, states []string) ([]byte, error) {
+	c := &checker{}
+	c.wantOneOf(a.State, states, "state")
+	switch {
+	case c.err != nil:
+	case a.State == "held" && a.Digest == "":
+		c.fail("missing_field", "digest")
+	case a.State == "held":
+		c.digest(a.Digest)
+	case a.Digest != "":
+		c.fail("unknown_field", "digest")
+	}
+	m := map[string]any{"state": a.State}
+	optionalText(m, "digest", a.Digest)
+	return c.write(m, "session", MaxSessionBytes)
+}
+
+// ————— the close's answer, refusals and health —————
+
+// WriteClosed writes a close's answer, {"status": "closed"}.
+func WriteClosed() []byte {
+	return mustWrite(map[string]any{"version": Version, "status": "closed"})
+}
+
+// WriteRefusal writes the body a refusal is answered with,
+// {"version": 9, "error": code}, at its status (Status). code is one of
+// the wire's codes; another is a fault of its caller, which Prima's
+// code/1 refuses too.
+func WriteRefusal(code string) []byte {
+	if _, ok := statuses[code]; !ok {
+		panic("locusbackends: " + code + " is no refusal code")
+	}
+	return mustWrite(map[string]any{"version": Version, "error": code})
+}
+
+// WriteCapacity writes a capacity refusal for room, held beside its code
+// as Prima.LocusPool.encode_held/1 writes it: a holding's subject absent
+// where it has none. It is answered at capacity's status.
+func WriteCapacity(held protocol.Held) ([]byte, error) {
+	mine := make([]any, len(held.Mine))
+	for i, h := range held.Mine {
+		holding := map[string]any{"kind": h.Kind, "bytes": h.Bytes}
+		optionalText(holding, "subject", h.Subject)
+		mine[i] = holding
+	}
+	b, err := wirejson.Write(map[string]any{
+		"version": Version,
+		"error":   "capacity",
+		"held":    map[string]any{"need": held.Need, "free": held.Free, "mine": mine, "others_bytes": held.Others},
+	})
+	if err != nil {
+		return nil, fmt.Errorf("locusbackends: %w", err)
+	}
+	return b, nil
+}
+
+// WriteHealth writes the health probe's answer, {"version": 9}: the
+// service's answer carries nothing else.
+func WriteHealth() []byte {
+	return mustWrite(map[string]any{"version": Version})
+}
+
+// ————— writing —————
+
+// write writes m with its version, once c holds no refusal, bounded by
+// max as what.
+func (c *checker) write(m map[string]any, what string, max int) ([]byte, error) {
+	if c.err != nil {
+		return nil, c.err
+	}
+	m["version"] = Version
+	b, err := wirejson.Write(m)
+	if err != nil {
+		return nil, fmt.Errorf("locusbackends: %w", err)
+	}
+	if len(b) > max {
+		return nil, &ReadError{Kind: "too_large", What: what}
+	}
+	return b, nil
+}
+
+// mustWrite writes a body of the package's own constant text.
+func mustWrite(m map[string]any) []byte {
+	b, err := wirejson.Write(m)
+	if err != nil {
+		panic("locusbackends: " + err.Error())
+	}
+	return b
+}
+
+func optional[T any](m map[string]any, name string, v *T) {
+	if v != nil {
+		m[name] = *v
+	}
+}
+
+func optionalText(m map[string]any, name, s string) {
+	if s != "" {
+		m[name] = s
+	}
+}
+
+func (c *checker) wantText(s, name string) {
+	if !macenvelope.Text(s) {
+		c.fail("invalid_field", name)
+	}
+}
+
+func (c *checker) wantPositive(n uint64, name string) {
+	if n == 0 || n > macenvelope.MaxInteger {
+		c.fail("invalid_field", name)
+	}
+}
+
+func (c *checker) wantCount(n uint64, name string) {
+	if n > macenvelope.MaxInteger {
+		c.fail("invalid_field", name)
+	}
+}
+
+func (c *checker) wantOneOf(s string, roster []string, name string) {
+	if !slices.Contains(roster, s) {
+		c.fail("invalid_field", name)
+	}
+}
+
+func (c *checker) wantProgramName(s, name string) {
+	if !programName.MatchString(s) {
+		c.fail("invalid_field", name)
+	}
+}
