@@ -44,8 +44,8 @@ defmodule Arca.SecurityTransitions.Issuance do
   `{:ok, result}` or `{:error, reason}`; either refusal rolls everything
   back.
 
-  Every credential written here is written by a member that still owns
-  its slot. The slot this member believes it holds
+  Every credential written here is written by a server that still owns
+  its slot. The slot this server believes it holds
   (`Arca.ControlPlane.member_slot/0`) is verified live as the
   transaction's first statement (`Arca.ControlPlane.verify_held/1`),
   before any standing row is locked, and a slot that was taken over, ran
@@ -56,8 +56,6 @@ defmodule Arca.SecurityTransitions.Issuance do
   """
 
   import Ecto.Query
-
-  alias Arca.QueryHelpers
 
   alias Arca.Schemas.{
     ApiKey,
@@ -91,7 +89,7 @@ defmodule Arca.SecurityTransitions.Issuance do
         }
 
   @doc """
-  Verify the member's slot, lock `targets`' rows, ask `verify`, then
+  Verify the server's slot, lock `targets`' rows, ask `verify`, then
   `write`, in one locking transaction.
   """
   @spec run(
@@ -115,8 +113,8 @@ defmodule Arca.SecurityTransitions.Issuance do
   `lock:` and `verify:`, as `run/3` takes them, `write` runs in that
   transaction once the rows are locked and `verify` agrees; with neither,
   it runs in a transaction of its own that locks no standing row. Either
-  way the member's slot is verified first, as `run/3` verifies it, so a
-  stale member writes nothing (`{:error, :not_owner}`). `write` answers
+  way the server's slot is verified first, as `run/3` verifies it, so a
+  stale server writes nothing (`{:error, :not_owner}`). `write` answers
   `{:ok, result}` or `{:error, reason}`, and a refusal rolls it back.
   Naming one of `lock:` and `verify:` without the other is an
   `ArgumentError`.
@@ -137,9 +135,9 @@ defmodule Arca.SecurityTransitions.Issuance do
     end
   end
 
-  # One locking transaction whose first statement verifies the member's
+  # One locking transaction whose first statement verifies the server's
   # slot live, on the database's clock, before `step` locks or writes
-  # anything: the cached slot is only the claim, and a member holding none
+  # anything: the cached slot is only the claim, and a server holding none
   # is refused before the transaction opens.
   defp owned(step) do
     with {:ok, slot} <- Arca.ControlPlane.member_slot() do
@@ -184,13 +182,11 @@ defmodule Arca.SecurityTransitions.Issuance do
 
   defp lock_user(user_id) do
     from(u in User, where: u.id == ^user_id)
-    |> QueryHelpers.for_update()
     |> Arca.Repo.one()
   end
 
   defp lock_athanor(athanor_id) when is_binary(athanor_id) do
     from(a in Athanor, where: a.id == ^athanor_id)
-    |> QueryHelpers.for_update()
     |> Arca.Repo.one()
   end
 
@@ -200,7 +196,6 @@ defmodule Arca.SecurityTransitions.Issuance do
   defp lock_source({:session, token_hash}, _user_id) when is_binary(token_hash) do
     session =
       from(s in Session, where: s.token_hash == ^token_hash)
-      |> QueryHelpers.for_update()
       |> Arca.Repo.one()
 
     %{kind: :session, row: Projection.session(session)}
@@ -210,7 +205,6 @@ defmodule Arca.SecurityTransitions.Issuance do
   defp lock_source({:api_key, id}, _user_id) when is_binary(id) do
     key =
       from(k in ApiKey, where: k.id == ^id)
-      |> QueryHelpers.for_update()
       |> Arca.Repo.one()
 
     %{kind: :api_key, row: Projection.api_key(key)}
@@ -228,7 +222,6 @@ defmodule Arca.SecurityTransitions.Issuance do
        when is_binary(client_id) do
     client =
       from(p in PairedClient, where: p.id == ^client_id)
-      |> QueryHelpers.for_update()
       |> Arca.Repo.one()
 
     certificates = lock_certificates(client, usec(expires_at))
@@ -263,7 +256,6 @@ defmodule Arca.SecurityTransitions.Issuance do
           c.expires_at == ^expires_at,
       order_by: [asc: c.id]
     )
-    |> QueryHelpers.for_update()
     |> Arca.Repo.all()
   end
 

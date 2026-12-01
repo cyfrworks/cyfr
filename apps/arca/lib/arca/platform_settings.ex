@@ -18,18 +18,17 @@ defmodule Arca.PlatformSettings do
   `platform_settings` holds one row per setting a person has set, and one
   reserved row, `"$revision"`, whose `revision` is the store revision: a
   counter every `put/4` and `delete/2` raises by one and nothing lowers.
-  Both are compare-and-set on it, so two writers on two members serialize
-  through that row, and a key deleted and set again cannot make an old
-  revision current. Each row records the revision that last wrote it. A
-  key with no row is its default.
+  Both are compare-and-set on it, so two writers serialize through that
+  row, and a key deleted and set again cannot make an old revision
+  current. Each row records the revision that last wrote it. A key with
+  no row is its default.
 
-  `settings_pins` holds each member's environment pins: the value a
-  member's environment set for a key, under the member's name and the
+  `settings_pins` holds the server's environment pins: the value its
+  environment set for a key, under the server's name (`member`) and the
   generation of its slot, retired by whoever next takes or expires that
   slot (`retire_pins/2`).
 
-  Both tables are node facts: no athanor owns them, and every member of a
-  cell reads the same rows.
+  Both tables are node facts: no athanor owns them.
 
   ## Values
 
@@ -41,7 +40,7 @@ defmodule Arca.PlatformSettings do
   ## The accessor
 
   `effective/1` answers from a `:persistent_term` cache that lives thirty
-  seconds (`ttl_ms/0`, the bound within which a member that missed an
+  seconds (`ttl_ms/0`, the bound within which a cache that missed an
   invalidation converges), then asks the store again. When the store
   cannot answer, the key's stale policy decides: `:refuse` answers
   `{:error, :unavailable}`, and `:serve` answers the last value it read (the
@@ -103,7 +102,7 @@ defmodule Arca.PlatformSettings do
           set_at: DateTime.t()
         }
 
-  @typedoc "One member's environment pin."
+  @typedoc "One server's environment pin."
   @type pin :: %{key: key(), member: String.t(), generation: non_neg_integer(), value: value()}
 
   @typedoc "The installed data: each key's default and stale policy."
@@ -355,9 +354,9 @@ defmodule Arca.PlatformSettings do
   end
 
   # The store revision is raised by a conditional update of its row, so a
-  # writer that read an older revision changes nothing: on PostgreSQL the
-  # update waits for a concurrent writer's row lock and then finds the
-  # revision moved; on SQLite the transaction holds the one write lock.
+  # writer that read an older revision changes nothing: the transaction
+  # holds the one write lock, so the update finds the revision as the last
+  # writer left it.
   defp write(key, revision, tag, change) do
     result =
       Arca.Repo.Errors.with_db_rescue(tag, fn ->
@@ -376,8 +375,7 @@ defmodule Arca.PlatformSettings do
         end)
       end)
 
-    # This member reads its own write at once; the others on their
-    # invalidation or within the cache's lifetime.
+    # This server reads its own write at once.
     if match?({:ok, _}, result), do: invalidate(key)
     result
   end
@@ -386,7 +384,7 @@ defmodule Arca.PlatformSettings do
   # The pins
   # ---------------------------------------------------------------------------
 
-  @doc "Every member's recorded environment pins, by key and member."
+  @doc "Every recorded environment pin, by key and server (`member`)."
   @spec pins() :: {:ok, [pin()]} | {:error, :database_error}
   def pins do
     Arca.Repo.Errors.with_db_rescue("Arca.PlatformSettings.pins", fn ->
@@ -415,7 +413,7 @@ defmodule Arca.PlatformSettings do
 
   @doc """
   Record that `member`'s environment, at the slot generation `generation`,
-  pins `key` to `value`, replacing what that member recorded for it before.
+  pins `key` to `value`, replacing what that server recorded for it before.
   """
   @spec record_pin(key(), String.t(), non_neg_integer(), term()) ::
           :ok | {:error, :unencodable | :database_error}
@@ -441,7 +439,7 @@ defmodule Arca.PlatformSettings do
 
   @doc """
   Retire every pin `member` recorded at `generation` or before: the step
-  whoever next takes or expires that member's slot runs. A pin the member
+  whoever next takes or expires that server's slot runs. A pin the server
   recorded under a later generation stays. Answers how many went.
   """
   @spec retire_pins(String.t(), non_neg_integer()) ::

@@ -82,12 +82,9 @@ defmodule Arca.Schemas.Profile do
         {:error, _} -> [label: "must be non-empty and not shaped like a profile id"]
       end
     end)
-    # The active-identity index under BOTH names an adapter can report it
-    # by: Postgres names the index the migration named; SQLite cannot name
-    # a violated index and reports its columns, from which `ecto_sqlite3`
-    # derives Ecto's default name. One declaration would match one adapter
-    # and raise on the other.
-    |> unique_constraint(@identity, name: :profiles_active_identity_index)
+    # The active-identity index as SQLite reports it: SQLite cannot name a
+    # violated index and reports its columns, from which `ecto_sqlite3`
+    # derives Ecto's default name (the declaration that names none).
     |> unique_constraint(@identity)
   end
 

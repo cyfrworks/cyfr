@@ -162,7 +162,6 @@ defmodule Arca.VaultDefaults do
   defp living(athanor_id, %{vault_entry_id: id}) when is_binary(id) do
     from(v in VaultEntry, where: v.id == ^id and v.status != "tombstoned", select: v.id)
     |> Arca.QueryHelpers.where_athanor(athanor_id)
-    |> Arca.QueryHelpers.for_update()
     |> Arca.Repo.one()
     |> found()
   end

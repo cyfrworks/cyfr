@@ -12,7 +12,7 @@ defmodule Arca.ObjectRevisions do
 
   ## A write
 
-    1. **Mark.** One transaction locks the path's row, raises its
+    1. **Mark.** One locking transaction raises the path's row's
        `generation` to a number no ancestor or descendant path's
        generation has reached (so no two objects ever need one name as a
        file and as a directory), and inserts the generation's row with the
@@ -613,13 +613,10 @@ defmodule Arca.ObjectRevisions do
 
       Arca.Repo.Errors.with_db_rescue("Arca.ObjectRevisions.delete_tree", fn ->
         Arca.Repo.locking_transaction(fn ->
-          # Locked in the one ascending path order every locker of these
-          # rows takes, and tombstoned by the paths that lock returned,
-          # never by the prefix again: a row that appears under the prefix
-          # after the scan belongs to a write ordered after this delete,
-          # whose own settlement locks its ancestors, its row and its range
-          # and decides for itself, meeting the fence of the rows
-          # tombstoned here. A rescan would take such a row out of order.
+          # Tombstoned by the paths this scan returned, never by the
+          # prefix again: a write ordered after this delete settles in a
+          # transaction of its own and meets the fence of the rows
+          # tombstoned here.
           locked =
             from(r in ObjectRevision,
               where: r.athanor_id == ^athanor_id,
@@ -627,7 +624,6 @@ defmodule Arca.ObjectRevisions do
               select: r.path
             )
             |> at_or_under(prefix)
-            |> Arca.QueryHelpers.for_update()
             |> Arca.Repo.all()
 
           # In chunks, so a large tree stays under SQLite's bound on the
@@ -672,8 +668,8 @@ defmodule Arca.ObjectRevisions do
        nothing.
     3. **Store.** The bytes go to the marks' keys, outside any
        transaction.
-    4. **Publish.** One transaction locks the source's rows and the
-       destination's, requires the source to hold exactly the generations
+    4. **Publish.** One locking transaction reads the source's rows and
+       the destination's, requires the source to hold exactly the generations
        step 1 read, no more and no fewer, and nothing settled anywhere at
        or under the destination, settles every create, and tombstones
        every source row, as `delete_tree/2` tombstones one.
@@ -780,11 +776,9 @@ defmodule Arca.ObjectRevisions do
   # The invariant this transaction keeps: afterwards every file the move
   # read is at its source or at its destination, never both and never
   # neither, and no other writer's file is changed. It compares the
-  # source's rows and the destination's under the locks below, but a folder
-  # has no row to lock, so a file another writer adds under either folder
-  # in the instant after the comparison, before this commits, is not
-  # excluded: it stays where it was written, beside what moved, and the
-  # move still answers that it moved what it read.
+  # source's rows and the destination's under the transaction's write
+  # lock, so no other writer's file lands under either folder between the
+  # comparison and the commit.
   defp publish_move(actor, athanor_id, {src, dest}, read, marks) do
     expected =
       Map.new(read, fn {path, generation, _threads, _bytes} -> {key(path), generation} end)
@@ -853,11 +847,9 @@ defmodule Arca.ObjectRevisions do
     |> Map.new()
   end
 
-  # Every row the publish reads or writes, locked in the one ascending path
-  # order every locker of these rows takes (`lock_ancestors!/2`): the rows
-  # at or under the source and the destination, the destination's own
-  # marks among them, and both sides' ancestors. `settle!/4` then takes
-  # each create's locks again, already held.
+  # Every row the publish reads or writes, read in ascending path order:
+  # the rows at or under the source and the destination, the
+  # destination's own marks among them, and both sides' ancestors.
   # arca:db-raise-ok inside the caller's transaction
   defp lock_move!(athanor_id, prefixes, ancestors) do
     from(r in ObjectRevision,
@@ -866,7 +858,6 @@ defmodule Arca.ObjectRevisions do
       select: r.path
     )
     |> at_or_under_any(prefixes, Enum.uniq(ancestors))
-    |> Arca.QueryHelpers.for_update()
     |> Arca.Repo.all()
 
     :ok
@@ -895,7 +886,7 @@ defmodule Arca.ObjectRevisions do
 
   @doc """
   Mark a generation of `path` for `op` inside the caller's transaction:
-  the row locked (made when absent, for a write), its generation raised,
+  the row read (made when absent, for a write), its generation raised,
   and, for a write, the generation's row inserted with `bytes` (an
   append's settled bytes plus the suffix) and `threads`, the writer's
   read threads (an append's joined with the settled object's).
@@ -1086,7 +1077,7 @@ defmodule Arca.ObjectRevisions do
 
   @doc """
   Settle `mark` inside the caller's transaction (the table in the
-  moduledoc): the row locked, the deletion fence and the operation's
+  moduledoc): the row read, the deletion fence and the operation's
   condition checked, and the pointer moved with the generation's recorded
   read threads joined with `threads` (the settling attempt's run's; none
   for a write with no attempt). `fresh: true` refuses `:expired` a mark older
@@ -1097,11 +1088,9 @@ defmodule Arca.ObjectRevisions do
   # arca:db-raise-ok inside the caller's transaction
   def settle!(%Prima.Actor{athanor_id: athanor_id}, %Mark{} = mark, threads, opts \\ [])
       when is_binary(athanor_id) and athanor_id != "" do
-    # Ancestors, own row, then every row under it: the one ascending path
-    # order every locker of these rows takes. The range comes last because
-    # it is what fences a parent marked after this settlement read its
-    # ancestors: whichever of a file and a path under it settles second
-    # waits on the other's row and reads the shape once the first commits.
+    # Ancestors, own row, then every row under it. Whichever of a file and
+    # a path under it settles second runs after the first commits, under
+    # the transaction's write lock, and reads the shape the first left.
     lock_ancestors!(athanor_id, mark.segments)
     row = lock!(athanor_id, mark.key)
     lock_under!(athanor_id, mark.key)
@@ -1143,9 +1132,9 @@ defmodule Arca.ObjectRevisions do
         :dead
 
       true ->
-        # The shape the mark checked, checked again under the locks of the
-        # path and its ancestors: of a file and a path under it marked
-        # together, the second to settle refuses.
+        # The shape the mark checked, checked again in the settling
+        # transaction: of a file and a path under it marked together, the
+        # second to settle refuses.
         case shape(athanor_id, mark.segments, mark.key) do
           :ok -> settle_condition(athanor_id, row, mark, op, generation, threads)
           {:refused, reason} -> reason
@@ -1284,8 +1273,8 @@ defmodule Arca.ObjectRevisions do
     end)
   end
 
-  # The row goes only while it is still collectable, read again under the
-  # path row's lock.
+  # The row goes only while it is still collectable, read again in the
+  # locking transaction.
   defp drop_row(athanor_id, cutoff, path, generation) do
     Arca.Repo.Errors.with_db_rescue("Arca.ObjectRevisions.drop_row", fn ->
       Arca.Repo.locking_transaction(fn ->
@@ -1420,11 +1409,8 @@ defmodule Arca.ObjectRevisions do
     )
   end
 
-  # The rows of the path's ancestors that exist, locked in path order
-  # before the path's own. The order is global: every transaction that
-  # locks object rows (a mark, a settlement, a prefix delete, retention)
-  # takes them in ascending path order, ancestors, own, then those under
-  # it, so no two of them wait on each other in a cycle.
+  # The rows of the path's ancestors that exist, read in path order
+  # before the path's own.
   # arca:db-raise-ok inside the caller's transaction
   defp lock_ancestors!(athanor_id, path) do
     case ancestors(path) do
@@ -1437,14 +1423,13 @@ defmodule Arca.ObjectRevisions do
           order_by: [asc: r.path],
           select: r.path
         )
-        |> Arca.QueryHelpers.for_update()
         |> Arca.Repo.all()
 
         :ok
     end
   end
 
-  # The rows strictly under `key`, locked in path order after the path's
+  # The rows strictly under `key`, read in path order after the path's
   # own (`settle!/4`).
   # arca:db-raise-ok inside the caller's transaction
   defp lock_under!(athanor_id, key) do
@@ -1454,7 +1439,6 @@ defmodule Arca.ObjectRevisions do
       select: r.path
     )
     |> strictly_under(key)
-    |> Arca.QueryHelpers.for_update()
     |> Arca.Repo.all()
 
     :ok
@@ -1463,7 +1447,6 @@ defmodule Arca.ObjectRevisions do
   # arca:db-raise-ok inside the caller's transaction
   defp lock!(athanor_id, key) do
     from(r in ObjectRevision, where: r.athanor_id == ^athanor_id and r.path == ^key)
-    |> Arca.QueryHelpers.for_update()
     |> Arca.Repo.one()
   end
 
@@ -1559,7 +1542,6 @@ defmodule Arca.ObjectRevisions do
     div(ceiling, 2) + :rand.uniform(div(ceiling, 2))
   end
 
-  defp to_integer(%Decimal{} = value), do: Decimal.to_integer(value)
   defp to_integer(value) when is_integer(value), do: value
   defp to_integer(nil), do: 0
 end

@@ -648,20 +648,16 @@ defmodule Arca.PairedClientsRaceTest do
   @moduledoc """
   Two first enrollments of one person's device key, on two real
   connections outside the sandbox: the second decides under the person's
-  lock from the row the first wrote, so the key stands on one client. On
-  PostgreSQL the case also observes the second waiting on the person's
-  row; on SQLite it observes no wait (the case's own comment says what it
-  establishes there).
+  lock from the row the first wrote, so the key stands on one client. The
+  case observes no wait (its own comment says what it establishes).
   """
 
   use ExUnit.Case, async: false
 
   import Ecto.Query
-  import Arca.Test.Adapter, only: [postgres?: 0]
 
   alias Arca.{ControlPlane, PairedClients}
   alias Arca.Schemas.{CellLease, PairedClient, User}
-  alias Arca.Test.LockWait
   alias Ecto.Adapters.SQL.Sandbox
 
   @slot_keys [
@@ -720,10 +716,6 @@ defmodule Arca.PairedClientsRaceTest do
     {:ok, _slot} = unboxed(fn -> ControlPlane.take(node, node <> "#boot", 60_000) end)
   end
 
-  defp backend do
-    if postgres?(), do: hd(hd(Arca.Repo.query!("SELECT pg_backend_pid()").rows))
-  end
-
   defp attrs(user_id, key) do
     id = Prima.UUID7.generate_id("pcl")
 
@@ -763,22 +755,19 @@ defmodule Arca.PairedClientsRaceTest do
     second =
       Task.async(fn ->
         unboxed(fn ->
-          send(test, {:second, backend()})
+          send(test, :second)
           PairedClients.enroll(actor, attrs(user_id, key), also: fn row -> {:ok, row} end)
         end)
       end)
 
-    assert_receive {:second, waiting}, 5_000
+    assert_receive :second, 5_000
 
-    # PostgreSQL shows the second enrollment blocked on the person's row
-    # before the first is let go. SQLite shows no waiting writer without a
-    # timed wait: the message only says the second connection is about to
-    # enroll while the first holds the write lock with its row uncommitted.
-    # It may begin its transaction before or after the release; either way
-    # it cannot write past the first, so on SQLite the case establishes the
-    # decision under the lock and the one client, not that the second
-    # writer had blocked.
-    if postgres?(), do: LockWait.await_lock_wait!(waiting, [~s("users"), "FOR UPDATE"])
+    # A waiting writer does not show without a timed wait: the message only
+    # says the second connection is about to enroll while the first holds
+    # the write lock with its row uncommitted. It may begin its transaction
+    # before or after the release; either way it cannot write past the
+    # first, so the case establishes the decision under the lock and the
+    # one client, not that the second writer had blocked.
 
     send(first.pid, :go)
     assert {:ok, %{id: ^first_id}} = Task.await(first, 25_000)

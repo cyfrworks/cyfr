@@ -19,20 +19,16 @@ defmodule Arca.InstallationClaims do
 
   ## One order
 
-  Every person mint serializes on one row: the schema fingerprint's in
+  Every person mint runs in a locking transaction, whose write lock is
+  the order. The mint first reads the schema fingerprint's row in
   `server_meta`, which every database this release accepts holds
-  (`Arca.SchemaFingerprint`). On PostgreSQL it is locked
-  (`Arca.QueryHelpers.for_update/1`), since two mints each read what the
-  other writes and no row of either exists to lock before them; on SQLite
-  the locking transaction's write lock is the order. A database without
-  the row raises rather than deciding unordered.
+  (`Arca.SchemaFingerprint`); a database without the row raises rather
+  than deciding unordered.
   """
 
   import Ecto.Query
 
   require Logger
-
-  alias Arca.QueryHelpers
 
   alias Arca.Schemas.{ServerMeta, User}
 
@@ -105,12 +101,11 @@ defmodule Arca.InstallationClaims do
 
   defp empty?, do: not Arca.Repo.exists?(from(u in User))
 
-  # The one row every first-person decision serializes on (the module doc).
+  # The row every first-person decision reads first (the module doc).
   # Every database this release accepts holds it; one without it has lost
   # the order, and deciding without the order is never safe.
   defp lock_order! do
     from(m in ServerMeta, where: m.key == ^Arca.SchemaFingerprint.key(), select: m.key)
-    |> QueryHelpers.for_update()
     |> Arca.Repo.one()
     |> case do
       nil ->

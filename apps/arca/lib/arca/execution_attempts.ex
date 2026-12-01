@@ -73,15 +73,15 @@ defmodule Arca.ExecutionAttempts do
   generation's read threads are in the attempt's run's
   (`Arca.Execution.join_threads/3`).
 
-    1. **Intent.** One short transaction takes the attempt row's lock by
-       writing it, requires the hold — the attempt owns its execution, is
+    1. **Intent.** One short locking transaction writes the attempt row,
+       requires the hold — the attempt owns its execution, is
        `running` at the caller's fence, is claimed by the caller's runner
        and its lease has not run out — and inserts a `pending`
        `Arca.Schemas.StorageWriteIntent` naming the attempt, fence, runner,
        operation and path under a fresh id. Without the hold nothing is
        recorded and the store is not touched.
     2. **Store.** The adapter call runs outside any transaction.
-    3. **Settle.** A second short transaction takes the row's lock again,
+    3. **Settle.** A second short locking transaction writes the row again,
        requires the same hold and moves the intent out of `pending` by
        compare-and-set.
 
@@ -362,7 +362,8 @@ defmodule Arca.ExecutionAttempts do
        ) do
     fn ->
       Arca.ExecutionStanding.verify!(grant, verify)
-      # The lease reads the cell's clock after the athanor's lock was won.
+      # The lease reads the database's clock once the transaction holds the
+      # write lock.
       until = lease_until()
 
       held =
@@ -801,10 +802,10 @@ defmodule Arca.ExecutionAttempts do
   transaction: `attempt` must own `execution_id`, be `running` and carry
   the child's grant, and the execution must be `running`. Answers 1 when
   it is, 0 when it is not (the
-  caller rolls back). The write takes the attempt row's lock, so a close,
-  cancel or lapse of the attempt either commits first, and the child is
-  refused, or waits for the admission to commit, and finds the child to
-  fail.
+  caller rolls back). The write runs under the admission's write lock, so
+  a close, cancel or lapse of the attempt either commits first, and the
+  child is refused, or waits for the admission to commit, and finds the
+  child to fail.
   """
   @spec hold_for_child!(Prima.Actor.t(), String.t(), String.t(), Prima.ExecutionGrant.t()) ::
           non_neg_integer()
@@ -1040,21 +1041,16 @@ defmodule Arca.ExecutionAttempts do
   # arca:db-raise-ok inside the caller's transaction
   def takeover!(%Prima.Actor{athanor_id: athanor_id}, execution_id, opts)
       when is_binary(athanor_id) and athanor_id != "" do
-    # The cell's clock, the one the leases are written on, so the
-    # predecessor's end and the successor's start never carry a member's
-    # own skew.
+    # The database's clock, the one the leases are written on.
     now = Arca.ServerMetaStorage.now!()
 
     %Prima.ExecutionGrant{athanor_id: ^athanor_id, generation: generation} =
       Keyword.fetch!(opts, :grant)
 
-    # The execution row first, then its attempts: the lock order every
-    # execution write follows.
     execution =
       from(e in Arca.Schemas.Execution,
         where: e.athanor_id == ^athanor_id and e.id == ^execution_id
       )
-      |> Arca.QueryHelpers.for_update()
       |> Arca.Repo.one()
 
     previous =
@@ -1062,7 +1058,6 @@ defmodule Arca.ExecutionAttempts do
         where: a.athanor_id == ^athanor_id and a.execution_id == ^execution_id,
         where: a.attempt in subquery(current_of(execution_id))
       )
-      |> Arca.QueryHelpers.for_update()
       |> Arca.Repo.one()
 
     unless successor_admitted?(execution, previous),
@@ -1203,9 +1198,8 @@ defmodule Arca.ExecutionAttempts do
   every tenant: the sweeper reaps what a crashed runner left when no
   tenant can be reconstructed. System-internal only.
 
-  `now` is the cell's clock, `Arca.ServerMetaStorage.now!/0`, never the
-  calling member's: a member whose own clock runs fast would otherwise
-  list attempts a peer is still renewing, and lapse live work.
+  `now` is the database's clock, `Arca.ServerMetaStorage.now!/0`, the one
+  the leases are written on.
   """
   @spec list_stale(DateTime.t(), pos_integer()) :: [map()]
   def list_stale(%DateTime{} = now, limit \\ 50) do
@@ -1227,14 +1221,10 @@ defmodule Arca.ExecutionAttempts do
   def lease_seconds, do: 180
 
   @doc """
-  A fresh lease expiry, on the cell's clock.
-
-  Two members could disagree about whether an attempt's lease has run out,
-  and the disagreement would let both take it over, so the instant comes
-  from `Arca.ServerMetaStorage.now!/0` and not from whichever member is
-  writing. Raises when the store cannot answer it: a lease decision taken
-  on a clock that could not be read is the one thing that must not happen
-  quietly.
+  A fresh lease expiry, on the database's clock
+  (`Arca.ServerMetaStorage.now!/0`). Raises when the store cannot answer
+  it: a lease decision taken on a clock that could not be read is the one
+  thing that must not happen quietly.
   """
   def lease_until, do: DateTime.add(Arca.ServerMetaStorage.now!(), lease_seconds(), :second)
 
@@ -1253,7 +1243,7 @@ defmodule Arca.ExecutionAttempts do
       )
 
     owner = if grant, do: stamped(owner, grant), else: owner
-    row = owner |> Arca.QueryHelpers.for_update() |> Arca.Repo.one()
+    row = owner |> Arca.Repo.one()
 
     case row do
       nil ->
@@ -1277,8 +1267,9 @@ defmodule Arca.ExecutionAttempts do
 
   # The attempt's hold just ended in this transaction: a write whose intent
   # is still pending may land after it, so it is settled uncertain with
-  # what ended the hold. Runs after the attempt row was written, so it sees
-  # every intent whose transaction held that row's lock before this one.
+  # what ended the hold. Runs after the attempt row was written, under the
+  # transaction's write lock, so it sees every intent whose transaction
+  # committed before this one.
   # arca:db-raise-ok inside the caller's transaction
   defp settle_pending!(athanor_id, attempt, reason) do
     from(i in StorageWriteIntent,
@@ -1349,8 +1340,7 @@ defmodule Arca.ExecutionAttempts do
   defp marked_generation(_unmarked), do: nil
 
   # The run's read threads as its row holds them now
-  # (`Arca.Execution.row_threads/1`; no row holds none). Read, not locked:
-  # the execution row is locked before an attempt row, never after.
+  # (`Arca.Execution.row_threads/1`; no row holds none).
   # arca:db-raise-ok inside the caller's transaction
   defp run_threads!(athanor_id, execution_id) do
     from(e in Arca.Schemas.Execution,
@@ -1565,8 +1555,8 @@ defmodule Arca.ExecutionAttempts do
   defp failure(_reason), do: "error"
 
   # Whether the holder holds the attempt for a write, decided by a write
-  # of the attempt row, so the decision takes the row's lock and stands
-  # until the caller's transaction ends.
+  # of the attempt row inside the caller's locking transaction, so the
+  # decision stands until that transaction ends.
   # arca:db-raise-ok inside the caller's transaction
   defp lock_held!(%{
          athanor_id: athanor_id,
@@ -1575,9 +1565,7 @@ defmodule Arca.ExecutionAttempts do
          runner: runner,
          grant: grant
        }) do
-    # The cell's clock: whether the hold still stands is a question two
-    # members could answer differently, and both would then let a write
-    # land. Never this member's own.
+    # The database's clock, the one the lease is written on.
     now = Arca.ServerMetaStorage.now!()
 
     {count, _} =

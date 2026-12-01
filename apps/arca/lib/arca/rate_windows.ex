@@ -3,17 +3,17 @@
 
 defmodule Arca.RateWindows do
   @moduledoc """
-  A bucket's consented invocation rate, claimed in the row every member
-  of the cell shares (`Arca.Schemas.RateWindow`).
+  A bucket's consented invocation rate, claimed in the row every claim
+  shares (`Arca.Schemas.RateWindow`).
 
   One row per `(athanor, bucket)`, and the row *is* the window. Nothing
   here is claimed, leased or fenced: a counter has no owner, so there is
   nothing to take over and nothing to recover. Two consequences follow,
-  and they are the point of this module. N members admit an athanor's
-  consented rate once between them rather than once each. And a member
-  that restarts forgets nothing, because it was holding nothing — where a
-  counter in a boot's memory gave a bucket a fresh window on every
-  restart.
+  and they are the point of this module. Concurrent claimants admit an
+  athanor's consented rate once between them rather than once each. And a
+  server that restarts forgets nothing, because it was holding nothing —
+  where a counter in a boot's memory gave a bucket a fresh window on
+  every restart.
 
   ## The arithmetic
 
@@ -56,16 +56,16 @@ defmodule Arca.RateWindows do
   window at its own width rather than rescaling a count that was never
   taken under it.
 
-  ## Two members, one bucket
+  ## Two claims, one bucket
 
   A claim reads the row to know which window it is in, and then counts
   itself in one statement that carries the admission with it: the count
   is weighed against the cap and raised by one together, against the row
-  as it stands when the store applies it. Two members claiming in the
-  same instant are two such statements applied one after the other, each
-  weighed against what the one before it left — never two increments of
-  one count, and never one admitted on a count another member had
-  already spent.
+  as it stands when the store applies it. Two claims in the same instant
+  are two such statements applied one after the other, each weighed
+  against what the one before it left — never two increments of one
+  count, and never one admitted on a count another claim had already
+  spent.
 
   A statement the condition refuses changes nothing; its claim reads the
   row again and decides again, where it is either refused by the ceiling
@@ -73,16 +73,14 @@ defmodule Arca.RateWindows do
   rotating its window are the two writes that cannot be expressed that
   way: the first is an insert the unique index decides, the second a
   compare-and-set on the row as it was read. Both are rare — once per
-  bucket, once per window — and a member that loses either reads again.
+  bucket, once per window — and a claim that loses either reads again.
   Past a bounded number of rounds a claim is refused without a verdict,
   never admitted.
 
   ## The clock
 
-  `Arca.ServerMetaStorage.now!/0`, the cell's clock, decides which window
-  a claim falls in. Two members reading their own clocks could disagree
-  about where a boundary is and each open a window of its own, which is
-  exactly the disagreement that admits a tenant's rate twice.
+  `Arca.ServerMetaStorage.now!/0`, the database's clock, decides which
+  window a claim falls in.
 
   ## Refusing when the store cannot answer
 
@@ -109,9 +107,9 @@ defmodule Arca.RateWindows do
   alias Arca.Schemas.RateWindow
 
   # A claim whose write the row would not take reads it and decides
-  # again. Eight rounds is far past what a bucket needs on either
-  # adapter — a round is spent only on an insert, a rotation or a
-  # ceiling another member reached first, and the reread after it
+  # again. Eight rounds is far past what a bucket needs — a round is
+  # spent only on an insert, a rotation or a ceiling another claim
+  # reached first, and the reread after it
   # usually settles the claim outright. One that still cannot settle is
   # refused without a verdict rather than admitted on a count it did not
   # write.
@@ -229,7 +227,7 @@ defmodule Arca.RateWindows do
 
         :again ->
           # The row moved between this claim's read and its write: another
-          # member opened the bucket, rotated its window, or filled the
+          # claim opened the bucket, rotated its window, or filled the
           # count this claim was weighed against. Read it again and decide
           # again on what landed.
           take(claim, rounds - 1)
@@ -335,7 +333,7 @@ defmodule Arca.RateWindows do
 
   # A window that has run out, or a width the consent changed, is opened
   # by the claim that finds it — and only on the row as it was read, so
-  # two members rotating one window write one of them and the other
+  # two claims rotating one window write one of them and the other
   # decides again on what landed.
   defp rotate(%RateWindow{} = row, claim, window_start, prior, elapsed) do
     query =
@@ -367,7 +365,7 @@ defmodule Arca.RateWindows do
   # The claim in the window the row already holds. The count is read,
   # weighed against the cap and raised by one inside ONE statement, whose
   # condition the store evaluates against the row as it stands: two
-  # members claiming in the same instant are two increments applied one
+  # claims in the same instant are two increments applied one
   # after the other, each weighed against what the one before it left, and
   # never two increments of the same count. A claim the condition refuses
   # changes nothing, and is decided again on a fresh read — where it is
@@ -375,7 +373,7 @@ defmodule Arca.RateWindows do
   # rotated.
   #
   # `remaining` is measured on the count this claim was weighed against,
-  # so a member's claim landing in the same instant may not be in it. It
+  # so another claim landing in the same instant may not be in it. It
   # reports; it does not admit.
   defp increment(claim, window_start, prior, count, elapsed) do
     in_view = claim.window_ms - elapsed
@@ -425,7 +423,7 @@ defmodule Arca.RateWindows do
     count
   end
 
-  # arca:unscoped-ok the widths in the table, cell-wide, so the sweep can
+  # arca:unscoped-ok the widths in the table, every athanor's, so the sweep can
   # ask each of them when its rows are dead. Reads no tenant's counts.
   defp widths do
     Arca.Repo.all(from(w in RateWindow, distinct: true, select: w.window_ms))

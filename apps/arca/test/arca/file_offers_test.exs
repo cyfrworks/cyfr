@@ -1659,152 +1659,24 @@ defmodule Arca.FileOffersRaceTest do
   defp unboxed(fun), do: Sandbox.unboxed_run(Arca.Repo, fun)
 end
 
-defmodule Arca.FileOffersSharedThreadRaceTest do
-  @moduledoc """
-  An offer between two people who share only a shared thread, racing the
-  recipient's removal from it, on connections of their own: the offer
-  locks the thread after the people and before it reads their seats
-  again, so a removal waits for the offer's commit and never lands
-  between its read and its write. PostgreSQL alone holds row locks.
-  """
-
-  use ExUnit.Case, async: false
-
-  require Ecto.Query
-
-  alias Arca.{FileOffers, SharedThreadMembers, SharedThreads}
-  alias Arca.FileOffersTest.Store
-  alias Arca.Schemas.{SharedThread, SharedThreadMember}
-  alias Ecto.Adapters.SQL.Sandbox
-
-  @moduletag :postgres
-
-  setup do
-    Prima.Test.Env.put_app_env(:arca, :control_plane_claim_enabled, false)
-    Prima.Test.Env.put_app_env(:arca, :storage_adapter, Store)
-
-    n = System.unique_integer([:positive])
-    server = Prima.Actor.system()
-
-    {sender, recipient, thread} =
-      unboxed(fn ->
-        {:ok, home} =
-          Arca.Athanors.insert(server, %{
-            name: "Thread race #{n}",
-            slug: "offers-thread-race-#{n}",
-            owner_user_id: "usr_fot_s#{n}",
-            created_by: "system"
-          })
-
-        sender = %Prima.Actor{athanor_id: home.id, user_id: "usr_fot_s#{n}"}
-        recipient = "usr_fot_r#{n}"
-
-        {:ok, thread} =
-          SharedThreads.create(server, %{title: "Race #{n}", created_by: sender.user_id})
-
-        {:ok, _} = SharedThreadMembers.seat(server, thread.id, recipient, sender.user_id)
-        {sender, recipient, thread}
-      end)
-
-    on_exit(fn ->
-      Store.reset()
-
-      unboxed(fn ->
-        {:ok, _} =
-          Arca.Test.TenantTables.delete_all_for(Prima.Actor.in_athanor(sender.athanor_id))
-
-        Arca.Repo.delete_all(
-          Ecto.Query.from(m in SharedThreadMember, where: m.thread_id == ^thread.id)
-        )
-
-        Arca.Repo.delete_all(Ecto.Query.from(t in SharedThread, where: t.id == ^thread.id))
-
-        Arca.Repo.delete_all(
-          Ecto.Query.from(a in Arca.Schemas.Athanor, where: a.id == ^sender.athanor_id)
-        )
-      end)
-    end)
-
-    {:ok, sender: sender, recipient: recipient, thread: thread}
-  end
-
-  test "a removal from the thread the two share waits for an offer that read their seats",
-       %{sender: sender, recipient: recipient, thread: thread} do
-    unboxed(fn -> :ok = Arca.put(sender, ["data", "race.txt"], "race bytes") end)
-
-    # The offer is held once its rows are written, before it commits.
-    handler = {__MODULE__, make_ref()}
-    test = self()
-    on_exit(fn -> :telemetry.detach(handler) end)
-    :ok = :telemetry.attach(handler, [:arca, :repo, :query], &__MODULE__.hold/4, test)
-
-    offer =
-      Task.async(fn ->
-        Process.put(__MODULE__, :hold)
-        unboxed(fn -> FileOffers.offer(sender, recipient, ["data/race.txt"]) end)
-      end)
-
-    assert_receive {:held, offerer}, 10_000
-
-    removal =
-      Task.async(fn ->
-        unboxed(fn ->
-          SharedThreadMembers.remove(Prima.Actor.system(), thread.id, recipient, sender.user_id)
-        end)
-      end)
-
-    # The removal waits behind the offer's lock of the thread.
-    assert Task.yield(removal, 1_000) == nil
-
-    send(offerer, :continue)
-    assert {:ok, %{offer_id: _}} = Task.await(offer, 10_000)
-    assert {:ok, %{user_id: ^recipient}} = Task.await(removal, 10_000)
-  end
-
-  @doc false
-  def hold(_event, _measurements, %{query: query}, test) do
-    if Process.get(__MODULE__) == :hold and query =~ ~r/^INSERT INTO "file_offers"/ do
-      Process.delete(__MODULE__)
-      send(test, {:held, self()})
-
-      receive do
-        :continue -> :ok
-      after
-        15_000 -> raise "the offer was never let go"
-      end
-    end
-  end
-
-  def hold(_event, _measurements, _metadata, _test), do: :ok
-
-  defp unboxed(fun), do: Sandbox.unboxed_run(Arca.Repo, fun)
-end
-
 defmodule Arca.FileOffersLockOrderTest do
   @moduledoc """
-  The writers that end one offer, on connections of their own, each
-  forced onto the scan order that once differed: the acceptance on the
-  `(offer_id, filename)` index, which returns its rows in filename order,
-  and the withdrawal or the deny on the table, which returns them in the
-  order the sender listed them. A third connection holds one row until
-  both are seen waiting. Every ending write locks its rows in one order
-  first, so whichever goes first ends the offer and the other is refused
-  in words; neither is aborted. The writers that end an offer beside
-  another transition race it the same way: an offer made while a deny
-  holds its recipient, a decline and a deny beside the purge of the
-  athanor that sent the offer. SQLite's single writer serializes them,
-  so there the order is not forced and only the outcome is asserted.
+  The writers that end one offer, on connections of their own, race while
+  a third connection holds the write lock until both are seen waiting:
+  the acceptance, and the withdrawal or the deny. The single writer
+  serializes them, so whichever goes first ends the offer and the other
+  is refused in words; neither is aborted. The writers that end an offer
+  beside another transition are asserted by their outcome: an offer made
+  after a deny of its recipient, a decline and a deny beside the purge of
+  the athanor that sent the offer.
   """
 
   use ExUnit.Case, async: false
 
   require Ecto.Query
-
-  import Arca.Test.Adapter, only: [postgres?: 0]
 
   alias Arca.FileOffers
   alias Arca.FileOffersTest.Store
-  alias Arca.Test.LockWait
   alias Ecto.Adapters.SQL.Sandbox
 
   setup do
@@ -1935,8 +1807,7 @@ defmodule Arca.FileOffersLockOrderTest do
         offer_id,
         fn -> FileOffers.accept(recipient, offer_id, "data/inbox") end,
         fn -> FileOffers.withdraw(sender, offer_id) end,
-        held: "b.txt",
-        scans: {:table, :index}
+        held: "b.txt"
       )
 
     assert_one_outcome(accept, other, offer_id, sender)
@@ -1949,21 +1820,7 @@ defmodule Arca.FileOffersLockOrderTest do
     deny = fn -> deny!(recipient_id) end
     late = fn -> small_offer(sender, recipient_id, ~w(x), "late") end
 
-    {denied, offered} =
-      if postgres?() do
-        # The deny takes the person, then waits at its ordered lock on a
-        # held row of the offer it ends; the late offer waits on the
-        # person the deny holds, shared, before writing a row.
-        holder = hold!(held_offer, "a.txt")
-        deny_task = backend_task(:deny, deny)
-        await_lock!(:deny, [~s(FROM "file_offers"), "FOR UPDATE"])
-        offer_task = backend_task(:offer, late)
-        await_lock!(:offer, [~s(FROM "users"), "FOR SHARE"])
-        release!(holder)
-        {Task.await(deny_task, 30_000), Task.await(offer_task, 30_000)}
-      else
-        {unboxed(deny), unboxed(late)}
-      end
+    {denied, offered} = {unboxed(deny), unboxed(late)}
 
     assert {:ok, %{ended_offer_ids: [^held_offer]}} = denied
     assert {:error, :not_shared} = offered
@@ -1982,20 +1839,7 @@ defmodule Arca.FileOffersLockOrderTest do
     decline = fn -> FileOffers.decline(%Prima.Actor{user_id: recipient_id}, offer_id) end
     purge = fn -> purge!(home.id) end
 
-    {declined, purged} =
-      if postgres?() do
-        # The purge waits on a held row of the offer; the decline either
-        # waits beside it or, the denial having ended the offer, does not.
-        holder = hold!(offer_id, "b.txt")
-        purge_task = backend_task(:purge, purge)
-        await_lock!(:purge, [~s(DELETE FROM "file_offers")])
-        decline_task = backend_task(:decline, decline)
-        await_lock_or_done!(:decline, decline_task)
-        release!(holder)
-        {Task.await(decline_task, 30_000), Task.await(purge_task, 30_000)}
-      else
-        {unboxed(decline), unboxed(purge)}
-      end
+    {declined, purged} = {unboxed(decline), unboxed(purge)}
 
     assert {:error, {:not_offered, "withdrawn"}} = declined
     assert {:ok, %{"file_offers" => 3}} = purged
@@ -2007,25 +1851,9 @@ defmodule Arca.FileOffersLockOrderTest do
     held = expired_offer!(sender, ~w(a.txt b.txt))
     expire = fn -> FileOffers.expire(sender) end
 
-    if postgres?() do
-      # The expiry waits at its ordered lock on a held row; an offer
-      # already past its expiry lands meanwhile, which a statement begun
-      # after the lock would match.
-      holder = hold!(held, "a.txt")
-      expire_task = backend_task(:expire, expire)
-      await_lock!(:expire, [~s(FROM "file_offers"), "FOR UPDATE"])
-      late = expired_offer!(sender, ~w(c.txt))
-      release!(holder)
-
-      assert {:ok, 2} = Task.await(expire_task, 30_000)
-      assert statuses(late, sender) == ["offered"]
-      assert {:ok, 1} = unboxed(expire)
-      assert statuses(late, sender) == ["expired"]
-    else
-      late = expired_offer!(sender, ~w(c.txt))
-      assert {:ok, 3} = unboxed(expire)
-      assert statuses(late, sender) == ["expired"]
-    end
+    late = expired_offer!(sender, ~w(c.txt))
+    assert {:ok, 3} = unboxed(expire)
+    assert statuses(late, sender) == ["expired"]
 
     assert Enum.uniq(statuses(held, sender)) == ["expired"]
   end
@@ -2042,18 +1870,7 @@ defmodule Arca.FileOffersLockOrderTest do
     deny = fn -> deny!(recipient_id) end
     purge = fn -> purge!(home.id) end
 
-    {denied, purged} =
-      if postgres?() do
-        holder = hold!(offer_id, "x.txt")
-        purge_task = backend_task(:purge, purge)
-        await_lock!(:purge, [~s(DELETE FROM "file_offers")])
-        deny_task = backend_task(:deny, deny)
-        await_lock_or_done!(:deny, deny_task)
-        release!(holder)
-        {Task.await(deny_task, 30_000), Task.await(purge_task, 30_000)}
-      else
-        {unboxed(deny), unboxed(purge)}
-      end
+    {denied, purged} = {unboxed(deny), unboxed(purge)}
 
     assert {:ok, %{ended_offer_ids: []}} = denied
     assert {:ok, %{"file_offers" => 1}} = purged
@@ -2074,7 +1891,6 @@ defmodule Arca.FileOffersLockOrderTest do
           ~w(data/docs/c.txt data/docs/b.txt data/docs/a.txt)
         )
 
-      if postgres?(), do: Arca.Repo.query!("ANALYZE file_offers")
       offer_id
     end)
   end
@@ -2107,23 +1923,19 @@ defmodule Arca.FileOffersLockOrderTest do
     :ok
   end
 
-  # `first` waits on the held row (`a.txt` unless `:held` names another),
-  # then `second` waits too, then the row is released. On PostgreSQL each
-  # runs in an outer transaction whose planner settings force the scan
-  # the two writers once differed by: `first` on the offer's index and
-  # `second` on the table, unless `:scans` swaps them.
+  # A transaction that read the held row (`a.txt` unless `:held` names
+  # another) holds the write lock while `first` waits, then `second` waits
+  # too, then the lock is released.
   defp race(offer_id, first, second, opts \\ []) do
     test = self()
     held = Keyword.get(opts, :held, "a.txt")
-    {first_scan, second_scan} = Keyword.get(opts, :scans, {:index, :table})
 
     holder =
       Task.async(fn ->
         unboxed(fn ->
           Arca.Repo.transaction(fn ->
             Arca.Repo.query!(
-              "SELECT id FROM file_offers WHERE offer_id = $1 AND filename = $2" <>
-                if(postgres?(), do: " FOR UPDATE", else: ""),
+              "SELECT id FROM file_offers WHERE offer_id = $1 AND filename = $2",
               [offer_id, held]
             )
 
@@ -2138,9 +1950,9 @@ defmodule Arca.FileOffersLockOrderTest do
 
     assert_receive :held, 15_000
 
-    first_task = Task.async(fn -> forced(test, :first, first_scan, first) end)
+    first_task = Task.async(fn -> started(test, :first, first) end)
     await_waiting(:first, first_task)
-    second_task = Task.async(fn -> forced(test, :second, second_scan, second) end)
+    second_task = Task.async(fn -> started(test, :second, second) end)
     await_waiting(:second, second_task)
 
     send(holder.pid, :release)
@@ -2148,40 +1960,18 @@ defmodule Arca.FileOffersLockOrderTest do
     {Task.await(first_task, 30_000), Task.await(second_task, 30_000)}
   end
 
-  defp forced(test, tag, scan, fun) do
+  defp started(test, tag, fun) do
     unboxed(fn ->
-      if postgres?() do
-        %{rows: [[pid]]} = Arca.Repo.query!("SELECT pg_backend_pid()")
-        send(test, {tag, pid})
-
-        # The writer's own answer, kept even when an abort rolls the
-        # outer transaction back.
-        Arca.Repo.transaction(fn ->
-          for setting <- planner(scan), do: Arca.Repo.query!("SET LOCAL #{setting} = off")
-          Process.put(:forced_answer, fun.())
-        end)
-
-        Process.get(:forced_answer)
-      else
-        send(test, {tag, nil})
-        fun.()
-      end
+      send(test, tag)
+      fun.()
     end)
   end
 
-  defp planner(:index), do: ~w(enable_seqscan enable_bitmapscan)
-  defp planner(:table), do: ~w(enable_indexscan enable_bitmapscan enable_indexonlyscan)
-
-  # PostgreSQL: the backend observed waiting on a lock, bounded. SQLite: one
-  # writer at a time, and the task not finished while the row is held.
+  # One writer at a time: the task started and not finished while the
+  # write lock is held.
   defp await_waiting(tag, task) do
-    assert_receive {^tag, pid}, 15_000
-
-    if postgres?() do
-      LockWait.await_lock_wait!(pid, [], timeout_ms: 10_000)
-    else
-      refute Task.yield(task, 300), "#{tag} ran past the held write lock"
-    end
+    assert_receive ^tag, 15_000
+    refute Task.yield(task, 300), "#{tag} ran past the held write lock"
   end
 
   defp assert_one_outcome(accept, other, offer_id, sender) do
@@ -2238,8 +2028,8 @@ defmodule Arca.FileOffersLockOrderTest do
     offer_id
   end
 
-  # The writers below run on the connection of whoever calls them: a
-  # test's own through `unboxed/1`, or a `backend_task/2`'s.
+  # The writers below run on the connection of whoever calls them, a
+  # test's own through `unboxed/1`.
   defp small_offer!(sender, recipient_id, names, tag) do
     {:ok, %{offer_id: offer_id}} =
       unboxed(fn -> small_offer(sender, recipient_id, names, tag) end)
@@ -2270,87 +2060,6 @@ defmodule Arca.FileOffersLockOrderTest do
       )
       |> Arca.Repo.all()
     end)
-  end
-
-  # A row of the offer held `FOR UPDATE` on a connection of its own until
-  # `release!/1`.
-  defp hold!(offer_id, filename) do
-    test = self()
-
-    holder =
-      Task.async(fn ->
-        unboxed(fn ->
-          Arca.Repo.transaction(fn ->
-            Arca.Repo.query!(
-              "SELECT id FROM file_offers WHERE offer_id = $1 AND filename = $2 FOR UPDATE",
-              [offer_id, filename]
-            )
-
-            send(test, {:held, offer_id, filename})
-
-            receive do
-              :release -> :ok
-            end
-          end)
-        end)
-      end)
-
-    assert_receive {:held, ^offer_id, ^filename}, 15_000
-    holder
-  end
-
-  defp release!(holder) do
-    send(holder.pid, :release)
-    Task.await(holder, 30_000)
-  end
-
-  # `fun` on a connection of its own, its backend pid sent as `{tag, pid}`.
-  defp backend_task(tag, fun) do
-    test = self()
-
-    Task.async(fn ->
-      unboxed(fn ->
-        %{rows: [[pid]]} = Arca.Repo.query!("SELECT pg_backend_pid()")
-        send(test, {tag, pid})
-        fun.()
-      end)
-    end)
-  end
-
-  # The tagged backend observed waiting on a lock in a statement holding
-  # every fragment, bounded.
-  defp await_lock!(tag, fragments) do
-    assert_receive {^tag, pid}, 15_000
-    LockWait.await_lock_wait!(pid, fragments, timeout_ms: 10_000)
-  end
-
-  # The tagged backend either waiting on a lock or finished, bounded.
-  defp await_lock_or_done!(tag, task) do
-    assert_receive {^tag, pid}, 15_000
-    await_lock_or_done(pid, task, 500)
-  end
-
-  defp await_lock_or_done(_pid, _task, 0), do: flunk("the backend neither waited nor finished")
-
-  defp await_lock_or_done(pid, task, tries) do
-    %{rows: rows} =
-      unboxed(fn ->
-        Arca.Repo.query!("SELECT wait_event_type FROM pg_stat_activity WHERE pid = $1", [pid])
-      end)
-
-    cond do
-      rows == [["Lock"]] ->
-        :ok
-
-      not Process.alive?(task.pid) ->
-        :ok
-
-      true ->
-        # sleep-ok: poll interval of await_lock_or_done's bounded wait (500 tries) for the backend
-        # to wait on a lock or finish
-        Process.sleep(20)
-        await_lock_or_done(pid, task, tries - 1)
-    end
   end
 
   defp person!(n, tag) do

@@ -206,7 +206,7 @@ defmodule Arca.Cache.Keys do
   def match_established(token_hash), do: {:established, token_hash, :_}
 
   @doc """
-  An identity whose directory this member could not reach, or which timed
+  An identity whose directory this server could not reach, or which timed
   out, when it last tried to refresh the identity's head: while the entry
   lives, `Sanctum.IdentityFreshness.fresh?/2` pauses that identity's work
   without reading the directory again. Keyed by the person identifier,

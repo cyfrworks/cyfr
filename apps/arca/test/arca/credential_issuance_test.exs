@@ -12,8 +12,8 @@ defmodule Arca.CredentialIssuanceTest do
   denial serialize in both orders: an issuance waiting behind a denial
   reads the denial's commit — and the database's own time after the wait
   — and refuses; a denial waiting behind an issuance retires the
-  credential the issuance just wrote. On PostgreSQL the waiter blocks on
-  the person's row; on SQLite at the lock its transaction takes at entry.
+  credential the issuance just wrote. The waiter blocks at the write lock
+  its transaction takes at entry.
 
   A paired device's issuance holds its paired client the same way, after
   the person and the athanor: a revocation of the client that
@@ -25,7 +25,6 @@ defmodule Arca.CredentialIssuanceTest do
   use ExUnit.Case, async: false
 
   import Ecto.Query
-  import Arca.Test.Adapter, only: [postgres?: 0]
 
   alias Arca.Schemas.{
     ApiKey,
@@ -43,7 +42,6 @@ defmodule Arca.CredentialIssuanceTest do
 
   alias Arca.SecurityTransitions
   alias Arca.SecurityTransitions.Issuance
-  alias Arca.Test.LockWait
   alias Ecto.Adapters.SQL.Sandbox
 
   # Where a vault entry written here may go, as the canonical text a row holds.
@@ -576,19 +574,10 @@ defmodule Arca.CredentialIssuanceTest do
   end
 
   # Inside the issuance's transaction, the last moment another writer can
-  # still commit before the issuance reaches the client: on PostgreSQL once
-  # the athanor is locked; on SQLite once the transaction has begun, before
-  # it takes the one write lock.
-  defp before_the_client(%{source: "athanors", query: query}),
-    do: postgres?() and query =~ "FOR UPDATE"
-
-  defp before_the_client(%{query: "begin"}), do: not postgres?()
+  # still commit before the issuance reaches the client: once the
+  # transaction has begun, before it takes the one write lock.
+  defp before_the_client(%{query: "begin"}), do: true
   defp before_the_client(_metadata), do: false
-
-  # The connection's backend, on PostgreSQL, for the test to watch it wait.
-  defp backend do
-    if postgres?(), do: hd(hd(Arca.Repo.query!("SELECT pg_backend_pid()").rows))
-  end
 
   describe "a paired device's issuance" do
     test "reads a revocation of its client that commits before it reaches the client, and is refused",
@@ -612,9 +601,8 @@ defmodule Arca.CredentialIssuanceTest do
 
       assert_receive {:issuance_held, holder}, 5_000
 
-      # The revocation commits inside the issuance's transaction: on
-      # PostgreSQL while the issuance holds the person and the athanor,
-      # which a client's revocation does not wait for.
+      # The revocation commits inside the issuance's transaction, before
+      # it takes the write lock.
       assert {:ok, %{standing: "revoked"}} =
                unboxed(fn ->
                  Arca.PairedClients.revoke(Prima.Actor.in_athanor(athanor_id), device.client_id)
@@ -649,13 +637,12 @@ defmodule Arca.CredentialIssuanceTest do
       revoker =
         Task.async(fn ->
           unboxed(fn ->
-            send(test, {:revoker, backend()})
+            send(test, :revoker)
             Arca.PairedClients.revoke(Prima.Actor.in_athanor(athanor_id), device.client_id)
           end)
         end)
 
-      assert_receive {:revoker, pid}, 5_000
-      if postgres?(), do: LockWait.await_lock_wait!(pid, [~s("paired_clients"), "FOR UPDATE"])
+      assert_receive :revoker, 5_000
       refute Task.yield(revoker, 300), "the revocation decided while the issuance held the client"
 
       send(issuer.pid, :go)
@@ -830,13 +817,12 @@ defmodule Arca.CredentialIssuanceTest do
       revoker =
         Task.async(fn ->
           unboxed(fn ->
-            send(test, {:revoker, backend()})
+            send(test, :revoker)
             Arca.PairedClients.revoke(Prima.Actor.in_athanor(athanor_id), device.client_id)
           end)
         end)
 
-      assert_receive {:revoker, pid}, 5_000
-      if postgres?(), do: LockWait.await_lock_wait!(pid, [~s("paired_clients"), "FOR UPDATE"])
+      assert_receive :revoker, 5_000
 
       refute Task.yield(revoker, 300),
              "the revocation decided while the write held the client"
@@ -1062,15 +1048,6 @@ defmodule Arca.CredentialIssuanceSandboxTest do
       # Person, athanor, client, its certificate: the standing order, and
       # the identity row read last, under the person's lock.
       assert Enum.map(statements, &elem(&1, 0)) == sources
-
-      if Arca.Test.Adapter.postgres?() do
-        for {source, query} <- Enum.take(statements, 4) do
-          assert query =~ "FOR UPDATE", "#{source} is not locked: #{query}"
-        end
-
-        assert {"person_identities", read} = List.last(statements)
-        refute read =~ "FOR UPDATE"
-      end
     end
 
     test "hands the policy the client, its certificate at the caller's expiry and the person's identity row, narrowed" do
@@ -1200,16 +1177,6 @@ defmodule Arca.CredentialIssuanceSandboxTest do
       # The standing order, then the identity row and the head it names,
       # each read under the person's lock that a head's advance takes first.
       assert Enum.map(statements, &elem(&1, 0)) == sources
-
-      if Arca.Test.Adapter.postgres?() do
-        for {source, query} <- Enum.take(statements, 4) do
-          assert query =~ "FOR UPDATE", "#{source} is not locked: #{query}"
-        end
-
-        for {source, query} <- Enum.drop(statements, 4) do
-          refute query =~ "FOR UPDATE", "#{source} is locked: #{query}"
-        end
-      end
 
       assert_received {:rows, %{source: %{head: head}}}
       assert head == %{identifier: identifier, head_hash: head_hash, gone_at: nil}

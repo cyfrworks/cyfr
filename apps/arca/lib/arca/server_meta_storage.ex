@@ -15,22 +15,14 @@ defmodule Arca.ServerMetaStorage do
 
   ## The lease clock
 
-  `now!/0` is the one clock a lease decision in this cell is taken on.
-  Every member of a cell reads the same instant from it, so a member whose
-  own clock has drifted cannot decide that a peer's live lease has run out,
-  nor keep believing in its own after it has. Members' local clocks are for
-  bounded local timers — how long a node waits before asking again, how
-  long it goes on believing an answer it already has — and for nothing that
-  decides who holds a row.
+  `now!/0` is the one clock a lease decision in this database is taken
+  on, and every stored instant a lease is compared against is written
+  from it.
   """
 
   import Ecto.Query
 
   alias Arca.Schemas.ServerMeta
-
-  # config:compile-runtime-ok — must match what `Arca.Repo` compiled
-  # against, exactly as `Arca.ProvisioningClaims` and `Arca.TenantTables` do.
-  @adapter Application.compile_env(:arca, :repo_adapter, Ecto.Adapters.SQLite3)
 
   @doc "The value under `key`, or `{:error, :not_found}`."
   @spec get(String.t()) :: {:ok, String.t()} | {:error, :not_found | :database_error}
@@ -76,28 +68,10 @@ defmodule Arca.ServerMetaStorage do
   end
 
   @doc """
-  The cell's lease clock: the instant every member agrees on.
-
-  Postgres answers its own `clock_timestamp()` — the wall clock, where
-  `now()` stands still for the length of a transaction — so every member
-  sharing the database reads one clock however its own has drifted. SQLite
-  has no server and one writer, so the BEAM's clock is the database's and
-  the answer costs nothing.
-
-  Raises when the store cannot answer, so the caller's transaction rolls
-  back and its `Arca.Repo.Errors.with_db_rescue/2` reports the refusal: a
-  lease decision taken on a clock that could not be read is the one thing
-  that must not happen quietly.
+  The database's lease clock. The file has one writer, the BEAM that
+  holds it, so the BEAM's clock is the database's and the answer costs
+  nothing.
   """
   @spec now!() :: DateTime.t()
-  if @adapter == Ecto.Adapters.Postgres do
-    # arca:unscoped-ok reads the database server's clock; no table, no tenant.
-    # arca:db-raise-ok raising IS the contract, see the doc above.
-    def now! do
-      %{rows: [[now]]} = Arca.Repo.query!("SELECT clock_timestamp()")
-      now
-    end
-  else
-    def now!, do: DateTime.utc_now()
-  end
+  def now!, do: DateTime.utc_now()
 end

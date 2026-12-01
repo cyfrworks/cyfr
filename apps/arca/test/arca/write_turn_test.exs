@@ -374,8 +374,7 @@ defmodule Arca.WriteTurnLockTest do
   call and the renewal behind it succeeds within the lease; a live
   holder's native call outlasting the lease makes the renewal fail and the
   member admit nothing; the arbiter killed while a holder's native call
-  runs and requests wait. On PostgreSQL there is no turn: the writes go
-  through with the arbiter held still.
+  runs and requests wait.
   """
 
   use ExUnit.Case, async: false
@@ -427,7 +426,6 @@ defmodule Arca.WriteTurnLockTest do
   end
 
   # After that one transaction, ahead of the audit writers queued before.
-  @tag :sqlite
   test "an audit writer paused with its turn: a renewal asking then comes next",
        %{node: node} do
     {:ok, _} = ControlPlane.take(node, "boot_a", 60_000)
@@ -470,7 +468,6 @@ defmodule Arca.WriteTurnLockTest do
     refute_received {:issued, :a2}
   end
 
-  @tag :sqlite
   test "a writer out of time waiting for a turn raises as for the lock; its request goes" do
     test = self()
 
@@ -519,7 +516,6 @@ defmodule Arca.WriteTurnLockTest do
   # transaction rolls back, and the connection is closed. A renewal asked
   # behind it is issued the turn ahead of the queued audit writer and
   # takes the lock before the member's own countdown runs out.
-  @tag :sqlite
   test "a holder killed inside the driver: its native call is cancelled and a renewal " <>
          "behind it succeeds within the lease",
        %{node: node} do
@@ -567,7 +563,6 @@ defmodule Arca.WriteTurnLockTest do
   # possible, and it is what the lease guards: the renewal behind it runs
   # out of time, the member's own countdown lapses and it admits nothing,
   # and once the holder is done the slot it held is gone.
-  @tag :sqlite
   test "a live holder's native call outlasting the lease: the renewal fails, nothing admitted",
        %{node: node} do
     {:ok, slot} = ControlPlane.take(node, "boot_a", 1_500)
@@ -622,7 +617,6 @@ defmodule Arca.WriteTurnLockTest do
   # The holder keeps its turn past its own deadline, the waiters ask each
   # new generation, and an expired lease refuses protected work until the
   # renewal lands.
-  @tag :sqlite
   test "the arbiter killed twice while a holder's native call runs and requests wait",
        %{node: node} do
     {:ok, _} = ControlPlane.take(node, "boot_a", 2_000)
@@ -858,39 +852,6 @@ defmodule Arca.WriteTurnLockTest do
     run(fn ->
       Arca.Repo.delete_all(from(m in "schema_migrations", where: m.version == ^marker))
     end)
-  end
-
-  @tag :postgres
-  test "PostgreSQL asks for no turn: the writes go through with the arbiter held still",
-       %{node: node} do
-    call_id = "call_turnless_#{System.unique_integer([:positive])}"
-    :ok = :sys.suspend(WriteTurn)
-
-    try do
-      assert {:ok, _} = ControlPlane.take(node, "boot_a", 60_000)
-      assert {:ok, _} = ControlPlane.renew(60_000)
-
-      decision =
-        Prima.Decision.new(
-          call_id: call_id,
-          plane: :external,
-          admission: :admitted,
-          tool: "t",
-          action: "a",
-          inserted_at: DateTime.utc_now()
-        )
-
-      assert :ok =
-               run(fn -> Arca.DecisionLog.append(Prima.Actor.in_athanor("ath_t"), decision) end)
-    after
-      :sys.resume(WriteTurn)
-
-      run(fn ->
-        Arca.Repo.delete_all(from(r in "decision_logs", where: r.call_id == ^call_id))
-      end)
-    end
-
-    await(fn -> status() != nil end)
   end
 
   # ---- helpers ------------------------------------------------------------------

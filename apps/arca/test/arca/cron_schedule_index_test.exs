@@ -11,7 +11,7 @@ defmodule Arca.CronScheduleIndexTest do
   #     — :cron_schedules_athanor_kind_name_active
   # A live name is unique per kind, so a feed may share a schedule's name.
   # A create the index refuses is `:conflict`, as a feed's bind is.
-  # These tests pin its semantics for schedules on both adapters:
+  # These tests pin its semantics for schedules:
   # soft-deleted rows release the name, everything else (active AND paused)
   # holds it, and the name is scoped to the athanor — a schedule is the
   # athanor's, whoever created it.

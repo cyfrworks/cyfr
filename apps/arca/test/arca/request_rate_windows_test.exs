@@ -232,23 +232,18 @@ defmodule Arca.RequestRateWindowsRaceTest do
   connections outside the sandbox. Both pass the read a claim starts
   with; the count is taken by one conditional write, so the claim that
   waits for the other's write reads the window full and is refused, and
-  the cap holds across members. On PostgreSQL the first claim is held with
-  the window's row locked (a trigger waits on an advisory lock the test
-  holds) and the second blocks on the same row; on SQLite both queue
-  behind a transaction holding the write lock and run one after the other.
+  the cap holds across members. Both queue behind a transaction holding
+  the write lock and run one after the other.
   """
 
   use ExUnit.Case, async: false
 
   import Ecto.Query
-  import Arca.Test.Adapter, only: [postgres?: 0]
 
   alias Arca.RequestRateWindows
   alias Arca.Schemas.RequestRateWindow
-  alias Arca.Test.LockWait
   alias Ecto.Adapters.SQL.Sandbox
 
-  @gate 7_310_005
   @cap 2
 
   defp unboxed(fun), do: Sandbox.unboxed_run(Arca.Repo, fun)
@@ -267,84 +262,7 @@ defmodule Arca.RequestRateWindowsRaceTest do
     {:ok, source: source, key_hash: key_hash}
   end
 
-  # The connection's backend, on PostgreSQL, for the test to watch it wait.
-  defp backend do
-    if postgres?(), do: hd(hd(Arca.Repo.query!("SELECT pg_backend_pid()").rows))
-  end
-
-  # A trigger that holds a connection which set `arca_test.gate` before
-  # `table`'s next `event` statement (`level` "STATEMENT") or at its next
-  # row, once the row is locked (`level` "ROW"), until the test opens the
-  # gate.
-  defp install_gate!(table, event, level) do
-    unboxed(fn ->
-      Arca.Repo.query!("""
-      CREATE OR REPLACE FUNCTION arca_test_gate() RETURNS trigger LANGUAGE plpgsql AS $$
-      BEGIN
-        IF current_setting('arca_test.gate', true) = 'on' THEN
-          PERFORM pg_advisory_lock(#{@gate});
-          PERFORM pg_advisory_unlock(#{@gate});
-        END IF;
-        IF TG_LEVEL = 'ROW' THEN RETURN NEW; END IF;
-        RETURN NULL;
-      END $$
-      """)
-
-      Arca.Repo.query!(
-        "CREATE TRIGGER arca_test_gate BEFORE #{event} ON #{table} " <>
-          "FOR EACH #{level} EXECUTE FUNCTION arca_test_gate()"
-      )
-    end)
-
-    on_exit(fn ->
-      unboxed(fn ->
-        Arca.Repo.query!("DROP TRIGGER IF EXISTS arca_test_gate ON #{table}")
-        Arca.Repo.query!("DROP FUNCTION IF EXISTS arca_test_gate()")
-      end)
-    end)
-  end
-
-  # The gate's key is held in a transaction the holder keeps open until
-  # `open_gate!/1`. A holder that dies with its case is mid-transaction, so
-  # its connection is closed rather than lent again, and the key goes with
-  # it: a session lock would stay held on the pooled connection.
-  defp close_gate! do
-    test = self()
-
-    holder =
-      Task.async(fn ->
-        unboxed(fn ->
-          Arca.Repo.transaction(
-            fn ->
-              Arca.Repo.query!("SELECT pg_advisory_xact_lock($1)", [@gate])
-              send(test, :gate_closed)
-              receive do: (:open -> :ok)
-            end,
-            timeout: :infinity
-          )
-        end)
-      end)
-
-    assert_receive :gate_closed, 5_000
-    holder
-  end
-
-  defp open_gate!(holder) do
-    send(holder.pid, :open)
-    Task.await(holder)
-  end
-
-  defp gated(fun) do
-    Arca.Repo.query!("SELECT set_config('arca_test.gate', 'on', false)")
-
-    try do
-      fun.()
-    after
-      Arca.Repo.query!("SELECT set_config('arca_test.gate', '', false)")
-    end
-  end
-
-  # On SQLite, a transaction holding the one write lock until released, so
+  # A transaction holding the one write lock until released, so
   # the writers started behind it queue at their transactions' entry.
   defp hold_write_lock! do
     test = self()
@@ -373,48 +291,33 @@ defmodule Arca.RequestRateWindowsRaceTest do
 
   defp claim(source), do: RequestRateWindows.claim(server(), :race, source, @cap, 60_000)
 
-  defp claimant(source, gate?) do
+  defp claimant(source) do
     test = self()
 
     task =
       Task.async(fn ->
         unboxed(fn ->
-          send(test, {:claimant, backend()})
-          if gate?, do: gated(fn -> claim(source) end), else: claim(source)
+          send(test, :claimant)
+          claim(source)
         end)
       end)
 
-    assert_receive {:claimant, pid}, 5_000
-    {task, pid}
+    assert_receive :claimant, 5_000
+    task
   end
 
   test "two claims for the last place: the one that waits reads the window full", %{
     source: source,
     key_hash: key_hash
   } do
-    results =
-      if postgres?() do
-        install_gate!("request_rate_windows", "UPDATE", "ROW")
-        gate = close_gate!()
-        {first, holding} = claimant(source, true)
-        LockWait.await_lock_wait!(holding, [~s(UPDATE "request_rate_windows")], event: "advisory")
+    holder = hold_write_lock!()
+    first = claimant(source)
+    second = claimant(source)
+    refute Task.yield(first, 300)
+    refute Task.yield(second, 300)
 
-        {second, waiting} = claimant(source, false)
-        LockWait.await_lock_wait!(waiting, [~s(UPDATE "request_rate_windows")])
-        refute Task.yield(second, 300), "the second claim decided while the first held the window"
-
-        open_gate!(gate)
-        [Task.await(first, 25_000), Task.await(second, 25_000)]
-      else
-        holder = hold_write_lock!()
-        {first, _} = claimant(source, false)
-        {second, _} = claimant(source, false)
-        refute Task.yield(first, 300)
-        refute Task.yield(second, 300)
-
-        release_write_lock!(holder)
-        [Task.await(first, 25_000), Task.await(second, 25_000)]
-      end
+    release_write_lock!(holder)
+    results = [Task.await(first, 25_000), Task.await(second, 25_000)]
 
     assert Enum.count(results, &(&1 == :ok)) == 1
     assert Enum.count(results, &match?({:error, {:rate_limited, _}}, &1)) == 1

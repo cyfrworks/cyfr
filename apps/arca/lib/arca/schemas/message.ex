@@ -155,8 +155,7 @@ defmodule Arca.Schemas.Message do
     |> validate_inclusion(:outcome, outcomes())
     |> unique_constraint([:thread_id, :seq])
     |> unique_constraint([:thread_id, :client_id])
-    # The primary key, under the name each adapter reports it by.
-    |> unique_constraint(:id, name: :messages_pkey)
+    # The primary key, under the index name SQLite reports.
     |> unique_constraint(:id, name: :messages_id_index)
   end
 end

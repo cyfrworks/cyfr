@@ -23,7 +23,7 @@ defmodule Arca.Supervisor do
     # its own, so no connection of the real pool is held while the schema
     # moves.
     ensure_db_directory!()
-    maybe_migrate_before_pool()
+    migrate_before_pool()
 
     # Shutdown runs in reverse: everything that writes through a pool
     # stops, draining, while that pool is still open.
@@ -63,27 +63,24 @@ defmodule Arca.Supervisor do
 
     if db_path = config[:database] do
       # arca:bypass-ok=B — pre-Arca bootstrap; runs before Arca.Repo starts.
-      # SQLite-only path; Postgres builds skip this branch (db_path is nil).
       db_path |> Path.dirname() |> File.mkdir_p!()
     end
   end
 
   # Run migrations before the connection pool starts to avoid concurrent
-  # DDL and database-lock errors. CYFR_AUTO_MIGRATE=false leaves migration
-  # to the operator via Cyfr.Release.migrate/0; either way the boot's
-  # database checks run once the pool is up.
-  defp maybe_migrate_before_pool do
-    if Application.get_env(:arca, :auto_migrate, true) do
-      config = Application.get_env(:arca, Arca.Repo, [])
-      verify_db_writable!(config[:database])
-      # A temporary repo just for migrations, of two connections: on
-      # Postgres the migrator holds its lock on one and migrates on the
-      # other, and refuses a pool of one.
-      {:ok, repo_pid} = Arca.Repo.start_link(Keyword.put(config, :pool_size, 2))
-      Ecto.Migrator.run(Arca.Repo, Arca.Repo.migrations_path(), :up, all: true)
-      # Stop the temporary repo so the supervisor can start the real one
-      Supervisor.stop(repo_pid)
-    end
+  # DDL and database-lock errors: a fresh file is created here, and an
+  # existing one, already at the baseline, is left as it is for the boot's
+  # database checks once the pool is up, which refuse a file of another
+  # schema.
+  defp migrate_before_pool do
+    config = Application.get_env(:arca, Arca.Repo, [])
+    verify_db_writable!(config[:database])
+    # A temporary repo just for migrations, of one connection: SQLite's
+    # adapter takes no migration lock of its own.
+    {:ok, repo_pid} = Arca.Repo.start_link(Keyword.put(config, :pool_size, 1))
+    Ecto.Migrator.run(Arca.Repo, Arca.Repo.migrations_path(), :up, all: true)
+    # Stop the temporary repo so the supervisor can start the real one
+    Supervisor.stop(repo_pid)
   end
 
   defp verify_db_writable!(nil), do: :ok

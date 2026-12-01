@@ -11,7 +11,7 @@ defmodule Arca.Schemas.Entry do
   (`Prima.Wasm`), each null for a tincture.
 
   `inserted_at` and `updated_at` use `:utc_datetime_usec`, returning
-  `DateTime` values on both adapters.
+  `DateTime` values.
   """
 
   use Ecto.Schema

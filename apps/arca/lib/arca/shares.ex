@@ -17,10 +17,9 @@ defmodule Arca.Shares do
   `revoke/3` take the owner's actor first and work in its athanor. A share
   is made from a person's own athanor only: `create/3` takes the creator's
   person row, then the owner's athanor row, then the row of the shared
-  thread a thread audience names, each under lock, in
-  `Arca.SecurityTransitions`' order (a person, then an athanor, then a
-  shared thread), then the entry's row under lock, and re-checks from
-  those rows that the athanor is the creator's own and active
+  thread a thread audience names, in `Arca.SecurityTransitions`' order (a
+  person, then an athanor, then a shared thread), then the entry's row,
+  all in one locking transaction, and re-checks from those rows that the athanor is the creator's own and active
   (`{:error, :not_own_athanor}`), that a thread audience names an active
   thread the creator is seated in (`{:error, :not_member}`), and that the
   entry is active
@@ -28,20 +27,20 @@ defmodule Arca.Shares do
   (`{:error, :disclosed_not_shareable}`), of a shareable kind
   (`{:error, :kind_not_shareable}`) and has a destination naming its
   methods and paths (`{:error, :destination_incomplete}`). So a creation
-  waits for a denial, an archive or a binding move holding those rows,
-  and sees what they wrote. An entry the athanor does not hold is
+  runs before or after a denial, an archive or a binding move of those
+  rows, never between, and sees what an earlier one wrote. An entry the athanor does not hold is
   `{:error, :not_found}`, and a second active share of one entry to one
   audience `{:error, :already_shared}`, each with nothing written.
 
-  `set_audience/4` takes the owner's athanor row, then the row of the
-  thread the new audience names, under lock in the same order, reads the
-  creator's seat there, and then writes by compare-and-set against the
-  audience the caller read: a use's claim and a revision's lock each hold
-  the audience they admitted under against the row they lock
+  `set_audience/4` reads the owner's athanor row, then the row of the
+  thread the new audience names, in the same order, reads the creator's
+  seat there, and then writes by compare-and-set against the audience
+  the caller read: a use's claim and a revision's lock each hold the
+  audience they admitted under against the row as they read it
   (`same_audience?/2`), so one racing a narrowing is refused rather than
-  admitted outside the audience. `revoke/3` takes the share's row
-  exclusive, so it serializes with a use's claim (`Arca.ShareUsage`),
-  which reads it shared, and blocks every profile, in every athanor, whose
+  admitted outside the audience. `revoke/3` runs in one locking
+  transaction, so it serializes with a use's claim (`Arca.ShareUsage`),
+  and blocks every profile, in every athanor, whose
   head binds it (`Arca.ConsentStorage.block_dependents/4`) in the same
   transaction. A share has no delete: a revoked share stays, so a consent
   that bound it reads it no longer offered.
@@ -126,9 +125,8 @@ defmodule Arca.Shares do
   Whether the share row's audience `held` is the audience `admitted` a
   caller read it at, both `%{audience: _, thread_id: _}`: the one compare
   a use's claim (`Arca.ShareUsage.claim/4`) and a revision's lock on the
-  shares it binds (`Arca.ConsentStorage`) make, so a narrowing, which
-  takes no lock, refuses what raced it rather than admitting outside the
-  audience.
+  shares it binds (`Arca.ConsentStorage`) make, so a narrowing refuses
+  what raced it rather than admitting outside the audience.
   """
   @spec same_audience?(audience(), map()) :: boolean()
   def same_audience?(
@@ -229,11 +227,11 @@ defmodule Arca.Shares do
   def create(%Prima.Actor{}, attrs, opts) when is_map(attrs) and is_list(opts),
     do: {:error, :no_athanor}
 
-  # The creator's person row, under lock: people first, as every standing
-  # transition takes them, so a denial and a creation serialize.
+  # The creator's person row: people first, as every standing transition
+  # takes them. A denial and a creation serialize on the transaction's
+  # write lock.
   defp creator_stands(user_id) do
     from(u in User, where: u.id == ^user_id, select: u.status)
-    |> Arca.QueryHelpers.for_update()
     |> Arca.Repo.one()
     |> case do
       "active" -> :ok
@@ -241,9 +239,8 @@ defmodule Arca.Shares do
     end
   end
 
-  # The owner's athanor, then the shared thread the audience names, each
-  # under lock, then the creator's seat in the thread, read under those
-  # locks and the creator's, already held.
+  # The owner's athanor, then the shared thread the audience names, then
+  # the creator's seat in the thread.
   defp places_admit(athanor_id, user_id, row) do
     with :ok <- own_athanor(lock_athanor(athanor_id), user_id) do
       thread_admits(row, user_id)
@@ -252,7 +249,6 @@ defmodule Arca.Shares do
 
   defp lock_athanor(athanor_id) do
     from(a in Athanor, where: a.id == ^athanor_id)
-    |> Arca.QueryHelpers.for_update()
     |> Arca.Repo.one()
   end
 
@@ -267,9 +263,9 @@ defmodule Arca.Shares do
 
   def own_athanor(_athanor, _user_id), do: {:error, :not_own_athanor}
 
-  # A thread audience's thread under lock, after the owner's athanor, then
-  # the creator's seat in it: a seat's write, a leave and a denial each
-  # wait for this, and this for them.
+  # A thread audience's thread, after the owner's athanor, then the
+  # creator's seat in it: a seat's write, a leave and a denial each run
+  # before or after this, never between.
   defp thread_admits(%{audience: "everyone"}, _user_id), do: :ok
 
   defp thread_admits(%{audience: "thread", thread_id: thread_id}, user_id) do
@@ -282,10 +278,9 @@ defmodule Arca.Shares do
     end
   end
 
-  # arca:unscoped-ok a share's thread is no athanor's: it is locked by its id.
+  # arca:unscoped-ok a share's thread is no athanor's: it is read by its id.
   defp lock_thread(thread_id) do
     from(t in SharedThread, where: t.id == ^thread_id)
-    |> Arca.QueryHelpers.for_update()
     |> Arca.Repo.one()
   end
 
@@ -307,12 +302,11 @@ defmodule Arca.Shares do
     |> Arca.Repo.exists?()
   end
 
-  # The entry's row under lock, after the athanors: a binding move holding
-  # it is waited for, and its outcome is what the checks read.
+  # The entry's row, after the athanors: a binding move commits before or
+  # after the creation, and its outcome is what the checks read.
   defp shareable(athanor_id, entry_id) do
     from(v in VaultEntry, where: v.id == ^entry_id)
     |> Arca.QueryHelpers.where_athanor(athanor_id)
-    |> Arca.QueryHelpers.for_update()
     |> Arca.Repo.one()
     |> eligible()
   end
@@ -320,7 +314,7 @@ defmodule Arca.Shares do
   @doc """
   Whether `entry`, a vault entry as its store answers it, may be shared:
   `:ok`, or the refusal `create/3` answers for it (the module doc's).
-  `create/3` holds the row it locks to this; a caller asks it of the row
+  `create/3` holds the row it reads to this; a caller asks it of the row
   it read to refuse before it asks anything of a person.
   """
   @spec eligible(map() | nil) ::
@@ -367,8 +361,8 @@ defmodule Arca.Shares do
 
   def destination_complete?(_none), do: false
 
-  # Both adapters' names for the natural key's index: PostgreSQL reports
-  # the index, and ecto_sqlite3 the index SQLite names in its error text.
+  # The natural key's index, by the name ecto_sqlite3 reads from SQLite's
+  # error text.
   defp insert(changeset) do
     changeset
     |> Ecto.Changeset.unique_constraint([:athanor_id, :vault_entry_id, :audience, :thread_id],
@@ -415,7 +409,7 @@ defmodule Arca.Shares do
   Move an active share of the actor's athanor from the audience
   `expected` the caller read to `audience`, each
   `%{audience: _, thread_id: _}`: the owner's athanor row and then the
-  new audience's thread row under lock (the module doc), the creator's
+  new audience's thread row (the module doc), the creator's
   seat read there, then a compare-and-set.
 
   A thread audience names an active thread the creator of the share is
@@ -461,8 +455,8 @@ defmodule Arca.Shares do
   # The write lands only on the row still active at `expected`: its
   # filters are the compare, and `force:` makes a move onto the audience it
   # already holds compare too. An absent thread needs no filter of its own,
-  # since `everyone` holds none by the baseline's check. Both adapters'
-  # names for the natural key's index are declared, as `insert/1` does.
+  # since `everyone` holds none by the baseline's check. The natural
+  # key's index is declared, as `insert/1` does.
   defp move_audience(athanor_id, share, expected, audience) do
     filters =
       %{athanor_id: athanor_id, status: "active", audience: expected.audience}
@@ -620,8 +614,8 @@ defmodule Arca.Shares do
 
   def revoke_all(%Prima.Actor{}), do: {:error, :cross_tenant}
 
-  # The shares of `athanor_id` that `query` names, taken exclusive in id
-  # order and moved to `revoked` from what the domain admits, then their
+  # The shares of `athanor_id` that `query` names, read in id order and
+  # moved to `revoked` from what the domain admits, then their
   # dependents blocked. Answers the shares it held, so a caller asking for
   # one share can tell an absent one apart.
   defp revoking(athanor_id, query, blocked_status) do
@@ -630,7 +624,6 @@ defmodule Arca.Shares do
     held =
       from(s in query, order_by: s.id, select: {s.id, s.status})
       |> Arca.QueryHelpers.where_athanor(athanor_id)
-      |> Arca.QueryHelpers.for_update()
       |> Arca.Repo.all()
 
     ids = for {id, status} <- held, status in from, do: id

@@ -26,12 +26,12 @@ defmodule Arca.CronSchedule do
   Every feed function takes the actor first and touches that athanor's
   rows alone: another athanor's actor naming a feed id finds nothing and
   changes nothing. Every feed write runs in one locking transaction whose
-  first step checks the member's slot (`Arca.ControlPlane.verify_held/1`),
-  so a member that lost its slot writes nothing and is answered
+  first step checks the server's slot (`Arca.ControlPlane.verify_held/1`),
+  so a server that lost its slot writes nothing and is answered
   `:not_owner`:
 
-    * `create_feed/2` counts the athanor's live feeds and inserts under
-      the athanor's row lock, refusing `:feed_cap` at the caller's cap;
+    * `create_feed/2` reads the athanor's row, counts its live feeds and
+      inserts, refusing `:feed_cap` at the caller's cap;
     * `claim_feed_seq/2` raises the feed's `feed_fire_seq`, the seq a run
       starts under;
     * `accept_feed_result/5` writes a result only under the slot its
@@ -45,7 +45,7 @@ defmodule Arca.CronSchedule do
   ## Schedules
 
   `create/2` writes a schedule as `create_feed/2` binds a feed: one
-  locking transaction checks the member's slot, locks the athanor's row,
+  locking transaction checks the server's slot, reads the athanor's row,
   counts its non-deleted schedules and inserts, refusing `:schedule_cap`
   at the caller's cap. A paused schedule holds its place, so resuming one
   needs no count.
@@ -54,8 +54,8 @@ defmodule Arca.CronSchedule do
 
   The generic writers (`update/3`, `record_run/4`, `record_error/4`,
   `soft_delete/2`) read and lock their row tenant-scoped in a transaction
-  of their own, and check the member's slot in it after the lock
-  (`slot_fence/0`), whatever the row's kind: a member that lost its slot
+  of their own, and check the server's slot in it after the read
+  (`slot_fence/0`), whatever the row's kind: a server that lost its slot
   writes no row, records no run and no error, and is answered
   `:not_owner`.
 
@@ -81,7 +81,7 @@ defmodule Arca.CronSchedule do
   alias Prima.Feed.Binding
 
   # A schedule's create and every feed write run as `Arca.Repo.owned/2`: one
-  # locking transaction whose first step checks the member's slot on the
+  # locking transaction whose first step checks the server's slot on the
   # database's clock, so a takeover that committed first refuses it and one
   # that starts later waits for it. A feed's result is accepted, and its
   # acceptance checked, under the slot its claimant read when it claimed
@@ -108,13 +108,13 @@ defmodule Arca.CronSchedule do
   which the caller names (`Opus.Schedules.Provider`), and 0 no ceiling. A
   paused schedule holds its place; a deleted one and a feed hold none.
 
-  One locking transaction checks the member's slot, locks the athanor's
+  One locking transaction checks the server's slot, reads the athanor's
   row, counts its schedules and inserts, so creates racing for the last
   place leave one row in it. Refused with `:schedule_cap` at `cap`,
   `:aqua_line_by_person` for a line for Aqua unless `attrs` say
   `by_person: true` (`update/4`), `:conflict` when a live or paused
   schedule of the athanor holds the name,
-  `:not_owner` on a member that no longer owns its slot, `:not_found` when
+  `:not_owner` on a server that no longer owns its slot, `:not_found` when
   the athanor has no row, `:no_athanor` for an actor that names none,
   `{:validation, errors}` for a malformed field or cap, and
   `:database_error`.
@@ -142,7 +142,7 @@ defmodule Arca.CronSchedule do
   Updates a live row with tenant-scoped lookup: a deleted row is
   `:not_found`, decided in the write's own locked read, so a write that
   raced a delete changes nothing. Every row, whatever its kind, is
-  written only under the member's live slot (`:not_owner` otherwise).
+  written only under the server's live slot (`:not_owner` otherwise).
 
   A write that touches a row's target (`reference`, `resolved_reference`
   or `input`) where the row as it stands under its lock holds a line for
@@ -295,7 +295,7 @@ defmodule Arca.CronSchedule do
 
   @doc """
   Gets a schedule by ID with tenant-scoped lookup, read only while this
-  member holds its slot (`Arca.Repo.owned/2`): a member that lost it
+  server holds its slot (`Arca.Repo.owned/2`): a server that lost it
   answers `:not_owner` rather than a row it may no longer speak for.
   """
   @spec get_held(Prima.Actor.t(), String.t()) ::
@@ -407,7 +407,7 @@ defmodule Arca.CronSchedule do
   (no later fire claimed, no time given since: the schedule, as it now
   stands, fires once and awaits nothing else), the same write removes it
   (`spent/2`). Every row, whatever its kind, is written only
-  under the member's live slot (`:not_owner` otherwise).
+  under the server's live slot (`:not_owner` otherwise).
   """
   @spec record_run(Prima.Actor.t(), String.t(), String.t(), String.t() | nil) ::
           {:ok, map()}
@@ -447,7 +447,7 @@ defmodule Arca.CronSchedule do
   loses its run to a read of its own. A failed run of the occurrence
   claimed as a once schedule's one fire removes it, as `record_run/4`
   says; a fire that never started, or no occurrence, leaves it. Every row, whatever its kind, is
-  written only under the member's live slot (`:not_owner` otherwise).
+  written only under the server's live slot (`:not_owner` otherwise).
   """
   @spec record_error(Prima.Actor.t(), String.t(), String.t(), String.t() | nil) ::
           {:ok, map()}
@@ -530,7 +530,7 @@ defmodule Arca.CronSchedule do
   so of two deletes that race exactly one answers the removed row. The
   delete ends every occurrence of the row claimed and not yet started, in
   its transaction, as a pause does (`update/4`). Every
-  row, whatever its kind, is written only under the member's live slot
+  row, whatever its kind, is written only under the server's live slot
   (`:not_owner` otherwise).
   """
   @spec soft_delete(Prima.Actor.t(), String.t()) ::
@@ -619,10 +619,10 @@ defmodule Arca.CronSchedule do
   at once, on the database's clock, and the scheduler's claim advances the
   cursor along the cron from there, as it does any schedule's.
 
-  One locking transaction checks the member's slot, locks the athanor's
+  One locking transaction checks the server's slot, reads the athanor's
   row, counts its live feeds and inserts, so binds racing for the last
   slot leave one row in it. Refused with `:feed_cap` at `cap`, `:conflict`
-  for a name a live feed holds, `:not_owner` on a member that no longer
+  for a name a live feed holds, `:not_owner` on a server that no longer
   owns its slot, `:not_found` when the athanor has no row, `:no_athanor`
   for an actor that names none, `{:validation, errors}` for a malformed
   binding or field, and `:database_error`.
@@ -650,7 +650,7 @@ defmodule Arca.CronSchedule do
   Claims the next seq of the athanor's live feed `binding_id`: raises its
   `feed_fire_seq` and answers it. A result is accepted only for a seq
   claimed here (`accept_feed_result/5`). A schedule's id, a deleted or
-  another athanor's feed, or an absent id is `:not_found`, and a member
+  another athanor's feed, or an absent id is `:not_found`, and a server
   that lost its slot `:not_owner`; neither writes anything.
   """
   @spec claim_feed_seq(Prima.Actor.t(), String.t()) ::
@@ -666,7 +666,7 @@ defmodule Arca.CronSchedule do
   @doc """
   Accepts `result_json`, a result's JSON text, as the athanor's live feed
   `binding_id`'s result for the run that claimed `seq`, under `slot`: the
-  member slot the claimant read when it claimed the seq
+  server's slot the claimant read when it claimed the seq
   (`Arca.ControlPlane.member_slot/0`), verified live in this write's own
   transaction.
 
@@ -738,10 +738,10 @@ defmodule Arca.CronSchedule do
   def check_feed_acceptance(%Prima.Actor{}, _binding_id, _seq, _slot), do: {:error, :no_athanor}
 
   @doc """
-  Soft-deletes the athanor's live feed `binding_id`, under the member's
+  Soft-deletes the athanor's live feed `binding_id`, under the server's
   live slot. Its name is free again, and binding it again is a new id. A
   schedule's id, a deleted or another athanor's feed, or an absent id is
-  `:not_found`, and a member that lost its slot `:not_owner`; neither
+  `:not_found`, and a server that lost its slot `:not_owner`; neither
   writes anything.
   """
   @spec remove_feed(Prima.Actor.t(), String.t()) ::
@@ -879,8 +879,8 @@ defmodule Arca.CronSchedule do
   defp schedule_cap({:ok, cap}), do: feed_cap(cap)
   defp schedule_cap(:error), do: feed_cap(nil)
 
-  # In the create's transaction: the athanor's row is locked before the
-  # count, so creates in one athanor count and insert one at a time.
+  # In the create's transaction, whose write lock runs creates in one
+  # athanor one at a time: the athanor's row is read before the count.
   # arca:unscoped-ok the row carries the actor's athanor, stamped by schedule_row/2.
   defp insert_schedule(actor, row, cap) do
     with {:ok, _athanor} <- lock_athanor(actor),
@@ -964,7 +964,7 @@ defmodule Arca.CronSchedule do
   end
 
   # The fence's one check, inside the caller's locking transaction: the
-  # slot still names the member under a standing lease.
+  # slot still names this server under a standing lease.
   defp held(slot) do
     case Arca.ControlPlane.verify_held(slot) do
       :ok -> :ok
@@ -975,7 +975,7 @@ defmodule Arca.CronSchedule do
   # A generic writer's transaction (`update/3`, `record_run/4`,
   # `record_error/4`, `soft_delete/2`): the row is read and locked
   # tenant-scoped, `:live` reading a row that is not deleted and `:any`
-  # any row, then the member's slot is checked, in the same transaction
+  # any row, then the server's slot is checked, in the same transaction
   # and before anything is written, whatever the row's kind.
   defp guarded(actor, id, rows \\ :any, write) do
     Arca.Repo.locking_transaction(fn ->
@@ -992,7 +992,6 @@ defmodule Arca.CronSchedule do
     from(s in Row, where: s.id == ^id)
     |> live_only(rows)
     |> where_tenant_unless_platform(actor)
-    |> QueryHelpers.for_update()
     |> Arca.Repo.one()
     |> case do
       nil -> {:error, :not_found}
@@ -1002,19 +1001,19 @@ defmodule Arca.CronSchedule do
 
   @doc false
   # The fence a write passes when it carries no slot of its own, whatever
-  # the kind of the row it writes: the member's slot, read now and
+  # the kind of the row it writes: the server's slot, read now and
   # verified inside the caller's locking transaction, after the caller's
-  # row lock and before anything is written. The generic writers here and
-  # `Arca.ScheduleOccurrences.claim/3` use it, so a member that lost its
-  # slot records no run or error on any row, writes no feed's row and
-  # claims no occurrence.
+  # read of its row and before anything is written. The generic writers
+  # here and `Arca.ScheduleOccurrences.claim/3` use it, so a server that
+  # lost its slot records no run or error on any row, writes no feed's
+  # row and claims no occurrence.
   @spec slot_fence() :: :ok | {:error, :not_owner}
   def slot_fence do
     with {:ok, slot} <- Arca.ControlPlane.member_slot(), do: held(slot)
   end
 
-  # In the bind's transaction: the athanor's row is locked before the
-  # count, so binds into one athanor count and insert one at a time.
+  # In the bind's transaction, whose write lock runs binds into one
+  # athanor one at a time: the athanor's row is read before the count.
   # arca:unscoped-ok the row carries the actor's athanor, stamped by feed_row/2.
   defp insert_feed(actor, row, cap) do
     with {:ok, _athanor} <- lock_athanor(actor),
@@ -1029,17 +1028,16 @@ defmodule Arca.CronSchedule do
     end
   end
 
-  # The athanor's row, locked as `Arca.SecurityTransitions` locks one.
+  # The athanor's row, read as `Arca.SecurityTransitions` reads one.
   defp lock_athanor(%Prima.Actor{athanor_id: athanor_id}) do
     case from(a in Athanor, where: a.id == ^athanor_id)
-         |> QueryHelpers.for_update()
          |> Arca.Repo.one() do
       nil -> {:error, :not_found}
       athanor -> {:ok, athanor}
     end
   end
 
-  # The athanor's non-deleted rows of `kind`, read under its row lock: a
+  # The athanor's non-deleted rows of `kind`, read under the write lock: a
   # paused row holds its place, a deleted one holds none. A cap of 0 is no
   # ceiling, the meaning the operator's setting gives it, and counts nothing.
   defp below_cap(_actor, _kind, 0), do: :ok
@@ -1076,7 +1074,6 @@ defmodule Arca.CronSchedule do
     actor
     |> live_feeds()
     |> where([s], s.id == ^binding_id)
-    |> QueryHelpers.for_update()
     |> Arca.Repo.one()
   end
 

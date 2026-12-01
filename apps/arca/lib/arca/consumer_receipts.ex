@@ -25,11 +25,11 @@ defmodule Arca.ConsumerReceipts do
   that thread. The receipt clears it in its own transaction (`put!/2`).
 
   A receipt is written by a consumer that holds its job claim
-  (`Arca.JobClaims`) and its member slot: `put!/2` inside a transaction
+  (`Arca.JobClaims`) and its server's slot: `put!/2` inside a transaction
   that already holds both, `record/4` in a transaction of its own that
   takes them first. Either way a consumer whose claim was taken or ran
-  out, or whose member lost its slot, writes nothing. An act that makes a
-  record's work moot writes its `superseded` under its member slot and no
+  out, or whose server lost its slot, writes nothing. An act that makes a
+  record's work moot writes its `superseded` under its server's slot and no
   claim (`supersede/3`), for a consumer that reads each record again
   before its work, as `brain_cleanup` does, so the work is not done after.
 
@@ -136,15 +136,15 @@ defmodule Arca.ConsumerReceipts do
 
   @doc """
   Write `receipt` in a transaction of its own, under `claim` and the
-  writer's member `slot`: the claim's row is held at its owner and fence
+  writer's server `slot`: the claim's row is held at its owner and fence
   (`Arca.JobClaims.hold/1`), then the slot verified live
   (`Arca.ControlPlane.verify_held/1`, `:none` where no claimant runs),
   then the claim's lease judged again on the database's clock read after
   that wait, and the receipt written only while both stand.
 
   Answers `:ok`, `:taken` or `:lapsed` (the claim is no longer this
-  consumer's to act under), `{:error, :not_owner}` (the member no longer
-  owns its slot) — each with nothing written — `{:error, :receipted}` or
+  consumer's to act under), `{:error, :not_owner}` (the server does not
+  own its slot) — each with nothing written — `{:error, :receipted}` or
   `{:error, :database_error}`.
   """
   @spec record(Prima.Actor.t(), Arca.JobClaims.held(), map() | :none, receipt()) ::
@@ -176,9 +176,9 @@ defmodule Arca.ConsumerReceipts do
   # arca:db-raise-ok a step inside the consumer's transaction; a refusal rolls it back.
   def record!(%Prima.Actor{athanor_id: athanor_id} = actor, %{} = claim, slot, %{} = receipt)
       when is_binary(athanor_id) and athanor_id != "" do
-    # The claim is asked again after the lease row's lock is won: a
-    # claim that ran out while this waited on the member's lease is
-    # judged on the clock read after the wait, and writes nothing.
+    # The claim is asked again after the slot is verified: a claim that
+    # ran out meanwhile is judged on the clock read after it, and writes
+    # nothing.
     with {:ok, _held} <- Arca.JobClaims.hold(claim),
          :ok <- Arca.ControlPlane.verify_held(slot),
          {:ok, _still} <- Arca.JobClaims.hold(claim),

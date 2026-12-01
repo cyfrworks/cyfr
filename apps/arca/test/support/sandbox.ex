@@ -58,17 +58,15 @@ defmodule Arca.Test.Sandbox do
   # A sync test runs alone, but not on a quiet store: `stop_owner/1`
   # answers once the owner before it is gone, and the pool rolls that
   # owner's transaction back on its connection afterwards, as it does each
-  # async test's when the async tests end. On SQLite a transaction that has
-  # read does not wait for a write lock another connection holds; its
-  # first write answers busy at once. So a sync test starts once no other
+  # async test's when the async tests end. A transaction that has read
+  # does not wait for a write lock another connection holds; its first
+  # write answers busy at once. So a sync test starts once no other
   # connection holds the write lock, taken and given back on a connection
   # outside the sandbox, which waits for it as any writer does.
   defp await_writers do
-    if Arca.Repo.adapter() == Ecto.Adapters.SQLite3 do
-      Ecto.Adapters.SQL.Sandbox.unboxed_run(Arca.Repo, fn ->
-        {:ok, :ok} = Arca.Repo.locking_transaction(fn -> :ok end)
-      end)
-    end
+    Ecto.Adapters.SQL.Sandbox.unboxed_run(Arca.Repo, fn ->
+      {:ok, :ok} = Arca.Repo.locking_transaction(fn -> :ok end)
+    end)
 
     :ok
   end

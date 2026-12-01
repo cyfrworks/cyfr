@@ -6,37 +6,37 @@ defmodule Arca.ScheduleOccurrences do
   Row-plane storage for a schedule's occurrences
   (`Arca.Schemas.ScheduleOccurrence`).
 
-  An occurrence is taken once across the cell: `claim/3` advances the
-  schedule's cursor and inserts the occurrence row in one transaction,
-  so of two members firing the same due time one holds the row and the
-  other is told `:held`. A schedule whose `concurrency` is `forbid` is
+  An occurrence is taken once: `claim/3` advances the schedule's cursor
+  and inserts the occurrence row in one transaction, so of two claimants
+  firing the same due time one holds the row and the other is told
+  `:held`. A schedule whose `concurrency` is `forbid` is
   not claimed while another of its occurrences is still open
   (`:overlapping`). Every occurrence, whatever its schedule's kind, is
-  claimed only under the member's live slot, checked in the same
+  claimed only under the server's live slot, checked in the same
   transaction (`:not_owner` otherwise). The execution's admission moves
   the occurrence to `started` inside its own transaction (`start!/4`,
   from `Arca.Execution.admit/2`), and only for the boot that claims it:
-  a member whose claim a recoverer took over (`recover/4`) starts
+  a claimant whose claim a recoverer took over (`recover/4`) starts
   nothing, so only the recoverer's re-run runs. A `claimed` occurrence is
   one nothing ever invoked, and the run's end closes it (`finish/6`).
 
   An occurrence is ended only by the claimant that holds it, for the
-  execution it intends to end, and only under the member's live slot:
-  `finish/6` and `settle_dead/5` each lock the occurrence's row, check
-  the slot under that lock (`Arca.CronSchedule.slot_fence/0`) and then
+  execution it intends to end, and only under the server's live slot:
+  `finish/6` and `settle_dead/5` each check the slot inside their locking
+  transaction (`Arca.CronSchedule.slot_fence/0`) and then
   compare-and-set the claimant and the execution, in the one transaction
-  that writes the terminal state and the outcome's record. A member whose
+  that writes the terminal state and the outcome's record. A server whose
   slot a successor took over ends nothing and records nothing, however
   its cached standing reads (`:not_owner`); one whose occurrence a
   successor recovered and started ends nothing of the successor's
   (`:stale`).
 
   `claimed_by` names the BOOT that took the occurrence (`Prima.Boot.id/0`),
-  not its node: an occurrence is held while its claimant is a live member
-  of the cell, and a restarted node is a different boot whose work a
-  successor may take. Whether the occurrence is due, and when it was
-  claimed, are decided on DATABASE time (`Arca.ServerMetaStorage.now!/0`),
-  so two members with skewed clocks agree which occurrence is ready.
+  not its node: an occurrence is held while its claimant is a live boot
+  (`Arca.ControlPlane.live_member?/1`), and a restarted node is a
+  different boot whose work a successor may take. Whether the occurrence
+  is due, and when it was claimed, are decided on DATABASE time
+  (`Arca.ServerMetaStorage.now!/0`).
 
   Every function that names an athanor takes the `Prima.Actor` first and
   matches it in its head; an actor whose athanor is nil or the empty
@@ -75,9 +75,8 @@ defmodule Arca.ScheduleOccurrences do
   `next_run_at` the caller saw, which is the cursor the write compares
   against; everything else the claim decides on, concurrency and the
   missed-run policy and episode included, is read from the row as it
-  stands under its lock. Due is decided on the cell's clock, so a member
-  whose own clock runs fast cannot fire a schedule before it is due for
-  its peers.
+  stands in the claim's transaction. Due is decided on the database's
+  clock.
 
   `cadence` carries what the claim cannot know of the schedule's
   expression: `next_after`, the first time the expression names strictly
@@ -112,9 +111,10 @@ defmodule Arca.ScheduleOccurrences do
   `(schedule_id, scheduled_for)` stands behind both.
 
   Every row, a schedule's and a feed's alike, is claimed only under the
-  member's live slot: the row is locked and the slot checked before the
-  cursor moves (`Arca.CronSchedule.slot_fence/0`), so a member that lost
-  its slot, even while it waited on the lock, is answered
+  server's live slot: the slot is checked inside the claim's locking
+  transaction before the cursor moves (`Arca.CronSchedule.slot_fence/0`),
+  so a server that lost its slot, even while it waited for the
+  transaction's write lock, is answered
   `{:error, :not_owner}` with the cursor unmoved and no occurrence
   written.
   """
@@ -144,9 +144,9 @@ defmodule Arca.ScheduleOccurrences do
       now = Arca.ServerMetaStorage.now!()
 
       Arca.Repo.locking_transaction(fn ->
-        # The row is locked before the cursor moves, and the slot is
-        # checked once the lock is held, so a member whose slot was taken
-        # over while it waited on the lock moves nothing.
+        # The slot is checked once the transaction holds the write lock,
+        # so a server whose slot was taken over while it waited for the
+        # lock moves nothing.
         lock_schedule(athanor_id, id)
 
         with {:error, reason} <- Arca.CronSchedule.slot_fence(),
@@ -198,8 +198,8 @@ defmodule Arca.ScheduleOccurrences do
     |> Arca.Data.project()
   end
 
-  # The locked row, read only while it is active, its cursor is the one
-  # the caller saw and that cursor is due on the cell's clock.
+  # The row, read only while it is active, its cursor is the one the
+  # caller saw and that cursor is due on the database's clock.
   # arca:db-raise-ok inside the claim transaction
   defp due_row(athanor_id, id, due_for, now) do
     Arca.Repo.one(
@@ -248,7 +248,7 @@ defmodule Arca.ScheduleOccurrences do
   # Fire `due_for` and keep the episode open on the next missed time while
   # some are left to fire and the next is within its horizon; otherwise
   # close it on the first time the bound does not call missed, and never
-  # on one at or before `due_for`: a cell clock set back since the episode
+  # on one at or before `due_for`: a database clock set back since the episode
   # opened puts the horizon behind the cursor, and the cursor still moves
   # forward.
   defp walk(due_for, left, until, horizon, next_after) do
@@ -345,13 +345,13 @@ defmodule Arca.ScheduleOccurrences do
 
   @doc """
   End every occurrence of the schedule `schedule_id` still `claimed`,
-  `failed`, on the cell's clock, and answer the times they were due for:
-  a pause or a delete of the schedule does this inside its own write's
-  transaction (`Arca.CronSchedule.update/4`, `soft_delete/2`), after the
-  schedule's row lock. An occurrence already started is left to its run.
-  Its admission's one conditional write (`start!/4`) and this end each
-  move the occurrence only from `claimed`, so exactly one of them does,
-  on either adapter, and a fire its person stopped never starts.
+  `failed`, on the database's clock, and answer the times they were due
+  for: a pause or a delete of the schedule does this inside its own
+  write's transaction (`Arca.CronSchedule.update/4`, `soft_delete/2`).
+  An occurrence already started is left to its run. Its admission's one
+  conditional write (`start!/4`) and this end each move the occurrence
+  only from `claimed`, so exactly one of them does, and a fire its person
+  stopped never starts.
   """
   @spec end_unstarted!(Prima.Actor.t(), String.t()) :: [DateTime.t()]
   # arca:db-raise-ok inside the caller's transaction
@@ -390,11 +390,11 @@ defmodule Arca.ScheduleOccurrences do
   rolls the finish back and is answered as it is; any other answer
   raises `ArgumentError`, which rolls it back too.
 
-  The occurrence's row is locked first and the member's slot checked
-  under that lock (`Arca.CronSchedule.slot_fence/0`), in the transaction
-  that moves the row and runs the closure, so a member whose slot was
-  taken over, even while it waited on the lock, moves nothing and
-  records nothing: `{:error, :not_owner}`.
+  The server's slot is checked (`Arca.CronSchedule.slot_fence/0`) in the
+  locking transaction that moves the row and runs the closure, so a
+  server whose slot was taken over, even while it waited for the
+  transaction's write lock, moves nothing and records nothing:
+  `{:error, :not_owner}`.
 
   Answers `{:ok, 1}`, or `{:error, :stale}` when nothing matched: the
   occurrence was ended already, or another claimant or execution holds
@@ -443,12 +443,12 @@ defmodule Arca.ScheduleOccurrences do
     do: {:error, :no_athanor}
 
   # An occurrence's end (`finish/6`, `settle_dead/5`): one locking
-  # transaction that locks the occurrence's row, checks the member's slot
-  # under that lock (`Arca.CronSchedule.slot_fence/0`) and only then runs
-  # `write`, whose `{:ok, value}` commits and whose `{:error, reason}`
-  # rolls the transaction back (`Arca.Repo.committed/1`). The lock is
-  # taken before the slot is read, so a member whose slot was taken over
-  # while it waited on the lock writes nothing, and a takeover that starts
+  # transaction that checks the server's slot
+  # (`Arca.CronSchedule.slot_fence/0`) and only then runs `write`, whose
+  # `{:ok, value}` commits and whose `{:error, reason}` rolls the
+  # transaction back (`Arca.Repo.committed/1`). The write lock is held
+  # before the slot is read, so a server whose slot was taken over while
+  # it waited for the lock writes nothing, and a takeover that starts
   # after the check waits for the end to commit.
   # arca:db-raise-ok inside the caller's rescue
   defp ending(athanor_id, occurrence_id, write) do
@@ -462,11 +462,7 @@ defmodule Arca.ScheduleOccurrences do
     end)
   end
 
-  # The occurrence's schedule's row is locked before the occurrence's, the
-  # one order a claim (`claim/3`), a pause or a delete
-  # (`Arca.CronSchedule.update/4`, `end_unstarted!/2`) and an end take
-  # them in, so an end, which writes its schedule's summary under that
-  # row's lock, never waits on a pause that waits on it.
+  # The occurrence's schedule's row, then the occurrence's.
   # arca:db-raise-ok inside the end's transaction
   defp lock_occurrence(athanor_id, occurrence_id) do
     occurrence =
@@ -477,7 +473,6 @@ defmodule Arca.ScheduleOccurrences do
          do: lock_schedule(athanor_id, schedule_id)
 
     from(o in occurrence, select: o.id)
-    |> Arca.QueryHelpers.for_update()
     |> Arca.Repo.one()
   end
 
@@ -601,8 +596,7 @@ defmodule Arca.ScheduleOccurrences do
   schedule's outcome was recorded under still stands — the athanor is
   not archived, the schedule row exists, its bound profile `profile_id`
   is active, and that profile's head consent is at `consent_revision`
-  (nil: it has none). The athanor, the schedule and the profile rows are
-  read under a shared lock, in that order, the athanor before its rows,
+  (nil: it has none). The rows are read under the caller's write lock,
   so an archive, a deletion, a revocation or a new head commits before
   this read or waits for the caller's commit.
 
@@ -629,7 +623,6 @@ defmodule Arca.ScheduleOccurrences do
 
     athanor =
       from(a in Arca.Schemas.Athanor, where: a.id == ^athanor_id, select: a.status)
-      |> Arca.QueryHelpers.for_share()
       |> Arca.Repo.one()
 
     schedule =
@@ -637,7 +630,6 @@ defmodule Arca.ScheduleOccurrences do
         where: s.id == ^schedule_id and s.athanor_id == ^athanor_id,
         select: s.id
       )
-      |> Arca.QueryHelpers.for_share()
       |> Arca.Repo.one()
 
     status =
@@ -645,7 +637,6 @@ defmodule Arca.ScheduleOccurrences do
         where: p.athanor_id == ^athanor_id and p.id == ^profile_id,
         select: p.status
       )
-      |> Arca.QueryHelpers.for_share()
       |> Arca.Repo.one()
 
     if (athanor not in [nil, "archived"] and schedule) && status == "active" &&
@@ -689,9 +680,9 @@ defmodule Arca.ScheduleOccurrences do
   holds it: one never invoked (`claimed`, with no execution) `failed`,
   one started under `execution_id` `uncertain`, since the execution may
   have had its effect. Each is a statement guarded on the occurrence's
-  state, claimant and execution, made under the occurrence's row lock and
-  the member's slot as `finish/6`'s is (`{:error, :not_owner}` for a
-  member whose slot was taken over, with nothing moved).
+  state, claimant and execution, made under the server's slot as
+  `finish/6`'s is (`{:error, :not_owner}` for a server whose slot was
+  taken over, with nothing moved).
 
   `also:` is `finish/6`'s: the owner's closure, run in the same
   transaction once the row moved, handed what the end read there, its
@@ -791,7 +782,7 @@ defmodule Arca.ScheduleOccurrences do
     )
   end
 
-  # The end is dated on the cell's clock, as the claim is.
+  # The end is dated on the database's clock, as the claim is.
   # arca:db-raise-ok inside the caller's rescue
   defp ended(query, state) do
     case Arca.Repo.update_all(query,
@@ -845,8 +836,8 @@ defmodule Arca.ScheduleOccurrences do
   @doc """
   The athanor's `limit:` newest occurrences of rows of kind `schedule`,
   newest due time first (the id breaks a tie), a feed's never among them.
-  Read only while this member still holds its slot (`Arca.Repo.owned/2`),
-  so a member that lost it answers `:not_owner` rather than what its
+  Read only while this server still holds its slot (`Arca.Repo.owned/2`),
+  so a server that lost it answers `:not_owner` rather than what its
   store last held.
   """
   @spec recent(Prima.Actor.t(), keyword()) ::
@@ -880,7 +871,7 @@ defmodule Arca.ScheduleOccurrences do
   occurrence still claimed or started has not ended, so a failing
   schedule running again still reads failing until its run ends.
   `schedule_id:` narrows it to that one schedule. Read only while this
-  member holds its slot, as `recent/2` is.
+  server holds its slot, as `recent/2` is.
   """
   @spec failing(Prima.Actor.t(), String.t(), keyword()) ::
           {:ok, [map()]} | {:error, :no_athanor | :not_owner | :database_error}
@@ -921,31 +912,30 @@ defmodule Arca.ScheduleOccurrences do
   def failing(%Prima.Actor{}, _user_id, _opts), do: {:error, :no_athanor}
 
   @doc """
-  What a member may take over: the occurrences claimed and never invoked
+  What a server may take over: the occurrences claimed and never invoked
   (their execution admission never happened, so they run once), and the
   started ones whose execution has ended or was swept while the occurrence
   stayed open (the run's outcome is unknown here: uncertain).
 
   A started occurrence is answered by whose it is. One whose claimant is no
-  live member has no task left to end it, and is `lapsed`, to be ended
-  now. One whose claimant is a live member is `lapsed_live`: a run closes
+  live boot has no task left to end it, and is `lapsed`, to be ended
+  now. One whose claimant is a live boot is `lapsed_live`: a run closes
   its execution before its task ends the occurrence, so the caller gives
   that task its grace, timed on the caller's own clock
-  (`Opus.Schedules.Scheduler`), and no member's wall clock is read
+  (`Opus.Schedules.Scheduler`), and no server's wall clock is read
   here. Whether an execution ended is its status alone, or its row being
   gone; when it ended is never compared.
 
   An occurrence is ABANDONED, and only then recoverable, when its
-  `claimed_by` is no longer a live member's boot
+  `claimed_by` is not a live server's boot
   (`Arca.ControlPlane.live_member?/1`, read here as one statement against
   `cell_leases`) or it was claimed before `claimed_before` — the caller's
   clock less twice its own tick, so a claimant that is alive but has
-  stopped making progress is still reached. A peer's occurrence claimed a
-  millisecond ago belongs to that peer and is returned to nobody.
+  stopped making progress is still reached.
 
-  The liveness test is a subquery over the cell's live slots rather than a
+  The liveness test is a subquery over the live slots rather than a
   round trip per row: every occurrence is judged against one instant of
-  database time, so two members recovering at once see the same roster.
+  database time.
   All three reads seek the occurrences' `(state, claimed_at)` index, so a pass
   reads the open occurrences and never the kept history.
   """
@@ -1016,8 +1006,8 @@ defmodule Arca.ScheduleOccurrences do
 
   def recover(%Prima.Actor{}, _occurrence_id, _previous, _claimant), do: {:error, :no_athanor}
 
-  # Occurrences no live member is holding: the claimant's boot is not in
-  # the cell's live roster, or the claim is older than the caller's window
+  # Occurrences no live boot is holding: the claimant's boot is not in
+  # the live roster, or the claim is older than the caller's window
   # whoever made it. `claimed_by` is never null for a row `claim/3` wrote;
   # one that is has no claimant to be alive. The query is built here and
   # run by `recoverable/1`, which carries the tenancy marker for it.
@@ -1029,7 +1019,7 @@ defmodule Arca.ScheduleOccurrences do
     )
   end
 
-  # The boots the cell's live slots name, at one instant of database time.
+  # The boots the live slots name, at one instant of database time.
   defp live_owners do
     from(l in Arca.Schemas.CellLease,
       where: l.lease_until > ^Arca.ServerMetaStorage.now!(),
@@ -1043,7 +1033,6 @@ defmodule Arca.ScheduleOccurrences do
       where: s.id == ^schedule_id and s.athanor_id == ^athanor_id,
       select: s.id
     )
-    |> Arca.QueryHelpers.for_update()
     |> Arca.Repo.one()
   end
 

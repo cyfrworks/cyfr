@@ -729,102 +729,6 @@ defmodule Arca.McpServerStorageTest do
   end
 end
 
-defmodule Arca.McpServerStorageRaceTest do
-  @moduledoc """
-  Two raises of one server's epoch at once — a reconcile of a vault
-  rotation and another write to the row — on connections of their own
-  outside the sandbox: the one that read the older revision waits on the
-  row, then is refused `:stale`, and the row holds the winner's raise
-  alone.
-
-  PostgreSQL only: SQLite's one write lock serializes the two whole, so
-  there is no wait inside one to observe.
-  """
-
-  use ExUnit.Case, async: false
-
-  import Ecto.Query, only: [from: 2]
-
-  alias Arca.McpServerStorage
-  alias Arca.Schemas.{Athanor, CellLease, McpServer}
-  alias Ecto.Adapters.SQL.Sandbox
-
-  @moduletag :postgres
-
-  @standing [
-    {Arca.ControlPlane, :standing},
-    {Arca.ControlPlane, :generation},
-    {Arca.ControlPlane, :slot}
-  ]
-
-  defp unboxed(fun), do: Sandbox.unboxed_run(Arca.Repo, fun)
-
-  setup do
-    athanor = "ath_mcp_race_#{System.unique_integer([:positive])}"
-    node = "node-mcp-race-#{System.unique_integer([:positive])}"
-    saved = Map.new(@standing, &{&1, :persistent_term.get(&1, :absent)})
-    unboxed(fn -> Arca.Test.Actor.ensure_athanor_row(athanor) end)
-
-    on_exit(fn ->
-      for {key, value} <- saved do
-        if value == :absent,
-          do: :persistent_term.erase(key),
-          else: :persistent_term.put(key, value)
-      end
-
-      unboxed(fn ->
-        Arca.Repo.delete_all(from(l in CellLease, where: l.node == ^node))
-        Arca.Repo.delete_all(from(s in McpServer, where: s.athanor_id == ^athanor))
-        Arca.Repo.delete_all(from(a in Athanor, where: a.id == ^athanor))
-      end)
-    end)
-
-    {:ok, actor: Arca.Test.Actor.local(athanor_id: athanor, user_id: "user_race"), node: node}
-  end
-
-  test "a raise that read the older revision waits, then is refused, and the winner's raise stands",
-       %{actor: actor, node: node} do
-    {:ok, _slot} = unboxed(fn -> Arca.ControlPlane.take(node, node <> "#boot_a", 60_000) end)
-
-    {:ok, %{id: id}} =
-      unboxed(fn ->
-        McpServerStorage.insert(actor, %{cap: 0, name: "raced", url: "https://x.com/mcp"})
-      end)
-
-    test = self()
-
-    # The winner raises inside a transaction held open, so the row stays
-    # locked at its new revision until it commits.
-    winner =
-      Task.async(fn ->
-        unboxed(fn ->
-          Arca.Repo.transaction(fn ->
-            raised = McpServerStorage.bump_epoch(actor, id)
-            send(test, {:holding, raised})
-
-            receive do
-              :commit -> raised
-            end
-          end)
-        end)
-      end)
-
-    assert_receive {:holding, {:ok, %{epoch: 2, revision: 1}}}, 5_000
-
-    # The loser reads the committed row — revision 0 — and waits on the
-    # winner's lock at its publishing statement.
-    loser = Task.async(fn -> unboxed(fn -> McpServerStorage.bump_epoch(actor, id) end) end)
-    refute Task.yield(loser, 300), "the loser published past the winner's lock"
-
-    send(winner.pid, :commit)
-    assert {:ok, {:ok, %{epoch: 2}}} = Task.await(winner, 25_000)
-    assert {:error, :stale} = Task.await(loser, 25_000)
-
-    assert {:ok, %{epoch: 2, revision: 1}} =
-             unboxed(fn -> McpServerStorage.get_by_id(actor, id) end)
-  end
-end
-
 defmodule Arca.McpServerStorageCapRaceTest do
   @moduledoc """
   Creates racing for an athanor's last server places, each on a connection
@@ -832,20 +736,16 @@ defmodule Arca.McpServerStorageCapRaceTest do
   counts and inserts in one transaction, so exactly `cap` of them land and
   the rest are refused `:server_cap`.
 
-  On PostgreSQL another transaction holds the athanor's row until every
-  creator is seen waiting on a lock, so all of them contend at once; on
-  SQLite the locking transaction's one write lock serializes them. The
-  case works in an athanor of its own, whose rows it deletes when it ends.
+  The locking transaction's one write lock serializes them. The case works
+  in an athanor of its own, whose rows it deletes when it ends.
   """
 
   use ExUnit.Case, async: false
 
   import Ecto.Query, only: [from: 2]
-  import Arca.Test.Adapter, only: [postgres?: 0]
 
   alias Arca.McpServerStorage
   alias Arca.Schemas.{Athanor, McpServer}
-  alias Arca.Test.LockWait
   alias Ecto.Adapters.SQL.Sandbox
 
   @cap 3
@@ -868,76 +768,20 @@ defmodule Arca.McpServerStorageCapRaceTest do
   end
 
   test "concurrent creates stop at the cap", %{actor: actor} do
-    test = self()
-
     create = fn name ->
       Task.async(fn ->
         unboxed(fn ->
-          if postgres?(), do: send(test, {:backend, backend_pid()})
-
           McpServerStorage.insert(actor, %{cap: @cap, name: name, url: "https://x.com/mcp"})
         end)
       end)
     end
 
     answers =
-      if postgres?() do
-        holder =
-          holding(fn ->
-            from(a in Athanor, where: a.id == ^actor.athanor_id)
-            |> Arca.QueryHelpers.for_update()
-            |> Arca.Repo.one()
-          end)
-
-        creators = for i <- 1..@creates, do: create.("race-#{i}")
-
-        for _ <- creators do
-          assert_receive {:backend, backend}, 15_000
-          LockWait.await_lock_wait!(backend, [], timeout_ms: 10_000)
-        end
-
-        release(holder)
-        Enum.map(creators, &Task.await(&1, 30_000))
-      else
-        for(i <- 1..@creates, do: create.("race-#{i}")) |> Enum.map(&Task.await(&1, 30_000))
-      end
+      for(i <- 1..@creates, do: create.("race-#{i}")) |> Enum.map(&Task.await(&1, 30_000))
 
     assert Enum.count(answers, &match?({:ok, _}, &1)) == @cap
     assert Enum.count(answers, &(&1 == {:error, :server_cap})) == @creates - @cap
     assert {:ok, rows} = unboxed(fn -> McpServerStorage.list(actor) end)
     assert length(rows) == @cap
-  end
-
-  # Run `lock` in a transaction of its own and hold it open until
-  # `release/1`.
-  defp holding(lock) do
-    test = self()
-
-    task =
-      Task.async(fn ->
-        unboxed(fn ->
-          Arca.Repo.transaction(fn ->
-            result = lock.()
-            send(test, {:holding, self()})
-
-            receive do
-              :commit -> result
-            end
-          end)
-        end)
-      end)
-
-    assert_receive {:holding, _pid}, 15_000
-    task
-  end
-
-  defp release(task) do
-    send(task.pid, :commit)
-    assert {:ok, _} = Task.await(task, 30_000)
-  end
-
-  defp backend_pid do
-    %{rows: [[pid]]} = Arca.Repo.query!("SELECT pg_backend_pid()")
-    pid
   end
 end
