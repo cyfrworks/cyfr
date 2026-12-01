@@ -5,6 +5,7 @@ package builds
 
 import (
 	"bytes"
+	"errors"
 	"strings"
 	"testing"
 )
@@ -38,6 +39,23 @@ func TestBuildsSourcesPrintsTheFilesABuildIsGivenAndNothingElse(t *testing.T) {
 	for _, args := range [][]string{{"src/lib.rs"}, {""}, {"Cargo.toml", "Cargo.toml"}, {"wit/deps/cyfr-host/"}} {
 		if code, out, errs := sources(args...); code != exitUsage || out != "" || !strings.HasPrefix(errs, "usage: cyfr-locus builds-sources") {
 			t.Fatalf("builds-sources %q exited %d, printing %q and %q", args, code, out, errs)
+		}
+	}
+}
+
+// failingWriter refuses every write, as a closed or full output does.
+type failingWriter struct{}
+
+func (failingWriter) Write([]byte) (int, error) { return 0, errors.New("the output is closed") }
+
+// A write of builds-sources that fails is said on its standard error and
+// exits nonzero, in both forms: the image's Cargo seed trusts its status.
+func TestBuildsSourcesExitsNonzeroWhenItsWriteFails(t *testing.T) {
+	for _, args := range [][]string{nil, {"Cargo.toml"}} {
+		var errs bytes.Buffer
+		if code := SourcesMain(args, failingWriter{}, &errs); code != exitWrite ||
+			!strings.Contains(errs.String(), "the output is closed") {
+			t.Errorf("builds-sources %q with a failing output exited %d, saying %q", args, code, errs.String())
 		}
 	}
 }
