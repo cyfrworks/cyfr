@@ -35,7 +35,7 @@ defmodule Opus.Attestation do
 
   ## Parameters
 
-  - `component` - The string-keyed registry row (`Opus.Admission.inspect_component/2`):
+  - `component` - The string-keyed registry row (`Opus.Admission.inspect_entry/2`):
     `"source"`, `"signature_verified"`, `"signer_identity"`, `"signer_issuer"`
   - `identity` - Expected signer identity (email or URI), or nil for any
   - `issuer` - Expected OIDC issuer URL, or nil for any
@@ -89,13 +89,13 @@ defmodule Opus.Attestation do
       # A missing source is an unclassified value, and the closed-vocabulary
       # arm below refuses it (the column is NOT NULL with a default, so a nil
       # here is a malformed caller, not a real row).
-      source == Prima.ComponentSource.filesystem() ->
+      source == Prima.EntrySource.filesystem() ->
         :trusted
 
-      source == Prima.ComponentSource.oci() and verified == true ->
+      source == Prima.EntrySource.oci() and verified == true ->
         :signed
 
-      source == Prima.ComponentSource.oci() ->
+      source == Prima.EntrySource.oci() ->
         :unsigned
 
       true ->

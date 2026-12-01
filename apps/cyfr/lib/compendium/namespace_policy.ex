@@ -15,16 +15,16 @@ defmodule Compendium.NamespacePolicy do
   becomes a user-owned local line; a local source has nothing to cross).
 
   The *predicate* stays with the path vocabulary
-  (`Compendium.ComponentPath.local_publisher?/1`); this module owns the
+  (`Compendium.EntryPath.local_publisher?/1`); this module owns the
   refusals and their one canonical message each, so the policy is written
   down once instead of restated at every ingress (OCI pull, publish,
   directory registration, fork, build). The storage-write rule — a pulled
   component is fork-to-modify, never rewritten in place — is the shared
-  contract `Prima.ComponentNamespace`, which the storage doors below this
+  contract `Prima.EntryNamespace`, which the storage doors below this
   domain apply too.
   """
 
-  alias Compendium.ComponentPath
+  alias Compendium.EntryPath
 
   @doc """
   Refuse remote content aimed at the `local` namespace — the rule every
@@ -34,7 +34,7 @@ defmodule Compendium.NamespacePolicy do
   """
   @spec refuse_remote_ingress(String.t() | nil) :: :ok | {:error, String.t()}
   def refuse_remote_ingress(publisher_or_namespace) do
-    if ComponentPath.local_publisher?(publisher_or_namespace) do
+    if EntryPath.local_publisher?(publisher_or_namespace) do
       {:error,
        "Cannot pull local entries — the local namespace is registered " <>
          "from the filesystem, never pulled. Use `cyfr register` to index " <>
@@ -51,7 +51,7 @@ defmodule Compendium.NamespacePolicy do
   """
   @spec require_local_register(String.t() | nil) :: :ok | {:error, String.t()}
   def require_local_register(publisher) do
-    if ComponentPath.local_publisher?(publisher) do
+    if EntryPath.local_publisher?(publisher) do
       :ok
     else
       {:error, "only local/ namespace can be registered, got: #{publisher}"}
@@ -64,7 +64,7 @@ defmodule Compendium.NamespacePolicy do
   """
   @spec refuse_local_fork_source(String.t() | nil) :: :ok | {:error, String.t()}
   def refuse_local_fork_source(namespace) do
-    if ComponentPath.local_publisher?(namespace) do
+    if EntryPath.local_publisher?(namespace) do
       {:error, "Cannot fork a local entry. Use 'new' to create a fresh entry."}
     else
       :ok
@@ -80,7 +80,7 @@ defmodule Compendium.NamespacePolicy do
   """
   @spec require_local_build(String.t() | nil) :: :ok | {:error, String.t()}
   def require_local_build(namespace) do
-    if ComponentPath.local_publisher?(namespace) do
+    if EntryPath.local_publisher?(namespace) do
       :ok
     else
       {:error,

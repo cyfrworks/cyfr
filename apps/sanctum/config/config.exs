@@ -17,7 +17,7 @@ import_config "../../arca/config/config.exs"
 config :sanctum, :private_address, "http://h-xeypbemm44chehc5.localhost:4000"
 
 # The two ports this domain declares — the component facts a consent rests
-# on (`Sanctum.Consent.Components`) and proxied tool resolution
+# on (`Sanctum.Consent.Entries`) and proxied tool resolution
 # (`Sanctum.Proxy`) — are not configuration: the umbrella's boot installs
 # their implementations (`install!/1`). An uninstalled port refuses every
 # call through it, distinguishably from an absent component. Consent reads

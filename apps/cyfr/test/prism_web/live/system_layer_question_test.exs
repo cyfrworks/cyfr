@@ -1066,7 +1066,7 @@ defmodule PrismWeb.SystemLayerQuestionTest do
         end
 
         :ok =
-          Arca.ComponentStorage.delete_component(
+          Arca.ReagentStorage.delete_entry(
             Context.actor(setup.ctx),
             "tables",
             "1.0.0",
@@ -1256,7 +1256,7 @@ defmodule PrismWeb.SystemLayerQuestionTest do
       shows!(view, Prompt.question_id(once_only))
 
       :ok =
-        Arca.ComponentStorage.delete_component(
+        Arca.ReagentStorage.delete_entry(
           Context.actor(setup.ctx),
           "tables",
           "1.0.0",
@@ -1536,7 +1536,7 @@ defmodule PrismWeb.SystemLayerQuestionTest do
       # The release that declares the action leaves while the first card
       # waits behind: its answer, repeated once proved, is refused there.
       :ok =
-        Arca.ComponentStorage.delete_component(
+        Arca.ReagentStorage.delete_entry(
           Context.actor(setup.ctx),
           "tables",
           "1.0.0",

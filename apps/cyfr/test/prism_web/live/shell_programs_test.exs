@@ -63,7 +63,7 @@ defmodule PrismWeb.ShellProgramsTest do
       "tincture" => %{"entry" => "index.html", "desktop" => %{}}
     }
 
-    Arca.Test.UnitFixtures.tenant_component!(ctx, "t", "local", "markets", "1.0.0",
+    Arca.Test.UnitFixtures.tenant_entry!(ctx, "t", "local", "markets", "1.0.0",
       manifest: manifest,
       files: [{"index.html", "<html><head></head><body>markets</body></html>"}]
     )
@@ -73,7 +73,7 @@ defmodule PrismWeb.ShellProgramsTest do
     now = DateTime.utc_now() |> DateTime.truncate(:microsecond)
 
     {:ok, _} =
-      Arca.ComponentStorage.put_component(Sanctum.Context.actor(ctx), %{
+      Arca.ReagentStorage.put_entry(Sanctum.Context.actor(ctx), %{
         id: "cmp_markets_#{System.unique_integer([:positive])}",
         name: "markets",
         version: "1.0.0",

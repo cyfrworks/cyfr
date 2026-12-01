@@ -71,10 +71,10 @@ import (
 // The build's three scripts, which Locus.Builder reads from the same
 // files: one definition while both builders exist.
 var (
-	// componentScript builds a reagent: $1 its WASM's file name, $2 the
+	// reagentScript builds a reagent: $1 its WASM's file name, $2 the
 	// Cargo seed ("" for none), $3 "--locked" or "".
-	//go:embed scripts/component.sh
-	componentScript string
+	//go:embed scripts/reagent.sh
+	reagentScript string
 	// tinctureScript builds a tincture: $1 the notices script, $2 the
 	// notices file's name. npm ci installs exactly what the lockfile pins,
 	// and refuses a lockfile out of step with package.json; install
@@ -256,7 +256,7 @@ func rustPlan(req builderprotocol.Request, sources map[string][]byte, env map[st
 	}
 	return &Plan{
 		language: req.Language, targetType: req.TargetType, env: env, archive: archive, wasm: wasm,
-		argv:     []string{"/bin/sh", "-c", componentScript, "locus-build", wasm, seed, locked},
+		argv:     []string{"/bin/sh", "-c", reagentScript, "locus-build", wasm, seed, locked},
 		announce: "Compiling " + req.TargetType + " (rust)...",
 	}, nil
 }

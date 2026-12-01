@@ -364,7 +364,7 @@ defmodule Prism.Frames do
   @doc "The versionless reference of a listed card: `t:<publisher>.<name>`."
   @spec ref_of(card()) :: ref()
   def ref_of(%{publisher: publisher, name: name}),
-    do: Prima.ComponentRef.build("t", publisher, name)
+    do: Prima.EntryRef.build("t", publisher, name)
 
   @doc """
   The reference pinned to the version a card, or a frame's `reference`,
@@ -378,7 +378,7 @@ defmodule Prism.Frames do
           optional(atom()) => term()
         }) :: String.t()
   def version_ref(%{publisher: publisher, name: name, version: version}),
-    do: Prima.ComponentRef.build("t", publisher, name, version)
+    do: Prima.EntryRef.build("t", publisher, name, version)
 
   # ============================================================================
   # Pure: the declaration and the layout
@@ -427,8 +427,8 @@ defmodule Prism.Frames do
   """
   @spec resolve(ref(), [card()]) :: card() | nil
   def resolve(ref, cards) when is_binary(ref) and is_list(cards) do
-    case Prima.ComponentRef.parse(ref) do
-      {:ok, %Prima.ComponentRef{kind: "t", namespace: publisher, name: name}} ->
+    case Prima.EntryRef.parse(ref) do
+      {:ok, %Prima.EntryRef{kind: "t", namespace: publisher, name: name}} ->
         Enum.find(cards, &(&1.publisher == publisher and &1.name == name))
 
       _ ->
@@ -1061,7 +1061,7 @@ defmodule Prism.Frames do
   @spec version_digest(Context.t(), card()) ::
           {:ok, String.t()} | {:error, :unregistered | :unavailable}
   def version_digest(%Context{} = ctx, card) do
-    case Compendium.inspect_component(ctx, version_ref(card)) do
+    case Compendium.inspect_entry(ctx, version_ref(card)) do
       {:ok, %{"release_digest" => "sha256:" <> _ = digest}} -> {:ok, digest}
       {:ok, _unreleased} -> {:error, :unregistered}
       {:error, {:not_found, _}} -> {:error, :unregistered}

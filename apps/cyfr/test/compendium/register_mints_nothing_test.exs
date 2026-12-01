@@ -138,7 +138,7 @@ defmodule Compendium.RegisterMintsNothingTest do
     # Bytes are written here through `Arca.put` under the internal-writes
     # scope, which is what a storage grant reduces to at the seam.
     test "bytes written straight onto the overlay tree earn no consent", %{ctx: ctx} do
-      unit = Compendium.ComponentPath.version_dir("r", "local", "self-served", "1.0.0")
+      unit = Compendium.EntryPath.version_dir("r", "local", "self-served", "1.0.0")
 
       manifest =
         Jason.encode!(%{
@@ -148,8 +148,8 @@ defmodule Compendium.RegisterMintsNothingTest do
         })
 
       files = [
-        {[Compendium.ComponentPath.manifest_name()], manifest},
-        {[Compendium.ComponentPath.wasm_name()], @wasm} | wit_folder()
+        {[Compendium.EntryPath.manifest_name()], manifest},
+        {[Compendium.EntryPath.wasm_name()], @wasm} | wit_folder()
       ]
 
       {:ok, _} =

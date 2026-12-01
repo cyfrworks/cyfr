@@ -431,7 +431,7 @@ defmodule Sanctum.ProvisioningRemoteDepsTest do
     {:ok, theirs} = Arca.StorageUnits.current(actor, root, key)
 
     {:ok, successor_row} =
-      Arca.ComponentStorage.get_component(actor, "elsewhere", "1.0.0", "someone", "r")
+      Arca.ReagentStorage.get_entry(actor, "elsewhere", "1.0.0", "someone", "r")
 
     assert successor_row.description == "SUCCESSOR-ROW"
 
@@ -448,7 +448,7 @@ defmodule Sanctum.ProvisioningRemoteDepsTest do
     assert current.current_revision == theirs.current_revision
 
     {:ok, current_row} =
-      Arca.ComponentStorage.get_component(actor, "elsewhere", "1.0.0", "someone", "r")
+      Arca.ReagentStorage.get_entry(actor, "elsewhere", "1.0.0", "someone", "r")
 
     assert current_row.description == "SUCCESSOR-ROW",
            "old fill returned #{inspect(result)}; row now says #{inspect(current_row.description)}"
@@ -588,7 +588,7 @@ defmodule Sanctum.ProvisioningRemoteDepsTest do
     assert {:ok, @wasm} = Arca.get(actor, unit ++ ["reagent.wasm"])
 
     assert {:ok, %{description: "SUCCESSOR-ROW"}} =
-             Arca.ComponentStorage.get_component(actor, "cleanup", "1.0.0", "someone", "r")
+             Arca.ReagentStorage.get_entry(actor, "cleanup", "1.0.0", "someone", "r")
 
     assert {:error, _} = result
   end
@@ -692,7 +692,7 @@ defmodule Sanctum.ProvisioningRemoteDepsTest do
     {:ok, below} = Compendium.Registry.get_latest(ctx, "below", "someone", "r")
 
     :ok =
-      Arca.ComponentStorage.delete_component(
+      Arca.ReagentStorage.delete_entry(
         Sanctum.Context.actor(ctx),
         "below",
         below.version,

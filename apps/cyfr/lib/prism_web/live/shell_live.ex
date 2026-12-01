@@ -606,7 +606,7 @@ defmodule PrismWeb.ShellLive do
           Prima.LoggerContext.restore(logger_metadata)
 
           try do
-            # Through the tool surface, like ComponentsLive's register
+            # Through the tool surface, like CompendiumLive's register
             # button — the scan writes registry rows, and the seam
             # (ToolSeamTest) holds every console mutation to the same
             # gates and audit row an agent's would get.
@@ -651,7 +651,7 @@ defmodule PrismWeb.ShellLive do
 
       tincture ->
         ref =
-          Prima.ComponentRef.build(
+          Prima.EntryRef.build(
             "t",
             tincture.publisher,
             tincture.name,
@@ -1067,8 +1067,8 @@ defmodule PrismWeb.ShellLive do
 
   # The listed tincture `ref` names, versionless or at the version listed.
   defp listed(socket, ref) do
-    case Prima.ComponentRef.parse(ref) do
-      {:ok, %Prima.ComponentRef{kind: "t"} = parsed} ->
+    case Prima.EntryRef.parse(ref) do
+      {:ok, %Prima.EntryRef{kind: "t"} = parsed} ->
         Enum.find(socket.assigns.tinctures, &lists?(&1, parsed))
 
       _ ->
@@ -2286,7 +2286,7 @@ defmodule PrismWeb.ShellLive do
   end
 
   defp runs?(socket, %{reference: reference}, entry) do
-    running = Prima.ComponentRef.build("t", reference.publisher, reference.name)
+    running = Prima.EntryRef.build("t", reference.publisher, reference.name)
 
     if Map.has_key?(socket.assigns.fallbacks, entry.id),
       do: running == Fallback.shipped_canvas(),
@@ -2319,7 +2319,7 @@ defmodule PrismWeb.ShellLive do
         open_shipped(socket, entry)
 
       card = Frames.resolve(entry.tincture, socket.assigns.canvases) ->
-        if card.publisher == Prima.ComponentPath.default_publisher(),
+        if card.publisher == Prima.EntryPath.default_publisher(),
           do: versions(socket, entry, card),
           else: enter_fallback(socket, :not_ready)
 
@@ -2566,9 +2566,9 @@ defmodule PrismWeb.ShellLive do
   defp card_at(_ctx, %{version: version} = card, version), do: {:ok, card}
 
   defp card_at(ctx, card, version) do
-    ref = Prima.ComponentRef.build("t", card.publisher, card.name, version)
+    ref = Prima.EntryRef.build("t", card.publisher, card.name, version)
 
-    with {:ok, %{"manifest" => stored}} <- Compendium.inspect_component(ctx, ref),
+    with {:ok, %{"manifest" => stored}} <- Compendium.inspect_entry(ctx, ref),
          {:ok, manifest} <- Prima.Manifest.decode_strict(stored) do
       {:ok, %{card | version: version, manifest: manifest} |> version_chrome(ctx, version)}
     else
@@ -2608,7 +2608,7 @@ defmodule PrismWeb.ShellLive do
   end
 
   defp shipped_name do
-    {:ok, %Prima.ComponentRef{name: name}} = Prima.ComponentRef.parse(Fallback.shipped_canvas())
+    {:ok, %Prima.EntryRef{name: name}} = Prima.EntryRef.parse(Fallback.shipped_canvas())
     name
   end
 
@@ -2617,7 +2617,7 @@ defmodule PrismWeb.ShellLive do
       Frames.resolve(Fallback.shipped_canvas(), socket.assigns.canvases) ||
         %{
           id: "iframe_" <> name,
-          publisher: Prima.ComponentPath.default_publisher(),
+          publisher: Prima.EntryPath.default_publisher(),
           name: name,
           version: nil,
           manifest: nil,
@@ -2698,7 +2698,7 @@ defmodule PrismWeb.ShellLive do
   end
 
   defp outdated?(ctx, card, held) do
-    card.publisher == Prima.ComponentPath.default_publisher() and
+    card.publisher == Prima.EntryPath.default_publisher() and
       case Compendium.canvas_versions(ctx, card.name) do
         {:ok, %{document: document}} ->
           CanvasValidation.needed?(document, card.version) or document.working != held
@@ -2751,7 +2751,7 @@ defmodule PrismWeb.ShellLive do
   # name and the version the registry lists, so two publishers' desktops
   # of one name are two choices.
   defp desktop_ref(card),
-    do: Prima.ComponentRef.build("t", card.publisher, card.name, card.version)
+    do: Prima.EntryRef.build("t", card.publisher, card.name, card.version)
 
   # The canvas a chosen desktop goes on: the visible one, while the layout
   # is held and places it.
@@ -3242,7 +3242,7 @@ defmodule PrismWeb.ShellLive do
 
   # The card of a tincture the registry lists.
   defp card(ctx, t) do
-    ref = Prima.ComponentRef.build("t", t.publisher, t.name)
+    ref = Prima.EntryRef.build("t", t.publisher, t.name)
 
     card = %{
       id: "iframe_#{t.name}",
@@ -3943,7 +3943,7 @@ defmodule PrismWeb.ShellLive do
                 <p class="flex items-center gap-2 text-sm font-medium text-white">
                   {card.name}
                   <span
-                    :if={card.publisher != Prima.ComponentPath.default_publisher()}
+                    :if={card.publisher != Prima.EntryPath.default_publisher()}
                     class="text-xs font-normal text-gray-400"
                   >
                     by {card.publisher}

@@ -383,7 +383,7 @@ defmodule Opus.Dispatch do
   end
 
   defp name_of(reference) do
-    case Prima.ComponentRef.to_name_ref(reference) do
+    case Prima.EntryRef.to_name_ref(reference) do
       {:ok, name} -> name
       {:error, _reason} -> nil
     end

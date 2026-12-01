@@ -5,7 +5,7 @@ defmodule Compendium.Provider do
   @moduledoc """
   The Compendium MCP tool provider: the `entry`, `aqua` and `registry`
   tools, each with its actions declared by its tool module
-  (`Compendium.Providers.Component`, `Compendium.Providers.Aqua`,
+  (`Compendium.Providers.Entry`, `Compendium.Providers.Aqua`,
   `Compendium.Providers.Registry`, `definition/0`), and the
   `compendium://` resources.
 
@@ -143,16 +143,16 @@ defmodule Compendium.Provider do
   # external plane); what is left is the domain's own tenant and asset
   # semantics, answered under the caller's context.
   defp read_resource(%Context{} = ctx, "compendium://entries/" <> reference),
-    do: read_component_metadata(ctx, reference)
+    do: read_entry_metadata(ctx, reference)
 
   defp read_resource(%Context{} = ctx, "compendium://assets/" <> rest),
-    do: read_component_asset(ctx, rest)
+    do: read_entry_asset(ctx, rest)
 
   defp read_resource(_ctx, uri),
     do: {:error, {:invalid_argument, "Unknown resource URI: #{uri}"}}
 
-  defp read_component_metadata(ctx, reference) do
-    case Compendium.Component.resolve_component(ctx, reference) do
+  defp read_entry_metadata(ctx, reference) do
+    case Compendium.Entry.resolve_entry(ctx, reference) do
       {:ok, component, _ref} ->
         case Jason.encode(component) do
           {:ok, json} -> {:ok, %{content: json, mimeType: Prima.MediaType.json()}}
@@ -164,7 +164,7 @@ defmodule Compendium.Provider do
     end
   end
 
-  defp read_component_asset(ctx, rest) do
+  defp read_entry_asset(ctx, rest) do
     case String.split(rest, "/", parts: 2) do
       [reference, path] when path != "" ->
         # The trailing path is caller-controlled: validate it at this
@@ -172,9 +172,9 @@ defmodule Compendium.Provider do
         # ingress refuses with a type, never a raise) before the resolved
         # ref builds the real segments.
         with {:ok, asset_segments} <- validate_asset_path(path),
-             {:ok, _component, ref} <- Compendium.Component.resolve_component(ctx, reference) do
+             {:ok, _component, ref} <- Compendium.Entry.resolve_entry(ctx, reference) do
           asset_path =
-            Compendium.ComponentPath.version_dir(
+            Compendium.EntryPath.version_dir(
               ref.kind,
               ref.namespace,
               ref.name,
@@ -218,7 +218,7 @@ defmodule Compendium.Provider do
   @impl true
   def tools do
     [
-      Compendium.Providers.Component.definition(),
+      Compendium.Providers.Entry.definition(),
       Compendium.Providers.Aqua.definition(),
       Compendium.Providers.Registry.definition()
     ]
@@ -230,7 +230,7 @@ defmodule Compendium.Provider do
   (`entries.changes`).
   """
   @impl true
-  def streams, do: Compendium.Providers.Component.streams()
+  def streams, do: Compendium.Providers.Entry.streams()
 
   # ============================================================================
   # Tool Handlers — delegated to per-tool modules
@@ -241,7 +241,7 @@ defmodule Compendium.Provider do
     do: ctx |> read_resource(args["uri"]) |> index("Entry index")
 
   def handle("entry", ctx, args),
-    do: ctx |> Compendium.Providers.Component.handle(args) |> index("Entry index")
+    do: ctx |> Compendium.Providers.Entry.handle(args) |> index("Entry index")
 
   def handle("aqua", ctx, args),
     do: ctx |> Compendium.Providers.Aqua.handle(args) |> index("Agent index")

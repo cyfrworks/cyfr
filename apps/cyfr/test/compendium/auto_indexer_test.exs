@@ -41,7 +41,7 @@ defmodule Compendium.AutoIndexerTest do
     {:ok, test_dir: test_dir, ctx: ctx}
   end
 
-  defp create_component(kind, publisher, name, version, opts \\ []) do
+  defp create_entry(kind, publisher, name, version, opts \\ []) do
     athanor = Keyword.get(opts, :athanor, Sanctum.TestContext.athanor_id())
 
     fixture_ctx =
@@ -59,7 +59,7 @@ defmodule Compendium.AutoIndexerTest do
         manifest
       end
 
-    Arca.Test.UnitFixtures.tenant_component!(fixture_ctx, kind, publisher, name, version,
+    Arca.Test.UnitFixtures.tenant_entry!(fixture_ctx, kind, publisher, name, version,
       manifest: manifest,
       wasm: Cyfr.Test.Guests.wasm(:reagent)
     )
@@ -69,8 +69,8 @@ defmodule Compendium.AutoIndexerTest do
     test "answers manifest-bearing local version dirs only — the build plane's roster", %{
       ctx: ctx
     } do
-      create_component("r", "local", "with-manifest", "1.0.0")
-      create_component("r", "acme", "foreign", "1.0.0")
+      create_entry("r", "local", "with-manifest", "1.0.0")
+      create_entry("r", "acme", "foreign", "1.0.0")
 
       # A version dir without a manifest was never buildable — a scaffold
       # always writes one — so it is not on the roster.
@@ -93,8 +93,8 @@ defmodule Compendium.AutoIndexerTest do
 
   describe "scan/1" do
     test "discovers and registers local entries", %{ctx: ctx} do
-      create_component("r", "local", "openai", "0.1.0")
-      create_component("r", "local", "json-tool", "1.0.0")
+      create_entry("r", "local", "openai", "0.1.0")
+      create_entry("r", "local", "json-tool", "1.0.0")
 
       {:ok, result} = AutoIndexer.scan(ctx: ctx)
 
@@ -110,8 +110,8 @@ defmodule Compendium.AutoIndexerTest do
     end
 
     test "ignores non-local publisher directories", %{ctx: ctx} do
-      create_component("r", "stripe", "payment", "1.0.0")
-      create_component("r", "cyfr", "internal", "1.0.0")
+      create_entry("r", "stripe", "payment", "1.0.0")
+      create_entry("r", "cyfr", "internal", "1.0.0")
 
       {:ok, result} = AutoIndexer.scan(ctx: ctx)
 
@@ -122,7 +122,7 @@ defmodule Compendium.AutoIndexerTest do
     end
 
     test "skips unchanged entries on rescan", %{ctx: ctx} do
-      create_component("r", "local", "stable-tool", "1.0.0")
+      create_entry("r", "local", "stable-tool", "1.0.0")
 
       {:ok, result1} = AutoIndexer.scan(ctx: ctx)
       assert result1.registered == 1
@@ -133,7 +133,7 @@ defmodule Compendium.AutoIndexerTest do
     end
 
     test "prunes stale entries", %{ctx: ctx} do
-      dir = create_component("r", "local", "temp-tool", "0.1.0")
+      dir = create_entry("r", "local", "temp-tool", "0.1.0")
 
       {:ok, result1} = AutoIndexer.scan(ctx: ctx)
       assert result1.registered == 1
@@ -164,7 +164,7 @@ defmodule Compendium.AutoIndexerTest do
     end
 
     test "includes scanned_dirs in result", %{ctx: ctx} do
-      create_component("r", "local", "test-tool", "0.1.0")
+      create_entry("r", "local", "test-tool", "0.1.0")
 
       {:ok, result} = AutoIndexer.scan(ctx: ctx)
 
@@ -174,9 +174,9 @@ defmodule Compendium.AutoIndexerTest do
     end
 
     test "scans several entries, each named with its kind", %{ctx: ctx} do
-      create_component("r", "local", "api-tool", "0.1.0")
-      create_component("r", "local", "data-tool", "0.1.0")
-      create_component("r", "local", "workflow", "0.1.0")
+      create_entry("r", "local", "api-tool", "0.1.0")
+      create_entry("r", "local", "data-tool", "0.1.0")
+      create_entry("r", "local", "workflow", "0.1.0")
 
       {:ok, result} = AutoIndexer.scan(ctx: ctx)
 
@@ -192,7 +192,7 @@ defmodule Compendium.AutoIndexerTest do
 
     test "discovers the entries of the context's own athanor", %{ctx: ctx} do
       ctx_other = %{ctx | athanor_id: "ath_other"}
-      create_component("r", "local", "other-tool", "0.1.0", athanor: "ath_other")
+      create_entry("r", "local", "other-tool", "0.1.0", athanor: "ath_other")
 
       {:ok, result} = AutoIndexer.scan(ctx: ctx_other)
 
@@ -201,7 +201,7 @@ defmodule Compendium.AutoIndexerTest do
     end
 
     test "never sees another athanor's tree", %{ctx: ctx} do
-      create_component("r", "local", "other-only", "0.1.0", athanor: "ath_other")
+      create_entry("r", "local", "other-only", "0.1.0", athanor: "ath_other")
 
       {:ok, result} = AutoIndexer.scan(ctx: ctx)
       assert result.registered == 0
@@ -218,7 +218,7 @@ defmodule Compendium.AutoIndexerTest do
       Application.put_env(:arca, :seed_path, seed_dir)
       on_exit(fn -> Application.put_env(:arca, :seed_path, prev_seed) end)
 
-      Arca.Test.UnitFixtures.seed_component!("r", "local", "bundled", "0.1.0",
+      Arca.Test.UnitFixtures.seed_entry!("r", "local", "bundled", "0.1.0",
         manifest: %{"version" => "0.1.0", "description" => "Bundled"},
         wasm: Cyfr.Test.Guests.wasm(:reagent)
       )
@@ -232,7 +232,7 @@ defmodule Compendium.AutoIndexerTest do
       assert result.registered == 1
 
       assert {:ok, %{name: "bundled"}} =
-               Arca.ComponentStorage.get_component(
+               Arca.ReagentStorage.get_entry(
                  Sanctum.Context.actor(ctx),
                  "bundled",
                  "0.1.0",
@@ -251,7 +251,7 @@ defmodule Compendium.AutoIndexerTest do
       assert rescan.pruned == 0
 
       assert {:ok, %{name: "bundled"}} =
-               Arca.ComponentStorage.get_component(
+               Arca.ReagentStorage.get_entry(
                  Sanctum.Context.actor(ctx),
                  "bundled",
                  "0.1.0",
@@ -263,11 +263,11 @@ defmodule Compendium.AutoIndexerTest do
 
   describe "dep-broken re-scan" do
     test "a re-scan of a manifest gone dep-broken keeps the existing row", %{ctx: ctx} do
-      dir = create_component("r", "local", "dep-regress", "1.0.0")
+      dir = create_entry("r", "local", "dep-regress", "1.0.0")
       {:ok, %{registered: 1}} = AutoIndexer.scan(ctx: ctx)
 
       {:ok, row} =
-        Arca.ComponentStorage.get_component(
+        Arca.ReagentStorage.get_entry(
           Sanctum.Context.actor(ctx),
           "dep-regress",
           "1.0.0",
@@ -291,7 +291,7 @@ defmodule Compendium.AutoIndexerTest do
       {:ok, %{errors: 1}} = AutoIndexer.scan(ctx: ctx)
 
       assert {:ok, kept} =
-               Arca.ComponentStorage.get_component(
+               Arca.ReagentStorage.get_entry(
                  Sanctum.Context.actor(ctx),
                  "dep-regress",
                  "1.0.0",
@@ -305,7 +305,7 @@ defmodule Compendium.AutoIndexerTest do
 
   describe "discovery outage" do
     test "a listing outage registers nothing and prunes nothing", %{ctx: ctx} do
-      create_component("r", "local", "outage-survivor", "1.0.0")
+      create_entry("r", "local", "outage-survivor", "1.0.0")
       assert {:ok, %{registered: 1}} = AutoIndexer.scan(ctx: ctx)
 
       prev = Application.get_env(:arca, :storage_adapter)
@@ -330,7 +330,7 @@ defmodule Compendium.AutoIndexerTest do
         else: Application.delete_env(:arca, :storage_adapter)
 
       assert {:ok, %{name: "outage-survivor"}} =
-               Arca.ComponentStorage.get_component(
+               Arca.ReagentStorage.get_entry(
                  Sanctum.Context.actor(ctx),
                  "outage-survivor",
                  "1.0.0",

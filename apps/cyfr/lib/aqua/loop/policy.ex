@@ -194,7 +194,7 @@ defmodule Aqua.Loop.Policy do
   defp concurrent?(%{call: {:ok, %Call{} = call}}), do: overlap(call) == :concurrent
   defp concurrent?(_item), do: false
 
-  defp entry_ref?(reference), do: match?({:ok, _}, Prima.ComponentRef.parse(reference))
+  defp entry_ref?(reference), do: match?({:ok, _}, Prima.EntryRef.parse(reference))
 
   # The account a launch names, resolved as its decision binds it; nil
   # for one naming none.

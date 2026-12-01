@@ -696,8 +696,8 @@ defmodule Cyfr.Test.TwoServices do
   # The provider `ref`'s credential need is for: the qualifier of its
   # type, read from the component's manifest as a consent reads it.
   defp need_provider!(ctx, ref) do
-    {:ok, cref} = Prima.ComponentRef.parse(ref)
-    {:ok, row} = Sanctum.Consent.Components.get_latest(ctx, cref.name, cref.namespace, cref.kind)
+    {:ok, cref} = Prima.EntryRef.parse(ref)
+    {:ok, row} = Sanctum.Consent.Entries.get_latest(ctx, cref.name, cref.namespace, cref.kind)
     {:ok, manifest} = Prima.Manifest.decode_strict(Map.get(row, :manifest))
 
     %{qualifier: qualifier} =
@@ -799,7 +799,7 @@ defmodule Cyfr.Test.TwoServices do
       Arca.Execution.admit(
         %{
           id: root_id,
-          reference: "#{AuthorityFixtures.formula_ref()}:1.0.0",
+          reference: "#{AuthorityFixtures.caller_ref()}:1.0.0",
           function: @root_function,
           user_id: ctx.user_id,
           athanor_id: ctx.athanor_id,

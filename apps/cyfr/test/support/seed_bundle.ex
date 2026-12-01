@@ -12,7 +12,7 @@ defmodule Cyfr.Test.SeedBundle do
 
   A shipped entry lives at `seed/entries/local/{kind}/{name}/{version}`,
   its kind the reference's letter (`r` a reagent, `t` a tincture), as
-  `Compendium.ComponentPath` lays an installed one.
+  `Compendium.EntryPath` lays an installed one.
   """
 
   @repo_seed Path.expand("../../../../seed", __DIR__)

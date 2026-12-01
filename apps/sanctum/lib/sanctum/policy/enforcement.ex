@@ -61,7 +61,7 @@ defmodule Sanctum.Policy.Enforcement do
     * `:ctx` — `Sanctum.Context.t()`. Source of `user_id`, `athanor_id`,
       `request_id`, `execution_id`.
     * `:entry_ref` — the reference of the entry being evaluated, whose
-      letter is its kind (`Prima.ComponentRef`).
+      letter is its kind (`Prima.EntryRef`).
     * `:event_type` — typed rule name (atom, see module doc).
     * `:decision` — `:allowed` or `:denied`.
 

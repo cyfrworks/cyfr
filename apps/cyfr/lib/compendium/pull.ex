@@ -83,11 +83,11 @@ defmodule Compendium.Pull do
           {:ok, %{status: String.t(), entry_ref: String.t()}} | {:error, term()}
   def pull_shipped(%Context{} = ctx, reference, opts \\ [])
       when is_binary(reference) and is_list(opts) do
-    with {:ok, %Prima.ComponentRef{} = cref} <- Prima.ComponentRef.parse(reference),
+    with {:ok, %Prima.EntryRef{} = cref} <- Prima.EntryRef.parse(reference),
          :ok <- local_ref(cref),
          {:ok, version} <- shipped_version(cref),
          unit =
-           Compendium.ComponentPath.version_dir(cref.kind, cref.namespace, cref.name, version),
+           Compendium.EntryPath.version_dir(cref.kind, cref.namespace, cref.name, version),
          :ok <-
            Arca.Overlay.pull_shipped(
              Sanctum.Context.actor(ctx),
@@ -95,18 +95,18 @@ defmodule Compendium.Pull do
              Keyword.take(opts, [:claim])
            ),
          {:ok, _} <- Compendium.Registry.register_from_arca(ctx, unit) do
-      pulled = %Prima.ComponentRef{cref | version: version}
-      {:ok, %{status: "pulled", entry_ref: Prima.ComponentRef.to_string(pulled)}}
+      pulled = %Prima.EntryRef{cref | version: version}
+      {:ok, %{status: "pulled", entry_ref: Prima.EntryRef.to_string(pulled)}}
     end
   end
 
-  defp local_ref(%Prima.ComponentRef{namespace: namespace}) do
-    if Compendium.ComponentPath.local_publisher?(namespace), do: :ok, else: {:error, :not_local}
+  defp local_ref(%Prima.EntryRef{namespace: namespace}) do
+    if Compendium.EntryPath.local_publisher?(namespace), do: :ok, else: {:error, :not_local}
   end
 
   # The version the seed ships for the ref: the named one when it does,
   # else the newest.
-  defp shipped_version(%Prima.ComponentRef{} = cref) do
+  defp shipped_version(%Prima.EntryRef{} = cref) do
     with {:ok, versions} <- Compendium.Provenance.shipped_versions(cref.kind, cref.name) do
       cond do
         is_nil(cref.version) and versions != [] -> {:ok, hd(versions)}
@@ -152,8 +152,8 @@ defmodule Compendium.Pull do
   @spec oci_reference_for(Context.t(), String.t()) ::
           {:ok, String.t()} | {:error, term()}
   def oci_reference_for(%Context{} = ctx, reference) when is_binary(reference) do
-    case Prima.ComponentRef.parse(reference) do
-      {:ok, %Prima.ComponentRef{namespace: ns} = cref} ->
+    case Prima.EntryRef.parse(reference) do
+      {:ok, %Prima.EntryRef{namespace: ns} = cref} ->
         case Compendium.NamespacePolicy.refuse_remote_ingress(ns) do
           :ok -> to_oci_ref(ctx, cref)
           {:error, _message} = refused -> refused
@@ -206,7 +206,7 @@ defmodule Compendium.Pull do
   end
 
   defp present?(ctx, ref) do
-    case Prima.ComponentRef.parse(ref) do
+    case Prima.EntryRef.parse(ref) do
       {:ok, cref} ->
         dep = %{
           dep_name: cref.name,
@@ -225,7 +225,7 @@ defmodule Compendium.Pull do
   defp pull(ctx, ref, claim) do
     with {:ok, oci_ref} <- oci_reference_for(ctx, ref),
          {:ok, %{entry_ref: pulled_ref}} <- Client.pull(ctx, oci_ref, claim),
-         {:ok, component, _} <- Compendium.Component.resolve_component(ctx, pulled_ref) do
+         {:ok, component, _} <- Compendium.Entry.resolve_entry(ctx, pulled_ref) do
       {:ok, component}
     end
   end
@@ -233,16 +233,16 @@ defmodule Compendium.Pull do
   defp component_id(%{id: id}) when is_binary(id), do: id
   defp component_id(component), do: to_string(component[:name] || "entry")
 
-  defp to_oci_ref(ctx, %Prima.ComponentRef{version: nil} = cref) do
+  defp to_oci_ref(ctx, %Prima.EntryRef{version: nil} = cref) do
     with {:ok, version} <- latest_release(ctx, cref) do
       to_oci_ref(ctx, %{cref | version: version})
     end
   end
 
-  defp to_oci_ref(_ctx, %Prima.ComponentRef{} = cref) do
+  defp to_oci_ref(_ctx, %Prima.EntryRef{} = cref) do
     registry = Compendium.RegistryHost.canonical_host()
 
-    with {:ok, oci_ref} <- Reference.from_component_ref(cref, registry) do
+    with {:ok, oci_ref} <- Reference.from_entry_ref(cref, registry) do
       {:ok, Reference.to_string(oci_ref)}
     end
   end
@@ -251,13 +251,13 @@ defmodule Compendium.Pull do
   # release it holds eligible, never a yanked one, whose tag the OCI
   # store keeps for pinned pulls. No answer pulls nothing: a guess from
   # the tag list could take a yanked release.
-  defp latest_release(ctx, %Prima.ComponentRef{} = cref) do
+  defp latest_release(ctx, %Prima.EntryRef{} = cref) do
     answer =
-      Compendium.Registry.Client.get_latest_component(ctx, cref.kind, cref.namespace, cref.name)
+      Compendium.Registry.Client.get_latest_entry(ctx, cref.kind, cref.namespace, cref.name)
 
     case answer do
       {:ok, %{"version" => version} = component} ->
-        case Prima.ComponentRef.validate_version(version) do
+        case Prima.EntryRef.validate_version(version) do
           :ok -> {:ok, version}
           {:error, _} -> unreadable(component)
         end
@@ -266,7 +266,7 @@ defmodule Compendium.Pull do
         unreadable(component)
 
       {:error, %Compendium.OCI.Errors{reason: :not_found}} ->
-        {:error, {:not_found, "Release", Prima.ComponentRef.to_string(cref)}}
+        {:error, {:not_found, "Release", Prima.EntryRef.to_string(cref)}}
 
       {:error, %Compendium.OCI.Errors{} = err} ->
         {:error, Compendium.Providers.Shared.refusal(err)}
@@ -282,7 +282,7 @@ defmodule Compendium.Pull do
   defp unreadable(component) do
     {:error,
      Compendium.Providers.Shared.refusal(
-       Compendium.OCI.Errors.parse_error("get_latest_component", component)
+       Compendium.OCI.Errors.parse_error("get_latest_entry", component)
      )}
   end
 end

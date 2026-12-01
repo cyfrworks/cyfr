@@ -124,7 +124,7 @@ defmodule Aqua.PageCalls do
        when is_binary(reference) do
     ctx = context(call.athanor_id)
 
-    with {:ok, %{"manifest" => manifest}} <- Compendium.inspect_component(ctx, reference),
+    with {:ok, %{"manifest" => manifest}} <- Compendium.inspect_entry(ctx, reference),
          manifest = manifest(manifest),
          {:ok, declaration} <- Compendium.tincture_declaration(manifest) do
       declares(kind, request, manifest, declaration)

@@ -103,8 +103,8 @@ defmodule Prism.Fallback do
 
   # A canvas is a local tincture, named by its component name.
   defp name(%__MODULE__{tincture: tincture}) do
-    case Prima.ComponentRef.parse(tincture) do
-      {:ok, %Prima.ComponentRef{kind: "t", namespace: "local", name: name}} -> name
+    case Prima.EntryRef.parse(tincture) do
+      {:ok, %Prima.EntryRef{kind: "t", namespace: "local", name: name}} -> name
       _other -> nil
     end
   end

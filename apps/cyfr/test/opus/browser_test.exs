@@ -1376,7 +1376,7 @@ defmodule Opus.BrowserTest do
 
     test "another publisher's tincture is refused as source refuses it, and nothing is put",
          %{ctx: ctx, lineage: lineage} do
-      path = Enum.join(Compendium.ComponentPath.version_dir("t", "acme", "viewer", "1.0.0"), "/")
+      path = Enum.join(Compendium.EntryPath.version_dir("t", "acme", "viewer", "1.0.0"), "/")
 
       {:error, source_refusal} =
         Compendium.Providers.Source.handle("source", guest(ctx), %{
@@ -3101,7 +3101,7 @@ defmodule Opus.BrowserTest do
     }
 
     unit =
-      Arca.Test.UnitFixtures.tenant_component!(ctx, "t", "local", name, "1.0.0",
+      Arca.Test.UnitFixtures.tenant_entry!(ctx, "t", "local", name, "1.0.0",
         manifest: manifest,
         files: files
       )

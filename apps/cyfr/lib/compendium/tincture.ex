@@ -42,7 +42,7 @@ defmodule Compendium.Tincture do
   # head tag to follow.
   @plain_head "<!doctype html><head></head>"
 
-  @reserved_files [Compendium.ComponentPath.manifest_name()]
+  @reserved_files [Compendium.EntryPath.manifest_name()]
 
   # What a version carries beside the files it serves: the registry's
   # readme and source tree (`Compendium.OCI.Client` lays them into the
@@ -416,7 +416,7 @@ defmodule Compendium.Tincture do
   def files(%Context{} = ctx, reference, %{files: _, bytes: _} = bound)
       when is_binary(reference) do
     with {:ok, ref} <- version_ref(reference),
-         unit = Prima.ComponentPath.version_dir("t", ref.namespace, ref.name, ref.version),
+         unit = Prima.EntryPath.version_dir("t", ref.namespace, ref.name, ref.version),
          {:ok, _segments, _parts} <- Compendium.Providers.Source.admit(Enum.join(unit, "/")),
          {:ok, manifest} <- manifest(ctx, reference),
          :ok <- holds_pages(manifest, reference),
@@ -429,9 +429,9 @@ defmodule Compendium.Tincture do
   end
 
   defp version_ref(reference) do
-    with {:ok, %Prima.ComponentRef{kind: "t", version: version} = ref}
-         when is_binary(version) <- Prima.ComponentRef.parse(reference),
-         :ok <- Prima.ComponentRef.validate_version(version) do
+    with {:ok, %Prima.EntryRef{kind: "t", version: version} = ref}
+         when is_binary(version) <- Prima.EntryRef.parse(reference),
+         :ok <- Prima.EntryRef.validate_version(version) do
       {:ok, ref}
     else
       _other ->
@@ -443,7 +443,7 @@ defmodule Compendium.Tincture do
   # The version's manifest as its row holds it, the one the endpoint
   # serves by. A store that cannot say is unavailable, never not found.
   defp manifest(ctx, reference) do
-    case Compendium.inspect_component(ctx, reference) do
+    case Compendium.inspect_entry(ctx, reference) do
       {:ok, %{"manifest" => manifest}} when is_map(manifest) -> {:ok, manifest}
       {:ok, _no_manifest} -> {:error, {:not_found, {:component, reference}}}
       {:error, {:not_found, _what} = reason} -> {:error, reason}

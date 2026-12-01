@@ -544,7 +544,7 @@ defmodule Opus.Host do
 
   @doc """
   The needs the running node's manifest declares, read through
-  `Opus.Admission.inspect_component/2` at the attempt's pinned reference
+  `Opus.Admission.inspect_entry/2` at the attempt's pinned reference
   and held to the node's trusted digest: at a root the digest its
   consent's activation graph pins for it, at a child its reagent's
   release digest, which the child's transition was stepped with. `:error`
@@ -555,7 +555,7 @@ defmodule Opus.Host do
           {:ok, [map()]} | :error
   def node_needs(caller, chain) do
     with {:ok, _ref, component} <-
-           Opus.Admission.inspect_component(chain.ctx, chain.component_ref),
+           Opus.Admission.inspect_entry(chain.ctx, chain.entry_ref),
          digest when is_binary(digest) and digest != "" <-
            trusted_digest(caller, chain, component),
          true <- component["release_digest"] == digest,

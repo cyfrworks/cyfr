@@ -22,7 +22,7 @@ defmodule Prima.Wasm do
      top-level exports and imports
   5. Content digest - Compute SHA-256 hash for deduplication
   6. Features - The component is valid WebAssembly that uses none of the
-     features the runtime refuses (`Prima.ComponentFeatures`), checked
+     features the runtime refuses (`Prima.ReagentFeatures`), checked
      last
 
   A reagent's exports are its own interfaces, whatever they are named:
@@ -74,7 +74,7 @@ defmodule Prima.Wasm do
     with :ok <- check_size(bytes),
          :ok <- check_magic(bytes),
          :ok <- check_preamble(bytes),
-         :ok <- Prima.ComponentFeatures.check(bytes) do
+         :ok <- Prima.ReagentFeatures.check(bytes) do
       {exports, imports, complete?} = extract_names(bytes)
 
       {:ok,

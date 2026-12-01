@@ -513,7 +513,7 @@ defmodule Opus.ProviderTest do
          %{ctx: ctx, ref: ref} do
       {1, _} =
         Arca.Repo.update_all(
-          from(c in Arca.Schemas.Component,
+          from(c in Arca.Schemas.Entry,
             where: c.athanor_id == ^ctx.athanor_id and c.name == "test-math"
           ),
           set: [release_digest: "sha256:" <> String.duplicate("0", 64)]
@@ -603,12 +603,12 @@ defmodule Opus.ProviderTest do
       # The component's registry row was read within its cache's minutes,
       # as by an earlier run; the cached row answers no run the index has
       # not caught up with.
-      assert {:ok, _ref, _entry} = Opus.Admission.inspect_component(ctx, ref)
+      assert {:ok, _ref, _entry} = Opus.Admission.inspect_entry(ctx, ref)
 
       {:ok, _pending} =
         Arca.StorageProjectionChanges.begin_edit(
           Context.actor(ctx),
-          hd(Prima.ComponentPath.base_prefix()),
+          hd(Prima.EntryPath.base_prefix()),
           "local/r/test-math/0.1.0"
         )
 
@@ -628,7 +628,7 @@ defmodule Opus.ProviderTest do
     test "a graph of reagents the store cannot give right now is unavailable, never a setup " <>
            "to make",
          %{ctx: ctx, ref: ref} do
-      assert {:ok, _ref, _entry} = Opus.Admission.inspect_component(ctx, ref)
+      assert {:ok, _ref, _entry} = Opus.Admission.inspect_entry(ctx, ref)
       away_at_graph!("r:local.test-math")
 
       call = fn ->
@@ -657,7 +657,7 @@ defmodule Opus.ProviderTest do
          %{ctx: ctx, ref: ref} do
       damage = fn ->
         Arca.Repo.update_all(
-          from(c in Arca.Schemas.Component,
+          from(c in Arca.Schemas.Entry,
             where: c.athanor_id == ^ctx.athanor_id and c.name == "test-math"
           ),
           set: [release_digest: <<"sha256:", 0xFF, 0xFE>>]
@@ -1036,10 +1036,10 @@ defmodule Opus.ProviderTest do
   # verified component graph and the live shape), before admission answers
   # it.
   defp own_load(ctx, ref, selector \\ :default) do
-    {:ok, name_ref} = Prima.ComponentRef.to_name_ref(ref)
+    {:ok, name_ref} = Prima.EntryRef.to_name_ref(ref)
     {:ok, candidates} = Sanctum.Consent.profiles(ctx, name_ref)
     {:ok, profile} = Prima.Authority.RootSelect.select(candidates, selector)
-    {:ok, component, _ref} = Compendium.Component.resolve_component(ctx, ref)
+    {:ok, component, _ref} = Compendium.Entry.resolve_entry(ctx, ref)
 
     shape =
       case Sanctum.Consent.ShapeDerivation.live_digest(ctx, profile.source_ref) do
@@ -1418,7 +1418,7 @@ defmodule Opus.ProviderTest do
             {:ok, _pending} =
               Arca.StorageProjectionChanges.begin_edit(
                 Context.actor(ctx),
-                hd(Prima.ComponentPath.base_prefix()),
+                hd(Prima.EntryPath.base_prefix()),
                 unit_key
               )
           end

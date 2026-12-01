@@ -12,8 +12,8 @@ defmodule Sanctum.WebhookTest do
 
     # Webhook create/update validates that target_ref names a registered
     # reagent; register the refs these tests point at.
-    Sanctum.Test.ComponentHelpers.register_test_component("handler", "1.0.0", "r", %{})
-    Sanctum.Test.ComponentHelpers.register_test_component("h", "1.0.0", "r", %{})
+    Sanctum.Test.EntryHelpers.register_test_entry("handler", "1.0.0", "r", %{})
+    Sanctum.Test.EntryHelpers.register_test_entry("h", "1.0.0", "r", %{})
 
     # A webhook binds a consented profile at create; these tests focus on
     # other behaviour, so seed one owner profile per target.

@@ -19,7 +19,7 @@ defmodule Compendium.Cascade do
 
   require Logger
 
-  alias Compendium.ComponentPath
+  alias Compendium.EntryPath
   alias Cyfr.Bus.Schedules
   alias Sanctum.Context
 
@@ -30,15 +30,15 @@ defmodule Compendium.Cascade do
   """
   @spec name_removed(Context.t(), map()) :: :ok
   def name_removed(%Context{} = ctx, comp) do
-    publisher = ComponentPath.normalize_publisher(Map.get(comp, :publisher))
+    publisher = EntryPath.normalize_publisher(Map.get(comp, :publisher))
 
-    unless Arca.ComponentStorage.has_remaining_versions?(
+    unless Arca.ReagentStorage.has_remaining_versions?(
              Sanctum.Context.actor(ctx),
              comp.name,
              publisher,
              comp.kind
            ) do
-      name_ref = Prima.ComponentRef.build(comp.kind, publisher, comp.name)
+      name_ref = Prima.EntryRef.build(comp.kind, publisher, comp.name)
 
       revoke_profiles(ctx, name_ref)
       disable_registrations(ctx, name_ref)
@@ -70,7 +70,7 @@ defmodule Compendium.Cascade do
   end
 
   defp disable_webhooks(ctx, name_ref) do
-    case Sanctum.Webhook.disable_for_component(ctx, name_ref) do
+    case Sanctum.Webhook.disable_for_entry(ctx, name_ref) do
       {:ok, _disabled} ->
         :ok
 
@@ -163,7 +163,7 @@ defmodule Compendium.Cascade do
   defp targets?(nil, _name_ref), do: false
 
   defp targets?(target_ref, name_ref) when is_binary(target_ref) do
-    case Prima.ComponentRef.to_name_ref(target_ref) do
+    case Prima.EntryRef.to_name_ref(target_ref) do
       {:ok, ^name_ref} -> true
       _ -> false
     end

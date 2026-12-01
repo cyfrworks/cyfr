@@ -43,7 +43,7 @@ defmodule Sanctum do
       ClientIp,
       Consent,
       Consent.Accounts,
-      Consent.Components,
+      Consent.Entries,
       Consent.Loader,
       Consent.Proof,
       Consent.RegistrationBinding,

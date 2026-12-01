@@ -405,7 +405,7 @@ defmodule Cyfr.AdmissionEntriesSeamTest do
 
   defp hook!(ctx, opts) do
     comp = unique("seam-target")
-    Sanctum.Test.ComponentHelpers.register_test_component(comp, "1.0.0", "r", %{}, ctx)
+    Sanctum.Test.EntryHelpers.register_test_entry(comp, "1.0.0", "r", %{}, ctx)
     profile = Sanctum.Test.ConsentFixtures.bindable_profile(ctx, "r:local.#{comp}")
 
     {:ok, hook} =

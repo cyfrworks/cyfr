@@ -8,7 +8,7 @@ defmodule Compendium.Providers.SourceTest do
   source — never its version directory whole, its manifest, or what a
   build writes (a reagent's `reagent.wasm` and `wit/`, a tincture's
   `dist/`), at any spelling of their paths — and nothing the layout's one
-  grammar (`Compendium.ComponentPath.parse/1`) does not read as a local
+  grammar (`Compendium.EntryPath.parse/1`) does not read as a local
   entry version. What that grammar refuses, every door refuses and the
   launch rule counts as no entry; a pulled entry is fork-to-modify at
   every door.
@@ -537,7 +537,7 @@ defmodule Compendium.Providers.SourceTest do
         {"src/lib.rs", "fn theirs() {}"}
       ])
 
-      fork = Prima.ComponentNamespace.message(:not_local_namespace, "acme")
+      fork = Prima.EntryNamespace.message(:not_local_namespace, "acme")
 
       for action <- @mutations do
         assert {:error, {:invalid_argument, msg}} =

@@ -86,7 +86,7 @@ defmodule Cyfr.Test.ScriptedWorkerTest do
       Arca.Execution.admit(
         %{
           id: root_id,
-          reference: "#{AuthorityFixtures.formula_ref()}:1.0.0",
+          reference: "#{AuthorityFixtures.caller_ref()}:1.0.0",
           user_id: ctx.user_id,
           athanor_id: ctx.athanor_id,
           function: "api#run",

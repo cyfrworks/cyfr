@@ -28,7 +28,7 @@ defmodule Sanctum.Provisioning do
   bootstrap** the fill mints, the **readiness and failure writes** on the
   row, and the **tenancy writes** that mint a person their own athanor. It
   asks for the fill through the entry-facts port
-  (`Sanctum.Consent.Components.fill/3`), which the Compendium
+  (`Sanctum.Consent.Entries.fill/3`), which the Compendium
   implements; nothing here names it. The port is asked with no transaction
   open, because the fill calls back down into this module for the claim
   and the consents.
@@ -351,7 +351,7 @@ defmodule Sanctum.Provisioning do
   attempt it asked for: an attempt another caller holds is
   `{:error, :provisioning_busy}` at once, one that failed says where and
   why, and the outcome is on the row either way. A boot that installed no
-  filler raises (`Sanctum.Consent.Components.NotInstalledError`).
+  filler raises (`Sanctum.Consent.Entries.NotInstalledError`).
   """
   @spec provision(Sanctum.Tenancy.Athanors.athanor(), Context.t() | nil) ::
           {:ok, Sanctum.Tenancy.Athanors.athanor()} | {:error, term()}
@@ -360,7 +360,7 @@ defmodule Sanctum.Provisioning do
   # The port's fill answers :ok only for a hook's entry kinds, which start
   # in the background; the explicit verb answers where the athanor stands.
   def provision(athanor, acting_ctx) do
-    case Sanctum.Consent.Components.fill(athanor, acting_ctx, "provision") do
+    case Sanctum.Consent.Entries.fill(athanor, acting_ctx, "provision") do
       {:ok, _athanor} = filled -> filled
       {:error, _reason} = refused -> refused
     end
@@ -371,7 +371,7 @@ defmodule Sanctum.Provisioning do
   # A hook's fill: the Compendium answers `:ok` without waiting on a
   # registry; a sign-in's local half has run by then (`after_sign_in/1`).
   defp request_fill(athanor, acting_ctx, entry_kind) do
-    :ok = Sanctum.Consent.Components.fill(athanor, acting_ctx, entry_kind)
+    :ok = Sanctum.Consent.Entries.fill(athanor, acting_ctx, entry_kind)
   end
 
   # ---- the claim -------------------------------------------------------------
@@ -856,16 +856,16 @@ defmodule Sanctum.Provisioning do
   source's business.
   """
   @spec bootstrap_consents_for(Context.t(), claim(), String.t()) :: :ok | {:error, term()}
-  def bootstrap_consents_for(%Context{} = ctx, claim, component_ref) do
+  def bootstrap_consents_for(%Context{} = ctx, claim, entry_ref) do
     case bootstrap_consents(ctx, claim) do
       {:ok, _bootstrap} ->
         :ok
 
       {:unminted, unminted} ->
         if Enum.any?(unminted, fn {skipped_ref, _reason} ->
-             same_component?(skipped_ref, component_ref)
+             same_component?(skipped_ref, entry_ref)
            end),
-           do: {:error, {:consent_not_minted, component_ref}},
+           do: {:error, {:consent_not_minted, entry_ref}},
            else: :ok
 
       {:error, _} = error ->
@@ -884,8 +884,8 @@ defmodule Sanctum.Provisioning do
   end
 
   defp same_component?(a, b) do
-    with {:ok, a_name} <- Prima.ComponentRef.to_name_ref(a),
-         {:ok, b_name} <- Prima.ComponentRef.to_name_ref(b) do
+    with {:ok, a_name} <- Prima.EntryRef.to_name_ref(a),
+         {:ok, b_name} <- Prima.EntryRef.to_name_ref(b) do
       a_name == b_name
     else
       _ -> a == b

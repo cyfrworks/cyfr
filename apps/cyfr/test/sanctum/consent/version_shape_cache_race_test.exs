@@ -8,11 +8,11 @@ defmodule Sanctum.Consent.VersionShapeCacheRaceTest do
   """
 
   use ExUnit.Case, async: false
-  alias Sanctum.Consent.{Components, ShapeDerivation, ShapeDigest}
+  alias Sanctum.Consent.{Entries, ShapeDerivation, ShapeDigest}
 
   defmodule ParkedFacts do
-    @behaviour Sanctum.Consent.Components
-    for {name, arity} <- Sanctum.Consent.Components.behaviour_info(:callbacks),
+    @behaviour Sanctum.Consent.Entries
+    for {name, arity} <- Sanctum.Consent.Entries.behaviour_info(:callbacks),
         name != :resolve do
       args = Macro.generate_arguments(arity, __MODULE__)
 
@@ -44,10 +44,10 @@ defmodule Sanctum.Consent.VersionShapeCacheRaceTest do
       Path.join(System.tmp_dir!(), "version_shape_race_#{System.unique_integer([:positive])}")
 
     previous = Application.fetch_env(:arca, :base_path)
-    implementation = Components.impl!()
+    implementation = Entries.impl!()
 
     on_exit(fn ->
-      Components.install!(implementation)
+      Entries.install!(implementation)
 
       case previous do
         {:ok, value} -> Application.put_env(:arca, :base_path, value)
@@ -78,7 +78,7 @@ defmodule Sanctum.Consent.VersionShapeCacheRaceTest do
     {:ok, before_input} = ShapeDerivation.shape_input(ctx, source, "1.0.0")
     {:ok, before_digest} = ShapeDigest.compute(before_input)
     Compendium.Registry.invalidate_executor_caches(ctx)
-    Components.install!(ParkedFacts)
+    Entries.install!(ParkedFacts)
     parent = self()
 
     reader =

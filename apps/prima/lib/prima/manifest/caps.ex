@@ -132,7 +132,7 @@ defmodule Prima.Manifest.Caps do
   @doc """
   Whether a storage grant's path is spelled as the storage door reaches
   it: `"*"` (the grant grammar's wildcard), or a path
-  `Prima.ComponentPath.door_path/1` answers unchanged. The one reading the
+  `Prima.EntryPath.door_path/1` answers unchanged. The one reading the
   manifest grammar, the consent loader and the stored-grant check share.
 
   ## Examples
@@ -154,7 +154,7 @@ defmodule Prima.Manifest.Caps do
   def canonical_storage_path?("*"), do: true
 
   def canonical_storage_path?(path) when is_binary(path),
-    do: Prima.ComponentPath.door_path(path) == path
+    do: Prima.EntryPath.door_path(path) == path
 
   def canonical_storage_path?(_path), do: false
 

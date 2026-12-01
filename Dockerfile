@@ -24,7 +24,7 @@ RUN mix local.hex --force && mix local.rebar --force
 # umbrella app's mix.exs (the set of apps varies by build). --parents
 # preserves apps/<name>/.
 # The pinned wasm-tools every component is validated with
-# (`Prima.ComponentFeatures`), its archive checked against the pinned
+# (`Prima.ReagentFeatures`), its archive checked against the pinned
 # sha256 by the one installer (scripts/wasm-tools.sh).
 COPY scripts/wasm-tools.sh scripts/wasm-tools.sh
 RUN scripts/wasm-tools.sh install /opt/wasm-tools

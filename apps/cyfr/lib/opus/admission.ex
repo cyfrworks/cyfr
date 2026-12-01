@@ -222,7 +222,7 @@ defmodule Opus.Admission do
     with {:ok, name_ref} <- name_level(reference),
          {:ok, need} <- validate_need(need) do
       component =
-        case inspect_component(ctx, reference) do
+        case inspect_entry(ctx, reference) do
           {:ok, _ref, component} -> component
           {:error, _} -> nil
         end
@@ -232,7 +232,7 @@ defmodule Opus.Admission do
          %{
            reference: name_ref,
            need: need,
-           # `inspect_component/2` answers string keys; a nil digest drops
+           # `inspect_entry/2` answers string keys; a nil digest drops
            # a bound child to zero authority.
            activation_digest: component && component["release_digest"],
            declared_needs: Keyword.get(opts, :declared_needs, []),
@@ -267,8 +267,8 @@ defmodule Opus.Admission do
     end
   end
 
-  # The storage root the entry registry projects (`Prima.ComponentPath`).
-  @entries_root hd(Prima.ComponentPath.base_prefix())
+  # The storage root the entry registry projects (`Prima.EntryPath`).
+  @entries_root hd(Prima.EntryPath.base_prefix())
 
   @doc """
   The registry row for `reference` in the context's athanor, with string
@@ -285,10 +285,10 @@ defmodule Opus.Admission do
   one the registry does not hold), and a registry whose epoch cannot be
   read answers that refusal.
   """
-  @spec inspect_component(Context.t(), String.t()) ::
+  @spec inspect_entry(Context.t(), String.t()) ::
           {:ok, String.t(), map()} | {:error, term()}
-  def inspect_component(%Context{} = ctx, reference) do
-    cache_key = Arca.Cache.Keys.component_meta(Sanctum.Context.actor(ctx), reference)
+  def inspect_entry(%Context{} = ctx, reference) do
+    cache_key = Arca.Cache.Keys.entry_meta(Sanctum.Context.actor(ctx), reference)
 
     with {:ok, epoch} <- Compendium.acknowledged_projection_epoch(ctx, @entries_root) do
       case Arca.Cache.get(cache_key) do
@@ -296,7 +296,7 @@ defmodule Opus.Admission do
           {:ok, entry_ref(cached), cached}
 
         _stale_or_absent ->
-          case Compendium.inspect_component(ctx, reference) do
+          case Compendium.inspect_entry(ctx, reference) do
             {:ok, component} ->
               Arca.Cache.put(cache_key, {epoch, component}, :timer.minutes(5))
               {:ok, entry_ref(component), component}
@@ -309,7 +309,7 @@ defmodule Opus.Admission do
   end
 
   # The canonical reference an inspected row answers
-  # (`Compendium.inspect_component/2`).
+  # (`Compendium.inspect_entry/2`).
   defp entry_ref(component), do: component["entry_ref"]
 
   @doc """
@@ -407,8 +407,8 @@ defmodule Opus.Admission do
          :ok <- check_input_depth(input),
          {:ok, grant} <- grant(ctx, opts),
          {:ok, pinned, resolution} <- resolve(ctx, reference),
-         {:ok, component_ref, component} <- inspect_component(ctx, pinned),
-         :ok <- reagent(component_ref) do
+         {:ok, entry_ref, component} <- inspect_entry(ctx, pinned),
+         :ok <- reagent(entry_ref) do
       record = new_record(ctx, pinned, call, opts, component, resolution)
 
       Prima.LoggerContext.set_execution_id(record.id)
@@ -417,7 +417,7 @@ defmodule Opus.Admission do
         ctx: ctx,
         reference: pinned,
         component: component,
-        component_ref: component_ref,
+        entry_ref: entry_ref,
         opts: opts,
         close: %Close{
           ctx: ctx,
@@ -521,11 +521,11 @@ defmodule Opus.Admission do
   # Only a reagent runs here: a tincture runs in its frame, never on a
   # runner, so its reference admits nothing.
   defp reagent(reference) do
-    case Prima.ComponentRef.parse(reference) do
-      {:ok, %Prima.ComponentRef{kind: "r"}} ->
+    case Prima.EntryRef.parse(reference) do
+      {:ok, %Prima.EntryRef{kind: "r"}} ->
         :ok
 
-      {:ok, %Prima.ComponentRef{}} ->
+      {:ok, %Prima.EntryRef{}} ->
         {:error, {:invalid_reference, "#{reference} is not a reagent, and only a reagent runs"}}
 
       {:error, reason} ->
@@ -638,16 +638,16 @@ defmodule Opus.Admission do
 
     # An unparseable consented timeout refuses the run: a default would run
     # the node under a ceiling nobody consented to.
-    with {:ok, timeout_ms} <- node_timeout_ms(limits, run.component_ref, authority),
+    with {:ok, timeout_ms} <- node_timeout_ms(limits, run.entry_ref, authority),
          {:ok, timeout_ms, deadline} <- within_parent_deadline(run, timeout_ms),
          :ok <- check_input_size(run, input, limits),
-         :ok <- check_rate(run, run.component_ref, limits),
+         :ok <- check_rate(run, run.entry_ref, limits),
          :ok <- check_public_rate_buckets(run, authority, limits) do
       Sanctum.Policy.Enforcement.record(
         Map.merge(
           %{
             ctx: run.ctx,
-            entry_ref: run.component_ref,
+            entry_ref: run.entry_ref,
             event_type: :policy_consultation,
             decision: :allowed,
             execution_id: run.close.record.id,
@@ -666,14 +666,14 @@ defmodule Opus.Admission do
 
   # A consented timeout that does not parse is a damaged profile row:
   # nothing the caller can change, and no default stands in for it.
-  defp node_timeout_ms(limits, component_ref, authority) do
+  defp node_timeout_ms(limits, entry_ref, authority) do
     case Prima.Limits.timeout_ms(limits) do
       {:ok, ms} ->
         {:ok, ms}
 
       {:error, reason} ->
         Logger.error(
-          "[Opus.Admission] the consented timeout for #{component_ref} does not parse: " <>
+          "[Opus.Admission] the consented timeout for #{entry_ref} does not parse: " <>
             reason
         )
 
@@ -779,7 +779,7 @@ defmodule Opus.Admission do
 
         Sanctum.Policy.Enforcement.record(%{
           ctx: run.ctx,
-          entry_ref: run.component_ref,
+          entry_ref: run.entry_ref,
           event_type: :request_size,
           decision: :denied,
           decision_reason: "input size #{size} bytes exceeds maximum #{max_size} bytes"
@@ -802,7 +802,7 @@ defmodule Opus.Admission do
   # multiply the credential and spend exposure. An owner profile's run
   # draws on the node bucket alone.
   defp check_public_rate_buckets(run, %Authority{profile_kind: :public} = authority, limits) do
-    node = run.component_ref
+    node = run.entry_ref
     ip = run.opts[:client_ip] || "unknown"
 
     with :ok <- check_rate(run, "pub:#{authority.profile_id}:#{node}", limits) do
@@ -848,7 +848,7 @@ defmodule Opus.Admission do
   defp record_rate_denial(run, bucket, reason) do
     Sanctum.Policy.Enforcement.record(%{
       ctx: run.ctx,
-      entry_ref: run.component_ref,
+      entry_ref: run.entry_ref,
       event_type: :rate_limit,
       decision: :denied,
       decision_reason: "#{reason}, bucket #{bucket}"
@@ -986,7 +986,7 @@ defmodule Opus.Admission do
         call_id: record.admitted.call_id,
         ctx: run.ctx,
         authority: run.opts[:authority],
-        component_ref: run.component_ref,
+        entry_ref: run.entry_ref,
         need: run.opts[:need],
         limits: run.limits,
         close: run.close,
@@ -1039,7 +1039,7 @@ defmodule Opus.Admission do
       record: run.close.record,
       authority: run.opts[:authority],
       component: %{
-        ref: run.component_ref,
+        ref: run.entry_ref,
         digest: run.component["digest"],
         declared_needs: declared_needs(run),
         activation_digest: activation_digest(run)
@@ -1083,7 +1083,7 @@ defmodule Opus.Admission do
         manifest
 
       {:error, :malformed_manifest} ->
-        Logger.warning("[Opus.Admission] manifest malformed: #{run.component_ref}")
+        Logger.warning("[Opus.Admission] manifest malformed: #{run.entry_ref}")
         %{}
     end
   end
@@ -1093,7 +1093,7 @@ defmodule Opus.Admission do
          {:ok, entries} <- read_profiles(ctx, name_ref),
          {:ok, candidates} <- RootSelect.candidates(entries, pinned),
          {:ok, profile} <- select.(candidates),
-         {:ok, _ref, component} <- inspect_component(ctx, reference),
+         {:ok, _ref, component} <- inspect_entry(ctx, reference),
          {:ok, authority, stamp} <-
            ctx
            |> approved_root(load_authority(ctx, profile, component, opts))
@@ -1152,7 +1152,7 @@ defmodule Opus.Admission do
   end
 
   defp name_level(reference) do
-    case Prima.ComponentRef.to_name_ref(reference) do
+    case Prima.EntryRef.to_name_ref(reference) do
       {:ok, name_ref} -> {:ok, name_ref}
       {:error, reason} -> {:error, {:invalid_reference, reason}}
     end
@@ -1176,7 +1176,7 @@ defmodule Opus.Admission do
 
   # The registry row an activation is resolved from, atom-keyed as
   # `Compendium.Activation` reads a row, taken from the string-keyed answer
-  # of `inspect_component/2`.
+  # of `inspect_entry/2`.
   defp activation_row(component) do
     %{
       name: component["name"],

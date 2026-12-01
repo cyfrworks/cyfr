@@ -90,7 +90,7 @@ defmodule Arca.QuestionsOverlapTest do
 
     assert_receive {:second, backend}, 5_000
     # It waits on the component's lock, which the first holds
-    # (`Arca.Questions.lock_component!/3`).
+    # (`Arca.Questions.lock_entry!/3`).
     Arca.Test.LockWait.await_lock_wait!(backend, [], event: "advisory")
 
     send(first.pid, :release)

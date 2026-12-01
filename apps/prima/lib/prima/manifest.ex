@@ -55,7 +55,7 @@ defmodule Prima.Manifest do
   The kind a manifest's blocks declare: `"t"`, a tincture, for one with a
   `tincture` block; `"agent"`, an agent's projected consent shape, for
   one with an `agent` block; `"r"`, a reagent, otherwise. A reference's
-  letter (`Prima.ComponentRef`) must be the kind its manifest declares,
+  letter (`Prima.EntryRef`) must be the kind its manifest declares,
   and a manifest with both blocks declares none (`validate/2` refuses
   it), answered `:error`.
 
@@ -289,7 +289,7 @@ defmodule Prima.Manifest do
   defp valid_agent_brain?(nil), do: true
 
   defp valid_agent_brain?(ref) when is_binary(ref) and ref != "" do
-    match?({:ok, %{kind: "r", version: nil}}, Prima.ComponentRef.normalize_flexible(ref))
+    match?({:ok, %{kind: "r", version: nil}}, Prima.EntryRef.normalize_flexible(ref))
   end
 
   defp valid_agent_brain?(_), do: false

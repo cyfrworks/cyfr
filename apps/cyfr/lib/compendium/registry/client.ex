@@ -102,9 +102,9 @@ defmodule Compendium.Registry.Client do
 
   Sends GET /v1/entries/:namespace/:kind/:name/:version.
   """
-  @spec get_component(Context.t(), String.t(), String.t(), String.t(), String.t()) ::
+  @spec get_entry(Context.t(), String.t(), String.t(), String.t(), String.t()) ::
           {:ok, map()} | {:error, Errors.t() | corrupt()}
-  def get_component(%Context{} = ctx, kind, namespace, name, version) do
+  def get_entry(%Context{} = ctx, kind, namespace, name, version) do
     entry_at(ctx, namespace, entry_path(namespace, kind, name) <> "/" <> seg(version))
   end
 
@@ -114,9 +114,9 @@ defmodule Compendium.Registry.Client do
   eligibility (active or deprecated, never yanked or taken down) and
   answers 404 when no release is eligible.
   """
-  @spec get_latest_component(Context.t(), String.t(), String.t(), String.t()) ::
+  @spec get_latest_entry(Context.t(), String.t(), String.t(), String.t()) ::
           {:ok, map()} | {:error, Errors.t() | corrupt()}
-  def get_latest_component(%Context{} = ctx, kind, namespace, name) do
+  def get_latest_entry(%Context{} = ctx, kind, namespace, name) do
     entry_at(ctx, namespace, entry_path(namespace, kind, name))
   end
 
@@ -143,14 +143,14 @@ defmodule Compendium.Registry.Client do
             {:ok, entry}
 
           {:ok, unexpected} ->
-            {:error, Errors.parse_error("get_component", unexpected)}
+            {:error, Errors.parse_error("get_entry", unexpected)}
 
           {:error, reason} ->
-            {:error, Errors.parse_error("get_component", reason)}
+            {:error, Errors.parse_error("get_entry", reason)}
         end
 
       {:ok, status, _headers, body} ->
-        {:error, Errors.from_api_response(status, body, "get_component")}
+        {:error, Errors.from_api_response(status, body, "get_entry")}
 
       {:error, %Errors{} = err} ->
         {:error, err}
@@ -377,7 +377,7 @@ defmodule Compendium.Registry.Client do
   Errors: `:taken_down_locked` (409) when the entry is already taken down,
   `:not_found` (404) when the version doesn't exist, `:invalid_reason` (400).
   """
-  @spec deprecate_component(
+  @spec deprecate_entry(
           String.t(),
           String.t(),
           String.t(),
@@ -386,7 +386,7 @@ defmodule Compendium.Registry.Client do
           String.t()
         ) ::
           {:ok, map()} | {:error, Errors.t()}
-  def deprecate_component(namespace, kind, name, version, reason, bearer_token) do
+  def deprecate_entry(namespace, kind, name, version, reason, bearer_token) do
     transition_status(namespace, kind, name, version, "deprecate", reason, bearer_token)
   end
 
@@ -399,9 +399,9 @@ defmodule Compendium.Registry.Client do
 
   Auth: push token for `{namespace}`, the entry's owning namespace.
   """
-  @spec yank_component(String.t(), String.t(), String.t(), String.t(), String.t(), String.t()) ::
+  @spec yank_entry(String.t(), String.t(), String.t(), String.t(), String.t(), String.t()) ::
           {:ok, map()} | {:error, Errors.t()}
-  def yank_component(namespace, kind, name, version, reason, bearer_token) do
+  def yank_entry(namespace, kind, name, version, reason, bearer_token) do
     transition_status(namespace, kind, name, version, "yank", reason, bearer_token)
   end
 

@@ -25,7 +25,7 @@ defmodule Compendium.Providers.Source do
 
   `scoped/2` is the one decision. It admits the path (`admit/1`): it
   validates the segments with `Prima.PathSafety`, reads the entry they
-  name with the layout's one parser (`Compendium.ComponentPath.parse/1`)
+  name with the layout's one parser (`Compendium.EntryPath.parse/1`)
   and holds it to the `local` publisher; then it compares names below
   the version directory after Unicode compatibility normalisation and case
   folding, so no spelling a case-insensitive filesystem resolves to a
@@ -44,9 +44,9 @@ defmodule Compendium.Providers.Source do
   @max_grep_matches 200
   @max_tree_entries 500
   @mutations ~w(write edit delete)
-  @manifest Compendium.ComponentPath.manifest_name()
+  @manifest Compendium.EntryPath.manifest_name()
   @dist "dist"
-  @wit Compendium.ComponentPath.wit_name()
+  @wit Compendium.EntryPath.wit_name()
   # The one spelling of what `scoped/2` accepts, as the tool's description,
   # its argument and its refusal say it.
   @grammar "entries/local/{kind}/{name}/{version}/"
@@ -205,7 +205,7 @@ defmodule Compendium.Providers.Source do
   @doc """
   The entry a path names, admitted as this tool admits every path it
   acts on: segments `Prima.PathSafety` holds safe, read by the layout's
-  one parser (`Compendium.ComponentPath.parse/1`), of the `local`
+  one parser (`Compendium.EntryPath.parse/1`), of the `local`
   publisher. Whatever is then read under it is read under the caller's
   actor, so no path reaches another athanor's tree (`Arca.Files`).
   Answers the path's segments and what the parser read of them, or the
@@ -239,17 +239,17 @@ defmodule Compendium.Providers.Source do
     do: {:error, {:invalid_argument, "source needs a path"}}
 
   # The entry a path names, read by the one parser of the layout
-  # (`Compendium.ComponentPath.parse/1`), so this tool reaches exactly the
+  # (`Compendium.EntryPath.parse/1`), so this tool reaches exactly the
   # version directories registration and the overlay recognise. `tree` also
   # lists an entry's name directory, the parent of its versions: the
   # path the parser reads as the parent of a version it would accept.
   defp component(segments, action, path) do
-    case Compendium.ComponentPath.parse(segments) do
+    case Compendium.EntryPath.parse(segments) do
       {:ok, parts} ->
         {:ok, parts}
 
       :error when action == "tree" and length(segments) == 4 ->
-        case Compendium.ComponentPath.parse(segments ++ ["0.0.0"]) do
+        case Compendium.EntryPath.parse(segments ++ ["0.0.0"]) do
           {:ok, parts} -> {:ok, parts}
           :error -> outside(path)
         end
@@ -283,7 +283,7 @@ defmodule Compendium.Providers.Source do
   end
 
   defp local_publisher(publisher) do
-    if Compendium.ComponentPath.local_publisher?(publisher),
+    if Compendium.EntryPath.local_publisher?(publisher),
       do: :ok,
       else:
         {:error,
@@ -300,7 +300,7 @@ defmodule Compendium.Providers.Source do
           "name a file inside it"}}
 
   defp source_file(kind, rest, action) do
-    artifact = Compendium.ComponentPath.wasm_name()
+    artifact = Compendium.EntryPath.wasm_name()
 
     cond do
       kind == "r" and rest == [artifact] ->

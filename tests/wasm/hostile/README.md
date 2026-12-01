@@ -15,10 +15,10 @@ it returns. `wit/deps/cyfr-host/host.wit` is a copy of the repository's
 defaults leave the features of `stackful_lift`, `async_cancel`,
 `error_context`, `thread_index` and `legacy_try` off, so the check answers
 each of them as invalid WebAssembly rather than as a refused feature's
-(`tests/fixtures/component_features.json`, which `Prima.ComponentFeaturesTest`
+(`tests/fixtures/reagent_features.json`, which `Prima.ReagentFeaturesTest`
 plays). The tests that run them are the runner crate's
 (`apps/locus/runner/tests/`); `Cyfr.MemoryBoundTest` and
-`Compendium.ComponentFeaturesAdmissionTest` in CYFR's.
+`Compendium.ReagentFeaturesAdmissionTest` in CYFR's.
 
 | Guest | World | Does |
 |---|---|---|

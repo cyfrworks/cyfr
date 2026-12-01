@@ -39,7 +39,7 @@ defmodule Compendium.ProjectionReconciler do
 
   `reconcile/3` takes a snapshot of the root (`Arca.StorageProjectionChanges.snapshot/3`),
   derives the rows of the units it names from the tree, and replaces them
-  through the root's storage facade (`Arca.ComponentStorage.replace_projection/3`,
+  through the root's storage facade (`Arca.ReagentStorage.replace_projection/3`,
   `Arca.AgentStorage.replace_projection/4`), which acknowledges them in the
   same transaction or refuses the whole replacement as a generation
   conflict when anything under the root changed since the snapshot.
@@ -245,7 +245,7 @@ defmodule Compendium.ProjectionReconciler do
   defp project(ctx, "entries", token, opts) do
     with {:ok, plan} <- Compendium.Registry.projection_plan(ctx, token, opts),
          {:ok, %{deleted: removed}} <-
-           Arca.ComponentStorage.replace_projection(Context.actor(ctx), token, %{
+           Arca.ReagentStorage.replace_projection(Context.actor(ctx), token, %{
              put: plan.put,
              delete: plan.delete
            }) do
@@ -277,7 +277,7 @@ defmodule Compendium.ProjectionReconciler do
   end
 
   # A unit key is a version directory under the root,
-  # `{publisher}/{kind}/{name}/{version}` (`Prima.ComponentPath`).
+  # `{publisher}/{kind}/{name}/{version}` (`Prima.EntryPath`).
   defp tincture_key?(key), do: match?([_publisher, "t" | _], String.split(key, "/"))
 
   # After the replacement committed: the console's tincture cache re-reads.

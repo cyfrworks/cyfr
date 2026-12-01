@@ -76,7 +76,7 @@ defmodule Prima.Manifest.Dependencies do
     do: {:error, "Invalid dependency entry: neither a ref nor an object with a ref"}
 
   defp dependency(ref_str, optional, reason) do
-    case Prima.ComponentRef.parse(ref_str) do
+    case Prima.EntryRef.parse(ref_str) do
       {:ok, parsed} ->
         {:ok,
          %{

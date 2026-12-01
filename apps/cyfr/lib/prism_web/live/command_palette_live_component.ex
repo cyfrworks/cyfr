@@ -194,7 +194,7 @@ defmodule PrismWeb.CommandPaletteLiveComponent do
   end
 
   # The Compendium matches a name or a description. Text that reads as a
-  # reference in Prima's one grammar (`Prima.ComponentRef.parse/1`), whole
+  # reference in Prima's one grammar (`Prima.EntryRef.parse/1`), whole
   # (`r:stripe.com.widget:1.0.0`), without its version, or with its version
   # still being typed (`r:local.http:0.1`), is answered by the entry's own
   # read, however many entries share its name, and by a search for its
@@ -222,25 +222,25 @@ defmodule PrismWeb.CommandPaletteLiveComponent do
   # Prima reads it at a name only, and the version begun after it.
   defp typed_reference(typed) do
     read =
-      case Prima.ComponentRef.parse(typed) do
+      case Prima.EntryRef.parse(typed) do
         {:ok, ref} ->
           {:ok, ref, ref.version || ""}
 
         {:error, _unread} ->
           with [_, before, version] <- Regex.run(~r/\A(.*):([^:]*)\z/s, typed),
-               {:ok, %Prima.ComponentRef{version: nil} = ref} <- Prima.ComponentRef.parse(before),
+               {:ok, %Prima.EntryRef{version: nil} = ref} <- Prima.EntryRef.parse(before),
                do: {:ok, ref, version}
       end
 
     with {:ok, ref, _version} <- read,
-         true <- ref.kind in Prima.ComponentRef.kinds(),
+         true <- ref.kind in Prima.EntryRef.kinds(),
          do: read
   end
 
   # The entry the reference names, the newest of its name when it names no
   # version, while its version begins with the version typed.
   defp read_entry(ctx, ref, version) do
-    case call_tool(ctx, "entry/inspect", %{"reference" => Prima.ComponentRef.to_string(ref)}) do
+    case call_tool(ctx, "entry/inspect", %{"reference" => Prima.EntryRef.to_string(ref)}) do
       {:ok, %{"entry_ref" => entry_ref, "kind" => kind, "version" => found}}
       when is_binary(found) ->
         if String.starts_with?(found, version), do: [entry_item(entry_ref, kind)], else: []

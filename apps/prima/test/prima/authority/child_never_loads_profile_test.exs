@@ -10,7 +10,7 @@ defmodule Prima.Authority.ChildNeverLoadsProfileTest do
   # A child receives the caller's selected edge, even when the callee has
   # a profile with broader grants. Transition must not load callee profiles.
 
-  @catalyst "r:supabase.com.database"
+  @callee "r:supabase.com.database"
 
   test "a callee with its own (broader) profile still receives only the caller's edge" do
     # The supabase catalyst also has a standalone profile in this deployment,
@@ -19,8 +19,8 @@ defmodule Prima.Authority.ChildNeverLoadsProfileTest do
       Fixtures.profile(%{
         profile_id: "prof-supabase-standalone",
         consent_id: "consent-standalone",
-        source_ref: @catalyst,
-        activation: %{@catalyst => "sha256:act-catalyst"}
+        source_ref: @callee,
+        activation: %{@callee => "sha256:act-callee"}
       })
 
     # It is loadable as a ROOT (external ingress)…
@@ -28,12 +28,12 @@ defmodule Prima.Authority.ChildNeverLoadsProfileTest do
       Prima.Authority.Blob.parse(%{
         "canonical" => "jcs-1",
         "nodes" => %{
-          @catalyst => %{
+          @callee => %{
             "limits" => Fixtures.limits_map(),
             "edges" => %{
               "@ingress" => %{
                 "vault" =>
-                  Fixtures.bound_vault(@catalyst, "@ingress", "vault-admin", "sha256:admin",
+                  Fixtures.bound_vault(@callee, "@ingress", "vault-admin", "sha256:admin",
                     projection: %{"fields" => %{"url" => "url"}, "scopes" => []}
                   ),
                 "tools" => ["storage.read", "storage.write", "component.search"]
@@ -53,7 +53,7 @@ defmodule Prima.Authority.ChildNeverLoadsProfileTest do
       Transition.step(
         caller,
         :call,
-        Fixtures.invoke(@catalyst, need: "source", declared_needs: Fixtures.formula_needs())
+        Fixtures.invoke(@callee, need: "source", declared_needs: Fixtures.caller_needs())
       )
 
     assert child.profile_id == caller.profile_id

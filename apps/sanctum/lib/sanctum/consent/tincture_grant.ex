@@ -20,12 +20,12 @@ defmodule Sanctum.Consent.TinctureGrant do
 
   alias Prima.Authority.RootSelect
   alias Sanctum.Consent
-  alias Sanctum.Consent.Components
+  alias Sanctum.Consent.Entries
   alias Sanctum.Consent.Loader
   alias Sanctum.Consent.ShapeDerivation
   alias Sanctum.Context
 
-  require Components
+  require Entries
 
   @typedoc """
   A grant that stands for the version: the owner profile, its head and
@@ -53,7 +53,7 @@ defmodule Sanctum.Consent.TinctureGrant do
   @spec fetch(Context.t(), String.t()) :: {:ok, t()} | {:error, refusal()}
   def fetch(%Context{} = ctx, reference) when is_binary(reference) do
     with {:ok, ref} <- pinned(reference),
-         name_ref = Prima.ComponentRef.to_name_ref(ref),
+         name_ref = Prima.EntryRef.to_name_ref(ref),
          {:ok, profile} <- owner(ctx, name_ref),
          {:ok, consent} <- head(ctx, profile),
          {:ok, row} <- version_row(ctx, ref),
@@ -64,7 +64,7 @@ defmodule Sanctum.Consent.TinctureGrant do
   end
 
   defp pinned(reference) do
-    case Prima.ComponentRef.parse(reference) do
+    case Prima.EntryRef.parse(reference) do
       {:ok, %{kind: "t", version: version} = ref} when is_binary(version) -> {:ok, ref}
       _other -> {:error, {:refused, {:invalid_reference, reference}}}
     end
@@ -105,9 +105,9 @@ defmodule Sanctum.Consent.TinctureGrant do
   end
 
   defp version_row(ctx, ref) do
-    case Components.get_component(ctx, ref.name, ref.version, ref.namespace, ref.kind) do
+    case Entries.get_entry(ctx, ref.name, ref.version, ref.namespace, ref.kind) do
       {:ok, row} -> {:ok, row}
-      {:error, reason} when Components.is_outage(reason) -> {:error, :unavailable}
+      {:error, reason} when Entries.is_outage(reason) -> {:error, :unavailable}
       {:error, reason} -> {:error, {:refused, reason}}
     end
   end
@@ -117,14 +117,14 @@ defmodule Sanctum.Consent.TinctureGrant do
   # manifest that does not decode is damage, and any other answer is an
   # activation the decision table answers `setup_required` for.
   defp live(ctx, row, reference) do
-    case Components.resolve_verified(ctx, row) do
+    case Entries.resolve_verified(ctx, row) do
       {:ok, _verified} = verified ->
         {:ok, verified}
 
       {:error, {:incomplete, _}} = incomplete ->
         {:ok, incomplete}
 
-      {:error, reason} when Components.is_outage(reason) ->
+      {:error, reason} when Entries.is_outage(reason) ->
         {:error, :unavailable}
 
       {:error, {:invalid_graph, _}} ->

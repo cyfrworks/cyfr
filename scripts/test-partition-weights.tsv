@@ -173,7 +173,7 @@
 31.8	apps/cyfr/test/aqua/turn_read_threads_test.exs
 0.2	apps/cyfr/test/arca/actor_standing_drift_test.exs
 0.0	apps/cyfr/test/arca/audit_handler_test.exs
-1.3	apps/cyfr/test/arca/component_storage_test.exs
+1.3	apps/cyfr/test/arca/reagent_storage_test.exs
 4.7	apps/cyfr/test/arca/db_rescue_seam_test.exs
 0.4	apps/cyfr/test/arca/execution_attempts_claim_test.exs
 1.5	apps/cyfr/test/arca/execution_attempts_write_test.exs
@@ -229,11 +229,11 @@
 0.4	apps/cyfr/test/compendium/builds/tincture_save_test.exs
 0.1	apps/cyfr/test/compendium/builds/toolchains_test.exs
 5.2	apps/cyfr/test/compendium/canvas_test.exs
-1.2	apps/cyfr/test/compendium/component_features_admission_test.exs
-0.0	apps/cyfr/test/compendium/component_id_test.exs
-0.1	apps/cyfr/test/compendium/component_path_test.exs
-0.1	apps/cyfr/test/compendium/component_test.exs
-0.3	apps/cyfr/test/compendium/component_validation_test.exs
+1.2	apps/cyfr/test/compendium/reagent_features_admission_test.exs
+0.0	apps/cyfr/test/compendium/entry_id_test.exs
+0.1	apps/cyfr/test/compendium/entry_path_test.exs
+0.1	apps/cyfr/test/compendium/entry_test.exs
+0.3	apps/cyfr/test/compendium/entry_validation_test.exs
 3.7	apps/cyfr/test/compendium/consent_setup_plan_test.exs
 0.5	apps/cyfr/test/compendium/cosign_test.exs
 1.3	apps/cyfr/test/compendium/dependency_resolver_test.exs
@@ -259,7 +259,7 @@
 0.1	apps/cyfr/test/compendium/providers/aqua_consent_test.exs
 1.7	apps/cyfr/test/compendium/providers/aqua_list_test.exs
 0.2	apps/cyfr/test/compendium/providers/canvas_test.exs
-0.6	apps/cyfr/test/compendium/providers/components_stream_test.exs
+0.6	apps/cyfr/test/compendium/providers/entries_stream_test.exs
 0.6	apps/cyfr/test/compendium/providers/layout_test.exs
 1.9	apps/cyfr/test/compendium/providers/registry_test.exs
 0.0	apps/cyfr/test/compendium/providers/shared_refusal_test.exs
@@ -297,7 +297,7 @@
 16.4	apps/cyfr/test/cyfr/bus_source_scan_test.exs
 0.4	apps/cyfr/test/cyfr/bus_test.exs
 1.7	apps/cyfr/test/cyfr/cell_test.exs
-3.5	apps/cyfr/test/cyfr/component_ref_grammar_test.exs
+3.5	apps/cyfr/test/cyfr/entry_ref_grammar_test.exs
 0.6	apps/cyfr/test/cyfr/consent_preview_render_test.exs
 5.7	apps/cyfr/test/cyfr/context_swap_test.exs
 0.5	apps/cyfr/test/cyfr/control_plane_workers_test.exs
@@ -468,7 +468,7 @@
 5.5	apps/cyfr/test/integration/runtime/executor_masked_output_test.exs
 0.6	apps/cyfr/test/integration/runtime/executor_rate_limit_test.exs
 0.5	apps/cyfr/test/integration/runtime/executor_registration_test.exs
-9.5	apps/cyfr/test/integration/runtime/formula_handler_test.exs
+9.5	apps/cyfr/test/integration/runtime/reagent_host_calls_test.exs
 1.0	apps/cyfr/test/integration/runtime/http_handler_enforcement_test.exs
 1.4	apps/cyfr/test/integration/runtime/mcp_handler_test.exs
 0.5	apps/cyfr/test/integration/runtime/memory_bound_test.exs
@@ -569,7 +569,7 @@
 13.3	apps/cyfr/test/prism_web/live/canvas_live_test.exs
 3.4	apps/cyfr/test/prism_web/live/chat_overlay_live_test.exs
 1.5	apps/cyfr/test/prism_web/live/command_palette_test.exs
-6.3	apps/cyfr/test/prism_web/live/components_live_test.exs
+6.3	apps/cyfr/test/prism_web/live/compendium_live_test.exs
 3.3	apps/cyfr/test/prism_web/live/consent_sheet_component_test.exs
 1.2	apps/cyfr/test/prism_web/live/desktop_archive_test.exs
 1.6	apps/cyfr/test/prism_web/live/enforcements_live_test.exs
@@ -617,7 +617,7 @@
 15.5	apps/cyfr/test/sanctum/consent/bootstrap_selection_test.exs
 6.1	apps/cyfr/test/sanctum/consent/bootstrap_test.exs
 20.9	apps/cyfr/test/sanctum/consent/commit_test.exs
-0.5	apps/cyfr/test/sanctum/consent/components_test.exs
+0.5	apps/cyfr/test/sanctum/consent/entries_test.exs
 3.4	apps/cyfr/test/sanctum/consent/flow_test.exs
 0.1	apps/cyfr/test/sanctum/consent/plan_missing_version_test.exs
 12.4	apps/cyfr/test/sanctum/consent/plan_test.exs
@@ -756,11 +756,11 @@
 0.0	apps/prima/test/prima/caps_test.exs
 0.9	apps/prima/test/prima/cidr_test.exs
 0.1	apps/prima/test/prima/code_lines_test.exs
-0.8	apps/prima/test/prima/component_features_test.exs
-0.0	apps/prima/test/prima/component_namespace_test.exs
-0.0	apps/prima/test/prima/component_path_test.exs
-0.1	apps/prima/test/prima/component_ref_test.exs
-0.0	apps/prima/test/prima/component_row_test.exs
+0.8	apps/prima/test/prima/reagent_features_test.exs
+0.0	apps/prima/test/prima/entry_namespace_test.exs
+0.0	apps/prima/test/prima/entry_path_test.exs
+0.1	apps/prima/test/prima/entry_ref_test.exs
+0.0	apps/prima/test/prima/entry_row_test.exs
 0.1	apps/prima/test/prima/confirmation_test.exs
 0.1	apps/prima/test/prima/consent_preview_test.exs
 0.2	apps/prima/test/prima/consent_signal_test.exs

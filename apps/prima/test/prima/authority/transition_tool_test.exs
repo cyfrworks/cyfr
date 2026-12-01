@@ -7,7 +7,7 @@ defmodule Prima.Authority.TransitionToolTest do
   alias Prima.Authority.Transition
   alias Prima.Test.AuthorityFixtures, as: Fixtures
 
-  @catalyst "r:supabase.com.database"
+  @callee "r:supabase.com.database"
 
   defp tool(name, action), do: {:tool, %{tool: name, action: action}}
   defp external(digest, tool), do: {:external_tool, %{server_digest: digest, tool: tool}}
@@ -17,7 +17,7 @@ defmodule Prima.Authority.TransitionToolTest do
       Transition.step(
         Fixtures.root!(),
         :call,
-        Fixtures.invoke(@catalyst, need: "source", declared_needs: Fixtures.formula_needs())
+        Fixtures.invoke(@callee, need: "source", declared_needs: Fixtures.caller_needs())
       )
 
     child

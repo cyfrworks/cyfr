@@ -157,7 +157,7 @@ defmodule Opus.AgentAuthorityTest do
   test "the soul's inspection names it by its versionless ref", %{ctx: ctx} do
     {:ok, _} = Bootstrap.run(ctx)
 
-    assert {:ok, @soul, %{"entry_ref" => @soul}} = Admission.inspect_component(ctx, @soul)
+    assert {:ok, @soul, %{"entry_ref" => @soul}} = Admission.inspect_entry(ctx, @soul)
   end
 
   # The soul's grant names no brain, so a brain's damage meets the brain's
@@ -170,7 +170,7 @@ defmodule Opus.AgentAuthorityTest do
     assert {:ok, _} = Admission.authority_for(ctx, :default, @soul)
 
     {count, _} =
-      Ecto.Query.from(c in Arca.Schemas.Component,
+      Ecto.Query.from(c in Arca.Schemas.Entry,
         where: c.athanor_id == ^ctx.athanor_id and c.kind == "r" and c.name == "openai"
       )
       |> Arca.Repo.update_all(set: [manifest: "not json"])

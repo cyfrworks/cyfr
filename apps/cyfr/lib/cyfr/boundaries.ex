@@ -434,7 +434,7 @@ defmodule Cyfr.Boundaries do
           "before the answer's tokens are stored. " <>
           "Removing an entry's last version revokes its profiles " <>
           "(`Sanctum.Consent.revoke_source/2`) and disables its webhooks " <>
-          "(`Sanctum.Webhook.disable_for_component/2`). " <>
+          "(`Sanctum.Webhook.disable_for_entry/2`). " <>
           "`Sanctum.TinctureAuth` is a canvas activation's spend of the validation " <>
           "credential its trial ran under (`consume_validation/3`, from " <>
           "`Compendium.Canvas`), and nothing else of the frame credentials: the shell " <>
@@ -698,11 +698,11 @@ defmodule Cyfr.Boundaries do
       from: ["apps/cyfr/lib/compendium/**/*.ex", "apps/cyfr/lib/compendium.ex"],
       into: "Sanctum.Consent",
       depth: 3,
-      allow: ~w(Sanctum.Consent Sanctum.Consent.Components Sanctum.Consent.ShapeDerivation),
+      allow: ~w(Sanctum.Consent Sanctum.Consent.Entries Sanctum.Consent.ShapeDerivation),
       reason:
         "the consent WRITE plane stays behind Sanctum's own surface: the athanor " <>
           "filler mints its baseline consents through `Sanctum.Provisioning`, never " <>
-          "`Sanctum.Consent.Bootstrap`. `Sanctum.Consent.Components` is the " <>
+          "`Sanctum.Consent.Bootstrap`. `Sanctum.Consent.Entries` is the " <>
           "entry-facts port — naming a behaviour one implements is the opposite " <>
           "of reaching into the write plane. `Sanctum.Consent` itself is the read " <>
           "and revoke entries the setup plan and the removal cascade call. " <>
@@ -768,7 +768,7 @@ defmodule Cyfr.Boundaries do
       reason:
         "the overlay's locators are wired through `Arca.Storage.UnitLocator` so the " <>
           "storage layer does not compile against the Compendium; the closed " <>
-          "`source` roster it enforces on write is `Prima.ComponentSource`. " <>
+          "`source` roster it enforces on write is `Prima.EntrySource`. " <>
           "A foundation's build does not see the host's boundaries: its pruned code path " <>
           "makes a call an undefined-module warning that names no boundary, and a bare name " <>
           "compiles."
@@ -806,7 +806,7 @@ defmodule Cyfr.Boundaries do
           "and its brains through the Compendium's root facade alone, " <>
           "and the agent-reference and version vocabularies it reads are Prima's. " <>
           "Boundary's exports are global, and `Compendium` exports its two paths, " <>
-          "`ConsentFacts`, `Providers.Component` and `Supervisor` beside its root to every " <>
+          "`ConsentFacts`, `Providers.Entry` and `Supervisor` beside its root to every " <>
           "boundary that lists it, so no declaration can say it."
     },
     %{
@@ -819,7 +819,7 @@ defmodule Cyfr.Boundaries do
           "and an artifact's bytes are entry facts Compendium answers, and the " <>
           "source and agent-reference vocabularies it reads are Prima's. " <>
           "Boundary's exports are global, and `Compendium` exports its two paths, " <>
-          "`ConsentFacts`, `Providers.Component` and `Supervisor` beside its root to every " <>
+          "`ConsentFacts`, `Providers.Entry` and `Supervisor` beside its root to every " <>
           "boundary that lists it, so no declaration can say it."
     },
     %{
@@ -897,11 +897,11 @@ defmodule Cyfr.Boundaries do
           "declaration, what it invokes, the version an asset credential names, the " <>
           "served types, a document's policy and sandbox and a canvas page's policy " <>
           "through it (`Compendium.tincture_asset_rules/0`, " <>
-          "`Compendium.inspect_component/2`, `Compendium.tincture_frame_policy/2`, " <>
+          "`Compendium.inspect_entry/2`, `Compendium.tincture_frame_policy/2`, " <>
           "`Compendium.tincture_canvas_page_csp/1`). Every entry operation MCP serves " <>
           "is a gate operation, reached through the operation table. " <>
           "Boundary's exports are global, and `Compendium` exports its two paths, " <>
-          "`ConsentFacts`, `Providers.Component` and `Supervisor` beside its root to every " <>
+          "`ConsentFacts`, `Providers.Entry` and `Supervisor` beside its root to every " <>
           "boundary that lists it, so no declaration can say it."
     },
     %{
@@ -941,7 +941,7 @@ defmodule Cyfr.Boundaries do
           "registry refusal reaches it as a `%Prima.Refusal{}`; " <>
           "the publisher and version vocabularies it reads are Prima's. " <>
           "Boundary's exports are global, and `Compendium` exports its two paths, " <>
-          "`ConsentFacts`, `Providers.Component` and `Supervisor` beside its root to every " <>
+          "`ConsentFacts`, `Providers.Entry` and `Supervisor` beside its root to every " <>
           "boundary that lists it, so no declaration can say it."
     },
     %{
@@ -1047,7 +1047,7 @@ defmodule Cyfr.Boundaries do
       allow: [],
       reason:
         "everything consent reads about an entry comes through the " <>
-          "`Sanctum.Consent.Components` port, and the one question a sign-in asks the " <>
+          "`Sanctum.Consent.Entries` port, and the one question a sign-in asks the " <>
           "registry, the account's name, is Sanctum's own request (`Sanctum.Handle`). " <>
           "A foundation's build does not see the host's boundaries: its pruned code path " <>
           "makes a call an undefined-module warning that names no boundary, and a bare name " <>
@@ -1999,7 +1999,7 @@ defmodule Cyfr.Boundaries do
     # The assistant reads which named accounts an app's own ingress binds
     # and which entry a name resolves to, never a value, never a write.
     "Sanctum.Consent.Accounts" => [list: 1, resolve: 4],
-    "Sanctum.Consent.Components" => [install!: 1],
+    "Sanctum.Consent.Entries" => [install!: 1],
     # Admission reads the loader's own-head damage through its one
     # definition, the family and the refusal each member answers.
     "Sanctum.Consent.Loader" => [
@@ -2221,8 +2221,8 @@ defmodule Cyfr.Boundaries do
     "Sanctum.VirtualTools" => [
       action: 2,
       action_kinds: 0,
-      catalyst_for: 1,
-      catalysts: 0,
+      reagent_for: 1,
+      reagents: 0,
       recovery: 2,
       table: 0,
       tool?: 1
@@ -2230,7 +2230,7 @@ defmodule Cyfr.Boundaries do
     "Sanctum.Visibility" => [external_tools: 1, filter_for_context: 2],
     "Sanctum.Webhook" => [
       decode_args_template: 1,
-      disable_for_component: 2,
+      disable_for_entry: 2,
       resolve_ingress: 1,
       verify_with_grace: 4
     ]
@@ -2747,7 +2747,7 @@ defmodule Cyfr.Boundaries do
       written_at_boot_by: @boot_writer
     },
     %{
-      behaviour: "Sanctum.Consent.Components",
+      behaviour: "Sanctum.Consent.Entries",
       what:
         "entry facts for consent and the gate's stream admission, " <>
           "and filling an athanor with its entries",
@@ -2766,7 +2766,7 @@ defmodule Cyfr.Boundaries do
       behaviour: "Arca.Storage.UnitLocator",
       what: "where a storage unit's bytes live",
       declared_by: :arca,
-      implemented_by: "Compendium.ComponentPath and Compendium.AquaPath",
+      implemented_by: "Compendium.EntryPath and Compendium.AquaPath",
       written_at_boot_by: @boot_writer
     }
   ]

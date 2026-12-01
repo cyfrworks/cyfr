@@ -544,26 +544,26 @@ defmodule Opus.Host.AttachedFetchTest do
 
     {:ok, authority} = Opus.authority_for(ctx, :default, ref)
 
-    {:ok, component_ref, _entry} = Opus.Admission.inspect_component(ctx, ref <> ":1.0.0")
+    {:ok, entry_ref, _entry} = Opus.Admission.inspect_entry(ctx, ref <> ":1.0.0")
 
     limits = Map.merge(Prima.Authority.limits(authority), Keyword.get(opts, :limits, %{}))
 
     %{
       ref: ref,
-      component_ref: component_ref,
+      entry_ref: entry_ref,
       authority: authority,
       entry: entry,
       profile_id: committed.profile_id,
       limits: limits,
-      fixture: attempt!(ctx, authority, component_ref, limits, opts)
+      fixture: attempt!(ctx, authority, entry_ref, limits, opts)
     }
   end
 
-  defp attempt!(ctx, authority, component_ref, limits, opts) do
+  defp attempt!(ctx, authority, entry_ref, limits, opts) do
     AttemptFixtures.attached!(
       ctx: ctx,
       authority: authority,
-      component_ref: component_ref,
+      entry_ref: entry_ref,
       limits: limits,
       timeout_ms: Keyword.get(opts, :timeout_ms, 60_000)
     )
@@ -571,7 +571,7 @@ defmodule Opus.Host.AttachedFetchTest do
 
   # Another root of the same reagent under the same consent.
   defp another_root!(ctx, scenario),
-    do: attempt!(ctx, scenario.authority, scenario.component_ref, scenario.limits, [])
+    do: attempt!(ctx, scenario.authority, scenario.entry_ref, scenario.limits, [])
 
   defp request(url, opts \\ []) do
     %AttachedRequest{
@@ -868,7 +868,7 @@ defmodule Opus.Host.AttachedFetchTest do
 
   defp denials(fixture) do
     {:ok, rows} = Arca.PolicyLog.list(Prima.Actor.in_athanor(fixture.athanor_id), limit: 100)
-    Enum.filter(rows, &(&1.entry_ref == fixture.component_ref))
+    Enum.filter(rows, &(&1.entry_ref == fixture.entry_ref))
   end
 
   # The pins the attempt was answered, as the node's pin table keeps them.
@@ -881,7 +881,7 @@ defmodule Opus.Host.AttachedFetchTest do
     Opus.Attempt.call(
       scenario.fixture.execution_id,
       AttemptFixtures.caller(scenario.fixture),
-      {:take_rate, "http:" <> scenario.component_ref}
+      {:take_rate, "http:" <> scenario.entry_ref}
     ) == :ok
   end
 
@@ -957,8 +957,8 @@ defmodule Opus.Host.AttachedFetchTest do
       assert audit.field == "KEY" and audit.connection == "api_key"
       assert audit.destination == "http://127.0.0.1:#{port}"
       assert audit.execution_id == fixture.execution_id and audit.runner == fixture.runner
-      assert audit.entry_ref == fixture.component_ref
-      refute Map.has_key?(audit, :component_ref)
+      assert audit.entry_ref == fixture.entry_ref
+      refute Map.has_key?(audit, :entry_ref)
       refute inspect(audit) =~ @secret
 
       # The value joined the attempt's masking set: a failure message
@@ -1457,7 +1457,7 @@ defmodule Opus.Host.AttachedFetchTest do
         | activation: Map.put(scenario.authority.activation, scenario.ref, "sha256:not-it")
       }
 
-      fixture = attempt!(ctx, authority, scenario.component_ref, scenario.limits, [])
+      fixture = attempt!(ctx, authority, scenario.entry_ref, scenario.limits, [])
 
       fixture
       |> fetched(request("http://127.0.0.1:#{port}/x"))

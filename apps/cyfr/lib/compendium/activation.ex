@@ -131,7 +131,7 @@ defmodule Compendium.Activation do
       digest when is_binary(digest) ->
         Arca.Cache.Keys.activation(
           Prima.Actor.in_athanor(athanor_id),
-          Prima.ComponentRow.node_key(component),
+          Prima.EntryRow.node_key(component),
           digest
         )
 
@@ -148,7 +148,7 @@ defmodule Compendium.Activation do
       %{count: 1},
       %{
         athanor_id: ctx.athanor_id,
-        node_key: Prima.ComponentRow.node_key(component),
+        node_key: Prima.EntryRow.node_key(component),
         cached: cached?
       }
     )
@@ -210,7 +210,7 @@ defmodule Compendium.Activation do
   # Accumulates the full component row and its decoded manifest per node
   # key; resolve/2 and resolve_verified/2 project what they need from them.
   defp walk(ctx, component, acc, depth) do
-    key = Prima.ComponentRow.node_key(component)
+    key = Prima.EntryRow.node_key(component)
 
     cond do
       Map.has_key?(acc, key) ->
@@ -256,7 +256,7 @@ defmodule Compendium.Activation do
   # projection it waited for.
   defp resolve_dependency(ctx, dep) do
     if dep.dep_version do
-      Arca.ComponentStorage.get_component(
+      Arca.ReagentStorage.get_entry(
         Sanctum.Context.actor(ctx),
         dep.dep_name,
         dep.dep_version,
@@ -272,7 +272,7 @@ defmodule Compendium.Activation do
   end
 
   # The name-level ref a dependency names, as a graph keys its node.
-  defp dep_ref(dep), do: Prima.ComponentRef.build(dep.dep_kind, dep.dep_namespace, dep.dep_name)
+  defp dep_ref(dep), do: Prima.EntryRef.build(dep.dep_kind, dep.dep_namespace, dep.dep_name)
 
   defp release_digest(component), do: field(component, :release_digest)
 

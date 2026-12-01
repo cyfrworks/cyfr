@@ -1259,7 +1259,7 @@ defmodule Sanctum.Consent.FlowTest do
       {:ok, _} = Sanctum.Consent.Bootstrap.run(ctx)
 
       # Bootstrapped with nothing bound: the required need is unmet.
-      {:ok, plan} = Compendium.Component.setup_plan(ctx, "r:local.flow-needs-ready")
+      {:ok, plan} = Compendium.Entry.setup_plan(ctx, "r:local.flow-needs-ready")
       refute plan.ready
       assert Enum.any?(plan.consent.needs, &(&1[:need] == "api_key" and not &1.satisfied))
 
@@ -1271,7 +1271,7 @@ defmodule Sanctum.Consent.FlowTest do
                  bindings: [%{need: "api_key", entry_id: entry.id}]
                })
 
-      {:ok, plan} = Compendium.Component.setup_plan(ctx, "r:local.flow-needs-ready")
+      {:ok, plan} = Compendium.Entry.setup_plan(ctx, "r:local.flow-needs-ready")
       assert plan.ready
     end
   end

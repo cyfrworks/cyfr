@@ -5,7 +5,7 @@ defmodule Arca.QuestionDeclarationHoldTest do
   @moduledoc """
   A standing answer is written only while, inside its own write, an
   installed release is held that declares its action under the digest it
-  stores (`Arca.ComponentStorage.hold_declaring/6`, in
+  stores (`Arca.ReagentStorage.hold_declaring/6`, in
   `Arca.Questions.put_standing/3`'s `verify`), on connections of their
   own: inside the sandbox one shared connection would serialize the two
   writers the test is about. A removal that comes while the answer is
@@ -13,7 +13,7 @@ defmodule Arca.QuestionDeclarationHoldTest do
   release; an answer that comes while a removal is under way waits for
   it, and is refused and rolled back. Every write and deletion of an
   entry's answers, and every removal of its releases, takes the lock of
-  its name first (`Arca.Questions.lock_component!/3`), so two removals, a
+  its name first (`Arca.Questions.lock_entry!/3`), so two removals, a
   removal and a deny for any caller, a removal and a forget, and two
   writes of one entry run one at a time, and none deadlocks.
 
@@ -30,8 +30,8 @@ defmodule Arca.QuestionDeclarationHoldTest do
 
   import Ecto.Query, only: [from: 2]
 
-  alias Arca.{ComponentStorage, Questions}
-  alias Arca.Schemas.{Component, QuestionAnswer}
+  alias Arca.{ReagentStorage, Questions}
+  alias Arca.Schemas.{Entry, QuestionAnswer}
   alias Ecto.Adapters.SQL.Sandbox
 
   @moduletag :postgres
@@ -61,7 +61,7 @@ defmodule Arca.QuestionDeclarationHoldTest do
         )
 
         Arca.Repo.delete_all(
-          from(c in Component, where: c.athanor_id == ^@athanor and c.name == ^name)
+          from(c in Entry, where: c.athanor_id == ^@athanor and c.name == ^name)
         )
       end)
     end)
@@ -72,7 +72,7 @@ defmodule Arca.QuestionDeclarationHoldTest do
   # A reagent release of `name` at `version` by `publisher` that
   # declares `delete_table` titled `title`.
   defp release!(name, version, title, publisher \\ "acme"),
-    do: Arca.Repo.insert!(struct(Component, row(name, version, title, publisher)))
+    do: Arca.Repo.insert!(struct(Entry, row(name, version, title, publisher)))
 
   defp row(name, version, title, publisher) do
     %{
@@ -110,7 +110,7 @@ defmodule Arca.QuestionDeclarationHoldTest do
 
   defp held(actor, name, publisher \\ "acme"),
     do: fn ->
-      ComponentStorage.hold_declaring(
+      ReagentStorage.hold_declaring(
         actor,
         publisher,
         "r",
@@ -230,7 +230,7 @@ defmodule Arca.QuestionDeclarationHoldTest do
   defp releases(name) do
     unboxed(fn ->
       Arca.Repo.all(
-        from(c in Component,
+        from(c in Entry,
           where: c.athanor_id == ^@athanor and c.name == ^name,
           select: c.version
         )
@@ -253,7 +253,7 @@ defmodule Arca.QuestionDeclarationHoldTest do
         end)
 
   defp remove(actor, name, version),
-    do: fn -> ComponentStorage.delete_component(actor, name, version, "acme", "r") end
+    do: fn -> ReagentStorage.delete_entry(actor, name, version, "acme", "r") end
 
   test "a removal that comes while the answer is written waits for it, and deletes it",
        %{actor: actor, name: name} do
@@ -284,7 +284,7 @@ defmodule Arca.QuestionDeclarationHoldTest do
       Task.async(fn ->
         unboxed(fn ->
           send(test, {:removing, backend!()})
-          ComponentStorage.delete_component(actor, name, "1.0.0", "acme", "r")
+          ReagentStorage.delete_entry(actor, name, "1.0.0", "acme", "r")
         end)
       end)
 
@@ -339,7 +339,7 @@ defmodule Arca.QuestionDeclarationHoldTest do
               nil
             )
 
-          ComponentStorage.delete_component(actor, name, "1.0.0", "acme", "r")
+          ReagentStorage.delete_entry(actor, name, "1.0.0", "acme", "r")
         end)
       end)
 
@@ -366,7 +366,7 @@ defmodule Arca.QuestionDeclarationHoldTest do
        %{actor: actor, name: name} do
     assert :ok =
              unboxed(fn ->
-               ComponentStorage.delete_component(actor, name, "1.0.0", "acme", "r")
+               ReagentStorage.delete_entry(actor, name, "1.0.0", "acme", "r")
              end)
 
     assert {:error, :not_found} =
@@ -381,7 +381,7 @@ defmodule Arca.QuestionDeclarationHoldTest do
        %{actor: actor, name: name} do
     :ok =
       unboxed(fn ->
-        ComponentStorage.delete_component(actor, name, "1.0.0", "acme", "r")
+        ReagentStorage.delete_entry(actor, name, "1.0.0", "acme", "r")
       end)
 
     unboxed(fn -> release!(name, "1.0.0", "delete every table") end)
@@ -409,7 +409,7 @@ defmodule Arca.QuestionDeclarationHoldTest do
     # The one declaring them gone, the others declare other words.
     :ok =
       unboxed(fn ->
-        ComponentStorage.delete_component(actor, name, "1.0.0", "acme", "r")
+        ReagentStorage.delete_entry(actor, name, "1.0.0", "acme", "r")
       end)
 
     assert {:error, :not_found} = unboxed(fn -> held(actor, name).() end)
@@ -580,7 +580,7 @@ defmodule Arca.QuestionDeclarationHoldTest do
 
     removing =
       actor!(:wild, [discovered: discovers?], fn ->
-        ComponentStorage.delete_component(actor, name, "1.0.0", nil, "r")
+        ReagentStorage.delete_entry(actor, name, "1.0.0", nil, "r")
       end)
 
     wild_backend = backend_of!(:wild)
@@ -605,7 +605,7 @@ defmodule Arca.QuestionDeclarationHoldTest do
 
     other =
       actor!(:other, [checked: remains?], fn ->
-        ComponentStorage.delete_component(actor, name, "2.0.0", "other", "r")
+        ReagentStorage.delete_entry(actor, name, "2.0.0", "other", "r")
       end)
 
     assert {:paused, :checked} = state!(:other, backend_of!(:other))
@@ -621,7 +621,7 @@ defmodule Arca.QuestionDeclarationHoldTest do
     other_releases =
       unboxed(fn ->
         Arca.Repo.all(
-          from(c in Component,
+          from(c in Entry,
             where: c.athanor_id == ^@athanor and c.name == ^name and c.publisher == "other",
             select: c.version
           )
@@ -655,7 +655,7 @@ defmodule Arca.QuestionDeclarationHoldTest do
       |> row("1.0.0", "delete every table", "acme")
       |> Map.merge(%{inserted_at: now, updated_at: now})
 
-    publishing = actor!(:publish, [], fn -> ComponentStorage.put_component(actor, reworded) end)
+    publishing = actor!(:publish, [], fn -> ReagentStorage.put_entry(actor, reworded) end)
 
     publish_at = state!(:publish, backend_of!(:publish))
 

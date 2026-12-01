@@ -58,18 +58,18 @@ defmodule Compendium.OCI.Client do
          # Resolve the component ref before any network I/O so a refused
          # namespace costs nothing and, more importantly, can never be
          # reached by a ref shape that skips an earlier check.
-         {:ok, component_ref} <- Reference.to_component_ref(ref),
-         :ok <- refuse_local_namespace(component_ref),
+         {:ok, entry_ref} <- Reference.to_entry_ref(ref),
+         :ok <- refuse_local_namespace(entry_ref),
          {:ok, manifest_json, manifest_digest, manifest_opts} <- fetch_manifest(ctx, ref),
          {:ok, parsed} <- Manifest.parse(manifest_json),
-         {:ok, layers} <- Manifest.entry_layers(parsed, component_ref.kind),
+         {:ok, layers} <- Manifest.entry_layers(parsed, entry_ref.kind),
          {:ok, config_bytes} <- fetch_blob(ctx, ref, parsed.config["digest"]),
          {:ok, content_bytes} <- fetch_blob(ctx, ref, layers.content["digest"]),
          {:ok, wit_bytes} <- fetch_wit(ctx, ref, layers.wit),
          {:ok, readme_bytes} <- maybe_fetch_layer(ctx, ref, layers.readme),
          {:ok, source_bytes} <- maybe_fetch_layer(ctx, ref, layers.source),
          {:ok, cyfr_manifest} <- parse_config(config_bytes),
-         {:ok, component_ref} <- pinned_version(component_ref, ref, cyfr_manifest),
+         {:ok, entry_ref} <- pinned_version(entry_ref, ref, cyfr_manifest),
          # The digest fetch_manifest answered is the one the pull stores,
          # whether it came from the registry or the cache; the signature is
          # checked against exactly that manifest, never the tag, which may
@@ -85,9 +85,9 @@ defmodule Compendium.OCI.Client do
          {:ok, source_files} <- source_unit_files(source_bytes),
          unit_files = wit_files ++ source_files ++ readme_unit_files(readme_bytes),
          {:ok, component} <-
-           store_component(
+           store_entry(
              {ctx, Keyword.take(opts, [:claim])},
-             component_ref,
+             entry_ref,
              cyfr_manifest,
              content_bytes,
              config_bytes,
@@ -101,7 +101,7 @@ defmodule Compendium.OCI.Client do
 
       result = %{
         status: "pulled",
-        entry_ref: Prima.ComponentRef.to_string(component_ref),
+        entry_ref: Prima.EntryRef.to_string(entry_ref),
         digest: component.digest,
         manifest_digest: manifest_digest,
         size: component.size,
@@ -152,7 +152,7 @@ defmodule Compendium.OCI.Client do
   # `registry.example/local/r/foo:1.0` both resolve to the `local`
   # namespace and both are refused here, at the one point every pull passes
   # through.
-  defp refuse_local_namespace(%Prima.ComponentRef{namespace: namespace}),
+  defp refuse_local_namespace(%Prima.EntryRef{namespace: namespace}),
     do: Compendium.NamespacePolicy.refuse_remote_ingress(namespace)
 
   # ============================================================================
@@ -176,7 +176,7 @@ defmodule Compendium.OCI.Client do
   ## Parameters
 
   - `ctx` - User context
-  - `component_ref` - The entry's reference, pinned to a version
+  - `entry_ref` - The entry's reference, pinned to a version
   - `registry` - Target registry hostname (e.g., "registry.cyfr.run")
 
   ## Returns
@@ -185,20 +185,20 @@ defmodule Compendium.OCI.Client do
   - `{:error, reason}` on failure
   """
   @spec push(Context.t(), String.t(), String.t()) :: {:ok, map()} | {:error, term()}
-  def push(%Context{} = ctx, component_ref_str, registry)
-      when is_binary(component_ref_str) and is_binary(registry) do
+  def push(%Context{} = ctx, entry_ref_str, registry)
+      when is_binary(entry_ref_str) and is_binary(registry) do
     # Resolve the actual publisher name for "local" namespace so that OCI
     # annotations, config blob, and the returned reference all use the real
     # registry namespace (e.g. "moonmoon69") instead of "local".
     with :ok <- Compendium.RegistryHost.validate_host(registry),
-         {:ok, cref} <- Prima.ComponentRef.parse(component_ref_str),
+         {:ok, cref} <- Prima.EntryRef.parse(entry_ref_str),
          {:ok, publisher} <- resolve_push_publisher(cref, registry, ctx),
          :ok <- push_token(ctx, registry, publisher) do
       ctx
-      |> upload(cref, publisher, component_ref_str, registry)
+      |> upload(cref, publisher, entry_ref_str, registry)
       |> refused_token(ctx, registry, publisher)
     end
-    |> pushed(component_ref_str, registry)
+    |> pushed(entry_ref_str, registry)
   end
 
   # A push needs the push token its namespace publishes with: none stored
@@ -231,14 +231,14 @@ defmodule Compendium.OCI.Client do
 
   defp refused_token(result, _ctx, _registry, _publisher), do: result
 
-  defp upload(ctx, cref, publisher, component_ref_str, registry) do
+  defp upload(ctx, cref, publisher, entry_ref_str, registry) do
     push_cref = %{cref | namespace: publisher}
 
-    with {:ok, component} <- get_local_component(ctx, cref),
-         {:ok, content_bytes} <- get_component_content(ctx, component),
+    with {:ok, component} <- get_local_entry(ctx, cref),
+         {:ok, content_bytes} <- get_entry_content(ctx, component),
          {:ok, described} <- described_layers(ctx, component),
          {:ok, config_json} <- get_full_config(ctx, publisher, cref),
-         {:ok, oci_ref} <- Reference.from_component_ref(push_cref, registry),
+         {:ok, oci_ref} <- Reference.from_entry_ref(push_cref, registry),
          {:ok, _content_digest} <-
            Blob.upload(ctx, oci_ref, content_bytes, Manifest.content_media_type(cref.kind)),
          :ok <- upload_described(ctx, oci_ref, described),
@@ -263,7 +263,7 @@ defmodule Compendium.OCI.Client do
        %{
          status: "pushed",
          oci_reference: Reference.to_string(oci_ref),
-         entry_ref: component_ref_str,
+         entry_ref: entry_ref_str,
          manifest_digest: manifest_digest,
          registry: registry
        }}
@@ -279,7 +279,7 @@ defmodule Compendium.OCI.Client do
 
   defp described_layers(ctx, %{kind: "r"} = component) do
     wit_dir =
-      Compendium.ComponentPath.wit_dir(component.publisher, component.name, component.version)
+      Compendium.EntryPath.wit_dir(component.publisher, component.name, component.version)
 
     with {:ok, functions} <- Jason.encode(component.functions) do
       case collect_arca_files(ctx, wit_dir, wit_dir) do
@@ -315,11 +315,11 @@ defmodule Compendium.OCI.Client do
   defp tar_entries(files),
     do: Enum.map(files, fn {rel, content} -> {String.to_charlist(rel), content} end)
 
-  defp pushed({:ok, _pushed} = ok, _component_ref_str, _registry), do: ok
+  defp pushed({:ok, _pushed} = ok, _entry_ref_str, _registry), do: ok
 
-  defp pushed({:error, %Errors{} = err}, component_ref_str, registry) do
+  defp pushed({:error, %Errors{} = err}, entry_ref_str, registry) do
     Logger.error(
-      "[Compendium.OCI.Client] Push failed for #{component_ref_str} to #{registry}: #{Errors.to_log_string(err)}"
+      "[Compendium.OCI.Client] Push failed for #{entry_ref_str} to #{registry}: #{Errors.to_log_string(err)}"
     )
 
     hint = Errors.actionable_hint(err)
@@ -327,17 +327,17 @@ defmodule Compendium.OCI.Client do
     {:error, if(hint != "", do: "#{msg}. #{hint}", else: msg)}
   end
 
-  defp pushed({:error, reason}, component_ref_str, registry) when is_binary(reason) do
+  defp pushed({:error, reason}, entry_ref_str, registry) when is_binary(reason) do
     Logger.error(
-      "[Compendium.OCI.Client] Push failed for #{component_ref_str} to #{registry}: #{reason}"
+      "[Compendium.OCI.Client] Push failed for #{entry_ref_str} to #{registry}: #{reason}"
     )
 
     {:error, reason}
   end
 
-  defp pushed({:error, reason}, component_ref_str, registry) do
+  defp pushed({:error, reason}, entry_ref_str, registry) do
     Logger.error(
-      "[Compendium.OCI.Client] Push failed for #{component_ref_str} to #{registry}: #{inspect(reason)}"
+      "[Compendium.OCI.Client] Push failed for #{entry_ref_str} to #{registry}: #{inspect(reason)}"
     )
 
     # A refusal of the table (a damaged stored credential, a missing push
@@ -633,9 +633,9 @@ defmodule Compendium.OCI.Client do
     end
   end
 
-  defp store_component(
+  defp store_entry(
          {ctx, claim},
-         component_ref,
+         entry_ref,
          cyfr_manifest,
          content_bytes,
          config_bytes,
@@ -643,9 +643,9 @@ defmodule Compendium.OCI.Client do
          unit_files
        ) do
     metadata = %{
-      name: component_ref.name,
-      version: component_ref.version,
-      publisher: component_ref.namespace,
+      name: entry_ref.name,
+      version: entry_ref.version,
+      publisher: entry_ref.namespace,
       description: cyfr_manifest["description"] || "",
       tags: cyfr_manifest["tags"] || [],
       category: cyfr_manifest["category"],
@@ -660,7 +660,7 @@ defmodule Compendium.OCI.Client do
     # content, so Registry refuses the local namespace even if a future ref
     # shape slips past refuse_local_namespace/1. The registry records how
     # the bytes arrived: pulled — "oci", whatever the kind.
-    case component_ref.kind do
+    case entry_ref.kind do
       "t" ->
         Registry.publish_tincture_archive(
           ctx,
@@ -683,13 +683,13 @@ defmodule Compendium.OCI.Client do
     end
   end
 
-  defp get_local_component(ctx, cref) do
+  defp get_local_entry(ctx, cref) do
     case Registry.get(ctx, cref.name, cref.version, cref.namespace, cref.kind) do
       {:ok, component} ->
         {:ok, component}
 
       {:error, :not_found} ->
-        {:error, "Entry not found locally: #{Prima.ComponentRef.to_string(cref)}"}
+        {:error, "Entry not found locally: #{Prima.EntryRef.to_string(cref)}"}
 
       {:error, reason} ->
         {:error, "Entry lookup failed: #{failure_text(reason)}"}
@@ -706,10 +706,10 @@ defmodule Compendium.OCI.Client do
   end
 
   defp get_tincture_archive(ctx, component) do
-    publisher = Compendium.ComponentPath.normalize_publisher(component[:publisher])
+    publisher = Compendium.EntryPath.normalize_publisher(component[:publisher])
 
     version_dir =
-      Compendium.ComponentPath.version_dir("t", publisher, component[:name], component[:version])
+      Compendium.EntryPath.version_dir("t", publisher, component[:name], component[:version])
 
     entries = collect_arca_files(ctx, version_dir, version_dir)
 
@@ -725,7 +725,7 @@ defmodule Compendium.OCI.Client do
     end
   end
 
-  defp get_component_content(ctx, component) do
+  defp get_entry_content(ctx, component) do
     case component.kind do
       "t" -> get_tincture_archive(ctx, component)
       "r" -> get_wasm_bytes(ctx, component)
@@ -741,7 +741,7 @@ defmodule Compendium.OCI.Client do
   # repository and tag the push names.
   defp get_full_config(ctx, publisher, cref) do
     manifest_path =
-      Compendium.ComponentPath.manifest_path(cref.kind, cref.namespace, cref.name, cref.version)
+      Compendium.EntryPath.manifest_path(cref.kind, cref.namespace, cref.name, cref.version)
 
     with {:ok, content} <- Arca.get(Sanctum.Context.actor(ctx), manifest_path),
          {:ok, manifest} <- Jason.decode(content),
@@ -755,14 +755,14 @@ defmodule Compendium.OCI.Client do
     else
       {:error, reason} ->
         {:error,
-         "cannot read #{Compendium.ComponentPath.manifest_name()} for #{cref.name}@#{cref.version}: #{failure_text(reason)}"}
+         "cannot read #{Compendium.EntryPath.manifest_name()} for #{cref.name}@#{cref.version}: #{failure_text(reason)}"}
     end
   end
 
   # Read README.md from the entry's filesystem directory.
   defp get_readme_bytes(ctx, cref) do
     readme_path =
-      Compendium.ComponentPath.file_path(
+      Compendium.EntryPath.file_path(
         cref.kind,
         cref.namespace,
         cref.name,
@@ -779,7 +779,7 @@ defmodule Compendium.OCI.Client do
   # Create a gzipped tarball of the src/ directory from the entry's filesystem.
   defp get_source_tarball(ctx, cref) do
     src_dir =
-      Compendium.ComponentPath.version_dir(cref.kind, cref.namespace, cref.name, cref.version) ++
+      Compendium.EntryPath.version_dir(cref.kind, cref.namespace, cref.name, cref.version) ++
         ["src"]
 
     case collect_arca_files(ctx, src_dir, src_dir) do
@@ -839,15 +839,15 @@ defmodule Compendium.OCI.Client do
 
   # A digest-pinned ref names no version: the component is stored under the
   # version its own config declares, which the digest covers.
-  defp pinned_version(component_ref, %Reference{tag: nil, digest: digest}, cyfr_manifest)
+  defp pinned_version(entry_ref, %Reference{tag: nil, digest: digest}, cyfr_manifest)
        when is_binary(digest) do
     case cyfr_manifest["version"] do
-      version when is_binary(version) -> {:ok, %{component_ref | version: version}}
+      version when is_binary(version) -> {:ok, %{entry_ref | version: version}}
       _ -> {:error, "Config blob of #{digest} declares no version"}
     end
   end
 
-  defp pinned_version(component_ref, _ref, _cyfr_manifest), do: {:ok, component_ref}
+  defp pinned_version(entry_ref, _ref, _cyfr_manifest), do: {:ok, entry_ref}
 
   defp parse_config(config_bytes) do
     case Jason.decode(config_bytes) do
@@ -899,7 +899,7 @@ defmodule Compendium.OCI.Client do
 
     with {:ok, tar_binary} <- inflate_layer(wit_bytes, ceiling, "WIT"),
          {:ok, entries} <- unpack_layer(tar_binary, "WIT") do
-      wit = Compendium.ComponentPath.wit_name()
+      wit = Compendium.EntryPath.wit_name()
 
       Enum.reduce_while(entries, {:ok, []}, fn {segments, content}, {:ok, acc} ->
         cond do
@@ -1014,10 +1014,10 @@ defmodule Compendium.OCI.Client do
   # namespace (`r:local.foo:0.1.0` -> `r:alice.foo:0.1.0`). An explicit,
   # non-local namespace in the ref (a publisher membership) is used as-is.
   defp resolve_push_publisher(cref, registry, %Context{} = ctx) do
-    # local (and its blank-namespace normalization — ComponentPath's one
+    # local (and its blank-namespace normalization — EntryPath's one
     # rule) remaps to the caller's claimed personal namespace; anything
     # else pushes under its own name.
-    if Compendium.ComponentPath.local_publisher?(cref.namespace) do
+    if Compendium.EntryPath.local_publisher?(cref.namespace) do
       case Sanctum.Namespace.lookup_status(ctx.user_id) do
         {:ok, slug} ->
           {:ok, slug}

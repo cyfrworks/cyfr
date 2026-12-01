@@ -316,7 +316,7 @@ defmodule Emissary.Web.FrameSocketTest do
     now = DateTime.utc_now() |> DateTime.truncate(:microsecond)
 
     {:ok, _} =
-      Arca.ComponentStorage.put_component(Sanctum.Context.actor(ctx), %{
+      Arca.ReagentStorage.put_entry(Sanctum.Context.actor(ctx), %{
         id: "cmp_#{name}_#{System.unique_integer([:positive])}",
         name: name,
         version: @version,
@@ -1028,7 +1028,7 @@ defmodule Emissary.Web.FrameSocketTest do
     # path for the version.
     {1, _} =
       Arca.Repo.update_all(
-        from(c in Arca.Schemas.Component, where: c.name == ^name),
+        from(c in Arca.Schemas.Entry, where: c.name == ^name),
         set: [release_digest: "sha256:" <> String.duplicate("f", 64)]
       )
 

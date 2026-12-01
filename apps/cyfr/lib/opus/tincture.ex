@@ -106,7 +106,7 @@ defmodule Opus.Tincture do
   # `ctx` is the caller's, as the gate admitted it; `source_ctx` the one
   # the tincture was read under, which the run's identity derives from.
   defp run(ctx, source_ctx, tincture, reference, call, route) do
-    tincture_ref = Prima.ComponentRef.build("t", tincture.publisher, tincture.name)
+    tincture_ref = Prima.EntryRef.build("t", tincture.publisher, tincture.name)
 
     # The run's context is the tincture's, correlated by the request the
     # gate filed this call under, and started on the caller's admission

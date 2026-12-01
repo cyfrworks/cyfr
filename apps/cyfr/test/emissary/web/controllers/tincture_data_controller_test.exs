@@ -201,7 +201,7 @@ defmodule Emissary.Web.TinctureDataControllerTest do
     now = DateTime.utc_now() |> DateTime.truncate(:microsecond)
 
     {:ok, _} =
-      Arca.ComponentStorage.put_component(Sanctum.Context.actor(ctx), %{
+      Arca.ReagentStorage.put_entry(Sanctum.Context.actor(ctx), %{
         id: "cmp_#{name}_#{System.unique_integer([:positive])}",
         name: name,
         version: Map.get(manifest, "version", @version),
@@ -405,7 +405,7 @@ defmodule Emissary.Web.TinctureDataControllerTest do
 
       {1, _} =
         Arca.Repo.update_all(
-          from(c in Arca.Schemas.Component, where: c.name == "moved-dash"),
+          from(c in Arca.Schemas.Entry, where: c.name == "moved-dash"),
           set: [release_digest: "sha256:" <> String.duplicate("f", 64)]
         )
 
@@ -499,7 +499,7 @@ defmodule Emissary.Web.TinctureDataControllerTest do
 
   defp digest_of(name) do
     Arca.Repo.one!(
-      from(c in Arca.Schemas.Component, where: c.name == ^name, select: c.release_digest)
+      from(c in Arca.Schemas.Entry, where: c.name == ^name, select: c.release_digest)
     )
   end
 
@@ -641,7 +641,7 @@ defmodule Emissary.Web.TinctureDataControllerTest do
         )
 
       {1, _} =
-        from(e in Arca.Schemas.Component, where: e.name == ^name and e.kind == "r")
+        from(e in Arca.Schemas.Entry, where: e.name == ^name and e.kind == "r")
         |> Arca.Repo.update_all(
           set: [
             functions:
@@ -674,7 +674,7 @@ defmodule Emissary.Web.TinctureDataControllerTest do
     # The tincture's owner profile, its head activating the tincture and
     # the reagent and granting the edge between them.
     defp owner_profile!(source, node, dep) do
-      {:ok, component, _ref} = Compendium.Component.resolve_component(source, node)
+      {:ok, component, _ref} = Compendium.Entry.resolve_entry(source, node)
       {:ok, %{graph: activation}} = Compendium.Activation.resolve_verified(source, component)
       limits = Prima.Test.AuthorityFixtures.limits_map(%{})
 

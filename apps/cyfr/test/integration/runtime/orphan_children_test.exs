@@ -2,7 +2,7 @@
 # Copyright 2026 CYFR Works Inc.
 
 Code.require_file("support/nested_execution_helper.exs", __DIR__)
-Code.require_file("support/formula_host_helper.exs", __DIR__)
+Code.require_file("support/caller_host_helper.exs", __DIR__)
 
 defmodule Cyfr.OrphanChildrenTest do
   @moduledoc """
@@ -26,7 +26,7 @@ defmodule Cyfr.OrphanChildrenTest do
   probe under another name, whose consent, an edge of the probe's, grants
   it one second. What a run that ended asks is posted as its runner's
   host call, over the wire with the keys of its attempt
-  (`Cyfr.Test.FormulaHost`).
+  (`Cyfr.Test.CallerHost`).
   """
 
   use ExUnit.Case, async: false
@@ -35,7 +35,7 @@ defmodule Cyfr.OrphanChildrenTest do
   import Ecto.Query, only: [from: 2]
 
   alias Cyfr.Test.{RuntimeService, TwoServices}
-  alias Cyfr.Test.FormulaHost
+  alias Cyfr.Test.CallerHost
   alias Cyfr.Test.NestedExecution, as: Probe
   alias Sanctum.Consent.{Bootstrap}
 
@@ -356,7 +356,7 @@ defmodule Cyfr.OrphanChildrenTest do
     assert_receive {:held, ^root_id, close}, 30_000
 
     {root_id, TwoServices.entered(root_id),
-     %{close: close, host: FormulaHost.current!(ctx.athanor_id, root_id)}}
+     %{close: close, host: CallerHost.current!(ctx.athanor_id, root_id)}}
   end
 
   # A root run of the probe in a process of its own, which waits on it.
@@ -389,7 +389,7 @@ defmodule Cyfr.OrphanChildrenTest do
     # The run's row ended under its runner's claim: the child its runner
     # asks CYFR to admit is answered `ended` before anything is admitted
     # or charged.
-    assert FormulaHost.admit_child(row.host, Probe.probe_ref(), Probe.held_input()) ==
+    assert CallerHost.admit_child(row.host, Probe.probe_ref(), Probe.held_input()) ==
              {:error, "ended", %{}}
 
     assert children_of(root_id) == []

@@ -25,12 +25,12 @@
 //! **A reagent's bytes** are compiled in memory, on the compile thread,
 //! only after they hash to their digest. The engine's configuration is
 //! what refuses each refused feature; a compile it refuses is classified
-//! there, after it, in `Prima.ComponentFeatures`'s order (`classify`):
+//! there, after it, in `Prima.ReagentFeatures`'s order (`classify`):
 //! valid with the refused features off, the failure is the engine's own,
 //! "Component compilation failed: ..."; otherwise valid with the
 //! validator's defaults it uses a refused feature, and invalid it is no
 //! WebAssembly, each in Prima's sentence
-//! (`tests/fixtures/component_features.json`). Nothing validates on the
+//! (`tests/fixtures/reagent_features.json`). Nothing validates on the
 //! runner's own thread, so an attempt's budget, its lease and both
 //! channels run on whatever the compile thread is doing. A compile is
 //! kept for 15 minutes by digest, and leaves when they pass.
@@ -88,7 +88,7 @@ pub const KEPT_FOR: Duration = Duration::from_secs(15 * 60);
 const COMPILE_STACK_BYTES: usize = 8 * 1024 * 1024;
 
 /// The features a reagent may not use, by wasmparser's names
-/// (`Prima.ComponentFeatures.refused/0`).
+/// (`Prima.ReagentFeatures.refused/0`).
 pub const REFUSED: [(&str, WasmFeatures); 13] = [
     ("cm-async-stackful", WasmFeatures::CM_ASYNC_STACKFUL),
     (
@@ -154,7 +154,7 @@ pub fn classify(bytes: &[u8]) -> Result<(), Unadmitted> {
 }
 
 /// The sentence of a refusal of the reagent of `digest`
-/// (`Prima.Refusal`'s, held to `tests/fixtures/component_features.json`).
+/// (`Prima.Refusal`'s, held to `tests/fixtures/reagent_features.json`).
 pub fn unadmitted(refusal: Unadmitted, digest: &str) -> String {
     match refusal {
         Unadmitted::FeatureRefused => format!(

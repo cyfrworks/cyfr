@@ -1765,7 +1765,7 @@ defmodule Aqua.Loop do
   # page as a launch that needs consent opens it.
   defp execute(%State{} = state, _step, %Call{kind: :ui, tool: "request_setup", args: args}) do
     with ref when is_binary(ref) <- Map.get(args, "entry_ref"),
-         {:ok, _parsed} <- Prima.ComponentRef.parse(ref) do
+         {:ok, _parsed} <- Prima.EntryRef.parse(ref) do
       announce(state, :consent_required, %{ref: ref, user_id: ctx(state).user_id})
       {:ok, "The setup form for #{ref} is open for the person"}
     else

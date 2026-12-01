@@ -836,7 +836,7 @@ fn a_child_or_tool_refused_for_a_setup_is_handed_the_setup_as_its_remediation() 
         .expect("setup_required")
         .clone();
     assert!(!cases.is_empty());
-    let payload = json!({"need": "api_key", "component_ref": "r:local.probe:0.1.0"});
+    let payload = json!({"need": "api_key", "entry_ref": "r:local.probe:0.1.0"});
     let mut ops: Vec<Value> = (0..cases.len())
         .map(|n| tool("component", &format!("setup_{n}"), &json!({})))
         .collect();

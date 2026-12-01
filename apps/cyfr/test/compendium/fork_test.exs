@@ -5,7 +5,7 @@ defmodule Compendium.ForkTest do
   use ExUnit.Case, async: false
 
   alias Compendium.Fork
-  alias Prima.ComponentRef
+  alias Prima.EntryRef
 
   setup tags do
     Cyfr.Test.Sandbox.setup!(tags)
@@ -29,7 +29,7 @@ defmodule Compendium.ForkTest do
   # Helpers — create a fake "published" entry at a non-local namespace
   # ============================================================================
 
-  defp create_source_component(kind, publisher, name, version, opts \\ []) do
+  defp create_source_entry(kind, publisher, name, version, opts \\ []) do
     files =
       if(Keyword.get(opts, :with_source, true),
         do: [
@@ -43,7 +43,7 @@ defmodule Compendium.ForkTest do
           else: []
         )
 
-    Arca.Test.UnitFixtures.tenant_component!(
+    Arca.Test.UnitFixtures.tenant_entry!(
       Sanctum.TestContext.local(),
       kind,
       publisher,
@@ -60,7 +60,7 @@ defmodule Compendium.ForkTest do
     )
   end
 
-  defp create_tincture_component(publisher, name, version, opts \\ []) do
+  defp create_tincture_entry(publisher, name, version, opts \\ []) do
     files =
       [
         {"index.html", "<html><body>Hello</body></html>"},
@@ -72,7 +72,7 @@ defmodule Compendium.ForkTest do
           else: []
         ) ++ Keyword.get(opts, :files, [])
 
-    Arca.Test.UnitFixtures.tenant_component!(
+    Arca.Test.UnitFixtures.tenant_entry!(
       Sanctum.TestContext.local(),
       "t",
       publisher,
@@ -90,7 +90,7 @@ defmodule Compendium.ForkTest do
   end
 
   defp parse_ref!(ref_str) do
-    {:ok, cref} = ComponentRef.parse(ref_str)
+    {:ok, cref} = EntryRef.parse(ref_str)
     cref
   end
 
@@ -100,7 +100,7 @@ defmodule Compendium.ForkTest do
 
   describe "fork happy path (WASM)" do
     test "forks a reagent to local namespace", %{ctx: ctx} do
-      create_source_component("r", "acme", "my-tool", "1.0.0",
+      create_source_entry("r", "acme", "my-tool", "1.0.0",
         with_wasm: true,
         with_readme: true
       )
@@ -194,8 +194,8 @@ defmodule Compendium.ForkTest do
           )
       end
 
-      create_source_component("r", "acme", "lineage-tool", "1.0.0", with_wasm: true)
-      create_source_component("r", "acme", "lineage-tool", "1.1.0", with_wasm: true)
+      create_source_entry("r", "acme", "lineage-tool", "1.0.0", with_wasm: true)
+      create_source_entry("r", "acme", "lineage-tool", "1.1.0", with_wasm: true)
 
       source_ref = parse_ref!("r:acme.lineage-tool:1.0.0")
       assert {:ok, _} = Fork.fork(ctx, source_ref, name: "my-lineage")
@@ -219,7 +219,7 @@ defmodule Compendium.ForkTest do
 
   describe "fork happy path (tincture)" do
     test "forks a tincture to local namespace", %{ctx: ctx} do
-      create_tincture_component("acme", "my-dash", "1.0.0")
+      create_tincture_entry("acme", "my-dash", "1.0.0")
 
       source_ref = parse_ref!("t:acme.my-dash:1.0.0")
       assert {:ok, result} = Fork.fork(ctx, source_ref)
@@ -261,7 +261,7 @@ defmodule Compendium.ForkTest do
 
   describe "no source error" do
     test "errors when the entry has no src/ directory", %{ctx: ctx} do
-      create_source_component("r", "acme", "no-src", "1.0.0", with_source: false)
+      create_source_entry("r", "acme", "no-src", "1.0.0", with_source: false)
 
       source_ref = parse_ref!("r:acme.no-src:1.0.0")
 
@@ -276,12 +276,12 @@ defmodule Compendium.ForkTest do
   describe "unparseable source manifest" do
     # Reject malformed manifests; a fork must record its own identity and forked_from.
     test "refuses rather than copying the source's identity", %{ctx: ctx} do
-      create_source_component("r", "acme", "bad-manifest", "1.0.0")
+      create_source_entry("r", "acme", "bad-manifest", "1.0.0")
 
       Arca.Test.UnitFixtures.unit_write!(
         ctx,
-        Compendium.ComponentPath.version_dir("r", "acme", "bad-manifest", "1.0.0"),
-        Compendium.ComponentPath.manifest_name(),
+        Compendium.EntryPath.version_dir("r", "acme", "bad-manifest", "1.0.0"),
+        Compendium.EntryPath.manifest_name(),
         "{not json"
       )
 
@@ -290,11 +290,11 @@ defmodule Compendium.ForkTest do
       assert inspect(reason) =~ "not a JSON object"
 
       # And nothing was written under the target's name.
-      target = Compendium.ComponentPath.version_dir("r", "local", "bad-manifest", "1.0.0")
+      target = Compendium.EntryPath.version_dir("r", "local", "bad-manifest", "1.0.0")
 
       refute Arca.exists?(
                Sanctum.Context.actor(ctx),
-               target ++ [Compendium.ComponentPath.manifest_name()]
+               target ++ [Compendium.EntryPath.manifest_name()]
              )
     end
   end
@@ -310,9 +310,9 @@ defmodule Compendium.ForkTest do
 
   describe "target already exists" do
     test "errors when the target entry already exists", %{ctx: ctx} do
-      create_source_component("r", "acme", "my-tool", "1.0.0")
+      create_source_entry("r", "acme", "my-tool", "1.0.0")
       # Create the target too
-      create_source_component("r", "local", "my-tool", "1.0.0")
+      create_source_entry("r", "local", "my-tool", "1.0.0")
 
       source_ref = parse_ref!("r:acme.my-tool:1.0.0")
       assert {:error, msg} = Fork.fork(ctx, source_ref)
@@ -326,7 +326,7 @@ defmodule Compendium.ForkTest do
 
   describe "custom name" do
     test "forks with a different name", %{ctx: ctx} do
-      create_source_component("r", "acme", "original", "1.0.0")
+      create_source_entry("r", "acme", "original", "1.0.0")
 
       source_ref = parse_ref!("r:acme.original:1.0.0")
       assert {:ok, result} = Fork.fork(ctx, source_ref, name: "my-fork")
@@ -351,7 +351,7 @@ defmodule Compendium.ForkTest do
 
   describe "custom version" do
     test "forks with a different version", %{ctx: ctx} do
-      create_source_component("r", "acme", "my-flow", "2.0.0")
+      create_source_entry("r", "acme", "my-flow", "2.0.0")
 
       source_ref = parse_ref!("r:acme.my-flow:2.0.0")
       assert {:ok, result} = Fork.fork(ctx, source_ref, version: "0.1.0")
@@ -374,7 +374,7 @@ defmodule Compendium.ForkTest do
 
   describe "shipped files" do
     test "copies each file the version ships when forking a tincture", %{ctx: ctx} do
-      create_tincture_component("acme", "db-dash", "1.0.0",
+      create_tincture_entry("acme", "db-dash", "1.0.0",
         files: [{"data.db", "fake-sqlite-db"}]
       )
 
@@ -413,14 +413,14 @@ defmodule Compendium.ForkTest do
 
   # ============================================================================
   # MCP Handler Guards (tested via Fork module directly since they're in MCP)
-  # These test the ComponentRef.parse guards that the MCP handler applies
+  # These test the EntryRef.parse guards that the MCP handler applies
   # ============================================================================
 
   describe "a server that lost its control-plane slot" do
     test "a fork refused for ownership answers the ownership refusal and lands nothing", %{
       ctx: ctx
     } do
-      create_source_component("r", "acme", "unowned-tool", "1.0.0", with_wasm: true)
+      create_source_entry("r", "acme", "unowned-tool", "1.0.0", with_wasm: true)
       on_exit(fn -> Arca.ControlPlane.record(:unclaimed) end)
       Arca.ControlPlane.record(:lost)
 
@@ -438,9 +438,9 @@ defmodule Compendium.ForkTest do
 
   describe "version required (guard at Fork level)" do
     test "fork validates version is present" do
-      # ComponentRef with nil version would be caught by MCP handler,
-      # but Fork.fork also validates via ComponentRef.validate_version
-      cref = %ComponentRef{kind: "r", namespace: "acme", name: "tool", version: nil}
+      # EntryRef with nil version would be caught by MCP handler,
+      # but Fork.fork also validates via EntryRef.validate_version
+      cref = %EntryRef{kind: "r", namespace: "acme", name: "tool", version: nil}
       ctx = Sanctum.TestContext.local()
       assert {:error, msg} = Fork.fork(ctx, cref)
       assert msg =~ "version"

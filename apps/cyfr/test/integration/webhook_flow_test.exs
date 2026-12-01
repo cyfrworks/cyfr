@@ -58,7 +58,7 @@ defmodule CyfrWeb.WebhookFlowIntegrationTest do
     # Registered but artifact-less: create-time target validation passes,
     # execution fails cleanly, which is the path these tests observe.
     comp = "wh-target-#{System.unique_integer([:positive])}"
-    Sanctum.Test.ComponentHelpers.register_test_component(comp, "1.0.0", "r", %{})
+    Sanctum.Test.EntryHelpers.register_test_entry(comp, "1.0.0", "r", %{})
     profile = Sanctum.Test.ConsentFixtures.bindable_profile(ctx, "r:local.#{comp}")
 
     {:ok, result} =

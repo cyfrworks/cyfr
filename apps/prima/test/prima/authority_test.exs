@@ -16,8 +16,8 @@ defmodule Prima.AuthorityTest do
   alias Prima.Authority.Blob
   alias Prima.Authority.Blob.Edge
 
-  @formula "r:local.daily-report"
-  @catalyst "r:supabase.com.database"
+  @caller "r:local.daily-report"
+  @callee "r:supabase.com.database"
   @ceiling Prima.Limits.Ceiling.lowered(%{})
   @projection %{"fields" => %{"url" => "url"}, "scopes" => []}
 
@@ -44,25 +44,25 @@ defmodule Prima.AuthorityTest do
       Blob.parse(%{
         "canonical" => "jcs-1",
         "nodes" => %{
-          @formula => %{
+          @caller => %{
             "limits" => limits_map(),
             "edges" =>
               edges ||
                 %{
                   "@ingress" => %{},
-                  "#{@catalyst}|source" => %{
+                  "#{@callee}|source" => %{
                     "vault" =>
                       Prima.Test.AuthorityFixtures.bound_vault(
-                        @formula,
-                        "#{@catalyst}|source",
+                        @caller,
+                        "#{@callee}|source",
                         "vault-1",
                         "sha256:aaa",
                         projection: @projection,
                         named: %{
                           "Second" =>
                             Prima.Test.AuthorityFixtures.bound_vault(
-                              @formula,
-                              "#{@catalyst}|source",
+                              @caller,
+                              "#{@callee}|source",
                               "vault-2",
                               "sha256:bbb",
                               name: "Second",
@@ -74,7 +74,7 @@ defmodule Prima.AuthorityTest do
                   }
                 }
           },
-          @catalyst => %{"limits" => limits_map(%{"timeout" => "30s"}), "edges" => %{}}
+          @callee => %{"limits" => limits_map(%{"timeout" => "30s"}), "edges" => %{}}
         }
       })
 
@@ -86,10 +86,10 @@ defmodule Prima.AuthorityTest do
       %{
         profile_id: "prof-1",
         consent_id: "consent-1",
-        source_ref: @formula,
+        source_ref: @caller,
         kind: :owner,
         invoke_mode: :open_inert,
-        activation: %{@formula => "sha256:f", @catalyst => "sha256:c"}
+        activation: %{@caller => "sha256:f", @callee => "sha256:c"}
       },
       overrides
     )
@@ -105,15 +105,15 @@ defmodule Prima.AuthorityTest do
 
       assert auth.profile_id == "prof-1"
       assert auth.consent_id == "consent-1"
-      assert auth.source_ref == @formula
+      assert auth.source_ref == @caller
       assert auth.profile_kind == :owner
       assert auth.invoke_mode == :open_inert
-      assert auth.cursor == {:bound, @formula}
+      assert auth.cursor == {:bound, @caller}
       assert %Edge{vault: nil, egress: nil, tools: []} = auth.resources
-      assert auth.chain == [@formula]
+      assert auth.chain == [@caller]
       assert auth.depth == 0
       assert Authority.bound?(auth)
-      assert Authority.current_node(auth) == {:ok, @formula}
+      assert Authority.current_node(auth) == {:ok, @caller}
     end
 
     test "fails closed without a source node" do
@@ -124,7 +124,7 @@ defmodule Prima.AuthorityTest do
     test "fails closed without an @ingress edge" do
       no_ingress = blob(%{})
 
-      assert {:error, {:missing_ingress, @formula}} =
+      assert {:error, {:missing_ingress, @caller}} =
                Authority.root(profile(), no_ingress, ceiling: @ceiling)
     end
 
@@ -146,7 +146,7 @@ defmodule Prima.AuthorityTest do
         "@ingress" => %{
           "vault" =>
             Prima.Test.AuthorityFixtures.bound_vault(
-              @formula,
+              @caller,
               "@ingress",
               "vault-1",
               "sha256:aaa",
@@ -154,7 +154,7 @@ defmodule Prima.AuthorityTest do
               named: %{
                 "Second" =>
                   Prima.Test.AuthorityFixtures.bound_vault(
-                    @formula,
+                    @caller,
                     "@ingress",
                     "vault-2",
                     "sha256:bbb",
@@ -170,9 +170,9 @@ defmodule Prima.AuthorityTest do
         Authority.root(profile(), blob(named), ceiling: @ceiling, connection: "Second")
 
       assert picked.resources.vault.entry_id == "vault-2"
-      assert picked.resources.vault.binding_key == "#{@formula}|@ingress|name:Second"
+      assert picked.resources.vault.binding_key == "#{@caller}|@ingress|name:Second"
       refute Map.has_key?(picked.resources.vault, :named)
-      assert picked.cursor == {:bound, @formula}
+      assert picked.cursor == {:bound, @caller}
 
       # The picked binding reads back from the wire as the root holds it.
       assert {:ok, back} = picked |> Authority.to_wire() |> Authority.from_wire()
@@ -182,7 +182,7 @@ defmodule Prima.AuthorityTest do
       # bindings beside it.
       {:ok, default} = Authority.root(profile(), blob(named), ceiling: @ceiling)
       assert default.resources.vault.entry_id == "vault-1"
-      assert default.resources.vault.binding_key == "#{@formula}|@ingress|default"
+      assert default.resources.vault.binding_key == "#{@caller}|@ingress|default"
       assert %{"Second" => %{entry_id: "vault-2"}} = default.resources.vault.named
 
       assert {:ok, %{resources: resources}} =
@@ -199,7 +199,7 @@ defmodule Prima.AuthorityTest do
         "@ingress" => %{
           "vault" =>
             Prima.Test.AuthorityFixtures.bound_vault(
-              @formula,
+              @caller,
               "@ingress",
               "vault-1",
               "sha256:aaa",
@@ -225,7 +225,7 @@ defmodule Prima.AuthorityTest do
                Authority.root(profile(%{invoke_mode: :always}), blob(), ceiling: @ceiling)
 
       assert {:error, {:invalid_profile, :activation}} =
-               Authority.root(profile(%{activation: %{@formula => 42}}), blob(),
+               Authority.root(profile(%{activation: %{@caller => 42}}), blob(),
                  ceiling: @ceiling
                )
 
@@ -256,7 +256,7 @@ defmodule Prima.AuthorityTest do
       assert child.profile_kind == nil
       assert child.activation == %{}
       assert child.invoke_mode == :open_inert
-      assert child.chain == [@formula, "r:evil.corp.tool"]
+      assert child.chain == [@caller, "r:evil.corp.tool"]
       assert child.depth == 1
       assert Authority.limits(child) == Authority.zero_limits()
       # Still spends the root's budget.
@@ -269,29 +269,29 @@ defmodule Prima.AuthorityTest do
 
       assert grandchild.policy == :none
       assert grandchild.cursor == :unbound
-      assert grandchild.chain == [@formula, "r:evil.corp.tool", "r:local.http"]
+      assert grandchild.chain == [@caller, "r:evil.corp.tool", "r:local.http"]
       assert grandchild.depth == 2
     end
 
     test "a bound child holds the edge's default binding, without its named ones", %{
       auth: auth
     } do
-      {:ok, edge} = Blob.lookup_edge(auth.policy, @formula, @catalyst, "source")
+      {:ok, edge} = Blob.lookup_edge(auth.policy, @caller, @callee, "source")
       assert Map.has_key?(edge.vault, :named)
 
-      child = Authority.bound_child(auth, @catalyst, edge)
-      assert child.cursor == {:bound, @catalyst}
+      child = Authority.bound_child(auth, @callee, edge)
+      assert child.cursor == {:bound, @callee}
       assert child.resources.vault == Map.delete(edge.vault, :named)
       assert child.resources.egress == edge.egress
     end
 
     test "a bound child that picked a named account holds that binding alone", %{auth: auth} do
-      {:ok, edge} = Blob.lookup_edge(auth.policy, @formula, @catalyst, "source")
+      {:ok, edge} = Blob.lookup_edge(auth.policy, @caller, @callee, "source")
       {:ok, second} = Blob.vault_for(edge, "Second")
 
-      child = Authority.bound_child(auth, @catalyst, edge, second)
+      child = Authority.bound_child(auth, @callee, edge, second)
       assert child.resources.vault.entry_id == "vault-2"
-      assert child.resources.vault.binding_key == "#{@formula}|#{@catalyst}|source|name:Second"
+      assert child.resources.vault.binding_key == "#{@caller}|#{@callee}|source|name:Second"
       refute Map.has_key?(child.resources.vault, :named)
       assert child.depth == 1
 
@@ -301,12 +301,12 @@ defmodule Prima.AuthorityTest do
     end
 
     test "self_child preserves cursor and resources", %{auth: auth} do
-      child = Authority.self_child(auth, @formula)
+      child = Authority.self_child(auth, @caller)
 
       assert child.cursor == auth.cursor
       assert child.resources == auth.resources
       assert child.policy == auth.policy
-      assert child.chain == [@formula, @formula]
+      assert child.chain == [@caller, @caller]
       assert child.depth == 1
     end
   end
@@ -314,15 +314,15 @@ defmodule Prima.AuthorityTest do
   describe "credential_holder?/2" do
     setup do
       {:ok, auth} = Authority.root(profile(), blob(), ceiling: @ceiling)
-      {:ok, edge} = Blob.lookup_edge(auth.policy, @formula, @catalyst, "source")
-      %{auth: auth, bound: Authority.bound_child(auth, @catalyst, edge)}
+      {:ok, edge} = Blob.lookup_edge(auth.policy, @caller, @callee, "source")
+      %{auth: auth, bound: Authority.bound_child(auth, @callee, edge)}
     end
 
     test "a run bound to an entry Sanctum says is disclosed holds a readable credential, " <>
            "and so does its call of itself",
          %{bound: bound} do
       assert Authority.credential_holder?(bound, true)
-      assert Authority.credential_holder?(Authority.self_child(bound, @catalyst), true)
+      assert Authority.credential_holder?(Authority.self_child(bound, @callee), true)
 
       # The same binding on an attach-only entry holds none.
       refute Authority.credential_holder?(bound, false)
@@ -372,8 +372,8 @@ defmodule Prima.AuthorityTest do
       bound = fn wire, ref -> Map.put(wire, "cursor", %{"bound" => ref}) end
       zero = Authority.to_wire(Authority.zero())
 
-      assert {:error, {:invalid_wire_cursor, {:bound_without_policy, @formula}}} =
-               Authority.from_wire(bound.(zero, @formula))
+      assert {:error, {:invalid_wire_cursor, {:bound_without_policy, @caller}}} =
+               Authority.from_wire(bound.(zero, @caller))
 
       {:ok, root} = Authority.root(profile(), blob(), ceiling: @ceiling)
       rooted = Authority.to_wire(root)
@@ -397,8 +397,8 @@ defmodule Prima.AuthorityTest do
   describe "from_wire/1" do
     setup do
       {:ok, root} = Authority.root(profile(), blob(), ceiling: @ceiling)
-      {:ok, edge} = Blob.lookup_edge(root.policy, @formula, @catalyst, "source")
-      %{root: root, child: Authority.bound_child(root, @catalyst, edge)}
+      {:ok, edge} = Blob.lookup_edge(root.policy, @caller, @callee, "source")
+      %{root: root, child: Authority.bound_child(root, @callee, edge)}
     end
 
     test "reads back a root, a bound child, an unbound child and the zero authority",

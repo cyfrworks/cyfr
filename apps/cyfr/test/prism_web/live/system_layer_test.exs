@@ -5734,7 +5734,7 @@ defmodule PrismWeb.SystemLayerTest do
     defp markets!(ctx, versions, fields, desktops \\ %{}) do
       for version <- versions do
         unit =
-          Arca.Test.UnitFixtures.tenant_component!(ctx, "t", "local", "markets", version,
+          Arca.Test.UnitFixtures.tenant_entry!(ctx, "t", "local", "markets", version,
             manifest: %{
               "name" => "markets",
               "version" => version,
@@ -5749,7 +5749,7 @@ defmodule PrismWeb.SystemLayerTest do
         {:ok, _} =
           Compendium.Registry.register_from_arca(
             ctx,
-            Compendium.ComponentPath.version_dir("t", "local", "markets", version)
+            Compendium.EntryPath.version_dir("t", "local", "markets", version)
           )
 
         unit

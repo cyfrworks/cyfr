@@ -213,7 +213,7 @@ fn args ->
     ["publish", token, dir, name, version] ->
       {:ok, ctx} = Sanctum.Caller.establish({:session, token}, entry: :proxy)
       actor = Sanctum.Context.actor(ctx)
-      unit = Prima.ComponentPath.version_dir("t", "local", name, version)
+      unit = Prima.EntryPath.version_dir("t", "local", name, version)
 
       # One commit of the whole unit, its row and its revision, as a local
       # build lands one (`Arca.Overlay.commit_unit/4`): a plain write under
@@ -379,8 +379,8 @@ fn args ->
       spec = Map.fetch!(asked.(ask), "spec")
       tincture = Map.fetch!(spec, "tincture")
 
-      {:ok, component} = Sanctum.Consent.Plan.fetch_component(ctx, tincture)
-      {:ok, activation} = Sanctum.Consent.Components.resolve(ctx, component)
+      {:ok, component} = Sanctum.Consent.Plan.fetch_entry(ctx, tincture)
+      {:ok, activation} = Sanctum.Consent.Entries.resolve(ctx, component)
       graph = activation.graph
       {:ok, rows} = Sanctum.Consent.Plan.closure_rows(ctx, component, graph)
 

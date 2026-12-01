@@ -726,7 +726,7 @@ defmodule PrismWeb.ConsentSheetComponent do
   def handle_event("open_picker", %{"node" => node, "path" => path}, socket) do
     CyfrWeb.ContextGuard.guard(socket, fn socket ->
       asked = asked_values(socket.assigns.plan, node, "storage", "paths")
-      folder = Prima.ComponentPath.door_path(path)
+      folder = Prima.EntryPath.door_path(path)
 
       if folder != nil and inside?(folder, asked) do
         case Ops.call_tool(socket, "file/list", %{"path" => String.trim_trailing(folder, "/")}) do
@@ -752,13 +752,13 @@ defmodule PrismWeb.ConsentSheetComponent do
   def handle_event("close_picker", _params, socket), do: {:noreply, assign(socket, :picker, nil)}
 
   # A path the person picked: inside the ask, in the storage door's
-  # spelling (`Prima.ComponentPath.door_path/1`), so the call it is meant
+  # spelling (`Prima.EntryPath.door_path/1`), so the call it is meant
   # to cover matches it. It takes the place of what it narrows, the asked
   # folder it sits in.
   def handle_event("pick_path", %{"node" => node, "path" => path}, socket) do
     CyfrWeb.ContextGuard.guard(socket, fn socket ->
       asked = asked_values(socket.assigns.plan, node, "storage", "paths")
-      picked = Prima.ComponentPath.door_path(path)
+      picked = Prima.EntryPath.door_path(path)
 
       if picked != nil and inside?(picked, asked) do
         granted = granted_values(socket, node, "storage", "paths")
@@ -1068,7 +1068,7 @@ defmodule PrismWeb.ConsentSheetComponent do
   defp put_node(subset, node, record) when record == %{}, do: Map.delete(subset, node)
   defp put_node(subset, node, record), do: Map.put(subset, node, record)
 
-  defp inside?(path, asked), do: Prima.ComponentPath.path_granted?(path, asked)
+  defp inside?(path, asked), do: Prima.EntryPath.path_granted?(path, asked)
 
   # ---------------------------------------------------------------------------
   # The walk
@@ -2840,7 +2840,7 @@ defmodule PrismWeb.ConsentSheetComponent do
 
   # The namespace that publishes an entry.
   defp publisher(node) do
-    case Prima.ComponentRef.parse(node || "") do
+    case Prima.EntryRef.parse(node || "") do
       {:ok, %{namespace: namespace}} when is_binary(namespace) -> namespace
       _unreadable -> "its publisher"
     end
@@ -3038,7 +3038,7 @@ defmodule PrismWeb.ConsentSheetComponent do
   """
   @spec word(String.t() | nil) :: String.t()
   def word(ref) do
-    case Prima.ComponentRef.parse(ref || "") do
+    case Prima.EntryRef.parse(ref || "") do
       {:ok, %{kind: "r"}} -> "reagent"
       {:ok, %{kind: "t"}} -> "tincture"
       {:ok, %{kind: "agent"}} -> "agent"

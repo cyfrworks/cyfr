@@ -184,7 +184,7 @@ defmodule Cyfr.AdmissionOriginTest do
       AttemptFixtures.attached!(
         ctx: scheduled(),
         authority: granting(),
-        component_ref: "#{@node}:0.1.0",
+        entry_ref: "#{@node}:0.1.0",
         reservation: true
       )
 
@@ -422,7 +422,7 @@ defmodule Cyfr.AdmissionOriginTest do
         AttemptFixtures.attached!(
           ctx: scheduled(),
           authority: parent_authority(),
-          component_ref: "#{@parent}:1.0.0",
+          entry_ref: "#{@parent}:1.0.0",
           worker: ScriptedWorker.endpoint(),
           reservation: true
         )
@@ -596,7 +596,7 @@ defmodule Cyfr.AdmissionOriginTest do
         AttemptFixtures.attached!(
           ctx: Sanctum.TestContext.local(:prism),
           authority: parent_authority(),
-          component_ref: "#{@parent}:1.0.0",
+          entry_ref: "#{@parent}:1.0.0",
           worker: ScriptedWorker.endpoint(),
           reservation: true
         )
@@ -1124,7 +1124,7 @@ defmodule Cyfr.AdmissionOriginTest do
     now = DateTime.utc_now() |> DateTime.truncate(:microsecond)
 
     {:ok, _} =
-      Arca.ComponentStorage.put_component(Sanctum.Context.actor(ctx), %{
+      Arca.ReagentStorage.put_entry(Sanctum.Context.actor(ctx), %{
         id: "cmp_#{name}_#{System.unique_integer([:positive])}",
         name: name,
         version: manifest["version"],
@@ -1181,7 +1181,7 @@ defmodule Cyfr.AdmissionOriginTest do
   # its edge to the dependency.
   defp tincture_profile!(ctx, node, kind) do
     id = "prof_#{kind}_#{System.unique_integer([:positive])}"
-    {:ok, component, _ref} = Compendium.Component.resolve_component(ctx, node)
+    {:ok, component, _ref} = Compendium.Entry.resolve_entry(ctx, node)
     {:ok, %{graph: activation}} = Compendium.Activation.resolve_verified(ctx, component)
 
     :ok =
@@ -1229,7 +1229,7 @@ defmodule Cyfr.AdmissionOriginTest do
 
   defp digest_of(name) do
     Arca.Repo.one!(
-      from(c in Arca.Schemas.Component,
+      from(c in Arca.Schemas.Entry,
         where: c.name == ^name,
         select: c.release_digest,
         limit: 1
@@ -1239,7 +1239,7 @@ defmodule Cyfr.AdmissionOriginTest do
 
   defp digest_of(name, version) do
     Arca.Repo.one!(
-      from(c in Arca.Schemas.Component,
+      from(c in Arca.Schemas.Entry,
         where: c.name == ^name and c.version == ^version,
         select: c.release_digest
       )

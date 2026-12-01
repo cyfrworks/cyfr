@@ -251,7 +251,7 @@ defmodule Sanctum.WebhookEntriesTest do
     end
   end
 
-  describe "disable_for_component/2" do
+  describe "disable_for_entry/2" do
     test "disables the caller's hooks on the component at any version, and no others",
          %{ctx: ctx, other: other} do
       pinned = hook!(ctx, "pinned")
@@ -259,7 +259,7 @@ defmodule Sanctum.WebhookEntriesTest do
       elsewhere = hook!(ctx, "elsewhere", target_ref: "r:local.other-target:1.0.0")
       theirs = hook!(other, "theirs")
 
-      assert {:ok, %{disabled: disabled}} = Webhook.disable_for_component(ctx, @target)
+      assert {:ok, %{disabled: disabled}} = Webhook.disable_for_entry(ctx, @target)
       assert Enum.sort(disabled) == Enum.sort([pinned.id, versionless.id])
 
       assert {:ok, %{enabled: false}} = Webhook.resolve_ingress(pinned.slug)
@@ -268,7 +268,7 @@ defmodule Sanctum.WebhookEntriesTest do
       assert {:ok, %{enabled: true}} = Webhook.resolve_ingress(theirs.slug)
 
       # Already disabled: nothing left to disable.
-      assert {:ok, %{disabled: []}} = Webhook.disable_for_component(ctx, @target <> ":2.0.0")
+      assert {:ok, %{disabled: []}} = Webhook.disable_for_entry(ctx, @target <> ":2.0.0")
     end
 
     @tag :capture_log
@@ -277,7 +277,7 @@ defmodule Sanctum.WebhookEntriesTest do
       second = hook!(ctx, "second", target_ref: @target)
       refuse_disabling!("second")
 
-      assert {:error, :unavailable} = Webhook.disable_for_component(ctx, @target)
+      assert {:error, :unavailable} = Webhook.disable_for_entry(ctx, @target)
 
       assert {:ok, %{enabled: true}} = Webhook.resolve_ingress(first.slug)
       assert {:ok, %{enabled: true}} = Webhook.resolve_ingress(second.slug)
@@ -285,7 +285,7 @@ defmodule Sanctum.WebhookEntriesTest do
 
     test "a ref that does not parse names no target", %{ctx: ctx} do
       hook!(ctx, "kept")
-      assert {:ok, %{disabled: []}} = Webhook.disable_for_component(ctx, "not a ref")
+      assert {:ok, %{disabled: []}} = Webhook.disable_for_entry(ctx, "not a ref")
     end
 
     @tag :capture_log
@@ -293,12 +293,12 @@ defmodule Sanctum.WebhookEntriesTest do
       hook!(ctx, "outage")
       outage!()
 
-      assert {:error, :unavailable} = Webhook.disable_for_component(ctx, @target)
+      assert {:error, :unavailable} = Webhook.disable_for_entry(ctx, @target)
     end
 
     test "a context with no tenant is refused", %{ctx: ctx} do
       assert {:error, :no_athanor} =
-               Webhook.disable_for_component(%{ctx | athanor_id: nil}, @target)
+               Webhook.disable_for_entry(%{ctx | athanor_id: nil}, @target)
     end
   end
 end

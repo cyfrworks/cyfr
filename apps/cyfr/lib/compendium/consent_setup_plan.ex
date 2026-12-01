@@ -3,7 +3,7 @@
 
 defmodule Compendium.ConsentSetupPlan do
   @moduledoc """
-  The consent-sourced half of `Compendium.Component.setup_plan/2`.
+  The consent-sourced half of `Compendium.Entry.setup_plan/2`.
 
   A profile is ready only when every required need has a live vault binding
   whose digest matches the consent, and its head stands for the release a
@@ -32,7 +32,7 @@ defmodule Compendium.ConsentSetupPlan do
   disclosing the entry. A need the app's `provides` covers is the
   publisher's configuration, never an unbound need.
 
-  `Compendium.Component.setup_plan/2` embeds this as the `consent` section
+  `Compendium.Entry.setup_plan/2` embeds this as the `consent` section
   of its response and derives the top-level `ready` from it — the consent
   state is the only thing that answers "is this entry set up".
   """
@@ -147,7 +147,7 @@ defmodule Compendium.ConsentSetupPlan do
     do: {"unavailable", "this entry's consent cannot be read right now — try again"}
 
   defp name_ref(ref) do
-    case Prima.ComponentRef.to_name_ref(ref) do
+    case Prima.EntryRef.to_name_ref(ref) do
       {:ok, name_ref} -> {:ok, name_ref}
       _ -> :none
     end
@@ -339,7 +339,7 @@ defmodule Compendium.ConsentSetupPlan do
   defp remedy(ctx, binding_key) do
     with {:ok, {node, edge_key, _slot}} <- Prima.Authority.Blob.parse_binding_key(binding_key),
          target = edge_component(node, edge_key),
-         {:ok, cref} <- Prima.ComponentRef.parse(target),
+         {:ok, cref} <- Prima.EntryRef.parse(target),
          {:ok, row} <- Compendium.Registry.get_latest(ctx, cref.name, cref.namespace, cref.kind),
          {:ok, version} when is_binary(version) <- Compendium.ConsentFacts.newer_shipped(ctx, row) do
       "update #{target} to version #{version}, which attaches it, or disclose the entry"

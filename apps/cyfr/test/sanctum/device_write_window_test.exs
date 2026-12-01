@@ -82,7 +82,7 @@ defmodule Sanctum.DeviceWriteWindowTest do
       Sanctum.Caller.establish(session.token, focus: athanor.id, refresh: false, entry: :loopback)
 
     {:ok, _component} =
-      Sanctum.Test.ComponentHelpers.register_test_component(
+      Sanctum.Test.EntryHelpers.register_test_entry(
         "handler",
         "1.0.0",
         "r",

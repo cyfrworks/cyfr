@@ -9,10 +9,10 @@ defmodule Compendium.Builds.TinctureSaveTest do
   """
   use ExUnit.Case, async: false
 
-  alias Compendium.ComponentPath
+  alias Compendium.EntryPath
   alias Cyfr.Test.ScriptedBuilder
 
-  @base ComponentPath.version_dir("t", "local", "saver", "0.1.0")
+  @base EntryPath.version_dir("t", "local", "saver", "0.1.0")
   @manifest Jason.encode!(%{
               "name" => "saver",
               "version" => "0.1.0",

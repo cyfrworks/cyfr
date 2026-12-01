@@ -10,8 +10,8 @@ defmodule Prima.Authority.BlobTest do
   alias Prima.Limits
   alias Prima.Test.AuthorityFixtures, as: Fixtures
 
-  @formula "r:local.daily-report"
-  @catalyst "r:supabase.com.database"
+  @caller "r:local.daily-report"
+  @callee "r:supabase.com.database"
 
   defp limits_map(overrides \\ %{}) do
     Map.merge(
@@ -32,13 +32,13 @@ defmodule Prima.Authority.BlobTest do
     %{
       "canonical" => "jcs-1",
       "nodes" => %{
-        @formula => %{
+        @caller => %{
           "limits" => limits_map(),
           "edges" => %{
             "@ingress" => %{},
-            "#{@catalyst}|source" => %{
+            "#{@callee}|source" => %{
               "vault" =>
-                Fixtures.bound_vault(@formula, "#{@catalyst}|source", "vault-1", "sha256:aaa",
+                Fixtures.bound_vault(@caller, "#{@callee}|source", "vault-1", "sha256:aaa",
                   attach: Fixtures.attach_map(),
                   projection: %{
                     "fields" => %{"url" => "url", "anon_key" => "anon key"},
@@ -65,9 +65,9 @@ defmodule Prima.Authority.BlobTest do
                 }
               ]
             },
-            "#{@catalyst}|dest" => %{
+            "#{@callee}|dest" => %{
               "vault" =>
-                Fixtures.bound_vault(@formula, "#{@catalyst}|dest", "vault-2", "sha256:bbb",
+                Fixtures.bound_vault(@caller, "#{@callee}|dest", "vault-2", "sha256:bbb",
                   projection: %{
                     "fields" => %{"url" => "url", "service_key" => "service_key"},
                     "scopes" => []
@@ -76,7 +76,7 @@ defmodule Prima.Authority.BlobTest do
             }
           }
         },
-        @catalyst => %{
+        @callee => %{
           "limits" => limits_map(%{"timeout" => "30s"}),
           "edges" => %{}
         }
@@ -98,19 +98,19 @@ defmodule Prima.Authority.BlobTest do
       {:ok, blob} = golden() |> Jason.encode!() |> Blob.parse()
 
       assert blob.canonical == "jcs-1"
-      assert Map.keys(blob.nodes) |> Enum.sort() == Enum.sort([@catalyst, @formula])
+      assert Map.keys(blob.nodes) |> Enum.sort() == Enum.sort([@callee, @caller])
 
-      {:ok, limits} = Blob.node_limits(blob, @formula)
+      {:ok, limits} = Blob.node_limits(blob, @caller)
       assert %Limits{timeout: "15m", max_concurrent_tasks: 30} = limits
 
-      {:ok, callee_limits} = Blob.node_limits(blob, @catalyst)
+      {:ok, callee_limits} = Blob.node_limits(blob, @callee)
       assert callee_limits.timeout == "30s"
     end
 
     test "edges carry exactly their declared resources, atom-keyed" do
       blob = parse!(golden())
 
-      {:ok, source} = Blob.lookup_edge(blob, @formula, @catalyst, "source")
+      {:ok, source} = Blob.lookup_edge(blob, @caller, @callee, "source")
 
       assert %Edge{
                vault: %{
@@ -136,7 +136,7 @@ defmodule Prima.Authority.BlobTest do
                ]
              } = source
 
-      {:ok, dest} = Blob.lookup_edge(blob, @formula, @catalyst, "dest")
+      {:ok, dest} = Blob.lookup_edge(blob, @caller, @callee, "dest")
       assert dest.vault.entry_id == "vault-2"
       # A disclose-only need's binding attaches nothing.
       assert dest.vault.attach == nil
@@ -146,7 +146,7 @@ defmodule Prima.Authority.BlobTest do
 
     test "a projection's field map, keyed by the component's names, round-trips" do
       blob = parse!(golden())
-      {:ok, source} = Blob.lookup_edge(blob, @formula, @catalyst, "source")
+      {:ok, source} = Blob.lookup_edge(blob, @caller, @callee, "source")
 
       assert source.vault.projection == %{
                fields: %{"url" => "url", "anon_key" => "anon key"},
@@ -166,7 +166,7 @@ defmodule Prima.Authority.BlobTest do
       blob = parse!(golden())
 
       assert {:ok, %Edge{vault: nil, egress: nil, storage: nil, tools: [], tool_servers: []}} =
-               Blob.ingress(blob, @formula)
+               Blob.ingress(blob, @caller)
     end
   end
 
@@ -182,8 +182,8 @@ defmodule Prima.Authority.BlobTest do
       conflicted =
         golden()
         |> put_in(
-          ["nodes", @formula, "edges", "#{@catalyst}|dest", "vault"],
-          Fixtures.bound_vault(@formula, "#{@catalyst}|dest", "vault-1", "sha256:other",
+          ["nodes", @caller, "edges", "#{@callee}|dest", "vault"],
+          Fixtures.bound_vault(@caller, "#{@callee}|dest", "vault-1", "sha256:other",
             projection: %{"fields" => %{"url" => "url"}, "scopes" => []}
           )
         )
@@ -194,14 +194,14 @@ defmodule Prima.Authority.BlobTest do
 
     test "a named binding's entry counts as the default's does" do
       named =
-        Fixtures.bound_vault(@formula, "#{@catalyst}|dest", "vault-1", "sha256:other",
+        Fixtures.bound_vault(@caller, "#{@callee}|dest", "vault-1", "sha256:other",
           name: "Second",
           projection: %{"fields" => %{"url" => "url"}, "scopes" => []}
         )
 
       conflicted =
         golden()
-        |> put_in(["nodes", @formula, "edges", "#{@catalyst}|dest", "vault", "named"], %{
+        |> put_in(["nodes", @caller, "edges", "#{@callee}|dest", "vault", "named"], %{
           "Second" => named
         })
         |> parse!()
@@ -212,28 +212,28 @@ defmodule Prima.Authority.BlobTest do
 
   describe "lookup" do
     test "edge_key/2 canonical spelling" do
-      assert Blob.edge_key(@catalyst, "") == @catalyst
-      assert Blob.edge_key(@catalyst, "source") == "#{@catalyst}|source"
+      assert Blob.edge_key(@callee, "") == @callee
+      assert Blob.edge_key(@callee, "source") == "#{@callee}|source"
     end
 
     test "lookup misses fail closed" do
       blob = parse!(golden())
 
-      assert {:error, :no_edge} = Blob.lookup_edge(blob, @formula, @catalyst, "")
-      assert {:error, :no_edge} = Blob.lookup_edge(blob, @formula, @catalyst, "backup")
-      assert {:error, :no_edge} = Blob.lookup_edge(blob, @catalyst, @formula, "")
+      assert {:error, :no_edge} = Blob.lookup_edge(blob, @caller, @callee, "")
+      assert {:error, :no_edge} = Blob.lookup_edge(blob, @caller, @callee, "backup")
+      assert {:error, :no_edge} = Blob.lookup_edge(blob, @callee, @caller, "")
 
       assert {:error, :no_edge} =
-               Blob.lookup_edge(blob, "r:local.ghost", @catalyst, "source")
+               Blob.lookup_edge(blob, "r:local.ghost", @callee, "source")
 
-      assert {:error, :missing_ingress} = Blob.ingress(blob, @catalyst)
+      assert {:error, :missing_ingress} = Blob.ingress(blob, @callee)
       assert {:error, :unknown_node} = Blob.node(blob, "r:local.ghost")
     end
   end
 
   describe "an edge's allowed lists" do
     test "name what the edge grants" do
-      {:ok, source} = Blob.lookup_edge(parse!(golden()), @formula, @catalyst, "source")
+      {:ok, source} = Blob.lookup_edge(parse!(golden()), @caller, @callee, "source")
 
       assert Edge.domains(source) == ["prod.supabase.co"]
       assert Edge.paths(source) == []
@@ -242,7 +242,7 @@ defmodule Prima.Authority.BlobTest do
     end
 
     test "are empty for a nil edge and for an absent resource group" do
-      {:ok, dest} = Blob.lookup_edge(parse!(golden()), @formula, @catalyst, "dest")
+      {:ok, dest} = Blob.lookup_edge(parse!(golden()), @caller, @callee, "dest")
 
       for edge <- [nil, dest] do
         assert Edge.domains(edge) == []
@@ -262,13 +262,13 @@ defmodule Prima.Authority.BlobTest do
       blob = parse!(golden())
       clamped = Blob.clamp(blob, %{timeout: "1m", max_concurrent_tasks: 5})
 
-      {:ok, formula_limits} = Blob.node_limits(clamped, @formula)
-      assert formula_limits.timeout == "1m"
-      assert formula_limits.max_concurrent_tasks == 5
+      {:ok, caller_limits} = Blob.node_limits(clamped, @caller)
+      assert caller_limits.timeout == "1m"
+      assert caller_limits.max_concurrent_tasks == 5
 
-      {:ok, catalyst_limits} = Blob.node_limits(clamped, @catalyst)
-      assert catalyst_limits.timeout == "30s"
-      assert catalyst_limits.max_concurrent_tasks == 5
+      {:ok, callee_limits} = Blob.node_limits(clamped, @callee)
+      assert callee_limits.timeout == "30s"
+      assert callee_limits.max_concurrent_tasks == 5
     end
   end
 
@@ -295,7 +295,7 @@ defmodule Prima.Authority.BlobTest do
       assert {:error, {:unknown_field, _}} = golden() |> Map.put(nil, 1) |> Blob.parse()
 
       assert {:error, {:unknown_field, "nodes[" <> _}} =
-               golden() |> put_in(["nodes", @catalyst, nil], 1) |> Blob.parse()
+               golden() |> put_in(["nodes", @callee, nil], 1) |> Blob.parse()
     end
 
     test "unknown fields at every level" do
@@ -304,7 +304,7 @@ defmodule Prima.Authority.BlobTest do
 
       assert {:error, {:unknown_field, "nodes[" <> _}} =
                golden()
-               |> put_in(["nodes", @catalyst, "policy"], %{})
+               |> put_in(["nodes", @callee, "policy"], %{})
                |> Blob.parse()
     end
 
@@ -332,28 +332,28 @@ defmodule Prima.Authority.BlobTest do
     test "limits are required and validated" do
       assert {:error, {:invalid_structure, path, _}} =
                golden()
-               |> update_in(["nodes", @catalyst], &Map.delete(&1, "limits"))
+               |> update_in(["nodes", @callee], &Map.delete(&1, "limits"))
                |> Blob.parse()
 
       assert path =~ "limits"
 
-      assert {:error, {:invalid_limits, @catalyst, {:invalid_limit, :timeout, _}}} =
+      assert {:error, {:invalid_limits, @callee, {:invalid_limit, :timeout, _}}} =
                golden()
-               |> put_in(["nodes", @catalyst, "limits", "timeout"], "forever")
+               |> put_in(["nodes", @callee, "limits", "timeout"], "forever")
                |> Blob.parse()
     end
 
     test "edge keys reject reserved, pinned, and ambiguous spellings" do
       for bad <- [
             "@bogus",
-            "#{@catalyst}|",
-            "#{@catalyst}|a|b",
-            "#{@catalyst}:0.3.3|source",
+            "#{@callee}|",
+            "#{@callee}|a|b",
+            "#{@callee}:0.3.3|source",
             "not a ref"
           ] do
-        assert {:error, {:invalid_edge_key, @formula, ^bad}} =
+        assert {:error, {:invalid_edge_key, @caller, ^bad}} =
                  golden()
-                 |> put_in(["nodes", @formula, "edges", bad], %{})
+                 |> put_in(["nodes", @caller, "edges", bad], %{})
                  |> Blob.parse(),
                "expected #{inspect(bad)} to be rejected"
       end
@@ -362,48 +362,48 @@ defmodule Prima.Authority.BlobTest do
     test "edge targets must have node entries" do
       dangling = "r:local.ghost"
 
-      assert {:error, {:dangling_edge, @formula, ^dangling}} =
+      assert {:error, {:dangling_edge, @caller, ^dangling}} =
                golden()
-               |> put_in(["nodes", @formula, "edges", dangling], %{})
+               |> put_in(["nodes", @caller, "edges", dangling], %{})
                |> Blob.parse()
     end
 
     test "resource shapes are validated per kind" do
-      assert {:error, {:invalid_resource, @formula, _, :vault, _}} =
+      assert {:error, {:invalid_resource, @caller, _, :vault, _}} =
                golden()
                |> update_in(
-                 ["nodes", @formula, "edges", "#{@catalyst}|source", "vault"],
+                 ["nodes", @caller, "edges", "#{@callee}|source", "vault"],
                  &Map.delete(&1, "entry_id")
                )
                |> Blob.parse()
 
-      assert {:error, {:invalid_resource, @formula, _, :vault, _}} =
+      assert {:error, {:invalid_resource, @caller, _, :vault, _}} =
                golden()
                |> put_in(
-                 ["nodes", @formula, "edges", "#{@catalyst}|source", "vault", "projection"],
+                 ["nodes", @caller, "edges", "#{@callee}|source", "vault", "projection"],
                  %{"fields" => %{"url" => "url"}, "scopes" => [], "rows" => ["*"]}
                )
                |> Blob.parse()
 
-      assert {:error, {:invalid_resource, @formula, _, :egress, _}} =
+      assert {:error, {:invalid_resource, @caller, _, :egress, _}} =
                golden()
                |> put_in(
-                 ["nodes", @formula, "edges", "#{@catalyst}|source", "egress"],
+                 ["nodes", @caller, "edges", "#{@callee}|source", "egress"],
                  %{"domains" => ["x.com"], "ports" => [443]}
                )
                |> Blob.parse()
 
-      assert {:error, {:invalid_resource, @formula, _, :tools, _}} =
+      assert {:error, {:invalid_resource, @caller, _, :tools, _}} =
                golden()
-               |> put_in(["nodes", @formula, "edges", "#{@catalyst}|source", "tools"], [
+               |> put_in(["nodes", @caller, "edges", "#{@callee}|source", "tools"], [
                  "storage.read",
                  ""
                ])
                |> Blob.parse()
 
-      assert {:error, {:invalid_resource, @formula, _, :tool_servers, _}} =
+      assert {:error, {:invalid_resource, @caller, _, :tool_servers, _}} =
                golden()
-               |> put_in(["nodes", @formula, "edges", "#{@catalyst}|source", "tool_servers"], [
+               |> put_in(["nodes", @caller, "edges", "#{@callee}|source", "tool_servers"], [
                  %{"tool_patterns" => ["a.*"]}
                ])
                |> Blob.parse()
@@ -413,7 +413,7 @@ defmodule Prima.Authority.BlobTest do
            "settings, never a literal's value" do
       server = fn record ->
         golden()
-        |> put_in(["nodes", @formula, "edges", "#{@catalyst}|source", "tool_servers"], [
+        |> put_in(["nodes", @caller, "edges", "#{@callee}|source", "tool_servers"], [
           %{
             "server_digest" => "sha256:srv",
             "server_name" => "github",
@@ -450,7 +450,7 @@ defmodule Prima.Authority.BlobTest do
         assert {:ok, blob} = server.(record)
 
         assert %Edge{tool_servers: [%{record: ^record}]} =
-                 blob.nodes[@formula].edges["#{@catalyst}|source"]
+                 blob.nodes[@caller].edges["#{@callee}|source"]
       end
 
       for refused <- [
@@ -476,7 +476,7 @@ defmodule Prima.Authority.BlobTest do
             Map.put(http, "folder", "kept"),
             Map.put(http, "hosts", ["mcp.example"])
           ] do
-        assert {:error, {:invalid_resource, @formula, _, :tool_servers, _}} = server.(refused),
+        assert {:error, {:invalid_resource, @caller, _, :tool_servers, _}} = server.(refused),
                inspect(refused)
       end
     end
@@ -491,9 +491,9 @@ defmodule Prima.Authority.BlobTest do
                  __DIR__
                )
 
-  @dest_key "#{@catalyst}|dest"
+  @dest_key "#{@callee}|dest"
 
-  defp vault_path(edge_key), do: ["nodes", @formula, "edges", edge_key, "vault"]
+  defp vault_path(edge_key), do: ["nodes", @caller, "edges", edge_key, "vault"]
 
   defp with_vault(edge_key, vault), do: put_in(golden(), vault_path(edge_key), vault)
 
@@ -504,7 +504,7 @@ defmodule Prima.Authority.BlobTest do
 
   defp named(name, entry_id \\ "vault-named", opts \\ []) do
     Fixtures.bound_vault(
-      @formula,
+      @caller,
       @dest_key,
       entry_id,
       "sha256:named",
@@ -515,7 +515,7 @@ defmodule Prima.Authority.BlobTest do
   defp dest_vault(opts \\ []),
     do:
       Fixtures.bound_vault(
-        @formula,
+        @caller,
         @dest_key,
         "vault-2",
         "sha256:bbb",
@@ -532,7 +532,7 @@ defmodule Prima.Authority.BlobTest do
 
     test "a bound entry or a named account without a projection, or with a null one, is refused" do
       refused =
-        {:error, {:invalid_resource, @formula, @dest_key, :vault, "projection must be an object"}}
+        {:error, {:invalid_resource, @caller, @dest_key, :vault, "projection must be an object"}}
 
       for damaged <- [&Map.delete(&1, "projection"), &Map.put(&1, "projection", nil)] do
         assert Blob.parse(with_vault(@dest_key, damaged.(dest_vault()))) == refused
@@ -551,7 +551,7 @@ defmodule Prima.Authority.BlobTest do
     test "the golden blob holds a bound, a named, a resolved and a provided edge, and round-trips" do
       blob = @golden_path |> File.read!() |> Blob.parse() |> elem(1)
 
-      {:ok, source} = Blob.lookup_edge(blob, @formula, @catalyst, "source")
+      {:ok, source} = Blob.lookup_edge(blob, @caller, @callee, "source")
       assert source.vault.scope == "athanor"
       assert source.vault.attach == %{in: "header", name: "apikey", template: "{value}"}
       assert source.vault.destination.paths == ["/rest/v1"]
@@ -561,7 +561,7 @@ defmodule Prima.Authority.BlobTest do
                scopes: []
              }
 
-      {:ok, dest} = Blob.lookup_edge(blob, @formula, @catalyst, "dest")
+      {:ok, dest} = Blob.lookup_edge(blob, @caller, @callee, "dest")
       assert dest.vault.attach == nil
 
       assert dest.vault.projection == %{
@@ -572,17 +572,17 @@ defmodule Prima.Authority.BlobTest do
       assert %{"Archive" => %{scope: "athanor", entry_id: "vault-entry-archive"}} =
                dest.vault.named
 
-      {:ok, lent} = Blob.lookup_edge(blob, @formula, @catalyst, "lent")
+      {:ok, lent} = Blob.lookup_edge(blob, @caller, @callee, "lent")
 
       assert lent.vault.lender == %{
                profile_id: "prof-supabase",
                consent_id: "consent-supabase-3",
-               binding_key: "#{@catalyst}|@ingress|default"
+               binding_key: "#{@callee}|@ingress|default"
              }
 
-      assert lent.vault.binding_key == "#{@formula}|#{@catalyst}|lent|default"
+      assert lent.vault.binding_key == "#{@caller}|#{@callee}|lent|default"
 
-      {:ok, public} = Blob.lookup_edge(blob, @formula, @catalyst, "public")
+      {:ok, public} = Blob.lookup_edge(blob, @caller, @callee, "public")
 
       assert %{provided: %{values: %{"anon_key" => "public-anon-key"}, attach: %{}}} =
                public.vault
@@ -597,7 +597,7 @@ defmodule Prima.Authority.BlobTest do
           %{
             profile_id: "prof-daily-report",
             consent_id: "consent-rev-2",
-            source_ref: @formula,
+            source_ref: @caller,
             kind: :owner,
             invoke_mode: :open_inert,
             activation: %{}
@@ -606,7 +606,7 @@ defmodule Prima.Authority.BlobTest do
           ceiling: Fixtures.ceiling()
         )
 
-      child = Authority.bound_child(root, @catalyst, lent)
+      child = Authority.bound_child(root, @callee, lent)
 
       assert {:ok, back} =
                child
@@ -685,13 +685,13 @@ defmodule Prima.Authority.BlobTest do
 
     test "a disclose-only binding writes no rule and reads an absent or a null one as none" do
       blob = parse!(golden())
-      {:ok, dest} = Blob.lookup_edge(blob, @formula, @catalyst, "dest")
+      {:ok, dest} = Blob.lookup_edge(blob, @caller, @callee, "dest")
       refute Map.has_key?(Blob.vault_to_map(dest.vault), "attach")
       assert {:ok, _canonical} = Prima.JCS.encode(Blob.to_map(blob))
 
       nulled = with_vault(@dest_key, Map.put(dest_vault(), "attach", nil))
       assert {:ok, blob} = Blob.parse(nulled)
-      assert {:ok, %{vault: %{attach: nil}}} = Blob.lookup_edge(blob, @formula, @catalyst, "dest")
+      assert {:ok, %{vault: %{attach: nil}}} = Blob.lookup_edge(blob, @caller, @callee, "dest")
     end
 
     test "a bound vault names its scope, destination and binding key" do
@@ -723,10 +723,10 @@ defmodule Prima.Authority.BlobTest do
         assert {:ok, blob} = Blob.parse(with_vault(@dest_key, dest_vault(scope: scope)))
 
         assert {:ok, %{vault: %{scope: ^scope}}} =
-                 Blob.lookup_edge(blob, @formula, @catalyst, "dest")
+                 Blob.lookup_edge(blob, @caller, @callee, "dest")
       end
 
-      assert {:error, {:invalid_resource, @formula, @dest_key, :vault, why}} =
+      assert {:error, {:invalid_resource, @caller, @dest_key, :vault, why}} =
                Blob.parse(with_vault(@dest_key, dest_vault(scope: "shared")))
 
       assert why == "scope must be athanor or share"
@@ -735,12 +735,12 @@ defmodule Prima.Authority.BlobTest do
     test "a binding key names the node and edge it sits on and its own slot" do
       elsewhere = %{
         dest_vault()
-        | "binding_key" => Blob.binding_key(@formula, "#{@catalyst}|source", nil)
+        | "binding_key" => Blob.binding_key(@caller, "#{@callee}|source", nil)
       }
 
       assert refused?(with_vault(@dest_key, elsewhere))
 
-      other_node = %{dest_vault() | "binding_key" => Blob.binding_key(@catalyst, @dest_key, nil)}
+      other_node = %{dest_vault() | "binding_key" => Blob.binding_key(@callee, @dest_key, nil)}
       assert refused?(with_vault(@dest_key, other_node))
 
       # `name:` on the unnamed binding, and `default` on a named one.
@@ -748,14 +748,14 @@ defmodule Prima.Authority.BlobTest do
 
       default_slot = %{
         named("Archive")
-        | "binding_key" => Blob.binding_key(@formula, @dest_key, nil)
+        | "binding_key" => Blob.binding_key(@caller, @dest_key, nil)
       }
 
       assert refused?(with_vault(@dest_key, dest_vault(named: %{"Archive" => default_slot})))
 
       other_name = %{
         named("Archive")
-        | "binding_key" => Blob.binding_key(@formula, @dest_key, "Other")
+        | "binding_key" => Blob.binding_key(@caller, @dest_key, "Other")
       }
 
       assert refused?(with_vault(@dest_key, dest_vault(named: %{"Archive" => other_name})))
@@ -766,9 +766,9 @@ defmodule Prima.Authority.BlobTest do
                  with_vault(@dest_key, dest_vault(named: %{"default" => named("default")}))
                )
 
-      {:ok, edge} = Blob.lookup_edge(blob, @formula, @catalyst, "dest")
-      assert edge.vault.named["default"].binding_key == "#{@formula}|#{@dest_key}|name:default"
-      assert edge.vault.binding_key == "#{@formula}|#{@dest_key}|default"
+      {:ok, edge} = Blob.lookup_edge(blob, @caller, @callee, "dest")
+      assert edge.vault.named["default"].binding_key == "#{@caller}|#{@dest_key}|name:default"
+      assert edge.vault.binding_key == "#{@caller}|#{@dest_key}|default"
     end
 
     test "named bindings: none on a selection, no empty, repeated or reserved name, no nesting" do
@@ -794,7 +794,7 @@ defmodule Prima.Authority.BlobTest do
         Map.put(named("A"), "lender", %{
           "profile_id" => "p",
           "consent_id" => "c",
-          "binding_key" => "#{@catalyst}|@ingress|default"
+          "binding_key" => "#{@callee}|@ingress|default"
         })
 
       assert refused?(with_vault(@dest_key, dest_vault(named: %{"A" => lent})))
@@ -804,7 +804,7 @@ defmodule Prima.Authority.BlobTest do
       lender = %{
         "profile_id" => "p",
         "consent_id" => "c",
-        "binding_key" => "#{@catalyst}|@ingress|default"
+        "binding_key" => "#{@callee}|@ingress|default"
       }
 
       assert {:ok, _blob} = Blob.parse(with_vault(@dest_key, dest_vault(lender: lender)))
@@ -827,7 +827,7 @@ defmodule Prima.Authority.BlobTest do
       }
 
       assert {:ok, blob} = Blob.parse(with_vault(@dest_key, %{"provided" => provided}))
-      {:ok, edge} = Blob.lookup_edge(blob, @formula, @catalyst, "dest")
+      {:ok, edge} = Blob.lookup_edge(blob, @caller, @callee, "dest")
       assert %{provided: %{values: %{"anon_key" => "public"}}} = edge.vault
       assert Blob.edge_to_map(edge)["vault"] == %{"provided" => provided}
 
@@ -847,7 +847,7 @@ defmodule Prima.Authority.BlobTest do
       blob = @golden_path |> File.read!() |> Blob.parse() |> elem(1)
 
       for need <- ["source", "dest", "lent", "public"] do
-        {:ok, edge} = Blob.lookup_edge(blob, @formula, @catalyst, need)
+        {:ok, edge} = Blob.lookup_edge(blob, @caller, @callee, need)
         assert Blob.bound_vault?(edge.vault), need
       end
 
@@ -859,8 +859,8 @@ defmodule Prima.Authority.BlobTest do
   describe "vault_for/2" do
     setup do
       blob = @golden_path |> File.read!() |> Blob.parse() |> elem(1)
-      {:ok, dest} = Blob.lookup_edge(blob, @formula, @catalyst, "dest")
-      {:ok, public} = Blob.lookup_edge(blob, @formula, @catalyst, "public")
+      {:ok, dest} = Blob.lookup_edge(blob, @caller, @callee, "dest")
+      {:ok, public} = Blob.lookup_edge(blob, @caller, @callee, "public")
       %{dest: dest, public: public}
     end
 
@@ -921,12 +921,12 @@ defmodule Prima.Authority.BlobTest do
     test "a blob naming one account twice, in two cases, is refused" do
       named = %{
         "Work" =>
-          Fixtures.bound_vault(@formula, "@ingress", "vault-2", "sha256:b",
+          Fixtures.bound_vault(@caller, "@ingress", "vault-2", "sha256:b",
             name: "Work",
             projection: @dest_projection
           ),
         "WORK" =>
-          Fixtures.bound_vault(@formula, "@ingress", "vault-3", "sha256:c",
+          Fixtures.bound_vault(@caller, "@ingress", "vault-3", "sha256:c",
             name: "WORK",
             projection: @dest_projection
           )
@@ -936,12 +936,12 @@ defmodule Prima.Authority.BlobTest do
                Blob.parse(%{
                  "canonical" => "jcs-1",
                  "nodes" => %{
-                   @formula => %{
+                   @caller => %{
                      "limits" => limits_map(),
                      "edges" => %{
                        "@ingress" => %{
                          "vault" =>
-                           Fixtures.bound_vault(@formula, "@ingress", "vault-1", "sha256:a",
+                           Fixtures.bound_vault(@caller, "@ingress", "vault-1", "sha256:a",
                              named: named,
                              projection: @dest_projection
                            )
@@ -956,29 +956,29 @@ defmodule Prima.Authority.BlobTest do
   describe "binding keys" do
     test "spell the node, the edge key and the slot, and parse back" do
       for {node, edge, slot} <- [
-            {@formula, "@ingress", nil},
-            {@formula, @catalyst, nil},
-            {@formula, @dest_key, "Supabase 1"},
-            {@formula, @dest_key, "default"}
+            {@caller, "@ingress", nil},
+            {@caller, @callee, nil},
+            {@caller, @dest_key, "Supabase 1"},
+            {@caller, @dest_key, "default"}
           ] do
         key = Blob.binding_key(node, edge, slot)
         assert Blob.parse_binding_key(key) == {:ok, {node, edge, slot}}, key
       end
 
-      assert Blob.binding_key(@formula, "@ingress", nil) == "#{@formula}|@ingress|default"
+      assert Blob.binding_key(@caller, "@ingress", nil) == "#{@caller}|@ingress|default"
     end
 
     test "outside the grammar are refused" do
       for bad <- [
             "",
-            @formula,
-            "#{@formula}|@ingress",
-            "#{@formula}|@ingress|",
-            "#{@formula}|@ingress|named",
-            "#{@formula}|@ingress|name:",
-            "#{@formula}|@bogus|default",
-            "#{@formula}||default",
-            "#{@formula}:1.0.0|@ingress|default",
+            @caller,
+            "#{@caller}|@ingress",
+            "#{@caller}|@ingress|",
+            "#{@caller}|@ingress|named",
+            "#{@caller}|@ingress|name:",
+            "#{@caller}|@bogus|default",
+            "#{@caller}||default",
+            "#{@caller}:1.0.0|@ingress|default",
             "not a ref|@ingress|default",
             nil
           ] do
@@ -989,7 +989,7 @@ defmodule Prima.Authority.BlobTest do
     test "an edge read alone holds its key to the grammar, not to a place" do
       picked = Map.put(named("Archive"), "attach", Fixtures.attach_map())
       assert {:ok, %Edge{vault: %{binding_key: key}}} = Blob.parse_edge(%{"vault" => picked})
-      assert key == "#{@formula}|#{@dest_key}|name:Archive"
+      assert key == "#{@caller}|#{@dest_key}|name:Archive"
 
       assert {:error, {:invalid_resource, _, _, :vault, _}} =
                Blob.parse_edge(%{"vault" => %{picked | "binding_key" => "nonsense"}})
@@ -1002,15 +1002,15 @@ defmodule Prima.Authority.BlobTest do
 
   describe "an edge that holds flows" do
     test "is no edge: a blob written with one does not parse" do
-      edge = "#{@catalyst}|source"
+      edge = "#{@callee}|source"
 
       stored =
-        put_in(golden(), ["nodes", @formula, "edges", edge, "flows"], [
+        put_in(golden(), ["nodes", @caller, "edges", edge, "flows"], [
           %{"from" => "pinned", "to" => "prod.supabase.co"}
         ])
 
       assert Blob.parse(stored) ==
-               {:error, {:unknown_field, "nodes[#{@formula}].edges[#{edge}].flows"}}
+               {:error, {:unknown_field, "nodes[#{@caller}].edges[#{edge}].flows"}}
 
       refute Map.has_key?(Map.from_struct(%Edge{}), :flows)
     end

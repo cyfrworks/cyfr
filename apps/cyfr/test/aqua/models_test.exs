@@ -30,7 +30,7 @@ defmodule Aqua.ModelsTest do
 
     for brain <- Aqua.Models.brains() do
       {:ok, %{kind: "r", namespace: "local", name: name}} =
-        Prima.ComponentRef.normalize_flexible(brain)
+        Prima.EntryRef.normalize_flexible(brain)
 
       # A version ships with its manifest beside its component.
       shipped =

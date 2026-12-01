@@ -10,7 +10,7 @@ defmodule Sanctum.TinctureAccessTest do
   # storage text, the `@canary`, in its message.
   defmodule RaisingFacts do
     @moduledoc false
-    @behaviour Sanctum.Consent.Components
+    @behaviour Sanctum.Consent.Entries
 
     # Filling is not what this stand-in is for: the component domain fills.
     @impl true
@@ -24,7 +24,7 @@ defmodule Sanctum.TinctureAccessTest do
     @impl true
     def resolve_verified(_ctx, _component), do: failed()
     @impl true
-    def get_component(_ctx, _name, _version, _publisher, _type), do: failed()
+    def get_entry(_ctx, _name, _version, _publisher, _type), do: failed()
     @impl true
     def agent_rows(_ctx), do: failed()
     @impl true
@@ -41,7 +41,7 @@ defmodule Sanctum.TinctureAccessTest do
   # exception but names no module: its `__struct__` is storage text.
   defmodule MalformedFacts do
     @moduledoc false
-    @behaviour Sanctum.Consent.Components
+    @behaviour Sanctum.Consent.Entries
 
     # Filling is not what this stand-in is for: the component domain fills.
     @impl true
@@ -52,7 +52,7 @@ defmodule Sanctum.TinctureAccessTest do
     @impl true
     def resolve_verified(_ctx, _component), do: failed()
     @impl true
-    def get_component(_ctx, _name, _version, _publisher, _type), do: failed()
+    def get_entry(_ctx, _name, _version, _publisher, _type), do: failed()
     @impl true
     def agent_rows(_ctx), do: failed()
     @impl true
@@ -119,7 +119,7 @@ defmodule Sanctum.TinctureAccessTest do
 
     # Register components in SQLite so Compendium.Registry.get_latest finds them
     {:ok, _} =
-      Arca.ComponentStorage.put_component(Sanctum.Context.actor(ctx), %{
+      Arca.ReagentStorage.put_entry(Sanctum.Context.actor(ctx), %{
         id: "test_pub_dash_#{:rand.uniform(1_000_000)}",
         name: "public-dash",
         version: "1.0.0",
@@ -140,7 +140,7 @@ defmodule Sanctum.TinctureAccessTest do
       })
 
     {:ok, _} =
-      Arca.ComponentStorage.put_component(Sanctum.Context.actor(ctx), %{
+      Arca.ReagentStorage.put_entry(Sanctum.Context.actor(ctx), %{
         id: "test_priv_dash_#{:rand.uniform(1_000_000)}",
         name: "private-dash",
         version: "1.0.0",
@@ -279,7 +279,7 @@ defmodule Sanctum.TinctureAccessTest do
         File.write!(Path.join(dir, "index.html"), "<html></html>")
 
         {:ok, _} =
-          Arca.ComponentStorage.put_component(Sanctum.Context.actor(ctx), %{
+          Arca.ReagentStorage.put_entry(Sanctum.Context.actor(ctx), %{
             id: "test_#{name}_#{:rand.uniform(1_000_000)}",
             name: name,
             version: "1.0.0",
@@ -333,16 +333,16 @@ defmodule Sanctum.TinctureAccessTest do
       end
 
       test "a component-facts port nothing installed is unavailable to the #{read} read" do
-        real = Sanctum.Consent.Components.impl!()
-        on_exit(fn -> Sanctum.Consent.Components.install!(real) end)
+        real = Sanctum.Consent.Entries.impl!()
+        on_exit(fn -> Sanctum.Consent.Entries.install!(real) end)
 
-        Sanctum.TestContext.uninstall_port(Sanctum.Consent.Components)
+        Sanctum.TestContext.uninstall_port(Sanctum.Consent.Entries)
 
         answer =
           try do
             read(unquote(read))
           after
-            Sanctum.Consent.Components.install!(real)
+            Sanctum.Consent.Entries.install!(real)
           end
 
         assert answer == {:error, :unavailable}
@@ -364,9 +364,9 @@ defmodule Sanctum.TinctureAccessTest do
                "[TinctureAccess] entry facts unreadable for local/public-dash: :no_athanor"
 
       # An error carrying storage text: the warning names its kind alone.
-      real = Sanctum.Consent.Components.impl!()
-      on_exit(fn -> Sanctum.Consent.Components.install!(real) end)
-      Sanctum.Consent.Components.install!(RaisingFacts)
+      real = Sanctum.Consent.Entries.impl!()
+      on_exit(fn -> Sanctum.Consent.Entries.install!(real) end)
+      Sanctum.Consent.Entries.install!(RaisingFacts)
 
       log =
         ExUnit.CaptureLog.capture_log(fn ->
@@ -374,7 +374,7 @@ defmodule Sanctum.TinctureAccessTest do
             try do
               TinctureAccess.get_private(Sanctum.TestContext.local(), "local", "public-dash")
             after
-              Sanctum.Consent.Components.install!(real)
+              Sanctum.Consent.Entries.install!(real)
             end
 
           assert answer == {:error, :unavailable}
@@ -387,7 +387,7 @@ defmodule Sanctum.TinctureAccessTest do
 
       # A map shaped like an exception whose `__struct__` is not a module:
       # no kind can be read from it, so the warning says so and nothing else.
-      Sanctum.Consent.Components.install!(MalformedFacts)
+      Sanctum.Consent.Entries.install!(MalformedFacts)
 
       log =
         ExUnit.CaptureLog.capture_log(fn ->
@@ -395,7 +395,7 @@ defmodule Sanctum.TinctureAccessTest do
             try do
               TinctureAccess.get_private(Sanctum.TestContext.local(), "local", "public-dash")
             after
-              Sanctum.Consent.Components.install!(real)
+              Sanctum.Consent.Entries.install!(real)
             end
 
           assert answer == {:error, :unavailable}

@@ -45,7 +45,7 @@ import {credentialOf, fixture} from "./support.mjs"
 // The reference grammar and the tincture URL grammar, which Prima's and the
 // CLI's tests read too.
 const references = JSON.parse(
-  readFileSync(new URL("../../../../../tests/fixtures/component_refs.json", import.meta.url), "utf8")
+  readFileSync(new URL("../../../../../tests/fixtures/entry_refs.json", import.meta.url), "utf8")
 )
 const tinctureUrls = references.tincture_urls
 
@@ -107,7 +107,7 @@ describe("an entry's reference and a function's name", () => {
     for (const ref of ["tincture:local.x", "r:local.x", "c:local.x"]) assert.equal(opens(ref), false, ref)
   })
 
-  test("every valid reference of component_refs.json is taken by its kind, and none that leads with another kind", () => {
+  test("every valid reference of entry_refs.json is taken by its kind, and none that leads with another kind", () => {
     const valid = references.cases.filter((c) => c.valid)
     assert.ok(valid.some((c) => c.kind === "r") && valid.some((c) => c.kind === "t"))
     for (const {ref, kind} of valid) {

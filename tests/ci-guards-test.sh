@@ -639,14 +639,14 @@ if [ "$code" -eq 0 ] && [ "$(tr '\n' ' ' < "$scratch/out")" = 'aqua payloads dat
 label="storage-diagrams follows a root spelled by an attribute bound to another module's function"
 new_repo
 diagram_layout storage.ex
-sed -i.bak 's|^  @layout \[$|  @entries_root hd(Prima.ComponentPath.base_prefix())\n  @layout [\n    {@entries_root, :tenant, @entries_root, :overlay, :shaped},|' storage.ex && rm storage.ex.bak
+sed -i.bak 's|^  @layout \[$|  @entries_root hd(Prima.EntryPath.base_prefix())\n  @layout [\n    {@entries_root, :tenant, @entries_root, :overlay, :shaped},|' storage.ex && rm storage.ex.bak
 mkdir -p apps/prima/lib/prima
-printf 'defmodule Prima.ComponentPath do\n  @entries_root "entries"\n  def base_prefix, do: [@entries_root]\nend\n' > apps/prima/lib/prima/component_path.ex
+printf 'defmodule Prima.EntryPath do\n  @entries_root "entries"\n  def base_prefix, do: [@entries_root]\nend\n' > apps/prima/lib/prima/entry_path.ex
 run_diagrams --layout storage.ex --roster
 if [ "$code" -eq 0 ] && [ "$(tr '\n' ' ' < "$scratch/out")" = 'entries aqua payloads data ' ]; then pass "$label"; else fail "$label"; fi
 
 label="storage-diagrams refuses a root it cannot follow, rather than dropping it"
-rm apps/prima/lib/prima/component_path.ex
+rm apps/prima/lib/prima/entry_path.ex
 run_diagrams --layout storage.ex --roster
 if [ "$code" -eq 1 ] && out_has 'the @layout row rooted at @entries_root names no root this reader can follow'; then pass "$label"; else fail "$label"; fi
 

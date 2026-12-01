@@ -32,7 +32,7 @@ defmodule Sanctum.Consent.PlanMissingVersionTest do
     now = DateTime.utc_now() |> DateTime.truncate(:microsecond)
 
     assert {:ok, _} =
-             Arca.ComponentStorage.put_component(Sanctum.Context.actor(ctx), %{
+             Arca.ReagentStorage.put_entry(Sanctum.Context.actor(ctx), %{
                id: "cmp_selected_#{System.unique_integer([:positive])}",
                name: name,
                version: "1.0.0",
@@ -53,7 +53,7 @@ defmodule Sanctum.Consent.PlanMissingVersionTest do
              })
 
     assert {:ok, %{version: "1.0.0"}} =
-             Sanctum.Consent.Plan.fetch_component(ctx, name_ref)
+             Sanctum.Consent.Plan.fetch_entry(ctx, name_ref)
 
     assert {:error, {:not_found, {:component, ^requested}} = refusal} =
              Sanctum.Consent.Plan.plan(ctx, %{ref: requested})

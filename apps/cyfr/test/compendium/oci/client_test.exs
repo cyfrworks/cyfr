@@ -86,7 +86,7 @@ defmodule Compendium.OCI.ClientTest do
                  unit_files: Cyfr.Test.Guests.unit_files(:reagent)
                )
 
-      wit_dir = Compendium.ComponentPath.wit_dir("alice", "bare-tool", "1.0.0")
+      wit_dir = Compendium.EntryPath.wit_dir("alice", "bare-tool", "1.0.0")
       :ok = Arca.delete_tree(Sanctum.Context.actor(a), wit_dir)
 
       assert {:error, reason} = Client.push(a, "r:alice.bare-tool:1.0.0", registry)
@@ -367,7 +367,7 @@ defmodule Compendium.OCI.ClientTest do
 
       assert {:ok, %{status: "pulled"}} = Client.pull(a, "#{registry}/#{@repo}:1.0.0")
 
-      version = Compendium.ComponentPath.version_dir("r", "alice", "pinned", "1.0.0")
+      version = Compendium.EntryPath.version_dir("r", "alice", "pinned", "1.0.0")
       actor = Sanctum.Context.actor(a)
 
       assert {:ok, ^readme} = Arca.get(actor, version ++ ["README.md"])
@@ -597,7 +597,7 @@ defmodule Compendium.OCI.ClientTest do
                  reason: {:registry, :parse_error},
                  message:
                    "Unexpected response format from 127.0.0.1:#{port_of(ctx)} during " <>
-                     "get_latest_component. This may indicate a registry API version " <>
+                     "get_latest_entry. This may indicate a registry API version " <>
                      "mismatch. Check for updates."
                }
 
@@ -886,7 +886,7 @@ defmodule Compendium.OCI.ClientTest do
 
       assert {1, _} =
                Arca.Repo.update_all(
-                 from(c in Arca.Schemas.Component,
+                 from(c in Arca.Schemas.Entry,
                    where: c.athanor_id == ^ctx.a.athanor_id and c.name == "pinned"
                  ),
                  set: [source: "published"]

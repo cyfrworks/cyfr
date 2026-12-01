@@ -43,7 +43,7 @@ defmodule Prima.Assignment do
       null: a key whose value is nil is omitted at any depth, so a
       verified assignment's authority lacks those keys.
     * `component` — the reagent it runs: its `ref` (a canonical reagent
-      reference, `r:`, `Prima.ComponentRef`), the `digest` of its
+      reference, `r:`, `Prima.EntryRef`), the `digest` of its
       artifact, the `declared_needs` its manifest names (at most 256, each
       a manifest need name: a lowercase letter, then up to 31 lowercase
       letters, digits, `_` or `-`), and its `activation_digest` (nil when
@@ -404,12 +404,12 @@ defmodule Prima.Assignment do
 
   defp matching(regex, value), do: if(Regex.match?(regex, value), do: {:ok, value}, else: :error)
 
-  # A reference names its reagent once, as `Prima.ComponentRef` spells it:
+  # A reference names its reagent once, as `Prima.EntryRef` spells it:
   # an assignment runs a reagent, never a tincture or a grant source.
   defp canonical_ref?(ref) do
     with true <- Regex.match?(@id, ref),
-         {:ok, %Prima.ComponentRef{kind: "r"} = parsed} <- Prima.ComponentRef.parse(ref) do
-      Prima.ComponentRef.to_string(parsed) == ref
+         {:ok, %Prima.EntryRef{kind: "r"} = parsed} <- Prima.EntryRef.parse(ref) do
+      Prima.EntryRef.to_string(parsed) == ref
     else
       _ -> false
     end

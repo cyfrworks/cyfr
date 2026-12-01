@@ -198,8 +198,8 @@ defmodule PrismWeb.SystemLayer.Question do
   # A tincture's own name, from its reference (`<publisher>.<name>`) as the
   # reference's owner reads it: a publisher may hold dots, a name none.
   defp app_name(ref) do
-    case Prima.ComponentRef.parse("t:" <> ref) do
-      {:ok, %Prima.ComponentRef{name: name}} -> name
+    case Prima.EntryRef.parse("t:" <> ref) do
+      {:ok, %Prima.EntryRef{name: name}} -> name
       {:error, _unread} -> ref
     end
   end

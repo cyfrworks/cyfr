@@ -5,7 +5,7 @@ defmodule Compendium do
   @moduledoc """
   The Compendium, the catalogue of everything a person can run or open
   here: its entries, the reagent (`r:`) and the tincture (`t:`), named by
-  `Prima.ComponentRef`. It registers, resolves and activates them, keeps
+  `Prima.EntryRef`. It registers, resolves and activates them, keeps
   them in local and OCI storage, reads their manifests and dependencies,
   and talks to the registry at cyfr.run.
 
@@ -26,9 +26,9 @@ defmodule Compendium do
     deps: [Cyfr, Sanctum, Arca],
     exports: [
       AquaPath,
-      ComponentPath,
+      EntryPath,
       ConsentFacts,
-      Providers.Component,
+      Providers.Entry,
       Supervisor
     ],
     check: [aliases: true]
@@ -40,8 +40,8 @@ defmodule Compendium do
     AquaAgent,
     AquaPath,
     Catalogue,
-    Component,
-    ComponentPath,
+    Entry,
+    EntryPath,
     Packs,
     Tincture
   }
@@ -405,17 +405,17 @@ defmodule Compendium do
   @spec local_source_refs(Context.t()) ::
           {:ok, [String.t()]} | {:error, :unavailable | :forbidden}
   def local_source_refs(%Context{} = ctx) do
-    case Arca.ComponentStorage.list_components(Context.actor(ctx),
-           publisher: Prima.ComponentPath.default_publisher(),
+    case Arca.ReagentStorage.list_entries(Context.actor(ctx),
+           publisher: Prima.EntryPath.default_publisher(),
            limit: :none
          ) do
       {:ok, rows} ->
         {:ok,
          rows
          |> Enum.group_by(&{&1.kind, &1.name})
-         |> Enum.map(fn {_name, versions} -> Prima.ComponentRow.latest_of(versions) end)
+         |> Enum.map(fn {_name, versions} -> Prima.EntryRow.latest_of(versions) end)
          |> Enum.filter(&reaches?/1)
-         |> Enum.map(&Prima.ComponentRow.node_key/1)
+         |> Enum.map(&Prima.EntryRow.node_key/1)
          |> Enum.sort()}
 
       {:error, :no_athanor} ->
@@ -450,10 +450,10 @@ defmodule Compendium do
 
   @doc """
   An entry's row by reference, with its functions and their schemas
-  (`Compendium.Component.inspect_component/2`).
+  (`Compendium.Entry.inspect_entry/2`).
   """
-  @spec inspect_component(Context.t(), String.t()) :: {:ok, map()} | {:error, term()}
-  defdelegate inspect_component(ctx, reference), to: Component
+  @spec inspect_entry(Context.t(), String.t()) :: {:ok, map()} | {:error, term()}
+  defdelegate inspect_entry(ctx, reference), to: Entry
 
   @doc "The concrete reference a flexible one resolves to (`Compendium.Resolver.resolve/2`)."
   @spec resolve(Context.t(), String.t()) ::
@@ -481,24 +481,24 @@ defmodule Compendium do
           | {:error, Activation.error()}
   defdelegate resolve_verified_activation(ctx, component), to: Activation, as: :resolve_verified
 
-  @doc "A reagent's raw bytes by digest (`Compendium.Component.get_blob/2`)."
+  @doc "A reagent's raw bytes by digest (`Compendium.Entry.get_blob/2`)."
   @spec get_blob(Context.t(), String.t()) :: {:ok, binary()} | {:error, :blob_not_found | term()}
-  defdelegate get_blob(ctx, digest), to: Component
+  defdelegate get_blob(ctx, digest), to: Entry
 
   @doc "Every manifest path the entry tree holds (`Compendium.AutoIndexer.discover/1`)."
-  @spec discover_components(Context.t()) :: {:ok, [[String.t()]]} | {:error, term()}
-  defdelegate discover_components(ctx), to: Compendium.AutoIndexer, as: :discover
+  @spec discover_entries(Context.t()) :: {:ok, [[String.t()]]} | {:error, term()}
+  defdelegate discover_entries(ctx), to: Compendium.AutoIndexer, as: :discover
 
   @doc "Merged-search rows grouped one per entry (`Compendium.Catalogue.group_search_results/1`)."
   @spec group_search_results([map()]) :: [map()]
   defdelegate group_search_results(rows), to: Catalogue
 
-  @doc "Installed rows grouped by their name ref, newest first (`Compendium.Catalogue.group_by_component/1`)."
-  @spec group_by_component([map()]) :: [map()]
-  defdelegate group_by_component(rows), to: Catalogue
+  @doc "Installed rows grouped by their name ref, newest first (`Compendium.Catalogue.group_by_entry/1`)."
+  @spec group_by_entry([map()]) :: [map()]
+  defdelegate group_by_entry(rows), to: Catalogue
 
-  @doc "The entry a storage path names, or `:error` (`Compendium.ComponentPath.parse/1`)."
-  @spec parse_component_path([String.t()]) ::
+  @doc "The entry a storage path names, or `:error` (`Compendium.EntryPath.parse/1`)."
+  @spec parse_entry_path([String.t()]) ::
           {:ok,
            %{
              kind: String.t(),
@@ -508,11 +508,11 @@ defmodule Compendium do
              rest: [String.t()]
            }}
           | :error
-  defdelegate parse_component_path(segments), to: ComponentPath, as: :parse
+  defdelegate parse_entry_path(segments), to: EntryPath, as: :parse
 
-  @doc "Walked leaves filtered down to manifest files (`Compendium.ComponentPath.manifest_leaves/1`)."
+  @doc "Walked leaves filtered down to manifest files (`Compendium.EntryPath.manifest_leaves/1`)."
   @spec manifest_leaves([[String.t()]]) :: [[String.t()]]
-  defdelegate manifest_leaves(leaves), to: ComponentPath
+  defdelegate manifest_leaves(leaves), to: EntryPath
 
   @doc """
   The projection epoch the athanor's `root` has acknowledged, after its

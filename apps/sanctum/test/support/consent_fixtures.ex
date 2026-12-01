@@ -33,7 +33,7 @@ defmodule Sanctum.Test.ConsentFixtures do
   spells the id and replaces whatever is there.
   """
   def bindable_profile(%Context{} = ctx, target_ref, opts \\ []) do
-    {:ok, name_ref} = Prima.ComponentRef.to_name_ref(target_ref)
+    {:ok, name_ref} = Prima.EntryRef.to_name_ref(target_ref)
     # The smallest policy a head can hold and still be read: a blob that
     # parses and grants nothing. A head whose bytes are no blob is a damaged
     # head, which the loader and the grant plan refuse as such.
@@ -160,8 +160,8 @@ defmodule Sanctum.Test.ConsentFixtures do
   # `ref`'s credential need `need`, read from the component's manifest as
   # a consent reads it.
   defp declared_need!(ctx, ref, need) do
-    {:ok, cref} = Prima.ComponentRef.parse(ref)
-    {:ok, row} = Sanctum.Consent.Components.get_latest(ctx, cref.name, cref.namespace, cref.kind)
+    {:ok, cref} = Prima.EntryRef.parse(ref)
+    {:ok, row} = Sanctum.Consent.Entries.get_latest(ctx, cref.name, cref.namespace, cref.kind)
     {:ok, manifest} = Prima.Manifest.decode_strict(Map.get(row, :manifest))
     Enum.find(Prima.Manifest.Needs.from_manifest(manifest), &(&1.name == need))
   end
@@ -256,7 +256,7 @@ defmodule Sanctum.Test.ConsentFixtures do
   grant and a commit the person makes revises it. Answers the profile id.
   """
   def grant_tincture!(%Context{} = ctx, ref, revision \\ 1) do
-    {:ok, %{name: name}} = Prima.ComponentRef.parse(ref)
+    {:ok, %{name: name}} = Prima.EntryRef.parse(ref)
     profile_id = "prof_" <> String.replace(name, "-", "_")
 
     :ok =

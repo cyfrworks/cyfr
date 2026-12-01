@@ -18,14 +18,14 @@ defmodule Prima.Test.AuthorityFixtures do
   alias Prima.Authority
   alias Prima.Authority.Blob
 
-  @formula "r:local.daily-report"
-  @catalyst "r:supabase.com.database"
+  @caller "r:local.daily-report"
+  @callee "r:supabase.com.database"
   @http "r:local.http"
   @reagent "r:local.ta"
   @server_digest "sha256:github-server"
 
-  def formula_ref, do: @formula
-  def catalyst_ref, do: @catalyst
+  def caller_ref, do: @caller
+  def callee_ref, do: @callee
   def server_digest, do: @server_digest
 
   @doc "A destination's wire map: `hosts`, over https."
@@ -78,7 +78,7 @@ defmodule Prima.Test.AuthorityFixtures do
     %{
       "canonical" => "jcs-1",
       "nodes" => %{
-        @formula => %{
+        @caller => %{
           "limits" => limits_map(),
           "edges" => %{
             "@ingress" => %{
@@ -95,9 +95,9 @@ defmodule Prima.Test.AuthorityFixtures do
                 }
               ]
             },
-            "#{@catalyst}|source" => %{
+            "#{@callee}|source" => %{
               "vault" =>
-                bound_vault(@formula, "#{@catalyst}|source", "vault-source", "sha256:bind-source",
+                bound_vault(@caller, "#{@callee}|source", "vault-source", "sha256:bind-source",
                   attach: attach_map(),
                   projection: %{
                     "fields" => %{"url" => "url", "anon_key" => "anon key"},
@@ -107,9 +107,9 @@ defmodule Prima.Test.AuthorityFixtures do
               "egress" => %{"domains" => ["prod.supabase.co"], "schemes" => ["https"]},
               "tools" => ["storage.read", "storage.write"]
             },
-            "#{@catalyst}|dest" => %{
+            "#{@callee}|dest" => %{
               "vault" =>
-                bound_vault(@formula, "#{@catalyst}|dest", "vault-dest", "sha256:bind-dest",
+                bound_vault(@caller, "#{@callee}|dest", "vault-dest", "sha256:bind-dest",
                   projection: %{
                     "fields" => %{"url" => "url", "service_key" => "service_key"},
                     "scopes" => []
@@ -119,7 +119,7 @@ defmodule Prima.Test.AuthorityFixtures do
             @reagent => %{}
           }
         },
-        @catalyst => %{
+        @callee => %{
           "limits" => limits_map(%{"timeout" => "30s"}),
           "edges" => %{
             @http => %{
@@ -141,8 +141,8 @@ defmodule Prima.Test.AuthorityFixtures do
 
   def activation do
     %{
-      @formula => "sha256:act-formula",
-      @catalyst => "sha256:act-catalyst",
+      @caller => "sha256:act-caller",
+      @callee => "sha256:act-callee",
       @http => "sha256:act-http",
       @reagent => "sha256:act-reagent"
     }
@@ -153,7 +153,7 @@ defmodule Prima.Test.AuthorityFixtures do
       %{
         profile_id: "prof-1",
         consent_id: "consent-1",
-        source_ref: @formula,
+        source_ref: @caller,
         kind: :owner,
         invoke_mode: :open_inert,
         activation: activation()
@@ -194,5 +194,5 @@ defmodule Prima.Test.AuthorityFixtures do
   end
 
   @doc "The formula's declared needs in the fixture manifest."
-  def formula_needs, do: ["source", "dest"]
+  def caller_needs, do: ["source", "dest"]
 end

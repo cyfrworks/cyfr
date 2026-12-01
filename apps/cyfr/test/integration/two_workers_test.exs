@@ -2,7 +2,7 @@
 # Copyright 2026 CYFR Works Inc.
 
 Code.require_file("runtime/support/nested_execution_helper.exs", __DIR__)
-Code.require_file("runtime/support/formula_host_helper.exs", __DIR__)
+Code.require_file("runtime/support/caller_host_helper.exs", __DIR__)
 
 defmodule Cyfr.TwoWorkersTest do
   @moduledoc """
@@ -50,7 +50,7 @@ defmodule Cyfr.TwoWorkersTest do
 
   alias Cyfr.Test.{
     AttemptFixtures,
-    FormulaHost,
+    CallerHost,
     HostCaller,
     RuntimeService,
     ScriptedWorker,
@@ -317,15 +317,15 @@ defmodule Cyfr.TwoWorkersTest do
       # (`Prima.Authority.credential_holder?/2`). Its child is the reagent
       # the setup published, which needs nothing, admitted inert.
       parent =
-        FormulaHost.attached!(ctx: ctx, component_ref: "r:local.two-workers-parent:0.1.0")
+        CallerHost.attached!(ctx: ctx, entry_ref: "r:local.two-workers-parent:0.1.0")
 
       Wire.plan(wire, WorkerWire.host_route(:admit_child), [:forward_then_drop])
       run = %{"function" => "api#run", "args" => %{}}
       admit = %{"child_key" => "two-workers-child"}
       reference = "r:local.two-workers:1.0.0"
 
-      assert {:refused, 502, ""} = FormulaHost.admit_child(parent, reference, run, admit)
-      assert {:ok, admitted} = FormulaHost.admit_child(parent, reference, run, admit)
+      assert {:refused, 502, ""} = CallerHost.admit_child(parent, reference, run, admit)
+      assert {:ok, admitted} = CallerHost.admit_child(parent, reference, run, admit)
 
       assert Wire.seen(wire, WorkerWire.host_route(:admit_child)) == [
                :forward_then_drop,
@@ -336,7 +336,7 @@ defmodule Cyfr.TwoWorkersTest do
       assert [%{id: ^child_id}] = Arca.Repo.all(children_of(parent.execution_id))
 
       assert {:ok, true} =
-               FormulaHost.call(parent, :release_child, %{"child_key" => "two-workers-child"})
+               CallerHost.call(parent, :release_child, %{"child_key" => "two-workers-child"})
 
       assert %{status: "failed"} = row(child_id)
     end
@@ -535,7 +535,7 @@ defmodule Cyfr.TwoWorkersTest do
     {:ok, rows} =
       Arca.PolicyLog.list(Prima.Actor.in_athanor(fixture.athanor_id), limit: 50)
 
-    Enum.filter(rows, &(&1.entry_ref == fixture.component_ref))
+    Enum.filter(rows, &(&1.entry_ref == fixture.entry_ref))
   end
 
   defp attached!(ctx) do

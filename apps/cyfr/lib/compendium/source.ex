@@ -13,22 +13,22 @@ defmodule Compendium.Source do
 
   `remote?/1` is the one predicate provenance derives `:remote` from;
   `values/0` is the closed roster the row store enforces
-  (`Arca.ComponentStorage` refuses to write anything outside it).
+  (`Arca.ReagentStorage` refuses to write anything outside it).
 
-  The roster itself is `Prima.ComponentSource`, where the row store reads
+  The roster itself is `Prima.EntrySource`, where the row store reads
   it too; this module is the component domain's spelling of it and the
   home of the provenance predicate.
   """
 
-  @oci Prima.ComponentSource.oci()
+  @oci Prima.EntrySource.oci()
 
   @doc "The scanner's ingress — bundled and user-created rows alike."
   @spec filesystem() :: String.t()
-  defdelegate filesystem(), to: Prima.ComponentSource
+  defdelegate filesystem(), to: Prima.EntrySource
 
   @doc "Pulled from a remote registry."
   @spec oci() :: String.t()
-  defdelegate oci(), to: Prima.ComponentSource
+  defdelegate oci(), to: Prima.EntrySource
 
   @doc """
   Whether the source names registry-sourced bytes — the one input the

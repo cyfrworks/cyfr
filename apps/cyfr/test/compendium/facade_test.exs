@@ -50,13 +50,13 @@ defmodule Compendium.FacadeTest do
     {:ok, ctx: ctx}
   end
 
-  defp put_component!(ctx, kind, name, version, manifest) do
+  defp put_entry!(ctx, kind, name, version, manifest) do
     now = DateTime.utc_now() |> DateTime.truncate(:microsecond)
     digest = "sha256:#{name}-#{version}"
     {:ok, release_digest} = Compendium.ReleaseDigest.compute(digest, manifest)
 
     {:ok, _} =
-      Arca.ComponentStorage.put_component(Context.actor(ctx), %{
+      Arca.ReagentStorage.put_entry(Context.actor(ctx), %{
         id: "facade_#{name}_#{System.unique_integer([:positive])}",
         name: name,
         version: version,
@@ -115,14 +115,14 @@ defmodule Compendium.FacadeTest do
     desktop_control: 4,
     desktop_prefs: 3,
     desktop_request: 3,
-    discover_components: 1,
+    discover_entries: 1,
     download_pack: 2,
     encode_activation_graph: 1,
     first_pack: 0,
     get_blob: 2,
-    group_by_component: 1,
+    group_by_entry: 1,
     group_search_results: 1,
-    inspect_component: 2,
+    inspect_entry: 2,
     layout: 2,
     local_source_refs: 1,
     manifest_leaves: 1,
@@ -134,7 +134,7 @@ defmodule Compendium.FacadeTest do
     pack_view: 3,
     packs: 1,
     parse_agent_frontmatter: 1,
-    parse_component_path: 1,
+    parse_entry_path: 1,
     plain_entry: 1,
     put_desktop_prefs: 5,
     resolve: 2,
@@ -199,7 +199,7 @@ defmodule Compendium.FacadeTest do
 
     test "entries: blobs, resolution and activation answer as their internals", %{ctx: ctx} do
       assert Compendium.get_blob(ctx, "sha256:absent") ==
-               Compendium.Component.get_blob(ctx, "sha256:absent")
+               Compendium.Entry.get_blob(ctx, "sha256:absent")
 
       assert Compendium.resolve(ctx, "r:local.absent") ==
                Compendium.Resolver.resolve(ctx, "r:local.absent")
@@ -228,20 +228,20 @@ defmodule Compendium.FacadeTest do
             assert(Compendium.tincture_served_type(file) == Compendium.Tincture.served_type(file))
     end
 
-    test "path grammars answer as Compendium.ComponentPath and Compendium.AquaPath" do
+    test "path grammars answer as Compendium.EntryPath and Compendium.AquaPath" do
       segments = ["entries", "local", "r", "openai", "2.0.0", "cyfr-manifest.json"]
 
-      assert Compendium.parse_component_path(segments) ==
-               Compendium.ComponentPath.parse(segments)
+      assert Compendium.parse_entry_path(segments) ==
+               Compendium.EntryPath.parse(segments)
 
-      assert {:ok, %{kind: "r", name: "openai"}} = Compendium.parse_component_path(segments)
+      assert {:ok, %{kind: "r", name: "openai"}} = Compendium.parse_entry_path(segments)
 
-      assert Compendium.parse_component_path(["elsewhere"]) == :error
+      assert Compendium.parse_entry_path(["elsewhere"]) == :error
 
       leaves = [segments, ["entries", "local", "r", "openai", "2.0.0", "reagent.wasm"]]
 
       assert Compendium.manifest_leaves(leaves) ==
-               Compendium.ComponentPath.manifest_leaves(leaves)
+               Compendium.EntryPath.manifest_leaves(leaves)
 
       assert Compendium.agent_file_path("scout") == Compendium.AquaPath.agent_file("scout")
       assert Compendium.pack_dir("summarise") == Compendium.AquaPath.pack_dir("summarise")
@@ -262,7 +262,7 @@ defmodule Compendium.FacadeTest do
     end
 
     test "catalogue grouping answers as Compendium.Catalogue" do
-      assert Compendium.group_by_component([]) == Compendium.Catalogue.group_by_component([])
+      assert Compendium.group_by_entry([]) == Compendium.Catalogue.group_by_entry([])
       assert Compendium.group_search_results([]) == Compendium.Catalogue.group_search_results([])
     end
   end
@@ -290,18 +290,18 @@ defmodule Compendium.FacadeTest do
       deps = %{"dependencies" => %{"static" => ["r:local.http"]}}
       tools = %{"caps" => %{"tools" => ["notes.keep"]}}
 
-      :ok = put_component!(ctx, "r", "report", "1.0.0", deps)
-      :ok = put_component!(ctx, "r", "report", "1.1.0", deps)
-      :ok = put_component!(ctx, "r", "digest", "1.0.0", deps)
-      :ok = put_component!(ctx, "t", "notebook", "1.0.0", tools)
-      :ok = put_component!(ctx, "r", "openai", "1.0.0", %{})
+      :ok = put_entry!(ctx, "r", "report", "1.0.0", deps)
+      :ok = put_entry!(ctx, "r", "report", "1.1.0", deps)
+      :ok = put_entry!(ctx, "r", "digest", "1.0.0", deps)
+      :ok = put_entry!(ctx, "t", "notebook", "1.0.0", tools)
+      :ok = put_entry!(ctx, "r", "openai", "1.0.0", %{})
       # A reagent and a tincture share a name: each is its own entry, and
       # only the one that declares is listed.
-      :ok = put_component!(ctx, "t", "digest", "1.0.0", %{})
+      :ok = put_entry!(ctx, "t", "digest", "1.0.0", %{})
       # Its latest release no longer declares any: its consent is judged
       # against that one.
-      :ok = put_component!(ctx, "r", "dropped", "1.0.0", deps)
-      :ok = put_component!(ctx, "r", "dropped", "2.0.0", %{})
+      :ok = put_entry!(ctx, "r", "dropped", "1.0.0", deps)
+      :ok = put_entry!(ctx, "r", "dropped", "2.0.0", %{})
 
       assert {:ok,
               [
@@ -313,8 +313,8 @@ defmodule Compendium.FacadeTest do
 
     test "an entry whose blocks cannot be read is listed, never read as declaring neither",
          %{ctx: ctx} do
-      :ok = put_component!(ctx, "r", "torn", "1.0.0", %{"dependencies" => "nothing"})
-      :ok = put_component!(ctx, "t", "frayed", "1.0.0", %{"caps" => %{"tools" => 7}})
+      :ok = put_entry!(ctx, "r", "torn", "1.0.0", %{"dependencies" => "nothing"})
+      :ok = put_entry!(ctx, "t", "frayed", "1.0.0", %{"caps" => %{"tools" => 7}})
 
       assert {:ok, ["r:local.torn", "t:local.frayed"]} = Compendium.local_source_refs(ctx)
     end

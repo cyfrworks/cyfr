@@ -83,7 +83,7 @@ defmodule Sanctum.Providers.ShareTest do
 
   # A chain authority whose ingress edge grants exactly `tools`.
   defp granting(tools) do
-    source = AuthorityFixtures.formula_ref()
+    source = AuthorityFixtures.caller_ref()
 
     {:ok, blob} =
       AuthorityFixtures.graph_map()

@@ -22,7 +22,7 @@ defmodule CyfrWeb.ContextGuardRosterTest do
   # Routed through the `:athanor` live_session, whose on_mount is the guard.
   @routed ~w(
     DesktopLive ChatRedirectLive AquaLive FilesLive ActivitiesLive
-    EnforcementsLive ExecutionsLive ComponentsLive ComponentDetailLive RegistryLive
+    EnforcementsLive ExecutionsLive CompendiumLive EntryLive RegistryLive
     MyReportsLive BuildsLive VaultLive ApiKeysLive WebhooksLive
     SchedulesLive SettingsLive ProgramsLive TipsLive LegalLive WorkspaceLive
   )

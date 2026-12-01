@@ -14,7 +14,7 @@ defmodule Sanctum.Consent.Loader do
   4. the resolved policy blob parses (`Prima.Authority.Blob.parse/1`)
   5. **canonical storage paths** — every storage path the blob grants is
      spelled as the storage door reaches it
-     (`Prima.ComponentPath.door_path/1`, `"*"` aside), as every commit
+     (`Prima.EntryPath.door_path/1`, `"*"` aside), as every commit
      writes it; a blob that names another spelling is damaged
      (`{:invalid_blob, {:invalid_resource, node, edge, :storage, _}}`),
      and is never rewritten here
@@ -60,7 +60,7 @@ defmodule Sanctum.Consent.Loader do
   alias Prima.Authority.Blob
   alias Prima.Authority.RootSelect
   alias Sanctum.Consent.Loader.Decision
-  alias Prima.ComponentRef
+  alias Prima.EntryRef
   alias Sanctum.Context
   alias Prima.JCS
 
@@ -158,7 +158,7 @@ defmodule Sanctum.Consent.Loader do
 
   ## Options
 
-  - `:live` — verified live activation (`Sanctum.Consent.Components.resolve_verified/2`
+  - `:live` — verified live activation (`Sanctum.Consent.Entries.resolve_verified/2`
     result), required for the integrity evaluation
   - `:live_shape_digest` — the installed source's shape digest, nil = unknown
   - `:budget_id` — the reservation the authority's budget names (a turn
@@ -851,9 +851,9 @@ defmodule Sanctum.Consent.Loader do
   defp compare_shape(_live, _stored), do: :differ
 
   defp local_source?(%{source_ref: source_ref}) do
-    case ComponentRef.parse(source_ref) do
-      {:ok, %ComponentRef{namespace: namespace}} ->
-        Prima.ComponentPath.local_publisher?(namespace)
+    case EntryRef.parse(source_ref) do
+      {:ok, %EntryRef{namespace: namespace}} ->
+        Prima.EntryPath.local_publisher?(namespace)
 
       _ ->
         false

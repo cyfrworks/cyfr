@@ -15,7 +15,7 @@ defmodule Cyfr.Test.AttemptFixtures do
   attempt's `keys` as `Prima.WorkerAuth.attempt_keys/2` answers them and
   its `call_key`)
   together with the row's `record`, its `close` state, the attempt `pid`,
-  the `ctx`, `authority` and `component_ref` it runs under, its `input`,
+  the `ctx`, `authority` and `entry_ref` it runs under, its `input`,
   the signed `assignment`, the `secrets` attach answered and the `grant`
   the row was admitted under (`Sanctum.ExecutionStanding.capture/1` of
   `ctx`, as a root's admission reads it).
@@ -40,7 +40,7 @@ defmodule Cyfr.Test.AttemptFixtures do
     is disclosed, since the attach reads it, and goes to the fixture's
     destination unless the attributes name `:destination` and
     `:disclose` of their own;
-  - `:component_ref` — default a reference of its own, so no two fixtures
+  - `:entry_ref` — default a reference of its own, so no two fixtures
     share a rate bucket;
   - `:limits` — the node's limits (default the authority's);
   - `:stream_id` — the stream its events go on (default the execution's);
@@ -78,17 +78,17 @@ defmodule Cyfr.Test.AttemptFixtures do
 
     {authority, entry} = authority(ctx, opts)
 
-    component_ref =
-      Keyword.get_lazy(opts, :component_ref, fn ->
+    entry_ref =
+      Keyword.get_lazy(opts, :entry_ref, fn ->
         "r:local.attempt-fixture-#{System.unique_integer([:positive])}:0.1.0"
       end)
 
     limits = Keyword.get_lazy(opts, :limits, fn -> Authority.limits(authority) end)
-    digest = Keyword.get_lazy(opts, :digest, fn -> Prima.Digest.sha256(component_ref) end)
+    digest = Keyword.get_lazy(opts, :digest, fn -> Prima.Digest.sha256(entry_ref) end)
     input = Keyword.get(opts, :input, %{"function" => "api#run", "args" => %{}})
     {:ok, grant} = Sanctum.ExecutionStanding.capture(ctx)
 
-    record = Record.new(ctx, component_ref, input, function: input["function"])
+    record = Record.new(ctx, entry_ref, input, function: input["function"])
 
     service_id = Keyword.get(opts, :service_id, "wrk_fixture")
     boot_id = Keyword.get_lazy(opts, :boot_id, &Record.boot_id/0)
@@ -112,7 +112,7 @@ defmodule Cyfr.Test.AttemptFixtures do
         attempt: record.attempt,
         ctx: ctx,
         authority: authority,
-        component_ref: component_ref,
+        entry_ref: entry_ref,
         limits: limits,
         close: close,
         stream_id: Keyword.get(opts, :stream_id, record.id),
@@ -133,7 +133,7 @@ defmodule Cyfr.Test.AttemptFixtures do
         record: record,
         authority: authority,
         component: %{
-          ref: component_ref,
+          ref: entry_ref,
           digest: digest,
           declared_needs: Keyword.get(opts, :declared_needs, []),
           activation_digest: Keyword.get(opts, :activation_digest)
@@ -160,7 +160,7 @@ defmodule Cyfr.Test.AttemptFixtures do
         pid: pid,
         ctx: ctx,
         authority: authority,
-        component_ref: component_ref,
+        entry_ref: entry_ref,
         entry: entry,
         input: input,
         grant: grant,

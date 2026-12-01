@@ -61,7 +61,7 @@ defmodule Prima.AssignmentTest do
           },
           authority: authority,
           component: %{
-            ref: AuthorityFixtures.catalyst_ref() <> ":0.1.0",
+            ref: AuthorityFixtures.callee_ref() <> ":0.1.0",
             digest: Prima.Digest.sha256("artifact"),
             declared_needs: ["source"],
             activation_digest: Prima.Digest.sha256("activation")

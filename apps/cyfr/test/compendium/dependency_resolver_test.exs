@@ -191,7 +191,7 @@ defmodule Compendium.DependencyResolverTest do
     test "a dependency is met only by an entry of its kind", %{ctx: ctx} do
       # A tincture named board; no reagent of that name.
       unit =
-        Arca.Test.UnitFixtures.tenant_component!(ctx, "t", "local", "board", "1.0.0",
+        Arca.Test.UnitFixtures.tenant_entry!(ctx, "t", "local", "board", "1.0.0",
           manifest: %{
             "name" => "board",
             "version" => "1.0.0",
@@ -325,7 +325,7 @@ defmodule Compendium.DependencyResolverTest do
   # that are not JSON.
   defp corrupt_manifest!(name) do
     {1, _} =
-      Ecto.Query.from(c in Arca.Schemas.Component, where: c.name == ^name)
+      Ecto.Query.from(c in Arca.Schemas.Entry, where: c.name == ^name)
       |> Arca.Repo.update_all(set: [manifest: ~s({"dependencies": )])
 
     :ok

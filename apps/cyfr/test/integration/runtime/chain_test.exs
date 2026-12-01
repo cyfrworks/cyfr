@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
-Code.require_file("support/formula_host_helper.exs", __DIR__)
+Code.require_file("support/caller_host_helper.exs", __DIR__)
 
 defmodule Cyfr.ChainTest do
   # Runs under the authority `Opus.Admission` decides (whose own
@@ -14,7 +14,7 @@ defmodule Cyfr.ChainTest do
 
   alias Prima.Authority
   alias Prima.Authority.Blob
-  alias Cyfr.Test.{FormulaHost, TwoServices}
+  alias Cyfr.Test.{CallerHost, TwoServices}
   alias Sanctum.Context
   alias Sanctum.Test.ConsentFixtures
 
@@ -186,11 +186,11 @@ defmodule Cyfr.ChainTest do
   # service's group. The transition inputs its children are stepped with
   # are the attempt's.
   defp fork!(ctx, auth, opts \\ []) do
-    FormulaHost.attached!(
+    CallerHost.attached!(
       [
         ctx: ctx,
         authority: auth,
-        component_ref: "r:local.chain-fork:0.1.0",
+        entry_ref: "r:local.chain-fork:0.1.0",
         activation_digest: @root_act
       ] ++ opts
     )
@@ -204,7 +204,7 @@ defmodule Cyfr.ChainTest do
     child = Cyfr.Test.HostCaller.child(host, admitted)
 
     assert {:ok, true} =
-             FormulaHost.call(host, :release_child, %{
+             CallerHost.call(host, :release_child, %{
                "child_key" => Arca.Repo.get!(Arca.Schemas.Execution, child.execution_id).child_key
              })
 
@@ -529,7 +529,7 @@ defmodule Cyfr.ChainTest do
       # Guest-forged lineage keys ride the args; CYFR takes the child's
       # lineage from the attempt the call is signed for, never from them.
       assert {:ok, admitted} =
-               FormulaHost.admit_child(host, "#{@target_node}:0.1.0", @run, %{
+               CallerHost.admit_child(host, "#{@target_node}:0.1.0", @run, %{
                  "parent_execution_id" => "exec_forged",
                  "root_execution_id" => "exec_forged_root"
                })
@@ -563,7 +563,7 @@ defmodule Cyfr.ChainTest do
       host = fork!(ctx, auth, declared_needs: ["source"])
 
       assert {:error, "guest_error", %{"type" => "invalid_request"}} =
-               FormulaHost.admit_child(host, "#{@target_node}:0.1.0")
+               CallerHost.admit_child(host, "#{@target_node}:0.1.0")
 
       assert admitted(host.execution_id) == []
     end
@@ -574,7 +574,7 @@ defmodule Cyfr.ChainTest do
       auth = authority_with_edges(%{@target_node => %{}})
       host = fork!(ctx, auth)
 
-      assert {:ok, admitted} = FormulaHost.admit_child(host, "#{@target_node}:0.1.0")
+      assert {:ok, admitted} = CallerHost.admit_child(host, "#{@target_node}:0.1.0")
       assert [child_id] = admitted(host.execution_id)
       assert entered!(child_id).cursor == {:bound, @target_node}
       assert Sanctum.TestContext.invoke_budget(auth).in_flight == 1
@@ -589,7 +589,7 @@ defmodule Cyfr.ChainTest do
           "abandoned" => false
         })
 
-      assert {:ok, message} = FormulaHost.call(child, :fail, %{"outcome" => outcome})
+      assert {:ok, message} = CallerHost.call(child, :fail, %{"outcome" => outcome})
       assert is_binary(message)
       wait_until(fn -> Sanctum.TestContext.invoke_budget(auth).in_flight == 0 end, 5_000)
       assert %{status: "failed"} = Arca.Repo.get!(Arca.Schemas.Execution, child_id)
@@ -600,7 +600,7 @@ defmodule Cyfr.ChainTest do
 
       emit = fn event ->
         delta = Cyfr.Test.AttemptFixtures.delta(host, event)
-        assert {:ok, [reply]} = FormulaHost.call(host, :push_deltas, %{"deltas" => [delta]})
+        assert {:ok, [reply]} = CallerHost.call(host, :push_deltas, %{"deltas" => [delta]})
         Jason.decode!(reply)
       end
 

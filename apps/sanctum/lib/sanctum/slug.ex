@@ -4,7 +4,7 @@
 defmodule Sanctum.Slug do
   @moduledoc """
   Slugs from names, in the grammar personal namespaces use
-  (`Prima.ComponentRef.personal_slug_regex/0`): lowercase alphanumerics
+  (`Prima.EntryRef.personal_slug_regex/0`): lowercase alphanumerics
   and single hyphens, 1–39 bytes. An athanor's slug is its person's
   namespace when they have one, else derived from their name once, at
   their admission.
@@ -35,5 +35,5 @@ defmodule Sanctum.Slug do
 
   @doc "Whether the string is a well-formed slug."
   @spec valid?(String.t() | nil) :: boolean()
-  def valid?(slug), do: Prima.ComponentRef.valid_personal_slug?(slug)
+  def valid?(slug), do: Prima.EntryRef.valid_personal_slug?(slug)
 end

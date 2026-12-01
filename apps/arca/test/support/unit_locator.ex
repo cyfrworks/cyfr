@@ -8,14 +8,14 @@ defmodule Arca.Test.UnitLocator do
 
   `Arca.Storage.UnitLocator` is a port: the storage layer must know where
   a unit's bytes begin and end, and cannot know what an entry or an
-  aqua tree is. `Compendium.ComponentPath` and `Compendium.AquaPath`
+  aqua tree is. `Compendium.EntryPath` and `Compendium.AquaPath`
   answer it in a deployment; neither exists in a build that holds the
   contracts and Arca alone, so a suite of that build brings its own.
 
   What it has to be faithful about is the SHAPE the storage layer
   branches on, not the grammar the domain enforces: an entry's path is
   a directory unit at the version directory the contracts spell
-  (`Prima.ComponentPath.version_dir/4`, five segments) with a sentinel
+  (`Prima.EntryPath.version_dir/4`, five segments) with a sentinel
   that marks a completed copy; an aqua crew member is a file unit and an aqua
   pack of scrolls a directory unit committed whole. A path that names
   neither sits above any unit.
@@ -24,12 +24,12 @@ defmodule Arca.Test.UnitLocator do
   """
 
   defmodule Components do
-    @moduledoc "Stands in for `Compendium.ComponentPath` (`entries/`)."
+    @moduledoc "Stands in for `Compendium.EntryPath` (`entries/`)."
 
     @behaviour Arca.Storage.UnitLocator
 
     # The version directory is the shadow unit, and the contracts spell it.
-    @depth length(Prima.ComponentPath.version_dir("r", "local", "n", "1.0.0"))
+    @depth length(Prima.EntryPath.version_dir("r", "local", "n", "1.0.0"))
     @sentinel "cyfr-manifest.json"
 
     @impl Arca.Storage.UnitLocator
@@ -38,8 +38,8 @@ defmodule Arca.Test.UnitLocator do
       # letter, which is what keeps `.staging` — laid beside the units,
       # never inside one, and no publisher — above every unit. Both
       # grammars are the contracts', read rather than respelled.
-      if Prima.ComponentRef.validate_namespace(publisher) == :ok and
-           kind in Prima.ComponentRef.kinds(),
+      if Prima.EntryRef.validate_namespace(publisher) == :ok and
+           kind in Prima.EntryRef.kinds(),
          do: {:dir, Enum.take(path, @depth), @sentinel},
          else: :above_unit
     end
@@ -92,5 +92,5 @@ defmodule Arca.Test.UnitLocator do
 
   @doc "The registry the suites install through `Arca.Storage.UnitLocator.install!/1`."
   @spec locators() :: %{String.t() => module()}
-  def locators, do: %{hd(Prima.ComponentPath.base_prefix()) => Components, "aqua" => Aqua}
+  def locators, do: %{hd(Prima.EntryPath.base_prefix()) => Components, "aqua" => Aqua}
 end

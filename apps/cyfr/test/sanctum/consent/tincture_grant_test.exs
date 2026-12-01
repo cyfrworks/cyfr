@@ -4,15 +4,15 @@
 defmodule Sanctum.Consent.TinctureGrantTest do
   use ExUnit.Case, async: false
 
-  alias Sanctum.Consent.Components
+  alias Sanctum.Consent.Entries
 
   # The component domain's facts, but for a version whose stored manifest
   # the verified resolution finds does not decode.
   defmodule DamagedManifest do
     @moduledoc false
-    @behaviour Sanctum.Consent.Components
+    @behaviour Sanctum.Consent.Entries
 
-    for {name, arity} <- Sanctum.Consent.Components.behaviour_info(:callbacks),
+    for {name, arity} <- Sanctum.Consent.Entries.behaviour_info(:callbacks),
         name != :resolve_verified do
       args = Macro.generate_arguments(arity, __MODULE__)
 
@@ -21,7 +21,7 @@ defmodule Sanctum.Consent.TinctureGrantTest do
     end
 
     def resolve_verified(_ctx, row),
-      do: {:error, {:corrupt, {:manifest, Prima.ComponentRow.node_key(row)}}}
+      do: {:error, {:corrupt, {:manifest, Prima.EntryRow.node_key(row)}}}
   end
 
   setup tags do
@@ -43,7 +43,7 @@ defmodule Sanctum.Consent.TinctureGrantTest do
     now = DateTime.utc_now() |> DateTime.truncate(:microsecond)
 
     {:ok, _} =
-      Arca.ComponentStorage.put_component(Sanctum.Context.actor(ctx), %{
+      Arca.ReagentStorage.put_entry(Sanctum.Context.actor(ctx), %{
         id: "cmp_#{name}_#{System.unique_integer([:positive])}",
         name: name,
         version: "1.0.0",
@@ -112,9 +112,9 @@ defmodule Sanctum.Consent.TinctureGrantTest do
     Sanctum.Test.ConsentFixtures.grant_tincture!(ctx, ref)
 
     # Restored by on_exit, registered before the change.
-    real = Components.impl!()
-    on_exit(fn -> Components.install!(real) end)
-    Components.install!(DamagedManifest)
+    real = Entries.impl!()
+    on_exit(fn -> Entries.install!(real) end)
+    Entries.install!(DamagedManifest)
 
     assert {:error, {:refused, {:corrupt, {:manifest, ^ref}}}} =
              Sanctum.Consent.tincture_grant(ctx, ref <> ":1.0.0")

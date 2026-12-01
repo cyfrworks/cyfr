@@ -1434,7 +1434,7 @@ fn sentence(v: &Value, name: &str, digest: &str) -> String {
 
 #[test]
 fn a_component_is_refused_for_a_feature_for_invalid_bytes_or_by_the_engines_compile() {
-    let v = support::fixture("component_features.json");
+    let v = support::fixture("reagent_features.json");
     let refused: Vec<&str> = cyfr_runner::engine::REFUSED
         .iter()
         .map(|(name, _)| *name)
@@ -1492,9 +1492,9 @@ fn a_component_is_refused_for_a_feature_for_invalid_bytes_or_by_the_engines_comp
 #[test]
 fn a_component_using_threads_is_refused_in_prima_s_sentence() {
     // An atomic instruction and a shared memory, each the threads feature
-    // (`tests/fixtures/component_features.json`), refused as Prima refuses
+    // (`tests/fixtures/reagent_features.json`), refused as Prima refuses
     // it at admission.
-    let v = support::fixture("component_features.json");
+    let v = support::fixture("reagent_features.json");
     let mut refused = Vec::new();
     for case in v["cases"].as_array().expect("the cases") {
         if case["feature"] != "threads" {
@@ -1523,7 +1523,7 @@ fn every_admitted_case_of_the_feature_vector_compiles_and_runs_in_the_runners_en
     // call returns or traps; a core module is admitted and is no component
     // to run, and the engine's compile refuses it in its own words. The
     // cases whose answers are known are checked for them.
-    let v = support::fixture("component_features.json");
+    let v = support::fixture("reagent_features.json");
     let mut admitted = Vec::new();
     for case in v["cases"].as_array().expect("the cases") {
         if case["outcome"] != "admitted" {

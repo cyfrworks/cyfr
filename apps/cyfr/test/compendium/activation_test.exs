@@ -54,7 +54,7 @@ defmodule Compendium.ActivationTest do
   # filesystem — the ingress the immutability rule deliberately exempts.
   defp rebuild_locally(ctx, name) do
     segments =
-      Arca.Test.UnitFixtures.tenant_component!(ctx, "r", "local", name, "1.0.0",
+      Arca.Test.UnitFixtures.tenant_entry!(ctx, "r", "local", name, "1.0.0",
         manifest: %{"name" => name, "version" => "1.0.0"},
         wasm: @wasm_variant
       )
@@ -65,7 +65,7 @@ defmodule Compendium.ActivationTest do
 
   defp row!(ctx, name, version \\ "1.0.0") do
     {:ok, row} =
-      Arca.ComponentStorage.get_component(Sanctum.Context.actor(ctx), name, version, "local", "r")
+      Arca.ReagentStorage.get_entry(Sanctum.Context.actor(ctx), name, version, "local", "r")
 
     row
   end
@@ -74,7 +74,7 @@ defmodule Compendium.ActivationTest do
   # that are not JSON.
   defp corrupt_manifest!(ctx, name) do
     {1, _} =
-      Ecto.Query.from(c in Arca.Schemas.Component,
+      Ecto.Query.from(c in Arca.Schemas.Entry,
         where: c.athanor_id == ^ctx.athanor_id and c.name == ^name
       )
       |> Arca.Repo.update_all(set: [manifest: "not json"])
@@ -326,16 +326,16 @@ defmodule Compendium.ActivationTest do
       import Ecto.Query
 
       component = publish!(ctx, "verified-forged")
-      key = Prima.ComponentRow.node_key(component)
+      key = Prima.EntryRow.node_key(component)
 
       {1, _} =
         Arca.Repo.update_all(
-          from(c in Arca.Schemas.Component, where: c.name == "verified-forged"),
+          from(c in Arca.Schemas.Entry, where: c.name == "verified-forged"),
           set: [release_digest: "sha256:forged"]
         )
 
       {:ok, row} =
-        Arca.ComponentStorage.get_component(
+        Arca.ReagentStorage.get_entry(
           Sanctum.Context.actor(ctx),
           "verified-forged",
           "1.0.0",

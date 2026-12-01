@@ -349,7 +349,7 @@ defmodule Sanctum.Gate.ProviderContractTest do
     setup do
       Cyfr.Test.Sandbox.setup!()
 
-      source = AuthorityFixtures.formula_ref()
+      source = AuthorityFixtures.caller_ref()
 
       graph =
         put_in(AuthorityFixtures.graph_map(), ["nodes", source, "edges", "@ingress", "tools"], [

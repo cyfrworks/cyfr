@@ -7,7 +7,7 @@ defmodule PrismWeb.ReportComponent do
   validation, the `registry.report` call and the markup.
 
   It lived twice, byte-identical at birth (`ShellLive`,
-  `ComponentDetailLive`) and had already drifted: one copy hardcoded the
+  `EntryLive`) and had already drifted: one copy hardcoded the
   4096 cap the other named, and one ended its error path in `inspect/1`.
 
   A parent's own "Report" button resolves the target (it owns what is on

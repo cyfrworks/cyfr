@@ -335,7 +335,7 @@ defmodule Opus.HostListenerTest do
                })
 
       {:ok, rows} = Arca.PolicyLog.list(Prima.Actor.in_athanor(fixture.athanor_id), limit: 100)
-      assert [row] = Enum.filter(rows, &(&1.entry_ref == fixture.component_ref))
+      assert [row] = Enum.filter(rows, &(&1.entry_ref == fixture.entry_ref))
       assert row.event_type == "domain_blocked" and row.decision == "denied"
       assert row.decision_reason == "fetch: host outside.example.org is not in the egress domains"
       assert row(fixture).status == "running"
@@ -779,7 +779,7 @@ defmodule Opus.HostListenerTest do
       AttemptFixtures.attached!(
         ctx: ctx,
         authority: authority,
-        component_ref: caller <> ":1.0.0",
+        entry_ref: caller <> ":1.0.0",
         worker: ScriptedWorker.endpoint(),
         reservation: true
       )

@@ -213,8 +213,8 @@ defmodule Sanctum.Consent.BlobBuilderTest do
       {:ok, authority} = Opus.authority_for(ctx, :default, @ref)
       granted = Blob.Edge.paths(authority.resources)
 
-      assert Prima.ComponentPath.path_granted?("data", granted)
-      refute Prima.ComponentPath.path_granted?("data/reports/a.md", granted)
+      assert Prima.EntryPath.path_granted?("data", granted)
+      refute Prima.EntryPath.path_granted?("data/reports/a.md", granted)
     end
 
     test "a narrowing that leaves the ask as it is is not shown as narrowed", %{ctx: ctx} do
@@ -770,9 +770,9 @@ defmodule Sanctum.Consent.BlobBuilderTest do
   # it records: the builder reads every node at the release the closure
   # resolved.
   defp graph!(ctx, root) do
-    {:ok, ref} = Prima.ComponentRef.parse(root)
-    {:ok, row} = Sanctum.Consent.Components.get_latest(ctx, ref.name, ref.namespace, ref.kind)
-    {:ok, %{graph: graph}} = Sanctum.Consent.Components.resolve(ctx, row)
+    {:ok, ref} = Prima.EntryRef.parse(root)
+    {:ok, row} = Sanctum.Consent.Entries.get_latest(ctx, ref.name, ref.namespace, ref.kind)
+    {:ok, %{graph: graph}} = Sanctum.Consent.Entries.resolve(ctx, row)
     graph
   end
 end

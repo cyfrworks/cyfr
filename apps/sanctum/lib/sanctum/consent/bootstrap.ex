@@ -137,11 +137,11 @@ defmodule Sanctum.Consent.Bootstrap do
   alias Prima.Authority.Blob
   alias Sanctum.Consent.BlobBuilder
   alias Sanctum.Consent.CommitDigest
-  alias Sanctum.Consent.Components
+  alias Sanctum.Consent.Entries
   alias Sanctum.Consent.ShapeDerivation
   alias Sanctum.Consent.ShapeDigest
   alias Sanctum.Context
-  alias Prima.ComponentRow
+  alias Prima.EntryRow
   alias Prima.JCS
 
   @type result :: %{
@@ -178,7 +178,7 @@ defmodule Sanctum.Consent.Bootstrap do
   is unfenced: an athanor nothing else is filling.
 
   Answers `{:error, {:component_facts, reason}}` when the athanor's
-  entry facts cannot be read (`Sanctum.Consent.Components`). That is
+  entry facts cannot be read (`Sanctum.Consent.Entries`). That is
   not "nothing is vouched for": a walk that cannot see what the seed ships
   would skip every source as unvouched and report a clean, empty mint, so
   it refuses instead, in a word no missing entry and no denial shares.
@@ -239,7 +239,7 @@ defmodule Sanctum.Consent.Bootstrap do
          # reading an unreadable athanor as one the operator vouched
          # nothing for, which would skip every source and report a clean,
          # empty mint.
-         {:ok, shipped} <- Components.shipped_nodes(ctx, components) do
+         {:ok, shipped} <- Entries.shipped_nodes(ctx, components) do
       run_components({ctx, claim}, components, shipped)
     end
   end
@@ -249,7 +249,7 @@ defmodule Sanctum.Consent.Bootstrap do
   # kind and name.
   defp sources(ctx, agents) do
     entries =
-      Enum.sort_by(executable_local_components(ctx), fn row ->
+      Enum.sort_by(executable_local_entries(ctx), fn row ->
         {names_dependency?(row), row.kind, row.name}
       end)
 
@@ -268,7 +268,7 @@ defmodule Sanctum.Consent.Bootstrap do
   defp run_components(held, components, shipped_nodes) do
     {minted, revised, skipped} =
       Enum.reduce(components, {[], [], []}, fn component, {minted, revised, skipped} ->
-        source_ref = ComponentRow.node_key(component)
+        source_ref = EntryRow.node_key(component)
 
         case bootstrap_component(held, component, source_ref, shipped_nodes) do
           {:ok, _profile_id} -> {[source_ref | minted], revised, skipped}
@@ -291,7 +291,7 @@ defmodule Sanctum.Consent.Bootstrap do
   # read must not hold them up. Facts that are not configured at all are
   # a different thing and refuse the walk — see `run/2`.
   defp agent_rows(ctx) do
-    case Components.agent_rows(ctx) do
+    case Entries.agent_rows(ctx) do
       {:ok, rows} ->
         {:ok, rows}
 
@@ -308,18 +308,18 @@ defmodule Sanctum.Consent.Bootstrap do
     end
   end
 
-  defp executable_local_components(ctx) do
+  defp executable_local_entries(ctx) do
     # Every entry is profile-bearing: a tincture is not executable, but a
     # profile is what makes one invocable at all — the route selects it.
     # Owner profiles mint here; public ones only via profile.publish.
-    case Arca.ComponentStorage.list_components(Sanctum.Context.actor(ctx),
-           publisher: Prima.ComponentPath.default_publisher(),
+    case Arca.ReagentStorage.list_entries(Sanctum.Context.actor(ctx),
+           publisher: Prima.EntryPath.default_publisher(),
            limit: :none
          ) do
       {:ok, rows} ->
         rows
         |> Enum.group_by(fn row -> {row.kind, row.name} end)
-        |> Enum.map(fn {_key, versions} -> ComponentRow.latest_of(versions) end)
+        |> Enum.map(fn {_key, versions} -> EntryRow.latest_of(versions) end)
 
       {:error, reason} ->
         Logger.error(
@@ -886,7 +886,7 @@ defmodule Sanctum.Consent.Bootstrap do
   # A node of the closure whose stored manifest does not decode, the
   # source's or a dependency's, skips the source as that damage.
   defp resolve_activation(ctx, component) do
-    case Components.resolve(ctx, component) do
+    case Entries.resolve(ctx, component) do
       {:ok, activation} -> {:ok, activation}
       {:error, {:corrupt, {:manifest, _ref}} = damaged} -> {:skip, damaged}
       {:error, reason} -> {:skip, {:activation_unresolvable, reason}}

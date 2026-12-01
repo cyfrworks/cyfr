@@ -56,7 +56,7 @@ defmodule Arca.Storage do
     place in the path to put an athanor; platform code opens an athanor
     the way it does for rows, with a context focused on it. Each scope has
     exactly one spelling module for its intra-root shapes:
-    `entries/` → `Compendium.ComponentPath`; `aqua/` →
+    `entries/` → `Compendium.EntryPath`; `aqua/` →
     `Compendium.AquaPath`; `threads/` →
     `Arca.ThreadStorage.blob_root/1` (the thread domain's one
     module owns both planes' spellings); `data/` — what reagents
@@ -219,7 +219,7 @@ defmodule Arca.Storage do
   #   an entry's version directory).
   #   The unit shapes themselves are the domain's: each overlaid root
   #   has an `Arca.Storage.UnitLocator` in the registry the boot installs
-  #   (`Compendium.ComponentPath`, `Compendium.AquaPath`), and
+  #   (`Compendium.EntryPath`, `Compendium.AquaPath`), and
   #   `locate/1` below is the one lookup. `nil` — no seed counterpart.
   #   A future overlaid root is one row here plus one locator module
   #   (and, if its media has validity rules, a provisioning seed-check).
@@ -237,12 +237,12 @@ defmodule Arca.Storage do
   # them are, or should become, rows here.
   # Arca addresses tenant and global blobs; everything else on the volume
   # is another program's file.
-  @entries_root hd(Prima.ComponentPath.base_prefix())
+  @entries_root hd(Prima.EntryPath.base_prefix())
 
   @layout [
     {"aqua", :tenant, nil, :overlay, :shaped},
     # The entry tree, at the one spelling of its root
-    # (`Prima.ComponentPath.base_prefix/0`).
+    # (`Prima.EntryPath.base_prefix/0`).
     {@entries_root, :tenant, @entries_root, :overlay, :shaped},
     {"threads", :tenant, nil, nil, :removable},
     # Host-only notes belong to the athanor in focus and survive thread

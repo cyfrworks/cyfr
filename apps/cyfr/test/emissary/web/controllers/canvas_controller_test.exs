@@ -90,7 +90,7 @@ defmodule Emissary.Web.CanvasControllerTest do
     now = DateTime.utc_now() |> DateTime.truncate(:microsecond)
 
     {:ok, _} =
-      Arca.ComponentStorage.put_component(Sanctum.Context.actor(ctx), %{
+      Arca.ReagentStorage.put_entry(Sanctum.Context.actor(ctx), %{
         id: "cmp_#{name}_#{System.unique_integer([:positive])}",
         name: name,
         version: @version,
@@ -225,7 +225,7 @@ defmodule Emissary.Web.CanvasControllerTest do
 
   # `files` landed as the version `name` of the source's athanor, one unit.
   defp lay!(source, name, files) do
-    Arca.Test.UnitFixtures.tenant_component!(source, "t", "local", name, @version, files: files)
+    Arca.Test.UnitFixtures.tenant_entry!(source, "t", "local", name, @version, files: files)
 
     acknowledged!(source)
   end
@@ -522,7 +522,7 @@ defmodule Emissary.Web.CanvasControllerTest do
       # release that is no longer this version's.
       {1, _} =
         Arca.Repo.update_all(
-          from(c in Arca.Schemas.Component,
+          from(c in Arca.Schemas.Entry,
             where: c.name == "page-canvas" and c.version == ^@version
           ),
           set: [release_digest: "sha256:" <> String.duplicate("0", 64)]

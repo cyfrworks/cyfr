@@ -534,7 +534,7 @@ defmodule Sanctum.Gate.ProviderTest do
 
     defp register!(ctx, name, extra) do
       unit =
-        Arca.Test.UnitFixtures.tenant_component!(ctx, "r", "local", name, "1.0.0",
+        Arca.Test.UnitFixtures.tenant_entry!(ctx, "r", "local", name, "1.0.0",
           manifest:
             Map.merge(%{"name" => name, "version" => "1.0.0", "publisher" => "local"}, extra),
           wasm: Cyfr.Test.Guests.wasm(:reagent)

@@ -73,7 +73,7 @@ defmodule Emissary.Web.WebhookControllerTest do
 
   defp create_hook!(ctx, name, opts \\ %{}) do
     comp = "wh-target-#{System.unique_integer([:positive])}"
-    Sanctum.Test.ComponentHelpers.register_test_component(comp, "1.0.0", "r", %{})
+    Sanctum.Test.EntryHelpers.register_test_entry(comp, "1.0.0", "r", %{})
     # A webhook's runs are webhook runs: the grant names them.
     profile =
       Sanctum.Test.ConsentFixtures.bindable_profile(ctx, "r:local.#{comp}")
@@ -99,12 +99,12 @@ defmodule Emissary.Web.WebhookControllerTest do
   end
 
   # The functions document an entry's row holds, replaced as stored
-  # (`Arca.Schemas.Component`).
+  # (`Arca.Schemas.Entry`).
   defp put_functions!(name, functions) do
     import Ecto.Query, only: [where: 3]
 
     {1, _} =
-      Arca.Schemas.Component
+      Arca.Schemas.Entry
       |> where([e], e.name == ^name and e.kind == "r")
       |> Arca.Repo.update_all(set: [functions: Jason.encode!(functions)])
 
@@ -207,7 +207,7 @@ defmodule Emissary.Web.WebhookControllerTest do
 
       comp = "wh-chan-#{n}"
 
-      Sanctum.Test.ComponentHelpers.register_test_component(comp, "1.0.0", "r", %{}, in_athanor)
+      Sanctum.Test.EntryHelpers.register_test_entry(comp, "1.0.0", "r", %{}, in_athanor)
 
       profile =
         Sanctum.Test.ConsentFixtures.bindable_profile(in_athanor, "r:local.#{comp}")

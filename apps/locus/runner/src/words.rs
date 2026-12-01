@@ -7,7 +7,7 @@
 //! or a guest's own names (backtraces are off, `engine`). The behaviour
 //! checks that read a sentence are listed in `docs/plans/native-locus.md`
 //! (section 6); a sentence Prima owns (a feature's refusal) is held to
-//! `tests/fixtures/component_features.json` by the engine's test.
+//! `tests/fixtures/reagent_features.json` by the engine's test.
 
 use crate::host::MAX_BODY_BYTES;
 use crate::wire::MAX_DEPTH;

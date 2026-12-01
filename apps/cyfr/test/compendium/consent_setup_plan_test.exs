@@ -101,7 +101,7 @@ defmodule Compendium.ConsentSetupPlanTest do
     # The installed release's own verified activation, so the head stands
     # for the release a run starts: a plan reads ready only where a run is
     # admitted.
-    {:ok, component, _ref} = Compendium.Component.resolve_component(ctx, ref)
+    {:ok, component, _ref} = Compendium.Entry.resolve_entry(ctx, ref)
     {:ok, %{graph: activation}} = Compendium.resolve_verified_activation(ctx, component)
 
     nodes =
@@ -162,7 +162,7 @@ defmodule Compendium.ConsentSetupPlanTest do
 
   # The one need's sentence on `ref`'s setup plan.
   defp detail!(ctx, ref) do
-    {:ok, plan} = Compendium.Component.setup_plan(ctx, ref)
+    {:ok, plan} = Compendium.Entry.setup_plan(ctx, ref)
     [%{detail: detail}] = plan.consent.needs
     detail
   end
@@ -213,7 +213,7 @@ defmodule Compendium.ConsentSetupPlanTest do
     publish!(ctx, "plan-outage")
     Arca.Repo.query!("ALTER TABLE profiles RENAME TO profiles_unavailable")
 
-    {:ok, plan} = Compendium.Component.setup_plan(ctx, "r:local.plan-outage")
+    {:ok, plan} = Compendium.Entry.setup_plan(ctx, "r:local.plan-outage")
 
     # Said as a head the store cannot answer is: a retry, never a grant.
     assert %{
@@ -251,7 +251,7 @@ defmodule Compendium.ConsentSetupPlanTest do
       set: [kind: "sideways"]
     )
 
-    {:ok, plan} = Compendium.Component.setup_plan(ctx, "r:local.plan-damaged")
+    {:ok, plan} = Compendium.Entry.setup_plan(ctx, "r:local.plan-damaged")
 
     # Said as a damaged head is: the profile to revoke, never a grant.
     assert %{
@@ -281,7 +281,7 @@ defmodule Compendium.ConsentSetupPlanTest do
     id = "prof_#{ref}"
 
     section = fn ->
-      {:ok, plan} = Compendium.Component.setup_plan(ctx, ref)
+      {:ok, plan} = Compendium.Entry.setup_plan(ctx, ref)
       plan.consent
     end
 
@@ -344,7 +344,7 @@ defmodule Compendium.ConsentSetupPlanTest do
       }
     end
 
-    {:ok, plan} = Compendium.Component.setup_plan(ctx, ref)
+    {:ok, plan} = Compendium.Entry.setup_plan(ctx, ref)
 
     assert plan.consent ==
              unset.("missing", "this entry has not been granted yet — grant it to run it")
@@ -353,11 +353,11 @@ defmodule Compendium.ConsentSetupPlanTest do
     assert plan.ready == false
 
     grant!(ctx, ref, [])
-    assert {:ok, %{ready: true}} = Compendium.Component.setup_plan(ctx, ref)
+    assert {:ok, %{ready: true}} = Compendium.Entry.setup_plan(ctx, ref)
 
     {:ok, [%{id: profile_id}]} = Sanctum.Consent.profiles(ctx, ref)
     revoke!(ctx, profile_id)
-    {:ok, plan} = Compendium.Component.setup_plan(ctx, ref)
+    {:ok, plan} = Compendium.Entry.setup_plan(ctx, ref)
 
     assert plan.consent ==
              unset.("revoked", "this entry's grant was revoked — grant it again to run it")
@@ -391,7 +391,7 @@ defmodule Compendium.ConsentSetupPlanTest do
     assert {:ok, [%{id: ^twin, kind: :public, status: :active}]} =
              Sanctum.Consent.profiles(ctx, ref)
 
-    {:ok, plan} = Compendium.Component.setup_plan(ctx, ref)
+    {:ok, plan} = Compendium.Entry.setup_plan(ctx, ref)
 
     assert plan.consent == %{
              profile_id: nil,
@@ -417,7 +417,7 @@ defmodule Compendium.ConsentSetupPlanTest do
     %{profile_id: second} = walk!(ctx, %{ref: ref, label: "second"})
     ids = Enum.sort([first, second])
 
-    {:ok, plan} = Compendium.Component.setup_plan(ctx, ref)
+    {:ok, plan} = Compendium.Entry.setup_plan(ctx, ref)
 
     assert plan.consent == %{
              profile_id: nil,
@@ -465,10 +465,10 @@ defmodule Compendium.ConsentSetupPlanTest do
 
     asking.("1.0.0", ["a.example"])
     grant!(ctx, ref, [])
-    assert {:ok, %{ready: true}} = Compendium.Component.setup_plan(ctx, ref)
+    assert {:ok, %{ready: true}} = Compendium.Entry.setup_plan(ctx, ref)
 
     asking.("1.1.0", ["a.example", "b.example"])
-    {:ok, plan} = Compendium.Component.setup_plan(ctx, ref)
+    {:ok, plan} = Compendium.Entry.setup_plan(ctx, ref)
 
     assert %{
              head_state: "present",
@@ -496,7 +496,7 @@ defmodule Compendium.ConsentSetupPlanTest do
 
     grant!(ctx, "r:local.plan-granted", [%{need: "@ingress", entry_id: entry.id}])
 
-    {:ok, plan} = Compendium.Component.setup_plan(ctx, "r:local.plan-granted")
+    {:ok, plan} = Compendium.Entry.setup_plan(ctx, "r:local.plan-granted")
 
     assert plan.consent.revision == 1
     assert plan.consent.profile_kind == :owner
@@ -543,11 +543,11 @@ defmodule Compendium.ConsentSetupPlanTest do
       lifetime_grant!(ctx, "plan-until", %{kind: "until", until: DateTime.to_iso8601(ahead)})
 
     assert {:ok, %{ready: true, consent: %{needs: [%{satisfied: true}]}}} =
-             Compendium.Component.setup_plan(ctx, ref)
+             Compendium.Entry.setup_plan(ctx, ref)
 
     {1, _} = Arca.Repo.update_all(row, set: [expires_at: DateTime.add(DateTime.utc_now(), -60)])
 
-    assert {:ok, plan} = Compendium.Component.setup_plan(ctx, ref)
+    assert {:ok, plan} = Compendium.Entry.setup_plan(ctx, ref)
 
     assert [%{satisfied: false, detail: "its grant has expired — grant it again"}] =
              plan.consent.needs
@@ -562,14 +562,14 @@ defmodule Compendium.ConsentSetupPlanTest do
     {ref, row} = lifetime_grant!(ctx, "plan-once", %{kind: "once"})
 
     for _read <- 1..2 do
-      assert {:ok, %{ready: true}} = Compendium.Component.setup_plan(ctx, ref)
+      assert {:ok, %{ready: true}} = Compendium.Entry.setup_plan(ctx, ref)
     end
 
     assert [%{consumed_by_root: nil}] = Arca.Repo.all(row)
 
     {1, _} = Arca.Repo.update_all(row, set: [consumed_by_root: "exec_used"])
 
-    assert {:ok, plan} = Compendium.Component.setup_plan(ctx, ref)
+    assert {:ok, plan} = Compendium.Entry.setup_plan(ctx, ref)
 
     assert [%{satisfied: false, detail: "its grant has expired — grant it again"}] =
              plan.consent.needs
@@ -599,7 +599,7 @@ defmodule Compendium.ConsentSetupPlanTest do
         &Vault.rebind(&1, %{id: entry.id, field_names: ["k", "region"]})
       )
 
-    {:ok, plan} = Compendium.Component.setup_plan(ctx, "r:local.plan-rebound")
+    {:ok, plan} = Compendium.Entry.setup_plan(ctx, "r:local.plan-rebound")
 
     assert [%{satisfied: false, detail: detail}] = plan.consent.needs
     assert detail =~ "rebound"
@@ -622,7 +622,7 @@ defmodule Compendium.ConsentSetupPlanTest do
     grant!(ctx, "r:local.plan-revoked", [%{need: "@ingress", entry_id: entry.id}])
     {:ok, _} = Vault.revoke(ctx, entry.id)
 
-    {:ok, plan} = Compendium.Component.setup_plan(ctx, "r:local.plan-revoked")
+    {:ok, plan} = Compendium.Entry.setup_plan(ctx, "r:local.plan-revoked")
 
     assert [%{satisfied: false, detail: detail}] = plan.consent.needs
     assert detail =~ "revoked"
@@ -649,18 +649,18 @@ defmodule Compendium.ConsentSetupPlanTest do
       })
 
     grant!(ctx, ref, [%{need: "@ingress", entry_id: entry.id}])
-    assert {:ok, %{ready: true}} = Compendium.Component.setup_plan(ctx, ref)
+    assert {:ok, %{ready: true}} = Compendium.Entry.setup_plan(ctx, ref)
 
     Arca.Repo.query!("ALTER TABLE vault_entries RENAME TO vault_entries_unavailable")
 
-    {:ok, plan} = Compendium.Component.setup_plan(ctx, ref)
+    {:ok, plan} = Compendium.Entry.setup_plan(ctx, ref)
     entry_id = entry.id
     assert [%{entry_id: ^entry_id, satisfied: false, detail: @entry_unread}] = plan.consent.needs
     refute plan.ready
   end
 
   defp detail_rows!(ctx, ref) do
-    {:ok, plan} = Compendium.Component.setup_plan(ctx, ref)
+    {:ok, plan} = Compendium.Entry.setup_plan(ctx, ref)
     plan.consent.needs
   end
 
@@ -696,7 +696,7 @@ defmodule Compendium.ConsentSetupPlanTest do
       publish_manifest!(alice.ctx, "plan-shared", @shared_need)
       walk!(alice.ctx, %{ref: ref, bindings: [%{need: "api_key", share_id: share.id}]})
 
-      {:ok, plan} = Compendium.Component.setup_plan(alice.ctx, ref)
+      {:ok, plan} = Compendium.Entry.setup_plan(alice.ctx, ref)
       assert plan.ready and plan.consent.ready
       share_id = share.id
 
@@ -705,7 +705,7 @@ defmodule Compendium.ConsentSetupPlanTest do
 
       :ok = ShareFixtures.leave!(traders, alice)
 
-      {:ok, plan} = Compendium.Component.setup_plan(alice.ctx, ref)
+      {:ok, plan} = Compendium.Entry.setup_plan(alice.ctx, ref)
       refute plan.ready
       refute plan.consent.ready
 
@@ -723,7 +723,7 @@ defmodule Compendium.ConsentSetupPlanTest do
       ref = "r:local.plan-shared-rebound"
       publish_manifest!(alice.ctx, "plan-shared-rebound", @shared_need)
       walk!(alice.ctx, %{ref: ref, bindings: [%{need: "api_key", share_id: share.id}]})
-      assert {:ok, %{ready: true}} = Compendium.Component.setup_plan(alice.ctx, ref)
+      assert {:ok, %{ready: true}} = Compendium.Entry.setup_plan(alice.ctx, ref)
 
       ShareFixtures.rebind!(terry, entry)
 
@@ -764,11 +764,11 @@ defmodule Compendium.ConsentSetupPlanTest do
       ref = "r:local.plan-shared-unread"
       publish_manifest!(alice.ctx, "plan-shared-unread", @shared_need)
       walk!(alice.ctx, %{ref: ref, bindings: [%{need: "api_key", share_id: share.id}]})
-      assert {:ok, %{ready: true}} = Compendium.Component.setup_plan(alice.ctx, ref)
+      assert {:ok, %{ready: true}} = Compendium.Entry.setup_plan(alice.ctx, ref)
 
       Arca.Repo.query!("ALTER TABLE shares RENAME TO shares_unavailable")
 
-      {:ok, plan} = Compendium.Component.setup_plan(alice.ctx, ref)
+      {:ok, plan} = Compendium.Entry.setup_plan(alice.ctx, ref)
       share_id = share.id
 
       assert [
@@ -894,7 +894,7 @@ defmodule Compendium.ConsentSetupPlanTest do
       # Live on both sides: the run's attach and the plan agree.
       assert :ok = Sanctum.Attach.lifetime(ctx, resource, use)
       assert :ok = Sanctum.Consent.binding_live(ctx, borrower.id, head, binding)
-      assert {:ok, %{ready: true}} = Compendium.Component.setup_plan(ctx, ref)
+      assert {:ok, %{ready: true}} = Compendium.Entry.setup_plan(ctx, ref)
 
       lender_id = resource.lender.consent_id
 
@@ -913,7 +913,7 @@ defmodule Compendium.ConsentSetupPlanTest do
       assert {:error, :grant_expired} =
                Sanctum.Consent.binding_live(ctx, borrower.id, head, binding)
 
-      {:ok, plan} = Compendium.Component.setup_plan(ctx, ref)
+      {:ok, plan} = Compendium.Entry.setup_plan(ctx, ref)
 
       assert [%{satisfied: false, detail: "its grant has expired — grant it again"}] =
                plan.consent.needs
@@ -926,7 +926,7 @@ defmodule Compendium.ConsentSetupPlanTest do
       ref = "r:local.plan-borrower"
       walk!(ctx, %{ref: ref, selections: [%{dep: @dep, label: "default"}]})
 
-      {:ok, plan} = Compendium.Component.setup_plan(ctx, ref)
+      {:ok, plan} = Compendium.Entry.setup_plan(ctx, ref)
 
       entry_id = entry.id
       assert [%{entry_id: ^entry_id, satisfied: true, detail: detail}] = plan.consent.needs
@@ -941,7 +941,7 @@ defmodule Compendium.ConsentSetupPlanTest do
           &Vault.rebind(&1, %{id: entry.id, field_names: ["KEY", "ORG"]})
         )
 
-      {:ok, plan} = Compendium.Component.setup_plan(ctx, ref)
+      {:ok, plan} = Compendium.Entry.setup_plan(ctx, ref)
 
       assert [%{entry_id: nil, satisfied: false, detail: detail}] = plan.consent.needs
       assert detail =~ "default"
@@ -953,7 +953,7 @@ defmodule Compendium.ConsentSetupPlanTest do
       ref = "r:local.plan-loose"
 
       seed_selection!(ctx, ref, %{"label" => "default"})
-      {:ok, plan} = Compendium.Component.setup_plan(ctx, ref)
+      {:ok, plan} = Compendium.Entry.setup_plan(ctx, ref)
 
       entry_id = entry.id
       assert [%{entry_id: ^entry_id, satisfied: true, detail: detail}] = plan.consent.needs
@@ -961,7 +961,7 @@ defmodule Compendium.ConsentSetupPlanTest do
       assert plan.ready
 
       seed_selection!(ctx, ref, %{"label" => "work"})
-      {:ok, plan} = Compendium.Component.setup_plan(ctx, ref)
+      {:ok, plan} = Compendium.Entry.setup_plan(ctx, ref)
 
       assert [%{entry_id: nil, satisfied: false, detail: detail}] = plan.consent.needs
       assert detail =~ "work"
@@ -1073,7 +1073,7 @@ defmodule Compendium.ConsentSetupPlanTest do
         seed_selection!(ctx, ref, %{"label" => "default"})
         away_after_borrower_head!(table, "cons_#{ref}")
 
-        {:ok, plan} = Compendium.Component.setup_plan(ctx, ref)
+        {:ok, plan} = Compendium.Entry.setup_plan(ctx, ref)
 
         assert %{revision: 1, needs: [%{entry_id: nil, satisfied: false, detail: ^unreadable}]} =
                  plan.consent,
@@ -1141,7 +1141,7 @@ defmodule Compendium.ConsentSetupPlanTest do
         }
       )
 
-    {:ok, plan} = Compendium.Component.setup_plan(ctx, ref)
+    {:ok, plan} = Compendium.Entry.setup_plan(ctx, ref)
 
     assert [%{satisfied: false, detail: detail}] = plan.consent.needs
     assert detail =~ "reads this value itself"
@@ -1178,7 +1178,7 @@ defmodule Compendium.ConsentSetupPlanTest do
     })
 
     walk!(Sanctum.TestContext.via(ctx, :prism), %{ref: "r:local.plan-app"})
-    {:ok, plan} = Compendium.Component.setup_plan(ctx, "r:local.plan-app")
+    {:ok, plan} = Compendium.Entry.setup_plan(ctx, "r:local.plan-app")
 
     assert plan.consent.needs == []
     assert plan.consent.ready
@@ -1189,7 +1189,7 @@ defmodule Compendium.ConsentSetupPlanTest do
     publish!(ctx, "plan-bare")
     grant!(ctx, "r:local.plan-bare", [])
 
-    {:ok, plan} = Compendium.Component.setup_plan(ctx, "r:local.plan-bare")
+    {:ok, plan} = Compendium.Entry.setup_plan(ctx, "r:local.plan-bare")
 
     assert plan.consent.needs == []
     assert plan.ready
@@ -1201,16 +1201,16 @@ defmodule Compendium.ConsentSetupPlanTest do
     publish!(ctx, "plan-torn")
 
     Arca.Repo.update_all(
-      Ecto.Query.from(c in Arca.Schemas.Component, where: c.name == "plan-torn"),
+      Ecto.Query.from(c in Arca.Schemas.Entry, where: c.name == "plan-torn"),
       set: [manifest: "{not json"]
     )
 
     damage = {:corrupt, {:manifest, "r:local.plan-torn:1.0.0"}}
 
-    assert {:error, ^damage} = Compendium.Component.setup_plan(ctx, "r:local.plan-torn")
+    assert {:error, ^damage} = Compendium.Entry.setup_plan(ctx, "r:local.plan-torn")
 
     assert {:error, ^damage} =
-             Compendium.Component.inspect_component(ctx, "r:local.plan-torn")
+             Compendium.Entry.inspect_entry(ctx, "r:local.plan-torn")
   end
 
   @tag :capture_log
@@ -1224,14 +1224,14 @@ defmodule Compendium.ConsentSetupPlanTest do
     })
 
     assert {:ok, %{"dependencies" => [%{dependency_ref: ^child}], "all_satisfied" => true}} =
-             Compendium.Component.inspect_component(ctx, "r:local.plan-whole-root")
+             Compendium.Entry.inspect_entry(ctx, "r:local.plan-whole-root")
 
     Arca.Repo.update_all(
-      Ecto.Query.from(c in Arca.Schemas.Component, where: c.name == "plan-torn-child"),
+      Ecto.Query.from(c in Arca.Schemas.Entry, where: c.name == "plan-torn-child"),
       set: [manifest: "{not json"]
     )
 
     assert {:error, {:corrupt, {:manifest, ^child}}} =
-             Compendium.Component.inspect_component(ctx, "r:local.plan-whole-root")
+             Compendium.Entry.inspect_entry(ctx, "r:local.plan-whole-root")
   end
 end

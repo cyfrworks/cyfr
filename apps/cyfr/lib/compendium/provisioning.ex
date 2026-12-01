@@ -24,7 +24,7 @@ defmodule Compendium.Provisioning do
   itself.
 
   Identity asks for a fill through the component-facts port
-  (`Sanctum.Consent.Components.fill/3`, implemented by
+  (`Sanctum.Consent.Entries.fill/3`, implemented by
   `Compendium.ConsentFacts`), and `request/3` here answers it. The
   answer is synchronous for the explicit `provision` verb — a person is
   holding the request open and gets the attempt's own answer — and
@@ -78,7 +78,7 @@ defmodule Compendium.Provisioning do
 
   require Logger
 
-  alias Compendium.{AutoIndexer, ComponentPath, Pull}
+  alias Compendium.{AutoIndexer, EntryPath, Pull}
   alias Sanctum.Context
   alias Sanctum.Provisioning, as: Athanor
 
@@ -98,7 +98,7 @@ defmodule Compendium.Provisioning do
   # ---------------------------------------------------------------------------
 
   @doc """
-  The component-facts port's fill (`Sanctum.Consent.Components.fill/3`).
+  The component-facts port's fill (`Sanctum.Consent.Entries.fill/3`).
   `provision` is the explicit verb: the attempt runs here, in the asking
   process, and this answers with its outcome. `sign_in` runs the fill's
   local half here, then starts the whole fill as a hook does, and answers
@@ -457,13 +457,13 @@ defmodule Compendium.Provisioning do
   defp heal_shipped(ctx, athanor_id, claim) do
     actor = Context.actor(ctx)
 
-    with {:ok, statuses} <- Arca.Overlay.unit_statuses(actor, ComponentPath.root()),
-         {:ok, rows} <- Arca.ComponentStorage.list_components(actor, limit: :none) do
+    with {:ok, statuses} <- Arca.Overlay.unit_statuses(actor, EntryPath.root()),
+         {:ok, rows} <- Arca.ReagentStorage.list_entries(actor, limit: :none) do
       registered =
         MapSet.new(rows, fn row ->
-          ComponentPath.version_dir(
+          EntryPath.version_dir(
             row.kind,
-            ComponentPath.normalize_publisher(row.publisher),
+            EntryPath.normalize_publisher(row.publisher),
             row.name,
             row.version
           )
@@ -569,7 +569,7 @@ defmodule Compendium.Provisioning do
 
     with :ok <- bundle_present(actor),
          {:ok, _copied} <-
-           Arca.Overlay.materialize_shipped(actor, ComponentPath.root(), claim: fence(claim)) do
+           Arca.Overlay.materialize_shipped(actor, EntryPath.root(), claim: fence(claim)) do
       # An entry that fails registration is logged by the scan and
       # skipped; the consent bootstrap's minting gate is what decides
       # whether what registered is enough to provision. A discovery outage
@@ -580,7 +580,7 @@ defmodule Compendium.Provisioning do
   end
 
   defp bundle_present(actor) do
-    case Arca.list_recursive(actor, Arca.Storage.seed_prefix(ComponentPath.root())) do
+    case Arca.list_recursive(actor, Arca.Storage.seed_prefix(EntryPath.root())) do
       {:ok, [_ | _]} -> :ok
       {:ok, []} -> {:error, :bundle_missing}
       {:error, reason} -> {:error, {:bundle_unreadable, reason}}
@@ -735,7 +735,7 @@ defmodule Compendium.Provisioning do
   # cannot answer, leaves the closure unknown: `{:error, {:closure, ...}}`,
   # never "nothing missing".
   defp missing_bundle_deps(ctx, include) do
-    case Arca.ComponentStorage.list_components(Context.actor(ctx), limit: :none) do
+    case Arca.ReagentStorage.list_entries(Context.actor(ctx), limit: :none) do
       {:ok, rows} ->
         rows
         |> Enum.reduce_while({:ok, []}, fn row, {:ok, acc} ->

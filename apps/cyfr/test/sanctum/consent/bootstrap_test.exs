@@ -100,7 +100,7 @@ defmodule Sanctum.Consent.BootstrapTest do
       {:ok, release_digest} = Compendium.ReleaseDigest.compute(digest, %{})
 
       {:ok, _} =
-        Arca.ComponentStorage.put_component(Sanctum.Context.actor(ctx), %{
+        Arca.ReagentStorage.put_entry(Sanctum.Context.actor(ctx), %{
           id: Ecto.UUID.generate(),
           name: "bulk-#{i}",
           version: "1.0.0",
@@ -267,7 +267,7 @@ defmodule Sanctum.Consent.BootstrapTest do
 
       {1, _} =
         Arca.Repo.update_all(
-          from(c in Arca.Schemas.Component,
+          from(c in Arca.Schemas.Entry,
             where: c.athanor_id == ^component.athanor_id and c.id == ^component.id
           ),
           set: [manifest: manifest]

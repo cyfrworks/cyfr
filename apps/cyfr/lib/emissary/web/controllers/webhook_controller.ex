@@ -33,7 +33,7 @@ defmodule Emissary.Web.WebhookController do
   endpoint's parsers read (`CyfrWeb.Plugs.RawBodyReader`), JSON decoded
   strictly and form fields checked as UTF-8, which refuse any other `400`
   before the signature is checked. Which form a delivery takes is read from the
-  target's functions (`Compendium.inspect_component/2`) inside the
+  target's functions (`Compendium.inspect_entry/2`) inside the
   delivery's task, so a target that cannot be read is a failed run.
 
   The run is **fired** asynchronously through `Opus.run_root/5` via
@@ -177,7 +177,7 @@ defmodule Emissary.Web.WebhookController do
   # The call a delivery makes: the stored template's arguments, and the
   # delivery as `webhook` when the target's function declares it.
   defp call(ctx, webhook, {template, delivery}) do
-    with {:ok, entry} <- Compendium.inspect_component(ctx, webhook.target_ref) do
+    with {:ok, entry} <- Compendium.inspect_entry(ctx, webhook.target_ref) do
       args =
         if takes_delivery?(entry["functions"], webhook.function),
           do: Map.put(template, "webhook", delivery),

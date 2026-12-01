@@ -11,7 +11,7 @@ defmodule Compendium.ShippedTincturesTest do
   """
   use ExUnit.Case, async: false
 
-  alias Arca.ComponentStorage
+  alias Arca.ReagentStorage
 
   @repo_tinctures Path.expand("../../../../seed/entries/local/t", __DIR__)
   @shipped [{"vault", "0.2.0"}, {"weather-lookup", "0.2.0"}]
@@ -67,16 +67,16 @@ defmodule Compendium.ShippedTincturesTest do
     fill!(ctx)
     actor = Sanctum.Context.actor(ctx)
 
-    {:ok, rows} = ComponentStorage.list_components(actor, limit: :none)
+    {:ok, rows} = ReagentStorage.list_entries(actor, limit: :none)
 
     assert rows |> Enum.map(&{&1.publisher, &1.kind, &1.name, &1.version}) |> Enum.sort() ==
              for({name, version} <- @shipped, do: {"local", "t", name, version})
 
     for {name, version} <- @shipped do
-      assert {:ok, row} = ComponentStorage.get_component(actor, name, version, "local", "t")
+      assert {:ok, row} = ReagentStorage.get_entry(actor, name, version, "local", "t")
       assert Jason.decode!(row.manifest) == shipped_manifest(name, version)
 
-      assert ComponentStorage.get_component(actor, name, version, "local", "r") ==
+      assert ReagentStorage.get_entry(actor, name, version, "local", "r") ==
                {:error, :not_found}
     end
   end
@@ -87,7 +87,7 @@ defmodule Compendium.ShippedTincturesTest do
     fill!(ctx)
     actor = Sanctum.Context.actor(ctx)
 
-    {:ok, row} = ComponentStorage.get_component(actor, "weather-lookup", "0.2.0", "local", "t")
+    {:ok, row} = ReagentStorage.get_entry(actor, "weather-lookup", "0.2.0", "local", "t")
     manifest = Jason.decode!(row.manifest)
 
     assert manifest["tincture"]["connect"] == ["wttr.in"]

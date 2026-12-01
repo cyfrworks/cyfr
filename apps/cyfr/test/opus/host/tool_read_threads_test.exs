@@ -221,7 +221,7 @@ defmodule Opus.Host.ToolReadThreadsTest do
     AttemptFixtures.attached!(
       ctx: ctx,
       authority: authority,
-      component_ref: "#{@caller}:1.0.0",
+      entry_ref: "#{@caller}:1.0.0",
       worker: ScriptedWorker.endpoint(),
       reservation: true
     )
@@ -274,7 +274,7 @@ defmodule Opus.Host.ToolReadThreadsTest do
 
   defp denials(fixture) do
     {:ok, rows} = Arca.PolicyLog.list(Prima.Actor.in_athanor(fixture.athanor_id), limit: 100)
-    Enum.filter(rows, &(&1.entry_ref == fixture.component_ref))
+    Enum.filter(rows, &(&1.entry_ref == fixture.entry_ref))
   end
 
   test "a run that read a thread calls the server, nothing of what it read is checked, and the server's answer joins nothing",

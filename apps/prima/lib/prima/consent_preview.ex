@@ -557,7 +557,7 @@ defmodule Prima.ConsentPreview.Row do
   def edge?(_edge), do: false
 
   defp name_level?(ref),
-    do: match?({:ok, %Prima.ComponentRef{version: nil}}, Prima.ComponentRef.parse(ref))
+    do: match?({:ok, %Prima.EntryRef{version: nil}}, Prima.EntryRef.parse(ref))
 
   defp subject?("*"), do: true
   defp subject?(subject), do: Tincture.literal_subject?(subject)

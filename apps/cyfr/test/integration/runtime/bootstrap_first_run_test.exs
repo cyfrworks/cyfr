@@ -53,7 +53,7 @@ defmodule Cyfr.BootstrapFirstRunTest do
 
   # Copy a tracked bundle version in and register it, the way a fill does.
   defp stage_and_register(ctx, unit) do
-    segments = Compendium.ComponentPath.version_dir("r", "local", unit.name, unit.version)
+    segments = Compendium.EntryPath.version_dir("r", "local", unit.name, unit.version)
 
     with :ok <- Arca.Overlay.pull_shipped(Sanctum.Context.actor(ctx), segments) do
       Compendium.Registry.register_from_arca(ctx, segments)
@@ -99,7 +99,7 @@ defmodule Cyfr.BootstrapFirstRunTest do
     # handed, meets it: CYFR attaches it.
     for unit <- brains do
       [need] = Prima.Manifest.Needs.from_manifest(unit.manifest)
-      {:ok, plan} = Compendium.Component.setup_plan(ctx, unit.ref)
+      {:ok, plan} = Compendium.Entry.setup_plan(ctx, unit.ref)
       refute plan.ready, unit.ref
 
       assert Enum.any?(plan.consent.needs, &(&1[:need] == need.name and not &1.satisfied)),
@@ -119,7 +119,7 @@ defmodule Cyfr.BootstrapFirstRunTest do
       })
 
     bind!(ctx, openai.ref, attached.id)
-    assert {:ok, %{ready: true}} = Compendium.Component.setup_plan(ctx, openai.ref)
+    assert {:ok, %{ready: true}} = Compendium.Entry.setup_plan(ctx, openai.ref)
 
     # Each minted consent loads through the production source, and the
     # blob's ingress edge carries the manifest's declared ask.
@@ -185,7 +185,7 @@ defmodule Cyfr.BootstrapFirstRunTest do
     {:ok, %{minted: minted}} = Bootstrap.run(ctx)
     assert "r:local.llm" in minted
 
-    {:ok, plan} = Compendium.Component.setup_plan(ctx, "r:local.llm")
+    {:ok, plan} = Compendium.Entry.setup_plan(ctx, "r:local.llm")
     refute plan.ready
     assert Enum.any?(plan.consent.needs, &(&1[:need] == "api_key" and not &1.satisfied))
 
@@ -204,7 +204,7 @@ defmodule Cyfr.BootstrapFirstRunTest do
 
     bind!(ctx, "r:local.llm", entry.id)
 
-    {:ok, plan} = Compendium.Component.setup_plan(ctx, "r:local.llm")
+    {:ok, plan} = Compendium.Entry.setup_plan(ctx, "r:local.llm")
     assert plan.ready
 
     # And the projected field dispenses through the vault path.

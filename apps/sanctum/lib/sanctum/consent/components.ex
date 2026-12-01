@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: FSL-1.1-Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 
-defmodule Sanctum.Consent.Components do
+defmodule Sanctum.Consent.Entries do
   @moduledoc """
   The entry facts a consent decision rests on, and the filling of an
   athanor with its entries.
@@ -21,8 +21,8 @@ defmodule Sanctum.Consent.Components do
   `needs` and `caps` blocks, an entry path, an activation node key, the
   ordering that picks a name's newest row and an agent ref are data both
   sides read from
-  `Prima.Manifest.Needs`, `Prima.Manifest.Caps`, `Prima.ComponentPath`,
-  `Prima.ComponentRow` and `Prima.AgentRef`. Carrying them through a
+  `Prima.Manifest.Needs`, `Prima.Manifest.Caps`, `Prima.EntryPath`,
+  `Prima.EntryRow` and `Prima.AgentRef`. Carrying them through a
   callback would be an indirection around data that changes nothing.
   What is here takes a context and reads state, except `fill/3`.
 
@@ -50,7 +50,7 @@ defmodule Sanctum.Consent.Components do
   the caller can tell which of the three happened — an unreadable athanor
   must never read as an entry that does not exist, and neither must
   read as a denial. `impl!/0`, which a caller asks only when it needs
-  the module itself, raises `Sanctum.Consent.Components.NotInstalledError`
+  the module itself, raises `Sanctum.Consent.Entries.NotInstalledError`
   instead, and so does `fill/3`: an athanor nothing can fill is a boot
   that wired no port, not an athanor that failed.
   """
@@ -68,13 +68,13 @@ defmodule Sanctum.Consent.Components do
 
   defmodule NotInstalledError do
     @moduledoc """
-    Raised by `Sanctum.Consent.Components.impl!/0` when nothing has
+    Raised by `Sanctum.Consent.Entries.impl!/0` when nothing has
     installed the entry-facts port.
     """
 
     defexception message:
-                   "Sanctum.Consent.Components has no installed implementation: nothing " <>
-                     "called Sanctum.Consent.Components.install!/1. The entry facts a " <>
+                   "Sanctum.Consent.Entries has no installed implementation: nothing " <>
+                     "called Sanctum.Consent.Entries.install!/1. The entry facts a " <>
                      "consent rests on cannot be read until boot installs one."
   end
 
@@ -108,7 +108,7 @@ defmodule Sanctum.Consent.Components do
   same table, and a caller that checked only the newest would admit a
   pinned ref whose own version is gone.
   """
-  @callback get_component(
+  @callback get_entry(
               Context.t(),
               String.t(),
               String.t() | nil,
@@ -183,7 +183,7 @@ defmodule Sanctum.Consent.Components do
 
     if missing != [] do
       raise ArgumentError,
-            "#{inspect(module)} does not implement Sanctum.Consent.Components: missing " <>
+            "#{inspect(module)} does not implement Sanctum.Consent.Entries: missing " <>
               Enum.join(missing, ", ")
     end
 
@@ -193,7 +193,7 @@ defmodule Sanctum.Consent.Components do
 
   @doc """
   The installed implementation. Raises
-  `Sanctum.Consent.Components.NotInstalledError` when there is none; the
+  `Sanctum.Consent.Entries.NotInstalledError` when there is none; the
   calls below answer `{:error, :component_facts_unavailable}` instead.
   """
   @spec impl!() :: module()
@@ -218,21 +218,21 @@ defmodule Sanctum.Consent.Components do
   @spec get_latest(Context.t(), String.t(), String.t() | nil, String.t() | nil) ::
           {:ok, map()} | {:error, term()}
   def get_latest(%Context{} = ctx, name, publisher, type) when is_binary(name),
-    do: get_component(ctx, name, nil, publisher, type)
+    do: get_entry(ctx, name, nil, publisher, type)
 
   @doc """
   The registry row a ref names — the exact version when it carries one,
   the newest published otherwise.
   """
-  @spec get_component(
+  @spec get_entry(
           Context.t(),
           String.t(),
           String.t() | nil,
           String.t() | nil,
           String.t() | nil
         ) :: {:ok, map()} | {:error, term()}
-  def get_component(%Context{} = ctx, name, version, publisher, type) when is_binary(name),
-    do: call(& &1.get_component(ctx, name, version, publisher, type))
+  def get_entry(%Context{} = ctx, name, version, publisher, type) when is_binary(name),
+    do: call(& &1.get_entry(ctx, name, version, publisher, type))
 
   @doc "The row of every enabled agent in the athanor's tree."
   @spec agent_rows(Context.t()) :: {:ok, [map()]} | {:error, term()}
@@ -262,7 +262,7 @@ defmodule Sanctum.Consent.Components do
 
   @doc """
   Fill `athanor`, as `c:fill/3` describes. Raises
-  `Sanctum.Consent.Components.NotInstalledError` when no implementation is
+  `Sanctum.Consent.Entries.NotInstalledError` when no implementation is
   installed.
   """
   @spec fill(map(), Context.t() | nil, String.t()) :: :ok | {:ok, map()} | {:error, term()}

@@ -358,7 +358,7 @@
           plug: "Phoenix.LiveView.Plug",
           plug_opts: ":index",
           auth: "browser_authenticated",
-          live_view: "PrismWeb.ComponentsLive",
+          live_view: "PrismWeb.CompendiumLive",
           pipe_through: ["browser"]
         },
         %{
@@ -367,7 +367,7 @@
           plug: "Phoenix.LiveView.Plug",
           plug_opts: ":show",
           auth: "browser_authenticated",
-          live_view: "PrismWeb.ComponentDetailLive",
+          live_view: "PrismWeb.EntryLive",
           pipe_through: ["browser"]
         },
         %{

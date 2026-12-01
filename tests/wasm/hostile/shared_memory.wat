@@ -4,7 +4,7 @@
 ;; A reagent that answers its input unchanged, beside a second, shared
 ;; memory of the threads proposal it never touches: no atomic
 ;; instruction, the declaration alone. Threads is refused
-;; (`Prima.ComponentFeatures`), so this guest is refused at admission and
+;; (`Prima.ReagentFeatures`), so this guest is refused at admission and
 ;; its compile is refused by the runner's engine. A component text,
 ;; built by `build.sh` (README.md).
 (component

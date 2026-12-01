@@ -48,7 +48,7 @@ defmodule Cyfr.Bus do
     Build,
     CallerInvalidated,
     Attention,
-    Components,
+    Entries,
     CrewActivity,
     CrewPending,
     Execution,
@@ -121,15 +121,15 @@ defmodule Cyfr.Bus do
       reason: "the athanor's MCP request log grew"
     },
     %{
-      key: :components,
+      key: :entries,
       scope: :tenant,
-      struct: Components,
-      match: {:exact, "bus:components"},
-      template: "tenant:<athanor_id>:bus:components",
-      producers: ["Cyfr.TelemetryBridge", "Compendium.Providers.Component"],
+      struct: Entries,
+      match: {:exact, "bus:entries"},
+      template: "tenant:<athanor_id>:bus:entries",
+      producers: ["Cyfr.TelemetryBridge", "Compendium.Providers.Entry"],
       consumers: [
-        "PrismWeb.ComponentsLive",
-        "PrismWeb.ComponentDetailLive",
+        "PrismWeb.CompendiumLive",
+        "PrismWeb.EntryLive",
         "PrismWeb.RegistryLive",
         "PrismWeb.SchedulesLive",
         "Aqua.Status",
@@ -328,8 +328,8 @@ defmodule Cyfr.Bus do
       match: {:prefix, "progress:"},
       template: "tenant:<athanor_id>:progress:<build|register|pull|request>:<id>",
       dispatcher: BoundedDispatcher,
-      producers: ["Compendium.Builds.Provider", "Compendium.Providers.Component"],
-      consumers: ["PrismWeb.BuildsLive", "PrismWeb.ComponentsLive", "Emissary.Web.MCPController"],
+      producers: ["Compendium.Builds.Provider", "Compendium.Providers.Entry"],
+      consumers: ["PrismWeb.BuildsLive", "PrismWeb.CompendiumLive", "Emissary.Web.MCPController"],
       reason:
         "one build's, registration's or pull's progress, on its own topic and on the " <>
           "topic of the MCP request it runs for; bounded per subscriber"
@@ -736,9 +736,9 @@ defmodule Cyfr.Bus do
   @spec requests(Actor.t()) :: String.t()
   def requests(actor), do: prefix(actor) <> "bus:requests"
 
-  @doc "The athanor's entries (`Cyfr.Bus.Components`)."
-  @spec components(Actor.t()) :: String.t()
-  def components(actor), do: prefix(actor) <> "bus:components"
+  @doc "The athanor's entries (`Cyfr.Bus.Entries`)."
+  @spec entries(Actor.t()) :: String.t()
+  def entries(actor), do: prefix(actor) <> "bus:entries"
 
   @doc "Every build of the athanor (`Cyfr.Bus.Build`)."
   @spec builds(Actor.t()) :: String.t()

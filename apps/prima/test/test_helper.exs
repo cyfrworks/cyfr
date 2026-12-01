@@ -3,6 +3,6 @@
 
 # The validator `Prima.Wasm` checks components with, as the applications
 # that admit or compile components install it when they start.
-:ok = Prima.ComponentFeatures.install!()
+:ok = Prima.ReagentFeatures.install!()
 
 ExUnit.start(assert_receive_timeout: Prima.Test.Wait.receive_ms())

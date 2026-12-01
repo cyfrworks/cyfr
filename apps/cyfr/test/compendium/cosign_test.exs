@@ -192,7 +192,7 @@ defmodule Compendium.CosignTest do
         assert {:ok, signer} = Cosign.verify(@reference, @digest)
 
         row = %{
-          "source" => Prima.ComponentSource.oci(),
+          "source" => Prima.EntrySource.oci(),
           "signature_verified" => true,
           "signer_identity" => signer.identity,
           "signer_issuer" => signer.issuer

@@ -206,11 +206,11 @@ defmodule Prima.BuilderProtocol do
   }
 
   # The pairing is declared here once, one target for each entry kind
-  # (`Prima.ComponentRef.kinds/0`): a kind gained without a language is a
+  # (`Prima.EntryRef.kinds/0`): a kind gained without a language is a
   # compile error, not a request refused at runtime.
-  if length(@target_types) != length(Prima.ComponentRef.kinds()) do
+  if length(@target_types) != length(Prima.EntryRef.kinds()) do
     raise "Prima.BuilderProtocol pairs #{inspect(@target_types)} with a language, " <>
-            "but Prima.ComponentRef's kinds are #{inspect(Prima.ComponentRef.kinds())}"
+            "but Prima.EntryRef's kinds are #{inspect(Prima.EntryRef.kinds())}"
   end
 
   @request_fields ~w(version athanor_id language target_type resolve deadline sources)

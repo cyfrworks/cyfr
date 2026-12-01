@@ -31,7 +31,7 @@ defmodule Compendium.ProvenanceTest do
     Application.put_env(:arca, :base_path, Path.join(base, "data"))
     Application.put_env(:arca, :seed_path, Path.join(base, "seed"))
 
-    Arca.Test.UnitFixtures.seed_component!("r", "local", "bundled-tool", "1.0.0",
+    Arca.Test.UnitFixtures.seed_entry!("r", "local", "bundled-tool", "1.0.0",
       manifest: %{"version" => "1.0.0", "description" => "shipped"},
       wasm: @valid_wasm
     )
@@ -59,7 +59,7 @@ defmodule Compendium.ProvenanceTest do
     # The athanor's own reagent: tenant bytes, no seed counterpart.
     own_dir = ["entries", "local", "r", "own-tool", "0.1.0"]
 
-    Arca.Test.UnitFixtures.tenant_component!(ctx, "r", "local", "own-tool", "0.1.0",
+    Arca.Test.UnitFixtures.tenant_entry!(ctx, "r", "local", "own-tool", "0.1.0",
       manifest: %{"version" => "0.1.0"},
       wasm: @valid_wasm
     )
@@ -94,7 +94,7 @@ defmodule Compendium.ProvenanceTest do
   end
 
   test "shipped_versions/2 reads one kind: a tincture of a reagent's name is its own catalog" do
-    Arca.Test.UnitFixtures.seed_component!("t", "local", "bundled-tool", "2.0.0",
+    Arca.Test.UnitFixtures.seed_entry!("t", "local", "bundled-tool", "2.0.0",
       manifest: %{"version" => "2.0.0", "tincture" => %{"entry" => "index.html"}},
       files: [{"index.html", "<html></html>"}]
     )
@@ -108,7 +108,7 @@ defmodule Compendium.ProvenanceTest do
 
   test "overview/1 answers the whole athanor with catalog and superseded flags", %{ctx: ctx} do
     # The next release ships 1.1.0 beside the registered 1.0.0.
-    Arca.Test.UnitFixtures.seed_component!("r", "local", "bundled-tool", "1.1.0",
+    Arca.Test.UnitFixtures.seed_entry!("r", "local", "bundled-tool", "1.1.0",
       manifest: %{"version" => "1.1.0"},
       wasm: @valid_wasm
     )
@@ -222,7 +222,7 @@ defmodule Compendium.ProvenanceTest do
     assert Provenance.of(ctx, own) == {:ok, :user}
 
     # A later release ships the very same name and version.
-    Arca.Test.UnitFixtures.seed_component!("r", "local", "mine-first", "1.0.0",
+    Arca.Test.UnitFixtures.seed_entry!("r", "local", "mine-first", "1.0.0",
       manifest: %{"version" => "1.0.0", "description" => "shipped"},
       wasm: @valid_wasm
     )
@@ -254,7 +254,7 @@ defmodule Compendium.ProvenanceTest do
       Arca.ControlPlane.record(:lost)
 
       assert {:error, :not_owner} =
-               Compendium.Providers.Component.handle(ctx, %{
+               Compendium.Providers.Entry.handle(ctx, %{
                  "action" => "reset",
                  "reference" => "r:local.bundled-tool:1.0.0"
                })
@@ -265,7 +265,7 @@ defmodule Compendium.ProvenanceTest do
 
     test "the entry tool's pull of a shipped version refused for ownership answers the ownership refusal and copies nothing",
          %{ctx: ctx} do
-      Arca.Test.UnitFixtures.seed_component!("r", "local", "bundled-tool", "1.1.0",
+      Arca.Test.UnitFixtures.seed_entry!("r", "local", "bundled-tool", "1.1.0",
         manifest: %{"version" => "1.1.0", "description" => "shipped"},
         wasm: @valid_wasm
       )
@@ -273,7 +273,7 @@ defmodule Compendium.ProvenanceTest do
       Arca.ControlPlane.record(:lost)
 
       assert {:error, :not_owner} =
-               Compendium.Providers.Component.handle(ctx, %{
+               Compendium.Providers.Entry.handle(ctx, %{
                  "action" => "pull",
                  "reference" => "r:local.bundled-tool:1.1.0"
                })
@@ -423,7 +423,7 @@ defmodule Compendium.ProvenanceTest do
   test "shipped_release_digest/1 is :not_shipped for a tenant-only unit", %{ctx: ctx} do
     own_dir = ["entries", "local", "r", "own-digest", "0.1.0"]
 
-    Arca.Test.UnitFixtures.tenant_component!(ctx, "r", "local", "own-digest", "0.1.0",
+    Arca.Test.UnitFixtures.tenant_entry!(ctx, "r", "local", "own-digest", "0.1.0",
       manifest: %{"version" => "0.1.0"},
       wasm: @valid_wasm
     )
@@ -439,7 +439,7 @@ defmodule Compendium.ProvenanceTest do
   end
 
   test "shipped_release_digest/1 refuses a seed manifest that is not an object" do
-    Arca.Test.UnitFixtures.seed_component!("r", "local", "listed-manifest", "1.0.0",
+    Arca.Test.UnitFixtures.seed_entry!("r", "local", "listed-manifest", "1.0.0",
       manifest: "[]",
       wasm: @valid_wasm
     )

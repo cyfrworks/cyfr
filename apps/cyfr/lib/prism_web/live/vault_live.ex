@@ -825,7 +825,7 @@ defmodule PrismWeb.VaultLive do
     rows
     |> Enum.flat_map(fn row ->
       with ref when is_binary(ref) <- row[:entry_ref],
-           {:ok, name_ref} <- Prima.ComponentRef.to_name_ref(ref) do
+           {:ok, name_ref} <- Prima.EntryRef.to_name_ref(ref) do
         [name_ref]
       else
         _unnamed -> []
@@ -1793,7 +1793,7 @@ defmodule PrismWeb.VaultLive do
   # when it is not the default one.
   defp use_words(use) do
     named =
-      case Prima.ComponentRef.parse(use[:source_ref] || "") do
+      case Prima.EntryRef.parse(use[:source_ref] || "") do
         {:ok, %{name: name}} when is_binary(name) -> name
         _unparsed -> use[:source_ref]
       end

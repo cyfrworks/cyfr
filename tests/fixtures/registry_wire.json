@@ -589,7 +589,7 @@
         "city-greeting",
         "0.2.0"
       ],
-      "call": "get_component",
+      "call": "get_entry",
       "name": "an entry's detail at a version",
       "request": {
         "body": null,
@@ -654,7 +654,7 @@
         "uj-saskia",
         "city-greeting"
       ],
-      "call": "get_latest_component",
+      "call": "get_latest_entry",
       "name": "an entry's latest release",
       "request": {
         "body": null,
@@ -705,7 +705,7 @@
         "city-greeting",
         "9.9.9"
       ],
-      "call": "get_component",
+      "call": "get_entry",
       "name": "a version the registry does not hold",
       "request": {
         "body": null,
@@ -751,7 +751,7 @@
         "city-greeting",
         "0.1.0"
       ],
-      "call": "get_component",
+      "call": "get_entry",
       "name": "a tincture's detail beside a reagent of its name",
       "request": {
         "body": null,
@@ -808,7 +808,7 @@
         "city-greeting",
         "0.0.9"
       ],
-      "call": "get_component",
+      "call": "get_entry",
       "name": "an entry taken down",
       "request": {
         "body": null,
@@ -1049,7 +1049,7 @@
         "0.1.0",
         "use 0.2.0: speaks en, de, nl, pt"
       ],
-      "call": "deprecate_component",
+      "call": "deprecate_entry",
       "name": "a deprecation under the namespace's own token",
       "request": {
         "body": {
@@ -1104,7 +1104,7 @@
         "0.1.0",
         "use 0.2.0"
       ],
-      "call": "deprecate_component",
+      "call": "deprecate_entry",
       "name": "a deprecation of a version the token's namespace does not hold",
       "request": {
         "body": {
@@ -1154,7 +1154,7 @@
         "0.1.0",
         "published by mistake"
       ],
-      "call": "yank_component",
+      "call": "yank_entry",
       "name": "a yank under the namespace's own token",
       "request": {
         "body": {

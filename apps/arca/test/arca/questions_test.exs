@@ -271,7 +271,7 @@ defmodule Arca.QuestionsTest do
       publisher = Enum.map_join(~w(a b c d), ".", &String.duplicate(&1, 60))
       ref = "r:#{publisher}.tables:1.0.0"
       caller = "tincture:" <> String.duplicate("t", 300)
-      assert {:ok, _} = Prima.ComponentRef.parse(ref)
+      assert {:ok, _} = Prima.EntryRef.parse(ref)
       assert String.length(ref) > 255
 
       run = run!()
@@ -465,7 +465,7 @@ defmodule Arca.QuestionsTest do
       # The removal of the last t:alice.x takes its answers alone.
       assert {:ok, 1} =
                Arca.Repo.transaction(fn ->
-                 Questions.delete_component!(Prima.Actor.in_athanor(@athanor), "alice", "t", "x")
+                 Questions.delete_entry!(Prima.Actor.in_athanor(@athanor), "alice", "t", "x")
                end)
 
       assert {:ok, []} = Questions.standing(actor(), @person, "alice", "t", "x")
@@ -513,7 +513,7 @@ defmodule Arca.QuestionsTest do
       assert {:error, :not_found} = Questions.delete_standing(actor(), row.id)
     end
 
-    test "delete_component! removes the component's answers in the athanor, whoever gave them" do
+    test "delete_entry! removes the component's answers in the athanor, whoever gave them" do
       {:ok, _} = Questions.put_standing(actor(), standing(), verify: &ok/0)
       {:ok, _} = Questions.put_standing(actor(@athanor, "usr_two"), standing(), verify: &ok/0)
       {:ok, _} = Questions.put_standing(actor(), standing(%{name: "rows"}), verify: &ok/0)
@@ -521,7 +521,7 @@ defmodule Arca.QuestionsTest do
 
       assert {:ok, 2} =
                Arca.Repo.transaction(fn ->
-                 Questions.delete_component!(
+                 Questions.delete_entry!(
                    Prima.Actor.in_athanor(@athanor),
                    "acme",
                    "r",

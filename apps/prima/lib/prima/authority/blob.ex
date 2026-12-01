@@ -21,7 +21,7 @@ defmodule Prima.Authority.Blob do
   built.
   """
 
-  alias Prima.ComponentRef
+  alias Prima.EntryRef
   alias Prima.Destination
   alias Prima.Limits
   alias Prima.Manifest.Needs
@@ -636,8 +636,8 @@ defmodule Prima.Authority.Blob do
   # A blob key is always name-level: activation carries code identity, so a
   # pinned version in a key would be a second, conflicting identity channel.
   defp validate_name_level_ref(ref, error) do
-    case ComponentRef.parse(ref) do
-      {:ok, %ComponentRef{version: nil}} -> :ok
+    case EntryRef.parse(ref) do
+      {:ok, %EntryRef{version: nil}} -> :ok
       _ -> {:error, error}
     end
   end

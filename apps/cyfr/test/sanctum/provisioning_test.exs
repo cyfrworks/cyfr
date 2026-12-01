@@ -141,7 +141,7 @@ defmodule Sanctum.ProvisioningTest do
     assert athanor.provisioned_at
 
     {:ok, [row]} =
-      Arca.ComponentStorage.list_components(Sanctum.Context.actor(in_athanor), publisher: "local")
+      Arca.ReagentStorage.list_entries(Sanctum.Context.actor(in_athanor), publisher: "local")
 
     assert row.name == "foo"
 
@@ -331,7 +331,7 @@ defmodule Sanctum.ProvisioningTest do
              {:ok, :available}
 
     {:ok, rows} =
-      Arca.ComponentStorage.list_components(Sanctum.Context.actor(in_athanor),
+      Arca.ReagentStorage.list_entries(Sanctum.Context.actor(in_athanor),
         publisher: "local",
         limit: :none
       )
@@ -347,7 +347,7 @@ defmodule Sanctum.ProvisioningTest do
              {:ok, :shipped}
 
     {:ok, rows} =
-      Arca.ComponentStorage.list_components(Sanctum.Context.actor(in_athanor),
+      Arca.ReagentStorage.list_entries(Sanctum.Context.actor(in_athanor),
         publisher: "local",
         limit: :none
       )
@@ -584,7 +584,7 @@ defmodule Sanctum.ProvisioningTest do
       stays_unminted_removed!(ctx)
 
       assert {:ok, %{consent: %{head_state: "missing"}}} =
-               Compendium.Component.setup_plan(ctx, @foo)
+               Compendium.Entry.setup_plan(ctx, @foo)
 
       person_grants!(ctx, "default")
       assert {:ok, [%{label: "default", status: :active}]} = Sanctum.Consent.profiles(ctx, @foo)
@@ -694,7 +694,7 @@ defmodule Sanctum.ProvisioningTest do
 
     # the seed itself landed; only the closure is missing, and a retry says so again
     {:ok, [_row]} =
-      Arca.ComponentStorage.list_components(Sanctum.Context.actor(in_athanor), publisher: "local")
+      Arca.ReagentStorage.list_entries(Sanctum.Context.actor(in_athanor), publisher: "local")
 
     assert {:error, {:provisioning_failed, :closure, _}} =
              Provisioning.provision(athanor, in_athanor)
@@ -905,11 +905,11 @@ defmodule Sanctum.ProvisioningTest do
   # Every installed component that declares an optional dependency not
   # installed, with those dependencies.
   defp optional_missing(ctx) do
-    {:ok, rows} = Arca.ComponentStorage.list_components(Sanctum.Context.actor(ctx), limit: :none)
+    {:ok, rows} = Arca.ReagentStorage.list_entries(Sanctum.Context.actor(ctx), limit: :none)
 
     for row <- rows,
         {:ok, [_ | _] = refs} <- [Compendium.Pull.missing_deps(ctx, row, include: :optional)],
-        do: {Prima.ComponentRow.node_key(row), refs}
+        do: {Prima.EntryRow.node_key(row), refs}
   end
 
   # `name` registered to `supervisor` again, unless something holds the
@@ -1531,8 +1531,8 @@ defmodule Sanctum.ProvisioningTest do
 
     # And the other half of the split: the component domain is reached
     # through the port alone, which the host installed.
-    assert {:fill, 3} in Sanctum.Consent.Components.behaviour_info(:callbacks)
-    assert Sanctum.Consent.Components.impl!() == Compendium.ConsentFacts
+    assert {:fill, 3} in Sanctum.Consent.Entries.behaviour_info(:callbacks)
+    assert Sanctum.Consent.Entries.impl!() == Compendium.ConsentFacts
   end
 
   describe "the member's slot" do
@@ -1828,15 +1828,15 @@ defmodule Sanctum.ProvisioningTest do
       ctx = %{Sanctum.TestContext.local() | user_id: "github|https://github.com|creator-#{n}"}
       athanor = unfilled!(ctx.user_id, "Unfillable #{n}")
 
-      real = Sanctum.Consent.Components.impl!()
-      on_exit(fn -> Sanctum.Consent.Components.install!(real) end)
-      Sanctum.TestContext.uninstall_port(Sanctum.Consent.Components)
+      real = Sanctum.Consent.Entries.impl!()
+      on_exit(fn -> Sanctum.Consent.Entries.install!(real) end)
+      Sanctum.TestContext.uninstall_port(Sanctum.Consent.Entries)
 
-      assert_raise Sanctum.Consent.Components.NotInstalledError, fn ->
+      assert_raise Sanctum.Consent.Entries.NotInstalledError, fn ->
         Provisioning.provision(athanor, nil)
       end
 
-      assert_raise Sanctum.Consent.Components.NotInstalledError, fn ->
+      assert_raise Sanctum.Consent.Entries.NotInstalledError, fn ->
         Provisioning.start_provisioning(%{ctx | athanor_id: athanor.id})
       end
     end
@@ -1968,7 +1968,7 @@ defmodule Sanctum.ProvisioningTest do
         refute Claims.live?(claim)
       end
 
-      assert {:ok, []} = Arca.ComponentStorage.list_components(Sanctum.Context.actor(ctx))
+      assert {:ok, []} = Arca.ReagentStorage.list_entries(Sanctum.Context.actor(ctx))
       {:ok, unfilled} = Athanors.get(athanor.id)
       refute unfilled.provisioned_at
       refute Athanors.provisioning_failure(unfilled)

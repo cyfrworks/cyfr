@@ -111,9 +111,9 @@ defmodule PrismWeb.BuildsLive do
       end
 
     socket =
-      case discover_local_components(socket.assigns.context) do
-        {:ok, component_refs} ->
-          assign(socket, :components, component_refs)
+      case discover_local_entries(socket.assigns.context) do
+        {:ok, entry_refs} ->
+          assign(socket, :components, entry_refs)
 
         {:error, reason} ->
           # An unreadable tree is an outage, not an empty picker — say so
@@ -184,20 +184,20 @@ defmodule PrismWeb.BuildsLive do
     {:noreply, socket}
   end
 
-  defp discover_local_components(ctx) do
-    # The build plane's one walk (`Compendium.discover_components/1`) —
+  defp discover_local_entries(ctx) do
+    # The build plane's one walk (`Compendium.discover_entries/1`) —
     # the same manifest-bearing roster registration sees, so the picker
     # can never diverge from the scanner. Manifest-less version dirs
     # rightly vanish: a scaffold always writes the manifest, so a dir
     # without one was never buildable.
-    with {:ok, segment_lists} <- Compendium.discover_components(ctx) do
+    with {:ok, segment_lists} <- Compendium.discover_entries(ctx) do
       refs =
         segment_lists
         |> Enum.flat_map(fn segments ->
-          case Compendium.parse_component_path(segments) do
+          case Compendium.parse_entry_path(segments) do
             {:ok, %{kind: kind, publisher: publisher, name: name, version: version}} ->
               [
-                Prima.ComponentRef.to_string(%Prima.ComponentRef{
+                Prima.EntryRef.to_string(%Prima.EntryRef{
                   kind: kind,
                   namespace: publisher,
                   name: name,

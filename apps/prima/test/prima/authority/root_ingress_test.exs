@@ -10,19 +10,19 @@ defmodule Prima.Authority.RootIngressTest do
 
   # Direct catalyst invocation receives resources through the synthetic @ingress edge.
 
-  @catalyst "r:supabase.com.database"
+  @callee "r:supabase.com.database"
 
-  defp catalyst_rooted_blob do
+  defp callee_rooted_blob do
     {:ok, blob} =
       Blob.parse(%{
         "canonical" => "jcs-1",
         "nodes" => %{
-          @catalyst => %{
+          @callee => %{
             "limits" => Fixtures.limits_map(%{"timeout" => "30s"}),
             "edges" => %{
               "@ingress" => %{
                 "vault" =>
-                  Fixtures.bound_vault(@catalyst, "@ingress", "vault-direct", "sha256:bind",
+                  Fixtures.bound_vault(@callee, "@ingress", "vault-direct", "sha256:bind",
                     attach: Fixtures.attach_map(),
                     projection: %{
                       "fields" => %{"url" => "url", "anon_key" => "anon_key"},
@@ -41,21 +41,21 @@ defmodule Prima.Authority.RootIngressTest do
   end
 
   test "a directly invoked catalyst receives exactly its @ingress resources" do
-    blob = catalyst_rooted_blob()
+    blob = callee_rooted_blob()
 
     {:ok, auth} =
       Authority.root(
-        Fixtures.profile(%{source_ref: @catalyst, activation: %{@catalyst => "sha256:c"}}),
+        Fixtures.profile(%{source_ref: @callee, activation: %{@callee => "sha256:c"}}),
         blob,
         ceiling: Fixtures.ceiling()
       )
 
-    {:ok, ingress_edge} = Blob.ingress(auth.policy, @catalyst)
+    {:ok, ingress_edge} = Blob.ingress(auth.policy, @callee)
 
-    assert auth.cursor == {:bound, @catalyst}
+    assert auth.cursor == {:bound, @callee}
     assert auth.resources == ingress_edge
     assert auth.resources.vault.entry_id == "vault-direct"
-    assert auth.resources.vault.binding_key == "#{@catalyst}|@ingress|default"
+    assert auth.resources.vault.binding_key == "#{@callee}|@ingress|default"
     assert auth.resources.egress.domains == ["prod.supabase.co"]
     assert Authority.limits(auth).timeout == "30s"
 
@@ -69,16 +69,16 @@ defmodule Prima.Authority.RootIngressTest do
       Blob.parse(%{
         "canonical" => "jcs-1",
         "nodes" => %{
-          @catalyst => %{
+          @callee => %{
             "limits" => Fixtures.limits_map(),
-            "edges" => %{@catalyst => %{"tools" => ["storage.read"]}}
+            "edges" => %{@callee => %{"tools" => ["storage.read"]}}
           }
         }
       })
 
-    assert {:error, {:missing_ingress, @catalyst}} =
+    assert {:error, {:missing_ingress, @callee}} =
              Authority.root(
-               Fixtures.profile(%{source_ref: @catalyst, activation: %{@catalyst => "sha256:c"}}),
+               Fixtures.profile(%{source_ref: @callee, activation: %{@callee => "sha256:c"}}),
                blob,
                ceiling: Fixtures.ceiling()
              )

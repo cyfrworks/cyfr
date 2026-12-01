@@ -4,7 +4,7 @@
 defmodule Compendium.ConsentFacts do
   @moduledoc """
   What the Compendium answers consent with: the implementation of
-  `Sanctum.Consent.Components`, the facts port.
+  `Sanctum.Consent.Entries`, the facts port.
 
   Consent decides what an entry may do; deciding it means reading what
   the athanor holds, which is this domain's to know. Most answers are one
@@ -27,42 +27,42 @@ defmodule Compendium.ConsentFacts do
   entries, which `Compendium.Provisioning.request/3` does.
   """
 
-  @behaviour Sanctum.Consent.Components
+  @behaviour Sanctum.Consent.Entries
 
-  alias Compendium.{Activation, AgentSource, ComponentPath, Provenance, Registry}
+  alias Compendium.{Activation, AgentSource, EntryPath, Provenance, Registry}
   alias Sanctum.Context
 
-  @impl Sanctum.Consent.Components
+  @impl Sanctum.Consent.Entries
   def resolve(%Context{} = ctx, component), do: Activation.resolve(ctx, component)
 
-  @impl Sanctum.Consent.Components
+  @impl Sanctum.Consent.Entries
   def resolve_verified(%Context{} = ctx, component),
     do: Activation.resolve_verified(ctx, component)
 
   # The row with its manifest as storage holds it when it does not decode:
   # consent refuses that as corrupt (`{:corrupt, {:manifest, ref}}`), where
   # a manifest read as none would derive the empty ask.
-  @impl Sanctum.Consent.Components
-  def get_component(%Context{} = ctx, name, nil, publisher, kind),
+  @impl Sanctum.Consent.Entries
+  def get_entry(%Context{} = ctx, name, nil, publisher, kind),
     do: Registry.get_latest(ctx, name, publisher, kind)
 
-  def get_component(%Context{} = ctx, name, version, publisher, kind),
+  def get_entry(%Context{} = ctx, name, version, publisher, kind),
     do: Registry.get(ctx, name, version, publisher, kind)
 
-  @impl Sanctum.Consent.Components
+  @impl Sanctum.Consent.Entries
   def agent_rows(%Context{} = ctx), do: AgentSource.rows(ctx)
 
-  @impl Sanctum.Consent.Components
+  @impl Sanctum.Consent.Entries
   def fill(athanor, acting_ctx, entry_kind),
     do: Compendium.Provisioning.request(athanor, acting_ctx, entry_kind)
 
-  @impl Sanctum.Consent.Components
+  @impl Sanctum.Consent.Entries
   def shipped_nodes(%Context{} = ctx, rows) do
     {:ok,
      Enum.reduce(rows, %{}, fn row, acc ->
        case shipped_digest(ctx, row) do
          {:ok, digest} when is_binary(digest) ->
-           Map.put(acc, Prima.ComponentRow.node_key(row), digest)
+           Map.put(acc, Prima.EntryRow.node_key(row), digest)
 
          _not_shipped ->
            acc
@@ -74,7 +74,7 @@ defmodule Compendium.ConsentFacts do
   # strictly newer than the row's (`Compendium.Provenance.annotate/2`'s
   # `superseded`); a remote row and a name the media does not ship have
   # none.
-  @impl Sanctum.Consent.Components
+  @impl Sanctum.Consent.Entries
   def newer_shipped(%Context{} = ctx, row) do
     case Provenance.annotate(ctx, [row]) do
       {:ok, [%{superseded: true, shipped_versions: [newest | _]}]} -> {:ok, newest}
@@ -87,7 +87,7 @@ defmodule Compendium.ConsentFacts do
   # (`Compendium.tincture_declaration/1`): a desktop or an app, or
   # `:refused` when today's rules refuse it, a manifest that does not
   # decode, or none at all, among them.
-  @impl Sanctum.Consent.Components
+  @impl Sanctum.Consent.Entries
   def tincture_kind(%Context{}, row) do
     with stored when not is_nil(stored) <- Map.get(row, :manifest),
          {:ok, manifest} <- Prima.Manifest.decode_strict(stored),
@@ -122,7 +122,7 @@ defmodule Compendium.ConsentFacts do
   # shipped copy.
   defp pristine_tincture_digest(ctx, row) do
     unit =
-      ComponentPath.version_dir(
+      EntryPath.version_dir(
         "t",
         Map.get(row, :publisher),
         Map.get(row, :name),

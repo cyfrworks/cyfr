@@ -740,7 +740,7 @@ defmodule Sanctum.ProviderTest do
       Arca.Cache.init()
       Cyfr.Test.SeedBundle.isolate!()
 
-      ship_plan_component!(ctx, "mcp-plan-dep", %{
+      ship_plan_entry!(ctx, "mcp-plan-dep", %{
         "needs" => %{
           "api_key" => %{
             "type" => "api_key:openai.com",
@@ -757,7 +757,7 @@ defmodule Sanctum.ProviderTest do
         "caps" => %{"egress" => %{"domains" => ["api.openai.com"]}}
       })
 
-      ship_plan_component!(ctx, "mcp-plan-app", %{
+      ship_plan_entry!(ctx, "mcp-plan-app", %{
         "dependencies" => %{"static" => [%{"ref" => @plan_dep}]}
       })
 
@@ -829,7 +829,7 @@ defmodule Sanctum.ProviderTest do
     end
   end
 
-  defp ship_plan_component!(ctx, name, manifest) do
+  defp ship_plan_entry!(ctx, name, manifest) do
     {:ok, _component} =
       Arca.Test.UnitFixtures.ship_and_register!(ctx, "r", "local", name, "1.0.0",
         manifest:

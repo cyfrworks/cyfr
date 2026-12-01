@@ -244,7 +244,7 @@ defmodule Opus.Host.Egress do
   defp record(chain, refusal, purpose, sentence) do
     Sanctum.Policy.Enforcement.record(%{
       ctx: chain.ctx,
-      entry_ref: chain.component_ref,
+      entry_ref: chain.entry_ref,
       event_type: if(refusal == :domain, do: :domain_blocked, else: :denied),
       decision: :denied,
       decision_reason: "#{purpose}: #{sentence}"

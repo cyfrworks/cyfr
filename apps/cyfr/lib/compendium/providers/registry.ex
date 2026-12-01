@@ -668,10 +668,10 @@ defmodule Compendium.Providers.Registry do
   defp resolve_entry_id(""), do: {:ok, nil}
 
   defp resolve_entry_id(ref) when is_binary(ref) do
-    with {:ok, %Prima.ComponentRef{} = r} <- Prima.ComponentRef.parse(ref),
+    with {:ok, %Prima.EntryRef{} = r} <- Prima.EntryRef.parse(ref),
          :ok <- Shared.ensure_fully_qualified(r),
          {:ok, comp} <-
-           Compendium.Registry.Client.get_component(
+           Compendium.Registry.Client.get_entry(
              Sanctum.system_context(),
              r.kind,
              r.namespace,
@@ -860,7 +860,7 @@ defmodule Compendium.Providers.Registry do
 
   defp minted_personal(%{"personal_namespace" => %{"slug" => slug, "token" => token}})
        when is_binary(slug) do
-    if Prima.ComponentRef.valid_personal_slug?(slug) and token?(token),
+    if Prima.EntryRef.valid_personal_slug?(slug) and token?(token),
       do: {:ok, {slug, token, "personal"}},
       else: {:error, :malformed_answer}
   end
@@ -872,7 +872,7 @@ defmodule Compendium.Providers.Registry do
     Enum.reduce_while(memberships, {:ok, []}, fn
       %{"slug" => slug, "role" => role, "token" => token}, {:ok, acc}
       when is_binary(slug) and is_binary(role) and role != "" ->
-        if Prima.ComponentRef.validate_namespace(slug) == :ok and token?(token),
+        if Prima.EntryRef.validate_namespace(slug) == :ok and token?(token),
           do: {:cont, {:ok, acc ++ [{slug, token, role}]}},
           else: {:halt, {:error, :malformed_answer}}
 

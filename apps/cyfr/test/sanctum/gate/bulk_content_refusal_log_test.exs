@@ -77,7 +77,7 @@ defmodule Sanctum.Gate.BulkContentRefusalLogTest do
 
   test "a source edit the handler refuses names the edit, never its content, in the request log's error",
        %{ctx: ctx} do
-    unit = Compendium.ComponentPath.version_dir("r", "local", "bulk-probe", "0.1.0")
+    unit = Compendium.EntryPath.version_dir("r", "local", "bulk-probe", "0.1.0")
 
     Arca.Test.UnitFixtures.lay_unit!(ctx, unit, [
       {"cyfr-manifest.json", ~s({"name":"bulk-probe"})},
@@ -165,7 +165,7 @@ defmodule Sanctum.Gate.BulkContentRefusalLogTest do
   end
 
   defp source_authority do
-    source = AuthorityFixtures.formula_ref()
+    source = AuthorityFixtures.caller_ref()
 
     graph =
       put_in(

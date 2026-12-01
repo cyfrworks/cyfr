@@ -741,7 +741,7 @@ defmodule Sanctum.ApiKey do
   # written. An outside server named like a kind letter has no entry
   # that can name it, so a narrowed key is refused its tools.
   defp named(tools, {:component, reference}) do
-    with {:ok, name} <- Prima.ComponentRef.to_name_ref(reference),
+    with {:ok, name} <- Prima.EntryRef.to_name_ref(reference),
          true <- name in Enum.filter(tools, &component?/1) do
       :ok
     else
@@ -802,11 +802,11 @@ defmodule Sanctum.ApiKey do
   # key.
   defp versionless(tool) when is_binary(tool) do
     if component?(tool) do
-      with {:ok, %Prima.ComponentRef{version: nil} = ref} <- Prima.ComponentRef.parse(tool),
-           :ok <- Prima.ComponentRef.validate_kind(ref.kind),
-           :ok <- Prima.ComponentRef.validate_namespace(ref.namespace),
-           :ok <- Prima.ComponentRef.validate_name(ref.name) do
-        {:ok, Prima.ComponentRef.to_name_ref(ref)}
+      with {:ok, %Prima.EntryRef{version: nil} = ref} <- Prima.EntryRef.parse(tool),
+           :ok <- Prima.EntryRef.validate_kind(ref.kind),
+           :ok <- Prima.EntryRef.validate_namespace(ref.namespace),
+           :ok <- Prima.EntryRef.validate_name(ref.name) do
+        {:ok, Prima.EntryRef.to_name_ref(ref)}
       else
         _ -> :error
       end
@@ -819,7 +819,7 @@ defmodule Sanctum.ApiKey do
 
   defp component?(name) do
     case String.split(name, ":", parts: 2) do
-      [prefix, _rest] -> Prima.ComponentRef.kind_prefix?(prefix)
+      [prefix, _rest] -> Prima.EntryRef.kind_prefix?(prefix)
       _no_colon -> false
     end
   end

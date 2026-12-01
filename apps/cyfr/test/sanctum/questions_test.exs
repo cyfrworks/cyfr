@@ -448,7 +448,7 @@ defmodule Sanctum.QuestionsTest do
       assert {:pending, ref} = Questions.ask(asking(person.ctx), run, 1, asked)
 
       :ok =
-        Arca.ComponentStorage.delete_component(
+        Arca.ReagentStorage.delete_entry(
           Context.actor(person.ctx),
           "tables",
           "1.0.0",
@@ -1065,7 +1065,7 @@ defmodule Sanctum.QuestionsTest do
     end
 
     test "are refused while the component facts cannot be read", person do
-      port = Sanctum.Consent.Components
+      port = Sanctum.Consent.Entries
 
       # The port with nothing installed, as before boot installs it, for
       # this one call; restored as it was however the test ends.
@@ -1100,7 +1100,7 @@ defmodule Sanctum.QuestionsTest do
               :telemetry.detach(handler)
 
               :ok =
-                Arca.ComponentStorage.delete_component(
+                Arca.ReagentStorage.delete_entry(
                   Context.actor(person.ctx),
                   "tables",
                   "1.0.0",
@@ -1154,7 +1154,7 @@ defmodule Sanctum.QuestionsTest do
       ])
 
       :ok =
-        Arca.ComponentStorage.delete_component(
+        Arca.ReagentStorage.delete_entry(
           Context.actor(person.ctx),
           "tables",
           "1.0.0",
@@ -1256,7 +1256,7 @@ defmodule Sanctum.QuestionsTest do
           unit_files: Cyfr.Test.Guests.unit_files(:reagent)
         )
 
-      {:ok, row} = Sanctum.Consent.Components.get_latest(ctx, "archive", "local", "r")
+      {:ok, row} = Sanctum.Consent.Entries.get_latest(ctx, "archive", "local", "r")
       row
     end
 
@@ -1509,7 +1509,7 @@ defmodule Sanctum.QuestionsTest do
     defp archive_answer!(ctx, attrs \\ %{}), do: put!(ctx, Map.put(attrs, :name, "archive"))
 
     defp unit(version),
-      do: Compendium.ComponentPath.version_dir("r", "local", "archive", version)
+      do: Compendium.EntryPath.version_dir("r", "local", "archive", version)
 
     # The reagent `local.archive` at `version` committed into the tree as
     # a unit lands, with `description`; the registry derives its row.
@@ -1524,8 +1524,8 @@ defmodule Sanctum.QuestionsTest do
 
       files =
         [
-          {[Compendium.ComponentPath.wasm_name()], Cyfr.Test.Guests.wasm(:reagent)},
-          {[Compendium.ComponentPath.manifest_name()], Jason.encode!(manifest)}
+          {[Compendium.EntryPath.wasm_name()], Cyfr.Test.Guests.wasm(:reagent)},
+          {[Compendium.EntryPath.manifest_name()], Jason.encode!(manifest)}
         ] ++ Cyfr.Test.Guests.unit_files(:reagent)
 
       {:ok, _written} =
@@ -1540,7 +1540,7 @@ defmodule Sanctum.QuestionsTest do
       now = DateTime.utc_now() |> DateTime.truncate(:microsecond)
 
       {:ok, _tincture} =
-        Arca.ComponentStorage.put_component(actor, %{
+        Arca.ReagentStorage.put_entry(actor, %{
           id: "test_archive_page",
           name: "archive",
           version: "2.0.0",
@@ -1567,7 +1567,7 @@ defmodule Sanctum.QuestionsTest do
       assert answers(person.ctx) == []
 
       assert {:ok, _tincture} =
-               Arca.ComponentStorage.get_component(actor, "archive", "2.0.0", "local", "t")
+               Arca.ReagentStorage.get_entry(actor, "archive", "2.0.0", "local", "t")
     end
 
     test "of one of two releases keeps them, and of the second deletes them", person do
@@ -1647,7 +1647,7 @@ defmodule Sanctum.QuestionsTest do
       assert {:error, :undone} =
                Arca.Repo.transaction(fn ->
                  :ok =
-                   Arca.ComponentStorage.delete_component(
+                   Arca.ReagentStorage.delete_entry(
                      actor,
                      "archive",
                      "1.0.0",
@@ -1662,7 +1662,7 @@ defmodule Sanctum.QuestionsTest do
       assert [_kept] = answers(person.ctx)
 
       assert {:ok, _release} =
-               Arca.ComponentStorage.get_component(actor, "archive", "1.0.0", "local", "r")
+               Arca.ReagentStorage.get_entry(actor, "archive", "1.0.0", "local", "r")
     end
 
     test "in one athanor leaves another's answers for the same component", person do

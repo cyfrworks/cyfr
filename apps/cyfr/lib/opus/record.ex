@@ -284,8 +284,8 @@ defmodule Opus.Record do
   defp tincture(_other), do: nil
 
   defp turn_agent("turn", reference) do
-    case Prima.ComponentRef.parse(reference) do
-      {:ok, %Prima.ComponentRef{kind: "agent", name: name}} -> named(:agent, name)
+    case Prima.EntryRef.parse(reference) do
+      {:ok, %Prima.EntryRef{kind: "agent", name: name}} -> named(:agent, name)
       _not_an_agent -> nil
     end
   end

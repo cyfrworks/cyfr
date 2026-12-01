@@ -502,7 +502,7 @@ defmodule Prima.Refusal do
   defp row({:not_found, {:blob, digest}}) when is_binary(digest),
     do: {:not_found, "The reagent's bytes were not found (#{digest})"}
 
-  # A reference the grammar refuses, in `Prima.ComponentRef`'s own words
+  # A reference the grammar refuses, in `Prima.EntryRef`'s own words
   # about the caller's string.
   defp row({:invalid_reference, reason}) when is_binary(reason),
     do: {:invalid_argument, "Invalid reference: #{reason}"}
@@ -1132,7 +1132,7 @@ defmodule Prima.Refusal do
     do: {:corrupt, "The entry's bytes do not match their recorded digest; register it again."}
 
   # A reagent that uses a WebAssembly feature the runtime refuses
-  # (`Prima.ComponentFeatures`), refused where it is published, registered
+  # (`Prima.ReagentFeatures`), refused where it is published, registered
   # or built and again before it is compiled; which feature is the log
   # line's. The digest is the one `Prima.Digest.sha256/1` computed of its
   # bytes, so nothing of the reagent is in the sentence.
@@ -1173,7 +1173,7 @@ defmodule Prima.Refusal do
   end
 
   # A WIT folder, or a component's WIT, the validator does not read
-  # (`Prima.ComponentFeatures.wit/1`).
+  # (`Prima.ReagentFeatures.wit/1`).
   defp row(:wit_invalid),
     do: {:invalid_argument, "The reagent's WIT could not be read; check its wit/ folder."}
 

@@ -697,8 +697,8 @@ defmodule Arca.ConsentStorageTest do
     @dep "r:" <> @publisher <> "." <> String.duplicate("d", 64)
 
     test "a dependency binding key the grammar admits, over 255 characters", %{athanor: athanor} do
-      assert {:ok, %Prima.ComponentRef{}} = Prima.ComponentRef.parse(@node)
-      assert {:ok, %Prima.ComponentRef{}} = Prima.ComponentRef.parse(@dep)
+      assert {:ok, %Prima.EntryRef{}} = Prima.EntryRef.parse(@node)
+      assert {:ok, %Prima.EntryRef{}} = Prima.EntryRef.parse(@dep)
 
       key = Prima.Authority.Blob.binding_key(@node, @dep, nil)
       assert {:ok, {@node, @dep, nil}} = Prima.Authority.Blob.parse_binding_key(key)

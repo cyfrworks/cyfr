@@ -194,7 +194,7 @@ func TestARustPlanRunsTheComponentScriptOnItsSourcesTheTemplateAndTheWIT(t *test
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{"/bin/sh", "-c", componentScript, "locus-build", "cyfr_reagent.wasm", "", ""}; !slices.Equal(plan.argv, want) {
+	if want := []string{"/bin/sh", "-c", reagentScript, "locus-build", "cyfr_reagent.wasm", "", ""}; !slices.Equal(plan.argv, want) {
 		t.Fatalf("argv %q", plan.argv[3:])
 	}
 	want := hostWIT(t)
@@ -270,7 +270,7 @@ func TestATincturePlanRunsTheTinctureScriptOnItsSources(t *testing.T) {
 // disk, which Locus.Builder reads too: one definition while both builders
 // exist.
 func TestTheScriptsAreTheFilesBothBuildersRead(t *testing.T) {
-	for name, embedded := range map[string]string{"component.sh": componentScript, "tincture.sh": tinctureScript, "notices.js": noticesScript} {
+	for name, embedded := range map[string]string{"reagent.sh": reagentScript, "tincture.sh": tinctureScript, "notices.js": noticesScript} {
 		disk, err := os.ReadFile(filepath.Join("scripts", name))
 		if err != nil {
 			t.Fatal(err)

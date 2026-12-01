@@ -471,7 +471,7 @@ defmodule Aqua.Loop.Turn do
   # A brain that did not resolve, as its card reads it; one its card
   # reads ready is one that cannot be read now, to retry.
   defp unresolved(ctx, %{"brain_ref" => ref}) when is_binary(ref) do
-    with {:ok, _name_ref} <- Prima.ComponentRef.to_name_ref(ref),
+    with {:ok, _name_ref} <- Prima.EntryRef.to_name_ref(ref),
          state when state != :ready <- brain_state(ctx, ref) do
       state
     else
@@ -504,7 +504,7 @@ defmodule Aqua.Loop.Turn do
   # edge selects it (`Prima.Authority.RootSelect`'s `{:owner_label, _}`),
   # never a public profile that carries the same label.
   defp default_brain(ctx, release, budget_id) do
-    with {:ok, name_ref} <- Prima.ComponentRef.to_name_ref(release) do
+    with {:ok, name_ref} <- Prima.EntryRef.to_name_ref(release) do
       ctx
       |> Opus.authority_for({:owner_label, @brain_label}, name_ref, budget_id: budget_id)
       |> classified(release)
@@ -512,7 +512,7 @@ defmodule Aqua.Loop.Turn do
   end
 
   defp pinned_brain(ctx, turn, release) do
-    with {:ok, name_ref} <- Prima.ComponentRef.to_name_ref(release) do
+    with {:ok, name_ref} <- Prima.EntryRef.to_name_ref(release) do
       case Opus.authority_for(ctx, {:id, turn.brain_profile_id}, name_ref,
              budget_id: turn.budget_id
            ) do
@@ -586,7 +586,7 @@ defmodule Aqua.Loop.Turn do
   defp brain_said(_ctx, _agent, _release, answered), do: answered
 
   defp brain_state(ctx, release) do
-    {:ok, name_ref} = Prima.ComponentRef.to_name_ref(release)
+    {:ok, name_ref} = Prima.EntryRef.to_name_ref(release)
     brain = [%{"name" => "brain", "brain_ref" => name_ref}]
     Aqua.Crew.unready(Aqua.Models.model_status(ctx, brain)["brain"])
   end
@@ -601,7 +601,7 @@ defmodule Aqua.Loop.Turn do
   defp request_cap(_authority, nil), do: nil
 
   defp request_cap(authority, release) do
-    with {:ok, name_ref} <- Prima.ComponentRef.to_name_ref(release),
+    with {:ok, name_ref} <- Prima.EntryRef.to_name_ref(release),
          {:ok, %Prima.Limits{max_request_size: cap}} <-
            Prima.Authority.node_limits(authority, name_ref) do
       cap

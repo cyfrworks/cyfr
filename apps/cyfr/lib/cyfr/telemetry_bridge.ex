@@ -57,7 +57,7 @@ defmodule Cyfr.TelemetryBridge do
     Attention,
     Build,
     CallerInvalidated,
-    Components,
+    Entries,
     Execution,
     FeedRun,
     FileListed,
@@ -261,21 +261,21 @@ defmodule Cyfr.TelemetryBridge do
   # registry reads whether its grant is current again.
   defp messages([:cyfr, :sanctum, :consent, :changed], _measurements, meta) do
     fields =
-      case Prima.ComponentRef.parse(meta[:source_ref] || "") do
+      case Prima.EntryRef.parse(meta[:source_ref] || "") do
         {:ok, %{kind: kind, namespace: namespace, name: name}} ->
-          %{ref: Prima.ComponentRef.build(kind, namespace, name), name: name}
+          %{ref: Prima.EntryRef.build(kind, namespace, name), name: name}
 
         _unparsed ->
           %{}
       end
 
-    [tenant(meta, &Bus.components/1, &Components.new(&1, :changed, fields))]
+    [tenant(meta, &Bus.entries/1, &Entries.new(&1, :changed, fields))]
   end
 
   defp messages([:cyfr, :compendium, :component, action], _measurements, meta)
        when action in [:install, :remove, :push] do
     kind = %{install: :installed, remove: :removed, push: :pushed}[action]
-    [tenant(meta, &Bus.components/1, &Components.new(&1, kind, component_fields(meta)))]
+    [tenant(meta, &Bus.entries/1, &Entries.new(&1, kind, entry_fields(meta)))]
   end
 
   defp messages([:cyfr, :opus, :tincture, :invoke, stage], _measurements, meta)
@@ -524,12 +524,12 @@ defmodule Cyfr.TelemetryBridge do
   # whose letter is its kind, its name and version. What only the listing
   # reads (its icon, a newer shipped version, its grant) is left to the
   # stream's refresh.
-  defp component_fields(meta) do
+  defp entry_fields(meta) do
     kind = meta[:kind]
 
     ref =
       if is_binary(kind) and is_binary(meta[:publisher]) and is_binary(meta[:name]),
-        do: Prima.ComponentRef.build(kind, meta[:publisher], meta[:name])
+        do: Prima.EntryRef.build(kind, meta[:publisher], meta[:name])
 
     %{ref: ref, name: meta[:name], version: meta[:version]}
   end

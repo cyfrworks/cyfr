@@ -72,7 +72,7 @@ defmodule PrismWeb.ShellCanvasTest do
       "tincture" => tincture
     }
 
-    Arca.Test.UnitFixtures.tenant_component!(ctx, "t", publisher, name, version,
+    Arca.Test.UnitFixtures.tenant_entry!(ctx, "t", publisher, name, version,
       manifest: manifest,
       files: files
     )
@@ -82,7 +82,7 @@ defmodule PrismWeb.ShellCanvasTest do
     now = DateTime.utc_now() |> DateTime.truncate(:microsecond)
 
     {:ok, _} =
-      Arca.ComponentStorage.put_component(Sanctum.Context.actor(ctx), %{
+      Arca.ReagentStorage.put_entry(Sanctum.Context.actor(ctx), %{
         id: "cmp_#{name}_#{System.unique_integer([:positive])}",
         name: name,
         version: version,
@@ -192,7 +192,7 @@ defmodule PrismWeb.ShellCanvasTest do
     {:ok, :deleted} =
       Arca.Overlay.drop_unit(actor, ["entries", "local", "t", name, version])
 
-    :ok = Arca.ComponentStorage.delete_component(actor, name, version, "local", "t")
+    :ok = Arca.ReagentStorage.delete_entry(actor, name, version, "local", "t")
     Prism.TinctureRegistry.reload_athanor(ctx.athanor_id)
   end
 
@@ -2988,7 +2988,7 @@ defmodule PrismWeb.ShellCanvasTest do
       assert {:error, :grant_expired} = Sanctum.Attach.lifetime(person, resource, use)
 
       assert {:ok, %{consent: %{ready: false}}} =
-               Compendium.Component.setup_plan(person, reagent)
+               Compendium.Entry.setup_plan(person, reagent)
 
       canvas_verb!(view, canvas(view).id, :grant, %{"ref" => reagent})
       assert has_element?(view, ~s(#system-layer-desktop-dialog [data-kind="grant"]))
@@ -3011,7 +3011,7 @@ defmodule PrismWeb.ShellCanvasTest do
       assert Enum.map(opened(view), & &1.id) == before
 
       assert {:ok, %{consent: %{ready: true}}} =
-               Compendium.Component.setup_plan(person_of(view), reagent)
+               Compendium.Entry.setup_plan(person_of(view), reagent)
 
       assert dropped(view) == 0
     end
@@ -3127,7 +3127,7 @@ defmodule PrismWeb.ShellCanvasTest do
           expected_consent_revision: plan.expected_consent_revision
         })
 
-      assert {:ok, %{consent: %{ready: true}}} = Compendium.Component.setup_plan(person, reagent)
+      assert {:ok, %{consent: %{ready: true}}} = Compendium.Entry.setup_plan(person, reagent)
       assert {:ok, _authority} = Opus.Admission.authority_for(person, :default, reagent)
 
       canvas_verb!(view, main, :grant, %{"ref" => reagent})
@@ -3146,7 +3146,7 @@ defmodule PrismWeb.ShellCanvasTest do
 
       # Granted, its connection unbound: its setup plan does not read ready.
       assert {:ok, %{consent: %{ready: false}}} =
-               Compendium.Component.setup_plan(person_of(view), reagent)
+               Compendium.Entry.setup_plan(person_of(view), reagent)
 
       canvas_verb!(view, canvas(view).id, :grant, %{"ref" => reagent})
 

@@ -57,18 +57,18 @@ defmodule Compendium.OCILocalNamespaceTest do
           "#{Compendium.RegistryHost.canonical_host()}/moonmoon69/r/thing:1.0.0"
         )
 
-      {:ok, component_ref} = OCI.Reference.to_component_ref(ref)
+      {:ok, entry_ref} = OCI.Reference.to_entry_ref(ref)
 
-      assert component_ref.namespace == "moonmoon69"
-      refute Compendium.ComponentPath.local_publisher?(component_ref.namespace)
+      assert entry_ref.namespace == "moonmoon69"
+      refute Compendium.EntryPath.local_publisher?(entry_ref.namespace)
     end
 
     test "every refused spelling really does resolve to the local namespace" do
       for spelling <- refused() do
         {:ok, ref} = OCI.Reference.parse(spelling)
-        {:ok, component_ref} = OCI.Reference.to_component_ref(ref)
+        {:ok, entry_ref} = OCI.Reference.to_entry_ref(ref)
 
-        assert component_ref.namespace == "local",
+        assert entry_ref.namespace == "local",
                "#{spelling} did not resolve to the local namespace — the gate would be moot"
       end
     end
@@ -77,7 +77,7 @@ defmodule Compendium.OCILocalNamespaceTest do
   describe "the entry tool's early check" do
     test "refuses a bare local ref with an actionable message", %{ctx: ctx} do
       assert {:error, message} =
-               Compendium.Providers.Component.handle(ctx, %{
+               Compendium.Providers.Entry.handle(ctx, %{
                  "action" => "pull",
                  "reference" => "r:local.thing:1.0.0"
                })
@@ -89,13 +89,13 @@ defmodule Compendium.OCILocalNamespaceTest do
 
   describe "local_publisher?/1" do
     test "is the single source of truth for the namespace distinction" do
-      assert Compendium.ComponentPath.local_publisher?("local")
+      assert Compendium.EntryPath.local_publisher?("local")
       # An absent publisher normalizes to local — so it is local, and a pull
       # naming no publisher must not slip through as "not local".
-      assert Compendium.ComponentPath.local_publisher?(nil)
-      assert Compendium.ComponentPath.local_publisher?("")
-      refute Compendium.ComponentPath.local_publisher?("moonmoon69")
-      refute Compendium.ComponentPath.local_publisher?("Local")
+      assert Compendium.EntryPath.local_publisher?(nil)
+      assert Compendium.EntryPath.local_publisher?("")
+      refute Compendium.EntryPath.local_publisher?("moonmoon69")
+      refute Compendium.EntryPath.local_publisher?("Local")
     end
   end
 end

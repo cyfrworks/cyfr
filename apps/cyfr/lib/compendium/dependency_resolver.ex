@@ -152,7 +152,7 @@ defmodule Compendium.DependencyResolver do
 
     if version == nil do
       # Versionless dep — check if any version exists
-      case Arca.ComponentStorage.list_components(Sanctum.Context.actor(ctx),
+      case Arca.ReagentStorage.list_entries(Sanctum.Context.actor(ctx),
              name: name,
              publisher: namespace,
              kind: kind
@@ -161,7 +161,7 @@ defmodule Compendium.DependencyResolver do
         _ -> false
       end
     else
-      Arca.ComponentStorage.exists?(Sanctum.Context.actor(ctx), name, version, namespace, kind)
+      Arca.ReagentStorage.exists?(Sanctum.Context.actor(ctx), name, version, namespace, kind)
     end
   end
 
@@ -175,7 +175,7 @@ defmodule Compendium.DependencyResolver do
         # than whatever row the adapter happens to return first.
         Compendium.Registry.latest_row(ctx, name, namespace, kind)
       else
-        Arca.ComponentStorage.get_component(
+        Arca.ReagentStorage.get_entry(
           Sanctum.Context.actor(ctx),
           name,
           version,

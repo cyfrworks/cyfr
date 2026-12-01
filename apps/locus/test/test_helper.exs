@@ -18,11 +18,11 @@ Logger.configure(level: :warning)
 # test: :requires_rust where the builder answers that no Rust build can run
 # (`Locus.Builder.toolchain_available?/1`) or no validator is configured
 # for what the builds answer
-# (`Prima.ComponentFeatures.validator_available?/0`), as in Locus alone;
+# (`Prima.ReagentFeatures.validator_available?/0`), as in Locus alone;
 # :requires_node where `node` is not on PATH. CI's test job has all
 # three, so nothing is skipped there.
 rust? =
-  Locus.Builder.toolchain_available?(:rust) and Prima.ComponentFeatures.validator_available?()
+  Locus.Builder.toolchain_available?(:rust) and Prima.ReagentFeatures.validator_available?()
 
 excludes =
   Enum.concat(

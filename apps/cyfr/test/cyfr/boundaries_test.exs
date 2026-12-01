@@ -368,7 +368,7 @@ defmodule Cyfr.BoundariesTest do
 
       assert reached != [], "the scan of the storage doors found no names"
       assert {"Prima.Manifest", :prima} in reached
-      assert {"Prima.ComponentNamespace", :prima} in reached
+      assert {"Prima.EntryNamespace", :prima} in reached
 
       above =
         for {module, layer} <- reached, layer not in [:arca, :prima, :outside], do: module
@@ -1529,8 +1529,8 @@ defmodule Cyfr.BoundariesTest do
         {"apps/arca/lib/arca/planted.ex",
          CodeLines.aliases(~S'''
          defmodule Arca.Planted do
-           alias Cyfr.Bus.Components
-           def announce(actor), do: Components.new(actor, :changed)
+           alias Cyfr.Bus.Entries
+           def announce(actor), do: Entries.new(actor, :changed)
          end
          ''')}
       ]
@@ -1739,14 +1739,14 @@ defmodule Cyfr.BoundariesTest do
          CodeLines.aliases(~S'''
          defmodule Opus.Planted do
            def resolve(ctx, ref), do: Compendium.resolve(ctx, ref)
-           def inspect(ctx, ref), do: Compendium.Component.inspect_component(ctx, ref)
+           def inspect(ctx, ref), do: Compendium.Entry.inspect_entry(ctx, ref)
            def graph(ctx, component), do: Compendium.Activation.resolve(ctx, component)
          end
          ''')}
       ]
 
       assert Boundaries.surface_violations(row, planted) ==
-               ["Compendium.Activation", "Compendium.Component"]
+               ["Compendium.Activation", "Compendium.Entry"]
     end
 
     test "the assistant naming a component-domain internal is reported" do
@@ -2167,7 +2167,7 @@ defmodule Cyfr.BoundariesTest do
     test "every port row names its declaring module, its implementation and the boot" do
       assert Enum.map(Boundaries.ports(), & &1.behaviour) == [
                "Prima.Caps",
-               "Sanctum.Consent.Components",
+               "Sanctum.Consent.Entries",
                "Sanctum.Proxy",
                "Arca.Storage.UnitLocator"
              ]
@@ -2203,10 +2203,10 @@ defmodule Cyfr.BoundariesTest do
 
       assert installed == [
                {"Prima.Caps", Sanctum.Tenancy.Caps},
-               {"Sanctum.Consent.Components", Compendium.ConsentFacts},
+               {"Sanctum.Consent.Entries", Compendium.ConsentFacts},
                {"Sanctum.Proxy", Emissary.External.Proxy},
                {"Arca.Storage.UnitLocator",
-                %{"aqua" => Compendium.AquaPath, "entries" => Compendium.ComponentPath}}
+                %{"aqua" => Compendium.AquaPath, "entries" => Compendium.EntryPath}}
              ]
     end
   end

@@ -404,7 +404,7 @@ defmodule Compendium.OCI.ManifestTest do
 
     defp repository_kind(repository) do
       ref = %Reference{registry: "registry.example", repository: repository, tag: "0.1.0"}
-      {:ok, %Prima.ComponentRef{kind: kind}} = Reference.to_component_ref(ref)
+      {:ok, %Prima.EntryRef{kind: kind}} = Reference.to_entry_ref(ref)
       kind
     end
 
@@ -424,7 +424,7 @@ defmodule Compendium.OCI.ManifestTest do
       assert Manifest.artifact_type() == oci["artifact_type"]
       assert Manifest.config_media_type() == oci["config_media_type"]
 
-      assert Map.new(Prima.ComponentRef.kinds(), &{&1, Manifest.content_media_type(&1)}) ==
+      assert Map.new(Prima.EntryRef.kinds(), &{&1, Manifest.content_media_type(&1)}) ==
                oci["content_media_types"]
 
       assert Manifest.functions_media_type() == oci["functions_media_type"]
@@ -450,21 +450,21 @@ defmodule Compendium.OCI.ManifestTest do
       for %{"repository" => repository} = entry <- valid do
         ref = %Reference{registry: "registry.example", repository: repository, tag: "0.1.0"}
 
-        cref = %Prima.ComponentRef{
+        cref = %Prima.EntryRef{
           kind: entry["kind"],
           namespace: entry["namespace"],
           name: entry["name"],
           version: "0.1.0"
         }
 
-        assert Reference.to_component_ref(ref) == {:ok, cref}
-        assert Reference.from_component_ref(cref, "registry.example") == {:ok, ref}
+        assert Reference.to_entry_ref(ref) == {:ok, cref}
+        assert Reference.from_entry_ref(cref, "registry.example") == {:ok, ref}
       end
 
       for %{"why" => why, "repository" => repository} <- invalid do
         ref = %Reference{registry: "registry.example", repository: repository, tag: "0.1.0"}
 
-        assert {:error, sentence} = Reference.to_component_ref(ref), why
+        assert {:error, sentence} = Reference.to_entry_ref(ref), why
         assert sentence =~ "names no entry", why
       end
     end

@@ -90,7 +90,7 @@ defmodule Sanctum.Consent.PlanTest do
     now = DateTime.utc_now() |> DateTime.truncate(:microsecond)
 
     {:ok, _} =
-      Arca.ComponentStorage.put_component(Sanctum.Context.actor(ctx), %{
+      Arca.ReagentStorage.put_entry(Sanctum.Context.actor(ctx), %{
         id: "cmp_#{name}_#{System.unique_integer([:positive])}",
         name: name,
         version: version,
@@ -827,12 +827,12 @@ defmodule Sanctum.Consent.PlanTest do
   # reads named in `{__MODULE__, :unanswered}` answer a store that could
   # not answer: the closure's resolution the plan reads (`:resolve`), the
   # verified one the preview, the commit and the grant read
-  # (`:resolve_verified`), and one component's row (`{:get_component,
+  # (`:resolve_verified`), and one component's row (`{:get_entry,
   # name}`). A counted read can fail only one reread after earlier facts
   # succeeded; its atomics counter is shared with MCP's dispatched process.
   defmodule UnansweredClosure do
     @moduledoc false
-    @behaviour Sanctum.Consent.Components
+    @behaviour Sanctum.Consent.Entries
 
     # Filling is not what this stand-in is for: the component domain fills.
     @impl true
@@ -847,10 +847,10 @@ defmodule Sanctum.Consent.PlanTest do
       do: answer(:resolve_verified, fn -> real().resolve_verified(ctx, component) end)
 
     @impl true
-    def get_component(ctx, name, version, publisher, type),
+    def get_entry(ctx, name, version, publisher, type),
       do:
-        answer({:get_component, name}, fn ->
-          real().get_component(ctx, name, version, publisher, type)
+        answer({:get_entry, name}, fn ->
+          real().get_entry(ctx, name, version, publisher, type)
         end)
 
     @impl true
@@ -1376,7 +1376,7 @@ defmodule Sanctum.Consent.PlanTest do
       publish!(ctx, "plan-keyed", "1.0.0", keyed_manifest(Map.delete(keyed_need(), "attach")))
 
       # The release ships a newer version the athanor has not pulled.
-      Arca.Test.UnitFixtures.seed_component!("r", "local", "plan-keyed", "1.1.0", wasm: @wasm)
+      Arca.Test.UnitFixtures.seed_entry!("r", "local", "plan-keyed", "1.1.0", wasm: @wasm)
 
       own!(ctx, "openai.com")
       shared!(shares)
@@ -2199,7 +2199,7 @@ defmodule Sanctum.Consent.PlanTest do
   # The component facts with `reads` unanswered (`UnansweredClosure`) until
   # the installed facts it returns are put back, or the test ends.
   defp unanswered!(reads, opts \\ []) do
-    real = Sanctum.Consent.Components.impl!()
+    real = Sanctum.Consent.Entries.impl!()
     :persistent_term.put({UnansweredClosure, :real}, real)
     :persistent_term.put({UnansweredClosure, :unanswered}, reads)
 
@@ -2209,10 +2209,10 @@ defmodule Sanctum.Consent.PlanTest do
     )
 
     :persistent_term.put({UnansweredClosure, :counted_read}, Keyword.get(opts, :counted_read))
-    Sanctum.Consent.Components.install!(UnansweredClosure)
+    Sanctum.Consent.Entries.install!(UnansweredClosure)
 
     on_exit(fn ->
-      Sanctum.Consent.Components.install!(real)
+      Sanctum.Consent.Entries.install!(real)
       :persistent_term.erase({UnansweredClosure, :real})
       :persistent_term.erase({UnansweredClosure, :unanswered})
       :persistent_term.erase({UnansweredClosure, :reason})
@@ -2319,7 +2319,7 @@ defmodule Sanctum.Consent.PlanTest do
     end
 
     # The components every verb of the walk reads first
-    # (`Plan.fetch_component/2`): an outage there is the components
+    # (`Plan.fetch_entry/2`): an outage there is the components
     # unavailable at the preview, the commit and the grant too, never a
     # component that is not there, and nothing is written.
     @tag :capture_log
@@ -2409,7 +2409,7 @@ defmodule Sanctum.Consent.PlanTest do
       real = unanswered!([:resolve])
       answer = Plan.plan(ctx, %{ref: app})
       {response, decision} = profile_over_mcp(ctx, %{"action" => "plan", "ref" => app})
-      Sanctum.Consent.Components.install!(real)
+      Sanctum.Consent.Entries.install!(real)
 
       assert answer == {:error, {:unavailable, "The Compendium"}}
       assert failed_text(response) == "The Compendium is unavailable — retry shortly"
@@ -2459,7 +2459,7 @@ defmodule Sanctum.Consent.PlanTest do
       {:error, sheet} =
         PrismWeb.Ops.call_tool(ctx, "profile/preview", %{"decisions" => %{"ref" => app}})
 
-      Sanctum.Consent.Components.install!(real)
+      Sanctum.Consent.Entries.install!(real)
 
       for {verb, {response, decision}} <- answers do
         assert failed_text(response) == "The Compendium is unavailable — retry shortly", "#{verb}"
@@ -2495,7 +2495,7 @@ defmodule Sanctum.Consent.PlanTest do
 
         {reads, counted_read} =
           case shape_read do
-            :source -> {[], {{:get_component, "plan-shape-outage"}, 2, counter}}
+            :source -> {[], {{:get_entry, "plan-shape-outage"}, 2, counter}}
             :closure -> {[:resolve], nil}
           end
 
@@ -2527,7 +2527,7 @@ defmodule Sanctum.Consent.PlanTest do
         assert {:error, {:unavailable, "The Compendium"}} =
                  PrismWeb.Ops.call_tool(ctx, "profile/preview", %{"decisions" => %{"ref" => app}})
 
-        Sanctum.Consent.Components.install!(real)
+        Sanctum.Consent.Entries.install!(real)
         assert Sanctum.Consent.head_consent(ctx, profile_id) == {:ok, head}
       end
     end
@@ -2548,7 +2548,7 @@ defmodule Sanctum.Consent.PlanTest do
       })
 
       commit_args = staged_commit!(ctx, app)
-      real = unanswered!([{:get_component, "plan-row-dep"}])
+      real = unanswered!([{:get_entry, "plan-row-dep"}])
 
       answers = [
         plan: profile_over_mcp(ctx, %{"action" => "plan", "ref" => app}),
@@ -2556,7 +2556,7 @@ defmodule Sanctum.Consent.PlanTest do
         commit: profile_over_mcp(ctx, commit_args)
       ]
 
-      Sanctum.Consent.Components.install!(real)
+      Sanctum.Consent.Entries.install!(real)
 
       for {verb, {response, decision}} <- answers do
         assert failed_text(response) == "The Compendium is unavailable — retry shortly", "#{verb}"

@@ -284,7 +284,7 @@ defmodule Cyfr.SeedOfferTest do
     setup do
       dir = Path.join(System.tmp_dir!(), "cyfr_seed_offer_#{System.unique_integer([:positive])}")
       seed = Path.join(dir, "seed")
-      File.mkdir_p!(Path.join(seed, Compendium.ComponentPath.root()))
+      File.mkdir_p!(Path.join(seed, Compendium.EntryPath.root()))
       prev_base = Application.get_env(:arca, :base_path)
       prev_seed = Application.get_env(:arca, :seed_path)
 

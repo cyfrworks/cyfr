@@ -192,7 +192,7 @@ defmodule Cyfr.Test.ScriptedWorker do
 
   @doc """
   The `config :cyfr, :locus_runtime_workers` list that routes the scripted `refs` (any
-  form `Prima.ComponentRef.to_name_ref/1` reads) to this worker service and
+  form `Prima.EntryRef.to_name_ref/1` reads) to this worker service and
   every other reference to the worker services in `configured` (the list
   being replaced, with any earlier entry of this worker service dropped).
   """
@@ -208,7 +208,7 @@ defmodule Cyfr.Test.ScriptedWorker do
     refs
     |> List.wrap()
     |> Enum.map(fn ref ->
-      {:ok, name} = Prima.ComponentRef.to_name_ref(ref)
+      {:ok, name} = Prima.EntryRef.to_name_ref(ref)
       name
     end)
   end
@@ -611,7 +611,7 @@ defmodule Cyfr.Test.ScriptedWorker do
     do: Enum.any?(state.runners, fn {_pid, runner} -> runner.execution_id == execution_id end)
 
   defp scripted?(state, reference) do
-    case Prima.ComponentRef.to_name_ref(reference) do
+    case Prima.EntryRef.to_name_ref(reference) do
       {:ok, name} -> name in state.refs
       {:error, _} -> false
     end

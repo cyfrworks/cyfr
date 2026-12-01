@@ -64,7 +64,7 @@ defmodule Compendium.Builds do
 
   alias Arca.BuildRecords
   alias Compendium.Builds.Client
-  alias Compendium.ComponentPath
+  alias Compendium.EntryPath
   alias Prima.BuilderProtocol
   alias Sanctum.Context
 
@@ -439,14 +439,14 @@ defmodule Compendium.Builds do
   # Sources
   # ---------------------------------------------------------------------------
 
-  # `Prima.ComponentRef.parse/1` and the entry kinds gate the kind (a grant
+  # `Prima.EntryRef.parse/1` and the entry kinds gate the kind (a grant
   # source's `agent:` is no entry to build) and the namespace policy the
   # namespace. Sources, version resolution and the published artifact all
   # use the local publisher, so a reference of another namespace is refused
   # rather than renamespaced.
   defp parse_reference(reference) do
-    with {:ok, ref} <- Prima.ComponentRef.parse(reference),
-         :ok <- Prima.ComponentRef.validate_kind(ref.kind) do
+    with {:ok, ref} <- Prima.EntryRef.parse(reference),
+         :ok <- Prima.EntryRef.validate_kind(ref.kind) do
       case Compendium.NamespacePolicy.require_local_build(ref.namespace) do
         :ok -> {:ok, ref.kind, ref.name, ref.version}
         {:error, _} = refusal -> refusal
@@ -461,7 +461,7 @@ defmodule Compendium.Builds do
   defp resolve_version(ctx, reference, nil) do
     case Compendium.Resolver.resolve(ctx, reference) do
       {:ok, resolved_ref, _metadata} ->
-        {:ok, parsed} = Prima.ComponentRef.parse(resolved_ref)
+        {:ok, parsed} = Prima.EntryRef.parse(resolved_ref)
         {:ok, parsed.version}
 
       {:error, reason} ->
@@ -471,7 +471,7 @@ defmodule Compendium.Builds do
 
   # Builds are of the local namespace alone — the tree the scanner indexes
   # and directory registration accepts.
-  defp publisher, do: ComponentPath.default_publisher()
+  defp publisher, do: EntryPath.default_publisher()
 
   @doc """
   The file whose presence makes the tincture at `base`, a version's
@@ -484,7 +484,7 @@ defmodule Compendium.Builds do
   def package_manifest(base) when is_list(base), do: base ++ ["package.json"]
 
   defp read_sources(ctx, "t", name, version) do
-    base = ComponentPath.version_dir("t", publisher(), name, version)
+    base = EntryPath.version_dir("t", publisher(), name, version)
     package = package_manifest(base)
 
     case Arca.get(Sanctum.Context.actor(ctx), package) do
@@ -505,7 +505,7 @@ defmodule Compendium.Builds do
   end
 
   defp read_sources(ctx, "r", name, version) do
-    base = ComponentPath.version_dir("r", publisher(), name, version) ++ ["src"]
+    base = EntryPath.version_dir("r", publisher(), name, version) ++ ["src"]
     lib_rs = base ++ ["src", "lib.rs"]
 
     case Arca.get(Sanctum.Context.actor(ctx), lib_rs) do
@@ -659,10 +659,10 @@ defmodule Compendium.Builds do
   # Registration, after this, compares the two. The tenant's storage cap
   # applies to the artifact as to any write.
   defp publish(ctx, unit, %{wasm_bytes: wasm_bytes, wit_files: wit_files} = built) do
-    wasm_path = ComponentPath.wasm_path(publisher(), unit.name, unit.version)
+    wasm_path = EntryPath.wasm_path(publisher(), unit.name, unit.version)
 
     published(
-      with :ok <- store_output(ctx, unit, [ComponentPath.wit_name()], wit_files),
+      with :ok <- store_output(ctx, unit, [EntryPath.wit_name()], wit_files),
            :ok <- Arca.put(Sanctum.Context.actor(ctx), wasm_path, wasm_bytes),
            do: keep_lockfile(ctx, unit, built)
     )
@@ -682,7 +682,7 @@ defmodule Compendium.Builds do
     if Map.get(unit.sources, "Cargo.lock") == lockfile do
       :ok
     else
-      path = ComponentPath.version_dir(unit.kind, publisher(), unit.name, unit.version)
+      path = EntryPath.version_dir(unit.kind, publisher(), unit.name, unit.version)
       Arca.put(Sanctum.Context.actor(ctx), path ++ ["src", "Cargo.lock"], lockfile)
     end
   end
@@ -702,7 +702,7 @@ defmodule Compendium.Builds do
   # and then the new one; on an object store, which has no rename, some
   # files of each until the move finishes.
   defp store_output(%Context{} = ctx, unit, subtree, output_files) do
-    dir = ComponentPath.version_dir(unit.kind, publisher(), unit.name, unit.version)
+    dir = EntryPath.version_dir(unit.kind, publisher(), unit.name, unit.version)
     files = Enum.map(output_files, fn {rel, content} -> {Path.split(rel), content} end)
     total_bytes = Enum.reduce(files, 0, fn {_segs, content}, acc -> acc + byte_size(content) end)
 

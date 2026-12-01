@@ -2617,7 +2617,7 @@ defmodule PrismWeb.ThreadPaneLiveTest do
 
       named = fn name, to ->
         Arca.Repo.update_all(
-          from(c in Arca.Schemas.Component,
+          from(c in Arca.Schemas.Entry,
             where: c.athanor_id == ^athanor_id and c.kind == "r" and c.name == ^name
           ),
           set: [name: to]

@@ -19,7 +19,7 @@ defmodule Cyfr.BusPayloadTest do
     Attention,
     Build,
     CallerInvalidated,
-    Components,
+    Entries,
     CrewActivity,
     Execution,
     ExecutionEvent,
@@ -64,7 +64,7 @@ defmodule Cyfr.BusPayloadTest do
     [
       Execution.new(@actor, :failed, execution_id: "e", error: "boom", function: "api#run"),
       Request.new(@actor, :logged, request_id: "r", method: "tools/call", status: :success),
-      Components.new(@actor, :installed, ref: "r:local.c", name: "c", version: "1.0.0"),
+      Entries.new(@actor, :installed, ref: "r:local.c", name: "c", version: "1.0.0"),
       Build.new(@actor, :stopped, build_id: "b", status: :error, error: :timeout),
       ScheduleRun.new(@actor, :failed,
         schedule_id: "s",

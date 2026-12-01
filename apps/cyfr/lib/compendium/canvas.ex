@@ -51,7 +51,7 @@ defmodule Compendium.Canvas do
   require Logger
 
   alias Arca.CanvasVersions
-  alias Compendium.ComponentPath
+  alias Compendium.EntryPath
   alias Sanctum.Context
 
   @kind "t"
@@ -370,7 +370,7 @@ defmodule Compendium.Canvas do
   # ---------------------------------------------------------------------------
 
   defp name(name) when is_binary(name) do
-    case Prima.ComponentRef.validate_name(name) do
+    case Prima.EntryRef.validate_name(name) do
       :ok -> {:ok, name}
       {:error, reason} -> {:error, {:invalid_argument, "a canvas's name: #{reason}"}}
     end
@@ -424,7 +424,7 @@ defmodule Compendium.Canvas do
       Prima.PathSafety.validate_segments(segments) != :ok ->
         invalid("files: #{inspect(path, printable_limit: 120)} is not a safe relative path")
 
-      List.last(segments) == ComponentPath.manifest_name() ->
+      List.last(segments) == EntryPath.manifest_name() ->
         invalid("files: #{path} is the manifest, which the write makes itself")
 
       Map.has_key?(template_files, path) ->
@@ -539,7 +539,7 @@ defmodule Compendium.Canvas do
   # files, and for React the template's files and the build.
   defp publishable(manifest, version_files) do
     pairs = [
-      {[ComponentPath.manifest_name()], Jason.encode!(manifest)}
+      {[EntryPath.manifest_name()], Jason.encode!(manifest)}
       | Enum.map(version_files, fn {path, bytes} -> {String.split(path, "/"), bytes} end)
     ]
 
@@ -588,9 +588,9 @@ defmodule Compendium.Canvas do
   defp installed(ctx, name) do
     with :ok <- Compendium.ProjectionReconciler.await(ctx, "entries"),
          {:ok, rows} <-
-           Arca.ComponentStorage.list_components(Context.actor(ctx),
+           Arca.ReagentStorage.list_entries(Context.actor(ctx),
              name: name,
-             publisher: ComponentPath.default_publisher(),
+             publisher: EntryPath.default_publisher(),
              kind: @kind,
              limit: :none
            ) do
@@ -681,7 +681,7 @@ defmodule Compendium.Canvas do
   # The installed canvas version's release digest: what its validation
   # credential was minted for.
   defp release_digest(ctx, name, version) do
-    case Compendium.Component.inspect_component(ctx, reference(name, version)) do
+    case Compendium.Entry.inspect_entry(ctx, reference(name, version)) do
       {:ok, %{"release_digest" => "sha256:" <> _ = digest} = component} ->
         if canvas_manifest?(component["manifest"]),
           do: {:ok, digest},
@@ -856,11 +856,11 @@ defmodule Compendium.Canvas do
   # one that exists: its files and its manifest, and nothing else.
   defp commit(ctx, name, version, manifest, version_files) do
     manifest_bytes = Jason.encode!(manifest)
-    unit = ComponentPath.version_dir(@kind, ComponentPath.default_publisher(), name, version)
+    unit = EntryPath.version_dir(@kind, EntryPath.default_publisher(), name, version)
 
     files =
       Enum.map(version_files, fn {path, bytes} -> {String.split(path, "/"), bytes} end) ++
-        [{[ComponentPath.manifest_name()], manifest_bytes}]
+        [{[EntryPath.manifest_name()], manifest_bytes}]
 
     bytes = Enum.reduce(files, 0, fn {_path, content}, sum -> sum + byte_size(content) end)
 
@@ -884,7 +884,7 @@ defmodule Compendium.Canvas do
   end
 
   defp register(ctx, name, version) do
-    unit = ComponentPath.version_dir(@kind, ComponentPath.default_publisher(), name, version)
+    unit = EntryPath.version_dir(@kind, EntryPath.default_publisher(), name, version)
 
     case Compendium.Registry.register_from_arca(ctx, unit) do
       {:ok, _component} ->
@@ -906,10 +906,10 @@ defmodule Compendium.Canvas do
   # ---------------------------------------------------------------------------
 
   defp reference(name),
-    do: Prima.ComponentRef.build(@kind, ComponentPath.default_publisher(), name)
+    do: Prima.EntryRef.build(@kind, EntryPath.default_publisher(), name)
 
   defp reference(name, version),
-    do: Prima.ComponentRef.build(@kind, ComponentPath.default_publisher(), name, version)
+    do: Prima.EntryRef.build(@kind, EntryPath.default_publisher(), name, version)
 
   defp invalid(sentence), do: {:error, {:invalid_argument, sentence}}
 

@@ -4,7 +4,7 @@
 defmodule Compendium.Providers.Shared do
   @moduledoc """
   Helpers shared across the Compendium MCP tool modules
-  (`Compendium.Provider` facade, `Compendium.Providers.Component`,
+  (`Compendium.Provider` facade, `Compendium.Providers.Entry`,
   `Compendium.Providers.Aqua`, `Compendium.Providers.Registry`).
   """
 
@@ -84,13 +84,13 @@ defmodule Compendium.Providers.Shared do
   def namespace_bearer(_, _), do: {:error, "authentication required"}
 
   # deprecate/yank require a fully-qualified ref (all four fields).
-  # Prima.ComponentRef.parse/1 can succeed with version=nil for
+  # Prima.EntryRef.parse/1 can succeed with version=nil for
   # `r:alice.foo` (latest); these actions must target a specific version.
-  def ensure_fully_qualified(%Prima.ComponentRef{version: nil}),
+  def ensure_fully_qualified(%Prima.EntryRef{version: nil}),
     do: {:error, "deprecate/yank require a pinned version, e.g. r:alice.foo:1.0.0"}
 
-  def ensure_fully_qualified(%Prima.ComponentRef{version: ""}),
+  def ensure_fully_qualified(%Prima.EntryRef{version: ""}),
     do: {:error, "deprecate/yank require a pinned version, e.g. r:alice.foo:1.0.0"}
 
-  def ensure_fully_qualified(%Prima.ComponentRef{}), do: :ok
+  def ensure_fully_qualified(%Prima.EntryRef{}), do: :ok
 end

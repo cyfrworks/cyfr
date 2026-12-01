@@ -19,7 +19,7 @@ defmodule Opus.Host.AttachedFetch do
   attempt, never the request or the runner's copy, in this order:
 
     1. the connection is granted: the running node's manifest, read
-       through `Opus.Admission.inspect_component/2` at the attempt's
+       through `Opus.Admission.inspect_entry/2` at the attempt's
        pinned reference and held to the node's trusted digest (at a root
        the digest its activation graph pins, at a child its reagent's
        release digest), declares the connection as an `api_key`, `oauth`
@@ -354,7 +354,7 @@ defmodule Opus.Host.AttachedFetch do
     case Attempt.call(
            caller.execution_id,
            step(caller, "rate"),
-           {:take_rate, "http:" <> chain.component_ref}
+           {:take_rate, "http:" <> chain.entry_ref}
          ) do
       :ok ->
         :ok
@@ -426,7 +426,7 @@ defmodule Opus.Host.AttachedFetch do
         execution_id: caller.execution_id,
         attempt: caller.attempt,
         fence: caller.fence,
-        entry_ref: chain.component_ref,
+        entry_ref: chain.entry_ref,
         consent_id: chain.authority.consent_id,
         runner: caller.runner,
         service: caller.service,
@@ -469,7 +469,7 @@ defmodule Opus.Host.AttachedFetch do
   defp record(chain, event, message) do
     Sanctum.Policy.Enforcement.record(%{
       ctx: chain.ctx,
-      entry_ref: chain.component_ref,
+      entry_ref: chain.entry_ref,
       event_type: event,
       decision: :denied,
       decision_reason: "attached: " <> message

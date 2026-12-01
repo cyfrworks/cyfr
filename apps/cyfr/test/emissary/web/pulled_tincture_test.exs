@@ -68,7 +68,7 @@ defmodule Emissary.Web.PulledTinctureTest do
   # What the asset route serves for a file of an installed version, or
   # nil when the publish installed nothing.
   defp served({:ok, _component}, rctx, ctx, name, file) do
-    {:ok, row} = Compendium.inspect_component(ctx, "t:acme.#{name}:1.0.0")
+    {:ok, row} = Compendium.inspect_entry(ctx, "t:acme.#{name}:1.0.0")
 
     {:ok, %{credential: credential}} =
       Sanctum.TinctureAuth.mint_asset_credential(rctx, row["release_digest"])

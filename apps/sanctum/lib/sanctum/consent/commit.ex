@@ -113,7 +113,7 @@ defmodule Sanctum.Consent.Commit do
   change its new row shows, never a removal.
   """
 
-  require Sanctum.Consent.Components
+  require Sanctum.Consent.Entries
 
   alias Sanctum.Consent.Authz
   alias Sanctum.Consent.BlobBuilder
@@ -125,7 +125,7 @@ defmodule Sanctum.Consent.Commit do
   alias Sanctum.Consent.ShapeDigest
   alias Sanctum.Context
   alias Prima.Authority.RootSelect
-  alias Sanctum.Consent.Components
+  alias Sanctum.Consent.Entries
   alias Prima.JCS
   alias Sanctum.VaultReader
 
@@ -574,14 +574,14 @@ defmodule Sanctum.Consent.Commit do
   # An outage is the Compendium unavailable, as the closure's reads are;
   # every other answer but an app refuses.
   defp check_public_kind(ctx, component) do
-    case Components.tincture_kind(ctx, component) do
+    case Entries.tincture_kind(ctx, component) do
       {:ok, :desktop} ->
         {:error, {:invalid_argument, @canvas_not_public}}
 
       {:ok, :app} ->
         :ok
 
-      {:error, outage} when Components.is_outage(outage) ->
+      {:error, outage} when Entries.is_outage(outage) ->
         {:error, {:unavailable, "The Compendium"}}
 
       {:error, _refused} ->
@@ -598,7 +598,7 @@ defmodule Sanctum.Consent.Commit do
     with :ok <- RootSelect.check_label(label),
          {:ok, subset} <- decided_subset(decisions),
          {:ok, source_ref, version} <- Plan.planned_source(Map.get(decisions, :ref, "")),
-         {:ok, component} <- Plan.fetch_component(ctx, source_ref, version),
+         {:ok, component} <- Plan.fetch_entry(ctx, source_ref, version),
          :ok <- check_publishable(ctx, kind, component, source_ref),
          {:ok, activation} <- resolve_activation(ctx, component),
          {:ok, closure_rows} <- resolve_closure_rows(ctx, component, activation),
@@ -1597,7 +1597,7 @@ defmodule Sanctum.Consent.Commit do
   defp default_invoke_mode(_), do: :open_inert
 
   defp resolve_activation(ctx, component) do
-    case Components.resolve_verified(ctx, component) do
+    case Entries.resolve_verified(ctx, component) do
       {:ok, activation} -> {:ok, activation}
       {:error, reason} -> {:error, closure_refusal(reason)}
     end
@@ -1606,7 +1606,7 @@ defmodule Sanctum.Consent.Commit do
   # What keeps the closure from resolving, as the plan reads it: a store
   # that could not answer while the closure is resolved or walked is the
   # Compendium unavailable, never a closure that does not resolve.
-  defp closure_refusal(outage) when Components.is_outage(outage),
+  defp closure_refusal(outage) when Entries.is_outage(outage),
     do: {:unavailable, "The Compendium"}
 
   defp closure_refusal(reason), do: {:activation_unresolvable, reason}

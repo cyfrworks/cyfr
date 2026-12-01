@@ -369,8 +369,8 @@ defmodule Sanctum.Consent.ShapeDiffTest do
       # The library's stored manifest damaged, the source's intact: the
       # diff refuses as that damage rather than comparing the source alone.
       actor = Sanctum.Context.actor(ctx)
-      {:ok, [lib]} = Arca.ComponentStorage.list_components(actor, name: "diffed-lib")
-      {:ok, _} = Arca.ComponentStorage.put_component(actor, Map.put(lib, :manifest, "not json"))
+      {:ok, [lib]} = Arca.ReagentStorage.list_entries(actor, name: "diffed-lib")
+      {:ok, _} = Arca.ReagentStorage.put_entry(actor, Map.put(lib, :manifest, "not json"))
 
       assert {:error, {:corrupt, {:manifest, @lib}}} =
                ShapeDiff.compute(ctx, @user, head.resolved_policy)
@@ -386,8 +386,8 @@ defmodule Sanctum.Consent.ShapeDiffTest do
     ctx: ctx
   } do
     actor = Sanctum.Context.actor(ctx)
-    {:ok, [row]} = Arca.ComponentStorage.list_components(actor, name: "diffed")
-    {:ok, _} = Arca.ComponentStorage.put_component(actor, Map.put(row, :manifest, "not json"))
+    {:ok, [row]} = Arca.ReagentStorage.list_entries(actor, name: "diffed")
+    {:ok, _} = Arca.ReagentStorage.put_entry(actor, Map.put(row, :manifest, "not json"))
 
     granted = blob(%{"egress" => %{"domains" => ["a.example"]}})
 

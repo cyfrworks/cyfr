@@ -848,7 +848,7 @@ fn args ->
     ["tincture", user_id, dir, name, visibility] when visibility in ["public", "private"] ->
       ctx = person_ctx.(user_id)
       actor = Sanctum.Context.actor(ctx)
-      unit = Prima.ComponentPath.version_dir("t", "local", name, "1.0.0")
+      unit = Prima.EntryPath.version_dir("t", "local", name, "1.0.0")
       :ok = fill_settled.(ctx)
 
       # One commit of the whole unit, its row and its revision, as a
@@ -863,7 +863,7 @@ fn args ->
 
       {:ok, entry} = Compendium.Registry.register_from_arca(ctx, unit, force: true)
 
-      ref = Prima.ComponentRef.build("t", "local", name)
+      ref = Prima.EntryRef.build("t", "local", name)
       {:ok, profiles} = Arca.ConsentStorage.profiles(actor, ref)
       public? = Enum.any?(profiles, &(&1.kind == :public and &1.status == :active))
 

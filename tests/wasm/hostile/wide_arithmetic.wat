@@ -4,7 +4,7 @@
 ;; A reagent that adds two 128-bit integers with wide arithmetic's
 ;; `i64.add128`, (2^64 - 1) + 1 = 2^64, and answers {"carried":true} when
 ;; the sum's high half is 1 and its low half 0, and traps otherwise. Wide
-;; arithmetic is admitted (`Prima.ComponentFeatures`), so this guest runs.
+;; arithmetic is admitted (`Prima.ReagentFeatures`), so this guest runs.
 ;; A component text, built by `build.sh` (README.md).
 (component
   (core module $m

@@ -14,7 +14,7 @@ defmodule Sanctum.Consent.CommitTest do
 
   alias Prima.ConsentPreview
   alias Sanctum.Consent.Commit
-  alias Sanctum.Consent.Components
+  alias Sanctum.Consent.Entries
   alias Sanctum.Consent.Plan
   alias Sanctum.Providers.Profile
 
@@ -23,7 +23,7 @@ defmodule Sanctum.Consent.CommitTest do
   # The component domain's facts, but for a placement it cannot read.
   defmodule PlacementUnavailable do
     @moduledoc false
-    @behaviour Sanctum.Consent.Components
+    @behaviour Sanctum.Consent.Entries
 
     # Filling is not what this stand-in is for: the component domain fills.
     @impl true
@@ -36,7 +36,7 @@ defmodule Sanctum.Consent.CommitTest do
     defdelegate resolve_verified(ctx, row), to: Compendium.ConsentFacts
 
     @impl true
-    defdelegate get_component(ctx, name, version, publisher, type), to: Compendium.ConsentFacts
+    defdelegate get_entry(ctx, name, version, publisher, type), to: Compendium.ConsentFacts
 
     @impl true
     defdelegate agent_rows(ctx), to: Compendium.ConsentFacts
@@ -142,7 +142,7 @@ defmodule Sanctum.Consent.CommitTest do
     now = DateTime.utc_now() |> DateTime.truncate(:microsecond)
 
     {:ok, _} =
-      Arca.ComponentStorage.put_component(Sanctum.Context.actor(ctx), %{
+      Arca.ReagentStorage.put_entry(Sanctum.Context.actor(ctx), %{
         id: "cmp_#{name}_#{System.unique_integer([:positive])}",
         name: name,
         version: "1.0.0",
@@ -1207,18 +1207,18 @@ defmodule Sanctum.Consent.CommitTest do
     test "a tincture's public staging refuses while its placement cannot be asked", %{ctx: ctx} do
       plain = tincture!(ctx, "commit-unasked", %{"frame" => %{"capabilities" => []}})
       {:ok, %{profile_id: owner}} = walk!(ctx, plain)
-      real = Components.impl!()
+      real = Entries.impl!()
 
       # An implementation that cannot read the placement is installed: a
       # public staging refuses as for any other component fact it cannot
       # read, never as a placement answered.
-      Components.install!(PlacementUnavailable)
+      Entries.install!(PlacementUnavailable)
 
       try do
         assert {:error, {:unavailable, "The Compendium"}} =
                  Commit.stage_publish(ctx, %{profile_id: owner})
       after
-        Components.install!(real)
+        Entries.install!(real)
       end
 
       # With the placement answered again, the same staging goes through.
@@ -1237,8 +1237,8 @@ defmodule Sanctum.Consent.CommitTest do
         ref = tincture!(ctx, name, %{"frame" => %{"capabilities" => []}})
         {:ok, %{profile_id: owner}} = walk!(ctx, ref)
         actor = Sanctum.Context.actor(ctx)
-        {:ok, [row]} = Arca.ComponentStorage.list_components(actor, name: name)
-        {:ok, _} = Arca.ComponentStorage.put_component(actor, Map.put(row, :manifest, stored))
+        {:ok, [row]} = Arca.ReagentStorage.list_entries(actor, name: name)
+        {:ok, _} = Arca.ReagentStorage.put_entry(actor, Map.put(row, :manifest, stored))
 
         assert {name, {:error, {:corrupt, {:manifest, _}}}} =
                  {name, Commit.stage_publish(ctx, %{profile_id: owner})}
@@ -2273,7 +2273,7 @@ defmodule Sanctum.Consent.CommitTest do
       # A run loads the grant: its row and its blob name one share, and the
       # root's key is the share's.
       {:ok, [profile]} = Sanctum.Consent.profiles(alice.ctx, ref)
-      {:ok, component, _ref} = Compendium.Component.resolve_component(alice.ctx, ref)
+      {:ok, component, _ref} = Compendium.Entry.resolve_entry(alice.ctx, ref)
       {:ok, shape} = Sanctum.Consent.ShapeDerivation.live_digest(alice.ctx, ref)
 
       assert {:ok, authority, _stamp} =

@@ -22,16 +22,16 @@ defmodule Sanctum.TinctureAccess do
   never public, and alike for a private, an absent and a public tincture
   when it is the public check that cannot answer.
 
-  Tincture lookups go through `Sanctum.Consent.Components` (the port the
+  Tincture lookups go through `Sanctum.Consent.Entries` (the port the
   authoritative entry store answers), not `Prism.TinctureRegistry` (a
   shell-only UI cache).
   """
 
   require Logger
-  require Sanctum.Consent.Components
+  require Sanctum.Consent.Entries
 
-  alias Prima.ComponentRef
-  alias Sanctum.Consent.Components
+  alias Prima.EntryRef
+  alias Sanctum.Consent.Entries
   alias Sanctum.Context
 
   @doc """
@@ -123,7 +123,7 @@ defmodule Sanctum.TinctureAccess do
   # list the profiles has not said the tincture is private: it is
   # unavailable, and nothing is served.
   defp tincture_public(ctx, publisher, tincture_name) do
-    ref = Prima.ComponentRef.build("t", publisher, tincture_name)
+    ref = Prima.EntryRef.build("t", publisher, tincture_name)
 
     case Arca.ConsentStorage.profiles(Context.actor(ctx), ref) do
       {:ok, profiles} ->
@@ -139,21 +139,21 @@ defmodule Sanctum.TinctureAccess do
   # ---------------------------------------------------------------------------
 
   defp validate_refs(publisher, name),
-    do: ComponentRef.validate_ref_parts(publisher, name)
+    do: EntryRef.validate_ref_parts(publisher, name)
 
   # Look up the latest tincture version through the port and enrich
   # with the Arca segments needed by controllers for asset serving. Every
   # answer but absence is a store that did not say whether the tincture
   # exists: unavailable, never not found.
   defp lookup_tincture(ctx, publisher, tincture_name) do
-    case Components.get_latest(ctx, tincture_name, publisher, "t") do
+    case Entries.get_latest(ctx, tincture_name, publisher, "t") do
       {:ok, component} ->
         enrich_with_segments(component)
 
       {:error, :not_found} ->
         {:error, :not_found}
 
-      {:error, reason} when Components.is_outage(reason) ->
+      {:error, reason} when Entries.is_outage(reason) ->
         {:error, :unavailable}
 
       {:error, reason} ->
@@ -178,7 +178,7 @@ defmodule Sanctum.TinctureAccess do
   defp enrich_with_segments(component) do
     with {:ok, manifest} <- decoded_manifest(Map.get(component, :manifest)) do
       segments =
-        Prima.ComponentPath.version_dir(
+        Prima.EntryPath.version_dir(
           component.kind,
           component.publisher,
           component.name,
@@ -194,7 +194,7 @@ defmodule Sanctum.TinctureAccess do
 
   # The port hands a row's manifest decoded, or as the bytes storage holds
   # when they do not decode to a JSON object
-  # (`Compendium.ConsentFacts.get_component/5`). Those bytes, or no
+  # (`Compendium.ConsentFacts.get_entry/5`). Those bytes, or no
   # manifest at all, are a declaration refused: the version holds no pages
   # and is not public, so it is not found here, publicly or privately.
   defp decoded_manifest(manifest) when is_map(manifest), do: {:ok, manifest}

@@ -48,8 +48,8 @@ defmodule Compendium.RegistryTest do
   # of its name, laid in the tree and registered: two entries of one name
   # and version. Answers the two rows.
   defp lay_weather!(ctx) do
-    reagent = Compendium.ComponentPath.version_dir("r", "local", "weather", "1.0.0")
-    tincture = Compendium.ComponentPath.version_dir("t", "local", "weather", "1.0.0")
+    reagent = Compendium.EntryPath.version_dir("r", "local", "weather", "1.0.0")
+    tincture = Compendium.EntryPath.version_dir("t", "local", "weather", "1.0.0")
 
     Arca.Test.UnitFixtures.lay_unit!(
       ctx,
@@ -112,7 +112,7 @@ defmodule Compendium.RegistryTest do
       assert component.kind == "r"
 
       assert component.id ==
-               Compendium.ComponentId.compute("r", "local", "test-tool", "1.0.0", ctx.athanor_id)
+               Compendium.EntryId.compute("r", "local", "test-tool", "1.0.0", ctx.athanor_id)
 
       assert String.starts_with?(component.digest, "sha256:")
       assert component.inserted_at != nil
@@ -450,7 +450,7 @@ defmodule Compendium.RegistryTest do
     end
   end
 
-  describe "the latest of a name's rows (Prima.ComponentRow.latest_of/1)" do
+  describe "the latest of a name's rows (Prima.EntryRow.latest_of/1)" do
     defp row(version, inserted_at), do: %{version: version, inserted_at: inserted_at}
 
     test "picks highest semver regardless of insertion order" do
@@ -459,7 +459,7 @@ defmodule Compendium.RegistryTest do
 
       # "1.2.0" inserted after "1.10.0" — semver must still win the pick.
       assert %{version: "1.10.0"} =
-               Prima.ComponentRow.latest_of([row("1.10.0", older), row("1.2.0", newer)])
+               Prima.EntryRow.latest_of([row("1.10.0", older), row("1.2.0", newer)])
     end
 
     test "breaks a version tie on inserted_at, and answers nil for no rows" do
@@ -467,9 +467,9 @@ defmodule Compendium.RegistryTest do
       newer = DateTime.utc_now()
 
       assert %{inserted_at: ^newer} =
-               Prima.ComponentRow.latest_of([row("1.0.0", older), row("1.0.0", newer)])
+               Prima.EntryRow.latest_of([row("1.0.0", older), row("1.0.0", newer)])
 
-      assert Prima.ComponentRow.latest_of([]) == nil
+      assert Prima.EntryRow.latest_of([]) == nil
     end
   end
 
@@ -523,12 +523,12 @@ defmodule Compendium.RegistryTest do
 
       refute Arca.exists?(
                Sanctum.Context.actor(ctx),
-               Compendium.ComponentPath.wasm_path("local", "weather", "1.0.0")
+               Compendium.EntryPath.wasm_path("local", "weather", "1.0.0")
              )
 
       assert Arca.exists?(
                Sanctum.Context.actor(ctx),
-               Compendium.ComponentPath.manifest_path("t", "local", "weather", "1.0.0")
+               Compendium.EntryPath.manifest_path("t", "local", "weather", "1.0.0")
              )
     end
   end
@@ -792,11 +792,11 @@ defmodule Compendium.RegistryTest do
       assert {:ok, :unchanged} =
                Registry.register_from_arca(
                  ctx,
-                 Compendium.ComponentPath.version_dir("r", "local", "weather", "1.0.0")
+                 Compendium.EntryPath.version_dir("r", "local", "weather", "1.0.0")
                )
 
       {:ok, rows} =
-        Arca.ComponentStorage.list_components(Sanctum.Context.actor(ctx),
+        Arca.ReagentStorage.list_entries(Sanctum.Context.actor(ctx),
           name: "weather",
           limit: :none
         )
@@ -809,7 +809,7 @@ defmodule Compendium.RegistryTest do
     # nothing registers.
     test "a manifest whose blocks disagree with its directory's letter is refused", %{ctx: ctx} do
       # A page's manifest under r/: its tincture block declares a tincture.
-      as_reagent = Compendium.ComponentPath.version_dir("r", "local", "posing-page", "1.0.0")
+      as_reagent = Compendium.EntryPath.version_dir("r", "local", "posing-page", "1.0.0")
 
       Arca.Test.UnitFixtures.lay_unit!(
         ctx,
@@ -828,7 +828,7 @@ defmodule Compendium.RegistryTest do
       assert message =~ "r:"
 
       # A reagent's manifest under t/: no tincture block declares a reagent.
-      as_tincture = Compendium.ComponentPath.version_dir("t", "local", "posing-tool", "1.0.0")
+      as_tincture = Compendium.EntryPath.version_dir("t", "local", "posing-tool", "1.0.0")
 
       Arca.Test.UnitFixtures.lay_unit!(ctx, as_tincture, [
         {"cyfr-manifest.json", Jason.encode!(%{"description" => "a reagent's manifest"})},
@@ -842,7 +842,7 @@ defmodule Compendium.RegistryTest do
       assert message =~ "t:"
 
       # An agent's manifest declares neither entry kind.
-      as_agent = Compendium.ComponentPath.version_dir("r", "local", "posing-agent", "1.0.0")
+      as_agent = Compendium.EntryPath.version_dir("r", "local", "posing-agent", "1.0.0")
 
       Arca.Test.UnitFixtures.lay_unit!(
         ctx,
@@ -864,7 +864,7 @@ defmodule Compendium.RegistryTest do
     test "a reagent without a WIT folder that describes it is refused", %{ctx: ctx} do
       # No folder at all: read as a folder with no world, which describes
       # no component.
-      bare = Compendium.ComponentPath.version_dir("r", "local", "undescribed", "1.0.0")
+      bare = Compendium.EntryPath.version_dir("r", "local", "undescribed", "1.0.0")
 
       Arca.Test.UnitFixtures.lay_unit!(ctx, bare, [
         {"cyfr-manifest.json", Jason.encode!(%{})},
@@ -874,7 +874,7 @@ defmodule Compendium.RegistryTest do
       assert {:error, {:wit_mismatch, "exports: " <> _}} = Registry.register_from_arca(ctx, bare)
 
       # A folder whose world exports something else.
-      other = Compendium.ComponentPath.version_dir("r", "local", "misdescribed", "1.0.0")
+      other = Compendium.EntryPath.version_dir("r", "local", "misdescribed", "1.0.0")
 
       Arca.Test.UnitFixtures.lay_unit!(ctx, other, [
         {"cyfr-manifest.json", Jason.encode!(%{})},
@@ -900,14 +900,14 @@ defmodule Compendium.RegistryTest do
       end
     end
 
-    test "inspect_component answers one key kind, signature status included", %{
+    test "inspect_entry answers one key kind, signature status included", %{
       ctx: ctx,
       segments: segments
     } do
       {:ok, _} = Registry.register_from_arca(ctx, segments)
 
       {:ok, component} =
-        Compendium.Component.inspect_component(ctx, "r:local.test-tool:0.1.0")
+        Compendium.Entry.inspect_entry(ctx, "r:local.test-tool:0.1.0")
 
       # The registry row arrives atom-keyed and the enrichment adds string
       # keys; the mixed map made readers grow `[:k] || ["k"]` — and the one
@@ -1252,7 +1252,7 @@ defmodule Compendium.RegistryTest do
 
       assert {:error, :not_found} = Registry.get(ctx, "capped", "1.0.0", "acme", "t")
 
-      version_dir = Compendium.ComponentPath.version_dir("t", "acme", "capped", "1.0.0")
+      version_dir = Compendium.EntryPath.version_dir("t", "acme", "capped", "1.0.0")
 
       case Arca.list(Sanctum.Context.actor(ctx), version_dir) do
         {:ok, entries} -> assert entries == []
@@ -1273,7 +1273,7 @@ defmodule Compendium.RegistryTest do
 
       assert Arca.exists?(
                Sanctum.Context.actor(ctx),
-               unit ++ [Compendium.ComponentPath.manifest_name()]
+               unit ++ [Compendium.EntryPath.manifest_name()]
              )
 
       assert Arca.Overlay.unit_status(Sanctum.Context.actor(ctx), unit) == {:ok, :own}
@@ -1446,7 +1446,7 @@ defmodule Compendium.RegistryTest do
                  unit_files: [{["src", "app.ts"], "export {};\n"}, {["README.md"], "# layered\n"}]
                )
 
-      version_dir = Compendium.ComponentPath.version_dir("t", "acme", "layered", "1.0.0")
+      version_dir = Compendium.EntryPath.version_dir("t", "acme", "layered", "1.0.0")
       {:ok, pairs} = Arca.read_subtree(Sanctum.Context.actor(ctx), version_dir)
       stored = Map.new(pairs, fn {segments, bytes} -> {Enum.join(segments, "/"), bytes} end)
 
@@ -1592,7 +1592,7 @@ defmodule Compendium.RegistryTest do
       for kind <- ~w(r t) do
         case Arca.list(
                Sanctum.Context.actor(ctx),
-               Compendium.ComponentPath.version_dir(kind, "acme", "posing", "1.0.0")
+               Compendium.EntryPath.version_dir(kind, "acme", "posing", "1.0.0")
              ) do
           {:ok, entries} -> assert entries == []
           {:error, _not_found} -> :ok
@@ -1694,7 +1694,7 @@ defmodule Compendium.RegistryTest do
 
       # And any files that landed before the failure were cleaned up.
       version_dir =
-        Compendium.ComponentPath.version_dir("t", "acme", "partial", "1.0.0")
+        Compendium.EntryPath.version_dir("t", "acme", "partial", "1.0.0")
 
       case Arca.list(Sanctum.Context.actor(ctx), version_dir) do
         {:ok, entries} -> assert entries == []

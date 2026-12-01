@@ -426,7 +426,7 @@ defmodule Opus.TelemetryTest do
         assert metadata == Map.new(message["metadata"], &emitted_member/1)
 
         assert "r:" <> _ = metadata.entry_ref
-        refute Map.has_key?(metadata, :component_ref)
+        refute Map.has_key?(metadata, :entry_ref)
       end
     end
   end

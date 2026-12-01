@@ -56,7 +56,7 @@ defmodule Sanctum.Consent.BlobBuilder do
   ask names, or a guest path spelled as the storage door reaches it
   (`Prima.Manifest.Caps.canonical_storage_path?/1`) that the ask admits,
   read as `Opus.GuestStorage` enforces a grant
-  (`Prima.ComponentPath.path_granted?/2`); and exactly one of the ask's
+  (`Prima.EntryPath.path_granted?/2`); and exactly one of the ask's
   values for every other field.
 
   ## Preview rows
@@ -73,7 +73,7 @@ defmodule Sanctum.Consent.BlobBuilder do
 
   alias Prima.Authority.Blob
   alias Prima.Manifest.Tincture
-  alias Sanctum.Consent.Components
+  alias Sanctum.Consent.Entries
   alias Prima.JCS
 
   @type vault_fn ::
@@ -600,7 +600,7 @@ defmodule Sanctum.Consent.BlobBuilder do
     case Prima.Manifest.Provides.from_manifest(manifest) do
       provides when is_map(provides) ->
         provides
-        |> Enum.filter(fn {key, _needs} -> Prima.ComponentRef.to_name_ref(key) == {:ok, dep} end)
+        |> Enum.filter(fn {key, _needs} -> Prima.EntryRef.to_name_ref(key) == {:ok, dep} end)
         |> Enum.reduce(%{}, fn {_key, needs}, acc -> Map.merge(acc, needs) end)
 
       _none ->
@@ -654,8 +654,8 @@ defmodule Sanctum.Consent.BlobBuilder do
         {:ok, row}
 
       :error ->
-        with {:ok, ref} <- Prima.ComponentRef.parse(source_ref),
-             {:ok, row} <- Components.get_latest(ctx, ref.name, ref.namespace, ref.kind) do
+        with {:ok, ref} <- Prima.EntryRef.parse(source_ref),
+             {:ok, row} <- Entries.get_latest(ctx, ref.name, ref.namespace, ref.kind) do
           {:ok, row}
         else
           {:error, reason} -> {:error, {:missing_node_row, reason}}
@@ -847,7 +847,7 @@ defmodule Sanctum.Consent.BlobBuilder do
     do:
       value in asked or
         (guest_path?(value) and Prima.Manifest.Caps.canonical_storage_path?(value) and
-           Prima.ComponentPath.path_granted?(value, asked))
+           Prima.EntryPath.path_granted?(value, asked))
 
   defp inside?(_kind, _field, value, asked), do: value in asked
 
@@ -1273,7 +1273,7 @@ defmodule Sanctum.Consent.BlobBuilder do
       {:ok, deps} ->
         deps
         |> Enum.map(fn dep ->
-          {Prima.ComponentRef.build(dep.dep_kind, dep.dep_namespace, dep.dep_name),
+          {Prima.EntryRef.build(dep.dep_kind, dep.dep_namespace, dep.dep_name),
            dep.optional == true}
         end)
         |> Enum.reject(fn {key, optional?} -> optional? and not Map.has_key?(graph, key) end)

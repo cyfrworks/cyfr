@@ -130,7 +130,7 @@ defmodule Opus.Host.Question do
           execution_id: run.execution_id,
           attempt_id: run.attempt,
           root_execution_id: run.root_execution_id,
-          reagent_ref: run.component_ref,
+          reagent_ref: run.entry_ref,
           release_digest: run.release_digest,
           caller: caller,
           deadline: run.deadline

@@ -4,7 +4,7 @@
 ;; A reagent whose `compute` is lifted async without a callback: the
 ;; component-model async stackful ABI, in which the guest's task runs on a
 ;; stack of its own and answers through `task.return`. Refused for
-;; `cm-async-stackful` (`Prima.ComponentFeatures`). The ABI is a form of
+;; `cm-async-stackful` (`Prima.ReagentFeatures`). The ABI is a form of
 ;; the async lift, so the validator admits it only with `cm-async` on too,
 ;; which the runner's engine admits; it uses no other refused feature. The
 ;; validator's defaults leave `cm-async-stackful` off, so the check

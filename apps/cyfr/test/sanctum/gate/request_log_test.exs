@@ -955,7 +955,7 @@ defmodule Sanctum.Gate.RequestLogTest do
       Sanctum.TestContext.ready!(ctx.athanor_id)
       component = "shape-target-#{System.unique_integer([:positive])}"
 
-      Sanctum.Test.ComponentHelpers.register_test_component(
+      Sanctum.Test.EntryHelpers.register_test_entry(
         component,
         "1.0.0",
         "r",

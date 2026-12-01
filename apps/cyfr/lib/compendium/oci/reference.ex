@@ -89,26 +89,26 @@ defmodule Compendium.OCI.Reference do
   end
 
   @doc """
-  Build an OCI reference from a `Prima.ComponentRef` and a registry hostname.
+  Build an OCI reference from a `Prima.EntryRef` and a registry hostname.
 
   Maps the CYFR convention: `<registry>/<namespace>/<kind>/<name>:<version>`,
   the kind its letter.
 
   ## Examples
 
-      iex> component_ref = %Prima.ComponentRef{kind: "r", namespace: "alice", name: "weather", version: "0.1.0"}
-      iex> Compendium.OCI.Reference.from_component_ref(component_ref, "registry.cyfr.run")
+      iex> entry_ref = %Prima.EntryRef{kind: "r", namespace: "alice", name: "weather", version: "0.1.0"}
+      iex> Compendium.OCI.Reference.from_entry_ref(entry_ref, "registry.cyfr.run")
       {:ok, %Compendium.OCI.Reference{
         registry: "registry.cyfr.run",
         repository: "alice/r/weather",
         tag: "0.1.0"
       }}
   """
-  @spec from_component_ref(Prima.ComponentRef.t(), String.t()) ::
+  @spec from_entry_ref(Prima.EntryRef.t(), String.t()) ::
           {:ok, t()} | {:error, String.t()}
-  def from_component_ref(%Prima.ComponentRef{kind: kind} = cref, registry)
+  def from_entry_ref(%Prima.EntryRef{kind: kind} = cref, registry)
       when is_binary(registry) do
-    with :ok <- Prima.ComponentRef.validate_kind(kind) do
+    with :ok <- Prima.EntryRef.validate_kind(kind) do
       {:ok,
        %__MODULE__{
          registry: registry,
@@ -119,7 +119,7 @@ defmodule Compendium.OCI.Reference do
   end
 
   @doc """
-  Convert an OCI reference back to a `Prima.ComponentRef`.
+  Convert an OCI reference back to a `Prima.EntryRef`.
 
   Expects the CYFR repository convention, `<namespace>/<kind>/<name>`, the
   kind an entry kind's letter and every part in the reference grammar's
@@ -129,17 +129,17 @@ defmodule Compendium.OCI.Reference do
   ## Examples
 
       iex> ref = %Compendium.OCI.Reference{registry: "registry.cyfr.run", repository: "alice/t/weather", tag: "0.1.0"}
-      iex> Compendium.OCI.Reference.to_component_ref(ref)
-      {:ok, %Prima.ComponentRef{kind: "t", namespace: "alice", name: "weather", version: "0.1.0"}}
+      iex> Compendium.OCI.Reference.to_entry_ref(ref)
+      {:ok, %Prima.EntryRef{kind: "t", namespace: "alice", name: "weather", version: "0.1.0"}}
   """
-  @spec to_component_ref(t()) :: {:ok, Prima.ComponentRef.t()} | {:error, String.t()}
-  def to_component_ref(%__MODULE__{repository: repo, tag: tag, digest: digest}) do
+  @spec to_entry_ref(t()) :: {:ok, Prima.EntryRef.t()} | {:error, String.t()}
+  def to_entry_ref(%__MODULE__{repository: repo, tag: tag, digest: digest}) do
     with [namespace, kind, name] <- String.split(repo, "/"),
-         :ok <- Prima.ComponentRef.validate_kind(kind),
-         :ok <- Prima.ComponentRef.validate_namespace(namespace),
-         :ok <- Prima.ComponentRef.validate_name(name) do
+         :ok <- Prima.EntryRef.validate_kind(kind),
+         :ok <- Prima.EntryRef.validate_namespace(namespace),
+         :ok <- Prima.EntryRef.validate_name(name) do
       {:ok,
-       %Prima.ComponentRef{kind: kind, namespace: namespace, name: name, version: tag || digest}}
+       %Prima.EntryRef{kind: kind, namespace: namespace, name: name, version: tag || digest}}
     else
       _ ->
         {:error,

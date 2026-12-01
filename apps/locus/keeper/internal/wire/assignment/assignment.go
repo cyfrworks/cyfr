@@ -267,11 +267,11 @@ func readComponent(v any) (Component, bool) {
 	return c, r.ok
 }
 
-// semver is a reference's version, strict semver as Prima.ComponentRef
+// semver is a reference's version, strict semver as Prima.EntryRef
 // reads it.
 var semver = regexp.MustCompile(`\A(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-(0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*)(\.(0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*))*)?(\+[0-9a-zA-Z-]+(\.[0-9a-zA-Z-]+)*)?\z`)
 
-// canonicalRef is whether ref names a reagent once, as Prima.ComponentRef
+// canonicalRef is whether ref names a reagent once, as Prima.EntryRef
 // spells it: its kind the one letter r, a namespace and a name split at
 // the last dot, and a version, when it has one, in strict semver. An
 // assignment runs a reagent, never a tincture or a grant source, and a

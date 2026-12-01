@@ -95,7 +95,7 @@ defmodule Opus.Host.Storage do
           admission_ctx: Sanctum.Context.t(),
           authority: Prima.Authority.t(),
           limits: Prima.Limits.t() | nil,
-          component_ref: String.t(),
+          entry_ref: String.t(),
           digest: String.t() | nil,
           audit: map(),
           hold: GuestStorage.hold()
@@ -148,13 +148,13 @@ defmodule Opus.Host.Storage do
   end
 
   def run({:fetch_artifact, digest}, %{digest: digest} = attempt) when is_binary(digest) do
-    case Artifacts.fetch(attempt.admission_ctx, digest, attempt.component_ref) do
+    case Artifacts.fetch(attempt.admission_ctx, digest, attempt.entry_ref) do
       {:ok, bytes} ->
         {:ok, Base.encode64(bytes)}
 
       {:error, reason} ->
         Logger.error(
-          "[Opus.Host.Storage] artifact #{digest} of #{attempt.component_ref} " <>
+          "[Opus.Host.Storage] artifact #{digest} of #{attempt.entry_ref} " <>
             "not fetched: #{inspect(reason)}"
         )
 
@@ -164,7 +164,7 @@ defmodule Opus.Host.Storage do
 
   def run({:fetch_artifact, _digest}, attempt) do
     Logger.warning(
-      "[Opus.Host.Storage] refused an artifact that is not #{attempt.component_ref}'s"
+      "[Opus.Host.Storage] refused an artifact that is not #{attempt.entry_ref}'s"
     )
 
     {:error, :not_found}
@@ -191,7 +191,7 @@ defmodule Opus.Host.Storage do
       {:ok, event_type} ->
         Sanctum.Policy.Enforcement.record(%{
           ctx: attempt.ctx,
-          entry_ref: attempt.component_ref,
+          entry_ref: attempt.entry_ref,
           event_type: event_type,
           decision: :denied,
           decision_reason: String.slice(message, 0, @message_max)

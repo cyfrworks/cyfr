@@ -685,7 +685,7 @@ defmodule Compendium.ProviderTest do
 
     test "discover takes no registry: it asks the one this deployment names" do
       assert {:error, {:invalid_argument, "Unknown field: registry"}} =
-               Prima.Operation.cast(Compendium.Providers.Component.definition(), %{
+               Prima.Operation.cast(Compendium.Providers.Entry.definition(), %{
                  "action" => "discover",
                  "registry" => "ghcr.io"
                })
@@ -1055,7 +1055,7 @@ defmodule Compendium.ProviderTest do
 
       setup_dep_test_dir(test_dir, "needs-r", "0.1.0", declaring.("r"))
 
-      Arca.Test.UnitFixtures.tenant_component!(ctx, "t", "local", "needs-t", "0.1.0",
+      Arca.Test.UnitFixtures.tenant_entry!(ctx, "t", "local", "needs-t", "0.1.0",
         manifest: Map.put(declaring.("t"), "tincture", %{}),
         files: [{"index.html", "<p>needs</p>"}]
       )
@@ -1103,7 +1103,7 @@ defmodule Compendium.ProviderTest do
           fn _event, _measurements, metadata, _config ->
             if metadata.athanor_id == athanor_id and metadata.name == name do
               {1, _} =
-                from(c in Arca.Schemas.Component,
+                from(c in Arca.Schemas.Entry,
                   where: c.athanor_id == ^athanor_id and c.name == ^name
                 )
                 |> Arca.Repo.update_all(set: [manifest: "not json"])
@@ -1132,7 +1132,7 @@ defmodule Compendium.ProviderTest do
   describe "entry tool - inspect with dependencies" do
     # A local reagent's unit: `manifest` beside the test reagent and its WIT.
     defp setup_dep_test_dir(_test_dir, name, version, manifest) do
-      Arca.Test.UnitFixtures.tenant_component!(
+      Arca.Test.UnitFixtures.tenant_entry!(
         Sanctum.TestContext.local(),
         "r",
         "local",
@@ -1319,8 +1319,8 @@ defmodule Compendium.ProviderTest do
   # ============================================================================
 
   describe "entry tool - setup_plan action" do
-    defp setup_plan_component(_test_dir, name, version, manifest) do
-      Arca.Test.UnitFixtures.tenant_component!(
+    defp setup_plan_entry(_test_dir, name, version, manifest) do
+      Arca.Test.UnitFixtures.tenant_entry!(
         Sanctum.TestContext.local(),
         "r",
         "local",
@@ -1365,7 +1365,7 @@ defmodule Compendium.ProviderTest do
 
     test "returns setup plan for a reagent with declared needs", %{ctx: ctx, test_dir: test_dir} do
       comp_dir =
-        setup_plan_component(test_dir, "setup-claude", "0.2.0", %{
+        setup_plan_entry(test_dir, "setup-claude", "0.2.0", %{
           "version" => "0.2.0",
           "description" => "Claude reagent for setup plan test",
           "needs" => %{
@@ -1407,7 +1407,7 @@ defmodule Compendium.ProviderTest do
     test "a component with no needs is ready once granted, and not before",
          %{ctx: ctx, test_dir: test_dir} do
       comp_dir =
-        setup_plan_component(test_dir, "setup-web", "0.2.0", %{
+        setup_plan_entry(test_dir, "setup-web", "0.2.0", %{
           "version" => "0.2.0",
           "description" => "Web reagent with no needs block"
         })
@@ -1440,7 +1440,7 @@ defmodule Compendium.ProviderTest do
     test "returns setup plan for a reagent with dependencies", %{ctx: ctx, test_dir: test_dir} do
       # Register the dependency first
       dep_dir =
-        setup_plan_component(test_dir, "dep-for-setup", "0.2.0", %{
+        setup_plan_entry(test_dir, "dep-for-setup", "0.2.0", %{
           "version" => "0.2.0",
           "description" => "Dependency reagent"
         })
@@ -1448,7 +1448,7 @@ defmodule Compendium.ProviderTest do
       {:ok, _} = Registry.register_from_arca(ctx, dep_dir)
 
       dir =
-        setup_plan_component(test_dir, "setup-with-deps", "0.2.0", %{
+        setup_plan_entry(test_dir, "setup-with-deps", "0.2.0", %{
           "version" => "0.2.0",
           "description" => "Reagent with dependencies",
           "dependencies" => %{
@@ -1477,7 +1477,7 @@ defmodule Compendium.ProviderTest do
 
     test "an optional need leaves the plan ready", %{ctx: ctx, test_dir: test_dir} do
       comp_dir =
-        setup_plan_component(test_dir, "ready-opt", "0.2.0", %{
+        setup_plan_entry(test_dir, "ready-opt", "0.2.0", %{
           "version" => "0.2.0",
           "description" => "Readiness test (optional need)",
           "needs" => %{
@@ -1665,7 +1665,7 @@ defmodule Compendium.ProviderTest do
       }
 
       segments =
-        Arca.Test.UnitFixtures.tenant_component!(ctx, "r", "local", "remove-fs-test", "1.0.0",
+        Arca.Test.UnitFixtures.tenant_entry!(ctx, "r", "local", "remove-fs-test", "1.0.0",
           manifest: manifest,
           wasm: @valid_wasm
         )
@@ -2140,7 +2140,7 @@ defmodule Compendium.ProviderTest do
       manifest = %{"version" => "1.0.0", "name" => "readme-test"}
 
       segments =
-        Arca.Test.UnitFixtures.tenant_component!(ctx, "r", "local", "readme-test", "1.0.0",
+        Arca.Test.UnitFixtures.tenant_entry!(ctx, "r", "local", "readme-test", "1.0.0",
           manifest: manifest,
           wasm: @valid_wasm,
           files: [{"README.md", readme_content}]
@@ -2162,7 +2162,7 @@ defmodule Compendium.ProviderTest do
       manifest = %{"version" => "1.0.0", "name" => "no-readme-flag"}
 
       segments =
-        Arca.Test.UnitFixtures.tenant_component!(ctx, "r", "local", "no-readme-flag", "1.0.0",
+        Arca.Test.UnitFixtures.tenant_entry!(ctx, "r", "local", "no-readme-flag", "1.0.0",
           manifest: manifest,
           wasm: @valid_wasm,
           files: [{"README.md", "# Has README"}]
@@ -2183,7 +2183,7 @@ defmodule Compendium.ProviderTest do
       manifest = %{"version" => "1.0.0", "name" => "no-readme-file"}
 
       segments =
-        Arca.Test.UnitFixtures.tenant_component!(ctx, "r", "local", "no-readme-file", "1.0.0",
+        Arca.Test.UnitFixtures.tenant_entry!(ctx, "r", "local", "no-readme-file", "1.0.0",
           manifest: manifest,
           wasm: @valid_wasm
         )
@@ -2204,7 +2204,7 @@ defmodule Compendium.ProviderTest do
   describe "entry tool - status overview" do
     test "status without a reference answers the whole-athanor overview", %{ctx: ctx} do
       segments =
-        Arca.Test.UnitFixtures.tenant_component!(ctx, "r", "local", "ov-tool", "1.0.0",
+        Arca.Test.UnitFixtures.tenant_entry!(ctx, "r", "local", "ov-tool", "1.0.0",
           manifest: %{"version" => "1.0.0", "name" => "ov-tool"},
           wasm: @valid_wasm
         )
@@ -2604,8 +2604,8 @@ defmodule Compendium.ProviderTest do
   # ============================================================================
 
   describe "entry tool - pull with dependency auto-pull" do
-    defp setup_component_dir(_test_dir, name, version, manifest) do
-      Arca.Test.UnitFixtures.tenant_component!(
+    defp setup_entry_dir(_test_dir, name, version, manifest) do
+      Arca.Test.UnitFixtures.tenant_entry!(
         Sanctum.TestContext.local(),
         "r",
         "local",
@@ -2621,7 +2621,7 @@ defmodule Compendium.ProviderTest do
       test_dir: test_dir
     } do
       dir =
-        setup_component_dir(test_dir, "test-registered", "0.1.0", %{
+        setup_entry_dir(test_dir, "test-registered", "0.1.0", %{
           "version" => "0.1.0",
           "description" => "A test reagent"
         })

@@ -10,8 +10,8 @@ apps/cyfr/test/compendium/builds/builds_test.exs	2	pending
 apps/cyfr/test/compendium/builds/staged_build_test.exs	1	pending
 apps/cyfr/test/compendium/builds/tincture_save_test.exs	1	pending
 apps/cyfr/test/compendium/canvas_test.exs	3	pending
-apps/cyfr/test/compendium/component_features_admission_test.exs	1	pending
-apps/cyfr/test/compendium/component_validation_test.exs	1	pending
+apps/cyfr/test/compendium/reagent_features_admission_test.exs	1	pending
+apps/cyfr/test/compendium/entry_validation_test.exs	1	pending
 apps/cyfr/test/compendium/consent_setup_plan_test.exs	1	pending
 apps/cyfr/test/compendium/cosign_test.exs	9	pending
 apps/cyfr/test/compendium/dependency_resolver_test.exs	1	pending

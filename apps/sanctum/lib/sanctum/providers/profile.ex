@@ -557,7 +557,7 @@ defmodule Sanctum.Providers.Profile do
   # - a domain, as egress pins a host (`Prima.Network.domain_allowed?/2`),
   #   on an edge that also allows a method and a scheme;
   # - a path, as the storage door reads a grant
-  #   (`Prima.ComponentPath.path_granted?/2`), on an edge that allows an
+  #   (`Prima.EntryPath.path_granted?/2`), on an edge that allows an
   #   action. A loaded head spells every pattern as the door reaches it, so
   #   a pattern is matched as written;
   # - a vault entry, on every edge the load binds to it: the revision's own
@@ -784,7 +784,7 @@ defmodule Sanctum.Providers.Profile do
   defp edge_reach(%{storage: %{} = storage}, {:path, path}) do
     grant = %{paths: Map.get(storage, :paths, []), actions: Map.get(storage, :actions, [])}
 
-    if Prima.ComponentPath.path_granted?(path, grant.paths) and grant.actions != [],
+    if Prima.EntryPath.path_granted?(path, grant.paths) and grant.actions != [],
       do: %{storage: grant}
   end
 
@@ -980,7 +980,7 @@ defmodule Sanctum.Providers.Profile do
   # re-grant would keep (`Sanctum.Consent.Plan.head_narrowing/4`), the
   # corrupt profile; a source the athanor no longer holds; a store the
   # walk could not read (`{:unavailable, store}`: the Compendium at every
-  # verb, as the source's row is read, `Sanctum.Consent.Plan.fetch_component/2`,
+  # verb, as the source's row is read, `Sanctum.Consent.Plan.fetch_entry/2`,
   # and as its closure is resolved and walked, and the plan's other
   # stores); and a stored manifest that does not decode, the source's or a
   # dependency's the closure reads (`Sanctum.Consent.Plan.closure_rows/3`).

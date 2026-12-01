@@ -870,8 +870,8 @@ defmodule Opus.Provider do
   end
 
   defp ungranted(ctx, reference) do
-    with {:ok, entry_ref, _entry} <- Opus.Admission.inspect_component(ctx, reference),
-         {:ok, name_ref} <- Prima.ComponentRef.to_name_ref(entry_ref) do
+    with {:ok, entry_ref, _entry} <- Opus.Admission.inspect_entry(ctx, reference),
+         {:ok, name_ref} <- Prima.EntryRef.to_name_ref(entry_ref) do
       case Sanctum.Consent.ungranted(ctx, name_ref) do
         {:ok, cause} -> {:error, {:consent_required, %{cause: cause, ref: name_ref}}}
         {:error, _unanswered} -> {:error, {:unavailable, "Profiles"}}
@@ -951,7 +951,7 @@ defmodule Opus.Provider do
   defp format_root_result({:error, {:corrupt, {:profile, _id}}} = refused), do: refused
   defp format_root_result({:error, {:corrupt, {:component_graph, _ref}}} = refused), do: refused
 
-  # The chain wraps a ref-grammar refusal (`Prima.ComponentRef`'s crafted
+  # The chain wraps a ref-grammar refusal (`Prima.EntryRef`'s crafted
   # prose) — client-safe by construction.
   defp format_root_result({:error, {:invalid_reference, reason}}) when is_binary(reason) do
     {:error, "invalid_reference: #{reason}"}

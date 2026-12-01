@@ -15,12 +15,12 @@ defmodule Sanctum.Gate.VirtualToolsTest do
   test "the four families, each on its reagent" do
     assert VirtualTools.tools() == ["files", "http", "request_setup", "storage"]
 
-    assert VirtualTools.catalyst_for("files") == "r:local.files"
-    assert VirtualTools.catalyst_for("storage") == "r:local.files"
-    assert VirtualTools.catalyst_for("http") == "r:local.http"
-    assert VirtualTools.catalyst_for("request_setup") == nil
-    assert VirtualTools.catalyst_for("component") == nil
-    assert VirtualTools.catalyst_for(nil) == nil
+    assert VirtualTools.reagent_for("files") == "r:local.files"
+    assert VirtualTools.reagent_for("storage") == "r:local.files"
+    assert VirtualTools.reagent_for("http") == "r:local.http"
+    assert VirtualTools.reagent_for("request_setup") == nil
+    assert VirtualTools.reagent_for("component") == nil
+    assert VirtualTools.reagent_for(nil) == nil
 
     assert VirtualTools.catalysts() == ["r:local.files", "r:local.http"]
 
