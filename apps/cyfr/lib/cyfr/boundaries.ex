@@ -350,7 +350,7 @@ defmodule Cyfr.Boundaries do
   @restore_entries ["apps/cyfr/lib/cyfr/application.ex", "apps/cyfr/lib/cyfr/release.ex"]
 
   @surfaces [
-    # --- the auth domain's callers, each crossing the licence boundary ---
+    # --- the auth domain's callers ---
     %{
       from: ["apps/cyfr/lib/aqua/**/*.ex", "apps/cyfr/lib/aqua.ex"],
       into: "Sanctum",

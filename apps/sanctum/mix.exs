@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-Apache-2.0
+# SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 
 defmodule Sanctum.MixProject do
@@ -22,10 +22,9 @@ defmodule Sanctum.MixProject do
     ]
   end
 
-  # The one FSL zone. Every other app in the umbrella is Apache-2.0 alone.
   defp package do
     [
-      licenses: ["FSL-1.1-Apache-2.0"],
+      licenses: ["Apache-2.0"],
       links: %{
         "GitHub" => "https://github.com/cyfrworks/cyfr",
         "License Q&A" => "https://github.com/cyfrworks/cyfr/blob/main/FAIR_SOURCE.md"

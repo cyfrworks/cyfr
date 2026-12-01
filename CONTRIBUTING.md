@@ -9,12 +9,13 @@ Every contribution is made under **Apache-2.0**, whichever file it changes.
 By submitting a contribution, you license it under Apache-2.0. There is no
 separate CLA and no sign-off requirement.
 
-CYFR Works Inc. distributes the repository under **mixed per-file
-licensing** (see [`LICENSE`](LICENSE) and [`FAIR_SOURCE.md`](FAIR_SOURCE.md)):
+CYFR Works Inc. distributes the repository per directory (see
+[`LICENSE`](LICENSE) and [`FAIR_SOURCE.md`](FAIR_SOURCE.md)):
 
-- Files under `apps/sanctum/**` ship as **FSL-1.1-Apache-2.0**. A
-  contribution merged into one of them is distributed as part of that file
-  under FSL-1.1-Apache-2.0, as section 4 of Apache-2.0 permits.
+- Files under `apps/enterprise/**`, the hosting application, ship as
+  **FSL-1.1-Apache-2.0**. A contribution merged into one of them is
+  distributed as part of that file under FSL-1.1-Apache-2.0, as section 4
+  of Apache-2.0 permits. The directory does not exist yet.
 - Every other file ships as **Apache-2.0**.
 
 ## New files
@@ -28,11 +29,13 @@ syntax:
 # Copyright 2026 CYFR Works Inc.
 ```
 
-(use `FSL-1.1-Apache-2.0` only for files inside `apps/sanctum/`).
+(use `FSL-1.1-Apache-2.0` only for files inside `apps/enterprise/`).
 
-The `license-lint` workflow enforces this boundary on every pull request for
-Elixir, Go, WIT, the console's JavaScript and the backends image suite — a
-missing or wrong header fails CI.
+The `license-lint` workflow enforces this boundary on every pull request:
+a missing or wrong header fails CI for Elixir, Go, WIT, the console's
+JavaScript and the backends image suite, and an FSL header outside
+`apps/enterprise/`, or an Apache header inside it, fails in any tracked
+file.
 
 ## Running from source
 
@@ -573,5 +576,9 @@ same worktree refuses, naming the run that holds it.
   reports are recorded in [`.dialyzer_ignore.exs`](.dialyzer_ignore.exs)
   — fixing one means deleting its line and its reason there, since a filter
   that matches nothing also fails the build.
-- Don't describe the product as "open source" in user-facing copy — it is
-  "Fair Source" / "source available" (see [`FAIR_SOURCE.md`](FAIR_SOURCE.md)).
+- Say what is open source and what is not, as
+  [`FAIR_SOURCE.md`](FAIR_SOURCE.md) does: "The CYFR core, including
+  authentication, policy and the vault, is open source under Apache-2.0.
+  The hosting application is Fair Source." (it "will be" until
+  `apps/enterprise/` exists). Never "every file in the repository" or
+  "everything in the images".

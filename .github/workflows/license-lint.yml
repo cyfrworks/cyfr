@@ -3,44 +3,16 @@
 
 name: License Lint
 
-# Check directory-based licensing: the `apps/sanctum` application uses
-# FSL-1.1-Apache-2.0; all other source uses Apache-2.0. The Locus image
-# is Apache-2.0 alone, so the apps it releases reach no FSL file.
+# Check directory-based licensing: `apps/enterprise` is the one
+# FSL-1.1-Apache-2.0 zone; all other source uses Apache-2.0. Both public
+# images are labelled Apache-2.0 alone.
 
-# Each paths list is exactly what the steps read: the first step's
-# `git ls-files` patterns (a git pathspec `*` crosses `/`), and the second
-# step's Dockerfile, root and app mix.exs and its whole-tree grep of
-# apps/locus and apps/prima.
+# No path filter: the boundary step reads every tracked file, so any
+# change can break it.
 on:
   pull_request:
-    paths:
-      - '**/*.ex'
-      - '**/*.exs'
-      - 'apps/codex/**/*.go'
-      - 'tests/locus-backends-image/**/*.py'
-      - 'tests/locus-backends-image/**/*.mjs'
-      - 'tests/fixtures/**/*.go'
-      - 'wit/**/*.wit'
-      - 'apps/cyfr/assets/js/**/*.js'
-      - 'Dockerfile.locus'
-      - 'apps/locus/**'
-      - 'apps/prima/**'
-      - '.github/workflows/license-lint.yml'
   push:
     branches: [main]
-    paths:
-      - '**/*.ex'
-      - '**/*.exs'
-      - 'apps/codex/**/*.go'
-      - 'tests/locus-backends-image/**/*.py'
-      - 'tests/locus-backends-image/**/*.mjs'
-      - 'tests/fixtures/**/*.go'
-      - 'wit/**/*.wit'
-      - 'apps/cyfr/assets/js/**/*.js'
-      - 'Dockerfile.locus'
-      - 'apps/locus/**'
-      - 'apps/prima/**'
-      - '.github/workflows/license-lint.yml'
   workflow_call:
 
 permissions:
@@ -58,17 +30,19 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       # Verify SPDX headers in tracked Elixir, Go, backends image suite, WIT
-      # and console JS source. Seed examples are outside this lint's scope.
+      # and console JS source, then refuse an FSL header outside the zone
+      # and an Apache header inside it in every tracked text file.
       - name: Assert SPDX license boundary
         run: |
           set -uo pipefail
 
           FSL='SPDX-License-Identifier: FSL-1.1-Apache-2.0'
           APACHE='SPDX-License-Identifier: Apache-2.0'
+          ZONE='apps/enterprise'
 
           is_fsl_zone() {
             case "$1" in
-              apps/sanctum/*) return 0 ;;
+              "$ZONE"/*) return 0 ;;
             esac
             return 1
           }
@@ -100,38 +74,52 @@ jobs:
                 echo "::error file=$f::FSL-zone file is missing the FSL-1.1-Apache-2.0 header"
                 fail=1
               fi
-            else
-              if ! grep -qF "$APACHE" <<<"$head3"; then
-                echo "::error file=$f::file is missing the Apache-2.0 header"
-                fail=1
-              fi
-              if grep -qF "$FSL" <<<"$head3"; then
-                echo "::error file=$f::FSL header outside the FSL zone (should be Apache-2.0)"
-                fail=1
-              fi
+            elif ! grep -qF "$APACHE" <<<"$head3"; then
+              echo "::error file=$f::file is missing the Apache-2.0 header"
+              fail=1
             fi
           done < <(git ls-files "${patterns[@]}")
+
+          # A header is a line holding the identifier after at most eight
+          # characters of comment opener, closed by nothing or by a comment
+          # closer; a quotation of it in prose or code does not match.
+          header() {
+            printf '^.{0,8}SPDX-License-Identifier: %s[[:space:]]*(\\*/|-->)?[[:space:]]*$' "$1"
+          }
+          outside="$(git grep -nIE "$(header 'FSL-1\.1-Apache-2\.0')" -- . ":(exclude)$ZONE/" || true)"
+          if [ -n "$outside" ]; then
+            echo "::error::FSL header outside the FSL zone ($ZONE/), in a file that should be Apache-2.0:"
+            echo "$outside"
+            fail=1
+          fi
+          inside="$(git grep -nIE "$(header 'Apache-2\.0')" -- "$ZONE/" || true)"
+          if [ -n "$inside" ]; then
+            echo "::error::Apache-2.0 header inside the FSL zone ($ZONE/), in a file that should be FSL-1.1-Apache-2.0:"
+            echo "$inside"
+            fail=1
+          fi
 
           if [ "$fail" -ne 0 ]; then
             echo "License boundary check failed. Fix the headers above."
             exit 1
           fi
 
-      # The `locus` image is labelled Apache-2.0 alone, so what it releases
-      # must be: its release names the contracts and its own app and nothing
-      # else (root mix.exs), its app depends in the umbrella on the
-      # contracts alone, and no file of the app carries the FSL header. A
-      # reach into the control plane is a compile error in the island's own
-      # build (test.yml's independence jobs); this is the same boundary read
-      # as a licence.
-      - name: Assert the Apache-2.0 image releases no FSL code
+      # Both public images are labelled Apache-2.0 alone. The `locus` image
+      # releases the contracts and its own app and nothing else (root
+      # mix.exs), and its app depends in the umbrella on the contracts
+      # alone. A reach into the control plane is a compile error in the
+      # island's own build (test.yml's independence jobs); this is the same
+      # boundary read as a licence.
+      - name: Assert the public images are labelled Apache-2.0
         run: |
           set -uo pipefail
           fail=0
-          if ! grep -qxF 'LABEL org.opencontainers.image.licenses="Apache-2.0"' Dockerfile.locus; then
-            echo "::error file=Dockerfile.locus::the locus image must be labelled Apache-2.0 alone"
-            fail=1
-          fi
+          for dockerfile in Dockerfile Dockerfile.locus; do
+            if ! grep -qxF 'LABEL org.opencontainers.image.licenses="Apache-2.0"' "$dockerfile"; then
+              echo "::error file=$dockerfile::the image must be labelled Apache-2.0 alone"
+              fail=1
+            fi
+          done
           roster="$(awk '$0 ~ "^      locus: \\[$" { inblk = 1; next } inblk && /applications: \[/ { inapps = 1; next } inapps && /\]/ { exit } inapps { sub(/^ +/, ""); sub(/:.*/, ""); print }' mix.exs | sort | tr '\n' ' ')"
           if [ "$roster" != "locus prima " ]; then
             echo "::error file=mix.exs::the locus release must hold prima and locus alone, found: ${roster:-nothing}"
@@ -140,12 +128,6 @@ jobs:
           deps="$(grep -oE '\{:[a-z_]+, in_umbrella: true' apps/locus/mix.exs | sed -E 's/^\{:([a-z_]+).*/\1/' | sort -u | tr '\n' ' ')"
           if [ "$deps" != "prima " ]; then
             echo "::error file=apps/locus/mix.exs::locus may depend in the umbrella on prima alone, found: ${deps:-nothing}"
-            fail=1
-          fi
-          fsl="$(grep -rlF 'SPDX-License-Identifier: FSL-1.1-Apache-2.0' apps/locus apps/prima || true)"
-          if [ -n "$fsl" ]; then
-            echo "::error::FSL-licensed files in what the locus image releases:"
-            echo "$fsl"
             fail=1
           fi
           exit "$fail"
