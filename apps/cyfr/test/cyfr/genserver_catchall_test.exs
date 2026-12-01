@@ -45,9 +45,9 @@ defmodule Cyfr.GenServerCatchallTest do
     Aqua.ScheduleTurns => "gated by :schedule_turns_enabled; probed on an instance below",
     Opus.Brain.Cleanup => "gated by :brain_cleanup_enabled; probed on an instance below",
     Aqua.Status => "gated by :status_watch_enabled; probed on an instance in its own test",
-    Cyfr.Cell => "gated by :control_plane_claim_enabled",
+    Cyfr.Instances.Lease => "gated by :control_plane_claim_enabled; probed in instances_test.exs",
     Cyfr.StorageReserve =>
-      "started before the gate, which the sandboxed test boot omits; probed on an instance in its own test",
+      "started by an opening, which the sandboxed test boot leaves out; probed on an instance in its own test",
     Opus.Sweeper => "gated by :execution_sweeper_enabled",
     Opus.ArchiveWatch => "gated by :execution_archive_watch_enabled",
     Opus.WorkerWatch => "gated by :worker_watch_enabled",

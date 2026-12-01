@@ -21,7 +21,6 @@ defmodule Cyfr.ApplicationTest do
   # task supervisor's longest task, the scheduler's timers. A supervisor
   # waits for its own children and keeps `:infinity`.
   @shutdowns %{
-    Cyfr.Cell => 5_000,
     Arca.AuditHandler => 5_000,
     Cyfr.StandingWatch => 5_000,
     Cyfr.TelemetryBridge => 5_000,
@@ -398,9 +397,9 @@ defmodule Cyfr.ApplicationTest do
     end
 
     # Each child is stopped within its stated bound, read from the child
-    # spec its running supervisor holds. The suite's boot omits the cell
-    # (`:control_plane_claim_enabled`); the admission barrier test reads
-    # its bound from the census.
+    # spec its running supervisor holds. An opening's own pieces (its
+    # lease, its reserve) are its owner's, outside the census
+    # (`instances_test.exs`).
     test "every long-running child in the census stops within its stated bound" do
       children =
         for {id, _, _, _} = tier <- Cyfr.Application.tiers(),
@@ -422,7 +421,7 @@ defmodule Cyfr.ApplicationTest do
       end
 
       assert Enum.sort(Map.keys(@shutdowns) -- Enum.map(children, & &1.id)) ==
-               [Cyfr.Cell, Cyfr.SeedOffer]
+               [Cyfr.SeedOffer]
     end
 
     # The seed offer is boot work, which the suite's boot omits, so the

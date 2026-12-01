@@ -812,10 +812,10 @@ defmodule Cyfr.AttachedFetchTest do
     {pia, head, refs} = first_sign_in!("Pia")
     assert refs == model_bound(pia, head, %{id: model_share}, model)
 
-    # The restore is declared as `cyfr restore` declares it, and the boot's
-    # step before the gate applies it.
+    # The restore is declared as `cyfr restore` declares it, and the
+    # opening's step before its gate opens applies it.
     assert is_binary(Cyfr.Release.mark_restore())
-    assert :ignore = Cyfr.Application.declared_restore()
+    assert :ok = Cyfr.Instances.Owner.declare_restore()
 
     # Both shares read revoked to their owner, nothing is offered to Alice,
     # and her run is refused before its guest makes a request: no key is

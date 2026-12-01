@@ -74,9 +74,9 @@ The order describes dependencies, not a request's path. Codex shares no code wit
 
 ### Cyfr (Host): the machine
 
-- Supervision, boot, the server's claim and the composition root.
+- Supervision, boot, the composition root, and each open CYFR's owner and description (`Cyfr.Instances`).
 - The bus (`Cyfr.Bus`), the telemetry bridge, configuration, the addresses and platform settings (§6.8).
-- The endpoint: the listener that accepted a request is its ingress and address, never a header (`CyfrWeb.Ingress`). `Sanctum.Link` admits tunnel peers.
+- The endpoint: the listener that accepted a request is its ingress and address, never a header (`CyfrWeb.Ingress`); the proxy's forwarded host picks the CYFR. `Sanctum.Link` admits tunnel peers.
 - The admission roster of every path an intent enters by (`Cyfr.Admission`) and the boundary catalog (`Cyfr.Boundaries`). *Not built yet:* the local socket and the compositor, which the roster declares and defers.
 
 ### Compendium: entries
@@ -139,7 +139,7 @@ Two releases: `cyfr` (`prima`, `arca`, `sanctum`, `cyfr`) and `locus` (`prima`, 
 | Between | Channel |
 |---|---|
 | A module and one below it | A direct call into an exported module, context or actor first |
-| A lower module needing something above it | One of the four ports (§4.2) |
+| A lower module needing something above it | A port (§4.2) |
 | Two domains | Calls into exported modules, in one direction only |
 | Two owners, one commit | One Arca transaction with the higher owner's closure (§4.4) |
 | After a commit | An event on the bus, which never grants authority |
@@ -150,7 +150,7 @@ Two releases: `cyfr` (`prima`, `arca`, `sanctum`, `cyfr`) and `locus` (`prima`, 
 
 Telemetry becomes a bus message only through Host's bridge.
 
-### 4.2 The four ports
+### 4.2 The five ports
 
 | Upward need | Declared by | Implemented by |
 |---|---|---|
@@ -158,6 +158,7 @@ Telemetry becomes a bus message only through Host's bridge.
 | Entry facts for consent and the gate's stream admission, and filling an athanor with its entries (`Sanctum.Consent.Entries`) | Sanctum | Compendium |
 | Proxied tool resolution (`Sanctum.Proxy`) | Sanctum | Emissary's external half |
 | Where a storage unit's bytes live (`Arca.Storage.UnitLocator`) | Arca | Compendium's entry and Aqua path grammars |
+| Which CYFR a route reaches (`Cyfr.Instances.Resolver`) | Host | Its configured resolver |
 
 Host installs each implementation at boot, and the declaring module fails closed when none is installed. **Why:** each port is a need a lower layer cannot meet without naming a higher one.
 
@@ -225,7 +226,7 @@ Resource limits, platform ceilings, capacity ceilings, depth caps and invocation
 
 ### 6.1 The lease
 
-One control-plane server runs on a database, and a second is refused ownership, taken or revived, while the first's lease stands. The server owns its slot through a lease with a generation of its own, a restarted server takes its slot over once the old lease runs out, and host calls bind to the boot that issued them. **A stale owner admits no work, dispenses no credential, emits no result and overwrites no successor's state**, which is verified live in the transaction that writes: a take-over, a release and a renewal each wait for a write that has verified its slot to commit.
+A file has one lease row, held by one activation of one CYFR; another claimant is refused meanwhile. Losing it ends that activation's authority whatever the BEAM's health, and the next opening, a new activation, takes the row once it lapses. Host calls bind to the boot that issued them. **A stale owner admits no work, dispenses no credential, emits no result and overwrites no successor's state**, verified live in the writing transaction: a take-over, a release and a renewal each wait for a write that verified its slot to commit.
 
 ### 6.2 Boot and standing transitions
 
@@ -233,7 +234,7 @@ Only Sanctum reads security rows, and only Sanctum and Arca name the stores that
 
 ### 6.3 Publication
 
-A row or document the host owns publishes fenced: staged immutable, and committed only while the writer's live ownership and the revision it read both still hold, each writer verifying its live slot in its writing transaction. The resource revision, the member generation and the lease row's **fence**, a write token for the lease row alone and never a publication's identity, are three numbers kept apart.
+A row or document the host owns publishes fenced: staged immutable, and committed only while the writer's live ownership and the revision it read both still hold, each writer verifying its live slot in its writing transaction. The resource revision, the lease generation and the lease row's **fence**, its write token and never a publication's identity, are three numbers kept apart.
 
 ### 6.4 Decision audit
 
@@ -249,16 +250,16 @@ A standing or credential change reaches a new admission at once, and an open str
 
 ### 6.7 Schema
 
-One baseline migration is the schema, and a database runs only under the release whose schema fingerprint it records. *Not built yet:* a schema upgrade path.
+One baseline migration is the schema, and a file opens only under the release and CYFR whose fingerprint and id it records. *Not built yet:* a schema upgrade path.
 
 ### 6.8 Configuration and settings
 
-Configuration is parsed explicitly, an invalid security-relevant value refused, and each CYFR's keyring its own, never derived. An unreadable settings store refuses the boot. Beside the private address, the browser address and the link are deployment settings the listeners, exposure and proxy trust follow (`Cyfr.RuntimeConfig`): only the machine's `cyfr` writes them, and the boot refuses a setting that contradicts it.
+Configuration is parsed explicitly, an invalid security-relevant value refused, and each CYFR's keyring its own, never derived. An unreadable settings store refuses the opening. Beside the private address, the browser address and the link are deployment settings the listeners, exposure and proxy trust follow (`Cyfr.RuntimeConfig`): only the machine's `cyfr` writes them, and the boot refuses a setting that contradicts it.
 
 ### 6.9 Backup, runtime and budgets
 
-- Update, backup and restore are the machine's `cyfr` commands, and each stops this host's stack. An update is refused before anything stops when its schema fingerprint is not the running server's. An update, a backup and a restore each refuse while a server outside the stack holds a live slot, whatever its release.
-- A restore is declared: the boot consumes its marker under the live lease before any admission path opens, and its one transition retires or suspends every authority the backup carried, so restored authority never re-enables itself, but for a program's own sign-in, which comes back live with its kept folder. *Not built yet:* an outside rollback floor against an undeclared restore.
+- Update, backup and restore are the machine's `cyfr` commands, and each stops this host's stack. An update is refused before anything stops when its schema fingerprint is not the running server's. Each refuses while a lease outside the stack stands, whatever its release.
+- A restore is declared: an opening consumes its marker under its lease before its gate opens, and its one transition retires or suspends every authority the backup carried, so restored authority never re-enables itself, but for a program's own sign-in, which comes back live with its kept folder. *Not built yet:* an outside rollback floor against an undeclared restore.
 - A storage reserve keeps headroom to take authority away (`Cyfr.StorageReserve`): below it the gate admits only reads, the operations declared `reduces_authority` and the confirmations they need, and the server's renewal and shutdown never refuse.
 - Startup and shutdown run in dependency order, and a latency budget is stated by the proof that measures it.
 
@@ -277,10 +278,10 @@ Prism is one screen in two layers: the canvas and the other tinctures, in frames
 
 ## 8. Homes, glasses and hubs
 
-- A home is the one installation that decides for an athanor, and every athanor has exactly one, served by one server on its database (§6.1); a node is the home of every athanor its store holds.
+- A home is the one installation that decides for an athanor, and every athanor has exactly one, served by one opening of its file (§6.1); a node is the home of every athanor its store holds.
 - The glass is the client: display, input and one key of its person's account that it never exports.
 - A hub is the always-on home of shared threads, and a door is a home's own rule for whom it admits (`Sanctum.Door`).
-- Home, glass, hub, node and door are this document's words, and nothing a person reads uses them (`scripts/ci/vocabulary.sh`).
+- Home, glass, hub, node and door are this document's words, a home is an instance in code, and nothing a person reads uses them (`scripts/ci/vocabulary.sh`).
 - Every wire between homes names its version; the link uses Tailscale's relays.
 - *Not built yet:* replicas and their journal, home transfer, the hub as a model provider and as a standby, push delivery to a glass, notices and their read state across homes, and the governance floor over an export of a shared thread.
 
