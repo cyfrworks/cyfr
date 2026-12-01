@@ -982,7 +982,7 @@ defmodule Opus.Schedules.OwnershipFenceTest do
       ended_by_its_run!(scheduler, actor, schedule, occurrence_id, execution_id)
     end
 
-    test "lets a run its restarted scheduler adopted end its own occurrence, though its member's clock lags the cell's",
+    test "lets a run its restarted scheduler adopted end its own occurrence, though its member's clock lags the store's",
          %{ctx: ctx, actor: actor} do
       claimant!(activation())
       script!([{:probe, self()}, %{"ran" => true}])
@@ -1014,7 +1014,7 @@ defmodule Opus.Schedules.OwnershipFenceTest do
              )
 
       # The run has gone on past two ticks; it closes its execution, stamped
-      # by a member whose wall clock runs a minute behind the cell's, and its
+      # by a member whose wall clock runs a minute behind the store's, and its
       # task is held before its own end of the occurrence.
       age!(occurrence_id)
       :erlang.suspend_process(task)
@@ -1747,7 +1747,7 @@ defmodule Opus.Schedules.OwnershipFenceTest do
     occurrence.id
   end
 
-  # This member's lease runs out on the cell's clock with no successor: the
+  # This member's lease runs out on the store's clock with no successor: the
   # row still names it, so its own renew takes the slot back.
   defp lapse!(%{node: node}) do
     past = DateTime.add(Arca.ServerMetaStorage.now!(), -1_000, :millisecond)

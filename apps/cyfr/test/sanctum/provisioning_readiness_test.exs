@@ -297,7 +297,7 @@ defmodule Sanctum.ProvisioningReadinessTest do
     end
   end
 
-  test "a member that holds no slot in the cell starts no fill", %{ctx: ctx, athanor: athanor} do
+  test "a member that holds no slot starts no fill", %{ctx: ctx, athanor: athanor} do
     # The standing is read from `Arca.ControlPlane`, which answers from a
     # term and a monotonic countdown: no query, so a reader's path pays
     # nothing for asking on the way in.

@@ -12,7 +12,7 @@ defmodule Opus.ProgramsTest do
   lifetime, and speaks MCP over a session per backend signed with its owner
   key; a session is read only while a call is outstanding, so one left
   alone is ended by idle and the next call opens and initializes it again,
-  and one that ends fails the call awaiting it; one member of the cell
+  and one that ends fails the call awaiting it; one opening of the CYFR
   holds each owner's claim, a member that loses it tells its holders to
   stand down without revoking what a peer now runs, and a claim that only
   lapsed is asked for again; every stop path releases the owner; renewal
@@ -45,7 +45,7 @@ defmodule Opus.ProgramsTest do
   @root :crypto.strong_rand_bytes(32)
   @secret "ghp_backends-test-secret-0123456789"
   @generation_key {Arca.ControlPlane, :generation}
-  # A member of the cell that is not this one. Every claim assertion below
+  # An owner that is not the open activation. Every claim assertion below
   # reads the one row of a freshly inserted server id, so it measures this
   # test's own delta on a key nothing else in the suite writes.
   @peer "peer@cell#boot_0199a000-0000-7000-8000-00000000cell"

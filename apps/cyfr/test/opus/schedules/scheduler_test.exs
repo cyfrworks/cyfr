@@ -1498,7 +1498,7 @@ defmodule Opus.Schedules.SchedulerTest do
     script!([%{"ran" => true}])
     schedule = create_schedule(ctx)
 
-    # A peer holding a slot of this cell, and an occurrence it claimed a
+    # A peer holding a slot, and an occurrence it claimed a
     # moment ago. The slot is this case's own node name, so nothing else
     # in the suite writes the row it measures.
     peer_node = "peer-#{System.unique_integer([:positive])}@cell"

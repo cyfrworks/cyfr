@@ -626,9 +626,11 @@ defmodule Opus.HostTest do
 
       assert attempt.claimed_by == nil
 
-      # Held by the control plane: dispatched to no worker service.
+      # Held by the control plane: dispatched to no worker service, and
+      # held by the opening that holds the lease.
+      {:ok, activation} = Arca.ControlPlane.owner()
       assert attempt.service_id == nil
-      assert attempt.boot_id == Opus.Record.boot_id()
+      assert attempt.boot_id == activation
 
       fixture =
         Map.merge(AttemptFixtures.current!(ctx.athanor_id, execution.id), %{

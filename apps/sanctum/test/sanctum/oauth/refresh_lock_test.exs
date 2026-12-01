@@ -3,7 +3,7 @@
 
 defmodule Sanctum.OAuth.RefreshLockTest do
   @moduledoc """
-  The refresh single flight across the cell: the `oauth_refresh` claim is
+  The refresh single flight across the CYFR: the `oauth_refresh` claim is
   what stops two members POSTing the same refresh token at once, and it is
   given up as soon as the refresh returns rather than held for its lease.
 
@@ -42,7 +42,7 @@ defmodule Sanctum.OAuth.RefreshLockTest do
      claim_key: "#{athanor_id}:#{credential_id}"}
   end
 
-  test "the leader claims the cell's row and gives it up as soon as the refresh returns", %{
+  test "the leader claims the CYFR's row and gives it up as soon as the refresh returns", %{
     key: key,
     claim_key: claim_key
   } do
@@ -103,7 +103,7 @@ defmodule Sanctum.OAuth.RefreshLockTest do
     assert {:ok, "the peer's"} = RefreshLock.run(key, refresh, fn -> {:ok, "the peer's"} end)
 
     assert :counters.get(posted, 1) == 0,
-           "this member POSTed beside the member that held the cell's claim"
+           "this member POSTed beside the member that held the CYFR's claim"
 
     # The peer's claim is untouched: a live claim is never taken.
     assert {:ok, still_held} = JobClaims.read(@kind, claim_key)
