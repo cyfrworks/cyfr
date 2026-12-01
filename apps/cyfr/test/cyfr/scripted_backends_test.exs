@@ -3,17 +3,15 @@
 
 defmodule Cyfr.Test.ScriptedBackendsTest do
   @moduledoc """
-  The scripted backends service lapses an owner at its lease's end: once
-  the lease its sync set has run out, the session message that finds it is
-  refused `lapsed` and every later one `unknown_owner`, since a scripted
-  owner drains at once and leaves the owners (the backends role keeps a
-  lapsed owner routed, `lapsed`, until a sync, a release, a reconcile or a
-  removal retires it: Prima.LocusBackends' text); a renewal
-  answers it unknown and a release and a status name it no more, until a
-  sync admits it again. A close asks for no owner: it ends only the
-  lifetime it names, at the version that signed it. A client that went on using
-  an owner whose lease it let run out is refused here as the service
-  refuses it.
+  The scripted backends service lapses an owner at its lease's end, as
+  Prima.LocusBackends' text says the backends role does: once the lease its
+  sync set has run out, the owner stays routed, its session messages and a
+  sync at its version are refused `lapsed`, a renewal answers it unknown
+  and a status names it `draining`, until a sync at another version, a
+  release, a reconcile that does not keep it or its disk's removal retires
+  it. A close asks for no owner: it ends only the lifetime it names, at the
+  version that signed it. A client that went on using an owner whose lease
+  it let run out is refused here as the service refuses it.
   """
 
   use ExUnit.Case, async: false
@@ -34,7 +32,7 @@ defmodule Cyfr.Test.ScriptedBackendsTest do
     %{fake: fake, root: root}
   end
 
-  test "an owner a renewal found lapsed is gone: every session message is refused unknown_owner, and no control names it",
+  test "a lapsed owner stays routed: a renewal finds it unknown, its session messages and a sync at its version are lapsed, a status names it draining, and a release retires it",
        %{fake: fake, root: root} do
     assert %{status: 200} = control(fake, root, 1, sync(root))
     assert %{status: 200, body: %{"status" => "running"}} = open(fake, root, "before")
@@ -48,29 +46,54 @@ defmodule Cyfr.Test.ScriptedBackendsTest do
           %{type: :send, owner: owner(), e: 1, session: @session, lines: ["{}"]},
           %{type: :recv, owner: owner(), e: 1, session: @session, after: 0, max_wait_ms: 0}
         ] do
-      assert %{status: 409, body: %{"error" => "unknown_owner"}} = session(fake, root, message),
-             "#{message.type} was answered for a gone owner"
+      assert %{status: 409, body: %{"error" => "lapsed"}} = session(fake, root, message),
+             "#{message.type} was answered for a lapsed owner"
     end
 
-    assert %{status: 200, body: %{"released" => []}} =
-             control(fake, root, 3, %{type: :release, owners: [entry()]})
+    assert %{status: 409, body: %{"error" => "lapsed"}} = control(fake, root, 3, sync(root))
+
+    assert %{status: 200, body: %{"owners" => [%{"state" => "draining", "lease_ms_left" => 0}]}} =
+             control(fake, root, 4, %{type: :status, owners: [owner()]})
+
+    assert %{status: 200, body: %{"released" => [_]}} =
+             control(fake, root, 5, %{type: :release, owners: [entry()]})
 
     assert %{status: 200, body: %{"owners" => []}} =
-             control(fake, root, 4, %{type: :status, owners: [owner()]})
+             control(fake, root, 6, %{type: :status, owners: [owner()]})
+
+    assert %{status: 409, body: %{"error" => "unknown_owner"}} = open(fake, root, "released")
+    assert %{status: 200} = control(fake, root, 7, sync(root))
+    assert %{status: 200, body: %{"status" => "running"}} = open(fake, root, "again")
   end
 
-  # Locus's own admission lapses an owner whose lease it finds run out,
-  # and answers that message `lapsed`; once the owner has drained it is
-  # gone, and a later message is answered `unknown_owner`.
-  test "the session message that finds the lease run out is refused lapsed, the next unknown_owner, and a sync admits the owner again",
+  # The other three that retire a lapsed owner: a sync at another version
+  # admits that version, and a reconcile that does not keep the owner, or
+  # its disk's removal, leaves none; a reconcile that keeps it leaves it
+  # lapsed.
+  test "a sync at another version, a reconcile that does not keep it and its disk's removal retire a lapsed owner; a reconcile that keeps it does not",
        %{fake: fake, root: root} do
     assert %{status: 200} = control(fake, root, 1, sync(root))
     lapse!(fake)
-    assert %{status: 409, body: %{"error" => "lapsed"}} = open(fake, root, "lapsed")
-    assert %{status: 409, body: %{"error" => "unknown_owner"}} = open(fake, root, "gone")
 
-    assert %{status: 200} = control(fake, root, 2, sync(root))
-    assert %{status: 200, body: %{"status" => "running"}} = open(fake, root, "again")
+    assert %{status: 200, body: %{"released" => []}} =
+             control(fake, root, 2, %{type: :reconcile, keep: [entry()]})
+
+    assert %{status: 409, body: %{"error" => "lapsed"}} = control(fake, root, 3, sync(root))
+    assert %{status: 200} = control(fake, root, 4, sync(root, 2))
+    assert %{status: 200, body: %{"status" => "running"}} = open(fake, root, "next", 2)
+
+    for {seq, retire} <- [
+          {5, %{type: :reconcile, keep: []}},
+          {8, %{type: :remove_disk, athanor: @owner.athanor}}
+        ] do
+      lapse!(fake)
+      assert %{status: 200} = control(fake, root, seq, retire)
+
+      assert %{status: 200, body: %{"owners" => []}} =
+               control(fake, root, seq + 1, %{type: :status, owners: [owner()]})
+
+      assert %{status: 200} = control(fake, root, seq + 2, sync(root, 2))
+    end
   end
 
   test "a gone owner's session is closed by its opener's proof, and by no other version's", %{
@@ -82,12 +105,15 @@ defmodule Cyfr.Test.ScriptedBackendsTest do
     assert %{status: 200, body: %{"session" => _id}} = session(fake, root, late)
     lapse!(fake)
 
-    assert %{status: 200, body: %{"owners" => []}} =
+    assert %{status: 200, body: %{"owners" => [%{"state" => "draining"}]}} =
              control(fake, root, 2, %{type: :status, owners: [owner()]})
 
     assert %{status: 200, body: %{"status" => "closed"}} = close(fake, root, late)
 
-    assert %{status: 200} = control(fake, root, 3, sync(root))
+    assert %{status: 200, body: %{"released" => [_]}} =
+             control(fake, root, 3, %{type: :release, owners: [entry()]})
+
+    assert %{status: 200} = control(fake, root, 4, sync(root))
     following = %{open_message() | key: "next"}
     assert %{status: 200, body: %{"session" => next}} = session(fake, root, following)
     assert %{status: 200} = close(fake, root, following, %{@owner | epoch: 2})
@@ -153,7 +179,7 @@ defmodule Cyfr.Test.ScriptedBackendsTest do
         :lapse ->
           lapse!(fake)
 
-          assert %{status: 200, body: %{"owners" => []}} =
+          assert %{status: 200, body: %{"owners" => [%{"state" => "draining"}]}} =
                    control(fake, root, 2, %{type: :status, owners: [owner()]})
       end
 
@@ -164,9 +190,10 @@ defmodule Cyfr.Test.ScriptedBackendsTest do
 
       # What a caller can read of the session holds nothing of that line.
       # A lapsed owner's session is read no more, so there the answer
-      # above is the only witness.
+      # above is the only witness; a release retires the owner, and a sync
+      # admits it again.
       if ending == :lapse do
-        assert %{status: 409, body: %{"error" => "unknown_owner"}} =
+        assert %{status: 409, body: %{"error" => "lapsed"}} =
                  session(fake, root, %{
                    type: :recv,
                    owner: owner(),
@@ -176,7 +203,8 @@ defmodule Cyfr.Test.ScriptedBackendsTest do
                    max_wait_ms: 0
                  })
 
-        assert %{status: 200} = control(fake, root, 3, sync(root))
+        assert %{status: 200} = control(fake, root, 3, %{type: :release, owners: [entry()]})
+        assert %{status: 200} = control(fake, root, 4, sync(root))
       else
         assert %{status: 200, body: %{"running" => false} = received} =
                  session(fake, root, %{
@@ -215,14 +243,19 @@ defmodule Cyfr.Test.ScriptedBackendsTest do
     )
   end
 
-  defp sync(root) do
+  defp sync(root, epoch \\ 1) do
     {:ok, sealed} =
-      Wire.seal(Wire.seal_key(root), @owner, @boot, Jason.encode!(%{"cat" => %{}}))
+      Wire.seal(
+        Wire.seal_key(root),
+        %{@owner | epoch: epoch},
+        @boot,
+        Jason.encode!(%{"cat" => %{}})
+      )
 
     %{
       type: :sync,
       owner: owner(),
-      e: 1,
+      e: epoch,
       lease_ms: @lease_ms,
       idle_ms: 60_000,
       sealed: sealed,
@@ -242,8 +275,10 @@ defmodule Cyfr.Test.ScriptedBackendsTest do
       argv: []
     }
 
-  defp open(fake, root, nonce),
-    do: session(fake, root, %{open_message() | key: "key-#{nonce}"})
+  defp open(fake, root, nonce, epoch \\ 1) do
+    {:ok, body} = Wire.encode_session(%{open_message() | key: "key-#{nonce}", e: epoch})
+    invoke(fake, root, :session, %{@owner | epoch: epoch}, body)
+  end
 
   defp close(fake, root, opened, opener \\ @owner) do
     named = Map.take(opened, [:program, :home_id, :key, :mode, :lifetime])
