@@ -18,7 +18,7 @@ defmodule Sanctum.DeviceWriteWindowTest do
   standing was read there. Each change still completes while the device
   stands.
 
-  These need what only this suite has: the component domain a webhook's
+  These need what only this suite has: the Compendium domain a webhook's
   target is checked in. A grant's token endpoint is a scripted
   provider's (`:sanctum, :scripted_oauth_provider`). The vault's own
   writes are the sanctum suite's (`Sanctum.IssuanceTest`),
@@ -81,8 +81,8 @@ defmodule Sanctum.DeviceWriteWindowTest do
     {:ok, session_ctx} =
       Sanctum.Caller.establish(session.token, focus: athanor.id, refresh: false, entry: :loopback)
 
-    {:ok, _component} =
-      Sanctum.Test.ComponentHelpers.register_test_component(
+    {:ok, _entry} =
+      Sanctum.Test.EntryHelpers.register_test_entry(
         "handler",
         "1.0.0",
         "r",

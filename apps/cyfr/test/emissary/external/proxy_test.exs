@@ -451,7 +451,7 @@ defmodule Emissary.External.ProxyTest do
       assert row.root_execution_id == parent
       assert row.status == "failed"
       assert is_binary(row.error_message)
-      assert is_binary(row.component_digest)
+      assert is_binary(row.reference_digest)
       # The row is the execution of the in-chain call that made it.
       assert row.call_id == call_id
 

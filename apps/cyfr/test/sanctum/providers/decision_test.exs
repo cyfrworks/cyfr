@@ -420,7 +420,7 @@ defmodule Sanctum.Providers.DecisionTest do
 
   defp granting(tools) do
     alias Prima.Test.AuthorityFixtures
-    source = AuthorityFixtures.formula_ref()
+    source = AuthorityFixtures.caller_ref()
 
     {:ok, blob} =
       AuthorityFixtures.graph_map()

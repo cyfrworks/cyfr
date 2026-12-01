@@ -655,7 +655,7 @@ func underPath(p, root string) bool {
 }
 
 // stackWriter writes an archive the stack streamed into the snapshot. The
-// archive comes from storage the server and its components write, so it
+// archive comes from storage the server and its reagents write, so it
 // is untrusted: every entry is placed by its container path, an absolute
 // name or one that climbs is refused, the storage root's entries land
 // under the snapshot's storage directory through an os.Root, each under a

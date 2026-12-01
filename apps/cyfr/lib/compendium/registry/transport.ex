@@ -56,7 +56,7 @@ defmodule Compendium.Registry.Transport do
   One path segment of a registry URL, escaped.
 
   `URI.encode/1`'s default predicate leaves the reserved characters alone —
-  `URI.encode("a/b") == "a/b"` — so a slug or component name interpolated into
+  `URI.encode("a/b") == "a/b"` — so a slug or entry name interpolated into
   a path could otherwise rewrite the path it was placed in. Every unreserved
   character a real slug, namespace or version uses survives untouched.
   """

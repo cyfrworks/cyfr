@@ -97,7 +97,7 @@ pub struct Runner {
 pub struct Ended {
     /// CYFR recorded the attempt's close (or closed it at its attach).
     pub closed: bool,
-    /// The runner stopped the component's call, or one of the attempt's
+    /// The runner stopped the reagent's call, or one of the attempt's
     /// calls ended lost or uncertain: the runner is not reused.
     pub unclean: bool,
 }
@@ -532,7 +532,7 @@ impl<P: Post> Post for Naming<'_, P> {
     }
 }
 
-/// What a run of the component came to.
+/// What a run of the reagent came to.
 enum Run_ {
     Output(Json),
     Failed(String),
@@ -576,7 +576,7 @@ async fn attempt(
             Err(ended) => return ended,
         },
     };
-    let reference = &assignment.component.reference;
+    let reference = &assignment.reagent.reference;
     let Ok(authority) = authority::read(&assignment.authority) else {
         crate::log_line!(
             "cyfr-runner: {} cannot run its assignment",
@@ -615,7 +615,7 @@ async fn attempt(
     let work = tokio::spawn(execute(
         runner.engine.clone(),
         host.clone(),
-        assignment.component.digest.clone(),
+        assignment.reagent.digest.clone(),
         imports.clone(),
         // The call document, held cleared: its arguments may carry what
         // the reagent fetches with.
@@ -651,7 +651,7 @@ async fn attempt(
     close(host, outcome).await
 }
 
-/// An attempt's component work on a worker thread, aborted when it is
+/// An attempt's reagent work on a worker thread, aborted when it is
 /// dropped.
 struct Work(tokio::task::JoinHandle<Run_>);
 
@@ -782,7 +782,7 @@ async fn execute(
     }
 }
 
-// The component's bytes, by its digest, only when they hash to it.
+// The reagent's bytes, by its digest, only when they hash to it.
 async fn fetch(host: &Host, digest: &str) -> Result<Vec<u8>, String> {
     let outcome = host
         .call(

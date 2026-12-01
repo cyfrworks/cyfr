@@ -3,10 +3,10 @@
 
 defmodule Compendium.Semver do
   @moduledoc """
-  The component domain's spelling of the one version ordering.
+  The entry domain's spelling of the one version ordering.
 
   The comparator itself is `Prima.Semver`, where the identity domain reads
-  it too (`Prima.ComponentRow.latest_of/1` orders rows with it): registered
+  it too (`Prima.EntryRow.latest_of/1` orders rows with it): registered
   versions are validated semver, so unparsable input reaches ordering only
   from remote tag lists and seed directory names, and the order is total
   anyway. Never raises. Supersession (`strictly_newer?/2`) is deliberately

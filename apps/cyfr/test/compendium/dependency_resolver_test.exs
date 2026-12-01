@@ -49,7 +49,7 @@ defmodule Compendium.DependencyResolverTest do
         }
       }
 
-      assert {:ok, deps} = DependencyResolver.extract_from_manifest(manifest, "comp_test")
+      assert {:ok, deps} = DependencyResolver.extract_from_manifest(manifest, "ent_test")
       assert length(deps) == 2
 
       claude = Enum.find(deps, &(&1.dep_name == "claude"))
@@ -66,16 +66,16 @@ defmodule Compendium.DependencyResolverTest do
 
     test "returns empty list when no dependencies declared" do
       manifest = %{"version" => "1.0.0"}
-      assert {:ok, []} = DependencyResolver.extract_from_manifest(manifest, "comp_test")
+      assert {:ok, []} = DependencyResolver.extract_from_manifest(manifest, "ent_test")
     end
 
     test "returns empty list for nil manifest" do
-      assert {:ok, []} = DependencyResolver.extract_from_manifest(nil, "comp_test")
+      assert {:ok, []} = DependencyResolver.extract_from_manifest(nil, "ent_test")
     end
 
     test "returns empty list when static is nil" do
       manifest = %{"dependencies" => %{"dynamic" => %{"discovery" => "entry.search"}}}
-      assert {:ok, []} = DependencyResolver.extract_from_manifest(manifest, "comp_test")
+      assert {:ok, []} = DependencyResolver.extract_from_manifest(manifest, "ent_test")
     end
 
     test "returns error for invalid ref" do
@@ -90,7 +90,7 @@ defmodule Compendium.DependencyResolverTest do
           }
         }
 
-        assert {:error, _reason} = DependencyResolver.extract_from_manifest(manifest, "comp_test")
+        assert {:error, _reason} = DependencyResolver.extract_from_manifest(manifest, "ent_test")
       end
     end
 
@@ -103,7 +103,7 @@ defmodule Compendium.DependencyResolverTest do
         }
       }
 
-      assert {:ok, [dep]} = DependencyResolver.extract_from_manifest(manifest, "comp_test")
+      assert {:ok, [dep]} = DependencyResolver.extract_from_manifest(manifest, "ent_test")
       assert dep.dep_name == "claude"
       assert dep.dep_kind == "t"
       assert dep.dep_namespace == "local"
@@ -119,7 +119,7 @@ defmodule Compendium.DependencyResolverTest do
         }
       }
 
-      assert {:ok, [dep]} = DependencyResolver.extract_from_manifest(manifest, "comp_test")
+      assert {:ok, [dep]} = DependencyResolver.extract_from_manifest(manifest, "ent_test")
       assert dep.optional == false
     end
   end
@@ -191,7 +191,7 @@ defmodule Compendium.DependencyResolverTest do
     test "a dependency is met only by an entry of its kind", %{ctx: ctx} do
       # A tincture named board; no reagent of that name.
       unit =
-        Arca.Test.UnitFixtures.tenant_component!(ctx, "t", "local", "board", "1.0.0",
+        Arca.Test.UnitFixtures.tenant_entry!(ctx, "t", "local", "board", "1.0.0",
           manifest: %{
             "name" => "board",
             "version" => "1.0.0",
@@ -213,7 +213,7 @@ defmodule Compendium.DependencyResolverTest do
         }
       }
 
-      {:ok, deps} = DependencyResolver.extract_from_manifest(manifest, "comp_root")
+      {:ok, deps} = DependencyResolver.extract_from_manifest(manifest, "ent_root")
       result = DependencyResolver.classify_availability(ctx, deps)
 
       assert Enum.map(result.present, & &1.dependency_ref) == [
@@ -282,7 +282,7 @@ defmodule Compendium.DependencyResolverTest do
   describe "resolve_tree/3" do
     test "returns empty tree when no dependencies", %{ctx: ctx} do
       manifest = %{"version" => "1.0.0"}
-      assert {:ok, []} = DependencyResolver.resolve_tree(ctx, "comp_test", manifest)
+      assert {:ok, []} = DependencyResolver.resolve_tree(ctx, "ent_test", manifest)
     end
 
     test "returns tree with deps", %{ctx: ctx} do
@@ -294,7 +294,7 @@ defmodule Compendium.DependencyResolverTest do
         }
       }
 
-      assert {:ok, tree} = DependencyResolver.resolve_tree(ctx, "comp_test", manifest)
+      assert {:ok, tree} = DependencyResolver.resolve_tree(ctx, "ent_test", manifest)
       assert length(tree) == 1
 
       node = hd(tree)
@@ -325,7 +325,7 @@ defmodule Compendium.DependencyResolverTest do
   # that are not JSON.
   defp corrupt_manifest!(name) do
     {1, _} =
-      Ecto.Query.from(c in Arca.Schemas.Component, where: c.name == ^name)
+      Ecto.Query.from(c in Arca.Schemas.Entry, where: c.name == ^name)
       |> Arca.Repo.update_all(set: [manifest: ~s({"dependencies": )])
 
     :ok
@@ -340,7 +340,7 @@ defmodule Compendium.DependencyResolverTest do
       manifest = %{"dependencies" => %{"static" => [%{"ref" => ref}]}}
 
       assert {:error, {:dependency_unreadable, ^ref, :malformed_manifest}} =
-               DependencyResolver.resolve_tree(ctx, "comp_root", manifest)
+               DependencyResolver.resolve_tree(ctx, "ent_root", manifest)
     end
 
     test "is no missing dependency to pull: the closure reads as an error", %{ctx: ctx} do
@@ -380,7 +380,7 @@ defmodule Compendium.DependencyResolverTest do
 
       manifest = %{"dependencies" => %{"static" => [%{"ref" => "r:local.multi-ver"}]}}
 
-      assert {:ok, [node]} = DependencyResolver.resolve_tree(ctx, "comp_root", manifest)
+      assert {:ok, [node]} = DependencyResolver.resolve_tree(ctx, "ent_root", manifest)
       assert node.dep_name == "multi-ver"
       assert [child] = node.children
       assert child.dep_name == "marker-dep"

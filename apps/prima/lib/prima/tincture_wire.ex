@@ -14,7 +14,7 @@ defmodule Prima.TinctureWire do
   URL or the body:
 
     * `invoke` — call a reagent the tincture declares: `ref` (a reagent's
-      reference, `Prima.ComponentRef`), `function` (its canonical name,
+      reference, `Prima.EntryRef`), `function` (its canonical name,
       `function_name?/1`) and `args` (an object of its arguments by
       name). The reagent runs the call document
       `{"function": <function>, "args": <args>}` (`Prima.Call`);
@@ -138,7 +138,7 @@ defmodule Prima.TinctureWire do
       on that page to open at; which pages exist, and which take a record,
       are Prism's;
     * `grant` — ask for the person's grant to an entry: `args.ref`, an
-      entry's reference (`Prima.ComponentRef`), a reagent's or a
+      entry's reference (`Prima.EntryRef`), a reagent's or a
       tincture's, at a version or none, and nothing else. Which entry it
       names, and whether the person is asked, are the shell's; the person
       confirms in CYFR's own prompt;
@@ -604,7 +604,7 @@ defmodule Prima.TinctureWire do
   def public_identity?(%{athanor: athanor, publisher: publisher, name: name} = identity)
       when map_size(identity) == 3 and is_binary(athanor) do
     Regex.match?(@athanor_segment, athanor) and
-      Prima.ComponentRef.validate_ref_parts(publisher, name) == :ok
+      Prima.EntryRef.validate_ref_parts(publisher, name) == :ok
   end
 
   def public_identity?(_identity), do: false
@@ -711,7 +711,7 @@ defmodule Prima.TinctureWire do
   defp public(fields, _body), do: {:ok, fields}
 
   defp reagent_ref(ref) when is_binary(ref) do
-    case Prima.ComponentRef.parse(ref) do
+    case Prima.EntryRef.parse(ref) do
       {:ok, %{kind: "r"}} -> {:ok, ref}
       _other -> {:error, "ref must be a reagent's reference"}
     end
@@ -1326,7 +1326,7 @@ defmodule Prima.TinctureWire do
   defp shell_args(:open, %{"ref" => ref, "call" => call} = args)
        when map_size(args) in [2, 3] do
     cond do
-      not match?({:ok, %{kind: "t"}}, Prima.ComponentRef.parse(ref)) ->
+      not match?({:ok, %{kind: "t"}}, Prima.EntryRef.parse(ref)) ->
         {:error, "open names a tincture reference"}
 
       not call?(call) ->
@@ -1452,8 +1452,8 @@ defmodule Prima.TinctureWire do
 
   # Exactly `ref`, an entry's reference: a reagent's or a tincture's.
   defp grant_args?(%{"ref" => ref} = args) when map_size(args) == 1 do
-    case Prima.ComponentRef.parse(ref) do
-      {:ok, %{kind: kind}} -> kind in Prima.ComponentRef.kinds()
+    case Prima.EntryRef.parse(ref) do
+      {:ok, %{kind: kind}} -> kind in Prima.EntryRef.kinds()
       _ -> false
     end
   end

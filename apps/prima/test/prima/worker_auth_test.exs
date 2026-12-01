@@ -425,12 +425,12 @@ defmodule Prima.WorkerAuthTest do
   # A read assignment as its payload spells it: every member it carries,
   # none for an absent optional one.
   defp read_wire(%Assignment{} = read) do
-    component =
+    reagent =
       %{
-        "ref" => read.component.ref,
-        "digest" => read.component.digest,
-        "declared_needs" => read.component.declared_needs,
-        "activation_digest" => read.component.activation_digest
+        "ref" => read.reagent.ref,
+        "digest" => read.reagent.digest,
+        "declared_needs" => read.reagent.declared_needs,
+        "activation_digest" => read.reagent.activation_digest
       }
 
     step = read.step && %{"id" => read.step.id, "generation" => read.step.generation}
@@ -439,7 +439,7 @@ defmodule Prima.WorkerAuthTest do
     |> Map.from_struct()
     |> Map.merge(%{
       actor: Prima.Actor.to_wire(read.actor),
-      component: component,
+      reagent: reagent,
       step: step
     })
     |> Map.new(fn {name, value} -> {Atom.to_string(name), without_nil(value)} end)

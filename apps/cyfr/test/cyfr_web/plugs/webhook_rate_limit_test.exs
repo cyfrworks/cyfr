@@ -19,7 +19,7 @@ defmodule CyfrWeb.Plugs.WebhookRateLimitTest do
   end
 
   defp create_webhook!(ctx, name, opts \\ %{}) do
-    Sanctum.Test.ComponentHelpers.register_test_component("h", "1.0.0", "r", %{})
+    Sanctum.Test.EntryHelpers.register_test_entry("h", "1.0.0", "r", %{})
     profile = Sanctum.Test.ConsentFixtures.bindable_profile(ctx, "r:local.h")
 
     attrs =

@@ -82,7 +82,7 @@ defmodule PrismWeb.CommandPaletteTest do
       "tincture" => %{"entry" => "index.html"}
     }
 
-    Arca.Test.UnitFixtures.tenant_component!(ctx, "t", "local", "palette-app", "1.0.0",
+    Arca.Test.UnitFixtures.tenant_entry!(ctx, "t", "local", "palette-app", "1.0.0",
       manifest: manifest,
       files: [{"index.html", "<!doctype html><title>palette-app</title>"}]
     )
@@ -107,7 +107,7 @@ defmodule PrismWeb.CommandPaletteTest do
     athanor = seated_athanor()
     ctx = %{Sanctum.TestContext.local() | user_id: user.user_id, athanor_id: athanor.id}
 
-    Arca.Test.UnitFixtures.tenant_component!(ctx, "t", "local", "palette-word", "1.0.0",
+    Arca.Test.UnitFixtures.tenant_entry!(ctx, "t", "local", "palette-word", "1.0.0",
       manifest: %{
         "name" => "palette-word",
         "version" => "1.0.0",
@@ -143,7 +143,7 @@ defmodule PrismWeb.CommandPaletteTest do
     athanor = seated_athanor()
     ctx = %{Sanctum.TestContext.local() | user_id: user.user_id, athanor_id: athanor.id}
 
-    Arca.Test.UnitFixtures.tenant_component!(ctx, "t", "local", "palette-bird", "1.0.0",
+    Arca.Test.UnitFixtures.tenant_entry!(ctx, "t", "local", "palette-bird", "1.0.0",
       manifest: %{
         "name" => "palette-bird",
         "version" => "1.0.0",
@@ -154,7 +154,7 @@ defmodule PrismWeb.CommandPaletteTest do
       files: [{"index.html", "<!doctype html><title>palette-bird</title>"}]
     )
 
-    Arca.Test.UnitFixtures.tenant_component!(ctx, "t", "local", "api-kit", "1.0.0",
+    Arca.Test.UnitFixtures.tenant_entry!(ctx, "t", "local", "api-kit", "1.0.0",
       manifest: %{
         "name" => "api-kit",
         "version" => "1.0.0",
@@ -209,7 +209,7 @@ defmodule PrismWeb.CommandPaletteTest do
     ctx = %{Sanctum.TestContext.local() | user_id: user.user_id, athanor_id: athanor.id}
 
     for publisher <- ["local", "acme"] do
-      Arca.Test.UnitFixtures.tenant_component!(ctx, "t", publisher, "twin-dash", "1.0.0",
+      Arca.Test.UnitFixtures.tenant_entry!(ctx, "t", publisher, "twin-dash", "1.0.0",
         manifest: %{
           "name" => "twin-dash",
           "version" => "1.0.0",
@@ -239,7 +239,7 @@ defmodule PrismWeb.CommandPaletteTest do
   # it is.
   defp entry_row!(ctx, name, inserted_at, description \\ nil, kind \\ "r", publisher \\ "local") do
     {:ok, _} =
-      Arca.ComponentStorage.put_component(Sanctum.Context.actor(ctx), %{
+      Arca.EntryStorage.put_entry(Sanctum.Context.actor(ctx), %{
         id: "cmp_#{name}",
         name: name,
         version: "0.1.0",
@@ -264,7 +264,7 @@ defmodule PrismWeb.CommandPaletteTest do
   # told it holds them, so a read derives nothing over them.
   defp acknowledged!(ctx) do
     actor = Sanctum.Context.actor(ctx)
-    projection = hd(Prima.ComponentPath.base_prefix())
+    projection = hd(Prima.EntryPath.base_prefix())
     {:ok, token} = Arca.StorageProjectionChanges.snapshot(actor, projection)
 
     {:ok, :acknowledged} =
@@ -424,7 +424,7 @@ defmodule PrismWeb.CommandPaletteTest do
       "tincture" => %{"entry" => "index.html", "desktop" => %{}}
     }
 
-    Arca.Test.UnitFixtures.tenant_component!(ctx, "t", "local", "palette-desk", "1.0.0",
+    Arca.Test.UnitFixtures.tenant_entry!(ctx, "t", "local", "palette-desk", "1.0.0",
       manifest: manifest,
       files: [{"index.html", "<!doctype html><title>palette-desk</title>"}]
     )

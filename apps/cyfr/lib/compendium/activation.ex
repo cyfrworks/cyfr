@@ -79,33 +79,33 @@ defmodule Compendium.Activation do
   @cache_ttl_ms :timer.seconds(60)
 
   @doc """
-  Resolve the activation of a component row and its static closure.
+  Resolve the activation of an entry row and its static closure.
 
   Returns `{:ok, %{digest: digest, graph: graph}}` or `{:error, reason}`.
   A warm root answers from `Arca.Cache` without a walk; the telemetry
   event `[:cyfr, :compendium, :activation, :resolve]` says which.
   """
   @spec resolve(Context.t(), map()) :: {:ok, t()} | {:error, error()}
-  def resolve(%Context{} = ctx, component) when is_map(component) do
+  def resolve(%Context{} = ctx, entry) when is_map(entry) do
     with :ok <- Compendium.ProjectionReconciler.await(ctx, "entries"),
-         do: resolve_current(ctx, component)
+         do: resolve_current(ctx, entry)
   end
 
-  defp resolve_current(ctx, component) do
-    case cache_key(ctx, component) do
+  defp resolve_current(ctx, entry) do
+    case cache_key(ctx, entry) do
       nil ->
-        resolve_uncached(ctx, component)
+        resolve_uncached(ctx, entry)
 
       key ->
         epoch = Arca.Cache.Epoch.current(epoch_key(ctx))
 
         case Arca.Cache.Epoch.get(key, epoch) do
           {:ok, %{digest: _, graph: _} = activation} ->
-            emit_resolve(ctx, component, true)
+            emit_resolve(ctx, entry, true)
             {:ok, activation}
 
           _ ->
-            with {:ok, activation} <- resolve_uncached(ctx, component) do
+            with {:ok, activation} <- resolve_uncached(ctx, entry) do
               Arca.Cache.Epoch.put(key, epoch, activation, @cache_ttl_ms)
               {:ok, activation}
             end
@@ -116,22 +116,22 @@ defmodule Compendium.Activation do
   defp epoch_key(%Context{athanor_id: athanor_id}),
     do: Arca.Cache.Keys.registry_epoch(Prima.Actor.in_athanor(athanor_id))
 
-  defp resolve_uncached(ctx, component) do
-    with {:ok, rows} <- walk(ctx, component, %{}, 0),
+  defp resolve_uncached(ctx, entry) do
+    with {:ok, rows} <- walk(ctx, entry, %{}, 0),
          graph = graph_from_rows(rows),
          {:ok, digest} <- hash_graph(graph) do
-      emit_resolve(ctx, component, false)
+      emit_resolve(ctx, entry, false)
       {:ok, %{digest: digest, graph: graph}}
     end
   end
 
-  defp cache_key(%Context{athanor_id: athanor_id}, component)
+  defp cache_key(%Context{athanor_id: athanor_id}, entry)
        when is_binary(athanor_id) and athanor_id != "" do
-    case release_digest(component) do
+    case release_digest(entry) do
       digest when is_binary(digest) ->
         Arca.Cache.Keys.activation(
           Prima.Actor.in_athanor(athanor_id),
-          Prima.ComponentRow.node_key(component),
+          Prima.EntryRow.node_key(entry),
           digest
         )
 
@@ -140,15 +140,15 @@ defmodule Compendium.Activation do
     end
   end
 
-  defp cache_key(_ctx, _component), do: nil
+  defp cache_key(_ctx, _entry), do: nil
 
-  defp emit_resolve(ctx, component, cached?) do
+  defp emit_resolve(ctx, entry, cached?) do
     :telemetry.execute(
       [:cyfr, :compendium, :activation, :resolve],
       %{count: 1},
       %{
         athanor_id: ctx.athanor_id,
-        node_key: Prima.ComponentRow.node_key(component),
+        node_key: Prima.EntryRow.node_key(entry),
         cached: cached?
       }
     )
@@ -167,15 +167,15 @@ defmodule Compendium.Activation do
   @spec resolve_verified(Context.t(), map()) ::
           {:ok, %{digest: String.t(), graph: graph(), nodes: %{String.t() => verified_node()}}}
           | {:error, error()}
-  def resolve_verified(%Context{} = ctx, component) when is_map(component) do
+  def resolve_verified(%Context{} = ctx, entry) when is_map(entry) do
     with :ok <- Compendium.ProjectionReconciler.await(ctx, "entries"),
-         {:ok, rows} <- walk(ctx, component, %{}, 0),
+         {:ok, rows} <- walk(ctx, entry, %{}, 0),
          graph = graph_from_rows(rows),
          {:ok, digest} <- hash_graph(graph) do
       # Deliberately uncached (verification must be fresh) — but it is the
       # walk on the consent-load hot path, so it must be visible in the
       # same telemetry the cached resolve emits, or its cost is invisible.
-      emit_resolve(ctx, component, false)
+      emit_resolve(ctx, entry, false)
 
       nodes =
         Map.new(rows, fn {key, {row, manifest}} ->
@@ -203,26 +203,26 @@ defmodule Compendium.Activation do
   # Private
   # ============================================================================
 
-  defp walk(_ctx, _component, _acc, depth) when depth > @max_depth do
+  defp walk(_ctx, _entry, _acc, depth) when depth > @max_depth do
     {:error, {:incomplete, :depth_exceeded}}
   end
 
-  # Accumulates the full component row and its decoded manifest per node
+  # Accumulates the full entry row and its decoded manifest per node
   # key; resolve/2 and resolve_verified/2 project what they need from them.
-  defp walk(ctx, component, acc, depth) do
-    key = Prima.ComponentRow.node_key(component)
+  defp walk(ctx, entry, acc, depth) do
+    key = Prima.EntryRow.node_key(entry)
 
     cond do
       Map.has_key?(acc, key) ->
         # Already recorded — a cycle or a diamond, both fine.
         {:ok, acc}
 
-      is_nil(release_digest(component)) ->
+      is_nil(release_digest(entry)) ->
         {:error, {:incomplete, {:missing_release_digest, key}}}
 
       true ->
-        with {:ok, manifest} <- manifest(component, key) do
-          acc = Map.put(acc, key, {component, manifest})
+        with {:ok, manifest} <- manifest(entry, key) do
+          acc = Map.put(acc, key, {entry, manifest})
 
           case Compendium.DependencyResolver.extract_from_manifest(manifest, key) do
             {:ok, deps} -> walk_deps(ctx, deps, acc, depth)
@@ -256,7 +256,7 @@ defmodule Compendium.Activation do
   # projection it waited for.
   defp resolve_dependency(ctx, dep) do
     if dep.dep_version do
-      Arca.ComponentStorage.get_component(
+      Arca.EntryStorage.get_entry(
         Sanctum.Context.actor(ctx),
         dep.dep_name,
         dep.dep_version,
@@ -272,13 +272,13 @@ defmodule Compendium.Activation do
   end
 
   # The name-level ref a dependency names, as a graph keys its node.
-  defp dep_ref(dep), do: Prima.ComponentRef.build(dep.dep_kind, dep.dep_namespace, dep.dep_name)
+  defp dep_ref(dep), do: Prima.EntryRef.build(dep.dep_kind, dep.dep_namespace, dep.dep_name)
 
-  defp release_digest(component), do: field(component, :release_digest)
+  defp release_digest(entry), do: field(entry, :release_digest)
 
-  # Component rows arrive atom-keyed, as Ecto structs from storage and as
+  # Entry rows arrive atom-keyed, as Ecto structs from storage and as
   # plain maps from the registry; neither implements Access.
-  defp field(component, key), do: Map.get(component, key)
+  defp field(entry, key), do: Map.get(entry, key)
 
   # A stored manifest that does not decode is the node's damage, which
   # fails the whole resolution. The line names the node, never the

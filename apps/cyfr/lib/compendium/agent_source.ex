@@ -100,7 +100,7 @@ defmodule Compendium.AgentSource do
     hands =
       tools
       |> Enum.map(&tool_family/1)
-      |> Enum.map(&Sanctum.VirtualTools.catalyst_for/1)
+      |> Enum.map(&Sanctum.VirtualTools.reagent_for/1)
       |> Enum.reject(&is_nil/1)
 
     dependencies =

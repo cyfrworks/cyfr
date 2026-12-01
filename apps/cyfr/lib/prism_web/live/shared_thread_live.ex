@@ -385,7 +385,7 @@ defmodule PrismWeb.SharedThreadLive do
   defp person_name(person) do
     name = person |> String.trim() |> String.trim_leading("@")
 
-    if Prima.ComponentRef.valid_personal_slug?(name),
+    if Prima.EntryRef.valid_personal_slug?(name),
       do: {:ok, name},
       else:
         {:error,

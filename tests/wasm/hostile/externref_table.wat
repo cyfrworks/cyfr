@@ -4,7 +4,7 @@
 ;; A reagent whose core module declares a table of `externref`, which no
 ;; GC instruction touches: the engine gives a module declaring one a GC
 ;; heap at instantiation, so it is refused for GC's reference types alone
-;; (`Prima.ComponentFeatures`). A component text, built by `build.sh`
+;; (`Prima.ReagentFeatures`). A component text, built by `build.sh`
 ;; (README.md).
 (component
   (core module $m

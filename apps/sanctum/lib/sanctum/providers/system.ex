@@ -34,7 +34,7 @@ defmodule Sanctum.Providers.System do
 
   alias Sanctum.Context
   require Logger
-  require Sanctum.Consent.Components
+  require Sanctum.Consent.Entries
 
   # The status scopes are derived from the provider roster, with "all".
   defp scope_enum, do: ["all"] ++ service_scopes()
@@ -363,14 +363,14 @@ defmodule Sanctum.Providers.System do
   end
 
   defp parse_entry_ref(entry_ref) do
-    case Prima.ComponentRef.parse(entry_ref) do
+    case Prima.EntryRef.parse(entry_ref) do
       {:ok, parsed} -> {:ok, parsed}
       {:error, reason} -> {:error, "Invalid entry_ref: #{reason}"}
     end
   end
 
   defp referenced_row(ctx, parsed, entry_ref) do
-    case Sanctum.Consent.Components.get_component(
+    case Sanctum.Consent.Entries.get_entry(
            ctx,
            parsed.name,
            parsed.version,
@@ -380,11 +380,11 @@ defmodule Sanctum.Providers.System do
       {:ok, row} ->
         {:ok, row}
 
-      {:error, outage} when Sanctum.Consent.Components.is_outage(outage) ->
+      {:error, outage} when Sanctum.Consent.Entries.is_outage(outage) ->
         {:error, {:unavailable, "The Compendium"}}
 
       {:error, _not_held} ->
-        {:error, {:not_found, {:component, entry_ref}}}
+        {:error, {:not_found, {:entry, entry_ref}}}
     end
   end
 

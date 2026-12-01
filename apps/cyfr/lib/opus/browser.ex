@@ -38,7 +38,7 @@ defmodule Opus.Browser do
   `act/3` runs one action of the browser tool for a caller the session
   owner proves (`Opus.Programs.caller/1`): a running turn of the person
   that made the call itself, by S36's proof from the store. Any other
-  caller, a key, a frame, a component a turn started, or a turn that is
+  caller, a key, a frame, a reagent a turn started, or a turn that is
   paused or was superseded, reaches no window (`:not_owned`). The window
   is the one of the thread the proved turn runs in, named from the
   lineage the gate stamped and from no argument. Whether a request
@@ -622,7 +622,7 @@ defmodule Opus.Browser do
   def answer(athanor_id, user_id, request, status, body)
       when is_binary(athanor_id) and is_binary(user_id) and is_binary(request) and
              status in 100..599 and is_binary(body) do
-    # What a component answers a page travels as an `Opus.Programs.Output`,
+    # What a reagent answers a page travels as an `Opus.Programs.Output`,
     # which shows its size alone. The holder that holds the request
     # answers it; another writes nothing.
     answer = {:answer, request, status, Programs.Output.new(body)}

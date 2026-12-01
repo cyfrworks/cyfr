@@ -575,13 +575,13 @@ defmodule Opus.RecordTest do
       assert %{kind: "turn", function: nil} = Arca.Repo.get(Arca.Schemas.Execution, turn.id)
     end
 
-    test "includes component_digest in record", %{ctx: ctx} do
+    test "includes reference_digest in record", %{ctx: ctx} do
       digest = "sha256:abc123def456"
-      record = %{reagent_run(ctx) | component_digest: digest}
+      record = %{reagent_run(ctx) | reference_digest: digest}
       :ok = Record.write_started(ctx, record)
 
       db_record = Arca.Repo.get(Arca.Schemas.Execution, record.id)
-      assert db_record.component_digest == digest
+      assert db_record.reference_digest == digest
     end
 
     test "includes parent_execution_id in record", %{ctx: ctx} do
@@ -1074,7 +1074,7 @@ defmodule Opus.RecordTest do
       refute log =~ "stored damaged"
     end
 
-    for kind <- ["component", "widget"] do
+    for kind <- ["entry", "widget"] do
       @tag capture_log: true
       test "a row of kind #{inspect(kind)}, outside Arca.Execution.kinds/0, reads as damaged",
            %{ctx: ctx} do

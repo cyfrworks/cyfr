@@ -483,7 +483,7 @@ defmodule PrismWeb.AquaLive do
 
   # An entry's identity: its reference without a version.
   defp identity(ref) when is_binary(ref) do
-    case Prima.ComponentRef.to_name_ref(ref) do
+    case Prima.EntryRef.to_name_ref(ref) do
       {:ok, name_ref} -> name_ref
       {:error, _} -> nil
     end
@@ -495,7 +495,7 @@ defmodule PrismWeb.AquaLive do
   defp count(ids), do: "#{length(ids)} models"
 
   defp brain_name(ref) do
-    case Prima.ComponentRef.parse(ref) do
+    case Prima.EntryRef.parse(ref) do
       {:ok, %{name: name}} -> name
       _ -> ref
     end

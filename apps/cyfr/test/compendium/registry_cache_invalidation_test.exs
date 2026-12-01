@@ -18,7 +18,7 @@ defmodule Compendium.RegistryCacheInvalidationTest do
     ctx = %Context{athanor_id: "ath_sweep", user_id: "test", scope: :athanor}
 
     meta_key =
-      Keys.component_meta(Prima.Actor.in_athanor("ath_sweep"), "r:local.sweep-two:1.0.0")
+      Keys.entry_meta(Prima.Actor.in_athanor("ath_sweep"), "r:local.sweep-two:1.0.0")
 
     bytes_key = Keys.wasm_bytes("sha256:shared-bytes")
     Arca.Cache.put(meta_key, %{some: :meta}, 60_000)
@@ -34,7 +34,7 @@ defmodule Compendium.RegistryCacheInvalidationTest do
     ctx = %Context{athanor_id: "ath_sweep", user_id: "test", scope: :athanor}
 
     other_meta =
-      Keys.component_meta(Prima.Actor.in_athanor("ath_other"), "r:local.sweep-two:1.0.0")
+      Keys.entry_meta(Prima.Actor.in_athanor("ath_other"), "r:local.sweep-two:1.0.0")
 
     Arca.Cache.put(other_meta, %{some: :meta}, 60_000)
 

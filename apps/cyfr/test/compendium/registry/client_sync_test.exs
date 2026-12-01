@@ -85,7 +85,7 @@ defmodule Compendium.Registry.ClientSyncTest do
       assert {:ok, %{"id" => "t3"}} = Client.issue_additional_token("alice", "fake-bearer", nil)
     end
 
-    test "deprecate_component/6 leaves a legitimate slug, name and version untouched", %{
+    test "deprecate_entry/6 leaves a legitimate slug, name and version untouched", %{
       stub: stub
     } do
       parent = self()
@@ -96,7 +96,7 @@ defmodule Compendium.Registry.ClientSyncTest do
       end)
 
       assert {:ok, _} =
-               Client.deprecate_component(
+               Client.deprecate_entry(
                  "stripe.com",
                  "r",
                  "api-v2",
@@ -111,7 +111,7 @@ defmodule Compendium.Registry.ClientSyncTest do
                        "/v1/entries/stripe.com/r/api-v2/1.2.3-beta%2Babc/deprecate"}
     end
 
-    test "yank_component/6 sends an empty reason", %{stub: stub} do
+    test "yank_entry/6 sends an empty reason", %{stub: stub} do
       HTTPStub.expect_once(
         stub,
         "POST",
@@ -126,7 +126,7 @@ defmodule Compendium.Registry.ClientSyncTest do
       )
 
       assert {:ok, %{"status" => "yanked"}} =
-               Client.yank_component("alice", "r", "widget", "1.0.0", "", "cyfr_pt_x")
+               Client.yank_entry("alice", "r", "widget", "1.0.0", "", "cyfr_pt_x")
     end
   end
 
@@ -180,7 +180,7 @@ defmodule Compendium.Registry.ClientSyncTest do
 
     got =
       Prima.Test.Env.with_app_env(:cyfr, :registry_url, "127.0.0.1:#{stub.port}", fn ->
-        component_case(vector, ctx, stub)
+        entry_case(vector, ctx, stub)
       end)
 
     unless got == vector["result"],
@@ -191,7 +191,7 @@ defmodule Compendium.Registry.ClientSyncTest do
 
   # A case with no call is only the registry's: CYFR never sends its
   # request, and reads its answer as any call's.
-  defp component_case(
+  defp entry_case(
          %{"call" => nil, "request" => %{}, "answer" => answer, "result" => result},
          _ctx,
          _stub
@@ -202,7 +202,7 @@ defmodule Compendium.Registry.ClientSyncTest do
 
   # The stub tells the test what reached it and answers the case's answer;
   # the call's request is then held to the case's.
-  defp component_case(%{"request" => request, "answer" => answer} = vector, ctx, stub) do
+  defp entry_case(%{"request" => request, "answer" => answer} = vector, ctx, stub) do
     bearer = request["token_namespace"] && "cyfr_pt_" <> request["token_namespace"]
     parent = self()
     # This case's own mark: a message an earlier case's stub left is not its.
@@ -245,11 +245,11 @@ defmodule Compendium.Registry.ClientSyncTest do
     apply(Client, String.to_existing_atom(name), [ctx, params])
   end
 
-  defp call(name, args, ctx, nil) when name in ~w(get_component get_latest_component),
+  defp call(name, args, ctx, nil) when name in ~w(get_entry get_latest_entry),
     do: apply(Client, String.to_existing_atom(name), [ctx | args])
 
   defp call(name, args, _ctx, bearer)
-       when name in ~w(deprecate_component yank_component create_abuse_report),
+       when name in ~w(deprecate_entry yank_entry create_abuse_report),
        do: apply(Client, String.to_existing_atom(name), args ++ [bearer])
 
   # What a call returns, as the vector writes it: a listing without the
@@ -277,7 +277,7 @@ defmodule Compendium.Registry.ClientSyncTest do
     test "a search asks cyfr.run and answers the local rows, marked incomplete, when it refuses",
          %{ctx: ctx, stub: stub} do
       HTTPStub.expect_once(stub, "GET", "/v1/entries", fn conn ->
-        assert {"q", "nonexistent-component-xyz"} in query_pairs(conn)
+        assert {"q", "nonexistent-entry-xyz"} in query_pairs(conn)
         json_resp(conn, 403, %{"error" => "denied"})
       end)
 
@@ -285,7 +285,7 @@ defmodule Compendium.Registry.ClientSyncTest do
         with_log(fn ->
           Provider.handle("entry", ctx, %{
             "action" => "search",
-            "query" => "nonexistent-component-xyz"
+            "query" => "nonexistent-entry-xyz"
           })
         end)
 
@@ -315,7 +315,7 @@ defmodule Compendium.Registry.ClientSyncTest do
         Provider.handle("entry", ctx, %{
           "action" => "search",
           "source" => "local",
-          "query" => "nonexistent-component-xyz"
+          "query" => "nonexistent-entry-xyz"
         })
 
       assert is_list(result.entries)
@@ -576,7 +576,7 @@ defmodule Compendium.Registry.ClientSyncTest do
       end)
 
       assert {:error, %Errors{reason: :taken_down, registry: ^host} = err} =
-               Client.get_component(ctx, "r", "local", "probe", "1.0.0")
+               Client.get_entry(ctx, "r", "local", "probe", "1.0.0")
 
       refusal = Compendium.Providers.Shared.refusal(err)
       assert refusal.message =~ "Entry taken down on #{host}"
@@ -628,7 +628,7 @@ defmodule Compendium.Registry.ClientSyncTest do
       assert {:error, {:corrupt, :registry_credential}} = Client.discover(ctx, %{})
 
       assert {:error, {:corrupt, :registry_credential}} =
-               Client.get_component(ctx, "r", "alice", "thing", "1.0.0")
+               Client.get_entry(ctx, "r", "alice", "thing", "1.0.0")
 
       assert %Prima.Refusal{class: :corrupt} =
                Prima.Refusal.classify({:corrupt, :registry_credential})

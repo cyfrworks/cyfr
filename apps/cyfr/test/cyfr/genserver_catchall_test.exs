@@ -270,7 +270,7 @@ defmodule Cyfr.GenServerCatchallTest do
                 attempt: record.attempt,
                 ctx: ctx,
                 authority: Prima.Authority.zero(),
-                component_ref: "r:local.catchall:0.1.0",
+                entry_ref: "r:local.catchall:0.1.0",
                 close: %Opus.Close{ctx: ctx, record: record, admission: []},
                 worker: Cyfr.Test.AttemptFixtures.unreachable_worker("wrk_catchall"),
                 boot_id: Opus.Record.boot_id()

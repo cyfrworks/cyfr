@@ -504,16 +504,16 @@ defmodule Prima.Layout do
   defp fraction?(value, least),
     do: is_integer(value) and value >= least and value <= @max_fraction
 
-  # A versionless tincture reference, spelt as `Prima.ComponentRef` spells
+  # A versionless tincture reference, spelt as `Prima.EntryRef` spells
   # it, so one tincture has one spelling in every document.
   defp tincture(ref, where) when is_binary(ref) do
-    case Prima.ComponentRef.parse(ref) do
-      {:ok, %Prima.ComponentRef{kind: "t", version: nil} = parsed} ->
-        if Prima.ComponentRef.to_string(parsed) == ref,
+    case Prima.EntryRef.parse(ref) do
+      {:ok, %Prima.EntryRef{kind: "t", version: nil} = parsed} ->
+        if Prima.EntryRef.to_string(parsed) == ref,
           do: {:ok, ref},
-          else: refuse("#{where} must be spelt #{Prima.ComponentRef.to_string(parsed)}")
+          else: refuse("#{where} must be spelt #{Prima.EntryRef.to_string(parsed)}")
 
-      {:ok, %Prima.ComponentRef{kind: "t"}} ->
+      {:ok, %Prima.EntryRef{kind: "t"}} ->
         refuse("#{where} names a tincture, never one of its versions, got #{show(ref)}")
 
       _ ->

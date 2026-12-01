@@ -72,7 +72,7 @@ defmodule Sanctum.Consent.SelectionFlowTest do
     manifest =
       Map.merge(%{"name" => name, "version" => "1.0.0"}, manifest_extra)
 
-    {:ok, component} =
+    {:ok, reagent} =
       Compendium.Registry.publish_bytes(
         ctx,
         @wasm,
@@ -84,7 +84,7 @@ defmodule Sanctum.Consent.SelectionFlowTest do
         unit_files: Cyfr.Test.Guests.unit_files(:reagent)
       )
 
-    component
+    reagent
   end
 
   # An entry of the provider the dependency's need names; the need
@@ -1550,7 +1550,7 @@ defmodule Sanctum.Consent.SelectionFlowTest do
   end
 
   test "a bound credential riding a dependency edge is the row of that edge", %{ctx: ctx} do
-    # A closure with a cycle: the source depends on a component that
+    # A closure with a cycle: the source depends on a reagent that
     # depends on the source back, so the edge into the source from it
     # carries the source's own bound key.
     source = "r:local.sel-cycle-source"

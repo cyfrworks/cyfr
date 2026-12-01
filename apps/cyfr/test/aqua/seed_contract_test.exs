@@ -326,11 +326,11 @@ defmodule Aqua.SeedContractTest do
     [entry] = Regex.run(~r/`(\{"id".*?\})`/, step, capture: :all_but_first)
     entry = Jason.decode!(entry)
 
-    assert {:ok, %Prima.ComponentRef{version: version} = parsed} =
-             Prima.ComponentRef.parse(pinned)
+    assert {:ok, %Prima.EntryRef{version: version} = parsed} =
+             Prima.EntryRef.parse(pinned)
 
     assert is_binary(version)
-    assert entry["tincture"] == Prima.ComponentRef.to_string(%{parsed | version: nil})
+    assert entry["tincture"] == Prima.EntryRef.to_string(%{parsed | version: nil})
 
     layout = &Prima.Layout.validate(%{"version" => 3, "canvases" => [&1]})
     assert {:ok, _} = layout.(entry)

@@ -108,7 +108,7 @@ defmodule Emissary.MCP.ChainLoggingTest do
           call_id: root_call_id
         )
 
-      # Now the component that call started runs and calls a tool from
+      # Now the reagent that call started runs and calls a tool from
       # inside the sandbox. Its context is the handler's with the plane
       # flipped — same request id, and the root's call id, which its
       # execution row records.

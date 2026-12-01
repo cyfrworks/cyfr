@@ -3,7 +3,7 @@
 ;;
 ;; A reagent whose core module throws a tag and catches it with
 ;; `try_table`: valid WebAssembly with every feature on, refused for the
-;; exception-handling feature alone (`Prima.ComponentFeatures`). A
+;; exception-handling feature alone (`Prima.ReagentFeatures`). A
 ;; component text, built by `build.sh` (README.md).
 (component
   (core module $m

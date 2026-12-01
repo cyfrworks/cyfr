@@ -112,7 +112,7 @@
       "document": {"version": 3, "canvases": [{"id": "main", "tincture": "t:local.canvas:0.1.0", "postures": {}}]}
     },
     {
-      "why": "a component that is not a tincture",
+      "why": "an entry that is not a tincture",
       "document": {"version": 3, "canvases": [{"id": "main", "tincture": "t:local.canvas", "postures": {"desk": {"tinctures": [{"tincture": "r:local.claude", "placement": "window", "order": 0, "geometry": {"x": 1000, "y": 1000, "w": 3000, "h": 5000}, "minimised": false}]}}}]}
     },
     {

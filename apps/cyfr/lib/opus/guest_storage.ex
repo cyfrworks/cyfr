@@ -29,11 +29,11 @@ defmodule Opus.GuestStorage do
        `data/` or `entries/`, or `""` for the scope listing).
     4. A write, append or delete names a file inside a scope; inside an
        overlaid scope it lands inside a unit (`Arca.Storage.locate/1`), and
-       under an entry's publisher (`Prima.ComponentPath.publisher/1`) only
-       `local/` (`Prima.ComponentNamespace.require_local_guest_write/1`).
+       under an entry's publisher (`Prima.EntryPath.publisher/1`) only
+       `local/` (`Prima.EntryNamespace.require_local_guest_write/1`).
     5. The path is relative, with no traversal (`Prima.PathSafety`).
     6. The edge's `storage.paths` allow the path
-       (`Prima.ComponentPath.path_granted?/2`): `"*"` allows every path,
+       (`Prima.EntryPath.path_granted?/2`): `"*"` allows every path,
        an entry ending in `/` a prefix and its bare directory, anything
        else that exact path. An empty list, a nil storage group and a nil
        edge allow nothing.
@@ -298,19 +298,19 @@ defmodule Opus.GuestStorage do
   # (`Arca.Files`), so both doors refuse the same writes. A unit outside
   # the entry tree has no publisher.
   defp unit_publisher(unit) do
-    case Prima.ComponentPath.publisher(unit) do
+    case Prima.EntryPath.publisher(unit) do
       {:ok, publisher} -> local_publisher(publisher)
       :error -> :ok
     end
   end
 
   defp local_publisher(publisher) do
-    case Prima.ComponentNamespace.require_local_guest_write(publisher) do
+    case Prima.EntryNamespace.require_local_guest_write(publisher) do
       :ok ->
         :ok
 
       {:error, reason} ->
-        guest_error(:storage_path_denied, Prima.ComponentNamespace.message(reason, publisher))
+        guest_error(:storage_path_denied, Prima.EntryNamespace.message(reason, publisher))
     end
   end
 
@@ -321,10 +321,10 @@ defmodule Opus.GuestStorage do
     end
   end
 
-  # The grant's reading is `Prima.ComponentPath.path_granted?/2`'s, the
+  # The grant's reading is `Prima.EntryPath.path_granted?/2`'s, the
   # one every reader of a storage grant shares.
   defp path_allowed(edge, path) do
-    if Prima.ComponentPath.path_granted?(path, Edge.paths(edge)),
+    if Prima.EntryPath.path_granted?(path, Edge.paths(edge)),
       do: :ok,
       else: guest_error(:storage_path_denied, "Storage path '#{path}' is not allowed by policy.")
   end

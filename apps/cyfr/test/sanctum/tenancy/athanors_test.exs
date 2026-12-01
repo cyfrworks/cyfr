@@ -113,7 +113,7 @@ defmodule Sanctum.Tenancy.AthanorsTest do
 
       assert second.slug != first.slug
       refute second.slug =~ "--"
-      assert second.slug =~ Prima.ComponentRef.personal_slug_regex()
+      assert second.slug =~ Prima.EntryRef.personal_slug_regex()
     end
 
     test "one person, one athanor" do

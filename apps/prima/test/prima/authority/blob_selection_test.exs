@@ -13,21 +13,21 @@ defmodule Prima.Authority.BlobSelectionTest do
   alias Prima.Authority.Blob
   alias Prima.Test.AuthorityFixtures, as: Fixtures
 
-  @formula "r:local.assistant"
-  @catalyst "r:local.claude"
+  @caller "r:local.assistant"
+  @callee "r:local.claude"
 
   defp graph(vault) do
     %{
       "canonical" => "jcs-1",
       "nodes" => %{
-        @formula => %{
+        @caller => %{
           "limits" => Fixtures.limits_map(),
           "edges" => %{
             "@ingress" => %{},
-            @catalyst => %{"vault" => vault, "egress" => %{"domains" => ["api.anthropic.com"]}}
+            @callee => %{"vault" => vault, "egress" => %{"domains" => ["api.anthropic.com"]}}
           }
         },
-        @catalyst => %{"limits" => Fixtures.limits_map(), "edges" => %{}}
+        @callee => %{"limits" => Fixtures.limits_map(), "edges" => %{}}
       }
     }
   end
@@ -36,7 +36,7 @@ defmodule Prima.Authority.BlobSelectionTest do
     selected = %{"via" => %{"label" => "default", "binding_digest" => "sha256:key"}}
 
     assert {:ok, blob} = Blob.parse(graph(selected))
-    assert {:ok, edge} = Blob.lookup_edge(blob, @formula, @catalyst, "")
+    assert {:ok, edge} = Blob.lookup_edge(blob, @caller, @callee, "")
     assert edge.vault == %{via: %{label: "default", binding_digest: "sha256:key"}}
     assert Blob.edge_to_map(edge)["vault"] == selected
 
@@ -49,7 +49,7 @@ defmodule Prima.Authority.BlobSelectionTest do
     # An unpinned selection omits the digest on the way out.
     unpinned = %{"via" => %{"label" => "default"}}
     assert {:ok, blob} = Blob.parse(graph(unpinned))
-    assert {:ok, edge} = Blob.lookup_edge(blob, @formula, @catalyst, "")
+    assert {:ok, edge} = Blob.lookup_edge(blob, @caller, @callee, "")
 
     assert edge.vault == %{via: %{label: "default", binding_digest: nil}}
     assert Blob.edge_to_map(edge)["vault"] == unpinned
@@ -64,7 +64,7 @@ defmodule Prima.Authority.BlobSelectionTest do
         ] do
       selected = %{"via" => %{"label" => "default"}, "projection" => projection}
 
-      assert {:error, {:invalid_resource, @formula, @catalyst, :vault, _}} =
+      assert {:error, {:invalid_resource, @caller, @callee, :vault, _}} =
                Blob.parse(graph(selected)),
              inspect(projection)
     end
@@ -74,11 +74,11 @@ defmodule Prima.Authority.BlobSelectionTest do
     lender = %{
       "profile_id" => "prof-claude",
       "consent_id" => "consent-claude",
-      "binding_key" => Blob.binding_key(@catalyst, "@ingress", nil)
+      "binding_key" => Blob.binding_key(@callee, "@ingress", nil)
     }
 
     resolved =
-      Fixtures.bound_vault(@formula, @catalyst, "vault-anthropic", "sha256:key",
+      Fixtures.bound_vault(@caller, @callee, "vault-anthropic", "sha256:key",
         attach: %{"in" => "header", "name" => "x-api-key", "template" => "{value}"},
         destination: Fixtures.destination_map(["api.anthropic.com"]),
         projection: %{
@@ -89,13 +89,13 @@ defmodule Prima.Authority.BlobSelectionTest do
       )
 
     assert {:ok, blob} = Blob.parse(graph(resolved))
-    assert {:ok, edge} = Blob.lookup_edge(blob, @formula, @catalyst, "")
-    assert edge.vault.binding_key == "#{@formula}|#{@catalyst}|default"
+    assert {:ok, edge} = Blob.lookup_edge(blob, @caller, @callee, "")
+    assert edge.vault.binding_key == "#{@caller}|#{@callee}|default"
 
     assert edge.vault.lender == %{
              profile_id: "prof-claude",
              consent_id: "consent-claude",
-             binding_key: "#{@catalyst}|@ingress|default"
+             binding_key: "#{@callee}|@ingress|default"
            }
 
     assert Blob.bound_vault?(edge.vault)
@@ -112,13 +112,13 @@ defmodule Prima.Authority.BlobSelectionTest do
 
   test "a selection names no account and carries no key until it resolves" do
     named =
-      Fixtures.bound_vault(@formula, @catalyst, "vault-anthropic", "sha256:key", name: "Work")
+      Fixtures.bound_vault(@caller, @callee, "vault-anthropic", "sha256:key", name: "Work")
 
     for vault <- [
           %{"via" => %{"label" => "default"}, "named" => %{"Work" => named}},
-          %{"via" => %{"label" => "default"}, "binding_key" => "#{@formula}|#{@catalyst}|default"}
+          %{"via" => %{"label" => "default"}, "binding_key" => "#{@caller}|#{@callee}|default"}
         ] do
-      assert {:error, {:invalid_resource, @formula, @catalyst, :vault, _}} =
+      assert {:error, {:invalid_resource, @caller, @callee, :vault, _}} =
                Blob.parse(graph(vault))
     end
   end
@@ -126,7 +126,7 @@ defmodule Prima.Authority.BlobSelectionTest do
   test "a vault is bound or selected, never both and never something else" do
     mixed = %{"entry_id" => "e", "binding_digest" => "d", "via" => %{"profile_id" => "p"}}
 
-    assert {:error, {:invalid_resource, @formula, @catalyst, :vault, _}} =
+    assert {:error, {:invalid_resource, @caller, @callee, :vault, _}} =
              Blob.parse(graph(mixed))
 
     assert {:error, {:invalid_resource, _, _, :vault, _}} =
@@ -140,7 +140,7 @@ defmodule Prima.Authority.BlobSelectionTest do
 
   test "edge_target/1 names an edge's target as the loader reads it" do
     assert Blob.edge_target("@ingress") == :ingress
-    assert Blob.edge_target(@catalyst) == {:ok, @catalyst}
-    assert Blob.edge_target(@catalyst <> "|api_key") == {:ok, @catalyst}
+    assert Blob.edge_target(@callee) == {:ok, @callee}
+    assert Blob.edge_target(@callee <> "|api_key") == {:ok, @callee}
   end
 end

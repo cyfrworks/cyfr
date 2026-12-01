@@ -584,7 +584,7 @@ defmodule Opus.BrowserTest do
       {other, _user} = person!("someone-else")
       {_their_turn, theirs} = turn!(other)
 
-      # A component the turn started (its parent is not the root), another
+      # A reagent the turn started (its parent is not the root), another
       # person's turn naming this person's thread, and the turn paused.
       child = %{lineage | "parent_execution_id" => "exe_child"}
       forged = %{theirs | "thread_id" => lineage["thread_id"]}
@@ -697,7 +697,7 @@ defmodule Opus.BrowserTest do
       refute Sanctum.Catalog.chain_reachable?("browser", "turn_on")
       assert Sanctum.Catalog.chain_reachable?("browser", "turn_off")
 
-      # A component the turn started turns nothing on or off.
+      # A reagent the turn started turns nothing on or off.
       child = %{lineage | "parent_execution_id" => "exe_child"}
       assert refusal(call(ctx, child, "turn_on")) == "This turn no longer owns the work."
       assert {:ok, false} = Aqua.BrowserSetting.allowed?(ctx)
@@ -1376,7 +1376,7 @@ defmodule Opus.BrowserTest do
 
     test "another publisher's tincture is refused as source refuses it, and nothing is put",
          %{ctx: ctx, lineage: lineage} do
-      path = Enum.join(Compendium.ComponentPath.version_dir("t", "acme", "viewer", "1.0.0"), "/")
+      path = Enum.join(Compendium.EntryPath.version_dir("t", "acme", "viewer", "1.0.0"), "/")
 
       {:error, source_refusal} =
         Compendium.Providers.Source.handle("source", guest(ctx), %{
@@ -2423,7 +2423,7 @@ defmodule Opus.BrowserTest do
       refute_received {Opus.Browser, _ref, {:image, _n, _theirs}}
     end
 
-    test "a turn's, a component's or a key's watch is refused; the person is proved at a screen",
+    test "a turn's, a reagent's or a key's watch is refused; the person is proved at a screen",
          %{ctx: ctx, lineage: lineage} do
       key = %{guest(ctx) | auth_method: :api_key, api_key_id: "key_1"}
       size = %{width: 1280, height: 720}
@@ -2930,7 +2930,7 @@ defmodule Opus.BrowserTest do
       assert holder(ctx) == nil
     end
 
-    test "a key, a turn or a component reaches no watch, and the console's plane alone offers it",
+    test "a key, a turn or a reagent reaches no watch, and the console's plane alone offers it",
          %{ctx: ctx, lineage: lineage} do
       work = workspace!(ctx)
       key = %{guest(ctx) | auth_method: :api_key, api_key_id: "key_1"}
@@ -3101,7 +3101,7 @@ defmodule Opus.BrowserTest do
     }
 
     unit =
-      Arca.Test.UnitFixtures.tenant_component!(ctx, "t", "local", name, "1.0.0",
+      Arca.Test.UnitFixtures.tenant_entry!(ctx, "t", "local", name, "1.0.0",
         manifest: manifest,
         files: files
       )

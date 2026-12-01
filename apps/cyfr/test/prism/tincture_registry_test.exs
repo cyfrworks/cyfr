@@ -53,7 +53,7 @@ defmodule Prism.TinctureRegistryTest do
   # A tincture unit committed in `athanor_id`'s tree through the facade,
   # the one way a unit lands. Returns its path segments.
   defp lay!(athanor_id, publisher, name, version, manifest, files \\ []) do
-    UnitFixtures.tenant_component!(fixture_ctx(athanor_id), "t", publisher, name, version,
+    UnitFixtures.tenant_entry!(fixture_ctx(athanor_id), "t", publisher, name, version,
       manifest: manifest,
       files: files
     )
@@ -431,7 +431,7 @@ defmodule Prism.TinctureRegistryTest do
     test "ignores a reagent of a tincture's name, and a manifest with no tincture block" do
       reagent = %{"name" => "plain-tool", "version" => "1.0.0", "publisher" => "local"}
 
-      UnitFixtures.tenant_component!(fixture_ctx("ath_test"), "r", "local", "plain-tool", "1.0.0",
+      UnitFixtures.tenant_entry!(fixture_ctx("ath_test"), "r", "local", "plain-tool", "1.0.0",
         manifest: reagent
       )
 

@@ -38,7 +38,7 @@ defmodule Opus.Attempt do
     its runner minted is handed to that runner again (`admitted/2`);
   - the worker service the run is dispatched to (its
     `t:Prima.WorkerAPI.endpoint/0` and boot id) and the digest of the
-    component its runner runs;
+    reagent its runner runs;
   - what the run holds while it is open: its execution slot
     (`take_slot/3`), and, for a child, the invoke-budget slot its
     waiter charged (taken over from the waiter) and its charge row.
@@ -226,7 +226,7 @@ defmodule Opus.Attempt do
              :execution_id,
              :attempt,
              :fence,
-             :component_ref,
+             :entry_ref,
              :claimed_by,
              :service_id,
              :boot_id
@@ -237,7 +237,7 @@ defmodule Opus.Attempt do
     :fence,
     :ctx,
     :authority,
-    :component_ref,
+    :entry_ref,
     :limits,
     :emit,
     :close,
@@ -295,7 +295,7 @@ defmodule Opus.Attempt do
   attach that the entry its edge binds is disclosed, or a token dispensed
   to it since; once true it stays true, and
   `Prima.Authority.credential_holder?/2` reads it), its
-  component's reference, its root, the admission decision
+  reagent's reference, its root, the admission decision
   its row was started under (`call_id`, the parent call of every call its
   guest makes; nil when none was recorded), the declared needs and
   activation digest the resolver gave its reagent, the endpoint of the
@@ -305,7 +305,7 @@ defmodule Opus.Attempt do
           ctx: Context.t(),
           authority: Authority.t(),
           disclosed: boolean(),
-          component_ref: String.t(),
+          entry_ref: String.t(),
           root_execution_id: String.t(),
           call_id: String.t() | nil,
           declared_needs: [String.t()],
@@ -330,7 +330,7 @@ defmodule Opus.Attempt do
           required(:execution_id) => String.t(),
           required(:attempt) => String.t(),
           required(:root_execution_id) => String.t(),
-          required(:component_ref) => String.t(),
+          required(:entry_ref) => String.t(),
           required(:release_digest) => String.t() | nil,
           required(:deadline) => DateTime.t() | nil,
           required(:record) => Opus.Record.t(),
@@ -345,7 +345,7 @@ defmodule Opus.Attempt do
   waiter, and the attempt stops when it exits.
 
   Required options: `:execution_id`, `:attempt` (the attempt id that owns
-  the row), `:ctx` (the admission context), `:authority`, `:component_ref`
+  the row), `:ctx` (the admission context), `:authority`, `:entry_ref`
   (the node's reference, which keys its `oauth:` rate), `:close` (the
   run's close state) and `:worker` (the `t:Prima.WorkerAPI.endpoint/0` of
   the worker service the run is dispatched to). The attempt runs at fence
@@ -359,7 +359,7 @@ defmodule Opus.Attempt do
   resolver's, for its guest's children), `:step_spans`, `:service_id` and
   `:boot_id` (the id and the boot of that worker service), `:deadline` (the
   run's subtree deadline in Unix ms, which caps its children's), `:digest` (the digest of the
-  component's artifact, which the runner fetches), `:release_digest` (the
+  reagent's artifact, which the runner fetches), `:release_digest` (the
   release admission selected that artifact from, in the registry's
   `sha256:` spelling, which a question the run asks is bound to, root or
   child, however it was dispatched), `:held_invoke` (the key of a charged
@@ -766,7 +766,7 @@ defmodule Opus.Attempt do
       fence: 1,
       ctx: ctx,
       authority: authority,
-      component_ref: Keyword.fetch!(opts, :component_ref),
+      entry_ref: Keyword.fetch!(opts, :entry_ref),
       need: Keyword.get(opts, :need),
       limits: Keyword.get_lazy(opts, :limits, fn -> Authority.limits(authority) end),
       emit:
@@ -1459,7 +1459,7 @@ defmodule Opus.Attempt do
       execution_id: state.execution_id,
       attempt: state.attempt,
       fence: state.fence,
-      entry_ref: state.component_ref,
+      entry_ref: state.entry_ref,
       consent_id: state.authority.consent_id,
       runner: runner,
       service: state.service_id
@@ -1469,7 +1469,7 @@ defmodule Opus.Attempt do
   defp setup_payload(state, reason) do
     %{
       profile_id: state.authority.profile_id,
-      node_ref: state.component_ref,
+      node_ref: state.entry_ref,
       need: state.need || "",
       reason: Close.setup_reason(reason)
     }
@@ -1592,7 +1592,7 @@ defmodule Opus.Attempt do
       ctx: state.ctx,
       authority: state.authority,
       disclosed: state.disclosed,
-      component_ref: state.component_ref,
+      entry_ref: state.entry_ref,
       root_execution_id: state.root_execution_id,
       call_id: state.call_id,
       declared_needs: state.declared_needs,
@@ -1611,7 +1611,7 @@ defmodule Opus.Attempt do
       execution_id: state.execution_id,
       attempt: state.attempt,
       root_execution_id: state.root_execution_id,
-      component_ref: state.component_ref,
+      entry_ref: state.entry_ref,
       release_digest: state.release_digest,
       deadline: state.run_deadline && DateTime.from_unix!(state.run_deadline, :millisecond),
       record: state.close.record
@@ -1882,7 +1882,7 @@ defmodule Opus.Attempt do
       admission_ctx: state.close.ctx,
       authority: state.authority,
       limits: state.limits,
-      component_ref: state.component_ref,
+      entry_ref: state.entry_ref,
       digest: state.digest,
       audit: audit_identity(state, state.claimed_by),
       hold: &while_held(state, &1)
@@ -1910,7 +1910,7 @@ defmodule Opus.Attempt do
   # consented limit; a rate authority that cannot answer refuses. The call
   # reached here only once the run's grant was checked with its hold
   # (`held/3`), so an unlimited rate is still a checkpoint.
-  defp take_rate(state, "http:" <> ref = bucket) when ref == state.component_ref do
+  defp take_rate(state, "http:" <> ref = bucket) when ref == state.entry_ref do
     case Opus.Rates.check(Context.actor(state.ctx), bucket, %{
            rate_limit: state.limits.rate_limit
          }) do
@@ -1940,7 +1940,7 @@ defmodule Opus.Attempt do
   defp check_dispense_rate(state) do
     case Opus.Rates.check(
            Context.actor(state.ctx),
-           "oauth:" <> state.component_ref,
+           "oauth:" <> state.entry_ref,
            %{rate_limit: state.limits.rate_limit}
          ) do
       {:ok, _remaining} ->
@@ -2005,7 +2005,7 @@ defmodule Opus.Attempt do
     :telemetry.execute(
       [:cyfr, :opus, :oauth, :token_request],
       %{duration_ms: System.monotonic_time(:millisecond) - start_time},
-      Map.merge(%{entry_ref: state.component_ref, provider: provider}, metadata)
+      Map.merge(%{entry_ref: state.entry_ref, provider: provider}, metadata)
     )
   end
 

@@ -171,11 +171,11 @@ defmodule Prima.RefusalTest do
   # The authorization vocabulary (`Sanctum.Unauthorized`) classifies its
   # own reasons and is not here.
   @rostered [
-    {{:not_found, "component", "r:local.x:1.0.0"}, :not_found},
+    {{:not_found, "entry", "r:local.x:1.0.0"}, :not_found},
     {{:invalid_argument, "name is required"}, :invalid_argument},
     {{:conflict, "the draft moved on"}, :conflict},
     {{:unavailable, "Storage"}, :unavailable},
-    {{:not_found, {:component, "r:local.x:1.0.0"}}, :not_found},
+    {{:not_found, {:entry, "r:local.x:1.0.0"}}, :not_found},
     {{:not_found, {:blob, "sha256:ab12"}}, :not_found},
     {{:invalid_reference, "Invalid reference format: x"}, :invalid_argument},
     {{:invalid_reference, :empty}, :invalid_argument},
@@ -187,7 +187,7 @@ defmodule Prima.RefusalTest do
     {{:dependency_unreadable, "r:local.x:1.0.0", :malformed_manifest}, :corrupt},
     {:projection_unavailable, :unavailable},
     {{:corrupt, :person_identity}, :corrupt},
-    {{:corrupt, {:component_graph, "r:local.x:1.0.0"}}, :corrupt},
+    {{:corrupt, {:entry_graph, "r:local.x:1.0.0"}}, :corrupt},
     {{:corrupt, {:artifact, "sha256:ab12"}}, :corrupt},
     {{:corrupt, {:execution, "exec_1"}}, :corrupt},
     {{:corrupt, {:settings, :retention}}, :corrupt},
@@ -224,7 +224,7 @@ defmodule Prima.RefusalTest do
      :invalid_argument},
     {{:wit_mismatch, "api#fetch: params[0].type"}, :invalid_argument},
     {:wit_invalid, :invalid_argument},
-    {{:component_unreadable, "sha256:" <> String.duplicate("a", 64)}, :invalid_argument},
+    {{:reagent_unreadable, "sha256:" <> String.duplicate("a", 64)}, :invalid_argument},
     {{:invoke_denied, :depth_cap}, :forbidden},
     {{:invoke_denied, :invoke_budget_exhausted}, :forbidden},
     {{:invoke_denied, :edge_only}, :forbidden},
@@ -932,14 +932,14 @@ defmodule Prima.RefusalTest do
                "The stored retention settings are damaged."
     end
 
-    test "a run's damaged component graph is damage, named without its ref or a grant to make" do
+    test "a run's damaged entry graph is damage, named without its ref or a grant to make" do
       assert %Refusal{class: :corrupt, message: message} =
-               Refusal.classify({:corrupt, {:component_graph, "r:local.secret-name:1.0.0"}})
+               Refusal.classify({:corrupt, {:entry_graph, "r:local.secret-name:1.0.0"}})
 
       assert message ==
                "The graph of reagents this run needs is stored damaged and cannot be used."
 
-      assert Refusal.reason?({:corrupt, {:component_graph, "r:local.x:1.0.0"}})
+      assert Refusal.reason?({:corrupt, {:entry_graph, "r:local.x:1.0.0"}})
     end
 
     test "admission's refusals read as their rows" do
@@ -963,7 +963,7 @@ defmodule Prima.RefusalTest do
       assert Refusal.message({:corrupt, {:artifact, "sha256:ab12"}}) ==
                "The entry's bytes do not match their recorded digest; register it again."
 
-      assert Refusal.message({:not_found, {:component, "r:local.x:1.0.0"}}) ==
+      assert Refusal.message({:not_found, {:entry, "r:local.x:1.0.0"}}) ==
                "Entry not found: r:local.x:1.0.0"
 
       assert Refusal.message({:invalid_reference, "Invalid reference format: x"}) =~

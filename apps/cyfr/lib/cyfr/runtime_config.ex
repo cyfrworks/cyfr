@@ -438,7 +438,7 @@ defmodule Cyfr.RuntimeConfig do
          id = String.trim(id),
          true <- Regex.match?(@service_id, id),
          {:ok, base} <- Prima.WorkerWire.base_url(String.trim(url)) do
-      {:ok, %{id: id, url: base, components: nil}}
+      {:ok, %{id: id, url: base, reagents: nil}}
     else
       _ -> :error
     end

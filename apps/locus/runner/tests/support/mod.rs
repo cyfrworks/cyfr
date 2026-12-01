@@ -56,7 +56,7 @@ pub fn fixture(name: &str) -> Value {
     serde_json::from_slice(&bytes(&format!("tests/fixtures/{name}"))).expect("a vector file")
 }
 
-/// The test WASM of Locus's suite and the seed's components.
+/// The test WASM of Locus's suite and the seed's reagents.
 pub const HOSTILE: &str = "tests/wasm/hostile";
 pub const TEST_WASM: &str = "tests/wasm";
 
@@ -117,13 +117,13 @@ pub fn peak_kib(pid: u32) -> u64 {
         .unwrap_or(0)
 }
 
-/// One job: what its assignment says, its input and its component.
+/// One job: what its assignment says, its input and its reagent.
 #[derive(Clone)]
 pub struct Job {
     pub execution_id: String,
     pub attempt: String,
     pub reference: String,
-    pub component: Vec<u8>,
+    pub reagent: Vec<u8>,
     pub input: Vec<u8>,
     pub timeout_ms: u64,
     pub authority: Value,
@@ -177,7 +177,7 @@ impl Job {
             execution_id: format!("exec_test-{n}"),
             attempt: format!("att_test-{n}"),
             reference: "r:local.test:0.1.0".to_owned(),
-            component: bytes(path),
+            reagent: bytes(path),
             input: input.as_bytes().to_vec(),
             timeout_ms: 30_000,
             authority: json!({"cursor": "unbound", "depth": 0, "invoke_mode": "open_inert",
@@ -249,7 +249,7 @@ impl Job {
     }
 
     pub fn digest(&self) -> String {
-        cyfr_runner::engine::digest(&self.component)
+        cyfr_runner::engine::digest(&self.reagent)
     }
 
     pub fn attempt(&self) -> Attempt {
@@ -283,7 +283,7 @@ impl Job {
             "root_execution_id": self.execution_id, "athanor_id": self.athanor,
             "actor": {"authenticated": true, "user_id": "usr_test"},
             "authority": self.authority,
-            "component": {"ref": self.reference, "digest": self.digest(), "declared_needs": []},
+            "reagent": {"ref": self.reference, "digest": self.digest(), "declared_needs": []},
             "input_digest": format!("sha256:{}", auth::sha256_hex(&self.input)),
             "timeout_ms": self.timeout_ms, "deadline": now + self.timeout_ms + 60_000,
             "lease_until": now + 180_000,
@@ -397,7 +397,7 @@ pub fn standard(call: &Call, job: &Job) -> Reply {
     match call.op.as_str() {
         "attach" => Reply::Ok(json!({})),
         "fetch_artifact" => Reply::Ok(Value::String(wire::encode_base64(
-            &job.of(&call.attempt).component,
+            &job.of(&call.attempt).reagent,
         ))),
         "complete" => Reply::Ok(call.args["outcome"]["output"].clone()),
         "fail" => Reply::Ok(call.args["outcome"]["error"].clone()),

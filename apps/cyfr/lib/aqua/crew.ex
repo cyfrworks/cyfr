@@ -427,7 +427,7 @@ defmodule Aqua.Crew do
 
   defp brain(%{"brain_ref" => ref} = member, _status) do
     reagent =
-      case Prima.ComponentRef.parse(ref || "") do
+      case Prima.EntryRef.parse(ref || "") do
         {:ok, %{name: name}} -> name
         _ -> ref
       end

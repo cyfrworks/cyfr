@@ -76,7 +76,7 @@ defmodule Aqua.CanvasWriteTest do
 
     # The version directory, whole: the files and the manifest.
     actor = Sanctum.Context.actor(ctx)
-    dir = Compendium.ComponentPath.version_dir("t", "local", @canvas, "0.1.0")
+    dir = Compendium.EntryPath.version_dir("t", "local", @canvas, "0.1.0")
     {:ok, pairs} = Arca.read_subtree(actor, dir)
     written = Map.new(pairs, fn {segments, bytes} -> {Enum.join(segments, "/"), bytes} end)
     {manifest, files} = Map.pop!(written, "cyfr-manifest.json")
@@ -91,7 +91,7 @@ defmodule Aqua.CanvasWriteTest do
     # Registered as a canvas, and allocated in its versions document; a
     # browser activates it, the turn does not.
     assert {:ok, %{"release_digest" => "sha256:" <> _}} =
-             Compendium.inspect_component(ctx, "t:local.#{@canvas}:0.1.0")
+             Compendium.inspect_entry(ctx, "t:local.#{@canvas}:0.1.0")
 
     assert {:ok, %{document: %{allocated: "0.1.0", working: nil}, revision: 1}} =
              Compendium.canvas_versions(ctx, @canvas)

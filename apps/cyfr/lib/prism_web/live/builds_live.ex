@@ -16,7 +16,7 @@ defmodule PrismWeb.BuildsLive do
       |> assign(:active_nav, "builds")
       |> assign(:toolchains, [])
       |> assign(:reference, "")
-      |> assign(:components, [])
+      |> assign(:entries, [])
       |> assign(:build_output, nil)
       |> assign(:build_log, [])
       |> assign(:build_id, nil)
@@ -111,9 +111,9 @@ defmodule PrismWeb.BuildsLive do
       end
 
     socket =
-      case discover_local_components(socket.assigns.context) do
-        {:ok, component_refs} ->
-          assign(socket, :components, component_refs)
+      case discover_local_entries(socket.assigns.context) do
+        {:ok, entry_refs} ->
+          assign(socket, :entries, entry_refs)
 
         {:error, reason} ->
           # An unreadable tree is an outage, not an empty picker — say so
@@ -121,7 +121,7 @@ defmodule PrismWeb.BuildsLive do
           Logger.warning("[BuildsLive] entry discovery failed: #{inspect(reason)}")
 
           socket
-          |> assign(:components, [])
+          |> assign(:entries, [])
           |> put_flash(:error, "Entry discovery failed — storage is unreachable")
       end
 
@@ -184,20 +184,20 @@ defmodule PrismWeb.BuildsLive do
     {:noreply, socket}
   end
 
-  defp discover_local_components(ctx) do
-    # The build plane's one walk (`Compendium.discover_components/1`) —
+  defp discover_local_entries(ctx) do
+    # The build plane's one walk (`Compendium.discover_entries/1`) —
     # the same manifest-bearing roster registration sees, so the picker
     # can never diverge from the scanner. Manifest-less version dirs
     # rightly vanish: a scaffold always writes the manifest, so a dir
     # without one was never buildable.
-    with {:ok, segment_lists} <- Compendium.discover_components(ctx) do
+    with {:ok, segment_lists} <- Compendium.discover_entries(ctx) do
       refs =
         segment_lists
         |> Enum.flat_map(fn segments ->
-          case Compendium.parse_component_path(segments) do
+          case Compendium.parse_entry_path(segments) do
             {:ok, %{kind: kind, publisher: publisher, name: name, version: version}} ->
               [
-                Prima.ComponentRef.to_string(%Prima.ComponentRef{
+                Prima.EntryRef.to_string(%Prima.EntryRef{
                   kind: kind,
                   namespace: publisher,
                   name: name,
@@ -249,7 +249,7 @@ defmodule PrismWeb.BuildsLive do
                 class="w-full rounded-lg bg-gray-800 border border-gray-700 px-4 py-2 text-sm text-white focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
               >
                 <option value="" selected={@reference == ""}>Select an entry...</option>
-                <option :for={ref <- @components} value={ref} selected={@reference == ref}>
+                <option :for={ref <- @entries} value={ref} selected={@reference == ref}>
                   {ref}
                 </option>
               </select>

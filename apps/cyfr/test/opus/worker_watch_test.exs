@@ -397,7 +397,7 @@ defmodule Opus.WorkerWatchTest do
 
     test "a worker service that cannot be reached is a miss, and one never heard from takes no watch" do
       id = "wrk_unreached_#{System.unique_integer([:positive])}"
-      endpoint = %{id: id, url: "http://127.0.0.1:19", components: nil}
+      endpoint = %{id: id, url: "http://127.0.0.1:19", reagents: nil}
       watch = watch!(endpoint, misses: 2)
 
       # This member's own unheard answers rise; the cell's count does not,

@@ -5,7 +5,7 @@ defmodule Sanctum.Consent.CommitTest do
   @moduledoc """
   The preview answers a `Prima.ConsentPreview` — typed rows and the commit
   digest binding them — with no prose summary beside them; a decision
-  names what the component may reach and never who may start it; the
+  names what the entry may reach and never who may start it; the
   digest binds the narrowing and never the prose a need gives as its
   reason.
   """
@@ -14,18 +14,18 @@ defmodule Sanctum.Consent.CommitTest do
 
   alias Prima.ConsentPreview
   alias Sanctum.Consent.Commit
-  alias Sanctum.Consent.Components
+  alias Sanctum.Consent.Entries
   alias Sanctum.Consent.Plan
   alias Sanctum.Providers.Profile
 
   @wasm Cyfr.Test.Guests.wasm(:reagent)
 
-  # The component domain's facts, but for a placement it cannot read.
+  # The Compendium domain's facts, but for a placement it cannot read.
   defmodule PlacementUnavailable do
     @moduledoc false
-    @behaviour Sanctum.Consent.Components
+    @behaviour Sanctum.Consent.Entries
 
-    # Filling is not what this stand-in is for: the component domain fills.
+    # Filling is not what this stand-in is for: the Compendium domain fills.
     @impl true
     defdelegate fill(athanor, ctx, entry_kind), to: Compendium.ConsentFacts
 
@@ -36,7 +36,7 @@ defmodule Sanctum.Consent.CommitTest do
     defdelegate resolve_verified(ctx, row), to: Compendium.ConsentFacts
 
     @impl true
-    defdelegate get_component(ctx, name, version, publisher, type), to: Compendium.ConsentFacts
+    defdelegate get_entry(ctx, name, version, publisher, type), to: Compendium.ConsentFacts
 
     @impl true
     defdelegate agent_rows(ctx), to: Compendium.ConsentFacts
@@ -48,7 +48,7 @@ defmodule Sanctum.Consent.CommitTest do
     defdelegate newer_shipped(ctx, row), to: Compendium.ConsentFacts
 
     @impl true
-    def tincture_kind(_ctx, _row), do: {:error, :component_facts_unavailable}
+    def tincture_kind(_ctx, _row), do: {:error, :entry_facts_unavailable}
   end
 
   # Runs `grant` with the table's tool-action reads counted, wherever the
@@ -101,7 +101,7 @@ defmodule Sanctum.Consent.CommitTest do
     manifest =
       Map.merge(manifest, %{"name" => name, "version" => version})
 
-    {:ok, component} =
+    {:ok, reagent} =
       Compendium.Registry.publish_bytes(
         ctx,
         @wasm,
@@ -113,7 +113,7 @@ defmodule Sanctum.Consent.CommitTest do
         unit_files: Cyfr.Test.Guests.unit_files(:reagent)
       )
 
-    component
+    reagent
   end
 
   # A tincture row written as the registry holds one, with its release
@@ -142,7 +142,7 @@ defmodule Sanctum.Consent.CommitTest do
     now = DateTime.utc_now() |> DateTime.truncate(:microsecond)
 
     {:ok, _} =
-      Arca.ComponentStorage.put_component(Sanctum.Context.actor(ctx), %{
+      Arca.EntryStorage.put_entry(Sanctum.Context.actor(ctx), %{
         id: "cmp_#{name}_#{System.unique_integer([:positive])}",
         name: name,
         version: "1.0.0",
@@ -166,7 +166,7 @@ defmodule Sanctum.Consent.CommitTest do
   end
 
   # An entry of the athanor: disclosed unless `over` says otherwise, since
-  # most of these components read their key themselves, and of the
+  # most of these reagents read their key themselves, and of the
   # provider `over` names, none by default.
   defp entry!(ctx, fields \\ %{"url" => "https://db.example", "anon_key" => "anon"}, over \\ %{}) do
     {:ok, view} =
@@ -356,7 +356,7 @@ defmodule Sanctum.Consent.CommitTest do
   end
 
   describe "a binding's field map" do
-    # A need the component reads itself, of two fields, and an entry of the
+    # A need the reagent reads itself, of two fields, and an entry of the
     # need's provider holding neither name.
     defp paired!(ctx, name) do
       publish!(ctx, name, "1.0.0", %{
@@ -601,7 +601,7 @@ defmodule Sanctum.Consent.CommitTest do
       rows = Enum.group_by(decoded.rows, &{&1.kind, &1.node}, & &1.values)
 
       # The credential names the edge it rides: the source's own ingress,
-      # where the entry may go, and that the component reads it, as a
+      # where the entry may go, and that the reagent reads it, as a
       # manifest declaring no need does; it is the plan's suggestion, the
       # one entry that can meet the slot.
       assert rows[{:credential, ref}] == [
@@ -1006,7 +1006,7 @@ defmodule Sanctum.Consent.CommitTest do
           oauth: %{"access_token" => "t"},
           oauth_scopes: scopes,
           destination: %{"hosts" => ["gmail.googleapis.com"]},
-          # The mail need declares no attach rule: the component reads its
+          # The mail need declares no attach rule: the reagent reads its
           # token itself.
           disclose: true
         })
@@ -1207,18 +1207,18 @@ defmodule Sanctum.Consent.CommitTest do
     test "a tincture's public staging refuses while its placement cannot be asked", %{ctx: ctx} do
       plain = tincture!(ctx, "commit-unasked", %{"frame" => %{"capabilities" => []}})
       {:ok, %{profile_id: owner}} = walk!(ctx, plain)
-      real = Components.impl!()
+      real = Entries.impl!()
 
       # An implementation that cannot read the placement is installed: a
-      # public staging refuses as for any other component fact it cannot
+      # public staging refuses as for any other entry fact it cannot
       # read, never as a placement answered.
-      Components.install!(PlacementUnavailable)
+      Entries.install!(PlacementUnavailable)
 
       try do
         assert {:error, {:unavailable, "The Compendium"}} =
                  Commit.stage_publish(ctx, %{profile_id: owner})
       after
-        Components.install!(real)
+        Entries.install!(real)
       end
 
       # With the placement answered again, the same staging goes through.
@@ -1237,8 +1237,8 @@ defmodule Sanctum.Consent.CommitTest do
         ref = tincture!(ctx, name, %{"frame" => %{"capabilities" => []}})
         {:ok, %{profile_id: owner}} = walk!(ctx, ref)
         actor = Sanctum.Context.actor(ctx)
-        {:ok, [row]} = Arca.ComponentStorage.list_components(actor, name: name)
-        {:ok, _} = Arca.ComponentStorage.put_component(actor, Map.put(row, :manifest, stored))
+        {:ok, [row]} = Arca.EntryStorage.list_entries(actor, name: name)
+        {:ok, _} = Arca.EntryStorage.put_entry(actor, Map.put(row, :manifest, stored))
 
         assert {name, {:error, {:corrupt, {:manifest, _}}}} =
                  {name, Commit.stage_publish(ctx, %{profile_id: owner})}
@@ -1258,7 +1258,7 @@ defmodule Sanctum.Consent.CommitTest do
 
   @attach %{"in" => "header", "name" => "Authorization", "template" => "Bearer {value}"}
 
-  # A component whose one need attaches an openai.com key.
+  # A reagent whose one need attaches an openai.com key.
   defp keyed_manifest(over \\ %{}) do
     %{
       "needs" => %{
@@ -1305,7 +1305,7 @@ defmodule Sanctum.Consent.CommitTest do
     |> DateTime.to_iso8601()
   end
 
-  # A source depending on two components that each attach an openai.com
+  # A source depending on two reagents that each attach an openai.com
   # key: two dependency edges an entry may be chosen for.
   defp two_deps!(ctx) do
     for dep <- ~w(commit-dep-a commit-dep-b), do: publish!(ctx, dep, "1.0.0", keyed_manifest())
@@ -1495,7 +1495,7 @@ defmodule Sanctum.Consent.CommitTest do
 
       assert a == default.id and b == default.id
 
-      # A need the component reads itself takes a disclosed entry: an
+      # A need the reagent reads itself takes a disclosed entry: an
       # attach-only one is refused, never disclosed by the binding.
       publish!(ctx, "commit-reads", "1.0.0", %{
         "needs" => %{
@@ -1735,8 +1735,8 @@ defmodule Sanctum.Consent.CommitTest do
       {:ok, %{profile_id: profile_id}} = walk!(ctx, ref, %{bindings: bindings})
 
       {:ok, [profile]} = Arca.ConsentStorage.profiles(Sanctum.Context.actor(ctx), ref)
-      {:ok, component} = Compendium.Registry.get_latest(ctx, "commit-pinned", "local", "r")
-      {:ok, live} = Compendium.Activation.resolve_verified(ctx, component)
+      {:ok, reagent} = Compendium.Registry.get_latest(ctx, "commit-pinned", "local", "r")
+      {:ok, live} = Compendium.Activation.resolve_verified(ctx, reagent)
       {:ok, authority, _} = Sanctum.Consent.Loader.load_root(ctx, profile, live: {:ok, live})
 
       assert Sanctum.Consent.Loader.pinned_intact?(ctx, authority)
@@ -2120,7 +2120,7 @@ defmodule Sanctum.Consent.CommitTest do
       ShareFixtures.traders!()
     end
 
-    # A component of the person's own: the install media does not ship it.
+    # A reagent of the person's own: the install media does not ship it.
     defp custom!(ctx, name) do
       {:ok, _} =
         Compendium.Registry.publish_bytes(
@@ -2273,12 +2273,12 @@ defmodule Sanctum.Consent.CommitTest do
       # A run loads the grant: its row and its blob name one share, and the
       # root's key is the share's.
       {:ok, [profile]} = Sanctum.Consent.profiles(alice.ctx, ref)
-      {:ok, component, _ref} = Compendium.Component.resolve_component(alice.ctx, ref)
+      {:ok, reagent, _ref} = Compendium.Entry.resolve_entry(alice.ctx, ref)
       {:ok, shape} = Sanctum.Consent.ShapeDerivation.live_digest(alice.ctx, ref)
 
       assert {:ok, authority, _stamp} =
                Sanctum.Consent.Loader.load_root(alice.ctx, profile,
-                 live: Compendium.resolve_verified_activation(alice.ctx, component),
+                 live: Compendium.resolve_verified_activation(alice.ctx, reagent),
                  live_shape_digest: shape
                )
 
@@ -2325,7 +2325,7 @@ defmodule Sanctum.Consent.CommitTest do
       assert {:ok, %{binding_digest: ^moved}} = Arca.VaultStorage.get(terry.actor, entry.id)
     end
 
-    test "a share not offered to the person, revoked, their own, or bound where the component " <>
+    test "a share not offered to the person, revoked, their own, or bound where the reagent " <>
            "reads the value is refused",
          %{alice: alice, terry: terry, share: share} do
       ref = custom!(alice.ctx, "commit-share-refusals")
@@ -2658,7 +2658,7 @@ defmodule Sanctum.Consent.CommitTest do
                "r:local.commit-db's need database is provided by #{ref}; it takes no selection"
 
       # Two credentials on one edge: one the person selects beside what the
-      # component provides, and two the component provides itself, each
+      # reagent provides, and two the reagent provides itself, each
       # said as it is.
       assert {:error, {:invalid_argument, selected}} =
                Commit.preview(ctx, %{
@@ -2704,7 +2704,7 @@ defmodule Sanctum.Consent.CommitTest do
     end
 
     test "an optional pin that is not installed is skipped as the activation skips it, while " <>
-           "another path reaches its component",
+           "another path reaches its reagent",
          %{ctx: ctx} do
       publish!(ctx, "opt-c", "1.0.0", %{"caps" => @caps})
       publish!(ctx, "opt-b", "1.0.0", %{"dependencies" => %{"static" => ["r:local.opt-c"]}})
@@ -3297,7 +3297,7 @@ defmodule Sanctum.Consent.CommitRebindRaceTest do
     {:ok, ctx: ctx}
   end
 
-  # A component whose one need attaches an openai.com key.
+  # A reagent whose one need attaches an openai.com key.
   defp publish!(ctx, name) do
     manifest = %{
       "name" => name,

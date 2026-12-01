@@ -10,7 +10,7 @@ import (
 	"testing"
 )
 
-// The shared fixture binds this parser's verdicts to Prima.ComponentRef's
+// The shared fixture binds this parser's verdicts to Prima.EntryRef's
 // (its Elixir twin reads the same file from cross_language_drift_test.exs).
 // The drift test proves both sources spell the same regexes; this proves
 // they reach the same verdicts, a kindless reference, a long form and s:
@@ -27,7 +27,7 @@ type fixtureCase struct {
 }
 
 func TestSharedFixtureVerdicts(t *testing.T) {
-	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "tests", "fixtures", "component_refs.json"))
+	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "tests", "fixtures", "entry_refs.json"))
 	if err != nil {
 		t.Fatalf("read shared fixture: %v", err)
 	}
@@ -77,7 +77,7 @@ func TestSharedFixtureVerdicts(t *testing.T) {
 // including the mixed pair where exactly one side fails the grammar (the
 // parsable side ranks higher; only both-fail byte-compares).
 func TestVersionOrderingFixture(t *testing.T) {
-	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "tests", "fixtures", "component_refs.json"))
+	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "tests", "fixtures", "entry_refs.json"))
 	if err != nil {
 		t.Fatalf("read shared fixture: %v", err)
 	}

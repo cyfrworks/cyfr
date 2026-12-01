@@ -23,7 +23,7 @@ import (
 
 // A build's run on the keeper's own server, through the role's own client:
 // the plan Prepare made of a Rust request, its sources at the wire's bound
-// with the template and cyfr:host's WIT, run by the real component script.
+// with the template and cyfr:host's WIT, run by the real reagent script.
 // This container has no cargo, so the script extracts its archive from its
 // standard input, which only an ended stdin lets it finish, and then ends
 // 127, saying so on its standard error.

@@ -251,7 +251,7 @@ func TestEveryEgressPinOfTheVectorsCrossesTheServicesOwnAskAsItsBodyAndReadsAsIt
 		t.Fatalf("egress_policy_cases are %s", got)
 	}
 	host := runtimetest.Start(t)
-	a := host.Attempt(runtimetest.AttemptOptions{Service: testService, Boot: testBoot, Component: []byte("component")})
+	a := host.Attempt(runtimetest.AttemptOptions{Service: testService, Boot: testBoot, Reagent: []byte("reagent")})
 	b, ok := boundOf(a.Assignment, a.Keys, host.URL)
 	if !ok {
 		t.Fatal("the attempt's keys do not name its attempt")

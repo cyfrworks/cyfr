@@ -66,9 +66,12 @@ func openKeeper(name string, args []string, s roleSettings, _ *Log, stdin io.Rea
 		k.runtime, k.close = launcher, launcher.Close
 	}
 	// The role's output may end with its input, as a Port's close ends both:
-	// a write to it then fails rather than ending the role by SIGPIPE, so the
-	// role goes on to its keeper's close and ends every runner and build.
-	signal.Ignore(syscall.SIGPIPE)
+	// SIGPIPE is taken to a channel nobody reads, so a write to it fails
+	// rather than ending the role, and the role goes on to its keeper's close
+	// and ends every runner and build. It is caught, not ignored, so every
+	// runner and build starts with its default disposition, as the shipped
+	// keeper's spawns do.
+	signal.Notify(make(chan os.Signal, 1), syscall.SIGPIPE)
 	lost := make(chan struct{})
 	var cause error
 	go func() {

@@ -24,12 +24,12 @@ defmodule Prima.Remediation do
   def analyze(error)
 
   def analyze({:setup_required, %{} = payload}) do
-    component_ref = payload[:node_ref] || payload["node_ref"] || ""
+    entry_ref = payload[:node_ref] || payload["node_ref"] || ""
     need = payload[:need] || payload["need"] || ""
 
     base = %{
-      "entry_ref" => component_ref,
-      "message" => setup_message(component_ref, need),
+      "entry_ref" => entry_ref,
+      "message" => setup_message(entry_ref, need),
       "profile_id" => payload[:profile_id] || payload["profile_id"]
     }
 
@@ -43,7 +43,7 @@ defmodule Prima.Remediation do
             "fix" => %{
               "tool" => "profile",
               "action" => "plan",
-              "args" => %{"ref" => component_ref}
+              "args" => %{"ref" => entry_ref}
             }
           }
         ]
@@ -55,22 +55,22 @@ defmodule Prima.Remediation do
   end
 
   def analyze({:consent_required, %{} = payload}) do
-    component_ref = payload[:ref] || payload["ref"] || ""
+    entry_ref = payload[:ref] || payload["ref"] || ""
     cause = to_string(payload[:cause] || payload["cause"])
 
     {:setup_required,
      %{
-       "entry_ref" => component_ref,
+       "entry_ref" => entry_ref,
        "profile_id" => payload[:profile_id] || payload["profile_id"],
-       "message" => consent_message(component_ref, cause),
+       "message" => consent_message(entry_ref, cause),
        "issues" => [
          %{
            "type" => "consent_required",
-           "message" => consent_message(component_ref, cause),
+           "message" => consent_message(entry_ref, cause),
            "fix" => %{
              "tool" => "profile",
              "action" => "plan",
-             "args" => %{"ref" => component_ref}
+             "args" => %{"ref" => entry_ref}
            }
          }
        ]

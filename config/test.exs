@@ -311,7 +311,7 @@ config :cyfr, :host_api_port, 0
 # other boot: the suite's own runtime service, which
 # `Cyfr.Test.RuntimeService` points at its listener once it is up.
 config :cyfr, :locus_runtime_workers, [
-  %{id: "wrk_local", url: "http://127.0.0.1:4200", components: nil}
+  %{id: "wrk_local", url: "http://127.0.0.1:4200", reagents: nil}
 ]
 
 # The checkout's pinned wasm-tools (scripts/wasm-tools.sh install _tools).

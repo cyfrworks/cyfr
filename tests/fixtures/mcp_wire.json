@@ -120,7 +120,7 @@
       }
     },
     {
-      "why": "consent_required naming its cause and component",
+      "why": "consent_required naming its cause and reagent",
       "tag": "consent_required",
       "payload": {"cause": "no_grant", "ref": "r:local.weather"},
       "response": {

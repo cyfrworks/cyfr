@@ -43,7 +43,7 @@ defmodule Prima.RemediationTest do
   end
 
   describe "consent_required" do
-    test "renders a grant to make for the component, saying why" do
+    test "renders a grant to make for the entry, saying why" do
       ref = "r:local.weather"
 
       for {cause, message} <- [

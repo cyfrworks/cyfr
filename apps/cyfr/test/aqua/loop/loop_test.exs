@@ -209,7 +209,7 @@ defmodule Aqua.LoopTest do
 
     # What `Aqua.Models.release/2` resolves, and so what the spec holds.
     versioned = @model <> ":2.0.0"
-    {:ok, name_ref} = Prima.ComponentRef.to_name_ref(versioned)
+    {:ok, name_ref} = Prima.EntryRef.to_name_ref(versioned)
 
     # The graph is keyed the way `Opus.Admission` steps: by name. Asking with
     # the version answers nothing, and a cap of nil is a size check that
@@ -274,7 +274,7 @@ defmodule Aqua.LoopTest do
     {:ok, pinned} = Tape.turn(ctx, turn.id)
     {:ok, authority} = Opus.authority_for(ctx, :default, @soul)
     {:ok, spec} = Aqua.Loop.Turn.build(ctx, pinned, authority: authority, excerpt?: false)
-    {:ok, name_ref} = Prima.ComponentRef.to_name_ref(spec.brain_ref)
+    {:ok, name_ref} = Prima.EntryRef.to_name_ref(spec.brain_ref)
     {:ok, brain} = Prima.Authority.node_limits(spec.brain_authority, name_ref)
     assert Prima.Limits.timeout_ms(brain) == {:ok, 3 * 60_000}
   end
@@ -2658,7 +2658,7 @@ defmodule Aqua.LoopTest do
   } do
     %{ref: app, default: default} = launchable_app!(ctx)
     versioned = app <> ":1.0.0"
-    {:ok, app_name} = Prima.ComponentRef.to_name_ref(app)
+    {:ok, app_name} = Prima.EntryRef.to_name_ref(app)
 
     launch = fn id ->
       calls([

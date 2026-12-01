@@ -444,7 +444,7 @@ fn args ->
     ["source", token, name] ->
       ctx = establish.(token)
       version = "1.0.0"
-      reference = Prima.ComponentRef.build("r", "local", name)
+      reference = Prima.EntryRef.build("r", "local", name)
 
       publish_guest.(ctx, name, %{
         "name" => name,
@@ -497,7 +497,7 @@ fn args ->
         "description" => "The canvas proof's reagent a canvas asks a grant for."
       })
 
-      answer.(%{reference: Prima.ComponentRef.build("r", "local", name)})
+      answer.(%{reference: Prima.EntryRef.build("r", "local", name)})
 
     ["schedule", token, name] ->
       ctx = establish.(token)
@@ -563,15 +563,15 @@ fn args ->
       ctx = establish.(token)
 
       {:ok, %{"release_digest" => "sha256:" <> _ = digest, "manifest" => _}} =
-        Compendium.inspect_component(ctx, reference)
+        Compendium.inspect_entry(ctx, reference)
 
-      {:ok, parsed} = Prima.ComponentRef.parse(reference)
+      {:ok, parsed} = Prima.EntryRef.parse(reference)
       ref = %{publisher: parsed.namespace, name: parsed.name, version: parsed.version}
 
       {:ok, revision} =
         Compendium.tincture_grant_revision(
           ctx,
-          Prima.ComponentRef.build("t", parsed.namespace, parsed.name, parsed.version)
+          Prima.EntryRef.build("t", parsed.namespace, parsed.name, parsed.version)
         )
 
       frame_id = "frm_" <> Base.url_encode64(:crypto.strong_rand_bytes(15), padding: false)

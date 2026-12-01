@@ -35,75 +35,75 @@ defmodule Opus.AttestationTest do
     end
   end
 
-  describe "verify/3 with local/filesystem components" do
+  describe "verify/3 with local/filesystem entries" do
     test "allows filesystem source without any verification" do
-      component = %{"source" => "filesystem", "signature_verified" => false}
-      assert :ok = Attestation.verify(component, nil, nil)
+      entry = %{"source" => "filesystem", "signature_verified" => false}
+      assert :ok = Attestation.verify(entry, nil, nil)
     end
 
     test "refuses a published source as an unclassified value" do
-      component = %{"source" => "published", "signature_verified" => false}
-      assert {:error, message} = Attestation.verify(component, nil, nil)
+      entry = %{"source" => "published", "signature_verified" => false}
+      assert {:error, message} = Attestation.verify(entry, nil, nil)
       assert message =~ "signature policy undefined"
     end
 
     test "refuses a nil source as an unclassified value" do
-      # The components.source column is NOT NULL with a default, so a nil
+      # The entries.source column is NOT NULL with a default, so a nil
       # here is a malformed caller, never a real row; the closed source
       # vocabulary fails closed on it like any other unknown value.
-      component = %{"source" => nil, "signature_verified" => false}
-      assert {:error, message} = Attestation.verify(component, nil, nil)
+      entry = %{"source" => nil, "signature_verified" => false}
+      assert {:error, message} = Attestation.verify(entry, nil, nil)
       assert message =~ "signature policy undefined"
     end
 
     test "allows filesystem source even with identity/issuer requested" do
-      component = %{"source" => "filesystem", "signature_verified" => false}
+      entry = %{"source" => "filesystem", "signature_verified" => false}
 
       assert :ok =
                Attestation.verify(
-                 component,
+                 entry,
                  "dev@cyfr.run",
                  "https://accounts.google.com"
                )
     end
   end
 
-  describe "verify/3 with verified OCI components" do
-    test "allows verified OCI component without identity requirements" do
-      component = %{
+  describe "verify/3 with verified OCI entries" do
+    test "allows verified OCI entry without identity requirements" do
+      entry = %{
         "source" => "oci",
         "signature_verified" => true,
         "signer_identity" => "dev@cyfr.run",
         "signer_issuer" => "https://accounts.google.com"
       }
 
-      assert :ok = Attestation.verify(component, nil, nil)
+      assert :ok = Attestation.verify(entry, nil, nil)
     end
 
-    test "allows verified OCI component with matching identity" do
-      component = %{
+    test "allows verified OCI entry with matching identity" do
+      entry = %{
         "source" => "oci",
         "signature_verified" => true,
         "signer_identity" => "dev@cyfr.run",
         "signer_issuer" => "https://accounts.google.com"
       }
 
-      assert :ok = Attestation.verify(component, "dev@cyfr.run", nil)
+      assert :ok = Attestation.verify(entry, "dev@cyfr.run", nil)
     end
 
-    test "allows verified OCI component with matching issuer" do
-      component = %{
+    test "allows verified OCI entry with matching issuer" do
+      entry = %{
         "source" => "oci",
         "signature_verified" => true,
         "signer_identity" => "dev@cyfr.run",
         "signer_issuer" => "https://accounts.google.com"
       }
 
-      assert :ok = Attestation.verify(component, nil, "https://accounts.google.com")
+      assert :ok = Attestation.verify(entry, nil, "https://accounts.google.com")
     end
 
-    test "allows verified OCI component with matching identity and issuer" do
-      component = %{
+    test "allows verified OCI entry with matching identity and issuer" do
+      entry = %{
         "source" => "oci",
         "signature_verified" => true,
         "signer_identity" => "dev@cyfr.run",
@@ -112,26 +112,26 @@ defmodule Opus.AttestationTest do
 
       assert :ok =
                Attestation.verify(
-                 component,
+                 entry,
                  "dev@cyfr.run",
                  "https://accounts.google.com"
                )
     end
 
-    test "rejects verified OCI component with mismatched identity" do
-      component = %{
+    test "rejects verified OCI entry with mismatched identity" do
+      entry = %{
         "source" => "oci",
         "signature_verified" => true,
         "signer_identity" => "dev@cyfr.run",
         "signer_issuer" => "https://accounts.google.com"
       }
 
-      {:error, msg} = Attestation.verify(component, "other@example.com", nil)
+      {:error, msg} = Attestation.verify(entry, "other@example.com", nil)
       assert msg =~ "identity mismatch"
     end
 
-    test "rejects verified OCI component with mismatched issuer" do
-      component = %{
+    test "rejects verified OCI entry with mismatched issuer" do
+      entry = %{
         "source" => "oci",
         "signature_verified" => true,
         "signer_identity" => "dev@cyfr.run",
@@ -139,7 +139,7 @@ defmodule Opus.AttestationTest do
       }
 
       {:error, msg} =
-        Attestation.verify(component, nil, "https://github.com/login/oauth")
+        Attestation.verify(entry, nil, "https://github.com/login/oauth")
 
       assert msg =~ "issuer mismatch"
     end
@@ -148,7 +148,7 @@ defmodule Opus.AttestationTest do
     # pin on such a row is refused, an empty record as much as a missing one.
     test "a row that records no signer refuses every pin and admits an unpinned run" do
       for stored <- [nil, ""] do
-        component = %{
+        entry = %{
           "source" => "oci",
           "signature_verified" => true,
           "signer_identity" => stored,
@@ -162,52 +162,52 @@ defmodule Opus.AttestationTest do
               {"", nil},
               {nil, ""}
             ] do
-          {:error, msg} = Attestation.verify(component, identity, issuer)
+          {:error, msg} = Attestation.verify(entry, identity, issuer)
           assert msg =~ "records no signer"
         end
 
-        assert :ok = Attestation.verify(component, nil, nil)
+        assert :ok = Attestation.verify(entry, nil, nil)
       end
     end
 
     test "a keyed row's pin on its key still verifies, and another key's is refused" do
       key = "key:sha256:" <> String.duplicate("f", 64)
 
-      component = %{
+      entry = %{
         "source" => "oci",
         "signature_verified" => true,
         "signer_identity" => key,
         "signer_issuer" => "key"
       }
 
-      assert :ok = Attestation.verify(component, key, nil)
-      assert :ok = Attestation.verify(component, key, "key")
-      assert :ok = Attestation.verify(component, nil, "key")
+      assert :ok = Attestation.verify(entry, key, nil)
+      assert :ok = Attestation.verify(entry, key, "key")
+      assert :ok = Attestation.verify(entry, nil, "key")
 
       {:error, msg} =
-        Attestation.verify(component, "key:sha256:" <> String.duplicate("e", 64), "key")
+        Attestation.verify(entry, "key:sha256:" <> String.duplicate("e", 64), "key")
 
       assert msg =~ "identity mismatch"
     end
   end
 
-  describe "verify/3 with unverified OCI components" do
-    test "rejects unverified OCI component" do
-      component = %{"source" => "oci", "signature_verified" => false}
-      {:error, msg} = Attestation.verify(component, "dev@cyfr.run", nil)
+  describe "verify/3 with unverified OCI entries" do
+    test "rejects unverified OCI entry" do
+      entry = %{"source" => "oci", "signature_verified" => false}
+      {:error, msg} = Attestation.verify(entry, "dev@cyfr.run", nil)
       assert msg =~ "without signature verification"
     end
 
-    test "rejects OCI component with nil signature_verified" do
-      component = %{"source" => "oci", "signature_verified" => nil}
-      {:error, msg} = Attestation.verify(component, "dev@cyfr.run", nil)
+    test "rejects OCI entry with nil signature_verified" do
+      entry = %{"source" => "oci", "signature_verified" => nil}
+      {:error, msg} = Attestation.verify(entry, "dev@cyfr.run", nil)
       assert msg =~ "without signature verification"
     end
   end
 
   describe "verify/3 with identity and issuer pinned together" do
-    test "allows a verified OCI component matching both" do
-      component = %{
+    test "allows a verified OCI entry matching both" do
+      entry = %{
         "source" => "oci",
         "signature_verified" => true,
         "signer_identity" => "dev@cyfr.run",
@@ -216,15 +216,15 @@ defmodule Opus.AttestationTest do
 
       assert :ok =
                Attestation.verify(
-                 component,
+                 entry,
                  "dev@cyfr.run",
                  "https://accounts.google.com"
                )
     end
 
-    test "rejects an unverified OCI component" do
-      component = %{"source" => "oci", "signature_verified" => false}
-      {:error, msg} = Attestation.verify(component, "dev@cyfr.run", nil)
+    test "rejects an unverified OCI entry" do
+      entry = %{"source" => "oci", "signature_verified" => false}
+      {:error, msg} = Attestation.verify(entry, "dev@cyfr.run", nil)
       assert msg =~ "without signature verification"
     end
   end

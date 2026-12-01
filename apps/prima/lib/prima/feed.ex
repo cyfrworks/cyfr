@@ -258,8 +258,8 @@ defmodule Prima.Feed.Binding do
     * `name` — the feed-name grammar (`Prima.Feed.name?/1`);
     * `label` — 1 to 80 code points with no control character;
     * `reference` — a versionless reference to a reagent (`r:`), in its
-      canonical spelling (`Prima.ComponentRef.to_string/1` of what
-      `Prima.ComponentRef.parse/1` reads);
+      canonical spelling (`Prima.EntryRef.to_string/1` of what
+      `Prima.EntryRef.parse/1` reads);
     * `function` — a canonical function name, the rule a `results` key
       follows (`Prima.Manifest.Results`);
     * `args` — a JSON object, `{}` allowed, at most 4096 bytes of JSON text;
@@ -382,9 +382,9 @@ defmodule Prima.Feed.Binding do
   end
 
   defp reference(ref, path) when is_binary(ref) do
-    case Prima.ComponentRef.parse(ref) do
-      {:ok, %Prima.ComponentRef{kind: "r", version: nil} = parsed} ->
-        if Prima.ComponentRef.to_string(parsed) == ref,
+    case Prima.EntryRef.parse(ref) do
+      {:ok, %Prima.EntryRef{kind: "r", version: nil} = parsed} ->
+        if Prima.EntryRef.to_string(parsed) == ref,
           do: {:ok, ref},
           else: Read.refuse(path, "reference")
 

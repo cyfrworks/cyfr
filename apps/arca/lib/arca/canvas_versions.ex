@@ -9,7 +9,7 @@ defmodule Arca.CanvasVersions do
 
   A canvas's document is a fenced document,
   `{:document, athanor_id, "canvases/<name>"}`, `name` being the canvas's
-  entry name (`Prima.ComponentRef.validate_name/1`). It reads
+  entry name (`Prima.EntryRef.validate_name/1`). It reads
 
       %{version: 1, allocated: v | nil, working: v | nil, kept: v | nil,
         failed: %{version: v, outcome: "not_ready" | "died", at: iso8601} | nil}
@@ -303,7 +303,7 @@ defmodule Arca.CanvasVersions do
   end
 
   defp name(name) do
-    if is_binary(name) and Prima.ComponentRef.validate_name(name) == :ok,
+    if is_binary(name) and Prima.EntryRef.validate_name(name) == :ok,
       do: :ok,
       else: {:error, :invalid_name}
   end

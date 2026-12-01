@@ -17,7 +17,7 @@ defmodule Opus.Rates do
   ## Buckets
 
   A bucket is one `{athanor, bucket}` pair, and every credential of the
-  athanor shares it. The name is the caller's: a pinned component reference for an
+  athanor shares it. The name is the caller's: a pinned reagent reference for an
   invocation, `http:`/`oauth:` for a running guest's egress and token
   dispense, `pub:` for a public profile's runs. Its cap and window come
   from the consent the caller passes on every claim and are never stored
@@ -66,7 +66,7 @@ defmodule Opus.Rates do
 
   ## Usage
 
-      case Opus.Rates.check(actor, "stripe-catalyst", %{
+      case Opus.Rates.check(actor, "stripe-reagent", %{
              rate_limit: %{requests: 50, window: "1m"}
            }) do
         {:ok, _remaining} -> proceed_with_execution()
@@ -92,11 +92,11 @@ defmodule Opus.Rates do
 
   ## Examples
 
-      iex> Opus.Rates.check(actor, "component", %{rate_limit: %{requests: 10, window: "1m"}})
+      iex> Opus.Rates.check(actor, "reagent", %{rate_limit: %{requests: 10, window: "1m"}})
       {:ok, 9}
 
       # After 10 requests...
-      iex> Opus.Rates.check(actor, "component", %{rate_limit: %{requests: 10, window: "1m"}})
+      iex> Opus.Rates.check(actor, "reagent", %{rate_limit: %{requests: 10, window: "1m"}})
       {:error, :rate_limited, 45000}
   """
   @spec check(Prima.Actor.t(), String.t(), map() | nil) :: verdict()

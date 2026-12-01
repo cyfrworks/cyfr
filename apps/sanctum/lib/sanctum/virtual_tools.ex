@@ -45,19 +45,19 @@ defmodule Sanctum.VirtualTools do
   @type family :: %{
           title: String.t(),
           description: String.t(),
-          catalyst: String.t() | nil,
+          reagent: String.t() | nil,
           actions: %{String.t() => action()}
         }
 
-  @files_catalyst "r:local.files"
-  @http_catalyst "r:local.http"
+  @files_reagent "r:local.files"
+  @http_reagent "r:local.http"
   @files_path {"path", :storage_path}
 
   @table %{
     "files" => %{
       title: "Files",
       description: "Athanor file ops. Wraps r:local.files.",
-      catalyst: @files_catalyst,
+      reagent: @files_reagent,
       actions: %{
         "read" => %{
           kind: :read,
@@ -97,7 +97,7 @@ defmodule Sanctum.VirtualTools do
     "storage" => %{
       title: "Storage",
       description: "Persistent k/v under data/storage/. Wraps r:local.files.",
-      catalyst: @files_catalyst,
+      reagent: @files_reagent,
       actions: %{
         "read" => %{kind: :read, planes: [:in_chain], recovery: :replay_safe},
         "list" => %{kind: :read, planes: [:in_chain], recovery: :replay_safe},
@@ -108,7 +108,7 @@ defmodule Sanctum.VirtualTools do
     "http" => %{
       title: "HTTP",
       description: "Outbound HTTP. Wraps r:local.http.",
-      catalyst: @http_catalyst,
+      reagent: @http_reagent,
       actions: %{
         "read" => %{kind: :read, planes: [:in_chain]},
         "links" => %{kind: :read, planes: [:in_chain]},
@@ -125,7 +125,7 @@ defmodule Sanctum.VirtualTools do
     "request_setup" => %{
       title: "Setup form",
       description: "Open the inline setup form for a reagent needing credentials.",
-      catalyst: nil,
+      reagent: nil,
       actions: %{"open" => %{kind: :write, planes: [:in_chain]}}
     }
   }
@@ -148,21 +148,21 @@ defmodule Sanctum.VirtualTools do
   on the files reagent, `"http"` on the http reagent), or nil for a
   family that is not a virtual tool or runs on none.
   """
-  @spec catalyst_for(term()) :: String.t() | nil
-  def catalyst_for(tool) when is_binary(tool) do
+  @spec reagent_for(term()) :: String.t() | nil
+  def reagent_for(tool) when is_binary(tool) do
     case Map.get(@table, tool) do
-      %{catalyst: catalyst} -> catalyst
+      %{reagent: reagent} -> reagent
       nil -> nil
     end
   end
 
-  def catalyst_for(_tool), do: nil
+  def reagent_for(_tool), do: nil
 
   @doc "Every reagent a virtual tool family runs on, name-level, sorted and once each."
-  @spec catalysts() :: [String.t()]
-  def catalysts do
+  @spec reagents() :: [String.t()]
+  def reagents do
     @table
-    |> Enum.flat_map(fn {_tool, %{catalyst: catalyst}} -> List.wrap(catalyst) end)
+    |> Enum.flat_map(fn {_tool, %{reagent: reagent}} -> List.wrap(reagent) end)
     |> Enum.uniq()
     |> Enum.sort()
   end

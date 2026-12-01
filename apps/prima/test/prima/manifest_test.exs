@@ -28,7 +28,7 @@ defmodule Prima.ManifestTest do
     end
 
     # A malformed manifest may carry anything, a credential included; the
-    # caller that refuses it as damage logs its component ref.
+    # caller that refuses it as damage logs its entry ref.
     test "logs nothing for a manifest that does not decode" do
       malformed = ~s({"needs": {"token": "sk-live-abcdef"})
 
@@ -104,7 +104,7 @@ defmodule Prima.ManifestTest do
                validate(%{"examples" => [%{"args" => %{}}]})
 
       assert {:error, {:invalid_manifest, [{:invalid_agent, _}]}} =
-               validate(%{"agent" => %{"catalyst" => "r:local.openai"}})
+               validate(%{"agent" => %{"reagent" => "r:local.openai"}})
 
       assert {:error, {:invalid_manifest, [{:invalid_dependencies, _}]}} =
                validate(%{"dependencies" => ["r:local.files"]})

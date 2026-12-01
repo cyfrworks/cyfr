@@ -111,7 +111,7 @@ defmodule Cyfr.BoundaryDeclarationsTest do
          "reads; that no other layer reads them is " <>
          "`Cyfr.Boundaries`' security row"},
       {~w(AgentRevisions AgentStorage BudgetReservations BuildRecords Cache Cache.Keys
-          CipherRotation ComponentStorage ConsumerReceipts ControlPlane CredentialBindings
+          CipherRotation EntryStorage ConsumerReceipts ControlPlane CredentialBindings
           CronSchedule Execution ExecutionAttempts ExecutionEvents ExecutionPayloads
           ExecutionStanding Health JobClaims McpServerStorage MemoryRecord Outbox Overlay
           PolicyLog
@@ -157,8 +157,8 @@ defmodule Cyfr.BoundaryDeclarationsTest do
       {~w(Newcomer),
        "the setup page's first-person admission, rostered for its callers in " <>
          "`Cyfr.Boundaries`' surface rows"},
-      {~w(Consent.Components Proxy Tenancy.Caps),
-       "the ports the composition root installs: component facts, proxied tool " <>
+      {~w(Consent.Entries Proxy Tenancy.Caps),
+       "the ports the composition root installs: entry facts, proxied tool " <>
          "resolution and the storage cap"},
       {~w(Catalog Gate.Supervisor),
        "the composition root loads the table and starts the gate, and the layers above " <>
@@ -188,7 +188,7 @@ defmodule Cyfr.BoundaryDeclarationsTest do
          "rostered for their callers in `Cyfr.Boundaries`' surface rows"}
     ],
     Compendium => [
-      {~w(AquaPath ComponentPath ConsentFacts),
+      {~w(AquaPath EntryPath ConsentFacts),
        "the port implementations the composition root installs"},
       {~w(Supervisor), "the tree the composition root starts"}
     ],

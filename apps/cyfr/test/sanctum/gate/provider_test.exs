@@ -144,7 +144,7 @@ defmodule Sanctum.Gate.ProviderTest do
       {:ok, result} =
         SystemProvider.handle("system", Sanctum.TestContext.local(), %{"action" => "status"})
 
-      # The component domain answers the registry's state (the probe is off
+      # The Compendium domain answers the registry's state (the probe is off
       # in the suite).
       assert result.services["registry"] == "unknown"
       assert result.services["compendium"] == "ok"
@@ -534,7 +534,7 @@ defmodule Sanctum.Gate.ProviderTest do
 
     defp register!(ctx, name, extra) do
       unit =
-        Arca.Test.UnitFixtures.tenant_component!(ctx, "r", "local", name, "1.0.0",
+        Arca.Test.UnitFixtures.tenant_entry!(ctx, "r", "local", name, "1.0.0",
           manifest:
             Map.merge(%{"name" => name, "version" => "1.0.0", "publisher" => "local"}, extra),
           wasm: Cyfr.Test.Guests.wasm(:reagent)
@@ -569,7 +569,7 @@ defmodule Sanctum.Gate.ProviderTest do
       absent = "r:local.absent:1.0.0"
 
       assert tools_list(ctx, %{"entry_ref" => absent}) ==
-               {:error, {:not_found, {:component, absent}}}
+               {:error, {:not_found, {:entry, absent}}}
 
       assert {:error, "Invalid entry_ref: " <> _reason} =
                tools_list(ctx, %{"entry_ref" => "absent"})

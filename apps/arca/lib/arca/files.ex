@@ -46,7 +46,7 @@ defmodule Arca.Files do
   A write into an entry's manifest must decode and pass the one
   manifest validator (`Prima.Manifest.validate/2`, with this layer's
   guest-path predicate), and a write under another publisher's entry
-  is refused by the shared namespace rule (`Prima.ComponentNamespace`).
+  is refused by the shared namespace rule (`Prima.EntryNamespace`).
 
   Every operation answers the typed refusals `Prima.Refusal` names,
   so the `file` tool, the Files page and the download route speak one
@@ -65,7 +65,7 @@ defmodule Arca.Files do
   @document_roots ["notes"]
 
   # The entry tree's root, as the contracts lay it out.
-  @entries_root hd(Prima.ComponentPath.base_prefix())
+  @entries_root hd(Prima.EntryPath.base_prefix())
 
   @type entry :: %{name: String.t(), kind: :dir | :file, size: non_neg_integer() | nil}
   @type folder :: %{name: String.t(), tier: tier()}
@@ -469,21 +469,21 @@ defmodule Arca.Files do
   # way it does. A unit outside the entry tree, an aqua unit, has no
   # publisher.
   defp local_unit(unit, segments) do
-    case Prima.ComponentPath.publisher(unit) do
+    case Prima.EntryPath.publisher(unit) do
       {:ok, publisher} -> local_publisher(publisher, segments)
       :error -> :ok
     end
   end
 
   defp local_publisher(publisher, segments) do
-    case Prima.ComponentNamespace.require_local_guest_write(publisher) do
+    case Prima.EntryNamespace.require_local_guest_write(publisher) do
       :ok ->
         :ok
 
       {:error, reason} ->
         {:error,
          {:invalid_argument,
-          "'#{join(segments)}': #{Prima.ComponentNamespace.message(reason, publisher)}"}}
+          "'#{join(segments)}': #{Prima.EntryNamespace.message(reason, publisher)}"}}
     end
   end
 

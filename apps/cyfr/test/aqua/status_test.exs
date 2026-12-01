@@ -19,7 +19,7 @@ defmodule Aqua.StatusTest do
 
   alias Aqua.Providers.Status, as: Provider
   alias Cyfr.Bus
-  alias Cyfr.Bus.{Components, SystemStatus, VaultEntry}
+  alias Cyfr.Bus.{Entries, SystemStatus, VaultEntry}
   alias Sanctum.Context
 
   setup tags do
@@ -124,7 +124,7 @@ defmodule Aqua.StatusTest do
     refute_received %SystemStatus{}
 
     Arca.StorageReserve.put(:ok)
-    :ok = Bus.broadcast(actor, Bus.components(actor), Components.new(actor, :changed))
+    :ok = Bus.broadcast(actor, Bus.entries(actor), Entries.new(actor, :changed))
     assert_receive %SystemStatus{} = back, 5_000
     assert said(back) == said(opened)
   end
@@ -155,7 +155,7 @@ defmodule Aqua.StatusTest do
     assert :sys.get_state(watch).watched == %{}
 
     Arca.StorageReserve.put(:depleted)
-    :ok = Bus.broadcast(actor, Bus.components(actor), Components.new(actor, :changed))
+    :ok = Bus.broadcast(actor, Bus.entries(actor), Entries.new(actor, :changed))
     tick(watch)
     refute_receive %SystemStatus{}, 1_500
     assert :sys.get_state(watch).settling == MapSet.new()

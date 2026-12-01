@@ -279,9 +279,9 @@ describe("an entry's reference", () => {
 
   test("refuses every other form: an old kind, a long one, s:, an upper-case kind and no kind", () => {
     const refused = [
-      "catalyst:local.x",
-      "catalyst:local.x:1.0.0",
-      "formula:local.x:1.0.0",
+      "reagent:local.x",
+      "x:local.x:1.0.0",
+      "tincture:local.x:1.0.0",
       "reagent:local.x:1.0.0",
       "tincture:local.x",
       "c:local.x",
@@ -305,14 +305,14 @@ describe("an entry's reference", () => {
       folded(
         run("a", "completed", {reference: "r:local.weather:1.2.0"}),
         run("b", "completed", {reference: "t:alice.dash:0.1.0"}),
-        run("c", "completed", {reference: "catalyst:local.openai:1.4.3"})
+        run("c", "completed", {reference: "c:local.openai:1.4.3"})
       ),
       8
     )
     assert.deepEqual(
       rows.map(({name, detail}) => [name, detail]),
       [
-        ["catalyst:local.openai:1.4.3", ""],
+        ["c:local.openai:1.4.3", ""],
         ["dash", "tincture · 0.1.0"],
         ["weather", "reagent · 1.2.0"]
       ]
@@ -322,12 +322,12 @@ describe("an entry's reference", () => {
   test("a failure whose reference it cannot read is stated with its text and offered no grant, nor counted as one fixes", () => {
     const state = folded(
       failedFor("a", "r:local.openai:2.0.0", "setup_required", "needs_setup"),
-      failedFor("b", "catalyst:local.claude:1.4.3", "setup_required", "needs_setup")
+      failedFor("b", "c:local.claude:1.4.3", "setup_required", "needs_setup")
     )
     const [cause] = causes(state)
     assert.equal(cause.grantable, true)
     assert.deepEqual(cause.entries, [
-      {ref: null, name: "catalyst:local.claude:1.4.3", count: 1},
+      {ref: null, name: "c:local.claude:1.4.3", count: 1},
       {ref: "r:local.openai", name: "openai", count: 1}
     ])
     assert.equal(today(state, new Date("2026-11-30T09:00:00Z")).sentence, "All of your last 2 runs failed. One grant fixes 1 of them.")

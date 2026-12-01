@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 
-Code.require_file("support/formula_host_helper.exs", __DIR__)
+Code.require_file("support/caller_host_helper.exs", __DIR__)
 
 defmodule Cyfr.ReagentCatalogCallsTest do
   @moduledoc """
@@ -15,7 +15,7 @@ defmodule Cyfr.ReagentCatalogCallsTest do
   """
   use ExUnit.Case, async: false
 
-  alias Cyfr.Test.FormulaHost
+  alias Cyfr.Test.CallerHost
   alias Prima.Authority
   alias Prima.Authority.Blob
 
@@ -84,12 +84,12 @@ defmodule Cyfr.ReagentCatalogCallsTest do
 
   # A reagent's attempt under `auth`, admitted in `ctx`.
   defp host!(ctx, auth),
-    do: FormulaHost.attached!(ctx: ctx, authority: auth, component_ref: "#{@mcp_node}:0.1.0")
+    do: CallerHost.attached!(ctx: ctx, authority: auth, entry_ref: "#{@mcp_node}:0.1.0")
 
   # CYFR's answer to the catalog call `tool.action` with `args` of a
   # reagent's attempt admitted in `ctx` under `auth`.
   defp call!(ctx, auth, tool, action, args \\ %{}),
-    do: FormulaHost.tool_call(host!(ctx, auth), tool, action, args)
+    do: CallerHost.tool_call(host!(ctx, auth), tool, action, args)
 
   # ============================================================================
   # Tool grants — the consented edge's tool list
@@ -195,7 +195,7 @@ defmodule Cyfr.ReagentCatalogCallsTest do
       # This fails at the executor level (no such reagent), but the
       # invoke must get past the transition decision — never a denial.
       assert {:error, "guest_error", %{"type" => type}} =
-               FormulaHost.admit_child(host!(ctx, authority()), "r:test.nonexistent:0.1.0")
+               CallerHost.admit_child(host!(ctx, authority()), "r:test.nonexistent:0.1.0")
 
       refute type == "tool_denied"
     end

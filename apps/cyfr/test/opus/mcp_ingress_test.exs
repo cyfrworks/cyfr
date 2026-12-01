@@ -37,7 +37,7 @@ defmodule Opus.MCPIngressTest do
 
     admin_ctx = Sanctum.TestContext.local()
 
-    {:ok, component} =
+    {:ok, entry} =
       Compendium.Registry.publish_bytes(
         admin_ctx,
         Cyfr.Test.Guests.wasm(:reagent),
@@ -56,7 +56,7 @@ defmodule Opus.MCPIngressTest do
     Cyfr.Test.Sandbox.stop_work_on_exit()
 
     Sanctum.TestContext.ready!(ctx.athanor_id)
-    {:ok, ctx: ctx, component: component}
+    {:ok, ctx: ctx, entry: entry}
   end
 
   # The authorities the runs attached since the test began watching the
@@ -77,7 +77,7 @@ defmodule Opus.MCPIngressTest do
     }
   end
 
-  defp seed_profile(ctx, component, overrides \\ []) do
+  defp seed_profile(ctx, entry, overrides \\ []) do
     profile_id = Keyword.get(overrides, :id, "prof-ingress")
     label = Keyword.get(overrides, :label, "default")
 
@@ -107,7 +107,7 @@ defmodule Opus.MCPIngressTest do
         shape_digest: "sha256:shape-ingress",
         commit_digest: "sha256:commit-ingress",
         resolved_policy: blob,
-        activation: %{@node => Keyword.get(overrides, :digest, component.release_digest)},
+        activation: %{@node => Keyword.get(overrides, :digest, entry.release_digest)},
         vault_refs: []
       })
   end
@@ -139,9 +139,9 @@ defmodule Opus.MCPIngressTest do
     assert entered() == []
   end
 
-  test "a profile roots the execution under its consent", %{ctx: ctx, component: component} do
+  test "a profile roots the execution under its consent", %{ctx: ctx, entry: entry} do
     TwoServices.watch!()
-    seed_profile(ctx, component)
+    seed_profile(ctx, entry)
 
     assert {:ok, %{status: "completed", result: %{"ran" => true}}} = run(ctx, %{})
 
@@ -150,10 +150,10 @@ defmodule Opus.MCPIngressTest do
 
   test "an explicit selector that matches nothing surfaces, never falls back", %{
     ctx: ctx,
-    component: component
+    entry: entry
   } do
     TwoServices.watch!()
-    seed_profile(ctx, component)
+    seed_profile(ctx, entry)
 
     assert {:error, message} = run(ctx, %{"profile" => "nope"})
     assert message =~ "profile_not_found: nope"
@@ -162,10 +162,10 @@ defmodule Opus.MCPIngressTest do
 
   test "two active owner profiles are ambiguous, never guessed", %{
     ctx: ctx,
-    component: component
+    entry: entry
   } do
-    seed_profile(ctx, component)
-    seed_profile(ctx, component, id: "prof-ingress-2", label: "work")
+    seed_profile(ctx, entry)
+    seed_profile(ctx, entry, id: "prof-ingress-2", label: "work")
 
     assert {:error, message} = run(ctx, %{})
     assert message =~ "profile_ambiguous"
@@ -176,16 +176,16 @@ defmodule Opus.MCPIngressTest do
     assert [%{profile_id: "prof-ingress-2"}] = entered()
   end
 
-  test "consent drift surfaces the consent_required payload", %{ctx: ctx, component: component} do
-    seed_profile(ctx, component, digest: "sha256:stale-grant")
+  test "consent drift surfaces the consent_required payload", %{ctx: ctx, entry: entry} do
+    seed_profile(ctx, entry, digest: "sha256:stale-grant")
 
     assert {:error, {:consent_required, payload}} = run(ctx, %{})
     assert %{profile_id: "prof-ingress", current_revision: 1} = payload
   end
 
-  test "run_stream roots under the profile too", %{ctx: ctx, component: component} do
+  test "run_stream roots under the profile too", %{ctx: ctx, entry: entry} do
     TwoServices.watch!()
-    seed_profile(ctx, component)
+    seed_profile(ctx, entry)
 
     assert {:ok, %{execution_id: id, stream_url: _}} =
              Opus.Provider.handle("execution", ctx, %{

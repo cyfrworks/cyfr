@@ -200,13 +200,12 @@ defmodule Prism.Router do
               metadata: %{auth: :browser_authenticated}
 
             # /executions: dedicated Opus execution monitor (parent_execution_id
-            # tree, component_digest, host_policy, WASI trace). Distinct from
+            # tree, reference_digest, host_policy, WASI trace). Distinct from
             # /activities which is request-anchored.
             live "/executions", ExecutionsLive, :index, metadata: %{auth: :browser_authenticated}
-            live "/compendium", ComponentsLive, :index, metadata: %{auth: :browser_authenticated}
+            live "/compendium", CompendiumLive, :index, metadata: %{auth: :browser_authenticated}
 
-            live "/compendium/:ref", ComponentDetailLive, :show,
-              metadata: %{auth: :browser_authenticated}
+            live "/compendium/:ref", EntryLive, :show, metadata: %{auth: :browser_authenticated}
 
             live "/registry", RegistryLive, :index, metadata: %{auth: :browser_authenticated}
             live "/reports", MyReportsLive, :index, metadata: %{auth: :browser_authenticated}

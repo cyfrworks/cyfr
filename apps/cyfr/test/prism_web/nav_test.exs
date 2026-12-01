@@ -112,7 +112,7 @@ defmodule PrismWeb.NavTest do
     assert Nav.page?(Nav.href("/compendium/r:local.weather:1.0.0", "home"))
     refute Nav.page?(Nav.href("/etc/passwd", "home"))
     refute Nav.page?(Nav.href("/compendium/not/a/page", "home"))
-    refute Nav.page?(Nav.href("/components", "home"))
-    refute Nav.page?(Nav.href("/components/r:local.weather:1.0.0", "home"))
+    refute Nav.page?(Nav.href("/entries", "home"))
+    refute Nav.page?(Nav.href("/entries/r:local.weather:1.0.0", "home"))
   end
 end

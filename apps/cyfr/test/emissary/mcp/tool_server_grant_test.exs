@@ -220,7 +220,7 @@ defmodule Emissary.MCP.ToolServerGrantTest do
 
     test "its root's granted outside dependency is admitted, though the key does not list it",
          %{key: key, digest: digest} do
-      assert Sanctum.ApiKey.admit_tool(key, {:component, "r:local.mcp-consumer:0.1.0"}) == :ok
+      assert Sanctum.ApiKey.admit_tool(key, {:reagent, "r:local.mcp-consumer:0.1.0"}) == :ok
 
       auth = authority_with_server(digest)
 

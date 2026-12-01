@@ -132,7 +132,7 @@ func realRunners(o *ServiceOptions) { o.pool = func(po *PoolOptions) { po.Comman
 
 // attempt mints an attempt of the rig's service and boot running c.
 func (r *serviceRig) attempt(c []byte, options ...func(*runtimetest.AttemptOptions)) runtimetest.Attempt {
-	o := runtimetest.AttemptOptions{Service: testService, Boot: testBoot, Component: c}
+	o := runtimetest.AttemptOptions{Service: testService, Boot: testBoot, Reagent: c}
 	for _, option := range options {
 		option(&o)
 	}

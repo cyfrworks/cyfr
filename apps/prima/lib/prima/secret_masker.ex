@@ -5,7 +5,7 @@ defmodule Prima.SecretMasker do
   @moduledoc """
   Masks credential values in execution output to prevent leakage in logs.
 
-  A component that reads a credential must not have it echoed back into
+  A reagent that reads a credential must not have it echoed back into
   execution logs or audit records, so every value it was handed is replaced
   with `[REDACTED]` before the output is recorded.
 
@@ -29,9 +29,9 @@ defmodule Prima.SecretMasker do
   ## Security Note
 
   This is a defense-in-depth measure against accidental disclosure. The
-  primary control is that a credential reaches a component only through a
+  primary control is that a credential reaches a reagent only through a
   consent edge, and the projection and egress bounds are what stop a
-  malicious guest; masking covers the case where the component puts one in
+  malicious guest; masking covers the case where the reagent puts one in
   its own output under an encoding listed above.
   """
 

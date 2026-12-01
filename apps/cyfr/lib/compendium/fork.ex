@@ -18,18 +18,18 @@ defmodule Compendium.Fork do
   entry's storage — an entry must be pulled locally first.
   """
 
-  alias Prima.ComponentRef
+  alias Prima.EntryRef
   alias Sanctum.Context
-  alias Compendium.ComponentPath
+  alias Compendium.EntryPath
 
-  @spec fork(Context.t(), ComponentRef.t(), keyword()) ::
+  @spec fork(Context.t(), EntryRef.t(), keyword()) ::
           {:ok, map()} | {:error, String.t()}
-  def fork(%Context{} = ctx, %ComponentRef{} = source_ref, opts \\ []) do
+  def fork(%Context{} = ctx, %EntryRef{} = source_ref, opts \\ []) do
     target_name = Keyword.get(opts, :name, source_ref.name)
     target_version = Keyword.get(opts, :version, source_ref.version)
 
     source_base =
-      ComponentPath.version_dir(
+      EntryPath.version_dir(
         source_ref.kind,
         source_ref.namespace,
         source_ref.name,
@@ -37,19 +37,19 @@ defmodule Compendium.Fork do
       )
 
     target_base =
-      ComponentPath.version_dir(
+      EntryPath.version_dir(
         source_ref.kind,
-        ComponentPath.default_publisher(),
+        EntryPath.default_publisher(),
         target_name,
         target_version
       )
 
-    source_ref_str = ComponentRef.to_string(source_ref)
+    source_ref_str = EntryRef.to_string(source_ref)
 
     target_ref_str =
-      ComponentRef.to_string(%ComponentRef{
+      EntryRef.to_string(%EntryRef{
         kind: source_ref.kind,
-        namespace: ComponentPath.default_publisher(),
+        namespace: EntryPath.default_publisher(),
         name: target_name,
         version: target_version
       })
@@ -83,7 +83,7 @@ defmodule Compendium.Fork do
   # The guard lives here, not in the MCP caller, so a direct call cannot
   # fork what the tool refuses; the rule and its message are
   # `Compendium.NamespacePolicy`'s.
-  defp refuse_local_source(%ComponentRef{namespace: namespace}),
+  defp refuse_local_source(%EntryRef{namespace: namespace}),
     do: Compendium.NamespacePolicy.refuse_local_fork_source(namespace)
 
   # ============================================================================
@@ -91,21 +91,21 @@ defmodule Compendium.Fork do
   # ============================================================================
 
   defp validate_name(name) do
-    case ComponentRef.validate_name(name) do
+    case EntryRef.validate_name(name) do
       :ok -> :ok
       {:error, reason} -> {:error, "Invalid fork target name: #{reason}"}
     end
   end
 
   defp validate_version(version) do
-    case ComponentRef.validate_version(version) do
+    case EntryRef.validate_version(version) do
       :ok -> :ok
       {:error, reason} -> {:error, "Invalid fork target version: #{reason}"}
     end
   end
 
   defp check_source_exists(ctx, source_base, source_ref_str) do
-    case Arca.get(Sanctum.Context.actor(ctx), source_base ++ [ComponentPath.manifest_name()]) do
+    case Arca.get(Sanctum.Context.actor(ctx), source_base ++ [EntryPath.manifest_name()]) do
       {:ok, _} ->
         :ok
 
@@ -116,7 +116,7 @@ defmodule Compendium.Fork do
   end
 
   defp check_target_not_exists(ctx, target_base, target_ref_str) do
-    case Arca.get(Sanctum.Context.actor(ctx), target_base ++ [ComponentPath.manifest_name()]) do
+    case Arca.get(Sanctum.Context.actor(ctx), target_base ++ [EntryPath.manifest_name()]) do
       {:ok, _} ->
         {:error, "Target already exists: #{target_ref_str}"}
 
@@ -159,7 +159,7 @@ defmodule Compendium.Fork do
   # cap-exempt (the `Sanctum.Tenancy.Caps` roster).
   defp do_fork(ctx, source_base, target_base, target_name, target_version, source_ref_str) do
     with {:ok, source_manifest} <-
-           Arca.get(Sanctum.Context.actor(ctx), source_base ++ [ComponentPath.manifest_name()]),
+           Arca.get(Sanctum.Context.actor(ctx), source_base ++ [EntryPath.manifest_name()]),
          {:ok, sentinel} <-
            rewrite_manifest(source_manifest, target_name, target_version, source_ref_str),
          {:ok, written} <-
@@ -185,7 +185,7 @@ defmodule Compendium.Fork do
       {:ok, manifest} when is_map(manifest) ->
         {:ok,
          manifest
-         |> Map.put("publisher", ComponentPath.default_publisher())
+         |> Map.put("publisher", EntryPath.default_publisher())
          |> Map.put("name", name)
          |> Map.put("version", version)
          |> Map.put("forked_from", forked_from)
@@ -194,7 +194,7 @@ defmodule Compendium.Fork do
       _ ->
         {:error,
          {:invalid_manifest,
-          "the source's #{ComponentPath.manifest_name()} is not a JSON object — " <>
+          "the source's #{EntryPath.manifest_name()} is not a JSON object — " <>
             "a fork cannot be renamed into one that will not parse"}}
     end
   end

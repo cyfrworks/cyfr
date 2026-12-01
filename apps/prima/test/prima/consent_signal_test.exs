@@ -135,7 +135,7 @@ defmodule Prima.ConsentSignalTest do
            ) =~ ~s(needs a vault entry for "API_KEY")
   end
 
-  test "the consent sentence names its cause and the component, read from either key form" do
+  test "the consent sentence names its cause and the entry, read from either key form" do
     ref = "r:local.city-greeting"
 
     for {cause, sentence} <- [

@@ -21,7 +21,7 @@ apps/cyfr/test/prism_web/live/aqua_live_test.exs	2	pending
 apps/cyfr/test/prism_web/live/aqua_panel_live_test.exs	1	pending
 apps/cyfr/test/prism_web/live/canvas_live_test.exs	1	pending
 apps/cyfr/test/prism_web/live/command_palette_test.exs	1	pending
-apps/cyfr/test/prism_web/live/components_live_test.exs	1	pending
+apps/cyfr/test/prism_web/live/compendium_live_test.exs	1	pending
 apps/cyfr/test/prism_web/live/files_live_test.exs	4	pending
 apps/cyfr/test/prism_web/live/settings_live_test.exs	1	pending
 apps/cyfr/test/prism_web/live/shell_canvas_test.exs	2	pending

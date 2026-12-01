@@ -31,7 +31,7 @@ defmodule PrismWeb.ShellLiveVisibilityTest do
     original_path = Application.get_env(:arca, :base_path)
     Application.put_env(:arca, :base_path, base)
 
-    Arca.Test.UnitFixtures.tenant_component!(ctx, "t", "local", @tincture, "1.0.0",
+    Arca.Test.UnitFixtures.tenant_entry!(ctx, "t", "local", @tincture, "1.0.0",
       manifest: %{
         "name" => @tincture,
         "version" => "1.0.0",
@@ -175,7 +175,7 @@ defmodule PrismWeb.ShellLiveVisibilityTest do
     {:ok, row} = Sanctum.Tenancy.Users.get(user.user_id)
     {:ok, _} = Sanctum.Tenancy.Users.put_prefs(row, %{"mode" => "lite"})
 
-    Arca.Test.UnitFixtures.tenant_component!(ctx, "t", "local", "visibility-two", "1.0.0",
+    Arca.Test.UnitFixtures.tenant_entry!(ctx, "t", "local", "visibility-two", "1.0.0",
       manifest: %{
         "name" => "visibility-two",
         "version" => "1.0.0",
@@ -275,7 +275,7 @@ defmodule PrismWeb.ShellLiveVisibilityTest do
   # the pressed app's, by its publisher and name, and only the public one's.
   test "the copied URL is the pressed app's when two publishers' apps share a name",
        %{conn: conn, ctx: ctx} do
-    Arca.Test.UnitFixtures.tenant_component!(ctx, "t", "acme", @tincture, "1.0.0",
+    Arca.Test.UnitFixtures.tenant_entry!(ctx, "t", "acme", @tincture, "1.0.0",
       manifest: %{
         "name" => @tincture,
         "version" => "1.0.0",

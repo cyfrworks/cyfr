@@ -49,7 +49,7 @@ def source(path):
 
 def module_file(module):
     """The source file of an umbrella module, by Elixir's naming rule:
-    Prima.ComponentPath is apps/prima/lib/prima/component_path.ex."""
+    Prima.EntryPath is apps/prima/lib/prima/entry_path.ex."""
     parts = [re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", p).lower() for p in module.split(".")]
     return os.path.join("apps", parts[0], "lib", *parts[:-1], parts[-1] + ".ex")
 

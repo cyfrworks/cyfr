@@ -143,7 +143,7 @@ defmodule Aqua.HandsTest do
     # A string that is no reference names no hand.
     assert Hands.name_level("local.files") == nil
     refute Hands.hand_reagent?("local.files")
-    refute Hands.hand_reagent?("catalyst:local.files")
+    refute Hands.hand_reagent?("reagent:local.files")
     assert {:error, :not_virtual} = Hands.canonical("local.files", "api#read-lines", %{})
   end
 

@@ -4,8 +4,8 @@
 // Package ref parses and validates the CLI's entry references,
 // kind:namespace.name[:version]. The kind is one letter and its only
 // spelling: r for a reagent, t for a tincture. s: is reserved for scrolls
-// and refused until scrolls are entries. Prima.ComponentRef is the
-// grammar; tests/fixtures/component_refs.json binds the two.
+// and refused until scrolls are entries. Prima.EntryRef is the
+// grammar; tests/fixtures/entry_refs.json binds the two.
 //
 // ParseRef splits the kind at the first colon, the version at the last
 // colon, and namespace from name at the last dot. Validate rejects @
@@ -52,7 +52,7 @@ var nameRegex = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,62}[a-z0-9])?$`)
 var singleCharNameRegex = regexp.MustCompile(`^[a-z0-9]$`)
 
 // versionRegex matches semver with optional pre-release and build metadata.
-// Strict semver (semver.org), byte-identical to Prima.ComponentRef's
+// Strict semver (semver.org), byte-identical to Prima.EntryRef's
 // @version_regex — the cross-language drift test pins the spelling.
 var versionRegex = regexp.MustCompile(`^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-(0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*)(\.(0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*))*)?(\+[0-9a-zA-Z-]+(\.[0-9a-zA-Z-]+)*)?$`)
 
@@ -114,7 +114,7 @@ func ParseRef(s string) ParsedRef {
 	return p
 }
 
-// Validate enforces the same rules as Prima.ComponentRef on cyfr. It
+// Validate enforces the same rules as Prima.EntryRef on cyfr. It
 // returns nil on success or a descriptive error on failure. The first
 // failure short-circuits the rest of the checks.
 //

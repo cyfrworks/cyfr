@@ -5,7 +5,7 @@ defmodule Sanctum.ProvisioningTest do
   @moduledoc """
   Provisioning turns an athanor row into a working athanor: the bundle
   copied in and registered, the closure pulled, a baseline consent minted
-  per executable local component — idempotent, loud on failure, retried.
+  per executable local reagent — idempotent, loud on failure, retried.
   """
   use ExUnit.Case, async: false
 
@@ -141,7 +141,7 @@ defmodule Sanctum.ProvisioningTest do
     assert athanor.provisioned_at
 
     {:ok, [row]} =
-      Arca.ComponentStorage.list_components(Sanctum.Context.actor(in_athanor), publisher: "local")
+      Arca.EntryStorage.list_entries(Sanctum.Context.actor(in_athanor), publisher: "local")
 
     assert row.name == "foo"
 
@@ -331,7 +331,7 @@ defmodule Sanctum.ProvisioningTest do
              {:ok, :available}
 
     {:ok, rows} =
-      Arca.ComponentStorage.list_components(Sanctum.Context.actor(in_athanor),
+      Arca.EntryStorage.list_entries(Sanctum.Context.actor(in_athanor),
         publisher: "local",
         limit: :none
       )
@@ -347,7 +347,7 @@ defmodule Sanctum.ProvisioningTest do
              {:ok, :shipped}
 
     {:ok, rows} =
-      Arca.ComponentStorage.list_components(Sanctum.Context.actor(in_athanor),
+      Arca.EntryStorage.list_entries(Sanctum.Context.actor(in_athanor),
         publisher: "local",
         limit: :none
       )
@@ -363,7 +363,7 @@ defmodule Sanctum.ProvisioningTest do
     assert profile.kind == "owner"
   end
 
-  test "installing a shipped component twice succeeds: its consent is already minted",
+  test "installing a shipped entry twice succeeds: its consent is already minted",
        %{bundle_dir: bundle_dir} do
     write_bundle!(bundle_dir)
     n = System.unique_integer([:positive])
@@ -383,7 +383,7 @@ defmodule Sanctum.ProvisioningTest do
 
   # A grant the person revoked is theirs: no walk mints over it, on any
   # path that mints, until the person consents again. A grant a removal
-  # revoked is not theirs, and the component installed again is granted.
+  # revoked is not theirs, and the entry installed again is granted.
   describe "a grant its person revoked" do
     @foo "r:local.foo"
 
@@ -524,7 +524,7 @@ defmodule Sanctum.ProvisioningTest do
       stays_revoked!(ctx)
     end
 
-    test "stays revoked when the component is removed and installed again",
+    test "stays revoked when the entry is removed and installed again",
          %{bundle_dir: bundle_dir} do
       ctx = provisioned!(bundle_dir, "revoked-removed")
       person_revokes!(ctx, @foo)
@@ -535,7 +535,7 @@ defmodule Sanctum.ProvisioningTest do
       stays_revoked!(ctx)
     end
 
-    test "stays unminted when another label's grant stood and the component is removed and " <>
+    test "stays unminted when another label's grant stood and the entry is removed and " <>
            "installed again, told as the removal's",
          %{bundle_dir: bundle_dir} do
       ctx = provisioned!(bundle_dir, "revoked-work")
@@ -567,10 +567,10 @@ defmodule Sanctum.ProvisioningTest do
 
     # The person's no stands over every removal and install that follow:
     # nothing mints it again, and it is granted by the person's own consent
-    # on the same path as before. What the component says is the present
+    # on the same path as before. What the entry says is the present
     # absence's cause: the grant that ended last was the removal's, so it
     # waits as one not granted, never as one the person revoked.
-    test "stays unminted after its person consented again and the component was removed and " <>
+    test "stays unminted after its person consented again and the entry was removed and " <>
            "installed again, until the person consents again",
          %{bundle_dir: bundle_dir} do
       ctx = provisioned!(bundle_dir, "consented-again")
@@ -584,7 +584,7 @@ defmodule Sanctum.ProvisioningTest do
       stays_unminted_removed!(ctx)
 
       assert {:ok, %{consent: %{head_state: "missing"}}} =
-               Compendium.Component.setup_plan(ctx, @foo)
+               Compendium.Entry.setup_plan(ctx, @foo)
 
       person_grants!(ctx, "default")
       assert {:ok, [%{label: "default", status: :active}]} = Sanctum.Consent.profiles(ctx, @foo)
@@ -694,7 +694,7 @@ defmodule Sanctum.ProvisioningTest do
 
     # the seed itself landed; only the closure is missing, and a retry says so again
     {:ok, [_row]} =
-      Arca.ComponentStorage.list_components(Sanctum.Context.actor(in_athanor), publisher: "local")
+      Arca.EntryStorage.list_entries(Sanctum.Context.actor(in_athanor), publisher: "local")
 
     assert {:error, {:provisioning_failed, :closure, _}} =
              Provisioning.provision(athanor, in_athanor)
@@ -896,20 +896,20 @@ defmodule Sanctum.ProvisioningTest do
 
     assert match?({:ok, %{revision: 1}}, grant),
            "the shipped canvas is not granted when the sign-in answers (#{inspect(grant)}); " <>
-             "shipped components declaring an optional dependency the seed lacks: " <>
+             "shipped entries declaring an optional dependency the seed lacks: " <>
              inspect(optional_missing(ctx))
 
     assert {:ok, %{provisioned_at: nil}} = Athanors.get(athanor_id)
   end
 
-  # Every installed component that declares an optional dependency not
+  # Every installed entry that declares an optional dependency not
   # installed, with those dependencies.
   defp optional_missing(ctx) do
-    {:ok, rows} = Arca.ComponentStorage.list_components(Sanctum.Context.actor(ctx), limit: :none)
+    {:ok, rows} = Arca.EntryStorage.list_entries(Sanctum.Context.actor(ctx), limit: :none)
 
     for row <- rows,
         {:ok, [_ | _] = refs} <- [Compendium.Pull.missing_deps(ctx, row, include: :optional)],
-        do: {Prima.ComponentRow.node_key(row), refs}
+        do: {Prima.EntryRow.node_key(row), refs}
   end
 
   # `name` registered to `supervisor` again, unless something holds the
@@ -1153,7 +1153,7 @@ defmodule Sanctum.ProvisioningTest do
 
     # The walk's own refusal at the same step is recorded as its term.
     again = claimed!(actor, "boot_elsewhere/own_again")
-    unreadable = {:component_facts, :component_facts_unavailable}
+    unreadable = {:entry_facts, :entry_facts_unavailable}
 
     assert Provisioning.record_failure(again, athanor, :bootstrap, unreadable) ==
              {:error, {:provisioning_failed, :bootstrap, unreadable}}
@@ -1496,9 +1496,9 @@ defmodule Sanctum.ProvisioningTest do
   test "the athanor's half of provisioning names nothing above Sanctum" do
     # The split is the point: identity keeps the claim, the readiness and
     # failure writes, the consent bootstrap and the tenancy writes, and
-    # asks for the fill through the component-facts port; the component
+    # asks for the fill through the entry-facts port; the Compendium
     # domain implements it and calls down. Sanctum declares neither the
-    # host nor the component domain as a dependency, so a name reaching up
+    # host nor the Compendium domain as a dependency, so a name reaching up
     # here is an undefined module in the standalone Sanctum suite — and the
     # seam between the halves would be a direct call rather than the port.
     path = Path.expand("../../../sanctum/lib/sanctum/provisioning.ex", __DIR__)
@@ -1529,10 +1529,10 @@ defmodule Sanctum.ProvisioningTest do
 
     assert reported =~ "Compendium.Provisioning"
 
-    # And the other half of the split: the component domain is reached
+    # And the other half of the split: the Compendium domain is reached
     # through the port alone, which the host installed.
-    assert {:fill, 3} in Sanctum.Consent.Components.behaviour_info(:callbacks)
-    assert Sanctum.Consent.Components.impl!() == Compendium.ConsentFacts
+    assert {:fill, 3} in Sanctum.Consent.Entries.behaviour_info(:callbacks)
+    assert Sanctum.Consent.Entries.impl!() == Compendium.ConsentFacts
   end
 
   describe "the member's slot" do
@@ -1786,7 +1786,7 @@ defmodule Sanctum.ProvisioningTest do
     end
 
     defp ship_revisable!(ctx, version, caps) do
-      {:ok, _component} =
+      {:ok, _entry} =
         Arca.Test.UnitFixtures.ship_and_register!(ctx, "r", "local", "revised", version,
           manifest: %{
             "name" => "revised",
@@ -1822,21 +1822,21 @@ defmodule Sanctum.ProvisioningTest do
     end
   end
 
-  describe "the fill, asked through the component-facts port" do
+  describe "the fill, asked through the entry-facts port" do
     test "an athanor nothing can fill raises: the port was never installed" do
       n = System.unique_integer([:positive])
       ctx = %{Sanctum.TestContext.local() | user_id: "github|https://github.com|creator-#{n}"}
       athanor = unfilled!(ctx.user_id, "Unfillable #{n}")
 
-      real = Sanctum.Consent.Components.impl!()
-      on_exit(fn -> Sanctum.Consent.Components.install!(real) end)
-      Sanctum.TestContext.uninstall_port(Sanctum.Consent.Components)
+      real = Sanctum.Consent.Entries.impl!()
+      on_exit(fn -> Sanctum.Consent.Entries.install!(real) end)
+      Sanctum.TestContext.uninstall_port(Sanctum.Consent.Entries)
 
-      assert_raise Sanctum.Consent.Components.NotInstalledError, fn ->
+      assert_raise Sanctum.Consent.Entries.NotInstalledError, fn ->
         Provisioning.provision(athanor, nil)
       end
 
-      assert_raise Sanctum.Consent.Components.NotInstalledError, fn ->
+      assert_raise Sanctum.Consent.Entries.NotInstalledError, fn ->
         Provisioning.start_provisioning(%{ctx | athanor_id: athanor.id})
       end
     end
@@ -1968,7 +1968,7 @@ defmodule Sanctum.ProvisioningTest do
         refute Claims.live?(claim)
       end
 
-      assert {:ok, []} = Arca.ComponentStorage.list_components(Sanctum.Context.actor(ctx))
+      assert {:ok, []} = Arca.EntryStorage.list_entries(Sanctum.Context.actor(ctx))
       {:ok, unfilled} = Athanors.get(athanor.id)
       refute unfilled.provisioned_at
       refute Athanors.provisioning_failure(unfilled)

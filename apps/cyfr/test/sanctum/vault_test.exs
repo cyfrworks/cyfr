@@ -987,7 +987,7 @@ defmodule Sanctum.VaultTest do
       %{person: person}
     end
 
-    test "a rebind that widens where the material may go or what a component reads asks " <>
+    test "a rebind that widens where the material may go or what a reagent reads asks " <>
            "first, and moves nothing until confirmed",
          %{person: person} do
       narrow = %{"hosts" => ["api.db.example"], "methods" => ["GET"], "paths" => ["/v1"]}
@@ -1054,7 +1054,7 @@ defmodule Sanctum.VaultTest do
              }},
             {%{}, %{disclose: false}},
             {%{}, %{field_names: ["url"]}},
-            # An attach-only entry's field schema is read by no component.
+            # An attach-only entry's field schema is read by no reagent.
             {%{disclose: false}, %{field_names: ["anon_key", "service_key", "url"]}}
           ] do
         view = create!(person, stored)

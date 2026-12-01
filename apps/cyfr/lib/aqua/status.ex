@@ -45,7 +45,7 @@ defmodule Aqua.Status do
 
   require Logger
 
-  alias Cyfr.Bus.{Components, SystemStatus, VaultEntry}
+  alias Cyfr.Bus.{Entries, SystemStatus, VaultEntry}
   alias Sanctum.Context
 
   @tick_ms 60_000
@@ -139,7 +139,7 @@ defmodule Aqua.Status do
         _new ->
           actor = Context.actor(ctx)
           :ok = Cyfr.Bus.subscribe(actor, Cyfr.Bus.vault_entries(actor))
-          :ok = Cyfr.Bus.subscribe(actor, Cyfr.Bus.components(actor))
+          :ok = Cyfr.Bus.subscribe(actor, Cyfr.Bus.entries(actor))
           %{ctx: ctx, expires: expires, told: status}
       end
 
@@ -160,7 +160,7 @@ defmodule Aqua.Status do
   end
 
   def handle_info(%VaultEntry{athanor_id: id}, state), do: {:noreply, settle(state, id)}
-  def handle_info(%Components{athanor_id: id}, state), do: {:noreply, settle(state, id)}
+  def handle_info(%Entries{athanor_id: id}, state), do: {:noreply, settle(state, id)}
 
   def handle_info({:settled, id}, state) do
     state = %{state | settling: MapSet.delete(state.settling, id)}
@@ -278,7 +278,7 @@ defmodule Aqua.Status do
       %{^id => %{ctx: ctx}} ->
         actor = Context.actor(ctx)
         _ = Cyfr.Bus.unsubscribe(actor, Cyfr.Bus.vault_entries(actor))
-        _ = Cyfr.Bus.unsubscribe(actor, Cyfr.Bus.components(actor))
+        _ = Cyfr.Bus.unsubscribe(actor, Cyfr.Bus.entries(actor))
         %{state | watched: Map.delete(state.watched, id)}
 
       _gone ->

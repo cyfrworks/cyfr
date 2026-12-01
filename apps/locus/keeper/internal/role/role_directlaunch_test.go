@@ -430,6 +430,50 @@ func TestTheTestBuildsBuildsRoleEndsItsBuildsWhenItsInputAndOutputEndTogether(t 
 	endsAsLost(t, cmd, child, tmp, func() string { return "(its output was closed)" })
 }
 
+// A build the tagged builds role starts keeps SIGPIPE's default disposition,
+// as the shipped keeper's spawns do: how the role keeps itself alive past a
+// closed output reaches none of its children.
+func TestABuildOfTheTestBuildsBuildsRoleKeepsSIGPIPEsDefault(t *testing.T) {
+	cmd, tmp, marker := buildsRoleCommand(t)
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stderr := &bytes.Buffer{}
+	cmd.Stderr = stderr
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = stdin.Close(); _ = cmd.Process.Kill(); _ = cmd.Wait() })
+	child := buildInFlight(t, stdout, marker, tmp)
+
+	status, err := os.ReadFile("/proc/" + strconv.Itoa(child) + "/status")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ignored := ""
+	for _, l := range strings.Split(string(status), "\n") {
+		if v, ok := strings.CutPrefix(l, "SigIgn:"); ok {
+			ignored = strings.TrimSpace(v)
+		}
+	}
+	mask, err := strconv.ParseUint(ignored, 16, 64)
+	if err != nil {
+		t.Fatalf("the build's child's SigIgn is %q", ignored)
+	}
+	// SIGPIPE is 13: bit 12 of the mask.
+	if mask&(1<<(syscall.SIGPIPE-1)) != 0 {
+		t.Errorf("the build's child ignores SIGPIPE (SigIgn %s)", ignored)
+	}
+
+	_ = stdin.Close()
+	endsAsLost(t, cmd, child, tmp, stderr.String)
+}
+
 // buildsRoleCommand is the tagged builds role, run as a re-run of this test
 // binary, on loopback, with stubs on its PATH in place of the build's
 // toolchain: its npm starts a child that outlives the build's own script,

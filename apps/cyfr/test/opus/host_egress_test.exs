@@ -146,7 +146,7 @@ defmodule Opus.Host.EgressTest do
 
   defp denials(fixture) do
     {:ok, rows} = Arca.PolicyLog.list(Prima.Actor.in_athanor(fixture.athanor_id), limit: 100)
-    Enum.filter(rows, &(&1.entry_ref == fixture.component_ref))
+    Enum.filter(rows, &(&1.entry_ref == fixture.entry_ref))
   end
 
   # An authority whose edge's egress allows `domains` and grants the

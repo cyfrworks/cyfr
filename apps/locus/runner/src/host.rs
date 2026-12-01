@@ -153,7 +153,7 @@ impl Op {
     /// Whether a guest starts the call, through an import: such calls
     /// share fewer places than the relay has, so none of them can keep the
     /// runner's own (an attach, a renewal, a close, a fetch of a
-    /// component, a denial's report, a release) from a place.
+    /// reagent, a denial's report, a release) from a place.
     pub fn guest(self) -> bool {
         GUEST_CALLS.contains(&self.name())
     }

@@ -30,7 +30,9 @@ func given() []Source {
 // only what the role gives every build, so it shows nothing an operator
 // could not read in any build's own crate. The image's Cargo seed and the
 // builder image's smoke read the files here. Any other argument is a usage
-// error, and a write that fails is said on stderr and exits exitWrite.
+// error. A write that fails is said on stderr and exits exitWrite; a reader
+// that has gone ends the command by SIGPIPE, as it ends any command, and
+// its caller sees that failure.
 func SourcesMain(args []string, stdout, stderr io.Writer) int {
 	files := given()
 	written := func(err error) int {

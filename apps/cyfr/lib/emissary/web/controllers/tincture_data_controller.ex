@@ -277,7 +277,7 @@ defmodule Emissary.Web.TinctureDataController do
   defp granted(:invoke, %{ref: ref}, %{manifest: manifest}) do
     if Compendium.tincture_invokes?(manifest, ref),
       do: :ok,
-      else: {:error, Prima.Refusal.undeclared(:component)}
+      else: {:error, Prima.Refusal.undeclared(:reagent)}
   end
 
   defp granted(:action, %{operation: operation}, %{declaration: declaration}) do

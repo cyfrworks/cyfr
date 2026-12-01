@@ -102,7 +102,7 @@ defmodule Opus.ProviderRetryTest do
                schedule_id: nil
              } = rerun
 
-      assert rerun.component_digest == original.component_digest
+      assert rerun.reference_digest == original.reference_digest
       assert {:ok, @consent} = Arca.Execution.root_consent(Sanctum.Context.actor(ctx), again)
       assert origin(again) == "interactive"
       assert origin(failed) == "schedule"
@@ -485,7 +485,7 @@ defmodule Opus.ProviderRetryTest do
   end
 
   defp published!(ctx) do
-    {:ok, component} =
+    {:ok, entry} =
       Compendium.Registry.publish_bytes(
         ctx,
         Cyfr.Test.Guests.wasm(:reagent),
@@ -496,7 +496,7 @@ defmodule Opus.ProviderRetryTest do
         unit_files: Cyfr.Test.Guests.unit_files(:reagent)
       )
 
-    component.release_digest
+    entry.release_digest
   end
 
   defp consented!(ctx, release_digest, consent_id, status \\ :active, limits \\ %{}) do

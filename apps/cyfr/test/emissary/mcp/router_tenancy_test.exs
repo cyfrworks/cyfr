@@ -69,12 +69,12 @@ defmodule Emissary.MCP.RouterTenancyTest do
       refute refused?(Router.dispatch(ctx, tool_call_msg("system", "status")))
     end
 
-    test "component browsing is not reachable" do
+    test "entry browsing is not reachable" do
       ctx = make_context(false)
 
       for action <- ~w(list search inspect categories setup_plan) do
         assert refused?(Router.dispatch(ctx, tool_call_msg("entry", action))),
-               "component.#{action} answered an anonymous caller"
+               "entry.#{action} answered an anonymous caller"
       end
     end
 
@@ -118,7 +118,7 @@ defmodule Emissary.MCP.RouterTenancyTest do
   end
 
   describe "an authenticated caller" do
-    test "reaches component browsing" do
+    test "reaches entry browsing" do
       ctx = make_context(true)
 
       refute refused?(Router.dispatch(ctx, tool_call_msg("entry", "list")))

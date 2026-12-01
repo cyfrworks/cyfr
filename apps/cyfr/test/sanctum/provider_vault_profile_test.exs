@@ -60,7 +60,7 @@ defmodule Sanctum.ProviderVaultProfileTest do
           "kind" => "api_key",
           "fields" => %{"url" => "https://db.example", "anon_key" => "anon"},
           "destination" => %{"hosts" => ["db.example"]},
-          # A manifest declaring no need: the component reads its key.
+          # A manifest declaring no need: the reagent reads its key.
           "disclose" => true
         })
       )
@@ -736,7 +736,7 @@ defmodule Sanctum.ProviderVaultProfileTest do
           "kind" => "api_key",
           "fields" => %{"url" => "https://db.example", "anon_key" => "anon"},
           "destination" => %{"hosts" => ["db.example"]},
-          # A manifest declaring no need: the component reads its key.
+          # A manifest declaring no need: the reagent reads its key.
           "disclose" => true
         })
       )

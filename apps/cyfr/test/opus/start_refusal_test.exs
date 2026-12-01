@@ -144,7 +144,7 @@ defmodule Opus.StartRefusalTest do
       )
 
     {:ok, {_ip, port}} = ThousandIsland.listener_info(pid)
-    endpoint = %{id: @service, url: "http://127.0.0.1:#{port}", components: nil}
+    endpoint = %{id: @service, url: "http://127.0.0.1:#{port}", reagents: nil}
     Application.put_env(:cyfr, :locus_runtime_workers, [endpoint])
     endpoint
   end

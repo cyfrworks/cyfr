@@ -51,10 +51,10 @@ defmodule Prism.TinctureRegistry do
   alias Sanctum.Context
 
   # The entry tree's root and the Compendium's projection of it, pinned at
-  # compile time from the one layout (`Prima.ComponentPath`). The tree is
+  # compile time from the one layout (`Prima.EntryPath`). The tree is
   # publisher first, so the whole root is walked and the tinctures are the
   # manifests the path grammar places at a `t` version directory.
-  @entries_root hd(Prima.ComponentPath.base_prefix())
+  @entries_root hd(Prima.EntryPath.base_prefix())
 
   # -- Public API --
 
@@ -256,7 +256,7 @@ defmodule Prism.TinctureRegistry do
 
     case Arca.list_recursive(
            Sanctum.Context.actor(ctx),
-           Prima.ComponentPath.base_prefix()
+           Prima.EntryPath.base_prefix()
          ) do
       {:ok, leaves} ->
         segment = Sanctum.Tenancy.Athanors.route_slug(athanor)
@@ -314,12 +314,12 @@ defmodule Prism.TinctureRegistry do
   end
 
   # A manifest exactly at a tincture's version directory — the one parser
-  # (`Compendium.parse_component_path/1`) decides, so a manifest nested
+  # (`Compendium.parse_entry_path/1`) decides, so a manifest nested
   # BELOW a version dir is refused instead of indexed with the wrong
   # version segments. Tenant-relative; the athanor is the scanning
   # context's.
   defp tincture_path?(segs),
-    do: match?({:ok, %{kind: "t", rest: [_manifest]}}, Compendium.parse_component_path(segs))
+    do: match?({:ok, %{kind: "t", rest: [_manifest]}}, Compendium.parse_entry_path(segs))
 
   defp parse_manifest(ctx, manifest_segs, raw, athanor_id) do
     with {:ok, %{} = manifest} <- Jason.decode(raw),
@@ -327,7 +327,7 @@ defmodule Prism.TinctureRegistry do
          true <- is_binary(manifest["name"]) do
       version_segs = Enum.drop(manifest_segs, -1)
       tincture_block = manifest["tincture"] || %{}
-      publisher = Prima.ComponentPath.normalize_publisher(manifest["publisher"])
+      publisher = Prima.EntryPath.normalize_publisher(manifest["publisher"])
       name = manifest["name"]
       version = manifest["version"] || "0.1.0"
 
@@ -490,7 +490,7 @@ defmodule Prism.TinctureRegistry do
 
   # Launch constraint: tinctures can't SURFACE raster image assets in the
   # discovery slots until CSAM hash matching (PhotoDNA) is live. Vector
-  # (.svg) is allowed. The roster is the component domain's rule map, read
+  # (.svg) is allowed. The roster is the Compendium's rule map, read
   # where it is used, so the serve gate and the listing cannot drift.
   defp blocked_image?(path) when is_binary(path) do
     ext = path |> Path.extname() |> String.downcase()

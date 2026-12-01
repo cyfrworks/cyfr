@@ -2103,8 +2103,8 @@ defmodule PrismWeb.SystemLayer do
   end
 
   defp kept_ref(ref, kept) when is_binary(kept) do
-    case Prima.ComponentRef.parse(ref) do
-      {:ok, parsed} -> Prima.ComponentRef.to_string(%{parsed | version: kept})
+    case Prima.EntryRef.parse(ref) do
+      {:ok, parsed} -> Prima.EntryRef.to_string(%{parsed | version: kept})
       {:error, _unparsed} -> ref
     end
   end
@@ -3620,7 +3620,7 @@ defmodule PrismWeb.SystemLayer do
     ]
   end
 
-  defp title(%{kind: :grant, subject: %{ref: ref}}), do: "Grant #{component_name(ref)}"
+  defp title(%{kind: :grant, subject: %{ref: ref}}), do: "Grant #{reference_name(ref)}"
 
   defp title(%{kind: :credential_entry, subject: %{return: _return, provider: provider}}),
     do: "Paste your #{provider} API key"
@@ -3659,8 +3659,8 @@ defmodule PrismWeb.SystemLayer do
 
   # An entry by its name, as a person calls it; the sheet below names
   # its whole reference.
-  defp component_name(ref) do
-    case Prima.ComponentRef.parse(ref) do
+  defp reference_name(ref) do
+    case Prima.EntryRef.parse(ref) do
       {:ok, %{name: name}} -> name
       {:error, _unparsed} -> ref
     end

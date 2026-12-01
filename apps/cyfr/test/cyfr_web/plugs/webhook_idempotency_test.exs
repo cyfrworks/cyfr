@@ -13,7 +13,7 @@ defmodule CyfrWeb.Plugs.WebhookIdempotencyTest do
   end
 
   defp create_hook!(ctx, name, opts \\ %{}) do
-    Sanctum.Test.ComponentHelpers.register_test_component("handler", "1.0.0", "r", %{})
+    Sanctum.Test.EntryHelpers.register_test_entry("handler", "1.0.0", "r", %{})
     profile = Sanctum.Test.ConsentFixtures.bindable_profile(ctx, "r:local.handler")
 
     {:ok, %{slug: slug}} =

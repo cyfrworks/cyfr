@@ -14,7 +14,7 @@ defmodule Emissary.Web.FrameAdmission do
   revoked, expired or retired-source credential is refused at the next
   request (`frame/3`). The context it builds is the frame's person in the
   frame's athanor, bound to the tincture version the frame opened. That
-  version is read again (`Compendium.inspect_component/2`) and must still
+  version is read again (`Compendium.inspect_entry/2`) and must still
   carry the release digest the credential names, and the grant that
   version opens under must still be the revision it names
   (`Sanctum.Consent.tincture_grant/2`): a credential presented for
@@ -135,9 +135,9 @@ defmodule Emissary.Web.FrameAdmission do
   # The version the credential names, when its release digest is still
   # the credential's; any other answer opens nothing.
   defp version(ctx, %{publisher: publisher, name: name, version: version}, digest) do
-    reference = Prima.ComponentRef.build("t", publisher, name, version)
+    reference = Prima.EntryRef.build("t", publisher, name, version)
 
-    case Compendium.inspect_component(ctx, reference) do
+    case Compendium.inspect_entry(ctx, reference) do
       {:ok, %{"release_digest" => ^digest} = row} -> {:ok, decode_manifest(row["manifest"])}
       {:ok, _another_digest} -> {:error, frame_moved()}
       {:error, {:not_found, _reference}} -> {:error, frame_moved()}
@@ -150,7 +150,7 @@ defmodule Emissary.Web.FrameAdmission do
   # credential's: a version that reads more than the grant names, or a
   # tincture with no grant, waits for the person and reaches nothing.
   defp grant_revision(ctx, %{publisher: publisher, name: name, version: version}, revision) do
-    reference = Prima.ComponentRef.build("t", publisher, name, version)
+    reference = Prima.EntryRef.build("t", publisher, name, version)
 
     case Sanctum.Consent.tincture_grant(ctx, reference) do
       {:ok, %{revision: ^revision}} ->

@@ -297,7 +297,7 @@ defmodule Sanctum.Consent.BootstrapSelectionTest do
   # path in its version directory.
   defp reagent_files do
     [
-      {Compendium.ComponentPath.wasm_name(), Cyfr.Test.Guests.wasm(:reagent)}
+      {Compendium.EntryPath.wasm_name(), Cyfr.Test.Guests.wasm(:reagent)}
       | for(
           {segments, bytes} <- Cyfr.Test.Guests.unit_files(:reagent),
           do: {Path.join(segments), bytes}

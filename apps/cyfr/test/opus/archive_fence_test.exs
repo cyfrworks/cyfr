@@ -205,7 +205,7 @@ defmodule Opus.ArchiveFenceTest do
         attach: fn f -> AttemptFixtures.call(f, "attach", %{"assignment" => f.assignment}) end,
         oauth_token: fn f -> AttemptFixtures.call(f, "oauth_token", %{"provider" => "github"}) end,
         take_rate: fn f ->
-          AttemptFixtures.call(f, "take_rate", %{"bucket" => "http:" <> f.component_ref})
+          AttemptFixtures.call(f, "take_rate", %{"bucket" => "http:" <> f.entry_ref})
         end,
         push_deltas: fn f ->
           AttemptFixtures.call(f, "push_deltas", %{
@@ -216,7 +216,7 @@ defmodule Opus.ArchiveFenceTest do
         end,
         fetch_artifact: fn f ->
           AttemptFixtures.call(f, "fetch_artifact", %{
-            "digest" => Prima.Digest.sha256(f.component_ref)
+            "digest" => Prima.Digest.sha256(f.entry_ref)
           })
         end,
         admit_child: fn f ->

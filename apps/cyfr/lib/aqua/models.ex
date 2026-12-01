@@ -360,7 +360,7 @@ defmodule Aqua.Models do
   @spec release(Context.t(), String.t()) ::
           {:ok, String.t()} | {:error, :brain_not_found | :unavailable}
   def release(%Context{} = ctx, ref) when is_binary(ref) do
-    case Prima.ComponentRef.normalize_flexible(ref) do
+    case Prima.EntryRef.normalize_flexible(ref) do
       {:ok, %{version: nil}} -> if brain?(ref), do: newest(ctx, ref), else: not_a_brain()
       {:ok, _pinned} -> if brain?(ref), do: held(ctx, ref), else: not_a_brain()
       {:error, _not_a_reference} -> not_a_brain()
@@ -370,7 +370,7 @@ defmodule Aqua.Models do
   @doc "Whether `ref`, by name or at a release, is one of `brains/0`."
   @spec brain?(term()) :: boolean()
   def brain?(ref) when is_binary(ref) do
-    case Prima.ComponentRef.to_name_ref(ref) do
+    case Prima.EntryRef.to_name_ref(ref) do
       {:ok, name_ref} -> name_ref in @brains
       {:error, _not_a_reference} -> false
     end
@@ -394,7 +394,7 @@ defmodule Aqua.Models do
   defp held(%Context{plane: :guest}, _release), do: {:error, :unavailable}
 
   defp held(ctx, release) do
-    case Compendium.inspect_component(ctx, release) do
+    case Compendium.inspect_entry(ctx, release) do
       {:ok, _entry} -> {:ok, release}
       {:error, {:not_found, _entry}} -> {:error, :brain_not_found}
       {:error, _unread} -> {:error, :unavailable}
@@ -427,7 +427,7 @@ defmodule Aqua.Models do
   end
 
   defp provider_key(brain) do
-    {:ok, %{name: name}} = Prima.ComponentRef.normalize_flexible(brain)
+    {:ok, %{name: name}} = Prima.EntryRef.normalize_flexible(brain)
     name
   end
 

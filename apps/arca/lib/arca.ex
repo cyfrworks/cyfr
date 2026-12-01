@@ -32,7 +32,7 @@ defmodule Arca do
   context. Scoping keys on the first segment:
 
   - `["entries" | rest]` → the context's athanor's entries
-    (`Compendium.ComponentPath` builds the shape)
+    (`Compendium.EntryPath` builds the shape)
   - `["seed", root | rest]` → seed media (the entry bundle, the Aqua
     template — `Arca.Storage.seed_roots/0`), read in place from local disk
     whatever storage adapter is configured — and read-only at this seam
@@ -146,7 +146,7 @@ defmodule Arca do
       CanvasPrefs,
       CanvasVersions,
       CipherRotation,
-      ComponentStorage,
+      EntryStorage,
       ConsumerReceipts,
       ConsentProofStorage,
       ConsentStorage,

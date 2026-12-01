@@ -36,17 +36,17 @@ defmodule Aqua.Hands do
 
   # The table is `Sanctum.VirtualTools`'s; the reagents are read from it at
   # compile time so the patterns below match what it declares.
-  @files_reagent VirtualTools.catalyst_for("files")
-  @http_reagent VirtualTools.catalyst_for("http")
+  @files_reagent VirtualTools.reagent_for("files")
+  @http_reagent VirtualTools.reagent_for("http")
   @storage_prefix "data/storage/"
   @storage_root "data/storage"
-  # Where the athanor keeps its entries' sources (`Prima.ComponentPath`).
-  @source_root Enum.join(Prima.ComponentPath.base_prefix(), "/")
+  # Where the athanor keeps its entries' sources (`Prima.EntryPath`).
+  @source_root Enum.join(Prima.EntryPath.base_prefix(), "/")
   @source_prefix @source_root <> "/"
 
-  @doc "The reagent a virtual tool family runs on (`Sanctum.VirtualTools.catalyst_for/1`)."
+  @doc "The reagent a virtual tool family runs on (`Sanctum.VirtualTools.reagent_for/1`)."
   @spec reagent_for(String.t()) :: String.t() | nil
-  defdelegate reagent_for(tool), to: VirtualTools, as: :catalyst_for
+  defdelegate reagent_for(tool), to: VirtualTools
 
   @http_page_ops ~w(read links metadata head)
   @http_methods ~w(get options post put patch delete)
@@ -74,7 +74,7 @@ defmodule Aqua.Hands do
   # ---------------------------------------------------------------------------
 
   @doc """
-  An entry's reference at name level, as `Prima.ComponentRef` parses it
+  An entry's reference at name level, as `Prima.EntryRef` parses it
   (`kind:publisher.name`, the version dropped), or nil for a string that
   is not a reference. A hand is decided by its reference at any version:
   `r:local.files:1.0.0` and `r:local.files` are the same reagent here as
@@ -82,7 +82,7 @@ defmodule Aqua.Hands do
   """
   @spec name_level(String.t()) :: String.t() | nil
   def name_level(reference) when is_binary(reference) do
-    case Prima.ComponentRef.to_name_ref(reference) do
+    case Prima.EntryRef.to_name_ref(reference) do
       {:ok, name_ref} -> name_ref
       {:error, _not_a_reference} -> nil
     end
@@ -126,7 +126,7 @@ defmodule Aqua.Hands do
   @doc "Whether a reference names a reagent a hand runs on, at any version."
   @spec hand_reagent?(String.t()) :: boolean()
   def hand_reagent?(reference) when is_binary(reference) do
-    name_level(reference) in VirtualTools.catalysts()
+    name_level(reference) in VirtualTools.reagents()
   end
 
   def hand_reagent?(_), do: false

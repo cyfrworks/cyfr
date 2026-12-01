@@ -89,7 +89,7 @@ defmodule Opus.WorkerClientTest do
       )
 
     {:ok, {_ip, port}} = ThousandIsland.listener_info(pid)
-    %{id: service, url: "http://127.0.0.1:#{port}", components: nil}
+    %{id: service, url: "http://127.0.0.1:#{port}", reagents: nil}
   end
 
   defp routes(answer),
@@ -508,7 +508,7 @@ defmodule Opus.WorkerClientTest do
   defp expected(_callback, _status, _answer, _vector), do: {:error, :lost}
 
   test "a worker service that cannot be reached is unavailable" do
-    endpoint = %{id: @service, url: "http://127.0.0.1:19", components: nil}
+    endpoint = %{id: @service, url: "http://127.0.0.1:19", reagents: nil}
 
     assert {:error, :unavailable} = WorkerClient.status(endpoint)
     assert {:error, :unavailable} = WorkerClient.kill(endpoint, "exec_1")

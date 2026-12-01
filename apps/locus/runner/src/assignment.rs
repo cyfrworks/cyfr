@@ -56,14 +56,14 @@ const MEMBERS: [&str; 22] = [
     "athanor_id",
     "actor",
     "authority",
-    "component",
+    "reagent",
     "input_digest",
     "timeout_ms",
     "deadline",
     "lease_until",
 ];
 
-const COMPONENT_MEMBERS: [&str; 4] = ["ref", "digest", "declared_needs", "activation_digest"];
+const REAGENT_MEMBERS: [&str; 4] = ["ref", "digest", "declared_needs", "activation_digest"];
 
 /// The step of a turn that dispatched an assignment.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -74,7 +74,7 @@ pub struct Step {
 
 /// The reagent an assignment runs.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Component {
+pub struct Reagent {
     pub reference: String,
     pub digest: String,
     pub declared_needs: Vec<String>,
@@ -100,7 +100,7 @@ pub struct Assignment {
     pub athanor_id: String,
     pub actor: Json,
     pub authority: Json,
-    pub component: Component,
+    pub reagent: Reagent,
     pub input_digest: String,
     pub timeout_ms: u64,
     pub deadline: u64,
@@ -182,7 +182,7 @@ fn decode(wire: &Map<String, Value>) -> Option<Assignment> {
         // Each an object, taken out of the payload once it reads.
         actor: get("actor")?.as_object().map(|_| Json::default())?,
         authority: get("authority")?.as_object().map(|_| Json::default())?,
-        component: component(get("component")?)?,
+        reagent: reagent(get("reagent")?)?,
         input_digest: digest(get("input_digest")?)?,
         timeout_ms: positive(get("timeout_ms")?)?,
         deadline: time(get("deadline")?)?,
@@ -240,19 +240,19 @@ fn step(value: &Value) -> Option<Step> {
     })
 }
 
-fn component(value: &Value) -> Option<Component> {
-    let component = value.as_object()?;
-    if component
+fn reagent(value: &Value) -> Option<Reagent> {
+    let reagent = value.as_object()?;
+    if reagent
         .keys()
-        .any(|key| !COMPONENT_MEMBERS.contains(&key.as_str()))
+        .any(|key| !REAGENT_MEMBERS.contains(&key.as_str()))
     {
         return None;
     }
-    Some(Component {
-        reference: id(component.get("ref")?)?,
-        digest: digest(component.get("digest")?)?,
-        declared_needs: list(component.get("declared_needs")?, is_need)?,
-        activation_digest: optional(component.get("activation_digest"), digest)?,
+    Some(Reagent {
+        reference: id(reagent.get("ref")?)?,
+        digest: digest(reagent.get("digest")?)?,
+        declared_needs: list(reagent.get("declared_needs")?, is_need)?,
+        activation_digest: optional(reagent.get("activation_digest"), digest)?,
     })
 }
 

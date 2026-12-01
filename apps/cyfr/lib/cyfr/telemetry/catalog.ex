@@ -480,9 +480,9 @@ defmodule Cyfr.Telemetry.Catalog do
     },
 
     # ——— entries & builds ———
-    [:cyfr, :compendium, :component, :install] => %{consumers: [:bridge]},
-    [:cyfr, :compendium, :component, :remove] => %{consumers: [:bridge]},
-    [:cyfr, :compendium, :component, :push] => %{consumers: [:bridge]},
+    [:cyfr, :compendium, :entry, :install] => %{consumers: [:bridge]},
+    [:cyfr, :compendium, :entry, :remove] => %{consumers: [:bridge]},
+    [:cyfr, :compendium, :entry, :push] => %{consumers: [:bridge]},
     [:cyfr, :compendium, :activation, :resolve] => %{
       consumers: [:operator],
       note:

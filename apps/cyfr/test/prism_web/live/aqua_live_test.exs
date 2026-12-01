@@ -5065,7 +5065,7 @@ defmodule PrismWeb.AquaLiveTest do
       require Ecto.Query
 
       {1, _} =
-        Ecto.Query.from(c in Arca.Schemas.Component,
+        Ecto.Query.from(c in Arca.Schemas.Entry,
           where: c.name == ^name and c.athanor_id == ^ctx.athanor_id
         )
         |> Arca.Repo.update_all(set: [manifest: "{"])

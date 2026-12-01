@@ -208,8 +208,8 @@ func TestEveryBusyRunnerIsOfferedACancelChild(t *testing.T) {
 	p := startPool(t, k, func(o *PoolOptions) { o.Command = poolRunner(record) })
 	a := p.take("ath_a", "exec_1")
 	b := p.take("ath_b", "exec_2")
-	p.assign(a, "ath_a", component(t, "echo.wasm"))
-	p.assign(b, "ath_b", component(t, "echo.wasm"))
+	p.assign(a, "ath_a", reagent(t, "echo.wasm"))
+	p.assign(b, "ath_b", reagent(t, "echo.wasm"))
 	fresh := p.fresh()
 	p.pool.CancelChild("exec_child")
 	lines := func(h *Handle) []string {
@@ -259,7 +259,7 @@ func TestARunnerWhoseRelayEndsAbnormallyIsTaintedAndReleased(t *testing.T) {
 	k := newPoolKeeper(t)
 	p := startPool(t, k)
 	h := p.attached("ath_a", "exec_1")
-	p.assign(h, "ath_a", component(t, "echo.wasm"))
+	p.assign(h, "ath_a", reagent(t, "echo.wasm"))
 	p.spawnOf(h).inject(keeperclient.Event{Kind: keeperclient.EventData, Stream: frame.StreamRelay, Data: []byte{0, 0, 0, 2, '[', ']'}})
 	if g := p.gone(h); g.Kind != GoneFailed || !strings.Contains(g.Err.Error(), "relay") {
 		t.Fatalf("the runner ended %+v", g)
@@ -515,7 +515,7 @@ func (p *poolRig) watchedWork(athanor string) (Work, runtimetest.Attempt) {
 		p.host = runtimetest.Start(p.t)
 	}
 	a := p.host.Attempt(runtimetest.AttemptOptions{Service: testService, Boot: testBoot,
-		Component: component(p.t, "echo.wasm"), AthanorID: athanor, Timeout: time.Second})
+		Reagent: reagent(p.t, "echo.wasm"), AthanorID: athanor, Timeout: time.Second})
 	return Work{Assignment: a.Assignment, Input: a.Input, Keys: a.Keys, HostURL: p.host.URL, Deadline: time.Now().Add(30 * time.Second)}, a
 }
 

@@ -7,8 +7,8 @@ defmodule Prima.Authority.TransitionEmitTest do
   alias Prima.Authority.Transition
   alias Prima.Test.AuthorityFixtures, as: Fixtures
 
-  @formula "r:local.daily-report"
-  @catalyst "r:supabase.com.database"
+  @caller "r:local.daily-report"
+  @callee "r:supabase.com.database"
 
   # ============================================================================
   # Protocol nonsense — defined invalids, not denials
@@ -18,7 +18,7 @@ defmodule Prima.Authority.TransitionEmitTest do
     test "is a defined invalid, bound or unbound" do
       for auth <- [Fixtures.root!(), Authority.zero()] do
         assert {:invalid, {:malformed_target, :emit, :invoke}} =
-                 Transition.step(auth, :emit, Fixtures.invoke(@catalyst))
+                 Transition.step(auth, :emit, Fixtures.invoke(@callee))
 
         assert {:invalid, {:malformed_target, :call, :event}} =
                  Transition.step(auth, :call, {:event, %{"msg" => "hi"}})
@@ -34,17 +34,17 @@ defmodule Prima.Authority.TransitionEmitTest do
     test "a bound emit is attributed to the current node" do
       auth = Fixtures.root!()
 
-      assert {:allow_emit, {:attributed, @formula}} =
+      assert {:allow_emit, {:attributed, @caller}} =
                Transition.step(auth, :emit, {:event, %{"progress" => 1}})
 
       {:child, child} =
         Transition.step(
           auth,
           :call,
-          Fixtures.invoke(@catalyst, need: "source", declared_needs: Fixtures.formula_needs())
+          Fixtures.invoke(@callee, need: "source", declared_needs: Fixtures.caller_needs())
         )
 
-      assert {:allow_emit, {:attributed, @catalyst}} =
+      assert {:allow_emit, {:attributed, @callee}} =
                Transition.step(child, :emit, {:event, %{"progress" => 2}})
     end
 

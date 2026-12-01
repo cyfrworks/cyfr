@@ -137,11 +137,11 @@ defmodule Sanctum.Consent.Bootstrap do
   alias Prima.Authority.Blob
   alias Sanctum.Consent.BlobBuilder
   alias Sanctum.Consent.CommitDigest
-  alias Sanctum.Consent.Components
+  alias Sanctum.Consent.Entries
   alias Sanctum.Consent.ShapeDerivation
   alias Sanctum.Consent.ShapeDigest
   alias Sanctum.Context
-  alias Prima.ComponentRow
+  alias Prima.EntryRow
   alias Prima.JCS
 
   @type result :: %{
@@ -177,8 +177,8 @@ defmodule Sanctum.Consent.Bootstrap do
   which holds only where no claimant runs. With no claim (`nil`) the walk
   is unfenced: an athanor nothing else is filling.
 
-  Answers `{:error, {:component_facts, reason}}` when the athanor's
-  entry facts cannot be read (`Sanctum.Consent.Components`). That is
+  Answers `{:error, {:entry_facts, reason}}` when the athanor's
+  entry facts cannot be read (`Sanctum.Consent.Entries`). That is
   not "nothing is vouched for": a walk that cannot see what the seed ships
   would skip every source as unvouched and report a clean, empty mint, so
   it refuses instead, in a word no missing entry and no denial shares.
@@ -188,7 +188,7 @@ defmodule Sanctum.Consent.Bootstrap do
   # satisfies, but the spec has to name what actually arrives or every
   # caller that passes a real claim reads as a call that cannot succeed.
   @spec run(Context.t(), Sanctum.Provisioning.claim() | nil) ::
-          {:ok, result()} | {:error, :claim_lost | {:component_facts, term()}}
+          {:ok, result()} | {:error, :claim_lost | {:entry_facts, term()}}
   def run(%Context{} = ctx, claim \\ nil) do
     with :ok <- holding(ctx, claim),
          {:ok, result} <- walk(ctx, claim) do
@@ -232,15 +232,15 @@ defmodule Sanctum.Consent.Bootstrap do
 
   defp walk(ctx, claim) do
     with {:ok, agents} <- agent_rows(ctx),
-         components = sources(ctx, agents),
+         entries = sources(ctx, agents),
          # The releases the seed itself ships, at the seed's own digest —
          # never the athanor's copy; an edited shipped unit is absent from
          # the map. With the facts unreadable the walk refuses rather than
          # reading an unreadable athanor as one the operator vouched
          # nothing for, which would skip every source and report a clean,
          # empty mint.
-         {:ok, shipped} <- Components.shipped_nodes(ctx, components) do
-      run_components({ctx, claim}, components, shipped)
+         {:ok, shipped} <- Entries.shipped_nodes(ctx, entries) do
+      run_entries({ctx, claim}, entries, shipped)
     end
   end
 
@@ -249,7 +249,7 @@ defmodule Sanctum.Consent.Bootstrap do
   # kind and name.
   defp sources(ctx, agents) do
     entries =
-      Enum.sort_by(executable_local_components(ctx), fn row ->
+      Enum.sort_by(executable_local_entries(ctx), fn row ->
         {names_dependency?(row), row.kind, row.name}
       end)
 
@@ -265,12 +265,12 @@ defmodule Sanctum.Consent.Bootstrap do
 
   # `held` is the context and the claim the walk runs under, carried to
   # the two writes the claim fences.
-  defp run_components(held, components, shipped_nodes) do
+  defp run_entries(held, entries, shipped_nodes) do
     {minted, revised, skipped} =
-      Enum.reduce(components, {[], [], []}, fn component, {minted, revised, skipped} ->
-        source_ref = ComponentRow.node_key(component)
+      Enum.reduce(entries, {[], [], []}, fn entry, {minted, revised, skipped} ->
+        source_ref = EntryRow.node_key(entry)
 
-        case bootstrap_component(held, component, source_ref, shipped_nodes) do
+        case bootstrap_entry(held, entry, source_ref, shipped_nodes) do
           {:ok, _profile_id} -> {[source_ref | minted], revised, skipped}
           {:revised, _profile_id} -> {minted, [source_ref | revised], skipped}
           {:skip, reason} -> {minted, revised, [{source_ref, reason} | skipped]}
@@ -291,12 +291,12 @@ defmodule Sanctum.Consent.Bootstrap do
   # read must not hold them up. Facts that are not configured at all are
   # a different thing and refuse the walk — see `run/2`.
   defp agent_rows(ctx) do
-    case Components.agent_rows(ctx) do
+    case Entries.agent_rows(ctx) do
       {:ok, rows} ->
         {:ok, rows}
 
-      {:error, :component_facts_unavailable = reason} ->
-        {:error, {:component_facts, reason}}
+      {:error, :entry_facts_unavailable = reason} ->
+        {:error, {:entry_facts, reason}}
 
       {:error, reason} ->
         Logger.error(
@@ -308,18 +308,18 @@ defmodule Sanctum.Consent.Bootstrap do
     end
   end
 
-  defp executable_local_components(ctx) do
+  defp executable_local_entries(ctx) do
     # Every entry is profile-bearing: a tincture is not executable, but a
     # profile is what makes one invocable at all — the route selects it.
     # Owner profiles mint here; public ones only via profile.publish.
-    case Arca.ComponentStorage.list_components(Sanctum.Context.actor(ctx),
-           publisher: Prima.ComponentPath.default_publisher(),
+    case Arca.EntryStorage.list_entries(Sanctum.Context.actor(ctx),
+           publisher: Prima.EntryPath.default_publisher(),
            limit: :none
          ) do
       {:ok, rows} ->
         rows
         |> Enum.group_by(fn row -> {row.kind, row.name} end)
-        |> Enum.map(fn {_key, versions} -> ComponentRow.latest_of(versions) end)
+        |> Enum.map(fn {_key, versions} -> EntryRow.latest_of(versions) end)
 
       {:error, reason} ->
         Logger.error(
@@ -331,13 +331,13 @@ defmodule Sanctum.Consent.Bootstrap do
     end
   end
 
-  defp bootstrap_component({ctx, _claim} = held, component, source_ref, shipped_nodes) do
+  defp bootstrap_entry({ctx, _claim} = held, entry, source_ref, shipped_nodes) do
     case claimed(ctx, source_ref) do
       :unclaimed ->
         vouched = %{shipped: shipped_nodes, named: %{}, selected: MapSet.new()}
 
-        if vouched?(vouched, source_ref, release_digest(component)) do
-          mint(held, component, source_ref, vouched)
+        if vouched?(vouched, source_ref, release_digest(entry)) do
+          mint(held, entry, source_ref, vouched)
         else
           {:skip, :not_vouched}
         end
@@ -353,7 +353,7 @@ defmodule Sanctum.Consent.Bootstrap do
           {:ok, %{granted_via: "bootstrap"} = head, refs} ->
             with {:ok, blob} <- head_blob(profile.id, head) do
               vouched = vouched_by(head, blob, shipped_nodes)
-              revise_bootstrap(held, component, source_ref, profile, {head, refs}, vouched)
+              revise_bootstrap(held, entry, source_ref, profile, {head, refs}, vouched)
             end
 
           {:ok, _person_head, _refs} ->
@@ -403,21 +403,21 @@ defmodule Sanctum.Consent.Bootstrap do
   # The shape is derived first, before a share or a dependency's profile
   # is read for the source: a closure the consent paths refuse (a need
   # met by mounting, `Sanctum.Consent.ShapeDerivation`) mints nothing.
-  defp mint({ctx, claim}, component, source_ref, vouched) do
+  defp mint({ctx, claim}, entry, source_ref, vouched) do
     with {:ok, shape_input} <- ShapeDerivation.shape_input(ctx, source_ref),
-         {:ok, activation} <- resolve_activation(ctx, component),
-         {:ok, binding} <- first_sign_in_binding(ctx, component, source_ref) do
+         {:ok, activation} <- resolve_activation(ctx, entry),
+         {:ok, binding} <- first_sign_in_binding(ctx, entry, source_ref) do
       mint =
-        &mint_with({ctx, claim}, component, source_ref, vouched, {activation, shape_input}, &1)
+        &mint_with({ctx, claim}, entry, source_ref, vouched, {activation, shape_input}, &1)
 
       unbound_if_narrowed(mint, binding)
     end
   end
 
-  defp mint_with({ctx, claim}, component, source_ref, vouched, {activation, shape}, binding) do
+  defp mint_with({ctx, claim}, entry, source_ref, vouched, {activation, shape}, binding) do
     with {:ok, nodes} <-
            BlobBuilder.build(ctx, activation.graph, source_ref, source_vault(source_ref, binding),
-             source_row: component,
+             source_row: entry,
              edge_vault_fn: selection_fn(activation.graph, vouched)
            ),
          {:ok, blob_json} <- BlobBuilder.encode(nodes),
@@ -469,8 +469,8 @@ defmodule Sanctum.Consent.Bootstrap do
   # not decode declares no need this walk can read: the source is skipped
   # as damaged, as its shape derivation refuses it, never bound or minted
   # as one with no need.
-  defp attached_need(component, source_ref) do
-    with {:ok, manifest} <- Prima.Manifest.decode_strict(Map.get(component, :manifest)),
+  defp attached_need(entry, source_ref) do
+    with {:ok, manifest} <- Prima.Manifest.decode_strict(Map.get(entry, :manifest)),
          needs when is_list(needs) <- Prima.Manifest.Needs.from_manifest(manifest),
          [need] <-
            Enum.filter(needs, fn need ->
@@ -491,9 +491,9 @@ defmodule Sanctum.Consent.Bootstrap do
   # no person or not their own athanor is there to bind it. A read the
   # store could not answer, or a manifest that does not decode, skips the
   # source instead, since this mint is the only one that binds.
-  defp first_sign_in_binding(ctx, component, source_ref) do
+  defp first_sign_in_binding(ctx, entry, source_ref) do
     with true <- person?(ctx),
-         %{} = need <- attached_need(component, source_ref),
+         %{} = need <- attached_need(entry, source_ref),
          true <- Sanctum.Tenancy.Users.own_athanor?(ctx.user_id, ctx.athanor_id),
          {:ok, shares} <- administrator_shares(ctx, source_ref) do
       newest_fit(shares, need, source_ref)
@@ -615,20 +615,20 @@ defmodule Sanctum.Consent.Bootstrap do
   # bound, for the need that admits it now; with no person, the head's
   # binding carried as the head holds it. Nothing otherwise, and never a
   # binding the head lacked.
-  defp kept_binding(ctx, {profile, head, refs}, component, source_ref) do
+  defp kept_binding(ctx, {profile, head, refs}, entry, source_ref) do
     if person?(ctx),
-      do: offered_binding(ctx, head, component, source_ref),
-      else: carried_binding({profile.id, head, refs}, component, source_ref)
+      do: offered_binding(ctx, head, entry, source_ref),
+      else: carried_binding({profile.id, head, refs}, entry, source_ref)
   end
 
   # Under a person, a binding read the store could not answer keeps the
   # head as it is, the source skipped, rather than revising it without the
   # share it bound.
-  defp offered_binding(ctx, head, component, source_ref) do
+  defp offered_binding(ctx, head, entry, source_ref) do
     with {:ok, blob} <- Prima.Authority.Blob.parse(head.resolved_policy),
          {:ok, %{vault: %{scope: "share", entry_id: id, binding_digest: digest}}} <-
            Prima.Authority.Blob.ingress(blob, source_ref),
-         %{} = need <- attached_need(component, source_ref),
+         %{} = need <- attached_need(entry, source_ref),
          {:ok, view} <- share_view(ctx, id, source_ref),
          true <- view.binding_digest == digest,
          {:ok, binding} <- view_binding(view, need) do
@@ -659,12 +659,12 @@ defmodule Sanctum.Consent.Bootstrap do
   # policy that does not parse, or an ingress binding no ref row holds) is
   # the profile damaged: the source is skipped with the head kept, never
   # revised as a head that bound nothing.
-  defp carried_binding({profile_id, head, refs}, component, source_ref) do
+  defp carried_binding({profile_id, head, refs}, entry, source_ref) do
     with {:ok, blob} <- head_blob(profile_id, head),
          {:ok, %{vault: %{scope: "share", entry_id: id, binding_key: key} = vault}} <-
            Prima.Authority.Blob.ingress(blob, source_ref),
          {:ok, row} <- carried_row(profile_id, refs, key, id),
-         %{} = need <- attached_need(component, source_ref),
+         %{} = need <- attached_need(entry, source_ref),
          {:ok, facts} <- carried_facts(id, source_ref),
          true <- still_holds?(facts, need, vault),
          {:ok, fields} <- automatic_map(need, facts.field_names) do
@@ -800,15 +800,15 @@ defmodule Sanctum.Consent.Bootstrap do
 
   # A bootstrap-only head is re-minted when the seed moved its shape (see
   # `revisable/4`).
-  defp revise_bootstrap({ctx, claim}, component, source_ref, profile, {head, refs}, vouched) do
+  defp revise_bootstrap({ctx, claim}, entry, source_ref, profile, {head, refs}, vouched) do
     with {:ok, shape} <- ShapeDerivation.shape_input(ctx, source_ref),
-         {:ok, activation} <- resolve_activation(ctx, component),
+         {:ok, activation} <- resolve_activation(ctx, entry),
          {:ok, binding} <-
-           kept_binding(ctx, {profile, head, refs}, component, source_ref) do
+           kept_binding(ctx, {profile, head, refs}, entry, source_ref) do
       revise =
         &revise_with(
           {ctx, claim},
-          component,
+          entry,
           source_ref,
           {profile, head},
           vouched,
@@ -822,7 +822,7 @@ defmodule Sanctum.Consent.Bootstrap do
 
   defp revise_with(
          {ctx, claim},
-         component,
+         entry,
          source_ref,
          {profile, head},
          vouched,
@@ -831,7 +831,7 @@ defmodule Sanctum.Consent.Bootstrap do
        ) do
     with {:ok, nodes} <-
            BlobBuilder.build(ctx, activation.graph, source_ref, source_vault(source_ref, binding),
-             source_row: component,
+             source_row: entry,
              edge_vault_fn: selection_fn(activation.graph, vouched)
            ),
          {:ok, blob_json} <- BlobBuilder.encode(nodes),
@@ -885,8 +885,8 @@ defmodule Sanctum.Consent.Bootstrap do
 
   # A node of the closure whose stored manifest does not decode, the
   # source's or a dependency's, skips the source as that damage.
-  defp resolve_activation(ctx, component) do
-    case Components.resolve(ctx, component) do
+  defp resolve_activation(ctx, entry) do
+    case Entries.resolve(ctx, entry) do
       {:ok, activation} -> {:ok, activation}
       {:error, {:corrupt, {:manifest, _ref}} = damaged} -> {:skip, damaged}
       {:error, reason} -> {:skip, {:activation_unresolvable, reason}}

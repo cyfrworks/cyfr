@@ -48,7 +48,7 @@ defmodule Arca.VaultStorageTest do
   end
 
   # A profile whose head consent references `entry_id` — the dependent a
-  # binding move has to block. `source_ref` names the component it
+  # binding move has to block. `source_ref` names the reagent it
   # consents for, a fresh one by default. A revision binds an entry only
   # while it is active, so an entry at `needs_reauth` is bound first and
   # then falls to `needs_reauth`, the order production reaches that state.
@@ -565,7 +565,7 @@ defmodule Arca.VaultStorageTest do
     end
 
     # A revoked profile is not blocked: blocking it would revive it beside
-    # the live profile of the same component, label and kind, which the
+    # the live profile of the same reagent, label and kind, which the
     # active-identity index refuses, and the whole rebind would roll back.
     # It stays revoked, and nothing runs through it.
     test "a revoked profile beside a live one of its identity stays revoked; the live one is blocked",

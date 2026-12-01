@@ -129,7 +129,7 @@ defmodule Sanctum.ApiKeyCapabilityTest do
 
   describe "the scoped-automation walk" do
     defp publish!(ctx, name) do
-      {:ok, component} =
+      {:ok, entry} =
         Compendium.Registry.publish_bytes(
           ctx,
           @wasm,
@@ -140,7 +140,7 @@ defmodule Sanctum.ApiKeyCapabilityTest do
           unit_files: Cyfr.Test.Guests.unit_files(:reagent)
         )
 
-      component
+      entry
     end
 
     test "a caveated key commits exactly its pinned digest", %{ctx: ctx} do

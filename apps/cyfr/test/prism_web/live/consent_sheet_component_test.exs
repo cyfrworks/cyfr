@@ -313,7 +313,7 @@ defmodule PrismWeb.ConsentSheetComponentTest do
         ),
         %{
           need: "@ingress",
-          reason: "credentials this component may use when invoked",
+          reason: "credentials this reagent may use when invoked",
           required: false,
           hosts: nil,
           paths: nil,
@@ -1181,7 +1181,7 @@ defmodule PrismWeb.ConsentSheetComponentTest do
          "declares one, the undeclared slot still listed" do
     undeclared = %{
       need: "@ingress",
-      reason: "credentials this component may use when invoked",
+      reason: "credentials this reagent may use when invoked",
       required: false,
       hosts: nil,
       paths: nil,
@@ -1195,7 +1195,7 @@ defmodule PrismWeb.ConsentSheetComponentTest do
 
     html = sheet(%{candidates: [], dependency_needs: [], needs: [undeclared]})
     assert html =~ "This tincture asks for no credentials."
-    assert need_html(html, "@ingress") =~ "credentials this component may use when invoked"
+    assert need_html(html, "@ingress") =~ "credentials this reagent may use when invoked"
 
     with_dep =
       sheet(%{

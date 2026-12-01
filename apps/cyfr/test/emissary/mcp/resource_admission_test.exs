@@ -501,7 +501,7 @@ defmodule Emissary.MCP.ResourceAdmissionTest do
       |> Map.take([:parent_execution_id, :attempt])
 
   defp granting(tools) do
-    source = AuthorityFixtures.formula_ref()
+    source = AuthorityFixtures.caller_ref()
 
     {:ok, blob} =
       AuthorityFixtures.graph_map()

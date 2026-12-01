@@ -135,7 +135,7 @@ func archive(t *testing.T, entries ...*tar.Header) string {
 	return buf.String()
 }
 
-// The stream comes from storage the server and its components write, so
+// The stream comes from storage the server and its reagents write, so
 // it is untrusted: a name that is absolute or climbs out, an entry under
 // a link the stream holds, a hard link, and an entry in no directory the
 // stream made before it each fail the snapshot, writing nothing outside

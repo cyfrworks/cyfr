@@ -409,7 +409,7 @@ defmodule Compendium.Tincture.RulesTest do
       end
     end
 
-    test "a frame may invoke a component its dependencies.static names, and no other" do
+    test "a frame may invoke a reagent its dependencies.static names, and no other" do
       declared = manifest(@declared)
 
       refute Rules.invokes?(declared, "r:local.stripe")

@@ -224,9 +224,9 @@ defmodule Compendium.Desktop do
   @spec request(Context.t(), String.t(), map()) ::
           {:ok, {:grant, String.t()} | {:asks, ask()}} | {:error, term()}
   def request(%Context{} = ctx, "grant", %{"ref" => ref}) when is_binary(ref) do
-    with {:ok, %{"entry_ref" => canonical}} <- Compendium.inspect_component(ctx, ref),
-         {:ok, parsed} <- Prima.ComponentRef.parse(canonical) do
-      {:ok, {:grant, Prima.ComponentRef.to_string(%{parsed | version: nil})}}
+    with {:ok, %{"entry_ref" => canonical}} <- Compendium.inspect_entry(ctx, ref),
+         {:ok, parsed} <- Prima.EntryRef.parse(canonical) do
+      {:ok, {:grant, Prima.EntryRef.to_string(%{parsed | version: nil})}}
     else
       _not_installed -> {:error, {:not_found, "Entry", ref}}
     end

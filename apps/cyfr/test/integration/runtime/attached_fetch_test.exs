@@ -648,7 +648,7 @@ defmodule Cyfr.AttachedFetchTest do
     seed = Cyfr.Test.SeedBundle.isolate!()
     File.cp_r!(Path.expand("../../../../../seed/aqua", __DIR__), Path.join(seed, "aqua"))
 
-    Arca.Test.UnitFixtures.seed_component!("r", "local", "restore-model", "1.0.0",
+    Arca.Test.UnitFixtures.seed_entry!("r", "local", "restore-model", "1.0.0",
       wasm: Cyfr.Test.Guests.wasm(:reagent),
       manifest: %{
         "name" => "restore-model",

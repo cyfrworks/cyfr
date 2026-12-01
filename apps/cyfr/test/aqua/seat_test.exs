@@ -567,7 +567,7 @@ defmodule Aqua.SeatTest do
       [tool, _action] = String.split(key, ".", parts: 2)
 
       key not in held and key not in Prima.Manifest.Caps.agent_only_tools() and
-        Sanctum.VirtualTools.catalyst_for(tool) == nil
+        Sanctum.VirtualTools.reagent_for(tool) == nil
     end)
   end
 
@@ -979,7 +979,7 @@ defmodule Aqua.SeatTest do
     {:ok, release} = Aqua.Models.release(ctx, @model)
 
     {:ok, %{namespace: namespace, name: name, version: version}} =
-      Prima.ComponentRef.parse(release)
+      Prima.EntryRef.parse(release)
 
     unit = "#{namespace}/r/#{name}/#{version}"
     actor = actor(ctx)

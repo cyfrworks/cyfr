@@ -121,7 +121,7 @@ defmodule Sanctum.Consent.Plan do
       and takes no candidate; otherwise the suggested candidate's source,
       or nil.
     * `newer_shipped` — for a disclose-only need, the newer version the
-      install media ships of the entry (`Components.newer_shipped/2`),
+      install media ships of the entry (`Entries.newer_shipped/2`),
       or nil.
 
   Each declared need, the source's own and a dependency's, also names what a
@@ -150,9 +150,9 @@ defmodule Sanctum.Consent.Plan do
   """
 
   alias Prima.Authority.RootSelect
-  alias Sanctum.Consent.Components
+  alias Sanctum.Consent.Entries
 
-  require Components
+  require Entries
 
   alias Sanctum.Consent.Authz
   alias Sanctum.Consent.BlobBuilder
@@ -250,7 +250,7 @@ defmodule Sanctum.Consent.Plan do
 
   The plan's own reads refuse on their terms, as `Prima.Refusal` rows
   them, so an outage never reads as an absence: an entry the athanor
-  no longer holds is `{:not_found, {:component, source_ref}}`; a store
+  no longer holds is `{:not_found, {:entry, source_ref}}`; a store
   that could not answer is that store unavailable, `{:unavailable,
   "The Compendium"}` for the entry's rows and its closure, `{:unavailable,
   "Consent profiles"}` for its profiles and head, `{:unavailable,
@@ -274,24 +274,24 @@ defmodule Sanctum.Consent.Plan do
     with :ok <- Authz.authorize_staging(ctx),
          :ok <- RootSelect.check_label(label),
          {:ok, source_ref, version} <- planned_source(ref),
-         {:ok, component} <- source_component(ctx, source_ref, version),
+         {:ok, entry} <- source_entry(ctx, source_ref, version),
          {:ok, shape_input} <-
            ctx
            |> ShapeDerivation.shape_input(source_ref, version || :latest)
-           |> read({:components, source_ref}),
+           |> read({:entries, source_ref}),
          {:ok, shape_digest} <- ShapeDigest.compute(shape_input),
          {:ok, profile_id, expected_revision, head} <-
            ctx |> locate_head(source_ref, label, kind) |> read(:profiles),
          stored = if(head, do: {:ok, head, profile_id}, else: :none),
-         {:ok, manifest} <- manifest(component, source_ref),
+         {:ok, manifest} <- manifest(entry, source_ref),
          {:ok, resources, limits} <-
            Sanctum.Consent.BlobBuilder.node_grant(source_ref, manifest),
-         {:ok, {closure, closure_rows}} <- closure(ctx, component),
+         {:ok, {closure, closure_rows}} <- closure(ctx, entry),
          {:ok, rows} <- ask_rows(closure, closure_rows),
-         {:ok, asks} <- declared_asks(closure, component, closure_rows),
+         {:ok, asks} <- declared_asks(closure, entry, closure_rows),
          {:ok, sources} <- ctx |> choice_sources() |> read(:vault),
          candidates = sources.own,
-         needs = need_rows(ctx, sources, {component, manifest}),
+         needs = need_rows(ctx, sources, {entry, manifest}),
          {:ok, {dependency_needs, provided_notes}} <-
            dependency_needs(ctx, sources, closure, closure_rows),
          {:ok, asked} <- held_ask(ctx, stored, source_ref, {closure, closure_rows}),
@@ -353,9 +353,9 @@ defmodule Sanctum.Consent.Plan do
   @spec declared_tool_servers(String.t(), map()) ::
           [%{server_name: String.t(), tool_patterns: [String.t()]}] | nil
   def declared_tool_servers(source_ref, manifest) do
-    case Prima.ComponentRef.parse(source_ref) do
-      {:ok, %Prima.ComponentRef{kind: "agent"}} -> servers_of(declared_tools(manifest))
-      _component -> nil
+    case Prima.EntryRef.parse(source_ref) do
+      {:ok, %Prima.EntryRef{kind: "agent"}} -> servers_of(declared_tools(manifest))
+      _entry -> nil
     end
   end
 
@@ -432,19 +432,19 @@ defmodule Sanctum.Consent.Plan do
   @doc false
   # The source a plan, a preview and a commit grant: the name-level ref
   # its profiles are keyed by, and the version planned, nil for the
-  # newest. A ref pinned to a version (`Prima.ComponentRef`'s grammar)
+  # newest. A ref pinned to a version (`Prima.EntryRef`'s grammar)
   # plans that installed version: its row, its closure and its shape, so
   # the head records what that version reads.
   def planned_source(ref) do
-    case Prima.ComponentRef.parse(ref) do
-      {:ok, parsed} -> {:ok, Prima.ComponentRef.to_name_ref(parsed), parsed.version}
+    case Prima.EntryRef.parse(ref) do
+      {:ok, parsed} -> {:ok, Prima.EntryRef.to_name_ref(parsed), parsed.version}
       {:error, reason} -> {:error, {:invalid_ref, reason}}
     end
   end
 
   @doc false
   def name_ref(ref) do
-    case Prima.ComponentRef.to_name_ref(ref) do
+    case Prima.EntryRef.to_name_ref(ref) do
       {:ok, name_ref} -> {:ok, name_ref}
       {:error, reason} -> {:error, {:invalid_ref, reason}}
     end
@@ -459,41 +459,41 @@ defmodule Sanctum.Consent.Plan do
   # preview, the commit and the grant read it: a store that could not
   # answer is the Compendium unavailable, never an entry that is not
   # there; any other refusal, one the athanor does not hold among them, is
-  # `{:component_not_found, reason}`.
-  def fetch_component(ctx, source_ref, version \\ nil) do
-    with {:ok, parsed} <- Prima.ComponentRef.parse(source_ref),
-         {:ok, component} <- row(ctx, parsed, version) do
-      {:ok, component}
+  # `{:entry_not_found, reason}`.
+  def fetch_entry(ctx, source_ref, version \\ nil) do
+    with {:ok, parsed} <- Prima.EntryRef.parse(source_ref),
+         {:ok, entry} <- row(ctx, parsed, version) do
+      {:ok, entry}
     else
-      {:error, outage} when Components.is_outage(outage) ->
+      {:error, outage} when Entries.is_outage(outage) ->
         {:error, {:unavailable, "The Compendium"}}
 
       {:error, reason} ->
-        {:error, {:component_not_found, reason}}
+        {:error, {:entry_not_found, reason}}
     end
   end
 
   defp asked_ref(source_ref, nil), do: source_ref
 
   defp asked_ref(source_ref, version) do
-    {:ok, parsed} = Prima.ComponentRef.parse(source_ref)
-    Prima.ComponentRef.to_string(%{parsed | version: version})
+    {:ok, parsed} = Prima.EntryRef.parse(source_ref)
+    Prima.EntryRef.to_string(%{parsed | version: version})
   end
 
   defp row(ctx, parsed, nil),
-    do: Components.get_latest(ctx, parsed.name, parsed.namespace, parsed.kind)
+    do: Entries.get_latest(ctx, parsed.name, parsed.namespace, parsed.kind)
 
   defp row(ctx, parsed, version),
-    do: Components.get_component(ctx, parsed.name, version, parsed.namespace, parsed.kind)
+    do: Entries.get_entry(ctx, parsed.name, version, parsed.namespace, parsed.kind)
 
   # The source's row as a plan reads it: an entry the athanor does not
   # hold, or a version of it the athanor does not hold, is not found under
   # the reference the person asked for (`Prima.Refusal`'s row), and the
-  # rest as `fetch_component/3` answers it.
-  defp source_component(ctx, source_ref, version) do
-    case fetch_component(ctx, source_ref, version) do
-      {:error, {:component_not_found, :not_found}} ->
-        {:error, {:not_found, {:component, asked_ref(source_ref, version)}}}
+  # rest as `fetch_entry/3` answers it.
+  defp source_entry(ctx, source_ref, version) do
+    case fetch_entry(ctx, source_ref, version) do
+      {:error, {:entry_not_found, :not_found}} ->
+        {:error, {:not_found, {:entry, asked_ref(source_ref, version)}}}
 
       answer ->
         answer
@@ -506,10 +506,10 @@ defmodule Sanctum.Consent.Plan do
   # longer holds is not found; every other refusal, a damaged manifest's
   # `{:corrupt, {:manifest, ref}}` among them, is the read's own.
 
-  defp read({:error, :not_found}, {:components, source_ref}),
-    do: {:error, {:not_found, {:component, source_ref}}}
+  defp read({:error, :not_found}, {:entries, source_ref}),
+    do: {:error, {:not_found, {:entry, source_ref}}}
 
-  defp read({:error, outage}, {:components, _source_ref}) when Components.is_outage(outage),
+  defp read({:error, outage}, {:entries, _source_ref}) when Entries.is_outage(outage),
     do: {:error, {:unavailable, "The Compendium"}}
 
   defp read({:error, outage}, :profiles) when outage in @outages,
@@ -539,8 +539,8 @@ defmodule Sanctum.Consent.Plan do
   # meet it and what the plan suggests (`need_choice/2`). A manifest with
   # no needs block keeps the single ingress slot, which the reagent
   # reads itself.
-  defp need_rows(ctx, sources, {component, manifest}) do
-    newer = fn -> newer_shipped(ctx, component) end
+  defp need_rows(ctx, sources, {entry, manifest}) do
+    newer = fn -> newer_shipped(ctx, entry) end
 
     case Prima.Manifest.Needs.from_manifest(manifest) do
       nil ->
@@ -601,8 +601,8 @@ defmodule Sanctum.Consent.Plan do
       else: Map.put(row, :newer_shipped, nil)
   end
 
-  defp newer_shipped(ctx, component) do
-    case Components.newer_shipped(ctx, component) do
+  defp newer_shipped(ctx, entry) do
+    case Entries.newer_shipped(ctx, entry) do
       {:ok, version} -> version
       {:error, _unreadable} -> nil
     end
@@ -1252,15 +1252,15 @@ defmodule Sanctum.Consent.Plan do
   # `{:error, {:corrupt, {:manifest, node_key}}}`, never an ask of none.
   @spec asked_blob(Context.t(), String.t()) :: {:ok, String.t() | nil} | {:error, term()}
   def asked_blob(%Context{} = ctx, source_ref) do
-    with {:ok, component} <- fetch_component(ctx, source_ref) do
-      case resolve_closure(ctx, component) do
+    with {:ok, entry} <- fetch_entry(ctx, source_ref) do
+      case resolve_closure(ctx, entry) do
         {:ok, {graph, rows}} ->
           ask(ctx, source_ref, {{:ok, graph}, rows})
 
         {:error, {:corrupt, {:manifest, _node_key}} = damage} ->
           {:error, damage}
 
-        {:error, outage} when Components.is_outage(outage) ->
+        {:error, outage} when Entries.is_outage(outage) ->
           {:error, {:unavailable, "The Compendium"}}
 
         {:error, _unresolved} ->
@@ -1433,12 +1433,12 @@ defmodule Sanctum.Consent.Plan do
   # as missing, if any. A store that could not answer while the closure
   # is walked refuses as the Compendium unavailable: read as unresolved,
   # the walk would say to install reagents that exist.
-  defp closure(ctx, component) do
-    case resolve_closure(ctx, component) do
+  defp closure(ctx, entry) do
+    case resolve_closure(ctx, entry) do
       {:ok, {graph, rows}} ->
         {:ok, {{:ok, graph}, rows}}
 
-      {:error, outage} when Components.is_outage(outage) ->
+      {:error, outage} when Entries.is_outage(outage) ->
         {:error, {:unavailable, "The Compendium"}}
 
       {:error, reason} ->
@@ -1446,9 +1446,9 @@ defmodule Sanctum.Consent.Plan do
     end
   end
 
-  defp resolve_closure(ctx, component) do
-    with {:ok, %{graph: graph}} <- Components.resolve(ctx, component),
-         {:ok, rows} <- closure_rows(ctx, component, graph),
+  defp resolve_closure(ctx, entry) do
+    with {:ok, %{graph: graph}} <- Entries.resolve(ctx, entry),
+         {:ok, rows} <- closure_rows(ctx, entry, graph),
          do: {:ok, {graph, rows}}
   end
 
@@ -1471,7 +1471,7 @@ defmodule Sanctum.Consent.Plan do
     do: walk_rows(ctx, source_row, graph, %{})
 
   defp walk_rows(ctx, row, graph, rows) do
-    key = Prima.ComponentRow.node_key(row)
+    key = Prima.EntryRow.node_key(row)
 
     cond do
       Map.has_key?(rows, key) ->
@@ -1508,7 +1508,7 @@ defmodule Sanctum.Consent.Plan do
           {:cont, {:ok, rows}}
 
         {:error, :not_found} ->
-          dep_key = Prima.ComponentRef.build(dep.dep_kind, dep.dep_namespace, dep.dep_name)
+          dep_key = Prima.EntryRef.build(dep.dep_kind, dep.dep_namespace, dep.dep_name)
           {:halt, {:error, {:incomplete, {:unresolvable_dependency, dep_key}}}}
 
         {:error, _} = refused ->
@@ -1518,10 +1518,10 @@ defmodule Sanctum.Consent.Plan do
   end
 
   defp dependency_row(ctx, %{dep_version: version} = dep) when is_binary(version),
-    do: Components.get_component(ctx, dep.dep_name, version, dep.dep_namespace, dep.dep_kind)
+    do: Entries.get_entry(ctx, dep.dep_name, version, dep.dep_namespace, dep.dep_kind)
 
   defp dependency_row(ctx, dep),
-    do: Components.get_latest(ctx, dep.dep_name, dep.dep_namespace, dep.dep_kind)
+    do: Entries.get_latest(ctx, dep.dep_name, dep.dep_namespace, dep.dep_kind)
 
   defp unresolved_reason({:activation_moved, key}),
     do: %{reason: "activation_moved", missing: key}
@@ -1565,7 +1565,7 @@ defmodule Sanctum.Consent.Plan do
   defp declared_asks({:unresolved, _unresolved}, _source, _closure_rows), do: {:ok, []}
 
   defp declared_asks({:ok, _graph}, source, closure_rows) do
-    source_key = Prima.ComponentRow.node_key(source)
+    source_key = Prima.EntryRow.node_key(source)
     keys = [source_key | closure_rows |> Map.keys() |> List.delete(source_key) |> Enum.sort()]
 
     # Each node's list is collected, newest first, and joined once.

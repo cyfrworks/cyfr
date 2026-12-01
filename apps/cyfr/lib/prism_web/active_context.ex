@@ -16,7 +16,7 @@ defmodule PrismWeb.ActiveContext do
 
   The Cmd+K command palette (`PrismWeb.CommandPaletteLiveComponent`) reads
   `socket.assigns.active_context.focused_resource` to surface contextual
-  actions like "Rerun current request" or "Copy current component ref".
+  actions like "Rerun current request" or "Copy current entry ref".
 
   ## Wiring
 
@@ -32,7 +32,7 @@ defmodule PrismWeb.ActiveContext do
   @type focused_resource ::
           {:request, String.t()}
           | {:execution, String.t()}
-          | {:component, String.t()}
+          | {:entry, String.t()}
           | {:tincture, String.t()}
           | {:log, String.t()}
           | {:schedule, String.t()}
@@ -136,7 +136,7 @@ defmodule PrismWeb.ActiveContext do
   # Identify the primary focused resource from URL params. Order matters —
   # most-specific match wins.
   defp focused_resource_from_params(%{"ref" => ref}) when is_binary(ref) and ref != "",
-    do: {:component, ref}
+    do: {:entry, ref}
 
   defp focused_resource_from_params(%{"id" => id}) when is_binary(id) and id != "" do
     cond do

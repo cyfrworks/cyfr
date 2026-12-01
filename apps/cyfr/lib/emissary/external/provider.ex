@@ -159,7 +159,7 @@ defmodule Emissary.External.Provider do
     # The listing (names, transport, status, the vault entries a server
     # reads) is open to any authenticated caller; a server's connection
     # config is the operator's. Neither is a chain capability: a
-    # formula uses the connected servers' TOOLS through its authority
+    # reagent uses the connected servers' TOOLS through its authority
     # grants, it never reads the wiring behind them.
     config_arg =
       Arg.new(
