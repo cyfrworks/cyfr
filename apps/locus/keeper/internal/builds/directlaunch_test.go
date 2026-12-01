@@ -464,3 +464,116 @@ func TestALaunchedBuildReceivesTheThreeNamesAndNoOther(t *testing.T) {
 		t.Fatalf("the build received %v", got)
 	}
 }
+
+// A build in flight when its launcher closes, a child of its own left in
+// its group, is ended with its whole group, and Close returns once it is
+// reaped and its home removed: nothing a build started runs or writes under
+// the launcher's root once Close has returned. A start after Close is
+// refused.
+func TestABuildInFlightIsEndedWithItsGroupAndItsHomeAtClose(t *testing.T) {
+	root := t.TempDir()
+	d := NewDirectLauncher(root)
+	t.Cleanup(d.Close)
+	sp, err := d.Spawn(protocol.Request{Argv: []string{"/bin/sh", "-c", "sleep 600 & echo $!; sleep 600"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := sp.(*directSpawn)
+	// Ended, if the launcher left it running, by a kill that signals
+	// nothing once it is reaped.
+	t.Cleanup(s.child.Kill)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	child := 0
+	for child == 0 {
+		e, err := sp.Next(ctx)
+		if err != nil {
+			t.Fatalf("the build did not name its child: %v", err)
+		}
+		if e.Kind == keeperclient.EventData {
+			child, _ = strconv.Atoi(strings.TrimSpace(string(e.Data)))
+			sp.Taken()
+		}
+	}
+	if child < 2 {
+		t.Fatalf("no child's pid: %d", child)
+	}
+	closed := make(chan struct{})
+	go func() { d.Close(); close(closed) }()
+	select {
+	case <-closed:
+	case <-time.After(10 * time.Second):
+		t.Fatal("Close did not return within 10 s with a build in flight")
+	}
+	select {
+	case <-s.child.Done():
+	default:
+		t.Fatal("Close returned with the build unreaped")
+	}
+	// Killed is gone or a zombie not yet reaped: whoever reaps an orphan
+	// does so in its own time, which this test does not hold.
+	if !deadWithin(child, 5*time.Second) {
+		t.Fatalf("the build's child %d outlived the launcher's Close", child)
+	}
+	if left, err := os.ReadDir(root); err != nil || len(left) != 0 {
+		t.Fatalf("Close left %v under the launcher's root (%v)", left, err)
+	}
+	if sp, err := d.Spawn(protocol.Request{Argv: []string{"/bin/true"}}); err == nil {
+		t.Fatalf("a start after Close was answered %v", sp)
+	}
+}
+
+// A start in flight when the launcher closes, its build started but not yet
+// registered, is refused, and its build is reaped and its home removed
+// before the start answers: once Close has returned and every start has
+// answered, nothing the launcher started lives.
+func TestAStartInFlightWhenTheLauncherClosesLeavesNoBuild(t *testing.T) {
+	root := t.TempDir()
+	d := NewDirectLauncher(root)
+	t.Cleanup(d.Close)
+	started := make(chan *directSpawn, 1)
+	goOn := make(chan struct{})
+	d.start = func(id, root string, argv []string, env map[string]string, forget func(*directSpawn)) (*directSpawn, error) {
+		s, err := startDirect(id, root, argv, env, forget)
+		if err == nil {
+			started <- s
+			<-goOn
+		}
+		return s, err
+	}
+	type answer struct {
+		spawn Spawn
+		err   error
+	}
+	answered := make(chan answer, 1)
+	go func() {
+		sp, err := d.Spawn(protocol.Request{Argv: []string{"/bin/sh", "-c", "exec sleep 60"}})
+		answered <- answer{sp, err}
+	}()
+	var s *directSpawn
+	select {
+	case s = <-started:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the build did not start within 10 s")
+	}
+	t.Cleanup(s.child.Kill)
+	d.Close()
+	close(goOn)
+	var a answer
+	select {
+	case a = <-answered:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the start did not answer within 10 s")
+	}
+	if a.err == nil {
+		t.Errorf("a start the launcher's Close met in flight was answered %v", a.spawn)
+	}
+	select {
+	case <-s.child.Done():
+	default:
+		t.Fatalf("build %s outlived the launcher's Close and its start's answer", s.id)
+	}
+	if left, err := os.ReadDir(root); err != nil || len(left) != 0 {
+		t.Fatalf("the refused start left %v under the launcher's root (%v)", left, err)
+	}
+}

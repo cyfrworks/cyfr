@@ -8,6 +8,7 @@ package role
 import (
 	"bufio"
 	"bytes"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -24,6 +25,7 @@ import (
 	"github.com/cyfr/locus/keeper/internal/runtime"
 	"github.com/cyfr/locus/keeper/internal/runtime/runtimetest"
 	"github.com/cyfr/locus/keeper/internal/wire/builderprotocol"
+	"github.com/cyfr/locus/keeper/internal/wire/macenvelope"
 	"github.com/cyfr/locus/keeper/internal/wire/workerwire"
 )
 
@@ -369,5 +371,152 @@ func TestTheTestBuildsBuildsRoleBootsOnPortZeroAndEndsWithItsInput(t *testing.T)
 	if code != ExitConfig || out.Len() != 0 ||
 		errs.String() != FatalPrefix+"LOCUS_BUILDS_BIND=0.0.0.0 is not a loopback address: the test build's builds role binds loopback alone\n" {
 		t.Fatalf("a bind of 0.0.0.0 ended %d, printing %q", code, errs.String())
+	}
+}
+
+// The tagged builds role ends every build it runs when its input ends: a
+// build in flight, a child of its own left in its group, is ended with that
+// group, and its home under the role's TMPDIR goes with it, so nothing a
+// build started runs or writes there once the role has exited.
+func TestTheTestBuildsBuildsRoleEndsItsBuildsWhenItsInputEnds(t *testing.T) {
+	bin, marks, tmp := t.TempDir(), t.TempDir(), t.TempDir()
+	marker := filepath.Join(marks, "child")
+	// The build's npm starts a child that outlives the build's own script,
+	// names it, and waits; node on PATH makes JavaScript a toolchain here.
+	stubs := map[string]string{
+		"npm":  "#!/bin/sh\n/bin/sleep 600 &\necho $! > " + marker + ".new\n/bin/mv " + marker + ".new " + marker + "\nwait\n",
+		"node": "#!/bin/sh\nexit 0\n",
+	}
+	for name, text := range stubs {
+		if err := os.WriteFile(filepath.Join(bin, name), []byte(text), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	keyHex := strings.Repeat("ab", 32)
+	cmd := exec.Command(os.Args[0])
+	cmd.Env = []string{helperBuilds + "=1", "LOCUS_BUILDS_KEY=" + keyHex, "LOCUS_BUILDS_PORT=0",
+		"LOCUS_BUILDS_BIND=127.0.0.1", "HOME=" + t.TempDir(), "GOCOVERDIR=" + t.TempDir(), "TMPDIR=" + tmp,
+		"PATH=" + bin + ":/usr/bin:/bin"}
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stderr := &bytes.Buffer{}
+	cmd.Stderr = stderr
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = stdin.Close(); _ = cmd.Process.Kill(); _ = cmd.Wait() })
+	line, _ := bufio.NewReader(stdout).ReadString('\n')
+	addr, ok := strings.CutPrefix(strings.TrimSpace(line), "[Locus] builds ready on ")
+	if !ok {
+		t.Fatalf("the ready line is %q", line)
+	}
+
+	body, err := json.Marshal(map[string]any{
+		"version": builderprotocol.Version, "athanor_id": "family@example", "language": "javascript",
+		"target_type": "tincture", "resolve": false, "deadline": time.Now().Add(2 * time.Minute).UnixMilli(),
+		"sources": []map[string]string{
+			{"path": "package.json", "base64": base64.StdEncoding.EncodeToString([]byte("{}"))},
+			{"path": "package-lock.json", "base64": base64.StdEncoding.EncodeToString([]byte("{}"))},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	root, _ := macenvelope.DecodeRoot(keyHex)
+	e := macenvelope.Envelope{Prefix: builderprotocol.Label, Kind: "request",
+		Fields: []macenvelope.Field{{Name: "ts", Type: macenvelope.Integer}, {Name: "nonce", Type: macenvelope.String}}}
+	header, err := e.Header(builderprotocol.RequestKey(root),
+		macenvelope.Message{"ts": uint64(time.Now().UnixMilli()), "nonce": "role-ends-its-builds"}, body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req, err := http.NewRequest(http.MethodPost, "http://"+addr+builderprotocol.BuildRoute, bytes.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("x-cyfr-auth", header)
+	go func() {
+		// The answer streams until the role ends; what it holds is not this
+		// test's.
+		if resp, err := http.DefaultClient.Do(req); err == nil {
+			_, _ = io.Copy(io.Discard, resp.Body)
+			resp.Body.Close()
+		}
+	}()
+
+	child := 0
+	for end := time.Now().Add(30 * time.Second); child == 0; {
+		if text, err := os.ReadFile(marker); err == nil {
+			child, _ = strconv.Atoi(strings.TrimSpace(string(text)))
+		} else if time.Now().After(end) {
+			t.Fatalf("the build named no child within 30 s; the role's standard error: %s", stderr.String())
+		} else {
+			time.Sleep(20 * time.Millisecond) // sleep-ok: a bounded wait for the build's own file
+		}
+	}
+	if child < 2 {
+		t.Fatalf("no child's pid: %d", child)
+	}
+	if homes := buildHomes(t, tmp); len(homes) != 1 {
+		t.Fatalf("the build in flight holds %v under the role's TMPDIR", homes)
+	}
+
+	_ = stdin.Close()
+	done := make(chan struct{})
+	go func() { _ = cmd.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(30 * time.Second):
+		t.Fatal("the role did not end when its input ended")
+	}
+	if code := cmd.ProcessState.ExitCode(); code != ExitLost {
+		t.Fatalf("the role ended %d; its standard error: %s", code, stderr.String())
+	}
+	if !goneWithin(child, 5*time.Second) {
+		t.Fatalf("the build's child %d outlived the role", child)
+	}
+	if homes := buildHomes(t, tmp); len(homes) != 0 {
+		t.Fatalf("the role left %v under its TMPDIR", homes)
+	}
+}
+
+// buildHomes are the builds' homes the direct launcher made under dir.
+func buildHomes(t *testing.T, dir string) []string {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var homes []string
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), "locus-build-") {
+			homes = append(homes, e.Name())
+		}
+	}
+	return homes
+}
+
+// goneWithin is whether pid has ended, gone or a zombie not yet reaped,
+// within d: whoever reaps an orphan does so in its own time.
+func goneWithin(pid int, d time.Duration) bool {
+	for end := time.Now().Add(d); ; {
+		stat, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
+		if err != nil {
+			return true
+		}
+		// The state follows the command's closing parenthesis.
+		if i := bytes.LastIndexByte(stat, ')'); i > 0 && i+2 < len(stat) && stat[i+2] == 'Z' {
+			return true
+		}
+		if time.Now().After(end) {
+			return false
+		}
+		time.Sleep(20 * time.Millisecond) // sleep-ok: a bounded check of another process's state
 	}
 }
