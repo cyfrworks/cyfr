@@ -101,6 +101,7 @@ defmodule Prima.Refusal do
   # than spelled: this table, `is_consent_signal/2` and every surface that
   # keeps a signal typed through it recognise the same signals.
   require Prima.ConsentSignal
+  require Prima.Manifest
 
   @signal_tags Prima.ConsentSignal.tags()
 
@@ -512,15 +513,25 @@ defmodule Prima.Refusal do
   defp row({:invalid_argument, message}) when is_binary(message),
     do: {:invalid_argument, message}
 
-  # A manifest whose caps block its grammar refuses, as a pull or a
-  # publish meets it, in the grammar's own words.
-  defp row({:invalid_caps, _detail} = failure),
-    do: {:invalid_argument, "The manifest is refused: #{Prima.Manifest.Caps.words(failure)}."}
+  # A manifest refused as a register, a publish, a pull or a compile
+  # meets it: a block its grammar refuses, in `Prima.Manifest.words/1`'s
+  # one wording; text that reads as no manifest, in the sentence that
+  # says so; a value the release digest cannot cover, in
+  # `Prima.JCS.words/1`'s.
+  defp row({:invalid_manifest, [{tag, detail} = failure | _]})
+       when Prima.Manifest.is_failure(tag, detail),
+       do: {:invalid_argument, "The manifest is refused: #{Prima.Manifest.words(failure)}."}
 
-  # A manifest whose needs block its grammar refuses, as a pull or a
-  # publish meets it, in the grammar's own words.
-  defp row({:invalid_needs, _detail} = failure),
-    do: {:invalid_argument, "The manifest is refused: #{Prima.Manifest.Needs.words(failure)}."}
+  defp row({:invalid_manifest, sentence}) when is_binary(sentence),
+    do: {:invalid_argument, "The manifest is refused: #{sentence}."}
+
+  defp row({:invalid_manifest, {:invalid_value, path, _reason} = refused}) when is_list(path),
+    do: {:invalid_argument, "The manifest is refused: #{Prima.JCS.words(refused)}."}
+
+  # A manifest whose name, version, publisher or kind is not the one its
+  # entry's place names, in the registry's sentence.
+  defp row({:manifest_identity_mismatch, sentence}) when is_binary(sentence),
+    do: {:invalid_argument, "The manifest is refused: #{sentence}."}
 
   # An OAuth grant or refresh for a provider this athanor holds no OAuth
   # client for (`Sanctum.ProviderCredentials`): the client is set on the

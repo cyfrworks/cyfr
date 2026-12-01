@@ -75,6 +75,30 @@ defmodule Prima.JCS do
   end
 
   @doc """
+  A refusal in a person's words: where the value sits, as the dotted path
+  of its keys and positions, what it is and what to give instead. Never
+  its term.
+  """
+  @spec words(error()) :: String.t()
+  def words({:invalid_value, path, reason}) when is_list(path) do
+    "#{where(path)} #{value_words(reason)}; a digest covers text, whole numbers, true, " <>
+      "false, lists and objects alone"
+  end
+
+  defp where([]), do: "the value"
+  defp where(path), do: Enum.map_join(path, ".", &to_string/1)
+
+  defp value_words(:float_not_permitted),
+    do: "holds a number with a fraction: give a whole number, or the value as text"
+
+  defp value_words(:nil_not_permitted), do: "holds null: remove the key instead"
+
+  defp value_words(:integer_out_of_range),
+    do: "holds a number beyond #{@max_safe_integer}: give it as text"
+
+  defp value_words(_reason), do: "holds a value of another kind"
+
+  @doc """
   Canonicalize and hash: `"sha256:" <> lowercase hex`, matching the digest
   convention used for entry artifacts.
   """

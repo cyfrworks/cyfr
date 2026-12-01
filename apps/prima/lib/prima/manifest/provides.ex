@@ -28,7 +28,9 @@ defmodule Prima.Manifest.Provides do
 
   A dependency the manifest's `dependencies.static` does not name is
   refused. Whether the dependency declares the need is not knowable from
-  this manifest alone: the registry checks it at publish.
+  this manifest alone: the registry checks it at publish, and refuses in
+  this block's terms (`{:undeclared, dependency, need}`,
+  `{:no_attach, dependency, need}`), which `words/1` words with the rest.
 
   The values are public by the publisher's declaration: attached and read
   alike. A change to them or their destination changes the consent's
@@ -53,6 +55,62 @@ defmodule Prima.Manifest.Provides do
   def validate(manifest) do
     with {:ok, _provides} <- read(manifest), do: :ok
   end
+
+  @doc """
+  A refusal of the block in a person's words: the dependency and the
+  need it names, what is wrong with them and what to do. Never its term.
+  """
+  @spec words(error()) :: String.t()
+  def words({:invalid_provides, {:not_a_map, _value}}),
+    do: "provides must be an object of dependency references, each to the needs it provides"
+
+  def words({:invalid_provides, {:undeclared_dependency, dependency}}) when is_binary(dependency),
+    do:
+      "provides names #{dependency}, which dependencies.static does not; add it there, " <>
+        "or remove it from provides"
+
+  def words({:invalid_provides, {:no_needs, dependency}}),
+    do: "provides.#{dependency} must be an object naming at least one need it provides"
+
+  def words({:invalid_provides, {:invalid_need, dependency, need}}) when is_binary(need),
+    do:
+      "provides.#{dependency} names #{need}, which is no need's name: a lowercase letter, " <>
+        "then up to 31 lowercase letters, digits, _ or -"
+
+  def words({:invalid_provides, {:invalid_entry, dependency, need, reason}}),
+    do: "provides.#{dependency}.#{need} #{entry_words(reason)}"
+
+  def words({:invalid_provides, {:undeclared, dependency, need}}),
+    do:
+      "provides gives #{dependency} the need #{need}, which #{dependency} does not declare; " <>
+        "remove it, or name a need #{dependency} declares"
+
+  def words({:invalid_provides, {:no_attach, dependency, need}}),
+    do:
+      "provides gives #{dependency} the need #{need}, which #{dependency} only discloses " <>
+        "and never attaches, so providing it does nothing; remove it"
+
+  def words({:invalid_provides, _detail}), do: "its provides are not valid"
+
+  defp entry_words(:not_a_map), do: "must be an object of its destination and values"
+
+  defp entry_words(:destination_and_values_required),
+    do: "must have its destination and its values"
+
+  defp entry_words({:unknown_keys, keys}),
+    do: "has no key #{Enum.join(keys, ", ")}; its keys are destination and values"
+
+  defp entry_words({:invalid_destination, _reason}),
+    do:
+      "has a destination that is not valid: give its hosts, and if needed its scheme, " <>
+        "port, methods and paths"
+
+  defp entry_words(:values_not_strings), do: "values must map names to text"
+
+  defp entry_words(:values_too_large),
+    do: "values span more than #{@max_values_bytes} bytes, names and values together"
+
+  defp entry_words(_reason), do: "is not a valid provided entry"
 
   @doc """
   The normalized `provides` block: dependency reference to need name to

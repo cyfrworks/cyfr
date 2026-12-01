@@ -1603,8 +1603,8 @@ defmodule Compendium.Registry do
   # carrying a malformed block is refused at every register/publish ingress
   # — through the ONE validator, `Prima.Manifest.validate/2` (closed key
   # roster, needs/caps owners), with the storage layer's guest-path
-  # predicate. Its first failure is this surface's refusal, as the block
-  # spelled it.
+  # predicate. Its refusal is this surface's, as the validator answers it,
+  # and `Prima.Refusal` words it (`Prima.Manifest.words/1`).
   # A publish's manifest: its blocks held to their grammar, and its
   # `provides` block to the dependencies it names. Answers the publish's
   # warnings.
@@ -1614,12 +1614,8 @@ defmodule Compendium.Registry do
 
   # The blocks' grammar alone: what a unit the tree registers is held to,
   # its dependencies registered in whatever order the scan meets them.
-  defp validate_manifest_grammar(manifest) do
-    case Prima.Manifest.validate(manifest, &Arca.Storage.valid_guest_path?/1) do
-      :ok -> :ok
-      {:error, {:invalid_manifest, [{block, detail} | _]}} -> {:error, {block, detail}}
-    end
-  end
+  defp validate_manifest_grammar(manifest),
+    do: Prima.Manifest.validate(manifest, &Arca.Storage.valid_guest_path?/1)
 
   # Each `provides` entry names a need its dependency declares, as a
   # credential need with an attach rule, at the version that resolves
@@ -1668,8 +1664,8 @@ defmodule Compendium.Registry do
         |> Enum.find_value({:ok, keys}, fn need ->
           case Map.fetch(declared, need) do
             {:ok, %{attach: %{}}} -> nil
-            {:ok, _disclose_only} -> {:error, {:provides, {:no_attach, dep, need}}}
-            :error -> {:error, {:provides, {:undeclared, dep, need}}}
+            {:ok, _disclose_only} -> provides_refused({:no_attach, dep, need})
+            :error -> provides_refused({:undeclared, dep, need})
           end
         end)
 
@@ -1682,6 +1678,11 @@ defmodule Compendium.Registry do
          ]}
     end
   end
+
+  # A provided need the dependency does not attach, refused in the block's
+  # own terms (`Prima.Manifest.Provides.words/1`).
+  defp provides_refused(detail),
+    do: {:error, {:invalid_manifest, [{:invalid_provides, detail}]}}
 
   # The dependency's manifest at the version this install resolves it to:
   # the version its reference pins, or its newest.

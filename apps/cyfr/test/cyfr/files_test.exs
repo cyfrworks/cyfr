@@ -873,7 +873,29 @@ defmodule Arca.FilesTest do
     assert {:error, {:invalid_argument, message}} =
              Files.write(actor, manifest, ~s({"setup":{}}))
 
-    assert message =~ "cyfr-manifest.json: Manifest declares unknown top-level key(s): setup"
+    assert message =~ "cyfr-manifest.json: setup is no manifest key; remove it"
+
+    # The block that names a kind of its own, in the same words a register
+    # answers (`Prima.Manifest.words/1`).
+    assert {:error, {:invalid_argument, message}} =
+             Files.write(actor, manifest, ~s({"tincture":{},"agent":{}}))
+
+    assert message ==
+             "cyfr-manifest.json: it declares both a tincture block and an agent block; " <>
+               "keep the tincture block for a tincture, or the agent block for an agent"
+
+    assert {:error, {:invalid_argument, message}} =
+             Files.write(actor, manifest, ~s({"agent":{"tools":[]}}))
+
+    assert message == "cyfr-manifest.json: agent has no key tools; its keys are brain and model"
+
+    # A block that refuses in its own terms is worded, provides among them.
+    assert {:error, {:invalid_argument, message}} =
+             Files.write(actor, manifest, ~s({"provides":{"r:local.db":{}}}))
+
+    assert message ==
+             "cyfr-manifest.json: provides names r:local.db, which dependencies.static " <>
+               "does not; add it there, or remove it from provides"
 
     # A refusal with no sentence of its own names the file, never the
     # validator's term.

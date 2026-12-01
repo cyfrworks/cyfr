@@ -21,7 +21,7 @@ defmodule Compendium.ManifestNeedsCapsTest do
   end
 
   # The one validator as a write boundary runs it, its first failure
-  # unwrapped as the registry answers it.
+  # unwrapped.
   defmodule Manifest do
     @moduledoc false
     def validate(manifest) do
@@ -273,7 +273,7 @@ defmodule Compendium.ManifestNeedsCapsTest do
           }
         })
 
-      assert {:error, {:invalid_needs, _}} =
+      assert {:error, {:invalid_manifest, [{:invalid_needs, _}]}} =
                Compendium.Registry.publish_bytes(ctx, wasm, %{
                  name: "bad-needs",
                  version: "1.0.0",
@@ -297,7 +297,7 @@ defmodule Compendium.ManifestNeedsCapsTest do
                  manifest: manifest
                })
 
-      assert reason == {:invalid_caps, {:unknown_keys, :caps, ["flows"]}}
+      assert reason == {:invalid_manifest, [{:invalid_caps, {:unknown_keys, :caps, ["flows"]}}]}
 
       assert %Prima.Refusal{
                class: :invalid_argument,
@@ -313,14 +313,14 @@ defmodule Compendium.ManifestNeedsCapsTest do
           "setup" => %{"policy" => %{"allowed_domains" => ["a.example"]}}
         })
 
-      assert {:error, {:unknown_manifest_keys, msg}} =
+      assert {:error, {:invalid_manifest, [{:unknown_manifest_keys, msg}]}} =
                Compendium.Registry.publish_bytes(ctx, wasm, %{
                  name: "unknown-key",
                  version: "1.0.0",
                  manifest: manifest
                })
 
-      assert msg =~ "unknown top-level key(s): setup"
+      assert msg =~ "setup is no manifest key"
     end
 
     test "publish_bytes accepts well-formed needs and caps", %{ctx: ctx, wasm: wasm} do

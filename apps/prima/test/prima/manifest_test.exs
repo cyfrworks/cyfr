@@ -80,8 +80,9 @@ defmodule Prima.ManifestTest do
       assert {:error, {:invalid_manifest, [{:unknown_manifest_keys, message}]}} =
                validate(%{"setup" => %{}, "caps" => "nope"})
 
-      assert message =~ "unknown top-level key(s): setup"
-      assert message =~ "Known keys: " <> Enum.join(Manifest.known_keys(), ", ")
+      assert message ==
+               "setup is no manifest key; remove it, or use one of " <>
+                 Enum.join(Manifest.known_keys(), ", ")
 
       # The block validators speak sentences; needs and caps their terms.
       assert {:error, {:invalid_manifest, [{:invalid_tincture, text}]}} =
@@ -224,6 +225,59 @@ defmodule Prima.ManifestTest do
 
       assert {:error, {:invalid_manifest, [{:invalid_results, _}]}} =
                validate(%{"results" => "nope", "examples" => "nope"})
+    end
+  end
+
+  describe "words/1" do
+    # Each block refusal the validator answers, the manifest that meets
+    # it and its words: a block's sentence as it is, a block that refuses
+    # in its own terms worded by its owner.
+    @worded [
+      {%{"setup" => %{}}, :unknown_manifest_keys, "setup is no manifest key; remove it"},
+      {%{"tincture" => %{}, "agent" => %{}}, :invalid_kind,
+       "it declares both a tincture block and an agent block; keep the tincture block for " <>
+         "a tincture, or the agent block for an agent"},
+      {%{"tincture" => %{"connect" => ["https://x.com"]}}, :invalid_tincture,
+       ~s(tincture.connect names "https://x.com"; each entry is a bare domain)},
+      {%{"results" => 5}, :invalid_results,
+       "results must be an object of function names to shapes"},
+      {%{"examples" => 5}, :invalid_examples,
+       "examples must be an object of function names to examples"},
+      {%{"agent" => %{"tools" => []}}, :invalid_agent,
+       "agent has no key tools; its keys are brain and model"},
+      {%{"asks" => 5}, :invalid_asks, "asks must be a list"},
+      {%{"dependencies" => %{"static" => [7]}}, :invalid_dependencies,
+       "dependencies.static entry 1 is 7; each entry is a reference such as r:local.helper, " <>
+         "or an object whose ref is one"},
+      {%{"provides" => %{"r:local.db" => %{}}}, :invalid_provides,
+       "provides names r:local.db, which dependencies.static does not; add it there, or " <>
+         "remove it from provides"},
+      {%{"caps" => %{"flows" => []}}, :invalid_caps, "caps has no key flows"},
+      {%{"needs" => 7}, :invalid_needs, "its needs are not valid"}
+    ]
+
+    test "each block refusal reads as its words, and Prima.Refusal says them" do
+      for {manifest, tag, words} <- @worded do
+        assert {:error, {:invalid_manifest, [{^tag, _detail} = failure]} = refused} =
+                 validate(manifest)
+
+        assert Manifest.words(failure) =~ words, inspect(tag)
+
+        assert %Prima.Refusal{class: :invalid_argument, message: message} =
+                 Prima.Refusal.classify(refused)
+
+        assert message == "The manifest is refused: #{Manifest.words(failure)}.", inspect(tag)
+      end
+    end
+
+    test "provides refusals the registry makes at publish read in the block's words" do
+      assert Manifest.words({:invalid_provides, {:undeclared, "r:local.db", "absent"}}) ==
+               "provides gives r:local.db the need absent, which r:local.db does not declare; " <>
+                 "remove it, or name a need r:local.db declares"
+
+      assert Manifest.words({:invalid_provides, {:no_attach, "r:local.db", "signing"}}) ==
+               "provides gives r:local.db the need signing, which r:local.db only discloses " <>
+                 "and never attaches, so providing it does nothing; remove it"
     end
   end
 

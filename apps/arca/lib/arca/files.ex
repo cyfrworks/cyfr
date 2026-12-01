@@ -818,14 +818,8 @@ defmodule Arca.Files do
       {:error, :malformed_manifest} ->
         {:error, {:invalid_argument, "#{name} is not a JSON object"}}
 
-      {:error, {:invalid_manifest, [{_block, detail} | _]}} when is_binary(detail) ->
-        {:error, {:invalid_argument, "#{name}: #{detail}"}}
-
-      {:error, {:invalid_manifest, [{:invalid_caps, _detail} = failure | _]}} ->
-        {:error, {:invalid_argument, "#{name}: #{Prima.Manifest.Caps.words(failure)}"}}
-
-      {:error, {:invalid_manifest, [_failure | _]}} ->
-        {:error, {:invalid_argument, "#{name} is not a valid manifest"}}
+      {:error, {:invalid_manifest, [failure | _]}} ->
+        {:error, {:invalid_argument, "#{name}: #{Prima.Manifest.words(failure)}"}}
     end
   end
 

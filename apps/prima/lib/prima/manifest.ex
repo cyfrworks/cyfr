@@ -18,6 +18,10 @@ defmodule Prima.Manifest do
   guest may name is the storage boundary's fact, so the validator takes
   that predicate as an argument (`Arca.Storage.valid_guest_path?/1` at
   every caller) and restates nothing about the layout.
+
+  `words/1` is a refusal's one wording, for every surface that shows it:
+  `Prima.Refusal`, the write of an entry's manifest file through
+  `Arca.Files`, and the canvas's own check.
   """
 
   alias Prima.Manifest.{Asks, Caps, Needs, Provides, Results, Tincture}
@@ -37,15 +41,41 @@ defmodule Prima.Manifest do
 
   @max_examples 16
 
+  # The blocks whose refusal is a term of their own, worded by their
+  # owner's `words/1`; every other block's refusal is its sentence.
+  @termed [:invalid_caps, :invalid_needs, :invalid_provides]
+
   @typedoc """
   One refusal: the block's tag and its detail. The block validators speak
-  in sentences; `needs` and `caps` in their own terms
-  (`t:Prima.Manifest.Needs.error/0`, `t:Prima.Manifest.Caps.error/0`).
+  in sentences; `needs`, `caps` and `provides` in their own terms
+  (`t:Prima.Manifest.Needs.error/0`, `t:Prima.Manifest.Caps.error/0`,
+  `t:Prima.Manifest.Provides.error/0`), which `words/1` words.
   """
   @type failure :: {atom(), term()}
 
   @typedoc "What `validate/2` refuses with: the first failure, in the refusal order."
   @type error :: {:invalid_manifest, [failure(), ...]}
+
+  @doc """
+  Whether `{tag, detail}` is a refusal `words/1` words: a block's tag
+  with its sentence, or the tag of a block that refuses in its own terms.
+  Usable in guards.
+  """
+  defguard is_failure(tag, detail)
+           when is_atom(tag) and (is_binary(detail) or tag in @termed)
+
+  @doc """
+  A `validate/2` refusal in a person's words: the block, what is wrong
+  with it and what to do, never its term. A block that refuses in its own
+  terms words them (`Prima.Manifest.Caps.words/1`,
+  `Prima.Manifest.Needs.words/1`, `Prima.Manifest.Provides.words/1`);
+  every other block's refusal is its sentence.
+  """
+  @spec words(failure()) :: String.t()
+  def words({:invalid_caps, _detail} = failure), do: Caps.words(failure)
+  def words({:invalid_needs, _detail} = failure), do: Needs.words(failure)
+  def words({:invalid_provides, _detail} = failure), do: Provides.words(failure)
+  def words({tag, sentence}) when is_failure(tag, sentence), do: sentence
 
   @doc "The closed top-level manifest key roster (docs derive from this)."
   @spec known_keys() :: [String.t()]
@@ -199,11 +229,16 @@ defmodule Prima.Manifest do
       [] ->
         :ok
 
+      [key] ->
+        {:error,
+         {:unknown_manifest_keys,
+          "#{key} is no manifest key; remove it, or use one of #{Enum.join(@known_keys, ", ")}"}}
+
       keys ->
         {:error,
          {:unknown_manifest_keys,
-          "Manifest declares unknown top-level key(s): #{Enum.join(Enum.sort(keys), ", ")}. " <>
-            "Known keys: #{Enum.join(@known_keys, ", ")}"}}
+          "#{Enum.join(Enum.sort(keys), ", ")} are no manifest keys; remove them, or use one " <>
+            "of #{Enum.join(@known_keys, ", ")}"}}
     end
   end
 
@@ -225,7 +260,9 @@ defmodule Prima.Manifest do
 
       :error ->
         {:error,
-         {:invalid_kind, "a manifest declares a tincture block or an agent block, not both"}}
+         {:invalid_kind,
+          "it declares both a tincture block and an agent block; keep the tincture block " <>
+            "for a tincture, or the agent block for an agent"}}
     end
   end
 
@@ -269,7 +306,9 @@ defmodule Prima.Manifest do
 
     cond do
       extras != [] ->
-        {:error, {:invalid_agent, "unknown key(s): #{Enum.join(Enum.sort(extras), ", ")}"}}
+        {:error,
+         {:invalid_agent,
+          "agent has no key #{Enum.join(Enum.sort(extras), ", ")}; its keys are brain and model"}}
 
       not valid_agent_brain?(agent["brain"]) ->
         {:error, {:invalid_agent, "agent.brain must be a reagent's reference at its name"}}
@@ -316,12 +355,13 @@ defmodule Prima.Manifest do
         {:error, {:invalid_tincture, "tincture.connect must be a list of domains"}}
 
       is_list(connect) and Enum.reject(connect, &valid_connect_domain?/1) != [] ->
-        bad = Enum.reject(connect, &valid_connect_domain?/1)
+        bad = connect |> Enum.reject(&valid_connect_domain?/1) |> Enum.map(&shown/1)
 
         {:error,
          {:invalid_tincture,
-          "tincture.connect entries must be bare domains (no scheme, port, " <>
-            "path, IP, or bare wildcard), got: #{inspect(bad)}"}}
+          "tincture.connect names #{Enum.join(bad, ", ")}; each entry is a bare domain " <>
+            "such as api.example.com or *.example.com, with no scheme, port, path, " <>
+            "IP address or bare wildcard"}}
 
       not (is_nil(tincture["media"]) or is_map(tincture["media"])) ->
         {:error, {:invalid_tincture, "tincture.media must be an object"}}
@@ -376,15 +416,15 @@ defmodule Prima.Manifest do
   defp validate_static_deps(nil), do: :ok
 
   defp validate_static_deps(list) when is_list(list) do
-    case Enum.reject(list, &valid_dependency_entry?/1) do
-      [] ->
+    case Enum.find_index(list, &(not valid_dependency_entry?(&1))) do
+      nil ->
         :ok
 
-      bad ->
+      index ->
         {:error,
          {:invalid_dependencies,
-          "dependencies.static entries must be ref strings or " <>
-            "{\"ref\": ...} objects, got: #{inspect(bad)}"}}
+          "dependencies.static entry #{index + 1} is #{shown(Enum.at(list, index))}; each " <>
+            "entry is a reference such as r:local.helper, or an object whose ref is one"}}
     end
   end
 
@@ -395,4 +435,13 @@ defmodule Prima.Manifest do
   defp valid_dependency_entry?(entry) when is_binary(entry), do: true
   defp valid_dependency_entry?(%{"ref" => ref}) when is_binary(ref), do: true
   defp valid_dependency_entry?(_), do: false
+
+  # A refused value by its shape, never a term's inspection, so a
+  # sentence stays a sentence.
+  defp shown(value) when is_binary(value) and byte_size(value) <= 64, do: inspect(value)
+  defp shown(value) when is_binary(value), do: "a string of #{String.length(value)} characters"
+  defp shown(nil), do: "nothing"
+  defp shown(value) when is_number(value) or is_boolean(value), do: to_string(value)
+  defp shown(value) when is_list(value), do: "a list"
+  defp shown(value) when is_map(value), do: "an object"
 end
