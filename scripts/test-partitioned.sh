@@ -200,16 +200,6 @@ script_dir=$(cd "$(dirname "$0")" && pwd) || exit 1
 helper="$script_dir/test-partition-env.exs"
 checkout=$(pwd -P) || exit 1
 
-cluster=false
-previous=
-for argument in "$@"; do
-  case "$argument" in test/cluster|test/cluster/*|*/test/cluster|*/test/cluster/*|--only=cluster|--only=cluster:*|--include=cluster|--include=cluster:*) cluster=true ;; esac
-  case "$previous:$argument" in --only:cluster|--only:cluster:*|--include:cluster|--include:cluster:*) cluster=true ;; esac
-  previous=$argument
-done
-if [ "$cluster" = true ] && { [ "$PARTITIONS" -ne 1 ] || [ "$ADAPTER" != postgres ]; }; then
-  echo 'the cluster suite requires -n 1 -a postgres' >&2; exit 64
-fi
 # The cores this run may size itself to: the machine's, or the count a
 # caller that runs several at once gives it (scripts/heavy-check.sh).
 if [ -n "${CYFR_TEST_CORES:-}" ]; then
@@ -376,7 +366,7 @@ load_partition_env() {
   [ -s "$out_dir/p$i.env" ] || { echo "partition $i environment is missing or empty" >&2; return 1; }
   # A missing assignment must never inherit the caller's database or another
   # partition's identity. Source failures are fatal even without errexit.
-  unset MIX_TEST_PARTITION CYFR_TEST_RUN_ROOT CYFR_DATABASE_URL CYFR_CLUSTER_DATABASE_URL TMPDIR TMP TEMP
+  unset MIX_TEST_PARTITION CYFR_TEST_RUN_ROOT CYFR_DATABASE_URL TMPDIR TMP TEMP
   if ! source "$out_dir/p$i.env" >/dev/null 2>&1; then
     echo "partition $i environment could not be loaded" >&2; return 1
   fi
@@ -397,16 +387,15 @@ load_partition_env() {
       echo "partition $i database identity is invalid" >&2; return 1
     fi
     [ "${#expected_database}" -le 63 ] || return 1
-    [ -n "${CYFR_DATABASE_URL:-}" ] &&
-      [ "${CYFR_DATABASE_URL:-}" = "${CYFR_CLUSTER_DATABASE_URL:-}" ] || {
-        echo "partition $i connection identity is missing or inconsistent" >&2; return 1;
+    [ -n "${CYFR_DATABASE_URL:-}" ] || {
+        echo "partition $i connection identity is missing" >&2; return 1;
       }
     case "$CYFR_DATABASE_URL" in postgres://*|postgresql://*) ;; *) return 1 ;; esac
     url_path=${CYFR_DATABASE_URL%%\?*}
     [ "${url_path##*/}" = "$expected_database" ] || {
       echo "partition $i connection names a different database" >&2; return 1;
     }
-  elif [ -n "${CYFR_DATABASE_URL:-}${CYFR_CLUSTER_DATABASE_URL:-}" ]; then
+  elif [ -n "${CYFR_DATABASE_URL:-}" ]; then
     echo "SQLite partition $i inherited a PostgreSQL connection" >&2; return 1
   fi
 }
@@ -419,7 +408,7 @@ valid_receipt() {
 }
 
 check_weights() { exec elixir "$helper" weights "$weights_table" "$weights_required"; }
-prepare_run() { exec elixir "$helper" prepare "$out_dir" "$checkout" "$PARTITIONS" "$ADAPTER" "$cluster"; }
+prepare_run() { exec elixir "$helper" prepare "$out_dir" "$checkout" "$PARTITIONS" "$ADAPTER"; }
 # The record's lock is held outside the VM, by the contained leader itself,
 # so a stopped seed or merge leaves no lock holder behind.
 seed_failures() {
@@ -486,7 +475,7 @@ contained() {
   local grace=$1 status=0
   shift
   contain_start -g "$grace" "$BASH" -c "set -uo pipefail
-$(declare -p out_dir checkout helper script_dir ADAPTER PARTITIONS cluster failed whole_split partial \
+$(declare -p out_dir checkout helper script_dir ADAPTER PARTITIONS failed whole_split partial \
   partition_flags compile_flags weights_table weights_required record_lock)
 $(declare -f load_partition_env valid_receipt "$1")
 $1 \"\$@\"" "$1" "${@:2}" || status=$?

@@ -133,9 +133,3 @@ destination to a secure origin, as the harness's is, and a navigation it
 names a frame's is held to the 403 there; `frame_request_refused` asks the
 server itself, as the front forwards a request, the same request named a
 frame's and not, whatever a browser names.
-
-## Not driven
-
-| Attempt | Why |
-|---|---|
-| `suspended_on_another_member` | an action after the frame was suspended on another member: a browser cell runs one member on SQLite, so the cluster suite proves it (`apps/cyfr/test/cluster/frame_suspension_test.exs`): a frame suspended on one member is refused at its credential's next use on the other, with the control channel up and with it cut |

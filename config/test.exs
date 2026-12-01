@@ -262,7 +262,7 @@ config :arca, control_plane_claim_enabled: false
 # connection neither sees nor rolls back a test's rows, and on SQLite it
 # waits behind a test's open write. So the control plane writes on the
 # sandboxed repo here; the tests of the pool start one of their own,
-# outside the sandbox, and the cluster members turn it on.
+# outside the sandbox.
 config :arca, control_plane_pool: false
 
 # SQLite's writers take no turns under the SQL sandbox
@@ -271,7 +271,7 @@ config :arca, control_plane_pool: false
 # writer of another sandbox holding the turn while it waits for that lock,
 # and this writer waiting for the turn, would wait on each other until a
 # deadline. The tests of the turn turn it on outside the sandbox, and the
-# cluster members and the canvas proof's release run it.
+# canvas proof's release runs it.
 config :arca, write_turn: false
 
 # The boot's database checks (schema fingerprint, tenant roster, keyring

@@ -571,8 +571,8 @@ defmodule Cyfr.Bus do
       producers: ["Cyfr.Platform.Settings"],
       consumers: ["Cyfr.Platform.Settings", "PrismWeb.SettingsLive"],
       reason:
-        "the platform settings are the cluster's, not an athanor's: a committed write, " <>
-          "which every member's cache drops, and the revision each member has observed"
+        "the platform settings are the server's, not an athanor's: a committed write, " <>
+          "which the settings cache drops, and the revision the server has observed"
     },
     %{
       key: :shares,

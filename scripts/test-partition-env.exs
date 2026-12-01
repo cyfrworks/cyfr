@@ -44,13 +44,8 @@ defmodule Cyfr.TestPartitionEnv do
     URI.to_string(%{uri | path: "/" <> database})
   end
 
-  def prepare!(directory, checkout, count, adapter, cluster?) do
-    base =
-      if cluster?,
-        do: nonempty_env("CYFR_CLUSTER_DATABASE_URL") || nonempty_env("CYFR_DATABASE_URL"),
-        else: nonempty_env("CYFR_DATABASE_URL")
-
-    base = base || "postgres://cyfr:cyfr@localhost:5432/cyfr_test"
+  def prepare!(directory, checkout, count, adapter) do
+    base = nonempty_env("CYFR_DATABASE_URL") || "postgres://cyfr:cyfr@localhost:5432/cyfr_test"
 
     for partition <- 1..count do
       root = Path.join(directory, "p#{partition}")
@@ -74,7 +69,7 @@ defmodule Cyfr.TestPartitionEnv do
             URI.parse(url).path |> String.trim_leading("/")
           )
 
-          vars ++ [{"CYFR_DATABASE_URL", url}, {"CYFR_CLUSTER_DATABASE_URL", url}]
+          vars ++ [{"CYFR_DATABASE_URL", url}]
         else
           vars
         end
@@ -521,8 +516,8 @@ defmodule Cyfr.TestPartitionEnv do
   def main(args) do
     try do
       case args do
-        ["prepare", directory, checkout, count, adapter, cluster] ->
-          prepare!(directory, checkout, String.to_integer(count), adapter, cluster == "true")
+        ["prepare", directory, checkout, count, adapter] ->
+          prepare!(directory, checkout, String.to_integer(count), adapter)
 
         [action] when action in ["create", "drop"] ->
           storage!(action)

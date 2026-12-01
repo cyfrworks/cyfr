@@ -39,14 +39,14 @@ func init() {
 var restoreCmd = &cobra.Command{
 	Use:         "restore <snapshot>",
 	Annotations: map[string]string{dockerAnnotation: "yes"},
-	Short:       "Put a snapshot from backups/ back with the whole cluster stopped, and declare the restore",
+	Short:       "Put a snapshot from backups/ back with the stack stopped, and declare the restore",
 	Long: `Put back a snapshot 'cyfr update' took (backups/<timestamp>/) and declare the restore, so the next start suspends every credential the backup carried until its owner re-enables it, but for each program's own sign-in, which comes back live with the folders programs keep.
 
 1. Read the snapshot: snapshot.json must be there and say complete, its parts must be exactly what the directory holds, a relay region it holds must be one the link runs on, and its .env must be one cyfr can start CYFR from (no COMPOSE_* setting, and access settings that agree); an incomplete snapshot, a layout cyfr restore cannot invert or a .env cyfr refuses refuses before anything stops. So does a project directory or scaffold directory this account cannot write, and a scaffold file whose path leads outside the project.
 2. Take the stack's lock, finishing a change an interrupted command left; cancel a tailnet join that waits for approval; then stop this host's stack, timing each service.
 3. Bar CYFR from starting: set CYFR_RESTORE_INCOMPLETE=<snapshot> in .env, synced, and remove the stopped cyfr container, so every start of the cyfr service until the restore is declared is a new container that reads the setting and refuses (the image's entrypoint), and 'cyfr up' and 'cyfr update' refuse it too.
 4. Put the snapshot's .env (with the setting) back and its docker-compose.yml beside the project's, and read the configuration they give cyfr: the setting must reach the cyfr service, the database, the storage root and every bind mounted under it must be where the snapshot can be put back, the keyring must be the snapshot's, and the snapshot must hold the folders programs keep exactly where its Locus service mounts them: a snapshot taken before a snapshot held them is refused here, since putting it back would leave every program's folder and its sign-in as they are now. Only then does the snapshot's docker-compose.yml replace the project's, the seccomp profiles the snapshot holds with it, since its services name them, so the compose file in place delivers the setting at every step and each one-off container it runs has its profile. A refusal here puts those files back as they were, which lifts the bar.
-5. Read the cluster's live slots offline, in the snapshot's image: a live server on any host refuses, whatever its release, since every server of the cluster shares the database.
+5. Read the database's live slots offline, in the snapshot's image: a live server on any host refuses, whatever its release, since it could write the database being put back.
 6. Put the scaffold files back as they stood before the update (the seccomp profiles among them), then the storage root, each bind mounted under it at its own source, then the folders programs keep and every person's /work (the homes volume emptied, then written back whole, its owners, modes and links as they were), then the database (the SQLite file, or the dump through pg_restore in the PostgreSQL server's own major), then the relay region the link ran on, when the snapshot holds one, in place of this machine's, so every link an installation saved stays good. The storage root, the folders programs keep and the SQLite file are written through the stack, as the snapshot read them: one-off containers of the snapshot's image (pulled first when this machine has none), the binds they replace writable and every other mount of the cyfr service read only, with no network, from what cyfr streams them of the snapshot; the declaration's run hands them to the image's user, as every start does. The relay region is written by a one-off container of the snapshot's link service, as that service's user, in the volume it alone mounts. cyfr itself runs as you, so the restore needs no sudo where the server's container owns ./data.
 7. Declare the restore: bin/cyfr eval 'IO.puts("CYFR_RESTORE_ID=" <> Cyfr.Release.mark_restore())' in the snapshot's image, then take CYFR_RESTORE_INCOMPLETE out of .env. A restore that is not declared never starts.
 8. Forget the record of the machine's last tailnet join, since the snapshot's .env names its own tailnet machine, then start the stack as every cyfr start runs, waiting for cyfr's health, unless --no-start.
@@ -1254,10 +1254,10 @@ func firstUnwritable(dirs []string) error {
 // left.
 func (r *restorer) refuseLiveMembers() error {
 	if r.config.adapter == "sqlite" && !r.sqliteLive {
-		fmt.Fprintf(r.out, "No database is at %s yet, so no server of the cluster holds a slot in it.\n", r.config.dbPath)
+		fmt.Fprintf(r.out, "No database is at %s yet, so no server holds a slot in it.\n", r.config.dbPath)
 		return nil
 	}
-	_, live, err := r.waitLiveSlots(func(rosterSlot) bool { return false })
+	_, live, err := r.waitLiveSlots()
 	if err != nil && r.barredBy != "" && r.config.adapter == "sqlite" {
 		if !sameFolder(r.barredBy, r.snap.dir) {
 			return fmt.Errorf("The SQLite database at %s does not answer for its live slots (%v), and the bar in .env is that of a restore of %s cut short, which may have left it half written; run 'cyfr restore %s' again first, which puts every part of that snapshot back", r.config.dbPath, err, r.barredBy, r.barredBy)
@@ -1271,7 +1271,7 @@ func (r *restorer) refuseLiveMembers() error {
 		return err
 	}
 	if len(live) > 0 {
-		return fmt.Errorf("A server of the cluster is still live %s after the stop: %s. A restore needs the whole cluster stopped; stop it on its host with 'cyfr down', then run 'cyfr restore %s' again", liveSlotsWindow, slotNames(live), r.snap.dir)
+		return fmt.Errorf("A server is still live on this database %s after the stop: %s. A restore needs every server of the database stopped; stop it on its host with 'cyfr down', then run 'cyfr restore %s' again", liveSlotsWindow, slotNames(live), r.snap.dir)
 	}
 	return nil
 }

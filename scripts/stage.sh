@@ -75,8 +75,7 @@
 # The touched tests are the changed apps/*/test/**/*_test.exs files that
 # exist, and apps/<app>/test/<path>_test.exs for each changed
 # apps/<app>/lib/<path>.ex, deleted or not, where that test exists; never a
-# deleted path, nothing under apps/cyfr/test/cluster (its suite needs
-# -a postgres --only cluster and an object store); sorted, each once.
+# deleted path; sorted, each once.
 # Handoff's take, besides, the test files that name what the change
 # defines or reads: for each changed apps/*/lib/**.ex and
 # apps/*/test/support/**.ex or .exs, deleted or not, each module and
@@ -409,13 +408,11 @@ else
   for path in ${changed[@]+"${changed[@]}"}; do
     test_path=
     case $path in
-      apps/cyfr/test/cluster/*) ;;
       apps/*/test/*_test.exs) [ -f "$path" ] && test_path=$path ;;
       apps/*/lib/*.ex)
         app=${path#apps/}; app=${app%%/*}
         rel=${path#apps/"$app"/lib/}
         test_path="apps/$app/test/${rel%.ex}_test.exs"
-        case $test_path in apps/cyfr/test/cluster/*) test_path= ;; esac
         [ -n "$test_path" ] && [ -f "$test_path" ] || test_path= ;;
     esac
     if [ -n "$test_path" ]; then tests+=("$test_path"); fi
@@ -448,7 +445,6 @@ changed, touched = paths(3), set(paths(4))
 def git(*args):
     return subprocess.run(["git", *args], capture_output=True, check=True).stdout.decode("utf-8", "replace")
 
-def cluster(path): return path.startswith("apps/cyfr/test/cluster/")
 def is_test(path): return re.fullmatch(r"apps/[^/]+/test/.*_test\.exs", path, re.S) is not None
 def is_source(path):
     return not is_test(path) and re.fullmatch(r"apps/[^/]+/(lib/.*\.ex|test/support/.*\.exs?)", path, re.S) is not None
@@ -456,7 +452,7 @@ def is_source(path):
 suite = sorted(os.fsdecode(p) for p in subprocess.run(
     ["git", "ls-files", "-co", "--exclude-standard", "-z", "--", ":(glob)apps/*/test/**/*_test.exs"],
     capture_output=True, check=True).stdout.split(b"\0") if p)
-suite = [p for p in suite if not cluster(p) and os.path.isfile(p)]
+suite = [p for p in suite if os.path.isfile(p)]
 text = {p: open(p, encoding="utf-8", errors="replace").read() for p in suite}
 
 # A module is named by its whole dotted name, never as the prefix of a
@@ -497,7 +493,7 @@ def defined(source):
 
 consumers = []
 for path in changed:
-    if is_test(path) or cluster(path):
+    if is_test(path):
         continue
     if is_source(path):
         source = open(path, encoding="utf-8", errors="replace").read() if os.path.isfile(path) else git("show", f"{base}:{path}")

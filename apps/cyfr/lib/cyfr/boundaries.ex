@@ -1269,7 +1269,7 @@ defmodule Cyfr.Boundaries do
       reason:
         "the declared restore runs at release time with no person's context: the " <>
           "release task (`Cyfr.Release.mark_restore/0`) writes its marker before the " <>
-          "cluster starts, and the composition root (`Cyfr.Application`) consumes it under " <>
+          "application starts, and the composition root (`Cyfr.Application`) consumes it under " <>
           "its slot before the gate opens, each through the transitions that own it " <>
           "(`Arca.SecurityTransitions.mark_restore/1`, `restore/1`). Every other security " <>
           "store stays Sanctum's to read from these files too. " <>
@@ -3103,13 +3103,13 @@ defmodule Cyfr.Boundaries do
     },
     %{
       responsibility:
-        "apply each active athanor's retention policy on the cluster's cadence, with no caller",
+        "apply each active athanor's retention policy on the server's cadence, with no caller",
       modules: ~w(Cyfr.RetentionScheduler),
       check: "Arca.Retention.cleanup_athanor/2",
       reason:
         "retention deletes what each athanor's own settings say it no longer keeps and " <>
           "archives the threads they say have gone quiet, and " <>
-          "nobody asks for it: the scheduler, holding the cluster's retention claim and its " <>
+          "nobody asks for it: the scheduler, holding the server's retention claim and its " <>
           "slot, walks the athanors the identity domain names active, asks again before " <>
           "each, and hands the storage layer one actor per athanor — the server's, narrowed " <>
           "to that athanor, reading and writing storage and nothing else. The storage " <>
@@ -3125,7 +3125,7 @@ defmodule Cyfr.Boundaries do
       reason:
         "a decision refused before any caller or tenant was established is appended " <>
           "with no athanor, so no athanor's retention reaches it and no tenant reads it: " <>
-          "the scheduler's `decisions_global` step, holding the cluster's retention claim " <>
+          "the scheduler's `decisions_global` step, holding the server's retention claim " <>
           "and its slot, deletes those rows once they are older than " <>
           "CYFR_DECISION_RETENTION_DAYS, through Sanctum's decision record, the rows' one " <>
           "reader. The storage layer takes only the platform's own " <>

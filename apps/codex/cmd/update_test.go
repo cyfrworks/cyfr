@@ -925,50 +925,37 @@ func TestUpdateRefusesAForeignLiveSlot(t *testing.T) {
 	s.noBackups()
 }
 
-// A cell on several hosts: one host was updated and started first, so its
-// member runs the target release. The next host's update admits that live
-// member, before the stop and in the offline read, and goes on; a member
-// of another release is refused.
-func TestUpdateAdmitsAMemberAlreadyOnTheTargetRelease(t *testing.T) {
+// One server runs on a database: a live server outside this stack is
+// refused even on the release being installed, before the stop and in the
+// offline read, naming it, since it could write the database during the
+// snapshot.
+func TestUpdateRefusesALiveServerOnTheTargetRelease(t *testing.T) {
 	// Read once: each scenario moves the test into its own project.
 	compose := shippedCompose(t)
 	target := `{"node":"cyfr@first-host","owner":"o2","release":"` + testVersion + `","lease_until":"2026-10-16T12:00:12Z"}`
 	s := newUpdateScenario(t, compose, nil)
 	s.answer("rpc.out", "CYFR_ROSTER="+`{"self":"cyfr@abc","release":"0.8.0","slots":[{"node":"cyfr@abc","owner":"o1","release":"0.8.0","lease_until":"2026-10-16T12:00:10Z"},`+target+`]}`+"\n")
-	s.answer("eval.out", "CYFR_LIVE_SLOTS="+`{"release":"0.8.0","slots":[`+target+`]}`+"\n")
 	out, err := s.run(context.Background())
-	if err != nil {
-		t.Fatalf("update: %v\n%s", err, out)
+	if err == nil || !strings.Contains(err.Error(), "cyfr@first-host (release "+testVersion+")") || !strings.Contains(err.Error(), "stop it first") {
+		t.Fatalf("update answered %v\n%s", err, out)
 	}
-	if !s.hasCall("ENGINE start update") {
-		t.Errorf("the update did not start the switched stack:\n%s", strings.Join(s.log(), "\n"))
-	}
+	s.nothingStopped()
+	s.composeUnchanged()
+	s.noBackups()
 
-	t.Run("another release", func(t *testing.T) {
-		other := `{"node":"cyfr@first-host","owner":"o2","release":"0.7.9","lease_until":"2026-10-16T12:00:12Z"}`
-		s := newUpdateScenario(t, compose, nil)
-		s.answer("rpc.out", "CYFR_ROSTER="+`{"self":"cyfr@abc","release":"0.8.0","slots":[`+other+`]}`+"\n")
-		out, err := s.run(context.Background())
-		if err == nil || !strings.Contains(err.Error(), "cyfr@first-host (release 0.7.9)") {
-			t.Fatalf("update answered %v\n%s", err, out)
-		}
-		s.nothingStopped()
-		s.composeUnchanged()
-		s.noBackups()
-	})
-
-	// Offline, a member of the target release beside one of another is still
-	// refused, once the window closes, and the old stack starts again.
+	// Offline, the same live server is refused once the window closes, and
+	// the old stack starts again.
 	s = newUpdateScenario(t, compose, nil)
-	s.answer("eval.out", "CYFR_LIVE_SLOTS="+`{"release":"0.8.0","slots":[`+target+`,{"node":"cyfr@old-host","owner":"o3","release":"0.8.0","lease_until":"2026-10-16T12:00:12Z"}]}`+"\n")
+	s.answer("eval.out", "CYFR_LIVE_SLOTS="+`{"release":"0.8.0","slots":[`+target+`]}`+"\n")
 	out, err = s.run(context.Background())
-	if err == nil || !strings.Contains(err.Error(), "cyfr@old-host (release 0.8.0)") || strings.Contains(err.Error(), "first-host") {
+	if err == nil || !strings.Contains(err.Error(), "cyfr@first-host (release "+testVersion+")") || !strings.Contains(err.Error(), "stop that server first") {
 		t.Fatalf("update answered %v\n%s", err, out)
 	}
 	if !s.hasCall("ENGINE start update") {
 		t.Errorf("the old stack was not started again:\n%s", strings.Join(s.log(), "\n"))
 	}
 	s.composeUnchanged()
+	s.noBackups()
 }
 
 // A compose file that does not parse refuses; it never reads as one

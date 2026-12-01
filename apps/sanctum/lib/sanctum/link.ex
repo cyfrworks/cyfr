@@ -90,7 +90,7 @@ defmodule Sanctum.Link do
 
   Everything here is this server's own memory: a restart forgets the
   pending requests and the link until the service reconnects, and tracks
-  no socket the restart did not close. A cluster is not covered.
+  no socket the restart did not close.
   """
 
   use GenServer

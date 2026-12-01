@@ -117,7 +117,7 @@ func runBackup(ctx context.Context, out, errOut io.Writer) error {
 			return u.startAgain(err)
 		}
 	}
-	release, others, err := u.waitLiveSlots(func(rosterSlot) bool { return false })
+	release, others, err := u.waitLiveSlots()
 	if err == nil && len(others) > 0 {
 		err = fmt.Errorf("A slot is still live %s after the stop: %s. A server outside this stack holds it and may write the database; stop that server first", liveSlotsWindow, slotNames(others))
 	}

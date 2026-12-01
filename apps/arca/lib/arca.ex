@@ -231,13 +231,12 @@ defmodule Arca do
 
   @doc """
   What a layer above may know of the adapters this deployment runs: its
-  database, and whether its object storage is one every member of a cell
-  shares. Above Arca these are the facts to branch on, never an adapter
+  database. Above Arca this is the fact to branch on, never an adapter
   module.
   """
-  @spec adapter_facts() :: %{adapter: :sqlite | :postgres, shared_storage?: boolean()}
+  @spec adapter_facts() :: %{adapter: :sqlite | :postgres}
   def adapter_facts do
-    %{adapter: database(repo_adapter()), shared_storage?: shared_storage?(storage_adapter())}
+    %{adapter: database(repo_adapter())}
   end
 
   defp database(Ecto.Adapters.Postgres), do: :postgres
@@ -274,10 +273,6 @@ defmodule Arca do
   @doc "The configured tenant storage adapter (`config :arca, :storage_adapter`)."
   @spec storage_adapter() :: module()
   defdelegate storage_adapter(), to: Arca.Storage, as: :configured_adapter
-
-  # Whether `adapter` keeps objects every member of a cell shares: the
-  # object store does, one member's filesystem does not.
-  defp shared_storage?(adapter), do: adapter == Arca.Adapters.S3
 
   @doc """
   Read content from storage.

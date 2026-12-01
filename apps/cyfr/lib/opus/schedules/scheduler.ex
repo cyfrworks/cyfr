@@ -23,8 +23,8 @@ defmodule Opus.Schedules.Scheduler do
 
   A scheduler recovers what a member that is no longer live left, and
   never a peer's work in hand: `Arca.ScheduleOccurrences.recoverable/1`
-  answers only the occurrences whose claimant has dropped out of the
-  cell's roster or that were claimed more than two ticks ago, and the
+  answers only the occurrences whose claimant's slot is no longer live
+  (`Arca.ControlPlane.live_member?/1`) or that were claimed more than two ticks ago, and the
   re-run is admitted by a compare-and-set on the occurrence, so two
   recoverers produce one re-run. An occurrence claimed and never invoked
   runs once, a started one whose execution ended or was swept while the
@@ -729,7 +729,7 @@ defmodule Opus.Schedules.Scheduler do
   # was never invoked and runs once; a started one whose execution is gone
   # is uncertain. A peer's fresh claim is not here to be taken — the cutoff
   # is the cell's clock less two of this scheduler's own ticks, so only a
-  # claimant that has dropped out of the roster or stopped making progress
+  # claimant whose slot is no longer live or that stopped making progress
   # is recovered.
   defp recover_occurrences(state, generation) do
     case ScheduleOccurrences.recoverable(abandoned_before()) do

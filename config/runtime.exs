@@ -218,28 +218,6 @@ if config_env() != :test do
          :crypto_keyring_fingerprint_accept,
          env_str.("CYFR_CRYPTO_KEYRING_FINGERPRINT_ACCEPT", nil)
 
-  # Several control planes share this database by design (a cell of
-  # members). Off, a member that finds a live peer refuses to boot
-  # (`Cyfr.Cell`); on, it boots only when every condition in
-  # `Cyfr.Cell.refusals/1` holds — Postgres, shared object storage, TLS
-  # distribution, a cell-only cookie, a discovery topology and a shared
-  # worker root.
-  config :cyfr, :cluster, env_bool.("CYFR_CLUSTER", false)
-
-  # The cookie that bounds this cell, and the topology its members find
-  # each other through. Both are resolved whatever the flag says, so a
-  # half-configured cell is refused where it is written rather than at
-  # the first member that cannot find a peer.
-  case Cyfr.RuntimeConfig.resolve_cell_cookie(getenv) do
-    {:ok, cell_cookie} -> config :cyfr, :cell_cookie, cell_cookie
-    {:error, message} -> raise "[Cyfr] FATAL: " <> message
-  end
-
-  case Cyfr.RuntimeConfig.resolve_cluster_topology(getenv) do
-    {:ok, topologies} -> config :libcluster, :topologies, topologies
-    {:error, message} -> raise "[Cyfr] FATAL: " <> message
-  end
-
   # The Locus backends service that runs stdio MCP servers
   # (`Opus.Programs`): CYFR_LOCUS_BACKENDS_URL, the base URL
   # of its listener (compose: http://locus:4101), and
@@ -282,9 +260,9 @@ if config_env() != :test do
   config :cyfr, :host_api_port, host_api.port
   config :cyfr, :host_api_url, host_api.url
 
-  # Whether the server migrates the database on boot (default: true). Several
-  # nodes on one Postgres, or an operator who runs the schema step by hand
-  # (`bin/cyfr eval "Cyfr.Release.migrate()"`), turn it off.
+  # Whether the server migrates the database on boot (default: true). An
+  # operator who runs the schema step by hand
+  # (`bin/cyfr eval "Cyfr.Release.migrate()"`) turns it off.
   config :arca, :auto_migrate, env_bool.("CYFR_AUTO_MIGRATE", true)
 
   # Whether a pull refuses an entry whose OCI signature cannot be

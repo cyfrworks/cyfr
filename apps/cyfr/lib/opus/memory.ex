@@ -12,7 +12,7 @@ defmodule Opus.Memory do
   Each worker service of `config :cyfr, :locus_runtime_workers`, under
   its service id; the builds service, under `builds`, when this CYFR has
   one; and the backends service its programs box speaks to, under
-  `Opus.Programs.local/0`, when it has one and runs no cluster. Each
+  `Opus.Programs.local/0`, when it has one. Each
   answers its own role's report over the pool wire (`Prima.LocusPool`),
   under a key of its own: `Opus.WorkerClient.pool/2`,
   `Compendium.builds_pool/1` and `Opus.Programs.Box.pool/3`. A failed ask
@@ -22,10 +22,9 @@ defmodule Opus.Memory do
 
   ## The poller
 
-  Every `Prima.LocusPool.poll_ms/0` one member of the cell asks every endpoint: the
-  member that holds its slot (`Arca.ControlPlane.held?/0`), is the cell's
-  proposed owner of `memory:cell` (`Cyfr.Cell.mine?/1`) and holds the
-  cell's `memory` claim (`Arca.JobClaims`), leased for three polls. It
+  Every `Prima.LocusPool.poll_ms/0` the server asks every endpoint, while
+  it holds its slot (`Arca.ControlPlane.held?/0`) and the `memory` claim
+  (`Arca.JobClaims`), leased for three polls. It
   asks after the rev the endpoint's row last stored and pages by rev, at
   most `Prima.LocusPool.max_counters/0` counters of one endpoint in one
   poll, and stores each page under the claim and its slot
@@ -325,8 +324,7 @@ defmodule Opus.Memory do
 
   @doc """
   Start the poller. `opts`: `:programs` (`Opus.Programs.start_link/1`'s
-  options, whose local box's URL and key it asks unless it runs a
-  cluster), `:endpoints` (the endpoints a test asks instead of the
+  options, whose local box's URL and key it asks), `:endpoints` (the endpoints a test asks instead of the
   configured ones), `:owner` (default `Prima.Boot.id/0`) and `:name`. It
   starts only when `:memory_enabled` (default true) or `:endpoints` is
   given.
@@ -382,8 +380,7 @@ defmodule Opus.Memory do
   builds service under `builds` when this CYFR has one
   (`Cyfr.RuntimeConfig.locus_builds_url/0` and `locus_builds_key/0`); and
   the backends service `programs` names (`Opus.Programs.start_link/1`'s
-  options) under `Opus.Programs.local/0`, unless this boot runs as a
-  cluster.
+  options) under `Opus.Programs.local/0`.
   """
   @spec endpoints(keyword()) :: [endpoint()]
   def endpoints(programs) when is_list(programs) do
@@ -446,7 +443,6 @@ defmodule Opus.Memory do
 
   defp tick(state) do
     with true <- Arca.ControlPlane.held?(),
-         true <- Cyfr.Cell.mine?(@kind <> ":" <> JobClaims.cell_key()),
          {:ok, claim} <- claim(state.owner),
          {:ok, slot} <- Arca.ControlPlane.member_slot() do
       outcomes = poll(state.endpoints, claim, slot)
@@ -568,16 +564,15 @@ defmodule Opus.Memory do
     url = Keyword.get(programs, :url)
     root = Keyword.get(programs, :root)
 
-    if is_binary(url) and url != "" and is_binary(root) and byte_size(root) == 32 and
-         Keyword.get(programs, :cluster) != true,
-       do: [
-         %{
-           name: Opus.Programs.local(),
-           service: :backends,
-           ask: &Opus.Programs.Box.pool(url, root, &1)
-         }
-       ],
-       else: []
+    if is_binary(url) and url != "" and is_binary(root) and byte_size(root) == 32,
+      do: [
+        %{
+          name: Opus.Programs.local(),
+          service: :backends,
+          ask: &Opus.Programs.Box.pool(url, root, &1)
+        }
+      ],
+      else: []
   end
 
   defp enabled? do

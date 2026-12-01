@@ -23,7 +23,7 @@ CYFR is a home for a person's work with AI and a place to talk with other people
 - **Not trusted:** models and their output, reagents and tinctures, untrusted processes, another person's session, another home's word, and anything a guest hands back.
 - **Stated limits.** Fresh confirmation protects against a stolen session, not a compromised administrator. A recovery code, a backup or a session is authority to whoever holds it, and malware on an unlocked device can use its key until the key is removed from the account. A private server that cannot reach the directory keeps admitting the people it holds on the keys it last read, so a removed key keeps working there until it reconnects. The gate decides CYFR's operations: a program harness's own tools run inside its box, bounded by its isolation (§5.7), not by the gate.
 - **The trusted computing base** is the control plane, which holds the decrypted credentials; Locus is the process boundary for untrusted code.
-- **Clock trust.** Expiry, leases and freshness are read on the deciding home's clock, and a cell's leases on its database's.
+- **Clock trust.** Expiry, leases and freshness are read on the deciding home's clock, and a server's lease on its database's.
 
 ## 2. Layers
 
@@ -61,7 +61,7 @@ The order describes dependencies, not a request's path. Codex shares no code wit
 
 - The repo and every schema, query and transaction, on SQLite and PostgreSQL alike; nothing above Arca names the adapter.
 - Blobs behind one storage abstraction (`Arca.Storage`), and storage revisions.
-- Leases, the cell lease row, job claims, the cache, retention and the durable outbox (§4.3).
+- Leases, the server's lease row, job claims, the cache, retention and the durable outbox (§4.3).
 - The security rows (§6.2), and the records and files providers.
 
 ### Sanctum: decisions and the gate
@@ -74,7 +74,7 @@ The order describes dependencies, not a request's path. Codex shares no code wit
 
 ### Cyfr (Host): the machine
 
-- Supervision, boot, the cell claim and the composition root.
+- Supervision, boot, the server's claim and the composition root.
 - The bus (`Cyfr.Bus`), the telemetry bridge, configuration, the addresses and platform settings (§6.8).
 - The endpoint: the listener that accepted a request is its ingress and address, never a header (`CyfrWeb.Ingress`). `Sanctum.Link` admits tunnel peers.
 - The admission roster of every path an intent enters by (`Cyfr.Admission`) and the boundary catalog (`Cyfr.Boundaries`). *Not built yet:* the local socket and the compositor, which the roster declares and defers.
@@ -223,9 +223,9 @@ Resource limits, platform ceilings, capacity ceilings, depth caps and invocation
 
 ## 6. Ownership, state and reliability
 
-### 6.1 Members and the cell lease
+### 6.1 The lease
 
-Each control-plane member owns its slot through a database lease with a generation of its own; a peer joining invalidates no healthy member's slot, and host calls bind to the member that issued them. **A stale owner admits no work, dispenses no credential, emits no result and overwrites no successor's state**, which is verified live in the transaction that writes: a take-over or a release waits for a write that has verified its slot to commit, and the member's own renewal does not.
+One control-plane server runs on a database, and a second is refused at its boot while the first's lease stands. The server owns its slot through a database lease with a generation of its own, a restarted server takes its own slot over once its predecessor's lease has run out, and host calls bind to the boot that issued them. **A stale owner admits no work, dispenses no credential, emits no result and overwrites no successor's state**, which is verified live in the transaction that writes: a take-over or a release waits for a write that has verified its slot to commit, and the server's own renewal does not.
 
 ### 6.2 Boot and standing transitions
 
@@ -245,7 +245,7 @@ Each admitted guest's effects are fenced against its durable attempt generation.
 
 ### 6.6 Revocation bounds
 
-A standing or credential change reaches a new admission at once on the member that committed it and within the caller-cache lifetime elsewhere, and an open stream or page ends at its next revalidation.
+A standing or credential change reaches a new admission at once, and an open stream or page ends at its next revalidation.
 
 ### 6.7 Schema
 
@@ -257,12 +257,12 @@ Configuration is parsed explicitly, and an invalid security-relevant value is re
 
 ### 6.9 Backup, runtime and budgets
 
-- Update, backup and restore are the machine's `cyfr` commands, and each stops this host's stack. An update is refused before anything stops when its schema fingerprint is not the running cell's, and goes on beside a peer already on its release. A backup, like a restore, refuses while another server holds a live slot.
+- Update, backup and restore are the machine's `cyfr` commands, and each stops this host's stack. An update is refused before anything stops when its schema fingerprint is not the running server's. An update, a backup and a restore each refuse while a server outside the stack holds a live slot, whatever its release.
 - A restore is declared: the boot consumes its marker under the live lease before any admission path opens, and its one transition retires or suspends every authority the backup carried, so restored authority never re-enables itself, but for a program's own sign-in, which comes back live with its kept folder. *Not built yet:* an outside rollback floor against an undeclared restore.
-- A storage reserve keeps headroom to take authority away (`Cyfr.StorageReserve`): below it the gate admits only reads, the operations declared `reduces_authority` and the confirmations they need, and the cell's renewal and shutdown never refuse.
+- A storage reserve keeps headroom to take authority away (`Cyfr.StorageReserve`): below it the gate admits only reads, the operations declared `reduces_authority` and the confirmations they need, and the server's renewal and shutdown never refuse.
 - Startup and shutdown run in dependency order, and a latency budget is stated by the proof that measures it.
 
-**Why.** Correctness rests on the lease verified where the write happens, never on a member's belief that it still owns.
+**Why.** Correctness rests on the lease verified where the write happens, never on a server's belief that it still owns.
 
 ## 7. The screen and tinctures
 
@@ -277,10 +277,10 @@ Prism is one screen in two layers: the canvas and the other tinctures, in frames
 
 ## 8. Homes, glasses and hubs
 
-- A home is the one installation that decides for an athanor, and every athanor has exactly one. A cell is several members acting as that one home on one database (§6.1), and a node is the home of every athanor its store holds.
+- A home is the one installation that decides for an athanor, and every athanor has exactly one, served by one server on its database (§6.1); a node is the home of every athanor its store holds.
 - The glass is the client: display, input and one key of its person's account that it never exports.
 - A hub is the always-on home of shared threads, and a door is a home's own rule for whom it admits (`Sanctum.Door`).
-- Home, glass, hub, cell, node and door are this document's words, and nothing a person reads uses them (`scripts/ci/vocabulary.sh`).
+- Home, glass, hub, node and door are this document's words, and nothing a person reads uses them (`scripts/ci/vocabulary.sh`).
 - Every wire between homes names its version; the link uses Tailscale's relays.
 - *Not built yet:* replicas and their journal, home transfer, the hub as a model provider and as a standby, push delivery to a glass, notices and their read state across homes, and the governance floor over an export of a shared thread.
 

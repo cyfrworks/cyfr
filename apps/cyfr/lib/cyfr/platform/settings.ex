@@ -162,7 +162,7 @@ defmodule Cyfr.Platform.Settings do
     else
       {:error, :unavailable} ->
         raise "[Cyfr] FATAL: the platform settings' pins could not be read, so this " <>
-                "server cannot tell whether its environment agrees with the cluster's."
+                "server cannot tell whether its environment agrees with a live server's."
 
       _nothing_to_refuse ->
         :ok
@@ -201,8 +201,7 @@ defmodule Cyfr.Platform.Settings do
     "[Cyfr] FATAL: this server's environment disagrees with a live server's on a " <>
       "pinned setting.\n\n" <>
       lines <>
-      "\n\nA pinned value changes cluster-wide by stopping every server that holds the " <>
-      "old pin before starting the first one with the new."
+      "\n\nStop the live server before starting this one."
   end
 
   @doc """
@@ -451,9 +450,8 @@ defmodule Cyfr.Platform.Settings do
   defp source([], nil), do: "default"
   defp source([], _row), do: "operator"
 
-  # The members `list/0` reports: the live roster this member last read,
-  # or this member alone where no claimant runs, each with the revision
-  # its settings process last said it observed.
+  # The member `list/0` reports: this server, with the revision its
+  # settings process last said it observed.
   defp members(me) do
     observed =
       case Process.whereis(__MODULE__) do
@@ -461,13 +459,7 @@ defmodule Cyfr.Platform.Settings do
         pid -> GenServer.call(pid, :observed)
       end
 
-    names =
-      case Cyfr.Cell.roster() do
-        [] -> [me]
-        roster -> roster
-      end
-
-    for name <- Enum.sort(names), do: %{member: name, revision: Map.get(observed, name)}
+    [%{member: me, revision: Map.get(observed, me)}]
   end
 
   @doc """

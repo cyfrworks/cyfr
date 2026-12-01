@@ -136,7 +136,7 @@ case "$1" in
     esac ;;
   test)
     key="$(basename "$(dirname "$CYFR_TEST_RUN_ROOT")")-p$MIX_TEST_PARTITION"
-    printf '%s\n' "$TMPDIR" "$CYFR_TEST_RUN_ROOT" "${CYFR_DATABASE_URL:-}" "${CYFR_CLUSTER_DATABASE_URL:-}" "$@" > "$TRACE/$key"
+    printf '%s\n' "$TMPDIR" "$CYFR_TEST_RUN_ROOT" "${CYFR_DATABASE_URL:-}" "$@" > "$TRACE/$key"
     if [ "${COVER_EXPORTS:-0}" = 1 ]; then
       # Mix's export under --cover: apps/<app>/cover/<name>.coverdata for
       # each application the partition ran, then the result.
@@ -349,10 +349,6 @@ refuses -a
 refuses -n 0
 refuses -n nope
 refuses -a other
-refuses -n 2 -a postgres -- --only cluster
-refuses -n 2 -a postgres apps/cyfr/test/cluster
-refuses -n 2 -a postgres test/cluster
-refuses -n 1 -a sqlite -- --include cluster
 CYFR_DATABASE_URL=bad refuses -n 1 -a postgres
 CYFR_TEST_CORES=0 refuses -n 1
 CYFR_TEST_CORES=many refuses -n 1
@@ -401,9 +397,6 @@ wait "$a"; wait "$b"
 [ "$(sort -u "$TRACE/dropped" | wc -l | tr -d ' ')" = 4 ] || fail 'simultaneous runs reused databases'
 if grep -q 'do-not-print' "$scratch/a" "$scratch/b"; then fail 'credentials printed'; fi
 if grep -q '/base?' "$TRACE/dropped"; then fail 'base database dropped'; fi
-CYFR_CLUSTER_DATABASE_URL='postgres://u:p@host/cluster_base' "${clean[@]}" bash "$runner" -n 1 -a postgres -- --only cluster >"$scratch/cluster" 2>&1
-cluster_trace=$(grep -l '^cluster$' "$TRACE"/*)
-[ "$(sed -n '3p' "$cluster_trace")" = "$(sed -n '4p' "$cluster_trace")" ] || fail 'cluster peers use different database'
 
 FAIL_CHILD=1 refuses -n 1
 logdir=$(sed -n 's/^==> logs and disposable resources kept: //p' "$scratch/refusal")
@@ -824,7 +817,7 @@ FAIL_CLEANUP=1 lines_of "$scratch/lines" -n 1 -a postgres
 [ "$lines_status" = 1 ] || fail "a run whose cleanup failed exited $lines_status"
 grep -q '^==> 1 partitions, postgres, .*, exit 0$' "$scratch/lines" || fail 'the summary does not report the status before cleanup'
 [ "$(tail -n 1 "$scratch/lines")" = "_EXIT=$lines_pid 1" ] || fail 'the terminal line does not carry the status cleanup set'
-lines_of "$scratch/lines" -n 2 -a postgres -- --only cluster
+lines_of "$scratch/lines" -n 2 -a postgres -- --repeat-until-failure 2
 { [ "$lines_status" = 64 ] && [ "$(head -n 1 "$scratch/lines")" = "_START=$lines_pid" ] &&
   [ "$(tail -n 1 "$scratch/lines")" = "_EXIT=$lines_pid 64" ]; } || fail 'a refusal after the options lacks its terminal lines'
 lines_of "$scratch/lines" -n 0
@@ -1135,7 +1128,7 @@ for app in one two; do
   module=One
   [ "$app" = one ] || module=Two
   ignore=
-  [ "$app" = one ] || ignore=', test_ignore_filters: [&String.starts_with?(&1, "test/cluster/support/")]'
+  [ "$app" = one ] || ignore=', test_ignore_filters: [&String.starts_with?(&1, "test/shared/support/")]'
   cat > "$toy/apps/$app/mix.exs" <<TOY
 defmodule $module.MixProject do
   use Mix.Project
@@ -1153,12 +1146,11 @@ for test in a:one b:two; do
 done
 printf 'defmodule CTest do\n  use ExUnit.Case\n  test "c", do: assert(true)\nend\n' > "$toy/apps/one/test/c_test.exs"
 printf 'defmodule DTest do\n  use ExUnit.Case\n  test "d", do: assert(true)\nend\n' > "$toy/apps/one/test/d_test.exs"
-mkdir -p "$toy/apps/two/test/sub" "$toy/apps/two/test/cluster/support"
+mkdir -p "$toy/apps/two/test/sub" "$toy/apps/two/test/shared/support"
 printf 'defmodule ETest do\n  use ExUnit.Case\n  test "e", do: assert(true)\nend\n' > "$toy/apps/two/test/sub/e_test.exs"
-# The copy of CYFR's cluster support: under a test path, matched by no load
-# filter, ignored by the application's ignore filter, so never a test and
-# never misnamed.
-printf 'raise "support loaded as a test"\n' > "$toy/apps/two/test/cluster/support/peer.exs"
+# A support file under a test path, matched by no load filter, ignored by
+# the application's ignore filter, so never a test and never misnamed.
+printf 'raise "support loaded as a test"\n' > "$toy/apps/two/test/shared/support/peer.exs"
 real_mix=$(PATH=$real_path command -v mix)
 toy_trace="$scratch/toy-trace"
 cat > "$scratch/realbin/mix" <<SHIM
@@ -1238,7 +1230,7 @@ toy_run "$scratch/toy-8" -n 2 -- --warnings-as-errors
 first=$(cat "$toy_trace")
 [ "$(toy_files 1)$(toy_files 2)" = 'a_test.exs d_test.exs b_test.exs c_test.exs e_test.exs ' ] || fail 'the split is not the weighted one'
 [ "$(grep -o '[a-z_/]*_test\.exs' "$toy_trace" | sort | uniq -d)" = '' ] || fail 'a file was assigned twice'
-if grep -q 'cluster/support' "$toy_trace"; then fail 'an ignored file was assigned'; fi
+if grep -q 'shared/support' "$toy_trace"; then fail 'an ignored file was assigned'; fi
 toy_run "$scratch/toy-9" -n 2 -- --warnings-as-errors
 [ "$(cat "$toy_trace")" = "$first" ] || fail 'the same inputs were split differently'
 toy_run "$scratch/toy-10" -n 1 -- --warnings-as-errors --seed 0 apps/one/test

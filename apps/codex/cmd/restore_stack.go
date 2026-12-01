@@ -35,7 +35,7 @@ import (
 // before the restore ends, as every start does.
 
 // restoreWrite is what the put-back writes through the stack, read once
-// the stack is stopped and the cluster's live slots are read: the
+// the stack is stopped and the database's live slots are read: the
 // container paths of the mounts it writes, the entries the storage's
 // clear removes, and the places it must not write over.
 type restoreWrite struct {
@@ -68,7 +68,7 @@ type restoreWrite struct {
 }
 
 // placeRestoredDatabase makes the place the put-back writes through the
-// stack ready, before the cluster's live slots are read: the snapshot's
+// stack ready, before the database's live slots are read: the snapshot's
 // image on this machine, pulled when it is not, as a start would pull it;
 // each missing source of a bind the put-back writes made, as the person,
 // as the put-back made it before; and, for SQLite, the database the

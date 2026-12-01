@@ -34,7 +34,7 @@ defmodule Cyfr.TestPartitionEnvTest do
     File.mkdir_p!(root)
 
     keys =
-      ~w(CYFR_DATABASE CYFR_DATABASE_URL CYFR_CLUSTER_DATABASE_URL CYFR_TEST_RUN_ROOT MIX_TEST_PARTITION MIX_BUILD_PATH)
+      ~w(CYFR_DATABASE CYFR_DATABASE_URL CYFR_TEST_RUN_ROOT MIX_TEST_PARTITION MIX_BUILD_PATH)
 
     old = Map.new(keys, &{&1, System.get_env(&1)})
     Enum.each(keys, &System.delete_env/1)
@@ -102,10 +102,9 @@ defmodule Cyfr.TestPartitionEnvTest do
     end
   end
 
-  test "partition roots and cluster URL agree, with shell-safe secrets", %{root: root} do
-    System.put_env("CYFR_DATABASE_URL", "postgres://u:unused@host/base")
-    System.put_env("CYFR_CLUSTER_DATABASE_URL", "postgres://u:p'ass@host/cluster?ssl=true")
-    Env.prepare!(root, "/checkout", 2, "postgres", true)
+  test "each partition has its own root and database, with shell-safe secrets", %{root: root} do
+    System.put_env("CYFR_DATABASE_URL", "postgres://u:p'ass@host/base?ssl=true")
+    Env.prepare!(root, "/checkout", 2, "postgres")
     first = File.read!(Path.join(root, "p1.env"))
     second = File.read!(Path.join(root, "p2.env"))
     refute first == second
@@ -116,7 +115,7 @@ defmodule Cyfr.TestPartitionEnvTest do
     {output, 0} =
       System.cmd("bash", [
         "-c",
-        "source \"$1\"; test \"$CYFR_DATABASE_URL\" = \"$CYFR_CLUSTER_DATABASE_URL\"; test -d \"$TMPDIR\"",
+        "source \"$1\"; test -n \"$CYFR_DATABASE_URL\"; test -d \"$TMPDIR\"",
         "test",
         Path.join(root, "p1.env")
       ])
@@ -126,7 +125,7 @@ defmodule Cyfr.TestPartitionEnvTest do
 
   test "cleanup requires a successful create receipt and matching actual database", %{root: root} do
     System.put_env("CYFR_DATABASE_URL", "postgres://u:p@host/base")
-    Env.prepare!(root, "/checkout", 1, "postgres", false)
+    Env.prepare!(root, "/checkout", 1, "postgres")
     resource = Path.join(root, "p1")
     name = File.read!(Path.join(resource, "database-name"))
     System.put_env("CYFR_TEST_RUN_ROOT", resource)

@@ -69,7 +69,7 @@ chmod +x "$repo/scripts/heavy-check.sh" "$repo/scripts/test-partitioned.sh" "$re
 export STUB_CALLS="$S/calls" RUNNER_CALLS="$S/runner-calls"
 for f in apps/arca/lib/arca/x.ex apps/arca/test/arca/x_test.exs apps/cyfr/lib/cyfr/a.ex apps/cyfr/test/cyfr/a_test.exs \
   apps/cyfr/lib/cyfr/no_mirror.ex apps/cyfr/lib/cyfr/gone.ex apps/cyfr/test/cyfr/gone_test.exs apps/cyfr/test/cyfr/old_test.exs \
-  apps/cyfr/lib/cluster/k.ex apps/cyfr/test/cluster/k_test.exs apps/cyfr/test/cluster/c_test.exs notes/today.md README.md; do
+  notes/today.md README.md; do
   put "$repo/$f" "$f"
 done
 toy_rows=(
@@ -128,8 +128,6 @@ printf '# edit\n' >>"$repo/apps/cyfr/test/cyfr/a_test.exs"
 printf '# edit\n' >>"$repo/apps/cyfr/lib/cyfr/a.ex"
 printf '# edit\n' >>"$repo/apps/cyfr/lib/cyfr/no_mirror.ex"
 rm "$repo/apps/cyfr/lib/cyfr/gone.ex" "$repo/apps/cyfr/test/cyfr/old_test.exs"
-printf '# edit\n' >>"$repo/apps/cyfr/test/cluster/c_test.exs"
-printf '# edit\n' >>"$repo/apps/cyfr/lib/cluster/k.ex"
 printf '# edit\n' >>"$repo/apps/arca/lib/arca/x.ex"
 stage planted -l "$S/logs-planted" handoff
 [ "$rc" = 0 ] || fail "exited $rc"
@@ -671,7 +669,7 @@ printf '# edit\n' >>"$repo/apps/cyfr/test/test_helper.exs"
 stage helper -l "$S/logs-helper" handoff
 [ "$rc" = 0 ] || fail "exited $rc: $(cat "$S/helper.err")"
 grep -qx 'unit: skipped (no touched test) [0-9]*s' "$S/helper.out" || fail "a changed test_helper.exs selected tests: $(cat "$S/helper.out")"
-suite=$(git -C "$repo" ls-files 'apps/cyfr/test/*_test.exs' | grep -vc '^apps/cyfr/test/cluster/')
+suite=$(git -C "$repo" ls-files 'apps/cyfr/test/*_test.exs' | grep -c .)
 grep -qF "apps/cyfr/test/test_helper.exs ($suite " "$S/helper.err" ||
   fail "the stage did not name the suite it left out: $(cat "$S/helper.err")"
 reset_tree

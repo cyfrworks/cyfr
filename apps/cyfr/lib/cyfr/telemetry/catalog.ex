@@ -521,7 +521,7 @@ defmodule Cyfr.Telemetry.Catalog do
     [:cyfr, :seed_offer, :completed] => %{
       consumers: [:operator],
       note:
-        "the boot's seed offer ran to its end under the cluster's seed_release claim: " <>
+        "the boot's seed offer ran to its end under the server's seed_release claim: " <>
           "readiness does not wait for it, so this is where an operator learns it finished"
     },
     [:cyfr, :seed_offer, :aborted] => %{

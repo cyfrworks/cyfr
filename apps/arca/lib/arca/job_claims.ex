@@ -14,12 +14,9 @@ defmodule Arca.JobClaims do
   credential is a name and not a reach. That is also why the table carries
   no `athanor_id`: several kinds have no athanor at all.
 
-  Where a job *should* run is not decided here. The cell proposes an owner
-  — rendezvous over the live member roster, so the common case is
-  uncontended — and this row disposes: `claim/4` takes an owner as an
-  argument and knows nothing about rosters. Two members that disagree
-  about the proposal cost one wasted conditional update, never a second
-  holder.
+  `claim/4` takes an owner as an argument, and the row admits exactly one
+  holder: two boots that both ask cost one wasted conditional update,
+  never a second holder.
 
     * `claim/4` takes the row for `owner`: a fresh row at fence 1, or a
       takeover — fence raised by one — of a row whose lease ran out. A

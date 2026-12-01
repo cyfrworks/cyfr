@@ -830,118 +830,6 @@ jobs:
           retention-days: 14
           overwrite: true
 
-  cluster:
-    name: One cell on two members (Postgres and MinIO, cell ${{ matrix.cell }})
-    runs-on: ubuntu-latest
-    needs: locus-bins
-    timeout-minutes: 40
-    # One cell runs on several members, and a cluster flag is not evidence
-    # of it. This job runs the two-node suite: two `:peer` nodes,
-    # each running the whole application against one Postgres and one
-    # object store, under every refusal CYFR_CLUSTER=on names. Every other
-    # job in this workflow runs one node, so nothing else here can tell a
-    # claim that holds from a claim that only looks like it does.
-    #
-    # The suite's files are divided between two cells, each a runner with
-    # its own database, object store and pair of members, its cases run
-    # one at a time: cell a runs the files scripts/ci/cluster-cell.sh
-    # lists, cell b every other file of the suite, so a new file runs in
-    # b. tests/ci-guards-test.sh holds the matrix to these two cells and
-    # these steps to that script's selection.
-    strategy:
-      fail-fast: false
-      matrix:
-        cell: [a, b]
-    services:
-      # Test-only ephemeral database, and deliberately not cyfr_test: a
-      # cluster member holds no sandbox connection, so it must not share a
-      # database with a run whose writes roll back. Credentials are
-      # non-secret CI fixtures.
-      postgres:
-        image: postgres:18.6
-        env:
-          POSTGRES_USER: cyfr
-          POSTGRES_PASSWORD: cyfr
-          POSTGRES_DB: cyfr_cluster_test
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd pg_isready
-          --health-interval 10s
-          --health-timeout 5s
-          --health-retries 5
-    env:
-      CYFR_DATABASE: postgres
-      CYFR_DATABASE_URL: postgres://cyfr:cyfr@localhost:5432/cyfr_cluster_test
-      CYFR_CLUSTER_DATABASE_URL: postgres://cyfr:cyfr@localhost:5432/cyfr_cluster_test
-      CYFR_SECRET_KEY_BASE: JspnK9M8XQE1HFBRZWuzJqK8ZX8ITp5vPQ6MJv2RmFfKpGr2fEhAgSf3UqBT5xTk
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Cache deps and build
-        uses: ./.github/actions/setup-elixir
-        with:
-          cache-key-prefix: mix-cluster
-      # The cells run the runtime role and its runners as Locus's test
-      # binaries.
-      - uses: ./.github/actions/locus-bins
-        with:
-          arch: amd64
-      # The cell's files (scripts/ci/cluster-cell.sh, which holds cell a's).
-      - name: The cell's files
-        id: cell
-        env:
-          CELL: ${{ matrix.cell }}
-        run: |
-          files=$(scripts/ci/cluster-cell.sh "$CELL")
-          echo "files=$files" >> "$GITHUB_OUTPUT"
-      # CYFR_CLUSTER=on refuses local storage: two members would each hold
-      # half of every athanor. The same image and credentials the s3-minio
-      # job uses, pinned by digest; the PostgreSQL service images in this
-      # workflow are pinned by tag (postgres:18.6).
-      - name: Start MinIO
-        run: |
-          docker run -d --name minio -p 9000:9000 \
-            -e MINIO_ROOT_USER=cyfrtest -e MINIO_ROOT_PASSWORD=cyfrtest123 \
-            pgsty/silo@sha256:635197cb9f36d01bee221d34d1c7d7960f6a95c48b0b6c01d99cd13bdae51a46 \
-            server /data
-      - name: Install dependencies
-        run: |
-          scripts/ci/retry.sh mix deps.get
-          scripts/fetch-prebuilt-binaries.sh
-      # Forced, as the test job's is: the cache keeps _build across
-      # commits, and incremental state can keep what the tree no longer has.
-      - name: Compile with warnings as errors
-        run: mix compile --force --warnings-as-errors
-      - name: Wait for MinIO
-        run: |
-          for i in $(seq 1 30); do
-            curl -sf http://127.0.0.1:9000/minio/health/live && exit 0
-            sleep 1
-          done
-          echo "MinIO did not become healthy" >&2
-          docker logs minio || true
-          exit 1
-      # The `test` alias creates and migrates the database first, so the
-      # members find a schema rather than migrating under each other.
-      # The runner fails the job when --only cluster ran no test (Mix alone
-      # exits 0 for that in an umbrella), which is what stops a suite that
-      # silently stopped running.
-      # The suite tests the build the forced compile above made. The
-      # runner's own PostgreSQL build, _build/test_pg, is the one the cache
-      # holds, made by whichever run first saved it, and compiled
-      # incrementally over it a module this tree did not change keeps the
-      # types it inferred from what it called back then: the test files
-      # would be type-checked against signatures the tree no longer has.
-      - name: Run the two-node suite
-        env:
-          MIX_BUILD_PATH: _build/test
-          CELL_FILES: ${{ steps.cell.outputs.files }}
-        # One word a file: the cell's files step refuses a name with a blank.
-        run: scripts/test-partitioned.sh -n 1 -a postgres -- --warnings-as-errors --only cluster $CELL_FILES
-      - name: MinIO logs
-        if: failure()
-        run: docker logs minio
-
   prima-independence:
     name: Prima compiles and tests alone
     runs-on: ubuntu-latest
@@ -1118,9 +1006,8 @@ jobs:
   # Locus's test binaries, each beside its stamp: the runner's release
   # binary and the test build of the runtime role (scripts/locus-bins.sh
   # build), built for amd64 and on a native arm64 runner and uploaded
-  # together for every job that runs runners: the Elixir suites, the
-  # cluster's cells and the Locus island run the runtime role and its
-  # runners as these (.github/actions/locus-bins). A job apart from the
+  # together for every job that runs runners: the Elixir suites and the
+  # Locus island run the runtime role and its runners as these (.github/actions/locus-bins). A job apart from the
   # crate's check above, so those jobs wait for the build and the runtime
   # service's tests alone, not for the crate's.
   locus-bins:

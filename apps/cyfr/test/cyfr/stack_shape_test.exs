@@ -2202,6 +2202,20 @@ defmodule Cyfr.StackShapeTest do
     refute example =~ ~r/CYFR_LOCUS_RUNTIME_ROOT|CYFR_DATABASE_UR[L]|CYFR_CRYPTO_KEYRIN[G]=/
   end
 
+  # One server runs on a database: nothing in the stack forms a cluster of
+  # servers, so no application depends on the library that would discover
+  # one, and the lock file holds none of it.
+  test "no application depends on libcluster" do
+    manifests = [Path.join(@root, "mix.exs") | Path.wildcard(Path.join(@root, "apps/*/mix.exs"))]
+
+    for path <- manifests do
+      refute File.read!(path) =~ ":libcluster",
+             "#{Path.relative_to(path, @root)} names libcluster"
+    end
+
+    refute read!("mix.lock") =~ ~s("libcluster":)
+  end
+
   test "the compose file's profiles are domain and tailnet" do
     services = YamlElixir.read_from_string!(read!("docker-compose.yml"))
 
