@@ -146,8 +146,6 @@ class Listings(unittest.TestCase):
                  f"12|{uid},{uid},{uid},{uid}|0000000000000000|/usr/local/bin/cyfr-locus role runtime\n")
         self.assertEqual(self.container(stdout=lines).service_pid(), 12)
         self.assertIsNone(self.container(stdout=lines.replace("|/usr/local/bin/cyfr-locus role runtime\n", "|x\n")).service_pid())
-        self.assertFalse(stack.runtime_role("/usr/local/bin/cyfr-locus role runtime --runner /x"))
-        self.assertFalse(stack.runtime_role("/usr/local/bin/cyfr-locus role builds"))
 
     def test_a_live_process_whose_status_did_not_read_fails_the_listing(self):
         with self.assertRaises(SystemExit) as failed:

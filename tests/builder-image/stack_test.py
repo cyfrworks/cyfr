@@ -109,6 +109,16 @@ class Listings(unittest.TestCase):
         observed = self.container(stdout=HOME_LINE)
         self.assertEqual(observed.homes(), ["build-a1"])
 
+    def test_the_builds_role_is_the_keepers_own_executable_as_role_builds_under_its_uid(self):
+        uid, pooled = stack.ROLE_UID, stack.POOL_FIRST
+        lines = (f"9|{uid},{uid},{uid},{uid}|0000000000000000|/app/erts-15.2/bin/beam.smp -- -root /app\n"
+                 f"10|0,0,0,0|00000000000000e0|cyfr-locus serve --self-role builds\n"
+                 f"11|{pooled},{pooled},{pooled},{pooled}|0000000000000000|/usr/local/bin/cyfr-locus role builds\n"
+                 f"12|{uid},{uid},{uid},{uid}|0000000000000000|/usr/local/bin/cyfr-locus role builds\n"
+                 f"13|{uid},{uid},{uid},{uid}|0000000000000000|rustc --print target-list\n")
+        self.assertEqual([p["pid"] for p in self.container(stdout=lines).role_processes()], [12])
+        self.assertEqual(self.container(stdout=lines.replace("|/usr/local/bin/cyfr-locus role builds\n", "|x\n")).role_processes(), [])
+
 
 class Logs(unittest.TestCase):
     """The container's log is read whole from a compose call that exits 0: a failed read fails, and the text that

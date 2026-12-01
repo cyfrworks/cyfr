@@ -8,20 +8,22 @@ the keeper sets on every build (Prima.LocusPool; tests/builder-image/memory.py
 proves that bound), inside the builds role's group in the pool's work,
 `work/rest/builds`, under rest's bound, which the keeper writes from the
 machine's memory (Prima.LocusPool). What is not a build runs in the role's
-leaf, `service/builds`, outside work: the locus release serving the role
-and its builds' relays. No memory bound holds that leaf; what bounds it is
+leaf, `service/builds`, outside work: the role's process, cyfr-locus's own
+`role builds`, and its builds' relays. No memory bound holds that leaf; what bounds it is
 what the service counts.
 
-The service never holds a build's output whole: it reads the build's
-archive a relay frame at a time and sends each piece on as an output line
-before it reads the next, and what it holds of a build's output is
-counted (`Locus.Output`). So the largest
-result the wire allows (`Prima.BuilderProtocol.max_output_bytes/0`)
-raises the service's memory by no more than its allowance, `allowance/0`,
-computed from the role table as stack.py reads it (`Prima.LocusRoles`,
-`Locus.Output`'s table): the factor of resident bytes to a byte held times
-the bound and the build's keeper read, and the kernel's queues of the
-build's relay and of the answer's connection, while a reader takes it.
+The service, cyfr-locus's own `role builds`, never holds a build's output
+whole: it reads the build's archive a relay frame at a time and hands each
+piece on as an output line before it takes the next, and what it holds of
+a build's output is asked of its count, whose bound is the role table's
+`answering` (`Prima.LocusRoles`, as stack.py reads it). So the largest
+result the wire allows (`Prima.BuilderProtocol.max_output_bytes/0`) raises
+the service's memory by no more than its allowance, `allowance/0`, made of
+the figures the Go role has: what its count lets it hold and the one
+keeper frame it reads at a time, which Go's collector may let grow to
+GO_HEAP_GROWTH times before it collects, a count's worth of freed heap not
+yet given back, the kernel's queues of the build's relay and of the
+answer's connection, and BUILDS_SLACK, measured.
 This measures it, in one container, the kernel's own high-water marks read
 after each step:
 
@@ -34,8 +36,9 @@ It prints every figure, the allowance beside the rise, and fails unless
 every build answered its result intact, one largest result raised the
 `service/builds` leaf's peak over idle by no more than its allowance, each
 build's group stayed within its bound while coming close to it, and the
-kernel killed nothing for rest's bound. The concurrency is read from the
-running service, and the bound is the one the keeper sets on every build,
+kernel killed nothing for rest's bound. The concurrency is the setting
+given here, or its default in tests/fixtures/locus_settings.json, which
+the role reads, and the bound is the one the keeper sets on every build,
 so the shipped defaults are what is judged;
 settings named after the image are judged in their place, the service's
 given to it as .env.locus gives them and the role's processors
@@ -55,7 +58,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from stack import (  # noqa: E402
-    RELEASE, RELEASE_USER, ROLE, WIRE, Stack, brief, expect, output_bytes, release_eval, tincture,
+    RELEASE, ROLE, ROOT, WIRE, Stack, brief, expect, output_bytes, tincture,
 )
 # stack puts tests/, which holds the shared plumbing, on the path.
 import imagesuite  # noqa: E402
@@ -65,9 +68,18 @@ MIB = 1 << 20
 LARGEST = WIRE["bounds"]["max_output_bytes"] - 4096
 # How close to its bound a holding build must have come for the pair to count.
 CLOSE = 0.85
-# The builds role's own memory and the release's shared figures
+# The builds role's own memory and the figures every role shares
 # (Prima.LocusRoles).
 MEMORY, SHARED = ROLE["memory"], RELEASE["memory"]
+# The role sets no GOGC and no memory limit, so under Go's default its heap
+# may grow to twice what is live before a collection.
+GO_HEAP_GROWTH = 2
+# Measured, not derived: what the readings of one largest result's rise
+# over idle passed GO_HEAP_GROWTH times what the role holds, a count's
+# worth and the queues. Set from READINGS, kept in READINGS_PLACE.
+BUILDS_SLACK = None  # B4: set from the readings before the report
+with open(os.path.join(ROOT, "tests", "fixtures", "locus_settings.json"), encoding="utf-8") as _settings:
+    BUILDS_SETTINGS = json.load(_settings)["builds"]["variables"]
 # The settings docker-compose.yml interpolates, which the service never sees.
 COMPOSE_SETTINGS = {"LOCUS_BUILDS_CPU_LIMIT"}
 
@@ -95,14 +107,29 @@ done
 def allowance():
     """What one largest result may raise the service's group by over idle.
 
-    The factor of resident bytes to a byte held times what the service
-    counts and the one keeper read its build's spawn holds, at most its
-    copies at once; beside them the kernel's queue of the build's relay and
-    the send queue of the connection the result is answered on. A service
-    that held the result whole took several times the result itself.
+    What the role holds at once is what its count lets it hold, its bound,
+    and the one keeper frame it reads at a time. Its heap may grow to
+    GO_HEAP_GROWTH times that before a collection, and once the lines are
+    taken a count's worth of freed heap stays resident until Go's scavenger
+    returns it. Beside them the kernel's queue of the build's relay and the
+    send queue of the connection the result is answered on, and
+    BUILDS_SLACK, measured, above that.
+
+    The red side rests on the count and on Go's default collector: a role
+    that held one largest result whole holds 64 MiB live, past the line
+    whatever its heap does; a memory limit or a lower GOGC set in the role
+    needs this case measured again.
     """
-    held = MEMORY["answering"] + SHARED["keeper_read_bytes"] * SHARED["keeper_read_copies"]
-    return int(SHARED["byte_cost"] * held) + SHARED["relay_queue_bytes"] + SHARED["socket_queue_bytes"]
+    held = MEMORY["answering"] + SHARED["keeper_read_bytes"]
+    return (GO_HEAP_GROWTH * held + MEMORY["answering"] + SHARED["relay_queue_bytes"]
+            + SHARED["socket_queue_bytes"] + BUILDS_SLACK)
+
+
+def max_concurrent(settings):
+    """How many builds the role runs at once: the setting given, else its default, read as the role reads it."""
+    row = next(v for v in BUILDS_SETTINGS if v["name"] == "LOCUS_BUILDS_MAX_CONCURRENT")
+    value = settings.get(row["name"], "").strip()
+    return int(value) if value else row["default"]
 
 
 def largest(hold_mib):
@@ -155,13 +182,6 @@ def events(stack, path):
     return imagesuite.read_counters(stack.exec(f"cat {path}"), ("oom", "oom_kill"), f"the cgroup events of {path}")
 
 
-def setting(stack, accessor):
-    out = imagesuite.read_output(
-        stack.exec(release_eval(f'IO.puts("<<<#{{Locus.Config.{accessor}()}}>>>")'), user=RELEASE_USER),
-        f"the release's Locus.Config.{accessor}()")
-    return int(out.split("<<<", 1)[1].split(">>>", 1)[0])
-
-
 def builds(stack, sources):
     """Runs the builds together and answers each one's (status, terminal line)."""
     results = [None] * len(sources)
@@ -197,8 +217,8 @@ def main(image, settings):
         limit = read(stack, f"{BOUND}/memory.max")
         expect(limit.isdigit(), "rest, over the builds, has a memory bound", limit)
         limit = int(limit)
-        bound, concurrent = imagesuite.BUILD_CAP_BYTES, setting(stack, "max_concurrent")
-        release = [p["pid"] for p in stack.processes() if "beam.smp" in p["cmd"]]
+        bound, concurrent = imagesuite.BUILD_CAP_BYTES, max_concurrent(settings)
+        role = [p["pid"] for p in stack.role_processes()]
         print(f"rest's bound is {mib(limit)}; the service runs {concurrent} builds at once, each bounded at {mib(bound)}")
         expect(limit >= concurrent * bound, "rest holds the concurrent builds' bounds on this machine",
                {"limit": limit, "bounds": concurrent * bound})
@@ -215,9 +235,10 @@ def main(image, settings):
         single = int(read(stack, f"{SERVICE}/memory.peak"))
         allowed = allowance()
         print(f"one largest result: the service leaf's peak {mib(single)}, {mib(single - idle)} over idle "
-              f"({single - idle} bytes) of the {allowed} allowed: {SHARED['byte_cost']} x ({MEMORY['answering']} "
-              f"answering + {SHARED['keeper_read_copies']} x {SHARED['keeper_read_bytes']} keeper read) + "
-              f"{SHARED['relay_queue_bytes']} relay queue + {SHARED['socket_queue_bytes']} send queue")
+              f"({single - idle} bytes) of the {allowed} allowed: {GO_HEAP_GROWTH} x ({MEMORY['answering']} "
+              f"answering + {SHARED['keeper_read_bytes']} keeper frame) + {MEMORY['answering']} freed + "
+              f"{SHARED['relay_queue_bytes']} relay queue + {SHARED['socket_queue_bytes']} send queue + "
+              f"{BUILDS_SLACK} slack")
         expect(single - idle <= allowed,
                f"one largest result raises the service's memory by no more than {mib(allowed)}, "
                "since the service never holds it whole", {"idle": idle, "peak": single, "allowance": allowed})
@@ -247,9 +268,9 @@ def main(image, settings):
                f"each holding build's group came within {1 - CLOSE:.0%} of its bound and never passed it", sampler.groups)
         expect(imagesuite.no_kills(container_events) and imagesuite.no_kills(keeper_events),
                "the kernel killed nothing for rest's bound or in the service", [container_events, keeper_events])
-        expect(release and [p["pid"] for p in stack.processes() if "beam.smp" in p["cmd"]] == release
+        expect(role and [p["pid"] for p in stack.role_processes()] == role
                and not json.loads(subprocess.run(["docker", "inspect", stack.container], capture_output=True, text=True).stdout)[0]["State"]["OOMKilled"],
-               "the release and the container were not touched")
+               "the builds role's process and the container were not touched")
         expect(stack.pool_processes() == [] and stack.homes() == [], "no process of a build uid and no home is left",
                [stack.pool_processes(), stack.homes()])
     finally:

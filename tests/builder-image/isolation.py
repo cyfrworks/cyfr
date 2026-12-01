@@ -3,14 +3,15 @@
 # Copyright 2026 CYFR Works Inc.
 """The builder image isolates its builds, run as docker-compose.yml's locus-builds service.
 
-- cyfr-locus holds exactly SETUID, SETGID and KILL; the release runs as
-  locus with no capability and no Erlang distribution listener; the
-  release refuses to serve builds when started without cyfr-locus, and to
-  start at all with a control-plane variable in its environment.
+- cyfr-locus holds exactly SETUID, SETGID and KILL; the builds role's
+  process, cyfr-locus's own `role builds`, runs as its user with no
+  capability; started without cyfr-locus it refuses to serve builds, and
+  it refuses to start at all with a control-plane variable in its
+  environment.
 - A build runs under a pooled uid, alone in its group, in a 0700 home,
-  with none of the release's environment, TMPDIR its space's own /tmp; it
+  with none of the role's environment, TMPDIR its space's own /tmp; it
   runs in a space of its own processes and files, so it finds no process
-  of the release's (whose environ holds LOCUS_BUILDS_KEY) to read or
+  of the role's (whose environ holds LOCUS_BUILDS_KEY) to read or
   signal.
 - A build sees its own home alone under the home root, and finds no
   concurrent build's process, nor so its tree.
@@ -21,7 +22,7 @@
   its space's own /tmp, /var/tmp, /dev/shm and /run, System V shared
   memory, semaphores and message queues, a POSIX message queue) is gone
   before the next build runs under the same uid; the home root is
-  read-only to it and the release's run directory is not in its space.
+  read-only to it and the role's run directory is not in its space.
 - Started without the `writable-cgroups=true` security option, as a
   deployment that lacks it would be, cyfr-locus refuses its boot, since no
   role's group can be made, and runs nothing: no build is ever run without
@@ -87,8 +88,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from stack import (  # noqa: E402
     BUILDS_SUBNET, CONNECT_PROBE, ENDPOINT_ADDRESS, GUARD, HOME_ROOT, HOST_API_ADDRESS, HOST_API_PORT, NETWORK, POOL_FIRST,
     POOL_LAST, PORT, PROJECT_PREFIX, REAGENT, REFUSED, RELEASE,
-    RELEASE_BIN, RELEASE_UID, RELEASE_USER, ROLE, RUN_DIR, SERVICE, Stack, brief, build_canary, expect, output_file, run,
-    release_eval, tincture,
+    ROLE, ROLE_UID, ROLE_USER, RUN_DIR, SERVICE, Stack, brief, build_canary, expect, output_file, run, tincture,
 )
 
 # On the path once stack.py is loaded.
@@ -114,11 +114,11 @@ mkdir -p dist
 } > dist/who.txt
 env > dist/env.txt
 for d in /proc/[0-9]*; do
-  if tr '\0' ' ' < "$d/cmdline" 2>/dev/null | grep -q 'beam.smp'; then
+  if tr '\0' ' ' < "$d/cmdline" 2>/dev/null | grep -q -E 'cyfr-locus rol[e] |beam[.]smp'; then
     pid="${d#/proc/}"
-    echo "pid=$pid" >> dist/release.txt
-    cat "$d/environ" >> dist/release.txt 2>&1 || true
-    kill -0 "$pid" >> dist/release.txt 2>&1 || true
+    echo "pid=$pid" >> dist/role.txt
+    cat "$d/environ" >> dist/role.txt 2>&1 || true
+    kill -0 "$pid" >> dist/role.txt 2>&1 || true
   fi
 done
 ls "$(dirname "$HOME")" > dist/home-root.txt 2>&1 || true
@@ -239,35 +239,34 @@ def listening_addresses(stack, pid="self"):
 def test_process_model(stack, image):
     procs = stack.processes()
     keeper = [p for p in procs if p["cmd"].startswith("cyfr-locus serve")]
-    release = [p for p in procs if "beam.smp" in p["cmd"]]
+    role = stack.role_processes()
     expect(len(keeper) == 1 and keeper[0]["uids"] == [0, 0, 0, 0] and keeper[0]["cap_eff"] == KEEPER_CAPS,
            "cyfr-locus runs as root holding exactly SETUID, SETGID and KILL", procs)
-    expect(len(release) == 1 and release[0]["uids"] == [RELEASE_UID] * 4 and release[0]["cap_eff"] == "0000000000000000",
-           f"the release runs as {RELEASE_USER} with no capability", procs)
-    expect(not any("epmd" in p["cmd"] for p in procs) and "-sname" not in release[0]["cmd"] and " -name " not in release[0]["cmd"],
-           "the release starts no Erlang distribution", release)
+    expect(len(role) == 1 and role[0]["uids"] == [ROLE_UID] * 4 and role[0]["cap_eff"] == "0000000000000000",
+           f"the builds role's process, cyfr-locus's own `role builds`, runs as {ROLE_USER} with no capability", procs)
     # Docker's embedded DNS resolver listens on 127.0.0.11 (0B00007F) in the
     # container's namespace, and the guard answers names on that address in
     # the role's space: the role listens in its space alone.
     listening = listening_addresses(stack)
     expect(all(address.startswith("0B00007F:") for address in listening),
            "nothing but Docker's resolver listens in the container's own namespace", listening)
-    listening = listening_addresses(stack, release[0]["pid"])
+    listening = listening_addresses(stack, role[0]["pid"])
     ports = sorted({int(address.rsplit(":", 1)[1], 16) for address in listening if not address.startswith("0B00007F:")})
     expect(ports == [PORT], f"besides the guard's resolver, the builds role's only listening TCP port is {PORT}, in its space",
            listening)
 
     def start_alone(name, *env):
         return run("docker", "run", "--rm", "--name", f"{PROJECT_PREFIX}locus-builds-isolation-{name}-{os.getpid()}",
-                   "-e", f"LOCUS_BUILDS_KEY={stack.key}", *env, "--entrypoint", RELEASE_BIN, image, "start", check=False, timeout=120)
+                   "-e", f"LOCUS_BUILDS_KEY={stack.key}", *env, "--entrypoint", "cyfr-locus", image, "role", "builds",
+                   check=False, timeout=120)
 
     refused = start_alone("alone")
-    expect(refused.returncode != 0 and "only through cyfr-locus" in refused.stdout + refused.stderr,
-           "the release refuses to serve builds when started without cyfr-locus", refused.stdout + refused.stderr)
+    expect(refused.returncode == 78 and "a Locus role runs only under cyfr-locus" in refused.stdout + refused.stderr,
+           "the builds role refuses to serve builds when started without cyfr-locus", refused.stdout + refused.stderr)
     refused = start_alone("keyring", "-e", "CYFR_CRYPTO_KEYRING=not-a-builders")
     expect(refused.returncode != 0 and "must not see CYFR_CRYPTO_KEYRING" in refused.stdout + refused.stderr
            and "not-a-builders" not in refused.stdout + refused.stderr,
-           "the release refuses to start with a control-plane variable in its environment", refused.stdout + refused.stderr)
+           "the builds role refuses to start with a control-plane variable in its environment", refused.stdout + refused.stderr)
 
 
 def test_build_identity(stack):
@@ -284,10 +283,10 @@ def test_build_identity(stack):
 
     env = output_file(answer, "env.txt")
     expect(stack.key not in env and not re.search(r"^(CYFR_|LOCUS_|RELEASE_|ERL_|ELIXIR_)", env, re.M),
-           "none of the release's environment reaches a build", env)
+           "none of the role's environment reaches a build", env)
 
-    release = output_file(answer, "release.txt") or ""
-    expect(release == "", "a build finds no process of the release's to read or signal", release)
+    role = output_file(answer, "role.txt") or ""
+    expect(role == "", "a build finds no process of the role's to read or signal", role)
     expect((output_file(answer, "home-root.txt") or "").split() == [os.path.basename(who["home"])],
            "a build sees its own home alone under the home root", output_file(answer, "home-root.txt"))
 
@@ -313,10 +312,8 @@ def test_concurrent_trees(stack):
 
 
 def test_no_survivors(stack):
-    manifest_result = stack.exec(
-        release_eval('IO.puts("<<<" <> Prima.CargoToml.template() <> ">>>")'), user=RELEASE_USER)
-    manifest = manifest_result.stdout.split("<<<", 1)[1].split(">>>", 1)[0]
-    status, answer = stack.build({**REAGENT, "build.rs": DAEMON_BUILD_RS, "Cargo.toml": manifest}, "rust", "reagent")
+    # No Cargo.toml: the builder writes the template a reagent's build compiles with.
+    status, answer = stack.build({**REAGENT, "build.rs": DAEMON_BUILD_RS}, "rust", "reagent")
     expect(status == 200, "a Rust build whose build.rs starts a daemon succeeds", brief(answer))
     survivors = stack.pool_processes()
     expect(survivors == [], "no process of the build's uid survives the build, its daemon included", survivors)

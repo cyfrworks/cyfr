@@ -133,7 +133,7 @@ defmodule Cyfr.StackShapeTest do
   # The roles the image runs as cyfr-locus's own `role NAME`
   # (`--self-role`); each other role runs the release. Which command a role
   # runs is the deployment's: Prima.LocusRoles holds none.
-  @self_roles [:runtime]
+  @self_roles [:runtime, :builds]
 
   defp read!(rel), do: File.read!(Path.join(@root, rel))
 

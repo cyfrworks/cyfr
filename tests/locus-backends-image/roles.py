@@ -94,7 +94,9 @@ def load(name, path):
 
 builder = load("builder_stack", os.path.join(ROOT, "tests", "builder-image", "stack.py"))
 plane_module = load("runtime_control_plane", os.path.join(ROOT, "tests", "locus-runtime-image", "control_plane.py"))
-runtime_stack = load("runtime_stack", os.path.join(ROOT, "tests", "locus-runtime-image", "stack.py"))
+# The roles whose process is cyfr-locus's own `role NAME`, the image's --self-role list (Dockerfile.locus's
+# entrypoint, which apps/cyfr/test/cyfr/stack_shape_test.exs holds); the backends' runs the release.
+SELF_ROLES = ("runtime", "builds")
 
 OWNER = owner_of("roles")
 SERVICE_ID = "wrk_roles"
@@ -163,11 +165,12 @@ class RolesStack(Stack):
         return "http://" + self.compose("port", GUARD, str(ROLES[role]["port"])).stdout.strip().splitlines()[0]
 
     def role_pids(self):
-        """The role processes, by role, each under the role's uid: the runtime's cyfr-locus's own `role runtime`
-        (`runtime_role`), and each other role's the release."""
+        """The role processes, by role, each under the role's uid: a self role's cyfr-locus's own `role NAME`
+        (`imagesuite.self_role`), and the backends' the release."""
         uids = {role["uid"]: name for name, role in ROLES.items()}
         return {uids[p["uids"][0]]: p["pid"] for p in self.processes() if p["uids"][0] in uids
-                and (runtime_stack.runtime_role(p["cmd"]) if uids[p["uids"][0]] == "runtime" else "beam.smp" in p["cmd"])}
+                and (imagesuite.self_role(p["cmd"], uids[p["uids"][0]]) if uids[p["uids"][0]] in SELF_ROLES
+                     else "beam.smp" in p["cmd"])}
 
     def healthy(self, timeout_s=180):
         def health():
@@ -203,9 +206,8 @@ def test_apart(stack, pids):
         role = ROLES[name]
         user = imagesuite.read_output(stack.exec(f"stat -c %u /proc/{pid}"), f"{name}'s uid").strip()
         expect(user == str(role["uid"]), f"the {name} role runs as {role['user']}", user)
-        # A role's process holds its own key alone, so it listens on its own port alone: the release serves
-        # every role whose key it holds, and the Go role refuses at its boot a key that is not its own. Its
-        # namespace's table is read from outside.
+        # A role's process holds its own key alone, so it listens on its own port alone: each Go role and the
+        # release refuse at their boot a key that is not their own. Its namespace's table is read from outside.
         listening = imagesuite.read_output(
             stack.exec(f"awk '$4 == \"0A\" {{print $2}}' /proc/{pid}/net/tcp /proc/{pid}/net/tcp6"), f"{name}'s sockets")
         ports = sorted({int(address.rsplit(":", 1)[1], 16) for address in listening.split()

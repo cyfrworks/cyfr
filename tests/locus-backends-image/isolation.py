@@ -6,8 +6,11 @@
 Driven only by requests signed as CYFR signs them (harness.py):
 
 - cyfr-locus holds exactly SETUID, SETGID and KILL and no inet socket; the
-  release runs as locus with no capability; the root is read-only, and an
-  unsigned control or session message is refused.
+  release runs as locus with no capability and no Erlang distribution
+  listener; the release refuses to serve backends when started without
+  cyfr-locus, and to start at all with a control-plane variable in its
+  environment; the root is read-only, and an unsigned control or session
+  message is refused.
 - Each program's process runs under its own pooled uid, alone in its
   group, in a 0700 home, with an environment of its sealed block and the
   keeper's own variables alone, under the keeper's resource limits; one
@@ -526,6 +529,23 @@ def main():
                "cyfr-locus holds exactly SETUID, SETGID and KILL, with no_new_privs", keeper)
         expect(release["cap_eff"] == NO_CAPS and release["cap_prm"] == NO_CAPS and release["no_new_privs"],
                f"the release runs as {RELEASE_USER} with no capability", release)
+        expect(not any("epmd" in p["cmd"] for p in stack.processes()) and "-sname" not in release["cmd"]
+               and " -name " not in release["cmd"],
+               "the release starts no Erlang distribution", release)
+
+        def start_alone(name, *env):
+            return run("docker", "run", "--rm", "--name", f"{PROJECT_PREFIX}{stack.project}-alone-{name}-{os.getpid()}",
+                       "-e", f"LOCUS_BACKENDS_KEY={stack.key.hex()}", *env, "--entrypoint", RELEASE_BIN, image, "start",
+                       check=False, timeout=120)
+
+        refused = start_alone("alone")
+        expect(refused.returncode != 0 and "only through cyfr-locus" in refused.stdout + refused.stderr,
+               "the release refuses to serve backends when started without cyfr-locus", refused.stdout + refused.stderr)
+        refused = start_alone("keyring", "-e", "CYFR_CRYPTO_KEYRING=not-a-backends")
+        expect(refused.returncode != 0 and "must not see CYFR_CRYPTO_KEYRING" in refused.stdout + refused.stderr
+               and "not-a-backends" not in refused.stdout + refused.stderr,
+               "the release refuses to start with a control-plane variable in its environment",
+               refused.stdout + refused.stderr)
 
         fds = imagesuite.read_output(inspect_pid(stack, image, f"ls -l /proc/{keeper['pid']}/fd"),
                                      "cyfr-locus's descriptors")
