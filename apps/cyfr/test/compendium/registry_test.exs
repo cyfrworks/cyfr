@@ -590,11 +590,24 @@ defmodule Compendium.RegistryTest do
       assert {:ok, entry} = publish_app(ctx, "app-ok", %{"database" => @provided})
       refute Map.has_key?(entry, :warnings)
 
-      assert {:error, {:provides, {:undeclared, "r:local.db", "absent"}}} =
-               publish_app(ctx, "app-absent", %{"absent" => @provided})
+      assert {:error, absent} = publish_app(ctx, "app-absent", %{"absent" => @provided})
 
-      assert {:error, {:provides, {:no_attach, "r:local.db", "signing"}}} =
-               publish_app(ctx, "app-signing", %{"signing" => @provided})
+      assert absent ==
+               {:invalid_manifest, [{:invalid_provides, {:undeclared, "r:local.db", "absent"}}]}
+
+      assert Sanctum.Refusals.render(absent) ==
+               "The manifest is refused: provides gives r:local.db the need absent, which " <>
+                 "r:local.db does not declare; remove it, or name a need r:local.db declares."
+
+      assert {:error, signing} = publish_app(ctx, "app-signing", %{"signing" => @provided})
+
+      assert signing ==
+               {:invalid_manifest, [{:invalid_provides, {:no_attach, "r:local.db", "signing"}}]}
+
+      assert Sanctum.Refusals.render(signing) ==
+               "The manifest is refused: provides gives r:local.db the need signing, which " <>
+                 "r:local.db only discloses and never attaches, so providing it does nothing; " <>
+                 "remove it."
 
       assert {:error, :not_found} = Registry.get(ctx, "app-absent", "1.0.0", nil, "r")
     end
@@ -1322,7 +1335,7 @@ defmodule Compendium.RegistryTest do
           {"index.html", "<html></html>"}
         ])
 
-      assert {:error, {:dependency_extraction_failed, _}} =
+      assert {:error, {:invalid_manifest, [{:invalid_dependencies, _}]}} =
                Registry.publish_tincture_archive(ctx, archive, %{
                  name: "dep-broken",
                  version: "1.0.0",
@@ -1603,7 +1616,7 @@ defmodule Compendium.RegistryTest do
     test "publish_bytes refuses a manifest with a type key: the key is not the manifest's", %{
       ctx: ctx
     } do
-      assert {:error, {:unknown_manifest_keys, message}} =
+      assert {:error, {:invalid_manifest, [{:unknown_manifest_keys, message}]}} =
                publish(ctx, %{
                  name: "typed",
                  version: "1.0.0",

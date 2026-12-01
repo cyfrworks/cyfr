@@ -55,6 +55,7 @@ defmodule Prima.Manifest.Caps do
   be shown in a preview as one thing and served as another.
   """
 
+  @caps_keys ~w(egress storage tools limits)
   @egress_keys ~w(domains methods schemes private_ips)
   @agent_only_tools ~w(feed.bind feed.remove layout.edit schedule.create schedule.update)
   @storage_keys ~w(paths actions)
@@ -84,18 +85,86 @@ defmodule Prima.Manifest.Caps do
   def agent_only_tools, do: @agent_only_tools
 
   @doc """
-  A `validate/2` refusal in a person's words: the storage path or the key
-  it refused, named with the block it sits in, and otherwise that the caps
-  are not valid. Never its term.
+  A `validate/2` refusal in a person's words: the key it refused, what
+  is wrong with it and what shape it takes. Never its term.
   """
   @spec words(error()) :: String.t()
-  def words({:invalid_caps, {:invalid_storage_path, path}}) when is_binary(path),
-    do: "caps.storage.paths names #{path}, which is no guest scope"
+  def words({:invalid_caps, {:not_a_map, _value}}),
+    do: "caps must be an object of #{Enum.join(@caps_keys, ", ")}"
+
+  def words({:invalid_caps, {:egress_not_a_map, _value}}),
+    do: "caps.egress must be an object of #{lists(@egress_keys)}"
+
+  def words({:invalid_caps, {:storage_not_a_map, _value}}),
+    do: "caps.storage must be an object of #{lists(@storage_keys)}"
+
+  def words({:invalid_caps, {:limits_not_a_map, _value}}),
+    do: "caps.limits must be an object of limits, such as timeout and max_memory_bytes"
+
+  def words({:invalid_caps, {:tools_not_a_list, _value}}),
+    do: "caps.tools must be a list of tool names, such as entry.list or entry.*"
+
+  def words({:invalid_caps, {:invalid_string_list, path, _value}}) when is_list(path),
+    do:
+      "#{Enum.map_join(path, ".", &Prima.Manifest.key/1)} must be a list of text, none of it empty"
+
+  def words({:invalid_caps, {:invalid_storage_path, path}}),
+    do:
+      "caps.storage.paths names #{Prima.Manifest.show(path)}, which is no guest scope; " <>
+        "name a path under a scope a reagent may reach, such as data/, or *"
+
+  def words({:invalid_caps, {:non_canonical_storage_path, path}}),
+    do: "caps.storage.paths names #{Prima.Manifest.show(path)}#{canonical(path)}"
+
+  def words({:invalid_caps, {:invalid_tool_pattern, tool}}),
+    do:
+      "caps.tools names #{Prima.Manifest.show(tool)}, which is no tool name or pattern; " <>
+        "name a tool as entry.list, a family as entry.*, or every tool as *"
+
+  def words({:invalid_caps, {:agent_only_tool, tool}}) when is_binary(tool),
+    do: "caps.tools names #{tool}, which only an agent's manifest may ask for; remove it"
+
+  def words({:invalid_caps, {:invalid_limit, "rate_limit", _value}}),
+    do:
+      "caps.limits.rate_limit must be an object of exactly requests, a whole number above " <>
+        "0, and window, a duration such as 30s or 1m"
+
+  def words({:invalid_caps, {:invalid_limit, key, _value}}) when key in @limit_duration_keys,
+    do: "caps.limits.#{key} must be a duration such as 500ms, 30s, 5m or 1h"
+
+  def words({:invalid_caps, {:invalid_limit, key, _value}}) when is_binary(key),
+    do: "caps.limits.#{key} must be a whole number above 0"
+
+  def words({:invalid_caps, {:need_host_outside_egress, name, host}})
+      when is_binary(name) and is_binary(host),
+      do:
+        "needs.#{Prima.Manifest.key(name)} sends its credential to #{Prima.Manifest.show(host)}, " <>
+          "which caps.egress.domains does not " <>
+          "reach; add the host there, or a wildcard that covers it"
 
   def words({:invalid_caps, {:unknown_keys, block, [_ | _] = keys}}) when is_atom(block),
-    do: "#{block_name(block)} has no key #{Enum.join(keys, ", ")}"
+    do:
+      "#{block_name(block)} has no key #{Enum.map_join(keys, ", ", &Prima.Manifest.key/1)}" <>
+        known(block)
 
   def words({:invalid_caps, _detail}), do: "its caps are not valid"
+
+  defp lists(keys), do: "#{Enum.join(keys, ", ")}, each a list of text"
+
+  defp canonical(path) do
+    case Prima.EntryPath.door_path(path) do
+      canonical when is_binary(canonical) and canonical != path ->
+        ", which the storage reaches as #{Prima.Manifest.show(canonical)}; write it so"
+
+      _other ->
+        ", which is no storage path; name a folder as data/notes/"
+    end
+  end
+
+  defp known(:caps), do: "; its keys are #{Enum.join(@caps_keys, ", ")}"
+  defp known(:egress), do: "; its keys are #{Enum.join(@egress_keys, ", ")}"
+  defp known(:storage), do: "; its keys are #{Enum.join(@storage_keys, ", ")}"
+  defp known(_block), do: ""
 
   defp block_name(:caps), do: "caps"
   defp block_name(block), do: "caps.#{block}"
@@ -112,7 +181,7 @@ defmodule Prima.Manifest.Caps do
 
   def validate(%{"caps" => caps} = manifest, storage_path_ok?)
       when is_map(caps) and is_function(storage_path_ok?, 1) do
-    with :ok <- only_keys(caps, ~w(egress storage tools limits), :caps),
+    with :ok <- only_keys(caps, @caps_keys, :caps),
          :ok <- validate_egress(caps["egress"]),
          :ok <- validate_storage(caps["storage"], storage_path_ok?),
          :ok <- validate_tools(caps["tools"]),

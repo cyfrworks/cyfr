@@ -100,11 +100,11 @@ defmodule Prima.Manifest.ResultsTest do
         {%{key => %{"type" => "json"}},
          "results keys are functions' canonical names, as api#quote"},
         {%{"q" => %{"type" => "json", key => 1}},
-         ~s{results.q: the shape is refused at "" (unknown_key)}},
+         "results.q: the shape at its root is refused for a key its object does not take"},
         {%{"q" => %{"type" => "list", "of" => %{"type" => "json", key => 1}}},
-         ~s{results.q: the shape is refused at "/of" (unknown_key)}},
+         "results.q: the shape at /of is refused for a key its object does not take"},
         {%{"q" => %{"type" => "object", "fields" => %{key => %{"type" => "json"}}}},
-         ~s{results.q: the shape is refused at "/fields" (name)}}
+         "results.q: the shape at /fields is refused for a name outside its grammar"}
       ]
 
       for {block, expected} <- cases do

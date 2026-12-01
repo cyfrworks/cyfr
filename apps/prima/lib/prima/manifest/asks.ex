@@ -60,7 +60,9 @@ defmodule Prima.Manifest.Asks do
         refuse(list |> Enum.reject(&entry?/1) |> hd() |> entry_sentence())
 
       names != Enum.uniq(names) ->
-        refuse("asks names #{inspect(hd(names -- Enum.uniq(names)))} more than once")
+        refuse(
+          "asks names #{hd(names -- Enum.uniq(names))} more than once; name each action once"
+        )
 
       true ->
         :ok

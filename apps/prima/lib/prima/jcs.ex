@@ -75,6 +75,44 @@ defmodule Prima.JCS do
   end
 
   @doc """
+  A refusal in a person's words: where the value sits, by its keys and,
+  in a list, by its place, what it is and what to give instead. Never
+  its term.
+
+      iex> Prima.JCS.words({:invalid_value, ["dependencies", "dynamic", 0], :nil_not_permitted})
+      "dependencies.dynamic item 1 is null: remove it from the list; a digest covers text, whole numbers, true, false, lists and objects alone"
+  """
+  @spec words(error()) :: String.t()
+  def words({:invalid_value, path, reason}) when is_list(path) do
+    "#{where(path)} #{value_words(reason, List.last(path))}; a digest covers text, whole " <>
+      "numbers, true, false, lists and objects alone"
+  end
+
+  defp where([]), do: "the value"
+
+  defp where(path) do
+    Enum.reduce(path, "", fn
+      index, "" when is_integer(index) -> "item #{index + 1}"
+      index, at when is_integer(index) -> "#{at} item #{index + 1}"
+      key, "" -> Prima.Manifest.key(key)
+      key, at -> "#{at}.#{Prima.Manifest.key(key)}"
+    end)
+  end
+
+  defp value_words(:float_not_permitted, _at),
+    do: "is a number with a fraction: give a whole number, or the value as text"
+
+  defp value_words(:nil_not_permitted, index) when is_integer(index),
+    do: "is null: remove it from the list"
+
+  defp value_words(:nil_not_permitted, _key), do: "is null: remove the key"
+
+  defp value_words(:integer_out_of_range, _at),
+    do: "is a number beyond #{@max_safe_integer}: give it as text"
+
+  defp value_words(_reason, _at), do: "is a value of another kind"
+
+  @doc """
   Canonicalize and hash: `"sha256:" <> lowercase hex`, matching the digest
   convention used for entry artifacts.
   """

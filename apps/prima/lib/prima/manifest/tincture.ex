@@ -966,8 +966,14 @@ defmodule Prima.Manifest.Tincture do
     end
   end
 
+  # A key no block knows, as a refusal names a key (`Prima.Manifest.key/1`).
   defp extra_keys(map, known),
-    do: map |> Map.keys() |> Enum.reject(&(&1 in known)) |> Enum.map(&to_string/1) |> Enum.sort()
+    do:
+      map
+      |> Map.keys()
+      |> Enum.reject(&(&1 in known))
+      |> Enum.sort()
+      |> Enum.map(&Prima.Manifest.key/1)
 
   defp identifier?(value), do: is_binary(value) and Regex.match?(@identifier, value)
   defp name?(value), do: identifier?(value)
@@ -975,13 +981,7 @@ defmodule Prima.Manifest.Tincture do
 
   # A refusal names what it was handed by its shape, never by an arbitrary
   # term's inspection, so a sentence stays a sentence.
-  defp show(value) when is_binary(value) and byte_size(value) <= 64, do: ~s("#{value}")
-  defp show(value) when is_binary(value), do: "a string of #{String.length(value)} characters"
-  defp show(nil), do: "nothing"
-  defp show(value) when is_number(value) or is_boolean(value), do: to_string(value)
-  defp show(value) when is_list(value), do: "a list"
-  defp show(value) when is_map(value), do: "an object"
-  defp show(_value), do: "a value of another kind"
+  defp show(value), do: Prima.Manifest.show(value)
 
   defp refuse(sentence), do: {:error, {:invalid_tincture, sentence}}
 end

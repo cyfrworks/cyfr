@@ -101,6 +101,7 @@ defmodule Prima.Refusal do
   # than spelled: this table, `is_consent_signal/2` and every surface that
   # keeps a signal typed through it recognise the same signals.
   require Prima.ConsentSignal
+  require Prima.Manifest
 
   @signal_tags Prima.ConsentSignal.tags()
 
@@ -466,6 +467,23 @@ defmodule Prima.Refusal do
   def message(reason), do: classify(reason).message
 
   @doc """
+  What a log line says of `reason`: the sentence this table gives it,
+  which names a refused manifest's input only as `Prima.Manifest.show/1`
+  and `Prima.Manifest.key/1` do, or for a reason the table does not know
+  its shape (`Prima.LoggerContext.shape/1`), never its value. A log line
+  about a refusal carries this, never the raw term.
+  """
+  @spec log_text(term()) :: String.t()
+  def log_text(%__MODULE__{message: message}), do: message
+
+  def log_text(reason) do
+    case row(reason) do
+      {_class, message} -> message
+      nil -> Prima.LoggerContext.shape(reason)
+    end
+  end
+
+  @doc """
   What the person does on the Aqua page about the crew's grant in
   `state` (`:agent_changed`, `:ungranted` or `:grant_revoked`), in the
   words its refusals end with where nothing else is offered.
@@ -512,15 +530,30 @@ defmodule Prima.Refusal do
   defp row({:invalid_argument, message}) when is_binary(message),
     do: {:invalid_argument, message}
 
-  # A manifest whose caps block its grammar refuses, as a pull or a
-  # publish meets it, in the grammar's own words.
-  defp row({:invalid_caps, _detail} = failure),
-    do: {:invalid_argument, "The manifest is refused: #{Prima.Manifest.Caps.words(failure)}."}
+  # A manifest refused as a register, a publish, a pull or a compile
+  # meets it: a block its grammar refuses, in `Prima.Manifest.words/1`'s
+  # one wording; text that reads as no manifest, in the sentence that
+  # says so; a value the release digest cannot cover, in
+  # `Prima.JCS.words/1`'s.
+  defp row({:invalid_manifest, [{tag, detail} = failure | _]})
+       when Prima.Manifest.is_failure(tag, detail),
+       do: {:invalid_argument, "The manifest is refused: #{Prima.Manifest.words(failure)}."}
 
-  # A manifest whose needs block its grammar refuses, as a pull or a
-  # publish meets it, in the grammar's own words.
-  defp row({:invalid_needs, _detail} = failure),
-    do: {:invalid_argument, "The manifest is refused: #{Prima.Manifest.Needs.words(failure)}."}
+  defp row({:invalid_manifest, sentence}) when is_binary(sentence),
+    do: {:invalid_argument, "The manifest is refused: #{sentence}."}
+
+  defp row({:invalid_manifest, {:invalid_value, path, _reason} = refused}) when is_list(path),
+    do: {:invalid_argument, "The manifest is refused: #{Prima.JCS.words(refused)}."}
+
+  # A manifest whose name, version, publisher or kind is not the one its
+  # entry's place names, in the registry's sentence.
+  defp row({:manifest_identity_mismatch, sentence}) when is_binary(sentence),
+    do: {:invalid_argument, "The manifest is refused: #{sentence}."}
+
+  # An entry's version registered with no manifest file, in the
+  # registry's sentence of where it goes.
+  defp row({:missing_manifest, sentence}) when is_binary(sentence),
+    do: {:not_found, "The manifest is missing: #{sentence}."}
 
   # An OAuth grant or refresh for a provider this athanor holds no OAuth
   # client for (`Sanctum.ProviderCredentials`): the client is set on the
