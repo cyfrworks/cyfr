@@ -211,19 +211,21 @@ defmodule Cyfr.ApplicationTest do
       refute CyfrWeb.Endpoint in ids
     end
 
-    # The persistence layer's own tree: the pool, the write-behind that
-    # drains through it, and the shared cache table's owner. Shutdown is
-    # reverse start order, so "after the repo" is what makes the
-    # bookkeeping sink stop BEFORE it: the rows `terminate/2` drains are
-    # written through a pool that is still open. Started the other way
-    # round, every row buffered at shutdown would be lost silently.
-    test "the repo, its write-behind and the cache owner live under the arca tree" do
-      started = Arca.Supervisor |> started_ids()
+    # The persistence layer's trees: the shared cache table's owner is the
+    # `arca` application's; the pool and the write-behind that drains
+    # through it are the opening's (`Arca.Instance`). Shutdown is reverse
+    # start order, so "after the repo" is what makes the bookkeeping sink
+    # stop BEFORE it: the rows `terminate/2` drains are written through a
+    # pool that is still open. Started the other way round, every row
+    # buffered at shutdown would be lost silently.
+    test "the cache owner lives under the arca tree, the repo and its write-behind under the opening" do
+      assert Arca.Supervisor |> started_ids() == [Arca.Cache.Sweeper]
+
+      started = Arca.Instance |> started_ids()
       at = fn id -> Enum.find_index(started, &(&1 == id)) end
 
       assert is_integer(at.(Arca.Repo))
       assert is_integer(at.(Arca.RecordSink))
-      assert is_integer(at.(Arca.Cache.Sweeper))
 
       assert at.(Arca.RecordSink) > at.(Arca.Repo),
              "the record sink must start after Arca.Repo so it drains before the repo goes down"

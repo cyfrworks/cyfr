@@ -127,6 +127,35 @@ defmodule Arca.Test.SuiteBoot do
     end
   end
 
+  @doc """
+  Make the running opening this suite's own for the calling module, and
+  answer the function that puts back what ran before, for the module's
+  `setup_all` to hand to `on_exit/1`. In an umbrella's VM the host
+  application is running when this suite starts, and the opening of the
+  suite's file is the host's, under a supervisor that opens the file
+  again whenever its opening ends: a case that stops the opening to start
+  one of its own would race it. So the host's application stops for the
+  module, this suite's opening starts in its place, and afterwards the
+  application starts again, which opens the file again. Where the
+  opening is already this suite's, nothing changes.
+  """
+  @spec own_opening!() :: (-> :ok)
+  def own_opening! do
+    with pid when is_pid(pid) <- Process.whereis(Arca.Instance),
+         {:ok, host} when host != :arca <- :application.get_application(pid) do
+      :ok = Application.stop(host)
+      :ok = start_opening!(opening())
+
+      fn ->
+        :ok = stop_opening!()
+        {:ok, _started} = Application.ensure_all_started(host)
+        Ecto.Adapters.SQL.Sandbox.mode(Arca.Repo, :manual)
+      end
+    else
+      _suites -> fn -> :ok end
+    end
+  end
+
   @doc "How many times the cleanup is registered in this VM: 1 after any boot."
   @spec cleanups() :: non_neg_integer()
   def cleanups do
