@@ -19,6 +19,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -379,24 +380,7 @@ func TestTheTestBuildsBuildsRoleBootsOnPortZeroAndEndsWithItsInput(t *testing.T)
 // group, and its home under the role's TMPDIR goes with it, so nothing a
 // build started runs or writes there once the role has exited.
 func TestTheTestBuildsBuildsRoleEndsItsBuildsWhenItsInputEnds(t *testing.T) {
-	bin, marks, tmp := t.TempDir(), t.TempDir(), t.TempDir()
-	marker := filepath.Join(marks, "child")
-	// The build's npm starts a child that outlives the build's own script,
-	// names it, and waits; node on PATH makes JavaScript a toolchain here.
-	stubs := map[string]string{
-		"npm":  "#!/bin/sh\n/bin/sleep 600 &\necho $! > " + marker + ".new\n/bin/mv " + marker + ".new " + marker + "\nwait\n",
-		"node": "#!/bin/sh\nexit 0\n",
-	}
-	for name, text := range stubs {
-		if err := os.WriteFile(filepath.Join(bin, name), []byte(text), 0o755); err != nil {
-			t.Fatal(err)
-		}
-	}
-	keyHex := strings.Repeat("ab", 32)
-	cmd := exec.Command(os.Args[0])
-	cmd.Env = []string{helperBuilds + "=1", "LOCUS_BUILDS_KEY=" + keyHex, "LOCUS_BUILDS_PORT=0",
-		"LOCUS_BUILDS_BIND=127.0.0.1", "HOME=" + t.TempDir(), "GOCOVERDIR=" + t.TempDir(), "TMPDIR=" + tmp,
-		"PATH=" + bin + ":/usr/bin:/bin"}
+	cmd, tmp, marker := buildsRoleCommand(t)
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		t.Fatal(err)
@@ -411,12 +395,77 @@ func TestTheTestBuildsBuildsRoleEndsItsBuildsWhenItsInputEnds(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = stdin.Close(); _ = cmd.Process.Kill(); _ = cmd.Wait() })
-	line, _ := bufio.NewReader(stdout).ReadString('\n')
+	child := buildInFlight(t, stdout, marker, tmp)
+
+	_ = stdin.Close()
+	endsAsLost(t, cmd, child, tmp, stderr.String)
+}
+
+// The tagged builds role held as the core's helper holds it, its input one
+// pipe and its output and error another, ends as a Port's close ends it:
+// both pipes closed at once. Its first line on losing its input then meets
+// a closed output, and the role still ends its builds and exits as lost,
+// ended by no signal.
+func TestTheTestBuildsBuildsRoleEndsItsBuildsWhenItsInputAndOutputEndTogether(t *testing.T) {
+	cmd, tmp, marker := buildsRoleCommand(t)
+	inR, inW, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	outR, outW, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = inR, outW, outW
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	inR.Close()
+	outW.Close()
+	t.Cleanup(func() { _ = inW.Close(); _ = outR.Close(); _ = cmd.Process.Kill(); _ = cmd.Wait() })
+	child := buildInFlight(t, outR, marker, tmp)
+
+	inW.Close()
+	outR.Close()
+	endsAsLost(t, cmd, child, tmp, func() string { return "(its output was closed)" })
+}
+
+// buildsRoleCommand is the tagged builds role, run as a re-run of this test
+// binary, on loopback, with stubs on its PATH in place of the build's
+// toolchain: its npm starts a child that outlives the build's own script,
+// names it in marker, and waits; node on PATH makes JavaScript a toolchain.
+// tmp is the role's TMPDIR, where the builds' homes go.
+func buildsRoleCommand(t *testing.T) (cmd *exec.Cmd, tmp, marker string) {
+	t.Helper()
+	bin, marks := t.TempDir(), t.TempDir()
+	tmp = t.TempDir()
+	marker = filepath.Join(marks, "child")
+	stubs := map[string]string{
+		"npm":  "#!/bin/sh\n/bin/sleep 600 &\necho $! > " + marker + ".new\n/bin/mv " + marker + ".new " + marker + "\nwait\n",
+		"node": "#!/bin/sh\nexit 0\n",
+	}
+	for name, text := range stubs {
+		if err := os.WriteFile(filepath.Join(bin, name), []byte(text), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cmd = exec.Command(os.Args[0])
+	cmd.Env = []string{helperBuilds + "=1", "LOCUS_BUILDS_KEY=" + strings.Repeat("ab", 32), "LOCUS_BUILDS_PORT=0",
+		"LOCUS_BUILDS_BIND=127.0.0.1", "HOME=" + t.TempDir(), "GOCOVERDIR=" + t.TempDir(), "TMPDIR=" + tmp,
+		"PATH=" + bin + ":/usr/bin:/bin"}
+	return cmd, tmp, marker
+}
+
+// buildInFlight reads the started role's ready line from out, posts it a
+// signed tincture build, and answers the pid of the child the build's npm
+// names, once the build holds its one home under tmp.
+func buildInFlight(t *testing.T, out io.Reader, marker, tmp string) int {
+	t.Helper()
+	line, _ := bufio.NewReader(out).ReadString('\n')
 	addr, ok := strings.CutPrefix(strings.TrimSpace(line), "[Locus] builds ready on ")
 	if !ok {
 		t.Fatalf("the ready line is %q", line)
 	}
-
 	body, err := json.Marshal(map[string]any{
 		"version": builderprotocol.Version, "athanor_id": "family@example", "language": "javascript",
 		"target_type": "tincture", "resolve": false, "deadline": time.Now().Add(2 * time.Minute).UnixMilli(),
@@ -428,7 +477,7 @@ func TestTheTestBuildsBuildsRoleEndsItsBuildsWhenItsInputEnds(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	root, _ := macenvelope.DecodeRoot(keyHex)
+	root, _ := macenvelope.DecodeRoot(strings.Repeat("ab", 32))
 	e := macenvelope.Envelope{Prefix: builderprotocol.Label, Kind: "request",
 		Fields: []macenvelope.Field{{Name: "ts", Type: macenvelope.Integer}, {Name: "nonce", Type: macenvelope.String}}}
 	header, err := e.Header(builderprotocol.RequestKey(root),
@@ -449,13 +498,12 @@ func TestTheTestBuildsBuildsRoleEndsItsBuildsWhenItsInputEnds(t *testing.T) {
 			resp.Body.Close()
 		}
 	}()
-
 	child := 0
 	for end := time.Now().Add(30 * time.Second); child == 0; {
 		if text, err := os.ReadFile(marker); err == nil {
 			child, _ = strconv.Atoi(strings.TrimSpace(string(text)))
 		} else if time.Now().After(end) {
-			t.Fatalf("the build named no child within 30 s; the role's standard error: %s", stderr.String())
+			t.Fatal("the build named no child within 30 s")
 		} else {
 			time.Sleep(20 * time.Millisecond) // sleep-ok: a bounded wait for the build's own file
 		}
@@ -466,23 +514,35 @@ func TestTheTestBuildsBuildsRoleEndsItsBuildsWhenItsInputEnds(t *testing.T) {
 	if homes := buildHomes(t, tmp); len(homes) != 1 {
 		t.Fatalf("the build in flight holds %v under the role's TMPDIR", homes)
 	}
+	return child
+}
 
-	_ = stdin.Close()
+// endsAsLost waits for the role to end, and holds that it ended as a role
+// whose keeper's channel is lost, ended by no signal, with the build's child
+// gone and no home left under tmp. A child still alive is ended by its
+// exact pid, its command line checked first as the stub's.
+func endsAsLost(t *testing.T, cmd *exec.Cmd, child int, tmp string, said func() string) {
+	t.Helper()
 	done := make(chan struct{})
 	go func() { _ = cmd.Wait(); close(done) }()
 	select {
 	case <-done:
 	case <-time.After(30 * time.Second):
-		t.Fatal("the role did not end when its input ended")
+		t.Fatal("the role did not end")
 	}
-	if code := cmd.ProcessState.ExitCode(); code != ExitLost {
-		t.Fatalf("the role ended %d; its standard error: %s", code, stderr.String())
+	ws := cmd.ProcessState.Sys().(syscall.WaitStatus)
+	if ws.Signaled() || ws.ExitStatus() != ExitLost {
+		t.Errorf("the role ended %v (exit %d, signalled %v); its standard error: %s", ws, ws.ExitStatus(), ws.Signaled(), said())
 	}
 	if !goneWithin(child, 5*time.Second) {
-		t.Fatalf("the build's child %d outlived the role", child)
+		if cmdline, err := os.ReadFile("/proc/" + strconv.Itoa(child) + "/cmdline"); err == nil &&
+			strings.HasPrefix(string(cmdline), "/bin/sleep\x00600") {
+			_ = syscall.Kill(child, syscall.SIGKILL)
+		}
+		t.Errorf("the build's child %d outlived the role", child)
 	}
 	if homes := buildHomes(t, tmp); len(homes) != 0 {
-		t.Fatalf("the role left %v under its TMPDIR", homes)
+		t.Errorf("the role left %v under its TMPDIR", homes)
 	}
 }
 

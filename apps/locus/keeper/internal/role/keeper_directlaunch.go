@@ -11,7 +11,9 @@ import (
 	"io"
 	"net/netip"
 	"os"
+	"os/signal"
 	"path/filepath"
+	"syscall"
 
 	"github.com/cyfr/locus/keeper/internal/builds"
 	"github.com/cyfr/locus/keeper/internal/runtime"
@@ -58,6 +60,10 @@ func openKeeper(name string, args []string, s roleSettings, _ *Log, stdin io.Rea
 		launcher := runtime.NewDirectLauncher(args[1])
 		k.runtime, k.close = launcher, launcher.Close
 	}
+	// The role's output may end with its input, as a Port's close ends both:
+	// a write to it then fails rather than ending the role by SIGPIPE, so the
+	// role goes on to its keeper's close and ends every runner and build.
+	signal.Ignore(syscall.SIGPIPE)
 	lost := make(chan struct{})
 	var cause error
 	go func() {
