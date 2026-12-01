@@ -94,7 +94,7 @@ var members = map[string]bool{
 	"deadline": true, "lease_until": true,
 }
 
-var componentMembers = map[string]bool{"ref": true, "digest": true, "declared_needs": true, "activation_digest": true}
+var reagentMembers = map[string]bool{"ref": true, "digest": true, "declared_needs": true, "activation_digest": true}
 
 var (
 	digest = regexp.MustCompile(`\Asha256:[0-9a-f]{64}\z`)
@@ -243,7 +243,7 @@ func readReagent(v any) (Reagent, bool) {
 		return Reagent{}, false
 	}
 	for name := range o {
-		if !componentMembers[name] {
+		if !reagentMembers[name] {
 			return Reagent{}, false
 		}
 	}
