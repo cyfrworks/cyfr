@@ -981,10 +981,11 @@ jobs:
       # holding only the lock, Prima, the fetched deps, the WIT tree
       # (`Prima.WIT` embeds it), the protocol vectors, the shipped
       # reagents the Wasm validator's suite reads, the guests
-      # reagent_features.json names and the pinned wasm-tools the
-      # validator runs compiles it with warnings as errors and
-      # runs its suite. Standalone, the application loads only its own
-      # empty configuration.
+      # reagent_features.json names, the embedding fixtures' binaries
+      # (tests/wasm/embed/, which the embeds and Wasm suites read) and the
+      # pinned wasm-tools the validator runs compiles it with warnings as
+      # errors and runs its suite. Standalone, the application loads only
+      # its own empty configuration.
       - name: Compile and test Prima alone
         run: |
           set -euo pipefail
@@ -1000,6 +1001,8 @@ jobs:
               mkdir -p "$island/$(dirname "$guest")"
               cp "$guest" "$island/$guest"
             done
+          mkdir -p "$island/tests/wasm/embed"
+          cp tests/wasm/embed/*.wasm "$island/tests/wasm/embed/"
           cd "$island/apps/prima"
           mix compile --warnings-as-errors
           mix test

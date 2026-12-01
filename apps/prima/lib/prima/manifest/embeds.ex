@@ -240,7 +240,7 @@ defmodule Prima.Manifest.Embeds do
   importing nothing beyond WASI 0.2, and the count is the number of pins.
   Otherwise the first refusal, as the sentence the publisher reads.
   """
-  @spec verify(%{components: [nested()]}, [pin()]) ::
+  @spec verify(%{required(:components) => [nested()], optional(atom()) => term()}, [pin()]) ::
           {:ok, non_neg_integer()} | {:error, {:invalid_argument, String.t()}}
   def verify(%{components: components}, pins) when is_list(pins) do
     held = Map.new(components, &{&1.digest, &1})
