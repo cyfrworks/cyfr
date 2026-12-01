@@ -2729,7 +2729,7 @@ func (u *updater) ownServices(ctx context.Context) (apart map[string][]string, w
 	if err != nil {
 		return nil, nil, fmt.Errorf("docker compose could not read the stack's configuration (%v)", engineFailure(err))
 	}
-	raw, err := u.dockerOutput(ctx, args...)
+	raw, err := u.configOutput(ctx, args...)
 	if err != nil {
 		return nil, nil, fmt.Errorf("docker compose could not read the stack's configuration (%v)", err)
 	}
@@ -3008,7 +3008,11 @@ func (u *updater) waitStack() error {
 	wait, cancel := context.WithTimeout(context.WithoutCancel(u.ctx), stackHealthWindow)
 	defer cancel()
 	call, cancelCall := context.WithTimeout(wait, composeRunTimeout)
-	listed, err := u.composeOutput(call, "config", "--services")
+	listed := ""
+	args, err := u.composeArgs(call, "config", "--services")
+	if err == nil {
+		listed, err = u.configOutput(call, args...)
+	}
 	cancelCall()
 	services := strings.Fields(listed)
 	slices.Sort(services)

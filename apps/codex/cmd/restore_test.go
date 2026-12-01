@@ -68,6 +68,7 @@ answer() {
   if [ -f "$d/$1.kill" ]; then kill -KILL "$PPID"; exit 0; fi
   [ -f "$d/$1.signal" ] && kill -TERM "$PPID"
   [ -f "$d/$1.out" ] && cat "$d/$1.out"
+  [ -f "$d/$1.err" ] && cat "$d/$1.err" >&2
   exit "$(cat "$d/$1.exit" 2>/dev/null || echo 0)"
 }
 if [ "$1" = compose ]; then
@@ -92,6 +93,7 @@ if [ "$1" = compose ]; then
         printf 'config %s\n' "$(digest < "$file")" >> "$d/state"
         if [ -f "$d/config.kill" ]; then kill -KILL "$PPID"; exit 0; fi
         sed "s|\"environment\":{|\"environment\":{\"CYFR_RESTORE_INCOMPLETE\":\"$v\",|" "$d/config.out"
+        [ -f "$d/config.err" ] && cat "$d/config.err" >&2
         exit "$(cat "$d/config.exit" 2>/dev/null || echo 0)"
       fi
       answer config ;;
@@ -1865,6 +1867,26 @@ func TestRestoreOfABuildsSnapshotSaysTheBuildsAreNotStarted(t *testing.T) {
 		if strings.Contains(line, " up ") && strings.Contains(line, "builder") {
 			t.Errorf("the restore ran %q", line)
 		}
+	}
+}
+
+// Every read of the stack's configuration holds the keys it yields before
+// anything of it is echoed: the owner-profile stack's own services are read
+// before the stop, and a Compose warning there that quotes the key base,
+// which only the compose file supplies, shows it nowhere.
+func TestRestoreShowsNoKeyComposeSuppliesInItsWarnings(t *testing.T) {
+	r := ownerFailedSwitchSnapshot(t)
+	r.withProfiles(ownerProfiles)
+	r.answer("config.err", "warning: a value beside "+keyBase+" is not used\n")
+	out, err := r.restore(true)
+	if err != nil {
+		t.Fatalf("restore: %v\n%s", err, out)
+	}
+	if strings.Contains(out, keyBase) {
+		t.Errorf("the restore showed the key base Compose supplies:\n%s", out)
+	}
+	if !strings.Contains(out, "warning: a value beside <redacted> is not used") {
+		t.Errorf("the restore did not show Compose's warning, redacted:\n%s", out)
 	}
 }
 
