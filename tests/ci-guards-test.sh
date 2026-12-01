@@ -2557,8 +2557,30 @@ printf '# A %s runs here.\n' "cata""lyst" >> config/config.exs
 run scripts/ci/vocabulary.sh
 if [ "$code" -eq 1 ] && grep -qF "retired word [Cc]atalyst" "$scratch/out" && grep -qF "config/config.exs:" "$scratch/out"; then pass "$label"; else fail "$label"; fi
 
-label="vocabulary.sh passes HEAD's tree with the planted word taken out"
 git checkout -q -- config/config.exs
+
+# Each further plant is one form the gate refuses, in the place it would
+# be written: a retired function name inside a longer identifier, the
+# camel-case form Go writes, and a retired word in a workflow, which the
+# scan reads as it reads the code. Each is spelled in two halves, as the
+# control is, and taken out after its case.
+plant_unit() {
+  label=$1
+  printf '%s\n' "$3" > "$2"
+  git add -N "$2"
+  run scripts/ci/vocabulary.sh
+  if [ "$code" -eq 1 ] && grep -qF "$2:1:" "$scratch/out"; then pass "$label"; else fail "$label"; fi
+  git rm -q --cached "$2"
+  rm -f "$2"
+}
+plant_unit "vocabulary.sh refuses a retired function name inside a longer identifier" \
+  config/vocabulary_plant.exs "entries = list_comp""onents_for_athanor(athanor)"
+plant_unit "vocabulary.sh refuses a retired name in camel case" \
+  apps/locus/keeper/internal/wire/vocabulary_plant.go "var comp""onentMembers = map[string]bool{}"
+plant_unit "vocabulary.sh reads the workflows" \
+  .github/workflows/vocabulary-plant.yml "name: Build cata""lysts"
+
+label="vocabulary.sh passes HEAD's tree with the planted words taken out"
 run scripts/ci/vocabulary.sh
 check accepted
 

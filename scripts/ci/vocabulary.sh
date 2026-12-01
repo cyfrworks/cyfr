@@ -37,7 +37,7 @@ cd "$(git rev-parse --show-toplevel)"
 regex=-E
 if [ "$(uname -s)" = Darwin ]; then regex=-P; fi
 
-paths='apps config wit scripts tests Caddyfile docker-compose.yml Dockerfile Dockerfile.locus docker-entrypoint.sh .env.example .env.locus.example .gitignore .dockerignore README.md ARCHITECTURE.md CONTRIBUTING.md reagent-guide.md configuration-guide.md integration-guide.md tincture-guide.md identity-guide.md devices-guide.md'
+paths='apps config wit scripts tests .github Caddyfile docker-compose.yml Dockerfile Dockerfile.locus docker-entrypoint.sh .env.example .env.locus.example .gitignore .dockerignore README.md ARCHITECTURE.md CONTRIBUTING.md reagent-guide.md configuration-guide.md integration-guide.md tincture-guide.md identity-guide.md devices-guide.md'
 # The passphrase word list is BIP-0039's English list, third-party
 # data pinned by its SHA-256 (internal/holder), not CYFR's words.
 # The stand-in for Claude Code writes the line the harness itself
@@ -135,7 +135,8 @@ done
 # Compendium. The words it was called before, catalyst and formula, are
 # spelled nowhere, as words or inside an identifier; component is refused
 # in the identifiers CYFR named the unit by: the modules, functions,
-# fields, reasons and entry-id prefix renamed to entry and reagent. The
+# fields, reasons and entry-id prefix renamed to entry and reagent, in
+# snake and camel case, alone or inside a longer identifier. The
 # free word component is not gated: it is the WebAssembly Component
 # Model's word for the binary a reagent is built as, Phoenix's for its
 # function and live components, and ordinary English (a path component).
@@ -161,9 +162,11 @@ unit_hits=''
 for p in \
   '[Cc]atalyst|CATALYST' \
   '[Ff]ormula($|[^t])|FORMULA' \
-  'Component(Ref|Path|Features|Row|Source|Namespace|Id|Storage|Helpers|DetailLive)\b|ComponentsLive\b|(Compendium|Schemas|Providers)\.Component\b|(Consent|Bus)\.Components\b' \
-  '\b(get|get_latest|put|insert|delete|list|inspect|resolve|create|seed|tenant|lock|fetch|yank|deprecate|register_test)_components?\b' \
-  '\bcomponent_(refs?|digest|attrs|id|meta|path|storage|features|row|source|namespace|facts|facts_unavailable|graph|invalid|unreadable|validator_unavailable|not_found)\b|\b(undeclared|by)_component\b' \
+  'Component(Ref|Path|Features|Row|Source|Namespace|Id|Storage|Helpers|DetailLive)|ComponentsLive|(Compendium|Schemas|Providers)\.Component|(Consent|Bus)\.Components' \
+  '(get|get_latest|put|insert|delete|list|inspect|resolve|create|seed|tenant|lock|fetch|yank|deprecate|register_test)_components?' \
+  '(get|getLatest|put|insert|delete|list|inspect|resolve|create|seed|tenant|lock|fetch|yank|deprecate|registerTest)Components?' \
+  'component_(refs?|digest|attrs|id|meta|members|path|storage|features|row|source|namespace|facts|graph|invalid|unreadable|validator_unavailable|not_found)|(undeclared|by)_component' \
+  'component(Refs?|Digest|Attrs|Id|Meta|Members|Path|Storage|Features|Row|Source|Namespace|Facts|Graph|Invalid|Unreadable|ValidatorUnavailable|NotFound)|(undeclared|by)Component' \
   '"comp_' \
   ; do
   status=0
