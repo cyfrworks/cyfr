@@ -319,17 +319,17 @@ defmodule Opus.ProviderTest do
   end
 
   # ============================================================================
-  # A consent or component graph a run cannot read, as an MCP client reads it
+  # A consent or entry graph a run cannot read, as an MCP client reads it
   # ============================================================================
 
-  describe "a consent or component graph the run cannot read" do
-    # A store that cannot answer a run's consent or component graph, or a
+  describe "a consent or entry graph the run cannot read" do
+    # A store that cannot answer a run's consent or entry graph, or a
     # consent or graph stored damaged, is answered in its own class
     # (`unavailable`, `corrupt`) and sentence, never as an authority error
     # or a grant to make, and nothing starts. An MCP client reads the
     # loader's head and lender refusals (`Sanctum.Unauthorized`) as a
     # JSON-RPC error of that class, and admission's own reads of the
-    # profile rows and the component graph (`Prima.Refusal`) as a failed
+    # profile rows and the entry graph (`Prima.Refusal`) as a failed
     # tool result whose text is their sentence; the gate's decision log
     # records the class of each.
 
@@ -509,7 +509,7 @@ defmodule Opus.ProviderTest do
     # revoke and grant again.
     @tag :capture_log
     test "a release whose stored digest does not re-derive from its row is a damaged " <>
-           "component graph, never a damaged consent",
+           "entry graph, never a damaged consent",
          %{ctx: ctx, ref: ref} do
       {1, _} =
         Arca.Repo.update_all(
@@ -536,7 +536,7 @@ defmodule Opus.ProviderTest do
                "reference" => ref,
                "function" => "api#run",
                "args" => %{}
-             }) == {:error, {:corrupt, {:component_graph, ref}}}
+             }) == {:error, {:corrupt, {:entry_graph, ref}}}
 
       assert started(ctx) == before
     end
@@ -653,7 +653,7 @@ defmodule Opus.ProviderTest do
     # SQLite keeps whatever bytes a text column is given, so a row written
     # outside the publish path can hold a release digest that is not text,
     # and the run's graph does not hash; PostgreSQL refuses the write.
-    test "a component graph stored damaged is corrupt where the store can hold it",
+    test "a entry graph stored damaged is corrupt where the store can hold it",
          %{ctx: ctx, ref: ref} do
       damage = fn ->
         Arca.Repo.update_all(
@@ -685,7 +685,7 @@ defmodule Opus.ProviderTest do
                    "reference" => ref,
                    "function" => "api#run",
                    "args" => %{}
-                 }) == {:error, {:corrupt, {:component_graph, ref}}}
+                 }) == {:error, {:corrupt, {:entry_graph, ref}}}
 
           assert started(ctx) == before
 
@@ -1033,7 +1033,7 @@ defmodule Opus.ProviderTest do
 
   # The consent loader's own answer for the root of `ref` under
   # `selector`, asked with what admission asks it with (the profile, the
-  # verified component graph and the live shape), before admission answers
+  # verified entry graph and the live shape), before admission answers
   # it.
   defp own_load(ctx, ref, selector \\ :default) do
     {:ok, name_ref} = Prima.EntryRef.to_name_ref(ref)
@@ -1972,14 +1972,14 @@ defmodule Opus.ProviderTest do
   end
 
   # ============================================================================
-  # Component Digest
+  # Reference Digest
   #
-  # The component digest is computed from WASM bytes before execution, so a
+  # The reference digest is computed from WASM bytes before execution, so a
   # run that fails as it runs still records it.
   # ============================================================================
 
-  describe "execution tool - component digest" do
-    test "returns component_digest in failed record", %{ctx: ctx, ref: ref} do
+  describe "execution tool - reference digest" do
+    test "returns reference_digest in failed record", %{ctx: ctx, ref: ref} do
       _result =
         Provider.handle("execution", ctx, %{
           "action" => "run",
@@ -1998,8 +1998,8 @@ defmodule Opus.ProviderTest do
           "execution_id" => execution_id
         })
 
-      assert logs_result.component_digest != nil
-      assert String.starts_with?(logs_result.component_digest, "sha256:")
+      assert logs_result.reference_digest != nil
+      assert String.starts_with?(logs_result.reference_digest, "sha256:")
     end
 
     test "digest is consistent for same WASM bytes", %{ctx: ctx, ref: ref} do
@@ -2032,7 +2032,7 @@ defmodule Opus.ProviderTest do
               "execution_id" => exec.execution_id
             })
 
-          logs.component_digest
+          logs.reference_digest
         end)
 
       # All digests should be the same since they use the same WASM bytes
@@ -2254,7 +2254,7 @@ defmodule Opus.ProviderTest do
       assert parsed["execution_id"] == execution_id
       assert parsed["status"] == "failed"
       assert parsed["function"] == "api#run"
-      assert is_binary(parsed["component_digest"])
+      assert is_binary(parsed["reference_digest"])
     end
 
     test "returns error for non-existent execution", %{ctx: ctx} do

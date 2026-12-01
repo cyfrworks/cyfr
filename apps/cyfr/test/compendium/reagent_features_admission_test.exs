@@ -151,7 +151,7 @@ defmodule Compendium.ReagentFeaturesAdmissionTest do
       end
 
       for path <- invalid do
-        assert {:error, {:component_invalid, _digest}} =
+        assert {:error, {:reagent_invalid, _digest}} =
                  Prima.ReagentFeatures.check(File.read!(Path.join(@root, path))),
                path
       end

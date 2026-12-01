@@ -88,7 +88,7 @@ defmodule Sanctum.Gate.StreamsTest do
     defdelegate newer_shipped(ctx, row), to: Compendium.ConsentFacts
 
     @impl true
-    def tincture_kind(_ctx, _row), do: {:error, :component_facts_unavailable}
+    def tincture_kind(_ctx, _row), do: {:error, :entry_facts_unavailable}
   end
 
   defmodule Probe do

@@ -99,7 +99,7 @@ defmodule Prima.ReagentFeatures do
   validator does not read, a folder file outside `Prima.PathSafety`'s
   relative paths or not ending `.wit`, and an answer past its bound or
   not a JSON object are `:wit_invalid`; no validator, or no answer by the
-  deadline, is `:component_validator_unavailable`.
+  deadline, is `:reagent_validator_unavailable`.
   """
 
   require Logger
@@ -130,8 +130,8 @@ defmodule Prima.ReagentFeatures do
   @typedoc "Why a reagent was refused, as `Prima.Refusal` classifies it."
   @type refusal ::
           {:reagent_feature_refused, String.t()}
-          | {:component_invalid, String.t()}
-          | :component_validator_unavailable
+          | {:reagent_invalid, String.t()}
+          | :reagent_validator_unavailable
 
   @typedoc "A WIT folder as unit files: each file's path segments under the folder, and its bytes."
   @type wit_folder :: {:folder, [{[String.t()], binary()}]}
@@ -206,7 +206,7 @@ defmodule Prima.ReagentFeatures do
   folder, decoded (see "A reagent's WIT" above).
   """
   @spec wit(binary() | wit_folder()) ::
-          {:ok, map()} | {:error, :wit_invalid | :component_validator_unavailable}
+          {:ok, map()} | {:error, :wit_invalid | :reagent_validator_unavailable}
   def wit(input) when is_binary(input) or (is_tuple(input) and elem(input, 0) == :folder) do
     label = if is_binary(input), do: Prima.Digest.sha256(input), else: "a WIT folder"
 
@@ -379,7 +379,7 @@ defmodule Prima.ReagentFeatures do
               "[Prima.ReagentFeatures] #{digest} refused: it is not valid WebAssembly"
             )
 
-            {:error, {:component_invalid, digest}}
+            {:error, {:reagent_invalid, digest}}
 
           {:unavailable, why} ->
             unavailable(digest, why)
@@ -392,7 +392,7 @@ defmodule Prima.ReagentFeatures do
 
   defp unavailable(digest, why) do
     Logger.error("[Prima.ReagentFeatures] #{digest} refused unchecked: #{why}")
-    {:error, :component_validator_unavailable}
+    {:error, :reagent_validator_unavailable}
   end
 
   # The file system's term reaches the log line alone.
@@ -402,7 +402,7 @@ defmodule Prima.ReagentFeatures do
         "written (#{inspect(reason)})"
     )
 
-    {:error, :component_validator_unavailable}
+    {:error, :reagent_validator_unavailable}
   end
 
   # `head -c` ends the validator's input after exactly the reagent's

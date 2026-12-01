@@ -60,7 +60,7 @@ defmodule Prima.AssignmentTest do
             client_ip: "203.0.113.7"
           },
           authority: authority,
-          component: %{
+          reagent: %{
             ref: AuthorityFixtures.callee_ref() <> ":0.1.0",
             digest: Prima.Digest.sha256("artifact"),
             declared_needs: ["source"],
@@ -114,7 +114,7 @@ defmodule Prima.AssignmentTest do
           parent_execution_id: nil,
           step: nil,
           actor: %Actor{},
-          component: %{
+          reagent: %{
             ref: "r:local.ta:0.1.0",
             digest: Prima.Digest.sha256("reagent"),
             declared_needs: [],
@@ -171,7 +171,7 @@ defmodule Prima.AssignmentTest do
         %{actor: %{user_id: "usr_1"}},
         %{actor: %Actor{user_id: ""}},
         %{
-          component: %{
+          reagent: %{
             ref: "t:local.x:0.1.0",
             digest: Prima.Digest.sha256("x"),
             declared_needs: []
@@ -267,10 +267,10 @@ defmodule Prima.AssignmentTest do
         &Map.put(&1, "parent_execution_id", nil),
         &Map.put(&1, "step", %{"id" => "stp_1", "generation" => 0, "turn" => "t"}),
         &put_in(&1, ["actor", "anonymous"], true),
-        &put_in(&1, ["component", "size"], 1),
-        &put_in(&1, ["component", "type"], "reagent"),
-        &Map.update!(&1, "component", fn c -> Map.delete(c, "digest") end),
-        &put_in(&1, ["component", "declared_needs"], [1]),
+        &put_in(&1, ["reagent", "size"], 1),
+        &put_in(&1, ["reagent", "type"], "reagent"),
+        &Map.update!(&1, "reagent", fn c -> Map.delete(c, "digest") end),
+        &put_in(&1, ["reagent", "declared_needs"], [1]),
         &Map.put(&1, "intercepted", []),
         &Map.put(&1, "authority", [])
       ]
@@ -313,14 +313,14 @@ defmodule Prima.AssignmentTest do
         &put_in(&1, ["authority", "invoke_mode"], "everything"),
         &put_in(&1, ["authority", "cursor"], "bound:"),
         &put_in(&1, ["authority", "widened"], true),
-        &put_in(&1, ["component", "ref"], "t:local.x:0.1.0"),
-        &put_in(&1, ["component", "ref"], "agent:local.x"),
-        &put_in(&1, ["component", "ref"], "reagent:local.x:0.1.0"),
-        &put_in(&1, ["component", "ref"], "r:local." <> long <> ":0.1.0"),
-        &put_in(&1, ["component", "ref"], "r:local.x:0.1.0 "),
-        &put_in(&1, ["component", "declared_needs"], ["Source"]),
-        &put_in(&1, ["component", "declared_needs"], ["src|dest"]),
-        &put_in(&1, ["component", "declared_needs"], List.duplicate("source", 257)),
+        &put_in(&1, ["reagent", "ref"], "t:local.x:0.1.0"),
+        &put_in(&1, ["reagent", "ref"], "agent:local.x"),
+        &put_in(&1, ["reagent", "ref"], "reagent:local.x:0.1.0"),
+        &put_in(&1, ["reagent", "ref"], "r:local." <> long <> ":0.1.0"),
+        &put_in(&1, ["reagent", "ref"], "r:local.x:0.1.0 "),
+        &put_in(&1, ["reagent", "declared_needs"], ["Source"]),
+        &put_in(&1, ["reagent", "declared_needs"], ["src|dest"]),
+        &put_in(&1, ["reagent", "declared_needs"], List.duplicate("source", 257)),
         &put_in(&1, ["actor", "client_ip"], long),
         &Map.put(&1, "host_url", "http://cyfr-1:4300/"),
         &Map.put(&1, "host_url", "https://cyfr-1/host/v1"),

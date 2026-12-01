@@ -346,7 +346,7 @@ cyfr build compile --resolve r:local.my-api:0.1.0
 
 **Manual build**: `cargo build --release --target wasm32-wasip2` from the `src/` directory, then `cp target/wasm32-wasip2/release/*.wasm ../reagent.wasm`, copy `src/wit/` to `../wit/`, `cargo clean`, and `cyfr register`.
 
-**Registration** checks the binary and its WIT together. `wasm-tools component wit` reads both; the binary decides which functions exist, and the folder's world whose exports have the binary's names must match it function by function. A version with no `wit/` folder, or one whose world does not describe the component, is refused (`wit_mismatch`); a folder wasm-tools cannot read is refused (`wit_invalid`); a component whose names do not read whole is refused (`component_unreadable`). The version's `wit/` is the build's output: a hand edit there is refused, so edit `src/wit/` and build again.
+**Registration** checks the binary and its WIT together. `wasm-tools component wit` reads both; the binary decides which functions exist, and the folder's world whose exports have the binary's names must match it function by function. A version with no `wit/` folder, or one whose world does not describe the component, is refused (`wit_mismatch`); a folder wasm-tools cannot read is refused (`wit_invalid`); a component whose names do not read whole is refused (`reagent_unreadable`). The version's `wit/` is the build's output: a hand edit there is refused, so edit `src/wit/` and build again.
 
 ---
 
@@ -1463,7 +1463,7 @@ For the full tincture reference (architecture, manifest, SDK, sandbox constraint
 | `too_large` | Binary over 2,949,087 bytes, the largest a runner can fetch | Enable `lto = true`, `opt-level = "s"`, remove unused deps |
 | `wit_mismatch` | The version has no `wit/` folder, or no world of it describes the binary's exports function by function | Register the `wit/` folder the build read, beside `reagent.wasm` |
 | `wit_invalid` | wasm-tools cannot read the `wit/` folder | `wasm-tools component wit wit/` names the fault |
-| `component_unreadable` | The binary's names do not read whole | Build it again with the pinned toolchain |
+| `reagent_unreadable` | The binary's names do not read whole | Build it again with the pinned toolchain |
 | `consent_required` | The reagent has no granted capabilities | Grant it: on Compendium, open the reagent and choose **Grant access** |
 | `domain_blocked` | HTTP to a domain outside the consent | Declare it in `caps.egress.domains` and re-grant |
 | `rate_limited` | Too many requests in window | Wait for reset, or re-grant with a higher `limits.rate_limit` |

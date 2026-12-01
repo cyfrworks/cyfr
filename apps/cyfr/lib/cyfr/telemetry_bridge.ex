@@ -272,7 +272,7 @@ defmodule Cyfr.TelemetryBridge do
     [tenant(meta, &Bus.entries/1, &Entries.new(&1, :changed, fields))]
   end
 
-  defp messages([:cyfr, :compendium, :component, action], _measurements, meta)
+  defp messages([:cyfr, :compendium, :entry, action], _measurements, meta)
        when action in [:install, :remove, :push] do
     kind = %{install: :installed, remove: :removed, push: :pushed}[action]
     [tenant(meta, &Bus.entries/1, &Entries.new(&1, kind, entry_fields(meta)))]

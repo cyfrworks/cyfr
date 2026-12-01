@@ -616,7 +616,7 @@ class ControlPlane:
             "athanor_id": athanor_id,
             "actor": ACTOR,
             "authority": authority or ZERO_AUTHORITY,
-            "component": {"ref": ref, "digest": artifact_digest, "declared_needs": []},
+            "reagent": {"ref": ref, "digest": artifact_digest, "declared_needs": []},
             "input_digest": auth.digest(input_json.encode()),
             "timeout_ms": timeout_ms,
             "deadline": now + timeout_ms,

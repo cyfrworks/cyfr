@@ -115,7 +115,7 @@ defmodule Opus.Admission do
   cannot be read right now is `{:error, {:unavailable, "The graph of
   reagents this run needs"}}`, and one whose stored rows do not hash, or a node of which
   holds a stored manifest that does not decode, is
-  `{:error, {:corrupt, {:component_graph, ref}}}`, `ref` the root's own
+  `{:error, {:corrupt, {:entry_graph, ref}}}`, `ref` the root's own
   reference: an outage and damage, never a setup to make.
 
   The selected profile's own stored grant, or the release it runs, that
@@ -124,7 +124,7 @@ defmodule Opus.Admission do
   (`Sanctum.Consent.Loader.damage_refusal/3`), never the loader's own
   term: a profile and head that cannot root an authority is
   `{:error, {:corrupt, {:profile, id}}}`; a running release that does not
-  re-derive from its row is `{:error, {:corrupt, {:component_graph,
+  re-derive from its row is `{:error, {:corrupt, {:entry_graph,
   ref}}}`, `ref` the root's own reference; and an active profile with
   no head, or a head whose bytes fail their digest or do not parse, whose
   revision, bindings or stored references do not agree, or whose grant
@@ -865,7 +865,7 @@ defmodule Opus.Admission do
          :ok <- verify_attestation(run) do
       record = %{
         run.close.record
-        | component_digest: digest,
+        | reference_digest: digest,
           host_policy: host_policy(run.edge, run.limits)
       }
 
@@ -1038,7 +1038,7 @@ defmodule Opus.Admission do
       ctx: run.ctx,
       record: run.close.record,
       authority: run.opts[:authority],
-      component: %{
+      reagent: %{
         ref: run.entry_ref,
         digest: run.entry["digest"],
         declared_needs: declared_needs(run),
@@ -1249,10 +1249,10 @@ defmodule Opus.Admission do
         {:error, {:unavailable, "The graph of reagents this run needs"}}
 
       {:error, {:invalid_graph, _}} ->
-        {:error, {:corrupt, {:component_graph, entry_ref(entry)}}}
+        {:error, {:corrupt, {:entry_graph, entry_ref(entry)}}}
 
       {:error, {:corrupt, {:manifest, _node_key}}} ->
-        {:error, {:corrupt, {:component_graph, entry_ref(entry)}}}
+        {:error, {:corrupt, {:entry_graph, entry_ref(entry)}}}
 
       # `:no_athanor` among them, which never reaches here: the profile
       # read before it refuses a context with no athanor.

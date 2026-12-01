@@ -42,7 +42,7 @@ defmodule Prima.Assignment do
       `Prima.Authority.from_wire/1` must accept. The encoding carries no
       null: a key whose value is nil is omitted at any depth, so a
       verified assignment's authority lacks those keys.
-    * `component` — the reagent it runs: its `ref` (a canonical reagent
+    * `reagent` — the reagent it runs: its `ref` (a canonical reagent
       reference, `r:`, `Prima.EntryRef`), the `digest` of its
       artifact, the `declared_needs` its manifest names (at most 256, each
       a manifest need name: a lowercase letter, then up to 31 lowercase
@@ -104,7 +104,7 @@ defmodule Prima.Assignment do
     :athanor_id,
     :actor,
     :authority,
-    :component,
+    :reagent,
     :input_digest,
     :timeout_ms,
     :deadline,
@@ -117,7 +117,7 @@ defmodule Prima.Assignment do
 
   @type step :: %{id: String.t(), generation: non_neg_integer()}
 
-  @type component :: %{
+  @type reagent :: %{
           ref: String.t(),
           digest: String.t(),
           declared_needs: [String.t()],
@@ -142,7 +142,7 @@ defmodule Prima.Assignment do
           athanor_id: String.t(),
           actor: Actor.t(),
           authority: map(),
-          component: component(),
+          reagent: reagent(),
           input_digest: String.t(),
           timeout_ms: pos_integer(),
           deadline: time(),
@@ -172,14 +172,14 @@ defmodule Prima.Assignment do
     athanor_id: :id,
     actor: :actor,
     authority: :authority,
-    component: :component,
+    reagent: :reagent,
     input_digest: :digest,
     timeout_ms: :pos_integer,
     deadline: :time,
     lease_until: :time
   ]
   @wire_keys Enum.map(@fields, fn {name, _type} -> Atom.to_string(name) end)
-  @component_keys ~w(ref digest declared_needs activation_digest)
+  @reagent_keys ~w(ref digest declared_needs activation_digest)
 
   @id ~r/\A[\x21-\x7E]{1,256}\z/
   @digest ~r/\Asha256:[0-9a-f]{64}\z/
@@ -296,7 +296,7 @@ defmodule Prima.Assignment do
   defp write(:step, %{id: id, generation: generation}),
     do: %{"id" => id, "generation" => generation}
 
-  defp write(:component, %{ref: ref, digest: digest, declared_needs: needs} = c) do
+  defp write(:reagent, %{ref: ref, digest: digest, declared_needs: needs} = c) do
     %{"ref" => ref, "digest" => digest, "declared_needs" => needs}
     |> without_nil_member("activation_digest", Map.get(c, :activation_digest))
   end
@@ -380,14 +380,14 @@ defmodule Prima.Assignment do
     end
   end
 
-  defp read(:component, %{"ref" => ref, "declared_needs" => needs} = component)
+  defp read(:reagent, %{"ref" => ref, "declared_needs" => needs} = reagent)
        when is_binary(ref) and is_list(needs) and length(needs) <= @max_list do
-    with [] <- Map.keys(component) -- @component_keys,
+    with [] <- Map.keys(reagent) -- @reagent_keys,
          true <- canonical_ref?(ref),
-         {:ok, digest} <- read(:digest, Map.get(component, "digest")),
+         {:ok, digest} <- read(:digest, Map.get(reagent, "digest")),
          true <- Enum.all?(needs, &(is_binary(&1) and Regex.match?(@need, &1))),
          {:ok, activation_digest} <-
-           read_member({:optional, :digest}, Map.fetch(component, "activation_digest")) do
+           read_member({:optional, :digest}, Map.fetch(reagent, "activation_digest")) do
       {:ok,
        %{
          ref: ref,

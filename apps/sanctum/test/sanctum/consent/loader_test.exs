@@ -599,7 +599,7 @@ defmodule Sanctum.Consent.LoaderTest do
     @damaged [
       {{:invalid_profile, :status}, {:corrupt, {:profile, @own}}},
       {{:invalid_profile, :public_requires_edge_only}, {:corrupt, {:profile, @own}}},
-      {{:integrity_alarm, ["r:local.a"]}, {:corrupt, {:component_graph, @source}}},
+      {{:integrity_alarm, ["r:local.a"]}, {:corrupt, {:entry_graph, @source}}},
       {{:invalid_consent, :scope}, {:head_corrupt, @own}},
       {{:invalid_consent, :pinned_version}, {:head_corrupt, @own}},
       {{:invalid_consent, :activation}, {:head_corrupt, @own}},
@@ -674,7 +674,7 @@ defmodule Sanctum.Consent.LoaderTest do
       assert Loader.damage?(alarm)
 
       assert Loader.damage_refusal(alarm, profile.id, @source) ==
-               {:corrupt, {:component_graph, @source}}
+               {:corrupt, {:entry_graph, @source}}
     end
   end
 end

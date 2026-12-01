@@ -107,18 +107,18 @@ defmodule Sanctum.Consent.EntriesTest do
     row = ship!(ctx, "facts-shipped")
 
     without_facts(fn ->
-      assert {:error, :component_facts_unavailable} = Entries.resolve(ctx, row)
-      assert {:error, :component_facts_unavailable} = Entries.resolve_verified(ctx, row)
-      assert {:error, :component_facts_unavailable} = Entries.agent_rows(ctx)
-      assert {:error, :component_facts_unavailable} = Entries.shipped_nodes(ctx, [row])
+      assert {:error, :entry_facts_unavailable} = Entries.resolve(ctx, row)
+      assert {:error, :entry_facts_unavailable} = Entries.resolve_verified(ctx, row)
+      assert {:error, :entry_facts_unavailable} = Entries.agent_rows(ctx)
+      assert {:error, :entry_facts_unavailable} = Entries.shipped_nodes(ctx, [row])
 
-      assert {:error, :component_facts_unavailable} =
+      assert {:error, :entry_facts_unavailable} =
                Entries.get_latest(ctx, "facts-shipped", "local", "r")
 
-      assert {:error, :component_facts_unavailable} =
+      assert {:error, :entry_facts_unavailable} =
                Entries.get_entry(ctx, "facts-shipped", "1.0.0", "local", "r")
 
-      assert {:error, :component_facts_unavailable} = Entries.newer_shipped(ctx, row)
+      assert {:error, :entry_facts_unavailable} = Entries.newer_shipped(ctx, row)
     end)
   end
 
@@ -167,7 +167,7 @@ defmodule Sanctum.Consent.EntriesTest do
     # those. A consent decision that took this for `:not_found` would
     # report an athanor that holds nothing.
     without_facts(fn ->
-      assert {:error, :component_facts_unavailable} =
+      assert {:error, :entry_facts_unavailable} =
                Entries.get_latest(ctx, "facts-present", "local", "r")
     end)
 
@@ -176,7 +176,7 @@ defmodule Sanctum.Consent.EntriesTest do
     # generic sentence. Both of these do, which is what says the port's
     # word is not a denial wearing another name.
     generic = Sanctum.Consent.Authz.message(:invalid_request)
-    assert Sanctum.Consent.Authz.message(:component_facts_unavailable) == generic
+    assert Sanctum.Consent.Authz.message(:entry_facts_unavailable) == generic
     assert Sanctum.Consent.Authz.message(:guest_plane) != generic
   end
 
@@ -198,7 +198,7 @@ defmodule Sanctum.Consent.EntriesTest do
     ship!(ctx, "facts-mint")
 
     without_facts(fn ->
-      assert {:error, {:component_facts, :component_facts_unavailable}} = Bootstrap.run(ctx)
+      assert {:error, {:entry_facts, :entry_facts_unavailable}} = Bootstrap.run(ctx)
     end)
 
     # And with the facts back, the same walk mints — so the refusal above

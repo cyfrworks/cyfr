@@ -138,7 +138,7 @@ defmodule Aqua.PageCalls do
   defp declares(:invoke, %{ref: ref}, manifest, _declaration) do
     if Compendium.tincture_invokes?(manifest, ref),
       do: :ok,
-      else: {:error, Prima.Refusal.undeclared(:component)}
+      else: {:error, Prima.Refusal.undeclared(:reagent)}
   end
 
   defp declares(:action, %{operation: operation}, _manifest, declaration) do

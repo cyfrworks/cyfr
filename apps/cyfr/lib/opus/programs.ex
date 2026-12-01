@@ -1236,7 +1236,7 @@ defmodule Opus.Programs do
       {:ok, {athanor_id, user_id, turn_id}}
     else
       {:ok, %{status: _not_running}} -> {:ok, :stranger}
-      {:error, reason} when reason in [:by_page, :by_component, :not_open] -> {:ok, :stranger}
+      {:error, reason} when reason in [:by_page, :by_reagent, :not_open] -> {:ok, :stranger}
       {:error, {:surface_not_permitted, _method}} -> {:ok, :stranger}
       {:error, :not_authenticated} -> {:ok, :stranger}
       {:ok, false} -> {:error, :not_standing}

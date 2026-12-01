@@ -1088,7 +1088,7 @@ defmodule Compendium.Providers.Aqua do
       {:ok, _not_running} ->
         {:error, :propose_not_a_turn}
 
-      {:error, reason} when reason in [:by_page, :by_component, :not_open] ->
+      {:error, reason} when reason in [:by_page, :by_reagent, :not_open] ->
         {:error, :propose_not_a_turn}
 
       {:error, _unread} ->
@@ -1164,7 +1164,7 @@ defmodule Compendium.Providers.Aqua do
       {:ok, _not_running} ->
         {:error, :wait_not_a_turn}
 
-      {:error, reason} when reason in [:by_page, :by_component, :not_open] ->
+      {:error, reason} when reason in [:by_page, :by_reagent, :not_open] ->
         {:error, :wait_not_a_turn}
 
       {:error, _unread} ->

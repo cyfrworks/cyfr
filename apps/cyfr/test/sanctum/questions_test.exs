@@ -1070,7 +1070,7 @@ defmodule Sanctum.QuestionsTest do
       # The port with nothing installed, as before boot installs it, for
       # this one call; restored as it was however the test ends.
       Prima.Test.Env.without_persistent_term({port, :impl}, fn ->
-        assert {:error, :component_facts_unavailable} =
+        assert {:error, :entry_facts_unavailable} =
                  port.get_latest(person.ctx, "tables", "local", "r")
 
         assert {:error, :unavailable} =

@@ -177,7 +177,7 @@ defmodule Sanctum.Consent.Bootstrap do
   which holds only where no claimant runs. With no claim (`nil`) the walk
   is unfenced: an athanor nothing else is filling.
 
-  Answers `{:error, {:component_facts, reason}}` when the athanor's
+  Answers `{:error, {:entry_facts, reason}}` when the athanor's
   entry facts cannot be read (`Sanctum.Consent.Entries`). That is
   not "nothing is vouched for": a walk that cannot see what the seed ships
   would skip every source as unvouched and report a clean, empty mint, so
@@ -188,7 +188,7 @@ defmodule Sanctum.Consent.Bootstrap do
   # satisfies, but the spec has to name what actually arrives or every
   # caller that passes a real claim reads as a call that cannot succeed.
   @spec run(Context.t(), Sanctum.Provisioning.claim() | nil) ::
-          {:ok, result()} | {:error, :claim_lost | {:component_facts, term()}}
+          {:ok, result()} | {:error, :claim_lost | {:entry_facts, term()}}
   def run(%Context{} = ctx, claim \\ nil) do
     with :ok <- holding(ctx, claim),
          {:ok, result} <- walk(ctx, claim) do
@@ -295,8 +295,8 @@ defmodule Sanctum.Consent.Bootstrap do
       {:ok, rows} ->
         {:ok, rows}
 
-      {:error, :component_facts_unavailable = reason} ->
-        {:error, {:component_facts, reason}}
+      {:error, :entry_facts_unavailable = reason} ->
+        {:error, {:entry_facts, reason}}
 
       {:error, reason} ->
         Logger.error(

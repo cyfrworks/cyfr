@@ -254,7 +254,7 @@ defmodule Cyfr.SecretAuditTest do
       execution_id: id,
       attempt: row.attempt,
       fence: row.fence,
-      entry_ref: assignment.component.ref,
+      entry_ref: assignment.reagent.ref,
       consent_id: authority.consent_id,
       runner: row.claimed_by,
       service: RuntimeService.service()
@@ -500,7 +500,7 @@ defmodule Cyfr.SecretAuditTest do
                execution_id: id,
                attempt: row.attempt,
                fence: row.fence,
-               entry_ref: assignment.component.ref,
+               entry_ref: assignment.reagent.ref,
                consent_id: consent_id,
                runner: row.claimed_by,
                service: RuntimeService.service(),

@@ -123,7 +123,7 @@ defmodule Opus.Provider do
           status: Atom.to_string(record.status),
           reference: record.reference,
           function: record.function,
-          component_digest: record.component_digest,
+          reference_digest: record.reference_digest,
           started_at: DateTime.to_iso8601(record.started_at),
           completed_at: record.completed_at && DateTime.to_iso8601(record.completed_at),
           duration_ms: record.duration_ms,
@@ -230,7 +230,7 @@ defmodule Opus.Provider do
       "=== Execution #{record.id} ===",
       "Status: #{record.status}",
       "Function: #{record.function || "none"}",
-      "Digest: #{record.component_digest || "unknown"}",
+      "Digest: #{record.reference_digest || "unknown"}",
       "Started: #{Prima.Time.iso8601(record.started_at)}",
       "Completed: #{Prima.Time.iso8601(record.completed_at) || "N/A"}",
       "Duration: #{record.duration_ms || 0}ms",
@@ -651,7 +651,7 @@ defmodule Opus.Provider do
          duration_ms: record.duration_ms,
          error: record.error,
          function: record.function,
-         component_digest: record.component_digest,
+         reference_digest: record.reference_digest,
          reference: record.reference,
          input: record.input,
          output: record.output,
@@ -949,7 +949,7 @@ defmodule Opus.Provider do
     do: refused
 
   defp format_root_result({:error, {:corrupt, {:profile, _id}}} = refused), do: refused
-  defp format_root_result({:error, {:corrupt, {:component_graph, _ref}}} = refused), do: refused
+  defp format_root_result({:error, {:corrupt, {:entry_graph, _ref}}} = refused), do: refused
 
   # The chain wraps a ref-grammar refusal (`Prima.EntryRef`'s crafted
   # prose) — client-safe by construction.
@@ -1016,7 +1016,7 @@ defmodule Opus.Provider do
       execution_id: meta.execution_id,
       result: result.output,
       duration_ms: meta.duration_ms,
-      component_digest: meta.component_digest,
+      reference_digest: meta.reference_digest,
       user_id: meta.user_id,
       reference: reference,
       policy_applied: meta.policy_applied,

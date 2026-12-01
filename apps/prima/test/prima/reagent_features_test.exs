@@ -131,7 +131,7 @@ defmodule Prima.ReagentFeaturesTest do
     log =
       capture_log(fn ->
         assert ReagentFeatures.check(File.read!(@reagent)) ==
-                 {:error, :component_validator_unavailable}
+                 {:error, :reagent_validator_unavailable}
       end)
 
     assert log =~ "no validator is installed"
@@ -144,7 +144,7 @@ defmodule Prima.ReagentFeaturesTest do
     log =
       capture_log(fn ->
         assert ReagentFeatures.check(File.read!(@reagent)) ==
-                 {:error, :component_validator_unavailable}
+                 {:error, :reagent_validator_unavailable}
       end)
 
     assert log =~ "it ended with status 3"
@@ -157,7 +157,7 @@ defmodule Prima.ReagentFeaturesTest do
 
     capture_log(fn ->
       assert ReagentFeatures.check(bytes) ==
-               {:error, {:component_invalid, Prima.Digest.sha256(bytes)}}
+               {:error, {:reagent_invalid, Prima.Digest.sha256(bytes)}}
     end)
   end
 
@@ -168,7 +168,7 @@ defmodule Prima.ReagentFeaturesTest do
     log =
       capture_log(fn ->
         assert ReagentFeatures.check(File.read!(@reagent)) ==
-                 {:error, :component_validator_unavailable}
+                 {:error, :reagent_validator_unavailable}
       end)
 
     assert log =~ "did not answer within 10000 ms and was killed"
@@ -259,7 +259,7 @@ defmodule Prima.ReagentFeaturesTest do
       log =
         capture_log(fn ->
           assert ReagentFeatures.wit({:folder, [{["greet.wit"], @api_wit}]}) ==
-                   {:error, :component_validator_unavailable}
+                   {:error, :reagent_validator_unavailable}
         end)
 
       assert log =~ "a WIT folder refused unchecked: no validator is installed"
@@ -332,7 +332,7 @@ defmodule Prima.ReagentFeaturesTest do
       end
 
       assert Enum.sort(Map.keys(@vectors["sentences"])) ==
-               ["component_invalid", "reagent_feature_refused"]
+               ["reagent_feature_refused", "reagent_invalid"]
     end
 
     test "every case is what check/1 answers with the pinned validator" do
@@ -383,7 +383,7 @@ defmodule Prima.ReagentFeaturesTest do
       async = Map.fetch!(@vectors["families"], "async")
 
       for %{"feature" => feature} = vector <- @vectors["cases"], feature in async do
-        assert vector["outcome"] == "component_invalid", vector["why"]
+        assert vector["outcome"] == "reagent_invalid", vector["why"]
       end
 
       assert Enum.sort(Enum.uniq(families)) ==

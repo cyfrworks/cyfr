@@ -524,7 +524,7 @@ func (h *Host) Attempt(o AttemptOptions) Attempt {
 		"root_execution_id": root, "athanor_id": o.AthanorID,
 		"actor":        map[string]any{"authenticated": true, "user_id": "usr_01a09fee-0000-7000-8000-000000000003"},
 		"authority":    authorityOf(o),
-		"component":    map[string]any{"ref": "r:local.fixture-" + strconv.Itoa(seq) + ":0.1.0", "digest": digest, "declared_needs": []any{}},
+		"reagent":      map[string]any{"ref": "r:local.fixture-" + strconv.Itoa(seq) + ":0.1.0", "digest": digest, "declared_needs": []any{}},
 		"input_digest": "sha256:" + hex.EncodeToString(inputSum[:]),
 		"timeout_ms":   uint64(o.Timeout.Milliseconds()), "deadline": now + uint64(o.Timeout.Milliseconds()),
 		"lease_until": now + 60_000,

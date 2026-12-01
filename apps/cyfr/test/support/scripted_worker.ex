@@ -381,7 +381,7 @@ defmodule Cyfr.Test.ScriptedWorker do
   @impl true
   def handle_call({:start, token, input, sealed_keys}, _from, state) do
     with {:ok, assignment} <- Assignment.read(token),
-         true <- scripted?(state, assignment.component.ref),
+         true <- scripted?(state, assignment.reagent.ref),
          true <- assignment.service == @service and assignment.boot == state.boot,
          # A second start of an execution a runner here still holds is
          # refused, as the runtime's worker service refuses it.

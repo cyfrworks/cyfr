@@ -11,7 +11,7 @@ defmodule Compendium.EntryIdTest do
       a = EntryId.compute("r", "local", "foo", "1.0.0", "ath_a")
       b = EntryId.compute("r", "local", "foo", "1.0.0", "ath_a")
       assert a == b
-      assert String.starts_with?(a, "comp_")
+      assert String.starts_with?(a, "ent_")
     end
 
     test "hashes the athanor, publisher, kind, name and version in that order" do
@@ -20,7 +20,7 @@ defmodule Compendium.EntryIdTest do
         |> Base.encode16(case: :lower)
         |> binary_part(0, 16)
 
-      assert EntryId.compute("t", "acme", "foo", "1.0.0", "ath_a") == "comp_" <> hex
+      assert EntryId.compute("t", "acme", "foo", "1.0.0", "ath_a") == "ent_" <> hex
     end
 
     test "a reagent and a tincture of one name and version are two ids" do

@@ -42,7 +42,7 @@ defmodule Sanctum.Consent.Entries do
 
   ## Unavailable is not absent, and neither is denied
 
-  Every call answers `{:error, :component_facts_unavailable}` when no
+  Every call answers `{:error, :entry_facts_unavailable}` when no
   implementation is installed, which is a different word from
   `{:error, :not_found}` (the athanor holds no such entry) and from
   every refusal `Sanctum.Consent.Authz` renders (the consent does not
@@ -63,7 +63,7 @@ defmodule Sanctum.Consent.Entries do
                   :database_error,
                   :unavailable,
                   :projection_unavailable,
-                  :component_facts_unavailable
+                  :entry_facts_unavailable
                 ]
 
   defmodule NotInstalledError do
@@ -194,7 +194,7 @@ defmodule Sanctum.Consent.Entries do
   @doc """
   The installed implementation. Raises
   `Sanctum.Consent.Entries.NotInstalledError` when there is none; the
-  calls below answer `{:error, :component_facts_unavailable}` instead.
+  calls below answer `{:error, :entry_facts_unavailable}` instead.
   """
   @spec impl!() :: module()
   def impl! do
@@ -252,7 +252,7 @@ defmodule Sanctum.Consent.Entries do
   @doc """
   What a tincture row's declaration is under the frame's rules, a
   desktop or an app, or `{:error, :refused}` when they refuse it.
-  `{:error, :component_facts_unavailable}` when no implementation is
+  `{:error, :entry_facts_unavailable}` when no implementation is
   installed: a verdict that cannot be asked is never read as one that
   was answered.
   """
@@ -276,7 +276,7 @@ defmodule Sanctum.Consent.Entries do
   # `:not_found`.
   defp call(fun) do
     case installed() do
-      nil -> {:error, :component_facts_unavailable}
+      nil -> {:error, :entry_facts_unavailable}
       module -> fun.(module)
     end
   end

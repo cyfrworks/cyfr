@@ -1088,7 +1088,7 @@ defmodule Opus.Schedules.Provider do
       {:ok, turn, room}
     else
       {:error, :by_page} -> {:error, :schedule_by_page}
-      {:error, :by_component} -> {:error, :schedule_by_reagent}
+      {:error, :by_reagent} -> {:error, :schedule_by_reagent}
       {:error, reason} when reason in [:not_open, :not_found] -> {:error, :schedule_turn_ended}
       {:error, _unread} -> {:error, format_store_error(:database_error)}
     end

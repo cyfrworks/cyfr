@@ -187,7 +187,7 @@ defmodule Prima.RefusalTest do
     {{:dependency_unreadable, "r:local.x:1.0.0", :malformed_manifest}, :corrupt},
     {:projection_unavailable, :unavailable},
     {{:corrupt, :person_identity}, :corrupt},
-    {{:corrupt, {:component_graph, "r:local.x:1.0.0"}}, :corrupt},
+    {{:corrupt, {:entry_graph, "r:local.x:1.0.0"}}, :corrupt},
     {{:corrupt, {:artifact, "sha256:ab12"}}, :corrupt},
     {{:corrupt, {:execution, "exec_1"}}, :corrupt},
     {{:corrupt, {:settings, :retention}}, :corrupt},
@@ -224,7 +224,7 @@ defmodule Prima.RefusalTest do
      :invalid_argument},
     {{:wit_mismatch, "api#fetch: params[0].type"}, :invalid_argument},
     {:wit_invalid, :invalid_argument},
-    {{:component_unreadable, "sha256:" <> String.duplicate("a", 64)}, :invalid_argument},
+    {{:reagent_unreadable, "sha256:" <> String.duplicate("a", 64)}, :invalid_argument},
     {{:invoke_denied, :depth_cap}, :forbidden},
     {{:invoke_denied, :invoke_budget_exhausted}, :forbidden},
     {{:invoke_denied, :edge_only}, :forbidden},
@@ -934,12 +934,12 @@ defmodule Prima.RefusalTest do
 
     test "a run's damaged entry graph is damage, named without its ref or a grant to make" do
       assert %Refusal{class: :corrupt, message: message} =
-               Refusal.classify({:corrupt, {:component_graph, "r:local.secret-name:1.0.0"}})
+               Refusal.classify({:corrupt, {:entry_graph, "r:local.secret-name:1.0.0"}})
 
       assert message ==
                "The graph of reagents this run needs is stored damaged and cannot be used."
 
-      assert Refusal.reason?({:corrupt, {:component_graph, "r:local.x:1.0.0"}})
+      assert Refusal.reason?({:corrupt, {:entry_graph, "r:local.x:1.0.0"}})
     end
 
     test "admission's refusals read as their rows" do

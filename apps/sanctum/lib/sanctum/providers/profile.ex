@@ -1118,7 +1118,7 @@ defmodule Sanctum.Providers.Profile do
 
   defp fmt(:grant_requires_owner_profile), do: "grant_requires_owner_profile"
   defp fmt(:profile_revoked), do: "profile_revoked"
-  defp fmt({:component_not_found, _reason}), do: "entry_not_found"
+  defp fmt({:entry_not_found, _reason}), do: "entry_not_found"
   defp fmt({:invalid_ref, reason}), do: "invalid_ref: #{reason}"
 
   defp fmt(reason) do

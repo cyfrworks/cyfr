@@ -182,7 +182,7 @@ defmodule Cyfr.SecurityTest do
   # ============================================================================
 
   describe "reagent digest security" do
-    test "execution record includes component_digest", %{ctx: ctx, ref: ref} do
+    test "execution record includes reference_digest", %{ctx: ctx, ref: ref} do
       # The digest is computed and stored before the reagent runs.
       _result =
         Provider.handle("execution", ctx, %{
@@ -202,11 +202,11 @@ defmodule Cyfr.SecurityTest do
           "execution_id" => execution_id
         })
 
-      assert logs_result.component_digest != nil
-      assert String.starts_with?(logs_result.component_digest, "sha256:")
+      assert logs_result.reference_digest != nil
+      assert String.starts_with?(logs_result.reference_digest, "sha256:")
       # SHA256 produces 64 hex characters
       # "sha256:" + 64 hex
-      assert String.length(logs_result.component_digest) == 7 + 64
+      assert String.length(logs_result.reference_digest) == 7 + 64
     end
 
     test "same reagent produces same digest", %{ctx: ctx, ref: ref} do
@@ -238,7 +238,7 @@ defmodule Cyfr.SecurityTest do
               "execution_id" => exec.execution_id
             })
 
-          logs.component_digest
+          logs.reference_digest
         end)
 
       assert length(Enum.uniq(digests)) == 1

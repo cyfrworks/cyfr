@@ -459,7 +459,7 @@ defmodule Sanctum.Consent.Plan do
   # preview, the commit and the grant read it: a store that could not
   # answer is the Compendium unavailable, never an entry that is not
   # there; any other refusal, one the athanor does not hold among them, is
-  # `{:component_not_found, reason}`.
+  # `{:entry_not_found, reason}`.
   def fetch_entry(ctx, source_ref, version \\ nil) do
     with {:ok, parsed} <- Prima.EntryRef.parse(source_ref),
          {:ok, entry} <- row(ctx, parsed, version) do
@@ -469,7 +469,7 @@ defmodule Sanctum.Consent.Plan do
         {:error, {:unavailable, "The Compendium"}}
 
       {:error, reason} ->
-        {:error, {:component_not_found, reason}}
+        {:error, {:entry_not_found, reason}}
     end
   end
 
@@ -492,7 +492,7 @@ defmodule Sanctum.Consent.Plan do
   # rest as `fetch_entry/3` answers it.
   defp source_entry(ctx, source_ref, version) do
     case fetch_entry(ctx, source_ref, version) do
-      {:error, {:component_not_found, :not_found}} ->
+      {:error, {:entry_not_found, :not_found}} ->
         {:error, {:not_found, {:entry, asked_ref(source_ref, version)}}}
 
       answer ->

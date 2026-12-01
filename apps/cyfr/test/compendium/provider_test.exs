@@ -1099,7 +1099,7 @@ defmodule Compendium.ProviderTest do
       :ok =
         :telemetry.attach(
           handler,
-          [:cyfr, :compendium, :component, :install],
+          [:cyfr, :compendium, :entry, :install],
           fn _event, _measurements, metadata, _config ->
             if metadata.athanor_id == athanor_id and metadata.name == name do
               {1, _} =

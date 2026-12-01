@@ -1464,7 +1464,7 @@ defmodule Opus.AdmissionTest do
     @damage_answers [
       {:head_corrupt, "prof_own"},
       {:corrupt, {:profile, "prof_own"}},
-      {:corrupt, {:component_graph, @own_root}}
+      {:corrupt, {:entry_graph, @own_root}}
     ]
 
     # Neither Sanctum nor admission can read `Aqua`, so the loader's one

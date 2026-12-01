@@ -106,7 +106,7 @@ defmodule Compendium.Providers.EntriesStreamTest do
 
   test "a registry install and removal reach the stream by the version they name", %{ctx: ctx} do
     for action <- [:install, :remove] do
-      :telemetry.execute([:cyfr, :compendium, :component, action], %{count: 1}, %{
+      :telemetry.execute([:cyfr, :compendium, :entry, action], %{count: 1}, %{
         athanor_id: ctx.athanor_id,
         user_id: ctx.user_id,
         name: "later",

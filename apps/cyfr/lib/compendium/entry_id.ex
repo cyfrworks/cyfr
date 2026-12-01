@@ -5,7 +5,7 @@ defmodule Compendium.EntryId do
   @moduledoc """
   Canonical entry identity hash.
 
-  The id is `comp_<16 hex>` where the hex is the first 8 bytes of
+  The id is `ent_<16 hex>` where the hex is the first 8 bytes of
   `sha256("<athanor_id>:<publisher>:<kind>:<name>:<version>")`, the
   entry's key in its order (`Prima.EntryPath`). The kind is its
   letter, so a reagent and a tincture of one name and version are two
@@ -22,7 +22,7 @@ defmodule Compendium.EntryId do
 
   alias Compendium.EntryPath
 
-  @doc "Compute the canonical `comp_<hash>` id for an entry's coordinate."
+  @doc "Compute the canonical `ent_<hash>` id for an entry's coordinate."
   @spec compute(String.t(), String.t() | nil, String.t(), String.t(), String.t()) :: String.t()
   def compute(kind, publisher, name, version, athanor_id)
       when is_binary(kind) and is_binary(name) and is_binary(version) and
@@ -35,6 +35,6 @@ defmodule Compendium.EntryId do
       |> Prima.Digest.sha256_hex()
       |> binary_part(0, 16)
 
-    "comp_#{hash}"
+    "ent_#{hash}"
   end
 end

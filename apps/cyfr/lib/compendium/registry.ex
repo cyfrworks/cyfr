@@ -554,7 +554,7 @@ defmodule Compendium.Registry do
 
     for {:registered, entry} <- Map.values(plan.outcomes) do
       :telemetry.execute(
-        [:cyfr, :compendium, :component, :install],
+        [:cyfr, :compendium, :entry, :install],
         %{system_time: System.system_time()},
         %{
           name: entry.name,
@@ -945,7 +945,7 @@ defmodule Compendium.Registry do
           invalidate_executor_caches(ctx)
 
           :telemetry.execute(
-            [:cyfr, :compendium, :component, :remove],
+            [:cyfr, :compendium, :entry, :remove],
             %{system_time: System.system_time()},
             %{
               name: name,
@@ -1800,7 +1800,7 @@ defmodule Compendium.Registry do
   # names only WASI's), so a component whose names were not all read is
   # refused rather than described by part of them.
   defp names_read_whole(%{complete: true}), do: :ok
-  defp names_read_whole(%{digest: digest}), do: {:error, {:component_unreadable, digest}}
+  defp names_read_whole(%{digest: digest}), do: {:error, {:reagent_unreadable, digest}}
 
   # The functions document of a reagent version: the component's and its
   # WIT folder's `wasm-tools component wit --json`, compared by

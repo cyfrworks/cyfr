@@ -283,7 +283,7 @@ impl Job {
             "root_execution_id": self.execution_id, "athanor_id": self.athanor,
             "actor": {"authenticated": true, "user_id": "usr_test"},
             "authority": self.authority,
-            "component": {"ref": self.reference, "digest": self.digest(), "declared_needs": []},
+            "reagent": {"ref": self.reference, "digest": self.digest(), "declared_needs": []},
             "input_digest": format!("sha256:{}", auth::sha256_hex(&self.input)),
             "timeout_ms": self.timeout_ms, "deadline": now + self.timeout_ms + 60_000,
             "lease_until": now + 180_000,

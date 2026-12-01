@@ -94,7 +94,7 @@ defmodule Sanctum.Consent.Loader do
   @type damage_refusal ::
           {:head_corrupt, String.t()}
           | {:corrupt, {:profile, String.t()}}
-          | {:corrupt, {:component_graph, String.t()}}
+          | {:corrupt, {:entry_graph, String.t()}}
 
   # The answers of `load_error/0` that say a source's own stored grant, or
   # the release it runs, cannot be trusted: the one family every reader
@@ -136,7 +136,7 @@ defmodule Sanctum.Consent.Loader do
   profile and head that cannot root an authority is the damaged profile,
   `{:corrupt, {:profile, profile_id}}`; a running release that does not
   re-derive from its row is the damaged activation graph,
-  `{:corrupt, {:component_graph, source_ref}}`, which no grant repairs;
+  `{:corrupt, {:entry_graph, source_ref}}`, which no grant repairs;
   and every other member is the damaged head, `{:head_corrupt,
   profile_id}`, which a fresh grant rebuilds from the current graph.
   """
@@ -147,7 +147,7 @@ defmodule Sanctum.Consent.Loader do
 
   def damage_refusal({:integrity_alarm, _nodes}, _profile_id, source_ref)
       when is_binary(source_ref),
-      do: {:corrupt, {:component_graph, source_ref}}
+      do: {:corrupt, {:entry_graph, source_ref}}
 
   def damage_refusal({tag, _detail}, profile_id, _source_ref)
       when tag in @damage and is_binary(profile_id),

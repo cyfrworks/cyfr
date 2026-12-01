@@ -31,7 +31,7 @@ defmodule Arca.TenantIsolationTest do
       {ctx_a, ctx_b} = TestContext.two_contexts()
 
       attrs = %{
-        id: "comp_tenant_test_1",
+        id: "ent_tenant_test_1",
         name: "tenant-widget",
         version: "1.0.0",
         kind: "r",
@@ -90,7 +90,7 @@ defmodule Arca.TenantIsolationTest do
       {ctx_a, ctx_b} = TestContext.two_contexts()
 
       attrs = %{
-        id: "comp_exists_test",
+        id: "ent_exists_test",
         name: "exists-widget",
         version: "1.0.0",
         kind: "r",
@@ -135,7 +135,7 @@ defmodule Arca.TenantIsolationTest do
       {ctx_a, ctx_b} = TestContext.two_contexts()
 
       attrs = %{
-        id: "comp_delete_test",
+        id: "ent_delete_test",
         name: "delete-widget",
         version: "1.0.0",
         kind: "r",
@@ -983,7 +983,7 @@ defmodule Arca.TenantIsolationTest do
       |> Base.encode16(case: :lower)
       |> binary_part(0, 16)
 
-    "comp_#{hash}"
+    "ent_#{hash}"
   end
 
   # A request-log row as the gate writes one: the projection of an

@@ -102,7 +102,7 @@ defmodule Opus.ProviderRetryTest do
                schedule_id: nil
              } = rerun
 
-      assert rerun.component_digest == original.component_digest
+      assert rerun.reference_digest == original.reference_digest
       assert {:ok, @consent} = Arca.Execution.root_consent(Sanctum.Context.actor(ctx), again)
       assert origin(again) == "interactive"
       assert origin(failed) == "schedule"

@@ -132,7 +132,7 @@ defmodule Cyfr.Test.AttemptFixtures do
         ctx: ctx,
         record: record,
         authority: authority,
-        component: %{
+        reagent: %{
           ref: entry_ref,
           digest: digest,
           declared_needs: Keyword.get(opts, :declared_needs, []),

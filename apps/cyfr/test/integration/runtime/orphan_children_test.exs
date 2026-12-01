@@ -250,7 +250,7 @@ defmodule Cyfr.OrphanChildrenTest do
                     execution_id: root_id,
                     duration_ms: row.duration_ms,
                     function: row.function,
-                    component_digest: row.component_digest,
+                    reference_digest: row.reference_digest,
                     user_id: ctx.user_id,
                     reference: row.reference,
                     policy_applied: atomized(Jason.decode!(row.host_policy)),

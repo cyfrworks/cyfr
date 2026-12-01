@@ -15,7 +15,7 @@ use crate::wire::MAX_DEPTH;
 /// An attempt whose lease CYFR no longer holds for it.
 pub const LEASE_LOST: &str = "Execution lease lost: the row is no longer this attempt's to finish";
 
-/// An assignment whose authority or component type the runner cannot read.
+/// An assignment whose authority or reagent the runner cannot read.
 pub const UNRUNNABLE: &str = "Execution error: the assignment could not be run";
 
 /// A run whose node consents no memory at all, refused before its

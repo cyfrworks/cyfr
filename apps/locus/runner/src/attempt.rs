@@ -576,7 +576,7 @@ async fn attempt(
             Err(ended) => return ended,
         },
     };
-    let reference = &assignment.component.reference;
+    let reference = &assignment.reagent.reference;
     let Ok(authority) = authority::read(&assignment.authority) else {
         crate::log_line!(
             "cyfr-runner: {} cannot run its assignment",
@@ -615,7 +615,7 @@ async fn attempt(
     let work = tokio::spawn(execute(
         runner.engine.clone(),
         host.clone(),
-        assignment.component.digest.clone(),
+        assignment.reagent.digest.clone(),
         imports.clone(),
         // The call document, held cleared: its arguments may carry what
         // the reagent fetches with.

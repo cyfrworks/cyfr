@@ -2478,7 +2478,7 @@ defmodule Sanctum.Consent.PlanTest do
           :database_error,
           :unavailable,
           :projection_unavailable,
-          :component_facts_unavailable
+          :entry_facts_unavailable
         ] do
       @tag :capture_log
       @tag :shape_outage

@@ -198,14 +198,14 @@ defmodule Arca.ExecutionTest do
         started_at: DateTime.utc_now(),
         status: "running",
         function: "api#run",
-        component_digest: "sha256:abc123",
+        reference_digest: "sha256:abc123",
         input_hash: "def456"
       }
 
       changeset = Row.start_changeset(attrs)
       assert changeset.valid?
       assert Ecto.Changeset.get_field(changeset, :function) == "api#run"
-      assert Ecto.Changeset.get_field(changeset, :component_digest) == "sha256:abc123"
+      assert Ecto.Changeset.get_field(changeset, :reference_digest) == "sha256:abc123"
     end
   end
 

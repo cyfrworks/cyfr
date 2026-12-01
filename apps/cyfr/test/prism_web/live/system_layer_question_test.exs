@@ -251,7 +251,7 @@ defmodule PrismWeb.SystemLayerQuestionTest do
                  "You are trying to use tables to delete a table"
                )
 
-        assert has_element?(view, ~s([data-test="question-component"]), "local.tables")
+        assert has_element?(view, ~s([data-test="question-reagent"]), "local.tables")
         assert has_element?(view, ~s([data-test="question-started-by"]), "you")
 
         frame =
@@ -366,7 +366,7 @@ defmodule PrismWeb.SystemLayerQuestionTest do
                                             |> String.split())
 
       # The full names in Details wrap at a word, as the sentence does.
-      for hook <- ~w(question-started-by question-component) do
+      for hook <- ~w(question-started-by question-reagent) do
         [name] = find(html, ~s([data-test="#{hook}"]))
         name = name |> LazyHTML.attribute("class") |> hd() |> String.split()
         assert "[overflow-wrap:anywhere]" in name
@@ -389,7 +389,7 @@ defmodule PrismWeb.SystemLayerQuestionTest do
       assert details |> find("summary") |> hd() |> LazyHTML.text() |> String.trim() == "Details"
 
       for hook <-
-            ~w(question-block question-started-by question-component question-deadline question-operation),
+            ~w(question-block question-started-by question-reagent question-deadline question-operation),
           do: assert(length(find(details, ~s([data-test="#{hook}"]))) == 1, hook)
 
       # The browser's `open` is the person's: no patch of the card sets it.
@@ -550,7 +550,7 @@ defmodule PrismWeb.SystemLayerQuestionTest do
                  List.wrap(name)
 
         assert [reagent] =
-                 find(html, ~s(#system-layer-title strong[data-test="question-component-name"]))
+                 find(html, ~s(#system-layer-title strong[data-test="question-reagent-name"]))
 
         assert LazyHTML.text(reagent) == "tables"
         [started_by] = find(html, ~s([data-test="question-started-by"]))
@@ -566,7 +566,7 @@ defmodule PrismWeb.SystemLayerQuestionTest do
                    else: []
                  )
 
-        assert has_element?(view, ~s([data-test="question-component"]), "local.tables")
+        assert has_element?(view, ~s([data-test="question-reagent"]), "local.tables")
         # The row is a group named by its heading, holding the row's
         # buttons and not the answer for anyone below it.
         html = render(view)

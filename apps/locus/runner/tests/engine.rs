@@ -81,11 +81,11 @@ fn every_reagent_is_classified_as_prima_classifies_it_in_prima_s_sentence() {
                     "{why}"
                 );
             }
-            "component_invalid" => {
+            "reagent_invalid" => {
                 assert_eq!(classified, Err(Unadmitted::Invalid), "{why}");
                 assert_eq!(
                     engine::unadmitted(Unadmitted::Invalid, &digest),
-                    sentence("component_invalid", &digest),
+                    sentence("reagent_invalid", &digest),
                     "{why}"
                 );
             }

@@ -301,7 +301,7 @@ defmodule Compendium.Provisioning do
   # The consent walk could not read what the athanor holds. Recorded as its
   # own step: an athanor nothing could be read for is not an athanor whose
   # seed is missing.
-  defp failed(claim, athanor, {:error, {:component_facts, _} = reason}),
+  defp failed(claim, athanor, {:error, {:entry_facts, _} = reason}),
     do: Athanor.record_failure(claim, athanor, :bootstrap, reason)
 
   defp failed(claim, athanor, {:error, reason}),

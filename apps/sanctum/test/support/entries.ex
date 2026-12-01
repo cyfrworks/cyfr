@@ -45,5 +45,5 @@ defmodule Sanctum.Test.Entries do
   def fill(_athanor, _ctx, "provision"), do: {:error, :unavailable}
   def fill(_athanor, _ctx, _entry_kind), do: :ok
 
-  defp unavailable, do: {:error, :component_facts_unavailable}
+  defp unavailable, do: {:error, :entry_facts_unavailable}
 end

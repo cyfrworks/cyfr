@@ -1470,7 +1470,7 @@ fn a_reagent_is_refused_for_a_feature_for_invalid_bytes_or_by_the_engines_compil
     let (_service, _frame, fail) = failed(&job);
     assert_eq!(
         fail.expect("a fail")["error"],
-        sentence(&v, "component_invalid", &job.digest())
+        sentence(&v, "reagent_invalid", &job.digest())
     );
     // Admitted, and not compiled: a core module is valid WebAssembly.
     let job = guest(&test_wasm("math"), "{}");

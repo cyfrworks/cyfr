@@ -597,7 +597,7 @@ defmodule Emissary.External.Proxy do
       input_hash: Arca.Execution.hash_input(input),
       user_id: ctx.user_id,
       athanor_id: ctx.athanor_id,
-      component_digest: server_digest(server),
+      reference_digest: server_digest(server),
       started_at: started_at,
       status: "running",
       input: Jason.encode!(input_envelope(server_name, remote_tool, input)),

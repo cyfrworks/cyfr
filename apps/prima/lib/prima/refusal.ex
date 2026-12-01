@@ -377,9 +377,9 @@ defmodule Prima.Refusal do
   reach. A frame's call is held to its declaration with it, and so is a
   page's call in Aqua's browser (`Aqua.PageCalls`).
   """
-  @spec undeclared(:component | :action | :stream | String.t()) :: t()
-  def undeclared(:component),
-    do: undeclared(:undeclared_component, "This tincture does not declare that reagent.")
+  @spec undeclared(:reagent | :action | :stream | String.t()) :: t()
+  def undeclared(:reagent),
+    do: undeclared(:undeclared_reagent, "This tincture does not declare that reagent.")
 
   def undeclared(:action),
     do: undeclared(:undeclared_action, "This tincture does not declare that action.")
@@ -652,7 +652,7 @@ defmodule Prima.Refusal do
   # A run's entry graph whose stored rows do not hash, so the consent
   # cannot be judged against it. The ref rides in the reason; the sentence
   # names the damaged thing, never a grant to make.
-  defp row({:corrupt, {:component_graph, _ref}}),
+  defp row({:corrupt, {:entry_graph, _ref}}),
     do: {:corrupt, "The graph of reagents this run needs is stored damaged and cannot be used."}
 
   defp row({:corrupt, {:settings, :retention}}),
@@ -1158,7 +1158,7 @@ defmodule Prima.Refusal do
   defp row({:core_module, sentence}) when is_binary(sentence), do: {:invalid_argument, sentence}
 
   # A reagent the validator refuses with every feature it knows on.
-  defp row({:component_invalid, digest}) when is_binary(digest) do
+  defp row({:reagent_invalid, digest}) when is_binary(digest) do
     if sha256_digest?(digest),
       do: {:invalid_argument, "The reagent #{digest} is not valid WebAssembly."}
   end
@@ -1179,7 +1179,7 @@ defmodule Prima.Refusal do
 
   # A reagent whose imports' or exports' names do not read whole
   # (`Prima.Wasm.validate/1`'s complete), refused where it is registered.
-  defp row({:component_unreadable, digest}) when is_binary(digest) do
+  defp row({:reagent_unreadable, digest}) when is_binary(digest) do
     if sha256_digest?(digest),
       do:
         {:invalid_argument,
@@ -1188,7 +1188,7 @@ defmodule Prima.Refusal do
 
   # The validator could not answer (not installed, not started, killed at
   # its deadline): the reagent is refused unchecked.
-  defp row(:component_validator_unavailable),
+  defp row(:reagent_validator_unavailable),
     do:
       {:unavailable, "The reagent could not be checked, so it was not admitted; try again later."}
 

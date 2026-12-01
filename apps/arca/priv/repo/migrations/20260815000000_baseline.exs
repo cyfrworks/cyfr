@@ -1251,7 +1251,7 @@ defmodule Arca.Repo.Migrations.Baseline do
       add :reference, :string, null: false
       add :input_hash, :string
       add :user_id, :string, null: false
-      add :component_digest, :string
+      add :reference_digest, :string
       # The canonical name of the function a reagent's run calls
       # (`Prima.Call`); null for a turn or a tool call.
       add :function, :string

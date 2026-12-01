@@ -128,7 +128,7 @@ defmodule Sanctum.Consent.TinctureGrant do
         {:error, :unavailable}
 
       {:error, {:invalid_graph, _}} ->
-        {:error, {:refused, {:corrupt, {:component_graph, reference}}}}
+        {:error, {:refused, {:corrupt, {:entry_graph, reference}}}}
 
       {:error, {:corrupt, {:manifest, _ref}} = damage} ->
         {:error, {:refused, damage}}

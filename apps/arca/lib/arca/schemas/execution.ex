@@ -15,7 +15,7 @@ defmodule Arca.Schemas.Execution do
     (`Prima.Call`); nil for a turn or a tool call
   - `input_hash` - SHA256 hash of input JSON (for deduplication)
   - `user_id` - User who initiated the execution
-  - `component_digest` - SHA256 digest of the reagent's WebAssembly binary
+  - `reference_digest` - SHA256 digest of the reagent's WebAssembly binary
   - `started_at` - When execution started
   - `completed_at` - When execution finished (nil if running)
   - `duration_ms` - Execution duration in milliseconds
@@ -74,7 +74,7 @@ defmodule Arca.Schemas.Execution do
     field :athanor_id, :string
     field :request_id, :string
     field :function, :string
-    field :component_digest, :string
+    field :reference_digest, :string
     field :started_at, :utc_datetime_usec
     field :completed_at, :utc_datetime_usec
     field :duration_ms, :integer
@@ -148,7 +148,7 @@ defmodule Arca.Schemas.Execution do
     :athanor_id,
     :request_id,
     :function,
-    :component_digest,
+    :reference_digest,
     :started_at,
     :status,
     :input,

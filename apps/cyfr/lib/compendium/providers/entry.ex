@@ -1319,7 +1319,7 @@ defmodule Compendium.Providers.Entry do
         "(athanor=#{ctx.athanor_id} user=#{ctx.user_id} namespace=#{inspect(namespace)})"
     )
 
-    :telemetry.execute([:cyfr, :compendium, :component, :push], %{count: 1}, %{
+    :telemetry.execute([:cyfr, :compendium, :entry, :push], %{count: 1}, %{
       athanor_id: ctx.athanor_id,
       user_id: ctx.user_id,
       namespace: namespace,

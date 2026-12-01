@@ -1153,7 +1153,7 @@ defmodule Sanctum.ProvisioningTest do
 
     # The walk's own refusal at the same step is recorded as its term.
     again = claimed!(actor, "boot_elsewhere/own_again")
-    unreadable = {:component_facts, :component_facts_unavailable}
+    unreadable = {:entry_facts, :entry_facts_unavailable}
 
     assert Provisioning.record_failure(again, athanor, :bootstrap, unreadable) ==
              {:error, {:provisioning_failed, :bootstrap, unreadable}}
