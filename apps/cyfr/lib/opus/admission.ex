@@ -316,7 +316,7 @@ defmodule Opus.Admission do
   Admit one run of `reference` with `input`, its call document
   (`Prima.Call`), in `ctx`, under `opts[:authority]`.
 
-  In order: this boot must believe it owns the control plane, from its
+  In order: this opening must believe it holds the lease, from its
   cached standing alone (`Arca.ControlPlane.held?/0`, a fast path that
   refuses `{:error, :control_plane_lost}` with no query); the input must
   be a call document, exactly `function`, a canonical function name, and

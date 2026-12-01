@@ -213,7 +213,7 @@ defmodule Aqua.RunnerRecoveryTest do
 
     assert waits() == [1_000]
     assert log =~ "[Arca.TurnStorage.with_open_turns] database error"
-    refute log =~ "boot recovery abandoned"
+    refute log =~ "recovery abandoned"
     refute_received {:abandoned, _}
 
     wait_until(
@@ -247,7 +247,7 @@ defmodule Aqua.RunnerRecoveryTest do
 
     assert waits() == [1_000, 4_000, 16_000]
     assert_received {:abandoned, %{attempts: 4}}
-    assert log =~ "[Aqua.Runner] boot recovery abandoned"
+    assert log =~ "[Aqua.Runner] recovery abandoned"
     assert log =~ "in 4 attempts"
 
     restore!()

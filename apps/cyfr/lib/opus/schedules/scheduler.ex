@@ -172,7 +172,7 @@ defmodule Opus.Schedules.Scheduler do
   facade alone (`Opus.end_schedule_turn/4`): the occurrence ends through
   the same one ending, as its turn's root execution row says, so the
   caller decides nothing recovery would not read from that row itself. A
-  turn that never started ends only a claim this boot still holds. The
+  turn that never started ends only a claim this opening still holds. The
   failed or completed event follows, as for a reagent's run, and with
   it the schedule's attention item.
 
@@ -1153,7 +1153,7 @@ defmodule Opus.Schedules.Scheduler do
 
   # An Aqua line's claim is its record: nothing runs here. The fire is
   # said and Aqua's consumer woken; a lost wake-up loses nothing, since the
-  # consumer reads its boot's claims on a tick too, and a claim no turn
+  # consumer reads its opening's claims on a tick too, and a claim no turn
   # starts is reached by recovery as any claim is, and woken again.
   defp due_for_aqua(schedule, occurrence, ctx, state) do
     :telemetry.execute(
@@ -1644,7 +1644,7 @@ defmodule Opus.Schedules.Scheduler do
   # further.
   @doc false
   # A completed run's end of its occurrence (`finish/3`, `claimed_by` this
-  # boot), with the outcome's record (`Prima.OutboxRecord`) written in
+  # opening), with the outcome's record (`Prima.OutboxRecord`) written in
   # the finish's own transaction (`Arca.ScheduleOccurrences.finish/6`'s
   # `also:`): the output as the run answered it, the schedule's choice to
   # keep it parsed from its metadata as the finish read it, the authority
@@ -1687,7 +1687,7 @@ defmodule Opus.Schedules.Scheduler do
   since the execution, not the boot, proves the run.
 
   With nil, a turn that never started: only an occurrence still `claimed`
-  by this boot with no execution ends, `failed` with `reason` ("Last run
+  by this opening with no execution ends, `failed` with `reason` ("Last run
   did not start: ...").
 
   Refused `:not_an_aqua_line` for any occurrence whose schedule holds no
