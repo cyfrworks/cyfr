@@ -32,12 +32,10 @@ defmodule Cyfr.RetentionScheduler do
 
   A tick does nothing unless this server holds its slot
   (`Arca.ControlPlane.held?/0` — a term read, no query) *and* wins the
-  claim row. A member that finds a live peer
-  holding it answers `{:busy, owner}` and does nothing; it does not take
-  a live claim. The claim is leased for five minutes and renewed about
-  once a minute, so a member that dies mid-cycle is succeeded within a
-  lease and one tick.
-
+  claim row. A boot that finds another live boot holding it answers
+  `{:busy, owner}` and does nothing; it does not take a live claim. The
+  claim is leased for five minutes and renewed about once a minute, so a
+  boot that dies mid-cycle is succeeded within a lease and one tick.
 
   Losing the claim stops the cycle where it stands rather than letting it
   finish under a claim somebody else holds. The two ways to lose mean
