@@ -347,10 +347,10 @@ defmodule Compendium.ManifestNeedsCapsTest do
 
   describe "the limits roster stays bound to Prima.Limits" do
     test "the limit keys Caps admits are exactly the fields Limits clamps" do
-      # Caps holds a string-keyed copy (the manifest is JSON; Caps is
-      # Apache, Limits is FSL) — this pin is what makes the copy safe. A
-      # new clamped limit must be admitted at publish, or manifests
-      # declaring it are refused while every downstream reader accepts it;
+      # Caps holds a string-keyed copy (the manifest is JSON) — this pin
+      # is what makes the copy safe. A new clamped limit must be admitted
+      # at publish, or manifests declaring it are refused while every
+      # downstream reader accepts it;
       # a key Caps admits that Limits does not clamp is accepted at publish
       # and raises when the manifest is derived (`limit_key/1`). Caps
       # exposes no roster, so the admitted set is read from the one place

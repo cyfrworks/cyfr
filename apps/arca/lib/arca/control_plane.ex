@@ -97,14 +97,17 @@ defmodule Arca.ControlPlane do
   One server holds a database. Ownership is acquired or revived only
   while no row under another node stands live on the database's clock:
   `take/3`, and a `renew/1` that finds its own lease run out (a
-  revival), answer `{:busy, row}` with that row, write nothing and
-  record nothing. The check and the write it admits are one transaction,
-  which holds the database's one write lock from its start
-  (`Arca.Repo.transaction_lock/1` on a key of the control plane's own
-  asserts it), and the database clock is read inside it: two first takes
-  under two node keys share no row, and the write lock makes the second
-  see the first. Every renewal is such a transaction too, so a renewal of
-  a standing lease cannot slip past a take that judged it run out.
+  revival), answer `{:busy, row}` with that row and write nothing. A
+  refused take records nothing; a refused revival records the loss, as a
+  renewal that finds its row taken does, so the server holds no slot and
+  no generation and its next act is a take. The check and the write it
+  admits are one transaction, which holds the database's one write lock
+  from its start (`Arca.Repo.transaction_lock/1` on a key of the control
+  plane's own asserts it), and the database clock is read inside it: two
+  first takes under two node keys share no row, and the write lock makes
+  the second see the first. Every renewal is such a transaction too, so a
+  renewal of a standing lease cannot slip past a take that judged it run
+  out.
 
   ## The release on the row
 
@@ -354,10 +357,11 @@ defmodule Arca.ControlPlane do
   server believed had already lapsed on its own countdown, so it admitted
   nothing in the gap. Such a renewal is a revival, and it is admitted as a
   take is: while a row under another node stands live it answers
-  `{:busy, row}`, writes nothing and records nothing, so the server stays
-  fenced (see "One server"). A take that judged the lease run out raises
-  its fence, so a renewal written after it matches no row and answers
-  `:taken`.
+  `{:busy, row}` and writes nothing, and the loss is recorded before it
+  returns, so the server holds no slot and no generation and its next act
+  is a take (see "One server"). A take that judged the lease run out
+  raises its fence, so a renewal written after it matches no row and
+  answers `:taken`.
 
   `{:error, :database_error}` records nothing: a server that cannot reach
   the row does not know it lost it, and its countdown runs out on its own.
@@ -401,8 +405,15 @@ defmodule Arca.ControlPlane do
     revival? = lease != nil and DateTime.compare(lease, now) != :gt
 
     case if(revival?, do: other_live(slot.node, now), else: nil) do
-      nil -> renew_row(slot, lease_ms, now)
-      row -> {:busy, row}
+      nil ->
+        renew_row(slot, lease_ms, now)
+
+      row ->
+        # Recorded as the refusal answers, inside the transaction, as a
+        # renewal that finds its row taken records it: another server holds
+        # the database whether or not this transaction commits.
+        lost()
+        {:busy, row}
     end
   end
 

@@ -1,32 +1,35 @@
 CYFR Licensing
 ==============
 
-This project uses mixed per-file licensing. The default license is
-**Apache License 2.0**; the `apps/sanctum/` application (Sanctum — the
-auth, policy and tenancy layer) is licensed under the **Functional Source
-License, Version 1.1, Apache 2.0 Future License** (FSL-1.1-Apache-2.0).
-Everything else, including the persistence layer (`apps/arca/`) and the
-tenancy schema migrations, is Apache-2.0.
+CYFR's own code and documentation are licensed under the **Apache License
+2.0**, its authentication, policy and vault (`apps/sanctum/`) included.
+Third parties' code and media in the tree, such as vendored libraries and
+fonts, keep the licenses they carry.
 
-The boundary is the application directory: everything under
-`apps/sanctum/` is FSL-1.1-Apache-2.0, and everything else in the repo is
-Apache-2.0. Source files carry an in-band
-`SPDX-License-Identifier` header (there is no `REUSE.toml`). The canonical
-license texts live in the `LICENSES/` directory, and the FSL zone is
-enforced mechanically by `.github/workflows/license-lint.yml`.
+The repository has one zone reserved for the **Functional Source License,
+Version 1.1, Apache 2.0 Future License** (FSL-1.1-Apache-2.0):
+`apps/enterprise/`, which will hold the hosting application, the software
+that runs many CYFRs for others. That directory does not exist yet, so all
+of CYFR's own code and documentation is Apache-2.0 today.
+
+The boundary is the application directory: CYFR's own code and
+documentation under `apps/enterprise/` will be FSL-1.1-Apache-2.0, and
+everywhere else they are Apache-2.0. The source files
+`.github/workflows/license-lint.yml` checks carry an in-band
+`SPDX-License-Identifier` header (there is no `REUSE.toml`), and that
+workflow enforces the boundary mechanically. The canonical license texts
+live in the `LICENSES/` directory.
 
 * `LICENSES/Apache-2.0.txt` — Apache License 2.0 (OSI-approved).
 * `LICENSES/FSL-1.1-Apache-2.0.txt` — the canonical, unmodified
   Functional Source License 1.1 with Apache 2.0 as the future license.
 
-The FSL restricts third parties from offering CYFR — or substantially the
-same functionality — as a competing commercial product or service.
-Internal use is unrestricted. The FSL also irrevocably grants an
-additional Apache 2.0 license to each released version of an FSL file,
-effective two years after that version is made available; any revision at
-least two years old may be used under Apache 2.0.
+Versions of CYFR published while `apps/sanctum/` was FSL-1.1-Apache-2.0
+stay licensed as they were issued; the FSL grants each of them an
+additional Apache 2.0 license two years after that version was made
+available.
 
 See `FAIR_SOURCE.md` and the `README.md` "License" section for the
-practical implications for self-hosting, distributing, and contributing.
+practical implications.
 
 Copyright 2026 CYFR Works Inc.

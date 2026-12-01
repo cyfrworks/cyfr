@@ -8,11 +8,13 @@
 // # How a build runs
 //
 // Prepare checks a read request and packs it, running nothing but the
-// toolchain's probe: the sources a language needs, the toolchain, the
-// Cargo seed, the host's WIT a reagent compiles against. What the wire's
-// reader refused already (the pairing of language and type, sources none
-// or past their bounds, an unsafe path) is not checked again: a Request is
-// what builderprotocol.ReadRequest answered.
+// toolchain's probe: the sources a language needs, the toolchain, wac for
+// a reagent that embeds libraries, the Cargo seed, the host's WIT a
+// reagent compiles against. What the wire's reader refused already (the
+// pairing of language and type, sources none or inputs past their bounds,
+// an unsafe path, a library's shape, a tincture that names libraries) is
+// not checked again: a Request is what builderprotocol.ReadRequest
+// answered.
 //
 // A build is one POSIX shell script, one of the three files under scripts/.
 // Its sources, for a reagent with the canonical Cargo.toml (Template) where
@@ -34,6 +36,24 @@
 // past a bound is refused as failed, its reason said on a progress line,
 // after whatever lines went before it, which the client then keeps nothing
 // of, never truncated.
+//
+// # A reagent that embeds libraries
+//
+// A reagent's request may name the libraries it embeds
+// (Prima.Manifest.Embeds), each its bytes and its own package's WIT. The
+// build lays the Nth library's WIT, in the request's order, at
+// wit/deps/embeds-N/, where the reagent's world imports it as any WIT
+// dependency, and its bytes beside them in the archive, which the script
+// moves to $HOME/libraries/N.wasm, out of the crate's sources, before
+// Cargo runs. Sources that already hold one of those folders are refused
+// malformed: the build's layout is not theirs to shadow. Once Cargo has
+// built the crate's component, the script composes it with wac, `wac plug`
+// with each library as a plug in the request's order, as the build's uid
+// in its home like Cargo; the composed component is the reagent.wasm the
+// build answers. wac is found on the PATH as cargo is, and a build with
+// libraries where it is not is refused unavailable before anything runs.
+// A build without libraries runs and answers as one did before libraries
+// were named, and needs no wac.
 //
 // # What a build sees
 //
@@ -58,6 +78,7 @@ import (
 	"hash"
 	"os"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -68,7 +89,8 @@ import (
 // The build's three scripts.
 var (
 	// reagentScript builds a reagent: $1 its WASM's file name, $2 the
-	// Cargo seed ("" for none), $3 "--locked" or "".
+	// Cargo seed ("" for none), $3 "--locked" or "", and, for a reagent
+	// that embeds libraries, $4 their count (none given for none).
 	//go:embed scripts/reagent.sh
 	reagentScript string
 	// tinctureScript builds a tincture: $1 the notices script, $2 the
@@ -91,6 +113,10 @@ var (
 const (
 	// noticesFile is the notices' file in a tincture's dist/.
 	noticesFile = "third-party-notices.json"
+	// libraryWasm is a library's bytes' name in its WIT's folder of the
+	// source archive: no WIT file's name (builderprotocol's .wit names), so
+	// it shadows none, and the script moves it out before Cargo runs.
+	libraryWasm = "library.wasm"
 	// packageManifest and lockfile are the npm manifest and the lockfile a
 	// tincture installs from (Compendium.Tincture.Rules.lockfile/0 names
 	// the same file on the control plane).
@@ -163,9 +189,9 @@ type Plan struct {
 // Prepare checks req and packs it, running nothing but the toolchain's
 // probe, under ctx: the plan; a *Refused,
 // malformed for sources that do not make a build of the language and
-// unavailable for a toolchain, a Cargo seed or the WIT this machine lacks;
-// or ctx's error, where ctx ended while the probe ran (available): its
-// deadline, context.DeadlineExceeded, or its cancel.
+// unavailable for a toolchain, wac, a Cargo seed or the WIT this machine
+// lacks; or ctx's error, where ctx ended while the probe ran (available):
+// its deadline, context.DeadlineExceeded, or its cancel.
 func Prepare(ctx context.Context, req builderprotocol.Request, o Options) (*Plan, error) {
 	sources := make(map[string][]byte, len(req.Sources))
 	for _, s := range req.Sources {
@@ -174,12 +200,18 @@ func Prepare(ctx context.Context, req builderprotocol.Request, o Options) (*Plan
 	if err := required(sources, req.Language); err != nil {
 		return nil, err
 	}
+	if err := unshadowed(sources, len(req.Libraries)); err != nil {
+		return nil, err
+	}
 	ok, err := available(ctx, req.Language)
 	switch {
 	case err != nil:
 		return nil, err
 	case !ok:
 		return nil, unavailable("the " + req.Language + " toolchain is not installed in this image")
+	}
+	if len(req.Libraries) > 0 && !composerAvailable() {
+		return nil, unavailable(noComposer)
 	}
 	env := environment(os.Getenv)
 	if req.Language == "rust" {
@@ -217,10 +249,35 @@ func has(sources map[string][]byte, path string) bool {
 	return ok
 }
 
+// embedsDir is the folder the build lays the nth library's WIT in, from 1
+// in the request's order.
+func embedsDir(n int) string { return "wit/deps/embeds-" + strconv.Itoa(n) }
+
+// unshadowed refuses sources that hold the folder of one of the request's
+// libraries, or a file at its name, by the path as PathSafety reads it:
+// the least such path in byte order is named.
+func unshadowed(sources map[string][]byte, libraries int) error {
+	paths := make([]string, 0, len(sources))
+	for path := range sources {
+		paths = append(paths, path)
+	}
+	slices.Sort(paths)
+	for _, path := range paths {
+		named := canonical(path)
+		for n := 1; n <= libraries; n++ {
+			if dir := embedsDir(n); named == dir || strings.HasPrefix(named, dir+"/") {
+				return malformed("the sources hold " + path + ", but " + dir +
+					"/ is where the build lays the WIT of a library the reagent embeds")
+			}
+		}
+	}
+	return nil
+}
+
 // rustPlan is a reagent's plan: the sources less their lock when asked to
 // resolve, their own Cargo.toml or the template, the host's WIT where they
-// carry none of their own, the Cargo seed, and the WASM named after its
-// crate.
+// carry none of their own, each library's WIT and bytes in its folder, the
+// Cargo seed, and the WASM named after its crate.
 func rustPlan(req builderprotocol.Request, sources map[string][]byte, env map[string]string, o Options) (*Plan, error) {
 	if req.Resolve {
 		delete(sources, "Cargo.lock")
@@ -246,14 +303,24 @@ func rustPlan(req builderprotocol.Request, sources map[string][]byte, env map[st
 	for _, w := range wits {
 		sources[w.Path] = []byte(w.Text)
 	}
+	argv := []string{"/bin/sh", "-c", reagentScript, "locus-build", wasm, seed, locked}
+	for i, l := range req.Libraries {
+		dir := embedsDir(i+1) + "/"
+		for _, w := range l.Wit {
+			sources[dir+w.Path] = w.Bytes
+		}
+		sources[dir+libraryWasm] = l.Wasm
+	}
+	if len(req.Libraries) > 0 {
+		argv = append(argv, strconv.Itoa(len(req.Libraries)))
+	}
 	archive, err := packed(sources)
 	if err != nil {
 		return nil, err
 	}
 	return &Plan{
 		language: req.Language, targetType: req.TargetType, env: env, archive: archive, wasm: wasm,
-		argv:     []string{"/bin/sh", "-c", reagentScript, "locus-build", wasm, seed, locked},
-		announce: "Compiling " + req.TargetType + " (rust)...",
+		argv: argv, announce: "Compiling " + req.TargetType + " (rust)...",
 	}, nil
 }
 

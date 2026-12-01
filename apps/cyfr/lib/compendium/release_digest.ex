@@ -17,6 +17,7 @@ defmodule Compendium.ReleaseDigest do
   | Block | Why it is in |
   |---|---|
   | `dependencies` | which entries this one may reach |
+  | `embeds` | the libraries composed into it, each pinned by digest, whose count sets how many memories its run may hold |
   | `needs` | named roles the operator satisfies with vault entries |
   | `caps` | the declared capability ask the operator consents to |
 
@@ -35,7 +36,7 @@ defmodule Compendium.ReleaseDigest do
   alias Prima.JCS
 
   # Include only supported manifest fields in the digest.
-  @security_blocks ~w(dependencies needs caps)
+  @security_blocks ~w(dependencies embeds needs caps)
 
   @type error :: {:invalid_manifest, JCS.error()} | {:invalid_artifact_digest, term()}
 

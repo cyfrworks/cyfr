@@ -82,8 +82,8 @@ resolve afresh and keep the new lock.`,
 		if s, ok := size.(json.Number); ok {
 			fmt.Printf("Size: %s bytes\n", s)
 		}
-		if note := registrationNote(strVal(result, "registration"), normalized); note != "" {
-			fmt.Println(note)
+		if registration := strVal(result, "registration"); registration != "" {
+			fmt.Printf("Registration: %s\n", registration)
 		}
 		return nil
 	},
@@ -143,14 +143,4 @@ var buildValidateCmd = &cobra.Command{
 		}
 		return renderResult(result)
 	},
-}
-
-// registrationNote is the line a compile prints while the server still
-// registers what it built, naming the command that shows the entry
-// once it is registered; none once registration is done.
-func registrationNote(registration, ref string) string {
-	if registration == "" || registration == "done" {
-		return ""
-	}
-	return fmt.Sprintf("Registration: %s (the server registers the artifact in the background; check 'cyfr inspect %s')", registration, ref)
 }

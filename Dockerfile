@@ -110,7 +110,7 @@ ENV LANGUAGE=en_US:en
 ENV LC_ALL=en_US.UTF-8
 
 LABEL org.opencontainers.image.source="https://github.com/cyfrworks/cyfr"
-LABEL org.opencontainers.image.licenses="Apache-2.0 AND FSL-1.1-Apache-2.0"
+LABEL org.opencontainers.image.licenses="Apache-2.0"
 
 ENV ELIXIR_ERL_OPTIONS="+fnu"
 
@@ -123,7 +123,7 @@ COPY --from=builder /opt/cosign/cosign /usr/local/bin/cosign
 # image as app, the user cyfr runs as.
 COPY --from=link /out/cyfr-link /usr/local/bin/cyfr-link
 
-# License notices (Fair Source: Apache-2.0 default + FSL-1.1-Apache-2.0 on Sanctum)
+# License notices
 COPY LICENSE FAIR_SOURCE.md /app/
 COPY LICENSES/ /app/LICENSES/
 

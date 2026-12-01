@@ -335,14 +335,18 @@ class Stack(imagesuite.Stack):
         except http.client.HTTPException as error:
             raise ConnectionError(f"the answer broke off: {error!r}") from error
 
-    def build_lines(self, sources, language, target_type, resolve=False, version=VERSION, athanor_id=None, key=None):
+    def build_lines(self, sources, language, target_type, resolve=False, version=VERSION, athanor_id=None, key=None,
+                    libraries=None):
         """Signs and POSTs a build, and reads its answer: (HTTP status, progress lines, terminal line).
 
         Each build is for an athanor of its own unless one is named.
         `version` is the protocol version the body presents and `key` the
-        builds key it is signed with, this run's by default.
+        builds key it is signed with, this run's by default. `libraries`
+        are those a reagent embeds, in order, each `{reference, wasm, wit}`:
+        its pinned reference, its bytes, sent with their digest, and its own
+        package's WIT files by name.
         """
-        body = json.dumps({
+        wire = {
             "version": version,
             "athanor_id": athanor_id or f"ath_{uuid.uuid4()}",
             "language": language,
@@ -351,7 +355,16 @@ class Stack(imagesuite.Stack):
             # Past the builder's own ceiling, so the ceiling is the budget.
             "deadline": int(time.time() * 1000) + 900_000,
             "sources": [{"path": path, "base64": base64.b64encode(text.encode()).decode()} for path, text in sources.items()],
-        }).encode()
+        }
+        if libraries:
+            wire["libraries"] = [{
+                "reference": library["reference"],
+                "digest": "sha256:" + hashlib.sha256(library["wasm"]).hexdigest(),
+                "wasm": base64.b64encode(library["wasm"]).decode(),
+                "wit": [{"path": path, "base64": base64.b64encode(text.encode()).decode()}
+                        for path, text in library["wit"].items()],
+            } for library in libraries]
+        body = json.dumps(wire).encode()
         header = auth_header(request_key(key or self.key), int(time.time() * 1000), secrets.token_urlsafe(16), body)
         status, lines = self.post(ROUTES["build"], body, {AUTH_HEADER: header})
         progress, terminal = read_answer(lines)

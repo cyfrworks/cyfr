@@ -143,8 +143,8 @@ defmodule PrismWeb.BuildsLive do
     socket = assign(socket, :build_timeout, nil)
     unsubscribe_build(socket)
 
-    # The registration announces itself on the entries topic once it
-    # commits (`Compendium.Registry`); this view says nothing of it.
+    # A build answers once its entry is registered; one whose registration
+    # refused answers that refusal, which the clause below shows.
     {:noreply,
      socket
      |> assign(:build_output, result)

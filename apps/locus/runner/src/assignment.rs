@@ -37,6 +37,10 @@ pub const VERSION: u64 = 1;
 /// The most declared needs an assignment carries.
 pub const MAX_LIST: usize = 256;
 
+/// The most libraries a reagent's artifact composes
+/// (`Prima.Manifest.Embeds.max/0`).
+pub const MAX_LIBRARIES: usize = 2;
+
 /// The members an assignment carries.
 const MEMBERS: [&str; 22] = [
     "v",
@@ -63,7 +67,13 @@ const MEMBERS: [&str; 22] = [
     "lease_until",
 ];
 
-const REAGENT_MEMBERS: [&str; 4] = ["ref", "digest", "declared_needs", "activation_digest"];
+const REAGENT_MEMBERS: [&str; 5] = [
+    "ref",
+    "digest",
+    "declared_needs",
+    "activation_digest",
+    "libraries",
+];
 
 /// The step of a turn that dispatched an assignment.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -79,6 +89,10 @@ pub struct Reagent {
     pub digest: String,
     pub declared_needs: Vec<String>,
     pub activation_digest: Option<String>,
+    /// How many libraries are composed into its artifact, as registration
+    /// proved from its bytes: 0 when the member is absent, else 1 up to
+    /// `MAX_LIBRARIES`; a 0 written is refused.
+    pub libraries: usize,
 }
 
 /// An assignment, as its token carries it. Times are Unix milliseconds.
@@ -253,6 +267,12 @@ fn reagent(value: &Value) -> Option<Reagent> {
         digest: digest(reagent.get("digest")?)?,
         declared_needs: list(reagent.get("declared_needs")?, is_need)?,
         activation_digest: optional(reagent.get("activation_digest"), digest)?,
+        libraries: optional(reagent.get("libraries"), |value| {
+            bounded(value, 1..=MAX_LIBRARIES as u64)
+                .ok()
+                .map(|count| count as usize)
+        })?
+        .unwrap_or(0),
     })
 }
 

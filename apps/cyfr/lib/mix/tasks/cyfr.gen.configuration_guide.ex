@@ -66,9 +66,9 @@ defmodule Mix.Tasks.Cyfr.Gen.ConfigurationGuide do
     variable** is read from the environment (`.env` in the compose stack)
     before the database opens, or decides how the server is reached, or is a
     security posture a stolen operator session must not change: it changes
-    with a restart. A **platform setting** is stored in the database, the
-    same on every server, and a platform admin changes it on Prism's
-    Settings page or through the `settings` tool.
+    with a restart. A **platform setting** is stored in the database, and a
+    platform admin changes it on Prism's Settings page or through the
+    `settings` tool.
 
     Several names below concern the reagents and tinctures the server runs and
     opens. #{Prima.Glossary.sentence(:reagent)}
@@ -147,7 +147,7 @@ defmodule Mix.Tasks.Cyfr.Gen.ConfigurationGuide do
 
     The settings functions are public, so an operator without the console
     reaches them through the release. `bin/cyfr rpc` changes the **running
-    server**: the value is written, announced, and reaches every server as a
+    server**: the value is written, announced, and reaches the server as a
     change on the Settings page does.
 
         bin/cyfr rpc 'IO.inspect(Cyfr.Platform.Settings.list())'

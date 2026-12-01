@@ -96,9 +96,9 @@ defmodule Prima.ReagentFeatures do
   decoded answer is what `Prima.JsonForm.functions/2` compares
   (registration, `Compendium.Registry`). Its standard output is read up
   to `wit_max_bytes/0`; its standard error goes nowhere. Anything the
-  validator does not read, a folder file outside `Prima.PathSafety`'s
-  relative paths or not ending `.wit`, and an answer past its bound or
-  not a JSON object are `:wit_invalid`; no validator, or no answer by the
+  validator does not read, a folder file whose path is not `wit_path?/1`
+  or is named twice, and an answer past its bound or not a JSON object
+  are `:wit_invalid`; no validator, or no answer by the
   deadline, is `:reagent_validator_unavailable`.
   """
 
@@ -220,6 +220,16 @@ defmodule Prima.ReagentFeatures do
   @spec wit_max_bytes() :: pos_integer()
   def wit_max_bytes, do: @wit_max_bytes
 
+  @doc """
+  Whether `path` names a file of a WIT folder: a relative path that
+  `Prima.PathSafety` admits, ending `.wit`. A folder names each file once.
+  """
+  @spec wit_path?(term()) :: boolean()
+  def wit_path?(path) do
+    is_binary(path) and Prima.PathSafety.validate_relative_path(path) == :ok and
+      String.ends_with?(path, ".wit")
+  end
+
   @wit_bytes ~S(exec 2>/dev/null; size=$0; validator=$1; /usr/bin/head -c "$size" | "$validator" component wit --json)
   @wit_folder ~S(exec 2>/dev/null </dev/null; "$0" component wit --json "$1")
 
@@ -249,8 +259,7 @@ defmodule Prima.ReagentFeatures do
     end
   end
 
-  # Every file a relative path that `Prima.PathSafety` admits, named once,
-  # ending `.wit`.
+  # Every file's path `wit_path?/1`, named once.
   defp wit_files(files) when is_list(files) do
     files
     |> Enum.reduce_while({:ok, [], MapSet.new()}, fn
@@ -258,10 +267,9 @@ defmodule Prima.ReagentFeatures do
       when is_list(segments) and segments != [] and is_binary(bytes) ->
         path = if Enum.all?(segments, &is_binary/1), do: Enum.join(segments, "/")
 
-        if is_binary(path) and Prima.PathSafety.validate_relative_path(path) == :ok and
-             String.ends_with?(path, ".wit") and not MapSet.member?(seen, path),
-           do: {:cont, {:ok, [{path, bytes} | acc], MapSet.put(seen, path)}},
-           else: {:halt, {:error, :wit_invalid}}
+        if wit_path?(path) and not MapSet.member?(seen, path),
+          do: {:cont, {:ok, [{path, bytes} | acc], MapSet.put(seen, path)}},
+          else: {:halt, {:error, :wit_invalid}}
 
       _file, _acc ->
         {:halt, {:error, :wit_invalid}}
