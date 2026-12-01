@@ -617,9 +617,9 @@ server_start() {
     tail -n "+$((mark + 1))" "$log" | redact_log "$cell" >&2 ||
       echo "(the boot log could not be redacted, so it is not printed)" >&2
     if [ -n "$died" ]; then
-      echo "::error::the release of cell $cell exited while booting, without answering /api/health/ready on 127.0.0.1:$port" >&2
+      echo "::error::the server in $cell exited while booting, without answering /api/health/ready on 127.0.0.1:$port" >&2
     else
-      echo "::error::the release of cell $cell did not answer /api/health/ready on 127.0.0.1:$port within ${READY_TIMEOUT}s" >&2
+      echo "::error::the server in $cell did not answer /api/health/ready on 127.0.0.1:$port within ${READY_TIMEOUT}s" >&2
     fi
     # A boot that is still going when the window closes is stopped too, so
     # no VM outlives the run that gave up on it.

@@ -1013,7 +1013,7 @@ reserve_stop() {
   cell_directory_stop "$RESERVE"
 }
 
-step "the storage reserve: a cell on a size-limited filesystem"
+step "the storage reserve: a server on a size-limited filesystem"
 RESERVE="$WORK/reserve"
 cell_new "$RESERVE"
 mkdir -p "$RESERVE/tmp"
@@ -1041,7 +1041,7 @@ fill=$((free - RESERVE_BYTES + 8 * 1024 * 1024))
 fallocate -l "$fill" "$LIMITED/filler" || fail "the limited filesystem could not be filled"
 echo "free before the fill: $free bytes; after: $(free_bytes "$LIMITED") bytes"
 reserve_awaits depleted
-[ ! -e "$LIMITED/cyfr-storage-reserve" ] || fail "the depleted cell kept its reserve file"
+[ ! -e "$LIMITED/cyfr-storage-reserve" ] || fail "the depleted server kept its reserve file"
 before="$(free_bytes "$LIMITED")"
 echo "depleted, the reserve file freed: $before bytes free"
 
