@@ -1806,8 +1806,8 @@ defmodule Cyfr.StackShapeTest do
     refute example =~ ~r/^#? ?(LOCUS_BUILDS_KEY|LOCUS_BUILDS_CPU_LIMIT)=/m
 
     # No setting of the control plane's is offered here: the builds role
-    # refuses to start with the database, the keyring, the runtime's root
-    # or the control plane's builds and backends keys in its environment.
+    # refuses to start with the keyring, the runtime's root or the control
+    # plane's builds and backends keys in its environment.
     refute example =~ ~r/^#? ?CYFR_[A-Z_]*=/m
   end
 
@@ -2199,7 +2199,7 @@ defmodule Cyfr.StackShapeTest do
     guide = read!("integration-guide.md")
     assert guide =~ ~r/^\| `LOCUS_RUNTIME_BIND` \|/m and guide =~ ~r/^\| `LOCUS_RUNTIME_PORT` \|/m
 
-    refute example =~ ~r/CYFR_LOCUS_RUNTIME_ROOT|CYFR_DATABASE_UR[L]|CYFR_CRYPTO_KEYRIN[G]=/
+    refute example =~ ~r/CYFR_LOCUS_RUNTIME_ROOT|CYFR_CRYPTO_KEYRIN[G]=/
   end
 
   # One server runs on one SQLite file: nothing in the stack forms a

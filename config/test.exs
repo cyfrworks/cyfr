@@ -42,7 +42,7 @@ config :sanctum, :private_address, "http://h-xeypbemm44chehc5.localhost:4002"
 config :cyfr, mcp_extra_origins: []
 
 # The storage reserve's size, as `config/runtime.exs` sets it for a boot
-# that names none (`Cyfr.RuntimeConfig.resolve_storage_reserve/1`); the
+# that names none (`Cyfr.RuntimeConfig.resolve_storage_reserve/2`); the
 # suite keeps no reserve directory.
 config :cyfr, :storage_reserve_bytes, 64 * 1024 * 1024
 
