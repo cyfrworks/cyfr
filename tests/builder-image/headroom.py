@@ -74,10 +74,15 @@ MEMORY, SHARED = ROLE["memory"], RELEASE["memory"]
 # The role sets no GOGC and no memory limit, so under Go's default its heap
 # may grow to twice what is live before a collection.
 GO_HEAP_GROWTH = 2
-# Measured, not derived: what the readings of one largest result's rise
-# over idle passed GO_HEAP_GROWTH times what the role holds, a count's
-# worth and the queues. Set from READINGS, kept in READINGS_PLACE.
-BUILDS_SLACK = None  # B4: set from the readings before the report
+# Measured, not derived: how far a working role's rise over idle passed
+# GO_HEAP_GROWTH times what it holds, a count's worth and the queues. None
+# did: ten rounds on this tree's image on the verification host
+# (2026-12-01) rose 3.8 to 9.9 MB, a third of that line, so it is 0. GitHub's
+# runners read the runtime suite's like case up to 1.26 times the host's,
+# which leaves this line twice their highest. A role that held one largest
+# result whole rose 143.7 to 150.3 MB in three rounds, five times the line.
+# The readings are in the pull request that set it.
+BUILDS_SLACK = 0
 with open(os.path.join(ROOT, "tests", "fixtures", "locus_settings.json"), encoding="utf-8") as _settings:
     BUILDS_SETTINGS = json.load(_settings)["builds"]["variables"]
 # The settings docker-compose.yml interpolates, which the service never sees.
