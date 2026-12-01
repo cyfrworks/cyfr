@@ -347,16 +347,20 @@ KEEPER_GROUP = imagesuite.service_leaf(ROLE)
 def read_group(stack, uid):
     """The group of the spawn running under `uid` as the kernel accounts it, or None when there is none.
 
-    Absence is the word `absent` from a command that exits 0. The fields are
-    read whole, and the events must carry both OOM counters.
+    Absence is the word `absent` from a command that exits 0: the group is
+    not there, or the keeper removed it while its fields were read, which a
+    wait for a retiring runner's group meets. The fields are read whole, and
+    the events must carry both OOM counters.
     """
-    # Each field is read by its own command, chained so that any failed read ends the script with its status:
-    # a command substitution inside printf's arguments would hide the failure from the status.
+    # Each field is read by its own command, chained so that any failed read ends the chain: a command substitution
+    # inside printf's arguments would hide the failure from the status. A failed read of a group still there fails
+    # the script; one whose group is gone after it is the removal, which takes the directory and its files at once.
     out = imagesuite.read_output(stack.exec(
-        f"g={group(uid)}; if [ -d $g ]; then "
-        "m=$(cat $g/memory.max) && s=$(cat $g/memory.swap.max) && o=$(cat $g/memory.oom.group) && "
-        "p=$(cat $g/memory.peak) && c=$(cat $g/memory.current) && e=$(tr '\\n' ' ' < $g/memory.events) && "
-        "printf 'present|%s|%s|%s|%s|%s|%s\\n' \"$m\" \"$s\" \"$o\" \"$p\" \"$c\" \"$e\"; else echo absent; fi"),
+        f"g={group(uid)}; if [ ! -d $g ]; then echo absent; "
+        "elif m=$(cat $g/memory.max) && s=$(cat $g/memory.swap.max) && o=$(cat $g/memory.oom.group) && "
+        "p=$(cat $g/memory.peak) && c=$(cat $g/memory.current) && e=$(tr '\\n' ' ' < $g/memory.events); then "
+        "printf 'present|%s|%s|%s|%s|%s|%s\\n' \"$m\" \"$s\" \"$o\" \"$p\" \"$c\" \"$e\"; "
+        "elif [ -d $g ]; then exit 1; else echo absent; fi"),
         f"the group of uid {uid}").strip()
     if out == "absent":
         return None

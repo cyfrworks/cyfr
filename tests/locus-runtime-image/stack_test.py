@@ -12,8 +12,10 @@ Usage: python3 -I tests/locus-runtime-image/stack_test.py
 
 import json
 import os
+import shutil
 import subprocess
 import sys
+import tempfile
 import unittest
 from unittest import mock
 
@@ -117,6 +119,49 @@ class Listings(unittest.TestCase):
                 with self.assertRaises(SystemExit) as failed:
                     Observed(rows).runner_processes()
                 self.assertIn("was not read", str(failed.exception.code))
+
+    def test_a_runner_exiting_between_the_listings_reads_is_no_runner_and_a_live_one_unread_fails_it(self):
+        # The listing's own script over a process tree of one pooled runner. Its environment is a directory, which no
+        # read takes, or an empty file, as a runner whose memory is gone reads; `exits` empties its command line as
+        # the environment is read, as the kernel's release of its memory does.
+        def listed(environ, exits):
+            root = tempfile.mkdtemp()
+            self.addCleanup(shutil.rmtree, root)
+            proc = os.path.join(root, "proc", "4242")
+            os.makedirs(proc)
+            with open(os.path.join(proc, "status"), "w") as f:
+                f.write(f"Name:\tcyfr-runner\nUid:\t{stack.POOL_FIRST}\t{stack.POOL_FIRST}\t{stack.POOL_FIRST}\t{stack.POOL_FIRST}\n")
+            with open(os.path.join(proc, "cmdline"), "w") as f:
+                f.write("/usr/local/bin/cyfr-runner\0")
+            if environ is None:
+                os.makedirs(os.path.join(proc, "environ"))
+            else:
+                with open(os.path.join(proc, "environ"), "w") as f:
+                    f.write(environ)
+            bindir = os.path.join(root, "bin")
+            os.makedirs(bindir)
+            with open(os.path.join(bindir, "tr"), "w") as f:
+                f.write(f"#!/bin/sh\nif [ \"$(readlink /proc/$$/fd/0)\" = '{proc}/environ' ] && [ {int(exits)} = 1 ]; then "
+                        f": > '{proc}/cmdline'; fi\nexec {shutil.which('tr')} \"$@\"\n")
+            os.chmod(os.path.join(bindir, "tr"), 0o700)
+
+            class Observed(stack.Stack):
+                def observe(self, script):
+                    return subprocess.run(["/bin/sh", "-c", script.replace("/proc", os.path.join(root, "proc"))],
+                                          env={**os.environ, "PATH": bindir + os.pathsep + os.environ["PATH"]},
+                                          text=True, capture_output=True)
+
+            return Observed.__new__(Observed).runner_processes()
+
+        environ = f"RUNTIME_RUNNER_ID=run_01a1\0HOME={HOME}\0"
+        self.assertEqual(listed(environ, exits=False),
+                         [{"pid": 4242, "uid": stack.POOL_FIRST, "runner": "run_01a1", "home": HOME}])
+        for unread in (None, ""):
+            with self.subTest(environ=unread):
+                self.assertEqual(listed(unread, exits=True), [])
+                with self.assertRaises(SystemExit) as failed:
+                    listed(unread, exits=False)
+                self.assertIn(f"runner 4242's home (uid {stack.POOL_FIRST}) was not read", str(failed.exception.code))
 
     def test_a_stopped_container_holds_no_process_and_no_home(self):
         observed = self.container(NOT_RUNNING, container_state=STOPPED)

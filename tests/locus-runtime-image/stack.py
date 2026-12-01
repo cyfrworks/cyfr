@@ -296,16 +296,26 @@ class Stack(imagesuite.Stack):
         return run("docker", "exec", "--privileged", self.container, "sh", "-c", script, check=False)
 
     def runner_processes(self):
-        """The runners: each pooled uid's cyfr-runner with the runner id and home its environment names, read by the observer (`observe`)."""
+        """The runners: each pooled uid's cyfr-runner with the runner id and home its environment names, read by the observer (`observe`).
+
+        A runner that exits between the listing's reads is no runner: once
+        its memory is released its environment reads empty or fails, and so
+        does its command line. Its command line still naming cyfr-runner
+        after its environment did not read is a runner that was not read,
+        and fails the listing."""
         script = r"""
           for d in /proc/[0-9]*; do
             s="$(cat "$d/status" 2>/dev/null)" || continue
             uid="$(printf '%s\n' "$s" | awk '/^Uid:/ {print $2}')"
             [ "$uid" -ge FIRST ] && [ "$uid" -le LAST ] || continue
             tr '\0' ' ' < "$d/cmdline" 2>/dev/null | grep -q 'cyfr-runner' || continue
-            env="$(tr '\0' '\n' < "$d/environ" 2>/dev/null)" || { [ -e "$d" ] && echo "${d#/proc/}|$uid|unread|unread"; continue; }
+            env="$(tr '\0' '\n' < "$d/environ" 2>/dev/null)" || env=""
             runner="$(printf '%s\n' "$env" | sed -n 's/^RUNTIME_RUNNER_ID=//p')"
             home="$(printf '%s\n' "$env" | sed -n 's/^HOME=//p')"
+            if [ -z "$runner" ] || [ -z "$home" ]; then
+              tr '\0' ' ' < "$d/cmdline" 2>/dev/null | grep -q 'cyfr-runner' || continue
+              runner=unread home=unread
+            fi
             printf '%s|%s|%s|%s\n' "${d#/proc/}" "$uid" "$runner" "$home"
           done""".replace("FIRST", str(POOL_FIRST)).replace("LAST", str(POOL_LAST))
         out = []
@@ -316,8 +326,8 @@ class Stack(imagesuite.Stack):
             if pid.isdigit() and uid.isdigit():
                 # The runner id and the home every proof keys a runner by are required readings: an unread
                 # environment would leave both empty, which matches every process and no home.
-                required(runner, r"[A-Za-z0-9_-]+", f"runner {pid}'s id")
-                required(home, re.escape(HOME_ROOT) + r"/[^/]+", f"runner {pid}'s home")
+                required(runner, r"[A-Za-z0-9_-]+", f"runner {pid}'s id (uid {uid})")
+                required(home, re.escape(HOME_ROOT) + r"/[^/]+", f"runner {pid}'s home (uid {uid})")
                 out.append({"pid": int(pid), "uid": int(uid), "runner": runner, "home": home})
         return out
 
