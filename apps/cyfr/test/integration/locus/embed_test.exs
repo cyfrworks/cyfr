@@ -37,8 +37,7 @@ defmodule Cyfr.Integration.Locus.EmbedTest do
     Cyfr.Test.Sandbox.setup!(tags)
 
     dir = Path.join(System.tmp_dir!(), "embed_#{System.unique_integer([:positive])}")
-    previous = Application.fetch_env(:arca, :base_path)
-    Application.put_env(:arca, :base_path, dir)
+    Prima.Test.Env.put_app_env(:arca, :base_path, dir)
 
     ctx = %{Sanctum.TestContext.local(:api) | athanor_id: Prima.UUID7.generate_id("ath")}
     Arca.Test.Actor.athanor!(ctx.athanor_id)
@@ -48,11 +47,6 @@ defmodule Cyfr.Integration.Locus.EmbedTest do
     on_exit(fn ->
       Prima.Test.Slots.clear_unreaped(Opus.Slots, ctx.athanor_id)
       File.rm_rf!(dir)
-
-      case previous do
-        {:ok, value} -> Application.put_env(:arca, :base_path, value)
-        :error -> Application.delete_env(:arca, :base_path)
-      end
     end)
 
     # Registered after the restore, so it runs before it: the builds'

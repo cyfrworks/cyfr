@@ -31,8 +31,7 @@ defmodule Compendium.EmbedsTest do
     Cyfr.Test.Sandbox.setup!(tags)
 
     dir = Path.join(System.tmp_dir!(), "embeds_#{System.unique_integer([:positive])}")
-    previous = Application.fetch_env(:arca, :base_path)
-    Application.put_env(:arca, :base_path, dir)
+    Prima.Test.Env.put_app_env(:arca, :base_path, dir)
 
     ctx = %{Sanctum.TestContext.local(:api) | athanor_id: Prima.UUID7.generate_id("ath")}
     other = %{Sanctum.TestContext.local(:api) | athanor_id: Prima.UUID7.generate_id("ath")}
@@ -49,11 +48,6 @@ defmodule Compendium.EmbedsTest do
           do: Prima.Test.Slots.clear_unreaped(Opus.Slots, athanor.athanor_id)
 
       File.rm_rf!(dir)
-
-      case previous do
-        {:ok, value} -> Application.put_env(:arca, :base_path, value)
-        :error -> Application.delete_env(:arca, :base_path)
-      end
     end)
 
     # Registered after the restore, so it runs before it.
