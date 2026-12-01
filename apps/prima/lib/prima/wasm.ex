@@ -83,7 +83,7 @@ defmodule Prima.Wasm do
          :ok <- check_magic(bytes),
          :ok <- check_preamble(bytes),
          :ok <- Prima.ReagentFeatures.check(bytes) do
-      {exports, imports, complete?, components} = extract_names(bytes)
+      {exports, imports, complete?, components} = extract_names(bytes, true)
 
       {:ok,
        %{
@@ -152,14 +152,22 @@ defmodule Prima.Wasm do
   #   valuebound ::= 0x00 idx | 0x01 valtype
   #   typebound  ::= 0x00 idx | 0x01
   #   valtype    ::= a primitive type's byte (0x64..0x7f) | a type index (s33)
-  defp extract_names(<<_header::binary-size(8), sections::binary>>) do
-    walk_sections(sections, {[], [], []}, true)
+  #
+  # `top?` is whether these are the outer component's sections: only its
+  # nested components are kept, so a nested one's own are skipped unread.
+  defp extract_names(<<_header::binary-size(8), sections::binary>>, top?) do
+    walk_sections(sections, {[], [], []}, true, top?)
   end
 
-  defp walk_sections(<<>>, {exports, imports, components}, complete?),
+  defp walk_sections(<<>>, {exports, imports, components}, complete?, _top?),
     do: {Enum.reverse(exports), Enum.reverse(imports), complete?, Enum.reverse(components)}
 
-  defp walk_sections(<<id::8, rest::binary>>, {exports, imports, components} = names, complete?) do
+  defp walk_sections(
+         <<id::8, rest::binary>>,
+         {exports, imports, components} = names,
+         complete?,
+         top?
+       ) do
     case parse_leb128_u32(rest) do
       {:ok, size, remaining} when byte_size(remaining) >= size ->
         <<content::binary-size(^size), next::binary>> = remaining
@@ -174,14 +182,14 @@ defmodule Prima.Wasm do
               {found, ok?} = section(content, &import_record/1)
               {{exports, Enum.reverse(found) ++ imports, components}, complete? and ok?}
 
-            @component_section_component ->
+            @component_section_component when top? ->
               {{exports, imports, [nested(content) | components]}, complete?}
 
             _other ->
               {names, complete?}
           end
 
-        walk_sections(next, names, complete?)
+        walk_sections(next, names, complete?, top?)
 
       _truncated_or_bad_leb ->
         {Enum.reverse(exports), Enum.reverse(imports), false, Enum.reverse(components)}
@@ -192,7 +200,7 @@ defmodule Prima.Wasm do
   # imports, read as the outer component's are. Bytes that are no
   # component's are named by their digest and read as incomplete.
   defp nested(<<@wasm_magic, @component_preamble, _rest::binary>> = bytes) do
-    {_exports, imports, complete?, _components} = extract_names(bytes)
+    {_exports, imports, complete?, []} = extract_names(bytes, false)
     %{digest: Prima.Digest.sha256(bytes), imports: imports, complete: complete?}
   end
 
