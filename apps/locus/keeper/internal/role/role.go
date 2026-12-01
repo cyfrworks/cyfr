@@ -5,9 +5,10 @@
 // keeper starts in a space of its own (package serve) with its channel on
 // fd 3 and its own LOCUS_<NAME>_ environment, and which holds the role's
 // key, its listener on its port and its client of the keeper (package
-// keeperclient). The runtime role and the builds role are served here,
-// their services the runtime and builds packages'; each is a role entry of
-// its own (roles): its settings' reader, its keeper and its service.
+// keeperclient). The runtime, builds and backends roles are served here,
+// their services the runtime, builds and backends packages'; each is a
+// role entry of its own (roles): its settings' reader, its keeper and its
+// service.
 //
 // The test build (the directlaunch tag) boots `cyfr-locus role runtime
 // --runner PATH` and `cyfr-locus role builds` without the keeper's
@@ -19,7 +20,7 @@
 // started it. The shipped binary has neither the flag nor the launchers,
 // and never reads its standard input.
 //
-// A role's boot reads its settings (Runtime, Builds), checks that fd 3 is the
+// A role's boot reads its settings (Runtime, Builds, Backends), checks that fd 3 is the
 // keeper's channel, opens its keeper client and attach socket, listens,
 // and prints its ready line (ReadyLine) on its standard output, whatever
 // its log's level. A refused boot prints one line beginning FatalPrefix,
@@ -33,8 +34,10 @@
 // so the keeper's restart is the only restart and a role always starts with
 // nothing to reconcile. A handler's panic is recovered by net/http, which
 // fails that request alone and closes its connection, logged as one error
-// line; a panic anywhere else, the keeper client and the owners a service
-// runs among them, is not recovered, and ends the process.
+// line, but for the backends role's, whose handlers change its owners'
+// state and end the role instead (package backends); a panic anywhere
+// else, the keeper client and the owners a service runs among them, is not
+// recovered, and ends the process, but for a backends session's own.
 package role
 
 import (
@@ -49,6 +52,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/cyfr/locus/keeper/internal/backends"
 	"github.com/cyfr/locus/keeper/internal/builds"
 	"github.com/cyfr/locus/keeper/internal/count"
 	"github.com/cyfr/locus/keeper/internal/listener"
@@ -102,12 +106,15 @@ type roleSettings interface {
 	logs() (level, format string)
 }
 
-func (s Settings) listen() (string, int)        { return s.Bind, s.Port }
-func (s Settings) attach() string               { return s.AttachDir }
-func (s Settings) logs() (string, string)       { return s.LogLevel, s.LogFormat }
-func (s BuildsSettings) listen() (string, int)  { return s.Bind, s.Port }
-func (s BuildsSettings) attach() string         { return s.AttachDir }
-func (s BuildsSettings) logs() (string, string) { return s.LogLevel, s.LogFormat }
+func (s Settings) listen() (string, int)          { return s.Bind, s.Port }
+func (s Settings) attach() string                 { return s.AttachDir }
+func (s Settings) logs() (string, string)         { return s.LogLevel, s.LogFormat }
+func (s BuildsSettings) listen() (string, int)    { return s.Bind, s.Port }
+func (s BuildsSettings) attach() string           { return s.AttachDir }
+func (s BuildsSettings) logs() (string, string)   { return s.LogLevel, s.LogFormat }
+func (s BackendsSettings) listen() (string, int)  { return s.Bind, s.Port }
+func (s BackendsSettings) attach() string         { return s.AttachDir }
+func (s BackendsSettings) logs() (string, string) { return s.LogLevel, s.LogFormat }
 
 // runtimeWork is the runtime role's service on its own settings and keeper.
 type runtimeWork func(context.Context, Settings, runtime.Keeper, *Log) (http.Handler, error)
@@ -129,17 +136,22 @@ var roles = map[string]role{
 		settings: func(environ []string) (roleSettings, error) { return Builds(environ) },
 		service:  buildsService,
 	},
+	"backends": {
+		settings: func(environ []string) (roleSettings, error) { return Backends(environ) },
+		service:  backendsService,
+	},
 }
 
 // keeperOf is a role's keeper as its process holds it: what its service
 // asks of it, as the runtime asks it or as builds do, the channel whose
 // loss ends the role and why it was lost, and what ends with the role.
 type keeperOf struct {
-	runtime runtime.Keeper
-	builds  builds.Keeper
-	lost    <-chan struct{}
-	cause   func() error
-	close   func()
+	runtime  runtime.Keeper
+	builds   builds.Keeper
+	backends backends.Keeper
+	lost     <-chan struct{}
+	cause    func() error
+	close    func()
 }
 
 // Main is `cyfr-locus role NAME`, and in the test build `cyfr-locus role
@@ -245,6 +257,19 @@ func buildsService(_ context.Context, s roleSettings, k keeperOf, log *Log) (htt
 		Key: b.RequestKey, TimeoutMs: uint64(b.TimeoutMs), Cap: b.MaxConcurrent, CargoSeed: b.CargoSeed,
 		Keeper: k.builds, Count: count.New(int64(locusroles.Builds.Memory.Answering)),
 		Nonces: NewNonces(builderprotocol.WindowMs), Log: log,
+	}).Handler(), nil
+}
+
+// backendsService is the backends role's service (package backends): its
+// keys from its settings, a boot of its own, its sessions on its keeper,
+// and its answering and unread counts' bounds. Its jobs and sessions run on
+// the role's context.
+func backendsService(ctx context.Context, s roleSettings, k keeperOf, log *Log) (http.Handler, error) {
+	b := s.(BackendsSettings)
+	return backends.New(ctx, backends.Options{
+		Keys: b.Keys, Boot: backends.NewBoot(), Keeper: k.backends,
+		Count: count.New(int64(locusroles.Backends.Memory.Answering)), Unread: *locusroles.Backends.Memory.Unread,
+		Log: log,
 	}).Handler(), nil
 }
 

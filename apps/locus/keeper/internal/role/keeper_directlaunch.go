@@ -22,8 +22,13 @@ const Usage = "cyfr-locus role runtime --runner PATH | cyfr-locus role builds"
 
 // keeperArgs is whether what follows the role's name is what the test
 // build takes: for the runtime, --runner and the runner program's absolute
-// path; for builds, nothing.
+// path; for builds, nothing. The test build has no backends role: no core
+// test starts it (they speak to a scripted backends), so it has no direct
+// launcher.
 func keeperArgs(name string, args []string) bool {
+	if name == "backends" {
+		return false
+	}
 	if name == "builds" {
 		return len(args) == 0
 	}
