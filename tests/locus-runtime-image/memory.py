@@ -118,6 +118,12 @@ with open(os.path.join(ROOT, "tests", "fixtures", "host_api.json")) as _host:
 # What the probe at the ceiling leaves its allocator for the two answers'
 # values, each about 2.8 MiB, and the write's contents.
 PEAK_SPARE = 16 * MIB
+# How long the peak case's witness must stay away from the control plane once
+# the reads and the write it follows have reached it: a post the runner
+# admitted is sent from the same poll as theirs, and a small one is delivered
+# in milliseconds, while the held calls' answers are due within the host
+# API's window of 30 s (host_api.json, window_ms).
+WITNESS_WINDOW_S = 2.0
 # The run's host budget as the runner derives it (apps/locus/runner/src/budget.rs, C4), read from the runner's own
 # text: budget.rs's constants, each a sum, product or quotient of numbers, of the constants before it and of the
 # relay's and the host API's bounds (relay.rs, host.rs), and its call_room, a host call's argument room. What a run's
@@ -149,9 +155,14 @@ def figure(expression, names):
 
 def constants(source, names=None, prefix=""):
     """The constants of a Rust `source` the rig can read, by name with `prefix`, beside `names`. One written
-    otherwise is left out: budget() stops the case on one it needs, rather than misfill the share."""
+    otherwise is left out: budget() stops the case on one it needs, rather than misfill the share. A name defined
+    twice (a second definition behind a cfg, in a module) stops it too: the rig cannot tell which one runs."""
+    defined = re.findall(r"^\s*(?:pub(?:\([^)]*\))?\s+)?const\s+([A-Z][A-Z0-9_]*)\s*:", source, re.M)
+    twice = sorted({name for name in defined if defined.count(name) > 1})
+    if twice:
+        raise ValueError(f"the runner's source defines {twice} more than once")
     names = dict(names or {})
-    for name, expression in re.findall(r"^(?:pub )?const ([A-Z_]+): (?:u64|usize) =\s*(.+?);", source, re.M | re.S):
+    for name, expression in re.findall(r"^(?:pub )?const ([A-Z][A-Z0-9_]*): (?:u64|usize) =\s*(.+?);", source, re.M | re.S):
         try:
             names[prefix + name] = figure(expression, names)
         except ValueError:
@@ -159,9 +170,19 @@ def constants(source, names=None, prefix=""):
     return names
 
 
+def call_room_of(source):
+    """budget.rs's call_room expression in `lifted` and `args_text`: its one definition, or a ValueError."""
+    defined = re.findall(r"\bfn\s+call_room\b", source)
+    room = re.findall(r"pub const fn call_room\(lifted: u64, args_text: u64\) -> u64 \{\s*(.+?)\s*\}", source, re.S)
+    if len(defined) != 1 or len(room) != 1:
+        raise ValueError(f"budget.rs: call_room is defined {len(defined)} times, {len(room)} of them as the rig reads it")
+    return room[0]
+
+
 @functools.cache
 def budget():
-    """budget.rs's figures, and a host call's argument room as its call_room counts it."""
+    """budget.rs's figures, boundary.rs's (what a call's arguments hold built), and a host call's argument room as
+    its call_room counts it."""
     def read(name):
         with open(os.path.join(RUNNER_SOURCE, name)) as source:
             return source.read()
@@ -169,11 +190,12 @@ def budget():
     bounds = {**constants(read("relay.rs"), prefix="relay__"), **constants(read("host.rs"), prefix="crate__host__")}
     source = read("budget.rs")
     figures = {name: value for name, value in constants(source, bounds).items() if "__" not in name}
-    room = re.search(r"pub const fn call_room\(lifted: u64, args_text: u64\) -> u64 \{\s*(.+?)\s*\}", source, re.S)
-    missing = {"RESERVE_BYTES", "LARGE_ANSWER_BYTES", "SMALL_ANSWER_BYTES"} - set(figures) | ({"call_room"} if room is None else set())
+    figures.update({name: value for name, value in constants(read("boundary.rs")).items() if name == "VAL_BYTES"})
+    room = call_room_of(source)
+    missing = {"RESERVE_BYTES", "LARGE_ANSWER_BYTES", "SMALL_ANSWER_BYTES", "VAL_BYTES"} - set(figures)
     if missing:
-        raise ValueError(f"budget.rs: the rig cannot read {sorted(missing)}")
-    return figures, lambda lifted, args_text: figure(room.group(1), {"lifted": lifted, "args_text": args_text})
+        raise ValueError(f"the rig cannot read {sorted(missing)} from the runner's source")
+    return figures, lambda lifted, args_text: figure(room, {"lifted": lifted, "args_text": args_text})
 
 
 def call_room(lifted, args):
@@ -189,20 +211,61 @@ def storage_room(action, path, contents=0, answer=None):
     return call_room(len(path) + contents, args) + (budget()[0]["SMALL_ANSWER_BYTES"] if answer is None else answer)
 
 
-def full_share(reads, witness, write):
-    """The posts that fill the posts' share: the large reads at `reads`, and a write at `write` whose contents leave
-    the share holding the witness's argument and not its answer, the gap's middle; and what each leaves."""
+def arguments_built(ops):
+    """What the probe's `sizes` call's arguments hold built, which its run reserves from the posts' share before any
+    post (apps/locus/runner/src/boundary.rs, `built`; engine.rs): a value's slot for its one parameter, for each op
+    and for each op's case payload and tuple element, and the text of each case's name and each string. A number
+    holds nothing beyond its slot. The probe's ops are variant cases of a string, a u64 or a tuple of them."""
+    slot = budget()[0]["VAL_BYTES"]
+
+    def payload(value):
+        if isinstance(value, str):
+            return len(value.encode())
+        if isinstance(value, list):
+            return slot * len(value) + sum(payload(element) for element in value)
+        return 0
+
+    return slot + slot * len(ops) + sum(slot + len(case) + payload(value) for op in ops for case, value in op.items())
+
+
+def peak_ops(reads, write, contents, witness):
+    """The peak case's call: the probe at the ceiling, its large reads, its write and the witness."""
+    return ([{"fill": PEAK_SPARE}] + [{"read": path} for path in reads] + [{"write-filled": [write, contents]}]
+            + [{"exists": witness}])
+
+
+def full_share(reads, witness):
+    """The write that fills the posts' share beside the call's arguments and the large `reads`, so that once the
+    witness's argument is reserved nothing of it remains, and its answer waits in the line: the most contents each
+    path of the write's admits, its path the shortest (held/3, held/03, ...) whose remainder is zero, or the least
+    remainder when none is. What each leaves."""
     figures = budget()[0]
-    left = figures["RESERVE_BYTES"] - sum(storage_room("read", path, answer=figures["LARGE_ANSWER_BYTES"]) for path in reads)
+    reads_room = sum(storage_room("read", path, answer=figures["LARGE_ANSWER_BYTES"]) for path in reads)
     argument = storage_room("exists", witness, answer=0)
-    target = left - (argument + figures["SMALL_ANSWER_BYTES"] // 2)
-    low, high = 0, left
-    while low < high:
-        middle = (low + high + 1) // 2
-        low, high = (middle, high) if storage_room("write", write, middle) <= target else (low, middle - 1)
-    return {"share": figures["RESERVE_BYTES"], "contents": low, "after_reads": left,
-            "after_write": left - storage_room("write", write, low), "witness_argument": argument,
-            "witness": argument + figures["SMALL_ANSWER_BYTES"]}
+    best = None
+    for width in range(1, 17):
+        write = "held/" + "3".rjust(width, "0")
+        built = arguments_built(peak_ops(reads, write, 0, witness))
+        room = figures["RESERVE_BYTES"] - built - reads_room - argument
+        low, high = 0, room
+        while low < high:
+            middle = (low + high + 1) // 2
+            low, high = (middle, high) if storage_room("write", write, middle) <= room else (low, middle - 1)
+        remainder = room - storage_room("write", write, low)
+        if remainder >= 0 and (best is None or remainder < best["remainder"]):
+            best = {"share": figures["RESERVE_BYTES"], "built": built, "reads_room": reads_room,
+                    "after_reads": figures["RESERVE_BYTES"] - built - reads_room,
+                    "write": write, "contents": low, "write_room": storage_room("write", write, low),
+                    "witness_argument": argument, "witness": argument + figures["SMALL_ANSWER_BYTES"],
+                    "remainder": remainder}
+        if remainder == 0:
+            break
+    if best is None:
+        raise ValueError("no write fits the posts' share beside the call's arguments, the reads and the witness's argument")
+    best["after_write"] = best["remainder"] + argument
+    return best
+
+
 # What one child holds once every page is touched: all the linear memory
 # the engine lets one run have under the zero authority it runs under, of
 # which it leaves its allocator a little for its last emit.
@@ -600,13 +663,24 @@ def test_runner_bound(stack, plane):
 
 def peak_case(stack, plane, bound, fresh):
     """The probe at the ceiling with its posts' share full: the two large reads it admits, answered together at a host
-    answer's bound, and a write whose contents fill what they leave, so a witness post that follows waits in the line
-    until they are answered. The run completes within its runner's bound, which its group never reaches; prints the
-    spare."""
+    answer's bound, and a write whose contents leave the share exactly the witness's argument, so the witness's post
+    that follows waits in the line until they are answered. The run completes within its runner's bound, which its
+    group never reaches; prints the spare."""
     content = largest_read()
     answer_text = base64.b64encode(os.urandom(content)).decode()
-    reads, write, witness = ("held/1", "held/2"), "held/3", "held/4"
-    share = full_share(reads, witness, write)
+    reads, witness = ("held/1", "held/2"), "held/4"
+    share = full_share(reads, witness)
+    write = share["write"]
+    filled_up = "full" if share["remainder"] == 0 else f"full but for {share['remainder']} bytes, no whole write filling it"
+    if share["remainder"] == 0:
+        expect(share["built"] + share["reads_room"] + share["write_room"] + share["witness_argument"] == share["share"],
+               f"the posts fill their share exactly: the call's arguments ({share['built']} bytes built), both reads "
+               f"({share['reads_room']}), a write of {share['contents']} bytes to {write} ({share['write_room']}) and "
+               f"the witness's argument ({share['witness_argument']}) reserve all {share['share']}; 0 remain, and the "
+               f"witness's answer ({share['witness'] - share['witness_argument']}) waits in the line", share)
+    else:
+        print(f"the posts' share is not filled exactly: no whole write leaves 0 of it; {share['remainder']} bytes "
+              "remain once the witness's argument is reserved", flush=True)
     posted, answer = threading.Event(), threading.Event()
     seen, lock = [], threading.Lock()
     released = {}
@@ -624,10 +698,11 @@ def peak_case(stack, plane, bound, fresh):
             return {"ok": {"size": share["contents"]}}
         return {"ok": {"content": answer_text}}
 
-    ops = ([{"fill": PEAK_SPARE}] + [{"read": path} for path in reads] + [{"write-filled": [write, share["contents"]]}]
-           + [{"exists": witness}])
-    peak = mint(plane, stack, PROBE_REF, wasm(PROBE), call("sizes", {"ops": ops}), "ath_mem_peak",
-                120_000, authority=bound_authority(PROBE_REF, 1, CEILING_BYTES))
+    def witnessed():
+        return [r for r in plane.seen("storage", peak["execution_id"]) if r["args"].get("path") == witness]
+
+    peak = mint(plane, stack, PROBE_REF, wasm(PROBE), call("sizes", {"ops": peak_ops(reads, write, share["contents"], witness)}),
+                "ath_mem_peak", 120_000, authority=bound_authority(PROBE_REF, 1, CEILING_BYTES))
     plane.script("storage", storage, peak["execution_id"])
     release_close = held(plane, "complete", peak["execution_id"])
     try:
@@ -638,10 +713,15 @@ def peak_case(stack, plane, bound, fresh):
         sampler.start()
         try:
             expect(posted.wait(BOOT_S) and sorted(seen) == sorted(reads + (write,)),
-                   f"the probe holds its memory and its posts fill their share: both reads and a write of "
-                   f"{share['contents']} bytes are posted at once, leaving {share['after_write']} of the share's "
-                   f"{share['share']} bytes, under the {share['witness']} the witness's post takes", seen)
+                   f"the probe holds its memory and its posts fill their share: its arguments ({share['built']} bytes "
+                   f"built), both reads and a write of {share['contents']} bytes to {write} are posted at once, leaving "
+                   f"{share['after_write']} of the share's {share['share']} bytes, the witness's argument, and "
+                   f"{share['remainder']} once it is reserved", seen)
             filled = read_group(stack, runner["uid"])
+            time.sleep(WITNESS_WINDOW_S)  # sleep-ok: an absence over a stated window, WITNESS_WINDOW_S above
+            expect(witnessed() == [],
+                   f"the witness's post waits in the line: {WITNESS_WINDOW_S:.0f} s after the reads and the write reached "
+                   "the control plane, it had not", plane.seen("storage", peak["execution_id"]))
             released["t"] = plane.elapsed()
             answer.set()
             plane.wait_for(lambda: [r for r in plane.seen(None, peak["execution_id"]) if r["op"] in ("complete", "fail")],
@@ -654,22 +734,22 @@ def peak_case(stack, plane, bound, fresh):
         answer.set()
         release_close.set()
     close = terminal(plane, peak["execution_id"], BOOT_S)
-    witnessed = [r for r in plane.seen("storage", peak["execution_id"]) if r["args"].get("path") == witness]
+    arrived = witnessed()
     top = max(ended["peak"], sampler.group_peak() or 0)
     print(f"peak: runner {runner['runner']} (uid {runner['uid']}) bounded at {mib(bound)}; fresh it peaked at "
           f"{mib(before and before['peak'])}; with the probe holding {mib(CEILING_BYTES)} its group held "
-          f"{mib(filled['current'])}; with its posts' share full and both reads of {content} bytes answered its group "
-          f"peaked at {mib(top)} ({top} bytes): {top - filled['current']} bytes above the probe at the ceiling, and a "
-          f"spare of {bound - top} bytes ({(bound - top) / MIB:.1f} MiB) under the bound; it holds now "
+          f"{mib(filled['current'])}; with its posts' share {filled_up} and both reads of {content} bytes answered its "
+          f"group peaked at {mib(top)} ({top} bytes): {top - filled['current']} bytes above the probe at the ceiling, "
+          f"and a spare of {bound - top} bytes ({(bound - top) / MIB:.1f} MiB) under the bound; it holds now "
           f"{brief_stat(group_stat(stack, runner['uid']))}", flush=True)
     expect(close["op"] == "complete"
            and close["args"]["outcome"]["output"] == [{"ok": CEILING_BYTES}, {"ok": content}, {"ok": content},
                                                       {"ok": share["contents"]}, {"ok": 0}],
            f"peak: the probe held all {mib(CEILING_BYTES)} the node let it have, one page more refused, both reads "
            f"reached it whole, {content} bytes each, and its write and the witness were answered", close)
-    expect(len(witnessed) == 1 and witnessed[0]["t"] > released["t"],
-           "peak: the share was full: the witness's post waited in the line until the reads and the write were "
-           "answered", {"released": released, "witness": witnessed})
+    expect(len(arrived) == 1 and arrived[0]["t"] > released["t"],
+           f"peak: the share was {filled_up}: the witness's post reached the control plane once, after the reads and "
+           "the write were answered", {"released": released, "witness": arrived})
     expect(filled["current"] >= CEILING_BYTES,
            f"peak: the runner's group was charged the probe's whole memory ({mib(filled['current'])})", filled)
     counted = [ended["events"], sampler.last_events() or {"oom": 0, "oom_kill": 0}]
