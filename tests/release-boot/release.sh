@@ -231,11 +231,11 @@ cell_cli() {
       "$CELL_CLI" "$@" </dev/null
   ) >>"$log" 2>&1 || status=$?
   if [ "$status" -ne 0 ]; then
-    echo "----- the command line's output for cell $cell -----" >&2
+    echo "----- the command line's output for CYFR $cell -----" >&2
     redact_log "$dir" <"$log" >&2 || echo "(the output could not be redacted, so it is not printed)" >&2
-    fail "cyfr $1 exited $status for cell $cell"
+    fail "cyfr $1 exited $status for CYFR $cell"
   fi
-  [ -f "$dir/.env" ] || fail "cyfr $1 left no deployment file for cell $cell"
+  [ -f "$dir/.env" ] || fail "cyfr $1 left no deployment file for CYFR $cell"
   cp "$dir/.env" "$cell/.env"
   rm -rf "$dir"
 }
@@ -251,7 +251,7 @@ cell_set() {
     { print }
     END { if (!done) print line }
   ' "$1/.env" >"$1/.env.part" && cat "$1/.env.part" >"$1/.env" && rm -f "$1/.env.part" ||
-    fail "cell $1's deployment file could not be written"
+    fail "CYFR $1's deployment file could not be written"
 }
 
 # The value cell `$1`'s deployment file assigns NAME `$2`, its last
@@ -295,7 +295,7 @@ cell_new() {
   # The pinned validator, which the release checks as it starts; outside
   # its image it is the checkout's own (scripts/wasm-tools.sh).
   cell_set "$cell" CYFR_WASM_TOOLS "$ROOT/_tools/wasm-tools"
-  cell_pick_port directory_port || fail "could not pick cell $cell's directory port"
+  cell_pick_port directory_port || fail "could not pick CYFR $cell's directory port"
   mkdir -p "$cell/directory"
   printf 'http://%s:%s\n' "$CELL_DIRECTORY_ADDRESS" "$directory_port" >"$cell/directory/url"
   cell_set "$cell" CYFR_DIRECTORY_URL "http://$CELL_DIRECTORY_ADDRESS:$directory_port"
@@ -333,11 +333,11 @@ cell_directory_start() {
     if ! kill -0 "$pid" 2>/dev/null; then
       tail -n 20 "$cell/directory/log" >&2 || true
       cell_directory_stop "$cell"
-      fail "cell $cell's directory ended before it served at $url"
+      fail "CYFR $cell's directory ended before it served at $url"
     fi
     if [ "$SECONDS" -ge "$closes" ]; then
       cell_directory_stop "$cell"
-      fail "cell $cell's directory did not serve at $url within 30 s"
+      fail "CYFR $cell's directory did not serve at $url within 30 s"
     fi
     sleep 0.1
   done
@@ -375,12 +375,12 @@ cell_hostname() {
   [[ "$host" =~ ^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$ ]] ||
     fail "not a lowercase dotted hostname: '$host'"
   cell_reserve_ports "${3:-}" "${4:-}" "${5:-}"
-  cell_pick_port port "${3:-}" || fail "could not pick cell $cell's listener port"
-  cell_pick_port host_api_port "${4:-}" || fail "could not pick cell $cell's host API port"
-  cell_pick_port proxy_port "${5:-}" || fail "could not pick cell $cell's proxy listener port"
+  cell_pick_port port "${3:-}" || fail "could not pick CYFR $cell's listener port"
+  cell_pick_port host_api_port "${4:-}" || fail "could not pick CYFR $cell's host API port"
+  cell_pick_port proxy_port "${5:-}" || fail "could not pick CYFR $cell's proxy listener port"
   for value in "$port" "$host_api_port" "$proxy_port"; do
     [[ "$value" =~ ^[0-9]+$ ]] && [ "$value" -ge 1024 ] && [ "$value" -le 65535 ] ||
-      fail "cell $cell needs listener ports from 1024 to 65535, not '$value'"
+      fail "CYFR $cell needs listener ports from 1024 to 65535, not '$value'"
   done
   if [ "$(cell_value "$cell" CYFR_BROWSER)" != domain ] || [ "$(cell_value "$cell" CYFR_HOST)" != "$host" ]; then
     cell_cli "$cell" access browser domain --domain "$host" --yes
@@ -389,7 +389,7 @@ cell_hostname() {
   cell_set "$cell" CYFR_HOST_API_PORT "$host_api_port"
   cell_set "$cell" CYFR_PROXY_PORT "$proxy_port"
   [ "$(cell_value "$cell" CYFR_BROWSER)" = domain ] && [ "$(cell_value "$cell" CYFR_HOST)" = "$host" ] ||
-    fail "cell $cell has no domain address at $host"
+    fail "CYFR $cell has no domain address at $host"
   printf 'cyfr-%s-%s\n' "${host//./-}" "$$" >"$cell/node"
 }
 
@@ -404,7 +404,7 @@ cell_port() {
 cell_proxy_port() {
   local port
   port="$(sed -n 's/^CYFR_PROXY_PORT=//p' "$1/.env" | tail -1)"
-  [ -n "$port" ] || fail "cell $1 names no proxy listener port: give it a domain address first (cell_hostname)"
+  [ -n "$port" ] || fail "CYFR $1 names no proxy listener port: give it a domain address first (cell_hostname)"
   printf '%s\n' "$port"
 }
 
@@ -443,7 +443,7 @@ cell_assignments() {
       }
       print name "=" value
     }
-  ' "$1/.env" || fail "cell $1's deployment file holds a line the proofs cannot read as the release does"
+  ' "$1/.env" || fail "CYFR $1's deployment file holds a line the proofs cannot read as the release does"
 }
 
 # Run a command with the cell's environment and nothing else of the
@@ -464,7 +464,7 @@ cell_env() {
   cell_assignments "$cell" >"$cell/.env.assignments.$BASHPID"
   mapfile -t assignments <"$cell/.env.assignments.$BASHPID"
   rm -f "$cell/.env.assignments.$BASHPID"
-  [ "${#assignments[@]}" -gt 0 ] || fail "cell $cell's deployment file assigns nothing"
+  [ "${#assignments[@]}" -gt 0 ] || fail "CYFR $cell's deployment file assigns nothing"
 
   assignments+=(
     "CYFR_DATA_PATH=$cell/data"
@@ -583,7 +583,7 @@ READY_PROBE_SECONDS=5
 server_start() {
   local cell="$1" port
   port="$(cell_port "$cell")"
-  [ -n "$port" ] || fail "cell $cell names no CYFR_PORT"
+  [ -n "$port" ] || fail "CYFR $cell names no CYFR_PORT"
 
   # A server left from another run would answer the readiness check below
   # while this boot failed on its ports, and pass for it.
@@ -618,7 +618,7 @@ server_start() {
   done
 
   if [ "$ready" != yes ]; then
-    echo "----- boot log of cell $cell -----" >&2
+    echo "----- boot log of CYFR $cell -----" >&2
     tail -n "+$((mark + 1))" "$log" | redact_log "$cell" >&2 ||
       echo "(the boot log could not be redacted, so it is not printed)" >&2
     if [ -n "$died" ]; then
@@ -647,7 +647,7 @@ server_stop() {
       pids=("${SERVER_PIDS[i]}" ${pids[@]+"${pids[@]}"})
       cells=("${SERVER_CELLS[i]}" ${cells[@]+"${cells[@]}"})
     elif ! server_halt "${SERVER_PIDS[i]}" "${SERVER_CELLS[i]}"; then
-      outlived="${outlived:+$outlived, }cell ${SERVER_CELLS[i]} on 127.0.0.1:$(cell_port "${SERVER_CELLS[i]}")"
+      outlived="${outlived:+$outlived, }CYFR ${SERVER_CELLS[i]} on 127.0.0.1:$(cell_port "${SERVER_CELLS[i]}")"
     fi
   done
   SERVER_PIDS=(${pids[@]+"${pids[@]}"})

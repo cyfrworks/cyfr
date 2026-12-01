@@ -161,7 +161,7 @@ func TestShippedTemplateCarriesInitsAnchors(t *testing.T) {
 			t.Errorf("the shipped template assigns %s, which none's head omits", key)
 		}
 	}
-	for _, key := range []string{secretKeyBaseVar, keyringVar, backendsKeyVar, setupTokenVar, workerRootVar, serviceKeyVar, buildsKeyVar, corsOriginsVar, appArmorEnv} {
+	for _, key := range []string{secretKeyBaseVar, keyringVar, instanceIDVar, backendsKeyVar, setupTokenVar, workerRootVar, serviceKeyVar, buildsKeyVar, corsOriginsVar, appArmorEnv} {
 		if v, assigned := f.value(key); !assigned || v != "" || len(f.assignments(key)) != 1 {
 			t.Errorf("the shipped template does not assign %s empty on one line (%q, assigned: %v)", key, v, assigned)
 		}
@@ -275,9 +275,9 @@ func TestRenderEnvFileShippedTemplate(t *testing.T) {
 	for _, c := range changes {
 		added = append(added, c.key)
 	}
-	// A fresh .env gets the keyring and the builds key too, so a new home
-	// starts and builds.
-	if want := []string{secretKeyBaseVar, backendsKeyVar, setupTokenVar, workerRootVar, serviceKeyVar, appArmorEnv, keyringVar, buildsKeyVar, link.KeyVar, link.PublicVar, link.SecretVar}; !slices.Equal(added, want) {
+	// A fresh .env gets the keyring, the CYFR's id and the builds key too,
+	// so a new home starts and builds.
+	if want := []string{secretKeyBaseVar, backendsKeyVar, setupTokenVar, workerRootVar, serviceKeyVar, appArmorEnv, keyringVar, instanceIDVar, buildsKeyVar, link.KeyVar, link.PublicVar, link.SecretVar}; !slices.Equal(added, want) {
 		t.Errorf("added %v, want %v", added, want)
 	}
 	assertStackPairs(t, got, defaultServiceID)
@@ -288,6 +288,15 @@ func TestRenderEnvFileShippedTemplate(t *testing.T) {
 	again, _ := newEnvFromTemplate(t)
 	if second := assertKeyring(t, again); bytes.Equal(first, second) {
 		t.Errorf("two new .env files hold the same keyring key")
+	}
+	// The CYFR's id, as cyfr reads it (Prima.Instance.valid_id?/1): 16
+	// characters of [a-z2-7], and another .env's is another.
+	id, _ := parseEnvFile(got).value(instanceIDVar)
+	if !regexp.MustCompile(`^[a-z2-7]{16}$`).MatchString(id) {
+		t.Errorf("a fresh .env's %s is %q, not 16 characters of [a-z2-7]", instanceIDVar, id)
+	}
+	if other, _ := parseEnvFile(again).value(instanceIDVar); other == id {
+		t.Errorf("two new .env files name the same CYFR, %s", id)
 	}
 	if v, _ := parseEnvFile(got).value(buildsKeyVar); !regexp.MustCompile(`^[0-9a-f]{64}$`).MatchString(v) {
 		t.Errorf("a fresh .env's %s is %q, not a minted key", buildsKeyVar, v)

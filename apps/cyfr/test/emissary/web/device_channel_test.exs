@@ -79,6 +79,8 @@ defmodule Emissary.Web.DeviceChannelTest do
   @token String.duplicate("7a", 32)
 
   setup context do
+    # A connect resolves its CYFR first (`CyfrWeb.Ingress.acquire_connect/1`).
+    CyfrWeb.ServedInstance.serve()
     Prima.Test.RateLimiter.reset!()
     on_exit(fn -> Prima.Test.RateLimiter.reset!() end)
     if context[:account], do: :ok, else: {:ok, glass: glass()}
@@ -93,7 +95,7 @@ defmodule Emissary.Web.DeviceChannelTest do
       assert [{"/device", DeviceChannel, opts}] =
                Enum.filter(CyfrWeb.Endpoint.__sockets__(), &match?({"/device", _, _}, &1))
 
-      assert opts[:websocket][:connect_info] == [:peer_data, :x_headers]
+      assert opts[:websocket][:connect_info] == [:peer_data, :x_headers, :uri]
       assert opts[:longpoll] == false
     end
 
@@ -2742,7 +2744,8 @@ defmodule Emissary.Web.DeviceChannelTest do
       params: params,
       connect_info: %{
         peer_data: %{address: {127, 0, 0, 1}, port: 50_000, ssl_cert: nil},
-        x_headers: [{"x-cyfr-ingress", Atom.to_string(entry)}]
+        x_headers: [{"x-cyfr-ingress", Atom.to_string(entry)}],
+        uri: URI.parse("http://localhost/device/websocket")
       }
     }
   end

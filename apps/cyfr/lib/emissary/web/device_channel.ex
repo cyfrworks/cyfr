@@ -132,8 +132,8 @@ defmodule Emissary.Web.DeviceChannel do
   its handler, which takes only the renewal exchange's context.
 
   A proof goes to the verifier (`Sanctum.DeviceCerts`), whose first step
-  reads the address's bound without counting, this node's and then the
-  cell's, before any signature is checked. A proof made by the key the
+  reads the address's bound without counting, this server's and then the
+  database's, before any signature is checked. A proof made by the key the
   named client's row stores is that client's, and counts only against
   the client's own budget: a connect only when it fails, a renewal every
   time. Any other proof is no one's, and counts against the address and
@@ -345,8 +345,18 @@ defmodule Emissary.Web.DeviceChannel do
   @impl true
   def child_spec(_opts), do: :ignore
 
+  # The connect is the channel's join: a route that reaches no live CYFR
+  # (`CyfrWeb.Ingress.acquire_connect/1`) is refused here, before any
+  # state is built.
   @impl true
   def connect(%{connect_info: connect_info}) do
+    case CyfrWeb.Ingress.acquire_connect(connect_info) do
+      {:ok, _instance} -> {:ok, joined(connect_info)}
+      {:error, _refusal} -> :error
+    end
+  end
+
+  defp joined(connect_info) do
     ctx =
       Context.build(
         request_id: Prima.UUID7.request_id(),
@@ -356,24 +366,23 @@ defmodule Emissary.Web.DeviceChannel do
         origin: :interactive
       )
 
-    {:ok,
-     %{
-       ctx: ctx,
-       client: nil,
-       cert: nil,
-       connect: nil,
-       challenge: nil,
-       hello: nil,
-       deadline: nil,
-       expiry: nil,
-       keepalive: nil,
-       call_id: nil,
-       received: %{},
-       grants: %{},
-       standing: false,
-       sessions: [],
-       closed: false
-     }}
+    %{
+      ctx: ctx,
+      client: nil,
+      cert: nil,
+      connect: nil,
+      challenge: nil,
+      hello: nil,
+      deadline: nil,
+      expiry: nil,
+      keepalive: nil,
+      call_id: nil,
+      received: %{},
+      grants: %{},
+      standing: false,
+      sessions: [],
+      closed: false
+    }
   end
 
   @impl true

@@ -27,7 +27,8 @@
 #          answers nothing to a container on the edge network, to one on
 #          Docker's default bridge, or at the host's non-loopback address;
 #          the proxy listener answers a container on the edge network in
-#          tailnet and domain, and readiness answers through the kind's
+#          tailnet and domain for the browser address's host and refuses
+#          it 404 under the container's own name, and readiness answers through the kind's
 #          proxy (Caddy; Serve at the node's name; with proxy, at the
 #          publication, asked as a person's proxy forwards). The ports each kind
 #          publishes are the shipped file's, as `docker compose config`
@@ -64,8 +65,9 @@
 #          sent to /login, with every forged forwarding and identity
 #          header as without. In tailnet the
 #          endpoint's HSTS is on the proxy listener's success, error and
-#          refusal answers for the node's name and on none for a loopback
-#          Host or on the loopback listener; in domain the endpoint sends
+#          refusal answers for the node's name, a loopback Host is refused
+#          404 there, through Serve and from the edge network alike, and the
+#          loopback listener sends no HSTS for any host; in domain the endpoint sends
 #          none on its proxy listener, and an answer through Caddy carries
 #          the shipped site's one value. At the ts.net name the origin is
 #          the home's, MCP admits that origin and refuses another, the
@@ -1405,15 +1407,22 @@ print(env["CYFR_PROXY_BIND_ADDRESS"], env["CYFR_HOST_API_BIND"], env["CYFR_HOST_
   fi
 
   step "$kind: the proxy listener, from the edge network, and through the proxy"
-  answer="$(from_network edge "http://cyfr:$pport/api/health")"
+  # Asked as the proxy forwards a request, for the browser address's host:
+  # the proxy listener serves that host alone (CyfrWeb.Ingress).
+  answer="$(from_network edge -H "host: $(env_value CYFR_HOST)" "http://cyfr:$pport/api/health")"
   case "$kind" in
     none | proxy)
       [ "$(status_of "$answer")" = refused ] || fail "in $kind the proxy listener's port answered '$(status_of "$answer")' from the edge network"
       ok "in $kind nothing answers the edge network on port $pport"
       ;;
     *)
-      [ "$(status_of "$answer")" = 200 ] || fail "the proxy listener answered '$(status_of "$answer")' to the edge network, not 200"
-      ok "the proxy listener answers the edge network: 200"
+      [ "$(status_of "$answer")" = 200 ] || fail "the proxy listener answered '$(status_of "$answer")' to the edge network as $(env_value CYFR_HOST), not 200"
+      ok "the proxy listener answers the edge network as $(env_value CYFR_HOST): 200"
+      # The same request under the container's own name, which is no
+      # CYFR's address: refused before anything reads it.
+      answer="$(from_network edge "http://cyfr:$pport/api/health")"
+      [ "$(status_of "$answer")" = 404 ] || fail "the proxy listener answered '$(status_of "$answer")' to the edge network as cyfr:$pport, not 404"
+      ok "the proxy listener refuses the edge network as cyfr:$pport, no CYFR's address: 404"
       ;;
   esac
   case "$kind" in
@@ -1610,7 +1619,7 @@ probe_edge() {
   local m="$1" args=() h
   shift
   for h in "$@"; do args+=(-H "$h"); done
-  from_network edge -H "x-proof-mark: $m" -H "authorization: Bearer $(cat "${PROBE_TOKEN:-$WORK/browser.token}")" -H 'content-type: application/json' \
+  from_network edge -H "x-proof-mark: $m" -H "host: $(env_value CYFR_HOST)" -H "authorization: Bearer $(cat "${PROBE_TOKEN:-$WORK/browser.token}")" -H 'content-type: application/json' \
     -H 'accept: application/json, text/event-stream' -H "mcp-protocol-version: $MCP_VERSION" -H 'mcp-method: tools/list' \
     ${args[@]+"${args[@]}"} --data-binary "$(mcp_list_body)" "http://cyfr:$PROBE_PORT/mcp"
 }
@@ -1734,8 +1743,8 @@ forged_peer() {
 }
 
 # Tailnet's HSTS: the endpoint's value on the proxy listener's answers for
-# the node's name, success, error and refusal alike, and none for a
-# loopback Host or on the loopback listener.
+# the node's name, success, error and refusal alike; a loopback Host there
+# is no CYFR's and is refused 404; and none on the loopback listener.
 hsts_checks() {
   local name answer values
   name="$(env_value CYFR_HOST)"
@@ -1754,18 +1763,19 @@ hsts_checks() {
   [ "$(jget "$answer" status)" = 401 ] || fail "a POST /mcp with a refused credential through Serve answered $(jget "$answer" status), not 401"
   [ "$(hsts_of "$answer")" = "$HSTS" ] || fail "the refusal through Serve carries Strict-Transport-Security '$(hsts_of "$answer")'"
   ok "through Serve, a refused POST /mcp answers 401 with the endpoint's HSTS"
+  # A host that is not the browser address's is no CYFR's on the proxy
+  # listener, the loopback names among them: refused before anything
+  # reads the request (CyfrWeb.Ingress).
   for host in localhost 127.0.0.1 LocalHost; do
     answer="$(fetched "$(tailnet_fetch --host "$host" "https://$name/api/health")")"
-    [ "$(jget "$answer" status)" = 200 ] || fail "through Serve with Host $host, /api/health answered '${answer:-nothing}', not 200"
-    [ -z "$(hsts_of "$answer")" ] || fail "through Serve with Host $host, the answer carries Strict-Transport-Security"
+    [ "$(jget "$answer" status)" = 404 ] || fail "through Serve with Host $host, /api/health answered '${answer:-nothing}', not 404"
   done
-  ok "through Serve with a loopback Host (localhost, 127.0.0.1, LocalHost), 200 and no HSTS"
+  ok "through Serve with a loopback Host (localhost, 127.0.0.1, LocalHost), 404"
   answer="$(from_network edge -H "host: $name" "http://cyfr:$(proxy_port)/api/health")"
   [ "$(hsts_in "$answer")" = "$HSTS" ] || fail "the proxy listener from edge, as $name, carries Strict-Transport-Security '$(hsts_in "$answer")'"
   answer="$(from_network edge -H "host: localhost" "http://cyfr:$(proxy_port)/api/health")"
-  [ "$(status_of "$answer")" = 200 ] || fail "the proxy listener from edge, as localhost, answered '$(status_of "$answer")', not 200"
-  [ -z "$(hsts_in "$answer")" ] || fail "the proxy listener from edge, as localhost, carries Strict-Transport-Security"
-  ok "the proxy listener itself: HSTS for $name, 200 and none for localhost"
+  [ "$(status_of "$answer")" = 404 ] || fail "the proxy listener from edge, as localhost, answered '$(status_of "$answer")', not 404"
+  ok "the proxy listener itself: HSTS for $name, 404 for localhost"
   local code
   for host in "$name" localhost; do
     rm -f "$WORK/lo.head"

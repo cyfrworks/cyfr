@@ -155,6 +155,8 @@ defmodule Cyfr.Platform.Settings.Roster do
     {"CYFR_HOST_API_PORT", "The host API's port (default 4300)."},
     {"CYFR_HOST_API_URL",
      "The address a worker service reaches this server's host API at, carried by every assignment the server issues: an http or https URL with a host name or IPv4 address and no path, since a worker calls CYFR over IPv4 alone (an IPv6 literal refuses the boot); unset, a worker uses its own `LOCUS_RUNTIME_HOST_API_URL`."},
+    {"CYFR_INSTANCE_ID",
+     "The id of the CYFR this installation serves: 16 characters of `a`-`z` and `2`-`7`, 10 random bytes in base32. Required: `cyfr init` mints it into a new `.env`, and a boot without it, or with one of another form, is refused naming it. It names the CYFR for good: the database records it at its first opening and refuses to open under another, so a restore keeps it with the data."},
     {"CYFR_LINK",
      "Whether CYFR's link is on: `on` (`cyfr init` writes it) starts the link service, through which the CYFR app on the installations this CYFR's device list allows reaches it from any network with no browser address, over a relay; `off`, or unset, starts none. `cyfr access link on|off` writes it, and any other value refuses the boot."},
     {"CYFR_LINK_PUBLIC",

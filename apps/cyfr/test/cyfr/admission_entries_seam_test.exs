@@ -33,6 +33,8 @@ defmodule Cyfr.AdmissionEntriesSeamTest do
   @entries Boundaries.admission_entries()
 
   setup do
+    # The device channel's connect resolves its CYFR first.
+    CyfrWeb.ServedInstance.serve()
     Prima.Test.RateLimiter.reset!()
 
     keys = [
@@ -661,7 +663,8 @@ defmodule Cyfr.AdmissionEntriesSeamTest do
         params: %{},
         connect_info: %{
           peer_data: %{address: {127, 0, 0, 1}, port: 50_000, ssl_cert: nil},
-          x_headers: [{"x-cyfr-ingress", "loopback"}]
+          x_headers: [{"x-cyfr-ingress", "loopback"}],
+          uri: URI.parse("http://localhost/device/websocket")
         }
       })
 
