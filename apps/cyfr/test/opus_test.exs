@@ -182,7 +182,7 @@ defmodule OpusTest do
     start_supervised!({ScriptedWorker, ref: "r:local.ta", script: []})
     open = ScriptedWorker.endpoint()
 
-    Application.put_env(:cyfr, :locus_runtime_workers, [open])
+    Prima.Test.Env.put_app_env(:cyfr, :locus_runtime_workers, [open])
     assert {:ok, %{service: "wrk_scripted"}} = Dispatch.worker("r:local.ta")
 
     for shape <- [
@@ -190,7 +190,7 @@ defmodule OpusTest do
           Map.delete(open, :reagents),
           %{open | reagents: "r:local.ta"}
         ] do
-      Application.put_env(:cyfr, :locus_runtime_workers, [shape])
+      Prima.Test.Env.put_app_env(:cyfr, :locus_runtime_workers, [shape])
       assert {:error, :execution_unavailable} = Dispatch.worker("r:local.ta"), inspect(shape)
       assert {:ok, %{service: "wrk_scripted"}} = Dispatch.worker()
     end
