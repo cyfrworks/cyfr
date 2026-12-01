@@ -38,8 +38,7 @@ func buildsEnv(t *testing.T, channel string, more map[string]string) map[string]
 
 // The builds role boots under the keeper on a port of the system's
 // choosing, its ready line naming it, answers health there without a key,
-// and ends ExitLost at its channel's loss, saying so
-// (application_test.exs:52, :194).
+// and ends ExitLost at its channel's loss, saying so.
 func TestTheBuildsRoleServesHealthOnThePortItTookAndEndsAtItsChannelsLoss(t *testing.T) {
 	keeper, theirs, name := channelPair(t)
 	role := start(t, buildsEnv(t, name, nil), "builds", theirs)
@@ -68,7 +67,7 @@ func TestTheBuildsRoleServesHealthOnThePortItTookAndEndsAtItsChannelsLoss(t *tes
 }
 
 // The builds role's boot ends ExitConfig without the keeper's channel, and
-// at a setting it refuses, printing why (application_test.exs:84).
+// at a setting it refuses, printing why.
 func TestTheBuildsRolesBootEndsWithoutTheKeepersChannelOrAtARefusedSetting(t *testing.T) {
 	_, theirs, name := channelPair(t)
 	stdout, stderr, code := boot(t, buildsEnv(t, name, nil), "builds", nil)

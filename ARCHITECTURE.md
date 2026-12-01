@@ -130,7 +130,7 @@ The order describes dependencies, not a request's path. Codex shares no code wit
 
 ### Apps and releases
 
-Two releases: `cyfr` (`prima`, `arca`, `sanctum`, `cyfr`) and `locus` (`prima`, `locus`). Sanctum is an app apart because its licence boundary is an application directory; `cyfr` hosts Host, the domains and the surfaces under Boundary declarations. The keeper, whose binary also runs the runtime role, its drivers and `codex` are Go modules, the CYFR app wrapping `codex`'s binary; the runner, `cyfr-runner`, is a Rust crate.
+Two releases: `cyfr` (`prima`, `arca`, `sanctum`, `cyfr`) and `locus` (`prima`, `locus`). Sanctum is an app apart because its licence boundary is an application directory; `cyfr` hosts Host, the domains and the surfaces under Boundary declarations. The keeper, whose binary also runs the runtime and builds roles, its drivers and `codex` are Go modules, the CYFR app wrapping `codex`'s binary; the runner, `cyfr-runner`, is a Rust crate.
 
 ## 4. How modules talk
 

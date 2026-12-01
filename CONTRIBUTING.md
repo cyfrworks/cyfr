@@ -196,11 +196,11 @@ same worktree refuses, naming the run that holds it.
   NIFs (exqlite's and lazy_html's) nor the tailwind CLI download
   through the deps' own downloads, and the script's header says why.
 - The tests tagged `:requires_rust` build real reagents with plain
-  Cargo, and the test helpers exclude them where `cargo` is not on `PATH`
-  or rustup's default toolchain lacks the `wasm32-wasip2` target
-  (`Locus.Builder.toolchain_available?/1`, which the builder's health
-  answer reports too), and in Locus's suite where no validator is
-  configured. CI runs them on both adapters, so install the
+  Cargo, through the test build of `cyfr-locus role builds`, and the
+  core's test helper excludes them where the role's health answers that
+  no Rust build can run: `cargo` is not on `PATH` or rustup's default
+  toolchain lacks the `wasm32-wasip2` target, the check the builder makes
+  before each build. CI runs them on both adapters, so install the
   target on rustup's default toolchain: a build runs outside the
   checkout, where `rust-toolchain.toml` does not choose the toolchain. Checking the test
   WASM fixtures (`scripts/check-test-wasm.sh`, a handoff check too) also
@@ -217,13 +217,13 @@ same worktree refuses, naming the run that holds it.
   runners run them as the program this checkout built, the pair of
   `scripts/runner.sh build` (the binary and its stamp, the hash of the
   crate but its tests, `rust-toolchain.toml` and `wit/`); the core's suite
-  runs the runtime role as the test build of `cyfr-locus` beside it, with
-  its own stamp (`scripts/locus-bins.sh`). Each refuses a binary that is
+  runs the runtime and builds roles as the test build of `cyfr-locus`
+  beside it, with its own stamp (`scripts/locus-bins.sh`). Each refuses a binary that is
   missing or stale: a stage builds both before its tests
   (`scripts/lib/stage-deps.sh`), and outside a stage `scripts/locus-bins.sh
   build` does. The core's suite therefore needs the Rust and Go toolchains,
-  as the Go runtime's tagged tests do: its test helper starts the runtime
-  role at its boot, and without the binaries no core test runs. Locus's
+  as the Go roles' tagged tests do: its test helper starts both roles at
+  its boot, and without the binaries no core test runs. Locus's
   own suite starts no runner.
 - A test waits on an event or a bounded condition (`assert_receive`,
   `Prima.Test.Wait.wait_until/3`), not on a clock. A `Process.sleep` or

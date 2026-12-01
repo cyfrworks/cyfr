@@ -95,10 +95,9 @@ var variables = append([]Variable{
 }, logVariables...)
 
 // buildsVariables are the names the builds role reads, in the order
-// Locus.Config reads them: the builds', then the log's. The port is read
+// Builds reads them: the builds', then the log's. The port is read
 // in any length, as Elixir's Integer.parse/1 reads one.
-// tests/fixtures/locus_settings.json's builds section holds each, and
-// Locus.Config is held to it.
+// tests/fixtures/locus_settings.json's builds section holds each.
 var buildsVariables = append([]Variable{
 	{Name: "LOCUS_BUILDS_KEY", Setting: "request_key", Accepted: "64 hexadecimal digits (a 32-byte key)", Required: true},
 	{Name: "LOCUS_BUILDS_BIND", Setting: "bind", Accepted: "an IPv4 or IPv6 address", Default: "0.0.0.0"},
@@ -239,12 +238,11 @@ func (s BuildsSettings) Format(f fmt.State, _ rune) { _, _ = io.WriteString(f, s
 // the runtime's, or refuses them with the message the boot prints, which
 // names the variable and never the key. Its port is a decimal integer of
 // any length, a sign before it and leading zeros allowed. Where several
-// values refuse, the message is Locus.Config.from_env/2's, the first in
-// its order: a control-plane name, a LOCUS_ name the role does not read,
-// the key, the bind, the port, the timeout, the concurrency, no key at
-// all, the log's level, the log's format; then the attach directory, the
-// keeper's run folder (KEEPER_RUN_DIR), else DefaultAttachDir, which no
-// LOCUS_BUILDS_ name sets.
+// values refuse, the message is the first in this order: a control-plane
+// name, a LOCUS_ name the role does not read, the key, the bind, the port,
+// the timeout, the concurrency, no key at all, the log's level, the log's
+// format; then the attach directory, the keeper's run folder
+// (KEEPER_RUN_DIR), else DefaultAttachDir, which no LOCUS_BUILDS_ name sets.
 func Builds(environ []string) (BuildsSettings, error) {
 	env, err := environment(environ, buildsVariables)
 	if err != nil {

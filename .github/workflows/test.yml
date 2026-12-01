@@ -617,11 +617,11 @@ jobs:
       - uses: ./.github/actions/locus-bins
         with:
           arch: amd64
-      # The compile-path tests, Locus's own and the control plane's build
-      # over the wire to the real builds service (test/integration/locus),
-      # build real reagents with plain Cargo: they are tagged
-      # :requires_rust and excluded where rustup's default toolchain lacks
-      # the wasm target (Locus.Builder), so it is installed here and
+      # The compile-path tests, the control plane's builds over the wire to
+      # the test build of the builds role (test/integration/locus), build
+      # real reagents with plain Cargo: they are tagged :requires_rust and
+      # excluded where rustup's default toolchain lacks the wasm target (the
+      # role's health answers it), so it is installed here and
       # they actually run. The runner ships rustup. A
       # build runs in a home of its own outside this checkout, so it takes
       # rustup's default toolchain, never the one rust-toolchain.toml makes
@@ -1496,9 +1496,9 @@ jobs:
         run: python3 scripts/builder-smoke.py cyfr-locus:smoke
 
       # Under the same settings: cyfr-locus holds exactly SETUID|SETGID|KILL
-      # and the release none, with no distribution listener, and the release
+      # and the builds role, cyfr-locus's own role builds, none, and the role
       # refuses to serve without cyfr-locus; a build runs under a pooled uid
-      # in a 0700 home, cannot read or signal the release (whose environ
+      # in a 0700 home, cannot read or signal the role (whose environ
       # holds the builds key), list the home root or read a concurrent
       # build's tree; a daemon a build.rs starts is gone, with the home, when
       # the response arrives; with a pool of one uid nothing a build leaves
@@ -1518,7 +1518,7 @@ jobs:
       # hostile JavaScript, Rust build.rs, process-tree and home-filling
       # build each ended at its 1 GiB bound as the wire's `memory` class
       # with no process or home of its uid left, a sibling build completing,
-      # and the release untouched; and, at a pool's work that holds one
+      # and the builds role's process untouched; and, at a pool's work that holds one
       # build, a start beside a build that holds the room refused
       # `no_memory` after the room's wait with what holds it, and placed
       # once the holder is released.
@@ -1728,7 +1728,9 @@ jobs:
       # another's home or /proc environ or the release's, nor signal
       # another backend, a relay, the release or cyfr-locus, and each reads
       # another's command line, the limit the guides state; cyfr-locus
-      # holds exactly SETUID|SETGID|KILL and the release none; releasing an
+      # holds exactly SETUID|SETGID|KILL and the release none, with no
+      # distribution listener, and the release refuses to serve without
+      # cyfr-locus or with a control-plane variable; releasing an
       # owner leaves no process of its uid, a setsid daemon ignoring SIGTERM
       # included, and no home; and when the release dies cyfr-locus
       # retires every backend and exits.

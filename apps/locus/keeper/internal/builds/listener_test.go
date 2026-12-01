@@ -227,8 +227,7 @@ func post(t *testing.T, addr, path string, body []byte, headers ...string) (int,
 // Every case of the vectors' listener section is answered as it says, on
 // one connection a case: each request sent as it says, answered with its
 // status and its line, and the connection closed or kept as it says, a
-// health request answered on it where it stays (listener_test.exs:377,
-// builder_service_test.exs:167-434, :446).
+// health request answered on it where it stays.
 func TestEveryListenerCaseOfTheVectorsIsAnsweredAsItSays(t *testing.T) {
 	v := loadBuilds(t)
 	if len(v.Listener) < 30 {
@@ -333,8 +332,7 @@ func TestEveryListenerCaseOfTheVectorsIsAnsweredAsItSays(t *testing.T) {
 
 // The vectors' request, under its own header, is answered the vectors'
 // line where no toolchain is installed, its place made and dropped; the
-// same request again is replayed (builds_vectors_test.exs:100,
-// builder_service_test.exs:276).
+// same request again is replayed.
 func TestTheVectorsRequestIsAnsweredItsLineThenReplayed(t *testing.T) {
 	v := loadBuilds(t)
 	var clock atomic.Int64
@@ -359,7 +357,7 @@ func TestTheVectorsRequestIsAnsweredItsLineThenReplayed(t *testing.T) {
 
 // Every invalid body is answered with the vectors' refusal, its line byte
 // for byte, or, past the members whose order is fixed, naming one of the
-// unknown members (builds_vectors_test.exs:136).
+// unknown members.
 func TestEveryInvalidBodyIsAnsweredWithTheVectorsLine(t *testing.T) {
 	v := loadBuilds(t)
 	var clock atomic.Int64
@@ -406,8 +404,7 @@ func TestEveryInvalidBodyIsAnsweredWithTheVectorsLine(t *testing.T) {
 
 // Every invalid health body is answered with the vectors' refusal, byte
 // for byte; the health body, and the bodies read as it, are answered
-// without a key with a line of the vectors' shape
-// (builds_vectors_test.exs:166, :202; builder_service_test.exs:160).
+// without a key with a line of the vectors' shape.
 func TestHealthIsAnsweredWithoutAKeyAndEveryInvalidHealthBodyRefused(t *testing.T) {
 	v := loadBuilds(t)
 	var clock atomic.Int64
@@ -443,8 +440,7 @@ func TestHealthIsAnsweredWithoutAKeyAndEveryInvalidHealthBodyRefused(t *testing.
 
 // Every header the vectors reject is refused unauthorized with its reason
 // at its instant, the backends key's and label's among them; and a
-// backends control or invoke header at the build route is malformed
-// (builds_vectors_test.exs:117, backends/auth_test.exs:154, :175).
+// backends control or invoke header at the build route is malformed.
 func TestEveryRejectedHeaderAndEveryBackendsHeaderIsRefused(t *testing.T) {
 	v := loadBuilds(t)
 	var clock atomic.Int64
@@ -492,9 +488,8 @@ func TestEveryRejectedHeaderAndEveryBackendsHeaderIsRefused(t *testing.T) {
 
 // Every pool listener case of locus_pool.json is answered at the builds
 // route in the builds wire's words, the keeper asked after its rev, the
-// connection closed or kept as the case says (pool_route_test.exs:149-252);
-// and no log line carries the configured key, the request key, any
-// service's pool key or a header's MAC (pool_route_test.exs:350).
+// connection closed or kept as the case says; and no log line carries the
+// configured key, the request key, any service's pool key or a header's MAC.
 func TestEveryPoolCaseIsAnsweredInTheBuildsWiresWords(t *testing.T) {
 	var v struct {
 		Wire struct {
@@ -724,7 +719,7 @@ func TestANonceIsReplayedWhateverBecameOfItsFirstRequest(t *testing.T) {
 // A request refused before its body, declaring the most a request may
 // be, is answered to a client that writes its whole body before it reads,
 // and its connection then serves the next request: the body is read off,
-// as Locus.BuilderService reads it, where a connection closed on the
+// as refuseBeforeBody reads it, where a connection closed on the
 // unread body resets the client's write and the answer with it. The
 // sockets are small, as a network's may be, so the body cannot wait in
 // them.
@@ -854,8 +849,7 @@ func TestAConnectionKeptAfterARefusalBeforeTheBodyAnswersItsNextRequestWhole(t *
 }
 
 // A header that did not verify keeps no nonce: the same nonce under a
-// header that verifies is read, and its request answered as it is
-// (builder_service_test.exs:276, its second half).
+// header that verifies is read, and its request answered as it is.
 func TestAHeaderThatDidNotVerifyKeepsNoNonce(t *testing.T) {
 	r := startService(t, nil, nil)
 	other, _ := macenvelope.KeyFromBytes(bytes.Repeat([]byte{1}, 32))
@@ -897,7 +891,7 @@ func TestARefusedRequestsLogLineNamesItsClassAndNothingItCarried(t *testing.T) {
 }
 
 // The slots are one cap for every athanor's builds, taken or refused at
-// once and given back by their holders (application_test.exs:177).
+// once and given back by their holders.
 func TestTheSlotsAreOneCapTakenOrRefusedAtOnce(t *testing.T) {
 	s := slots{cap: 2}
 	if !s.take() || !s.take() || s.take() || s.taken() != 2 {
@@ -909,8 +903,7 @@ func TestTheSlotsAreOneCapTakenOrRefusedAtOnce(t *testing.T) {
 	}
 }
 
-// The listener speaks HTTP/1.1 alone: an h2c preface is closed unanswered
-// (application_test.exs:194).
+// The listener speaks HTTP/1.1 alone: an h2c preface is closed unanswered.
 func TestAnH2cPrefaceIsClosedUnanswered(t *testing.T) {
 	r := startService(t, nil, nil)
 	c := dial(t, r.addr)

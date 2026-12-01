@@ -69,7 +69,7 @@ func channelPeerLogged(t *testing.T) (*keeperclient.Client, net.Conn, *bufio.Rea
 // The build's spawn is the vector's build spawn, which names no bound,
 // member for member: its id and attach are the client's own, and Go writes
 // a request's members in its own order, so the line is compared by its
-// members' bytes (keeper_vectors_test.exs:152). The capacity refusal of it
+// members' bytes. The capacity refusal of it
 // answers the run as capacity, naming the slots' cap.
 func TestTheBuildSpawnIsTheVectorsMemberForMember(t *testing.T) {
 	var v struct {

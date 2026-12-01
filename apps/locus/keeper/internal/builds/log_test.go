@@ -50,7 +50,7 @@ func loadLogVector(t *testing.T) logVector {
 	return v
 }
 
-// The log's bounds are the vector's (diagnostics_test.exs:189).
+// The log's bounds are the vector's.
 func TestTheLogsBoundsAreTheVectors(t *testing.T) {
 	v := loadLogVector(t)
 	if pieceBytes != v.Log.PieceBytes || reserveBytes != v.Log.ReserveBytes || cutMessage != v.Log.CutMessage {
@@ -61,7 +61,7 @@ func TestTheLogsBoundsAreTheVectors(t *testing.T) {
 
 // Every case's lines are admitted to one budget as the vector says: the
 // lines, their charge as their encoded bytes with their newlines, the
-// cut and the reserve (diagnostics_test.exs:199).
+// cut and the reserve.
 func TestEveryLogCaseIsAdmittedAsTheVectorSays(t *testing.T) {
 	v := loadLogVector(t)
 	for _, c := range v.Log.Cases {
@@ -91,8 +91,7 @@ func TestEveryLogCaseIsAdmittedAsTheVectorSays(t *testing.T) {
 	}
 }
 
-// A line is its stage and its message, and an empty message is no line
-// (diagnostics_test.exs:44).
+// A line is its stage and its message, and an empty message is no line.
 func TestALineIsItsStageAndMessageAndAnEmptyMessageIsNone(t *testing.T) {
 	var b budget
 	lines := b.admit(stageOutput, "Compiling vector v0.1.0")
@@ -105,8 +104,7 @@ func TestALineIsItsStageAndMessageAndAnEmptyMessageIsNone(t *testing.T) {
 	}
 }
 
-// Bytes that are not UTF-8 are replaced, so the line encodes
-// (diagnostics_test.exs:54).
+// Bytes that are not UTF-8 are replaced, so the line encodes.
 func TestBytesThatAreNoUTF8AreReplaced(t *testing.T) {
 	var b budget
 	lines := b.admit(stageOutput, "ok \xff\xfe still")
@@ -119,7 +117,7 @@ func TestBytesThatAreNoUTF8AreReplaced(t *testing.T) {
 }
 
 // A line longer than the wire's bound goes out in pieces cut between
-// characters, each within the bound with its stage (diagnostics_test.exs:62).
+// characters, each within the bound with its stage.
 func TestALongLineGoesOutInPiecesCutBetweenCharacters(t *testing.T) {
 	var b budget
 	message := strings.Repeat("é", 65_536)
@@ -147,7 +145,7 @@ func TestALongLineGoesOutInPiecesCutBetweenCharacters(t *testing.T) {
 
 // A build's log stops at its budget behind one line saying so, and stays
 // stopped; the builder's own lines still come from the reserve, and the
-// whole stays within the log's bound (diagnostics_test.exs:77).
+// whole stays within the log's bound.
 func TestABuildsLogStopsAtItsBudgetBehindOneLineAndStaysStopped(t *testing.T) {
 	var b budget
 	var all [][]byte
@@ -176,8 +174,7 @@ func TestABuildsLogStopsAtItsBudgetBehindOneLineAndStaysStopped(t *testing.T) {
 }
 
 // A line is charged at its encoded size, escapes and multi-byte characters
-// included, and a one-byte message costs its whole envelope
-// (diagnostics_test.exs:103, :125).
+// included, and a one-byte message costs its whole envelope.
 func TestALineIsChargedAtItsEncodedSize(t *testing.T) {
 	var b budget
 	message := "a\"\\\x01é"
@@ -203,7 +200,7 @@ func TestALineIsChargedAtItsEncodedSize(t *testing.T) {
 }
 
 // A budget spent at the encoded bound admits nothing further, not even the
-// cut line (diagnostics_test.exs:140).
+// cut line.
 func TestABudgetSpentAtTheBoundAdmitsNothingFurther(t *testing.T) {
 	var b budget
 	for {
@@ -231,7 +228,7 @@ func TestABudgetSpentAtTheBoundAdmitsNothingFurther(t *testing.T) {
 	}
 }
 
-// Every sentence is cut as the vector says (diagnostics_test.exs:226),
+// Every sentence is cut as the vector says,
 // held by builderprotocol.Sentence, which the builder answers its
 // refusals with.
 func TestEverySentenceOfTheLogIsTheVectors(t *testing.T) {

@@ -15,11 +15,11 @@ import (
 	"github.com/cyfr/locus/keeper/internal/wire/pathsafety"
 )
 
-// The tar streams a build's sources enter it in and its outputs leave it
-// in (Locus.Archive). A source archive is built whole in memory (pack): it
-// is bounded by the request that carries it. An output archive is read as
-// it arrives (archiveReader), and nothing of it is kept but the part of a
-// header not yet whole.
+// The tar streams a build's sources enter it in and its outputs leave it in.
+// A source archive is built whole in memory (pack): it is bounded by the
+// request that carries it. An output archive is read as it arrives
+// (archiveReader), and nothing of it is kept but the part of a header not
+// yet whole.
 //
 // An output archive is written by the build and is untrusted, so it is
 // read here by rules of its own, never by archive/tar, which applies an
@@ -35,27 +35,20 @@ import (
 // block is a tar record's block.
 const block = 512
 
-// pack is a tar archive of files, in byte order of path, as
-// Locus.Archive.pack/1 makes one: each a regular file of mode 0644, owned
-// by uid and gid 0, of the time it was packed, and no directory entry. A
-// name is written in ustar where it is ASCII and fits the name field's 100
-// bytes, or splits at the last slash of its first 156 bytes into a prefix
-// of at most 155 and a name of at most 100 (archive/tar's rule), and with
-// a PAX header otherwise, every name not ASCII among them. :erl_tar splits
-// at the last slash alone, so the two write different headers for some
-// ASCII names of 101 to 256 bytes; and where two or more folders join to
-// exactly 156 bytes, :erl_tar writes all of them into the 155-byte prefix,
-// and the build's tar extracts its file one character short in its last
-// folder. The build's tar extracts this writer's archives at the names
-// given (TestPackedSourcesExtractAsTheBuildsTarExtractsThem), and refuses
-// a PAX record whose stated length is one byte short, which :erl_tar
-// writes for some names that are not ASCII.
+// pack is a tar archive of files, in byte order of path: each a regular file
+// of mode 0644, owned by uid and gid 0, of the time it was packed, and no
+// directory entry. A name is written in ustar where it is ASCII and fits the
+// name field's 100 bytes, or splits at the last slash of its first 156 bytes
+// into a prefix of at most 155 and a name of at most 100 (archive/tar's
+// rule), and with a PAX header otherwise, every name not ASCII among them.
+// The build's tar extracts this writer's archives at the names given
+// (TestPackedSourcesExtractAsTheBuildsTarExtractsThem).
 func pack(files map[string][]byte) ([]byte, error) {
 	var buf bytes.Buffer
 	w := tar.NewWriter(&buf)
-	// The whole second it was packed in, as :erl_tar writes it: the writer
-	// rounds a time to the nearest second, and a source stamped in the
-	// future makes the build's tar warn into the build's log.
+	// The whole second it was packed in: the writer rounds a time to the
+	// nearest second, and a source stamped in the future makes the build's
+	// tar warn into the build's log.
 	now := time.Now().Truncate(time.Second)
 	paths := make([]string, 0, len(files))
 	for path := range files {
@@ -140,7 +133,7 @@ const (
 )
 
 // archiveReader reads an output archive of at most maxFiles regular files
-// as it arrives (Locus.Archive.reader/1).
+// as it arrives.
 type archiveReader struct {
 	maxFiles int
 	files    int
@@ -289,11 +282,10 @@ func checksummed(h []byte) bool {
 	return ok && v == sum
 }
 
-// octal reads a numeric field as Locus.Archive does: the field up to its
-// first NUL, trimmed of the whitespace Elixir's String.trim/1 trims, then
-// Integer.parse/2 in base 8, which takes one optional sign and at least one
-// octal digit and must take the whole, its value at least 0. A field in
-// base 256 is none.
+// octal reads a numeric field: the field up to its first NUL, trimmed of the
+// whitespace Elixir's String.trim/1 trims, then Integer.parse/2 in base 8,
+// which takes one optional sign and at least one octal digit and must take
+// the whole, its value at least 0. A field in base 256 is none.
 func octal(field []byte) (uint64, bool) {
 	digits := string(field)
 	if i := strings.IndexByte(digits, 0); i >= 0 {

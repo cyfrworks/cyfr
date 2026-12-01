@@ -4,7 +4,8 @@
 defmodule Prima.CargoToml do
   @moduledoc """
   The canonical Cargo.toml a reagent builds with: one template for the
-  scaffold (`Compendium.Scaffold`) and the build sandbox (`Locus.Builder`).
+  scaffold (`Compendium.Scaffold`) and the Go builds role, which embeds it
+  (`mix cyfr.gen.builder_sources`).
 
   It is plain Cargo for `wasm32-wasip2`: the crate's `src/lib.rs` names
   its world in `wit_bindgen::generate!`, which reads the world and its

@@ -60,7 +60,7 @@ func refusalLine(t *testing.T, r builderprotocol.Refusal) string {
 }
 
 // A build whose sources lack what its language needs is malformed, and
-// nothing runs (builder_test.exs:218, :230).
+// nothing runs.
 func TestSourcesThatMakeNoBuildAreMalformed(t *testing.T) {
 	stubs(t, rustcAnswering(t.TempDir()), "cargo", "rustc", "node", "npm")
 	for _, c := range []struct {
@@ -81,8 +81,7 @@ func TestSourcesThatMakeNoBuildAreMalformed(t *testing.T) {
 
 // A source path that ends in a slash is one the request's reader admits,
 // since PathSafety drops an empty segment, and that cannot be a file of
-// the source archive: Prepare refuses it as malformed, where Elixir packed
-// it and the build's tar made a directory of it, the source's bytes lost.
+// the source archive: Prepare refuses it as malformed.
 func TestASourcePathThatEndsInASlashIsMalformed(t *testing.T) {
 	stubs(t, rustcAnswering(t.TempDir()), "cargo", "rustc", "node", "npm")
 	tincture := []any{
@@ -118,7 +117,7 @@ func TestASourcePathThatEndsInASlashIsMalformed(t *testing.T) {
 }
 
 // A toolchain this machine lacks is unavailable, in the sentence the
-// wire's vectors carry, and nothing runs (builder_test.exs:276).
+// wire's vectors carry, and nothing runs.
 func TestAToolchainThisMachineLacksIsUnavailable(t *testing.T) {
 	t.Setenv("PATH", "/nonexistent")
 	for _, c := range []struct {
@@ -137,7 +136,7 @@ func TestAToolchainThisMachineLacksIsUnavailable(t *testing.T) {
 }
 
 // A configured Cargo seed that is missing is a broken image: unavailable,
-// naming the registry it lacks (builder_test.exs:292).
+// naming the registry it lacks.
 func TestAConfiguredCargoSeedThatIsMissingIsUnavailable(t *testing.T) {
 	withRust(t)
 	_, err := Prepare(context.Background(), request("rust", "reagent", false, "src/lib.rs", "x"), Options{CargoSeed: "/nonexistent/cargo-seed"})
@@ -267,8 +266,7 @@ func TestATincturePlanRunsTheTinctureScriptOnItsSources(t *testing.T) {
 }
 
 // The scripts a plan runs are the files under scripts/ as they are on
-// disk, which Locus.Builder reads too: one definition while both builders
-// exist.
+// disk.
 func TestTheScriptsAreTheFilesBothBuildersRead(t *testing.T) {
 	for name, embedded := range map[string]string{"component.sh": componentScript, "tincture.sh": tinctureScript, "notices.js": noticesScript} {
 		disk, err := os.ReadFile(filepath.Join("scripts", name))
@@ -302,10 +300,10 @@ func TestAPlanCarriesTheBuildsThreeNamesAlone(t *testing.T) {
 	}
 }
 
-// The reagent's WASM is named after the crate, as Locus.Builder's PCRE
-// names it: the first `name = "…"` at a line's start, its whitespace
-// ASCII's six, vertical tab among them; hyphens as underscores;
-// cyfr_reagent, the template's crate, where the manifest names none.
+// The reagent's WASM is named after the crate, as crateName names it: the
+// first `name = "…"` at a line's start, its whitespace ASCII's six, vertical
+// tab among them; hyphens as underscores; cyfr_reagent, the template's
+// crate, where the manifest names none.
 func TestTheComponentIsNamedAfterTheCrate(t *testing.T) {
 	for manifest, want := range map[string]string{
 		"[package]\nname = \"a-b-c\"\n":                                    "a_b_c",
@@ -325,7 +323,7 @@ func TestTheComponentIsNamedAfterTheCrate(t *testing.T) {
 }
 
 // What a build holds of its output is the vector's, part by part
-// (builds_vectors_test.exs, counted).
+// (locus_builds.json's counted).
 func TestWhatABuildHoldsIsTheVectors(t *testing.T) {
 	v := loadLogVector(t)
 	want := map[string]int{
@@ -413,8 +411,7 @@ func refused(s streamed, stage, message string) bool {
 
 // A tincture builds to the files of its dist/, each piece an output line
 // in the archive's order, and its result names each with its size and
-// digest; a file of no bytes leaves no line, its result naming it alone
-// (builder_test.exs:303, :323).
+// digest; a file of no bytes leaves no line, its result naming it alone.
 func TestATinctureAnswersTheFilesOfItsDist(t *testing.T) {
 	archive := tarOf(true, hdr{name: "src/x.js", data: []byte("not an output")},
 		hdr{name: "dist/index.html", data: []byte("hi\n")}, hdr{name: "dist/empty.txt"},
@@ -448,7 +445,7 @@ func TestATinctureAnswersTheFilesOfItsDist(t *testing.T) {
 
 // A reagent answers its WASM, its lock and its crate's WIT files under
 // wit/, said validating as its archive begins, and nothing else the
-// archive holds (builder_test.exs:713).
+// archive holds.
 func TestAReagentAnswersItsWASMLockAndWIT(t *testing.T) {
 	archive := tarOf(true, hdr{name: "other.wasm", data: []byte("no")},
 		hdr{name: "cyfr_reagent.wasm", data: []byte("\x00asm")}, hdr{name: "Cargo.lock", data: []byte("# lock")},
@@ -470,8 +467,7 @@ func TestAReagentAnswersItsWASMLockAndWIT(t *testing.T) {
 }
 
 // Each refusal of an output, said at its stage, which the build answers
-// failed with status 0 after whatever lines went before it
-// (builder_test.exs:361-408, builder.ex:729-766).
+// failed with status 0 after whatever lines went before it.
 func TestEachOutputRefusalIsSaidAtItsStage(t *testing.T) {
 	big := hdr{name: "dist/big", size: strconv.FormatUint(builderprotocol.MaxOutputBytes+1, 8), data: []byte("x"), short: 1}
 	var tooMany []hdr
@@ -518,7 +514,7 @@ func TestEachOutputRefusalIsSaidAtItsStage(t *testing.T) {
 }
 
 // A file past the bound is refused at its header, before any of its bytes
-// leave: only the files before it have lines (builder_test.exs:408).
+// leave: only the files before it have lines.
 func TestAFilePastTheBoundIsRefusedBeforeItsBytesLeave(t *testing.T) {
 	archive := tarOf(false, hdr{name: "dist/a", data: []byte("small")},
 		hdr{name: "dist/big", size: strconv.FormatUint(builderprotocol.MaxOutputBytes, 8), data: make([]byte, 4096), short: 4096})
@@ -561,8 +557,8 @@ func TestARefusalsErrorNamesItsClassAlone(t *testing.T) {
 }
 
 // The vector's paths are the ones the request reader refuses, so the
-// builder, which trusts its reader, never sees one: each of the Elixir
-// builder's request checks that B1's reader holds is refused there.
+// builder, which trusts its reader, never sees one: each of the request
+// checks that B1's reader holds is refused there.
 func TestTheRequestChecksPrepareLeavesToTheReaderAreTheReaders(t *testing.T) {
 	for _, c := range []struct {
 		name string

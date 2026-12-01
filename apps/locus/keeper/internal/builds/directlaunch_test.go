@@ -27,9 +27,9 @@ import (
 	"github.com/cyfr/locus/keeper/internal/wire/builderprotocol"
 )
 
-// The direct launcher's run face (direct_launcher_test.exs:77-154), and real
-// builds through it with this machine's toolchains, each skipped by name
-// where its toolchain is absent, as Locus.Builder's own check answers.
+// The direct launcher's run face, and real builds through it with this
+// machine's toolchains, each skipped by name where its toolchain is absent,
+// as the builder's own check (available) answers.
 
 // launched is what one direct spawn wrote and how it ended.
 type launched struct {
@@ -82,8 +82,7 @@ func launch(t *testing.T, d *DirectLauncher, argv []string, env map[string]strin
 
 // A build sees exactly the launcher's HOME, TMPDIR, USER, LOGNAME and PATH
 // and its spawn's environment, nothing of this process's, and a home of
-// its own under the launcher's root, gone once it ends
-// (direct_launcher_test.exs:92, :110; builder_env_test.exs:94).
+// its own under the launcher's root, gone once it ends.
 func TestADirectBuildSeesItsEnvironmentAloneAndAHomeOfItsOwn(t *testing.T) {
 	root := t.TempDir()
 	t.Setenv("DL_ROLE_SECRET", "not for a build")
@@ -116,8 +115,7 @@ func TestADirectBuildSeesItsEnvironmentAloneAndAHomeOfItsOwn(t *testing.T) {
 	}
 }
 
-// A run delivers stdin, answers stdout and the exit status, and the log
-// (direct_launcher_test.exs:77).
+// A run delivers stdin, answers stdout and the exit status, and the log.
 func TestADirectBuildTakesItsStdinAndAnswersItsExit(t *testing.T) {
 	d := NewDirectLauncher(t.TempDir())
 	l := launch(t, d, []string{"/bin/sh", "-c", "wc -c; printf 'hello\\npartial' >&2; exit 3"}, nil, bytes.Repeat([]byte("s"), 200_000))
@@ -127,7 +125,7 @@ func TestADirectBuildTakesItsStdinAndAnswersItsExit(t *testing.T) {
 }
 
 // A release with no grace kills the build's whole group, its children
-// among them, before its exit is told (direct_launcher_test.exs:122, :134).
+// among them, before its exit is told.
 func TestADirectReleaseKillsTheBuildsGroup(t *testing.T) {
 	d := NewDirectLauncher(t.TempDir())
 	sp, err := d.Spawn(protocol.Request{Argv: []string{"/bin/sh", "-c", "sleep 30 & echo $!; sleep 30"}})
@@ -254,7 +252,7 @@ func directRun(t *testing.T, plan *Plan, deadline time.Duration) (Built, error, 
 }
 
 // A build past its deadline has its group killed and answers timeout,
-// within a bound (direct_launcher_test.exs:122).
+// within a bound.
 func TestADirectBuildPastItsDeadlineIsKilledAndATimeout(t *testing.T) {
 	start := time.Now()
 	plan := &Plan{language: "javascript", targetType: "tincture", argv: []string{"/bin/sh", "-c", "exec sleep 30"}}
@@ -266,8 +264,7 @@ func TestADirectBuildPastItsDeadlineIsKilledAndATimeout(t *testing.T) {
 }
 
 // A tincture builds for real, from its lockfile, with npm, its dist/ its
-// outputs and its build's environment holding no credential of the role's
-// (builder_test.exs:303, :487; builder_env_test.exs:69).
+// outputs and its build's environment holding no credential of the role's.
 func TestATinctureBuildsWithNpm(t *testing.T) {
 	if !availableHere("javascript") {
 		t.Skip("the javascript toolchain is not here: node and npm are not both on PATH")
@@ -293,8 +290,7 @@ func TestATinctureBuildsWithNpm(t *testing.T) {
 
 // A reagent builds for real with plain Cargo for wasm32-wasip2, from the
 // template, its own world and cyfr:host's WIT, answering its WASM, the lock
-// it resolved and the WIT folder it compiled against
-// (builder_test.exs:713).
+// it resolved and the WIT folder it compiled against.
 func TestAReagentBuildsWithCargo(t *testing.T) {
 	if !availableHere("rust") {
 		t.Skip("the rust toolchain is not here: cargo and rustc with the wasm32-wasip2 target")
@@ -356,7 +352,7 @@ impl exports::api::Guest for Echo {
 // Two builds' homes, Cargo homes and npm caches are each their own, under
 // the launcher's root, and go with their build: a stub cargo, the first
 // program the real component script runs once its sources are extracted,
-// says them and leaves a file in its home (builder_env_test.exs:94).
+// says them and leaves a file in its home.
 func TestTwoBuildsHomesCargoHomesAndNpmCachesAreTheirOwnAndGoWithThem(t *testing.T) {
 	stubs := t.TempDir()
 	libdir := t.TempDir()
@@ -413,7 +409,7 @@ func TestTwoBuildsHomesCargoHomesAndNpmCachesAreTheirOwnAndGoWithThem(t *testing
 // The environment a launched build received is the keeper's five names and
 // the build's three of the role's, nothing else of the role's: a stub
 // cargo, the first program the real component script runs after it has
-// extracted its sources, says what it was given (builder_env_test.exs:69).
+// extracted its sources, says what it was given.
 func TestALaunchedBuildReceivesTheThreeNamesAndNoOther(t *testing.T) {
 	stubs := t.TempDir()
 	libdir := t.TempDir()

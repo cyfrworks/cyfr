@@ -775,7 +775,7 @@ func reasonOf(r Refusal) bool {
 // Sentence is text as a refusal's sentence: its bytes that are no UTF-8
 // replaced, a U+FFFD for each maximal invalid subpart as Elixir's
 // String.replace_invalid/1 replaces them, cut between characters to at
-// most MaxLineBytes bytes, and never empty (Locus.Diagnostics.sentence/1).
+// most MaxLineBytes bytes, and never empty.
 func Sentence(text string) string {
 	if s, _ := Head(ReplaceInvalid(text), MaxLineBytes); s != "" {
 		return s
