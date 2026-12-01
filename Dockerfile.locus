@@ -465,15 +465,11 @@ COPY LICENSES/ /app/LICENSES/
 # The crates every scaffolded reagent depends on, fetched once into
 # a root-owned Cargo home; each build copies its registry cache into the
 # build's own Cargo home (`LOCUS_BUILDS_CARGO_SEED`). The manifest is the
-# release's own template, so the seed follows the scaffold. The release
-# boots nothing without a builds key, this one-off command included, so it
-# is given one made here and kept nowhere.
+# one the builds role writes for a build whose sources carry none
+# (`cyfr-locus builds-sources`), so the seed follows the scaffold.
 ENV LOCUS_BUILDS_CARGO_SEED=/opt/cyfr/cargo-seed
-RUN LOCUS_BUILDS_KEY="$(head -c 32 /dev/urandom | od -An -v -tx1 | tr -d ' \n')" \
-    /app/bin/locus eval ' \
-      File.mkdir_p!("/tmp/cargo-seed/src"); \
-      File.write!("/tmp/cargo-seed/src/lib.rs", ""); \
-      File.write!("/tmp/cargo-seed/Cargo.toml", Prima.CargoToml.template())' \
+RUN mkdir -p /tmp/cargo-seed/src && : > /tmp/cargo-seed/src/lib.rs \
+    && cyfr-locus builds-sources Cargo.toml > /tmp/cargo-seed/Cargo.toml \
     && CARGO_HOME="$LOCUS_BUILDS_CARGO_SEED" cargo fetch --manifest-path /tmp/cargo-seed/Cargo.toml \
     && rm -rf /tmp/cargo-seed
 
