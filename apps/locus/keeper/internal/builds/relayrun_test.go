@@ -199,8 +199,7 @@ func framesOf(t *testing.T, frames ...[2]any) []byte {
 }
 
 // What one read of the build's connection carries reaches the build in the
-// order the relay wrote it: an output, a line of its log, the next output
-// (keeper.ex's each_frame).
+// order the relay wrote it: an output, a line of its log, the next output.
 func TestOneReadsFramesReachTheBuildInTheRelaysOrder(t *testing.T) {
 	r := startRelayRun(t, tincturePlan(t, 10), time.Now().Add(time.Minute), true, nil)
 	r.ends(framesOf(t,
@@ -219,7 +218,7 @@ func TestOneReadsFramesReachTheBuildInTheRelaysOrder(t *testing.T) {
 // Stdout read past the deadline is the timeout frame by frame: the frame
 // after one whose output's hand spent the rest of the budget, though the
 // same read carried both, is not handed, and the build is released with no
-// grace and answered timeout (keeper.ex's on_frame).
+// grace and answered timeout.
 func TestAFramePastTheDeadlineIsTheTimeoutThoughOneReadCarriedIt(t *testing.T) {
 	deadline := time.Now().Add(5 * time.Second)
 	r := startRelayRun(t, tincturePlan(t, 10), deadline, true, func(heard string) {
@@ -242,7 +241,7 @@ func TestAFramePastTheDeadlineIsTheTimeoutThoughOneReadCarriedIt(t *testing.T) {
 }
 
 // The keeper's unknown_spawn for the build's spawn, whose relay ended,
-// settles it as retired with no exit reported (keeper_vectors_test.exs:281).
+// settles it as retired with no exit reported.
 func TestAnUnknownSpawnSettlesTheBuildAsRetiredWithNoExit(t *testing.T) {
 	r := startRelayRun(t, tincturePlan(t, 10), time.Now().Add(time.Minute), true, nil)
 	r.relay.Close()
@@ -254,8 +253,7 @@ func TestAnUnknownSpawnSettlesTheBuildAsRetiredWithNoExit(t *testing.T) {
 // A keeper's lines of the wrong shape are no replies and change nothing:
 // an exit with both a code and a signal, one without its memory, a release
 // naming no spawn, each refused as it comes, the client saying so once;
-// the right exit and release after them are still heard
-// (keeper_vectors_test.exs:303).
+// the right exit and release after them are still heard.
 func TestTheKeepersLinesOfTheWrongShapeAreIgnoredAndTheRightOnesHeard(t *testing.T) {
 	r := startRelayRun(t, tincturePlan(t, 10), time.Now().Add(time.Minute), true, nil)
 	r.relay.Close()
@@ -416,7 +414,7 @@ func startLateRun(t *testing.T, deadline time.Time) (*relayRun, protocol.Request
 // A relay that attaches only after the keeper reported the build's exit,
 // and is still being read at the deadline, is stopped there as any: the
 // build released with no grace and answered timeout, its good archive
-// though (keeper.ex's releasing wait, near 831).
+// though.
 func TestALateRelayStillReadAtTheDeadlineIsReleasedAndATimeout(t *testing.T) {
 	r, req := startLateRun(t, time.Now().Add(2*time.Second))
 	relay := r.lateRelay(req, tarOf(true, hdr{name: "dist/a", data: []byte("x")}))
@@ -432,8 +430,7 @@ func TestALateRelayStillReadAtTheDeadlineIsReleasedAndATimeout(t *testing.T) {
 // A relay that attaches only after the keeper reported the build's exit,
 // and whose connection both ends have closed before the deadline, leaves
 // only the keeper's retirement: no release is asked at the deadline, and
-// the build is answered by its exit at the keeper's released, as
-// Locus.Keeper answers it.
+// the build is answered by its exit at the keeper's released.
 func TestALateRelayEndedBeforeTheDeadlineIsAnsweredByItsExitAtTheRelease(t *testing.T) {
 	deadline := time.Now().Add(2 * time.Second)
 	r, req := startLateRun(t, deadline)

@@ -27,9 +27,9 @@ import (
 	"github.com/cyfr/locus/keeper/internal/wire/builderprotocol"
 )
 
-// The direct launcher's run face (direct_launcher_test.exs:77-154), and real
-// builds through it with this machine's toolchains, each skipped by name
-// where its toolchain is absent, as Locus.Builder's own check answers.
+// The direct launcher's run face, and real builds through it with this
+// machine's toolchains, each skipped by name where its toolchain is absent,
+// as the builder's own check (available) answers.
 
 // launched is what one direct spawn wrote and how it ended.
 type launched struct {
@@ -82,8 +82,7 @@ func launch(t *testing.T, d *DirectLauncher, argv []string, env map[string]strin
 
 // A build sees exactly the launcher's HOME, TMPDIR, USER, LOGNAME and PATH
 // and its spawn's environment, nothing of this process's, and a home of
-// its own under the launcher's root, gone once it ends
-// (direct_launcher_test.exs:92, :110; builder_env_test.exs:94).
+// its own under the launcher's root, gone once it ends.
 func TestADirectBuildSeesItsEnvironmentAloneAndAHomeOfItsOwn(t *testing.T) {
 	root := t.TempDir()
 	t.Setenv("DL_ROLE_SECRET", "not for a build")
@@ -116,8 +115,7 @@ func TestADirectBuildSeesItsEnvironmentAloneAndAHomeOfItsOwn(t *testing.T) {
 	}
 }
 
-// A run delivers stdin, answers stdout and the exit status, and the log
-// (direct_launcher_test.exs:77).
+// A run delivers stdin, answers stdout and the exit status, and the log.
 func TestADirectBuildTakesItsStdinAndAnswersItsExit(t *testing.T) {
 	d := NewDirectLauncher(t.TempDir())
 	l := launch(t, d, []string{"/bin/sh", "-c", "wc -c; printf 'hello\\npartial' >&2; exit 3"}, nil, bytes.Repeat([]byte("s"), 200_000))
@@ -127,7 +125,7 @@ func TestADirectBuildTakesItsStdinAndAnswersItsExit(t *testing.T) {
 }
 
 // A release with no grace kills the build's whole group, its children
-// among them, before its exit is told (direct_launcher_test.exs:122, :134).
+// among them, before its exit is told.
 func TestADirectReleaseKillsTheBuildsGroup(t *testing.T) {
 	d := NewDirectLauncher(t.TempDir())
 	sp, err := d.Spawn(protocol.Request{Argv: []string{"/bin/sh", "-c", "sleep 30 & echo $!; sleep 30"}})
@@ -254,7 +252,7 @@ func directRun(t *testing.T, plan *Plan, deadline time.Duration) (Built, error, 
 }
 
 // A build past its deadline has its group killed and answers timeout,
-// within a bound (direct_launcher_test.exs:122).
+// within a bound.
 func TestADirectBuildPastItsDeadlineIsKilledAndATimeout(t *testing.T) {
 	start := time.Now()
 	plan := &Plan{language: "javascript", targetType: "tincture", argv: []string{"/bin/sh", "-c", "exec sleep 30"}}
@@ -266,8 +264,7 @@ func TestADirectBuildPastItsDeadlineIsKilledAndATimeout(t *testing.T) {
 }
 
 // A tincture builds for real, from its lockfile, with npm, its dist/ its
-// outputs and its build's environment holding no credential of the role's
-// (builder_test.exs:303, :487; builder_env_test.exs:69).
+// outputs and its build's environment holding no credential of the role's.
 func TestATinctureBuildsWithNpm(t *testing.T) {
 	if !availableHere("javascript") {
 		t.Skip("the javascript toolchain is not here: node and npm are not both on PATH")
@@ -293,8 +290,7 @@ func TestATinctureBuildsWithNpm(t *testing.T) {
 
 // A reagent builds for real with plain Cargo for wasm32-wasip2, from the
 // template, its own world and cyfr:host's WIT, answering its WASM, the lock
-// it resolved and the WIT folder it compiled against
-// (builder_test.exs:713).
+// it resolved and the WIT folder it compiled against.
 func TestAReagentBuildsWithCargo(t *testing.T) {
 	if !availableHere("rust") {
 		t.Skip("the rust toolchain is not here: cargo and rustc with the wasm32-wasip2 target")
@@ -356,7 +352,7 @@ impl exports::api::Guest for Echo {
 // Two builds' homes, Cargo homes and npm caches are each their own, under
 // the launcher's root, and go with their build: a stub cargo, the first
 // program the real component script runs once its sources are extracted,
-// says them and leaves a file in its home (builder_env_test.exs:94).
+// says them and leaves a file in its home.
 func TestTwoBuildsHomesCargoHomesAndNpmCachesAreTheirOwnAndGoWithThem(t *testing.T) {
 	stubs := t.TempDir()
 	libdir := t.TempDir()
@@ -413,7 +409,7 @@ func TestTwoBuildsHomesCargoHomesAndNpmCachesAreTheirOwnAndGoWithThem(t *testing
 // The environment a launched build received is the keeper's five names and
 // the build's three of the role's, nothing else of the role's: a stub
 // cargo, the first program the real component script runs after it has
-// extracted its sources, says what it was given (builder_env_test.exs:69).
+// extracted its sources, says what it was given.
 func TestALaunchedBuildReceivesTheThreeNamesAndNoOther(t *testing.T) {
 	stubs := t.TempDir()
 	libdir := t.TempDir()
@@ -462,5 +458,190 @@ func TestALaunchedBuildReceivesTheThreeNamesAndNoOther(t *testing.T) {
 	want := []string{"CARGO_HOME", "HOME", "LANG", "LC_ALL", "LOGNAME", "PATH", "RUSTUP_HOME", "TMPDIR", "USER", "npm_config_cache"}
 	if !slices.Equal(names, want) || got["RUSTUP_HOME"] != "/opt/rustup" || got["LANG"] != "C.UTF-8" {
 		t.Fatalf("the build received %v", got)
+	}
+}
+
+// A build in flight when its launcher closes, a child of its own left in
+// its group, is ended with its whole group, and Close returns once it is
+// reaped and its home removed: nothing a build started runs or writes under
+// the launcher's root once Close has returned. A start after Close is
+// refused.
+func TestABuildInFlightIsEndedWithItsGroupAndItsHomeAtClose(t *testing.T) {
+	root := t.TempDir()
+	d := NewDirectLauncher(root)
+	t.Cleanup(d.Close)
+	sp, err := d.Spawn(protocol.Request{Argv: []string{"/bin/sh", "-c", "sleep 600 & echo $!; sleep 600"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := sp.(*directSpawn)
+	// Ended, if the launcher left it running, by a kill that signals
+	// nothing once it is reaped.
+	t.Cleanup(s.child.Kill)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	child := 0
+	for child == 0 {
+		e, err := sp.Next(ctx)
+		if err != nil {
+			t.Fatalf("the build did not name its child: %v", err)
+		}
+		if e.Kind == keeperclient.EventData {
+			child, _ = strconv.Atoi(strings.TrimSpace(string(e.Data)))
+			sp.Taken()
+		}
+	}
+	if child < 2 {
+		t.Fatalf("no child's pid: %d", child)
+	}
+	closed := make(chan struct{})
+	go func() { d.Close(); close(closed) }()
+	select {
+	case <-closed:
+	case <-time.After(10 * time.Second):
+		t.Fatal("Close did not return within 10 s with a build in flight")
+	}
+	select {
+	case <-s.child.Done():
+	default:
+		t.Fatal("Close returned with the build unreaped")
+	}
+	// Killed is gone or a zombie not yet reaped: whoever reaps an orphan
+	// does so in its own time, which this test does not hold.
+	if !deadWithin(child, 5*time.Second) {
+		t.Fatalf("the build's child %d outlived the launcher's Close", child)
+	}
+	if left, err := os.ReadDir(root); err != nil || len(left) != 0 {
+		t.Fatalf("Close left %v under the launcher's root (%v)", left, err)
+	}
+	if sp, err := d.Spawn(protocol.Request{Argv: []string{"/bin/true"}}); err == nil {
+		t.Fatalf("a start after Close was answered %v", sp)
+	}
+}
+
+// A start in flight when the launcher closes, its build started but not yet
+// registered, is refused, and its build is reaped and its home removed
+// before the start answers, which Close waits for: once Close has returned,
+// nothing the launcher started lives.
+func TestAStartInFlightWhenTheLauncherClosesLeavesNoBuild(t *testing.T) {
+	root := t.TempDir()
+	d := NewDirectLauncher(root)
+	t.Cleanup(d.Close)
+	started := make(chan *directSpawn, 1)
+	goOn := make(chan struct{})
+	d.start = func(id, root string, argv []string, env map[string]string, forget func(*directSpawn)) (*directSpawn, error) {
+		s, err := startDirect(id, root, argv, env, forget)
+		if err == nil {
+			started <- s
+			<-goOn
+		}
+		return s, err
+	}
+	type answer struct {
+		spawn Spawn
+		err   error
+	}
+	answered := make(chan answer, 1)
+	go func() {
+		sp, err := d.Spawn(protocol.Request{Argv: []string{"/bin/sh", "-c", "exec sleep 60"}})
+		answered <- answer{sp, err}
+	}()
+	var s *directSpawn
+	select {
+	case s = <-started:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the build did not start within 10 s")
+	}
+	t.Cleanup(s.child.Kill)
+	closed := make(chan struct{})
+	go func() { d.Close(); close(closed) }()
+	// The start goes on only once Close has ended the launcher, which it
+	// does before it waits for the start.
+	for end := time.Now().Add(10 * time.Second); ; {
+		d.mu.Lock()
+		ended := d.ended
+		d.mu.Unlock()
+		if ended {
+			break
+		}
+		if time.Now().After(end) {
+			t.Fatal("Close did not end the launcher within 10 s")
+		}
+		time.Sleep(time.Millisecond) // sleep-ok: a bounded wait for Close's first step
+	}
+	close(goOn)
+	select {
+	case <-closed:
+	case <-time.After(10 * time.Second):
+		t.Fatal("Close did not return within 10 s")
+	}
+	var a answer
+	select {
+	case a = <-answered:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the start did not answer within 10 s")
+	}
+	if a.err == nil {
+		t.Errorf("a start the launcher's Close met in flight was answered %v", a.spawn)
+	}
+	select {
+	case <-s.child.Done():
+	default:
+		t.Fatalf("build %s outlived the launcher's Close and its start's answer", s.id)
+	}
+	if left, err := os.ReadDir(root); err != nil || len(left) != 0 {
+		t.Fatalf("the refused start left %v under the launcher's root (%v)", left, err)
+	}
+}
+
+// Close returns only once a start it met in flight has been refused, its
+// build reaped and its home removed: the role exits on Close's return, so a
+// build left to its start's own refusal would never be ended.
+func TestCloseReturnsOnlyOnceAStartItMetInFlightIsReapedAndItsHomeGone(t *testing.T) {
+	root := t.TempDir()
+	d := NewDirectLauncher(root)
+	started := make(chan *directSpawn, 1)
+	goOn := make(chan struct{})
+	d.start = func(id, root string, argv []string, env map[string]string, forget func(*directSpawn)) (*directSpawn, error) {
+		s, err := startDirect(id, root, argv, env, forget)
+		if err == nil {
+			started <- s
+			<-goOn
+		}
+		return s, err
+	}
+	go func() { _, _ = d.Spawn(protocol.Request{Argv: []string{"/bin/sh", "-c", "exec sleep 60"}}) }()
+	var s *directSpawn
+	select {
+	case s = <-started:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the build did not start within 10 s")
+	}
+	t.Cleanup(s.child.Kill)
+	closed := make(chan struct{})
+	go func() { d.Close(); close(closed) }()
+	select {
+	case <-closed:
+		select {
+		case <-s.child.Done():
+		default:
+			entries, _ := os.ReadDir(root)
+			t.Errorf("Close returned with build %s, met in flight, unreaped and %d homes under its root", s.id, len(entries))
+		}
+	case <-time.After(500 * time.Millisecond): // the start is held: Close waits for it
+	}
+	close(goOn)
+	select {
+	case <-closed:
+	case <-time.After(10 * time.Second):
+		t.Fatal("Close did not return once the start went on")
+	}
+	select {
+	case <-s.child.Done():
+	default:
+		t.Fatal("Close returned with the start's build unreaped")
+	}
+	if left, _ := os.ReadDir(root); len(left) != 0 {
+		t.Fatalf("Close left %v under its root", left)
 	}
 }

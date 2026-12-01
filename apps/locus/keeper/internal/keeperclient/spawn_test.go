@@ -163,8 +163,7 @@ func TestAPromptOwnerKeepsTheLastFrameAfterAnOldRead(t *testing.T)  { promptOwne
 
 // What one read of a relay's connection carries reaches the owner a frame
 // at a time, in the order the relay wrote it, each frame of a stream's
-// bytes one data event, and the next only on the owner's word for the last
-// (keeper.ex's each_frame).
+// bytes one data event, and the next only on the owner's word for the last.
 func TestOneReadsFramesReachTheOwnerInTheRelaysOrderEachOnItsWord(t *testing.T) {
 	c, p, _ := newPeer(t)
 	sp, relay := attachedProgram(t, c, p)

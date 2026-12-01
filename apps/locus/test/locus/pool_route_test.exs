@@ -3,14 +3,14 @@
 
 defmodule Locus.PoolRouteTest do
   @moduledoc """
-  The pool wire's route (`Locus.PoolRoute`) on each service of this
-  release that mounts it, the builds service and the backends service:
-  each serves its role's report, asked of its own keeper, under the pool
-  key derived from its own key, refuses a header signed with another
-  service's pool key even where every service was given the same key,
-  refuses in its own convention, and logs no key and nothing derived from
-  one. The route's own answer and refusal of each listener case of the
-  pool wire's vectors are held on the backends service's key.
+  The pool wire's route (`Locus.PoolRoute`) on the service of this
+  release that mounts it, the backends service: it serves its role's
+  report, asked of its own keeper, under the pool key derived from its own
+  key, refuses a header signed with another service's pool key even where
+  every service was given the same key, refuses in its own convention, and
+  logs no key and nothing derived from one. The route's own answer and
+  refusal of each listener case of the pool wire's vectors are held on the
+  backends service's key.
   """
 
   # It reads every line the VM logs while its requests are served
@@ -22,7 +22,6 @@ defmodule Locus.PoolRouteTest do
   import Plug.Test
 
   alias Locus.Backends.Service
-  alias Locus.BuilderService
   alias Prima.LocusPool
 
   # One 32-byte key for every service, as an operator might give it.
@@ -80,10 +79,7 @@ defmodule Locus.PoolRouteTest do
     }
   end
 
-  @reports %{
-    builds: {"build", nil},
-    backends: {"program", "mcp_one"}
-  }
+  @reports %{backends: {"program", "mcp_one"}}
 
   setup do
     keepers =
@@ -131,20 +127,13 @@ defmodule Locus.PoolRouteTest do
     listener(service).call(conn, listener(service).init(opts(service, keeper)))
   end
 
-  defp listener(:builds), do: BuilderService
   defp listener(:backends), do: Service
 
   defp opts(:backends, keeper), do: [keeper: keeper, owners: @owners, key: @key]
-  # The builds service holds the request key of the key it was given.
-  defp opts(:builds, keeper),
-    do: [keeper: keeper, request_key: Prima.BuilderProtocol.request_key(@key)]
 
   # What each listener answers for a refused header, in its own words.
-  defp unauthorized?(:builds, 401, body), do: builds_refusal(body) == "unauthorized"
   defp unauthorized?(:backends, 401, body), do: Jason.decode!(body)["error"] == "unauthorized"
   defp unauthorized?(_service, _status, _body), do: false
-
-  defp builds_refusal(body), do: body |> String.trim() |> Jason.decode!() |> Map.fetch!("class")
 
   test "each service answers its role's report, asked of its own keeper after the rev the body names",
        %{keepers: keepers} do
@@ -192,9 +181,7 @@ defmodule Locus.PoolRouteTest do
             {[header: over_other], "bad_mac"}
           ] do
         {status, answer} = post(service, keeper, body, opts)
-
-        assert refused_for?(service, status, answer, reason),
-               "#{service} #{reason}: #{status} #{answer}"
+        assert unauthorized?(service, status, answer), "#{service} #{reason}: #{status} #{answer}"
       end
 
       assert Keeper.asked(keeper) == []
@@ -216,15 +203,6 @@ defmodule Locus.PoolRouteTest do
     end
   end
 
-  # A refused header, naming its reason where the listener's convention
-  # names one: the builds' reason.
-  defp refused_for?(:builds, 401, body, reason) do
-    refusal = body |> String.trim() |> Jason.decode!()
-    refusal["class"] == "unauthorized" and refusal["reason"] == reason
-  end
-
-  defp refused_for?(service, status, body, _reason), do: unauthorized?(service, status, body)
-
   test "a body that does not read, or runs past its bound, is refused in each listener's words",
        %{keepers: keepers} do
     huge = Jason.encode!(%{"v" => 1, "after" => 0, "pad" => String.duplicate("x", 2_000)})
@@ -233,16 +211,10 @@ defmodule Locus.PoolRouteTest do
       for body <- [~s({"v":2,"after":0}), ~s({"v":1,"after":-1}), huge] do
         {status, answer} = post(service, keeper, body)
 
-        case service do
-          :builds ->
-            assert {status, builds_refusal(answer)} == {400, "malformed"}
-
-          :backends ->
-            assert {status, Jason.decode!(answer)["error"]} in [
-                     {400, "bad_request"},
-                     {413, "too_large"}
-                   ]
-        end
+        assert {status, Jason.decode!(answer)["error"]} in [
+                 {400, "bad_request"},
+                 {413, "too_large"}
+               ]
       end
 
       assert Keeper.asked(keeper) == []
@@ -259,11 +231,7 @@ defmodule Locus.PoolRouteTest do
 
       {status, body} = post(service, keeper, LocusPool.request_body(0))
       assert status == 503, "#{service}: #{status} #{body}"
-
-      case service do
-        :builds -> assert builds_refusal(body) == "unavailable"
-        _ -> assert Jason.decode!(body)["error"] == "unavailable"
-      end
+      assert Jason.decode!(body)["error"] == "unavailable"
 
       if is_pid(keeper), do: stop_supervised!({:refusing, service})
     end
@@ -368,11 +336,7 @@ defmodule Locus.PoolRouteTest do
 
     secrets =
       for service <- LocusPool.services(),
-          key <- [
-            @key,
-            Prima.BuilderProtocol.request_key(@key),
-            LocusPool.pool_key(service, @key)
-          ],
+          key <- [@key, LocusPool.pool_key(service, @key)],
           spelled <- [
             Base.encode16(key, case: :lower),
             Base.encode16(key, case: :upper),

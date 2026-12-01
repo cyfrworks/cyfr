@@ -3,8 +3,7 @@
 
 // Package builds is the builds role's builder: it takes a build request as
 // the builds wire reads it (package builderprotocol) and answers output
-// files, or the wire's refusal for why there are none, as Locus.Builder
-// does, which it replaces.
+// files, or the wire's refusal for why there are none.
 //
 // # How a build runs
 //
@@ -15,28 +14,26 @@
 // or past their bounds, an unsafe path) is not checked again: a Request is
 // what builderprotocol.ReadRequest answered.
 //
-// A build is one POSIX shell script, one of the three files under
-// scripts/, which Locus.Builder reads too while both builders exist. Its
-// sources, for a reagent with the canonical Cargo.toml (Template) where
+// A build is one POSIX shell script, one of the three files under scripts/.
+// Its sources, for a reagent with the canonical Cargo.toml (Template) where
 // they carry none of their own and cyfr:host's WIT files at
-// wit/deps/cyfr-host/ where they carry none there, reach it as a tar
-// archive on its standard
-// input, extracted into $HOME/src. The toolchain runs there with
-// CARGO_HOME and the npm cache under $HOME, writing to its standard error,
-// which is the build's log (log.go). Its products leave as a ustar archive
-// on its standard output: the reagent, the Cargo.lock it used and the
-// crate's WIT folder it compiled against, or a tincture's dist/. That archive is untrusted and is read as it arrives
-// (archive.go), a piece at a time, by the output stream (outputs): only
-// its regular files are read, each name a safe relative path, and its
-// files and bytes held to the wire's output bounds, each file's name, the
-// count and the total checked from its header before any of its bytes
-// leave. Each piece of an output file leaves at once as an output line,
-// handed on and taken before the next piece is read, with the file's
-// running digest kept; nothing of a file is held here, and a file of no
-// bytes leaves no line, its result naming it alone. Output past a bound is
-// refused as failed, its reason said on a progress line, after whatever
-// lines went before it, which the client then keeps nothing of, never
-// truncated.
+// wit/deps/cyfr-host/ where they carry none there, reach it as a tar archive
+// on its standard input, extracted into $HOME/src. The toolchain runs there
+// with CARGO_HOME and the npm cache under $HOME, writing to its standard
+// error, which is the build's log (log.go). Its products leave as a ustar
+// archive on its standard output: the reagent, the Cargo.lock it used and
+// the crate's WIT folder it compiled against, or a tincture's dist/. That
+// archive is untrusted and is read as it arrives (archive.go), a piece at a
+// time, by the output stream (outputs): only its regular files are read,
+// each name a safe relative path, and its files and bytes held to the wire's
+// output bounds, each file's name, the count and the total checked from its
+// header before any of its bytes leave. Each piece of an output file leaves
+// at once as an output line, handed on and taken before the next piece is
+// read, with the file's running digest kept; nothing of a file is held here,
+// and a file of no bytes leaves no line, its result naming it alone. Output
+// past a bound is refused as failed, its reason said on a progress line,
+// after whatever lines went before it, which the client then keeps nothing
+// of, never truncated.
 //
 // # What a build sees
 //
@@ -68,8 +65,7 @@ import (
 	"github.com/cyfr/locus/keeper/internal/wire/builderprotocol"
 )
 
-// The build's three scripts, which Locus.Builder reads from the same
-// files: one definition while both builders exist.
+// The build's three scripts.
 var (
 	// componentScript builds a reagent: $1 its WASM's file name, $2 the
 	// Cargo seed ("" for none), $3 "--locked" or "".
@@ -118,10 +114,10 @@ const (
 	// sentBytes is what it keeps of each file sent.
 	sentBytes = builderprotocol.MaxOutputFiles * (builderprotocol.MaxOutputPathBytes + envelopeBytes)
 	// HeldBytes is the most a build holds of its output while it runs and
-	// answers (Locus.Builder.held_bytes/0): a read of its relay and the
-	// frame it may end inside, the log's line not yet ended, the progress
-	// lines one log line makes, one output line, what it keeps of each
-	// file sent, and its result line. Nothing of a file is held.
+	// answers: a read of its relay and the frame it may end inside, the
+	// log's line not yet ended, the progress lines one log line makes, one
+	// output line, what it keeps of each file sent, and its result line.
+	// Nothing of a file is held.
 	HeldBytes = readBytes + builderprotocol.MaxLineBytes + progressBytes + outputLineBytes + sentBytes +
 		builderprotocol.MaxResultLineBytes
 	// maxOutputArchiveBytes is the most of a build's standard output read:
@@ -165,7 +161,7 @@ type Plan struct {
 }
 
 // Prepare checks req and packs it, running nothing but the toolchain's
-// probe (Locus.Builder.prepare/1), under ctx: the plan; a *Refused,
+// probe, under ctx: the plan; a *Refused,
 // malformed for sources that do not make a build of the language and
 // unavailable for a toolchain, a Cargo seed or the WIT this machine lacks;
 // or ctx's error, where ctx ended while the probe ran (available): its
@@ -273,9 +269,9 @@ func packed(sources map[string][]byte) ([]byte, error) {
 	return archive, nil
 }
 
-// crate is the first `name = "…"` at a line's start of a manifest, as
-// Locus.Builder reads it with PCRE: \s there is ASCII's six, vertical tab
-// among them, which RE2's \s is not, so the class is written out.
+// crate is the first `name = "…"` at a line's start of a manifest, as PCRE
+// reads it: \s there is ASCII's six, vertical tab among them, which RE2's \s
+// is not, so the class is written out.
 var crate = regexp.MustCompile(`(?m)^[\t\n\v\f\r ]*name[\t\n\v\f\r ]*=[\t\n\v\f\r ]*"([^"]+)"`)
 
 // crateName is what Cargo names the WASM after: the crate, with hyphens

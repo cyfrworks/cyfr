@@ -20,10 +20,10 @@ import (
 const (
 	// terminalBound is how long a build's terminal line may take to write
 	// past its deadline, and a line handed once the deadline has passed
-	// from its write (Locus.BuilderService's 5,000 ms).
+	// from its write.
 	terminalBound = 5 * time.Second
 	// cancelLog is how long a build whose client left may go unreleased
-	// before that is logged, once (Locus.BuilderService's 15,000 ms).
+	// before that is logged, once.
 	cancelLog = 15 * time.Second
 )
 
@@ -36,8 +36,8 @@ type Nonces interface {
 // ServiceOptions are what the builds service is made with.
 type ServiceOptions struct {
 	// Key is the key build requests are verified with
-	// (builderprotocol.RequestKey of the configured key); the zero Key, a
-	// service holding none, verifies nothing.
+	// (builderprotocol.RequestKey of the configured key, which the role
+	// never runs without).
 	Key macenvelope.Key
 	// TimeoutMs is a build's ceiling (LOCUS_BUILDS_TIMEOUT_MS), and Cap
 	// how many builds run at once (LOCUS_BUILDS_MAX_CONCURRENT).
@@ -140,7 +140,7 @@ func (h hander) hand(l line) error {
 	}
 }
 
-// own is a build's owner, in Locus.BuilderService's order: the place, made
+// own is a build's owner, in order: the place, made
 // for the request's athanor; prepare; the slot, taken or refused at once;
 // the stream's opening; room in the count; the run; the terminal line.
 // Its context is the request's, which its client's leaving and its

@@ -18,8 +18,9 @@ defmodule Prima.LocusRoles do
   fixed address `host_api_address` on it, where its host API binds and
   where the guard lets the runtime's role process reach it. cyfr-locus
   runs as the container's root and starts one role process for each role
-  whose key is set: the runtime's runs cyfr-locus's own executable as
-  `cyfr-locus role runtime`, and every other role's runs `bin`; the role's
+  whose key is set: the runtime's and the builds' run cyfr-locus's own
+  executable as `cyfr-locus role runtime` and `cyfr-locus role builds`,
+  and the backends' runs `bin`; the role's
   spawns' homes lie under `home_root`, the role's folder of it, and
   `run_dir`, a tmpfs of `run_size` owned by root, holds each role's run
   folder.
@@ -74,8 +75,8 @@ defmodule Prima.LocusRoles do
   every other role has none (`nil`).
 
   A role's `memory` is what its process holds of its own: the bounds of
-  what it counts (`Locus.Output` for the builds and the backends, the Go
-  runtime's count for the runtime), `unread` (the backends role's alone,
+  what it counts (`Locus.Output` for the backends, the Go roles' count for
+  the runtime and the builds), `unread` (the backends role's alone,
   `nil` for the others) and `answering`, and the figures of what it holds
   uncounted that an image suite's allowance reads. The runtime names one
   transport read of a pinned fetch (`fetch_read_bytes`), the larger read a
@@ -91,7 +92,7 @@ defmodule Prima.LocusRoles do
   relay connection's (`relay_queue_bytes`) and a TCP connection's send
   queue (`socket_queue_bytes`). What each is, its cap and how many there
   can be at once, is `Locus.Output`'s table ("What each role holds") for
-  the builds and the backends.
+  the backends.
 
   Every spawn's space is a user, network, IPC, pid, mount and cgroup
   namespace of its own, so no spawn shares a loopback, an abstract unix

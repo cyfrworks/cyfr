@@ -7,7 +7,7 @@
 #
 # Each version under seed/entries/local/t/canvas is built as
 # Locus's builder builds a tincture, by the builder's own build script and
-# notices script, the files both builders read
+# notices script, the files it reads
 # (apps/locus/keeper/internal/builds/scripts): the version's
 # sources (every file outside dist/ and node_modules/, as Compendium.Builds
 # sends them) go to the script as a tar on its standard input, it installs
@@ -41,17 +41,20 @@ root="$(cd "$(dirname "$0")/.." && pwd -P)"
 cd "$root" || exit 1
 . scripts/lib/contain.sh
 
-builder=apps/locus/lib/locus/builder.ex
-scripts=apps/locus/keeper/internal/builds/scripts
+builds=apps/locus/keeper/internal/builds
+scripts=$builds/scripts
 
 if ! script="$(cat "$scripts/tincture.sh")" || ! notices_script="$(cat "$scripts/notices.js")"; then
   echo "the builder's build and notices scripts could not be read from $scripts" >&2
   exit 1
 fi
-notices="$(sed -n 's/^  @notices "\([^"]*\)"$/\1/p' "$builder")"
-toolchain_env="$(sed -n 's/^  @toolchain_env ~w(\([A-Za-z_ ]*\))$/\1/p' "$builder")"
+# The notices' file name and the names of the caller's environment a build
+# is given, read from where the builder defines them (noticesFile,
+# buildNames).
+notices="$(sed -n 's/^\tnoticesFile = "\([^"]*\)"$/\1/p' "$builds/builder.go")"
+toolchain_env="$(sed -n 's/^var buildNames = \[\]string{\(.*\)}$/\1/p' "$builds/toolchain.go" | tr -d '",')"
 if [ -z "$notices" ] || [ -z "$toolchain_env" ]; then
-  echo "the builder's notices file name or toolchain settings could not be read from $builder" >&2
+  echo "the builder's notices file name or toolchain settings could not be read from $builds" >&2
   exit 1
 fi
 

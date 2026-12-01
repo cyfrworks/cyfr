@@ -521,6 +521,13 @@ def role_spec(role):
             + (":floor" if role["floor"] else ""))
 
 
+def self_role(cmd, name):
+    """Whether a process's command line, its arguments joined by spaces, is role `name`'s own process: the keeper's
+    own executable as `role NAME`, which it starts for each --self-role."""
+    argv = cmd.split()
+    return len(argv) == 3 and os.path.basename(argv[0]) == "cyfr-locus" and argv[1:] == ["role", name]
+
+
 # Where a container's cgroup namespace is mounted, and the pool's tree the
 # keeper makes in it (apps/locus/keeper/internal/cgroup): each role's leaf
 # in service holds its process and its relays, and its spawns' groups lie in

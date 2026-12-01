@@ -166,20 +166,3 @@ func TestEveryPoolListenerCaseIsServedAsItSaysForEachService(t *testing.T) {
 		}
 	}
 }
-
-// A service holding no key verifies nothing: every pool request is
-// refused unauthorized bad_mac before its header is read, and closes.
-func TestAServiceHoldingNoKeyRefusesEveryPoolRequestBadMAC(t *testing.T) {
-	addr := serve(t, func(w http.ResponseWriter, r *http.Request) {
-		p := ServePool(w, r, time.Now(), PoolOptions{Service: "builds", Ask: func(context.Context, protocol.Request) (any, error) {
-			t.Error("the keeper was asked")
-			return nil, nil
-		}})
-		_, _ = w.Write([]byte(p.String()))
-		p.After(w, r)
-	})
-	a, err := raw(t, addr, "POST /locus/v1/pool HTTP/1.1\r\nHost: l\r\nContent-Length: 0\r\n\r\n")
-	if err != nil || a.body != "unauthorized bad_mac" || !a.close {
-		t.Fatalf("answered %+v, %v", a, err)
-	}
-}

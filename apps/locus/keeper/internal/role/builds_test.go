@@ -213,6 +213,6 @@ func TestABindThatIsNotUTF8IsRefused(t *testing.T) {
 	_, err := Builds(environ(map[string]string{"LOCUS_BUILDS_KEY": v.Environment["LOCUS_BUILDS_KEY"], "LOCUS_BUILDS_BIND": "fe80::1%" + "\xff"}))
 	want := "LOCUS_BUILDS_BIND=<<102, 101, 56, 48, 58, 58, 49, 37, 255>> is not an IPv4 or IPv6 address."
 	if err == nil || err.Error() != want {
-		t.Errorf("Builds answers %v, Locus.Config %q", err, want)
+		t.Errorf("Builds answers %v, not %q", err, want)
 	}
 }

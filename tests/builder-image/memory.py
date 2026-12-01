@@ -39,8 +39,8 @@ sends it:
   large, twice the bound together; and one filling its home, which no
   process holds;
 - no group's peak, as the kernel accounts it, passed its bound; no process
-  of their uids, no home and no group is left; the release and the
-  container were not touched;
+  of their uids, no home and no group is left; the builds role's process
+  and the container were not touched;
 - where the service gives cyfr-locus no writable cgroup, cyfr-locus
   refuses its boot, the builds service never answers, and this suite fails
   with the service's log, which says what could not be made.
@@ -67,8 +67,8 @@ path, each beside a sibling build: `javascript` (a build script allocating
 without end), `rust` (a build.rs doing so), `tree` (100 processes of
 64 MiB) and `home` (files until the home is full). Each must be answered
 with the build wire's `memory` class (`Prima.BuilderProtocol`), leave no
-process of its uid and no home, and leave its sibling, the release and the
-container as they were. cyfr-locus bounds every build the builder places
+process of its uid and no home, and leave its sibling, the builds role's
+process and the container as they were. cyfr-locus bounds every build the builder places
 at a build's bound; a build ended by the container's own limit or the
 deadline instead fails its case here.
 
@@ -82,8 +82,8 @@ Every case prints what it measured: the peak of the hostile tree (the
 resident sets of its uid's processes, sampled from /proc about ten times a
 second, and its group's memory.peak where it has one), what ended it and
 when, what it left, the sibling's end, and the container's memory before,
-at its peak and after, its OOM counters and whether the release or the
-container was started again. `--measure` prints without judging a build's
+at its peak and after, its OOM counters and whether the builds role's
+process or the container was started again. `--measure` prints without judging a build's
 end, to see what a build does at its bound. The hostile work is bounded
 by the container's own memory limit, which the suite reads from the
 container and refuses to run without.
@@ -239,7 +239,7 @@ fn main() {
 """
 
 
-# The keeper cases' client: cyfr-locus starts it as the release's user with
+# The keeper cases' client: cyfr-locus starts it as the builds role's user with
 # the channel on fd 3. It places every spawn of the scenario and sends each
 # spawn once its place is answered, attaches their relays, and prints what
 # the keeper answered for each. A spawn with `extra` members, which the
@@ -721,8 +721,8 @@ class Sampler(threading.Thread):
 def container_state(stack):
     """The container as Docker and its own cgroup report it; a container that is down reports what it can.
 
-    A container started again gives its init and its release the pids they
-    had, and Docker's own start time can lag the restart, so each is named by
+    A container started again gives its init and the builds role's process
+    the pids they had, and Docker's own start time can lag the restart, so each is named by
     its pid and the kernel's start time for it (field 22 of /proc/<pid>/stat).
     """
     inspect = json.loads(run("docker", "inspect", stack.container).stdout)[0]
@@ -731,7 +731,7 @@ def container_state(stack):
                                        "the builds' bound's memory events").splitlines():
         name, count = line.split()
         events[name] = int(count)
-    pids = [1] + [p["pid"] for p in stack.processes() if "beam.smp" in p["cmd"]]
+    pids = [1] + [p["pid"] for p in stack.role_processes()]
     # Each start time is read by a cut that exits 0, chained so a failed read ends the script with its status: a
     # process that has gone fails the state rather than reading as an empty start time.
     started = imagesuite.read_output(stack.exec(" && ".join(
@@ -741,7 +741,7 @@ def container_state(stack):
         "oom_killed": inspect["State"]["OOMKilled"],
         "init": started[:1],
         "events": events,
-        "release": started[1:],
+        "role": started[1:],
         "current": int(imagesuite.read_output(stack.exec(f"cat {BOUND_GROUP}/memory.current"),
                                               "the builds' bound's memory use").strip()),
     }
@@ -769,7 +769,7 @@ def print_container(limit, before, after, sampler):
     print(f"container: limit {mib(limit)}; {mib(before['current'])} before, {mib(sampler.container_peak())} at its peak "
           f"({mib(sampler.shmem_peak())} of it tmpfs), {mib(after['current'])} after")
     print(f"container: cgroup events {delta}{' since it started again' if again else ''}; Docker's OOMKilled flag "
-          f"{after['oom_killed']}; container started again {again}; release (pid:start) {before['release']} -> {after['release']}")
+          f"{after['oom_killed']}; container started again {again}; builds role (pid:start) {before['role']} -> {after['role']}")
     return again
 
 
@@ -1036,8 +1036,8 @@ def test_build(stack, case, limit, measure):
            f"{case}: the hostile build is answered with the memory class", {"status": status, "answer": brief(answer)})
     expect(left == [] and left_homes == [], f"{case}: no process of its uid and no home of its is left", [left, left_homes])
     expect(sibling_status == 200, f"{case}: the sibling build completes", brief(sibling_answer))
-    expect(not again and after["release"] == before["release"] and after["release"],
-           f"{case}: the release and the container were not touched", {"before": before, "after": after})
+    expect(not again and after["role"] == before["role"] and after["role"],
+           f"{case}: the builds role's process and the container were not touched", {"before": before, "after": after})
 
 
 def test_pool_report(stack):

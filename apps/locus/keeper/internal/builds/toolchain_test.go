@@ -95,8 +95,7 @@ func TestAToolchainNotOnThePathIsUnavailableThoughTheDeadlinePassed(t *testing.T
 }
 
 // Rust is available only where a build can run: cargo and rustc on the
-// PATH, and rustc's libdir for wasm32-wasip2 a directory
-// (builder_test.exs:156).
+// PATH, and rustc's libdir for wasm32-wasip2 a directory.
 func TestRustIsAvailableOnlyWhereABuildCanRun(t *testing.T) {
 	libdir := t.TempDir()
 	stubs(t, rustcAnswering(filepath.Join(libdir, "missing")), "cargo", "rustc")
@@ -119,9 +118,8 @@ func TestRustIsAvailableOnlyWhereABuildCanRun(t *testing.T) {
 
 // A relative PATH names no toolchain: a program found through it is one
 // relative to the role's directory, which LookPath refuses. With cargo,
-// rustc, node and npm in stub and PATH=stub, neither language is available
-// (where Elixir counted JavaScript available, and its Rust probe raised
-// enoent, starting rustc from /); with stub's absolute path, both are.
+// rustc, node and npm in stub and PATH=stub, neither language is
+// available; with stub's absolute path, both are.
 func TestARelativePathNamesNoToolchain(t *testing.T) {
 	dir := stubs(t, rustcAnswering(t.TempDir()), "cargo", "rustc", "node", "npm")
 	for _, language := range []string{"rust", "javascript"} {
@@ -140,7 +138,7 @@ func TestARelativePathNamesNoToolchain(t *testing.T) {
 
 // Rust's target is asked of the default toolchain, whatever directory the
 // role runs in or holds its TMPDIR, and with no RUSTUP_TOOLCHAIN of the
-// role's (builder_test.exs:175): a stub rustc answers the libdir only
+// role's: a stub rustc answers the libdir only
 // where neither chooses another toolchain.
 func TestRustsTargetIsAskedOfTheDefaultToolchain(t *testing.T) {
 	libdir := t.TempDir()
@@ -170,8 +168,7 @@ done
 }
 
 // JavaScript is available only with both node and npm on the PATH, and a
-// language the builder does not speak has no toolchain
-// (builder_test.exs:206).
+// language the builder does not speak has no toolchain.
 func TestJavaScriptNeedsNodeAndNpmAndOtherLanguagesHaveNone(t *testing.T) {
 	stubs(t, "exit 0\n", "node", "npm")
 	if !availableHere("javascript") {
@@ -194,8 +191,7 @@ func TestJavaScriptNeedsNodeAndNpmAndOtherLanguagesHaveNone(t *testing.T) {
 }
 
 // Each of the wire's languages reports whether its toolchain is here, by
-// its command and description, and the health line takes them
-// (builder_test.exs:140).
+// its command and description, and the health line takes them.
 func TestEachLanguageReportsItsToolchain(t *testing.T) {
 	stubs(t, "exit 0\n", "node", "npm")
 	got := Toolchains(context.Background())
@@ -217,7 +213,7 @@ func TestEachLanguageReportsItsToolchain(t *testing.T) {
 // A build is given RUSTUP_HOME, LANG and LC_ALL of the role's environment
 // where they are set and not empty, RUSTUP_HOME as the role's user's
 // .rustup where it is not, and no other name: no LC_CTYPE and no proxy
-// setting, as the user settled (builder_env_test.exs:69).
+// setting, as the user settled.
 func TestABuildIsGivenTheThreeNamesAndNoOther(t *testing.T) {
 	role := map[string]string{
 		"RUSTUP_HOME": "/opt/rustup", "LANG": "C.UTF-8", "LC_ALL": "", "LC_CTYPE": "C.UTF-8",

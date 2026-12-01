@@ -92,11 +92,10 @@ STAND_IN = "cyfr-stand-in"
 BUILDS_SUBNET = RELEASE["subnet"]
 HOST_API_ADDRESS = RELEASE["host_api_address"]
 HOST_API_PORT = 4000
-# The builds role's process: its user and uid, the release it runs, its
-# run folder and its spawns' homes' root.
-RELEASE_UID = ROLE["uid"]
-RELEASE_USER = ROLE["user"]
-RELEASE_BIN = RELEASE["bin"]
+# The builds role's process, cyfr-locus's own `role builds`: its user and
+# uid, its run folder and its spawns' homes' root.
+ROLE_UID = ROLE["uid"]
+ROLE_USER = ROLE["user"]
 HOME_ROOT = ROLE["home_root"]
 RUN_DIR = ROLE["run_dir"]
 
@@ -110,16 +109,6 @@ ROUTES = WIRE["routes"]
 STATUSES = WIRE["statuses"]
 BOUNDS = WIRE["bounds"]
 TERMINAL = ("result", "refusal")
-
-
-def release_eval(expression):
-    """A shell command that evaluates `expression` in the release as the builds role's process would run it: its
-    locale and release variables, PATH, its own LOCUS_BUILDS_ and LOCUS_LOG_ variables but its processors, which are
-    the keeper's alone and which the release refuses, and its run folder as HOME and RELEASE_TMP. A `docker exec`
-    holds the container's whole environment, the pool's numbers and every role's processors among it."""
-    keep = "^(LANG|LANGUAGE|LC_ALL|ELIXIR_ERL_OPTIONS|RELEASE_DISTRIBUTION|PATH|LOCUS_BUILDS_[A-Z_]*|LOCUS_LOG_[A-Z_]*)="
-    return (f'env -i $(env | grep -E "{keep}" | grep -v "_LIMIT=") HOME={RUN_DIR} RELEASE_TMP={RUN_DIR} '
-            f"{RELEASE_BIN} eval '{expression}'")
 
 
 def expect(condition, message, detail=None):
@@ -322,6 +311,11 @@ class Stack(imagesuite.Stack):
                 out.append({"pid": int(pid), "uids": [int(u) for u in uids.split(",")], "cap_eff": eff, "cmd": cmd.strip()})
         return out
 
+    def role_processes(self):
+        """The builds role's processes: cyfr-locus's own `role builds` under the role's uid (`imagesuite.self_role`),
+        not its relays or its toolchain probe, which run under the same uid."""
+        return [p for p in self.processes() if p["uids"][0] == ROLE_UID and imagesuite.self_role(p["cmd"], "builds")]
+
     def pool_processes(self):
         return [p for p in self.processes() if any(POOL_FIRST <= u <= POOL_LAST for u in p["uids"])]
 
@@ -516,7 +510,7 @@ def named_files(outputs, files):
 # A reagent's own sources as a person writes them: its world, which
 # includes CYFR's (`cyfr:host`, which the builder lays in
 # wit/deps/cyfr-host/ when the sources carry none), one exported function,
-# and its lib.rs. A build given these alone gets the release's Cargo.toml.
+# and its lib.rs. A build given these alone gets the builds role's Cargo.toml.
 REAGENT_WIT = """package local:smoke@0.1.0;
 
 world smoke {

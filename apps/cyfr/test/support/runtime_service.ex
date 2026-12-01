@@ -23,7 +23,8 @@ defmodule Cyfr.Test.RuntimeService do
   directly. A test that replaces `:locus_runtime_workers` restores what
   it found.
 
-  The role is held by this module's process, registered under its name:
+  The role is held by this module's process, registered under its name,
+  through `Cyfr.Test.LocusRole`, as the builds role's helper holds its own:
   its environment is built from nothing but its settings and this VM's
   temp folder, where its runners' homes go, it binds
   loopback alone, and its first boot takes a port of the system's choosing,
@@ -50,10 +51,8 @@ defmodule Cyfr.Test.RuntimeService do
 
   use GenServer
 
-  require Logger
-
   alias Opus.{HostListener, Keys}
-  alias Cyfr.Test.TwoServices
+  alias Cyfr.Test.{LocusRole, TwoServices}
   alias Prima.{WorkerAPI, WorkerAuth, WorkerWire}
 
   @service "wrk_local"
@@ -73,10 +72,8 @@ defmodule Cyfr.Test.RuntimeService do
   # asked end awaited, a boot's ready line read.
   @retire_ms 30_000
   @reports_ms 70_000
-  @end_ms 10_000
-  @boot_ms 30_000
-  # The role's lines kept to say why it ended.
-  @kept_lines 40
+  @end_ms LocusRole.end_ms()
+  @boot_ms LocusRole.boot_ms()
 
   @typedoc """
   One runner as the role's test control lists it: `pid` is its OS process,
@@ -475,26 +472,25 @@ defmodule Cyfr.Test.RuntimeService do
   defp call_ms, do: @end_ms + @boot_ms + 5_000
 
   # ---------------------------------------------------------------------------
-  # The owner of the role's process
+  # The owner of the role's process (Cyfr.Test.LocusRole)
 
   @impl true
   def init(settings) do
-    case boot(settings, "0") do
+    case LocusRole.start("runtime", &["--runner", &1], settings, "0") do
       {:ok, state} -> {:ok, state}
       {:error, why} -> {:stop, why}
     end
   end
 
   @impl true
-  def handle_call(:port, _from, %{ended: nil} = state), do: {:reply, {:ok, state.port}, state}
-  def handle_call(:port, _from, state), do: {:reply, {:error, state.ended}, state}
+  def handle_call(:port, _from, state), do: {:reply, LocusRole.port(state), state}
 
   def handle_call({:settings, settings}, _from, %{settings: settings} = state),
     do: {:reply, :ok, state}
 
   def handle_call({:settings, settings}, _from, state), do: again(%{state | settings: settings})
   def handle_call(:restart, _from, state), do: again(state)
-  def handle_call(:lines, _from, state), do: {:reply, :queue.to_list(state.lines), state}
+  def handle_call(:lines, _from, state), do: {:reply, LocusRole.lines(state), state}
   def handle_call(:os_pid, _from, state), do: {:reply, state.os_pid, state}
 
   def handle_call({:signal, post, id, name}, _from, state) do
@@ -504,160 +500,19 @@ defmodule Cyfr.Test.RuntimeService do
   end
 
   @impl true
-  def handle_info({os, {:data, data}}, %{os: os} = state), do: {:noreply, read(state, data)}
+  def handle_info({os, {:data, data}}, %{os: os} = state),
+    do: {:noreply, LocusRole.read(state, data)}
 
-  def handle_info({os, {:exit_status, code}}, %{os: os} = state) do
-    why =
-      "the runtime role ended unasked (exit #{code}); its last lines:\n" <>
-        Enum.join(:queue.to_list(state.lines), "\n")
-
-    Logger.error(why)
-    {:noreply, %{state | ended: why, os: nil}}
-  end
+  def handle_info({os, {:exit_status, code}}, %{os: os} = state),
+    do: {:noreply, LocusRole.ended(state, code)}
 
   def handle_info(_message, state), do: {:noreply, state}
 
   # The role ended and another started on its port with the settings held.
   defp again(state) do
-    :ok = stop(state)
-
-    case boot(state.settings, Integer.to_string(state.port)) do
+    case LocusRole.restart(state) do
       {:ok, next} -> {:reply, :ok, next}
       {:error, why} -> {:stop, why, {:error, why}, %{state | os: nil, ended: why}}
-    end
-  end
-
-  defp stop(%{os: nil}), do: :ok
-
-  # The role's process ended, and its end read. An end already waiting is
-  # read first, and then nothing is signalled: its pid was reaped, and may
-  # by now be another process's. Only a child this process has not seen
-  # end is signalled.
-  defp stop(%{os: os, os_pid: os_pid}) do
-    receive do
-      {^os, {:exit_status, _code}} -> :ok
-    after
-      0 ->
-        {_, 0} =
-          System.cmd("kill", ["-KILL", Integer.to_string(os_pid)],
-            env: bare_env(),
-            stderr_to_stdout: true
-          )
-
-        receive do
-          {^os, {:exit_status, _code}} -> :ok
-        after
-          @end_ms -> raise "the runtime role, pid #{os_pid}, did not end within #{@end_ms} ms"
-        end
-    end
-  end
-
-  # The role booted with settings on port, once its ready line names its
-  # address; the lines it logs before it are logged as it logs them.
-  defp boot(settings, port) do
-    [runner, role] = bins!()
-    # Every inherited variable is unset: the role refuses any LOCUS_ name it
-    # does not read, and the control plane's own.
-    env =
-      Enum.map(System.get_env(), fn {name, _value} -> {String.to_charlist(name), false} end) ++
-        Enum.map(Map.put(settings, "LOCUS_RUNTIME_PORT", port), fn {name, value} ->
-          {String.to_charlist(name), String.to_charlist(value)}
-        end)
-
-    os =
-      Port.open({:spawn_executable, role}, [
-        :binary,
-        :exit_status,
-        :stderr_to_stdout,
-        {:line, 65_536},
-        args: ["role", "runtime", "--runner", runner],
-        env: env
-      ])
-
-    {:os_pid, os_pid} = Port.info(os, :os_pid)
-
-    state = %{
-      os: os,
-      os_pid: os_pid,
-      port: nil,
-      settings: settings,
-      lines: :queue.new(),
-      partial: "",
-      ended: nil
-    }
-
-    ready(state, System.monotonic_time(:millisecond) + @boot_ms)
-  end
-
-  defp ready(%{os: os} = state, deadline) do
-    receive do
-      {^os, {:data, data}} ->
-        state = read(state, data)
-        if state.port, do: {:ok, state}, else: ready(state, deadline)
-
-      {^os, {:exit_status, code}} ->
-        {:error,
-         "the runtime role ended at its boot (exit #{code}): " <>
-           Enum.join(:queue.to_list(state.lines), "\n")}
-    after
-      max(deadline - System.monotonic_time(:millisecond), 0) ->
-        {:error, "the runtime role printed no ready line within #{@boot_ms} ms"}
-    end
-  end
-
-  # A line the role wrote, whole or the start of a longer one.
-  defp read(state, {:noeol, chunk}), do: %{state | partial: state.partial <> chunk}
-
-  defp read(state, {:eol, chunk}) do
-    line = state.partial <> chunk
-    state = %{state | partial: "", lines: keep(state.lines, line)}
-
-    case line do
-      "[Locus] runtime ready on 127.0.0.1:" <> port when state.port == nil ->
-        %{state | port: String.to_integer(port)}
-
-      _ ->
-        log(line)
-        state
-    end
-  end
-
-  defp keep(lines, line) do
-    lines = :queue.in(line, lines)
-    if :queue.len(lines) > @kept_lines, do: :queue.drop(lines), else: lines
-  end
-
-  # A JSON line at its level; anything else (a refused boot, a stack) as
-  # an error.
-  defp log(line) do
-    case Jason.decode(line) do
-      {:ok, %{"level" => level, "message" => message}} when is_binary(message) ->
-        Logger.log(level(level), "[Locus] " <> message)
-
-      _ ->
-        Logger.error("[Locus] " <> line)
-    end
-  end
-
-  defp level(name) when name in ~w(emergency alert critical error warning notice info debug),
-    do: String.to_existing_atom(name)
-
-  defp level(_name), do: :error
-
-  # This VM's environment unset but for keep: a command run here reads
-  # nothing else of it.
-  defp bare_env(keep \\ []),
-    do: for({name, _value} <- System.get_env(), name not in keep, do: {name, nil})
-
-  # The runner's path, then the role's, refused where either is missing or
-  # stale.
-  defp bins! do
-    case System.cmd(Path.join(@root, "scripts/locus-bins.sh"), ["pair"],
-           env: bare_env(~w(PATH CARGO_TARGET_DIR LOCUS_BINS_DIR)),
-           stderr_to_stdout: true
-         ) do
-      {out, 0} -> String.split(out, "\n", trim: true)
-      {out, _status} -> raise "Locus's test binaries are not the checkout's: #{out}"
     end
   end
 end

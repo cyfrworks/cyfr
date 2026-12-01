@@ -6,27 +6,15 @@ defmodule Locus.Test.FakeKeeper do
   The far end of a `Locus.Keeper` channel, standing in for cyfr-locus: it
   answers a spawn by running the command on this machine as the test's own
   user and acting as its relay — it dials the request's attach socket,
-  presents the token, reads stdin frames, and sends the command's stderr as
-  it arrives and its stdout at exit — then reports `exited` and `released`.
-  A `release` kills the command. It isolates nothing; it exercises the
-  client's side of the protocol.
+  presents the token, carries stdin frames to the command as they arrive
+  and its stdout and stderr, apart, as the command writes them, until the
+  command exits — then reports `exited` and `released`. A `release` kills
+  the command. It isolates nothing; it exercises the client's side of the
+  protocol.
 
   Modes, set with `mode/2`:
   - `:normal`
   - `:capacity` — every spawn is refused with `capacity`
-  - `:memory_unavailable` — every spawn is refused with `memory_unavailable`,
-    as a keeper whose cgroup is not writable refuses a bounded spawn
-  - `{:stdout, bytes, test}` — a build's command is never run: its relay
-    sends `bytes` as its stdout, a frame at a time, each with a write of
-    its own, telling `test` `{:fake_relay, :sending, sent}` before each
-    write and `{:fake_relay, :sent, sent}` after it, as a relay is held by
-    a reader that does not take; a write that fails tells `test`
-    `{:fake_relay, :cut, sent}`, as a reader that closed its connection
-    cuts a relay. The leader is reported exited 0 and released only once
-    the stream ended, as cyfr-locus reports `released` only once the
-    relay has ended, and after a cut only once the client has asked for
-    the spawn's release, as cyfr-locus ends a command at its leader's
-    exit or at a release, never at a cut.
   - `{:exit, exited}` — the command is never run: the relay writes one log
     line and the leader is reported ended as `exited` says (`:code`,
     `:signal`, `:memory`), killed at its bound or the container's among
@@ -38,20 +26,6 @@ defmodule Locus.Test.FakeKeeper do
   - `{:exit_closed, exited}`: a long-lived command runs until it is ended,
     and its leader is then reported as `exited` says, as one the kernel
     killed while it was closing is
-  - `{:report_first, reported?}` — a build's command runs before its relay
-    dials, so on no input, and its `exited` and `released` are written to
-    the channel; the relay waits until `reported?` (a function of no
-    arguments) holds, the client having read them, then dials, presents
-    the token, reads the stdin the client sends and drops it, and sends
-    the command's output. In every other mode a build's relay dials first
-    and the command reads the stdin the client sends.
-  - `{:dial_after_release, test}` — a build's command is never run: its
-    relay dials only once the client has asked for the spawn's release,
-    then reads until the client closes its connection, telling `test`
-    `{:fake_relay, :closed, ms}`, the milliseconds it was open, or
-    `{:fake_relay, :held_open, ms}` once 3 s pass first, when it closes it
-    itself; only then is the leader reported killed and the spawn
-    released, as cyfr-locus reports `released` only once the relay ended.
   - `{:exec_failed, test}` — every spawn is refused with `exec_failed` under
     the spawn id the fake gave it, as cyfr-locus refuses one whose command
     it could not run after it made the spawn: the spawn's place stays the
@@ -75,15 +49,9 @@ defmodule Locus.Test.FakeKeeper do
     and answered only by `answer_place/3`, a `drop` of it freeing it
     unanswered
 
-  `hold_releases/2` holds every `release` from then on, in any mode: each
-  is told to the test as `{:release_held, spawn_id}` and carried out only
-  by `carry_releases/1`, as a keeper slow to retire a spawn holds it.
-
-  A spawn in any pool but `build` is long-lived: its relay carries stdin
-  frames to the command as they arrive and its stdout and stderr, apart,
-  as the command writes them, until the command exits. A `signal` request
-  signals its process group; a `release` with a grace sends it a term
-  signal and the kill once the grace passes. A `pool` request is answered
+  A `signal` request signals its process group; a `release` with a grace
+  sends it a term signal and the kill once the grace passes. A `pool`
+  request is answered
   with a pool of four uids, three free and none quarantined. It keeps
   places as cyfr-locus does (`Prima.KeeperProtocol`, "Places"; `places/1`
   lists them): a `place` of a new id is `placed`, with the memory bound
@@ -216,34 +184,12 @@ defmodule Locus.Test.FakeKeeper do
   @doc "Every request received so far, decoded, oldest first."
   def requests(fake), do: GenServer.call(fake, :requests)
 
-  @doc "The spawn ids whose exit the fake has reported, in order."
-  def exits(fake), do: GenServer.call(fake, :exits)
-
-  @doc """
-  What the fake has done of every spawn's end, in the order it did it:
-  `:exited` and `:released` once the report is written to the channel,
-  `:dial` once the relay has connected and written its token.
-  """
-  def sent(fake), do: GenServer.call(fake, :sent)
-
-  @doc "Every command directory the fake's relays made, oldest first; each is removed when its relay ends."
-  def command_dirs(fake), do: GenServer.call(fake, :command_dirs)
-
   @doc "Every place the fake holds, by its id: `%{whose, spawn}`, `spawn` the spawn id that named it or nil."
   def places(fake), do: GenServer.call(fake, :places)
-
-  @doc "The spawn ids whose command the fake runs or has run, as an OS process it can signal."
-  def running(fake), do: GenServer.call(fake, :running)
 
   @doc "Reports `spawn_id` released, as cyfr-locus does once nothing of it is left, which frees its place."
   def released(fake, spawn_id),
     do: GenServer.call(fake, {:send, %{type: "released", spawn_id: spawn_id}})
-
-  @doc "Holds every later `release`, telling `test` `{:release_held, spawn_id}` of each."
-  def hold_releases(fake, test), do: GenServer.call(fake, {:hold_releases, test})
-
-  @doc "Carries out every `release` held, and holds no later one."
-  def carry_releases(fake), do: GenServer.call(fake, :carry_releases)
 
   @doc "Closes the channel, as cyfr-locus exiting would."
   def close(fake), do: GenServer.call(fake, :close)
@@ -259,16 +205,10 @@ defmodule Locus.Test.FakeKeeper do
        buffer: "",
        mode: :normal,
        requests: [],
-       exits: [],
-       sent: [],
-       command_dirs: [],
        spawns: %{},
        places: %{},
        # The places held waiting for room, by id: their request.
        waiting: %{},
-       # Who is told of a held release, and the releases held, oldest last.
-       release_held: nil,
-       held_releases: [],
        kept_root: nil,
        # The pack generations held complete and the puts in progress.
        packs: MapSet.new(),
@@ -291,18 +231,6 @@ defmodule Locus.Test.FakeKeeper do
   @impl true
   def handle_call({:mode, mode}, _from, state), do: {:reply, :ok, %{state | mode: mode}}
   def handle_call({:kept_root, root}, _from, state), do: {:reply, :ok, %{state | kept_root: root}}
-
-  def handle_call({:hold_releases, test}, _from, state),
-    do: {:reply, :ok, %{state | release_held: test}}
-
-  def handle_call(:carry_releases, _from, state) do
-    state =
-      state.held_releases
-      |> Enum.reverse()
-      |> Enum.reduce(%{state | release_held: nil, held_releases: []}, &handle_request/2)
-
-    {:reply, :ok, state}
-  end
 
   def handle_call(:requests, _from, state), do: {:reply, Enum.reverse(state.requests), state}
   def handle_call(:places, _from, state), do: {:reply, state.places, state}
@@ -328,19 +256,9 @@ defmodule Locus.Test.FakeKeeper do
     end
   end
 
-  def handle_call(:exits, _from, state), do: {:reply, Enum.reverse(state.exits), state}
-  def handle_call(:sent, _from, state), do: {:reply, Enum.reverse(state.sent), state}
-
-  def handle_call(:command_dirs, _from, state),
-    do: {:reply, Enum.reverse(state.command_dirs), state}
-
-  def handle_call(:running, _from, state),
-    do: {:reply, for({spawn_id, os_pid} <- state.spawns, is_integer(os_pid), do: spawn_id), state}
-
   # A relay's report written before it answers, so what the relay does
   # next follows it on the channel.
   def handle_call({:send, message}, _from, state), do: {:reply, :ok, write(state, message)}
-  def handle_call(:dialed, _from, state), do: {:reply, :ok, %{state | sent: [:dial | state.sent]}}
 
   def handle_call(:close, _from, state) do
     :socket.close(state.channel)
@@ -364,9 +282,6 @@ defmodule Locus.Test.FakeKeeper do
 
   def handle_info({:send, message}, state), do: {:noreply, write(state, message)}
 
-  def handle_info({:command_dir, dir}, state),
-    do: {:noreply, %{state | command_dirs: [dir | state.command_dirs]}}
-
   # A signal asked for before the command's pid was known is sent now.
   def handle_info({:running, spawn_id, os_pid}, state) do
     with {:held, sigs} <- state.spawns[spawn_id],
@@ -379,9 +294,8 @@ defmodule Locus.Test.FakeKeeper do
 
   def handle_info(_message, state), do: {:noreply, state}
 
-  # An exit the fake reports is recorded, so a test can tell a spawn the
-  # keeper saw end from one it had to release; an exit and a release are
-  # recorded only once the channel took them.
+  # A release the fake reports frees its spawn's place once the channel
+  # took it.
   defp write(state, message) do
     sent =
       :socket.send(state.channel, [
@@ -393,12 +307,9 @@ defmodule Locus.Test.FakeKeeper do
       _message when sent != :ok ->
         state
 
-      %{type: "exited", spawn_id: spawn_id} ->
-        %{state | exits: [spawn_id | state.exits], sent: [:exited | state.sent]}
-
       %{type: "released", spawn_id: spawn_id} ->
         places = Map.reject(state.places, fn {_id, place} -> place.spawn == spawn_id end)
-        %{state | sent: [:released | state.sent], places: places}
+        %{state | places: places}
 
       _other ->
         state
@@ -609,12 +520,6 @@ defmodule Locus.Test.FakeKeeper do
        ),
        do: signal(state, spawn_id, sig)
 
-  defp handle_request(%{"type" => "release", "spawn_id" => spawn_id} = request, state)
-       when is_pid(state.release_held) do
-    send(state.release_held, {:release_held, spawn_id})
-    %{state | held_releases: [request | state.held_releases]}
-  end
-
   defp handle_request(
          %{"type" => "release", "spawn_id" => spawn_id, "grace_ms" => grace_ms},
          state
@@ -632,7 +537,6 @@ defmodule Locus.Test.FakeKeeper do
   defp spawn_in_place(%{"id" => id} = request, %{mode: mode} = state)
        when mode in [
               :capacity,
-              :memory_unavailable,
               :home_over_cap,
               :hosts_unresolved,
               :guard_unavailable
@@ -726,11 +630,10 @@ defmodule Locus.Test.FakeKeeper do
     end
   end
 
-  # A relay's command directory is recorded, and removed however the relay
-  # ends: a client or channel gone mid-run ends it before its last frames.
+  # A relay's directory is removed however the relay ends: a client or
+  # channel gone mid-spawn ends it before its last frames.
   defp relay(fake, spawn_id, request, mode) do
     dir = short_tmp_dir()
-    send(fake, {:command_dir, dir})
 
     try do
       relay(fake, spawn_id, request, mode, dir)
@@ -739,49 +642,17 @@ defmodule Locus.Test.FakeKeeper do
     end
   end
 
-  defp relay(fake, spawn_id, %{"pool" => "build"} = request, {:report_first, reported?}, dir) do
-    input = Path.join(dir, "stdin")
-    output = Path.join(dir, "stdout")
-    File.write!(input, "")
-
-    {exited, stdout, stderr} = run(fake, spawn_id, request, nil, {dir, input, output})
-    :ok = GenServer.call(fake, {:send, exited})
-    :ok = GenServer.call(fake, {:send, %{type: "released", spawn_id: spawn_id}})
-    Prima.Test.Wait.wait_until(reported?, 5_000, "the client to read the release report")
-
-    conn = dial(fake, request)
-    _stdin = read_stdin(conn, [])
-    finish(conn, [frames(@stream_stderr, stderr), frames(@stream_stdout, stdout)])
-  end
-
-  defp relay(fake, spawn_id, %{"pool" => "build"} = request, {:dial_after_release, test}, _dir) do
-    release_asked(fake, spawn_id)
-
-    conn = dial(fake, request)
-    dialed = System.monotonic_time(:millisecond)
-    ended = until_closed(conn, dialed + 3_000)
-    send(test, {:fake_relay, ended, System.monotonic_time(:millisecond) - dialed})
-    :gen_tcp.close(conn)
-
-    killed = %{type: "exited", spawn_id: spawn_id, code: nil, signal: "SIGKILL", memory: nil}
-    :ok = GenServer.call(fake, {:send, killed})
-    :ok = GenServer.call(fake, {:send, %{type: "released", spawn_id: spawn_id}})
-  end
-
   defp relay(fake, spawn_id, request, mode, dir) do
-    input = Path.join(dir, "stdin")
-    output = Path.join(dir, "stdout")
-    conn = dial(fake, request)
+    conn = dial(request)
 
-    case {request["pool"], mode} do
-      {"build", _mode} -> run_build(fake, spawn_id, request, mode, conn, {dir, input, output})
-      {_pool, {:exit, exited}} -> exit_as(fake, spawn_id, conn, exited)
-      {_pool, {:exit_closed, exited}} -> live(fake, spawn_id, request, conn, dir, exited)
-      {_pool, _mode} -> live(fake, spawn_id, request, conn, dir, %{})
+    case mode do
+      {:exit, exited} -> exit_as(fake, spawn_id, conn, exited)
+      {:exit_closed, exited} -> live(fake, spawn_id, request, conn, dir, exited)
+      _mode -> live(fake, spawn_id, request, conn, dir, %{})
     end
   end
 
-  defp dial(fake, request) do
+  defp dial(request) do
     {:ok, conn} =
       :gen_tcp.connect({:local, request["attach"]["path"]}, 0, [
         :binary,
@@ -790,35 +661,7 @@ defmodule Locus.Test.FakeKeeper do
       ])
 
     :ok = :gen_tcp.send(conn, frame(@stream_attach, request["attach"]["token"]))
-    :ok = GenServer.call(fake, :dialed)
     conn
-  end
-
-  defp run_build(fake, spawn_id, request, mode, conn, {dir, input, output}) do
-    File.write!(input, read_stdin(conn, []))
-
-    case mode do
-      {:exit, exited} ->
-        exit_as(fake, spawn_id, conn, exited)
-
-      {:stdout, bytes, test} ->
-        ended = stream(conn, frames(@stream_stdout, bytes), 0, test)
-        :gen_tcp.close(conn)
-        if ended == :cut, do: release_asked(fake, spawn_id)
-
-        send(
-          fake,
-          {:send, %{type: "exited", spawn_id: spawn_id, code: 0, signal: nil, memory: nil}}
-        )
-
-        send(fake, {:send, %{type: "released", spawn_id: spawn_id}})
-
-      _mode ->
-        {exited, stdout, ""} = run(fake, spawn_id, request, conn, {dir, input, output})
-        finish(conn, [frames(@stream_stdout, stdout)])
-        send(fake, {:send, exited})
-        send(fake, {:send, %{type: "released", spawn_id: spawn_id}})
-    end
   end
 
   defp exit_as(fake, spawn_id, conn, exited) do
@@ -827,86 +670,10 @@ defmodule Locus.Test.FakeKeeper do
     send(fake, {:send, %{type: "released", spawn_id: spawn_id}})
   end
 
-  # One frame a write, each told to the test before and after, until the
-  # stream's end or the reader's close: answers `:ended` or `:cut`.
-  defp stream(conn, [], sent, test) do
-    ended =
-      case :gen_tcp.send(conn, [frame(@stream_stdout, ""), frame(@stream_stderr, "")]) do
-        :ok -> :ended
-        {:error, _closed} -> :cut
-      end
-
-    send(test, {:fake_relay, ended, sent})
-    ended
-  end
-
-  defp stream(conn, [frame | frames], sent, test) do
-    send(test, {:fake_relay, :sending, sent})
-
-    case :gen_tcp.send(conn, frame) do
-      :ok ->
-        sent = sent + IO.iodata_length(frame)
-        send(test, {:fake_relay, :sent, sent})
-        stream(conn, frames, sent, test)
-
-      {:error, _closed} ->
-        send(test, {:fake_relay, :cut, sent})
-        :cut
-    end
-  end
-
-  defp release_asked(fake, spawn_id) do
-    Prima.Test.Wait.wait_until(
-      fn ->
-        fake
-        |> GenServer.call(:requests)
-        |> Enum.any?(&(&1["type"] == "release" and &1["spawn_id"] == spawn_id))
-      end,
-      10_000,
-      "the client to ask for the spawn's release"
-    )
-  end
-
   # The relay's last frames, then the end of both streams.
   defp finish(conn, frames) do
     :gen_tcp.send(conn, [frames, frame(@stream_stdout, ""), frame(@stream_stderr, "")])
     :gen_tcp.close(conn)
-  end
-
-  # The command's stderr goes to `conn` as it arrives, or is held for a
-  # relay that has not dialled; its stdout is read at its exit.
-  defp run(fake, spawn_id, request, conn, {dir, input, output}) do
-    # A release may kill the shell before it opens its redirection.
-    File.write!(output, "")
-    env = Enum.map(request["env"], fn {k, v} -> "#{k}=#{v}" end)
-
-    port =
-      Port.open({:spawn_executable, "/bin/sh"}, [
-        :binary,
-        :exit_status,
-        cd: dir,
-        args:
-          ["-c", ~s(exec 2>&1 >"$1" <"$2" && shift 2 && exec "$@"), "fake", output, input] ++
-            ["/usr/bin/env", "-i", "HOME=#{dir}", "PATH=#{System.get_env("PATH")}" | env] ++
-            request["argv"]
-      ])
-
-    {:os_pid, os_pid} = Port.info(port, :os_pid)
-    send(fake, {:running, spawn_id, os_pid})
-    {status, stderr} = pump(port, conn, [])
-
-    exited = %{
-      type: "exited",
-      spawn_id: spawn_id,
-      code: status,
-      signal: nil,
-      memory: nil
-    }
-
-    exited =
-      if status == 137, do: %{exited | code: nil, signal: "SIGKILL"}, else: exited
-
-    {exited, File.read!(output), stderr}
   end
 
   # A long-lived spawn: stdin frames reach the command as they arrive, its
@@ -1011,43 +778,6 @@ defmodule Locus.Test.FakeKeeper do
         :ok
     after
       1_000 -> :ok
-    end
-  end
-
-  defp read_stdin(conn, acc) do
-    {:ok, <<@stream_stdin, length::32>>} = :gen_tcp.recv(conn, 5, 5_000)
-
-    case length do
-      0 ->
-        Enum.reverse(acc)
-
-      n ->
-        {:ok, payload} = :gen_tcp.recv(conn, n, 5_000)
-        read_stdin(conn, [payload | acc])
-    end
-  end
-
-  # Whatever the client sends is read and dropped until it closes the
-  # connection, or until `by`.
-  defp until_closed(conn, by) do
-    case :gen_tcp.recv(conn, 0, max(by - System.monotonic_time(:millisecond), 0)) do
-      {:ok, _bytes} -> until_closed(conn, by)
-      {:error, :timeout} -> :held_open
-      {:error, _closed} -> :closed
-    end
-  end
-
-  defp pump(port, conn, held) do
-    receive do
-      {^port, {:data, data}} when conn == nil ->
-        pump(port, conn, [held | data])
-
-      {^port, {:data, data}} ->
-        :gen_tcp.send(conn, frames(@stream_stderr, data))
-        pump(port, conn, held)
-
-      {^port, {:exit_status, status}} ->
-        {status, IO.iodata_to_binary(held)}
     end
   end
 

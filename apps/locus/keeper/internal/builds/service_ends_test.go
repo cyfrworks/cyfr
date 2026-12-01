@@ -26,8 +26,7 @@ import (
 	"github.com/cyfr/locus/keeper/internal/wire/macenvelope"
 )
 
-// Every exit path of a build at its service (plan 17.2), and the Elixir
-// service's cases by name (builder_service_test.exs, by line).
+// Every exit path of a build at its service (plan 17.2).
 
 // typeOf is a line's type.
 func typeOf(t *testing.T, line string) string {
@@ -89,7 +88,7 @@ func timeoutBudget(t *testing.T, line string) int {
 
 // A build that runs streams its progress, then its files, then its result,
 // in order, a person reading the lines as they come; its stream ends then,
-// its slot back (builder_service_test.exs:502).
+// its slot back.
 func TestABuildThatRunsStreamsItsLinesInOrderThenItsResult(t *testing.T) {
 	r := startService(t, nil, nil)
 	c, sp := r.running("ath_a", time.Minute)
@@ -116,8 +115,7 @@ func TestABuildThatRunsStreamsItsLinesInOrderThenItsResult(t *testing.T) {
 }
 
 // A build that exits non-zero is failed with its status, its log among its
-// progress lines, and gives back what it held (builder_service_test.exs:535,
-// :646).
+// progress lines, and gives back what it held.
 func TestABuildThatExitsNonZeroIsFailedWithItsStatus(t *testing.T) {
 	r := startService(t, nil, nil)
 	c, sp := r.running("ath_a", time.Minute)
@@ -137,8 +135,7 @@ func TestABuildThatExitsNonZeroIsFailedWithItsStatus(t *testing.T) {
 }
 
 // A build that fails after its outputs' chunks were streamed is failed
-// with its status, its last line, and gives back what it held
-// (builder_service_test.exs:646).
+// with its status, its last line, and gives back what it held.
 func TestABuildThatFailsAfterItsOutputsChunksGivesBackWhatItHeld(t *testing.T) {
 	r := startService(t, nil, nil)
 	c, sp := r.running("ath_a", time.Minute)
@@ -163,7 +160,7 @@ func TestABuildThatFailsAfterItsOutputsChunksGivesBackWhatItHeld(t *testing.T) {
 
 // A build whose output names more files than the wire carries is refused,
 // never cut to fit: a reagent's WASM, its lock and more WIT files than the
-// rest of the wire's count (builder_service_test.exs:569).
+// rest of the wire's count.
 func TestABuildThatLeavesMoreFilesThanTheWireCarriesIsRefused(t *testing.T) {
 	r := startService(t, nil, nil)
 	c, sp := r.running("ath_a", time.Minute)
@@ -186,7 +183,7 @@ func TestABuildThatLeavesMoreFilesThanTheWireCarriesIsRefused(t *testing.T) {
 
 // At the cap a build is refused capacity naming it, at once and never
 // queued, its place dropped and nothing spawned for it; one athanor may
-// hold every slot (builder_service_test.exs:463, :475).
+// hold every slot.
 func TestAtTheCapABuildIsRefusedCapacityAndNothingIsQueued(t *testing.T) {
 	r := startService(t, nil, nil)
 	for range 2 {
@@ -214,7 +211,7 @@ func TestAtTheCapABuildIsRefusedCapacityAndNothingIsQueued(t *testing.T) {
 
 // A build past its deadline is released with no grace at its deadline and
 // answered timeout naming its budget, at the keeper's released and not
-// before (builder_service_test.exs:578).
+// before.
 func TestABuildPastItsDeadlineIsReleasedAndAnsweredTimeoutAtReleased(t *testing.T) {
 	r := startService(t, nil, nil)
 	deadline := time.Now().Add(2 * time.Second)
@@ -237,8 +234,7 @@ func TestABuildPastItsDeadlineIsReleasedAndAnsweredTimeoutAtReleased(t *testing.
 
 // The terminal line of a build past its deadline, its release reported
 // more than 5 s after it, is read by a client that reads: its write is
-// bounded from the write, never by an instant already past, as Elixir's
-// send timeout is set as each line is written (plan 17.2).
+// bounded from the write, never by an instant already past (plan 17.2).
 func TestATimeoutReportedReleasedLongPastTheDeadlineIsRead(t *testing.T) {
 	r := startService(t, nil, nil)
 	c, sp := r.running("ath_a", time.Second)
@@ -270,7 +266,7 @@ func TestALogThatEndsMidLineAtTheDeadlineIsReadThenTheTimeout(t *testing.T) {
 // A build that waited for room ends at the deadline its request set, its
 // wait spent from its budget: timeout naming its budget as its terminal
 // line, answered within 2 s of its deadline, nothing spawned, its place
-// dropped and its slot back (builder_service_test.exs:698).
+// dropped and its slot back.
 func TestABuildThatWaitedForRoomEndsAtItsDeadline(t *testing.T) {
 	r := startService(t, nil, nil)
 	full, _ := r.s.o.Count.Ask(context.Background(), int64(answeringBytes()))
@@ -295,10 +291,10 @@ func TestABuildThatWaitedForRoomEndsAtItsDeadline(t *testing.T) {
 }
 
 // A build's deadline is fixed as its request arrives, so the time its body
-// takes to come is spent from its budget (builder_service.ex's budget, and
-// RunOptions.Deadline): a request whose deadline is 4 s ahead and whose
-// body takes 3 s to arrive, waiting for room the count never gives, is
-// answered timeout about 4 s after it arrived, never 7.
+// takes to come is spent from its budget (RunOptions.Deadline): a request
+// whose deadline is 4 s ahead and whose body takes 3 s to arrive, waiting
+// for room the count never gives, is answered timeout about 4 s after it
+// arrived, never 7.
 func TestABuildsDeadlineIsFixedAsItsRequestArrives(t *testing.T) {
 	r := startService(t, nil, nil)
 	full, _ := r.s.o.Count.Ask(context.Background(), int64(answeringBytes()))
@@ -327,7 +323,7 @@ func TestABuildsDeadlineIsFixedAsItsRequestArrives(t *testing.T) {
 
 // A build whose deadline passed before its room is answered timeout as
 // its terminal line without asking the count, nothing spawned, its slot
-// back (plan 17.2, builder_service.ex's room).
+// back (plan 17.2).
 func TestABuildWhoseDeadlinePassedBeforeRoomIsAnsweredTimeoutNothingSpawned(t *testing.T) {
 	r := startService(t, nil, nil)
 	r.k.place = func(ctx context.Context, _ protocol.Request) (Placed, error) {
@@ -351,8 +347,7 @@ func TestABuildWhoseDeadlinePassedBeforeRoomIsAnsweredTimeoutNothingSpawned(t *t
 // A build whose rustc probe ends past its deadline, whether the probe
 // outlived the deadline or started past it, is answered 504 timeout naming
 // its budget before any stream, its place dropped, no slot taken and
-// nothing spawned (stated difference S3: Elixir answers 200, then timeout
-// at its room).
+// nothing spawned.
 func TestABuildWhoseProbeEndsPastItsDeadlineIsAnswered504TimeoutItsPlaceDropped(t *testing.T) {
 	for _, c := range []struct {
 		why   string
@@ -410,7 +405,7 @@ func TestAClientGoneDuringTheProbeDropsItsPlaceAtOnce(t *testing.T) {
 
 // A build whose client left and that the keeper has not released within
 // 15 s is logged so once, from the owner's own timer, and holds its slot
-// until the keeper says it is released (builder_service_test.exs:997).
+// until the keeper says it is released.
 func TestABuildWhoseClientLeftIsLoggedAt15sAndHoldsItsSlotUntilReleased(t *testing.T) {
 	r := startService(t, nil, nil)
 	c, sp := r.running("ath_a", time.Minute)
@@ -433,7 +428,7 @@ func TestABuildWhoseClientLeftIsLoggedAt15sAndHoldsItsSlotUntilReleased(t *testi
 func answeringBytes() uint64 { return 8_388_608 }
 
 // A build waiting for room whose client leaves ends at once: its place
-// dropped, nothing spawned, its slot back (builder_service_test.exs:718).
+// dropped, nothing spawned, its slot back.
 func TestABuildWaitingForRoomWhoseClientLeavesEndsAtOnce(t *testing.T) {
 	r := startService(t, nil, nil)
 	full, _ := r.s.o.Count.Ask(context.Background(), int64(answeringBytes()))
@@ -453,8 +448,7 @@ func TestABuildWaitingForRoomWhoseClientLeavesEndsAtOnce(t *testing.T) {
 // A reader that stops reading holds its build where it is: while it reads
 // nothing, the build takes from its relay no more than the sockets between
 // it and its reader hold; at its deadline the write fails, the build is
-// released with no grace, and its count and slot go back at released
-// (builder_service_test.exs:624, :663).
+// released with no grace, and its count and slot go back at released.
 func TestAReaderThatStopsReadingEndsTheBuildAtItsDeadline(t *testing.T) {
 	r := startService(t, nil, nil)
 	c, sp := r.running("ath_a", 3*time.Second)
@@ -481,8 +475,7 @@ func TestAReaderThatStopsReadingEndsTheBuildAtItsDeadline(t *testing.T) {
 
 // Each of the keeper's ends of a build is its terminal line, after its last
 // words, and its slot goes back; the keeper is asked no drop of a place a
-// spawn named, refused or not (builder_service_test.exs:817, :924, :931,
-// :944, :957, :975, :983).
+// spawn named, refused or not.
 func TestEachOfTheKeepersEndsIsTheBuildsTerminalLine(t *testing.T) {
 	cap, machine, either := protocol.MemoryCap, protocol.MemoryMachine, protocol.MemoryEither
 	words := stderr("the command's last words\n")
@@ -526,8 +519,7 @@ func TestEachOfTheKeepersEndsIsTheBuildsTerminalLine(t *testing.T) {
 
 // A build's place is made for its athanor, of any id the other Locus wires
 // take, before it is prepared, named by its spawn, in the build pool; one
-// that prepares to no build is dropped (builder_service_test.exs:834, :427,
-// :434).
+// that prepares to no build is dropped.
 func TestABuildsPlaceIsMadeForItsAthanorBeforeItIsPreparedAndNamedByItsSpawn(t *testing.T) {
 	r := startService(t, nil, nil)
 	_, sp := r.running("family@example", time.Minute)
@@ -563,8 +555,7 @@ func TestABuildsPlaceIsMadeForItsAthanorBeforeItIsPreparedAndNamedByItsSpawn(t *
 
 // A place the keeper answers past 5 s runs; one it refuses for room says
 // what holds it as the keeper said it for that build's place, each to its
-// own athanor; and the next runs once there is room
-// (builder_service_test.exs:861).
+// own athanor; and the next runs once there is room.
 func TestAPlaceRefusedForRoomSaysWhatHoldsItAndTheNextRuns(t *testing.T) {
 	r := startService(t, nil, nil)
 	const mib = 1 << 20
@@ -616,7 +607,7 @@ func (p panickingWriter) Unwrap() http.ResponseWriter { return p.ResponseWriter 
 
 // A handler's panic mid-stream is its build's client gone: the build is
 // released with no grace, its slot held until released and given back
-// then, and the next build is answered (builder_service_test.exs:1030).
+// then, and the next build is answered.
 func TestAHandlersPanicMidStreamHoldsItsSlotUntilReleased(t *testing.T) {
 	var writes atomic.Int32
 	r := startService(t, nil, func(h http.Handler) http.Handler {
@@ -643,7 +634,7 @@ func TestAHandlersPanicMidStreamHoldsItsSlotUntilReleased(t *testing.T) {
 // A build past its deadline whose client left frees its only slot at the
 // keeper's released, and the next build is not refused: the deadline's
 // release first, then the client leaves, then the timeout line is written
-// to no one (builder_service_test.exs:1060).
+// to no one.
 func TestABuildPastItsDeadlineWhoseClientLeftFreesItsOnlySlotAtReleased(t *testing.T) {
 	r := startService(t, func(o *ServiceOptions) { o.Cap = 1 }, nil)
 	deadline := time.Now().Add(1500 * time.Millisecond)
@@ -695,7 +686,7 @@ func (takenPanics) Taken() { panic("a spawn that fails its run") }
 // spawn closes its connection unanswered, holding nothing; one failed in
 // its run is released, holds its slot until released, and its stream ends
 // with no terminal line; a second athanor's build completes meanwhile
-// (builder_service_test.exs:1025, plan 17.5).
+// (plan 17.5).
 func TestABuildMadeToFailInItsOwnerEndsAloneWhileAnotherCompletes(t *testing.T) {
 	r := startService(t, func(o *ServiceOptions) { o.Cap = 3 }, nil)
 	r.s.o.Keeper = panickyKeeper{r.k}

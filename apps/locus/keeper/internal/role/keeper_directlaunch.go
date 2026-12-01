@@ -11,7 +11,9 @@ import (
 	"io"
 	"net/netip"
 	"os"
+	"os/signal"
 	"path/filepath"
+	"syscall"
 
 	"github.com/cyfr/locus/keeper/internal/builds"
 	"github.com/cyfr/locus/keeper/internal/runtime"
@@ -38,7 +40,8 @@ func keeperArgs(name string, args []string) bool {
 // openKeeper opens the test build's keeper: the role's direct launcher,
 // with no keeper's channel. The runtime's runs the runner program the flag
 // names as plain children of the role, which end with the role; builds'
-// runs each build as one, its home under the role's TMPDIR. The role's
+// runs each build as one, its home under the role's TMPDIR, and ends every
+// build still running, its group and its home, as the role ends. The role's
 // standard input stands for that channel: its end, or a failed read, is the
 // channel lost, and the role ends as a shipped role ends at its channel's
 // loss. Whatever started the role holds its input, so the role ends with
@@ -54,13 +57,18 @@ func openKeeper(name string, args []string, s roleSettings, _ *Log, stdin io.Rea
 		}
 		return keeperOf{}, ExitConfig, "LOCUS_RUNTIME_BIND=" + bind + " is not a loopback address: the test build's runtime role, whose test control is unsigned, binds loopback alone"
 	}
-	k := keeperOf{close: func() {}}
+	var k keeperOf
 	if name == "builds" {
-		k.builds = builds.NewDirectLauncher(os.TempDir())
+		launcher := builds.NewDirectLauncher(os.TempDir())
+		k.builds, k.close = launcher, launcher.Close
 	} else {
 		launcher := runtime.NewDirectLauncher(args[1])
 		k.runtime, k.close = launcher, launcher.Close
 	}
+	// The role's output may end with its input, as a Port's close ends both:
+	// a write to it then fails rather than ending the role by SIGPIPE, so the
+	// role goes on to its keeper's close and ends every runner and build.
+	signal.Ignore(syscall.SIGPIPE)
 	lost := make(chan struct{})
 	var cause error
 	go func() {

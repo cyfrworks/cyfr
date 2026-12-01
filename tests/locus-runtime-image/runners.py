@@ -153,9 +153,9 @@ import worker_auth as auth  # noqa: E402
 from control_plane import DROP, RESERVED_HEADERS, ZERO_AUTHORITY, ControlPlane, Raw  # noqa: E402
 from stack import (  # noqa: E402
     KEEPER_CAPS, POOL_FIRST, POOL_LAST, ROLE, ROOT, SERVICE, SERVICE_UID, SERVICE_USER, Stack, StatusSampler, expect, run,
-    runtime_role, wait_until,
+    wait_until,
 )
-from imagesuite import FLOOR_RUNNERS, kill_role, read_output, required, run_name  # noqa: E402
+from imagesuite import FLOOR_RUNNERS, kill_role, read_output, required, run_name, self_role  # noqa: E402
 
 FIXTURES = {
     "spin": os.path.join(ROOT, "tests", "wasm", "spin.wasm"),
@@ -627,7 +627,7 @@ def results(ran):
 def test_process_model(stack):
     procs = stack.processes()
     keeper = [p for p in procs if p["cmd"].startswith("cyfr-locus serve")]
-    service = [p for p in procs if p["uids"][0] == SERVICE_UID and runtime_role(p["cmd"])]
+    service = [p for p in procs if p["uids"][0] == SERVICE_UID and self_role(p["cmd"], "runtime")]
     runners = stack.runner_processes()
     expect(len(keeper) == 1 and keeper[0]["uids"] == [0, 0, 0, 0] and keeper[0]["cap_eff"] == KEEPER_CAPS,
            "cyfr-locus runs as root holding exactly SETUID, SETGID and KILL", procs)

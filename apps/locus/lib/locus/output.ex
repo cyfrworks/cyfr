@@ -36,14 +36,13 @@ defmodule Locus.Output do
 
   ## Answering
 
-  Bytes taken out to be answered or sent on (a session's answer, a
-  build's reads and lines) are asked for before they are made (`ask/3`,
-  `reserve/3`): granted in arrival order when the role's answering bound
-  has room, or answered `:full` at the asker's deadline, a monotonic
-  instant in milliseconds. A request larger than the bound is `:full` at
-  once. The grant is the asker's; `give/2` moves it to the process the
-  bytes are handed to, and `return/1` is its holder's word that they are
-  gone.
+  Bytes taken out to be answered or sent on (a session's answer) are
+  asked for before they are made (`ask/3`, `reserve/3`): granted in
+  arrival order when the role's answering bound has room, or answered
+  `:full` at the asker's deadline, a monotonic instant in milliseconds. A
+  request larger than the bound is `:full` at once. The grant is the
+  asker's; `give/2` moves it to the process the bytes are handed to, and
+  `return/1` is its holder's word that they are gone.
 
   ## What each role holds
 
@@ -59,12 +58,12 @@ defmodule Locus.Output do
     * **Unread** (backends): 64 MiB over every session's buffered output
       and the stderr it keeps for its status, running or ended
       (`Locus.Backends.Backend`, "Unread").
-    * **Answering**: backends 26 MiB, builds 8, the pool's share for what
-      each service holds. The backends role counts each `recv` or
-      `output` answer, and a status's collection and answer at their most,
-      asked without waiting before the owners collect it and held to its
-      write (`Locus.Backends.Service.status_room/1`, 7,359,488 bytes for
-      one owner); the builds role a build's reads and lines.
+    * **Answering** (backends): 26 MiB, the pool's share for what the
+      service holds. The role counts each `recv` or `output` answer, and
+      a status's collection and answer at their most, asked without
+      waiting before the owners collect it and held to its write
+      (`Locus.Backends.Service.status_room/1`, 7,359,488 bytes for one
+      owner).
 
   Not counted, each capped in size and in number, but for kept backends
   sessions, whose number has no cap of its own (the first row):
@@ -77,28 +76,26 @@ defmodule Locus.Output do
       of the smallest frames is held as its bytes and no more, and held at
       most three times over at once (the socket's data, the frames parsed
       from it, its owner's join): 196,623 bytes a spawn. Spawns at once:
-      the builds role's are at most its pool's 16 uids
-      (`Prima.LocusRoles`), 3,145,968 bytes; the backends role's as many
-      sessions as the pool's memory admits (`Prima.LocusPool`), the
-      scratch ones at most its pool's 32 uids and the kept ones no count
-      of their own: at the default 8 GiB machine, 4,832 MiB of work over a
-      session's least of 384, 12 at once at their start, 2,359,476 bytes,
-      and more as sessions that use less than their allowance free room
-      for others.
+      the backends role's as many sessions as the pool's memory admits
+      (`Prima.LocusPool`), the scratch ones at most its pool's 32 uids and
+      the kept ones no count of their own: at the default 8 GiB machine,
+      4,832 MiB of work over a session's least of 384, 12 at once at their
+      start, 2,359,476 bytes, and more as sessions that use less than their
+      allowance free room for others.
     * **A held keeper connection's writes**, every role: its writer
       sends a call's frames one at a time, each send waiting while the
       socket driver's queue is past gen_tcp's high watermark (8,192
       bytes), and answers its caller once the last send returned, so the
       driver queues at most one frame and the watermark, 73,733 bytes, one
-      a spawn: builds 1,179,728 bytes, backends 8,258,096 at the defaults.
+      a spawn: 8,258,096 bytes for the backends role at the defaults.
       What waits to be written beyond it is the callers' own, at most four
       callers' writes a connection, waiting for its relay to attach or in
       its writer, each within its request's bound; a fifth is refused at
       once (`Locus.Keeper`).
     * **A relay connection's kernel queue**, every role: what the kernel
       holds on the relay's unix socket while its reader takes nothing,
-      233,167 bytes, one a spawn: builds 3,730,672 bytes, backends
-      26,114,704 at the defaults. The socket's send buffer is Linux's
+      233,167 bytes, one a spawn: 26,114,704 bytes for the backends role
+      at the defaults. The socket's send buffer is Linux's
       `net.core.wmem_default`, 212,992 bytes, but the
       kernel admits a write while what it has queued is under that buffer,
       so the queue ends past it by part of one write: measured by writing
@@ -130,13 +127,12 @@ defmodule Locus.Output do
       Nothing in Locus caps a listener's connections (ThousandIsland's
       default is 16,384 an acceptor, 100 acceptors); its callers do. Each
       CYFR node reaches a listener through one Finch pool, which holds at
-      most 50 HTTP/1 connections to it, Finch's default pool size: each of
-      CYFR's clients of this release's roles (`Compendium.Builds.Client`
-      to builds, `Sanctum.Egress` to backends for `Opus.Programs`) names
-      `connect_options`, under which Req starts one Finch pool of the
-      default size for each distinct set (`Req.Finch`), and each names one
-      set, the backends client by waiting at least the connect timeout on
-      every request (`Prima.Network.pin/3`). So 50 a CYFR node,
+      most 50 HTTP/1 connections to it, Finch's default pool size: CYFR's
+      client of this release's role (`Sanctum.Egress` to backends for
+      `Opus.Programs`) names `connect_options`, under which Req starts one
+      Finch pool of the default size for each distinct set (`Req.Finch`),
+      and names one set by waiting at least the connect timeout on every
+      request (`Prima.Network.pin/3`). So 50 a CYFR node,
       209,715,200 bytes, times the CYFR nodes the operator runs.
     * **A relay process of cyfr-locus's**: fixed buffers, part of the
       service's idle figure.
@@ -164,8 +160,7 @@ defmodule Locus.Output do
   use GenServer
 
   @servers %{
-    backends: Locus.Output.Backends,
-    builds: Locus.Output.Builds
+    backends: Locus.Output.Backends
   }
 
   # Each served role's counted bounds, the role table's (`Prima.LocusRoles`).
@@ -179,7 +174,7 @@ defmodule Locus.Output do
   @answer_margin_ms 5_000
 
   @typedoc "A role of a Locus node."
-  @type role :: :backends | :builds
+  @type role :: :backends
 
   @typedoc "A role's bounds, in bytes: nil where the role keeps nothing unread."
   @type bounds :: %{unread: pos_integer() | nil, answering: pos_integer()}

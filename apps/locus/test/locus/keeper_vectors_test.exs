@@ -20,19 +20,11 @@ defmodule Locus.KeeperVectorsTest do
   a later caller's or one that stopped waiting, and the release of the
   place's spawn settles none.
 
-  A build's run: the spawn this client writes is the vectors' build
-  spawn, which names no bound, byte for byte but for its own id and attach target; every
-  reply category the vectors hold is understood as they say, an
-  unsolicited `pool` reply ignored; a reply of the wrong shape is ignored;
-  every stream a relay never sends a run (stdin, the attach stream past
-  the handshake, the control stream (4) and the relay stream (5)), an
-  oversized frame and one on no stream end the run as a relay fault, and
-  a long-lived spawn's control or relay frame releases it; and an attach
-  frame of the wrong shape is closed.
-
-  A long-lived spawn: every reply the vectors hold reaches its owner, or
-  the caller that asked, as the event it means; and an attach frame of
-  the wrong shape is closed, the token still the spawn's.
+  A long-lived spawn: every reply category the vectors hold is one this
+  module hears, and every reply the vectors hold reaches its owner, or
+  the caller that asked, as the event it means; a control or relay frame
+  from its relay releases it; and an attach frame of the wrong shape is
+  closed, the token still the spawn's.
   """
 
   use ExUnit.Case, async: true
@@ -41,7 +33,6 @@ defmodule Locus.KeeperVectorsTest do
 
   alias Locus.Keeper
   alias Locus.Test.FakeKeeper
-  alias Prima.KeeperProtocol
 
   # Read as this module compiles, so a checkout without the file fails
   # here, naming it, rather than running without the vectors.
@@ -92,28 +83,6 @@ defmodule Locus.KeeperVectorsTest do
     {:ok, v: @vectors, peer: peer, name: client, client: client}
   end
 
-  # A run of `command`, answered with the log lines it produced.
-  defp run(name, command \\ %{argv: ["/bin/sh", "-c", "true"], env: %{}}) do
-    lines = Agent.start_link(fn -> [] end) |> elem(1)
-
-    result =
-      Keeper.run(name, Map.put(command, :stdin, ""),
-        place: "pl-1",
-        deadline: System.monotonic_time(:millisecond) + 10_000,
-        max_stdout_bytes: 1_000_000,
-        on_stdout: {[], fn piece, taken -> {:ok, [taken, piece]} end},
-        on_output: fn line -> Agent.update(lines, &[line | &1]) end
-      )
-
-    {stdout(result), Agent.get(lines, &Enum.reverse/1)}
-  end
-
-  # A run's stdout as the fold above took it, whole.
-  defp stdout({:ok, %{exit: exit, taken: taken}}),
-    do: {:ok, %{exit: exit, stdout: IO.iodata_to_binary(taken)}}
-
-  defp stdout(result), do: result
-
   # The vectors' place `pl-1`, which their spawns name, made for this
   # process before each spawn: the request is theirs, byte for byte, and
   # answered with their `placed`.
@@ -147,216 +116,6 @@ defmodule Locus.KeeperVectorsTest do
       |> Enum.sort()
 
     assert categories == Enum.sort(@reply_categories)
-  end
-
-  test "the spawn is the vectors' build spawn, which names no bound, byte for byte", %{
-    peer: peer,
-    name: name
-  } do
-    vector =
-      Enum.find(
-        @vectors["valid_requests"],
-        &(&1["type"] == "spawn" and &1["pool"] == "build" and not Map.has_key?(&1, "rlimits"))
-      ) || flunk("no build spawn without limits among the vectors")
-
-    refute Map.has_key?(vector, "control")
-    place!(peer, name)
-    task = Task.async(fn -> run(name, %{argv: vector["argv"], env: vector["env"]}) end)
-    line = next_line(peer)
-    sent = Jason.decode!(line)
-
-    assert line ==
-             Jason.encode!(%{vector | "id" => sent["id"], "attach" => sent["attach"]}) <> "\n"
-
-    send_reply(peer, %{v: 10, type: "error", id: sent["id"], code: "capacity"})
-    assert {{:error, :capacity}, []} = Task.await(task, 10_000)
-  end
-
-  test "the spawned, exited and released replies and the relay's frames complete a run", %{
-    v: v,
-    peer: peer,
-    name: name,
-    client: client
-  } do
-    place!(peer, name)
-    task = Task.async(fn -> run(name) end)
-    request = next_request(peer)
-    assert %{"type" => "spawn", "pool" => "build"} = request
-
-    # A pool reply, which this client never asks for, is understood and
-    # ignored.
-    send_reply(peer, reply(v, "pool"))
-    spawned = v |> reply("spawned") |> Map.put("id", request["id"])
-    send_reply(peer, spawned)
-
-    conn = attach(v, :sys.get_state(client).attach_path, request["attach"]["token"])
-    stdout = frame_vector(v, "frames", 1)
-    stderr_end = frame_vector(v, "frames", 2)
-    assert payload(stdout) == "hello" and payload(stderr_end) == ""
-    :ok = :gen_tcp.send(conn, [encoded(stdout), encoded(stderr_end)])
-    :ok = :gen_tcp.close(conn)
-
-    exited = reply(v, "exited", &(&1["signal"] == nil))
-    assert exited["spawn_id"] == spawned["spawn_id"] and exited["code"] == 1
-    send_reply(peer, exited)
-    send_reply(peer, reply(v, "released"))
-
-    assert {{:ok, %{exit: {:status, 1}, stdout: "hello"}}, []} = Task.await(task, 10_000)
-  end
-
-  test "an exit by signal is answered as the signal", %{
-    v: v,
-    peer: peer,
-    name: name,
-    client: client
-  } do
-    place!(peer, name)
-    task = Task.async(fn -> run(name) end)
-    request = next_request(peer)
-    send_reply(peer, v |> reply("spawned") |> Map.put("id", request["id"]))
-    conn = attach(v, :sys.get_state(client).attach_path, request["attach"]["token"])
-    :ok = :gen_tcp.close(conn)
-
-    exited = reply(v, "exited", &(&1["signal"] != nil and &1["memory"] == nil))
-    assert exited["code"] == nil and exited["signal"] == "SIGKILL"
-    send_reply(peer, exited)
-    send_reply(peer, reply(v, "released"))
-
-    assert {{:ok, %{exit: {:signal, "SIGKILL"}, stdout: ""}}, []} = Task.await(task, 10_000)
-  end
-
-  test "an exit reported at the memory bound answers the run as the wire's memory refusal", %{
-    v: v,
-    peer: peer,
-    name: name,
-    client: client
-  } do
-    assert Enum.all?(
-             v["replies"],
-             &(&1["type"] != "exited" or &1["memory"] in [nil, "cap", "machine", "either"])
-           )
-
-    place!(peer, name)
-    task = Task.async(fn -> run(name) end)
-    request = next_request(peer)
-    refute Map.has_key?(request, "memory_bytes") or Map.has_key?(request, "cpu_quota")
-    send_reply(peer, v |> reply("spawned") |> Map.put("id", request["id"]))
-    conn = attach(v, :sys.get_state(client).attach_path, request["attach"]["token"])
-    :ok = :gen_tcp.close(conn)
-
-    exited = reply(v, "exited", &(&1["memory"] == "cap"))
-    assert exited["code"] == nil and exited["signal"] == "SIGKILL"
-    send_reply(peer, exited)
-    send_reply(peer, reply(v, "released"))
-
-    assert {{:error, {:memory, limit}}, []} = Task.await(task, 10_000)
-    assert limit == Prima.LocusPool.build_cap_bytes()
-  end
-
-  test "the refusal of a bound that cannot be enforced answers the run as the wire's unavailable",
-       %{v: v, peer: peer, name: name} do
-    place!(peer, name)
-    task = Task.async(fn -> run(name) end)
-    request = next_request(peer)
-
-    refusal =
-      v |> reply("error", &(&1["code"] == "memory_unavailable")) |> Map.put("id", request["id"])
-
-    send_reply(peer, refusal)
-
-    assert {{:error, {:unavailable, sentence}}, []} = Task.await(task, 10_000)
-    assert sentence =~ "writable-cgroups=true"
-  end
-
-  test "the capacity refusal answers the run as capacity", %{v: v, peer: peer, name: name} do
-    place!(peer, name)
-    task = Task.async(fn -> run(name) end)
-    request = next_request(peer)
-    refusal = v |> reply("error", &(&1["code"] == "capacity")) |> Map.put("id", request["id"])
-    send_reply(peer, refusal)
-
-    assert {{:error, :capacity}, []} = Task.await(task, 10_000)
-  end
-
-  test "an unknown_spawn error for a spawn's release settles it as retired", %{
-    v: v,
-    peer: peer,
-    name: name,
-    client: client
-  } do
-    place!(peer, name)
-    task = Task.async(fn -> run(name) end)
-    request = next_request(peer)
-    spawned = v |> reply("spawned") |> Map.put("id", request["id"])
-    send_reply(peer, spawned)
-    conn = attach(v, :sys.get_state(client).attach_path, request["attach"]["token"])
-    :ok = :gen_tcp.close(conn)
-
-    unknown = reply(v, "error", &(&1["code"] == "unknown_spawn"))
-    assert unknown["spawn_id"] == spawned["spawn_id"]
-    send_reply(peer, unknown)
-
-    assert {{:error, {:spawn_failed, :no_exit_reported}}, []} = Task.await(task, 10_000)
-  end
-
-  test "a reply of the wrong shape is ignored, and the right one still heard", %{
-    v: v,
-    peer: peer,
-    name: name,
-    client: client
-  } do
-    place!(peer, name)
-    task = Task.async(fn -> run(name) end)
-    request = next_request(peer)
-    send_reply(peer, v |> reply("spawned") |> Map.put("id", request["id"]))
-    conn = attach(v, :sys.get_state(client).attach_path, request["attach"]["token"])
-    :ok = :gen_tcp.close(conn)
-
-    exited = reply(v, "exited", &(&1["signal"] == nil))
-
-    log =
-      capture_log(fn ->
-        send_reply(peer, %{exited | "signal" => "SIGKILL"})
-        send_reply(peer, Map.delete(exited, "memory"))
-        send_reply(peer, Map.delete(v |> reply("released"), "spawn_id"))
-        send_reply(peer, exited)
-        send_reply(peer, reply(v, "released"))
-        assert {{:ok, %{exit: {:status, 1}}}, []} = Task.await(task, 10_000)
-      end)
-
-    assert log =~ "ambiguous_exit"
-    assert log =~ "missing_field"
-  end
-
-  test "a frame on a stream a relay never sends this client, oversized or on no stream, ends the run as a relay fault",
-       %{v: v, peer: peer, name: name, client: client} do
-    refused = [frame_vector(v, "frames", 0), frame_vector(v, "frames", 3) | v["control_frames"]]
-    assert Enum.map(refused, & &1["stream"]) == [0, 3, 4, 4]
-
-    # Stream 5 is the relay, which this client never opens; stream 6 is no
-    # stream of the protocol's.
-    faults =
-      Enum.map(refused, &encoded/1) ++
-        [<<5, 0::32>>, <<1, KeeperProtocol.max_frame_bytes() + 1::32>>, <<6, 0::32>>]
-
-    for bytes <- faults do
-      place!(peer, name)
-      task = Task.async(fn -> run(name) end)
-      request = next_request(peer)
-      spawned = v |> reply("spawned") |> Map.put("id", request["id"])
-      send_reply(peer, spawned)
-      conn = attach(v, :sys.get_state(client).attach_path, request["attach"]["token"])
-      :ok = :gen_tcp.send(conn, bytes)
-
-      # The client closes the connection and releases the spawn at once.
-      await_closed(conn)
-      release = next_request(peer)
-      assert %{"type" => "release", "grace_ms" => 0} = release
-      assert release["spawn_id"] == spawned["spawn_id"]
-      send_reply(peer, reply(v, "released"))
-
-      assert {{:error, {:spawn_failed, :relay_protocol}}, []} = Task.await(task, 10_000)
-    end
   end
 
   test "an attach frame of the wrong shape is closed", %{client: client} do
@@ -809,7 +568,6 @@ defmodule Locus.KeeperVectorsTest do
       Enum.find(vectors[key], &(&1["stream"] == stream)) || flunk("no #{key} on stream #{stream}")
 
   defp encoded(frame), do: Base.decode16!(frame["encoded_hex"], case: :lower)
-  defp payload(frame), do: Base.decode16!(frame["payload_hex"], case: :lower)
 
   # Connects as a spawn's relay would: the vectors' attach frame, whose
   # payload is this spawn's token, opens the connection.
@@ -823,19 +581,5 @@ defmodule Locus.KeeperVectorsTest do
 
     :ok = :gen_tcp.send(conn, <<3, 64::32>> <> token)
     conn
-  end
-
-  # Waits for the client to close the connection. Its stdin here is empty,
-  # so the one frame it may send first is stdin's zero-length end frame,
-  # written by a process of its own that the close may or may not follow.
-  defp await_closed(conn) do
-    case :gen_tcp.recv(conn, 0, 5_000) do
-      {:error, :closed} ->
-        :ok
-
-      {:ok, data} ->
-        assert data == <<0, 0::32>>
-        await_closed(conn)
-    end
   end
 end

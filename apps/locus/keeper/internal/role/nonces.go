@@ -8,8 +8,7 @@ import "sync"
 // Nonces are the nonces one listener has seen within its header window: a
 // header verifies while its timestamp is within the window of the clock,
 // so from the moment a nonce is seen it can verify for two windows at most,
-// and it is refused for that long. worker_api.json's nonces hold the rule,
-// which Locus.Listener keeps too.
+// and it is refused for that long. worker_api.json's nonces hold the rule.
 type Nonces struct {
 	window int64
 	mu     sync.Mutex

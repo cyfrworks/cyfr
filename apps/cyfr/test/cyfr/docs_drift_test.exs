@@ -46,9 +46,9 @@ defmodule Cyfr.DocsDriftTest do
   # the operator keys of `Cyfr.Boundaries.config_key_classes/0`, the
   # resolvers it calls, and the platform settings roster whose variables it
   # reads), the Locus release's one reader, `Locus.Config`, whose roster
-  # holds every role's names (the runtime's `LOCUS_RUNTIME_*` among them),
-  # the runner program's reader of its `RUNTIME_*`, and the keeper's own
-  # sources (`keeper_sources/0`).
+  # holds the backends' names and the log's, the runner program's reader of
+  # its `RUNTIME_*`, and the keeper's own sources (`keeper_sources/0`),
+  # whose role settings read the Go roles' names.
   @env_readers ~w(config/runtime.exs apps/cyfr/lib/cyfr/runtime_config.ex
                   apps/cyfr/lib/cyfr/platform/settings/roster.ex
                   apps/locus/lib/locus/config.ex apps/locus/runner/src/control.rs)
@@ -792,13 +792,11 @@ defmodule Cyfr.DocsDriftTest do
   end
 
   # The variables the locus release reads from its operator: the
-  # LOCUS_RUNTIME_*, LOCUS_BUILDS_*, LOCUS_BACKENDS_* and LOCUS_LOG_* rows
-  # of Locus.Config's roster (the runner's RUNTIME_* are its service's and
-  # the keeper's, set on a runner, not an operator's).
+  # LOCUS_BACKENDS_* and LOCUS_LOG_* rows of Locus.Config's roster (the
+  # runner's RUNTIME_* are its service's and the keeper's, set on a runner,
+  # not an operator's).
   defp release_variables(locus_config) do
-    Regex.scan(~r/"(LOCUS_(?:RUNTIME|BUILDS|BACKENDS|LOG)_[A-Z0-9_]+)"/, locus_config,
-      capture: :all_but_first
-    )
+    Regex.scan(~r/"(LOCUS_(?:BACKENDS|LOG)_[A-Z0-9_]+)"/, locus_config, capture: :all_but_first)
     |> List.flatten()
     |> Enum.uniq()
   end
@@ -904,10 +902,15 @@ defmodule Cyfr.DocsDriftTest do
     config = SourceTree.read(Path.join(@repo_root, "apps/locus/lib/locus/config.ex"))
     settings = SourceTree.read(Path.join(@repo_root, "tests/fixtures/locus_settings.json"))
 
-    # The release's variables, and the runtime role's, which its settings
-    # vector names.
-    runtime = for %{"name" => name} <- Jason.decode!(settings)["variables"], do: name
-    variables = Enum.uniq(release_variables(config) ++ runtime)
+    # The release's variables, and the Go roles', which their settings
+    # vector names: the runtime's at its top, the builds role's in its
+    # builds section.
+    vector = Jason.decode!(settings)
+
+    go =
+      for %{"name" => name} <- vector["variables"] ++ vector["builds"]["variables"], do: name
+
+    variables = Enum.uniq(release_variables(config) ++ go)
 
     {compose, compose_services(compose), variables, homes()}
   end

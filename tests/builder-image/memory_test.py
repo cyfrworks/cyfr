@@ -143,8 +143,8 @@ class ContainerState(unittest.TestCase):
         class Shell:
             container = "stub-container"
 
-            def processes(self):
-                return [{"pid": 777, "cmd": "beam.smp"}]
+            def role_processes(self):
+                return [{"pid": 777}]
 
             def exec(self, script, user=None):
                 if script in reads:
@@ -164,7 +164,7 @@ class ContainerState(unittest.TestCase):
             self.state(cut=(1, None))
 
     def test_the_start_time_that_was_read_is_the_control(self):
-        self.assertEqual(self.state()["release"], ["777:100"])
+        self.assertEqual(self.state()["role"], ["777:100"])
 
     def test_a_failed_events_read_fails_the_state(self):
         with self.assertRaises(SystemExit):
