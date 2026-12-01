@@ -91,7 +91,8 @@ type vectors struct {
 }
 
 // fields are a request as it reads: its sources by path, or, for many,
-// their count and the digest the comment defines.
+// their count and the digest the comment defines; and its libraries, when
+// it names some.
 type fields struct {
 	AthanorID     string            `json:"athanor_id"`
 	Language      string            `json:"language"`
@@ -101,6 +102,16 @@ type fields struct {
 	Sources       map[string]string `json:"sources" wire:"optional"`
 	SourcesCount  *int              `json:"sources_count"`
 	SourcesSHA256 *string           `json:"sources_sha256"`
+	Libraries     []libraryRead     `json:"libraries" wire:"optional"`
+}
+
+// libraryRead is a library as it reads: its reference, its digest, the
+// size of its bytes, which hash to the digest, and its WIT by path.
+type libraryRead struct {
+	Reference string            `json:"reference"`
+	Digest    string            `json:"digest"`
+	Size      int               `json:"size"`
+	Wit       map[string]string `json:"wit"`
 }
 
 type invalidRequest struct {
@@ -298,6 +309,7 @@ func TestTheProtocolsDataIsTheVectors(t *testing.T) {
 		"max_line_size":         MaxLineSize,
 		"max_line_bytes":        MaxLineBytes,
 		"max_log_bytes":         MaxLogBytes,
+		"max_library_wit_files": MaxLibraryWitFiles,
 	}
 	if !maps.Equal(bounds, v.Bounds) {
 		t.Errorf("bounds %v; the vector's %v", bounds, v.Bounds)
@@ -455,12 +467,24 @@ type read struct {
 	Count                           int
 	Sources                         map[string]string
 	SourcesSHA256                   string
+	Libraries                       []libraryRead
 }
 
 func compareRead(t *testing.T, name string, got Request, f fields) {
 	t.Helper()
-	want := read{AthanorID: f.AthanorID, Language: f.Language, TargetType: f.TargetType, Resolve: f.Resolve, Deadline: f.Deadline.String()}
+	want := read{AthanorID: f.AthanorID, Language: f.Language, TargetType: f.TargetType, Resolve: f.Resolve, Deadline: f.Deadline.String(), Libraries: f.Libraries}
 	have := read{AthanorID: got.AthanorID, Language: got.Language, TargetType: got.TargetType, Resolve: got.Resolve, Deadline: got.Deadline, Count: len(got.Sources)}
+	for _, l := range got.Libraries {
+		h := sha256.Sum256(l.Wasm)
+		if "sha256:"+hex.EncodeToString(h[:]) != l.Digest {
+			t.Errorf("%s: the bytes of %s do not hash to its digest", name, l.Reference)
+		}
+		wit := map[string]string{}
+		for _, w := range l.Wit {
+			wit[w.Path] = base64.StdEncoding.EncodeToString(w.Bytes)
+		}
+		have.Libraries = append(have.Libraries, libraryRead{Reference: l.Reference, Digest: l.Digest, Size: len(l.Wasm), Wit: wit})
+	}
 	switch {
 	case f.Sources != nil && f.SourcesCount == nil && f.SourcesSHA256 == nil:
 		want.Sources, want.Count = f.Sources, len(f.Sources)
