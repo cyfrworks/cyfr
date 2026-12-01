@@ -47,7 +47,10 @@ defmodule CyfrWeb.ServedInstance do
     unless Process.whereis(Cyfr.Instances.Registry),
       do: start_supervised!(Cyfr.Instances.Registry)
 
-    start_supervised!({Gate, {instance, held?: fn -> true end}})
+    start_supervised!(
+      Supervisor.child_spec({Gate, {instance, held?: fn -> true end}}, id: {Gate, instance.id})
+    )
+
     :ok = Gate.open(instance)
     :persistent_term.put(@answer, {acquire, instance})
     Resolver.install!(__MODULE__)

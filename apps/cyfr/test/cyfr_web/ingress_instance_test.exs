@@ -353,6 +353,60 @@ defmodule CyfrWeb.IngressInstanceTest do
     end
   end
 
+  describe "a refusal no opening admits" do
+    setup tags do
+      Cyfr.Test.Sandbox.setup!(tags)
+      :ok
+    end
+
+    # The ingress around the product's endpoint, called in the test's own
+    # process, which holds the sandbox the decision is written in.
+    defp through_loopback(conn) do
+      ingress = CyfrWeb.Ingress.init({:loopback, CyfrWeb.Endpoint, CyfrWeb.Endpoint})
+      CyfrWeb.Ingress.call(conn, ingress)
+    end
+
+    defp decisions(request_id) do
+      import Ecto.Query, only: [from: 2]
+      Arca.Repo.all(from(d in Arca.Schemas.DecisionLog, where: d.request_id == ^request_id))
+    end
+
+    test "is recorded once as the lost lease's admission decision, at a shut gate and with no opening live" do
+      for answer <- [:shut, :unavailable] do
+        instance =
+          ServedInstance.serve(
+            acquire: fn _route, instance ->
+              if answer == :shut, do: {:ok, instance}, else: {:error, :unavailable}
+            end
+          )
+
+        :ok = Gate.shut(instance)
+        conn = through_loopback(Plug.Test.conn(:get, "/a/home/chat"))
+
+        assert conn.halted
+        assert conn.status == 503
+        assert conn.resp_body == "This CYFR is being looked after. Try again later."
+        assert [request_id] = Plug.Conn.get_resp_header(conn, "x-request-id")
+        assert request_id == conn.assigns.request_id
+
+        assert [decision] = decisions(request_id)
+        assert decision.call_id == conn.assigns.call_id
+        assert decision.admission == "refused"
+        assert decision.refusal_class == "not_owner"
+        assert is_nil(decision.athanor_id)
+      end
+    end
+
+    test "a host no CYFR answers to records nothing and mints no identity" do
+      ServedInstance.serve(acquire: fn _route, _instance -> {:error, :unknown} end)
+      conn = through_loopback(Plug.Test.conn(:get, "/a/home/chat"))
+
+      assert conn.status == 404
+      assert Plug.Conn.get_resp_header(conn, "x-request-id") == []
+      refute Map.has_key?(conn.assigns, :call_id)
+    end
+  end
+
   describe "a request's ticket" do
     test "is held while the endpoint serves and returned when its call returns, on a keep-alive connection too" do
       {instance, ports} = serve(fn _route, instance -> {:ok, instance} end)

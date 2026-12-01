@@ -79,7 +79,9 @@ defmodule CyfrWeb.Ingress do
   route no CYFR here answers to is refused 404 with a body that names
   nothing; one whose CYFR is closing 503 with `Retry-After: 5`, "This
   CYFR is resting. Try again in a moment."; one whose CYFR cannot be
-  served now 503, "This CYFR is being looked after. Try again later."
+  served now 503, "This CYFR is being looked after. Try again later.",
+  a refusal recorded as the admission decision a lost lease always made
+  (class `not_owner`, under request and call ids minted here).
   On the proxy listener the host is the one the trusted proxy forwards,
   so a request for any host but a CYFR's browser address is refused
   there. The one request no CYFR is chosen for is the machine's health on
@@ -125,7 +127,7 @@ defmodule CyfrWeb.Ingress do
   require Logger
 
   alias Cyfr.Instances.{Gate, Resolver, Route}
-  alias CyfrWeb.Plugs.ApiSecurityHeaders
+  alias CyfrWeb.Plugs.{ApiSecurityHeaders, CallIdentity}
 
   # The proxy and tunnel listeners' child ids under the endpoint's
   # supervisor, the names the admission roster and the listener census
@@ -408,9 +410,24 @@ defmodule CyfrWeb.Ingress do
          {:ok, ticket} <- Gate.admit(instance) do
       holding(conn, ticket, serve)
     else
-      {:error, :closed} -> refuse_route(conn, :unavailable)
-      {:error, reason} -> refuse_route(conn, reason)
+      {:error, reason} when reason in [:closed, :unavailable] ->
+        conn |> not_admitting() |> refuse_route(:unavailable)
+
+      {:error, reason} ->
+        refuse_route(conn, reason)
     end
+  end
+
+  # No opening admits the request: the lease is lost, or no opening is
+  # live. That is an admission refusal made before any pipeline, so it is
+  # recorded once, as the stale owner's refusal always was, under a
+  # request and call id minted here: class not_owner, no actor, a null
+  # tenant (`CyfrWeb.Plugs.CallIdentity`). A host no CYFR answers to
+  # records nothing.
+  defp not_admitting(conn) do
+    conn
+    |> CallIdentity.mint()
+    |> CallIdentity.refused(Sanctum.Refusals.classify(:control_plane_lost))
   end
 
   # The ticket is returned when the endpoint's call returns, a raise
