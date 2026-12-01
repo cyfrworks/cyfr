@@ -1020,17 +1020,20 @@ defmodule Compendium.Builds do
   defp holds(_ctx, _dir, %{kind: "r", digest: digest}, %{digest: digest}), do: :ok
 
   defp holds(ctx, dir, %{kind: "t", digest: digest}, %{digest: built}) do
-    with {:ok, pairs} <- Arca.read_subtree(Context.actor(ctx), dir),
-         {:ok, %{digest: ^digest}} <- Compendium.TinctureValidator.validate_from_pairs(pairs),
-         dist = for({[@dist | rel], bytes} <- pairs, into: %{}, do: {Enum.join(rel, "/"), bytes}),
-         {^built, _size} <- Prima.Digest.file_set(dist) do
-      :ok
-    else
-      _other_files -> replaced()
+    case Arca.read_subtree(Context.actor(ctx), dir) do
+      {:ok, pairs} -> if holds_tincture?(pairs, digest, built), do: :ok, else: replaced()
+      {:error, _reason} -> {:error, {:unavailable, "The build store"}}
     end
   end
 
   defp holds(_ctx, _dir, _row, _built), do: replaced()
+
+  defp holds_tincture?(pairs, digest, built) do
+    dist = for {[@dist | rel], bytes} <- pairs, into: %{}, do: {Enum.join(rel, "/"), bytes}
+
+    match?({:ok, %{digest: ^digest}}, Compendium.TinctureValidator.validate_from_pairs(pairs)) and
+      match?({^built, _size}, Prima.Digest.file_set(dist))
+  end
 
   defp replaced do
     {:error,
