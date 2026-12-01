@@ -415,7 +415,7 @@ defmodule Cyfr.Boundaries do
       into: "Sanctum",
       allow: ~w(
         Sanctum Sanctum.Caller Sanctum.Catalog Sanctum.Consent Sanctum.Context Sanctum.Egress
-        Sanctum.Gate Sanctum.Network Sanctum.Namespace Sanctum.Provisioning Sanctum.Refusals
+        Sanctum.Network Sanctum.Namespace Sanctum.Provisioning Sanctum.Refusals
         Sanctum.RegistryCredentials Sanctum.RunningTasks Sanctum.SignIn
         Sanctum.TinctureAuth Sanctum.VaultReader Sanctum.VirtualTools Sanctum.Webhook
       ),
@@ -441,7 +441,6 @@ defmodule Cyfr.Boundaries do
           "mints them. A frame's grant revision is read through `Sanctum.Consent`'s own " <>
           "entries (`profiles/2`, `head_consent/2`). `Compendium` never names " <>
           "`Sanctum.Tenancy`. " <>
-          "`Sanctum.Gate` is the gate the Compendium's own calls pass. " <>
           "`Sanctum.RunningTasks` is where `aqua.wait`'s handler says it waits, past " <>
           "its own checks, so the gate answers the wait early only then (`waiting/0`). " <>
           "`Sanctum.Catalog` is the stream declarations a tincture's and a canvas's " <>
