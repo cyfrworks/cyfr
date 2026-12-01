@@ -170,7 +170,8 @@ defmodule Compendium.OCI.Client do
   1. Read the local entry: its content (a reagent's component by the
      row's digest, a tincture's tree as tar+gzip), a reagent's functions
      document and WIT folder, and the row's manifest, the one its
-     registration verified, as the config
+     registration verified, as the config, held to the manifest's
+     validator under the reference it is published as
   2. Check blob existence (skip upload if present)
   3. Upload the content, a reagent's functions and WIT folder, the config
      and any README and source tree
@@ -740,17 +741,25 @@ defmodule Compendium.OCI.Client do
   # against: the row's own, never the manifest file of the version's
   # folder, which may have been edited since and name what the bytes do
   # not hold, so a pull would refuse the release. Its name, version and
-  # publisher are written as the repository and tag the push names. A
-  # stored manifest that does not decode is damage, refused before
-  # anything is sent.
+  # publisher are written as the repository and tag the push names, and
+  # it is held to the manifest's validator under that reference, as the
+  # pull will hold it: a pin that the name it is published under makes
+  # its own is refused before anything is sent. A stored manifest that
+  # does not decode is damage, refused before anything is sent too.
   defp registered_config(entry, publisher, cref) do
     case Prima.Manifest.decode_strict(entry.manifest) do
       {:ok, manifest} ->
-        manifest
-        |> Map.put("publisher", publisher)
-        |> Map.put("name", cref.name)
-        |> Map.put("version", cref.version)
-        |> Jason.encode()
+        published =
+          manifest
+          |> Map.put("publisher", publisher)
+          |> Map.put("name", cref.name)
+          |> Map.put("version", cref.version)
+
+        with :ok <-
+               Prima.Manifest.validate(published, &Arca.Storage.valid_guest_path?/1,
+                 reference: Prima.EntryRef.build(cref.kind, publisher, cref.name, cref.version)
+               ),
+             do: Jason.encode(published)
 
       {:error, :malformed_manifest} ->
         {:error, {:corrupt, {:manifest, Prima.EntryRef.to_string(cref)}}}

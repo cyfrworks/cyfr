@@ -2001,10 +2001,12 @@ defmodule Cyfr.Boundaries do
     "Sanctum.Consent.Accounts" => [list: 1, resolve: 4],
     "Sanctum.Consent.Entries" => [install!: 1],
     # Admission reads the loader's own-head damage through its one
-    # definition, the family and the refusal each member answers.
+    # definition, the family and the refusal each member answers, and
+    # raises a dynamic child's integrity alarm through the root's.
     "Sanctum.Consent.Loader" => [
       damage?: 1,
       damage_refusal: 3,
+      integrity_alarm: 2,
       load_root: 3,
       pinned_intact?: 2
     ],
