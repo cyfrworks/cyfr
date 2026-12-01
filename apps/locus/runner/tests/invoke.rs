@@ -349,7 +349,7 @@ fn a_childs_result_answers_its_parent_ok_whatever_its_case_and_a_broken_run_answ
         .as_str()
         .expect("a sentence");
     assert!(
-        sentence.starts_with(&format!("Component call failed for {}", function("trap"))),
+        sentence.starts_with(&format!("Reagent call failed for {}", function("trap"))),
         "{sentence}"
     );
     assert_eq!(results[2], failed(words::CHILD_KIND, sentence));

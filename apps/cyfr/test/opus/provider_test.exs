@@ -245,7 +245,7 @@ defmodule Opus.ProviderTest do
 
       assert logs_result.function == "api#run"
       assert logs_result.status == "failed"
-      assert logs_result.error =~ "Component call failed"
+      assert logs_result.error =~ "Reagent call failed"
     end
 
     test "returns error for missing reference", %{ctx: ctx} do

@@ -27,7 +27,7 @@
 //! what refuses each refused feature; a compile it refuses is classified
 //! there, after it, in `Prima.ReagentFeatures`'s order (`classify`):
 //! valid with the refused features off, the failure is the engine's own,
-//! "Component compilation failed: ..."; otherwise valid with the
+//! "Reagent compilation failed: ..."; otherwise valid with the
 //! validator's defaults it uses a refused feature, and invalid it is no
 //! WebAssembly, each in Prima's sentence
 //! (`tests/fixtures/reagent_features.json`). Nothing validates on the
@@ -44,7 +44,7 @@
 //! budget, so the posts the run makes reserve what is left. The run has
 //! one store, its limits the one authority over its memory, tables and
 //! instances (`crate::imports::Guest`): a refused growth answers the guest
-//! -1, and an instantiation the store refuses reads "Component
+//! -1, and an instantiation the store refuses reads "Reagent
 //! instantiation failed: " and the engine's words, as any other
 //! instantiation failure does. The store sets its hostcall fuel
 //! (`crate::budget::FUEL_BYTES`), which bounds what one crossing from the
@@ -55,7 +55,7 @@
 //! run together; it yields at every epoch tick (10 ms), so whoever awaits
 //! it may stop waiting and drop it, its store with it. Its result, the
 //! reagent's own whatever its type says, completes the run, written in its
-//! JSON form. A trap reads "Component call failed for <function>: " and
+//! JSON form. A trap reads "Reagent call failed for <function>: " and
 //! the trap's own text. When the store refused the run's memory a growth
 //! past the node's `max_memory_bytes` before the trap, a sentence follows
 //! saying so, and that the reagent most likely ran out of memory (an
@@ -457,7 +457,7 @@ impl Compiler {
                             Ok(()) => words::not_compiled(&format!("{error:#}")),
                             Err(refusal) => {
                                 crate::log_line!(
-                                    "cyfr-runner: the component {digest} is refused ({refusal:?})"
+                                    "cyfr-runner: the reagent {digest} is refused ({refusal:?})"
                                 );
                                 unadmitted(refusal, &digest)
                             }

@@ -413,7 +413,7 @@ defmodule Compendium.Registry.Client do
     url = url(entry_path(namespace, kind, name) <> "/#{seg(version)}/#{action}")
 
     Transport.request(:post, url, headers, body)
-    |> interpret_response("#{action}_component")
+    |> interpret_response("#{action}_entry")
   end
 
   # -- Abuse reports --

@@ -142,7 +142,7 @@ defmodule PrismWeb.GrantsComponent do
             phx-click="revoke"
             phx-value-profile={grant.id}
             phx-target={@myself}
-            data-confirm="Revoke this grant? The component asks for your grant again before it next runs."
+            data-confirm="Revoke this grant? The entry asks for your grant again before it next runs."
             class="shrink-0 rounded border border-gray-700 px-2.5 py-1 text-xs text-gray-300 hover:border-red-800 hover:bg-red-900/40 hover:text-red-200"
           >
             Revoke

@@ -59,10 +59,10 @@ defmodule Opus.Attestation do
 
       :unsigned ->
         {:error,
-         "Component pulled from OCI registry without signature verification. Re-pull to verify."}
+         "Reagent pulled from an OCI registry without signature verification. Re-pull it to verify."}
 
       {:unknown_source, source} ->
-        {:error, "Unknown component source #{inspect(source)} — signature policy undefined"}
+        {:error, "Unknown reagent source #{inspect(source)} — signature policy undefined"}
     end
   end
 
@@ -132,6 +132,6 @@ defmodule Opus.Attestation do
 
   defp unrecorded(field, pinned),
     do:
-      "Signer #{field} pinned to #{pinned}, but this component's row records no signer " <>
+      "Signer #{field} pinned to #{pinned}, but this reagent's row records no signer " <>
         "#{field} (a keyless verification records none), so the pin is refused"
 end

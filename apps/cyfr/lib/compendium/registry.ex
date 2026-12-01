@@ -1510,7 +1510,7 @@ defmodule Compendium.Registry do
 
   defp validate_publish_namespace("cyfr", %Context{}) do
     {:error,
-     {:namespace_reserved, "the 'cyfr' namespace is reserved for CYFR first-party components"}}
+     {:namespace_reserved, "the 'cyfr' namespace is reserved for CYFR's own entries"}}
   end
 
   defp validate_publish_namespace(_publisher, _ctx), do: :ok
@@ -1958,7 +1958,7 @@ defmodule Compendium.Registry do
     Arca.Cache.delete_match(Arca.Cache.Keys.match_live_shape(Prima.Actor.in_athanor(athanor_id)))
 
     Logger.debug(
-      "[Compendium.Registry] Invalidated component execution caches for athanor #{athanor_id}"
+      "[Compendium.Registry] Invalidated reagent execution caches for athanor #{athanor_id}"
     )
   end
 

@@ -23,10 +23,10 @@ pub const UNRUNNABLE: &str = "Execution error: the assignment could not be run";
 pub const NO_MEMORY: &str = "Execution error: the engine raised an internal error";
 
 /// A reagent whose bytes CYFR did not answer.
-pub const NOT_FETCHED: &str = "Execution error: the component's bytes could not be fetched";
+pub const NOT_FETCHED: &str = "Execution error: the reagent's bytes could not be fetched";
 
 /// A reagent whose bytes are not the digest's.
-pub const NOT_DIGEST: &str = "Execution error: the component's bytes do not match its digest";
+pub const NOT_DIGEST: &str = "Execution error: the reagent's bytes do not match its digest";
 
 /// An attempt the runner stopped for its waiter or its service's cancel.
 pub const CANCELLED: &str = "Execution cancelled before it completed";
@@ -51,7 +51,7 @@ pub fn timeout(budget_ms: u64) -> String {
 /// A reagent the engine did not compile: its words.
 pub fn not_compiled(words: &str) -> String {
     format!(
-        "Component compilation failed: {words}. Ensure the component is compiled as a WASI P2 \
+        "Reagent compilation failed: {words}. Ensure the reagent is compiled as a WASI P2 \
          Component Model binary."
     )
 }
@@ -59,13 +59,13 @@ pub fn not_compiled(words: &str) -> String {
 /// A reagent the engine did not instantiate, the store's refusals among
 /// them: its words.
 pub fn not_instantiated(words: &str) -> String {
-    format!("Component instantiation failed: {words}")
+    format!("Reagent instantiation failed: {words}")
 }
 
 /// A call of `export` that failed as it ran: a trap's own text, which
 /// begins `wasm trap: `, or the engine's words.
 pub fn call_failed(export: &str, words: &str) -> String {
-    format!("Component call failed for {export}: {words}")
+    format!("Reagent call failed for {export}: {words}")
 }
 
 /// A trap's `sentence` (`call_failed`) after the store refused the run's
@@ -79,7 +79,7 @@ pub fn out_of_memory(sentence: &str, limit: u64) -> String {
         format!("{limit} byte")
     };
     format!(
-        "{sentence}. Before the trap, the component asked for more memory than its {limit} limit \
+        "{sentence}. Before the trap, the reagent asked for more memory than its {limit} limit \
          and was refused, so it most likely ran out of memory."
     )
 }
@@ -88,7 +88,7 @@ pub fn out_of_memory(sentence: &str, limit: u64) -> String {
 /// call's body.
 pub fn output_too_large() -> String {
     format!(
-        "Component returned output too large to record: its close is past the {MAX_BODY_BYTES} \
+        "Reagent returned output too large to record: its close is past the {MAX_BODY_BYTES} \
          bytes a host call carries, about 768 KiB of JSON"
     )
 }

@@ -625,7 +625,7 @@ defmodule Compendium.OCI.Client do
         else
           Logger.warning(
             "[Compendium.OCI.Client] Signature verification failed for #{oci_ref}: #{reason}. " <>
-              "Component will be stored as unverified."
+              "The entry will be stored as unverified."
           )
 
           {:ok, %{verified: false, identity: nil, issuer: nil}}

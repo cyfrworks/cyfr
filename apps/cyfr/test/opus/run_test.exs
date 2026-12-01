@@ -112,7 +112,7 @@ defmodule Opus.RunTest do
       # The guest traps on this call.
       {:error, error_msg} = run_consented(ctx, trap())
 
-      assert error_msg =~ "Component call failed"
+      assert error_msg =~ "Reagent call failed"
 
       # Failed execution record is still written
       {:ok, records} = Opus.Record.list(ctx)
