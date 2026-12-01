@@ -7,10 +7,12 @@ defmodule Cyfr.Integration.Locus.EmbedTest do
   service over the signed build wire (`Cyfr.Test.LocusService`),
   registered with the entry tool and run on the runtime's runner through
   the execution tool: its typed call into each library answers; a library
-  runs on its own as an ordinary reagent with none; and a rebuild at the
-  same version, from one library to two, registers again with its count
-  bound to the new bytes and their release digest, so the run that
-  follows holds the memories the second library needs.
+  runs on its own as an ordinary reagent with none; the reagent published
+  with the entry tool's push to a registry (`Cyfr.Test.RegistryStub`) and
+  pulled back registers with its count; and a rebuild at the same
+  version, from one library to two, registers again with its count bound
+  to the new bytes and their release digest, so the run that follows
+  holds the memories the second library needs.
 
   The libraries are `tests/wasm/embed/`'s, published as a pull publishes
   a reagent; the reagent that embeds them is scaffolded as an author
@@ -21,7 +23,7 @@ defmodule Cyfr.Integration.Locus.EmbedTest do
 
   alias Compendium.Builds.Provider, as: Build
   alias Compendium.{EntryPath, Registry, ReleaseDigest}
-  alias Cyfr.Test.LocusService
+  alias Cyfr.Test.{LocusService, RegistryStub}
 
   @moduletag :requires_rust
   # Each real build starts with a fresh Cargo home: a cold registry download
@@ -36,18 +38,16 @@ defmodule Cyfr.Integration.Locus.EmbedTest do
   setup tags do
     Cyfr.Test.Sandbox.setup!(tags)
 
-    dir = Path.join(System.tmp_dir!(), "embed_#{System.unique_integer([:positive])}")
-    Prima.Test.Env.put_app_env(:arca, :base_path, dir)
+    # The athanor's storage, in a directory of the test's own, and the
+    # registry the reagent is pushed to and pulled back from.
+    {:ok, stub} = RegistryStub.start(tags)
 
     ctx = %{Sanctum.TestContext.local(:api) | athanor_id: Prima.UUID7.generate_id("ath")}
     Arca.Test.Actor.athanor!(ctx.athanor_id)
     :ok = Arca.ensure_roots(Sanctum.Context.actor(ctx))
     Cyfr.Test.SeedBundle.isolate!()
 
-    on_exit(fn ->
-      Prima.Test.Slots.clear_unreaped(Opus.Slots, ctx.athanor_id)
-      File.rm_rf!(dir)
-    end)
+    on_exit(fn -> Prima.Test.Slots.clear_unreaped(Opus.Slots, ctx.athanor_id) end)
 
     # Registered after the restore, so it runs before it: the builds'
     # registrations stop while the tree they write is still theirs.
@@ -79,7 +79,7 @@ defmodule Cyfr.Integration.Locus.EmbedTest do
       :ok = put(ctx, ["src", file], File.read!(Path.join([@embed, "embedder", file])))
     end
 
-    {:ok, ctx: ctx}
+    {:ok, ctx: ctx, registry: stub[:registry], agent: stub[:agent]}
   end
 
   defp wit(crate), do: File.read!(Path.join([@embed, crate, "wit", crate <> ".wit"]))
@@ -205,8 +205,42 @@ defmodule Cyfr.Integration.Locus.EmbedTest do
     pins
   end
 
-  test "a two-library reagent is built, registered and run, and its typed call into each answers",
-       %{ctx: ctx} do
+  # Published with the entry tool's push under the person's namespace, and
+  # pulled back with its pull: the row the pull registers.
+  defp publish_and_pull!(ctx, registry, agent) do
+    {person, user} = Sanctum.TestContext.person!(ctx, %{email: "averages@example.com"})
+    {:ok, _} = Sanctum.Tenancy.Users.set_namespace(user, "alice")
+
+    :ok =
+      Compendium.Registry.CredentialStore.put_push_token(
+        person,
+        registry,
+        "alice",
+        "tok_averages",
+        "personal"
+      )
+
+    RegistryStub.allow(agent, ["Bearer tok_averages"])
+
+    assert {:ok, _} =
+             Compendium.Providers.Entry.handle(person, %{
+               "action" => "push",
+               "reference" => @reference
+             })
+
+    assert {:ok, _} =
+             Compendium.Providers.Entry.handle(person, %{
+               "action" => "pull",
+               "reference" => "#{registry}/alice/r/averages:0.1.0"
+             })
+
+    assert {:ok, pulled} = Registry.get(person, "averages", "0.1.0", "alice", "r")
+    pulled
+  end
+
+  test "a two-library reagent is built, registered, run, pushed and pulled back, and its typed " <>
+         "call into each answers",
+       %{ctx: ctx, registry: registry, agent: agent} do
     :ok = two_libraries!(ctx)
     row = build_and_register!(ctx)
 
@@ -227,6 +261,12 @@ defmodule Cyfr.Integration.Locus.EmbedTest do
              "series" => [2, 4],
              "period" => 3
            }) == [2.0, 3.0]
+
+    # Published and pulled back, the built bytes register with their count.
+    pulled = publish_and_pull!(ctx, registry, agent)
+    assert pulled.digest == row.digest
+    assert pins!(ctx, pulled) == pins!(ctx, row)
+    assert length(pins!(ctx, pulled)) == 2
   end
 
   test "a same-version rebuild registers again with its count bound to the new bytes and digest",
