@@ -46,7 +46,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from harness import (  # noqa: E402
-    KEPT_ROOT, RELEASE_USER, STATUSES, VERSION, Stack, disk_of, expect, new_lifetime, owner_of, probe, require_docker,
+    KEPT_ROOT, ROLE_USER, STATUSES, VERSION, Stack, disk_of, expect, new_lifetime, owner_of, probe, require_docker,
 )
 from imagesuite import read_output, run  # noqa: E402
 
@@ -260,9 +260,9 @@ def main():
                             "the copy's modes and owners").split()
         expect(owned == ["711", "0", "711", "0", "555", "0"],
                "the store, the person's folder and the generation are root's, 0711 and 0555", owned)
-        listed = stack.exec(f"ls {KEPT_ROOT}/.packs", user=RELEASE_USER)
+        listed = stack.exec(f"ls {KEPT_ROOT}/.packs", user=ROLE_USER)
         expect(listed.returncode != 0 and "Permission denied" in listed.stderr,
-               f"{RELEASE_USER} cannot list the people's packs", [listed.returncode, listed.stderr])
+               f"{ROLE_USER} cannot list the people's packs", [listed.returncode, listed.stderr])
         print("ok: a person's packs are a read-only folder of their sessions' space, written once, the keeper's own")
     finally:
         stack.down()

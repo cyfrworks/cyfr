@@ -21,7 +21,7 @@ defmodule Cyfr.StackShapeTest do
   holds every other spelling to it, wherever it is — Dockerfile.locus's
   users, directories and entrypoint, the image's health probe
   (apps/locus/health.sh), compose's Locus service and guard, the image
-  suites' overlays, Locus's own pool names, attach directory and listener
+  suites' overlays, the roles' pool names, attach directory and listener
   ports, and the image suites, whose harnesses read the table's vector
   file.
   """
@@ -105,15 +105,18 @@ defmodule Cyfr.StackShapeTest do
   @dockerfile "Dockerfile.locus"
   @compose "docker-compose.yml"
   @health "apps/locus/health.sh"
-  @config "apps/locus/lib/locus/config.ex"
-  # The Go roles' settings, their parsers' vector: the runtime's variables
-  # and their defaults at its top, the builds role's in its builds section.
+  # The roles' settings, their parsers' vector: the runtime's variables
+  # and their defaults at its top, the builds role's and the backends
+  # role's in their sections.
   @settings "tests/fixtures/locus_settings.json"
   # Where the runtime's service names the pool it spawns its runners in,
-  # and where the builds role's names the pool a build spawns in.
+  # where the builds role names the pool a build spawns in, and the
+  # backends role the pool a session spawns in; and where every role takes
+  # its attach directory where the keeper names none.
   @runtime_pool "apps/locus/keeper/internal/runtime/handle.go"
   @builds_pool "apps/locus/keeper/internal/builds/run.go"
-  @locus_lib "apps/locus/lib/"
+  @backends_pool "apps/locus/keeper/internal/wire/locusbackends/spawn.go"
+  @role_settings "apps/locus/keeper/internal/role/settings.go"
 
   # Each role's image suites: their directory, and the harness that reads
   # the table's vector file.
@@ -131,11 +134,6 @@ defmodule Cyfr.StackShapeTest do
   @guard_control_dir "/run/cyfr-guard-control"
   @guard_control "#{@guard_control_dir}/guard.sock"
   @control_volume "guard-control"
-
-  # The roles the image runs as cyfr-locus's own `role NAME`
-  # (`--self-role`); each other role runs the release. Which command a role
-  # runs is the deployment's: Prima.LocusRoles holds none.
-  @self_roles [:runtime, :builds]
 
   defp read!(rel), do: File.read!(Path.join(@root, rel))
 
@@ -335,10 +333,10 @@ defmodule Cyfr.StackShapeTest do
 
   # The command that serves Locus: cyfr-locus over every role and its pool,
   # the homes' root, the kept homes' root and range, and the guard's
-  # control, running each of `self_roles` as cyfr-locus's own `role NAME`
-  # and starting the release for each other role; where every role is a
-  # self role it names no release, as the keeper takes no `--` then.
-  defp keeper_argv(release, roles, self_roles \\ @self_roles) do
+  # control, running every role as cyfr-locus's own `role NAME`
+  # (`--self-role`), so it names no command after `--`. Which command a
+  # role runs is the deployment's: Prima.LocusRoles holds none.
+  defp keeper_argv(release, roles) do
     ["cyfr-locus", "serve"] ++
       Enum.flat_map(roles, &["--role", role_spec(&1)]) ++
       Enum.flat_map(roles, &["--pool", pool_spec(&1)]) ++
@@ -348,8 +346,7 @@ defmodule Cyfr.StackShapeTest do
         &["--kept-homes", "#{&1.kept_root}:#{&1.kept_uids.first}-#{&1.kept_uids.last}"]
       ) ++
       ["--guard", @guard_control] ++
-      Enum.flat_map(self_roles, &["--self-role", Atom.to_string(&1)]) ++
-      if(Enum.all?(roles, &(&1.name in self_roles)), do: [], else: ["--", release.bin, "start"])
+      Enum.flat_map(roles, &["--self-role", Atom.to_string(&1.name)])
   end
 
   # ————— the role table, and every spelling of it —————
@@ -360,8 +357,8 @@ defmodule Cyfr.StackShapeTest do
     suites = for {_name, {dir, _harness}} <- @suites, path <- wildcard("#{dir}/*.py"), do: path
 
     paths =
-      [@dockerfile, @compose, @health, @settings, @runtime_pool, @builds_pool | overlays] ++
-        suites ++ Map.keys(@suite_files) ++ wildcard("#{@locus_lib}**/*.ex")
+      [@dockerfile, @compose, @health, @settings, @runtime_pool, @builds_pool, @backends_pool] ++
+        [@role_settings | overlays] ++ suites ++ Map.keys(@suite_files)
 
     Map.new(paths, &{&1, read!(&1)})
   end
@@ -391,8 +388,7 @@ defmodule Cyfr.StackShapeTest do
   # - `:port`: what the guard exposes, each role's probe in the image's
   #   health script, cyfr's address for each role, the port the runtime is
   #   told to listen on, the overlays' published ports, and
-  #   each role's listener default: the Go roles' settings vector's, and
-  #   the backends' `Locus.Config`'s, answered and documented.
+  #   each role's listener default, its settings vector's.
   # - `:service`: the service's and the guard's container names, and
   #   everything else an overlay layers: its services and every other key
   #   it gives them (`overlay_drift/3`).
@@ -473,8 +469,7 @@ defmodule Cyfr.StackShapeTest do
             ["0755", "root", "root", space_root()]
           ] and
         Regex.scan(~r/\bchmod (\d+) (\S+)/, dockerfile, capture: :all_but_first) ==
-          [["0711", run_dir], ["0755", home_root]] and
-        not (dockerfile =~ "RELEASE_TMP=")
+          [["0711", run_dir], ["0755", home_root]]
 
     if release_spelled?, do: pools, else: [{@dockerfile, :users, :release} | pools]
   end
@@ -524,9 +519,9 @@ defmodule Cyfr.StackShapeTest do
       else: [{@compose, :tmpfs, :release}]
   end
 
-  # The one variable of a role's roster that names its listener's port:
-  # a Go role's of its settings vector, the backends' of `Locus.Config`'s.
-  defp port_variable(%{name: name}) when name in @self_roles do
+  # The one variable of a role's roster that names its listener's port, of
+  # its settings vector.
+  defp port_variable(%{name: name}) do
     [variable] =
       for %{"name" => name} <- vector_variables(read!(@settings), name),
           String.ends_with?(name, "_PORT"),
@@ -535,30 +530,16 @@ defmodule Cyfr.StackShapeTest do
     variable
   end
 
-  defp port_variable(role) do
-    [variable] = Enum.filter(Locus.Config.variables(role.name), &String.ends_with?(&1, "_PORT"))
-    variable
-  end
-
-  # A Go role's variables, as its settings vector's text lists them: the
-  # runtime's at its top, the builds role's in its builds section.
+  # A role's variables, as its settings vector's text lists them: the
+  # runtime's at its top, the builds and backends roles' in their sections.
   defp vector_variables(text, :runtime), do: Jason.decode!(text)["variables"]
-  defp vector_variables(text, :builds), do: Jason.decode!(text)["builds"]["variables"]
+  defp vector_variables(text, role), do: Jason.decode!(text)[Atom.to_string(role)]["variables"]
 
-  # The default a Go role's settings vector's text gives `variable`.
+  # The default a role's settings vector's text gives `variable`.
   defp vector_default(text, role, variable),
     do: Enum.find_value(vector_variables(text, role), &(&1["name"] == variable && &1["default"]))
 
-  # The port the backends' listener takes where its variable is unset, as
-  # `Locus.Config` answers a node holding the backends key.
-  defp backends_default do
-    flat = %{"LOCUS_BACKENDS_KEY" => String.duplicate("ab", 32)}
-    {:ok, settings} = Locus.Config.from_env(&Map.get(flat, &1), Map.keys(flat))
-    settings[:backends_port]
-  end
-
   defp port_drift(texts, services, release, roles) do
-    config = Map.fetch!(texts, @config)
     health = Map.fetch!(texts, @health)
     cyfr = List.wrap(get_in(services, ["cyfr", "environment"]))
     exposed = get_in(services, [release.guard, "expose"]) || []
@@ -590,15 +571,8 @@ defmodule Cyfr.StackShapeTest do
                      &1 == "#{variable}=#{role.port}")
                )},
             {@health, health_probe?(health, role)},
-            if(role.name in @self_roles,
-              do:
-                {@settings,
-                 vector_default(Map.fetch!(texts, @settings), role.name, variable) == role.port},
-              else:
-                {@config,
-                 backends_default() == role.port and
-                   documented_default(config, variable) == "#{role.port}"}
-            )
+            {@settings,
+             vector_default(Map.fetch!(texts, @settings), role.name, variable) == role.port}
           ],
           not spelled?,
           do: {path, :port, role.name}
@@ -611,21 +585,6 @@ defmodule Cyfr.StackShapeTest do
     |> List.flatten()
     |> Enum.count(&(&1 == role.key)) == 1 and
       length(Regex.scan(~r{"http://\$address:#{role.port}/}, health)) == 1
-  end
-
-  # The default `Locus.Config`'s documentation table gives `variable`: the
-  # last of the four cells of its one row, or `nil` where there is no such
-  # row, more than one, or a row of another shape.
-  defp documented_default(config, variable) do
-    rows = Regex.scan(~r/^  \| `#{Regex.escape(variable)}` \|.*$/m, config) |> List.flatten()
-
-    with [row] <- rows,
-         ["", _variable, _setting, _accepted, default, ""] <-
-           Enum.map(String.split(row, "|"), &String.trim/1) do
-      default
-    else
-      _ -> nil
-    end
   end
 
   # Each overlay as the image suites write it, whole: the role it layers
@@ -679,17 +638,7 @@ defmodule Cyfr.StackShapeTest do
             "${PROBE_DIR:?set PROBE_DIR}:/probe:ro",
             "${CANARY_DIR:?set CANARY_DIR}:/canary:ro"
           ],
-          # The backends' suites run the Go backends role, which the
-          # image's entrypoint does not start yet: their keeper runs every
-          # role as its own.
-          "entrypoint" =>
-            chosen_pool_argv(
-              release,
-              roles,
-              backends,
-              "BACKENDS_POOL",
-              @self_roles ++ [:backends]
-            )
+          "entrypoint" => chosen_pool_argv(release, roles, backends, "BACKENDS_POOL")
         }),
       # The runtime's suites take the image's entrypoint: the overlay names
       # none.
@@ -781,10 +730,9 @@ defmodule Cyfr.StackShapeTest do
   # The keeper's command where the suite chooses `role`'s pool's uids
   # through `variable` (`<pool>:${VARIABLE:?set VARIABLE}:<reach>`) and, for
   # the role that keeps homes, the kept homes' root and range, since the
-  # image suites run several stacks side by side; it runs `self_roles` as
-  # cyfr-locus's own (`keeper_argv/3`).
-  defp chosen_pool_argv(release, roles, role, variable, self_roles \\ @self_roles) do
-    argv = keeper_argv(release, roles, self_roles)
+  # image suites run several stacks side by side (`keeper_argv/2`).
+  defp chosen_pool_argv(release, roles, role, variable) do
+    argv = keeper_argv(release, roles)
     at = Enum.find_index(argv, &(&1 == pool_spec(role)))
     argv = List.replace_at(argv, at, "#{role.pool}:${#{variable}:?set #{variable}}:#{role.reach}")
 
@@ -966,20 +914,6 @@ defmodule Cyfr.StackShapeTest do
       ] ++ [~r/(?<![\w{}-]):#{Regex.escape(role.reach)}(?![\w-])/]
   end
 
-  # A module of Locus's is a role's when it lies in the directory named for
-  # the role, and the backends role's otherwise (`Locus.Keeper`, its client,
-  # serves the backends).
-  defp lib_role(path, roles) do
-    [dir | _] = path |> String.replace_prefix("#{@locus_lib}locus/", "") |> Path.split()
-    Enum.find(roles, &(Atom.to_string(&1.name) == dir)) || role(roles, :backends)
-  end
-
-  @lib_spellings [
-    pool: ~r/^\s*@pool "([^"]*)"/m,
-    pool_argument: ~r/--pool[\s=]+([A-Za-z0-9_-]+):/,
-    attach_dir: ~r/(?:@attach_dir |\battach_dir: )"([^"]*)"/
-  ]
-
   # The variable whose documented default is the role's run folder, which
   # the keeper names to each role in `@run_dir_variable`; a client named
   # none attaches at the release's run directory.
@@ -987,17 +921,8 @@ defmodule Cyfr.StackShapeTest do
   @run_dir_variable "KEEPER_RUN_DIR"
 
   defp pool_drift(texts, release, roles) do
-    spelled =
-      for {path, text} <- texts,
-          String.starts_with?(path, @locus_lib),
-          role = lib_role(path, roles),
-          {kind, pattern} <- @lib_spellings,
-          [value] <- Regex.scan(pattern, text, capture: :all_but_first),
-          do: {path, role, kind, value}
-
     expected = fn
       :pool, role -> role.pool
-      :pool_argument, role -> role.pool
       :attach_dir, _role -> release.run_dir
     end
 
@@ -1009,30 +934,39 @@ defmodule Cyfr.StackShapeTest do
           variable["default_from"] != @run_dir_variable,
           do: {@settings, :pool, :runtime}
 
-    # The runtime's service names its runners' pool in Go, and the builds
-    # role the pool a build spawns in.
+    # The runtime's service names its runners' pool, the builds role the
+    # pool a build spawns in and the backends role the pool a session
+    # spawns in; every role attaches at the release's run folder where the
+    # keeper names none.
+    sites = [
+      {@runtime_pool, :runtime, :pool, ~r/^const RunnerPool = "([^"]*)"$/m},
+      {@builds_pool, :builds, :pool, ~r/^\tPool = "([^"]*)"$/m},
+      {@backends_pool, :backends, :pool, ~r/^const Pool = "([^"]*)"$/m},
+      {@role_settings, :runtime, :attach_dir, ~r/^const DefaultAttachDir = "([^"]*)"$/m}
+    ]
+
     spelled =
-      spelled ++
-        for {path, name, pattern} <- [
-              {@runtime_pool, :runtime, ~r/^const RunnerPool = "([^"]*)"$/m},
-              {@builds_pool, :builds, ~r/^\tPool = "([^"]*)"$/m}
-            ],
-            [value] <- Regex.scan(pattern, Map.fetch!(texts, path), capture: :all_but_first),
-            do: {path, role(roles, name), :pool, value}
+      for {path, name, kind, pattern} <- sites,
+          [value] <- Regex.scan(pattern, Map.fetch!(texts, path), capture: :all_but_first),
+          do: {path, role(roles, name), kind, value}
 
     wrong =
       for {path, role, kind, value} <- spelled,
           value != expected.(kind, role),
           do: {path, :pool, role.name}
 
-    # A role's modules name its pool.
+    # Each site spells its fact, and every role has a site naming its pool.
     unspelled =
-      for role <- roles,
-          kind <- [:pool],
-          not Enum.any?(spelled, &match?({_, ^role, ^kind, _}, &1)),
-          do: {@locus_lib, :pool, role.name}
+      for {path, name, kind, _pattern} <- sites,
+          not Enum.any?(spelled, &match?({^path, %{name: ^name}, ^kind, _}, &1)),
+          do: {path, :pool, name}
 
-    wrong ++ unspelled ++ documented
+    siteless =
+      for role <- roles,
+          not Enum.any?(sites, &match?({_, name, :pool, _} when name == role.name, &1)),
+          do: {@dockerfile, :pool, role.name}
+
+    wrong ++ unspelled ++ siteless ++ documented
   end
 
   test "the Caddyfile proxies everything to cyfr's proxy listener, on its (parameterized) port" do
@@ -1548,7 +1482,7 @@ defmodule Cyfr.StackShapeTest do
       {"the runtime's pool not isolated",
        {@dockerfile, ~s("#{pool_spec(runtime)}"), ~s("#{runtime.pool}:#{first}-#{last}")},
        [{@dockerfile, :entrypoint, :release}]},
-      {"the runtime role started as the release",
+      {"the runtime role started as no role of its own",
        {@dockerfile, ~s("--self-role", "runtime", ), ""}, [{@dockerfile, :entrypoint, :release}]},
       {"the runtime role no longer private",
        {@dockerfile, ~s("#{role_spec(runtime)}"),
@@ -1615,9 +1549,8 @@ defmodule Cyfr.StackShapeTest do
       {"the backends overlay publishing another port, as tcp",
        {backends_overlay, ~s("127.0.0.1::#{backends.port}"),
         ~s("127.0.0.1::#{backends.port + 2}/tcp")}, [{backends_overlay, :port, :backends}]},
-      {"the backends overlay starting the release for the backends, behind a comment",
-       {backends_overlay, ~s("--self-role", "backends"]),
-        ~s("--", "#{release.bin}", "start"]  # the suite's release)},
+      {"the backends overlay running the backends as no role of its own, behind a comment",
+       {backends_overlay, ~s(, "--self-role", "backends"]), ~s(]  # "--self-role", "backends")},
        [{backends_overlay, :entrypoint, :backends}]},
       {"the builds overlay without its entrypoint line",
        {builds_overlay, "\n    entrypoint: [\"cyfr-locus\"",
@@ -1643,9 +1576,17 @@ defmodule Cyfr.StackShapeTest do
       {"the builder's last overlay layering another service",
        {builds_last_overlay, "\n  #{release.service}:\n", "\n  #{release.guard}:\n"},
        [{builds_last_overlay, :service, :builds}]},
-      {"the documented backends port",
-       {@config, "| 1..65535 | #{backends.port} |", "| 1..65535 | #{backends.port + 2} |"},
-       [{@config, :port, :backends}]},
+      {"the backends' settings defaulting another port",
+       {@settings, ~s("default": #{backends.port},\n        "max": 65535,),
+        ~s("default": #{backends.port + 2},\n        "max": 65535,)},
+       [{@settings, :port, :backends}]},
+      {"the backends role naming another pool",
+       {@backends_pool, ~s(const Pool = "#{backends.pool}"\n),
+        ~s(const Pool = "#{backends.pool}x"\n)}, [{@backends_pool, :pool, :backends}]},
+      {"every role attaching elsewhere where the keeper names no folder",
+       {@role_settings, ~s(const DefaultAttachDir = "#{release.run_dir}"\n),
+        ~s(const DefaultAttachDir = "#{release.run_dir}/x"\n)},
+       [{@role_settings, :pool, :runtime}]},
       {"the runtime's attach directory taken from another folder",
        {@settings, ~s("default_from": "#{@run_dir_variable}"), ~s("default_from": "HOME")},
        [{@settings, :pool, :runtime}]},

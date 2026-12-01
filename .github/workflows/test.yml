@@ -1725,15 +1725,14 @@ jobs:
 
       # Each backend under its own pooled uid, alone in its group, in a 0700
       # home, with an environment of its sealed block alone; none can read
-      # another's home or /proc environ or the release's, nor signal
-      # another backend, a relay, the release or cyfr-locus, and each reads
+      # another's home or /proc environ or the role's, nor signal another
+      # backend, a relay, the backends role or cyfr-locus, and each reads
       # another's command line, the limit the guides state; cyfr-locus
-      # holds exactly SETUID|SETGID|KILL and the release none, with no
-      # distribution listener, and the release refuses to serve without
-      # cyfr-locus or with a control-plane variable; releasing an
-      # owner leaves no process of its uid, a setsid daemon ignoring SIGTERM
-      # included, and no home; and when the release dies cyfr-locus
-      # retires every backend and exits.
+      # holds exactly SETUID|SETGID|KILL and the backends role none, and the
+      # role refuses to serve without cyfr-locus or with a control-plane
+      # variable; releasing an owner leaves no process of its uid, a setsid
+      # daemon ignoring SIGTERM included, and no home; and when the role
+      # dies cyfr-locus retires every backend and starts it again alone.
       - name: Backend isolation
         run: python3 tests/locus-backends-image/isolation.py cyfr-locus:backends
 

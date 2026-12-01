@@ -323,7 +323,7 @@ def booted(code, report, stderr, what):
             mounts[fields[4]] = (after[0], fields[5])
     fstype, options = mounts.get("/", ("", ""))
     expect(options.split(",")[0] == "ro", f"{what}: the space's root is read only", mounts.get("/"))
-    for path in ("/usr", "/etc", "/app"):
+    for path in ("/usr", "/etc", "/opt"):
         fstype, options = mounts.get(path, ("", ""))
         expect(fstype == "squashfs" and options.split(",")[0] == "ro",
                f"{what}: the space's {path} is the image's programs, read only from the guest's root", mounts.get(path))

@@ -229,12 +229,12 @@ func TestResolveAccountsRefusesSharedOrPrivilegedIdentities(t *testing.T) {
 }
 
 // A role's environment is built from nothing: its own variables but its
-// processors, the log's, the image's locale and release variables, and what
-// the keeper sets, its channel and run folder; never another role's.
+// processors, the log's, the image's locale and toolchain variables, and
+// what the keeper sets, its channel and run folder; never another role's.
 func TestRoleEnvironHoldsTheRolesOwnAndNothingOfAnothers(t *testing.T) {
 	environ := []string{
-		"PATH=/usr/bin", "HOME=/root", "USER=root", "LANG=C.UTF-8", "LC_ALL=C.UTF-8", "LANGUAGE=en", "ELIXIR_ERL_OPTIONS=+fnu",
-		"RELEASE_DISTRIBUTION=none", "RELEASE_TMP=/tmp", "HOSTNAME=locus", "CYFR_LOG_FORMAT=json",
+		"PATH=/usr/bin", "HOME=/root", "USER=root", "LANG=C.UTF-8", "LC_ALL=C.UTF-8", "LANGUAGE=en",
+		"HOSTNAME=locus", "CYFR_LOG_FORMAT=json",
 		"RUSTUP_HOME=/usr/local/rustup", "CARGO_HOME=/usr/local/cargo",
 		"LOCUS_RUNTIME_KEY=rk", "LOCUS_RUNTIME_PORT=4200", "LOCUS_RUNTIME_CPU_LIMIT=4",
 		"LOCUS_BUILDS_KEY=bk", "LOCUS_BUILDS_CPU_LIMIT=2", "LOCUS_RUNTIMES_KEY=x", "LOCUS_LOG_LEVEL=info",
@@ -243,29 +243,9 @@ func TestRoleEnvironHoldsTheRolesOwnAndNothingOfAnothers(t *testing.T) {
 	}
 	got := RoleEnviron(environ, RoleSpec{Name: "runtime"}, "/run/locus/runtime", "socket:[4242]")
 	want := map[string]string{
-		"PATH": "/usr/bin", "LANG": "C.UTF-8", "LC_ALL": "C.UTF-8", "LANGUAGE": "en", "ELIXIR_ERL_OPTIONS": "+fnu", "RELEASE_DISTRIBUTION": "none",
-		"RUSTUP_HOME": "/usr/local/rustup", "CARGO_HOME": "/usr/local/cargo",
-		"LOCUS_RUNTIME_KEY": "rk", "LOCUS_RUNTIME_PORT": "4200", "LOCUS_LOG_LEVEL": "info",
-		"RELEASE_TMP": "/run/locus/runtime", "HOME": "/run/locus/runtime", "KEEPER_CHANNEL": "socket:[4242]", "KEEPER_RUN_DIR": "/run/locus/runtime",
-	}
-	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("environ %q", got)
-	}
-}
-
-// A self role is no release: the BEAM's variables and RELEASE_TMP are
-// only a role's that runs the roles' command, and the image's locale and
-// toolchain variables every role's.
-func TestASelfRolesEnvironHoldsNoneOfTheBEAMs(t *testing.T) {
-	environ := []string{
-		"PATH=/usr/bin", "LANG=C.UTF-8", "LC_ALL=C.UTF-8", "LANGUAGE=en", "ELIXIR_ERL_OPTIONS=+fnu", "RELEASE_DISTRIBUTION=none", "RELEASE_TMP=/tmp",
-		"RUSTUP_HOME=/usr/local/rustup", "CARGO_HOME=/usr/local/cargo", "LOCUS_RUNTIME_KEY=rk", "LOCUS_LOG_LEVEL=info",
-	}
-	got := RoleEnviron(environ, RoleSpec{Name: "runtime", Self: true}, "/run/locus/runtime", "socket:[4242]")
-	want := map[string]string{
 		"PATH": "/usr/bin", "LANG": "C.UTF-8", "LC_ALL": "C.UTF-8", "LANGUAGE": "en",
 		"RUSTUP_HOME": "/usr/local/rustup", "CARGO_HOME": "/usr/local/cargo",
-		"LOCUS_RUNTIME_KEY": "rk", "LOCUS_LOG_LEVEL": "info",
+		"LOCUS_RUNTIME_KEY": "rk", "LOCUS_RUNTIME_PORT": "4200", "LOCUS_LOG_LEVEL": "info",
 		"HOME": "/run/locus/runtime", "KEEPER_CHANNEL": "socket:[4242]", "KEEPER_RUN_DIR": "/run/locus/runtime",
 	}
 	if !reflect.DeepEqual(got, want) {
@@ -274,7 +254,7 @@ func TestASelfRolesEnvironHoldsNoneOfTheBEAMs(t *testing.T) {
 }
 
 // The floor's role's runners' processors and count are the keeper's alone
-// too; any other role's variable of that name is its own, which its release
+// too; any other role's variable of that name is its own, which its role
 // refuses.
 func TestRoleEnvironHoldsNoRunnersProcessorsOrCountOfTheFloorsRole(t *testing.T) {
 	environ := []string{"LOCUS_RUNTIME_KEY=rk", "LOCUS_RUNTIME_RUNNER_PROCESSORS=2", "LOCUS_RUNTIME_RUNNERS=16", "LOCUS_RUNTIME_CPU_LIMIT=4",
@@ -288,7 +268,7 @@ func TestRoleEnvironHoldsNoRunnersProcessorsOrCountOfTheFloorsRole(t *testing.T)
 		{RoleSpec{Name: "builds"}, map[string]string{"LOCUS_BUILDS_RUNNER_PROCESSORS": "2", "LOCUS_BUILDS_RUNNERS": "16"}},
 	} {
 		got := RoleEnviron(environ, c.role, "/run/locus/r", "socket:[1]")
-		for _, name := range []string{"RELEASE_TMP", "HOME", "KEEPER_CHANNEL", "KEEPER_RUN_DIR"} {
+		for _, name := range []string{"HOME", "KEEPER_CHANNEL", "KEEPER_RUN_DIR"} {
 			delete(got, name)
 		}
 		if !reflect.DeepEqual(got, c.want) {

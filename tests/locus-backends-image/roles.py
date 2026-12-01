@@ -7,6 +7,8 @@ Run as docker-compose.yml's locus service behind its guard, holding all
 three keys (compose.backends.yml, compose.roles.yml), and driven by requests
 signed as CYFR signs them:
 
+- The image carries no Erlang runtime: no BEAM, no epmd and no release
+  under its root.
 - The container turns healthy, which the image's probe (apps/locus/health.sh)
   says only once every role answers; a run of the runtime completes, a build
   of the builds role succeeds and a program of the backends role answers.
@@ -176,6 +178,14 @@ class RolesStack(Stack):
 
 
 NAMESPACES = ("pid", "ipc", "mnt", "net", "user")
+
+
+def test_no_erlang(stack):
+    """The image carries no Erlang runtime: every role is cyfr-locus's own, and nothing of a release is left."""
+    found = stack.exec("find / -xdev \\( -name beam.smp -o -name epmd -o -name 'erts-*' \\) -print -quit 2>&1; "
+                       "if [ -e /app ]; then echo /app; fi; echo searched")
+    expect(found.stdout.split() == ["searched"],
+           "the image holds no BEAM, no epmd, no Erlang runtime and no /app", [found.returncode, found.stdout, found.stderr])
 
 
 def namespaces(stack, pid):
@@ -467,6 +477,7 @@ def main():
         expect(ran["stdout"] == "answered\n", "a program of the backends role answers", ran)
         pids = stack.role_pids()
         expect(sorted(pids) == sorted(ROLES), "one process runs for each role", pids)
+        test_no_erlang(stack)
         test_pool_bounds(stack)
         test_apart(stack, pids)
         test_run(stack, plane)

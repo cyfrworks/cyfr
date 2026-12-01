@@ -217,7 +217,7 @@ class ClientOutput(unittest.TestCase):
                         ["/bin/sh", "-c", 'exec 3<&"$1"; exec node "$2" "$3"', "client",
                          str(child.fileno()), client_path, scenario_path],
                         pass_fds=(child.fileno(),), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                        env={**os.environ, "RELEASE_TMP": directory})
+                        env={**os.environ, "KEEPER_RUN_DIR": directory})
                     child.close()
                     try:
                         parent.settimeout(5)
@@ -327,7 +327,7 @@ class MeasuredBuild(unittest.TestCase):
         process = subprocess.Popen(["/bin/sh", "-c", 'exec 3<&"$1"; exec node "$2" "$3"', "client", str(child.fileno()),
                                     client_path, scenario_path],
                                    pass_fds=(child.fileno(),), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                   env={**os.environ, "RELEASE_TMP": directory})
+                                   env={**os.environ, "KEEPER_RUN_DIR": directory})
         child.close()
         cls.requests = []
         serving = threading.Thread(target=keeper, args=(parent, cls.requests), daemon=True)
@@ -418,7 +418,7 @@ class RefusedSpawns(unittest.TestCase):
         process = subprocess.Popen(["/bin/sh", "-c", 'exec 3<&"$1"; exec node "$2" "$3"', "client", str(child.fileno()),
                                     client_path, scenario_path],
                                    pass_fds=(child.fileno(),), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                   env={**os.environ, "RELEASE_TMP": directory})
+                                   env={**os.environ, "KEEPER_RUN_DIR": directory})
         child.close()
         requests = []
         serving = threading.Thread(target=keeper, args=(parent, requests), daemon=True)
@@ -510,7 +510,7 @@ class Room(unittest.TestCase):
         process = subprocess.Popen(["/bin/sh", "-c", 'exec 3<&"$1"; exec node "$2" "$3"', "client", str(child.fileno()),
                                     client_path, scenario_path],
                                    pass_fds=(child.fileno(),), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                   env={**os.environ, "RELEASE_TMP": directory})
+                                   env={**os.environ, "KEEPER_RUN_DIR": directory})
         child.close()
         cls.requests = []
         serving = threading.Thread(target=room_keeper, args=(parent, cls.requests), daemon=True)

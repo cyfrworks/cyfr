@@ -65,7 +65,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from harness import (  # noqa: E402
-    KEPT_FIRST, KEPT_LAST, KEPT_ROOT, POOL_FIRST, POOL_LAST, RELEASE_USER, STATUSES, VERSION, WIRE, Stack, disk_of,
+    KEPT_FIRST, KEPT_LAST, KEPT_ROOT, POOL_FIRST, POOL_LAST, ROLE_USER, STATUSES, VERSION, WIRE, Stack, disk_of,
     eventually, expect, home_of, owner_of, probe, require_docker, run, unb64,
 )
 import imagesuite  # noqa: E402
@@ -194,12 +194,12 @@ def main():
             text = answer["result"]["content"][0]["text"]
             # A pooled program's space holds no kept homes' root at all.
             expect('"ok":false' in text and "ENOENT" in text, f"a pooled uid finds no {path} in its space", text)
-        read = stack.exec(f"cat {a['home']}/kept.txt", user=RELEASE_USER)
+        read = stack.exec(f"cat {a['home']}/kept.txt", user=ROLE_USER)
         expect(read.returncode != 0 and "Permission denied" in read.stderr,
-               f"the role's user, {RELEASE_USER}, cannot read a home", [read.returncode, read.stdout, read.stderr])
-        listed = stack.exec(f"ls {KEPT_ROOT}", user=RELEASE_USER)
+               f"the role's user, {ROLE_USER}, cannot read a home", [read.returncode, read.stdout, read.stderr])
+        listed = stack.exec(f"ls {KEPT_ROOT}", user=ROLE_USER)
         expect(listed.returncode != 0 and "Permission denied" in listed.stderr,
-               f"{RELEASE_USER} cannot list the kept homes' root, whose group it is not of",
+               f"{ROLE_USER} cannot list the kept homes' root, whose group it is not of",
                listed.stdout + listed.stderr)
 
         # ————— the person's tools, in /work, are theirs alone —————

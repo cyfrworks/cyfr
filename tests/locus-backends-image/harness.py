@@ -38,8 +38,8 @@ file: `check_vectors` runs when this module is loaded, before any container
 starts, and `python3 tests/locus-backends-image/harness.py --self-check`
 runs it alone, with no Docker.
 
-The backends role's facts and the release's (its service, pool, port, user,
-binary and directories) are read from the role table's vector file,
+The backends role's facts and the release's (its service, pool, port, user
+and directories) are read from the role table's vector file,
 tests/fixtures/locus_roles.json (`Prima.LocusRoles`), when this module is
 loaded: the suites take them from here and spell none.
 
@@ -96,11 +96,9 @@ HOST_API_ADDRESS = RELEASE["host_api_address"]
 # fixed address on the locus network, and at cyfr's fixed endpoint address.
 STAND_IN = "cyfr-stand-in"
 # The backends role's process: its user and uid, its run folder and its
-# spawns' homes' root; and the image's release, which isolation.py starts
-# alone.
-RELEASE_UID = ROLE["uid"]
-RELEASE_USER = ROLE["user"]
-RELEASE_BIN = RELEASE["bin"]
+# spawns' homes' root.
+ROLE_UID = ROLE["uid"]
+ROLE_USER = ROLE["user"]
 HOME_ROOT = ROLE["home_root"]
 RUN_DIR = ROLE["run_dir"]
 PROBE = "node /probe/probe-backend.mjs"

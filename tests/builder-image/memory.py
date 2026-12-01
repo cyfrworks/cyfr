@@ -257,7 +257,7 @@ import crypto from "node:crypto";
 
 const scenario = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
 const v = scenario.v;
-const dir = fs.mkdtempSync(path.join(process.env.RELEASE_TMP, "memory-"));
+const dir = fs.mkdtempSync(path.join(process.env.KEEPER_RUN_DIR, "memory-"));
 const attach = path.join(dir, "attach.sock");
 const spawns = scenario.spawns.map((s, i) => ({
   ...s, id: String(i + 1), place: "p" + (i + 1), token: crypto.randomBytes(32).toString("hex"), stdout: "", replies: [],
@@ -406,7 +406,7 @@ import crypto from "node:crypto";
 
 const scenario = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
 const v = scenario.v;
-const dir = fs.mkdtempSync(path.join(process.env.RELEASE_TMP, "room-"));
+const dir = fs.mkdtempSync(path.join(process.env.KEEPER_RUN_DIR, "room-"));
 const attach = path.join(dir, "attach.sock");
 const token = crypto.randomBytes(32).toString("hex");
 const started = Date.now();

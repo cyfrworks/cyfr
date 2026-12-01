@@ -531,12 +531,8 @@ func CheckEnviron(environ []string) error {
 // imageEnv are the image's locale and toolchain variables every role
 // process is given as the keeper has them: rustup and cargo find the
 // image's toolchains by RUSTUP_HOME and CARGO_HOME, and a role's HOME is
-// its run folder, which holds none. releaseEnv are the BEAM's, which only a
-// role running the roles' command is given, beside RELEASE_TMP.
-var (
-	imageEnv   = []string{"LANG", "LANGUAGE", "LC_ALL", "PATH", "RUSTUP_HOME", "CARGO_HOME"}
-	releaseEnv = []string{"ELIXIR_ERL_OPTIONS", "RELEASE_DISTRIBUTION"}
-)
+// its run folder, which holds none.
+var imageEnv = []string{"LANG", "LANGUAGE", "LC_ALL", "PATH", "RUSTUP_HOME", "CARGO_HOME"}
 
 // cpuLimitEnv, runnerProcessorsEnv and runnersEnv are the keeper's alone: a
 // role's processors, and the floor's role's runners' each and their count,
@@ -552,9 +548,7 @@ const (
 // own (LOCUS_<NAME>_…, its key among them) but its processors and, for the
 // floor's role, its runners' and their count, every LOCUS_LOG_ variable, HOME naming its
 // run folder, ChannelEnv naming its channel socket and RunDirEnv its run
-// folder; and for a role that is no self role, releaseEnv's variables as
-// environ has them and RELEASE_TMP naming its run folder. No other role's
-// variable reaches it.
+// folder. No other role's variable reaches it.
 func RoleEnviron(environ []string, r RoleSpec, runDir, channel string) map[string]string {
 	env := map[string]string{}
 	for _, kv := range environ {
@@ -562,15 +556,11 @@ func RoleEnviron(environ []string, r RoleSpec, runDir, channel string) map[strin
 		own, isOwn := strings.CutPrefix(name, r.envPrefix())
 		switch {
 		case slices.Contains(imageEnv, name), strings.HasPrefix(name, "LOCUS_LOG_"):
-		case slices.Contains(releaseEnv, name) && !r.Self:
 		case isOwn && own != cpuLimitEnv && ((own != runnerProcessorsEnv && own != runnersEnv) || !r.Floor):
 		default:
 			continue
 		}
 		env[name] = value
-	}
-	if !r.Self {
-		env["RELEASE_TMP"] = runDir
 	}
 	env["HOME"] = runDir
 	env[protocol.ChannelEnv] = channel
