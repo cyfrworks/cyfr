@@ -78,11 +78,12 @@ cyfr key create --name "node-backend"
 # Runs one tool and nothing else, whatever its version
 cyfr key create --name "web-reader" --tool "r:local.http"
 
-# Builds reagents and tinctures
-cyfr key create --name "builder" --scope "execute,entry_read,storage_read,entry_manage,storage_write"
+# Builds and runs reagents and tinctures, from your CI runner's addresses only
+# (203.0.113.0/24 is a placeholder: put the range your runner calls from)
+cyfr key create --name "ci-builder" --scope "execute,entry_read,storage_read,entry_manage,storage_write" --ip-allowlist "203.0.113.0/24"
 
-# Manages keys and webhooks, from CI/CD's addresses only
-cyfr key create --name "github-actions" --scope "admin" --ip-allowlist "140.82.112.0/20"
+# Manages keys and webhooks
+cyfr key create --name "key-admin" --scope "admin"
 ```
 
 The API Keys page offers the same presets, in both modes.
@@ -98,10 +99,16 @@ Or via MCP:
       "action": "create",
       "name": "web-reader",
       "tools": ["r:local.http"]
+    },
+    "_meta": {
+      "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+      "io.modelcontextprotocol/clientCapabilities": {}
     }
   }
 }
 ```
+
+Making a key asks for the person's fresh confirmation first: the first call answers `-33505` `confirmation_required` ([Error Responses](#error-responses)), and once the person confirms it, the same body repeated with the answer's id beside the protocol fields, `"cyfr/confirmationId": "cnf_…"` in `params._meta`, makes the key. On a terminal, `cyfr key create` waits for the confirmation and repeats it for you.
 
 Response (the raw key is shown **only once**):
 
@@ -150,7 +157,7 @@ A key's permissions are ticked from a preset; the first is what a key made witho
 Restrict which IPs can use a key (recommended for CI/CD):
 
 ```bash
-cyfr key create --name "ci" --ip-allowlist "140.82.112.0/20,10.0.0.1"
+cyfr key create --name "ci" --ip-allowlist "203.0.113.0/24,10.0.0.1"   # placeholders: your runner's addresses
 ```
 
 Supports exact IPs and CIDR notation. Both IPv4 and IPv6 are supported.
@@ -345,14 +352,15 @@ so a shared cache must not serve one caller's list to another.
 
 ### Error Responses
 
+A key CYFR does not know is refused with HTTP 401 and `WWW-Authenticate: Bearer` before the body is read, so the error carries no request id:
+
 ```json
 {
   "jsonrpc": "2.0",
-  "id": 1,
+  "id": null,
   "error": {
     "code": -33002,
-    "message": "Invalid API key",
-    "data": null
+    "message": "Invalid API key"
   }
 }
 ```
@@ -553,9 +561,9 @@ const reagents = await cyfr("entry", {
 });
 ```
 
-### CI/CD with Admin Key
+### CI/CD with a Build Key
 
-Admin keys are for automation. Always use an IP allowlist.
+CI/CD compiles and runs reagents, which need `execute`: give it a key made from the "Build reagents and tinctures" preset, with an IP allowlist naming the addresses your runner calls from (the `ci-builder` key above). A key of `admin` alone can do neither. GitHub's hosted runners call from GitHub's published Actions ranges, which are many and change, so a fixed allowlist fits a runner with a fixed address, such as a self-hosted one.
 
 **CLI-based (recommended):**
 
@@ -563,7 +571,7 @@ Admin keys are for automation. Always use an IP allowlist.
 # GitHub Actions example
 jobs:
   deploy-reagent:
-    runs-on: ubuntu-latest
+    runs-on: self-hosted   # a runner with a fixed address, the one the key's allowlist names
     steps:
       - uses: actions/checkout@v4
 
@@ -581,7 +589,7 @@ jobs:
 # GitHub Actions example
 jobs:
   deploy-reagent:
-    runs-on: ubuntu-latest
+    runs-on: self-hosted   # a runner with a fixed address, the one the key's allowlist names
     steps:
       - uses: actions/checkout@v4
 
@@ -798,6 +806,10 @@ CYFR supports cron-based scheduling for recurring runs of a reagent's function. 
       "input": {"function": "api#daily", "args": {"format": "summary"}},
       "missed_runs": "catch_up",
       "catch_up_limit": 3
+    },
+    "_meta": {
+      "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+      "io.modelcontextprotocol/clientCapabilities": {}
     }
   }
 }
@@ -906,16 +918,19 @@ Its manifest names both in `dependencies.static`; granting it on the Compendium 
 ```
 api#create(email: string, name: string) -> result<json, failure>
 
-1. invoke.run(r:local.user-validator:0.1.0, api#validate-create, {"email": …, "name": …})
+1. invoke.run({reference: "r:local.user-validator:0.1.0", function: "api#validate-create",
+               args: "{\"email\": \"alice@example.com\", \"name\": \"Alice\"}", need: none, connection: none})
    → {"err": errors}: return err(invalid(errors))
 
-2. invoke.run(r:local.supabase:0.2.0, api#insert, {"table": "users", "row": {"email": …, "name": …}})
+2. invoke.run({reference: "r:local.supabase:0.2.0", function: "api#insert",
+               args: "{\"table\": \"users\", \"row\": \"{\\\"email\\\": \\\"alice@example.com\\\", \\\"name\\\": \\\"Alice\\\"}\"}",
+               need: none, connection: none})
    → {"err": message}: return err(database(message))
 
 3. return ok(the inserted row)
 ```
 
-`invoke.run` answers `ok` with the child's result as JSON, its `err` case included, and CYFR's `error` only when the child's run broke or was refused.
+`invoke.run` takes one `child` record (`cyfr:host/invoke`), whose `args` is the arguments object as JSON text. It answers `ok` with the child's result as JSON, its `err` case included, and CYFR's `error` only when the child's run broke or was refused. A `json` parameter or result is a WIT `string`, so its JSON form is a string holding the JSON text: `row` is passed as one, and `api#create`'s `ok` carries one.
 
 #### 4. Frontend calls it
 
@@ -926,7 +941,7 @@ const result = await runReagent(
   "api#create",
   { email: "alice@example.com", name: "Alice" }
 );
-// the run's result → {"ok": {"id": 1, "email": "alice@example.com", "name": "Alice"}}
+// the run's result → {"ok": "{\"id\": 1, \"email\": \"alice@example.com\", \"name\": \"Alice\"}"}
 ```
 
 ### Structuring CRUD Operations
@@ -964,7 +979,7 @@ An offer ends once: accepted, declined, withdrawn or expired, whichever lands fi
 
 ## Granting Reagents: Vault Entries & Consent
 
-Before a reagent can run, an operator grants it: which **vault entries** satisfy its manifest `needs`, and how much of its `caps` ask to approve. Nothing auto-applies — the manifest is an ask, and a human commits every grant. The interactive path is the Compendium page: open the reagent and choose **Grant access**; everything below is the same flow over MCP.
+Before a reagent can run, an operator grants it: which **vault entries** satisfy its manifest `needs`, and how much of its `caps` ask to approve. The manifest is an ask, and a person commits every grant but one kind: when CYFR provisions an athanor it grants the entries it ships with (the shipped HTTP reagent among them) what their manifests declare, so Aqua works on a new athanor, and the person revokes each like any other grant; once a person has revoked one, CYFR never grants it again. The interactive path is the Compendium page: open the reagent and choose **Grant access**; everything below is the same flow over MCP.
 
 `cyfr register` scans and registers local entries, auto-pulling any missing published dependencies. Grant each reagent afterwards — a reagent with nothing granted is rejected with a `consent_required` or `setup_required` error. Every root run needs a granted profile.
 
@@ -998,6 +1013,10 @@ A vault entry holds credential material — sealed at rest, never returned by an
       "kind": "api_key",
       "fields": {"STRIPE_API_KEY": "sk-live-..."},
       "destination": {"hosts": ["api.stripe.com"]}
+    },
+    "_meta": {
+      "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+      "io.modelcontextprotocol/clientCapabilities": {}
     }
   }
 }
@@ -1016,7 +1035,7 @@ A rebind that narrows the binding, a grant that binds an existing entry
 and a provider default change need only the session; none enters
 material or grants an unbound reagent access.
 
-**OAuth is entry-keyed, not reagent-keyed.** Provider endpoints live on the vault entry (`google` is a built-in preset), and your OAuth app's client credentials are set once per provider with `oauth.set_client` (`provider`, `client_id`, `client_secret`) — operator configuration, not a manifest concern. The app lists `<return address>/auth/oauth/callback` as its redirect URI: the browser address when the server has one, otherwise `http://localhost:<CYFR_PORT>`, where the connect is finished in a browser on the server's own machine; the Vault page shows it, and `oauth.list` answers it beside the stored clients and the preset providers. A grant for a provider with no client set is refused for it before anything is confirmed. The reagent declares a need of type `oauth:<provider>` with the scopes it requires. With `attach`, it names the connection on its request and CYFR attaches the token; a need that reads `get_access_token("<provider>")` requires an explicitly disclosed entry and receives short-lived, auto-refreshed tokens. The endpoints are immutable after creation. A projection narrower than the entry's scopes is refused.
+**OAuth is entry-keyed, not reagent-keyed.** Provider endpoints live on the vault entry (`google` is a built-in preset), and your OAuth app's client credentials are set once per provider with `oauth.set_client` (`provider`, `client_id`, `client_secret`) — operator configuration, not a manifest concern. The app lists `<return address>/auth/oauth/callback` as its redirect URI: the browser address when the server has one, otherwise `http://localhost:<CYFR_PORT>`, where the connect is finished in a browser on the server's own machine; the Vault page shows it, and `oauth.list` answers it beside the stored clients and the preset providers. A grant for a provider with no client set is refused for it before anything is confirmed. The reagent declares a need of type `oauth:<provider>` with the scopes it requires. With `attach`, it names the connection on its request and CYFR attaches the token; a reagent that reads the token itself, with `cyfr:host/secrets`'s `token("<provider>")`, requires an explicitly disclosed entry and receives short-lived, auto-refreshed tokens. The endpoints are immutable after creation. A projection narrower than the entry's scopes is refused.
 
 ### Shares (`share` tool)
 
@@ -1065,9 +1084,9 @@ commit   {decisions, plan_token, proof,
 
 **Each need's choice.** In the plan, every need and every need of a dependency lists its `candidates`: your active entries and the keys shared with you (`share_id`, each naming its `owner`) of the need's kind whose destination covers the hosts the need declares, and each path it declares, whatever the entry's name or label (an `api_key` need for `api.openai.com` is met by an `api_key` entry whose hosts are `api.openai.com` or `*.openai.com`), each with its `source` (`own` or `share`), destination, `fit` (`exact` when every need host is one of the entry's hosts as written, `wildcard` when one is matched only by a `*.` host), `label_match` (its label is the need type's qualifier), whether it is disclosed, its `field_names` and `fields`, the automatic map, `null` when the person must choose one. An entry holding no field is no candidate for a need that reads one. A need the reagent reads itself — one that declares no `attach` rule, or `disclose: true` — is met by a disclosed entry of yours alone, never by a shared key, and the plan names the newer shipped version (`newer_shipped`) where an update would attach it instead. Candidates come ranked: a label equal to the need type's qualifier first, then an exact fit before a wildcard one, your own entries before shared keys, then by name. `suggested` is the athanor's default for the need type's qualifier when it is a candidate (`vault/set_default`), else the only candidate (a shared key is never a default); `choice_required` is true only when several match and none is suggested, and only then is the person asked. A dependency's need the reagent's own `provides` covers answers `source: "provided"` with its destination and no candidates. Each declared need, the reagent's and a dependency's, also names its `kind` and `provider`, `disclose_only` (it declares no `attach` rule), `disclose` (it declares `disclose: true`), and the `hosts` and `paths` it declares (`null` for paths it declares none of), which a surface prefills a new entry from. A need the reagent reads itself names `attach_only_held`, true when it has no candidate because the entries of yours that fit it are attach-only. A dependency's lending profiles (its row's `candidates`) each name the field map (`fields`, `{}` for none) and the OAuth `scopes` (`[]` for none) their binding lends. A plan for a profile with a head names `head_bindings`: each binding's `binding_key`, the field map the head holds for it (`fields`, absent for a lent binding), what it binds (its `entry_id`, `share_id` or a lending profile's `label`, and which of them as `source`: `own`, `share` or `label`), where it sits (the `node` and `edge` its key names, the `dep` a dependency's edge reaches and the account's `connection`, as a preview's `removed` names them), the `need` it was bound for (absent when that cannot be told), its `lifetime` and whether a root has `consumed` it, so a consumed `once` binding can be granted again with `renew`; a binding whose key cannot be read names none of `source`, `node`, `edge`, `dep`, `connection` and `need`. `head_narrowing` names the head's narrowing per reagent in the decisions' `subset` shape, clamped to the current ask. A re-grant opens from that narrowing: a method newly asked for, or a newly added dependency, opens off. `head_decisions` names what the head decided that a walk's choices do not restate, in the decisions' shape: its `invoke_mode` and, for a reagent, its `tool_servers`, each by `server_name` and `tool_patterns` (an agent's are its own tools', never chosen). A decision left out is its default (`open_inert`, no tool servers), so a re-grant sends these with its choices to renew them as they were. A head's tool server the athanor can no longer grant (removed, or its configuration no longer digests) is left out of them and named in `head_tool_servers_gone`: the re-grant renews without it, and the sheet lists it among what the grant removes. When the shape moved, `shape_diff` compares every reagent of the narrowed head with the current ask; each difference names its reagent (`node`) and marks a new or dropped dependency (`new`, `dropped`).
 
-**Binding.** A binding names exactly one of `entry_id` and `share_id`; an entry of another kind, or whose destination does not cover the hosts and paths the need declares, is refused `entry_mismatch`, an attach-only entry bound where the reagent reads the value `disclosure_refused`, a shared key not offered to you `share_not_offered`, one whose owner does not stand `owner_not_standing`, a binding with no field map and none automatic `fields_unmapped`, and a map that is not total over the need's fields or names a field the entry lacks `invalid_field_map`, each naming the need. A grant's bindings fill one need: one names no `name` and is the default, and each other names its account (`name`) and rides beside it, so a call can name one. Each binding, and each selection, carries its `lifetime` — `{"kind": "standing"}` (the default), `{"kind": "until", "until": "<RFC 3339 UTC, at most 24 hours ahead>"}` or `{"kind": "once"}` (one root run) — and `renew: true` makes a consumed `once` binding usable again; both are part of what the commit digest binds. A selection names a lender profile by `label`, or binds an entry to the dependency's edge directly (`entry_id` or `share_id`, with `need` when the dependency declares several); a need the reagent provides takes no selection. A dependency's edge may bind named accounts as the reagent's own calls do: one selection of the edge names no `name` and is its default, an entry chosen here, and each other names its account (`name`, 1 to 128 bytes of text without a `|` or a control character) and an entry (never a `label`) for the default's need, checked as the default is and with a lifetime of its own, so a call through that edge can name one. A name used twice on one edge, compared by Unicode's full lowercase mapping, accounts beside no default or beside a key a lending profile lends, and accounts for another need than the default's are each refused as `invalid_argument`, naming the dependency; `profile/grant` re-issues the head's named accounts as they stand, and `publish` refuses an edge it would keep that carries them. On the command line, `--entry 'api_key|Work=vlt_abc:1h'` and `--selection 'r:local.db|Work=vlt_def'` name an account after the need or dependency: the value splits at its last `=`, and what precedes it at its first `|`. A flag names its slot alone, the default or one account, and a slot no flag names takes what it would take with no flags: the grant's own binding, else the plan's suggestion for a required need.
+**Binding.** A binding names exactly one of `entry_id` and `share_id`; an entry of another kind, or whose destination does not cover the hosts and paths the need declares, is refused `entry_mismatch`, an attach-only entry bound where the reagent reads the value `disclosure_refused`, a shared key not offered to you `share_not_offered`, one whose owner does not stand `owner_not_standing`, a binding with no field map and none automatic `fields_unmapped`, and a map that is not total over the need's fields or names a field the entry lacks `invalid_field_map`, each naming the need. A grant's bindings fill one need: one names no `name` and is the default, and each other names its account (`name`) and rides beside it, so a call can name one. Each binding, and each selection, carries its `lifetime` — `{"kind": "standing"}` (the default), `{"kind": "until", "until": "<RFC 3339 UTC, at most 24 hours ahead>"}` or `{"kind": "once"}` (one root run) — and `renew: true` makes a consumed `once` binding usable again; both are part of what the commit digest binds. A selection names a lender profile by `label`, or binds an entry to the dependency's edge directly (`entry_id` or `share_id`, with `need` when the dependency declares several); a need the reagent provides takes no selection. A dependency's edge may bind named accounts as the reagent's own calls do: one selection of the edge names no `name` and is its default, an entry chosen here, and each other names its account (`name`, 1 to 128 bytes of text without a `|` or a control character) and an entry (never a `label`) for the default's need, checked as the default is and with a lifetime of its own, so a call through that edge can name one. A name used twice on one edge, compared by Unicode's full lowercase mapping, accounts beside no default or beside a key a lending profile lends, and accounts for another need than the default's are each refused as `invalid_argument`, naming the dependency; `profile/grant` re-issues the head's named accounts as they stand, and `publish` refuses an edge it would keep that carries them.
 
-**Naming an account on a call.** A reagent's child call names the account it asks its dependency's edge for as `connection`, beside `reference`, `function` and `args` in `cyfr:host/invoke`'s `child`: `{reference: "r:local.mailer:1.0.0", function: "api#send", args: "{…}", need: none, connection: some("Work")}`. The child holds that account's binding where it would hold the edge's default, and a call naming none holds the default. Names compare by Unicode's full lowercase mapping, as a grant compares them, so a call naming `work` holds the account bound as `Work`. CYFR decides which names are one account, by its own Unicode tables: a command line built on other tables may send two spellings of one account in a grant, and CYFR then refuses that grant as `invalid_argument`, naming both spellings. An account the edge does not bind is refused `connection_not_granted`, a grant to make, and no default is used in its place. A run started outside a chain (`execution.run` over MCP, the API or the command line) names the account its own calls use the same way: its root holds the binding its profile binds under that name for the reagent's own calls, in place of the default, and that binding's lifetime is the one checked and, for `once`, consumed. A name the profile does not bind is refused `connection_not_granted` before anything runs, never run under the default. `execution.run_stream` declares no `connection`, and one naming it is refused as an unknown argument.
+**Naming an account on a call.** A reagent's child call names the account it asks its dependency's edge for as `connection`, beside `reference`, `function` and `args` in `cyfr:host/invoke`'s `child`: `{reference: "r:local.mailer:1.0.0", function: "api#send", args: "{…}", need: none, connection: some("Work")}`. The child holds that account's binding where it would hold the edge's default, and a call naming none holds the default. Names compare by Unicode's full lowercase mapping, as a grant compares them, so a call naming `work` holds the account bound as `Work`. CYFR decides which names are one account, by its own Unicode tables: a command line built on other tables may send two spellings of one account in a grant, and CYFR then refuses that grant as `invalid_argument`, naming both spellings. An account the edge does not bind is refused `connection_not_granted`, a grant to make, and no default is used in its place. A run started outside a chain (`execution.run` over MCP or the API) names the account its own calls use the same way: its root holds the binding its profile binds under that name for the reagent's own calls, in place of the default, and that binding's lifetime is the one checked and, for `once`, consumed. A name the profile does not bind is refused `connection_not_granted` before anything runs, never run under the default. `execution.run_stream` declares no `connection`, and one naming it is refused as an unknown argument.
 
 **An assistant's launch.** An `execution.run` an agent proposes for a reagent is a launch. It is refused when the agent is not offered `execution.run`, and an offered launch runs with nothing asked, as the turn's person, on the reagent's own grant: a reagent with no grant answers `consent_required`, with its setup path. A launch naming an account (`connection`) has it resolved on the reagent's own profile as it is decided: the decision binds the name as its binding stores it, whatever case the launch spelled it in, and the entry it resolved to. Before the launch runs, the name is resolved again. A damaged or lost head refuses the launch as damage, with its human-readable refusal sentence, never as a stale decision or setup to make. A store that cannot answer refuses as unavailable. An account on a readable head that now resolves to another entry or another stored name, or is no longer bound, refuses as a stale decision with nothing run, to be proposed again. A name the reagent's profile does not bind ends the turn as setup required, naming the account: the person grants it on the reagent's own profile, and the retry is a new turn.
 
@@ -1287,7 +1306,7 @@ One server per database is the default: a second one pointed at the same
 database refuses to boot. A **cluster** is several control-plane servers
 sharing one database, one object store and one set of workers, each
 holding its own slot and taking a peer's work only after that peer's
-lease has run out on the database's clock. `CYFR_CLUSTER=1` turns it on,
+lease has run out on the database's clock. `CYFR_CLUSTER=on` turns it on,
 and it boots only with Postgres, `CYFR_STORAGE=s3`, TLS distribution,
 `CYFR_CELL_COOKIE`, a discovery topology, a shared `CYFR_LOCUS_RUNTIME_ROOT` and
 this server's own `CYFR_HOST_API_URL`; each missing one is a named
@@ -1392,7 +1411,7 @@ side.
 
 A program's environment may name only a single-field disclosed entry of its own athanor (`NAME=vault:entry`). An attach-only entry is refused when the definition is made and when the program starts, and a key shared with you is never available to a definition. Material is resolved in the host and sent sealed to the backends service for that server's environment, never in the command line.
 
-Every program's session runs in a space of its own, a user, network, IPC, pid, mount and cgroup namespace with files of its own: its own loopback, which no other session shares (two sessions of one kept folder each bind a port of their own there), and one route out, which Locus's guard makes for it before it starts, to the hosts its row named at that start or, with none, the public hosts. It lists and signals its own processes alone, under the space's first process, which ends them all when the session ends; it sees the image read-only, its own `/proc`, `/tmp` (its `TMPDIR`, charged to the session), `/dev/shm`, `/run` and terminals, the memory cap of its own group at the root of its cgroup tree, and its own home directory, the only one it sees, with, for a kept folder, its person's `/work`, which all their programs share; and it mounts nothing. So a program's command line is read by the processes of its own session alone, never by another session's or another athanor's. The service gets this from its seccomp profile and, on a host with AppArmor, the profile `.env`'s `CYFR_LOCUS_APPARMOR` names, `cyfr-locus-` and 12 hex digits of its content's hash, which `cyfr init` and `cyfr update` load from `cyfr` itself and the service proves at its start it runs under. On a Linux host whose kernel enforces no AppArmor, as on Docker Desktop, the option is ignored and nothing stands in the place of Docker's masks: the keeper starts, says so once in its log, and alone, never a space, may write `/proc/sys`. A program's command runs as `/bin/sh -c command`, so the safe route for a credential is still the program's environment, where it reads the value itself. A definition whose command names `vault:` is refused: a vault reference in a command is never resolved, so the program would receive the reference's text. A command that holds one of its own vault-bound env names as an expansion (`$NAME`, `${NAME}`, `${NAME:-…}` and every other `${NAME…}` form, quoted or escaped alike), or holds, beside a vault-bound name, a form that computes a value when the shell runs it — a command substitution (`$(…)`, a backtick, `${ …; }`, `${|…;}`), an arithmetic expansion (`$((…))`, `$[…]`) or an indirection (`${!…}`) — places the value on the command line, where every process on the service, every other athanor's programs included, can read it. The administrator decides: such a definition is saved and its program starts, and CYFR warns, naming the variable, in the answer to `mcp_servers.create` and `mcp_servers.update` (their `warnings` list), in the console's flash, in `mcp_servers.get` and in the log each time its program starts. The check reads the command's text with its line continuations joined; a command with no vault-bound name carries no warning. What the program does with a value is its own: a command such as `printenv NAME | xargs …`, or a program that passes the value on the command line of a process it starts, puts it where the service's other programs can read it, and no warning says so.
+Every program's session runs in a space of its own, a user, network, IPC, pid, mount and cgroup namespace with files of its own: its own loopback, which no other session shares (two sessions of one kept folder each bind a port of their own there), and one route out, which Locus's guard makes for it before it starts, to the hosts its row named at that start or, with none, the public hosts. It lists and signals its own processes alone, under the space's first process, which ends them all when the session ends; it sees the image read-only, its own `/proc`, `/tmp` (its `TMPDIR`, charged to the session), `/dev/shm`, `/run` and terminals, the memory cap of its own group at the root of its cgroup tree, and its own home directory, the only one it sees, with, for a kept folder, its person's `/work`, which all their programs share; and it mounts nothing. So a program's command line is read by the processes of its own session alone, never by another session's or another athanor's. The service gets this from its seccomp profile and, on a host with AppArmor, the profile `.env`'s `CYFR_LOCUS_APPARMOR` names, `cyfr-locus-` and 12 hex digits of its content's hash, which `cyfr init` and `cyfr update` load from `cyfr` itself and the service proves at its start it runs under. On a Linux host whose kernel enforces no AppArmor, as on Docker Desktop, the option is ignored and nothing stands in the place of Docker's masks: the keeper starts, says so once in its log, and alone, never a space, may write `/proc/sys`. A program's command runs as `/bin/sh -c command`, so the safe route for a credential is still the program's environment, where it reads the value itself. A definition whose command names `vault:` is refused: a vault reference in a command is never resolved, so the program would receive the reference's text. A command that holds one of its own vault-bound env names as an expansion (`$NAME`, `${NAME}`, `${NAME:-…}` and every other `${NAME…}` form, quoted or escaped alike), or holds, beside a vault-bound name, a form that computes a value when the shell runs it — a command substitution (`$(…)`, a backtick, `${ …; }`, `${|…;}`), an arithmetic expansion (`$((…))`, `$[…]`) or an indirection (`${!…}`) — places the value on the command line, where every process of the program's own session can read it. The administrator decides: such a definition is saved and its program starts, and CYFR warns, naming the variable, in the answer to `mcp_servers.create` and `mcp_servers.update` (their `warnings` list), in the console's flash, in `mcp_servers.get` and in the log each time its program starts. The check reads the command's text with its line continuations joined; a command with no vault-bound name carries no warning. What the program does with a value is its own: a command such as `printenv NAME | xargs …`, or a program that passes the value on the command line of a process it starts, puts it on a command line every process of that session can read, and no warning says so.
 
 On a Linux host that can run virtual machines, each person's programs run in a small computer of their own (see the README). The machine needs `/dev/kvm` and `/dev/net/tun`, which `cyfr update` finds and writes to `.env` as `CYFR_LOCUS_KVM` and `CYFR_LOCUS_TUN`, saying first what it removes, and room for a first program and its computer. The keeper decides at each start; its start line in the `locus` log says why it gives spaces, and Settings says which the machine gives. No setting turns it on where the keeper finds it cannot.
 
@@ -1526,6 +1545,6 @@ React:    cyfr new tincture <name> --template react   → edit src/App.tsx → c
 - `cyfr new tincture <name> --template react` scaffolds a React + TypeScript + Vite project (`cyfr build compile` builds it and registers it)
 - Built tinctures run `npm ci && npm run build` via Locus, installing exactly what `package-lock.json` pins — output is static HTML/JS/CSS, no runtime dependency
 - Tinctures call backend reagents via `cyfr.invoke()` — declare dependencies in manifest `dependencies.static`
-- Open it in the console at `/a/<athanor>/canvas`
+- Open it from the desktop, at `/a/<athanor>`
 
 See the [Reagent Guide](reagent-guide.md) for the full development loop and reagent authoring details.
