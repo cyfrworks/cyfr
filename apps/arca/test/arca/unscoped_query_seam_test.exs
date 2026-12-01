@@ -15,6 +15,12 @@ defmodule Arca.UnscopedQuerySeamTest do
   simply out of scope rather than exceptions to be listed. The roster is
   derived, not written down.
 
+  A function queries a tenant table when it names the schema by its full
+  name, by its last segment, or by any alias the file declares for it. The
+  alias reading only adds: an alias counts wherever in the file it is
+  declared, and a name two aliases bind is read as each of them, so no
+  alias, however scoped, hides a name the plain reading sees.
+
   A query counts as scoped if it filters or stamps the athanor column
   itself: `where_tenant`, `where_athanor`, `stamp_tenant!`, or `athanor_id`
   compared or bound outside a join condition and a select — the last
@@ -103,6 +109,17 @@ defmodule Arca.UnscopedQuerySeamTest do
         do: module
   end
 
+  # Every module the tree defines by its written name, so an alias of one
+  # that is not a tenant schema is read as that module and not by its last
+  # segment.
+  defp modules do
+    for path <- sources(),
+        [_, module] <-
+          Regex.scan(~r/^\s*defmodule ([\w.]+) do/m, Prima.Test.SourceTree.read(path)),
+        into: MapSet.new(),
+        do: module
+  end
+
   # Top-level function bodies, paired with the line their head is on. The
   # contiguous `#` comment lines directly above the head come with it, since
   # that is where the tag goes — `@doc` blocks stay out, so prose mentioning
@@ -176,7 +193,13 @@ defmodule Arca.UnscopedQuerySeamTest do
   defp skip_clause(<<?,, _::binary>> = text, 0, false), do: text
   defp skip_clause(<<_, rest::binary>>, depth, call?), do: skip_clause(rest, depth, call?)
 
-  defp queried_schemas(body, enclosing, tenant_schemas, by_short) do
+  # A name is read as a tenant table when it is one by its full name or by
+  # its last segment, and, through `aliases`, when it is the name of an
+  # alias anywhere in the file whose target is one. An alias widens what a
+  # name means and never narrows it: wherever in the file it is declared,
+  # whatever its Elixir scope, and however many aliases share the name,
+  # each target is read alongside the plain reading.
+  defp queried_schemas(body, enclosing, tenant_schemas, by_short, aliases) do
     named = Regex.scan(~r/\b([A-Z][\w.]*)\b/, body) |> Enum.map(&Enum.at(&1, 1))
 
     from_self =
@@ -185,29 +208,128 @@ defmodule Arca.UnscopedQuerySeamTest do
         else: []
 
     named
-    |> Enum.map(fn name ->
-      if MapSet.member?(tenant_schemas, name),
-        do: name,
-        else: Map.get(by_short, name |> String.split(".") |> List.last())
+    |> Enum.flat_map(fn name ->
+      plain =
+        if MapSet.member?(tenant_schemas, name),
+          do: name,
+          else: Map.get(by_short, name |> String.split(".") |> List.last())
+
+      [first | rest] = String.split(name, ".")
+      [plain | Enum.map(Map.get(aliases, first, []), &Enum.join([&1 | rest], "."))]
     end)
     |> Enum.concat(from_self)
     |> Enum.filter(&(&1 && MapSet.member?(tenant_schemas, &1)))
     |> Enum.uniq()
   end
 
+  # Every alias the file declares, at any depth, as the name it binds and
+  # the tenant schemas it may stand for: `alias Mod`, `alias Mod, as: Name`
+  # and `alias Mod.{A, B}`, a target relative to another of the file's
+  # aliases or to `__MODULE__` expanded both ways. A target that names one
+  # of the tree's modules is that module; one the tree does not define is
+  # read by its last segment, as a bare name in a body is. A file the
+  # parser refuses yields none, leaving the plain reading.
+  defp aliases(source, enclosing, tenant_schemas, by_short, modules) do
+    declared =
+      case Code.string_to_quoted(source, columns: false) do
+        {:ok, ast} ->
+          {_, acc} = Macro.prewalk(ast, [], &collect_alias/2)
+          acc
+
+        {:error, _} ->
+          []
+      end
+
+    names = Enum.group_by(declared, &elem(&1, 0), &elem(&1, 1))
+
+    for {name, targets} <- names,
+        schemas =
+          targets
+          |> Enum.flat_map(&expand(&1, enclosing, names))
+          |> Enum.flat_map(&schema_of(&1, tenant_schemas, by_short, modules)),
+        schemas != [],
+        into: %{},
+        do: {name, Enum.uniq(schemas)}
+  end
+
+  defp collect_alias({:alias, _, [target | opts]} = node, acc) do
+    as =
+      with [options | _] when is_list(options) <- opts,
+           {:__aliases__, _, [name]} when is_atom(name) <- Keyword.get(options, :as) do
+        Atom.to_string(name)
+      else
+        _ -> nil
+      end
+
+    {node, alias_bindings(target, as) ++ acc}
+  end
+
+  defp collect_alias(node, acc), do: {node, acc}
+
+  defp alias_bindings({{:., _, [base, :{}]}, _, members}, _as) do
+    Enum.flat_map(members, fn
+      {:__aliases__, _, _} = member ->
+        target = segments(base) ++ segments(member)
+        [{List.last(target), Enum.join(target, ".")}]
+
+      _ ->
+        []
+    end)
+  end
+
+  defp alias_bindings({:__aliases__, _, _} = target, as) do
+    segments = segments(target)
+    [{as || List.last(segments), Enum.join(segments, ".")}]
+  end
+
+  defp alias_bindings(_target, _as), do: []
+
+  defp segments({:__aliases__, _, parts}) do
+    Enum.map(parts, fn
+      {:__MODULE__, _, _} -> "__MODULE__"
+      part when is_atom(part) -> Atom.to_string(part)
+      _ -> "?"
+    end)
+  end
+
+  defp segments(_other), do: ["?"]
+
+  # The written target and each reading of its first segment through the
+  # file's other aliases or `__MODULE__`.
+  defp expand(target, enclosing, names) do
+    [first | rest] = String.split(target, ".")
+
+    heads =
+      case first do
+        "__MODULE__" -> List.wrap(enclosing)
+        _ -> Map.get(names, first, []) |> Enum.reject(&(&1 == target))
+      end
+
+    [target | Enum.map(heads, &Enum.join([&1 | rest], "."))]
+  end
+
+  defp schema_of(target, tenant_schemas, by_short, modules) do
+    cond do
+      MapSet.member?(tenant_schemas, target) -> [target]
+      MapSet.member?(modules, target) -> []
+      true -> List.wrap(Map.get(by_short, target |> String.split(".") |> List.last()))
+    end
+  end
+
   # The unscoped queries over a tenant-keyed table among `files`, each a
   # path and its source, as `path:line: head (tables)`.
-  defp offenders(files, schemas) do
+  defp offenders(files, schemas, modules \\ MapSet.new()) do
     by_short = for s <- schemas, into: %{}, do: {s |> String.split(".") |> List.last(), s}
     verbs = repo_verbs()
 
     for {path, source} <- files,
         [_, enclosing] = Regex.run(~r/^defmodule ([\w.]+) do/m, source) || [nil, nil],
+        aliases = aliases(source, enclosing, schemas, by_short, modules),
         {line, body} <- functions(String.split(source, "\n")),
         body =~ verbs,
         not (own_clauses(body) =~ @scoped),
         not (body =~ @tag_marker),
-        tables = queried_schemas(body, enclosing, schemas, by_short),
+        tables = queried_schemas(body, enclosing, schemas, by_short, aliases),
         tables != [] do
       head = body |> String.split("\n") |> hd() |> String.trim()
       "#{Path.relative_to(path, @root)}:#{line}: #{head} (#{Enum.join(tables, ", ")})"
@@ -299,13 +421,167 @@ defmodule Arca.UnscopedQuerySeamTest do
     assert length(found) == 1, "an unscoped Repo.explain(analyze: true) was not found"
   end
 
+  defp planted_module(name, body) do
+    {"apps/arca/lib/arca/#{Macro.underscore(name)}.ex", "defmodule Arca.#{name} do\n#{body}end\n"}
+  end
+
+  # Planted: a query through any alias of a tenant schema is that schema's
+  # query, whatever name the alias binds and wherever it is declared.
+  test "a query through an alias of a tenant schema is found" do
+    schemas = tenant_schemas()
+    modules = modules()
+
+    for {name, body} <- [
+          as: """
+            alias Arca.Schemas.DecisionLog, as: Row
+            def rows, do: Repo.all(Row)
+          """,
+          as_among_options: """
+            alias Arca.Schemas.DecisionLog, warn: false, as: Row
+            def rows, do: Repo.all(Row)
+          """,
+          relative_as: """
+            alias Arca.Schemas
+            alias Schemas.DecisionLog, as: Row
+            def rows, do: Repo.all(Row)
+          """,
+          plain: """
+            alias Arca.Schemas.DecisionLog
+            def rows, do: Repo.all(DecisionLog)
+          """,
+          grouped: """
+            alias Arca.Schemas.{Consent, DecisionLog}
+            def rows, do: Repo.all(DecisionLog)
+          """,
+          grouped_multiline: """
+            alias Arca.Schemas.{
+              Consent,
+              DecisionLog
+            }
+            def rows, do: Repo.all(DecisionLog)
+          """,
+          function_local_as: """
+            def rows do
+              alias Arca.Schemas.DecisionLog, as: Row
+              Repo.all(Row)
+            end
+          """,
+          # Two aliases bind one name: either may be the one in scope, so
+          # the query is read as the tenant schema's.
+          rebound: """
+            alias Arca.Schemas.ServerAllowlistEntry, as: Row
+            alias Arca.Schemas.DecisionLog, as: Row
+            def rows, do: Repo.all(Row)
+          """
+        ] do
+      found = offenders([planted_module("AliasProbe", body)], schemas, modules)
+
+      assert length(found) == 1, "#{name}: the query through the alias was not found"
+      assert hd(found) =~ "(Arca.Schemas.DecisionLog)", "#{name}: #{hd(found)}"
+
+      tagged = String.replace(body, "def rows", "# arca:unscoped-ok planted\n  def rows")
+      assert offenders([planted_module("AliasProbe", tagged)], schemas, modules) == []
+    end
+  end
+
+  # Planted: the alias reading only adds. Where an alias of a non-tenant
+  # schema shares a tenant schema's name — inside a block before the outer
+  # query, after the name's first use, before a grouped alias that rebinds
+  # it, in a nested module, in a sibling function, between two functions,
+  # beside another alias on its line — the query through the tenant
+  # schema's name is found as it is without the alias reading.
+  test "an alias of another module never hides a tenant schema's name" do
+    schemas = tenant_schemas()
+    modules = modules()
+    other = "alias Arca.Schemas.ServerAllowlistEntry, as: Profile"
+
+    for {name, body} <- [
+          block: """
+            alias Arca.Schemas.Profile
+            def profiles do
+              if System.get_env("X") do
+                #{other}
+                Profile
+              end
+              Repo.all(Profile)
+            end
+          """,
+          after_first_use: """
+            alias Arca.Schemas.Profile
+            def profiles do
+              queried = Repo.all(Profile)
+              #{other}
+              _label = Profile
+              queried
+            end
+          """,
+          grouped_rebinds: """
+            #{other}
+            alias Arca.Schemas.{Profile, Consent}
+            def profiles, do: Repo.all(Profile)
+          """,
+          nested_module: """
+            alias Arca.Schemas.Profile
+            def profiles, do: Repo.all(Profile)
+
+            defmodule Inner do
+              #{other}
+              def name, do: Profile
+            end
+          """,
+          sibling: """
+            alias Arca.Schemas.Profile
+            def label do
+              #{other}
+              Profile
+            end
+            def profiles, do: Repo.all(Profile)
+          """,
+          between_functions: """
+            alias Arca.Schemas.Profile
+            def profiles, do: Repo.all(Profile)
+            #{other}
+            def others, do: Repo.all(Profile)
+          """,
+          one_line: """
+            alias Arca.Schemas.Consent; #{other}
+            def profiles, do: Repo.all(Profile)
+          """
+        ] do
+      found = offenders([planted_module("AliasScope", body)], schemas, modules)
+      assert found != [], "#{name}: the query through Profile was not found"
+      assert Enum.all?(found, &(&1 =~ "(Arca.Schemas.Profile)")), "#{name}: #{inspect(found)}"
+    end
+  end
+
+  # Planted: a non-tenant schema, under its own name or another that no
+  # tenant schema has, is not a tenant table (`Arca.Doors`).
+  test "a query through an alias of a non-tenant schema is not found" do
+    schemas = tenant_schemas()
+    modules = modules()
+
+    for body <- [
+          """
+            alias Arca.Schemas.ServerAllowlistEntry
+            def entries, do: Repo.all(ServerAllowlistEntry)
+          """,
+          """
+            alias Arca.Schemas.ServerAllowlistEntry, as: Allowed
+            def entries, do: Repo.all(Allowed)
+          """
+        ] do
+      assert offenders([planted_module("Doors", body)], schemas, modules) == []
+    end
+  end
+
   test "an unscoped query over a tenant-keyed table says why" do
     schemas = tenant_schemas()
 
     assert MapSet.size(schemas) > 10,
            "expected the tenant-keyed schemas to be found, got #{MapSet.size(schemas)}"
 
-    offenders = offenders(Enum.map(sources(), &{&1, Prima.Test.SourceTree.read(&1)}), schemas)
+    offenders =
+      offenders(Enum.map(sources(), &{&1, Prima.Test.SourceTree.read(&1)}), schemas, modules())
 
     assert offenders == [],
            """

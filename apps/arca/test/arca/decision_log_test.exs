@@ -90,6 +90,22 @@ defmodule Arca.DecisionLogTest do
       assert {:ok, %{admission: :admitted}} = DecisionLog.get(actor, decision.call_id)
     end
 
+    test "a call id another tenant holds is a conflict, and its row is left as it was",
+         %{actor: actor, other: other} do
+      decision = admitted()
+      assert :ok = DecisionLog.append(actor, decision)
+
+      for stranger <- [other, nil] do
+        assert {:error, %AuditFailure{kind: :conflict, stage: :append}} =
+                 DecisionLog.append(stranger, decision)
+      end
+
+      assert {:error, :not_found} = DecisionLog.get(other, decision.call_id)
+      assert {:error, :not_found} = DecisionLog.get_global(admin(), decision.call_id)
+      assert {:ok, stored} = DecisionLog.get(actor, decision.call_id)
+      assert {stored.athanor_id, stored.user_id} == {actor.athanor_id, actor.user_id}
+    end
+
     test "a refusal before any caller is the host's row: no tenant, no person" do
       decision = refused(refusal_class: :unauthenticated)
       assert :ok = DecisionLog.append(nil, decision)
