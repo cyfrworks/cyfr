@@ -49,9 +49,14 @@ for dir in "$shared" "$shared/hostile" "$cyfr/guests" "$shared/json_form"; do
   for wasm in "$dir"/*.wasm; do built="$built $wasm"; done
 done
 # A Rust recipe builds the binary its directory is named for; the
-# embedding recipe builds two libraries and the reagent that embeds them.
-for dir in $rust; do built="$built $dir/$(basename "$dir").wasm"; done
-built="$built $shared/embed/indicators.wasm $shared/embed/stats.wasm $shared/embed/embedder.wasm"
+# embedding recipe builds instead two libraries and the reagent that
+# embeds them.
+for dir in $rust; do
+  case "$dir" in
+    "$shared/embed") built="$built $dir/indicators.wasm $dir/stats.wasm $dir/embedder.wasm" ;;
+    *) built="$built $dir/$(basename "$dir").wasm" ;;
+  esac
+done
 
 if ! tracked="$(git ls-files -- '*.wasm' ':!:seed/**')"; then
   echo "the checked-in binaries could not be listed (git ls-files)" >&2
