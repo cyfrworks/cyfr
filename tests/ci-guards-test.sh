@@ -2579,6 +2579,22 @@ plant_unit "vocabulary.sh refuses a retired name in camel case" \
   apps/locus/keeper/internal/wire/vocabulary_plant.go "var comp""onentMembers = map[string]bool{}"
 plant_unit "vocabulary.sh reads the workflows" \
   .github/workflows/vocabulary-plant.yml "name: Build cata""lysts"
+plant_unit "vocabulary.sh refuses an exported Go name holding a retired function form" \
+  apps/locus/keeper/internal/wire/vocabulary_plant.go "func mustGetComp""onentForAthanor() {}"
+plant_unit "vocabulary.sh refuses a retired function name in exported camel case" \
+  apps/locus/keeper/internal/wire/vocabulary_plant.go "func GetComp""onent() {}"
+plant_unit "vocabulary.sh refuses a retired field name in exported camel case" \
+  apps/locus/keeper/internal/wire/vocabulary_plant.go "var Comp""onentMembers = map[string]bool{}"
+
+# A dependency's own name that holds a listed form as a prefix of a longer
+# word is not CYFR's: wit-component's embed_component_metadata passes.
+label="vocabulary.sh passes a dependency's name that holds a listed form inside a longer word"
+printf '%s\n' "fn embed() { wit_component::embed_comp""onent_metadata(); }" > apps/locus/runner/src/vocabulary_plant.rs
+git add -N apps/locus/runner/src/vocabulary_plant.rs
+run scripts/ci/vocabulary.sh
+check accepted
+git rm -q --cached apps/locus/runner/src/vocabulary_plant.rs
+rm -f apps/locus/runner/src/vocabulary_plant.rs
 
 label="vocabulary.sh passes HEAD's tree with the planted words taken out"
 run scripts/ci/vocabulary.sh

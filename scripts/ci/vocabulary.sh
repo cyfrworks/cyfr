@@ -136,7 +136,10 @@ done
 # spelled nowhere, as words or inside an identifier; component is refused
 # in the identifiers CYFR named the unit by: the modules, functions,
 # fields, reasons and entry-id prefix renamed to entry and reagent, in
-# snake and camel case, alone or inside a longer identifier. The
+# snake and camel case (an exported Go name's capital among them), alone
+# or inside a longer identifier; a form ends where no lowercase letter or
+# digit follows it, so wit-component's own embed_component_metadata is
+# not read as component_meta. The
 # free word component is not gated: it is the WebAssembly Component
 # Model's word for the binary a reagent is built as, Phoenix's for its
 # function and live components, and ordinary English (a path component).
@@ -163,10 +166,10 @@ for p in \
   '[Cc]atalyst|CATALYST' \
   '[Ff]ormula($|[^t])|FORMULA' \
   'Component(Ref|Path|Features|Row|Source|Namespace|Id|Storage|Helpers|DetailLive)|ComponentsLive|(Compendium|Schemas|Providers)\.Component|(Consent|Bus)\.Components' \
-  '(get|get_latest|put|insert|delete|list|inspect|resolve|create|seed|tenant|lock|fetch|yank|deprecate|register_test)_components?' \
-  '(get|getLatest|put|insert|delete|list|inspect|resolve|create|seed|tenant|lock|fetch|yank|deprecate|registerTest)Components?' \
-  'component_(refs?|digest|attrs|id|meta|members|path|storage|features|row|source|namespace|facts|graph|invalid|unreadable|validator_unavailable|not_found)|(undeclared|by)_component' \
-  'component(Refs?|Digest|Attrs|Id|Meta|Members|Path|Storage|Features|Row|Source|Namespace|Facts|Graph|Invalid|Unreadable|ValidatorUnavailable|NotFound)|(undeclared|by)Component' \
+  '(get|get_latest|put|insert|delete|list|inspect|resolve|create|seed|tenant|lock|fetch|yank|deprecate|register_test)_components?($|[^a-z0-9])' \
+  '([Gg]et|[Gg]etLatest|[Pp]ut|[Ii]nsert|[Dd]elete|[Ll]ist|[Ii]nspect|[Rr]esolve|[Cc]reate|[Ss]eed|[Tt]enant|[Ll]ock|[Ff]etch|[Yy]ank|[Dd]eprecate|[Rr]egisterTest)Components?($|[^a-z0-9])' \
+  '(component_(refs?|digest|attrs|id|meta|members|path|storage|features|row|source|namespace|facts|graph|invalid|unreadable|validator_unavailable|not_found)|(undeclared|by)_component)($|[^a-z0-9])' \
+  '([Cc]omponent(Refs?|Digest|Attrs|Id|Meta|Members|Path|Storage|Features|Row|Source|Namespace|Facts|Graph|Invalid|Unreadable|ValidatorUnavailable|NotFound)|([Uu]ndeclared|[Bb]y)Component)($|[^a-z0-9])' \
   '"comp_' \
   ; do
   status=0
