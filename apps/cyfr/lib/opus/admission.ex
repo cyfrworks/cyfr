@@ -1032,18 +1032,24 @@ defmodule Opus.Admission do
 
   # What the run's assignment is signed from. The declared needs and the
   # activation digest are the resolver's, from the manifest the host
-  # fetched, never the guest's.
+  # fetched, never the guest's. So is the count of libraries composed into
+  # the reagent: the pins of the row's manifest, which registration
+  # proved against this row's bytes before it wrote the row
+  # (`Prima.Manifest.Embeds.verify/2`), read from the same row as the
+  # digest the runner fetches by. None is no member.
   defp assignment(run, input) do
+    reagent = %{
+      ref: run.entry_ref,
+      digest: run.entry["digest"],
+      declared_needs: declared_needs(run),
+      activation_digest: activation_digest(run)
+    }
+
     %{
       ctx: run.ctx,
       record: run.close.record,
       authority: run.opts[:authority],
-      reagent: %{
-        ref: run.entry_ref,
-        digest: run.entry["digest"],
-        declared_needs: declared_needs(run),
-        activation_digest: activation_digest(run)
-      },
+      reagent: with_libraries(reagent, libraries(run)),
       input: input,
       timeout_ms: run.timeout_ms,
       deadline: run.deadline,
@@ -1055,6 +1061,11 @@ defmodule Opus.Admission do
 
   defp activation_digest(run),
     do: run.opts[:activation_digest] || run.close.record.activation_digest
+
+  defp libraries(run), do: run |> manifest() |> Prima.Manifest.Embeds.from_manifest() |> length()
+
+  defp with_libraries(reagent, 0), do: reagent
+  defp with_libraries(reagent, count), do: Map.put(reagent, :libraries, count)
 
   # The needs a manifest declares name the reagent's own dependency roles
   # — the caller's vocabulary, never the callee's. Sorted for stability.
