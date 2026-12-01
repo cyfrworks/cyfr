@@ -195,7 +195,6 @@ defmodule Arca.DecisionLog do
       when (is_nil(actor) or is_struct(actor, Prima.Actor)) and is_list(opts) do
     row = admission_row!(actor, decision)
     projection = projection!(actor, Keyword.get(opts, :mcp_log))
-
     budgeted(:append, fn deadline -> write_admission(row, projection, deadline) end)
   end
 
@@ -315,6 +314,9 @@ defmodule Arca.DecisionLog do
   defp tenant_of(%Prima.Actor{athanor_id: id}) when is_binary(id) and id != "", do: {:athanor, id}
   defp tenant_of(_actor), do: :none
 
+  # arca:unscoped-ok the row and its projection are stamped with the actor's athanor by
+  # admission_row!/2 and projection!/2, and the conflict read is the stamped athanor's
+  # (call_row/2 by owner/1).
   defp write_admission(row, projection, deadline) do
     {pool_ms, pool_deadline} = pool_bound(deadline)
 
@@ -337,7 +339,9 @@ defmodule Arca.DecisionLog do
             :ok
 
           {0, _} ->
-            existing = Arca.Repo.get(Row, row.call_id, timeout: db_timeout(deadline))
+            existing =
+              Arca.Repo.one(call_row(owner(row), row.call_id), timeout: db_timeout(deadline))
+
             if same_admission?(existing, row), do: :ok, else: Arca.Repo.rollback(:conflict)
         end
       end,
@@ -349,18 +353,20 @@ defmodule Arca.DecisionLog do
 
   # The row is the call's own inside the tenant the completion names: an
   # athanor's, or the host's rows without one.
+  # arca:unscoped-ok every read and write is of the tenant's own rows: the decision row by
+  # call_row/2, its MCP projection by project_completion/4's athanor and call id.
   defp write_completion(tenant, call_id, record, projection, deadline) do
     {pool_ms, pool_deadline} = pool_bound(deadline)
 
     Arca.Repo.locking_transaction(
       fn ->
-        case Arca.Repo.one(completion_target(tenant, call_id), timeout: db_timeout(deadline)) do
+        case Arca.Repo.one(call_row(tenant, call_id), timeout: db_timeout(deadline)) do
           nil ->
             Arca.Repo.rollback(:not_found)
 
           %Row{completion: nil} ->
             case Arca.Repo.update_all(
-                   where(completion_target(tenant, call_id), [r], is_nil(r.completion)),
+                   where(call_row(tenant, call_id), [r], is_nil(r.completion)),
                    [set: Map.to_list(record)],
                    timeout: db_timeout(deadline)
                  ) do
@@ -383,16 +389,25 @@ defmodule Arca.DecisionLog do
   end
 
   defp same_or_conflict(tenant, call_id, record, deadline) do
-    row = Arca.Repo.one(completion_target(tenant, call_id), timeout: db_timeout(deadline))
+    row = Arca.Repo.one(call_row(tenant, call_id), timeout: db_timeout(deadline))
     if same_completion?(row, record), do: :ok, else: Arca.Repo.rollback(:conflict)
   end
 
-  defp completion_target({:athanor, athanor_id}, call_id),
+  # The tenant an admission row was stamped with, read back as stored, so a
+  # replay looks for the row exactly where the first write put it.
+  defp owner(row) do
+    case row.athanor_id do
+      nil -> :none
+      athanor_id -> {:athanor, athanor_id}
+    end
+  end
+
+  defp call_row({:athanor, athanor_id}, call_id),
     do: from(r in Row, where: r.call_id == ^call_id and r.athanor_id == ^athanor_id)
 
   # The host's own rows, which carry no tenant: a completion recorded with
   # no actor reaches only rows without an athanor.
-  defp completion_target(:none, call_id),
+  defp call_row(:none, call_id),
     do: from(r in Row, where: r.call_id == ^call_id and is_nil(r.athanor_id))
 
   defp project_completion(_tenant, _call_id, nil, _deadline), do: :ok
