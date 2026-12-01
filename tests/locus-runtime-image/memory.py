@@ -26,6 +26,12 @@ runner starts.
     kernel's memory for them together, stays within the bound, the group
     never reaching it, and the run completes with both answers whole. The
     case prints the spare.
+  - A reagent with two libraries composed into it (tests/wasm/embed), its
+    assignment saying so and its node at the ceiling, grows its three
+    memories, each library's and its own, until refused: their sizes come
+    to the ceiling exactly, one total across them, and its runner's group's
+    `memory.peak` stays within the same bound, the group never reaching it.
+    The case prints the peak.
   - A run whose children run in its runner holds more than the bound
     although no run passes what the engine lets it have: the probe spawns
     children of its own (`cyfr:host/invoke`), each the probe again, which
@@ -60,8 +66,9 @@ group memory.peak as the kernel accounts it: a runner that booted and ran
 nothing; echo; each model reagent's `chat` with a long thread and an image
 (its egress denied, as the scripted plane's authority grants none); the
 chat fixture's `chat` streaming a long answer; the http reagent's `fetch`
-and the files reagent's `list`; and one runner of one athanor running all
-of them in turn. It prints the service's own group peak and the largest
+and the files reagent's `list`; the reagent with two libraries composed
+into it growing its three memories to its node's bound; and one runner of
+one athanor running all of them in turn. It prints the service's own group peak and the largest
 runner peak beside a runner's least bound, which holds a reagent at the
 platform's ceiling beside its runner.
 
@@ -312,11 +319,23 @@ def largest_read():
 
 ECHO = os.path.join(ROOT, "tests", "wasm", "echo.wasm")
 ECHO_REF = "r:local.echo:0.1.0"
+# The reagent with two libraries composed into it, which holds three
+# memories: each library's and its own.
+EMBEDDER = os.path.join(ROOT, "tests", "wasm", "embed", "embedder.wasm")
+EMBEDDER_REF = "r:local.embedder:0.1.0"
+EMBEDDER_LIBRARIES = 2
+PAGE = 64 * 1024
 
 
 def echo(text):
     """The call document of echo's `compute`, which answers its text."""
     return {"function": "compute", "args": {"input": text}}
+
+
+def fill_all():
+    """The call document of the embedder's `fill`: it grows the indicators library's memory, then the stats library's,
+    then its own, each a page at a time until refused, and answers the three sizes in pages."""
+    return {"function": "api#fill", "args": {"indicators": 65_535, "stats": 65_535, "embedder": 65_535}}
 
 
 # The shipped reagents, each under its name at its versions.
@@ -547,7 +566,7 @@ def held(plane, op, execution_id):
 
 def prerequisites():
     """The bound case's guests are where it reads them."""
-    for name, path in (("probe", PROBE), ("echo", ECHO)):
+    for name, path in (("probe", PROBE), ("echo", ECHO), ("embedder", EMBEDDER)):
         if not os.path.isfile(path):
             sys.exit(f"FAIL: prerequisite missing: the {name} {path}")
 
@@ -639,6 +658,7 @@ def test_runner_bound(stack, plane):
            f"the pool's work is {mib(WORK)} as the kernel bounds it, and every runner is bounded at half of it, a "
            f"runner's least bound: {mib(least)}", {"work": work, "bound": bound})
     peak_case(stack, plane, bound, groups)
+    composed_case(stack, plane, bound)
 
     count = children_for(bound)
     print(f"the runner bound is {bound} bytes ({mib(bound)}); the parent's {count} children each hold {mib(CHILD_BYTES)} "
@@ -765,6 +785,43 @@ def peak_case(stack, plane, bound, fresh):
            {"ended": ended, "samples": sampler.samples[-3:]})
     wait_until(lambda: read_group(stack, runner["uid"]) is None, stack.idle_ttl_ms / 1000 + 30,
                "the peak's runner to retire, its group gone")
+
+
+def composed_case(stack, plane, bound):
+    """The reagent with two libraries composed into it, its node at the ceiling, grows its three memories until refused:
+    their sizes come to the ceiling exactly, and its runner's group peaks within the bound the probe's peak holds to,
+    which it never reaches. Prints the peak."""
+    composed = mint(plane, stack, EMBEDDER_REF, wasm(EMBEDDER), fill_all(), "ath_mem_composed", 120_000,
+                    authority=bound_authority(EMBEDDER_REF, 1, CEILING_BYTES), libraries=EMBEDDER_LIBRARIES)
+    release_close = held(plane, "complete", composed["execution_id"])
+    try:
+        expect(stack.start(composed)[1] == {"v": 4, "ok": True}, "composed: the reagent's run at the ceiling starts")
+        runner = attached_runner(stack, plane, composed)
+        sampler = GroupSampler(stack.container, group(runner["uid"]))
+        sampler.start()
+        try:
+            plane.wait_for(lambda: [r for r in plane.seen(None, composed["execution_id"]) if r["op"] in ("complete", "fail")],
+                           BOOT_S, "the composed reagent's close")
+            # The close is held: the run is over and its runner still holds whatever it held.
+            ended = read_group(stack, runner["uid"])
+        finally:
+            sampler.stop()
+    finally:
+        release_close.set()
+    close = terminal(plane, composed["execution_id"], BOOT_S)
+    sizes = close["args"].get("outcome", {}).get("output")
+    expect(close["op"] == "complete" and isinstance(sizes, list) and len(sizes) == 3 and sum(sizes) * PAGE == CEILING_BYTES,
+           f"composed: its three memories grew until refused and came to {mib(CEILING_BYTES)}, the node's bound, "
+           f"exactly: {sizes} pages", close)
+    top = max(ended["peak"], sampler.group_peak() or 0)
+    counted = [ended["events"], sampler.last_events() or {"oom": 0, "oom_kill": 0}]
+    expect(top <= bound and all(c.get("oom") == 0 and c.get("oom_kill") == 0 for c in counted),
+           f"composed: runner {runner['runner']} (uid {runner['uid']}) peaked at {mib(top)} ({top} bytes), within the "
+           f"runner's least bound of {mib(bound)}, which it never reached; it holds now "
+           f"{brief_stat(group_stat(stack, runner['uid']))}",
+           {"ended": ended, "samples": sampler.samples[-3:]})
+    wait_until(lambda: read_group(stack, runner["uid"]) is None, stack.idle_ttl_ms / 1000 + 30,
+               "the composed reagent's runner to retire, its group gone")
 
 
 def bound_case(stack, plane, bound, count, sibling, release_sibling, sibling_runner, parent, children):
@@ -1073,11 +1130,14 @@ def workloads():
     out.append(("chat fixture: 1,000 deltas, 600 KB answer", fixture, fixture_request()))
     out.append(("http fetch", seed("http"), {"function": "api#fetch", "args": {"url": "https://example.com/"}}))
     out.append(("files list", seed("files"), {"function": "api#list", "args": {"path": "data/"}}))
+    embedder = {"ref": EMBEDDER_REF, "wasm": wasm(EMBEDDER), "secrets": {}, "libraries": EMBEDDER_LIBRARIES}
+    out.append(("embedder fill: two libraries, three memories to the node's bound", embedder, fill_all()))
     return out
 
 
 def run_workload(stack, plane, label, reagent, document, athanor):
-    attempt = mint(plane, stack, reagent["ref"], reagent["wasm"], document, athanor, 120_000, secrets=reagent["secrets"])
+    attempt = mint(plane, stack, reagent["ref"], reagent["wasm"], document, athanor, 120_000, secrets=reagent["secrets"],
+                   libraries=reagent.get("libraries", 0))
     code, answer = stack.start(attempt)
     expect(code == 200 and answer == {"v": 4, "ok": True}, f"{label}: starts", answer)
     runner = attached_runner(stack, plane, attempt)

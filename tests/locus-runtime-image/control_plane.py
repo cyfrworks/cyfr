@@ -581,10 +581,12 @@ class ControlPlane:
     # Minting
     # ------------------------------------------------------------------
 
-    def mint(self, boot, ref, wasm, call, athanor_id, timeout_ms, secrets=None, parent=None, lease_ms=LEASE_MS, authority=None, attached=None):
+    def mint(self, boot, ref, wasm, call, athanor_id, timeout_ms, secrets=None, parent=None, lease_ms=LEASE_MS, authority=None, attached=None,
+             libraries=0):
         """An attempt of reagent `ref` on this control plane, as CYFR mints one for the worker service on `boot`, under
         `authority` (the zero authority when None): its input is the call document `call`, `{"function", "args"}`
-        (Prima.Call), whose bytes' digest the assignment signs.
+        (Prima.Call), whose bytes' digest the assignment signs. `libraries` is how many libraries are composed into
+        the reagent, which the assignment carries only when there are some (Prima.Assignment).
         `attached` names the connections its attached requests may make: each a need's name to
         `{"value", "attach": {"in", "name", "template"}, "hosts": [host]}`."""
         now = auth.now_ms()
@@ -624,6 +626,8 @@ class ControlPlane:
         }
         if parent:
             wire["parent_execution_id"] = parent["execution_id"]
+        if libraries:
+            wire["reagent"]["libraries"] = libraries
         call_key = auth.attempt_call_key(self.root, attempt)
         seal_key = auth.attempt_seal_key(self.root, attempt)
         token = auth.sign_assignment(wire, auth.assign_key(self.root))
