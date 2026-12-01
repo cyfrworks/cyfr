@@ -27,7 +27,7 @@ defmodule Arca.StorageStagingTest do
   alias Arca.FencedPublication
   alias Arca.FencedPublication.Change
   alias Arca.Retention.FencedStaging
-  alias Arca.Schemas.{CellLease, StorageStaging}
+  alias Arca.Schemas.{Lease, StorageStaging}
 
   @window_s div(Arca.Storage.reservation_ms(), 1_000)
 
@@ -557,6 +557,7 @@ defmodule Arca.StorageStagingTest do
     now = Arca.ServerMetaStorage.now!()
 
     row = %{
+      id: 1,
       node: node,
       owner: node <> "#boot",
       generation: 1,
@@ -568,7 +569,7 @@ defmodule Arca.StorageStagingTest do
       updated_at: now
     }
 
-    {1, _} = Arca.Repo.insert_all(CellLease, [row])
+    {1, _} = Arca.Repo.insert_all(Lease, [row])
     %{node: node, owner: row.owner, generation: 1}
   end
 end

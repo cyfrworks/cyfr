@@ -25,8 +25,9 @@ defmodule Arca.ThreadStorage do
   consumed sequence the claimant read, `release/3` gives it up, and
   `take_claim!/3` is the takeover a recovery makes inside its own
   transaction — admitted only for a thread nobody holds or one whose
-  holder is not another live boot (`claim_holder/2`). The claim has no
-  lease of its own: it is alive while its holder's boot holds the lease.
+  holder is not another live opening (`claim_holder/2`). The claim has no
+  lease of its own: it is alive while its holder, an opening's activation,
+  holds the lease.
 
   ## Archive
 
@@ -983,19 +984,22 @@ defmodule Arca.ThreadStorage do
   the one place a recovery is admitted.
 
   The row admits the take only when the thread is free, or held by a turn
-  whose runner is not ANOTHER LIVE BOOT: the server reads no registry and
-  infers nothing from a runner missing from it. The liveness test is a subquery of the same statement, so a boot that
-  renews its lease between a caller's read and its write cannot lose its
-  turn to that caller, and a caller that rolls back spends nothing.
+  whose runner is not ANOTHER LIVE OPENING: the server reads no registry
+  and infers nothing from a runner missing from it. The liveness test is a
+  subquery of the same statement, so an opening that renews its lease
+  between a caller's read and its write cannot lose its turn to that
+  caller, and a caller that rolls back spends nothing.
 
   The turn being taken is not itself an exception. A caller that finds
   the thread already naming the turn it wants still has to pass the
-  liveness test, or another live boot's running turn would be
-  recoverable by the first caller to name it. This boot's own turns are
-  its own — a `runner_id` equal to this boot is never another live boot —
-  so the server picks up what it left behind without waiting for
-  anything. Rolls the caller's transaction back with `:held_elsewhere`
-  when another live boot holds the thread.
+  liveness test, or another live opening's running turn would be
+  recoverable by the first caller to name it. This opening's own turns
+  are its own — a `runner_id` equal to its activation
+  (`Arca.ControlPlane.owner/0`) is never another live opening — so it
+  picks up what it left behind without waiting for anything; an ended
+  opening's turns are another activation's, which no longer holds the
+  lease. Rolls the caller's transaction back with `:held_elsewhere` when
+  another live opening holds the thread.
   """
   @spec take_claim!(Prima.Actor.t(), String.t(), String.t()) :: :ok
   # arca:db-raise-ok inside the caller's transaction
@@ -1021,14 +1025,14 @@ defmodule Arca.ThreadStorage do
     do: Arca.QueryHelpers.no_athanor!("Arca.ThreadStorage.take_claim!/3")
 
   @doc """
-  Which turn holds the thread, and whether another live boot is running
-  it.
+  Which turn holds the thread, and whether another live opening is
+  running it.
 
   The one question the server asks before it recovers anything: absence
   from a local registry is never evidence, and this read is the row's
   answer. `live_peer?` is true only for a holder whose `runner_id` is
-  another boot whose lease in `cell_leases` has not lapsed on database
-  time.
+  another activation than this opening's, holding the lease in `leases`
+  unlapsed on database time.
   """
   @spec claim_holder(Prima.Actor.t(), String.t()) ::
           {:ok,
@@ -1066,22 +1070,23 @@ defmodule Arca.ThreadStorage do
     %{turn_id: turn_id, runner_id: runner_id, live_peer?: live?}
   end
 
-  # The turns of this athanor another live boot holds: a turn whose
-  # `runner_id` is a boot other than this one and whose lease in
-  # `cell_leases` has not lapsed on the database's clock
-  # (`Arca.ServerMetaStorage.now!/0`).
+  # The turns of this athanor another live opening holds: a turn whose
+  # `runner_id` is an activation other than this opening's and which
+  # holds the lease in `leases` unlapsed on the database's clock
+  # (`Arca.ServerMetaStorage.now!/0`). With no opening running, every live
+  # holder is another's.
   #
   # The instant is read a moment before the write: that can only make a
-  # lapsed boot look live, which refuses a take; it can never make a live
-  # boot look lapsed.
+  # lapsed holder look live, which refuses a take; it can never make a
+  # live holder look lapsed.
   defp live_peer_turns(athanor_id) do
-    me = Prima.Boot.id()
+    me =
+      case Arca.ControlPlane.owner() do
+        {:ok, activation} -> activation
+        :none -> ""
+      end
 
-    live_owners =
-      from(l in Arca.Schemas.CellLease,
-        where: l.lease_until > ^Arca.ServerMetaStorage.now!(),
-        select: l.owner
-      )
+    live_owners = Arca.ControlPlane.live_owners(Arca.ServerMetaStorage.now!())
 
     from(t in Arca.Schemas.Turn,
       where: t.athanor_id == ^athanor_id and t.runner_id != ^me,

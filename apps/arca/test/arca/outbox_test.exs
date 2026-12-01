@@ -432,6 +432,7 @@ defmodule Arca.OutboxTest do
     now = Arca.ServerMetaStorage.now!()
 
     row = %{
+      id: 1,
       node: node,
       owner: node <> "#boot_a",
       generation: 1,
@@ -443,7 +444,7 @@ defmodule Arca.OutboxTest do
       updated_at: now
     }
 
-    {1, _} = Arca.Repo.insert_all(Arca.Schemas.CellLease, [row])
+    {1, _} = Arca.Repo.insert_all(Arca.Schemas.Lease, [row])
     %{node: node, owner: row.owner, generation: 1}
   end
 
@@ -451,7 +452,7 @@ defmodule Arca.OutboxTest do
     past = DateTime.add(Arca.ServerMetaStorage.now!(), -1_000, :millisecond)
 
     {1, _} =
-      Arca.Repo.update_all(from(l in Arca.Schemas.CellLease, where: l.node == ^node),
+      Arca.Repo.update_all(from(l in Arca.Schemas.Lease, where: l.node == ^node),
         set: [lease_until: past]
       )
   end

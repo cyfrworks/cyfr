@@ -11,7 +11,7 @@ defmodule Arca.SessionStorage do
   Tokens are stored as SHA-256 hashes for indexed lookups.
   Session metadata (user_id, email, provider) is stored as plaintext, and
   every session records the address of the entry that made it (`address`),
-  which a boot that no longer has it deletes it by (`delete_elsewhere/1`).
+  which an opening that no longer has it deletes it by (`delete_elsewhere/1`).
 
   A session an account's key signed for records that key's `kid` and the
   account head it was verified under (`head`), both or neither: the
@@ -654,7 +654,7 @@ defmodule Arca.SessionStorage do
 
   @doc """
   Delete every session made at an address that is not one of
-  `addresses`, the addresses the server has now: a boot after its browser
+  `addresses`, the addresses the CYFR has now: an opening after its browser
   address was added, changed or removed signs out only what was signed
   in at an address it no longer has. Answers the deleted sessions' token
   hashes, for the caller to drop from its memo, or `{:error,

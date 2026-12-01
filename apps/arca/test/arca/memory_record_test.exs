@@ -21,7 +21,7 @@ defmodule Arca.MemoryRecordTest do
 
   setup tags do
     Arca.Test.Sandbox.setup!(tags)
-    {:ok, claim} = JobClaims.claim("memory", JobClaims.cell_key(), "boot_test", 60_000)
+    {:ok, claim} = JobClaims.claim("memory", JobClaims.instance_key(), "boot_test", 60_000)
     {:ok, claim: claim}
   end
 
@@ -163,7 +163,7 @@ defmodule Arca.MemoryRecordTest do
     test "a claim taken by another member stores and advances nothing", %{claim: claim} do
       assert {:ok, %{after: 1}} = store(claim, 0, report([counter(1, "ath_a")]))
       :ok = JobClaims.release(claim)
-      {:ok, _peer} = JobClaims.claim("memory", JobClaims.cell_key(), "boot_peer", 60_000)
+      {:ok, _peer} = JobClaims.claim("memory", JobClaims.instance_key(), "boot_peer", 60_000)
 
       assert :taken = store(claim, 1, report([counter(2, "ath_a")]))
       assert [%{rev: 1}] = all()
@@ -266,7 +266,7 @@ defmodule Arca.MemoryRecordTest do
     test "forgets nothing under a claim another member took", %{claim: claim} do
       assert {:ok, _} = store(claim, 0, report([counter(1, "ath_a")]))
       :ok = JobClaims.release(claim)
-      {:ok, _peer} = JobClaims.claim("memory", JobClaims.cell_key(), "boot_peer", 60_000)
+      {:ok, _peer} = JobClaims.claim("memory", JobClaims.instance_key(), "boot_peer", 60_000)
 
       assert :taken = MemoryRecord.forget(claim, :none, [])
       assert %{endpoint: @endpoint} = endpoint()

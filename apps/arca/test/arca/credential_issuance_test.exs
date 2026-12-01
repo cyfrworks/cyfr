@@ -29,7 +29,7 @@ defmodule Arca.CredentialIssuanceTest do
   alias Arca.Schemas.{
     ApiKey,
     Athanor,
-    CellLease,
+    Lease,
     DeviceCertificate,
     OauthProviderCredential,
     PairedClient,
@@ -324,7 +324,7 @@ defmodule Arca.CredentialIssuanceTest do
 
       {1, _} =
         unboxed(fn ->
-          Arca.Repo.update_all(from(l in CellLease, where: l.node == ^slot.node),
+          Arca.Repo.update_all(from(l in Lease, where: l.node == ^slot.node),
             set: [owner: "someone-else", generation: slot.generation + 1]
           )
         end)
@@ -728,7 +728,7 @@ defmodule Arca.CredentialIssuanceTest do
     node = "node-#{System.unique_integer([:positive])}"
 
     on_exit(fn ->
-      unboxed(fn -> Arca.Repo.delete_all(from(l in CellLease, where: l.node == ^node)) end)
+      unboxed(fn -> Arca.Repo.delete_all(from(l in Lease, where: l.node == ^node)) end)
 
       for {key, value} <- saved do
         if value == :absent,

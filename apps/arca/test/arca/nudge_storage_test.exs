@@ -1025,7 +1025,7 @@ defmodule Arca.NudgeStorageTest do
 
   # ---- the reads -----------------------------------------------------------
 
-  test "the candidates are the cell's working and waiting workspace threads, a page at a time",
+  test "the candidates are the CYFR's working and waiting workspace threads, a page at a time",
        %{actor: actor, daily: daily} do
     ids = for _ <- 1..3, do: at_rest!(actor, daily).id
     done = open!(actor, daily)

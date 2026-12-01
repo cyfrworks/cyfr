@@ -24,7 +24,7 @@ defmodule Arca.TenantTablesTest do
   alias Arca.FencedPublication.Change
 
   alias Arca.Schemas.{
-    CellLease,
+    Lease,
     ConsumerReceipt,
     FencedDocument,
     FencedDocumentFloor,
@@ -251,6 +251,7 @@ defmodule Arca.TenantTablesTest do
     now = Arca.ServerMetaStorage.now!()
 
     row = %{
+      id: 1,
       node: node,
       owner: node <> "#boot_a",
       generation: 1,
@@ -262,7 +263,7 @@ defmodule Arca.TenantTablesTest do
       updated_at: now
     }
 
-    {1, _} = Arca.Repo.insert_all(CellLease, [row])
+    {1, _} = Arca.Repo.insert_all(Lease, [row])
     %{node: node, owner: row.owner, generation: 1, fence: 1}
   end
 end

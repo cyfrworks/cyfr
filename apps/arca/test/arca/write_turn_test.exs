@@ -382,7 +382,7 @@ defmodule Arca.WriteTurnLockTest do
   import Ecto.Query, only: [from: 2]
 
   alias Arca.ControlPlane
-  alias Arca.Schemas.CellLease
+  alias Arca.Schemas.Lease
   alias Arca.WriteTurn
   alias Ecto.Adapters.SQL.Sandbox
 
@@ -407,7 +407,7 @@ defmodule Arca.WriteTurnLockTest do
       Application.put_env(:arca, Arca.Repo, repo)
       Application.put_env(:arca, :control_plane_pool, pool)
       Application.put_env(:arca, :write_turn, turn)
-      run(fn -> Arca.Repo.delete_all(from(l in CellLease, where: l.node == ^node)) end)
+      run(fn -> Arca.Repo.delete_all(from(l in Lease, where: l.node == ^node)) end)
       Sandbox.mode(Arca.Repo, :manual)
 
       for {key, value} <- saved do
@@ -615,8 +615,9 @@ defmodule Arca.WriteTurnLockTest do
   end
 
   # The holder keeps its turn past its own deadline, the waiters ask each
-  # new generation, and an expired lease refuses protected work until the
-  # renewal lands.
+  # new generation, and an expired lease refuses protected work: the
+  # renewal that finds it run out once the lock is free is a loss, and
+  # the opening holds nothing after it.
   test "the arbiter killed twice while a holder's native call runs and requests wait",
        %{node: node} do
     {:ok, _} = ControlPlane.take(node, "boot_a", 2_000)
@@ -665,10 +666,10 @@ defmodule Arca.WriteTurnLockTest do
     assert_receive {:native_done, native_done, holder_deadline}, 10_000
     assert native_done > holder_deadline
     assert_receive :holder_released, 5_000
-    assert {{:ok, _slot}, _ms, renewed} = Task.await(renewal, 15_000)
+    assert {:lost, _ms, renewed} = Task.await(renewal, 15_000)
     assert renewed >= native_done
-    assert ControlPlane.held?()
-    assert {:ok, _slot} = ControlPlane.member_slot()
+    refute ControlPlane.held?()
+    assert {:error, :not_owner} = ControlPlane.member_slot()
     assert is_pid(holder)
   end
 

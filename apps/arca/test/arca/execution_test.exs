@@ -1354,16 +1354,20 @@ defmodule Arca.ExecutionTest do
       next = DateTime.add(DateTime.utc_now(), 300, :second)
 
       {:ok, occurrence} =
-        Arca.ScheduleOccurrences.claim(%{schedule | next_run_at: past}, Prima.Boot.id(), %{
-          next_after: fn _instant -> {:ok, next} end,
-          missed_bound_ms: :timer.hours(1)
-        })
+        Arca.ScheduleOccurrences.claim(
+          %{schedule | next_run_at: past},
+          Arca.ControlPlane.owner!(),
+          %{
+            next_after: fn _instant -> {:ok, next} end,
+            missed_bound_ms: :timer.hours(1)
+          }
+        )
 
       assert :ok =
                Arca.ScheduleOccurrences.recover(
                  actor,
                  occurrence.id,
-                 Prima.Boot.id(),
+                 Arca.ControlPlane.owner!(),
                  "boot-recoverer"
                )
 
@@ -1450,7 +1454,7 @@ defmodule Arca.ExecutionTakeoverTest do
   @moduledoc """
   A stale member's admission of a feed's run, in the sequence that makes
   one stale with no clock drift and no edit to the lease row: the member's
-  cached standing passes, the member's lease runs out on the cell's
+  cached standing passes, the member's lease runs out on the database's
   clock, a successor takes the slot
   through `Arca.ControlPlane.take/3`, and only then does the admission go
   on. Admission verifies the member's slot in its own transaction, under
@@ -1470,7 +1474,7 @@ defmodule Arca.ExecutionTakeoverTest do
   import Ecto.Query, only: [from: 2]
 
   alias Arca.{ControlPlane, CronSchedule, ScheduleOccurrences}
-  alias Arca.Schemas.{CellLease, ExecutionAttempt, ScheduleOccurrence}
+  alias Arca.Schemas.{Lease, ExecutionAttempt, ScheduleOccurrence}
   alias Arca.Schemas.CronSchedule, as: ScheduleRow
   alias Arca.Schemas.Execution, as: Row
   alias Ecto.Adapters.SQL.Sandbox
@@ -1505,7 +1509,7 @@ defmodule Arca.ExecutionTakeoverTest do
         Arca.Repo.delete_all(from(o in ScheduleOccurrence, where: o.athanor_id == ^athanor))
         Arca.Repo.delete_all(from(s in ScheduleRow, where: s.athanor_id == ^athanor))
         Arca.Repo.delete_all(from(a in Arca.Schemas.Athanor, where: a.id == ^athanor))
-        Arca.Repo.delete_all(from(l in CellLease, where: l.node == ^node))
+        Arca.Repo.delete_all(from(l in Lease, where: l.node == ^node))
       end)
 
       for {key, value} <- saved do
@@ -1567,7 +1571,7 @@ defmodule Arca.ExecutionTakeoverTest do
       assert {:ok, %{state: "claimed", execution_id: nil, attempts: 0, claimed_by: claimant}} =
                ScheduleOccurrences.get(actor, occurrence.id)
 
-      assert claimant == Prima.Boot.id()
+      assert claimant == Arca.ControlPlane.owner!()
     end)
   end
 
@@ -1606,7 +1610,7 @@ defmodule Arca.ExecutionTakeoverTest do
     # Claimed as this boot, the boot admission starts an occurrence for.
     # A bound under which the cursor put a minute back is an ordinary due time.
     cadence = %{next_after: fn _instant -> {:ok, next} end, missed_bound_ms: :timer.hours(1)}
-    {:ok, occurrence} = ScheduleOccurrences.claim(feed, Prima.Boot.id(), cadence)
+    {:ok, occurrence} = ScheduleOccurrences.claim(feed, Arca.ControlPlane.owner!(), cadence)
     {feed, occurrence}
   end
 
@@ -1637,7 +1641,7 @@ defmodule Arca.ExecutionTakeoverTest do
     ControlPlane.record({:held, 60_000})
   end
 
-  # The lease runs out on the cell's clock with no edit to its row, and a
+  # The lease runs out on the database's clock with no edit to its row, and a
   # successor takes the slot over through `take/3`. `take/3` records what
   # it won in this VM's standing; the successor is another member, so this
   # member's own standing is put back.
@@ -1657,7 +1661,7 @@ defmodule Arca.ExecutionTakeoverTest do
   defp await_expiry(node, tries) do
     expired? =
       unboxed(fn ->
-        {:ok, %{lease_until: lease_until}} = ControlPlane.slot(node)
+        {:ok, %{lease_until: lease_until}} = ControlPlane.slot()
         DateTime.compare(lease_until, Arca.ServerMetaStorage.now!()) != :gt
       end)
 

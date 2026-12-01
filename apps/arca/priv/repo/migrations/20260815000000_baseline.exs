@@ -22,7 +22,7 @@ defmodule Arca.Repo.Migrations.Baseline do
   before any tenant was resolved is the host's record, not a tenant's).
   `invitations` is no athanor's: an invitation is to this CYFR, and the
   shared thread it may seat its newcomer in is no athanor's either.
-  `server_meta`, `registry_tokens`, `cell_leases`, `job_claims`,
+  `server_meta`, `registry_tokens`, `leases`, `job_claims`,
   `platform_settings` and `settings_pins` are not athanor-scoped: the
   first two are the server's own facts and the rest the deployment's,
   which has no athanor.
@@ -52,7 +52,7 @@ defmodule Arca.Repo.Migrations.Baseline do
     paired_clients()
     devices_and_confirmations()
     server()
-    cell()
+    lease()
     platform_settings()
     entries()
     storage_units()
@@ -262,8 +262,8 @@ defmodule Arca.Repo.Migrations.Baseline do
   # ==========================================================================
 
   # Who is filling an athanor: one row per athanor, taken and settled by
-  # compare-and-set on `(owner, fence)`, so a stale owner — a boot that
-  # lost its lease mid-fill — cannot mark readiness, overwrite a
+  # compare-and-set on `(owner, fence)`, so a stale owner — an opening
+  # that lost its lease mid-fill — cannot mark readiness, overwrite a
   # successor's failure, mint consent or replace the agent index. Every
   # entry point that fills or heals an athanor (`Sanctum.Provisioning`)
   # takes the same row; the lease is what a successor waits out.
@@ -271,7 +271,8 @@ defmodule Arca.Repo.Migrations.Baseline do
     create table(:provisioning_claims, primary_key: false) do
       add :id, :string, primary_key: true, null: false
       add :athanor_id, :string, null: false
-      # The boot holding the claim; a mark from another boot never lands.
+      # The opening holding the claim (its activation); a mark from another
+      # opening never lands.
       add :owner, :string, null: false
       # The attempt the owner runs under this claim.
       add :attempt, :string, null: false
@@ -761,33 +762,35 @@ defmodule Arca.Repo.Migrations.Baseline do
   # The deployment
   # ==========================================================================
 
-  # The deployment's leases and allowances. None is an athanor's to the
-  # same degree: `cell_leases` and `job_claims` describe the deployment,
-  # `rate_windows` an athanor's consented allowance. Every lease here is
-  # compared against the database's clock (`Arca.ServerMetaStorage.now!/0`).
-  defp cell do
-    # One row per slot, keyed by the node's distribution name rather
-    # than by a boot: a restarted node takes its own slot over instead of
-    # opening a second one beside it, and its generation carries on from
-    # where its predecessor left off. The row is kept after a release so a
-    # returning node can never reissue a generation a worker already
-    # retired.
-    create table(:cell_leases, primary_key: false) do
-      add :node, :string, primary_key: true, null: false
-      # The boot holding the slot (`Prima.Boot.id/0`).
+  # The file's lease and its singleton jobs. Neither is an athanor's:
+  # `leases` says which opening of this CYFR holds its file, `job_claims`
+  # who runs one of its singleton jobs. Every lease here is compared
+  # against the database's clock (`Arca.ServerMetaStorage.now!/0`).
+  defp lease do
+    # One row, `id = 1`, whoever holds it: one opening of one CYFR holds
+    # its file. Its owner is that opening's activation, never reused, so
+    # an opening that lost the row never holds it again; the next takes it
+    # over once its lease has run out, and the generation carries on from
+    # the last, so it never reissues one a worker already retired.
+    create table(:leases, primary_key: false) do
+      add :id, :integer, primary_key: true, null: false
+      # The BEAM the holder runs in, for the operator reading who holds
+      # the file. It decides nothing.
+      add :node, :string, null: false
+      # The holding opening's activation (`Prima.Instance`).
       add :owner, :string, null: false
-      # What the server stamps on what it issues outward — worker
+      # What the holder stamps on what it issues outward: worker
       # assignments, host-call bindings, bridge grants. Raised by one on
-      # every take of THIS slot and at no other time.
+      # every take-over of the row and at no other time.
       add :generation, :integer, null: false
-      # The row's write token, raised by every write to it. A renew names
-      # the fence it read, so a renew from an owner that was taken over
-      # cannot land even within the deadline it still believes in.
+      # The row's write token, raised by every write to it. A renewal
+      # names the fence it read, so a renewal from an owner that was taken
+      # over cannot land even within the deadline it still believes in.
       add :fence, :integer, null: false
-      # Database time. The server holds while this stands; past it the slot
-      # is takeable by anyone, which is what raises the generation.
+      # Database time. The holder holds while this stands; past it the
+      # row is takeable by the next opening, which raises the generation.
       add :lease_until, :utc_datetime_usec, null: false
-      # When the current owner took the slot, which is what a recovery-time
+      # When the current owner took the row, which is what a recovery-time
       # bound is measured from.
       add :taken_at, :utc_datetime_usec, null: false
       # The release the current owner runs (`Prima.Version.current/0`),
@@ -797,7 +800,7 @@ defmodule Arca.Repo.Migrations.Baseline do
       timestamps(type: :utc_datetime_usec)
     end
 
-    create index(:cell_leases, [:lease_until])
+    create constraint(:leases, :one_row, check: "id = 1")
 
     # The server's singleton jobs: retention, the boot reconciliation, the
     # seed release, an OAuth refresh, a worker's watch, a backend's bridge
@@ -810,9 +813,9 @@ defmodule Arca.Repo.Migrations.Baseline do
       # The job (`Arca.Schemas.JobClaim.kinds/0`).
       add :kind, :string, null: false
       # What is claimed within the kind: a worker service id, an athanor's
-      # credential, or "cell" for a job the server runs exactly one of.
+      # credential, or "instance" for a job the CYFR runs exactly one of.
       add :key, :string, null: false
-      # The boot holding the claim.
+      # The opening holding the claim: its activation.
       add :owner, :string, null: false
       add :lease_until, :utc_datetime_usec, null: false
       # 1 on the first claim, raised by one on every take.
@@ -1316,9 +1319,9 @@ defmodule Arca.Repo.Migrations.Baseline do
       # service id, `Prima.WorkerAuth`); null for an attempt the control
       # plane holds itself, such as a turn root.
       add :service_id, :string
-      # The boot holding the attempt: the worker service's incarnation, or
-      # this control plane's own boot for one it holds itself. A call or
-      # report from another boot never touches the row.
+      # Who holds the attempt: the worker service's boot, or this CYFR's
+      # opening (its activation) for one the control plane holds itself. A
+      # call or report from another never touches the row.
       add :boot_id, :string, null: false
       # The runner that attached to the attempt; null until attach, and
       # always null for a turn root.

@@ -27,7 +27,7 @@ defmodule Arca.FencedPublicationTest do
   alias Arca.ControlPlane
   alias Arca.FencedPublication
   alias Arca.FencedPublication.Change
-  alias Arca.Schemas.{CellLease, RetentionSettings, StorageStaging}
+  alias Arca.Schemas.{Lease, RetentionSettings, StorageStaging}
 
   @keys [
     {Arca.ControlPlane, :standing},
@@ -96,7 +96,7 @@ defmodule Arca.FencedPublicationTest do
       # The slot the writer carries still names the fence it read; the
       # fence is the renewal's token and no part of the publication.
       assert {:ok, 1} = FencedPublication.publish(document(actor, key, staged), 0, slot)
-      assert {:ok, %{fence: fence}} = ControlPlane.slot(node)
+      assert {:ok, %{fence: fence}} = ControlPlane.slot()
       assert fence == renewed.fence
     end
 
@@ -115,27 +115,28 @@ defmodule Arca.FencedPublicationTest do
   end
 
   describe "the resource revision" do
-    test "two healthy members writing one document: the second is :stale whatever its generation",
+    test "two writers under the live slot writing one document: the second is :stale, on the " <>
+           "revision",
          %{actor: actor, key: key} do
-      low = slot!(generation: 1)
-      high = slot!(generation: 7)
-      first = stage!(actor, "from low")
-      second = stage!(actor, "from high")
+      slot = slot!(generation: 7)
+      first = stage!(actor, "from the first")
+      second = stage!(actor, "from the second")
 
-      # Both read revision 0. The lower generation lands first, and the
-      # higher one loses on the revision, not on its generation.
-      assert {:ok, 1} = FencedPublication.publish(document(actor, key, first), 0, low)
-      assert {:error, :stale} = FencedPublication.publish(document(actor, key, second), 0, high)
+      # Both read revision 0. The first lands, and the second loses on the
+      # revision, under the same live slot.
+      assert {:ok, 1} = FencedPublication.publish(document(actor, key, first), 0, slot)
+      assert {:error, :stale} = FencedPublication.publish(document(actor, key, second), 0, slot)
 
       # Read again, the loser publishes over the revision it now read.
-      assert {:ok, 2} = FencedPublication.publish(document(actor, key, second), 1, high)
+      assert {:ok, 2} = FencedPublication.publish(document(actor, key, second), 1, slot)
       assert %{revision: 2, blob_key: blob_key} = FencedPublication.document(actor, key)
       assert blob_key == "staging/" <> second
     end
 
-    test "two healthy members writing one row: the second is :stale", %{actor: actor} do
-      low = slot!(generation: 1)
-      high = slot!(generation: 3)
+    test "two writers under the live slot writing one row: the second is :stale", %{
+      actor: actor
+    } do
+      slot = slot!(generation: 3)
       settings!(actor, 1)
       resource = {:row, RetentionSettings, actor.athanor_id}
 
@@ -143,14 +144,14 @@ defmodule Arca.FencedPublicationTest do
                FencedPublication.publish(
                  %Change{resource: resource, attrs: %{settings: ~s({"a":1})}},
                  1,
-                 high
+                 slot
                )
 
       assert {:error, :stale} =
                FencedPublication.publish(
                  %Change{resource: resource, attrs: %{settings: ~s({"b":2})}},
                  1,
-                 low
+                 slot
                )
 
       assert %RetentionSettings{revision: 2, settings: ~s({"a":1})} =
@@ -924,6 +925,7 @@ defmodule Arca.FencedPublicationTest do
     now = Arca.ServerMetaStorage.now!()
 
     row = %{
+      id: 1,
       node: node,
       owner: node <> "#boot_a",
       generation: generation,
@@ -935,7 +937,7 @@ defmodule Arca.FencedPublicationTest do
       updated_at: now
     }
 
-    {1, _} = Arca.Repo.insert_all(CellLease, [row])
+    {1, _} = Arca.Repo.insert_all(Lease, [row])
     %{node: node, owner: row.owner, generation: generation, fence: 1}
   end
 
@@ -943,7 +945,7 @@ defmodule Arca.FencedPublicationTest do
     past = DateTime.add(Arca.ServerMetaStorage.now!(), -1_000, :millisecond)
 
     {1, _} =
-      Arca.Repo.update_all(from(l in CellLease, where: l.node == ^node), set: [lease_until: past])
+      Arca.Repo.update_all(from(l in Lease, where: l.node == ^node), set: [lease_until: past])
 
     :ok
   end
@@ -952,7 +954,7 @@ defmodule Arca.FencedPublicationTest do
     owner = node <> "#boot_b"
 
     {1, _} =
-      Arca.Repo.update_all(from(l in CellLease, where: l.node == ^node),
+      Arca.Repo.update_all(from(l in Lease, where: l.node == ^node),
         set: [owner: owner, generation: generation + 1, fence: fence + 1]
       )
 
@@ -977,7 +979,7 @@ defmodule Arca.FencedPublicationFloorRaceTest do
 
   alias Arca.FencedPublication
   alias Arca.FencedPublication.Change
-  alias Arca.Schemas.{CellLease, FencedDocument}
+  alias Arca.Schemas.{Lease, FencedDocument}
   alias Ecto.Adapters.SQL.Sandbox
 
   defp unboxed(fun), do: Sandbox.unboxed_run(Arca.Repo, fun)
@@ -988,7 +990,7 @@ defmodule Arca.FencedPublicationFloorRaceTest do
 
     on_exit(fn ->
       unboxed(fn ->
-        Arca.Repo.delete_all(from(l in CellLease, where: l.node == ^node))
+        Arca.Repo.delete_all(from(l in Lease, where: l.node == ^node))
         {:ok, _} = Arca.Test.TenantTables.delete_all_for(actor)
       end)
     end)
@@ -1111,6 +1113,7 @@ defmodule Arca.FencedPublicationFloorRaceTest do
     now = Arca.ServerMetaStorage.now!()
 
     row = %{
+      id: 1,
       node: node,
       owner: node <> "#boot_a",
       generation: 1,
@@ -1122,7 +1125,7 @@ defmodule Arca.FencedPublicationFloorRaceTest do
       updated_at: now
     }
 
-    {1, _} = Arca.Repo.insert_all(CellLease, [row])
+    {1, _} = Arca.Repo.insert_all(Lease, [row])
     %{node: node, owner: row.owner, generation: 1, fence: 1}
   end
 end

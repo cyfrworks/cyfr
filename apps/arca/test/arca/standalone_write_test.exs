@@ -8,14 +8,14 @@ defmodule Arca.StandaloneWriteTest do
   `delete_all`. Each is a transaction of its one statement, whose lock
   step takes the write lock first; inside a transaction it is Ecto's own
   statement. Each case reads the statements
-  its own process issued, on node rows of its own.
+  its own process issued, on job claim rows of its own.
   """
 
   use ExUnit.Case, async: false
 
   import Ecto.Query, only: [from: 2]
 
-  alias Arca.Schemas.CellLease
+  alias Arca.Schemas.JobClaim
   alias Ecto.Changeset
 
   # `Arca.Repo`'s longest wait inside the driver for one attempt, and the
@@ -26,53 +26,53 @@ defmodule Arca.StandaloneWriteTest do
   setup tags do
     Arca.Test.Sandbox.setup!(tags)
     node = "node-standalone-#{System.unique_integer([:positive])}"
-    {:ok, node: node, rows: from(l in CellLease, where: like(l.node, ^"#{node}%"))}
+    {:ok, node: node, rows: from(c in JobClaim, where: like(c.id, ^"#{node}%"))}
   end
 
   test "each write outside a transaction is a transaction of its statement, " <>
          "its lock step first",
        %{node: node, rows: rows} do
     {{:ok, a}, issued} = statements(fn -> Arca.Repo.insert(lease(node <> "-a")) end)
-    assert_one_statement(issued, ~r/^INSERT INTO "cell_leases"/)
+    assert_one_statement(issued, ~r/^INSERT INTO "job_claims"/)
 
     {b, issued} = statements(fn -> Arca.Repo.insert!(lease(node <> "-b")) end)
-    assert_one_statement(issued, ~r/^INSERT INTO "cell_leases"/)
+    assert_one_statement(issued, ~r/^INSERT INTO "job_claims"/)
 
     {{:ok, a}, issued} = statements(fn -> Arca.Repo.update(Changeset.change(a, fence: 2)) end)
-    assert_one_statement(issued, ~r/^UPDATE "cell_leases"/)
+    assert_one_statement(issued, ~r/^UPDATE "job_claims"/)
 
     {b, issued} = statements(fn -> Arca.Repo.update!(Changeset.change(b, fence: 2)) end)
-    assert_one_statement(issued, ~r/^UPDATE "cell_leases"/)
+    assert_one_statement(issued, ~r/^UPDATE "job_claims"/)
 
     {{:ok, c}, issued} =
       statements(fn -> Arca.Repo.insert_or_update(Changeset.change(lease(node <> "-c"))) end)
 
-    assert_one_statement(issued, ~r/^INSERT INTO "cell_leases"/)
+    assert_one_statement(issued, ~r/^INSERT INTO "job_claims"/)
 
     {c, issued} = statements(fn -> Arca.Repo.insert_or_update!(Changeset.change(c, fence: 2)) end)
-    assert_one_statement(issued, ~r/^UPDATE "cell_leases"/)
+    assert_one_statement(issued, ~r/^UPDATE "job_claims"/)
 
     {{2, nil}, issued} =
       statements(fn ->
-        Arca.Repo.insert_all(CellLease, [entry(node <> "-d"), entry(node <> "-e")])
+        Arca.Repo.insert_all(JobClaim, [entry(node <> "-d"), entry(node <> "-e")])
       end)
 
-    assert_one_statement(issued, ~r/^INSERT INTO "cell_leases"/)
+    assert_one_statement(issued, ~r/^INSERT INTO "job_claims"/)
 
     # The caller's options reach the statement.
     {{5, nil}, issued} =
       statements(fn -> Arca.Repo.update_all(rows, [set: [owner: "boot_b"]], log: false) end)
 
-    assert_one_statement(issued, ~r/^UPDATE "cell_leases"/)
+    assert_one_statement(issued, ~r/^UPDATE "job_claims"/)
 
     {{:ok, _a}, issued} = statements(fn -> Arca.Repo.delete(a) end)
-    assert_one_statement(issued, ~r/^DELETE FROM "cell_leases"/)
+    assert_one_statement(issued, ~r/^DELETE FROM "job_claims"/)
 
     {_b, issued} = statements(fn -> Arca.Repo.delete!(b) end)
-    assert_one_statement(issued, ~r/^DELETE FROM "cell_leases"/)
+    assert_one_statement(issued, ~r/^DELETE FROM "job_claims"/)
 
     {{3, nil}, issued} = statements(fn -> Arca.Repo.delete_all(rows) end)
-    assert_one_statement(issued, ~r/^DELETE FROM "cell_leases"/)
+    assert_one_statement(issued, ~r/^DELETE FROM "job_claims"/)
 
     assert c.fence == 2
     assert Arca.Repo.all(rows) == []
@@ -93,9 +93,9 @@ defmodule Arca.StandaloneWriteTest do
 
     assert lock_step == ["begin", @quantum, @lock, pool_wait()]
 
-    assert insert =~ ~r/^INSERT INTO "cell_leases"/
-    assert update =~ ~r/^UPDATE "cell_leases"/
-    assert delete =~ ~r/^DELETE FROM "cell_leases"/
+    assert insert =~ ~r/^INSERT INTO "job_claims"/
+    assert update =~ ~r/^UPDATE "job_claims"/
+    assert delete =~ ~r/^DELETE FROM "job_claims"/
   end
 
   test "an invalid changeset is refused as it is, with no statement and no lock", %{node: node} do
@@ -124,20 +124,20 @@ defmodule Arca.StandaloneWriteTest do
       |> lease()
       |> Map.put(:owner, "boot_b")
       |> Changeset.change()
-      |> Changeset.unique_constraint(:node, name: node_constraint())
+      |> Changeset.unique_constraint(:id, name: id_constraint())
 
     {{:error, changeset}, issued} = statements(fn -> Arca.Repo.insert(duplicate) end)
-    assert {"has already been taken", _meta} = changeset.errors[:node]
+    assert {"has already been taken", _meta} = changeset.errors[:id]
 
     assert ["begin", @quantum, @lock, _pool, insert, "rollback"] = issued
-    assert insert =~ ~r/^INSERT INTO "cell_leases"/
+    assert insert =~ ~r/^INSERT INTO "job_claims"/
 
     # A constraint the changeset does not name raises, rolled back.
     assert_raise Ecto.ConstraintError, fn ->
       Arca.Repo.insert!(%{lease(node) | owner: "boot_c"})
     end
 
-    assert [%CellLease{owner: "boot"}] = Arca.Repo.all(rows)
+    assert [%JobClaim{owner: "boot"}] = Arca.Repo.all(rows)
   end
 
   # ---- helpers ------------------------------------------------------------------
@@ -185,34 +185,30 @@ defmodule Arca.StandaloneWriteTest do
 
   defp pool_wait, do: "PRAGMA busy_timeout = #{Arca.Repo.busy_timeout_ms()}"
 
-  # The name the database reports for a second row under one node.
-  defp node_constraint, do: "cell_leases_node_index"
+  # The name the database reports for a second row under one id.
+  defp id_constraint, do: "job_claims_id_index"
 
-  defp lease(node) do
-    now = DateTime.utc_now()
-
-    %CellLease{
-      node: node,
+  defp lease(id) do
+    %JobClaim{
+      id: id,
+      kind: "standalone-test",
+      key: "#{id}-#{System.unique_integer([:positive])}",
       owner: "boot",
-      generation: 1,
       fence: 1,
-      lease_until: now,
-      taken_at: now,
-      release: "0.0.0-test"
+      lease_until: DateTime.utc_now()
     }
   end
 
-  defp entry(node) do
+  defp entry(id) do
     now = DateTime.utc_now()
 
     %{
-      node: node,
+      id: id,
+      kind: "standalone-test",
+      key: "#{id}-#{System.unique_integer([:positive])}",
       owner: "boot",
-      generation: 1,
       fence: 1,
       lease_until: now,
-      taken_at: now,
-      release: "0.0.0-test",
       inserted_at: now,
       updated_at: now
     }
@@ -236,7 +232,7 @@ defmodule Arca.StandaloneWriteLockTest do
   import Ecto.Query, only: [from: 2]
 
   alias Arca.ControlPlane
-  alias Arca.Schemas.CellLease
+  alias Arca.Schemas.JobClaim
   alias Ecto.Adapters.SQL.Sandbox
   alias Exqlite.Sqlite3
 
@@ -269,12 +265,12 @@ defmodule Arca.StandaloneWriteLockTest do
       Application.put_env(:arca, Arca.Repo, config)
 
       unboxed(fn ->
-        Arca.Repo.delete_all(from(l in CellLease, where: like(l.node, ^"#{node}%")))
+        Arca.Repo.delete_all(from(c in JobClaim, where: like(c.id, ^"#{node}%")))
+        Arca.Repo.delete_all(from(l in Arca.Schemas.Lease, where: like(l.node, ^"#{node}%")))
       end)
     end)
 
-    {:ok,
-     node: node, config: config, rows: from(l in CellLease, where: like(l.node, ^"#{node}%"))}
+    {:ok, node: node, config: config, rows: from(c in JobClaim, where: like(c.id, ^"#{node}%"))}
   end
 
   test "a standalone write that cannot take the lock in time refuses as busy and writes nothing",
@@ -292,7 +288,7 @@ defmodule Arca.StandaloneWriteLockTest do
       delete!: fn -> Arca.Repo.delete!(row) end,
       insert_or_update: fn -> Arca.Repo.insert_or_update(changed) end,
       insert_or_update!: fn -> Arca.Repo.insert_or_update!(changed) end,
-      insert_all: fn -> Arca.Repo.insert_all(CellLease, [entry(node <> "-all")]) end,
+      insert_all: fn -> Arca.Repo.insert_all(JobClaim, [entry(node <> "-all")]) end,
       update_all: fn -> Arca.Repo.update_all(rows, set: [fence: 9]) end,
       delete_all: fn -> Arca.Repo.delete_all(rows) end
     ]
@@ -319,7 +315,7 @@ defmodule Arca.StandaloneWriteLockTest do
       release!(raw)
     end
 
-    assert [%CellLease{fence: 1}] = unboxed(fn -> Arca.Repo.all(rows) end)
+    assert [%JobClaim{fence: 1}] = unboxed(fn -> Arca.Repo.all(rows) end)
   end
 
   test "a write Ecto answers without a statement answers at once while the lock is held", %{
@@ -345,9 +341,9 @@ defmodule Arca.StandaloneWriteLockTest do
                 {:update!, fn -> Arca.Repo.update!(unchanged) end, row},
                 {:insert_or_update, fn -> Arca.Repo.insert_or_update(unchanged) end, {:ok, row}},
                 {:insert_or_update!, fn -> Arca.Repo.insert_or_update!(unchanged) end, row},
-                {:insert_all, fn -> Arca.Repo.insert_all(CellLease, []) end, {0, nil}},
+                {:insert_all, fn -> Arca.Repo.insert_all(JobClaim, []) end, {0, nil}},
                 {:insert_all_returning,
-                 fn -> Arca.Repo.insert_all(CellLease, [], returning: true) end, {0, []}}
+                 fn -> Arca.Repo.insert_all(JobClaim, [], returning: true) end, {0, []}}
               ] do
             {answered, issued} = Arca.StandaloneWriteTest.statements(write)
             assert answered == answer, "#{name} answered #{inspect(answered)}"
@@ -367,7 +363,7 @@ defmodule Arca.StandaloneWriteLockTest do
       release!(raw)
     end
 
-    assert [%CellLease{fence: 1}] = unboxed(fn -> Arca.Repo.all(rows) end)
+    assert [%JobClaim{fence: 1}] = unboxed(fn -> Arca.Repo.all(rows) end)
   end
 
   describe "a caller's own timeout" do
@@ -402,7 +398,7 @@ defmodule Arca.StandaloneWriteLockTest do
                    Arca.Repo.update_all(rows, [set: [fence: timeout]], timeout: timeout)
                  end)
 
-        assert [%CellLease{fence: ^timeout}] = unboxed(fn -> Arca.Repo.all(rows) end)
+        assert [%JobClaim{fence: ^timeout}] = unboxed(fn -> Arca.Repo.all(rows) end)
       end
 
       refute_received {:disconnected, _conn}
@@ -438,7 +434,7 @@ defmodule Arca.StandaloneWriteLockTest do
 
       # Refused before the pool's deadline: the pool closed no connection.
       refute_received {:disconnected, _conn}
-      assert [%CellLease{fence: 1}] = unboxed(fn -> Arca.Repo.all(rows) end)
+      assert [%JobClaim{fence: 1}] = unboxed(fn -> Arca.Repo.all(rows) end)
     end
 
     test "however short the timeout, no lock attempt is still inside the driver when " <>
@@ -464,7 +460,7 @@ defmodule Arca.StandaloneWriteLockTest do
       end
 
       refute_received {:disconnected, _conn}
-      assert [%CellLease{fence: 1}] = unboxed(fn -> Arca.Repo.all(rows) end)
+      assert [%JobClaim{fence: 1}] = unboxed(fn -> Arca.Repo.all(rows) end)
     end
   end
 
@@ -528,7 +524,7 @@ defmodule Arca.StandaloneWriteLockTest do
 
       assert {:error, :database_error} = Task.await(writer, 30_000)
       assert_received {:counted, nil}
-      assert [%CellLease{fence: 1}] = unboxed(fn -> Arca.Repo.all(rows) end)
+      assert [%JobClaim{fence: 1}] = unboxed(fn -> Arca.Repo.all(rows) end)
     end
 
     @tag capture_log: true
@@ -546,7 +542,7 @@ defmodule Arca.StandaloneWriteLockTest do
 
       assert {:raised, "connection closed"} = Task.await(writer, 30_000)
       assert_received {:counted, nil}
-      assert [%CellLease{fence: 1}] = unboxed(fn -> Arca.Repo.all(rows) end)
+      assert [%JobClaim{fence: 1}] = unboxed(fn -> Arca.Repo.all(rows) end)
     end
 
     @tag capture_log: true
@@ -569,7 +565,7 @@ defmodule Arca.StandaloneWriteLockTest do
 
       send(conn, :close)
       assert_receive {:disconnected, ^conn}, 30_000
-      assert [%CellLease{fence: 1}] = unboxed(fn -> Arca.Repo.all(rows) end)
+      assert [%JobClaim{fence: 1}] = unboxed(fn -> Arca.Repo.all(rows) end)
     end
   end
 
@@ -729,7 +725,7 @@ defmodule Arca.StandaloneWriteLockTest do
         handler,
         [:arca, :repo, :query],
         fn _event, _measurements, %{query: query, result: result}, _config ->
-          with true <- String.starts_with?(query, ~s(UPDATE "cell_leases")),
+          with true <- String.starts_with?(query, ~s(UPDATE "job_claims")),
                {:ok, %{num_rows: num_rows}} <- result do
             send(test, {:counted, num_rows})
           end
@@ -747,9 +743,9 @@ defmodule Arca.StandaloneWriteLockTest do
   defp slow(node) do
     rows = rows_for(@slow_ms)
 
-    from(l in CellLease,
+    from(c in JobClaim,
       where:
-        l.node == ^node and
+        c.id == ^node and
           fragment(
             "(WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < ?) SELECT count(*) FROM c) > 0",
             ^rows
@@ -813,7 +809,7 @@ defmodule Arca.StandaloneWriteLockTest do
 
         answer =
           try do
-            Arca.Repo.update_all(from(l in CellLease, where: l.node == ^node),
+            Arca.Repo.update_all(from(c in JobClaim, where: c.id == ^node),
               set: [updated_at: DateTime.utc_now()]
             )
 
@@ -858,31 +854,27 @@ defmodule Arca.StandaloneWriteLockTest do
     :ok = Sqlite3.close(raw)
   end
 
-  defp lease(node) do
-    now = DateTime.utc_now()
-
-    %CellLease{
-      node: node,
+  defp lease(id) do
+    %JobClaim{
+      id: id,
+      kind: "standalone-test",
+      key: "#{id}-#{System.unique_integer([:positive])}",
       owner: "boot",
-      generation: 1,
       fence: 1,
-      lease_until: now,
-      taken_at: now,
-      release: "0.0.0-test"
+      lease_until: DateTime.utc_now()
     }
   end
 
-  defp entry(node) do
+  defp entry(id) do
     now = DateTime.utc_now()
 
     %{
-      node: node,
+      id: id,
+      kind: "standalone-test",
+      key: "#{id}-#{System.unique_integer([:positive])}",
       owner: "boot",
-      generation: 1,
       fence: 1,
       lease_until: now,
-      taken_at: now,
-      release: "0.0.0-test",
       inserted_at: now,
       updated_at: now
     }

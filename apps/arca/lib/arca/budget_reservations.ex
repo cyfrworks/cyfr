@@ -122,7 +122,7 @@ defmodule Arca.BudgetReservations do
               generation: Map.get(charge, :generation, 0),
               holder_execution_id: Map.get(charge, :holder_execution_id),
               n: n,
-              runner_id: Prima.Boot.id(),
+              runner_id: Arca.ControlPlane.owner!(),
               admit_by:
                 if(Map.get(charge, :holder_execution_id),
                   do: DateTime.add(now, @admission_window_seconds, :second)

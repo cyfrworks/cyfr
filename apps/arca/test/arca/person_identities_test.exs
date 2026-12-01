@@ -10,7 +10,7 @@ defmodule Arca.PersonIdentitiesTest do
   only by the platform's own actor.
   """
 
-  # Takes the cell's slot, which is process-wide; each case restores it.
+  # Takes the lease row, which is process-wide; each case restores it.
   use ExUnit.Case, async: false
 
   alias Arca.PersonIdentities
