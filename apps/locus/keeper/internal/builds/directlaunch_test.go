@@ -555,6 +555,20 @@ func TestAStartInFlightWhenTheLauncherClosesLeavesNoBuild(t *testing.T) {
 	t.Cleanup(s.child.Kill)
 	closed := make(chan struct{})
 	go func() { d.Close(); close(closed) }()
+	// The start goes on only once Close has ended the launcher, which it
+	// does before it waits for the start.
+	for end := time.Now().Add(10 * time.Second); ; {
+		d.mu.Lock()
+		ended := d.ended
+		d.mu.Unlock()
+		if ended {
+			break
+		}
+		if time.Now().After(end) {
+			t.Fatal("Close did not end the launcher within 10 s")
+		}
+		time.Sleep(time.Millisecond) // sleep-ok: a bounded wait for Close's first step
+	}
 	close(goOn)
 	select {
 	case <-closed:
