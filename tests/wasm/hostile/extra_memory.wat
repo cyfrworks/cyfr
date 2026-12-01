@@ -3,9 +3,10 @@
 ;;
 ;; A reagent that declares a second linear memory beside the one the
 ;; canonical ABI uses, and would write to it and answer its input unchanged.
-;; A run's store holds one linear memory (`apps/locus/runner`), so the
-;; engine refuses to instantiate it, in its own words; nothing of it
-;; runs. Built by `build.sh` (README.md).
+;; A run of a reagent with no libraries holds one linear memory
+;; (`apps/locus/runner`), so the runner, reading its bytes, refuses it
+;; before it is instantiated, in its own sentence; nothing of it runs.
+;; Built by `build.sh` (README.md).
 (module
   (memory $io (export "memory") 1)
   (memory $second 1)

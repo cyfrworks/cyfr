@@ -22,7 +22,7 @@ plays). The tests that run them are the runner crate's
 
 | Guest | World | Does |
 |---|---|---|
-| `extra_memory` | `hostile` | declares a second linear memory, and would answer its input unchanged; the store refuses its instantiation |
+| `extra_memory` | `hostile` | declares a second linear memory, and would answer its input unchanged; the runner, reading its bytes, refuses it before its instantiation |
 | `wide_table` | `hostile` | declares a table one element past the bound, and would answer its input unchanged; the store refuses its instantiation |
 | `grower` | `hostile` | grows its memory and its table until refused, and answers `{"pages":P,"table":T}`, the sizes reached |
 | `trapper` | `hostile` | traps on an input of 13 bytes, as `{"trap":true}` is, and answers `{"ran":true}` to any other |
@@ -46,6 +46,7 @@ plays). The tests that run them are the runner crate's
 | `http_probe` | `hostile`, beside `wasi:http` | imports `wasi:http/outgoing-handler` and the types it names, and would answer `{"instantiated":true}`; refused at instantiation, no run being given `wasi:http` |
 | `many_tables` | `hostile` | defines eleven tables over three core instances, one past the store's bound, the eleventh in the last, and would answer `{"ran":true}` |
 | `many_instances` | `hostile` | makes eleven core instances, one past the store's bound, and would answer `{"ran":true}` |
+| `memory_twice` | `hostile` | defines one linear memory in a module it instantiates twice, one memory past the store's bound, and would answer `{"ran":true}` |
 | `atomic_fence` | `hostile` | `wide_arithmetic` with one `atomic.fence`; refused for `threads` |
 | `shared_memory` | `hostile` | answers its input unchanged beside a shared memory it never touches; refused for `threads` |
 | `big_integer` | `hostile` | answers its input's length in nines: for N bytes, the N digits 99…9 |
@@ -70,7 +71,7 @@ tests/wasm/hostile/build.sh --check   # compare only
 ```
 
 ```text
-extra_memory.wat           sha256:972e9ff48d22812fc43bc5247aaa3b8c2b8cd90d90f895bc1b0dbb4817709267
+extra_memory.wat           sha256:e0d41cb4489f74516ca4397a299dc0d9ce3a6915e44ee9071e853dbb2922d89c
 extra_memory.wasm          sha256:a261a6d9cbc54ba708d1deb12ac9417c41ebe74157a3d9afef56b92115c383b3
 wide_table.wat             sha256:181fd487ea4a651cdb84ab91769444808b7d3998d8d5a6179d3ee76c87f0a3ed
 wide_table.wasm            sha256:bbf277c5f2a55e1196b2b67acd2ec0fce1a9466ad7ce55fba414becfbc34e583
@@ -118,6 +119,8 @@ many_tables.wat            sha256:53288ba0a1eb24ddf18994e5cd5c7374399159a97b3eda
 many_tables.wasm           sha256:2e7f65af31971572f508ba25f52053248ed087b47a6abedb898b2fa035d4f4d0
 many_instances.wat         sha256:2e85d1c396d8db279732f00843d1eaa078a7ac6c078ab684b6ca8dbd986a0c6b
 many_instances.wasm        sha256:86ed174c42b25b56ed98a0523b237237eb5c02754eed84d07790ade8647f910c
+memory_twice.wat           sha256:0ce350f2ee2a6d7cde1b6fc47189653a1d2645e58d50060728ce06ca2961f663
+memory_twice.wasm          sha256:2ab2c7a0a6545378c8e590a7cfdf598941b67323a1e5893c5f9cdce294a682b1
 atomic_fence.wat           sha256:4b2df4f86094961b151c6a17f480374c2de4a842ef2b1b8d42231341f8b4269c
 atomic_fence.wasm          sha256:753ac92b9663f77d0991af4b47428f6336250d542ff2964e721d1efd286a429d
 shared_memory.wat          sha256:e2de42c8f4c5381cc94f3889f65e409da8d93e8d3436811c38fc0a3965e97fc1

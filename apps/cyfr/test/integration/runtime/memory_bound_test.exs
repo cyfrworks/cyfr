@@ -7,10 +7,11 @@ defmodule Cyfr.MemoryBoundTest do
   @moduledoc """
   The engine bounds a guest's memory by its consent, in the runner, before
   the runner's own memory bound is reached, and the runner stays clean for
-  its athanor's next run: a guest declaring a second linear memory, or a
-  table past the bound, is refused at instantiation in the engine's words
-  ("Reagent instantiation failed: ...") in the run's row and the
-  caller's result; a guest that grows its memory and its table
+  its athanor's next run: a guest declaring a second linear memory with no
+  library composed into it is refused before instantiation in the
+  runner's sentence, and a table past the bound at instantiation in the
+  engine's words ("Reagent instantiation failed: ..."), each in the run's
+  row and the caller's result; a guest that grows its memory and its table
   reaches the consented total and the table bound exactly and is refused
   past them, and completes. Each run of the athanor here runs in the one
   runner the first took, which the pool reuses only after a clean
@@ -147,15 +148,17 @@ defmodule Cyfr.MemoryBoundTest do
     {result, Arca.Repo.get!(Arca.Schemas.Execution, id), attempt.claimed_by}
   end
 
-  test "a guest past its bounds is refused by the engine, and its runner stays clean for the next",
+  test "a guest past its bounds is refused in the runner, and its runner stays clean for the next",
        %{ctx: ctx} do
     tainted = RuntimeService.status().runners.tainted
 
-    # A second linear memory: refused at instantiation, nothing of it run.
+    # A second linear memory and no library: refused before
+    # instantiation, nothing of it run.
     {result, row, runner} = run!(ctx, "extra_memory", 64 * @mib)
 
     refused =
-      "Reagent instantiation failed: resource limit exceeded: memory count too high at 2"
+      "The reagent #{node_ref("extra_memory")}:0.1.0 holds 2 memories, and the 0 libraries " <>
+        "CYFR verified in it allow at most 1."
 
     assert result == {:error, refused}
     assert row.status == "failed"

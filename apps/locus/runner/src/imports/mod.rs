@@ -73,10 +73,11 @@ pub use bindings::cyfr::host::types::{Error, Refusal};
 impl bindings::cyfr::host::types::Host for Guest {}
 
 /// The most tables, elements a table, and instances a run's store holds
-/// beside its one linear memory. Every shipped reagent instantiates three
-/// core modules with two funcref tables, the larger of 159 elements;
-/// these leave room for other toolchains while every table a run can make
-/// holds at most 200,000 elements in all.
+/// beside its memories. Every shipped reagent instantiates three core
+/// modules with two funcref tables, the larger of 159 elements; one with
+/// two libraries composed into it makes ten core instances and five
+/// tables. These leave room for other toolchains while every table a run
+/// can make holds at most 200,000 elements in all.
 pub const MAX_TABLES: usize = 10;
 pub const MAX_TABLE_ELEMENTS: usize = 20_000;
 pub const MAX_INSTANCES: usize = 10;
@@ -110,6 +111,9 @@ pub struct Run {
     pub entry_ref: String,
     /// The limits of the node the run stands on.
     pub limits: Limits,
+    /// How many libraries its assignment says are composed into the
+    /// reagent: the run holds one memory more than it.
+    pub libraries: usize,
     /// The vault fields attach answered, cleared when the run is dropped.
     pub fields: BTreeMap<String, Zeroizing<String>>,
     /// The fields the edge projects that CYFR attaches and never hands over.
@@ -222,17 +226,17 @@ pub struct Guest {
 }
 
 impl Guest {
-    /// The store data of a run under `run`: one linear memory of at most
-    /// the node's `max_memory_bytes`, and the bounds above.
+    /// The store data of a run under `run`: one memory more than its
+    /// libraries, all of them together at most the node's
+    /// `max_memory_bytes`, and the bounds above.
     pub fn new(run: Arc<Run>) -> Guest {
-        let memory = usize::try_from(run.limits.max_memory_bytes).unwrap_or(usize::MAX);
         let limits = StoreLimitsBuilder::new()
-            .memory_size(memory)
-            .memories(1)
+            .memories(1 + run.libraries)
             .tables(MAX_TABLES)
             .table_elements(MAX_TABLE_ELEMENTS)
             .instances(MAX_INSTANCES)
             .build();
+        let total = usize::try_from(run.limits.max_memory_bytes).unwrap_or(usize::MAX);
         // No standard input or output, arguments, environment or
         // preopened directory is given; sockets and name lookup are off.
         let wasi = WasiCtxBuilder::new()
@@ -245,7 +249,9 @@ impl Guest {
             table: ResourceTable::new(),
             limits: Bounds {
                 limits,
-                memory,
+                total,
+                used: 0,
+                growing: 0,
                 memory_refused: false,
             },
             run,
@@ -257,8 +263,8 @@ impl Guest {
         &mut self.limits
     }
 
-    /// Whether the store refused the run's memory a growth past the node's
-    /// `max_memory_bytes`.
+    /// Whether the store refused the run's memories a growth past the
+    /// node's `max_memory_bytes`.
     pub fn memory_refused(&self) -> bool {
         self.limits.memory_refused
     }
@@ -269,16 +275,25 @@ impl Guest {
     }
 }
 
-/// A run's store limits: Wasmtime's `StoreLimits` decides every growth and
-/// count, unchanged, and a refusal of a memory growth past the node's bound
-/// is noted. A growth refused only by the memory's own declared maximum is
-/// not: that limit is the reagent's, not the node's. An instantiation the
-/// store refuses also passes here, and fails its run before any call reads
-/// the note.
+/// A run's store limits. Wasmtime's `StoreLimits` decides every count and
+/// every table's growth, unchanged; its memory size is left unbounded, and
+/// every memory's growth is decided here against one total, the node's
+/// `max_memory_bytes`, across all the run's memories: a growth is allowed
+/// while the sum of their sizes after it stays within the total. A
+/// memory's initial size is a growth from 0, so it counts too. A growth
+/// past the total is noted; one refused only by the memory's own declared
+/// maximum is not, since that limit is the reagent's, not the node's. An
+/// instantiation the store refuses also passes here, and fails its run
+/// before any call reads the note.
 struct Bounds {
     limits: StoreLimits,
-    /// The node's `max_memory_bytes`, the store's memory bound.
-    memory: usize,
+    /// The node's `max_memory_bytes`, the bound of all the memories.
+    total: usize,
+    /// The bytes every memory holds, and the growth last allowed.
+    used: usize,
+    /// The bytes of the growth last allowed, until Wasmtime calls this
+    /// limiter again: given back to `used` if that growth fails.
+    growing: usize,
     memory_refused: bool,
 }
 
@@ -289,15 +304,29 @@ impl ResourceLimiter for Bounds {
         desired: usize,
         maximum: Option<usize>,
     ) -> wasmtime::Result<bool> {
-        let allowed = self.limits.memory_growing(current, desired, maximum)?;
-        if !allowed && desired > self.memory {
+        // The growth before this one is over: a failure is reported to
+        // `memory_grow_failed` before Wasmtime grows another memory.
+        self.growing = 0;
+        let growth = desired.saturating_sub(current);
+        let within = self.used.saturating_add(growth) <= self.total;
+        let declared = maximum.is_none_or(|maximum| desired <= maximum);
+        if !within {
             self.memory_refused = true;
         }
-        Ok(allowed)
+        if within && declared {
+            self.used += growth;
+            self.growing = growth;
+        }
+        Ok(within && declared)
     }
 
-    fn memory_grow_failed(&mut self, error: wasmtime::Error) -> wasmtime::Result<()> {
-        self.limits.memory_grow_failed(error)
+    // Wasmtime reports a failure without asking first only for a memory
+    // whose pages are smaller than 64 KiB, which the engine does not
+    // admit (custom page sizes are off): every failure here follows the
+    // growth it allowed last.
+    fn memory_grow_failed(&mut self, _error: wasmtime::Error) -> wasmtime::Result<()> {
+        self.used -= std::mem::take(&mut self.growing);
+        Ok(())
     }
 
     fn table_growing(

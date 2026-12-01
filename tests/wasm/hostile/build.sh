@@ -46,7 +46,7 @@ esac
 
 # Each guest and how it is built: `core`, a core module made a component of
 # wit/'s world, or `text`, a whole component.
-guests="extra_memory:core wide_table:core grower:core trapper:core exhaust:core exhaust_declared:core async_lift:text sync_lift:text gc_alloc:text exception_throw:text externref_table:text wide_arithmetic:text socket_probe:text stackful_lift:text async_cancel:text error_context:text thread_index:text legacy_try:text nested_output:text slow_validate:text cli_probe:text http_probe:text many_tables:text many_instances:text atomic_fence:text shared_memory:text big_integer:text"
+guests="extra_memory:core wide_table:core grower:core trapper:core exhaust:core exhaust_declared:core async_lift:text sync_lift:text gc_alloc:text exception_throw:text externref_table:text wide_arithmetic:text socket_probe:text stackful_lift:text async_cancel:text error_context:text thread_index:text legacy_try:text nested_output:text slow_validate:text cli_probe:text http_probe:text many_tables:text many_instances:text memory_twice:text atomic_fence:text shared_memory:text big_integer:text"
 
 digest() { shasum -a 256 "$1" | cut -d' ' -f1; }
 

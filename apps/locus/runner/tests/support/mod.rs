@@ -127,6 +127,9 @@ pub struct Job {
     pub input: Vec<u8>,
     pub timeout_ms: u64,
     pub authority: Value,
+    /// How many libraries its assignment says are composed into its
+    /// reagent: written only when there are some, as CYFR writes it.
+    pub libraries: u64,
     /// The attempt's keys, drawn for the job, which a scan of the runner's
     /// memory looks for.
     pub call_key: [u8; 32],
@@ -180,6 +183,7 @@ impl Job {
             reagent: bytes(path),
             input: input.as_bytes().to_vec(),
             timeout_ms: 30_000,
+            libraries: 0,
             authority: json!({"cursor": "unbound", "depth": 0, "invoke_mode": "open_inert",
                               "activation": {}, "budget": {"id": "bgt_test"}, "chain": []}),
             call_key: random_key(),
@@ -275,6 +279,11 @@ impl Job {
     /// verify (CYFR does, at attach).
     pub fn token(&self) -> String {
         let now = now_ms();
+        let mut reagent =
+            json!({"ref": self.reference, "digest": self.digest(), "declared_needs": []});
+        if self.libraries > 0 {
+            reagent["libraries"] = self.libraries.into();
+        }
         let payload = json!({
             "v": 1, "generation": 7, "service": self.service, "boot": self.boot,
             "member": self.member,
@@ -283,7 +292,7 @@ impl Job {
             "root_execution_id": self.execution_id, "athanor_id": self.athanor,
             "actor": {"authenticated": true, "user_id": "usr_test"},
             "authority": self.authority,
-            "reagent": {"ref": self.reference, "digest": self.digest(), "declared_needs": []},
+            "reagent": reagent,
             "input_digest": format!("sha256:{}", auth::sha256_hex(&self.input)),
             "timeout_ms": self.timeout_ms, "deadline": now + self.timeout_ms + 60_000,
             "lease_until": now + 180_000,

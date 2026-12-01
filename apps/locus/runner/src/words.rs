@@ -56,6 +56,24 @@ pub fn not_compiled(words: &str) -> String {
     )
 }
 
+/// A reagent whose bytes define `memories` core memories, more than one
+/// more than the `libraries` its assignment says CYFR verified composed
+/// into it. The rule runs one way: a reagent holding fewer memories than
+/// one more than its libraries runs (a reagent may hold no memory), so the
+/// count is a ceiling, never an exact figure.
+pub fn memories_past_libraries(reference: &str, memories: usize, libraries: usize) -> String {
+    let (noun, verb) = if libraries == 1 {
+        ("library", "allows")
+    } else {
+        ("libraries", "allow")
+    };
+    format!(
+        "The reagent {reference} holds {memories} memories, and the {libraries} {noun} CYFR \
+         verified in it {verb} at most {}.",
+        libraries + 1
+    )
+}
+
 /// A reagent the engine did not instantiate, the store's refusals among
 /// them: its words.
 pub fn not_instantiated(words: &str) -> String {

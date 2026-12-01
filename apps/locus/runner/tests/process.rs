@@ -347,27 +347,35 @@ fn a_run_past_its_budget_is_stopped_and_its_runner_is_not_clean() {
 }
 
 #[test]
-fn the_store_refuses_a_second_memory_and_a_table_past_its_bound_in_the_engines_words() {
-    // D4 (b): the store's first crossing, in the engine's words, which name
-    // the count or size crossed and nothing of the guest's.
-    for (name, words) in [
+fn a_second_memory_is_refused_by_the_reading_or_the_store_and_a_wide_table_by_the_store() {
+    // D4 (b): a second memory its bytes define is refused before
+    // instantiation, in the runner's sentence; one its bytes define once
+    // and instantiate twice is the store's first crossing, as a table past
+    // its bound is, in the engine's words, which name the count or size
+    // crossed and nothing of the guest's.
+    for (name, error) in [
         (
             "extra_memory",
-            "resource limit exceeded: memory count too high at 2",
+            "The reagent r:local.test:0.1.0 holds 2 memories, and the 0 libraries CYFR \
+             verified in it allow at most 1."
+                .to_owned(),
+        ),
+        (
+            "memory_twice",
+            "Reagent instantiation failed: resource limit exceeded: memory count too high at 2"
+                .to_owned(),
         ),
         (
             "wide_table",
-            "table minimum size of 20001 elements exceeds table limits",
+            "Reagent instantiation failed: table minimum size of 20001 elements exceeds table \
+             limits"
+                .to_owned(),
         ),
     ] {
         let job = guest(&hostile(name), "{}");
         let (_service, frame, fail) = failed(&job);
         assert_eq!(frame["clean"], true, "{name}");
-        assert_eq!(
-            fail.expect("a fail")["error"],
-            format!("Reagent instantiation failed: {words}"),
-            "{name}"
-        );
+        assert_eq!(fail.expect("a fail")["error"], error, "{name}");
     }
     // A refused growth answers the guest -1: it reaches the bounds exactly.
     let job = guest(&hostile("grower"), "{}");
@@ -422,6 +430,113 @@ fn the_store_holds_ten_tables_and_ten_instances_and_refuses_the_eleventh() {
             "{name}"
         );
     }
+}
+
+/// A job calling `function` of the reagent with two libraries composed
+/// into it (`tests/wasm/embed`), its assignment saying `libraries`.
+fn embedder(libraries: u64, function: &str, args: Value) -> Job {
+    let mut job = Job::new(
+        &format!("{TEST_WASM}/embed/embedder.wasm"),
+        &call(&format!("test:embedder/api@0.1.0#{function}"), args),
+    );
+    job.libraries = libraries;
+    job
+}
+
+#[test]
+fn a_two_library_reagents_typed_call_into_each_library_answers() {
+    // ema is the indicators library's, mean the stats library's, each
+    // reached through the reagent's own typed export.
+    for (function, args, answer) in [
+        (
+            "ema",
+            json!({"series": [2.0, 4.0, 8.0], "period": 3}),
+            json!([2.0, 3.0, 5.5]),
+        ),
+        ("mean", json!({"series": [1.0, 2.0, 3.0, 6.0]}), json!(3.0)),
+    ] {
+        let (service, frame, fail) = failed(&embedder(2, function, args));
+        assert_eq!(frame["clean"], true, "{function}");
+        assert!(fail.is_none(), "{function}: {fail:?}");
+        assert_eq!(output(&service), answer, "{function}");
+    }
+}
+
+#[test]
+fn a_two_library_reagents_memories_hold_to_one_total_whichever_grows() {
+    // Its three memories, each library's and its own, under one bound:
+    // fill grows the indicators library's, then the stats library's, then
+    // its own, a page at a time until refused. A refusal answers the guest
+    // -1, so the run completes with the sizes reached, in pages.
+    const BOUND: u64 = 8 * 1024 * 1024;
+    let pages = BOUND / 65_536;
+    let fill = |indicators: u32, stats: u32, own: u32| -> Vec<u64> {
+        let job = embedder(
+            2,
+            "fill",
+            json!({"indicators": indicators, "stats": stats, "embedder": own}),
+        )
+        .bound(json!({"max_memory_bytes": BOUND}));
+        let (service, frame, fail) = failed(&job);
+        assert_eq!(frame["clean"], true, "{indicators} {stats} {own}");
+        assert!(fail.is_none(), "{indicators} {stats} {own}: {fail:?}");
+        serde_json::from_value(output(&service)).expect("three sizes")
+    };
+    let initial = fill(0, 0, 0);
+    assert!(initial.iter().sum::<u64>() < pages, "{initial:?}");
+    // The indicators library grows first and reaches the bound exactly:
+    // the others are left none.
+    let first = fill(65_535, 65_535, 65_535);
+    assert_eq!(
+        first.iter().sum::<u64>(),
+        pages,
+        "{first:?} from {initial:?}"
+    );
+    assert_eq!(first[1..], initial[1..], "{first:?} from {initial:?}");
+    // The stats library alone reaches the same total.
+    let stats = fill(0, 65_535, 0);
+    assert_eq!(
+        stats.iter().sum::<u64>(),
+        pages,
+        "{stats:?} from {initial:?}"
+    );
+    assert_eq!(
+        (stats[0], stats[2]),
+        (initial[0], initial[2]),
+        "{stats:?} from {initial:?}"
+    );
+}
+
+#[test]
+fn a_count_the_artifact_contradicts_is_refused_in_its_sentence() {
+    // The reagent's bytes hold three memories: an assignment saying fewer
+    // libraries than two is refused before anything of it is instantiated.
+    for (libraries, words) in [
+        (1, "the 1 library CYFR verified in it allows at most 2"),
+        (0, "the 0 libraries CYFR verified in it allow at most 1"),
+    ] {
+        let job = embedder(libraries, "mean", json!({"series": [1.0]}));
+        let (service, frame, fail) = failed(&job);
+        assert_eq!(frame["clean"], true, "{libraries}");
+        let fail = fail.expect("a fail");
+        assert_eq!(
+            fail["error"],
+            format!("The reagent r:local.test:0.1.0 holds 3 memories, and {words}."),
+            "{libraries}"
+        );
+        assert_eq!(fail["abandoned"], false, "{libraries}");
+        assert_eq!(
+            service.ops(),
+            ["attach", "fetch_artifact", "fail"],
+            "{libraries}"
+        );
+    }
+    // The count is a ceiling: a reagent of one memory runs under two.
+    let mut job = guest(&test_wasm("echo"), "{}");
+    job.libraries = 2;
+    let (service, _frame, fail) = failed(&job);
+    assert!(fail.is_none(), "{fail:?}");
+    assert_eq!(spelled(&service), json!({}));
 }
 
 #[test]
