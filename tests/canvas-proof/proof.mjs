@@ -40,8 +40,7 @@
 // OUT_DIR (`ask-N.json`, answered `answer-N.json`); a request carries the
 // command and its non-secret arguments, and run.sh holds the session token.
 //
-// This proof runs on SQLite only. It makes no PostgreSQL claim and starts
-// no execution worker: every feed result it shows is a fixed result the
+// This proof starts no execution worker: every feed result it shows is a fixed result the
 // fixture accepted. No bearer, token, cookie or credential reaches its
 // record: each observation is redacted as it is noted, and the record's own
 // checks (`recordChecks`) refuse a record that carries one.
@@ -230,10 +229,6 @@ function recordChecks(rec, knownSecrets = []) {
       fails.push(`the ${label} p95 is ${p95} ms at ${m.viewport || rec.viewport} on the ${hostClass} class, over its budget of ${budget[key]} ms`);
     }
   }
-
-  // A PostgreSQL claim.
-  if (/postgres/i.test(text)) fails.push("the record carries a PostgreSQL claim");
-  if (rec.adapter !== "sqlite") fails.push(`the record names the adapter ${rec.adapter}`);
 
   // A fixed feed result reported as an executed run.
   if (rec.executed_runs !== 0) fails.push("the record claims executed runs");
@@ -2584,7 +2579,7 @@ async function main() {
   Object.assign(record, {
     suite: "canvas",
     viewport: viewportName, posture: viewport.posture, device: viewport.device,
-    adapter: "sqlite", executed_runs: 0, feed_results: "fixed",
+    executed_runs: 0, feed_results: "fixed",
     date, host,
   });
   if (Object.keys(narrowed).length) record.narrowed = narrowed;

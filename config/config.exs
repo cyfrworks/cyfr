@@ -163,32 +163,17 @@ config :phoenix, :json_library, Jason
 # Outbound response bodies are redacted at their call sites with
 # Prima.Sanitizer.sanitize/1.
 
-# Arca Repo adapter is selected at build time — Ecto can't swap adapters at
-# runtime. The one CYFR_DATABASE parse lives in database_choice.exs (shared
-# with test.exs). Adapter-specific Repo defaults are scoped accordingly so
-# SQLite-only keys (journal_mode, busy_timeout) never bleed into the Postgres
-# build's merged config; Postgres URL/pool/ssl are set in config/runtime.exs.
-Code.require_file("database_choice.exs", __DIR__)
-
-case Cyfr.ConfigEnv.DatabaseChoice.choice!() do
-  :sqlite ->
-    config :arca, :repo_adapter, Ecto.Adapters.SQLite3
-
-    # Every transaction takes the write lock at its start. A transaction that
-    # reads and then takes the lock fails with SQLITE_BUSY_SNAPSHOT when
-    # another write committed in between, which would surface as a lost
-    # write. `Arca.Repo.prepare_transaction/2` takes it for every transaction
-    # the repo opens, waiting at most `busy_timeout` (the lock-wait deadline);
-    # the immediate mode is also the one a transaction opened with no mode
-    # takes. The database file, the pool and the journal mode are
-    # `config/runtime.exs`'s.
-    config :arca, Arca.Repo,
-      busy_timeout: 5_000,
-      default_transaction_mode: :immediate
-
-  :postgres ->
-    config :arca, :repo_adapter, Ecto.Adapters.Postgres
-end
+# Every transaction takes the write lock at its start. A transaction that
+# reads and then takes the lock fails with SQLITE_BUSY_SNAPSHOT when
+# another write committed in between, which would surface as a lost
+# write. `Arca.Repo.prepare_transaction/2` takes it for every transaction
+# the repo opens, waiting at most `busy_timeout` (the lock-wait deadline);
+# the immediate mode is also the one a transaction opened with no mode
+# takes. The database file, the pool and the journal mode are
+# `config/runtime.exs`'s.
+config :arca, Arca.Repo,
+  busy_timeout: 5_000,
+  default_transaction_mode: :immediate
 
 config :arca, ecto_repos: [Arca.Repo]
 

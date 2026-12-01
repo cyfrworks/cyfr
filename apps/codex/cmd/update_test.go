@@ -48,8 +48,7 @@ func unsetenv(t *testing.T, key string) {
 // fakeDocker stands in for docker on PATH. It appends each invocation's
 // argv to $FAKE_DOCKER_DIR/log, noting for every `-e NAME` whether NAME was
 // in its environment (never the value) and whether it runs in a process
-// group of its own; a postgres client's stdin is kept in probe.stdin or
-// dump.stdin; it appends the compose file's hash and the count of
+// group of its own; it appends the compose file's hash and the count of
 // complete snapshots at the call to state. It answers each call from the
 // scenario's files: <key>.out on stdout and <key>.exit as its status;
 // <key>.edit is appended to docker-compose.yml, as an edit made while the
@@ -143,8 +142,6 @@ case "$1" in
   run)
     case "$*" in
       *CYFR_SCHEMA*) answer schema ;;
-      *psql*) cat > "$d/probe.stdin"; answer probe ;;
-      *pg_dump*) cat > "$d/dump.stdin"; answer dump ;;
     esac ;;
 esac
 exit 0
@@ -152,15 +149,13 @@ exit 0
 
 const (
 	testVersion = "0.9.0"
-	testRoster  = `{:ok, rows} = Arca.ControlPlane.roster(); IO.puts("CYFR_ROSTER=" <> JSON.encode!(%{self: Atom.to_string(node()), release: Prima.Version.current(), slots: Enum.map(rows, fn r -> %{node: r.node, owner: r.owner, release: r.release, lease_until: DateTime.to_iso8601(r.lease_until)} end)}))`
+	testRoster  = `{:ok, rows} = Arca.ControlPlane.roster(); IO.puts("CYFR_ROSTER=" <> JSON.encode!(%{boot: Prima.Boot.id(), release: Prima.Version.current(), slots: Enum.map(rows, fn r -> %{node: r.node, owner: r.owner, release: r.release, lease_until: DateTime.to_iso8601(r.lease_until)} end)}))`
 	testLive    = `IO.puts("CYFR_LIVE_SLOTS=" <> JSON.encode!(%{release: Prima.Version.current(), slots: Cyfr.Release.live_slots()}))`
 	testSchema  = `IO.puts("CYFR_SCHEMA=" <> Arca.SchemaFingerprint.current()); IO.puts("CYFR_RELEASE=" <> Prima.Version.current())`
 	// testSchemaContainer names the scenarios' offline read's container.
 	testSchemaContainer = "cyfr-schema-read-test"
 	keyBase             = "kb-secret-0123456789abcdef"
 	keyring             = `{"keys":[{"id":"k1","key":"keyring-secret-value"}]}`
-	pgPassword          = "pg-secret-pw-77"
-	pgURL               = "postgres://cyfr:" + pgPassword + "@127.0.0.1:5432/cyfr"
 )
 
 var (
@@ -352,15 +347,13 @@ func newUpdateScenario(t *testing.T, compose []byte, env map[string]string) *upd
 	}}})
 	s.answer("config.out", string(config))
 	s.answer("ps.out", "locus-guard\ncyfr\ncaddy\ntailscale\nlocus\nsidecar\n")
-	s.answer("rpc.out", "warming up\nCYFR_ROSTER="+`{"self":"cyfr@abc","release":"0.8.0","slots":[{"node":"cyfr@abc","owner":"o1","release":"0.8.0","lease_until":"2026-10-16T12:00:10Z"}]}`+"\n")
+	s.answer("rpc.out", "warming up\nCYFR_ROSTER="+`{"boot":"o1","release":"0.8.0","slots":[{"node":"cyfr@abc","owner":"o1","release":"0.8.0","lease_until":"2026-10-16T12:00:10Z"}]}`+"\n")
 	s.answer("eval.out", "booting\nCYFR_LIVE_SLOTS="+`{"release":"0.8.0","slots":[]}`+"\n")
 	s.answer("eval-live.out", "CYFR_LIVE_SLOTS="+`{"release":"0.8.0","slots":[{"node":"cyfr@abc","owner":"o1","release":"0.8.0","lease_until":"2026-10-16T12:00:10Z"}]}`+"\n")
 	s.answer("cyfrps.out", "c0ffee\n")
 	s.answer("services.out", strings.Join(stackServices, "\n")+"\n")
 	s.stackAnswer(nil)
 	s.answer("schema.out", "booting\nCYFR_SCHEMA="+schemaRelease+"\nCYFR_RELEASE=0.8.0\n")
-	s.answer("probe.out", "180006\n")
-	s.answer("dump.out", "PGDMP custom-format dump")
 
 	savedVersion, savedFetch, savedScaffold, savedNow := version.Version, fetchManifest, fetchScaffold, updateNow
 	savedWindow, savedPoll := liveSlotsWindow, liveSlotsPoll
@@ -835,56 +828,6 @@ func TestUpdateRunsTheCeremonyInOrder(t *testing.T) {
 	}
 }
 
-// On PostgreSQL the update reads the server's major through a postgres
-// client container and dumps the database in that major's image, the URL
-// reaching each container on its standard input, never an argv or the
-// environment of a process outside the container.
-func TestUpdateDumpsPostgresWithoutTheURLOnArgv(t *testing.T) {
-	s := newUpdateScenario(t, shippedCompose(t), map[string]string{"CYFR_DATABASE": "postgres", "CYFR_DATABASE_URL": pgURL})
-	if err := os.Remove(filepath.Join(s.project, "data", "cyfr.db-wal")); err != nil {
-		t.Fatal(err)
-	}
-	out, err := s.run(context.Background())
-	if err != nil {
-		t.Fatalf("update: %v\n%s", err, out)
-	}
-	pg18 := pgClientImages[18]
-	probe := `run --ulimit core=1:1 --rm -i --network host ` + pg18 + ` sh -c IFS= read -r CYFR_UPDATE_PG_URL && exec psql "$CYFR_UPDATE_PG_URL" -tAc "SHOW server_version_num"`
-	dump := `run --ulimit core=1:1 --rm -i --network host ` + pg18 + ` sh -c IFS= read -r CYFR_UPDATE_PG_URL && exec pg_dump --format=custom --no-owner "$CYFR_UPDATE_PG_URL"`
-	log := s.log()
-	at := func(line string) int { return slices.Index(log, line) }
-	config := at(profiles + "config --format json")
-	if config < 0 || at(probe) != config+1 || at("pull "+pg18) < config+2 || at("pull "+pg18) > at(profiles+"exec -T cyfr bin/cyfr rpc "+testRoster) {
-		t.Errorf("the probe does not run before the pulls, the dump image among them:\n%s", strings.Join(log, "\n"))
-	}
-	eval := at(profiles + "run --rm --no-deps -T cyfr bin/cyfr eval " + testLive)
-	if at(dump) < eval || at(dump) > at(profiles+"up -d") {
-		t.Errorf("the dump does not run between the offline read and the start:\n%s", strings.Join(log, "\n"))
-	}
-	for _, name := range []string{"probe.stdin", "dump.stdin"} {
-		if got := read(t, filepath.Join(s.fake, name)); got != pgURL+"\n" {
-			t.Errorf("%s holds %q, want the database URL on one line", name, got)
-		}
-	}
-	whole := strings.Join(log, "\n") + out
-	if strings.Contains(whole, pgPassword) || strings.Contains(whole, "127.0.0.1:5432") {
-		t.Errorf("the database URL reached a docker argv or the output:\n%s", whole)
-	}
-	if data, err := os.ReadFile(filepath.Join(s.snapshotDir(), "database")); err != nil || string(data) != "PGDMP custom-format dump" {
-		t.Errorf("database holds %q (error %v), want the dump", data, err)
-	}
-	var snapshot snapshotManifest
-	data, _ := os.ReadFile(filepath.Join(s.snapshotDir(), "snapshot.json"))
-	if json.Unmarshal(data, &snapshot) != nil || !slices.Equal(snapshot.Parts, []string{"database", "storage", "scaffold", "keyring", ".env", "compose"}) {
-		t.Errorf("snapshot.json is %s", data)
-	}
-	// The SQLite files under the storage root are not the database here and
-	// are copied with the rest of the root.
-	if _, err := os.Stat(filepath.Join(s.snapshotDir(), "storage", "cyfr.db")); err != nil {
-		t.Errorf("storage/ lacks the root's cyfr.db on PostgreSQL: %v", err)
-	}
-}
-
 // With an S3 store the snapshot holds no storage/ and says why.
 func TestUpdateSnapshotsWithoutTheS3Store(t *testing.T) {
 	s := newUpdateScenario(t, shippedCompose(t), map[string]string{"CYFR_STORAGE": "s3"})
@@ -908,7 +851,7 @@ func TestUpdateSnapshotsWithoutTheS3Store(t *testing.T) {
 // A live slot of a node outside this stack refuses before anything stops.
 func TestUpdateRefusesAForeignLiveSlot(t *testing.T) {
 	s := newUpdateScenario(t, shippedCompose(t), nil)
-	s.answer("rpc.out", "CYFR_ROSTER="+`{"self":"cyfr@abc","release":"0.8.0","slots":[{"node":"cyfr@abc","owner":"o1","release":"0.8.0","lease_until":"2026-10-16T12:00:10Z"},{"node":"cyfr@other-host","owner":"o2","release":"0.7.9","lease_until":"2026-10-16T12:00:12Z"}]}`+"\n")
+	s.answer("rpc.out", "CYFR_ROSTER="+`{"boot":"o1","release":"0.8.0","slots":[{"node":"cyfr@abc","owner":"o1","release":"0.8.0","lease_until":"2026-10-16T12:00:10Z"},{"node":"cyfr@other-host","owner":"o2","release":"0.7.9","lease_until":"2026-10-16T12:00:12Z"}]}`+"\n")
 	out, err := s.run(context.Background())
 	if err == nil || !strings.Contains(err.Error(), "cyfr@other-host (release 0.7.9)") || !strings.Contains(err.Error(), "stop it first") {
 		t.Fatalf("update answered %v\n%s", err, out)
@@ -925,50 +868,53 @@ func TestUpdateRefusesAForeignLiveSlot(t *testing.T) {
 	s.noBackups()
 }
 
-// A cell on several hosts: one host was updated and started first, so its
-// member runs the target release. The next host's update admits that live
-// member, before the stop and in the offline read, and goes on; a member
-// of another release is refused.
-func TestUpdateAdmitsAMemberAlreadyOnTheTargetRelease(t *testing.T) {
+// A successor that took this node's own row over, under the same node
+// name, is a server outside this stack: the online read compares the boot
+// the row names with the running cyfr's own, and refuses before anything
+// stops.
+func TestUpdateRefusesASuccessorUnderTheSameNodeName(t *testing.T) {
+	s := newUpdateScenario(t, shippedCompose(t), nil)
+	s.answer("rpc.out", "CYFR_ROSTER="+`{"boot":"o1","release":"0.8.0","slots":[{"node":"cyfr@abc","owner":"o9","release":"0.8.0","lease_until":"2026-10-16T12:00:10Z"}]}`+"\n")
+	out, err := s.run(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "cyfr@abc (release 0.8.0)") || !strings.Contains(err.Error(), "stop it first") {
+		t.Fatalf("update answered %v\n%s", err, out)
+	}
+	s.nothingStopped()
+	s.composeUnchanged()
+	s.noBackups()
+}
+
+// One server runs on a database: a live server outside this stack is
+// refused even on the release being installed, before the stop and in the
+// offline read, naming it, since it could write the database during the
+// snapshot.
+func TestUpdateRefusesALiveServerOnTheTargetRelease(t *testing.T) {
 	// Read once: each scenario moves the test into its own project.
 	compose := shippedCompose(t)
 	target := `{"node":"cyfr@first-host","owner":"o2","release":"` + testVersion + `","lease_until":"2026-10-16T12:00:12Z"}`
 	s := newUpdateScenario(t, compose, nil)
-	s.answer("rpc.out", "CYFR_ROSTER="+`{"self":"cyfr@abc","release":"0.8.0","slots":[{"node":"cyfr@abc","owner":"o1","release":"0.8.0","lease_until":"2026-10-16T12:00:10Z"},`+target+`]}`+"\n")
-	s.answer("eval.out", "CYFR_LIVE_SLOTS="+`{"release":"0.8.0","slots":[`+target+`]}`+"\n")
+	s.answer("rpc.out", "CYFR_ROSTER="+`{"boot":"o1","release":"0.8.0","slots":[{"node":"cyfr@abc","owner":"o1","release":"0.8.0","lease_until":"2026-10-16T12:00:10Z"},`+target+`]}`+"\n")
 	out, err := s.run(context.Background())
-	if err != nil {
-		t.Fatalf("update: %v\n%s", err, out)
+	if err == nil || !strings.Contains(err.Error(), "cyfr@first-host (release "+testVersion+")") || !strings.Contains(err.Error(), "stop it first") {
+		t.Fatalf("update answered %v\n%s", err, out)
 	}
-	if !s.hasCall("ENGINE start update") {
-		t.Errorf("the update did not start the switched stack:\n%s", strings.Join(s.log(), "\n"))
-	}
+	s.nothingStopped()
+	s.composeUnchanged()
+	s.noBackups()
 
-	t.Run("another release", func(t *testing.T) {
-		other := `{"node":"cyfr@first-host","owner":"o2","release":"0.7.9","lease_until":"2026-10-16T12:00:12Z"}`
-		s := newUpdateScenario(t, compose, nil)
-		s.answer("rpc.out", "CYFR_ROSTER="+`{"self":"cyfr@abc","release":"0.8.0","slots":[`+other+`]}`+"\n")
-		out, err := s.run(context.Background())
-		if err == nil || !strings.Contains(err.Error(), "cyfr@first-host (release 0.7.9)") {
-			t.Fatalf("update answered %v\n%s", err, out)
-		}
-		s.nothingStopped()
-		s.composeUnchanged()
-		s.noBackups()
-	})
-
-	// Offline, a member of the target release beside one of another is still
-	// refused, once the window closes, and the old stack starts again.
+	// Offline, the same live server is refused once the window closes, and
+	// the old stack starts again.
 	s = newUpdateScenario(t, compose, nil)
-	s.answer("eval.out", "CYFR_LIVE_SLOTS="+`{"release":"0.8.0","slots":[`+target+`,{"node":"cyfr@old-host","owner":"o3","release":"0.8.0","lease_until":"2026-10-16T12:00:12Z"}]}`+"\n")
+	s.answer("eval.out", "CYFR_LIVE_SLOTS="+`{"release":"0.8.0","slots":[`+target+`]}`+"\n")
 	out, err = s.run(context.Background())
-	if err == nil || !strings.Contains(err.Error(), "cyfr@old-host (release 0.8.0)") || strings.Contains(err.Error(), "first-host") {
+	if err == nil || !strings.Contains(err.Error(), "cyfr@first-host (release "+testVersion+")") || !strings.Contains(err.Error(), "stop that server first") {
 		t.Fatalf("update answered %v\n%s", err, out)
 	}
 	if !s.hasCall("ENGINE start update") {
 		t.Errorf("the old stack was not started again:\n%s", strings.Join(s.log(), "\n"))
 	}
 	s.composeUnchanged()
+	s.noBackups()
 }
 
 // A compose file that does not parse refuses; it never reads as one
@@ -1029,7 +975,7 @@ func TestUpdateReadsNoAnswerAsNoRoster(t *testing.T) {
 		})
 		t.Run("roster "+name, func(t *testing.T) {
 			s := newUpdateScenario(t, shippedCompose(t), nil)
-			s.answer("rpc.out", strings.ReplaceAll(strings.ReplaceAll(answer.out, "CYFR_LIVE_SLOTS=", "CYFR_ROSTER="), `"release"`, `"self":"cyfr@abc","release"`))
+			s.answer("rpc.out", strings.ReplaceAll(strings.ReplaceAll(answer.out, "CYFR_LIVE_SLOTS=", "CYFR_ROSTER="), `"release"`, `"boot":"o1","release"`))
 			s.answer("rpc.exit", answer.exit)
 			out, err := s.run(context.Background())
 			if err == nil || !strings.Contains(err.Error(), "roster") {
@@ -1060,24 +1006,6 @@ func TestUpdateRestartsTheOldStackAfterAFailedStop(t *testing.T) {
 // A failed snapshot leaves the stack stopped and reports the reason and the
 // partial snapshot: no start of the old stack, no switch.
 func TestUpdateLeavesTheStackStoppedAfterAFailedSnapshot(t *testing.T) {
-	t.Run("dump", func(t *testing.T) {
-		s := newUpdateScenario(t, shippedCompose(t), map[string]string{"CYFR_DATABASE": "postgres", "CYFR_DATABASE_URL": pgURL})
-		s.answer("dump.exit", "1")
-		out, err := s.run(context.Background())
-		if err == nil || !strings.Contains(err.Error(), "The snapshot failed: pg_dump in "+pgClientImages[18]+" failed") || !strings.Contains(err.Error(), "left stopped") || !strings.Contains(err.Error(), s.snapshotDir()) {
-			t.Fatalf("update answered %v\n%s", err, out)
-		}
-		if s.hasCall("ENGINE start") || s.hasCall(profiles+"up") {
-			t.Errorf("the update started a stack after a failed snapshot:\n%s", strings.Join(s.log(), "\n"))
-		}
-		if _, err := os.Lstat(filepath.Join(s.snapshotDir(), "snapshot.json")); !errors.Is(err, fs.ErrNotExist) {
-			t.Errorf("a failed snapshot has snapshot.json (%v)", err)
-		}
-		if strings.Contains(err.Error()+out, pgPassword) {
-			t.Errorf("the refusal holds the database password")
-		}
-		s.composeUnchanged()
-	})
 	t.Run("existing directory", func(t *testing.T) {
 		s := newUpdateScenario(t, shippedCompose(t), nil)
 		if err := os.MkdirAll(s.snapshotDir(), 0700); err != nil {
@@ -1161,14 +1089,12 @@ func TestUpdateKeepsAHomeServedLocallyRunning(t *testing.T) {
 
 // Every docker call update and restore make through the engine's runner
 // carries the deadline its step allows, since the runner holds a call
-// without one to 120 s: a pull 30 minutes, the PostgreSQL dump and load an
-// hour, a stop ten minutes, every other call two. None asks for a
-// terminal, which the runner cannot give. Both start through StartWithin,
-// waiting 900 s for cyfr's health, as an update's migrations may need.
+// without one to 120 s: a pull 30 minutes, a stop ten minutes, every
+// other call two. None asks for a terminal, which the runner cannot give.
+// Both start through StartWithin, waiting 900 s for cyfr's health, as an
+// update's migrations may need.
 func TestEveryDockerCallCarriesItsDeadline(t *testing.T) {
-	pg := map[string]string{"CYFR_DATABASE": "postgres", "CYFR_DATABASE_URL": pgURL}
-	r := newRestoreScenario(t, shippedCompose(t), pg, func(s *updateScenario) { s.answer("dump.out", "PGDMP custom-format dump") })
-	r.answer("probe.out", "170004\n")
+	r := newRestoreScenario(t, shippedCompose(t), nil, nil)
 	if out, err := r.restore(true); err != nil {
 		t.Fatalf("restore: %v\n%s", err, out)
 	}
@@ -1177,8 +1103,6 @@ func TestEveryDockerCallCarriesItsDeadline(t *testing.T) {
 		switch {
 		case c.Args[0] == "pull":
 			return pullTimeout
-		case strings.Contains(line, "pg_dump") || strings.Contains(line, "pg_restore"):
-			return dumpTimeout
 		case stackReadCall(c.Args):
 			return stackReadBackstop
 		case slices.Contains(c.Args, "stop") || c.Args[0] == "network" || line == containerList(access.ProjectName(".")):
@@ -1199,7 +1123,7 @@ func TestEveryDockerCallCarriesItsDeadline(t *testing.T) {
 			}
 		}
 	}
-	for _, want := range []time.Duration{pullTimeout, dumpTimeout, stopTimeout, composeRunTimeout} {
+	for _, want := range []time.Duration{pullTimeout, stopTimeout, composeRunTimeout} {
 		if !seen[want] {
 			t.Errorf("no call of the update and the restore ran under %v", want)
 		}
@@ -2213,26 +2137,25 @@ func TestUpdateHoldsOneLock(t *testing.T) {
 // A signal before the stop ends the update with nothing changed; from the
 // stop on, the running step finishes and the old stack starts again, a
 // snapshot the signal landed in kept complete and nothing switched. The
-// snapshot's one docker call is a PostgreSQL home's dump, so that row is
-// the one place the check after the snapshot is held (the Compose proof's
-// update cases run on SQLite and reach no further than the offline read).
+// snapshot's one docker call outside the stand-in of the stack is the
+// listing of the link's volume, so that row is the one place the check
+// after the snapshot is held (the Compose proof's update cases reach no
+// further than the offline read).
 func TestUpdateOnASignal(t *testing.T) {
-	pg := map[string]string{"CYFR_DATABASE": "postgres", "CYFR_DATABASE_URL": pgURL}
 	cases := []struct {
 		at, want string
 		restart  bool
-		env      map[string]string
 		snapshot bool
 	}{
-		{"pull", "interrupted before anything stopped", false, nil, false},
-		{"rpc", "interrupted before anything stopped", false, nil, false},
-		{"stop-cyfr", "interrupted during the stop", true, nil, false},
-		{"eval", "interrupted during the offline roster read", true, nil, false},
-		{"dump", "interrupted during the snapshot (complete at", true, pg, true},
+		{"pull", "interrupted before anything stopped", false, false},
+		{"rpc", "interrupted before anything stopped", false, false},
+		{"stop-cyfr", "interrupted during the stop", true, false},
+		{"eval", "interrupted during the offline roster read", true, false},
+		{"link-volume", "interrupted during the snapshot (complete at", true, true},
 	}
 	for _, c := range cases {
 		t.Run(c.at, func(t *testing.T) {
-			s := newUpdateScenario(t, shippedCompose(t), c.env)
+			s := newUpdateScenario(t, shippedCompose(t), nil)
 			s.answer(c.at+".signal", "")
 			ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM)
 			defer stop()
@@ -2822,96 +2745,6 @@ func composeConfigOf(t *testing.T, args ...string) composeConfig {
 	return config
 }
 
-// unpinnedPostgresImages answers the entries of images that are not the
-// pinned client of the major they are keyed by: postgres:<major>.<minor>
-// and a sha256 digest, the major the key.
-func unpinnedPostgresImages(images map[int]string) []string {
-	pinned := regexp.MustCompile(`^postgres:([0-9]+)\.[0-9]+@sha256:[0-9a-f]{64}$`)
-	var bad []string
-	for _, major := range slices.Sorted(maps.Keys(images)) {
-		m := pinned.FindStringSubmatch(images[major])
-		if m == nil || m[1] != fmt.Sprint(major) {
-			bad = append(bad, fmt.Sprintf("%d: %s", major, images[major]))
-		}
-	}
-	return bad
-}
-
-// The PostgreSQL client images the update and the restore run with the
-// database URL are each pinned by digest to the major they serve, the
-// probe's among them; no other PostgreSQL image is spelled in the CLI's
-// sources; and the pin of each major CI's PostgreSQL service runs is the
-// release CI runs.
-func TestPostgresClientImagesArePinned(t *testing.T) {
-	if bad := unpinnedPostgresImages(pgClientImages); len(bad) != 0 {
-		t.Errorf("unpinned PostgreSQL client images: %v", bad)
-	}
-	for name, planted := range map[string]map[int]string{
-		"a floating tag":         {18: "postgres:18"},
-		"a tag without a digest": {18: "postgres:18.6"},
-		"another major's image":  {17: pgClientImages[18]},
-	} {
-		if bad := unpinnedPostgresImages(planted); len(bad) != 1 {
-			t.Errorf("%s was not refused: %v", name, bad)
-		}
-	}
-	if _, ok := pgClientImages[pgProbeMajor]; !ok {
-		t.Errorf("the probe's major %d has no pinned image", pgProbeMajor)
-	}
-
-	sources, err := filepath.Glob("*.go")
-	if err != nil {
-		t.Fatal(err)
-	}
-	spelled := 0
-	for _, name := range sources {
-		if strings.HasSuffix(name, "_test.go") {
-			continue
-		}
-		data, err := os.ReadFile(name)
-		if err != nil {
-			t.Fatal(err)
-		}
-		spelled += strings.Count(string(data), `"postgres:`)
-	}
-	if spelled != len(pgClientImages) {
-		t.Errorf("the CLI's sources spell %d PostgreSQL images, want only the %d pins", spelled, len(pgClientImages))
-	}
-
-	workflow, err := os.ReadFile(filepath.Join("..", "..", "..", ".github", "workflows", "test.yml"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	services := regexp.MustCompile(`(?m)^\s*image:\s*postgres:(([0-9]+)\.[0-9]+)\s*$`).FindAllStringSubmatch(string(workflow), -1)
-	if len(services) == 0 {
-		t.Fatal("test.yml runs no PostgreSQL service image this test can read")
-	}
-	for _, service := range services {
-		var major int
-		fmt.Sscan(service[2], &major)
-		if pin := pgClientImages[major]; !strings.HasPrefix(pin, "postgres:"+service[1]+"@") {
-			t.Errorf("CI's PostgreSQL service runs postgres:%s, and the CLI pins %q for %d", service[1], pin, major)
-		}
-	}
-}
-
-// A PostgreSQL server of a major no pinned client serves refuses the
-// update before anything is pulled or stopped, naming the major.
-func TestUpdateRefusesAPostgresMajorWithoutAPinnedClient(t *testing.T) {
-	s := newUpdateScenario(t, shippedCompose(t), map[string]string{"CYFR_DATABASE": "postgres", "CYFR_DATABASE_URL": pgURL})
-	s.answer("probe.out", "190001\n")
-	out, err := s.run(context.Background())
-	if err == nil || !strings.Contains(err.Error(), "the PostgreSQL server is version 19") || !strings.Contains(err.Error(), "nothing was changed") {
-		t.Fatalf("update answered %v\n%s", err, out)
-	}
-	if s.hasCall("pull ") || slices.ContainsFunc(s.log(), func(line string) bool { return strings.Contains(line, "postgres:19") }) {
-		t.Errorf("the update pulled or ran an image for the unpinned major:\n%s", strings.Join(s.log(), "\n"))
-	}
-	s.nothingStopped()
-	s.composeUnchanged()
-	s.noBackups()
-}
-
 // 'cyfr up' refuses while an update holds the lock, in the window where the
 // update has stopped the stack and copies its data, and runs no docker.
 func TestUpRefusesWhileAnUpdateHoldsTheLock(t *testing.T) {
@@ -3263,7 +3096,7 @@ func TestUpdateGoesOnToTheHome(t *testing.T) {
 func TestUpdateRefusesAHomeOnANewerReleaseWhateverItsTags(t *testing.T) {
 	askWith(t, true, strings.NewReader("yes\n"))
 	shipped := string(shippedCompose(t))
-	roster := "CYFR_ROSTER=" + `{"self":"cyfr@abc","release":"1.0.0","slots":[{"node":"cyfr@abc","owner":"o1","release":"1.0.0","lease_until":"2026-10-16T12:00:10Z"}]}` + "\n"
+	roster := "CYFR_ROSTER=" + `{"boot":"o1","release":"1.0.0","slots":[{"node":"cyfr@abc","owner":"o1","release":"1.0.0","lease_until":"2026-10-16T12:00:10Z"}]}` + "\n"
 	plain := strings.ReplaceAll(shipped, "image: ghcr.io/cyfrworks/cyfr:latest", "image: ghcr.io/cyfrworks/cyfr:1.0.0@"+digestOld)
 	mixed := strings.Replace(plain, "\nservices:\n", "\nservices:\n  extra:\n    image: ghcr.io/cyfrworks/cyfr:0.8.0\n", 1)
 	if plain == shipped || mixed == plain {

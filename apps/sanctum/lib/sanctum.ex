@@ -103,7 +103,7 @@ defmodule Sanctum do
     # `deps`, so the boundary check of a dev or release compile refuses any
     # reference to Ecto, a driver or an adapter, and every row Sanctum reads
     # or writes goes through Arca.
-    check: [aliases: true, apps: [:ecto, :ecto_sql, :postgrex, :exqlite, :ecto_sqlite3]]
+    check: [aliases: true, apps: [:ecto, :ecto_sql, :exqlite, :ecto_sqlite3]]
 
   alias Sanctum.Context
 

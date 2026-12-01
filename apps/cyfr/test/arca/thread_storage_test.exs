@@ -606,23 +606,18 @@ end
 defmodule Arca.ThreadStorageRaceTest do
   @moduledoc """
   Callers racing for an athanor's daily threads, on connections of their
-  own: inside the sandbox one shared connection would serialize them. On
-  PostgreSQL every caller is held behind a transaction that holds a lock
-  it must pass until each is seen waiting, so all of them race when it is
-  let go; SQLite's one write lock admits one transaction at a time, so
-  there they run as concurrent processes. Each case works in an athanor
-  of its own, whose rows it deletes when it ends.
+  own: inside the sandbox one shared connection would serialize them.
+  SQLite's one write lock admits one transaction at a time, so they race
+  as concurrent processes. Each case works in an athanor of its own, whose
+  rows it deletes when it ends.
   """
 
   use ExUnit.Case, async: false
 
   import Ecto.Query, only: [from: 2]
-  import Arca.Test.Adapter, only: [postgres?: 0]
 
-  alias Arca.QueryHelpers
   alias Arca.Schemas.{Athanor, Thread}
   alias Arca.Test.Actor
-  alias Arca.Test.LockWait
   alias Arca.ThreadStorage, as: Threads
   alias Ecto.Adapters.SQL.Sandbox
 
@@ -631,20 +626,17 @@ defmodule Arca.ThreadStorageRaceTest do
   setup do
     n = System.unique_integer([:positive])
     athanor = "ath_threads_race_#{n}"
-    # An athanor no row stands for: nothing to lock, so the index alone
-    # holds its days.
-    rowless = "ath_threads_race_rowless_#{n}"
 
     unboxed(fn -> Actor.ensure_athanor_row(athanor) end)
 
     on_exit(fn ->
       unboxed(fn ->
-        Arca.Repo.delete_all(from(t in Thread, where: t.athanor_id in ^[athanor, rowless]))
+        Arca.Repo.delete_all(from(t in Thread, where: t.athanor_id == ^athanor))
         Arca.Repo.delete_all(from(a in Athanor, where: a.id == ^athanor))
       end)
     end)
 
-    {:ok, actor: Actor.local(athanor_id: athanor), rowless: Actor.local(athanor_id: rowless)}
+    {:ok, actor: Actor.local(athanor_id: athanor)}
   end
 
   test "concurrent callers of one day make one daily thread, and every one is answered it", %{
@@ -652,73 +644,18 @@ defmodule Arca.ThreadStorageRaceTest do
   } do
     day = Arca.Test.Days.next()
 
-    answers =
-      race(fn _i -> Threads.daily(actor, day) end, fn ->
-        lock_athanor_row(actor)
-        lock_thread_inserts()
-      end)
+    answers = race(fn _i -> Threads.daily(actor, day) end)
 
     assert [{:ok, %{id: id, day: ^day}} | _] = answers
     assert Enum.all?(answers, &match?({:ok, %{id: ^id}}, &1)), inspect(answers)
     assert rows(actor) == 1
   end
 
-  test "in an athanor with no row to lock, the callers that lose a day's index read the winner's",
-       %{rowless: actor} do
-    day = Arca.Test.Days.next()
-
-    # Each caller has looked for the day and found none before the holder
-    # lets its insert go, so on PostgreSQL every one but the first meets
-    # the index.
-    answers = race(fn _i -> Threads.daily(actor, day) end, &lock_thread_inserts/0, ["INSERT"])
-
-    assert [{:ok, %{id: id, day: ^day}} | _] = answers
-    assert Enum.all?(answers, &match?({:ok, %{id: ^id}}, &1)), inspect(answers)
-    assert rows(actor) == 1
+  # `@callers` calls of `call`, each on a connection of its own.
+  defp race(call) do
+    for(i <- 1..@callers, do: Task.async(fn -> unboxed(fn -> call.(i) end) end))
+    |> Enum.map(&Task.await(&1, 30_000))
   end
-
-  # `@callers` calls of `call`, each on a connection of its own. On
-  # PostgreSQL they wait behind `hold`, taken first in a transaction of its
-  # own, until every caller is seen waiting on a lock in a statement
-  # holding `fragments`, and are let go together.
-  defp race(call, hold, fragments \\ []) do
-    test = self()
-
-    start = fn i ->
-      Task.async(fn ->
-        unboxed(fn ->
-          if postgres?(), do: send(test, {:backend, backend_pid()})
-          call.(i)
-        end)
-      end)
-    end
-
-    if postgres?() do
-      holder = holding(hold)
-      callers = for i <- 1..@callers, do: start.(i)
-
-      for _ <- callers do
-        assert_receive {:backend, backend}, 15_000
-        LockWait.await_lock_wait!(backend, fragments, timeout_ms: 10_000)
-      end
-
-      release(holder)
-      Enum.map(callers, &Task.await(&1, 30_000))
-    else
-      for(i <- 1..@callers, do: start.(i)) |> Enum.map(&Task.await(&1, 30_000))
-    end
-  end
-
-  defp lock_athanor_row(actor) do
-    from(a in Athanor, where: a.id == ^actor.athanor_id)
-    |> QueryHelpers.for_update()
-    |> Arca.Repo.one()
-  end
-
-  # Reads pass the table's SHARE lock and inserts wait on it, so a caller
-  # that looked without waiting for the athanor's row still waits before
-  # its row lands.
-  defp lock_thread_inserts, do: Arca.Repo.query!("LOCK TABLE threads IN SHARE MODE")
 
   defp rows(actor) do
     unboxed(fn ->
@@ -727,37 +664,4 @@ defmodule Arca.ThreadStorageRaceTest do
   end
 
   defp unboxed(fun), do: Sandbox.unboxed_run(Arca.Repo, fun)
-
-  # Run `lock` in a transaction of its own and hold it open until
-  # `release/1`.
-  defp holding(lock) do
-    test = self()
-
-    task = Task.async(fn -> unboxed(fn -> hold(test, lock) end) end)
-
-    assert_receive {:holding, _pid}, 15_000
-    task
-  end
-
-  defp hold(test, lock) do
-    Arca.Repo.transaction(fn ->
-      result = lock.()
-      send(test, {:holding, self()})
-
-      receive do
-        :commit -> result
-      end
-    end)
-  end
-
-  defp release(task) do
-    send(task.pid, :commit)
-    Task.await(task, 30_000)
-  end
-
-  # The backend of the current connection, so another can watch it wait.
-  defp backend_pid do
-    %{rows: [[pid]]} = Arca.Repo.query!("SELECT pg_backend_pid()")
-    pid
-  end
 end

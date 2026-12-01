@@ -4,9 +4,7 @@
 defmodule Arca.RequestRateWindows do
   @moduledoc """
   Pre-authentication request limits (`Arca.Schemas.RequestRateWindow`):
-  one fixed window per bucket and key, counted on the database's clock and
-  shared by every member of the cell, so N members admit a bound once, not
-  N times.
+  one fixed window per bucket and key, counted on the database's clock.
 
   These limits guard requests no session stands behind (a directory's
   public writes, a pairing completion), so no athanor exists to own them:

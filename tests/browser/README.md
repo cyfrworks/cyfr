@@ -1,8 +1,7 @@
 # The browser harness
 
 The harness starts `cyfr` releases as `tests/release-boot/` starts one
-(`tests/release-boot/release.sh`), on SQLite unless a proof names
-PostgreSQL, and drives them from every browser the official Playwright
+(`tests/release-boot/release.sh`) and drives them from every browser the official Playwright
 image ships. Its shell side is `harness.sh`, sourced after `release.sh`;
 its browser side is `lib.mjs`, which each experiment imports as
 `../browser/lib.mjs`. Every cell is a home, reached over HTTPS, and it

@@ -232,7 +232,7 @@ defmodule Sanctum.Providers.PolicyLogTest do
 
   describe "a storage outage is a refusal, never a crash" do
     # Dropping the table inside the sandbox transaction is the outage: it
-    # rolls back with the test, on both adapters.
+    # rolls back with the test.
     test "policy_log.get and policy_log.list", %{ctx: ctx} do
       Arca.Repo.query!("DROP TABLE policy_logs")
 

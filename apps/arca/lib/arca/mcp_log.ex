@@ -164,8 +164,7 @@ defmodule Arca.McpLog do
       avg_duration =
         case row.avg_duration do
           nil -> 0
-          # Postgres returns a Decimal for AVG(); SQLite returns a float.
-          %Decimal{} = avg -> avg |> Decimal.to_float() |> round()
+          # SQLite returns a float for AVG().
           avg -> round(avg)
         end
 
@@ -177,7 +176,6 @@ defmodule Arca.McpLog do
   def stats(%Prima.Actor{}, opts) when is_list(opts), do: {:error, :no_athanor}
 
   defp normalize_count(nil), do: 0
-  defp normalize_count(%Decimal{} = d), do: Decimal.to_integer(d)
   defp normalize_count(n) when is_integer(n), do: n
   defp normalize_count(n) when is_float(n), do: round(n)
 end

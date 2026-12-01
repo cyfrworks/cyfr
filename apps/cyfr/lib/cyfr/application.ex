@@ -594,13 +594,9 @@ defmodule Cyfr.Application do
       # same label. The schema check ran in `start/2`, before the
       # settings' first read; this one needs the keyring resolved there.
       database_checks(),
-      # The cell forms before its members claim their slots: a member that
-      # believes it is alone because nothing connected it is precisely the
-      # failure `Cyfr.Cell`'s refusals exist to stop.
-      cluster_supervisor(),
-      # This member's slot in the cell — claimed before anything that
-      # assumes it is the only one holding this database, and the slot a
-      # declared restore's transition runs under.
+      # This server's slot — claimed before anything that assumes it is
+      # the only one holding this database, and the slot a declared
+      # restore's transition runs under.
       cell_claim(),
       # The audit roster is the catalog's, read here and handed down: an
       # event is audited exactly when `Cyfr.Telemetry.Catalog` names
@@ -768,7 +764,7 @@ defmodule Cyfr.Application do
       # listener's drain is the time an open host call has to finish once
       # it stops accepting. The programs controller's local box is the
       # backends service `.env` names (`CYFR_LOCUS_BACKENDS_URL`,
-      # `CYFR_LOCUS_BACKENDS_KEY`); a cluster runs none.
+      # `CYFR_LOCUS_BACKENDS_KEY`).
       {Opus.Supervisor,
        slot_caps: execution_slot_caps(),
        bind: Cyfr.RuntimeConfig.host_api_bind(),
@@ -776,8 +772,7 @@ defmodule Cyfr.Application do
        drain_ms: 5_000,
        programs: [
          url: Application.get_env(:cyfr, :locus_backends_url),
-         root: Application.get_env(:cyfr, :locus_backends_key),
-         cluster: Application.get_env(:cyfr, :cluster, false) == true
+         root: Application.get_env(:cyfr, :locus_backends_key)
        ]},
       # Off in the test env: suites drive runners directly, and start the
       # status watch they read.
@@ -1033,16 +1028,6 @@ defmodule Cyfr.Application do
     if Arca.ControlPlane.claimed?(),
       do: [Supervisor.child_spec(Cyfr.Cell, shutdown: 5_000)],
       else: []
-  end
-
-  # Discovery, when a topology is configured. `config/runtime.exs` writes
-  # one only under `CYFR_CLUSTER=on`, and `Cyfr.Cell` refuses that flag
-  # without one, so this is empty on every single-member deployment.
-  defp cluster_supervisor do
-    case Application.get_env(:libcluster, :topologies, []) do
-      [] -> []
-      topologies -> [{Cluster.Supervisor, [topologies, [name: Cyfr.ClusterSupervisor]]}]
-    end
   end
 
   defp attach_webhook_verify_failed_logger do

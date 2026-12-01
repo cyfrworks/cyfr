@@ -586,9 +586,6 @@ defmodule Emissary.Web.TinctureControllerTest do
       end
     end
 
-    # One outage and one request per test: on PostgreSQL the failed read
-    # aborts the test's transaction, so a second request would meet that,
-    # not the outage.
     for path <- ["/t/@test/local/pub-dash", "/t/@test/local/pub-dash/style.css"] do
       test "a registry that cannot answer for a public tincture is a 503, never a 404 or a " <>
              "crash: #{path}",

@@ -878,7 +878,6 @@ defmodule Cyfr.PlatformSettingsRosterTest do
     %{
       "CYFR_SECRET_KEY_BASE" => Base.encode64(:crypto.strong_rand_bytes(48)),
       "RELEASE_NAME" => "cyfr",
-      "CYFR_DATABASE" => nil,
       "CYFR_BROWSER" => "none"
     }
   end
@@ -1007,6 +1006,38 @@ defmodule Cyfr.PlatformSettingsRosterTest do
       with_env(%{"CYFR_TOKEN" => "a-session", "CYFR_TEST_ANYTHING" => "1"}, fn ->
         assert is_list(read_prod_config!())
       end)
+    end
+
+    test "the cluster's settings, which no server reads, each stop the boot naming it" do
+      for name <-
+            ~w(CYFR_CLUSTER CYFR_CLUSTER_NODES CYFR_CLUSTER_DNS_QUERY CYFR_CLUSTER_NODE_BASENAME
+               CYFR_CELL_COOKIE) do
+        with_env(%{name => "on"}, fn ->
+          assert refusal!() =~ "[Cyfr] FATAL: #{name} is not a variable this server reads"
+        end)
+
+        with_env_file([name <> "=on"], fn ->
+          assert refusal!() =~ "[Cyfr] FATAL: #{name} is not a variable this server reads"
+        end)
+      end
+
+      # The cluster suite's database was the test harness's, and is no name
+      # any program reads now.
+      with_env(%{"CYFR_CLUSTER_DATABASE_URL" => "postgres://cell"}, fn ->
+        assert refusal!() =~ "CYFR_CLUSTER_DATABASE_URL is not a variable this server reads"
+      end)
+    end
+
+    test "PostgreSQL's settings and the boot's migration switch, which no server reads, each stop the boot naming it" do
+      for name <- ~w(CYFR_DATABASE CYFR_DATABASE_URL CYFR_DB_SSL CYFR_AUTO_MIGRATE) do
+        with_env(%{name => "x"}, fn ->
+          assert refusal!() =~ "[Cyfr] FATAL: #{name} is not a variable this server reads"
+        end)
+
+        with_env_file([name <> "=x"], fn ->
+          assert refusal!() =~ "[Cyfr] FATAL: #{name} is not a variable this server reads"
+        end)
+      end
     end
 
     test "a boot whose environment carries the restore's bar empty, as the restore's offline evals run, is not refused" do
@@ -1180,7 +1211,7 @@ defmodule Cyfr.PlatformSettingsRosterTest do
       # the release for what they are, so they are cleared here.
       cleared =
         Map.new(
-          ~w(CYFR_DATABASE_URL CYFR_CRYPTO_KEYRING CYFR_LOCUS_RUNTIME_ROOT CYFR_LOCUS_BUILDS_KEY
+          ~w(CYFR_CRYPTO_KEYRING CYFR_LOCUS_RUNTIME_ROOT CYFR_LOCUS_BUILDS_KEY
              CYFR_LOCUS_BACKENDS_KEY),
           &{&1, nil}
         )

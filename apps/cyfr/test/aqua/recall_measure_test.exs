@@ -196,7 +196,7 @@ defmodule Aqua.RecallCostTest do
   @moduledoc """
   What one search costs on a seeded athanor of a year of daily threads:
   twenty posts a day for 365 days, the recall fixture's posts among them
-  on their days. Reported, never gated, on each adapter: the time of one
+  on their days. Reported, never gated: the time of one
   search, the rows it read and the memory of the process that read them,
   for a word on every day (the first page answers) and for a word on no
   day (every row is read). Run alone: `--only benchmark`.

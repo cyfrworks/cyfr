@@ -40,9 +40,9 @@ defmodule Arca.StorageProjectionChanges do
   `snapshot/3` is a token naming the root's epoch and every pending unit
   (and any unit asked for) at one consistent read. The domain derives its
   rows from the tree after it, and replaces them through its own storage
-  facade, which runs `replace/4`: one locking transaction that holds the
-  root row and then every named unit's row in unit-key order, compares
-  each with the token, writes the rows and sets the acknowledgments — or
+  facade, which runs `replace/4`: one locking transaction that reads the
+  root row and then every named unit's row, compares each with the
+  token, writes the rows and sets the acknowledgments — or
   rolls all of it back as `{:error, :generation_conflict}`. A unit created
   after the snapshot raised the epoch, so it invalidates the whole
   replacement even when the token never named it.
@@ -65,7 +65,7 @@ defmodule Arca.StorageProjectionChanges do
   """
 
   import Ecto.Query, only: [from: 2]
-  import Arca.QueryHelpers, only: [where_athanor: 2, for_update: 1]
+  import Arca.QueryHelpers, only: [where_athanor: 2]
 
   require Logger
 
@@ -235,15 +235,13 @@ defmodule Arca.StorageProjectionChanges do
 
   defp token_for(_athanor, _root, _token), do: {:error, :invalid_token}
 
-  # The root row first, then each named unit's row in unit-key order: the
-  # lock order every writer of these rows keeps.
+  # The root row first, then each named unit's row in unit-key order.
   defp hold!(athanor, %{root: root, epoch: epoch, units: units}) do
     held =
       from(r in where_athanor(StorageProjectionRoot, athanor),
         where: r.root == ^root,
         select: r.epoch
       )
-      |> for_update()
       |> Arca.Repo.one()
 
     if (held || 0) != epoch, do: Arca.Repo.rollback(:generation_conflict)
@@ -256,7 +254,6 @@ defmodule Arca.StorageProjectionChanges do
         order_by: [asc: c.unit_key],
         select: {c.unit_key, c.generation}
       )
-      |> for_update()
       |> Arca.Repo.all()
       |> Map.new()
 
@@ -622,7 +619,6 @@ defmodule Arca.StorageProjectionChanges do
       where: r.root == ^root,
       select: r.epoch
     )
-    |> for_update()
     |> Arca.Repo.one()
     |> Kernel.||(0)
   end
@@ -631,7 +627,6 @@ defmodule Arca.StorageProjectionChanges do
     from(c in where_athanor(StorageProjectionChange, athanor),
       where: c.root == ^root and c.unit_key == ^unit_key
     )
-    |> for_update()
     |> Arca.Repo.one()
   end
 

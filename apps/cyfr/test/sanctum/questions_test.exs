@@ -2179,7 +2179,7 @@ defmodule Sanctum.QuestionsTest do
   # UPDATE of `pending_confirmations`), it rolls the write's transaction
   # back to its savepoint, so the write's commit then commits nothing. The
   # test runs in the sandbox's transaction, so the write's transaction is
-  # that savepoint, named by the adapter; the consumption's own transaction
+  # that savepoint, named by the driver; the consumption's own transaction
   # runs inside it and opens none. A proof used outside the write's
   # transaction never arms it, and the write commits.
   describe "the proof's use and the write commit together" do
@@ -2187,14 +2187,7 @@ defmodule Sanctum.QuestionsTest do
       test = self()
       handler = {__MODULE__, :rollback, make_ref()}
 
-      savepoint =
-        Map.fetch!(
-          %{
-            Ecto.Adapters.Postgres => "postgrex_savepoint",
-            Ecto.Adapters.SQLite3 => "exqlite_savepoint"
-          },
-          Arca.Repo.__adapter__()
-        )
+      savepoint = "exqlite_savepoint"
 
       :ok =
         :telemetry.attach(

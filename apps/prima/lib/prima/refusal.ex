@@ -716,7 +716,7 @@ defmodule Prima.Refusal do
     do: {:not_owner, "This server does not currently own its control plane — retry shortly"}
 
   defp row(:slot_not_held),
-    do: {:not_owner, "This server does not hold its slot in the cluster — retry shortly"}
+    do: {:not_owner, "This server does not hold its slot on its database — retry shortly"}
 
   # The entry index has not caught up with the tree it projects: an
   # answer from it would be stale, so none is given.

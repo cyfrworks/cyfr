@@ -41,7 +41,6 @@ set -euo pipefail
   exit 1
 }
 
-ADAPTER=sqlite
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/${PROOF_RUN_PREFIX:-}cyfr-grant-proof-XXXXXX")"
 HERE="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=../release-boot/release.sh

@@ -467,7 +467,7 @@ defmodule Opus.Admission do
   # The standing the run is admitted under, before anything is resolved: a
   # root's athanor as it stands now, a child's parent's stored stamp
   # (`Opus.Record.inherited_grant/2`). The admission transaction checks
-  # it again under the athanor's lock.
+  # it again under the database's write lock.
   defp grant(ctx, opts) do
     case opts[:parent_execution_id] do
       nil -> Sanctum.ExecutionStanding.capture(ctx)

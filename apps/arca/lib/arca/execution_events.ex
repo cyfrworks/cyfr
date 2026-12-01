@@ -7,9 +7,9 @@ defmodule Arca.ExecutionEvents do
   outcomes, numbered from the execution's own counter.
 
   A durable event's `seq` comes from `executions.event_seq`, incremented
-  inside the writer's transaction; the row update serializes allocation
-  per execution on both adapters, so publication after commit is in seq
-  order. Ephemeral deltas never take a durable number: they ride a
+  inside the writer's transaction, which holds the database's write lock,
+  so allocation per execution is serialized and publication after commit
+  is in seq order. Ephemeral deltas never take a durable number: they ride a
   sub-sequence under the last durable seq and are never replayed.
   Token deltas are not written here.
 

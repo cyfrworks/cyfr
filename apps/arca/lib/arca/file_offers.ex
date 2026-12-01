@@ -34,7 +34,7 @@ defmodule Arca.FileOffers do
        `payloads/receipts/<offer id>/<attempt>/`, under a token of this
        acceptance's own, inside the internal-write scope, as a charged
        tenant write;
-    2. one transaction, refused `:not_owner` when this member no longer
+    2. one transaction, refused `:not_owner` when this server no longer
        owns its slot (`Arca.ControlPlane`), inserts a `file_receipts` row
        per file in the recipient's athanor (`received`, recording its
        custody copy's path in `custody_path`) and turns the offer
@@ -52,24 +52,23 @@ defmodule Arca.FileOffers do
   ## One order for an offer's rows
 
   Every write that ends an offer locks the rows it ends first, in one
-  order, by `offer_id` and then `filename` (`FOR UPDATE` on PostgreSQL),
-  and only then writes them: the acceptance's turn to `accepted`,
-  `withdraw/2`, `decline/2`, `expire/2` and a deny's `end_for_person!/2`,
-  each writing only the rows its
-  lock took, by id. A row that comes to match after the lock (an offer
-  expiring, or one landing already past its expiry) is left to the next
-  writer, never written unlocked. A conditional update alone locks rows in the
-  order its plan scans them, which differs between the sender's index and
-  the offer's, so two of them ending one offer could each wait on the
-  other. It is the one order of the file-offer rows, as
-  `Arca.ConsentStorage` states the one order of the entry rows a consent
-  revision holds. An offer's rows are inserted together, under the shared
-  locks of its two people and its athanor (`offer/3`), so a deny in
-  flight is waited for, and one that runs after sees them.
+  order, by `offer_id` and then `filename`, and only then writes them:
+  the acceptance's turn to `accepted`, `withdraw/2`, `decline/2`,
+  `expire/2` and a deny's `end_for_person!/2`, each writing only the rows
+  its lock took, by id. A row that comes to match after the lock (an
+  offer expiring, or one landing already past its expiry) is left to the
+  next writer, never written unlocked. Each runs in a locking
+  transaction, which holds the database's write lock from its start, so
+  two writers ending one offer run one after another. It is the one
+  order of the file-offer rows, as `Arca.ConsentStorage` states the one
+  order of the entry rows a consent revision holds. An offer's rows are
+  inserted together, under the locks of its two people and its athanor
+  (`offer/3`), so a deny in flight is waited for, and one that runs
+  after sees them.
 
   ## Ownership of a publication
 
-  `complete/2` claims the receipt first (`completing_by`, the member's
+  `complete/2` claims the receipt first (`completing_by`, the server's
   generation and a random token, until `completing_until`, a short lease
   on database time) by a conditional write, or answers `{:error, :busy}`.
   Every row write after it is conditional on that claim and on the status
@@ -337,7 +336,7 @@ defmodule Arca.FileOffers do
   athanor, by the module doc's four steps, then complete each receipt.
 
   Refusals, with nothing copied or placed: `{:error, :not_owner}` when
-  this member no longer owns its slot; `{:error, {:outside_data, folder}}`;
+  this server no longer owns its slot; `{:error, {:outside_data, folder}}`;
   `{:error, :not_found}` for an offer not addressed to the actor's person;
   `{:error, {:not_offered, status}}` for one no longer `offered`
   (`expired` past its expiry); the recipient's cap's refusal of twice the
@@ -916,13 +915,11 @@ defmodule Arca.FileOffers do
         order_by: [asc: u.id],
         select: {u.id, u.status}
       )
-      |> Arca.QueryHelpers.for_share()
       |> Arca.Repo.all()
       |> Map.new()
 
     athanor =
       from(a in Athanor, where: a.id == ^athanor_id, select: a.status)
-      |> Arca.QueryHelpers.for_share()
       |> Arca.Repo.one()
 
     # A person with no row has nothing to hold and no standing to lose;
@@ -1063,7 +1060,7 @@ defmodule Arca.FileOffers do
   end
 
   # Step 2: the receipts and the offer's turn to `accepted`, in one
-  # transaction that first proves this member still owns its slot.
+  # transaction that first proves this server still owns its slot.
   defp commit_acceptance(%Prima.Actor{athanor_id: athanor_id}, slot, rows, folder, attempt) do
     [first | _] = rows
     sender_athanor = first.athanor_id
@@ -1160,17 +1157,12 @@ defmodule Arca.FileOffers do
   end
 
   # The one order every write that ends an offer locks its rows in: by
-  # `offer_id`, then `filename`, before it writes. A conditional UPDATE
-  # alone locks rows in whatever order its plan scans them (the sender's
-  # listing on one index, filename order on another), so two writers
-  # ending one offer could each hold a row the other waits on, and
-  # PostgreSQL would abort one of them. Locked first in one order, the
-  # rows are held by one writer at a time. SQLite's single writer
-  # serializes them already.
+  # `offer_id`, then `filename`, before it writes. The caller's locking
+  # transaction holds the database's write lock, so the rows are held by
+  # one writer at a time.
   # arca:db-raise-ok a step inside the caller's transaction; a raise rolls it back.
   defp lock_offers!(query) do
     from(o in query, order_by: [asc: o.offer_id, asc: o.filename], select: o.id)
-    |> Arca.QueryHelpers.for_update()
     |> Arca.Repo.all()
   end
 

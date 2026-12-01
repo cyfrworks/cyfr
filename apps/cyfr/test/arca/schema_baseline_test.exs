@@ -3,9 +3,9 @@
 
 defmodule Arca.SchemaBaselineTest do
   @moduledoc """
-  The schema on the active adapter is the one the baseline migration
-  declares: the same tables, each with the same columns, every `null: false`
-  column `NOT NULL`. The expectations are read from the migration's source,
+  The database's schema is the one the baseline migration declares: the
+  same tables, each with the same columns, every `null: false` column
+  `NOT NULL`. The expectations are read from the migration's source,
   so a table or column added there is checked without a second list here.
 
   The athanor is the only tenant column: the tables that carry `athanor_id`
@@ -22,8 +22,6 @@ defmodule Arca.SchemaBaselineTest do
   """
 
   use ExUnit.Case, async: false
-
-  import Arca.Test.Adapter, only: [sqlite?: 0]
 
   require Arca.Repo.Errors
 
@@ -612,60 +610,31 @@ defmodule Arca.SchemaBaselineTest do
   defp column(_statement, acc), do: acc
 
   # --------------------------------------------------------------------------
-  # Adapter-aware introspection
+  # Introspection
 
   defp index_names(table) do
-    rows =
-      if sqlite?() do
-        Arca.Repo.query!(
-          "SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = ?1",
-          [table]
-        ).rows
-      else
-        Arca.Repo.query!(
-          "SELECT indexname FROM pg_indexes WHERE schemaname = 'public' AND tablename = $1",
-          [table]
-        ).rows
-      end
-
-    List.flatten(rows)
+    Arca.Repo.query!(
+      "SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = ?1",
+      [table]
+    ).rows
+    |> List.flatten()
   end
 
   defp table_names do
     rows =
-      if sqlite?() do
-        Arca.Repo.query!(
-          "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'"
-        ).rows
-      else
-        Arca.Repo.query!(
-          "SELECT table_name FROM information_schema.tables WHERE table_schema = 'public'"
-        ).rows
-      end
+      Arca.Repo.query!(
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'"
+      ).rows
 
     List.flatten(rows) -- ["schema_migrations"]
   end
 
   defp columns(table) do
-    if sqlite?() do
-      # cid, name, type, notnull, dflt_value, pk
-      Arca.Repo.query!("PRAGMA table_info(#{table})").rows
-      |> Enum.map(fn [_cid, name, _type, notnull, default, _pk] ->
-        %{name: name, not_null?: notnull == 1, default: default}
-      end)
-    else
-      Arca.Repo.query!(
-        """
-        SELECT column_name, is_nullable, column_default
-        FROM information_schema.columns
-        WHERE table_schema = 'public' AND table_name = $1
-        """,
-        [table]
-      ).rows
-      |> Enum.map(fn [name, nullable, default] ->
-        %{name: name, not_null?: nullable == "NO", default: default}
-      end)
-    end
+    # cid, name, type, notnull, dflt_value, pk
+    Arca.Repo.query!("PRAGMA table_info(#{table})").rows
+    |> Enum.map(fn [_cid, name, _type, notnull, default, _pk] ->
+      %{name: name, not_null?: notnull == 1, default: default}
+    end)
   end
 
   defp insert_server(transport, mark, url) do
@@ -863,25 +832,10 @@ defmodule Arca.SchemaBaselineTest do
     query("UPDATE threads SET turn_seq = ? WHERE id = ?", [seq, thread_id])
   end
 
-  # One statement in the dialect this build speaks: `?` placeholders on
-  # SQLite, `$n` on Postgres.
-  defp query(sql, params) do
-    sql =
-      if sqlite?() do
-        sql
-      else
-        params
-        |> Enum.with_index(1)
-        |> Enum.reduce(sql, fn {_param, n}, acc ->
-          String.replace(acc, "?", "$#{n}", global: false)
-        end)
-      end
-
-    Arca.Repo.query!(sql, params)
-  end
+  defp query(sql, params), do: Arca.Repo.query!(sql, params)
 
   # One row inside its own savepoint, so a refused insert leaves the
-  # sandbox's transaction usable on Postgres.
+  # sandbox's transaction usable.
   defp insert_row(table, row) do
     Arca.Repo.transaction(fn -> Arca.Repo.insert_all(table, [row]) end)
     :ok

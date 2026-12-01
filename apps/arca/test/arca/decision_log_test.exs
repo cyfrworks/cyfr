@@ -458,8 +458,7 @@ end
 defmodule Arca.DecisionLogBudgetTest do
   @moduledoc """
   The budget (`DecisionLog.budget_ms/0`) against a writer the database will not let in: a
-  separate connection holds the write lock (`BEGIN IMMEDIATE` on SQLite,
-  `LOCK TABLE decision_logs IN ACCESS EXCLUSIVE MODE` on PostgreSQL). The
+  separate connection holds the write lock (`BEGIN IMMEDIATE`). The
   caller is answered `:timeout` inside the budget and a scheduler
   allowance, nothing is retried, and when the lock goes the call id holds
   at most the one row — a repeat of the same decision is idempotent.
@@ -467,9 +466,8 @@ defmodule Arca.DecisionLogBudgetTest do
   The writers under the same lock: no more than the node's cap run at
   once and a write past it is refused at once; a caller's death never
   stops its writer, and a writer asked to stop finishes its write first;
-  on SQLite a writer killed in its native call frees its slot at its
-  exit, and its connection is lent again only once its disconnect has
-  finished.
+  a writer killed in its native call frees its slot at its exit, and its
+  connection is lent again only once its disconnect has finished.
 
   Committed rows, under ids of their own and deleted after: the lock must
   be held on a connection the writer does not share, which the sandbox's
@@ -497,8 +495,8 @@ defmodule Arca.DecisionLogBudgetTest do
   setup do
     call_id = "call_budget_#{System.unique_integer([:positive])}"
 
-    # Every process takes a connection of its own, and on SQLite the
-    # writers take turns at the write lock, as a deployment's do. The
+    # Every process takes a connection of its own, and the writers take
+    # turns at the write lock, as a deployment's do. The
     # suite's mode is `:manual` once any shared owner has exited, which is
     # what this puts back, with the turns' switch.
     turn = Application.get_env(:arca, :write_turn)
@@ -521,27 +519,15 @@ defmodule Arca.DecisionLogBudgetTest do
   # Linked, so a failing assertion takes the lock down with the test.
   defp hold_write_lock(parent) do
     spawn_link(fn ->
-      if Arca.Test.Adapter.sqlite?() do
-        Arca.Repo.checkout(
-          fn ->
-            Arca.Repo.query!("BEGIN IMMEDIATE", [], log: false)
-            send(parent, :locked)
-            receive do: (:release -> :ok)
-            Arca.Repo.query!("ROLLBACK", [], log: false)
-          end,
-          timeout: :infinity
-        )
-      else
-        Arca.Repo.transaction(
-          fn ->
-            Arca.Repo.query!("LOCK TABLE decision_logs IN ACCESS EXCLUSIVE MODE", [], log: false)
-
-            send(parent, :locked)
-            receive do: (:release -> :ok)
-          end,
-          timeout: :infinity
-        )
-      end
+      Arca.Repo.checkout(
+        fn ->
+          Arca.Repo.query!("BEGIN IMMEDIATE", [], log: false)
+          send(parent, :locked)
+          receive do: (:release -> :ok)
+          Arca.Repo.query!("ROLLBACK", [], log: false)
+        end,
+        timeout: :infinity
+      )
 
       send(parent, :released)
     end)
@@ -585,17 +571,11 @@ defmodule Arca.DecisionLogBudgetTest do
 
     elapsed = System.monotonic_time(:millisecond) - started
 
-    if Arca.Test.Adapter.sqlite?() do
-      # Less than the commit slack was left at the lock step, so it
-      # raised before any attempt: no lock quantum, no pause, and long
-      # before the busy timeout.
-      assert {:raised, %Arca.Repo.BusyTimeoutError{}} = result
-      assert elapsed < 300, "refused after #{elapsed} ms"
-    else
-      # The option is SQLite's; a transaction that touches no locked
-      # table runs as it would.
-      assert {:ok, :ok} = result
-    end
+    # Less than the commit slack was left at the lock step, so it raised
+    # before any attempt: no lock quantum, no pause, and long before the
+    # busy timeout.
+    assert {:raised, %Arca.Repo.BusyTimeoutError{}} = result
+    assert elapsed < 300, "refused after #{elapsed} ms"
 
     send(blocker, :release)
     assert_receive :released, 5_000
@@ -628,20 +608,17 @@ defmodule Arca.DecisionLogBudgetTest do
     # The budget and a scheduler allowance.
     assert elapsed < DecisionLog.budget_ms() + 250, "settled after #{elapsed} ms"
 
-    # On SQLite the writer outlived the answer: it is still waiting on the
-    # lock, bounded by the driver's lock wait. On PostgreSQL the pool closed
-    # its connection at the deadline and it ended with the answer.
+    # The writer outlived the answer: it is still waiting on the lock,
+    # bounded by the driver's lock wait.
     late = for pid <- writers(self()), do: Process.monitor(pid)
-    if Arca.Test.Adapter.sqlite?(), do: assert(late != [])
+    assert late != []
 
     send(blocker, :release)
     assert_receive :released, 5_000
     for ref <- late, do: assert_receive({:DOWN, ^ref, :process, _, _}, 30_000)
 
-    # No late duplicate: on SQLite the late write lands as the one row once
-    # the lock goes; on PostgreSQL the pool closed the writer's connection at
-    # the deadline and its transaction rolled back. A repeat of the same
-    # decision is idempotent either way: never two.
+    # No late duplicate: the late write lands as the one row once the lock
+    # goes, and a repeat of the same decision is idempotent: never two.
     assert rows(call_id) <= 1
 
     assert :ok =
@@ -752,9 +729,9 @@ defmodule Arca.DecisionLogBudgetTest do
 
     refused = for {{:error, %AuditFailure{kind: :capacity}}, ms} <- answers, do: ms
     waited = for {{:error, %AuditFailure{kind: :timeout}}, _ms} <- answers, do: :timeout
-    # Under load the store can fail an admitted writer outright (on
-    # PostgreSQL a `Postgrex.Error`) before its caller's budget runs out,
-    # and that caller is answered `:unavailable` instead of `:timeout`.
+    # Under load the store can fail an admitted writer outright before its
+    # caller's budget runs out, and that caller is answered `:unavailable`
+    # instead of `:timeout`.
     unavailable = for {{:error, %AuditFailure{kind: :unavailable}}, _ms} <- answers, do: :failed
 
     # Every writer past the cap was refused, each answered before the
@@ -808,26 +785,15 @@ defmodule Arca.DecisionLogBudgetTest do
     assert_receive {:DOWN, ^ref, :process, ^killed, :killed}
     assert Process.alive?(second)
 
-    if Arca.Test.Adapter.sqlite?() do
-      # A caller answered `:timeout` at its budget: both writers still
-      # wait for the lock, holding their slots, and write once it goes.
-      assert_receive {:answered, {:error, %AuditFailure{kind: :timeout}}}, 5_000
-      assert Process.alive?(first) and Process.alive?(second)
-      assert DecisionLog.writers() == 2
-      send(blocker, :release)
-      assert_receive :released, 5_000
-      for ref <- refs, do: assert_receive({:DOWN, ^ref, :process, _, _}, 30_000)
-      assert rows(call_id) == 1 and rows(killed_id) == 1
-    else
-      # Their database work returns at their deadline, the caller's
-      # budget, when the pool closes the connection they waited on; their
-      # slots go with it, and nothing was written.
-      assert_receive {:answered, {:error, %AuditFailure{kind: :timeout}}}, 5_000
-      for ref <- refs, do: assert_receive({:DOWN, ^ref, :process, _, _}, 5_000)
-      send(blocker, :release)
-      assert_receive :released, 5_000
-      assert rows(call_id) == 0 and rows(killed_id) == 0
-    end
+    # A caller answered `:timeout` at its budget: both writers still wait
+    # for the lock, holding their slots, and write once it goes.
+    assert_receive {:answered, {:error, %AuditFailure{kind: :timeout}}}, 5_000
+    assert Process.alive?(first) and Process.alive?(second)
+    assert DecisionLog.writers() == 2
+    send(blocker, :release)
+    assert_receive :released, 5_000
+    for ref <- refs, do: assert_receive({:DOWN, ^ref, :process, _, _}, 30_000)
+    assert rows(call_id) == 1 and rows(killed_id) == 1
   end
 
   test "a writer asked to stop, as at shutdown, finishes its write first",
@@ -866,7 +832,6 @@ defmodule Arca.DecisionLogBudgetTest do
     assert at.(Arca.WriteTurn) < at.(Arca.DecisionLog.Writers)
   end
 
-  @tag :sqlite
   test "a writer killed in its native call frees its slot at its exit",
        %{call_id: call_id, actor: actor} do
     blocker = hold_write_lock(self())
@@ -888,7 +853,6 @@ defmodule Arca.DecisionLogBudgetTest do
     assert rows(call_id) == 0
   end
 
-  @tag :sqlite
   test "a dead writer's connection is lent again only once its disconnect has finished" do
     # An unnamed repo of its own, reached by its pid.
     pool =

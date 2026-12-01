@@ -73,8 +73,7 @@ defmodule Sanctum.AdmissionCapacityTest do
   # count, in its transaction before the person's row; the table is
   # renamed once the door's `*` is read, before that transaction opens.
   # The rename lives in the test's sandbox transaction, which rolls it
-  # back; on PostgreSQL the count's failure ends that transaction, so this
-  # is the test's last database step.
+  # back.
   defp break_count_after_door! do
     owner = self()
     handler = {__MODULE__, make_ref()}

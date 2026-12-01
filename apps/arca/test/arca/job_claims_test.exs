@@ -15,10 +15,10 @@ defmodule Arca.JobClaimsTest do
   in rather than anything about this code.
   """
 
-  # Eight members race one claim row. On SQLite that is eight write
-  # transactions queueing on one lock for as long as the busy timeout
-  # allows, which is long enough that a neighbouring case's write is told
-  # the database is busy — so this one runs alone.
+  # Eight members race one claim row: eight write transactions queueing
+  # on one lock for as long as the busy timeout allows, which is long
+  # enough that a neighbouring case's write is told the database is busy,
+  # so this one runs alone.
   use ExUnit.Case, async: false
 
   import Prima.Test.Wait
@@ -292,7 +292,6 @@ defmodule Arca.JobClaimsLockTest do
       unboxed(fn ->
         Arca.Repo.locking_transaction(fn ->
           from(c in JobClaim, where: c.id == ^claim.id)
-          |> Arca.QueryHelpers.for_update()
           |> Arca.Repo.one()
 
           send(test, :blocking)

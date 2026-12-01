@@ -199,7 +199,7 @@ chown -R 999:999 /d; chmod -R go-rwx /d; chmod 700 /d`, megabytes))
 	}
 	var out bytes.Buffer
 	u := &updater{ctx: context.Background(), command: "backup", out: &out, errOut: &out, engine: e, config: &stackConfig{
-		adapter: "sqlite", storage: "local", image: image, dbPath: "/app/data/cyfr.db", dataPath: "/app/data",
+		storage: "local", image: image, dbPath: "/app/data/cyfr.db", dataPath: "/app/data",
 		mounts: []composeMount{{Type: "bind", Source: data, Target: "/app/data"}, {Type: "tmpfs", Target: "/app/tmp"}},
 	}}
 	began := time.Now()

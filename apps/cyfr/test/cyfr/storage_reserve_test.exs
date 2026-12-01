@@ -266,19 +266,10 @@ defmodule Cyfr.StorageReserveTest do
     end
 
     test "the size is a whole number of bytes from 1, defaulting to 64 MiB; 0 is refused" do
-      sqlite = :sqlite
-      postgres = :postgres
       env = fn vars -> &Map.get(vars, &1) end
 
       assert {:ok, %{bytes: 67_108_864, path: "/srv/cyfr/db"}} =
-               Cyfr.RuntimeConfig.resolve_storage_reserve(
-                 env.(%{}),
-                 sqlite,
-                 "/srv/cyfr/db/cyfr.db"
-               )
-
-      assert {:ok, %{bytes: 67_108_864, path: nil}} =
-               Cyfr.RuntimeConfig.resolve_storage_reserve(env.(%{}), postgres, "/srv/cyfr.db")
+               Cyfr.RuntimeConfig.resolve_storage_reserve(env.(%{}), "/srv/cyfr/db/cyfr.db")
 
       assert {:ok, %{bytes: 1, path: "/srv/reserve"}} =
                Cyfr.RuntimeConfig.resolve_storage_reserve(
@@ -286,7 +277,6 @@ defmodule Cyfr.StorageReserveTest do
                    "CYFR_STORAGE_RESERVE_BYTES" => "1",
                    "CYFR_STORAGE_RESERVE_PATH" => "/srv/reserve"
                  }),
-                 postgres,
                  "/srv/cyfr.db"
                )
 
@@ -294,7 +284,6 @@ defmodule Cyfr.StorageReserveTest do
         assert {:error, message} =
                  Cyfr.RuntimeConfig.resolve_storage_reserve(
                    env.(%{"CYFR_STORAGE_RESERVE_BYTES" => refused}),
-                   sqlite,
                    "/srv/cyfr.db"
                  )
 
@@ -304,7 +293,6 @@ defmodule Cyfr.StorageReserveTest do
       assert {:error, message} =
                Cyfr.RuntimeConfig.resolve_storage_reserve(
                  env.(%{"CYFR_STORAGE_RESERVE_PATH" => " "}),
-                 postgres,
                  "/srv/cyfr.db"
                )
 

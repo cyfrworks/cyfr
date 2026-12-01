@@ -27,7 +27,6 @@ for browser in $TINCTURE_PROOF_BROWSERS; do
 done
 [ -n "${TINCTURE_PROOF_BROWSERS// /}" ] || { echo "TINCTURE_PROOF_BROWSERS names no browser" >&2; exit 64; }
 
-ADAPTER=sqlite
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/${PROOF_RUN_PREFIX:-}cyfr-tincture-proof-XXXXXX")"
 # shellcheck source=../release-boot/release.sh
 source "$(cd "$(dirname "$0")" && pwd)/../release-boot/release.sh"

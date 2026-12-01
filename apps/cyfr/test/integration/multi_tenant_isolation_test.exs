@@ -10,8 +10,7 @@ defmodule MultiTenantIsolationTest do
 
   This test exercises the *real* `Sanctum.Webhook` / `Sanctum.ApiKey` /
   `Sanctum.Vault` / `Arca` API with two athanor contexts and confirms that
-  reads from one never return what the other created. Runs under both
-  SQLite and Postgres — same code path either way.
+  reads from one never return what the other created.
   """
 
   use ExUnit.Case, async: false

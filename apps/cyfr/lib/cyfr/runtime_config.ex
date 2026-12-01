@@ -39,7 +39,7 @@ defmodule Cyfr.RuntimeConfig do
   @secret_key_base_bytes 64
 
   # The storage reserve's default and ceiling: 64 MiB holds a revocation's
-  # rows and the log or WAL growth it causes on either adapter, and 1 TiB
+  # rows and the WAL growth it causes, and 1 TiB
   # is past any reserve a home would keep.
   @default_storage_reserve_bytes 64 * 1024 * 1024
   @max_storage_reserve_bytes 1024 * 1024 * 1024 * 1024
@@ -224,7 +224,7 @@ defmodule Cyfr.RuntimeConfig do
       `aqua/`
       (default `"seed"`)
     * `CYFR_DATABASE_PATH` — the SQLite file (default `cyfr.db` under the
-      data root; ignored on Postgres)
+      data root)
 
   Every path comes back expanded. Set-or-default, never silent fallback: an
   unset variable takes its default, a set-but-blank one fails the boot.
@@ -255,50 +255,44 @@ defmodule Cyfr.RuntimeConfig do
 
   @doc """
   Resolve the storage reserve (`Cyfr.StorageReserve`) for a deployment
-  whose database is `database` (`Arca.adapter_facts/0`'s `adapter`) and
-  whose SQLite file, under SQLite, is `database_path`:
+  whose SQLite file is `database_path`:
 
     * `CYFR_STORAGE_RESERVE_BYTES` — the mark and the reserve file's size,
       a whole number of bytes from 1 to 1 TiB (default 64 MiB). 0 is
       refused: a home with no reserve has no room left to revoke in, a
       security bound rather than a capacity ceiling.
     * `CYFR_STORAGE_RESERVE_PATH` — the directory holding the reserve file,
-      whose filesystem the reserve guards. Under SQLite it defaults to the
-      database's directory; under PostgreSQL it has no default, and unset
-      no file is kept.
+      whose filesystem the reserve guards (default the database's
+      directory).
 
   Whether the path exists, is writable and reports its free space is the
   boot's check on the host it runs on (`Cyfr.StorageReserve`). Returns
-  `{:ok, %{bytes: _, path: path | nil}}` or `{:error, message}`.
+  `{:ok, %{bytes: _, path: path}}` or `{:error, message}`.
   """
-  @spec resolve_storage_reserve(getenv, :sqlite | :postgres, Path.t()) ::
-          {:ok, %{bytes: pos_integer(), path: Path.t() | nil}} | {:error, String.t()}
-  def resolve_storage_reserve(getenv, database, database_path)
-      when is_function(getenv, 1) and database in [:sqlite, :postgres] and
-             is_binary(database_path) do
+  @spec resolve_storage_reserve(getenv, Path.t()) ::
+          {:ok, %{bytes: pos_integer(), path: Path.t()}} | {:error, String.t()}
+  def resolve_storage_reserve(getenv, database_path)
+      when is_function(getenv, 1) and is_binary(database_path) do
     with {:ok, bytes} <-
            Prima.EnvValue.bytes(
              getenv,
              "CYFR_STORAGE_RESERVE_BYTES",
              1..@max_storage_reserve_bytes
            ),
-         {:ok, path} <- storage_reserve_path(getenv, database, database_path) do
+         {:ok, path} <- storage_reserve_path(getenv, database_path) do
       {:ok, %{bytes: bytes || @default_storage_reserve_bytes, path: path}}
     end
   end
 
-  defp storage_reserve_path(getenv, database, database_path) do
+  defp storage_reserve_path(getenv, database_path) do
     case getenv.("CYFR_STORAGE_RESERVE_PATH") do
-      nil when database == :sqlite -> {:ok, Path.dirname(Path.expand(database_path))}
-      nil -> {:ok, nil}
+      nil -> {:ok, Path.dirname(Path.expand(database_path))}
       _set -> path_var(getenv, "CYFR_STORAGE_RESERVE_PATH", nil)
     end
   end
 
   @doc """
-  Resolve `CYFR_DB_POOL_SIZE` (default 20, must be a positive integer) —
-  one parser for both database adapters, so the same value cannot boot one
-  and refuse the other.
+  Resolve `CYFR_DB_POOL_SIZE` (default 20, must be a positive integer).
   """
   @spec resolve_pool_size(getenv) :: {:ok, pos_integer()} | {:error, String.t()}
   def resolve_pool_size(getenv) when is_function(getenv, 1),
@@ -372,30 +366,6 @@ defmodule Cyfr.RuntimeConfig do
   end
 
   @doc """
-  Resolve Postgres connection options for `config :arca, Arca.Repo`.
-
-  Postgres builds carry no connection config from `config.exs`, so a
-  `CYFR_DATABASE_URL` is required — its absence is a hard error rather than a
-  silent attempt against a default localhost. `pool_size` and `ssl` are
-  optional overrides.
-  """
-  @spec resolve_postgres(getenv) :: {:ok, keyword()} | {:error, String.t()}
-  def resolve_postgres(getenv) when is_function(getenv, 1) do
-    case blank_to_nil(getenv.("CYFR_DATABASE_URL")) do
-      nil ->
-        {:error,
-         "CYFR_DATABASE=postgres requires CYFR_DATABASE_URL " <>
-           "(e.g. postgres://user:pass@host:5432/dbname)."}
-
-      url ->
-        with {:ok, pool_size} <- parse_pool_size(getenv.("CYFR_DB_POOL_SIZE")),
-             {:ok, ssl} <- Prima.EnvValue.switch(getenv, "CYFR_DB_SSL", false) do
-          {:ok, [url: url, pool_size: pool_size, ssl: ssl]}
-        end
-    end
-  end
-
-  @doc """
   Resolve the worker services runs are dispatched to from `CYFR_LOCUS_RUNTIME_WORKERS`:
   comma-separated `<service_id>=<url>` entries, default
   `wrk_local=http://127.0.0.1:4200`. A service id is `wrk_` followed by 1
@@ -445,100 +415,6 @@ defmodule Cyfr.RuntimeConfig do
   end
 
   @doc """
-  Resolve the `libcluster` topology the cell's members find each other
-  through, for `CYFR_CLUSTER=on`. Two shapes, and nothing else:
-
-    * `CYFR_CLUSTER_NODES` — a comma-separated list of the members' node
-      names (`cyfr@10.0.0.1,cyfr@10.0.0.2`), polled over EPMD.
-    * `CYFR_CLUSTER_DNS_QUERY` with `CYFR_CLUSTER_NODE_BASENAME` — the
-      headless service whose A records are the members, and the name every
-      member's node is `<basename>@<address>`.
-
-  `{:ok, []}` when neither is set, which `Cyfr.Cell` refuses under the
-  cluster flag: a cell that never forms is a set of members that each
-  believe they are a cell. A half-set DNS pair is an error naming the
-  missing half, never a topology that discovers nothing.
-  """
-  @spec resolve_cluster_topology(getenv) :: {:ok, keyword()} | {:error, String.t()}
-  def resolve_cluster_topology(getenv) when is_function(getenv, 1) do
-    nodes = blank_to_nil(getenv.("CYFR_CLUSTER_NODES"))
-    query = blank_to_nil(getenv.("CYFR_CLUSTER_DNS_QUERY"))
-    basename = blank_to_nil(getenv.("CYFR_CLUSTER_NODE_BASENAME"))
-
-    cond do
-      nodes && (query || basename) ->
-        {:error,
-         "CYFR_CLUSTER_NODES and CYFR_CLUSTER_DNS_QUERY name two ways to find the same " <>
-           "cluster; set one."}
-
-      nodes ->
-        case node_names(nodes) do
-          [] ->
-            {:error, "CYFR_CLUSTER_NODES is set but names no server."}
-
-          hosts ->
-            {:ok, [cyfr: [strategy: Cluster.Strategy.Epmd, config: [hosts: hosts]]]}
-        end
-
-      query && basename ->
-        {:ok,
-         [
-           cyfr: [
-             strategy: Cluster.Strategy.DNSPoll,
-             config: [polling_interval: 5_000, query: query, node_basename: basename]
-           ]
-         ]}
-
-      query ->
-        {:error,
-         "CYFR_CLUSTER_DNS_QUERY is set without CYFR_CLUSTER_NODE_BASENAME; a server's " <>
-           "Erlang name is <basename>@<address> and discovery cannot guess the basename."}
-
-      basename ->
-        {:error,
-         "CYFR_CLUSTER_NODE_BASENAME is set without CYFR_CLUSTER_DNS_QUERY; there is no " <>
-           "service to resolve the servers from."}
-
-      true ->
-        {:ok, []}
-    end
-  end
-
-  defp node_names(text) do
-    text
-    |> String.split(",")
-    |> Enum.map(&String.trim/1)
-    |> Enum.reject(&(&1 == ""))
-    |> Enum.map(&String.to_atom/1)
-  end
-
-  @doc """
-  Resolve the cell's own distribution cookie from `CYFR_CELL_COOKIE`:
-  `{:ok, nil}` when unset, `{:ok, cookie}` at 32 characters or more, and
-  an error naming its length below that.
-
-  A cookie bounds exactly one cell, and 32 characters is the point below
-  which it is guessable. An ambient `~/.erlang.cookie` is the machine's,
-  not the cell's, which is why `Cyfr.Cell` also refuses a member whose
-  distribution cookie is not this one.
-  """
-  @spec resolve_cell_cookie(getenv) :: {:ok, String.t() | nil} | {:error, String.t()}
-  def resolve_cell_cookie(getenv) when is_function(getenv, 1) do
-    case blank_to_nil(getenv.("CYFR_CELL_COOKIE")) do
-      nil ->
-        {:ok, nil}
-
-      cookie when byte_size(cookie) >= 32 ->
-        {:ok, cookie}
-
-      short ->
-        {:error,
-         "CYFR_CELL_COOKIE is #{byte_size(short)} characters; a cluster cookie is at least " <>
-           "32. Generate one with `openssl rand -hex 32`."}
-    end
-  end
-
-  @doc """
   Resolve where CYFR's host API listener binds (`Opus.HostListener`)
   and the address this member is reached at: `CYFR_HOST_API_BIND`, an IPv4
   or IPv6 address (default `127.0.0.1`), `CYFR_HOST_API_PORT`, a port from
@@ -552,10 +428,7 @@ defmodule Cyfr.RuntimeConfig do
   name a worker reaches it by: a bind address says which interfaces it
   answers on, never which address anything else routes to. Unset, the
   assignments this member issues carry no address and a worker posts their
-  host calls to the address it is configured with (`LOCUS_RUNTIME_HOST_API_URL`) — one
-  member, one address, which is what a single-member deployment has. A
-  cell refuses to boot without it (`Cyfr.Cell.refusals/1`), because there
-  the configured address names one member and the others lose their work.
+  host calls to the address it is configured with (`LOCUS_RUNTIME_HOST_API_URL`).
   """
   @spec resolve_host_api(getenv) ::
           {:ok, %{bind: :inet.ip_address(), port: :inet.port_number(), url: String.t() | nil}}

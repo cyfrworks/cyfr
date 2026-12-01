@@ -24,10 +24,6 @@ if toolchain_excludes != [] do
   IO.puts("cyfr: skipping #{inspect(toolchain_excludes)} — toolchain not found")
 end
 
-# :cluster is the two-node suite (`test/cluster`): two `:peer` nodes, each
-# running the whole application against one Postgres and one object store.
-# It costs two operating-system processes and a full boot each, and it
-# needs a database of its own, so it runs only when it is asked for.
 # :benchmark is the admission latency matrix (`Sanctum.Gate.AdmissionLatencyTest`):
 # minutes of timed samples against committed rows, run alone with
 # `--only benchmark` so nothing else competes for the pool it measures.
@@ -37,11 +33,9 @@ end
 # :long is a test that must outlast a clock of minutes to fail on it
 # (`Aqua.Loop.ModelWaitTest`'s hand consented past five minutes); the
 # nightly includes it (`.github/workflows/test.yml`).
-# The other adapter's tests are excluded too (`Arca.Test.Adapter`).
 ExUnit.configure(
   exclude:
-    [:cluster, :s3_integration, :public_dns, :benchmark, :boundary_plant, :long] ++
-      toolchain_excludes ++ Arca.Test.Adapter.exclusions()
+    [:s3_integration, :public_dns, :benchmark, :boundary_plant, :long] ++ toolchain_excludes
 )
 
 # The runtime role runs beside CYFR, the test build of `cyfr-locus role

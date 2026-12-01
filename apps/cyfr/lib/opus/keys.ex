@@ -16,11 +16,11 @@ defmodule Opus.Keys do
   `generation/0` is the control-plane generation assignments are issued
   under and host calls are checked against: the generation of the claim
   this boot holds (`Arca.ControlPlane.generation/0`), or `1` for a boot
-  that claims no control plane (a cluster node, or claiming switched off).
+  that claims no control plane (claiming switched off).
   A generation the control plane cannot answer is a refusal, never `1`:
   no assignment is issued and no host call verifies under it.
 
-  `member/0` is this member's identity in the cell, `Prima.Boot.id/0`.
+  `member/0` is this boot's identity, `Prima.Boot.id/0`.
   Every assignment carries it and every host call of that assignment's
   attempt presents it, so the calls of an attempt reach the one member
   holding it: `standing/0` pairs it with the generation, and that pair is

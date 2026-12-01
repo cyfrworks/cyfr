@@ -404,9 +404,8 @@ end
 defmodule Arca.SharedThreadsRaceTest do
   @moduledoc """
   Two callers making one pair at once, on real connections outside the
-  sandbox: one writes the pair and every other answers it. On PostgreSQL
-  a loser's insert waits for the winner's commit and writes nothing; on
-  SQLite the second transaction waits at its entry and finds the pair.
+  sandbox: one writes the pair and every other answers it. The second
+  transaction waits at its entry and finds the pair.
   """
 
   use ExUnit.Case, async: false

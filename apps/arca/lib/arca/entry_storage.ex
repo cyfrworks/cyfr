@@ -72,7 +72,7 @@ defmodule Arca.EntryStorage do
       when is_binary(athanor_id) and athanor_id != "" and is_binary(name) and is_binary(version) do
     # `limit: 1` over a filter that may match two rows (one kind's
     # name:version under two publishers, when no publisher is given) — the
-    # order_by keeps the pick deterministic on every adapter.
+    # order_by keeps the pick deterministic.
     query =
       from(c in Entry,
         where: c.name == ^name and c.version == ^version,
@@ -110,14 +110,11 @@ defmodule Arca.EntryStorage do
   release's coordinates, so a release removed, or removed and published
   again under the same version with other words, fails it. A removal
   that comes while the answer is written waits for it and then sees what
-  it wrote, which it deletes with the last release of its kind.
-  PostgreSQL reads the releases `FOR SHARE`
-  (`Arca.QueryHelpers.for_share/1`), the read and the hold one statement;
-  SQLite's immediate transaction already holds its one write lock. A
-  removal waits for the answer's lock before it reaches a release
-  (`Arca.Questions.lock_entry!/3`); the share lock holds the release
-  against a publication, which rewrites a release in place under no such
-  lock.
+  it wrote, which it deletes with the last release of its kind. The
+  caller's transaction holds the database's one write lock from its
+  start, so the read is the hold: a removal
+  (`Arca.Questions.lock_entry!/3`) and a publication, which rewrites a
+  release in place, each run wholly before it or after it ends.
   """
   @spec hold_declaring(
           Prima.Actor.t(),
@@ -144,7 +141,6 @@ defmodule Arca.EntryStorage do
         select: c.manifest
       )
       |> where_tenant(actor)
-      |> Arca.QueryHelpers.for_share()
 
     if Enum.any?(Arca.Repo.all(query), &declares?(&1, action, digest)),
       do: :ok,
@@ -530,10 +526,9 @@ defmodule Arca.EntryStorage do
     limit = Keyword.get(opts, :limit, 100)
 
     # Stable baseline ordering so row order (and thus limit truncation) is
-    # identical on every adapter. Semver-aware "latest" cannot be expressed
-    # portably in SQL — callers that need it sort in Elixir
-    # (Prima.EntryRow.latest_of/1); this order_by only removes
-    # adapter-defined nondeterminism.
+    # deterministic. Semver-aware "latest" cannot be expressed in SQL —
+    # callers that need it sort in Elixir (Prima.EntryRow.latest_of/1);
+    # this order_by only removes the store's own nondeterminism.
     query =
       from(c in Entry,
         order_by: [desc: c.inserted_at, asc: c.name, asc: c.version, asc: c.id]
@@ -584,7 +579,7 @@ defmodule Arca.EntryStorage do
 
     query =
       if search = Keyword.get(opts, :query) do
-        # Fold ASCII case on both sides for consistent SQLite/Postgres search.
+        # Fold ASCII case on both sides (SQLite's `lower/1` folds ASCII alone).
         # Escape LIKE metacharacters so search text is matched literally.
         escaped =
           search

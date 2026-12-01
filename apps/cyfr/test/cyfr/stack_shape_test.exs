@@ -1806,8 +1806,8 @@ defmodule Cyfr.StackShapeTest do
     refute example =~ ~r/^#? ?(LOCUS_BUILDS_KEY|LOCUS_BUILDS_CPU_LIMIT)=/m
 
     # No setting of the control plane's is offered here: the builds role
-    # refuses to start with the database, the keyring, the runtime's root
-    # or the control plane's builds and backends keys in its environment.
+    # refuses to start with the keyring, the runtime's root or the control
+    # plane's builds and backends keys in its environment.
     refute example =~ ~r/^#? ?CYFR_[A-Z_]*=/m
   end
 
@@ -2199,7 +2199,24 @@ defmodule Cyfr.StackShapeTest do
     guide = read!("integration-guide.md")
     assert guide =~ ~r/^\| `LOCUS_RUNTIME_BIND` \|/m and guide =~ ~r/^\| `LOCUS_RUNTIME_PORT` \|/m
 
-    refute example =~ ~r/CYFR_LOCUS_RUNTIME_ROOT|CYFR_DATABASE_UR[L]|CYFR_CRYPTO_KEYRIN[G]=/
+    refute example =~ ~r/CYFR_LOCUS_RUNTIME_ROOT|CYFR_CRYPTO_KEYRIN[G]=/
+  end
+
+  # One server runs on one SQLite file: nothing in the stack forms a
+  # cluster of servers or speaks to a database server, so no application
+  # depends on the library that would discover one or on PostgreSQL's
+  # driver, and the lock file holds neither.
+  test "no application depends on libcluster or postgrex" do
+    manifests = [Path.join(@root, "mix.exs") | Path.wildcard(Path.join(@root, "apps/*/mix.exs"))]
+
+    for library <- ~w(libcluster postgrex) do
+      for path <- manifests do
+        refute File.read!(path) =~ ":#{library}",
+               "#{Path.relative_to(path, @root)} names #{library}"
+      end
+
+      refute read!("mix.lock") =~ ~s("#{library}":)
+    end
   end
 
   test "the compose file's profiles are domain and tailnet" do

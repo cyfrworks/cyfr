@@ -38,7 +38,7 @@ defmodule Mix.Tasks.Cyfr.Locus.DevStackTest do
   @provisioned ~w(CYFR_SETUP_TOKEN CYFR_LOCUS_RUNTIME_ROOT CYFR_LOCUS_BACKENDS_KEY
                   CYFR_LOCUS_BUILDS_KEY)
   @registry_names ~w(CYFR_REGISTRY_URL CYFR_DIRECTORY_URL CYFR_OCI_REGISTRY_URL)
-  @database_names ~w(CYFR_DATA_PATH CYFR_DATABASE_PATH CYFR_DATABASE_URL)
+  @database_names ~w(CYFR_DATA_PATH CYFR_DATABASE_PATH)
   @names ["RELEASE_ROOT", "CYFR_HOST_API_URL", "CYFR_BIND_ADDRESS", "CYFR_BROWSER"] ++
            @server ++ @provisioned ++ @registry_names ++ @database_names
   @domain "cyfr.test"
@@ -48,9 +48,8 @@ defmodule Mix.Tasks.Cyfr.Locus.DevStackTest do
   @backends_key String.duplicate("b1", 32)
   @builds_key String.duplicate("c2", 32)
 
-  # A directory of the test's own under the partition's TMPDIR: ExUnit's
-  # tmp_dir is the checkout's tmp/<module>/<test>, which two adapters run
-  # in one checkout would share and delete under each other.
+  # A directory of the test's own under the partition's TMPDIR, outside
+  # the checkout's tree.
   setup do
     shell = Mix.shell()
     cwd = File.cwd!()
@@ -703,41 +702,16 @@ defmodule Mix.Tasks.Cyfr.Locus.DevStackTest do
     defp listing, do: "**" |> Path.wildcard(match_dot: true) |> Map.new(&{&1, File.read(&1)})
 
     test "a dev database not made yet is new, and one that exists is not" do
-      case Arca.adapter_facts().adapter do
-        :sqlite ->
-          assert database_new() == ["DEV_STACK_DATABASE_NEW=1"]
-          File.mkdir_p!("data")
-          File.write!("data/cyfr.db", "")
-          assert database_new() == ["DEV_STACK_DATABASE_NEW=0"]
+      assert database_new() == ["DEV_STACK_DATABASE_NEW=1"]
+      File.mkdir_p!("data")
+      File.write!("data/cyfr.db", "")
+      assert database_new() == ["DEV_STACK_DATABASE_NEW=0"]
 
-          # Another file the checkout names is the one asked about.
-          File.write!(".env", "CYFR_DATABASE_PATH=elsewhere.db\n")
-          assert database_new() == ["DEV_STACK_DATABASE_NEW=1"]
-          File.write!("elsewhere.db", "")
-          assert database_new() == ["DEV_STACK_DATABASE_NEW=0"]
-
-        :postgres ->
-          # The partition's own database, which exists, from the fields Ecto
-          # parsed its URL into.
-          c = Arca.Repo.config()
-
-          url =
-            "postgres://#{c[:username]}:#{c[:password]}@#{c[:hostname]}:#{c[:port] || 5432}/" <>
-              c[:database]
-
-          File.write!(".env", "CYFR_DATABASE_URL=#{url}\n")
-          assert database_new() == ["DEV_STACK_DATABASE_NEW=0"]
-
-          absent =
-            String.replace(
-              url,
-              ~r{/[^/]+$},
-              "/cyfr_dev_stack_absent_#{System.unique_integer([:positive])}"
-            )
-
-          File.write!(".env", "CYFR_DATABASE_URL=#{absent}\n")
-          assert database_new() == ["DEV_STACK_DATABASE_NEW=1"]
-      end
+      # Another file the checkout names is the one asked about.
+      File.write!(".env", "CYFR_DATABASE_PATH=elsewhere.db\n")
+      assert database_new() == ["DEV_STACK_DATABASE_NEW=1"]
+      File.write!("elsewhere.db", "")
+      assert database_new() == ["DEV_STACK_DATABASE_NEW=0"]
     end
   end
 

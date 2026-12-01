@@ -70,8 +70,8 @@ defmodule Arca.ActorStandingDriftTest do
   # nothing leaks into the next answer; with the store unable to answer, by
   # renaming the athanors table inside that transaction; or outside any
   # transaction. The transaction first answers a query, so a store that
-  # cannot answer is this one's broken table, never a PostgreSQL
-  # transaction an earlier answer left aborted.
+  # cannot answer is this one's broken table, never a transaction an
+  # earlier answer left unusable.
   defp answer(verifier, grant, :outside), do: run(verifier, grant)
 
   defp answer(verifier, grant, where) do

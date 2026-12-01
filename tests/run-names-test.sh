@@ -163,7 +163,7 @@ caller=$(printf '%s\n' "$out" | sed -n 2p)
   fail "the pattern captured ${BASH_REMATCH[1]} and ${BASH_REMATCH[2]}"
 [[ "${prefix}compose-proof-net" =~ $RUN_NAMES_PATTERN ]] || fail 'a name made from the prefix does not match'
 [ "$(run_names_prefix "$S/wt1")" = "cyfr-$seed-$$-" ] || fail 'a command substitution did not keep the calling shell pid'
-for name in "cyfr-proof-4242-boot-psql" "cyfr-${seed:0:9}-4242-x" "cyfr-${seed}x-4242-x" "cyfr-$seed--x" "x-cyfr-$seed-4242-"; do
+for name in "cyfr-proof-4242-boot-x" "cyfr-${seed:0:9}-4242-x" "cyfr-${seed}x-4242-x" "cyfr-$seed--x" "x-cyfr-$seed-4242-"; do
   if [[ $name =~ $RUN_NAMES_PATTERN ]]; then fail "the pattern matches $name"; fi
 done
 

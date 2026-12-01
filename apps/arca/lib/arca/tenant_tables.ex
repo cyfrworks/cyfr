@@ -93,27 +93,12 @@ defmodule Arca.TenantTables do
   # Reached through a parent instead of by `athanor_id`, deleted first.
   @by_parent [{"webhook_deliveries", :webhook_id, "webhooks"}]
 
-  # config:compile-runtime-ok — must match what `Arca.Repo` compiled
-  # against, exactly as `Arca.Repo.Errors` does.
-  #
-  # Which tables carry the column, asked in the dialect this build speaks.
-  # Selected at COMPILE time because the adapter is: `Arca.Repo` binds it
-  # with `Application.compile_env/3`, so a runtime `case` on
-  # `__adapter__/0` is a branch the compiler proves dead.
-  @athanor_column_sql (case Application.compile_env(:arca, :repo_adapter, Ecto.Adapters.SQLite3) do
-                         Ecto.Adapters.Postgres ->
-                           """
-                           SELECT table_name FROM information_schema.columns
-                           WHERE column_name = 'athanor_id' AND table_schema = current_schema()
-                           """
-
-                         _sqlite ->
-                           """
-                           SELECT m.name FROM sqlite_master m
-                           JOIN pragma_table_info(m.name) p
-                           WHERE m.type = 'table' AND p.name = 'athanor_id'
-                           """
-                       end)
+  # Which tables carry the column.
+  @athanor_column_sql """
+  SELECT m.name FROM sqlite_master m
+  JOIN pragma_table_info(m.name) p
+  WHERE m.type = 'table' AND p.name = 'athanor_id'
+  """
 
   # Carries no `athanor_id` and is deliberately NOT an athanor's to
   # delete: a registry token belongs to the person and their namespace,

@@ -453,9 +453,6 @@ defmodule Opus.TinctureTest do
                Opus.Tincture.invoke(ctx, args("tinc-unpublished", :public), :public)
     end
 
-    # One outage and one call per test: on PostgreSQL the failed read
-    # aborts the test's transaction, so a second call would meet that, not
-    # the outage.
     for route <- [:public, :protected] do
       test "a registry that cannot answer refuses unavailable, and nothing runs: #{route}",
            %{ctx: ctx} do

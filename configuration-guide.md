@@ -6,9 +6,9 @@ The `cyfr` server has two kinds of configuration. A **deployment
 variable** is read from the environment (`.env` in the compose stack)
 before the database opens, or decides how the server is reached, or is a
 security posture a stolen operator session must not change: it changes
-with a restart. A **platform setting** is stored in the database, the
-same on every server, and a platform admin changes it on Prism's
-Settings page or through the `settings` tool.
+with a restart. A **platform setting** is stored in the database, and a
+platform admin changes it on Prism's Settings page or through the
+`settings` tool.
 
 Several names below concern the reagents and tinctures the server runs and
 opens. A reagent is a small program CYFR runs for you in a sealed sandbox; it reaches only what you grant it.
@@ -36,31 +36,22 @@ value is literal throughout, an open `$(` included.
 | Variable | What it sets |
 |---|---|
 | `CADDY_ACME_EMAIL` | The optional email address Let's Encrypt registers CYFR's Caddy certificate under with a `domain` browser address, which `cyfr access browser domain --acme-email` writes and compose hands Caddy; any other kind refuses it. |
-| `CYFR_AUTO_MIGRATE` | Whether the server migrates the schema on boot (default `on`); `off` when several servers share one PostgreSQL database or an operator runs `bin/cyfr eval "Cyfr.Release.migrate()"` by hand. |
 | `CYFR_BIND_ADDRESS` | The address the endpoint's loopback listener binds, whatever the browser address (default `127.0.0.1`): `127.0.0.1` or `::1`, since the boot refuses any other address without the compose file's `CYFR_LOCAL_INGRESS_ASSERTED`. The stack binds cyfr's fixed address on its `default` network, which no other container joins and Docker publishes on the host's loopback port alone. |
 | `CYFR_BROWSER` | The browser address CYFR has: `none` (this computer alone, at its private address), `tailnet` (your devices on Tailscale, through Tailscale Serve), `domain` (anyone on the internet, through Caddy on ports 80 and 443) or `proxy` (a domain your own proxy serves, forwarding to the proxy listener published at `CYFR_PROXY_PUBLISH`; it needs `CYFR_TRUSTED_PROXY_HOPS` or `CYFR_TRUSTED_PROXY_CIDRS`). `cyfr init` and `cyfr access browser <kind>` write it with every setting it implies, the boot refuses a setting that contradicts it and names the command that fixes it, and a release refuses to start without it; a development or test boot without it is `none`. |
-| `CYFR_CELL_COOKIE` | A cluster's cookie: at least 32 characters (`openssl rand -hex 32`), the same on every server and the cookie each server's BEAM runs under (`RELEASE_COOKIE` or `-setcookie`). |
-| `CYFR_CLUSTER` | Several servers on one database as one cluster (default off). A server boots only with PostgreSQL, S3 storage, TLS distribution, `CYFR_CELL_COOKIE`, a discovery topology, a shared `CYFR_LOCUS_RUNTIME_ROOT` and its own `CYFR_HOST_API_URL`; each missing one is a named refusal. |
-| `CYFR_CLUSTER_DNS_QUERY` | A cluster's discovery by DNS: the headless service whose addresses are the servers, each named `<CYFR_CLUSTER_NODE_BASENAME>@<address>`. |
-| `CYFR_CLUSTER_NODE_BASENAME` | The Erlang name prefix of the servers `CYFR_CLUSTER_DNS_QUERY` finds, before `@<address>`. |
-| `CYFR_CLUSTER_NODES` | A cluster's servers by name, comma-separated (`cyfr@10.0.0.1,cyfr@10.0.0.2`). |
 | `CYFR_CORS_ALLOWED_ORIGINS` | The browser CORS allowlist, comma-separated origins. Empty or unset (`cyfr init` writes it empty), it admits no cross-origin caller, which the shipped stack never needs. A release refuses to boot on a wildcard. |
 | `CYFR_COSIGN_IDENTITY` | Keyless OCI signature verification: the regular expression the signing certificate's identity must match, with `CYFR_COSIGN_ISSUER`; a missing keyless constraint refuses verification. |
 | `CYFR_COSIGN_ISSUER` | Keyless OCI signature verification: the regular expression the signing certificate's issuer must match, with `CYFR_COSIGN_IDENTITY`. |
 | `CYFR_COSIGN_KEY` | Key-based OCI signature verification: the path of a file holding the cosign public key, readable by the server; a value that names no readable file (a KMS URI among them) refuses verification as `unreadable_key`. |
 | `CYFR_CRYPTO_KEYRING` | The keyring sealing secrets at rest (vault entries, OAuth tokens, webhook secrets and registry tokens), from whose primary key this CYFR derives the key it signs its device certificates with, as JSON `{"primary":"label","keys":{"label":"<base64, at least 32 bytes>"}}`; unset, one key derived from `CYFR_SECRET_KEY_BASE`. To rotate, keep the old labels listed and re-seal with `Cyfr.Release.rotate_cipher_keys/1`; under a new primary key each device renews its certificate over its channel. Losing it loses every secret it sealed; it holds no key of anyone's account. |
 | `CYFR_CRYPTO_KEYRING_FINGERPRINT_ACCEPT` | The primary-key fingerprint the boot's refusal reports, set for one boot to accept a deliberate key change; re-seal, then unset it. It recovers nothing sealed with a key that is gone. |
-| `CYFR_DATABASE` | The database adapter, `sqlite` (default) or `postgres`, fixed when the release is built; the published image is SQLite, and a runtime value that disagrees with the build refuses the boot. |
 | `CYFR_DATABASE_PATH` | The SQLite file (default `cyfr.db` under `CYFR_DATA_PATH`). |
-| `CYFR_DATABASE_URL` | The PostgreSQL URL, which a PostgreSQL build requires (there is no localhost fallback). |
 | `CYFR_DATA_PATH` | The one runtime storage root: every athanor's tree, the caches and the SQLite database (default `data`, under the working directory: `/app/data` in the image). |
 | `CYFR_DB_POOL_SIZE` | The database connection pool's size (default 20). |
-| `CYFR_DB_SSL` | TLS to the PostgreSQL server (default off). |
 | `CYFR_DIRECTORY_URL` | The account service this deployment's people sign in through, whose account pages a browser is sent to and whose accounts this CYFR reads: an `https` URL, or an `http` one on this machine's loopback (`127.0.0.0/8` or `::1`), since loopback has no network path for TLS to protect and an account service is trusted only to order signed entries; the address is still reached only when `CYFR_PRIVATE_EGRESS_TARGETS` lists it, and accounts made there sign in at no CYFR on another machine. Default `https://cyfr.run` in every build, the account service cyfr.run hosts, whose registry takes requests only from the accounts it keeps; another is a registry its operator runs, since no CYFR keeps accounts itself. Choosing another is a choice about how long an account lasts. A malformed value, `http` on any other host, or one longer than 1,024 bytes refuses the boot. |
 | `CYFR_HOST` | CYFR's hostname, which `cyfr access browser` writes with the kind: `localhost` with none, the tailnet machine's name (`<machine>.<tailnet>.ts.net`) with `tailnet`, and the domain with `domain` (the name Caddy's certificate names) and `proxy` (the name your own proxy serves, with `:<port>` after it when that proxy serves another port than 443, as the browser's address shows it). The boot refuses a host the kind does not allow. |
 | `CYFR_HOST_API_BIND` | The address the host API binds for the workers' host calls and exit reports (default `127.0.0.1` for a bare server; compose binds the server's own address on the locus network, so the host API is reachable from that network alone). |
 | `CYFR_HOST_API_PORT` | The host API's port (default 4300). |
-| `CYFR_HOST_API_URL` | The address a worker service reaches this server's host API at, carried by every assignment the server issues: an http or https URL with a host name or IPv4 address and no path, since a worker calls CYFR over IPv4 alone (an IPv6 literal refuses the boot); unset, a worker uses its own `LOCUS_RUNTIME_HOST_API_URL`, and a cluster refuses to boot without it. |
+| `CYFR_HOST_API_URL` | The address a worker service reaches this server's host API at, carried by every assignment the server issues: an http or https URL with a host name or IPv4 address and no path, since a worker calls CYFR over IPv4 alone (an IPv6 literal refuses the boot); unset, a worker uses its own `LOCUS_RUNTIME_HOST_API_URL`. |
 | `CYFR_LINK` | Whether CYFR's link is on: `on` (`cyfr init` writes it) starts the link service, through which the CYFR app on the installations this CYFR's device list allows reaches it from any network with no browser address, over a relay; `off`, or unset, starts none. `cyfr access link on|off` writes it, and any other value refuses the boot. |
 | `CYFR_LINK_PUBLIC` | The public half of this CYFR's tunnel key, 64 lowercase hexadecimal digits, which `cyfr init` writes with the key it mints: its private address, `http://h-<16 characters>.localhost:<CYFR_PORT>`, the address this computer reaches CYFR at whatever its browser address, is derived from it. A release refuses to start without it or with a value of another form; a development or test boot without it takes a fixed development key's. |
 | `CYFR_LINK_SECRET` | The link service's key to the endpoint's control channel, 64 lowercase hexadecimal digits, which `cyfr init` mints and compose hands the link service: the endpoint opens the channel only to a request that carries it, on its tunnel listener. With the link on, a boot without it, or with a value of another form, is refused. |
@@ -74,7 +65,7 @@ value is literal throughout, an open `$(` included.
 | `CYFR_MCP_ALLOWED_ORIGINS` | Extra origins, comma-separated, the MCP endpoint's Origin check accepts beside the address the request came in at: the private address on this computer, the browser address through the proxy. A localhost origin without a port admits it on any port. |
 | `CYFR_METRICS_TOKEN` | The bearer token a `/metrics` scrape must present; unset, an enabled endpoint is unauthenticated, so bind it privately or allowlist it at the proxy. |
 | `CYFR_OCI_REGISTRY_URL` | The OCI registry entries are pulled from and pushed to: a host name, an IPv4 address or a bracketed IPv6 address, with an optional port and no path (default `registry.` before `CYFR_REGISTRY_URL`'s host and port); any other value, and `none` in any case, refuses the boot. |
-| `CYFR_LOCUS_RUNTIME_ROOT` | The worker root, 32 random bytes as 64 hexadecimal digits, read by cyfr alone; every worker service's key derives from it. `cyfr init` mints it, every server of a cluster holds the same one, and without it no reagent runs. |
+| `CYFR_LOCUS_RUNTIME_ROOT` | The worker root, 32 random bytes as 64 hexadecimal digits, read by cyfr alone; every worker service's key derives from it. `cyfr init` mints it, and without it no reagent runs. |
 | `CYFR_LOCUS_RUNTIME_WORKERS` | The worker services runs are dispatched to, comma-separated `<service_id>=<url>` entries tried in order; compose sets `wrk_locus=http://locus:4200`, and outside compose the default is a worker on this machine. |
 | `CYFR_OTEL_ENABLED` | OpenTelemetry traces over OTLP to `OTEL_EXPORTER_OTLP_ENDPOINT` (default off). Each span is scrubbed of tincture credentials before export, and the boot refuses an `OTEL_TRACES_EXPORTER` that would replace the scrubbing exporter. |
 | `CYFR_PORT` | The loopback listener's port (default 4000), which the stack publishes on this machine's loopback alone, and the port of CYFR's private address. |
@@ -100,7 +91,7 @@ value is literal throughout, an open `$(` included.
 | `CYFR_SETUP_TOKEN` | The installation's setup token, exactly 64 lowercase hexadecimal characters, which `cyfr init` and the CYFR app's setup write into `.env` and nothing removes. It admits the installation's first person, its administrator, with their account, through the setup link (`/setup#<token>`) or the box's own screen, binding the installation to that account, and from then on it opens nothing; unset, setup opens nothing. A malformed value refuses the boot, which never prints it. |
 | `CYFR_STORAGE` | `s3` for S3-compatible object storage, which needs the bucket, region and both keys; unset, the local filesystem under `CYFR_DATA_PATH`. |
 | `CYFR_STORAGE_RESERVE_BYTES` | The storage reserve, in bytes (default 67108864, 64 MiB; 1 to 1 TiB, and 0 refuses the boot): the file CYFR preallocates in `CYFR_STORAGE_RESERVE_PATH`, and the free space below which, on that filesystem or a local storage root, it latches `depleted` and frees the file, admitting only reads and changes that take authority away until the file is allocated again with that much free beside it. |
-| `CYFR_STORAGE_RESERVE_PATH` | The directory holding the storage reserve's file, whose filesystem the reserve guards; it must exist, be writable and report its free space, or the boot refuses. Under SQLite it defaults to the database's directory. Under PostgreSQL it has no default: unset, no file is kept, and a database volume the reserve does not share is outside it, as an S3 store is. |
+| `CYFR_STORAGE_RESERVE_PATH` | The directory holding the storage reserve's file, whose filesystem the reserve guards; it must exist, be writable and report its free space, or the boot refuses. It defaults to the database's directory; an S3 store is outside it. |
 | `CYFR_TAILNET_NODE_ID` | The tailnet machine's stable node ID, 1 to 128 letters, digits, `.`, `_` and `-`, which `cyfr access browser tailnet` reads from Tailscale and writes, and against which every start checks the running machine before Tailscale Serve opens. A tailnet browser address requires it, and any other kind refuses it. |
 | `CYFR_TRUSTED_PROXY_CIDRS` | The proxies whose forwarded headers the proxy listener trusts, comma-separated addresses or CIDRs, which take precedence over `CYFR_TRUSTED_PROXY_HOPS`; the stack names Caddy's and Tailscale's addresses on its `edge` network, and with `proxy` only what `.env` states. The loopback listener trusts none, and an entry that is neither refuses the boot. |
 | `CYFR_TRUSTED_PROXY_HOPS` | The proxy hops in front of the proxy listener when `CYFR_TRUSTED_PROXY_CIDRS` is unset (default 1; 0 to 16). With `proxy` there is no default: the boot refuses to start until `.env` states this or `CYFR_TRUSTED_PROXY_CIDRS`, and since your proxy reaches the stack through Docker's published port, which CYFR sees as Docker's own address, the hops are the one to state. Too few resolves client addresses to a proxy, so API-key address allowlists fail closed. |
@@ -112,14 +103,12 @@ value is literal throughout, an open `$(` included.
 A setting's value is its variable's, when this server's environment sets
 it; else the stored value; else its default. A variable set in the
 environment **pins** the setting: the Settings page shows the pin and
-refuses to change it, and a server whose pin disagrees with a live
-server's refuses to boot, so a pinned value changes by stopping every
-server that holds the old pin before the first starts with the new one.
+refuses to change it, and a pinned value changes with the environment
+at the server's next start.
 
-A **live** setting's change reaches new and refreshed work on every
-server within 30 seconds, not work already in flight. A
-**restart** setting applies at each server's next start and is listed as
-pending until then.
+A **live** setting's change reaches new and refreshed work within
+30 seconds, not work already in flight. A **restart** setting
+applies at the server's next start and is listed as pending until then.
 
 When the store cannot answer, the stale policy decides: **refuse**
 answers unavailable, so what the setting gates is refused rather than
@@ -216,14 +205,13 @@ assigns one.
 | `CYFR_PROOF_CACHE` | the test harness: where the install proof keeps its base image |
 | `CYFR_RESTORE_INCOMPLETE` | the Codex CLI and the image's entrypoint: the restore's bar, which `cyfr restore` sets in the project's `.env` (the cyfr service's `env_file`) until the restore is declared and sets empty for its own offline evals; the entrypoint refuses to start anything while it is non-empty |
 | `CYFR_TEST_…` (every name it begins) | the test harness: its partition, run root and object-store fixtures |
-| `CYFR_CLUSTER_DATABASE_URL` | the test harness: the cluster suite's shared database |
 | `CYFR_GOLDEN_RECORD` | the test harness: rewrites the consent bootstrap's golden file |
 
 ## Recovery without the console
 
 The settings functions are public, so an operator without the console
 reaches them through the release. `bin/cyfr rpc` changes the **running
-server**: the value is written, announced, and reaches every server as a
+server**: the value is written, announced, and reaches the server as a
 change on the Settings page does.
 
     bin/cyfr rpc 'IO.inspect(Cyfr.Platform.Settings.list())'

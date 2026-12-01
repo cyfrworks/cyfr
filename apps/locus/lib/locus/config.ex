@@ -64,8 +64,8 @@ defmodule Locus.Config do
     backends_port: 4101
   ]
 
-  @control_plane_only ~w(CYFR_DATABASE_URL CYFR_CRYPTO_KEYRING CYFR_LOCUS_RUNTIME_ROOT
-                         CYFR_LOCUS_BUILDS_KEY CYFR_LOCUS_BACKENDS_KEY)
+  @control_plane_only ~w(CYFR_CRYPTO_KEYRING CYFR_LOCUS_RUNTIME_ROOT CYFR_LOCUS_BUILDS_KEY
+                         CYFR_LOCUS_BACKENDS_KEY)
 
   # Every variable of the release, `{variable, role, key}`: the flat
   # `:locus` key its role's reader answers it under. A role's rows are in
@@ -124,9 +124,8 @@ defmodule Locus.Config do
 
       refused when is_list(refused) ->
         {:error,
-         "the locus release must not see #{Enum.join(refused, ", ")}: the database, " <>
-           "the keyring, the runtime's root and the control plane's builds and backends " <>
-           "keys are CYFR's"}
+         "the locus release must not see #{Enum.join(refused, ", ")}: the keyring, " <>
+           "the runtime's root and the control plane's builds and backends keys are CYFR's"}
     end
   end
 

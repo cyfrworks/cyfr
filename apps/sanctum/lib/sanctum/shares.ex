@@ -146,7 +146,7 @@ defmodule Sanctum.Shares do
   each with nothing written. Confirms `credential_sharing`, asked only
   once the entry read is one the store would share (`Arca.Shares.eligible/1`)
   and no active share of it holds the audience; the store holds the row it
-  locks to both again.
+  reads in its write's transaction to both again.
   """
   @spec create(Context.t(), map()) :: {:ok, share_view()} | {:error, term()}
   def create(%Context{} = ctx, params) when is_map(params) do

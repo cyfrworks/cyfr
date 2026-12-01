@@ -1643,7 +1643,7 @@ defmodule Sanctum.ProvisioningTest do
       # The attempt gave the athanor back, and a member holding its slot
       # fills it whole.
       assert {:ok, %{outcome: "released"}} = Claims.current(%Prima.Actor{athanor_id: athanor.id})
-      _successor = successor_slot!()
+      _successor = successor_slot!(slot)
       assert {:ok, %{provisioned_at: %DateTime{}}} = Filler.provision(row, in_athanor)
       assert {:ok, [_ | _]} = Arca.AgentStorage.list(actor)
       assert {:ok, [_profile]} = Arca.ProfileStorage.list_for_source(actor, "r:local.foo")
@@ -1667,7 +1667,7 @@ defmodule Sanctum.ProvisioningTest do
       assert {:ok, %{outcome: nil}} = Claims.current(%Prima.Actor{athanor_id: athanor.id})
 
       :ok = Claims.release(%Prima.Actor{athanor_id: athanor.id}, claim.owner, claim.fence)
-      _successor = successor_slot!()
+      _successor = successor_slot!(slot)
       {:ok, next} = Provisioning.take_claim(athanor.id, "provision")
       assert {:ok, _} = Compendium.AgentIndex.sync(in_athanor, claim: next)
       assert {:ok, [_ | _]} = Arca.AgentStorage.list(actor)
@@ -1690,7 +1690,7 @@ defmodule Sanctum.ProvisioningTest do
       assert {:ok, %{outcome: nil}} = Claims.current(%Prima.Actor{athanor_id: athanor.id})
 
       :ok = Claims.release(%Prima.Actor{athanor_id: athanor.id}, claim.owner, claim.fence)
-      _successor = successor_slot!()
+      _successor = successor_slot!(slot)
       {:ok, next} = Provisioning.take_claim(athanor.id, "provision")
 
       assert {:ok, %{minted: ["r:local.foo"]}} =
@@ -1717,7 +1717,7 @@ defmodule Sanctum.ProvisioningTest do
       assert {:ok, %{revision: 1}} = Arca.ConsentStorage.head_consent(actor, profile.id)
 
       :ok = Claims.release(%Prima.Actor{athanor_id: athanor.id}, claim.owner, claim.fence)
-      _successor = successor_slot!()
+      _successor = successor_slot!(slot)
       {:ok, next} = Provisioning.take_claim(athanor.id, "seed_sync")
       assert {:ok, %{revised: [^ref]}} = Sanctum.Consent.Bootstrap.run(in_athanor, next)
       assert {:ok, %{revision: 2}} = Arca.ConsentStorage.head_consent(actor, profile.id)
@@ -1748,7 +1748,7 @@ defmodule Sanctum.ProvisioningTest do
       # A member that holds its slot settles readiness, and the row is
       # marked by that same write — before anything is announced.
       :ok = Claims.release(actor, claim.owner, claim.fence)
-      _successor = successor_slot!()
+      _successor = successor_slot!(slot)
       {:ok, next} = Provisioning.take_claim(athanor.id, "provision")
       assert :ok = Provisioning.settle(athanor.id, next, "ready", nil)
       assert {:ok, %{outcome: "ready"}} = Claims.current(actor)
@@ -1805,10 +1805,11 @@ defmodule Sanctum.ProvisioningTest do
     defp own_units({:ok, statuses}),
       do: {:ok, Map.reject(statuses, fn {_unit, status} -> status == :available end)}
 
-    # A member that holds its slot: another node's, won fresh.
-    defp successor_slot! do
-      node = "node-provisioning-next-#{System.unique_integer([:positive])}"
-      {:ok, slot} = Arca.ControlPlane.take(node, node <> "#boot_a", 60_000)
+    # A member that holds its slot: the boot that took the lost member's
+    # row over, since one server holds the database and no other node takes
+    # a slot beside it.
+    defp successor_slot!(%{node: node}) do
+      {:ok, slot} = Arca.ControlPlane.take(node, node <> "#boot_b", 60_000)
       slot
     end
 

@@ -9,8 +9,8 @@ defmodule Arca.ExecutionStanding do
 
   ## The athanor row
 
-  `current/2` reads an athanor's standing and `locked/2` reads it under a
-  shared row lock inside the caller's transaction, each as the plain map
+  `current/2` reads an athanor's standing and `locked/2` reads it inside
+  the caller's transaction, each as the plain map
   `Arca.SecurityTransitions.Projection.athanor/1` answers (nil when there
   is no row). Nothing is decided here: the identity domain alone reads
   these rows and decides whether a grant still stands
@@ -31,14 +31,13 @@ defmodule Arca.ExecutionStanding do
   The lock order extends the standing transitions'
   (`Arca.SecurityTransitions`): the athanor `verify` locks, then execution
   rows, then attempt rows by id, then the write intents of those attempts.
-  A write never holds an attempt row and then asks for its athanor's. The
-  athanor's lock is shared (`Arca.QueryHelpers.for_share/1`): execution
-  writes and host effects never wait for one another on it, while an
-  archive — which takes it exclusively — serializes against each of them:
-  the write either commits first, and the archive retires what it
-  admitted, or waits and reads the archive's result. A read-only host
-  effect verifies in `Arca.Repo.read_transaction/1`, which on
-  SQLite reads a snapshot rather than taking the one write lock.
+  A write never holds an attempt row and then asks for its athanor's.
+  Every locking transaction holds the database's one write lock from its
+  start, so an archive serializes against each execution write: the write
+  either commits first, and the archive retires what it admitted, or
+  waits and reads the archive's result. A read-only host effect verifies
+  in `Arca.Repo.read_transaction/1`, which reads a snapshot rather than
+  taking the write lock.
 
   ## The retired scan
 
@@ -50,7 +49,6 @@ defmodule Arca.ExecutionStanding do
 
   import Ecto.Query
 
-  alias Arca.QueryHelpers
   alias Arca.Schemas.{Athanor, ExecutionAttempt}
   alias Arca.SecurityTransitions.Projection
 
@@ -77,10 +75,10 @@ defmodule Arca.ExecutionStanding do
   def current(%Prima.Actor{}, _athanor_id), do: {:error, :cross_tenant}
 
   @doc """
-  The athanor `athanor_id`'s standing row, held against a writer until the
-  caller's transaction ends (`Arca.QueryHelpers.for_share/1`): any number
-  of these read it at once, and a transition that locks it for update
-  waits for all of them. `{:ok, row}` (nil when there is no such athanor)
+  The athanor `athanor_id`'s standing row, as the caller's transaction
+  holds it until it ends: a locking transaction's write lock keeps every
+  other writer out, and a read transaction reads its snapshot.
+  `{:ok, row}` (nil when there is no such athanor)
   or `{:error, :database_error}`. Runs only inside a caller's transaction
   (`Arca.Repo.locking_transaction/2`, or `Arca.Repo.read_transaction/1`
   for a read-only effect), and raises outside one.
@@ -94,7 +92,7 @@ defmodule Arca.ExecutionStanding do
     end
 
     Arca.Repo.Errors.with_db_rescue("Arca.ExecutionStanding.locked", fn ->
-      row = athanor_id |> athanor() |> QueryHelpers.for_share() |> Arca.Repo.one()
+      row = athanor_id |> athanor() |> Arca.Repo.one()
       {:ok, Projection.athanor(row)}
     end)
   end

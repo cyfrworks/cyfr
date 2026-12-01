@@ -183,8 +183,8 @@ defmodule Arca.VaultStorage do
   `verify:`, `Arca.SecurityTransitions.Issuance.held/2`): the row is then
   inserted in that transaction, once the caller's standing rows are
   locked and its policy agrees, and a refusal writes nothing. Either way
-  it is written only by a member that still owns its slot, and a stale
-  member writes nothing (`{:error, :not_owner}`).
+  it is written only by a server that still owns its slot, and a stale
+  server writes nothing (`{:error, :not_owner}`).
   """
   @spec put(Prima.Actor.t(), map(), keyword()) ::
           {:ok, entry()}
@@ -225,16 +225,13 @@ defmodule Arca.VaultStorage do
     # raised `Ecto.ConstraintError` — which `db_errors()` deliberately
     # does not rescue — straight past this wrapper.
     #
-    # Both spellings are declared because the two adapters name the
-    # violated constraint differently: Postgres reports the index's own
-    # name, while ecto_sqlite3 derives one from the columns SQLite names
-    # in its error text. Declaring only the first left SQLite raising
-    # `Ecto.ConstraintError` on the race the changeset exists to catch.
+    # SQLite names no violated index: ecto_sqlite3 derives a name from
+    # the columns SQLite names in its error text
+    # (`vault_entries_athanor_id_name_index`). Declaring only the index's
+    # own name leaves the race the changeset exists to catch raising
+    # `Ecto.ConstraintError`.
     %VaultEntry{}
     |> Ecto.Changeset.change(row)
-    |> Ecto.Changeset.unique_constraint([:athanor_id, :name],
-      name: :vault_entries_active_name_index
-    )
     |> Ecto.Changeset.unique_constraint([:athanor_id, :name],
       name: :vault_entries_athanor_id_name_index
     )
@@ -558,8 +555,8 @@ defmodule Arca.VaultStorage do
   `verify:`, `Arca.SecurityTransitions.Issuance.held/2`): the writes then
   run in that transaction, once the caller's standing rows are locked and
   its policy agrees, and a refusal writes none of them. Either way they
-  are written only by a member that still owns its slot, and a stale
-  member writes none of them (`{:error, :not_owner}`).
+  are written only by a server that still owns its slot, and a stale
+  server writes none of them (`{:error, :not_owner}`).
   """
   @spec commit_payload(Prima.Actor.t(), String.t(), payload_plan(), keyword()) ::
           {:ok,
@@ -783,7 +780,6 @@ defmodule Arca.VaultStorage do
       select: s.id
     )
     |> Arca.QueryHelpers.where_athanor(athanor_id)
-    |> Arca.QueryHelpers.for_share()
     |> Arca.Repo.all()
   end
 

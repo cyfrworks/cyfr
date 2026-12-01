@@ -17,15 +17,15 @@ defmodule Arca.ProvisioningClaims do
       ran out or whose outcome is settled. A live claim of another owner
       answers `{:busy, claim}`; a live claim of the same owner answers
       itself, attempt and fence unchanged. The take runs in one
-      transaction under the claiming member's slot, verified live first
-      (`Arca.ControlPlane.verify_held/1`): a member that lost its slot
+      transaction under the claiming server's slot, verified live first
+      (`Arca.ControlPlane.verify_held/1`): a server that lost its slot
       takes no athanor, `{:error, :not_owner}`.
     * `renew/5` moves the lease forward, `settle/6` writes the outcome and
       `release/3` settles `released`. Each lands only while the row still
       reads the caller's `owner` and `fence` and carries no outcome;
       otherwise it answers `:stale` and writes nothing. `renew/5` and
       `settle/6` also name the slot the claim was taken under and verify
-      it live in their own transaction, as `claim/5` does: a member that
+      it live in their own transaction, as `claim/5` does: a server that
       lost its slot keeps no lease and settles no verdict,
       `{:error, :not_owner}`. `release/3` names none — giving an athanor
       back is safe whoever still holds the claim's owner and fence.
@@ -33,14 +33,10 @@ defmodule Arca.ProvisioningClaims do
 
   ## The lease clock
 
-  A lease is compared against the cell's one clock,
-  `Arca.ServerMetaStorage.now!/0`: Postgres answers its own
-  `clock_timestamp()` — the wall clock, where `now()` stands still for the
-  length of a transaction — so every member sharing the database reads the
-  same instant however its own clock has drifted; SQLite has no server and
-  one writer, so the BEAM's clock is the database's. It is the same
-  function every other lease in the cell is decided on, and this module
-  keeps no copy of it.
+  A lease is compared against the database's clock,
+  `Arca.ServerMetaStorage.now!/0`: the database file has one writer, so
+  the BEAM's clock is the database's. It is the same function every other
+  lease is decided on, and this module keeps no copy of it.
   """
 
   import Ecto.Query
@@ -55,15 +51,16 @@ defmodule Arca.ProvisioningClaims do
 
   @doc """
   Take the actor's athanor's claim for `owner`, entering through
-  `entry_kind`, for `lease_ms`, under the claiming member's `slot`
+  `entry_kind`, for `lease_ms`, under the claiming server's `slot`
   (`Arca.ControlPlane.member_slot/0`).
 
   The slot is verified live in the take's own transaction before the row
-  is read (`Arca.ControlPlane.verify_held/1`, which holds the lease row
-  until commit), so a takeover of the member's slot either lands first —
-  and this answers `{:error, :not_owner}` with nothing taken — or waits
-  until the claim has committed. This is the member's check, beside the
-  athanor's own fence (the claim row's owner and fence), not a second one.
+  is read (`Arca.ControlPlane.verify_held/1`; the transaction holds the
+  database's write lock from its start), so a takeover of the server's
+  slot either lands first — and this answers `{:error, :not_owner}` with
+  nothing taken — or waits until the claim has committed. This is the
+  server's check, beside the athanor's own fence (the claim row's owner
+  and fence), not a second one.
   """
   @spec claim(
           Prima.Actor.t(),
@@ -103,14 +100,14 @@ defmodule Arca.ProvisioningClaims do
 
   @doc """
   Move the lease `lease_ms` past now, while `owner` still holds `fence`
-  under the member's `slot` — the one the claim was taken under, never one
+  under the server's `slot` — the one the claim was taken under, never one
   read again since.
 
   The slot is verified live in the renewal's own transaction before the
   row is written (`Arca.ControlPlane.verify_held/1`), as `claim/5` verifies
-  it: a member that lost its slot keeps no lease, `{:error, :not_owner}`
+  it: a server that lost its slot keeps no lease, `{:error, :not_owner}`
   with nothing written, so the claim of an attempt that can no longer
-  publish runs out and a successor takes it. A member that won its slot
+  publish runs out and a successor takes it. A server that won its slot
   back holds a new generation, which is not the slot named here.
   """
   @spec renew(
@@ -140,7 +137,7 @@ defmodule Arca.ProvisioningClaims do
 
   @doc """
   Write the attempt's verdict, `outcome` (`ready` or `failed`), and its
-  `detail`, while `owner` still holds `fence` under the member's `slot`,
+  `detail`, while `owner` still holds `fence` under the server's `slot`,
   and with it `stamps`, the athanor row's own record of that verdict
   (`Arca.Athanors.set/2` on the actor's athanor: readiness, or the failure
   a person reads).
@@ -149,7 +146,7 @@ defmodule Arca.ProvisioningClaims do
   it, then the verdict is written by compare-and-set, then the stamps —
   only once the verdict landed. A claim that was taken over, or already
   settled, answers `:stale` and writes neither; a slot that is no longer
-  the member's answers `{:error, :not_owner}` and writes neither; stamps
+  the server's answers `{:error, :not_owner}` and writes neither; stamps
   the row refuses roll the verdict back and answer the refusal. So an
   athanor is never marked ready, nor a failure recorded over its
   successor's, by an attempt that no longer holds both.
@@ -199,7 +196,7 @@ defmodule Arca.ProvisioningClaims do
 
   It names no slot. A release is given only once the attempt and the work
   it started beside itself have stopped, and it hands the athanor to the
-  next attempt sooner than the lease would; a member that lost its slot
+  next attempt sooner than the lease would; a server that lost its slot
   publishes nothing by giving the claim back.
   """
   @spec release(Prima.Actor.t(), String.t(), pos_integer()) :: :ok | :stale | refusal()
@@ -230,21 +227,18 @@ defmodule Arca.ProvisioningClaims do
 
   @doc """
   Hold the athanor's claim for the rest of the caller's transaction, as a
-  write that publishes for the attempt: `true` while the member still
+  write that publishes for the attempt: `true` while the server still
   holds `slot` — the one the claim was taken under, never one read again
   since — and the row still reads `owner` at `fence` with no outcome;
   `false` otherwise. In either case nothing about the claim changes but
   the instant it was last touched.
 
-  The slot is verified first (`Arca.ControlPlane.verify_held/1`, whose
-  shared hold on the slot's lease row lasts until the caller commits), in
-  the order `claim/5` takes them. The claim is then held by a conditional
-  WRITE and not a read, on purpose: a read inside a transaction is a
-  check-then-act, and a takeover landing between it and the work it guards
-  leaves the work written under a claim its owner has lost. A write takes
-  the claim row for the length of the transaction. So a takeover of either
-  the slot or the claim lands first — and this answers `false` — or waits
-  behind the commit, which is the ordering the guard needs.
+  The slot is verified first (`Arca.ControlPlane.verify_held/1`), in the
+  order `claim/5` takes them, and the claim is then held by a conditional
+  write. The caller's locking transaction holds the database's write lock
+  from its start, so a takeover of either the slot or the claim lands
+  first — and this answers `false` — or waits behind the commit, which is
+  the ordering the guard needs.
 
   Called from inside `Arca.Repo.locking_transaction/2`, which is where its
   guarantee lives and which `verify_held/1` requires; it raises like
@@ -406,7 +400,7 @@ defmodule Arca.ProvisioningClaims do
   end
 
   # `write` in one locking transaction that first verifies `slot` live, as
-  # `claim/5` does: a slot that is not the member's rolls back as
+  # `claim/5` does: a slot that is not the server's rolls back as
   # `{:error, :not_owner}` with nothing written. The public entry that
   # calls it holds the `with_db_rescue`, as the row-plane convention has it
   # (`Arca.DbRescueCoverageTest` reads each public entry's own body).
@@ -428,7 +422,7 @@ defmodule Arca.ProvisioningClaims do
 
   defp lease_end(now, lease_ms), do: DateTime.add(now, lease_ms, :millisecond)
 
-  # The cell's lease clock, shared with every other row a member holds.
+  # The database's lease clock, shared with every other leased row.
   # It raises when the store cannot answer, which each entry point's
   # `with_db_rescue` turns into this module's own refusal.
   defp now, do: Arca.ServerMetaStorage.now!()

@@ -52,7 +52,7 @@ defmodule Sanctum.Session do
   @token_bytes 32
   # Year 9999 — used as expires_at when TTL is 0 (infinite)
   # Microsecond precision so it dumps cleanly into the `:utc_datetime_usec`
-  # `expires_at` column on both adapters.
+  # `expires_at` column.
   @never_expires ~U[9999-12-31 23:59:59.999999Z]
 
   # `{:ok, 0}` is sessions that never idle out, an intentional self-hosted

@@ -162,9 +162,9 @@ defmodule Sanctum.Door.Store do
           | {:error, :not_found | :platform_admin | :unavailable | :not_owner}
   def remove(id) when is_binary(id), do: deleted(id, :any)
 
-  # Reads the entry `id`, its row locked against a concurrent allow or
-  # approval, and whether the person it names carries the mark under the
-  # administrators' lock, decides, and deletes it, all in one transaction:
+  # Reads the entry `id` and whether the person it names carries the mark,
+  # decides, and deletes it, all in one transaction, whose write lock keeps
+  # a concurrent allow or approval out:
   # `:request` deletes only a pending request (`:not_a_request`).
   defp deleted(id, which) do
     admins_locked(fn marked? ->

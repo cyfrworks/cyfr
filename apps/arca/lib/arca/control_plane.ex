@@ -3,9 +3,10 @@
 
 defmodule Arca.ControlPlane do
   @moduledoc """
-  Whether this member of the cell holds its slot, and under which
+  Whether this server holds its slot on its database, and under which
   generation — the `cell_leases` row it claims, and the cached copy every
-  gate reads.
+  gate reads. One server runs on a database (`Cyfr.Cell`); its slot's
+  predecessor or successor is the boot that held or takes the same row.
 
   Every gate in the product asks `held?/0` on the way in: the operation
   catalog before dispatch, the ownership plug on every request, the runner
@@ -18,35 +19,33 @@ defmodule Arca.ControlPlane do
 
   ## The row
 
-  One row per member SLOT, keyed by the node's distribution name and not
-  by a boot. A restarted member takes its own row over rather than opening
+  One row per SLOT, keyed by the node's distribution name and not
+  by a boot. A restarted server takes its own row over rather than opening
   a second one beside it, and the row survives a release, so a returning
-  member's generation carries on from its predecessor's instead of
-  starting again at one — a member that came back must never reissue a
+  server's generation carries on from its predecessor's instead of
+  starting again at one — a server that came back must never reissue a
   generation a worker has already retired.
 
   `generation` and `fence` do different jobs. `generation` is the outward
-  stamp on what the member issues — worker assignments, host-call
+  stamp on what the server issues — worker assignments, host-call
   bindings, bridge grants — and rises only when THIS slot is taken over
   past its lease. `fence` is the row's write token, raised by every write,
   so a renew is itself a compare-and-set and two writers cannot
-  interleave. A holder compares generations per issuing member and never
-  across members: `(node, generation)` is the fence and `boot` is the
-  identity.
+  interleave. A holder compares generations per issuing node:
+  `(node, generation)` is the fence and `boot` is the identity.
 
   ## The two clocks
 
-  Which member holds a slot is decided on DATABASE time
-  (`Arca.ServerMetaStorage.now!/0`), inside the statement that writes the
-  row: a take compares the lease it is replacing against the database's
-  clock, so members whose own clocks have drifted still agree.
+  Which boot holds a slot is decided on DATABASE time
+  (`Arca.ServerMetaStorage.now!/0`), inside the transaction that writes
+  the row: a take compares the lease it is replacing against the
+  database's clock.
 
-  How long a member goes on believing its own answer is decided on that
-  member's MONOTONIC clock. `record/1` is handed a duration — the time
+  How long a server goes on believing its own answer is decided on that
+  server's MONOTONIC clock. `record/1` is handed a duration — the time
   left of the lease just won — not a deadline, and `held?/0` counts it
-  down locally. A duration cannot carry the skew between a member's clock
-  and the database's, and a monotonic countdown cannot be moved by a clock
-  step, a leap second or an operator's hand. `take/3` and `renew/1` read
+  down locally. A monotonic countdown cannot be moved by a step of the
+  wall clock, a leap second or an operator's hand. `take/3` and `renew/1` read
   the monotonic clock BEFORE they issue their write and derive the
   remainder from that instant, less `margin_ms/0` for the two clocks'
   rate difference, so what this module believes always runs out before the
@@ -54,65 +53,30 @@ defmodule Arca.ControlPlane do
 
   ## The generation
 
-  `generation/0` is the member's, not the cell's. It rises when this
-  member's slot is taken over by a successor and at no other time, so a
-  peer joining or leaving the cell invalidates nothing this member issued.
+  `generation/0` is the server's slot's. It rises when this server's slot
+  is taken over by a successor and at no other time.
 
-    * `{:ok, n}` — this member holds `n`.
-    * `:none` — no member claims a slot in this deployment, so there is no
+    * `{:ok, n}` — this server holds `n`.
+    * `:none` — no server claims a slot in this deployment, so there is no
       generation to stamp and nothing to fence.
-    * `{:error, :unavailable}` — a slot is claimed here but this member
+    * `{:error, :unavailable}` — a slot is claimed here but this server
       holds no generation: before its claim is won, or after it lost the
       row. Never `:none`: the generation is not known, so nothing may be
       issued or checked under one.
 
   ## Who writes it
 
-  The cell's claimant, and nothing else. This module keeps no timer and no
+  The claimant (`Cyfr.Cell`), and nothing else. This module keeps no timer and no
   process: `take/3`, `renew/1` and `release/0` are called from the
   claimant's own process and leave the cached standing behind them.
   `verify_held/1` writes nothing: it is how a security transaction or a
-  fenced publication (`Arca.FencedPublication`) proves, under a key-share
-  row lock, that the slot it runs for is still this member's. A take and
-  a release lock the row `FOR UPDATE` before they write it, so each waits
-  for the writes that hold the row before it and, once it holds the row,
-  holds off new ones; a renew changes no key column, so it waits for none
-  of them (see "The lease row's locks").
-
-  ## The lease row's locks
-
-  On PostgreSQL a holder-only write holds its slot's row `FOR KEY SHARE`
-  from its check to its commit (`verify_held/1`); a take or a release
-  takes the row `FOR UPDATE` before it writes and holds it to its commit;
-  a renew takes the lock every `UPDATE` that changes no key column takes,
-  which conflicts with a take's or a release's and not with a holder's.
-
-  A take or a release waits for every holder-only write that holds the row
-  before it does. Once it holds the row, a holder-only write that starts
-  waits for it and then finds the slot taken or released. One that starts
-  while the take or the release is still waiting may go ahead and commit
-  under the standing owner, which is safe: the take or the release has
-  written nothing yet, and judges the row only once it holds it, after
-  that write has committed. Whether such a write queues or goes ahead is
-  PostgreSQL's choice (today a key-share lock passes a waiting
-  `FOR UPDATE`), not a promise of its documentation, and the fence holds
-  either way.
-
-  So a steady overlap of holder-only writes can delay a take or a release.
-  The delay is bounded. Every locking transaction ends within its deadline
-  (the repository's 15 s checkout, a standing transition's minute). A
-  take-over is possible only once the lease has run out, and then
-  `verify_held/1` answers `:lost` and a stale writer's transaction gives
-  the row back at once, so only writes begun before the lapse hold it. A
-  release is the member's own: if its own writes keep it waiting past its
-  deadline it answers `{:error, :database_error}` and the slot is recorded
-  lost, so the member stops renewing and admitting, the lease runs out, and
-  its successor's take is bounded as above.
-
-  A deadlock PostgreSQL detects among the rows holder-only writes lock
-  aborts one transaction, which commits nothing; its entry point answers
-  `{:error, :database_error}` (a person reads "The store could not answer
-  — retry shortly").
+  fenced publication (`Arca.FencedPublication`) proves, inside its locking
+  transaction, that the slot it runs for is still this server's. Every
+  locking transaction holds the database's one write lock from its start
+  (`Arca.Repo.locking_transaction/2`), so a take, a renew, a release and
+  every holder-only write run one after another: a holder-only write that
+  starts after a take or a release has committed finds its slot taken or
+  released.
 
   ## Its own connection
 
@@ -120,34 +84,37 @@ defmodule Arca.ControlPlane do
   (`ARCHITECTURE.md` §6.4), so each of the three writes is one
   `Arca.Repo.locking_transaction/2` on a pool of one connection of its
   own (`pool_spec/1`), started beside the main pool and selected for the
-  call alone: a full ordinary pool never delays it. On SQLite the
-  transaction also asks for the control plane's turn (`Arca.WriteTurn`),
+  call alone: a full ordinary pool never delays it. The transaction also
+  asks for the control plane's turn (`Arca.WriteTurn`),
   which is issued ahead of every queued audit writer. Where the pool is
   configured and not running, the write fails; it never falls back to
   the ordinary pool. The reads (`roster/0`,
   `live_member?/1`, `slot/1`) write nothing and stay on the ordinary
   pool, and `verify_held/1` runs in its caller's transaction.
 
-  ## One release per cell
+  ## One server
 
-  A cell runs one release: members of two releases on one database would
-  each read the other's rows, and the bus payloads the other broadcasts,
-  with code that did not write them. So every slot row carries the release
-  of the boot that holds it (`Prima.Version.current/0`), and a member whose
-  release differs from a live member's is refused its slot: `take/3` answers
-  `{:error, {:mixed_release, other}}` and writes nothing; an expired slot
-  of any release is taken and stamped. Every take and renewal stamps the
-  boot's release on the row, so every slot names one.
+  One server holds a database. Ownership is acquired or revived only
+  while no row under another node stands live on the database's clock:
+  `take/3`, and a `renew/1` that finds its own lease run out (a
+  revival), answer `{:busy, row}` with that row and write nothing. A
+  refused take records nothing; a refused revival records the loss, as a
+  renewal that finds its row taken does, so the server holds no slot and
+  no generation and its next act is a take. The check and the write it
+  admits are one `Arca.Repo.locking_transaction/2`, which holds the
+  database's one write lock from its start (`Arca.Repo.transaction_lock/1`
+  on a key of the control plane's own asserts only that a transaction is
+  open), and the database clock is read inside it: two
+  first takes under two node keys share no row, and the write lock makes
+  the second see the first. Every renewal is such a transaction too, so a
+  renewal of a standing lease cannot slip past a take that judged it run
+  out.
 
-  The check and the write it admits are one transaction, after
-  `Arca.Repo.transaction_lock/1` on a key of the control plane's own and
-  the database clock read after that lock was won. Two first joins on
-  fresh node keys share no row, so on PostgreSQL only the lock makes the
-  second see the first; SQLite's write lock serializes them already.
-  `renew/1` takes the same lock, so a renewal that finds its own lease run
-  out — a revival, which brings a member back into the cell as a take
-  does — runs the same check, and a renewal of a standing lease cannot
-  slip past a take that judged it expired.
+  ## The release on the row
+
+  Every take and renewal stamps the release of the boot that holds the
+  slot (`Prima.Version.current/0`) on the row, so every slot names one:
+  `cyfr update` reads it to name a live server it refuses.
 
   What a write won is published only once its transaction has committed:
   a rollback, a raised commit or a store that cannot answer publishes
@@ -171,7 +138,7 @@ defmodule Arca.ControlPlane do
   # by (`Arca.Repo.put_dynamic_repo/1`).
   @pool :arca_control_plane_pool
 
-  # How much of a won lease a member gives up before it believes it holds
+  # How much of a won lease a server gives up before it believes it holds
   # one, covering the rate difference between its monotonic clock and the
   # database's wall clock over a single lease.
   @margin_ms 1_000
@@ -180,19 +147,19 @@ defmodule Arca.ControlPlane do
   # rounds whoever keeps winning holds it.
   @rounds 3
 
-  # The server-wide lock a take and a renewal hold while they compare this
-  # member's release with the live slots'. Fixed at compile time, so every
-  # member of every release computes the same key.
-  @release_lock :erlang.phash2("arca:cell_release")
+  # The key a take and a renewal name to `Arca.Repo.transaction_lock/1`
+  # while they look for a live row under another node; their
+  # transaction's write lock keeps them apart.
+  @owner_lock :erlang.phash2("arca:one_server")
 
   @typedoc """
-  What this member holds: its slot for a further `ms` milliseconds on the
+  What this server holds: its slot for a further `ms` milliseconds on the
   local monotonic clock, nothing after a lapse, or nothing recorded yet.
   """
   @type standing :: {:held, non_neg_integer()} | :lost | :unclaimed
 
   @typedoc """
-  The slot this member won: the row's key, the boot holding it, the
+  The slot this server won: the row's key, the boot holding it, the
   generation it stamps outward, the fence its next write names and the
   release the boot runs.
   """
@@ -206,7 +173,7 @@ defmodule Arca.ControlPlane do
         }
 
   @doc """
-  Whether this member holds its slot right now. No query, no process, no
+  Whether this server holds its slot right now. No query, no process, no
   wall clock.
   """
   @spec held?() :: boolean()
@@ -214,14 +181,14 @@ defmodule Arca.ControlPlane do
     case :persistent_term.get(@standing_key, :unclaimed) do
       {:held, deadline} -> System.monotonic_time(:millisecond) < deadline
       :lost -> false
-      # With a claimant, a member that has recorded nothing holds nothing:
-      # the fail-closed direction, and the state of every member between
+      # With a claimant, a server that has recorded nothing holds nothing:
+      # the fail-closed direction, and the state of every server between
       # its start and its first claim. Without one every boot holds.
       :unclaimed -> not claimed?()
     end
   end
 
-  @doc "The generation this member holds. See the module doc."
+  @doc "The generation this server holds. See the module doc."
   @spec generation() :: {:ok, pos_integer()} | :none | {:error, :unavailable}
   def generation do
     case :persistent_term.get(@generation_key, nil) do
@@ -232,7 +199,7 @@ defmodule Arca.ControlPlane do
   end
 
   @doc """
-  The slot this member last won, as it was written. `:none` before a take
+  The slot this server last won, as it was written. `:none` before a take
   and after a release or a loss. A term read, like `held?/0`.
   """
   @spec held() :: {:ok, slot()} | :none
@@ -244,17 +211,17 @@ defmodule Arca.ControlPlane do
   end
 
   @doc """
-  The slot a host-owned write of this member names
+  The slot a host-owned write of this server names
   (`Arca.FencedPublication`, `Arca.ProvisioningClaims.claim/5`), from the
   cached standing alone — a term read, like `held?/0`. What it answers is
   the writer's claim and never the guarantee: the write's own transaction
   verifies it live (`verify_held/1`).
 
-    * `{:ok, slot}` — the slot this member won and still believes it
+    * `{:ok, slot}` — the slot this server won and still believes it
       holds.
     * `{:ok, :none}` — no claimant runs in this deployment (`claimed?/0`
       is false) and no slot was recorded, so there is nothing to fence.
-    * `{:error, :not_owner}` — a claimant runs here and this member holds
+    * `{:error, :not_owner}` — a claimant runs here and this server holds
       no slot: before its first take, after a loss or a release, or past
       its own countdown.
   """
@@ -275,7 +242,7 @@ defmodule Arca.ControlPlane do
   Whether a claimant runs in this deployment: always in a release. Only a
   test build reads `:control_plane_claim_enabled` (`Prima.TestSeam`), and
   only an explicit `false` there turns the claimant off. Without a
-  claimant no member holds a slot, so a host-owned write has none to be
+  claimant no server holds a slot, so a host-owned write has none to be
   fenced by (`member_slot/0`).
   """
   @spec claimed?() :: boolean()
@@ -285,7 +252,7 @@ defmodule Arca.ControlPlane do
         Application.get_env(:arca, :control_plane_claim_enabled, true) != false
       end)
 
-  @doc "The slice of a won lease a member does not count as its own."
+  @doc "The slice of a won lease a server does not count as its own."
   @spec margin_ms() :: pos_integer()
   def margin_ms, do: @margin_ms
 
@@ -329,34 +296,31 @@ defmodule Arca.ControlPlane do
 
     * A slot nobody has ever held is inserted at generation 1, fence 1.
     * A slot this same boot already holds is renewed in place: its fence
-      rises and its generation does NOT, because a member is not its own
+      rises and its generation does NOT, because a server is not its own
       successor and must not fence out work it is still running.
     * A slot whose lease has run out is taken over: owner replaced,
       generation and fence both raised by one, so the predecessor's
       outward artifacts are refused by the holders that compare them and
       its own renew writes nothing.
-    * A slot a live peer holds answers `{:busy, row}` and writes nothing.
-    * A live slot under another node key whose release is not this
-      boot's answers `{:error, {:mixed_release, other}}` and writes
-      nothing.
+    * A slot another live boot holds answers `{:busy, row}` and writes nothing.
+    * While a row under another node stands live, the take answers
+      `{:busy, row}` with that row and writes nothing (see "One server").
 
   The boot's release is `Prima.Version.current/0`; `opts[:release]`
-  names another only for a test standing in for a member of another
+  names another only for a test standing in for a boot of another
   release. Every write stamps it on the row, and the slot won carries it,
-  so the member's renewals compare and stamp the same one. The takeover
-  names the fence it read, so a peer racing this take loses its
+  so the server's renewals stamp the same one. The takeover
+  names the fence it read, so a take racing this one loses its
   compare-and-set rather than both replacing the same row.
 
-  The row is read `FOR UPDATE` and judged on the clock read after that
-  lock, so a take waits for every holder-only write that holds the row
-  before it (`verify_held/1`) and for a renew being written, and a
-  holder-only write that starts once the take holds the row waits for it
-  and then finds its slot gone (see "The lease row's locks").
+  The row is judged on the clock read once the transaction holds the
+  write lock, so a holder-only write that starts after the take has
+  committed finds its slot gone.
   """
   @spec take(String.t(), String.t(), pos_integer(), keyword()) ::
           {:ok, slot()}
           | {:busy, map()}
-          | {:error, :database_error | {:mixed_release, String.t()}}
+          | {:error, :database_error}
   def take(node, owner, lease_ms, opts \\ [])
       when is_binary(node) and node != "" and is_binary(owner) and owner != "" and
              is_integer(lease_ms) and lease_ms > 0 and is_list(opts) do
@@ -366,54 +330,54 @@ defmodule Arca.ControlPlane do
     # every wait shortens the countdown and none lengthens it.
     started = System.monotonic_time(:millisecond)
 
-    take = fn -> admit_and_take(node, owner, lease_ms, release) end
+    take = fn -> admit_and_take(node, {owner, release}, lease_ms) end
 
     case write("Arca.ControlPlane.take", take) do
       {:ok, {:ok, row}} -> {:ok, won(row, lease_ms, started)}
       {:ok, {:busy, _row} = busy} -> busy
-      {:ok, {:mixed_release, other}} -> {:error, {:mixed_release, other}}
       _unwritten -> {:error, :database_error}
     end
     |> Arca.Data.project()
   end
 
   @doc """
-  Push the slot this member holds `lease_ms` further out, and record the
+  Push the slot this server holds `lease_ms` further out, and record the
   time won.
 
-  The statement names the owner and the fence this member last wrote, so
+  The statement names the owner and the fence this server last wrote, so
   it is itself a compare-and-set. Zero rows means a successor took the
-  slot — its generation is above this one's, and everything this member
+  slot — its generation is above this one's, and everything this server
   issued is now older than everything the successor issues. The loss is
   recorded BEFORE this function returns, so nothing is admitted between
   the discovery and the next gate.
 
-  The statement changes no key column (the row's one key is its node), so
-  on PostgreSQL it takes no lock a holder-only write holds against it:
-  it neither waits for the writes in flight under this slot
-  (`verify_held/1`, `FOR KEY SHARE`) nor makes them wait, however long
-  they run. It waits only for a take or a release holding the row
-  `FOR UPDATE`. On SQLite it waits, as every write does, for the
-  database's one write lock.
+  It waits, as every write does, for the database's one write lock: a
+  holder-only write that has verified its slot (`verify_held/1`) holds
+  that lock until it commits or rolls back, and the renewal waits for it
+  as a take-over and a release do.
 
   A lease that merely ran out is still renewed while the row reads this
-  member: nobody has taken it, so it is still this member's. What the
-  member believed had already lapsed on its own countdown, so it admitted
+  server: nobody has taken it, so it is still this server's. What the
+  server believed had already lapsed on its own countdown, so it admitted
   nothing in the gap. Such a renewal is a revival, and it is admitted as a
-  take is: beside a live slot of another release it answers
-  `{:error, {:mixed_release, other}}`, writes nothing and records nothing
-  (see "One release per cell").
+  take is: while a row under another node stands live it answers
+  `{:busy, row}` and writes nothing, and the loss is recorded before it
+  returns, so the server holds no slot and no generation and its next act
+  is a take (see "One server"). A take that judged the lease run out
+  raises its fence, so a renewal written after it matches no row and
+  answers `:taken`.
 
-  `{:error, :database_error}` records nothing: a member that cannot reach
+  `{:error, :database_error}` records nothing: a server that cannot reach
   the row does not know it lost it, and its countdown runs out on its own.
   So does a renewal that could not take the lock within its deadline, and
   one whose transaction did not commit.
   """
   @spec renew(pos_integer()) ::
           {:ok, slot()}
+          | {:busy, map()}
           | :taken
           | :unclaimed
-          | {:error, :database_error | {:mixed_release, String.t()}}
+          | {:error, :database_error}
   def renew(lease_ms) when is_integer(lease_ms) and lease_ms > 0 do
     case held() do
       :none ->
@@ -425,46 +389,53 @@ defmodule Arca.ControlPlane do
         case write("Arca.ControlPlane.renew", fn -> push_out(slot, lease_ms) end) do
           {:ok, {:renewed, renewed}} -> {:ok, won(renewed, lease_ms, started)}
           {:ok, :taken} -> :taken
-          {:ok, {:mixed_release, other}} -> {:error, {:mixed_release, other}}
+          {:ok, {:busy, _row} = busy} -> busy
           _unwritten -> {:error, :database_error}
         end
     end
   end
 
-  # The lock comes before the clock read, so the lease compared below is
-  # judged at an instant no take holding the lock can come after. The
-  # lease is the row's as it reads now, at the fence this member last
-  # wrote; a row that no longer reads this member is the update's to
+  # The clock is read inside the transaction's write lock, so the lease
+  # compared below is judged at an instant no take can come after. A lease
+  # that has run out is a revival, refused while another node's row
+  # stands live. The row is renewed while it still reads this server at
+  # the fence it last wrote; a row that no longer does is the update's to
   # answer, which writes nothing.
   defp push_out(slot, lease_ms) do
-    :ok = Arca.Repo.transaction_lock(@release_lock)
+    :ok = Arca.Repo.transaction_lock(@owner_lock)
     now = Arca.ServerMetaStorage.now!()
-    release = slot.release
 
     lease = Arca.Repo.one(from(l in mine(slot), select: l.lease_until))
     revival? = lease != nil and DateTime.compare(lease, now) != :gt
 
-    case if(revival?, do: other_release(slot.node, release, now), else: :none) do
-      :none -> renew_row(slot, release, lease_ms, now)
-      {:other, other} -> {:mixed_release, other}
+    case if(revival?, do: other_live(slot.node, now), else: nil) do
+      nil ->
+        renew_row(slot, lease_ms, now)
+
+      row ->
+        # Recorded as the refusal answers, inside the transaction, as a
+        # renewal that finds its row taken records it: another server holds
+        # the database whether or not this transaction commits.
+        lost()
+        {:busy, row}
     end
   end
 
-  defp renew_row(slot, release, lease_ms, now) do
+  defp renew_row(slot, lease_ms, now) do
     slot
     |> mine()
     |> Arca.Repo.update_all(
       set: [
         lease_until: lease_end(now, lease_ms),
         fence: slot.fence + 1,
-        release: release,
+        release: slot.release,
         updated_at: now
       ]
     )
     |> case do
       {1, _} ->
         # What the statement set, not what a later read would see: the
-        # renew keeps this member's own generation, and a successor's must
+        # renew keeps this server's own generation, and a successor's must
         # never be mistaken for it.
         {:renewed, %{slot | fence: slot.fence + 1, lease_until: lease_end(now, lease_ms)}}
 
@@ -477,18 +448,15 @@ defmodule Arca.ControlPlane do
   end
 
   @doc """
-  Give this member's slot up: the row is left with its lease already run
+  Give this server's slot up: the row is left with its lease already run
   out, so a successor takes it at once and the generation still rises on
   that take. The row is never deleted, and its owner and generation are
   kept.
 
-  `:taken` when the row is no longer this member's at this fence, and then
-  nothing is written. Either way this member holds nothing afterwards.
-
-  As a take does, a release locks the row `FOR UPDATE` before it writes:
-  it waits for every holder-only write that holds the row before it, and
-  one that starts once the release holds the row waits for it and then
-  finds the lease run out (see "The lease row's locks").
+  `:taken` when the row is no longer this server's at this fence, and then
+  nothing is written. Either way this server holds nothing afterwards.
+  A holder-only write that starts after the release has committed finds
+  the lease run out.
   """
   @spec release() :: :ok | :taken | :unclaimed | {:error, :database_error}
   def release do
@@ -508,12 +476,8 @@ defmodule Arca.ControlPlane do
   end
 
   # The row left with its lease already run out, while it is still this
-  # member's at the fence it last wrote. It is locked `FOR UPDATE` first and
-  # the clock read after that lock, as a take locks it: a release waits for
-  # the holder-only writes that hold the row before it, and holds off those
-  # that start once it holds the row, which then find the lease run out.
+  # server's at the fence it last wrote.
   defp give_up(slot) do
-    _held = slot |> mine() |> Arca.QueryHelpers.for_update() |> Arca.Repo.one()
     now = Arca.ServerMetaStorage.now!()
 
     slot
@@ -530,24 +494,13 @@ defmodule Arca.ControlPlane do
   node, owner and generation as `take/3` won them — still names the row,
   under a lease that stands on the database's clock.
 
-  The row is read under a key-share lock held until the caller commits
-  (`Arca.QueryHelpers.for_key_share/1`). On PostgreSQL any number of this
-  member's transactions hold it at once, so they do not serialize on
-  their own row; a successor's take and a release lock the row
-  `FOR UPDATE` before they write it, so each waits until every one of them
-  holding the row commits, and one that starts once the take or the release
-  holds the row waits for it (see "The lease row's locks").
-  The claimant's renew changes no key column, so it neither waits for
-  them nor is waited for: it can only push `lease_until` out and raise
-  `fence`, under the same node, owner and generation this checked, and
-  a holder-only write reads neither again. On SQLite the read is plain
-  and the locking transaction's write lock serializes every writer of
-  the row, the renew included. Nothing is written, so the fence the
-  claimant's renew names does not move.
+  The locking transaction's write lock serializes every writer of the
+  row, the renew included, until the caller commits. Nothing is written,
+  so the fence the claimant's renew names does not move.
 
-  The lease is compared with the database's clock read AFTER the lock was
-  won, so a wait behind a release or a takeover cannot pass on an instant
-  taken before it, and a lease that ran out with no successor refuses
+  The lease is compared with the database's clock read once the
+  transaction holds the lock, so a wait behind a release or a takeover
+  cannot pass on an instant taken before it, and a lease that ran out with no successor refuses
   exactly as a takeover does. Never touches the cached standing:
   `renew/1` writes that, and it is not called here.
 
@@ -580,7 +533,6 @@ defmodule Arca.ControlPlane do
         where: l.node == ^node and l.owner == ^owner and l.generation == ^generation,
         select: l.lease_until
       )
-      |> Arca.QueryHelpers.for_key_share()
 
     case Arca.Repo.one(held) do
       nil ->
@@ -594,10 +546,10 @@ defmodule Arca.ControlPlane do
   end
 
   @doc """
-  The member's slot as a step of the caller's locking transaction: the
-  slot this member believes it holds now (`member_slot/0`), verified on
-  the database (`verify_held/1`, whose lock on the lease row a takeover
-  then waits on until the transaction ends). A member that holds none,
+  The server's slot as a step of the caller's locking transaction: the
+  slot this server believes it holds now (`member_slot/0`), verified on
+  the database (`verify_held/1`; a takeover waits for the transaction's
+  write lock until it ends). A server that holds none,
   or whose slot was taken or ran out, rolls the transaction back with
   `:not_owner`; where no claimant runs it passes. Called after the last
   lock its transaction takes, it judges the slot the write commits under.
@@ -616,12 +568,10 @@ defmodule Arca.ControlPlane do
   # ---- the roster ------------------------------------------------------------
 
   @doc """
-  The cell's live members: every `cell_leases` row whose lease still
-  stands on the cell's clock, newest slot first.
-
-  A member refreshes its copy on its own renew tick, so a roster is at
-  most one tick stale, and staleness only ever affects a PROPOSAL — where
-  a singleton should run. What actually runs it is a claim row.
+  The live slots: every `cell_leases` row whose lease still stands on the
+  database's clock, by node. `cyfr update`, `cyfr backup` and
+  `cyfr restore` refuse to go on while one stands
+  (`Cyfr.Release.live_slots/0`).
   """
   @spec roster() :: {:ok, [map()]} | {:error, :database_error}
   def roster do
@@ -640,9 +590,9 @@ defmodule Arca.ControlPlane do
   end
 
   @doc """
-  Whether `boot` is a live member's boot: the one question behind every
-  "is the claimant still alive?" in the cell — a turn's holder, an
-  occurrence's claimant, an attempt's runner.
+  Whether `boot` is a live server's boot: the one question behind every
+  "is the claimant still alive?" — a turn's holder, an occurrence's
+  claimant, an attempt's runner.
 
   Because `Prima.Boot.id/0` embeds the node, a claim left by an OLDER boot
   of the same node is not live, which is exactly right: that boot is gone
@@ -676,8 +626,8 @@ defmodule Arca.ControlPlane do
   # ---- the cache -------------------------------------------------------------
 
   @doc """
-  Record what this member holds. The claimant's writes call it; a test
-  that needs a member in a given state calls it too.
+  Record what this server holds. The claimant's writes call it; a test
+  that needs a server in a given state calls it too.
 
   `{:held, ms}` is a DURATION, counted down from now on the local
   monotonic clock — see the module doc for why it is not a deadline.
@@ -690,8 +640,8 @@ defmodule Arca.ControlPlane do
     do: :persistent_term.put(@standing_key, standing)
 
   @doc """
-  Record the generation this member won, or `:none` where no member claims
-  a slot. `forget_generation/0` for a member that holds none: its
+  Record the generation this server won, or `:none` where no server claims
+  a slot. `forget_generation/0` for a server that holds none: its
   generation is unknown, which is not the same as there being none.
   """
   @spec record_generation(pos_integer() | :none) :: :ok
@@ -700,7 +650,7 @@ defmodule Arca.ControlPlane do
   def record_generation(generation) when is_integer(generation) and generation > 0,
     do: :persistent_term.put(@generation_key, generation)
 
-  @doc "Unrecord the generation: this member holds none and none is known."
+  @doc "Unrecord the generation: this server holds none and none is known."
   @spec forget_generation() :: :ok
   def forget_generation do
     _ = :persistent_term.erase(@generation_key)
@@ -708,9 +658,9 @@ defmodule Arca.ControlPlane do
   end
 
   @doc """
-  Record the slot this member holds, so `renew/1` and `release/0` know
+  Record the slot this server holds, so `renew/1` and `release/0` know
   which row to write against. `take/3` calls it with what it won; a test
-  putting a member back in a state it held calls it too.
+  putting a server back in a state it held calls it too.
   """
   @spec record_slot(slot()) :: :ok
   def record_slot(
@@ -721,7 +671,7 @@ defmodule Arca.ControlPlane do
              is_binary(release),
       do: :persistent_term.put(@slot_key, slot)
 
-  @doc "Unrecord the slot: this member holds none, so its next act is a take."
+  @doc "Unrecord the slot: this server holds none, so its next act is a take."
   @spec forget() :: :ok
   def forget do
     _ = :persistent_term.erase(@slot_key)
@@ -731,7 +681,7 @@ defmodule Arca.ControlPlane do
   # ---- internal --------------------------------------------------------------
 
   # One of the three writes: a locking transaction on the control plane's
-  # own connection, which on SQLite asks for the control plane's turn.
+  # own connection, which asks for the control plane's turn.
   # `{:ok, answer}` once it has committed, and `{:error, :database_error}`
   # for everything else: a store that could not answer, a lock not taken in
   # time, a commit that raised, a transaction rolled back, or an own pool
@@ -815,35 +765,28 @@ defmodule Arca.ControlPlane do
     forget()
   end
 
-  # The release check and the take it admits, in one transaction, after the
-  # control plane's release lock: the clock every round below reads is
-  # read after the lock was won.
-  defp admit_and_take(node, owner, lease_ms, release) do
-    :ok = Arca.Repo.transaction_lock(@release_lock)
+  # The check for another live owner and the take it admits, in one
+  # transaction under its write lock: the clock every round below reads is
+  # read once that lock is held.
+  defp admit_and_take(node, boot, lease_ms) do
+    :ok = Arca.Repo.transaction_lock(@owner_lock)
 
-    case other_release(node, release, Arca.ServerMetaStorage.now!()) do
-      :none -> do_take(node, {owner, release}, lease_ms, @rounds)
-      {:other, other} -> {:mixed_release, other}
+    case other_live(node, Arca.ServerMetaStorage.now!()) do
+      nil -> do_take(node, boot, lease_ms, @rounds)
+      row -> {:busy, row}
     end
   end
 
-  # A slot under another node key whose lease stands at `now` and whose
-  # release is not this member's. This member's own key is left to the
-  # take, where a live row of another boot is `{:busy, row}`.
-  defp other_release(node, mine, now) do
-    query =
-      from(l in CellLease,
-        where: l.node != ^node and l.lease_until > ^now,
-        where: l.release != ^mine,
-        order_by: [asc: l.node],
-        limit: 1,
-        select: l.release
-      )
-
-    case Arca.Repo.all(query) do
-      [] -> :none
-      [other] -> {:other, other}
-    end
+  # A row under another node key whose lease stands at `now`. This
+  # server's own key is left to the take, where a live row of another boot
+  # is `{:busy, row}`.
+  defp other_live(node, now) do
+    from(l in CellLease,
+      where: l.node != ^node and l.lease_until > ^now,
+      order_by: [asc: l.node],
+      limit: 1
+    )
+    |> Arca.Repo.one()
   end
 
   defp do_take(node, _owner, _lease_ms, 0) do
@@ -855,16 +798,11 @@ defmodule Arca.ControlPlane do
 
   # What a write that landed is answered with is built from what the
   # statement SET, never re-read. A read after the write could see a
-  # successor's row and hand this member a generation that is not its
+  # successor's row and hand this server a generation that is not its
   # own — the quietest way there is to believe a fence that fences
   # nothing.
-  #
-  # The row is read under `FOR UPDATE` and the clock after that lock, so a
-  # take waits for every holder-only write that holds the row before it (each
-  # holds it `FOR KEY SHARE`, `verify_held/1`) and for a renew being written,
-  # and holds off those that start once it holds the row, until it commits.
   defp do_take(node, {owner, release} = boot, lease_ms, rounds) do
-    row = node |> by_node() |> Arca.QueryHelpers.for_update() |> Arca.Repo.one()
+    row = read(node)
     now = Arca.ServerMetaStorage.now!()
 
     case row do
@@ -877,7 +815,7 @@ defmodule Arca.ControlPlane do
         cond do
           live?(row, now) and row.owner == owner ->
             # This boot's own slot, still standing: pushed out under the
-            # same generation. A member is not its own successor.
+            # same generation. A server is not its own successor.
             if push(row, release, lease_ms, now),
               do: {:ok, pushed(row, release, lease_ms, now)},
               else: do_take(node, boot, lease_ms, rounds - 1)
@@ -987,7 +925,7 @@ defmodule Arca.ControlPlane do
     )
   end
 
-  # The row while it is still this member's, at the fence it last wrote.
+  # The row while it is still this server's, at the fence it last wrote.
   defp mine(%{node: node, owner: owner, fence: fence}) do
     from(l in CellLease, where: l.node == ^node and l.owner == ^owner and l.fence == ^fence)
   end

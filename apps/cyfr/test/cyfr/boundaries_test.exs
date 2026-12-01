@@ -308,7 +308,7 @@ defmodule Cyfr.BoundariesTest do
       defmodule Cyfr.Planted do
         alias Ecto.Adapters.SQLite3
         def a(adapter), do: adapter == SQLite3
-        def b(adapter), do: adapter == Ecto.Adapters.Postgres
+        def b(statement), do: Ecto.Adapters.SQL.query!(Arca.Repo, statement)
       end
       '''
 
@@ -317,7 +317,7 @@ defmodule Cyfr.BoundariesTest do
              ]) ==
                [
                  "apps/cyfr/lib/cyfr/planted.ex:2 names Ecto.Adapters.SQLite3",
-                 "apps/cyfr/lib/cyfr/planted.ex:4 names Ecto.Adapters.Postgres"
+                 "apps/cyfr/lib/cyfr/planted.ex:4 names Ecto.Adapters.SQL"
                ]
 
       assert Boundaries.adapter_violations([
@@ -3178,7 +3178,6 @@ defmodule Cyfr.BoundariesTest.CompilerPlants do
       stderr_to_stdout: true,
       env: [
         {"MIX_ENV", "dev"},
-        {"CYFR_DATABASE", "sqlite"},
         {"MIX_BUILD_PATH", Path.join(@root, "_build/boundary_plant")},
         # Recorded in the reused build, which outlives this copy.
         {"MIX_DEPS_PATH", Mix.Project.deps_path()}

@@ -1450,35 +1450,29 @@ defmodule Arca.ExecutionTakeoverTest do
   @moduledoc """
   A stale member's admission of a feed's run, in the sequence that makes
   one stale with no clock drift and no edit to the lease row: the member's
-  cached standing passes, the admission waits on its athanor's row, the
-  member's lease runs out on the cell's clock, a successor takes the slot
+  cached standing passes, the member's lease runs out on the cell's
+  clock, a successor takes the slot
   through `Arca.ControlPlane.take/3`, and only then does the admission go
-  on. Admission verifies the member's slot in its own transaction, after
-  its last lock, so it commits nothing: no execution, no attempt, no
+  on. Admission verifies the member's slot in its own transaction, under
+  the write lock, so it commits nothing: no execution, no attempt, no
   started occurrence and no `execution.started` event.
 
-  The admission runs on a connection of its own, outside the sandbox. On
-  PostgreSQL it really waits, on the athanor's row, which another
-  transaction holds locked across the expiry and the takeover. SQLite's
-  one write lock would hold the successor's take behind that transaction
-  too, so there the takeover commits first and the admission runs while
-  this member's cached standing still says it holds the slot: the same
+  The admission runs on a connection of its own, outside the sandbox,
+  while this member's cached standing still says it holds the slot: the
   divergence between the cache and the row. The case works in an athanor
   of its own, whose rows it deletes when it ends.
   """
 
-  # Writes the process-wide standing record and the claimant switch, and
-  # holds a row locked across connections; the case restores both.
+  # Writes the process-wide standing record and the claimant switch; the
+  # case restores both.
   use ExUnit.Case, async: false
 
   import Ecto.Query, only: [from: 2]
-  import Arca.Test.Adapter, only: [postgres?: 0]
 
   alias Arca.{ControlPlane, CronSchedule, ScheduleOccurrences}
   alias Arca.Schemas.{CellLease, ExecutionAttempt, ScheduleOccurrence}
   alias Arca.Schemas.CronSchedule, as: ScheduleRow
   alias Arca.Schemas.Execution, as: Row
-  alias Arca.Test.LockWait
   alias Ecto.Adapters.SQL.Sandbox
 
   # Short enough to run out while the case waits; the setup is done under
@@ -1541,7 +1535,7 @@ defmodule Arca.ExecutionTakeoverTest do
     execution_id = Prima.UUID7.execution_id()
 
     answer =
-      stale_write(slot, lock_athanor(athanor), fn ->
+      stale_write(slot, fn ->
         Arca.Execution.admit(
           %{
             id: execution_id,
@@ -1616,46 +1610,16 @@ defmodule Arca.ExecutionTakeoverTest do
     {feed, occurrence}
   end
 
-  defp lock_athanor(athanor) do
-    fn ->
-      from(a in Arca.Schemas.Athanor, where: a.id == ^athanor)
-      |> Arca.QueryHelpers.for_update()
-      |> Arca.Repo.one()
-    end
-  end
-
   # ---- the stale write ---------------------------------------------------------
 
-  # The member's cached standing passes, `write` waits, the lease runs out
-  # and a successor takes the slot, then `write` goes on: on PostgreSQL it
-  # waits on `lock`, held by another transaction until the takeover has
-  # committed; on SQLite the takeover commits first. Answers what `write`
+  # The member's cached standing passes, the lease runs out and a
+  # successor takes the slot, then `write` goes on. Answers what `write`
   # answered.
-  defp stale_write(slot, lock, write) do
+  defp stale_write(slot, write) do
     slot = expiring!(slot)
     assert ControlPlane.held?()
-    test = self()
-
-    if postgres?() do
-      holder = holding(lock)
-
-      writer =
-        Task.async(fn ->
-          unboxed(fn ->
-            send(test, {:backend, backend_pid()})
-            write.()
-          end)
-        end)
-
-      assert_receive {:backend, backend}, 15_000
-      LockWait.await_lock_wait!(backend, [], timeout_ms: 10_000)
-      taken_over!(slot)
-      release(holder)
-      Task.await(writer, 30_000)
-    else
-      taken_over!(slot)
-      unboxed(write)
-    end
+    taken_over!(slot)
+    unboxed(write)
   end
 
   # The member renews to a short lease, a write of its own, and its
@@ -1706,173 +1670,4 @@ defmodule Arca.ExecutionTakeoverTest do
   end
 
   defp unboxed(fun), do: Sandbox.unboxed_run(Arca.Repo, fun)
-
-  # Run `lock` in a transaction of its own and hold it open until
-  # `release/1`.
-  defp holding(lock) do
-    test = self()
-
-    task =
-      Task.async(fn ->
-        unboxed(fn ->
-          Arca.Repo.transaction(fn ->
-            lock.()
-            send(test, {:holding, self()})
-
-            receive do
-              :commit -> :ok
-            end
-          end)
-        end)
-      end)
-
-    assert_receive {:holding, _pid}, 15_000
-    task
-  end
-
-  defp release(task) do
-    send(task.pid, :commit)
-    assert {:ok, _} = Task.await(task, 30_000)
-  end
-
-  defp backend_pid do
-    %{rows: [[pid]]} = Arca.Repo.query!("SELECT pg_backend_pid()")
-    pid
-  end
-end
-
-defmodule Arca.ExecutionSeedLockOrderTest do
-  @moduledoc """
-  A child whose admission names read threads joins them into its
-  ancestors' execution rows before it takes any attempt row, the order a
-  takeover takes them in, so the two never deadlock
-  (`Arca.Execution.admit/2`).
-
-  The case runs on PostgreSQL alone, on connections of its own outside
-  the sandbox, in an athanor of its own whose rows it deletes when it
-  ends: SQLite's one write lock serializes the two transactions.
-  """
-
-  use ExUnit.Case, async: false
-
-  import Ecto.Query, only: [from: 2]
-
-  alias Arca.Execution
-  alias Arca.Schemas.ExecutionAttempt
-  alias Arca.Schemas.Execution, as: Row
-  alias Arca.Test.LockWait
-  alias Ecto.Adapters.SQL.Sandbox
-
-  setup tags do
-    Arca.Test.Sandbox.setup!(tags)
-    :ok
-  end
-
-  @tag :postgres
-  test "a child naming read threads waits on its root's row a takeover holds, and neither deadlocks" do
-    athanor = "ath_exec_seed_#{System.unique_integer([:positive])}"
-    unboxed(fn -> Arca.Test.Actor.ensure_athanor_row(athanor) end)
-
-    on_exit(fn ->
-      unboxed(fn ->
-        ids = from(e in Row, where: e.athanor_id == ^athanor, select: e.id)
-
-        Arca.Repo.delete_all(
-          from(i in "execution_events", where: i.execution_id in subquery(ids))
-        )
-
-        Arca.Repo.delete_all(from(a in ExecutionAttempt, where: a.athanor_id == ^athanor))
-        Arca.Repo.delete_all(from(e in Row, where: e.athanor_id == ^athanor))
-        Arca.Repo.delete_all(from(a in Arca.Schemas.Athanor, where: a.id == ^athanor))
-      end)
-    end)
-
-    grant = unboxed(fn -> Arca.Test.Actor.grant(athanor) end)
-    root = "exec_root_#{System.unique_integer([:positive])}"
-
-    {:ok, %{attempt: %{attempt: attempt}}} =
-      unboxed(fn -> admit(athanor, root, %{}, grant) end)
-
-    test = self()
-
-    # A takeover's order: the root's execution row, then its current
-    # attempt, held apart so the admission can start between them.
-    takeover =
-      Task.async(fn ->
-        unboxed(fn ->
-          Arca.Repo.transaction(fn ->
-            from(e in Row, where: e.athanor_id == ^athanor and e.id == ^root)
-            |> Arca.QueryHelpers.for_update()
-            |> Arca.Repo.one!()
-
-            send(test, :root_held)
-
-            receive do
-              :take_attempt -> :ok
-            end
-
-            from(a in ExecutionAttempt, where: a.athanor_id == ^athanor and a.attempt == ^attempt)
-            |> Arca.QueryHelpers.for_update()
-            |> Arca.Repo.one!()
-
-            :taken
-          end)
-        end)
-      end)
-
-    assert_receive :root_held, 15_000
-    child = "exec_child_#{System.unique_integer([:positive])}"
-
-    admission =
-      Task.async(fn ->
-        unboxed(fn ->
-          send(test, {:backend, backend_pid()})
-
-          admit(
-            athanor,
-            child,
-            %{parent_execution_id: root, root_execution_id: root, read_threads: ["thr_a"]},
-            grant
-          )
-        end)
-      end)
-
-    assert_receive {:backend, backend}, 15_000
-    LockWait.await_lock_wait!(backend, [], timeout_ms: 10_000)
-    send(takeover.pid, :take_attempt)
-
-    assert {:ok, :taken} = Task.await(takeover, 30_000)
-    assert {:ok, %{execution: %{id: ^child}}} = Task.await(admission, 30_000)
-
-    assert {:ok, ["thr_a"]} =
-             unboxed(fn ->
-               Execution.read_threads(Arca.Test.Actor.local(athanor_id: athanor), root)
-             end)
-  end
-
-  defp admit(athanor, id, lineage, grant) do
-    Execution.admit(
-      Map.merge(
-        %{
-          id: id,
-          reference: "r:local.seed:1.0.0",
-          user_id: "user_test",
-          athanor_id: athanor,
-          function: "api#run",
-          origin: :programmatic
-        },
-        lineage
-      )
-      |> then(&Map.put_new(&1, :root_execution_id, &1[:parent_execution_id])),
-      grant: grant,
-      verify: &Arca.Test.Actor.verify/1
-    )
-  end
-
-  defp unboxed(fun), do: Sandbox.unboxed_run(Arca.Repo, fun)
-
-  defp backend_pid do
-    %{rows: [[pid]]} = Arca.Repo.query!("SELECT pg_backend_pid()")
-    pid
-  end
 end

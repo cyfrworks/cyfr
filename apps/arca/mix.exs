@@ -40,10 +40,8 @@ defmodule Arca.MixProject do
 
   # Persistence and nothing above it: the schemas, the queries, the
   # transactions, the blob doors, the cache and the leases, over the
-  # shapes the contracts own. Both database drivers ship in every build —
-  # the single switch is CYFR_DATABASE, which flips `:arca, :repo_adapter`
-  # at compile time — and so does the S3 object-store adapter, opt-in via
-  # `:arca, :storage_adapter`.
+  # shapes the contracts own, on SQLite. The S3 object-store adapter ships
+  # in every build, opt-in via `:arca, :storage_adapter`.
   defp deps do
     [
       {:prima, in_umbrella: true},
@@ -53,7 +51,6 @@ defmodule Arca.MixProject do
       {:ecto_sql, "~> 3.12"},
       {:ecto_sqlite3, "~> 0.26.0"},
       {:exqlite, "~> 0.43.0"},
-      {:postgrex, "~> 0.21"},
       {:jason, "~> 1.4"},
       # The S3 storage adapter: its transport and its SigV4 signing.
       {:req, "~> 0.5"},

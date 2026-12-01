@@ -27,8 +27,8 @@
 #            it takes, every holder's run being bounded by its own hold
 #   folder   the build folder the command compiles into or reads, which
 #            another row of the stage may use too: dev (Mix's default
-#            _build/dev), dev_pg, test or test_pg, the _build folder of
-#            that name; or - for a row that uses none of them
+#            _build/dev) or test, the _build folder of that name; or -
+#            for a row that uses none of them
 #   when     always; tests, when the stage's touched tests are not none;
 #            comma-separated path globs with Git's :(glob) meaning, when a
 #            path of the changed set matches one; or named, never by the
@@ -75,8 +75,7 @@
 # The touched tests are the changed apps/*/test/**/*_test.exs files that
 # exist, and apps/<app>/test/<path>_test.exs for each changed
 # apps/<app>/lib/<path>.ex, deleted or not, where that test exists; never a
-# deleted path, nothing under apps/cyfr/test/cluster (its suite needs
-# -a postgres --only cluster and an object store); sorted, each once.
+# deleted path; sorted, each once.
 # Handoff's take, besides, the test files that name what the change
 # defines or reads: for each changed apps/*/lib/**.ex and
 # apps/*/test/support/**.ex or .exs, deleted or not, each module and
@@ -151,7 +150,7 @@
 # tree is both snapshots, uncommitted when the two snapshots are one other
 # tree, moved when they differ, unknown when Git could not say),
 # `reproduce <run> <checks>` when --reproduce was given,
-# `selected <check> <adapter> <files>` for each test row's planned files,
+# `selected <check> <files>` for each test row's planned files,
 # `left <name> <count>` for each name the selection left to the pull
 # request's run, and `row <line>` for each summary line, the stdout's,
 # which say what ran, and `base <commit>`, the commit the changed set was
@@ -205,7 +204,7 @@ work_tree() {
 # directory, then its one line on stderr; 1, saying so, when it cannot be
 # written.
 receipt() {
-  local result=passed commit head_tree=unknown end_tree state i check adapter named listed line text
+  local result=passed commit head_tree=unknown end_tree state i check named listed line text
   [ "$1" = 0 ] || result="failed $1"
   # HEAD is read once, at the end, and its tree is that commit's.
   if commit=$(git rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null); then
@@ -233,13 +232,11 @@ receipt() {
     for i in ${rows[@]+"${!rows[@]}"}; do
       [ -z "${reasons[$i]-x}" ] && runner "$i" || continue
       IFS=$'\t' read -r _ _ check _ <<<"${rows[$i]}"
-      adapter=sqlite
-      [[ " $r_options " =~ \ -a\ ([a-z]+)\  ]] && adapter=${BASH_REMATCH[1]}
       listed=
       for named in "${r_paths[@]}"; do
         if [ "$named" = '$STAGE_TESTS' ]; then listed+=" ${row_tests[$i]-}"; else listed+=" $named"; fi
       done
-      echo "selected $check $adapter${listed% }"
+      echo "selected $check${listed% }"
     done
     for line in ${left_names[@]+"${left_names[@]}"}; do echo "left $line"; done
     [ -z "${deps_line:-}" ] || echo "row $deps_line"
@@ -361,8 +358,8 @@ while IFS= read -r line || [ -n "$line" ]; do
   esac
   [[ $r_hold =~ ^[1-9][0-9]{0,5}$ ]] || refuse 65 "$table:$number: the hold '$r_hold' is not seconds"
   case $r_folder in
-    dev | dev_pg | test | test_pg | -) ;;
-    *) refuse 65 "$table:$number: the folder '$r_folder' is not dev, dev_pg, test, test_pg or -" ;;
+    dev | test | -) ;;
+    *) refuse 65 "$table:$number: the folder '$r_folder' is not dev, test or -" ;;
   esac
   [ "$r_quarters" != - ] || [ "$r_folder" = - ] || refuse 65 "$table:$number: a row of no quarter names no build folder"
   case $r_when in
@@ -409,13 +406,11 @@ else
   for path in ${changed[@]+"${changed[@]}"}; do
     test_path=
     case $path in
-      apps/cyfr/test/cluster/*) ;;
       apps/*/test/*_test.exs) [ -f "$path" ] && test_path=$path ;;
       apps/*/lib/*.ex)
         app=${path#apps/}; app=${app%%/*}
         rel=${path#apps/"$app"/lib/}
         test_path="apps/$app/test/${rel%.ex}_test.exs"
-        case $test_path in apps/cyfr/test/cluster/*) test_path= ;; esac
         [ -n "$test_path" ] && [ -f "$test_path" ] || test_path= ;;
     esac
     if [ -n "$test_path" ]; then tests+=("$test_path"); fi
@@ -448,7 +443,6 @@ changed, touched = paths(3), set(paths(4))
 def git(*args):
     return subprocess.run(["git", *args], capture_output=True, check=True).stdout.decode("utf-8", "replace")
 
-def cluster(path): return path.startswith("apps/cyfr/test/cluster/")
 def is_test(path): return re.fullmatch(r"apps/[^/]+/test/.*_test\.exs", path, re.S) is not None
 def is_source(path):
     return not is_test(path) and re.fullmatch(r"apps/[^/]+/(lib/.*\.ex|test/support/.*\.exs?)", path, re.S) is not None
@@ -456,7 +450,7 @@ def is_source(path):
 suite = sorted(os.fsdecode(p) for p in subprocess.run(
     ["git", "ls-files", "-co", "--exclude-standard", "-z", "--", ":(glob)apps/*/test/**/*_test.exs"],
     capture_output=True, check=True).stdout.split(b"\0") if p)
-suite = [p for p in suite if not cluster(p) and os.path.isfile(p)]
+suite = [p for p in suite if os.path.isfile(p)]
 text = {p: open(p, encoding="utf-8", errors="replace").read() for p in suite}
 
 # A module is named by its whole dotted name, never as the prefix of a
@@ -497,7 +491,7 @@ def defined(source):
 
 consumers = []
 for path in changed:
-    if is_test(path) or cluster(path):
+    if is_test(path):
         continue
     if is_source(path):
         source = open(path, encoding="utf-8", errors="replace").read() if os.path.isfile(path) else git("show", f"{base}:{path}")

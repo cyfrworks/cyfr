@@ -160,12 +160,11 @@ defmodule Arca.TurnFenceRaceTest do
   end
 
   # And under real concurrency, that exactly one lands. The loser's answer
-  # is deliberately not pinned here: on SQLite the store serializes writers,
-  # so the second transaction can be refused for the write lock before it
-  # ever reads the fence, and asserting `:superseded` made this case depend
-  # on which of the two refusals the adapter reached first — it passed alone
-  # and failed in a full leg. What must hold either way is that the loser
-  # did not land.
+  # is deliberately not pinned here: the store serializes writers, so the
+  # second transaction can be refused for the write lock before it ever
+  # reads the fence, and asserting `:superseded` would make this case
+  # depend on which of the two refusals the store reaches first. What must
+  # hold either way is that the loser did not land.
   test "of two transitions that read the same fence, one lands", %{actor: actor, turn: turn} do
     results =
       1..2

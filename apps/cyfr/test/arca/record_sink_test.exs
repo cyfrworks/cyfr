@@ -182,11 +182,9 @@ defmodule Arca.RecordSinkRevisionRaceTest do
   use ExUnit.Case, async: false
 
   import ExUnit.CaptureLog
-  import Arca.Test.Adapter, only: [postgres?: 0]
 
   alias Arca.ConsentStorage
   alias Arca.RecordSink
-  alias Arca.Test.LockWait
   alias Ecto.Adapters.SQL.Sandbox
 
   @ingress "r:local.sink-race|@ingress|default"
@@ -257,13 +255,9 @@ defmodule Arca.RecordSinkRevisionRaceTest do
 
         assert_receive {:holding, holder}, 15_000
 
-        test = self()
-
         revision =
           Task.async(fn ->
             unboxed(fn ->
-              if postgres?(), do: send(test, {:backend, backend_pid()})
-
               ConsentStorage.insert_revision(
                 attrs(athanor, profile),
                 [ref(@ingress, low), ref(@named, high)],
@@ -272,13 +266,8 @@ defmodule Arca.RecordSinkRevisionRaceTest do
             end)
           end)
 
-        # The batch holds a row the revision locks: the revision waits on it.
-        if postgres?() do
-          assert_receive {:backend, backend}, 15_000
-          LockWait.await_lock_wait!(backend, [], timeout_ms: 10_000)
-        else
-          refute Task.yield(revision, 300), "the revision did not wait for the batch"
-        end
+        # The batch holds the write lock: the revision waits on it.
+        refute Task.yield(revision, 300), "the revision did not wait for the batch"
 
         send(holder, :go)
         assert :ok = Task.await(batch, 30_000)
@@ -332,12 +321,6 @@ defmodule Arca.RecordSinkRevisionRaceTest do
       granted_by: "test",
       granted_via: "bootstrap"
     }
-  end
-
-  # The backend of the current connection, so another can watch it wait.
-  defp backend_pid do
-    %{rows: [[pid]]} = Arca.Repo.query!("SELECT pg_backend_pid()")
-    pid
   end
 
   defp actor(athanor), do: Prima.Actor.in_athanor(athanor)

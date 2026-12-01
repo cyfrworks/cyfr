@@ -12,26 +12,20 @@ defmodule Arca.UsersMarkingRaceTest do
   refused; a removal that committed first is written over by the marking's
   allow; a deny that committed first refuses the marking's allow, and the
   marking rolls back. However many such changes run at once, each is
-  answered and none fails on a deadlock. On PostgreSQL the second waits on
-  the advisory lock; on SQLite on the write lock the first holds.
+  answered and none fails on a deadlock. The second waits on the write
+  lock the first holds.
   """
 
   use ExUnit.Case, async: false
 
   import Ecto.Query, only: [from: 2, where: 2]
-  import Arca.Test.Adapter, only: [postgres?: 0]
 
   alias Arca.{ControlPlane, Doors, Users}
   alias Arca.Schemas.{CellLease, PersonIdentity, ServerAllowlistEntry, User}
-  alias Arca.Test.LockWait
   alias Ecto.Adapters.SQL.Sandbox
 
   defp unboxed(fun), do: Sandbox.unboxed_run(Arca.Repo, fun)
   defp server, do: Prima.Actor.system()
-
-  defp backend do
-    if postgres?(), do: hd(hd(Arca.Repo.query!("SELECT pg_backend_pid()").rows))
-  end
 
   setup do
     hold_slot!()
@@ -155,9 +149,6 @@ defmodule Arca.UsersMarkingRaceTest do
     end)
   end
 
-  # The wait every change of the administrators makes behind another.
-  @admins_wait ["pg_advisory_xact_lock"]
-
   # Holds the first change's transaction once its decision is made, until
   # the test lets it go on.
   defp holding(test) do
@@ -173,17 +164,16 @@ defmodule Arca.UsersMarkingRaceTest do
     task
   end
 
-  defp second(test, change, fragments) do
+  defp second(test, change) do
     task =
       Task.async(fn ->
         unboxed(fn ->
-          send(test, {:second, backend()})
+          send(test, :second)
           change.()
         end)
       end)
 
-    assert_receive {:second, waiting}, 5_000
-    if postgres?(), do: LockWait.await_lock_wait!(waiting, fragments, event: "advisory")
+    assert_receive :second, 5_000
     refute Task.yield(task, 300), "the second change decided while the first held its lock"
     task
   end
@@ -206,7 +196,7 @@ defmodule Arca.UsersMarkingRaceTest do
   } do
     test = self()
     marking = first(fn -> mark(person, admin, holding(test)) end)
-    removal = second(test, fn -> remove(person) end, @admins_wait)
+    removal = second(test, fn -> remove(person) end)
 
     send(marking.pid, :go)
     assert {:ok, %{platform_admin_at: %DateTime{}}} = Task.await(marking, 25_000)
@@ -221,7 +211,7 @@ defmodule Arca.UsersMarkingRaceTest do
        } do
     test = self()
     removal = first(fn -> remove(person, holding(test)) end)
-    marking = second(test, fn -> mark(person, admin) end, @admins_wait)
+    marking = second(test, fn -> mark(person, admin) end)
 
     send(removal.pid, :go)
     assert {:ok, :removed} = Task.await(removal, 25_000)
@@ -235,7 +225,7 @@ defmodule Arca.UsersMarkingRaceTest do
   } do
     test = self()
     marking = first(fn -> mark(person, admin, holding(test)) end)
-    denial = second(test, fn -> deny(person) end, @admins_wait)
+    denial = second(test, fn -> deny(person) end)
 
     send(marking.pid, :go)
     assert {:ok, %{platform_admin_at: %DateTime{}}} = Task.await(marking, 25_000)
@@ -247,7 +237,7 @@ defmodule Arca.UsersMarkingRaceTest do
        %{admin: admin, person: person} do
     test = self()
     denial = first(fn -> deny(person, holding(test)) end)
-    marking = second(test, fn -> mark(person, admin) end, @admins_wait)
+    marking = second(test, fn -> mark(person, admin) end)
 
     send(denial.pid, :go)
     assert {:ok, %{effect: "deny"}} = Task.await(denial, 25_000)
@@ -269,8 +259,8 @@ defmodule Arca.UsersMarkingRaceTest do
     # reads the administrators before it commits, and the marking of
     # `other` after: neither locks a row the other holds.
     marking = first(fn -> mark(person, admin, holding(test)) end)
-    clearing = second(test, fn -> clear(person, admin) end, @admins_wait)
-    later = second(test, fn -> mark(other, admin) end, @admins_wait)
+    clearing = second(test, fn -> clear(person, admin) end)
+    later = second(test, fn -> mark(other, admin) end)
 
     send(marking.pid, :go)
     assert {:ok, %{platform_admin_at: %DateTime{}}} = Task.await(marking, 25_000)

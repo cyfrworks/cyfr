@@ -1,8 +1,5 @@
 # Dependencies and build artifacts
 /_build/
-# Unanchored: a Postgres-leg build can land under apps/*/ too, and a
-# root-anchored rule silently missed those.
-_build_pg/
 /deps/
 node_modules/
 # The pinned wasm-tools a checkout's dev and test runs use (scripts/wasm-tools.sh)

@@ -5,7 +5,7 @@ defmodule Arca.FrameCredentials do
   @moduledoc """
   The per-open frame credentials' rows (`Arca.Schemas.FrameCredential`):
   one row per frame a shell opened, whose `state` is the standing of the
-  bearer the frame holds, so every member of the cell reads the same one.
+  bearer the frame holds.
   `Sanctum.TinctureAuth` is the one caller above this layer; the rows are
   security rows no domain or surface names.
 
@@ -30,11 +30,11 @@ defmodule Arca.FrameCredentials do
   ## Ownership
 
   A mint, a resume, a renew and a consume each run in a locking
-  transaction that checks the member still owns its slot
+  transaction that checks the server still owns its slot
   (`Arca.ControlPlane.verify_held/1`) before it writes: a stale owner
   dispenses no credential, re-opens none, lengthens none and spends none,
   since an activation rests on the consume. A suspend
-  and a revoke only narrow, and are never refused for ownership: a member
+  and a revoke only narrow, and are never refused for ownership: a server
   that lost its slot may still close what it opened.
 
   Every function takes the actor first. An athanor actor reads and writes
@@ -81,7 +81,7 @@ defmodule Arca.FrameCredentials do
 
   Refused with `:no_athanor` for an actor that names none, `{:invalid,
   errors}` for a missing or malformed field, `:conflict` for a frame id
-  the athanor already holds, `:not_owner` on a member that no longer owns
+  the athanor already holds, `:not_owner` on a server that does not own
   its slot, and `:database_error` when the store cannot answer.
   """
   @spec mint(Prima.Actor.t(), map()) ::
@@ -178,7 +178,7 @@ defmodule Arca.FrameCredentials do
   def suspend(%Prima.Actor{}, _id), do: {:error, :no_athanor}
 
   @doc """
-  Resume a suspended row, under the member's live ownership, with
+  Resume a suspended row, under the server's live ownership, with
   `deadline` as its deadline, state and deadline in one write: the bearer
   the resume signs is a new one, and the row lives as long as it does. A
   suspended row is resumed whatever its old deadline, since every bearer
@@ -201,8 +201,9 @@ defmodule Arca.FrameCredentials do
   def resume(%Prima.Actor{athanor_id: athanor_id} = actor, id, %DateTime{} = deadline)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(id) do
     Arca.Repo.owned("Arca.FrameCredentials.resume", fn ->
-      # The row is locked before the clock is read, so a resume that waited
-      # behind another write judges the deadline as it acts.
+      # The row and the clock are read once the transaction holds the write
+      # lock, so a resume that waited behind another write judges the
+      # deadline as it acts.
       row = locked_row(actor, id)
       now = Arca.ServerMetaStorage.now!()
 
@@ -219,7 +220,7 @@ defmodule Arca.FrameCredentials do
   def resume(%Prima.Actor{}, _id, _deadline), do: {:error, :no_athanor}
 
   @doc """
-  Renew an active row, under the member's live ownership: its deadline
+  Renew an active row, under the server's live ownership: its deadline
   becomes `deadline`, and its state, version, digest and grant revision
   stay as they are. A suspended row is `:suspended`, a revoked one
   `:revoked`, one past its deadline on the database's clock or a
@@ -277,14 +278,14 @@ defmodule Arca.FrameCredentials do
 
   @doc """
   Spend the validation row of the frame `frame_id` in the actor's
-  athanor, once: revoke it, under the member's live ownership, only when
+  athanor, once: revoke it, under the server's live ownership, only when
   it is a `validation` row, `active`, before its deadline on the
   database's clock, the actor's person's, and of `expected_digest`. Every
-  condition is read on the row this transaction locked, before it writes,
-  so of two consumes of one row exactly one revokes it.
+  condition is read on the row inside this locking transaction, before it
+  writes, so of two consumes of one row exactly one revokes it.
 
   Answers the revoked row. A row that is absent or fails any condition is
-  `:not_live`, and a member that lost its slot `:not_owner`; neither
+  `:not_live`, and a server that lost its slot `:not_owner`; neither
   writes anything, so a consume with the wrong digest leaves the row to
   one with the right one.
   """
@@ -294,8 +295,9 @@ defmodule Arca.FrameCredentials do
       when is_binary(athanor_id) and athanor_id != "" and is_binary(frame_id) and
              is_binary(expected_digest) do
     Arca.Repo.owned("Arca.FrameCredentials.consume", fn ->
-      # The row is locked before the clock is read, so a consume that
-      # waited behind another judges the deadline as it acts.
+      # The row and the clock are read once the transaction holds the write
+      # lock, so a consume that waited behind another judges the deadline
+      # as it acts.
       row = locked_frame(actor, frame_id)
       now = Arca.ServerMetaStorage.now!()
 
@@ -362,21 +364,19 @@ defmodule Arca.FrameCredentials do
     FrameCredential
     |> QueryHelpers.where_tenant(actor)
     |> where([f], f.id == ^id)
-    |> QueryHelpers.for_update()
     |> Arca.Repo.one()
   end
 
-  # The row of a frame id, which names one open in its athanor, read and
-  # locked under the actor's athanor.
+  # The row of a frame id, which names one open in its athanor, read
+  # under the actor's athanor.
   defp locked_frame(actor, frame_id) do
     FrameCredential
     |> QueryHelpers.where_tenant(actor)
     |> where([f], f.frame_id == ^frame_id)
-    |> QueryHelpers.for_update()
     |> Arca.Repo.one()
   end
 
-  # A row a consume may spend: every condition holds on the locked row
+  # A row a consume may spend: every condition holds on the row as read
   # before anything is written.
   defp consumable?(
          %FrameCredential{
@@ -415,7 +415,7 @@ defmodule Arca.FrameCredentials do
     if DateTime.compare(current, now) == :gt, do: {:ok, row}, else: {:error, :expired}
   end
 
-  # arca:unscoped-ok the row was read and locked under the actor's athanor (`locked_row/2`).
+  # arca:unscoped-ok the row was read under the actor's athanor (`locked_row/2`).
   defp extend(%FrameCredential{} = row, state, deadline, now) do
     if DateTime.compare(deadline, now) == :gt do
       row
@@ -429,7 +429,7 @@ defmodule Arca.FrameCredentials do
   defp set_state(%FrameCredential{state: to} = row, _from, to), do: {:ok, row}
   defp set_state(%FrameCredential{state: "revoked"}, _from, _to), do: {:error, :revoked}
 
-  # arca:unscoped-ok the row was read and locked under the actor's athanor (`locked_row/2` or `locked_frame/2`).
+  # arca:unscoped-ok the row was read under the actor's athanor (`locked_row/2` or `locked_frame/2`).
   defp set_state(%FrameCredential{state: from} = row, from, to) do
     row
     |> Ecto.Changeset.change(state: to, updated_at: Arca.ServerMetaStorage.now!())

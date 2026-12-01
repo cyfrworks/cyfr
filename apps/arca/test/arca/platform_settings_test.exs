@@ -13,8 +13,7 @@ defmodule Arca.PlatformSettingsTest do
   The installation and the cache are process-wide terms, so this runs
   alone and puts back whatever installation it found. A store that cannot
   answer is made by renaming the table inside the test's own sandbox
-  transaction, which the sandbox rolls back; on PostgreSQL the failed
-  statement ends the transaction, so each case does it last.
+  transaction, which the sandbox rolls back.
   """
 
   use ExUnit.Case, async: false

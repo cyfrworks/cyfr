@@ -185,8 +185,7 @@ defmodule CyfrWeb.EndpointHTTP2Test do
         |> Jason.decode!()
         |> Map.fetch!("names")
         |> hd()
-        |> Map.fetch!("public"),
-      "CYFR_DATABASE" => nil
+        |> Map.fetch!("public")
     }
 
     previous = Map.new(vars, fn {name, _value} -> {name, System.get_env(name)} end)

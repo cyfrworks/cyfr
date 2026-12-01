@@ -347,26 +347,20 @@ defmodule Arca.DoorsRaceTest do
   @moduledoc """
   An allow unless denied against a deny of the same identifier, each on
   its own connection: the deny holds its write open, the allow waits
-  behind it (PostgreSQL's row or index lock, SQLite's write lock), and
-  once the deny commits the allow finds it and writes nothing.
+  behind its write lock, and once the deny commits the allow finds it and
+  writes nothing.
   """
 
   use ExUnit.Case, async: false
 
   import Ecto.Query
-  import Arca.Test.Adapter, only: [postgres?: 0]
 
   alias Arca.Doors
   alias Arca.Schemas.ServerAllowlistEntry, as: Entry
-  alias Arca.Test.LockWait
   alias Ecto.Adapters.SQL.Sandbox
 
   defp unboxed(fun), do: Sandbox.unboxed_run(Arca.Repo, fun)
   defp server, do: Prima.Actor.system()
-
-  defp backend do
-    if postgres?(), do: hd(hd(Arca.Repo.query!("SELECT pg_backend_pid()").rows))
-  end
 
   setup do
     value = "per_" <> Prima.Digest.sha256_hex("door-race-#{System.unique_integer()}")
@@ -399,7 +393,7 @@ defmodule Arca.DoorsRaceTest do
 
     Task.async(fn ->
       unboxed(fn ->
-        send(test, {:allow, backend()})
+        send(test, :allow)
 
         Arca.Repo.transaction(fn ->
           case Doors.allow_unless_denied(server(), {"identifier", value}, %{added_by: "usr_i"}) do
@@ -414,11 +408,7 @@ defmodule Arca.DoorsRaceTest do
   defp race(value, deny) do
     assert_receive :deny_holds, 5_000
     allowing = allow(value)
-    assert_receive {:allow, pid}, 5_000
-
-    if postgres?(),
-      do: LockWait.await_lock_wait!(pid, [~s(INSERT INTO "server_allowlist")])
-
+    assert_receive :allow, 5_000
     refute Task.yield(allowing, 300), "the allow decided while the deny held its write"
 
     send(deny.pid, :commit)

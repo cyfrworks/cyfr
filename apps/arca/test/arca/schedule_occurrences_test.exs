@@ -1124,28 +1124,23 @@ defmodule Arca.ScheduleOccurrencesTakeoverTest do
   cell's clock, a successor takes the slot through
   `Arca.ControlPlane.take/3`, and only then does the write go on.
 
-  The writes run on connections of their own, outside the sandbox. On
-  PostgreSQL the write really waits, on a row lock another transaction
-  holds across the expiry and the takeover. SQLite's one write lock would
-  hold the successor's take behind that transaction too, so there the
+  The writes run on connections of their own, outside the sandbox. The
   takeover commits first and the write runs while this member's cached
-  standing still says it holds the slot: the same divergence between the
-  cache and the row. Either way the member's cached standing is held
-  throughout, so what refuses the write is the database. Each case works
-  in an athanor of its own, whose rows it deletes when it ends.
+  standing still says it holds the slot: the divergence between the cache
+  and the row. The member's cached standing is held throughout, so what
+  refuses the write is the database. Each case works in an athanor of its
+  own, whose rows it deletes when it ends.
   """
 
-  # Writes the process-wide standing record and the claimant switch, and
-  # holds rows locked across connections; each case restores both.
+  # Writes the process-wide standing record and the claimant switch; each
+  # case restores both.
   use ExUnit.Case, async: false
 
   import Ecto.Query, only: [from: 2]
-  import Arca.Test.Adapter, only: [postgres?: 0]
 
   alias Arca.{ControlPlane, CronSchedule, ScheduleOccurrences}
   alias Arca.Schemas.{CellLease, ScheduleOccurrence}
   alias Arca.Schemas.CronSchedule, as: ScheduleRow
-  alias Arca.Test.LockWait
   alias Ecto.Adapters.SQL.Sandbox
 
   # Short enough to run out while the case waits; the setup is done under
@@ -1198,7 +1193,7 @@ defmodule Arca.ScheduleOccurrencesTakeoverTest do
     before = unboxed(fn -> CronSchedule.get_for_daemon(schedule.id) end)
 
     answer =
-      stale_write(slot, lock_schedule(schedule.id), fn ->
+      stale_write(slot, fn ->
         ScheduleOccurrences.claim(schedule, slot.owner, cadence())
       end)
 
@@ -1225,19 +1220,17 @@ defmodule Arca.ScheduleOccurrencesTakeoverTest do
       end
 
       # The old member's late callback names its own claim and the
-      # execution it minted for the run. It waits on its first lock, its
-      # schedule's row, which an end takes before the occurrence's.
+      # execution it minted for the run.
       answer =
         stale_write(
           slot,
-          lock_schedule(schedule.id),
           fn -> late(unquote(writer), actor, occurrence.id, slot.owner, "exec_old") end,
           recovered_and_started
         )
 
-      # The slot is checked under the row lock before the claimant and the
-      # execution are compared: a member whose slot was taken over is
-      # refused for the slot, whoever holds the occurrence now.
+      # The slot is checked before the claimant and the execution are
+      # compared: a member whose slot was taken over is refused for the
+      # slot, whoever holds the occurrence now.
       assert answer == {:error, :not_owner}
 
       assert {:ok, %{state: "started", claimed_by: ^successor, execution_id: "exec_successor"}} =
@@ -1282,47 +1275,17 @@ defmodule Arca.ScheduleOccurrencesTakeoverTest do
   defp cadence(next \\ next_occurrence()),
     do: %{next_after: fn _instant -> {:ok, next} end, missed_bound_ms: :timer.hours(1)}
 
-  defp lock_schedule(id) do
-    fn ->
-      from(s in ScheduleRow, where: s.id == ^id)
-      |> Arca.QueryHelpers.for_update()
-      |> Arca.Repo.one()
-    end
-  end
-
   # ---- the stale write ---------------------------------------------------------
 
   # The member's cached standing passes, `write` waits, the lease runs out
-  # and a successor takes the slot, then `write` goes on. On PostgreSQL it
-  # waits on `lock`, held by a transaction that runs `then` once the
-  # takeover has committed and commits after it; on SQLite the takeover
-  # and `then` commit first. Answers what `write` answered.
-  defp stale_write(slot, lock, write, then \\ fn -> :ok end) do
+  # and a successor takes the slot, then `write` goes on: the takeover and
+  # `then` commit first. Answers what `write` answered.
+  defp stale_write(slot, write, then \\ fn -> :ok end) do
     slot = expiring!(slot)
     assert ControlPlane.held?()
-    test = self()
-
-    if postgres?() do
-      holder = holding(lock)
-
-      writer =
-        Task.async(fn ->
-          unboxed(fn ->
-            send(test, {:backend, backend_pid()})
-            write.()
-          end)
-        end)
-
-      assert_receive {:backend, backend}, 15_000
-      LockWait.await_lock_wait!(backend, [], timeout_ms: 10_000)
-      taken_over!(slot)
-      release(holder, then)
-      Task.await(writer, 30_000)
-    else
-      taken_over!(slot)
-      unboxed(then)
-      unboxed(write)
-    end
+    taken_over!(slot)
+    unboxed(then)
+    unboxed(write)
   end
 
   # The member renews to a short lease, a write of its own, and its
@@ -1373,38 +1336,4 @@ defmodule Arca.ScheduleOccurrencesTakeoverTest do
   end
 
   defp unboxed(fun), do: Sandbox.unboxed_run(Arca.Repo, fun)
-
-  # Run `lock` in a transaction of its own and hold it open until
-  # `release/2`, which runs its `then` in that transaction before it
-  # commits.
-  defp holding(lock) do
-    test = self()
-
-    task =
-      Task.async(fn ->
-        unboxed(fn ->
-          Arca.Repo.transaction(fn ->
-            lock.()
-            send(test, {:holding, self()})
-
-            receive do
-              {:commit, then} -> then.()
-            end
-          end)
-        end)
-      end)
-
-    assert_receive {:holding, _pid}, 15_000
-    task
-  end
-
-  defp release(task, then) do
-    send(task.pid, {:commit, then})
-    assert {:ok, _} = Task.await(task, 30_000)
-  end
-
-  defp backend_pid do
-    %{rows: [[pid]]} = Arca.Repo.query!("SELECT pg_backend_pid()")
-    pid
-  end
 end

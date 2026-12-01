@@ -9,7 +9,7 @@ defmodule Arca.SchemaVocabularyTest do
   The baseline spells each vocabulary as a literal CHECK, so the migration
   stays the frozen text its fingerprint hashes; the owning module is where
   the code reads the set. This reads each CHECK back from the live
-  catalog (`sqlite_master`, `pg_constraint`) and holds it equal to its
+  catalog (`sqlite_master`) and holds it equal to its
   owner's set, so the two cannot drift apart unseen. A constraint the
   catalog does not answer for fails the case: an empty read is never a
   match.
@@ -30,8 +30,6 @@ defmodule Arca.SchemaVocabularyTest do
   """
 
   use ExUnit.Case, async: false
-
-  import Arca.Test.Adapter, only: [sqlite?: 0]
 
   setup tags do
     Arca.Test.Sandbox.setup!(tags)
@@ -699,38 +697,19 @@ defmodule Arca.SchemaVocabularyTest do
   end
 
   # The column and the quoted values of one CHECK, as the live catalog
-  # spells it. SQLite keeps the CREATE TABLE text with each check inline;
-  # PostgreSQL answers the constraint's definition.
+  # spells it: the CREATE TABLE text keeps each check inline.
   defp check!(table, constraint) do
-    definition =
-      if sqlite?() do
-        %{rows: rows} =
-          Arca.Repo.query!(
-            "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?1",
-            [table]
-          )
+    %{rows: rows} =
+      Arca.Repo.query!(
+        "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?1",
+        [table]
+      )
 
-        assert [[sql]] = rows, "the catalog holds no table #{table}"
+    assert [[sql]] = rows, "the catalog holds no table #{table}"
 
-        assert [_, check] =
-                 Regex.run(~r/CONSTRAINT "?#{constraint}"? CHECK \((\w+ IN \([^)]*\))\)/, sql),
-               "#{table} carries no CHECK #{constraint}"
-
-        check
-      else
-        %{rows: rows} =
-          Arca.Repo.query!(
-            """
-            SELECT pg_get_constraintdef(c.oid)
-            FROM pg_constraint c JOIN pg_class t ON t.oid = c.conrelid
-            WHERE t.relname = $1 AND c.conname = $2 AND c.contype = 'c'
-            """,
-            [table, constraint]
-          )
-
-        assert [[check]] = rows, "#{table} carries no CHECK #{constraint}"
-        check
-      end
+    assert [_, definition] =
+             Regex.run(~r/CONSTRAINT "?#{constraint}"? CHECK \((\w+ IN \([^)]*\))\)/, sql),
+           "#{table} carries no CHECK #{constraint}"
 
     assert [_, column] =
              Regex.run(~r/^(?:CHECK )?\(*(\w+)\)?(?:::text)? (?:IN|= ANY)/, definition),
@@ -739,8 +718,8 @@ defmodule Arca.SchemaVocabularyTest do
     {column, Regex.scan(~r/'([^']*)'/, definition, capture: :all_but_first) |> List.flatten()}
   end
 
-  # A direct insert inside a savepoint, so a refused row leaves the test's
-  # transaction usable on PostgreSQL.
+  # A direct insert inside a savepoint, rolled back alone when the row is
+  # refused.
   defp insert!(table, row) do
     {:ok, result} = Arca.Repo.transaction(fn -> Arca.Repo.insert_all(table, [row]) end)
     result
@@ -921,10 +900,7 @@ defmodule Arca.SchemaVocabularyTest do
 
   # One column of one row, read past every schema.
   defp column!(table, column, id) do
-    placeholder = if sqlite?(), do: "?1", else: "$1"
-
-    %{rows: [[value]]} =
-      Arca.Repo.query!("SELECT #{column} FROM #{table} WHERE id = #{placeholder}", [id])
+    %{rows: [[value]]} = Arca.Repo.query!("SELECT #{column} FROM #{table} WHERE id = ?1", [id])
 
     value
   end

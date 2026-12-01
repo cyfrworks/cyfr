@@ -9,12 +9,9 @@ defmodule Sanctum.Tenancy.AthanorCensusTest do
   athanors counts it under the census lock (`Arca.AthanorCensus`), in the
   transaction that writes.
 
-  On PostgreSQL every racer is held behind a transaction that takes the
-  census lock and holds the athanors table against writes, until each
-  racer is seen waiting on the census lock; then all of them race when it
-  is let go. SQLite's one write lock admits one transaction at a time, so
-  there the same cases run as concurrent processes and show parity, not
-  the race.
+  The racers run as concurrent processes; SQLite's one write lock admits
+  one transaction at a time, so each counts what the ones before it
+  wrote.
 
   The cap is a stored setting, and a row written in a test's sandbox
   transaction is invisible to the racers' own connections, so it is
@@ -30,7 +27,6 @@ defmodule Sanctum.Tenancy.AthanorCensusTest do
 
   alias Arca.PlatformSettings, as: Store
   alias Arca.Schemas.{Athanor, User}
-  alias Arca.Test.{Adapter, LockWait}
   alias Ecto.Adapters.SQL.Sandbox
   alias Sanctum.Tenancy.{Athanors, Users}
 
@@ -136,72 +132,12 @@ defmodule Sanctum.Tenancy.AthanorCensusTest do
   # ---- the race ----------------------------------------------------------------
 
   # Run each call on a connection of its own and answer what each answered,
-  # in order. On PostgreSQL every call is held until all of them are seen
-  # waiting on the census lock.
+  # in order.
   defp race(calls) do
-    if Adapter.postgres?() do
-      holder = holding()
-      racers = Enum.map(calls, &racer/1)
-
-      for _ <- racers do
-        assert_receive {:backend, backend}, 15_000
-        LockWait.await_lock_wait!(backend, ["pg_advisory_xact_lock"], timeout_ms: 15_000)
-      end
-
-      release(holder)
-      Enum.map(racers, &Task.await(&1, 30_000))
-    else
-      calls |> Enum.map(&racer/1) |> Enum.map(&Task.await(&1, 30_000))
-    end
+    calls |> Enum.map(&racer/1) |> Enum.map(&Task.await(&1, 30_000))
   end
 
-  defp racer(call) do
-    test = self()
-
-    Task.async(fn ->
-      unboxed(fn ->
-        if Adapter.postgres?(), do: send(test, {:backend, backend_pid()})
-        call.()
-      end)
-    end)
-  end
-
-  # A transaction of its own that takes the census lock and holds the
-  # athanors table against writes, open until `release/1`. The table lock
-  # holds a racer that counted without waiting for the census lock before
-  # its row lands, so every racer is held, whichever statement holds it.
-  defp holding do
-    test = self()
-
-    task =
-      Task.async(fn ->
-        unboxed(fn ->
-          Arca.Repo.transaction(fn ->
-            Arca.AthanorCensus.lock()
-            Arca.Repo.query!("LOCK TABLE athanors IN SHARE MODE")
-            send(test, :holding)
-
-            receive do
-              :commit -> :ok
-            end
-          end)
-        end)
-      end)
-
-    assert_receive :holding, 15_000
-    task
-  end
-
-  defp release(task) do
-    send(task.pid, :commit)
-    assert {:ok, :ok} = Task.await(task, 30_000)
-  end
-
-  # The backend of the current connection, so another can watch it wait.
-  defp backend_pid do
-    %{rows: [[pid]]} = Arca.Repo.query!("SELECT pg_backend_pid()")
-    pid
-  end
+  defp racer(call), do: Task.async(fn -> unboxed(call) end)
 
   # ---- fixtures ----------------------------------------------------------------
 

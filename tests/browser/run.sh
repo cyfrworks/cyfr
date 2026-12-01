@@ -17,7 +17,6 @@
 # Set RELEASE_BOOT_SKIP_BUILD=1 to reuse a release a previous run built.
 set -euo pipefail
 
-ADAPTER=sqlite
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/${PROOF_RUN_PREFIX:-}cyfr-browser-XXXXXX")"
 # shellcheck source=../release-boot/release.sh
 source "$(cd "$(dirname "$0")" && pwd)/../release-boot/release.sh"

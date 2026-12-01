@@ -1340,35 +1340,17 @@ defmodule Opus.Schedules.SchedulerTest do
   # the summary would. Both are statements in the case's sandbox, which
   # takes them back with it.
   defp refuse_summaries!(id) do
-    if Arca.Repo.adapter() == Ecto.Adapters.Postgres do
-      Arca.Repo.query!("""
-      CREATE FUNCTION refuse_summary() RETURNS trigger AS $$
-      BEGIN RAISE EXCEPTION 'summary refused'; END $$ LANGUAGE plpgsql
-      """)
-
-      Arca.Repo.query!("""
-      CREATE TRIGGER refuse_summary BEFORE UPDATE ON cron_schedules FOR EACH ROW
-      WHEN (NEW.id = '#{id}' AND NEW.last_error IS NOT NULL) EXECUTE FUNCTION refuse_summary()
-      """)
-    else
-      Arca.Repo.query!("""
-      CREATE TRIGGER refuse_summary BEFORE UPDATE ON cron_schedules
-      WHEN NEW.id = '#{id}' AND NEW.last_error IS NOT NULL
-      BEGIN SELECT RAISE(ABORT, 'summary refused'); END
-      """)
-    end
+    Arca.Repo.query!("""
+    CREATE TRIGGER refuse_summary BEFORE UPDATE ON cron_schedules
+    WHEN NEW.id = '#{id}' AND NEW.last_error IS NOT NULL
+    BEGIN SELECT RAISE(ABORT, 'summary refused'); END
+    """)
 
     :ok
   end
 
   defp allow_summaries! do
-    if Arca.Repo.adapter() == Ecto.Adapters.Postgres do
-      Arca.Repo.query!("DROP TRIGGER IF EXISTS refuse_summary ON cron_schedules")
-      Arca.Repo.query!("DROP FUNCTION IF EXISTS refuse_summary()")
-    else
-      Arca.Repo.query!("DROP TRIGGER IF EXISTS refuse_summary")
-    end
-
+    Arca.Repo.query!("DROP TRIGGER IF EXISTS refuse_summary")
     :ok
   end
 

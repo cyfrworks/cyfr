@@ -1731,7 +1731,7 @@ defmodule Aqua.ScheduleTurnsTest do
                )
     end
 
-    test "a line that fits its fire with who set it is saved and sent; a byte more is refused by the store under the row's lock",
+    test "a line that fits its fire with who set it is saved and sent; a byte more is refused by the store in its write's transaction",
          %{ctx: ctx} do
       room = today!(ctx)
       script!([wake("w1", "Reminder", "check"), reply("Set."), reply("Received.")])

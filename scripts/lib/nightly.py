@@ -7,11 +7,10 @@ reports job lays out from the test job's artifacts
     python3 -I scripts/lib/nightly.py flakes LOGDIR
     python3 -I scripts/lib/nightly.py weights LOGDIR
 
-flakes compares each adapter's two whole-suite invocations, <adapter>-1
-and <adapter>-2, and prints one line per test that failed in either: its
-verdict, the adapter, the app, the test and the runs it failed in. Its
-evidence is what the partition runner leaves: each invocation's log,
-LOGDIR/<adapter>-<n>.log (the runner's output, every shard's in turn:
+flakes compares the two whole-suite invocations, run-1 and run-2, and
+prints one line per test that failed in either: its verdict, the app, the
+test and the runs it failed in. Its evidence is what the partition runner
+leaves: each invocation's log, LOGDIR/run-<n>.log (the runner's output, every shard's in turn:
 `==> partition i/N` blocks, a `partition exited N` line for a partition
 that did not exit 0, and the run directory it kept, the last such line
 naming the one directory that holds every shard's partitions), and, in
@@ -32,7 +31,7 @@ shows the same number of exclusions in both. The verdicts:
               did not complete proves nothing about its tests, and an
               exclusion count that differs cannot be attributed to a test.
 
-weights applies CONTRIBUTING.md's recipe to the two SQLite invocations'
+weights applies CONTRIBUTING.md's recipe to the two invocations'
 timings (LOGDIR/timings-1 and timings-2): each file's larger `elixir
 scripts/test-timings.exs weights` value, sorted by path in byte order
 under the tracked table's header. It writes LOGDIR/test-partition-
@@ -45,7 +44,6 @@ import re
 import subprocess
 import sys
 
-ADAPTERS = ("sqlite", "postgres")
 HEADER = re.compile(r"^\s+\d+\) test (.+) \((.+)\)$")
 FILE = re.compile(r"^\s+(\S+_test\.exs):\d+")
 EXCLUDED = re.compile(r", (\d+) excluded")
@@ -142,17 +140,16 @@ def verdict(test, path, first, second):
 
 def flakes(logdir):
     lines = []
-    for adapter in ADAPTERS:
-        first, second = (Invocation(logdir, "%s-%d" % (adapter, n)) for n in (1, 2))
-        seen = set()
-        for failed, other in ((first, second), (second, first)):
-            for test, path in sorted(failed.failures().items(), key=lambda kv: kv[0]):
-                if test in seen:
-                    continue
-                seen.add(test)
-                runs = [run.row for run in (first, second) if test in run.failures()]
-                lines.append("%s\t%s\t%s\t%s\tfailed in %s" % (
-                    verdict(test, path, failed, other), adapter, test[0], test[1], " and ".join(runs)))
+    first, second = (Invocation(logdir, "run-%d" % n) for n in (1, 2))
+    seen = set()
+    for failed, other in ((first, second), (second, first)):
+        for test, path in sorted(failed.failures().items(), key=lambda kv: kv[0]):
+            if test in seen:
+                continue
+            seen.add(test)
+            runs = [run.row for run in (first, second) if test in run.failures()]
+            lines.append("%s\t%s\t%s\tfailed in %s" % (
+                verdict(test, path, failed, other), test[0], test[1], " and ".join(runs)))
     print("\n".join(sorted(lines)) if lines else "no test failed in a nightly suite run")
 
 

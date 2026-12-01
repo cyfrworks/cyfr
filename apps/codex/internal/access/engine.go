@@ -65,8 +65,8 @@ type Docker interface {
 // limit of 1, soft and hard, every container cyfr starts outside compose
 // holds, as docker-compose.yml gives every service it ships: a limit of 0
 // stops a core file but not a piped core_pattern, which would hand a
-// crashing process's memory (an auth key, the database URL, a dump, the
-// storage it reads) to the host's collector; at exactly 1 the kernel
+// crashing process's memory (an auth key, the database and the storage it
+// reads) to the host's collector; at exactly 1 the kernel
 // pipes nothing.
 func ContainerRun(args ...string) []string {
 	return append([]string{"run", "--ulimit", "core=1:1"}, args...)

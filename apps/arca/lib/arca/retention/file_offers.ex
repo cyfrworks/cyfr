@@ -34,9 +34,7 @@ defmodule Arca.Retention.FileOffers do
   The longest an offer stands, in days, whatever the athanor's value: a
   hundred years. The expiry is a stored timestamp: a value of a few
   million days names a year past 9999, which SQLite stores but cannot
-  read back, and one above about a hundred million names a year
-  PostgreSQL refuses to write. The setting itself is kept as the athanor
-  gave it.
+  read back. The setting itself is kept as the athanor gave it.
   """
   @spec max_days() :: pos_integer()
   def max_days, do: 36_500

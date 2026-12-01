@@ -193,9 +193,7 @@ cleanup() {
   exit "$code"
 }
 # The account service's harness (dir.test, below), sourced before the trap
-# whose cleanup stops its front. release.sh asks for an adapter, and no
-# cell of it runs here.
-ADAPTER=sqlite
+# whose cleanup stops its front; no cell of release.sh runs here.
 WORK="$W/harness"
 mkdir -p "$WORK"
 # shellcheck source=../release-boot/release.sh

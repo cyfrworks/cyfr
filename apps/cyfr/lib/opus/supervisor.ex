@@ -20,7 +20,7 @@ defmodule Opus.Supervisor do
   `port` (where the host API listener binds), and `drain_ms` (how long
   the listener lets an open host call finish once it stops accepting) and
   `programs` (`Opus.Programs.start_link/1`'s options: the local box's URL
-  and key, and whether this boot runs as a cluster).
+  and key).
   """
 
   use Supervisor

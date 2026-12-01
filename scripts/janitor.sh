@@ -47,14 +47,7 @@
 #      --keep-build-cache strikes this rule.
 #   4. Old run directories. A $JANITOR_TMP/cyfr-t.* run directory of the
 #      partition runner that is this user's, more than three days old, and
-#      whose runner-pid names no live process: the PostgreSQL database
-#      each partition's receipt names is dropped (the runner's own receipt
-#      check, valid_receipt in scripts/test-partitioned.sh: database-created
-#      equals database-name and no database-create-pending is left), then
-#      the directory goes. Every receipt of a directory is read before its
-#      first drop: one it cannot read keeps the directory and every
-#      database it names. A drop that fails keeps the directory, names what
-#      was dropped and what is left, and fails the run.
+#      whose runner-pid names no live process, goes.
 #   5. Old logs and scratch. Every entry of this user's directly in
 #      $JANITOR_TMP, a file or a directory, unchanged for seven days: the
 #      stages' logs (cyfr-stage.*), the proofs' evidence (cyfr-evidence.*)
@@ -397,71 +390,12 @@ else
   failure build-cache 'unused for 168h' "$out"
 fi
 
-# Rule 4. A partition's receipt, read as the runner reads it, and the
-# server its env file names; prints `<server URL> <database>` when both
-# hold, nothing otherwise.
-receipt_of() {
-  local part=$1 env=$2 name url
-  [ ! -e "$part/database-create-pending" ] || return 1
-  [ -s "$part/database-created" ] && cmp -s "$part/database-created" "$part/database-name" || return 1
-  name=$(cat "$part/database-created")
-  [[ $name =~ ^[a-zA-Z0-9_]+_[a-f0-9]{32}_p[0-9]+$ ]] || return 1
-  [ -f "$env" ] || return 1
-  url=$(env -i bash -c '. "$1" >/dev/null 2>&1 && printf %s "${CYFR_DATABASE_URL:-}"' receipt "$env") || return 1
-  [ "${url##*/}" = "$name" ] || return 1
-  printf '%s %s\n' "${url%/*}" "$name"
-}
-drop_database() {
-  # shellcheck disable=SC2086
-  docker run --rm ${PROOF_RUN_PREFIX:+--name "${PROOF_RUN_PREFIX}janitor-psql-$3"} --network host postgres:18.6 \
-    psql -v ON_ERROR_STOP=1 -q "$1/postgres" -c "DROP DATABASE IF EXISTS \"$2\" WITH (FORCE)"
-}
+# Rule 4.
 listed runs 'run directories' find "$TMP_ROOT" -maxdepth 1 -name 'cyfr-t.*' -type d -mmin +4320 -print0
 while IFS= read -r -d '' dir; do
   [ -O "$dir" ] || continue
   pid=$(cat "$dir/runner-pid" 2>/dev/null) || pid=
   if alive "$pid"; then kept directory "$dir" "its runner $pid is alive"; continue; fi
-  # Every partition's receipt is read before the first drop: one that
-  # cannot be read keeps the directory and every database it names.
-  unreadable= drops=()
-  for part in "$dir"/p*/; do
-    part=${part%/}
-    n=${part##*/p}
-    case $n in ''|*[!0-9]*) continue ;; esac
-    if [ ! -e "$part/database-created" ] && [ ! -e "$part/database-create-pending" ]; then continue; fi
-    if found=$(receipt_of "$part" "$dir/p$n.env"); then
-      drops+=("$n ${found}")
-    else
-      unreadable="$unreadable $n"
-    fi
-  done
-  if [ -n "$unreadable" ]; then
-    for n in $unreadable; do kept directory "$dir" "partition $n's database receipt cannot be read"; done
-    continue
-  fi
-  # A database's drop and its receipt's removal are separate outcomes: a
-  # dropped database whose receipt stays is dropped, and the next run
-  # finds it gone (DROP DATABASE IF EXISTS) and removes the receipt.
-  dropped= left= receipts=
-  for drop in ${drops[@]+"${drops[@]}"}; do
-    read -r n server database <<<"$drop"
-    if $dry; then removed database "$database"; continue; fi
-    if ! out=$(drop_database "$server" "$database" "$n" 2>&1); then
-      failure database "$database" "${out:-the drop failed}"
-      left="$left${left:+, }$database"
-      continue
-    fi
-    removed database "$database"
-    dropped="$dropped${dropped:+, }$database"
-    if ! out=$(rm -f "$dir/p$n/database-created" 2>&1); then
-      failure receipt "$dir/p$n/database-created" "${out:-rm failed}"
-      receipts="$receipts${receipts:+, }$database"
-    fi
-  done
-  if [ -n "$left$receipts" ]; then
-    failure directory "$dir" "kept; it dropped ${dropped:-no database}${left:+ and left $left}${receipts:+, and the receipts of $receipts stay}"
-    continue
-  fi
   if $dry; then removed directory "$dir"
   elif rm -rf "$dir"; then removed directory "$dir"
   else failure directory "$dir" 'rm -rf failed'

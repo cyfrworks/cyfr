@@ -3,36 +3,16 @@
 
 defmodule Arca.Repo.Errors do
   @moduledoc """
-  Database-adapter-aware error handling for rescue clauses.
-
-  Uses the same `:repo_adapter` compile-env key as `Arca.Repo` to determine
-  which driver error modules to include. This centralizes the adapter
-  swap point so individual call sites don't need to know about Exqlite vs
-  Postgrex.
+  The database's errors, named once for rescue clauses, so a call site
+  names no driver.
   """
 
-  # config:compile-runtime-ok — must match what `Arca.Repo` compiled against.
-  @adapter Application.compile_env(:arca, :repo_adapter, Ecto.Adapters.SQLite3)
-
-  # Selected while this module compiles, so the compiled macro holds only
-  # the configured adapter's list.
-  @db_errors (case @adapter do
-                Ecto.Adapters.Postgres ->
-                  [
-                    Ecto.QueryError,
-                    DBConnection.ConnectionError,
-                    Postgrex.Error,
-                    Arca.Repo.BusyTimeoutError
-                  ]
-
-                _ ->
-                  [
-                    Ecto.QueryError,
-                    DBConnection.ConnectionError,
-                    Exqlite.Error,
-                    Arca.Repo.BusyTimeoutError
-                  ]
-              end)
+  @db_errors [
+    Ecto.QueryError,
+    DBConnection.ConnectionError,
+    Exqlite.Error,
+    Arca.Repo.BusyTimeoutError
+  ]
 
   @doc """
   Returns the list of database error modules for use in rescue clauses:
@@ -84,23 +64,17 @@ defmodule Arca.Repo.Errors do
   end
 
   @doc """
-  Returns true if the exception represents a unique constraint violation.
-
-  Works across both SQLite (`UNIQUE constraint failed`) and Postgres
-  (`duplicate key value violates unique constraint`).
+  Returns true if the exception represents a unique constraint violation
+  (SQLite's `UNIQUE constraint failed`).
   """
   @spec unique_constraint_violation?(Exception.t()) :: boolean()
-  def unique_constraint_violation?(exception) do
-    message = Exception.message(exception)
-
-    String.contains?(message, "UNIQUE constraint failed") or
-      String.contains?(message, "duplicate key value violates unique constraint")
-  end
+  def unique_constraint_violation?(exception),
+    do: String.contains?(Exception.message(exception), "UNIQUE constraint failed")
 end
 
 defmodule Arca.Repo.BusyTimeoutError do
   @moduledoc """
-  A SQLite transaction that could not take the database's one write lock
+  A transaction that could not take the database's one write lock
   before the pool's busy timeout ran out.
 
   Raised at the transaction's start, before any of the caller's work

@@ -24,8 +24,8 @@ defmodule Arca.Repo.Migrations.Baseline do
   shared thread it may seat its newcomer in is no athanor's either.
   `server_meta`, `registry_tokens`, `cell_leases`, `job_claims`,
   `platform_settings` and `settings_pins` are not athanor-scoped: the
-  first two are the server's own facts and the rest the cell's, and a
-  cell has no athanor.
+  first two are the server's own facts and the rest the deployment's,
+  which has no athanor.
   A person's identity, the
   directory's log and the handles and spent nonces of the registry beside
   it, the cached heads of other people's logs and the pre-authentication
@@ -80,15 +80,12 @@ defmodule Arca.Repo.Migrations.Baseline do
   # ==========================================================================
 
   defp tenancy do
-    sqlite? = repo().__adapter__() == Ecto.Adapters.SQLite3
-
     # The standing counters. A deny/allow or archive/reopen that changes a
     # row's standing raises its counter by one in the same transaction
     # (`Arca.SecurityTransitions`); nothing else writes it. A credential is
     # issued only against the counters its context read, so a context read
     # before a retirement cannot issue after a restore. Positive, starting
-    # at 1; spelled once per adapter for the same reason as the MCP
-    # transport check below.
+    # at 1.
     athanor_generation = %{
       name: "athanors_security_generation_positive",
       expr: "security_generation > 0"
@@ -131,20 +128,16 @@ defmodule Arca.Repo.Migrations.Baseline do
       add :security_generation, :bigint,
         null: false,
         default: 1,
-        check: if(sqlite?, do: athanor_generation)
+        check: athanor_generation
 
       add :created_at, :utc_datetime_usec, null: false
       add :updated_at, :utc_datetime_usec, null: false
     end
 
-    unless sqlite? do
-      create constraint(:athanors, athanor_generation.name, check: athanor_generation.expr)
-    end
-
     # One athanor per slug and one per person. Default index names on
     # purpose: SQLite reports a violation by column, and ecto_sqlite3
     # derives the constraint name from it, so only the derived name matches
-    # the changeset on both adapters.
+    # the changeset.
     create unique_index(:athanors, [:slug])
     create unique_index(:athanors, [:owner_user_id])
 
@@ -161,7 +154,7 @@ defmodule Arca.Repo.Migrations.Baseline do
       # Tri-state on purpose: true when the provider proved the address,
       # false when it said the opposite, NULL when it said nothing.
       add :email_verified, :boolean
-      add :admission, :string, null: false, check: if(sqlite?, do: user_admission)
+      add :admission, :string, null: false, check: user_admission
       add :display_name, :string
       # The cyfr.run publisher namespace, once linked. Not identity.
       add :namespace, :string
@@ -178,17 +171,11 @@ defmodule Arca.Repo.Migrations.Baseline do
       add :security_generation, :bigint,
         null: false,
         default: 1,
-        check: if(sqlite?, do: user_generation)
+        check: user_generation
 
       add :created_at, :utc_datetime_usec, null: false
       add :updated_at, :utc_datetime_usec, null: false
     end
-
-    unless sqlite? do
-      create constraint(:users, user_generation.name, check: user_generation.expr)
-    end
-
-    checked(sqlite?, :users, [user_admission])
 
     create index(:users, [:email])
     create index(:users, [:status])
@@ -203,7 +190,7 @@ defmodule Arca.Repo.Migrations.Baseline do
     # identifier, never read to decide who is admitted.
     create table(:server_allowlist, primary_key: false) do
       add :id, :string, primary_key: true, null: false
-      add :kind, :string, null: false, check: if(sqlite?, do: allowlist_kind)
+      add :kind, :string, null: false, check: allowlist_kind
       add :value, :string, null: false
       add :effect, :string, null: false, default: "allow"
       add :status, :string, null: false, default: "allowed"
@@ -215,7 +202,6 @@ defmodule Arca.Repo.Migrations.Baseline do
       add :updated_at, :utc_datetime_usec, null: false
     end
 
-    checked(sqlite?, :server_allowlist, [allowlist_kind])
     create unique_index(:server_allowlist, [:kind, :value])
     create index(:server_allowlist, [:status])
 
@@ -248,14 +234,14 @@ defmodule Arca.Repo.Migrations.Baseline do
 
       add :issuer_generation, :bigint,
         null: false,
-        check: if(sqlite?, do: invitation_generation)
+        check: invitation_generation
 
       add :thread_id, :string
       add :name, :text
       add :expires_at, :utc_datetime_usec, null: false
-      add :redeemed_by, :string, check: if(sqlite?, do: Enum.at(invitation_ends, 0))
+      add :redeemed_by, :string, check: Enum.at(invitation_ends, 0)
       add :redeemed_at, :utc_datetime_usec
-      add :revoked_at, :utc_datetime_usec, check: if(sqlite?, do: Enum.at(invitation_ends, 1))
+      add :revoked_at, :utc_datetime_usec, check: Enum.at(invitation_ends, 1)
       # A private invitation's bound installation: the tunnel public key of
       # the invited person's application, 32 bytes, from birth. While the
       # invitation is redeemable the key is on the device list, and
@@ -265,7 +251,6 @@ defmodule Arca.Repo.Migrations.Baseline do
       timestamps(type: :utc_datetime_usec)
     end
 
-    checked(sqlite?, :invitations, [invitation_generation | invitation_ends])
     create unique_index(:invitations, [:code_hash])
     create index(:invitations, [:issued_by])
     create index(:invitations, [:thread_id])
@@ -416,10 +401,6 @@ defmodule Arca.Repo.Migrations.Baseline do
   # ==========================================================================
 
   defp frame_credentials do
-    sqlite? = repo().__adapter__() == Ecto.Adapters.SQLite3
-
-    # SQLite takes a check only inside CREATE TABLE and Postgres only as a
-    # table constraint, so each rule is spelled once per adapter.
     state_known = %{
       name: "frame_credentials_state_known",
       expr: "state IN ('active', 'suspended', 'revoked')"
@@ -436,7 +417,7 @@ defmodule Arca.Repo.Migrations.Baseline do
     }
 
     # One row per frame a shell opened: the standing of the bearer the
-    # frame holds, read by every member. `publisher`, `name` and `version`
+    # frame holds. `publisher`, `name` and `version`
     # are the tincture version the frame opened, whose release digest is
     # `version_digest`. `source_kind`/`source_id` name the session (its
     # base64url token hash) or the key it was minted under, lookup
@@ -456,22 +437,16 @@ defmodule Arca.Repo.Migrations.Baseline do
 
       add :grant_revision, :bigint,
         null: false,
-        check: if(sqlite?, do: revision_counted)
+        check: revision_counted
 
       add :frame_id, :string, null: false
       add :source_kind, :string, null: false
       add :source_id, :string, null: false
-      add :state, :string, null: false, default: "active", check: if(sqlite?, do: state_known)
-      add :purpose, :text, null: false, default: "live", check: if(sqlite?, do: purpose_known)
+      add :state, :string, null: false, default: "active", check: state_known
+      add :purpose, :text, null: false, default: "live", check: purpose_known
       add :deadline, :utc_datetime_usec, null: false
 
       timestamps(type: :utc_datetime_usec)
-    end
-
-    unless sqlite? do
-      create constraint(:frame_credentials, state_known.name, check: state_known.expr)
-      create constraint(:frame_credentials, revision_counted.name, check: revision_counted.expr)
-      create constraint(:frame_credentials, purpose_known.name, check: purpose_known.expr)
     end
 
     # A frame id names one open in its athanor.
@@ -486,10 +461,6 @@ defmodule Arca.Repo.Migrations.Baseline do
   # ==========================================================================
 
   defp paired_clients do
-    sqlite? = repo().__adapter__() == Ecto.Adapters.SQLite3
-
-    # SQLite takes a check only inside CREATE TABLE and Postgres only as a
-    # table constraint, so each rule is spelled once per adapter.
     standing_known = %{
       name: "paired_clients_standing_known",
       expr: "standing IN ('active', 'suspended', 'revoked', 'removed')"
@@ -540,19 +511,19 @@ defmodule Arca.Repo.Migrations.Baseline do
       add :id, :string, primary_key: true, null: false
       add :athanor_id, :string, null: false
       add :user_id, :string, null: false
-      add :source_kind, :string, null: false, check: if(sqlite?, do: passkey_is_key)
+      add :source_kind, :string, null: false, check: passkey_is_key
       add :source_id, :string, null: false
       add :device_public_key, :binary
       # An install row's tunnel public key, 32 bytes, set when the row is
       # written and never changed; its hex is the row's `source_id`.
-      add :tunnel_key, :binary, check: if(sqlite?, do: install_is_key)
+      add :tunnel_key, :binary, check: install_is_key
 
       add :standing, :string,
         null: false,
         default: "active",
-        check: if(sqlite?, do: standing_known)
+        check: standing_known
 
-      add :holder_kind, :string, check: if(sqlite?, do: holder_kind_known)
+      add :holder_kind, :string, check: holder_kind_known
       add :display_name, :string
       # The account key the client is (`kid`) and the head it was admitted
       # under (`head`), both set or both null.
@@ -560,14 +531,6 @@ defmodule Arca.Repo.Migrations.Baseline do
       add :head, :string
 
       timestamps(type: :utc_datetime_usec)
-    end
-
-    unless sqlite? do
-      create constraint(:paired_clients, standing_known.name, check: standing_known.expr)
-      create constraint(:paired_clients, holder_kind_known.name, check: holder_kind_known.expr)
-
-      create constraint(:paired_clients, passkey_is_key.name, check: passkey_is_key.expr)
-      create constraint(:paired_clients, install_is_key.name, check: install_is_key.expr)
     end
 
     # A credential is one client in its athanor. An installation is held
@@ -646,8 +609,7 @@ defmodule Arca.Repo.Migrations.Baseline do
     end
 
     # Pre-authentication request limits, one fixed window per bucket and
-    # hashed key, counted on the database's clock and shared by every
-    # member. The key is the hash of what the caller named (an address, an
+    # hashed key, counted on the database's clock. The key is the hash of what the caller named (an address, an
     # identifier), never the value itself.
     create table(:request_rate_windows, primary_key: false) do
       add :id, :string, primary_key: true, null: false
@@ -669,8 +631,6 @@ defmodule Arca.Repo.Migrations.Baseline do
   # ==========================================================================
 
   defp devices_and_confirmations do
-    sqlite? = repo().__adapter__() == Ecto.Adapters.SQLite3
-
     certificate_checks = [
       known("device_certificates_state_known", "state", ~w(active revoked))
     ]
@@ -699,7 +659,7 @@ defmodule Arca.Repo.Migrations.Baseline do
       add :state, :string,
         null: false,
         default: "active",
-        check: if(sqlite?, do: Enum.at(certificate_checks, 0))
+        check: Enum.at(certificate_checks, 0)
 
       add :revoked_at, :utc_datetime_usec
       # The install row the certificate was issued or renewed through, or
@@ -710,7 +670,6 @@ defmodule Arca.Repo.Migrations.Baseline do
       timestamps(type: :utc_datetime_usec)
     end
 
-    checked(sqlite?, :device_certificates, certificate_checks)
     create unique_index(:device_certificates, [:digest])
     create index(:device_certificates, [:athanor_id, :paired_client_id])
     create index(:device_certificates, [:user_id, :state])
@@ -753,14 +712,14 @@ defmodule Arca.Repo.Migrations.Baseline do
       add :opener, :string, null: false
       add :asker, :text, null: false
       add :kid, :string
-      add :head, :string, check: if(sqlite?, do: Enum.at(confirmation_checks, 2))
+      add :head, :string, check: Enum.at(confirmation_checks, 2)
 
       add :state, :string,
         null: false,
         default: "pending",
-        check: if(sqlite?, do: Enum.at(confirmation_checks, 0))
+        check: Enum.at(confirmation_checks, 0)
 
-      add :proof, :string, check: if(sqlite?, do: Enum.at(confirmation_checks, 1))
+      add :proof, :string, check: Enum.at(confirmation_checks, 1)
       add :confirmed_client_id, :string
       add :opened_at, :utc_datetime_usec, null: false
       add :expires_at, :utc_datetime_usec, null: false
@@ -770,7 +729,6 @@ defmodule Arca.Repo.Migrations.Baseline do
       timestamps(type: :utc_datetime_usec)
     end
 
-    checked(sqlite?, :pending_confirmations, confirmation_checks)
     create index(:pending_confirmations, [:athanor_id, :user_id, :state])
 
     create index(:pending_confirmations, [:confirmed_client_id],
@@ -780,19 +738,10 @@ defmodule Arca.Repo.Migrations.Baseline do
     create index(:pending_confirmations, [:kid], where: "kid IS NOT NULL")
   end
 
-  # A closed vocabulary as a check. SQLite takes a check only inside CREATE
-  # TABLE and Postgres only as a table constraint, so each is spelled once
-  # per adapter: inline for SQLite (`check:` on the column), and here for
-  # Postgres.
+  # A closed vocabulary as a check, taken inside CREATE TABLE (`check:` on
+  # the column).
   defp known(name, column, values),
     do: %{name: name, expr: "#{column} IN (#{Enum.map_join(values, ", ", &"'#{&1}'")})"}
-
-  defp checked(true = _sqlite?, _table, _checks), do: :ok
-
-  defp checked(false, table, checks) do
-    for %{name: name, expr: expr} <- checks, do: create(constraint(table, name, check: expr))
-    :ok
-  end
 
   # ==========================================================================
   # Server-wide facts
@@ -809,17 +758,15 @@ defmodule Arca.Repo.Migrations.Baseline do
   end
 
   # ==========================================================================
-  # The cell
+  # The deployment
   # ==========================================================================
 
-  # One database is one cell, and these three tables are what its members
-  # share. None is an athanor's to the same degree: `cell_leases` and
-  # `job_claims` describe the deployment, `rate_windows` an athanor's
-  # consented allowance. Every lease here is compared against DATABASE time
-  # (`Arca.ServerMetaStorage.now/0`), never a member's own clock, so two
-  # members with skewed clocks still agree which lease stands.
+  # The deployment's leases and allowances. None is an athanor's to the
+  # same degree: `cell_leases` and `job_claims` describe the deployment,
+  # `rate_windows` an athanor's consented allowance. Every lease here is
+  # compared against the database's clock (`Arca.ServerMetaStorage.now!/0`).
   defp cell do
-    # One row per member slot, keyed by the node's distribution name rather
+    # One row per slot, keyed by the node's distribution name rather
     # than by a boot: a restarted node takes its own slot over instead of
     # opening a second one beside it, and its generation carries on from
     # where its predecessor left off. The row is kept after a release so a
@@ -829,15 +776,15 @@ defmodule Arca.Repo.Migrations.Baseline do
       add :node, :string, primary_key: true, null: false
       # The boot holding the slot (`Prima.Boot.id/0`).
       add :owner, :string, null: false
-      # What this member stamps on what it issues outward — worker
+      # What the server stamps on what it issues outward — worker
       # assignments, host-call bindings, bridge grants. Raised by one on
-      # every take of THIS slot, and by no other member's join or leave.
+      # every take of THIS slot and at no other time.
       add :generation, :integer, null: false
       # The row's write token, raised by every write to it. A renew names
       # the fence it read, so a renew from an owner that was taken over
       # cannot land even within the deadline it still believes in.
       add :fence, :integer, null: false
-      # Database time. The member holds while this stands; past it the slot
+      # Database time. The server holds while this stands; past it the slot
       # is takeable by anyone, which is what raises the generation.
       add :lease_until, :utc_datetime_usec, null: false
       # When the current owner took the slot, which is what a recovery-time
@@ -852,7 +799,7 @@ defmodule Arca.Repo.Migrations.Baseline do
 
     create index(:cell_leases, [:lease_until])
 
-    # The cell's singleton jobs: retention, the boot reconciliation, the
+    # The server's singleton jobs: retention, the boot reconciliation, the
     # seed release, an OAuth refresh, a worker's watch, a backend's bridge
     # controller. A claim is a mutual-exclusion token and authorizes
     # NOTHING — its holder still
@@ -863,7 +810,7 @@ defmodule Arca.Repo.Migrations.Baseline do
       # The job (`Arca.Schemas.JobClaim.kinds/0`).
       add :kind, :string, null: false
       # What is claimed within the kind: a worker service id, an athanor's
-      # credential, or "cell" for a job the cell has exactly one of.
+      # credential, or "cell" for a job the server runs exactly one of.
       add :key, :string, null: false
       # The boot holding the claim.
       add :owner, :string, null: false
@@ -881,9 +828,8 @@ defmodule Arca.Repo.Migrations.Baseline do
     create unique_index(:job_claims, [:kind, :key])
     create index(:job_claims, [:lease_until])
 
-    # The consented invocation rate, one row per bucket, shared by every
-    # member: N members admit the consented rate once, not N times. Two
-    # adjacent windows, so a claim costs one statement and no row per
+    # The consented invocation rate, one row per bucket. Two adjacent
+    # windows, so a claim costs one statement and no row per
     # request; the admission decision weights the prior window by how much
     # of it is still in view.
     create table(:rate_windows, primary_key: false) do
@@ -1053,8 +999,6 @@ defmodule Arca.Repo.Migrations.Baseline do
   # row references `storage_units`: a hand-laid unit has none, and the
   # evidence of a deletion outlives the unit's row.
   defp storage_projections do
-    sqlite? = repo().__adapter__() == Ecto.Adapters.SQLite3
-
     epoch_positive = %{name: "storage_projection_roots_epoch_positive", expr: "epoch > 0"}
 
     acknowledged_epoch_counted = %{
@@ -1067,24 +1011,14 @@ defmodule Arca.Repo.Migrations.Baseline do
       add :athanor_id, :string, null: false
       # The seeded root (`Arca.Storage.overlay_roots/0`).
       add :root, :string, null: false
-      add :epoch, :bigint, null: false, check: if(sqlite?, do: epoch_positive)
+      add :epoch, :bigint, null: false, check: epoch_positive
 
       # The epoch up to which the projection reflects every change of the
       # root.
       add :acknowledged_epoch, :bigint,
         null: false,
         default: 0,
-        check: if(sqlite?, do: acknowledged_epoch_counted)
-    end
-
-    unless sqlite? do
-      create constraint(:storage_projection_roots, epoch_positive.name,
-               check: epoch_positive.expr
-             )
-
-      create constraint(:storage_projection_roots, acknowledged_epoch_counted.name,
-               check: acknowledged_epoch_counted.expr
-             )
+        check: acknowledged_epoch_counted
     end
 
     create unique_index(:storage_projection_roots, [:athanor_id, :root])
@@ -1122,8 +1056,6 @@ defmodule Arca.Repo.Migrations.Baseline do
   # reference and marks the row `published` in one transaction, and the
   # bytes never move.
   defp fenced_publication do
-    sqlite? = repo().__adapter__() == Ecto.Adapters.SQLite3
-
     revision_counted = %{name: "fenced_documents_revision_counted", expr: "revision >= 0"}
 
     create table(:storage_staging, primary_key: false) do
@@ -1156,16 +1088,12 @@ defmodule Arca.Repo.Migrations.Baseline do
     create table(:fenced_documents, primary_key: false) do
       add :athanor_id, :string, primary_key: true, null: false
       add :key, :string, primary_key: true, null: false
-      add :revision, :bigint, null: false, check: if(sqlite?, do: revision_counted)
+      add :revision, :bigint, null: false, check: revision_counted
       # The `storage_staging` key of the bytes this revision names.
       add :blob_key, :string, null: false
       add :digest, :string, null: false
 
       timestamps(type: :utc_datetime_usec)
-    end
-
-    unless sqlite? do
-      create constraint(:fenced_documents, revision_counted.name, check: revision_counted.expr)
     end
 
     # The athanor's revision floor: the highest revision a removed
@@ -1227,8 +1155,6 @@ defmodule Arca.Repo.Migrations.Baseline do
   # ==========================================================================
 
   defp executions do
-    sqlite? = repo().__adapter__() == Ecto.Adapters.SQLite3
-
     # The execution and attempt vocabularies (`Prima.ExecutionState`),
     # spelled as literal lists so this file stays the frozen text its
     # fingerprint hashes.
@@ -1262,12 +1188,12 @@ defmodule Arca.Repo.Migrations.Baseline do
       add :status, :string,
         null: false,
         default: "running",
-        check: if(sqlite?, do: execution_status)
+        check: execution_status
 
       add :error_message, :text
       # The class of the refusal the error is (`Prima.Refusal`), kept with
       # its sentence so a reader learns its cause without the sentence.
-      add :error_class, :string, check: if(sqlite?, do: execution_error_class)
+      add :error_class, :string, check: execution_error_class
       add :request_id, :string
       add :input, :text
       add :output, :text
@@ -1319,7 +1245,6 @@ defmodule Arca.Repo.Migrations.Baseline do
       add :uncertain_posts, :text
     end
 
-    checked(sqlite?, :executions, [execution_status, execution_error_class])
     create unique_index(:executions, [:id, :athanor_id])
     # One child per key under a parent: two identical admissions race here,
     # and the loser is answered with the winner's row.
@@ -1344,7 +1269,7 @@ defmodule Arca.Repo.Migrations.Baseline do
     # (`Prima.ExecutionGrant`): the athanor's `security_generation` its
     # root read, inherited unchanged by every child and successor. No
     # default: an attempt whose admission named no generation is not
-    # written. Positive, spelled once per adapter as above.
+    # written. Positive.
     attempt_generation = %{
       name: "execution_attempts_athanor_generation_positive",
       expr: "athanor_generation > 0"
@@ -1376,7 +1301,7 @@ defmodule Arca.Repo.Migrations.Baseline do
 
       add :athanor_generation, :bigint,
         null: false,
-        check: if(sqlite?, do: attempt_generation)
+        check: attempt_generation
 
       add :execution_id,
           references(:executions,
@@ -1399,19 +1324,12 @@ defmodule Arca.Repo.Migrations.Baseline do
       # always null for a turn root.
       add :claimed_by, :string
       add :lease_until, :utc_datetime_usec, null: false
-      add :state, :string, null: false, check: if(sqlite?, do: attempt_state)
-      add :outcome, :string, check: if(sqlite?, do: attempt_outcome)
+      add :state, :string, null: false, check: attempt_state
+      add :outcome, :string, check: attempt_outcome
       add :started_at, :utc_datetime_usec, null: false
       add :ended_at, :utc_datetime_usec
-      add :ended_by, :string, check: if(sqlite?, do: attempt_ended_by)
+      add :ended_by, :string, check: attempt_ended_by
     end
-
-    checked(sqlite?, :execution_attempts, [
-      attempt_generation,
-      attempt_state,
-      attempt_outcome,
-      attempt_ended_by
-    ])
 
     create unique_index(:execution_attempts, [:execution_id, :fence])
     create index(:execution_attempts, [:athanor_id, :state, :lease_until])
@@ -1607,8 +1525,6 @@ defmodule Arca.Repo.Migrations.Baseline do
   # is a person's answer that stands for one action of one entry, named
   # by its publisher, kind and name, for one caller's text or `any`.
   defp questions do
-    sqlite? = repo().__adapter__() == Ecto.Adapters.SQLite3
-
     question_state =
       known("questions_state_known", "state", ~w(open allowed denied none ended))
 
@@ -1647,7 +1563,7 @@ defmodule Arca.Repo.Migrations.Baseline do
       # first state: what a waiting question is shown and sorted since.
       add :opened_at, :utc_datetime_usec, null: false
       add :deadline, :utc_datetime_usec, null: false
-      add :state, :string, null: false, check: if(sqlite?, do: question_state)
+      add :state, :string, null: false, check: question_state
       add :none_reason, :string
       # Who decided it: a person's id, or the standing answer that did, by
       # its id as text with no foreign key, so removing it keeps the record.
@@ -1661,9 +1577,7 @@ defmodule Arca.Repo.Migrations.Baseline do
     create index(:questions, [:execution_id])
 
     # The identity is the athanor, person, entry, action and caller;
-    # `caller` is `any` for every caller, never null, so the key holds on
-    # both adapters. Named, since Ecto's default name passes Postgres's 63
-    # bytes; `Arca.Questions` declares the constraint under both spellings.
+    # `caller` is `any` for every caller, never null, so the key holds.
     create table(:question_answers, primary_key: false) do
       add :id, :string, primary_key: true, null: false
       add :athanor_id, :string, null: false
@@ -1676,15 +1590,12 @@ defmodule Arca.Repo.Migrations.Baseline do
       add :action, :string, null: false
       add :declaration_digest, :string, null: false
       add :caller, :text, null: false
-      add :effect, :string, null: false, check: if(sqlite?, do: answer_effect)
+      add :effect, :string, null: false, check: answer_effect
       # Null for an answer that stands always.
       add :until, :utc_datetime_usec
       add :answered_at, :utc_datetime_usec, null: false
       add :question_ref, :string
     end
-
-    checked(sqlite?, :questions, [question_state])
-    checked(sqlite?, :question_answers, [answer_effect])
 
     create unique_index(
              :question_answers,
@@ -1763,8 +1674,7 @@ defmodule Arca.Repo.Migrations.Baseline do
     # admitted or refused, and later, separately, how the admitted work
     # ended. A refusal before any caller or tenant was established has no
     # `user_id` and no `athanor_id`; such a row is the host's, purged under
-    # its own retention, and no tenant reads it. The index names are spelled
-    # so both adapters carry the same ones.
+    # its own retention, and no tenant reads it.
     create table(:decision_logs, primary_key: false) do
       add :call_id, :string, primary_key: true, null: false
       add :parent_call_id, :string
@@ -1797,25 +1707,16 @@ defmodule Arca.Repo.Migrations.Baseline do
   # encoding of a map from retention key to a positive integer
   # (`Arca.RetentionSettings`). A patch lands only while the row still
   # holds the revision it read, so two patches of different keys both
-  # land. Positive, starting at 1; spelled once per adapter for the same
-  # reason as the standing counters.
+  # land. Positive, starting at 1.
   defp retention do
-    sqlite? = repo().__adapter__() == Ecto.Adapters.SQLite3
-
     revision_positive = %{name: "retention_settings_revision_positive", expr: "revision > 0"}
 
     create table(:retention_settings, primary_key: false) do
       add :athanor_id, :string, primary_key: true, null: false
       add :settings, :text, null: false
-      add :revision, :bigint, null: false, check: if(sqlite?, do: revision_positive)
+      add :revision, :bigint, null: false, check: revision_positive
 
       timestamps(type: :utc_datetime_usec)
-    end
-
-    unless sqlite? do
-      create constraint(:retention_settings, revision_positive.name,
-               check: revision_positive.expr
-             )
     end
   end
 
@@ -1824,11 +1725,6 @@ defmodule Arca.Repo.Migrations.Baseline do
   # ==========================================================================
 
   defp vault_and_consent do
-    sqlite? = repo().__adapter__() == Ecto.Adapters.SQLite3
-
-    # SQLite takes a check only inside CREATE TABLE and Postgres only as a
-    # table constraint, so each rule is spelled once per adapter.
-    #
     # A stored credential's statuses (`Arca.StatusTransitions`), and a
     # profile's.
     credential_statuses = ~w(active needs_reauth revoked tombstoned)
@@ -1899,7 +1795,7 @@ defmodule Arca.Repo.Migrations.Baseline do
       add :oauth_scopes, :text
       add :destination, :text, null: false
       add :attach_only, :boolean, null: false, default: true
-      add :status, :string, null: false, default: "active", check: if(sqlite?, do: vault_status)
+      add :status, :string, null: false, default: "active", check: vault_status
       add :payload_rev, :integer, null: false, default: 0
       add :sealed_payload, :binary
       add :last_used_at, :utc_datetime_usec
@@ -1907,7 +1803,6 @@ defmodule Arca.Repo.Migrations.Baseline do
       timestamps(type: :utc_datetime_usec)
     end
 
-    checked(sqlite?, :vault_entries, [vault_status])
     create unique_index(:vault_entries, [:athanor_id, :id])
 
     create unique_index(:vault_entries, [:athanor_id, :name],
@@ -1950,17 +1845,15 @@ defmodule Arca.Repo.Migrations.Baseline do
           references(:vault_entries, column: :id, type: :string, with: [athanor_id: :athanor_id]),
           null: false
 
-      add :audience, :string, null: false, check: if(sqlite?, do: share_audience)
-      add :thread_id, :string, check: if(sqlite?, do: share_thread)
+      add :audience, :string, null: false, check: share_audience
+      add :thread_id, :string, check: share_thread
       add :person_daily, :integer
       add :total_daily, :integer
-      add :status, :string, null: false, default: "active", check: if(sqlite?, do: share_status)
+      add :status, :string, null: false, default: "active", check: share_status
       add :created_by, :string, null: false
 
       timestamps(type: :utc_datetime_usec)
     end
-
-    checked(sqlite?, :shares, [share_audience, share_thread, share_status])
 
     create unique_index(:shares, [:athanor_id, :id])
 
@@ -2000,14 +1893,13 @@ defmodule Arca.Repo.Migrations.Baseline do
       add :source_ref, :string, null: false
       add :kind, :string, null: false, default: "owner"
       add :label, :string, null: false, default: "default"
-      add :status, :string, null: false, default: "active", check: if(sqlite?, do: profile_status)
-      add :revoked_by, :string, check: if(sqlite?, do: profile_revoked_by)
+      add :status, :string, null: false, default: "active", check: profile_status
+      add :revoked_by, :string, check: profile_revoked_by
       add :head_consent_id, :string
 
       timestamps(type: :utc_datetime_usec)
     end
 
-    checked(sqlite?, :profiles, [profile_status, profile_revoked_by])
     create unique_index(:profiles, [:athanor_id, :id])
 
     create unique_index(:profiles, [:athanor_id, :source_ref, :label, :kind],
@@ -2059,7 +1951,7 @@ defmodule Arca.Repo.Migrations.Baseline do
 
       add :vault_entry_id,
           references(:vault_entries, column: :id, type: :string, with: [athanor_id: :athanor_id]),
-          check: if(sqlite?, do: ref_names_one)
+          check: ref_names_one
 
       add :share_id, :string
       add :via_label, :string
@@ -2068,13 +1960,11 @@ defmodule Arca.Repo.Migrations.Baseline do
       add :lifetime_kind, :string,
         null: false,
         default: "standing",
-        check: if(sqlite?, do: ref_lifetime)
+        check: ref_lifetime
 
       add :expires_at, :utc_datetime_usec
       add :consumed_by_root, :string
     end
-
-    checked(sqlite?, :consent_vault_refs, [ref_names_one, ref_lifetime])
 
     create unique_index(:consent_vault_refs, [:consent_id, :binding_key])
     create index(:consent_vault_refs, [:vault_entry_id, :athanor_id])
@@ -2126,8 +2016,6 @@ defmodule Arca.Repo.Migrations.Baseline do
   # the completer working on it (`completing_by` until `completing_until`,
   # database time).
   defp file_offers do
-    sqlite? = repo().__adapter__() == Ecto.Adapters.SQLite3
-
     offer_status =
       known("file_offers_status_known", "status", ~w(offered accepted declined withdrawn expired))
 
@@ -2155,14 +2043,12 @@ defmodule Arca.Repo.Migrations.Baseline do
       add :status, :string,
         null: false,
         default: "offered",
-        check: if(sqlite?, do: offer_status)
+        check: offer_status
 
       add :expires_at, :utc_datetime_usec, null: false
 
       timestamps(type: :utc_datetime_usec)
     end
-
-    checked(sqlite?, :file_offers, [offer_status])
 
     create unique_index(:file_offers, [:offer_id, :filename])
     create index(:file_offers, [:athanor_id, :sender_user_id, :status])
@@ -2184,9 +2070,9 @@ defmodule Arca.Repo.Migrations.Baseline do
       add :status, :string,
         null: false,
         default: "received",
-        check: if(sqlite?, do: receipt_status)
+        check: receipt_status
 
-      add :attempt_path, :text, check: if(sqlite?, do: attempt_state)
+      add :attempt_path, :text, check: attempt_state
       add :attempt_state, :string
       add :issued_paths, :text, null: false, default: "[]"
       add :ever_issued, :boolean, null: false, default: false
@@ -2195,8 +2081,6 @@ defmodule Arca.Repo.Migrations.Baseline do
 
       timestamps(type: :utc_datetime_usec)
     end
-
-    checked(sqlite?, :file_receipts, [receipt_status, attempt_state])
 
     create unique_index(:file_receipts, [:athanor_id, :offer_id, :filename])
     create index(:file_receipts, [:athanor_id, :status])
@@ -2210,9 +2094,7 @@ defmodule Arca.Repo.Migrations.Baseline do
     # An `http` server has a url and no mark; a `program` has no url, runs
     # on the backends service and is marked by how it is spoken to
     # (`Arca.Schemas.McpServer.marks/0`). `epoch` is 1 on insert and rises
-    # in the same statement as every change to the row. SQLite takes a
-    # check only inside CREATE TABLE and Postgres only as a table
-    # constraint, so the one rule is spelled once per adapter.
+    # in the same statement as every change to the row.
     transport_check = %{
       name: "mcp_servers_kind",
       expr:
@@ -2224,17 +2106,15 @@ defmodule Arca.Repo.Migrations.Baseline do
     # `Arca.Schemas.McpServer.homes/0`.
     home_known = known("mcp_servers_home_known", "home", ~w(scratch kept))
 
-    sqlite? = repo().__adapter__() == Ecto.Adapters.SQLite3
-
     create table(:mcp_servers, primary_key: false) do
       add :id, :string, primary_key: true, null: false
       add :name, :string, null: false
-      add :transport, :string, null: false, check: if(sqlite?, do: transport_check)
+      add :transport, :string, null: false, check: transport_check
       # A program's mark: `mcp`, spoken to in MCP, or `driven`.
       add :mark, :string
       # A program's home: `scratch` is scrubbed at retirement, `kept` is the
       # row's own folder, named by its id, under a uid of its own.
-      add :home, :string, null: false, default: "scratch", check: if(sqlite?, do: home_known)
+      add :home, :string, null: false, default: "scratch", check: home_known
       # A kept home's size cap.
       add :home_max_bytes, :bigint
       # A program's network list (JSON).
@@ -2254,11 +2134,6 @@ defmodule Arca.Repo.Migrations.Baseline do
       timestamps(type: :utc_datetime_usec)
     end
 
-    unless sqlite? do
-      create constraint(:mcp_servers, transport_check.name, check: transport_check.expr)
-    end
-
-    checked(sqlite?, :mcp_servers, [home_known])
     create unique_index(:mcp_servers, [:athanor_id, :name])
 
     create table(:webhooks, primary_key: false) do
@@ -2322,9 +2197,7 @@ defmodule Arca.Repo.Migrations.Baseline do
 
   defp schedules do
     # A row is a schedule or a feed, and only a feed carries its binding's
-    # JSON text. SQLite takes a check only inside CREATE TABLE and Postgres
-    # only as a table constraint, so the one rule is spelled once per
-    # adapter.
+    # JSON text.
     kind_spec = %{
       name: "cron_schedules_kind_spec",
       expr:
@@ -2375,8 +2248,6 @@ defmodule Arca.Repo.Migrations.Baseline do
         ~w(claimed started completed failed uncertain)
       )
 
-    sqlite? = repo().__adapter__() == Ecto.Adapters.SQLite3
-
     # A feed (`kind = 'feed'`) is a schedule of one reagent function whose
     # row id is its binding id: `feed_spec` is the binding's JSON text,
     # `feed_fire_seq` the last seq a run claimed, and `feed_result` the
@@ -2385,7 +2256,7 @@ defmodule Arca.Repo.Migrations.Baseline do
     # replaces a later one (`Arca.CronSchedule.accept_feed_result/5`).
     create table(:cron_schedules, primary_key: false) do
       add :id, :string, primary_key: true, null: false
-      add :kind, :string, null: false, default: "schedule", check: if(sqlite?, do: kind_spec)
+      add :kind, :string, null: false, default: "schedule", check: kind_spec
       # Attribution: who created the schedule. The athanor owns it.
       add :user_id, :string, null: false
       # The agent whose turn made it (`Opus.Schedules.Provider`), none for
@@ -2413,7 +2284,7 @@ defmodule Arca.Repo.Migrations.Baseline do
       # The pinned version a fire runs, resolved when the row is written.
       add :resolved_reference, :string, null: false
       add :athanor_id, :string, null: false
-      add :profile_id, :string, check: if(sqlite?, do: profile_bound)
+      add :profile_id, :string, check: profile_bound
       # forbid | allow: whether a due occurrence may be claimed while another
       # of the same schedule is still open.
       add :concurrency, :string, null: false, default: "forbid"
@@ -2421,15 +2292,15 @@ defmodule Arca.Repo.Migrations.Baseline do
       add :missed_runs, :string,
         null: false,
         default: "skip",
-        check: if(sqlite?, do: missed_runs_known)
+        check: missed_runs_known
 
-      add :catch_up_limit, :integer, check: if(sqlite?, do: catch_up_limit_declared)
+      add :catch_up_limit, :integer, check: catch_up_limit_declared
       add :catch_up_until, :utc_datetime_usec
 
       add :catch_up_left, :integer,
         null: false,
         default: 0,
-        check: if(sqlite?, do: catch_up_episode)
+        check: catch_up_episode
 
       add :feed_spec, :text
       add :feed_fire_seq, :integer, null: false, default: 0
@@ -2439,14 +2310,6 @@ defmodule Arca.Repo.Migrations.Baseline do
       add :created_at, :utc_datetime_usec, null: false
       add :updated_at, :utc_datetime_usec, null: false
     end
-
-    checked(sqlite?, :cron_schedules, [
-      kind_spec,
-      missed_runs_known,
-      catch_up_limit_declared,
-      catch_up_episode,
-      profile_bound
-    ])
 
     create unique_index(:cron_schedules, [:id, :athanor_id])
     create index(:cron_schedules, [:status])
@@ -2478,7 +2341,7 @@ defmodule Arca.Repo.Migrations.Baseline do
       # Claimed as a one-time schedule's one fire: its end removes the
       # schedule, while the schedule still awaits nothing else.
       add :once, :boolean, null: false, default: false
-      add :state, :string, null: false, check: if(sqlite?, do: occurrence_state)
+      add :state, :string, null: false, check: occurrence_state
       add :execution_id, :string
       add :attempts, :integer, null: false, default: 0
       add :claimed_by, :string
@@ -2489,8 +2352,6 @@ defmodule Arca.Repo.Migrations.Baseline do
       # record copies it, so delivery never re-reads the note.
       add :note_revision_read, :integer
     end
-
-    checked(sqlite?, :schedule_occurrences, [occurrence_state])
 
     create unique_index(:schedule_occurrences, [:schedule_id, :scheduled_for])
     create index(:schedule_occurrences, [:athanor_id, :state])
@@ -2505,13 +2366,10 @@ defmodule Arca.Repo.Migrations.Baseline do
   # ==========================================================================
 
   defp outbox do
-    sqlite? = repo().__adapter__() == Ecto.Adapters.SQLite3
-
     # One immutable record per fact a source transaction commits
     # (`Prima.OutboxRecord`): which source, at which revision, and a
-    # snapshot that names no consumer, so a consumer that runs later, on
-    # another member or after the source changed reads the fact as it
-    # stood. A fact is recorded once, whoever retries the source.
+    # snapshot that names no consumer, so a consumer that runs later or
+    # after the source changed reads the fact as it stood. A fact is recorded once, whoever retries the source.
     create table(:outbox_records, primary_key: false) do
       add :source_kind, :string, primary_key: true, null: false
       add :source_id, :string, primary_key: true, null: false
@@ -2540,11 +2398,10 @@ defmodule Arca.Repo.Migrations.Baseline do
       add :source_id, :string, primary_key: true, null: false
       add :source_revision, :string, primary_key: true, null: false
       add :athanor_id, :string, null: false
-      add :outcome, :string, null: false, check: if(sqlite?, do: receipt_outcome)
+      add :outcome, :string, null: false, check: receipt_outcome
       add :inserted_at, :utc_datetime_usec, null: false
     end
 
-    checked(sqlite?, :consumer_receipts, [receipt_outcome])
     create index(:consumer_receipts, [:athanor_id, :inserted_at])
 
     # Where a consumer's try of one source revision is putting bytes in
@@ -2571,8 +2428,6 @@ defmodule Arca.Repo.Migrations.Baseline do
   # A thread belongs to the athanor, and so to its person.
   # Rows are the shared, durable record — no browser session owns a turn.
   defp threads do
-    sqlite? = repo().__adapter__() == Ecto.Adapters.SQLite3
-
     # `Arca.Schemas.Thread.kinds/0`.
     thread_kind = known("threads_kind_known", "kind", ~w(daily workspace crew))
 
@@ -2623,20 +2478,20 @@ defmodule Arca.Repo.Migrations.Baseline do
       # `daily` is the person's thread of one day, `workspace` one Aqua
       # opens for a piece of work, and `crew` a child thread a crew member
       # works in, under the room thread `parent_id` names.
-      add :kind, :string, null: false, check: if(sqlite?, do: thread_kind)
+      add :kind, :string, null: false, check: thread_kind
       # A plain string, like `active_turn_id`: this table references nothing.
       # `Arca.ThreadStorage` names a room of the same athanor only.
-      add :parent_id, :string, check: if(sqlite?, do: thread_whole)
+      add :parent_id, :string, check: thread_whole
       # A daily thread's date, in its person's own time zone.
       add :day, :date
       # A workspace thread's: the daily thread's post that asked for it, a
       # plain string from which nothing cascades, and how its work stands.
       add :opened_from, :string
-      add :workspace_state, :string, check: if(sqlite?, do: workspace_state)
+      add :workspace_state, :string, check: workspace_state
       # How its work last ended since it last took new work (Aqua's report,
       # the person's stop, the server's error): what it becomes once
       # nothing it accepted remains to run.
-      add :workspace_outcome, :string, check: if(sqlite?, do: workspace_outcome)
+      add :workspace_outcome, :string, check: workspace_outcome
       # When it last came to wait on its person (needs you or error), or the
       # person last acted on it while it still waited, by the database's
       # clock and later than the one before it: the wait its reminders
@@ -2647,7 +2502,7 @@ defmodule Arca.Repo.Migrations.Baseline do
       add :notes, :text
       # `seq` of the last message the person has seen: one mark per thread,
       # since an athanor is one person's, moved forward only.
-      add :read_seq, :integer, null: false, default: 0, check: if(sqlite?, do: read_mark)
+      add :read_seq, :integer, null: false, default: 0, check: read_mark
       # The brain's own session for the thread, opaque.
       add :brain_session, :text
       # Raised each time the session is forgotten (its program home reset or
@@ -2673,23 +2528,15 @@ defmodule Arca.Repo.Migrations.Baseline do
       add :turn_seq, :integer, null: false, default: 0
       # The turn holding the thread, null when none does. Claiming is one
       # statement: it names the turn AND the `turn_seq` the claimant read,
-      # so a claim whose sequence moved under it — another member accepted
+      # so a claim whose sequence moved under it — another writer accepted
       # the next message first — writes nothing. A plain string, not a
       # reference: `turns.thread_id` already points the other way, and a
-      # second edge back would be a cycle no adapter deletes cleanly.
+      # second edge back would be a cycle no delete clears cleanly.
       add :active_turn_id, :string
       add :last_message_at, :utc_datetime_usec
 
       timestamps(type: :utc_datetime_usec)
     end
-
-    checked(sqlite?, :threads, [
-      thread_kind,
-      thread_whole,
-      workspace_state,
-      workspace_outcome,
-      read_mark
-    ])
 
     create unique_index(:threads, [:id, :athanor_id])
 
@@ -2700,7 +2547,7 @@ defmodule Arca.Repo.Migrations.Baseline do
     create index(:threads, [:athanor_id, :parent_id])
 
     # The workspace threads a quiet period or a wait can make due
-    # (`Aqua.Nudge`): read across the cell a page at a time, never every
+    # (`Aqua.Nudge`): read across athanors a page at a time, never every
     # thread.
     create index(:threads, [:workspace_state, :athanor_id, :id],
              where: "workspace_state IN ('open', 'needs_you', 'error')"
@@ -2752,7 +2599,7 @@ defmodule Arca.Repo.Migrations.Baseline do
       # The request a reply answers.
       add :reply_to, :string
       # A reply's outcome.
-      add :outcome, :string, check: if(sqlite?, do: message_outcome)
+      add :outcome, :string, check: message_outcome
       # The workspace thread a daily thread's pointer, report or reminder
       # names, with which it is deleted. A plain string, from which nothing
       # cascades.
@@ -2760,7 +2607,6 @@ defmodule Arca.Repo.Migrations.Baseline do
       add :inserted_at, :utc_datetime_usec, null: false
     end
 
-    checked(sqlite?, :messages, [message_outcome])
     create unique_index(:messages, [:thread_id, :seq])
     create unique_index(:messages, [:thread_id, :client_id], where: "client_id IS NOT NULL")
     # A sender's retry found across the athanor's threads: a schedule's
@@ -2783,8 +2629,6 @@ defmodule Arca.Repo.Migrations.Baseline do
   # the composite parents are plain strings: the tenant seam holds every
   # query to `athanor_id`.
   defp turns do
-    sqlite? = repo().__adapter__() == Ecto.Adapters.SQLite3
-
     # `Prima.TurnState.statuses/0`.
     turn_status =
       known(
@@ -2813,7 +2657,7 @@ defmodule Arca.Repo.Migrations.Baseline do
       # thread and the request.
       add :asking_thread_id, :string
       add :request_id, :string
-      add :status, :string, null: false, check: if(sqlite?, do: turn_status)
+      add :status, :string, null: false, check: turn_status
       add :error, :text
       add :accepted_at, :utc_datetime_usec, null: false
       add :ended_at, :utc_datetime_usec
@@ -2861,7 +2705,6 @@ defmodule Arca.Repo.Migrations.Baseline do
       add :read_threads, :text, null: false, default: "[]"
     end
 
-    checked(sqlite?, :turns, [turn_status])
     create unique_index(:turns, [:id, :athanor_id])
     create index(:turns, [:athanor_id, :thread_id, :accepted_at])
     create index(:turns, [:athanor_id, :status])
@@ -2930,8 +2773,6 @@ defmodule Arca.Repo.Migrations.Baseline do
   # reopening one raises its `security_generation` by one, as an athanor's
   # does.
   defp shared_threads do
-    sqlite? = repo().__adapter__() == Ecto.Adapters.SQLite3
-
     kind = known("shared_threads_kind_known", "kind", ~w(shared pair))
     status = known("shared_threads_status_known", "status", ~w(active archived))
 
@@ -2951,10 +2792,10 @@ defmodule Arca.Repo.Migrations.Baseline do
 
     create table(:shared_threads, primary_key: false) do
       add :id, :string, primary_key: true, null: false
-      add :kind, :string, null: false, check: if(sqlite?, do: kind)
+      add :kind, :string, null: false, check: kind
       add :pair_of, :string
-      add :title, :text, check: if(sqlite?, do: whole)
-      add :status, :string, null: false, default: "active", check: if(sqlite?, do: status)
+      add :title, :text, check: whole
+      add :status, :string, null: false, default: "active", check: status
       # Attribution: the person who made it. Its people hold it alike.
       add :created_by, :string, null: false
       add :created_at, :utc_datetime_usec, null: false
@@ -2964,10 +2805,8 @@ defmodule Arca.Repo.Migrations.Baseline do
       add :security_generation, :bigint,
         null: false,
         default: 1,
-        check: if(sqlite?, do: generation)
+        check: generation
     end
-
-    checked(sqlite?, :shared_threads, [kind, status, whole, generation])
 
     # One active pair of two people: of two callers making it at once, one
     # writes it and the other finds it. An archived pair frees the name.
@@ -2993,22 +2832,20 @@ defmodule Arca.Repo.Migrations.Baseline do
           references(:shared_threads, type: :string, on_delete: :delete_all),
           null: false
 
-      add :user_id, :string, check: if(sqlite?, do: seat_whole)
+      add :user_id, :string, check: seat_whole
       add :person_identifier, :string
 
       add :status, :string,
         null: false,
         default: "active",
-        check: if(sqlite?, do: member_status)
+        check: member_status
 
       add :added_by, :string, null: false
       add :created_at, :utc_datetime_usec, null: false
       # The person's read mark: the `seq` of the thread's newest message
       # they have had open, 0 before any.
-      add :read_seq, :integer, null: false, default: 0, check: if(sqlite?, do: read_counted)
+      add :read_seq, :integer, null: false, default: 0, check: read_counted
     end
-
-    checked(sqlite?, :shared_thread_members, [member_status, seat_whole, read_counted])
 
     # One seat per person per thread, and one invitation per identifier per
     # thread.
@@ -3060,8 +2897,6 @@ defmodule Arca.Repo.Migrations.Baseline do
   # stored, kept after the row is gone. Rows of days past the
   # `memory_retention_days` platform setting go.
   defp memory_record do
-    sqlite? = repo().__adapter__() == Ecto.Adapters.SQLite3
-
     # The keeper's kinds (`Prima.LocusPool.kinds/0`) and what a person
     # reads each as (`Arca.MemoryRecord.shown/0`).
     counter_kind =
@@ -3079,11 +2914,11 @@ defmodule Arca.Repo.Migrations.Baseline do
       add :kind, :string,
         primary_key: true,
         null: false,
-        check: if(sqlite?, do: counter_kind)
+        check: counter_kind
 
       add :subject, :string, primary_key: true, null: false
       add :rev, :bigint, null: false
-      add :shown, :string, null: false, check: if(sqlite?, do: counter_shown)
+      add :shown, :string, null: false, check: counter_shown
       add :name, :string
       add :bytes, :bigint, null: false
       add :mib_ms, :bigint, null: false
@@ -3094,7 +2929,6 @@ defmodule Arca.Repo.Migrations.Baseline do
       add :either, :bigint, null: false
     end
 
-    checked(sqlite?, :memory_counters, [counter_kind, counter_shown])
     create index(:memory_counters, [:day])
     create index(:memory_counters, [:endpoint, :boot])
 
@@ -3118,7 +2952,7 @@ defmodule Arca.Repo.Migrations.Baseline do
   # Platform settings
   # ==========================================================================
 
-  # The cell's platform settings (`Arca.PlatformSettings`): one row per
+  # The server's platform settings (`Arca.PlatformSettings`): one row per
   # setting someone set, its value as JSON text, and one reserved row whose
   # `revision` is the store revision every write raises by compare-and-set.
   # A setting's row records the store revision that wrote it; a key with no
@@ -3133,7 +2967,7 @@ defmodule Arca.Repo.Migrations.Baseline do
       add :set_at, :utc_datetime_usec, null: false
     end
 
-    # Each member's environment pins, under its slot's generation, retired
+    # The server's environment pins, under its slot's generation, retired
     # by whoever next takes or expires the slot.
     create table(:settings_pins, primary_key: false) do
       add :key, :string, primary_key: true, null: false

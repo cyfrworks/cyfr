@@ -219,7 +219,6 @@ defmodule CyfrWeb.Plugs.ScrubTinctureCredentialsTest.Spans do
     vars = %{
       "CYFR_SECRET_KEY_BASE" => Base.encode64(:crypto.strong_rand_bytes(48)),
       "RELEASE_NAME" => "cyfr",
-      "CYFR_DATABASE" => nil,
       "CYFR_OTEL_ENABLED" => otel,
       "OTEL_TRACES_EXPORTER" => nil
     }

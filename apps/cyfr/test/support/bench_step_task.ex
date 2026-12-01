@@ -9,8 +9,8 @@ defmodule Mix.Tasks.Cyfr.Bench.Step do
   a streaming stub model reagent and prints the p50, p95 and p99 of each step's
   spans (`Opus.StepSpans`): admission, the guest's first delta,
   time to first delta, completion and the whole `run_child`, with the
-  commit, the mode, the database and storage adapters in use and what the
-  bench's upstream received. Before its first delta every step makes one
+  commit, the mode, the storage adapter in use and what the bench's
+  upstream received. Before its first delta every step makes one
   request for one byte to an upstream the bench serves on loopback;
   `--mode` decides how that request travels. `Cyfr.Test.StepBench`
   describes what one step runs.
@@ -35,11 +35,7 @@ defmodule Mix.Tasks.Cyfr.Bench.Step do
   athanor is built from test fixtures inside one SQL sandbox checkout of
   the test database and rolled back, so nothing it writes outlives it.
   `mix cyfr.bench.step` selects `MIX_ENV=test` and migrates the test
-  database first. On Postgres, name the database and a build path of its
-  own:
-
-      CYFR_DATABASE=postgres CYFR_DATABASE_URL=postgres://… \\
-        MIX_BUILD_PATH=_build/test_pg mix cyfr.bench.step
+  database first.
 
   Every write lands in the sandbox's one open transaction, so the numbers
   carry each statement's cost but not a commit's (a synchronous write's

@@ -3,9 +3,9 @@
 
 defmodule Arca.JobClaims do
   @moduledoc """
-  Who is running one of the cell's singleton jobs: the one `job_claims`
+  Who is running one of the server's singleton jobs: the one `job_claims`
   row a `(kind, key)` has (`Arca.Schemas.JobClaim`), taken, renewed and
-  given up by compare-and-set against the cell's clock. Rows only — no
+  given up by compare-and-set against the database's clock. Rows only — no
   process holds a claim, so a claim outlives nothing but its lease.
 
   A claim is a mutual-exclusion token and authorizes **nothing**. Its
@@ -14,25 +14,23 @@ defmodule Arca.JobClaims do
   credential is a name and not a reach. That is also why the table carries
   no `athanor_id`: several kinds have no athanor at all.
 
-  Where a job *should* run is not decided here. The cell proposes an owner
-  — rendezvous over the live member roster, so the common case is
-  uncontended — and this row disposes: `claim/4` takes an owner as an
-  argument and knows nothing about rosters. Two members that disagree
-  about the proposal cost one wasted conditional update, never a second
-  holder.
+  `claim/4` takes an owner as an argument, and the row admits exactly one
+  holder: two boots that both ask cost one wasted conditional update,
+  never a second holder.
 
     * `claim/4` takes the row for `owner`: a fresh row at fence 1, or a
       takeover — fence raised by one — of a row whose lease ran out. A
       live claim of another owner answers `{:busy, claim}`; a live claim
-      of the same owner answers itself unchanged, so a member may ask on
+      of the same owner answers itself unchanged, so an owner may ask on
       every tick. A takeover leaves `detail` exactly as it found it.
     * `renew/3` moves the lease forward, `record/2` writes `detail`
       without moving it, and `release/1` gives the row up by leaving its
       lease already run out. Each answers the row it wrote.
     * `hold/1` is the same check as a step of a caller's locking
-      transaction: the row is held at its owner and fence until the
-      caller commits, and the lease is judged on the clock read after
-      the lock was won.
+      transaction: the row is read at its owner and fence under the
+      transaction's write lock, which keeps it so until the caller
+      commits, and the lease is judged on the clock read under that
+      lock.
 
   ## The fence
 
@@ -48,13 +46,13 @@ defmodule Arca.JobClaims do
 
   ## The two ways to lose, which a caller must tell apart
 
-    * `:taken` — the row is no longer this owner's at this fence. A peer
-      holds it. **Stop.** Nothing issued under the old claim may land, and
+    * `:taken` — the row is no longer this owner's at this fence. Another
+      owner holds it. **Stop.** Nothing issued under the old claim may land, and
       asking again would be taking it from a live holder.
     * `:lapsed` — the row still reads this owner and this fence, and the
       lease ran out before the write. Nobody has taken it yet. Stop
       acting, then ask for it again with `claim/4`, which wins it back if
-      no peer got there first.
+      no other owner got there first.
 
   ## Authority and evidence
 
@@ -68,7 +66,7 @@ defmodule Arca.JobClaims do
   sweep's cursor. It is written in the same conditional statement as the
   rest, never in a second one, so a takeover racing it either loses or
   finds it whole. The worker watch is why `record/2` does not renew: a
-  miss must raise its count without extending the lease, or a member that
+  miss must raise its count without extending the lease, or an owner that
   cannot reach a worker keeps the watch through its own misses.
 
   The bytes of `detail` are the job's own business. This module carries
@@ -76,8 +74,8 @@ defmodule Arca.JobClaims do
 
   ## The lease clock
 
-  Every comparison is `Arca.ServerMetaStorage.now!/0`, the cell's clock,
-  so members whose own clocks have drifted still agree which lease stands.
+  Every comparison is `Arca.ServerMetaStorage.now!/0`, the database's
+  clock.
   """
 
   import Ecto.Query
@@ -89,7 +87,7 @@ defmodule Arca.JobClaims do
   @rounds 3
 
   @typedoc """
-  Why a write did not land. `:taken` is a peer holding the row; `:lapsed`
+  Why a write did not land. `:taken` is another owner holding the row; `:lapsed`
   is this holder's own lease having run out first.
   """
   @type lost :: :taken | :lapsed
@@ -108,7 +106,7 @@ defmodule Arca.JobClaims do
         }
 
   @doc """
-  The `key` of a job the cell has exactly one of — retention, the seed
+  The `key` of a job the server has exactly one of — retention, the seed
   release, the notice of stored grants to make again. The kinds that name a thing of their own (a worker service, a
   credential) carry that thing's id instead.
   """
@@ -157,16 +155,16 @@ defmodule Arca.JobClaims do
   end
 
   @doc """
-  Inside a caller's `Arca.Repo.locking_transaction/2`: lock `held`'s row
-  at its owner and fence, then decide on the database's clock read after
-  that lock was won whether its lease still stands.
+  Inside a caller's `Arca.Repo.locking_transaction/2`: read `held`'s row
+  at its owner and fence, then decide on the database's clock read under
+  the transaction's write lock whether its lease still stands.
 
-  `{:ok, claim}` is the row as locked, which nothing else can change
-  before the caller commits. `:taken` and `:lapsed` mean what they mean
-  for `renew/3`. A decision is never taken on an instant read before a
-  wait for the lock: a holder that waited behind a release or a takeover
-  finds the row gone from under its fence, and one that waited past its
-  own lease finds it lapsed.
+  `{:ok, claim}` is the row as read under the write lock, which nothing
+  else can change before the caller commits. `:taken` and `:lapsed` mean
+  what they mean for `renew/3`. A decision is never taken on an instant
+  read before a wait for the lock: a holder that waited behind a release
+  or a takeover finds the row gone from under its fence, and one that
+  waited past its own lease finds it lapsed.
 
   Raises outside a transaction and on a store that cannot answer, so the
   caller's transaction rolls back.
@@ -177,7 +175,7 @@ defmodule Arca.JobClaims do
     held = identity!(held)
     in_transaction!("hold/1")
 
-    case held |> mine() |> Arca.QueryHelpers.for_update() |> Arca.Repo.one() do
+    case held |> mine() |> Arca.Repo.one() do
       nil ->
         :taken
 
@@ -193,7 +191,7 @@ defmodule Arca.JobClaims do
 
   Lands while the row still reads this owner and fence, run out or not:
   what a successor inherits is worth keeping either way, and this extends
-  nothing and takes nothing. `:taken` once a peer holds the row.
+  nothing and takes nothing. `:taken` once another owner holds the row.
   """
   @spec record(held(), String.t() | nil) ::
           {:ok, map()} | :taken | {:error, :database_error}
@@ -215,8 +213,8 @@ defmodule Arca.JobClaims do
 
   @doc """
   Give `held` up: the row is left with its lease already run out, so the
-  next member takes it at once, and with its `detail` intact, so the next
-  member inherits what this one learned. `:taken` when the row is no
+  next owner takes it at once, and with its `detail` intact, so the next
+  owner inherits what this one learned. `:taken` when the row is no
   longer this owner's at this fence, and then nothing is written.
   """
   @spec release(held()) :: :ok | :taken | {:error, :database_error}
@@ -251,8 +249,8 @@ defmodule Arca.JobClaims do
   end
 
   @doc """
-  Whether the lease of the claim `held` names still stands on the cell's
-  clock, read from the row as it stands: false once the row has left this
+  Whether the lease of the claim `held` names still stands on the
+  database's clock, read from the row as it stands: false once the row has left this
   owner and fence.
   """
   @spec live?(held()) :: boolean()

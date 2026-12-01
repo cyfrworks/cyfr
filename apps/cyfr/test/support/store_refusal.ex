@@ -5,9 +5,8 @@ defmodule Cyfr.Test.StoreRefusal do
   @moduledoc """
   The store refusing one kind of write, for a test of what a write that
   was not kept does: a trigger refuses an insert into, or an update of, a
-  table's row whose every named column holds its value. The trigger and
-  its function are transactional test state, gone with the test's
-  sandbox.
+  table's row whose every named column holds its value. The trigger is
+  transactional test state, gone with the test's sandbox.
   """
 
   @typedoc "Columns and the values that make a row's write refused."
@@ -28,29 +27,12 @@ defmodule Cyfr.Test.StoreRefusal do
     holds =
       Enum.map_join(columns, " AND ", fn {column, value} -> "NEW.#{column} = '#{value}'" end)
 
-    statements = %{
-      Ecto.Adapters.Postgres => [
-        """
-        CREATE FUNCTION #{name}() RETURNS trigger LANGUAGE plpgsql AS $$
-        BEGIN
-          IF #{holds} THEN RAISE EXCEPTION 'test #{write} refused'; END IF;
-          RETURN NEW;
-        END $$
-        """,
-        """
-        CREATE TRIGGER #{name} BEFORE #{event} ON #{table}
-        FOR EACH ROW EXECUTE FUNCTION #{name}()
-        """
-      ],
-      Ecto.Adapters.SQLite3 => [
-        """
-        CREATE TRIGGER #{name} BEFORE #{event} ON #{table}
-        WHEN #{holds}
-        BEGIN SELECT RAISE(ABORT, 'test #{write} refused'); END
-        """
-      ]
-    }
+    Arca.Repo.query!("""
+    CREATE TRIGGER #{name} BEFORE #{event} ON #{table}
+    WHEN #{holds}
+    BEGIN SELECT RAISE(ABORT, 'test #{write} refused'); END
+    """)
 
-    statements |> Map.fetch!(Arca.Repo.__adapter__()) |> Enum.each(&Arca.Repo.query!/1)
+    :ok
   end
 end

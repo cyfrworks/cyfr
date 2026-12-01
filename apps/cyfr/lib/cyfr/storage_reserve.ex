@@ -41,11 +41,11 @@ defmodule Cyfr.StorageReserve do
   is synced) reads as no file, never as a reserve held. A boot below the
   mark, or one whose reading fails, is `depleted`.
 
-  Without a directory — PostgreSQL with none set — no file is kept and
+  Without a directory, as the test suite starts it, no file is kept and
   the local storage roots alone are read, with the same mark and the same
   way back; with no local root either, nothing is read and the latch is
-  `ok`. A database volume the reserve does not share and an S3 store are
-  outside it, the stated limits. So is a burst of authority-reducing
+  `ok`. A database file on a filesystem the reserve does not share and
+  an S3 store are outside it, the stated limits. So is a burst of authority-reducing
   writes larger than the reserve: a revocation whose commit then fails
   does not take effect and is answered as the store's failure
   (`:database_error`, refused as unavailable). Retained object
@@ -54,7 +54,7 @@ defmodule Cyfr.StorageReserve do
 
   ## The boot's refusals
 
-  The directory, set or the SQLite default, must exist, be writable and
+  The directory, set or the database's by default, must exist, be writable and
   report its free space, or `init/1` stops with
   `{:storage_reserve_path, reason}` and the boot is refused. A reading
   that fails later is `depleted`, never a crash: a restart of this child

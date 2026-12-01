@@ -21,8 +21,7 @@ defmodule Aqua.Providers.Thread do
   `thread.search` and `thread.events` are the two a turn reads with, as
   the person does at the door: a search finds past posts of the
   athanor's daily and workspace threads by a plain substring of their
-  text, case folded, the same on both adapters
-  (`Arca.ThreadStorage.search/3`), and answers each as a pointer (its
+  text, case folded (`Arca.ThreadStorage.search/3`), and answers each as a pointer (its
   thread, the day or the title, the post, its `seq`, who wrote it, when,
   and 240 bytes around the match); `events` then reads that thread
   after a `seq`, in a turn fifty posts at most, each worded and named as
