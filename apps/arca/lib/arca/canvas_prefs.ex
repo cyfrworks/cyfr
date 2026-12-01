@@ -19,7 +19,7 @@ defmodule Arca.CanvasPrefs do
   caller names, reads the stored document and, when it is still at the
   revision the writer read, publishes the stored document projected to
   that schema with the incoming one merged over it
-  (`Prima.CanvasPrefs.merge/2`), under this member's slot. A writer that
+  (`Prima.CanvasPrefs.merge/2`), under this server's slot. A writer that
   read an older revision, or that loses to a racing one, merges nothing
   and is answered the current document projected to the schema with its
   revision, to merge again from. A document never published reads as
@@ -105,7 +105,7 @@ defmodule Arca.CanvasPrefs do
   Merge `incoming`, what a desktop sends, into the person `user_id`'s
   preferences for the canvas `canvas_id`, held to `schema` (the active
   version's `prefs`), over `revision_read`, the revision the writer read
-  (0 for none), under this member's slot.
+  (0 for none), under this server's slot.
 
   Answers `{:ok, %{document: merged, revision: revision}}`, the document
   now stored and its revision; or, writing nothing:

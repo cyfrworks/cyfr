@@ -9,7 +9,7 @@ defmodule Arca.Retention.StagedRevisions do
   passed since that commit. The sweep moves no pointer.
 
   Collection deletes objects a successor boot may be staging against, so
-  it runs only on a member that holds its slot in the cell
+  it runs only on a server that holds its slot
   (`Arca.ControlPlane.held?/0`): anywhere else it refuses as
   `{:error, :control_plane_lost}`. One sweep collects at most `limit/0`
   prefixes per athanor; the next takes up where it stopped.
@@ -44,7 +44,7 @@ defmodule Arca.Retention.StagedRevisions do
     end
   end
 
-  # The collection is this member's only while it holds its slot; a member
+  # The collection is this server's only while it holds its slot; a server
   # that does not refuses rather than deleting objects a successor may be
   # staging against.
   defp held do

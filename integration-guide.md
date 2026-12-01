@@ -322,8 +322,7 @@ Every request authenticates itself and declares its own version, so:
 - `Authorization: Bearer ...` goes on **every** request. Both an API key and a
   Sanctum session token are accepted in that header, and both are checked
   against the database on each call: revoking either takes effect on the very
-  next call to the server that revoked it, and within two seconds on the other
-  servers of a cluster. A session token is accepted only at the address it was
+  next call. A session token is accepted only at the address it was
   signed in at: one from the browser address is refused on this machine's
   loopback, and one from the private address is refused through the proxy.
 
@@ -1256,8 +1255,8 @@ themselves.
 
 ### Platform admins
 
-CYFR is one product: deploy it as-is (sqlite, local FS) or configure
-Postgres / a custom registry.
+CYFR is one product: deploy it as-is (SQLite, local FS) or configure
+S3 storage / a custom registry.
 
 The installation's first person, made by its setup, is its platform
 administrator, a mark on their person that no other
@@ -1300,61 +1299,23 @@ running work is cancelled, and its storage tree (`data/athanors/<id>/`) and
 rows stay in place, so allowing the person on the allowlist again reopens it
 intact.
 
-### Several servers on one database (a cluster)
+### One server per database
 
-One server per database is the default: a second one pointed at the same
-database refuses to boot. A **cluster** is several control-plane servers
-sharing one database, one object store and one set of workers, each
-holding its own slot and taking a peer's work only after that peer's
-lease has run out on the database's clock. `CYFR_CLUSTER=on` turns it on,
-and it boots only with Postgres, `CYFR_STORAGE=s3`, TLS distribution,
-`CYFR_CELL_COOKIE`, a discovery topology, a shared `CYFR_LOCUS_RUNTIME_ROOT` and
-this server's own `CYFR_HOST_API_URL`; each missing one is a named
-refusal at boot, and the configuration guide says what each one sets.
+One server runs on a database: a second one pointed at the same database
+refuses to boot, naming the live one. A server's lease is 15 s, renewed
+every 5 s, so an unclean stop is taken over within 20 s and a clean one at
+once. An execution whose server died is settled by the attempt lease
+(180 s) and the sweeper. `cyfr update`, `cyfr backup` and `cyfr restore`
+refuse while a server outside their stack holds a live slot on the
+database, whatever its release.
 
-Distribution must be TLS: start every server with `-proto_dist inet_tls`
-and an `-ssl_dist_optfile` naming its certificate, key and CA. A cluster of
-control planes on plain distribution is an unauthenticated remote shell
-onto the database.
-
-What a cluster changes for a client and an operator:
-
-- **Nothing is routed by the client.** A turn runs on the server that
-  accepted it and an execution on the server that admitted it. Put the
-  servers behind any load balancer; ownership is settled by rows.
-- **A server's lease is 15 s, renewed every 5 s**, so an unclean stop is
-  taken over within 20 s and a clean one at once. An execution whose
-  server died is settled by the attempt lease (180 s) and the sweeper.
-- **Every server names its own address.** `CYFR_HOST_API_URL` is the
-  address a worker service reaches *this* server's host API at, and a
-  cluster refuses to boot without it. It names a host name or an IPv4
-  address: a worker calls CYFR over IPv4 alone, so an address whose host
-  is an IPv6 literal refuses the boot. Every assignment a server issues
-  carries that address and that server's boot, and a worker posts an
-  attempt's host calls and its runner's exit report there, naming that
-  server in every header. A server that is not the one named refuses the
-  call, a lease renewal included, so one worker service can serve several
-  servers and a misrouted call is lost loudly rather than answered for
-  work the server does not hold. Each server still lists the workers it
-  dispatches to in its own `CYFR_LOCUS_RUNTIME_WORKERS`.
-- **Programs are not available** in a cluster.
-- **Per-server ceilings multiply.** `CYFR_OPUS_MAX_CONCURRENT`,
-  `CYFR_OPUS_MAX_CONCURRENT_PER_TENANT` and the per-credential
-  stream cap on the execution event stream and on `subscriptions/listen` are each
-  server's, so N servers admit N times each. The tenant's durable
-  ceilings are rows and hold for the cluster: its consented invocation rate,
-  its budget reservations and charges, and its storage cap.
-- **Ingress rate limits are each server's too.** The ceiling that sees
-  the whole cluster is the reverse proxy's; set it there.
-- **A cluster runs one release.** Every slot names the release of the
-  server holding it, and a server whose release differs from a live
-  server's is refused its slot and stops at boot, naming both releases; a
-  live slot that names no release counts as another. Stop every server
-  before the new release starts: stop the stack on every host, update
-  one, then the others. `cyfr update` refuses while a server outside its
-  own stack is live on another release, admits one that already runs
-  the release it installs, and stops, snapshots and switches its own
-  stack only once no other release holds a slot.
+`CYFR_HOST_API_URL` is the address a worker service reaches this server's
+host API at, by a host name or an IPv4 address: a worker calls CYFR over
+IPv4 alone, so an address whose host is an IPv6 literal refuses the boot.
+Every assignment the server issues carries that address and its boot, and
+a worker posts an attempt's host calls and its runner's exit report there,
+naming that boot in every header; a boot that is not the one named
+refuses the call, a lease renewal included.
 
 ### Execution workers
 
@@ -1405,8 +1366,7 @@ documents it). A program's process runs under a pooled uid of its own, or
 its person's disk's, started by `cyfr-locus`, with an environment built
 only from its definition and a memory bound of its own; the service keeps nothing of CYFR's, and CYFR
 sends each program's definition again when the service restarts. With the URL or the key unset CYFR refuses programs; with a
-malformed value it refuses to boot. Programs are not available in a
-cluster. `.env.locus.example` documents the service's own `LOCUS_BACKENDS_*`
+malformed value it refuses to boot. `.env.locus.example` documents the service's own `LOCUS_BACKENDS_*`
 side.
 
 A program's environment may name only a single-field disclosed entry of its own athanor (`NAME=vault:entry`). An attach-only entry is refused when the definition is made and when the program starts, and a key shared with you is never available to a definition. Material is resolved in the host and sent sealed to the backends service for that server's environment, never in the command line.
@@ -1445,8 +1405,8 @@ relay `runner` pool and, as every role and spawn does, under the keeper's
 seccomp profile. CYFR lists the worker in
 `CYFR_LOCUS_RUNTIME_WORKERS` under its service id at the URL of this
 listener, and binds `CYFR_HOST_API_BIND` to an address the worker reaches
-at `LOCUS_RUNTIME_HOST_API_URL` — or, where several servers share the
-worker, at each server's own `CYFR_HOST_API_URL`.
+at `LOCUS_RUNTIME_HOST_API_URL`, or at `CYFR_HOST_API_URL` when that is
+set, since every assignment carries it.
 
 | Variable | Default | Description |
 |----------|---------|-------------|

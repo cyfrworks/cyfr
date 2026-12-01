@@ -417,20 +417,16 @@ defmodule Sanctum.ValidationCredentialRaceTest do
   @moduledoc """
   Two consumes of one validation credential at once, on connections of
   their own: inside the sandbox one shared connection would serialize
-  them. Exactly one spends it. On PostgreSQL both are held behind a
-  transaction that locks the row until each is seen waiting on it, so
-  they race for the row when it is let go; SQLite's one write lock admits
-  one transaction at a time, so there the two run as two processes. The
-  case works in an athanor of its own, whose rows it deletes when it ends.
+  them. Exactly one spends it: SQLite's one write lock admits one
+  transaction at a time, so the two run as two processes. The case works
+  in an athanor of its own, whose rows it deletes when it ends.
   """
 
   use ExUnit.Case, async: false
 
   import Ecto.Query, only: [from: 2]
-  import Arca.Test.Adapter, only: [postgres?: 0]
 
   alias Arca.Schemas.FrameCredential
-  alias Arca.Test.LockWait
   alias Ecto.Adapters.SQL.Sandbox
   alias Sanctum.Context
   alias Sanctum.TinctureAuth
@@ -481,38 +477,13 @@ defmodule Sanctum.ValidationCredentialRaceTest do
         })
       end)
 
-    test = self()
-
     consume = fn ->
       Task.async(fn ->
-        unboxed(fn ->
-          if postgres?(), do: send(test, {:backend, backend_pid()})
-          TinctureAuth.consume_validation(ctx, frame, @digest)
-        end)
+        unboxed(fn -> TinctureAuth.consume_validation(ctx, frame, @digest) end)
       end)
     end
 
-    answers =
-      if postgres?() do
-        holder =
-          holding(fn ->
-            from(f in FrameCredential, where: f.id == ^row.id)
-            |> Arca.QueryHelpers.for_update()
-            |> Arca.Repo.one()
-          end)
-
-        consumers = [consume.(), consume.()]
-
-        for _ <- consumers do
-          assert_receive {:backend, backend}, 15_000
-          LockWait.await_lock_wait!(backend, [], timeout_ms: 10_000)
-        end
-
-        release(holder)
-        Enum.map(consumers, &Task.await(&1, 30_000))
-      else
-        [consume.(), consume.()] |> Enum.map(&Task.await(&1, 30_000))
-      end
+    answers = [consume.(), consume.()] |> Enum.map(&Task.await(&1, 30_000))
 
     assert Enum.sort(answers) == [:ok, {:error, :not_validated}]
 
@@ -521,38 +492,4 @@ defmodule Sanctum.ValidationCredentialRaceTest do
   end
 
   defp unboxed(fun), do: Sandbox.unboxed_run(Arca.Repo, fun)
-
-  # Run `lock` in a transaction of its own and hold it open until
-  # `release/1`.
-  defp holding(lock) do
-    test = self()
-
-    task =
-      Task.async(fn ->
-        unboxed(fn ->
-          Arca.Repo.transaction(fn ->
-            result = lock.()
-            send(test, {:holding, self()})
-
-            receive do
-              :commit -> result
-            end
-          end)
-        end)
-      end)
-
-    assert_receive {:holding, _pid}, 15_000
-    task
-  end
-
-  defp release(task) do
-    send(task.pid, :commit)
-    Task.await(task, 30_000)
-  end
-
-  # The backend of the current connection, so another can watch it wait.
-  defp backend_pid do
-    %{rows: [[pid]]} = Arca.Repo.query!("SELECT pg_backend_pid()")
-    pid
-  end
 end

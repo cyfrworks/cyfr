@@ -78,44 +78,13 @@ defmodule PrismWeb.BrowserLogoutTest do
   defp refuse_delete(token) do
     hash = Base.encode16(Sanctum.Session.token_hash(token), case: :lower)
 
-    statements = %{
-      Ecto.Adapters.Postgres => [
-        """
-        CREATE FUNCTION refuse_logout() RETURNS trigger LANGUAGE plpgsql AS $$
-        BEGIN
-          IF OLD.token_hash = decode('#{hash}', 'hex') THEN
-            RAISE EXCEPTION 'test session delete refused';
-          END IF;
-          RETURN OLD;
-        END $$
-        """,
-        """
-        CREATE TRIGGER refuse_logout BEFORE DELETE ON sessions
-        FOR EACH ROW EXECUTE FUNCTION refuse_logout()
-        """
-      ],
-      Ecto.Adapters.SQLite3 => [
-        """
-        CREATE TRIGGER refuse_logout BEFORE DELETE ON sessions WHEN OLD.token_hash = X'#{hash}'
-        BEGIN SELECT RAISE(ABORT, 'test session delete refused'); END
-        """
-      ]
-    }
-
-    Enum.each(Map.fetch!(statements, Arca.Repo.__adapter__()), &Arca.Repo.query!/1)
+    Arca.Repo.query!("""
+    CREATE TRIGGER refuse_logout BEFORE DELETE ON sessions WHEN OLD.token_hash = X'#{hash}'
+    BEGIN SELECT RAISE(ABORT, 'test session delete refused'); END
+    """)
   end
 
-  defp allow_deletes do
-    statements = %{
-      Ecto.Adapters.Postgres => [
-        "DROP TRIGGER refuse_logout ON sessions",
-        "DROP FUNCTION refuse_logout()"
-      ],
-      Ecto.Adapters.SQLite3 => ["DROP TRIGGER refuse_logout"]
-    }
-
-    Enum.each(Map.fetch!(statements, Arca.Repo.__adapter__()), &Arca.Repo.query!/1)
-  end
+  defp allow_deletes, do: Arca.Repo.query!("DROP TRIGGER refuse_logout")
 
   test "a failed delete answers 503 and keeps the session; the retry retires it",
        %{conn: conn} do

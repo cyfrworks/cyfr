@@ -245,13 +245,12 @@ defmodule Opus.StepSpansTest do
     end
   end
 
-  test "mix cyfr.bench.step prints each measure's percentiles, the commit, the mode and the adapters in use" do
+  test "mix cyfr.bench.step prints each measure's percentiles, the commit, the mode and the storage adapter in use" do
     Mix.Tasks.Cyfr.Bench.Step.run(["--steps", "3", "--warmup", "1"])
 
     assert_received {:mix_shell, :info, [table]}
     assert table =~ "3 model steps on #{@stub} after 1 warmup, mode attached"
     assert table =~ ~r/^commit: [0-9a-f]{40}( with uncommitted changes)?$/m
-    assert table =~ "database: #{inspect(Arca.repo_adapter())}"
     assert table =~ "storage: #{inspect(Arca.Storage.configured_adapter())}"
     assert table =~ "upstream: 4 one-byte fetches, 4 with the key attached"
 

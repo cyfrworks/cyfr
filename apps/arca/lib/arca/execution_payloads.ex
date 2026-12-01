@@ -390,8 +390,8 @@ defmodule Arca.ExecutionPayloads do
 
   # A payload references an execution the athanor holds, and by default
   # its current attempt; the database constrains the pair too, but names
-  # no constraint an adapter could map to a typed refusal, so the store
-  # asks first.
+  # no constraint Ecto could map to a typed refusal, so the store asks
+  # first.
   defp current_attempt(athanor_id, execution_id) do
     Arca.Repo.Errors.with_db_rescue("Arca.ExecutionPayloads.put", fn ->
       case Arca.Repo.one(

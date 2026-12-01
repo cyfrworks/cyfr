@@ -343,42 +343,20 @@ defmodule Arca.SecurityTransitions.Fixtures do
 
   def confirmation_state(id), do: Arca.Repo.get(Arca.Schemas.PendingConfirmation, id).state
 
-  # A trigger that makes one statement fail inside the transition, spelled
-  # per adapter. The sandbox rolls it back with the test.
+  # A trigger that makes one statement fail inside the transition. The
+  # sandbox rolls it back with the test.
   def fail_on!(table, event) do
     name = "st_fail_#{table}_#{String.downcase(event)}"
 
-    if Arca.Test.Adapter.sqlite?() do
-      Arca.Repo.query!(
-        "CREATE TRIGGER #{name} BEFORE #{event} ON #{table} " <>
-          "BEGIN SELECT RAISE(ABORT, 'injected #{event} failure'); END"
-      )
-    else
-      Arca.Repo.query!(
-        "CREATE FUNCTION #{name}() RETURNS trigger LANGUAGE plpgsql AS " <>
-          "$$ BEGIN RAISE EXCEPTION 'injected #{event} failure'; END $$"
-      )
-
-      Arca.Repo.query!(
-        "CREATE TRIGGER #{name} BEFORE #{event} ON #{table} " <>
-          "FOR EACH ROW EXECUTE FUNCTION #{name}()"
-      )
-    end
+    Arca.Repo.query!(
+      "CREATE TRIGGER #{name} BEFORE #{event} ON #{table} " <>
+        "BEGIN SELECT RAISE(ABORT, 'injected #{event} failure'); END"
+    )
 
     name
   end
 
-  def clear_failure!(name) do
-    if Arca.Test.Adapter.sqlite?() do
-      Arca.Repo.query!("DROP TRIGGER #{name}")
-    else
-      table =
-        Regex.replace(~r/_(delete|update)$/, Regex.replace(~r/^st_fail_/, name, ""), "")
-
-      Arca.Repo.query!("DROP TRIGGER #{name} ON #{table}")
-      Arca.Repo.query!("DROP FUNCTION #{name}()")
-    end
-  end
+  def clear_failure!(name), do: Arca.Repo.query!("DROP TRIGGER #{name}")
 end
 
 defmodule Arca.SecurityTransitionsTest do
@@ -1277,9 +1255,9 @@ end
 defmodule Arca.SecurityTransitionsLockTest do
   @moduledoc """
   The transitions under two real connections, outside the sandbox: a
-  transition waiting behind another acts on what that one committed — on
-  PostgreSQL by waiting on the row, on SQLite by waiting at the lock its transaction takes at entry
-  — and never on a read taken before the wait.
+  transition waiting behind another acts on what that one committed — by
+  waiting at the lock its transaction takes at entry — and never on a read
+  taken before the wait.
   """
 
   use ExUnit.Case, async: false
@@ -1501,8 +1479,8 @@ defmodule Arca.SecurityTransitionsLockTest do
 
   # A write-then-rollback on the person's row from a fresh connection,
   # retried every 50 ms until it gets the row or the bound passes; answers
-  # the milliseconds since `since`. On SQLite the probe waits at the lock its
-  # transaction takes at entry (up to the busy timeout), on PostgreSQL on the row lock.
+  # the milliseconds since `since`. The probe waits at the lock its
+  # transaction takes at entry, up to the busy timeout.
   defp await_release!(user_id, since, bound_ms) do
     probe =
       try do

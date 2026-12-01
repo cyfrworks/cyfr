@@ -24,8 +24,8 @@ defmodule Arca.TurnTransitionContractTest do
     Arca.Test.Sandbox.setup!(tags)
 
     # A case racing on connections of its own writes nothing in the
-    # sandbox: on SQLite a sandbox write holds the one write lock until the
-    # case ends, and every racer would wait behind it.
+    # sandbox: a sandbox write holds the one write lock until the case
+    # ends, and every racer would wait behind it.
     if tags[:own_connections] do
       :ok
     else

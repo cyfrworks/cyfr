@@ -6,9 +6,9 @@
 # from the worktree's root before any row that names a folder:
 #   scripts/lib/stage-deps.sh FOLDER...
 #
-# FOLDER is dev, dev_pg, test or test_pg, the stage's build folders in the
-# order its table first names them. A tree with no mix.lock has no
-# dependencies to prepare, and the script does nothing there. It holds the
+# FOLDER is dev or test, the stage's build folders in the order its table
+# first names them. A tree with no mix.lock has no dependencies to
+# prepare, and the script does nothing there. It holds the
 # worktree's lock (the file cyfr-deps.lock in the worktree's own Git
 # directory) throughout, so two stages of one worktree take turns, and a
 # stage of another worktree never waits for it. Under the lock:
@@ -23,14 +23,14 @@
 #      _build/<folder>/.cyfr-deps, does not hold that id, or is older than
 #      an entry of deps/ or of a dependency's folder in it, has its
 #      dependencies compiled (`mix deps.loadpaths` under the folder's build
-#      path, adapter and MIX_ENV), in turn, whatever the one before ended
+#      path and MIX_ENV), in turn, whatever the one before ended
 #      with, on one quarter (scripts/heavy-check.sh, running this
 #      script with --compile), and its stamp is written once its compile
 #      has passed. A dependency's
 #      own compile writes under deps/, which every folder shares (erlex's
 #      generated parser), so two cold builds started together race there.
 #      One folder needs no turn: its first row compiles what it lacks.
-#   3. With a test folder (test or test_pg), Locus's test binaries. Those
+#   3. With the test folder, Locus's test binaries. Those
 #      rows run the runtime's suites, which run the runner program and the
 #      test build of the runtime role this checkout built, and refuse
 #      either (the binary and its stamp) when it is missing or not the
@@ -51,16 +51,14 @@
 # and 129 on INT, TERM and HUP, once what it started has stopped.
 set -uo pipefail
 
-usage() { echo "usage: $0 [--compile] dev|dev_pg|test|test_pg..." >&2; exit 64; }
+usage() { echo "usage: $0 [--compile] dev|test..." >&2; exit 64; }
 compile=false
 if [ "${1:-}" = --compile ]; then compile=true; shift; fi
 [ "$#" -ge 1 ] || usage
 build_env() { # FOLDER: the env words of its build
   case $1 in
-    dev) echo 'CYFR_DATABASE=sqlite MIX_ENV=dev' ;;
-    dev_pg) echo 'MIX_BUILD_PATH=_build/dev_pg CYFR_DATABASE=postgres MIX_ENV=dev' ;;
-    test) echo 'MIX_BUILD_PATH=_build/test CYFR_DATABASE=sqlite MIX_ENV=test' ;;
-    test_pg) echo 'MIX_BUILD_PATH=_build/test_pg CYFR_DATABASE=postgres MIX_ENV=test' ;;
+    dev) echo 'MIX_ENV=dev' ;;
+    test) echo 'MIX_BUILD_PATH=_build/test MIX_ENV=test' ;;
     *) return 1 ;;
   esac
 }
@@ -117,7 +115,7 @@ fi
 for folder in "$@"; do
   [ -f apps/locus/runner/Cargo.toml ] || break
   case $folder in
-    test | test_pg)
+    test)
       if scripts/locus-bins.sh pair >/dev/null 2>&1; then
         echo '==> locus bins: warm'
       elif ! PATH="${CARGO_HOME:-$HOME/.cargo}/bin:$PATH" command -v cargo >/dev/null 2>&1 || ! command -v go >/dev/null 2>&1; then

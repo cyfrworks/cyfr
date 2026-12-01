@@ -25,12 +25,11 @@ defmodule Arca.StorageGC do
       revision its writer stages, so every marked prefix of the unit is
       kept while the draft lives.
 
-  Every age is judged on the cell's clock (`Arca.ServerMetaStorage.now!/0`),
-  read once as a sweep begins, before its snapshot: a draft's
-  registration and the commit that left a revision are written from that
-  clock (`Arca.StorageUnits`), so a member whose own clock has drifted
-  neither keeps a dead draft nor takes a live one. A caller may name the
-  instant (`now:`), as the tests do.
+  Every age is judged on the database's clock
+  (`Arca.ServerMetaStorage.now!/0`), read once as a sweep begins, before
+  its snapshot: a draft's registration and the commit that left a
+  revision are written from that clock (`Arca.StorageUnits`). A caller may
+  name the instant (`now:`), as the tests do.
 
   ## Collection order
 
@@ -134,7 +133,7 @@ defmodule Arca.StorageGC do
   @doc """
   One bounded sweep of the actor's athanor, in the moduledoc's order.
 
-  Options: `grace_ms:` (default a day), `now:` (default the cell's
+  Options: `grace_ms:` (default a day), `now:` (default the database's
   clock), `limit:` — how many prefixes one sweep collects,
   oldest first (default #{@default_limit}) — and `dry_run: true`, which
   counts what the snapshot would collect and touches nothing.
@@ -499,7 +498,7 @@ defmodule Arca.StorageGC do
   # Ages
   # ---------------------------------------------------------------------------
 
-  # The sweep's clock and grace: the cell's clock
+  # The sweep's clock and grace: the database's clock
   # (`Arca.ServerMetaStorage.now!/0`), the one every lease is written
   # from, unless the caller names the instant. A store that cannot answer
   # is `{:error, :unavailable}`.

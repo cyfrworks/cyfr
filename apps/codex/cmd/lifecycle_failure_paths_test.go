@@ -23,12 +23,13 @@ import (
 
 // A start and an update never overlap: while cyfr up is inside its
 // docker compose up, an update refuses at once on the lock the start
-// holds, before it stops or dumps anything, and the start then ends and
-// releases it.
+// holds, before it stops or snapshots anything, and the start then ends
+// and releases it. The snapshot's listing of the link's volume is the
+// blocked step an update that took the lock would reach.
 func TestUpAndUpdateCannotOverlapTheirDockerOperations(t *testing.T) {
-	s := newUpdateScenario(t, shippedCompose(t), map[string]string{"CYFR_DATABASE": "postgres", "CYFR_DATABASE_URL": pgURL})
+	s := newUpdateScenario(t, shippedCompose(t), nil)
 	s.answer("up.block", "")
-	s.answer("dump.block", "")
+	s.answer("link-volume.block", "")
 	savedTransport := http.DefaultTransport
 	t.Cleanup(func() { http.DefaultTransport = savedTransport })
 	http.DefaultTransport = roundTripper(func(request *http.Request) (*http.Response, error) {
@@ -37,7 +38,7 @@ func TestUpAndUpdateCannotOverlapTheirDockerOperations(t *testing.T) {
 	var work sync.WaitGroup
 	t.Cleanup(func() {
 		s.answer("up.release", "")
-		s.answer("dump.release", "")
+		s.answer("link-volume.release", "")
 		work.Wait()
 	})
 	upResult := make(chan error, 1)
@@ -57,7 +58,7 @@ func TestUpAndUpdateCannotOverlapTheirDockerOperations(t *testing.T) {
 	work.Add(1)
 	go func() { defer work.Done(); updateResult <- homeStep(context.Background(), io.Discard, io.Discard) }()
 	deadline = time.Now().Add(5 * time.Second)
-	for !strings.Contains(strings.Join(s.log(), "\n"), "exec pg_dump") {
+	for !strings.Contains(strings.Join(s.log(), "\n"), "label=com.docker.compose.volume=") {
 		select {
 		case err := <-updateResult:
 			if err == nil || !strings.Contains(err.Error(), "Another cyfr command holds CYFR's lock (`up`)") {
@@ -82,18 +83,18 @@ func TestUpAndUpdateCannotOverlapTheirDockerOperations(t *testing.T) {
 		default:
 		}
 		if time.Now().After(deadline) {
-			t.Fatal("the competing update neither refused nor reached its database dump")
+			t.Fatal("the competing update neither refused nor reached its snapshot")
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
 	if !s.hasCall(profiles + "stop") {
-		t.Fatal("the update reached its database dump before stopping the stack")
+		t.Fatal("the update reached its snapshot before stopping the stack")
 	}
 	s.answer("up.release", "")
 	select {
 	case err := <-upResult:
 		if err == nil {
-			t.Fatal("cyfr up completed successfully while the update held its lock after stopping the stack, while its database dump was blocked")
+			t.Fatal("cyfr up completed successfully while the update held its lock after stopping the stack, while its snapshot was blocked")
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("cyfr up did not finish its released Docker operation")

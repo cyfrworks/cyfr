@@ -6,10 +6,9 @@ defmodule Cyfr.Release do
   Release tasks — the operator's hands on the database when the server is
   not the one to touch it.
 
-  By default the server migrates on boot (`CYFR_AUTO_MIGRATE=on`); one node
-  fronting one database wants exactly that. Several nodes sharing a
-  Postgres, or an operator who wants the schema step in their own hands,
-  set `CYFR_AUTO_MIGRATE=off` and run these from the release:
+  The server migrates a fresh database at its boot and checks an existing
+  one. An operator makes the schema offline, with no server running, from
+  the release:
 
       bin/cyfr eval "Cyfr.Release.migrate()"
 
@@ -87,7 +86,7 @@ defmodule Cyfr.Release do
   end
 
   @doc """
-  The cell's live slots, read with the server stopped: every `cell_leases`
+  The database's live slots, read with the server stopped: every `cell_leases`
   row whose lease still stands on the database's clock, as
   `%{node, owner, release, lease_until}` (`lease_until` in ISO 8601), the
   answer `Arca.ControlPlane.roster/0` gives a running member.
@@ -100,11 +99,10 @@ defmodule Cyfr.Release do
   where `eval` starts no application: like `migrate/0` it starts the repo
   alone (`Ecto.Migrator.with_repo/2`), migrates nothing and checks no
   fingerprint, so it reads a database of the release that wrote it. The
-  update goes on only when every slot it answers is a member already
-  running the release being installed — a host of the cell updated before
-  this one — so on a single host only an empty list lets it go on. A store
-  that cannot answer raises, so `eval` exits non-zero and the update stops,
-  never reading an error as an empty cell.
+  update goes on only when it answers an empty list: a live slot is a
+  server outside the stopped stack still writing the database. A store
+  that cannot answer raises, so `eval` exits non-zero and the update
+  stops, never reading an error as an empty list.
   """
   @spec live_slots() :: [
           %{
@@ -125,7 +123,7 @@ defmodule Cyfr.Release do
               Enum.map(rows, &live_slot/1)
 
             {:error, reason} ->
-              raise "the cluster's slots could not be read: #{Prima.LoggerContext.shape(reason)}"
+              raise "the database's live slots could not be read: #{Prima.LoggerContext.shape(reason)}"
           end
         end)
 

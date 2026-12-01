@@ -3,23 +3,17 @@
 
 defmodule Arca.LockingSeamTest do
   @moduledoc """
-  The two adapters lock differently, and each difference is spelled in
-  exactly one place: a row lock clause only in `Arca.QueryHelpers`
-  (`for_update/1`), and SQLite's write lock and PostgreSQL's advisory
-  lock only in `Arca.Repo`, whose transaction hook sets every
-  transaction's mode and runs the one statement that takes the write
-  lock, and whose `transaction_lock/1` takes a server-wide lock on each
-  adapter. A locking transaction that reaches the adapter any other way
-  is a lock one adapter raises on or silently ignores, a mode or a
-  lock-taking write spelled elsewhere bypasses the hook's bounded wait,
-  and an advisory lock spelled elsewhere is a lock SQLite has no
-  statement for, so each is refused here.
+  The write lock is spelled in exactly one place, `Arca.Repo`, whose
+  transaction hook sets every transaction's mode and runs the one
+  statement that takes the write lock. A mode or a lock-taking write
+  spelled elsewhere bypasses the hook's bounded wait, so each is refused
+  outside it. A row lock clause, an advisory lock and a table lock have no
+  home at all: SQLite has none of them, so each is refused everywhere.
 
   A lock written as SQL is refused as its Ecto spelling is: a row lock
-  clause (`FOR UPDATE`, `FOR SHARE` and their key variants) outside
-  `Arca.QueryHelpers`, a transaction mode (`BEGIN IMMEDIATE`) outside
-  `Arca.Repo`, and a table lock (`LOCK TABLE`) anywhere, since neither
-  adapter's locking goes through one.
+  clause (`FOR UPDATE`, `FOR SHARE` and their key variants), an advisory
+  lock function and a table lock (`LOCK TABLE`) anywhere, and a
+  transaction mode (`BEGIN IMMEDIATE`) outside `Arca.Repo`.
 
   The scan reads code lines (`Prima.Test.CodeLines`): a comment or a doc
   naming a lock is prose, not a lock. The SQL spellings are also read on
@@ -39,16 +33,15 @@ defmodule Arca.LockingSeamTest do
   # function of our own named `lock` (its definition, its spec, a call with
   # no arguments) is no clause, since Ecto's `lock` always takes one;
   # `mode: …` / `[:mode, …]`-style keyword building, whatever the value;
-  # the write that touches no row, which takes SQLite's lock; and every
-  # PostgreSQL advisory lock function: session or transaction, waiting or
-  # `try`, exclusive or shared, and its unlocks.
+  # the write that touches no row, which takes the write lock; and every
+  # advisory lock function: session or transaction, waiting or `try`,
+  # exclusive or shared, and its unlocks.
   @lock_clause ~r/(?:\bQuery\.|(?<![\w.]))(?<!def |defp |@spec )lock\((?!\s*\))|(?<![\w:])lock:\s/
   @mode ~r/(?<![\w:])mode:\s|(?<![\w:]):mode,/
   @lock_write ~r/\bWHERE\s+0\b/i
   @advisory ~r/\bpg_(?:try_)?advisory_/i
   # The same locks written as SQL, in any case: a row lock clause in each
-  # strength PostgreSQL has, a transaction that opens with a mode, and a
-  # table lock.
+  # strength, a transaction that opens with a mode, and a table lock.
   @row_lock_sql ~r/\bFOR\s+(?:NO\s+KEY\s+)?UPDATE\b|\bFOR\s+(?:KEY\s+)?SHARE\b/i
   @begin_mode ~r/\bBEGIN\s+(?:IMMEDIATE|EXCLUSIVE|DEFERRED)\b/i
   @table_lock ~r/\bLOCK\s+(?:TABLE\b|(?:ONLY\s+)?[\w."]+\s+IN\s+[\w\s]+?\s+MODE\b)/i
@@ -66,13 +59,14 @@ defmodule Arca.LockingSeamTest do
 
   @text_tokens [:bin_string, :list_string, :bin_heredoc, :list_heredoc, :sigil]
 
-  # A table lock has no home: neither adapter's locking takes one.
+  # A row lock, an advisory lock and a table lock have no home: SQLite
+  # takes none of them.
   @homes %{
-    lock: "apps/arca/lib/arca/query_helpers.ex",
+    lock: nil,
     mode: "apps/arca/lib/arca/repo.ex",
     lock_write: "apps/arca/lib/arca/repo.ex",
-    advisory: "apps/arca/lib/arca/repo.ex",
-    row_lock_sql: "apps/arca/lib/arca/query_helpers.ex",
+    advisory: nil,
+    row_lock_sql: nil,
     begin_mode: "apps/arca/lib/arca/repo.ex",
     table_lock: nil
   }
@@ -155,20 +149,11 @@ defmodule Arca.LockingSeamTest do
       assert Map.has_key?(homes, home), "#{home}, the #{kind} helper's home, was not scanned"
     end
 
-    assert CodeLines.lines(homes[@homes.lock]) |> Enum.any?(&(&1 =~ @lock_clause)),
-           "the scan does not see for_update/1's own lock clause"
-
     assert CodeLines.lines(homes[@homes.mode]) |> Enum.any?(&(&1 =~ @mode)),
            "the scan does not see prepare_transaction/2's own transaction mode"
 
     assert CodeLines.lines(homes[@homes.lock_write]) |> Enum.any?(&(&1 =~ @lock_write)),
            "the scan does not see prepare_transaction/2's own lock-taking write"
-
-    assert CodeLines.lines(homes[@homes.advisory]) |> Enum.any?(&(&1 =~ @advisory)),
-           "the scan does not see transaction_lock/1's own advisory lock"
-
-    assert CodeLines.lines(homes[@homes.row_lock_sql]) |> Enum.any?(&(&1 =~ @row_lock_sql)),
-           "the scan does not see for_update/1's own FOR UPDATE"
   end
 
   test "no lock clause, transaction mode or lock-taking write outside its one home" do
@@ -178,12 +163,10 @@ defmodule Arca.LockingSeamTest do
 
            #{Enum.map_join(violations(arca_sources()), "\n", &"  #{&1}")}
 
-           Open the transaction with `Arca.Repo.locking_transaction/2` and lock
-           rows with `Arca.QueryHelpers.for_update/1`: SQLite raises on a lock
-           clause, PostgreSQL ignores a transaction mode, and on SQLite
-           `Arca.Repo.prepare_transaction/2` alone takes the write lock, with a
-           wait that never parks a scheduler. Take a server-wide lock with
-           `Arca.Repo.transaction_lock/1`, which spells it for each adapter.
+           Open the transaction with `Arca.Repo.locking_transaction/2`, whose
+           write lock serializes every writer: SQLite raises on a row lock
+           clause, and `Arca.Repo.prepare_transaction/2` alone takes the write
+           lock, with a wait that never parks a scheduler.
            """
   end
 
@@ -209,7 +192,7 @@ defmodule Arca.LockingSeamTest do
              ] = violations(planted)
     end
 
-    test "an advisory lock outside Arca.Repo is refused, waiting or try, in any case" do
+    test "an advisory lock is refused, waiting or try, in any case" do
       planted = [
         {"apps/arca/lib/arca/planted.ex",
          ~S'''
@@ -311,22 +294,22 @@ defmodule Arca.LockingSeamTest do
              ] = violations(planted)
     end
 
-    test "each helper's home is exempt only for its own spelling" do
+    test "Arca.Repo is exempt only for its own spelling" do
       planted = [
-        {@homes.lock,
+        {"apps/arca/lib/arca/query_helpers.ex",
          "defmodule Q do\n  def a, do: Arca.Repo.transaction(& &1, mode: :immediate)\n" <>
            "  def b, do: Arca.Repo.query!(\"UPDATE t SET x = x WHERE 0\")\nend\n"},
         {@homes.mode, "defmodule R do\n  def a(q), do: lock(q, \"FOR UPDATE\")\nend\n"},
-        {@homes.lock,
+        {@homes.mode,
          "defmodule S do\n  def a, do: Arca.Repo.query!(\"SELECT pg_advisory_xact_lock(1)\")\nend\n"}
       ]
 
       assert [
                "apps/arca/lib/arca/query_helpers.ex:2: mode outside" <> _,
                "apps/arca/lib/arca/query_helpers.ex:3: lock_write outside" <> _,
-               "apps/arca/lib/arca/repo.ex:2: lock outside" <> _,
-               "apps/arca/lib/arca/repo.ex:2: row_lock_sql outside" <> _,
-               "apps/arca/lib/arca/query_helpers.ex:2: advisory outside" <> _
+               "apps/arca/lib/arca/repo.ex:2: lock outside any home" <> _,
+               "apps/arca/lib/arca/repo.ex:2: row_lock_sql outside any home" <> _,
+               "apps/arca/lib/arca/repo.ex:2: advisory outside any home" <> _
              ] = violations(planted)
     end
 

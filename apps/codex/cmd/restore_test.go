@@ -31,8 +31,7 @@ import (
 // the declaration answers from mark.*, the live read as fakeDocker's eval
 // once it has opened the database (eval.db names its host path, else
 // data/cyfr.db): one that is there and is not a SQLite file fails it;
-// pg_restore keeps its stdin in pgrestore.stdin and answers from
-// pgrestore.*; an image's inspection answers from image.*; <key>.kill kills the calling process with SIGKILL, as a
+// an image's inspection answers from image.*; <key>.kill kills the calling process with SIGKILL, as a
 // crash would. A network's read and removal answer as fakeDocker's do. A
 // call naming the staged compose file sees that file, every other
 // docker-compose.yml. With compose.profiles, a compose run refuses, as
@@ -151,12 +150,6 @@ case "$1" in
   volume) answer volume ;;
   image) answer image ;;
   pull) answer pull ;;
-  run)
-    case "$*" in
-      *pg_restore*) cat > "$d/pgrestore.stdin"; answer pgrestore ;;
-      *psql*) answer probe ;;
-      *pg_dump*) answer dump ;;
-    esac ;;
 esac
 exit 0
 `
@@ -621,7 +614,7 @@ func TestRestoreRefusesALiveMemberOfAnyRelease(t *testing.T) {
 			r.answer("eval.out", "CYFR_LIVE_SLOTS="+`{"release":"0.8.0","slots":[{"node":"cyfr@other-host","owner":"o2","release":`+release+`,"lease_until":"2026-10-16T12:00:12Z"}]}`+"\n")
 			before := read(t, filepath.Join(r.project, "docker-compose.yml"))
 			out, err := r.restore(true)
-			if err == nil || !strings.Contains(err.Error(), "cyfr@other-host") || !strings.Contains(err.Error(), "whole cluster stopped") || !strings.Contains(err.Error(), "left stopped") {
+			if err == nil || !strings.Contains(err.Error(), "cyfr@other-host") || !strings.Contains(err.Error(), "every server of the database stopped") || !strings.Contains(err.Error(), "left stopped") {
 				t.Fatalf("restore answered %v\n%s", err, out)
 			}
 			r.stoppedUndeclared()
@@ -726,69 +719,41 @@ func TestARestorePutsTheSnapshotsProfilesInPlaceWithItsComposeFile(t *testing.T)
 	}
 }
 
-// A scaffold directory this person cannot write refuses the same way, on
-// either database, at the start.
+// A scaffold directory this person cannot write refuses the same way, at
+// the start.
 func TestRestoreRefusesAScaffoldDirectoryItCannotWrite(t *testing.T) {
 	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
 		t.Skip("every directory is writable to root, and Windows has no such mode")
 	}
-	for adapter, env := range map[string]map[string]string{
-		"sqlite":   nil,
-		"postgres": {"CYFR_DATABASE": "postgres", "CYFR_DATABASE_URL": pgURL},
-	} {
-		t.Run(adapter, func(t *testing.T) {
-			r := newRestoreScenario(t, shippedCompose(t), env, nil)
-			keeper := read(t, filepath.Join(r.project, "keeper.seccomp.json"))
-			wit := filepath.Join(r.project, "wit", "cyfr")
-			if err := os.Chmod(wit, 0o555); err != nil {
-				t.Fatal(err)
-			}
-			t.Cleanup(func() { os.Chmod(wit, 0o755) })
-			r.refusedAtTheStart(filepath.Join("wit", "cyfr"))
-			if got := read(t, filepath.Join(r.project, "keeper.seccomp.json")); got != keeper {
-				t.Error("a scaffold file was put back before the refusal")
-			}
-		})
-	}
-}
-
-// A PostgreSQL restore with S3 storage writes nothing under ./data: it
-// runs nothing through the stack, and a ./data this person cannot write
-// refuses nothing.
-func TestARestoreOfPostgreSQLAndS3RunsNothingThroughTheStack(t *testing.T) {
-	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
-		t.Skip("every directory is writable to root, and Windows has no such mode")
-	}
-	r := newRestoreScenario(t, shippedCompose(t), map[string]string{"CYFR_STORAGE": "s3", "CYFR_DATABASE": "postgres", "CYFR_DATABASE_URL": pgURL}, nil)
-	data := filepath.Join(r.project, "data")
-	if err := os.Chmod(data, 0o500); err != nil {
+	r := newRestoreScenario(t, shippedCompose(t), nil, nil)
+	keeper := read(t, filepath.Join(r.project, "keeper.seccomp.json"))
+	wit := filepath.Join(r.project, "wit", "cyfr")
+	if err := os.Chmod(wit, 0o555); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { os.Chmod(data, 0o755) })
-	if out, err := r.restore(true); err != nil {
-		t.Fatalf("restore: %v\n%s", err, out)
-	}
-	for _, line := range r.shortLog() {
-		if strings.HasPrefix(line, "STACK ") || strings.HasPrefix(line, "image inspect") {
-			t.Errorf("the restore ran %s", line)
-		}
+	t.Cleanup(func() { os.Chmod(wit, 0o755) })
+	r.refusedAtTheStart(filepath.Join("wit", "cyfr"))
+	if got := read(t, filepath.Join(r.project, "keeper.seccomp.json")); got != keeper {
+		t.Error("a scaffold file was put back before the refusal")
 	}
 }
 
-// A PostgreSQL restore whose local storage is bound to another directory
-// puts the storage back there, what was written there since gone, and
-// leaves an unused ./data this person cannot write as it is.
+// A restore whose local storage is bound to another directory puts the
+// storage back there, the database among it, what was written there since
+// gone, and leaves an unused ./data this person cannot write as it is.
 func TestRestorePutsTheStorageBackAtTheBindTheServiceUses(t *testing.T) {
 	store := t.TempDir()
-	if err := os.WriteFile(filepath.Join(store, "kept"), []byte("snapshot data"), 0o600); err != nil {
-		t.Fatal(err)
+	for name, data := range map[string]string{"kept": "snapshot data", "cyfr.db": sqliteBytes} {
+		if err := os.WriteFile(filepath.Join(store, name), []byte(data), 0o600); err != nil {
+			t.Fatal(err)
+		}
 	}
 	shipped := string(shippedCompose(t))
 	compose := strings.Replace(shipped, "      - ./data:/app/data\n", "      - "+store+":/app/data\n", 1)
 	if compose == shipped {
 		t.Fatal("default bind not replaced")
 	}
-	r := newRestoreScenario(t, []byte(compose), map[string]string{"CYFR_DATABASE": "postgres", "CYFR_DATABASE_URL": pgURL}, func(s *updateScenario) {
+	r := newRestoreScenario(t, []byte(compose), nil, func(s *updateScenario) {
 		raw := read(t, filepath.Join(s.fake, "config.out"))
 		old := filepath.Join(s.project, "data")
 		if !strings.Contains(raw, old) {
@@ -1094,54 +1059,6 @@ func (e failedStartOpensServe) StartWithin(ctx context.Context, cause string, he
 
 func (e failedStartOpensServe) Docker() access.Docker { return e.docker }
 
-// On PostgreSQL the dump goes through pg_restore in the server's own major,
-// on its stdin after the URL's line, the URL never on an argv or in the
-// output; a pg_restore that fails is not declared.
-func TestRestoreLoadsTheDumpWithoutTheURLOnArgv(t *testing.T) {
-	compose := shippedCompose(t)
-	pg := map[string]string{"CYFR_DATABASE": "postgres", "CYFR_DATABASE_URL": pgURL}
-	newPG := func(t *testing.T) *restoreScenario {
-		r := newRestoreScenario(t, compose, pg, func(s *updateScenario) { s.answer("dump.out", "PGDMP custom-format dump") })
-		r.answer("probe.out", "170004\n")
-		return r
-	}
-	r := newPG(t)
-	out, err := r.restore(true)
-	if err != nil {
-		t.Fatalf("restore: %v\n%s", err, out)
-	}
-	probe := `run --ulimit core=1:1 --rm -i --network host ` + pgClientImages[18] + ` sh -c IFS= read -r CYFR_UPDATE_PG_URL && exec psql "$CYFR_UPDATE_PG_URL" -tAc "SHOW server_version_num"`
-	load := "run --ulimit core=1:1 --rm -i --network host " + pgClientImages[17] + " sh -c " + restoreScript
-	log := r.log()
-	at := func(line string) int { return slices.Index(log, line) }
-	config, live, mark := at(r.stagedConfig()), at(profiles+testOffline+testLive), at(profiles+testOffline+testMark)
-	if !(config >= 0 && config < at(probe) && at(probe) < live && live < at(load) && at(load) < mark && mark < at(profiles+"up -d")) {
-		t.Errorf("the probe, the live read, the load and the declaration are out of order:\n%s", strings.Join(log, "\n"))
-	}
-	if got := read(t, filepath.Join(r.fake, "pgrestore.stdin")); got != pgURL+"\nPGDMP custom-format dump" {
-		t.Errorf("pg_restore's container read %q, want the URL on its first line, then the dump", got)
-	}
-	if !strings.HasPrefix(restoreScript, "IFS= read -r CYFR_UPDATE_PG_URL && ") {
-		t.Errorf("the restore script does not read the URL from its first line: %s", restoreScript)
-	}
-	if whole := strings.Join(log, "\n") + out; strings.Contains(whole, pgPassword) || strings.Contains(whole, "127.0.0.1:5432") {
-		t.Errorf("the database URL reached a docker argv or the output:\n%s", whole)
-	}
-
-	r = newPG(t)
-	r.answer("pgrestore.out", "pg_restore: error: "+pgURL+"\n")
-	r.answer("pgrestore.exit", "1")
-	out, err = r.restore(true)
-	if err == nil || !strings.Contains(err.Error(), "pg_restore in "+pgClientImages[17]+" failed") || !strings.Contains(err.Error(), "not declared restored") {
-		t.Fatalf("restore answered %v\n%s", err, out)
-	}
-	if strings.Contains(err.Error()+out, pgPassword) {
-		t.Errorf("the refusal holds the database password")
-	}
-	r.stoppedUndeclared()
-	r.barred()
-}
-
 // With an S3 store the restore says the object store is outside the
 // snapshot and puts back the rest.
 func TestRestoreStatesTheS3Limit(t *testing.T) {
@@ -1204,7 +1121,7 @@ func TestRestoreRefusesASnapshotItCannotInvert(t *testing.T) {
 		{"storage against s3", manifest(func(m map[string]any) { m["storage_adapter"] = "s3" }), "lists storage true"},
 		{"part missing", remove("database-wal"), "lists database-wal, which is not there"},
 		{"entry unlisted", file("notes", "mine"), "holds notes"},
-		{"database of no kind", file("database", "not a database"), "neither a SQLite file nor"},
+		{"database not a SQLite file", file("database", "not a database"), "the database is not a SQLite file"},
 		{"keyring with no key", file("keyring", "OTHER='x'\n"), "holds neither"},
 		{"no scaffold part", manifest(func(m map[string]any) {
 			m["parts"] = []any{"database", "database-wal", "storage", "keyring", ".env", "compose"}
@@ -1235,8 +1152,8 @@ func TestRestoreRefusesASnapshotItCannotInvert(t *testing.T) {
 // stopped, before the live read and before any part is put back, and puts
 // docker-compose.yml and .env back as they were: a mount under the storage
 // root with no place in the snapshot, a mount that is no bind, a storage
-// root holding the project, a keyring other than the snapshot's, another
-// database or another storage adapter.
+// root holding the project, a keyring other than the snapshot's or another
+// storage adapter.
 func TestRestoreRefusesAConfigurationTheSnapshotDoesNotFit(t *testing.T) {
 	compose := shippedCompose(t)
 	nested := t.TempDir()
@@ -1265,9 +1182,6 @@ func TestRestoreRefusesAConfigurationTheSnapshotDoesNotFit(t *testing.T) {
 		{"a keyring setting missing", func(r *restoreScenario) {
 			r.setService("environment", map[string]any{"CYFR_SECRET_KEY_BASE": keyBase})
 		}, "its CYFR_CRYPTO_KEYRING is not the one"},
-		{"another database", func(r *restoreScenario) {
-			r.setService("environment", map[string]any{"CYFR_SECRET_KEY_BASE": keyBase, "CYFR_CRYPTO_KEYRING": keyring, "CYFR_DATABASE": "postgres", "CYFR_DATABASE_URL": pgURL})
-		}, "its database is postgres"},
 		{"another storage", func(r *restoreScenario) {
 			r.setService("environment", map[string]any{"CYFR_SECRET_KEY_BASE": keyBase, "CYFR_CRYPTO_KEYRING": keyring, "CYFR_STORAGE": "s3"})
 		}, "its storage is s3"},
@@ -1283,7 +1197,7 @@ func TestRestoreRefusesAConfigurationTheSnapshotDoesNotFit(t *testing.T) {
 			if err == nil || !strings.Contains(err.Error(), c.want) || !strings.Contains(err.Error(), "left stopped") || !strings.Contains(err.Error(), "as they were") {
 				t.Fatalf("restore answered %v, want a refusal naming %q\n%s", err, c.want, out)
 			}
-			if strings.Contains(err.Error()+out, "keyring-secret-value") || strings.Contains(err.Error()+out, pgPassword) {
+			if strings.Contains(err.Error()+out, "keyring-secret-value") {
 				t.Errorf("the refusal holds a secret")
 			}
 			r.stoppedUndeclared()
@@ -1903,23 +1817,6 @@ func TestRestoreRefusesAComposeFileSetItCannotStage(t *testing.T) {
 	}
 	if slices.ContainsFunc(r.log(), func(line string) bool { return strings.Contains(line, " config ") }) {
 		t.Errorf("the restore read a configuration it cannot stage:\n%s", strings.Join(r.log(), "\n"))
-	}
-}
-
-// A restore onto a PostgreSQL server of a major no pinned client serves
-// refuses before any part lands, naming the major, and pulls nothing.
-func TestRestoreRefusesAPostgresMajorWithoutAPinnedClient(t *testing.T) {
-	pg := map[string]string{"CYFR_DATABASE": "postgres", "CYFR_DATABASE_URL": pgURL}
-	r := newRestoreScenario(t, shippedCompose(t), pg, func(s *updateScenario) { s.answer("dump.out", "PGDMP custom-format dump") })
-	r.answer("probe.out", "130022\n")
-	out, err := r.restore(true)
-	if err == nil || !strings.Contains(err.Error(), "the PostgreSQL server is version 13") {
-		t.Fatalf("restore answered %v\n%s", err, out)
-	}
-	if slices.ContainsFunc(r.log(), func(line string) bool {
-		return strings.Contains(line, "pg_restore") || strings.Contains(line, "postgres:13")
-	}) {
-		t.Errorf("the restore loaded the dump or ran an image for the unpinned major:\n%s", strings.Join(r.log(), "\n"))
 	}
 }
 

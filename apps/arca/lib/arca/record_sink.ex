@@ -44,8 +44,8 @@ defmodule Arca.RecordSink do
 
   # The buffer this process holds is bounded by @batch — every 200th enqueue
   # drains before returning. Its MAILBOX is not: a drain runs inside
-  # `handle_cast/2`, so while the database is slow (a SQLite `busy_timeout`,
-  # a Postgres failover) casts keep arriving and queue up behind it, and
+  # `handle_cast/2`, so while the database is slow (a SQLite `busy_timeout`)
+  # casts keep arriving and queue up behind it, and
   # nothing in a fire-and-forget path ever pushes back. Under sustained
   # request volume that grows until the node runs out of memory — and it is
   # bookkeeping that would take the node down, not the work itself.
@@ -186,7 +186,6 @@ defmodule Arca.RecordSink do
       {:ok, _} ->
         :ok
 
-      # A rescued write error can still abort a Postgres transaction.
       # Retry each row separately after a batch rollback and count
       # persistent failures as shed records.
       {:error, reason} ->

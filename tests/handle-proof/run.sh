@@ -40,7 +40,6 @@ if [ ! -f "$CYFR_RUN_DIR/cmd/smokeid/main.go" ] || ! git -C "$CYFR_RUN_DIR" rev-
   exit 1
 fi
 
-ADAPTER=sqlite
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/${PROOF_RUN_PREFIX:-}cyfr-handle-proof-XXXXXX")"
 # shellcheck source=../release-boot/release.sh
 source "$(cd "$(dirname "$0")" && pwd)/../release-boot/release.sh"

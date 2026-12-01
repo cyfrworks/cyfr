@@ -54,8 +54,9 @@ defmodule Cyfr.RuntimeConfigTest do
       assert {:ok, 20} = RuntimeConfig.resolve_pool_size(env(%{}))
       assert {:ok, 64} = RuntimeConfig.resolve_pool_size(env(%{"CYFR_DB_POOL_SIZE" => "64"}))
 
-      # One parser for both adapters: the value that refuses a Postgres boot
-      # must refuse a SQLite boot identically.
+      # Set-or-default, never silent fallback: quietly serving 20
+      # connections to an operator who asked for 200 is a capacity
+      # incident found under load, not at boot.
       for bad <- ["nope", "0", "-4", "12x", "1.5"] do
         assert {:error, message} =
                  RuntimeConfig.resolve_pool_size(env(%{"CYFR_DB_POOL_SIZE" => bad}))
@@ -334,94 +335,6 @@ defmodule Cyfr.RuntimeConfigTest do
     end
   end
 
-  describe "resolve_cluster_topology/1 — how a cell's members find each other" do
-    test "unset => no topology, which the cluster flag refuses on its own" do
-      assert {:ok, []} = RuntimeConfig.resolve_cluster_topology(env(%{}))
-
-      assert {:ok, []} =
-               RuntimeConfig.resolve_cluster_topology(env(%{"CYFR_CLUSTER_NODES" => ""}))
-    end
-
-    test "named members are polled over EPMD" do
-      assert {:ok, [cyfr: topology]} =
-               RuntimeConfig.resolve_cluster_topology(
-                 env(%{"CYFR_CLUSTER_NODES" => "cyfr@10.0.0.1, cyfr@10.0.0.2"})
-               )
-
-      assert topology[:strategy] == Cluster.Strategy.Epmd
-      assert topology[:config][:hosts] == [:"cyfr@10.0.0.1", :"cyfr@10.0.0.2"]
-    end
-
-    test "a headless service is resolved by DNS, and needs the node basename with it" do
-      assert {:ok, [cyfr: topology]} =
-               RuntimeConfig.resolve_cluster_topology(
-                 env(%{
-                   "CYFR_CLUSTER_DNS_QUERY" => "cyfr-headless.svc",
-                   "CYFR_CLUSTER_NODE_BASENAME" => "cyfr"
-                 })
-               )
-
-      assert topology[:strategy] == Cluster.Strategy.DNSPoll
-      assert topology[:config][:query] == "cyfr-headless.svc"
-      assert topology[:config][:node_basename] == "cyfr"
-
-      assert {:error, message} =
-               RuntimeConfig.resolve_cluster_topology(
-                 env(%{"CYFR_CLUSTER_DNS_QUERY" => "cyfr-headless.svc"})
-               )
-
-      assert message =~ "CYFR_CLUSTER_NODE_BASENAME"
-
-      assert {:error, message} =
-               RuntimeConfig.resolve_cluster_topology(
-                 env(%{"CYFR_CLUSTER_NODE_BASENAME" => "cyfr"})
-               )
-
-      assert message =~ "CYFR_CLUSTER_DNS_QUERY"
-    end
-
-    test "two ways to find one cell is a refusal, not a merge" do
-      assert {:error, message} =
-               RuntimeConfig.resolve_cluster_topology(
-                 env(%{
-                   "CYFR_CLUSTER_NODES" => "cyfr@10.0.0.1",
-                   "CYFR_CLUSTER_DNS_QUERY" => "cyfr-headless.svc"
-                 })
-               )
-
-      assert message =~ "set one"
-    end
-
-    test "a list that names no node is a refusal, never an empty topology" do
-      assert {:error, message} =
-               RuntimeConfig.resolve_cluster_topology(env(%{"CYFR_CLUSTER_NODES" => " , ,"}))
-
-      assert message =~ "names no server"
-    end
-  end
-
-  describe "resolve_cell_cookie/1 — the cookie that bounds one cell" do
-    test "unset => none, which the cluster flag refuses on its own" do
-      assert {:ok, nil} = RuntimeConfig.resolve_cell_cookie(env(%{}))
-      assert {:ok, nil} = RuntimeConfig.resolve_cell_cookie(env(%{"CYFR_CELL_COOKIE" => ""}))
-    end
-
-    test "32 characters or more is a cookie; less is a refusal naming its length" do
-      cookie = String.duplicate("a", 32)
-
-      assert {:ok, ^cookie} =
-               RuntimeConfig.resolve_cell_cookie(env(%{"CYFR_CELL_COOKIE" => cookie}))
-
-      assert {:error, message} =
-               RuntimeConfig.resolve_cell_cookie(
-                 env(%{"CYFR_CELL_COOKIE" => String.duplicate("a", 31)})
-               )
-
-      assert message =~ "is 31 characters"
-      assert message =~ "openssl rand -hex 32"
-    end
-  end
-
   describe "resolve_locus_builds/1 — the builds role, from its key, beside the backends" do
     @key_hex String.duplicate("0f", 32)
 
@@ -504,72 +417,6 @@ defmodule Cyfr.RuntimeConfigTest do
 
       assert message =~ "CYFR_LOCUS_BACKENDS_URL"
       refute message =~ @key_hex
-    end
-  end
-
-  describe "resolve_postgres/1" do
-    test "url present => opts with defaults" do
-      assert {:ok, opts} =
-               RuntimeConfig.resolve_postgres(
-                 env(%{"CYFR_DATABASE_URL" => "postgres://u:p@h:5432/db"})
-               )
-
-      assert opts[:url] == "postgres://u:p@h:5432/db"
-      assert opts[:pool_size] == 20
-      assert opts[:ssl] == false
-    end
-
-    test "honors pool size and ssl overrides" do
-      assert {:ok, opts} =
-               RuntimeConfig.resolve_postgres(
-                 env(%{
-                   "CYFR_DATABASE_URL" => "postgres://u:p@h:5432/db",
-                   "CYFR_DB_POOL_SIZE" => "10",
-                   "CYFR_DB_SSL" => "on"
-                 })
-               )
-
-      assert opts[:pool_size] == 10
-      assert opts[:ssl] == true
-    end
-
-    test "CYFR_DB_SSL is a switch: on, and any other spelling refuses" do
-      url = %{"CYFR_DATABASE_URL" => "postgres://u:p@h:5432/db"}
-
-      assert {:ok, opts} = RuntimeConfig.resolve_postgres(env(Map.put(url, "CYFR_DB_SSL", "on")))
-      assert opts[:ssl] == true
-
-      for other <- ~w(yes 1 TRUE) do
-        assert {:error, _message} =
-                 RuntimeConfig.resolve_postgres(env(Map.put(url, "CYFR_DB_SSL", other)))
-      end
-
-      assert {:error, message} =
-               RuntimeConfig.resolve_postgres(env(Map.put(url, "CYFR_DB_SSL", "enabled")))
-
-      assert message =~ "CYFR_DB_SSL"
-    end
-
-    # Set-or-default, never silent fallback: quietly serving 20 connections
-    # to an operator who asked for 200 is a capacity incident found under
-    # load, not at boot.
-    test "a malformed pool size fails the boot instead of defaulting" do
-      for bad <- ["nope", "0", "-4", "12x", "1.5"] do
-        assert {:error, message} =
-                 RuntimeConfig.resolve_postgres(
-                   env(%{
-                     "CYFR_DATABASE_URL" => "postgres://u:p@h:5432/db",
-                     "CYFR_DB_POOL_SIZE" => bad
-                   })
-                 )
-
-        assert message =~ "CYFR_DB_POOL_SIZE"
-      end
-    end
-
-    test "missing url => error (no silent localhost attempt)" do
-      assert {:error, msg} = RuntimeConfig.resolve_postgres(env(%{}))
-      assert msg =~ "CYFR_DATABASE_URL"
     end
   end
 

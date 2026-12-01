@@ -105,8 +105,8 @@ defmodule Prima.Slots do
   replaces. An instance with no fence holds such a slot until that word.
 
   One instance is one process on one node: nothing is shared across nodes
-  or persisted, and a restart loses every hold and wait. It is not a
-  cluster authority; a limit that must hold across boots belongs to a lease.
+  or persisted, and a restart loses every hold and wait: a limit that must
+  hold across boots belongs to a lease.
   """
 
   use GenServer

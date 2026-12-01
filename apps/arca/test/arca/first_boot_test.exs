@@ -15,15 +15,12 @@ defmodule Arca.FirstBootTest do
   change the journal mode under that reader could open none, and the
   migrator's first request would be dropped from its queue. A file already
   in WAL lets a connection open while another holds the write lock, which
-  is what each later start of the repository meets. PostgreSQL has no
-  journal mode, so the file runs on SQLite only.
+  is what each later start of the repository meets.
   """
 
   use ExUnit.Case, async: false
 
   alias Exqlite.Sqlite3
-
-  @moduletag :sqlite
 
   setup do
     dir =
@@ -119,7 +116,7 @@ defmodule Arca.FirstBootTest do
     Arca.Repo.put_dynamic_repo(name)
 
     try do
-      Ecto.Migrator.run(Arca.Repo, Arca.Repo.migrations_path(), :up, all: true, log: false)
+      Ecto.Migrator.run(Arca.Repo, Arca.Test.Migrations.loaded(), :up, all: true, log: false)
     after
       Arca.Repo.put_dynamic_repo(Arca.Repo)
     end

@@ -114,7 +114,7 @@ defmodule Arca.Users do
   @doc """
   Record `namespace`, the registry's personal namespace for the person
   `user_id` names, as a write only the control plane's holder makes
-  (`Arca.Repo.owned/2`): it follows a registry's answer, and a member
+  (`Arca.Repo.owned/2`): it follows a registry's answer, and a server
   whose slot was taken while the registry answered writes nothing
   (`{:error, :not_owner}`).
   """
@@ -149,15 +149,13 @@ defmodule Arca.Users do
 
   def platform_admins(%Prima.Actor{}), do: {:error, :cross_tenant}
 
-  # Fixed at compile time: one key for the server, shared by every node of
-  # a cell through the one database.
+  # Fixed at compile time: one key for the server.
   @admins_lock :erlang.phash2("arca:platform_admins")
 
   @doc """
   Take the administrators' lock for the rest of the enclosing transaction
-  (`Arca.Repo.transaction_lock/1`): a PostgreSQL transaction-level
-  advisory lock; on SQLite the write lock every writing transaction
-  already holds. Raises outside a transaction.
+  (`Arca.Repo.transaction_lock/1`): the write lock every writing
+  transaction already holds. Raises outside a transaction.
 
   Every act that reads who carries the platform administrator's mark in
   order to change it or to decide by it takes this one lock before it
@@ -351,8 +349,8 @@ defmodule Arca.Users do
 
   @doc """
   Merge `patch` into the person's preferences document (`users.prefs`,
-  JSON) as the row reads under its lock (`FOR UPDATE` on PostgreSQL; the
-  write lock on SQLite), a key patched to `nil` removed, in one
+  JSON) as the row reads under the transaction's write lock, a key
+  patched to `nil` removed, in one
   transaction: two writers of different keys each keep the other's,
   whichever commits first. `updated_at` is stamped here.
   """
@@ -364,7 +362,7 @@ defmodule Arca.Users do
       Arca.Repo.transaction(fn ->
         query = from(u in User, where: u.id == ^user_id)
 
-        with {:ok, user} <- found(query |> Arca.QueryHelpers.for_update() |> Arca.Repo.one()),
+        with {:ok, user} <- found(query |> Arca.Repo.one()),
              {:ok, user} <-
                user
                |> User.update_changeset(%{
@@ -399,7 +397,7 @@ defmodule Arca.Users do
 
   @doc """
   Mint a person, as ONE transaction run only by the control plane's
-  holder (`Arca.Repo.owned/2`): a member whose slot was taken mints no one
+  holder (`Arca.Repo.owned/2`): a server whose slot was taken mints no one
   (`{:error, :not_owner}`).
 
   `opts`:
@@ -503,7 +501,7 @@ defmodule Arca.Users do
   # The person's row. One that meets the namespace's unique index, a name
   # taken since it was read free, is written without it: the named insert
   # does nothing on that index alone (`namespace_taken/0`), which neither
-  # raises nor aborts the mint's transaction on either adapter, and answers
+  # raises nor aborts the mint's transaction, and answers
   # how many rows it wrote, so a row it did not write is written again
   # unnamed. An id already held, read under the mints' order, goes to the
   # plain insert, whose unique index answers the conflict it always was.
@@ -537,8 +535,8 @@ defmodule Arca.Users do
     do: admitted |> born() |> User.changeset(user_attrs) |> Arca.Repo.insert()
 
   # The namespace's unique index, partial over the named rows
-  # (`users_namespace_index` in the baseline), as a conflict target both
-  # adapters read.
+  # (`users_namespace_index` in the baseline), as a conflict target SQLite
+  # matches to it.
   defp namespace_taken, do: {:unsafe_fragment, "(namespace) WHERE namespace IS NOT NULL"}
 
   # The installation's first person is born with the platform

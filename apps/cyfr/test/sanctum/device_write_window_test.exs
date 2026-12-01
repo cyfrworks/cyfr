@@ -21,9 +21,7 @@ defmodule Sanctum.DeviceWriteWindowTest do
   These need what only this suite has: the Compendium domain a webhook's
   target is checked in. A grant's token endpoint is a scripted
   provider's (`:sanctum, :scripted_oauth_provider`). The vault's own
-  writes are the sanctum suite's (`Sanctum.IssuanceTest`),
-  and two connections racing a consumption and a revocation are
-  `Sanctum.Consent.AuthzRaceTest`'s.
+  writes are the sanctum suite's (`Sanctum.IssuanceTest`).
   """
 
   use ExUnit.Case, async: false

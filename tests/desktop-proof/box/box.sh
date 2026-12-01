@@ -375,7 +375,6 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 DEB="$(realpath -e "$1")"
 IMAGE="$2"
 CLIENT_IMAGE=ubuntu:26.04@sha256:6a06111c3b0a8600feadb270aec771dc239bf407b25625f93f44ab00e11f4d3c
-ADAPTER=sqlite
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/${PROOF_RUN_PREFIX:-}cyfr-box-proof-XXXXXX")"
 # shellcheck source=../../release-boot/release.sh
 source "$HERE/../../release-boot/release.sh"

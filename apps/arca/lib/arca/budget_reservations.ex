@@ -16,10 +16,9 @@ defmodule Arca.BudgetReservations do
   Holds are deadlines, not ages: a charge must be admitted by `admit_by`
   (`admit_hold!/3` is the barrier admission runs), and a charge with no
   holder is reclaimable past `holder_deadline`. Both deadlines are
-  written, checked and swept on the cell's clock
-  (`Arca.ServerMetaStorage.now!/0`), each from a window the caller names,
-  so members whose own clocks disagree with the database's agree on
-  whether a hold stands.
+  written, checked and swept on the database's clock
+  (`Arca.ServerMetaStorage.now!/0`), each from a window the caller
+  names.
   `sweep/1` reclaims by conditional writes on the same rows admission
   updates, so either side of a race sees the other's commit.
 
@@ -89,7 +88,7 @@ defmodule Arca.BudgetReservations do
   the authorizing attempt does not own its execution; `:released` when
   the reservation is closed. `opts`: `:holder_window_ms`, for a charge
   without a holder execution, how long it is held: its `holder_deadline`
-  is that far past the cell's clock at the charge.
+  is that far past the database's clock at the charge.
   """
   @spec charge(Prima.Actor.t(), String.t(), charge(), pos_integer(), keyword()) ::
           :ok | :exhausted | :stale_attempt | :released | {:error, term()}
@@ -312,9 +311,9 @@ defmodule Arca.BudgetReservations do
   an unadmitted hold past `admit_by`; a charge with no holder past its
   `holder_deadline`, or whose authorizing attempt is terminal. A charge a
   give-back released first is not reclaimed again. Each open reservation
-  is then recounted to the sum of its surviving rows under its row lock,
-  so a charge committed meanwhile is counted, never overwritten. Answers
-  the number of charges reclaimed.
+  is then recounted to the sum of its surviving rows under the
+  transaction's write lock, so a charge committed before it is counted,
+  never overwritten. Answers the number of charges reclaimed.
   """
   @spec sweep(Prima.Actor.t()) :: {:ok, non_neg_integer()} | {:error, term()}
   def sweep(%Prima.Actor{athanor_id: athanor_id})
@@ -418,17 +417,13 @@ defmodule Arca.BudgetReservations do
     end)
   end
 
-  # Every reservation the sweep writes, taken under its row lock
-  # (`Arca.QueryHelpers.for_update/1`) in one pass by id: each open one and
-  # each closed one a reclaimed charge was on (`held`). An open one's
-  # charged total is recounted to the sum of its surviving rows, read under
-  # its lock: a charge's increment holds that lock until it commits, so the
-  # sum read after it counts the charge, and a charge whose increment comes
-  # later adds to the recounted total. A closed one is decremented by what
-  # its reclaimed rows held. A charge's row is inserted before its
-  # increment, and a release deletes before it decrements, so the locks are
-  # taken after every charge row lock this transaction holds, as theirs
-  # are.
+  # Every reservation the sweep writes, read in one pass by id: each open
+  # one and each closed one a reclaimed charge was on (`held`). An open
+  # one's charged total is recounted to the sum of its surviving rows,
+  # read under the transaction's write lock: a charge's insert and
+  # increment commit together before the sweep starts, so the sum counts
+  # the charge, or after it ends, so the increment adds to the recounted
+  # total. A closed one is decremented by what its reclaimed rows held.
   # arca:db-raise-ok inside the caller's transaction
   defp recount!(athanor_id, held) do
     reclaimed = Map.keys(held)
@@ -440,7 +435,6 @@ defmodule Arca.BudgetReservations do
         order_by: [asc: r.id],
         select: {r.id, r.released_at}
       )
-      |> Arca.QueryHelpers.for_update()
       |> Arca.Repo.all()
 
     Enum.each(reservations, fn

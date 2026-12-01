@@ -17,7 +17,6 @@ import (
 	"io"
 	"iter"
 	"maps"
-	"net/url"
 	"os"
 	"os/exec"
 	"path"
@@ -70,8 +69,8 @@ The CYFR in the directory: first, at a terminal or with --yes, where .env names 
 
 1. Fetch the release's signed manifest (release.json) and verify it; a manifest that does not verify, one without a schema fingerprint (any release's before the fingerprint was carried), or no network access to it, refuses.
 2. Read docker-compose.yml, which the release's own replaces at the switch (step 6). It must hold the bundled stack: a service named cyfr and a service, under any name, whose image is ghcr.io/cyfrworks/cyfr-locus; one without either refuses, naming 'cyfr init --force'. The offer names each managed image that changes, by its repository, and each image line that names no managed image (ghcr.io/cyfrworks/cyfr, ghcr.io/cyfrworks/cyfr-locus, the bundled Caddy or the bundled Tailscale), which the release's file does not keep, and, where this machine has both devices and .env does not name both (step 6), that the first start that runs each person's programs in a computer of their own removes the folder each program keeps, with its sign-in, or, where .env names both and this machine no longer has them, that a program whose folder was made in a person's own computer does not start until it has them again. Then read the schema fingerprint and the release of the cyfr that runs this CYFR, through the running cyfr or, when cyfr is stopped, offline in a one-off container of its image that mounts nothing, skips its entrypoint, has no network and never pulls, and refuse a fingerprint other than the manifest's, a release newer than this one or an answer that does not read. Then compare docker-compose.yml with the one that release shipped, read from its verified scaffold, the image lines aside: a file you changed is said before anything stops, its differing lines (at most 12, no value of an environment line), that going on writes the release's file and the snapshot keeps yours, and, in a sentence of its own, each managed service whose volumes differ, since the stack would start without the data the folders you mount there hold. The update then asks 'Replace docker-compose.yml with release <version>'s and update this CYFR?', the answer defaulting to no; --yes does not answer it, and with no terminal to ask on the update refuses with the same words. Nothing of your file is merged into the release's.
-3. While the stack still runs: read its configuration, naming the storage root it snapshots, fetch and verify the release's scaffold files (guides, WIT definitions, the seccomp profiles, the shipped Aqua prompts, its .env.example and its docker-compose.yml) without writing them, pull every image the release's docker-compose.yml manages by the manifest's digest, then read the cluster's roster, refusing a running cyfr on a newer release than this one and refusing while a server outside this stack holds a live slot on another release than this one (a host of the cluster already updated stays). A restore that has not finished (CYFR_RESTORE_INCOMPLETE in .env) refuses, and so does a snapshot the disk that holds backups/ has not the room for, saying what it needs and what is free. Then, on Ubuntu 26.04 with AppArmor on, where the kernel has not loaded the AppArmor profile built into this cyfr, by its name, which carries its content, offer it as 'cyfr init' does, before anything is changed: declined, the stack runs on as it was.
-4. Cancel a tailnet join that waits for approval, then stop every service, timing each, and re-read the roster offline until no slot of another release than this one is live (at most one lease); one still live, or an image on a newer release than this one, restarts the old stack and refuses.
+3. While the stack still runs: read its configuration, naming the storage root it snapshots, fetch and verify the release's scaffold files (guides, WIT definitions, the seccomp profiles, the shipped Aqua prompts, its .env.example and its docker-compose.yml) without writing them, pull every image the release's docker-compose.yml manages by the manifest's digest, then read the database's live slots through the running cyfr, refusing a running cyfr on a newer release than this one and refusing while a server outside this stack holds a live slot, whatever its release. A restore that has not finished (CYFR_RESTORE_INCOMPLETE in .env) refuses, and so does a snapshot the disk that holds backups/ has not the room for, saying what it needs and what is free. Then, on Ubuntu 26.04 with AppArmor on, where the kernel has not loaded the AppArmor profile built into this cyfr, by its name, which carries its content, offer it as 'cyfr init' does, before anything is changed: declined, the stack runs on as it was.
+4. Cancel a tailnet join that waits for approval, then stop every service, timing each, and re-read the roster offline until no slot is live (at most one lease); one still live, or an image on a newer release than this one, restarts the old stack and refuses.
 5. Snapshot the database, the local storage root, the folders programs keep and every person's /work with each program's sign-in (the Locus service's homes volume, whole), every scaffold file the release manages as it stands, the keyring, .env and docker-compose.yml as it stands into backups/<UTC timestamp>/, snapshot.json last.
 6. Write the release's scaffold files and change .env by the .env.example the release this CYFR ran shipped and this release's, both read from the releases' verified scaffolds (the install's own .env.example is the one 'cyfr init' laid down, which no update replaces): remove each setting the old one shipped that the new one no longer declares, the names said (a setting the old .env.example never shipped is yours and stays); set each line that holds the old one's shipped value, where the new one ships another, to the new value, the names and values said; and name, leaving them as you set them, the lines that name as a host a service of the old release's docker-compose.yml that this release's does not run, in any form (a URL, a host and port, a list of them or of id=URL items), by key, line in .env as the update leaves it and the service named, never the value, with the edit that puts in that service's place the host this release's shipped value for the name names (set or commented in its .env.example), in the line or in its URL, keeping the rest of the line, or the advice to name a service it runs, and that CYFR cannot reach that host until each such line is changed and 'cyfr up' is run. A setting assigned more than once is yours: none of its lines changes, and it is named with its lines. No other value you set changes, and a CYFR on no release version changes none. Then write the release's docker-compose.yml in place of the project's, its managed image lines pinned to <image>:<version>@<digest> (Caddy and Tailscale keep their tags), and say once that the file it replaced, with any edits of yours, is the snapshot's compose part; a failure of any puts the scaffold files and .env back from the snapshot and starts the old stack again under its own file. Then name the release's AppArmor profile in .env (CYFR_LOCUS_APPARMOR) and write there the devices a person's computer of their own runs through as this machine had them when the update began, the ones its offer showed (CYFR_LOCUS_KVM and CYFR_LOCUS_TUN: /dev/kvm and /dev/net/tun where it has both, both empty where it lacks either), which the snapshot holds as it stood, and start the stack as every cyfr start runs, waiting for cyfr's health, then, under the head that start read, for every service of the stack it started, within one deadline 150 s on: healthy where it has a health check, running where it has none. A failure from here leaves the stack stopped and prints the services that did not come up with 'docker compose logs <service>', the refusal a service's boot logged, its '[Name] FATAL:' line, the snapshot and the restore command; old code never starts over migrated data. Once the stack is up, the profile .env named before is taken off the machine, through the sudo login the offer asked for, or its removal command is printed.
 
@@ -116,10 +115,11 @@ var (
 )
 
 const (
-	// rosterExpr reads the running cell's live slots through its own node,
-	// beside that node's name, so a slot of another node is a member outside
-	// this stack.
-	rosterExpr = `{:ok, rows} = Arca.ControlPlane.roster(); IO.puts("CYFR_ROSTER=" <> JSON.encode!(%{self: Atom.to_string(node()), release: Prima.Version.current(), slots: Enum.map(rows, fn r -> %{node: r.node, owner: r.owner, release: r.release, lease_until: DateTime.to_iso8601(r.lease_until)} end)}))`
+	// rosterExpr reads the database's live slots through the running
+	// cyfr's own node, beside that node's boot, so a slot another boot
+	// holds is a server outside this stack, a successor that took this
+	// node's own row over included.
+	rosterExpr = `{:ok, rows} = Arca.ControlPlane.roster(); IO.puts("CYFR_ROSTER=" <> JSON.encode!(%{boot: Prima.Boot.id(), release: Prima.Version.current(), slots: Enum.map(rows, fn r -> %{node: r.node, owner: r.owner, release: r.release, lease_until: DateTime.to_iso8601(r.lease_until)} end)}))`
 	// liveSlotsExpr reads the live slots offline, in a container of the old
 	// image with nothing of the stack running; Cyfr.Release.live_slots/0
 	// raises on any error, so an answer is a read.
@@ -131,19 +131,9 @@ const (
 	// database's.
 	schemaExpr = `IO.puts("CYFR_SCHEMA=" <> Arca.SchemaFingerprint.current()); IO.puts("CYFR_RELEASE=" <> Prima.Version.current())`
 
-	// pgProbeMajor is the major of the client image the server's major is
-	// read with (pgClientImages); the dump and the restore then run in the
-	// server's own major.
-	pgProbeMajor = 18
-	// pgURLVariable is the shell variable a postgres container reads the
-	// database URL into from its standard input, so the URL is on no argv
-	// and in no environment outside the container's shell.
-	pgURLVariable = "CYFR_UPDATE_PG_URL"
-
 	pullTimeout       = 30 * time.Minute
 	composeRunTimeout = 2 * time.Minute
 	stopTimeout       = 10 * time.Minute
-	dumpTimeout       = 60 * time.Minute
 	// startHealth bounds the wait for cyfr's health in an update's and a
 	// restore's start: a release's migrations run in that start.
 	startHealth = 900 * time.Second
@@ -174,43 +164,6 @@ var stopOrder = []string{"caddy", "tailscale", "cyfr", "locus", "locus-guard"}
 var managedRepositories = []string{release.RepoCyfr, release.RepoCyfrLocus, release.RepoCaddy, release.RepoTailscale}
 
 var manifestDigest = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
-
-// pgClientImages are the PostgreSQL client images the update and the
-// restore run, given the database URL on the host's network, by the server
-// major each serves: every one pinned by digest, never a tag a registry
-// may move, and a server major not named here is refused before anything
-// changes (errPostgresMajorUnpinned). They are the supported PostgreSQL
-// majors' current releases, 18 the one CI's PostgreSQL service runs;
-// TestPostgresClientImagesArePinned holds the table to that shape and to
-// CI's service image.
-var pgClientImages = map[int]string{
-	14: "postgres:14.24@sha256:14bfab572eec6abf65892e1db7c3ba8d41b2a2855c1b143664907d6e146eb6e1",
-	15: "postgres:15.19@sha256:c961aa287d8698297cb26cdfadfbe9fd2cbaf77e53cfffe9636e8d8a1e4d842c",
-	16: "postgres:16.15@sha256:ca0bd484cb98bf4b24eb1010e73fb3fcbd6714d240fbc1a10eea5b7dbecb641d",
-	17: "postgres:17.11@sha256:2d2b8998d31037bf721cfdf764d76ba74171b4fab3431b7f72c27c56ddbdf9e3",
-	18: "postgres:18.6@sha256:74935e72241653ca55e0414067e6d8763aceb8a810eb51b452253ec3dcfc4336",
-}
-
-// errPostgresMajorUnpinned is the refusal of a PostgreSQL server whose
-// major no pinned client image serves.
-type errPostgresMajorUnpinned struct{ major int }
-
-func (e errPostgresMajorUnpinned) Error() string {
-	majors := slices.Sorted(maps.Keys(pgClientImages))
-	names := make([]string, len(majors))
-	for i, m := range majors {
-		names[i] = strconv.Itoa(m)
-	}
-	return fmt.Sprintf("the PostgreSQL server is version %d, and this cyfr pins a client image for PostgreSQL %s only; a cyfr release that pins one for %d is needed ('cyfr update')", e.major, strings.Join(names, ", "), e.major)
-}
-
-// pgClientImage is the pinned client image of the server major `major`.
-func pgClientImage(major int) (string, error) {
-	if image, ok := pgClientImages[major]; ok {
-		return image, nil
-	}
-	return "", errPostgresMajorUnpinned{major}
-}
 
 // stackLacks names what of the bundled stack a compose file's services
 // lack: a service named cyfr, and a service, under any name, whose image is
@@ -531,7 +484,7 @@ func (u *updater) run() error {
 	// Every step before the stop runs under ctx and changes no deployment
 	// state, so an interrupt or a failure here leaves the stack running on
 	// the compose file and the scaffold files as they were.
-	steps := []func() error{u.readConfig, u.placeDatabase, u.probePostgres, u.fetchScaffold, u.pull, u.readRoster, u.checkKept, u.checkRoom}
+	steps := []func() error{u.readConfig, u.placeDatabase, u.fetchScaffold, u.pull, u.readRoster, u.checkKept, u.checkRoom}
 	for _, step := range steps {
 		if err := step(); err != nil {
 			if u.ctx.Err() != nil {
@@ -1505,8 +1458,8 @@ func (u *updater) composeDocker(ctx context.Context, args ...string) error {
 
 // dockerOutput runs docker as docker does and answers its stdout; its
 // stderr is echoed after the run, redacted.
-func (u *updater) dockerOutput(ctx context.Context, stdin io.Reader, args ...string) (string, error) {
-	res, err := u.engine.Docker().Run(ctx, access.Call{Args: args, Deadline: callDeadline(ctx), Stdin: stdin})
+func (u *updater) dockerOutput(ctx context.Context, args ...string) (string, error) {
+	res, err := u.engine.Docker().Run(ctx, access.Call{Args: args, Deadline: callDeadline(ctx)})
 	if len(res.Stderr) > 0 {
 		io.WriteString(u.errOut, u.redactor().Text(string(res.Stderr)))
 	}
@@ -1520,7 +1473,7 @@ func (u *updater) composeOutput(ctx context.Context, args ...string) (string, er
 	if err != nil {
 		return "", err
 	}
-	return u.dockerOutput(ctx, nil, full...)
+	return u.dockerOutput(ctx, full...)
 }
 
 // callDeadline is the deadline a docker call is held to, the one its step's
@@ -1545,17 +1498,6 @@ func callFailure(redactor *access.Redactor, res access.Result, err error) error 
 	return nil
 }
 
-// pgURLInput is the standard input a postgres container's shell reads the
-// database URL from (pgURLVariable), one line before anything the call
-// itself reads.
-func pgURLInput(url string) io.Reader {
-	return strings.NewReader(url + "\n")
-}
-
-// pgReadURL begins a postgres container's shell script: the URL read from
-// standard input into pgURLVariable.
-const pgReadURL = `IFS= read -r ` + pgURLVariable + ` && `
-
 // redactor is the update's redaction pass, the engine's own for the
 // project, taken from the engine at first use.
 func (u *updater) redactor() *access.Redactor {
@@ -1579,7 +1521,6 @@ func (u *updater) detached(timeout time.Duration) (context.Context, context.Canc
 
 // stackConfig is what the snapshot needs from cyfr's effective environment.
 type stackConfig struct {
-	adapter string // sqlite | postgres
 	// image is the image the cyfr service runs and mounts every mount of
 	// the service as resolved, through which a snapshot reads the storage
 	// as the server sees it (readThroughStack): dbPath is the SQLite
@@ -1591,10 +1532,7 @@ type stackConfig struct {
 	mounts                   []composeMount
 	dbPath, dbReal, dataPath string
 	state                    []string
-	// pgURL is CYFR_DATABASE_URL; pgMajor the server's major version.
-	pgURL   string
-	pgMajor int
-	storage string // local | s3
+	storage                  string // local | s3
 	// keyring is the snapshot's keyring file, dotenv lines.
 	keyring string
 	// kept is the Locus service's kept-homes mount, nil where the
@@ -1792,34 +1730,14 @@ func (u *updater) readConfig() error {
 	if err != nil {
 		return err
 	}
-	switch adapter := strings.ToLower(env("CYFR_DATABASE")); adapter {
-	case "", "sqlite":
-		c.adapter = "sqlite"
-		dbPath, err := settingPath("CYFR_DATABASE_PATH", path.Join(dataPath, "cyfr.db"))
-		if err != nil {
-			return err
-		}
-		if _, ok := containerToHost(dbPath); !ok {
-			return fmt.Errorf("The SQLite database %s is on no bind mount of the cyfr service, so cyfr %s cannot snapshot it; nothing was changed", dbPath, u.command)
-		}
-		c.dbPath = dbPath
-	case "postgres":
-		c.adapter = "postgres"
-		if c.pgURL = env("CYFR_DATABASE_URL"); c.pgURL == "" {
-			return fmt.Errorf("CYFR_DATABASE=postgres without CYFR_DATABASE_URL: cyfr %s has no database to snapshot; nothing was changed", u.command)
-		}
-		if strings.ContainsAny(c.pgURL, "\r\n") {
-			return errors.New("CYFR_DATABASE_URL holds a line break, which no database URL holds; nothing was changed")
-		}
-		u.redactor().Hold(c.pgURL)
-		if parsed, err := url.Parse(c.pgURL); err == nil && parsed.User != nil {
-			if password, ok := parsed.User.Password(); ok {
-				u.redactor().Hold(password)
-			}
-		}
-	default:
-		return fmt.Errorf("CYFR_DATABASE=%s is neither sqlite nor postgres; nothing was changed", adapter)
+	dbPath, err := settingPath("CYFR_DATABASE_PATH", path.Join(dataPath, "cyfr.db"))
+	if err != nil {
+		return err
 	}
+	if _, ok := containerToHost(dbPath); !ok {
+		return fmt.Errorf("The SQLite database %s is on no bind mount of the cyfr service, so cyfr %s cannot snapshot it; nothing was changed", dbPath, u.command)
+	}
+	c.dbPath = dbPath
 	switch storage := strings.ToLower(env("CYFR_STORAGE")); storage {
 	case "", "local":
 		c.storage = "local"
@@ -1866,7 +1784,7 @@ func (u *updater) readConfig() error {
 	} else {
 		f.Close()
 	}
-	if c.image == "" && (c.adapter == "sqlite" || c.storage == "local" || c.kept != nil) {
+	if c.image == "" {
 		return fmt.Errorf("the cyfr service names no image, through which cyfr %s reads its storage; nothing was changed", u.command)
 	}
 	if project, err := os.Getwd(); err == nil {
@@ -1973,61 +1891,10 @@ func sortByDepth(mounts []storageMount) {
 	})
 }
 
-// probePostgres reads the PostgreSQL server's major version, which names
-// the dump's image; the URL reaches the container on its standard input.
-func (u *updater) probePostgres() error {
-	if u.config.adapter != "postgres" {
-		return nil
-	}
-	ctx, cancel := context.WithTimeout(u.ctx, composeRunTimeout)
-	defer cancel()
-	major, err := u.serverMajor(ctx)
-	if errors.Is(err, errServerVersion) {
-		return errors.New("the PostgreSQL server's version did not read as a number; nothing was changed")
-	}
-	if err != nil {
-		return fmt.Errorf("cyfr %s could not reach the PostgreSQL server at CYFR_DATABASE_URL to read its version (%v); nothing was changed", u.command, err)
-	}
-	if _, err := pgClientImage(major); err != nil {
-		return fmt.Errorf("cyfr %s refuses: %w; nothing was changed", u.command, err)
-	}
-	u.config.pgMajor = major
-	return nil
-}
-
-// errServerVersion is serverMajor's answer when the server answered a
-// version that does not read.
-var errServerVersion = errors.New("the server's version does not read")
-
-// serverMajor reads the major version of the PostgreSQL server at the
-// configured URL through a postgres client container, the URL reaching it
-// on its standard input.
-func (u *updater) serverMajor(ctx context.Context) (int, error) {
-	answer, err := u.dockerOutput(ctx, pgURLInput(u.config.pgURL),
-		access.ContainerRun("--rm", "-i", "--network", "host", pgClientImages[pgProbeMajor],
-			"sh", "-c", pgReadURL+`exec psql "$`+pgURLVariable+`" -tAc "SHOW server_version_num"`)...)
-	if err != nil {
-		return 0, err
-	}
-	num, err := strconv.Atoi(strings.TrimSpace(answer))
-	if err != nil || num < 10000 {
-		return 0, errServerVersion
-	}
-	return num / 10000, nil
-}
-
-// pgImage is the dump's image, the pinned client of the server's own
-// major, which the probe has refused unless pgClientImages names it.
-func (u *updater) pgImage() string { return pgClientImages[u.config.pgMajor] }
-
-// pull fetches every managed image by the manifest's digest, and the dump's
-// image, before anything stops: a failure leaves the deployment as it was.
+// pull fetches every managed image by the manifest's digest before
+// anything stops: a failure leaves the deployment as it was.
 func (u *updater) pull() error {
-	refs := slices.Clone(u.compose.pulls)
-	if u.config.adapter == "postgres" {
-		refs = append(refs, u.pgImage())
-	}
-	for _, ref := range refs {
+	for _, ref := range u.compose.pulls {
 		fmt.Fprintf(u.out, "Pulling %s...\n", ref)
 		ctx, cancel := context.WithTimeout(u.ctx, pullTimeout)
 		err := u.docker(ctx, nil, nil, "pull", ref)
@@ -2423,7 +2290,7 @@ func (u *updater) removeContainers(to []byte, which string) error {
 	ctx, cancel := u.detached(stopTimeout)
 	defer cancel()
 	project := access.ProjectName(".")
-	listed, err := u.dockerOutput(ctx, nil, "ps", "-a", "--no-trunc", "--format", `{{.ID}} {{.Label "com.docker.compose.service"}}`, "--filter", "label=com.docker.compose.project="+project)
+	listed, err := u.dockerOutput(ctx, "ps", "-a", "--no-trunc", "--format", `{{.ID}} {{.Label "com.docker.compose.service"}}`, "--filter", "label=com.docker.compose.project="+project)
 	if err != nil {
 		return fmt.Errorf("cyfr %s could not list this project's containers (%v)", u.command, err)
 	}
@@ -2440,7 +2307,7 @@ func (u *updater) removeContainers(to []byte, which string) error {
 		return nil
 	}
 	slices.Sort(services)
-	if _, err := u.dockerOutput(ctx, nil, append([]string{"rm"}, ids...)...); err != nil {
+	if _, err := u.dockerOutput(ctx, append([]string{"rm"}, ids...)...); err != nil {
 		return fmt.Errorf("cyfr %s could not remove this project's containers of %s, which %s does not run (%v)", u.command, strings.Join(services, ", "), which, err)
 	}
 	fmt.Fprintf(u.out, "Removed this project's containers of services %s does not run: %s.\n", which, strings.Join(services, ", "))
@@ -2464,7 +2331,7 @@ func (u *updater) removeNetworks(to []byte, which string) error {
 	ctx, cancel := u.detached(stopTimeout)
 	defer cancel()
 	project := access.ProjectName(".")
-	listed, err := u.dockerOutput(ctx, nil, "network", "ls", "--format", `{{.ID}} {{.Label "com.docker.compose.network"}}`, "--filter", "label=com.docker.compose.project="+project)
+	listed, err := u.dockerOutput(ctx, "network", "ls", "--format", `{{.ID}} {{.Label "com.docker.compose.network"}}`, "--filter", "label=com.docker.compose.project="+project)
 	if err != nil {
 		return fmt.Errorf("cyfr %s could not list this project's networks (%v)", u.command, err)
 	}
@@ -2483,11 +2350,11 @@ func (u *updater) removeNetworks(to []byte, which string) error {
 	}
 	for _, name := range names {
 		for _, id := range unused[name] {
-			attached, err := u.dockerOutput(ctx, nil, "ps", "-a", "-q", "--no-trunc", "--filter", "network="+id, "--filter", "label=com.docker.compose.project="+project)
+			attached, err := u.dockerOutput(ctx, "ps", "-a", "-q", "--no-trunc", "--filter", "network="+id, "--filter", "label=com.docker.compose.project="+project)
 			if err != nil {
 				return failed(name, err)
 			}
-			all, err := u.dockerOutput(ctx, nil, "ps", "-a", "-q", "--no-trunc", "--filter", "network="+id)
+			all, err := u.dockerOutput(ctx, "ps", "-a", "-q", "--no-trunc", "--filter", "network="+id)
 			if err != nil {
 				return failed(name, err)
 			}
@@ -2497,11 +2364,11 @@ func (u *updater) removeNetworks(to []byte, which string) error {
 				}
 			}
 			if ours := strings.Fields(attached); len(ours) > 0 {
-				if _, err := u.dockerOutput(ctx, nil, append([]string{"rm"}, ours...)...); err != nil {
+				if _, err := u.dockerOutput(ctx, append([]string{"rm"}, ours...)...); err != nil {
 					return failed(name, err)
 				}
 			}
-			if _, err := u.dockerOutput(ctx, nil, "network", "rm", id); err != nil {
+			if _, err := u.dockerOutput(ctx, "network", "rm", id); err != nil {
 				return failed(name, err)
 			}
 		}
@@ -2735,11 +2602,10 @@ func markedLine(output, marker string) (string, error) {
 	return found[0], nil
 }
 
-// readRoster reads the running cell's live slots through its own node and
-// refuses while one belongs to a member outside this stack that runs
-// another release than the target. A member already on the target release
-// is a host of the cell updated before this one: it stays, and this stack
-// joins it once switched.
+// readRoster reads the database's live slots through the running cyfr's
+// own node and refuses while one is held by another boot than that node's,
+// whatever its release or node name: one server runs on a database, and one this
+// update does not stop could write it during the snapshot.
 func (u *updater) readRoster() error {
 	ctx, cancel := context.WithTimeout(u.ctx, composeRunTimeout)
 	defer cancel()
@@ -2751,10 +2617,10 @@ func (u *updater) readRoster() error {
 	}
 	output, err := u.composeOutput(ctx, "exec", "-T", "cyfr", "bin/cyfr", "rpc", rosterExpr)
 	if err != nil {
-		return fmt.Errorf("cyfr update could not read the cluster's roster through the running cyfr (%v); nothing was changed", err)
+		return fmt.Errorf("cyfr update could not read the roster of live slots through the running cyfr (%v); nothing was changed", err)
 	}
 	var answer struct {
-		Self    string        `json:"self"`
+		Boot    string        `json:"boot"`
 		Release string        `json:"release"`
 		Slots   *[]rosterSlot `json:"slots"`
 	}
@@ -2762,25 +2628,25 @@ func (u *updater) readRoster() error {
 	if err == nil {
 		err = json.Unmarshal([]byte(payload), &answer)
 	}
-	if err == nil && (answer.Self == "" || answer.Slots == nil) {
-		err = errors.New("no server name or no slots")
+	if err == nil && (answer.Boot == "" || answer.Slots == nil) {
+		err = errors.New("no boot or no slots")
 	}
 	if err != nil {
-		return fmt.Errorf("The cluster's roster did not read (%v); cyfr update reads no answer as an empty roster, and nothing was changed", err)
+		return fmt.Errorf("The roster of live slots did not read (%v); cyfr update reads no answer as an empty roster, and nothing was changed", err)
 	}
 	// The release the running cyfr reports holds the refusal whatever the
 	// compose file's tags say (latest, or a set that differs).
 	if err := u.refuseNewer(answer.Release, "runs"); err != nil {
 		return fmt.Errorf("%w. Nothing was changed", err)
 	}
-	var foreign []string
+	var foreign []rosterSlot
 	for _, slot := range *answer.Slots {
-		if slot.Node != answer.Self && !u.onTarget(slot) {
-			foreign = append(foreign, fmt.Sprintf("%s (release %s)", slot.Node, slot.Release))
+		if slot.Owner == nil || *slot.Owner != answer.Boot {
+			foreign = append(foreign, slot)
 		}
 	}
 	if len(foreign) > 0 {
-		return fmt.Errorf("The cluster has a live server outside this stack on another release than %s: %s. cyfr update cannot stop it; stop it first, then run 'cyfr update' again. Nothing was changed", u.version, strings.Join(foreign, ", "))
+		return fmt.Errorf("A server outside this stack holds a live slot on this database: %s. cyfr update cannot stop it; stop it first, then run 'cyfr update' again. Nothing was changed", slotNames(foreign))
 	}
 	return nil
 }
@@ -2838,7 +2704,7 @@ func (u *updater) ownServices(ctx context.Context) (apart map[string][]string, w
 	if err != nil {
 		return nil, nil, fmt.Errorf("docker compose could not read the stack's configuration (%v)", engineFailure(err))
 	}
-	raw, err := u.dockerOutput(ctx, nil, args...)
+	raw, err := u.dockerOutput(ctx, args...)
 	if err != nil {
 		return nil, nil, fmt.Errorf("docker compose could not read the stack's configuration (%v)", err)
 	}
@@ -2907,12 +2773,6 @@ func (u *updater) besideLine() string {
 	return " " + notStartedLine(u.beside, u.own)
 }
 
-// onTarget reports whether slot's member runs the release this update
-// installs.
-func (u *updater) onTarget(slot rosterSlot) bool {
-	return slot.Release == u.version
-}
-
 // ---- stop, re-read, snapshot -----------------------------------------------------
 
 // stop closes Serve (the engine's CloseServe, as every stop of the
@@ -2961,12 +2821,11 @@ func (u *updater) stopServices(services ...string) (time.Duration, error) {
 }
 
 // rereadOffline reads the live slots with nothing of the stack running,
-// until none is live but members of the target release (hosts of the cell
-// updated before this one) or the window closes; a member stopped past its
-// grace leaves its row until its lease runs out. Any error or unreadable
+// until none is live or the window closes; a server stopped past its grace
+// leaves its row until its lease runs out. Any error or unreadable
 // answer refuses, never reads as no slot.
 func (u *updater) rereadOffline() error {
-	release, others, err := u.waitLiveSlots(u.onTarget)
+	release, others, err := u.waitLiveSlots()
 	if err != nil {
 		return err
 	}
@@ -2984,19 +2843,18 @@ func (u *updater) rereadOffline() error {
 }
 
 // waitLiveSlots reads the live slots offline, in a container of the
-// configured image with nothing of the stack running, until every live slot
-// is one admit admits or the window closes, and answers the release the
-// image runs and the live slots admit does not admit, none when the read
-// ended with every slot admitted. An error or an unreadable answer is an
-// error, never no slot.
-func (u *updater) waitLiveSlots(admit func(rosterSlot) bool) (string, []rosterSlot, error) {
+// configured image with nothing of the stack running, until no slot is live
+// or the window closes, and answers the release the image runs and the
+// slots still live, none when the read ended with none. An error or an
+// unreadable answer is an error, never no slot.
+func (u *updater) waitLiveSlots() (string, []rosterSlot, error) {
 	deadline := time.Now().Add(liveSlotsWindow)
 	for {
 		ctx, cancel := u.detached(composeRunTimeout)
 		args, err := u.offlineEval(ctx, liveSlotsExpr)
 		output := ""
 		if err == nil {
-			output, err = u.dockerOutput(ctx, nil, args...)
+			output, err = u.dockerOutput(ctx, args...)
 		}
 		cancel()
 		if err != nil {
@@ -3016,14 +2874,8 @@ func (u *updater) waitLiveSlots(admit func(rosterSlot) bool) (string, []rosterSl
 		if err != nil {
 			return "", nil, fmt.Errorf("The offline roster read did not answer (%v)", err)
 		}
-		var others []rosterSlot
-		for _, slot := range *answer.Slots {
-			if !admit(slot) {
-				others = append(others, slot)
-			}
-		}
-		if len(others) == 0 || !time.Now().Add(liveSlotsPoll).Before(deadline) {
-			return answer.Release, others, nil
+		if len(*answer.Slots) == 0 || !time.Now().Add(liveSlotsPoll).Before(deadline) {
+			return answer.Release, *answer.Slots, nil
 		}
 		time.Sleep(liveSlotsPoll)
 	}
@@ -3036,34 +2888,6 @@ func slotNames(slots []rosterSlot) string {
 		nodes = append(nodes, fmt.Sprintf("%s (release %s)", slot.Node, slot.Release))
 	}
 	return strings.Join(nodes, ", ")
-}
-
-// dumpPostgres streams pg_dump's custom-format dump of the configured
-// database into file, from the server-major image; the URL reaches the
-// container on its standard input.
-func (u *updater) dumpPostgres(file string) error {
-	f, err := os.OpenFile(file, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
-	if err != nil {
-		return err
-	}
-	ctx, cancel := u.detached(dumpTimeout)
-	defer cancel()
-	var stderr bytes.Buffer
-	res, err := u.engine.Docker().Run(ctx, access.Call{
-		Args: access.ContainerRun("--rm", "-i", "--network", "host", u.pgImage(),
-			"sh", "-c", pgReadURL+`exec pg_dump --format=custom --no-owner "$`+pgURLVariable+`"`),
-		Deadline: callDeadline(ctx),
-		Stdin:    pgURLInput(u.config.pgURL),
-		Stdout:   f,
-		Stderr:   &stderr,
-	})
-	if stderr.Len() > 0 {
-		io.WriteString(u.errOut, u.redactor().Text(stderr.String()))
-	}
-	if err := errors.Join(callFailure(u.redactor(), res, err), f.Sync(), f.Close()); err != nil {
-		return fmt.Errorf("pg_dump in %s failed: %w", u.pgImage(), err)
-	}
-	return nil
 }
 
 // writeNewFile creates path, 0600, refusing an existing one, and syncs it.

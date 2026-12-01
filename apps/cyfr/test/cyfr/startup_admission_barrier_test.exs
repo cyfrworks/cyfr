@@ -44,18 +44,16 @@ defmodule Cyfr.StartupAdmissionBarrierTest do
   import Ecto.Query
 
   # Every switch that can add a child, on — the census is the full tree a
-  # clustered, database-checked production boot starts.
+  # database-checked production boot starts.
   @flags [
     {:cyfr, :provisioning_boot_enabled, true},
     {:cyfr, :database_checks_enabled, true},
     {:cyfr, :thread_recovery, true},
-    {:arca, :control_plane_claim_enabled, true},
-    {:libcluster, :topologies, [cyfr: [strategy: Cluster.Strategy.Epmd, config: [hosts: []]]]}
+    {:arca, :control_plane_claim_enabled, true}
   ]
 
   @pre_gate [
     Cyfr.KeyringFingerprint.Check,
-    Cluster.Supervisor,
     Cyfr.Cell,
     Arca.AuditHandler,
     CyfrWeb.Telemetry,
@@ -225,8 +223,7 @@ defmodule Cyfr.StartupAdmissionBarrierTest do
     Phoenix.PubSub.Supervisor,
     CyfrWeb.Telemetry,
     Arca.AuditHandler,
-    Cyfr.Cell,
-    Cluster.Supervisor
+    Cyfr.Cell
   ]
 
   # The children that hold a claim or a slot row while they run.

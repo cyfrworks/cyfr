@@ -942,7 +942,7 @@ defmodule Arca.Providers.RecordsTest do
     # `execution_to_map/1`, whose `is_struct or is_map` guard raises —
     # and `list` answered the storage refusal while `get` answered "the
     # tool crashed". Dropping the table inside the sandbox transaction is
-    # the outage: it rolls back with the test, on both adapters.
+    # the outage: it rolls back with the test.
     test "record.get", %{ctx: ctx} do
       drop_executions!()
 
@@ -965,20 +965,8 @@ defmodule Arca.Providers.RecordsTest do
       flunk("unrenderable refusal: #{inspect(reason)}")
   end
 
-  # An outage, simulated: the table is gone. Postgres holds the tables that
-  # reference `executions` to it and drops them along; SQLite has no such
-  # clause and no such need.
-  #
-  # config:compile-runtime-ok — must match what `Arca.Repo` compiled
-  # against, as `Arca.TenantTables` does: the adapter is bound at compile
-  # time, so a runtime branch on `__adapter__/0` is one the compiler
-  # proves dead.
-  @drop_executions (case Application.compile_env(:arca, :repo_adapter, Ecto.Adapters.SQLite3) do
-                      Ecto.Adapters.Postgres -> "DROP TABLE executions CASCADE"
-                      _sqlite -> "DROP TABLE executions"
-                    end)
-
-  defp drop_executions!, do: Arca.Repo.query!(@drop_executions)
+  # An outage, simulated: the table is gone.
+  defp drop_executions!, do: Arca.Repo.query!("DROP TABLE executions")
 
   # One action's own declaration, as `Prima.Operation.cast/2` applies it;
   # the tool's discovery schema merges every action into one flat object.

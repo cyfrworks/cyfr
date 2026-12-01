@@ -5,8 +5,7 @@ defmodule Sanctum.Cipher.Rotation do
   @moduledoc """
   Key-rotation / re-encryption tooling for `Sanctum.Cipher`.
 
-  Operator-driven and adapter-agnostic — the batched keyset walk runs the
-  same against SQLite and Postgres. Re-encrypts every at-rest credential
+  Operator-driven: a batched keyset walk that re-encrypts every at-rest credential
   blob onto the current keyring primary so a retired key can be safely
   dropped.
 

@@ -15,14 +15,14 @@ defmodule Arca.StorageProjectionRoots do
   a generation above every one it held before, whatever retention later
   does with the deletion's evidence.
 
-  ## Lock order
+  ## Ordering
 
-  The root row, then the change rows by unit key, everywhere
-  (`Arca.StorageProjectionChanges`). `advance!/3` takes the root row by
-  the increment itself and then the one change row; on PostgreSQL a
-  replacement that holds the root row (`for_update/1`) makes every
-  advance of that root wait for its commit. On SQLite every transaction
-  holds the one write lock from its start (`Arca.Repo.locking_transaction/2`).
+  `advance!/3` raises the root's epoch and then writes the one change
+  row. Every writer runs in a locking transaction, which holds the
+  database's one write lock from its start
+  (`Arca.Repo.locking_transaction/2`), so a replacement
+  (`Arca.StorageProjectionChanges`) and an advance of the same root run
+  one after another.
 
   ## Tenancy
 

@@ -301,7 +301,7 @@ chown -R 999:999 /d /outside; chmod -R go-rwx /d; chmod 700 /d`)
 	defer unlock()
 	var out bytes.Buffer
 	r := &restorer{updater: updater{ctx: context.Background(), command: "restore", out: &out, errOut: &out, engine: e, config: &stackConfig{
-		adapter: "sqlite", storage: "local", image: image, dbPath: "/app/data/cyfr.db", dataPath: "/app/data",
+		storage: "local", image: image, dbPath: "/app/data/cyfr.db", dataPath: "/app/data",
 		mounts: []composeMount{{Type: "bind", Source: data, Target: "/app/data"}, {Type: "bind", Source: single, Target: "/app/data/single"},
 			{Type: "bind", Source: outside, Target: "/outside"}, {Type: "tmpfs", Target: "/app/tmp"}},
 	}}, snap: &snapshotFiles{dir: snapshot, parts: map[string]bool{"database": true, "database-wal": true, "storage": true}}}

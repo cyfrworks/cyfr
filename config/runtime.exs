@@ -217,28 +217,6 @@ if config_env() != :test do
          :crypto_keyring_fingerprint_accept,
          env_str.("CYFR_CRYPTO_KEYRING_FINGERPRINT_ACCEPT", nil)
 
-  # Several control planes share this database by design (a cell of
-  # members). Off, a member that finds a live peer refuses to boot
-  # (`Cyfr.Cell`); on, it boots only when every condition in
-  # `Cyfr.Cell.refusals/1` holds — Postgres, shared object storage, TLS
-  # distribution, a cell-only cookie, a discovery topology and a shared
-  # worker root.
-  config :cyfr, :cluster, env_bool.("CYFR_CLUSTER", false)
-
-  # The cookie that bounds this cell, and the topology its members find
-  # each other through. Both are resolved whatever the flag says, so a
-  # half-configured cell is refused where it is written rather than at
-  # the first member that cannot find a peer.
-  case Cyfr.RuntimeConfig.resolve_cell_cookie(getenv) do
-    {:ok, cell_cookie} -> config :cyfr, :cell_cookie, cell_cookie
-    {:error, message} -> raise "[Cyfr] FATAL: " <> message
-  end
-
-  case Cyfr.RuntimeConfig.resolve_cluster_topology(getenv) do
-    {:ok, topologies} -> config :libcluster, :topologies, topologies
-    {:error, message} -> raise "[Cyfr] FATAL: " <> message
-  end
-
   # The Locus backends service that runs stdio MCP servers
   # (`Opus.Programs`): CYFR_LOCUS_BACKENDS_URL, the base URL
   # of its listener (compose: http://locus:4101), and
@@ -280,11 +258,6 @@ if config_env() != :test do
   config :cyfr, :host_api_bind, host_api.bind
   config :cyfr, :host_api_port, host_api.port
   config :cyfr, :host_api_url, host_api.url
-
-  # Whether the server migrates the database on boot (default: true). Several
-  # nodes on one Postgres, or an operator who runs the schema step by hand
-  # (`bin/cyfr eval "Cyfr.Release.migrate()"`), turn it off.
-  config :arca, :auto_migrate, env_bool.("CYFR_AUTO_MIGRATE", true)
 
   # Whether a pull refuses an entry whose OCI signature cannot be
   # verified (default: false — the entry is stored as unverified and
@@ -469,62 +442,24 @@ if config_env() != :test do
   config :arca, :base_path, paths.base_path
   config :arca, :seed_path, paths.seed_path
 
-  # The adapter is the build's: `config/database_choice.exs` parses
-  # CYFR_DATABASE once, when the release is compiled. A value the boot reads
-  # is held to the built one (`Arca.adapter_facts/0`), and any other value,
-  # an unknown one among them, refuses.
-  built_database = Atom.to_string(Arca.adapter_facts().adapter)
-  requested_database = getenv.("CYFR_DATABASE")
+  # The database file and its pool. SQLite's busy timeout is config.exs's:
+  # it is the pool's lock-wait deadline (`Arca.Repo.busy_timeout_ms/0`),
+  # not a deployment setting.
+  pool_size =
+    case Cyfr.RuntimeConfig.resolve_pool_size(getenv) do
+      {:ok, pool_size} -> pool_size
+      {:error, message} -> raise message
+    end
 
-  if requested_database && String.downcase(requested_database) != built_database do
-    raise """
-    [Cyfr] FATAL: CYFR_DATABASE=#{requested_database} but this release was built \
-    for #{built_database}.
-
-    The database adapter is chosen when the release is COMPILED, not when it \
-    boots, so it is the one setting `.env` cannot change. Set CYFR_DATABASE in \
-    the build environment and rebuild, or remove it from `.env`/the environment \
-    so the built adapter stands.
-    """
-  end
-
-  # Database connection config. The adapter is selected at compile time in
-  # config.exs from CYFR_DATABASE; here we supply connection parameters for
-  # whichever adapter was built — gated so SQLite-only keys (journal_mode)
-  # never bleed into a Postgres build and vice versa. SQLite's busy timeout
-  # is config.exs's: it is the pool's lock-wait deadline
-  # (`Arca.Repo.busy_timeout_ms/0`), not a deployment setting.
-  case Arca.adapter_facts().adapter do
-    :sqlite ->
-      pool_size =
-        case Cyfr.RuntimeConfig.resolve_pool_size(getenv) do
-          {:ok, pool_size} -> pool_size
-          {:error, message} -> raise message
-        end
-
-      config :arca, Arca.Repo,
-        database: paths.database_path,
-        pool_size: pool_size,
-        journal_mode: :wal
-
-    :postgres ->
-      # A Postgres build carries no connection config from config.exs, so a
-      # CYFR_DATABASE_URL is required — its absence is a hard boot error
-      # rather than a silent attempt against a default localhost.
-      case Cyfr.RuntimeConfig.resolve_postgres(getenv) do
-        {:ok, repo_opts} -> config :arca, Arca.Repo, repo_opts
-        {:error, message} -> raise message
-      end
-  end
+  config :arca, Arca.Repo,
+    database: paths.database_path,
+    pool_size: pool_size,
+    journal_mode: :wal
 
   # The storage reserve (`Cyfr.StorageReserve`): its size, and the
-  # directory holding its file, the database's under SQLite unless set.
-  # The boot checks the directory on the host it runs on.
-  case Cyfr.RuntimeConfig.resolve_storage_reserve(
-         getenv,
-         Arca.adapter_facts().adapter,
-         paths.database_path
-       ) do
+  # directory holding its file, the database's unless set. The boot
+  # checks the directory on the host it runs on.
+  case Cyfr.RuntimeConfig.resolve_storage_reserve(getenv, paths.database_path) do
     {:ok, reserve} ->
       config :cyfr, :storage_reserve_bytes, reserve.bytes
       config :cyfr, :storage_reserve_path, reserve.path

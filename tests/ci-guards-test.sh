@@ -7,14 +7,12 @@
 # scripts/ci/retry.sh, scripts/ci/world-checks.sh,
 # scripts/ci/self-test-scope.sh, scripts/ci/storage-diagrams.py,
 # scripts/ci/vocabulary.sh (against a worktree of the checkout's HEAD),
-# scripts/ci/cluster-cell.sh,
 # scripts/ci/main-run.py and scripts/ci/reds.py (the last two against a
 # stand-in gh, the last with the workflow that runs it),
 # scripts/ci/release-binary-check.sh (against real builds of the command
 # line, so it needs go and the module's dependencies), for
 # scripts/release.sh's use of the seed guard, for test.yml's jobs divided
-# between runners: the two-node suite's cells, the partition runner test's
-# groups, the Elixir shards, the browser shards' viewports and the app
+# between runners: the partition runner test's groups, the Elixir shards, the browser shards' viewports and the app
 # image's groups (it reads test.yml through PyYAML), for what lets a check
 # pass in every workflow (a trivy scan's pin and inputs, continue-on-error,
 # the MinIO image's digest, the npm audit's lockfiles), for the image
@@ -838,7 +836,6 @@ scripts/heavy-check.sh|partitions=false
 .github/workflows/release.yml|partitions=false
 .github/workflows/codex-ci.yml|partitions=false
 config/test.exs|host=false
-config/database_choice.exs|host=false
 scripts/test-partition-weights.tsv|host=false
 .github/actions/setup-elixir/action.yml|host=false
 CASES
@@ -996,115 +993,6 @@ if [ "$code" -eq 0 ] && quiet; then pass "$label"; else fail "$label"; fi
 
 # --- test.yml's jobs divided between runners ---
 
-# cluster_cells WORKFLOW SCRIPT: the cluster job's matrix is the cells a
-# and b alone; its selection step is exactly SCRIPT's call with the
-# matrix's cell, and its suite step exactly the run of the files that
-# step gave; no other step names either script. SCRIPT, run in this
-# checkout, gives each file of the suite to one cell, and, run in a
-# scratch copy of the suite with two files added, gives a what it gave
-# here and b the added files besides. Each error is a line.
-cluster_cells() {
-  python3 -I - "$1" "$root" "$2" "$scratch/cells-copy" <<'PY'
-import os, shutil, subprocess, sys, yaml
-wf, root, script, copy = sys.argv[1:]
-job = yaml.safe_load(open(wf))["jobs"]["cluster"]
-errors = []
-matrix = job.get("strategy", {}).get("matrix", {})
-if matrix != {"cell": ["a", "b"]}:
-    errors.append(f"the cluster matrix is {matrix}, not the cells a and b alone")
-want = [
-    {"name": "The cell's files", "id": "cell", "env": {"CELL": "${{ matrix.cell }}"},
-     "run": 'files=$(scripts/ci/cluster-cell.sh "$CELL")\necho "files=$files" >> "$GITHUB_OUTPUT"\n'},
-    {"name": "Run the two-node suite",
-     "env": {"MIX_BUILD_PATH": "_build/test", "CELL_FILES": "${{ steps.cell.outputs.files }}"},
-     "run": "scripts/test-partitioned.sh -n 1 -a postgres -- --warnings-as-errors --only cluster $CELL_FILES"},
-]
-for w in want:
-    got = [s for s in job["steps"] if s.get("name") == w["name"]]
-    if got != [w]:
-        errors.append(f"the cluster job's step {w['name']!r} is {got}, not {w}")
-others = [s.get("name") for s in job["steps"] if s not in want
-          and any(n in str(s.get("run", "")) for n in ("cluster-cell.sh", "test-partitioned.sh"))]
-if others:
-    errors.append(f"the cluster job's steps {others} also select or run the suite")
-def cells(where):
-    out = {}
-    for cell in ("a", "b"):
-        r = subprocess.run(["bash", script, cell], cwd=where, capture_output=True, text=True,
-                           env={"PATH": os.environ["PATH"]})
-        if r.returncode != 0:
-            errors.append(f"cell {cell}'s selection in {'this checkout' if where == root else 'the copy'} failed: {r.stderr.strip()}")
-            return None
-        out[cell] = r.stdout.split()
-    return out
-def suite(where):
-    found = set()
-    for d, _, names in os.walk(os.path.join(where, "apps/cyfr/test/cluster")):
-        found |= {os.path.relpath(os.path.join(d, n), where) for n in names if n.endswith("_test.exs")}
-    return found
-here = cells(root)
-if here:
-    if set(here["a"]) & set(here["b"]) or sorted(here["a"] + here["b"]) != sorted(suite(root)):
-        errors.append(f"the cells do not hold each file of the suite once: a {here['a']}, b {here['b']}")
-    shutil.rmtree(copy, ignore_errors=True)
-    for f in suite(root):
-        os.makedirs(os.path.dirname(os.path.join(copy, f)), exist_ok=True)
-        open(os.path.join(copy, f), "w").close()
-    added = ["apps/cyfr/test/cluster/added_test.exs", "apps/cyfr/test/cluster/nested/added_test.exs"]
-    for f in added:
-        os.makedirs(os.path.dirname(os.path.join(copy, f)), exist_ok=True)
-        open(os.path.join(copy, f), "w").close()
-    there = cells(copy)
-    if there and (there["a"] != here["a"] or sorted(there["b"]) != sorted(here["b"] + added)):
-        errors.append(f"with two files added the cells are a {there['a']}, b {there['b']}: the added files are not b's alone")
-for e in errors:
-    print(e)
-PY
-}
-cell_script="$root/scripts/ci/cluster-cell.sh"
-label="test.yml: the two-node suite runs in the cells a and b, a its listed files and b every other"
-cluster_cells "$root/.github/workflows/test.yml" "$cell_script" > "$scratch/out" 2> "$scratch/err"
-code=$?
-if [ "$code" -eq 0 ] && quiet; then pass "$label"; else fail "$label"; fi
-# Planted: a third cell, both runners on cell a, cell b's files restated
-# in the step, cell b's files restated in the script, and a listed file
-# the suite does not have, each named.
-plant_cells() { # KIND: writes cells.yml and cells.sh, one of them planted
-  python3 -I - "$root/.github/workflows/test.yml" "$cell_script" "$scratch" "$1" "$root" <<'PY'
-import subprocess, sys
-wf, script, out, kind, root = sys.argv[1:]
-w, s = open(wf).read(), open(script).read()
-b = subprocess.run(["bash", script, "b"], cwd=root, capture_output=True, text=True, check=True).stdout.strip()
-edits = {
-    "third": ("w", "        cell: [a, b]\n", "        cell: [a, b, c]\n"),
-    "constant": ("w", "          CELL: ${{ matrix.cell }}\n", "          CELL: a\n"),
-    "restated": ("w", '          files=$(scripts/ci/cluster-cell.sh "$CELL")\n',
-                 f'          files=$(scripts/ci/cluster-cell.sh "$CELL")\n          [ "$CELL" = a ] || files="{b}"\n'),
-    "listed": ("s", "  b) files=$(LC_ALL=C comm -23", f'  b) files="{b}"; : $(LC_ALL=C comm -23'),
-    "absent": ("s", "cell_a=(\n", "cell_a=(\n  apps/cyfr/test/cluster/planted_test.exs\n"),
-}
-where, old, new = edits[kind]
-target = w if where == "w" else s
-assert target.count(old) == 1, old
-target = target.replace(old, new)
-open(f"{out}/cells.yml", "w").write(target if where == "w" else w)
-open(f"{out}/cells.sh", "w").write(target if where == "s" else s)
-PY
-}
-while IFS='|' read -r kind want; do
-  label="test.yml: the cluster check refuses $kind ($want)"
-  plant_cells "$kind"
-  cluster_cells "$scratch/cells.yml" "$scratch/cells.sh" > "$scratch/out" 2> "$scratch/err"
-  code=$?
-  if [ "$code" -eq 0 ] && grep -qF "$want" "$scratch/out"; then pass "$label"; else fail "$label"; fi
-done <<'CASES'
-third|the cluster matrix is {'cell': ['a', 'b', 'c']}, not the cells a and b alone
-constant|the cluster job's step "The cell's files" is
-restated|the cluster job's step "The cell's files" is
-listed|the added files are not b's alone
-absent|cell a lists files the suite does not have: apps/cyfr/test/cluster/planted_test.exs
-CASES
-
 # partition_groups WORKFLOW SCRIPT: the harness-tests-partitions matrix is
 # the groups SCRIPT names (--groups), and the job's one step that runs
 # the partition runner's test is exactly its run with the matrix's group.
@@ -1180,10 +1068,9 @@ open(dst, "w").write(s.replace(old, new))
 PY
 }
 
-# elixir_shards WORKFLOW: the test job's matrix is both adapters by shards 1
-# to N, where N is the count its Run tests step names, so the shards are
-# the whole split; and the dev compile runs on one shard the matrix has,
-# on both adapters alike.
+# elixir_shards WORKFLOW: the test job's matrix is shards 1 to N alone,
+# where N is the count its Run tests step names, so the shards are the
+# whole split; and the dev compile runs on one shard the matrix has.
 elixir_shards() {
   python3 -I - "$1" <<'PY'
 import re, sys, yaml
@@ -1195,20 +1082,18 @@ if len(counts) != 1:
     print("Run tests names no one shard of N")
 elif matrix.get("shard") != list(range(1, int(counts[0]) + 1)):
     print(f"the shards are {matrix.get('shard')}, not 1 to {counts[0]}")
-if matrix.get("db") != ["sqlite", "postgres"]:
-    print(f"the adapters are {matrix.get('db')}, not sqlite and postgres")
-if sorted(matrix) != ["db", "shard"]:
-    print(f"the matrix has {sorted(matrix)}, not db and shard alone")
+if sorted(matrix) != ["shard"]:
+    print(f"the matrix has {sorted(matrix)}, not shard alone")
 dev = next(s for s in job["steps"] if s.get("name") == "Compile the dev target with warnings as errors")
 cond = str(dev.get("if", "")).strip()
 m = re.fullmatch(r"\$\{\{(.*)\}\}", cond, re.S)
 cond = (m.group(1) if m else cond).strip()
 m = re.fullmatch(r"matrix\.shard == ([1-9][0-9]*)", cond)
 if m is None or int(m[1]) not in matrix.get("shard", []):
-    print(f"the dev compile runs under {cond or 'no condition'!r}, not on one shard of each adapter")
+    print(f"the dev compile runs under {cond or 'no condition'!r}, not on one shard")
 PY
 }
-label="test.yml: the Elixir shards are the whole split on both adapters, and the dev compile runs on one shard of each"
+label="test.yml: the Elixir shards are the whole split, and the dev compile runs on one shard"
 elixir_shards "$root/.github/workflows/test.yml" > "$scratch/out" 2> "$scratch/err"
 code=$?
 if [ "$code" -eq 0 ] && quiet; then pass "$label"; else fail "$label"; fi
@@ -1221,10 +1106,32 @@ while IFS='|' read -r kind old new want; do
 done <<'CASES'
 a dropped shard|        shard: [1, 2, 3, 4]|        shard: [1, 2, 3]|the shards are [1, 2, 3], not 1 to 4
 another count|--shard "${{ matrix.shard }}/4"|--shard "${{ matrix.shard }}/5"|the shards are [1, 2, 3, 4], not 1 to 5
-the dev compile on every shard|        if: matrix.shard == 1\n|\n|the dev compile runs under 'no condition', not on one shard of each adapter
-the dev compile on a shard the matrix lacks|        if: matrix.shard == 1\n|        if: matrix.shard == 5\n|the dev compile runs under 'matrix.shard == 5', not on one shard of each adapter
-the dev compile on one adapter|        if: matrix.shard == 1\n|        if: matrix.shard == 1 && matrix.db == 'sqlite'\n|the dev compile runs under "matrix.shard == 1 && matrix.db == 'sqlite'", not on one shard of each adapter
+a second axis|        shard: [1, 2, 3, 4]|        shard: [1, 2, 3, 4]\n        db: [sqlite, postgres]|the matrix has ['db', 'shard'], not shard alone
+the dev compile on every shard|with warnings as errors\n        if: matrix.shard == 1\n|with warnings as errors\n|the dev compile runs under 'no condition', not on one shard
+the dev compile on a shard the matrix lacks|with warnings as errors\n        if: matrix.shard == 1\n|with warnings as errors\n        if: matrix.shard == 5\n|the dev compile runs under 'matrix.shard == 5', not on one shard
 CASES
+
+# database_services WORKFLOW: no job starts a PostgreSQL service; CYFR's
+# one database is the SQLite file its release opens.
+database_services() {
+  python3 -I - "$1" <<'PY'
+import sys, yaml
+for name, job in yaml.safe_load(open(sys.argv[1]))["jobs"].items():
+    for service, spec in (job.get("services") or {}).items():
+        image = str((spec or {}).get("image", ""))
+        if "postgres" in (service + " " + image).lower():
+            print(f"the job {name} starts the service {service} ({image})")
+PY
+}
+label="test.yml: no job starts a PostgreSQL service"
+database_services "$root/.github/workflows/test.yml" > "$scratch/out" 2> "$scratch/err"
+code=$?
+if [ "$code" -eq 0 ] && quiet; then pass "$label"; else fail "$label"; fi
+label="test.yml: the service check refuses a PostgreSQL service"
+plant test.yml '    name: S3 adapter vs MinIO\n' '    name: S3 adapter vs MinIO\n    services:\n      db:\n        image: postgres:18.6\n'
+database_services "$scratch/planted.yml" > "$scratch/out" 2> "$scratch/err"
+code=$?
+if [ "$code" -eq 0 ] && grep -qxF -- 'the job s3-minio starts the service db (postgres:18.6)' "$scratch/out"; then pass "$label"; else fail "$label"; fi
 
 # browser_viewports WORKFLOW: across the browser and browser-tincture
 # matrices no shard is listed twice, and no two shards run one proof at
@@ -1520,10 +1427,33 @@ a job that may fail|/^  image:/a\    continue-on-error: true|release.yml image: 
 another publishing step that may fail|s/name: Publish Homebrew cask to tap/name: Publish the notes/|release.yml release: 'Publish the notes' sets continue-on-error: True
 CASES
 
-# minio_digest WORKFLOW: the cluster job and the S3 adapter's job start the
-# object store from one pinned image: every pgsty/silo reference in
-# WORKFLOW names one sha256 digest, and both jobs hold it. Each error is a
-# line.
+# no_cluster WORKFLOW: one server runs on a database, so no job of
+# WORKFLOW runs a cluster suite: no step's run selects the tag cluster.
+# Each error is a line.
+no_cluster() {
+  python3 -I - "$1" <<'PY'
+import re, sys, yaml
+for name, job in yaml.safe_load(open(sys.argv[1]))["jobs"].items():
+    for step in job.get("steps", []):
+        if re.search(r"--(only|include)[ =]cluster\b", str(step.get("run", ""))):
+            print(f"the {name} job runs the cluster suite: {step.get('name')!r}")
+PY
+}
+label="test.yml: no job runs --only cluster"
+no_cluster "$root/.github/workflows/test.yml" > "$scratch/out" 2> "$scratch/err"
+code=$?
+if [ "$code" -eq 0 ] && quiet; then pass "$label"; else fail "$label"; fi
+# Planted: the S3 job's suite run asking for the cluster's tag.
+label="test.yml: the cluster check refuses a job that runs --only cluster"
+sed 's/--warnings-as-errors --only s3_integration/--warnings-as-errors --only cluster/' \
+  "$root/.github/workflows/test.yml" > "$scratch/planted.yml"
+no_cluster "$scratch/planted.yml" > "$scratch/out" 2> "$scratch/err"
+code=$?
+if [ "$code" -eq 0 ] && grep -qF "the s3-minio job runs the cluster suite" "$scratch/out"; then pass "$label"; else fail "$label"; fi
+
+# minio_digest WORKFLOW: the S3 adapter's job starts the object store from
+# one pinned image: every pgsty/silo reference in WORKFLOW names one sha256
+# digest, and the job holds it. Each error is a line.
 minio_digest() {
   python3 -I - "$1" <<'PY'
 import re, sys, yaml
@@ -1535,27 +1465,25 @@ for r in sorted(set(refs) - set(pinned)):
     print(f"test.yml names the MinIO image unpinned: {r}")
 if len(pinned) != 1:
     print(f"test.yml names the MinIO image by {len(pinned)} digests, not one: {' '.join(pinned)}")
-for job in ("cluster", "s3-minio"):
-    if not any(p in yaml.safe_dump(jobs.get(job, {}), width=1000) for p in pinned):
-        print(f"the {job} job starts no MinIO image of the pinned digest")
+if not any(p in yaml.safe_dump(jobs.get("s3-minio", {}), width=1000) for p in pinned):
+    print("the s3-minio job starts no MinIO image of the pinned digest")
 PY
 }
-label="test.yml: the cluster and S3 jobs start MinIO from one pinned digest"
+label="test.yml: the S3 job starts MinIO from one pinned digest"
 minio_digest "$root/.github/workflows/test.yml" > "$scratch/out" 2> "$scratch/err"
 code=$?
 if [ "$code" -eq 0 ] && quiet; then pass "$label"; else fail "$label"; fi
-# minio_plant KIND: test.yml with the S3 job's digest changed (other) or
-# the cluster job's image unpinned (tag), to $scratch/planted.yml.
+# minio_plant KIND: test.yml with the S3 job's image unpinned (tag), to
+# $scratch/planted.yml.
 minio_plant() {
   python3 -I - "$root/.github/workflows/test.yml" "$scratch/planted.yml" "$1" <<'PY'
 import re, sys
 src, dst, kind = sys.argv[1:]
 s = open(src).read()
 spans = [m.span() for m in re.finditer(r"pgsty/silo@sha256:[0-9a-f]{64}", s)]
-assert len(spans) >= 2, spans
-start, end = spans[-1] if kind == "other" else spans[0]
-new = s[start:end - 1] + ("0" if s[end - 1] != "0" else "1") if kind == "other" else "pgsty/silo:latest"
-open(dst, "w").write(s[:start] + new + s[end:])
+assert len(spans) == 1 and kind == "tag", (spans, kind)
+start, end = spans[0]
+open(dst, "w").write(s[:start] + "pgsty/silo:latest" + s[end:])
 PY
 }
 while IFS='|' read -r kind want; do
@@ -1565,7 +1493,6 @@ while IFS='|' read -r kind want; do
   code=$?
   if [ "$code" -eq 0 ] && grep -qF -- "$want" "$scratch/out"; then pass "$label"; else fail "$label"; fi
 done <<'CASES'
-other|test.yml names the MinIO image by 2 digests, not one:
 tag|test.yml names the MinIO image unpinned: pgsty/silo:latest
 CASES
 
@@ -2163,7 +2090,7 @@ for spec in sys.argv[2:]:
         issue["pull_request"] = {}
     issues.append(issue)
 log71 = "\n".join([
-    "2026-11-18T09:58:00.1234567Z \x1b[36;1mscripts/test-partitioned.sh -a postgres\x1b[0m",
+    "2026-11-18T09:58:00.1234567Z \x1b[36;1mscripts/test-partitioned.sh -n 16\x1b[0m",
     "2026-11-18T10:00:00.1234567Z ==> partition 2/4",
     "2026-11-18T10:00:01.0000000Z   1) test a session ends on sign-out (CyfrWeb.SessionTest)",
     "2026-11-18T10:00:01.1000000Z      apps/cyfr/test/cyfr_web/session_test.exs:41",
@@ -2177,10 +2104,10 @@ log71 = "\n".join([
     "2026-11-18T10:00:05.0000000Z 3 tests, 2 failures",
 ])
 json.dump({"issues": issues, "reruns": [], "logs": {"71": log71, "72": "all quiet\n", "73": "ok\n"},
-           "jobs": {"7/1": [{"id": 71, "name": "Elixir Tests (postgres, shard 2)", "conclusion": "failure"},
+           "jobs": {"7/1": [{"id": 71, "name": "Elixir Tests (shard 2)", "conclusion": "failure"},
                             {"id": 72, "name": "@someone's job", "conclusion": "timed_out"},
                             {"id": 73, "name": "Static checks", "conclusion": "success"}],
-                    "7/2": [{"id": 74, "name": "Elixir Tests (postgres, shard 2)", "conclusion": "success"},
+                    "7/2": [{"id": 74, "name": "Elixir Tests (shard 2)", "conclusion": "success"},
                             {"id": 75, "name": "Browser harness (canvas)", "conclusion": "failure"},
                             {"id": 76, "name": "Static checks", "conclusion": "success"}],
                     "8/1": [{"id": 81, "name": "Static checks", "conclusion": "success"}]}},
@@ -2237,7 +2164,7 @@ s = json.load(open(sys.argv[1]))
 new = [i for i in s["issues"] if i["number"] == 3]
 body = new[0]["comments"][0] if new and len(new[0]["comments"]) == 1 else ""
 head = f"A flake for a pull request: [run 7](https://example.invalid/runs/7) of commit {sys.argv[2]} failed on attempt 1 and passed on attempt 2, nothing changed."
-block = ["    Elixir Tests (postgres, shard 2)",
+block = ["    Elixir Tests (shard 2)",
          "        1) test a session ends on sign-out (CyfrWeb.SessionTest)",
          "        2) test @someone [x](https://example.invalid) (Aqua.RunnerTest)",
          "        FAIL: main-run: a run in progress waits",

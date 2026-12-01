@@ -4,7 +4,7 @@
 defmodule Opus.WorkerWatch do
   @moduledoc """
   Hears from each configured worker service, and lapses what a boot the
-  cell stopped hearing from, or saw replaced, was running.
+  server stopped hearing from, or saw replaced, was running.
 
   Every poll interval (the `locus_runtime_watch_poll_ms` platform setting, 5 s by
   default) the watch asks each worker service of `config :cyfr, :locus_runtime_workers`
@@ -15,51 +15,33 @@ defmodule Opus.WorkerWatch do
   lost, a worker service it could not reach, a refusal, a status of
   another shape or one naming another service.
 
-  ## Reading is free; writing is claimed
+  ## Writing is claimed
 
-  Every member of the cell polls every worker service, because polling is
-  how a member learns which attempts a worker holds. What is claimed is the right to
-  *write*: the `job_claims` row `(kind: "worker_watch", key: <service id>)`
+  The watch polls every worker service, and writes only under a claim:
+  the `job_claims` row `(kind: "worker_watch", key: <service id>)`
   (`Arca.JobClaims`), leased for twice the poll interval — 10 s at the
-  default 5 s poll.
+  default 5 s poll. One server runs on a database, so the row's other
+  holder is an earlier boot of this server, whose row a restart takes
+  over once its lease has run out, inheriting its count.
 
-  The fault this closes: a watch that was every member's would let a
-  member partitioned from a worker lapse a HEALTHY PEER'S running
-  attempts, because it stopped hearing a boot that its peers can still
-  hear. Ownership of the watch moves away from a member that cannot see,
-  so what it cannot see it cannot settle.
+  Three rules:
 
-  Three rules do it, and the second is the mechanism:
-
-    1. **A heard status takes and renews the claim.** A member that hears
-       the service takes the row when it is free — no row, or a row whose
-       lease ran out — and renews it, writing `misses: 0`. Hearing the
-       worker is what resets the count, so the count only ever survives
-       members that could not hear.
+    1. **A heard status takes and renews the claim.** The watch takes the
+       row when it is free — no row, or a row whose lease ran out — and
+       renews it, writing `misses: 0`. Hearing the worker is what resets
+       the count.
     2. **A miss does not renew.** It writes `misses: n + 1` through
        `Arca.JobClaims.record/2`, which lands while the row still names
-       this member at this fence — lease or no lease, because evidence a
+       this watch at this fence — lease or no lease, because evidence a
        takeover throws away is evidence never worth writing — and leaves
-       the lease exactly where it was. So a member that stops hearing a
-       worker loses the watch within one lease, and a member that can
-       hear takes it over and inherits `misses` from `detail`.
+       the lease exactly where it was.
     3. **A miss raises the count only under a live lease.** Past it, the
-       member stops counting and waits out a whole further lease before
-       taking its own row back. That grace is what a peer that can hear
-       the worker uses: it polls at least once per poll interval, and one
-       poll interval is half the grace.
+       watch stops counting and waits out a whole further lease before
+       taking its own row back.
 
-  A member partitioned from a worker its peers can reach therefore cannot
-  reach the threshold. Its lease stands for at most one poll after its
-  last heard status, so at most two of its misses are counted; the third
-  falls past the lease, where it counts nothing; and before its grace is
-  out, a peer that hears the worker has taken the row and written
-  `misses: 0`. Its next miss is answered `:taken` and it stops.
-
-  A worker nobody can reach is still lapsed, which is the point of the
-  grace: no peer takes the row, so the last member that heard the service
-  takes its own row back after the grace, inherits the count and goes on
-  raising it until the threshold.
+  A worker that stays unreachable is still lapsed: after the grace the
+  watch takes its own row back, inherits the count and goes on raising
+  it until the threshold.
 
   ## What a lapse is, and what it is narrowed to
 
@@ -75,14 +57,12 @@ defmodule Opus.WorkerWatch do
   once, and then the new boot is recorded; the same status again lapses
   nothing.
 
-  The attempts a lapse is asked over are those this member's own last
-  status reported together with those open on this member
+  The attempts a lapse is asked over are those the watch's own last
+  status reported together with those open on this server
   (`Opus.Attempt`); the lapse narrows them to the ones
   dispatched to that service on that boot and still running, whichever
   runner claimed them, so an attempt started since the last status is
-  covered and an attempt of another boot is never touched. Every member
-  polls, so a member that takes the watch over has a status list of its
-  own to offer. A lapse the store could not perform is tried again on the
+  covered and an attempt of another boot is never touched. A lapse the store could not perform is tried again on the
   next miss, or on the next status naming the new boot.
 
   ## What the claim carries
@@ -95,13 +75,12 @@ defmodule Opus.WorkerWatch do
 
   ## The two clocks
 
-  Whether a lease stands is decided on the cell's clock
-  (`Arca.ServerMetaStorage.now!/0`), because two members could disagree
-  about it and both would write. The poll interval is a bounded local
-  timer on `System.monotonic_time/1`, because it only decides how long one
-  member waits before asking again.
+  Whether a lease stands is decided on the database's clock
+  (`Arca.ServerMetaStorage.now!/0`), the one every lease is decided on.
+  The poll interval is a bounded local timer on `System.monotonic_time/1`,
+  because it only decides how long the watch waits before asking again.
 
-  A tick polls only while this member holds its slot in the cell
+  A tick polls only while this server holds its slot
   (`Arca.ControlPlane.held?/0`), and an answer landing after that standing
   lapsed counts for nothing: the rows are the holder's to settle.
 
@@ -114,7 +93,7 @@ defmodule Opus.WorkerWatch do
   `config :cyfr, :worker_watch_enabled` is true (the default). Started with
   `:workers`, as a test starts it, the watch polls those endpoints
   whatever the gate says; `:poll_ms`, `:misses`, `:lease_ms`, `:owner`
-  (the member the claim is taken for, this boot by default) and `:name`
+  (the boot the claim is taken for, this one by default) and `:name`
   (an atom, the process's) override the rest.
   """
 
@@ -132,15 +111,15 @@ defmodule Opus.WorkerWatch do
   @typedoc """
   The watch's view of one worker service.
 
-    * `boot`, `misses` and `lapsed` are the CELL'S, read from the claim's
-      `detail`: the boot the watch records (nil before any member has
-      heard one), the consecutive misses against it, and whether they
-      were already lapsed. They are what the threshold is measured on.
-    * `attempts` and `unheard` are THIS MEMBER'S: the attempts its last
+    * `boot`, `misses` and `lapsed` are the CLAIM'S, read from its
+      `detail`: the boot the watch records (nil before any status was
+      heard), the consecutive misses against it, and whether they were
+      already lapsed. They are what the threshold is measured on.
+    * `attempts` and `unheard` are THIS WATCH'S: the attempts its last
       heard status reported, and how many answers in a row it did not
-      hear. `unheard` decides nothing — a member that holds no claim
+      hear. `unheard` decides nothing — a watch that holds no claim
       counts its own misses and writes none of them.
-    * `claimed` is whether this member holds the watch.
+    * `claimed` is whether this watch holds the claim.
   """
   @type seen :: %{
           boot: String.t() | nil,
@@ -156,9 +135,7 @@ defmodule Opus.WorkerWatch do
   `config :cyfr, :locus_runtime_workers`, and then only when the watch is enabled),
   `:poll_ms` and `:misses` (positive integers that fix the bound, read
   from its platform setting at every tick when absent), `:lease_ms`
-  (default twice the poll interval; see the
-  module doc for why the width is what makes a partitioned member
-  harmless), `:owner` (default `Prima.Boot.id/0`) and `:name` (default
+  (default twice the poll interval), `:owner` (default `Prima.Boot.id/0`) and `:name` (default
   this module). `{:error, reason}` names the setting that refused the
   start.
   """

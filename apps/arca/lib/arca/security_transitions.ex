@@ -53,7 +53,7 @@ defmodule Arca.SecurityTransitions do
 
   ## Lock order
 
-  Every transition, and every credential issuance, takes its row locks in
+  Every transition, and every credential issuance, takes its rows in
   one order: a denial first takes the administrators' lock
   (`Arca.Users.lock_admins/0`), before any row; then people sorted by id, athanors sorted by id, then shared
   threads sorted by id
@@ -69,15 +69,15 @@ defmodule Arca.SecurityTransitions do
   holding them, and either sees an offer that landed first.
   An allow, which counts the server's active athanors for its caller,
   takes the server-wide census lock (`Arca.AthanorCensus`)
-  after its row locks and right before the caller's policy, as a mint
+  after its rows and right before the caller's policy, as a mint
   takes it after the people it holds. After it it writes only the rows
   it holds and the credentials and clients that hang off them, which no holder of the census lock locks before taking it. A
   transition taking only a suffix of that order never goes back for an
   earlier lock. A declared restore takes its marker's row first, which
   nothing else locks, then every person and every athanor in id order.
-  On PostgreSQL the order is the deadlock rule; on SQLite
-  the write lock every transaction takes at entry is the lock and the
-  order is code order (`Arca.Repo.locking_transaction/2`).
+  The write lock every transaction takes at entry
+  (`Arca.Repo.locking_transaction/2`) runs them one at a time; the order
+  is the order the code takes the rows in.
 
   A denial touches one athanor, the person's own: the one whose
   `owner_user_id` names them, of which there is at most one (a unique
@@ -94,9 +94,8 @@ defmodule Arca.SecurityTransitions do
   transaction, the statements inside it included, which have no deadline
   of their own. Past it the connection is closed, the transaction rolls
   back and the transition answers `:database_error`. A writer waiting
-  behind it, on a row lock it holds on PostgreSQL or on SQLite's one
-  write lock, fails on its own deadline, as it does behind any other
-  transaction.
+  behind it for the database's one write lock fails on its own deadline,
+  as it does behind any other transaction.
 
   ## The caller's decision
 
@@ -123,17 +122,15 @@ defmodule Arca.SecurityTransitions do
 
   ## The slot
 
-  A denial and an allow run under this member's slot (`slot:`, as
+  A denial and an allow run under this server's slot (`slot:`, as
   `Arca.ControlPlane.member_slot/0` answers it), verified on the
   database's clock as the transaction's first step
-  (`Arca.ControlPlane.verify_held/1`): a member whose slot a successor
+  (`Arca.ControlPlane.verify_held/1`): a server whose slot a successor
   took or that lapsed is refused `:not_owner` with no standing changed,
   and a takeover that starts later waits for the transition to commit.
   """
 
   import Ecto.Query
-
-  alias Arca.QueryHelpers
 
   alias Arca.{
     AthanorCensus,
@@ -378,7 +375,6 @@ defmodule Arca.SecurityTransitions do
         ),
       order_by: [asc: t.id]
     )
-    |> QueryHelpers.for_update()
     |> Arca.Repo.all()
   end
 
@@ -682,7 +678,7 @@ defmodule Arca.SecurityTransitions do
   its value a new restore id), or answer the one already written, so
   running it twice marks one restore. `cyfr restore` runs it through
   `Cyfr.Release.mark_restore/0` once the backup's parts are back and
-  before the cell starts; the boot consumes it (`restore/1`).
+  before the server starts; the boot consumes it (`restore/1`).
   """
   @spec mark_restore(Prima.Actor.t()) :: {:ok, String.t()} | {:error, term()}
   def mark_restore(%Prima.Actor{scope: :platform, system: true}) do
@@ -699,7 +695,7 @@ defmodule Arca.SecurityTransitions do
 
   @doc """
   Consume the declared restore's marker, when there is one, in one
-  transaction under this member's slot (`opts[:slot]`, checked on the
+  transaction under this server's slot (`opts[:slot]`, checked on the
   database's clock first and again before commit), or answer
   `{:ok, :none}` with nothing written.
 
@@ -800,7 +796,6 @@ defmodule Arca.SecurityTransitions do
 
   defp lock_marker do
     from(m in ServerMeta, where: m.key == ^@restore_marker)
-    |> QueryHelpers.for_update()
     |> Arca.Repo.one()
   end
 
@@ -907,7 +902,6 @@ defmodule Arca.SecurityTransitions do
 
   defp lock_all(schema) do
     from(r in schema, order_by: [asc: r.id], select: r.id)
-    |> QueryHelpers.for_update()
     |> Arca.Repo.all()
   end
 
@@ -1077,7 +1071,6 @@ defmodule Arca.SecurityTransitions do
 
   defp lock_user(user_id) do
     case from(u in User, where: u.id == ^user_id)
-         |> QueryHelpers.for_update()
          |> Arca.Repo.one() do
       nil -> {:error, :not_found}
       %User{} = user -> {:ok, user}
@@ -1088,7 +1081,6 @@ defmodule Arca.SecurityTransitions do
   # unique index on `owner_user_id` allows.
   defp lock_owned(user_id) do
     from(a in Athanor, where: a.owner_user_id == ^user_id)
-    |> QueryHelpers.for_update()
     |> Arca.Repo.all()
     |> Map.new(&{&1.id, &1})
   end

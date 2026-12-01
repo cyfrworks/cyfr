@@ -325,7 +325,6 @@ env_set CYFR_LINK on
 env_set CYFR_REGISTRY_URL 127.0.0.1:9
 env_set CYFR_OCI_REGISTRY_URL 127.0.0.1:9
 env_set CYFR_DIRECTORY_URL http://127.0.0.1:9
-env_set CYFR_AUTO_MIGRATE on
 env_set CYFR_LOCUS_BUILDS_KEY ""
 env_set PROOF_APP_IMAGE "$IMAGE"
 PORT="$(env_value CYFR_PORT)"

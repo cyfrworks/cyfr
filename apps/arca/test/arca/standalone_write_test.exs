@@ -5,15 +5,14 @@ defmodule Arca.StandaloneWriteTest do
   @moduledoc """
   A write run outside a transaction: `insert`, `update`, `delete` and their
   bang forms, `insert_or_update`, `insert_all`, `update_all` and
-  `delete_all`. On SQLite each is a transaction of its one statement, whose
-  lock step takes the write lock first; inside a transaction, and on
-  PostgreSQL, it is Ecto's own statement. Each case reads the statements
+  `delete_all`. Each is a transaction of its one statement, whose lock
+  step takes the write lock first; inside a transaction it is Ecto's own
+  statement. Each case reads the statements
   its own process issued, on node rows of its own.
   """
 
   use ExUnit.Case, async: false
 
-  import Arca.Test.Adapter, only: [sqlite?: 0]
   import Ecto.Query, only: [from: 2]
 
   alias Arca.Schemas.CellLease
@@ -30,8 +29,8 @@ defmodule Arca.StandaloneWriteTest do
     {:ok, node: node, rows: from(l in CellLease, where: like(l.node, ^"#{node}%"))}
   end
 
-  test "each write outside a transaction is a transaction of its statement on SQLite, " <>
-         "its lock step first, and Ecto's own statement on PostgreSQL",
+  test "each write outside a transaction is a transaction of its statement, " <>
+         "its lock step first",
        %{node: node, rows: rows} do
     {{:ok, a}, issued} = statements(fn -> Arca.Repo.insert(lease(node <> "-a")) end)
     assert_one_statement(issued, ~r/^INSERT INTO "cell_leases"/)
@@ -90,11 +89,9 @@ defmodule Arca.StandaloneWriteTest do
         end)
       end)
 
-    {lock_step, [insert, update, delete, "commit"]} =
-      Enum.split(issued, if(sqlite?(), do: 4, else: 1))
+    {lock_step, [insert, update, delete, "commit"]} = Enum.split(issued, 4)
 
-    assert lock_step ==
-             if(sqlite?(), do: ["begin", @quantum, @lock, pool_wait()], else: ["begin"])
+    assert lock_step == ["begin", @quantum, @lock, pool_wait()]
 
     assert insert =~ ~r/^INSERT INTO "cell_leases"/
     assert update =~ ~r/^UPDATE "cell_leases"/
@@ -132,10 +129,8 @@ defmodule Arca.StandaloneWriteTest do
     {{:error, changeset}, issued} = statements(fn -> Arca.Repo.insert(duplicate) end)
     assert {"has already been taken", _meta} = changeset.errors[:node]
 
-    if sqlite?() do
-      assert ["begin", @quantum, @lock, _pool, insert, "rollback"] = issued
-      assert insert =~ ~r/^INSERT INTO "cell_leases"/
-    end
+    assert ["begin", @quantum, @lock, _pool, insert, "rollback"] = issued
+    assert insert =~ ~r/^INSERT INTO "cell_leases"/
 
     # A constraint the changeset does not name raises, rolled back.
     assert_raise Ecto.ConstraintError, fn ->
@@ -180,23 +175,18 @@ defmodule Arca.StandaloneWriteTest do
     end
   end
 
-  # On SQLite the transaction of the one statement: the lock step, the
-  # statement, the commit. On PostgreSQL the statement alone.
+  # The transaction of the one statement: the lock step, the statement,
+  # the commit.
   defp assert_one_statement(issued, statement) do
-    if sqlite?() do
-      pool = pool_wait()
-      assert ["begin", @quantum, @lock, ^pool, issued_statement, "commit"] = issued
-      assert issued_statement =~ statement
-    else
-      assert [issued_statement] = issued
-      assert issued_statement =~ statement
-    end
+    pool = pool_wait()
+    assert ["begin", @quantum, @lock, ^pool, issued_statement, "commit"] = issued
+    assert issued_statement =~ statement
   end
 
   defp pool_wait, do: "PRAGMA busy_timeout = #{Arca.Repo.busy_timeout_ms()}"
 
-  # The name each adapter reports for a second row under one node.
-  defp node_constraint, do: if(sqlite?(), do: "cell_leases_node_index", else: "cell_leases_pkey")
+  # The name the database reports for a second row under one node.
+  defp node_constraint, do: "cell_leases_node_index"
 
   defp lease(node) do
     now = DateTime.utc_now()
@@ -238,8 +228,7 @@ defmodule Arca.StandaloneWriteLockTest do
   leaves a renewal that holds the lock free to step: one waiting for the
   whole busy timeout inside the driver would hold a dirty I/O scheduler
   throughout, and sixteen hold every one. It refuses as busy past the busy
-  timeout, or past what its own pool timeout leaves. PostgreSQL has no such
-  lock, so the file runs on SQLite only.
+  timeout, or past what its own pool timeout leaves.
   """
 
   use ExUnit.Case, async: false
@@ -250,9 +239,6 @@ defmodule Arca.StandaloneWriteLockTest do
   alias Arca.Schemas.CellLease
   alias Ecto.Adapters.SQL.Sandbox
   alias Exqlite.Sqlite3
-
-  # SQLite's one write lock; PostgreSQL locks rows.
-  @moduletag :sqlite
 
   # A lock-wait deadline short enough to run out inside a case.
   @short_ms 300

@@ -940,15 +940,13 @@ defmodule Sanctum.IssuanceRaceTest do
   nothing is minted. Two real connections, outside the sandbox: the
   issuance is held, by a handler on the repo's own statement events, at
   the last moment another writer can still commit before it reaches the
-  client (on PostgreSQL once the person and the athanor are
-  locked; on SQLite once its transaction has begun, before the one write
-  lock), and the revocation commits there.
+  client (once its transaction has begun, before SQLite's one write lock),
+  and the revocation commits there.
   """
 
   use ExUnit.Case, async: false
 
   import Ecto.Query, only: [from: 2, where: 2]
-  import Arca.Test.Adapter, only: [postgres?: 0]
 
   alias Arca.Schemas.{
     ApiKey,
@@ -1128,10 +1126,7 @@ defmodule Sanctum.IssuanceRaceTest do
 
   # Inside the issuance's transaction, the last moment another writer can
   # still commit before the issuance reaches the client.
-  defp before_the_client(%{source: "athanors", query: query}),
-    do: postgres?() and query =~ "FOR UPDATE"
-
-  defp before_the_client(%{query: "begin"}), do: not postgres?()
+  defp before_the_client(%{query: "begin"}), do: true
   defp before_the_client(_metadata), do: false
 
   test "a revocation committing inside the issuance, before it reaches the client, refuses it", %{

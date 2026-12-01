@@ -119,7 +119,6 @@ SCRIPT="$(realpath "$2")"
 IMAGE="$3"
 CLIENT_IMAGE="$4"
 NAME="$(basename "$(dirname "$SCRIPT")")"
-ADAPTER=sqlite
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/${PROOF_RUN_PREFIX:-}cyfr-desktop-proof-XXXXXX")"
 # shellcheck source=../release-boot/release.sh
 source "$HERE/../release-boot/release.sh"

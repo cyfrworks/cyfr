@@ -217,10 +217,10 @@ defmodule Arca.ProfileStorage do
   def revoke_for_source(%Prima.Actor{}, _source_ref), do: {:error, :no_athanor}
 
   # A revocation's writes, stamped with the time they write: taken inside
-  # their own locking transaction, once it holds its connection and, on
-  # SQLite, the one write lock (`Arca.Repo.locking_transaction/2`), never
-  # before, so the stamps of grants ended one after another follow the
-  # order of their writes, as `Arca.ConsentStorage.absence_cause/2` reads
+  # their own locking transaction, once it holds its connection and the
+  # one write lock (`Arca.Repo.locking_transaction/2`), never before, so
+  # the stamps of grants ended one after another follow the order of
+  # their writes, as `Arca.ConsentStorage.absence_cause/2` reads
   # them.
   defp stamped(write) do
     case Arca.Repo.locking_transaction(fn -> write.(DateTime.utc_now()) end) do

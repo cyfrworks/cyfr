@@ -12,9 +12,9 @@ defmodule Arca.Schemas.Thread do
 
   `active_turn_id` is the thread's claim: which turn holds it, or nil.
   It is taken in one statement that also names the `turn_seq` the claimant
-  read, so of two members reading the same thread at the same moment only
-  one claim lands. The claim is the authority; a runner process on some
-  node is a lookup, never evidence of ownership.
+  read, so of two claimants reading the same thread at the same moment
+  only one claim lands. The claim is the authority; a runner process is a
+  lookup, never evidence of ownership.
 
   `kind` is `"daily"`, `"workspace"` or `"crew"`. A daily thread is the
   person's thread of one `day`, the date in their own time zone, one per
@@ -167,8 +167,7 @@ defmodule Arca.Schemas.Thread do
     |> validate_inclusion(:workspace_outcome, @workspace_outcomes)
     |> validate_length(:title, max: 200)
     |> validate_kind_fields()
-    # One daily thread per date of an athanor, under the name each adapter
-    # reports the partial index by.
+    # One daily thread per date of an athanor, by its partial unique index.
     |> unique_constraint([:athanor_id, :day])
   end
 

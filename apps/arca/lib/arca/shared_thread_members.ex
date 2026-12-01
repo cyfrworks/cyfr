@@ -8,7 +8,7 @@ defmodule Arca.SharedThreadMembers do
   person identifier (`invited`, naming `person_identifier`) until that
   person signs in here and `activate/3` turns it into their seat. A thread
   holds one seat per person and one invitation per identifier, which the
-  baseline's partial unique indexes keep on both adapters. Who may seat,
+  baseline's partial unique indexes keep. Who may seat,
   invite, withdraw or remove someone is `Sanctum.SharedThreads`'.
 
   ## The first argument
@@ -19,8 +19,8 @@ defmodule Arca.SharedThreadMembers do
   ## Writes
 
   A seat or an invitation widens who reads a thread, so every write runs
-  under this member's slot (`Arca.Repo.owned/2`; `:not_owner` once another
-  member holds it). A write that seats a person locks that person's row
+  under this server's slot (`Arca.Repo.owned/2`; `:not_owner` once a
+  successor holds it). A write that seats a person locks that person's row
   first and the thread after it, the order a person's standing
   transitions take (`Arca.SecurityTransitions`), so a seat never lands
   beside a transition holding the person. A seat or an invitation is
@@ -28,7 +28,7 @@ defmodule Arca.SharedThreadMembers do
   the thread's people, its invitations included, stay under
   `max_people_per_thread` (`Prima.Caps.check_counted/3`), each read under
   the thread's lock. Every write to a thread's people takes the
-  thread's row lock before anything else of the thread is read, so a
+  thread's lock before anything else of the thread is read, so a
   removal that commits first is read by the seat, the invitation or the
   message waiting on it. Withdrawing and removing are a person's act:
   they take the one acting and read their seat under the lock, and are
@@ -56,7 +56,6 @@ defmodule Arca.SharedThreadMembers do
 
   import Ecto.Query
 
-  alias Arca.QueryHelpers
   alias Arca.Schemas.{SharedMessage, SharedThread, SharedThreadMember, User}
   alias Arca.SharedThreads
 
@@ -266,7 +265,6 @@ defmodule Arca.SharedThreadMembers do
       order_by: [asc: t.id],
       select: t.id
     )
-    |> QueryHelpers.for_update()
     |> Arca.Repo.all()
   end
 
@@ -317,7 +315,6 @@ defmodule Arca.SharedThreadMembers do
           order_by: [asc: t.id],
           select: t.id
         )
-        |> QueryHelpers.for_update()
         |> Arca.Repo.all()
 
         {_count, ids} = Arca.Repo.delete_all(select(invited, [m], m.thread_id))
@@ -517,7 +514,6 @@ defmodule Arca.SharedThreadMembers do
       order_by: [asc: t.id],
       select: t.id
     )
-    |> QueryHelpers.for_update()
     |> Arca.Repo.all()
   end
 
@@ -648,7 +644,6 @@ defmodule Arca.SharedThreadMembers do
   # arca:db-raise-ok a step inside the caller's transaction.
   def hold_people!(user_ids) when is_list(user_ids) do
     from(u in User, where: u.id in ^user_ids, order_by: [asc: u.id], select: u.id)
-    |> QueryHelpers.for_update()
     |> Arca.Repo.all()
 
     :ok

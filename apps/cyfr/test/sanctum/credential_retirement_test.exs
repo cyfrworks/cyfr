@@ -331,38 +331,15 @@ defmodule Sanctum.CredentialRetirementTest do
   end
 
   defp fail_session_delete! do
-    case Arca.Repo.adapter() do
-      Ecto.Adapters.SQLite3 ->
-        Arca.Repo.query!(
-          "CREATE TRIGGER retire_fail BEFORE DELETE ON sessions " <>
-            "BEGIN SELECT RAISE(ABORT, 'injected'); END"
-        )
-
-      _postgres ->
-        Arca.Repo.query!(
-          "CREATE FUNCTION retire_fail() RETURNS trigger LANGUAGE plpgsql AS " <>
-            "$$ BEGIN RAISE EXCEPTION 'injected'; END $$"
-        )
-
-        Arca.Repo.query!(
-          "CREATE TRIGGER retire_fail BEFORE DELETE ON sessions " <>
-            "FOR EACH ROW EXECUTE FUNCTION retire_fail()"
-        )
-    end
+    Arca.Repo.query!(
+      "CREATE TRIGGER retire_fail BEFORE DELETE ON sessions " <>
+        "BEGIN SELECT RAISE(ABORT, 'injected'); END"
+    )
 
     :retire_fail
   end
 
-  defp clear!(:retire_fail) do
-    case Arca.Repo.adapter() do
-      Ecto.Adapters.SQLite3 ->
-        Arca.Repo.query!("DROP TRIGGER retire_fail")
-
-      _postgres ->
-        Arca.Repo.query!("DROP TRIGGER retire_fail ON sessions")
-        Arca.Repo.query!("DROP FUNCTION retire_fail()")
-    end
-  end
+  defp clear!(:retire_fail), do: Arca.Repo.query!("DROP TRIGGER retire_fail")
 
   # A key issued, or rotated, as a person issues one: under the
   # confirmation they proved (`Sanctum.TestContext.confirmed_change/4`),

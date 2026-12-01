@@ -69,7 +69,7 @@ chmod +x "$repo/scripts/heavy-check.sh" "$repo/scripts/test-partitioned.sh" "$re
 export STUB_CALLS="$S/calls" RUNNER_CALLS="$S/runner-calls"
 for f in apps/arca/lib/arca/x.ex apps/arca/test/arca/x_test.exs apps/cyfr/lib/cyfr/a.ex apps/cyfr/test/cyfr/a_test.exs \
   apps/cyfr/lib/cyfr/no_mirror.ex apps/cyfr/lib/cyfr/gone.ex apps/cyfr/test/cyfr/gone_test.exs apps/cyfr/test/cyfr/old_test.exs \
-  apps/cyfr/lib/cluster/k.ex apps/cyfr/test/cluster/k_test.exs apps/cyfr/test/cluster/c_test.exs notes/today.md README.md; do
+  notes/today.md README.md; do
   put "$repo/$f" "$f"
 done
 toy_rows=(
@@ -128,8 +128,6 @@ printf '# edit\n' >>"$repo/apps/cyfr/test/cyfr/a_test.exs"
 printf '# edit\n' >>"$repo/apps/cyfr/lib/cyfr/a.ex"
 printf '# edit\n' >>"$repo/apps/cyfr/lib/cyfr/no_mirror.ex"
 rm "$repo/apps/cyfr/lib/cyfr/gone.ex" "$repo/apps/cyfr/test/cyfr/old_test.exs"
-printf '# edit\n' >>"$repo/apps/cyfr/test/cluster/c_test.exs"
-printf '# edit\n' >>"$repo/apps/cyfr/lib/cluster/k.ex"
 printf '# edit\n' >>"$repo/apps/arca/lib/arca/x.ex"
 stage planted -l "$S/logs-planted" handoff
 [ "$rc" = 0 ] || fail "exited $rc"
@@ -234,25 +232,25 @@ reset_tree
 begin 'a named row runs only when --reproduce names it, whatever its own or the changed set, and a named test row with no touched test is still skipped; the receipt names the run and the checks'
 reset_tree
 printf '# edit\n' >>"$repo/apps/cyfr/lib/cyfr/a.ex"
-table 'handoff|format|1|60|-|always|echo format' 'handoff|pg|1|60|-|named|echo pg' \
-  'handoff|pgtests|1|60|-|named|scripts/test-partitioned.sh -n 1 -a postgres -- $STAGE_TESTS' 'handoff|notes|1|60|-|notes/**|echo notes'
+table 'handoff|format|1|60|-|always|echo format' 'handoff|nm|1|60|-|named|echo nm' \
+  'handoff|ntests|1|60|-|named|scripts/test-partitioned.sh -n 1 -- $STAGE_TESTS' 'handoff|notes|1|60|-|notes/**|echo notes'
 stage plain -l "$S/logs-plain" handoff
 [ "$rc" = 0 ] || fail "exited $rc: $(cat "$S/plain.err")"
-[ "$(sed -n '2,$p' "$S/plain.out" | sed '$d' | sed -E 's/ [0-9]+s$//' | tr '\n' ';')" = 'format: ok;pg: skipped (named: run with --reproduce);pgtests: skipped (named: run with --reproduce);notes: skipped (no changed path matches notes/**);' ] ||
+[ "$(sed -n '2,$p' "$S/plain.out" | sed '$d' | sed -E 's/ [0-9]+s$//' | tr '\n' ';')" = 'format: ok;nm: skipped (named: run with --reproduce);ntests: skipped (named: run with --reproduce);notes: skipped (no changed path matches notes/**);' ] ||
   fail "without --reproduce the rows said: $(cat "$S/plain.out")"
 ! grep -q '^reproduce ' "$S/logs-plain/receipt" || fail 'a receipt without --reproduce names a run'
-stage asked -l "$S/logs-asked" handoff --reproduce 44812345678 pg,pgtests,notes
+stage asked -l "$S/logs-asked" handoff --reproduce 44812345678 nm,ntests,notes
 [ "$rc" = 0 ] || fail "exited $rc: $(cat "$S/asked.err")"
-[ "$(sed -n '2,$p' "$S/asked.out" | sed '$d' | sed -E 's/ [0-9]+s$//' | tr '\n' ';')" = 'format: ok;pg: ok;pgtests: ok;notes: ok;' ] ||
+[ "$(sed -n '2,$p' "$S/asked.out" | sed '$d' | sed -E 's/ [0-9]+s$//' | tr '\n' ';')" = 'format: ok;nm: ok;ntests: ok;notes: ok;' ] ||
   fail "with --reproduce the rows said: $(cat "$S/asked.out")"
-grep -qx 'reproduce 44812345678 pg,pgtests,notes' "$S/logs-asked/receipt" || fail "the receipt: $(cat "$S/logs-asked/receipt")"
-grep -qx 'selected pgtests postgres apps/cyfr/test/cyfr/a_test.exs' "$S/logs-asked/receipt" || fail "the receipt's selection: $(cat "$S/logs-asked/receipt")"
-stage asked-none -l "$S/logs-asked-none" handoff --reproduce 7 pgtests --
-[ "$rc" = 0 ] && grep -qx 'pgtests: skipped (no touched test) [0-9]*s' "$S/asked-none.out" || fail "a named test row with no touched test: $rc, $(cat "$S/asked-none.out")"
-for bad in 'save|--reproduce 7 format|only handoff takes --reproduce' 'handoff|--reproduce 07 pg|--reproduce takes the pull request'"'"'s run id' \
-  'handoff|--reproduce run pg|--reproduce takes the pull request'"'"'s run id' 'handoff|--reproduce 7 pg,,notes|--reproduce takes comma-separated checks' \
+grep -qx 'reproduce 44812345678 nm,ntests,notes' "$S/logs-asked/receipt" || fail "the receipt: $(cat "$S/logs-asked/receipt")"
+grep -qx 'selected ntests apps/cyfr/test/cyfr/a_test.exs' "$S/logs-asked/receipt" || fail "the receipt's selection: $(cat "$S/logs-asked/receipt")"
+stage asked-none -l "$S/logs-asked-none" handoff --reproduce 7 ntests --
+[ "$rc" = 0 ] && grep -qx 'ntests: skipped (no touched test) [0-9]*s' "$S/asked-none.out" || fail "a named test row with no touched test: $rc, $(cat "$S/asked-none.out")"
+for bad in 'save|--reproduce 7 format|only handoff takes --reproduce' 'handoff|--reproduce 07 nm|--reproduce takes the pull request'"'"'s run id' \
+  'handoff|--reproduce run nm|--reproduce takes the pull request'"'"'s run id' 'handoff|--reproduce 7 nm,,notes|--reproduce takes comma-separated checks' \
   'handoff|--reproduce 7 deploy|--reproduce names deploy, which is no check of handoff' 'handoff|--reproduce 7|usage:' \
-  'handoff|--reproduce 7 pg --reproduce 8 notes|--reproduce is given once' 'handoff|--reproduce 7 deploy --reproduce 8 pg|--reproduce is given once'; do
+  'handoff|--reproduce 7 nm --reproduce 8 notes|--reproduce is given once' 'handoff|--reproduce 7 deploy --reproduce 8 nm|--reproduce is given once'; do
   IFS='|' read -r which args why <<<"$bad"
   read -r -a words <<<"$args"
   stage refused-asked -l "$S/logs-refused-asked" "$which" "${words[@]}"
@@ -261,7 +259,7 @@ for bad in 'save|--reproduce 7 format|only handoff takes --reproduce' 'handoff|-
   framed refused-asked 64
 done
 # Empty values are refused as any other wrong one is.
-for args in "'' ''" "'' pg" "7 ''"; do
+for args in "'' ''" "'' nm" "7 ''"; do
   eval "stage refused-empty -l \"\$S/logs-refused-empty\" handoff --reproduce $args"
   [ "$rc" = 64 ] && [ ! -s "$STUB_CALLS" ] || fail "--reproduce $args gave $rc and ran: $(cat "$STUB_CALLS")"
   framed refused-empty 64
@@ -298,8 +296,8 @@ refused 9 "the hold '-' is not seconds" 'handoff|x|1|-|-|always|echo x'
 refused 9 "the check 'Compile' is not [a-z0-9-]+" 'handoff|Compile|1|60|-|always|echo x'
 refused 9 'a row has seven fields separated by single tabs' 'handoff|x|1|60|-|echo x'
 refused 9 'a field is empty' 'handoff||1|60|-|always|echo x'
-refused 9 "the folder 'prod' is not dev, dev_pg, test, test_pg or -" 'handoff|x|1|60|prod|always|echo x'
-refused 9 "the folder '_build/test' is not dev, dev_pg, test, test_pg or -" 'handoff|x|1|60|_build/test|always|echo x'
+refused 9 "the folder 'prod' is not dev, test or -" 'handoff|x|1|60|prod|always|echo x'
+refused 9 "the folder '_build/test' is not dev, test or -" 'handoff|x|1|60|_build/test|always|echo x'
 refused 9 'no check is called deps' 'handoff|deps|1|60|-|always|echo x'
 refused 9 'a row of no quarter names no build folder' 'handoff|x|-|60|dev|always|echo x'
 refused 9 "a row takes 1 or - quarters, not '4'" 'nightly|x|4|60|-|always|echo x'
@@ -372,7 +370,7 @@ table "${toy_rows[@]}"
 mkdir -p "$S/fake-mix"
 cat >"$S/fake-mix/mix" <<'EOF'
 #!/usr/bin/env bash
-printf '%s|%s|%s|%s\n' "${MIX_BUILD_PATH-default}" "${CYFR_DATABASE-}" "${MIX_ENV-}" "$*" >>"$FAKE_MIX_CALLS"
+printf '%s|%s|%s\n' "${MIX_BUILD_PATH-default}" "${MIX_ENV-}" "$*" >>"$FAKE_MIX_CALLS"
 printf '%s %s\n' "${MIX_BUILD_PATH:-_build/${MIX_ENV:-dev}}" "$*" >>"$FAKE_MIX_USES"
 if [ "$1" = deps.get ]; then
   echo "fetch $([ -e "$FAKE_MIX_RELEASED" ] && echo after || echo before)" >>"$EVENTS"
@@ -423,7 +421,7 @@ lanes lanes -l "$S/logs-lanes" handoff
 framed lanes 1
 printf '%s\n' 'deps: ok' 'first: ok' 'second: failed 3' 'third: ok' 'beside: ok' 'loose: ok' 'quick: ok' >"$S/want"
 diff "$S/want" "$S/lanes.rows" >/dev/null || fail "the rows said: $(tr '\n' ';' <"$S/lanes.rows")"
-printf '%s\n' 'default|||deps.get' 'default|sqlite|dev|deps.loadpaths' '_build/test|sqlite|test|deps.loadpaths' >"$S/want"
+printf '%s\n' 'default||deps.get' 'default|dev|deps.loadpaths' '_build/test|test|deps.loadpaths' >"$S/want"
 diff "$S/want" "$FAKE_MIX_CALLS" >/dev/null || fail "the dependencies were fetched and compiled as: $(tr '\n' ';' <"$FAKE_MIX_CALLS")"
 [ "$(head -n 4 "$EVENTS" | tr '\n' ';')" = 'fetch before;prebuilt;deps default;deps _build/test;' ] || fail "a folder's row started before the dependencies were fetched and compiled: $(tr '\n' ';' <"$EVENTS")"
 grep -qx '==> test' "$S/logs-lanes/deps.log" || fail "deps.log holds: $(cat "$S/logs-lanes/deps.log")"
@@ -457,19 +455,19 @@ table 'handoff|solo|1|60|dev|always|echo solo' 'handoff|free|1|60|-|always|echo 
 lanes one-folder -l "$S/logs-one-folder" handoff
 [ "$rc" = 0 ] || fail "exited $rc: $(cat "$S/one-folder.err")"
 [ "$(tr '\n' ';' <"$S/one-folder.rows")" = 'deps: ok;solo: ok;free: ok;' ] || fail "the rows said: $(tr '\n' ';' <"$S/one-folder.rows")"
-[ "$(tr '\n' ';' <"$FAKE_MIX_CALLS")" = 'default|||deps.get;' ] && ! grep -q stage-deps "$STUB_CALLS" || fail "one folder compiled the dependencies first: $(tr '\n' ';' <"$FAKE_MIX_CALLS")"
-table 'handoff|a|1|60|dev|always|echo a' 'handoff|b|1|60|test_pg|always|echo b' 'handoff|c|1|60|-|always|echo c'
+[ "$(tr '\n' ';' <"$FAKE_MIX_CALLS")" = 'default||deps.get;' ] && ! grep -q stage-deps "$STUB_CALLS" || fail "one folder compiled the dependencies first: $(tr '\n' ';' <"$FAKE_MIX_CALLS")"
+table 'handoff|a|1|60|dev|always|echo a' 'handoff|b|1|60|test|always|echo b' 'handoff|c|1|60|-|always|echo c'
 FAKE_MIX_FAIL=deps.loadpaths lanes deps-failed -l "$S/logs-deps-failed" handoff
 [ "$rc" = 1 ] || fail "exited $rc, not 1"
 [ "$(tr '\n' ';' <"$S/deps-failed.rows")" = 'deps: failed 1;a: not run 69;b: not run 69;c: ok;' ] || fail "the rows said: $(tr '\n' ';' <"$S/deps-failed.rows")"
 [ ! -e "$S/logs-deps-failed/a.log" ] && [ ! -e "$S/logs-deps-failed/b.log" ] && ! grep -q 'echo [ab]$' "$STUB_CALLS" ||
   fail "a row of a folder started after the failed compile: $(cat "$STUB_CALLS")"
-[ "$(cut -d'|' -f1-3 "$FAKE_MIX_CALLS" | tr '\n' ';')" = 'default||;default|sqlite|dev;_build/test_pg|postgres|test;' ] ||
+[ "$(cut -d'|' -f1-2 "$FAKE_MIX_CALLS" | tr '\n' ';')" = 'default|;default|dev;_build/test|test;' ] ||
   fail "a failed compile stopped the next folder's: $(tr '\n' ';' <"$FAKE_MIX_CALLS")"
-[ ! -e "$repo/_build/dev/.cyfr-deps" ] && [ ! -e "$repo/_build/test_pg/.cyfr-deps" ] || fail 'a failed compile stamped its folder'
+[ ! -e "$repo/_build/dev/.cyfr-deps" ] && [ ! -e "$repo/_build/test/.cyfr-deps" ] || fail 'a failed compile stamped its folder'
 FAKE_MIX_FAIL=deps.get lanes fetch-failed -l "$S/logs-fetch-failed" handoff
 [ "$(tr '\n' ';' <"$S/fetch-failed.rows")" = 'deps: failed 1;a: not run 69;b: not run 69;c: ok;' ] || fail "after a failed fetch the rows said: $(tr '\n' ';' <"$S/fetch-failed.rows")"
-[ "$(tr '\n' ';' <"$FAKE_MIX_CALLS")" = 'default|||deps.get;' ] && [ ! -e "$repo/deps/.cyfr-fetched" ] || fail "a failed fetch compiled or was stamped: $(tr '\n' ';' <"$FAKE_MIX_CALLS")"
+[ "$(tr '\n' ';' <"$FAKE_MIX_CALLS")" = 'default||deps.get;' ] && [ ! -e "$repo/deps/.cyfr-fetched" ] || fail "a failed fetch compiled or was stamped: $(tr '\n' ';' <"$FAKE_MIX_CALLS")"
 
 begin "a warm stage fetches nothing, compiles nothing and takes no quarter for its dependencies; a changed lock fetches again, and a fetch by hand compiles each folder again"
 table 'handoff|a|1|60|dev|always|echo a' 'handoff|b|1|60|test|always|echo b'
@@ -483,12 +481,12 @@ WARM=1 lanes warm -l "$S/logs-warm" handoff
 grep -qx '==> dev: warm' "$S/logs-warm/deps.log" || fail "deps.log of the warm stage: $(cat "$S/logs-warm/deps.log")"
 printf '%s\n' '%{"a" => 1}' >"$repo/mix.lock"
 WARM=1 lanes relocked -l "$S/logs-relocked" handoff
-[ "$(cut -d'|' -f4 "$FAKE_MIX_CALLS" | tr '\n' ';')" = 'deps.get;deps.loadpaths;deps.loadpaths;' ] || fail "a changed lock: $(tr '\n' ';' <"$FAKE_MIX_CALLS")"
+[ "$(cut -d'|' -f3 "$FAKE_MIX_CALLS" | tr '\n' ';')" = 'deps.get;deps.loadpaths;deps.loadpaths;' ] || fail "a changed lock: $(tr '\n' ';' <"$FAKE_MIX_CALLS")"
 git -C "$repo" checkout -q -- mix.lock
 WARM=1 lanes refetched -l "$S/logs-refetched" handoff
 touch "$repo/deps/by-hand"
 WARM=1 lanes by-hand -l "$S/logs-by-hand" handoff
-[ "$(cut -d'|' -f4 "$FAKE_MIX_CALLS" | tr '\n' ';')" = 'deps.loadpaths;deps.loadpaths;' ] || fail "a fetch by hand: $(tr '\n' ';' <"$FAKE_MIX_CALLS")"
+[ "$(cut -d'|' -f3 "$FAKE_MIX_CALLS" | tr '\n' ';')" = 'deps.loadpaths;deps.loadpaths;' ] || fail "a fetch by hand: $(tr '\n' ';' <"$FAKE_MIX_CALLS")"
 
 begin "a fetch that fails part way leaves no stamp: the next stage fetches again, even for the lock the stamp held before"
 table 'handoff|a|1|60|dev|always|echo a' 'handoff|b|1|60|test|always|echo b'
@@ -499,7 +497,7 @@ FAKE_MIX_FAIL=deps.get WARM=1 lanes half-fetched -l "$S/logs-half-fetched" hando
 [ "$rc" = 1 ] && [ ! -e "$repo/deps/.cyfr-fetched" ] || fail "a failed fetch: $rc, the stamp $(cat "$repo/deps/.cyfr-fetched" 2>/dev/null)"
 git -C "$repo" checkout -q -- mix.lock
 WARM=1 lanes refetch -l "$S/logs-refetch" handoff
-[ "$(head -n 1 "$FAKE_MIX_CALLS" | cut -d'|' -f4)" = deps.get ] || fail "the lock of the old stamp was taken as fetched: $(tr '\n' ';' <"$FAKE_MIX_CALLS")"
+[ "$(head -n 1 "$FAKE_MIX_CALLS" | cut -d'|' -f3)" = deps.get ] || fail "the lock of the old stamp was taken as fetched: $(tr '\n' ';' <"$FAKE_MIX_CALLS")"
 
 begin "two stages of one worktree take turns at the dependencies: a stage waits for the worktree's lock before it fetches"
 table 'handoff|a|1|60|dev|always|echo a' 'handoff|b|1|60|test|always|echo b'
@@ -526,12 +524,12 @@ wait "$staged"
 
 begin 'a touched test that two test rows of one folder name runs once, in the row that names it, which the other says; another folder, other options and a row of no test keep it'
 tests_rows=(
-  'handoff|tests|1|60|test|tests|scripts/test-partitioned.sh -n 1 -a sqlite -- --warnings-as-errors $STAGE_TESTS'
-  'handoff|rosters|1|60|test|always|scripts/test-partitioned.sh -n 1 -a sqlite -- --warnings-as-errors apps/cyfr/test/cyfr/a_test.exs'
-  'handoff|arca|1|60|test|apps/arca/**|scripts/test-partitioned.sh -n 1 -a sqlite -- --warnings-as-errors apps/arca/test/'
-  'handoff|traced|1|60|test|always|scripts/test-partitioned.sh -n 1 -a sqlite -- --trace apps/cyfr/test/cyfr/gone_test.exs'
-  'handoff|tests-pg|1|60|test_pg|tests|scripts/test-partitioned.sh -n 1 -a postgres -- --warnings-as-errors $STAGE_TESTS'
-  'handoff|arca-pg|1|60|test_pg|apps/arca/**|scripts/test-partitioned.sh -n 1 -a postgres -- --warnings-as-errors apps/arca/test'
+  'handoff|tests|1|60|test|tests|scripts/test-partitioned.sh -n 1 -- --warnings-as-errors $STAGE_TESTS'
+  'handoff|rosters|1|60|test|always|scripts/test-partitioned.sh -n 1 -- --warnings-as-errors apps/cyfr/test/cyfr/a_test.exs'
+  'handoff|arca|1|60|test|apps/arca/**|scripts/test-partitioned.sh -n 1 -- --warnings-as-errors apps/arca/test/'
+  'handoff|traced|1|60|test|always|scripts/test-partitioned.sh -n 1 -- --trace apps/cyfr/test/cyfr/gone_test.exs'
+  'handoff|tests-dev|1|60|dev|tests|scripts/test-partitioned.sh -n 1 -- --warnings-as-errors $STAGE_TESTS'
+  'handoff|arca-dev|1|60|dev|apps/arca/**|scripts/test-partitioned.sh -n 1 -- --warnings-as-errors apps/arca/test'
   'handoff|listed|1|60|-|tests|printf "%s\n" $STAGE_TESTS >"$STAGE_LOGDIR/listed.txt"'
 )
 reset_tree
@@ -542,19 +540,19 @@ printf '# edit\n' >>"$repo/apps/cyfr/lib/cyfr/gone.ex"
 : >"$RUNNER_CALLS"
 lanes once -l "$S/logs-once" handoff
 [ "$rc" = 0 ] || fail "exited $rc: $(cat "$S/once.err")"
-printf '%s\n' 'deps: ok' 'tests: ok' 'rosters: ok' 'arca: ok' 'traced: ok' 'tests-pg: ok' 'arca-pg: ok' 'listed: ok' >"$S/want"
+printf '%s\n' 'deps: ok' 'tests: ok' 'rosters: ok' 'arca: ok' 'traced: ok' 'tests-dev: ok' 'arca-dev: ok' 'listed: ok' >"$S/want"
 diff "$S/want" "$S/once.rows" >/dev/null || fail "the rows said: $(tr '\n' ';' <"$S/once.rows")"
-printf '%s\n' '-n 1 -a sqlite -- --warnings-as-errors apps/cyfr/test/cyfr/gone_test.exs' \
-  '-n 1 -a sqlite -- --warnings-as-errors apps/cyfr/test/cyfr/a_test.exs' \
-  '-n 1 -a sqlite -- --warnings-as-errors apps/arca/test/' \
-  '-n 1 -a sqlite -- --trace apps/cyfr/test/cyfr/gone_test.exs' \
-  '-n 1 -a postgres -- --warnings-as-errors apps/cyfr/test/cyfr/a_test.exs apps/cyfr/test/cyfr/gone_test.exs' \
-  '-n 1 -a postgres -- --warnings-as-errors apps/arca/test' | LC_ALL=C sort >"$S/want"
+printf '%s\n' '-n 1 -- --warnings-as-errors apps/cyfr/test/cyfr/gone_test.exs' \
+  '-n 1 -- --warnings-as-errors apps/cyfr/test/cyfr/a_test.exs' \
+  '-n 1 -- --warnings-as-errors apps/arca/test/' \
+  '-n 1 -- --trace apps/cyfr/test/cyfr/gone_test.exs' \
+  '-n 1 -- --warnings-as-errors apps/cyfr/test/cyfr/a_test.exs apps/cyfr/test/cyfr/gone_test.exs' \
+  '-n 1 -- --warnings-as-errors apps/arca/test' | LC_ALL=C sort >"$S/want"
 diff "$S/want" <(LC_ALL=C sort "$RUNNER_CALLS") >/dev/null || fail "the runner ran: $(tr '\n' ';' <"$RUNNER_CALLS")"
 printf '%s\n' '==> stage: apps/arca/test/arca/x_test.exs runs in arca' '==> stage: apps/cyfr/test/cyfr/a_test.exs runs in rosters' >"$S/want"
 diff "$S/want" "$S/logs-once/tests.log" >/dev/null || fail "the tests row's log says: $(cat "$S/logs-once/tests.log")"
-printf '%s\n' '==> stage: apps/arca/test/arca/x_test.exs runs in arca-pg' >"$S/want"
-diff "$S/want" "$S/logs-once/tests-pg.log" >/dev/null || fail "the postgres tests row's log says: $(cat "$S/logs-once/tests-pg.log")"
+printf '%s\n' '==> stage: apps/arca/test/arca/x_test.exs runs in arca-dev' >"$S/want"
+diff "$S/want" "$S/logs-once/tests-dev.log" >/dev/null || fail "the dev folder's tests row's log says: $(cat "$S/logs-once/tests-dev.log")"
 [ "$(tr '\n' ' ' <"$S/logs-once/listed.txt")" = 'apps/arca/test/arca/x_test.exs apps/cyfr/test/cyfr/a_test.exs apps/cyfr/test/cyfr/gone_test.exs ' ] ||
   fail "a row of no folder lost touched tests: $(cat "$S/logs-once/listed.txt")"
 # With every touched test run elsewhere, the row is skipped and says where.
@@ -565,8 +563,7 @@ printf '# edit\n' >>"$repo/apps/cyfr/lib/cyfr/a.ex"
 lanes once-all -l "$S/logs-once-all" handoff
 [ "$rc" = 0 ] || fail "exited $rc: $(cat "$S/once-all.err")"
 grep -qx 'tests: skipped (every touched test runs in rosters)' "$S/once-all.rows" || fail "the rows said: $(tr '\n' ';' <"$S/once-all.rows")"
-[ "$(grep -c -- '-a sqlite -- --warnings-as-errors apps/cyfr/test/cyfr/a_test.exs$' "$RUNNER_CALLS")" = 1 ] &&
-  grep -qx -- '-n 1 -a postgres -- --warnings-as-errors apps/cyfr/test/cyfr/a_test.exs' "$RUNNER_CALLS" ||
+[ "$(grep -cx -- '-n 1 -- --warnings-as-errors apps/cyfr/test/cyfr/a_test.exs' "$RUNNER_CALLS")" = 2 ] ||
   fail "the runner ran: $(tr '\n' ';' <"$RUNNER_CALLS")"
 lanes once-dry -n handoff
 grep -qxF 'would skip tests: every touched test runs in rosters' "$S/once-dry.out" || fail "the dry run said: $(cat "$S/once-dry.out")"
@@ -615,7 +612,7 @@ done
 git -C "$repo" add -A
 git -C "$repo" -c user.name=test -c user.email=test@invalid commit -q -m consumers
 select_rows=(
-  'handoff|unit|1|60|-|tests|scripts/test-partitioned.sh -n 1 -a sqlite -- $STAGE_TESTS'
+  'handoff|unit|1|60|-|tests|scripts/test-partitioned.sh -n 1 -- $STAGE_TESTS'
   'handoff|listed|1|60|-|tests|printf "%s\n" $STAGE_TESTS >"$STAGE_LOGDIR/listed.txt"'
   'save|listed|1|60|-|tests|printf "%s\n" $STAGE_TESTS >"$STAGE_LOGDIR/listed.txt"'
 )
@@ -671,7 +668,7 @@ printf '# edit\n' >>"$repo/apps/cyfr/test/test_helper.exs"
 stage helper -l "$S/logs-helper" handoff
 [ "$rc" = 0 ] || fail "exited $rc: $(cat "$S/helper.err")"
 grep -qx 'unit: skipped (no touched test) [0-9]*s' "$S/helper.out" || fail "a changed test_helper.exs selected tests: $(cat "$S/helper.out")"
-suite=$(git -C "$repo" ls-files 'apps/cyfr/test/*_test.exs' | grep -vc '^apps/cyfr/test/cluster/')
+suite=$(git -C "$repo" ls-files 'apps/cyfr/test/*_test.exs' | grep -c .)
 grep -qF "apps/cyfr/test/test_helper.exs ($suite " "$S/helper.err" ||
   fail "the stage did not name the suite it left out: $(cat "$S/helper.err")"
 reset_tree
@@ -1027,12 +1024,12 @@ plant() {
 # umbrella's root (Mix's test_location_relative_path), as the real runner's
 # partition logs show it.
 failure() { printf '  %s) test %s (%s)\n     %s:7\n' "$1" "$2" "$3" "$4"; }
-# sqlite-1's d test fails as sqlite-2's does, but sqlite-2's Sanctum part
-# excluded a test where sqlite-1's excluded none; its e test fails in a
-# partition that exited 3 (failures and warnings) and passes in sqlite-2's
-# complete one. Neither run vouches for the other there.
-plant sqlite-1 "$S/run-s1" 0 2 2 2 3
-plant sqlite-2 "$S/run-s2" 0 2 0 2 0
+# run-1's d test fails as run-2's does, but run-2's Sanctum part excluded
+# a test where run-1's excluded none; its e test fails in a partition that
+# exited 3 (failures and warnings) and passes in run-2's complete one.
+# Neither run vouches for the other there.
+plant run-1 "$S/run-s1" 0 2 2 2 3
+plant run-2 "$S/run-s2" 0 2 0 2 0
 { echo '==> sanctum'; failure 1 'fails in both' Sanctum.DTest apps/sanctum/test/d_test.exs; echo 'Result: 2/3 passed'; } >"$S/run-s1/p4.log"
 { echo '==> sanctum'; failure 1 'fails in both' Sanctum.DTest apps/sanctum/test/d_test.exs; echo 'Result: 1/3 passed, 1 excluded'; } >"$S/run-s2/p4.log"
 { echo '==> locus'; failure 1 'warned once' Locus.ETest apps/locus/test/e_test.exs; echo 'Result: 1/2 passed'; } >"$S/run-s1/p5.log"
@@ -1043,15 +1040,24 @@ printf '==> arca\nResult: 3 passed\n' >"$S/run-s1/p1.log"
 printf '==> arca\nResult: 3 passed\n' >"$S/run-s2/p1.log"
 { echo '==> cyfr'; failure 1 'fails always' Cyfr.BTest apps/cyfr/test/b_test.exs; echo 'Result: 2/3 passed'; } >"$S/run-s2/p2.log"
 printf '==> cyfr\nResult: 2 passed\n' >"$S/run-s2/p3.log"
-# postgres-2 fails three tests; postgres-1 cannot vouch for any of them:
-# its Arca partition never wrote Arca's Result line, its b partition
+python3 -I "$ROOT/scripts/lib/nightly.py" flakes "$night" >"$S/flakes.txt"
+printf '%s\n' \
+  $'failing\tcyfr\tfails always (Cyfr.BTest)\tfailed in run-1 and run-2' \
+  $'flaky\tcyfr\tfails once (Cyfr.CTest)\tfailed in run-1' \
+  $'unknown\tsanctum\tfails in both (Sanctum.DTest)\tfailed in run-1 and run-2' \
+  $'unknown\tlocus\twarned once (Locus.ETest)\tfailed in run-1' | LC_ALL=C sort >"$S/want"
+LC_ALL=C sort "$S/flakes.txt" | diff "$S/want" - >/dev/null || fail "the verdicts: $(cat "$S/flakes.txt")"
+# A second night: run-2 fails three tests; run-1 cannot vouch for any of
+# them: its Arca partition never wrote Arca's Result line, its b partition
 # exited 3 (failures and warnings), and its c partition excluded none where
-# postgres-2's excluded one.
-plant postgres-2 "$S/run-p2" 2 2 2 0 0
+# run-2's excluded one.
+night="$S/night-2"
+mkdir -p "$night"
+plant run-2 "$S/run-p2" 2 2 2 0 0
 { echo '==> arca'; failure 1 'cut short' Arca.ATest apps/arca/test/a_test.exs; echo 'Result: 2/3 passed'; } >"$S/run-p2/p1.log"
 { echo '==> cyfr'; failure 1 'warned' Cyfr.BTest apps/cyfr/test/b_test.exs; echo 'Result: 2/3 passed'; } >"$S/run-p2/p2.log"
 { echo '==> cyfr'; failure 1 'excluded elsewhere' Cyfr.CTest apps/cyfr/test/c_test.exs; echo 'Result: 1/2 passed, 1 excluded'; } >"$S/run-p2/p3.log"
-plant postgres-1 "$S/run-p1" 0 3 0 0 0
+plant run-1 "$S/run-p1" 0 3 0 0 0
 printf '==> arca\n' >"$S/run-p1/p1.log"
 printf '==> cyfr\nResult: 3 passed\n' >"$S/run-p1/p2.log"
 printf '==> cyfr\nResult: 2 passed\n' >"$S/run-p1/p3.log"
@@ -1061,21 +1067,18 @@ for run in p1 p2; do
 done
 python3 -I "$ROOT/scripts/lib/nightly.py" flakes "$night" >"$S/flakes.txt"
 printf '%s\n' \
-  $'failing\tsqlite\tcyfr\tfails always (Cyfr.BTest)\tfailed in sqlite-1 and sqlite-2' \
-  $'flaky\tsqlite\tcyfr\tfails once (Cyfr.CTest)\tfailed in sqlite-1' \
-  $'unknown\tsqlite\tsanctum\tfails in both (Sanctum.DTest)\tfailed in sqlite-1 and sqlite-2' \
-  $'unknown\tsqlite\tlocus\twarned once (Locus.ETest)\tfailed in sqlite-1' \
-  $'unknown\tpostgres\tarca\tcut short (Arca.ATest)\tfailed in postgres-2' \
-  $'unknown\tpostgres\tcyfr\texcluded elsewhere (Cyfr.CTest)\tfailed in postgres-2' \
-  $'unknown\tpostgres\tcyfr\twarned (Cyfr.BTest)\tfailed in postgres-2' | LC_ALL=C sort >"$S/want"
-LC_ALL=C sort "$S/flakes.txt" | diff "$S/want" - >/dev/null || fail "the verdicts: $(cat "$S/flakes.txt")"
-# The positive control: postgres-1 whole, exiting 0, with the same
-# exclusions, makes all three flaky.
-plant postgres-1 "$S/run-p1" 0 0 0 0 0
+  $'unknown\tarca\tcut short (Arca.ATest)\tfailed in run-2' \
+  $'unknown\tcyfr\texcluded elsewhere (Cyfr.CTest)\tfailed in run-2' \
+  $'unknown\tcyfr\twarned (Cyfr.BTest)\tfailed in run-2' | LC_ALL=C sort >"$S/want"
+LC_ALL=C sort "$S/flakes.txt" | diff "$S/want" - >/dev/null || fail "the second night's verdicts: $(cat "$S/flakes.txt")"
+# The positive control: run-1 whole, exiting 0, with the same exclusions,
+# makes all three flaky.
+plant run-1 "$S/run-p1" 0 0 0 0 0
 printf '==> arca\nResult: 3 passed\n' >"$S/run-p1/p1.log"
 printf '==> cyfr\nResult: 2 passed, 1 excluded\n' >"$S/run-p1/p3.log"
 python3 -I "$ROOT/scripts/lib/nightly.py" flakes "$night" >"$S/flakes2.txt"
-[ "$(grep -c $'^flaky\tpostgres\t' "$S/flakes2.txt")" = 3 ] || fail "the control: $(cat "$S/flakes2.txt")"
+[ "$(grep -c $'^flaky\t' "$S/flakes2.txt")" = 3 ] || fail "the control: $(cat "$S/flakes2.txt")"
+night="$S/night"
 
 begin 'weights: each file keeps its larger value, under the tracked header, and the differing rows are counted'
 mkdir -p "$S/fake-elixir" "$S/wroot/scripts" "$night/timings-1" "$night/timings-2"
@@ -1108,11 +1111,10 @@ case "$*" in *test-partitioned*) [ -z "${RECEIPT_REFUSED:-}" ] || exit 69 ;; esa
 exec "$@"
 EOF
 printf '%s\n' \
-  'handoff|unit|1|60|-|tests|scripts/test-partitioned.sh -n 1 -a sqlite -- $STAGE_TESTS' \
-  'handoff|unit-pg|1|60|-|tests|scripts/test-partitioned.sh -n 1 -a postgres -- $STAGE_TESTS' \
+  'handoff|unit|1|60|-|tests|scripts/test-partitioned.sh -n 1 -- $STAGE_TESTS' \
   'handoff|edit|1|60|-|always|if [ -n "${RECEIPT_EDIT:-}" ]; then echo edited >>"$RECEIPT_EDIT"; fi' \
   'handoff|fail|1|60|-|always|exit "${RECEIPT_FAIL:-0}"' \
-  'save|unit|1|60|-|tests|scripts/test-partitioned.sh -n 1 -a sqlite -- $STAGE_TESTS' | tr '|' '\t' >"$rrepo/scripts/stages.tsv"
+  'save|unit|1|60|-|tests|scripts/test-partitioned.sh -n 1 -- $STAGE_TESTS' | tr '|' '\t' >"$rrepo/scripts/stages.tsv"
 printf '200.0\t%s\n' apps/cyfr/test/wide/w1_test.exs apps/cyfr/test/wide/w2_test.exs apps/cyfr/test/wide/w3_test.exs \
   >"$rrepo/scripts/test-partition-weights.tsv"
 put "$rrepo/apps/cyfr/lib/cyfr/a.ex" 'defmodule Cyfr.A do end'
@@ -1161,7 +1163,7 @@ next=$(git -C "$rrepo" rev-parse HEAD)
   grep -q ", base $head, logs " "$S/based.err" || fail "a stage measured from $head: $rc, $(grep -E '^(base|end-commit) ' "$S/logs-based/receipt") $(grep receipt "$S/based.err")"
 git -C "$rrepo" reset -q --hard "$head"
 
-begin "an uncommitted edit reads uncommitted with the tree it tested, and the receipt names each adapter's tests and each name left out with its count"
+begin "an uncommitted edit reads uncommitted with the tree it tested, and the receipt names each test row's tests and each name left out with its count"
 printf '# edit\n' >>"$rrepo/apps/cyfr/lib/cyfr/a.ex"
 printf '# edit\n' >>"$rrepo/apps/cyfr/lib/cyfr/wide.ex"
 untouched >"$S/before"
@@ -1176,8 +1178,7 @@ start=$(sed -n 's/^start-tree //p' "$S/logs-uncommitted/receipt")
 git -C "$rrepo" add -A
 [ "$(git -C "$rrepo" write-tree)" = "$start" ] || fail "the start tree is not the working files' tree"
 git -C "$rrepo" reset -q
-grep -qx 'selected unit sqlite apps/cyfr/test/cyfr/a_test.exs' "$S/logs-uncommitted/receipt" &&
-  grep -qx 'selected unit-pg postgres apps/cyfr/test/cyfr/a_test.exs' "$S/logs-uncommitted/receipt" &&
+grep -qx 'selected unit apps/cyfr/test/cyfr/a_test.exs' "$S/logs-uncommitted/receipt" &&
   grep -qx 'left Cyfr.Wide 3' "$S/logs-uncommitted/receipt" || fail "the receipt's selection: $(grep -E '^(selected|left)' "$S/logs-uncommitted/receipt")"
 grep -qx "stage: receipt: handoff passed, commit $head, tree $tree, uncommitted, base $head, logs $S/logs-uncommitted" "$S/uncommitted.err" ||
   fail "the receipt's line: $(grep receipt "$S/uncommitted.err")"
@@ -1255,7 +1256,7 @@ rstage full handoff
 printf '# edit\n' >>"$rrepo/apps/cyfr/lib/cyfr/a.ex"
 RECEIPT_REFUSED=1 rstage unqueued handoff
 [ "$rc" = 1 ] || fail "a stage whose test rows never started exited $rc"
-grep -qx 'selected unit sqlite apps/cyfr/test/cyfr/a_test.exs' "$S/logs-unqueued/receipt" &&
+grep -qx 'selected unit apps/cyfr/test/cyfr/a_test.exs' "$S/logs-unqueued/receipt" &&
   grep -qx 'row unit: not run 69 [0-9]*s' "$S/logs-unqueued/receipt" &&
   ! grep -qE '^(tests|row unit: ok)' "$S/logs-unqueued/receipt" || fail "the unstarted row's receipt: $(cat "$S/logs-unqueued/receipt")"
 git -C "$rrepo" checkout -q -- .
@@ -1264,10 +1265,14 @@ begin 'the real table reads whole, the rows the pull request alone runs are name
 status=0; (cd "$ROOT" && scripts/stage.sh -n nightly) >"$S/real.out" 2>"$S/real.err" || status=$?
 [ "$status" = 0 ] || fail "the real table was refused: $(cat "$S/real.err")"
 grep -qxF 'would run janitor (1 quarter): scripts/janitor.sh' "$S/real.out" || fail "$(cat "$S/real.out")"
-# PostgreSQL and Dialyzer are the pull request's: no change selects them,
-# and --reproduce runs them.
+# Dialyzer is the pull request's: no change selects it, and --reproduce
+# runs it.
 named=$(awk -F'\t' '!/^#/ && $1 == "handoff" && $6 == "named" { print $2 }' "$ROOT/scripts/stages.tsv" | tr '\n' ' ')
-[ "$named" = 'compile-postgres tests-postgres arca-postgres dialyzer ' ] || fail "the named rows are: $named"
+[ "$named" = 'dialyzer ' ] || fail "the named rows are: $named"
+# CYFR runs on SQLite alone: the database settings it no longer has are in
+# no stage row and no script, the harness's own CYFR_DATABASE among them.
+gone=$(cd "$ROOT" && grep -rnwE 'CYFR_DATABASE|CYFR_DATABASE_URL|CYFR_DB_SSL|CYFR_AUTO_MIGRATE' scripts) || :
+[ -z "$gone" ] || fail "a stage row or a script names a database setting CYFR no longer has: $gone"
 guard() { # TABLE [WORKFLOWS]: prints each self-test a handoff row of TABLE runs that no pull-request workflow runs
   python3 -I - "${2:-$ROOT/.github/workflows}" "$1" <<'PY'
 import glob, os, re, sys, yaml
@@ -1459,7 +1464,7 @@ probe_table 'bash tests/stage-probe-test.sh'
 probe_table 'python3 -I tests/stage-probe.py --self-check && python3 -I tests/stage-probe_test.py'
 [ "$(guard "$S/stages-probe.tsv")" = "$(printf '%s\n' 'tests/stage-probe.py --self-check' tests/stage-probe_test.py)" ] ||
   fail "a row running Python self-tests no workflow runs was not caught: $(guard "$S/stages-probe.tsv")"
-probe_table 'CYFR_DATABASE=sqlite MIX_ENV=dev mix run --no-start tests/stage-probe-test.exs'
+probe_table 'MIX_ENV=dev mix run --no-start tests/stage-probe-test.exs'
 [ "$(guard "$S/stages-probe.tsv")" = tests/stage-probe-test.exs ] || fail "a row running a script under mix run no workflow runs was not caught: $(guard "$S/stages-probe.tsv")"
 # Any other spelling of mix run with a -test.exs path is refused by name,
 # in a row and in a workflow's step: after --, Mix takes the path as an
@@ -1587,7 +1592,7 @@ for spec in \
     if grep -q "^would run $check " "$S/real-rows.out"; then got+="$check "; fi
   done
   [ "$got" = "${want:+$want }" ] || fail "a change to $path runs '${got% }', not '$want'"
-  ! grep -q '^would run \(compile-postgres\|tests-postgres\|arca-postgres\|dialyzer\) ' "$S/real-rows.out" ||
+  ! grep -q '^would run dialyzer ' "$S/real-rows.out" ||
     fail "a change to $path runs a named row: $(grep '^would run' "$S/real-rows.out")"
 done
 

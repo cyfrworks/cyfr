@@ -157,7 +157,7 @@ func TestARestoreRefusedOrCutShortLeavesTheMachinesRegion(t *testing.T) {
 		r := regionScenario(t)
 		r.linkRegion("3\n")
 		r.answer("eval.out", "CYFR_LIVE_SLOTS="+`{"release":"0.8.0","slots":[{"node":"cyfr@other-host","owner":"o2","release":"0.8.0","lease_until":"2026-10-16T12:00:12Z"}]}`+"\n")
-		if out, err := r.restore(true); err == nil || !strings.Contains(err.Error(), "whole cluster stopped") {
+		if out, err := r.restore(true); err == nil || !strings.Contains(err.Error(), "every server of the database stopped") {
 			t.Fatalf("restore answered %v\n%s", err, out)
 		}
 		r.stoppedUndeclared()

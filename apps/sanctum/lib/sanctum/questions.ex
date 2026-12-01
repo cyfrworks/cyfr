@@ -68,7 +68,8 @@ defmodule Sanctum.Questions do
   never a key, a frame or a running chain, and reach only the context's
   own person's rows in its own athanor. An answer counts only while the
   question is open, its deadline to come, its attempt current and its run
-  open, read under the row's lock, so of two at once one wins. An allow
+  open, read under the transaction's write lock, so of two at once one
+  wins. An allow
   that lasts always and covers any caller is the widest answer there is:
   its write is decided under `:question_always_any`, which needs a fresh
   confirmation (`Sanctum.Pairing`), binding the answer as written and the

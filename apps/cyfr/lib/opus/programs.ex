@@ -13,8 +13,7 @@ defmodule Opus.Programs do
   supervisor's registry. The local box, named by `.env`
   (`CYFR_LOCUS_BACKENDS_URL` and `CYFR_LOCUS_BACKENDS_KEY`, which the
   composition root reads and passes down), is the only one, and every row
-  runs on it. With no URL or key, or while `CYFR_CLUSTER` is on, there is no
-  box: `running?/0` is false and every call is refused
+  runs on it. With no URL or key there is no box: `running?/0` is false and every call is refused
   `:backends_not_configured`.
 
   ## Owners and holders
@@ -118,8 +117,7 @@ defmodule Opus.Programs do
 
   @doc """
   Start the controller. Options, from the composition root: `:url` and
-  `:root` (the local box's service URL and 32-byte key) and `:cluster`
-  (true: no box). With either of the first two absent or invalid the local
+  `:root` (the local box's service URL and 32-byte key). With either of the first two absent or invalid the local
   box's start answers `:ignore` and there is no box. The registry comes
   first, then the supervisor of terminals, then the box: a box that dies restarts
   alone, and its holders, refused by the service once its lease lapses,
@@ -133,20 +131,12 @@ defmodule Opus.Programs do
       [
         {Registry, keys: :unique, name: @registry},
         {DynamicSupervisor, name: @relays, strategy: :one_for_one},
-        box_child(local_box(opts))
+        box_child(box: @local, url: Keyword.get(opts, :url), root: Keyword.get(opts, :root))
       ],
       strategy: :rest_for_one,
       max_restarts: 10,
       max_seconds: 60
     )
-  end
-
-  # The local box is always a child; its start answers `:ignore` when no
-  # service is configured, or while this boot runs as a cluster.
-  defp local_box(opts) do
-    if Keyword.get(opts, :cluster, false) == true,
-      do: [box: @local, url: nil, root: nil],
-      else: [box: @local, url: Keyword.get(opts, :url), root: Keyword.get(opts, :root)]
   end
 
   defp box_child(opts) do

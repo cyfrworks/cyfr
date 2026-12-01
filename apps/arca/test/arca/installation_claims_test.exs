@@ -244,19 +244,15 @@ defmodule Arca.InstallationClaimsRaceTest do
   Two setups at once, on two real connections outside the sandbox. Both
   decide after locking one row, the schema fingerprint's, so the one that
   waits reads what the other committed: a second setup behind the first
-  is closed. On PostgreSQL the waiter blocks on that row; on SQLite at
-  the lock its transaction takes at entry.
+  is closed. The waiter blocks at the lock its transaction takes at entry.
   """
 
   use ExUnit.Case, async: false
 
   import Ecto.Query
-  import Arca.Test.Adapter, only: [postgres?: 0]
 
   alias Arca.{ControlPlane, Users}
   alias Arca.Schemas.{CellLease, User}
-
-  alias Arca.Test.LockWait
   alias Ecto.Adapters.SQL.Sandbox
 
   @slot_keys [
@@ -315,14 +311,8 @@ defmodule Arca.InstallationClaimsRaceTest do
     slot
   end
 
-  # The connection's backend, on PostgreSQL, for the test to watch it wait.
-  defp backend do
-    if postgres?(), do: hd(hd(Arca.Repo.query!("SELECT pg_backend_pid()").rows))
-  end
-
   # The waiter blocks where the order row is locked.
-  defp assert_waits_on_order!(task, backend) do
-    if postgres?(), do: LockWait.await_lock_wait!(backend, [~s("server_meta"), "FOR UPDATE"])
+  defp assert_waits_on_order!(task) do
     refute Task.yield(task, 300), "the waiter decided while the other side held the order row"
   end
 
@@ -368,14 +358,14 @@ defmodule Arca.InstallationClaimsRaceTest do
     second =
       Task.async(fn ->
         unboxed(fn ->
-          send(test, {:second, backend()})
+          send(test, :second)
 
           door(second_id, [])
         end)
       end)
 
-    assert_receive {:second, pid}, 5_000
-    assert_waits_on_order!(second, pid)
+    assert_receive :second, 5_000
+    assert_waits_on_order!(second)
 
     send(first.pid, :go)
     assert {:ok, %{id: ^id}} = Task.await(first, 25_000)

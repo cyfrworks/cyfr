@@ -1197,21 +1197,16 @@ defmodule Arca.Providers.FilesRaceTest do
   `file/accept` racing `file/withdraw` on one offer of several files, each
   on a real connection of its own outside the sandbox: whichever reaches
   the offer's rows first decides it, and the other is refused naming how
-  the offer ended. A third connection holds the rows until both sides
-  are waiting for them — on PostgreSQL by locking them `FOR UPDATE`, each
-  side seen waiting in `pg_stat_activity`; on SQLite by holding the write
-  lock. PostgreSQL grants the rows in the order the sides queued, so
-  there the side queued first is the one that wins.
+  the offer ended. A third connection holds the write lock until both
+  sides are waiting for it.
   """
 
   use ExUnit.Case, async: false
 
   import Ecto.Query, only: [from: 2]
-  import Arca.Test.Adapter, only: [postgres?: 0]
 
   alias Arca.Providers.Files, as: Tool
   alias Arca.Schemas.{Athanor, FileOffer, FileReceipt, SharedThread}
-  alias Arca.Test.LockWait
   alias Ecto.Adapters.SQL.Sandbox
 
   # Listed out of filename order, so the rows' order in the table is not
@@ -1305,33 +1300,23 @@ defmodule Arca.Providers.FilesRaceTest do
           assert custody == []
           refute unboxed(fn -> Arca.exists?(recipient.actor, inbox) end)
       end
-
-      # PostgreSQL grants the rows in the order the two queued for them.
-      if postgres?(), do: assert(winner == first, "#{first} queued first and lost")
     end
   end
 
-  # The rows held on a third connection; each side started and seen
-  # waiting for them, `first` first; then the rows let go.
+  # The write lock held on a third connection; each side started and seen
+  # waiting for it, `first` first; then the lock let go.
   defp race!(first, sender, recipient, offer_id) do
     test = self()
-    holder = Task.async(fn -> unboxed(fn -> hold(offer_id, test) end) end)
+    holder = Task.async(fn -> unboxed(fn -> hold(test) end) end)
     assert_receive {:holding, holding}, 10_000
 
     sides = if first == :withdraw, do: [:withdraw, :accept], else: [:accept, :withdraw]
 
     tasks =
       for side <- sides do
-        task =
-          Task.async(fn ->
-            unboxed(fn ->
-              send(test, {:backend, side, backend()})
-              decide(side, sender, recipient, offer_id)
-            end)
-          end)
+        task = Task.async(fn -> unboxed(fn -> decide(side, sender, recipient, offer_id) end) end)
 
-        assert_receive {:backend, ^side, pid}, 10_000
-        await_waiting!(side, task, pid, recipient, offer_id)
+        await_waiting!(side, task, recipient, offer_id)
         {side, task}
       end
 
@@ -1356,14 +1341,9 @@ defmodule Arca.Providers.FilesRaceTest do
   defp decide(:withdraw, sender, _recipient, offer_id),
     do: Tool.handle("file", sender.actor, %{"action" => "withdraw", "offer_id" => offer_id})
 
-  # PostgreSQL: the offer's rows locked. SQLite: the write lock, which a
-  # transaction takes as it starts.
-  defp hold(offer_id, test) do
+  # The write lock, which a transaction takes as it starts.
+  defp hold(test) do
     Arca.Repo.transaction(fn ->
-      if postgres?() do
-        Arca.Repo.all(from(o in FileOffer, where: o.offer_id == ^offer_id, lock: "FOR UPDATE"))
-      end
-
       send(test, {:holding, self()})
 
       receive do
@@ -1372,19 +1352,13 @@ defmodule Arca.Providers.FilesRaceTest do
     end)
   end
 
-  # A side is waiting for the rows: on PostgreSQL its backend blocks on a
-  # lock where it takes the offer's rows, in their one order, before its
-  # update (`Arca.FileOffers`' ordered lock); on SQLite the acceptance has
-  # written its custody copies, the last step before its transaction. The
-  # side has decided nothing while the rows are held.
-  defp await_waiting!(side, task, backend, recipient, offer_id) do
-    cond do
-      postgres?() -> LockWait.await_lock_wait!(backend, [~s(FROM "file_offers"), "FOR UPDATE"])
-      side == :accept -> await_custody!(recipient, offer_id)
-      true -> :ok
-    end
+  # A side is waiting for the write lock: the acceptance has written its
+  # custody copies, the last step before its transaction. The side has
+  # decided nothing while the lock is held.
+  defp await_waiting!(side, task, recipient, offer_id) do
+    if side == :accept, do: await_custody!(recipient, offer_id)
 
-    refute Task.yield(task, 300), "#{side} decided while the offer's rows were held"
+    refute Task.yield(task, 300), "#{side} decided while the write lock was held"
   end
 
   defp await_custody!(recipient, offer_id, tries \\ 250) do
@@ -1456,10 +1430,6 @@ defmodule Arca.Providers.FilesRaceTest do
       })
 
     athanor
-  end
-
-  defp backend do
-    if postgres?(), do: hd(hd(Arca.Repo.query!("SELECT pg_backend_pid()").rows))
   end
 
   defp unboxed(fun), do: Sandbox.unboxed_run(Arca.Repo, fun)

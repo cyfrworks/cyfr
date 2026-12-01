@@ -81,9 +81,8 @@ defmodule Mix.Tasks.Cyfr.Locus.DevStack do
       mix cyfr.locus.dev_stack database
 
   writes nothing and prints `DEV_STACK_DATABASE_NEW=1` when the dev
-  database the checkout configures does not exist yet (under SQLite, its
-  file, `data/cyfr.db` unless `CYFR_DATABASE_PATH` names another; under
-  PostgreSQL, the database `CYFR_DATABASE_URL` names), else
+  database the checkout configures does not exist yet (its file,
+  `data/cyfr.db` unless `CYFR_DATABASE_PATH` names another), else
   `DEV_STACK_DATABASE_NEW=0`: the script records which local cyfr.run a
   new database's people are made at, and refuses one that is not new once
   that cyfr.run has been reset.
@@ -417,27 +416,8 @@ defmodule Mix.Tasks.Cyfr.Locus.DevStack do
   defp new_database(env) do
     getenv = fn name -> set(env, name) end
 
-    options =
-      case Arca.adapter_facts().adapter do
-        :sqlite ->
-          with {:ok, %{database_path: path}} <- Cyfr.RuntimeConfig.resolve_paths(getenv),
-               do: {:ok, [database: path]}
-
-        :postgres ->
-          Cyfr.RuntimeConfig.resolve_postgres(getenv)
-      end
-
-    with {:ok, options} <- options do
-      case Arca.database_exists(options) do
-        {:ok, exists?} ->
-          {:ok, not exists?}
-
-        {:error, reason} ->
-          {:error,
-           "The database server CYFR_DATABASE_URL names could not say whether its database " <>
-             "exists (#{Prima.LoggerContext.shape(reason)}). Start it, or fix CYFR_DATABASE_URL."}
-      end
-    end
+    with {:ok, %{database_path: path}} <- Cyfr.RuntimeConfig.resolve_paths(getenv),
+         do: {:ok, not Arca.database_exists?(database: path)}
   end
 
   # The names and values a mix boot reads: the .env file at the project

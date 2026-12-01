@@ -32,9 +32,9 @@ defmodule Prima.EnvValueTest do
 
     test "an unrecognised spelling is an error naming the key, not the default" do
       assert {:error, message} =
-               EnvValue.switch(env(%{"CYFR_CLUSTER" => "disabled"}), "CYFR_CLUSTER", true)
+               EnvValue.switch(env(%{"CYFR_LINK" => "disabled"}), "CYFR_LINK", true)
 
-      assert message =~ "CYFR_CLUSTER"
+      assert message =~ "CYFR_LINK"
       assert message =~ "disabled"
       assert message =~ "on or off"
     end

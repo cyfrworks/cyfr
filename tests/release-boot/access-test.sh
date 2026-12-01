@@ -51,7 +51,7 @@ CYFR_BIND_ADDRESS=127.0.0.1
 CYFR_LINK_PUBLIC=6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74a
 ENV
 
-ADAPTER=sqlite WORK="$scratch" bash -c '
+WORK="$scratch" bash -c '
   set -euo pipefail
   fail() { echo "FAIL: $*" >&2; exit 1; }
   source "$1/tests/release-boot/boot.sh"
@@ -140,7 +140,7 @@ for kind in hang term refuse silent; do
   chmod +x "$scratch/$kind/bin/cyfr"
   cp "$first/sentence" "$scratch/$kind/sentence"
 done
-ADAPTER=sqlite WORK="$scratch" BOOT_DEADLINE=2 BOOT_KILL_AFTER=1 bash -c '
+WORK="$scratch" BOOT_DEADLINE=2 BOOT_KILL_AFTER=1 bash -c '
   set -uo pipefail
   source "$1/tests/release-boot/boot.sh"
   source "$1/tests/release-boot/release.sh"

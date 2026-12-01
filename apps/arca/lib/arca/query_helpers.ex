@@ -47,17 +47,9 @@ defmodule Arca.QueryHelpers do
   ## Row locks
 
   A transition is a conditional write whose row count is its evidence.
-  Only the multi-row transitions that must read several rows and change
-  them under one view lock them, inside `Arca.Repo.locking_transaction/2`
-  and through `for_update/1`, so the adapter difference is spelled in
-  exactly those two places.
-
-  ## Text compared by its bytes
-
-  An order or a cursor over text that must answer alike on both adapters
-  compares it by its bytes (`by_bytes/1`, `bytes_before/2`): SQLite's
-  default collation already does, and PostgreSQL's database collation
-  does not, so there it is told `COLLATE "C"`.
+  The multi-row transitions that must read several rows and change them
+  under one view run inside `Arca.Repo.locking_transaction/2`, which
+  holds the database's one write lock from its start.
   """
 
   import Ecto.Query
@@ -163,95 +155,5 @@ defmodule Arca.QueryHelpers do
   @spec where_before(Ecto.Queryable.t(), atom(), DateTime.t()) :: Ecto.Query.t()
   def where_before(query, field, %DateTime{} = cutoff) when is_atom(field) do
     from(r in query, where: field(r, ^field) < ^cutoff)
-  end
-
-  @doc """
-  The text column `field` of the query's first binding as both adapters
-  compare it by its bytes (the moduledoc's), for an `order_by`.
-  """
-  @spec by_bytes(atom()) :: Ecto.Query.dynamic_expr()
-  def by_bytes(field) when is_atom(field) do
-    case Arca.Repo.adapter() do
-      Ecto.Adapters.Postgres -> dynamic([q], fragment("? COLLATE \"C\"", field(q, ^field)))
-      _sqlite -> dynamic([q], field(q, ^field))
-    end
-  end
-
-  @doc """
-  Whether the text column `field` of the query's first binding sorts
-  before `value` by its bytes, the same on both adapters (`by_bytes/1`):
-  a cursor's comparison beside that order.
-  """
-  @spec bytes_before(atom(), String.t()) :: Ecto.Query.dynamic_expr()
-  def bytes_before(field, value) when is_atom(field) and is_binary(value) do
-    case Arca.Repo.adapter() do
-      Ecto.Adapters.Postgres ->
-        dynamic([q], fragment("? COLLATE \"C\" < ?", field(q, ^field), ^value))
-
-      _sqlite ->
-        dynamic([q], field(q, ^field) < ^value)
-    end
-  end
-
-  @doc """
-  Hold the rows `query` reads until the enclosing
-  `Arca.Repo.locking_transaction/2` ends.
-
-  PostgreSQL gets `FOR UPDATE`: a second reader of the same row waits on
-  it and then reads the committed version. SQLite gets the query back
-  unchanged — its adapter raises on a lock clause, and the immediate
-  transaction around this read already holds the database's one write
-  lock. Outside a locking transaction it locks nothing on either.
-  """
-  @spec for_update(Ecto.Queryable.t()) :: Ecto.Queryable.t()
-  def for_update(query) do
-    case Arca.Repo.adapter() do
-      Ecto.Adapters.Postgres -> lock(query, "FOR UPDATE")
-      _sqlite -> query
-    end
-  end
-
-  @doc """
-  Hold the rows `query` reads against a writer until the enclosing
-  transaction ends, without holding them against another reader.
-
-  PostgreSQL gets `FOR SHARE`: any number of readers hold the row at once,
-  and a `for_update/1` or an `UPDATE` of it waits for all of them — and
-  each later reader waits for that writer and reads its commit. SQLite
-  gets the query back unchanged: its adapter raises on a lock clause, and
-  the transaction around the read decides — an immediate one
-  (`Arca.Repo.locking_transaction/2`) holds the database's one write
-  lock, and `Arca.Repo.read_transaction/1`'s reads a snapshot and waits
-  for no one.
-  """
-  @spec for_share(Ecto.Queryable.t()) :: Ecto.Queryable.t()
-  def for_share(query) do
-    case Arca.Repo.adapter() do
-      Ecto.Adapters.Postgres -> lock(query, "FOR SHARE")
-      _sqlite -> query
-    end
-  end
-
-  @doc """
-  Hold the rows `query` reads against a writer of their key, or of the
-  whole row by `for_update/1`, until the enclosing transaction ends.
-
-  PostgreSQL gets `FOR KEY SHARE`: any number of readers hold the row at
-  once, `for_update/1`, a `DELETE` or an `UPDATE` that changes a key
-  column waits for all of them, and an `UPDATE` of any other column
-  (PostgreSQL's `FOR NO KEY UPDATE`) does not wait and is not waited
-  for. A key column here is one of a unique index a foreign key could
-  reference: a partial or an expression unique index does not count, so
-  an `UPDATE` of a column only such an index covers does not wait
-  either. A reader that may meet such an update reads the row it holds
-  again for what it changed. SQLite gets the query back unchanged, as
-  `for_share/1` does.
-  """
-  @spec for_key_share(Ecto.Queryable.t()) :: Ecto.Queryable.t()
-  def for_key_share(query) do
-    case Arca.Repo.adapter() do
-      Ecto.Adapters.Postgres -> lock(query, "FOR KEY SHARE")
-      _sqlite -> query
-    end
   end
 end

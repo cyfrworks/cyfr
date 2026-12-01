@@ -40,9 +40,8 @@ proof makes no claim to run one.
 
 The release is built by hand, as `tests/release-boot/release.sh`'s
 `release_build` builds it but without fetching dependencies
-(`MIX_ENV=prod MIX_BUILD_PATH=_build/prod_release_boot_sqlite
-CYFR_DATABASE=sqlite mix compile && mix assets.deploy && mix release cyfr
---overwrite`), and the proof runs with `RELEASE_BOOT_SKIP_BUILD=1`.
+(`MIX_ENV=prod MIX_BUILD_PATH=_build/prod_release_boot
+mix compile && mix assets.deploy && mix release cyfr --overwrite`), and the proof runs with `RELEASE_BOOT_SKIP_BUILD=1`.
 `VAULT_PROOF_VIEWPORT` is `desktop` (1280×900, the default) or `720x720`;
 every person's browser context has that viewport, and the result records
 it. `run.sh` writes `file-offer-proof.json` and `file-offer-proof.md` into

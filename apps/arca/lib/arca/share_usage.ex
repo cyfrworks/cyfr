@@ -12,19 +12,17 @@ defmodule Arca.ShareUsage do
   share's own total, under the empty `user_id`, keyed by the athanor, the
   share, the person and the day. The day is the database's current UTC
   date, read inside the claim's transaction and never taken from the
-  caller, so every member of a cell counts the same day.
+  caller.
 
   `claim/4` is one locking transaction (`Arca.Repo.locking_transaction/2`)
-  under the owner's actor: the share's row is read shared
-  (`Arca.QueryHelpers.for_share/1`), so a revoke, which takes it
-  exclusive, and a claim serialize and a claim after the revoke refuses;
-  the audience the caller admitted the person under is compared with the
-  locked row's, so a narrowing that landed after the caller read the
-  share, which takes no lock of its own, refuses the claim rather than
-  counting a use outside the audience;
-  both day rows are made present and read under a lock in a fixed order
-  (the share's total first, then the person's); and both are raised by
-  one. Each cap is the share's own, read from that locked row: `nil` is
+  under the owner's actor, so a revoke and a claim serialize and a claim
+  after the revoke refuses; the audience the caller admitted the person
+  under is compared with the share row's, so a narrowing that landed
+  after the caller read the share refuses the claim rather than counting
+  a use outside the audience; both day rows are made present and read
+  in a fixed order (the share's total first, then the person's); and
+  both are raised by one. Each cap is the share's own, read from that
+  row: `nil` is
   no limit and is never checked, `0` admits no use and `N` admits at most `N` that day, and the
   claim is refused `{:error, {:connection_cap, reset_at}}` only under a
   set cap that is reached. Two claims racing for the last request of a
@@ -50,7 +48,7 @@ defmodule Arca.ShareUsage do
   @doc """
   Count one use of the share `share_id` of the actor's athanor by
   `user_id` today, held to the caps the share's row holds when the claim
-  reads it under its lock, and to `admitted`, the audience
+  reads it, and to `admitted`, the audience
   (`%{audience: _, thread_id: _}`) the caller read the share at when it
   admitted the person.
 
@@ -101,8 +99,7 @@ defmodule Arca.ShareUsage do
       when is_binary(share_id) and is_binary(user_id),
       do: {:error, :no_athanor}
 
-  # The share's row, read shared, and its caps: a revoke holds it
-  # exclusive and is waited for, a share revoked since admits nothing, an
+  # The share's row and its caps: a share revoked since admits nothing, an
   # audience moved since admits nothing, and caps set since are the ones
   # the claim is held to.
   defp claimable(athanor_id, share_id, admitted) do
@@ -111,7 +108,6 @@ defmodule Arca.ShareUsage do
       select: {s.status, s.audience, s.thread_id, s.person_daily, s.total_daily}
     )
     |> Arca.QueryHelpers.where_athanor(athanor_id)
-    |> Arca.QueryHelpers.for_share()
     |> Arca.Repo.one()
     |> case do
       nil ->
@@ -250,11 +246,10 @@ defmodule Arca.ShareUsage do
       select: u.count
     )
     |> Arca.QueryHelpers.where_athanor(athanor_id)
-    |> Arca.QueryHelpers.for_update()
     |> Arca.Repo.one!()
   end
 
-  # The count read under the lock is the precondition: a write that finds
+  # The count read in the transaction is the precondition: a write that finds
   # another count landed in between refuses rather than over-counting.
   defp raise!(athanor_id, share_id, user_id, day, count, now) do
     {1, _} =

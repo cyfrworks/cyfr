@@ -149,14 +149,11 @@ env:
   # fresh. One Mix process at a time builds here, so the lock is off.
   MIX_OS_CONCURRENCY_LOCK: 0
 jobs:
-  # The checks whose answer does not depend on the database adapter, once
-  # per run.
+  # The checks that run once per run.
   static:
     name: Static checks, generated files, fixtures and harness tests
     runs-on: ubuntu-latest
     timeout-minutes: 100
-    env:
-      CYFR_DATABASE: sqlite
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Cache deps and build
@@ -385,8 +382,6 @@ jobs:
     needs: locus-bins
     runs-on: ubuntu-latest
     timeout-minutes: 60
-    env:
-      CYFR_DATABASE: sqlite
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Cache deps and build
@@ -423,8 +418,6 @@ jobs:
     name: The dev stack's compose override
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    env:
-      CYFR_DATABASE: sqlite
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Cache deps and build
@@ -572,50 +565,23 @@ jobs:
         run: scripts/check-seed-canvas.sh
 
   test:
-    name: Elixir Tests (${{ matrix.db }}, shard ${{ matrix.shard }})
+    name: Elixir Tests (shard ${{ matrix.shard }})
     runs-on: ubuntu-latest
     needs: locus-bins
     timeout-minutes: 45
-    # Both adapters must stay green. SQLite is the shipped default; Postgres is
-    # bring-your-own. The data layer is Ecto-schema-backed so column values cast
-    # to the same Elixir types on both, and both legs are blocking. Each
-    # adapter's suite runs on four runners, one shard each; the four shards
-    # are the whole split (tests/ci-guards-test.sh holds the matrix to the
+    # The suite runs on four runners, one shard each; the four shards are
+    # the whole split (tests/ci-guards-test.sh holds the matrix to the
     # count Run tests names).
     strategy:
       fail-fast: false
       matrix:
-        db: [sqlite, postgres]
         shard: [1, 2, 3, 4]
-    services:
-      # Test-only ephemeral database — these credentials (and CYFR_SECRET_KEY_BASE
-      # below) are non-secret CI fixtures for the Postgres container, never used
-      # outside CI. The PostgreSQL shards alone start it: a service whose
-      # image is an empty string does not start, and the SQLite shards
-      # never connect to one.
-      postgres:
-        image: ${{ matrix.db == 'postgres' && 'postgres:18.6' || '' }}
-        env:
-          POSTGRES_USER: cyfr
-          POSTGRES_PASSWORD: cyfr
-          POSTGRES_DB: cyfr_test
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd pg_isready
-          --health-interval 10s
-          --health-timeout 5s
-          --health-retries 5
-    env:
-      CYFR_DATABASE: ${{ matrix.db }}
-      CYFR_DATABASE_URL: ${{ matrix.db == 'postgres' && 'postgres://cyfr:cyfr@localhost:5432/cyfr_test' || '' }}
-      CYFR_SECRET_KEY_BASE: ${{ matrix.db == 'postgres' && 'JspnK9M8XQE1HFBRZWuzJqK8ZX8ITp5vPQ6MJv2RmFfKpGr2fEhAgSf3UqBT5xTk' || '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Cache deps and build
         uses: ./.github/actions/setup-elixir
         with:
-          cache-key-prefix: mix-${{ matrix.db }}
+          cache-key-prefix: mix-test
       # The suites run the runtime role and its runners as Locus's test
       # binaries.
       - uses: ./.github/actions/locus-bins
@@ -667,12 +633,12 @@ jobs:
       # name, where the stage table's builds-launch row may skip one for
       # want of its toolchain.
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        if: matrix.shard == 1 && matrix.db == 'sqlite'
+        if: matrix.shard == 1
         with:
           go-version-file: apps/locus/keeper/go.mod
           cache-dependency-path: apps/locus/keeper/go.sum
       - name: The Go builder's tests with real toolchains
-        if: matrix.shard == 1 && matrix.db == 'sqlite'
+        if: matrix.shard == 1
         working-directory: apps/locus/keeper
         run: |
           set -o pipefail
@@ -692,9 +658,8 @@ jobs:
       # reference is a compiler warning: a plain compile only warns, and
       # incremental state can keep a declaration the tree no longer has, so
       # both environments compile forced with warnings as errors. The tests
-      # run on the test build alone, so the dev build is a check of each
-      # adapter, made on one shard of each (tests/ci-guards-test.sh holds
-      # the condition to that).
+      # run on the test build alone, so the dev build is a check made on
+      # one shard (tests/ci-guards-test.sh holds the condition to that).
       - name: Compile with warnings as errors
         run: mix compile --force --warnings-as-errors
       - name: Compile the dev target with warnings as errors
@@ -705,12 +670,7 @@ jobs:
       # --warnings-as-errors covers the .exs files `mix test` loads, which a
       # forced compile never reads: a warning in a test fails the build as
       # one in the application does. The partitions test the build the
-      # forced compile above made, on either adapter. The runner's own
-      # PostgreSQL build, _build/test_pg, is the one the cache holds, made
-      # by whichever run first saved it, and compiled incrementally over it
-      # a module this tree did not change keeps the types it inferred from
-      # what it called back then: the test files would be type-checked
-      # against signatures the tree no longer has. The runner's output is
+      # forced compile above made. The runner's output is
       # kept in a file as well as the log: a failed run names the directory
       # it kept in its own last lines. The suite is split into sixteen
       # partitions by weight, and each shard runs its four of them on the
@@ -726,12 +686,10 @@ jobs:
       # A failed run's kept directory (each partition's log and scratch
       # root, the compile and assignment logs, the failures record), or the
       # nightly's runs, are uploaded. What could carry a credential never
-      # leaves the runner: the partitions' database URLs (p*.env, which the
-      # runner itself removes), hidden entries (a copied .git holds the
+      # leaves the runner: hidden entries (a copied .git holds the
       # checkout's token), anything but a plain file or directory (a
-      # symlink would be uploaded as its target), and, in what remains, this
-      # job's database URL and key base, a URL's password, an authorization
-      # header and a GitHub token.
+      # symlink would be uploaded as its target), and, in what remains, a
+      # URL's password, an authorization header and a GitHub token.
       - name: Run tests
         id: run-tests
         env:
@@ -752,7 +710,7 @@ jobs:
               out="$RUNNER_TEMP/nightly/$n/runner.out"
               export CYFR_TEST_TIMINGS_DIR="$RUNNER_TEMP/nightly/$n/timings"
             fi
-            scripts/test-partitioned.sh -n 16 --shard "${{ matrix.shard }}/4" -a "${{ matrix.db }}" -- --warnings-as-errors "${nightly_args[@]}" 2>&1 |
+            scripts/test-partitioned.sh -n 16 --shard "${{ matrix.shard }}/4" -- --warnings-as-errors "${nightly_args[@]}" 2>&1 |
               tee "$out" || status=1
           done
           # The one directory the runner's output $1 names as kept, in
@@ -780,13 +738,12 @@ jobs:
             upload=$kept output=kept
           fi
           [ -n "$upload" ] || exit "$status"
-          find "$upload" -mindepth 1 \( -name '.*' -o -name '*.env' \) -prune -exec rm -rf -- {} +
+          find "$upload" -mindepth 1 -name '.*' -prune -exec rm -rf -- {} +
           find "$upload" -mindepth 1 ! -type f ! -type d -delete
           if python3 -I - "$upload" <<'PY'
           import os, re, sys
 
           root = sys.argv[1]
-          literals = [os.environb.get(name, b"") for name in (b"CYFR_SECRET_KEY_BASE", b"CYFR_DATABASE_URL")]
           patterns = [
               (re.compile(rb"([A-Za-z][A-Za-z0-9+.-]*://)[^/@\s:]+:[^/@\s]*@"), rb"\1[redacted]@"),
               (re.compile(rb"((?i:authorization):[ \t]*(?i:basic|bearer)[ \t]+)\S+"), rb"\1[redacted]"),
@@ -794,8 +751,6 @@ jobs:
           ]
 
           def clean(data):
-              for literal in filter(None, literals):
-                  data = data.replace(literal, b"[redacted]")
               for pattern, replacement in patterns:
                   data = pattern.sub(replacement, data)
               return data
@@ -830,7 +785,7 @@ jobs:
         if: failure() && steps.run-tests.outcome == 'failure' && steps.run-tests.outputs.kept != ''
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: test-run-${{ matrix.db }}-shard-${{ matrix.shard }}-attempt-${{ github.run_attempt }}
+          name: test-run-shard-${{ matrix.shard }}-attempt-${{ github.run_attempt }}
           path: ${{ steps.run-tests.outputs.kept }}
           if-no-files-found: error
           retention-days: 14
@@ -839,123 +794,11 @@ jobs:
         if: always() && steps.run-tests.outputs.nightly != ''
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: nightly-${{ matrix.db }}-shard-${{ matrix.shard }}
+          name: nightly-shard-${{ matrix.shard }}
           path: ${{ steps.run-tests.outputs.nightly }}
           if-no-files-found: error
           retention-days: 14
           overwrite: true
-
-  cluster:
-    name: One cell on two members (Postgres and MinIO, cell ${{ matrix.cell }})
-    runs-on: ubuntu-latest
-    needs: locus-bins
-    timeout-minutes: 40
-    # One cell runs on several members, and a cluster flag is not evidence
-    # of it. This job runs the two-node suite: two `:peer` nodes,
-    # each running the whole application against one Postgres and one
-    # object store, under every refusal CYFR_CLUSTER=on names. Every other
-    # job in this workflow runs one node, so nothing else here can tell a
-    # claim that holds from a claim that only looks like it does.
-    #
-    # The suite's files are divided between two cells, each a runner with
-    # its own database, object store and pair of members, its cases run
-    # one at a time: cell a runs the files scripts/ci/cluster-cell.sh
-    # lists, cell b every other file of the suite, so a new file runs in
-    # b. tests/ci-guards-test.sh holds the matrix to these two cells and
-    # these steps to that script's selection.
-    strategy:
-      fail-fast: false
-      matrix:
-        cell: [a, b]
-    services:
-      # Test-only ephemeral database, and deliberately not cyfr_test: a
-      # cluster member holds no sandbox connection, so it must not share a
-      # database with a run whose writes roll back. Credentials are
-      # non-secret CI fixtures.
-      postgres:
-        image: postgres:18.6
-        env:
-          POSTGRES_USER: cyfr
-          POSTGRES_PASSWORD: cyfr
-          POSTGRES_DB: cyfr_cluster_test
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd pg_isready
-          --health-interval 10s
-          --health-timeout 5s
-          --health-retries 5
-    env:
-      CYFR_DATABASE: postgres
-      CYFR_DATABASE_URL: postgres://cyfr:cyfr@localhost:5432/cyfr_cluster_test
-      CYFR_CLUSTER_DATABASE_URL: postgres://cyfr:cyfr@localhost:5432/cyfr_cluster_test
-      CYFR_SECRET_KEY_BASE: JspnK9M8XQE1HFBRZWuzJqK8ZX8ITp5vPQ6MJv2RmFfKpGr2fEhAgSf3UqBT5xTk
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Cache deps and build
-        uses: ./.github/actions/setup-elixir
-        with:
-          cache-key-prefix: mix-cluster
-      # The cells run the runtime role and its runners as Locus's test
-      # binaries.
-      - uses: ./.github/actions/locus-bins
-        with:
-          arch: amd64
-      # The cell's files (scripts/ci/cluster-cell.sh, which holds cell a's).
-      - name: The cell's files
-        id: cell
-        env:
-          CELL: ${{ matrix.cell }}
-        run: |
-          files=$(scripts/ci/cluster-cell.sh "$CELL")
-          echo "files=$files" >> "$GITHUB_OUTPUT"
-      # CYFR_CLUSTER=on refuses local storage: two members would each hold
-      # half of every athanor. The same image and credentials the s3-minio
-      # job uses, pinned by digest; the PostgreSQL service images in this
-      # workflow are pinned by tag (postgres:18.6).
-      - name: Start MinIO
-        run: |
-          docker run -d --name minio -p 9000:9000 \
-            -e MINIO_ROOT_USER=cyfrtest -e MINIO_ROOT_PASSWORD=cyfrtest123 \
-            pgsty/silo@sha256:635197cb9f36d01bee221d34d1c7d7960f6a95c48b0b6c01d99cd13bdae51a46 \
-            server /data
-      - name: Install dependencies
-        run: |
-          scripts/ci/retry.sh mix deps.get
-          scripts/fetch-prebuilt-binaries.sh
-      # Forced, as the test job's is: the cache keeps _build across
-      # commits, and incremental state can keep what the tree no longer has.
-      - name: Compile with warnings as errors
-        run: mix compile --force --warnings-as-errors
-      - name: Wait for MinIO
-        run: |
-          for i in $(seq 1 30); do
-            curl -sf http://127.0.0.1:9000/minio/health/live && exit 0
-            sleep 1
-          done
-          echo "MinIO did not become healthy" >&2
-          docker logs minio || true
-          exit 1
-      # The `test` alias creates and migrates the database first, so the
-      # members find a schema rather than migrating under each other.
-      # The runner fails the job when --only cluster ran no test (Mix alone
-      # exits 0 for that in an umbrella), which is what stops a suite that
-      # silently stopped running.
-      # The suite tests the build the forced compile above made. The
-      # runner's own PostgreSQL build, _build/test_pg, is the one the cache
-      # holds, made by whichever run first saved it, and compiled
-      # incrementally over it a module this tree did not change keeps the
-      # types it inferred from what it called back then: the test files
-      # would be type-checked against signatures the tree no longer has.
-      - name: Run the two-node suite
-        env:
-          MIX_BUILD_PATH: _build/test
-          CELL_FILES: ${{ steps.cell.outputs.files }}
-        # One word a file: the cell's files step refuses a name with a blank.
-        run: scripts/test-partitioned.sh -n 1 -a postgres -- --warnings-as-errors --only cluster $CELL_FILES
-      - name: MinIO logs
-        if: failure()
-        run: docker logs minio
 
   prima-independence:
     name: Prima compiles and tests alone
@@ -1012,8 +855,6 @@ jobs:
     name: Arca compiles and tests from its declared apps alone
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    env:
-      CYFR_DATABASE: sqlite
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # The three islands fetch the same deps from the one lock and build
@@ -1028,19 +869,17 @@ jobs:
           scripts/ci/retry.sh mix deps.get
           scripts/fetch-prebuilt-binaries.sh
       # Persistence holds nothing of the layers above it: a checkout with
-      # only the lock, the contracts, Arca, the fetched deps and the one
-      # CYFR_DATABASE parse its configuration shares with the umbrella root
-      # (config/database_choice.exs) compiles it with warnings as errors and
-      # runs its suite against a database it migrates itself.
+      # only the lock, the contracts, Arca and the fetched deps compiles it
+      # with warnings as errors and runs its suite against a database it
+      # migrates itself.
       - name: Compile and test Arca from its declared apps alone
         run: |
           set -euo pipefail
           island="$RUNNER_TEMP/arca-island"
-          mkdir -p "$island/apps" "$island/config"
+          mkdir -p "$island/apps"
           cp mix.lock "$island/"
           cp -R apps/prima apps/arca "$island/apps/"
           cp -R deps wit "$island/"
-          cp config/database_choice.exs "$island/config/"
           cd "$island/apps/arca"
           mix compile --warnings-as-errors
           mix test
@@ -1049,8 +888,6 @@ jobs:
     name: Sanctum compiles and tests from its declared apps alone
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    env:
-      CYFR_DATABASE: sqlite
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # The three islands fetch the same deps from the one lock and build
@@ -1066,9 +903,8 @@ jobs:
           scripts/fetch-prebuilt-binaries.sh
       # The auth domain holds nothing of the domains and surfaces above it:
       # a checkout with only the lock, the contracts, Arca, Sanctum, the
-      # fetched deps, the protocol vectors its registry tests answer from
-      # and the CYFR_DATABASE parse compiles it with warnings
-      # as errors and runs its suite. Zero Ecto of its own — every row it
+      # fetched deps and the protocol vectors its registry tests answer
+      # from compiles it with warnings as errors and runs its suite. Zero Ecto of its own — every row it
       # reads it reads through an Arca facade. What each island may declare
       # in the umbrella is a row of `Cyfr.Boundaries`, asserted against
       # each mix.exs by `Cyfr.BoundariesTest` in the main suite.
@@ -1076,12 +912,11 @@ jobs:
         run: |
           set -euo pipefail
           island="$RUNNER_TEMP/sanctum-island"
-          mkdir -p "$island/apps" "$island/config" "$island/tests"
+          mkdir -p "$island/apps" "$island/tests"
           cp mix.lock "$island/"
           cp -R apps/prima apps/arca apps/sanctum "$island/apps/"
           cp -R deps wit "$island/"
           cp -R tests/fixtures "$island/tests/"
-          cp config/database_choice.exs "$island/config/"
           cd "$island/apps/sanctum"
           mix compile --warnings-as-errors
           mix test
@@ -1136,9 +971,9 @@ jobs:
   # Locus's test binaries, each beside its stamp: the runner's release
   # binary and the test build of the runtime role (scripts/locus-bins.sh
   # build), built for amd64 and on a native arm64 runner and uploaded
-  # together for every job that runs runners: the Elixir suites and the
-  # cluster's cells run the runtime role and its runners as these
-  # (.github/actions/locus-bins). A job apart from the
+  # together for every job that runs runners: the Elixir suites run the
+  # runtime role and its runners as these (.github/actions/locus-bins). A
+  # job apart from the
   # crate's check above, so those jobs wait for the build and the runtime
   # service's tests alone, not for the crate's.
   locus-bins:
@@ -1204,8 +1039,6 @@ jobs:
     needs: locus-bins
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    env:
-      CYFR_DATABASE: sqlite
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Cache deps and build
@@ -1227,8 +1060,7 @@ jobs:
           # pgsty/silo is the maintained community build of the same server,
           # with the same variables and health route. Pinned by digest
           # (RELEASE.2026-09-16T00-00-00Z, the multi-arch index), as every
-          # action this workflow uses is; the PostgreSQL service images are
-          # pinned by tag (postgres:18.6).
+          # action this workflow uses is.
           docker run -d --name minio -p 9000:9000 \
             -e MINIO_ROOT_USER=cyfrtest -e MINIO_ROOT_PASSWORD=cyfrtest123 \
             pgsty/silo@sha256:635197cb9f36d01bee221d34d1c7d7960f6a95c48b0b6c01d99cd13bdae51a46 \
@@ -1254,7 +1086,7 @@ jobs:
       # apps with no matching tests do not fail --only. The store's defaults
       # name this container.
       - name: Run the S3 integration suite
-        run: scripts/test-partitioned.sh -n 1 -a sqlite apps/arca/test apps/cyfr/test/arca/unit_successor_members_backends_test.exs --warnings-as-errors --only s3_integration
+        run: scripts/test-partitioned.sh -n 1 apps/arca/test apps/cyfr/test/arca/unit_successor_members_backends_test.exs --warnings-as-errors --only s3_integration
       # What the server thought of the requests, when it refused them.
       - name: MinIO logs
         if: failure()
@@ -2214,11 +2046,10 @@ jobs:
       - name: The link proof
         run: tests/link-proof/run.sh
 
-  # A release boots on each database. The `cyfr` release, built as
-  # Dockerfile builds it (MIX_ENV=prod, the adapter chosen at compile time),
-  # started against a fresh database with auto-migration on, from the
-  # deployment file the `cyfr init` built from apps/codex writes: it
-  # migrates the schema itself and answers the readiness check the image's
+  # A release boots. The `cyfr` release, built as Dockerfile builds it
+  # (MIX_ENV=prod), started on a fresh database file, from the deployment
+  # file the `cyfr init` built from apps/codex writes: it migrates the
+  # schema itself and answers the readiness check the image's
   # HEALTHCHECK runs, a server at a domain answers at the address its name implies,
   # and a boot that raises exits non-zero naming why: every boot refusal of
   # the access vectors, and, in a network namespace of its own (a
@@ -2229,40 +2060,15 @@ jobs:
   # reads no `.env`, so a boot that cannot migrate its database is
   # invisible to every other job here.
   release-boot:
-    name: The cyfr release boots on ${{ matrix.db }}
+    name: The cyfr release boots
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        db: [sqlite, postgres]
-    services:
-      # A database of its own, created empty: the boot is what puts a schema
-      # in it. Test-only credentials, never used outside CI. The SQLite leg
-      # does not reach it.
-      postgres:
-        image: postgres:18.6
-        env:
-          POSTGRES_USER: cyfr
-          POSTGRES_PASSWORD: cyfr
-          POSTGRES_DB: cyfr_release_boot
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd pg_isready
-          --health-interval 10s
-          --health-timeout 5s
-          --health-retries 5
-    env:
-      CYFR_DATABASE_URL: ${{ matrix.db == 'postgres' && 'postgres://cyfr:cyfr@localhost:5432/cyfr_release_boot' || '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      # A prod build of its own, per adapter: the adapter is compiled in, so
-      # the two legs can share neither build nor release.
       - name: Cache deps and the prod build
         uses: ./.github/actions/setup-elixir
         with:
-          cache-key-prefix: mix-release-boot-${{ matrix.db }}
+          cache-key-prefix: mix-release-boot
       # Every cell's deployment file is the one `cyfr init`, built from
       # apps/codex, writes.
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -2277,15 +2083,11 @@ jobs:
         run: |
           scripts/ci/retry.sh mix deps.get
           scripts/fetch-prebuilt-binaries.sh
-      # The runner's own database names, against a docker stub: two runs on
-      # one URL name and drop disjoint databases. No database is needed.
-      - name: Each run names and drops databases of its own
-        run: bash tests/release-boot/names-test.sh
-      - name: Boot the release against a fresh ${{ matrix.db }} database
-        run: tests/release-boot/boot.sh ${{ matrix.db }}
+      - name: Boot the release on a fresh database
+        run: tests/release-boot/boot.sh
 
   # The browser harness (tests/browser/README.md): `cyfr` releases started as
-  # release-boot starts one, on SQLite, each proof on cells of its own
+  # release-boot starts one, each proof on cells of its own
   # behind the harness's HTTPS front, driven by the official Playwright
   # image, pinned by digest in tests/browser/harness.sh, so no browser binary
   # is fetched here; Playwright's library comes from
@@ -2369,11 +2171,11 @@ jobs:
         run: |
           scripts/ci/retry.sh mix deps.get
           scripts/fetch-prebuilt-binaries.sh
-      # The SQLite release the shard's proofs reuse, for a shard that opens
-      # with a proof that only reuses one.
-      - name: Build the SQLite release
+      # The release the shard's proofs reuse, for a shard that opens with a
+      # proof that only reuses one.
+      - name: Build the release
         if: matrix.build == 'release'
-        run: tests/release-boot/build.sh sqlite
+        run: tests/release-boot/build.sh
       # What each browser allows a sandboxed frame, recorded; it fails only
       # when it could not observe an attempt.
       - name: The frame-facts experiment

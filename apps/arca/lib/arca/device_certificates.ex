@@ -13,7 +13,7 @@ defmodule Arca.DeviceCertificates do
   row is answered with its `status`, one of the three, as of that read.
 
   Recording a certificate widens what a device may do, so `record/2`
-  proves first that this member still owns its slot (`:not_owner`), and
+  proves first that this server still owns its slot (`:not_owner`), and
   records only for a paired client that stands in the actor's athanor, for
   the same person, whose recorded `device_public_key` is the certificate's:
   a client paired without a device key (a `session` or `api_key` source)
@@ -39,7 +39,7 @@ defmodule Arca.DeviceCertificates do
   alias Arca.Schemas.{DeviceCertificate, PairedClient}
 
   # Recording a certificate widens what a device may do, so its transaction
-  # first proves this member still owns its slot on the database's clock
+  # first proves this server still owns its slot on the database's clock
   # (`Arca.Repo.owned/2`): a stale owner records nothing.
 
   @typedoc "A certificate row, as a plain map with its `status`."
@@ -347,7 +347,6 @@ defmodule Arca.DeviceCertificates do
           p.athanor_id == ^athanor_id and p.id == ^row.paired_client_id and
             p.user_id == ^row.user_id and p.standing == "active"
       )
-      |> QueryHelpers.for_update()
       |> Arca.Repo.one()
 
     cond do

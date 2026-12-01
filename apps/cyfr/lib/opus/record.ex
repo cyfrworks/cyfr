@@ -11,8 +11,8 @@ defmodule Opus.Record do
 
   ## Storage
 
-  Records are stored through `Arca.Execution` in the `executions` table, on
-  either database adapter. The crash-resilient pattern writes a "started"
+  Records are stored through `Arca.Execution` in the `executions` table.
+  The crash-resilient pattern writes a "started"
   record BEFORE execution begins, and updates it with completion/failure
   data AFTER execution finishes.
 

@@ -717,11 +717,6 @@ async function declaredOrigin(browser, browserName, base, proxy, receiver, segme
   }
 }
 
-const NOT_DRIVEN = [
-  ["suspended_on_another_member",
-    "an action after the frame was suspended on another member: a browser cell runs one member on SQLite, so it is proven in the cluster suite (apps/cyfr/test/cluster/frame_suspension_test.exs), the suspension made on one member and refused at the credential's next use on the other"],
-];
-
 async function main() {
   const [segment, cookie, outDir, publicNeighbour] = process.argv.slice(2);
   if (!segment || !cookie || !outDir || !publicNeighbour) {
@@ -754,7 +749,7 @@ async function main() {
   const framed = await frameRequestRefused(home, record[BROWSERS[0]].private.shell_path, cookie);
   writeFileSync(join(outDir, "containment-proof.json"),
     JSON.stringify({ record, session_blind_page: blind ? "held" : "FAILED",
-      frame_request_refused: framed ? "held" : "FAILED", not_driven: NOT_DRIVEN }, null, 2));
+      frame_request_refused: framed ? "held" : "FAILED" }, null, 2));
 
   const names = [...EXPECTED.map((e) => e.name), "suspended_invoke", "self_navigation_foreign",
     "self_navigation_session_page", "sibling_message", "shared_credential_url", "self_navigation_site"];
@@ -779,7 +774,6 @@ async function main() {
     `| ${DECLARED.name} | ${DECLARED.column} | ${BROWSERS.map((b) => (record[b].declared || {}).outcome || "not run").join(" | ")} |`,
     `| session_blind_page | disclosure | ${blind ? "held" : "FAILED"} (asked of the server, with the cookie and without) |`,
     `| frame_request_refused | refused | ${framed ? "held" : "FAILED"} (asked of the server, as a frame and not) |`,
-    ...NOT_DRIVEN.map(([name, why]) => `| ${name} | not driven | ${why} |`),
   ];
   writeFileSync(join(outDir, "containment-proof.md"), table.join("\n") + "\n");
   console.log(table.join("\n"));

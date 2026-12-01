@@ -508,17 +508,14 @@ func TestARestoreChecksAndMakesAKeptBind(t *testing.T) {
 	}
 }
 
-// A restore that writes only the folders programs keep through the stack,
-// of a configuration on PostgreSQL and S3, refuses a cyfr service that
-// names no image, as one that writes its storage does: every write through
-// the stack runs that image.
-func TestARestoreOfTheFoldersAloneRefusesACyfrServiceWithNoImage(t *testing.T) {
-	env := map[string]string{"CYFR_DATABASE": "postgres", "CYFR_DATABASE_URL": pgURL, "CYFR_STORAGE": "s3"}
-	r := newRestoreScenario(t, shippedCompose(t), env, func(s *updateScenario) {
-		s.answer("dump.out", "PGDMP custom-format dump")
+// A restore of a configuration on S3, which writes the folders programs
+// keep and the SQLite database through the stack and no storage root,
+// refuses a cyfr service that names no image: every write through the
+// stack runs that image.
+func TestARestoreOfTheFoldersRefusesACyfrServiceWithNoImage(t *testing.T) {
+	r := newRestoreScenario(t, shippedCompose(t), map[string]string{"CYFR_STORAGE": "s3"}, func(s *updateScenario) {
 		keptFile(t, s.addLocus(), signIn, "token-of-the-program")
 	})
-	r.answer("probe.out", "170004\n")
 	raw, err := os.ReadFile(filepath.Join(r.fake, "config.out"))
 	if err != nil {
 		t.Fatal(err)

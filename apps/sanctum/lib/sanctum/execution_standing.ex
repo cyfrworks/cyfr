@@ -54,7 +54,7 @@ defmodule Sanctum.ExecutionStanding do
 
   @doc """
   Whether `grant` stands: its athanor exists, is active and is at exactly
-  the grant's generation, read under the athanor row's shared lock. Only
+  the grant's generation, read under the transaction's write lock. Only
   inside an execution write's transaction; raises outside one. `:ok`,
   `{:error, :not_standing}`, or `{:error, :unavailable}` when the store
   cannot answer.

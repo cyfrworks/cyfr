@@ -58,8 +58,8 @@ defmodule Cyfr.Platform.Settings do
   than the one it last applied is never applied over it, whether it
   arrives late or out of order. Where a claimant runs it also asks the
   store every `Arca.PlatformSettings.ttl_ms/0`, so a member that missed a
-  message converges within that bound, and publishes the revision it has
-  observed, which `list/0` reports per member.
+  message converges within that bound. `list/0` reports the revision it
+  has observed.
 
   ## Without the console
 
@@ -162,7 +162,7 @@ defmodule Cyfr.Platform.Settings do
     else
       {:error, :unavailable} ->
         raise "[Cyfr] FATAL: the platform settings' pins could not be read, so this " <>
-                "server cannot tell whether its environment agrees with the cluster's."
+                "server cannot tell whether its environment agrees with a live server's."
 
       _nothing_to_refuse ->
         :ok
@@ -201,8 +201,7 @@ defmodule Cyfr.Platform.Settings do
     "[Cyfr] FATAL: this server's environment disagrees with a live server's on a " <>
       "pinned setting.\n\n" <>
       lines <>
-      "\n\nA pinned value changes cluster-wide by stopping every server that holds the " <>
-      "old pin before starting the first one with the new."
+      "\n\nStop the live server before starting this one."
   end
 
   @doc """
@@ -451,9 +450,8 @@ defmodule Cyfr.Platform.Settings do
   defp source([], nil), do: "default"
   defp source([], _row), do: "operator"
 
-  # The members `list/0` reports: the live roster this member last read,
-  # or this member alone where no claimant runs, each with the revision
-  # its settings process last said it observed.
+  # The member `list/0` reports: this server, with the revision its
+  # settings process last said it observed.
   defp members(me) do
     observed =
       case Process.whereis(__MODULE__) do
@@ -461,13 +459,7 @@ defmodule Cyfr.Platform.Settings do
         pid -> GenServer.call(pid, :observed)
       end
 
-    names =
-      case Cyfr.Cell.roster() do
-        [] -> [me]
-        roster -> roster
-      end
-
-    for name <- Enum.sort(names), do: %{member: name, revision: Map.get(observed, name)}
+    [%{member: me, revision: Map.get(observed, me)}]
   end
 
   @doc """
@@ -657,8 +649,7 @@ defmodule Cyfr.Platform.Settings do
       poll_ms: Keyword.get(opts, :poll_ms, Store.ttl_ms()),
       observed: boot_revision,
       level_revision: boot_revision,
-      level_from_row?: :persistent_term.get(@level_from_row, false),
-      members: %{}
+      level_from_row?: :persistent_term.get(@level_from_row, false)
     }
 
     state =
@@ -670,7 +661,7 @@ defmodule Cyfr.Platform.Settings do
         state
       end
 
-    {:ok, publish(state)}
+    {:ok, state}
   end
 
   @impl true
@@ -678,20 +669,15 @@ defmodule Cyfr.Platform.Settings do
     do: {:reply, :ok, observe(change, state)}
 
   def handle_call(:observed, _from, state),
-    do: {:reply, Map.put(state.members, state.member, state.observed), state}
+    do: {:reply, %{state.member => state.observed}, state}
 
   @impl true
   def handle_info(%SettingsChanged{kind: :changed} = change, state),
     do: {:noreply, observe(change, state)}
 
-  def handle_info(%SettingsChanged{kind: :observed, member: member, revision: revision}, state) do
-    {:noreply,
-     %{state | members: Map.update(state.members, member, revision, &max(&1, revision))}}
-  end
-
   def handle_info(:poll, state) do
     Process.send_after(self(), :poll, state.poll_ms)
-    {:noreply, state |> poll() |> publish()}
+    {:noreply, poll(state)}
   end
 
   def handle_info(msg, state) do
@@ -775,18 +761,9 @@ defmodule Cyfr.Platform.Settings do
   end
 
   defp advance(%{observed: observed} = state, revision) when revision > observed,
-    do: publish(%{state | observed: revision})
+    do: %{state | observed: revision}
 
   defp advance(state, _revision), do: state
-
-  defp publish(state) do
-    Cyfr.Bus.broadcast_global(
-      Cyfr.Bus.settings_changed(),
-      SettingsChanged.new(:observed, member: state.member, revision: state.observed)
-    )
-
-    state
-  end
 
   # Once this member holds its slot (its pins were recorded by the claim):
   # each value its environment pins is written as the deployment's row, so

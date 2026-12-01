@@ -72,9 +72,9 @@ defmodule Cyfr.Providers.Settings do
         ],
         description:
           "The server's platform settings — platform admins only. A live change reaches new " <>
-            "and refreshed work on every server within the settings cache's bound, not work " <>
-            "in flight; a restart setting applies at each server's next start. A setting " <>
-            "the deployment's environment pins is read-only here.",
+            "and refreshed work within the settings cache's bound, not work in flight; a " <>
+            "restart setting applies at the server's next start. A setting the " <>
+            "deployment's environment pins is read-only here.",
         title: "Platform Settings"
       )
     ]

@@ -81,6 +81,6 @@ defmodule Arca.SchemaFingerprint do
 
     "[Arca] FATAL: #{database} #{what}; this release's schema is #{@fingerprint}. " <>
       "There is no upgrade path. Delete the database (the SQLite file and its -wal/-shm " <>
-      "siblings, or DROP DATABASE on Postgres) and restart so it is created fresh."
+      "siblings) and restart so it is created fresh."
   end
 end

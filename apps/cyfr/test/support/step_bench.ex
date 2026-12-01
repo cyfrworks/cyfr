@@ -80,7 +80,6 @@ defmodule Cyfr.Test.StepBench do
           warmup: non_neg_integer(),
           mode: mode(),
           commit: String.t(),
-          database: module(),
           storage: module(),
           upstream_port: :inet.port_number(),
           upstream: pid(),
@@ -195,7 +194,7 @@ defmodule Cyfr.Test.StepBench do
       [
         "#{report.steps} model steps on #{@stub} after #{report.warmup} warmup, mode #{report.mode}",
         "commit: #{report.commit}",
-        "database: #{inspect(report.database)}  storage: #{inspect(report.storage)}",
+        "storage: #{inspect(report.storage)}",
         "upstream: #{report.fetches} one-byte fetches, #{report.attached_fetches} with the key attached",
         "",
         header | lines
@@ -486,7 +485,6 @@ defmodule Cyfr.Test.StepBench do
         warmup: warmup,
         mode: bench.mode,
         commit: commit,
-        database: Arca.repo_adapter(),
         storage: Arca.Storage.configured_adapter(),
         upstream_port: bench.port,
         upstream: bench.server,

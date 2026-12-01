@@ -262,7 +262,7 @@ defmodule Arca.Files do
   one at a time, by their own verbs. The server's store of unit
   revisions, a shaped folder's `.staging/`, refuses as
   `{:reserved_path, path}` (`Arca.Overlay.reserved/1`). A unit's removal
-  by a member whose slot is not live removes nothing and refuses as
+  by a server whose slot is not live removes nothing and refuses as
   `:not_owner`.
   """
   @spec delete(Prima.Actor.t(), String.t()) :: {:ok, %{deleted: String.t()}} | {:error, term()}
@@ -763,7 +763,7 @@ defmodule Arca.Files do
   def clash(path) when is_binary(path),
     do: {:conflict, "'#{path}' cannot go there: a file and a folder would share a name"}
 
-  # A write or removal refused for this member's slot (a unit's commit or
+  # A write or removal refused for this server's slot (a unit's commit or
   # retirement) changed nothing, and reads as the ownership refusal itself.
   defp storage_error(_verb, _path, :not_owner), do: {:error, :not_owner}
 

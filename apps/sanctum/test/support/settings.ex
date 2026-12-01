@@ -78,8 +78,7 @@ defmodule Sanctum.Test.Settings do
   @doc """
   Make the store unable to answer for the rest of the calling test, by
   renaming its table inside the test's own sandbox transaction, which the
-  sandbox rolls back. On PostgreSQL the next failed statement ends the
-  transaction, so a test does this last among its database steps.
+  sandbox rolls back.
   """
   @spec break_store!() :: :ok
   def break_store! do

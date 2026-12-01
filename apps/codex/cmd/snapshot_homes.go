@@ -312,7 +312,7 @@ func (r *restorer) writeHomes() error {
 	}
 	if k.mount.Type == "volume" && !r.keptPresent {
 		ctx, cancel := r.detached(composeRunTimeout)
-		_, err = r.dockerOutput(ctx, nil, "volume", "create",
+		_, err = r.dockerOutput(ctx, "volume", "create",
 			"--label", "com.docker.compose.project="+access.ProjectName("."),
 			"--label", "com.docker.compose.volume="+k.volume, k.mount.Source)
 		cancel()
@@ -334,8 +334,7 @@ func (r *restorer) writeHomes() error {
 // checkRoom refuses, before anything stops, a snapshot the disk that holds
 // backups/ has not the room for: the folders programs keep, the storage
 // root and the SQLite database, each as many bytes as it takes on its own
-// disk (du), and a twentieth more for the archives' own records. A
-// PostgreSQL dump is not counted: its size is known only once it is made.
+// disk (du), and a twentieth more for the archives' own records.
 func (u *updater) checkRoom() error {
 	c := u.config
 	type need struct {
@@ -364,7 +363,7 @@ func (u *updater) checkRoom() error {
 	if c.storage == "local" {
 		measure("the storage root", false, c.dataPath)
 	}
-	if c.adapter == "sqlite" && (c.storage != "local" || !underPath(c.dbReal, c.dataPath)) {
+	if c.storage != "local" || !underPath(c.dbReal, c.dataPath) {
 		measure("the database", false, c.dbReal)
 	}
 	if !measured {

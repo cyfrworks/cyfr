@@ -953,7 +953,7 @@ defmodule Arca.SecurityTransitionsRestoreTest do
   end
 
   # ---------------------------------------------------------------------------
-  # Failure injection, per adapter
+  # Failure injection
   # ---------------------------------------------------------------------------
 
   defp fail_on!(table, event), do: trigger!(table, event, :fail)
@@ -962,38 +962,16 @@ defmodule Arca.SecurityTransitionsRestoreTest do
   defp trigger!(table, event, mode) do
     name = "rs_#{mode}_#{table}_#{String.downcase(event)}"
 
-    if Arca.Test.Adapter.sqlite?() do
-      body =
-        if mode == :fail,
-          do: "SELECT RAISE(ABORT, 'injected #{event} failure');",
-          else: "SELECT RAISE(IGNORE);"
+    body =
+      if mode == :fail,
+        do: "SELECT RAISE(ABORT, 'injected #{event} failure');",
+        else: "SELECT RAISE(IGNORE);"
 
-      Arca.Repo.query!("CREATE TRIGGER #{name} BEFORE #{event} ON #{table} BEGIN #{body} END")
-    else
-      body =
-        if mode == :fail,
-          do: "RAISE EXCEPTION 'injected #{event} failure';",
-          else: "RETURN NULL;"
-
-      Arca.Repo.query!(
-        "CREATE FUNCTION #{name}() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN #{body} END $$"
-      )
-
-      Arca.Repo.query!(
-        "CREATE TRIGGER #{name} BEFORE #{event} ON #{table} " <>
-          "FOR EACH ROW EXECUTE FUNCTION #{name}()"
-      )
-    end
-
+    Arca.Repo.query!("CREATE TRIGGER #{name} BEFORE #{event} ON #{table} BEGIN #{body} END")
     {name, table}
   end
 
-  defp clear_failure!({name, table}) do
-    if Arca.Test.Adapter.sqlite?() do
-      Arca.Repo.query!("DROP TRIGGER IF EXISTS #{name}")
-    else
-      Arca.Repo.query!("DROP TRIGGER IF EXISTS #{name} ON #{table}")
-      Arca.Repo.query!("DROP FUNCTION IF EXISTS #{name}()")
-    end
+  defp clear_failure!({name, _table}) do
+    Arca.Repo.query!("DROP TRIGGER IF EXISTS #{name}")
   end
 end

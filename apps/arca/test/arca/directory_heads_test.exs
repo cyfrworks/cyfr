@@ -714,16 +714,14 @@ defmodule Arca.DirectoryHeadsRaceTest do
   advance locks the account's people first, and a binding holds its
   person's lock and reads the cached head under it, so the two serialize
   in either order: an advance waiting behind a binding retires it, and a
-  binding waiting behind an advance reads the new head and is refused. On
-  PostgreSQL the waiter blocks on the person's row; on SQLite at the lock
-  its transaction takes at entry. A sweep waiting behind a refresh of a
-  head it chose keeps the refreshed head.
+  binding waiting behind an advance reads the new head and is refused. The
+  waiter blocks at the lock its transaction takes at entry. A sweep waiting
+  behind a refresh of a head it chose keeps the refreshed head.
   """
 
   use ExUnit.Case, async: false
 
   import Ecto.Query
-  import Arca.Test.Adapter, only: [postgres?: 0]
 
   alias Arca.{ControlPlane, DeviceCertificates, DirectoryHeads, PairedClients}
   alias Arca.{PersonIdentities, SessionStorage}
@@ -738,7 +736,6 @@ defmodule Arca.DirectoryHeadsRaceTest do
     User
   }
 
-  alias Arca.Test.LockWait
   alias Ecto.Adapters.SQL.Sandbox
 
   @slot_keys [
@@ -746,8 +743,6 @@ defmodule Arca.DirectoryHeadsRaceTest do
     {Arca.ControlPlane, :generation},
     {Arca.ControlPlane, :slot}
   ]
-
-  @gate 7_310_002
 
   defp unboxed(fun), do: Sandbox.unboxed_run(Arca.Repo, fun)
   defp server, do: Prima.Actor.system()
@@ -838,81 +833,6 @@ defmodule Arca.DirectoryHeadsRaceTest do
     slot
   end
 
-  # The connection's backend, on PostgreSQL, for the test to watch it wait.
-  defp backend do
-    if postgres?(), do: hd(hd(Arca.Repo.query!("SELECT pg_backend_pid()").rows))
-  end
-
-  # A trigger that holds a connection which set `arca_test.gate` before
-  # `table`'s next `event` statement, until the test opens the gate.
-  defp install_gate!(table, event \\ "UPDATE") do
-    unboxed(fn ->
-      Arca.Repo.query!("""
-      CREATE OR REPLACE FUNCTION arca_test_gate() RETURNS trigger LANGUAGE plpgsql AS $$
-      BEGIN
-        IF current_setting('arca_test.gate', true) = 'on' THEN
-          PERFORM pg_advisory_lock(#{@gate});
-          PERFORM pg_advisory_unlock(#{@gate});
-        END IF;
-        IF TG_LEVEL = 'ROW' THEN RETURN NEW; END IF;
-        RETURN NULL;
-      END $$
-      """)
-
-      Arca.Repo.query!(
-        "CREATE TRIGGER arca_test_gate BEFORE #{event} ON #{table} " <>
-          "FOR EACH STATEMENT EXECUTE FUNCTION arca_test_gate()"
-      )
-    end)
-
-    on_exit(fn ->
-      unboxed(fn ->
-        Arca.Repo.query!("DROP TRIGGER IF EXISTS arca_test_gate ON #{table}")
-        Arca.Repo.query!("DROP FUNCTION IF EXISTS arca_test_gate()")
-      end)
-    end)
-  end
-
-  # The gate's key is held in a transaction the holder keeps open until
-  # `open_gate!/1`. A holder that dies with its case is mid-transaction, so
-  # its connection is closed rather than lent again, and the key goes with
-  # it: a session lock would stay held on the pooled connection.
-  defp close_gate! do
-    test = self()
-
-    holder =
-      Task.async(fn ->
-        unboxed(fn ->
-          Arca.Repo.transaction(
-            fn ->
-              Arca.Repo.query!("SELECT pg_advisory_xact_lock($1)", [@gate])
-              send(test, :gate_closed)
-              receive do: (:open -> :ok)
-            end,
-            timeout: :infinity
-          )
-        end)
-      end)
-
-    assert_receive :gate_closed, 5_000
-    holder
-  end
-
-  defp open_gate!(holder) do
-    send(holder.pid, :open)
-    Task.await(holder)
-  end
-
-  defp gated(fun) do
-    Arca.Repo.query!("SELECT set_config('arca_test.gate', 'on', false)")
-
-    try do
-      fun.()
-    after
-      Arca.Repo.query!("SELECT set_config('arca_test.gate', '', false)")
-    end
-  end
-
   defp session(user_id, kid, head, hash, opts) do
     SessionStorage.create_session(
       hash,
@@ -926,45 +846,6 @@ defmodule Arca.DirectoryHeadsRaceTest do
       },
       Keyword.merge(Arca.Test.Actor.issuance(user_id), opts)
     )
-  end
-
-  # A device key's client of the person, paired under `head` in an athanor
-  # of the case's own, and a certificate for it bound to the same head, as
-  # `DeviceCertificates.record/2` takes one: the athanor's actor and the
-  # certificate's attributes.
-  defp certificate(user_id, identifier, head) do
-    actor = Prima.Actor.in_athanor("ath_race_#{System.unique_integer([:positive])}")
-    device_key = :crypto.strong_rand_bytes(32)
-    kid = Prima.Identity.Key.kid(device_key)
-    now = DateTime.utc_now()
-
-    {:ok, client} =
-      unboxed(fn ->
-        PairedClients.record(actor, %{
-          user_id: user_id,
-          source_kind: "device_cert",
-          source_id: Prima.Digest.sha256(device_key),
-          device_public_key: device_key,
-          kid: kid,
-          head: head
-        })
-      end)
-
-    {actor,
-     %{
-       paired_client_id: client.id,
-       user_id: user_id,
-       identifier: identifier,
-       kid: kid,
-       head: head,
-       device_public_key: device_key,
-       issuing_home: "https://home.example",
-       audience_home: "https://home.example",
-       not_before: DateTime.add(now, -60, :second),
-       expires_at: DateTime.add(now, 3600, :second),
-       certificate: "cert-#{System.unique_integer()}",
-       digest: digest("cert")
-     }}
   end
 
   defp advance(identifier, old, new, kid) do
@@ -1015,149 +896,18 @@ defmodule Arca.DirectoryHeadsRaceTest do
     advancer =
       Task.async(fn ->
         unboxed(fn ->
-          send(test, {:advancer, backend()})
+          send(test, :advancer)
           advance(identifier, old, new, kid)
         end)
       end)
 
-    assert_receive {:advancer, pid}, 5_000
-    if postgres?(), do: LockWait.await_lock_wait!(pid, [~s("users"), "FOR UPDATE"])
+    assert_receive :advancer, 5_000
     refute Task.yield(advancer, 300), "the advance retired while a session bound the old head"
 
     send(issuer.pid, :go)
     assert :ok = Task.await(issuer, 25_000)
     assert {:ok, %{retired: %{session_hashes: [^hash]}}} = Task.await(advancer, 25_000)
     refute unboxed(fn -> Arca.Repo.exists?(where(Session, token_hash: ^hash)) end)
-  end
-
-  # The advance has no pause point but a PostgreSQL trigger; SQLite's write lock orders it.
-  @tag :postgres
-  test "a session waiting behind the advance reads the new head and is refused", %{
-    user_id: user_id,
-    identifier: identifier,
-    old: old,
-    kid: kid
-  } do
-    test = self()
-    new = digest("new")
-    install_gate!("directory_heads")
-    gate = close_gate!()
-
-    advancer =
-      Task.async(fn ->
-        unboxed(fn ->
-          send(test, {:advancer, backend()})
-          gated(fn -> advance(identifier, old, new, kid) end)
-        end)
-      end)
-
-    assert_receive {:advancer, advancing}, 5_000
-    LockWait.await_lock_wait!(advancing, [~s(UPDATE "directory_heads")], event: "advisory")
-    hash = :crypto.strong_rand_bytes(32)
-
-    issuer =
-      Task.async(fn ->
-        unboxed(fn ->
-          send(test, {:issuer, backend()})
-          session(user_id, kid, old, hash, [])
-        end)
-      end)
-
-    assert_receive {:issuer, issuing}, 5_000
-    LockWait.await_lock_wait!(issuing, [~s("users"), "FOR UPDATE"])
-    refute Task.yield(issuer, 300), "the session bound a head the advance was moving"
-
-    open_gate!(gate)
-    assert {:ok, %{retired: %{session_hashes: []}}} = Task.await(advancer, 25_000)
-    assert {:error, :stale_head} = Task.await(issuer, 25_000)
-    refute unboxed(fn -> Arca.Repo.exists?(where(Session, token_hash: ^hash)) end)
-  end
-
-  # The record has no pause point but a PostgreSQL trigger, nor has the
-  # advance; SQLite's write lock orders them.
-  @tag :postgres
-  test "an advance waiting behind a certificate binding the removed key revokes it", %{
-    user_id: user_id,
-    identifier: identifier,
-    old: old
-  } do
-    test = self()
-    {actor, attrs} = certificate(user_id, identifier, old)
-    install_gate!("device_certificates", "INSERT")
-    gate = close_gate!()
-
-    issuer =
-      Task.async(fn ->
-        unboxed(fn ->
-          send(test, {:issuer, backend()})
-          gated(fn -> DeviceCertificates.record(actor, attrs) end)
-        end)
-      end)
-
-    assert_receive {:issuer, issuing}, 5_000
-    LockWait.await_lock_wait!(issuing, [~s(INSERT INTO "device_certificates")], event: "advisory")
-    new = digest("new")
-
-    advancer =
-      Task.async(fn ->
-        unboxed(fn ->
-          send(test, {:advancer, backend()})
-          advance(identifier, old, new, attrs.kid)
-        end)
-      end)
-
-    assert_receive {:advancer, advancing}, 5_000
-    LockWait.await_lock_wait!(advancing, [~s("users"), "FOR UPDATE"])
-    refute Task.yield(advancer, 300), "the advance retired while a certificate bound the old head"
-
-    open_gate!(gate)
-    assert {:ok, %{id: id}} = Task.await(issuer, 25_000)
-    assert {:ok, %{retired: %{certificate_ids: [^id]}}} = Task.await(advancer, 25_000)
-    assert {:ok, %{status: "revoked"}} = unboxed(fn -> DeviceCertificates.get(actor, id) end)
-  end
-
-  @tag :postgres
-  test "a certificate waiting behind the advance reads the new head and is refused", %{
-    user_id: user_id,
-    identifier: identifier,
-    old: old
-  } do
-    test = self()
-    {actor, attrs} = certificate(user_id, identifier, old)
-    new = digest("new")
-    install_gate!("directory_heads")
-    gate = close_gate!()
-
-    advancer =
-      Task.async(fn ->
-        unboxed(fn ->
-          send(test, {:advancer, backend()})
-          gated(fn -> advance(identifier, old, new, attrs.kid) end)
-        end)
-      end)
-
-    assert_receive {:advancer, advancing}, 5_000
-    LockWait.await_lock_wait!(advancing, [~s(UPDATE "directory_heads")], event: "advisory")
-
-    issuer =
-      Task.async(fn ->
-        unboxed(fn ->
-          send(test, {:issuer, backend()})
-          DeviceCertificates.record(actor, attrs)
-        end)
-      end)
-
-    assert_receive {:issuer, issuing}, 5_000
-    LockWait.await_lock_wait!(issuing, [~s("users"), "FOR UPDATE"])
-    refute Task.yield(issuer, 300), "the certificate bound a head the advance was moving"
-
-    open_gate!(gate)
-    assert {:ok, %{retired: %{certificate_ids: []}}} = Task.await(advancer, 25_000)
-    assert {:error, :stale_head} = Task.await(issuer, 25_000)
-
-    refute unboxed(fn ->
-             Arca.Repo.exists?(where(DeviceCertificate, digest: ^attrs.digest))
-           end)
   end
 
   test "a sweep waiting behind a refresh of the head it chose keeps the refreshed head" do
@@ -1207,13 +957,12 @@ defmodule Arca.DirectoryHeadsRaceTest do
     sweeper =
       Task.async(fn ->
         unboxed(fn ->
-          send(test, {:sweeper, backend()})
+          send(test, :sweeper)
           DirectoryHeads.sweep(server(), 300_000, 100)
         end)
       end)
 
-    assert_receive {:sweeper, sweeping}, 5_000
-    if postgres?(), do: LockWait.await_lock_wait!(sweeping, [~s(DELETE FROM "directory_heads")])
+    assert_receive :sweeper, 5_000
     refute Task.yield(sweeper, 300), "the sweep went ahead of a refresh holding the head"
 
     send(refresher.pid, :go)

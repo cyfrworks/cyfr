@@ -32,13 +32,13 @@ defmodule Arca.McpServerStorage do
 
   Every write that changes a row raises its epoch and its revision in the
   same statement. `bump_epoch/3` is the one host-owned write, published
-  under this member's live ownership of its slot and the revision it read
+  under this server's live ownership of its slot and the revision it read
   (`Arca.FencedPublication`). The others (`insert/2`, `update/4`,
   `delete/3`) are a person's writes, made without the slot check, and
   answer the written row as the database returned it.
 
   `insert/2` counts the athanor's servers against the caller's cap and
-  inserts in one locking transaction under the athanor's row lock.
+  inserts in one locking transaction.
   """
 
   import Ecto.Query
@@ -183,7 +183,7 @@ defmodule Arca.McpServerStorage do
 
   Attrs must also include `:cap`, the most servers the athanor may hold,
   which the caller names (`Emissary.External.Provider`), and 0 no ceiling;
-  it is not stored. One locking transaction locks the athanor's row,
+  it is not stored. One locking transaction reads the athanor's row,
   counts its servers and inserts, so creates racing for the last place
   leave one row in it. Refused with `:server_cap` at `cap`, `:not_found`
   when the athanor has no row, `:no_athanor` for an actor that names none,
@@ -231,14 +231,14 @@ defmodule Arca.McpServerStorage do
   Delete an MCP server config by name, scoped to the given tenant, and
   answer the row that was deleted.
 
-  In one transaction the row is locked, every profile whose head stands
+  In one locking transaction the row is read, every profile whose head stands
   on it is blocked to ask again (`Arca.ConsentStorage.head_profiles_on_row/2`
   through `block_dependents/4`, the order a revision binding the row
   takes), and then the row is deleted.
 
   With `expected` (`%{id, epoch}`, the row a person confirmed removing),
   the row under `name` must still be that row at that epoch, compared
-  under its lock: another row made under the name, or the row written
+  in that transaction: another row made under the name, or the row written
   since, is `{:error, :stale_epoch}` and nothing is written.
   """
   @spec delete(Prima.Actor.t(), String.t(), expected() | nil) ::
@@ -278,7 +278,8 @@ defmodule Arca.McpServerStorage do
   defp as_expected(%McpServer{id: id, epoch: epoch}, %{id: id, epoch: epoch}), do: :ok
   defp as_expected(_row, _expected), do: {:error, :stale_epoch}
 
-  # Read under the row's lock, so every writer of a row is held to it.
+  # Read in the writer's locking transaction, so every writer of a row is
+  # held to it.
   defp driver_kept(%McpServer{home: "kept"} = row, written) do
     kept = driver(row)
     becomes = Map.merge(row, written)
@@ -296,14 +297,13 @@ defmodule Arca.McpServerStorage do
   defp locked(actor, name) do
     from(s in McpServer, where: s.name == ^name)
     |> where_tenant(actor)
-    |> Arca.QueryHelpers.for_update()
     |> Arca.Repo.one()
   end
 
   @doc """
   Update fields of a server config (`:transport`, `:url`, `:config_json`,
   `:enabled` and the program columns, `@program_columns`) and raise its
-  epoch, in one transaction under the row's lock.
+  epoch, in one locking transaction.
 
   With `expected` (`%{id, epoch}`, the row the caller read and a person
   confirmed changing), the write happens only while the row under `name`
@@ -365,7 +365,7 @@ defmodule Arca.McpServerStorage do
   else changed, and answer the row as the publication wrote it.
 
   A host-owned write: the row is read, and its raised epoch published
-  under this member's slot (`Arca.ControlPlane.member_slot/0`) over the
+  under this server's slot (`Arca.ControlPlane.member_slot/0`) over the
   revision read (`Arca.FencedPublication.publish/3`). With
   `expected_epoch`, the row must also still be at that epoch; the
   revision compare-and-set carries that read to the publication.
@@ -374,7 +374,7 @@ defmodule Arca.McpServerStorage do
     * `{:error, :stale}` — the row moved between the read and the
       publication (with no `expected_epoch`: nothing was raised by this
       call, and a caller that still needs the raise reads again).
-    * `{:error, :not_owner}` — this member does not hold its slot, live;
+    * `{:error, :not_owner}` — this server does not hold its slot, live;
       nothing is written.
     * `{:error, :budget}` — the publication outran its transaction budget.
   """
@@ -504,8 +504,8 @@ defmodule Arca.McpServerStorage do
   defp server_cap(cap) when is_integer(cap) and cap >= 0, do: {:ok, cap}
   defp server_cap(_cap), do: {:error, {:validation, %{cap: ["must be a non-negative integer"]}}}
 
-  # One locking transaction: the athanor's row is locked before the count,
-  # so creates in one athanor count and insert one at a time.
+  # One locking transaction: the athanor's row is read before the count,
+  # and creates count and insert one at a time under the write lock.
   defp capped_insert(actor, row, cap) do
     Arca.Repo.locking_transaction(fn ->
       with {:ok, _athanor} <- lock_athanor(actor),
@@ -520,14 +520,13 @@ defmodule Arca.McpServerStorage do
 
   defp lock_athanor(%Prima.Actor{athanor_id: athanor_id}) do
     case from(a in Athanor, where: a.id == ^athanor_id)
-         |> Arca.QueryHelpers.for_update()
          |> Arca.Repo.one() do
       nil -> {:error, :not_found}
       athanor -> {:ok, athanor}
     end
   end
 
-  # Every server row of the athanor, read under its row lock. A cap of 0
+  # Every server row of the athanor, read in the insert's transaction. A cap of 0
   # is no ceiling, the meaning the operator's setting gives it, and counts
   # nothing.
   defp below_cap(_actor, 0), do: :ok

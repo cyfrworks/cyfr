@@ -1618,7 +1618,7 @@ defmodule Emissary.External.Server do
   defp backends_reason(:control_plane_lost), do: "this server does not own its control plane"
 
   defp backends_reason(:claimed_elsewhere),
-    do: "another server of the cluster holds this server's program"
+    do: "another boot of this server holds its program"
 
   defp backends_reason(:claim_unavailable),
     do: "which server holds this server's program could not be read"

@@ -512,9 +512,8 @@ end
 defmodule Arca.SharesConcurrencyTest do
   @moduledoc """
   A share's writers on connections of their own: inside the sandbox one
-  shared connection would serialize the writers the cases are about. On
-  PostgreSQL the waiting writer is seen waiting on its row lock; on
-  SQLite the transaction holding the write lock is what it waits for.
+  shared connection would serialize the writers the cases are about. The
+  waiting writer waits for the transaction holding the write lock.
   Every row a case writes is removed when it ends.
   """
 
@@ -595,30 +594,10 @@ defmodule Arca.SharesConcurrencyTest do
   end
 
   # Start `write` on its own connection and answer once it is seen
-  # waiting: on PostgreSQL on a lock in a statement naming `fragments`, on
-  # SQLite still unanswered while the holder holds the write lock.
-  defp waiting(write, fragments) do
-    parent = self()
-
-    task =
-      Task.async(fn ->
-        unboxed(fn ->
-          if Arca.Test.Adapter.postgres?() do
-            %{rows: [[pid]]} = Arca.Repo.query!("SELECT pg_backend_pid()")
-            send(parent, {:backend, pid})
-          end
-
-          write.()
-        end)
-      end)
-
-    if Arca.Test.Adapter.postgres?() do
-      assert_receive {:backend, pid}, 10_000
-      :ok = Arca.Test.LockWait.await_lock_wait!(pid, fragments)
-    else
-      assert Task.yield(task, 300) == nil
-    end
-
+  # waiting: still unanswered while the holder holds the write lock.
+  defp waiting(write) do
+    task = Task.async(fn -> unboxed(write) end)
+    assert Task.yield(task, 300) == nil
     task
   end
 
@@ -647,12 +626,9 @@ defmodule Arca.SharesConcurrencyTest do
     assert {_task, _holder, {:ok, %{affected: [], rebound_share_ids: []}}} = held
 
     create =
-      waiting(
-        fn ->
-          Arca.Test.Shares.create(terry.actor, %{entry_id: entry.id, audience: "everyone"})
-        end,
-        ["vault_entries", "FOR UPDATE"]
-      )
+      waiting(fn ->
+        Arca.Test.Shares.create(terry.actor, %{entry_id: entry.id, audience: "everyone"})
+      end)
 
     assert {:ok, {:ok, %{affected: [], rebound_share_ids: []}}} = release(held)
     assert Task.await(create, 15_000) == {:error, :disclosed_not_shareable}
@@ -673,15 +649,12 @@ defmodule Arca.SharesConcurrencyTest do
       end)
 
     move =
-      waiting(
-        fn ->
-          Arca.Shares.set_audience(terry.actor, share.id, @everyone, %{
-            audience: "thread",
-            thread_id: thread.id
-          })
-        end,
-        ["shared_threads", "FOR UPDATE"]
-      )
+      waiting(fn ->
+        Arca.Shares.set_audience(terry.actor, share.id, @everyone, %{
+          audience: "thread",
+          thread_id: thread.id
+        })
+      end)
 
     assert {:ok, {:ok, %{status: "archived"}}} = release(held)
     assert Task.await(move, 15_000) == {:error, :not_member}
@@ -698,11 +671,7 @@ defmodule Arca.SharesConcurrencyTest do
 
     held = holding(fn -> Arca.ShareUsage.claim(terry.actor, share.id, "usr_alice", @everyone) end)
 
-    revoke =
-      waiting(
-        fn -> Arca.Shares.revoke(terry.actor, share.id, "needs_consent") end,
-        ["shares", "FOR UPDATE"]
-      )
+    revoke = waiting(fn -> Arca.Shares.revoke(terry.actor, share.id, "needs_consent") end)
 
     assert {:ok, {:ok, %{person: 1}}} = release(held)
     assert {:ok, %{share_ids: [id]}} = Task.await(revoke, 15_000)
@@ -721,10 +690,7 @@ defmodule Arca.SharesConcurrencyTest do
     held = holding(fn -> Arca.Shares.revoke(terry.actor, share.id, "needs_consent") end)
 
     claim =
-      waiting(
-        fn -> Arca.ShareUsage.claim(terry.actor, share.id, "usr_alice", @everyone) end,
-        ["shares", "FOR SHARE"]
-      )
+      waiting(fn -> Arca.ShareUsage.claim(terry.actor, share.id, "usr_alice", @everyone) end)
 
     assert {:ok, {:ok, %{share_ids: [_]}}} = release(held)
     assert Task.await(claim, 15_000) == {:error, {:share_unavailable, "revoked"}}

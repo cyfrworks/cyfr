@@ -632,12 +632,11 @@ defmodule Cyfr.Test.ChatFixture do
   defp flat(value), do: inspect(value, limit: :infinity, printable_limit: :infinity)
 
   defp tables do
-    sql =
-      if Arca.repo_adapter() == Ecto.Adapters.Postgres,
-        do: "SELECT tablename FROM pg_tables WHERE schemaname = current_schema()",
-        else: "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'"
+    %{rows: rows} =
+      Arca.Repo.query!(
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'"
+      )
 
-    %{rows: rows} = Arca.Repo.query!(sql)
     Enum.map(rows, fn [name] -> name end)
   end
 

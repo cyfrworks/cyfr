@@ -121,7 +121,7 @@ defmodule Arca.Outbox do
 
   @doc """
   The athanors holding a record of `kind` that `consumer` has not
-  receipted: where a consumer has work, read once across the cell.
+  receipted: where a consumer has work, read once across athanors.
   """
   @spec pending_athanors(String.t(), String.t()) ::
           {:ok, [String.t()]} | {:error, :database_error}

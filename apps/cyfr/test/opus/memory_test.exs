@@ -656,7 +656,7 @@ defmodule Opus.MemoryTest do
   end
 
   describe "the endpoints asked" do
-    test "are each worker, the builds service when this CYFR has one, and the backends service unless a cluster runs" do
+    test "are each worker, the builds service when this CYFR has one, and the backends service" do
       key = :crypto.strong_rand_bytes(32)
 
       assert ["wrk_local"] = Enum.map(Opus.Memory.endpoints([]), & &1.name)
@@ -667,12 +667,6 @@ defmodule Opus.MemoryTest do
 
           assert [{"wrk_local", :runtime}, {"builds", :builds}, {"local", :backends}] =
                    Enum.map(Opus.Memory.endpoints(programs), &{&1.name, &1.service})
-
-          assert [{"wrk_local", :runtime}, {"builds", :builds}] =
-                   Enum.map(
-                     Opus.Memory.endpoints(programs ++ [cluster: true]),
-                     &{&1.name, &1.service}
-                   )
         end)
       end)
     end

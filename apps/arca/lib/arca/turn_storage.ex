@@ -24,8 +24,7 @@ defmodule Arca.TurnStorage do
 
   Multi-row writes that append a message run under `with_seq_retry/1`:
   the `(thread_id, seq)` race surfaces as a changeset raise inside
-  the transaction and the whole transaction is retried, since a retry
-  inside an aborted Postgres transaction cannot land.
+  the transaction and the whole transaction is retried.
 
   ## The turn's read threads
 
@@ -46,9 +45,9 @@ defmodule Arca.TurnStorage do
   the transaction that moves the turn to `running`, naming the consumed
   sequence the caller read; `finish/4` gives it up; `takeover/3` and
   `pause_recovered/3` take it from a turn whose holder is not a live
-  member, in the same transaction that counts the recovery — so a member
-  that did not take the claim cannot spend one.
-  A pause keeps the claim: the turn is still this member's work.
+  server's boot, in the same transaction that counts the recovery — so a
+  boot that did not take the claim cannot spend one.
+  A pause keeps the claim: the turn is still this server's work.
 
   ## Crew requests and replies
 
@@ -195,7 +194,7 @@ defmodule Arca.TurnStorage do
   # attempt yet, so nothing of it is held to take over.
   @held @open -- ["accepted"]
 
-  # The most ids one statement binds (`join_read/3`), under both adapters' bound.
+  # The most ids one statement binds (`join_read/3`), under SQLite's bound.
   @ids_per_statement 5_000
 
   # ---------------------------------------------------------------------------
@@ -235,7 +234,7 @@ defmodule Arca.TurnStorage do
     (`open_workspace/2`), in place of a new row; one that has its turn
     already is `{:error, :turn_exists}`.
   - `:receipt` — `%{receipt, claim, slot}`: the delivering consumer's
-    receipt, written under its job claim and member slot
+    receipt, written under its job claim and the server's slot
     (`Arca.ConsumerReceipts.record!/4`), so a delivery is receipted
     exactly when its row lands; a claim lost answers `{:error, :taken}`
     or `{:error, :lapsed}` and a receipt already written
@@ -254,7 +253,7 @@ defmodule Arca.TurnStorage do
     stamp. Its `client_id` names the wait, and a daily thread is one day's,
     so the row is its own receipt.
   - `:claim` — `%{claim, slot}`: the sending job's claim and this
-    member's slot, judged last in the transaction as a receipt's are, so
+    server's slot, judged last in the transaction as a receipt's are, so
     a claim or slot lost lands nothing (`{:error, :taken}`, `{:error,
     :lapsed}` or `{:error, :not_owner}`).
 
@@ -403,7 +402,6 @@ defmodule Arca.TurnStorage do
       where: m.athanor_id == ^athanor_id and m.thread_id == ^room and m.id == ^id,
       select: m.status
     )
-    |> Arca.QueryHelpers.for_share()
     |> Arca.Repo.one()
     |> case do
       "pending" -> :ok
@@ -614,9 +612,11 @@ defmodule Arca.TurnStorage do
     written as the opening's `"attachments"`, or `{:error, reason}`,
     which rolls the transaction back. It may be called again when the
     transaction is retried, and what it stored is the caller's to
-    discard when the transaction does not commit. Under the athanor's
-    row lock, the blob sweep cannot reclaim the files of a new thread
-    before its row commits (`Arca.ThreadStorage.sweep_orphaned_blobs/1`).
+    discard when the transaction does not commit. The transaction holds
+    the database's write lock from its start, so the blob sweep, a
+    locking transaction of its own, cannot reclaim the files of a new
+    thread before its row commits
+    (`Arca.ThreadStorage.sweep_orphaned_blobs/1`).
   - `:person_id`, `:origin` — whose ask it is and how it started, which
     the `workspace_open` record carries.
 
@@ -834,8 +834,8 @@ defmodule Arca.TurnStorage do
   rows together; a turn that opened in between sends the stop round
   again, at most three times, and then it is `{:error, :thread_in_use}`.
   `attrs` carry the root's grant as `finish/4` takes it and `:error`,
-  the cancelled turns' error. The member's slot is judged last, so a
-  member that lost it while the stop ran writes none of it (`{:error,
+  the cancelled turns' error. The server's slot is judged last, so a
+  server that lost it while the stop ran writes none of it (`{:error,
   :not_owner}`). Answers the cancelled turns with the steps
   their holders' runtime stops after the commit (`cancel_open!/4`), and
   the rows that say a crew member's job was interrupted, which the
@@ -858,8 +858,8 @@ defmodule Arca.TurnStorage do
   defp stop_round(%Prima.Actor{athanor_id: athanor_id} = actor, workspace_id, attrs, tries) do
     chosen = Arca.Repo.all(work_turns(athanor_id, workspace_id))
 
-    # This member's slot is judged last, as an admission judges it: a
-    # member that lost it while the stop ran writes none of the stop.
+    # This server's slot is judged last, as an admission judges it: a
+    # server that lost it while the stop ran writes none of the stop.
     stop = fn ->
       stopped = stopped!(actor, workspace_id, attrs, chosen)
       Arca.ControlPlane.verify_member!()
@@ -1029,10 +1029,11 @@ defmodule Arca.TurnStorage do
   under the identity the opening was asked with (`:person_id`,
   `:origin`); the thread is `error` once nothing else of it remains to
   run. An opening that is no longer the thread's newest word, by the
-  thread's own order under its row lock and by no clock (a person's post
-  or a further opening after it in the thread's sequence, or how its
-  work ended recorded since: Aqua's report, a stop, an error), ends on
-  its own row alone: the newer word stands, and nothing is posted. An
+  thread's own order in the writing transaction and by no clock (a
+  person's post or a further opening after it in the thread's sequence,
+  or how its work ended recorded since: Aqua's report, a stop, an
+  error), ends on its own row alone: the newer word stands, and nothing
+  is posted. An
   opening that has its turn or ended already is `{:error,
   :opening_ended}`, a thread gone `{:error, :thread_not_found}`, each
   with nothing written.
@@ -1087,7 +1088,7 @@ defmodule Arca.TurnStorage do
     do: {:error, :no_athanor}
 
   # Whether `opening` is no longer the workspace thread's newest word,
-  # read under the thread's row lock the caller holds, in the thread's own
+  # read in the caller's locking transaction, in the thread's own
   # serialized order and by no clock: a person's post or a further opening
   # stands after it in the thread's sequence, or the thread holds how its
   # work ended (`workspace_outcome`). Each opening and each post of the
@@ -1517,7 +1518,7 @@ defmodule Arca.TurnStorage do
   is Aqua's and asks a model (running, or paused around a launch),
   whatever waits behind it, attached as a steer is
   (`accept_message/3`'s `:steer_turn_id`), so the turn's next model round
-  reads it from here on whichever member runs it (`drain_steer/3`) under
+  reads it from here on whichever runner runs it (`drain_steer/3`) under
   its own person, origin and restrictions; or, with no turn open there
   and no opening waiting for its turn, opens one under `:turn` (`%{agent,
   requested_by, model, options, origin}`, the thread's current work's).
@@ -1538,7 +1539,7 @@ defmodule Arca.TurnStorage do
   answered once.
 
   `attrs`: `:message` (`:content`), `:turn`, `:work`, `:quiet`, `:claim` and
-  `:slot` (the nudging job's claim, `Arca.JobClaims`, and this member's
+  `:slot` (the nudging job's claim, `Arca.JobClaims`, and this server's
   slot, judged last in the transaction as a delivery's receipt judges
   them, so a claim or slot lost lands nothing: `{:error, :taken}`,
   `{:error, :lapsed}` or `{:error, :not_owner}`) and
@@ -1645,12 +1646,12 @@ defmodule Arca.TurnStorage do
     end
   end
 
-  # The sending job's claim and this member's slot, judged last in the
+  # The sending job's claim and this server's slot, judged last in the
   # writing transaction as a delivery's receipt judges them
   # (`Arca.ConsumerReceipts.record!/4`): the claim held at its owner and
-  # fence until the commit, the slot verified live, and the claim asked
-  # again after the lease row's lock is won. A claim a peer took or that
-  # lapsed, or a slot this member lost, lands nothing.
+  # fence until the commit and the slot verified live, both under the
+  # transaction's write lock. A claim another owner took or that lapsed,
+  # or a slot this server lost, lands nothing.
   # arca:db-raise-ok inside the caller's transaction
   defp claimed!(%{claim: claim, slot: slot}) do
     with {:ok, _held} <- Arca.JobClaims.hold(claim),
@@ -1850,15 +1851,15 @@ defmodule Arca.TurnStorage do
   def line_stands(%Prima.Actor{}, _turn), do: {:error, :no_athanor}
 
   @doc """
-  A page of the cell's workspace threads a quiet period or a wait can
-  make due, after `cursor` (`{athanor_id, id}`, or nil for the first),
+  A page of every athanor's workspace threads a quiet period or a wait
+  can make due, after `cursor` (`{athanor_id, id}`, or nil for the first),
   `limit` at most, in athanor and id order: the ones that read `open`,
   `needs_you` or `error` and are not archived. Each is `%{athanor_id,
   id}`.
   """
   @spec nudge_candidates({String.t(), String.t()} | nil, pos_integer()) ::
           {:ok, [map()]} | {:error, :database_error}
-  # arca:unscoped-ok the nudging job reads across the cell; each thread is
+  # arca:unscoped-ok the nudging job reads across athanors; each thread is
   # then read and acted on under its own athanor's actor.
   def nudge_candidates(cursor, limit) when is_integer(limit) and limit > 0 do
     Arca.Repo.Errors.with_db_rescue("Arca.TurnStorage.nudge_candidates", fn ->
@@ -2006,7 +2007,7 @@ defmodule Arca.TurnStorage do
 
   The thread's claim is taken in the same transaction, naming the
   consumed sequence in `:turn_seq` — the value the caller read before it
-  decided this turn runs next. A claim refused because a peer accepted
+  decided this turn runs next. A claim refused because a write accepted
   the next message first answers `{:error, :stale}`, and the caller reads
   the thread again; one refused because another turn holds the thread
   answers `{:error, {:held_elsewhere, turn_id}}`. Without `:turn_seq` the sequence
@@ -2542,11 +2543,11 @@ defmodule Arca.TurnStorage do
   successor attempt is opened. `attrs`: `:fence` (the one the caller read)
   and the root's grant (required); the successor's lease is read from the
   database's clock. The turn's fence is compared and renewed first, then
-  the thread's claim is taken — never from a live peer, which is
+  the thread's claim is taken — never from a live holder, which is
   `{:error, :held_elsewhere}` — the predecessor is retired, the successor opened
   with the next fence and the pointer moved and `recovery_attempts`
   counted. The claim and
-  the count are the one transaction, so a member that did not take the
+  the count are the one transaction, so a runner that did not take the
   claim cannot spend a recovery. Refused
   `{:error, :recovery_exhausted}` once the turn's stored limit is spent
   and `{:error, :not_open}` for a turn that is over.
@@ -2758,7 +2759,7 @@ defmodule Arca.TurnStorage do
           grant = standing!(athanor_id, turn, attrs, :required)
 
           # Setting a turn down is recovery, so it is admitted by the same
-          # row: never from a live peer, and in this transaction.
+          # row: never from a live holder, and in this transaction.
           thread = thread!(athanor_id, turn.thread_id)
           if thread.retired_at, do: Arca.Repo.rollback(:thread_retired)
           Arca.ThreadStorage.take_claim!(Prima.Actor.in_athanor(athanor_id), thread.id, turn_id)
@@ -3314,7 +3315,6 @@ defmodule Arca.TurnStorage do
   # arca:db-raise-ok inside the caller's transaction
   defp locked_turn!(athanor_id, turn_id) do
     from(t in Turn, where: t.athanor_id == ^athanor_id and t.id == ^turn_id)
-    |> Arca.QueryHelpers.for_update()
     |> Arca.Repo.one()
     |> case do
       nil -> Arca.Repo.rollback(:turn_not_found)
@@ -3516,7 +3516,7 @@ defmodule Arca.TurnStorage do
 
   @doc """
   Join the thread ids `threads` into the turn `turn_id`'s read threads,
-  under the turn's row lock and only while the caller still holds the
+  in one locking transaction and only while the caller still holds the
   turn at `attrs[:fence]` (`{:error, :superseded}` otherwise): what a
   model or hand child's read threads bring into its turn before the turn
   uses its answer. The list only grows.
@@ -3582,7 +3582,7 @@ defmodule Arca.TurnStorage do
   @doc """
   The one decision of what a turn reads of the athanor's threads, made and
   recorded before it is read (a request's rows, a program's post and
-  context, `thread.search`, `thread.events`): under the turn's row lock
+  context, `thread.search`, `thread.events`): in one locking transaction
   and only while the caller still holds the turn at `attrs[:fence]` and
   the turn is open.
 
@@ -3835,8 +3835,8 @@ defmodule Arca.TurnStorage do
 
   @doc """
   Write the notes of the workspace thread the turn `turn_id` runs in:
-  `notes`, the bytes `Aqua.Notes` encodes, or nil to clear them, under
-  the turn's row lock and only while the caller still holds the turn at
+  `notes`, the bytes `Aqua.Notes` encodes, or nil to clear them, in one
+  locking transaction and only while the caller still holds the turn at
   `attrs[:fence]` and the turn is open. The turn names the thread, so no
   caller names another. `{:error, :not_a_workspace}` for a turn of any
   other kind of thread; `{:error, :superseded}` and `{:error, :not_open}`
@@ -4416,10 +4416,11 @@ defmodule Arca.TurnStorage do
   What a program turn owes its brain next, chosen from one view of its
   rows: the first recovery prompt it owes (`brain_notices/2`), else the
   first result of its asks, else the first post that waits
-  (`brain_posts/2`), or `:none`. One read transaction holds the turn's row
-  against its writers, so a result and a post that commit around the read
-  are both seen or neither is: a post never overtakes a result that was
-  owed before it.
+  (`brain_posts/2`), or `:none`. One read transaction reads a consistent
+  snapshot and holds nothing against writers, who may commit meanwhile;
+  every row it reads is of the snapshot, so a result and a post that
+  commit around the read are both seen or neither is: a post never
+  overtakes a result that was owed before it.
   """
   @spec brain_owed(Prima.Actor.t(), String.t()) ::
           {:ok, :none | {:notice | :answer | :post, map()}} | {:error, term()}
@@ -4445,12 +4446,11 @@ defmodule Arca.TurnStorage do
   defp owed_first({_owed, []}), do: []
   defp owed_first({owed, [item | _]}), do: {owed, item}
 
-  # The turn's row, held against its writers to the read's end
-  # (`Arca.QueryHelpers.for_share/1`).
+  # The turn's row, as the read's snapshot has it
+  # (`Arca.Repo.read_transaction/1`).
   # arca:db-raise-ok inside the caller's transaction
   defp shared_turn!(athanor_id, turn_id) do
     from(t in Turn, where: t.athanor_id == ^athanor_id and t.id == ^turn_id)
-    |> Arca.QueryHelpers.for_share()
     |> Arca.Repo.one()
     |> case do
       nil -> Arca.Repo.rollback(:turn_not_found)
@@ -5802,9 +5802,10 @@ defmodule Arca.TurnStorage do
     end
   end
 
-  # The turn's read threads joined by `threads`, under the row lock
-  # `own!/3` took: the list is read and written again inside that lock, so
-  # it only grows and no concurrent writer's additions are lost.
+  # The turn's read threads joined by `threads`, in the locking
+  # transaction `own!/3` ran in: the list is read and written again under
+  # its write lock, so it only grows and no concurrent writer's additions
+  # are lost.
   # arca:db-raise-ok inside the caller's transaction
   defp join_threads!(athanor_id, %Turn{} = turn, threads) do
     joined =
@@ -5920,7 +5921,6 @@ defmodule Arca.TurnStorage do
       where: e.athanor_id == ^athanor_id and e.id == ^execution_id,
       select: e.id
     )
-    |> Arca.QueryHelpers.for_update()
     |> Arca.Repo.all()
 
     :ok
@@ -6064,7 +6064,6 @@ defmodule Arca.TurnStorage do
   # arca:db-raise-ok inside the caller's transaction
   defp locked_thread!(athanor_id, thread_id) do
     from(c in Thread, where: c.athanor_id == ^athanor_id and c.id == ^thread_id)
-    |> Arca.QueryHelpers.for_update()
     |> Arca.Repo.one()
     |> case do
       nil -> Arca.Repo.rollback(:thread_not_found)
@@ -6165,7 +6164,7 @@ defmodule Arca.TurnStorage do
 
   # The thread's claim, taken for a root turn that is starting. One
   # statement naming the turn and the consumed sequence the caller read,
-  # so of two members starting a turn on one thread exactly one write
+  # so of two starts of a turn on one thread exactly one write
   # matches; a claimant that reads no sequence of its own is held only to
   # the holder. A thread this turn already holds is answered, so a start
   # retried after a crash claims what it already had.
@@ -6175,8 +6174,8 @@ defmodule Arca.TurnStorage do
     if thread.retired_at, do: Arca.Repo.rollback(:thread_retired)
     expected = Map.get(attrs, :turn_seq) || thread.turn_seq || 0
 
-    # The statement checks the retirement again: one that commits after
-    # the read above is seen by the write, which waits on its lock.
+    # The statement checks the retirement and the holder again, so the
+    # write alone decides the claim.
     claimed =
       from(c in Thread,
         where: c.id == ^turn.thread_id and c.athanor_id == ^athanor_id,
@@ -6189,9 +6188,9 @@ defmodule Arca.TurnStorage do
       {1, _} ->
         :ok
 
-      # Read the row again before saying why: a peer's claim may have
-      # committed between the read above and this statement, which is
-      # exactly the race the statement is here to lose.
+      # Read the row again to say why the statement matched nothing: the
+      # thread is retired, another turn holds it, or its sequence moved
+      # past the one the caller read.
       {0, _} ->
         case thread!(athanor_id, turn.thread_id) do
           %Thread{retired_at: %DateTime{}} ->
@@ -6318,7 +6317,6 @@ defmodule Arca.TurnStorage do
       order_by: [asc: t.accepted_at, asc: t.id],
       select: t.id
     )
-    |> Arca.QueryHelpers.for_update()
     |> Arca.Repo.all()
   end
 
@@ -6371,7 +6369,6 @@ defmodule Arca.TurnStorage do
           from(e in Arca.Schemas.Execution,
             where: e.athanor_id == ^athanor_id and e.id == ^execution_id
           )
-          |> Arca.QueryHelpers.for_update()
           |> Arca.Repo.one()
 
         case execution do
@@ -6414,7 +6411,6 @@ defmodule Arca.TurnStorage do
     from(a in Arca.Schemas.ExecutionAttempt,
       where: a.athanor_id == ^athanor_id and a.attempt == ^attempt and a.state == "running"
     )
-    |> Arca.QueryHelpers.for_update()
     |> Arca.Repo.one() || Arca.Repo.rollback(:illegal_transition)
   end
 
@@ -6625,7 +6621,7 @@ defmodule Arca.TurnStorage do
     end
   end
 
-  # A steer's turn, its row locked as the transaction's first write — the
+  # A steer's turn, held as the transaction's first write — the
   # order every runner-owned write follows (turn, then thread).
   # arca:db-raise-ok inside the caller's transaction
   # A steer's turn, held; a delivered request that steers a turn with no

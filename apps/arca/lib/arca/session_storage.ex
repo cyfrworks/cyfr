@@ -70,7 +70,7 @@ defmodule Arca.SessionStorage do
   mints nothing and one that follows ends the session with the client.
 
   Answers `:ok`, or the policy's refusal with nothing written, or
-  `{:error, :not_owner}` from a member that no longer owns its slot.
+  `{:error, :not_owner}` from a server that no longer owns its slot.
   """
   @spec create_session(binary(), map(), keyword()) :: :ok | {:error, term()}
   def create_session(token_hash, attrs, opts) when is_binary(token_hash) and is_list(opts) do
@@ -151,7 +151,6 @@ defmodule Arca.SessionStorage do
           p.standing == "active",
       select: p.id
     )
-    |> Arca.QueryHelpers.for_update()
     |> Arca.Repo.one()
     |> case do
       nil -> {:error, :client_not_active}
@@ -209,7 +208,7 @@ defmodule Arca.SessionStorage do
   @doc """
   Record that the session `token_hash` was used at `now`, unless it was
   already seen after `since`: one write a minute at most however many
-  members serve its requests. Answers `:ok` whether it wrote or not.
+  requests it serves. Answers `:ok` whether it wrote or not.
   """
   @spec seen(binary(), DateTime.t(), DateTime.t()) :: :ok | {:error, :database_error}
   # arca:unscoped-ok sessions are addressed by token hash: the credential is the scope.
@@ -318,7 +317,7 @@ defmodule Arca.SessionStorage do
   (`delete_client_sessions/2`), before the proof or after, and the
   ticket's redemption activates it (`activate_client_session/3`); whether
   a lock happened is this row's absence, never a cache entry's. Written under
-  the member's slot (`Arca.Repo.owned/2`). With `attrs.via`, the install
+  the server's slot (`Arca.Repo.owned/2`). With `attrs.via`, the install
   row the unlock came through, the session is good through that
   installation alone, and is reserved only while that row stands
   (`:client_not_active` otherwise), under its lock, as a session made
@@ -358,7 +357,7 @@ defmodule Arca.SessionStorage do
 
   @doc """
   Carry the reservation `id` of the protected device `client_id` to
-  `until`, its ticket's deadline, under the member's slot, while it is
+  `until`, its ticket's deadline, under the server's slot, while it is
   still reserved and unexpired on the database's clock; one a lock or the
   channel's end deleted, or that expired, is
   `{:error, :reservation_retired}`.
@@ -420,7 +419,6 @@ defmodule Arca.SessionStorage do
                 s.expires_at > ^now,
             select: s.id
           )
-          |> Arca.QueryHelpers.for_update()
           |> Arca.Repo.one()
 
         with id when is_binary(id) <- reserved || {:error, :reservation_retired},
@@ -452,8 +450,8 @@ defmodule Arca.SessionStorage do
   @doc """
   Slide the active sessions `ids` of the protected device `client_id` to
   `lifetime_ms` past the database's clock, capped at `cap`, the expiry of
-  the certificate the device's channel stands under, under the member's
-  slot (`Arca.Repo.owned/2`): a member that lost it moves nothing. A
+  the certificate the device's channel stands under, under the server's
+  slot (`Arca.Repo.owned/2`): a server that lost it moves nothing. A
   session already expired stays expired, a reservation keeps the ticket's
   deadline, and one of another client is not moved. Answers the ids of
   `ids` that still stand, active or reserved.
@@ -497,7 +495,6 @@ defmodule Arca.SessionStorage do
       fn ->
         _client =
           from(p in Arca.Schemas.PairedClient, where: p.id == ^client_id, select: p.id)
-          |> Arca.QueryHelpers.for_update()
           |> Arca.Repo.one()
 
         {_count, hashes} =

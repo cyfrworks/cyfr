@@ -39,7 +39,7 @@ defmodule Sanctum.Gate.AdmissionLatencyTest do
   @moduledoc """
   The admission overhead of a call to a provider that does nothing, per
   scenario, as percentiles, written to
-  `admission-latency/<phase>/<adapter>.json` under the run's root
+  `admission-latency/<phase>.json` under the run's root
   (`CYFR_TEST_RUN_ROOT`), or under a directory of its own in the system's
   temporary directory for a direct Mix run (`ADMISSION_LATENCY_PHASE`,
   default `current`). The summary printed at the end names the file.
@@ -55,10 +55,9 @@ defmodule Sanctum.Gate.AdmissionLatencyTest do
   Each scenario is measured warm (the pool's connections are open) and
   cold (every idle pool connection closed before each sample), one at a time
   and sixteen at once, and once more, one at a time and warm, while a
-  separate process holds the write lock (`BEGIN IMMEDIATE` on SQLite,
-  `LOCK TABLE decision_logs IN ACCESS EXCLUSIVE MODE` on PostgreSQL, where
-  a tree without that table has nothing to hold). The throughput is
-  admissions per second of the memoized session, sixteen at once.
+  separate process holds the write lock (`BEGIN IMMEDIATE`). The
+  throughput is admissions per second of the memoized session, sixteen at
+  once.
 
   The established-context memo, which the suite turns off, is on, long
   enough that every memoized sample hits it. The write-behind stays as the
@@ -80,8 +79,8 @@ defmodule Sanctum.Gate.AdmissionLatencyTest do
   connection it first used until it exits, so sixteen in flight hold up to
   one connection each, and each process they start holds another.
 
-  On SQLite it runs with the production busy timeout (5 s), restarting
-  the repo under it and again under the suite's value when it ends; the
+  It runs with the production SQLite busy timeout (5 s), restarting the
+  repo under it and again under the suite's value when it ends; the
   record's environment names the value.
 
   Tagged `:benchmark`: excluded from the suite, run with
@@ -124,15 +123,14 @@ defmodule Sanctum.Gate.AdmissionLatencyTest do
   # within its budget and a scheduler allowance. A refused call
   # makes one audit write (its append); an admitted call makes two (its
   # append and its finish), each under its own budget, so its stall is
-  # two budgets and the allowance. On PostgreSQL the held lock is the
-  # decision table's alone, so every scenario is bounded; on SQLite
-  # `BEGIN IMMEDIATE` holds every writer, so only the scenarios whose one
-  # write is the audit's are: the refusals before any tenant work, which
-  # the baseline shows answering under the lock in a fraction of a
-  # millisecond and every other scenario waiting until it is released.
+  # two budgets and the allowance. `BEGIN IMMEDIATE` holds every writer,
+  # so only the scenarios whose one write is the audit's are bounded: the
+  # refusals before any tenant work, which the baseline shows answering
+  # under the lock in a fraction of a millisecond and every other scenario
+  # waiting until it is released.
   @stall_bound_ms 750
   @admitted_stall_bound_ms 1_250
-  @audit_only_on_sqlite ~w(anonymous_refusal invalid_session)
+  @stall_bounded ~w(anonymous_refusal invalid_session)
   # The request ids the run stamped or the transport minted, for the rows
   # it deletes and the one-row-per-request check.
   @ids :admission_bench_request_ids
@@ -213,17 +211,13 @@ defmodule Sanctum.Gate.AdmissionLatencyTest do
   defp production_busy_timeout!, do: repo_busy_timeout!(@production_busy_timeout_ms)
 
   defp repo_busy_timeout!(ms) do
-    if Arca.Repo.adapter() == Ecto.Adapters.SQLite3 do
-      config = Application.fetch_env!(:arca, Arca.Repo)
-      Application.put_env(:arca, Arca.Repo, Keyword.put(config, :busy_timeout, ms))
-      restart_repo!()
+    config = Application.fetch_env!(:arca, Arca.Repo)
+    Application.put_env(:arca, Arca.Repo, Keyword.put(config, :busy_timeout, ms))
+    restart_repo!()
 
-      fn ->
-        Application.put_env(:arca, Arca.Repo, config)
-        restart_repo!()
-      end
-    else
-      fn -> :ok end
+    fn ->
+      Application.put_env(:arca, Arca.Repo, config)
+      restart_repo!()
     end
   end
 
@@ -231,12 +225,6 @@ defmodule Sanctum.Gate.AdmissionLatencyTest do
     :ok = Supervisor.terminate_child(Arca.Supervisor, Arca.Repo)
     {:ok, _} = Supervisor.restart_child(Arca.Supervisor, Arca.Repo)
     :ok
-  end
-
-  defp busy_timeout_record do
-    if Arca.Repo.adapter() == Ecto.Adapters.SQLite3,
-      do: Arca.Repo.config()[:busy_timeout],
-      else: nil
   end
 
   # A release loads every module as it boots; the suite loads each on first
@@ -269,9 +257,6 @@ defmodule Sanctum.Gate.AdmissionLatencyTest do
   # ---------------------------------------------------------------------------
 
   defp measure!(fixture) do
-    adapter = adapter()
-    blocker = isolated(fn -> blocker_kind(adapter) end)
-
     results =
       Map.new(@scenarios, fn scenario ->
         sample = scenario_fun(scenario, fixture)
@@ -292,7 +277,7 @@ defmodule Sanctum.Gate.AdmissionLatencyTest do
 
         blocked_c1 =
           progress(scenario, "blocked_c1", fn ->
-            for _ <- 1..@blocked_samples, do: blocked(blocker, sample)
+            for _ <- 1..@blocked_samples, do: blocked(sample)
           end)
 
         conditions = %{
@@ -318,11 +303,10 @@ defmodule Sanctum.Gate.AdmissionLatencyTest do
 
     report = %{
       "phase" => phase(),
-      "adapter" => adapter,
       "commit" => commit(),
       "recorded_at" => DateTime.to_iso8601(DateTime.utc_now()),
       "environment" => environment(),
-      "blocker" => %{"kind" => blocker, "hold_ms" => @hold_ms},
+      "blocker" => %{"kind" => "begin_immediate", "hold_ms" => @hold_ms},
       "samples" => %{
         "warmup" => @warmup,
         "warm_c1" => @warm_samples,
@@ -335,7 +319,7 @@ defmodule Sanctum.Gate.AdmissionLatencyTest do
       "bounds" => %{
         "stall_p95_ms" => @stall_bound_ms,
         "admitted_stall_p95_ms" => @admitted_stall_bound_ms,
-        "stall_bounded_scenarios" => stall_bounded(adapter),
+        "stall_bounded_scenarios" => @stall_bounded,
         "asserted" => phase() != "baseline"
       },
       "scenarios" =>
@@ -343,9 +327,9 @@ defmodule Sanctum.Gate.AdmissionLatencyTest do
       "throughput" => %{"memo_hit_warm_c16_admissions_per_s" => throughput}
     }
 
-    dir = Path.join(report_root(), phase())
-    File.mkdir_p!(dir)
-    path = Path.join(dir, "#{adapter}.json")
+    root = report_root()
+    File.mkdir_p!(root)
+    path = Path.join(root, "#{phase()}.json")
     File.write!(path, Jason.encode_to_iodata!(report, pretty: true))
     IO.puts(summary(report, path))
 
@@ -363,7 +347,7 @@ defmodule Sanctum.Gate.AdmissionLatencyTest do
     # sample held longer was waiting on more than the audit. The bound is
     # the tree's with the decision log: a baseline without one has no
     # budget and answers only when the lock goes, which its record shows.
-    for scenario <- stall_bounded(adapter), phase() != "baseline" do
+    for scenario <- @stall_bounded, phase() != "baseline" do
       p95 = report["scenarios"][scenario]["blocked_c1"]["p95"]
 
       bound =
@@ -375,9 +359,6 @@ defmodule Sanctum.Gate.AdmissionLatencyTest do
              "#{scenario} blocked_c1 p95 #{p95} ms exceeds the #{bound} ms stall bound"
     end
   end
-
-  defp stall_bounded("sqlite"), do: @audit_only_on_sqlite
-  defp stall_bounded(_adapter), do: Enum.map(@scenarios, &Atom.to_string/1)
 
   # Every request the run made has at most one decision row: an audit
   # write that landed late is the row itself, never a second one.
@@ -500,9 +481,9 @@ defmodule Sanctum.Gate.AdmissionLatencyTest do
   # One sample while a separate process holds the write lock. The lock is
   # given back when the sample answers or after `@hold_ms`, whichever is
   # first: a sample still waiting at the release was held by the lock.
-  defp blocked(kind, sample) do
+  defp blocked(sample) do
     parent = self()
-    {blocker, monitor} = spawn_monitor(fn -> hold_lock(kind, parent) end)
+    {blocker, monitor} = spawn_monitor(fn -> hold_lock(parent) end)
 
     receive do
       {:locked, ^blocker} ->
@@ -524,7 +505,7 @@ defmodule Sanctum.Gate.AdmissionLatencyTest do
     result
   end
 
-  defp hold_lock("begin_immediate", parent) do
+  defp hold_lock(parent) do
     Arca.Repo.checkout(
       fn ->
         Arca.Repo.query!("BEGIN IMMEDIATE", [], log: false)
@@ -534,31 +515,6 @@ defmodule Sanctum.Gate.AdmissionLatencyTest do
       end,
       timeout: :infinity
     )
-  end
-
-  defp hold_lock("lock_table", parent) do
-    Arca.Repo.transaction(
-      fn ->
-        Arca.Repo.query!("LOCK TABLE decision_logs IN ACCESS EXCLUSIVE MODE", [], log: false)
-        send(parent, {:locked, self()})
-        receive do: (:release -> :ok)
-      end,
-      timeout: :infinity
-    )
-  end
-
-  defp hold_lock("none", parent) do
-    send(parent, {:locked, self()})
-    receive do: (:release -> :ok)
-  end
-
-  defp blocker_kind("sqlite"), do: "begin_immediate"
-
-  defp blocker_kind("postgres") do
-    case Arca.Repo.query!("SELECT to_regclass('decision_logs')::text", [], log: false) do
-      %{rows: [[nil]]} -> "none"
-      %{rows: [[_table]]} -> "lock_table"
-    end
   end
 
   # ---------------------------------------------------------------------------
@@ -768,23 +724,14 @@ defmodule Sanctum.Gate.AdmissionLatencyTest do
   end
 
   defp decision_log? do
-    case adapter() do
-      "sqlite" ->
-        match?(
-          %{rows: [_ | _]},
-          Arca.Repo.query!(
-            "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'decision_logs'",
-            [],
-            log: false
-          )
-        )
-
-      "postgres" ->
-        match?(
-          %{rows: [[table]]} when is_binary(table),
-          Arca.Repo.query!("SELECT to_regclass('decision_logs')::text", [], log: false)
-        )
-    end
+    match?(
+      %{rows: [_ | _]},
+      Arca.Repo.query!(
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'decision_logs'",
+        [],
+        log: false
+      )
+    )
   end
 
   # ---------------------------------------------------------------------------
@@ -803,13 +750,6 @@ defmodule Sanctum.Gate.AdmissionLatencyTest do
       "p99" => Float.round(at.(0.99), 3),
       "max" => Float.round(List.last(sorted) / 1000, 3)
     }
-  end
-
-  defp adapter do
-    case Arca.Repo.adapter() do
-      Ecto.Adapters.SQLite3 -> "sqlite"
-      Ecto.Adapters.Postgres -> "postgres"
-    end
   end
 
   defp phase, do: System.get_env("ADMISSION_LATENCY_PHASE", "current")
@@ -847,7 +787,7 @@ defmodule Sanctum.Gate.AdmissionLatencyTest do
       "os" => inspect(:os.type()),
       "cpu" => cpu(),
       "pool_size" => Arca.Repo.config()[:pool_size],
-      "sqlite_busy_timeout_ms" => busy_timeout_record()
+      "sqlite_busy_timeout_ms" => Arca.Repo.config()[:busy_timeout]
     }
   end
 
@@ -867,7 +807,7 @@ defmodule Sanctum.Gate.AdmissionLatencyTest do
   end
 
   defp summary(report, path) do
-    header = "admission latency (#{report["phase"]}, #{report["adapter"]}, ms p50/p95/p99)"
+    header = "admission latency (#{report["phase"]}, ms p50/p95/p99)"
 
     rows =
       for scenario <- @scenarios,

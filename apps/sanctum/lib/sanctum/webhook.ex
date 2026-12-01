@@ -660,7 +660,7 @@ defmodule Sanctum.Webhook do
   end
 
   # The grace window is open while previous_secret_expires_at is in the future.
-  # The schema loads this column as a `%DateTime{}` on both adapters.
+  # The schema loads this column as a `%DateTime{}`.
   defp previous_active?(%DateTime{} = exp), do: DateTime.compare(exp, DateTime.utc_now()) == :gt
   defp previous_active?(_), do: false
 

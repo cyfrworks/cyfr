@@ -250,7 +250,7 @@ defmodule Sanctum.Providers.McpLogTest do
 
   describe "a storage outage is a refusal, never a crash" do
     # Dropping the table inside the sandbox transaction is the outage: it
-    # rolls back with the test, on both adapters.
+    # rolls back with the test.
     test "mcp_log.get", %{ctx: ctx} do
       Arca.Repo.query!("DROP TABLE mcp_logs")
 

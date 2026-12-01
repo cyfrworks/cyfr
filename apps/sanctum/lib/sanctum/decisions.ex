@@ -105,8 +105,8 @@ defmodule Sanctum.Decisions do
 
   @doc """
   An operation name as a decision stores it: a name that is not a string
-  names nothing, and the columns hold 255 characters on PostgreSQL, so a
-  longer name — a guest's own — is cut rather than costing the record.
+  names nothing, and a decision keeps at most 255 characters of one, so a
+  longer name — a guest's own — is cut rather than stored whole.
   It is sanitized before it is cut, so no cut leaves part of a
   credential the whole would have redacted.
   """

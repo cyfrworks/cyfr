@@ -20,9 +20,6 @@ defmodule Cyfr.BoundaryDeclarationsTest do
 
   use ExUnit.Case, async: true
 
-  # Every input is the same on both adapters (`Arca.Test.Adapter`).
-  @moduletag :sqlite
-
   @root Path.expand("../../../..", __DIR__)
   @apps ~w(arca sanctum cyfr)
 
@@ -395,7 +392,7 @@ defmodule Cyfr.BoundaryDeclarationsTest do
              "#{inspect(name)} carries #{inspect(opts[:dirty_xrefs])}"
     end
 
-    assert bounds[Sanctum].check[:apps] == [:ecto, :ecto_sql, :postgrex, :exqlite, :ecto_sqlite3]
+    assert bounds[Sanctum].check[:apps] == [:ecto, :ecto_sql, :exqlite, :ecto_sqlite3]
   end
 
   test "Arca, Sanctum and each domain export the manifest's rows and the rostered additions" do

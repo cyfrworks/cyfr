@@ -457,7 +457,7 @@ defmodule Aqua.Tape do
 
   @doc """
   Join `threads` into the turn's read threads
-  (`TurnStorage.join_threads/4`), under the turn's row lock and its fence:
+  (`TurnStorage.join_threads/4`), in one transaction under its fence:
   what a child's run read joins its turn before the turn uses the child's
   answer. A runner whose fence moved is refused `{:error, :superseded}`;
   nothing to join writes nothing.

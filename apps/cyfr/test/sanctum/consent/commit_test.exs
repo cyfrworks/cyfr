@@ -3251,9 +3251,7 @@ defmodule Sanctum.Consent.CommitRebindRaceTest do
   use ExUnit.Case, async: false
 
   import Ecto.Query
-  import Arca.Test.Adapter, only: [postgres?: 0]
 
-  alias Arca.Test.LockWait
   alias Sanctum.Consent.Commit
   alias Sanctum.Consent.Plan
 
@@ -3419,13 +3417,9 @@ defmodule Sanctum.Consent.CommitRebindRaceTest do
 
     assert_receive {:holding, holder}, 15_000
 
-    test = self()
-
     rebinder =
       Task.async(fn ->
         unboxed(fn ->
-          if postgres?(), do: send(test, {:backend, backend_pid()})
-
           # A narrower destination, which the session alone moves.
           Sanctum.Vault.rebind(ctx, %{
             id: entry.id,
@@ -3435,12 +3429,7 @@ defmodule Sanctum.Consent.CommitRebindRaceTest do
       end)
 
     # The entry is held by the revision: the rebind waits on it.
-    if postgres?() do
-      assert_receive {:backend, backend}, 15_000
-      LockWait.await_lock_wait!(backend, [], timeout_ms: 10_000)
-    else
-      refute Task.yield(rebinder, 300), "the rebind landed inside the revision"
-    end
+    refute Task.yield(rebinder, 300), "the rebind landed inside the revision"
 
     send(holder, :go)
     assert {:ok, %{profile_id: profile_id, revision: 1}} = Task.await(committer, 30_000)
@@ -3462,11 +3451,5 @@ defmodule Sanctum.Consent.CommitRebindRaceTest do
     assert [%{vault_entry_id: id, binding_digest: bound}] = refs
     assert id == entry.id
     assert bound == entry.binding_digest and bound != moved
-  end
-
-  # The backend of the current connection, so another can watch it wait.
-  defp backend_pid do
-    %{rows: [[pid]]} = Arca.Repo.query!("SELECT pg_backend_pid()")
-    pid
   end
 end

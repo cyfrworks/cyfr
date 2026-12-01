@@ -320,9 +320,6 @@ defmodule Sanctum.TinctureAccessTest do
   end
 
   describe "a store that cannot answer" do
-    # One outage and one read per test: on PostgreSQL the failed read
-    # aborts the test's transaction, so a second read would meet that, not
-    # the outage.
     for read <- [:private, :public, :private_published] do
       test "a entry-facts outage is unavailable to the #{read} read, never not found or a raise" do
         assert {:ok, _} = read(unquote(read))

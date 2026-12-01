@@ -9,19 +9,17 @@ defmodule Sanctum.DoorAdminsRaceTest do
   names, inside its own transaction once the other change committed, so
   it decides on what that change wrote, never on what stood before it:
   an entry that became a marked person's allow is refused, and a request
-  that was approved meanwhile is not rejected. On PostgreSQL the removal
-  is seen waiting on a lock the other change holds; on SQLite on the
-  write lock it holds. Every row the case writes is removed when it ends.
+  that was approved meanwhile is not rejected. The removal waits on the
+  write lock the other change holds. Every row the case writes is removed
+  when it ends.
   """
 
   use ExUnit.Case, async: false
 
   import Ecto.Query, only: [from: 2, where: 2]
-  import Arca.Test.Adapter, only: [postgres?: 0]
 
   alias Arca.{ControlPlane, Doors}
   alias Arca.Schemas.{CellLease, PersonIdentity, ServerAllowlistEntry, User}
-  alias Arca.Test.LockWait
   alias Ecto.Adapters.SQL.Sandbox
   alias Sanctum.Door.Store
 
@@ -118,24 +116,10 @@ defmodule Sanctum.DoorAdminsRaceTest do
     {task, holder}
   end
 
-  # The removal, on a connection of its own, seen waiting for the holder.
-  defp waiting(test, removal) do
-    task =
-      Task.async(fn ->
-        unboxed(fn ->
-          if postgres?() do
-            %{rows: [[pid]]} = Arca.Repo.query!("SELECT pg_backend_pid()")
-            send(test, {:backend, pid})
-          end
-
-          removal.()
-        end)
-      end)
-
-    if postgres?() do
-      assert_receive {:backend, pid}, 5_000
-      :ok = LockWait.await_lock_wait!(pid)
-    end
+  # The removal, on a connection of its own, still undecided while the
+  # holder holds the write lock.
+  defp waiting(removal) do
+    task = Task.async(fn -> unboxed(removal) end)
 
     refute Task.yield(task, 300), "the removal decided while the other change held its locks"
     task
@@ -177,7 +161,7 @@ defmodule Sanctum.DoorAdminsRaceTest do
         )
       end)
 
-    removal = waiting(test, fn -> Store.remove(deny.id) end)
+    removal = waiting(fn -> Store.remove(deny.id) end)
 
     send(holder, :commit)
     assert {:ok, {:ok, %{platform_admin_at: %DateTime{}}}} = Task.await(marking, 25_000)
@@ -198,7 +182,7 @@ defmodule Sanctum.DoorAdminsRaceTest do
         Doors.update(server(), request.id, %{status: "allowed", added_by: admin.user_id})
       end)
 
-    rejection = waiting(test, fn -> Store.resolve(request.id, :reject, admin.user_id) end)
+    rejection = waiting(fn -> Store.resolve(request.id, :reject, admin.user_id) end)
 
     send(holder, :commit)
     assert {:ok, {:ok, %{status: "allowed"}}} = Task.await(approval, 25_000)

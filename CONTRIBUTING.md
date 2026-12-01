@@ -213,7 +213,7 @@ same worktree refuses, naming the run that holds it.
   core's test helper excludes them where the role's health answers that
   no Rust build can run: `cargo` is not on `PATH` or rustup's default
   toolchain lacks the `wasm32-wasip2` target, the check the builder makes
-  before each build. CI runs them on both adapters, so install the
+  before each build. CI runs them, so install the
   target on rustup's default toolchain: a build runs outside the
   checkout, where `rust-toolchain.toml` does not choose the toolchain. A
   build of a reagent that embeds libraries composes it with the pinned
@@ -260,8 +260,8 @@ same worktree refuses, naming the run that holds it.
   the stage fetches the deps when `mix.lock` changed, and when its checks
   use two build folders or more it compiles them into each stale folder
   on one quarter; a warm checkout does neither and starts no Mix. In `save`
-  and `handoff` the checks that use one build folder (`_build/dev`,
-  `dev_pg`, `test` or `test_pg`, the table's folder column) run one after
+  and `handoff` the checks that use one build folder (`_build/dev` or
+  `test`, the table's folder column) run one after
   another on one queue ticket and the rest side by side, each on its own,
   so one stage can hold several quarters; a touched test
   that two test checks of one folder name runs once, in the one that names
@@ -286,13 +286,13 @@ same worktree refuses, naming the run that holds it.
     the account pages' code it bundles or their shared fixtures changed,
     the shipped reagents' `cargo test`, the runner crate's check and the
     test WASM fixtures' check when their sources changed, and the light self-test of
-    every harness script you touched. PostgreSQL, Dialyzer, the apps
+    every harness script you touched. Dialyzer, the apps
     compiled and tested alone (CI's island jobs), the proofs under `tests/`
     and the tests no change reaches run on every pull request whose paths
     select them, and the install proof in the nightly. The table names the checks only the pull
     request selects (`named`): one runs here only to reproduce a red of
     the pull request's run, with that run's id,
-    `scripts/stage.sh handoff --reproduce RUN tests-postgres,dialyzer
+    `scripts/stage.sh handoff --reproduce RUN dialyzer
     [-- <test paths>]`, and the receipt records both;
   - `nightly`: `scripts/janitor.sh`, then the install proof, the handle
     proof and the update proof (an install of the newest published release
@@ -565,19 +565,13 @@ same worktree refuses, naming the run that holds it.
   WantedBy=timers.target
   ```
 - The tests run as operating-system partitions:
-  `scripts/test-partitioned.sh <test paths>` on SQLite, and
-  `scripts/test-partitioned.sh -a postgres <test paths>` on PostgreSQL,
-  which the handoff's rows run for you (PostgreSQL's only under
-  `--reproduce`).
-  CI runs the whole suite on both, each across four runners: `--shard I/N`
+  `scripts/test-partitioned.sh <test paths>`, which the handoff's rows run
+  for you. CI runs the whole suite across four runners: `--shard I/N`
   runs only shard I's partitions of the whole split, so a shard is CI's
   split of the suite between machines, not the local one, which runs it
-  whole. After a run,
-  `scripts/test-partitioned.sh -- --failed` with the same `-a` reruns
-  exactly the failures every partition recorded: each adapter keeps its
-  record under its own build path. `mix test --failed` reads SQLite's;
-  it reaches PostgreSQL's only with
-  `MIX_BUILD_PATH=_build/test_pg CYFR_DATABASE=postgres`. The split
+  whole. After a run, `scripts/test-partitioned.sh -- --failed` reruns
+  exactly the failures every partition recorded, the record
+  `mix test --failed` reads too. The split
   weighs each file by `scripts/test-partition-weights.tsv`, which the
   nightly regenerates; to regenerate it by hand, with the table in place
   (a file's timing does not depend on the split), make two runs of

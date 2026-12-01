@@ -11,7 +11,7 @@ defmodule Arca.UnitLeaseCellClockTest do
   compared against it by `Arca.StorageUnits`, and the collector judges a
   draft's life and the grace on it (`Arca.StorageGC`).
 
-  One host has one wall clock, which on SQLite is the cell's clock too,
+  One host has one wall clock, which is the cell's clock too,
   so no run here can put a member's clock twenty minutes ahead of the
   database's. The scan reads the two owners' syntax trees instead: a
   wall-clock read creeping back into either fails here, a comment or a

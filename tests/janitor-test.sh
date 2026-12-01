@@ -104,7 +104,7 @@ until_true 10 eval '[ "$(ps -o pgid= -p "$group" | tr -d " ")" = "$group" ]' || 
 watchdog=$(live_pid)
 for pid in "$d1" "$d2"; do
   plant_container "cyfr-$seed-$pid-compose-proof-cyfr-1"
-  touch "$DOCKER_STUB/networks/cyfr-$seed-$pid-net" "$DOCKER_STUB/volumes/cyfr-$seed-$pid-pgdata"
+  touch "$DOCKER_STUB/networks/cyfr-$seed-$pid-net" "$DOCKER_STUB/volumes/cyfr-$seed-$pid-data"
   plant_image "cyfr-$seed-$pid-cyfr-tailscale-standin:run1" '' "$OLD"
 done
 l2=$(live_pid)
@@ -195,26 +195,10 @@ run_dir() { # NAME RUNNER-PID: a runner directory with its pid
   mkdir -p "$S/tmp/$1"
   echo "$2" >"$S/tmp/$1/runner-pid"
 }
-# DIR N NAME [CREATED]: partition N's database receipt and env. The env's
-# URL names CREATED, so a receipt whose CREATED differs from NAME is refused
-# by the receipt check alone.
-receipt() {
-  mkdir -p "$1/p$2"
-  printf '%s' "$3" >"$1/p$2/database-name"
-  printf '%s' "${4:-$3}" >"$1/p$2/database-created"
-  printf "export CYFR_DATABASE_URL='postgres://cyfr:s3cret@localhost:5432/%s'\n" "${4:-$3}" >"$1/p$2.env"
-}
-db=cyfr_test_0123456789abcdef0123456789abcdef_p1
-run_dir cyfr-t.r1 "$(dead_pid)"; receipt "$S/tmp/cyfr-t.r1" 1 "$db"
-run_dir cyfr-t.r2 "$(dead_pid)"; mkdir -p "$S/tmp/cyfr-t.r2/p1"; echo x >"$S/tmp/cyfr-t.r2/p1/database-create-pending"
-run_dir cyfr-t.r3 "$(dead_pid)"; receipt "$S/tmp/cyfr-t.r3" 1 "$db" cyfr_test_ffffffffffffffffffffffffffffffff_p1
-run_dir cyfr-t.r4 "$(live_pid)"; receipt "$S/tmp/cyfr-t.r4" 1 "$db"
-run_dir cyfr-t.r5 "$(dead_pid)"; receipt "$S/tmp/cyfr-t.r5" 1 "$db"
+run_dir cyfr-t.r1 "$(dead_pid)"; mkdir -p "$S/tmp/cyfr-t.r1/p1"; echo "export MIX_TEST_PARTITION='1'" >"$S/tmp/cyfr-t.r1/p1.env"
+run_dir cyfr-t.r4 "$(live_pid)"; mkdir -p "$S/tmp/cyfr-t.r4/p1"
+run_dir cyfr-t.r5 "$(dead_pid)"; mkdir -p "$S/tmp/cyfr-t.r5/p1"
 run_dir cyfr-t.r7 "$(dead_pid)"; mkdir -p "$S/tmp/cyfr-t.r7/p1"
-# One readable receipt beside one that is not: nothing of the run is dropped.
-db1=cyfr_test_11111111111111111111111111111111_p1
-db2=cyfr_test_11111111111111111111111111111111_p2
-run_dir cyfr-t.r8 "$(dead_pid)"; receipt "$S/tmp/cyfr-t.r8" 1 "$db1"; receipt "$S/tmp/cyfr-t.r8" 2 "$db2" mismatched
 mkdir -p "$S/tmp/cyfr-stage.nightly.a" "$S/tmp/cyfr-stage.save.c" \
   "$S/tmp/cyfr-evidence.install-screen-case2.d" "$S/tmp/cyfr-evidence.install-screen-case3.e"
 # Rule 5: what a check left in the folder, old and young, and the record
@@ -228,7 +212,7 @@ mkdir -p "$S/outside"; echo theirs >"$S/outside/kept"
 ln -s "$S/outside" "$S/tmp/link"
 touch -h -d '8 days ago' "$S/tmp/link"
 age 8 "$S/outside" "$S/outside/kept"
-age 4 "$S"/tmp/cyfr-t.r1 "$S"/tmp/cyfr-t.r2 "$S"/tmp/cyfr-t.r3 "$S"/tmp/cyfr-t.r7 "$S"/tmp/cyfr-t.r8
+age 4 "$S"/tmp/cyfr-t.r1 "$S"/tmp/cyfr-t.r7
 age 1 "$S/tmp/cyfr-t.r5" "$S/tmp/cyfr-stage.save.c" "$S/tmp/cyfr-evidence.install-screen-case3.e" "$S/tmp/tmp.Ef34Gh"
 # A run directory and an install-screen scratch directory are rule 4's and
 # rule 1's, however old.
@@ -254,7 +238,6 @@ diff "$S/before" "$S/after" >/dev/null || fail "the dry run changed: $(diff "$S/
 if grep -E '^(rm|network rm|volume rm|image rm|image prune|builder|run) ' "$DOCKER_STUB/calls"; then fail 'the dry run called a removal'; fi
 has dry "would remove container cyfr-$seed-$d1-compose-proof-cyfr-1"
 has dry "would remove image $t0"
-has dry "would remove database $db"
 has dry "would remove directory $S/tmp/cyfr-t.r1"
 has dry "would remove 2 dead uses of $h6"
 has dry "would remove image $tq"
@@ -271,11 +254,11 @@ janitor main || fail "the janitor exited $?"
 for pid in "$d1" "$d2"; do
   gone "$DOCKER_STUB/containers/cyfr-$seed-$pid-compose-proof-cyfr-1"
   gone "$DOCKER_STUB/networks/cyfr-$seed-$pid-net"
-  gone "$DOCKER_STUB/volumes/cyfr-$seed-$pid-pgdata"
+  gone "$DOCKER_STUB/volumes/cyfr-$seed-$pid-data"
   gone "$(image_file "cyfr-$seed-$pid-cyfr-tailscale-standin:run1")"
   has main "removed container cyfr-$seed-$pid-compose-proof-cyfr-1"
   has main "removed network cyfr-$seed-$pid-net"
-  has main "removed volume cyfr-$seed-$pid-pgdata"
+  has main "removed volume cyfr-$seed-$pid-data"
   has main "removed image cyfr-$seed-$pid-cyfr-tailscale-standin:run1"
   grep -qxF "rm -f -v cyfr-$seed-$pid-compose-proof-cyfr-1" "$DOCKER_STUB/calls" || fail 'a container went without rm -f -v'
 done
@@ -328,23 +311,12 @@ begin 'rule 3: build cache unused for seven days is pruned'
 grep -qxF 'builder prune -f --filter until=168h' "$DOCKER_STUB/calls" || fail 'no build-cache prune'
 has main 'removed build-cache unused for 168h'
 
-begin 'rule 4: an old run directory of a dead runner loses its databases, then itself; one it cannot read is kept'
-gone "$S/tmp/cyfr-t.r1"; has main "removed database $db"; has main "removed directory $S/tmp/cyfr-t.r1"
-grep -qF "psql -v ON_ERROR_STOP=1 -q postgres://cyfr:s3cret@localhost:5432/postgres -c DROP DATABASE IF EXISTS \"$db\" WITH (FORCE)" "$DOCKER_STUB/calls" ||
-  fail "the drop call: $(grep '^run ' "$DOCKER_STUB/calls")"
-lacks main s3cret
+begin "rule 4: an old run directory of a dead runner goes; a live runner's and a young one stay"
+gone "$S/tmp/cyfr-t.r1"; has main "removed directory $S/tmp/cyfr-t.r1"
 gone "$S/tmp/cyfr-t.r7"; has main "removed directory $S/tmp/cyfr-t.r7"
-has main "kept directory $S/tmp/cyfr-t.r2: partition 1's database receipt cannot be read"
-has main "kept directory $S/tmp/cyfr-t.r3: partition 1's database receipt cannot be read"
 has main "kept directory $S/tmp/cyfr-t.r4: its runner $(cat "$S/tmp/cyfr-t.r4/runner-pid") is alive"
-for d in r2 r3 r4 r5; do there "$S/tmp/cyfr-t.$d"; done
+for d in r4 r5; do there "$S/tmp/cyfr-t.$d"; done
 lacks main cyfr-t.r5
-
-begin 'rule 4: every receipt is read before the first drop: one unreadable receipt keeps every database'
-has main "kept directory $S/tmp/cyfr-t.r8: partition 2's database receipt cannot be read"
-there "$S/tmp/cyfr-t.r8/p1/database-created"; there "$S/tmp/cyfr-t.r8/p2/database-created"
-if grep -qF "$db1" "$DOCKER_STUB/calls"; then fail "the readable partition's database was dropped: $(grep -F "$db1" "$DOCKER_STUB/calls")"; fi
-lacks main "removed database $db1"
 
 begin "rule 5: everything of this user's in the folder unchanged for seven days goes, but the run directories, the install-screen scratch and the record of the host's load"
 gone "$S/tmp/cyfr-stage.nightly.a"; there "$S/tmp/cyfr-stage.save.c"
@@ -404,54 +376,14 @@ janitor keep --keep-build-cache || fail "the janitor exited $?"
 if grep -q '^builder ' "$DOCKER_STUB/calls"; then fail 'the build cache was pruned'; fi
 has keep 'kept build-cache unused for 168h: --keep-build-cache strikes the rule'
 
-begin 'a drop that fails after another succeeded is named as a partial failure'
-run_dir cyfr-t.r9 "$(dead_pid)"; receipt "$S/tmp/cyfr-t.r9" 1 "$db1"; receipt "$S/tmp/cyfr-t.r9" 2 "$db2"
-age 4 "$S/tmp/cyfr-t.r9"
-printf '%s' "$db2" >"$DOCKER_STUB/run-fail"
-status=0; janitor partial --keep-build-cache || status=$?
-rm "$DOCKER_STUB/run-fail"
-[ "$status" = 1 ] || fail "exited $status, not 1"
-has partial "removed database $db1"
-grep -qF "failed database $db2: stub: the run failed" "$S/partial.out" || fail 'the failed drop is not named'
-has partial "failed directory $S/tmp/cyfr-t.r9: kept; it dropped $db1 and left $db2"
-gone "$S/tmp/cyfr-t.r9/p1/database-created"; there "$S/tmp/cyfr-t.r9/p2/database-created"
-
-begin 'a dropped database whose receipt cannot be removed is reported as dropped'
-db3=cyfr_test_33333333333333333333333333333333_p1
-run_dir cyfr-t.r10 "$(dead_pid)"; receipt "$S/tmp/cyfr-t.r10" 1 "$db3"
-age 4 "$S/tmp/cyfr-t.r10"
-mkdir -p "$S/rm-bin"
-cat >"$S/rm-bin/rm" <<EOF
-#!/usr/bin/env bash
-for arg in "\$@"; do
-  if [ "\$arg" = "$S/tmp/cyfr-t.r10/p1/database-created" ]; then echo 'stub: the receipt could not be removed' >&2; exit 1; fi
-done
-exec $(command -v rm) "\$@"
-EOF
-chmod +x "$S/rm-bin/rm"
-status=0; PATH="$S/rm-bin:$PATH" janitor receipt --keep-build-cache || status=$?
-[ "$status" = 1 ] || fail "exited $status, not 1"
-has receipt "removed database $db3"
-grep -qF "failed receipt $S/tmp/cyfr-t.r10/p1/database-created: stub: the receipt could not be removed" "$S/receipt.out" ||
-  fail 'the receipt that stayed is not named'
-has receipt "failed directory $S/tmp/cyfr-t.r10: kept; it dropped $db3, and the receipts of $db3 stay"
-there "$S/tmp/cyfr-t.r10/p1/database-created"
-janitor receipt-again --keep-build-cache || fail "the next run exited $?"
-has receipt-again "removed database $db3"
-gone "$S/tmp/cyfr-t.r10"
-
 begin 'a removal that fails exits 1 naming it, and keeps what it names'
-receipt "$S/tmp/cyfr-t.r5" 1 "$db"
-age 4 "$S/tmp/cyfr-t.r5"
-touch "$DOCKER_STUB/run-fail"
 plant_image "$t0" "${t0##*:in-}" "$OLD"
 touch "$DOCKER_STUB/rm-fail"
 status=0; janitor failing || status=$?
-rm "$DOCKER_STUB/run-fail" "$DOCKER_STUB/rm-fail"
+rm "$DOCKER_STUB/rm-fail"
 [ "$status" = 1 ] || fail "exited $status, not 1"
-grep -qF "failed database $db: stub: the run failed" "$S/failing.out" || fail 'the failed drop is not named'
 grep -qF "failed image $t0: Error response from daemon: stub refuses $t0" "$S/failing.out" || fail 'the failed image removal is not named'
-there "$S/tmp/cyfr-t.r5"; there "$S/tmp/cyfr-t.r5/p1/database-created"; there "$(image_file "$t0")"
+there "$(image_file "$t0")"
 
 begin "a listing that fails fails the run; without the worktrees' list no image or base-image set goes"
 # docker ps and git worktree list fail; everything else answers as before.

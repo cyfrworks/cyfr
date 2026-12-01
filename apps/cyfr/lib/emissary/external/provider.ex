@@ -23,8 +23,7 @@ defmodule Emissary.External.Provider do
   sessions and is retired with the row), a kept home's disk bound and the
   hosts it may reach (none named: every public host). No row names a
   memory bound: a config naming `memory_bytes` is refused. A program is
-  refused when this server runs no programs controller (`Opus.Programs`)
-  or runs as a cluster.
+  refused when this server runs no programs controller (`Opus.Programs`).
 
   `open` starts any program row's command,
   followed by the words the person typed, on a terminal as a session the
@@ -719,18 +718,13 @@ defmodule Emissary.External.Provider do
     }
 
   defp programs_available do
-    cond do
-      Application.get_env(:cyfr, :cluster, false) == true ->
-        {:error, {:invalid_argument, "programs are not available while CYFR_CLUSTER is on"}}
-
-      not Opus.Programs.running?() ->
-        {:error,
-         {:invalid_argument,
-          "No backends service is configured — set CYFR_LOCUS_BACKENDS_URL and " <>
-            "CYFR_LOCUS_BACKENDS_KEY to run programs"}}
-
-      true ->
-        :ok
+    if Opus.Programs.running?() do
+      :ok
+    else
+      {:error,
+       {:invalid_argument,
+        "No backends service is configured — set CYFR_LOCUS_BACKENDS_URL and " <>
+          "CYFR_LOCUS_BACKENDS_KEY to run programs"}}
     end
   end
 

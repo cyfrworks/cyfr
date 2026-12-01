@@ -53,7 +53,7 @@ defmodule Arca.RegistryTokenStorage do
   @doc """
   Store a push-token row, replacing the one its `(user, registry,
   namespace)` held. A token is stored after the registry answered, so it
-  is the holder's write alone (`Arca.Repo.owned/2`): a member whose slot
+  is the holder's write alone (`Arca.Repo.owned/2`): a server whose slot
   was taken meanwhile is refused `:not_owner` and stores nothing.
   """
   @spec put(map()) :: :ok | {:error, :not_owner | :database_error}

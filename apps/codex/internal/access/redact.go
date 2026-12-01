@@ -474,8 +474,8 @@ func NewRedactor(projectDir string) *Redactor {
 // Redactor is the redactor of the engine's project.
 func (e *Engine) Redactor() *Redactor { return NewRedactor(e.dir) }
 
-// Hold adds values the command holds, a database URL or a keyring's keys,
-// redacted as .env's are, whatever their length.
+// Hold adds values the command holds, a keyring's keys, redacted as .env's
+// are, whatever their length.
 func (r *Redactor) Hold(values ...string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()

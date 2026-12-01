@@ -33,7 +33,7 @@ defmodule Cyfr.RuntimeEnvReadingTest do
 
   # The variables the evaluations set or clear, so a case starts from none of them.
   @controlled @access_keys ++
-                ~w(CYFR_LOCUS_BUILDS_KEY CYFR_LOCUS_BACKENDS_URL CYFR_CLUSTER CYFR_CRYPTO_KEYRING
+                ~w(CYFR_LOCUS_BUILDS_KEY CYFR_LOCUS_BACKENDS_URL CYFR_REQUIRE_SIGNED_PULLS CYFR_CRYPTO_KEYRING
                    CYFR_OPUS_MAX_CONCURRENT)
 
   @builds_key :binary.copy(<<7>>, 32)
@@ -131,20 +131,20 @@ defmodule Cyfr.RuntimeEnvReadingTest do
   # value with none), and a switch is the strict parser's answer, refused when
   # it is not a switch.
   test "a blank value reads as unset, and a switch is read by the strict parser" do
-    with_env(%{"CYFR_CLUSTER" => "", "CYFR_CRYPTO_KEYRING" => ""}, fn ->
+    with_env(%{"CYFR_REQUIRE_SIGNED_PULLS" => "", "CYFR_CRYPTO_KEYRING" => ""}, fn ->
       cyfr = read_prod_config!()[:cyfr]
 
-      assert cyfr[:cluster] == false
+      assert cyfr[:require_signed_pulls] == false
       assert cyfr[:crypto_keyring_json] == nil
     end)
 
-    with_env(%{"CYFR_CLUSTER" => "on"}, fn ->
-      assert read_prod_config!()[:cyfr][:cluster] == true
+    with_env(%{"CYFR_REQUIRE_SIGNED_PULLS" => "on"}, fn ->
+      assert read_prod_config!()[:cyfr][:require_signed_pulls] == true
     end)
 
-    with_env(%{"CYFR_CLUSTER" => "yes"}, fn ->
+    with_env(%{"CYFR_REQUIRE_SIGNED_PULLS" => "yes"}, fn ->
       message = Exception.message(assert_raise(RuntimeError, &read_prod_config!/0))
-      assert message =~ "CYFR_CLUSTER"
+      assert message =~ "CYFR_REQUIRE_SIGNED_PULLS"
     end)
   end
 
@@ -269,7 +269,7 @@ defmodule Cyfr.RuntimeEnvReadingTest do
     probe = ~S"""
     ExUnit.start(autorun: false, exclude: [:test], include: [death: true])
     {:ok, _} = Application.ensure_all_started(:crypto)
-    System.put_env("CYFR_CLUSTER", "off")
+    System.put_env("CYFR_REQUIRE_SIGNED_PULLS", "off")
     before = System.get_env()
     Code.require_file(System.fetch_env!("CYFR_RUNTIME_ENV_READING_TEST"))
 
@@ -278,8 +278,8 @@ defmodule Cyfr.RuntimeEnvReadingTest do
 
       @tag :death
       test "killed mid-body" do
-        Cyfr.RuntimeEnvReadingTest.with_env(%{"CYFR_CLUSTER" => "on"}, fn ->
-          IO.puts("mutated CYFR_CLUSTER=#{System.get_env("CYFR_CLUSTER")} in #{inspect(self())}")
+        Cyfr.RuntimeEnvReadingTest.with_env(%{"CYFR_REQUIRE_SIGNED_PULLS" => "on"}, fn ->
+          IO.puts("mutated CYFR_REQUIRE_SIGNED_PULLS=#{System.get_env("CYFR_REQUIRE_SIGNED_PULLS")} in #{inspect(self())}")
           Process.exit(self(), :kill)
         end)
       end
@@ -296,7 +296,7 @@ defmodule Cyfr.RuntimeEnvReadingTest do
         stderr_to_stdout: true
       )
 
-    marker = Regex.run(~r/mutated CYFR_CLUSTER=on in (#PID<[^>]+>)/, output)
+    marker = Regex.run(~r/mutated CYFR_REQUIRE_SIGNED_PULLS=on in (#PID<[^>]+>)/, output)
     assert marker, "the mutation was never observed:\n#{output}"
     [_, pid] = marker
 

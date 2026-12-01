@@ -8,10 +8,10 @@ defmodule Arca.ProvisioningClaimsTest do
   once the lease ran out or the outcome settled — and written only by
   the owner and fence it still reads.
   """
-  # Eight writers race one claim row. On SQLite that is eight write
-  # transactions queueing on one lock for as long as the busy timeout
-  # allows, which is long enough that a neighbouring case's write is told
-  # the database is busy — so this one runs alone.
+  # Eight writers race one claim row: eight write transactions queueing
+  # on one lock for as long as the busy timeout allows, which is long
+  # enough that a neighbouring case's write is told the database is busy —
+  # so this one runs alone.
   use ExUnit.Case, async: false
 
   import Ecto.Query, only: [from: 2]

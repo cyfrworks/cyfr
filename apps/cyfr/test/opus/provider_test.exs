@@ -652,53 +652,36 @@ defmodule Opus.ProviderTest do
 
     # SQLite keeps whatever bytes a text column is given, so a row written
     # outside the publish path can hold a release digest that is not text,
-    # and the run's graph does not hash; PostgreSQL refuses the write.
-    test "a entry graph stored damaged is corrupt where the store can hold it",
-         %{ctx: ctx, ref: ref} do
-      damage = fn ->
-        Arca.Repo.update_all(
-          from(c in Arca.Schemas.Entry,
-            where: c.athanor_id == ^ctx.athanor_id and c.name == "test-math"
-          ),
-          set: [release_digest: <<"sha256:", 0xFF, 0xFE>>]
-        )
-      end
+    # and the run's graph does not hash.
+    test "an entry graph stored damaged is corrupt", %{ctx: ctx, ref: ref} do
+      assert {1, _} =
+               Arca.Repo.update_all(
+                 from(c in Arca.Schemas.Entry,
+                   where: c.athanor_id == ^ctx.athanor_id and c.name == "test-math"
+                 ),
+                 set: [release_digest: <<"sha256:", 0xFF, 0xFE>>]
+               )
 
-      case Arca.Repo.adapter() do
-        Ecto.Adapters.SQLite3 ->
-          assert {1, _} = damage.()
+      failed_tool!(
+        ctx,
+        fn ->
+          over_mcp(ctx, %{"reference" => ref, "function" => "api#run", "args" => %{}})
+        end,
+        "The graph of reagents this run needs is stored damaged and cannot be used.",
+        "corrupt"
+      )
 
-          failed_tool!(
-            ctx,
-            fn ->
-              over_mcp(ctx, %{"reference" => ref, "function" => "api#run", "args" => %{}})
-            end,
-            "The graph of reagents this run needs is stored damaged and cannot be used.",
-            "corrupt"
-          )
+      # The reason names the run's own root, as admission holds it.
+      before = started(ctx)
 
-          # The reason names the run's own root, as admission holds it.
-          before = started(ctx)
+      assert Provider.handle("execution", ctx, %{
+               "action" => "run",
+               "reference" => ref,
+               "function" => "api#run",
+               "args" => %{}
+             }) == {:error, {:corrupt, {:entry_graph, ref}}}
 
-          assert Provider.handle("execution", ctx, %{
-                   "action" => "run",
-                   "reference" => ref,
-                   "function" => "api#run",
-                   "args" => %{}
-                 }) == {:error, {:corrupt, {:entry_graph, ref}}}
-
-          assert started(ctx) == before
-
-        Ecto.Adapters.Postgres ->
-          refused =
-            try do
-              damage.()
-            rescue
-              error -> error
-            end
-
-          assert %{postgres: %{pg_code: "22021"}} = refused
-      end
+      assert started(ctx) == before
     end
 
     test "the assistant's model reads unavailable, not a key to connect, while its graph is",

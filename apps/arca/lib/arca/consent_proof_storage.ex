@@ -5,8 +5,8 @@ defmodule Arca.ConsentProofStorage do
   @moduledoc """
   Persistence mechanics for single-use consent proofs. Take is
   delete-keyed: the delete count decides the winner between concurrent
-  consumers, which is the portable atomic-take on both adapters (no
-  RETURNING, no row locks).
+  consumers, an atomic take in one statement (no RETURNING, no read
+  before the delete).
   """
 
   import Ecto.Query

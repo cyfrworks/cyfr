@@ -3,14 +3,9 @@
 
 defmodule Arca.Repo do
   @moduledoc """
-  The one repository.
+  The one repository, on SQLite.
 
-  Ecto binds its adapter at compile time, which is why `CYFR_DATABASE` is
-  parsed into `:arca, :repo_adapter` by a configuration file rather than
-  read at runtime. `adapter/0` reports the value the compiler bound, for
-  the callers that must branch on it.
-
-  On SQLite every write takes the one write lock through the lock step
+  Every write takes the one write lock through the lock step
   (`prepare_transaction/2`): a transaction as it starts, and a write run
   outside a transaction (`insert`, `update`, `delete` and their bang
   forms, `insert_or_update`, `insert_all`, `update_all`, `delete_all`) as
@@ -26,11 +21,7 @@ defmodule Arca.Repo do
   entries) answers as Ecto answers it, taking no lock.
   """
 
-  use Ecto.Repo,
-    otp_app: :arca,
-    # config:compile-runtime-ok — Ecto binds the adapter at compile time;
-    # `adapter/0` reports the same value at runtime.
-    adapter: Application.compile_env(:arca, :repo_adapter, Ecto.Adapters.SQLite3)
+  use Ecto.Repo, otp_app: :arca, adapter: Ecto.Adapters.SQLite3
 
   # The writes a caller can run outside a transaction, each redefined below
   # to take SQLite's write lock through the lock step (`standalone/4`).
@@ -46,21 +37,8 @@ defmodule Arca.Repo do
                  update_all: 3,
                  delete_all: 2
 
-  @doc """
-  The adapter this build was compiled against, read at runtime.
-
-  Read from configuration rather than answered as `__adapter__/0`, so a
-  caller that branches on it still has two branches to write: the value is
-  the deployment's, fixed at compile time, and a build's own adapter is not
-  a fact about the code.
-  """
-  # config:compile-runtime-ok — the same key the adapter above is bound
-  # from, read at runtime by the callers that branch on it.
-  @spec adapter() :: module()
-  def adapter, do: Application.get_env(:arca, :repo_adapter, Ecto.Adapters.SQLite3)
-
   # Every start of the repository, the boot's migration pool, the pool, the
-  # control plane's own and an offline task's among them: on SQLite one
+  # control plane's own and an offline task's among them: one
   # connection opens the file first, creating it, sets its journal mode and
   # closes, before the pool opens its connections side by side. A file's
   # first change of journal mode takes an exclusive lock, which two
@@ -72,11 +50,7 @@ defmodule Arca.Repo do
   # once are not ordered here.
   @impl true
   def init(:supervisor, config) do
-    case adapter() do
-      Ecto.Adapters.SQLite3 -> initialized!(config)
-      _other -> :ok
-    end
-
+    initialized!(config)
     {:ok, config}
   end
 
@@ -94,7 +68,7 @@ defmodule Arca.Repo do
     end
   end
 
-  # SQLite's write lock: how long one lock-taking statement may wait inside
+  # The write lock: how long one lock-taking statement may wait inside
   # the driver, the jitter between attempts, the option that marks a read
   # transaction for `prepare_transaction/2`, and the one that carries a
   # writer's kind to the lock step (`Arca.WriteTurn`).
@@ -117,20 +91,17 @@ defmodule Arca.Repo do
   change under a lock. It is `transaction/2`, named for the locking
   contracts that cite it.
 
-  On SQLite every transaction takes the one write lock at its start
+  Every transaction takes the one write lock at its start
   (`prepare_transaction/2`), so a second one waits there and then reads
-  what the first committed. PostgreSQL locks the rows one by one through
-  `Arca.QueryHelpers.for_update/1`, in the order the caller's contract
-  states.
+  what the first committed.
 
   `write_turn: :audit | :control_plane` names a writer `Arca.WriteTurn`
-  orders on SQLite: the lock step asks for its turn once the connection
+  orders: the lock step asks for its turn once the connection
   is held and before the lock, within the same deadline, and the turn is
   given back here once the transaction has committed or rolled back,
   whatever it answered or raised. A process that already holds a turn
-  keeps it for its outer transaction. PostgreSQL asks for no turn, and
-  neither does a SQLite store where turns are off
-  (`Arca.WriteTurn.enabled?/0`).
+  keeps it for its outer transaction. A store where turns are off
+  (`Arca.WriteTurn.enabled?/0`) asks for none.
   """
   @spec locking_transaction((-> term()) | (module() -> term()) | Ecto.Multi.t(), keyword()) ::
           {:ok, term()} | {:error, term()} | {:error, term(), term(), map()}
@@ -202,31 +173,23 @@ defmodule Arca.Repo do
   Run `fun` as a transaction for reads that must see one consistent state
   and write nothing, beside `locking_transaction/2` for the writes.
 
-  On SQLite it is the one transaction that takes no write lock: it waits
-  behind no writer and reads a snapshot. PostgreSQL opens an ordinary
-  transaction, whose `Arca.QueryHelpers.for_share/1` reads a writer waits
-  for. Answers `{:ok, value}`, or `{:error, reason}` for a rollback.
-  Nested inside another transaction it runs in that transaction.
+  It is the one transaction that takes no write lock: it waits behind no
+  writer and reads a snapshot. Answers `{:ok, value}`, or
+  `{:error, reason}` for a rollback. Nested inside another transaction it
+  runs in that transaction.
   """
   @spec read_transaction((-> term())) :: {:ok, term()} | {:error, term()}
-  def read_transaction(fun) when is_function(fun, 0) do
-    case adapter() do
-      Ecto.Adapters.SQLite3 -> transaction(fun, [{@read_only, true}])
-      _postgres -> transaction(fun)
-    end
-  end
+  def read_transaction(fun) when is_function(fun, 0),
+    do: transaction(fun, [{@read_only, true}])
 
   @doc """
-  Take the server-wide lock named by `key` for the rest of the enclosing
-  transaction, for writers that hold no row in common and must still not
-  run their count and write at once (`Arca.AthanorCensus`). Raises
-  outside a transaction, where a lock would end with its own statement
-  and serialize nothing.
-
-  On PostgreSQL it is a transaction-level advisory lock on `key`, released
-  when the transaction commits or rolls back. On SQLite every transaction
-  that writes already holds the one write lock from its start
-  (`prepare_transaction/2`), so it takes no statement.
+  Assert that the caller runs inside a transaction, naming by `key` what
+  writers that hold no row in common must not run at once
+  (`Arca.AthanorCensus`). It takes no lock and no statement: a
+  `locking_transaction/2` already holds the database's one write lock from
+  its start (`prepare_transaction/2`), and that lock is what keeps such
+  writers apart. Inside a `read_transaction/1` it answers `:ok` and holds
+  nothing. Raises outside a transaction.
   """
   @spec transaction_lock(integer()) :: :ok
   # arca:db-raise-ok raises outside a transaction, as its doc says; its caller holds one
@@ -235,34 +198,26 @@ defmodule Arca.Repo do
       raise "Arca.Repo.transaction_lock/1 called outside a transaction"
     end
 
-    case adapter() do
-      Ecto.Adapters.SQLite3 ->
-        :ok
-
-      _postgres ->
-        query!("SELECT pg_advisory_xact_lock($1)", [key])
-        :ok
-    end
+    :ok
   end
 
   # ---- standalone writes -------------------------------------------------------
   #
-  # A write run outside a transaction would wait for SQLite's write lock
+  # A write run outside a transaction would wait for the write lock
   # inside the driver for the whole busy timeout, holding a dirty I/O
   # scheduler while it waits. Enough such waiters hold every one of them,
   # and a transaction that already holds the lock then cannot step its next
   # statement until their waits run out, however long the waiters keep
-  # coming: a renewal's among them. So on SQLite each runs as a transaction
+  # coming: a renewal's among them. So each runs as a transaction
   # of its one statement, whose lock step waits inside the driver a quantum
   # at a time (`prepare_transaction/2`). It takes no write turn. Inside a
   # transaction, which already holds the lock, the write is Ecto's own, and
-  # so is a write Ecto answers without a statement (`no_statement?/3`); on
-  # PostgreSQL every write is.
+  # so is a write Ecto answers without a statement (`no_statement?/3`).
   #
   # The driver reads a statement's row count off the connection once the
   # statement is done, and reads `nil` from a connection the pool closed
   # meanwhile at its timeout: the close waits for the running statement,
-  # then the count is read. So on SQLite a count of `nil` from
+  # then the count is read. So a count of `nil` from
   # `insert_all`, `update_all` or `delete_all`, inside a transaction or
   # not, raises the closed connection it is (`counted/2`), which
   # `Arca.Repo.Errors.db_errors/0` names, and is never answered as a count.
@@ -321,7 +276,6 @@ defmodule Arca.Repo do
   # row count and rows, or raises.
   defp standalone(kind, {operation, subject}, opts, write) do
     cond do
-      adapter() != Ecto.Adapters.SQLite3 -> write.()
       no_statement?(operation, subject, opts) -> write.()
       in_transaction?() -> counted(kind, write.())
       true -> one_statement(kind, fn -> counted(kind, write.()) end, one_statement_opts(opts))
@@ -393,8 +347,7 @@ defmodule Arca.Repo do
   end
 
   @doc """
-  The one place a SQLite transaction takes the write lock; the identity
-  on PostgreSQL.
+  The one place a transaction takes the write lock.
 
   SQLite's driver waits out a busy lock inside the NIF with the
   connection's mutex held, on a dirty scheduler, for as long as the
@@ -424,18 +377,6 @@ defmodule Arca.Repo do
   """
   @impl true
   def prepare_transaction(fun_or_multi, opts) do
-    case adapter() do
-      Ecto.Adapters.SQLite3 ->
-        prepare_sqlite(fun_or_multi, opts)
-
-      # The lock step and the turn are SQLite's; the pool deadline and the
-      # writer's kind have no reader here and do not reach the driver.
-      _postgres ->
-        {fun_or_multi, Keyword.drop(opts, [@pool_deadline, @write_turn])}
-    end
-  end
-
-  defp prepare_sqlite(fun_or_multi, opts) do
     {read_only?, opts} = Keyword.pop(opts, @read_only, false)
     {pool_deadline, opts} = Keyword.pop(opts, @pool_deadline)
     {turn, opts} = Keyword.pop(opts, @write_turn)
@@ -592,7 +533,7 @@ defmodule Arca.Repo do
   end
 
   @doc """
-  How long a SQLite transaction waits for the write lock before it
+  How long a transaction waits for the write lock before it
   raises: the pool's configured `:busy_timeout`, which is also each
   connection's own wait for a statement outside a transaction.
   """

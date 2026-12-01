@@ -156,7 +156,6 @@ defmodule Arca.Questions do
         e.athanor_id == ^athanor_id and e.id == ^execution_id and
           e.status in ^Prima.ExecutionState.open_statuses()
     )
-    |> QueryHelpers.for_update()
     |> Arca.Repo.one()
   end
 
@@ -297,7 +296,6 @@ defmodule Arca.Questions do
     locked =
       own(actor, question.ref)
       |> QueryHelpers.where_tenant(actor)
-      |> QueryHelpers.for_update()
       |> Arca.Repo.one()
 
     cond do
@@ -551,13 +549,11 @@ defmodule Arca.Questions do
   and so does every removal of its releases (`Arca.EntryStorage`), so
   all of them run one at a time for one name, whatever answer rows exist
   yet: a removal decides whether a release of the kind remains, and
-  deletes the answers, with no answer written or deleted beside it.
-  Locking the answer rows themselves gave no such order: a row not yet
-  written locks nothing, and two writers that each hold one row of the
-  name and want another deadlock. A transaction that takes several takes
-  them in key order
-  (`lock_entries!/2`). PostgreSQL takes a transaction-level advisory
-  lock; SQLite's write lock already serializes every writer.
+  deletes the answers, with no answer written or deleted beside it. The
+  database's one write lock, which every writing transaction holds from
+  its start, already serializes every writer, so the lock takes no
+  statement. A transaction that takes several takes them in key order
+  (`lock_entries!/2`).
   """
   @spec lock_entry!(Prima.Actor.t(), String.t(), String.t()) :: :ok
   # arca:db-raise-ok inside the caller's transaction

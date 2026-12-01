@@ -66,9 +66,9 @@ defmodule Mix.Tasks.Cyfr.Gen.ConfigurationGuide do
     variable** is read from the environment (`.env` in the compose stack)
     before the database opens, or decides how the server is reached, or is a
     security posture a stolen operator session must not change: it changes
-    with a restart. A **platform setting** is stored in the database, the
-    same on every server, and a platform admin changes it on Prism's
-    Settings page or through the `settings` tool.
+    with a restart. A **platform setting** is stored in the database, and a
+    platform admin changes it on Prism's Settings page or through the
+    `settings` tool.
 
     Several names below concern the reagents and tinctures the server runs and
     opens. #{Prima.Glossary.sentence(:reagent)}
@@ -102,14 +102,12 @@ defmodule Mix.Tasks.Cyfr.Gen.ConfigurationGuide do
     A setting's value is its variable's, when this server's environment sets
     it; else the stored value; else its default. A variable set in the
     environment **pins** the setting: the Settings page shows the pin and
-    refuses to change it, and a server whose pin disagrees with a live
-    server's refuses to boot, so a pinned value changes by stopping every
-    server that holds the old pin before the first starts with the new one.
+    refuses to change it, and a pinned value changes with the environment
+    at the server's next start.
 
-    A **live** setting's change reaches new and refreshed work on every
-    server within #{cache_s} seconds, not work already in flight. A
-    **restart** setting applies at each server's next start and is listed as
-    pending until then.
+    A **live** setting's change reaches new and refreshed work within
+    #{cache_s} seconds, not work already in flight. A **restart** setting
+    applies at the server's next start and is listed as pending until then.
 
     When the store cannot answer, the stale policy decides: **refuse**
     answers unavailable, so what the setting gates is refused rather than
@@ -149,7 +147,7 @@ defmodule Mix.Tasks.Cyfr.Gen.ConfigurationGuide do
 
     The settings functions are public, so an operator without the console
     reaches them through the release. `bin/cyfr rpc` changes the **running
-    server**: the value is written, announced, and reaches every server as a
+    server**: the value is written, announced, and reaches the server as a
     change on the Settings page does.
 
         bin/cyfr rpc 'IO.inspect(Cyfr.Platform.Settings.list())'

@@ -26,11 +26,11 @@ defmodule Arca.MemoryRecord do
   ## Storing a page
 
   `store/7` writes one page of one endpoint's report in one locking
-  transaction, under the poller's member's slot and its claim: the slot
+  transaction, under the server's slot and the poller's claim: the slot
   verified live as every holder-only write is (`Arca.Repo.owned/3`), then
   the claim held (`Arca.JobClaims.hold/1`) and judged on the clock read
-  after its lock was won. A lost claim or slot stores and advances
-  nothing. Then the endpoint's row, locked:
+  under the transaction's write lock. A lost claim or slot stores and
+  advances nothing. Then the endpoint's row:
 
     * A page asked after the row's own `after`, of the row's own boot, is
       stored. One asked after 0 is stored whatever boot the row names, and
@@ -129,12 +129,12 @@ defmodule Arca.MemoryRecord do
 
   @doc """
   Store `report`, the page `endpoint` answered to an ask after `after`,
-  under `claim` and the member's `slot`, with `names` for the subjects
+  under `claim` and the server's `slot`, with `names` for the subjects
   CYFR read rows of. Answers the `after` the next ask follows and how
   many counters were stored and dropped; `boot: :new` when the page was
   of another boot than an old cursor's and stored nothing. `:taken` and
   `:lapsed` mean the claim is no longer this poller's, and
-  `{:error, :not_owner}` that the member lost its slot, each with nothing
+  `{:error, :not_owner}` that the server lost its slot, each with nothing
   written; `{:error, :moved}` that another writer moved the cursor.
   """
   @spec store(
@@ -154,9 +154,9 @@ defmodule Arca.MemoryRecord do
   def store(%{} = claim, slot, endpoint, after_rev, %{boot: boot} = report, names, keep_days)
       when is_binary(endpoint) and endpoint != "" and is_integer(after_rev) and after_rev >= 0 and
              is_binary(boot) and is_map(names) and is_integer(keep_days) and keep_days > 0 do
-    # The member's slot first, as every holder-only write is fenced
-    # (`Arca.Repo.owned/3`), then the claim, judged on the clock read after
-    # its row's lock was won.
+    # The server's slot first, as every holder-only write is fenced
+    # (`Arca.Repo.owned/3`), then the claim, judged on the clock read under
+    # the transaction's write lock.
     "Arca.MemoryRecord.store"
     |> Arca.Repo.owned(slot, fn ->
       store!(claim, endpoint, after_rev, report, names, keep_days)
@@ -197,7 +197,6 @@ defmodule Arca.MemoryRecord do
   # arca:unscoped-ok the host's own row of one endpoint, which no athanor holds.
   defp locked_endpoint(endpoint) do
     from(e in MemoryEndpoint, where: e.endpoint == ^endpoint)
-    |> Arca.QueryHelpers.for_update()
     |> Arca.Repo.one()
   end
 
@@ -280,7 +279,6 @@ defmodule Arca.MemoryRecord do
     key
     |> counter_query()
     |> select([c], c.rev)
-    |> Arca.QueryHelpers.for_update()
     |> Arca.Repo.one()
   end
 
@@ -314,7 +312,7 @@ defmodule Arca.MemoryRecord do
   end
 
   @doc """
-  Delete, under `claim` and the member's `slot` as `store/7` writes, every
+  Delete, under `claim` and the server's `slot` as `store/7` writes, every
   endpoint's row whose name is not in `asked`: the endpoints the poller no
   longer asks, so none of them is read as a machine. Their counters stay
   as their days, until the purge. Answers how many went, or the claim or
@@ -350,7 +348,7 @@ defmodule Arca.MemoryRecord do
   Every endpoint's row: the machine's numbers its last answer carried,
   the boot it was of, when it was heard, and whether it answered within
   `bound_ms` (`answering`), judged on the database's clock, the one that
-  stamped `heard_at`, never a member's. A machine's numbers are the whole
+  stamped `heard_at`. A machine's numbers are the whole
   machine's, as a refusal's `held` shows them to anyone, so any resolved
   actor reads them.
   """
@@ -466,8 +464,7 @@ defmodule Arca.MemoryRecord do
 
   defp endpoint_map(%MemoryEndpoint{} = e), do: e |> Map.from_struct() |> Map.delete(:__meta__)
 
-  # A sum is a decimal on PostgreSQL and an integer on SQLite.
-  defp whole(%Decimal{} = sum), do: Decimal.to_integer(sum)
+  # A sum is an integer, and `nil` over no rows.
   defp whole(sum) when is_integer(sum), do: sum
   defp whole(nil), do: 0
 end

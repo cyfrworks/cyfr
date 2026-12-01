@@ -4,8 +4,8 @@
 defmodule Arca.ThreadStorage do
   @moduledoc """
   Persistence for the athanor's threads and their messages — the
-  durable record every member reads (`Aqua.Tape` writes it,
-  `PrismWeb.ThreadPaneLive` shows it).
+  durable record (`Aqua.Tape` writes it, `PrismWeb.ThreadPaneLive` shows
+  it).
 
   A thread belongs to the athanor of the context that opened it, and so
   to its person, who reads it and sends the next message. Reads scope
@@ -20,13 +20,13 @@ defmodule Arca.ThreadStorage do
   ## The claim
 
   `active_turn_id` is which turn holds the thread, and it is the only
-  evidence of that: a runner process on some member is a lookup, never
+  evidence of that: a runner process is a lookup, never
   ownership. `claim/4` takes it in one statement naming the turn and the
   consumed sequence the claimant read, `release/3` gives it up, and
   `take_claim!/3` is the takeover a recovery makes inside its own
   transaction — admitted only for a thread nobody holds or one whose
-  holder is not a live peer (`claim_holder/2`). The claim has no lease of
-  its own: it is alive while its holder's member is.
+  holder is not another live boot (`claim_holder/2`). The claim has no
+  lease of its own: it is alive while its holder's boot holds the lease.
 
   ## Archive
 
@@ -124,9 +124,9 @@ defmodule Arca.ThreadStorage do
   `:title`, text a thread's title holds: a plain substring match made by
   the store's own query, with its order and limit, over every thread of
   the athanor, ASCII letters folded to lower case on both sides and every
-  other character matched as itself, so both adapters answer the same
-  threads and no character of the text is a pattern (a daily thread's
-  title is its date). `nil` matches every title.
+  other character matched as itself, so no character of the text is a
+  pattern (a daily thread's title is its date). `nil` matches every
+  title.
   """
   @spec list(Prima.Actor.t(), keyword()) :: [map()] | {:error, :no_athanor | :database_error}
   def list(actor, opts \\ [])
@@ -170,8 +170,7 @@ defmodule Arca.ThreadStorage do
 
   # A title holding `text`, matched by the store: ASCII letters folded to
   # lower case on both sides, by SQLite's `lower/1`, which folds ASCII
-  # alone, and by PostgreSQL's under the "C" collation, which does the
-  # same, and `%`, `_` and `\\` escaped so no character is a pattern.
+  # alone, and `%`, `_` and `\\` escaped so no character is a pattern.
   defp titled(text) do
     pattern =
       text
@@ -183,14 +182,8 @@ defmodule Arca.ThreadStorage do
     title_like("%" <> pattern <> "%")
   end
 
-  if Application.compile_env(:arca, :repo_adapter, Ecto.Adapters.SQLite3) ==
-       Ecto.Adapters.Postgres do
-    defp title_like(pattern),
-      do: dynamic([c], fragment(~s|lower(? COLLATE "C") LIKE ? ESCAPE '\\'|, c.title, ^pattern))
-  else
-    defp title_like(pattern),
-      do: dynamic([c], fragment("lower(?) LIKE ? ESCAPE '\\'", c.title, ^pattern))
-  end
+  defp title_like(pattern),
+    do: dynamic([c], fragment("lower(?) LIKE ? ESCAPE '\\'", c.title, ^pattern))
 
   @doc "One thread of the context's athanor."
   @spec get(Prima.Actor.t(), String.t()) ::
@@ -222,11 +215,10 @@ defmodule Arca.ThreadStorage do
   user. Nothing else about the day is stored; which date is today is the
   caller's (`Aqua.Day`).
 
-  One locking transaction takes the athanor's row, looks for the day and
-  inserts it, so two callers making the same day at once leave one row
-  and both answer it; an athanor with no row of its own is held to one
-  row per day by the unique index on `(athanor_id, day)`, and the caller
-  that loses that race reads the winner's.
+  One locking transaction looks for the day and inserts it, so two
+  callers making the same day at once leave one row and both answer it;
+  the unique index on `(athanor_id, day)` holds one row per day as well,
+  and a caller it refuses reads the winner's.
   """
   @spec daily(Prima.Actor.t(), Date.t()) ::
           {:ok, map()}
@@ -284,7 +276,7 @@ defmodule Arca.ThreadStorage do
     end
   end
 
-  # The `(athanor_id, day)` index, by the field each adapter reports it on.
+  # The `(athanor_id, day)` index, on whichever of its fields it is reported.
   defp unique_day?(errors) do
     Enum.any?(errors, fn
       {field, {_msg, meta}} when field in [:athanor_id, :day] ->
@@ -387,10 +379,10 @@ defmodule Arca.ThreadStorage do
   def unread(%Prima.Actor{}, _thread), do: {:error, :no_athanor}
 
   @doc false
-  # A thread inserted inside the caller's locking transaction, under the
-  # athanor's row lock as `daily/2` inserts a day: an invalid row rolls
-  # the caller back. An in-transaction helper for Arca's own writers
-  # (`Arca.TurnStorage`'s workspace opening), answering the schema row.
+  # A thread inserted inside the caller's locking transaction, as
+  # `daily/2` inserts a day: an invalid row rolls the caller back. An
+  # in-transaction helper for Arca's own writers (`Arca.TurnStorage`'s
+  # workspace opening), answering the schema row.
   @spec insert_thread!(Prima.Actor.t(), map()) :: Thread.t()
   # arca:db-raise-ok inside the caller's transaction
   def insert_thread!(%Prima.Actor{athanor_id: athanor_id} = actor, attrs)
@@ -426,10 +418,11 @@ defmodule Arca.ThreadStorage do
   end
 
   @doc false
-  # The athanor's row, held until the caller's transaction ends: what
+  # The athanor's row, read inside the caller's locking transaction: what
   # every create of a thread, every write that takes more than one thread
-  # row (`lock_threads!/2`) and the blob sweep take first, so they run one
-  # at a time in an athanor. An in-transaction helper.
+  # row (`lock_threads!/2`) and the blob sweep take first. The
+  # transaction's write lock runs them one at a time. An in-transaction
+  # helper.
   @spec lock_athanor!(Prima.Actor.t()) :: String.t() | nil
   # arca:db-raise-ok inside the caller's transaction
   def lock_athanor!(%Prima.Actor{athanor_id: athanor_id} = actor)
@@ -470,19 +463,17 @@ defmodule Arca.ThreadStorage do
 
     from(c in Thread, where: c.id in ^ids, order_by: [asc: c.id])
     |> QueryHelpers.where_tenant(actor)
-    |> QueryHelpers.for_update()
     |> Repo.all()
   end
 
   def lock_threads!(%Prima.Actor{}, _ids),
     do: Arca.QueryHelpers.no_athanor!("Arca.ThreadStorage.lock_threads!/2")
 
-  # `threads.athanor_id` names no foreign key, so a create in an athanor
-  # with no row lands with nothing locked; only an athanor with a row has
-  # one to hold.
+  # `threads.athanor_id` names no foreign key, so an athanor with no row
+  # answers `nil`; the transaction's write lock orders its creates all
+  # the same.
   defp lock_athanor(%Prima.Actor{athanor_id: athanor_id}) do
     from(a in Athanor, where: a.id == ^athanor_id, select: a.id)
-    |> QueryHelpers.for_update()
     |> Repo.one()
   end
 
@@ -516,8 +507,8 @@ defmodule Arca.ThreadStorage do
   @doc """
   The child thread `member` works in under the room `room_id`: the one
   that stands (not retired), made when there is none, titled by the
-  member. One locking transaction takes the athanor's row before it
-  looks, as a new day's does (`daily/2`), so two callers never make two.
+  member. One locking transaction looks and makes it, as a new day's
+  does (`daily/2`), so two callers never make two.
   `{:error, :not_found}` when the room is not a thread of the athanor,
   `{:error, :not_a_room}` when it is itself a child thread: a room is a
   daily or a workspace thread of the same athanor
@@ -658,7 +649,6 @@ defmodule Arca.ThreadStorage do
   defp held_row(actor, id) do
     from(c in Thread, where: c.id == ^id)
     |> QueryHelpers.where_tenant(actor)
-    |> QueryHelpers.for_update()
     |> Repo.one()
   end
 
@@ -880,14 +870,14 @@ defmodule Arca.ThreadStorage do
   read.
 
   One statement, and it has to be: the claim and the sequence check
-  together are what stop two members from both believing they run the
+  together are what stop two claimants from both believing they run the
   thread. It lands only on a thread nobody holds whose `turn_seq` still
-  reads what the claimant read, so of two members planning from the same
-  read exactly one write matches.
+  reads what the claimant read, so of two claimants planning from the
+  same read exactly one write matches.
 
   A claim that wrote nothing is told which of the two conditions refused
-  it, from a second read that decides nothing: `{:error, :stale}` when a
-  peer accepted the next message first — re-read, because which turn is
+  it, from a second read that decides nothing: `{:error, :stale}` when
+  another writer accepted the next message first — re-read, because which turn is
   next may have changed — and `{:error, {:held_elsewhere, turn_id}}` when
   another turn holds it. A thread this turn already holds answers `{:ok, thread}`,
   so a claimant that lost track of its own claim may ask again.
@@ -947,8 +937,8 @@ defmodule Arca.ThreadStorage do
   so a turn whose claim a successor already took releases nothing of its
   successor's.
 
-  A pause keeps the claim — the turn is still this member's work,
-  waiting on a person. Every terminal transition releases it.
+  A pause keeps the claim — the turn is still at work, waiting on a
+  person. Every terminal transition releases it.
   """
   @spec release(Prima.Actor.t(), String.t(), String.t()) ::
           :ok | {:error, :no_athanor | :not_held | :database_error}
@@ -993,20 +983,19 @@ defmodule Arca.ThreadStorage do
   the one place a recovery is admitted.
 
   The row admits the take only when the thread is free, or held by a turn
-  whose runner is not a LIVE PEER: a member reads no registry and infers
-  nothing from "the holder is not on my node". The liveness test is a
-  subquery of the same statement, so a peer that renews its cell slot
-  between a caller's read and its write cannot lose its turn to that
-  caller, and a caller that rolls back spends nothing.
+  whose runner is not ANOTHER LIVE BOOT: the server reads no registry and
+  infers nothing from a runner missing from it. The liveness test is a subquery of the same statement, so a boot that
+  renews its lease between a caller's read and its write cannot lose its
+  turn to that caller, and a caller that rolls back spends nothing.
 
-  The turn being taken is not itself an exception. A member that finds
+  The turn being taken is not itself an exception. A caller that finds
   the thread already naming the turn it wants still has to pass the
-  liveness test, or a peer's running turn would be recoverable by the
-  first member to name it. A member's own turns are its own — a
-  `runner_id` equal to this boot is never a live peer — so a member picks
-  up what it left behind without waiting for anything. Rolls the caller's
-  transaction back with `:held_elsewhere` when a live peer holds the
-  thread.
+  liveness test, or another live boot's running turn would be
+  recoverable by the first caller to name it. This boot's own turns are
+  its own — a `runner_id` equal to this boot is never another live boot —
+  so the server picks up what it left behind without waiting for
+  anything. Rolls the caller's transaction back with `:held_elsewhere`
+  when another live boot holds the thread.
   """
   @spec take_claim!(Prima.Actor.t(), String.t(), String.t()) :: :ok
   # arca:db-raise-ok inside the caller's transaction
@@ -1032,12 +1021,14 @@ defmodule Arca.ThreadStorage do
     do: Arca.QueryHelpers.no_athanor!("Arca.ThreadStorage.take_claim!/3")
 
   @doc """
-  Which turn holds the thread, and whether a live peer is running it.
+  Which turn holds the thread, and whether another live boot is running
+  it.
 
-  The one question a member asks before it recovers anything: absence from
-  a local registry is never evidence, and this read is the row's answer.
-  `live_peer?` is true only for a holder whose `runner_id` is another
-  member's boot with a cell slot that has not lapsed on database time.
+  The one question the server asks before it recovers anything: absence
+  from a local registry is never evidence, and this read is the row's
+  answer. `live_peer?` is true only for a holder whose `runner_id` is
+  another boot whose lease in `cell_leases` has not lapsed on database
+  time.
   """
   @spec claim_holder(Prima.Actor.t(), String.t()) ::
           {:ok,
@@ -1075,14 +1066,14 @@ defmodule Arca.ThreadStorage do
     %{turn_id: turn_id, runner_id: runner_id, live_peer?: live?}
   end
 
-  # The turns of this athanor a live PEER holds: a turn whose `runner_id`
-  # is some other member's boot and whose member's slot in `cell_leases`
-  # has not lapsed on the cell's clock (`Arca.ServerMetaStorage.now!/0`).
+  # The turns of this athanor another live boot holds: a turn whose
+  # `runner_id` is a boot other than this one and whose lease in
+  # `cell_leases` has not lapsed on the database's clock
+  # (`Arca.ServerMetaStorage.now!/0`).
   #
-  # The instant is read from the database and compared inside the
-  # statement, so every member decides liveness against one clock. Reading
-  # it a moment before the write can only make a lapsed peer look live,
-  # which refuses a take; it can never make a live peer look lapsed.
+  # The instant is read a moment before the write: that can only make a
+  # lapsed boot look live, which refuses a take; it can never make a live
+  # boot look lapsed.
   defp live_peer_turns(athanor_id) do
     me = Prima.Boot.id()
 
@@ -1101,11 +1092,12 @@ defmodule Arca.ThreadStorage do
 
   @doc """
   Delete a thread and its messages, and with a room its crew members'
-  child threads, read under the athanor's lock a child's creation takes
-  (`crew_thread/3`), so a child made during the deletion is in it or made
-  after it, when its room is gone. Its open turns and the children's
-  are cancelled in the same transaction (`Arca.TurnStorage.cancel_open!/4`,
-  under the root's grant `attrs` carry): one asked from a thread that
+  child threads, read under the transaction's write lock, which a
+  child's creation (`crew_thread/3`) takes as well, so a child made
+  during the deletion is in it or made after it, when its room is gone.
+  Its open turns and the children's are cancelled in the same
+  transaction (`Arca.TurnStorage.cancel_open!/4`, under the root's grant
+  `attrs` carry): one asked from a thread that
   survives the delete answers its asker, and one whose asker goes with it,
   or that has none, stays silent. They are answered for the caller's
   runtime to stop.
@@ -1508,13 +1500,13 @@ defmodule Arca.ThreadStorage do
   @doc """
   Reclaim thread blob directories no row backs — the retention
   sweep's leg. The directories are snapshotted FIRST, then the surviving
-  rows are read and the orphans removed under the athanor's row lock:
-  blobs are written under an existing thread row (`Aqua.Attachments`), or
-  under a workspace thread's id inside the transaction that makes its
-  row, which holds that lock from before its first byte to its commit
-  (`Arca.TurnStorage.open_workspace/2`). So a snapshotted directory
-  either has a row (kept) or is a genuine orphan — a concurrent create
-  can never lose its bytes to this sweep.
+  rows are read and the orphans removed under the transaction's write
+  lock: blobs are written under an existing thread row
+  (`Aqua.Attachments`), or under a workspace thread's id inside the
+  transaction that makes its row, which holds the write lock from before
+  its first byte to its commit (`Arca.TurnStorage.open_workspace/2`). So
+  a snapshotted directory either has a row (kept) or is a genuine orphan
+  — a concurrent create can never lose its bytes to this sweep.
   """
   @spec sweep_orphaned_blobs(Prima.Actor.t()) :: {:ok, non_neg_integer()} | {:error, term()}
   def sweep_orphaned_blobs(%Prima.Actor{athanor_id: athanor_id} = actor)
@@ -1628,8 +1620,7 @@ defmodule Arca.ThreadStorage do
   The posts of the athanor's daily and workspace threads whose text holds
   `needle`, newest first: a plain substring match of the text folded to
   lower case by `String.downcase/1`, made here over the rows read a page
-  at a time, so both adapters answer the same posts in the same order
-  and no character of `needle` is a pattern. A crew member's thread is
+  at a time, so no character of `needle` is a pattern. A crew member's thread is
   never searched. `opts`: `:limit` (#{@search_max}, the most), `:before`
   (the `next` a previous answer gave: posts older than that one).
 
@@ -1673,8 +1664,8 @@ defmodule Arca.ThreadStorage do
 
   # One page of the athanor's posts older than `cursor`, newest first,
   # until the answer is full or the rows run out. Ordered by when each
-  # was written and then by id, compared by its bytes on both adapters
-  # (`Arca.QueryHelpers.by_bytes/1`), as the cursor's comparison is.
+  # was written and then by id, compared by its bytes (SQLite's default
+  # collation), as the cursor's comparison is.
   # arca:db-raise-ok inside the caller's rescue.
   defp search_pages(_actor, _needle, _cursor, limit, found, scanned)
        when length(found) >= limit,
@@ -1694,7 +1685,7 @@ defmodule Arca.ThreadStorage do
         on: c.id == m.thread_id and c.athanor_id == m.athanor_id,
         where: m.athanor_id == ^athanor_id and c.kind in ^@room_kinds,
         where: m.kind in ^@post_kinds,
-        order_by: ^[desc: dynamic([m], m.inserted_at), desc: QueryHelpers.by_bytes(:id)],
+        order_by: [desc: m.inserted_at, desc: m.id],
         limit: ^@search_batch,
         select: {m, %{id: c.id, kind: c.kind, day: c.day, title: c.title}}
       )
@@ -1705,9 +1696,7 @@ defmodule Arca.ThreadStorage do
           query
 
         {at, id} ->
-          before = QueryHelpers.bytes_before(:id, id)
-          older = dynamic([m], m.inserted_at < ^at or (m.inserted_at == ^at and ^before))
-          from(query, where: ^older)
+          from(m in query, where: m.inserted_at < ^at or (m.inserted_at == ^at and m.id < ^id))
       end
 
     rows = query |> QueryHelpers.where_tenant(actor) |> Repo.all()
@@ -2020,14 +2009,14 @@ defmodule Arca.ThreadStorage do
   refused `{:error, :working}` while work remains in it or in a crew
   thread under it (`Arca.TurnStorage.work_remains?/2`), whatever it
   reads, or while a workspace thread reads working (`workspace_state`
-  `open`). Decided under the thread's row lock, which every write that
-  starts new work there or in a crew thread under it holds as well,
+  `open`). Decided under the transaction's write lock, which every write
+  that starts new work there or in a crew thread under it holds as well,
   archived or not, from its clear to its commit (`unarchive!/2`): the
-  archive waits for work under way and then finds it, or the work's
-  clear waits for the archive and undoes it. One
-  already archived answers as it stands. A crew member's thread is
-  `{:error, :not_a_room}`: it is retired (`retire/3`). `:archived` is
-  announced after the commit (`[:cyfr, :arca, :thread, :archived]`).
+  archive runs after work under way and finds it, or before the work's
+  clear, which undoes it. One already archived answers as it stands. A
+  crew member's thread is `{:error, :not_a_room}`: it is retired
+  (`retire/3`). `:archived` is announced after the commit
+  (`[:cyfr, :arca, :thread, :archived]`).
   """
   @spec archive(Prima.Actor.t(), String.t()) ::
           {:ok, map()}
@@ -2128,11 +2117,10 @@ defmodule Arca.ThreadStorage do
   # New work in the daily or workspace thread `room_id` takes it out of
   # the archive: one statement that takes the thread's row whether or not
   # it is archived and clears the mark, never a field of a changeset
-  # built from a row read earlier. The row, held until the work commits,
-  # is what an archive waits on (`archive/2` and `archive_idle/2` take it
-  # too): an archive that comes second finds the work, and one that came
-  # first is undone, this statement reading on PostgreSQL the row the
-  # archive left once its lock is free; SQLite runs one write at a time.
+  # built from a row read earlier. The write lock, held until the work
+  # commits, orders it against an archive (`archive/2` and
+  # `archive_idle/2`): an archive that comes second finds the work, and
+  # one that came first is undone by this statement.
   # Its callers are the writes that start or join ordinary work there or
   # in a crew thread under it (`Arca.TurnStorage`'s "The archive"), each
   # in its own transaction, in the one order `lock_threads!/2` states. An

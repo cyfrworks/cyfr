@@ -33,8 +33,8 @@ defmodule Arca.CanvasVersions do
   `:corrupt`.
 
   `publish/4` stages the document and publishes it over the revision the
-  writer read, under this member's slot: a publication over a newer
-  revision is `:stale` and merges nothing, and a member that no longer
+  writer read, under this server's slot: a publication over a newer
+  revision is `:stale` and merges nothing, and a server that no longer
   owns its slot publishes nothing (`:not_owner`). A document never
   published reads as `:not_found`, revision 0.
 
@@ -161,7 +161,7 @@ defmodule Arca.CanvasVersions do
   @doc """
   Publish `document` as the canvas `name`'s versions, over
   `revision_read`, the revision the writer read (0 for none), under this
-  member's slot.
+  server's slot.
 
   Answers `{:ok, revision}`, the revision the document now holds; or the
   refusals of `Arca.FencedPublication.publish/3` (`:stale` for a

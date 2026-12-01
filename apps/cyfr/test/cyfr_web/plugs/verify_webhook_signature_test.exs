@@ -164,13 +164,8 @@ defmodule CyfrWeb.Plugs.VerifyWebhookSignatureTest do
     assert result.status == 503
   end
 
-  # An outage, simulated: the table is gone. Postgres drops the tables that
-  # reference `webhooks` along with it.
-  defp drop_webhooks! do
-    if Arca.repo_adapter() == Ecto.Adapters.Postgres,
-      do: Arca.Repo.query!("DROP TABLE webhooks CASCADE"),
-      else: Arca.Repo.query!("DROP TABLE webhooks")
-  end
+  # An outage, simulated: the table is gone.
+  defp drop_webhooks!, do: Arca.Repo.query!("DROP TABLE webhooks")
 
   test "404 on disabled webhook (no enumeration leak)", %{ctx: ctx} do
     %{slug: slug, secret: secret} = create_hook!(ctx, "to-disable")

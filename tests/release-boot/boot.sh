@@ -2,16 +2,15 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 #
-# The `cyfr` release, built as `Dockerfile` builds it (MIX_ENV=prod, the
-# adapter chosen at compile time by CYFR_DATABASE, `mix release cyfr`),
-# booted against a FRESH database of that adapter with auto-migration on
+# The `cyfr` release, built as `Dockerfile` builds it (MIX_ENV=prod,
+# `mix release cyfr`), booted against a FRESH SQLite database file
 # (tests/release-boot/release.sh). Six cases, in order:
 #
 #   boots    the deployment file `cyfr init` writes, no browser address — the
 #            stack's keys, the empty CORS allowlist, authentication
-#            configured — with CYFR_AUTO_MIGRATE=on. The release migrates
-#            the schema itself (nothing else can: the database carries no
-#            schema before it starts) and answers /api/health/ready, the
+#            configured. The release migrates its fresh file itself as it
+#            opens it (nothing else can: the file carries no schema before
+#            the release starts) and answers /api/health/ready, the
 #            readiness check the image's HEALTHCHECK runs. A boot that
 #            raises, exits or never answers fails here, with its whole log.
 #            `cyfr init` printed the setup link with its token, and the boot
@@ -59,14 +58,13 @@
 #            environment configures.
 #
 #   restores a cell's backup, which is four parts copied while the cell is
-#            stopped: the database, the storage root, the keyring and the
-#            deployment file. A cell of its own (its database, for
-#            PostgreSQL, created beside the one the first case used) keeps
-#            its keyring in a file apart from its deployment file, signs a
-#            person in, holds a tincture and a thread, and is stopped; the
-#            four parts are copied to a fresh location (for PostgreSQL, the
-#            database dumped into another new one) and the copy booted with
-#            auto-migration off. The copy must pass the schema fingerprint
+#            stopped: the database file, the storage root, the keyring and
+#            the deployment file. A cell of its own keeps its keyring in a
+#            file apart from its deployment file, signs a person in, holds a
+#            tincture and a thread, and is stopped; the four parts are
+#            copied to a fresh location and the copy booted with no switch
+#            set: its file is not fresh, so the boot checks it. The copy
+#            must pass the schema fingerprint
 #            (`Arca.SchemaFingerprint.verify!/0`) and the keyring
 #            fingerprint its boot checks, and serve the tincture and the
 #            thread to the person's session, which the copy still honours:
@@ -90,15 +88,14 @@
 #            built; handed the test permission itself, it refuses to boot.
 #
 #   reserve  a cell whose storage reserve (`Cyfr.StorageReserve`) shares a
-#            size-limited filesystem with its database: for SQLite the data
-#            directory, which holds the database, the storage root and the
-#            reserve's directory; for PostgreSQL a postgres server's data
-#            directory beside the reserve's directory. The filesystem is a
-#            tmpfs a container of this user's holds, since the host offers
-#            no mount to an unprivileged user: the SQLite cell's server runs
-#            in that container (the host's own `/usr` and this checkout's
-#            release, so the same binaries), and the host reads and fills
-#            the tmpfs through the container's root (`/proc/<pid>/root`).
+#            size-limited filesystem with its database: the data directory,
+#            which holds the database file, the storage root and the
+#            reserve's directory. The filesystem is a tmpfs a container of
+#            this user's holds, since the host offers no mount to an
+#            unprivileged user: the cell's server runs in that container
+#            (the host's own `/usr` and this checkout's release, so the
+#            same binaries), and the host reads and fills the tmpfs
+#            through the container's root (`/proc/<pid>/root`).
 #            The cell boots holding its reserve file, its first person is
 #            set up with a paired device (the release fixture's `person`),
 #            and the filesystem is filled below the mark: the cell latches
@@ -112,74 +109,19 @@
 # test configuration, which migrates nothing and reads no `.env`, so a boot
 # that cannot migrate its database is invisible to it.
 #
-# Usage:  tests/release-boot/boot.sh <sqlite|postgres>
+# Usage:  tests/release-boot/boot.sh
 #
-# Postgres needs CYFR_DATABASE_URL pointing at an EXISTING database with no
-# schema in it, as a role that may create databases: the boots case's domain
-# address and the restores case create three databases beside it, named for this run (`pg_run_database`), and drop them
-# when it ends; it drops no database it did not create, so runs that share
-# one server and one URL leave each other's alone. A run killed before its
-# cleanup leaves its three behind, under its own names. The dump and the
-# restore run in the postgres:18.6 image, with this host's network. The
-# cells' deployment files come from the `cyfr` command line, built from
+# The cells' deployment files come from the `cyfr` command line, built from
 # apps/codex with this host's go, whose access switch asks Docker for the
 # project's containers. The access case's namespace is a debian:trixie-slim
 # container with CAP_NET_ADMIN, on a kernel with the dummy network
 # interface. Set RELEASE_BOOT_SKIP_BUILD=1 to reuse the release a previous
-# run built, and RELEASE_BOOT_KEEP=1 to keep the scratch directory, its
-# logs and the databases.
+# run built, and RELEASE_BOOT_KEEP=1 to keep the scratch directory and its
+# logs.
 
-# The PostgreSQL client the restore case runs, the server's own major.
-PG_IMAGE="postgres:18.6"
-CREATED_DATABASES=()
-# This run among the runs sharing a server: its process id and eight random
-# hex digits.
+# This run's name for its containers: its process id and eight random hex
+# digits.
 RUN_ID="$$_$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')"
-
-# A PostgreSQL client command in the postgres image, on this host's network,
-# its container named after the run under PROOF_RUN_PREFIX, so one whose
-# caller was killed is found by that name.
-pg() {
-  docker run --rm ${PROOF_RUN_PREFIX:+--name "${PROOF_RUN_PREFIX}cyfr-release-boot-$RUN_ID-pg-$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')"} \
-    --network host -e PGOPTIONS=--client-min-messages=warning "$PG_IMAGE" "$@"
-}
-
-# CYFR_DATABASE_URL with its database renamed to `$1`.
-pg_url() {
-  local base="${CYFR_DATABASE_URL%%\?*}" query=""
-  [ "$base" = "$CYFR_DATABASE_URL" ] || query="?${CYFR_DATABASE_URL#*\?}"
-  echo "${base%/*}/$1$query"
-}
-
-# The name of this run's database for `$1` (address, cell, restore):
-# `<database>_<run>_$1`, the name CYFR_DATABASE_URL holds cut so the whole
-# fits in 63 bytes. PostgreSQL truncates a longer identifier without an
-# error, which could make two of this run's names, or another run's, one.
-pg_run_database() {
-  local LC_ALL=C base suffix="_${RUN_ID}_$1"
-  base="$(basename "${CYFR_DATABASE_URL%%\?*}")"
-  echo "${base:0:$((63 - ${#suffix}))}$suffix"
-}
-
-# Creates the database `$1` and records it as this run's. CREATE fails on a
-# name that exists, so the run never takes over, and never drops, a
-# database it did not create.
-pg_fresh_database() {
-  local name="$1"
-  pg psql -v ON_ERROR_STOP=1 -q "$CYFR_DATABASE_URL" -c "CREATE DATABASE \"$name\"" \
-    || fail "could not create the database $name beside the one CYFR_DATABASE_URL names"
-  CREATED_DATABASES+=("$name")
-}
-
-# Drops the databases this run created. The drop is forced: a server that
-# outlived its stop still holds its database, and forcing ends that
-# server's sessions, which only this run has.
-pg_drop_created() {
-  local name
-  for name in ${CREATED_DATABASES[@]+"${CREATED_DATABASES[@]}"}; do
-    pg psql -q "$CYFR_DATABASE_URL" -c "DROP DATABASE IF EXISTS \"$name\" WITH (FORCE)" >/dev/null 2>&1 || true
-  done
-}
 
 # The access case's vectors: every refused vector of the boot vectors `$1`
 # a release can be given, one directory each under `$2`, and the count on
@@ -266,33 +208,17 @@ access_vector_boot() {
   cell_env "$cell" ${words[@]+"${words[@]}"} timeout -k "$BOOT_KILL_AFTER" "$BOOT_DEADLINE" "$release/bin/cyfr" start
 }
 
-# Sourced (tests/release-boot/names-test.sh, access-test.sh), the script
-# defines the functions above and runs nothing.
+# Sourced (tests/release-boot/access-test.sh), the script defines the
+# functions above and runs nothing.
 if [ "${BASH_SOURCE[0]}" != "$0" ]; then return 0; fi
 
 set -euo pipefail
-
-ADAPTER="${1:-}"
-case "$ADAPTER" in
-  sqlite | postgres) ;;
-  *)
-    echo "usage: $0 <sqlite|postgres>" >&2
-    exit 2
-    ;;
-esac
 
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/${PROOF_RUN_PREFIX:-}cyfr-release-boot-XXXXXX")"
 # shellcheck source=release.sh
 source "$(cd "$(dirname "$0")" && pwd)/release.sh"
 cd "$ROOT"
 
-# The scratch directory holds the cells' keys and databases, and the
-# PostgreSQL databases the run created sit beside the one CYFR_DATABASE_URL
-# names, so both go even when a stop fails. `server_stop` ends in `fail`,
-# an `exit`, when a listener outlives its stop, and an exit inside this
-# trap would end it before the removals, so the stop runs in a subshell,
-# whose exit ends only that subshell; the stop's failure still fails the
-# run.
 # The private address cell `$1`'s tunnel key names on that cell's own
 # port (apps/codex/internal/link's derivation), whatever its browser
 # address: both read from the cell's deployment file, so another cell's
@@ -305,6 +231,11 @@ name = base64.b32encode(hashlib.sha256(public).digest()).decode().lower()[:16]
 print("http://h-%s.localhost%s" % (name, "" if sys.argv[2] == "80" else ":" + sys.argv[2]))' "$(cell_value "$1" CYFR_LINK_PUBLIC)" "$(cell_port "$1")"
 }
 
+# The scratch directory holds the cells' keys and databases, so it goes
+# even when a stop fails. `server_stop` ends in `fail`, an `exit`, when a
+# listener outlives its stop, and an exit inside this trap would end it
+# before the removals, so the stop runs in a subshell, whose exit ends only
+# that subshell; the stop's failure still fails the run.
 cleanup() {
   local code=$?
   # The cell started last is the one a failed step was asking.
@@ -318,14 +249,13 @@ cleanup() {
     done
   fi
   ( server_stop ) || [ "$code" -ne 0 ] || code=1
-  # The reserve case's directory, which a SQLite cell in its container
-  # starts apart.
+  # The reserve case's directory, which the cell in its container starts
+  # apart.
   [ -z "$RESERVE" ] || cell_directory_stop "$RESERVE"
   # The reserve case's filesystem goes with the container that holds it,
   # and the access case's namespace with its own.
   [ -z "$RESERVE_HOLDER" ] || docker rm -f "$RESERVE_HOLDER" >/dev/null 2>&1 || true
   [ -z "$NS_HOLDER" ] || docker rm -f "$NS_HOLDER" >/dev/null 2>&1 || true
-  [ "${RELEASE_BOOT_KEEP:-}" = 1 ] || pg_drop_created
   if [ "${RELEASE_BOOT_KEEP:-}" = 1 ]; then
     echo "kept $WORK"
   else
@@ -358,18 +288,17 @@ release_build
 # ---------------------------------------------------------------------------
 
 CELL="$WORK/cell"
-cell_new "$CELL" "${CYFR_DATABASE_URL:-}"
+cell_new "$CELL"
 
-step "the $ADAPTER database carries no schema before the release starts"
+step "the database file carries no schema before the release starts"
 before="$(cell_pending "$CELL")"
 if [ "${before:-0}" -lt 1 ]; then
-  echo "::error::the $ADAPTER database is not fresh: it reports $before pending migrations" >&2
-  echo "Point CYFR_DATABASE_URL at an empty database (or remove the SQLite file)." >&2
+  echo "::error::the database file is not fresh: it reports $before pending migrations" >&2
   exit 1
 fi
 echo "pending migrations before the boot: $before"
 
-step "booting the release against a fresh $ADAPTER database with auto-migration on"
+step "booting the release against a fresh database file, which it migrates as it opens it"
 server_start "$CELL"
 echo "GET /api/health/ready -> 200 $(cat "$CELL/ready.json")"
 
@@ -484,20 +413,14 @@ echo "the stopped cell's schema: $stopped_schema"
 
 after="$(cell_pending "$CELL")"
 if [ "${after:-1}" -ne 0 ]; then
-  echo "::error::the $ADAPTER database still reports $after pending migrations after the boot" >&2
+  echo "::error::the database file still reports $after pending migrations after the boot" >&2
   exit 1
 fi
 echo "pending migrations after the boot: $after"
 
 step "a cell given a domain address gives out the https origin that name implies, and keeps its private address"
 ADDRESS="$WORK/address"
-ADDRESS_URL=""
-if [ "$ADAPTER" = postgres ]; then
-  ADDRESS_DB="$(pg_run_database address)"
-  pg_fresh_database "$ADDRESS_DB"
-  ADDRESS_URL="$(pg_url "$ADDRESS_DB")"
-fi
-cell_new "$ADDRESS" "$ADDRESS_URL"
+cell_new "$ADDRESS"
 cell_hostname "$ADDRESS" cyfr.example.com
 server_start "$ADDRESS"
 home="$(cell_cyfr "$ADDRESS" rpc 'IO.puts("CYFR_HOME=" <> Sanctum.shared_address())' | sed -n 's/^CYFR_HOME=//p' | tail -1)"
@@ -670,16 +593,10 @@ NS_HOLDER=""
 
 step "a cell of its own, with its keyring kept apart from its deployment file"
 ORIGIN="$WORK/origin"
-ORIGIN_URL=""
-if [ "$ADAPTER" = postgres ]; then
-  ORIGIN_DB="$(pg_run_database cell)"
-  pg_fresh_database "$ORIGIN_DB"
-  ORIGIN_URL="$(pg_url "$ORIGIN_DB")"
-fi
-cell_new "$ORIGIN" "$ORIGIN_URL"
-# The SQLite database in a directory of its own, so it is a part apart
-# from the storage root.
-[ "$ADAPTER" = sqlite ] && mkdir -p "$ORIGIN/db"
+cell_new "$ORIGIN"
+# The database file in a directory of its own, so it is a part apart from
+# the storage root.
+mkdir -p "$ORIGIN/db"
 printf '{"primary":"k1","keys":{"k1":"%s"}}' "$(openssl rand -base64 32 | tr -d '\n')" >"$ORIGIN/keyring.json"
 
 server_start "$ORIGIN"
@@ -778,24 +695,11 @@ cp "$ORIGIN/keyring.json" "$COPY/keyring.json"
 cp "$ORIGIN/.env" "$COPY/.env"
 # The seed tree is install media, not the cell's: the copy gets the release's.
 cp -R "$ROOT/seed" "$COPY/seed"
-if [ "$ADAPTER" = sqlite ]; then
-  cp -R "$ORIGIN/db" "$COPY/db"
-else
-  RESTORE_DB="$(pg_run_database restore)"
-  pg_fresh_database "$RESTORE_DB"
-  pg pg_dump --format=custom --no-owner "$ORIGIN_URL" >"$WORK/cell.dump" ||
-    fail "the cell's database did not dump"
-  docker run --rm -i ${PROOF_RUN_PREFIX:+--name "${PROOF_RUN_PREFIX}cyfr-release-boot-$RUN_ID-restore"} \
-    --network host "$PG_IMAGE" pg_restore --no-owner --exit-on-error -d "$(pg_url "$RESTORE_DB")" <"$WORK/cell.dump" ||
-    fail "the dump did not restore into $RESTORE_DB"
-  sed -i "s|^CYFR_DATABASE_URL=.*|CYFR_DATABASE_URL=$(pg_url "$RESTORE_DB")|" "$COPY/.env"
-  # The origin's database goes, so a copy that still reached it could not pass.
-  pg psql -q "$CYFR_DATABASE_URL" -c "DROP DATABASE \"$ORIGIN_DB\"" || fail "could not drop $ORIGIN_DB"
-fi
-# The origin's storage root goes too, for the same reason.
+cp -R "$ORIGIN/db" "$COPY/db"
+# The origin goes, its database file and storage root, so a copy that
+# still reached either could not pass.
 rm -rf "$ORIGIN"
-sed -i 's/^CYFR_AUTO_MIGRATE=.*/CYFR_AUTO_MIGRATE=off/' "$COPY/.env"
-echo "copied: the database, the storage root, keyring.json and .env"
+echo "copied: the database file, the storage root, keyring.json and .env"
 
 step "the copy boots with nothing to migrate and passes both fingerprints"
 restored_pending="$(cell_pending "$COPY")"
@@ -962,8 +866,8 @@ fi
 # Case 6: the storage reserve, on a filesystem that fills
 # ---------------------------------------------------------------------------
 
-# The reserve's size and the limited filesystem's: room for the schema, a
-# PostgreSQL server's WAL and the reserve, filled below the mark after.
+# The reserve's size and the limited filesystem's: room for the schema and
+# the reserve, filled below the mark after.
 RESERVE_BYTES=$((64 * 1024 * 1024))
 RESERVE_FS_SIZE=512m
 
@@ -975,19 +879,19 @@ free_bytes() {
   echo $((blocks * size))
 }
 
-# A tmpfs of RESERVE_FS_SIZE owned by this user, held by a container of
-# this user's whose root this user may enter: the container's id in
-# RESERVE_HOLDER, which the cleanup removes, and the tmpfs's path from the
-# host in LIMITED. `$1` is where it mounts the tmpfs, `$2` the image and
-# the rest its command; the container's further options are the caller's
-# RESERVE_OPTIONS.
-RESERVE_OPTIONS=()
+# A tmpfs of RESERVE_FS_SIZE owned by this user at cell `$1`'s data
+# directory, held by a container of this user's whose root this user may
+# enter and in which the cell runs: the host's own `/usr`, this checkout
+# and the run's scratch directory, the host's network and name. The
+# container's id is in RESERVE_HOLDER, which the cleanup removes, and the
+# tmpfs's path from the host in LIMITED.
 reserve_holder() {
-  local mount="$1" image="$2" pid
-  shift 2
+  local mount="$1/data" pid
   RESERVE_HOLDER="$(docker run -d ${PROOF_RUN_PREFIX:+--name "${PROOF_RUN_PREFIX}cyfr-release-boot-$RUN_ID-reserve"} --user "$(id -u):$(id -g)" \
     --tmpfs "$mount:size=$RESERVE_FS_SIZE,uid=$(id -u),gid=$(id -g),mode=0700" \
-    ${RESERVE_OPTIONS[@]+"${RESERVE_OPTIONS[@]}"} "$image" "$@")" || fail "no container could hold the reserve case's filesystem"
+    --hostname "$(hostname)" --network host -v /usr:/usr:ro -v /etc/ld.so.cache:/etc/ld.so.cache:ro \
+    -v "$ROOT:$ROOT:ro" -v "$WORK:$WORK" debian:trixie-slim sleep infinity)" ||
+    fail "no container could hold the reserve case's filesystem"
   pid="$(docker inspect -f '{{.State.Pid}}' "$RESERVE_HOLDER")"
   [ -n "$pid" ] && [ "$pid" != 0 ] || fail "the reserve case's container is not running"
   LIMITED="/proc/$pid/root$mount"
@@ -1075,17 +979,12 @@ reserve_awaits() {
   fail "the storage reserve did not read $want within 60 s: ${state:-no answer}"
 }
 
-# Start and stop the reserve case's cell: a PostgreSQL cell on the host
-# as every other cell; a SQLite cell in the container holding its data
-# directory, under the environment the host's would run with, its
-# database moved onto that directory's filesystem, where the reserve's
-# directory defaults to, and the cell's own directory on the host, which
-# the container shares the network of.
+# Start and stop the reserve case's cell: in the container holding its
+# data directory, under the environment the host's would run with, its
+# database file moved onto that directory's filesystem, where the
+# reserve's directory defaults to, and the cell's own directory on the
+# host, which the container shares the network of.
 reserve_start() {
-  if [ "$ADAPTER" = postgres ]; then
-    server_start "$RESERVE"
-    return
-  fi
   local mark closes
   cell_directory_start "$RESERVE"
   mark="$( [ -f "$RESERVE/boot.log" ] && wc -l <"$RESERVE/boot.log" || echo 0)"
@@ -1097,7 +996,7 @@ reserve_start() {
   closes=$((SECONDS + READY_TIMEOUT))
   until curl -fsS -m 5 -o "$RESERVE/ready.json" "http://127.0.0.1:$PORT/api/health/ready" 2>/dev/null; do
     if tail -n "+$((mark + 1))" "$RESERVE/boot.log" | grep -q "Kernel pid terminated\|Application cyfr exited\|application_start_failure"; then
-      fail "the reserve case's cell exited while booting"
+      fail "the reserve case's server exited while booting"
     fi
     [ "$SECONDS" -lt "$closes" ] || fail "the reserve case's cell did not answer readiness within $READY_TIMEOUT s"
     sleep 1
@@ -1105,10 +1004,6 @@ reserve_start() {
 }
 
 reserve_stop() {
-  if [ "$ADAPTER" = postgres ]; then
-    server_stop
-    return
-  fi
   local closes=$((SECONDS + 60))
   cell_cyfr "$RESERVE" stop >/dev/null 2>&1 || fail "the reserve case's cell did not take its stop"
   while curl -fsS -m 2 -o /dev/null "http://127.0.0.1:$PORT/api/health" 2>/dev/null; do
@@ -1118,38 +1013,16 @@ reserve_stop() {
   cell_directory_stop "$RESERVE"
 }
 
-step "the storage reserve: a $ADAPTER cell on a size-limited filesystem"
+step "the storage reserve: a server on a size-limited filesystem"
 RESERVE="$WORK/reserve"
-if [ "$ADAPTER" = postgres ]; then
-  # The server's data directory and the reserve's directory on one tmpfs.
-  RESERVE_OPTIONS=(-e POSTGRES_PASSWORD=reserve -e POSTGRES_DB=reserve -p 127.0.0.1::5432)
-  reserve_holder /var/lib/postgresql "$PG_IMAGE"
-  RESERVE_PG_PORT="$(docker port "$RESERVE_HOLDER" 5432/tcp | sed -n 's/^127\.0\.0\.1://p' | head -1)"
-  [ -n "$RESERVE_PG_PORT" ] || fail "the reserve case's postgres server publishes no port"
-  closes=$((SECONDS + 60))
-  until docker exec "$RESERVE_HOLDER" pg_isready -q -h 127.0.0.1 -U postgres; do
-    [ "$SECONDS" -lt "$closes" ] || fail "the reserve case's postgres server did not start"
-    sleep 1
-  done
-  LOG_SECRETS+=("reserve")
-  cell_new "$RESERVE" "postgres://postgres:reserve@127.0.0.1:$RESERVE_PG_PORT/reserve"
-  mkdir "$LIMITED/reserve"
-  echo "CYFR_STORAGE_RESERVE_PATH=$LIMITED/reserve" >>"$RESERVE/.env"
-  RESERVE_DIR="$LIMITED/reserve"
-else
-  # The data directory on the tmpfs, in the container the cell runs in.
-  cell_new "$RESERVE"
-  mkdir -p "$RESERVE/tmp"
-  RESERVE_OPTIONS=(--hostname "$(hostname)" --network host -v /usr:/usr:ro -v /etc/ld.so.cache:/etc/ld.so.cache:ro
-    -v "$ROOT:$ROOT:ro" -v "$WORK:$WORK")
-  reserve_holder "$RESERVE/data" debian:trixie-slim sleep infinity
-  RESERVE_DIR="$LIMITED"
-fi
+cell_new "$RESERVE"
+mkdir -p "$RESERVE/tmp"
+reserve_holder "$RESERVE"
 echo "CYFR_STORAGE_RESERVE_BYTES=$RESERVE_BYTES" >>"$RESERVE/.env"
 
 reserve_start
 [ "$(field "$(reserve state)" state)" = ok ] || fail "the cell did not boot holding its reserve"
-[ "$(stat -c %s "$RESERVE_DIR/cyfr-storage-reserve")" = "$RESERVE_BYTES" ] ||
+[ "$(stat -c %s "$LIMITED/cyfr-storage-reserve")" = "$RESERVE_BYTES" ] ||
   fail "the cell did not preallocate its reserve file of $RESERVE_BYTES bytes"
 echo "booted ok, holding a reserve file of $RESERVE_BYTES bytes"
 
@@ -1168,7 +1041,7 @@ fill=$((free - RESERVE_BYTES + 8 * 1024 * 1024))
 fallocate -l "$fill" "$LIMITED/filler" || fail "the limited filesystem could not be filled"
 echo "free before the fill: $free bytes; after: $(free_bytes "$LIMITED") bytes"
 reserve_awaits depleted
-[ ! -e "$RESERVE_DIR/cyfr-storage-reserve" ] || fail "the depleted cell kept its reserve file"
+[ ! -e "$LIMITED/cyfr-storage-reserve" ] || fail "the depleted server kept its reserve file"
 before="$(free_bytes "$LIMITED")"
 echo "depleted, the reserve file freed: $before bytes free"
 
@@ -1182,7 +1055,7 @@ standing="$(field "$(reserve remove "$ROOT" "$reserve_token" "$client_id")" stan
 after="$(free_bytes "$LIMITED")"
 echo "pairing.remove, confirmed by the device's answer to its request -> $standing; it spent $((before - after)) bytes of the reserve"
 
-step "the depleted cell restarted: still depleted, the removal still there"
+step "the depleted server restarted: still depleted, the removal still there"
 reserve_stop
 reserve_start
 [ "$(field "$(reserve state)" state)" = depleted ] || fail "the restart reopened ordinary admission"
@@ -1193,4 +1066,4 @@ reserve_stop
 docker rm -f "$RESERVE_HOLDER" >/dev/null
 RESERVE_HOLDER=""
 
-step "the cyfr release boots on $ADAPTER, migrates itself, answers at the address its CYFR_BROWSER implies, serves its sign-in page, refuses loudly, refuses every access setting the vectors refuse and a bind no assertion covers, restores from its backup, consumes a declared restore, refuses a database another schema built before reading it and keeps its storage reserve"
+step "the cyfr release boots on a fresh database file, migrates it itself, answers at the address its CYFR_BROWSER implies, serves its sign-in page, refuses loudly, refuses every access setting the vectors refuse and a bind no assertion covers, restores from its backup, consumes a declared restore, refuses a database another schema built before reading it and keeps its storage reserve"

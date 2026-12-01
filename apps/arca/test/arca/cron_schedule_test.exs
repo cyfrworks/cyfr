@@ -851,34 +851,28 @@ defmodule Arca.CronScheduleTakeoverTest do
   @moduledoc """
   A stale member's run writes to an ordinary schedule's row, in the
   sequence that makes one stale with no clock drift and no edit to the
-  lease row: the member's cached standing passes, its write waits on the
-  row, its lease runs out on the cell's clock, a successor takes the slot
-  through `Arca.ControlPlane.take/3`, and only then does the write go on.
+  lease row: the member's cached standing passes, its lease runs out on
+  the cell's clock, a successor takes the slot through
+  `Arca.ControlPlane.take/3`, and only then does the write go on.
   `record_run/3` and `record_error/4` check the member's slot in their own
-  transaction, after the row lock, so the row's counters, `last_run_at`
+  transaction, under the write lock, so the row's counters, `last_run_at`
   and `last_execution_id` do not move.
 
-  The write runs on a connection of its own, outside the sandbox. On
-  PostgreSQL it really waits, on the schedule's row, which another
-  transaction holds locked across the expiry and the takeover. SQLite's
-  one write lock would hold the successor's take behind that transaction
-  too, so there the takeover commits first and the write runs while this
-  member's cached standing still says it holds the slot: the same
+  The write runs on a connection of its own, outside the sandbox, while
+  this member's cached standing still says it holds the slot: the
   divergence between the cache and the row. The case works in an athanor
   of its own, whose rows it deletes when it ends.
   """
 
-  # Writes the process-wide standing record and the claimant switch, and
-  # holds a row locked across connections; the case restores both.
+  # Writes the process-wide standing record and the claimant switch; the
+  # case restores both.
   use ExUnit.Case, async: false
 
   import Ecto.Query, only: [from: 2]
-  import Arca.Test.Adapter, only: [postgres?: 0]
 
   alias Arca.{ControlPlane, CronSchedule}
   alias Arca.Schemas.CellLease
   alias Arca.Schemas.CronSchedule, as: ScheduleRow
-  alias Arca.Test.LockWait
   alias Ecto.Adapters.SQL.Sandbox
 
   # Short enough to run out while the case waits; the setup is done under
@@ -931,7 +925,7 @@ defmodule Arca.CronScheduleTakeoverTest do
       before = unboxed(fn -> CronSchedule.get_for_daemon(schedule.id) end)
 
       answer =
-        stale_write(slot, lock_schedule(schedule.id), fn ->
+        stale_write(slot, fn ->
           write(unquote(writer), actor, schedule.id)
         end)
 
@@ -977,46 +971,16 @@ defmodule Arca.CronScheduleTakeoverTest do
     schedule
   end
 
-  defp lock_schedule(id) do
-    fn ->
-      from(s in ScheduleRow, where: s.id == ^id)
-      |> Arca.QueryHelpers.for_update()
-      |> Arca.Repo.one()
-    end
-  end
-
   # ---- the stale write ---------------------------------------------------------
 
-  # The member's cached standing passes, `write` waits, the lease runs out
-  # and a successor takes the slot, then `write` goes on: on PostgreSQL it
-  # waits on `lock`, held by another transaction until the takeover has
-  # committed; on SQLite the takeover commits first. Answers what `write`
+  # The member's cached standing passes, the lease runs out and a
+  # successor takes the slot, then `write` goes on. Answers what `write`
   # answered.
-  defp stale_write(slot, lock, write) do
+  defp stale_write(slot, write) do
     slot = expiring!(slot)
     assert ControlPlane.held?()
-    test = self()
-
-    if postgres?() do
-      holder = holding(lock)
-
-      writer =
-        Task.async(fn ->
-          unboxed(fn ->
-            send(test, {:backend, backend_pid()})
-            write.()
-          end)
-        end)
-
-      assert_receive {:backend, backend}, 15_000
-      LockWait.await_lock_wait!(backend, [], timeout_ms: 10_000)
-      taken_over!(slot)
-      release(holder)
-      Task.await(writer, 30_000)
-    else
-      taken_over!(slot)
-      unboxed(write)
-    end
+    taken_over!(slot)
+    unboxed(write)
   end
 
   # The member renews to a short lease, a write of its own, and its
@@ -1067,49 +1031,14 @@ defmodule Arca.CronScheduleTakeoverTest do
   end
 
   defp unboxed(fun), do: Sandbox.unboxed_run(Arca.Repo, fun)
-
-  # Run `lock` in a transaction of its own and hold it open until
-  # `release/1`.
-  defp holding(lock) do
-    test = self()
-
-    task =
-      Task.async(fn ->
-        unboxed(fn ->
-          Arca.Repo.transaction(fn ->
-            lock.()
-            send(test, {:holding, self()})
-
-            receive do
-              :commit -> :ok
-            end
-          end)
-        end)
-      end)
-
-    assert_receive {:holding, _pid}, 15_000
-    task
-  end
-
-  defp release(task) do
-    send(task.pid, :commit)
-    assert {:ok, _} = Task.await(task, 30_000)
-  end
-
-  defp backend_pid do
-    %{rows: [[pid]]} = Arca.Repo.query!("SELECT pg_backend_pid()")
-    pid
-  end
 end
 
 defmodule Arca.CronScheduleRaceTest do
   @moduledoc """
   Creates racing for an athanor's last schedule places, on connections of
   their own: inside the sandbox one shared connection would serialize
-  them. On PostgreSQL every create is held behind a transaction that
-  locks the athanor's row until each is seen waiting on it, so all of
-  them race for the row when it is let go; SQLite's one write lock admits
-  one transaction at a time, so there they run as concurrent processes.
+  them. The one write lock admits one transaction at a time, and they run
+  as concurrent processes.
   The case works in an athanor of its own, whose rows it deletes when it
   ends.
   """
@@ -1117,11 +1046,9 @@ defmodule Arca.CronScheduleRaceTest do
   use ExUnit.Case, async: false
 
   import Ecto.Query, only: [from: 2]
-  import Arca.Test.Adapter, only: [postgres?: 0]
 
   alias Arca.CronSchedule
   alias Arca.Schemas.CronSchedule, as: ScheduleRow
-  alias Arca.Test.LockWait
   alias Ecto.Adapters.SQL.Sandbox
 
   @cap 5
@@ -1142,38 +1069,12 @@ defmodule Arca.CronScheduleRaceTest do
   end
 
   test "concurrent creates stop at the cap", %{actor: actor} do
-    test = self()
-
     create = fn name ->
-      Task.async(fn ->
-        unboxed(fn ->
-          if postgres?(), do: send(test, {:backend, backend_pid()})
-          create(actor, name, @cap)
-        end)
-      end)
+      Task.async(fn -> unboxed(fn -> create(actor, name, @cap) end) end)
     end
 
     answers =
-      if postgres?() do
-        holder =
-          holding(fn ->
-            from(a in Arca.Schemas.Athanor, where: a.id == ^actor.athanor_id)
-            |> Arca.QueryHelpers.for_update()
-            |> Arca.Repo.one()
-          end)
-
-        creators = for i <- 1..@creates, do: create.("race-#{i}")
-
-        for _ <- creators do
-          assert_receive {:backend, backend}, 15_000
-          LockWait.await_lock_wait!(backend, [], timeout_ms: 10_000)
-        end
-
-        release(holder)
-        Enum.map(creators, &Task.await(&1, 30_000))
-      else
-        for(i <- 1..@creates, do: create.("race-#{i}")) |> Enum.map(&Task.await(&1, 30_000))
-      end
+      for(i <- 1..@creates, do: create.("race-#{i}")) |> Enum.map(&Task.await(&1, 30_000))
 
     assert Enum.count(answers, &match?({:ok, _}, &1)) == @cap
     assert Enum.count(answers, &(&1 == {:error, :schedule_cap})) == @creates - @cap
@@ -1200,37 +1101,4 @@ defmodule Arca.CronScheduleRaceTest do
   end
 
   defp unboxed(fun), do: Sandbox.unboxed_run(Arca.Repo, fun)
-
-  defp backend_pid do
-    %{rows: [[pid]]} = Arca.Repo.query!("SELECT pg_backend_pid()")
-    pid
-  end
-
-  # Run `lock` in a transaction of its own and hold it open until
-  # `release/1`.
-  defp holding(lock) do
-    test = self()
-
-    task =
-      Task.async(fn ->
-        unboxed(fn ->
-          Arca.Repo.transaction(fn ->
-            lock.()
-            send(test, {:holding, self()})
-
-            receive do
-              :commit -> :ok
-            end
-          end)
-        end)
-      end)
-
-    assert_receive {:holding, _pid}, 15_000
-    task
-  end
-
-  defp release(task) do
-    send(task.pid, :commit)
-    assert {:ok, _} = Task.await(task, 30_000)
-  end
 end

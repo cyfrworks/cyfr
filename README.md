@@ -511,13 +511,13 @@ With `--no-interactive` it asks nothing and the screen keeps its login prompt. T
 - **In the app.** On a desktop, and on the box's own screen while it is unlocked, **Update** at the foot of the app's list of CYFRs opens **Update CYFR** over the CYFR shown: it names the app's release and the newest, and what updating does. Its button runs the same `cyfr update`, by the app's own `cyfr`, apart from the app, which closes, is replaced and opens again at the new release, with **Update CYFR** showing what the update said, kept for this account alone in `~/.cyfr/device/update.log` until the next update; **Update CYFR** opened from the list shows it on request, with when it was last written. On Linux it goes through CYFR's update service where its socket takes your account, and says so; where it does not, and `sudo` would ask for a password, it says why and shows the line to run in a terminal instead. On the box's screen the service stops the screen, installs the new release and starts the screen again, which comes back locked; a lock closes **Update CYFR**. The app's update leaves the CYFR set up on this computer on its release, as `cyfr update` answered no leaves it: once the app has opened again, **Update CYFR** offers that CYFR's change as `cyfr update` shows it, and its button makes the change only where that CYFR's folder, its release and its `docker-compose.yml` are still as they were read for it.
 - **CYFR.** In CYFR's directory it then fetches the release's `release.json` and its signature and verifies them: signed keyless by the release workflow of that version's tag, naming that version. Without network access to the release, or with a manifest that does not verify, it refuses and changes nothing, as it refuses a `docker-compose.yml` without a service named `cyfr` and a service running `ghcr.io/cyfrworks/cyfr-locus` (`cyfr init --force` regenerates the file and keeps `.env`). `docker-compose.yml` is the release's own: the update replaces yours with the new release's, so an edit of yours is carried over by hand from the snapshot. Before anything stops it compares your file with the one the release CYFR runs shipped, image lines aside; a file you changed is said, its differing lines (no environment value) and, in a sentence of its own, each managed service whose volumes differ, since the stack would start without the data the folders you mount there hold, and it asks `Replace docker-compose.yml with release <version>'s and update this CYFR?`, the answer defaulting to no. `--yes` does not answer that question: with no terminal to ask on, the update refuses with the same words. It then shows the release CYFR is on, that the release's `docker-compose.yml` replaces yours, each managed image that changes, by its repository, each image line of yours it does not manage, which the new file does not keep, and where the release notes are, and asks before changing anything (`--yes` makes the change without asking; with no terminal and no `--yes` it shows the change and makes none; answered no, it changes nothing and exits 0). A CYFR already on the program's release is not switched again, with no stop and no snapshot: it is started as `cyfr up` starts it and waited for whole, so an update run again after one whose services did not come up waits again. A CYFR on a newer release than the program, by its compose file's tags or by the release its running cyfr reports, is refused before anything stops, since older code never starts over a database a newer release migrated: restore a snapshot of the older release instead. A CYFR whose database was built from another schema than the release's, which its manifest names by fingerprint, is refused before it asks and before it takes the stack's lock, so the refusal changes nothing: the fingerprint is read through the running cyfr, or offline from its image while cyfr is stopped, in a one-off container that mounts nothing and never pulls, and the refusal says how to start over, since there is no upgrade path between schemas. An answer that does not read refuses as well. Once confirmed, in order, it:
 
-1. fetches and verifies the release's scaffold files, its `docker-compose.yml` and `.env.example` among them, without writing them, and pulls every image the release's `docker-compose.yml` manages by the manifest's digest while the stack still runs; a failed pull changes nothing. It names the storage root it will snapshot as compose resolves it. On PostgreSQL it first reads the server's major through a client image the CLI pins by digest, one for each of PostgreSQL 14 to 18, and pulls the pin of that major for the dump; a server of another major refuses the update before anything changes;
-2. refuses while a server of the [cluster](#several-servers-on-one-database-a-cluster) on another release than this one runs outside this stack;
-3. cancels a tailnet join waiting for approval, stops every service, printing how long each took (the update holds the stack's lock, `.cyfr/lock` in the project directory, from before its first docker call to its end, as `cyfr restore` and `cyfr access` do, and `cyfr up` holds it across its own start: `cyfr up` refuses while an update runs, and an update refuses while a start runs), and reads the cluster's slots with the server stopped: any server of another release still holding one after a lease (15 s) starts the old stack again and ends the update;
-4. copies the cluster into `backups/<timestamp>/`: the database (the SQLite file, or a `pg_dump` in the PostgreSQL server's own major version), the storage root, every person's kept folders and `/work` with each program's sign-in (part `homes`, the `homes` volume whole), the relay region the link runs on (part `link-region`, once the link has started), every managed scaffold file the release replaces as it stood (part `scaffold`, the seccomp profiles among them), the keyring, `.env` and `docker-compose.yml` as it stood (part `compose`), with `snapshot.json` written last, so a backup without it is incomplete; before anything stops, the update refuses a snapshot the disk that holds `backups/` has not the room for. `backups/` ignores itself for git, since a snapshot holds the keyring and every program's sign-in; An object store (`CYFR_STORAGE=s3`) is outside the snapshot: it relies on the bucket's own versioning;
+1. fetches and verifies the release's scaffold files, its `docker-compose.yml` and `.env.example` among them, without writing them, and pulls every image the release's `docker-compose.yml` manages by the manifest's digest while the stack still runs; a failed pull changes nothing. It names the storage root it will snapshot as compose resolves it;
+2. refuses while a server outside this stack holds a live slot on [its database](#one-server-per-database), whatever its release, naming it;
+3. cancels a tailnet join waiting for approval, stops every service, printing how long each took (the update holds the stack's lock, `.cyfr/lock` in the project directory, from before its first docker call to its end, as `cyfr restore` and `cyfr access` do, and `cyfr up` holds it across its own start: `cyfr up` refuses while an update runs, and an update refuses while a start runs), and reads the database's slots with the server stopped: any server still holding one after a lease (15 s) starts the old stack again and ends the update;
+4. copies the CYFR into `backups/<timestamp>/`: the database's SQLite file, the storage root, every person's kept folders and `/work` with each program's sign-in (part `homes`, the `homes` volume whole), the relay region the link runs on (part `link-region`, once the link has started), every managed scaffold file the release replaces as it stood (part `scaffold`, the seccomp profiles among them), the keyring, `.env` and `docker-compose.yml` as it stood (part `compose`), with `snapshot.json` written last, so a backup without it is incomplete; before anything stops, the update refuses a snapshot the disk that holds `backups/` has not the room for. `backups/` ignores itself for git, since a snapshot holds the keyring and every program's sign-in; An object store (`CYFR_STORAGE=s3`) is outside the snapshot: it relies on the bucket's own versioning;
 5. writes the managed scaffold files and changes `.env` by the two releases' `.env.example` (read from their verified scaffolds, never the project's own copy, which `cyfr init` laid down and no update replaces): a line holding the old release's shipped value, where the new release ships another, takes the new value, a line you set that names a service of the old release's `docker-compose.yml` the new one does not run, as a URL, a host and port or an `id=URL` item of a list, is named by its key, its line and the service, never its value, with the exact edit (the release's host in that service's place, the rest of the line kept) and that CYFR cannot reach that host until each such line is changed and `cyfr up` is run, and left, and a setting assigned more than once is yours, none of its lines changed, and named with its lines. It then writes the release's `docker-compose.yml` in place of yours, its `image:` lines naming `ghcr.io/cyfrworks/cyfr` and `ghcr.io/cyfrworks/cyfr-locus` at the release's version and digest and the bundled caddy and tailscale at their tags and the digest, and says where the snapshot keeps the file it replaced; a failure of either puts the scaffold files and `.env` back from the snapshot and starts the old stack again. It then starts the stack and waits for cyfr's readiness, then, under the settings that start read, for every service of the stack within one 150 s deadline: healthy where it has a health check, running where it has none. A release that fails to start, or a service that does not come up, leaves the stack stopped, since old code never starts over migrated bytes, and the update prints the services that did not come up with `docker compose logs <service>`, the refusal a service's boot logged, the backup's path and `cyfr restore <backup>`.
 
-A server whose release differs from a live server's is refused at boot, naming both releases. `cyfr init` run again in the project adds a key a newer stack needs that `.env` lacks, and changes nothing else. From a source checkout without the CLI: `docker compose pull && docker compose up -d` (add `--profile domain` or `--profile tailnet` for a domain or tailnet address; `proxy` cannot be started this way, since cyfr itself publishes its proxy listener), which is outside the supported path (below). Check the [release notes](https://github.com/cyfrworks/cyfr/releases) first: there is no compatibility layer for behaviour, and a release says what it changes for a running server. A database built from an earlier version of the schema is not carried forward: `cyfr update` refuses before it stops anything, and the server refuses to boot on it and names the database to recreate.
+A second server on the same database is refused at boot, naming the live one. `cyfr init` run again in the project adds a key a newer stack needs that `.env` lacks, and changes nothing else. From a source checkout without the CLI: `docker compose pull && docker compose up -d` (add `--profile domain` or `--profile tailnet` for a domain or tailnet address; `proxy` cannot be started this way, since cyfr itself publishes its proxy listener), which is outside the supported path (below). Check the [release notes](https://github.com/cyfrworks/cyfr/releases) first: there is no compatibility layer for behaviour, and a release says what it changes for a running server. A database built from an earlier version of the schema is not carried forward: `cyfr update` refuses before it stops anything, and the server refuses to boot on it and names the database to recreate.
 
 **Uninstalling.** `cyfr uninstall`, in CYFR's directory, takes CYFR's stack and this program off the machine: it stops CYFR as `cyfr down` does and removes nothing else from your folder. It shows what it removes and what it leaves, then asks once (`--yes` answers; with no terminal and no `--yes` it removes nothing). After the stop it removes the stack's networks and the images its compose file names (one another container still uses stays), the screen service `cyfr screen on` installed, the CYFR app's package (`cyfr-desktop`) where this program is no package's and the link in `/usr/local/bin` (all as root, through `sudo`: an account outside the `sudo` and `admin` groups is refused before anything is asked, and a refused password changes nothing), and this program, by the path it runs from; a Homebrew install is left to `brew uninstall --cask cyfr`, and the `cyfr` inside the CYFR app's package to the system's package tool (`sudo apt remove cyfr-desktop`), which removes the app and its update service with it: a `cyfr` that is a package's, or may be, leaves the app's package alone and says which command removes it. On a Mac, the CYFR app installed from its disk image is closed and removed from `/Applications` whole, the `cyfr` inside it with it, and its link in `/usr/local/bin`; on Windows the app is Windows Installer's, and the uninstall names its removal (CYFR in Windows' Settings, Apps, Installed apps). A `cyfr` inside an app is never removed alone: it goes with its app. The program or its link stays when the folder holds it, or holds what it resolves to. It leaves every file in the folder as `cyfr down` leaves it (the compose file, the Caddyfile, `.env`, `.gitignore`, the guides, `.cyfr/`, `data/`, `backups/`), the stack's volumes, this program's settings files in `~/.cyfr` and this machine's device key, and ends by naming each by its path, with the one command it gives: `docker volume rm` for the stack's volumes, by name. Each step is said as it is done; when one fails, it says what is gone and what is still here.
 
@@ -613,7 +613,6 @@ How it holds together:
 - **Isolation.** Each process of a scratch program runs under a pooled uid of its own (`locus-backend01`…`32`) with a private home directory that is scrubbed when it ends; a kept program's process runs under its person's disk's uid. Each runs with an environment built only from its server's env and no capability. A server's requests reach only its own programs, and every line is masked with that server's credentials. Each process is held to its memory bound, ended there alone, and may use two CPUs. Each session runs in a space of its own: its own loopback and one route out, its own processes, `/tmp` and home directory, and nothing of another session's; only its own session's processes read its command line, and none its environment. A credential the program reads from its env stays there; a command that expands a vault-bound env name places the value on its command line, and CYFR saves such a definition and warns about it (see the [integration guide](integration-guide.md#programs)).
 - **A computer of each person's own.** On a Linux machine that can run virtual machines, each person's programs, kept and scratch, run in a small computer of their own, a virtual machine that holds their disk and runs on a kernel of its own: another person's programs and CYFR itself are outside it. Inside it each session has its space as on the machine, a kept one under the person's disk's uid and a scratch one under a uid of the computer's own, and the computer's one route out allows what the person's running sessions together may reach. It starts with the person's first program and ends once it has run none for ten minutes, or sooner when someone else's program needs its memory, and whenever Locus stops, as `cyfr down` and `cyfr update` stop it: before it ends it writes to the person's disk what their programs wrote. Where Locus is killed instead, or the machine loses power, what a program wrote in its last 40 seconds or so without syncing it can be lost. While it starts it is counted at 340 MiB and 20 MiB for each GiB of the memory CYFR keeps for the work it runs, beside its first program's 384 MiB, which is about 434 MiB on a machine with 8 GiB of memory (one whose kernel reports 7,936 MiB); then at what it uses, its programs inside it, and within its athanor's `athanor_program_memory_bytes`. **Reset folder** and removing a program's row start the person's computer where none runs, even where the person's own ceiling is below its size, and from then on it counts toward that ceiling. Where the machine has no room for it, **Reset folder** is refused, changing nothing, and works when asked again once there is room, and a removed program's folder goes once there is room; the first of them after a new release may be refused while the programs the computer runs from are prepared, and works when asked again. The machine needs KVM's device `/dev/kvm`, read and written by a group other than root's, and the tun device `/dev/net/tun`, read and written by everyone, which cyfr finds and writes to `.env` (`CYFR_LOCUS_KVM`, `CYFR_LOCUS_TUN`): `cyfr init` for a CYFR it makes, `cyfr update` for one that exists, and `cyfr restore` as this machine ran them; the kernel modules `sch_ingress`, `cls_flower` and `act_gact`, which Linux loads when Locus first asks for them; and room for a first program and its computer beside the warm runner. Where any of these is missing, as on Docker Desktop, each program runs in its own space on the machine as above, and the keeper's start line in the `locus` service's log says why; on a machine that ran them before, a program whose folder was made in a person's computer does not start (below). Settings tells the administrator which of the two this machine gives, as Locus found it at its start. cyfr reads the devices of its own machine, so where Docker runs on another, as Docker Desktop on Linux does, or rootless, they may not be the ones Docker has. The first start that runs programs in these computers removes every kept folder made before it, with its sign-in and what it saved: each person's programs sign in again. In a CYFR that exists only `cyfr update` writes the devices that do so, and it says so and asks before it changes anything; `cyfr init` run again and `cyfr restore` never do, and say that `cyfr update` does. Where a person's disk was made for these computers already, as on a machine that ran them before, that start removes nothing of theirs, though `cyfr update` says it removes every kept folder. A machine that stops giving one of them (virtualisation turned off in its firmware, or KVM's module gone) does not start Locus, which runs every program and reagent, after a reboot until `cyfr update` has run, which writes what the machine has; `cyfr up`, `cyfr backup` and `cyfr access` refuse to start it meanwhile, naming `cyfr update`. From then on the kept programs of each person whose disk was made for a computer of their own are refused, with their **Reset folder** and removal, until the machine gives the devices again and `cyfr update` has run. To start them afresh on this machine instead, remove that person's disk as above, its record in `.disks` and its image beside it: their programs sign in again on a new disk. A person whose programs have all been scratch has no disk between their computers: their first program makes it and it goes when their computer ends. A person who has ever had a kept program keeps their disk, its work folder and its uid, and removing their athanor does not yet remove them.
 - **Changes take effect at once.** Updating, disabling, deleting or restarting a server, or rotating, revoking or renaming a vault entry its env names, ends its sessions before anything else can reach them; the next use starts them again with the new definition. `mcp_servers.get` shows each program's status, sessions, crashes, a masked stderr tail (for a kept folder, only its length) and its folder's measured bytes; **Restart** on the expanded row starts an MCP program's processes afresh. A disabled program reads as stopped: nothing runs it until it is enabled.
-- Programs are not available when `CYFR_CLUSTER` is on.
 
 ### Execution workers
 
@@ -673,7 +672,7 @@ loud: if an option is enabled but incompletely configured, the server
 refuses to start rather than silently falling back.
 
 The server's limits, windows and log level are **platform settings**: stored
-in the database, the same on every server, and changed by a platform admin
+in the database and changed by a platform admin
 on Prism's **Settings** page, a live one reaching
 new work within seconds. [configuration-guide.md](configuration-guide.md)
 lists every deployment variable and every platform setting with its
@@ -793,7 +792,7 @@ thread (archiving their pairs and every thread they leave empty) and withdraws t
 invitations that identifier was still holding; removing
 the deny, or allowing the identifier, lets them back in and reopens their own athanor — thread seats are not
 restored, someone in the thread adds them again. Work running in an athanor when it is
-archived stops for good, on every server, whether or not the server heard:
+archived stops for good, whether or not the server heard:
 a reopen admits only runs started after it.
 
 An archive keeps the person's disk whole: their files in `/work`, every
@@ -887,111 +886,29 @@ the accounts it keeps last: [identity-guide.md](identity-guide.md) says
 what each loss costs, and what a CYFR with no account service it can reach
 cannot do.
 
-### Postgres (bring your own)
+### The database
 
-The default database is embedded SQLite (`./data/cyfr.db`). Postgres is
-opt-in, and the Ecto adapter is chosen at **build time** — the published
-Docker image is SQLite-built, so a Postgres deployment needs an image built
-with `CYFR_DATABASE=postgres`. At runtime point it at your database:
-
-```bash
-CYFR_DATABASE_URL=postgres://user:pass@host:5432/cyfr
-```
-
-`CYFR_DATABASE_URL` is required for a Postgres build (no localhost fallback).
-Both adapters run as blocking legs in CI.
-
-The server migrates the schema on boot. Several servers sharing one Postgres,
-or an operator who wants that step in their own hands, set
-`CYFR_AUTO_MIGRATE=off` and run it from the release before starting:
+The database is one SQLite file, `./data/cyfr.db` unless
+`CYFR_DATABASE_PATH` names another. The server makes the schema of a fresh
+file at its boot and refuses a file built from another schema, naming it.
+To make the schema with no server running, from the release:
 
 ```bash
 bin/cyfr eval "Cyfr.Release.migrate()"
 ```
 
-### Several servers on one database (a cluster)
+### One server per database
 
-One server per database is the default, and a second one pointed at the
-same database refuses to boot rather than quietly running every sweep
-twice. A **cluster** is the deliberate alternative: one deployment — one
-database, one object store, one set of workers — served by several
-control-plane **servers**, each holding its own slot in `cell_leases` and
-taking a peer's work only after that peer's lease has run out on the
-database's clock.
+One server runs on a database. A second one pointed at the same database
+refuses to boot, naming the live one, rather than quietly running every
+sweep twice. A server's lease on its database is 15 s, renewed every 5 s,
+so a server that stops without releasing is taken over within **20 s**; a
+clean stop releases at once.
 
-`CYFR_CLUSTER=on` turns it on, and the flag alone is not a cluster. A server
-boots only with all seven of:
-
-- **Postgres** (`CYFR_DATABASE=postgres`). SQLite is one file with one
-  writer and no server clock, so the servers could not agree which lease
-  stands.
-- **Shared object storage** (`CYFR_STORAGE=s3`). Local storage is one
-  server's filesystem; two servers would each hold half of every athanor.
-- **TLS distribution** — `-proto_dist inet_tls` with an
-  `-ssl_dist_optfile` naming the server's certificate, key and CA. Plain
-  distribution between control planes is an unauthenticated remote shell
-  onto the database.
-- **A cluster-only cookie** — `CYFR_CELL_COOKIE`, at least 32 characters,
-  the same value on every server and the value each server's BEAM
-  actually runs under (`RELEASE_COOKIE`, or `-setcookie`). An ambient
-  `~/.erlang.cookie` is the machine's, not the cluster's.
-- **A discovery topology** — `CYFR_CLUSTER_NODES` naming the servers, or
-  `CYFR_CLUSTER_DNS_QUERY` with `CYFR_CLUSTER_NODE_BASENAME` for a
-  headless service.
-- **A shared worker root** — `CYFR_LOCUS_RUNTIME_ROOT`, identical on every
-  server. A server without one runs no reagent.
-- **This server's own address** — `CYFR_HOST_API_URL`, the address a
-  worker service reaches this server's host API at, by a host name or an
-  IPv4 address (a worker calls CYFR over IPv4 alone). Every assignment a
-  server issues carries its own address, and a worker posts that
-  attempt's host calls there; with no address the worker falls back to
-  the one address it was configured with, and whichever server that is
-  answers every other server's runs.
-
-Each missing one is a named refusal at boot, saying what it found and what
-to change.
-
-What a cluster gives up and what it keeps:
-
-- Work is not routed. A turn runs on the server that accepted it and an
-  execution on the server that admitted it; ownership is settled after
-  the fact by a claim row. Put the servers behind any load balancer.
-- A server's lease is 15 s, renewed every 5 s, so a server that stops
-  without releasing is taken over within **20 s**. A clean stop releases
-  at once.
-- Each server sets **`CYFR_HOST_API_URL` to its own host API**, and a
-  cluster refuses to boot without it. Every assignment a server issues
-  carries that address and that server's boot, so a worker posts an
-  attempt's host calls to the server holding it and names that server in
-  every header. A server that is not the one named refuses the call —
-  including a lease renewal it could have written from the rows — so a
-  misrouted worker loses the call loudly rather than keeping a peer's
-  lease alive while its work goes nowhere. One worker service may serve
-  several servers; each server still lists the workers it dispatches to
-  in its own `CYFR_LOCUS_RUNTIME_WORKERS`.
-- Programs are not available in a cluster.
-- Per-server ceilings multiply: `CYFR_OPUS_MAX_CONCURRENT` and its
-  per-tenant cap, and the per-credential stream cap, are each server's.
-  The tenant's durable ceilings — its consented invocation rate and its
-  budget — are rows, and hold for the cluster.
-- A cluster runs one release. A server whose release differs from a live
-  server's is refused its slot and stops at boot, naming both releases
-  (an older server whose slot names no release counts as another). To
-  upgrade a cluster on several hosts, stop the stack on every host, run
-  `cyfr update` on one, which starts the new release there, then on each
-  of the others: an update admits a live server outside its own stack
-  only when that server already runs the release it installs, and
-  refuses any other, as **Upgrading** under [Setup](#setup) says.
-
-`scripts/test-partitioned.sh -n 1 -a postgres -- --only cluster
-apps/cyfr/test/cluster` is the suite that proves this: two real servers, one
-Postgres, one object store, with both process death and a live
-partitioned owner.
-
-Before it admits any work, every server applies a declared restore under
+Before it admits any work, the server applies a declared restore under
 its own slot, and a transition that fails refuses the boot. The same holds
 after a restart inside a running server: when the database checks,
-discovery, the server's claim, the bus or anything else before that step
+the server's claim, the bus or anything else before that step
 restarts, it runs again before anything that admits work comes back, and
 the web tier, whose crashes restart it alone, never restarts the rest.
 
@@ -1068,7 +985,6 @@ What to back up depends on the backends you configured:
 | Backend | What holds state | Backup |
 |---|---|---|
 | SQLite (default) | `./data` (database, encrypted secrets, every athanor's entries and files, caches) | `cyfr backup`, which stops a running stack for the snapshot and starts it again. Copying `./data` while the stack runs risks a torn SQLite snapshot. |
-| Postgres | your database + `./data` for files | `cyfr backup`, which dumps the database with `pg_dump` beside the `./data` copy |
 | S3 | the bucket + the database | enable bucket versioning/replication; `cyfr backup` holds the database but not the bucket |
 
 A restore needs the **same `CYFR_SECRET_KEY_BASE`** — secrets are encrypted
@@ -1081,8 +997,8 @@ separately from the data backup if you can, and exclude `erl_crash.dump` and
 from process memory.
 
 **`cyfr backup`** takes the snapshot `cyfr update` takes before it changes
-anything, into `backups/<UTC timestamp>/`: the database (the SQLite file, or
-a `pg_dump` of PostgreSQL), the local storage root, every person's kept
+anything, into `backups/<UTC timestamp>/`: the database's SQLite file, the
+local storage root, every person's kept
 folders and `/work` with each program's sign-in (the `homes` volume whole),
 the managed scaffold files the directory holds, the keyring, `.env` and
 `docker-compose.yml`, with `snapshot.json` written last. It takes the
@@ -1091,18 +1007,17 @@ disk that holds `backups/` has not the room for, saying what it needs and
 what is free. A running
 CYFR is stopped for it as an update stops it and started again afterwards,
 also when the snapshot fails; a stopped one stays stopped. It refuses while
-a server outside this stack still holds a slot of the cluster. A snapshot
+a server outside this stack still holds a slot of its database. A snapshot
 holds the keyring, the database and every program's sign-in: keep it as
 you keep the data. `cyfr backup`'s last line names the restore command.
 
 **Restore is declared.** `cyfr restore backups/<timestamp>` puts a snapshot
 `cyfr backup` or `cyfr update` took back: it refuses an incomplete snapshot or one whose
-layout it cannot put back, stops the stack and bars the cluster from starting
+layout it cannot put back, stops the stack and bars the server from starting
 before anything lands: it sets `CYFR_RESTORE_INCOMPLETE` in `.env`, which
 the image's entrypoint, `cyfr up` and `cyfr update` refuse, and removes the
-stopped `cyfr` container. It refuses while any server of the cluster still
-runs, on any host and of any release, or while the PostgreSQL server is of
-a major the CLI pins no client image for, and otherwise puts back the managed
+stopped `cyfr` container. It refuses while any server of its database still
+runs, on any host and of any release, and otherwise puts back the managed
 scaffold files as they stood when the snapshot was taken, the database, the storage
 root (each nested mount's bytes at its own source), every person's kept
 folders and `/work` (the `homes` volume emptied, then written back whole,
@@ -1134,7 +1049,7 @@ bar up; `cyfr restore <backup>` run again puts every part back and
 declares it. While that bar is up, the restore of another backup refuses a
 database that does not answer, which the one cut short may have left half
 written, and names that restore to run again first. A backup put back by hand, with no bar in `.env`, is declared
-by the same command, with the whole cluster stopped, before its first start.
+by the same command, with every server of the database stopped, before its first start.
 A snapshot taken before snapshots held the kept folders is refused once
 the stack is stopped, with `.env` and `docker-compose.yml` put back as they
 were: putting it back would leave every program's folder and its sign-in
@@ -1205,7 +1120,7 @@ Commands marked with `[i]` support interactive selection when run without argume
 | `cyfr up` / `cyfr down` | Start / stop the stack under its lock: cyfr, locus and its guard, and the proxy `CYFR_BROWSER` selects (tailscale for tailnet, caddy for domain, none for none and proxy); `up` refuses a `.env` that contradicts its access settings with the server's own sentence, and on a first start, with no one set up yet, ends on how the first person is set up: the setup link (from a phone or laptop with Tailscale on for a tailnet address, through the ssh command with no browser address on a machine with no display), or this machine's screen (a reboot away until it runs); `down` stops and removes every container of the project and keeps its networks, and refuses a directory that holds no compose file, since the stack it stops is the directory's own |
 | `cyfr update` | Update the installed CYFR app by its own installer and this program to the newest release (through brew for a Homebrew install), then the CYFR in this directory to it: shows what changes and asks (`--yes`), verifies the release's signed manifest, pulls every image of the release's `docker-compose.yml` by digest, stops the stack, snapshots it into `backups/`, writes the release's `docker-compose.yml` in place of yours, its images pinned to the release's digests (the snapshot keeps yours), and starts it, done once every service of the stack is up (see **Upgrading**); `--version <version>` installs exactly that release, a pre-release or an older one included; removes from `.env` each setting the release this CYFR ran shipped in its `.env.example` that the new release's `.env.example` does not declare, sets each line holding the old `.env.example`'s value to the new one's where it changed, names both, and names the lines you set that name a service the release no longer runs, leaving every value you set and `Caddyfile` alone, asks before it replaces a `docker-compose.yml` you changed (`--yes` does not answer that), starts a CYFR already on the release and waits for its stack, refuses a CYFR on a newer release and a `docker-compose.yml` without a `cyfr` service and a service running the `cyfr-locus` image |
 | `cyfr backup` | Take a snapshot of the CYFR in this directory into `backups/`, the one `cyfr update` takes, which `cyfr restore` puts back; a running stack is stopped for it and started again; see **Backup and restore** |
-| `cyfr restore <snapshot>` | Put a snapshot from `backups/` back with the whole cluster stopped (refused while any server of the cluster runs), declare the restore and start the stack (`--no-start` leaves it stopped); see **Backup and restore** |
+| `cyfr restore <snapshot>` | Put a snapshot from `backups/` back with the stack stopped (refused while any server of its database runs), declare the restore and start the stack (`--no-start` leaves it stopped); see **Backup and restore** |
 | `cyfr uninstall` | Take CYFR's stack and this program off this machine (see **Uninstalling**): stops CYFR as `cyfr down` does and removes nothing else from your folder; shows what it removes and leaves, asks once (`--yes`), removes the stack's networks and images, the screen service, the CYFR app's package (on a Mac its bundle; on Windows it names Windows Installer's removal), the link in `/usr/local/bin` and this program, never the `cyfr` inside an app alone, keeping either when the folder holds it or its target; leaves the folder, the volumes, the settings files and the device key, naming each by its path and the volumes' `docker volume rm` |
 | `cyfr apparmor-profile` | Print the AppArmor profile built into this `cyfr`, under its name, the one Locus runs under on a host with AppArmor, for root to install and load: `cyfr apparmor-profile \| sudo sh -c 'cat > /etc/apparmor.d/<name> && apparmor_parser -r -W /etc/apparmor.d/<name>'` |
 
@@ -1326,7 +1241,6 @@ Each part of CYFR has one name, and the name is its directory, its binary or ima
 | fence | the lease row's renewal token, which each renewal and takeover of the row names and raises; never a publication's identity ([`ARCHITECTURE.md` §6.3](ARCHITECTURE.md#63-publication)) | — | — | — | — | — | — | — |
 | attempt | one try at running an execution on a worker service | — | — | — | — | — | — | — |
 | program | a command an athanor's admin defines, run by the Locus backends service as a process whose lines go to and from CYFR, marked `mcp` (CYFR speaks MCP to it) or `driven` (a person or a brain runs it); what Prism's **Programs** page lists beside the tool servers elsewhere | — | — | — | — | — | — | — |
-| cluster | several control-plane servers sharing one database | — | — | — | — | — | — | — |
 | account | a person: their name, their identifier and the log of their keys at one account service; every CYFR admits accounts by name and holds none of their keys | — | — | — | — | — | — | — |
 | person identifier | `per_…`, the hash of the first entry of an account's log: it names the account at every CYFR, its name at the registry names it, and it admits it nowhere by itself | — | — | — | — | — | — | — |
 | account service | the service that keeps each account's log in one order and serves the account pages its passkeys live on, cyfr.run unless `CYFR_DIRECTORY_URL` names another; it holds no private key and no address of any CYFR | — | — | — | — | — | — | — |

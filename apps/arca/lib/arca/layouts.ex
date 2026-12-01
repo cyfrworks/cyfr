@@ -15,8 +15,8 @@ defmodule Arca.Layouts do
   timestamps.
 
   `publish/4` stages the document and publishes it over the revision the
-  writer read, under this member's slot: a publication over a newer
-  revision is `:stale`, and a member that no longer owns its slot
+  writer read, under this server's slot: a publication over a newer
+  revision is `:stale`, and a server that does not own its slot
   publishes nothing (`:not_owner`). A document never published reads as
   `:not_found`, revision 0.
 
@@ -87,7 +87,7 @@ defmodule Arca.Layouts do
 
   @doc """
   Publish `layout` as the person `user_id`'s, over `revision_read`, the
-  revision the writer read (0 for none), under this member's slot.
+  revision the writer read (0 for none), under this server's slot.
 
   Answers `{:ok, revision}`, the revision the layout now holds; or the
   refusals of `Arca.FencedPublication.publish/3` (`:stale` for a

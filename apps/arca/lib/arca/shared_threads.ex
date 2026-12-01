@@ -20,8 +20,8 @@ defmodule Arca.SharedThreads do
   ## Writes
 
   A thread and its seats widen who reads what is said in it, so every
-  write runs under this member's slot (`Arca.Repo.owned/2`; `:not_owner`
-  once another member holds it). The people a write seats are locked first
+  write runs under this server's slot (`Arca.Repo.owned/2`; `:not_owner`
+  once a successor holds it). The people a write seats are locked first
   and the thread after them, the order a person's standing transitions
   take (`Arca.SecurityTransitions`). A rename, an archive and a reopening
   take the caller and read their seat after the thread's lock, in the
@@ -46,7 +46,6 @@ defmodule Arca.SharedThreads do
 
   import Ecto.Query
 
-  alias Arca.QueryHelpers
   alias Arca.Schemas.{SharedThread, SharedThreadMember}
   alias Arca.SharedThreadMembers
 
@@ -359,7 +358,7 @@ defmodule Arca.SharedThreads do
   # arca:unscoped-ok a shared thread is no athanor's; it is locked by its id.
   # arca:db-raise-ok a step inside the caller's transaction.
   def lock!(id) when is_binary(id) do
-    by_id(id) |> QueryHelpers.for_update() |> Arca.Repo.one()
+    by_id(id) |> Arca.Repo.one()
   end
 
   defp by_id(id), do: from(t in SharedThread, where: t.id == ^id)

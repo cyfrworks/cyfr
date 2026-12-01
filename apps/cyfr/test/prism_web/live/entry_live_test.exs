@@ -31,12 +31,9 @@ defmodule PrismWeb.EntryLiveTest do
 
   # The store made unable to read `table` for the rest of the test: the
   # table renamed inside the test's sandbox transaction, which the sandbox
-  # rolls back on every exit of the test, the table's name with it. No
-  # restore is made inside the transaction: on postgres the first failed
-  # read aborts it, and nothing the test runs after that reaches the
-  # database, so the outage is the test's last step that does. This file
-  # is synchronous (`async: false`) because the rename is seen by every
-  # process on the test's connection.
+  # rolls back on every exit of the test, the table's name with it. This
+  # file is synchronous (`async: false`) because the rename is seen by
+  # every process on the test's connection.
   defp unreadable!(table) do
     Arca.Repo.query!("ALTER TABLE #{table} RENAME TO #{table}_unreadable")
     :ok

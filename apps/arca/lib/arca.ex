@@ -223,45 +223,14 @@ defmodule Arca do
     check: [aliases: true]
 
   @doc """
-  The database adapter this build was compiled against
-  (`config :arca, :repo_adapter`), read at runtime.
+  Whether the database file a repository configuration names
+  (`database:`) exists yet, asked without starting the repository. For a
+  caller that must know before any boot, as the source development stack
+  does.
   """
-  @spec repo_adapter() :: module()
-  defdelegate repo_adapter(), to: Arca.Repo, as: :adapter
-
-  @doc """
-  What a layer above may know of the adapters this deployment runs: its
-  database, and whether its object storage is one every member of a cell
-  shares. Above Arca these are the facts to branch on, never an adapter
-  module.
-  """
-  @spec adapter_facts() :: %{adapter: :sqlite | :postgres, shared_storage?: boolean()}
-  def adapter_facts do
-    %{adapter: database(repo_adapter()), shared_storage?: shared_storage?(storage_adapter())}
-  end
-
-  defp database(Ecto.Adapters.Postgres), do: :postgres
-  defp database(Ecto.Adapters.SQLite3), do: :sqlite
-
-  @doc """
-  Whether the database a repository configuration names exists yet, asked
-  of this build's adapter without starting the repository: under SQLite
-  its file (`database:`), under PostgreSQL the database its `url:` or
-  `database:` names, on the server they name. For a caller that must know
-  before any boot, as the source development stack does; the adapter
-  stays Arca's to name.
-  """
-  @spec database_exists(keyword()) :: {:ok, boolean()} | {:error, term()}
-  def database_exists(options) when is_list(options) do
-    {url, options} = Keyword.pop(options, :url)
-    options = if url, do: Ecto.Repo.Supervisor.parse_url(url) ++ options, else: options
-
-    case repo_adapter().storage_status(options) do
-      :up -> {:ok, true}
-      :down -> {:ok, false}
-      {:error, reason} -> {:error, reason}
-    end
-  end
+  @spec database_exists?(keyword()) :: boolean()
+  def database_exists?(options) when is_list(options),
+    do: Ecto.Adapters.SQLite3.storage_status(options) == :up
 
   @doc """
   Whether the calling process is inside a transaction of the repository:
@@ -274,10 +243,6 @@ defmodule Arca do
   @doc "The configured tenant storage adapter (`config :arca, :storage_adapter`)."
   @spec storage_adapter() :: module()
   defdelegate storage_adapter(), to: Arca.Storage, as: :configured_adapter
-
-  # Whether `adapter` keeps objects every member of a cell shares: the
-  # object store does, one member's filesystem does not.
-  defp shared_storage?(adapter), do: adapter == Arca.Adapters.S3
 
   @doc """
   Read content from storage.

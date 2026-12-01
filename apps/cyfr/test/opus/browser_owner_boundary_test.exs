@@ -13,8 +13,6 @@ defmodule Opus.BrowserOwnerBoundaryTest do
 
   use ExUnit.Case, async: true
 
-  @moduletag :sqlite
-
   @root Path.expand("../../../..", __DIR__)
   @browser "apps/cyfr/lib/opus/browser.ex"
   @programs "apps/cyfr/lib/opus/programs.ex"

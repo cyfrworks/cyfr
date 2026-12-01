@@ -9,9 +9,6 @@ defmodule Cyfr.Bus.SettingsChanged do
       `revision`: the setting `setting` was set to `value` (`op: :put`)
       or removed so it reads its default again (`op: :delete`, `value`
       nil). Published by the writer after the write committed.
-    * `:observed` — the member `member`'s settings process has observed
-      the store up to `revision`: what `Cyfr.Platform.Settings.list/0`
-      reports per member.
 
   A setting's value is a plain value and never a credential: every
   platform setting is a limit, a window, a label or a log level.
@@ -19,29 +16,28 @@ defmodule Cyfr.Bus.SettingsChanged do
 
   alias Cyfr.Bus.Payload
 
-  @kinds [:changed, :observed]
+  @kinds [:changed]
 
   @enforce_keys [:kind, :revision]
-  defstruct [:kind, :revision, :setting, :op, :value, :member]
+  defstruct [:kind, :revision, :setting, :op, :value]
 
-  @type kind :: :changed | :observed
+  @type kind :: :changed
 
   @type t :: %__MODULE__{
           kind: kind(),
           revision: non_neg_integer(),
           setting: String.t() | nil,
           op: :put | :delete | nil,
-          value: term(),
-          member: String.t() | nil
+          value: term()
         }
 
-  @doc "The closed union: a committed write, or a member's observed revision."
+  @doc "The closed union: a committed write."
   @spec kinds() :: [kind()]
   def kinds, do: @kinds
 
   @doc """
   `:changed` with `setting`, `revision`, `op` (`:put | :delete`) and, for
-  a put, `value`; `:observed` with `member` and `revision`.
+  a put, `value`.
   """
   @spec new(kind(), keyword()) :: t()
   def new(:changed, fields) do
@@ -58,18 +54,6 @@ defmodule Cyfr.Bus.SettingsChanged do
       setting: setting,
       op: op,
       value: if(op == :put, do: Keyword.get(fields, :value))
-    }
-  end
-
-  def new(:observed, fields) do
-    member = Keyword.fetch!(fields, :member)
-
-    unless is_binary(member), do: raise(ArgumentError, "an observation names its member")
-
-    %__MODULE__{
-      kind: Payload.kind!(__MODULE__, :observed, @kinds),
-      revision: revision!(fields),
-      member: member
     }
   end
 

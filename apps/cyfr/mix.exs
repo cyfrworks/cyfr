@@ -15,12 +15,6 @@ defmodule Cyfr.App.MixProject do
       elixir: "~> 1.19",
       elixirc_paths: elixirc_paths(Mix.env()),
       compilers: compilers(Mix.env()),
-      # The two-node suite's own modules (`test/cluster/support`) are
-      # `.exs` files on no `elixirc_paths`: they are compiled by the first
-      # cluster case and pushed to the member nodes, which have no beam to
-      # load them from. They are not test files and Mix must not look for
-      # cases in them.
-      test_ignore_filters: [&String.starts_with?(&1, "test/cluster/support/")],
       start_permanent: Mix.env() == :prod,
       package: package(),
       aliases: aliases(),
@@ -75,11 +69,8 @@ defmodule Cyfr.App.MixProject do
       {:yaml_elixir, "~> 2.12"},
       {:plug, "~> 1.14"},
       {:phoenix_pubsub, "~> 2.1"},
-      # How the members of a cell find each other; `Cyfr.Cell` starts the
-      # supervisor and `config/runtime.exs` carries the topology.
-      {:libcluster, "~> 3.5"},
       # Ecto, for the errors the surfaces rescue and the sandbox the suite
-      # runs on. The adapters and the drivers are Arca's.
+      # runs on. The adapter and its driver are Arca's.
       {:ecto_sql, "~> 3.12"},
       # Req is used by the clients of the runtime's and the builds service's
       # wires (`Opus.WorkerClient`, `Compendium.Builds.Client`) and by

@@ -286,9 +286,7 @@ defmodule Arca.PendingConfirmationsTest do
       assert {:ok, %{state: "pending"}} = PendingConfirmations.get(elsewhere, there)
 
       # The next open voids the next oldest. The count is read in the
-      # open's own transaction, so two opens racing on PostgreSQL could each
-      # find room and leave nine: the bound is soft under concurrent opens,
-      # and the next open restores it. Opens one after another hold it.
+      # open's own transaction.
       [{_secret, _rec, second_ref} | _] = kept
       assert {:ok, %{voided: [^second_ref]}} = open(actor, record(actor))
     end
@@ -752,16 +750,13 @@ defmodule Arca.PendingConfirmationsRaceTest do
   then the paired client's, then the record's, the order the denial takes
   them in, so the two never wait on each other across a lock the other
   holds: the denial revokes the client and voids the record, and the
-  confirm, waiting on the person, reads the revocation and is refused. On
-  PostgreSQL the denial is held just after it revoked the client (a
-  trigger on its next statement waits on an advisory lock the test holds);
-  on SQLite at its policy, holding the write lock.
+  confirm, waiting on the person, reads the revocation and is refused. The
+  denial is held at its policy, holding the write lock.
   """
 
   use ExUnit.Case, async: false
 
   import Ecto.Query
-  import Arca.Test.Adapter, only: [postgres?: 0]
 
   alias Arca.{ControlPlane, PairedClients, PendingConfirmations, SecurityTransitions}
 
@@ -776,7 +771,6 @@ defmodule Arca.PendingConfirmationsRaceTest do
     User
   }
 
-  alias Arca.Test.LockWait
   alias Ecto.Adapters.SQL.Sandbox
 
   @slot_keys [
@@ -784,8 +778,6 @@ defmodule Arca.PendingConfirmationsRaceTest do
     {Arca.ControlPlane, :generation},
     {Arca.ControlPlane, :slot}
   ]
-
-  @gate 7_310_001
 
   defp unboxed(fun), do: Sandbox.unboxed_run(Arca.Repo, fun)
   defp server, do: Prima.Actor.system()
@@ -901,81 +893,6 @@ defmodule Arca.PendingConfirmationsRaceTest do
     slot
   end
 
-  # The connection's backend, on PostgreSQL, for the test to watch it wait.
-  defp backend do
-    if postgres?(), do: hd(hd(Arca.Repo.query!("SELECT pg_backend_pid()").rows))
-  end
-
-  # A trigger that holds a connection which set `arca_test.gate` before
-  # `table`'s next UPDATE statement, until the test opens the gate.
-  defp install_gate!(table) do
-    unboxed(fn ->
-      Arca.Repo.query!("""
-      CREATE OR REPLACE FUNCTION arca_test_gate() RETURNS trigger LANGUAGE plpgsql AS $$
-      BEGIN
-        IF current_setting('arca_test.gate', true) = 'on' THEN
-          PERFORM pg_advisory_lock(#{@gate});
-          PERFORM pg_advisory_unlock(#{@gate});
-        END IF;
-        IF TG_LEVEL = 'ROW' THEN RETURN NEW; END IF;
-        RETURN NULL;
-      END $$
-      """)
-
-      Arca.Repo.query!(
-        "CREATE TRIGGER arca_test_gate BEFORE UPDATE ON #{table} " <>
-          "FOR EACH STATEMENT EXECUTE FUNCTION arca_test_gate()"
-      )
-    end)
-
-    on_exit(fn ->
-      unboxed(fn ->
-        Arca.Repo.query!("DROP TRIGGER IF EXISTS arca_test_gate ON #{table}")
-        Arca.Repo.query!("DROP FUNCTION IF EXISTS arca_test_gate()")
-      end)
-    end)
-  end
-
-  # The gate's key is held in a transaction the holder keeps open until
-  # `open_gate!/1`. A holder that dies with its case is mid-transaction, so
-  # its connection is closed rather than lent again, and the key goes with
-  # it: a session lock would stay held on the pooled connection.
-  defp close_gate! do
-    test = self()
-
-    holder =
-      Task.async(fn ->
-        unboxed(fn ->
-          Arca.Repo.transaction(
-            fn ->
-              Arca.Repo.query!("SELECT pg_advisory_xact_lock($1)", [@gate])
-              send(test, :gate_closed)
-              receive do: (:open -> :ok)
-            end,
-            timeout: :infinity
-          )
-        end)
-      end)
-
-    assert_receive :gate_closed, 5_000
-    holder
-  end
-
-  defp open_gate!(holder) do
-    send(holder.pid, :open)
-    Task.await(holder)
-  end
-
-  defp gated(fun) do
-    Arca.Repo.query!("SELECT set_config('arca_test.gate', 'on', false)")
-
-    try do
-      fun.()
-    after
-      Arca.Repo.query!("SELECT set_config('arca_test.gate', '', false)")
-    end
-  end
-
   test "a denial holding the client refuses the confirm waiting on it", %{
     actor: actor,
     user_id: user_id,
@@ -989,54 +906,27 @@ defmodule Arca.PendingConfirmationsRaceTest do
     test = self()
 
     denier =
-      if postgres?() do
-        install_gate!("device_certificates")
-        gate = close_gate!()
+      Task.async(fn ->
+        unboxed(fn ->
+          SecurityTransitions.deny_user(server(), user_id,
+            slot: slot,
+            verify: fn _rows ->
+              send(test, :denial_holds)
 
-        denier =
-          Task.async(fn ->
-            unboxed(fn ->
-              send(test, {:denier, backend()})
+              receive do
+                :go -> :ok
+              end
+            end
+          )
+        end)
+      end)
 
-              gated(fn ->
-                SecurityTransitions.deny_user(server(), user_id,
-                  slot: slot,
-                  verify: fn _ -> :ok end
-                )
-              end)
-            end)
-          end)
-
-        assert_receive {:denier, pid}, 5_000
-        LockWait.await_lock_wait!(pid, [~s(UPDATE "device_certificates")], event: "advisory")
-        {denier, fn -> open_gate!(gate) end}
-      else
-        denier =
-          Task.async(fn ->
-            unboxed(fn ->
-              SecurityTransitions.deny_user(server(), user_id,
-                slot: slot,
-                verify: fn _rows ->
-                  send(test, :denial_holds)
-
-                  receive do
-                    :go -> :ok
-                  end
-                end
-              )
-            end)
-          end)
-
-        assert_receive :denial_holds, 5_000
-        {denier, fn -> send(denier.pid, :go) end}
-      end
-
-    {denier, release} = denier
+    assert_receive :denial_holds, 5_000
 
     confirmer =
       Task.async(fn ->
         unboxed(fn ->
-          send(test, {:confirmer, backend()})
+          send(test, :confirmer)
 
           PendingConfirmations.confirm(actor, record.id, %{
             proof: "passkey",
@@ -1047,11 +937,10 @@ defmodule Arca.PendingConfirmationsRaceTest do
         end)
       end)
 
-    assert_receive {:confirmer, pid}, 5_000
-    if postgres?(), do: LockWait.await_lock_wait!(pid, [~s("users"), "FOR UPDATE"])
+    assert_receive :confirmer, 5_000
     refute Task.yield(confirmer, 300), "the confirm decided while the denial held its client"
 
-    release.()
+    send(denier.pid, :go)
     assert {:ok, %{transitioned: true} = change} = Task.await(denier, 25_000)
     assert client.id in change.revoked_paired_client_ids
     assert {:error, :revoked} = Task.await(confirmer, 25_000)

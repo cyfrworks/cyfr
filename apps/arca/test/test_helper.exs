@@ -2,8 +2,7 @@
 # Copyright 2026 CYFR Works Inc.
 
 # MinIO backs the :s3_integration suites; each runs only when selected.
-# The other adapter's tests are excluded (`Arca.Test.Adapter`).
-ExUnit.configure(exclude: [:s3_integration | Arca.Test.Adapter.exclusions()])
+ExUnit.configure(exclude: [:s3_integration])
 
 # The cap port every capped write asks. Nothing above this app implements
 # it here, so the suite installs its own admitting double — the ceilings

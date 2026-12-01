@@ -1315,7 +1315,7 @@ case_down_orphan() {
 # bound_record TEXT: the worktree's record of the id of the local cyfr.run
 # its database's people were made at.
 bound_record() { mkdir -p "$case_dir/data/dev-stack" && printf '%s\n' "$1" >"$case_dir/data/dev-stack/cyfr-run.id"; }
-delete_sentence="delete the dev database and start again: rm -f data/cyfr.db* (or the file CYFR_DATABASE_PATH names; under PostgreSQL, drop the database CYFR_DATABASE_URL names)"
+delete_sentence="delete the dev database and start again: rm -f data/cyfr.db* (or the file CYFR_DATABASE_PATH names)"
 # other_sentence RECORDED: the refusal of a database made at another local
 # cyfr.run than the running one.
 other_sentence() {
