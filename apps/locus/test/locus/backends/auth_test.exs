@@ -3,21 +3,17 @@
 
 defmodule Locus.Backends.AuthTest do
   @moduledoc """
-  The two Locus services on one node, each under its own key, refuse each
-  other's signatures both ways, from the shared vectors: every header the
-  backends vectors reject (among them the builds key and the builds label,
-  either way round) is refused `unauthorized` by the backends service at
-  its instant, and every header the builds vectors reject under the
-  backends key or label is refused by the builds service with its reason.
-  A header one service accepts is no header of the other's.
+  The backends service, under its own key, refuses the builds wire's
+  signatures, from the shared vectors: every header the backends vectors
+  reject (among them the builds key and the builds label, either way
+  round) is refused `unauthorized` at its instant, and a build request is
+  no header of the backends service's on either route.
   """
 
-  # Installs the builds key as the node's and serves both services.
+  # Empties the node's backends nonce table and serves the backends service.
   use ExUnit.Case, async: false
 
   alias Locus.Backends.{Owners, Service}
-  alias Locus.Test.Wire
-  alias Prima.BuilderProtocol
   alias Prima.LocusBackends, as: LB
 
   @fixtures Path.expand("../../../../../tests/fixtures", __DIR__)
@@ -25,16 +21,7 @@ defmodule Locus.Backends.AuthTest do
   @builds @fixtures |> Path.join("locus_builds.json") |> File.read!() |> Jason.decode!()
 
   setup do
-    # One node's two keys, each the other fixture's cross-service key.
-    assert @backends["builds_key_hex"] == @builds["key_hex"]
-    assert @builds["backends_key_hex"] == @backends["key_hex"]
-
     backends_key = Base.decode16!(@backends["key_hex"], case: :lower)
-    builds_key = Base.decode16!(@builds["key_hex"], case: :lower)
-
-    Application.put_env(:locus, :request_key, BuilderProtocol.request_key(builds_key))
-    on_exit(fn -> Application.delete_env(:locus, :request_key) end)
-    :ets.delete_all_objects(Locus.BuilderService.Nonces)
     :ets.delete_all_objects(Service.Nonces)
 
     {:ok, now} = Agent.start_link(fn -> 0 end)
@@ -61,20 +48,8 @@ defmodule Locus.Backends.AuthTest do
         id: :backends
       )
 
-    builds =
-      start_supervised!(
-        Locus.Application.listener(
-          plug: {Locus.BuilderService, now: clock},
-          ip: {127, 0, 0, 1},
-          port: 0,
-          startup_log: false
-        ),
-        id: :builds
-      )
-
     {:ok, {_ip, backends_port}} = ThousandIsland.listener_info(backends)
-    {:ok, {_ip, builds_port}} = ThousandIsland.listener_info(builds)
-    {:ok, now: now, backends: backends_port, builds: builds_port}
+    {:ok, now: now, backends: backends_port}
   end
 
   defp at(%{now: now}, ts), do: Agent.update(now, fn _ -> ts end)
@@ -151,47 +126,7 @@ defmodule Locus.Backends.AuthTest do
     end
   end
 
-  test "the builds service refuses every header its vectors sign under the backends key or label",
-       ctx do
-    crossed = Enum.filter(@builds["auth_rejected"], &String.starts_with?(&1["name"], "backends"))
-
-    assert Enum.map(crossed, & &1["name"]) |> Enum.sort() ==
-             ~w(backends_key backends_key_builds_label backends_label)
-
-    for %{"name" => name, "header" => header, "body" => body, "refusal" => reason} = vector <-
-          crossed do
-      at(ctx, vector["now"])
-
-      assert {401, [{:refusal, {:unauthorized, refused}}]} =
-               Wire.post(ctx.builds, @builds["routes"]["build"], body, [
-                 {@builds["auth_header"], header}
-               ]),
-             name
-
-      assert Atom.to_string(refused) == reason, name
-    end
-  end
-
-  test "a header one service accepts is no header of the other's", ctx do
-    # A backends control message, presented to the builds service.
-    status = @backends["status"]
-    at(ctx, status["ts"])
-
-    assert {401, [{:refusal, {:unauthorized, :malformed}}]} =
-             Wire.post(ctx.builds, @builds["routes"]["build"], status["body"], [
-               {"x-cyfr-auth", status["header"]}
-             ])
-
-    # A backends invoke, presented to the builds service.
-    invoke = @backends["open"]
-    at(ctx, invoke["fields"]["ts"])
-
-    assert {401, [{:refusal, {:unauthorized, :malformed}}]} =
-             Wire.post(ctx.builds, @builds["routes"]["build"], invoke["body"], [
-               {"x-cyfr-auth", invoke["header"]}
-             ])
-
-    # A build request, presented to the backends service on either route.
+  test "a build request is no header of the backends service's, on either route", ctx do
     request = @builds["request"]
     at(ctx, request["ts"])
 

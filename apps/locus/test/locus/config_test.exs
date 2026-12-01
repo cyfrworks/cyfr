@@ -3,23 +3,20 @@
 
 defmodule Locus.ConfigTest do
   @moduledoc """
-  A Locus node's settings come from the roster's `LOCUS_BUILDS_*`,
-  `LOCUS_BACKENDS_*` and `LOCUS_LOG_*` rows and nothing else: a node asks
-  its environment for those names and the control plane's and no other,
-  a full valid environment produces the documented settings, either
-  role's key alone is enough and neither refuses, every malformed value
-  refuses with a message naming its variable, and any of the control
-  plane's variables in the environment refuses before anything else is
-  read, whichever role the node serves, naming no value. Where the
-  environment was never read, every accessor answers its default and no
-  key is held.
+  A Locus node's settings come from the roster's `LOCUS_BACKENDS_*` and
+  `LOCUS_LOG_*` rows and nothing else: a node asks its environment for
+  those names and the control plane's and no other, a full valid
+  environment produces the documented settings, the backends key alone is
+  enough and its absence refuses, every malformed value refuses with a
+  message naming its variable, and any of the control plane's variables
+  in the environment refuses before anything else is read, naming no
+  value. Where the environment was never read, every accessor answers its
+  default and no key is held.
   """
   use ExUnit.Case, async: true
 
   alias Locus.Config
 
-  @key_hex "101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f"
-  @key Base.decode16!(@key_hex, case: :lower)
   @backends_key_hex "303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f"
   @backends_key Base.decode16!(@backends_key_hex, case: :lower)
 
@@ -33,7 +30,6 @@ defmodule Locus.ConfigTest do
 
   # The one prefix each role's names carry.
   @prefixes %{
-    builds: "LOCUS_BUILDS_",
     backends: "LOCUS_BACKENDS_",
     release: "LOCUS_LOG_"
   }
@@ -69,12 +65,6 @@ defmodule Locus.ConfigTest do
 
   defp full do
     %{
-      "LOCUS_BUILDS_KEY" => @key_hex,
-      "LOCUS_BUILDS_BIND" => "127.0.0.1",
-      "LOCUS_BUILDS_PORT" => "4101",
-      "LOCUS_BUILDS_TIMEOUT_MS" => "60000",
-      "LOCUS_BUILDS_MAX_CONCURRENT" => "4",
-      "LOCUS_BUILDS_CARGO_SEED" => "/opt/cyfr/cargo-seed",
       "LOCUS_LOG_LEVEL" => "debug",
       "LOCUS_LOG_FORMAT" => "json",
       "LOCUS_BACKENDS_KEY" => @backends_key_hex,
@@ -89,14 +79,12 @@ defmodule Locus.ConfigTest do
       _ = asked()
       assert {:ok, settings} = Config.from_env(recording(environment), Map.keys(environment))
 
-      # Each role was read whole: its key is held.
-      assert settings[:request_key] != nil and settings[:backends_key] == @backends_key
+      # The role was read whole: its key is held.
+      assert settings[:backends_key] == @backends_key
 
       assert asked() ==
                Enum.sort(
-                 @control_plane ++
-                   Config.variables(:builds) ++
-                   Config.variables(:release) ++ Config.variables(:backends)
+                 @control_plane ++ Config.variables(:release) ++ Config.variables(:backends)
                )
     end
 
@@ -118,9 +106,9 @@ defmodule Locus.ConfigTest do
 
       # One role's undeclared names, under its prefix alone.
       assert Config.unknown_names(
-               ["LOCUS_BUILDS_MAX_CONCURENT", "LOCUS_BACKENDS_X", "BUILDS_X", "LOCUS_BUILDS_KEY"],
-               :builds
-             ) == ["LOCUS_BUILDS_MAX_CONCURENT"]
+               ["LOCUS_BACKENDS_PROT", "LOCUS_LOG_X", "BACKENDS_X", "LOCUS_BACKENDS_KEY"],
+               :backends
+             ) == ["LOCUS_BACKENDS_PROT"]
     end
 
     # A reader fetches its name by role and key, so two rows of one role
@@ -161,16 +149,10 @@ defmodule Locus.ConfigTest do
     for {:{}, _, [variable, role, key]} <- rows, do: {variable, role, key}
   end
 
-  test "a full valid environment produces the documented settings, holding the derived key only" do
+  test "a full valid environment produces the documented settings" do
     assert {:ok, settings} = Config.from_env(env(full()))
 
     assert settings == [
-             request_key: Prima.BuilderProtocol.request_key(@key),
-             bind: {127, 0, 0, 1},
-             port: 4101,
-             timeout_ms: 60_000,
-             max_concurrent: 4,
-             cargo_seed: "/opt/cyfr/cargo-seed",
              log_level: :debug,
              log_format: :json,
              backends_key: @backends_key,
@@ -178,41 +160,15 @@ defmodule Locus.ConfigTest do
              backends_port: 4201
            ]
 
-    refute settings[:request_key] == @key
-    refute inspect(settings) =~ @key_hex
     refute inspect(settings) =~ @backends_key_hex
   end
 
-  test "the builds key alone is enough; everything else takes its default" do
-    assert {:ok, settings} = Config.from_env(env(%{"LOCUS_BUILDS_KEY" => @key_hex}))
-
-    assert settings ==
-             [
-               request_key: Prima.BuilderProtocol.request_key(@key),
-               bind: {0, 0, 0, 0},
-               port: 4100,
-               timeout_ms: 270_000,
-               max_concurrent: 2,
-               cargo_seed: nil,
-               log_level: :info,
-               log_format: :text
-             ] ++ @backends_defaults
-  end
-
-  test "the backends key alone is enough: the node serves backends and no builds" do
+  test "the backends key alone is enough; everything else takes its default" do
     assert {:ok, settings} = Config.from_env(env(%{"LOCUS_BACKENDS_KEY" => @backends_key_hex}))
 
     assert settings ==
-             [
-               request_key: nil,
-               bind: {0, 0, 0, 0},
-               port: 4100,
-               timeout_ms: 270_000,
-               max_concurrent: 2,
-               cargo_seed: nil,
-               log_level: :info,
-               log_format: :text
-             ] ++ Keyword.put(@backends_defaults, :backends_key, @backends_key)
+             [log_level: :info, log_format: :text] ++
+               Keyword.put(@backends_defaults, :backends_key, @backends_key)
 
     # The key is the service key itself: every owner's key derives from it.
     assert {:ok, _owner_key} =
@@ -224,28 +180,18 @@ defmodule Locus.ConfigTest do
              })
   end
 
-  test "neither key refuses, naming each variable and its counterpart on the server" do
+  test "no backends key refuses, naming the variable and its counterpart on the server" do
     assert {:error, message} = Config.from_env(env(%{}))
-    assert message =~ "LOCUS_BUILDS_KEY"
-    assert message =~ "LOCUS_BACKENDS_KEY"
-    assert message =~ "CYFR_LOCUS_BUILDS_KEY"
-    assert message =~ "CYFR_LOCUS_BACKENDS_KEY"
 
-    assert {:error, ^message} =
-             Config.from_env(env(%{"LOCUS_BUILDS_KEY" => "  ", "LOCUS_BACKENDS_KEY" => ""}))
+    assert message ==
+             "LOCUS_BACKENDS_KEY is unset; the backends role serves with it (64 hexadecimal " <>
+               "digits: the same key as CYFR_LOCUS_BACKENDS_KEY on the server)."
+
+    assert {:error, ^message} = Config.from_env(env(%{"LOCUS_BACKENDS_KEY" => ""}))
   end
 
   test "a malformed value refuses, naming its variable and the accepted form" do
     for {variable, bad, form} <- [
-          {"LOCUS_BUILDS_KEY", "not-a-key", "64 hexadecimal digits"},
-          {"LOCUS_BUILDS_KEY", String.slice(@key_hex, 0..62), "64 hexadecimal digits"},
-          {"LOCUS_BUILDS_BIND", "builder", "IPv4 or IPv6 address"},
-          {"LOCUS_BUILDS_PORT", "-1", "port from 0 to 65535"},
-          {"LOCUS_BUILDS_PORT", "http", "port from 0 to 65535"},
-          {"LOCUS_BUILDS_TIMEOUT_MS", "999", "milliseconds from 1000 to 600000"},
-          {"LOCUS_BUILDS_TIMEOUT_MS", "5m", "milliseconds from 1000 to 600000"},
-          {"LOCUS_BUILDS_MAX_CONCURRENT", "0", "builds from 1 to 1024"},
-          {"LOCUS_BUILDS_MAX_CONCURRENT", "1025", "builds from 1 to 1024"},
           {"LOCUS_LOG_LEVEL", "verbose", "Logger level"},
           {"LOCUS_LOG_FORMAT", "xml", "text or json"},
           {"LOCUS_BACKENDS_KEY", "not-a-key", "64 hexadecimal digits"},
@@ -257,11 +203,6 @@ defmodule Locus.ConfigTest do
       assert message =~ variable, message
       assert message =~ form, message
     end
-
-    assert {:error, message} =
-             Config.from_env(env(Map.put(full(), "LOCUS_BUILDS_KEY", "not-a-key")))
-
-    refute message =~ "not-a-key"
 
     assert {:error, message} =
              Config.from_env(env(Map.put(full(), "LOCUS_BACKENDS_KEY", "not-a-key")))
@@ -294,13 +235,7 @@ defmodule Locus.ConfigTest do
     assert {:ok, _settings} = Config.from_env(env(full()), Map.keys(full()))
   end
 
-  # The one list every role's boot reads: no `RELEASE_NAME` is consulted.
-  test "the control plane's five variables refuse a builds node, each by name" do
-    builds = %{"LOCUS_BUILDS_KEY" => @key_hex}
-    assert {:ok, _settings} = Config.from_env(env(builds), Map.keys(builds))
-    refused_on(builds)
-  end
-
+  # The one list every boot reads: no `RELEASE_NAME` is consulted.
   test "the control plane's five variables refuse a backends node, each by name" do
     backends = %{"LOCUS_BACKENDS_KEY" => @backends_key_hex}
     assert {:ok, _settings} = Config.from_env(env(backends), Map.keys(backends))
@@ -346,12 +281,6 @@ defmodule Locus.ConfigTest do
   end
 
   test "an unread environment leaves every accessor at its default and no key held" do
-    assert Config.request_key() == nil
-    assert Config.bind() == {0, 0, 0, 0}
-    assert Config.port() == 4100
-    assert Config.timeout_ms() == 270_000
-    assert Config.max_concurrent() == 2
-    assert Config.cargo_seed() == nil
     assert Config.log_level() == :info
     assert Config.log_format() == :text
     assert Config.log_formatter() == nil
@@ -364,92 +293,6 @@ defmodule Locus.ConfigTest do
     assert Locus.Backends.bind() == Config.backends_bind()
     assert Locus.Backends.port() == Config.backends_port()
   end
-
-  describe "the builds role's settings, as locus_settings.json's builds section holds them" do
-    # Read as this module compiles, so a checkout without the section fails
-    # here, naming it. Every row is matched inside its loop, so a row
-    # without a member fails instead of being passed over.
-    @builds Path.expand("../../../../tests/fixtures/locus_settings.json", __DIR__)
-            |> File.read!()
-            |> Jason.decode!()
-            |> Map.fetch!("builds")
-
-    # A read's settings as from_env/2 answers them, every one: the request
-    # key as its bytes, the bind as its address, the log's as atoms, and
-    # the backends' defaults beside them.
-    defp builds_answer(settings) do
-      assert %{
-               "request_key" => request_key,
-               "bind" => bind,
-               "port" => port,
-               "timeout_ms" => timeout_ms,
-               "max_concurrent" => max_concurrent,
-               "cargo_seed" => cargo_seed,
-               "log_level" => log_level,
-               "log_format" => log_format
-             } = settings
-
-      assert map_size(settings) == 8
-      {:ok, address} = Prima.PinnedTarget.parse_ip(bind)
-
-      Map.merge(Map.new(@backends_defaults), %{
-        request_key: Base.decode16!(request_key, case: :lower),
-        bind: address,
-        port: port,
-        timeout_ms: timeout_ms,
-        max_concurrent: max_concurrent,
-        cargo_seed: cargo_seed,
-        log_level: String.to_existing_atom(log_level),
-        log_format: String.to_existing_atom(log_format)
-      })
-    end
-
-    test "the section's variables are the builds role's and the release's log settings, in order" do
-      assert Enum.map(@builds["variables"], & &1["name"]) ===
-               Config.variables(:builds) ++ Config.variables(:release)
-    end
-
-    test "the base environment reads every default, the required key as its request key" do
-      environment = @builds["environment"]
-
-      defaults =
-        Map.new(@builds["variables"], fn variable ->
-          assert %{"name" => name, "setting" => setting, "default" => default} = variable
-
-          if Map.get(variable, "required", false) do
-            assert variable["required"] === true and default === nil, name
-            key = Base.decode16!(Map.fetch!(environment, name), case: :mixed)
-            {setting, Base.encode16(Prima.BuilderProtocol.request_key(key), case: :lower)}
-          else
-            {setting, default}
-          end
-        end)
-
-      assert {:ok, settings} = Config.from_env(env(environment), Map.keys(environment))
-      assert Map.new(settings) == builds_answer(defaults)
-    end
-
-    test "every read is the settings it names" do
-      for read <- @builds["reads"] do
-        assert %{"environment" => environment, "settings" => expected, "why" => why} = read
-        assert map_size(read) == 3, why
-        assert {:ok, settings} = Config.from_env(env(environment), Map.keys(environment)), why
-        assert Map.new(settings) == builds_answer(expected), why
-      end
-    end
-
-    test "every refusal is its message, and no message shows the key" do
-      # Every key a refusal spells begins as the fixture's does.
-      key = binary_part(@builds["environment"]["LOCUS_BUILDS_KEY"], 0, 16)
-
-      for refusal <- @builds["refusals"] do
-        assert %{"environment" => environment, "message" => message, "why" => why} = refusal
-        assert map_size(refusal) == 3, why
-        assert Config.from_env(env(environment), Map.keys(environment)) == {:error, message}, why
-        refute String.contains?(String.downcase(message), key), why
-      end
-    end
-  end
 end
 
 defmodule Locus.RuntimeConfigFileTest do
@@ -458,9 +301,8 @@ defmodule Locus.RuntimeConfigFileTest do
   it writes exactly what `Locus.Config.from_env/1` answers, under `:locus`
   and no other application, and refuses the boot with the message, the
   control plane's builds key among the names it refuses. The release's
-  one log setting reaches the logger by boot kind: a release node applies
-  it whichever role it serves, and a `mix` or test boot keeps its own
-  logger.
+  one log setting reaches the logger by boot kind: a release node serving
+  backends applies it, and a `mix` or test boot keeps its own logger.
   """
   # Sets the operating system's environment and the logger for the
   # duration of a test.
@@ -493,25 +335,7 @@ defmodule Locus.RuntimeConfigFileTest do
   end
 
   test "writes the settings under :locus and nothing else" do
-    set = %{
-      "LOCUS_BUILDS_KEY" => @key_hex,
-      "LOCUS_BUILDS_PORT" => "4102",
-      "LOCUS_BUILDS_TIMEOUT_MS" => "60000"
-    }
-
-    with_env(set, fn ->
-      config = Config.Reader.read!(@config_file, env: :prod, imports: :disabled)
-      {:ok, expected} = Locus.Config.from_env(&Map.get(set, &1))
-
-      assert Keyword.keys(config) == [:locus]
-      assert Enum.sort(config[:locus]) == Enum.sort(expected)
-      assert config[:locus][:port] == 4102
-      # A setting reaches `:locus` through the file as it stands: it writes
-      # whatever `from_env/1` answers.
-      assert config[:locus][:timeout_ms] == 60_000
-    end)
-
-    # A node given the backends key alone boots, serving backends.
+    # A node given the backends key boots, serving backends.
     set = %{"LOCUS_BACKENDS_KEY" => @key_hex, "LOCUS_BACKENDS_PORT" => "4202"}
 
     with_env(set, fn ->
@@ -520,7 +344,8 @@ defmodule Locus.RuntimeConfigFileTest do
 
       assert Keyword.keys(config) == [:locus]
       assert Enum.sort(config[:locus]) == Enum.sort(expected)
-      assert config[:locus][:request_key] == nil
+      # A setting reaches `:locus` through the file as it stands: it writes
+      # whatever `from_env/1` answers.
       assert config[:locus][:backends_port] == 4202
     end)
   end
@@ -528,13 +353,13 @@ defmodule Locus.RuntimeConfigFileTest do
   test "refuses the boot with the message naming the variable" do
     with_env(%{}, fn ->
       assert_raise RuntimeError,
-                   ~r/\[Locus\] FATAL: LOCUS_BUILDS_KEY and LOCUS_BACKENDS_KEY/,
+                   ~r/\[Locus\] FATAL: LOCUS_BACKENDS_KEY is unset/,
                    fn ->
                      Config.Reader.read!(@config_file, env: :prod, imports: :disabled)
                    end
     end)
 
-    with_env(%{"LOCUS_BUILDS_KEY" => @key_hex, "CYFR_DATABASE_URL" => "postgres://x"}, fn ->
+    with_env(%{"LOCUS_BACKENDS_KEY" => @key_hex, "CYFR_DATABASE_URL" => "postgres://x"}, fn ->
       assert_raise RuntimeError,
                    ~r/FATAL: the locus release must not see CYFR_DATABASE_URL/,
                    fn ->
@@ -542,11 +367,11 @@ defmodule Locus.RuntimeConfigFileTest do
                    end
     end)
 
-    # The control plane's copy of the builds key is CYFR's too: a builds
-    # node holds its own key under its own name, never the server's.
+    # The control plane's copy of the builds key is CYFR's too: a Locus
+    # node never sees the server's.
     planted = String.duplicate("5a", 32)
 
-    with_env(%{"LOCUS_BUILDS_KEY" => @key_hex, "CYFR_LOCUS_BUILDS_KEY" => planted}, fn ->
+    with_env(%{"LOCUS_BACKENDS_KEY" => @key_hex, "CYFR_LOCUS_BUILDS_KEY" => planted}, fn ->
       error =
         assert_raise RuntimeError,
                      ~r/FATAL: the locus release must not see CYFR_LOCUS_BUILDS_KEY/,
@@ -557,9 +382,9 @@ defmodule Locus.RuntimeConfigFileTest do
       refute error.message =~ planted
     end)
 
-    # A misspelt name under a node's prefix is not ignored: the file hands
-    # the whole environment to the guard, which refuses it by name.
-    set = %{"LOCUS_BUILDS_KEY" => @key_hex, "LOCUS_BUILDS_MAX_CONCURENT" => "4"}
+    # A `LOCUS_*` name the release does not read is not ignored: the file
+    # hands the whole environment to the guard, which refuses it by name.
+    set = %{"LOCUS_BACKENDS_KEY" => @key_hex, "LOCUS_BUILDS_MAX_CONCURENT" => "4"}
 
     with_env(set, fn ->
       assert_raise RuntimeError,
@@ -604,52 +429,51 @@ defmodule Locus.RuntimeConfigFileTest do
       %{handler: handler}
     end
 
-    test "a release node applies LOCUS_LOG_LEVEL and LOCUS_LOG_FORMAT, serving builds or backends",
+    test "a release node applies LOCUS_LOG_LEVEL and LOCUS_LOG_FORMAT, serving backends",
          %{handler: handler} do
-      nodes = [
-        {%{"LOCUS_BUILDS_KEY" => @key_hex}, %{builds: true, backends: false}},
-        {%{"LOCUS_BACKENDS_KEY" => @key_hex}, %{builds: false, backends: true}}
-      ]
+      Logger.configure(level: :notice)
+      :ok = :logger.update_handler_config(:default, :formatter, handler.formatter)
+      roles = %{backends: true}
 
-      for {role_env, roles} <- nodes do
-        Logger.configure(level: :notice)
-        :ok = :logger.update_handler_config(:default, :formatter, handler.formatter)
-        set = Map.merge(role_env, %{"LOCUS_LOG_LEVEL" => "error", "LOCUS_LOG_FORMAT" => "json"})
+      set = %{
+        "LOCUS_BACKENDS_KEY" => @key_hex,
+        "LOCUS_LOG_LEVEL" => "error",
+        "LOCUS_LOG_FORMAT" => "json"
+      }
 
-        locus =
-          with_env(set, fn ->
-            Config.Reader.read!(@config_file, env: :prod, imports: :disabled)[:locus]
-          end)
+      locus =
+        with_env(set, fn ->
+          Config.Reader.read!(@config_file, env: :prod, imports: :disabled)[:locus]
+        end)
 
-        # What the file wrote is the release node's application
-        # environment: the two log settings go there, and its roles are
-        # read from it as the node's start reads them.
-        Application.put_env(:locus, :log_level, Keyword.fetch!(locus, :log_level))
-        Application.put_env(:locus, :log_format, Keyword.fetch!(locus, :log_format))
-        assert App.node_roles(locus) == roles
+      # What the file wrote is the release node's application environment:
+      # the two log settings go there, and its roles are read from it as the
+      # node's start reads them.
+      Application.put_env(:locus, :log_level, Keyword.fetch!(locus, :log_level))
+      Application.put_env(:locus, :log_format, Keyword.fetch!(locus, :log_format))
+      assert App.node_roles(locus) == roles
 
-        assert :ok = App.release_logging(App.node_roles(locus))
-        assert Logger.level() == :error, "#{inspect(roles)} left #{Logger.level()}"
+      assert :ok = App.release_logging(App.node_roles(locus))
+      assert Logger.level() == :error, "#{inspect(roles)} left #{Logger.level()}"
 
-        assert {:ok, %{formatter: {Logger.Formatter, config}}} =
-                 :logger.get_handler_config(:default)
+      assert {:ok, %{formatter: {Logger.Formatter, config}}} =
+               :logger.get_handler_config(:default)
 
-        assert inspect(config) =~ "Prima.JsonFormatter", inspect(roles)
-      end
+      assert inspect(config) =~ "Prima.JsonFormatter", inspect(roles)
     end
 
-    test "a mix or test boot serving builds keeps the logger its config files set" do
-      # This boot never read config/locus_runtime.exs: a builds key its
-      # configuration gives it serves builds, and no log setting is written.
+    test "a mix or test boot serving backends keeps the logger its config files set" do
+      # This boot never read config/locus_runtime.exs: a backends key its
+      # configuration gives it serves backends, and no log setting is written.
       Logger.configure(level: :critical)
       {:ok, handler} = :logger.get_handler_config(:default)
       Application.delete_env(:locus, :log_level)
       Application.delete_env(:locus, :log_format)
 
       roles =
-        App.node_roles(Keyword.put(Application.get_all_env(:locus), :request_key, @key_hex))
+        App.node_roles(Keyword.put(Application.get_all_env(:locus), :backends_key, @key_hex))
 
-      assert roles.builds
+      assert roles.backends
 
       assert :ok = App.release_logging(roles)
       assert Logger.level() == :critical

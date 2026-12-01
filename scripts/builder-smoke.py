@@ -7,7 +7,7 @@ Starts the image with the locus service's own settings and the builds key
 alone (docker-compose.yml, layered with tests/builder-image/compose.builds.yml
 for the image and a loopback port), then drives the build wire (`Prima.BuilderProtocol`, signed by
 tests/builder-image/stack.py) through a reagent's life: a Rust build
-of a crate with its own WIT and the release's cyfr:host that streams its
+of a crate with its own WIT and the image's cyfr:host that streams its
 progress, answers reagent.wasm with the WIT it was built against and
 resolves its Cargo.lock, a dependency added
 without re-resolving (refused by `--locked`), a re-resolve, a locked
@@ -36,8 +36,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tests", "builder-image"))
 
 from stack import (  # noqa: E402
-    REAGENT, REAGENT_LIB_RS, RELEASE_USER, VERSION, Stack, brief, diagnostics, expect, output_bytes, output_file,
-    release_eval, tincture,
+    REAGENT, REAGENT_LIB_RS, VERSION, Stack, brief, diagnostics, expect, output_bytes, output_file, tincture,
 )
 
 # The lockfile `npm install --package-lock-only` writes for TINCTURE's
@@ -103,30 +102,26 @@ TINCTURE = {
 }
 
 
+def builds_source(stack, path=None):
+    """What `cyfr-locus builds-sources` prints in the image: the paths of the files the builds role gives a build
+    whose sources carry none, or with `path` that file, as the role lays it in the build's crate."""
+    result = stack.exec("cyfr-locus builds-sources" + (f" {path}" if path else ""))
+    expect(result.returncode == 0 and result.stdout, f"the image prints the builds role's {path or 'sources'}",
+           result.stdout + result.stderr)
+    return result.stdout
+
+
 def cargo_toml(stack):
-    """The release's own reagent manifest, printed between markers: eval can print runtime warnings."""
-    result = stack.exec(
-        release_eval('IO.puts("<<<" <> Prima.CargoToml.template() <> ">>>")'),
-        user=RELEASE_USER,
-    )
-    out = result.stdout
-    expect("<<<" in out and ">>>" in out, "the release prints its reagent manifest", result.stdout + result.stderr)
-    return out.split("<<<", 1)[1].split(">>>", 1)[0]
+    """The Cargo.toml the builds role writes for a Rust build whose sources carry none."""
+    return builds_source(stack, "Cargo.toml")
 
 
 def host_wit(stack):
-    """The release's own cyfr:host WIT, by its path in a reagent's crate (`Prima.WIT`), as the builder lays it out."""
-    result = stack.exec(
-        release_eval('IO.puts("<<<" <> Jason.encode!(Map.new(Prima.WIT.files(), fn {path, text} -> '
-                     '{Path.join(["wit" | Prima.WIT.deps_dir()] ++ path), text} end)) <> ">>>")'),
-        user=RELEASE_USER,
-    )
-    out = result.stdout
-    expect("<<<" in out and ">>>" in out, "the release prints its cyfr:host WIT", result.stdout + result.stderr)
-    files = json.loads(out.split("<<<", 1)[1].split(">>>", 1)[0])
-    expect(files and all(path.startswith("wit/deps/cyfr-host/") and path.endswith(".wit") for path in files),
-           "the release's cyfr:host WIT lies under wit/deps/cyfr-host/", sorted(files))
-    return files
+    """The image's own cyfr:host WIT, by its path in a reagent's crate, as the builds role lays it out."""
+    paths = [path for path in builds_source(stack).splitlines() if path.startswith("wit/")]
+    expect(paths and all(path.startswith("wit/deps/cyfr-host/") and path.endswith(".wit") for path in paths),
+           "the image's cyfr:host WIT lies under wit/deps/cyfr-host/", paths)
+    return {path: builds_source(stack, path) for path in paths}
 
 
 def main(image):
@@ -145,7 +140,7 @@ def main(image):
                "a Rust reagent builds in the image", brief(answer))
         outputs = sorted((answer.get("files") or {}).keys())
         expect(outputs == sorted(["reagent.wasm", "Cargo.lock", *wit]) and all(output_file(answer, path) == text for path, text in wit.items()),
-               "its outputs are reagent.wasm, its Cargo.lock and the WIT it was built against: its own and the release's cyfr:host",
+               "its outputs are reagent.wasm, its Cargo.lock and the WIT it was built against: its own and the image's cyfr:host",
                outputs)
         stages = [line.get("stage") for line in progress]
         expect(all(line.get("type") == "progress" and line.get("version") == VERSION for line in progress)

@@ -857,8 +857,8 @@ func TestEverySentenceIsTheVectors(t *testing.T) {
 	if want := MaxLineBytes - len("validating: "); l.PieceBytes != want {
 		t.Errorf("piece_bytes %d; the line bound less the longest prefix is %d", l.PieceBytes, want)
 	}
-	// Locus.Diagnostics keeps 16,384 bytes of the log for the builder's own
-	// lines and says the rest of the build's own is cut past the remainder.
+	// The builder keeps 16,384 bytes of the log for its own lines and says
+	// the rest of the build's own is cut past the remainder.
 	if l.ReserveBytes != 16_384 {
 		t.Errorf("reserve_bytes %d; Diagnostics keeps 16384", l.ReserveBytes)
 	}

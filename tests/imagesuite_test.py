@@ -654,6 +654,19 @@ class ObservationAnswers(unittest.TestCase):
             imagesuite.read_output(self.probe(1, "table\n"), "the table")
 
 
+class SelfRoles(unittest.TestCase):
+    """A self role's process is the keeper's own executable as `role NAME`, and nothing else is."""
+
+    def test_a_self_role_is_cyfr_locus_role_name_alone(self):
+        for name in ("runtime", "builds"):
+            self.assertTrue(imagesuite.self_role(f"/usr/local/bin/cyfr-locus role {name}", name))
+            self.assertTrue(imagesuite.self_role(f"cyfr-locus role {name}", name))
+        self.assertFalse(imagesuite.self_role("/usr/local/bin/cyfr-locus role runtime --runner /x", "runtime"))
+        self.assertFalse(imagesuite.self_role("/usr/local/bin/cyfr-locus role builds", "runtime"))
+        self.assertFalse(imagesuite.self_role("/usr/local/bin/cyfr-locus role runtime", "builds"))
+        self.assertFalse(imagesuite.self_role("/usr/local/bin/cyfr-locus serve --self-role builds", "builds"))
+        self.assertFalse(imagesuite.self_role("/app/erts-15.2/bin/beam.smp -- -root /app role builds", "builds"))
+
 # A suite's one-off containers as its functions start them, each call to
 # `run` recorded instead of made: the first `docker run` ends the call.
 ONE_OFF = r"""

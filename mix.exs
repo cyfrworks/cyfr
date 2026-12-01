@@ -98,8 +98,8 @@ defmodule Cyfr.MixProject do
 
   defp releases do
     [
-      # The control plane. Builds and backends run in the `locus` release,
-      # and the runtime in cyfr-locus's own Go role beside it, each role
+      # The control plane. Backends run in the `locus` release, and the
+      # runtime and builds in cyfr-locus's own Go roles beside it, each role
       # reached over its wire; the control plane starts none of them.
       cyfr: [
         applications: [
@@ -109,10 +109,9 @@ defmodule Cyfr.MixProject do
           cyfr: :permanent
         ]
       ],
-      # The island: Locus on the shared contracts, and nothing of the
-      # control plane. A node serves each role whose key it holds, builds
-      # and backends, each reached by CYFR over its wire. It reads every
-      # role's settings through its own runtime configuration.
+      # The island's backends role: Locus on the shared contracts, and
+      # nothing of the control plane, reached by CYFR over the backends
+      # wire. It reads its settings through its own runtime configuration.
       locus: [
         applications: [
           prima: :permanent,

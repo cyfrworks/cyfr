@@ -23,8 +23,7 @@ import (
 // A build's run: its place, its spawn, its standard input fed and ended,
 // its standard output read as the output archive and its standard error as
 // its log, a piece at a time, each handed on and taken before the next
-// read, and its answer once the keeper says nothing of it is left
-// (Locus.Keeper.run/3 and Locus.Builder.run/2).
+// read, and its answer once the keeper says nothing of it is left.
 
 const (
 	// Pool is the keeper's uid pool every build is spawned in.
@@ -33,8 +32,7 @@ const (
 	// own wait for room, then 5 s.
 	placeWait = admission.RoomWait + 5*time.Second
 	// attachWait is how long a spawn's relay may take to attach: the
-	// keeper bounds a stage and a relay's dial at 10 s each
-	// (Locus.Keeper's start and attach bounds, 15 s and 10 s).
+	// keeper bounds a stage and a relay's dial at 10 s each.
 	attachWait = 25 * time.Second
 	// releaseLog is how long a release goes unreported before it is
 	// logged, once, and still waited for: retirement after a release, its
@@ -70,10 +68,9 @@ type Built struct {
 
 // Place makes the place a build of athanor runs in, before it is prepared:
 // a build's, under an id of its own, answered once the keeper has room for
-// it (Locus.Builder.place/1). It answers the place's id and bound; a
-// *Refused, no_memory with the keeper's own account of what holds it, or
-// unavailable for anything else; or an *Unanswered when ctx ended first,
-// the client gone.
+// it. It answers the place's id and bound; a *Refused, no_memory with the
+// keeper's own account of what holds it, or unavailable for anything else;
+// or an *Unanswered when ctx ended first, the client gone.
 func Place(ctx context.Context, k Keeper, athanor string, log Logger) (string, Placed, error) {
 	var raw [8]byte
 	if _, err := rand.Read(raw[:]); err != nil {
@@ -98,8 +95,7 @@ func Place(ctx context.Context, k Keeper, athanor string, log Logger) (string, P
 	return "", Placed{}, unavailable("cyfr-locus could not hold the build (" + reason + ")")
 }
 
-// placeFailure is the word a place's failure is answered with, as
-// Locus.Builder's spawn_failure/1 names its reason.
+// placeFailure is the word a place's failure is answered with.
 func placeFailure(err error) string {
 	var refusal *keeperclient.Refusal
 	var unsendable *keeperclient.Unsendable
@@ -304,9 +300,9 @@ func (r *run) wait() bool {
 		// keeperclient tells the exit only after what the relay carried:
 		// once it is heard, the relay's connection has ended, or none
 		// attached and the release follows. No deadline ends the wait for
-		// the keeper's word that nothing of it is left (Locus.Keeper's
-		// releasing wait); a relay still read before it, a late one among
-		// them, is stopped at the deadline as any.
+		// the keeper's word that nothing of it is left; a relay still
+		// read before it, a late one among them, is stopped at the
+		// deadline as any.
 		exited := r.exit != nil
 		if exited {
 			attaching = false
@@ -478,8 +474,7 @@ func stdinTimeout() error {
 	return unavailable("cyfr-locus could not run the build (stdin_timeout)")
 }
 
-// channelLost is the keeper's channel lost under a build, in the word
-// Locus.Keeper tells a waiting run.
+// channelLost is the keeper's channel lost under a build.
 func channelLost() error {
 	return unavailable("cyfr-locus could not run the build (channel_lost)")
 }
@@ -517,11 +512,10 @@ func (r *run) settle() {
 				r.exit = &exit
 			case keeperclient.EventRefused:
 				// The keeper's refusal is the build's answer, whatever the
-				// run was doing when it heard (Locus.Keeper's on_keeper).
+				// run was doing when it heard.
 				r.refused(ev.e)
 			case keeperclient.EventChannelLost:
-				// So is the channel's loss, which every waiting run hears
-				// (Locus.Keeper's channel_closed).
+				// So is the channel's loss, which every waiting run hears.
 				r.failure = channelLost()
 				return
 			case keeperclient.EventReleased:
@@ -544,10 +538,10 @@ func (r *run) logUnreleased() {
 	}
 }
 
-// answer is the build's answer once nothing of it is left, in
-// Locus.Keeper's order: the kernel's word on its memory first, whatever the
-// run was doing when it heard; then the run's own end; then the exit. The
-// log's last line, unended, is handed first, however it ended.
+// answer is the build's answer once nothing of it is left, in order: the
+// kernel's word on its memory first, whatever the run was doing when it
+// heard; then the run's own end; then the exit. The log's last line,
+// unended, is handed first, however it ended.
 func (r *run) answer() (Built, error) {
 	r.stopFeed()
 	if r.fed != nil {

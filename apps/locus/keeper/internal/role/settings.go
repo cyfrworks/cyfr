@@ -96,10 +96,9 @@ var variables = append([]Variable{
 }, logVariables...)
 
 // buildsVariables are the names the builds role reads, in the order
-// Locus.Config reads them: the builds', then the log's. The port is read
+// Builds reads them: the builds', then the log's. The port is read
 // in any length, as Elixir's Integer.parse/1 reads one.
-// tests/fixtures/locus_settings.json's builds section holds each, and
-// Locus.Config is held to it.
+// tests/fixtures/locus_settings.json's builds section holds each.
 var buildsVariables = append([]Variable{
 	{Name: "LOCUS_BUILDS_KEY", Setting: "request_key", Accepted: "64 hexadecimal digits (a 32-byte key)", Required: true},
 	{Name: "LOCUS_BUILDS_BIND", Setting: "bind", Accepted: "an IPv4 or IPv6 address", Default: "0.0.0.0"},
@@ -250,12 +249,11 @@ func (s BuildsSettings) Format(f fmt.State, _ rune) { _, _ = io.WriteString(f, s
 // the runtime's, or refuses them with the message the boot prints, which
 // names the variable and never the key. Its port is a decimal integer of
 // any length, a sign before it and leading zeros allowed. Where several
-// values refuse, the message is Locus.Config.from_env/2's, the first in
-// its order: a control-plane name, a LOCUS_ name the role does not read,
-// the key, the bind, the port, the timeout, the concurrency, no key at
-// all, the log's level, the log's format; then the attach directory, the
-// keeper's run folder (KEEPER_RUN_DIR), else DefaultAttachDir, which no
-// LOCUS_BUILDS_ name sets.
+// values refuse, the message is the first in this order: a control-plane
+// name, a LOCUS_ name the role does not read, the key, the bind, the port,
+// the timeout, the concurrency, no key at all, the log's level, the log's
+// format; then the attach directory, the keeper's run folder
+// (KEEPER_RUN_DIR), else DefaultAttachDir, which no LOCUS_BUILDS_ name sets.
 func Builds(environ []string) (BuildsSettings, error) {
 	env, err := environment(environ, buildsVariables)
 	if err != nil {
@@ -306,12 +304,13 @@ func Builds(environ []string) (BuildsSettings, error) {
 	return s, nil
 }
 
-// errNoKey refuses a release that holds no role's key, so serves nothing.
-var errNoKey = errors.New("LOCUS_RUNTIME_KEY, LOCUS_BUILDS_KEY and LOCUS_BACKENDS_KEY are all unset; a server serves the runtime with the first, builds with the second and backends with the third (64 hexadecimal digits each: the key `mix cyfr.locus.runtime_key` derives from CYFR_LOCUS_RUNTIME_ROOT, and the same key as CYFR_LOCUS_BUILDS_KEY or CYFR_LOCUS_BACKENDS_KEY on the server).")
+// errNoKey refuses a runtime role that holds no runtime key, so serves
+// nothing; it names that key alone, the one the role reads.
+var errNoKey = errors.New("LOCUS_RUNTIME_KEY is unset; the runtime role serves with it (64 hexadecimal digits: the key `mix cyfr.locus.runtime_key` derives from CYFR_LOCUS_RUNTIME_ROOT).")
 
-// errNoBuildsKey refuses a builds release that holds neither the builds
-// key nor the backends key, as Locus.Config's release refuses one.
-var errNoBuildsKey = errors.New("LOCUS_BUILDS_KEY and LOCUS_BACKENDS_KEY are both unset; a server serves builds with the first and backends with the second (64 hexadecimal digits each: the same key as CYFR_LOCUS_BUILDS_KEY or CYFR_LOCUS_BACKENDS_KEY on the server).")
+// errNoBuildsKey refuses a builds role that holds no builds key, so
+// serves nothing; it names that key alone, the one the role reads.
+var errNoBuildsKey = errors.New("LOCUS_BUILDS_KEY is unset; the builds role serves with it (64 hexadecimal digits: the same key as CYFR_LOCUS_BUILDS_KEY on the server).")
 
 // environment is environ as each name's last value, or the refusal of a
 // control-plane name in it or of a LOCUS_ name vars lacks, whatever its

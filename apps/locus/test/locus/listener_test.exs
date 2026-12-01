@@ -3,34 +3,29 @@
 
 defmodule Locus.ListenerTest do
   @moduledoc """
-  What each of the island's signed listeners answers before a request
-  runs, as one table: the builds service (`Locus.BuilderService`, the
-  cases of `tests/fixtures/locus_builds.json`'s listener section, and B10)
-  and the backends service's control, session and close routes
+  What the island's signed listener answers before a request runs, as one
+  table: the backends service's control, session and close routes
   (`Locus.Backends.Service`, cases C, S, SH and CL).
   Each case is driven against the real plug on a loopback port and asserts
   the answer's status, its exact body and its connection handling: "close"
   is a `connection: close` header and a socket the listener closed, "open"
   is no such header and a second request on the same socket answered.
 
-  Every role refuses a request whose header does not verify before it
+  The listener refuses a request whose header does not verify before it
   reads a byte of the body: those cases promise a body and never send it,
   and the answer must come within 2 s. The cases whose body cannot be read
   call the plug on a connection whose adapter answers every read with
   `{:error, :closed}`, since Bandit raises instead of answering one.
 
-  The checks the listeners share (`Locus.Listener`) are held on their own
-  too: the one header, each answer of the bounded read, a drain that
-  reads nothing of a connection that is not Bandit's, and a nonce's first
-  use, its replay and its expiry.
+  The checks the listener's routes share (`Locus.Listener`) are held on
+  their own too: the one header, each answer of the bounded read, and the
+  clock.
   """
 
   use ExUnit.Case, async: false
 
   alias Locus.Backends.{Owners, Service}
   alias Locus.Listener
-  alias Locus.Test.Wire
-  alias Prima.BuilderProtocol
   alias Prima.LocusBackends, as: LB
 
   @vectors Path.expand("../../../../tests/fixtures/locus_backends.json", __DIR__)
@@ -47,14 +42,6 @@ defmodule Locus.ListenerTest do
   @instant @vectors["hello"]["ts"]
   @lease_ms 30_000
 
-  @builds Path.expand("../../../../tests/fixtures/locus_builds.json", __DIR__)
-          |> File.read!()
-          |> Jason.decode!()
-  @builds_key Base.decode16!(@builds["key_hex"], case: :lower)
-
-  @worker_api Path.expand("../../../../tests/fixtures/worker_api.json", __DIR__)
-              |> File.read!()
-              |> Jason.decode!()
   # An answer that must come before the body it waits on would arrive.
   @unread_ms 2_000
 
@@ -91,28 +78,6 @@ defmodule Locus.ListenerTest do
     defdelegate get_ssl_data(state), to: TestConn
     @impl true
     defdelegate get_http_protocol(state), to: TestConn
-  end
-
-  defmodule Refusing do
-    @moduledoc false
-    # Refuses a body past one byte on a closing connection and drains the
-    # rest, as the island's listeners do.
-    @behaviour Plug
-
-    import Plug.Conn
-
-    @impl true
-    def init(opts), do: opts
-
-    @impl true
-    def call(conn, _opts) do
-      {:too_large, conn, :read} = Locus.Listener.read_bounded(conn, 1, false)
-
-      conn
-      |> put_resp_header("connection", "close")
-      |> send_resp(413, "")
-      |> Locus.Listener.drain(65_536)
-    end
   end
 
   defmodule Launcher do
@@ -281,249 +246,7 @@ defmodule Locus.ListenerTest do
     %{status: conn.status, body: conn.resp_body, headers: %{"connection" => connection}}
   end
 
-  # A ref the test process is sent `{ref, :start | :socket_shutdown, span}`
-  # under as a listener connection starts, with its span the remote port
-  # the connection is from, and each time its socket is shut, as the
-  # server's telemetry reports them.
-  defp connection_events do
-    ref = make_ref()
-    handler = {__MODULE__, ref}
-
-    events = [
-      [:thousand_island, :connection, :start],
-      [:thousand_island, :connection, :socket_shutdown]
-    ]
-
-    :ok = :telemetry.attach_many(handler, events, &__MODULE__.connection_event/4, {self(), ref})
-    on_exit(fn -> :telemetry.detach(handler) end)
-    ref
-  end
-
-  @doc false
-  def connection_event(event, _measurements, metadata, {test, ref}),
-    do: send(test, {ref, List.last(event), metadata})
-
-  # The process `module`'s drain started to shut `connection`'s socket at
-  # its deadline, found among those monitoring it before `until`, or nil.
-
-  defp reporting_socket do
-    %ThousandIsland.Socket{
-      socket: self(),
-      transport_module: __MODULE__.ShutReporter,
-      read_timeout: 1_000,
-      handshake_timeout: 1_000,
-      peername: {{127, 0, 0, 1}, 0},
-      silent_terminate_on_error: false,
-      span:
-        ThousandIsland.Telemetry.start_span(:connection, %{}, %{handler: __MODULE__.ShutReporter})
-    }
-  end
-
-  defp shut_process(connection, module, until) do
-    shut =
-      for pid <- Process.info(connection, :monitored_by) |> elem(1),
-          is_pid(pid),
-          Process.info(pid, :initial_call) == {:initial_call, {module, :shut_at, 3}},
-          do: pid
-
-    cond do
-      shut != [] ->
-        hd(shut)
-
-      System.monotonic_time(:millisecond) < until ->
-        receive do
-        after
-          10 -> shut_process(connection, module, until)
-        end
-
-      true ->
-        nil
-    end
-  end
-
   defp nonce, do: Base.url_encode64(:crypto.strong_rand_bytes(18), padding: false)
-
-  # A socket whose transport reports a shut to the test instead of making
-  # one, so the deadline's helper can be observed without a connection.
-  defmodule ShutReporter do
-    @moduledoc false
-    def shutdown(test, way), do: send(test, {:shut, way})
-  end
-
-  # ————— builds —————
-
-  describe "the builds service" do
-    setup do
-      Prima.Test.Env.put_app_env(:locus, :request_key, BuilderProtocol.request_key(@builds_key))
-
-      # No toolchain on PATH: a request that reads within its budget is
-      # answered unavailable, with nothing run.
-      Prima.Test.Env.put_system_env("PATH", "/nonexistent")
-
-      server =
-        start_supervised!(
-          Locus.Application.listener(
-            plug: {Locus.BuilderService, now: fn -> @builds["request"]["ts"] end},
-            ip: {127, 0, 0, 1},
-            port: 0,
-            startup_log: false
-          )
-        )
-
-      {:ok, {_ip, port}} = ThousandIsland.listener_info(server)
-      {:ok, port: port}
-    end
-
-    test "every case of the vectors' listener section is answered as it says", ctx do
-      assert @builds["listener"] != []
-
-      for c <- @builds["listener"] do
-        if c["keyless"],
-          do:
-            Prima.Test.Env.without_app_env(:locus, :request_key, fn ->
-              builds_case(ctx.port, c)
-            end),
-          else: builds_case(ctx.port, c)
-      end
-    end
-  end
-
-  describe "the builds service, a body that cannot be read" do
-    setup do
-      {:ok, port: Wire.serve!()}
-    end
-
-    test "B10: a body that cannot be read is malformed, the connection kept", _ctx do
-      body = build_body()
-
-      answer =
-        unread(Locus.BuilderService, [], build_route(), [{"x-cyfr-auth", Wire.header(body)}])
-
-      assert_answer(answer, 400, bs(:malformed, "the body could not be read"), :open)
-    end
-  end
-
-  # One case of the builds vectors' listener section, on one connection:
-  # each request sent as it says and answered with its status, its line and
-  # its connection's handling, then a health request where it stays open.
-  defp builds_case(port, %{"name" => name, "requests" => requests}) do
-    nonce = Wire.nonce()
-
-    client =
-      Enum.reduce_while(requests, connect(port), fn r, client ->
-        body = builds_body(r["body"])
-        headers = builds_headers(r, body, nonce) ++ builds_framing(r, body)
-        sent = (r["tamper"] && body <> r["tamper"]) || body
-
-        sent =
-          if r["chunked"],
-            do: [Integer.to_string(byte_size(sent), 16), "\r\n", sent, "\r\n0\r\n\r\n"],
-            else: sent
-
-        sent = IO.iodata_to_binary(sent)
-        closes = if r["closes"], do: :close, else: :open
-
-        {answer, client} =
-          if r["before_body"] or r["content_length"] do
-            client = send_request(client, r["method"], r["path"], headers, sent, :none)
-            answer(client, @unread_ms)
-          else
-            client |> send_request(r["method"], r["path"], headers, sent) |> answer()
-          end
-
-        assert answer.status == r["status"], "#{name}: #{inspect(answer)}"
-
-        case r["answer"] do
-          nil ->
-            assert {:ok, {:health, _}} =
-                     answer.body |> String.trim_trailing() |> BuilderProtocol.read_line(),
-                   name
-
-          line ->
-            assert answer.body == line <> "\n", name
-        end
-
-        assert_answer(answer, r["status"], answer.body, closes)
-
-        cond do
-          r["closes"] ->
-            assert_closed(client)
-            {:halt, nil}
-
-          r["before_body"] ->
-            {:cont, send_bytes(client, sent)}
-
-          true ->
-            {:cont, client}
-        end
-      end)
-
-    if client, do: assert_health_answered(client)
-  end
-
-  defp builds_body(%{"text" => text}), do: text
-  defp builds_body(%{"size" => bytes}), do: String.duplicate("x", bytes)
-
-  defp builds_framing(%{"content_length" => n}, _body) when is_integer(n),
-    do: [{"content-length", Integer.to_string(n)}]
-
-  defp builds_framing(%{"chunked" => true}, _body), do: [{"transfer-encoding", "chunked"}]
-  defp builds_framing(_r, _body), do: []
-
-  defp builds_headers(r, body, nonce) do
-    signed = fn key ->
-      ts = @builds["request"]["ts"] + (r["ts_offset_ms"] || 0)
-      {:ok, header} = BuilderProtocol.request_header(key, %{ts: ts, nonce: nonce}, body)
-      header
-    end
-
-    auth = &[{"x-cyfr-auth", &1}]
-    request_key = BuilderProtocol.request_key(@builds_key)
-
-    case r["header"] do
-      "none" ->
-        []
-
-      "signed" ->
-        auth.(signed.(request_key))
-
-      "twice" ->
-        auth.(signed.(request_key)) ++ auth.(signed.(request_key))
-
-      "text" ->
-        auth.(r["header_text"])
-
-      "v2" ->
-        auth.("v2 " <> String.trim_leading(signed.(request_key), "v1 "))
-
-      "other_key" ->
-        auth.(signed.(Base.decode16!(@builds["backends_request_key_hex"], case: :lower)))
-    end
-  end
-
-  defp build_route, do: BuilderProtocol.route(:build)
-  defp health_route, do: BuilderProtocol.route(:health)
-  defp build_body(fields \\ %{}), do: Wire.body(Wire.request("true", fields))
-
-  # A builds refusal line, exactly as the wire writes it.
-  defp bs(class, reason) do
-    reason = if is_atom(reason), do: Atom.to_string(reason), else: reason
-
-    ~s({"class":"#{class}","reason":#{Jason.encode!(reason)},) <>
-      ~s("type":"refusal","version":#{BuilderProtocol.version()}}\n)
-  end
-
-  defp assert_health_answered(client) do
-    body = BuilderProtocol.encode_health_request()
-    client = send_request(client, "POST", health_route(), [], body)
-    {answer, client} = answer(client)
-    assert answer.status == 200
-
-    assert {:ok, {:health, _}} =
-             answer.body |> String.trim_trailing() |> BuilderProtocol.read_line()
-
-    client
-  end
 
   # ————— backends —————
 
@@ -588,7 +311,9 @@ defmodule Locus.ListenerTest do
       ts: Keyword.get_lazy(opts, :ts, fn -> Agent.get(ctx.now, & &1) end)
     }
 
-    {:ok, header} = LB.control_header(LB.control_key(@key), fields, body)
+    {:ok, header} =
+      LB.control_header(LB.control_key(Keyword.get(opts, :key, @key)), fields, body)
+
     header
   end
 
@@ -697,11 +422,12 @@ defmodule Locus.ListenerTest do
       [_, mac] = String.split(header, " mac=")
       "v1 " <> rest = header
       stale = control_header(ctx, body, ts: @instant - LB.window_ms() - 1)
+      other_key = control_header(ctx, body, key: :crypto.strong_rand_bytes(32))
 
       for headers <- [
             [],
             [{"x-cyfr-auth", header}, {"x-cyfr-auth", header}],
-            [{"x-cyfr-auth", Wire.header(body)}],
+            [{"x-cyfr-auth", other_key}],
             [{"x-cyfr-auth", invoke_header(ctx, body)}],
             [{"x-cyfr-auth", String.replace(header, mac, String.reverse(mac))}],
             [{"x-cyfr-auth", "v2 " <> rest}],
@@ -1104,19 +830,10 @@ defmodule Locus.ListenerTest do
 
   # ————— the shared checks —————
 
-  @window_ms 30_000
-
   defp posted(body, headers \\ []) do
     Enum.reduce(headers, Plug.Test.conn("POST", "/", body), fn {name, value}, conn ->
       Plug.Conn.put_req_header(conn, name, value)
     end)
-  end
-
-  # A nonce table of the calling test's own, gone with its process.
-  defp nonce_table do
-    table = __MODULE__.Nonces
-    :ok = Listener.init_nonces(table)
-    table
   end
 
   describe "Locus.Listener" do
@@ -1153,137 +870,11 @@ defmodule Locus.ListenerTest do
       end
     end
 
-    test "a drain on a connection that is not Bandit's socket reads nothing" do
-      conn = posted("0123456789a")
-      assert {:too_large, conn, :read} = Listener.read_bounded(conn, 10, false)
-
-      assert Listener.drain(conn, 10) == conn
-      assert {:ok, "a", _conn} = Plug.Conn.read_body(conn)
-    end
-
-    test "a drain's shut ends with the connection's process, and nothing fires after it" do
-      timeout = 1_000
-      events = connection_events()
-
-      server =
-        start_supervised!(
-          {Bandit,
-           plug: Refusing,
-           scheme: :http,
-           ip: {127, 0, 0, 1},
-           port: 0,
-           startup_log: false,
-           thousand_island_options: [read_timeout: timeout]},
-          id: :refusing
-        )
-
-      {:ok, {_ip, port}} = ThousandIsland.listener_info(server)
-      {:ok, client} = :gen_tcp.connect({127, 0, 0, 1}, port, [:binary, active: false], 5_000)
-      {:ok, client_port} = :inet.port(client)
-
-      assert_receive {^events, :start,
-                      %{remote_port: ^client_port, telemetry_span_context: connection_span}},
-                     5_000
-
-      # One byte of a longer body: the refusal, then a drain waiting for the
-      # rest, which never comes.
-      :ok = :gen_tcp.send(client, "POST / HTTP/1.1\r\nhost: l\r\ncontent-length: 9\r\n\r\nx")
-      assert {:ok, "HTTP/1.1 413 " <> _} = :gen_tcp.recv(client, 0, 5_000)
-      deadline = System.monotonic_time(:millisecond) + timeout
-      {:ok, [connection]} = ThousandIsland.connection_pids(server)
-
-      helper = shut_process(connection, Locus.Listener, deadline - div(timeout, 2))
-      helper_watch = if helper, do: Process.monitor(helper)
-      watch = Process.monitor(connection)
-      Process.exit(connection, :kill)
-      assert_receive {:DOWN, ^watch, :process, ^connection, :killed}, 5_000
-
-      # Past the drain's deadline, no shut was made for the connection.
-      left = max(deadline - System.monotonic_time(:millisecond), 0)
-
-      refute_receive {^events, :socket_shutdown, %{telemetry_span_context: ^connection_span}},
-                     left + 500
-
-      # It was the drain's own process, and it ended with the connection's.
-      assert is_pid(helper), "no process of the drain's monitored the connection's"
-      assert_receive {:DOWN, ^helper_watch, :process, ^helper, _reason}, 1_000
-      :gen_tcp.close(client)
-    end
-
-    test "a drain's shut waits only for the time left to its one deadline" do
-      socket = reporting_socket()
-      now = System.monotonic_time(:millisecond)
-
-      # Started past its deadline (a delayed schedule), the helper shuts at
-      # once: its wait is what is left, never a fresh duration of its own.
-      late = spawn(Locus.Listener, :shut_at, [self(), socket, now - 1])
-      assert_receive {:shut, :read}, 1_000
-      late_watch = Process.monitor(late)
-      assert_receive {:DOWN, ^late_watch, :process, ^late, _}, 1_000
-
-      # Started with time left, it shuts when the deadline comes, not before.
-      deadline = System.monotonic_time(:millisecond) + 150
-      timely = spawn(Locus.Listener, :shut_at, [self(), socket, deadline])
-      assert_receive {:shut, :read}, 5_000
-      assert System.monotonic_time(:millisecond) >= deadline
-      timely_watch = Process.monitor(timely)
-      assert_receive {:DOWN, ^timely_watch, :process, ^timely, _}, 1_000
-
-      # Told to stop before its deadline, it shuts nothing and ends.
-      stopped =
-        spawn(Locus.Listener, :shut_at, [
-          self(),
-          socket,
-          System.monotonic_time(:millisecond) + 60_000
-        ])
-
-      stopped_watch = Process.monitor(stopped)
-      send(stopped, :stop)
-      assert_receive {:DOWN, ^stopped_watch, :process, ^stopped, _}, 1_000
-      refute_received {:shut, _}
-    end
-
     test "a body that cannot be read is unread" do
       conn = posted("")
       {Plug.Adapters.Test.Conn, state} = conn.adapter
       conn = %{conn | adapter: {Unread, state}}
       assert {:unread, ^conn} = Listener.read_bounded(conn, 10, true)
-    end
-
-    test "a nonce is fresh once, replayed for two windows, and fresh again past them" do
-      table = nonce_table()
-      now = 1_000_000
-      past = now + 2 * @window_ms + 1
-
-      assert Listener.fresh(table, "n1", now, @window_ms) == :ok
-      assert Listener.fresh(table, "n1", now, @window_ms) == {:error, :replayed}
-      assert Listener.fresh(table, "n1", now + 2 * @window_ms, @window_ms) == {:error, :replayed}
-
-      # Past its two windows the row is swept, by any nonce's check.
-      assert Listener.fresh(table, "n2", past, @window_ms) == :ok
-      assert :ets.lookup(table, "n1") == []
-      assert Listener.fresh(table, "n1", past, @window_ms) == :ok
-    end
-
-    test "a nonce is fresh or replayed at each presentation as worker_api.json says" do
-      table = nonce_table()
-      assert @worker_api["window_ms"] === @window_ms
-      assert length(@worker_api["nonces"]) >= 7
-
-      for %{"nonce" => nonce, "now" => now, "fresh" => fresh} <- @worker_api["nonces"] do
-        expected = if fresh, do: :ok, else: {:error, :replayed}
-        assert Listener.fresh(table, nonce, now, @window_ms) === expected, "#{nonce} at #{now}"
-      end
-    end
-
-    test "the nonce table is created once, and a second creation keeps what it holds" do
-      table = nonce_table()
-      assert :ets.info(table, :type) == :set
-      assert :ets.info(table, :protection) == :public
-      assert Listener.fresh(table, "kept", 0, @window_ms) == :ok
-
-      :ok = Listener.init_nonces(table)
-      assert Listener.fresh(table, "kept", 0, @window_ms) == {:error, :replayed}
     end
 
     test "the clock is the plug's own when it was given one, the system's otherwise" do

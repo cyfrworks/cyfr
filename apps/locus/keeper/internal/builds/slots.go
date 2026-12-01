@@ -8,10 +8,9 @@ import "sync"
 // slots are the builds that may run at once: one cap
 // (LOCUS_BUILDS_MAX_CONCURRENT) for every athanor's builds, and each
 // athanor's alike, so one athanor may hold every slot and one counter is
-// the whole rule (Locus.BuildSlots, whose cap for an athanor is its total).
-// A slot is taken or refused at once, never waited for, and only a build's
-// owner gives its own back. A counter under a lock holds no I/O and waits
-// on nothing, so it is no owner of its own.
+// the whole rule. A slot is taken or refused at once, never waited for, and
+// only a build's owner gives its own back. A counter under a lock holds no
+// I/O and waits on nothing, so it is no owner of its own.
 type slots struct {
 	mu   sync.Mutex
 	cap  int

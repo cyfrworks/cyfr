@@ -21,8 +21,7 @@ import (
 	"github.com/cyfr/locus/keeper/internal/wire/builderprotocol"
 )
 
-// A build's run on a scripted keeper: each of its ends (Locus.Keeper's
-// run/3 cases of keeper_test.exs and keeper_vectors_test.exs), on the
+// A build's run on a scripted keeper: each of its ends, on the
 // bubble's clock, so a deadline, the attach's bound and the release's log
 // pass at once.
 
@@ -311,7 +310,7 @@ func tincturePlan(t *testing.T, n int) *Plan {
 
 // A run delivers its archive on stdin a frame at a time, then ends it, and
 // answers its stdout as outputs, its log by line, the last unended line at
-// the end, and its exit (keeper_test.exs:170, keeper_vectors_test.exs:175).
+// the end, and its exit.
 // Its spawn is the pool's, in its place, with its plan's argv and
 // environment and no bound.
 func TestARunDeliversStdinAndAnswersItsOutputsLogAndExit(t *testing.T) {
@@ -368,7 +367,7 @@ func slicesEqual[T comparable](a, b []T) bool {
 }
 
 // The next read is taken only once the last one's lines were: a reader
-// that does not read holds the build where it is (keeper_test.exs:290).
+// that does not read holds the build where it is.
 func TestTheNextReadIsTakenOnlyOnceTheLastOnesLinesWere(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		hold := make(chan struct{})
@@ -400,7 +399,7 @@ func TestTheNextReadIsTakenOnlyOnceTheLastOnesLinesWere(t *testing.T) {
 
 // A client gone ends the build: its release with no grace, what its relay
 // still carries taken and dropped, and the answer, nothing, only at the
-// keeper's released (keeper_test.exs:223).
+// keeper's released.
 func TestAClientGoneReleasesWithNoGraceAndAnswersAtReleased(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h := startRun(t, tincturePlan(t, 10), time.Minute, nil)
@@ -452,7 +451,7 @@ func TestALineNotTakenEndsTheBuildAsTheClientGone(t *testing.T) {
 
 // The deadline, while the build runs or before its relay attaches,
 // releases it with no grace; it answers timeout naming its budget, at the
-// keeper's released (keeper_test.exs:256, :333).
+// keeper's released.
 func TestTheDeadlineReleasesWithNoGraceAndAnswersTimeout(t *testing.T) {
 	for _, relayAttached := range []bool{true, false} {
 		t.Run(fmt.Sprint("attached ", relayAttached), func(t *testing.T) {
@@ -499,8 +498,7 @@ func TestNoDeadlineEndsTheWaitForReleasedOnceTheExitIsHeard(t *testing.T) {
 }
 
 // A relay that does not attach within 25 s of the spawn is released with
-// no grace, answered unavailable at the keeper's released (keeper.ex's
-// attach bound, which no Elixir test held).
+// no grace, answered unavailable at the keeper's released.
 func TestARelayThatDoesNotAttachIsReleasedUnavailable(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h := startRun(t, tincturePlan(t, 10), time.Hour, nil)
@@ -521,8 +519,7 @@ func TestARelayThatDoesNotAttachIsReleasedUnavailable(t *testing.T) {
 }
 
 // Stdout past its bound releases the build with no grace; once it is gone
-// the line says so, and it is failed by SIGKILL (keeper_test.exs:266,
-// builder.ex:589-595).
+// the line says so, and it is failed by SIGKILL.
 func TestStdoutPastItsBoundReleasesAndIsFailedBySIGKILL(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h := startRun(t, tincturePlan(t, 10), time.Minute, nil)
@@ -542,7 +539,7 @@ func TestStdoutPastItsBoundReleasesAndIsFailedBySIGKILL(t *testing.T) {
 }
 
 // An output refused as it arrives ends the build there, says why once it
-// is gone, and is failed with status 0 (builder.ex:597-600).
+// is gone, and is failed with status 0.
 func TestAnOutputRefusedAsItArrivesIsSaidAndFailedWithStatusZero(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h := startRun(t, tincturePlan(t, 10), time.Minute, nil)
@@ -595,8 +592,7 @@ func TestAnExitThatIsNotZeroIsFailed(t *testing.T) {
 }
 
 // The kernel's word on a build's memory comes first, whatever the run was
-// doing when it heard: at its bound the place's, above it machine or
-// either (keeper_test.exs:191, keeper_vectors_test.exs:228).
+// doing when it heard: at its bound the place's, above it machine or either.
 func TestTheMemoryWordComesFirst(t *testing.T) {
 	cause := func(s string) *string { return &s }
 	for _, c := range []struct {
@@ -624,8 +620,7 @@ func TestTheMemoryWordComesFirst(t *testing.T) {
 
 // A spawn the keeper refuses before making it is answered at once, nothing
 // asked of it: capacity naming the slots' cap, a bound it cannot enforce
-// as unavailable naming the option, any other refusal by its code
-// (keeper_test.exs:149, :210, :493).
+// as unavailable naming the option, any other refusal by its code.
 func TestASpawnRefusedUnmadeIsAnsweredAtOnce(t *testing.T) {
 	for _, c := range []struct {
 		code string
@@ -648,7 +643,7 @@ func TestASpawnRefusedUnmadeIsAnsweredAtOnce(t *testing.T) {
 }
 
 // A spawn refused once made is answered only at its released, and no
-// release is asked of it (keeper_test.exs:498).
+// release is asked of it.
 func TestASpawnRefusedOnceMadeIsAnsweredAtItsReleased(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h := startRun(t, tincturePlan(t, 10), time.Minute, nil)
@@ -667,8 +662,7 @@ func TestASpawnRefusedOnceMadeIsAnsweredAtItsReleased(t *testing.T) {
 }
 
 // The keeper's refusal of a spawn it made, heard as the build settles past
-// its deadline, is the build's answer, not the timeout (keeper.ex's
-// on_keeper, near 692).
+// its deadline, is the build's answer, not the timeout.
 func TestARefusalHeardAsTheBuildSettlesIsItsAnswer(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h := startRun(t, tincturePlan(t, 10), time.Second, nil)
@@ -681,7 +675,7 @@ func TestARefusalHeardAsTheBuildSettlesIsItsAnswer(t *testing.T) {
 }
 
 // A relay that breaks the codec ends the build: released with no grace,
-// unavailable (keeper_vectors_test.exs:331).
+// unavailable.
 func TestARelayFaultReleasesAndIsUnavailable(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h := startRun(t, tincturePlan(t, 10), time.Minute, nil)
@@ -697,8 +691,7 @@ func TestARelayFaultReleasesAndIsUnavailable(t *testing.T) {
 }
 
 // The keeper's channel lost mid-run, or as a build stopped at its deadline
-// settles, answers unavailable in the word Locus.Keeper tells a waiting run
-// (keeper_test.exs:513, keeper.ex's channel_closed).
+// settles, answers unavailable in channelLost's word.
 func TestTheChannelsLossIsUnavailable(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h := startRun(t, tincturePlan(t, 10), time.Minute, nil)
@@ -717,7 +710,7 @@ func TestTheChannelsLossIsUnavailable(t *testing.T) {
 	})
 }
 
-// A release with no exit reported is unavailable (keeper_vectors_test.exs:281).
+// A release with no exit reported is unavailable.
 func TestAReleaseWithNoExitIsUnavailable(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h := startRun(t, tincturePlan(t, 10), time.Minute, nil)
@@ -759,8 +752,7 @@ func TestAStdinFrameNotTakenWithinItsBoundEndsTheBuild(t *testing.T) {
 	})
 }
 
-// A release not reported within 60 s is logged once and still waited for
-// (keeper.ex:857-867).
+// A release not reported within 60 s is logged once and still waited for.
 func TestAReleaseNotReportedIsLoggedOnceAndStillWaitedFor(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h := startRun(t, tincturePlan(t, 10), time.Second, nil)
@@ -786,7 +778,7 @@ func TestAReleaseNotReportedIsLoggedOnceAndStillWaitedFor(t *testing.T) {
 
 // A fault of the run's own ends that build alone: its spawn released with
 // no grace and waited for, nothing answered, one line logged of the
-// fault's class and nothing it carried (builder_service.ex:533-542).
+// fault's class and nothing it carried.
 func TestARunsOwnFaultReleasesItAndAnswersNothing(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h := startRun(t, tincturePlan(t, 10), time.Minute, func(h *harness) {
@@ -866,8 +858,7 @@ func TestASpawnThatCannotBeSentDropsThePlace(t *testing.T) {
 
 // A build's place is a build's, for its athanor, under an id of its own;
 // the keeper's no_memory carries its held as it came, any other refusal or
-// the wait's end is unavailable, and a client gone answers nothing
-// (builder.ex:259-279).
+// the wait's end is unavailable, and a client gone answers nothing.
 func TestABuildsPlace(t *testing.T) {
 	held := protocol.Held{Need: 5, Free: 1}
 	for _, c := range []struct {
@@ -935,8 +926,8 @@ func TestAShortArchiveIsFailedAndAConnectionCutByItsClientIsUnavailable(t *testi
 }
 
 // What arrives after a keeper's exit is still read, and answered at its
-// released: the run takes the exit as told, whatever came before it. (Stdout read past the deadline is
-// the timeout, whenever it comes, as Locus.Keeper checks each frame.)
+// released: the run takes the exit as told, whatever came before it.
+// (Stdout read past the deadline is the timeout, whenever it comes.)
 func TestWhatArrivesAfterTheExitIsStillRead(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h := startRun(t, tincturePlan(t, 10), time.Minute, nil)
