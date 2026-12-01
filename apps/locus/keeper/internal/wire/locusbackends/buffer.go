@@ -311,7 +311,8 @@ func (b *Buffer) StderrKept() uint64 { return uint64(len(b.stderr)) }
 // kept masked whole; then, where the process wrote more than is kept, so
 // the kept bytes may begin within a credential masking cannot see whole,
 // without the masked text's first leftOut bytes; then cut to its last
-// StderrTailBytes and made text. A stream kept whole is shown whole.
+// StderrTailBytes and made text. A stream kept whole loses nothing from
+// its front, and its tail is still cut to StderrTailBytes.
 func (b *Buffer) StderrTail(values []string) string {
 	masked := Mask(string(b.stderr), values)
 	if b.stderrBytes > uint64(len(b.stderr)) {

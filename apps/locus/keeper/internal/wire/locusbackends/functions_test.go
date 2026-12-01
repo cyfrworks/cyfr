@@ -594,6 +594,6 @@ func TestATailWhoseWindowBeginsWithinACredentialShowsNoneOfIt(t *testing.T) {
 	whole := NewBuffer(false)
 	whole.Stderr([]byte("short and whole"))
 	if got := whole.StderrTail(nil); got != "short and whole" {
-		t.Errorf("a stream kept whole shows %q", got)
+		t.Errorf("a short stream kept whole shows %q", got)
 	}
 }

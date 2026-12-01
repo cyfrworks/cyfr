@@ -473,7 +473,8 @@ defmodule Prima.LocusBackends do
   one of up to its `max_value_bytes`, and a credential begun before the
   kept bytes leaves at most its length less a byte); then cut to their
   last `stderr_tail_bytes/0` and made text, bytes that are not UTF-8
-  replaced. A stream kept whole is shown whole. The
+  replaced. A stream kept whole loses nothing from its front, and its
+  tail is still cut to `stderr_tail_bytes/0`. The
   bytes kept are those last bytes, at most the two bounds together; a
   status's `stderr_bytes` is every byte the process wrote to stderr, kept
   or not.
