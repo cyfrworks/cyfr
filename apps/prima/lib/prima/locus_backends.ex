@@ -48,14 +48,13 @@ defmodule Prima.LocusBackends do
 
   A control message is refused, in order: a header that does not verify
   under the control key (`unauthorized`, "Authentication"); a header whose
-  `boot` is neither this service's nor `-` (`stale_boot`); a `(gen, seq)`
-  not above every control message applied (`stale_control`); a body past
+  `boot` is neither this service's nor `-` (`stale_boot`); a sequence
+  already passed (`stale_control`, "Applying a control message"); a body past
   its bound (`too_large`) or not the one its header hashed
   (`unauthorized`); a body that does not read (`read_control/1`, refused
   as `refusal_for/1` names it); a `hello` whose header names a boot, or
   another type whose header names none (`stale_boot`); and, as it is
-  applied after every message before it, a `(gen, seq)` overtaken on its
-  way (`stale_control`).
+  applied, a sequence overtaken on its way (`stale_control`).
 
   A session message is refused, in order: a header that does not verify,
   as an invoke under the key of the owner version it names
@@ -89,8 +88,10 @@ defmodule Prima.LocusBackends do
   holding `max_nonces/0` live nonces refuses another `nonce_cache_full`
   (503). A nonce is kept through its header's `ts` plus
   `nonce_window_ms/0`, so at the window's last millisecond it is still
-  `replay`; and it is recorded only once its body was the one its header
-  hashed, so a request refused for its body spends none.
+  `replay`. It is recorded once its body proves to be the one its header
+  hashed, whatever that body then reads as: a body refused `unauthorized`
+  for its hash, or `too_large`, spends none, and one that is the body
+  hashed but no message (`bad_request`) spends it.
 
   ## Control messages (`encode_control/1`, `read_control/1`)
 
@@ -148,7 +149,8 @@ defmodule Prima.LocusBackends do
   session key crashed within `crash_window_ms/0`), the processes that
   crashed since its sync, the last crash (absent before one), for a
   scratch program the masked tail of its stderr (`stderr_tail`) and for a
-  kept one only how many bytes of stderr it kept (`stderr_bytes`), since a
+  kept one only how many bytes of stderr its process wrote (`stderr_bytes`,
+  "The buffer"), since a
   kept home's contents are the person's and its stderr may carry them; its
   home mode, the bytes its kept homes last measured (absent for a scratch home
   or one never measured), whether one of them is over its cap, and its running
@@ -186,12 +188,16 @@ defmodule Prima.LocusBackends do
   prepared (its place or its home in the making), a change of one of its
   homes runs, or another removal of its disk runs, nothing changed; an
   open held behind its key ("Session messages") and the service's own
-  measure of a home are no such work. Past that check the removal
-  retires every owner of the athanor, running or draining, before
-  anything else ("Applying a control message"), so every answer but
-  `conflict` leaves no owner of it: their later messages are
-  `unknown_owner` and their renewals `unknown`, and the controller syncs
-  again. While it runs, every `open` of the athanor is `unavailable`. Any
+  measure of a home are no such work. A removal admitted, past that
+  check, retires every owner of the athanor, running or draining, before
+  anything else ("Applying a control message"), so every answer it is
+  given but `conflict` leaves no owner of the athanor: a grant of one of
+  those owners already on the wire meets `unknown_owner` at the listener,
+  and its renewal `unknown`, and the controller syncs again. A removal
+  refused before it is applied (`stale_control` among the listener's
+  refusals) changes nothing. An owner of the athanor synced while the
+  removal runs is admitted, and every `open` of it is `unavailable` until
+  the removal is answered. Any
   other answer, `unavailable` among them, says nothing of
   the disk: the keeper may have marked the removal, which it then goes
   on with, or not. `unavailable` is the answer where the
@@ -242,13 +248,16 @@ defmodule Prima.LocusBackends do
   sync is applied.
 
   An owner retired leaves routing at once and its sessions end with the
-  stop grace; its later messages are `unknown_owner`. An owner whose lease
-  has passed is lapsed by the first message for it that finds so, which
-  is refused `lapsed`, or by the service itself, at no cadence this wire
-  fixes: it drains, staying routed and answering every session message
-  and a sync at its version `lapsed` while its sessions end, and goes
-  once nothing of them is held, after which its messages are
-  `unknown_owner`.
+  stop grace: its later messages are `stale_epoch` where a sync at a later
+  version of its row retired it, and `unknown_owner` where a release, a
+  reconcile or a removal did. An owner whose lease has passed is lapsed:
+  it stays routed while its sessions end with the stop grace, its session
+  messages and a sync at its version are answered `lapsed`, a renewal
+  finds it `unknown` (a renewal renews a live lease alone) and a status
+  reports it `draining`, until a sync at another version, a release, a
+  reconcile or a removal retires it. Whether the service marks it lapsed
+  when its lease's end passes or when a message first finds the lease
+  passed, no answer differs.
 
   An owner's `athanor` and `server` are signed field text
   (`Prima.MacEnvelope`); a generation `g` and an epoch `e` are positive
@@ -278,14 +287,10 @@ defmodule Prima.LocusBackends do
   | `packs_hold` | `owner`, `e`, `program`, `home_id?`, `key`, `mode`, `lifetime`, `digest` | `state`, `digest?` |
   | `packs_put` | the hold's members, `seq`, `last`, `part` | `state`, `digest?` |
 
-  An `open` answers the session running for its lifetime (`resumed:
-  true`) or starts the program's `command` with `argv` appended as its
-  arguments (`resumed: false`): the administrator allowed the program, and
-  its arguments shape only what runs inside its box. An open that comes
-  while its lifetime is starting waits, and is told `resumed: true` once
-  that launch has succeeded and its refusal otherwise. An open of another
-  lifetime of a key waits until nothing of the key's process is left.
-  `home_id` names the kept home the process runs in (`home_id_pattern/0`),
+  An `open` starts the program's `command` with `argv` appended as its
+  arguments, or answers the process its lifetime already has ("Opening a
+  session"): the administrator allowed the program, and its arguments
+  shape only what runs inside its box. `home_id` names the kept home the process runs in (`home_id_pattern/0`),
   present for a program whose home is kept and absent for any other. An
   open in mode `terminal` names the terminal's `rows` and `cols`, each 1
   to `max_pty_size/0`, and starts the process on a pseudo-terminal of that
@@ -301,8 +306,9 @@ defmodule Prima.LocusBackends do
   loads none, `bad_request`; an open of an athanor whose disk is being
   removed, `unavailable`; a failed key ("Crashes"), `program_failed`. An
   open of the lifetime whose process runs is answered `resumed: true`,
-  and one of the lifetime still starting waits for it. A lifetime of
-  another boot, or one closed or ended in this one, is `lifetime_over`.
+  starting nothing, and one of the lifetime still starting waits for that
+  start and is answered `resumed: true` once it succeeded, its refusal
+  otherwise. A lifetime over is `lifetime_over` ("A lifetime").
 
   A key runs one process at a time. An open that would start a process
   while a process of the same row and session key `(program, home_id,
@@ -391,10 +397,8 @@ defmodule Prima.LocusBackends do
   `line_charge_bytes/0` of framing, and at most `max_buffer_lines/0` of
   them: past either the oldest are dropped and counted, and an answer
   says in `dropped` how many between its `after` and its first were
-  dropped. What the service buffers over all its sessions is bounded too,
-  charged alike: past that bound the session holding most drops its
-  oldest, counted the same way, so a session read as it comes keeps
-  everything while the unread ones lose their oldest. A `recv` or
+  dropped; what all sessions buffer together is bounded too ("The
+  buffer"). A `recv` or
   `output` waits up to `max_wait_ms` (at most `max_recv_wait_ms/0`) for
   one past `after` or the process's end, and within the same wait for the
   service's room to answer them, since what it answers at once is bounded
@@ -426,10 +430,14 @@ defmodule Prima.LocusBackends do
   `\\r`s are dropped, its bytes that are not UTF-8 are replaced, each
   maximal invalid subpart with one U+FFFD (`String.replace_invalid/1`),
   and it is masked (`mask/2`) as it is buffered, so what is buffered is
-  what is answered. A line, or the part of one with no newline yet, of
-  more than `max_line_bytes/0` bytes as written, its `\\r`s counted,
-  kills the process (`SIGKILL`); the lines before it stay. The part with
-  no newline left once the process is gone is a line of its own. In mode
+  what is answered. A line is bounded twice by `max_line_bytes/0`: as
+  written, its `\\r`s counted, whether its newline has come or not, so
+  the bound holds whatever the writes' pieces; and as answered, made text
+  and masked, since every reader of a `recv` holds a line's text to that
+  bound and the buffer keeps no line an answer could not carry. A line
+  past either kills the process (`SIGKILL`); the lines before it stay.
+  The part with no newline left once the process is gone is a line of its
+  own, under the same bounds. In mode
   `terminal` what the process writes passes through the session's masker
   (`masker/1`) and is buffered as it comes, in chunks of at most
   `max_chunk_bytes/0` bytes; what the masker holds once the process is
@@ -437,9 +445,12 @@ defmodule Prima.LocusBackends do
 
   Each line or chunk is numbered from 1 and charged its bytes and
   `line_charge_bytes/0`. What it costs an answer is its text as JSON
-  writes it, quotes included, or its bytes in base64, and 32 bytes more;
-  an answer takes the first past its `after` whatever it costs, then each
-  next one that fits.
+  writes it, quotes included, or its bytes in base64, and 32 bytes more.
+  An answer's cost, within its bound, is the first entry past its `after`
+  whatever it costs, then each next one that fits; it asks the answering
+  count for that cost, and answers, of the entries past its `after`, those
+  whose costs fit what it was granted, none past them, so a grant less
+  than the first entry's cost answers none.
 
   What every session buffers, and the stderr each keeps, is held in the
   backends role's one count of unread output, bounded
@@ -453,8 +464,10 @@ defmodule Prima.LocusBackends do
   stderr and `stderr_tail_slack_bytes/0` more. A status's `stderr_tail` is
   those bytes masked whole (`mask/2`), then cut to their last
   `stderr_tail_bytes/0` and made text, bytes that are not UTF-8 replaced,
-  so a credential the cut would split is masked before the cut; its
-  `stderr_bytes` counts every byte written.
+  so a credential the cut would split is masked before the cut. The
+  bytes kept are those last bytes, at most the two bounds together; a
+  status's `stderr_bytes` is every byte the process wrote to stderr, kept
+  or not.
 
   ## Crashes
 
@@ -501,8 +514,7 @@ defmodule Prima.LocusBackends do
 
   A lifetime belongs to one boot of the service: its tag is the first 32
   hexadecimal digits of the SHA-256 of the boot it was minted for
-  (`lifetime_of?/2`), and is part of the identity. An open of a lifetime
-  whose process still runs answers that process and starts nothing. An
+  (`lifetime_of?/2`), and is part of the identity. An
   open of a lifetime of another boot, or of one that was closed or ended
   in this one, is refused `lifetime_over`, as it is first asked, as it is
   asked again after a wait and as its process is about to start. No clock

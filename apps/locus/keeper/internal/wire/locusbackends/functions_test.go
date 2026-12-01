@@ -157,8 +157,21 @@ func TestASessionsLinesAreFramedAndBufferedAsTheVectorsSay(t *testing.T) {
 			killed = killed || k
 		}
 		if c.Flush {
-			if l, ok := f.Flush(); ok {
+			l, ok, k := f.Flush()
+			if ok {
 				b.Append([]byte(l))
+			}
+			killed = killed || k
+		}
+		// Every line the framer buffers is one an answer carries.
+		all, _ := b.Take(0, 1<<62)
+		answered := RecvAnswer{Running: true}
+		for _, e := range all {
+			answered.Lines = append(answered.Lines, Line{Seq: e.Seq, Text: string(e.Data)})
+		}
+		if len(all) > 0 && len(all) < 64 {
+			if _, err := WriteRecv(answered); err != nil {
+				t.Errorf("%s: a buffered line is no answer's: %v", c.Name, err)
 			}
 		}
 		var want struct {
@@ -250,17 +263,18 @@ func TestAnAnswerCostsAndTakesWhatTheVectorsSay(t *testing.T) {
 		for i, raw := range c.Takes {
 			var want struct {
 				After   uint64      `json:"after"`
-				Budget  uint64      `json:"budget"`
+				Bound   uint64      `json:"bound"`
+				Grant   uint64      `json:"grant"`
 				Cost    uint64      `json:"cost"`
 				Lines   []entryWant `json:"lines"`
 				Chunks  []entryWant `json:"chunks"`
 				Dropped uint64      `json:"dropped"`
 			}
 			_ = json.Unmarshal(raw, &want)
-			if cost := b.Cost(want.After, want.Budget); cost != want.Cost {
+			if cost := b.Cost(want.After, want.Bound); cost != want.Cost {
 				t.Errorf("%s take %d: cost %d, the vectors %d", c.Name, i, cost, want.Cost)
 			}
-			got, dropped := b.Take(want.After, want.Budget)
+			got, dropped := b.Take(want.After, want.Grant)
 			entries := append(want.Lines, want.Chunks...)
 			if dropped != want.Dropped || len(got) != len(entries) {
 				t.Errorf("%s take %d: %d entries, %d dropped", c.Name, i, len(got), dropped)
@@ -286,10 +300,11 @@ func TestAStderrTailIsMaskedWholeThenCut(t *testing.T) {
 		var want struct {
 			Tail  json.RawMessage `json:"stderr_tail"`
 			Bytes uint64          `json:"stderr_bytes"`
+			Kept  uint64          `json:"kept_bytes"`
 		}
 		_ = json.Unmarshal(c.Expect, &want)
-		if got := b.StderrTail(Masked(c.Secrets)); got != string(text(t, want.Tail)) || b.StderrBytes() != want.Bytes {
-			t.Errorf("%s: tail %q, %d bytes", c.Name, trimmed([]byte(got)), b.StderrBytes())
+		if got := b.StderrTail(Masked(c.Secrets)); got != string(text(t, want.Tail)) || b.StderrBytes() != want.Bytes || b.StderrKept() != want.Kept {
+			t.Errorf("%s: tail %q, %d bytes written, %d kept", c.Name, trimmed([]byte(got)), b.StderrBytes(), b.StderrKept())
 		}
 	}
 }

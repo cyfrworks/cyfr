@@ -372,6 +372,32 @@
     {
       "expect": {
         "killed": true,
+        "lines": [
+          {
+            "seq": 1,
+            "text": "a"
+          }
+        ]
+      },
+      "flush": false,
+      "kind": "lines",
+      "name": "a_line_at_its_written_bound_whose_text_grows_past_it_kills",
+      "secrets": [],
+      "writes": [
+        "a\n",
+        {
+          "bytes": 1048575,
+          "repeat": "x"
+        },
+        {
+          "base64": "/w=="
+        },
+        "\n"
+      ]
+    },
+    {
+      "expect": {
+        "killed": true,
         "lines": []
       },
       "flush": false,
@@ -545,9 +571,10 @@
       "takes": [
         {
           "after": 0,
-          "budget": 1000000,
+          "bound": 1000000,
           "cost": 105,
           "dropped": 0,
+          "grant": 1000000,
           "lines": [
             {
               "seq": 1,
@@ -565,9 +592,10 @@
         },
         {
           "after": 1,
-          "budget": 1000000,
+          "bound": 1000000,
           "cost": 70,
           "dropped": 0,
+          "grant": 1000000,
           "lines": [
             {
               "seq": 2,
@@ -581,9 +609,10 @@
         },
         {
           "after": 1,
-          "budget": 1000000,
+          "bound": 1000000,
           "cost": 70,
           "dropped": 0,
+          "grant": 1000000,
           "lines": [
             {
               "seq": 2,
@@ -597,9 +626,10 @@
         },
         {
           "after": 3,
-          "budget": 1000000,
+          "bound": 1000000,
           "cost": 0,
           "dropped": 0,
+          "grant": 1000000,
           "lines": []
         }
       ],
@@ -615,16 +645,18 @@
       "takes": [
         {
           "after": 0,
-          "budget": 10,
+          "bound": 10,
           "cost": 134,
           "dropped": 0,
+          "grant": 10,
           "lines": []
         },
         {
           "after": 0,
-          "budget": 134,
+          "bound": 134,
           "cost": 134,
           "dropped": 0,
+          "grant": 134,
           "lines": [
             {
               "seq": 1,
@@ -634,9 +666,10 @@
         },
         {
           "after": 1,
-          "budget": 79,
+          "bound": 79,
           "cost": 79,
           "dropped": 0,
+          "grant": 79,
           "lines": [
             {
               "seq": 2,
@@ -661,9 +694,10 @@
       "takes": [
         {
           "after": 0,
-          "budget": 64,
+          "bound": 64,
           "cost": 34,
           "dropped": 2,
+          "grant": 64,
           "lines": [
             {
               "seq": 3,
@@ -687,7 +721,7 @@
       "takes": [
         {
           "after": 0,
-          "budget": 1000,
+          "bound": 1000,
           "chunks": [
             {
               "bytes": "abcd",
@@ -695,7 +729,8 @@
             }
           ],
           "cost": 40,
-          "dropped": 0
+          "dropped": 0,
+          "grant": 1000
         }
       ],
       "writes": [
@@ -704,6 +739,7 @@
     },
     {
       "expect": {
+        "kept_bytes": 65550,
         "stderr_bytes": 65550,
         "stderr_tail": {
           "text": "ACTED]",
@@ -728,6 +764,7 @@
     },
     {
       "expect": {
+        "kept_bytes": 69632,
         "stderr_bytes": 70004,
         "stderr_tail": {
           "last": "end\n",
@@ -751,6 +788,7 @@
     },
     {
       "expect": {
+        "kept_bytes": 4,
         "stderr_bytes": 4,
         "stderr_tail": {
           "text": "x\ufffdy\n"
@@ -893,7 +931,7 @@
     "header": "v1 kind=invoke athanor=ath_01a09fee-045b-770b-b745-a62792bb8798 server=mcp_01a09fee-07cc-791f-a598-e7f90608c9e2 gen=3 epoch=7 boot=bb_4f3c2a1e9d8b7c6a5f4e3d2c1b0a9f8e ts=1789305249605 nonce=n_close_7d3e9a body=5c0e9b0dcf5c24316d78a0d1f3aca813f802db6a7419dee232f9d2eda4924077 mac=svnethe92bCFaHMBVYAUQTldqIk3tBz6TIiSI_oy4Vc",
     "mac": "svnethe92bCFaHMBVYAUQTldqIk3tBz6TIiSI_oy4Vc"
   },
-  "comment": "The vectors pinning Prima.LocusBackends, the backends wire between CYFR's programs controller and the backends service Locus serves; apps/prima/test/prima/locus_backends_test.exs consumes every section, Go's reader (apps/locus/keeper/internal/wire/locusbackends) every section it reads or writes, and the Locus service and the image probe the sections they name. Every consumer derives the control, seal and owner keys from the service key over the label, reproduces each control message's, each session message's and the close's canonical string, MAC and header, reads each control and session body and its answer to its members and writes them back to the same bytes, opens the sealed environment for its owner and lifetime only, parses every accepted header, refuses every malformed one as its kind and every one at another version token (v2) as unknown_version, refuses every invalid message with the error named and answers it with the refusal named, refuses every header under auth_rejected at its instant with its reason, and masks the input to the output. Integers are decimal in canonical strings and headers, and a header names its body's hex SHA-256 as body=, which an accepted header parses to as its body_hash. reserved_env_prefixes is Prima.KeeperProtocol's list, which the wire reserves. The fences are the service's, against state the wire does not hold: every fence_rejected vector runs against a fresh service at the boot the control vectors name, under the service key, each message presented at its now, with its headers beside its signature, and answered at its status until the refused one, which is the held message if one is held (its head sent and its body sent only once every later message is answered), else the last; it is refused with the code named, its body unread where read_body is false. advance_ms moves the service's lease clock; given names the pool its launcher answers (\"unavailable\" for none, 64 free uids otherwise), the live nonces the owner's cache already holds, and the stderr each program's process writes as it starts, which an open starts. The auth_rejected vectors are the envelope's alone: their bodies are bytes a signature covers, read as no message. The accepted sync's program names `hosts`, which every consumer reads back. A program may name `hosts`, the only hosts its processes reach beside the resolver and the deployment's private hosts, under Prima.KeeperProtocol's rule (1 to max_hosts distinct exact hostnames: the hosts_ vectors are refused); an open whose hosts resolve to no address is refused hosts_unresolved, and one the island's guard does not hold to them guard_unavailable. A hello and a status answer carry no memory: a session is admitted by the machine's one pool (Prima.LocusPool) alone. A sync may carry athanor_memory_bytes, a positive count of bytes (the *_athanor_memory vectors are refused): the ceiling of the owner's athanor in that pool, which the service names on each session's place. A sync's program names no memory bound: the keeper bounds every session alike, and a program naming memory_bytes is refused unknown_field (program_memory_bound). given's room is what holds the pool when it refuses every session's place for room (absent, the pool has room for every session the vector opens), under which the capacity_room vector's second open is refused capacity carrying that held, as capacity_held's body, while the uid pool has room. capacity_held is that refusal: its held read and written back to the same bytes; held on another code is refused unknown_field, and a held not of Prima.LocusPool's form invalid_field. A session is opened in mode run, whose lines the run vectors (open, send, recv) carry, or in mode terminal (open_terminal, naming rows and cols, each 1 to bounds.max_pty_size; input, output and resize), whose bytes travel as standard base64 with padding both ways, an input of 1 to bounds.max_chunk_bytes bytes, and whose output is buffered in chunks of at most that many: every consumer signs, reads and writes the terminal vectors back as the run's, and a message of one mode to a session of the other is refused bad_request. A run's lines are masked one by one (masking); a terminal's output is masked as a stream (masking_stream): each chunk in turn releases what released names, the end of a chunk that begins a secret held until later bytes settle it, and what is held when the output ends is end. A close is posted on routes.close with a body naming one lifetime (owner, e, program, home_id where the program's home is kept, key, mode and lifetime), signed as an invoke under the owner version that opened it: it needs no owner the service runs, so replay_close's first close, of a lifetime the service never held, is answered closed, and one that waits for its place back is answered within bounds.close_wait_ms. `packs_hold` and `packs_put` are the two packs session messages (a hold answered `missing`, a put's only part, `hello`, answered `held`) and `open_packs` an open naming its pack generation by `packs`, each signed as `open` is; a put's first part while another put of the person's is under way is refused `packs_busy` (409), which its holder meets by holding again, apart from `unavailable`. The sections listener, control_sequences and session_sequences are cases of a service run from outside, each a list of steps: a request (its method, route or path, now, headers, body, and the status, answer and whether the connection closes; a body given as {repeat, bytes} is that character that many times, sent chunked where chunked is true, and declared is a Content-Length that differs from its bytes), {advance_ms} on the service's clock, which reads each request's now, {process} for what the keeper reports of a session's spawn (stdout, stderr, its exit with code or signal and memory, its release, a relay lost), {keeper_answers} for an ask the keeper held, {answer_of} for the answer of a request sent earlier under its id, and {keeper_saw} for the keeper's account (spawns asked, places held, signals, resizes, packs and disk asks). A case's given names the boot (the vectors' unless named), the session ids the service mints in order, a service holding no key (keyless), the nonces its owner already holds, and what the keeper answers: pool, places and spawns in order (placed or spawned by default, held until a keeper_answers step), home_measure, home_list's pages, disk_remove, packs_hold and packs_put, and homes false for a keeper keeping none. Prima's test holds every header to its signature, every body to its reader and every answer to its codec; Go's listener test runs the steps. buffer, keeper_refusals, spawns and environments are function cases: a session's lines, chunks, answers taken and their cost, its stderr tail and the holder that drops past the unread bound (over); the backends code of each keeper code refusing a spawn or a place; an open's keeper spawn request (without its id and attach, which the keeper's client adds); and an opened environment against the sync's programs, with the secrets it masks. invalid_closes are close bodies refused as invalid_messages are. Every signed case is made with Prima.LocusBackends itself: a control header by control_header/3 under control_key/1 of key_hex, a session message's or a close's by invoke_header/3 under owner_key/2 of its owner version, each at its step's now from 1789305250000 and with the boot of sync.fields unless the case names another; bodies by encode_control/1, encode_session/1 and encode_close/1, answers by encode_answer/2, encode_session_answer/2, encode_close_answer/1 and encode_refusal/1, and each sync's environment sealed by seal/5 with seal.iv_hex.",
+  "comment": "The vectors pinning Prima.LocusBackends, the backends wire between CYFR's programs controller and the backends service Locus serves; apps/prima/test/prima/locus_backends_test.exs consumes every section, Go's reader (apps/locus/keeper/internal/wire/locusbackends) every section it reads or writes, and the Locus service and the image probe the sections they name. Every consumer derives the control, seal and owner keys from the service key over the label, reproduces each control message's, each session message's and the close's canonical string, MAC and header, reads each control and session body and its answer to its members and writes them back to the same bytes, opens the sealed environment for its owner and lifetime only, parses every accepted header, refuses every malformed one as its kind and every one at another version token (v2) as unknown_version, refuses every invalid message with the error named and answers it with the refusal named, refuses every header under auth_rejected at its instant with its reason, and masks the input to the output. Integers are decimal in canonical strings and headers, and a header names its body's hex SHA-256 as body=, which an accepted header parses to as its body_hash. reserved_env_prefixes is Prima.KeeperProtocol's list, which the wire reserves. The fences are the service's, against state the wire does not hold: every fence_rejected vector runs against a fresh service at the boot the control vectors name, under the service key, each message presented at its now, with its headers beside its signature, and answered at its status until the refused one, which is the held message if one is held (its head sent and its body sent only once every later message is answered), else the last; it is refused with the code named, its body unread where read_body is false. advance_ms moves the service's lease clock; given names the pool its launcher answers (\"unavailable\" for none, 64 free uids otherwise), the live nonces the owner's cache already holds, and the stderr each program's process writes as it starts, which an open starts. The auth_rejected vectors are the envelope's alone: their bodies are bytes a signature covers, read as no message. The accepted sync's program names `hosts`, which every consumer reads back. A program may name `hosts`, the only hosts its processes reach beside the resolver and the deployment's private hosts, under Prima.KeeperProtocol's rule (1 to max_hosts distinct exact hostnames: the hosts_ vectors are refused); an open whose hosts resolve to no address is refused hosts_unresolved, and one the island's guard does not hold to them guard_unavailable. A hello and a status answer carry no memory: a session is admitted by the machine's one pool (Prima.LocusPool) alone. A sync may carry athanor_memory_bytes, a positive count of bytes (the *_athanor_memory vectors are refused): the ceiling of the owner's athanor in that pool, which the service names on each session's place. A sync's program names no memory bound: the keeper bounds every session alike, and a program naming memory_bytes is refused unknown_field (program_memory_bound). given's room is what holds the pool when it refuses every session's place for room (absent, the pool has room for every session the vector opens), under which the capacity_room vector's second open is refused capacity carrying that held, as capacity_held's body, while the uid pool has room. capacity_held is that refusal: its held read and written back to the same bytes; held on another code is refused unknown_field, and a held not of Prima.LocusPool's form invalid_field. A session is opened in mode run, whose lines the run vectors (open, send, recv) carry, or in mode terminal (open_terminal, naming rows and cols, each 1 to bounds.max_pty_size; input, output and resize), whose bytes travel as standard base64 with padding both ways, an input of 1 to bounds.max_chunk_bytes bytes, and whose output is buffered in chunks of at most that many: every consumer signs, reads and writes the terminal vectors back as the run's, and a message of one mode to a session of the other is refused bad_request. A run's lines are masked one by one (masking); a terminal's output is masked as a stream (masking_stream): each chunk in turn releases what released names, the end of a chunk that begins a secret held until later bytes settle it, and what is held when the output ends is end. A close is posted on routes.close with a body naming one lifetime (owner, e, program, home_id where the program's home is kept, key, mode and lifetime), signed as an invoke under the owner version that opened it: it needs no owner the service runs, so replay_close's first close, of a lifetime the service never held, is answered closed, and one that waits for its place back is answered within bounds.close_wait_ms. `packs_hold` and `packs_put` are the two packs session messages (a hold answered `missing`, a put's only part, `hello`, answered `held`) and `open_packs` an open naming its pack generation by `packs`, each signed as `open` is; a put's first part while another put of the person's is under way is refused `packs_busy` (409), which its holder meets by holding again, apart from `unavailable`. The sections listener, control_sequences and session_sequences are cases of a service run from outside, each a list of steps: a request (its method, route or path, now, headers, body, and the status, answer and whether the connection closes; a body given as {repeat, bytes} is that character that many times, sent chunked where chunked is true, and declared is a Content-Length that differs from its bytes), {advance_ms} on the service's clock, which reads each request's now, {process} for what the keeper reports of a session's spawn (stdout, stderr, its exit with code or signal and memory, its release, its relay lost or not_attached), {keeper_answers, answer} for an ask the keeper held, answered then with that answer (placed, made, or a disk's removed or removing), {answer_room} for the room the answering count has from then on, {answer_of} for the answer of a request sent earlier under its id, which has arrived by that step with the clock where the steps before left it, and {keeper_saw} for the keeper's account at that step (spawns asked, places held, releases asked, signals, resizes, packs and disk asks). A case's given names the boot (the vectors' unless named), the session ids the service mints in order, a service holding no key (keyless), the nonces its owner already holds, the answering count's room (answer_room; the role's bound by default), and what the keeper answers: pool, places and spawns in order (placed or spawned by default), home_measure, home_reset, home_list's pages, disk_remove, packs_hold and packs_put, each in order and held where it says held until a keeper_answers step, and homes false for a keeper keeping none. Prima's test and Go's hold every header to its signature, every body to its reader, every answer to its codec and every refusal the codec alone decides (a route, the one header, a bound, the body's hash, a body that does not read), and each owner a session message reaches past its owner's check to its lease; the backends role's listener test in K2 runs the steps, the answers an owner or the keeper decides among them. buffer, keeper_refusals, spawns and environments are function cases: a session's lines, chunks, answers taken and their cost, its stderr tail and the holder that drops past the unread bound (over); the backends code of each keeper code refusing a spawn or a place; an open's keeper spawn request (without its id and attach, which the keeper's client adds); and an opened environment against the sync's programs, with the secrets it masks. invalid_closes are close bodies refused as invalid_messages are. Every signed case is made with Prima.LocusBackends itself: a control header by control_header/3 under control_key/1 of key_hex, a session message's or a close's by invoke_header/3 under owner_key/2 of its owner version, each at its step's now from 1789305250000 and with the boot of sync.fields unless the case names another; bodies by encode_control/1, encode_session/1 and encode_close/1, answers by encode_answer/2, encode_session_answer/2, encode_close_answer/1 and encode_refusal/1, and each sync's environment sealed by seal/5 with seal.iv_hex.",
   "control_key_hex": "466b3f00f5014372ba873d401976202e19b4ff8c3b403f0baf73bdb048f423fc",
   "control_sequences": [
     {
@@ -1816,6 +1854,7 @@
           "status": 409
         },
         {
+          "answer": "placed",
           "keeper_answers": "place"
         },
         {
@@ -1892,6 +1931,7 @@
           "status": 409
         },
         {
+          "answer": "removed",
           "keeper_answers": "disk_remove"
         },
         {
@@ -1965,6 +2005,311 @@
         }
       ],
       "why": "a keeper that keeps no homes refuses the list"
+    },
+    {
+      "given": {
+        "keeper": {
+          "disk_remove": [
+            "held"
+          ]
+        }
+      },
+      "name": "a_removal_held_past_120_s_is_answered_when_its_keeper_answers",
+      "steps": [
+        {
+          "answer": "{\"programs\":[{\"name\":\"fetch\",\"status\":\"idle\"}],\"status\":\"running\",\"version\":9}",
+          "body": "{\"e\":7,\"idle_ms\":600000,\"lease_ms\":30000,\"owner\":{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_01a09fee-07cc-791f-a598-e7f90608c9e2\"},\"programs\":[{\"command\":\"npx -y @modelcontextprotocol/server-fetch\",\"env_names\":[\"API_TOKEN\"],\"home\":\"scratch\",\"name\":\"fetch\"}],\"sealed\":\"oKGio6Slpqeoqaqr4Z_CbI7SNl21l05G0ZMY9he2pWi3q28spvh8DqL_Uv8ABZqNP0qqBG7d5sO5HfZ2qgy4eXct5mqmKnYRFVg\",\"type\":\"sync\",\"version\":9}",
+          "closes": false,
+          "headers": [
+            [
+              "x-cyfr-auth",
+              "v1 kind=control gen=3 seq=1 cyfr_boot=boot_01a09fea-f260-7d7d-9fa5-03bfc30f6653 boot=bb_4f3c2a1e9d8b7c6a5f4e3d2c1b0a9f8e ts=1789305250001 body=62d75d0a23af03ef65bb55118becf7cc7dca22108770c8b8abe71a8f291524a4 mac=TzGkDSbf4zm7oNq2tDPzhEnAzShbse2EO7E5kcIcsDc"
+            ]
+          ],
+          "now": 1789305250001,
+          "route": "control",
+          "status": 200
+        },
+        {
+          "body": "{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"type\":\"remove_disk\",\"version\":9}",
+          "headers": [
+            [
+              "x-cyfr-auth",
+              "v1 kind=control gen=3 seq=2 cyfr_boot=boot_01a09fea-f260-7d7d-9fa5-03bfc30f6653 boot=bb_4f3c2a1e9d8b7c6a5f4e3d2c1b0a9f8e ts=1789305250002 body=770b263c89b7b9e8d0333a868db90649dddc474c51fd23e83405b7efb1eb1f47 mac=FqstQ0vtPgRK4vJdy6ibr6z96hRDIj075KWClNSIVMk"
+            ]
+          ],
+          "id": "r1",
+          "now": 1789305250002,
+          "route": "control"
+        },
+        {
+          "answer": "{\"owners\":[],\"version\":9}",
+          "body": "{\"owners\":[{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_01a09fee-07cc-791f-a598-e7f90608c9e2\"}],\"type\":\"status\",\"version\":9}",
+          "closes": false,
+          "headers": [
+            [
+              "x-cyfr-auth",
+              "v1 kind=control gen=3 seq=3 cyfr_boot=boot_01a09fea-f260-7d7d-9fa5-03bfc30f6653 boot=bb_4f3c2a1e9d8b7c6a5f4e3d2c1b0a9f8e ts=1789305250003 body=00f7a3c059a3ff438571bef1567b8cb2477a924c1cd95f264a1a484740c0e4e4 mac=_XVj3-E0FLytLdYtJ9B88iGV43TXntZY_sSlos00iVU"
+            ]
+          ],
+          "now": 1789305250003,
+          "route": "control",
+          "status": 200
+        },
+        {
+          "advance_ms": 121000
+        },
+        {
+          "answer": "removed",
+          "keeper_answers": "disk_remove"
+        },
+        {
+          "answer": "{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"state\":\"removed\",\"version\":9}",
+          "answer_of": "r1",
+          "closes": false,
+          "status": 200
+        }
+      ],
+      "why": "a control message is answered at its own work's bound, never internal for taking long: a removal whose keeper answers after 121 s is answered then, and the messages after it are applied meanwhile"
+    },
+    {
+      "given": {
+        "keeper": {
+          "disk_remove": [
+            "held"
+          ]
+        }
+      },
+      "name": "a_removal_its_keeper_never_answers_is_unavailable_at_its_bound",
+      "steps": [
+        {
+          "answer": "{\"programs\":[{\"name\":\"fetch\",\"status\":\"idle\"}],\"status\":\"running\",\"version\":9}",
+          "body": "{\"e\":7,\"idle_ms\":600000,\"lease_ms\":30000,\"owner\":{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_01a09fee-07cc-791f-a598-e7f90608c9e2\"},\"programs\":[{\"command\":\"npx -y @modelcontextprotocol/server-fetch\",\"env_names\":[\"API_TOKEN\"],\"home\":\"scratch\",\"name\":\"fetch\"}],\"sealed\":\"oKGio6Slpqeoqaqr4Z_CbI7SNl21l05G0ZMY9he2pWi3q28spvh8DqL_Uv8ABZqNP0qqBG7d5sO5HfZ2qgy4eXct5mqmKnYRFVg\",\"type\":\"sync\",\"version\":9}",
+          "closes": false,
+          "headers": [
+            [
+              "x-cyfr-auth",
+              "v1 kind=control gen=3 seq=1 cyfr_boot=boot_01a09fea-f260-7d7d-9fa5-03bfc30f6653 boot=bb_4f3c2a1e9d8b7c6a5f4e3d2c1b0a9f8e ts=1789305250001 body=62d75d0a23af03ef65bb55118becf7cc7dca22108770c8b8abe71a8f291524a4 mac=TzGkDSbf4zm7oNq2tDPzhEnAzShbse2EO7E5kcIcsDc"
+            ]
+          ],
+          "now": 1789305250001,
+          "route": "control",
+          "status": 200
+        },
+        {
+          "body": "{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"type\":\"remove_disk\",\"version\":9}",
+          "headers": [
+            [
+              "x-cyfr-auth",
+              "v1 kind=control gen=3 seq=2 cyfr_boot=boot_01a09fea-f260-7d7d-9fa5-03bfc30f6653 boot=bb_4f3c2a1e9d8b7c6a5f4e3d2c1b0a9f8e ts=1789305250002 body=770b263c89b7b9e8d0333a868db90649dddc474c51fd23e83405b7efb1eb1f47 mac=FqstQ0vtPgRK4vJdy6ibr6z96hRDIj075KWClNSIVMk"
+            ]
+          ],
+          "id": "r1",
+          "now": 1789305250002,
+          "route": "control"
+        },
+        {
+          "advance_ms": 180000
+        },
+        {
+          "answer": "{\"error\":\"unavailable\",\"version\":9}",
+          "answer_of": "r1",
+          "closes": false,
+          "status": 503
+        }
+      ],
+      "why": "a removal the keeper does not answer is answered unavailable at remove_disk_wait_ms, never internal"
+    },
+    {
+      "given": {
+        "keeper": {
+          "home_reset": [
+            "held"
+          ]
+        }
+      },
+      "name": "a_home_change_held_past_120_s_is_answered_when_its_keeper_answers",
+      "steps": [
+        {
+          "answer": "{\"programs\":[{\"name\":\"kept\",\"status\":\"idle\"}],\"status\":\"running\",\"version\":9}",
+          "body": "{\"e\":7,\"idle_ms\":600000,\"lease_ms\":30000,\"owner\":{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_01a09fee-07cc-791f-a598-e7f90608c9e2\"},\"programs\":[{\"command\":\"npx -y @modelcontextprotocol/server-fetch\",\"env_names\":[\"API_TOKEN\"],\"home\":\"kept\",\"home_max_bytes\":1048576,\"name\":\"kept\"}],\"sealed\":\"oKGio6Slpqeoqaqr0uYds8jIDIH-EvESXZ0bAhe2qGizvCU056EfH7vpWeQEC5HhJ1L7HCiT5My2Dv0itw27eHAs5WupK21OFQ\",\"type\":\"sync\",\"version\":9}",
+          "closes": false,
+          "headers": [
+            [
+              "x-cyfr-auth",
+              "v1 kind=control gen=3 seq=1 cyfr_boot=boot_01a09fea-f260-7d7d-9fa5-03bfc30f6653 boot=bb_4f3c2a1e9d8b7c6a5f4e3d2c1b0a9f8e ts=1789305250001 body=621983f288bad4339bd9e79b332a3ff3e2bc4d55ff5fff32b6fb60094d1f5b2c mac=RvT-cjjIK37G1jm6HD5gXhUBl9eaajorq8QHQ6cvVw8"
+            ]
+          ],
+          "now": 1789305250001,
+          "route": "control",
+          "status": 200
+        },
+        {
+          "body": "{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"home_id\":\"vlt_one\",\"op\":\"reset\",\"type\":\"home\",\"version\":9}",
+          "headers": [
+            [
+              "x-cyfr-auth",
+              "v1 kind=control gen=3 seq=2 cyfr_boot=boot_01a09fea-f260-7d7d-9fa5-03bfc30f6653 boot=bb_4f3c2a1e9d8b7c6a5f4e3d2c1b0a9f8e ts=1789305250002 body=39c7a5f3822c466911051b506e2518f49ab51aaad7dcafedfeb201d2c3457767 mac=3McFvdTbqbIWGutPCimGyzjzmFoKRAU4YLNbWsJO4Zk"
+            ]
+          ],
+          "id": "h1",
+          "now": 1789305250002,
+          "route": "control"
+        },
+        {
+          "advance_ms": 121000
+        },
+        {
+          "answer": "made",
+          "keeper_answers": "home_reset"
+        },
+        {
+          "answer": "{\"home_id\":\"vlt_one\",\"state\":\"empty\",\"version\":9}",
+          "answer_of": "h1",
+          "closes": false,
+          "status": 200
+        }
+      ],
+      "why": "a home's change is answered when the keeper answers it, however long that takes"
+    },
+    {
+      "given": {
+        "keeper": {
+          "home_reset": [
+            "held"
+          ]
+        }
+      },
+      "name": "a_removal_while_a_home_change_runs_is_conflict",
+      "steps": [
+        {
+          "answer": "{\"programs\":[{\"name\":\"kept\",\"status\":\"idle\"}],\"status\":\"running\",\"version\":9}",
+          "body": "{\"e\":7,\"idle_ms\":600000,\"lease_ms\":30000,\"owner\":{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_01a09fee-07cc-791f-a598-e7f90608c9e2\"},\"programs\":[{\"command\":\"npx -y @modelcontextprotocol/server-fetch\",\"env_names\":[\"API_TOKEN\"],\"home\":\"kept\",\"home_max_bytes\":1048576,\"name\":\"kept\"}],\"sealed\":\"oKGio6Slpqeoqaqr0uYds8jIDIH-EvESXZ0bAhe2qGizvCU056EfH7vpWeQEC5HhJ1L7HCiT5My2Dv0itw27eHAs5WupK21OFQ\",\"type\":\"sync\",\"version\":9}",
+          "closes": false,
+          "headers": [
+            [
+              "x-cyfr-auth",
+              "v1 kind=control gen=3 seq=1 cyfr_boot=boot_01a09fea-f260-7d7d-9fa5-03bfc30f6653 boot=bb_4f3c2a1e9d8b7c6a5f4e3d2c1b0a9f8e ts=1789305250001 body=621983f288bad4339bd9e79b332a3ff3e2bc4d55ff5fff32b6fb60094d1f5b2c mac=RvT-cjjIK37G1jm6HD5gXhUBl9eaajorq8QHQ6cvVw8"
+            ]
+          ],
+          "now": 1789305250001,
+          "route": "control",
+          "status": 200
+        },
+        {
+          "body": "{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"home_id\":\"vlt_one\",\"op\":\"reset\",\"type\":\"home\",\"version\":9}",
+          "headers": [
+            [
+              "x-cyfr-auth",
+              "v1 kind=control gen=3 seq=2 cyfr_boot=boot_01a09fea-f260-7d7d-9fa5-03bfc30f6653 boot=bb_4f3c2a1e9d8b7c6a5f4e3d2c1b0a9f8e ts=1789305250002 body=39c7a5f3822c466911051b506e2518f49ab51aaad7dcafedfeb201d2c3457767 mac=3McFvdTbqbIWGutPCimGyzjzmFoKRAU4YLNbWsJO4Zk"
+            ]
+          ],
+          "id": "h1",
+          "now": 1789305250002,
+          "route": "control"
+        },
+        {
+          "answer": "{\"error\":\"conflict\",\"version\":9}",
+          "body": "{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"type\":\"remove_disk\",\"version\":9}",
+          "closes": false,
+          "headers": [
+            [
+              "x-cyfr-auth",
+              "v1 kind=control gen=3 seq=3 cyfr_boot=boot_01a09fea-f260-7d7d-9fa5-03bfc30f6653 boot=bb_4f3c2a1e9d8b7c6a5f4e3d2c1b0a9f8e ts=1789305250003 body=770b263c89b7b9e8d0333a868db90649dddc474c51fd23e83405b7efb1eb1f47 mac=L7PUSCHqsuVhOLbWr7C6j0DJIpYlw_V0uQ4xzU8S1ag"
+            ]
+          ],
+          "now": 1789305250003,
+          "route": "control",
+          "status": 409
+        },
+        {
+          "answer": "{\"owners\":[{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"e\":7,\"g\":3,\"lease_ms_left\":29997,\"programs\":[{\"home\":\"kept\",\"name\":\"kept\",\"over_cap\":false,\"restarts\":0,\"sessions\":0,\"status\":\"idle\",\"stderr_bytes\":0}],\"server\":\"mcp_01a09fee-07cc-791f-a598-e7f90608c9e2\",\"state\":\"running\"}],\"version\":9}",
+          "body": "{\"owners\":[{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_01a09fee-07cc-791f-a598-e7f90608c9e2\"}],\"type\":\"status\",\"version\":9}",
+          "closes": false,
+          "headers": [
+            [
+              "x-cyfr-auth",
+              "v1 kind=control gen=3 seq=4 cyfr_boot=boot_01a09fea-f260-7d7d-9fa5-03bfc30f6653 boot=bb_4f3c2a1e9d8b7c6a5f4e3d2c1b0a9f8e ts=1789305250004 body=00f7a3c059a3ff438571bef1567b8cb2477a924c1cd95f264a1a484740c0e4e4 mac=adrxoP3myQ7CvIfRPLrCLiRVGn4wyJJAumYS0KgF5pI"
+            ]
+          ],
+          "now": 1789305250004,
+          "route": "control",
+          "status": 200
+        },
+        {
+          "answer": "made",
+          "keeper_answers": "home_reset"
+        },
+        {
+          "answer": "{\"home_id\":\"vlt_one\",\"state\":\"empty\",\"version\":9}",
+          "answer_of": "h1",
+          "closes": false,
+          "status": 200
+        }
+      ],
+      "why": "a removal while a change of one of its athanor's homes runs is conflict, and changes nothing: the owner stays"
+    },
+    {
+      "name": "a_status_names_up_to_its_bound_of_owners_and_one_past_is_refused",
+      "steps": [
+        {
+          "answer": "{\"programs\":[{\"name\":\"fetch\",\"status\":\"idle\"}],\"status\":\"running\",\"version\":9}",
+          "body": "{\"e\":7,\"idle_ms\":600000,\"lease_ms\":30000,\"owner\":{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_01a09fee-07cc-791f-a598-e7f90608c9e2\"},\"programs\":[{\"command\":\"npx -y @modelcontextprotocol/server-fetch\",\"env_names\":[\"API_TOKEN\"],\"home\":\"scratch\",\"name\":\"fetch\"}],\"sealed\":\"oKGio6Slpqeoqaqr4Z_CbI7SNl21l05G0ZMY9he2pWi3q28spvh8DqL_Uv8ABZqNP0qqBG7d5sO5HfZ2qgy4eXct5mqmKnYRFVg\",\"type\":\"sync\",\"version\":9}",
+          "closes": false,
+          "headers": [
+            [
+              "x-cyfr-auth",
+              "v1 kind=control gen=3 seq=1 cyfr_boot=boot_01a09fea-f260-7d7d-9fa5-03bfc30f6653 boot=bb_4f3c2a1e9d8b7c6a5f4e3d2c1b0a9f8e ts=1789305250001 body=62d75d0a23af03ef65bb55118becf7cc7dca22108770c8b8abe71a8f291524a4 mac=TzGkDSbf4zm7oNq2tDPzhEnAzShbse2EO7E5kcIcsDc"
+            ]
+          ],
+          "now": 1789305250001,
+          "route": "control",
+          "status": 200
+        },
+        {
+          "answer": "{\"programs\":[{\"name\":\"fetch\",\"status\":\"idle\"}],\"status\":\"running\",\"version\":9}",
+          "body": "{\"e\":7,\"idle_ms\":600000,\"lease_ms\":30000,\"owner\":{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_01a09fee-1b2c-7d3e-8f40-5a6b7c8d9e0f\"},\"programs\":[{\"command\":\"npx -y @modelcontextprotocol/server-fetch\",\"env_names\":[\"API_TOKEN\"],\"home\":\"scratch\",\"name\":\"fetch\"}],\"sealed\":\"oKGio6SlpqeoqaqrEM3nEtOVNF8trVTzVjWGAhe2pWi3q28spvh8DqL_Uv8ABZqNP0qqBG7d5sO5HfZ2qgy4eXct5mqmKnYRFVg\",\"type\":\"sync\",\"version\":9}",
+          "closes": false,
+          "headers": [
+            [
+              "x-cyfr-auth",
+              "v1 kind=control gen=3 seq=2 cyfr_boot=boot_01a09fea-f260-7d7d-9fa5-03bfc30f6653 boot=bb_4f3c2a1e9d8b7c6a5f4e3d2c1b0a9f8e ts=1789305250002 body=27723deb5ea17af311ae4496beead7c8b32d2faef3c13774cefdd313a2c4fe87 mac=rVz7SsDGBx5uejcPQBUuv9JFlgnymuG0nw52lPRk6H4"
+            ]
+          ],
+          "now": 1789305250002,
+          "route": "control",
+          "status": 200
+        },
+        {
+          "answer": "{\"owners\":[{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"e\":7,\"g\":3,\"lease_ms_left\":29998,\"programs\":[{\"home\":\"scratch\",\"name\":\"fetch\",\"over_cap\":false,\"restarts\":0,\"sessions\":0,\"status\":\"idle\",\"stderr_tail\":\"\"}],\"server\":\"mcp_01a09fee-07cc-791f-a598-e7f90608c9e2\",\"state\":\"running\"},{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"e\":7,\"g\":3,\"lease_ms_left\":29999,\"programs\":[{\"home\":\"scratch\",\"name\":\"fetch\",\"over_cap\":false,\"restarts\":0,\"sessions\":0,\"status\":\"idle\",\"stderr_tail\":\"\"}],\"server\":\"mcp_01a09fee-1b2c-7d3e-8f40-5a6b7c8d9e0f\",\"state\":\"running\"}],\"version\":9}",
+          "body": "{\"owners\":[{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_01a09fee-07cc-791f-a598-e7f90608c9e2\"},{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_01a09fee-1b2c-7d3e-8f40-5a6b7c8d9e0f\"},{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_not-synced-1\"},{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_not-synced-2\"},{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_not-synced-3\"},{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_not-synced-4\"},{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_not-synced-5\"},{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_not-synced-6\"},{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_not-synced-7\"},{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_not-synced-8\"},{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_not-synced-9\"},{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_not-synced-10\"},{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_not-synced-11\"},{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_not-synced-12\"},{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_not-synced-13\"},{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_not-synced-14\"},{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_not-synced-15\"},{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_not-synced-16\"},{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_not-synced-17\"},{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_not-synced-18\"},{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_not-synced-19\"},{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_not-synced-20\"},{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_not-synced-21\"},{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_not-synced-22\"},{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_not-synced-23\"},{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_not-synced-24\"},{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_not-synced-25\"},{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_not-synced-26\"},{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_not-synced-27\"},{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_not-synced-28\"},{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_not-synced-29\"},{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_not-synced-30\"},{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_not-synced-31\"},{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_not-synced-32\"},{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_not-synced-33\"},{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_not-synced-34\"},{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_not-synced-35\"},{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_not-synced-36\"},{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_not-synced-37\"},{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_not-synced-38\"},{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_not-synced-39\"},{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_not-synced-40\"},{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_not-synced-41\"},{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_not-synced-42\"},{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_not-synced-43\"},{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_not-synced-44\"},{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_not-synced-45\"},{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_not-synced-46\"},{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_not-synced-47\"},{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_not-synced-48\"},{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_not-synced-49\"},{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_not-synced-50\"},{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_not-synced-51\"},{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_not-synced-52\"},{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_not-synced-53\"},{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_not-synced-54\"},{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_not-synced-55\"},{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_not-synced-56\"},{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_not-synced-57\"},{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_not-synced-58\"},{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_not-synced-59\"},{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_not-synced-60\"},{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_not-synced-61\"},{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_not-synced-62\"}],\"type\":\"status\",\"version\":9}",
+          "closes": false,
+          "headers": [
+            [
+              "x-cyfr-auth",
+              "v1 kind=control gen=3 seq=3 cyfr_boot=boot_01a09fea-f260-7d7d-9fa5-03bfc30f6653 boot=bb_4f3c2a1e9d8b7c6a5f4e3d2c1b0a9f8e ts=1789305250003 body=8bbfaba721f0c162de89b60b154136886633b32264d2f4705e12f9392ceac490 mac=muRZZeP3JVJKVEe8n0G3Fvfq2Xu9fYRDcVHmI2Cpf_I"
+            ]
+          ],
+          "now": 1789305250003,
+          "route": "control",
+          "status": 200
+        },
+        {
+          "answer": "{\"error\":\"too_many_owners\",\"version\":9}",
+          "body": "{\"owners\":[{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_01a09fee-07cc-791f-a598-e7f90608c9e2\"},{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_01a09fee-1b2c-7d3e-8f40-5a6b7c8d9e0f\"},{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_not-synced-1\"},{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_not-synced-2\"},{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_not-synced-3\"},{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_not-synced-4\"},{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_not-synced-5\"},{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_not-synced-6\"},{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_not-synced-7\"},{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_not-synced-8\"},{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_not-synced-9\"},{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_not-synced-10\"},{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_not-synced-11\"},{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_not-synced-12\"},{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_not-synced-13\"},{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_not-synced-14\"},{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_not-synced-15\"},{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_not-synced-16\"},{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_not-synced-17\"},{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_not-synced-18\"},{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_not-synced-19\"},{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_not-synced-20\"},{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_not-synced-21\"},{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_not-synced-22\"},{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_not-synced-23\"},{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_not-synced-24\"},{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_not-synced-25\"},{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_not-synced-26\"},{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_not-synced-27\"},{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_not-synced-28\"},{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_not-synced-29\"},{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_not-synced-30\"},{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_not-synced-31\"},{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_not-synced-32\"},{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_not-synced-33\"},{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_not-synced-34\"},{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_not-synced-35\"},{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_not-synced-36\"},{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_not-synced-37\"},{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_not-synced-38\"},{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_not-synced-39\"},{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_not-synced-40\"},{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_not-synced-41\"},{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_not-synced-42\"},{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_not-synced-43\"},{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_not-synced-44\"},{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_not-synced-45\"},{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_not-synced-46\"},{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_not-synced-47\"},{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_not-synced-48\"},{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_not-synced-49\"},{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_not-synced-50\"},{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_not-synced-51\"},{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_not-synced-52\"},{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_not-synced-53\"},{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_not-synced-54\"},{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_not-synced-55\"},{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_not-synced-56\"},{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_not-synced-57\"},{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_not-synced-58\"},{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_not-synced-59\"},{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_not-synced-60\"},{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_not-synced-61\"},{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_not-synced-62\"},{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_one-past\"}],\"type\":\"status\",\"version\":9}",
+          "closes": false,
+          "headers": [
+            [
+              "x-cyfr-auth",
+              "v1 kind=control gen=3 seq=4 cyfr_boot=boot_01a09fea-f260-7d7d-9fa5-03bfc30f6653 boot=bb_4f3c2a1e9d8b7c6a5f4e3d2c1b0a9f8e ts=1789305250004 body=1bf7b7f5543421d148c5e826dfe72b5a9d7ec3814161ec3e3ebb51dcea383d11 mac=XM5z38LFOUAqv5ZE88UdNSPtgDb4rEfYfffIRzY7bOo"
+            ]
+          ],
+          "now": 1789305250004,
+          "route": "control",
+          "status": 400
+        }
+      ],
+      "why": "a status naming max_status_owners owners is answered with those routed, and one naming one more is too_many_owners"
     }
   ],
   "domain": "cyfr-locus/v1",
@@ -4486,12 +4831,12 @@
       "steps": [
         {
           "answer": "{\"programs\":[{\"name\":\"fetch\",\"status\":\"idle\"}],\"status\":\"running\",\"version\":9}",
-          "body": "{\"e\":7,\"idle_ms\":600000,\"lease_ms\":30000,\"owner\":{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_01a09fee-07cc-791f-a598-e7f90608c9e2\"},\"programs\":[{\"command\":\"npx -y @modelcontextprotocol/server-fetch\",\"env_names\":[\"API_TOKEN\"],\"home\":\"scratch\",\"name\":\"fetch\"}],\"sealed\":\"oKGio6Slpqeoqaqr4Z_CbI7SNl21l05G0ZMY9he2pWi3q28spvh8DqL_Uv8ABZqNP0qqBG7d5sO5HfZ2qgy4eXct5mqmKnYRFVg\",\"type\":\"sync\",\"version\":9}",
+          "body": "{\"e\":7,\"idle_ms\":600000,\"lease_ms\":60000,\"owner\":{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_01a09fee-07cc-791f-a598-e7f90608c9e2\"},\"programs\":[{\"command\":\"npx -y @modelcontextprotocol/server-fetch\",\"env_names\":[\"API_TOKEN\"],\"home\":\"scratch\",\"name\":\"fetch\"}],\"sealed\":\"oKGio6Slpqeoqaqr4Z_CbI7SNl21l05G0ZMY9he2pWi3q28spvh8DqL_Uv8ABZqNP0qqBG7d5sO5HfZ2qgy4eXct5mqmKnYRFVg\",\"type\":\"sync\",\"version\":9}",
           "closes": false,
           "headers": [
             [
               "x-cyfr-auth",
-              "v1 kind=control gen=3 seq=1 cyfr_boot=boot_01a09fea-f260-7d7d-9fa5-03bfc30f6653 boot=bb_4f3c2a1e9d8b7c6a5f4e3d2c1b0a9f8e ts=1789305250001 body=62d75d0a23af03ef65bb55118becf7cc7dca22108770c8b8abe71a8f291524a4 mac=TzGkDSbf4zm7oNq2tDPzhEnAzShbse2EO7E5kcIcsDc"
+              "v1 kind=control gen=3 seq=1 cyfr_boot=boot_01a09fea-f260-7d7d-9fa5-03bfc30f6653 boot=bb_4f3c2a1e9d8b7c6a5f4e3d2c1b0a9f8e ts=1789305250001 body=512e33a432e3e509582b93478ca4fa0b9e05975d689fa696e0bacfea97a6ee3c mac=Lm25MW5WLYDscnvWAUszKl0COGRx18rdUXNOQr4-7qs"
             ]
           ],
           "now": 1789305250001,
@@ -4595,6 +4940,102 @@
         }
       ],
       "why": "S7"
+    },
+    {
+      "given": {
+        "session_ids": [
+          "ss_00000000000000000000000000000001",
+          "ss_00000000000000000000000000000002"
+        ]
+      },
+      "name": "a_nonce_is_its_owner_versions_and_a_body_hashed_spends_it",
+      "steps": [
+        {
+          "answer": "{\"programs\":[{\"name\":\"fetch\",\"status\":\"idle\"}],\"status\":\"running\",\"version\":9}",
+          "body": "{\"e\":7,\"idle_ms\":600000,\"lease_ms\":30000,\"owner\":{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_01a09fee-07cc-791f-a598-e7f90608c9e2\"},\"programs\":[{\"command\":\"npx -y @modelcontextprotocol/server-fetch\",\"env_names\":[\"API_TOKEN\"],\"home\":\"scratch\",\"name\":\"fetch\"}],\"sealed\":\"oKGio6Slpqeoqaqr4Z_CbI7SNl21l05G0ZMY9he2pWi3q28spvh8DqL_Uv8ABZqNP0qqBG7d5sO5HfZ2qgy4eXct5mqmKnYRFVg\",\"type\":\"sync\",\"version\":9}",
+          "closes": false,
+          "headers": [
+            [
+              "x-cyfr-auth",
+              "v1 kind=control gen=3 seq=1 cyfr_boot=boot_01a09fea-f260-7d7d-9fa5-03bfc30f6653 boot=bb_4f3c2a1e9d8b7c6a5f4e3d2c1b0a9f8e ts=1789305250001 body=62d75d0a23af03ef65bb55118becf7cc7dca22108770c8b8abe71a8f291524a4 mac=TzGkDSbf4zm7oNq2tDPzhEnAzShbse2EO7E5kcIcsDc"
+            ]
+          ],
+          "now": 1789305250001,
+          "route": "control",
+          "status": 200
+        },
+        {
+          "answer": "{\"programs\":[{\"name\":\"fetch\",\"status\":\"idle\"}],\"status\":\"running\",\"version\":9}",
+          "body": "{\"e\":7,\"idle_ms\":600000,\"lease_ms\":30000,\"owner\":{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_01a09fee-1b2c-7d3e-8f40-5a6b7c8d9e0f\"},\"programs\":[{\"command\":\"npx -y @modelcontextprotocol/server-fetch\",\"env_names\":[\"API_TOKEN\"],\"home\":\"scratch\",\"name\":\"fetch\"}],\"sealed\":\"oKGio6SlpqeoqaqrEM3nEtOVNF8trVTzVjWGAhe2pWi3q28spvh8DqL_Uv8ABZqNP0qqBG7d5sO5HfZ2qgy4eXct5mqmKnYRFVg\",\"type\":\"sync\",\"version\":9}",
+          "closes": false,
+          "headers": [
+            [
+              "x-cyfr-auth",
+              "v1 kind=control gen=3 seq=2 cyfr_boot=boot_01a09fea-f260-7d7d-9fa5-03bfc30f6653 boot=bb_4f3c2a1e9d8b7c6a5f4e3d2c1b0a9f8e ts=1789305250002 body=27723deb5ea17af311ae4496beead7c8b32d2faef3c13774cefdd313a2c4fe87 mac=rVz7SsDGBx5uejcPQBUuv9JFlgnymuG0nw52lPRk6H4"
+            ]
+          ],
+          "now": 1789305250002,
+          "route": "control",
+          "status": 200
+        },
+        {
+          "answer": "{\"resumed\":false,\"session\":\"ss_00000000000000000000000000000001\",\"status\":\"running\",\"version\":9}",
+          "body": "{\"argv\":[],\"e\":7,\"key\":\"mcp\",\"lifetime\":\"lt_3b4da9d6aa28e513d474b18ac4d4d29e_00000000000000000000000000000009\",\"mode\":\"run\",\"owner\":{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_01a09fee-07cc-791f-a598-e7f90608c9e2\"},\"program\":\"fetch\",\"type\":\"open\",\"version\":9}",
+          "closes": false,
+          "headers": [
+            [
+              "x-cyfr-auth",
+              "v1 kind=invoke athanor=ath_01a09fee-045b-770b-b745-a62792bb8798 server=mcp_01a09fee-07cc-791f-a598-e7f90608c9e2 gen=3 epoch=7 boot=bb_4f3c2a1e9d8b7c6a5f4e3d2c1b0a9f8e ts=1789305250003 nonce=n_same body=1be39d2345a8896610f6f38223e37497f7fcd73c1d3003ca3614d7bb7e1e6e1d mac=2ipqFDF08nMHXS9ZQWs3ZpyVsmmRY8B-3ZXJ-4NtZi8"
+            ]
+          ],
+          "now": 1789305250003,
+          "route": "session",
+          "status": 200
+        },
+        {
+          "answer": "{\"resumed\":false,\"session\":\"ss_00000000000000000000000000000002\",\"status\":\"running\",\"version\":9}",
+          "body": "{\"argv\":[],\"e\":7,\"key\":\"mcp\",\"lifetime\":\"lt_3b4da9d6aa28e513d474b18ac4d4d29e_0000000000000000000000000000000a\",\"mode\":\"run\",\"owner\":{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_01a09fee-1b2c-7d3e-8f40-5a6b7c8d9e0f\"},\"program\":\"fetch\",\"type\":\"open\",\"version\":9}",
+          "closes": false,
+          "headers": [
+            [
+              "x-cyfr-auth",
+              "v1 kind=invoke athanor=ath_01a09fee-045b-770b-b745-a62792bb8798 server=mcp_01a09fee-1b2c-7d3e-8f40-5a6b7c8d9e0f gen=3 epoch=7 boot=bb_4f3c2a1e9d8b7c6a5f4e3d2c1b0a9f8e ts=1789305250004 nonce=n_same body=c404155914721b742902d948118c55d951e634f7644c8bac9572c302a1bdb8df mac=GIK4_9gWGZ9ZG3oIrIHcK9jZOm8RugeJEiQwtyWj80c"
+            ]
+          ],
+          "now": 1789305250004,
+          "route": "session",
+          "status": 200
+        },
+        {
+          "answer": "{\"error\":\"bad_request\",\"version\":9}",
+          "body": "[]",
+          "closes": false,
+          "headers": [
+            [
+              "x-cyfr-auth",
+              "v1 kind=invoke athanor=ath_01a09fee-045b-770b-b745-a62792bb8798 server=mcp_01a09fee-07cc-791f-a598-e7f90608c9e2 gen=3 epoch=7 boot=bb_4f3c2a1e9d8b7c6a5f4e3d2c1b0a9f8e ts=1789305250005 nonce=n_spent body=4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945 mac=B8TWm-yGIv5zMFjxr16TNsoTC85v_e7CgXSDZSmOIFY"
+            ]
+          ],
+          "now": 1789305250005,
+          "route": "session",
+          "status": 400
+        },
+        {
+          "answer": "{\"error\":\"replay\",\"version\":9}",
+          "body": "[]",
+          "closes": true,
+          "headers": [
+            [
+              "x-cyfr-auth",
+              "v1 kind=invoke athanor=ath_01a09fee-045b-770b-b745-a62792bb8798 server=mcp_01a09fee-07cc-791f-a598-e7f90608c9e2 gen=3 epoch=7 boot=bb_4f3c2a1e9d8b7c6a5f4e3d2c1b0a9f8e ts=1789305250005 nonce=n_spent body=4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945 mac=B8TWm-yGIv5zMFjxr16TNsoTC85v_e7CgXSDZSmOIFY"
+            ]
+          ],
+          "now": 1789305250006,
+          "route": "session",
+          "status": 409
+        }
+      ],
+      "why": "one nonce at two owner versions is two nonces; a body that is the one hashed but no message spends its nonce"
     },
     {
       "given": {
@@ -5683,6 +6124,20 @@
           "answer_of": "c1",
           "closes": false,
           "status": 200
+        },
+        {
+          "answer": "{\"owners\":[{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"e\":7,\"g\":3,\"lease_ms_left\":29997,\"programs\":[{\"home\":\"scratch\",\"name\":\"fetch\",\"over_cap\":false,\"restarts\":0,\"sessions\":0,\"status\":\"idle\",\"stderr_tail\":\"\"}],\"server\":\"mcp_01a09fee-07cc-791f-a598-e7f90608c9e2\",\"state\":\"running\"}],\"version\":9}",
+          "body": "{\"owners\":[{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_01a09fee-07cc-791f-a598-e7f90608c9e2\"}],\"type\":\"status\",\"version\":9}",
+          "closes": false,
+          "headers": [
+            [
+              "x-cyfr-auth",
+              "v1 kind=control gen=3 seq=2 cyfr_boot=boot_01a09fea-f260-7d7d-9fa5-03bfc30f6653 boot=bb_4f3c2a1e9d8b7c6a5f4e3d2c1b0a9f8e ts=1789305250004 body=00f7a3c059a3ff438571bef1567b8cb2477a924c1cd95f264a1a484740c0e4e4 mac=9p6tYmx_oe-oir_ETJZ7aWdlLPLfeXeQLvHiSdgN8rc"
+            ]
+          ],
+          "now": 1789305250004,
+          "route": "control",
+          "status": 200
         }
       ],
       "why": "a close ends its lifetime's process and answers closed only once the keeper released it"
@@ -6224,6 +6679,15 @@
           }
         },
         {
+          "process": {
+            "exited": {
+              "code": 0
+            },
+            "released": true,
+            "session": "ss_00000000000000000000000000000002"
+          }
+        },
+        {
           "answer": "{\"resumed\":false,\"session\":\"ss_00000000000000000000000000000011\",\"status\":\"running\",\"version\":9}",
           "body": "{\"argv\":[],\"e\":7,\"key\":\"k17\",\"lifetime\":\"lt_3b4da9d6aa28e513d474b18ac4d4d29e_00000000000000000000000000000011\",\"mode\":\"run\",\"owner\":{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_01a09fee-07cc-791f-a598-e7f90608c9e2\"},\"program\":\"fetch\",\"type\":\"open\",\"version\":9}",
           "closes": false,
@@ -6250,6 +6714,20 @@
           "now": 1789305250020,
           "route": "session",
           "status": 409
+        },
+        {
+          "answer": "{\"dropped\":0,\"exit_code\":0,\"lines\":[],\"running\":false,\"version\":9}",
+          "body": "{\"after\":0,\"e\":7,\"max_wait_ms\":0,\"owner\":{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_01a09fee-07cc-791f-a598-e7f90608c9e2\"},\"session\":\"ss_00000000000000000000000000000002\",\"type\":\"recv\",\"version\":9}",
+          "closes": false,
+          "headers": [
+            [
+              "x-cyfr-auth",
+              "v1 kind=invoke athanor=ath_01a09fee-045b-770b-b745-a62792bb8798 server=mcp_01a09fee-07cc-791f-a598-e7f90608c9e2 gen=3 epoch=7 boot=bb_4f3c2a1e9d8b7c6a5f4e3d2c1b0a9f8e ts=1789305250021 nonce=n_20 body=98d79c4a782d8bb5b2e348c130a4a5b507868c22ac82fb7a4be55ed892e9bfc6 mac=QKQtr1bvW6i99EZgxnyGY5I1LPsB1TbvKCrhpSZnH44"
+            ]
+          ],
+          "now": 1789305250021,
+          "route": "session",
+          "status": 200
         }
       ],
       "why": "an owner holds at most max_sessions sessions: with none ended a new one is capacity, and else the oldest ended is forgotten"
@@ -6291,7 +6769,24 @@
           "status": 200
         },
         {
-          "advance_ms": 1000
+          "body": "{\"after\":0,\"e\":7,\"max_wait_ms\":30000,\"owner\":{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_01a09fee-07cc-791f-a598-e7f90608c9e2\"},\"session\":\"ss_00000000000000000000000000000001\",\"type\":\"recv\",\"version\":9}",
+          "headers": [
+            [
+              "x-cyfr-auth",
+              "v1 kind=invoke athanor=ath_01a09fee-045b-770b-b745-a62792bb8798 server=mcp_01a09fee-07cc-791f-a598-e7f90608c9e2 gen=3 epoch=7 boot=bb_4f3c2a1e9d8b7c6a5f4e3d2c1b0a9f8e ts=1789305250003 nonce=n_2 body=6e54b90fe548f7c845acb5f3a279ac2baca4a472186b3f33c18a17151e753ca1 mac=G6_kdmjYbFBvRH4ZfvjG0fl0Um40AMSwHRf1S0DBRYM"
+            ]
+          ],
+          "id": "w1",
+          "now": 1789305250003,
+          "route": "session"
+        },
+        {
+          "advance_ms": 1001
+        },
+        {
+          "keeper_saw": {
+            "releases": 1
+          }
         },
         {
           "process": {
@@ -6304,20 +6799,26 @@
         },
         {
           "answer": "{\"dropped\":0,\"lines\":[],\"running\":false,\"version\":9}",
-          "body": "{\"after\":0,\"e\":7,\"max_wait_ms\":0,\"owner\":{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_01a09fee-07cc-791f-a598-e7f90608c9e2\"},\"session\":\"ss_00000000000000000000000000000001\",\"type\":\"recv\",\"version\":9}",
+          "answer_of": "w1",
+          "closes": false,
+          "status": 200
+        },
+        {
+          "answer": "{\"owners\":[{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"e\":7,\"g\":3,\"lease_ms_left\":28996,\"programs\":[{\"home\":\"scratch\",\"name\":\"fetch\",\"over_cap\":false,\"restarts\":0,\"sessions\":0,\"status\":\"idle\",\"stderr_tail\":\"\"}],\"server\":\"mcp_01a09fee-07cc-791f-a598-e7f90608c9e2\",\"state\":\"running\"}],\"version\":9}",
+          "body": "{\"owners\":[{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_01a09fee-07cc-791f-a598-e7f90608c9e2\"}],\"type\":\"status\",\"version\":9}",
           "closes": false,
           "headers": [
             [
               "x-cyfr-auth",
-              "v1 kind=invoke athanor=ath_01a09fee-045b-770b-b745-a62792bb8798 server=mcp_01a09fee-07cc-791f-a598-e7f90608c9e2 gen=3 epoch=7 boot=bb_4f3c2a1e9d8b7c6a5f4e3d2c1b0a9f8e ts=1789305251003 nonce=n_2 body=dcecdf20bf5403edf862cf5f7b75c93e68bff81c7546d6c205b8f6f4760848dc mac=5_t4PCuErFqnYY_jnbmWhOpZC6_UZIsNKGjd4nzZ1dw"
+              "v1 kind=control gen=3 seq=2 cyfr_boot=boot_01a09fea-f260-7d7d-9fa5-03bfc30f6653 boot=bb_4f3c2a1e9d8b7c6a5f4e3d2c1b0a9f8e ts=1789305251005 body=00f7a3c059a3ff438571bef1567b8cb2477a924c1cd95f264a1a484740c0e4e4 mac=2bp7fbLgA-7PbhVBRkgO1rCYR-USwkxmXEvg1-C32Nc"
             ]
           ],
-          "now": 1789305251003,
-          "route": "session",
+          "now": 1789305251005,
+          "route": "control",
           "status": 200
         }
       ],
-      "why": "a session that no message reached within its owner's idle_ms is ended, and is no crash"
+      "why": "a session that no message reached within its owner's idle_ms is ended by the role, which asks the keeper's release; a recv waiting counts as a use when asked, not while it waits; and the ending is no crash"
     },
     {
       "given": {
@@ -7065,7 +7566,8 @@
     {
       "given": {
         "session_ids": [
-          "ss_00000000000000000000000000000001"
+          "ss_00000000000000000000000000000001",
+          "ss_00000000000000000000000000000002"
         ]
       },
       "name": "a_relay_lost_is_the_services_ending_and_no_crash",
@@ -7105,6 +7607,11 @@
           }
         },
         {
+          "keeper_saw": {
+            "releases": 1
+          }
+        },
+        {
           "process": {
             "exited": {
               "signal": "SIGKILL"
@@ -7128,21 +7635,55 @@
           "status": 200
         },
         {
-          "answer": "{\"owners\":[{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"e\":7,\"g\":3,\"lease_ms_left\":29997,\"programs\":[{\"home\":\"scratch\",\"name\":\"fetch\",\"over_cap\":false,\"restarts\":0,\"sessions\":0,\"status\":\"idle\",\"stderr_tail\":\"\"}],\"server\":\"mcp_01a09fee-07cc-791f-a598-e7f90608c9e2\",\"state\":\"running\"}],\"version\":9}",
+          "answer": "{\"resumed\":false,\"session\":\"ss_00000000000000000000000000000002\",\"status\":\"running\",\"version\":9}",
+          "body": "{\"argv\":[],\"e\":7,\"key\":\"k2\",\"lifetime\":\"lt_3b4da9d6aa28e513d474b18ac4d4d29e_00000000000000000000000000000002\",\"mode\":\"run\",\"owner\":{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_01a09fee-07cc-791f-a598-e7f90608c9e2\"},\"program\":\"fetch\",\"type\":\"open\",\"version\":9}",
+          "closes": false,
+          "headers": [
+            [
+              "x-cyfr-auth",
+              "v1 kind=invoke athanor=ath_01a09fee-045b-770b-b745-a62792bb8798 server=mcp_01a09fee-07cc-791f-a598-e7f90608c9e2 gen=3 epoch=7 boot=bb_4f3c2a1e9d8b7c6a5f4e3d2c1b0a9f8e ts=1789305250004 nonce=n_3 body=4f79d3343d8ae133337a08c079647f1c417002362294911e7cfd752c13778c20 mac=igAZQvWQJ5tnDTqO3u7mtELaQY4Pz9TgbL5U_3tjR-Q"
+            ]
+          ],
+          "now": 1789305250004,
+          "route": "session",
+          "status": 200
+        },
+        {
+          "process": {
+            "relay": "not_attached",
+            "session": "ss_00000000000000000000000000000002"
+          }
+        },
+        {
+          "keeper_saw": {
+            "releases": 2
+          }
+        },
+        {
+          "process": {
+            "exited": {
+              "signal": "SIGKILL"
+            },
+            "released": true,
+            "session": "ss_00000000000000000000000000000002"
+          }
+        },
+        {
+          "answer": "{\"owners\":[{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"e\":7,\"g\":3,\"lease_ms_left\":29996,\"programs\":[{\"home\":\"scratch\",\"name\":\"fetch\",\"over_cap\":false,\"restarts\":0,\"sessions\":0,\"status\":\"idle\",\"stderr_tail\":\"\"}],\"server\":\"mcp_01a09fee-07cc-791f-a598-e7f90608c9e2\",\"state\":\"running\"}],\"version\":9}",
           "body": "{\"owners\":[{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_01a09fee-07cc-791f-a598-e7f90608c9e2\"}],\"type\":\"status\",\"version\":9}",
           "closes": false,
           "headers": [
             [
               "x-cyfr-auth",
-              "v1 kind=control gen=3 seq=2 cyfr_boot=boot_01a09fea-f260-7d7d-9fa5-03bfc30f6653 boot=bb_4f3c2a1e9d8b7c6a5f4e3d2c1b0a9f8e ts=1789305250004 body=00f7a3c059a3ff438571bef1567b8cb2477a924c1cd95f264a1a484740c0e4e4 mac=9p6tYmx_oe-oir_ETJZ7aWdlLPLfeXeQLvHiSdgN8rc"
+              "v1 kind=control gen=3 seq=2 cyfr_boot=boot_01a09fea-f260-7d7d-9fa5-03bfc30f6653 boot=bb_4f3c2a1e9d8b7c6a5f4e3d2c1b0a9f8e ts=1789305250005 body=00f7a3c059a3ff438571bef1567b8cb2477a924c1cd95f264a1a484740c0e4e4 mac=o3Qmg4_NY-ozawzNuQP7IooerNlbAcD8k62tOxBAtzY"
             ]
           ],
-          "now": 1789305250004,
+          "now": 1789305250005,
           "route": "control",
           "status": 200
         }
       ],
-      "why": "a session whose relay did not attach or was lost is released with no grace, and blames no program"
+      "why": "a session whose relay was lost, or did not attach, is released with no grace, and blames no program"
     },
     {
       "given": {
@@ -7318,7 +7859,7 @@
       "given": {
         "keeper": {
           "disk_remove": [
-            "removed"
+            "held"
           ]
         },
         "session_ids": [
@@ -7373,19 +7914,10 @@
           "route": "control"
         },
         {
-          "process": {
-            "exited": {
-              "signal": "SIGTERM"
-            },
-            "released": true,
-            "session": "ss_00000000000000000000000000000001"
+          "keeper_saw": {
+            "disk_removes": 0,
+            "releases": 1
           }
-        },
-        {
-          "answer": "{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"state\":\"removed\",\"version\":9}",
-          "answer_of": "r1",
-          "closes": false,
-          "status": 200
         },
         {
           "answer": "{\"error\":\"unknown_owner\",\"version\":9}",
@@ -7400,9 +7932,33 @@
           "now": 1789305250004,
           "route": "session",
           "status": 409
+        },
+        {
+          "process": {
+            "exited": {
+              "signal": "SIGTERM"
+            },
+            "released": true,
+            "session": "ss_00000000000000000000000000000001"
+          }
+        },
+        {
+          "keeper_saw": {
+            "disk_removes": 1
+          }
+        },
+        {
+          "answer": "removed",
+          "keeper_answers": "disk_remove"
+        },
+        {
+          "answer": "{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"state\":\"removed\",\"version\":9}",
+          "answer_of": "r1",
+          "closes": false,
+          "status": 200
         }
       ],
-      "why": "a removal ends every session of its athanor's owners before the keeper removes the disk, and leaves no owner"
+      "why": "a removal retires its athanor's owners as it begins, so their messages meet unknown_owner while it runs, and asks the keeper to remove the disk only once their sessions are released"
     },
     {
       "given": {
@@ -7643,6 +8199,720 @@
         }
       ],
       "why": "a terminal session is resized through the keeper, and a run message to it is bad_request"
+    },
+    {
+      "given": {
+        "session_ids": [
+          "ss_00000000000000000000000000000001",
+          "ss_00000000000000000000000000000002"
+        ]
+      },
+      "name": "a_held_opens_one_bound_holds_across_its_second_hold",
+      "steps": [
+        {
+          "answer": "{\"programs\":[{\"name\":\"fetch\",\"status\":\"idle\"}],\"status\":\"running\",\"version\":9}",
+          "body": "{\"e\":7,\"idle_ms\":600000,\"lease_ms\":30000,\"owner\":{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_01a09fee-07cc-791f-a598-e7f90608c9e2\"},\"programs\":[{\"command\":\"npx -y @modelcontextprotocol/server-fetch\",\"env_names\":[\"API_TOKEN\"],\"home\":\"scratch\",\"name\":\"fetch\"}],\"sealed\":\"oKGio6Slpqeoqaqr4Z_CbI7SNl21l05G0ZMY9he2pWi3q28spvh8DqL_Uv8ABZqNP0qqBG7d5sO5HfZ2qgy4eXct5mqmKnYRFVg\",\"type\":\"sync\",\"version\":9}",
+          "closes": false,
+          "headers": [
+            [
+              "x-cyfr-auth",
+              "v1 kind=control gen=3 seq=1 cyfr_boot=boot_01a09fea-f260-7d7d-9fa5-03bfc30f6653 boot=bb_4f3c2a1e9d8b7c6a5f4e3d2c1b0a9f8e ts=1789305250001 body=62d75d0a23af03ef65bb55118becf7cc7dca22108770c8b8abe71a8f291524a4 mac=TzGkDSbf4zm7oNq2tDPzhEnAzShbse2EO7E5kcIcsDc"
+            ]
+          ],
+          "now": 1789305250001,
+          "route": "control",
+          "status": 200
+        },
+        {
+          "answer": "{\"resumed\":false,\"session\":\"ss_00000000000000000000000000000001\",\"status\":\"running\",\"version\":9}",
+          "body": "{\"argv\":[],\"e\":7,\"key\":\"mcp\",\"lifetime\":\"lt_3b4da9d6aa28e513d474b18ac4d4d29e_00000000000000000000000000000001\",\"mode\":\"run\",\"owner\":{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_01a09fee-07cc-791f-a598-e7f90608c9e2\"},\"program\":\"fetch\",\"type\":\"open\",\"version\":9}",
+          "closes": false,
+          "headers": [
+            [
+              "x-cyfr-auth",
+              "v1 kind=invoke athanor=ath_01a09fee-045b-770b-b745-a62792bb8798 server=mcp_01a09fee-07cc-791f-a598-e7f90608c9e2 gen=3 epoch=7 boot=bb_4f3c2a1e9d8b7c6a5f4e3d2c1b0a9f8e ts=1789305250002 nonce=n_1 body=723e6061401dbfc9a6b1b4bc69703a6e1e88a4ada7e7d03a89e7487ddfc830e6 mac=c-yc-RmK-CJUpe2tAmS_xoFgGazYAbr3sTs2zW4tCUc"
+            ]
+          ],
+          "now": 1789305250002,
+          "route": "session",
+          "status": 200
+        },
+        {
+          "body": "{\"argv\":[],\"e\":7,\"key\":\"mcp\",\"lifetime\":\"lt_3b4da9d6aa28e513d474b18ac4d4d29e_00000000000000000000000000000002\",\"mode\":\"run\",\"owner\":{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_01a09fee-07cc-791f-a598-e7f90608c9e2\"},\"program\":\"fetch\",\"type\":\"open\",\"version\":9}",
+          "headers": [
+            [
+              "x-cyfr-auth",
+              "v1 kind=invoke athanor=ath_01a09fee-045b-770b-b745-a62792bb8798 server=mcp_01a09fee-07cc-791f-a598-e7f90608c9e2 gen=3 epoch=7 boot=bb_4f3c2a1e9d8b7c6a5f4e3d2c1b0a9f8e ts=1789305250003 nonce=n_2 body=441ef01ac1fb5bf77384bf4a9922e9e97961e6e7286e29f186200f36c4a94169 mac=uXa_TQENsbMSK8wMCv_ahfgJoZkEUZXiG3wc-G9wZ64"
+            ]
+          ],
+          "id": "o2",
+          "now": 1789305250003,
+          "route": "session"
+        },
+        {
+          "answer": "{\"resumed\":false,\"session\":\"ss_00000000000000000000000000000002\",\"status\":\"running\",\"version\":9}",
+          "body": "{\"argv\":[],\"e\":7,\"key\":\"other\",\"lifetime\":\"lt_3b4da9d6aa28e513d474b18ac4d4d29e_00000000000000000000000000000003\",\"mode\":\"run\",\"owner\":{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_01a09fee-07cc-791f-a598-e7f90608c9e2\"},\"program\":\"fetch\",\"type\":\"open\",\"version\":9}",
+          "closes": false,
+          "headers": [
+            [
+              "x-cyfr-auth",
+              "v1 kind=invoke athanor=ath_01a09fee-045b-770b-b745-a62792bb8798 server=mcp_01a09fee-07cc-791f-a598-e7f90608c9e2 gen=3 epoch=7 boot=bb_4f3c2a1e9d8b7c6a5f4e3d2c1b0a9f8e ts=1789305250004 nonce=n_3 body=d1a68b2d3fa4a93c5c1e338c9d57d19a77f6695e07d5fe2c9cb324f3cd98a163 mac=zalhWHaEwAdr-vM5-Tgt_Y8uuNavjKYRFYqssEbejH8"
+            ]
+          ],
+          "now": 1789305250004,
+          "route": "session",
+          "status": 200
+        },
+        {
+          "advance_ms": 7000
+        },
+        {
+          "process": {
+            "exited": {
+              "code": 0
+            },
+            "released": true,
+            "session": "ss_00000000000000000000000000000002"
+          }
+        },
+        {
+          "advance_ms": 10000
+        },
+        {
+          "answer": "{\"error\":\"unavailable\",\"version\":9}",
+          "answer_of": "o2",
+          "closes": false,
+          "status": 503
+        }
+      ],
+      "why": "a held open is asked again when a process of another key is released, held again, and still answered unavailable at close_wait_ms from its first arrival"
+    },
+    {
+      "given": {
+        "session_ids": [
+          "ss_00000000000000000000000000000001",
+          "ss_00000000000000000000000000000002",
+          "ss_00000000000000000000000000000003",
+          "ss_00000000000000000000000000000004",
+          "ss_00000000000000000000000000000005",
+          "ss_00000000000000000000000000000006"
+        ]
+      },
+      "name": "crashes_count_per_key_and_within_their_window",
+      "steps": [
+        {
+          "answer": "{\"programs\":[{\"name\":\"fetch\",\"status\":\"idle\"}],\"status\":\"running\",\"version\":9}",
+          "body": "{\"e\":7,\"idle_ms\":600000,\"lease_ms\":60000,\"owner\":{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_01a09fee-07cc-791f-a598-e7f90608c9e2\"},\"programs\":[{\"command\":\"npx -y @modelcontextprotocol/server-fetch\",\"env_names\":[\"API_TOKEN\"],\"home\":\"scratch\",\"name\":\"fetch\"}],\"sealed\":\"oKGio6Slpqeoqaqr4Z_CbI7SNl21l05G0ZMY9he2pWi3q28spvh8DqL_Uv8ABZqNP0qqBG7d5sO5HfZ2qgy4eXct5mqmKnYRFVg\",\"type\":\"sync\",\"version\":9}",
+          "closes": false,
+          "headers": [
+            [
+              "x-cyfr-auth",
+              "v1 kind=control gen=3 seq=1 cyfr_boot=boot_01a09fea-f260-7d7d-9fa5-03bfc30f6653 boot=bb_4f3c2a1e9d8b7c6a5f4e3d2c1b0a9f8e ts=1789305250001 body=512e33a432e3e509582b93478ca4fa0b9e05975d689fa696e0bacfea97a6ee3c mac=Lm25MW5WLYDscnvWAUszKl0COGRx18rdUXNOQr4-7qs"
+            ]
+          ],
+          "now": 1789305250001,
+          "route": "control",
+          "status": 200
+        },
+        {
+          "answer": "{\"resumed\":false,\"session\":\"ss_00000000000000000000000000000001\",\"status\":\"running\",\"version\":9}",
+          "body": "{\"argv\":[],\"e\":7,\"key\":\"a\",\"lifetime\":\"lt_3b4da9d6aa28e513d474b18ac4d4d29e_00000000000000000000000000000001\",\"mode\":\"run\",\"owner\":{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_01a09fee-07cc-791f-a598-e7f90608c9e2\"},\"program\":\"fetch\",\"type\":\"open\",\"version\":9}",
+          "closes": false,
+          "headers": [
+            [
+              "x-cyfr-auth",
+              "v1 kind=invoke athanor=ath_01a09fee-045b-770b-b745-a62792bb8798 server=mcp_01a09fee-07cc-791f-a598-e7f90608c9e2 gen=3 epoch=7 boot=bb_4f3c2a1e9d8b7c6a5f4e3d2c1b0a9f8e ts=1789305250002 nonce=n_1 body=01a3c9168490e492dedc0316771cd2e4c1be529a58e14ca9fb953e3be5e31f08 mac=Zr9Aa2ZiefXDh2_V3Dk49OT6afnpyexxJbKvJHRddHs"
+            ]
+          ],
+          "now": 1789305250002,
+          "route": "session",
+          "status": 200
+        },
+        {
+          "process": {
+            "exited": {
+              "code": 1
+            },
+            "released": true,
+            "session": "ss_00000000000000000000000000000001"
+          }
+        },
+        {
+          "body": "{\"argv\":[],\"e\":7,\"key\":\"a\",\"lifetime\":\"lt_3b4da9d6aa28e513d474b18ac4d4d29e_00000000000000000000000000000002\",\"mode\":\"run\",\"owner\":{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_01a09fee-07cc-791f-a598-e7f90608c9e2\"},\"program\":\"fetch\",\"type\":\"open\",\"version\":9}",
+          "headers": [
+            [
+              "x-cyfr-auth",
+              "v1 kind=invoke athanor=ath_01a09fee-045b-770b-b745-a62792bb8798 server=mcp_01a09fee-07cc-791f-a598-e7f90608c9e2 gen=3 epoch=7 boot=bb_4f3c2a1e9d8b7c6a5f4e3d2c1b0a9f8e ts=1789305250003 nonce=n_2 body=fd122bd88e0f57e431cbbfd59717352a016fe578e7438892a4841dc2c55c2a99 mac=3MYnYrRJjb8luONuT8QhraxhBUMrnHNgtS5M08DTcp8"
+            ]
+          ],
+          "id": "o2",
+          "now": 1789305250003,
+          "route": "session"
+        },
+        {
+          "advance_ms": 1000
+        },
+        {
+          "answer": "{\"resumed\":false,\"session\":\"ss_00000000000000000000000000000002\",\"status\":\"running\",\"version\":9}",
+          "answer_of": "o2",
+          "closes": false,
+          "status": 200
+        },
+        {
+          "process": {
+            "exited": {
+              "code": 1
+            },
+            "released": true,
+            "session": "ss_00000000000000000000000000000002"
+          }
+        },
+        {
+          "body": "{\"argv\":[],\"e\":7,\"key\":\"a\",\"lifetime\":\"lt_3b4da9d6aa28e513d474b18ac4d4d29e_00000000000000000000000000000003\",\"mode\":\"run\",\"owner\":{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_01a09fee-07cc-791f-a598-e7f90608c9e2\"},\"program\":\"fetch\",\"type\":\"open\",\"version\":9}",
+          "headers": [
+            [
+              "x-cyfr-auth",
+              "v1 kind=invoke athanor=ath_01a09fee-045b-770b-b745-a62792bb8798 server=mcp_01a09fee-07cc-791f-a598-e7f90608c9e2 gen=3 epoch=7 boot=bb_4f3c2a1e9d8b7c6a5f4e3d2c1b0a9f8e ts=1789305251004 nonce=n_3 body=189ac9ebc0ed6e505bd18831e04c2b5d7742700782bfe4e1df908164ddabc3c4 mac=sku-s6lGyQXomONz6KX3iTH1sfm39-a3ibjfQYr75UA"
+            ]
+          ],
+          "id": "o3",
+          "now": 1789305251004,
+          "route": "session"
+        },
+        {
+          "advance_ms": 2000
+        },
+        {
+          "answer": "{\"resumed\":false,\"session\":\"ss_00000000000000000000000000000003\",\"status\":\"running\",\"version\":9}",
+          "answer_of": "o3",
+          "closes": false,
+          "status": 200
+        },
+        {
+          "process": {
+            "exited": {
+              "code": 1
+            },
+            "released": true,
+            "session": "ss_00000000000000000000000000000003"
+          }
+        },
+        {
+          "body": "{\"argv\":[],\"e\":7,\"key\":\"a\",\"lifetime\":\"lt_3b4da9d6aa28e513d474b18ac4d4d29e_00000000000000000000000000000004\",\"mode\":\"run\",\"owner\":{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_01a09fee-07cc-791f-a598-e7f90608c9e2\"},\"program\":\"fetch\",\"type\":\"open\",\"version\":9}",
+          "headers": [
+            [
+              "x-cyfr-auth",
+              "v1 kind=invoke athanor=ath_01a09fee-045b-770b-b745-a62792bb8798 server=mcp_01a09fee-07cc-791f-a598-e7f90608c9e2 gen=3 epoch=7 boot=bb_4f3c2a1e9d8b7c6a5f4e3d2c1b0a9f8e ts=1789305253005 nonce=n_4 body=506a10b7ad68d35aa12c2aa730419c20426be805d5452863f61fd335218b801e mac=aOQ4ficAN0pzxZhy2jABlISNhs8VyXFmZTKYJUtrWWY"
+            ]
+          ],
+          "id": "o4",
+          "now": 1789305253005,
+          "route": "session"
+        },
+        {
+          "advance_ms": 4000
+        },
+        {
+          "answer": "{\"resumed\":false,\"session\":\"ss_00000000000000000000000000000004\",\"status\":\"running\",\"version\":9}",
+          "answer_of": "o4",
+          "closes": false,
+          "status": 200
+        },
+        {
+          "process": {
+            "exited": {
+              "code": 1
+            },
+            "released": true,
+            "session": "ss_00000000000000000000000000000004"
+          }
+        },
+        {
+          "answer": "{\"resumed\":false,\"session\":\"ss_00000000000000000000000000000005\",\"status\":\"running\",\"version\":9}",
+          "body": "{\"argv\":[],\"e\":7,\"key\":\"b\",\"lifetime\":\"lt_3b4da9d6aa28e513d474b18ac4d4d29e_00000000000000000000000000000005\",\"mode\":\"run\",\"owner\":{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_01a09fee-07cc-791f-a598-e7f90608c9e2\"},\"program\":\"fetch\",\"type\":\"open\",\"version\":9}",
+          "closes": false,
+          "headers": [
+            [
+              "x-cyfr-auth",
+              "v1 kind=invoke athanor=ath_01a09fee-045b-770b-b745-a62792bb8798 server=mcp_01a09fee-07cc-791f-a598-e7f90608c9e2 gen=3 epoch=7 boot=bb_4f3c2a1e9d8b7c6a5f4e3d2c1b0a9f8e ts=1789305257006 nonce=n_5 body=75bb8ba020364c999a86147b7b86c7b2fc0599abe1becd4866b348d01703a8e7 mac=6gWyC_tyn5n_ElFtpcwGWzByUYGsfNkJK8jub3AYxbo"
+            ]
+          ],
+          "now": 1789305257006,
+          "route": "session",
+          "status": 200
+        },
+        {
+          "process": {
+            "exited": {
+              "code": 1
+            },
+            "released": true,
+            "session": "ss_00000000000000000000000000000005"
+          }
+        },
+        {
+          "answer": "{\"owners\":[{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"e\":7,\"g\":3,\"lease_ms_left\":52994,\"programs\":[{\"error\":\"exited code=1 signal=null\",\"home\":\"scratch\",\"name\":\"fetch\",\"over_cap\":false,\"restarts\":5,\"sessions\":0,\"status\":\"idle\",\"stderr_tail\":\"\"}],\"server\":\"mcp_01a09fee-07cc-791f-a598-e7f90608c9e2\",\"state\":\"running\"}],\"version\":9}",
+          "body": "{\"owners\":[{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_01a09fee-07cc-791f-a598-e7f90608c9e2\"}],\"type\":\"status\",\"version\":9}",
+          "closes": false,
+          "headers": [
+            [
+              "x-cyfr-auth",
+              "v1 kind=control gen=3 seq=2 cyfr_boot=boot_01a09fea-f260-7d7d-9fa5-03bfc30f6653 boot=bb_4f3c2a1e9d8b7c6a5f4e3d2c1b0a9f8e ts=1789305257007 body=00f7a3c059a3ff438571bef1567b8cb2477a924c1cd95f264a1a484740c0e4e4 mac=Kq5b8AdkWOTjAoxUbVPQMmjGrNtCzxww6d0ZAUO0ItQ"
+            ]
+          ],
+          "now": 1789305257007,
+          "route": "control",
+          "status": 200
+        },
+        {
+          "advance_ms": 50000
+        },
+        {
+          "answer": "{\"renewed\":[{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"e\":7,\"server\":\"mcp_01a09fee-07cc-791f-a598-e7f90608c9e2\",\"state\":\"running\"}],\"unknown\":[],\"version\":9}",
+          "body": "{\"lease_ms\":60000,\"owners\":[{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"e\":7,\"server\":\"mcp_01a09fee-07cc-791f-a598-e7f90608c9e2\"}],\"type\":\"renew\",\"version\":9}",
+          "closes": false,
+          "headers": [
+            [
+              "x-cyfr-auth",
+              "v1 kind=control gen=3 seq=3 cyfr_boot=boot_01a09fea-f260-7d7d-9fa5-03bfc30f6653 boot=bb_4f3c2a1e9d8b7c6a5f4e3d2c1b0a9f8e ts=1789305307008 body=031a529ef649fdbcf2599d2eec21317cf6bf7970ff11882f74fed667f56e6006 mac=oGvwiyWpSU9YWdnchBeF2upcnKrFbe_3q9y_7PzpBuk"
+            ]
+          ],
+          "now": 1789305307008,
+          "route": "control",
+          "status": 200
+        },
+        {
+          "advance_ms": 50000
+        },
+        {
+          "answer": "{\"renewed\":[{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"e\":7,\"server\":\"mcp_01a09fee-07cc-791f-a598-e7f90608c9e2\",\"state\":\"running\"}],\"unknown\":[],\"version\":9}",
+          "body": "{\"lease_ms\":60000,\"owners\":[{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"e\":7,\"server\":\"mcp_01a09fee-07cc-791f-a598-e7f90608c9e2\"}],\"type\":\"renew\",\"version\":9}",
+          "closes": false,
+          "headers": [
+            [
+              "x-cyfr-auth",
+              "v1 kind=control gen=3 seq=4 cyfr_boot=boot_01a09fea-f260-7d7d-9fa5-03bfc30f6653 boot=bb_4f3c2a1e9d8b7c6a5f4e3d2c1b0a9f8e ts=1789305357009 body=031a529ef649fdbcf2599d2eec21317cf6bf7970ff11882f74fed667f56e6006 mac=wWj4enMOgPbKm10R_T7buMMl1GOpAlOWiWWvFyrPIhw"
+            ]
+          ],
+          "now": 1789305357009,
+          "route": "control",
+          "status": 200
+        },
+        {
+          "advance_ms": 50000
+        },
+        {
+          "answer": "{\"renewed\":[{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"e\":7,\"server\":\"mcp_01a09fee-07cc-791f-a598-e7f90608c9e2\",\"state\":\"running\"}],\"unknown\":[],\"version\":9}",
+          "body": "{\"lease_ms\":60000,\"owners\":[{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"e\":7,\"server\":\"mcp_01a09fee-07cc-791f-a598-e7f90608c9e2\"}],\"type\":\"renew\",\"version\":9}",
+          "closes": false,
+          "headers": [
+            [
+              "x-cyfr-auth",
+              "v1 kind=control gen=3 seq=5 cyfr_boot=boot_01a09fea-f260-7d7d-9fa5-03bfc30f6653 boot=bb_4f3c2a1e9d8b7c6a5f4e3d2c1b0a9f8e ts=1789305407010 body=031a529ef649fdbcf2599d2eec21317cf6bf7970ff11882f74fed667f56e6006 mac=qtbHW_H7FSpYqC1icaLf0tZV4ahdzDaNRoOAM8Xu5Nk"
+            ]
+          ],
+          "now": 1789305407010,
+          "route": "control",
+          "status": 200
+        },
+        {
+          "advance_ms": 50000
+        },
+        {
+          "answer": "{\"renewed\":[{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"e\":7,\"server\":\"mcp_01a09fee-07cc-791f-a598-e7f90608c9e2\",\"state\":\"running\"}],\"unknown\":[],\"version\":9}",
+          "body": "{\"lease_ms\":60000,\"owners\":[{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"e\":7,\"server\":\"mcp_01a09fee-07cc-791f-a598-e7f90608c9e2\"}],\"type\":\"renew\",\"version\":9}",
+          "closes": false,
+          "headers": [
+            [
+              "x-cyfr-auth",
+              "v1 kind=control gen=3 seq=6 cyfr_boot=boot_01a09fea-f260-7d7d-9fa5-03bfc30f6653 boot=bb_4f3c2a1e9d8b7c6a5f4e3d2c1b0a9f8e ts=1789305457011 body=031a529ef649fdbcf2599d2eec21317cf6bf7970ff11882f74fed667f56e6006 mac=6GQrUiXlK44FE9OW9TfkhWUNFaT8asxha5Bpns3vIY4"
+            ]
+          ],
+          "now": 1789305457011,
+          "route": "control",
+          "status": 200
+        },
+        {
+          "advance_ms": 50000
+        },
+        {
+          "answer": "{\"renewed\":[{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"e\":7,\"server\":\"mcp_01a09fee-07cc-791f-a598-e7f90608c9e2\",\"state\":\"running\"}],\"unknown\":[],\"version\":9}",
+          "body": "{\"lease_ms\":60000,\"owners\":[{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"e\":7,\"server\":\"mcp_01a09fee-07cc-791f-a598-e7f90608c9e2\"}],\"type\":\"renew\",\"version\":9}",
+          "closes": false,
+          "headers": [
+            [
+              "x-cyfr-auth",
+              "v1 kind=control gen=3 seq=7 cyfr_boot=boot_01a09fea-f260-7d7d-9fa5-03bfc30f6653 boot=bb_4f3c2a1e9d8b7c6a5f4e3d2c1b0a9f8e ts=1789305507012 body=031a529ef649fdbcf2599d2eec21317cf6bf7970ff11882f74fed667f56e6006 mac=XeZAPy2YQOg4OG206hTav5df2CvhfUXeCFbpKOrtYNU"
+            ]
+          ],
+          "now": 1789305507012,
+          "route": "control",
+          "status": 200
+        },
+        {
+          "advance_ms": 50000
+        },
+        {
+          "answer": "{\"renewed\":[{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"e\":7,\"server\":\"mcp_01a09fee-07cc-791f-a598-e7f90608c9e2\",\"state\":\"running\"}],\"unknown\":[],\"version\":9}",
+          "body": "{\"lease_ms\":60000,\"owners\":[{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"e\":7,\"server\":\"mcp_01a09fee-07cc-791f-a598-e7f90608c9e2\"}],\"type\":\"renew\",\"version\":9}",
+          "closes": false,
+          "headers": [
+            [
+              "x-cyfr-auth",
+              "v1 kind=control gen=3 seq=8 cyfr_boot=boot_01a09fea-f260-7d7d-9fa5-03bfc30f6653 boot=bb_4f3c2a1e9d8b7c6a5f4e3d2c1b0a9f8e ts=1789305557013 body=031a529ef649fdbcf2599d2eec21317cf6bf7970ff11882f74fed667f56e6006 mac=a4p9iZRw2zDjHHwXGbdcCga2KrOj2igfOxL0rULIHvk"
+            ]
+          ],
+          "now": 1789305557013,
+          "route": "control",
+          "status": 200
+        },
+        {
+          "advance_ms": 50000
+        },
+        {
+          "answer": "{\"renewed\":[{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"e\":7,\"server\":\"mcp_01a09fee-07cc-791f-a598-e7f90608c9e2\",\"state\":\"running\"}],\"unknown\":[],\"version\":9}",
+          "body": "{\"lease_ms\":60000,\"owners\":[{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"e\":7,\"server\":\"mcp_01a09fee-07cc-791f-a598-e7f90608c9e2\"}],\"type\":\"renew\",\"version\":9}",
+          "closes": false,
+          "headers": [
+            [
+              "x-cyfr-auth",
+              "v1 kind=control gen=3 seq=9 cyfr_boot=boot_01a09fea-f260-7d7d-9fa5-03bfc30f6653 boot=bb_4f3c2a1e9d8b7c6a5f4e3d2c1b0a9f8e ts=1789305607014 body=031a529ef649fdbcf2599d2eec21317cf6bf7970ff11882f74fed667f56e6006 mac=_-v8uRC4hm3su7hViqlK0Ogv4l1NeFU_2k_JWaEPFSA"
+            ]
+          ],
+          "now": 1789305607014,
+          "route": "control",
+          "status": 200
+        },
+        {
+          "advance_ms": 50000
+        },
+        {
+          "answer": "{\"renewed\":[{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"e\":7,\"server\":\"mcp_01a09fee-07cc-791f-a598-e7f90608c9e2\",\"state\":\"running\"}],\"unknown\":[],\"version\":9}",
+          "body": "{\"lease_ms\":60000,\"owners\":[{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"e\":7,\"server\":\"mcp_01a09fee-07cc-791f-a598-e7f90608c9e2\"}],\"type\":\"renew\",\"version\":9}",
+          "closes": false,
+          "headers": [
+            [
+              "x-cyfr-auth",
+              "v1 kind=control gen=3 seq=10 cyfr_boot=boot_01a09fea-f260-7d7d-9fa5-03bfc30f6653 boot=bb_4f3c2a1e9d8b7c6a5f4e3d2c1b0a9f8e ts=1789305657015 body=031a529ef649fdbcf2599d2eec21317cf6bf7970ff11882f74fed667f56e6006 mac=580XgeNGvoV0wRNGYOc3x-6Hl41l4-9BsA3WpcKPLPA"
+            ]
+          ],
+          "now": 1789305657015,
+          "route": "control",
+          "status": 200
+        },
+        {
+          "advance_ms": 50000
+        },
+        {
+          "answer": "{\"renewed\":[{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"e\":7,\"server\":\"mcp_01a09fee-07cc-791f-a598-e7f90608c9e2\",\"state\":\"running\"}],\"unknown\":[],\"version\":9}",
+          "body": "{\"lease_ms\":60000,\"owners\":[{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"e\":7,\"server\":\"mcp_01a09fee-07cc-791f-a598-e7f90608c9e2\"}],\"type\":\"renew\",\"version\":9}",
+          "closes": false,
+          "headers": [
+            [
+              "x-cyfr-auth",
+              "v1 kind=control gen=3 seq=11 cyfr_boot=boot_01a09fea-f260-7d7d-9fa5-03bfc30f6653 boot=bb_4f3c2a1e9d8b7c6a5f4e3d2c1b0a9f8e ts=1789305707016 body=031a529ef649fdbcf2599d2eec21317cf6bf7970ff11882f74fed667f56e6006 mac=2e_j8raa7a04hlgwjalWaCJRGalqCaWWL9xW5dCks0g"
+            ]
+          ],
+          "now": 1789305707016,
+          "route": "control",
+          "status": 200
+        },
+        {
+          "advance_ms": 50000
+        },
+        {
+          "answer": "{\"renewed\":[{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"e\":7,\"server\":\"mcp_01a09fee-07cc-791f-a598-e7f90608c9e2\",\"state\":\"running\"}],\"unknown\":[],\"version\":9}",
+          "body": "{\"lease_ms\":60000,\"owners\":[{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"e\":7,\"server\":\"mcp_01a09fee-07cc-791f-a598-e7f90608c9e2\"}],\"type\":\"renew\",\"version\":9}",
+          "closes": false,
+          "headers": [
+            [
+              "x-cyfr-auth",
+              "v1 kind=control gen=3 seq=12 cyfr_boot=boot_01a09fea-f260-7d7d-9fa5-03bfc30f6653 boot=bb_4f3c2a1e9d8b7c6a5f4e3d2c1b0a9f8e ts=1789305757017 body=031a529ef649fdbcf2599d2eec21317cf6bf7970ff11882f74fed667f56e6006 mac=hiPCUaMOnl-DMZz-DVCjMdg6eCCkGdTMjipTcKCtEeQ"
+            ]
+          ],
+          "now": 1789305757017,
+          "route": "control",
+          "status": 200
+        },
+        {
+          "advance_ms": 50000
+        },
+        {
+          "answer": "{\"renewed\":[{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"e\":7,\"server\":\"mcp_01a09fee-07cc-791f-a598-e7f90608c9e2\",\"state\":\"running\"}],\"unknown\":[],\"version\":9}",
+          "body": "{\"lease_ms\":60000,\"owners\":[{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"e\":7,\"server\":\"mcp_01a09fee-07cc-791f-a598-e7f90608c9e2\"}],\"type\":\"renew\",\"version\":9}",
+          "closes": false,
+          "headers": [
+            [
+              "x-cyfr-auth",
+              "v1 kind=control gen=3 seq=13 cyfr_boot=boot_01a09fea-f260-7d7d-9fa5-03bfc30f6653 boot=bb_4f3c2a1e9d8b7c6a5f4e3d2c1b0a9f8e ts=1789305807018 body=031a529ef649fdbcf2599d2eec21317cf6bf7970ff11882f74fed667f56e6006 mac=RY0re4_ktdY9sBQX0HXdSXrovBrr5HdhHJkhcyh3U6A"
+            ]
+          ],
+          "now": 1789305807018,
+          "route": "control",
+          "status": 200
+        },
+        {
+          "advance_ms": 50000
+        },
+        {
+          "answer": "{\"renewed\":[{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"e\":7,\"server\":\"mcp_01a09fee-07cc-791f-a598-e7f90608c9e2\",\"state\":\"running\"}],\"unknown\":[],\"version\":9}",
+          "body": "{\"lease_ms\":60000,\"owners\":[{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"e\":7,\"server\":\"mcp_01a09fee-07cc-791f-a598-e7f90608c9e2\"}],\"type\":\"renew\",\"version\":9}",
+          "closes": false,
+          "headers": [
+            [
+              "x-cyfr-auth",
+              "v1 kind=control gen=3 seq=14 cyfr_boot=boot_01a09fea-f260-7d7d-9fa5-03bfc30f6653 boot=bb_4f3c2a1e9d8b7c6a5f4e3d2c1b0a9f8e ts=1789305857019 body=031a529ef649fdbcf2599d2eec21317cf6bf7970ff11882f74fed667f56e6006 mac=B9zwNWvJAE0y_DppJFH-_Db2puzXvxszIfIXNZD8o7M"
+            ]
+          ],
+          "now": 1789305857019,
+          "route": "control",
+          "status": 200
+        },
+        {
+          "answer": "{\"resumed\":false,\"session\":\"ss_00000000000000000000000000000006\",\"status\":\"running\",\"version\":9}",
+          "body": "{\"argv\":[],\"e\":7,\"key\":\"a\",\"lifetime\":\"lt_3b4da9d6aa28e513d474b18ac4d4d29e_00000000000000000000000000000006\",\"mode\":\"run\",\"owner\":{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_01a09fee-07cc-791f-a598-e7f90608c9e2\"},\"program\":\"fetch\",\"type\":\"open\",\"version\":9}",
+          "closes": false,
+          "headers": [
+            [
+              "x-cyfr-auth",
+              "v1 kind=invoke athanor=ath_01a09fee-045b-770b-b745-a62792bb8798 server=mcp_01a09fee-07cc-791f-a598-e7f90608c9e2 gen=3 epoch=7 boot=bb_4f3c2a1e9d8b7c6a5f4e3d2c1b0a9f8e ts=1789305857020 nonce=n_6 body=27ef0ce96127eb3b0a822c96c393071c3eb4c182653f6d8954fd705e8e06be03 mac=aiVI39zoCCFomRWxSmuXdpNolCNN79mtx8mPNLAjta4"
+            ]
+          ],
+          "now": 1789305857020,
+          "route": "session",
+          "status": 200
+        },
+        {
+          "process": {
+            "exited": {
+              "code": 1
+            },
+            "released": true,
+            "session": "ss_00000000000000000000000000000006"
+          }
+        },
+        {
+          "answer": "{\"owners\":[{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"e\":7,\"g\":3,\"lease_ms_left\":59998,\"programs\":[{\"error\":\"exited code=1 signal=null\",\"home\":\"scratch\",\"name\":\"fetch\",\"over_cap\":false,\"restarts\":6,\"sessions\":0,\"status\":\"idle\",\"stderr_tail\":\"\"}],\"server\":\"mcp_01a09fee-07cc-791f-a598-e7f90608c9e2\",\"state\":\"running\"}],\"version\":9}",
+          "body": "{\"owners\":[{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_01a09fee-07cc-791f-a598-e7f90608c9e2\"}],\"type\":\"status\",\"version\":9}",
+          "closes": false,
+          "headers": [
+            [
+              "x-cyfr-auth",
+              "v1 kind=control gen=3 seq=15 cyfr_boot=boot_01a09fea-f260-7d7d-9fa5-03bfc30f6653 boot=bb_4f3c2a1e9d8b7c6a5f4e3d2c1b0a9f8e ts=1789305857021 body=00f7a3c059a3ff438571bef1567b8cb2477a924c1cd95f264a1a484740c0e4e4 mac=_yUbnyjyF6tULx7pnGBY2RZGU6VSTti4lJL_Rmkeq84"
+            ]
+          ],
+          "now": 1789305857021,
+          "route": "control",
+          "status": 200
+        }
+      ],
+      "why": "four crashes of one key and one of another fail neither; a crash older than crash_window_ms counts no more, so the first key's next process starts at once"
+    },
+    {
+      "given": {
+        "session_ids": [
+          "ss_00000000000000000000000000000001"
+        ]
+      },
+      "name": "a_renewal_carries_the_lease_past_its_old_end",
+      "steps": [
+        {
+          "answer": "{\"programs\":[{\"name\":\"fetch\",\"status\":\"idle\"}],\"status\":\"running\",\"version\":9}",
+          "body": "{\"e\":7,\"idle_ms\":600000,\"lease_ms\":30000,\"owner\":{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_01a09fee-07cc-791f-a598-e7f90608c9e2\"},\"programs\":[{\"command\":\"npx -y @modelcontextprotocol/server-fetch\",\"env_names\":[\"API_TOKEN\"],\"home\":\"scratch\",\"name\":\"fetch\"}],\"sealed\":\"oKGio6Slpqeoqaqr4Z_CbI7SNl21l05G0ZMY9he2pWi3q28spvh8DqL_Uv8ABZqNP0qqBG7d5sO5HfZ2qgy4eXct5mqmKnYRFVg\",\"type\":\"sync\",\"version\":9}",
+          "closes": false,
+          "headers": [
+            [
+              "x-cyfr-auth",
+              "v1 kind=control gen=3 seq=1 cyfr_boot=boot_01a09fea-f260-7d7d-9fa5-03bfc30f6653 boot=bb_4f3c2a1e9d8b7c6a5f4e3d2c1b0a9f8e ts=1789305250001 body=62d75d0a23af03ef65bb55118becf7cc7dca22108770c8b8abe71a8f291524a4 mac=TzGkDSbf4zm7oNq2tDPzhEnAzShbse2EO7E5kcIcsDc"
+            ]
+          ],
+          "now": 1789305250001,
+          "route": "control",
+          "status": 200
+        },
+        {
+          "advance_ms": 20000
+        },
+        {
+          "answer": "{\"renewed\":[{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"e\":7,\"server\":\"mcp_01a09fee-07cc-791f-a598-e7f90608c9e2\",\"state\":\"running\"}],\"unknown\":[],\"version\":9}",
+          "body": "{\"lease_ms\":30000,\"owners\":[{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"e\":7,\"server\":\"mcp_01a09fee-07cc-791f-a598-e7f90608c9e2\"}],\"type\":\"renew\",\"version\":9}",
+          "closes": false,
+          "headers": [
+            [
+              "x-cyfr-auth",
+              "v1 kind=control gen=3 seq=2 cyfr_boot=boot_01a09fea-f260-7d7d-9fa5-03bfc30f6653 boot=bb_4f3c2a1e9d8b7c6a5f4e3d2c1b0a9f8e ts=1789305270002 body=17d53fda089ed5c34377fedffd6257aa4a0553bca46159737e803654ea800dc9 mac=X6aBvaQXC-FH8Ks9LM0CaT5KJdY4GF1d-LdrtCc9FB8"
+            ]
+          ],
+          "now": 1789305270002,
+          "route": "control",
+          "status": 200
+        },
+        {
+          "advance_ms": 20000
+        },
+        {
+          "answer": "{\"resumed\":false,\"session\":\"ss_00000000000000000000000000000001\",\"status\":\"running\",\"version\":9}",
+          "body": "{\"argv\":[],\"e\":7,\"key\":\"mcp\",\"lifetime\":\"lt_3b4da9d6aa28e513d474b18ac4d4d29e_00000000000000000000000000000001\",\"mode\":\"run\",\"owner\":{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_01a09fee-07cc-791f-a598-e7f90608c9e2\"},\"program\":\"fetch\",\"type\":\"open\",\"version\":9}",
+          "closes": false,
+          "headers": [
+            [
+              "x-cyfr-auth",
+              "v1 kind=invoke athanor=ath_01a09fee-045b-770b-b745-a62792bb8798 server=mcp_01a09fee-07cc-791f-a598-e7f90608c9e2 gen=3 epoch=7 boot=bb_4f3c2a1e9d8b7c6a5f4e3d2c1b0a9f8e ts=1789305290003 nonce=n_1 body=723e6061401dbfc9a6b1b4bc69703a6e1e88a4ada7e7d03a89e7487ddfc830e6 mac=ru9ZykROY6pM-uouUzpbosBKmhR2VXfsvXCl5PEC5Lw"
+            ]
+          ],
+          "now": 1789305290003,
+          "route": "session",
+          "status": 200
+        }
+      ],
+      "why": "a renewal runs the lease lease_ms from the renewal, so the owner answers past its first lease's end"
+    },
+    {
+      "given": {
+        "keeper": {
+          "packs_put": [
+            "packs_busy",
+            "packs_refused"
+          ]
+        }
+      },
+      "name": "a_put_the_keeper_finds_busy_or_refuses_answers_its_code",
+      "steps": [
+        {
+          "answer": "{\"programs\":[{\"name\":\"fetch\",\"status\":\"idle\"}],\"status\":\"running\",\"version\":9}",
+          "body": "{\"e\":7,\"idle_ms\":600000,\"lease_ms\":30000,\"owner\":{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_01a09fee-07cc-791f-a598-e7f90608c9e2\"},\"programs\":[{\"command\":\"npx -y @modelcontextprotocol/server-fetch\",\"env_names\":[\"API_TOKEN\"],\"home\":\"scratch\",\"name\":\"fetch\",\"packs\":true}],\"sealed\":\"oKGio6Slpqeoqaqr4Z_CbI7SNl21l05G0ZMY9he2pWi3q28spvh8DqL_Uv8ABZqNP0qqBG7d5sO5HfZ2qgy4eXct5mqmKnYRFVg\",\"type\":\"sync\",\"version\":9}",
+          "closes": false,
+          "headers": [
+            [
+              "x-cyfr-auth",
+              "v1 kind=control gen=3 seq=1 cyfr_boot=boot_01a09fea-f260-7d7d-9fa5-03bfc30f6653 boot=bb_4f3c2a1e9d8b7c6a5f4e3d2c1b0a9f8e ts=1789305250001 body=b3574beb9608d1a9db29fa51acd56afd8b171662237cea71f72e53db7e8263bc mac=sL8keD6HsawbEfC04Caowa1U4JfxYKd45EYjI8Csok4"
+            ]
+          ],
+          "now": 1789305250001,
+          "route": "control",
+          "status": 200
+        },
+        {
+          "answer": "{\"error\":\"packs_busy\",\"version\":9}",
+          "body": "{\"digest\":\"sha256:1111111111111111111111111111111111111111111111111111111111111111\",\"e\":7,\"key\":\"mcp\",\"last\":true,\"lifetime\":\"lt_3b4da9d6aa28e513d474b18ac4d4d29e_00000000000000000000000000000001\",\"mode\":\"run\",\"owner\":{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_01a09fee-07cc-791f-a598-e7f90608c9e2\"},\"part\":\"YUdWc2JHOD0=\",\"program\":\"fetch\",\"seq\":0,\"type\":\"packs_put\",\"version\":9}",
+          "closes": false,
+          "headers": [
+            [
+              "x-cyfr-auth",
+              "v1 kind=invoke athanor=ath_01a09fee-045b-770b-b745-a62792bb8798 server=mcp_01a09fee-07cc-791f-a598-e7f90608c9e2 gen=3 epoch=7 boot=bb_4f3c2a1e9d8b7c6a5f4e3d2c1b0a9f8e ts=1789305250002 nonce=n_1 body=fadd87457fb31fe8dc728c7a328c791208a71999d567564402c9b2154e7bfefb mac=YQ2qVzahYjx84WjwPYrZYB--glBQdd06hbjJTY19O9g"
+            ]
+          ],
+          "now": 1789305250002,
+          "route": "session",
+          "status": 409
+        },
+        {
+          "answer": "{\"error\":\"packs_refused\",\"version\":9}",
+          "body": "{\"digest\":\"sha256:1111111111111111111111111111111111111111111111111111111111111111\",\"e\":7,\"key\":\"mcp\",\"last\":true,\"lifetime\":\"lt_3b4da9d6aa28e513d474b18ac4d4d29e_00000000000000000000000000000001\",\"mode\":\"run\",\"owner\":{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_01a09fee-07cc-791f-a598-e7f90608c9e2\"},\"part\":\"YUdWc2JHOD0=\",\"program\":\"fetch\",\"seq\":0,\"type\":\"packs_put\",\"version\":9}",
+          "closes": false,
+          "headers": [
+            [
+              "x-cyfr-auth",
+              "v1 kind=invoke athanor=ath_01a09fee-045b-770b-b745-a62792bb8798 server=mcp_01a09fee-07cc-791f-a598-e7f90608c9e2 gen=3 epoch=7 boot=bb_4f3c2a1e9d8b7c6a5f4e3d2c1b0a9f8e ts=1789305250003 nonce=n_2 body=fadd87457fb31fe8dc728c7a328c791208a71999d567564402c9b2154e7bfefb mac=SsvUrHKUqf-100spVijKbMFvlYLxSFHWrEE5yauvgxs"
+            ]
+          ],
+          "now": 1789305250003,
+          "route": "session",
+          "status": 409
+        }
+      ],
+      "why": "a put's first part while another put of the person's runs is packs_busy, and a stream the keeper does not take packs_refused"
+    },
+    {
+      "given": {
+        "answer_room": 0,
+        "session_ids": [
+          "ss_00000000000000000000000000000001"
+        ]
+      },
+      "name": "a_reader_waits_for_room_within_its_wait",
+      "steps": [
+        {
+          "answer": "{\"programs\":[{\"name\":\"fetch\",\"status\":\"idle\"}],\"status\":\"running\",\"version\":9}",
+          "body": "{\"e\":7,\"idle_ms\":600000,\"lease_ms\":30000,\"owner\":{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_01a09fee-07cc-791f-a598-e7f90608c9e2\"},\"programs\":[{\"command\":\"npx -y @modelcontextprotocol/server-fetch\",\"env_names\":[\"API_TOKEN\"],\"home\":\"scratch\",\"name\":\"fetch\"}],\"sealed\":\"oKGio6Slpqeoqaqr4Z_CbI7SNl21l05G0ZMY9he2pWi3q28spvh8DqL_Uv8ABZqNP0qqBG7d5sO5HfZ2qgy4eXct5mqmKnYRFVg\",\"type\":\"sync\",\"version\":9}",
+          "closes": false,
+          "headers": [
+            [
+              "x-cyfr-auth",
+              "v1 kind=control gen=3 seq=1 cyfr_boot=boot_01a09fea-f260-7d7d-9fa5-03bfc30f6653 boot=bb_4f3c2a1e9d8b7c6a5f4e3d2c1b0a9f8e ts=1789305250001 body=62d75d0a23af03ef65bb55118becf7cc7dca22108770c8b8abe71a8f291524a4 mac=TzGkDSbf4zm7oNq2tDPzhEnAzShbse2EO7E5kcIcsDc"
+            ]
+          ],
+          "now": 1789305250001,
+          "route": "control",
+          "status": 200
+        },
+        {
+          "answer": "{\"resumed\":false,\"session\":\"ss_00000000000000000000000000000001\",\"status\":\"running\",\"version\":9}",
+          "body": "{\"argv\":[],\"e\":7,\"key\":\"mcp\",\"lifetime\":\"lt_3b4da9d6aa28e513d474b18ac4d4d29e_00000000000000000000000000000001\",\"mode\":\"run\",\"owner\":{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_01a09fee-07cc-791f-a598-e7f90608c9e2\"},\"program\":\"fetch\",\"type\":\"open\",\"version\":9}",
+          "closes": false,
+          "headers": [
+            [
+              "x-cyfr-auth",
+              "v1 kind=invoke athanor=ath_01a09fee-045b-770b-b745-a62792bb8798 server=mcp_01a09fee-07cc-791f-a598-e7f90608c9e2 gen=3 epoch=7 boot=bb_4f3c2a1e9d8b7c6a5f4e3d2c1b0a9f8e ts=1789305250002 nonce=n_1 body=723e6061401dbfc9a6b1b4bc69703a6e1e88a4ada7e7d03a89e7487ddfc830e6 mac=c-yc-RmK-CJUpe2tAmS_xoFgGazYAbr3sTs2zW4tCUc"
+            ]
+          ],
+          "now": 1789305250002,
+          "route": "session",
+          "status": 200
+        },
+        {
+          "process": {
+            "session": "ss_00000000000000000000000000000001",
+            "stdout": "hello\n"
+          }
+        },
+        {
+          "body": "{\"after\":0,\"e\":7,\"max_wait_ms\":1000,\"owner\":{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_01a09fee-07cc-791f-a598-e7f90608c9e2\"},\"session\":\"ss_00000000000000000000000000000001\",\"type\":\"recv\",\"version\":9}",
+          "headers": [
+            [
+              "x-cyfr-auth",
+              "v1 kind=invoke athanor=ath_01a09fee-045b-770b-b745-a62792bb8798 server=mcp_01a09fee-07cc-791f-a598-e7f90608c9e2 gen=3 epoch=7 boot=bb_4f3c2a1e9d8b7c6a5f4e3d2c1b0a9f8e ts=1789305250003 nonce=n_2 body=a92628eb1143e31b679d31322be225feeaf8827d76dcafed949ca01600dfb71f mac=qIMgMXLzImYPFZz7w-X63Q4MVum5yGD9L-N1-may0rI"
+            ]
+          ],
+          "id": "w1",
+          "now": 1789305250003,
+          "route": "session"
+        },
+        {
+          "advance_ms": 1000
+        },
+        {
+          "answer": "{\"dropped\":0,\"lines\":[],\"running\":true,\"version\":9}",
+          "answer_of": "w1",
+          "closes": false,
+          "status": 200
+        },
+        {
+          "body": "{\"after\":0,\"e\":7,\"max_wait_ms\":5000,\"owner\":{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_01a09fee-07cc-791f-a598-e7f90608c9e2\"},\"session\":\"ss_00000000000000000000000000000001\",\"type\":\"recv\",\"version\":9}",
+          "headers": [
+            [
+              "x-cyfr-auth",
+              "v1 kind=invoke athanor=ath_01a09fee-045b-770b-b745-a62792bb8798 server=mcp_01a09fee-07cc-791f-a598-e7f90608c9e2 gen=3 epoch=7 boot=bb_4f3c2a1e9d8b7c6a5f4e3d2c1b0a9f8e ts=1789305251004 nonce=n_3 body=e9a75b7c3d2afae677381b09709b6004d766d13bae8f52bf13845a03314c9678 mac=TwW6ByKwFCP2Ny35z21feUp7kP7eLNrk1ZGuhCXyBoU"
+            ]
+          ],
+          "id": "w2",
+          "now": 1789305251004,
+          "route": "session"
+        },
+        {
+          "advance_ms": 1000
+        },
+        {
+          "answer_room": 1000000
+        },
+        {
+          "answer": "{\"dropped\":0,\"lines\":[{\"seq\":1,\"text\":\"hello\"}],\"running\":true,\"version\":9}",
+          "answer_of": "w2",
+          "closes": false,
+          "status": 200
+        }
+      ],
+      "why": "a recv given no room to answer by the end of its wait answers no lines, the same after reading them later, and one given room within its wait answers them then"
     }
   ],
   "spawns": [

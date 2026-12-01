@@ -72,9 +72,10 @@ func sequence(c byte) (n int, lo, hi byte) {
 
 // Lines frames a run session's stdout into its lines: split on "\n", each
 // line's trailing "\r"s dropped, made text (ValidText) and masked (Mask),
-// so what is buffered is what is answered. A line, or the part of one
-// with no newline yet, of more than MaxLineBytes as written kills the
-// process; the lines before it stand.
+// so what is buffered is what is answered. A line is bounded twice by
+// MaxLineBytes, as written (its "\r"s counted, its newline come or not)
+// and as answered: past either it kills the process, and the lines before
+// it stand, so the buffer holds no line an answer could not carry.
 type Lines struct {
 	values  []string
 	partial []byte
@@ -101,7 +102,12 @@ func (l *Lines) Write(data []byte) (lines []string, killed bool) {
 		}
 		raw := append(l.partial, data[:i]...)
 		l.partial = nil
-		lines = append(lines, l.line(raw))
+		line, ok := l.line(raw)
+		if !ok {
+			l.killed = true
+			return lines, true
+		}
+		lines = append(lines, line)
 		data = data[i+1:]
 	}
 	if len(l.partial)+len(data) > MaxLineBytes {
@@ -113,18 +119,25 @@ func (l *Lines) Write(data []byte) (lines []string, killed bool) {
 }
 
 // Flush is the part with no newline left once the process is gone, as a
-// line of its own, if there is one.
-func (l *Lines) Flush() (string, bool) {
+// line of its own if there is one, and whether that line is past its
+// bound as answered, which kills as a line does.
+func (l *Lines) Flush() (line string, ok, killed bool) {
 	if l.killed || len(l.partial) == 0 {
-		return "", false
+		return "", false, l.killed
 	}
 	raw := l.partial
 	l.partial = nil
-	return l.line(raw), true
+	if line, ok = l.line(raw); !ok {
+		l.killed = true
+		return "", false, true
+	}
+	return line, true, false
 }
 
-func (l *Lines) line(raw []byte) string {
-	return Mask(ValidText(bytes.TrimRight(raw, "\r")), l.values)
+// line is raw as answered, and whether that is within MaxLineBytes.
+func (l *Lines) line(raw []byte) (string, bool) {
+	text := Mask(ValidText(bytes.TrimRight(raw, "\r")), l.values)
+	return text, len(text) <= MaxLineBytes
 }
 
 // Entry is a line of a run session, or a chunk of a terminal's bytes, as
@@ -296,9 +309,13 @@ func (b *Buffer) Stderr(data []byte) {
 	b.stderr = last(append(b.stderr, data...), StderrTailBytes+StderrTailSlackBytes)
 }
 
-// StderrBytes is how many bytes of stderr the process wrote, all a kept
-// program's status names.
+// StderrBytes is how many bytes of stderr the process wrote, kept or not:
+// a status's stderr_bytes.
 func (b *Buffer) StderrBytes() uint64 { return b.stderrBytes }
+
+// StderrKept is how many bytes of stderr the buffer keeps, at most
+// StderrTailBytes and StderrTailSlackBytes together.
+func (b *Buffer) StderrKept() uint64 { return uint64(len(b.stderr)) }
 
 // StderrTail is a scratch program's stderr as a status reports it: what is
 // kept masked whole, then cut to its last StderrTailBytes and made text,

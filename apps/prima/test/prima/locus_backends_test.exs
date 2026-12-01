@@ -1053,8 +1053,13 @@ defmodule Prima.LocusBackendsTest do
     # in, each read by name.
     @sequence_cases @vectors["listener"] ++
                       @vectors["control_sequences"] ++ @vectors["session_sequences"]
-    @step_kinds ~w(advance_ms process keeper_answers answer_of keeper_saw)
-    @given_keys ~w(boot session_ids keyless nonces_held keeper)
+    @step_kinds ~w(advance_ms process keeper_answers answer_of keeper_saw answer_room)
+
+    # The refusals an owner or the service decides before a body is read,
+    # and those the codec alone decides.
+    @before_body_by_owner ~w(stale_boot stale_control unknown_owner stale_epoch epoch_ahead lapsed replay nonce_cache_full)a
+    @codec_only ~w(version too_large too_many_owners unauthorized)a
+    @given_keys ~w(boot session_ids keyless nonces_held keeper answer_room)
 
     # The text of a body as a step gives it: its text, or a character
     # repeated.
@@ -1096,8 +1101,9 @@ defmodule Prima.LocusBackendsTest do
               {clock, ids}
 
             other ->
-              assert [kind] = Map.keys(other) -- ["session"], c["name"]
+              assert [kind] = Map.keys(other) -- ["session", "answer"], c["name"]
               assert kind in @step_kinds, c["name"]
+              assert is_map_key(other, "answer") == (kind == "keeper_answers"), c["name"]
               {clock, ids}
           end
         end)
@@ -1129,24 +1135,21 @@ defmodule Prima.LocusBackendsTest do
         status = step["status"] || answers[{name, step["id"]}]["status"]
         body = body_text(step["body"])
 
-        auth = for [h, value] <- step["headers"], String.downcase(h) == "x-cyfr-auth", do: value
+        code =
+          if status == 200, do: :ok, else: code_of(elem(LocusBackends.read_refusal(answer), 1))
 
-        # A header that verifies is one the key signed at that instant over
-        # that body; the ones refused unauthorized are made not to.
-        with kind when kind != nil <- route_kind(step["route"]),
-             [header] <- auth,
-             true <- status != 401 or !(c["given"] || %{})["keyless"] do
-          case LocusBackends.verify_header(kind, key(), header, step["now"]) do
-            {:ok, _fields, hash} ->
-              # A header refused before its body is one that does not verify.
-              refute status == 401 and step["closes"], "#{name}: a header that verifies refused"
+        # What the codec alone decides of this request: its route, its one
+        # header, its bound, its body's hash and its body; nil where an owner
+        # or the keeper decides, which K2 runs.
+        case codec_decides(c, step, body, code) do
+          nil ->
+            :ok
 
-              if status != 401 and !is_map_key(step, "declared") and !step["chunked"],
-                do: assert(hash == Prima.Digest.sha256_hex(body), name)
+          :read ->
+            refute code in @codec_only, "#{name}: a body the codec reads is answered #{code}"
 
-            {:error, _reason} ->
-              assert status == 401, "#{name}: a header refused, answered #{status}"
-          end
+          decided ->
+            assert decided == code, "#{name}: the codec decides #{decided}, the step #{code}"
         end
 
         if status == 200 do
@@ -1165,6 +1168,137 @@ defmodule Prima.LocusBackendsTest do
           assert LocusBackends.status(code) == status, name
           assert answer == LocusBackends.encode_refusal(refusal_of(code, answer)), name
         end
+      end
+    end
+
+    defp code_of({:capacity, _held}), do: :capacity
+    defp code_of(code), do: code
+
+    # What the codec alone decides of a request: :ok for health it reads, a
+    # refusal for its route, its one header, its bound, its body's hash or
+    # its body, :read for a body it reads and leaves to an owner or the
+    # keeper, and nil where the step's answer is one an owner decides
+    # before the body is read.
+    defp codec_decides(c, step, body, code) do
+      route = step["route"]
+      auth = for [h, value] <- step["headers"], String.downcase(h) == "x-cyfr-auth", do: value
+      bytes = Map.get(step, "declared", byte_size(body))
+
+      verified =
+        length(auth) == 1 &&
+          LocusBackends.verify_header(route_kind(route), key(), hd(auth), step["now"])
+
+      cond do
+        (step["method"] || "POST") != "POST" or route == nil ->
+          :bad_request
+
+        route == "health" and bytes > 4_096 ->
+          :too_large
+
+        route == "health" ->
+          with({:error, _} = r <- LocusBackends.read_health(body), do: refused_read(r))
+
+        (c["given"] || %{})["keyless"] == true or not match?({:ok, _, _}, verified) ->
+          :unauthorized
+
+        code in @before_body_by_owner ->
+          nil
+
+        bytes >
+            if(route == "session",
+              do: LocusBackends.max_session_bytes(),
+              else: LocusBackends.max_control_bytes()
+            ) ->
+          :too_large
+
+        elem(verified, 2) != Prima.Digest.sha256_hex(body) ->
+          :unauthorized
+
+        true ->
+          read_body(route, body)
+      end
+    end
+
+    defp read_body(route, body) do
+      read =
+        case route do
+          "control" -> LocusBackends.read_control(body)
+          "session" -> LocusBackends.read_session(body)
+          "close" -> LocusBackends.read_close(body)
+        end
+
+      case read do
+        {:error, _} = refused -> refused_read(refused)
+        {:ok, _} -> :read
+      end
+    end
+
+    defp refused_read({:error, err}), do: LocusBackends.code(LocusBackends.refusal_for(err))
+
+    test "an owner a session message reaches past its owner's check is live at that instant, and a lapsed one is not" do
+      for c <- @sequence_cases, !(c["given"] || %{})["keyless"] do
+        Enum.reduce(c["steps"], %{}, fn step, deadlines ->
+          case step do
+            %{"route" => "control", "status" => 200, "body" => body} = s ->
+              {:ok, fields, _} =
+                LocusBackends.verify_header(
+                  :control,
+                  key(),
+                  hd(for [_, v] <- s["headers"], do: v),
+                  s["now"]
+                )
+
+              leases(deadlines, LocusBackends.read_control(body), s, fields.generation)
+
+            %{"route" => "session"} = s ->
+              owner_live(c, s, deadlines)
+              deadlines
+
+            _other ->
+              deadlines
+          end
+        end)
+      end
+    end
+
+    defp leases(deadlines, {:ok, %{type: :sync} = m}, s, g),
+      do: Map.put(deadlines, {m.owner.athanor, m.owner.server, g, m.e}, s["now"] + m.lease_ms)
+
+    defp leases(deadlines, {:ok, %{type: :renew, lease_ms: ms}}, s, g) do
+      {:ok, %{renewed: renewed}} = LocusBackends.read_answer(:renew, s["answer"])
+
+      Enum.reduce(
+        renewed,
+        deadlines,
+        &Map.put(&2, {&1.athanor, &1.server, g, &1.e}, s["now"] + ms)
+      )
+    end
+
+    defp leases(deadlines, _other, _s, _g), do: deadlines
+
+    defp owner_live(c, s, deadlines) do
+      code =
+        if s["status"] in [nil, 200],
+          do: :ok,
+          else: code_of(elem(LocusBackends.read_refusal(s["answer"]), 1))
+
+      with [header] <- for([h, v] <- s["headers"], String.downcase(h) == "x-cyfr-auth", do: v),
+           {:ok, f, _} <- LocusBackends.verify_header(:invoke, key(), header, s["now"]),
+           false <- code in ~w(unauthorized stale_boot unknown_owner stale_epoch epoch_ahead)a do
+        deadline = deadlines[{f.athanor, f.server, f.generation, f.epoch}]
+        assert deadline, "#{c["name"]}: a session message of an owner no sync admitted"
+
+        if code == :lapsed,
+          do:
+            assert(
+              s["now"] >= deadline,
+              "#{c["name"]}: lapsed at #{s["now"]}, its lease ends #{deadline}"
+            ),
+          else:
+            assert(
+              s["now"] < deadline,
+              "#{c["name"]}: answered #{code} at #{s["now"]}, its lease ended #{deadline}"
+            )
       end
     end
 
@@ -1239,18 +1373,35 @@ defmodule Prima.LocusBackendsTest do
         written = Enum.map_join(c["writes"], &text_of/1)
         [partial | complete] = written |> String.split("\n") |> Enum.reverse()
         raw = Enum.reverse(complete) ++ if(c["flush"] and partial != "", do: [partial], else: [])
-        {kept, over} = Enum.split_while(raw, &(byte_size(&1) <= LocusBackends.max_line_bytes()))
-        killed = over != [] or byte_size(partial) > LocusBackends.max_line_bytes()
+        max = LocusBackends.max_line_bytes()
 
-        lines =
-          kept
-          |> Enum.map(
-            &(&1
+        # Each line as answered, and whether it is within its bound as
+        # written and as answered.
+        answered =
+          Enum.map(raw, fn line ->
+            text =
+              line
               |> String.trim_trailing("\r")
               |> String.replace_invalid()
-              |> LocusBackends.mask(c["secrets"]))
-          )
-          |> Enum.with_index(1)
+              |> LocusBackends.mask(c["secrets"])
+
+            {text, byte_size(line) <= max and byte_size(text) <= max}
+          end)
+
+        {kept, over} = Enum.split_while(answered, &elem(&1, 1))
+        killed = over != [] or byte_size(partial) > max
+        lines = kept |> Enum.map(&elem(&1, 0)) |> Enum.with_index(1)
+
+        # Every line the buffer keeps is one an answer carries.
+        if lines != [] and length(lines) < 64 do
+          assert {:ok, _} =
+                   LocusBackends.encode_session_answer(:recv, %{
+                     lines: Enum.map(lines, fn {text, seq} -> %{seq: seq, text: text} end),
+                     dropped: 0,
+                     running: true
+                   }),
+                 c["name"]
+        end
 
         assert c["expect"]["killed"] == killed, c["name"]
 
@@ -1370,6 +1521,7 @@ defmodule Prima.LocusBackendsTest do
                c["name"]
 
         assert c["expect"]["stderr_bytes"] == byte_size(written), c["name"]
+        assert c["expect"]["kept_bytes"] == byte_size(kept), c["name"]
       end
     end
 

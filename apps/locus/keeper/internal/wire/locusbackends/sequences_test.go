@@ -5,6 +5,7 @@ package locusbackends
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 
@@ -124,20 +125,23 @@ func held(t *testing.T, k Keys, c sequenceCase, r request, route string) {
 			auth = append(auth, h[1])
 		}
 	}
-	if len(auth) == 1 && !(c.keyless() && r.Status == 401) && (route == "control" || route == "session" || route == "close") {
-		var hash, refused string
-		if route == "control" {
-			_, hash, refused = k.VerifyControl(auth[0], r.Now)
-		} else {
-			_, hash, refused = k.VerifyInvoke(auth[0], r.Now)
+	code := "ok"
+	if r.Status != 200 {
+		var refusal struct {
+			Error string `json:"error"`
 		}
-		switch {
-		case refused != "" && r.Status != 401:
-			t.Errorf("%s: a header refused %s is answered %d", c.Name, refused, r.Status)
-		case refused == "" && r.Status == 401 && r.Closes:
-			t.Errorf("%s: a header that verifies is refused before its body", c.Name)
-		case refused == "" && r.Status != 401 && r.Declared == nil && !r.Chunked && !VerifyBody(hash, body):
-			t.Errorf("%s: a body not the one its header hashed is answered %d", c.Name, r.Status)
+		_ = json.Unmarshal([]byte(r.Answer), &refusal)
+		code = refusal.Error
+	}
+	switch decided := codecDecides(k, c, r, route, body, auth, code); decided {
+	case "":
+	case "read":
+		if slices.Contains(codecOnly, code) {
+			t.Errorf("%s: a body the codec reads is answered %s", c.Name, code)
+		}
+	default:
+		if decided != code {
+			t.Errorf("%s: the codec decides %s, the step %s", c.Name, decided, code)
 		}
 	}
 	if r.Status != 200 {
@@ -228,5 +232,150 @@ func sessionAnswer(t *testing.T, typ, answer string) {
 		writesAs(t, answer, WritePacksPut)
 	default:
 		t.Errorf("no answer of %s", typ)
+	}
+}
+
+// The refusals an owner or the service decides before a body is read, and
+// those the codec alone decides.
+var (
+	beforeBodyByOwner = []string{"stale_boot", "stale_control", "unknown_owner", "stale_epoch", "epoch_ahead", "lapsed", "replay", "nonce_cache_full"}
+	codecOnly         = []string{"version", "too_large", "too_many_owners", "unauthorized"}
+)
+
+// codecDecides is what the codec alone decides of a request: "ok" for
+// health it reads, a refusal for its route, its one header, its bound, its
+// body's hash or its body, "read" for a body it reads and leaves to an
+// owner or the keeper, and "" where the step's answer is one an owner
+// decides before the body is read.
+func codecDecides(k Keys, c sequenceCase, r request, route string, body []byte, auth []string, code string) string {
+	method := r.Method
+	if method == "" {
+		method = "POST"
+	}
+	size := len(body)
+	if r.Declared != nil {
+		size = *r.Declared
+	}
+	switch {
+	case method != "POST" || route == "":
+		return "bad_request"
+	case route == "health" && size > MaxHealthBytes:
+		return "too_large"
+	case route == "health":
+		if err := ReadHealth(body); err != nil {
+			return err.Refusal()
+		}
+		return "ok"
+	case c.keyless() || len(auth) != 1:
+		return "unauthorized"
+	}
+	var hash, refused string
+	if route == "control" {
+		_, hash, refused = k.VerifyControl(auth[0], r.Now)
+	} else {
+		_, hash, refused = k.VerifyInvoke(auth[0], r.Now)
+	}
+	bound := MaxControlBytes
+	if route == "session" {
+		bound = MaxSessionBytes
+	}
+	switch {
+	case refused != "":
+		return "unauthorized"
+	case slices.Contains(beforeBodyByOwner, code):
+		return ""
+	case size > bound:
+		return "too_large"
+	case !VerifyBody(hash, body):
+		return "unauthorized"
+	}
+	var err *ReadError
+	switch route {
+	case "control":
+		_, err = ReadControl(body)
+	case "session":
+		_, err = ReadSession(body)
+	default:
+		_, err = ReadClose(body)
+	}
+	if err != nil {
+		return err.Refusal()
+	}
+	return "read"
+}
+
+// An owner a session message reaches past its owner's check is live at
+// that instant, by the leases its syncs and renewals gave it, and one
+// answered lapsed is not.
+func TestAnOwnerASessionMessageReachesIsLiveAndALapsedOneIsNot(t *testing.T) {
+	v := loadSequences(t)
+	k := NewKeys(rootKey(t, v.KeyHex))
+	type version struct {
+		athanor, server string
+		g, e            uint64
+	}
+	n := 0
+	for _, cases := range [][]sequenceCase{v.Listener, v.Control, v.Session} {
+		for _, c := range cases {
+			if c.keyless() {
+				continue
+			}
+			deadline := map[version]int64{}
+			for _, raw := range c.Steps {
+				var r request
+				_ = json.Unmarshal(raw, &r)
+				if r.Route == nil || len(r.Headers) != 1 {
+					continue
+				}
+				body := text(t, r.Body)
+				switch *r.Route {
+				case "control":
+					f, _, refused := k.VerifyControl(r.Headers[0][1], r.Now)
+					if refused != "" || r.Status != 200 {
+						continue
+					}
+					m, err := ReadControl(body)
+					if err != nil {
+						continue
+					}
+					switch m := m.(type) {
+					case *Sync:
+						deadline[version{m.Owner.Athanor, m.Owner.Server, f.Generation, m.E}] = r.Now + int64(m.LeaseMs)
+					case *Renew:
+						var a RenewAnswer
+						_ = json.Unmarshal([]byte(r.Answer), &a)
+						for _, o := range a.Renewed {
+							deadline[version{o.Athanor, o.Server, f.Generation, o.E}] = r.Now + int64(m.LeaseMs)
+						}
+					}
+				case "session":
+					f, _, refused := k.VerifyInvoke(r.Headers[0][1], r.Now)
+					code := "ok"
+					if r.Status != 0 && r.Status != 200 {
+						var refusal struct {
+							Error string `json:"error"`
+						}
+						_ = json.Unmarshal([]byte(r.Answer), &refusal)
+						code = refusal.Error
+					}
+					if refused != "" || slices.Contains([]string{"unauthorized", "stale_boot", "unknown_owner", "stale_epoch", "epoch_ahead"}, code) {
+						continue
+					}
+					n++
+					end, ok := deadline[version{f.Athanor, f.Server, f.Generation, f.Epoch}]
+					switch {
+					case !ok:
+						t.Errorf("%s: a session message of an owner no sync admitted", c.Name)
+					case code == "lapsed" && r.Now < end:
+						t.Errorf("%s: lapsed at %d, its lease ends %d", c.Name, r.Now, end)
+					case code != "lapsed" && r.Now >= end:
+						t.Errorf("%s: answered %s at %d, its lease ended %d", c.Name, code, r.Now, end)
+					}
+				}
+			}
+		}
+	}
+	if n < 50 {
+		t.Fatalf("only %d session messages past their owner's check", n)
 	}
 }
