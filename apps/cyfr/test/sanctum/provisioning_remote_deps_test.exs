@@ -262,7 +262,7 @@ defmodule Sanctum.ProvisioningRemoteDepsTest do
     import Ecto.Query, only: [from: 2]
 
     {1, _} =
-      Arca.Repo.update_all(from(l in Arca.Schemas.CellLease, where: l.node == ^node),
+      Arca.Repo.update_all(Arca.Schemas.Lease,
         set: [lease_until: DateTime.add(DateTime.utc_now(), -60, :second)]
       )
 
@@ -295,7 +295,7 @@ defmodule Sanctum.ProvisioningRemoteDepsTest do
     {:ok, theirs} = Arca.StorageUnits.current(actor, root, key)
 
     {1, _} =
-      Arca.Repo.update_all(from(l in Arca.Schemas.CellLease, where: l.node == ^node),
+      Arca.Repo.update_all(Arca.Schemas.Lease,
         set: [lease_until: DateTime.add(DateTime.utc_now(), -60, :second)]
       )
 
@@ -394,7 +394,7 @@ defmodule Sanctum.ProvisioningRemoteDepsTest do
     import Ecto.Query, only: [from: 2]
 
     {1, _} =
-      Arca.Repo.update_all(from(l in Arca.Schemas.CellLease, where: l.node == ^node),
+      Arca.Repo.update_all(Arca.Schemas.Lease,
         set: [lease_until: DateTime.add(DateTime.utc_now(), -60, :second)]
       )
 
@@ -436,7 +436,7 @@ defmodule Sanctum.ProvisioningRemoteDepsTest do
     assert successor_row.description == "SUCCESSOR-ROW"
 
     {1, _} =
-      Arca.Repo.update_all(from(l in Arca.Schemas.CellLease, where: l.node == ^node),
+      Arca.Repo.update_all(Arca.Schemas.Lease,
         set: [lease_until: DateTime.add(DateTime.utc_now(), -60, :second)]
       )
 
@@ -542,7 +542,7 @@ defmodule Sanctum.ProvisioningRemoteDepsTest do
 
     lapse_slot = fn ->
       {1, _} =
-        Arca.Repo.update_all(from(l in Arca.Schemas.CellLease, where: l.node == ^node),
+        Arca.Repo.update_all(Arca.Schemas.Lease,
           set: [lease_until: DateTime.add(DateTime.utc_now(), -60, :second)]
         )
     end

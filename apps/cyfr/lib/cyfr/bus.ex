@@ -511,7 +511,14 @@ defmodule Cyfr.Bus do
       match: {:exact, "instances"},
       template: "instances",
       producers: ["Cyfr.Instances.Owner"],
-      consumers: [],
+      consumers: [
+        "Aqua.Crew",
+        "Aqua.RunnerRecovery",
+        "Aqua.ScheduleNotes",
+        "Aqua.ScheduleTurns",
+        "Opus.Brain.Cleanup",
+        "Opus.Schedules.Scheduler"
+      ],
       reason:
         "the host's own topic: an opening of a CYFR opened, is closing or closed, " <>
           "named by its instance and carrying none of its data"

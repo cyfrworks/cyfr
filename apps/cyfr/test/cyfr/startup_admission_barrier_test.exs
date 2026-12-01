@@ -180,6 +180,7 @@ defmodule Cyfr.StartupAdmissionBarrierTest do
     Emissary.External.ServerRegistry,
     Aqua.Status,
     Aqua.PageCalls,
+    Aqua.RunnerRecovery,
     Aqua.RunnerSupervisor,
     Aqua.RunnerRegistry,
     Aqua.TaskSupervisor,
@@ -240,14 +241,10 @@ defmodule Cyfr.StartupAdmissionBarrierTest do
   ]
 
   # The leaves the product starts no lasting process for: the opening's
-  # step answers `:ignore`, and the recovery task exits once it has run.
-  # Their stand-ins leave no process either. The seed
-  # offer is not among them: it runs after its start has returned, holding
-  # its claim until it ends or is stopped.
-  @no_process [
-    :open_at_boot,
-    Aqua.RunnerRecovery
-  ]
+  # step answers `:ignore`, and its stand-in leaves no process either. The
+  # seed offer is not among them: it runs after its start has returned,
+  # holding its claim until it ends or is stopped.
+  @no_process [:open_at_boot]
 
   # The children a rest_for_one restart from the openings' registry starts
   # before the opening's step, in order.

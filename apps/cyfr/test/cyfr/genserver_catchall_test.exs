@@ -44,6 +44,7 @@ defmodule Cyfr.GenServerCatchallTest do
     Aqua.Nudge => "gated by :nudge_enabled; probed on an instance below",
     Aqua.ScheduleTurns => "gated by :schedule_turns_enabled; probed on an instance below",
     Opus.Brain.Cleanup => "gated by :brain_cleanup_enabled; probed on an instance below",
+    Aqua.RunnerRecovery => "gated by :thread_recovery",
     Aqua.Status => "gated by :status_watch_enabled; probed on an instance in its own test",
     Cyfr.Instances.Lease => "gated by :control_plane_claim_enabled; probed in instances_test.exs",
     Cyfr.StorageReserve =>
