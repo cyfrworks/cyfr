@@ -170,18 +170,8 @@ defmodule Compendium.EmbedsTest do
   # From here on, a read of any file of the units `names` is refused and
   # told to the test as `{:library_read, path}`.
   defp observe_library_reads!(names) do
-    prev = Application.get_env(:arca, :storage_adapter)
-
-    on_exit(fn ->
-      Application.delete_env(:cyfr, Compendium.EmbedsTest.LibraryReads)
-
-      if prev,
-        do: Application.put_env(:arca, :storage_adapter, prev),
-        else: Application.delete_env(:arca, :storage_adapter)
-    end)
-
-    Application.put_env(:cyfr, Compendium.EmbedsTest.LibraryReads, {self(), names})
-    Application.put_env(:arca, :storage_adapter, Compendium.EmbedsTest.LibraryReads)
+    Prima.Test.Env.put_app_env(:cyfr, Compendium.EmbedsTest.LibraryReads, {self(), names})
+    Prima.Test.Env.put_app_env(:arca, :storage_adapter, Compendium.EmbedsTest.LibraryReads)
   end
 
   # What a library is charged against a build's input bound: its bytes and

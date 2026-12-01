@@ -137,6 +137,7 @@ defmodule Compendium.FacadeTest do
     parse_entry_path: 1,
     plain_entry: 1,
     put_desktop_prefs: 5,
+    release_integrity: 1,
     resolve: 2,
     resolve_activation: 2,
     resolve_agent: 3,
