@@ -579,7 +579,7 @@ def chrome_processes(stack, uid):
 
 
 def home_uid(stack, home):
-    """The uid a kept home belongs to: its person's disk's, read from the disk's folder, which the release's user
+    """The uid a kept home belongs to: its person's disk's, read from the disk's folder, which the role's user
     reaches by name."""
     return int(imagesuite.read_output(stack.exec(f"stat -c %u {disk_of(OWNER)}"), f"{home}'s owner"))
 
@@ -1883,7 +1883,8 @@ def main():
         c.close(OWNER, other.session)
         # The service listens in its role's space, and the browser's
         # session in a space of its own: each namespace's own table is read.
-        service = next(p["pid"] for p in stack.processes() if p["uids"][0] == RELEASE_UID and "beam.smp" in p["cmd"])
+        service = next(p["pid"] for p in stack.processes()
+                       if p["uids"][0] == RELEASE_UID and imagesuite.self_role(p["cmd"], "backends"))
         listening = tcp_listeners(stack, service)
         expect(any(port == PORT for port, _ in listening), "the TCP tables show the service's own listener", listening)
         listening = tcp_listeners(stack, main_chrome["pid"])

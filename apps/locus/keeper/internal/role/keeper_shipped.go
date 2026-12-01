@@ -8,13 +8,14 @@ package role
 import (
 	"io"
 
+	"github.com/cyfr/locus/keeper/internal/backends"
 	"github.com/cyfr/locus/keeper/internal/builds"
 	"github.com/cyfr/locus/keeper/internal/keeperclient"
 	"github.com/cyfr/locus/keeper/internal/runtime"
 )
 
 // Usage is the role subcommand's usage line.
-const Usage = "cyfr-locus role runtime|builds"
+const Usage = "cyfr-locus role runtime|builds|backends"
 
 // keeperArgs is whether what follows the role's name is what the shipped
 // binary takes: nothing, for either role.
@@ -32,6 +33,6 @@ func openKeeper(name string, _ []string, s roleSettings, log *Log, _ io.Reader) 
 	if err != nil {
 		return keeperOf{}, ExitStart, "the " + name + " role's keeper client: " + err.Error()
 	}
-	return keeperOf{runtime: runtime.Keepers(client), builds: builds.Keepers(client), lost: client.Lost(), cause: client.Cause,
-		close: func() {}}, 0, ""
+	return keeperOf{runtime: runtime.Keepers(client), builds: builds.Keepers(client), backends: backends.Keepers(client),
+		lost: client.Lost(), cause: client.Cause, close: func() {}}, 0, ""
 }

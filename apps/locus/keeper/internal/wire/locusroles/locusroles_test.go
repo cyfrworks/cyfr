@@ -23,7 +23,7 @@ func TestEachGoRoleIsTheTablesRow(t *testing.T) {
 		Roles []json.RawMessage `json:"roles"`
 	}
 	wiretest.Load(t, "locus_roles.json", &table)
-	for _, role := range []Role{Runtime, Builds} {
+	for _, role := range []Role{Runtime, Builds, Backends} {
 		written, err := json.Marshal(role)
 		if err != nil {
 			t.Fatal(err)
@@ -49,11 +49,14 @@ func TestEachGoRoleIsTheTablesRow(t *testing.T) {
 		if rows != 1 {
 			t.Fatalf("locus_roles.json names %d %s rows", rows, role.Name)
 		}
-		if role.Memory.Unread != nil || role.KeptRoot != nil || role.GuestRoot != nil {
+		if role.Name != Backends.Name && (role.Memory.Unread != nil || role.KeptRoot != nil || role.GuestRoot != nil) {
 			t.Errorf("%s keeps no unread bound, no kept folders and no machines: %+v", role.Name, role)
 		}
 	}
-	if Builds.Memory.FetchReadBytes != nil || Runtime.Memory.FetchReadBytes == nil {
+	if Backends.Memory.Unread == nil || Backends.KeptRoot == nil || Backends.GuestRoot == nil {
+		t.Errorf("the backends role keeps an unread bound, kept folders and machines: %+v", Backends)
+	}
+	if Builds.Memory.FetchReadBytes != nil || Backends.Memory.FetchReadBytes != nil || Runtime.Memory.FetchReadBytes == nil {
 		t.Error("only the runtime has the fetch's figures")
 	}
 }
