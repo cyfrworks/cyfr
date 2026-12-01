@@ -75,9 +75,9 @@ defmodule Sanctum.DeviceCerts do
 
   ## Verification bounds
 
-  Two families of bounds, each in two layers: this node's count
+  Two families of bounds, each in two layers: this server's count
   (`Prima.RateLimiter`), which answers a flood without a database read,
-  then the cell's, shared by every member (`Arca.RequestRateWindows`).
+  then the CYFR's, kept in its database (`Arca.RequestRateWindows`).
   Renewals count in one family (`:device_verification_*`), connects in
   another (`:device_connect_*`), so bad connects cannot starve renewals.
 

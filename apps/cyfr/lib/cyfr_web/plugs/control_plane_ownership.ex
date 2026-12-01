@@ -3,13 +3,17 @@
 
 defmodule CyfrWeb.Plugs.ControlPlaneOwnership do
   @moduledoc """
-  Refuses every request while this member does not hold its cell slot
-  (`Arca.ControlPlane.held?/0`): a lease that lapsed unrenewed means a
-  successor may hold the row, and a request served here could accept a
-  turn or admit an execution that the successor also admits. The check is
-  a term read and an integer comparison, which is what lets it sit on
-  every request. Health stays reachable so a probe can see the state
-  instead of a bare 503.
+  Refuses every request while this server's opening does not hold its
+  file's lease (`Arca.ControlPlane.held?/0`): a lease that lapsed
+  unrenewed means a successor may hold the row, and a request served here
+  could accept a turn or admit an execution that the successor also
+  admits. The check is a term read and an integer comparison, which is
+  what lets it sit on every request. Health stays reachable so a probe
+  can see the state instead of a bare 503.
+
+  The ingress refuses first (`CyfrWeb.Ingress`): its gate admits nothing
+  once the lease's countdown has run out, so this plug refuses only a
+  request whose countdown ran out between its ticket and here.
 
   It sits in the endpoint before any pipeline, so a refusal here is an
   admission refusal with no identity minted yet: it mints the request

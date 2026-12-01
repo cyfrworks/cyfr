@@ -213,35 +213,6 @@ defmodule Cyfr.RuntimeConfig do
   defp secret_key_base_refusal(reason),
     do: "CYFR_SECRET_KEY_BASE #{reason}; generate one with `openssl rand -base64 48`"
 
-  @doc """
-  This CYFR's id, `CYFR_INSTANCE_ID` (`Prima.Instance`): 16 characters of
-  a to z and 2 to 7, which `cyfr init` mints once and the CYFR's file
-  records. Unset it is refused when `required?` (a production boot), and
-  otherwise `{:ok, nil}`: a development or test boot keeps its config
-  file's id. A refusal never quotes the value.
-  """
-  @spec instance_id(getenv, boolean()) :: {:ok, Prima.Instance.id() | nil} | {:error, String.t()}
-  def instance_id(getenv, required?) when is_function(getenv, 1) and is_boolean(required?) do
-    case blank_to_nil(getenv.("CYFR_INSTANCE_ID")) do
-      nil when required? ->
-        {:error,
-         "CYFR_INSTANCE_ID is not set. It names this CYFR, and its file records it: " <>
-           "`cyfr init` writes one into each new .env, and a CYFR that holds data needs " <>
-           "the id its file was made under."}
-
-      nil ->
-        {:ok, nil}
-
-      id ->
-        if Prima.Instance.valid_id?(id),
-          do: {:ok, id},
-          else:
-            {:error,
-             "CYFR_INSTANCE_ID must be 16 characters of a to z and 2 to 7, as " <>
-               "`cyfr init` writes it."}
-    end
-  end
-
   # The setting a refused field of the description comes from.
   @description_settings %{
     id: "CYFR_INSTANCE_ID",
@@ -257,12 +228,11 @@ defmodule Cyfr.RuntimeConfig do
   The description of the CYFR this environment configures
   (`Cyfr.Instances.Description`), from what `config/runtime.exs` parsed of
   its keys into the application environment (the suite's config writes
-  the same keys): its id
-  (`CYFR_INSTANCE_ID`), its database file, its storage, its keyring and the
+  the same keys): its id (`CYFR_INSTANCE_ID`, as written, refused here and
+  nowhere earlier), its database file, its storage, its keyring and the
   fingerprint it accepts, its private and browser addresses, its link and
-  its setup token. It reads the environment and starts nothing, so a cold
-  `bin/cyfr eval` answers it too. A description the environment cannot
-  make raises, naming the setting.
+  its setup token. It reads the environment and starts nothing. A
+  description the environment cannot make raises, naming the setting.
   """
   @spec instance_description() :: Cyfr.Instances.Description.t()
   def instance_description do

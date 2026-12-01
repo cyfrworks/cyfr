@@ -216,13 +216,13 @@ if config_env() != :test do
     {:error, message} -> raise "[Cyfr] FATAL: #{message}"
   end
 
-  # This CYFR's id, its own and minted once by `cyfr init`: required in
-  # production, where unset refuses the boot naming it; development keeps
-  # its config file's id when unset (`Cyfr.RuntimeConfig.instance_id/2`).
-  case Cyfr.RuntimeConfig.instance_id(getenv, config_env() == :prod) do
-    {:ok, nil} -> :ok
-    {:ok, id} -> config :cyfr, :instance_id, id
-    {:error, message} -> raise "[Cyfr] FATAL: #{message}"
+  # This CYFR's id, minted once by `cyfr init`, handed to its description
+  # as written: the description refuses it missing or of another form when
+  # the CYFR opens (`Cyfr.RuntimeConfig.instance_description/0`), so a cold
+  # `bin/cyfr eval` needs none. Unset, development keeps its config file's.
+  case getenv.("CYFR_INSTANCE_ID") do
+    nil -> :ok
+    id -> config :cyfr, :instance_id, id
   end
 
   # Accept a keyring whose primary differs from the one this database was
