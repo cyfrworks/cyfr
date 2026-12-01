@@ -571,11 +571,8 @@ defmodule Compendium.Canvas do
       :ok ->
         :ok
 
-      {:error, {:invalid_manifest, [{_tag, sentence} | _]}} when is_binary(sentence) ->
-        {:error, {:invalid_argument, sentence}}
-
-      {:error, _refused} ->
-        {:error, {:invalid_argument, "the canvas's manifest is refused"}}
+      {:error, {:invalid_manifest, [failure | _]}} ->
+        {:error, {:invalid_argument, Prima.Manifest.words(failure)}}
     end
   end
 

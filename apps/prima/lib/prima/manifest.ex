@@ -19,6 +19,10 @@ defmodule Prima.Manifest do
   guest may name is the storage boundary's fact, so the validator takes
   that predicate as an argument (`Arca.Storage.valid_guest_path?/1` at
   every caller) and restates nothing about the layout.
+
+  `words/1` is a refusal's one wording, for every surface that shows it:
+  `Prima.Refusal`, the write of an entry's manifest file through
+  `Arca.Files`, and the canvas's own check.
   """
 
   alias Prima.Manifest.{Asks, Caps, Embeds, Needs, Provides, Results, Tincture}
@@ -38,15 +42,144 @@ defmodule Prima.Manifest do
 
   @max_examples 16
 
+  # The longest string or key a refusal names as itself.
+  @shown_bytes 64
+
+  @one_object "a manifest is one JSON object of its keys, such as name and version"
+
+  # The blocks whose refusal is a term of their own, worded by their
+  # owner's `words/1`; every other block's refusal is its sentence.
+  @termed [:invalid_caps, :invalid_needs, :invalid_provides]
+
   @typedoc """
   One refusal: the block's tag and its detail. The block validators speak
-  in sentences; `needs` and `caps` in their own terms
-  (`t:Prima.Manifest.Needs.error/0`, `t:Prima.Manifest.Caps.error/0`).
+  in sentences; `needs`, `caps` and `provides` in their own terms
+  (`t:Prima.Manifest.Needs.error/0`, `t:Prima.Manifest.Caps.error/0`,
+  `t:Prima.Manifest.Provides.error/0`), which `words/1` words.
   """
   @type failure :: {atom(), term()}
 
   @typedoc "What `validate/2` refuses with: the first failure, in the refusal order."
   @type error :: {:invalid_manifest, [failure(), ...]}
+
+  @doc """
+  Whether `{tag, detail}` is a refusal `words/1` words: a block's tag
+  with its sentence, or the tag of a block that refuses in its own terms.
+  Usable in guards.
+  """
+  defguard is_failure(tag, detail)
+           when is_atom(tag) and (is_binary(detail) or tag in @termed)
+
+  @doc """
+  A `validate/2` refusal in a person's words: the block, what is wrong
+  with it and what to do, never its term. A block that refuses in its own
+  terms words them (`Prima.Manifest.Caps.words/1`,
+  `Prima.Manifest.Needs.words/1`, `Prima.Manifest.Provides.words/1`);
+  every other block's refusal is its sentence.
+  """
+  @spec words(failure()) :: String.t()
+  def words({:invalid_caps, _detail} = failure), do: Caps.words(failure)
+  def words({:invalid_needs, _detail} = failure), do: Needs.words(failure)
+  def words({:invalid_provides, _detail} = failure), do: Provides.words(failure)
+  def words({tag, sentence}) when is_failure(tag, sentence), do: sentence
+
+  @doc """
+  A manifest value a refusal names, by its shape and never a term's
+  inspection, so a sentence stays a sentence: a string of at most
+  #{@shown_bytes} bytes as itself in quotes, a longer one by its length,
+  a number or a boolean as itself, and anything else by its kind. Every
+  control or format character (`\\p{Cc}`, `\\p{Cf}`: a newline, a
+  terminal escape, a direction override) reads as `?`, so the sentence is
+  one line of text wherever it lands: a tool's reply, the CLI's output, a
+  log line.
+
+  It neither escapes markup, which Prism escapes where it renders a
+  sentence, nor hides secrets: a short value is shown as it is. Keys and
+  paths go through `key/1`.
+
+      iex> Prima.Manifest.show("api.example.com")
+      ~s("api.example.com")
+
+      iex> Prima.Manifest.show("a\\nb")
+      ~s("a?b")
+
+      iex> Prima.Manifest.show(%{"a" => 1})
+      "an object"
+  """
+  @spec show(term()) :: String.t()
+  def show(value) when is_binary(value) and byte_size(value) <= @shown_bytes do
+    if String.valid?(value), do: ~s("#{printable(value)}"), else: printable(value)
+  end
+
+  def show(value) when is_binary(value), do: "a string of #{String.length(value)} characters"
+  def show(nil), do: "nothing"
+  def show(value) when is_number(value) or is_boolean(value), do: to_string(value)
+  def show(value) when is_list(value), do: "a list"
+  def show(value) when is_map(value), do: "an object"
+  def show(_value), do: "a value of another kind"
+
+  @doc """
+  A manifest key, or a segment of a path into a manifest, as a refusal
+  names it: `show/1`'s rule without the quotes, since a key sits inside a
+  dotted path; one longer than #{@shown_bytes} bytes reads as its length.
+
+      iex> Prima.Manifest.key("setup")
+      "setup"
+
+      iex> Prima.Manifest.key("a\\e[0m")
+      "a?[0m"
+  """
+  @spec key(term()) :: String.t()
+  def key(key) when is_binary(key) and byte_size(key) <= @shown_bytes, do: printable(key)
+  def key(key) when is_binary(key), do: "a key of #{String.length(key)} characters"
+  def key(key) when is_integer(key), do: Integer.to_string(key)
+
+  def key(key) when is_atom(key) and not is_nil(key) and not is_boolean(key),
+    do: key(Atom.to_string(key))
+
+  def key(other), do: show(other)
+
+  # Every control and format character as `?`; text that is not UTF-8
+  # reads as its length, since no character of it can be named.
+  defp printable(text) do
+    if String.valid?(text),
+      do: String.replace(text, ~r/[\p{Cc}\p{Cf}]/u, "?"),
+      else: "text of #{byte_size(text)} bytes that is not UTF-8"
+  end
+
+  @doc """
+  An entry's manifest from its text, or the refusal a person reads for
+  text that is no manifest: text that is not JSON, named by where it
+  breaks and never by what it holds, or JSON that is no object. The one
+  reading of a manifest's text for every ingress: a register, a publish,
+  a pull's config blob and a write of the manifest file.
+  """
+  @spec parse(binary()) :: {:ok, map()} | {:error, {:invalid_manifest, String.t()}}
+  def parse(text) when is_binary(text) do
+    case Jason.decode(text) do
+      {:ok, manifest} when is_map(manifest) ->
+        {:ok, manifest}
+
+      {:ok, other} ->
+        {:error, {:invalid_manifest, "it is #{json_kind(other)}, not an object; #{@one_object}"}}
+
+      {:error, %Jason.DecodeError{position: position}} ->
+        {:error,
+         {:invalid_manifest,
+          "it is not valid JSON: #{where_it_breaks(text, position)}; #{@one_object}"}}
+    end
+  end
+
+  defp where_it_breaks(text, position) when position >= byte_size(text),
+    do: "it ends before its JSON does"
+
+  defp where_it_breaks(_text, position), do: "it breaks at byte #{position + 1}"
+
+  defp json_kind(list) when is_list(list), do: "a JSON list"
+  defp json_kind(text) when is_binary(text), do: "a JSON string"
+  defp json_kind(number) when is_number(number), do: "a JSON number"
+  defp json_kind(boolean) when is_boolean(boolean), do: "JSON true or false"
+  defp json_kind(nil), do: "JSON null"
 
   @doc "The closed top-level manifest key roster (docs derive from this)."
   @spec known_keys() :: [String.t()]
@@ -205,11 +338,16 @@ defmodule Prima.Manifest do
       [] ->
         :ok
 
+      [one] ->
+        {:error,
+         {:unknown_manifest_keys,
+          "#{key(one)} is no manifest key; remove it, or use one of #{Enum.join(@known_keys, ", ")}"}}
+
       keys ->
         {:error,
          {:unknown_manifest_keys,
-          "Manifest declares unknown top-level key(s): #{Enum.join(Enum.sort(keys), ", ")}. " <>
-            "Known keys: #{Enum.join(@known_keys, ", ")}"}}
+          "#{Enum.map_join(Enum.sort(keys), ", ", &key/1)} are no manifest keys; remove them, or use one " <>
+            "of #{Enum.join(@known_keys, ", ")}"}}
     end
   end
 
@@ -231,7 +369,9 @@ defmodule Prima.Manifest do
 
       :error ->
         {:error,
-         {:invalid_kind, "a manifest declares a tincture block or an agent block, not both"}}
+         {:invalid_kind,
+          "it declares both a tincture block and an agent block; keep the tincture block " <>
+            "for a tincture, or the agent block for an agent"}}
     end
   end
 
@@ -246,7 +386,7 @@ defmodule Prima.Manifest do
       {name, _list} ->
         {:error,
          {:invalid_examples,
-          "examples.#{name} must be a function's name keying at most #{@max_examples} " <>
+          "examples.#{key(name)} must be a function's name keying at most #{@max_examples} " <>
             "objects, each with its args as an object"}}
     end
   end
@@ -275,7 +415,9 @@ defmodule Prima.Manifest do
 
     cond do
       extras != [] ->
-        {:error, {:invalid_agent, "unknown key(s): #{Enum.join(Enum.sort(extras), ", ")}"}}
+        {:error,
+         {:invalid_agent,
+          "agent has no key #{Enum.map_join(Enum.sort(extras), ", ", &key/1)}; its keys are brain and model"}}
 
       not valid_agent_brain?(agent["brain"]) ->
         {:error, {:invalid_agent, "agent.brain must be a reagent's reference at its name"}}
@@ -322,12 +464,13 @@ defmodule Prima.Manifest do
         {:error, {:invalid_tincture, "tincture.connect must be a list of domains"}}
 
       is_list(connect) and Enum.reject(connect, &valid_connect_domain?/1) != [] ->
-        bad = Enum.reject(connect, &valid_connect_domain?/1)
+        bad = connect |> Enum.reject(&valid_connect_domain?/1) |> Enum.map(&show/1)
 
         {:error,
          {:invalid_tincture,
-          "tincture.connect entries must be bare domains (no scheme, port, " <>
-            "path, IP, or bare wildcard), got: #{inspect(bad)}"}}
+          "tincture.connect names #{Enum.join(bad, ", ")}; each entry is a bare domain " <>
+            "such as api.example.com or *.example.com, with no scheme, port, path, " <>
+            "IP address or bare wildcard"}}
 
       not (is_nil(tincture["media"]) or is_map(tincture["media"])) ->
         {:error, {:invalid_tincture, "tincture.media must be an object"}}
@@ -358,8 +501,8 @@ defmodule Prima.Manifest do
   # validator, not surface later as a per-caller parse error. `static` is
   # the resolvable list; `dynamic` is a free-form discovery descriptor
   # (only its presence is read), so only its container shape is held.
-  defp validate_dependencies_block(%{"dependencies" => deps}) when is_map(deps) do
-    with :ok <- validate_static_deps(deps["static"]) do
+  defp validate_dependencies_block(%{"dependencies" => deps} = manifest) when is_map(deps) do
+    with :ok <- static_deps(manifest) do
       case deps["dynamic"] do
         nil ->
           :ok
@@ -379,26 +522,13 @@ defmodule Prima.Manifest do
 
   defp validate_dependencies_block(_), do: :ok
 
-  defp validate_static_deps(nil), do: :ok
-
-  defp validate_static_deps(list) when is_list(list) do
-    case Enum.reject(list, &valid_dependency_entry?/1) do
-      [] ->
-        :ok
-
-      bad ->
-        {:error,
-         {:invalid_dependencies,
-          "dependencies.static entries must be ref strings or " <>
-            "{\"ref\": ...} objects, got: #{inspect(bad)}"}}
+  # `static` is read by the one parse its readers share
+  # (`Prima.Manifest.Dependencies`), so a ref the activation cannot name
+  # is refused here, at the write, in that parse's sentence.
+  defp static_deps(manifest) do
+    case Prima.Manifest.Dependencies.from_manifest(manifest) do
+      {:ok, _static} -> :ok
+      {:error, sentence} -> {:error, {:invalid_dependencies, sentence}}
     end
   end
-
-  defp validate_static_deps(_other) do
-    {:error, {:invalid_dependencies, "dependencies.static must be a list"}}
-  end
-
-  defp valid_dependency_entry?(entry) when is_binary(entry), do: true
-  defp valid_dependency_entry?(%{"ref" => ref}) when is_binary(ref), do: true
-  defp valid_dependency_entry?(_), do: false
 end

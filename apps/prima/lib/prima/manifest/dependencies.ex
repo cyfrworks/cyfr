@@ -17,7 +17,9 @@ defmodule Prima.Manifest.Dependencies do
   `dependencies` that is not an object, a `static` that is not a list,
   an entry of neither shape and a ref that does not parse each fail the
   whole block: a dependency nobody can name is not a dependency that is
-  simply skipped.
+  simply skipped. Each failure is a sentence a person reads as the
+  manifest's refusal (`Prima.Manifest.validate/2` runs this parse), naming
+  an entry by its place and a ref as `Prima.Manifest.show/1` does.
   """
 
   @typedoc "One declared static dependency, as a row and an edge both read it."
@@ -43,7 +45,7 @@ defmodule Prima.Manifest.Dependencies do
     case Map.fetch(manifest, "dependencies") do
       :error -> {:ok, []}
       {:ok, %{} = block} -> static(Map.fetch(block, "static"))
-      {:ok, _other} -> {:error, "Invalid dependencies block: dependencies is not an object"}
+      {:ok, _other} -> {:error, "dependencies must be an object"}
     end
   end
 
@@ -51,12 +53,13 @@ defmodule Prima.Manifest.Dependencies do
   defp static({:ok, entries}) when is_list(entries), do: parse_entries(entries)
 
   defp static({:ok, _other}),
-    do: {:error, "Invalid dependencies block: dependencies.static is not a list"}
+    do: {:error, "dependencies.static must be a list"}
 
   defp parse_entries(static) do
     static
-    |> Enum.reduce_while({:ok, []}, fn entry, {:ok, acc} ->
-      case dependency(entry) do
+    |> Enum.with_index(1)
+    |> Enum.reduce_while({:ok, []}, fn {entry, place}, {:ok, acc} ->
+      case dependency(entry, place) do
         {:ok, dep} -> {:cont, {:ok, [dep | acc]}}
         {:error, _} = error -> {:halt, error}
       end
@@ -67,15 +70,18 @@ defmodule Prima.Manifest.Dependencies do
     end
   end
 
-  defp dependency(ref) when is_binary(ref), do: dependency(ref, false, nil)
+  defp dependency(ref, place) when is_binary(ref), do: dependency(ref, place, false, nil)
 
-  defp dependency(%{"ref" => ref} = entry) when is_binary(ref),
-    do: dependency(ref, entry["optional"] == true, entry["reason"])
+  defp dependency(%{"ref" => ref} = entry, place) when is_binary(ref),
+    do: dependency(ref, place, entry["optional"] == true, entry["reason"])
 
-  defp dependency(_entry),
-    do: {:error, "Invalid dependency entry: neither a ref nor an object with a ref"}
+  defp dependency(entry, place),
+    do:
+      {:error,
+       "dependencies.static entry #{place} is #{Prima.Manifest.show(entry)}; each entry is " <>
+         "a reference such as r:local.helper, or an object whose ref is one"}
 
-  defp dependency(ref_str, optional, reason) do
+  defp dependency(ref_str, place, optional, reason) do
     case Prima.EntryRef.parse(ref_str) do
       {:ok, parsed} ->
         {:ok,
@@ -89,8 +95,11 @@ defmodule Prima.Manifest.Dependencies do
            reason: reason
          }}
 
-      {:error, reason} ->
-        {:error, "Invalid dependency ref '#{ref_str}': #{reason}"}
+      {:error, _reason} ->
+        {:error,
+         "dependencies.static entry #{place} names #{Prima.Manifest.show(ref_str)}, which is " <>
+           "no reference; a reference is a kind's letter, a publisher and a name, such as " <>
+           "r:local.helper, and :1.0.0 after it pins a version"}
     end
   end
 end

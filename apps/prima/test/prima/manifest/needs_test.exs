@@ -50,6 +50,11 @@ defmodule Prima.Manifest.NeedsTest do
     Needs.fit(normalized(need(declared)), outer)
   end
 
+  # A needs refusal as a person reads it: the manifest's refusal, as the
+  # one validator answers it.
+  defp message(detail),
+    do: Prima.Refusal.message({:invalid_manifest, [{:invalid_needs, detail}]})
+
   defp refused(entry) do
     assert {:error, {:invalid_needs, reason}} = Needs.validate(manifest(entry))
     reason
@@ -411,14 +416,20 @@ defmodule Prima.Manifest.NeedsTest do
       assert {:invalid_type, "api_key", "login"} = refused(Map.delete(login(), "program"))
       refute "login" in Needs.binding_kinds()
 
-      assert Prima.Refusal.message({:invalid_needs, refused(login())}) ==
-               "The manifest is refused: needs.api_key has no key program."
+      keys = "type, reason, fields, scopes, required, attach, hosts, paths, disclose"
+      kinds = Enum.join(Prima.CredentialKinds.all() ++ ["reagent"], ", ")
 
-      assert Prima.Refusal.message({:invalid_needs, refused(Map.delete(login(), "program"))}) ==
-               "The manifest is refused: needs.api_key has the type login, which is no need type."
+      assert message(refused(login())) ==
+               "The manifest is refused: needs.api_key has no key program; its keys are #{keys}."
 
-      assert Prima.Refusal.message({:invalid_needs, {:not_a_map, 7}}) ==
-               "The manifest is refused: its needs are not valid."
+      assert message(refused(Map.delete(login(), "program"))) ==
+               "The manifest is refused: needs.api_key has the type \"login\", which is no " <>
+                 "need type; a type is a kind and a provider, such as api_key:openai.com, " <>
+                 "its kind one of #{kinds}."
+
+      assert message({:not_a_map, 7}) ==
+               "The manifest is refused: needs must be an object of need names, each to the " <>
+                 "need it declares."
     end
   end
 end

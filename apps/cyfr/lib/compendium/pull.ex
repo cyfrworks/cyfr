@@ -198,7 +198,7 @@ defmodule Compendium.Pull do
             end
 
           {:error, reason} ->
-            Logger.warning("[Compendium.Pull] #{ref}: #{inspect(reason)}")
+            Logger.warning("[Compendium.Pull] #{ref}: #{Prima.Refusal.log_text(reason)}")
             on_progress.(ref, {:failed, reason})
             {%{outcome | failed: [{ref, reason} | outcome.failed]}, visited}
         end

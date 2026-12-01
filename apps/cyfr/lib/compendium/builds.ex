@@ -567,7 +567,7 @@ defmodule Compendium.Builds do
          {:ok, manifest} <- Prima.Manifest.decode_strict(text) do
       case Prima.Manifest.Embeds.validate(manifest) do
         :ok -> resolve_all(ctx, Prima.Manifest.Embeds.from_manifest(manifest))
-        {:error, refused} -> {:error, refused}
+        {:error, refused} -> {:error, {:invalid_manifest, [refused]}}
       end
     else
       _no_manifest_to_read -> {:ok, []}

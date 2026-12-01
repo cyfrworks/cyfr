@@ -85,7 +85,7 @@ defmodule Sanctum.Gate.ErrorAdoptionTest do
     # this vocabulary's, among them a pulled reagent's WIT layer that names
     # an unsafe path and a layer that is not a gzip or tar archive: what the
     # registry served, which no caller branches on.
-    "apps/cyfr/lib/compendium/oci/client.ex" => 14,
+    "apps/cyfr/lib/compendium/oci/client.ex" => 12,
     # What is wrong with a cron expression, said in the expression's own
     # terms.
     "apps/cyfr/lib/opus/schedules/cron.ex" => 10,

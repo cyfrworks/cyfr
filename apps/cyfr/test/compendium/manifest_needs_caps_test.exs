@@ -21,7 +21,7 @@ defmodule Compendium.ManifestNeedsCapsTest do
   end
 
   # The one validator as a write boundary runs it, its first failure
-  # unwrapped as the registry answers it.
+  # unwrapped.
   defmodule Manifest do
     @moduledoc false
     def validate(manifest) do
@@ -273,7 +273,7 @@ defmodule Compendium.ManifestNeedsCapsTest do
           }
         })
 
-      assert {:error, {:invalid_needs, _}} =
+      assert {:error, {:invalid_manifest, [{:invalid_needs, _}]}} =
                Compendium.Registry.publish_bytes(ctx, wasm, %{
                  name: "bad-needs",
                  version: "1.0.0",
@@ -297,11 +297,12 @@ defmodule Compendium.ManifestNeedsCapsTest do
                  manifest: manifest
                })
 
-      assert reason == {:invalid_caps, {:unknown_keys, :caps, ["flows"]}}
+      assert reason == {:invalid_manifest, [{:invalid_caps, {:unknown_keys, :caps, ["flows"]}}]}
 
       assert %Prima.Refusal{
                class: :invalid_argument,
-               message: "The manifest is refused: caps has no key flows."
+               message:
+                 "The manifest is refused: caps has no key flows; its keys are egress, storage, tools, limits."
              } = Sanctum.Refusals.classify(reason)
     end
 
@@ -313,14 +314,14 @@ defmodule Compendium.ManifestNeedsCapsTest do
           "setup" => %{"policy" => %{"allowed_domains" => ["a.example"]}}
         })
 
-      assert {:error, {:unknown_manifest_keys, msg}} =
+      assert {:error, {:invalid_manifest, [{:unknown_manifest_keys, msg}]}} =
                Compendium.Registry.publish_bytes(ctx, wasm, %{
                  name: "unknown-key",
                  version: "1.0.0",
                  manifest: manifest
                })
 
-      assert msg =~ "unknown top-level key(s): setup"
+      assert msg =~ "setup is no manifest key"
     end
 
     test "publish_bytes accepts well-formed needs and caps", %{ctx: ctx, wasm: wasm} do
@@ -414,12 +415,23 @@ defmodule Compendium.ManifestNeedsCapsTest do
       good = %{"tincture" => %{"connect" => ["api.example.com", "*.example.org"]}}
       assert :ok = Manifest.validate(good)
 
-      for bad <- ["*", "https://x.com", "1.2.3.4", "x.com/path", "x.com:8080", "evil.com\n"] do
+      # Each refused entry is named in quotes, a newline as a question mark.
+      for {bad, named} <- [
+            {"*", ~s("*")},
+            {"https://x.com", ~s("https://x.com")},
+            {"1.2.3.4", ~s("1.2.3.4")},
+            {"x.com/path", ~s("x.com/path")},
+            {"x.com:8080", ~s("x.com:8080")},
+            {"evil.com\n", ~s("evil.com?")}
+          ] do
         assert {:error, {:invalid_tincture, msg}} =
                  Manifest.validate(%{"tincture" => %{"connect" => [bad]}}),
                "#{inspect(bad)} must refuse"
 
-        assert msg =~ inspect(bad)
+        assert msg ==
+                 "tincture.connect names #{named}; each entry is a bare domain such as " <>
+                   "api.example.com or *.example.com, with no scheme, port, path, IP address " <>
+                   "or bare wildcard"
       end
     end
 
@@ -427,13 +439,19 @@ defmodule Compendium.ManifestNeedsCapsTest do
       assert :ok =
                Manifest.validate(%{
                  "dependencies" => %{
-                   "static" => ["x:local.files", %{"ref" => "c:local.http"}],
+                   "static" => ["r:local.files", %{"ref" => "t:local.http"}],
                    "dynamic" => %{"discovery" => "entry.search"}
                  }
                })
 
       assert {:error, {:invalid_dependencies, _}} =
                Manifest.validate(%{"dependencies" => %{"static" => [%{"nope" => true}]}})
+
+      # A ref the activation cannot name is refused at the write, in the
+      # parse's own sentence.
+      assert {:error,
+              {:invalid_dependencies, "dependencies.static entry 1 names \"x:local.files\"" <> _}} =
+               Manifest.validate(%{"dependencies" => %{"static" => ["x:local.files"]}})
 
       assert {:error, {:invalid_dependencies, _}} =
                Manifest.validate(%{"dependencies" => %{"static" => "x:local.files"}})

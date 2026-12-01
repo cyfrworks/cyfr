@@ -64,12 +64,18 @@ defmodule Prima.Manifest.Results do
           {:ok, normalized}
 
         {:error, %{path: path, reason: reason}} ->
-          refuse("results.#{name}: the shape is refused at \"#{path}\" (#{reason})")
+          refuse(
+            "results.#{name}: the shape at #{where(path)} is refused for " <>
+              Map.fetch!(Shape.reasons(), reason)
+          )
       end
     else
       refuse("results keys are functions' canonical names, as api#quote")
     end
   end
+
+  defp where(""), do: "its root"
+  defp where(path), do: path
 
   defp refuse(sentence), do: {:error, {:invalid_results, sentence}}
 end

@@ -4,6 +4,8 @@
 defmodule Prima.ManifestTest do
   use ExUnit.Case, async: true
 
+  doctest Prima.Manifest
+
   import ExUnit.CaptureLog
 
   alias Prima.Manifest
@@ -80,8 +82,9 @@ defmodule Prima.ManifestTest do
       assert {:error, {:invalid_manifest, [{:unknown_manifest_keys, message}]}} =
                validate(%{"setup" => %{}, "caps" => "nope"})
 
-      assert message =~ "unknown top-level key(s): setup"
-      assert message =~ "Known keys: " <> Enum.join(Manifest.known_keys(), ", ")
+      assert message ==
+               "setup is no manifest key; remove it, or use one of " <>
+                 Enum.join(Manifest.known_keys(), ", ")
 
       # The block validators speak sentences; needs and caps their terms.
       assert {:error, {:invalid_manifest, [{:invalid_tincture, text}]}} =
@@ -224,6 +227,121 @@ defmodule Prima.ManifestTest do
 
       assert {:error, {:invalid_manifest, [{:invalid_results, _}]}} =
                validate(%{"results" => "nope", "examples" => "nope"})
+    end
+  end
+
+  describe "words/1" do
+    # Each block refusal the validator answers, the manifest that meets
+    # it and its words: a block's sentence as it is, a block that refuses
+    # in its own terms worded by its owner.
+    @worded [
+      {%{"setup" => %{}}, :unknown_manifest_keys, "setup is no manifest key; remove it"},
+      {%{"tincture" => %{}, "agent" => %{}}, :invalid_kind,
+       "it declares both a tincture block and an agent block; keep the tincture block for " <>
+         "a tincture, or the agent block for an agent"},
+      {%{"tincture" => %{"connect" => ["https://x.com"]}}, :invalid_tincture,
+       ~s(tincture.connect names "https://x.com"; each entry is a bare domain)},
+      {%{"results" => 5}, :invalid_results,
+       "results must be an object of function names to shapes"},
+      {%{"examples" => 5}, :invalid_examples,
+       "examples must be an object of function names to examples"},
+      {%{"agent" => %{"tools" => []}}, :invalid_agent,
+       "agent has no key tools; its keys are brain and model"},
+      {%{"asks" => 5}, :invalid_asks, "asks must be a list"},
+      {%{"dependencies" => %{"static" => [7]}}, :invalid_dependencies,
+       "dependencies.static entry 1 is 7; each entry is a reference such as r:local.helper, " <>
+         "or an object whose ref is one"},
+      {%{"provides" => %{"r:local.db" => %{}}}, :invalid_provides,
+       "provides names r:local.db, which dependencies.static does not; add it there, or " <>
+         "remove it from provides"},
+      {%{"caps" => %{"flows" => []}}, :invalid_caps,
+       "caps has no key flows; its keys are egress, storage, tools, limits"},
+      {%{"caps" => %{"egress" => 5}}, :invalid_caps,
+       "caps.egress must be an object of domains, methods, schemes, private_ips, each a " <>
+         "list of text"},
+      {%{"needs" => 7}, :invalid_needs,
+       "needs must be an object of need names, each to the need it declares"},
+      {%{"needs" => %{"api" => 7}}, :invalid_needs,
+       "needs.api must be an object with at least its type and its reason"},
+      {%{"asks" => List.duplicate(%{"name" => "notify", "title" => "Notify"}, 2)}, :invalid_asks,
+       "asks names notify more than once; name each action once"}
+    ]
+
+    test "each block refusal reads as its words, and Prima.Refusal says them" do
+      for {manifest, tag, words} <- @worded do
+        assert {:error, {:invalid_manifest, [{^tag, _detail} = failure]} = refused} =
+                 validate(manifest)
+
+        assert Manifest.words(failure) =~ words, inspect(tag)
+
+        assert %Prima.Refusal{class: :invalid_argument, message: message} =
+                 Prima.Refusal.classify(refused)
+
+        assert message == "The manifest is refused: #{Manifest.words(failure)}.", inspect(tag)
+      end
+    end
+
+    test "a refused key, path or value is named printable and bounded, never raw" do
+      short = "probe\n\e[31mred"
+      long = String.duplicate("marker-", 572)
+
+      for raw <- [short, long],
+          manifest <- [
+            %{raw => true},
+            %{"examples" => %{raw => []}},
+            %{"agent" => %{raw => 1}},
+            %{"dependencies" => %{"static" => [raw]}},
+            %{"tincture" => %{"connect" => [raw]}},
+            %{"tincture" => %{"frame" => %{raw => 1}}},
+            %{"caps" => %{"storage" => %{"paths" => [raw]}}},
+            %{"caps" => %{raw => 1}},
+            %{"needs" => %{"api" => %{"type" => "api_key:x.com", "reason" => "r", raw => 1}}},
+            %{"needs" => %{raw => %{}}},
+            %{"provides" => %{raw => %{}}}
+          ] do
+        assert {:error, {:invalid_manifest, [failure]}} = validate(manifest)
+        words = Manifest.words(failure)
+
+        refute String.contains?(words, ["\n", "\e", String.slice(long, 0, 70)]),
+               "#{inspect(manifest, limit: 3, printable_limit: 20)} reads #{words}"
+      end
+
+      assert Prima.JCS.words(
+               {:invalid_value, ["dependencies", "dynamic", short], :nil_not_permitted}
+             ) ==
+               "dependencies.dynamic.probe??[31mred is null: remove the key; a digest covers " <>
+                 "text, whole numbers, true, false, lists and objects alone"
+
+      assert Prima.JCS.words(
+               {:invalid_value, ["dependencies", "dynamic", long], :nil_not_permitted}
+             ) =~
+               "dependencies.dynamic.a key of 4004 characters is null"
+    end
+
+    test "a credential need's empty hosts or paths is told it needs at least one" do
+      need = %{"type" => "api_key:x.com", "reason" => "r", "hosts" => ["x.com"]}
+
+      assert {:error, {:invalid_manifest, [hosts]}} =
+               validate(%{"needs" => %{"api" => Map.put(need, "hosts", [])}})
+
+      assert Manifest.words(hosts) == "needs.api.hosts must be a list of at least one host name"
+
+      assert {:error, {:invalid_manifest, [paths]}} =
+               validate(%{"needs" => %{"api" => Map.put(need, "paths", [])}})
+
+      assert Manifest.words(paths) ==
+               "needs.api.paths must be a list of at least one path, each beginning with /, " <>
+                 "or left out"
+    end
+
+    test "provides refusals the registry makes at publish read in the block's words" do
+      assert Manifest.words({:invalid_provides, {:undeclared, "r:local.db", "absent"}}) ==
+               "provides gives r:local.db the need absent, which r:local.db does not declare; " <>
+                 "remove it, or name a need r:local.db declares"
+
+      assert Manifest.words({:invalid_provides, {:no_attach, "r:local.db", "signing"}}) ==
+               "provides gives r:local.db the need signing, which r:local.db only discloses " <>
+                 "and never attaches, so providing it does nothing; remove it"
     end
   end
 

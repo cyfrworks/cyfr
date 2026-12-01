@@ -192,18 +192,15 @@ defmodule Compendium.AutoIndexer do
         :pending -> :projection_unavailable
       end
 
-    Logger.warning("[AutoIndexer] Failed to register #{Enum.join(segs, "/")}: #{inspect(reason)}")
+    # The refusal's sentence, which the person reads too: a refused
+    # manifest's input reaches the log only as the sentence names it.
+    error = Sanctum.Refusals.render(reason)
+    Logger.warning("[AutoIndexer] Failed to register #{Enum.join(segs, "/")}: #{error}")
 
     error_entry =
       case extract_segment_metadata(segs) do
         {:ok, name, version, kind, _publisher} ->
-          %{
-            name: name,
-            version: version,
-            kind: kind,
-            status: "error",
-            error: Sanctum.Refusals.render(reason)
-          }
+          %{name: name, version: version, kind: kind, status: "error", error: error}
 
         _ ->
           %{
@@ -211,7 +208,7 @@ defmodule Compendium.AutoIndexer do
             version: "unknown",
             kind: "unknown",
             status: "error",
-            error: Sanctum.Refusals.render(reason)
+            error: error
           }
       end
 
