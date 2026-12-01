@@ -268,8 +268,8 @@ defmodule Prima.ReagentFeatures do
         path = if Enum.all?(segments, &is_binary/1), do: Enum.join(segments, "/")
 
         if wit_path?(path) and not MapSet.member?(seen, path),
-           do: {:cont, {:ok, [{path, bytes} | acc], MapSet.put(seen, path)}},
-           else: {:halt, {:error, :wit_invalid}}
+          do: {:cont, {:ok, [{path, bytes} | acc], MapSet.put(seen, path)}},
+          else: {:halt, {:error, :wit_invalid}}
 
       _file, _acc ->
         {:halt, {:error, :wit_invalid}}
