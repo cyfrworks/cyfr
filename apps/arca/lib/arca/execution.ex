@@ -214,6 +214,7 @@ defmodule Arca.Execution do
   end
 
   # arca:db-raise-ok its caller rescues around it.
+  # arca:unscoped-ok the row's athanor is the one admit/2 matched to its execution grant's.
   defp admit(attrs, opts, grant, verify) do
     athanor_id = Map.fetch!(attrs, :athanor_id)
     attempt_id = Keyword.get(opts, :attempt) || Arca.ExecutionAttempts.generate_id()
