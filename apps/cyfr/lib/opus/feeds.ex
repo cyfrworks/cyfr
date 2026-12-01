@@ -12,7 +12,7 @@ defmodule Opus.Feeds do
 
     * The most live feeds an athanor holds is the platform setting
       `max_feeds_per_athanor` (0 is no ceiling), read at each bind and
-      counted under the athanor's lock in the transaction that inserts a
+      counted in the transaction that inserts a
       feed (`Arca.CronSchedule.create_feed/2`, which takes it as `cap:`),
       apart from the schedules' own.
     * `list/1` answers the caller's athanor's live feeds, each as

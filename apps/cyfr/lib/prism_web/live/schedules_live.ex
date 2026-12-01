@@ -430,8 +430,8 @@ defmodule PrismWeb.SchedulesLive do
   end
 
   # `schedule.update`'s arguments for the form as submitted, against the
-  # definition the form was opened with, which the store compares under
-  # the row's lock. The name, the time, the missed-run policy and the input
+  # definition the form was opened with, which the store compares in its
+  # write's transaction. The name, the time, the missed-run policy and the input
   # or line are always sent; the reference and the profile only when they
   # changed, as naming them binds the schedule again (and resolves an
   # unversioned reference anew). Emptied arguments call the function with

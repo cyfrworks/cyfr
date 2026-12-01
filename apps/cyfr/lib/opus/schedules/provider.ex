@@ -60,7 +60,7 @@ defmodule Opus.Schedules.Provider do
   (`aqua_writer/1`), or through a turn of theirs, the soul's or a crew
   member's alike, under Aqua's grant (`writer/2`). A key's call, a
   tincture's and any other caller is refused `:aqua_line_by_person`, and
-  the store holds the same rule under the row's lock
+  the store holds the same rule in its write's transaction
   (`Arca.CronSchedule.update/4`). Its name is a label, which the fire does
   not say: renaming, pausing, resuming and deleting one are a schedule's
   ordinary writes, as for any schedule. No other agent is a schedule's
@@ -110,7 +110,7 @@ defmodule Opus.Schedules.Provider do
   The cap is the platform setting `max_schedules_per_athanor` (0 is no
   ceiling), read at each create and handed to `Arca.CronSchedule.create/2`,
   which counts the athanor's non-deleted schedules, a paused one included,
-  and inserts in one transaction under the athanor's row lock.
+  and inserts in one transaction under the database's write lock.
   """
 
   # The one kind of row this tool reads and writes.
@@ -467,7 +467,7 @@ defmodule Opus.Schedules.Provider do
   def handle("schedule", %Context{} = ctx, %{"action" => "update", "schedule_id" => id} = args) do
     # A definition given is compared first, so a caller who read an
     # older schedule hears that, never a refusal about what the schedule
-    # has become; the store's comparison under the row's lock decides.
+    # has become; the store's comparison in its write's transaction decides.
     with {:ok, writer} <- writer(ctx, args),
          {:schedule, {:ok, schedule}} <- {:schedule, schedule(ctx, id)},
          :ok <- Arca.CronSchedule.as_read(schedule, args["definition"]),
@@ -953,7 +953,7 @@ defmodule Opus.Schedules.Provider do
        do: {:error, reason}
 
   # The store's own refusal of what a fire would say (`fire_fits/1`, asked
-  # under the row's lock) is answered as the tool's.
+  # in its write's transaction) is answered as the tool's.
   defp store_refusal({:invalid_argument, _said} = refused, _id), do: {:error, refused}
 
   defp store_refusal(reason, id), do: {:error, format_store_error(reason, id)}
@@ -1204,7 +1204,7 @@ defmodule Opus.Schedules.Provider do
 
   # A row's fire, with who set it, is no longer than a message a fire may
   # send; a reagent's row fires no line. The store asks it of the row as
-  # an update leaves it, under the row's lock (`Arca.CronSchedule.update/4`),
+  # an update leaves it, in its transaction (`Arca.CronSchedule.update/4`),
   # and a create of the row it makes.
   defp fire_fits(%{reference: @aqua_line} = row) do
     line =
