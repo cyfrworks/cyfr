@@ -673,7 +673,7 @@ defmodule Compendium.Builds do
     names =
       case Arca.list_typed(actor, folder) do
         {:ok, entries} ->
-          for {file, :file} <- entries, String.ends_with?(file, ".wit"), do: file
+          for {file, :file} <- entries, Prima.ReagentFeatures.wit_path?(file), do: file
 
         {:error, _reason} ->
           []

@@ -55,14 +55,18 @@ defmodule Prima.Manifest.Embeds do
       A manifest file changed in the unit changes no row until it is
       registered again, and so proved again.
     * **Signed** by admission, read from the row the run's digest comes
-      from (`Opus.Admission`), into the assignment's `reagent.libraries`
+      from, whose release digest admission re-derives from that row's
+      digest and manifest first, a root's row and a dynamic child's alike,
+      refusing one that does not as the integrity alarm
+      (`Opus.Admission`), into the assignment's `reagent.libraries`
       (`Prima.Assignment`), MAC'd with the assign key: absent for none,
       1 or 2 otherwise. A count past `max/0` never signs, and every reader
       refuses one as malformed, as it refuses 0 written.
     * **Trusted** by the runner (`apps/locus/runner`), which holds the
       store to one memory more than the count and every memory to one
-      total, the node's `max_memory_bytes`, and refuses bytes that define
-      more memories than that before instantiating them. The count is a
+      total, the node's `max_memory_bytes`, and refuses a reagent whose
+      instantiation would make more memories than that, or whose memories
+      it cannot count beforehand, before instantiating it. The count is a
       ceiling, never an exact figure: a reagent holding fewer runs.
 
   What the bytes prove, at every registration: each pinned library is
