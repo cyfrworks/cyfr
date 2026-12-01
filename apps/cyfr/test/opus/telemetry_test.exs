@@ -417,7 +417,10 @@ defmodule Opus.TelemetryTest do
     end
 
     test "an HTTP request and a storage call name the entry that made them as entry_ref" do
-      for name <- ["http.request", "storage.call"] do
+      for {name, keys} <- [
+            {"http.request", ~w(entry_ref hostname method status)a},
+            {"storage.call", ~w(action entry_ref status)a}
+          ] do
         %{"message" => message} = emitted!(name)
         event = Opus.Host.RunnerEvents.event(name)
 
@@ -426,6 +429,7 @@ defmodule Opus.TelemetryTest do
         assert metadata == Map.new(message["metadata"], &emitted_member/1)
 
         assert "r:" <> _ = metadata.entry_ref
+        assert Enum.sort(Map.keys(metadata)) == keys
       end
     end
   end

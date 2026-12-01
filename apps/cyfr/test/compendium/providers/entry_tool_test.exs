@@ -15,6 +15,18 @@ defmodule Compendium.Providers.EntryToolTest do
 
   alias Compendium.Provider
 
+  # The members a listed entry and an inspected one carry, exactly: the
+  # answer names its entry by entry_ref and kind and by no other key.
+  @listed_keys ~w(athanor_id category description digest entry_ref exports forked_from
+                  functions id imports inserted_at kind license manifest name provenance
+                  publisher publisher_id release_digest shipped_versions signature_verified
+                  signer_identity signer_issuer size source superseded tags updated_at
+                  upstream_superseded version)a
+  @inspected_keys ~w(athanor_id category description digest entry_ref exports functions id
+                     imports inserted_at kind license manifest name publisher publisher_id
+                     release_digest signature_verified signer_identity signer_issuer size
+                     source tags updated_at version)
+
   setup tags do
     Cyfr.Test.Sandbox.setup!(tags)
 
@@ -62,7 +74,7 @@ defmodule Compendium.Providers.EntryToolTest do
       assert ref == "#{kind}:local.weather:0.1.0"
       assert total == length(entries)
       assert Enum.all?(entries, &(&1.kind == kind))
-      refute Enum.any?(entries, &Map.has_key?(&1, :type))
+      for listed <- entries, do: assert(Enum.sort(Map.keys(listed)) == @listed_keys)
     end
 
     # Without a kind, both entries of the name are listed.
@@ -80,7 +92,7 @@ defmodule Compendium.Providers.EntryToolTest do
              entry(ctx, %{"action" => "inspect", "reference" => "r:local.weather:0.1.0"})
 
     assert %{"entry_ref" => "r:local.weather:0.1.0", "kind" => "r"} = inspected
-    refute Map.has_key?(inspected, "type")
+    assert Enum.sort(Map.keys(inspected)) == @inspected_keys
 
     assert [_ | _] = functions = inspected["functions"]
     assert "api#run" in Enum.map(functions, & &1["name"])

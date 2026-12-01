@@ -473,6 +473,15 @@ defmodule Opus.Host.StorageTest do
       assert secret.field == "API_KEY" and not Map.has_key?(secret, :reason)
       assert secret.entry_ref == fixture.entry_ref
 
+      # Each audit carries these members exactly; only a disclosure
+      # refusal adds its reason.
+      audit_keys =
+        ~w(athanor_id attempt consent_id entry_ref execution_id fence field runner service
+           user_id)a
+
+      assert Enum.sort(Map.keys(refused)) == Enum.sort([:reason | audit_keys])
+      assert Enum.sort(Map.keys(secret)) == audit_keys
+
       # The same field-name bound as a secret denial: a name that is no
       # field name is lost and audits nothing.
       for name <- ["", String.duplicate("f", 257), "bad\nname"] do

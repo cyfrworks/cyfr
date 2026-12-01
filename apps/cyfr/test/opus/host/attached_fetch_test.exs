@@ -958,6 +958,11 @@ defmodule Opus.Host.AttachedFetchTest do
       assert audit.destination == "http://127.0.0.1:#{port}"
       assert audit.execution_id == fixture.execution_id and audit.runner == fixture.runner
       assert audit.entry_ref == fixture.entry_ref
+
+      assert Enum.sort(Map.keys(audit)) ==
+               ~w(athanor_id attempt connection consent_id destination entry_ref execution_id
+                  fence field runner service user_id)a
+
       refute inspect(audit) =~ @secret
 
       # The value joined the attempt's masking set: a failure message
