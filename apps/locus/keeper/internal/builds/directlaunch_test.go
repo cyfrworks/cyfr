@@ -238,19 +238,25 @@ func deadWithin(pid int, d time.Duration) bool {
 }
 
 // directRun runs plan through Run under a direct launcher, answering what
-// it built, its error and the files its output lines carried.
-func directRun(t *testing.T, plan *Plan, deadline time.Duration) (Built, error, map[string]string) {
+// it built, its error, the files its output lines carried and its log, each
+// progress line as a client keeps it, "stage: message"
+// (Prima.BuilderProtocol.diagnostic/2).
+func directRun(t *testing.T, plan *Plan, deadline time.Duration) (Built, error, map[string]string, []string) {
 	t.Helper()
-	var lines []string
+	var lines, log []string
 	built, err := Run(context.Background(), NewDirectLauncher(t.TempDir()), plan, RunOptions{Place: "build-direct",
 		Deadline: time.Now().Add(deadline), BudgetMs: uint64(deadline.Milliseconds()), Cap: 2, Log: &testLog{},
 		Hand: func(line []byte) error {
-			if strings.Contains(string(line), `"type":"output"`) {
+			var progress struct{ Type, Stage, Message string }
+			switch {
+			case strings.Contains(string(line), `"type":"output"`):
 				lines = append(lines, string(line))
+			case json.Unmarshal(line, &progress) == nil && progress.Type == "progress":
+				log = append(log, progress.Stage+": "+progress.Message)
 			}
 			return nil
 		}})
-	return built, err, carried(t, lines)
+	return built, err, carried(t, lines), log
 }
 
 // A build past its deadline has its group killed and answers timeout,
@@ -258,7 +264,7 @@ func directRun(t *testing.T, plan *Plan, deadline time.Duration) (Built, error, 
 func TestADirectBuildPastItsDeadlineIsKilledAndATimeout(t *testing.T) {
 	start := time.Now()
 	plan := &Plan{language: "javascript", targetType: "tincture", argv: []string{"/bin/sh", "-c", "exec sleep 30"}}
-	_, err, _ := directRun(t, plan, 300*time.Millisecond)
+	_, err, _, _ := directRun(t, plan, 300*time.Millisecond)
 	refusalIs(t, err, builderprotocol.Timeout(300))
 	if took := time.Since(start); took > 10*time.Second {
 		t.Fatalf("answered after %v", took)
@@ -279,7 +285,7 @@ func TestATinctureBuildsWithNpm(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	built, err, files := directRun(t, plan, 5*time.Minute)
+	built, err, files, _ := directRun(t, plan, 5*time.Minute)
 	if err != nil {
 		t.Fatalf("%v: %v", err, built)
 	}
@@ -323,7 +329,7 @@ impl exports::api::Guest for Echo {
 	if err != nil {
 		t.Fatal(err)
 	}
-	built, err, files := directRun(t, plan, 15*time.Minute)
+	built, err, files, _ := directRun(t, plan, 15*time.Minute)
 	if err != nil {
 		t.Fatalf("%v", err)
 	}
@@ -425,7 +431,7 @@ func TestAReagentThatEmbedsLibrariesBuildsWithCargoAndWac(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	built, err, files := directRun(t, plan, 15*time.Minute)
+	built, err, files, _ := directRun(t, plan, 15*time.Minute)
 	if err != nil {
 		t.Fatalf("%v", err)
 	}
@@ -447,6 +453,122 @@ func TestAReagentThatEmbedsLibrariesBuildsWithCargoAndWac(t *testing.T) {
 		if !slices.Contains(nested, l.Digest) {
 			t.Errorf("%s (%s) is not among the reagent's nested components %v", l.Reference, l.Digest, nested)
 		}
+	}
+}
+
+// The build lays a library's own package alone, so a package its WIT uses
+// is the embedding reagent's to supply, as the builder supplies only
+// cyfr:host's. A library whose WIT, a file named with a space, uses
+// wasi:clocks is built here as a reagent with that package in its
+// wit/deps; a reagent that embeds it without the package fails to compile,
+// its log naming the package missing, and the same reagent whose own
+// wit/deps carry it builds and is composed with the library.
+func TestALibrarysWITUsesOnlyWhatTheEmbeddingReagentSupplies(t *testing.T) {
+	if !availableHere("rust") {
+		t.Skip("the rust toolchain is not here: cargo and rustc with the wasm32-wasip2 target")
+	}
+	if !composerAvailable() {
+		t.Skip("wac is not on PATH (scripts/wac.sh install _tools)")
+	}
+	clocks := `package wasi:clocks@0.2.0;
+
+interface wall-clock {
+    record datetime {
+        seconds: u64,
+        nanoseconds: u32,
+    }
+}
+`
+	clock := `package local:clock@1.0.0;
+
+interface api {
+    use wasi:clocks/wall-clock@0.2.0.{datetime};
+
+    stamp: func() -> datetime;
+}
+
+world library {
+    export api;
+}
+`
+	library := `wit_bindgen::generate!({ path: "wit", world: "library", generate_all });
+
+use exports::local::clock::api::{Datetime, Guest};
+
+struct Clock;
+export!(Clock);
+
+impl Guest for Clock {
+    fn stamp() -> Datetime {
+        Datetime { seconds: 7, nanoseconds: 0 }
+    }
+}
+`
+	plan, err := Prepare(context.Background(), request("rust", "reagent", false, "src/lib.rs", library,
+		"wit/my clock.wit", clock, "wit/deps/clocks/wall-clock.wit", clocks), Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err, lib, log := directRun(t, plan, 15*time.Minute)
+	if err != nil {
+		t.Fatalf("the library: %v\n%s", err, strings.Join(log, "\n"))
+	}
+	wasm := []byte(lib[builderprotocol.ReagentWasm])
+	h := sha256.Sum256(wasm)
+	digest := "sha256:" + hex.EncodeToString(h[:])
+	world := `package local:consumer@0.1.0;
+
+world reagent {
+    import local:clock/api@1.0.0;
+
+    export api: interface {
+        seconds: func() -> u64;
+    }
+}
+`
+	consumer := `wit_bindgen::generate!({ path: "wit", world: "reagent", generate_all });
+
+struct Consumer;
+export!(Consumer);
+
+impl exports::api::Guest for Consumer {
+    fn seconds() -> u64 {
+        local::clock::api::stamp().seconds
+    }
+}
+`
+	embedding := func(files ...string) builderprotocol.Request {
+		req := request("rust", "reagent", false, append([]string{"src/lib.rs", consumer, "wit/world.wit", world,
+			"Cargo.lock", lib[builderprotocol.ReagentLockfile]}, files...)...)
+		req.Libraries = []builderprotocol.Library{{Reference: "r:local.clock:1.0.0", Digest: digest, Wasm: wasm,
+			Wit: []builderprotocol.Source{{Path: "my clock.wit", Bytes: []byte(clock)}}}}
+		return req
+	}
+	plan, err = Prepare(context.Background(), embedding(), Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err, _, log = directRun(t, plan, 15*time.Minute)
+	refusalIs(t, err, builderprotocol.FailedStatus(101))
+	missing := "package 'wasi:clocks@0.2.0' not found"
+	named := slices.IndexFunc(log, func(line string) bool { return strings.Contains(line, missing) })
+	if named < 0 {
+		t.Fatalf("no line of the log names %s:\n%s", missing, strings.Join(log, "\n"))
+	}
+	t.Logf("the line naming the package: %q", log[named])
+	plan, err = Prepare(context.Background(), embedding("wit/deps/clocks/wall-clock.wit", clocks), Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err, files, log := directRun(t, plan, 15*time.Minute)
+	if err != nil {
+		t.Fatalf("with wasi:clocks supplied: %v\n%s", err, strings.Join(log, "\n"))
+	}
+	if files["wit/deps/embeds-1/my clock.wit"] != clock || files["wit/deps/clocks/wall-clock.wit"] != clocks {
+		t.Fatalf("the WIT folder built against: %v", slices.Sorted(maps.Keys(files)))
+	}
+	if nested := nestedDigests(t, []byte(files[builderprotocol.ReagentWasm])); !slices.Contains(nested, digest) {
+		t.Fatalf("the library (%s) is not among the reagent's nested components %v", digest, nested)
 	}
 }
 
