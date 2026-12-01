@@ -17,7 +17,6 @@ import (
 	"io"
 	"iter"
 	"maps"
-	"net/url"
 	"os"
 	"os/exec"
 	"path"
@@ -131,19 +130,9 @@ const (
 	// database's.
 	schemaExpr = `IO.puts("CYFR_SCHEMA=" <> Arca.SchemaFingerprint.current()); IO.puts("CYFR_RELEASE=" <> Prima.Version.current())`
 
-	// pgProbeMajor is the major of the client image the server's major is
-	// read with (pgClientImages); the dump and the restore then run in the
-	// server's own major.
-	pgProbeMajor = 18
-	// pgURLVariable is the shell variable a postgres container reads the
-	// database URL into from its standard input, so the URL is on no argv
-	// and in no environment outside the container's shell.
-	pgURLVariable = "CYFR_UPDATE_PG_URL"
-
 	pullTimeout       = 30 * time.Minute
 	composeRunTimeout = 2 * time.Minute
 	stopTimeout       = 10 * time.Minute
-	dumpTimeout       = 60 * time.Minute
 	// startHealth bounds the wait for cyfr's health in an update's and a
 	// restore's start: a release's migrations run in that start.
 	startHealth = 900 * time.Second
@@ -174,43 +163,6 @@ var stopOrder = []string{"caddy", "tailscale", "cyfr", "locus", "locus-guard"}
 var managedRepositories = []string{release.RepoCyfr, release.RepoCyfrLocus, release.RepoCaddy, release.RepoTailscale}
 
 var manifestDigest = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
-
-// pgClientImages are the PostgreSQL client images the update and the
-// restore run, given the database URL on the host's network, by the server
-// major each serves: every one pinned by digest, never a tag a registry
-// may move, and a server major not named here is refused before anything
-// changes (errPostgresMajorUnpinned). They are the supported PostgreSQL
-// majors' current releases, 18 the one CI's PostgreSQL service runs;
-// TestPostgresClientImagesArePinned holds the table to that shape and to
-// CI's service image.
-var pgClientImages = map[int]string{
-	14: "postgres:14.24@sha256:14bfab572eec6abf65892e1db7c3ba8d41b2a2855c1b143664907d6e146eb6e1",
-	15: "postgres:15.19@sha256:c961aa287d8698297cb26cdfadfbe9fd2cbaf77e53cfffe9636e8d8a1e4d842c",
-	16: "postgres:16.15@sha256:ca0bd484cb98bf4b24eb1010e73fb3fcbd6714d240fbc1a10eea5b7dbecb641d",
-	17: "postgres:17.11@sha256:2d2b8998d31037bf721cfdf764d76ba74171b4fab3431b7f72c27c56ddbdf9e3",
-	18: "postgres:18.6@sha256:74935e72241653ca55e0414067e6d8763aceb8a810eb51b452253ec3dcfc4336",
-}
-
-// errPostgresMajorUnpinned is the refusal of a PostgreSQL server whose
-// major no pinned client image serves.
-type errPostgresMajorUnpinned struct{ major int }
-
-func (e errPostgresMajorUnpinned) Error() string {
-	majors := slices.Sorted(maps.Keys(pgClientImages))
-	names := make([]string, len(majors))
-	for i, m := range majors {
-		names[i] = strconv.Itoa(m)
-	}
-	return fmt.Sprintf("the PostgreSQL server is version %d, and this cyfr pins a client image for PostgreSQL %s only; a cyfr release that pins one for %d is needed ('cyfr update')", e.major, strings.Join(names, ", "), e.major)
-}
-
-// pgClientImage is the pinned client image of the server major `major`.
-func pgClientImage(major int) (string, error) {
-	if image, ok := pgClientImages[major]; ok {
-		return image, nil
-	}
-	return "", errPostgresMajorUnpinned{major}
-}
 
 // stackLacks names what of the bundled stack a compose file's services
 // lack: a service named cyfr, and a service, under any name, whose image is
@@ -531,7 +483,7 @@ func (u *updater) run() error {
 	// Every step before the stop runs under ctx and changes no deployment
 	// state, so an interrupt or a failure here leaves the stack running on
 	// the compose file and the scaffold files as they were.
-	steps := []func() error{u.readConfig, u.placeDatabase, u.probePostgres, u.fetchScaffold, u.pull, u.readRoster, u.checkKept, u.checkRoom}
+	steps := []func() error{u.readConfig, u.placeDatabase, u.fetchScaffold, u.pull, u.readRoster, u.checkKept, u.checkRoom}
 	for _, step := range steps {
 		if err := step(); err != nil {
 			if u.ctx.Err() != nil {
@@ -1505,8 +1457,8 @@ func (u *updater) composeDocker(ctx context.Context, args ...string) error {
 
 // dockerOutput runs docker as docker does and answers its stdout; its
 // stderr is echoed after the run, redacted.
-func (u *updater) dockerOutput(ctx context.Context, stdin io.Reader, args ...string) (string, error) {
-	res, err := u.engine.Docker().Run(ctx, access.Call{Args: args, Deadline: callDeadline(ctx), Stdin: stdin})
+func (u *updater) dockerOutput(ctx context.Context, args ...string) (string, error) {
+	res, err := u.engine.Docker().Run(ctx, access.Call{Args: args, Deadline: callDeadline(ctx)})
 	if len(res.Stderr) > 0 {
 		io.WriteString(u.errOut, u.redactor().Text(string(res.Stderr)))
 	}
@@ -1520,7 +1472,7 @@ func (u *updater) composeOutput(ctx context.Context, args ...string) (string, er
 	if err != nil {
 		return "", err
 	}
-	return u.dockerOutput(ctx, nil, full...)
+	return u.dockerOutput(ctx, full...)
 }
 
 // callDeadline is the deadline a docker call is held to, the one its step's
@@ -1545,17 +1497,6 @@ func callFailure(redactor *access.Redactor, res access.Result, err error) error 
 	return nil
 }
 
-// pgURLInput is the standard input a postgres container's shell reads the
-// database URL from (pgURLVariable), one line before anything the call
-// itself reads.
-func pgURLInput(url string) io.Reader {
-	return strings.NewReader(url + "\n")
-}
-
-// pgReadURL begins a postgres container's shell script: the URL read from
-// standard input into pgURLVariable.
-const pgReadURL = `IFS= read -r ` + pgURLVariable + ` && `
-
 // redactor is the update's redaction pass, the engine's own for the
 // project, taken from the engine at first use.
 func (u *updater) redactor() *access.Redactor {
@@ -1579,7 +1520,6 @@ func (u *updater) detached(timeout time.Duration) (context.Context, context.Canc
 
 // stackConfig is what the snapshot needs from cyfr's effective environment.
 type stackConfig struct {
-	adapter string // sqlite | postgres
 	// image is the image the cyfr service runs and mounts every mount of
 	// the service as resolved, through which a snapshot reads the storage
 	// as the server sees it (readThroughStack): dbPath is the SQLite
@@ -1591,10 +1531,7 @@ type stackConfig struct {
 	mounts                   []composeMount
 	dbPath, dbReal, dataPath string
 	state                    []string
-	// pgURL is CYFR_DATABASE_URL; pgMajor the server's major version.
-	pgURL   string
-	pgMajor int
-	storage string // local | s3
+	storage                  string // local | s3
 	// keyring is the snapshot's keyring file, dotenv lines.
 	keyring string
 	// kept is the Locus service's kept-homes mount, nil where the
@@ -1792,34 +1729,14 @@ func (u *updater) readConfig() error {
 	if err != nil {
 		return err
 	}
-	switch adapter := strings.ToLower(env("CYFR_DATABASE")); adapter {
-	case "", "sqlite":
-		c.adapter = "sqlite"
-		dbPath, err := settingPath("CYFR_DATABASE_PATH", path.Join(dataPath, "cyfr.db"))
-		if err != nil {
-			return err
-		}
-		if _, ok := containerToHost(dbPath); !ok {
-			return fmt.Errorf("The SQLite database %s is on no bind mount of the cyfr service, so cyfr %s cannot snapshot it; nothing was changed", dbPath, u.command)
-		}
-		c.dbPath = dbPath
-	case "postgres":
-		c.adapter = "postgres"
-		if c.pgURL = env("CYFR_DATABASE_URL"); c.pgURL == "" {
-			return fmt.Errorf("CYFR_DATABASE=postgres without CYFR_DATABASE_URL: cyfr %s has no database to snapshot; nothing was changed", u.command)
-		}
-		if strings.ContainsAny(c.pgURL, "\r\n") {
-			return errors.New("CYFR_DATABASE_URL holds a line break, which no database URL holds; nothing was changed")
-		}
-		u.redactor().Hold(c.pgURL)
-		if parsed, err := url.Parse(c.pgURL); err == nil && parsed.User != nil {
-			if password, ok := parsed.User.Password(); ok {
-				u.redactor().Hold(password)
-			}
-		}
-	default:
-		return fmt.Errorf("CYFR_DATABASE=%s is neither sqlite nor postgres; nothing was changed", adapter)
+	dbPath, err := settingPath("CYFR_DATABASE_PATH", path.Join(dataPath, "cyfr.db"))
+	if err != nil {
+		return err
 	}
+	if _, ok := containerToHost(dbPath); !ok {
+		return fmt.Errorf("The SQLite database %s is on no bind mount of the cyfr service, so cyfr %s cannot snapshot it; nothing was changed", dbPath, u.command)
+	}
+	c.dbPath = dbPath
 	switch storage := strings.ToLower(env("CYFR_STORAGE")); storage {
 	case "", "local":
 		c.storage = "local"
@@ -1866,7 +1783,7 @@ func (u *updater) readConfig() error {
 	} else {
 		f.Close()
 	}
-	if c.image == "" && (c.adapter == "sqlite" || c.storage == "local" || c.kept != nil) {
+	if c.image == "" {
 		return fmt.Errorf("the cyfr service names no image, through which cyfr %s reads its storage; nothing was changed", u.command)
 	}
 	if project, err := os.Getwd(); err == nil {
@@ -1973,61 +1890,10 @@ func sortByDepth(mounts []storageMount) {
 	})
 }
 
-// probePostgres reads the PostgreSQL server's major version, which names
-// the dump's image; the URL reaches the container on its standard input.
-func (u *updater) probePostgres() error {
-	if u.config.adapter != "postgres" {
-		return nil
-	}
-	ctx, cancel := context.WithTimeout(u.ctx, composeRunTimeout)
-	defer cancel()
-	major, err := u.serverMajor(ctx)
-	if errors.Is(err, errServerVersion) {
-		return errors.New("the PostgreSQL server's version did not read as a number; nothing was changed")
-	}
-	if err != nil {
-		return fmt.Errorf("cyfr %s could not reach the PostgreSQL server at CYFR_DATABASE_URL to read its version (%v); nothing was changed", u.command, err)
-	}
-	if _, err := pgClientImage(major); err != nil {
-		return fmt.Errorf("cyfr %s refuses: %w; nothing was changed", u.command, err)
-	}
-	u.config.pgMajor = major
-	return nil
-}
-
-// errServerVersion is serverMajor's answer when the server answered a
-// version that does not read.
-var errServerVersion = errors.New("the server's version does not read")
-
-// serverMajor reads the major version of the PostgreSQL server at the
-// configured URL through a postgres client container, the URL reaching it
-// on its standard input.
-func (u *updater) serverMajor(ctx context.Context) (int, error) {
-	answer, err := u.dockerOutput(ctx, pgURLInput(u.config.pgURL),
-		access.ContainerRun("--rm", "-i", "--network", "host", pgClientImages[pgProbeMajor],
-			"sh", "-c", pgReadURL+`exec psql "$`+pgURLVariable+`" -tAc "SHOW server_version_num"`)...)
-	if err != nil {
-		return 0, err
-	}
-	num, err := strconv.Atoi(strings.TrimSpace(answer))
-	if err != nil || num < 10000 {
-		return 0, errServerVersion
-	}
-	return num / 10000, nil
-}
-
-// pgImage is the dump's image, the pinned client of the server's own
-// major, which the probe has refused unless pgClientImages names it.
-func (u *updater) pgImage() string { return pgClientImages[u.config.pgMajor] }
-
-// pull fetches every managed image by the manifest's digest, and the dump's
-// image, before anything stops: a failure leaves the deployment as it was.
+// pull fetches every managed image by the manifest's digest before
+// anything stops: a failure leaves the deployment as it was.
 func (u *updater) pull() error {
-	refs := slices.Clone(u.compose.pulls)
-	if u.config.adapter == "postgres" {
-		refs = append(refs, u.pgImage())
-	}
-	for _, ref := range refs {
+	for _, ref := range u.compose.pulls {
 		fmt.Fprintf(u.out, "Pulling %s...\n", ref)
 		ctx, cancel := context.WithTimeout(u.ctx, pullTimeout)
 		err := u.docker(ctx, nil, nil, "pull", ref)
@@ -2423,7 +2289,7 @@ func (u *updater) removeContainers(to []byte, which string) error {
 	ctx, cancel := u.detached(stopTimeout)
 	defer cancel()
 	project := access.ProjectName(".")
-	listed, err := u.dockerOutput(ctx, nil, "ps", "-a", "--no-trunc", "--format", `{{.ID}} {{.Label "com.docker.compose.service"}}`, "--filter", "label=com.docker.compose.project="+project)
+	listed, err := u.dockerOutput(ctx, "ps", "-a", "--no-trunc", "--format", `{{.ID}} {{.Label "com.docker.compose.service"}}`, "--filter", "label=com.docker.compose.project="+project)
 	if err != nil {
 		return fmt.Errorf("cyfr %s could not list this project's containers (%v)", u.command, err)
 	}
@@ -2440,7 +2306,7 @@ func (u *updater) removeContainers(to []byte, which string) error {
 		return nil
 	}
 	slices.Sort(services)
-	if _, err := u.dockerOutput(ctx, nil, append([]string{"rm"}, ids...)...); err != nil {
+	if _, err := u.dockerOutput(ctx, append([]string{"rm"}, ids...)...); err != nil {
 		return fmt.Errorf("cyfr %s could not remove this project's containers of %s, which %s does not run (%v)", u.command, strings.Join(services, ", "), which, err)
 	}
 	fmt.Fprintf(u.out, "Removed this project's containers of services %s does not run: %s.\n", which, strings.Join(services, ", "))
@@ -2464,7 +2330,7 @@ func (u *updater) removeNetworks(to []byte, which string) error {
 	ctx, cancel := u.detached(stopTimeout)
 	defer cancel()
 	project := access.ProjectName(".")
-	listed, err := u.dockerOutput(ctx, nil, "network", "ls", "--format", `{{.ID}} {{.Label "com.docker.compose.network"}}`, "--filter", "label=com.docker.compose.project="+project)
+	listed, err := u.dockerOutput(ctx, "network", "ls", "--format", `{{.ID}} {{.Label "com.docker.compose.network"}}`, "--filter", "label=com.docker.compose.project="+project)
 	if err != nil {
 		return fmt.Errorf("cyfr %s could not list this project's networks (%v)", u.command, err)
 	}
@@ -2483,11 +2349,11 @@ func (u *updater) removeNetworks(to []byte, which string) error {
 	}
 	for _, name := range names {
 		for _, id := range unused[name] {
-			attached, err := u.dockerOutput(ctx, nil, "ps", "-a", "-q", "--no-trunc", "--filter", "network="+id, "--filter", "label=com.docker.compose.project="+project)
+			attached, err := u.dockerOutput(ctx, "ps", "-a", "-q", "--no-trunc", "--filter", "network="+id, "--filter", "label=com.docker.compose.project="+project)
 			if err != nil {
 				return failed(name, err)
 			}
-			all, err := u.dockerOutput(ctx, nil, "ps", "-a", "-q", "--no-trunc", "--filter", "network="+id)
+			all, err := u.dockerOutput(ctx, "ps", "-a", "-q", "--no-trunc", "--filter", "network="+id)
 			if err != nil {
 				return failed(name, err)
 			}
@@ -2497,11 +2363,11 @@ func (u *updater) removeNetworks(to []byte, which string) error {
 				}
 			}
 			if ours := strings.Fields(attached); len(ours) > 0 {
-				if _, err := u.dockerOutput(ctx, nil, append([]string{"rm"}, ours...)...); err != nil {
+				if _, err := u.dockerOutput(ctx, append([]string{"rm"}, ours...)...); err != nil {
 					return failed(name, err)
 				}
 			}
-			if _, err := u.dockerOutput(ctx, nil, "network", "rm", id); err != nil {
+			if _, err := u.dockerOutput(ctx, "network", "rm", id); err != nil {
 				return failed(name, err)
 			}
 		}
@@ -2837,7 +2703,7 @@ func (u *updater) ownServices(ctx context.Context) (apart map[string][]string, w
 	if err != nil {
 		return nil, nil, fmt.Errorf("docker compose could not read the stack's configuration (%v)", engineFailure(err))
 	}
-	raw, err := u.dockerOutput(ctx, nil, args...)
+	raw, err := u.dockerOutput(ctx, args...)
 	if err != nil {
 		return nil, nil, fmt.Errorf("docker compose could not read the stack's configuration (%v)", err)
 	}
@@ -2987,7 +2853,7 @@ func (u *updater) waitLiveSlots() (string, []rosterSlot, error) {
 		args, err := u.offlineEval(ctx, liveSlotsExpr)
 		output := ""
 		if err == nil {
-			output, err = u.dockerOutput(ctx, nil, args...)
+			output, err = u.dockerOutput(ctx, args...)
 		}
 		cancel()
 		if err != nil {
@@ -3021,34 +2887,6 @@ func slotNames(slots []rosterSlot) string {
 		nodes = append(nodes, fmt.Sprintf("%s (release %s)", slot.Node, slot.Release))
 	}
 	return strings.Join(nodes, ", ")
-}
-
-// dumpPostgres streams pg_dump's custom-format dump of the configured
-// database into file, from the server-major image; the URL reaches the
-// container on its standard input.
-func (u *updater) dumpPostgres(file string) error {
-	f, err := os.OpenFile(file, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
-	if err != nil {
-		return err
-	}
-	ctx, cancel := u.detached(dumpTimeout)
-	defer cancel()
-	var stderr bytes.Buffer
-	res, err := u.engine.Docker().Run(ctx, access.Call{
-		Args: access.ContainerRun("--rm", "-i", "--network", "host", u.pgImage(),
-			"sh", "-c", pgReadURL+`exec pg_dump --format=custom --no-owner "$`+pgURLVariable+`"`),
-		Deadline: callDeadline(ctx),
-		Stdin:    pgURLInput(u.config.pgURL),
-		Stdout:   f,
-		Stderr:   &stderr,
-	})
-	if stderr.Len() > 0 {
-		io.WriteString(u.errOut, u.redactor().Text(stderr.String()))
-	}
-	if err := errors.Join(callFailure(u.redactor(), res, err), f.Sync(), f.Close()); err != nil {
-		return fmt.Errorf("pg_dump in %s failed: %w", u.pgImage(), err)
-	}
-	return nil
 }
 
 // writeNewFile creates path, 0600, refusing an existing one, and syncs it.

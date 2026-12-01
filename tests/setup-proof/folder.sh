@@ -55,5 +55,5 @@ seed() {
   sed -e "s|^CYFR_PORT=.*|CYFR_PORT=$PORT|" -e 's|^CYFR_LOCUS_BUILDS_KEY=.*|CYFR_LOCUS_BUILDS_KEY=|' \
     -e "s|^CYFR_LINK_KEY=.*|CYFR_LINK_KEY=$key|" -e "s|^CYFR_LINK_PUBLIC=.*|CYFR_LINK_PUBLIC=$public|" \
     -e '/^CYFR_DIRECTORY_URL=/d;/^CYFR_REGISTRY_URL=/d;/^CYFR_PRIVATE_EGRESS_TARGETS=/d' "$ROOT/.env.example" >"$D/.env.example"
-  printf '%s\n' "" CYFR_AUTO_MIGRATE=on "$@" >>"$D/.env.example"
+  printf '%s\n' "" "$@" >>"$D/.env.example"
 }

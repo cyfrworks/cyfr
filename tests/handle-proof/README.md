@@ -55,7 +55,7 @@ and image, its database's container and its named volume
 the scratch directory with the run's authority key and every token.
 `PROOF_RUN_PREFIX` prefixes every container's and volume's name. The one
 exception is the release: it is built through `tests/release-boot/release.sh`
-into the shared `_build/prod_release_boot_sqlite` with its reuse stamp,
+into the shared `_build/prod_release_boot` with its reuse stamp,
 under the proof's own heavy-check, as every other release proof builds it.
 
 ## Steps

@@ -130,7 +130,6 @@ PY
 # proof sources them, with the tree, the build and the cell the test's.
 cat >"$scratch/drive.sh" <<'SH'
 set -euo pipefail
-ADAPTER=sqlite
 WORK="$DRIVE_SCRATCH/work"
 mkdir -p "$WORK"
 source "$DRIVE_CHECKOUT/tests/release-boot/release.sh"
@@ -189,7 +188,7 @@ chmod +x "$tree/scripts/fetch-prebuilt-binaries.sh"
 git -C "$tree" add -A
 git -C "$tree" commit -qm base
 
-reused() { [ "$(status_of drive reuse)" = 0 ] || { cat "$scratch/out" >&2; fail "$1"; }; has "reusing the sqlite release" "$1"; }
+reused() { [ "$(status_of drive reuse)" = 0 ] || { cat "$scratch/out" >&2; fail "$1"; }; has "reusing the release at" "$1"; }
 refused() {
   [ "$(status_of drive reuse)" = 1 ] || { cat "$scratch/out" >&2; fail "reused the release: $1"; }
   has "the reused release was built from another tree" "$1"
@@ -199,7 +198,6 @@ refused() {
 
 drive record
 grep -Eqx "head=$(git -C "$tree" rev-parse HEAD)" "$scratch/build/release-source" || fail "the record names another HEAD"
-grep -Eqx 'adapter=sqlite' "$scratch/build/release-source" || fail "the record names another adapter"
 reused "a matching tree"
 pass "a release is reused from the tree it was built from"
 
@@ -243,23 +241,19 @@ git -C "$tree" reset -q --hard HEAD~1
 reused "the first HEAD again"
 pass "another HEAD changes the key"
 
-sed -i 's/^adapter=sqlite$/adapter=postgres/' "$scratch/build/release-source"
-refused "another adapter" "adapter (built from"
 drive record
 cp "$scratch/build/release-source" "$scratch/record"
 
 rm "$scratch/build/release-source"
 refused "a missing record" "release-source is missing"
-head -n 2 "$scratch/record" >"$scratch/build/release-source"
-refused "a record of two lines" "release-source is malformed"
+head -n 1 "$scratch/record" >"$scratch/build/release-source"
+refused "a record of one line" "release-source is malformed"
 { cat "$scratch/record"; printf 'tree=%064d\n' 0; } >"$scratch/build/release-source"
-refused "a record of four lines" "release-source is malformed"
+refused "a record of three lines" "release-source is malformed"
 sed 's/^tree=.*/tree=not-a-digest/' "$scratch/record" >"$scratch/build/release-source"
 refused "a record with no digest" "release-source is malformed"
 sed 's/^head=.*/head=not-a-commit/' "$scratch/record" >"$scratch/build/release-source"
 refused "a record with no commit" "release-source is malformed"
-sed 's/^adapter=.*/adapter=mysql/' "$scratch/record" >"$scratch/build/release-source"
-refused "a record naming no adapter of the release's" "release-source is malformed"
 cp "$scratch/record" "$scratch/build/release-source"
 reused "the record restored"
 pass "a missing or malformed record is refused"
@@ -298,7 +292,7 @@ unbuilt() {
 }
 edited_mid_build() {
   [ "$(STUB_MIX_EDIT="$1" status_of drive build)" = 1 ] || { cat "$scratch/out" >&2; fail "a release built around a mid-build edit of $1 was recorded"; }
-  has "the tree changed while the sqlite release built" "a mid-build edit of $1: the refusal says the tree changed"
+  has "the tree changed while the release built" "a mid-build edit of $1: the refusal says the tree changed"
   [ ! -e "$scratch/build/release-source" ] || fail "a release built around a mid-build edit of $1 left a record"
   refused "the release built around a mid-build edit of $1" "release-source is missing"
   unbuilt
@@ -330,7 +324,7 @@ mkdir -p "$scratch/cell"
   printf 'CYFR_PORT=%s\n' "$port"
   echo "CYFR_SECRET_KEY_BASE=key-base-Q7w9e2r4t6y8u0i1o3p5"
   echo "CYFR_LOCUS_BACKENDS_KEY=backends-key-5f1e9d3c7b"
-  echo "CYFR_DATABASE_URL=postgres://cyfr:db-pass-8642@localhost:5432/cyfr_x"
+  echo "CYFR_REGISTRY_URL=https://cyfr:reg-pass-8642@registry.example/"
 } >"$scratch/cell/.env"
 printf '{"primary":"k1","keys":{"k1":"keyring-key-A1b2C3d4E5f6="}}' >"$scratch/cell/keyring.json"
 cat >"$scratch/build/rel/cyfr/bin/cyfr" <<SH
@@ -338,7 +332,7 @@ cat >"$scratch/build/rel/cyfr/bin/cyfr" <<SH
 case "\$1" in
   start)
     echo "key base \$CYFR_SECRET_KEY_BASE, backends \$CYFR_LOCUS_BACKENDS_KEY"
-    echo "repo at \$CYFR_DATABASE_URL, password db-pass-8642"
+    echo "registry at \$CYFR_REGISTRY_URL, password reg-pass-8642"
     echo "keyring \$CYFR_CRYPTO_KEYRING, key keyring-key-A1b2C3d4E5f6="
     echo "authorization: Bearer bearer-cred-9753"
     echo \$\$ >"\$PWD/stub.pid"; exec python3 "$scratch/serve.py" hang 127.0.0.1 "\$CYFR_PORT" ;;
@@ -356,7 +350,7 @@ has "did not answer /api/health/ready on 127.0.0.1:$port within ${ready}s" "the 
 has "cell $scratch/cell" "the failure names the cell"
 has "----- boot log of cell $scratch/cell -----" "the failure prints the boot log"
 has "[secret]" "the boot log's secrets are masked"
-for secret in key-base-Q7w9e2r4t6y8u0i1o3p5 backends-key-5f1e9d3c7b db-pass-8642 keyring-key-A1b2C3d4E5f6 bearer-cred-9753; do
+for secret in key-base-Q7w9e2r4t6y8u0i1o3p5 backends-key-5f1e9d3c7b reg-pass-8642 keyring-key-A1b2C3d4E5f6 bearer-cred-9753; do
   if grep -qF -- "$secret" "$scratch/out"; then cat "$scratch/out" >&2; fail "the failed start's boot log shows $secret"; fi
 done
 # The window, one probe, and the stop of a listener that ends on `stop`.
@@ -429,10 +423,10 @@ mkdir -p "$scratch/cells"
 case " $(calls env) " in
   *" COMPOSE_PROFILES "* | *" CYFR_LEFTOVER "*) fail "the caller's environment reached the command line: $(calls env)" ;;
 esac
-for key in CYFR_PUBLIC_URL CYFR_BIND_ADDRESS; do
+for key in CYFR_PUBLIC_URL CYFR_BIND_ADDRESS CYFR_DATABASE CYFR_AUTO_MIGRATE; do
   [ "$(assigned local "$key")" = 0 ] || fail "the local cell's deployment file assigns $key"
 done
-for pair in CYFR_BROWSER=none CYFR_HOST=localhost CYFR_PORT=4399 CYFR_DATABASE=sqlite CYFR_AUTO_MIGRATE=on \
+for pair in CYFR_BROWSER=none CYFR_HOST=localhost CYFR_PORT=4399 \
   CYFR_HOST_API_BIND=127.0.0.1 CYFR_HOST_API_PORT=4398 LOCUS_RUNTIME_SERVICE_ID=wrk_locus CYFR_LINK=off \
   CYFR_SECRET_KEY_BASE=stub-key-base-0123456789abcdef; do
   [ "$(assigned local "${pair%%=*}")" = 1 ] && [ "$(value local "${pair%%=*}")" = "${pair#*=}" ] ||
@@ -467,7 +461,7 @@ for pair in CYFR_BROWSER=domain CYFR_HOST=cyfr.example.com CYFR_PUBLIC_URL=https
   [ "$(assigned named "${pair%%=*}")" = 1 ] && [ "$(value named "${pair%%=*}")" = "${pair#*=}" ] ||
     fail "the named cell's deployment file does not assign $pair once"
 done
-[ "$(cat "$scratch/cells/named/node")" = "cyfr-cyfr-example-com-sqlite-$(cat "$scratch/cells/named/node" | sed 's/.*-//')" ] ||
+[ "$(cat "$scratch/cells/named/node")" = "cyfr-cyfr-example-com-$(cat "$scratch/cells/named/node" | sed 's/.*-//')" ] ||
   fail "the named cell's node name is not its own: $(cat "$scratch/cells/named/node")"
 [ "$(DRIVE_SCRATCH="$scratch" DRIVE_CHECKOUT="$root" bash "$scratch/drive.sh" cell cell_proxy_port "$scratch/cells/named")" = 4502 ] ||
   fail "cell_proxy_port does not answer the named cell's proxy listener port"
@@ -557,7 +551,6 @@ esac
 SH
 cat >"$scratch/ports.sh" <<'SH'
 set -euo pipefail
-ADAPTER=sqlite
 WORK="$DRIVE_SCRATCH/ports-$1"
 mkdir -p "$WORK"
 source "$DRIVE_CHECKOUT/tests/release-boot/release.sh"

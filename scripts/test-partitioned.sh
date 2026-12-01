@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
-# Run isolated OS partitions: scripts/test-partitioned.sh [-n N] [-a sqlite|postgres] [--shard I/N] [--cover] [paths and Mix arguments]
+# Run isolated OS partitions: scripts/test-partitioned.sh [-n N] [--shard I/N] [--cover] [paths and Mix arguments]
 #
 # One partition hands its Mix arguments to `mix test` unchanged. More than
 # one gives each partition an explicit list of the test files the named
@@ -47,7 +47,7 @@
 # the suite's own after_suite cleanups, so the way to repeat a run is to
 # run the invocation again. A passing run removes its run directory, unless
 # CYFR_TEST_KEEP=1, which keeps it and names it as a failing run's is
-# named; the partitions' databases are dropped either way.
+# named.
 #
 # Stdout begins `_START=<pid>` and ends `_EXIT=<pid> <status>`, unless the
 # heavy-check that runs it (HEAVY_CHECK_HELD) writes them. The status is 0
@@ -58,15 +58,14 @@
 set -uo pipefail
 
 PARTITIONS=4
-ADAPTER=sqlite
 COVER=false
 SHARD=
-usage() { echo "usage: $0 [-n N] [-a sqlite|postgres] [--shard I/N] [--cover] [--] [test paths and Mix arguments]"; }
+usage() { echo "usage: $0 [-n N] [--shard I/N] [--cover] [--] [test paths and Mix arguments]"; }
 while [ "$#" -gt 0 ]; do
   case "$1" in
-    -n|-a|--shard)
+    -n|--shard)
       [ "$#" -ge 2 ] && [ -n "$2" ] || { usage >&2; exit 64; }
-      case "$1" in -n) PARTITIONS=$2 ;; -a) ADAPTER=$2 ;; *) SHARD=$2 ;; esac
+      case "$1" in -n) PARTITIONS=$2 ;; *) SHARD=$2 ;; esac
       shift 2 ;;
     --cover) COVER=true; shift ;;
     -h|--help) usage; exit 0 ;;
@@ -75,7 +74,6 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 case "$PARTITIONS" in ''|*[!0-9]*|0*) echo 'partitions must be a positive decimal integer' >&2; exit 64 ;; esac
-case "$ADAPTER" in sqlite|postgres) ;; *) echo 'adapter must be sqlite or postgres' >&2; exit 64 ;; esac
 shard_index=1
 shard_count=1
 if [ -n "$SHARD" ]; then
@@ -107,15 +105,13 @@ completed=false
 merge_state=none
 weights_table=
 weights_required=false
-group_status=()
-group_pid=()
 
-# Stops every child, drops the partitions' databases, and writes the
+# Stops every child and writes the
 # terminal line with the status the runner exits with. A run stopped before
 # its failures records were merged leaves the canonical record as it was:
 # its partitions never reached their ends, so they have nothing to add.
 finish() {
-  local result=$? i drops=
+  local result=$?
   trap - EXIT
   trap '' INT TERM HUP
   # An untrapped signal runs this trap with $? at 0 and then kills the
@@ -124,7 +120,6 @@ finish() {
   exec 2>&3
   finishing=true
   if declare -F contain_stop_all >/dev/null; then
-    # The partitions first, all at once; the drops depend on them.
     if ! contain_stop_all 30; then
       echo "==> processes survived KILL: $CONTAIN_SURVIVORS" >&2
       result=1
@@ -135,24 +130,6 @@ finish() {
         echo '==> the failures record merge did not complete; the canonical record was left as it was' >&2
         [ "$result" != 0 ] || result=1 ;;
     esac
-    if [ -n "$out_dir" ]; then
-      for ((i=1; i<=PARTITIONS; i++)); do
-        if [ -f "$out_dir/p$i/database-created" ]; then drops="$drops $i"; fi
-      done
-      if [ -n "$drops" ]; then
-        # shellcheck disable=SC2086
-        if ! group_wait 45 10 drop_partition $drops; then
-          echo "==> a database cleanup left processes that survived KILL: $CONTAIN_SURVIVORS" >&2
-          result=1
-        fi
-        for i in $drops; do
-          if [ "${group_status[$i]}" != 0 ]; then
-            echo "partition $i database cleanup failed; see $out_dir/cleanup-p$i.log" >&2
-            result=1
-          fi
-        done
-      fi
-    fi
   fi
   # The run's coverage exports, once every partition and the merge that
   # read them have stopped. An application's cover directory goes too when
@@ -162,17 +139,6 @@ finish() {
     rmdir "$checkout"/apps/*/cover 2>/dev/null || :
   fi
   if [ -n "$out_dir" ]; then
-    for ((i=1; i<=PARTITIONS; i++)); do
-      if [ -f "$out_dir/p$i/database-create-pending" ]; then
-        echo "partition $i database creation has an uncertain outcome; inspect $out_dir/p$i/database-name; no unreceipted database was dropped" >&2
-        result=1
-      fi
-      # The disposable database URL goes once its database is dropped. While
-      # the receipt stands (a drop that failed) it stays beside it, so
-      # scripts/janitor.sh can read the server it names and drop the
-      # database later; the run has failed, so its directory stays too.
-      [ -f "$out_dir/p$i/database-created" ] || rm -f "$out_dir/p$i.env" || result=1
-    done
     if [ "$result" -eq 0 ] && [ "$keep" != 1 ]; then
       rm -rf "$out_dir" || { echo "temporary resource cleanup failed: $out_dir" >&2; result=1; }
     fi
@@ -210,7 +176,7 @@ else
   cores=$(sysctl -n hw.ncpu 2>/dev/null || nproc 2>/dev/null || echo 4)
 fi
 # Each partition holds one of containment's 64 watchdog slots while it
-# runs, and its database drop another once the partitions' are free.
+# runs.
 if [ "${#PARTITIONS}" -gt 2 ] || [ "$PARTITIONS" -gt 32 ]; then
   echo 'at most 32 partitions are supported' >&2; exit 64
 fi
@@ -323,12 +289,11 @@ if [ "${#shard_partitions[@]}" = 0 ]; then
   exit 0
 fi
 
-if [ -z "${MIX_BUILD_PATH:-}" ] && [ "$ADAPTER" = postgres ]; then export MIX_BUILD_PATH=_build/test_pg; fi
 # The canonical failures record's lock (config/test.exs names the record).
 record_build=${MIX_BUILD_PATH:-_build/test}
 case "$record_build" in /*) ;; *) record_build="$checkout/$record_build" ;; esac
 record_lock="$record_build/test_failures.lock"
-export CYFR_DATABASE="$ADAPTER" MIX_ENV=test CYFR_TEST_PARTITION_ENV_LIBRARY=0
+export MIX_ENV=test CYFR_TEST_PARTITION_ENV_LIBRARY=0
 # Mix keeps its build lock under TMPDIR, and every Mix process here runs
 # under a partition's own, so the lock excludes no one. It is off because
 # Mix through 1.20.4 can take it into a wait that never ends: the second
@@ -362,15 +327,15 @@ fi
 # variables, and opens its own log.
 
 load_partition_env() {
-  local i=$1 expected_root="$out_dir/p$1" expected_database url_path
+  local i=$1 expected_root="$out_dir/p$1"
   [ -s "$out_dir/p$i.env" ] || { echo "partition $i environment is missing or empty" >&2; return 1; }
-  # A missing assignment must never inherit the caller's database or another
-  # partition's identity. Source failures are fatal even without errexit.
-  unset MIX_TEST_PARTITION CYFR_TEST_RUN_ROOT CYFR_DATABASE_URL TMPDIR TMP TEMP
+  # A missing assignment must never inherit another partition's identity.
+  # Source failures are fatal even without errexit.
+  unset MIX_TEST_PARTITION CYFR_TEST_RUN_ROOT TMPDIR TMP TEMP
   if ! source "$out_dir/p$i.env" >/dev/null 2>&1; then
     echo "partition $i environment could not be loaded" >&2; return 1
   fi
-  export CYFR_DATABASE="$ADAPTER" MIX_ENV=test CYFR_TEST_PARTITION_ENV_LIBRARY=0
+  export MIX_ENV=test CYFR_TEST_PARTITION_ENV_LIBRARY=0
   if [ "${MIX_TEST_PARTITION:-}" != "$i" ] ||
      [ "${CYFR_TEST_RUN_ROOT:-}" != "$expected_root" ] ||
      [ "${TMPDIR:-}" != "$expected_root/tmp" ] ||
@@ -380,35 +345,10 @@ load_partition_env() {
      [ "$(cd "$expected_root/tmp" && pwd -P)" != "$expected_root/tmp" ]; then
     echo "partition $i resource identity is invalid" >&2; return 1
   fi
-  if [ "$ADAPTER" = postgres ]; then
-    [ -s "$expected_root/database-name" ] || { echo "partition $i database identity is missing" >&2; return 1; }
-    expected_database=$(cat "$expected_root/database-name") || return 1
-    if ! printf '%s\n' "$expected_database" | LC_ALL=C grep -Eq "^[a-zA-Z0-9_]+_[a-f0-9]{32}_p${i}$"; then
-      echo "partition $i database identity is invalid" >&2; return 1
-    fi
-    [ "${#expected_database}" -le 63 ] || return 1
-    [ -n "${CYFR_DATABASE_URL:-}" ] || {
-        echo "partition $i connection identity is missing" >&2; return 1;
-      }
-    case "$CYFR_DATABASE_URL" in postgres://*|postgresql://*) ;; *) return 1 ;; esac
-    url_path=${CYFR_DATABASE_URL%%\?*}
-    [ "${url_path##*/}" = "$expected_database" ] || {
-      echo "partition $i connection names a different database" >&2; return 1;
-    }
-  elif [ -n "${CYFR_DATABASE_URL:-}" ]; then
-    echo "SQLite partition $i inherited a PostgreSQL connection" >&2; return 1
-  fi
-}
-
-valid_receipt() {
-  local resource="$out_dir/p$1"
-  [ -s "$resource/database-created" ] &&
-    [ ! -e "$resource/database-create-pending" ] &&
-    cmp -s "$resource/database-created" "$resource/database-name"
 }
 
 check_weights() { exec elixir "$helper" weights "$weights_table" "$weights_required"; }
-prepare_run() { exec elixir "$helper" prepare "$out_dir" "$checkout" "$PARTITIONS" "$ADAPTER"; }
+prepare_run() { exec elixir "$helper" prepare "$out_dir" "$PARTITIONS"; }
 # The record's lock is held outside the VM, by the contained leader itself,
 # so a stopped seed or merge leaves no lock holder behind.
 seed_failures() {
@@ -434,12 +374,6 @@ assign_files() {
   exec mix run --no-start --no-compile "$helper" assign "$out_dir" "$PARTITIONS" \
     "$weights_table" "$weights_required" "$failed" "$whole_split" -- "$@"
 }
-create_partition() {
-  exec >>"$out_dir/p$1.log" 2>&1
-  load_partition_env "$1" || exit 1
-  mix run --no-start --no-compile "$helper" create || exit 1
-  valid_receipt "$1" || { echo "partition $1 creation has no valid ownership receipt"; exit 1; }
-}
 run_partition() {
   local i=$1
   shift
@@ -453,13 +387,6 @@ merge_coverage() {
   exec >"$out_dir/coverage.log" 2>&1
   load_partition_env 1 || exit 1
   exec mix test.coverage
-}
-drop_partition() {
-  exec >"$out_dir/cleanup-p$1.log" 2>&1
-  load_partition_env "$1" || exit 1
-  valid_receipt "$1" || exit 1
-  mix run --no-start --no-compile "$helper" drop || exit 1
-  [ ! -e "$out_dir/p$1/database-created" ] && [ ! -e "$out_dir/p$1/database-create-pending" ]
 }
 read_roster() { exec git -C "$checkout" ls-files >"$1" 2>/dev/null; }
 project_warnings() {
@@ -475,9 +402,9 @@ contained() {
   local grace=$1 status=0
   shift
   contain_start -g "$grace" "$BASH" -c "set -uo pipefail
-$(declare -p out_dir checkout helper script_dir ADAPTER PARTITIONS failed whole_split partial \
+$(declare -p out_dir checkout helper script_dir PARTITIONS failed whole_split partial \
   partition_flags compile_flags weights_table weights_required record_lock)
-$(declare -f load_partition_env valid_receipt "$1")
+$(declare -f load_partition_env "$1")
 $1 \"\$@\"" "$1" "${@:2}" || status=$?
   if [ "$status" != 0 ]; then
     [ "$finishing" = true ] || exit "$status"
@@ -499,51 +426,6 @@ contained_wait() {
     [ "$status" != 0 ] || status=1
   fi
   return "$status"
-}
-
-# Whether a process exists and has not exited; a zombie has exited.
-leader_alive() {
-  local s
-  if read -r s 2>/dev/null <"/proc/$1/stat"; then
-    s=${s##*) }
-    case $s in Z*|X*|x*) return 1 ;; esac
-    return 0
-  fi
-  s=$(ps -o stat= -p "$1" 2>/dev/null) || return 1
-  case ${s// /} in ''|Z*|X*) return 1 ;; esac
-}
-
-# group_wait DEADLINE GRACE FUNCTION I...: runs FUNCTION I for every I at
-# once, contained, and sets group_status[I]. The deadline is the group's,
-# not each one's: the stragglers are stopped together at DEADLINE seconds
-# (status 124), so the group ends within DEADLINE + GRACE + 15 s however
-# many it holds. Returns 1 when anything survived KILL.
-group_wait() {
-  local deadline=$1 grace=$2 fn=$3 i end live
-  shift 3
-  for i in "$@"; do
-    group_pid[$i]=
-    if contained "$grace" "$fn" "$i"; then group_pid[$i]=$CONTAIN_PID; else group_status[$i]=$?; fi
-  done
-  end=$((SECONDS + deadline))
-  while :; do
-    live=false
-    for i in "$@"; do
-      if [ -n "${group_pid[$i]}" ] && leader_alive "${group_pid[$i]}"; then live=true; fi
-    done
-    [ "$live" = true ] && [ "$SECONDS" -lt "$end" ] || break
-    sleep 0.1
-  done
-  for i in "$@"; do
-    [ -n "${group_pid[$i]}" ] || continue
-    if leader_alive "${group_pid[$i]}"; then
-      group_status[$i]=124
-    else
-      wait "${group_pid[$i]}"
-      group_status[$i]=$?
-    fi
-  done
-  contain_stop_all "$grace"
 }
 
 # Folds every started partition's failures record into the canonical one,
@@ -571,27 +453,11 @@ if [ "$PARTITIONS" -gt 1 ]; then
   case "$status" in 0) ;; 64) exit 64 ;; *) echo 'the weights table could not be checked' >&2; exit 1 ;; esac
 fi
 
-# A run its runner could not clean up (SIGKILLed) keeps its directory and
-# the disposable database URLs in its p*.env files; a finished run removes
-# each file but one whose partition's drop failed, which stays beside the
-# database's receipt for scripts/janitor.sh. Run directories are made in
-# scripts/lib/run-names.sh's run_names_root, on disk.
+# Run directories are made in scripts/lib/run-names.sh's run_names_root,
+# on disk.
 # shellcheck source=lib/run-names.sh
 . "$script_dir/lib/run-names.sh" || exit 69
 runs_root=$(run_names_root) || exit 69
-name_stopped_runs() {
-  local directory pid
-  for directory in "$runs_root"/cyfr-t.*; do
-    [ -d "$directory" ] && [ -O "$directory" ] || continue
-    set -- "$directory"/p*.env
-    [ -e "$1" ] || continue
-    pid=$(cat "$directory/runner-pid" 2>/dev/null) || pid=
-    if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then continue; fi
-    echo "==> a stopped run kept its directory and its partitions' disposable database URLs: $directory" >&2
-  done
-}
-name_stopped_runs
-
 # UNIX socket paths have a small fixed ceiling on macOS. Do not nest under
 # the inherited TMPDIR (which may already consume most of that ceiling), and
 # canonicalize the root's symlinks (macOS's /var) so storage paths have one
@@ -764,9 +630,9 @@ contained_wait 300 30 'the wasm-tools install' install_tools ||
   { echo "the pinned wasm-tools could not be installed (scripts/wasm-tools.sh)" >&2; exit 1; }
 
 if [ "$shard_count" = 1 ]; then
-  echo "==> compiling once ($ADAPTER, $PARTITIONS partitions, $per schedulers each)"
+  echo "==> compiling once ($PARTITIONS partitions, $per schedulers each)"
 else
-  echo "==> compiling once ($ADAPTER, shard $shard_index/$shard_count: partitions ${shard_partitions[*]} of $PARTITIONS, $per schedulers each)"
+  echo "==> compiling once (shard $shard_index/$shard_count: partitions ${shard_partitions[*]} of $PARTITIONS, $per schedulers each)"
 fi
 if ! contained_wait 1800 30 'the compile' compile_build; then
   echo "compile failed; see $out_dir/compile.log" >&2
@@ -866,22 +732,6 @@ for ((i=1; i<=PARTITIONS; i++)); do
   fi
 done
 
-if [ "$ADAPTER" = postgres ]; then
-  creates=
-  for ((i=1; i<=PARTITIONS; i++)); do
-    if [ "${started[$i]}" = true ]; then creates="$creates $i"; fi
-  done
-  if [ -n "$creates" ]; then
-    # shellcheck disable=SC2086
-    group_wait 120 30 create_partition $creates || exit 1
-    for i in $creates; do
-      if [ "${group_status[$i]}" != 0 ]; then
-        echo "partition $i database creation failed; see $out_dir/p$i.log" >&2
-        exit 1
-      fi
-    done
-  fi
-fi
 
 start=$SECONDS
 partition_pid=()
@@ -986,9 +836,9 @@ if [ "$shard_count" != 1 ]; then
   fi
 fi
 if [ "$skipped" -gt 0 ]; then
-  echo "==> $label ($skipped not started: no test file falls to them), $ADAPTER, $((SECONDS - start))s wall, exit $status"
+  echo "==> $label ($skipped not started: no test file falls to them), $((SECONDS - start))s wall, exit $status"
 else
-  echo "==> $label, $ADAPTER, $((SECONDS - start))s wall, exit $status"
+  echo "==> $label, $((SECONDS - start))s wall, exit $status"
 fi
 # Only a passing main path may report 0.
 [ "$status" != 0 ] || completed=true

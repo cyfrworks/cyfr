@@ -836,7 +836,6 @@ scripts/heavy-check.sh|partitions=false
 .github/workflows/release.yml|partitions=false
 .github/workflows/codex-ci.yml|partitions=false
 config/test.exs|host=false
-config/database_choice.exs|host=false
 scripts/test-partition-weights.tsv|host=false
 .github/actions/setup-elixir/action.yml|host=false
 CASES
@@ -1069,10 +1068,9 @@ open(dst, "w").write(s.replace(old, new))
 PY
 }
 
-# elixir_shards WORKFLOW: the test job's matrix is both adapters by shards 1
-# to N, where N is the count its Run tests step names, so the shards are
-# the whole split; and the dev compile runs on one shard the matrix has,
-# on both adapters alike.
+# elixir_shards WORKFLOW: the test job's matrix is shards 1 to N alone,
+# where N is the count its Run tests step names, so the shards are the
+# whole split; and the dev compile runs on one shard the matrix has.
 elixir_shards() {
   python3 -I - "$1" <<'PY'
 import re, sys, yaml
@@ -1084,20 +1082,18 @@ if len(counts) != 1:
     print("Run tests names no one shard of N")
 elif matrix.get("shard") != list(range(1, int(counts[0]) + 1)):
     print(f"the shards are {matrix.get('shard')}, not 1 to {counts[0]}")
-if matrix.get("db") != ["sqlite", "postgres"]:
-    print(f"the adapters are {matrix.get('db')}, not sqlite and postgres")
-if sorted(matrix) != ["db", "shard"]:
-    print(f"the matrix has {sorted(matrix)}, not db and shard alone")
+if sorted(matrix) != ["shard"]:
+    print(f"the matrix has {sorted(matrix)}, not shard alone")
 dev = next(s for s in job["steps"] if s.get("name") == "Compile the dev target with warnings as errors")
 cond = str(dev.get("if", "")).strip()
 m = re.fullmatch(r"\$\{\{(.*)\}\}", cond, re.S)
 cond = (m.group(1) if m else cond).strip()
 m = re.fullmatch(r"matrix\.shard == ([1-9][0-9]*)", cond)
 if m is None or int(m[1]) not in matrix.get("shard", []):
-    print(f"the dev compile runs under {cond or 'no condition'!r}, not on one shard of each adapter")
+    print(f"the dev compile runs under {cond or 'no condition'!r}, not on one shard")
 PY
 }
-label="test.yml: the Elixir shards are the whole split on both adapters, and the dev compile runs on one shard of each"
+label="test.yml: the Elixir shards are the whole split, and the dev compile runs on one shard"
 elixir_shards "$root/.github/workflows/test.yml" > "$scratch/out" 2> "$scratch/err"
 code=$?
 if [ "$code" -eq 0 ] && quiet; then pass "$label"; else fail "$label"; fi
@@ -1110,10 +1106,32 @@ while IFS='|' read -r kind old new want; do
 done <<'CASES'
 a dropped shard|        shard: [1, 2, 3, 4]|        shard: [1, 2, 3]|the shards are [1, 2, 3], not 1 to 4
 another count|--shard "${{ matrix.shard }}/4"|--shard "${{ matrix.shard }}/5"|the shards are [1, 2, 3, 4], not 1 to 5
-the dev compile on every shard|        if: matrix.shard == 1\n|\n|the dev compile runs under 'no condition', not on one shard of each adapter
-the dev compile on a shard the matrix lacks|        if: matrix.shard == 1\n|        if: matrix.shard == 5\n|the dev compile runs under 'matrix.shard == 5', not on one shard of each adapter
-the dev compile on one adapter|        if: matrix.shard == 1\n|        if: matrix.shard == 1 && matrix.db == 'sqlite'\n|the dev compile runs under "matrix.shard == 1 && matrix.db == 'sqlite'", not on one shard of each adapter
+a second axis|        shard: [1, 2, 3, 4]|        shard: [1, 2, 3, 4]\n        db: [sqlite, postgres]|the matrix has ['db', 'shard'], not shard alone
+the dev compile on every shard|with warnings as errors\n        if: matrix.shard == 1\n|with warnings as errors\n|the dev compile runs under 'no condition', not on one shard
+the dev compile on a shard the matrix lacks|with warnings as errors\n        if: matrix.shard == 1\n|with warnings as errors\n        if: matrix.shard == 5\n|the dev compile runs under 'matrix.shard == 5', not on one shard
 CASES
+
+# database_services WORKFLOW: no job starts a PostgreSQL service; CYFR's
+# one database is the SQLite file its release opens.
+database_services() {
+  python3 -I - "$1" <<'PY'
+import sys, yaml
+for name, job in yaml.safe_load(open(sys.argv[1]))["jobs"].items():
+    for service, spec in (job.get("services") or {}).items():
+        image = str((spec or {}).get("image", ""))
+        if "postgres" in (service + " " + image).lower():
+            print(f"the job {name} starts the service {service} ({image})")
+PY
+}
+label="test.yml: no job starts a PostgreSQL service"
+database_services "$root/.github/workflows/test.yml" > "$scratch/out" 2> "$scratch/err"
+code=$?
+if [ "$code" -eq 0 ] && quiet; then pass "$label"; else fail "$label"; fi
+label="test.yml: the service check refuses a PostgreSQL service"
+plant test.yml '    name: S3 adapter vs MinIO\n' '    name: S3 adapter vs MinIO\n    services:\n      db:\n        image: postgres:18.6\n'
+database_services "$scratch/planted.yml" > "$scratch/out" 2> "$scratch/err"
+code=$?
+if [ "$code" -eq 0 ] && grep -qxF -- 'the job s3-minio starts the service db (postgres:18.6)' "$scratch/out"; then pass "$label"; else fail "$label"; fi
 
 # browser_viewports WORKFLOW: across the browser and browser-tincture
 # matrices no shard is listed twice, and no two shards run one proof at
@@ -2072,7 +2090,7 @@ for spec in sys.argv[2:]:
         issue["pull_request"] = {}
     issues.append(issue)
 log71 = "\n".join([
-    "2026-11-18T09:58:00.1234567Z \x1b[36;1mscripts/test-partitioned.sh -a postgres\x1b[0m",
+    "2026-11-18T09:58:00.1234567Z \x1b[36;1mscripts/test-partitioned.sh -n 16\x1b[0m",
     "2026-11-18T10:00:00.1234567Z ==> partition 2/4",
     "2026-11-18T10:00:01.0000000Z   1) test a session ends on sign-out (CyfrWeb.SessionTest)",
     "2026-11-18T10:00:01.1000000Z      apps/cyfr/test/cyfr_web/session_test.exs:41",
@@ -2086,10 +2104,10 @@ log71 = "\n".join([
     "2026-11-18T10:00:05.0000000Z 3 tests, 2 failures",
 ])
 json.dump({"issues": issues, "reruns": [], "logs": {"71": log71, "72": "all quiet\n", "73": "ok\n"},
-           "jobs": {"7/1": [{"id": 71, "name": "Elixir Tests (postgres, shard 2)", "conclusion": "failure"},
+           "jobs": {"7/1": [{"id": 71, "name": "Elixir Tests (shard 2)", "conclusion": "failure"},
                             {"id": 72, "name": "@someone's job", "conclusion": "timed_out"},
                             {"id": 73, "name": "Static checks", "conclusion": "success"}],
-                    "7/2": [{"id": 74, "name": "Elixir Tests (postgres, shard 2)", "conclusion": "success"},
+                    "7/2": [{"id": 74, "name": "Elixir Tests (shard 2)", "conclusion": "success"},
                             {"id": 75, "name": "Browser harness (canvas)", "conclusion": "failure"},
                             {"id": 76, "name": "Static checks", "conclusion": "success"}],
                     "8/1": [{"id": 81, "name": "Static checks", "conclusion": "success"}]}},
@@ -2146,7 +2164,7 @@ s = json.load(open(sys.argv[1]))
 new = [i for i in s["issues"] if i["number"] == 3]
 body = new[0]["comments"][0] if new and len(new[0]["comments"]) == 1 else ""
 head = f"A flake for a pull request: [run 7](https://example.invalid/runs/7) of commit {sys.argv[2]} failed on attempt 1 and passed on attempt 2, nothing changed."
-block = ["    Elixir Tests (postgres, shard 2)",
+block = ["    Elixir Tests (shard 2)",
          "        1) test a session ends on sign-out (CyfrWeb.SessionTest)",
          "        2) test @someone [x](https://example.invalid) (Aqua.RunnerTest)",
          "        FAIL: main-run: a run in progress waits",

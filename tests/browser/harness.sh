@@ -50,13 +50,12 @@ BROWSER_UNSIGNED=()
 BROWSER_ROUTED=()
 BROWSER_ATTACKER=""
 
-# The cell of a proof of one cell: the home `cyfr.test` at `$1` (`$2` the
-# PostgreSQL URL of its database), as `browser_home` makes every home, with
-# the run's authority made first when the run has none, and the attacker's
-# name beside it.
+# The cell of a proof of one cell: the home `cyfr.test` at `$1`, as
+# `browser_home` makes every home, with the run's authority made first when
+# the run has none, and the attacker's name beside it.
 browser_cell() {
   [ -n "$BROWSER_AUTHORITY" ] || browser_authority
-  browser_home "$1" cyfr.test "${2:-}"
+  browser_home "$1" cyfr.test
   browser_attacker
 }
 
@@ -181,19 +180,19 @@ browser_certificate() {
     fail "the $issuer authority issued no certificate for $host"
 }
 
-# A home: a new cell at `$1` (release.sh's `cell_new`, `$3` the PostgreSQL
-# URL of its database), the domain address `cyfr access browser domain`
+# A home: a new cell at `$1` (release.sh's `cell_new`), the domain address
+# `cyfr access browser domain`
 # gives it for the hostname `$2` (`cell_hostname`), on listener ports picked
 # free, with a certificate for `$2` from the run's authority. Its name is
 # the cell's directory name.
 browser_home() {
-  local cell="$1" host="$2" url="${3:-}" name port
+  local cell="$1" host="$2" name port
   name="$(basename "$cell")"
   [ -n "$BROWSER_AUTHORITY" ] || fail "no authority: browser_authority comes first"
   [[ "$name" =~ ^[a-z0-9][a-z0-9-]*$ ]] ||
     fail "a home's cell is named in lowercase letters, digits and dashes, not '$name'"
   [[ "$host" == *.test ]] || fail "a home's hostname is a .test name, not '$host'"
-  cell_new "$cell" "$url"
+  cell_new "$cell"
   if [ -n "$BROWSER_HOMES_PORT" ]; then
     port=$((BROWSER_HOMES_PORT + 3 * ${#BROWSER_HOMES[@]}))
     cell_hostname "$cell" "$host" "$port" "$((port + 1))" "$((port + 2))"

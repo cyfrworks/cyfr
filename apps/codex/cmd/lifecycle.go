@@ -1230,15 +1230,14 @@ func upThenSetup(link string) string {
 
 // neverBooted reports whether the CYFR in the working directory has never
 // booted: .env leaves its database where the compose file puts it, the
-// SQLite file data/cyfr.db (CYFR_DATABASE, CYFR_DATA_PATH and
-// CYFR_DATABASE_PATH unassigned), and its first boot has not made that
-// file. A container is no witness, since cyfr down removes them all.
+// SQLite file data/cyfr.db (CYFR_DATA_PATH and CYFR_DATABASE_PATH
+// unassigned), and its first boot has not made that file. A container is no witness, since cyfr down removes them all.
 func neverBooted() bool {
 	values, err := access.ReadEnvValues(".env")
 	if err != nil {
 		return false
 	}
-	for _, name := range []string{"CYFR_DATABASE", "CYFR_DATA_PATH", "CYFR_DATABASE_PATH"} {
+	for _, name := range []string{"CYFR_DATA_PATH", "CYFR_DATABASE_PATH"} {
 		if _, assigned := values[name]; assigned {
 			return false
 		}

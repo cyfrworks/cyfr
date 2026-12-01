@@ -475,9 +475,6 @@ func parseStackEntry(record string) (stackEntry, bool) {
 // file.
 func (u *updater) placeDatabase() error {
 	c := u.config
-	if c.adapter != "sqlite" {
-		return nil
-	}
 	real, there, entry, err := u.placeThroughStack(u.ctx, c.dbPath)
 	switch {
 	case err != nil || !there:
@@ -544,18 +541,16 @@ func (u *updater) storageEntries(base context.Context) (listing []stackEntry, tr
 		}
 	}
 	left, trio = map[string]bool{}, map[string]stackEntry{}
-	if c.adapter == "sqlite" {
-		near := listing
-		if c.storage != "local" || !underPath(c.dbReal, c.dataPath) {
-			if near, err = u.listThroughStack(base, path.Dir(c.dbReal), true); err != nil {
-				return nil, nil, nil, err
-			}
+	near := listing
+	if c.storage != "local" || !underPath(c.dbReal, c.dataPath) {
+		if near, err = u.listThroughStack(base, path.Dir(c.dbReal), true); err != nil {
+			return nil, nil, nil, err
 		}
-		for _, e := range near {
-			if e.path == c.dbReal || e.path == c.dbReal+"-wal" || e.path == c.dbReal+"-shm" || slices.Contains(stagedNames(c.dbReal), e.path) {
-				trio[e.path] = e
-				left[e.id] = true
-			}
+	}
+	for _, e := range near {
+		if e.path == c.dbReal || e.path == c.dbReal+"-wal" || e.path == c.dbReal+"-shm" || slices.Contains(stagedNames(c.dbReal), e.path) {
+			trio[e.path] = e
+			left[e.id] = true
 		}
 	}
 	for _, e := range listing {
@@ -580,38 +575,36 @@ func (u *updater) readThroughStack(dir string) ([]string, error) {
 		return nil, err
 	}
 	var parts []string
-	if c.adapter == "sqlite" {
-		db, haveDB := trio[c.dbReal]
-		wal, haveWAL := trio[c.dbReal+"-wal"]
-		if !haveDB || db.kind != 'f' {
-			return nil, fmt.Errorf("the SQLite database %s is no longer a regular file", c.dbReal)
+	db, haveDB := trio[c.dbReal]
+	wal, haveWAL := trio[c.dbReal+"-wal"]
+	if !haveDB || db.kind != 'f' {
+		return nil, fmt.Errorf("the SQLite database %s is no longer a regular file", c.dbReal)
+	}
+	members := []string{rootRel(c.dbReal)}
+	switch {
+	case !haveWAL:
+		// No write-ahead log is there: none is the database's.
+	case wal.kind == 'f' && wal.size == 0:
+	case wal.kind == 'f' || wal.kind == 'l':
+		// A log reached through a link is read where it leads.
+		members = append(members, rootRel(c.dbReal+"-wal"))
+	default:
+		return nil, fmt.Errorf("the SQLite write-ahead log %s-wal is neither a file nor a link to one", c.dbReal)
+	}
+	w := &stackWriter{c: c, dir: dir, out: u.out}
+	args := append([]string{"--dereference", "--hard-dereference", "-C", "/", "-cf", "-", "--"}, members...)
+	if err := u.runThroughStack(free, nil, func(r io.Reader) error { return w.writeDatabase(tar.NewReader(r)) }, "tar", args...); err != nil {
+		return nil, err
+	}
+	if !w.database {
+		return nil, fmt.Errorf("the stack's read of its storage holds no SQLite database at %s", c.dbReal)
+	}
+	parts = append(parts, "database")
+	if len(members) > 1 {
+		if !w.wal {
+			return nil, fmt.Errorf("the stack's read of its storage holds no write-ahead log at %s-wal, which is there", c.dbReal)
 		}
-		members := []string{rootRel(c.dbReal)}
-		switch {
-		case !haveWAL:
-			// No write-ahead log is there: none is the database's.
-		case wal.kind == 'f' && wal.size == 0:
-		case wal.kind == 'f' || wal.kind == 'l':
-			// A log reached through a link is read where it leads.
-			members = append(members, rootRel(c.dbReal+"-wal"))
-		default:
-			return nil, fmt.Errorf("the SQLite write-ahead log %s-wal is neither a file nor a link to one", c.dbReal)
-		}
-		w := &stackWriter{c: c, dir: dir, out: u.out}
-		args := append([]string{"--dereference", "--hard-dereference", "-C", "/", "-cf", "-", "--"}, members...)
-		if err := u.runThroughStack(free, nil, func(r io.Reader) error { return w.writeDatabase(tar.NewReader(r)) }, "tar", args...); err != nil {
-			return nil, err
-		}
-		if !w.database {
-			return nil, fmt.Errorf("the stack's read of its storage holds no SQLite database at %s", c.dbReal)
-		}
-		parts = append(parts, "database")
-		if len(members) > 1 {
-			if !w.wal {
-				return nil, fmt.Errorf("the stack's read of its storage holds no write-ahead log at %s-wal, which is there", c.dbReal)
-			}
-			parts = append(parts, "database-wal")
-		}
+		parts = append(parts, "database-wal")
 	}
 	if c.storage == "local" {
 		var list bytes.Buffer

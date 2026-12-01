@@ -491,7 +491,7 @@ bind_database() {
   local out new recorded delete
   out="$(task database 2>&1)" || die "$(refusal "$out")"
   new="$(value DEV_STACK_DATABASE_NEW "$out")"
-  delete="delete the dev database and start again: rm -f data/cyfr.db* (or the file CYFR_DATABASE_PATH names; under PostgreSQL, drop the database CYFR_DATABASE_URL names)"
+  delete="delete the dev database and start again: rm -f data/cyfr.db* (or the file CYFR_DATABASE_PATH names)"
   case "$new" in
     1)
       mkdir -p "$(dirname "$BOUND")" && printf '%s\n' "$STACK_ID" >"$BOUND"

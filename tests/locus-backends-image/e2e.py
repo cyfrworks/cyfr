@@ -251,7 +251,6 @@ class CyfrStack(Stack):
                 f"CYFR_LOCUS_RUNTIME_ROOT={secrets.token_hex(32)}",
                 "CYFR_LOCUS_BUILDS_KEY=",
                 "CYFR_CORS_ALLOWED_ORIGINS=",
-                "CYFR_AUTO_MIGRATE=on",
                 "CYFR_REGISTRY_URL=127.0.0.1:9",
                 "CYFR_OCI_REGISTRY_URL=127.0.0.1:9",
                 "CYFR_DIRECTORY_URL=http://127.0.0.1:9",

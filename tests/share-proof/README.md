@@ -59,8 +59,8 @@ every step runs at either, and the record names the one it ran at.
 
 The release is built by hand, as `tests/release-boot/release.sh`'s
 `release_build` builds it but without fetching dependencies
-(`MIX_ENV=prod MIX_BUILD_PATH=_build/prod_release_boot_sqlite
-CYFR_DATABASE=sqlite mix compile --warnings-as-errors && mix assets.deploy
+(`MIX_ENV=prod MIX_BUILD_PATH=_build/prod_release_boot
+mix compile --warnings-as-errors && mix assets.deploy
 && mix release cyfr --overwrite`), and the proof runs with
 `RELEASE_BOOT_SKIP_BUILD=1`. It writes `share-proof.json` and
 `share-proof.md` into `PROOF_OUT`.

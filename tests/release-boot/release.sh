@@ -3,19 +3,16 @@
 #
 # The `cyfr` release as the release proofs start it, sourced by
 # tests/release-boot/boot.sh and the browser harness's scripts: built as
-# `Dockerfile` builds it (MIX_ENV=prod, the adapter chosen at compile time
-# by CYFR_DATABASE, `mix release cyfr`), started with the deployment file
-# `cyfr init` writes, built from this checkout's apps/codex, and the
-# test's own settings beside it, and nothing else of the caller's, and
-# stopped by its own `stop`.
+# `Dockerfile` builds it (MIX_ENV=prod, `mix release cyfr`), started with
+# the deployment file `cyfr init` writes, built from this checkout's
+# apps/codex, and the test's own settings beside it, and nothing else of
+# the caller's, and stopped by its own `stop`.
 #
-# The sourcing script sets ADAPTER (sqlite or postgres) and WORK (a scratch
-# directory it owns) first. A cell is where one server keeps its state: a
-# storage root, a seed tree, a deployment file (`.env`) and, for SQLite, a
-# database file. Every function that starts, asks or stops a release names
-# the cell it runs; the database of a PostgreSQL cell is the URL its
-# deployment file holds, and the listener it answers on is the one its
-# deployment file names.
+# The sourcing script sets WORK (a scratch directory it owns) first. A cell
+# is where one server keeps its state: a storage root, a seed tree, a
+# deployment file (`.env`) and a database file. Every function that
+# starts, asks or stops a release names the cell it runs, and the listener
+# it answers on is the one its deployment file names.
 #
 # A cell answers on the default listeners under the node name NODE, one at
 # a time, at its private address (CYFR_BROWSER=none). Its people's
@@ -36,7 +33,7 @@ source "$ROOT/scripts/lib/run-names.sh"
 # The proofs' one redaction (`redact_log`), named from this checkout.
 REDACTION="$ROOT/tests/browser/lib.mjs"
 READY_TIMEOUT="${RELEASE_BOOT_READY_TIMEOUT:-180}"
-BUILD_PATH="$ROOT/_build/prod_release_boot_$ADAPTER"
+BUILD_PATH="$ROOT/_build/prod_release_boot"
 REL="$BUILD_PATH/rel/cyfr"
 # Every server running, in the order started: SERVER_PIDS[i] is the
 # background `start` of the cell SERVER_CELLS[i].
@@ -44,9 +41,9 @@ SERVER_PIDS=()
 SERVER_CELLS=()
 
 # A node name of this run's own. The release's default is `cyfr`, which a
-# developer's release or the other adapter's leg may still hold on epmd — a
-# clash that says nothing about the release.
-NODE="cyfr-boot-$ADAPTER-$$"
+# developer's release or another run may still hold on epmd — a clash that
+# says nothing about the release.
+NODE="cyfr-boot-$$"
 
 step() { printf '\n=== %s\n' "$*"; }
 
@@ -105,35 +102,35 @@ release_build() {
   local before after
   if [ "${RELEASE_BOOT_SKIP_BUILD:-}" = "1" ] && [ -x "$REL/bin/cyfr" ]; then
     release_source_matches
-    step "reusing the $ADAPTER release at $REL"
+    step "reusing the release at $REL"
   else
-    step "building the cyfr release for $ADAPTER (MIX_ENV=prod, as Dockerfile builds it)"
+    step "building the cyfr release (MIX_ENV=prod, as Dockerfile builds it)"
     rm -f "$BUILD_PATH/release-source"
     before="$(release_source)" ||
-      fail "the checkout's tree could not be read before the $ADAPTER release built"
+      fail "the checkout's tree could not be read before the release built"
     (
       cd "$ROOT" || exit 1
-      export MIX_ENV=prod MIX_BUILD_PATH="$BUILD_PATH" CYFR_DATABASE="$ADAPTER"
+      export MIX_ENV=prod MIX_BUILD_PATH="$BUILD_PATH"
       mix deps.get --only prod &&
         scripts/fetch-prebuilt-binaries.sh &&
         mix compile &&
         scripts/fetch-prebuilt-binaries.sh --tailwind &&
         mix assets.deploy &&
         mix release cyfr --overwrite
-    ) || fail "the $ADAPTER release did not build"
+    ) || fail "the release did not build"
     [ -x "$REL/bin/cyfr" ] || fail "no release at $REL/bin/cyfr"
     after="$(release_source)" ||
-      fail "the checkout's tree could not be read after the $ADAPTER release built"
+      fail "the checkout's tree could not be read after the release built"
     [ "$before" = "$after" ] ||
-      fail "the tree changed while the $ADAPTER release built, so the release is not recorded for reuse; build it again once the tree holds still"
+      fail "the tree changed while the release built, so the release is not recorded for reuse; build it again once the tree holds still"
     release_source >"$BUILD_PATH/release-source.part" &&
       mv "$BUILD_PATH/release-source.part" "$BUILD_PATH/release-source" ||
       fail "the release's source could not be recorded"
   fi
 }
 
-# The tree the checkout holds, as three lines: `head=` the commit HEAD
-# names, `adapter=` the adapter, and `tree=` one SHA-256 over every
+# The tree the checkout holds, as two lines: `head=` the commit HEAD
+# names and `tree=` one SHA-256 over every
 # difference from HEAD — `git diff HEAD`, staged and unstaged, deletions
 # and renames included — and the path and content of every untracked file
 # git does not ignore, so a source file not yet added changes it too. Each
@@ -164,7 +161,7 @@ release_source() {
     } | sha256sum | cut -c1-64
   )" || return 1
   [[ "$head" =~ ^[0-9a-f]{40,64}$ && "$tree" =~ ^[0-9a-f]{64}$ ]] || return 1
-  printf 'head=%s\nadapter=%s\ntree=%s\n' "$head" "$ADAPTER" "$tree"
+  printf 'head=%s\ntree=%s\n' "$head" "$tree"
 }
 
 # Refuse a reuse whose release was built from another tree, naming each
@@ -174,11 +171,11 @@ release_source_matches() {
   local rebuild="build it again: run without RELEASE_BOOT_SKIP_BUILD=1 (or tests/browser/run.sh, which builds it)"
   [ -f "$recorded" ] ||
     fail "the reused release was built from another tree: $recorded is missing, so the tree it was built from is unknown; $rebuild"
-  grep -Eqx 'head=[0-9a-f]{40,64}' "$recorded" && grep -Eqx 'adapter=(sqlite|postgres)' "$recorded" &&
-    grep -Eqx 'tree=[0-9a-f]{64}' "$recorded" && [ "$(wc -l <"$recorded")" -eq 3 ] ||
+  grep -Eqx 'head=[0-9a-f]{40,64}' "$recorded" && grep -Eqx 'tree=[0-9a-f]{64}' "$recorded" &&
+    [ "$(wc -l <"$recorded")" -eq 2 ] ||
     fail "the reused release was built from another tree: $recorded is malformed; $rebuild"
   now="$(release_source)" || fail "the checkout's tree could not be read, so the reused release cannot be matched to it"
-  for part in head adapter tree; do
+  for part in head tree; do
     if [ "$(sed -n "s/^$part=//p" "$recorded")" != "$(printf '%s\n' "$now" | sed -n "s/^$part=//p")" ]; then
       differs="${differs:+$differs, }$part (built from $(sed -n "s/^$part=//p" "$recorded" | cut -c1-12), now $(printf '%s\n' "$now" | sed -n "s/^$part=//p" | cut -c1-12))"
     fi
@@ -270,19 +267,16 @@ cell_value() {
 # the browser address `none` with every setting it implies. Beside it the
 # backends' URL as docker-compose.yml's cyfr service sets it, read from
 # that file, whose host builds are run at, as every compose boot has it,
-# and the cell's own settings, each init writes none of: the
-# database adapter the release was COMPILED for (runtime.exs refuses a
-# disagreement), auto-migration on, the listener ports, the host API on
-# loopback, the runtime's service id, the operators, and the pinned
-# validator, and the cell's own directory (`cell_directory_start`), which
-# is its registry too, its address a private egress target as an operator
-# names one, and no OCI registry. The link that init turns on is turned
-# off: a cell is a release on this host, with no link service beside it
-# and no folder for the tunnel listener's socket, which the image makes
-# (/run/cyfr-link). `$2` is the
-# PostgreSQL URL of the cell's database, ignored for SQLite.
+# and the cell's own settings, each init writes none of: the listener
+# ports, the host API on loopback, the runtime's service id, the
+# operators, and the pinned validator, and the cell's own directory
+# (`cell_directory_start`), which is its registry too, its address a
+# private egress target as an operator names one, and no OCI registry.
+# The link that init turns on is turned off: a cell is a release on this
+# host, with no link service beside it and no folder for the tunnel
+# listener's socket, which the image makes (/run/cyfr-link).
 cell_new() {
-  local cell="$1" url="${2:-}" directory_port targets backends_url
+  local cell="$1" directory_port targets backends_url
   "$ROOT/scripts/wasm-tools.sh" install "$ROOT/_tools" >/dev/null ||
     fail "the pinned wasm-tools could not be installed"
   mkdir -p "$cell/data" "$cell/home"
@@ -294,8 +288,6 @@ cell_new() {
   [ -n "$backends_url" ] || fail "docker-compose.yml's cyfr service sets no default CYFR_LOCUS_BACKENDS_URL"
   cell_set "$cell" CYFR_LOCUS_BACKENDS_URL "$backends_url"
   cell_set "$cell" CYFR_PORT "$PORT"
-  cell_set "$cell" CYFR_DATABASE "$ADAPTER"
-  cell_set "$cell" CYFR_AUTO_MIGRATE on
   cell_set "$cell" CYFR_HOST_API_BIND 127.0.0.1
   cell_set "$cell" CYFR_HOST_API_PORT "$HOST_API_PORT"
   cell_set "$cell" LOCUS_RUNTIME_SERVICE_ID wrk_locus
@@ -303,7 +295,6 @@ cell_new() {
   # The pinned validator, which the release checks as it starts; outside
   # its image it is the checkout's own (scripts/wasm-tools.sh).
   cell_set "$cell" CYFR_WASM_TOOLS "$ROOT/_tools/wasm-tools"
-  if [ "$ADAPTER" = postgres ]; then cell_set "$cell" CYFR_DATABASE_URL "$url"; fi
   cell_pick_port directory_port || fail "could not pick cell $cell's directory port"
   mkdir -p "$cell/directory"
   printf 'http://%s:%s\n' "$CELL_DIRECTORY_ADDRESS" "$directory_port" >"$cell/directory/url"
@@ -399,7 +390,7 @@ cell_hostname() {
   cell_set "$cell" CYFR_PROXY_PORT "$proxy_port"
   [ "$(cell_value "$cell" CYFR_BROWSER)" = domain ] && [ "$(cell_value "$cell" CYFR_HOST)" = "$host" ] ||
     fail "cell $cell has no domain address at $host"
-  printf 'cyfr-%s-%s-%s\n' "${host//./-}" "$ADAPTER" "$$" >"$cell/node"
+  printf 'cyfr-%s-%s\n' "${host//./-}" "$$" >"$cell/node"
 }
 
 # The port cell `$1`'s loopback listener answers on: the one its
@@ -456,8 +447,9 @@ cell_assignments() {
 }
 
 # Run a command with the cell's environment and nothing else of the
-# caller's that could steer the release (a CYFR_* left over from a shell, a
-# DATABASE_URL): its deployment file, its paths, its keyring file when it
+# caller's that could steer the release (a CYFR_* left over from a shell):
+# its deployment file, its paths, its database file when the cell keeps it
+# apart (`$cell/db`), its keyring file when it
 # keeps one apart (`$cell/keyring.json`, exported as CYFR_CRYPTO_KEYRING),
 # and `$@`'s leading NAME=value words after that. From the cell, so a crash
 # dump or anything else the release writes beside itself lands there, and
@@ -478,7 +470,7 @@ cell_env() {
     "CYFR_DATA_PATH=$cell/data"
     "CYFR_SEED_PATH=$cell/seed"
   )
-  if [ "$ADAPTER" = sqlite ] && [ -d "$cell/db" ]; then
+  if [ -d "$cell/db" ]; then
     assignments+=("CYFR_DATABASE_PATH=$cell/db/cyfr.db")
   fi
   if [ -f "$cell/keyring.json" ]; then
@@ -625,9 +617,9 @@ server_start() {
     tail -n "+$((mark + 1))" "$log" | redact_log "$cell" >&2 ||
       echo "(the boot log could not be redacted, so it is not printed)" >&2
     if [ -n "$died" ]; then
-      echo "::error::the $ADAPTER release of cell $cell exited while booting, without answering /api/health/ready on 127.0.0.1:$port" >&2
+      echo "::error::the release of cell $cell exited while booting, without answering /api/health/ready on 127.0.0.1:$port" >&2
     else
-      echo "::error::the $ADAPTER release of cell $cell did not answer /api/health/ready on 127.0.0.1:$port within ${READY_TIMEOUT}s" >&2
+      echo "::error::the release of cell $cell did not answer /api/health/ready on 127.0.0.1:$port within ${READY_TIMEOUT}s" >&2
     fi
     # A boot that is still going when the window closes is stopped too, so
     # no VM outlives the run that gave up on it.

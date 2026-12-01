@@ -61,7 +61,7 @@ partitions=(
   scripts/test-partitioned.sh scripts/test-partition-env.exs scripts/test-partition-weights.tsv
   scripts/wasm-tools.sh
   tests/test-partitioned-test.sh tests/test-partition-env-test.exs
-  config/test.exs config/database_choice.exs
+  config/test.exs
 )
 
 [ "${GITHUB_EVENT_NAME:-}" = pull_request ] || exit 0
