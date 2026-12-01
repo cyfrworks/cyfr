@@ -127,7 +127,7 @@ var logVariables = []Variable{
 // controlPlaneOnly are the names only CYFR's control plane may hold: a
 // role that sees one of them, whatever its value, was given more than it
 // holds.
-var controlPlaneOnly = []string{"CYFR_DATABASE_URL", "CYFR_CRYPTO_KEYRING", "CYFR_LOCUS_RUNTIME_ROOT", "CYFR_LOCUS_BUILDS_KEY", "CYFR_LOCUS_BACKENDS_KEY"}
+var controlPlaneOnly = []string{"CYFR_CRYPTO_KEYRING", "CYFR_LOCUS_RUNTIME_ROOT", "CYFR_LOCUS_BUILDS_KEY", "CYFR_LOCUS_BACKENDS_KEY"}
 
 var (
 	serviceIDPattern = regexp.MustCompile(`^wrk_[A-Za-z0-9_-]{1,64}$`)
@@ -333,7 +333,7 @@ func environment(environ []string, vars []Variable) (map[string]string, error) {
 		}
 	}
 	if len(refused) > 0 {
-		return nil, fmt.Errorf("the locus release must not see %s: the database, the keyring, the runtime's root and the control plane's builds and backends keys are CYFR's", strings.Join(refused, ", "))
+		return nil, fmt.Errorf("the locus release must not see %s: the keyring, the runtime's root and the control plane's builds and backends keys are CYFR's", strings.Join(refused, ", "))
 	}
 	var unknown []string
 	for _, name := range names {

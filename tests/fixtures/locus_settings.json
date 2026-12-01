@@ -1318,42 +1318,12 @@
     },
     {
       "environment": {
-        "CYFR_DATABASE_URL": "ecto://x",
-        "KEEPER_RUN_DIR": "/run/locus/runtime",
-        "LOCUS_RUNTIME_HOST_API_URL": "http://cyfr-1:4300",
-        "LOCUS_RUNTIME_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
-      },
-      "message": "the locus release must not see CYFR_DATABASE_URL: the database, the keyring, the runtime's root and the control plane's builds and backends keys are CYFR's",
-      "why": "the control plane's database URL"
-    },
-    {
-      "environment": {
-        "CYFR_DATABASE_URL": "",
-        "KEEPER_RUN_DIR": "/run/locus/runtime",
-        "LOCUS_RUNTIME_HOST_API_URL": "http://cyfr-1:4300",
-        "LOCUS_RUNTIME_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
-      },
-      "message": "the locus release must not see CYFR_DATABASE_URL: the database, the keyring, the runtime's root and the control plane's builds and backends keys are CYFR's",
-      "why": "the control plane's database URL, empty"
-    },
-    {
-      "environment": {
-        "CYFR_DATABASE_URL": "  ",
-        "KEEPER_RUN_DIR": "/run/locus/runtime",
-        "LOCUS_RUNTIME_HOST_API_URL": "http://cyfr-1:4300",
-        "LOCUS_RUNTIME_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
-      },
-      "message": "the locus release must not see CYFR_DATABASE_URL: the database, the keyring, the runtime's root and the control plane's builds and backends keys are CYFR's",
-      "why": "the control plane's database URL, white space alone"
-    },
-    {
-      "environment": {
         "CYFR_LOCUS_RUNTIME_ROOT": "abababababababababababababababababababababababababababababababab",
         "KEEPER_RUN_DIR": "/run/locus/runtime",
         "LOCUS_RUNTIME_HOST_API_URL": "http://cyfr-1:4300",
         "LOCUS_RUNTIME_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
       },
-      "message": "the locus release must not see CYFR_LOCUS_RUNTIME_ROOT: the database, the keyring, the runtime's root and the control plane's builds and backends keys are CYFR's",
+      "message": "the locus release must not see CYFR_LOCUS_RUNTIME_ROOT: the keyring, the runtime's root and the control plane's builds and backends keys are CYFR's",
       "why": "the runtime's root"
     },
     {
@@ -1363,7 +1333,7 @@
         "LOCUS_RUNTIME_HOST_API_URL": "http://cyfr-1:4300",
         "LOCUS_RUNTIME_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
       },
-      "message": "the locus release must not see CYFR_CRYPTO_KEYRING: the database, the keyring, the runtime's root and the control plane's builds and backends keys are CYFR's",
+      "message": "the locus release must not see CYFR_CRYPTO_KEYRING: the keyring, the runtime's root and the control plane's builds and backends keys are CYFR's",
       "why": "the control plane's keyring"
     },
     {
@@ -2338,7 +2308,7 @@
           "CYFR_LOCUS_BUILDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
           "LOCUS_BUILDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
         },
-        "message": "the locus release must not see CYFR_LOCUS_BUILDS_KEY: the database, the keyring, the runtime's root and the control plane's builds and backends keys are CYFR's",
+        "message": "the locus release must not see CYFR_LOCUS_BUILDS_KEY: the keyring, the runtime's root and the control plane's builds and backends keys are CYFR's",
         "why": "the control plane's builds key beside the node's"
       },
       {
@@ -2346,23 +2316,15 @@
           "CYFR_LOCUS_BUILDS_KEY": "",
           "LOCUS_BUILDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
         },
-        "message": "the locus release must not see CYFR_LOCUS_BUILDS_KEY: the database, the keyring, the runtime's root and the control plane's builds and backends keys are CYFR's",
+        "message": "the locus release must not see CYFR_LOCUS_BUILDS_KEY: the keyring, the runtime's root and the control plane's builds and backends keys are CYFR's",
         "why": "the control plane's builds key, empty"
-      },
-      {
-        "environment": {
-          "CYFR_DATABASE_URL": "ecto://cyfr@db/cyfr",
-          "LOCUS_BUILDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
-        },
-        "message": "the locus release must not see CYFR_DATABASE_URL: the database, the keyring, the runtime's root and the control plane's builds and backends keys are CYFR's",
-        "why": "the database URL"
       },
       {
         "environment": {
           "CYFR_CRYPTO_KEYRING": " ",
           "CYFR_LOCUS_RUNTIME_ROOT": "\t"
         },
-        "message": "the locus release must not see CYFR_CRYPTO_KEYRING, CYFR_LOCUS_RUNTIME_ROOT: the database, the keyring, the runtime's root and the control plane's builds and backends keys are CYFR's",
+        "message": "the locus release must not see CYFR_CRYPTO_KEYRING, CYFR_LOCUS_RUNTIME_ROOT: the keyring, the runtime's root and the control plane's builds and backends keys are CYFR's",
         "why": "the keyring and the runtime's root, of white space alone, with no builds key"
       },
       {
@@ -2370,19 +2332,18 @@
           "CYFR_LOCUS_BACKENDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
           "LOCUS_BUILDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
         },
-        "message": "the locus release must not see CYFR_LOCUS_BACKENDS_KEY: the database, the keyring, the runtime's root and the control plane's builds and backends keys are CYFR's",
+        "message": "the locus release must not see CYFR_LOCUS_BACKENDS_KEY: the keyring, the runtime's root and the control plane's builds and backends keys are CYFR's",
         "why": "the control plane's backends key"
       },
       {
         "environment": {
           "CYFR_CRYPTO_KEYRING": "x",
-          "CYFR_DATABASE_URL": "x",
           "CYFR_LOCUS_BACKENDS_KEY": "x",
           "CYFR_LOCUS_BUILDS_KEY": "x",
           "CYFR_LOCUS_RUNTIME_ROOT": "x",
           "LOCUS_BUILDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
         },
-        "message": "the locus release must not see CYFR_DATABASE_URL, CYFR_CRYPTO_KEYRING, CYFR_LOCUS_RUNTIME_ROOT, CYFR_LOCUS_BUILDS_KEY, CYFR_LOCUS_BACKENDS_KEY: the database, the keyring, the runtime's root and the control plane's builds and backends keys are CYFR's",
+        "message": "the locus release must not see CYFR_CRYPTO_KEYRING, CYFR_LOCUS_RUNTIME_ROOT, CYFR_LOCUS_BUILDS_KEY, CYFR_LOCUS_BACKENDS_KEY: the keyring, the runtime's root and the control plane's builds and backends keys are CYFR's",
         "why": "every control-plane name, in the list's order"
       },
       {
@@ -2420,11 +2381,11 @@
       },
       {
         "environment": {
-          "CYFR_DATABASE_URL": "ecto://cyfr@db/cyfr",
+          "CYFR_LOCUS_RUNTIME_ROOT": "/var/lib/cyfr/runtime",
           "LOCUS_BUILDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
           "LOCUS_BUILDS_SEED": "/opt"
         },
-        "message": "the locus release must not see CYFR_DATABASE_URL: the database, the keyring, the runtime's root and the control plane's builds and backends keys are CYFR's",
+        "message": "the locus release must not see CYFR_LOCUS_RUNTIME_ROOT: the keyring, the runtime's root and the control plane's builds and backends keys are CYFR's",
         "why": "a control-plane name and an unknown name: the control plane's first"
       },
       {
@@ -2549,7 +2510,7 @@
           "LOCUS_LOG_FORMAT": "yaml",
           "LOCUS_LOG_LEVEL": "loud"
         },
-        "message": "the locus release must not see CYFR_CRYPTO_KEYRING: the database, the keyring, the runtime's root and the control plane's builds and backends keys are CYFR's",
+        "message": "the locus release must not see CYFR_CRYPTO_KEYRING: the keyring, the runtime's root and the control plane's builds and backends keys are CYFR's",
         "why": "a control-plane name with every value refused and no key: the control plane's first"
       },
       {
@@ -2945,6 +2906,7 @@
       },
       {
         "environment": {
+          "CYFR_DATABASE_URL": "ecto://x",
           "HOME": "/root",
           "LOCUS_BACKENDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
           "PATH": "/usr/bin"
@@ -2964,10 +2926,10 @@
     "refusals": [
       {
         "environment": {
-          "CYFR_DATABASE_URL": "ecto://x",
+          "CYFR_LOCUS_RUNTIME_ROOT": "ecto://x",
           "LOCUS_BACKENDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
         },
-        "message": "the locus release must not see CYFR_DATABASE_URL: the database, the keyring, the runtime's root and the control plane's builds and backends keys are CYFR's",
+        "message": "the locus release must not see CYFR_LOCUS_RUNTIME_ROOT: the keyring, the runtime's root and the control plane's builds and backends keys are CYFR's",
         "why": "a control-plane name, whatever its value"
       },
       {
@@ -2976,7 +2938,7 @@
           "CYFR_LOCUS_BACKENDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
           "LOCUS_BACKENDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
         },
-        "message": "the locus release must not see CYFR_CRYPTO_KEYRING, CYFR_LOCUS_BACKENDS_KEY: the database, the keyring, the runtime's root and the control plane's builds and backends keys are CYFR's",
+        "message": "the locus release must not see CYFR_CRYPTO_KEYRING, CYFR_LOCUS_BACKENDS_KEY: the keyring, the runtime's root and the control plane's builds and backends keys are CYFR's",
         "why": "two control-plane names, empty or not, in the control plane's order"
       },
       {

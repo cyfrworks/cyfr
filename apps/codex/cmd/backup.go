@@ -87,7 +87,7 @@ func runBackup(ctx context.Context, out, errOut io.Writer) error {
 		defer cancel()
 		return u.listRunning(ctx)
 	}
-	for _, step := range []func() error{u.readConfig, u.placeDatabase, u.probePostgres, listRunning, u.checkKept, u.checkRoom} {
+	for _, step := range []func() error{u.readConfig, u.placeDatabase, listRunning, u.checkKept, u.checkRoom} {
 		if err := step(); err != nil {
 			if ctx.Err() != nil {
 				return errBackupInterrupted
@@ -278,17 +278,10 @@ func (u *updater) takeSnapshot(release string, managed []string) error {
 	c := u.config
 	var parts []string
 
-	// The storage is read through the stack (readThroughStack), and a
-	// PostgreSQL database dumped from its server.
+	// The storage is read through the stack (readThroughStack).
 	read, err := u.readThroughStack(dir)
 	if err != nil {
 		return err
-	}
-	if c.adapter == "postgres" {
-		if err := u.dumpPostgres(filepath.Join(dir, "database")); err != nil {
-			return err
-		}
-		parts = append(parts, "database")
 	}
 	parts = append(parts, read...)
 	if c.kept != nil {
@@ -422,7 +415,7 @@ const (
 func (u *updater) readLinkRegion(dir string) (bool, error) {
 	ctx, cancel := u.detached(composeRunTimeout)
 	defer cancel()
-	listed, err := u.dockerOutput(ctx, nil, "volume", "ls", "-q",
+	listed, err := u.dockerOutput(ctx, "volume", "ls", "-q",
 		"--filter", "label=com.docker.compose.project="+access.ProjectName("."),
 		"--filter", "label=com.docker.compose.volume="+linkStateVolume)
 	if err != nil {

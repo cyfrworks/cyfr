@@ -11,7 +11,6 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"net/url"
 	"os"
 	"os/exec"
 	"path"
@@ -47,7 +46,7 @@ var restoreCmd = &cobra.Command{
 3. Bar CYFR from starting: set CYFR_RESTORE_INCOMPLETE=<snapshot> in .env, synced, and remove the stopped cyfr container, so every start of the cyfr service until the restore is declared is a new container that reads the setting and refuses (the image's entrypoint), and 'cyfr up' and 'cyfr update' refuse it too.
 4. Put the snapshot's .env (with the setting) back and its docker-compose.yml beside the project's, and read the configuration they give cyfr: the setting must reach the cyfr service, the database, the storage root and every bind mounted under it must be where the snapshot can be put back, the keyring must be the snapshot's, and the snapshot must hold the folders programs keep exactly where its Locus service mounts them: a snapshot taken before a snapshot held them is refused here, since putting it back would leave every program's folder and its sign-in as they are now. Only then does the snapshot's docker-compose.yml replace the project's, the seccomp profiles the snapshot holds with it, since its services name them, so the compose file in place delivers the setting at every step and each one-off container it runs has its profile. A refusal here puts those files back as they were, which lifts the bar.
 5. Read the database's live slots offline, in the snapshot's image: a live server on any host refuses, whatever its release, since it could write the database being put back.
-6. Put the scaffold files back as they stood before the update (the seccomp profiles among them), then the storage root, each bind mounted under it at its own source, then the folders programs keep and every person's /work (the homes volume emptied, then written back whole, its owners, modes and links as they were), then the database (the SQLite file, or the dump through pg_restore in the PostgreSQL server's own major), then the relay region the link ran on, when the snapshot holds one, in place of this machine's, so every link an installation saved stays good. The storage root, the folders programs keep and the SQLite file are written through the stack, as the snapshot read them: one-off containers of the snapshot's image (pulled first when this machine has none), the binds they replace writable and every other mount of the cyfr service read only, with no network, from what cyfr streams them of the snapshot; the declaration's run hands them to the image's user, as every start does. The relay region is written by a one-off container of the snapshot's link service, as that service's user, in the volume it alone mounts. cyfr itself runs as you, so the restore needs no sudo where the server's container owns ./data.
+6. Put the scaffold files back as they stood before the update (the seccomp profiles among them), then the storage root, each bind mounted under it at its own source, then the folders programs keep and every person's /work (the homes volume emptied, then written back whole, its owners, modes and links as they were), then the database (the SQLite file), then the relay region the link ran on, when the snapshot holds one, in place of this machine's, so every link an installation saved stays good. The storage root, the folders programs keep and the SQLite file are written through the stack, as the snapshot read them: one-off containers of the snapshot's image (pulled first when this machine has none), the binds they replace writable and every other mount of the cyfr service read only, with no network, from what cyfr streams them of the snapshot; the declaration's run hands them to the image's user, as every start does. The relay region is written by a one-off container of the snapshot's link service, as that service's user, in the volume it alone mounts. cyfr itself runs as you, so the restore needs no sudo where the server's container owns ./data.
 7. Declare the restore: bin/cyfr eval 'IO.puts("CYFR_RESTORE_ID=" <> Cyfr.Release.mark_restore())' in the snapshot's image, then take CYFR_RESTORE_INCOMPLETE out of .env. A restore that is not declared never starts.
 8. Forget the record of the machine's last tailnet join, since the snapshot's .env names its own tailnet machine, then start the stack as every cyfr start runs, waiting for cyfr's health, unless --no-start.
 
@@ -85,13 +84,6 @@ const (
 	// tests/fixtures/restore_barrier.json, which restore_test.go holds
 	// these constants to.
 	restoreBarrier = "CYFR_RESTORE_INCOMPLETE"
-
-	// restoreScript reads the database URL, the first line of its stdin,
-	// then empties the database's public schema and loads the
-	// custom-format dump, the rest of its stdin, in one transaction: the
-	// dump is first turned into SQL whole, so a dump that does not read
-	// changes nothing, and a statement that fails rolls everything back.
-	restoreScript = pgReadURL + `{ printf 'DROP SCHEMA IF EXISTS public CASCADE;\nCREATE SCHEMA public;\n'; pg_restore --no-owner --exit-on-error -f -; } >/tmp/cyfr-restore.sql && exec psql -X -q -v ON_ERROR_STOP=1 --single-transaction -o /dev/null -f /tmp/cyfr-restore.sql "$` + pgURLVariable + `"`
 )
 
 // snapshotParts are the parts a snapshot may hold, in the order update
@@ -111,7 +103,6 @@ var restoreIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
 
 var (
 	sqliteMagic           = []byte("SQLite format 3\x00")
-	pgDumpMagic           = []byte("PGDMP")
 	errRestoreInterrupted = errors.New("cyfr restore was interrupted before anything stopped; nothing was changed")
 )
 
@@ -120,8 +111,6 @@ type snapshotFiles struct {
 	dir      string
 	manifest snapshotManifest
 	parts    map[string]bool
-	// database is the dump's kind: sqlite or postgres.
-	database string
 	// keyring are the keyring file's settings, read as .env is read.
 	keyring map[string]string
 	// region is the relay region the snapshot's link-region holds, 0 for
@@ -133,8 +122,8 @@ func (s *snapshotFiles) path(part string) string { return filepath.Join(s.dir, p
 
 // readSnapshot reads the snapshot at dir and refuses one it cannot put
 // back: no snapshot.json or one not complete, a part listed twice, unknown
-// or missing, an entry no part names, a database of neither kind, a WAL
-// beside a dump, storage/ against the storage adapter, scaffold files
+// or missing, an entry no part names, a database that is not a SQLite
+// file, storage/ against the storage adapter, scaffold files
 // snapshot.json does not list as managed ones, a keyring file with no
 // key, a link-region the link service would not start on (link.ReadRegion)
 // or one beside a compose file that declares no link service, or a .env
@@ -217,16 +206,8 @@ func readSnapshot(dir string) (*snapshotFiles, error) {
 	}
 	n, _ := io.ReadFull(f, head)
 	f.Close()
-	switch head = head[:n]; {
-	case bytes.HasPrefix(head, sqliteMagic):
-		s.database = "sqlite"
-	case bytes.HasPrefix(head, pgDumpMagic):
-		s.database = "postgres"
-	default:
-		return nil, refuse("the database is neither a SQLite file nor a custom-format PostgreSQL dump")
-	}
-	if s.parts["database-wal"] && s.database != "sqlite" {
-		return nil, refuse("it holds a WAL beside a PostgreSQL dump")
+	if !bytes.HasPrefix(head[:n], sqliteMagic) {
+		return nil, refuse("the database is not a SQLite file")
 	}
 	if s.keyring, err = access.ReadEnvValues(s.path("keyring")); err != nil {
 		// The engine's sentence names .env; the keyring's line is said here.
@@ -490,7 +471,7 @@ func (r *restorer) run() error {
 	// What the put-back writes through the stack is read last, after the
 	// live read, whose offline run may touch the database's files, and
 	// nothing after it until the put-back runs a container.
-	steps := []func() error{r.holdConfigFiles, r.freeNetworks, r.raiseBarrier, r.putConfigFiles, r.readRestoredConfig, r.publishCompose, r.probeRestoredPostgres, r.placeRestoredDatabase, r.checkLayout, r.refuseLiveMembers, r.planWrite}
+	steps := []func() error{r.holdConfigFiles, r.freeNetworks, r.raiseBarrier, r.putConfigFiles, r.readRestoredConfig, r.publishCompose, r.placeRestoredDatabase, r.checkLayout, r.refuseLiveMembers, r.planWrite}
 	for _, step := range steps {
 		err := step()
 		if err == nil && r.ctx.Err() != nil {
@@ -564,7 +545,7 @@ func (r *restorer) run() error {
 func (r *restorer) removeLeftWrites() error {
 	ctx, cancel := r.detached(composeRunTimeout)
 	defer cancel()
-	names, err := r.dockerOutput(ctx, nil, "ps", "-a", "--filter", "label="+restoreWriteLabel+"="+access.ProjectName("."), "--format", "{{.Names}}")
+	names, err := r.dockerOutput(ctx, "ps", "-a", "--filter", "label="+restoreWriteLabel+"="+access.ProjectName("."), "--format", "{{.Names}}")
 	if err != nil {
 		return fmt.Errorf("cyfr restore could not look for a container an earlier restore's write left (%v); nothing was changed", err)
 	}
@@ -883,8 +864,8 @@ func (r *restorer) putBackHeld() error {
 }
 
 // readRestoredConfig reads the configuration the snapshot's compose file and
-// .env give cyfr and checks the snapshot fits it: the database of the
-// adapter it names, the storage adapter the snapshot was taken with, a bind
+// .env give cyfr and checks the snapshot fits it: a bind for the SQLite
+// database, the storage adapter the snapshot was taken with, a bind
 // for the storage root and one for each mount under it, each such mount's
 // place in storage/ of its kind and none holding the project or the
 // snapshot, and the snapshot's keyring.
@@ -902,7 +883,7 @@ func (r *restorer) readRestoredConfig() error {
 	if err != nil {
 		return refuse("%v", err)
 	}
-	raw, err := r.dockerOutput(ctx, nil, staged...)
+	raw, err := r.dockerOutput(ctx, staged...)
 	if err != nil {
 		return fmt.Errorf("docker compose could not read the snapshot's configuration (%v)", err)
 	}
@@ -938,37 +919,14 @@ func (r *restorer) readRestoredConfig() error {
 	if err != nil {
 		return err
 	}
-	switch adapter := strings.ToLower(env("CYFR_DATABASE")); adapter {
-	case "", "sqlite":
-		c.adapter = "sqlite"
-		dbPath, err := settingPath("CYFR_DATABASE_PATH", path.Join(dataPath, "cyfr.db"))
-		if err != nil {
-			return err
-		}
-		if _, ok := mountedHost(mounts, dbPath); !ok {
-			return refuse("the SQLite database %s is on no bind mount of the cyfr service", dbPath)
-		}
-		c.dbPath = dbPath
-	case "postgres":
-		c.adapter = "postgres"
-		if c.pgURL = env("CYFR_DATABASE_URL"); c.pgURL == "" {
-			return refuse("CYFR_DATABASE=postgres without CYFR_DATABASE_URL")
-		}
-		if strings.ContainsAny(c.pgURL, "\r\n") {
-			return refuse("its CYFR_DATABASE_URL holds a line break, which no database URL holds")
-		}
-		r.redactor().Hold(c.pgURL)
-		if parsed, err := url.Parse(c.pgURL); err == nil && parsed.User != nil {
-			if password, ok := parsed.User.Password(); ok {
-				r.redactor().Hold(password)
-			}
-		}
-	default:
-		return refuse("CYFR_DATABASE=%s is neither sqlite nor postgres", adapter)
+	dbPath, err := settingPath("CYFR_DATABASE_PATH", path.Join(dataPath, "cyfr.db"))
+	if err != nil {
+		return err
 	}
-	if c.adapter != r.snap.database {
-		return refuse("its database is %s, but the snapshot's database part is a %s one", c.adapter, r.snap.database)
+	if _, ok := mountedHost(mounts, dbPath); !ok {
+		return refuse("the SQLite database %s is on no bind mount of the cyfr service", dbPath)
 	}
+	c.dbPath = dbPath
 
 	switch storage := strings.ToLower(env("CYFR_STORAGE")); storage {
 	case "", "local":
@@ -1014,7 +972,7 @@ func (r *restorer) readRestoredConfig() error {
 			return refuse("its %s is not the one the snapshot's keyring file (%s) holds; set it as that file holds it, so the restored data can be read", name, r.snap.path("keyring"))
 		}
 	}
-	if c.image == "" && (c.adapter == "sqlite" || c.storage == "local" || c.kept != nil) {
+	if c.image == "" {
 		return refuse("the cyfr service names no image, through which cyfr restore writes its storage")
 	}
 	r.config = c
@@ -1030,9 +988,6 @@ func (r *restorer) readRestoredConfig() error {
 // snapshot, and the database's, holding the snapshot or lying inside it.
 func (r *restorer) checkLayout() error {
 	c := r.config
-	if c.storage != "local" && c.adapter != "sqlite" && c.kept == nil {
-		return nil
-	}
 	refuse := func(format string, args ...any) error {
 		return fmt.Errorf("The snapshot does not fit the configuration its docker-compose.yml and .env give cyfr: %s", fmt.Sprintf(format, args...))
 	}
@@ -1126,25 +1081,6 @@ func sameFolder(a, b string) bool {
 // within reports whether p is root or lies under it.
 func within(p, root string) bool {
 	return p == root || strings.HasPrefix(p, strings.TrimSuffix(root, string(filepath.Separator))+string(filepath.Separator))
-}
-
-// probeRestoredPostgres reads the server's major, which names the image the
-// dump is loaded with.
-func (r *restorer) probeRestoredPostgres() error {
-	if r.config.adapter != "postgres" {
-		return nil
-	}
-	ctx, cancel := r.detached(composeRunTimeout)
-	defer cancel()
-	major, err := r.serverMajor(ctx)
-	if err != nil {
-		return fmt.Errorf("cyfr restore could not read the version of the PostgreSQL server at the snapshot's CYFR_DATABASE_URL (%v)", err)
-	}
-	if _, err := pgClientImage(major); err != nil {
-		return fmt.Errorf("cyfr restore refuses: %w", err)
-	}
-	r.config.pgMajor = major
-	return nil
 }
 
 // refuseUnwritableProject refuses, before anything stops, a restore this
@@ -1253,12 +1189,12 @@ func firstUnwritable(dirs []string) error {
 // restore of that snapshot was cut short, and only it puts back what it
 // left.
 func (r *restorer) refuseLiveMembers() error {
-	if r.config.adapter == "sqlite" && !r.sqliteLive {
+	if !r.sqliteLive {
 		fmt.Fprintf(r.out, "No database is at %s yet, so no server holds a slot in it.\n", r.config.dbPath)
 		return nil
 	}
 	_, live, err := r.waitLiveSlots()
-	if err != nil && r.barredBy != "" && r.config.adapter == "sqlite" {
+	if err != nil && r.barredBy != "" {
 		if !sameFolder(r.barredBy, r.snap.dir) {
 			return fmt.Errorf("The SQLite database at %s does not answer for its live slots (%v), and the bar in .env is that of a restore of %s cut short, which may have left it half written; run 'cyfr restore %s' again first, which puts every part of that snapshot back", r.config.dbPath, err, r.barredBy, r.barredBy)
 		}
@@ -1299,13 +1235,7 @@ func (r *restorer) putParts() error {
 		}
 	}
 	fmt.Fprintln(r.out, "Putting the database back...")
-	var err error
-	if c.adapter == "sqlite" {
-		err = r.writeDatabase()
-	} else {
-		err = r.restorePostgres()
-	}
-	if err != nil || r.snap.region == 0 {
+	if err := r.writeDatabase(); err != nil || r.snap.region == 0 {
 		return err
 	}
 	fmt.Fprintln(r.out, "Putting the link's relay region back...")
@@ -1344,36 +1274,6 @@ func (r *restorer) writeLinkRegion() error {
 	return nil
 }
 
-// restorePostgres loads the snapshot's dump into the configured database in
-// the server-major image, in one transaction that first empties the public
-// schema, so tables a later release added go with the rest; the URL
-// reaches the container on its standard input, the line before the dump.
-func (r *restorer) restorePostgres() error {
-	dump, err := os.Open(r.snap.path("database"))
-	if err != nil {
-		return err
-	}
-	defer dump.Close()
-	ctx, cancel := r.detached(dumpTimeout)
-	defer cancel()
-	var stderr bytes.Buffer
-	res, err := r.engine.Docker().Run(ctx, access.Call{
-		Args:     access.ContainerRun("--rm", "-i", "--network", "host", r.pgImage(), "sh", "-c", restoreScript),
-		Deadline: callDeadline(ctx),
-		Stdin:    io.MultiReader(pgURLInput(r.config.pgURL), dump),
-		Stdout:   io.Discard,
-		Stderr:   &stderr,
-	})
-	err = callFailure(r.redactor(), res, err)
-	if stderr.Len() > 0 {
-		io.WriteString(r.errOut, r.redactor().Text(stderr.String()))
-	}
-	if err != nil {
-		return fmt.Errorf("pg_restore in %s failed (%v); its transaction rolled back", r.pgImage(), err)
-	}
-	return nil
-}
-
 // declare runs mark_restore in the snapshot's image against the restored
 // database and reads the restore id it prints.
 func (r *restorer) declare() error {
@@ -1382,7 +1282,7 @@ func (r *restorer) declare() error {
 	args, err := r.offlineEval(ctx, markRestoreExpr)
 	output := ""
 	if err == nil {
-		output, err = r.dockerOutput(ctx, nil, args...)
+		output, err = r.dockerOutput(ctx, args...)
 	}
 	if err != nil {
 		return fmt.Errorf("Cyfr.Release.mark_restore/0 failed in release %s's image (%v)", r.snap.manifest.Version, err)

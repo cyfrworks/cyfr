@@ -239,8 +239,9 @@
 #          snapshot: on SQLite it is the command line's own file copies,
 #          with no call the proof can pause, so the cancellation check
 #          after the snapshot is held not by these cases but by
-#          apps/codex/cmd/update_test.go's TestUpdateOnASignal, its dump
-#          row signalling a PostgreSQL home's snapshot.
+#          apps/codex/cmd/update_test.go's TestUpdateOnASignal, its
+#          link-volume row signalling the snapshot's listing of the link's
+#          volume.
 #          What these cases cannot show: the program step that downloads
 #          and replaces the command line, the signature check of a real
 #          release's manifest and scaffold (a candidate has none).
@@ -1027,7 +1028,7 @@ project_new() {
   fi
   cli_ok init init --no-interactive --no-pull
   [ -f "$WORK/.env" ] || fail "cyfr init wrote no .env"
-  # The run's own settings: its images, migration, the private host the
+  # The run's own settings: its images, the private host the
   # shutdown case's upstream is, builds off as an operator turns them
   # off, its key empty, and the link off, as `cyfr access link off` leaves
   # it, so nothing of the run reaches a relay (tests/link-proof proves the
@@ -1039,7 +1040,6 @@ project_new() {
   env_set CYFR_REGISTRY_URL 127.0.0.1:9
   env_set CYFR_OCI_REGISTRY_URL 127.0.0.1:9
   env_set CYFR_DIRECTORY_URL http://127.0.0.1:9
-  env_set CYFR_AUTO_MIGRATE on
   env_set CYFR_LOCUS_BUILDS_KEY ""
   env_set CYFR_LINK
   if [ "$CASE" = shutdown ]; then

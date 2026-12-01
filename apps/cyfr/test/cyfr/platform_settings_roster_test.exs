@@ -1200,7 +1200,7 @@ defmodule Cyfr.PlatformSettingsRosterTest do
       # the release for what they are, so they are cleared here.
       cleared =
         Map.new(
-          ~w(CYFR_DATABASE_URL CYFR_CRYPTO_KEYRING CYFR_LOCUS_RUNTIME_ROOT CYFR_LOCUS_BUILDS_KEY
+          ~w(CYFR_CRYPTO_KEYRING CYFR_LOCUS_RUNTIME_ROOT CYFR_LOCUS_BUILDS_KEY
              CYFR_LOCUS_BACKENDS_KEY),
           &{&1, nil}
         )

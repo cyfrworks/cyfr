@@ -22,8 +22,8 @@ defmodule Locus.ConfigTest do
 
   # The control plane's own variables, in the list's order: a copy, so the
   # list cannot shrink without this suite noticing.
-  @control_plane ~w(CYFR_DATABASE_URL CYFR_CRYPTO_KEYRING CYFR_LOCUS_RUNTIME_ROOT
-                    CYFR_LOCUS_BUILDS_KEY CYFR_LOCUS_BACKENDS_KEY)
+  @control_plane ~w(CYFR_CRYPTO_KEYRING CYFR_LOCUS_RUNTIME_ROOT CYFR_LOCUS_BUILDS_KEY
+                    CYFR_LOCUS_BACKENDS_KEY)
 
   # What a control-plane variable might hold: a key, which no refusal shows.
   @planted String.duplicate("5a", 32)
@@ -275,9 +275,9 @@ defmodule Locus.ConfigTest do
     assert Config.refused_environment(env(full())) == []
 
     assert {:error, message} =
-             Config.from_env(env(%{"CYFR_DATABASE_URL" => "x", "CYFR_LOCUS_RUNTIME_ROOT" => "y"}))
+             Config.from_env(env(%{"CYFR_CRYPTO_KEYRING" => "x", "CYFR_LOCUS_RUNTIME_ROOT" => "y"}))
 
-    assert message =~ "CYFR_DATABASE_URL, CYFR_LOCUS_RUNTIME_ROOT"
+    assert message =~ "CYFR_CRYPTO_KEYRING, CYFR_LOCUS_RUNTIME_ROOT"
   end
 
   test "an unread environment leaves every accessor at its default and no key held" do
@@ -314,7 +314,7 @@ defmodule Locus.RuntimeConfigFileTest do
   @config_file Path.join(@root, "config/locus_runtime.exs")
   @key_hex "101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f"
 
-  @cleared ~w(CYFR_DATABASE_URL CYFR_CRYPTO_KEYRING CYFR_LOCUS_RUNTIME_ROOT CYFR_LOCUS_BUILDS_KEY
+  @cleared ~w(CYFR_CRYPTO_KEYRING CYFR_LOCUS_RUNTIME_ROOT CYFR_LOCUS_BUILDS_KEY
               CYFR_LOCUS_BACKENDS_KEY) ++ Locus.Config.variables()
 
   # Every name `set` assigns is restored as well, so one no roster
@@ -359,9 +359,9 @@ defmodule Locus.RuntimeConfigFileTest do
                    end
     end)
 
-    with_env(%{"LOCUS_BACKENDS_KEY" => @key_hex, "CYFR_DATABASE_URL" => "postgres://x"}, fn ->
+    with_env(%{"LOCUS_BACKENDS_KEY" => @key_hex, "CYFR_CRYPTO_KEYRING" => "x"}, fn ->
       assert_raise RuntimeError,
-                   ~r/FATAL: the locus release must not see CYFR_DATABASE_URL/,
+                   ~r/FATAL: the locus release must not see CYFR_CRYPTO_KEYRING/,
                    fn ->
                      Config.Reader.read!(@config_file, env: :prod, imports: :disabled)
                    end

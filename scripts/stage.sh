@@ -27,8 +27,8 @@
 #            it takes, every holder's run being bounded by its own hold
 #   folder   the build folder the command compiles into or reads, which
 #            another row of the stage may use too: dev (Mix's default
-#            _build/dev), dev_pg, test or test_pg, the _build folder of
-#            that name; or - for a row that uses none of them
+#            _build/dev) or test, the _build folder of that name; or -
+#            for a row that uses none of them
 #   when     always; tests, when the stage's touched tests are not none;
 #            comma-separated path globs with Git's :(glob) meaning, when a
 #            path of the changed set matches one; or named, never by the
@@ -150,7 +150,7 @@
 # tree is both snapshots, uncommitted when the two snapshots are one other
 # tree, moved when they differ, unknown when Git could not say),
 # `reproduce <run> <checks>` when --reproduce was given,
-# `selected <check> <adapter> <files>` for each test row's planned files,
+# `selected <check> <files>` for each test row's planned files,
 # `left <name> <count>` for each name the selection left to the pull
 # request's run, and `row <line>` for each summary line, the stdout's,
 # which say what ran, and `base <commit>`, the commit the changed set was
@@ -204,7 +204,7 @@ work_tree() {
 # directory, then its one line on stderr; 1, saying so, when it cannot be
 # written.
 receipt() {
-  local result=passed commit head_tree=unknown end_tree state i check adapter named listed line text
+  local result=passed commit head_tree=unknown end_tree state i check named listed line text
   [ "$1" = 0 ] || result="failed $1"
   # HEAD is read once, at the end, and its tree is that commit's.
   if commit=$(git rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null); then
@@ -232,13 +232,11 @@ receipt() {
     for i in ${rows[@]+"${!rows[@]}"}; do
       [ -z "${reasons[$i]-x}" ] && runner "$i" || continue
       IFS=$'\t' read -r _ _ check _ <<<"${rows[$i]}"
-      adapter=sqlite
-      [[ " $r_options " =~ \ -a\ ([a-z]+)\  ]] && adapter=${BASH_REMATCH[1]}
       listed=
       for named in "${r_paths[@]}"; do
         if [ "$named" = '$STAGE_TESTS' ]; then listed+=" ${row_tests[$i]-}"; else listed+=" $named"; fi
       done
-      echo "selected $check $adapter${listed% }"
+      echo "selected $check${listed% }"
     done
     for line in ${left_names[@]+"${left_names[@]}"}; do echo "left $line"; done
     [ -z "${deps_line:-}" ] || echo "row $deps_line"
@@ -360,8 +358,8 @@ while IFS= read -r line || [ -n "$line" ]; do
   esac
   [[ $r_hold =~ ^[1-9][0-9]{0,5}$ ]] || refuse 65 "$table:$number: the hold '$r_hold' is not seconds"
   case $r_folder in
-    dev | dev_pg | test | test_pg | -) ;;
-    *) refuse 65 "$table:$number: the folder '$r_folder' is not dev, dev_pg, test, test_pg or -" ;;
+    dev | test | -) ;;
+    *) refuse 65 "$table:$number: the folder '$r_folder' is not dev, test or -" ;;
   esac
   [ "$r_quarters" != - ] || [ "$r_folder" = - ] || refuse 65 "$table:$number: a row of no quarter names no build folder"
   case $r_when in

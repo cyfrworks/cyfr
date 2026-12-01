@@ -71,14 +71,11 @@ type restoreWrite struct {
 // stack ready, before the database's live slots are read: the snapshot's
 // image on this machine, pulled when it is not, as a start would pull it;
 // each missing source of a bind the put-back writes made, as the person,
-// as the put-back made it before; and, for SQLite, the database the
-// restored service opens, its links resolved through the stack as the
-// server resolves them (dbReal), and whether it is there.
+// as the put-back made it before; and the SQLite database the restored
+// service opens, its links resolved through the stack as the server
+// resolves them (dbReal), and whether it is there.
 func (r *restorer) placeRestoredDatabase() error {
 	c := r.config
-	if c.adapter != "sqlite" && c.storage != "local" && c.kept == nil {
-		return nil
-	}
 	if err := r.haveImage(); err != nil {
 		return err
 	}
@@ -93,9 +90,6 @@ func (r *restorer) placeRestoredDatabase() error {
 			return err
 		}
 		r.keptPresent = there
-	}
-	if c.adapter != "sqlite" {
-		return nil
 	}
 	real, there, entry, err := r.placeThroughStack(context.WithoutCancel(r.ctx), c.dbPath)
 	switch {
@@ -121,7 +115,7 @@ func (r *restorer) placeRestoredDatabase() error {
 // machine has no image of the snapshot's release until it is pulled.
 func (r *restorer) haveImage() error {
 	ctx, cancel := r.detached(composeRunTimeout)
-	_, err := r.dockerOutput(ctx, nil, "image", "inspect", "--format", "{{.Id}}", r.config.image)
+	_, err := r.dockerOutput(ctx, "image", "inspect", "--format", "{{.Id}}", r.config.image)
 	cancel()
 	if err == nil {
 		return nil
@@ -137,8 +131,8 @@ func (r *restorer) haveImage() error {
 
 // writableMounts are the binds the put-back writes: storage, the one the
 // storage root lies on and each under it, for local storage; database,
-// those the database, its write-ahead log and its shared-memory index lie
-// on, for SQLite (the database's unresolved path before it is placed).
+// those the SQLite database, its write-ahead log and its shared-memory
+// index lie on (the database's unresolved path before it is placed).
 // Each write through the stack is given only its own as writable.
 func (c *stackConfig) writableMounts() (storage, database []composeMount) {
 	add := func(mounts []composeMount, m composeMount) []composeMount {
@@ -157,11 +151,9 @@ func (c *stackConfig) writableMounts() (storage, database []composeMount) {
 			}
 		}
 	}
-	if c.adapter == "sqlite" {
-		for _, suffix := range []string{"", "-wal", "-shm"} {
-			if m, _, ok := holdingMount(c.mounts, cmpString(c.dbReal, c.dbPath)+suffix); ok {
-				database = add(database, m)
-			}
+	for _, suffix := range []string{"", "-wal", "-shm"} {
+		if m, _, ok := holdingMount(c.mounts, cmpString(c.dbReal, c.dbPath)+suffix); ok {
+			database = add(database, m)
 		}
 	}
 	return storage, database
@@ -173,11 +165,9 @@ func (c *stackConfig) writableMounts() (storage, database []composeMount) {
 // the engine's state or a part of it (stateIn), which no snapshot's
 // storage holds and the storage's writes never write.
 func (c *stackConfig) notStorage(target string) bool {
-	if c.adapter == "sqlite" {
-		for _, db := range []string{c.dbPath, c.dbReal} {
-			if db != "" && (target == db || target == db+"-wal" || target == db+"-shm") {
-				return true
-			}
+	for _, db := range []string{c.dbPath, c.dbReal} {
+		if db != "" && (target == db || target == db+"-wal" || target == db+"-shm") {
+			return true
 		}
 	}
 	return slices.ContainsFunc(c.state, func(s string) bool { return underPath(target, s) })
@@ -213,7 +203,7 @@ func (r *restorer) makeSources() error {
 	writable := append(storage, database...)
 	for _, m := range writable {
 		target := path.Clean(m.Target)
-		file := c.adapter == "sqlite" && slices.ContainsFunc([]string{"", "-wal", "-shm"}, func(suffix string) bool { return target == path.Clean(c.dbPath)+suffix })
+		file := slices.ContainsFunc([]string{"", "-wal", "-shm"}, func(suffix string) bool { return target == path.Clean(c.dbPath)+suffix })
 		if rel, ok := strings.CutPrefix(target, strings.TrimSuffix(c.dataPath, "/")+"/"); ok && c.storage == "local" {
 			if info, err := os.Lstat(filepath.Join(r.snap.path("storage"), filepath.FromSlash(rel))); err == nil && info.Mode().IsRegular() {
 				file = true
@@ -281,9 +271,6 @@ func makeAbsent(p string, file bool) ([]string, error) {
 // other than the mount's at a mount's place.
 func (r *restorer) planWrite() error {
 	c := r.config
-	if c.adapter != "sqlite" && c.storage != "local" {
-		return nil
-	}
 	listing, trio, left, err := r.storageEntries(context.WithoutCancel(r.ctx))
 	if err != nil {
 		return err
@@ -306,17 +293,13 @@ func (r *restorer) planWrite() error {
 			w.targets[target] = kinds[target]
 			wall(target)
 		}
-		if c.adapter == "sqlite" {
-			wall(c.dbReal)
-			w.kept = append(w.kept, c.dbReal, c.dbReal+"-wal", c.dbReal+"-shm")
-		}
+		wall(c.dbReal)
+		w.kept = append(w.kept, c.dbReal, c.dbReal+"-wal", c.dbReal+"-shm")
 		staged := map[string]bool{}
-		if c.adapter == "sqlite" {
-			w.staged = stagedNames(c.dbReal)
-			for _, p := range w.staged {
-				if e, there := trio[p]; there {
-					staged[e.id] = true
-				}
+		w.staged = stagedNames(c.dbReal)
+		for _, p := range w.staged {
+			if e, there := trio[p]; there {
+				staged[e.id] = true
 			}
 		}
 		for _, e := range listing {

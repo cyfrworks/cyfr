@@ -17,12 +17,11 @@ WebKit alike.
 
 ## The contract
 
-- **SQLite only.** The proof runs one release on a SQLite database
-  (`tests/release-boot/`) through the browser harness (`tests/browser/`),
-  as the other proofs do. It establishes the surface and the browsers'
-  behaviour, not adapter parity: every persistent operation its fixture
-  performs has an ExUnit case run on both adapters in the module that owns
-  it. Nothing here claims PostgreSQL.
+- **One release.** The proof runs one release (`tests/release-boot/`)
+  through the browser harness (`tests/browser/`), as the other proofs do.
+  It establishes the surface and the browsers' behaviour: every persistent
+  operation its fixture performs has an ExUnit case in the module that
+  owns it.
 - **No run executed.** The proof starts no execution worker and no model.
   Every feed result it shows is a fixed result its fixture accepted
   through the gate's own accept path, the one a fire takes once its run
@@ -290,8 +289,8 @@ record to the proof's budget, never to the record's copy.
 
 `canvas-proof.json` fails the run if it carries a step reported without its
 observation, a browser shown other than absent where it never launched, a
-feed result reported as an executed run (or a fire that ran), any
-PostgreSQL claim, a measurement without its date, host (with its core
+feed result reported as an executed run (or a fire that ran), a
+measurement without its date, host (with its core
 count) and sample counts, a host class with no budget, a p95 over its
 class's budget or none to hold to it, or any credential value: a secret
 the run held, an asset credential in an address, a signed token or a
