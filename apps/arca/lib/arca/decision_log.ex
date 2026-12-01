@@ -395,8 +395,12 @@ defmodule Arca.DecisionLog do
 
   # The tenant an admission row was stamped with, read back as stored, so a
   # replay looks for the row exactly where the first write put it.
-  defp owner(%{athanor_id: nil}), do: :none
-  defp owner(%{athanor_id: athanor_id}), do: {:athanor, athanor_id}
+  defp owner(row) do
+    case row.athanor_id do
+      nil -> :none
+      athanor_id -> {:athanor, athanor_id}
+    end
+  end
 
   defp call_row({:athanor, athanor_id}, call_id),
     do: from(r in Row, where: r.call_id == ^call_id and r.athanor_id == ^athanor_id)
