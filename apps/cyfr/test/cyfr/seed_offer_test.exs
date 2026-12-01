@@ -52,7 +52,7 @@ defmodule Cyfr.SeedOfferTest do
 
     # `job_claims` is shared, cross-node state; each case claims under a
     # key of its own.
-    {:ok, key: "cell-seed-#{System.unique_integer([:positive])}"}
+    {:ok, key: "instance-seed-#{System.unique_integer([:positive])}"}
   end
 
   test "the offer runs under its own claim and gives it up for the next boot", %{key: key} do
@@ -68,7 +68,15 @@ defmodule Cyfr.SeedOfferTest do
     refute JobClaims.live?(row), "seed_release was left claimed"
   end
 
-  test "the seed offer is the cell's: a member that loses it does not wait", %{key: key} do
+  test "the claim is the open activation's by default", %{key: key} do
+    {:ok, activation} = Arca.ControlPlane.owner()
+    pid = offer!(key: key, sync: fn -> :ok end)
+
+    assert_receive {:EXIT, ^pid, {:shutdown, :ok}}, 5_000
+    assert {:ok, %{owner: ^activation}} = JobClaims.read("seed_release", key)
+  end
+
+  test "the seed offer is the CYFR's: a member that loses it does not wait", %{key: key} do
     {:ok, _peer} = JobClaims.claim("seed_release", key, "member-b", 60_000)
 
     began = System.monotonic_time(:millisecond)
@@ -110,18 +118,10 @@ defmodule Cyfr.SeedOfferTest do
     end
   end
 
-  test "after the gate's declared-restore step answers, a failing offer still leaves the boot standing",
-       %{key: key} do
+  test "a failing offer leaves the boot standing", %{key: key} do
     {:ok, supervisor} =
       Supervisor.start_link(
         [
-          # The gate's step as the boot starts it: it answers and leaves no
-          # process, so the offer after it starts.
-          %{
-            id: :declared_restore,
-            start: {Cyfr.Application, :declared_restore, []},
-            restart: :temporary
-          },
           Supervisor.child_spec({SeedOffer, key: key, sync: fn -> raise "boom" end},
             restart: :temporary
           ),

@@ -2245,7 +2245,7 @@ defmodule Aqua.CrewTest do
   # finds and nothing cached does.
   defp lapse!(slot) do
     {1, _} =
-      from(l in Arca.Schemas.CellLease, where: l.node == ^slot.node)
+      from(l in Arca.Schemas.Lease, where: l.node == ^slot.node)
       |> Arca.Repo.update_all(set: [lease_until: ~U[2000-01-01 00:00:00.000000Z]])
 
     assert Arca.ControlPlane.held?()
@@ -2774,7 +2774,7 @@ defmodule Aqua.CrewTest do
     assert {:ok, %{"applied" => 1}} = drain(ctx)
     assert {:ok, "applied"} = outcome(ctx, "message", request.id)
     assert {:ok, %{owner: owner}} = Arca.JobClaims.read("crew_delivery", ctx.athanor_id)
-    assert owner == Prima.Boot.id()
+    assert owner == activation()
   end
 
   test "the admission rule refuses a member posting anywhere but the thread and request that asked it",
@@ -3452,5 +3452,11 @@ defmodule Aqua.CrewTest do
                 file_state: nil
               }} == Aqua.Choices.read(ctx, final)
     end
+  end
+
+  # The open activation: the lease's owner every claimant names.
+  defp activation do
+    {:ok, activation} = Arca.ControlPlane.owner()
+    activation
   end
 end

@@ -48,7 +48,7 @@ defmodule Opus.Schedules.StaleMemberOccurrenceEndTest do
       slot = claimant!()
       schedule = ctx |> create_schedule() |> due!()
       {:ok, row} = CronSchedule.get_for_daemon(schedule.id)
-      boot = Prima.Boot.id()
+      boot = activation()
 
       # Claimed while the slot is this member's, as the scheduler claims.
       assert {:ok, occurrence} = ScheduleOccurrences.claim(row, boot, cadence())
@@ -245,10 +245,16 @@ defmodule Opus.Schedules.StaleMemberOccurrenceEndTest do
   # lease does; this member's cached standing does not hear of it.
   defp take_over!(%{node: node, generation: generation}) do
     {1, _} =
-      Arca.Repo.update_all(from(l in Arca.Schemas.CellLease, where: l.node == ^node),
+      Arca.Repo.update_all(from(l in Arca.Schemas.Lease, where: l.node == ^node),
         set: [owner: node <> "#boot_b", generation: generation + 1]
       )
 
     :ok
+  end
+
+  # The open activation: the lease's owner every claimant names.
+  defp activation do
+    {:ok, activation} = Arca.ControlPlane.owner()
+    activation
   end
 end

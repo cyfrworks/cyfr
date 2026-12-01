@@ -537,6 +537,18 @@ defmodule Opus.RecordTest do
       assert {:ok, %{output: %{"sum" => 2}}} = Record.get(ctx, record.id)
     end
 
+    test "an attempt this control plane holds names the open activation as its holder",
+         %{ctx: ctx} do
+      record = reagent_run(ctx, args: %{"a" => 1})
+      :ok = Record.write_started(ctx, record)
+      {:ok, activation} = Arca.ControlPlane.owner()
+
+      # No worker service holds it: the opening that holds the lease does,
+      # so the next opening finds it abandoned.
+      assert %{service_id: nil, boot_id: ^activation} =
+               Arca.ExecutionAttempts.current(Sanctum.Context.actor(ctx), record.id)
+    end
+
     test "a result that cannot be kept closes the attempt result_lost, never as completed",
          %{ctx: ctx} do
       record = reagent_run(ctx, args: %{"a" => 1})

@@ -44,7 +44,7 @@ defmodule Aqua.Crew do
   `crew_request` and `crew_reply` records under its job claim
   (`Arca.JobClaims`, kind `crew_delivery`, keyed by the athanor id), as
   `Aqua.ScheduleNotes` works its own: it drains on a wake-up
-  (`Cyfr.Bus.crew_deliveries/0`), at boot, and on a tick that also
+  (`Cyfr.Bus.crew_deliveries/0`), at each opening, and on a tick that also
   reaches the work a dead member's claim left once its lease lapsed, so a
   record whose source committed and died before it broadcast is still
   delivered. Each delivery is a send through the thread's runner
@@ -671,6 +671,9 @@ defmodule Aqua.Crew do
   @impl true
   def init(opts) do
     :ok = Cyfr.Bus.subscribe_global(Cyfr.Bus.crew_deliveries())
+    # Each opening drains as the first one does: this process lives across
+    # them.
+    :ok = Cyfr.Bus.subscribe_global(Cyfr.Bus.instances())
     send(self(), :drain_all)
     {:ok, %{tick_ms: Keyword.get(opts, :tick_ms, @tick_ms)}}
   end
@@ -680,6 +683,13 @@ defmodule Aqua.Crew do
     _ = drain(athanor_id)
     {:noreply, state}
   end
+
+  def handle_info(%Cyfr.Bus.InstanceEvent{kind: :opened}, state) do
+    _ = drain_all()
+    {:noreply, state}
+  end
+
+  def handle_info(%Cyfr.Bus.InstanceEvent{}, state), do: {:noreply, state}
 
   def handle_info(:drain_all, state) do
     _ = drain_all()
@@ -729,17 +739,19 @@ defmodule Aqua.Crew do
   the claim; `{:stopped, reason}` when the claim was lost or a record
   could not be worked. A record a passing refusal left pending is
   counted under `"pending"`. The claim is given up when the drain ends.
-  Never raises. The claim is this boot's.
+  Never raises. The claim is the open activation's
+  (`Arca.ControlPlane.owner/0`), read at each drain; with no opening the
+  drain claims nothing and answers `{:error, :not_owner}`.
   """
   @spec drain(String.t()) :: drained()
   def drain(athanor_id) when is_binary(athanor_id) and athanor_id != "" do
-    owner = Prima.Boot.id()
     lease_ms = @lease_ms
     actor = Prima.Actor.in_athanor(athanor_id)
 
     # Asked first without the claim, so a wake with nothing to do writes
     # nothing; asked again under it, where the answer counts.
     with {:ok, [_ | _]} <- pending(actor),
+         {:ok, owner} <- owner(),
          {:ok, claim} <- JobClaims.claim(@consumer, athanor_id, owner, lease_ms) do
       under_claim(actor, claim, lease_ms)
     else
@@ -755,6 +767,10 @@ defmodule Aqua.Crew do
       )
 
       {:error, :crashed}
+  end
+
+  defp owner do
+    with :none <- Arca.ControlPlane.owner(), do: {:error, :not_owner}
   end
 
   defp pending(actor) do

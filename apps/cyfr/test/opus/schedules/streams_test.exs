@@ -11,7 +11,7 @@ defmodule Opus.Schedules.StreamsTest do
   projected, passed through JSON and held to the declared shape.
   """
 
-  # Takes a cell slot through `Arca.ControlPlane`, the process-wide
+  # Takes a slot through `Arca.ControlPlane`, the process-wide
   # standing record, for the ownership cases, and restores it.
   use ExUnit.Case, async: false
 
@@ -423,7 +423,7 @@ defmodule Opus.Schedules.StreamsTest do
 
       {1, _} =
         Arca.Repo.update_all(
-          from(l in Arca.Schemas.CellLease, where: l.node == ^slot.node),
+          from(l in Arca.Schemas.Lease, where: l.node == ^slot.node),
           set: [owner: slot.node <> "#boot_b", generation: slot.generation + 1]
         )
 
@@ -471,7 +471,7 @@ defmodule Opus.Schedules.StreamsTest do
 
       {1, _} =
         Arca.Repo.update_all(
-          from(l in Arca.Schemas.CellLease, where: l.node == ^slot.node),
+          from(l in Arca.Schemas.Lease, where: l.node == ^slot.node),
           set: [owner: slot.node <> "#boot_b", generation: slot.generation + 1]
         )
 

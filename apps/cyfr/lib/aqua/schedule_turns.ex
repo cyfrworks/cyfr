@@ -22,12 +22,13 @@ defmodule Aqua.ScheduleTurns do
 
   ## Starting a fire's turn
 
-  On a wake-up, at boot and on a tick, this consumer reads the
-  occurrences of Aqua lines its own boot holds still `claimed`
-  (`Arca.CronSchedule.aqua_claims/1`): only the boot that holds a claim
-  starts its turn, so the root's admission, which starts the occurrence
-  only for the claiming boot (`Arca.Execution.admit/2`), can succeed, and
-  a peer that hears the same wake-up writes nothing. A claim the
+  On a wake-up, at each opening and on a tick, this consumer reads the
+  occurrences of Aqua lines the open activation holds still `claimed`
+  (`Arca.CronSchedule.aqua_claims/1`): only the activation that holds a
+  claim starts its turn, so the root's admission, which starts the
+  occurrence only for the claiming activation (`Arca.Execution.admit/2`),
+  can succeed, and a claim an ended opening left waits for the
+  scheduler's recovery. A claim the
   scheduler's recovery takes over is the taker's from then on, and its
   own consumer starts it.
 
@@ -133,6 +134,10 @@ defmodule Aqua.ScheduleTurns do
   @impl true
   def init(opts) do
     :ok = Cyfr.Bus.subscribe_global(Cyfr.Bus.schedule_turns())
+    # Each opening drains as the first one does: this process lives across
+    # them, and an occurrence claimed by an ended opening is the new one's
+    # once the scheduler has taken it over.
+    :ok = Cyfr.Bus.subscribe_global(Cyfr.Bus.instances())
     send(self(), :drain)
     {:ok, %{tick_ms: Keyword.get(opts, :tick_ms, @tick_ms)}}
   end
@@ -142,6 +147,13 @@ defmodule Aqua.ScheduleTurns do
     _ = drain()
     {:noreply, state}
   end
+
+  def handle_info(%Cyfr.Bus.InstanceEvent{kind: :opened}, state) do
+    _ = drain()
+    {:noreply, state}
+  end
+
+  def handle_info(%Cyfr.Bus.InstanceEvent{}, state), do: {:noreply, state}
 
   def handle_info(:drain, state) do
     _ = drain()
@@ -155,17 +167,19 @@ defmodule Aqua.ScheduleTurns do
   end
 
   @doc """
-  Start or end every claim `boot` (this boot by default) holds of an Aqua
-  line, oldest due first, while this member holds its slot. Answers each
+  Start or end every claim the opening that holds the lease holds of an
+  Aqua line (its activation, `Arca.ControlPlane.owner/0`, read at each
+  drain), oldest due first, while it holds its slot. Answers each
   occurrence's outcome by id. Never raises.
   """
-  @spec drain(String.t()) :: %{String.t() => outcome()}
-  def drain(boot \\ Prima.Boot.id()) do
+  @spec drain() :: %{String.t() => outcome()}
+  def drain do
     with true <- Arca.ControlPlane.held?(),
-         {:ok, claims} <- Arca.CronSchedule.aqua_claims(boot) do
+         {:ok, activation} <- Arca.ControlPlane.owner(),
+         {:ok, claims} <- Arca.CronSchedule.aqua_claims(activation) do
       Map.new(claims, &{&1.id, guarded(&1)})
     else
-      false ->
+      not_held when not_held in [false, :none] ->
         %{}
 
       {:error, reason} ->
@@ -220,8 +234,9 @@ defmodule Aqua.ScheduleTurns do
 
   # One turn per claim: a send of the same claim answers the turn its
   # first send opened, and a claim the scheduler's recovery took over to
-  # another boot is that boot's own, opening a turn of its own while the
-  # first one, refused at its admission, ends failed in the thread.
+  # another activation is that activation's own, opening a turn of its
+  # own while the first one, refused at its admission, ends failed in the
+  # thread.
   defp client_id(claim), do: "#{claim.id}:#{claim.claimed_by}"
 
   defp person(claim) do
@@ -302,7 +317,7 @@ defmodule Aqua.ScheduleTurns do
   defp for_good?({:limit_reached, _cap, _value}), do: true
   defp for_good?(_reason), do: false
 
-  # A claim whose turn will never start ends failed, as this boot's.
+  # A claim whose turn will never start ends failed, as this opening's.
   defp ended(claim, reason) when is_binary(reason) do
     actor = Prima.Actor.in_athanor(claim.athanor_id)
 

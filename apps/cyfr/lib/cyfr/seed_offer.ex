@@ -17,10 +17,10 @@ defmodule Cyfr.SeedOffer do
   boot tries again. Nothing that goes wrong here stops the boot, and the
   server is temporary, so a failed offer restarts nothing.
 
-  The offer is the cell's, not each member's: it runs under the
-  `seed_release` claim (`Arca.JobClaims`, key `"cell"`), and a member
-  that finds a live peer holding it does not wait — the rows it writes are
-  shared, so one member doing it covers the rest.
+  The offer is the CYFR's: it runs under the `seed_release` claim
+  (`Arca.JobClaims`, key `"instance"`), taken for the activation that
+  holds the lease (`Arca.ControlPlane.owner/0`, read as the offer starts),
+  and an offer that finds another live owner holding it does not wait.
 
   The work runs in a task linked to this server, which renews the claim
   at a third of its lease while the task runs and carries the fence each
@@ -31,8 +31,8 @@ defmodule Cyfr.SeedOffer do
   the task with it through the link, and the claim is left to its lease.
 
   The server stops with `{:shutdown, outcome}`: `:ok`, `:skipped` when a
-  live peer holds the claim, or `{:error, reason}` — `:database_error`
-  when the claim could not be read, `:exception` when the work raised,
+  live peer holds the claim, or `{:error, reason}` — `:not_owner` when no
+  opening holds the lease, `:database_error` when the claim could not be read, `:exception` when the work raised,
   `:died` when its task died without answering, `:claim_lost` when a
   renewal did not land. An offer that ran ends in
   `[:cyfr, :seed_offer, :completed]`, and one that took the claim or tried
@@ -52,12 +52,15 @@ defmodule Cyfr.SeedOffer do
   @lease_ms :timer.minutes(5)
 
   @type outcome ::
-          :ok | :skipped | {:error, :database_error | :exception | :died | :claim_lost}
+          :ok
+          | :skipped
+          | {:error, :not_owner | :database_error | :exception | :died | :claim_lost}
 
   @doc """
   Start the offer; it runs once `start_link/1` has returned.
 
-  `opts`: `:key` (`"cell"` by default), `:owner` (this boot by default),
+  `opts`: `:key` (`"instance"` by default), `:owner` (the open activation by
+  default),
   `:lease_ms`, and `:sync`, the work itself, which the composition root
   names (`Compendium.sync_seeds/0`): the host names no domain.
   """
@@ -73,8 +76,8 @@ defmodule Cyfr.SeedOffer do
     Process.flag(:trap_exit, true)
 
     state = %{
-      key: Keyword.get(opts, :key, JobClaims.cell_key()),
-      owner: Keyword.get(opts, :owner, Prima.Boot.id()),
+      key: Keyword.get(opts, :key, JobClaims.instance_key()),
+      owner: Keyword.get(opts, :owner),
       lease_ms: Keyword.get(opts, :lease_ms, @lease_ms),
       sync: Keyword.fetch!(opts, :sync),
       claim: nil,
@@ -89,14 +92,18 @@ defmodule Cyfr.SeedOffer do
 
   @impl true
   def handle_continue(:offer, state) do
-    case JobClaims.claim("seed_release", state.key, state.owner, state.lease_ms) do
-      {:ok, claim} ->
-        began = System.monotonic_time()
-        task = Task.async(fn -> offer(state.sync) end)
-        {:noreply, renew_later(%{state | claim: claim, task: task, began: began})}
+    with {:ok, owner} <- owner(state),
+         {:ok, claim} <- JobClaims.claim("seed_release", state.key, owner, state.lease_ms) do
+      began = System.monotonic_time()
+      task = Task.async(fn -> offer(state.sync) end)
+      {:noreply, renew_later(%{state | claim: claim, task: task, began: began})}
+    else
+      :none ->
+        Logger.info("[Cyfr.SeedOffer] no opening holds the lease; skipping the seed offer")
+        {:stop, {:shutdown, {:error, :not_owner}}, state}
 
       {:busy, %{owner: peer}} ->
-        Logger.info("[Cyfr.SeedOffer] the seed offer is #{peer}'s this boot")
+        Logger.info("[Cyfr.SeedOffer] the seed offer is #{peer}'s")
         {:stop, {:shutdown, :skipped}, state}
 
       {:error, :database_error} ->
@@ -192,6 +199,9 @@ defmodule Cyfr.SeedOffer do
 
     {:stop, {:shutdown, outcome}, %{state | claim: nil, timer: nil}}
   end
+
+  defp owner(%{owner: nil}), do: Arca.ControlPlane.owner()
+  defp owner(%{owner: owner}), do: {:ok, owner}
 
   defp aborted(state, reason) do
     :telemetry.execute([:cyfr, :seed_offer, :aborted], %{duration: elapsed(state)}, %{

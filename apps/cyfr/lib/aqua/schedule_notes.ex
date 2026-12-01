@@ -28,7 +28,7 @@ defmodule Aqua.ScheduleNotes do
   the athanor id), so of the members that hear of the same work exactly
   one does it, and a member whose claim was taken or ran out stops. It
   drains on a completion it hears (`Cyfr.Bus.schedule_completions/0`, a
-  wake-up and nothing more: any member may act on it), at boot, and on a
+  wake-up and nothing more: any member may act on it), at each opening, and on a
   tick that also reaches the work a dead member's claim left behind
   once that claim's lease has lapsed. A record is worked once: the
   receipt (`Arca.ConsumerReceipts`) is written in the transaction that
@@ -113,6 +113,9 @@ defmodule Aqua.ScheduleNotes do
   @impl true
   def init(opts) do
     :ok = Cyfr.Bus.subscribe_global(Cyfr.Bus.schedule_completions())
+    # Each opening drains as the first one does: this process lives across
+    # them.
+    :ok = Cyfr.Bus.subscribe_global(Cyfr.Bus.instances())
     send(self(), :drain_all)
     {:ok, %{tick_ms: Keyword.get(opts, :tick_ms, @tick_ms)}}
   end
@@ -122,6 +125,13 @@ defmodule Aqua.ScheduleNotes do
     _ = drain(athanor_id)
     {:noreply, state}
   end
+
+  def handle_info(%Cyfr.Bus.InstanceEvent{kind: :opened}, state) do
+    _ = drain_all()
+    {:noreply, state}
+  end
+
+  def handle_info(%Cyfr.Bus.InstanceEvent{}, state), do: {:noreply, state}
 
   def handle_info(:drain_all, state) do
     _ = drain_all()
@@ -172,17 +182,20 @@ defmodule Aqua.ScheduleNotes do
   worked and waits for the next drain, after the outcomes before it. The
   claim is given up when the drain ends. Never raises.
 
-  `opts`: `:owner`, the claim's owner, this boot by default.
+  `opts`: `:owner`, the claim's owner, by default the activation that
+  holds the lease (`Arca.ControlPlane.owner/0`), read at each drain;
+  with no opening the drain claims nothing and answers
+  `{:error, :not_owner}`.
   """
   @spec drain(String.t(), keyword()) :: drained()
   def drain(athanor_id, opts \\ []) when is_binary(athanor_id) and athanor_id != "" do
-    owner = Keyword.get(opts, :owner, Prima.Boot.id())
     lease_ms = @lease_ms
     actor = Prima.Actor.in_athanor(athanor_id)
 
     # Asked first without the claim, so a wake with nothing to do writes
     # nothing; asked again under it, where the answer counts.
     with {:ok, [_ | _]} <- Arca.Outbox.pending(actor, @consumer, @kind),
+         {:ok, owner} <- owner(opts),
          {:ok, claim} <- JobClaims.claim(@consumer, athanor_id, owner, lease_ms) do
       under_claim(actor, claim, lease_ms)
     else
@@ -198,6 +211,13 @@ defmodule Aqua.ScheduleNotes do
       )
 
       {:error, :crashed}
+  end
+
+  # The claim's owner: a test's own, or the open activation.
+  defp owner(opts) do
+    with :error <- Keyword.fetch(opts, :owner),
+         :none <- Arca.ControlPlane.owner(),
+         do: {:error, :not_owner}
   end
 
   # The claim this drain holds is carried forward through every renewal,

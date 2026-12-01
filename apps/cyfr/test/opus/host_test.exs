@@ -563,7 +563,7 @@ defmodule Opus.HostTest do
         Arca.ExecutionAttempts.takeover(
           Prima.Actor.in_athanor(fixture.athanor_id),
           fixture.execution_id,
-          boot_id: Prima.Boot.id(),
+          boot_id: Opus.Record.boot_id(),
           lease_until: Arca.ExecutionAttempts.lease_until(),
           grant: :stored,
           verify: &Sanctum.ExecutionStanding.verify/1
@@ -626,9 +626,11 @@ defmodule Opus.HostTest do
 
       assert attempt.claimed_by == nil
 
-      # Held by the control plane: dispatched to no worker service.
+      # Held by the control plane: dispatched to no worker service, and
+      # held by the opening that holds the lease.
+      {:ok, activation} = Arca.ControlPlane.owner()
       assert attempt.service_id == nil
-      assert attempt.boot_id == Prima.Boot.id()
+      assert attempt.boot_id == activation
 
       fixture =
         Map.merge(AttemptFixtures.current!(ctx.athanor_id, execution.id), %{

@@ -80,7 +80,7 @@ defmodule Aqua.Runner do
 
   ## Recovery
 
-  A runner starts only on a member that holds its slot in the cell
+  A runner starts only on a member that holds its slot
   (`Arca.ControlPlane.held?/0`) — started on demand or restarted after a
   crash alike — and only for a thread the row says nobody else is
   running. Finding no local runner is not finding no runner: the thread
@@ -172,7 +172,7 @@ defmodule Aqua.Runner do
 
   @doc """
   The runner for a thread, started if it is not running. A member that
-  holds no cell slot starts none (`{:error, :control_plane_lost}`), and
+  holds no slot starts none (`{:error, :control_plane_lost}`), and
   neither does one whose thread row says a live peer is running a turn
   there (`{:error, :held_elsewhere}`).
   """
@@ -190,7 +190,7 @@ defmodule Aqua.Runner do
     end
   end
 
-  # Does this member hold its slot in the cell? A term read and an integer
+  # Does this member hold its slot? A term read and an integer
   # comparison (`Arca.ControlPlane.held?/0`), asked again on every entry,
   # every loop result and every timer.
   defp held, do: if(Arca.ControlPlane.held?(), do: :ok, else: {:error, :control_plane_lost})
@@ -454,8 +454,8 @@ defmodule Aqua.Runner do
     do: call(ctx, thread_id, {:restart_for_consent, ctx, result})
 
   @doc """
-  Start a runner for every thread holding an open turn, while this boot
-  owns the control plane.
+  Start a runner for every thread holding an open turn, while this opening
+  holds the lease.
 
   A scan the database cannot answer is tried again after each wait of
   `@recovery_backoff_ms`; once the last retry fails too, the recovery is
@@ -495,8 +495,8 @@ defmodule Aqua.Runner do
 
   defp abandon_recovery(attempts) do
     Logger.error(
-      "[Aqua.Runner] boot recovery abandoned: the open-turn scan could not read " <>
-        "the database in #{attempts} attempts; no runner was recovered on this boot"
+      "[Aqua.Runner] recovery abandoned: the open-turn scan could not read " <>
+        "the database in #{attempts} attempts; no runner was recovered in this opening"
     )
 
     :telemetry.execute([:cyfr, :aqua, :recovery, :abandoned], %{attempts: attempts}, %{})
@@ -522,7 +522,7 @@ defmodule Aqua.Runner do
   # GenServer
   # ---------------------------------------------------------------------------
 
-  # A boot that does not own the control plane starts no runner, a restart
+  # An opening that does not hold the lease starts no runner, a restart
   # after a crash included: it recovers nothing, and the supervisor drops
   # the child rather than retrying it.
   @impl true

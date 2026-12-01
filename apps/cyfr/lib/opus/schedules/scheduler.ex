@@ -7,11 +7,13 @@ defmodule Opus.Schedules.Scheduler do
   schedule (`Process.send_after/3`), each firing claiming one occurrence
   and running it as a root (`Opus.run_root/5`).
 
-  Each occurrence fires at most once across the cell:
+  Each occurrence fires at most once across the CYFR:
   `Arca.ScheduleOccurrences.claim/3` advances the schedule's cursor and
-  inserts the occurrence row in one transaction, on the cell's clock, and
-  the loser is told `:held`. The occurrence is claimed for this BOOT, so
-  it is held while this member is live and recoverable once it is not.
+  inserts the occurrence row in one transaction, on the file's clock, and
+  the loser is told `:held`. The occurrence is claimed for the opening
+  that holds the lease (its activation, `Arca.ControlPlane.owner/0`, read
+  at each claim and end), so it is held while that opening lives and
+  recoverable once it has ended.
 
   The occurrence row is then the run's record — `started` by the
   execution's own admission (`Arca.Execution.admit/2` moves it inside
@@ -23,14 +25,14 @@ defmodule Opus.Schedules.Scheduler do
 
   A scheduler recovers what a member that is no longer live left, and
   never a peer's work in hand: `Arca.ScheduleOccurrences.recoverable/1`
-  answers only the occurrences whose claimant's slot is no longer live
+  answers only the occurrences whose claimant's lease is no longer live
   (`Arca.ControlPlane.live_member?/1`) or that were claimed more than two ticks ago, and the
   re-run is admitted by a compare-and-set on the occurrence, so two
   recoverers produce one re-run. An occurrence claimed and never invoked
   runs once, a started one whose execution ended or was swept while the
   occurrence stayed open is `uncertain`.
 
-  A due time the cell missed is handled by the schedule's declared
+  A due time the CYFR missed is handled by the schedule's declared
   `missed_runs`. A due time is missed when, at claim, it is older than the
   missed bound (`missed_bound_ms/0`): the larger of this scheduler's
   jitter (at most 30 s) and the member's slot lease, with a few seconds
@@ -50,7 +52,7 @@ defmodule Opus.Schedules.Scheduler do
   kept and a restart during the wait would read as downtime anyway.
 
   Every write this scheduler makes is gated twice: on the member holding
-  its cell slot (`Arca.ControlPlane.held?/0`) and on the generation it
+  its slot (`Arca.ControlPlane.held?/0`) and on the generation it
   captured when the work began. A member taken over raises its successor's
   generation, so a task that outlived the take-over stops where it stands
   instead of writing after the successor has begun.
@@ -170,7 +172,7 @@ defmodule Opus.Schedules.Scheduler do
   facade alone (`Opus.end_schedule_turn/4`): the occurrence ends through
   the same one ending, as its turn's root execution row says, so the
   caller decides nothing recovery would not read from that row itself. A
-  turn that never started ends only a claim this boot still holds. The
+  turn that never started ends only a claim this opening still holds. The
   failed or completed event follows, as for a reagent's run, and with
   it the schedule's attention item.
 
@@ -218,9 +220,9 @@ defmodule Opus.Schedules.Scheduler do
   # The most a timer is pushed past its due time (`jitter_ms/1`).
   @max_jitter_ms 30_000
   # What a fully jittered timer may still arrive past its jitter: the
-  # message's own delivery, and a member clock behind the cell's by a few
+  # message's own delivery, and a member clock behind the store's by a few
   # seconds, since the timer is armed on the member's clock and the claim
-  # decides on the cell's.
+  # decides on the store's.
   @missed_slack_ms 5_000
   # The most missed times one catch-up episode fires; the CHECK on
   # `cron_schedules.catch_up_limit` holds the same number.
@@ -265,17 +267,21 @@ defmodule Opus.Schedules.Scheduler do
   @doc """
   How late a due time may be claimed and still fire as an ordinary
   occurrence: the larger of the jitter a timer adds (`jitter_ms/1`, at
-  most 30 s) and the member's slot lease (`Cyfr.Cell.lease_ms/0`), with
+  most 30 s) and the opening's lease (`Cyfr.Instances.Lease.lease_ms/0`), with
   5 s more for a fully jittered timer's own delivery and a member clock
-  slightly behind the cell's. A due time older than this at claim was
+  slightly behind the store's. A due time older than this at claim was
   missed, and its schedule's `missed_runs` decides it.
   """
   @spec missed_bound_ms() :: pos_integer()
-  def missed_bound_ms, do: max(@max_jitter_ms, Cyfr.Cell.lease_ms()) + @missed_slack_ms
+  def missed_bound_ms,
+    do: max(@max_jitter_ms, Cyfr.Instances.Lease.lease_ms()) + @missed_slack_ms
 
   @impl true
   def init(_opts) do
     Process.flag(:trap_exit, true)
+    # Each opening of the CYFR is recovered as the first one is: this
+    # process lives across them.
+    :ok = Cyfr.Bus.subscribe_global(Cyfr.Bus.instances())
 
     {:ok,
      %{
@@ -319,7 +325,7 @@ defmodule Opus.Schedules.Scheduler do
   def handle_cast({:pause, schedule_id}, state), do: {:noreply, cancel_timer(schedule_id, state)}
 
   @impl true
-  # A member that does not hold its cell slot claims no occurrence: the
+  # A member that does not hold its slot claims no occurrence: the
   # schedule is asked again at the recheck. The message can be an older
   # timer's, fired as the standing pass replaced it: the timer the state
   # holds is cancelled, never just dropped, so no timer runs that the
@@ -350,6 +356,14 @@ defmodule Opus.Schedules.Scheduler do
       do: {:noreply, recover_occurrences(state, generation)},
       else: {:noreply, state}
   end
+
+  # A new opening: the schedules are armed from its rows, which a declared
+  # restore may have changed, and what an ended opening left is
+  # recovered under the new one, as at the start.
+  def handle_info(%Cyfr.Bus.InstanceEvent{kind: :opened}, state),
+    do: {:noreply, state |> arm_from_rows() |> recover_if_held()}
+
+  def handle_info(%Cyfr.Bus.InstanceEvent{}, state), do: {:noreply, state}
 
   def handle_info({:recheck, schedule_id}, state) do
     state = cancel_timer(schedule_id, state)
@@ -628,7 +642,7 @@ defmodule Opus.Schedules.Scheduler do
       else: recover_later(state)
   end
 
-  # This member still holds its cell slot, under the generation the work
+  # This member still holds its slot, under the generation the work
   # was started with. Both halves matter: the slot answers "may I act at
   # all", the generation answers "is what I issued still the current
   # holder's". A generation this member could not read authorizes nothing.
@@ -671,7 +685,7 @@ defmodule Opus.Schedules.Scheduler do
   end
 
   # Two ticks and the margin `Arca.ControlPlane` gives up: the exit comes
-  # after the claim on the cell's clock, so a pass at this due finds the
+  # after the claim on the store's clock, so a pass at this due finds the
   # claim older than `abandoned_before/0`'s two ticks.
   defp left_to_recovery_ms, do: 2 * @recheck_ms + Arca.ControlPlane.margin_ms()
 
@@ -728,7 +742,7 @@ defmodule Opus.Schedules.Scheduler do
   # What a member that is no longer live left open: a claimed occurrence
   # was never invoked and runs once; a started one whose execution is gone
   # is uncertain. A peer's fresh claim is not here to be taken — the cutoff
-  # is the cell's clock less two of this scheduler's own ticks, so only a
+  # is the store's clock less two of this scheduler's own ticks, so only a
   # claimant whose slot is no longer live or that stopped making progress
   # is recovered.
   defp recover_occurrences(state, generation) do
@@ -899,12 +913,19 @@ defmodule Opus.Schedules.Scheduler do
   end
 
   defp take_over(occurrence) do
-    ScheduleOccurrences.recover(
-      Prima.Actor.in_athanor(occurrence.athanor_id),
-      occurrence.id,
-      occurrence.claimed_by,
-      claimant()
-    )
+    case claimant() do
+      # No opening to take it for: left to the holder of the next.
+      :none ->
+        :held
+
+      claimant ->
+        ScheduleOccurrences.recover(
+          Prima.Actor.in_athanor(occurrence.athanor_id),
+          occurrence.id,
+          occurrence.claimed_by,
+          claimant
+        )
+    end
   end
 
   # An occurrence claimed before this instant is abandoned whoever claimed
@@ -1075,7 +1096,7 @@ defmodule Opus.Schedules.Scheduler do
     end
   end
 
-  # Claiming and advancing are one write, decided on the cell's clock: the
+  # Claiming and advancing are one write, decided on the store's clock: the
   # claim asks the expression for the time after the one it fires, or
   # after the missed horizon, and the missed bound says which due times
   # are ordinary. An expression that no longer parses cannot yield a next
@@ -1084,10 +1105,18 @@ defmodule Opus.Schedules.Scheduler do
   defp claim(schedule) do
     case Cron.parse(schedule.cron_expression) do
       {:ok, parsed} ->
-        ScheduleOccurrences.claim(schedule, claimant(), %{
-          next_after: &Cron.next_run(parsed, &1),
-          missed_bound_ms: missed_bound_ms()
-        })
+        case claimant() do
+          # No opening holds the lease: nothing is claimed, and the
+          # schedule defers as a member that lost its slot does.
+          :none ->
+            {:error, :not_owner}
+
+          claimant ->
+            ScheduleOccurrences.claim(schedule, claimant, %{
+              next_after: &Cron.next_run(parsed, &1),
+              missed_bound_ms: missed_bound_ms()
+            })
+        end
 
       _unparseable ->
         Logger.warning(
@@ -1124,7 +1153,7 @@ defmodule Opus.Schedules.Scheduler do
 
   # An Aqua line's claim is its record: nothing runs here. The fire is
   # said and Aqua's consumer woken; a lost wake-up loses nothing, since the
-  # consumer reads its boot's claims on a tick too, and a claim no turn
+  # consumer reads its opening's claims on a tick too, and a claim no turn
   # starts is reached by recovery as any claim is, and woken again.
   defp due_for_aqua(schedule, occurrence, ctx, state) do
     :telemetry.execute(
@@ -1615,7 +1644,7 @@ defmodule Opus.Schedules.Scheduler do
   # further.
   @doc false
   # A completed run's end of its occurrence (`finish/3`, `claimed_by` this
-  # boot), with the outcome's record (`Prima.OutboxRecord`) written in
+  # opening), with the outcome's record (`Prima.OutboxRecord`) written in
   # the finish's own transaction (`Arca.ScheduleOccurrences.finish/6`'s
   # `also:`): the output as the run answered it, the schedule's choice to
   # keep it parsed from its metadata as the finish read it, the authority
@@ -1658,7 +1687,7 @@ defmodule Opus.Schedules.Scheduler do
   since the execution, not the boot, proves the run.
 
   With nil, a turn that never started: only an occurrence still `claimed`
-  by this boot with no execution ends, `failed` with `reason` ("Last run
+  by this opening with no execution ends, `failed` with `reason` ("Last run
   did not start: ...").
 
   Refused `:not_an_aqua_line` for any occurrence whose schedule holds no
@@ -1858,7 +1887,14 @@ defmodule Opus.Schedules.Scheduler do
   # there from the outcome the run's row stores (`summary/2`); `reason` is
   # the caller's, for a run that never started or a result refused after
   # its run. The schedule is announced once both committed.
-  defp end_occurrence(occurrence, claimed_by, execution_id, state, reason, opts \\ []) do
+  defp end_occurrence(occurrence, claimed_by, execution_id, state, reason, opts \\ [])
+
+  # No opening holds the lease: nothing is ended, as for a member that
+  # lost its slot.
+  defp end_occurrence(_occurrence, :none, _execution_id, _state, _reason, _opts),
+    do: {:error, :not_owner}
+
+  defp end_occurrence(occurrence, claimed_by, execution_id, state, reason, opts) do
     actor = Prima.Actor.in_athanor(occurrence.athanor_id)
     own = Keyword.get(opts, :also, fn _finished -> :ok end)
 
@@ -2119,10 +2155,18 @@ defmodule Opus.Schedules.Scheduler do
     end
   end
 
-  # The occurrence is this BOOT's, not this node's: it is held while this
-  # member is live in the cell, and a restarted node is a different boot
-  # whose abandoned occurrences a successor may take.
-  defp claimant, do: Prima.Boot.id()
+  # The occurrence is the opening's: its claimant is the activation that
+  # holds the lease, read at each claim and end, never once at this
+  # process's start, since the scheduler lives across openings. An ended
+  # opening's occurrences are a successor's to take; `:none` before any
+  # opening and after one ends.
+  @spec claimant() :: String.t() | :none
+  defp claimant do
+    case Arca.ControlPlane.owner() do
+      {:ok, activation} -> activation
+      :none -> :none
+    end
+  end
 
   # The timer for the row's cursor. A cursor in the past fires at once;
   # one beyond the longest timer is looked at again later.
