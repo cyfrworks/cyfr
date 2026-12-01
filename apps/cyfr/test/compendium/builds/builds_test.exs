@@ -13,6 +13,35 @@ defmodule Compendium.BuildsTest.RefusingStore do
   end
 end
 
+defmodule Compendium.BuildsTest.ObservedStore do
+  @moduledoc false
+  # A store the test bends in one of two ways: `{:observe, test, names}`
+  # tells the test of each read its own calls make of a file of the units
+  # `names` names; `{:replace, user_id, name, tail, bytes}` answers the
+  # person `user_id`'s reads of the file of unit `name` whose path ends in
+  # `tail` with `bytes`, the unit holding another build's files, while the
+  # storage's own read-back of what it staged reads what was written.
+  use Arca.Storage.TestDouble
+
+  def get(actor, path) do
+    case Application.get_env(:cyfr, __MODULE__) do
+      {:observe, test, names} ->
+        if test in [self() | Process.get(:"$callers", [])] and Enum.any?(names, &(&1 in path)),
+          do: send(test, {:read, path})
+
+        Arca.Adapters.Local.get(actor, path)
+
+      {:replace, user_id, name, tail, bytes} ->
+        if actor.user_id == user_id and name in path and Enum.take(path, -length(tail)) == tail,
+          do: {:ok, bytes},
+          else: Arca.Adapters.Local.get(actor, path)
+
+      nil ->
+        Arca.Adapters.Local.get(actor, path)
+    end
+  end
+end
+
 defmodule Compendium.BuildsTest do
   @moduledoc """
   A build from the tool to the unit: the sources the builder is sent, the
@@ -388,6 +417,110 @@ defmodule Compendium.BuildsTest do
                ~r/^The build's files are saved in the entry, but the entry was not registered: The manifest is refused: needs\.api_key /
 
       refute registered?(ctx)
+      ScriptedBuilder.await_builds()
+    end
+  end
+
+  describe "a build's own entry" do
+    defp store!(config) do
+      Prima.Test.Env.put_app_env(:cyfr, Compendium.BuildsTest.ObservedStore, config)
+      Prima.Test.Env.put_app_env(:arca, :storage_adapter, Compendium.BuildsTest.ObservedStore)
+    end
+
+    test "is registered when the build is called in a chain, a guest's call, and the build succeeds",
+         %{ctx: ctx} do
+      {:ok, real} = Prima.Wasm.validate(@wasm)
+      ScriptedBuilder.script([{:stream, [{:result, reagent()}]}])
+
+      assert {:ok, %{registration: "registered", digest: digest}} =
+               compile(Sanctum.Context.enter_guest(ctx))
+
+      assert digest == real.digest
+
+      assert {:ok, %{digest: ^digest}} =
+               Compendium.Registry.get(ctx, "adder", "0.1.0", "local", "r")
+
+      ScriptedBuilder.await_builds()
+    end
+
+    test "holding another build's files when it registers refuses the build, never answered with this build's digest",
+         %{ctx: ctx} do
+      other = Prima.Test.PaddedComponent.pad(@wasm, byte_size(@wasm) + 64)
+      store!({:replace, ctx.user_id, "adder", ["reagent.wasm"], other})
+      ScriptedBuilder.script([{:stream, [{:result, reagent()}]}])
+
+      assert {:error, reason} = compile(ctx)
+
+      assert Sanctum.Refusals.render(reason) ==
+               "The build's files were saved in the entry, but another build's files replaced " <>
+                 "them before the entry was registered; build it again."
+
+      # The row stands for the bytes the entry holds, not the build's.
+      assert {:ok, %{digest: digest}} =
+               Compendium.Registry.get(ctx, "adder", "0.1.0", "local", "r")
+
+      assert digest == Prima.Digest.sha256(other)
+      ScriptedBuilder.await_builds()
+    end
+
+    test "is all the build registers and answers from: another entry is never read or registered",
+         %{ctx: ctx} do
+      test = self()
+      actor = Sanctum.Context.actor(ctx)
+
+      # One entry whose registration refuses its manifest, and one whose
+      # dependency only a registry holds.
+      {:ok, _} = Compendium.Scaffold.create(ctx, "broken", "r", "0.1.0")
+
+      :ok =
+        Arca.put(
+          actor,
+          EntryPath.manifest_path("r", "local", "broken", "0.1.0"),
+          Jason.encode!(Map.merge(%{"name" => "broken", "version" => "0.1.0"}, @bad_need))
+        )
+
+      {:ok, _} =
+        Compendium.Registry.publish_bytes(
+          ctx,
+          @wasm,
+          %{
+            name: "needy",
+            version: "0.1.0",
+            description: "Needs a published reagent",
+            manifest:
+              Jason.encode!(%{
+                "name" => "needy",
+                "version" => "0.1.0",
+                "description" => "Needs a published reagent",
+                "dependencies" => %{"static" => [%{"ref" => "r:acme.missing:1.0.0"}]}
+              })
+          },
+          unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+        )
+
+      # Both stand as any read of the Compendium leaves them.
+      {:ok, _} = Compendium.Registry.search(ctx, %{})
+
+      handler = "builds-test-installs-#{System.unique_integer([:positive])}"
+
+      :telemetry.attach(
+        handler,
+        [:cyfr, :compendium, :entry, :install],
+        fn _event, _measurements, meta, _config ->
+          if meta.athanor_id == ctx.athanor_id, do: send(test, {:installed, meta.name})
+        end,
+        nil
+      )
+
+      on_exit(fn -> :telemetry.detach(handler) end)
+      store!({:observe, test, ~w(broken needy)})
+      ScriptedBuilder.script([{:stream, [{:result, reagent()}]}])
+
+      assert {:ok, %{registration: "registered"}} = compile(ctx)
+
+      assert_received {:installed, "adder"}
+      refute_received {:installed, _other}
+      refute_received {:read, _path}
       ScriptedBuilder.await_builds()
     end
   end
@@ -805,10 +938,11 @@ defmodule Compendium.BuildsTest do
          ]}
       ])
 
-      assert {:ok, %{status: "compiled", files: files}} =
+      assert {:ok, %{status: "compiled", files: files, registration: "registered"}} =
                Builds.compile(ctx, @tincture)
 
       assert Enum.sort(files) == ["index.html", "third-party-notices.json"]
+      assert {:ok, _row} = Compendium.Registry.get(ctx, "board", "0.1.0", "local", "t")
 
       assert [request] = ScriptedBuilder.requests()
       assert request.language == :javascript and request.target_type == :tincture
@@ -823,6 +957,29 @@ defmodule Compendium.BuildsTest do
                  Sanctum.Context.actor(ctx),
                  @tincture_unit ++ ["dist", "third-party-notices.json"]
                )
+
+      ScriptedBuilder.await_builds()
+    end
+
+    test "whose entry holds another build's files when it registers is refused", %{ctx: ctx} do
+      store!(
+        {:replace, ctx.user_id, "board", ["dist", "index.html"],
+         "<html><head></head><body>2</body></html>"}
+      )
+
+      ScriptedBuilder.script([
+        {:stream,
+         [
+           {:result,
+            tincture_result(%{"index.html" => "<html><head></head><body>1</body></html>"})}
+         ]}
+      ])
+
+      assert {:error, reason} = Builds.compile(ctx, @tincture)
+
+      assert Sanctum.Refusals.render(reason) ==
+               "The build's files were saved in the entry, but another build's files replaced " <>
+                 "them before the entry was registered; build it again."
 
       ScriptedBuilder.await_builds()
     end

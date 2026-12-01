@@ -289,14 +289,14 @@ CYFR builds reagents and tinctures. The fastest path is to scaffold and iterate 
 cyfr new reagent my-api
 # Creates the scaffold inside your athanor's storage: data/athanors/<athanor>/entries/local/r/my-api/<version>
 
-# Compile (auto-registers the reagent and auto-pulls any dependencies)
+# Compile (auto-registers the reagent)
 cyfr build compile r:local.my-api:0.1.0
 
 # Run one of its functions
 cyfr run r:local.my-api api#greet --args '{"name": "world"}'
 ```
 
-The development loop is: **edit source → `cyfr build compile <ref>` → `cyfr run <ref> <function>`**. A reagent is a plain Cargo crate for `wasm32-wasip2` that imports what it uses of `cyfr:host` and exports typed functions of its own; each compile saves `reagent.wasm` with the crate's `wit/` folder, auto-registers the reagent with its functions, cleans build artifacts, and pulls any missing dependencies. A Rust build is locked to the reagent's `Cargo.lock` after its first build; compile with `--resolve` after changing a dependency.
+The development loop is: **edit source → `cyfr build compile <ref>` → `cyfr run <ref> <function>`**. A reagent is a plain Cargo crate for `wasm32-wasip2` that imports what it uses of `cyfr:host` and exports typed functions of its own; each compile saves `reagent.wasm` with the crate's `wit/` folder, auto-registers the reagent with its functions, and cleans build artifacts; `cyfr pull` or `cyfr register` pulls a published dependency it lacks. A Rust build is locked to the reagent's `Cargo.lock` after its first build; compile with `--resolve` after changing a dependency.
 
 A version's **Push** on the Compendium page pushes a local entry to the registry under your **personal namespace**, the name your account holds at cyfr.run ([identity-guide.md](identity-guide.md)) — `r:local.my-api` is pushed as `r:<your-name>.my-api`. **Sync push tokens** on the Registry page mints and stores your push tokens by a request you sign with your passkey in a new tab. A sign-in mints none: it asks the registry only for the name your account holds, while this CYFR has no name for you, and stands whatever the answer. A push whose namespace has no stored token, or whose token the registry revoked, refuses and says to sync your push tokens on the Registry page.
 
@@ -1224,7 +1224,7 @@ Commands marked with `[i]` support interactive selection when run without argume
 | Command | Description |
 |---------|-------------|
 | `cyfr new reagent\|tincture <name>` | Scaffold a new reagent or tincture project |
-| `cyfr build compile <ref>` | Compile a reagent or tincture (auto-registers and auto-pulls dependencies) |
+| `cyfr build compile <ref>` | Compile a reagent or tincture (auto-registers) |
 | `cyfr build validate <base64>` | Validate a base64-encoded WASM binary |
 | `cyfr build toolchains` | List available build toolchains |
 | `cyfr search <query>` | Search the registry, `--kind r` or `--kind t` for one kind, `--embeddable` for this athanor's reagents another may embed as a library |

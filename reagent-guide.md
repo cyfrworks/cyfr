@@ -332,7 +332,7 @@ To take the first of several answers, race them with `futures::future::select`: 
 
 ### Build
 
-The recommended way to compile is `cyfr build compile`, which reads the source, compiles it, saves `reagent.wasm` and the crate's `wit/` folder, registers the version, and pulls any missing published dependency, in one step:
+The recommended way to compile is `cyfr build compile`, which reads the source, compiles it, saves `reagent.wasm` and the crate's `wit/` folder, and registers the version, in one step; a published dependency the version names and this CYFR lacks is pulled by `cyfr pull` or `cyfr register`:
 
 ```bash
 cyfr build compile r:local.my-api:0.1.0
@@ -471,7 +471,7 @@ Vendor-recommended default values baked into the manifest. Code reads these at r
 | `optional` | bool | No | Default `false`. If `true`, pull warns but doesn't fail |
 | `reason` | string | No | Why this dependency is needed |
 
-Behavior: `cyfr pull` and `cyfr build compile` fetch missing published dependencies. `cyfr run` blocks if required dependencies are missing. `cyfr register` indexes them, pulls missing published ones, and warns about missing local ones. `dependencies.dynamic` names no dependency: a reagent it reaches holds no authority and is neither pulled nor consented. A reagent runs a child by the reference its `dependencies.static` names, through the grant's edge to it.
+Behavior: `cyfr pull` fetches missing published dependencies. `cyfr run` blocks if required dependencies are missing. `cyfr register` indexes them, pulls missing published ones, and warns about missing local ones. `dependencies.dynamic` names no dependency: a reagent it reaches holds no authority and is neither pulled nor consented. A reagent runs a child by the reference its `dependencies.static` names, through the grant's edge to it.
 
 **Versioning guidance:**
 

@@ -47,15 +47,18 @@ defmodule Compendium.Builds do
   not verify, and a caller cancelled or killed while the builder worked
   all leave the unit as it was.
 
-  A build ends when its entry is registered, before it answers: the
-  entry tool's register, through the catalog's dispatch, and the build
-  reads its own entry's outcome from it. Registered, or standing
-  unchanged, the build succeeds with that `registration`. Refused — a
+  A build ends when its entry is registered, before it answers: its own
+  unit and no other, under the context the build was admitted with, in
+  the caller's athanor (`Compendium.Registry.register_from_arca/3`).
+  Registered, or standing unchanged, with a row that holds the files this
+  build saved, the build succeeds with that `registration`. Refused — a
   manifest its validator refuses, pins its bytes do not hold, anything
   registration refuses — the build is refused in that refusal's sentence,
-  saying the files it built are kept in the unit: `compile/3` answers the
-  refusal, a started build's row is recorded failed with it (`status/2`),
-  and the build page and the command line show it as a failure.
+  saying the files it built are kept in the unit; a row that holds another
+  build's files, saved over this one's before it was registered, refuses
+  it too, saying to build again. `compile/3` answers the refusal, a
+  started build's row is recorded failed with it (`status/2`), and the
+  build page and the command line show it as a failure.
 
   A build has 270 seconds: the deadline the builder is sent and the client
   holds, inside the five minutes a tool call may take.
@@ -122,7 +125,8 @@ defmodule Compendium.Builds do
   `registration`, `"registered"` or `"unchanged"` — or a refusal
   `Sanctum.Refusals.render/1` renders. A build whose entry registration
   refuses is refused in the registration's sentence, its built files kept
-  in the unit (see "A build's life").
+  in the unit, and one whose entry holds another build's files by then is
+  refused too (see "A build's life").
   """
   @spec compile(Context.t(), String.t(), [option()]) :: {:ok, map()} | {:error, term()}
   def compile(%Context{} = ctx, reference, opts \\ []) when is_binary(reference) do
@@ -418,7 +422,7 @@ defmodule Compendium.Builds do
 
       with {:ok, built} <- build(build, unit),
            :ok <- publish(ctx, unit, built),
-           {:ok, registration} <- register(ctx, unit) do
+           {:ok, registration} <- register(ctx, unit, built) do
         progress(build, :complete, completed(built))
         {:ok, result(build, built, registration)}
       else
@@ -954,34 +958,63 @@ defmodule Compendium.Builds do
   # Registration
   # ---------------------------------------------------------------------------
 
-  # Registration goes through the catalog's dispatch, never a provider's
-  # handler, so it takes the same authorization, timeout and request-log
-  # row as any other call. The build's answer is its own entry's outcome
-  # in that registration: another entry's refusal is that entry's, and
-  # not the build's.
-  defp register(ctx, unit) do
-    case Sanctum.Gate.call_external("entry", ctx, %{"action" => "register"}) do
-      {:ok, scanned} ->
-        scanned |> field(:entries) |> List.wrap() |> Enum.find(&own?(&1, unit)) |> registered()
+  # The build registers its own unit and no other, under the context it
+  # was admitted with, and answers from the row that registration leaves:
+  # success only when the row holds the files this build saved. Another
+  # build of the version may save its files between this one's save and
+  # its registration, and the row is then that build's: this build is
+  # refused rather than answered with a digest its entry does not hold.
+  defp register(ctx, unit, built) do
+    dir = EntryPath.version_dir(unit.kind, publisher(), unit.name, unit.version)
 
-      {:error, _reason} = refused ->
-        refused
+    with {:ok, registration} <- registration(ctx, dir),
+         {:ok, row} <- row(ctx, unit),
+         :ok <- holds(ctx, dir, row, built) do
+      {:ok, registration}
     end
   end
 
-  defp own?(entry, unit) do
-    field(entry, :kind) == unit.kind and field(entry, :name) == unit.name and
-      field(entry, :version) == unit.version
+  defp registration(ctx, dir) do
+    case Compendium.Registry.register_from_arca(ctx, dir) do
+      {:ok, :unchanged} -> {:ok, "unchanged"}
+      {:ok, _row} -> {:ok, "registered"}
+      {:error, reason} -> kept(Sanctum.Refusals.render(reason))
+    end
   end
 
-  defp registered(nil),
-    do: kept("the entry index did not take it; register it again (cyfr register)")
-
-  defp registered(entry) do
-    case field(entry, :status) do
-      status when status in ["registered", "unchanged"] -> {:ok, status}
-      _refused -> kept(field(entry, :error) || "registration refused it")
+  defp row(ctx, unit) do
+    case Compendium.Registry.get(ctx, unit.name, unit.version, publisher(), unit.kind) do
+      {:ok, row} -> {:ok, row}
+      {:error, reason} -> kept(Sanctum.Refusals.render(reason))
     end
+  end
+
+  # A reagent's row and its build are both the digest of its component. A
+  # tincture's row is the file set of its whole unit
+  # (`Compendium.TinctureValidator.validate_from_pairs/1`), its build's
+  # that of its `dist/` alone, keyed below it: the unit, read once, holds
+  # this build's files only when it is what the row was derived from and
+  # its `dist/` is what the build saved. Any other answer refuses.
+  defp holds(_ctx, _dir, %{kind: "r", digest: digest}, %{digest: digest}), do: :ok
+
+  defp holds(ctx, dir, %{kind: "t", digest: digest}, %{digest: built}) do
+    with {:ok, pairs} <- Arca.read_subtree(Context.actor(ctx), dir),
+         {:ok, %{digest: ^digest}} <- Compendium.TinctureValidator.validate_from_pairs(pairs),
+         dist = for({[@dist | rel], bytes} <- pairs, into: %{}, do: {Enum.join(rel, "/"), bytes}),
+         {^built, _size} <- Prima.Digest.file_set(dist) do
+      :ok
+    else
+      _other_files -> replaced()
+    end
+  end
+
+  defp holds(_ctx, _dir, _row, _built), do: replaced()
+
+  defp replaced do
+    {:error,
+     {:conflict,
+      "The build's files were saved in the entry, but another build's files replaced them " <>
+        "before the entry was registered; build it again."}}
   end
 
   defp kept(why) do
@@ -989,7 +1022,4 @@ defmodule Compendium.Builds do
      {:invalid_argument,
       "The build's files are saved in the entry, but the entry was not registered: " <> why}}
   end
-
-  defp field(map, key) when is_map(map), do: Map.get(map, key, Map.get(map, Atom.to_string(key)))
-  defp field(_other, _key), do: nil
 end
