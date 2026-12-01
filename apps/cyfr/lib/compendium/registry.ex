@@ -169,10 +169,10 @@ defmodule Compendium.Registry do
          :ok <- validate_publish_origin(publisher, Keyword.get(opts, :origin)),
          manifest_bytes = Map.get(metadata, :manifest) || Map.get(metadata, "manifest"),
          {:ok, manifest_map} <- decode_manifest_strict(manifest_bytes),
-         :ok <- validate_manifest_grammar(manifest_map),
+         :ok <- validate_manifest_grammar(manifest_map, {"r", publisher, name, version}),
          :ok <- validate_manifest_kind(manifest_map, "r"),
          {:ok, warnings} <- check_provides(ctx, manifest_map),
-         {:ok, validation} <- validate_reagent(wasm_bytes, wit_files(unit_files)),
+         {:ok, validation} <- validate_reagent(wasm_bytes, wit_files(unit_files), manifest_map),
          # Before the unit commit: a refused republish must leave no bytes
          # behind for the scanner to pick up.
          :ok <-
@@ -356,7 +356,7 @@ defmodule Compendium.Registry do
          # the archive's own, and the unit installs it and the row records it.
          {:ok, manifest_bytes} <- required_manifest(metadata),
          {:ok, manifest_map} <- decode_manifest_strict(manifest_bytes),
-         :ok <- validate_manifest_grammar(manifest_map),
+         :ok <- validate_manifest_grammar(manifest_map, {"t", publisher, name, version}),
          :ok <- validate_manifest_kind(manifest_map, "t"),
          {:ok, warnings} <- check_provides(ctx, manifest_map),
          {:ok, validation} <-
@@ -587,11 +587,11 @@ defmodule Compendium.Registry do
          {:ok, manifest} <- read_manifest_arca(ctx, segments),
          :ok <- validate_register_namespace(publisher),
          :ok <- validate_manifest_identity(manifest, publisher, name, version),
-         :ok <- validate_manifest_grammar(manifest),
+         :ok <- validate_manifest_grammar(manifest, key),
          :ok <- validate_manifest_kind(manifest, kind),
          :ok <- validate_name(name),
          :ok <- validate_version(version),
-         {:ok, validation} <- validate_artifact_arca(ctx, segments, kind) do
+         {:ok, validation} <- validate_artifact_arca(ctx, segments, kind, manifest) do
       metadata = build_metadata_from_manifest(manifest)
       {:ok, manifest_json} = Jason.encode(manifest)
 
@@ -684,6 +684,9 @@ defmodule Compendium.Registry do
   - `:category` - Category filter
   - `:tags` - Tags filter (AND logic)
   - `:license` - License filter
+  - `:embeddable` - `true` for only the reagents another may embed
+    (`Prima.Manifest.Embeds.why_not/3`, decided from each row's manifest
+    and imports as they are stored)
   - `:limit` - Max results (default 20)
 
   Answers `%{entries: rows, total: count}`. Every row this module
@@ -695,7 +698,9 @@ defmodule Compendium.Registry do
 
     # Apply tag/license filters before the result limit. Fetch the full
     # candidate set when these filters run in memory.
-    post_filtered? = filters[:tags] not in [nil, []] or not is_nil(filters[:license])
+    post_filtered? =
+      filters[:tags] not in [nil, []] or not is_nil(filters[:license]) or
+        filters[:embeddable] == true
 
     opts =
       [limit: if(post_filtered?, do: :none, else: limit)]
@@ -729,6 +734,7 @@ defmodule Compendium.Registry do
           |> decode_json_fields()
           |> filter_by_tags(filters[:tags])
           |> filter_by_license(filters[:license])
+          |> filter_embeddable(filters[:embeddable])
           |> Enum.take(limit)
 
         {:ok, %{entries: results, total: length(results)}}
@@ -1349,7 +1355,7 @@ defmodule Compendium.Registry do
   # ============================================================================
 
   # The row of an entry's key, from what its ingress validated: a reagent's
-  # validation carries its functions, exports and imports (`validate_reagent/2`),
+  # validation carries its functions, exports and imports (`validate_reagent/3`),
   # a tincture's none of them, stored null.
   defp build_entry(ctx, {kind, publisher, name, version}, metadata, validation, opts) do
     now = DateTime.utc_now()
@@ -1436,9 +1442,26 @@ defmodule Compendium.Registry do
     |> Map.update(:tags, [], &decode_json/1)
     |> Map.update(:functions, nil, &decode_described/1)
     |> Map.update(:exports, nil, &decode_described/1)
-    |> Map.update(:imports, nil, &decode_described/1)
+    |> Map.update(:imports, nil, &decode_imports(&1, row))
     |> Map.update(:manifest, nil, &decode_manifest_json(&1, row))
   end
+
+  # Imports that do not decode are unknown, never none: they reach every
+  # reader as the text storage holds, which no reader takes for a list of
+  # names (`Prima.Manifest.Embeds.why_not/3`). The line names the entry,
+  # never the column's bytes.
+  defp decode_imports(value, row) when is_binary(value) do
+    case Prima.Json.decode(value) do
+      {:ok, list} when is_list(list) ->
+        list
+
+      _malformed ->
+        Logger.warning("[Compendium.Registry] imports malformed: #{entry_ref(row)}")
+        value
+    end
+  end
+
+  defp decode_imports(value, _row), do: value
 
   defp decode_described(nil), do: nil
   defp decode_described(value), do: decode_json(value)
@@ -1499,6 +1522,16 @@ defmodule Compendium.Registry do
       Enum.all?(tags, &(&1 in entry_tags))
     end)
   end
+
+  # A library is a reagent, embeddable as its row says: derived on read,
+  # never stored.
+  defp filter_embeddable(entries, true) do
+    Enum.filter(entries, fn entry ->
+      entry.kind == "r" and Prima.Manifest.Embeds.embeddable?(entry.manifest, entry.imports)
+    end)
+  end
+
+  defp filter_embeddable(entries, _not_asked), do: entries
 
   defp filter_by_license(entries, nil), do: entries
 
@@ -1618,14 +1651,21 @@ defmodule Compendium.Registry do
 
   # The needs/caps blocks are digest-covered manifest vocabulary; a manifest
   # carrying a malformed block is refused at every register/publish ingress
-  # — through the ONE validator, `Prima.Manifest.validate/2` (closed key
+  # — through the ONE validator, `Prima.Manifest.validate/3` (closed key
   # roster, needs/caps owners), with the storage layer's guest-path
   # predicate. Its refusal is this surface's, as the validator answers it,
   # and `Prima.Refusal` words it (`Prima.Manifest.words/1`).
   # The blocks' grammar alone: what a unit the tree registers is held to,
-  # its dependencies registered in whatever order the scan meets them.
-  defp validate_manifest_grammar(manifest),
-    do: Prima.Manifest.validate(manifest, &Arca.Storage.valid_guest_path?/1)
+  # its dependencies registered in whatever order the scan meets them. A
+  # reagent's embeds pins no reference of its own, which its manifest
+  # alone shows only when it declares all of its identity, so the block is
+  # held to the reference the entry registers as, from its folder or its
+  # publish.
+  defp validate_manifest_grammar(manifest, {kind, publisher, name, version}),
+    do:
+      Prima.Manifest.validate(manifest, &Arca.Storage.valid_guest_path?/1,
+        reference: Prima.EntryRef.build(kind, publisher, name, version)
+      )
 
   # Each `provides` entry names a need its dependency declares, as a
   # credential need with an attach rule, at the version that resolves
@@ -1763,17 +1803,17 @@ defmodule Compendium.Registry do
     end
   end
 
-  defp validate_artifact_arca(ctx, segments, "t") do
+  defp validate_artifact_arca(ctx, segments, "t", _manifest) do
     case Arca.read_subtree(Sanctum.Context.actor(ctx), segments) do
       {:ok, pairs} -> Compendium.TinctureValidator.validate_from_pairs(pairs)
       {:error, reason} -> {:error, {:tincture_read_error, reason}}
     end
   end
 
-  defp validate_artifact_arca(ctx, segments, "r") do
+  defp validate_artifact_arca(ctx, segments, "r", manifest) do
     with {:ok, wasm_bytes} <- read_wasm_binary_arca(ctx, segments),
          {:ok, wit_files} <- read_wit_arca(ctx, segments) do
-      validate_reagent(wasm_bytes, wit_files)
+      validate_reagent(wasm_bytes, wit_files, manifest)
     end
   end
 
@@ -1785,12 +1825,20 @@ defmodule Compendium.Registry do
 
   # A reagent's component checked and described, as every ingress of one
   # registers it: `Prima.Wasm.validate/1` (size, preamble, refused
-  # features, the names of its exports and imports), then its functions
-  # (`functions/2`). Answers the validation with `:functions` beside its
-  # `:exports` and `:imports`.
-  defp validate_reagent(wasm_bytes, wit_files) do
+  # features, the names of its exports and imports), the libraries its
+  # manifest's `embeds` pins proved from these bytes
+  # (`Prima.Manifest.Embeds.verify/2`), then its functions (`functions/2`).
+  # Answers the validation with `:functions` beside its `:exports` and
+  # `:imports`. Every row a reagent lands as is built from this answer and
+  # the manifest it checked, so a row's pins are always ones its own
+  # digest's bytes hold: the count admission signs (`Opus.Admission`)
+  # comes from no manifest these bytes did not prove, a same-version
+  # rebuild's included.
+  defp validate_reagent(wasm_bytes, wit_files, manifest) do
     with {:ok, validation} <- Validator.validate(wasm_bytes),
          :ok <- names_read_whole(validation),
+         {:ok, _count} <-
+           Prima.Manifest.Embeds.verify(validation, Prima.Manifest.Embeds.from_manifest(manifest)),
          {:ok, functions} <- functions(wasm_bytes, wit_files) do
       {:ok, Map.put(validation, :functions, functions)}
     end

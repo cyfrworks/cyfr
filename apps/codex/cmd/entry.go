@@ -21,6 +21,7 @@ import (
 func init() {
 	searchCmd.Flags().BoolVarP(&flagVersions, "versions", "v", false, "Show all available versions")
 	searchCmd.Flags().String("kind", "", "Search one kind: r for reagents, t for tinctures")
+	searchCmd.Flags().Bool("embeddable", false, "Search only this athanor's reagents another reagent may embed as a library")
 	rootCmd.AddCommand(searchCmd)
 	inspectCmd.Flags().Bool("readme", false, "Include README.md content in output")
 	rootCmd.AddCommand(inspectCmd)
@@ -42,6 +43,7 @@ var searchCmd = &cobra.Command{
 	Long:    "Search the entries installed here and on the registry by keyword, and list the matching references.\n\n" + ops.Glossary["reference"],
 	Example: `  cyfr search sentiment
   cyfr search weather --kind t
+  cyfr search indicators --embeddable
   cyfr search supabase --versions
   cyfr search "http client" --json`,
 	Args: cobra.MinimumNArgs(1),
@@ -50,6 +52,9 @@ var searchCmd = &cobra.Command{
 		searchArgs := ops.EntrySearchArgs{Query: ops.Value(strings.Join(args, " "))}
 		if kind, _ := cmd.Flags().GetString("kind"); kind != "" {
 			searchArgs.Kind = ops.Value(kind)
+		}
+		if embeddable, _ := cmd.Flags().GetBool("embeddable"); embeddable {
+			searchArgs.Embeddable = ops.Value(true)
 		}
 		result, err := client.CallTool(cmd.Context(), ops.Entry, searchArgs)
 		if err != nil {

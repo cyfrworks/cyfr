@@ -598,6 +598,7 @@ async fn attempt(
         host: host.clone(),
         entry_ref: reference.clone(),
         limits: authority.limits,
+        libraries: assignment.reagent.libraries,
         fields,
         attached: authority.attached_fields,
         runner: runner.clone(),

@@ -328,7 +328,7 @@ defmodule Cyfr.Boundaries do
   @restore_entries ["apps/cyfr/lib/cyfr/application.ex", "apps/cyfr/lib/cyfr/release.ex"]
 
   @surfaces [
-    # --- the auth domain's callers, each crossing the licence boundary ---
+    # --- the auth domain's callers ---
     %{
       from: ["apps/cyfr/lib/aqua/**/*.ex", "apps/cyfr/lib/aqua.ex"],
       into: "Sanctum",
@@ -393,7 +393,7 @@ defmodule Cyfr.Boundaries do
       into: "Sanctum",
       allow: ~w(
         Sanctum Sanctum.Caller Sanctum.Catalog Sanctum.Consent Sanctum.Context Sanctum.Egress
-        Sanctum.Gate Sanctum.Network Sanctum.Namespace Sanctum.Provisioning Sanctum.Refusals
+        Sanctum.Network Sanctum.Namespace Sanctum.Provisioning Sanctum.Refusals
         Sanctum.RegistryCredentials Sanctum.RunningTasks Sanctum.SignIn
         Sanctum.TinctureAuth Sanctum.VaultReader Sanctum.VirtualTools Sanctum.Webhook
       ),
@@ -419,7 +419,6 @@ defmodule Cyfr.Boundaries do
           "mints them. A frame's grant revision is read through `Sanctum.Consent`'s own " <>
           "entries (`profiles/2`, `head_consent/2`). `Compendium` never names " <>
           "`Sanctum.Tenancy`. " <>
-          "`Sanctum.Gate` is the gate the Compendium's own calls pass. " <>
           "`Sanctum.RunningTasks` is where `aqua.wait`'s handler says it waits, past " <>
           "its own checks, so the gate answers the wait early only then (`waiting/0`). " <>
           "`Sanctum.Catalog` is the stream declarations a tincture's and a canvas's " <>
@@ -1962,10 +1961,12 @@ defmodule Cyfr.Boundaries do
     "Sanctum.Consent.Accounts" => [list: 1, resolve: 4],
     "Sanctum.Consent.Entries" => [install!: 1],
     # Admission reads the loader's own-head damage through its one
-    # definition, the family and the refusal each member answers.
+    # definition, the family and the refusal each member answers, and
+    # raises a dynamic child's integrity alarm through the root's.
     "Sanctum.Consent.Loader" => [
       damage?: 1,
       damage_refusal: 3,
+      integrity_alarm: 2,
       load_root: 3,
       pinned_intact?: 2
     ],
