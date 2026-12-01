@@ -1125,7 +1125,7 @@ func TestRestoreRefusesASnapshotItCannotInvert(t *testing.T) {
 		{"keyring with no key", file("keyring", "OTHER='x'\n"), "its keyring file holds no CYFR_CRYPTO_KEYRING"},
 		// An earlier release's snapshot held the key base its keyring was
 		// derived from; nothing derives one now.
-		{"keyring holding the key base alone", file("keyring", "CYFR_SECRET_KEY_BASE='"+keyBase+"'\n"), "its keyring file holds no CYFR_CRYPTO_KEYRING"},
+		{"keyring holding the key base alone", file("keyring", "CYFR_SECRET_KEY_BASE='"+keyBase+"'\n"), "its keyring file holds no CYFR_CRYPTO_KEYRING, the one key to its data. This release cannot restore it: restore a snapshot whose keyring file holds the CYFR's CYFR_CRYPTO_KEYRING"},
 		{"no scaffold part", manifest(func(m map[string]any) {
 			m["parts"] = []any{"database", "database-wal", "storage", "keyring", ".env", "compose"}
 		}), "does not list the part scaffold"},
@@ -1184,7 +1184,7 @@ func TestRestoreRefusesAConfigurationTheSnapshotDoesNotFit(t *testing.T) {
 		}, "its CYFR_CRYPTO_KEYRING is not the one"},
 		{"a keyring setting missing", func(r *restoreScenario) {
 			r.setService("environment", map[string]any{"CYFR_SECRET_KEY_BASE": keyBase})
-		}, "its CYFR_CRYPTO_KEYRING is not the one"},
+		}, "holds; set it as that file holds it, so the restored data can be read: a new keyring cannot read it"},
 		{"another storage", func(r *restoreScenario) {
 			r.setService("environment", map[string]any{"CYFR_SECRET_KEY_BASE": keyBase, "CYFR_CRYPTO_KEYRING": keyring, "CYFR_STORAGE": "s3"})
 		}, "its storage is s3"},

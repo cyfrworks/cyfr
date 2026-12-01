@@ -869,17 +869,43 @@ defmodule Cyfr.RuntimeConfigTest do
       json = keyring_json(%{"k" => material("a"), "" => material("b")}, "k")
 
       assert {:error, message} = keyring(json)
-      assert message =~ "empty key label"
+      assert message =~ "a label in CYFR_CRYPTO_KEYRING's keys is empty"
     end
 
     test "refuses short material and a primary that names no key" do
       short = Jason.encode!(%{"primary" => "k", "keys" => %{"k" => Base.encode64("tooshort")}})
       assert {:error, message} = keyring(short)
-      assert message =~ "not >= 32 bytes"
+      assert message =~ "must be base64 of at least 32 bytes"
 
       orphan = keyring_json(%{"k" => material("a")}, "absent")
       assert {:error, message} = keyring(orphan)
-      assert message =~ "is not in :keys"
+      assert message =~ "primary must name an entry in its keys"
+    end
+
+    # An operator's slip puts a key where its label belongs: the refusal
+    # says so by place and rule and shows nothing of the ring.
+    test "a primary holding a key instead of its label is refused without the key" do
+      key = Base.encode64(material("a"))
+      assert {:error, message} = keyring(~s({"primary":"#{key}","keys":{"k1":"#{key}"}}))
+      assert message =~ "primary must name an entry in its keys"
+      refute message =~ key
+    end
+
+    test "no refusal shows a label or a value of the ring" do
+      long = String.duplicate("L", 256)
+
+      for {keys, primary} <- [
+            {%{"label-one" => material("a"), "label-two" => material("a")}, "label-two"},
+            {%{long => material("a")}, long},
+            {%{"label-one" => binary_part(material("a"), 0, 31)}, "label-one"},
+            {%{"label-one" => material("a")}, "label-absent"}
+          ] do
+        assert {:error, message} = keyring(keyring_json(keys, primary))
+
+        for shown <- [primary | Map.keys(keys)] ++ Enum.map(Map.values(keys), &Base.encode64/1) do
+          refute message =~ shown
+        end
+      end
     end
 
     test "refuses a value that is not the JSON form, never quoting it" do

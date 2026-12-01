@@ -189,7 +189,8 @@ defmodule Cyfr.RuntimeConfig do
 
   @doc """
   Check a key base: `CYFR_SECRET_KEY_BASE` as `config/runtime.exs` reads
-  it, the endpoint's secret and nothing else's key. Refused when blank
+  it, which signs sessions and credentials and is no key to data at rest.
+  Refused when blank
   after trimming, or shorter than #{@secret_key_base_bytes} bytes,
   the least Plug's cookie store accepts. The length is `byte_size` of the
   value as given, never trimmed: the salts hash its exact bytes. The
@@ -221,7 +222,10 @@ defmodule Cyfr.RuntimeConfig do
   one of the keys. A CYFR's keyring is its own configuration and nothing
   derives one, so unset it is refused when `required?` (a production
   boot), and otherwise `{:ok, nil}`: a development boot keeps its config
-  file's keyring. A refusal names what is wrong, never the value.
+  file's keyring. A refusal names what is wrong by its place in the ring
+  and the rule it breaks; it shows no value, label or fragment of the
+  ring, since an operator's slip (a key where its label belongs) would
+  otherwise put the key in the boot's log.
   """
   @spec crypto_keyring(getenv, boolean()) ::
           {:ok, %{primary: String.t(), keys: %{String.t() => binary()}} | nil}
@@ -268,7 +272,7 @@ defmodule Cyfr.RuntimeConfig do
 
         _ ->
           {:halt,
-           {:error, "CYFR_CRYPTO_KEYRING key #{inspect(label)} is not >= 32 bytes of base64"}}
+           {:error, "every key in CYFR_CRYPTO_KEYRING's keys must be base64 of at least 32 bytes"}}
       end
     end)
   end
@@ -282,13 +286,12 @@ defmodule Cyfr.RuntimeConfig do
   # matching reason at the other end: `Sanctum.Cipher.envelope/1` requires
   # `llen > 0`, so a zero-length label decrypts fine but reads as `unknown` to
   # the rotation audit and aborts a rotation run.
-  defp key_label(""), do: {:error, "CYFR_CRYPTO_KEYRING contains an empty key label"}
+  defp key_label(""), do: {:error, "a label in CYFR_CRYPTO_KEYRING's keys is empty"}
 
   defp key_label(label) when is_binary(label) and byte_size(label) > 255 do
     {:error,
-     "CYFR_CRYPTO_KEYRING key label #{inspect(binary_part(label, 0, 32))}… " <>
-       "is #{byte_size(label)} bytes; the envelope stores the length in one byte, so " <>
-       "labels must be 1..255 bytes"}
+     "a label in CYFR_CRYPTO_KEYRING's keys is longer than 255 bytes; the envelope " <>
+       "stores the length in one byte, so labels must be 1..255 bytes"}
   end
 
   defp key_label(label) when is_binary(label), do: :ok
@@ -296,7 +299,7 @@ defmodule Cyfr.RuntimeConfig do
   defp primary_among(primary, decoded) do
     if Map.has_key?(decoded, primary),
       do: :ok,
-      else: {:error, "CYFR_CRYPTO_KEYRING primary #{inspect(primary)} is not in :keys"}
+      else: {:error, "CYFR_CRYPTO_KEYRING's primary must name an entry in its keys"}
   end
 
   # Two labels over the same bytes are not two keys. The derived key is a
@@ -308,20 +311,15 @@ defmodule Cyfr.RuntimeConfig do
   # distribution — calls the run a success. Refuse the shape at boot rather
   # than let an operator believe they rotated.
   defp distinct_key_material(decoded) do
-    duplicates =
-      decoded
-      |> Enum.group_by(fn {_label, material} -> material end, fn {label, _} -> label end)
-      |> Enum.filter(fn {_material, labels} -> length(labels) > 1 end)
-      |> Enum.map(fn {_material, labels} -> Enum.sort(labels) end)
-      |> Enum.sort()
+    materials = Map.values(decoded)
 
-    if duplicates == [] do
+    if length(Enum.uniq(materials)) == length(materials) do
       :ok
     else
       {:error,
        """
        CYFR_CRYPTO_KEYRING reuses the same key material under \
-       more than one label: #{inspect(duplicates)}.
+       more than one label.
 
        The derived key depends on the material and the purpose, not on the \
        label, so these labels are one key wearing several names. Re-encrypting \

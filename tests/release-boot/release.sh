@@ -544,12 +544,17 @@ const secrets = process.env.REDACT_SECRETS.split("\n");
 for (const line of read(".env").split("\n")) {
   const at = line.indexOf("=");
   if (at < 0 || !/KEY|SECRET|ROOT|PASSWORD|TOKEN|URL/.test(line.slice(0, at))) continue;
-  const value = line.slice(at + 1);
-  secrets.push(value);
+  // As written, and without the quotes cyfr init puts around a value
+  // such as the keyring'"'"'s JSON.
+  const raw = line.slice(at + 1);
+  const value = /^(["'"'"']).*\1$/s.test(raw) ? raw.slice(1, -1) : raw;
+  secrets.push(raw, value);
   try {
     const { password } = new URL(value);
     if (password) secrets.push(password, decodeURIComponent(password));
   } catch {}
+  // A keyring'"'"'s keys, each of which a process may print alone.
+  try { secrets.push(...Object.values(JSON.parse(value).keys ?? {})); } catch {}
 }
 const keyring = read("keyring.json").trim();
 if (keyring) {

@@ -489,7 +489,10 @@ echo "copied $REL to $ACCESS_REL"
 
 ACCESS_COUNT="$(access_vectors "$ROOT/tests/fixtures/access.json" "$ACCESS_VECTORS")"
 [ "$ACCESS_COUNT" -gt 0 ] || fail "the access vectors hold no boot refusal a release can be given"
-access_settings "$CELL/.env" "$ACCESS_VECTORS/strip" >"$ACCESS/.env"
+# The copy holds the cell's keys, so it is as private as the .env it
+# copies, whatever the umask.
+(umask 077 && access_settings "$CELL/.env" "$ACCESS_VECTORS/strip" >"$ACCESS/.env")
+chmod 0600 "$ACCESS/.env"
 grep -q '^CYFR_SECRET_KEY_BASE=.' "$ACCESS/.env" || fail "the access cell's settings lost the cell's key base"
 grep -q '^CYFR_CRYPTO_KEYRING=.' "$ACCESS/.env" || fail "the access cell's settings lost the cell's keyring"
 

@@ -1045,7 +1045,10 @@ defmodule Cyfr.PlatformSettingsRosterTest do
 
       with_env(%{"CYFR_CRYPTO_KEYRING" => short}, fn ->
         message = refusal!()
-        assert message =~ "[Cyfr] FATAL: CYFR_CRYPTO_KEYRING key \"k1\" is not >= 32 bytes"
+
+        assert message =~
+                 "[Cyfr] FATAL: every key in CYFR_CRYPTO_KEYRING's keys must be base64 of at least 32 bytes"
+
         refute message =~ Base.encode64(binary_part(key, 0, 31))
       end)
     end

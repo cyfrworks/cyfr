@@ -216,7 +216,7 @@ defmodule Cyfr.Platform.Settings.Roster do
     {"CYFR_S3_SECRET_ACCESS_KEY",
      "The object store's secret access key, with `CYFR_STORAGE=s3`."},
     {"CYFR_SECRET_KEY_BASE",
-     "The key base that signs sessions (`openssl rand -base64 48`), which `cyfr init` mints. Production requires it, and a value that is blank or shorter than 64 bytes refuses the boot. It is the endpoint's secret alone: no key to data at rest derives from it (that is `CYFR_CRYPTO_KEYRING`)."},
+     "The key base that signs sessions (`openssl rand -base64 48`), which `cyfr init` mints. Production requires it, and a value that is blank or shorter than 64 bytes refuses the boot. No key to data at rest derives from it (that is `CYFR_CRYPTO_KEYRING`); it signs sessions, the LiveView socket and tinctures' asset and frame credentials, and keys Aqua's thread marks and frame tokens, so a new one ends every session and outstanding credential."},
     {"CYFR_SEED_PATH",
      "The seed tree read in place: the shipped entries under `entries/` and the Aqua template under `aqua/` (default `seed`; the image sets its own)."},
     {"CYFR_SESSION_SALT",

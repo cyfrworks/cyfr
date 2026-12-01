@@ -2579,12 +2579,15 @@ update_releases() {
   release_tag "ghcr.io/cyfrworks/cyfr:$OLD_VERSION" "$IMAGE"
   if [ "$CASE" = update-fail ]; then
     # The candidate's own boot refuses a keyring that is not its JSON with
-    # its FATAL line (config/runtime.exs). .env holds the home's keyring,
-    # which an image's ENV would not override, so the image's entrypoint
-    # sets it over .env's for the server's boot alone.
+    # its FATAL line (config/runtime.exs). .env holds the installation's
+    # keyring, which an image's ENV would not override, so the image's
+    # entrypoint sets it over .env's for the server's start alone: every
+    # `bin/cyfr eval` of the image (the manifest's schema read, the
+    # update's offline reads) runs on .env's and answers.
     release_build "ghcr.io/cyfrworks/cyfr:$NEW_VERSION" <<DOCKERFILE
 FROM $IMAGE
-ENTRYPOINT ["/usr/bin/env", "CYFR_CRYPTO_KEYRING=not-a-keyring", "/app/docker-entrypoint.sh"]
+RUN printf '%s\\n' '#!/bin/sh' 'if [ "\$2" = start ]; then export CYFR_CRYPTO_KEYRING=not-a-keyring; fi' 'exec /app/docker-entrypoint.sh "\$@"' >/app/start-refuses.sh && chmod 0755 /app/start-refuses.sh
+ENTRYPOINT ["/app/start-refuses.sh"]
 CMD ["/app/bin/cyfr", "start"]
 DOCKERFILE
   else

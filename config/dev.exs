@@ -12,7 +12,7 @@ config :cyfr, :prometheus_metrics_enabled, true
 config :cyfr, CyfrWeb.Endpoint,
   code_reloader: true,
   debug_errors: true,
-  # The development key base for endpoint signing.
+  # The development key base, which signs sessions and credentials.
   secret_key_base: "dev_secret_key_base_min_64_chars_for_aes256_key_derivation_padding!",
   watchers: [
     esbuild: {Esbuild, :install_and_run, [:prism, ~w(--sourcemap=inline --watch)]},

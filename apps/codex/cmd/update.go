@@ -1466,6 +1466,28 @@ func (u *updater) dockerOutput(ctx context.Context, args ...string) (string, err
 	return string(res.Stdout), callFailure(u.redactor(), res, err)
 }
 
+// configOutput runs `docker compose config` (full, its whole argument
+// list) as dockerOutput does, but holds the keys to the data that the
+// configuration gives cyfr before anything of the read is echoed: Compose
+// can supply them from outside .env, which the redactor reads, and its own
+// warnings can quote them. A read that yields no configuration has nothing
+// to hold, and its stderr is redacted with what .env gives.
+func (u *updater) configOutput(ctx context.Context, full ...string) (string, error) {
+	res, err := u.engine.Docker().Run(ctx, access.Call{Args: full, Deadline: callDeadline(ctx)})
+	var config composeConfig
+	if json.Unmarshal(res.Stdout, &config) == nil {
+		for _, name := range []string{keyringVar, "CYFR_SECRET_KEY_BASE"} {
+			if v := config.Services["cyfr"].Environment[name]; v != nil && strings.TrimSpace(*v) != "" {
+				u.redactor().Hold(*v)
+			}
+		}
+	}
+	if len(res.Stderr) > 0 {
+		io.WriteString(u.errOut, u.redactor().Text(string(res.Stderr)))
+	}
+	return string(res.Stdout), callFailure(u.redactor(), res, err)
+}
+
 // composeOutput runs the compose command args under the update's head as
 // dockerOutput does.
 func (u *updater) composeOutput(ctx context.Context, args ...string) (string, error) {
@@ -1673,7 +1695,11 @@ func (svc composeService) mounts() ([]composeMount, error) {
 func (u *updater) readConfig() error {
 	ctx, cancel := context.WithTimeout(u.ctx, composeRunTimeout)
 	defer cancel()
-	raw, err := u.composeOutput(ctx, "config", "--format", "json")
+	args, err := u.composeArgs(ctx, "config", "--format", "json")
+	if err != nil {
+		return fmt.Errorf("docker compose could not read the stack's configuration (%v); nothing was changed", err)
+	}
+	raw, err := u.configOutput(ctx, args...)
 	if err != nil {
 		return fmt.Errorf("docker compose could not read the stack's configuration (%v); nothing was changed", err)
 	}
@@ -1766,13 +1792,7 @@ func (u *updater) readConfig() error {
 	// setting stands in for it.
 	ring := cyfr.Environment[keyringVar]
 	if ring == nil || strings.TrimSpace(*ring) == "" {
-		return fmt.Errorf("%s is not set for cyfr, so a snapshot would hold no key to its data, and this release does not start without it; nothing was changed", keyringVar)
-	}
-	u.redactor().Hold(*ring)
-	// The key base is no key to the data, but a secret all the same, which
-	// no output of docker's shows whether .env or the compose file sets it.
-	if base := cyfr.Environment["CYFR_SECRET_KEY_BASE"]; base != nil && strings.TrimSpace(*base) != "" {
-		u.redactor().Hold(*base)
+		return fmt.Errorf("%s is not set for cyfr, so a snapshot would hold no key to its data, and this release does not start without it; nothing was changed. Set %s to the keyring this CYFR's data was sealed with and run 'cyfr %s' again: a new keyring cannot read that data", keyringVar, keyringVar, u.command)
 	}
 	keyringText, err := access.EditEnv(nil, map[string]string{keyringVar: *ring}, nil)
 	if err != nil {

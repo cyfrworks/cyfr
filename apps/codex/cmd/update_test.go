@@ -763,7 +763,7 @@ func TestUpdateRunsTheCeremonyInOrder(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The keyring file holds the keyring alone: the endpoint's secret is
+	// The keyring file holds the keyring alone: the key base is
 	// no key to the data.
 	parsed := parseEnvFile(string(keyringFile))
 	if got, ok := parsed.value("CYFR_CRYPTO_KEYRING"); !ok || got != keyring {
@@ -2315,7 +2315,8 @@ func TestUpdateRefusesASnapshotWithoutTheKeyring(t *testing.T) {
 			s := newUpdateScenario(t, shippedCompose(t), nil)
 			s.editCyfr(func(cyfr map[string]any) { tc.unset(cyfr["environment"].(map[string]any)) })
 			out, err := s.run(context.Background())
-			if err == nil || !strings.Contains(err.Error(), "CYFR_CRYPTO_KEYRING is not set for cyfr, so a snapshot would hold no key to its data") {
+			if err == nil || !strings.Contains(err.Error(), "CYFR_CRYPTO_KEYRING is not set for cyfr, so a snapshot would hold no key to its data") ||
+				!strings.HasSuffix(err.Error(), "nothing was changed. Set CYFR_CRYPTO_KEYRING to the keyring this CYFR's data was sealed with and run 'cyfr update' again: a new keyring cannot read that data") {
 				t.Fatalf("update answered %v\n%s", err, out)
 			}
 			if strings.Contains(err.Error()+out, keyBase) {

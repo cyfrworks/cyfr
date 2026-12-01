@@ -34,7 +34,9 @@ func TestUpdateSaysNoEnvSecretDockerPrints(t *testing.T) {
 	s := newUpdateScenario(t, shippedCompose(t), nil)
 	s.edit(".env", scenarioEnv+"DB_ADMIN_PASSWORD="+password+"\nAPI_TOKEN='it\\'s "+apiToken+"'\n")
 	secrets := []string{password, apiToken, keyBase, "keyring-secret-value"}
-	s.answer("config.err", "warning: the value "+password+" is not used\n")
+	// The key base reaches cyfr through the compose file alone, and
+	// Compose's own warning about the read quotes it.
+	s.answer("config.err", "warning: the value "+password+" is not used beside "+keyBase+"\n")
 	s.answer("pull.out", "Pulling it's "+apiToken+"\rDownloading 50%\rDownloading 100%\n")
 	s.answer("pull.err", "Error response from daemon: "+password+" denied for "+keyBase+"\n")
 	s.answer("pull.exit", "1")
@@ -48,7 +50,7 @@ func TestUpdateSaysNoEnvSecretDockerPrints(t *testing.T) {
 			t.Errorf("a planted secret reached the output or the error:\n%s", said)
 		}
 	}
-	for _, shown := range []string{"Downloading 50%", "Downloading 100%", "Error response from daemon: <redacted> denied for <redacted>", "warning: the value <redacted> is not used", "docker pull"} {
+	for _, shown := range []string{"Downloading 50%", "Downloading 100%", "Error response from daemon: <redacted> denied for <redacted>", "warning: the value <redacted> is not used beside <redacted>", "docker pull"} {
 		if !strings.Contains(said, shown) {
 			t.Errorf("the output lacks %q:\n%s", shown, said)
 		}
