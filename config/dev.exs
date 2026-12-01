@@ -40,11 +40,12 @@ config :arca, Arca.Repo, show_sensitive_data_on_connection_error: true
 # unless CYFR_CRYPTO_KEYRING sets another (config/runtime.exs); nothing
 # derives it from the key base.
 config :sanctum,
-  secret_key_base: "dev_secret_key_base_min_64_chars_for_aes256_key_derivation_padding!",
-  crypto_keyring: %{
-    primary: "dev",
-    keys: %{"dev" => :crypto.hash(:sha256, "cyfr-dev-keyring")}
-  }
+  secret_key_base: "dev_secret_key_base_min_64_chars_for_aes256_key_derivation_padding!"
+
+config :sanctum, :crypto_keyring, %{
+  primary: "dev",
+  keys: %{"dev" => :crypto.hash(:sha256, "cyfr-dev-keyring")}
+}
 
 # Omit timestamps in development logs; retain request, user and athanor metadata.
 config :logger, :default_formatter, format: "$metadata[$level] $message\n"

@@ -1011,13 +1011,25 @@ defmodule Cyfr.PlatformSettingsRosterTest do
         refute message =~ key_base
       end)
 
-      with_env_file(["CYFR_SECRET_KEY_BASE=#{key_base}"], fn ->
-        with_env(%{"CYFR_CRYPTO_KEYRING" => nil, "CYFR_SECRET_KEY_BASE" => nil}, fn ->
-          message = refusal!()
-          assert message =~ "[Cyfr] FATAL: CYFR_CRYPTO_KEYRING is not set"
-          refute message =~ key_base
-        end)
-      end)
+      # A release's .env as an earlier build wrote it: everything but the
+      # keyring.
+      link = Jason.decode!(File.read!(Path.join(@root, "tests/fixtures/link.json")))["names"]
+      [%{"key" => link_key, "public" => public} | _] = link
+
+      with_env_file(
+        [
+          "CYFR_SECRET_KEY_BASE=#{key_base}",
+          "CYFR_LINK_KEY=" <> link_key,
+          "CYFR_LINK_PUBLIC=" <> public
+        ],
+        fn ->
+          with_env(%{"CYFR_CRYPTO_KEYRING" => nil, "CYFR_SECRET_KEY_BASE" => nil}, fn ->
+            message = refusal!()
+            assert message =~ "[Cyfr] FATAL: CYFR_CRYPTO_KEYRING is not set"
+            refute message =~ key_base
+          end)
+        end
+      )
     end
 
     test "the keyring CYFR_CRYPTO_KEYRING names is the one the boot seals with, and a malformed one is refused unshown" do

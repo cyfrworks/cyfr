@@ -216,7 +216,7 @@ func readSnapshot(dir string) (*snapshotFiles, error) {
 		}
 		return nil, refuse("the keyring does not read (%v)", err)
 	}
-	if _, ok := s.keyring[keyringVar]; !ok {
+	if strings.TrimSpace(s.keyring[keyringVar]) == "" {
 		return nil, refuse("its keyring file holds no %s, the one key to its data", keyringVar)
 	}
 	if s.parts[linkRegionPart] {
@@ -961,8 +961,12 @@ func (r *restorer) readRestoredConfig() error {
 	want := r.snap.keyring[keyringVar]
 	r.redactor().Hold(want)
 	got := cyfr.Environment[keyringVar]
-	if got != nil {
+	if got != nil && strings.TrimSpace(*got) != "" {
 		r.redactor().Hold(*got)
+	}
+	// The key base is no key to the data, but a secret all the same.
+	if base := cyfr.Environment["CYFR_SECRET_KEY_BASE"]; base != nil && strings.TrimSpace(*base) != "" {
+		r.redactor().Hold(*base)
 	}
 	if got == nil || *got != want {
 		return refuse("its %s is not the one the snapshot's keyring file (%s) holds; set it as that file holds it, so the restored data can be read", keyringVar, r.snap.path("keyring"))

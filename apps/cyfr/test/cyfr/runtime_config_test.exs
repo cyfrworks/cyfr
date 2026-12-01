@@ -820,7 +820,8 @@ defmodule Cyfr.RuntimeConfigTest do
 
     defp material(seed), do: :crypto.hash(:sha256, seed)
 
-    defp keyring(json), do: RuntimeConfig.crypto_keyring(env(%{"CYFR_CRYPTO_KEYRING" => json}), true)
+    defp keyring(json),
+      do: RuntimeConfig.crypto_keyring(env(%{"CYFR_CRYPTO_KEYRING" => json}), true)
 
     test "unset, a production boot is refused naming the setting; a development one keeps its own" do
       for unset <- [nil, ""] do

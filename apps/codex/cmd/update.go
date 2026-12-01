@@ -1769,6 +1769,11 @@ func (u *updater) readConfig() error {
 		return fmt.Errorf("%s is not set for cyfr, so a snapshot would hold no key to its data, and this release does not start without it; nothing was changed", keyringVar)
 	}
 	u.redactor().Hold(*ring)
+	// The key base is no key to the data, but a secret all the same, which
+	// no output of docker's shows whether .env or the compose file sets it.
+	if base := cyfr.Environment["CYFR_SECRET_KEY_BASE"]; base != nil && strings.TrimSpace(*base) != "" {
+		u.redactor().Hold(*base)
+	}
 	keyringText, err := access.EditEnv(nil, map[string]string{keyringVar: *ring}, nil)
 	if err != nil {
 		return engineFailure(err)
@@ -2512,9 +2517,9 @@ func readRunningSchema(ctx context.Context, image string) (string, error) {
 		if _, err := rand.Read(key); err != nil {
 			return "", err
 		}
-		ring, err := generateKeyring()
-		if err != nil {
-			return "", err
+		ring, keyErr := generateKeyring()
+		if keyErr != nil {
+			return "", keyErr
 		}
 		// The container is named, so it is removed by its name however the
 		// read ends: a cancelled or timed-out docker client leaves the
