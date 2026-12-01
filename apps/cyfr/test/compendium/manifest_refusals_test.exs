@@ -83,12 +83,17 @@ defmodule Compendium.ManifestRefusalsTest do
         do: UnitFixtures.tenant_entry!(ctx, kind, "local", name, "0.1.0", manifest: manifest)
 
     assert {:ok, %{entries: entries}} = Provider.handle("entry", ctx, %{"action" => "register"})
-    answered = Map.new(entries, &{&1.name, &1})
 
-    for {_kind, name, _manifest, sentence} <- units do
-      assert %{status: "error", error: error} = answered[name], name
-      assert error == "The manifest is refused: #{sentence}.", name
-    end
+    # The whole answer at once, so a unit read any other way shows beside
+    # every other.
+    answered = for entry <- entries, into: %{}, do: {entry.name, {entry.status, entry[:error]}}
+
+    expected =
+      for {_kind, name, _manifest, sentence} <- units,
+          into: %{},
+          do: {name, {"error", "The manifest is refused: #{sentence}."}}
+
+    assert answered == expected
   end
 
   test "a publish, the ingress a pull lands through, answers in the block's words", %{ctx: ctx} do
