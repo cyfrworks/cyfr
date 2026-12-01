@@ -188,6 +188,23 @@ defmodule Arca.ControlPlane do
     end
   end
 
+  @doc """
+  The activation every claimant names as its owner: that of the open
+  `Arca.Instance` (`Arca.Instance.current/0`), and `:none` before any
+  opening and after it has stopped. Where a claimant runs, the lease is
+  taken under this same activation, so the slot's owner and this answer
+  are one value; a write still verifies its slot inside its own
+  transaction. A term read, like `held?/0`: claimants read it at each
+  claim, never once at their start, since they live across openings.
+  """
+  @spec owner() :: {:ok, Prima.Instance.activation()} | :none
+  def owner do
+    case Arca.Instance.current() do
+      {:ok, %Prima.Instance{activation: activation}, _target} -> {:ok, activation}
+      :none -> :none
+    end
+  end
+
   @doc "The generation this server holds. See the module doc."
   @spec generation() :: {:ok, pos_integer()} | :none | {:error, :unavailable}
   def generation do
