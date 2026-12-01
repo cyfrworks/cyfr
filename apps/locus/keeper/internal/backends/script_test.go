@@ -83,6 +83,7 @@ func (c *testClock) Set(at time.Time) {
 				live = append(live, t)
 			}
 		}
+		clear(c.timers[len(live):]) // a timer let go holds nothing it would run
 		c.timers = live
 		for _, t := range c.timers {
 			if !t.at.After(at) && (next == nil || t.at.Before(next.at) || t.at.Equal(next.at) && t.seq < next.seq) {
@@ -134,6 +135,8 @@ type scriptKeeper struct {
 	asked       int // spawns asked
 	placesHeld  map[string]bool
 	releases    int
+	graces      []int64  // the grace of each release asked, in order
+	homeAsks    []string // each home ask: its type, home and athanor
 	signals     []string
 	resizes     [][2]uint64
 	packs       int
@@ -309,6 +312,11 @@ func (k *scriptKeeper) Spawn(req protocol.Request) (Spawn, error) {
 func (k *scriptKeeper) Ask(ctx context.Context, req protocol.Request) (any, error) {
 	refused := func(code string) error { return &keeperclient.Refusal{Code: code} }
 	homeAsk := strings.HasPrefix(req.Type, "home_") || strings.HasPrefix(req.Type, "packs_") || req.Type == protocol.TypeDiskRemove
+	if strings.HasPrefix(req.Type, "home_") && req.Type != protocol.TypeHomeList {
+		k.mu.Lock()
+		k.homeAsks = append(k.homeAsks, strings.TrimSpace(req.Type+" "+req.Home+" "+req.Athanor))
+		k.mu.Unlock()
+	}
 	if homeAsk && !k.homesKept {
 		return nil, refused(protocol.CodeBadRequest)
 	}
@@ -426,7 +434,8 @@ func (k *scriptKeeper) saw() map[string]any {
 	defer k.mu.Unlock()
 	signals := append([]string{}, k.signals...)
 	resizes := append([][2]uint64{}, k.resizes...)
-	return map[string]any{"spawns": k.asked, "places": len(k.placesHeld), "releases": k.releases,
+	graces := append([]int64{}, k.graces...)
+	return map[string]any{"spawns": k.asked, "places": len(k.placesHeld), "releases": k.releases, "graces": graces,
 		"signals": signals, "resizes": resizes, "packs": k.packs, "disk_removes": k.diskRemoves}
 }
 
@@ -531,9 +540,10 @@ func (s *scriptSpawn) Resize(rows, cols uint64) error {
 	return nil
 }
 
-func (s *scriptSpawn) Release(int64) {
+func (s *scriptSpawn) Release(graceMs int64) {
 	s.k.mu.Lock()
 	s.k.releases++
+	s.k.graces = append(s.k.graces, graceMs)
 	s.k.mu.Unlock()
 }
 

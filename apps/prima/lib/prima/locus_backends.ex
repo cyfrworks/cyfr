@@ -216,7 +216,9 @@ defmodule Prima.LocusBackends do
   answered at its own work's bound and never refused for taking long: a
   `remove_disk` within `remove_disk_wait_ms/0`; a `home`, a `homes` and a
   `status` when the keeper answers what they ask of it, `unavailable`
-  where it does not.
+  where it does not. A `status`'s answer waits for the service's room to
+  answer it ("The buffer") at most `close_wait_ms/0`, and is refused
+  `unavailable` past it.
 
   ### Applying a control message
 
@@ -519,6 +521,16 @@ defmodule Prima.LocusBackends do
   list no longer shows is ended. An answer of the keeper applies only to
   the home as it was asked: a measure to a home not reset, retired or
   removed since.
+
+  A kept home's id belongs, in each boot of the service, to the athanor
+  that first named it in an `open` or a `home` message, until the home is
+  retired, its disk removed, or the keeper refused to make it for that
+  athanor. A `home` message naming it under another athanor meanwhile is
+  refused `conflict`, asking the keeper nothing and changing nothing of
+  the home or its sessions. A `home` message naming a home the service has
+  not made or found for its athanor in this boot has the keeper make it
+  for that athanor first, which the keeper refuses, and the message is
+  `conflict`, where another athanor's disk holds it.
 
   ## A lifetime
 
