@@ -1137,6 +1137,9 @@ defmodule Prima.LocusBackendsTest do
              true <- status != 401 or !(c["given"] || %{})["keyless"] do
           case LocusBackends.verify_header(kind, key(), header, step["now"]) do
             {:ok, _fields, hash} ->
+              # A header refused before its body is one that does not verify.
+              refute status == 401 and step["closes"], "#{name}: a header that verifies refused"
+
               if status != 401 and !is_map_key(step, "declared") and !step["chunked"],
                 do: assert(hash == Prima.Digest.sha256_hex(body), name)
 
@@ -1223,7 +1226,7 @@ defmodule Prima.LocusBackendsTest do
 
   describe "the function sections" do
     defp text_of(%{"repeat" => c, "bytes" => n} = t),
-      do: String.duplicate(c, n) <> Map.get(t, "then", "")
+      do: Map.get(t, "text", "") <> String.duplicate(c, n) <> Map.get(t, "last", "")
 
     defp text_of(%{"base64" => b}), do: Base.decode64!(b)
     defp text_of(text) when is_binary(text), do: text

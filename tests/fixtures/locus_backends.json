@@ -347,6 +347,10 @@
         "lines": [
           {
             "seq": 1,
+            "text": "a"
+          },
+          {
+            "seq": 2,
             "text": "ok"
           }
         ]
@@ -356,12 +360,13 @@
       "name": "a_line_past_its_bound_kills_and_the_lines_before_it_stay",
       "secrets": [],
       "writes": [
-        "ok\n",
+        "a\n",
         {
           "bytes": 1048577,
-          "repeat": "x"
-        },
-        "\n"
+          "last": "\n",
+          "repeat": "x",
+          "text": "ok\n"
+        }
       ]
     },
     {

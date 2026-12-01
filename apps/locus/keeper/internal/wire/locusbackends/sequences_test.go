@@ -134,6 +134,8 @@ func held(t *testing.T, k Keys, c sequenceCase, r request, route string) {
 		switch {
 		case refused != "" && r.Status != 401:
 			t.Errorf("%s: a header refused %s is answered %d", c.Name, refused, r.Status)
+		case refused == "" && r.Status == 401 && r.Closes:
+			t.Errorf("%s: a header that verifies is refused before its body", c.Name)
 		case refused == "" && r.Status != 401 && r.Declared == nil && !r.Chunked && !VerifyBody(hash, body):
 			t.Errorf("%s: a body not the one its header hashed is answered %d", c.Name, r.Status)
 		}
