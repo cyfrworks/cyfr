@@ -357,19 +357,16 @@ fn a_second_memory_is_refused_by_the_reading_or_the_store_and_a_wide_table_by_th
         (
             "extra_memory",
             "The reagent r:local.test:0.1.0 holds 2 memories, and the 0 libraries CYFR \
-             verified in it allow at most 1."
-                .to_owned(),
+             verified in it allow at most 1.",
         ),
         (
             "memory_twice",
-            "Reagent instantiation failed: resource limit exceeded: memory count too high at 2"
-                .to_owned(),
+            "Reagent instantiation failed: resource limit exceeded: memory count too high at 2",
         ),
         (
             "wide_table",
             "Reagent instantiation failed: table minimum size of 20001 elements exceeds table \
-             limits"
-                .to_owned(),
+             limits",
         ),
     ] {
         let job = guest(&hostile(name), "{}");
