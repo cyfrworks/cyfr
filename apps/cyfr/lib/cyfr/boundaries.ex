@@ -151,8 +151,8 @@ defmodule Cyfr.Boundaries do
       layer: :locus,
       lib: "apps/locus/lib",
       umbrella_deps: [:prima],
-      note: "the island's Elixir: builds and backends, which CYFR reaches over their wires alone",
-      dependency_roots: ~w(Jason Plug Bandit ThousandIsland)
+      note: "the island's Elixir: backends, which CYFR reaches over its wire alone",
+      dependency_roots: ~w(Jason Plug Bandit)
     }
   ]
 
