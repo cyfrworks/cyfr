@@ -1,0 +1,226 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+package backends
+
+import (
+	"sync"
+
+	"github.com/cyfr/locus/keeper/internal/protocol"
+	lb "github.com/cyfr/locus/keeper/internal/wire/locusbackends"
+)
+
+// buffers is what every session's process has written and the service has
+// not yet answered, and the stderr each keeps: one lock over all of it and
+// the role's one count of unread output (Prima's text, "The buffer").
+// Past its bound the session holding most, among equals the one whose write
+// passed it, drops its oldest lines or chunks, then the stderr it keeps
+// whole (locusbackends.Over, Buffer.DropTo). One lock makes that choice
+// exact: no session's holding moves while it is made.
+//
+// It takes no other lock and does no I/O: the table may read it under its
+// own lock, never the other way round.
+type buffers struct {
+	mu    sync.Mutex
+	bound uint64
+	total uint64
+	outs  map[*output]uint64 // each session's holding as last charged
+}
+
+// output is one session's output as the role holds it, guarded by its
+// buffers' lock: its buffer, its framer (a run session's lines) or masker
+// (a terminal's bytes), its process's end as the answers tell it, and the
+// channel its readers wait on, closed and replaced at each change.
+type output struct {
+	id      string
+	secrets []string
+	buf     *lb.Buffer
+	lines   *lb.Lines
+	masker  *lb.Masker
+
+	ended    bool
+	exitCode *int
+	endedBy  string
+	wake     chan struct{}
+}
+
+func newBuffers(bound uint64) *buffers {
+	return &buffers{bound: bound, outs: map[*output]uint64{}}
+}
+
+// open is a session's output, masking with its owner's secrets, entered in
+// the count holding nothing.
+func (b *buffers) open(id string, terminal bool, secrets []string) *output {
+	o := &output{id: id, secrets: secrets, buf: lb.NewBuffer(terminal), wake: make(chan struct{})}
+	if terminal {
+		o.masker = lb.NewMasker(secrets)
+	} else {
+		o.lines = lb.NewLines(secrets)
+	}
+	b.mu.Lock()
+	b.outs[o] = 0
+	b.mu.Unlock()
+	return o
+}
+
+// forget takes a forgotten session's output out of the count.
+func (b *buffers) forget(o *output) {
+	b.mu.Lock()
+	b.total -= b.outs[o]
+	delete(b.outs, o)
+	b.mu.Unlock()
+}
+
+// stdout buffers what the process wrote to its stdout, framed and masked,
+// and answers whether a line past its bound must kill it.
+func (b *buffers) stdout(o *output, data []byte) (killed bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if o.lines != nil {
+		var lines []string
+		lines, killed = o.lines.Write(data)
+		for _, line := range lines {
+			o.buf.Append([]byte(line))
+		}
+	} else {
+		o.buf.Append(o.masker.Chunk(data))
+	}
+	b.changedLocked(o)
+	return killed
+}
+
+// stderr keeps what the process wrote to its stderr.
+func (b *buffers) stderr(o *output, data []byte) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	o.buf.Stderr(data)
+	b.changedLocked(o)
+}
+
+// end is the process's end: what the framer or masker still holds is
+// buffered, and every later answer says it ended, with its exit code and
+// what ended it for memory where its own end was known (byService false).
+// It answers whether the last line was past its bound.
+func (b *buffers) end(o *output, exit protocol.Exited, byService bool) (killed bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if o.ended {
+		return false
+	}
+	if o.lines != nil {
+		var line string
+		var ok bool
+		if line, ok, killed = o.lines.Flush(); ok {
+			o.buf.Append([]byte(line))
+		}
+	} else if rest := o.masker.End(); len(rest) > 0 {
+		o.buf.Append(rest)
+	}
+	o.ended = true
+	if !byService {
+		if exit.Code != nil {
+			code := *exit.Code
+			o.exitCode = &code
+		}
+		if exit.Memory != nil {
+			o.endedBy = *exit.Memory
+		}
+	}
+	b.changedLocked(o)
+	return killed
+}
+
+// stop is the end of a session whose process never ran, or whose end the
+// keeper will not tell: its readers are answered that it ended.
+func (b *buffers) stop(o *output) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if !o.ended {
+		o.ended = true
+		b.changedLocked(o)
+	}
+}
+
+// changedLocked charges o's holding anew, drops past the bound, and wakes
+// o's readers.
+func (b *buffers) changedLocked(o *output) {
+	b.chargeLocked(o)
+	for b.total > b.bound {
+		holdings := make([]lb.Holding, 0, len(b.outs))
+		byID := make(map[string]*output, len(b.outs))
+		for out, held := range b.outs {
+			holdings = append(holdings, lb.Holding{Holder: out.id, Bytes: held})
+			byID[out.id] = out
+		}
+		holder, to, ok := lb.Over(holdings, b.bound, o.id)
+		if !ok {
+			break
+		}
+		h := byID[holder]
+		before := b.outs[h]
+		h.buf.DropTo(to)
+		b.chargeLocked(h)
+		if b.outs[h] == before {
+			break // it holds nothing more it may drop
+		}
+		if h != o {
+			h.wakeLocked()
+		}
+	}
+	o.wakeLocked()
+}
+
+func (b *buffers) chargeLocked(o *output) {
+	held := o.buf.Held()
+	b.total = b.total - b.outs[o] + held
+	b.outs[o] = held
+}
+
+func (o *output) wakeLocked() {
+	close(o.wake)
+	o.wake = make(chan struct{})
+}
+
+// reading is what a recv or an output answers at one instant.
+type reading struct {
+	entries  []lb.Entry
+	cost     uint64
+	dropped  uint64
+	running  bool
+	exitCode *int
+	endedBy  string
+}
+
+// read answers, of o's entries past after, those an answer of bound bytes
+// takes, once there is one past after or the process ended (ready); else
+// what it answers now and the channel a change of o closes.
+func (b *buffers) read(o *output, after, bound uint64) (r reading, ready bool, wake <-chan struct{}) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	ready = o.buf.Past(after) || o.ended
+	r.entries, r.cost, r.dropped = o.buf.Take(after, bound)
+	if !ready {
+		r.entries, r.cost = nil, 0
+	}
+	r.running, r.exitCode, r.endedBy = !o.ended, o.exitCode, o.endedBy
+	b.chargeLocked(o)
+	return r, ready, o.wake
+}
+
+// state is whether o's process ended and what ended it for memory.
+func (b *buffers) state(o *output) (ended bool, endedBy string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return o.ended, o.endedBy
+}
+
+// stderrReport is a status's stderr of o: a scratch program's masked tail,
+// or a kept one's count of bytes.
+func (b *buffers) stderrReport(o *output, kept bool) (tail string, bytes uint64) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if kept {
+		return "", o.buf.StderrBytes()
+	}
+	return o.buf.StderrTail(o.secrets), 0
+}

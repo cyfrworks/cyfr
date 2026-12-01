@@ -1,0 +1,771 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+package backends
+
+import (
+	"context"
+	"encoding/base64"
+	"errors"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/cyfr/locus/keeper/internal/keeperclient"
+	"github.com/cyfr/locus/keeper/internal/protocol"
+	lb "github.com/cyfr/locus/keeper/internal/wire/locusbackends"
+)
+
+// ————— opening a session (Prima's text, "Opening a session") —————
+
+// openStep is what one pass of an open's checks found.
+type openStep struct {
+	answer answer
+	join   *session        // a session whose start the open waits for
+	admit  bool            // join is the session this open admitted
+	hold   <-chan struct{} // the key's change the open waits for
+}
+
+// heldOpen is an open held behind its key, in the key's queue: the opens
+// held behind one key take it in the order they arrived.
+type heldOpen struct{ _ byte } // not of size zero: each is its own
+
+// open answers an open: resumed, started, or refused. A held open waits,
+// holding nothing, for its key's last process to be gone, then is opened
+// again from the start; its whole wait is lb.CloseWaitMs from its arrival.
+// A caller that leaves withdraws a held open, and leaves a start it waits
+// for to go on.
+func (t *table) open(ctx context.Context, inv lb.Invoke, m *lb.Open) answer {
+	defer fatal("table.open")
+	heldUntil := t.clock.Now().Add(ms(lb.CloseWaitMs))
+	var queued *heldOpen
+	defer func() {
+		if queued != nil {
+			t.unqueue(queued)
+		}
+	}()
+	for {
+		var fx later
+		t.mu.Lock()
+		step := t.openLocked(inv, m, &queued, &fx)
+		t.mu.Unlock()
+		fx.run()
+		switch {
+		case step.join != nil:
+			t.park()
+			select {
+			case <-step.join.started:
+			case <-ctx.Done():
+				return answer{}
+			}
+			return t.openOutcome(step.join, !step.admit)
+		case step.hold != nil:
+			left := heldUntil.Sub(t.clock.Now())
+			if left <= 0 {
+				return refuse("unavailable")
+			}
+			bound, stop := after(t.clock, left)
+			t.park()
+			select {
+			case <-step.hold:
+				stop()
+			case <-bound:
+				return refuse("unavailable")
+			case <-ctx.Done():
+				stop()
+				return answer{}
+			}
+		default:
+			return step.answer
+		}
+	}
+}
+
+func (t *table) openLocked(inv lb.Invoke, m *lb.Open, queued **heldOpen, fx *later) openStep {
+	own, code := t.ownerLocked(inv.Owner, fx)
+	if code != "" {
+		return openStep{answer: refuse(code)}
+	}
+	p, ok := own.program(m.Program)
+	if !ok {
+		return openStep{answer: refuse("unknown_program")}
+	}
+	if (p.Home == "kept") != (m.HomeID != "") || m.Packs != "" && !p.Packs {
+		return openStep{answer: refuse("bad_request")}
+	}
+	if t.removals[own.athanor] != nil {
+		return openStep{answer: refuse("unavailable")}
+	}
+	gk := gateKey{own.athanor, own.server, m.Program, m.HomeID, m.Key, m.Mode}
+	if c := own.crashes[gk]; c != nil && c.failed {
+		return openStep{answer: refuse("program_failed")}
+	}
+	if !lb.LifetimeOf(m.Lifetime, t.boot) {
+		return openStep{answer: refuse("lifetime_over")}
+	}
+	lk := lifeKey{gk, own.v, m.Lifetime}
+	if lt := t.lifetimes[lk]; lt != nil {
+		switch {
+		case lt.over || lt.s == nil:
+			return openStep{answer: refuse("lifetime_over")}
+		case lt.s.stage == stageRunning:
+			t.usedLocked(lt.s)
+			return openStep{answer: written(lb.WriteOpen(lb.OpenAnswer{Session: lt.s.id, Resumed: true}))}
+		default:
+			return openStep{join: lt.s}
+		}
+	}
+	if q := t.held[gk]; t.gate[gk] != nil || len(q) > 0 && q[0] != *queued {
+		if *queued == nil {
+			*queued = &heldOpen{}
+			t.held[gk] = append(q, *queued)
+			t.heldKey[*queued] = gk
+		}
+		return openStep{hold: t.gateChangeLocked(gk)}
+	}
+	if *queued != nil {
+		t.unqueueLocked(*queued)
+		*queued = nil
+	}
+	if h := t.homes[m.HomeID]; m.HomeID != "" && h != nil {
+		if h.overCap {
+			return openStep{answer: refuse("home_over_cap")}
+		}
+		if h.change {
+			return openStep{answer: refuse("unavailable")}
+		}
+	}
+	if len(own.sessions) >= lb.MaxSessions && !t.forgetOldestLocked(own) {
+		return openStep{answer: refuse("capacity")}
+	}
+	s := t.admitLocked(own, p, gk, lk, m)
+	fx.add(func() {
+		t.running.Add(1)
+		go func() {
+			defer t.running.Done()
+			s.run()
+		}()
+	})
+	return openStep{join: s, admit: true}
+}
+
+func (own *owner) program(name string) (lb.Program, bool) {
+	for _, p := range own.programs {
+		if p.Name == name {
+			return p, true
+		}
+	}
+	return lb.Program{}, false
+}
+
+// forgetOldestLocked forgets own's oldest ended session whose process is
+// gone, whose later messages are unknown_session; false where none is.
+func (t *table) forgetOldestLocked(own *owner) bool {
+	for i, s := range own.sessions {
+		if s.stage == stageReleased || s.stage == stageRefused {
+			own.sessions = slices.Delete(own.sessions, i, i+1)
+			t.bufs.forget(s.out)
+			return true
+		}
+	}
+	return false
+}
+
+func (t *table) admitLocked(own *owner, p lb.Program, gk gateKey, lk lifeKey, m *lb.Open) *session {
+	s := &session{t: t, id: t.mintID(), owner: own, program: p, gate: gk, life: lk, open: *m,
+		stopped: make(chan struct{}), started: make(chan struct{}), released: make(chan struct{})}
+	s.out = t.bufs.open(s.id, m.Mode == "terminal", own.secrets)
+	if wait := t.backoffLocked(own, gk); wait > 0 {
+		s.backoff, _ = after(t.clock, wait) // armed with its admission, before its open waits
+	} else {
+		s.stage = stagePreparing // being prepared from its admission: no backoff holds it
+	}
+	own.sessions = append(own.sessions, s)
+	ps := own.progs[p.Name]
+	ps.last = s
+	if m.HomeID != "" {
+		ps.homes[m.HomeID] = true
+	}
+	t.live[s] = struct{}{}
+	t.gate[gk] = s
+	t.lifetimes[lk] = &lifetime{s: s}
+	return s
+}
+
+// openOutcome is the answer of an open that waited for s's start.
+func (t *table) openOutcome(s *session, resumed bool) answer {
+	defer fatal("table.openOutcome")
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if s.refusal != "" {
+		return answer{code: s.refusal, held: s.held}
+	}
+	if resumed {
+		t.usedLocked(s)
+	}
+	return written(lb.WriteOpen(lb.OpenAnswer{Session: s.id, Resumed: resumed}))
+}
+
+// unqueue takes a held open that ends out of its key's queue, the next
+// one told.
+func (t *table) unqueue(h *heldOpen) {
+	defer fatal("table.unqueue")
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.unqueueLocked(h)
+}
+
+func (t *table) unqueueLocked(h *heldOpen) {
+	gk, ok := t.heldKey[h]
+	if !ok {
+		return
+	}
+	delete(t.heldKey, h)
+	q := t.held[gk]
+	if i := slices.Index(q, h); i >= 0 {
+		q = slices.Delete(q, i, i+1)
+	}
+	if len(q) == 0 {
+		delete(t.held, gk)
+	} else {
+		t.held[gk] = q
+	}
+	t.gateChangedLocked(gk)
+}
+
+// gateChangeLocked is the channel closed at the next change of gk: its
+// session released, or a lifetime of it closed.
+func (t *table) gateChangeLocked(gk gateKey) <-chan struct{} {
+	ch := t.gateWake[gk]
+	if ch == nil {
+		ch = make(chan struct{})
+		t.gateWake[gk] = ch
+	}
+	return ch
+}
+
+func (t *table) gateChangedLocked(gk gateKey) {
+	if ch := t.gateWake[gk]; ch != nil {
+		close(ch)
+		delete(t.gateWake, gk)
+	}
+}
+
+// ————— a session's steps, told by its goroutine —————
+
+// backoffLocked is how long a key's next spawn waits, from its last crash,
+// by the crashes it has within the window.
+func (t *table) backoffLocked(own *owner, gk gateKey) time.Duration {
+	c := own.crashes[gk]
+	if c == nil || len(c.at) == 0 {
+		return 0
+	}
+	steps := lb.RestartBackoffMs
+	n := min(len(c.at), len(steps))
+	return c.at[len(c.at)-1].Add(ms(steps[n-1])).Sub(t.clock.Now())
+}
+
+// preparing marks s's preparation begun, its place asked next; false where
+// the service ended it first.
+func (t *table) preparing(s *session) bool {
+	defer fatal("table.preparing")
+	var fx later
+	t.mu.Lock()
+	ok := t.goOnLocked(s, &fx)
+	if ok {
+		s.stage = stagePreparing
+	}
+	t.mu.Unlock()
+	fx.run()
+	return ok
+}
+
+// goOnLocked is whether s's preparation goes on: once the service ended
+// it, its open is refused (lifetime_over for a lifetime closed, else
+// unavailable), its place dropped, and nothing of it held.
+func (t *table) goOnLocked(s *session, fx *later) bool {
+	if s.cause == causeNone {
+		return true
+	}
+	code := "unavailable"
+	if s.cause == causeClose {
+		code = "lifetime_over"
+	}
+	t.refuseLocked(s, code, nil, fx)
+	return false
+}
+
+// refuseLocked refuses s's open with code: its place dropped where it was
+// made and no spawn took it, its lifetime and key let go, nothing held.
+func (t *table) refuseLocked(s *session, code string, held *protocol.Held, fx *later) {
+	if s.placed && s.spawn == nil {
+		id := s.id
+		fx.add(func() { t.keeper.Drop(id) })
+	}
+	s.refusal, s.held = code, held
+	close(s.started)
+	if lt := t.lifetimes[s.life]; lt != nil && lt.s == s && !lt.over {
+		delete(t.lifetimes, s.life)
+	}
+	t.settledLocked(s, stageRefused)
+	t.bufs.stop(s.out)
+}
+
+// settledLocked is s holding nothing more: its key free for the next
+// lifetime, its closes, removal and home changes told.
+func (t *table) settledLocked(s *session, st stage) {
+	if s.stage == stageReleased || s.stage == stageRefused {
+		return
+	}
+	s.stage = st
+	if t.gate[s.gate] == s {
+		delete(t.gate, s.gate)
+	}
+	t.gateChangedLocked(s.gate)
+	close(s.released)
+	if s.idle != nil {
+		s.idle.Stop()
+	}
+	delete(t.live, s)
+}
+
+// placed is the keeper's answer to s's place.
+func (t *table) placed(s *session, err error) bool {
+	defer fatal("table.placed")
+	var fx later
+	t.mu.Lock()
+	defer func() { t.mu.Unlock(); fx.run() }()
+	if err != nil {
+		var r *keeperclient.Refusal
+		if errors.As(err, &r) {
+			code := lb.PlaceRefusal(r.Code)
+			var held *protocol.Held
+			if code == "capacity" {
+				held = r.Held
+			}
+			t.refuseLocked(s, code, held, &fx)
+		} else {
+			t.refuseLocked(s, "unavailable", nil, &fx)
+		}
+		return false
+	}
+	s.placed = true
+	return t.goOnLocked(s, &fx)
+}
+
+// spawning is s's spawn request, once nothing ended it.
+func (t *table) spawning(s *session) (protocol.Request, bool) {
+	defer fatal("table.spawning")
+	var fx later
+	t.mu.Lock()
+	defer func() { t.mu.Unlock(); fx.run() }()
+	if !t.goOnLocked(s, &fx) {
+		return protocol.Request{}, false
+	}
+	s.stage = stageSpawning
+	env := s.owner.env[s.program.Name]
+	return lb.Spawn(s.program, &s.open, env, s.id, s.owner.athanor), true
+}
+
+// spawnAsked is the spawn the client asked for: an ending that came while
+// it was asked releases it at once.
+func (t *table) spawnAsked(s *session, sp Spawn, err error) bool {
+	defer fatal("table.spawnAsked")
+	var fx later
+	t.mu.Lock()
+	defer func() { t.mu.Unlock(); fx.run() }()
+	if err != nil {
+		t.refuseLocked(s, "unavailable", nil, &fx)
+		return false
+	}
+	s.spawn = sp
+	if s.cause != causeNone {
+		grace := s.grace
+		fx.add(func() { sp.Release(grace) })
+	}
+	return true
+}
+
+// spawned is the keeper's spawned: the open is answered, its lifetime
+// runs, and its idle period begins.
+func (t *table) spawned(s *session) {
+	defer fatal("table.spawned")
+	var fx later
+	t.mu.Lock()
+	defer func() { t.mu.Unlock(); fx.run() }()
+	if s.stage != stageSpawning {
+		return
+	}
+	if s.cause != causeNone {
+		code := "unavailable"
+		if s.cause == causeClose {
+			code = "lifetime_over"
+		}
+		s.refusal = code
+		close(s.started)
+		s.stage = stageRunning
+		return
+	}
+	s.stage = stageRunning
+	close(s.started)
+	t.usedLocked(s)
+}
+
+// refused is the keeper's refusal of s's spawn: answered as its code,
+// never a crash. One refused before the keeper made anything of it holds
+// nothing; one refused once made is released by the keeper.
+func (t *table) refused(s *session, e keeperclient.Event) {
+	defer fatal("table.refused")
+	var fx later
+	t.mu.Lock()
+	defer func() { t.mu.Unlock(); fx.run() }()
+	code := lb.SpawnRefusal(e.Code)
+	if s.cause == causeClose {
+		code = "lifetime_over"
+	}
+	if e.SpawnID == "" {
+		s.placed = false // the keeper freed it before it refused
+		t.refuseLocked(s, code, nil, &fx)
+		return
+	}
+	if s.stage == stageSpawning {
+		s.refusal = code
+		close(s.started)
+		s.stage = stageEnded
+		if lt := t.lifetimes[s.life]; lt != nil && lt.s == s {
+			lt.over = true
+		}
+		t.bufs.stop(s.out)
+	}
+}
+
+// lineTooLong is a line past its bound: the process is killed, and its
+// end is a crash.
+func (t *table) lineTooLong(s *session) {
+	defer fatal("table.lineTooLong")
+	t.mu.Lock()
+	sp := s.spawn
+	if s.crash == "" && s.cause == causeNone {
+		s.crash = lineTooLongError
+	}
+	t.mu.Unlock()
+	if sp != nil {
+		_ = sp.Signal("SIGKILL")
+	}
+}
+
+// exited is the process's end: its lifetime is over, and an end the
+// service did not make, with a status other than 0, a signal or a line
+// past its bound, is a crash of its key.
+func (t *table) exited(s *session, exit protocol.Exited) {
+	defer fatal("table.exited")
+	t.mu.Lock()
+	byService := s.cause != causeNone
+	t.mu.Unlock()
+	lastTooLong := t.bufs.end(s.out, exit, byService)
+	var fx later
+	t.mu.Lock()
+	defer func() { t.mu.Unlock(); fx.run() }()
+	if s.stage < stageEnded {
+		s.stage = stageEnded
+	}
+	if lt := t.lifetimes[s.life]; lt != nil && lt.s == s {
+		lt.over = true
+	}
+	if s.idle != nil {
+		s.idle.Stop()
+	}
+	if s.cause != causeNone {
+		return
+	}
+	crash := s.crash
+	if crash == "" && lastTooLong {
+		crash = lineTooLongError
+	}
+	if crash == "" && (exit.Code != nil && *exit.Code != 0 || exit.Signal != nil) {
+		crash = crashError(exit)
+	}
+	if crash != "" {
+		t.crashLocked(s, crash)
+	}
+}
+
+// crashLocked counts a crash against s's key within the window: the
+// MaxCrashes-th fails it until a sync at a new version.
+func (t *table) crashLocked(s *session, why string) {
+	own := s.owner
+	ps := own.progs[s.program.Name]
+	ps.restarts++
+	ps.lastError = why
+	c := own.crashes[s.gate]
+	if c == nil {
+		c = &crashRecord{}
+		own.crashes[s.gate] = c
+	}
+	now := t.clock.Now()
+	window := now.Add(-ms(lb.CrashWindowMs))
+	c.at = slices.DeleteFunc(c.at, func(at time.Time) bool { return !at.After(window) })
+	c.at = append(c.at, now)
+	if len(c.at) >= lb.MaxCrashes {
+		c.failed = true
+	}
+}
+
+// released is the keeper's released: nothing of s is held.
+func (t *table) released(s *session) {
+	defer fatal("table.released")
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if s.stage < stageEnded {
+		if lt := t.lifetimes[s.life]; lt != nil && lt.s == s {
+			lt.over = true
+		}
+	}
+	t.bufs.stop(s.out)
+	t.settledLocked(s, stageReleased)
+}
+
+// spawnDone is the end of s's events: nothing more is told of it.
+func (t *table) spawnDone(s *session) {
+	defer fatal("table.spawnDone")
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.bufs.stop(s.out)
+	t.settledLocked(s, stageReleased)
+}
+
+// fault is s's own recovered panic: the service ends it with no grace,
+// as its own ending and no crash; a session not yet spawned is refused.
+func (t *table) fault(s *session) {
+	defer fatal("table.fault")
+	var fx later
+	t.mu.Lock()
+	t.endLocked(s, causeFault, 0, &fx)
+	if s.spawn == nil && s.stage < stageEnded {
+		t.refuseLocked(s, "unavailable", nil, &fx)
+	}
+	t.mu.Unlock()
+	fx.run()
+}
+
+// ————— idle —————
+
+// usedLocked is a message reaching s: its idle period runs from now.
+func (t *table) usedLocked(s *session) {
+	s.lastUse = t.clock.Now()
+	if s.idle == nil && s.stage == stageRunning {
+		t.armIdleLocked(s, s.owner.idle)
+	}
+}
+
+func (t *table) armIdleLocked(s *session, d time.Duration) {
+	s.idle = t.clock.AfterFunc(d, func() { t.idleCheck(s) })
+}
+
+// idleCheck ends s once no message reached it within its owner's idle
+// period, else waits out the rest.
+func (t *table) idleCheck(s *session) {
+	defer fatal("table.idleCheck")
+	var fx later
+	t.mu.Lock()
+	if s.stage == stageRunning && s.cause == causeNone {
+		if left := s.lastUse.Add(s.owner.idle).Sub(t.clock.Now()); left > 0 {
+			t.armIdleLocked(s, left)
+		} else {
+			t.endLocked(s, causeIdle, lb.StopGraceMs, &fx)
+		}
+	}
+	t.mu.Unlock()
+	fx.run()
+}
+
+// ————— session messages —————
+
+// sessionOf is the session id names among own's, and the code refusing a
+// message to it.
+func (t *table) sessionOfLocked(own *owner, id, mode string) (*session, string) {
+	for _, s := range own.sessions {
+		if s.id == id && s.stage >= stageRunning && s.refusal == "" {
+			if s.open.Mode != mode {
+				return nil, "bad_request"
+			}
+			return s, ""
+		}
+	}
+	return nil, "unknown_session"
+}
+
+// reach is the session a send, recv, input, output or resize names, its
+// use counted, or the code refusing the message.
+func (t *table) reach(inv lb.Invoke, id, mode string) (*session, string) {
+	defer fatal("table.reach")
+	var fx later
+	t.mu.Lock()
+	defer func() { t.mu.Unlock(); fx.run() }()
+	own, code := t.ownerLocked(inv.Owner, &fx)
+	if code != "" {
+		return nil, code
+	}
+	s, code := t.sessionOfLocked(own, id, mode)
+	if s != nil {
+		t.usedLocked(s)
+	}
+	return s, code
+}
+
+// write writes data to s's stdin within ctx, and answers the session's
+// state then.
+func (t *table) write(ctx context.Context, s *session, data []byte) answer {
+	if ended, _ := t.bufs.state(s.out); !ended {
+		_ = s.write(ctx, data)
+	}
+	return t.sessionStatus(s)
+}
+
+func (t *table) sessionStatus(s *session) answer {
+	ended, endedBy := t.bufs.state(s.out)
+	a := lb.SessionStatus{Status: "running"}
+	if ended {
+		a = lb.SessionStatus{Status: "ended", EndedBy: endedBy}
+	}
+	return written(lb.WriteSessionStatus(a))
+}
+
+// sendLines is a send's lines as written to stdin, each with its newline.
+func sendLines(lines []string) []byte {
+	var b strings.Builder
+	for _, l := range lines {
+		b.WriteString(l)
+		b.WriteByte('\n')
+	}
+	return []byte(b.String())
+}
+
+// resize sets s's terminal to rows and cols.
+func (t *table) resize(s *session, rows, cols uint64) answer {
+	if ended, _ := t.bufs.state(s.out); !ended && s.spawn != nil {
+		_ = s.spawn.Resize(rows, cols)
+	}
+	return t.sessionStatus(s)
+}
+
+// ————— a close (Prima's text, "A close") —————
+
+// close ends the lifetime m names, whether its open has come or not, and
+// answers closed once nothing of it is held, or unavailable at
+// lb.CloseWaitMs with its place still held.
+func (t *table) close(ctx context.Context, inv lb.Invoke, m lb.Close) answer {
+	defer fatal("table.close")
+	if !lb.LifetimeOf(m.Lifetime, t.boot) {
+		return answer{body: lb.WriteClosed()}
+	}
+	gk := gateKey{inv.Athanor, inv.Server, m.Program, m.HomeID, m.Key, m.Mode}
+	lk := lifeKey{gk, version{inv.Generation, inv.Epoch}, m.Lifetime}
+	var fx later
+	t.mu.Lock()
+	lt := t.lifetimes[lk]
+	if lt == nil {
+		lt = &lifetime{}
+		t.lifetimes[lk] = lt
+	}
+	lt.over = true
+	var gone <-chan struct{}
+	if s := lt.s; s != nil && s.stage != stageReleased && s.stage != stageRefused {
+		t.endLocked(s, causeClose, lb.StopGraceMs, &fx)
+		gone = s.released
+	}
+	t.gateChangedLocked(gk)
+	t.mu.Unlock()
+	fx.run()
+	if gone == nil {
+		return answer{body: lb.WriteClosed()}
+	}
+	bound, stop := after(t.clock, ms(lb.CloseWaitMs))
+	defer stop()
+	t.park()
+	select {
+	case <-gone:
+		return answer{body: lb.WriteClosed()}
+	case <-bound:
+		return refuse("unavailable")
+	case <-ctx.Done():
+		return answer{}
+	}
+}
+
+// ————— packs (Prima's text, "Opening a session") —————
+
+// packs answers a packs_hold or a packs_put.
+func (t *table) packs(ctx context.Context, inv lb.Invoke, m lb.SessionMessage) answer {
+	defer fatal("table.packs")
+	var program, homeID, key, mode, life, digest string
+	put := false
+	switch m := m.(type) {
+	case *lb.PacksHold:
+		program, homeID, key, mode, life, digest = m.Program, m.HomeID, m.Key, m.Mode, m.Lifetime, m.Digest
+	case *lb.PacksPut:
+		program, homeID, key, mode, life, digest = m.Program, m.HomeID, m.Key, m.Mode, m.Lifetime, m.Digest
+		put = true
+	}
+	var fx later
+	t.mu.Lock()
+	own, code := t.ownerLocked(inv.Owner, &fx)
+	var lt *lifetime
+	if code == "" {
+		if p, ok := own.program(program); !ok {
+			code = "unknown_program"
+		} else if !p.Packs {
+			code = "bad_request"
+		} else if !lb.LifetimeOf(life, t.boot) {
+			code = "lifetime_over"
+		} else {
+			lt = t.lifetimes[lifeKey{gateKey{own.athanor, own.server, program, homeID, key, mode}, own.v, life}]
+		}
+	}
+	var athanor, liveDigest string
+	if code == "" {
+		athanor = own.athanor
+		switch {
+		case lt != nil && lt.over:
+			code = "lifetime_over"
+		case lt != nil && put:
+			code = "lifetime_over" // its process started
+		case lt != nil:
+			liveDigest = lt.s.open.Packs
+		}
+	}
+	t.mu.Unlock()
+	fx.run()
+	if code != "" {
+		return refuse(code)
+	}
+	if !put && lt != nil {
+		return written(lb.WritePacksHold(lb.PacksAnswer{State: "held", Digest: liveDigest}))
+	}
+	req := protocol.Request{Type: protocol.TypePacksHold, Athanor: athanor, Lifetime: life, Digest: digest}
+	if put {
+		pm := m.(*lb.PacksPut)
+		seq, last, data := pm.Seq, pm.Last, base64.StdEncoding.EncodeToString(pm.Part)
+		req.Type, req.Seq, req.Last, req.Data = protocol.TypePacksPut, &seq, &last, &data
+	}
+	reply, err := t.keeper.Ask(t.ctx, req)
+	if err != nil {
+		var r *keeperclient.Refusal
+		if errors.As(err, &r) && (r.Code == protocol.CodePacksBusy || r.Code == protocol.CodePacksRefused) {
+			return refuse(r.Code)
+		}
+		return refuse("unavailable")
+	}
+	pr, ok := reply.(protocol.PacksReply)
+	if !ok {
+		return refuse("unavailable")
+	}
+	a := lb.PacksAnswer{State: pr.State}
+	if pr.State == "held" {
+		a.Digest = digest
+	}
+	if put {
+		return written(lb.WritePacksPut(a))
+	}
+	return written(lb.WritePacksHold(a))
+}
