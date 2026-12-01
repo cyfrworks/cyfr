@@ -756,21 +756,21 @@ async fn execute(
     }
     let digest = &digest;
     let turn = engine.turn(digest).await;
-    let compiled = match engine.kept(digest) {
-        Some(compiled) => compiled,
+    let component = match engine.kept(digest) {
+        Some(component) => component,
         None => {
             let bytes = match fetch(&host, digest).await {
                 Ok(bytes) => bytes,
                 Err(sentence) => return Run_::Failed(sentence),
             };
             match engine.compile(digest, bytes).await {
-                Ok(compiled) => compiled,
+                Ok(component) => component,
                 Err(sentence) => return Run_::Failed(sentence),
             }
         }
     };
     drop(turn);
-    match engine.run(&compiled, imports, input).await {
+    match engine.run(&component, imports, input).await {
         // The result's text is the boundary's own JSON (`crate::boundary`):
         // nested no deeper than the component model's types, far under the
         // depth a document is read to, and no integer past 20 digits.
