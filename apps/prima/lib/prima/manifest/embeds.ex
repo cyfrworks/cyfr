@@ -27,18 +27,46 @@ defmodule Prima.Manifest.Embeds do
   reagent calls at run time, and the release digest covers it
   (`Compendium.ReleaseDigest`).
 
-  ## The count, and what proves it
+  ## The count: who computes it, where it rests, who signs and trusts it
 
-  A run's memories are one plus the count of its libraries, under one
-  total bound, so the count is an authority the runner trusts. It is
-  proved from the bytes at every registration, whatever the ingress
-  (`verify/2`): each pin is found among the artifact's nested components
-  by its digest, and that component imports nothing beyond WASI 0.2.
-  The count is then the number of pins, all found. What the bytes cannot
-  prove is the library's own manifest, or the athanor it came from: those
-  are the build's checks (`embeddable?/2`), made when the library is
-  resolved in the builder's own athanor. A reagent pulled already
-  composed carries only what its bytes prove.
+  A run's memories are at most one plus the count of its reagent's
+  libraries, under one total bound, so the count is an authority the
+  runner trusts. It travels one way:
+
+    * **Computed** by registration, from the bytes, at every registration
+      of a reagent whatever its ingress (a publish, a pull, a fill, a
+      directory registration, a same-version rebuild's included):
+      `verify/2` finds each pin among the artifact's nested components by
+      its digest, read whole and importing nothing beyond WASI 0.2, and
+      the count is the number of pins, all found. A pin not found refuses
+      the registration.
+    * **Rests** in the registry row's manifest, written in the same row as
+      the artifact's digest those bytes hash to and the release digest that
+      covers the pins (`Compendium.ReleaseDigest`); no other write sets a
+      row's manifest, and a run's consent loads only rows whose release
+      digest their digest and manifest still make (`Compendium.Activation`'s
+      verified activation, refused as an integrity alarm otherwise).
+      A manifest file changed in the unit changes no row until it is
+      registered again, and so proved again.
+    * **Signed** by admission, read from the row the run's digest comes
+      from (`Opus.Admission`), into the assignment's `reagent.libraries`
+      (`Prima.Assignment`), MAC'd with the assign key: absent for none,
+      1 or 2 otherwise. A count past `max/0` never signs, and every reader
+      refuses one as malformed, as it refuses 0 written.
+    * **Trusted** by the runner (`apps/locus/runner`), which holds the
+      store to one memory more than the count and every memory to one
+      total, the node's `max_memory_bytes`, and refuses bytes that define
+      more memories than that before instantiating them. The count is a
+      ceiling, never an exact figure: a reagent holding fewer runs.
+
+  What the bytes prove, at every registration: each pinned library is
+  nested in the file, by its digest, and imports only WASI 0.2. What
+  they cannot prove: the library's own manifest, and the athanor it came
+  from. Those are the build's checks (`embeddable?/2`, made when
+  `Compendium.Builds` resolves each pin under the caller, in the caller's
+  own athanor, which answers a pin on another athanor's library as one
+  that does not exist). A reagent pulled already composed carries only
+  what its bytes prove.
   """
 
   @max 2
