@@ -255,22 +255,23 @@ func withWac(t *testing.T) {
 }
 
 // embedding is a reagent's request with two libraries, the second's WIT
-// two files, and sources of its own after src/lib.rs.
+// two files, one named with a space as PathSafety admits, and sources of
+// its own after src/lib.rs.
 func embedding(files ...string) builderprotocol.Request {
 	r := request("rust", "reagent", false, append([]string{"src/lib.rs", "x"}, files...)...)
 	r.Libraries = []builderprotocol.Library{
 		{Reference: "r:local.indicators:0.1.0", Wasm: []byte("\x00asm indicators"),
 			Wit: []builderprotocol.Source{{Path: "indicators.wit", Bytes: []byte("package test:indicators@0.1.0;")}}},
 		{Reference: "r:alice.stats:1.2.0", Wasm: []byte("\x00asm stats"),
-			Wit: []builderprotocol.Source{{Path: "stats.wit", Bytes: []byte("package test:stats@0.1.0;")}, {Path: "types.wit", Bytes: []byte("interface types {}")}}},
+			Wit: []builderprotocol.Source{{Path: "stats.wit", Bytes: []byte("package test:stats@0.1.0;")}, {Path: "my types.wit", Bytes: []byte("interface types {}")}}},
 	}
 	return r
 }
 
 // A reagent that embeds libraries is planned with the Nth library's WIT
 // and bytes at wit/deps/embeds-N/, in the request's order, beside the
-// sources, the template and cyfr:host's WIT, and its count given the
-// script.
+// sources, the template and cyfr:host's WIT, each WIT file at its own
+// name, and its count given the script.
 func TestARustPlanLaysEachLibraryInItsFolder(t *testing.T) {
 	withRust(t)
 	withWac(t)
@@ -285,7 +286,7 @@ func TestARustPlanLaysEachLibraryInItsFolder(t *testing.T) {
 	maps.Copy(want, map[string]string{
 		"src/lib.rs": "x", "Cargo.toml": Template,
 		"wit/deps/embeds-1/indicators.wit": "package test:indicators@0.1.0;", "wit/deps/embeds-1/library.wasm": "\x00asm indicators",
-		"wit/deps/embeds-2/stats.wit": "package test:stats@0.1.0;", "wit/deps/embeds-2/types.wit": "interface types {}",
+		"wit/deps/embeds-2/stats.wit": "package test:stats@0.1.0;", "wit/deps/embeds-2/my types.wit": "interface types {}",
 		"wit/deps/embeds-2/library.wasm": "\x00asm stats",
 	})
 	if got := archived(t, plan); !maps.Equal(got, want) {

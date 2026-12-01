@@ -68,12 +68,13 @@ defmodule Prima.BuilderProtocol do
   them, each exactly `{reference, digest, wasm, wit}`: the library's
   pinned reagent reference, the digest of its bytes, the bytes as base64,
   which must hash to that digest, and the WIT files of its own package, a
-  list of `{path, base64}` of 1 to `max_library_wit_files/0` files whose
-  paths are plain `.wit` file names. No reference and no digest is named
-  twice. A tincture embeds no library: its request has no `libraries`
-  member, and one that names it is refused as a member it does not have.
-  The libraries are inputs as the sources are: their bytes and their WIT
-  count with the sources against the one bound of
+  list of `{path, base64}` of 1 to `max_library_wit_files/0` files, each
+  path a WIT folder's file (`Prima.ReagentFeatures.wit_path?/1`) of one
+  segment, the top of the package's folder, named once. No reference and
+  no digest is named twice. A tincture embeds no library: its request has
+  no `libraries` member, and one that names it is refused as a member it
+  does not have. The libraries are inputs as the sources are: their bytes
+  and their WIT count with the sources against the one bound of
   `max_source_bytes/0`, so a request is no larger for them, refused
   `{:too_large, :inputs, total, max}` past it. The client resolved them
   under the caller, in the caller's own athanor, and the builder
@@ -242,7 +243,6 @@ defmodule Prima.BuilderProtocol do
   @source_fields ~w(path base64)
   @library_fields ~w(reference digest wasm wit)
   @digest_pattern ~r/\Asha256:[0-9a-f]{64}\z/
-  @wit_name ~r/\A[A-Za-z0-9][A-Za-z0-9_.-]{0,127}\.wit\z/
   @output_fields ~w(path size digest)
   @toolchain_fields ~w(available command description)
 
@@ -1424,8 +1424,10 @@ defmodule Prima.BuilderProtocol do
 
   defp library_digest(_digest, at, _read), do: {:error, {:invalid_field, at <> "digest"}}
 
-  # A library's WIT: its own package's files, each a plain `.wit` name,
-  # read as the sources are and counted against what is left of the bound.
+  # A library's WIT: its own package's files, each a WIT folder's file
+  # (`Prima.ReagentFeatures.wit_path?/1`) in one segment, at the top of the
+  # package's folder, read as the sources are and counted against what is
+  # left of the bound.
   defp library_wit(list, name, total) when is_list(list) and list != [] do
     with true <-
            length(list) <= @max_library_wit_files ||
@@ -1446,11 +1448,14 @@ defmodule Prima.BuilderProtocol do
   defp library_wit(_list, name, _total), do: {:error, {:invalid_field, name}}
 
   defp wit_names(list, name) do
-    case Enum.find_index(list, &(not Regex.match?(@wit_name, &1["path"]))) do
+    case Enum.find_index(list, &(not wit_name?(&1["path"]))) do
       nil -> :ok
       index -> {:error, {:invalid_field, "#{name}[#{index}].path"}}
     end
   end
+
+  defp wit_name?(path),
+    do: Prima.ReagentFeatures.wit_path?(path) and not String.contains?(path, "/")
 
   # ————— files —————
 
