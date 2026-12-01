@@ -32,6 +32,66 @@ defmodule Prima.LocusBackends do
   Every answer carries `x-cyfr-boot` (`boot_header/0`), the service's
   lifetime, which a control message names back.
 
+  ## The listener
+
+  Every route is a `POST`. Another method, a path that is none of the
+  four routes nor the pool's (`Prima.LocusPool.route/0`, served for this
+  role under its pool key), or a request carrying more than one
+  `x-cyfr-auth` header, is refused before its body: `bad_request` for the
+  first two, `unauthorized` for the third. A body is read within its
+  route's bound: `max_control_bytes/0` for a control message and a close,
+  `max_session_bytes/0` for a session message, 4,096 bytes for health; one
+  whose declared length is past it is refused `too_large` (413) unread,
+  and one that runs past it `too_large` once it does. Every refusal made
+  before the body is read closes the connection, its body unread; one
+  made after keeps it.
+
+  A control message is refused, in order: a header that does not verify
+  under the control key (`unauthorized`, "Authentication"); a header whose
+  `boot` is neither this service's nor `-` (`stale_boot`); a `(gen, seq)`
+  not above every control message applied (`stale_control`); a body past
+  its bound (`too_large`) or not the one its header hashed
+  (`unauthorized`); a body that does not read (`read_control/1`, refused
+  as `refusal_for/1` names it); a `hello` whose header names a boot, or
+  another type whose header names none (`stale_boot`); and, as it is
+  applied after every message before it, a `(gen, seq)` overtaken on its
+  way (`stale_control`).
+
+  A session message is refused, in order: a header that does not verify,
+  as an invoke under the key of the owner version it names
+  (`unauthorized`); a `boot` not this service's (`stale_boot`); an owner
+  not running at exactly the header's generation and epoch
+  (`unknown_owner` for none routed, `stale_epoch` for a later version
+  routed, `epoch_ahead` for an earlier one, `lapsed` for one draining); a
+  nonce ("Nonces"); a body past its bound (`too_large`) or not the one
+  hashed (`unauthorized`); the owner and the nonce again; a body that does
+  not read (`read_session/1`), or that names another owner or epoch than
+  its header (`bad_request`); then the session's own refusals ("Session
+  messages").
+
+  A close is refused, in order: a header that does not verify
+  (`unauthorized`); a `boot` not this service's (`stale_boot`); a nonce,
+  before its body; a body past `max_control_bytes/0` (`too_large`) or not
+  the one hashed (`unauthorized`); the nonce again; a body that does not
+  read (`read_close/1`), or that names another owner or epoch than its
+  header (`bad_request`). It asks nothing of the owner's standing ("A
+  close").
+
+  A health body is exactly `{"version": 9}`
+  (`read_health/1`), answered `{"version": 9}` with no
+  authentication; another version, or none, is refused `version`, and
+  anything else `bad_request`.
+
+  ### Nonces
+
+  A session message's and a close's nonce is its owner version's: one
+  seen at that version within its window is `replay`, and a version
+  holding `max_nonces/0` live nonces refuses another `nonce_cache_full`
+  (503). A nonce is kept through its header's `ts` plus
+  `nonce_window_ms/0`, so at the window's last millisecond it is still
+  `replay`; and it is recorded only once its body was the one its header
+  hashed, so a request refused for its body spends none.
+
   ## Control messages (`encode_control/1`, `read_control/1`)
 
   A member marked `?` is optional: absent when it has no value, and never
@@ -106,12 +166,13 @@ defmodule Prima.LocusBackends do
   first `open` that names it, on its athanor's disk, which it makes too,
   under a uid it draws from the kept-home range its keeper is given, when
   the athanor has none yet. A home that work
-  in flight will still make, an `open` being prepared in it or an earlier
-  make or reset of it, or a change of it still running, is refused
-  `conflict`: it is busy, not gone, and its caller may send the message
-  again once that has finished. The box sends a refused `retire` again by
-  itself, and answers a refused `reset` to its caller as refused and
-  forgets it.
+  in flight will still make, an `open` being prepared in it (its place or
+  its home in the making) or an earlier make or reset of it, a change of
+  it still running, or a home whose athanor's disk is being removed, is
+  refused `conflict`: it is busy, not gone, and its caller may send the
+  message again once that has finished. The box sends a refused `retire`
+  again by itself, and answers a refused `reset` to its caller as refused
+  and forgets it.
 
   A `remove_disk` message removes the athanor's disk whole: every kept
   home on it, its `/work`, the keeper's copy of the person's packs, and
@@ -121,9 +182,17 @@ defmodule Prima.LocusBackends do
   that is done or there was no disk, and `removing` where the person's
   work, their VM among it, had not ended within its bound, which the
   keeper goes on with, trying again at each of its starts.
-  It is refused `conflict` while an `open` of that athanor, a change of
-  one of its homes or another removal of its disk is under way, nothing
-  changed. Any other answer, `unavailable` among them, says nothing of
+  It is refused `conflict` while an `open` of that athanor is being
+  prepared (its place or its home in the making), a change of one of its
+  homes runs, or another removal of its disk runs, nothing changed; an
+  open held behind its key ("Session messages") and the service's own
+  measure of a home are no such work. Past that check the removal
+  retires every owner of the athanor, running or draining, before
+  anything else ("Applying a control message"), so every answer but
+  `conflict` leaves no owner of it: their later messages are
+  `unknown_owner` and their renewals `unknown`, and the controller syncs
+  again. While it runs, every `open` of the athanor is `unavailable`. Any
+  other answer, `unavailable` among them, says nothing of
   the disk: the keeper may have marked the removal, which it then goes
   on with, or not. `unavailable` is the answer where the
   keeper keeps no homes, refused the removal, lost its channel, or did
@@ -136,7 +205,50 @@ defmodule Prima.LocusBackends do
   their sequence like every control message, but their work runs beside
   the messages after them and each is answered when it is done, so a
   removal that takes minutes holds no renewal. A message overtaken on its way is refused
-  `stale_control` and nothing of it is applied.
+  `stale_control` and nothing of it is applied. A control message is
+  answered at its own work's bound and never refused for taking long: a
+  `remove_disk` within `remove_disk_wait_ms/0`; a `home`, a `homes` and a
+  `status` when the keeper answers what they ask of it, `unavailable`
+  where it does not.
+
+  ### Applying a control message
+
+  The service applies control messages one at a time, in the order of
+  their `(gen, seq)`, each only if it is above every one applied before;
+  the sequence a header names is checked before its body is read and
+  again as it is applied. A `hello` names, in `g` and `cyfr_boot`, its
+  header's generation and CYFR boot, else it is refused `bad_request`; it
+  is answered with the service's boot and the backends pool's `size` and
+  `free` uids as the keeper reports them, `unavailable` where it does not.
+
+  | Message | Rule |
+  |---|---|
+  | `sync` below the routed owner's `(g, e)` | `stale_epoch` |
+  | `sync` at it, defining other programs | `conflict` |
+  | `sync` at it while the owner drains | `lapsed` |
+  | `sync` at it | its lease runs `lease_ms` from now, its idle period and athanor ceiling are the sync's; answered as its programs stand |
+  | `sync` above it, or no owner routed | its environment opened; the routed owner retired, then the new one admitted, every program `idle` |
+  | `renew` | each owner running at exactly the header's `g` and the entry's `e` with a live lease is `renewed` for `lease_ms`; every other entry `unknown` |
+  | `release` | each named owner running at or below the header's `g` and the entry's `e` is retired and answered `released` |
+  | `reconcile` | each running owner not at exactly the header's `g` and its `keep` entry's `e` is retired and answered `released` |
+  | `status` | each named owner routed, running or draining, with its programs as their sessions stand |
+
+  Two syncs define the same programs when they name the same programs in
+  the same order, each with the same members, its `env_names` compared
+  as a set. A sync's sealed environment opens, for its owner version and
+  this boot (`open/4`), to a JSON object naming exactly its programs,
+  each a JSON object naming exactly that program's `env_names`, every
+  value a string; any other is refused `bad_request` and nothing of the
+  sync is applied.
+
+  An owner retired leaves routing at once and its sessions end with the
+  stop grace; its later messages are `unknown_owner`. An owner whose lease
+  has passed is lapsed by the first message for it that finds so, which
+  is refused `lapsed`, or by the service itself, at no cadence this wire
+  fixes: it drains, staying routed and answering every session message
+  and a sync at its version `lapsed` while its sessions end, and goes
+  once nothing of them is held, after which its messages are
+  `unknown_owner`.
 
   An owner's `athanor` and `server` are signed field text
   (`Prima.MacEnvelope`); a generation `g` and an epoch `e` are positive
@@ -180,6 +292,60 @@ defmodule Prima.LocusBackends do
   size, its `TERM` `terminal_type/0` unless the program's environment names
   its own; one in mode `run` names neither and is given no default `TERM`.
   A resumed open leaves the size as it is.
+
+  ### Opening a session
+
+  Past its owner ("The listener"), an open is refused, in order: a
+  program the owner does not define, `unknown_program`; a `home_id` for a
+  scratch program or none for a kept one, or `packs` for a program that
+  loads none, `bad_request`; an open of an athanor whose disk is being
+  removed, `unavailable`; a failed key ("Crashes"), `program_failed`. An
+  open of the lifetime whose process runs is answered `resumed: true`,
+  and one of the lifetime still starting waits for it. A lifetime of
+  another boot, or one closed or ended in this one, is `lifetime_over`.
+
+  A key runs one process at a time. An open that would start a process
+  while a process of the same row and session key `(program, home_id,
+  key, mode)` may still run, another lifetime's, of this owner version or
+  of one it replaced, is held, holding nothing, until nothing of that
+  process is left; it is then opened again from the start and meets every
+  refusal an open meets. Its whole wait, however often it is held again,
+  is `close_wait_ms/0` from its arrival, past which it is refused
+  `unavailable`, and a caller that leaves withdraws it. So a program
+  started again under its key starts only after the last write of the
+  process before it.
+
+  Then a kept home over its cap ("Kept homes") is `home_over_cap`, and
+  one whose change runs `unavailable`. An owner holds at most
+  `max_sessions/0` sessions, running or ended: a new one forgets the
+  oldest ended one whose process is gone, whose later messages are
+  `unknown_session`, and with none such is refused `capacity` without
+  `held`.
+
+  A session admitted is given, in order:
+  - its place: the keeper's place (`Prima.KeeperProtocol`, "Places") of
+    kind `program`, or `terminal` for a terminal session, of the owner's
+    athanor and row, named by the session's id, with the athanor's
+    ceiling where the sync named one (at most the keeper's
+    `max_athanor_bytes`). A place refused for room (`no_memory`) is
+    `capacity` with the keeper's `held`; any other is `unavailable`;
+  - a kept program's home, made on its athanor's disk where it is not,
+    and a scratch session's uid of the pool `backends` (`capacity`
+    without `held` where none is free, `unavailable` where the keeper
+    does not answer);
+  - its spawn in the pool `backends`, in its place, with the argv
+    `["/bin/sh", "-c", "<command> \"$@\"", "sh" | argv]`, the
+    program's opened environment, `TERM` `terminal_type/0` for a terminal
+    whose environment names none, a kept program's `home` and
+    `home_max_bytes`, a terminal's `pty` of its open's size, the
+    program's `hosts`, and for an open naming `packs` the person's
+    `packs` (`athanor` and `digest`).
+
+  The open is answered `resumed: false` once the keeper made the spawn,
+  or refused as the keeper refused it: `home_over_cap`, `capacity`,
+  `hosts_unresolved` and `guard_unavailable` as they are, any other
+  keeper code `unavailable`. A refused place or spawn leaves nothing held
+  and is no crash.
 
   A program that loads packs (its sync's `packs`) has its person's packs
   as a folder of its sessions' space, read only, at `/run/cyfr/scrolls`,
@@ -251,7 +417,78 @@ defmodule Prima.LocusBackends do
   gone or not; a session a close, idle or its owners ended before any
   kill was known carries none. A session's idle period
   is the owner's `idle_ms`: a session that no message reached within it is
-  ended.
+  ended. A `recv` or an `output` counts as a use when it is asked, not
+  while it waits.
+
+  ### The buffer
+
+  In mode `run` the process's stdout is split on `\\n`; a line's trailing
+  `\\r`s are dropped, its bytes that are not UTF-8 are replaced, each
+  maximal invalid subpart with one U+FFFD (`String.replace_invalid/1`),
+  and it is masked (`mask/2`) as it is buffered, so what is buffered is
+  what is answered. A line, or the part of one with no newline yet, of
+  more than `max_line_bytes/0` bytes as written, its `\\r`s counted,
+  kills the process (`SIGKILL`); the lines before it stay. The part with
+  no newline left once the process is gone is a line of its own. In mode
+  `terminal` what the process writes passes through the session's masker
+  (`masker/1`) and is buffered as it comes, in chunks of at most
+  `max_chunk_bytes/0` bytes; what the masker holds once the process is
+  gone is buffered as `mask_end/1` answers it.
+
+  Each line or chunk is numbered from 1 and charged its bytes and
+  `line_charge_bytes/0`. What it costs an answer is its text as JSON
+  writes it, quotes included, or its bytes in base64, and 32 bytes more;
+  an answer takes the first past its `after` whatever it costs, then each
+  next one that fits.
+
+  What every session buffers, and the stderr each keeps, is held in the
+  backends role's one count of unread output, bounded
+  (`Prima.LocusRoles`, the role's `unread`): past it, the session holding
+  most, among equals the one whose write passed the bound, drops its
+  oldest lines or chunks, counted in `dropped`, until it holds its holding
+  less the excess, and with none left cuts the stderr it keeps to its last
+  bytes that fit.
+
+  A session keeps the last `stderr_tail_bytes/0` bytes of its process's
+  stderr and `stderr_tail_slack_bytes/0` more. A status's `stderr_tail` is
+  those bytes masked whole (`mask/2`), then cut to their last
+  `stderr_tail_bytes/0` and made text, bytes that are not UTF-8 replaced,
+  so a credential the cut would split is masked before the cut; its
+  `stderr_bytes` counts every byte written.
+
+  ## Crashes
+
+  A crash is a session's process that ran and ended by itself with a
+  status other than 0 or by a signal, a kill for memory among them, or
+  that wrote a line past `max_line_bytes/0`. Nothing else is: a place or a
+  spawn the keeper refused, and a process the service ended (a close,
+  idle, its owner retired, its home reset or retired, its disk removed,
+  its relay not attached or lost), blame no program.
+
+  A crash counts against its row's session key `(program, home_id, key,
+  mode)` within `crash_window_ms/0`. The key's next spawn waits, from the
+  last crash, `restart_backoff_ms/0`'s wait for that many crashes (its
+  last past its end), and its open waits with it. The `max_crashes/0`-th
+  fails the key: its opens are refused `program_failed` until a sync at a
+  new version. One key's crashes never fail another's. A status reports a
+  program `failed` while any of its keys is, `restarts` its crashes since
+  its sync, and `error` the last one, masked: `exited code=<code>
+  signal=<signal>`, each `null` where absent, or `line too long`.
+
+  ## Kept homes
+
+  A kept home with a cap (`home_max_bytes`) is measured by the keeper
+  before each of its sessions' processes starts and while one runs, at no
+  cadence this wire fixes. A home at or past its cap has every session in
+  it ended and is over its cap (`over_cap`), refusing every open of it
+  `home_over_cap` until a `home` reset or its disk's removal. A measure
+  the keeper cannot take leaves the home's last measure standing; a home
+  never measured is not over its cap, and the keeper's own check at a
+  spawn refuses one that is (`home_over_cap`). A status's `home_bytes` is
+  the program's homes' last measures. A session whose home the keeper's
+  list no longer shows is ended. An answer of the keeper applies only to
+  the home as it was asked: a measure to a home not reset, retired or
+  removed since.
 
   ## A lifetime
 
@@ -280,8 +517,9 @@ defmodule Prima.LocusBackends do
   the lifetime and with the service's current boot. It asks nothing of
   that owner's standing, so a replaced, released or lapsed owner closes
   exactly the lifetime it names, and nothing of another lifetime's,
-  version's, row's or athanor's. The lifetime it names may be of an
-  earlier boot, whose process this one adopted.
+  version's, row's or athanor's. A lifetime of an earlier boot holds
+  nothing at this one, since the keeper retires all a role held before
+  it starts it again, and its close is answered `closed` at once.
 
   It ends that lifetime, whether its open has arrived or not: no open of
   it is admitted afterwards, those waiting are refused, those being
@@ -290,8 +528,8 @@ defmodule Prima.LocusBackends do
   `read_close_answer/1`) once nothing of the lifetime is held, so `closed`
   means that its place is back and stays so. One whose place is not back
   within `close_wait_ms/0`, the stop grace and the release bound together,
-  or that arrives before the service knows what it still holds, is refused
-  `unavailable`: the place stays held and the same close is sent again.
+  is refused `unavailable`: the place stays held, and the same close sent
+  again is answered `closed` once it is back.
 
   ## Refusals
 
@@ -371,9 +609,8 @@ defmodule Prima.LocusBackends do
   @max_recv_wait_ms 30_000
   @close_wait_ms 17_000
   # Holds a removal's two steps in the service: its sessions' stops, within
-  # the close's wait, then the keeper client's own wait for the keeper's
-  # answer (Locus.Keeper, 120 s), whose barrier and retirement have no
-  # bound of their own.
+  # the close's wait, then the keeper's answer, whose barrier and
+  # retirement have no bound of their own.
   @remove_disk_wait_ms 180_000
   @max_status_owners 64
   # A put's part is one keeper line's (`Prima.KeeperProtocol`), so a part's

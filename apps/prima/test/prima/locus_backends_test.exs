@@ -62,7 +62,8 @@ defmodule Prima.LocusBackendsTest do
   # by the control reader.
   defp read_message(body) do
     case Jason.decode(body) do
-      {:ok, %{"type" => type}} when type in ~w(open send recv input output resize) ->
+      {:ok, %{"type" => type}}
+      when type in ~w(open send recv input output resize packs_hold packs_put) ->
         LocusBackends.read_session(body)
 
       _ ->
@@ -1044,6 +1045,466 @@ defmodule Prima.LocusBackendsTest do
       value = %{"a" => ["short", 1, nil]}
       assert LocusBackends.mask(value, []) == value
       assert LocusBackends.mask(value, ["short"]) == value
+    end
+  end
+
+  describe "the service run from outside, as the sequence sections give it" do
+    @sequence_sections ~w(listener control_sequences session_sequences)
+    @step_kinds ~w(advance_ms process keeper_answers answer_of keeper_saw)
+    @given_keys ~w(boot session_ids keyless nonces_held keeper)
+
+    # The text of a body as a step gives it: its text, or a character
+    # repeated.
+    defp body_text(%{"repeat" => char, "bytes" => n}), do: String.duplicate(char, n)
+    defp body_text(text) when is_binary(text), do: text
+
+    defp route_kind("control"), do: :control
+    defp route_kind(route) when route in ["session", "close"], do: :invoke
+    defp route_kind(_route), do: nil
+
+    defp message_type(body) do
+      case Jason.decode(body) do
+        {:ok, %{"type" => type}} when is_binary(type) -> type
+        _ -> nil
+      end
+    end
+
+    test "every case names its steps, and its requests rise in time with the service's clock" do
+      for section <- @sequence_sections, c <- @vectors[section] do
+        assert c |> Map.keys() |> Kernel.--(~w(given keeper_saw)) |> Enum.sort() ==
+                 ~w(name steps why),
+               c["name"]
+
+        assert Map.keys(c["given"] || %{}) -- @given_keys == [], c["name"]
+
+        Enum.reduce(c["steps"], {0, MapSet.new()}, fn step, {clock, ids} ->
+          case step do
+            %{"route" => _, "now" => now} ->
+              assert now >= clock, "#{c["name"]}: a request before the service's clock"
+              assert step["method"] in [nil, "POST", "GET"], c["name"]
+              {now, if(id = step["id"], do: MapSet.put(ids, id), else: ids)}
+
+            %{"advance_ms" => ms} ->
+              assert ms > 0, c["name"]
+              {clock + ms, ids}
+
+            %{"answer_of" => id} ->
+              assert id in ids, "#{c["name"]}: the answer of #{id}, which was not sent"
+              {clock, ids}
+
+            other ->
+              assert [kind] = Map.keys(other) -- ["session"], c["name"]
+              assert kind in @step_kinds, c["name"]
+              {clock, ids}
+          end
+        end)
+      end
+
+      names = for section <- @sequence_sections, c <- @vectors[section], do: c["name"]
+      assert names == Enum.uniq(names)
+    end
+
+    test "every request is signed at its now as its route's kind, and its body and answer are the codec's" do
+      requests =
+        for section <- @sequence_sections,
+            c <- @vectors[section],
+            step <- c["steps"],
+            is_map_key(step, "route"),
+            do: {c, step}
+
+      answers =
+        for section <- @sequence_sections,
+            c <- @vectors[section],
+            step <- c["steps"],
+            is_map_key(step, "answer_of"),
+            into: %{},
+            do: {{c["name"], step["answer_of"]}, step}
+
+      assert length(requests) > 150
+
+      for {c, step} <- requests do
+        name = c["name"]
+        answer = step["answer"] || answers[{name, step["id"]}]["answer"]
+        status = step["status"] || answers[{name, step["id"]}]["status"]
+        body = body_text(step["body"])
+
+        auth = for [h, value] <- step["headers"], String.downcase(h) == "x-cyfr-auth", do: value
+
+        # A header that verifies is one the key signed at that instant over
+        # that body; the ones refused unauthorized are made not to.
+        with kind when kind != nil <- route_kind(step["route"]),
+             [header] <- auth,
+             true <- status != 401 or !(c["given"] || %{})["keyless"] do
+          case LocusBackends.verify_header(kind, key(), header, step["now"]) do
+            {:ok, _fields, hash} ->
+              if status != 401 and !is_map_key(step, "declared") and !step["chunked"],
+                do: assert(hash == Prima.Digest.sha256_hex(body), name)
+
+            {:error, _reason} ->
+              assert status == 401, "#{name}: a header refused, answered #{status}"
+          end
+        end
+
+        if status == 200 do
+          read =
+            case step["route"] do
+              "control" -> LocusBackends.read_control(body)
+              "session" -> LocusBackends.read_session(body)
+              "close" -> LocusBackends.read_close(body)
+              "health" -> LocusBackends.read_health(body)
+            end
+
+          assert match?({:ok, _}, read) or read == :ok, name
+          assert answer_reads(step["route"], body, answer), "#{name}: #{answer}"
+        else
+          {:ok, code} = LocusBackends.read_refusal(answer)
+          assert LocusBackends.status(code) == status, name
+          assert answer == LocusBackends.encode_refusal(refusal_of(code, answer)), name
+        end
+      end
+    end
+
+    defp refusal_of(:capacity, answer) do
+      case Jason.decode!(answer) do
+        %{"held" => held} -> {:capacity, elem(Prima.LocusPool.read_held(held), 1)}
+        _ -> :capacity
+      end
+    end
+
+    defp refusal_of({:capacity, held}, _answer), do: {:capacity, held}
+    defp refusal_of(code, _answer), do: code
+
+    # An answer of 200 is its message type's, read strictly and written
+    # back to its own bytes.
+    defp answer_reads("health", _body, answer), do: answer == LocusBackends.health_body()
+
+    defp answer_reads("close", _body, answer),
+      do:
+        {:ok, answer} ==
+          LocusBackends.encode_close_answer(elem(LocusBackends.read_close_answer(answer), 1))
+
+    defp answer_reads("control", body, answer) do
+      type = String.to_existing_atom(message_type(body))
+      {:ok, read} = LocusBackends.read_answer(type, answer)
+      {:ok, answer} == LocusBackends.encode_answer(type, read)
+    end
+
+    defp answer_reads("session", body, answer) do
+      type = String.to_existing_atom(message_type(body))
+      {:ok, read} = LocusBackends.read_session_answer(type, answer)
+      {:ok, answer} == LocusBackends.encode_session_answer(type, read)
+    end
+
+    test "the sequences hold the outcomes the backends role keeps" do
+      names =
+        for section <- @sequence_sections,
+            c <- @vectors[section],
+            into: MapSet.new(),
+            do: c["name"]
+
+      for name <- ~w(a_disk_removal_retires_its_athanors_owners
+                     a_disk_removal_answered_unavailable_still_retires_the_owners
+                     a_removal_or_a_home_change_while_an_open_prepares_is_conflict
+                     a_status_reports_up_to_its_bound_of_owners
+                     a_lost_open_retried_resumes_and_starts_nothing
+                     a_close_past_its_wait_keeps_the_place_and_a_retry_closes
+                     a_keys_next_lifetime_waits_for_the_last_process
+                     a_held_open_waits_one_bound_from_its_arrival
+                     five_crashes_of_a_key_fail_it_until_a_new_version
+                     refused_spawns_are_no_crash
+                     a_relay_lost_is_the_services_ending_and_no_crash
+                     a_measure_not_taken_leaves_the_last_standing
+                     a_nonce_is_kept_through_its_windows_last_millisecond
+                     a_nonce_is_recorded_only_once_its_body_was_the_one_signed) do
+        assert name in names, name
+      end
+    end
+  end
+
+  describe "the function sections" do
+    defp text_of(%{"repeat" => c, "bytes" => n} = t),
+      do: String.duplicate(c, n) <> Map.get(t, "then", "")
+
+    defp text_of(%{"base64" => b}), do: Base.decode64!(b)
+    defp text_of(text) when is_binary(text), do: text
+
+    test "a session's lines are its stdout split, its carriage returns dropped, made text and masked" do
+      cases = for c <- @vectors["buffer"], c["kind"] == "lines", do: c
+      assert length(cases) >= 10
+
+      for c <- cases do
+        written = Enum.map_join(c["writes"], &text_of/1)
+        [partial | complete] = written |> String.split("\n") |> Enum.reverse()
+        raw = Enum.reverse(complete) ++ if(c["flush"] and partial != "", do: [partial], else: [])
+        {kept, over} = Enum.split_while(raw, &(byte_size(&1) <= LocusBackends.max_line_bytes()))
+        killed = over != [] or byte_size(partial) > LocusBackends.max_line_bytes()
+
+        lines =
+          kept
+          |> Enum.map(
+            &(&1
+              |> String.trim_trailing("\r")
+              |> String.replace_invalid()
+              |> LocusBackends.mask(c["secrets"]))
+          )
+          |> Enum.with_index(1)
+
+        assert c["expect"]["killed"] == killed, c["name"]
+
+        case c["expect"] do
+          %{"lines" => want} ->
+            assert Enum.map(want, &{text_of(&1["text"]), &1["seq"]}) == lines, c["name"]
+
+          %{"count" => count, "first_seq" => first, "dropped" => dropped, "held" => held} ->
+            charges =
+              Enum.map(lines, fn {text, _} ->
+                byte_size(text) + LocusBackends.line_charge_bytes()
+              end)
+
+            {kept_charges, _} = within(Enum.reverse(charges), 0, 0, [])
+            assert length(kept_charges) == count, c["name"]
+            assert Enum.sum(kept_charges) == held, c["name"]
+            assert first == length(lines) - count + 1 and dropped == first - 1, c["name"]
+        end
+      end
+    end
+
+    # The newest charges within both bounds of a buffer, the oldest dropped.
+    defp within([], _bytes, _count, kept), do: {kept, nil}
+
+    defp within([charge | rest], bytes, count, kept) do
+      if bytes + charge > LocusBackends.max_buffer_bytes() or
+           count + 1 > LocusBackends.max_buffer_lines(),
+         do: {kept, nil},
+         else: within(rest, bytes + charge, count + 1, [charge | kept])
+    end
+
+    test "a terminal's bytes are masked as a stream and buffered in chunks of their bound" do
+      for c <- @vectors["buffer"], c["kind"] == "chunks" do
+        {released, masker} =
+          Enum.map_reduce(c["writes"], LocusBackends.masker(c["secrets"]), fn w, m ->
+            LocusBackends.mask_chunk(m, text_of(w))
+          end)
+
+        released = if c["end"], do: released ++ [LocusBackends.mask_end(masker)], else: released
+
+        chunks =
+          released
+          |> Enum.flat_map(&chunked/1)
+          |> Enum.with_index(1)
+
+        assert Enum.map(c["expect"]["chunks"], &{text_of(&1["bytes"]), &1["seq"]}) == chunks,
+               c["name"]
+      end
+    end
+
+    defp chunked(""), do: []
+
+    defp chunked(bytes) do
+      max = LocusBackends.max_chunk_bytes()
+
+      case bytes do
+        <<chunk::binary-size(^max), rest::binary>> -> [chunk | chunked(rest)]
+        _short -> [bytes]
+      end
+    end
+
+    test "an answer's lines cost what the codec writes them as, and read as a recv or an output answers" do
+      for c <- @vectors["buffer"], c["kind"] == "take", t <- c["takes"] do
+        entries = t["lines"] || t["chunks"]
+
+        unless entries == [] do
+          cost =
+            Enum.sum_by(entries, fn
+              %{"text" => text} -> byte_size(Jason.encode!(text)) + 32
+              %{"bytes" => bytes} -> byte_size(Base.encode64(bytes)) + 32
+            end)
+
+          assert cost == t["cost"], c["name"]
+        end
+
+        type = if c["mode"] == "terminal", do: :output, else: :recv
+        member = if type == :output, do: :chunks, else: :lines
+
+        items =
+          Enum.map(entries, fn
+            %{"seq" => seq, "text" => text} -> %{seq: seq, text: text}
+            %{"seq" => seq, "bytes" => bytes} -> %{seq: seq, bytes: bytes}
+          end)
+
+        assert {:ok, _body} =
+                 LocusBackends.encode_session_answer(type, %{
+                   member => items,
+                   dropped: t["dropped"],
+                   running: true
+                 }),
+               c["name"]
+      end
+    end
+
+    test "a stderr tail is masked whole, then cut to its bound and made text" do
+      for c <- @vectors["buffer"], c["kind"] == "tail" do
+        written = Enum.map_join(c["writes"], &text_of/1)
+        keep = LocusBackends.stderr_tail_bytes() + LocusBackends.stderr_tail_slack_bytes()
+
+        kept =
+          binary_part(written, max(byte_size(written) - keep, 0), min(byte_size(written), keep))
+
+        masked = LocusBackends.mask(kept, c["secrets"])
+        tail_bytes = LocusBackends.stderr_tail_bytes()
+
+        cut =
+          binary_part(
+            masked,
+            max(byte_size(masked) - tail_bytes, 0),
+            min(byte_size(masked), tail_bytes)
+          )
+
+        want = c["expect"]["stderr_tail"]
+
+        assert String.replace_invalid(cut) ==
+                 text_of(want["text"]) <> text_of(want["then"] || "") <> (want["last"] || ""),
+               c["name"]
+
+        assert c["expect"]["stderr_bytes"] == byte_size(written), c["name"]
+      end
+    end
+
+    test "past the unread bound the holder holding most drops its holding less the excess" do
+      for c <- @vectors["buffer"], c["kind"] == "over" do
+        holdings = c["holdings"]
+        excess = Enum.sum_by(holdings, & &1["bytes"]) - c["bound"]
+
+        want =
+          if excess > 0 do
+            most = holdings |> Enum.max_by(&{&1["bytes"], &1["holder"] == c["passed_by"]})
+            %{"holder" => most["holder"], "to" => max(most["bytes"] - excess, 0)}
+          end
+
+        assert c["expect"] == want, c["name"]
+      end
+    end
+
+    test "a keeper's refusal of a spawn or a place is a backends code, and none is a crash" do
+      %{"spawn" => spawn, "place" => place} = @vectors["keeper_refusals"]
+      passed = ~w(home_over_cap capacity hosts_unresolved guard_unavailable)
+
+      for %{"keeper_code" => k, "code" => code} <- spawn do
+        assert code == if(k in passed, do: k, else: "unavailable"), k
+        assert Enum.find(LocusBackends.classes(), &(Atom.to_string(&1) == code)), k
+      end
+
+      for %{"keeper_code" => k, "code" => code, "held" => held} <- place do
+        assert {code, held} ==
+                 if(k == "no_memory", do: {"capacity", true}, else: {"unavailable", false}),
+               k
+      end
+
+      assert Enum.map(spawn, & &1["keeper_code"]) == Enum.map(place, & &1["keeper_code"])
+    end
+
+    test "an open's spawn runs its program's command with its arguments, as the keeper's grammar takes it" do
+      for c <- @vectors["spawns"] do
+        p = c["program"]
+        o = c["open"]
+        r = c["request"]
+
+        assert r["argv"] == ["/bin/sh", "-c", p["command"] <> " \"$@\"", "sh" | o["argv"]],
+               c["name"]
+
+        assert r["pool"] == "backends" and r["place"] == c["place"], c["name"]
+
+        term =
+          if o["mode"] == "terminal" and not is_map_key(c["env"], "TERM"),
+            do: %{"TERM" => LocusBackends.terminal_type()},
+            else: %{}
+
+        assert r["env"] == Map.merge(c["env"], term), c["name"]
+
+        assert r["pty"] ==
+                 ((o["mode"] == "terminal" && %{"rows" => o["rows"], "cols" => o["cols"]}) || nil),
+               c["name"]
+
+        assert r["home"] == o["home_id"] and r["home_max_bytes"] == p["home_max_bytes"], c["name"]
+        assert r["hosts"] == p["hosts"], c["name"]
+
+        assert r["packs"] == (o["packs"] && %{"athanor" => c["athanor"], "digest" => o["packs"]}),
+               c["name"]
+
+        # The keeper's own grammar takes it, its id and attach added.
+        request =
+          r
+          |> Map.merge(%{
+            "id" => "1",
+            "attach" => %{
+              "path" => "/run/locus/attach.sock",
+              "token" => String.duplicate("ab", 32)
+            }
+          })
+          |> Map.new(fn {k, v} -> {String.to_existing_atom(k), atomized(k, v)} end)
+          |> Map.put(:type, :spawn)
+
+        line = request |> KeeperProtocol.encode() |> IO.iodata_to_binary()
+
+        assert Jason.decode!(line) ==
+                 Map.merge(r, %{
+                   "v" => KeeperProtocol.version(),
+                   "type" => "spawn",
+                   "id" => "1",
+                   "attach" => request.attach |> Map.new(fn {k, v} -> {to_string(k), v} end)
+                 }),
+               c["name"]
+      end
+    end
+
+    defp atomized(k, v) when k in ["attach", "pty", "packs"],
+      do: Map.new(v, fn {kk, vv} -> {String.to_existing_atom(kk), vv} end)
+
+    defp atomized(_k, v), do: v
+
+    test "an opened environment names exactly the sync's programs and their variables, and masks every credential" do
+      for c <- @vectors["environments"] do
+        programs = c["programs"]
+
+        ok =
+          case Jason.decode(c["plaintext"]) do
+            {:ok, %{} = env} ->
+              Enum.sort(Map.keys(env)) == Enum.sort(Enum.map(programs, & &1["name"])) and
+                Enum.all?(programs, fn p ->
+                  match?(%{}, env[p["name"]]) and
+                    Enum.sort(Map.keys(env[p["name"]])) == Enum.sort(p["env_names"]) and
+                    Enum.all?(Map.values(env[p["name"]]), &is_binary/1)
+                end)
+
+            _ ->
+              false
+          end
+
+        assert ok == c["ok"], c["name"]
+
+        if ok do
+          env = Jason.decode!(c["plaintext"])
+
+          secrets =
+            for {_p, block} <- env,
+                {name, value} <- block,
+                name not in LocusBackends.literal_env_names(),
+                do: value
+
+          assert Enum.sort(secrets) == Enum.sort(c["secrets"]), c["name"]
+        end
+      end
+    end
+
+    test "every invalid close is refused with its error and answered with its refusal" do
+      assert length(@vectors["invalid_closes"]) >= 8
+
+      for %{"name" => name, "body" => body, "error" => error, "refusal" => refusal} <-
+            @vectors["invalid_closes"] do
+        assert {:error, err} = LocusBackends.read_close(body), name
+        assert Atom.to_string(tag(err)) == error, "#{name}: #{inspect(err)}"
+        assert Atom.to_string(LocusBackends.code(LocusBackends.refusal_for(err))) == refusal, name
+      end
     end
   end
 end
