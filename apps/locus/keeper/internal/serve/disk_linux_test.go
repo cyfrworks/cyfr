@@ -393,6 +393,58 @@ func TestAnotherAthanorIsRefusedAHomeOnADiskBeingRemovedAsBadRequest(t *testing.
 	}
 }
 
+// A make that found the home on no disk before the home's lock, and waits
+// for that lock while another athanor's make, holding it, makes the home on
+// that athanor's disk, is refused bad_request by the look under the lock:
+// the home stays on the one disk, never made on a second, which the
+// keeper's next start would refuse.
+func TestAMakeWaitingOnTheHomesLockIsRefusedOnceAnotherAthanorHasMadeTheHome(t *testing.T) {
+	k := keptKeeper(t)
+	const id = "vlt_race"
+	unlock := k.s.lockHome(id)
+	answered := make(chan struct{})
+	go func() {
+		defer close(answered)
+		k.s.handle(k.c, &protocol.Request{V: protocol.Version, Type: protocol.TypeHomeMake, ID: "a", Home: id, Athanor: "ath_one"})
+	}()
+	// The make is counted on the lock (lockIn, under s.mu) once its look
+	// before the lock found no disk holding the home, and only then waits.
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		k.s.mu.Lock()
+		l := k.s.homeOps[id]
+		waiting := l != nil && l.refs == 2
+		k.s.mu.Unlock()
+		if waiting {
+			break
+		}
+		if time.Now().After(deadline) {
+			unlock()
+			t.Fatal("the first athanor's make never waited on the home's lock")
+		}
+		time.Sleep(time.Millisecond) // sleep-ok: lockIn counts a waiter with no event to await; a bounded condition check
+	}
+	// The other athanor's make, under the lock the test holds as its
+	// handleHome would.
+	k.s.makeHome(k.c, &protocol.Request{V: protocol.Version, Type: protocol.TypeHomeMake, ID: "b", Home: id, Athanor: "ath_two"})
+	if m := k.reply(t); m["type"] != protocol.TypeHomeMade || m["id"] != "b" {
+		unlock()
+		t.Fatalf("the other athanor's make answered %v", m)
+	}
+	unlock()
+	<-answered
+	if m, want := k.reply(t), refusal("a", protocol.CodeBadRequest); !reflect.DeepEqual(m, want) {
+		t.Fatalf("the make that waited on the home's lock answered %v, want %v", m, want)
+	}
+	disks, err := k.s.cfg.Kept.LoadDisks()
+	if err != nil {
+		t.Fatalf("the records no longer load: %v", err)
+	}
+	if len(disks) != 1 || disks["ath_two"] == nil || !disks["ath_two"].Holds(id) {
+		t.Fatalf("the records: %+v", disks)
+	}
+}
+
 // The vectors' homes_no_disk_holds: a measure, a reset and a retirement of
 // a home no disk holds are answered as the vector says, and make nothing:
 // the keeper's disks and kept uids are what they were, another person's
