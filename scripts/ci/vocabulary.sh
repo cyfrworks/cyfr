@@ -42,8 +42,8 @@ paths='apps config wit scripts tests Caddyfile docker-compose.yml Dockerfile Doc
 # data pinned by its SHA-256 (internal/holder), not CYFR's words.
 # The stand-in for Claude Code writes the line the harness itself
 # writes for a session it holds no transcript of, word for word,
-# since the catalyst and the brain driver read those words: the
-# harness's, not CYFR's. The driver holds them in one file of those
+# since the brain driver reads those words: the harness's, not
+# CYFR's. The driver holds them in one file of those
 # words alone. Antigravity's stand-in and its driver's one file of its
 # words name the folders the program keeps its sessions in, the same way.
 # This script spells every pattern it refuses.
@@ -131,6 +131,72 @@ for p in \
     fail=1
   fi
 done
+# CYFR's unit is the reagent or the tincture, an entry of the
+# Compendium. The words it was called before, catalyst and formula, are
+# spelled nowhere, as words or inside an identifier; component is refused
+# in the identifiers CYFR named the unit by: the modules, functions,
+# fields, reasons and entry-id prefix renamed to entry and reagent. The
+# free word component is not gated: it is the WebAssembly Component
+# Model's word for the binary a reagent is built as, Phoenix's for its
+# function and live components, and ordinary English (a path component).
+# The exceptions are exact lines, each a third party's word or a check
+# that spells the retired words to refuse them; one that no longer
+# matches a line fails, so the list stays exact:
+# - Homebrew's formula: the cask flag's reason (program.go), brew's own
+#   JSON member formulae (machine_test.go) and the release graph's
+#   Homebrew case (ci-release-graph.py).
+# - The shipped canvas's check of its own words (shipped_canvas.test.mjs)
+#   and the check of Aqua's soul and scrolls (seed_bundle_test.exs).
+# The vendored highlighter and its theme name a formula class of their
+# own and are not read (apps/cyfr/assets/vendor).
+unit_stays='apps/codex/cmd/program.go	// --cask avoids the same-name formula->cask ambiguity.
+apps/codex/cmd/machine_test.go	fmt.Printf("{\"formulae\":[],\"casks\":[{\"token\":\"cyfr\",\"version\":%q,\"sha256\":%q}]}\n", strings.TrimSpace(string(to)), strings.TrimSpace(string(sum)))
+tests/ci-release-graph.py	("a Homebrew formula", lambda c: c.update(brews=[{"name": "cyfr"}])),
+apps/cyfr/assets/test/canvas/shipped_canvas.test.mjs	assert.doesNotMatch(body, /(?<![\w/])(apps?|components?|catalysts?|formulas?)(?![\w/])/i)
+apps/cyfr/test/cyfr/seed_bundle_test.exs	@retired_word ~r/\b(catalysts?|formulas?|components?|entry_ref)\b/i
+apps/cyfr/test/cyfr/seed_bundle_test.exs	@retired_reference ~r/\b(catalyst|formula|reagent|tincture|c|f):[a-z0-9][a-z0-9-]*\./
+apps/cyfr/test/cyfr/seed_bundle_test.exs	assert "a catalyst, the Formula" =~ @retired_word'
+unit_excl=':(exclude)apps/cyfr/assets/vendor/highlight.min.js :(exclude)apps/cyfr/assets/vendor/github-dark.css'
+unit_hits=''
+for p in \
+  '[Cc]atalyst|CATALYST' \
+  '[Ff]ormula($|[^t])|FORMULA' \
+  'Component(Ref|Path|Features|Row|Source|Namespace|Id|Storage|Helpers|DetailLive)\b|ComponentsLive\b|(Compendium|Schemas|Providers)\.Component\b|(Consent|Bus)\.Components\b' \
+  '\b(get|get_latest|put|insert|delete|list|inspect|resolve|create|seed|tenant|lock|fetch|yank|deprecate|register_test)_components?\b' \
+  '\bcomponent_(refs?|digest|attrs|id|meta|path|storage|features|row|source|namespace|facts|facts_unavailable|graph|invalid|unreadable|validator_unavailable|not_found)\b|\b(undeclared|by)_component\b' \
+  '"comp_' \
+  ; do
+  status=0
+  hits="$(git grep -In "$regex" "$p" -- $paths $excl $unit_excl)" || status=$?
+  if [ "$status" -gt 1 ]; then
+    echo "::error::unit word pattern $p could not be searched (git grep exited $status)"
+    fail=1
+    continue
+  fi
+  unit_hits="$unit_hits$hits
+"
+  # A hit is path:line:text; it stays when its path and its text, leading
+  # blanks taken off, are one of unit_stays' lines.
+  hits="$(printf '%s\n' "$hits" | STAYS="$unit_stays" awk '
+    BEGIN { n = split(ENVIRON["STAYS"], a, "\n"); for (i = 1; i <= n; i++) stays[a[i]] = 1 }
+    $0 == "" { next }
+    { path = $0; sub(/:[0-9]+:.*/, "", path); text = $0; sub(/^[^:]*:[0-9]+:/, "", text); sub(/^[ \t]+/, "", text)
+      if (!((path "\t" text) in stays)) print }')"
+  if [ -n "$hits" ]; then
+    echo "::error::CYFR's unit is a reagent or a tincture, an entry; retired word $p"
+    echo "$hits"
+    fail=1
+  fi
+done
+missing="$(printf '%s\n' "$unit_hits" | STAYS="$unit_stays" awk '
+  BEGIN { n = split(ENVIRON["STAYS"], a, "\n"); for (i = 1; i <= n; i++) left[a[i]] = 1 }
+  $0 != "" { path = $0; sub(/:[0-9]+:.*/, "", path); text = $0; sub(/^[^:]*:[0-9]+:/, "", text); sub(/^[ \t]+/, "", text); delete left[path "\t" text] }
+  END { for (line in left) print line }')"
+if [ -n "$missing" ]; then
+  echo "::error::an exception for CYFR's unit words matches no line; take it out of unit_stays:"
+  echo "$missing"
+  fail=1
+fi
 # The assistant is written Aqua wherever it is written, in every tracked
 # file.
 status=0

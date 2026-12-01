@@ -6,6 +6,7 @@
 # stamp check, scripts/ci/config-seam.sh,
 # scripts/ci/retry.sh, scripts/ci/world-checks.sh,
 # scripts/ci/self-test-scope.sh, scripts/ci/storage-diagrams.py,
+# scripts/ci/vocabulary.sh (against a worktree of the checkout's HEAD),
 # scripts/ci/cluster-cell.sh,
 # scripts/ci/main-run.py and scripts/ci/reds.py (the last two against a
 # stand-in gh, the last with the workflow that runs it),
@@ -34,7 +35,7 @@ scratch=$(mktemp -d "${tmp%/}/cyfr-ci-guards-test.XXXXXX") || {
   echo "FAIL: cannot create a temporary directory"
   exit 1
 }
-trap 'rm -rf "$scratch"' EXIT
+trap 'git -C "$root" worktree remove --force "$scratch/vocabulary" > /dev/null 2>&1; rm -rf "$scratch"' EXIT
 
 # Neither the host's nor the runner's git configuration reaches the cases:
 # no signing, no hooks, no default-branch advice.
@@ -2538,6 +2539,31 @@ printf 'changed\n' > "$v1/a.txt"
 commit modify
 run scripts/release.sh 0.1.1 --notes "$scratch/notes.md"
 if [ "$code" -eq 1 ] && has_err "$v1/a.txt" && ! git rev-parse --verify --quiet 0.1.1 > /dev/null; then pass "$label"; else fail "$label"; fi
+
+# --- scripts/ci/vocabulary.sh ---
+
+# The script reads the whole tracked tree, so its cases run in a worktree
+# of the checkout's HEAD, where one word is planted and taken out again.
+vocabulary="$scratch/vocabulary"
+git -C "$root" worktree add -q --detach "$vocabulary" HEAD > /dev/null 2>&1 || {
+  echo "FAIL: cannot add a worktree of HEAD for vocabulary.sh"
+  exit 1
+}
+
+label="vocabulary.sh refuses a planted retired word for the unit (its positive control)"
+cd "$vocabulary" || exit 1
+# The planted word is spelled in two halves so this file spells none.
+printf '# A %s runs here.\n' "cata""lyst" >> config/config.exs
+run scripts/ci/vocabulary.sh
+if [ "$code" -eq 1 ] && grep -qF "retired word [Cc]atalyst" "$scratch/out" && grep -qF "config/config.exs:" "$scratch/out"; then pass "$label"; else fail "$label"; fi
+
+label="vocabulary.sh passes HEAD's tree with the planted word taken out"
+git checkout -q -- config/config.exs
+run scripts/ci/vocabulary.sh
+check accepted
+
+cd "$root" || exit 1
+git worktree remove --force "$vocabulary" > /dev/null 2>&1
 
 cd "$root" || exit 1
 echo "$((cases - failures)) of $cases cases passed"
