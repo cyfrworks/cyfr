@@ -51,7 +51,7 @@ defmodule Arca.Doors do
   import Ecto.Query, only: [from: 2]
 
   alias Arca.QueryHelpers
-  alias Arca.Schemas.ServerAllowlistEntry, as: Entry
+  alias Arca.Schemas.ServerAllowlistEntry
 
   @columns [
     :id,
@@ -86,17 +86,19 @@ defmodule Arca.Doors do
 
   @doc "The kinds a door row may name, as the rows themselves define them."
   @spec kinds() :: [String.t()]
-  def kinds, do: Entry.kinds()
+  def kinds, do: ServerAllowlistEntry.kinds()
 
   @doc "The kinds an entry of `effect` (`\"allow\"` or `\"deny\"`) may name."
   @spec kinds(String.t()) :: [String.t()]
-  def kinds(effect), do: Entry.kinds(effect)
+  def kinds(effect), do: ServerAllowlistEntry.kinds(effect)
 
   @doc "Every entry, allowed and requested, newest first."
   @spec list(Prima.Actor.t()) :: {:ok, [entry()]} | refusal()
   def list(%Prima.Actor{scope: :platform}) do
     Arca.Repo.Errors.with_db_rescue("Arca.Doors.list", fn ->
-      {:ok, Arca.Repo.all(from(e in Entry, order_by: [desc: e.created_at])) |> Enum.map(&row/1)}
+      {:ok,
+       Arca.Repo.all(from(e in ServerAllowlistEntry, order_by: [desc: e.created_at]))
+       |> Enum.map(&row/1)}
     end)
     |> Arca.Data.project()
   end
@@ -107,7 +109,12 @@ defmodule Arca.Doors do
   @spec requests(Prima.Actor.t()) :: {:ok, [entry()]} | refusal()
   def requests(%Prima.Actor{scope: :platform}) do
     Arca.Repo.Errors.with_db_rescue("Arca.Doors.requests", fn ->
-      query = from(e in Entry, where: e.status == "requested", order_by: [asc: e.created_at])
+      query =
+        from(e in ServerAllowlistEntry,
+          where: e.status == "requested",
+          order_by: [asc: e.created_at]
+        )
+
       {:ok, Arca.Repo.all(query) |> Enum.map(&row/1)}
     end)
     |> Arca.Data.project()
@@ -119,7 +126,7 @@ defmodule Arca.Doors do
   @spec get(Prima.Actor.t(), String.t()) :: {:ok, entry()} | {:error, :not_found} | refusal()
   def get(%Prima.Actor{scope: :platform}, id) when is_binary(id) do
     Arca.Repo.Errors.with_db_rescue("Arca.Doors.get", fn ->
-      case Arca.Repo.get(Entry, id) do
+      case Arca.Repo.get(ServerAllowlistEntry, id) do
         nil -> {:error, :not_found}
         entry -> {:ok, row(entry)}
       end
@@ -142,7 +149,9 @@ defmodule Arca.Doors do
       do: raise("Arca.Doors.lock/2 called outside a transaction")
 
     Arca.Repo.Errors.with_db_rescue("Arca.Doors.lock", fn ->
-      case from(e in Entry, where: e.id == ^id) |> QueryHelpers.for_update() |> Arca.Repo.one() do
+      case from(e in ServerAllowlistEntry, where: e.id == ^id)
+           |> QueryHelpers.for_update()
+           |> Arca.Repo.one() do
         nil -> {:error, :not_found}
         entry -> {:ok, row(entry)}
       end
@@ -164,7 +173,7 @@ defmodule Arca.Doors do
   def find(%Prima.Actor{scope: :platform}, kind, value)
       when is_binary(kind) and is_binary(value) do
     Arca.Repo.Errors.with_db_rescue("Arca.Doors.find", fn ->
-      case Arca.Repo.get_by(Entry, kind: kind, value: value) do
+      case Arca.Repo.get_by(ServerAllowlistEntry, kind: kind, value: value) do
         nil -> {:error, :not_found}
         entry -> {:ok, row(entry)}
       end
@@ -188,8 +197,8 @@ defmodule Arca.Doors do
     Arca.Repo.Errors.with_db_rescue("Arca.Doors.insert", fn ->
       now = DateTime.utc_now()
 
-      %Entry{}
-      |> Entry.changeset(
+      %ServerAllowlistEntry{}
+      |> ServerAllowlistEntry.changeset(
         attrs
         |> Map.take(@columns)
         |> Map.merge(%{id: Prima.UUID7.generate_id("door"), created_at: now, updated_at: now})
@@ -224,8 +233,8 @@ defmodule Arca.Doors do
     now = DateTime.utc_now()
 
     changeset =
-      Entry.changeset(
-        %Entry{},
+      ServerAllowlistEntry.changeset(
+        %ServerAllowlistEntry{},
         attrs
         |> Map.take([:added_by, :note, :label])
         |> Map.merge(%{
@@ -239,9 +248,9 @@ defmodule Arca.Doors do
         })
       )
 
-    with {:ok, %Entry{} = entry} <- Ecto.Changeset.apply_action(changeset, :insert) do
+    with {:ok, %ServerAllowlistEntry{} = entry} <- Ecto.Changeset.apply_action(changeset, :insert) do
       allowed =
-        from(e in Entry,
+        from(e in ServerAllowlistEntry,
           where: e.effect != "deny",
           update: [
             set: [
@@ -254,7 +263,7 @@ defmodule Arca.Doors do
           ]
         )
 
-      case Arca.Repo.insert_all(Entry, [Map.take(entry, @columns)],
+      case Arca.Repo.insert_all(ServerAllowlistEntry, [Map.take(entry, @columns)],
              on_conflict: allowed,
              conflict_target: [:kind, :value],
              returning: @columns
@@ -281,13 +290,13 @@ defmodule Arca.Doors do
           {:ok, entry()} | {:error, :not_found | :already_exists | {:invalid, map()}} | refusal()
   def update(%Prima.Actor{scope: :platform}, id, attrs) when is_binary(id) and is_map(attrs) do
     Arca.Repo.Errors.with_db_rescue("Arca.Doors.update", fn ->
-      case Arca.Repo.get(Entry, id) do
+      case Arca.Repo.get(ServerAllowlistEntry, id) do
         nil ->
           {:error, :not_found}
 
         entry ->
           entry
-          |> Entry.changeset(
+          |> ServerAllowlistEntry.changeset(
             attrs
             |> Map.take(@columns)
             |> Map.put(:updated_at, DateTime.utc_now())
@@ -314,10 +323,12 @@ defmodule Arca.Doors do
   def label_request(%Prima.Actor{scope: :platform}, id, label)
       when is_binary(id) and is_binary(label) do
     Arca.Repo.Errors.with_db_rescue("Arca.Doors.label_request", fn ->
-      from(e in Entry, where: e.id == ^id and e.status == "requested" and is_nil(e.label))
+      from(e in ServerAllowlistEntry,
+        where: e.id == ^id and e.status == "requested" and is_nil(e.label)
+      )
       |> Arca.Repo.update_all(set: [label: label, updated_at: DateTime.utc_now()])
 
-      case Arca.Repo.get(Entry, id) do
+      case Arca.Repo.get(ServerAllowlistEntry, id) do
         nil -> {:error, :not_found}
         entry -> {:ok, row(entry)}
       end
@@ -332,7 +343,7 @@ defmodule Arca.Doors do
   @spec delete(Prima.Actor.t(), String.t()) :: :ok | {:error, :not_found} | refusal()
   def delete(%Prima.Actor{scope: :platform}, id) when is_binary(id) do
     Arca.Repo.Errors.with_db_rescue("Arca.Doors.delete", fn ->
-      case Arca.Repo.delete_all(from(e in Entry, where: e.id == ^id)) do
+      case Arca.Repo.delete_all(from(e in ServerAllowlistEntry, where: e.id == ^id)) do
         {0, _} -> {:error, :not_found}
         _ -> :ok
       end
@@ -359,5 +370,5 @@ defmodule Arca.Doors do
     end)
   end
 
-  defp row(%Entry{} = entry), do: Map.take(entry, @columns)
+  defp row(%ServerAllowlistEntry{} = entry), do: Map.take(entry, @columns)
 end

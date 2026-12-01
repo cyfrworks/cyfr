@@ -176,11 +176,7 @@ defmodule Arca.UnscopedQuerySeamTest do
   defp skip_clause(<<?,, _::binary>> = text, 0, false), do: text
   defp skip_clause(<<_, rest::binary>>, depth, call?), do: skip_clause(rest, depth, call?)
 
-  # A name aliased `as:` another module names that module, never the
-  # tenant-keyed schema whose last segment it happens to spell, within the
-  # alias's own scope (`renamed_in/3`); the scan does not follow it to the
-  # module it names.
-  defp queried_schemas(body, enclosing, tenant_schemas, by_short, renamed) do
+  defp queried_schemas(body, enclosing, tenant_schemas, by_short) do
     named = Regex.scan(~r/\b([A-Z][\w.]*)\b/, body) |> Enum.map(&Enum.at(&1, 1))
 
     from_self =
@@ -190,37 +186,13 @@ defmodule Arca.UnscopedQuerySeamTest do
 
     named
     |> Enum.map(fn name ->
-      cond do
-        MapSet.member?(tenant_schemas, name) -> name
-        MapSet.member?(renamed, name) -> nil
-        true -> Map.get(by_short, name |> String.split(".") |> List.last())
-      end
+      if MapSet.member?(tenant_schemas, name),
+        do: name,
+        else: Map.get(by_short, name |> String.split(".") |> List.last())
     end)
     |> Enum.concat(from_self)
     |> Enum.filter(&(&1 && MapSet.member?(tenant_schemas, &1)))
     |> Enum.uniq()
-  end
-
-  # The names aliased `as:` another module in scope in the function whose
-  # head is on `line`, as Elixir scopes an alias: one at the module's top
-  # level (indented once) from its line to the module's end, and one inside
-  # a function for that function alone.
-  @alias_as ~r/^( *)alias [\w.]+, as: (\w+)/
-
-  defp renamed_in(source, line, body) do
-    top_level =
-      for {text, at} <- Enum.with_index(String.split(source, "\n"), 1),
-          at < line,
-          [_, "  ", name] <- [Regex.run(@alias_as, text)],
-          do: name
-
-    own =
-      for text <- String.split(body, "\n"),
-          [_, indent, name] <- [Regex.run(@alias_as, text)],
-          indent != "  ",
-          do: name
-
-    MapSet.new(top_level ++ own)
   end
 
   # The unscoped queries over a tenant-keyed table among `files`, each a
@@ -235,8 +207,7 @@ defmodule Arca.UnscopedQuerySeamTest do
         body =~ verbs,
         not (own_clauses(body) =~ @scoped),
         not (body =~ @tag_marker),
-        renamed = renamed_in(source, line, body),
-        tables = queried_schemas(body, enclosing, schemas, by_short, renamed),
+        tables = queried_schemas(body, enclosing, schemas, by_short),
         tables != [] do
       head = body |> String.split("\n") |> hd() |> String.trim()
       "#{Path.relative_to(path, @root)}:#{line}: #{head} (#{Enum.join(tables, ", ")})"
@@ -295,55 +266,6 @@ defmodule Arca.UnscopedQuerySeamTest do
       scoped = String.replace(source, "where: r.id", "where: r.athanor_id == ^x and r.id")
       assert offenders([{path, scoped}], schemas) == []
     end
-  end
-
-  # Planted: a module that aliases a table outside the tenant roster `as:`
-  # a tenant-keyed table's last segment queries that table, not the
-  # tenant-keyed one, as Arca.Doors queries ServerAllowlistEntry as Entry.
-  test "a name aliased as: another module is read as that module" do
-    schemas = tenant_schemas()
-    table = schemas |> Enum.sort() |> hd()
-    short = table |> String.split(".") |> List.last()
-
-    planted = fn alias_line ->
-      {"apps/arca/lib/arca/aliased_probe.ex",
-       """
-       defmodule Arca.AliasedProbe do
-         #{alias_line}
-         def planted(x) do
-           Repo.all(from(r in #{short}, where: r.id == ^x))
-         end
-       end
-       """}
-    end
-
-    assert offenders([planted.("alias Arca.Schemas.ServerAllowlistEntry, as: #{short}")], schemas) ==
-             []
-
-    assert length(offenders([planted.("alias #{table}")], schemas)) == 1
-
-    # An alias inside one function is that function's alone: a sibling
-    # that names the tenant-keyed table by the same short name still
-    # queries it, and is found.
-    scoped =
-      {"apps/arca/lib/arca/aliased_probe.ex",
-       """
-       defmodule Arca.AliasedProbe do
-         alias #{table}
-
-         def label do
-           alias Arca.Schemas.ServerAllowlistEntry, as: #{short}
-           #{short}
-         end
-
-         def planted(x) do
-           Repo.all(from(r in #{short}, where: r.id == ^x))
-         end
-       end
-       """}
-
-    assert [found] = offenders([scoped], schemas)
-    assert found =~ "aliased_probe.ex:9: def planted(x) do (#{table})"
   end
 
   # Planted: explain under `analyze: true` executes the query it plans, a
