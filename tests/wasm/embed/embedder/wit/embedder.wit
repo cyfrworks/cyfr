@@ -17,7 +17,8 @@ world reagent {
         mean: func(series: list<f64>) -> f64;
         /// Grows the indicators library's memory, then the stats library's,
         /// then its own, each by up to its count of 64 KiB pages until one is
-        /// refused, and answers the three sizes in pages, in that order.
+        /// refused, writing every page it adds, and answers the three sizes
+        /// in pages, in that order.
         fill: func(indicators: u32, stats: u32, embedder: u32) -> list<u32>;
     }
 }

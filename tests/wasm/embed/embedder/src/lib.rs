@@ -26,9 +26,12 @@ impl Guest for Reagent {
         let indicators_size = indicators::grow(indicators_pages);
         let stats_size = stats::grow(stats_pages);
         for _ in 0..embedder_pages {
-            if core::arch::wasm32::memory_grow(0, 1) == usize::MAX {
+            let previous = core::arch::wasm32::memory_grow(0, 1);
+            if previous == usize::MAX {
                 break;
             }
+            // Every page added is written, so the run's memory holds it.
+            unsafe { core::ptr::write_bytes((previous * 65_536) as *mut u8, 0xA5, 65_536) };
         }
         vec![
             indicators_size,
