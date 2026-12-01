@@ -397,16 +397,17 @@ defmodule Cyfr.ApplicationTest do
     end
 
     # Each child is stopped within its stated bound, read from the child
-    # spec its running supervisor holds. A step that answered `:ignore`
-    # (the boot's opening) keeps no process and has nothing to stop. An
-    # opening's own pieces (its lease, its reserve) are its owner's,
-    # outside the census (`instances_test.exs`).
+    # spec its running supervisor holds. The boot's opening is a step that
+    # answers `:ignore` once every CYFR opened, and never lives to be
+    # stopped. An opening's own pieces (its lease, its reserve) are its
+    # owner's, outside the census (`instances_test.exs`).
     test "every long-running child in the census stops within its stated bound" do
       children =
         for {id, _, _, _} = tier <- Cyfr.Application.tiers(),
             {^id, pid, :supervisor, _} =
               List.keyfind(Supervisor.which_children(Cyfr.Supervisor), id, 0),
             child <- running_specs(tier, pid),
+            child.id != :open_at_boot,
             do: child
 
       for %{id: id, shutdown: shutdown, type: type, written?: written?} <- children do
@@ -521,14 +522,8 @@ defmodule Cyfr.ApplicationTest do
         running_specs(nested, child)
 
       child ->
-        case List.keyfind(running, census_id(child), 0) do
-          {_id, :undefined, _type, _modules} ->
-            []
-
-          _running ->
-            {:ok, spec} = :supervisor.get_childspec(pid, census_id(child))
-            [Map.put(spec, :written?, Map.has_key?(Supervisor.child_spec(child, []), :shutdown))]
-        end
+        {:ok, spec} = :supervisor.get_childspec(pid, census_id(child))
+        [Map.put(spec, :written?, Map.has_key?(Supervisor.child_spec(child, []), :shutdown))]
     end)
   end
 

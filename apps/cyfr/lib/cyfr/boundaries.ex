@@ -1179,8 +1179,8 @@ defmodule Cyfr.Boundaries do
       into: "CyfrWeb",
       depth: 3,
       allow: ~w(
-        CyfrWeb.ApiError CyfrWeb.ContextGuard CyfrWeb.ErrorRenderer CyfrWeb.MinimalPage
-        CyfrWeb.Plugs.ApiSecurityHeaders CyfrWeb.Plugs.AuthRateLimit
+        CyfrWeb.ApiError CyfrWeb.ContextGuard CyfrWeb.ErrorRenderer CyfrWeb.Ingress
+        CyfrWeb.MinimalPage CyfrWeb.Plugs.ApiSecurityHeaders CyfrWeb.Plugs.AuthRateLimit
         CyfrWeb.Plugs.Authenticate CyfrWeb.Plugs.CORS CyfrWeb.Plugs.CallIdentity
         CyfrWeb.Plugs.FrameRequest CyfrWeb.Plugs.MCPOrigin CyfrWeb.Plugs.MCPRateLimit
         CyfrWeb.Plugs.ParserErrors CyfrWeb.Plugs.RawBodyReader
@@ -1192,7 +1192,9 @@ defmodule Cyfr.Boundaries do
         "Emissary's adapters read the host's shared web tier and never its root router, " <>
           "its endpoint or another adapter: the HTTP API renders its refusals " <>
           "(`CyfrWeb.ApiError`) and the OAuth grant callback its no-session page " <>
-          "(`CyfrWeb.MinimalPage`). The MCP pipeline parses its body behind the transport's " <>
+          "(`CyfrWeb.MinimalPage`). The device channel's connect asks the ingress which " <>
+          "CYFR its upgrade reached (`CyfrWeb.Ingress.acquire_connect/1`), the question " <>
+          "every socket connect asks again. The MCP pipeline parses its body behind the transport's " <>
           "rate limit and authentication with the host's one parser definition " <>
           "(`CyfrWeb.Plugs.ParserErrors` under `CyfrWeb.Plugs.RawBodyReader`'s options and " <>
           "caps), which the endpoint parses every other body with. " <>
@@ -1449,15 +1451,6 @@ defmodule Cyfr.Boundaries do
   ]
 
   @surface_reads [
-    %{
-      from: "CyfrWeb.Plugs.ControlPlaneOwnership",
-      into: "Arca.ControlPlane",
-      functions: [:held?],
-      reason:
-        "a server that does not hold its control-plane slot answers no request: the " <>
-          "plug asks whether this server holds the slot right now, which reads the " <>
-          "server's own lease state and no row."
-    },
     %{
       from: "CyfrWeb.Plugs.MCPRateLimit",
       into: "Arca.PlatformSettings",
@@ -2819,10 +2812,11 @@ defmodule Cyfr.Boundaries do
       plane: :external,
       origin: :none
     },
-    # The endpoint's ownership plug: a stale owner refusing is an admission
-    # refusal, class not_owner.
+    # The ingress: a request no opening admits, its gate shut by a lost
+    # lease or no opening live, is the lost lease's admission refusal,
+    # class not_owner, recorded before the endpoint reads anything.
     %{
-      module: CyfrWeb.Plugs.ControlPlaneOwnership,
+      module: CyfrWeb.Ingress,
       site: :call,
       plane: :external,
       origin: :none

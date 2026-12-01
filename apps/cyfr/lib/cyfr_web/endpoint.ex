@@ -206,16 +206,14 @@ defmodule CyfrWeb.Endpoint do
 
   # A private tincture's asset credential travels in its path (`/_s/…`).
   # Redacted from `conn.request_path` before anything names the request by
-  # it — the endpoint's telemetry span, Phoenix's request log line, a
-  # refusal of the ownership plug — while routing still reads `path_info`.
+  # it (the endpoint's telemetry span, Phoenix's request log line) while
+  # routing still reads `path_info`.
   plug(CyfrWeb.Plugs.ScrubTinctureCredentials)
   # The host's own metrics export (`/metrics`), the one adapter behind the
   # endpoint that is neither Emissary's nor Prism's: every route the
   # composition router serves is one of theirs.
   plug(CyfrWeb.MetricsPlug)
   plug(Plug.RequestId)
-  # A boot that lost the control plane serves nothing but health.
-  plug(CyfrWeb.Plugs.ControlPlaneOwnership)
   plug(Plug.Telemetry, event_prefix: [:phoenix, :endpoint])
 
   # Plug.Parsers behind the wrapper that refuses a multipart body before

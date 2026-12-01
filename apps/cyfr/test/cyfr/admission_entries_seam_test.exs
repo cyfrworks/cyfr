@@ -78,7 +78,7 @@ defmodule Cyfr.AdmissionEntriesSeamTest do
     {CyfrWeb.Plugs.MCPOrigin, :call} => :origin_rejected,
     {CyfrWeb.Plugs.MCPRateLimit, :call} => :mcp_rate_limited,
     {Emissary.Web.Plugs.MCPRequestMetadata, :call} => :missing_protocol_header,
-    {CyfrWeb.Plugs.ControlPlaneOwnership, :call} => :slot_lost,
+    {CyfrWeb.Ingress, :call} => :slot_lost,
     {Emissary.Web.TinctureController, :index} => :tincture_index_unknown,
     {CyfrWeb.Plugs.TinctureRateLimit, :call} => :tincture_rate_limited,
     {Emissary.Web.TinctureDataController, :invoke} => :tincture_data_invoke_no_frame,
@@ -327,12 +327,15 @@ defmodule Cyfr.AdmissionEntriesSeamTest do
     {request_id_of(conn), refused("invalid_argument", :established)}
   end
 
-  def slot_lost(conn, _ctx) do
-    Arca.ControlPlane.record(:lost)
-    conn = mcp_call(conn, "system", %{"action" => "status"})
-    Arca.ControlPlane.record(:unclaimed)
+  # The ingress around the product's endpoint, at a gate its lost lease
+  # shut: refused before the endpoint reads anything.
+  def slot_lost(_conn, _ctx) do
+    instance = CyfrWeb.ServedInstance.serve()
+    :ok = Cyfr.Instances.Gate.shut(instance)
+    ingress = CyfrWeb.Ingress.init({:loopback, CyfrWeb.Endpoint, CyfrWeb.Endpoint})
+    conn = CyfrWeb.Ingress.call(Plug.Test.conn(:post, "/mcp"), ingress)
 
-    assert json_response(conn, 503)["code"] == "not_owner"
+    assert conn.status == 503
     {request_id_of(conn), refused("not_owner", :none)}
   end
 

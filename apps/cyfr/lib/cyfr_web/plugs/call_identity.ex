@@ -65,7 +65,8 @@ defmodule CyfrWeb.Plugs.CallIdentity do
   @doc """
   Mint the request id and the call id onto `conn`: assigned, on the log
   lines, and answered in `x-request-id`. An entry that decides before any
-  pipeline — the endpoint's ownership plug refusing — mints here too.
+  pipeline (the ingress refusing a request no opening admits) mints here
+  too.
   """
   @spec mint(Plug.Conn.t()) :: Plug.Conn.t()
   def mint(%Plug.Conn{} = conn) do

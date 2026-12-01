@@ -15,12 +15,12 @@ defmodule Emissary.Web.McpListenSlotReleaseTest do
     Cyfr.Test.Settings.put("mcp_subscription_max_ms", 50)
     on_exit(fn -> Arca.ControlPlane.record(:unclaimed) end)
 
-    # The lease can be lost after the endpoint's ownership check. Separate
-    # authentication from controller dispatch to put that loss between them.
+    # The lease can be lost after the ingress admitted the request.
+    # Separate authentication from controller dispatch to put that loss
+    # between them.
     authenticated =
       conn
       |> CyfrWeb.Plugs.CallIdentity.call([])
-      |> CyfrWeb.Plugs.ControlPlaneOwnership.call([])
       |> CyfrWeb.Plugs.Authenticate.call(
         CyfrWeb.Plugs.Authenticate.init(errors: Emissary.Web.MCPError)
       )

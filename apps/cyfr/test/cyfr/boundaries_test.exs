@@ -1459,7 +1459,7 @@ defmodule Cyfr.BoundariesTest do
   defp restore_entries_seam do
     Enum.find(
       Boundaries.surfaces(),
-      &(&1.from == ["apps/cyfr/lib/cyfr/application.ex", "apps/cyfr/lib/cyfr/release.ex"])
+      &(&1.from == ["apps/cyfr/lib/cyfr/instances/owner.ex", "apps/cyfr/lib/cyfr/release.ex"])
     ) || flunk("no surface row holds the declared restore's entries")
   end
 
