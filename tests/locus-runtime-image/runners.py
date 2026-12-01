@@ -1104,7 +1104,8 @@ def test_spinning_guest_killed_at_bound(stack, plane):
     exit_reports(plane, attempt, 10)
     time.sleep(0.5)
     exited = [r for r in plane.seen("runner_exited") if attempt["attempt"] in r["attempts"]]
-    expect(fail["answered"] == "ok" and plane.seen("complete", attempt["execution_id"]) == []
+    expect(plane.seen("fail", attempt["execution_id"]) == [fail] and fail["answered"] == "ok"
+           and plane.seen("complete", attempt["execution_id"]) == []
            and len(exited) == 1 and exited[0]["attempts"] == [attempt["attempt"]]
            and exited[0]["args"]["runner"] == runner["runner"] and exited[0]["answered"] == "ok"
            and exited[0]["t"] > fail["answered_t"],
@@ -1147,6 +1148,12 @@ def test_sibling_survives(stack, plane):
     time.sleep(0.5)
     spun = [r for r in plane.seen("runner_exited") if spinner["attempt"] in r["attempts"]]
     echoed = [r for r in plane.seen("runner_exited") if sibling["attempt"] in r["attempts"]]
+    expect(plane.seen("fail", spinner["execution_id"]) == [fail] and fail["answered"] == "ok"
+           and plane.seen("complete", spinner["execution_id"]) == []
+           and plane.seen("complete", sibling["execution_id"]) == [complete] and complete["answered"] == "ok"
+           and plane.seen("fail", sibling["execution_id"]) == [],
+           "settlement: the spinner closed failed once and the sibling completed once, and nothing else closed either",
+           {"spinner": plane.seen(None, spinner["execution_id"]), "sibling": plane.seen(None, sibling["execution_id"])})
     expect(len(spun) == 1 and spun[0]["attempts"] == [spinner["attempt"]]
            and spun[0]["args"]["runner"] == spin_runner["runner"] and spun[0]["answered"] == "ok"
            and spun[0]["t"] > fail["answered_t"] and echoed == [],
