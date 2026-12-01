@@ -16,9 +16,10 @@
 // and the missing one in the shape's order; then each member in the
 // shape's order. A request's sources are read in two passes: every
 // entry's members, path and name first, and the encoded bound, before any
-// of them is decoded; its libraries, the one member it may leave out,
-// after them, each whole before the next. A line is written only when
-// Prima's encoder would write it, and as its bytes.
+// of them is decoded; its libraries, the one member a reagent's request
+// may leave out and a tincture's never names, after them, each whole
+// before the next. A line is written only when Prima's encoder would
+// write it, and as its bytes.
 //
 // Nothing a request carries reaches an error's text but through
 // ReadError.Sentence, the sentence the wire answers with, which quotes
@@ -293,8 +294,9 @@ type Request struct {
 	Libraries  []Library
 }
 
-// requestFields are a request's members but libraries, which it may
-// leave out.
+// requestFields are a request's members but libraries, which a reagent's
+// request may leave out and a tincture's has not: a tincture embeds no
+// library.
 var requestFields = []string{"version", "athanor_id", "language", "target_type", "resolve", "deadline", "sources"}
 
 // ReadRequest reads a build request's body strictly: its size, then
@@ -305,7 +307,9 @@ func ReadRequest(body []byte) (Request, *ReadError) {
 		return Request{}, err
 	}
 	members := maps.Clone(wire)
-	delete(members, "libraries")
+	if wire["target_type"] != "tincture" {
+		delete(members, "libraries")
+	}
 	if err := exact(members, requestFields, ""); err != nil {
 		return Request{}, err
 	}

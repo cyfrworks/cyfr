@@ -70,8 +70,10 @@ defmodule Prima.BuilderProtocol do
   which must hash to that digest, and the WIT files of its own package, a
   list of `{path, base64}` of 1 to `max_library_wit_files/0` files whose
   paths are plain `.wit` file names. No reference and no digest is named
-  twice. The libraries are inputs as the sources are: their bytes and
-  their WIT count with the sources against the one bound of
+  twice. A tincture embeds no library: its request has no `libraries`
+  member, and one that names it is refused as a member it does not have.
+  The libraries are inputs as the sources are: their bytes and their WIT
+  count with the sources against the one bound of
   `max_source_bytes/0`, so a request is no larger for them, refused
   `{:too_large, :inputs, total, max}` past it. The client resolved them
   under the caller, in the caller's own athanor, and the builder
@@ -307,7 +309,7 @@ defmodule Prima.BuilderProtocol do
 
   @typedoc """
   A build request as the client writes it and the builder reads it:
-  `libraries` only when it names some.
+  `libraries` only for a reagent that embeds some.
   """
   @type request :: %{
           required(:athanor_id) => String.t(),
@@ -710,7 +712,7 @@ defmodule Prima.BuilderProtocol do
 
   defp read_request_wire(wire) do
     with :ok <- current_version(wire),
-         :ok <- exact(Map.delete(wire, "libraries"), @request_fields, ""),
+         :ok <- exact(request_members(wire), @request_fields, ""),
          {:ok, athanor_id} <- athanor_field(wire),
          {:ok, language, target_type} <- pairing(wire),
          {:ok, resolve} <- boolean_field(wire, "resolve"),
@@ -730,6 +732,11 @@ defmodule Prima.BuilderProtocol do
       {:ok, if(libraries == [], do: request, else: Map.put(request, :libraries, libraries))}
     end
   end
+
+  # A reagent's request may name the libraries it embeds; a tincture's has
+  # no such member, so one that names it is refused as a member unknown.
+  defp request_members(%{"target_type" => "tincture"} = wire), do: wire
+  defp request_members(wire), do: Map.delete(wire, "libraries")
 
   @doc "The body of a health request."
   @spec encode_health_request() :: binary()

@@ -270,7 +270,7 @@ func embedding(files ...string) builderprotocol.Request {
 // A reagent that embeds libraries is planned with the Nth library's WIT
 // and bytes at wit/deps/embeds-N/, in the request's order, beside the
 // sources, the template and cyfr:host's WIT, and its count given the
-// script; a tincture's request that names some builds without them.
+// script.
 func TestARustPlanLaysEachLibraryInItsFolder(t *testing.T) {
 	withRust(t)
 	withWac(t)
@@ -290,16 +290,6 @@ func TestARustPlanLaysEachLibraryInItsFolder(t *testing.T) {
 	})
 	if got := archived(t, plan); !maps.Equal(got, want) {
 		t.Fatalf("archive holds %v", slices.Sorted(maps.Keys(got)))
-	}
-	withNode(t)
-	tincture := request("javascript", "tincture", false, "package.json", "{}", "package-lock.json", "{}")
-	tincture.Libraries = embedding().Libraries
-	plan, err = Prepare(context.Background(), tincture, Options{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := archived(t, plan); len(plan.argv) != 6 || !maps.Equal(got, map[string]string{"package.json": "{}", "package-lock.json": "{}"}) {
-		t.Fatalf("a tincture: argv %q, archive %v", plan.argv[3:], got)
 	}
 }
 

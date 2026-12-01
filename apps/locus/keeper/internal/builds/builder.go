@@ -12,8 +12,9 @@
 // a reagent that embeds libraries, the Cargo seed, the host's WIT a
 // reagent compiles against. What the wire's reader refused already (the
 // pairing of language and type, sources none or inputs past their bounds,
-// an unsafe path, a library's shape) is not checked again: a Request is
-// what builderprotocol.ReadRequest answered.
+// an unsafe path, a library's shape, a tincture that names libraries) is
+// not checked again: a Request is what builderprotocol.ReadRequest
+// answered.
 //
 // A build is one POSIX shell script, one of the three files under scripts/.
 // Its sources, for a reagent with the canonical Cargo.toml (Template) where
@@ -190,9 +191,7 @@ type Plan struct {
 // malformed for sources that do not make a build of the language and
 // unavailable for a toolchain, wac, a Cargo seed or the WIT this machine
 // lacks; or ctx's error, where ctx ended while the probe ran (available):
-// its deadline, context.DeadlineExceeded, or its cancel. Only a reagent
-// embeds libraries: a tincture's request that names some builds without
-// them.
+// its deadline, context.DeadlineExceeded, or its cancel.
 func Prepare(ctx context.Context, req builderprotocol.Request, o Options) (*Plan, error) {
 	sources := make(map[string][]byte, len(req.Sources))
 	for _, s := range req.Sources {
@@ -201,10 +200,8 @@ func Prepare(ctx context.Context, req builderprotocol.Request, o Options) (*Plan
 	if err := required(sources, req.Language); err != nil {
 		return nil, err
 	}
-	if req.Language == "rust" {
-		if err := unshadowed(sources, len(req.Libraries)); err != nil {
-			return nil, err
-		}
+	if err := unshadowed(sources, len(req.Libraries)); err != nil {
+		return nil, err
 	}
 	ok, err := available(ctx, req.Language)
 	switch {
@@ -213,7 +210,7 @@ func Prepare(ctx context.Context, req builderprotocol.Request, o Options) (*Plan
 	case !ok:
 		return nil, unavailable("the " + req.Language + " toolchain is not installed in this image")
 	}
-	if req.Language == "rust" && len(req.Libraries) > 0 && !composerAvailable() {
+	if len(req.Libraries) > 0 && !composerAvailable() {
 		return nil, unavailable(noComposer)
 	}
 	env := environment(os.Getenv)
