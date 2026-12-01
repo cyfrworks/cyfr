@@ -86,10 +86,11 @@ defmodule Cyfr.Release do
   end
 
   @doc """
-  The database's live slots, read with the server stopped: every `cell_leases`
-  row whose lease still stands on the database's clock, as
-  `%{node, owner, release, lease_until}` (`lease_until` in ISO 8601), the
-  answer `Arca.ControlPlane.roster/0` gives a running member.
+  The database's live slots, read with the server stopped: the file's one
+  `leases` row while its lease still stands on the database's clock, as
+  `%{node, owner, release, lease_until}` (`owner` the activation of the
+  opening that holds it, `lease_until` in ISO 8601), the answer
+  `Arca.ControlPlane.roster/0` gives a running server.
 
   `cyfr update` runs it once it has stopped its stack and before it
   snapshots anything, as
@@ -146,7 +147,7 @@ defmodule Cyfr.Release do
   restore id, and answer that id; a marker already written is answered
   as it stands, so a second run declares the same restore. The next boot
   consumes it before its gate opens (`ARCHITECTURE.md` §6.9). `cyfr
-  restore` runs it with the whole cell stopped, once every part of the
+  restore` runs it with the whole stack stopped, once every part of the
   backup is back, as
 
       bin/cyfr eval 'IO.puts("CYFR_RESTORE_ID=" <> Cyfr.Release.mark_restore())'

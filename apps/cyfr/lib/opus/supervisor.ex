@@ -16,7 +16,8 @@ defmodule Opus.Supervisor do
   child after it.
 
   Options, given by the composition root, which reads the configuration:
-  `slot_caps` (`{max, key_max}`, the execution slots' caps), `bind` and
+  `slot_caps` (`{max, key_max}`, the execution slots' caps, or the
+  `{module, function, args}` that answers them at this start), `bind` and
   `port` (where the host API listener binds), and `drain_ms` (how long
   the listener lets an open host call finish once it stops accepting) and
   `programs` (`Opus.Programs.start_link/1`'s options: the local box's URL
@@ -28,9 +29,15 @@ defmodule Opus.Supervisor do
   @spec start_link(keyword()) :: Supervisor.on_start()
   def start_link(opts), do: Supervisor.start_link(__MODULE__, opts, name: __MODULE__)
 
+  # The caps as given, or read at this start from the host's function
+  # that answers them, so a stored setting applied at the CYFR's opening
+  # counts.
+  defp slot_caps({module, function, args}), do: apply(module, function, args)
+  defp slot_caps({max, key_max}), do: {max, key_max}
+
   @impl true
   def init(opts) do
-    {max, key_max} = Keyword.fetch!(opts, :slot_caps)
+    {max, key_max} = slot_caps(Keyword.fetch!(opts, :slot_caps))
 
     Supervisor.init(
       [

@@ -69,7 +69,7 @@ defmodule Cyfr.Boundaries do
 
   And the registers:
 
-    * `ports/0` — the four ports of `ARCHITECTURE.md`; `sanctum_behaviours/0`
+    * `ports/0` — the five ports of `ARCHITECTURE.md`; `sanctum_behaviours/0`
       names those Sanctum declares.
     * `admission_entries/0` — every site that decides a request before, or
       instead of, the gate and records the decision itself.
@@ -2758,11 +2758,18 @@ defmodule Cyfr.Boundaries do
       declared_by: :arca,
       implemented_by: "Compendium.EntryPath and Compendium.AquaPath",
       written_at_boot_by: @boot_writer
+    },
+    %{
+      behaviour: "Cyfr.Instances.Resolver",
+      what: "which CYFRs this release holds, and which one a route reaches",
+      declared_by: :cyfr,
+      implemented_by: "Cyfr.Instances.Configured",
+      written_at_boot_by: @boot_writer
     }
   ]
 
   @doc """
-  The four ports of `ARCHITECTURE.md`, and only these. A fifth is an
+  The five ports of `ARCHITECTURE.md`, and only these. A sixth is an
   architecture change. A port's implementation is written at boot and read
   from `:persistent_term`, so Boundary sees no edge from the declaring
   module to it.

@@ -213,6 +213,95 @@ defmodule Cyfr.RuntimeConfig do
   defp secret_key_base_refusal(reason),
     do: "CYFR_SECRET_KEY_BASE #{reason}; generate one with `openssl rand -base64 48`"
 
+  @doc """
+  This CYFR's id, `CYFR_INSTANCE_ID` (`Prima.Instance`): 16 characters of
+  a to z and 2 to 7, which `cyfr init` mints once and the CYFR's file
+  records. Unset it is refused when `required?` (a production boot), and
+  otherwise `{:ok, nil}`: a development or test boot keeps its config
+  file's id. A refusal never quotes the value.
+  """
+  @spec instance_id(getenv, boolean()) :: {:ok, Prima.Instance.id() | nil} | {:error, String.t()}
+  def instance_id(getenv, required?) when is_function(getenv, 1) and is_boolean(required?) do
+    case blank_to_nil(getenv.("CYFR_INSTANCE_ID")) do
+      nil when required? ->
+        {:error,
+         "CYFR_INSTANCE_ID is not set. It names this CYFR, and its file records it: " <>
+           "`cyfr init` writes one into each new .env, and a CYFR that holds data needs " <>
+           "the id its file was made under."}
+
+      nil ->
+        {:ok, nil}
+
+      id ->
+        if Prima.Instance.valid_id?(id),
+          do: {:ok, id},
+          else:
+            {:error,
+             "CYFR_INSTANCE_ID must be 16 characters of a to z and 2 to 7, as " <>
+               "`cyfr init` writes it."}
+    end
+  end
+
+  # The setting a refused field of the description comes from.
+  @description_settings %{
+    id: "CYFR_INSTANCE_ID",
+    database: "CYFR_DATABASE_PATH",
+    storage: "CYFR_DATA_PATH, or CYFR_STORAGE and the CYFR_S3_ settings",
+    keyring: "CYFR_CRYPTO_KEYRING",
+    addresses: "CYFR_BROWSER with CYFR_PUBLIC_URL, and CYFR_LINK_PUBLIC",
+    link: "CYFR_LINK with CYFR_LINK_PUBLIC",
+    setup_token: "CYFR_SETUP_TOKEN"
+  }
+
+  @doc """
+  The description of the CYFR this environment configures
+  (`Cyfr.Instances.Description`), from what `config/runtime.exs` parsed of
+  its keys into the application environment (the suite's config writes
+  the same keys): its id
+  (`CYFR_INSTANCE_ID`), its database file, its storage, its keyring and the
+  fingerprint it accepts, its private and browser addresses, its link and
+  its setup token. It reads the environment and starts nothing, so a cold
+  `bin/cyfr eval` answers it too. A description the environment cannot
+  make raises, naming the setting.
+  """
+  @spec instance_description() :: Cyfr.Instances.Description.t()
+  def instance_description do
+    fields = %{
+      id: Application.get_env(:cyfr, :instance_id),
+      database: Application.get_env(:cyfr, :database),
+      storage: Application.get_env(:cyfr, :storage),
+      keyring: %{
+        ring: Application.get_env(:sanctum, :crypto_keyring),
+        accept: Application.get_env(:cyfr, :crypto_keyring_fingerprint_accept)
+      },
+      addresses: %{
+        private: Application.get_env(:sanctum, :private_address),
+        browser: configured_browser()
+      },
+      link: Application.get_env(:cyfr, :link, :off),
+      setup_token: Application.get_env(:sanctum, :setup_token)
+    }
+
+    case Cyfr.Instances.Description.new(fields) do
+      {:ok, description} ->
+        description
+
+      {:error, {field, sentence}} ->
+        raise "[Cyfr] FATAL: #{sentence} Its setting is " <>
+                Map.get(@description_settings, field, "unknown") <> "."
+    end
+  end
+
+  defp configured_browser do
+    case Application.get_env(:sanctum, :browser) do
+      kind when kind in [:tailnet, :domain, :proxy] ->
+        {kind, Application.get_env(:sanctum, :browser_address)}
+
+      _none ->
+        nil
+    end
+  end
+
   @keyring_form ~s({"primary":"label","keys":{"label":"<base64, at least 32 bytes>"}})
 
   @doc """
@@ -930,6 +1019,14 @@ defmodule Cyfr.RuntimeConfig do
         ok
     end
   end
+
+  @doc """
+  The tunnel key's public half `resolve_link/3` derives the private
+  address from: `CYFR_LINK_PUBLIC` as the boot read it, or the development
+  key's when it is unset, which only a development or test boot reaches.
+  """
+  @spec link_public(String.t() | nil) :: String.t()
+  def link_public(text), do: blank_to_nil(text) || @development_link_public
 
   @doc """
   The link service's key to the control channel, `CYFR_LINK_SECRET` as

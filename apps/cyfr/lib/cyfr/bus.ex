@@ -58,6 +58,7 @@ defmodule Cyfr.Bus do
     FileListed,
     FileOffer,
     FrameCredential,
+    InstanceEvent,
     LayoutPublished,
     McpServers,
     Notify,
@@ -504,6 +505,18 @@ defmodule Cyfr.Bus do
       reason: "the audience is the operator, outside any athanor"
     },
     %{
+      key: :instances,
+      scope: :global,
+      struct: InstanceEvent,
+      match: {:exact, "instances"},
+      template: "instances",
+      producers: ["Cyfr.Instances.Owner"],
+      consumers: [],
+      reason:
+        "the host's own topic: an opening of a CYFR opened, is closing or closed, " <>
+          "named by its instance and carrying none of its data"
+    },
+    %{
       key: :health_check,
       scope: :global,
       struct: Ping,
@@ -903,6 +916,10 @@ defmodule Cyfr.Bus do
   @spec platform_notify() :: String.t()
   def platform_notify, do: "platform:notify"
 
+  @doc "The openings of CYFRs (`Cyfr.Bus.InstanceEvent`), the host's own topic."
+  @spec instances() :: String.t()
+  def instances, do: "instances"
+
   @doc "A health probe's round trip (`Cyfr.Bus.Ping`)."
   @spec health_check(term()) :: String.t()
   def health_check(nonce), do: "health_check:#{nonce}"
@@ -1040,12 +1057,21 @@ defmodule Cyfr.Bus do
   # commit. The check is the calling process's own transaction, on the
   # repository it uses.
   defp committed!(door) do
-    if Arca.in_transaction?() do
+    if in_transaction?() do
       raise ArgumentError,
             "Cyfr.Bus.#{door} was called inside a transaction: publish after it commits"
     end
 
     :ok
+  end
+
+  # Between two openings of a CYFR no pool runs, and the repo's lookup
+  # raises: no transaction can be open in this process then. An opening's
+  # end is announced in that gap.
+  defp in_transaction? do
+    Arca.in_transaction?()
+  rescue
+    RuntimeError -> false
   end
 
   @doc """

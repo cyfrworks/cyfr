@@ -19,20 +19,20 @@ defmodule Cyfr.Platform.Settings do
   boot migrated:
 
     1. `install!/0` hands the roster's defaults and stale policies to
-       Arca, so `effective/1` answers.
-    2. `check_pins!/0` refuses the boot when this member's environment
-       pins a key to one value and a live member's recorded pin holds
-       another, naming the key and both members. A pinned value changes
-       cell-wide by stopping every member that holds the old pin before
-       the first one starts with the new.
+       Arca, so `effective/1` answers: once, at the server's start.
+    2. `check_pins!/0` refuses an opening of the CYFR when this server's
+       environment pins a key to one value and the live holder's recorded
+       pin holds another, naming the key and both. A pinned value changes
+       by stopping the server that holds the old pin before one starts
+       with the new.
     3. `apply/0` reads the store once (an unreadable store refuses the
-       boot) and applies each restart-scoped row and the log level's row
+       opening) and applies each restart-scoped row and the log level's row
        through the entry's apply function. What it applied, or the value
        this member was configured with, is the setting's **active** value
        until the next boot; `list/0` alone shows the desired one.
 
   A member's pins are recorded under its `(node, generation)` by the
-  claim that wins its slot (`claimed/1`, called by `Cyfr.Cell`), which
+  claim that wins its slot (`claimed/1`, called by `Cyfr.Instances.Lease`), which
   also retires the pins of the slot's earlier generations and of every
   member whose slot is no longer held. Once the member holds its slot,
   its settings process writes each pinned value to the store as the
@@ -148,8 +148,8 @@ defmodule Cyfr.Platform.Settings do
   Refuse the boot when this member's environment pins a key to a value
   other than the one a live member recorded for it, naming the key and
   both members. A pin on one member and none on another is a divergence
-  `list/0` shows, not a refusal. Without a claimant there is no cell and
-  nothing to check.
+  `list/0` shows, not a refusal. Without a claimant there is no lease
+  and nothing to check.
   """
   @spec check_pins!() :: :ok
   def check_pins! do
@@ -313,7 +313,7 @@ defmodule Cyfr.Platform.Settings do
   # ---------------------------------------------------------------------------
 
   @doc """
-  The claim step `Cyfr.Cell` runs each time it wins `slot`: retire the
+  The claim step `Cyfr.Instances.Lease` runs each time it wins `slot`: retire the
   pins the slot's earlier generations recorded and those of every member
   whose slot is no longer held, then record this member's environment
   pins under `(node, generation)`.
