@@ -21,7 +21,7 @@ defmodule Arca.UsersMarkingRaceTest do
   import Ecto.Query, only: [from: 2, where: 2]
 
   alias Arca.{ControlPlane, Doors, Users}
-  alias Arca.Schemas.{CellLease, PersonIdentity, ServerAllowlistEntry, User}
+  alias Arca.Schemas.{Lease, PersonIdentity, ServerAllowlistEntry, User}
   alias Ecto.Adapters.SQL.Sandbox
 
   defp unboxed(fun), do: Sandbox.unboxed_run(Arca.Repo, fun)
@@ -46,7 +46,7 @@ defmodule Arca.UsersMarkingRaceTest do
     node = "node-#{System.unique_integer([:positive])}"
 
     on_exit(fn ->
-      unboxed(fn -> Arca.Repo.delete_all(from(l in CellLease, where: l.node == ^node)) end)
+      unboxed(fn -> Arca.Repo.delete_all(from(l in Lease, where: l.node == ^node)) end)
     end)
 
     {:ok, slot} = unboxed(fn -> ControlPlane.take(node, node <> "#boot", 60_000) end)

@@ -13,7 +13,7 @@ defmodule Arca.DeviceCertificatesTest do
   it was issued to.
   """
 
-  # Takes the cell's slot, which is process-wide; each case restores it.
+  # Takes the lease row, which is process-wide; each case restores it.
   use ExUnit.Case, async: false
 
   import Ecto.Query, only: [from: 2]

@@ -14,10 +14,9 @@ defmodule Arca.SchemaFingerprint do
   other version. There is no upgrade path: the refusal names the database
   to recreate.
 
-  Verified on every boot, whether the boot migrated or an operator did,
-  as the boot's first read of a row (`Cyfr.Application.start/2`, with the
-  tenant-table roster), by `Cyfr.Release.migrate/0`, and by the test
-  suite before it touches the database.
+  Verified at every opening of a file, whether the opening migrated it or
+  an operator did, as its first read of a row (`Arca.Instance`, with the
+  tenant-table roster), and by `Cyfr.Release.migrate/0`.
   """
 
   require Logger
@@ -47,38 +46,39 @@ defmodule Arca.SchemaFingerprint do
 
   `:ok` when they agree; `{:error, message}` when the database was built
   from a different schema, records none, or cannot be read. The message
-  is the refusal.
+  is the refusal, naming `database`, the file read: by default the one
+  `Arca.Repo`'s configuration names.
   """
-  @spec verify() :: :ok | {:error, String.t()}
-  def verify do
+  @spec verify(Path.t()) :: :ok | {:error, String.t()}
+  def verify(database \\ configured()) do
     case Arca.ServerMetaStorage.get(@key) do
       {:ok, @fingerprint} ->
         :ok
 
       {:ok, recorded} ->
-        {:error, refusal("was built from a different schema (#{recorded})")}
+        {:error, refusal(database, "was built from a different schema (#{recorded})")}
 
       {:error, :not_found} ->
-        {:error, refusal("records no schema fingerprint")}
+        {:error, refusal(database, "records no schema fingerprint")}
 
       {:error, reason} ->
         Logger.error("[Arca.SchemaFingerprint] the fingerprint read failed: #{inspect(reason)}")
-        {:error, refusal("could not be read")}
+        {:error, refusal(database, "could not be read")}
     end
   end
 
-  @doc "`verify/0`, raising the refusal."
-  @spec verify!() :: :ok
-  def verify! do
-    case verify() do
+  @doc "`verify/1`, raising the refusal."
+  @spec verify!(Path.t()) :: :ok
+  def verify!(database \\ configured()) do
+    case verify(database) do
       :ok -> :ok
       {:error, message} -> raise message
     end
   end
 
-  defp refusal(what) do
-    database = Application.get_env(:arca, Arca.Repo, [])[:database] || "the database"
+  defp configured, do: Application.get_env(:arca, Arca.Repo, [])[:database] || "the database"
 
+  defp refusal(database, what) do
     "[Arca] FATAL: #{database} #{what}; this release's schema is #{@fingerprint}. " <>
       "There is no upgrade path. Delete the database (the SQLite file and its -wal/-shm " <>
       "siblings) and restart so it is created fresh."

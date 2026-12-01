@@ -18,7 +18,7 @@ defmodule Arca.ProvisioningClaimsTest do
   import Prima.Test.Wait
 
   alias Arca.ProvisioningClaims, as: Claims
-  alias Arca.Schemas.CellLease
+  alias Arca.Schemas.Lease
 
   @lease_ms 60_000
 
@@ -42,6 +42,7 @@ defmodule Arca.ProvisioningClaimsTest do
     now = Arca.ServerMetaStorage.now!()
 
     row = %{
+      id: 1,
       node: node,
       owner: node <> "#boot_a",
       generation: 1,
@@ -53,7 +54,7 @@ defmodule Arca.ProvisioningClaimsTest do
       updated_at: now
     }
 
-    {1, _} = Arca.Repo.insert_all(CellLease, [row])
+    {1, _} = Arca.Repo.insert_all(Lease, [row])
     %{node: node, owner: row.owner, generation: 1, fence: 1}
   end
 
@@ -63,7 +64,7 @@ defmodule Arca.ProvisioningClaimsTest do
       slot: slot
     } do
       {1, _} =
-        Arca.Repo.update_all(from(l in CellLease, where: l.node == ^slot.node),
+        Arca.Repo.update_all(from(l in Lease, where: l.node == ^slot.node),
           set: [owner: slot.node <> "#boot_b", generation: 2, fence: 2]
         )
 
@@ -77,7 +78,7 @@ defmodule Arca.ProvisioningClaimsTest do
       past = DateTime.add(Arca.ServerMetaStorage.now!(), -1_000, :millisecond)
 
       {1, _} =
-        Arca.Repo.update_all(from(l in CellLease, where: l.node == ^slot.node),
+        Arca.Repo.update_all(from(l in Lease, where: l.node == ^slot.node),
           set: [lease_until: past]
         )
 
@@ -115,7 +116,7 @@ defmodule Arca.ProvisioningClaimsTest do
     # the lease writes it.
     defp take_over!(slot) do
       {1, _} =
-        Arca.Repo.update_all(from(l in CellLease, where: l.node == ^slot.node),
+        Arca.Repo.update_all(from(l in Lease, where: l.node == ^slot.node),
           set: [owner: slot.node <> "#boot_b", generation: slot.generation + 1, fence: 2]
         )
 
@@ -143,7 +144,7 @@ defmodule Arca.ProvisioningClaimsTest do
       past = DateTime.add(Arca.ServerMetaStorage.now!(), -1_000, :millisecond)
 
       {1, _} =
-        Arca.Repo.update_all(from(l in CellLease, where: l.node == ^slot.node),
+        Arca.Repo.update_all(from(l in Lease, where: l.node == ^slot.node),
           set: [lease_until: past]
         )
 
@@ -281,7 +282,7 @@ defmodule Arca.ProvisioningClaimsTest do
     assert_received :queried
   end
 
-  test "a lease is compared on the cell's one clock, and this module keeps no copy of it", %{
+  test "a lease is compared on the database's one clock, and this module keeps no copy of it", %{
     actor: actor
   } do
     # The lease `claim/5` wrote is bracketed by two readings of the shared

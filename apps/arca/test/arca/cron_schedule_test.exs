@@ -839,7 +839,7 @@ defmodule Arca.CronScheduleTest do
   defp take_over!(%{node: node, generation: generation}) do
     {1, _} =
       Arca.Repo.update_all(
-        from(l in Arca.Schemas.CellLease, where: l.node == ^node),
+        from(l in Arca.Schemas.Lease, where: l.node == ^node),
         set: [owner: node <> "#boot_b", generation: generation + 1]
       )
 
@@ -852,7 +852,7 @@ defmodule Arca.CronScheduleTakeoverTest do
   A stale member's run writes to an ordinary schedule's row, in the
   sequence that makes one stale with no clock drift and no edit to the
   lease row: the member's cached standing passes, its lease runs out on
-  the cell's clock, a successor takes the slot through
+  the database's clock, a successor takes the slot through
   `Arca.ControlPlane.take/3`, and only then does the write go on.
   `record_run/3` and `record_error/4` check the member's slot in their own
   transaction, under the write lock, so the row's counters, `last_run_at`
@@ -871,7 +871,7 @@ defmodule Arca.CronScheduleTakeoverTest do
   import Ecto.Query, only: [from: 2]
 
   alias Arca.{ControlPlane, CronSchedule}
-  alias Arca.Schemas.CellLease
+  alias Arca.Schemas.Lease
   alias Arca.Schemas.CronSchedule, as: ScheduleRow
   alias Ecto.Adapters.SQL.Sandbox
 
@@ -896,7 +896,7 @@ defmodule Arca.CronScheduleTakeoverTest do
       unboxed(fn ->
         Arca.Repo.delete_all(from(s in ScheduleRow, where: s.athanor_id == ^athanor))
         Arca.Repo.delete_all(from(a in Arca.Schemas.Athanor, where: a.id == ^athanor))
-        Arca.Repo.delete_all(from(l in CellLease, where: l.node == ^node))
+        Arca.Repo.delete_all(from(l in Lease, where: l.node == ^node))
       end)
 
       for {key, value} <- saved do
@@ -998,7 +998,7 @@ defmodule Arca.CronScheduleTakeoverTest do
     ControlPlane.record({:held, 60_000})
   end
 
-  # The lease runs out on the cell's clock with no edit to its row, and a
+  # The lease runs out on the database's clock with no edit to its row, and a
   # successor takes the slot over through `take/3`. `take/3` records what
   # it won in this VM's standing; the successor is another member, so this
   # member's own standing is put back.
@@ -1018,7 +1018,7 @@ defmodule Arca.CronScheduleTakeoverTest do
   defp await_expiry(node, tries) do
     expired? =
       unboxed(fn ->
-        {:ok, %{lease_until: lease_until}} = ControlPlane.slot(node)
+        {:ok, %{lease_until: lease_until}} = ControlPlane.slot()
         DateTime.compare(lease_until, Arca.ServerMetaStorage.now!()) != :gt
       end)
 

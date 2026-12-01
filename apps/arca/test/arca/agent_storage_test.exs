@@ -24,7 +24,7 @@ defmodule Arca.AgentStorageTest do
 
   alias Arca.AgentStorage
   alias Arca.ProvisioningClaims, as: Claims
-  alias Arca.Schemas.CellLease
+  alias Arca.Schemas.Lease
   alias Arca.{StorageProjectionChanges, StorageProjectionRoots}
 
   @lease_ms 60_000
@@ -43,6 +43,7 @@ defmodule Arca.AgentStorageTest do
     now = Arca.ServerMetaStorage.now!()
 
     row = %{
+      id: 1,
       node: node,
       owner: node <> "#boot_a",
       generation: 1,
@@ -54,7 +55,7 @@ defmodule Arca.AgentStorageTest do
       updated_at: now
     }
 
-    {1, _} = Arca.Repo.insert_all(CellLease, [row])
+    {1, _} = Arca.Repo.insert_all(Lease, [row])
     %{node: node, owner: row.owner, generation: 1, fence: 1}
   end
 

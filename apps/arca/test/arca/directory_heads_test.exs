@@ -18,7 +18,7 @@ defmodule Arca.DirectoryHeadsTest do
   verified past the caller's bound; every other stays.
   """
 
-  # Takes the cell's slot, which is process-wide; each case restores it.
+  # Takes the lease row, which is process-wide; each case restores it.
   use ExUnit.Case, async: false
 
   import Ecto.Query, only: [from: 2]
@@ -727,7 +727,7 @@ defmodule Arca.DirectoryHeadsRaceTest do
   alias Arca.{PersonIdentities, SessionStorage}
 
   alias Arca.Schemas.{
-    CellLease,
+    Lease,
     DeviceCertificate,
     DirectoryHead,
     PairedClient,
@@ -815,7 +815,7 @@ defmodule Arca.DirectoryHeadsRaceTest do
     node = "node-#{System.unique_integer([:positive])}"
 
     on_exit(fn ->
-      unboxed(fn -> Arca.Repo.delete_all(from(l in CellLease, where: l.node == ^node)) end)
+      unboxed(fn -> Arca.Repo.delete_all(from(l in Lease, where: l.node == ^node)) end)
 
       for {key, value} <- saved do
         if value == :absent,

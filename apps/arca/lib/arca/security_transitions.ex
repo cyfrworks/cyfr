@@ -678,7 +678,7 @@ defmodule Arca.SecurityTransitions do
   its value a new restore id), or answer the one already written, so
   running it twice marks one restore. `cyfr restore` runs it through
   `Cyfr.Release.mark_restore/0` once the backup's parts are back and
-  before the server starts; the boot consumes it (`restore/1`).
+  before the server starts; the next opening consumes it (`restore/1`).
   """
   @spec mark_restore(Prima.Actor.t()) :: {:ok, String.t()} | {:error, term()}
   def mark_restore(%Prima.Actor{scope: :platform, system: true}) do
@@ -728,7 +728,7 @@ defmodule Arca.SecurityTransitions do
   state, so a device its person removed stays out after the restore. It
   then deletes the marker it read, so a retry after commit finds no
   marker and moves nothing, and a crash before commit leaves the marker
-  for the next boot. A suspended paired client stays suspended: its
+  for the next opening. A suspended paired client stays suspended: its
   device comes back by a fresh hello, as a new client
   (`Sanctum.DeviceUnlock`), and a passkey by a fresh sign-in
   (`Sanctum.SignIn`).
@@ -921,7 +921,7 @@ defmodule Arca.SecurityTransitions do
     Enum.sort(ids || [])
   end
 
-  # Every open run ends terminal, so boot recovery resumes none: an open
+  # Every open run ends terminal, so an opening's recovery resumes none: an open
   # execution `failed`, its open attempt `lapsed` with outcome `uncertain`
   # and that attempt's pending write intents `uncertain` (what the sweep's
   # lapse writes, `Arca.ExecutionAttempts.lapse!/3`), and an open turn

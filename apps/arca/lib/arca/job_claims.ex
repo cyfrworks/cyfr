@@ -15,7 +15,7 @@ defmodule Arca.JobClaims do
   no `athanor_id`: several kinds have no athanor at all.
 
   `claim/4` takes an owner as an argument, and the row admits exactly one
-  holder: two boots that both ask cost one wasted conditional update,
+  holder: two owners that both ask cost one wasted conditional update,
   never a second holder.
 
     * `claim/4` takes the row for `owner`: a fresh row at fence 1, or a
@@ -106,12 +106,13 @@ defmodule Arca.JobClaims do
         }
 
   @doc """
-  The `key` of a job the server has exactly one of — retention, the seed
-  release, the notice of stored grants to make again. The kinds that name a thing of their own (a worker service, a
-  credential) carry that thing's id instead.
+  The `key` of a job the CYFR has exactly one of — retention, the seed
+  release, the notice of stored grants to make again. The kinds that name
+  a thing of their own (a worker service, a credential) carry that thing's
+  id instead.
   """
-  @spec cell_key() :: String.t()
-  def cell_key, do: "cell"
+  @spec instance_key() :: String.t()
+  def instance_key, do: "instance"
 
   @doc """
   Take the claim for `(kind, key)` on behalf of `owner`, for `lease_ms`.

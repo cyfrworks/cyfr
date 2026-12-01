@@ -26,7 +26,7 @@ defmodule Arca.FrameCredentialsTest do
 
   alias Arca.ControlPlane
   alias Arca.FrameCredentials
-  alias Arca.Schemas.{CellLease, FrameCredential}
+  alias Arca.Schemas.{Lease, FrameCredential}
 
   @keys [
     {Arca.ControlPlane, :standing},
@@ -92,7 +92,7 @@ defmodule Arca.FrameCredentialsTest do
 
   defp take_over!(slot) do
     {1, _} =
-      Arca.Repo.update_all(from(l in CellLease, where: l.node == ^slot.node),
+      Arca.Repo.update_all(from(l in Lease, where: l.node == ^slot.node),
         set: [owner: "someone-else", generation: slot.generation + 1]
       )
 
@@ -142,7 +142,7 @@ defmodule Arca.FrameCredentialsTest do
 
     test "a stale owner mints nothing", %{actor: actor, slot: slot} do
       {1, _} =
-        Arca.Repo.update_all(from(l in CellLease, where: l.node == ^slot.node),
+        Arca.Repo.update_all(from(l in Lease, where: l.node == ^slot.node),
           set: [owner: "someone-else", generation: slot.generation + 1]
         )
 

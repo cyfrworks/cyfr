@@ -413,7 +413,7 @@ defmodule Arca.SharedThreadsRaceTest do
   import Ecto.Query, only: [from: 2]
 
   alias Arca.{ControlPlane, SharedThreads}
-  alias Arca.Schemas.{CellLease, SharedThread, SharedThreadMember}
+  alias Arca.Schemas.{Lease, SharedThread, SharedThreadMember}
   alias Ecto.Adapters.SQL.Sandbox
 
   defp server, do: Prima.Actor.system()
@@ -480,7 +480,7 @@ defmodule Arca.SharedThreadsRaceTest do
     node = "node-#{System.unique_integer([:positive])}"
 
     on_exit(fn ->
-      unboxed(fn -> Arca.Repo.delete_all(from(l in CellLease, where: l.node == ^node)) end)
+      unboxed(fn -> Arca.Repo.delete_all(from(l in Lease, where: l.node == ^node)) end)
     end)
 
     for key <- @slot_keys, do: Prima.Test.Env.erase_persistent_term(key)

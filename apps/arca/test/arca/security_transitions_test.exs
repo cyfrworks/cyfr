@@ -918,8 +918,9 @@ defmodule Arca.SecurityTransitionsTest do
     now = DateTime.utc_now()
 
     {1, _} =
-      Arca.Repo.insert_all(Arca.Schemas.CellLease, [
+      Arca.Repo.insert_all(Arca.Schemas.Lease, [
         %{
+          id: 1,
           node: node,
           owner: node <> "#boot_b",
           generation: 2,

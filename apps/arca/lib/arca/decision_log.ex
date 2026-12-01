@@ -149,7 +149,7 @@ defmodule Arca.DecisionLog do
   def max_writers, do: @max_writers
 
   @doc """
-  The writer supervisor, a child of `Arca.Supervisor` started after
+  The writer supervisor, a child of `Arca.Instance` started after
   `Arca.WriteTurn`, so it stops, draining its writers, while the turn and
   the pool are still up.
   """

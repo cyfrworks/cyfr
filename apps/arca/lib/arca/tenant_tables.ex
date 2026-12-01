@@ -4,7 +4,7 @@
 defmodule Arca.TenantTables do
   @moduledoc """
   The closed roster of athanor-scoped tables, held to the live schema at
-  every boot (`verify_roster!/1`), so every table that carries
+  every opening of a file (`verify_roster!/1`, `Arca.Instance`), so every table that carries
   `athanor_id` is named here or in `not_athanor_scoped/0` with its reason.
   Nothing in the product deletes an athanor; a test erases the rows it
   made through this roster (`Arca.Test.TenantTables.delete_all_for/1`).
@@ -27,7 +27,7 @@ defmodule Arca.TenantTables do
 
   # Every table carrying `athanor_id`, children first. `verify_roster!/1`
   # checks this against the live schema, so a new athanor-scoped table
-  # fails the boot until it is named. Two of them may hold rows with no
+  # fails every opening until it is named. Two of them may hold rows with no
   # athanor — `sessions` and `decision_logs`: a null-tenant decision is
   # the host's, purged under its own retention.
   @roster [
@@ -108,13 +108,13 @@ defmodule Arca.TenantTables do
   # `server_meta` is the server's own facts — the schema and keyring
   # fingerprints — one row per key and no tenant at all.
   #
-  # `cell_leases` and `job_claims` are the cell's: which node holds a member
-  # slot, and who is running one of the cell's singleton jobs. A cell has no
+  # `leases` and `job_claims` are the CYFR's own: which opening holds its
+  # file, and who is running one of its singleton jobs. Neither has an
   # athanor, and several job kinds have no athanor at all; a claim naming an
   # athanor's credential in its `key` is a mutual-exclusion token and grants
   # no reach into that athanor, so it is not the athanor's row to delete.
   #
-  # `platform_settings` and `settings_pins` are the cell's settings and
+  # `platform_settings` and `settings_pins` are the CYFR's settings and
   # each member's environment pins of them: node facts every member reads
   # alike, which no athanor owns.
   #
@@ -138,7 +138,7 @@ defmodule Arca.TenantTables do
   @not_athanor_scoped [
     "registry_tokens",
     "server_meta",
-    "cell_leases",
+    "leases",
     "job_claims",
     "platform_settings",
     "settings_pins",

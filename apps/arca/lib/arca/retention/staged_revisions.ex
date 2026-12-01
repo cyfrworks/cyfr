@@ -8,8 +8,8 @@ defmodule Arca.Retention.StagedRevisions do
   abandoned work, and the revision a commit replaced once N days have
   passed since that commit. The sweep moves no pointer.
 
-  Collection deletes objects a successor boot may be staging against, so
-  it runs only on a server that holds its slot
+  Collection deletes objects a successor opening may be staging against,
+  so it runs only on an opening that holds the lease
   (`Arca.ControlPlane.held?/0`): anywhere else it refuses as
   `{:error, :control_plane_lost}`. One sweep collects at most `limit/0`
   prefixes per athanor; the next takes up where it stopped.

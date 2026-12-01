@@ -14,13 +14,13 @@ defmodule Arca.PendingConfirmationsTest do
   rebuilds the `Prima.Confirmation` whose digest the proof covered.
   """
 
-  # Takes the cell's slot, which is process-wide; each case restores it.
+  # Takes the lease row, which is process-wide; each case restores it.
   use ExUnit.Case, async: false
 
   import Ecto.Query, only: [from: 2]
 
   alias Arca.{PairedClients, PendingConfirmations}
-  alias Arca.Schemas.{CellLease, PendingConfirmation}
+  alias Arca.Schemas.{Lease, PendingConfirmation}
   alias Prima.Confirmation
 
   setup tags do
@@ -722,7 +722,7 @@ defmodule Arca.PendingConfirmationsTest do
       {:ok, _} = open(actor, rec)
 
       {1, _} =
-        Arca.Repo.update_all(from(l in CellLease, where: l.node == ^slot.node),
+        Arca.Repo.update_all(from(l in Lease, where: l.node == ^slot.node),
           set: [owner: "someone-else", generation: slot.generation + 1]
         )
 
@@ -762,7 +762,7 @@ defmodule Arca.PendingConfirmationsRaceTest do
 
   alias Arca.Schemas.{
     Athanor,
-    CellLease,
+    Lease,
     DeviceCertificate,
     DirectoryHead,
     PairedClient,
@@ -875,7 +875,7 @@ defmodule Arca.PendingConfirmationsRaceTest do
     node = "node-#{System.unique_integer([:positive])}"
 
     on_exit(fn ->
-      unboxed(fn -> Arca.Repo.delete_all(from(l in CellLease, where: l.node == ^node)) end)
+      unboxed(fn -> Arca.Repo.delete_all(from(l in Lease, where: l.node == ^node)) end)
 
       for {key, value} <- saved do
         if value == :absent,

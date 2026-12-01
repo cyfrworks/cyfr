@@ -132,7 +132,7 @@ defmodule Arca.FencedPublication do
   end
 
   @typedoc """
-  The writer's slot, as `Arca.ControlPlane.take/3` won it. Only the node,
+  The writer's slot, as `Arca.ControlPlane.take/4` won it. Only the node,
   the owner and the generation are read; a `fence` it carries is ignored.
   """
   @type slot :: %{

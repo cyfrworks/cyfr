@@ -561,9 +561,9 @@ defmodule Arca.CronSchedule do
   # ---- Aqua lines -------------------------------------------------------------
 
   @doc """
-  The occurrences `claimed_by` (a boot) holds still `claimed` of every
-  schedule that holds a line for Aqua (`Row.aqua_line/0`), oldest due
-  first: what that boot's turn consumer (`Aqua.ScheduleTurns`) has to
+  The occurrences `claimed_by` (an opening's activation) holds still
+  `claimed` of every schedule that holds a line for Aqua
+  (`Row.aqua_line/0`), oldest due first: what that opening's turn consumer (`Aqua.ScheduleTurns`) has to
   start or end. Each is the occurrence's `id`, `athanor_id`,
   `schedule_id`, `scheduled_for` and `claimed_by`, with its schedule's
   `user_id`, `name`, `input` (the line), `maker` and `thread_id`. A
@@ -575,7 +575,7 @@ defmodule Arca.CronSchedule do
   it, and only a turn's admission moves it on (to `started`).
   """
   @spec aqua_claims(String.t()) :: {:ok, [map()]} | {:error, :database_error}
-  # arca:unscoped-ok a boot's consumer reads its own claims across every
+  # arca:unscoped-ok an opening's consumer reads its own claims across every
   # athanor, and acts on each under the actor its own row names.
   def aqua_claims(claimed_by) when is_binary(claimed_by) and claimed_by != "" do
     Errors.with_db_rescue("CronSchedule.aqua_claims", fn ->
