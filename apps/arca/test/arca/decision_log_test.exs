@@ -51,6 +51,44 @@ defmodule Arca.DecisionLogTest do
 
   defp admin, do: %{Prima.Actor.system() | platform_admin: true}
 
+  # The rows each read of decision_logs for `call_id` returned while `fun`
+  # ran, in whichever process ran it (the writers are processes of their
+  # own), from the repository's query telemetry.
+  defp rows_read(call_id, fun) do
+    parent = self()
+    handler = {__MODULE__, make_ref()}
+
+    :ok =
+      :telemetry.attach(
+        handler,
+        [:arca, :repo, :query],
+        fn _event, _measurements, metadata, _config ->
+          with "decision_logs" <- metadata[:source],
+               "SELECT" <> _ <- metadata[:query],
+               true <- call_id in List.wrap(metadata[:params]),
+               {:ok, %{num_rows: rows}} <- metadata[:result] do
+            send(parent, {:rows_read, handler, rows})
+          end
+        end,
+        nil
+      )
+
+    try do
+      answer = fun.()
+      {answer, drain_rows(handler, [])}
+    after
+      :telemetry.detach(handler)
+    end
+  end
+
+  defp drain_rows(handler, acc) do
+    receive do
+      {:rows_read, ^handler, rows} -> drain_rows(handler, [rows | acc])
+    after
+      0 -> Enum.reverse(acc)
+    end
+  end
+
   describe "append" do
     test "writes the admission, attributed to the actor", %{actor: actor} do
       decision = admitted()
@@ -90,20 +128,35 @@ defmodule Arca.DecisionLogTest do
       assert {:ok, %{admission: :admitted}} = DecisionLog.get(actor, decision.call_id)
     end
 
-    test "a call id another tenant holds is a conflict, and its row is left as it was",
+    test "a call id another tenant holds is a conflict, and its row is neither read nor written",
          %{actor: actor, other: other} do
       decision = admitted()
       assert :ok = DecisionLog.append(actor, decision)
 
       for stranger <- [other, nil] do
-        assert {:error, %AuditFailure{kind: :conflict, stage: :append}} =
-                 DecisionLog.append(stranger, decision)
+        {answer, returned} =
+          rows_read(decision.call_id, fn -> DecisionLog.append(stranger, decision) end)
+
+        assert {:error, %AuditFailure{kind: :conflict, stage: :append}} = answer
+        # The conflict read ran, and handed the writer none of the owner's rows.
+        assert returned != [] and Enum.all?(returned, &(&1 == 0)), inspect(returned)
       end
 
       assert {:error, :not_found} = DecisionLog.get(other, decision.call_id)
       assert {:error, :not_found} = DecisionLog.get_global(admin(), decision.call_id)
       assert {:ok, stored} = DecisionLog.get(actor, decision.call_id)
       assert {stored.athanor_id, stored.user_id} == {actor.athanor_id, actor.user_id}
+    end
+
+    # An actor whose athanor is "" passes append's guard, and its row stores
+    # "": a replay looks the row up by the athanor stamped on it.
+    test "an identical replay is idempotent for the athanor the row was stamped with",
+         %{actor: actor} do
+      unresolved = %{actor | athanor_id: ""}
+      decision = admitted()
+
+      assert :ok = DecisionLog.append(unresolved, decision)
+      assert :ok = DecisionLog.append(unresolved, decision)
     end
 
     test "a refusal before any caller is the host's row: no tenant, no person" do

@@ -881,6 +881,7 @@ defmodule Arca.CronSchedule do
 
   # In the create's transaction: the athanor's row is locked before the
   # count, so creates in one athanor count and insert one at a time.
+  # arca:unscoped-ok the row carries the actor's athanor, stamped by schedule_row/2.
   defp insert_schedule(actor, row, cap) do
     with {:ok, _athanor} <- lock_athanor(actor),
          :ok <- below_cap(actor, "schedule", cap) do
@@ -1014,6 +1015,7 @@ defmodule Arca.CronSchedule do
 
   # In the bind's transaction: the athanor's row is locked before the
   # count, so binds into one athanor count and insert one at a time.
+  # arca:unscoped-ok the row carries the actor's athanor, stamped by feed_row/2.
   defp insert_feed(actor, row, cap) do
     with {:ok, _athanor} <- lock_athanor(actor),
          :ok <- below_cap(actor, "feed", cap) do

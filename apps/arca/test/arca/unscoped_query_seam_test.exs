@@ -120,10 +120,10 @@ defmodule Arca.UnscopedQuerySeamTest do
         do: module
   end
 
-  # Top-level function bodies, paired with the line their head is on. The
-  # contiguous `#` comment lines directly above the head come with it, since
-  # that is where the tag goes — `@doc` blocks stay out, so prose mentioning
-  # an athanor cannot pass for scoping.
+  # Top-level function bodies, paired with the line their head is on and
+  # the lines they span. The contiguous `#` comment lines directly above
+  # the head come with it, since that is where the tag goes — `@doc` blocks
+  # stay out, so prose mentioning an athanor cannot pass for scoping.
   defp functions(lines) do
     starts = for {line, i} <- Enum.with_index(lines), line =~ ~r/^  defp? /, do: i
 
@@ -140,7 +140,9 @@ defmodule Arca.UnscopedQuerySeamTest do
     for {from, to} <- bounds do
       preamble = comments_above(lines, from)
       body = Enum.slice(lines, from, max(to - from, 1))
-      {from + 1, Enum.join(preamble ++ body, "\n")}
+
+      {from + 1, Enum.join(preamble ++ body, "\n"),
+       (from + 1 - length(preamble))..max(to, from + 1)}
     end
   end
 
@@ -198,9 +200,13 @@ defmodule Arca.UnscopedQuerySeamTest do
   # alias anywhere in the file whose target is one. An alias widens what a
   # name means and never narrows it: wherever in the file it is declared,
   # whatever its Elixir scope, and however many aliases share the name,
-  # each target is read alongside the plain reading.
-  defp queried_schemas(body, enclosing, tenant_schemas, by_short, aliases) do
+  # each target is read alongside the plain reading. The names are the
+  # body's text read as it always was, and beside it the module names the
+  # tokenizer finds on the function's lines (`tokened`), which reads a
+  # receiver (`Row.changeset(…)`) as its module.
+  defp queried_schemas(body, tokened, enclosing, tenant_schemas, by_short, aliases) do
     named = Regex.scan(~r/\b([A-Z][\w.]*)\b/, body) |> Enum.map(&Enum.at(&1, 1))
+    named = named ++ tokened
 
     from_self =
       if String.contains?(body, "__MODULE__") and enclosing in tenant_schemas,
@@ -224,8 +230,9 @@ defmodule Arca.UnscopedQuerySeamTest do
 
   # Every alias the file declares, at any depth, as the name it binds and
   # the tenant schemas it may stand for: `alias Mod`, `alias Mod, as: Name`
-  # and `alias Mod.{A, B}`, a target relative to another of the file's
-  # aliases or to `__MODULE__` expanded both ways. A target that names one
+  # `alias Mod.{A, B}` and `alias __MODULE__, as: Name`, a target relative
+  # to the file's other aliases or to `__MODULE__` read both as written and
+  # resolved. A target that names one
   # of the tree's modules is that module; one the tree does not define is
   # read by its last segment, as a bare name in a body is. A file the
   # parser refuses yields none, leaving the plain reading.
@@ -245,7 +252,7 @@ defmodule Arca.UnscopedQuerySeamTest do
     for {name, targets} <- names,
         schemas =
           targets
-          |> Enum.flat_map(&expand(&1, enclosing, names))
+          |> Enum.flat_map(&resolve(&1, enclosing, names, MapSet.new()))
           |> Enum.flat_map(&schema_of(&1, tenant_schemas, by_short, modules)),
         schemas != [],
         into: %{},
@@ -282,6 +289,9 @@ defmodule Arca.UnscopedQuerySeamTest do
     [{as || List.last(segments), Enum.join(segments, ".")}]
   end
 
+  defp alias_bindings({:__MODULE__, _, context}, as) when is_atom(context) and is_binary(as),
+    do: [{as, "__MODULE__"}]
+
   defp alias_bindings(_target, _as), do: []
 
   defp segments({:__aliases__, _, parts}) do
@@ -294,18 +304,27 @@ defmodule Arca.UnscopedQuerySeamTest do
 
   defp segments(_other), do: ["?"]
 
-  # The written target and each reading of its first segment through the
-  # file's other aliases or `__MODULE__`.
-  defp expand(target, enclosing, names) do
+  # The written target and every reading of it through the file's other
+  # aliases and `__MODULE__`, followed until no first segment is left to
+  # expand: a chain of aliases resolves whole, and a name already expanded
+  # on the way is not expanded again, so a cycle ends.
+  defp resolve(target, enclosing, names, seen) do
     [first | rest] = String.split(target, ".")
 
     heads =
-      case first do
-        "__MODULE__" -> List.wrap(enclosing)
-        _ -> Map.get(names, first, []) |> Enum.reject(&(&1 == target))
+      cond do
+        first == "__MODULE__" -> List.wrap(enclosing)
+        MapSet.member?(seen, first) -> []
+        true -> Map.get(names, first, [])
       end
 
-    [target | Enum.map(heads, &Enum.join([&1 | rest], "."))]
+    readings =
+      Enum.flat_map(
+        heads,
+        &resolve(Enum.join([&1 | rest], "."), enclosing, names, MapSet.put(seen, first))
+      )
+
+    [target | readings]
   end
 
   defp schema_of(target, tenant_schemas, by_short, modules) do
@@ -314,6 +333,14 @@ defmodule Arca.UnscopedQuerySeamTest do
       MapSet.member?(modules, target) -> []
       true -> List.wrap(Map.get(by_short, target |> String.split(".") |> List.last()))
     end
+  end
+
+  # Every module name the source's tokens name, with its line. A source the
+  # tokenizer refuses yields none, leaving the text's reading.
+  defp module_names(source) do
+    Prima.Test.CodeLines.aliases(source)
+  rescue
+    _ -> []
   end
 
   # The unscoped queries over a tenant-keyed table among `files`, each a
@@ -325,11 +352,13 @@ defmodule Arca.UnscopedQuerySeamTest do
     for {path, source} <- files,
         [_, enclosing] = Regex.run(~r/^defmodule ([\w.]+) do/m, source) || [nil, nil],
         aliases = aliases(source, enclosing, schemas, by_short, modules),
-        {line, body} <- functions(String.split(source, "\n")),
+        tokened = module_names(source),
+        {line, body, span} <- functions(String.split(source, "\n")),
         body =~ verbs,
         not (own_clauses(body) =~ @scoped),
         not (body =~ @tag_marker),
-        tables = queried_schemas(body, enclosing, schemas, by_short, aliases),
+        tokened = for({name, n} <- tokened, n in span, do: name),
+        tables = queried_schemas(body, tokened, enclosing, schemas, by_short, aliases),
         tables != [] do
       head = body |> String.split("\n") |> hd() |> String.trim()
       "#{Path.relative_to(path, @root)}:#{line}: #{head} (#{Enum.join(tables, ", ")})"
@@ -460,6 +489,28 @@ defmodule Arca.UnscopedQuerySeamTest do
             }
             def rows, do: Repo.all(DecisionLog)
           """,
+          chain: """
+            alias Arca.Schemas.DecisionLog, as: First
+            alias First, as: Second
+            alias Second, as: Third
+            def rows, do: Repo.all(Third)
+          """,
+          cycle: """
+            alias Arca.Schemas.DecisionLog, as: Row
+            alias Other, as: Loop
+            alias Loop, as: Other
+            def rows, do: Repo.all(Row)
+          """,
+          # A schema reached only as a call's receiver: the changeset it
+          # builds is the row the insert writes.
+          receiver: """
+            alias Arca.Schemas.DecisionLog, as: Row
+            def rows(attrs), do: attrs |> Row.create_changeset() |> Arca.Repo.insert()
+          """,
+          receiver_full_name: """
+            def rows(attrs),
+              do: attrs |> Arca.Schemas.DecisionLog.create_changeset() |> Arca.Repo.insert()
+          """,
           function_local_as: """
             def rows do
               alias Arca.Schemas.DecisionLog, as: Row
@@ -482,6 +533,19 @@ defmodule Arca.UnscopedQuerySeamTest do
       tagged = String.replace(body, "def rows", "# arca:unscoped-ok planted\n  def rows")
       assert offenders([planted_module("AliasProbe", tagged)], schemas, modules) == []
     end
+  end
+
+  # Planted: inside the schema itself, `alias __MODULE__, as: Name` names
+  # the schema.
+  test "a query through an alias of the enclosing schema is found" do
+    body = """
+      alias __MODULE__, as: Model
+      def rows, do: Repo.all(Model)
+    """
+
+    found = offenders([planted_module("Schemas.DecisionLog", body)], tenant_schemas(), modules())
+    assert length(found) == 1, "the query through alias __MODULE__ was not found"
+    assert hd(found) =~ "(Arca.Schemas.DecisionLog)"
   end
 
   # Planted: the alias reading only adds. Where an alias of a non-tenant
@@ -640,7 +704,7 @@ defmodule Arca.UnscopedQuerySeamTest do
     stale =
       for path <- sources(),
           source = Prima.Test.SourceTree.read(path),
-          {line, body} <- functions(String.split(source, "\n")),
+          {line, body, _span} <- functions(String.split(source, "\n")),
           body =~ @tag_marker,
           not (body =~ verbs) do
         head = body |> String.split("\n") |> hd() |> String.trim()
@@ -688,7 +752,7 @@ defmodule Arca.UnscopedQuerySeamTest do
   }
 
   defp tagged_functions(path) do
-    for {_line, body} <- functions(String.split(Prima.Test.SourceTree.read(path), "\n")),
+    for {_line, body, _span} <- functions(String.split(Prima.Test.SourceTree.read(path), "\n")),
         body =~ @tag_marker,
         [_, name] <- [Regex.run(~r/^\s*defp?\s+([a-z_]+[?!]?)/m, body)],
         into: MapSet.new(),
