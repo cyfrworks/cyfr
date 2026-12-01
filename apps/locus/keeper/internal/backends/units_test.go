@@ -1,0 +1,223 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+package backends
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	stdlog "log"
+	"net"
+	"net/http"
+	"os"
+	"os/exec"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/cyfr/locus/keeper/internal/backends/backendstest"
+	"github.com/cyfr/locus/keeper/internal/frame"
+	"github.com/cyfr/locus/keeper/internal/keeperclient"
+	"github.com/cyfr/locus/keeper/internal/listener"
+	"github.com/cyfr/locus/keeper/internal/protocol"
+	lb "github.com/cyfr/locus/keeper/internal/wire/locusbackends"
+	"github.com/cyfr/locus/keeper/internal/wire/macenvelope"
+)
+
+// The nonces are bounded by time: every nonce recorded is let go once its
+// ts plus the window has passed, whatever its version, so the count falls
+// to none; and a version holding MaxNonces live refuses another.
+func TestTheNoncesFallAfterTheWindow(t *testing.T) {
+	n := newNonces()
+	const now = int64(1_789_305_250_000)
+	for v := uint64(1); v <= 3; v++ {
+		for i := 0; i < 100; i++ {
+			inv := lb.Invoke{Owner: lb.Owner{Athanor: "ath_a", Server: "mcp_a", Generation: 1, Epoch: v},
+				Nonce: "n" + strconv.Itoa(i), Ts: uint64(now)}
+			if code := n.record(inv, now); code != "" {
+				t.Fatalf("nonce %d of version %d: %s", i, v, code)
+			}
+		}
+	}
+	if got := n.size(); got != 300 {
+		t.Fatalf("%d nonces live, want 300", got)
+	}
+	last := lb.Invoke{Owner: lb.Owner{Athanor: "ath_a", Server: "mcp_a", Generation: 1, Epoch: 1}, Nonce: "n0", Ts: uint64(now)}
+	if code := n.check(last, now+lb.NonceWindowMs); code != "replay" {
+		t.Fatalf("at the window's last millisecond a nonce is %q, want replay", code)
+	}
+	if code := n.check(last, now+lb.NonceWindowMs+1); code != "" {
+		t.Fatalf("past the window a nonce is %q", code)
+	}
+	if got := n.size(); got != 0 {
+		t.Fatalf("%d nonces live past the window, want none", got)
+	}
+	full := lb.Owner{Athanor: "ath_a", Server: "mcp_b", Generation: 1, Epoch: 1}
+	for i := 0; i < lb.MaxNonces; i++ {
+		if code := n.record(lb.Invoke{Owner: full, Nonce: "f" + strconv.Itoa(i), Ts: uint64(now)}, now); code != "" {
+			t.Fatalf("nonce %d: %s", i, code)
+		}
+	}
+	if code := n.check(lb.Invoke{Owner: full, Nonce: "one more", Ts: uint64(now)}, now); code != "nonce_cache_full" {
+		t.Fatalf("a version at its bound answers %q", code)
+	}
+}
+
+// The unread bound: past it, the session holding most drops its oldest,
+// whichever session's write passed it, and the count stays within it.
+func TestTheSessionHoldingMostDropsPastTheUnreadBound(t *testing.T) {
+	b := newBuffers(5000)
+	big := b.open("ss_big", false, nil)
+	small := b.open("ss_small", false, nil)
+	line := []byte(strings.Repeat("x", 1000) + "\n")
+	for i := 0; i < 4; i++ {
+		b.stdout(big, line)
+	}
+	b.stdout(small, line)
+	b.stdout(small, line) // passes the bound: big holds most
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.total > b.bound {
+		t.Fatalf("the count holds %d past its bound %d", b.total, b.bound)
+	}
+	if big.buf.Dropped() == 0 || small.buf.Dropped() != 0 {
+		t.Fatalf("dropped: big %d, small %d; the one holding most drops", big.buf.Dropped(), small.buf.Dropped())
+	}
+}
+
+// A relay that has not attached within its bound of the spawned is told as
+// a relay fault NotAttached, once; one that attached never is.
+func TestTheAttachBoundTellsARelayNotAttached(t *testing.T) {
+	inner := &scriptSpawn{k: &scriptKeeper{}, wake: make(chan struct{}, 1),
+		events: []keeperclient.Event{{Kind: keeperclient.EventSpawned, SpawnID: "sp_1"}}}
+	a := &attachBound{inner: inner, wait: 20 * time.Millisecond}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if e, err := a.Next(ctx); err != nil || e.Kind != keeperclient.EventSpawned {
+		t.Fatalf("first %v %v", e, err)
+	}
+	e, err := a.Next(ctx)
+	if err != nil || e.Kind != keeperclient.EventRelayFault || e.Code != NotAttached {
+		t.Fatalf("past the bound: %v %v", e, err)
+	}
+	attached := &scriptSpawn{k: &scriptKeeper{}, wake: make(chan struct{}, 1), events: []keeperclient.Event{
+		{Kind: keeperclient.EventSpawned, SpawnID: "sp_2"}, {Kind: keeperclient.EventAttached}}}
+	b := &attachBound{inner: attached, wait: 20 * time.Millisecond}
+	for range 2 {
+		if _, err := b.Next(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	quiet, stop := context.WithTimeout(ctx, 100*time.Millisecond)
+	defer stop()
+	if e, err := b.Next(quiet); err == nil {
+		t.Fatalf("an attached relay told %v", e)
+	}
+}
+
+// A panic in a handler ends the role, which net/http would otherwise
+// recover and fail that request alone: run as a child of this test, a
+// served service whose handler panics ends its process.
+func TestAHandlersPanicEndsTheRole(t *testing.T) {
+	if os.Getenv("BACKENDS_HANDLER_PANIC") == "1" {
+		handlerPanicChild()
+		return
+	}
+	cmd := exec.Command(os.Args[0], "-test.run=^TestAHandlersPanicEndsTheRole$", "-test.count=1")
+	cmd.Env = append(os.Environ(), "BACKENDS_HANDLER_PANIC=1")
+	out, err := cmd.CombinedOutput()
+	if err == nil || !strings.Contains(string(out), "backends: the service's handler panicked") ||
+		strings.Contains(string(out), "the role lived on") {
+		t.Fatalf("the child ended %v:\n%s", err, out)
+	}
+}
+
+// panicClock is a clock whose instant is a fault.
+type panicClock struct{ SystemClock }
+
+func (panicClock) Now() time.Time { panic("a fault under the handler") }
+
+func handlerPanicChild() {
+	root, _ := macenvelope.DecodeRoot(strings.Repeat("ab", 32))
+	svc := &Service{o: Options{Keys: lb.NewKeys(root), Clock: panicClock{}, Boot: "bb_x"}}
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		panic(err)
+	}
+	go func() { _ = listener.NewServer(svc, stdlog.New(io.Discard, "", 0)).Serve(ln) }()
+	req, _ := http.NewRequest(http.MethodPost, "http://"+ln.Addr().String()+lb.ControlRoute, strings.NewReader("{}"))
+	req.Header.Set(macenvelope.AuthHeader, "v1 kind=control")
+	resp, err := http.DefaultClient.Do(req)
+	if err == nil {
+		_ = resp.Body.Close()
+	}
+	time.Sleep(2 * time.Second) // sleep-ok: the process must end before this does
+	os.Stdout.WriteString("the role lived on\n")
+	os.Exit(0)
+}
+
+// A session whose own goroutine panics is ended alone: released with no
+// grace and no crash counted, its key free for the next lifetime only at
+// its release, and another owner's session goes on and answers.
+func TestASessionsOwnPanicEndsItAlone(t *testing.T) {
+	v := loadVectors(t)
+	ids := []string{"ss_" + strings.Repeat("0", 31) + "1", "ss_" + strings.Repeat("0", 31) + "2", "ss_" + strings.Repeat("0", 31) + "3"}
+	r := newRig(t, v, given{SessionIDs: ids})
+	root, _ := macenvelope.DecodeRoot(v.KeyHex)
+	c := &backendstest.Client{Root: root, Base: "http://" + r.addr, G: 3, CyfrBoot: "boot_k2", Boot: r.boot,
+		Now: func() int64 { return r.clock.Now().UnixMilli() }}
+	programs := []map[string]any{{"name": "fetch", "command": "true", "env_names": []string{}, "home": "scratch"}}
+	env := map[string]map[string]string{"fetch": {}}
+	a, b := c.Owner("ath_a", "mcp_a", 1), c.Owner("ath_b", "mcp_b", 1)
+	for _, o := range []lb.Owner{a, b} {
+		if got := c.Sync(t, o, 60_000, 600_000, programs, env); got.Status != 200 {
+			t.Fatalf("sync: %s", got.Raw)
+		}
+	}
+	open := func(o lb.Owner, n int) backendstest.Answer {
+		return c.Session(t, o, "open", map[string]any{"program": "fetch", "key": "k", "mode": "run", "lifetime": c.Lifetime(n), "argv": []string{}})
+	}
+	if got := open(a, 1); got.Body["session"] != ids[0] {
+		t.Fatalf("open a: %s", got.Raw)
+	}
+	if got := open(b, 2); got.Body["session"] != ids[1] {
+		t.Fatalf("open b: %s", got.Raw)
+	}
+	spawnOf := func(id string) *scriptSpawn {
+		r.keeper.mu.Lock()
+		defer r.keeper.mu.Unlock()
+		return r.keeper.spawns[id]
+	}
+	sa := spawnOf(ids[0])
+	sa.mu.Lock()
+	sa.panics = true
+	sa.mu.Unlock()
+	sa.push(t, keeperclient.Event{Kind: keeperclient.EventData, Stream: frame.StreamStdout, Data: []byte("x\n")})
+	r.saw(t, 0, map[string]json.RawMessage{"releases": json.RawMessage("1")})
+	spawnOf(ids[1]).push(t, keeperclient.Event{Kind: keeperclient.EventData, Stream: frame.StreamStdout, Data: []byte("hello\n")})
+	got := c.Session(t, b, "recv", map[string]any{"session": ids[1], "after": 0, "max_wait_ms": 0})
+	if lines, _ := got.Body["lines"].([]any); len(lines) != 1 {
+		t.Fatalf("the other owner's session answered %s", got.Raw)
+	}
+	next := make(chan backendstest.Answer, 1)
+	go func() { next <- open(a, 3) }()
+	select {
+	case got := <-next:
+		t.Fatalf("the key's next lifetime opened before the release: %s", got.Raw)
+	case <-time.After(200 * time.Millisecond): // sleep-ok: every bound runs on the scripted clock; an open let through comes at once
+	}
+	sa.released()
+	sa.push(t, keeperclient.Event{Kind: keeperclient.EventExited, Exit: protocol.Exited{Signal: ptr("SIGKILL")}},
+		keeperclient.Event{Kind: keeperclient.EventReleased})
+	if got := <-next; got.Body["session"] != ids[2] || got.Body["resumed"] != false {
+		t.Fatalf("the key's next lifetime: %s", got.Raw)
+	}
+	status := c.Control(t, "status", map[string]any{"owners": []map[string]any{{"athanor": "ath_a", "server": "mcp_a"}}})
+	if !strings.Contains(status.Raw, `"restarts":0`) {
+		t.Fatalf("a session the service ended counted a crash: %s", status.Raw)
+	}
+}
+
+func ptr[T any](v T) *T { return &v }
