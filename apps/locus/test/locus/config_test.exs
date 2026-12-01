@@ -273,6 +273,8 @@ defmodule Locus.ConfigTest do
     end
 
     assert Config.refused_environment(env(full())) == []
+    # A name the core no longer has is not one the release refuses.
+    assert Config.refused_environment(env(%{"CYFR_DATABASE_URL" => "x"})) == []
 
     assert {:error, message} =
              Config.from_env(env(%{"CYFR_CRYPTO_KEYRING" => "x", "CYFR_LOCUS_RUNTIME_ROOT" => "y"}))
