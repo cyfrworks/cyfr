@@ -1092,9 +1092,11 @@ defmodule Opus.AdmissionTest do
     # of libraries among it.
     @tag :capture_log
     test "a child whose stored manifest was changed under its release digest is refused as " <>
-           "the damaged graph of reagents, as a root is, and nothing of it is admitted",
+           "the damaged graph of reagents with the root's integrity alarm, and nothing of it " <>
+           "is admitted",
          %{api: api} do
       root = stream_root!(api)
+      alarm = watch_integrity_alarm()
 
       # An intact child under the same root is admitted.
       assert {%{"ok" => %{"assignment" => _}}, _child} =
@@ -1130,6 +1132,20 @@ defmodule Opus.AdmissionTest do
              } = child_of(root, "r:local.stream-plain:0.1.0", %{})
 
       assert children_of(root) == intact
+
+      # A child has no profile: its alarm names its executions, in its athanor.
+      assert_receive {^alarm, %{count: 1},
+                      %{
+                        nodes: ["r:local.stream-plain:0.1.0"],
+                        athanor_id: athanor_id,
+                        root_execution_id: root_execution_id,
+                        parent_execution_id: parent_execution_id
+                      } = metadata}
+
+      assert {map_size(metadata), athanor_id, root_execution_id, parent_execution_id} ==
+               {4, api.athanor_id, root.execution_id, root.execution_id}
+
+      refute_received {^alarm, _measurements, _metadata}
 
       assert %Prima.Refusal{class: :corrupt} =
                Sanctum.Refusals.classify({:corrupt, {:entry_graph, "r:local.stream-plain:0.1.0"}})
@@ -1495,6 +1511,23 @@ defmodule Opus.AdmissionTest do
       fn event, _measurements, metadata, _config ->
         send(test, {tag, event, metadata[:execution_id]})
       end,
+      nil
+    )
+
+    on_exit(fn -> :telemetry.detach(handler) end)
+    tag
+  end
+
+  # Each integrity alarm raised from now, as `{tag, measurements, metadata}`.
+  defp watch_integrity_alarm do
+    test = self()
+    tag = make_ref()
+    handler = "admission-integrity-alarm-#{System.unique_integer([:positive])}"
+
+    :telemetry.attach(
+      handler,
+      [:cyfr, :sanctum, :consent, :integrity_alarm],
+      fn _event, measurements, metadata, _config -> send(test, {tag, measurements, metadata}) end,
       nil
     )
 

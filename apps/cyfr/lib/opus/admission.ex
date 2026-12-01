@@ -413,7 +413,7 @@ defmodule Opus.Admission do
          {:ok, pinned, resolution} <- resolve(ctx, reference),
          {:ok, entry_ref, entry} <- inspect_entry(ctx, pinned),
          :ok <- reagent(entry_ref),
-         :ok <- intact(entry_ref, entry) do
+         :ok <- intact(ctx, entry_ref, entry, opts) do
       record = new_record(ctx, pinned, call, opts, entry, resolution)
 
       Prima.LoggerContext.set_execution_id(record.id)
@@ -506,17 +506,21 @@ defmodule Opus.Admission do
   # the check the consent loader makes of each node of a root's static
   # graph. A dynamic child lies outside that graph, so the row is checked
   # here for every run, root and child alike; one that does not re-derive
-  # is the root's integrity alarm, the run's damaged graph of reagents.
-  defp intact(entry_ref, entry) do
+  # raises the root's integrity alarm (`Sanctum.Consent.Loader.integrity_alarm/2`),
+  # by the executions the run is admitted under, and is the run's damaged
+  # graph of reagents.
+  defp intact(ctx, entry_ref, entry, opts) do
     case Compendium.release_integrity(activation_row(entry)) do
       :ok ->
         :ok
 
       :mismatch ->
-        Logger.error(
-          "[Opus.Admission] activation integrity alarm: the release digest of " <>
-            "#{entry_ref} does not re-derive from its row"
-        )
+        :ok =
+          Sanctum.Consent.Loader.integrity_alarm([entry_ref], %{
+            athanor_id: ctx.athanor_id,
+            root_execution_id: opts[:root_execution_id],
+            parent_execution_id: opts[:parent_execution_id]
+          })
 
         {:error, {:corrupt, {:entry_graph, entry_ref}}}
     end
