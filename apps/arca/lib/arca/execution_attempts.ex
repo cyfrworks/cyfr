@@ -183,7 +183,9 @@ defmodule Arca.ExecutionAttempts do
   transaction: fence 1, `running`, and the execution's `current_attempt`
   pointed at it. `opts`: `:attempt` (the id, minted when absent),
   `:service_id` (the worker service it is dispatched to; nil when the
-  control plane holds it), `:boot_id` (the boot holding it), `:lease_until`,
+  control plane holds it), `:boot_id` (who holds it: the worker service's
+  boot, or the opening's activation for one the control plane holds),
+  `:lease_until`,
   `:started_at`, and `:grant`, the `Prima.ExecutionGrant` of the athanor it
   is stamped with (required).
   """

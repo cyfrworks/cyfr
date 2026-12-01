@@ -3,7 +3,7 @@
 
 defmodule Arca.JobClaimsTest do
   @moduledoc """
-  The cell's singleton jobs: one row per `(kind, key)`, taken at a new
+  The CYFR's singleton jobs: one row per `(kind, key)`, taken at a new
   fence, held against another member while its lease stands, taken over
   once it ran out — and written only by the owner and fence it still
   reads.

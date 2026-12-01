@@ -300,8 +300,8 @@ defmodule Arca.DeviceCertificates do
   @doc """
   Revoke every certificate issued for an audience that is not one of
   `homes`, the canonical spellings of the addresses the server has now
-  (`Prima.Identity.Encoding.canonical_home/1`), in one transaction: a
-  boot after the browser address was added, changed or removed retires
+  (`Prima.Identity.Encoding.canonical_home/1`), in one transaction: an
+  opening after the browser address was added, changed or removed retires
   only the certificates issued at an address it no longer has, with the
   sessions that stand on them. Answers the ids revoked and the token
   hashes of the sessions deleted, or `{:error, :database_error}`.

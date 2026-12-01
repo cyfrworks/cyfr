@@ -17,7 +17,7 @@ defmodule Arca.SharedMessages do
   ## Appending
 
   `append/3` runs under this server's slot (`Arca.Repo.owned/2`;
-  `:not_owner` once another boot holds it), locks the thread's row
+  `:not_owner` once another opening holds it), locks the thread's row
   first, as every write to a thread's people does
   (`Arca.SharedThreadMembers`), and then reads the thread active and its
   author seated (`:not_member` otherwise), so a removal or an archive that

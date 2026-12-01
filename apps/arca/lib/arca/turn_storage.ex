@@ -44,9 +44,9 @@ defmodule Arca.TurnStorage do
   `threads.active_turn_id` (`Arca.ThreadStorage`). `start/3` takes it in
   the transaction that moves the turn to `running`, naming the consumed
   sequence the caller read; `finish/4` gives it up; `takeover/3` and
-  `pause_recovered/3` take it from a turn whose holder is not a live
-  server's boot, in the same transaction that counts the recovery — so a
-  boot that did not take the claim cannot spend one.
+  `pause_recovered/3` take it from a turn whose holder is not the lease's
+  live owner, in the same transaction that counts the recovery — so an
+  opening that did not take the claim cannot spend one.
   A pause keeps the claim: the turn is still this server's work.
 
   ## Crew requests and replies
@@ -480,7 +480,7 @@ defmodule Arca.TurnStorage do
           options: encode(Map.get(attrs, :options)),
           origin: origin!(Map.get(attrs, :origin)),
           fence: 1,
-          runner_id: Prima.Boot.id(),
+          runner_id: Arca.ControlPlane.owner!(),
           status: "accepted",
           accepted_at: now
         })
@@ -2037,7 +2037,7 @@ defmodule Arca.TurnStorage do
             agent_revision_digest: Map.get(attrs, :agent_revision_digest),
             agent_capability_digest: Map.get(attrs, :agent_capability_digest),
             recovery_limit: limit,
-            runner_id: Prima.Boot.id(),
+            runner_id: Arca.ControlPlane.owner!(),
             window_upto_seq: window
           ] ++ brain_pin!(attrs)
 
@@ -2577,7 +2577,7 @@ defmodule Arca.TurnStorage do
             set:
               sets ++
                 [
-                  runner_id: Prima.Boot.id(),
+                  runner_id: Arca.ControlPlane.owner!(),
                   recovery_attempts: turn.recovery_attempts + 1
                 ]
           )
@@ -2593,7 +2593,7 @@ defmodule Arca.TurnStorage do
   def takeover(%Prima.Actor{}, _turn_id, _attrs), do: {:error, :no_athanor}
 
   # The attempt half of a takeover: the predecessor retired, a successor
-  # opened under this boot with the predecessor's stamp and a lease read
+  # opened under this opening with the predecessor's stamp and a lease read
   # from the database's clock, the root execution back to `running`. The
   # root is one `ExecutionAttempts.takeover!/3` admits: running, paused,
   # or failed by a lapse of its current attempt. Answers what the turn row
@@ -2604,7 +2604,7 @@ defmodule Arca.TurnStorage do
       Arca.ExecutionAttempts.takeover!(
         Prima.Actor.in_athanor(athanor_id),
         turn.root_execution_id,
-        boot_id: Prima.Boot.id(),
+        boot_id: Arca.ControlPlane.owner!(),
         lease_until: Arca.ExecutionAttempts.lease_until(),
         grant: stamp!(athanor_id, turn, grant)
       )
@@ -2770,7 +2770,7 @@ defmodule Arca.TurnStorage do
             Arca.ExecutionAttempts.takeover!(
               Prima.Actor.in_athanor(athanor_id),
               turn.root_execution_id,
-              boot_id: Prima.Boot.id(),
+              boot_id: Arca.ControlPlane.owner!(),
               lease_until: Arca.ExecutionAttempts.lease_until(),
               grant: stamp!(athanor_id, turn, grant)
             )
@@ -2807,7 +2807,7 @@ defmodule Arca.TurnStorage do
               set: [
                 status: "paused",
                 attempt: successor.attempt,
-                runner_id: Prima.Boot.id(),
+                runner_id: Arca.ControlPlane.owner!(),
                 paused_at: now,
                 paused_reason: "uncertain",
                 launch_step_id: nil,
@@ -5641,7 +5641,7 @@ defmodule Arca.TurnStorage do
 
   @doc """
   Every thread holding an open root turn, across all tenants, as
-  `{athanor_id, thread_id}` pairs — the boot's recovery scan.
+  `{athanor_id, thread_id}` pairs — an opening's recovery scan.
   `{:error, :unavailable}` when the database cannot answer, never an
   empty list a caller would read as nothing to recover.
   System-internal only.
@@ -5652,7 +5652,7 @@ defmodule Arca.TurnStorage do
       "Arca.TurnStorage.with_open_turns",
       {:error, :unavailable},
       fn ->
-        # arca:unscoped-ok the boot recovers open turns of every tenant when
+        # arca:unscoped-ok an opening recovers open turns of every tenant when
         # no tenant context exists yet; system-internal only.
         {:ok,
          Arca.Repo.all(

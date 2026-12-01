@@ -822,7 +822,7 @@ defmodule Arca.DecisionLogBudgetTest do
 
   test "the writers start after the turn arbiter, which starts after the repo" do
     started =
-      Arca.Supervisor
+      Arca.Instance
       |> Supervisor.which_children()
       |> Enum.map(&elem(&1, 0))
       |> Enum.reverse()

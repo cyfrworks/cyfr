@@ -20,7 +20,7 @@ defmodule Arca.LayoutsTest do
 
   alias Arca.ControlPlane
   alias Arca.Layouts
-  alias Arca.Schemas.{CellLease, FencedDocument, StorageStaging}
+  alias Arca.Schemas.{Lease, FencedDocument, StorageStaging}
 
   @keys [
     {Arca.ControlPlane, :standing},
@@ -162,7 +162,7 @@ defmodule Arca.LayoutsTest do
     assert {:ok, 1} = Layouts.publish(actor, user, layout(), 0)
 
     {1, _} =
-      Arca.Repo.update_all(from(l in CellLease, where: l.node == ^slot.node),
+      Arca.Repo.update_all(from(l in Lease, where: l.node == ^slot.node),
         set: [owner: "someone-else", generation: slot.generation + 1]
       )
 

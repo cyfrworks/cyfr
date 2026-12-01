@@ -8,10 +8,10 @@ defmodule Arca.Schemas.ProvisioningClaim do
 
   One row per athanor — every entry point that fills or heals an athanor
   shares it, as every fill shares one lock today. A claim is taken and
-  settled by compare-and-set on `(owner, fence)`: `owner` is the boot
-  holding it, `attempt` the attempt run under it, `fence` the fencing
+  settled by compare-and-set on `(owner, fence)`: `owner` is the opening
+  holding it (its activation), `attempt` the attempt run under it, `fence` the fencing
   token (1 on the first claim, raised by one on every take) and
-  `lease_until` how long the take stands. A mark from a boot that no
+  `lease_until` how long the take stands. A mark from an opening that no
   longer holds the claim, or under a fence a later take raised past,
   never lands — so a stale owner cannot mark readiness, overwrite a
   successor's failure, mint consent or replace the agent index.

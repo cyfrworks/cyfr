@@ -15,7 +15,7 @@ defmodule Arca.UsageTest do
   member wrote since the peer walked the tree, and the byte cap it feeds
   can admit past its ceiling for that long. The bound is stated here:
   `ttl_ms/0`, never extended by a bump, and dropped at once by the
-  invalidation a cell-wide announcement lands on.
+  invalidation a CYFR-wide announcement lands on.
   """
 
   use ExUnit.Case, async: false
@@ -110,7 +110,7 @@ defmodule Arca.UsageTest do
     :ok = Arca.put(actor, ["threads", "c.txt"], "cc")
     assert [{^key, 6, ^expires_at}] = :ets.lookup(Arca.Cache.table_name(), key)
 
-    # And the invalidation a cell-wide announcement lands on drops it at
+    # And the invalidation a CYFR-wide announcement lands on drops it at
     # once: the next read walks the tree and counts every member's write.
     Arca.Usage.invalidate(actor)
     assert {:ok, 12} = Arca.Usage.athanor_bytes(actor)

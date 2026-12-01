@@ -12,13 +12,13 @@ defmodule Arca.InstallationClaimsTest do
   is refused, whatever they hold, and its closure never runs.
   """
 
-  # Takes the cell's slot; each case restores it.
+  # Takes the lease row; each case restores it.
   use ExUnit.Case, async: false
 
   import Ecto.Query, only: [from: 2]
 
   alias Arca.{ControlPlane, InstallationClaims, Users}
-  alias Arca.Schemas.{CellLease, ServerMeta, User}
+  alias Arca.Schemas.{Lease, ServerMeta, User}
 
   @slot_keys [
     {Arca.ControlPlane, :standing},
@@ -228,7 +228,7 @@ defmodule Arca.InstallationClaimsTest do
   describe "the member fence" do
     test "a stale owner mints no first person and marks no one", %{slot: slot} do
       {1, _} =
-        Arca.Repo.update_all(from(l in CellLease, where: l.node == ^slot.node),
+        Arca.Repo.update_all(from(l in Lease, where: l.node == ^slot.node),
           set: [owner: "someone-else", generation: slot.generation + 1]
         )
 
@@ -252,7 +252,7 @@ defmodule Arca.InstallationClaimsRaceTest do
   import Ecto.Query
 
   alias Arca.{ControlPlane, Users}
-  alias Arca.Schemas.{CellLease, User}
+  alias Arca.Schemas.{Lease, User}
   alias Ecto.Adapters.SQL.Sandbox
 
   @slot_keys [
@@ -293,7 +293,7 @@ defmodule Arca.InstallationClaimsRaceTest do
     node = "node-#{System.unique_integer([:positive])}"
 
     on_exit(fn ->
-      unboxed(fn -> Arca.Repo.delete_all(from(l in CellLease, where: l.node == ^node)) end)
+      unboxed(fn -> Arca.Repo.delete_all(from(l in Lease, where: l.node == ^node)) end)
 
       for {key, value} <- saved do
         if value == :absent,

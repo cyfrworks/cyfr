@@ -283,7 +283,7 @@ defmodule Arca.SharedMessagesRaceTest do
   import Ecto.Query, only: [from: 2]
 
   alias Arca.{ControlPlane, SharedMessages, SharedThreads}
-  alias Arca.Schemas.{CellLease, SharedMessage, SharedThread, SharedThreadMember}
+  alias Arca.Schemas.{Lease, SharedMessage, SharedThread, SharedThreadMember}
   alias Ecto.Adapters.SQL.Sandbox
 
   @slot_keys [
@@ -343,7 +343,7 @@ defmodule Arca.SharedMessagesRaceTest do
     node = "node-#{System.unique_integer([:positive])}"
 
     on_exit(fn ->
-      unboxed(fn -> Arca.Repo.delete_all(from(l in CellLease, where: l.node == ^node)) end)
+      unboxed(fn -> Arca.Repo.delete_all(from(l in Lease, where: l.node == ^node)) end)
     end)
 
     for key <- @slot_keys, do: Prima.Test.Env.erase_persistent_term(key)

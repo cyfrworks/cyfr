@@ -123,8 +123,9 @@ defmodule Arca.Execution do
 
   - `:attempt` — the attempt id (minted when absent); `:service_id` (the
     worker service the attempt is dispatched to; nil, the default, when the
-    control plane holds it), `:boot_id` (the boot holding it; this boot's
-    when absent), `:lease_until` (defaults from `Arca.ExecutionAttempts`).
+    control plane holds it), `:boot_id` (who holds it: the worker
+    service's boot, or, when absent, this CYFR's opening, its activation,
+    `Arca.ControlPlane.owner/0`), `:lease_until` (defaults from `Arca.ExecutionAttempts`).
   - `:reservation` — `%{budget_id, cap}` to mint the root's reservation.
   - `:charge` — `%{reservation_id, id}` of the hold this child was
     charged under; the hold barrier stamps it admitted while it stands,
@@ -145,10 +146,11 @@ defmodule Arca.Execution do
     be kept refuses admission `{:error, {:payload_not_retained, why}}`.
   - `:occurrence_id` — the schedule occurrence this root runs; it moves
     from `claimed` to `started` in the same transaction, only while this
-    boot (`Prima.Boot.id/0`, the boot the scheduler claims as) is its
-    claimant (`Arca.ScheduleOccurrences.start!/4`). Admission is refused
-    `{:error, :occurrence_not_claimed}` when it is not claimed, or is
-    claimed by another boot since a recoverer took it over, so a stale
+    opening (`Arca.ControlPlane.owner/0`, the activation the scheduler
+    claims as) is its claimant (`Arca.ScheduleOccurrences.start!/4`).
+    Admission is refused `{:error, :occurrence_not_claimed}` when it is not
+    claimed, or is claimed by another opening since a recoverer took it
+    over, so a stale
     claimant's slow admission starts nothing. A row that names a
     `schedule_id` runs an occurrence, and is refused the same way
     without one.
@@ -218,7 +220,7 @@ defmodule Arca.Execution do
   defp admit(attrs, opts, grant, verify) do
     athanor_id = Map.fetch!(attrs, :athanor_id)
     attempt_id = Keyword.get(opts, :attempt) || Arca.ExecutionAttempts.generate_id()
-    boot_id = Keyword.get(opts, :boot_id) || Prima.Boot.id()
+    boot_id = Keyword.get(opts, :boot_id) || Arca.ControlPlane.owner!()
     lease_until = Keyword.get(opts, :lease_until) || Arca.ExecutionAttempts.lease_until()
     started_at = Map.get(attrs, :started_at) || DateTime.utc_now()
 
@@ -326,7 +328,7 @@ defmodule Arca.Execution do
           if Arca.ScheduleOccurrences.start!(
                Prima.Actor.in_athanor(athanor_id),
                occurrence_id,
-               Prima.Boot.id(),
+               Arca.ControlPlane.owner!(),
                execution.id
              ) != 1,
              do: Arca.Repo.rollback(:occurrence_not_claimed)
@@ -1580,7 +1582,7 @@ defmodule Arca.Execution do
   `lease_until` beside it.
 
   Intentionally spans all tenants: the `Opus.Sweeper` GC must reap
-  orphaned rows left by a crashed runner — this boot's or an earlier
+  orphaned rows left by a crashed runner — this opening's or an earlier
   one's — when no tenant context can be reconstructed. System-internal
   only — not reachable from a tenant request.
   """

@@ -156,7 +156,7 @@ defmodule Arca.ExecutionAttemptsClaimTest do
 
     {:ok, %{attempt: successor}} =
       ExecutionAttempts.takeover(actor, execution.id,
-        boot_id: Prima.Boot.id(),
+        boot_id: Arca.ControlPlane.owner!(),
         lease_until: ExecutionAttempts.lease_until(),
         grant: :stored,
         verify: &Arca.Test.Actor.admits/1
@@ -372,7 +372,7 @@ defmodule Arca.ExecutionAttemptsClaimTest do
     {_execution, attempt} = admit!(actor, %{kind: "turn", function: nil})
 
     assert claimed_by(attempt.attempt) == nil
-    refute ExecutionAttempts.held?(actor, attempt.attempt, 1, Prima.Boot.id())
+    refute ExecutionAttempts.held?(actor, attempt.attempt, 1, Arca.ControlPlane.owner!())
 
     refute ExecutionAttempts.held?(
              actor,
