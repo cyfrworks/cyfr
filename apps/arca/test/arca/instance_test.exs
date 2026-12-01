@@ -9,7 +9,9 @@ defmodule Arca.InstanceTest do
   One `Arca.Instance` runs in a BEAM, registered under its module's name,
   and the suite runs its own (`Arca.Test.SuiteBoot`). Each case stops the
   suite's, opens files of its own in a folder of its own, and puts the
-  suite's back as it was, under the same activation.
+  suite's back as it was, under the same activation. In an umbrella's VM
+  the running opening is the host's, set aside for the module
+  (`Arca.Test.SuiteBoot.own_opening!/0`).
   """
 
   # Stops the suite's opening, which every other case's pool is: alone.
@@ -19,6 +21,10 @@ defmodule Arca.InstanceTest do
   alias Arca.Test.SuiteBoot
 
   @moduletag :tmp_dir
+
+  setup_all do
+    on_exit(SuiteBoot.own_opening!())
+  end
 
   setup %{tmp_dir: dir} do
     {:ok, suite, suite_target} = Arca.Instance.current()

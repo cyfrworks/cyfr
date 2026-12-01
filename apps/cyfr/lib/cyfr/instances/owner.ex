@@ -327,7 +327,14 @@ defmodule Cyfr.Instances.Owner do
   # ── the answer ──────────────────────────────────────────────────────
 
   # The failed piece's own reason: a step's `{step, reason}`, the lease's
-  # `:held_elsewhere`, the file's refusal as Arca gives it.
+  # `:held_elsewhere`, the file's refusal as Arca gives it. A piece whose
+  # name another opening's piece holds is named instead of passed on: its
+  # `{:already_started, pid}`, as this owner's stop reason, reads at the
+  # dynamic supervisor as this owner's own name being taken, and the
+  # caller would ask that other process for an instance.
+  defp refusal({:shutdown, {:failed_to_start_child, id, {:already_started, _pid}}}),
+    do: {:already_running, "#{inspect(id)} is already running for another CYFR"}
+
   defp refusal({:shutdown, {:failed_to_start_child, _id, reason}}), do: refusal(reason)
   defp refusal({:ended, reason}), do: {:ended, reason}
   defp refusal(reason), do: reason

@@ -223,7 +223,7 @@ defmodule Cyfr.DocsDriftTest do
         {port.behaviour, String.upcase(first) <> rest}
       end)
 
-    assert length(documented) == 4
+    assert length(documented) == 5
 
     assert Enum.sort(documented) == Enum.sort(rostered),
            "ARCHITECTURE.md documents the ports #{inspect(documented)}; " <>
