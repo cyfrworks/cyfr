@@ -106,8 +106,8 @@ var (
 	// ErrRelayClosed refuses a relay write to a spawn whose relay stream is
 	// not open.
 	ErrRelayClosed = errors.New("keeperclient: the spawn's relay stream is closed")
-	// ErrNotSpawned refuses a signal of a spawn the keeper has not made, or
-	// has released.
+	// ErrNotSpawned refuses a signal or a resize of a spawn the keeper has
+	// not made, or has released.
 	ErrNotSpawned = errors.New("keeperclient: the keeper holds no such spawn")
 	// errNotWritten answers a write whose caller stopped waiting before its
 	// writer began it.
@@ -464,6 +464,25 @@ func (s *Spawn) Signal(sig string) error {
 		return ErrNotSpawned
 	}
 	line, err := encode(protocol.Request{Type: protocol.TypeSignal, SpawnID: spawnID, Sig: sig})
+	if err != nil {
+		return err
+	}
+	return s.c.send(line)
+}
+
+// Resize asks the keeper to set the spawn's pseudo-terminal to rows and
+// cols, bounded as a spawn's pty (protocol.ParseRequest), which the kernel
+// signals to its foreground process group. Like Signal it is unanswered
+// but for a refusal, which changes nothing the client follows.
+func (s *Spawn) Resize(rows, cols uint64) error {
+	defer fatal("Spawn.Resize")
+	s.mu.Lock()
+	spawnID, gone := s.spawnID, s.done || s.released
+	s.mu.Unlock()
+	if spawnID == "" || gone {
+		return ErrNotSpawned
+	}
+	line, err := encode(protocol.Request{Type: protocol.TypeResize, SpawnID: spawnID, Rows: &rows, Cols: &cols})
 	if err != nil {
 		return err
 	}

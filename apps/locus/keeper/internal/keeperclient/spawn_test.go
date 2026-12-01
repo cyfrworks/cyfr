@@ -519,3 +519,39 @@ func TestAnEventFormatsWithoutItsBytes(t *testing.T) {
 		t.Fatalf("an event shows %s", shown)
 	}
 }
+
+// Resize writes the keeper's resize of the spawn's terminal; the keeper's
+// refusal of it changes nothing the client follows, and a spawn released,
+// or not yet made, is not resized.
+func TestResizeAsksTheKeeperToSizeTheSpawnsTerminal(t *testing.T) {
+	c, p, _ := newPeer(t)
+	rows, cols := uint64(24), uint64(80)
+	held, err := c.Spawn(protocol.Request{Place: "pl-0", Pool: "backends", Argv: []string{"/bin/program"}, Pty: &protocol.PtySize{Rows: &rows, Cols: &cols}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.request(t)
+	if err := held.Resize(40, 120); !errors.Is(err, ErrNotSpawned) {
+		t.Fatalf("a resize before the keeper made the spawn: %v", err)
+	}
+	sp, _ := attachedSpawn(t, c, p)
+	if err := sp.Resize(40, 120); err != nil {
+		t.Fatal(err)
+	}
+	if req := p.request(t); req.Type != protocol.TypeResize || req.SpawnID != peerSpawnID || req.Rows == nil || *req.Rows != 40 || req.Cols == nil || *req.Cols != 120 {
+		t.Fatalf("sent %+v", req)
+	}
+	p.reply(t, protocol.NewError("", peerSpawnID, protocol.CodeBadRequest))
+	if err := sp.Signal("SIGTERM"); err != nil {
+		t.Fatal(err)
+	}
+	if req := p.request(t); req.Type != protocol.TypeSignal || req.SpawnID != peerSpawnID {
+		t.Fatalf("after a refused resize, sent %+v", req)
+	}
+	p.reply(t, protocol.NewReleased(peerSpawnID))
+	for e := next(t, sp); e.Kind != EventReleased; e = next(t, sp) {
+	}
+	if err := sp.Resize(40, 120); !errors.Is(err, ErrNotSpawned) {
+		t.Fatalf("a resize after the release: %v", err)
+	}
+}
