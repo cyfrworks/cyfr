@@ -2,16 +2,12 @@
 # Copyright 2026 CYFR Works Inc.
 
 defmodule Cyfr.Instances.GateTest do
-  # The registry is the BEAM's, named: started here when the boot has not.
-  use ExUnit.Case, async: false
+  use ExUnit.Case, async: true
 
   alias Cyfr.Instances.Gate
   alias Prima.Instance
 
   setup do
-    unless Process.whereis(Cyfr.Instances.Registry),
-      do: start_supervised!(Cyfr.Instances.Registry)
-
     held = :atomics.new(1, [])
     :atomics.put(held, 1, 1)
     instance = %Instance{id: Instance.new_id(), activation: Instance.new_activation()}

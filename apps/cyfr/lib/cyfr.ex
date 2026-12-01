@@ -3,7 +3,7 @@
 
 defmodule Cyfr do
   @moduledoc """
-  The host: boot, the control-plane claim and its renewal, the bus,
+  The host: boot, the CYFRs it opens and the lease each holds, the bus,
   telemetry, runtime configuration and the release tasks.
 
   Every ordinary `Cyfr.*` module belongs to this boundary. It sits above
@@ -36,6 +36,7 @@ defmodule Cyfr do
       Bus.FileListed,
       Bus.FileOffer,
       Bus.FrameCredential,
+      Bus.InstanceEvent,
       Bus.LayoutPublished,
       Bus.McpServers,
       Bus.Notify,
@@ -61,12 +62,15 @@ defmodule Cyfr do
       Bus.VaultEntry,
       Bus.VaultEntryChanged,
       Bus.Webhooks,
-      Cell,
+      Instances,
       Instances.Description,
       Instances.Gate,
+      Instances.Lease,
+      Instances.Owner,
+      Instances.Registry,
       Instances.Resolver,
       Instances.Route,
-      KeyringFingerprint.Check,
+      Instances.Supervisor,
       OtelTenantHandler,
       Platform.Settings,
       Platform.Settings.Roster,

@@ -266,6 +266,12 @@ config :arca,
   base_path: Path.join(test_run_root, "data"),
   seed_path: Path.join(test_run_root, "seed")
 
+# The suite's CYFR (`Cyfr.RuntimeConfig.instance_description/0`): its
+# database and its storage, the ones above.
+config :cyfr,
+  database: Path.join(test_run_root, "test.db"),
+  storage: {:local, Path.join(test_run_root, "data")}
+
 # Sanctum test configuration
 config :sanctum,
   secret_key_base: "test_dev_key_base_min_64_chars_for_aes256_key_derivation_padding!"
@@ -273,6 +279,9 @@ config :sanctum,
 # The suite's at-rest keyring, its own: nothing derives one from the key
 # base (config/runtime.exs, which the suite does not read, requires
 # CYFR_CRYPTO_KEYRING of a release).
+# The suite's CYFR id: its database records it.
+config :cyfr, :instance_id, "testtesttesttest"
+
 config :sanctum, :crypto_keyring, %{
   primary: "default",
   keys: %{"default" => :crypto.hash(:sha256, "cyfr-suite-keyring")}
