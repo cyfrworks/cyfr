@@ -1049,7 +1049,10 @@ defmodule Prima.LocusBackendsTest do
   end
 
   describe "the service run from outside, as the sequence sections give it" do
-    @sequence_sections ~w(listener control_sequences session_sequences)
+    # The cases of the three sections a service run from outside is given
+    # in, each read by name.
+    @sequence_cases @vectors["listener"] ++
+                      @vectors["control_sequences"] ++ @vectors["session_sequences"]
     @step_kinds ~w(advance_ms process keeper_answers answer_of keeper_saw)
     @given_keys ~w(boot session_ids keyless nonces_held keeper)
 
@@ -1070,7 +1073,7 @@ defmodule Prima.LocusBackendsTest do
     end
 
     test "every case names its steps, and its requests rise in time with the service's clock" do
-      for section <- @sequence_sections, c <- @vectors[section] do
+      for c <- @sequence_cases do
         assert c |> Map.keys() |> Kernel.--(~w(given keeper_saw)) |> Enum.sort() ==
                  ~w(name steps why),
                c["name"]
@@ -1100,21 +1103,19 @@ defmodule Prima.LocusBackendsTest do
         end)
       end
 
-      names = for section <- @sequence_sections, c <- @vectors[section], do: c["name"]
+      names = for c <- @sequence_cases, do: c["name"]
       assert names == Enum.uniq(names)
     end
 
     test "every request is signed at its now as its route's kind, and its body and answer are the codec's" do
       requests =
-        for section <- @sequence_sections,
-            c <- @vectors[section],
+        for c <- @sequence_cases,
             step <- c["steps"],
             is_map_key(step, "route"),
             do: {c, step}
 
       answers =
-        for section <- @sequence_sections,
-            c <- @vectors[section],
+        for c <- @sequence_cases,
             step <- c["steps"],
             is_map_key(step, "answer_of"),
             into: %{},
@@ -1200,8 +1201,7 @@ defmodule Prima.LocusBackendsTest do
 
     test "the sequences hold the outcomes the backends role keeps" do
       names =
-        for section <- @sequence_sections,
-            c <- @vectors[section],
+        for c <- @sequence_cases,
             into: MapSet.new(),
             do: c["name"]
 
