@@ -87,7 +87,8 @@ HOG, SIBLING = owner_of("hog"), owner_of("sibling")
 MIB = 1024 * 1024
 # The backends role's own memory and the release's shared figures
 # (Prima.LocusRoles): what the service keeps unread over every session and
-# answers at once, and what each spawn holds beside them.
+# answers at once, and what each spawn holds beside them. The Go role is
+# held to the release's factor of resident bytes to a byte held.
 MEMORY, SHARED = ROLE["memory"], RELEASE["memory"]
 UNREAD_BOUND = MEMORY["unread"]
 ANSWERING_BOUND = MEMORY["answering"]
@@ -118,6 +119,11 @@ def allowance(spawns):
     """
     held = UNREAD_BOUND + ANSWERING_BOUND + spawns * SHARED["keeper_read_bytes"] * SHARED["keeper_read_copies"]
     return int(SHARED["byte_cost"] * held) + spawns * SHARED["relay_queue_bytes"]
+
+
+def role_pids(stack):
+    """The pids of the backends role's process, cyfr-locus's own `role backends`."""
+    return [p["pid"] for p in stack.processes() if imagesuite.self_role(p["cmd"], "backends")]
 
 
 def cgroup_limit(stack, pid):
@@ -324,7 +330,7 @@ def bounds_the_service(stack):
         expect(len(floods) * FLOOD_LINES * LINE_CHARGE > 2 * UNREAD_BOUND,
                f"{len(floods)} unread sessions of 8 MiB each are more than twice the unread bound", len(floods))
 
-        beam = [p["pid"] for p in stack.processes() if "beam.smp" in p["cmd"]]
+        role = role_pids(stack)
         idle = group_memory(stack)
         allowed = allowance(len(floods) + 1)
         print(f"idle with {len(floods) + 1} silent sessions: the service leaf holds {idle['current'] // MIB} MiB, "
@@ -387,8 +393,7 @@ def bounds_the_service(stack):
            {"idle_peak": idle["peak"], "peak": after_flood["peak"], "allowance": allowed})
     expect(imagesuite.no_kills(after_flood["events"]) and imagesuite.no_kills(container),
            "the kernel killed nothing in the container", {"keeper": after_flood["events"], "container": container})
-    expect(beam and [p["pid"] for p in stack.processes() if "beam.smp" in p["cmd"]] == beam,
-           "the service runs on, the same release", beam)
+    expect(role and role_pids(stack) == role, "the service runs on, the same role process", role)
     expect(not answering.failures and answering.asked > 0,
            "the service answers health and renewals throughout", answering.failures[:5])
 

@@ -9,7 +9,7 @@ and driven only by requests signed as CYFR signs them (harness.py):
 - Outside its home a program's process writes only its space's own /tmp,
   /var/tmp, /dev/shm and /run, which end with the space: the homes' root
   is read-only there and holds its own home alone, and neither the kept
-  homes' root, the release's run directory nor the container's mqueue
+  homes' root, the role's run directory nor the container's mqueue
   mount is in its space.
 - The System V shared memory, semaphore set and message queue and the
   POSIX message queue it opens by name (tests/fixtures/residue-canary.go)
@@ -36,7 +36,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from harness import (  # noqa: E402
-    HOME_ROOT, KEPT_FIRST, KEPT_LAST, KEPT_ROOT, LIVE, POOL_FIRST, PROBE, RELEASE, RELEASE_BIN, ROLE,
+    HOME_ROOT, KEPT_FIRST, KEPT_LAST, KEPT_ROOT, LIVE, POOL_FIRST, PROBE, RELEASE, ROLE,
     RUN_DIR, Stack, build_canary, eventually, expect, owner_of, probe, require_docker, run,
 )
 import imagesuite  # noqa: E402
@@ -192,7 +192,7 @@ def main():
                     "--entrypoint", "cyfr-locus"]
         command = ["serve", "--role", imagesuite.role_spec(ROLE), "--pool", f"{ROLE['pool']}:{UID}-{UID}:{ROLE['reach']}",
                    "--home-root", RELEASE["home_root"], "--kept-homes", f"{KEPT_ROOT}:{KEPT_FIRST}-{KEPT_LAST}",
-                   "--guard", imagesuite.Guard.CONTROL, "--", RELEASE_BIN, "start"]
+                   "--guard", imagesuite.Guard.CONTROL, "--self-role", "backends"]
         for n, (flags, refusal) in enumerate([
             (["--ipc", "none"], r"the root filesystem is writable"),
             (["--read-only", "--ipc", "none", "--tmpfs", "/tmp:mode=1777"], r"mount /tmp .* is writable by pooled uids"),

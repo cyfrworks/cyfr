@@ -12,8 +12,8 @@ signed as CYFR signs them:
   of the builds role succeeds and a program of the backends role answers.
 - Each role is a process of its own user, in namespaces of its own: no two
   roles, and no role and the container, share a pid, IPC, mount, network or
-  user namespace. A role's process serves its own port alone, as a release
-  holding another role's key would not; its view of the files holds its own
+  user namespace. A role's process, cyfr-locus's own `role NAME`, serves its
+  own port alone; its view of the files holds its own
   run folder and no other role's, no home root and no kept homes' root.
 - From a build and from a program, another role's key, processes, IPC
   objects, port, homes and run folder are each out of reach; a runner has no
@@ -94,9 +94,6 @@ def load(name, path):
 
 builder = load("builder_stack", os.path.join(ROOT, "tests", "builder-image", "stack.py"))
 plane_module = load("runtime_control_plane", os.path.join(ROOT, "tests", "locus-runtime-image", "control_plane.py"))
-# The roles whose process is cyfr-locus's own `role NAME`, the image's --self-role list (Dockerfile.locus's
-# entrypoint, which apps/cyfr/test/cyfr/stack_shape_test.exs holds); the backends' runs the release.
-SELF_ROLES = ("runtime", "builds")
 
 OWNER = owner_of("roles")
 SERVICE_ID = "wrk_roles"
@@ -125,7 +122,7 @@ REACH = (
     '  if ls -A "$p" >/dev/null 2>&1; then echo "path $p:listed"; else echo "path $p:refused"; fi\n'
     "done\n"
     'echo "roles:$(for f in /proc/[0-9]*/cmdline; do tr "\\0" " " 2>/dev/null < "$f"; echo; done '
-    '| grep -c -E "beam[.]smp|cyfr-locus rol[e] ")"\n'
+    '| grep -c "cyfr-locus rol[e] ")"\n'
     "echo \"keys:$(cat /proc/[0-9]*/environ 2>/dev/null | tr '\\0' '\\n' | grep -c '^LOCUS_.*_KEY=')\"\n"
     "echo \"ipc:$(cat /proc/sysvipc/shm /proc/sysvipc/sem /proc/sysvipc/msg 2>/dev/null | grep -vc '^ *key')\"\n"
     'echo "cmdlines:$(for f in /proc/[0-9]*/cmdline; do tr "\\0" " " 2>/dev/null < "$f"; echo; done | grep -c .)"\n'
@@ -165,12 +162,11 @@ class RolesStack(Stack):
         return "http://" + self.compose("port", GUARD, str(ROLES[role]["port"])).stdout.strip().splitlines()[0]
 
     def role_pids(self):
-        """The role processes, by role, each under the role's uid: a self role's cyfr-locus's own `role NAME`
-        (`imagesuite.self_role`), and the backends' the release."""
+        """The role processes, by role, each under the role's uid: cyfr-locus's own `role NAME`
+        (`imagesuite.self_role`), which the backends overlay starts for every role."""
         uids = {role["uid"]: name for name, role in ROLES.items()}
         return {uids[p["uids"][0]]: p["pid"] for p in self.processes() if p["uids"][0] in uids
-                and (imagesuite.self_role(p["cmd"], uids[p["uids"][0]]) if uids[p["uids"][0]] in SELF_ROLES
-                     else "beam.smp" in p["cmd"])}
+                and imagesuite.self_role(p["cmd"], uids[p["uids"][0]])}
 
     def healthy(self, timeout_s=180):
         def health():
@@ -206,8 +202,8 @@ def test_apart(stack, pids):
         role = ROLES[name]
         user = imagesuite.read_output(stack.exec(f"stat -c %u /proc/{pid}"), f"{name}'s uid").strip()
         expect(user == str(role["uid"]), f"the {name} role runs as {role['user']}", user)
-        # A role's process holds its own key alone, so it listens on its own port alone: each Go role and the
-        # release refuse at their boot a key that is not their own. Its namespace's table is read from outside.
+        # A role's process holds its own key alone, so it listens on its own port alone: each role refuses at its
+        # boot a key that is not its own. Its namespace's table is read from outside.
         listening = imagesuite.read_output(
             stack.exec(f"awk '$4 == \"0A\" {{print $2}}' /proc/{pid}/net/tcp /proc/{pid}/net/tcp6"), f"{name}'s sockets")
         ports = sorted({int(address.rsplit(":", 1)[1], 16) for address in listening.split()
