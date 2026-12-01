@@ -267,12 +267,14 @@ func (s *server) sweepKept() {
 	}
 }
 
-// keptHome finds the kept home id on the disk that holds it, from the
-// keeper's index of the disks' records: never by a walk inside a disk. It
-// answers the refusal of a keeper that keeps no homes, or of a role whose
-// sessions keep none, and of a home on a disk being removed
-// (CodeUnavailable), and of a home no disk holds (CodeHomeAbsent).
-func (s *server) keptHome(c *client, id string) (keptAt, string) {
+// keptHome finds the kept home id of athanor on the disk that holds it,
+// from the keeper's index of the disks' records: never by a walk inside a
+// disk. It answers the refusal of a keeper that keeps no homes, or of a
+// role whose sessions keep none (CodeUnavailable), of a home no disk holds
+// (CodeHomeAbsent), of a home another athanor's disk holds
+// (CodeBadRequest), before anything else of that disk is looked at, and of
+// a home on a disk being removed (CodeUnavailable).
+func (s *server) keptHome(c *client, id, athanor string) (keptAt, string) {
 	if s.cfg.Kept == nil || !c.role.spec.Kept {
 		return keptAt{}, protocol.CodeUnavailable
 	}
@@ -282,6 +284,9 @@ func (s *server) keptHome(c *client, id string) (keptAt, string) {
 	a, ok := s.homeDisk[id]
 	if !ok {
 		return keptAt{}, protocol.CodeHomeAbsent
+	}
+	if a != athanor {
+		return keptAt{}, protocol.CodeBadRequest
 	}
 	k := s.cfg.Kept
 	d := s.disks[a]
@@ -351,8 +356,19 @@ func (s *server) unmakeKept(uid int) {
 // startSpawn does.
 func (s *server) startKeptSpawn(c *client, req *protocol.Request, reach string, e egress, known bool, limits admission.Limits) (*spawn, string) {
 	defer s.lockHome(req.Home)()
-	at, code := s.keptHome(c, req.Home)
-	if code != "" {
+	s.mu.Lock()
+	var whose string
+	if p := c.places[req.Place]; p != nil {
+		whose = p.whose.Athanor
+	}
+	s.mu.Unlock()
+	at, code := s.keptHome(c, req.Home, whose)
+	switch code {
+	case "":
+	case protocol.CodeBadRequest:
+		s.log.Warn("spawn %s refused: its place is not the athanor's whose disk holds kept home %s", req.ID, req.Home)
+		return nil, code
+	default:
 		s.log.Warn("spawn %s refused: kept home %s: %s", req.ID, req.Home, code)
 		return nil, code
 	}
@@ -374,14 +390,6 @@ func (s *server) startKeptSpawn(c *client, req *protocol.Request, reach string, 
 	case s.wall:
 		s.log.Warn("spawn %s refused: kept home %s is on a disk of the directory form, which this machine retires at its start, and its retirement has not finished", req.ID, req.Home)
 		return nil, protocol.CodeUnavailable
-	}
-	s.mu.Lock()
-	p := c.places[req.Place]
-	others := p == nil || p.whose.Athanor != at.athanor
-	s.mu.Unlock()
-	if others {
-		s.log.Warn("spawn %s refused: its place is not the athanor's whose disk holds kept home %s", req.ID, req.Home)
-		return nil, protocol.CodeBadRequest
 	}
 	uid := at.uid
 	acct := KeptAccount(uid)
@@ -766,12 +774,15 @@ func (s *server) handleHome(c *client, req *protocol.Request) {
 		s.makeHome(c, req)
 		return
 	}
-	at, code := s.keptHome(c, req.Home)
+	at, code := s.keptHome(c, req.Home, req.Athanor)
 	switch {
 	case code == protocol.CodeHomeAbsent && req.Type == protocol.TypeHomeMeasure:
 		s.send(c, protocol.NewError(req.ID, "", protocol.CodeHomeAbsent))
 	case code == protocol.CodeHomeAbsent:
 		s.send(c, protocol.NewHomeRetired(req.ID))
+	case code == protocol.CodeBadRequest:
+		s.log.Warn("%s %s refused: kept home %s is on another athanor's disk", req.Type, req.ID, req.Home)
+		s.send(c, protocol.NewError(req.ID, "", code))
 	case code != "":
 		s.send(c, protocol.NewError(req.ID, "", code))
 	case at.image && s.wall && req.Type == protocol.TypeHomeMeasure:

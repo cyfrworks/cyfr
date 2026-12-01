@@ -680,7 +680,7 @@ func TestAHomesMeasureOfAnImageGoesThroughItsVM(t *testing.T) {
 	k := newVMKeeper(t)
 	k.disk(t, "ath_a", "vlt_a1")
 	measure := func(id string) map[string]any {
-		k.s.handle(k.c, &protocol.Request{V: protocol.Version, Type: protocol.TypeHomeMeasure, ID: id, Home: "vlt_a1"})
+		k.s.handle(k.c, &protocol.Request{V: protocol.Version, Type: protocol.TypeHomeMeasure, ID: id, Home: "vlt_a1", Athanor: "ath_a"})
 		return k.next(t)
 	}
 	if m := measure("m0"); m["type"] != "error" || m["code"] != protocol.CodeUnavailable || len(k.guest.booted()) != 0 {

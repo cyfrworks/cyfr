@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -40,28 +41,104 @@ func (k *keeper) homeAnswer(t *testing.T, id string, ended ...string) map[string
 	}
 }
 
-// retireOf sends a home_reset or home_retire of the kept home id and
-// answers its reply.
+// retireOf sends a home_reset or home_retire of the kept home id, of its
+// athanor, and answers its reply.
 func (k *keeper) retireOf(t *testing.T, typ, reqID, id string, ended ...string) map[string]any {
 	t.Helper()
-	k.s.handle(k.c, &protocol.Request{V: protocol.Version, Type: typ, ID: reqID, Home: id})
+	k.s.handle(k.c, &protocol.Request{V: protocol.Version, Type: typ, ID: reqID, Home: id, Athanor: k.athanorOf(id)})
 	return k.homeAnswer(t, reqID, ended...)
 }
 
-// The vectors' home_elsewhere: a home made on one athanor's disk is
-// refused to another's, and nothing changes: its folder, its record and
-// the other athanor's having no disk.
-func TestAHomeOnOneDiskIsRefusedToAnother(t *testing.T) {
-	var v struct {
-		HomeElsewhere struct{ Made, Again, Reply json.RawMessage } `json:"home_elsewhere"`
+// keptState is everything the keeper holds of its disks and kept uids: its
+// index of the disks' records and of whose disk holds each home, the
+// records the kept root holds, the root's entries, the uids the root and
+// /proc show taken (keptTaken), and the uids it holds as making, live,
+// ending, retiring, quarantined or withheld.
+type keptState struct {
+	Index            map[string]home.Disk
+	HomeDisk         map[string]string
+	Records          map[string]*home.Disk
+	Entries          []string
+	Taken            map[int]bool
+	Making, Withheld map[int]bool
+	Live, Ending     map[int]int
+	Retiring         []int
+	Quarantined      map[int]string
+}
+
+func (k *keeper) keptState(t *testing.T) keptState {
+	t.Helper()
+	var st keptState
+	var err error
+	if st.Records, err = k.s.cfg.Kept.LoadDisks(); err != nil {
+		t.Fatal(err)
 	}
+	entries, err := os.ReadDir(k.s.cfg.Kept.Root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		st.Entries = append(st.Entries, e.Name())
+	}
+	if st.Taken, err = keptTaken(k.s.cfg.Kept); err != nil {
+		t.Fatal(err)
+	}
+	k.s.mu.Lock()
+	defer k.s.mu.Unlock()
+	k.s.keptMaps()
+	st.Index = map[string]home.Disk{}
+	for a, d := range k.s.disks {
+		st.Index[a] = *d
+	}
+	st.HomeDisk = maps.Clone(k.s.homeDisk)
+	st.Making, st.Withheld = maps.Clone(k.s.keptMaking), maps.Clone(k.s.keptWithheld)
+	st.Live, st.Ending = maps.Clone(k.s.keptLive), maps.Clone(k.s.keptEnding)
+	st.Retiring = slices.Sorted(maps.Keys(k.s.keptRetiring))
+	st.Quarantined = maps.Clone(k.s.keptQuarantined)
+	return st
+}
+
+// readVectors reads the keeper protocol's vectors into v.
+func readVectors(t *testing.T, v any) {
+	t.Helper()
 	data, err := os.ReadFile("../../../../../tests/fixtures/keeper_protocol.json")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := json.Unmarshal(data, &v); err != nil {
+	if err := json.Unmarshal(data, v); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// askAnswered sends the vector's request and fails t where its reply is
+// not the vector's, whole.
+func (k *keeper) askAnswered(t *testing.T, request, reply json.RawMessage) {
+	t.Helper()
+	req, rerr := protocol.ParseRequest(request)
+	if rerr != nil {
+		t.Fatal(rerr.Detail)
+	}
+	k.s.handle(k.c, req)
+	var want map[string]any
+	_ = json.Unmarshal(reply, &want)
+	if m := k.reply(t); !reflect.DeepEqual(m, want) {
+		t.Fatalf("%s %s answered %v, want %v", req.Type, req.Home, m, want)
+	}
+}
+
+// The vectors' home_elsewhere: a home made on one athanor's disk is
+// refused to another's, a make and each of its asks (a measure, a reset
+// and a retirement), and a kept spawn in its place, and nothing changes:
+// the home's bytes, its listing, its record, the keeper's disks and kept
+// uids, and the other athanor's having no disk.
+func TestAHomeOnOneDiskIsRefusedToAnother(t *testing.T) {
+	var v struct {
+		HomeElsewhere struct {
+			Made, Again, Reply json.RawMessage
+			Asks               []struct{ Request, Reply json.RawMessage }
+		} `json:"home_elsewhere"`
+	}
+	readVectors(t, &v)
 	k := keptKeeper(t)
 	made, rerr := protocol.ParseRequest(v.HomeElsewhere.Made)
 	if rerr != nil {
@@ -90,6 +167,94 @@ func TestAHomeOnOneDiskIsRefusedToAnother(t *testing.T) {
 	disks, err := k.s.cfg.Kept.LoadDisks()
 	if err != nil || len(disks) != 1 || !reflect.DeepEqual(disks[made.Athanor].Homes, []string{made.Home}) {
 		t.Fatalf("the records: %+v %v", disks, err)
+	}
+	if len(v.HomeElsewhere.Asks) != 3 {
+		t.Fatalf("the vector asks %d of another athanor, want a measure, a reset and a retirement", len(v.HomeElsewhere.Asks))
+	}
+	kept := filepath.Join(k.s.cfg.Kept.HomePath(made.Athanor, made.Home), "kept")
+	if err := os.WriteFile(kept, []byte(strings.Repeat("k", 1<<16)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	owned := func() (map[string]any, map[string]any) {
+		k.s.handle(k.c, &protocol.Request{V: protocol.Version, Type: protocol.TypeHomeMeasure, ID: "own", Home: made.Home, Athanor: made.Athanor})
+		measured := k.reply(t)
+		k.s.handle(k.c, &protocol.Request{V: protocol.Version, Type: protocol.TypeHomeList, ID: "list"})
+		return measured, k.reply(t)
+	}
+	measured, listed := owned()
+	if measured["type"] != protocol.TypeHomeMeasured || measured["bytes"].(float64) < 1<<16 ||
+		!reflect.DeepEqual(listed["ids"], []any{made.Home}) {
+		t.Fatalf("the home's own measure %v and the list %v", measured, listed)
+	}
+	before := k.keptState(t)
+	for _, ask := range v.HomeElsewhere.Asks {
+		k.askAnswered(t, ask.Request, ask.Reply)
+		if after := k.keptState(t); !reflect.DeepEqual(after, before) {
+			t.Fatalf("an ask of another athanor changed the keeper's disks or kept uids:\n%+v\nwas\n%+v", after, before)
+		}
+		if got, err := os.ReadFile(kept); err != nil || string(got) != strings.Repeat("k", 1<<16) {
+			t.Fatalf("an ask of another athanor changed the home's file: %d bytes, %v", len(got), err)
+		}
+		if m, l := owned(); !reflect.DeepEqual(m, measured) || !reflect.DeepEqual(l, listed) {
+			t.Fatalf("after an ask of another athanor the home measures %v, was %v, and lists %v, was %v", m, measured, l, listed)
+		}
+	}
+	// A kept spawn of the home in a place of the other athanor's is refused
+	// as its asks are, before its pool is looked at: it names none the
+	// keeper serves.
+	spawn := keptRequest(t, k.attach, "s2", "true", k.s.cfg.Kept.HomePath(made.Athanor, made.Home), nil)
+	spawn.Pool = "no_such_pool"
+	if placed := k.placeOf(t, spawn.Place, k.kind(), again.Athanor); placed["type"] != protocol.TypePlaced {
+		t.Fatalf("the other athanor's place: %v", placed)
+	}
+	k.s.handleSpawn(k.c, spawn)
+	if m := k.reply(t); m["type"] != protocol.TypeError || m["id"] != spawn.ID || m["code"] != protocol.CodeBadRequest {
+		t.Fatalf("a kept spawn of the home in the other athanor's place answered %v", m)
+	}
+	if after := k.keptState(t); !reflect.DeepEqual(after, before) {
+		t.Fatalf("a kept spawn in another athanor's place changed the keeper's disks or kept uids:\n%+v\nwas\n%+v", after, before)
+	}
+	if m, l := owned(); !reflect.DeepEqual(m, measured) || !reflect.DeepEqual(l, listed) {
+		t.Fatalf("after a kept spawn in another athanor's place the home measures %v, was %v, and lists %v, was %v", m, measured, l, listed)
+	}
+	if _, err := os.Lstat(k.s.cfg.Kept.DiskPath(again.Athanor)); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("the other athanor's disk: %v", err)
+	}
+}
+
+// The vectors' homes_no_disk_holds: a measure, a reset and a retirement of
+// a home no disk holds are answered as the vector says, and make nothing:
+// the keeper's disks and kept uids are what they were, another person's
+// disk standing among them, and the athanor named has no disk.
+func TestAHomeNoDiskHoldsIsAnsweredAndNothingIsMade(t *testing.T) {
+	var v struct {
+		Asks []struct{ Request, Reply json.RawMessage } `json:"homes_no_disk_holds"`
+	}
+	readVectors(t, &v)
+	k := keptKeeper(t)
+	k.share("ath_other", "vlt_other")
+	if made := k.homeRequest(t, protocol.TypeHomeMake, "m", k.keptPath("vlt_other"), testKeptFirst); made["type"] != protocol.TypeHomeMade {
+		t.Fatalf("home_make: %v", made)
+	}
+	before := k.keptState(t)
+	if len(before.Index) != 1 || len(before.Records) != 1 || !before.Taken[testKeptFirst] {
+		t.Fatalf("before the asks the keeper holds %+v", before)
+	}
+	if len(v.Asks) != 3 {
+		t.Fatalf("the vector asks %d of a home no disk holds, want a measure, a reset and a retirement", len(v.Asks))
+	}
+	var athanor string
+	for _, ask := range v.Asks {
+		var req struct{ Athanor string }
+		_ = json.Unmarshal(ask.Request, &req)
+		athanor = req.Athanor
+		k.askAnswered(t, ask.Request, ask.Reply)
+		if after := k.keptState(t); !reflect.DeepEqual(after, before) {
+			t.Fatalf("an ask of a home no disk holds changed the keeper's disks or kept uids:\n%+v\nwas\n%+v", after, before)
+		}
+	}
+	if _, err := os.Lstat(k.s.cfg.Kept.DiskPath(athanor)); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("the athanor asked has a disk: %v", err)
 	}
 }
 
@@ -324,7 +489,7 @@ func TestARetirementWaitsForNoReader(t *testing.T) {
 	s, rc := k.spawnKept(t, "s", `head -c 16777216 /dev/zero; sleep 600`, path, testKeptFirst)
 	done := make(chan struct{})
 	go func() {
-		k.s.handle(k.c, &protocol.Request{V: protocol.Version, Type: protocol.TypeHomeRetire, ID: "r", Home: "vlt_unread"})
+		k.s.handle(k.c, &protocol.Request{V: protocol.Version, Type: protocol.TypeHomeRetire, ID: "r", Home: "vlt_unread", Athanor: k.athanorOf("vlt_unread")})
 		close(done)
 	}()
 	select {
@@ -368,7 +533,7 @@ func TestAReadmissionDuringAFoldersRetirementFindsTheDiskWhole(t *testing.T) {
 	s, rc := k.spawnKept(t, "s", `trap "" TERM; echo tool > /work/tool; echo ready; while :; do sleep 1; done`, old, uid)
 	rc.readUntil(t, func() bool { return strings.Contains(string(rc.got[frame.StreamStdout]), "ready\n") })
 	go func() {
-		k.s.handle(k.c, &protocol.Request{V: protocol.Version, Type: protocol.TypeHomeRetire, ID: "r", Home: "vlt_old"})
+		k.s.handle(k.c, &protocol.Request{V: protocol.Version, Type: protocol.TypeHomeRetire, ID: "r", Home: "vlt_old", Athanor: k.athanorOf("vlt_old")})
 	}()
 	deadline := time.Now().Add(10 * time.Second)
 	for {
@@ -544,7 +709,7 @@ func TestARetirementWhoseDiskLostItsRecordAnswersRetired(t *testing.T) {
 	s, rc := k.spawnKept(t, "s", `trap "" TERM; echo ready; while :; do sleep 1; done`, old, uid)
 	rc.readUntil(t, func() bool { return strings.Contains(string(rc.got[frame.StreamStdout]), "ready\n") })
 	go func() {
-		k.s.handle(k.c, &protocol.Request{V: protocol.Version, Type: protocol.TypeHomeRetire, ID: "r", Home: "vlt_old"})
+		k.s.handle(k.c, &protocol.Request{V: protocol.Version, Type: protocol.TypeHomeRetire, ID: "r", Home: "vlt_old", Athanor: k.athanorOf("vlt_old")})
 	}()
 	deadline := time.Now().Add(10 * time.Second)
 	for {
