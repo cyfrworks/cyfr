@@ -30,10 +30,11 @@ defmodule Prima.Manifest.Embeds do
 
   A reagent's own reference is known to the manifest alone only when it
   declares its `publisher`, `name` and `version`. Registration knows it
-  from the entry's folder or its publish, and holds the block to it
-  through the manifest's validator (`Prima.Manifest.validate/3`'s
-  `:reference`); the build knows it from the reference it builds
-  (`validate/2`). Each applies this one rule.
+  from the entry's folder or its publish, and a push from the name it
+  publishes under, each holding the block to it through the manifest's
+  validator (`Prima.Manifest.validate/3`'s `:reference`); the build knows
+  it from the reference it builds (`validate/2`). Each applies this one
+  rule.
 
   ## The count: who computes it, where it rests, who signs and trusts it
 
@@ -115,8 +116,9 @@ defmodule Prima.Manifest.Embeds do
   @doc """
   `validate/1`, holding the block to `reference`, the reagent's own
   pinned reference as its entry knows it (registration from its folder or
-  its publish, the build from the reference it builds), or to none when
-  `nil`: a reagent is never a library of itself.
+  its publish, a push from the name it publishes under, the build from
+  the reference it builds), or to none when `nil`: a reagent is never a
+  library of itself.
   """
   @spec validate(map(), String.t() | nil) :: :ok | {:error, {:invalid_embeds, String.t()}}
   def validate(%{"embeds" => block} = manifest, reference) do

@@ -199,6 +199,41 @@ defmodule Compendium.OCI.ClientTest do
       assert libraries == Prima.Manifest.Embeds.from_manifest(row.manifest)
     end
 
+    # Registered as local's, a pin of alice's averages is another reagent;
+    # pushed under alice's name, it is the reagent itself, which the pull
+    # would refuse.
+    @tag :capture_log
+    test "whose pin is its own reference under the name it publishes as is refused with the " <>
+           "manifest's sentence, and sends nothing",
+         %{agent: agent, pusher: pusher, pins: [indicators, stats]} do
+      self_pin = %{indicators | "reference" => "r:alice.averages:0.1.0"}
+      unit = Compendium.EntryPath.version_dir("r", "local", "averages", "0.1.0")
+
+      :ok =
+        Arca.put(
+          Sanctum.Context.actor(pusher),
+          Compendium.EntryPath.manifest_path("r", "local", "averages", "0.1.0"),
+          averages([self_pin, stats])
+        )
+
+      assert {:ok, %{}} = Compendium.Registry.register_from_arca(pusher, unit)
+
+      assert {:ok, %{manifest: %{"embeds" => [^self_pin, ^stats]}}} =
+               Compendium.Registry.get(pusher, "averages", "0.1.0", "local", "r")
+
+      requests(agent)
+
+      assert {:error, reason} = push(pusher)
+      assert requests(agent) == []
+
+      assert %Prima.Refusal{
+               class: :invalid_argument,
+               message:
+                 ~s(The manifest is refused: embeds pins "r:alice.averages:0.1.0", which is ) <>
+                   "this reagent itself; a reagent embeds other reagents, never itself."
+             } = Sanctum.Refusals.classify(reason)
+    end
+
     @tag :capture_log
     test "whose stored manifest is damaged is refused as damage, and sends nothing",
          %{agent: agent, pusher: pusher, row: row} do
