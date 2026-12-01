@@ -556,7 +556,7 @@ defmodule Compendium.ProviderTest do
           "reference" => "r:local.nonexistent-entry:1.0.0"
         })
 
-      assert err_msg(msg) =~ "not found" or err_msg(msg) =~ "Entry not found"
+      assert err_msg(msg) == "Entry not found: r:local.nonexistent-entry:1.0.0"
     end
 
     test "inspect with latest reference resolves to semantic version", %{ctx: ctx} do
@@ -1512,7 +1512,7 @@ defmodule Compendium.ProviderTest do
           "reference" => "r:local.nonexistent:99.0.0"
         })
 
-      assert err_msg(msg) =~ "not found" or err_msg(msg) =~ "Entry"
+      assert err_msg(msg) == "Entry not found: r:local.nonexistent:99.0.0"
     end
   end
 
