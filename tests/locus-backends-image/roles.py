@@ -181,9 +181,11 @@ NAMESPACES = ("pid", "ipc", "mnt", "net", "user")
 
 
 def test_no_erlang(stack):
-    """The image carries no Erlang runtime: every role is cyfr-locus's own, and nothing of a release is left."""
-    found = stack.exec("find / -xdev \\( -name beam.smp -o -name epmd -o -name 'erts-*' \\) -print -quit 2>&1; "
-                       "if [ -e /app ]; then echo /app; fi; echo searched")
+    """The image carries no Erlang runtime: every role is cyfr-locus's own, and nothing of a release is left. The
+    observer searches, as root, what no role's user may read, so a folder it cannot read fails the proof rather than
+    hiding a release from it."""
+    found = stack.observe("find / -xdev \\( -name beam.smp -o -name epmd -o -name 'erts-*' \\) -print -quit 2>&1; "
+                          "if [ -e /app ]; then echo /app; fi; echo searched")
     expect(found.stdout.split() == ["searched"],
            "the image holds no BEAM, no epmd, no Erlang runtime and no /app", [found.returncode, found.stdout, found.stderr])
 
