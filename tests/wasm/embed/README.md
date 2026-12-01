@@ -12,9 +12,9 @@ pinned rustc and `_tools/wac` (`scripts/wac.sh install _tools`).
 
 | File | Package | Is |
 |---|---|---|
-| `indicators.wasm` | `test:indicators@0.1.0` | a library exporting `api`: `ema`, a moving average, and `grow`, which grows its memory by up to a count of pages until refused |
-| `stats.wasm` | `test:stats@0.1.0` | a library exporting `api`: `mean`, and the same `grow` |
-| `embedder.wasm` | `test:embedder@0.1.0` | the reagent with both composed into it, exporting `api`: `ema` and `mean`, each answered by its library, and `fill`, which grows the indicators library's memory, then the stats library's, then its own, each by up to its count of pages until refused, and answers the three sizes in pages |
+| `indicators.wasm` | `test:indicators@0.1.0` | a library exporting its package's `api` (`test:indicators/api@0.1.0`, the name a reagent imports it by): `ema`, a moving average, and `grow`, which grows its memory by up to a count of pages until refused |
+| `stats.wasm` | `test:stats@0.1.0` | a library exporting its package's `api` (`test:stats/api@0.1.0`): `mean`, and the same `grow` |
+| `embedder.wasm` | `test:embedder@0.1.0` | the reagent with both composed into it, exporting `api` by its plain name, as a scaffolded reagent does (`api#ema`): `ema` and `mean`, each answered by its library, and `fill`, which grows the indicators library's memory, then the stats library's, then its own, each by up to its count of pages until refused, and answers the three sizes in pages |
 
 `embedder.wasm` holds three memories, one for each of its components, and
 each library's bytes nested in it verbatim, so its digest pins
