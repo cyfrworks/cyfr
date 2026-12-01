@@ -17,8 +17,9 @@ defmodule Locus.Builder do
 
   `prepare/1` checks the request and packs it, running nothing: the
   sources a language needs, their total size and every path
-  (`Prima.PathSafety`), the toolchain, an executor to run under, the Cargo
-  seed. `run/2` runs what it prepared.
+  (`Prima.PathSafety`), the toolchain, wac for a reagent that embeds
+  libraries, an executor to run under, the Cargo seed. `run/2` runs what
+  it prepared.
 
   A build is one POSIX shell script run by an executor
   (`Locus.Executor.executor/0`). Its sources — for a reagent, with the
@@ -50,6 +51,25 @@ defmodule Locus.Builder do
   left removed before the uid serves another build. A node without
   cyfr-locus builds nothing, the test environment excepted
   (`Locus.Executor`).
+
+  ## A reagent that embeds libraries
+
+  A reagent's request may name the libraries it embeds
+  (`Prima.Manifest.Embeds`), each its bytes and its own package's WIT. The
+  build lays the Nth library's WIT, in the request's order, at
+  `wit/deps/embeds-N/`, where the reagent's world imports it as any WIT
+  dependency, and its bytes beside them in the archive, which the script
+  moves to `$HOME/libraries/N.wasm`, out of the crate's sources, before
+  Cargo runs. Sources that already hold one of those folders are refused
+  `malformed`: the build's layout is not theirs to shadow. Once Cargo has
+  built the crate's component, the script composes it with wac, `wac plug`
+  with each library as a plug in the request's order, as the build's uid
+  in its home like Cargo; the composed component is the `reagent.wasm` the
+  build answers. wac is found on the `PATH` as `cargo` is, and a build
+  with libraries where it is not is refused `unavailable` before anything
+  runs. A build without libraries runs and answers as one did before
+  libraries were named, and needs no wac. Only a reagent embeds
+  libraries: a tincture's request that names some builds without them.
 
   ## What a build sees
 
@@ -93,7 +113,7 @@ defmodule Locus.Builder do
   | Refusal | When |
   |---|---|
   | `malformed` | the sources do not make a build of that language |
-  | `unavailable` | the toolchain, the Cargo seed or cyfr-locus is missing, or cyfr-locus cannot bound the build's memory |
+  | `unavailable` | the toolchain, wac for a reagent that embeds libraries, the Cargo seed or cyfr-locus is missing, or cyfr-locus cannot bound the build's memory |
   | `no_memory` | cyfr-locus found no room for the build within its wait, with what holds the memory (`held`) |
   | `capacity` | no pooled uid is free |
   | `timeout` | the build passed its `:deadline` and was ended |
@@ -141,7 +161,8 @@ defmodule Locus.Builder do
   @toolchain_env ~w(RUSTUP_HOME LANG LC_ALL LC_CTYPE HTTP_PROXY HTTPS_PROXY NO_PROXY http_proxy https_proxy no_proxy)
 
   # $1 the reagent's file name as Cargo names it, $2 the Cargo seed ("" for
-  # none), $3 "--locked" or "".
+  # none), $3 "--locked" or "", and, for a reagent that embeds libraries,
+  # $4 their count (none given for none).
   @rust_script File.read!(Path.join(@scripts, "reagent.sh"))
 
   # $1 the notices script, $2 the notices file's name. `npm ci` installs exactly what the lockfile
@@ -170,6 +191,7 @@ defmodule Locus.Builder do
           required(:target_type) => BuilderProtocol.target_type(),
           required(:resolve) => boolean(),
           required(:sources) => %{String.t() => binary()},
+          optional(:libraries) => [BuilderProtocol.library()],
           optional(atom()) => term()
         }
 
@@ -201,13 +223,20 @@ defmodule Locus.Builder do
   or the refusal a request that cannot be built is answered with.
   """
   @spec prepare(request()) :: {:ok, plan()} | {:error, BuilderProtocol.refusal()}
-  def prepare(%{language: language, target_type: target_type, resolve: resolve, sources: sources})
+  def prepare(
+        %{language: language, target_type: target_type, resolve: resolve, sources: sources} =
+          request
+      )
       when is_atom(language) and is_atom(target_type) and is_boolean(resolve) and is_map(sources) do
+    libraries = if language == :rust, do: Map.get(request, :libraries, []), else: []
+
     with :ok <- paired(language, target_type),
          :ok <- validate_sources(sources, language),
+         :ok <- unshadowed(sources, length(libraries)),
          :ok <- check_toolchain(language),
+         :ok <- check_composer(libraries),
          {:ok, _executor} <- executor() do
-      plan(language, target_type, resolve, sources)
+      plan(language, target_type, resolve, sources, libraries)
     end
   end
 
@@ -428,6 +457,48 @@ defmodule Locus.Builder do
       else: {:error, {:unavailable, "the #{language} toolchain is not installed in this image"}}
   end
 
+  # wac composes a reagent with the libraries it embeds, found on the PATH
+  # as cargo is; a build without libraries needs none.
+  defp check_composer([]), do: :ok
+
+  defp check_composer(_libraries) do
+    if System.find_executable("wac"),
+      do: :ok,
+      else:
+        {:error,
+         {:unavailable,
+          "wac is not installed in this image, and a reagent that embeds libraries is composed with it"}}
+  end
+
+  # Sources that hold the folder the build lays a library's WIT in, or a
+  # file at its name, by the path as PathSafety reads it, are refused: the
+  # least such path in byte order is named.
+  defp unshadowed(_sources, 0), do: :ok
+
+  defp unshadowed(sources, libraries) do
+    sources
+    |> Map.keys()
+    |> Enum.sort()
+    |> Enum.find_value(:ok, fn path ->
+      named = path |> String.split("/", trim: true) |> Enum.join("/")
+
+      Enum.find_value(1..libraries, fn n ->
+        dir = embeds_dir(n)
+
+        if named == dir or String.starts_with?(named, dir <> "/") do
+          {:error,
+           {:malformed,
+            "the sources hold #{path}, but #{dir}/ is where the build lays the WIT of a " <>
+              "library the reagent embeds"}}
+        end
+      end)
+    end)
+  end
+
+  # The folder the build lays the nth library's WIT in, from 1 in the
+  # request's order.
+  defp embeds_dir(n), do: "wit/deps/embeds-#{n}"
+
   defp executor do
     case Locus.Executor.executor() do
       {:ok, executor} ->
@@ -443,22 +514,28 @@ defmodule Locus.Builder do
   # The plan
   # ============================================================================
 
-  defp plan(:rust, target_type, resolve?, sources) do
+  defp plan(:rust, target_type, resolve?, sources, libraries) do
     sources = if resolve?, do: Map.delete(sources, "Cargo.lock"), else: sources
 
     cargo_toml = Map.get_lazy(sources, "Cargo.toml", &Prima.CargoToml.template/0)
 
     wasm = crate_name(cargo_toml) <> ".wasm"
     locked = if Map.has_key?(sources, "Cargo.lock"), do: "--locked", else: ""
+    count = if libraries == [], do: [], else: [Integer.to_string(length(libraries))]
 
     with {:ok, seed} <- cargo_seed(),
          {:ok, archive} <-
-           pack(sources |> Map.put("Cargo.toml", cargo_toml) |> Map.merge(host_wit(sources))) do
+           pack(
+             sources
+             |> Map.put("Cargo.toml", cargo_toml)
+             |> Map.merge(host_wit(sources))
+             |> Map.merge(library_files(libraries))
+           ) do
       {:ok,
        %{
          language: :rust,
          target_type: target_type,
-         argv: ["/bin/sh", "-c", @rust_script, "locus-build", wasm, seed, locked],
+         argv: ["/bin/sh", "-c", @rust_script, "locus-build", wasm, seed, locked] ++ count,
          archive: archive,
          wasm: wasm,
          announce: "Compiling #{target_type} (rust)..."
@@ -466,7 +543,7 @@ defmodule Locus.Builder do
     end
   end
 
-  defp plan(:javascript, target_type, _resolve?, sources) do
+  defp plan(:javascript, target_type, _resolve?, sources, _libraries) do
     with {:ok, archive} <- pack(sources) do
       {:ok,
        %{
@@ -787,5 +864,20 @@ defmodule Locus.Builder do
         Map.new(Prima.WIT.files(), fn {segments, content} ->
           {Path.join([@host_wit_dir | segments]), content}
         end)
+  end
+
+  # Each library's WIT in its folder, and its bytes beside them under a
+  # name no WIT file of the wire's has, which the script moves out of the
+  # crate's sources before Cargo runs.
+  defp library_files(libraries) do
+    libraries
+    |> Enum.with_index(1)
+    |> Enum.flat_map(fn {library, n} ->
+      dir = embeds_dir(n)
+
+      [{"#{dir}/library.wasm", library.wasm}] ++
+        Enum.map(library.wit, fn {name, content} -> {"#{dir}/#{name}", content} end)
+    end)
+    |> Map.new()
   end
 end

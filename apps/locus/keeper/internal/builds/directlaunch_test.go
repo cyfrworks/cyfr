@@ -8,6 +8,8 @@ package builds
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"maps"
@@ -349,6 +351,105 @@ impl exports::api::Guest for Echo {
 	for path, text := range wits {
 		if files[path] != text {
 			t.Errorf("%s: built %q", path, files[path])
+		}
+	}
+}
+
+// nestedDigests are the digests of the components nested at a component's
+// top level, in section order (Prima.Wasm's components): each section of
+// id 4 after the 8-byte preamble, its size a LEB128 before its bytes.
+func nestedDigests(t *testing.T, wasm []byte) []string {
+	t.Helper()
+	var digests []string
+	for rest := wasm[8:]; len(rest) > 0; {
+		id := rest[0]
+		size, n := uint64(0), 1
+		for shift := 0; ; shift += 7 {
+			if n >= len(rest) || shift > 28 {
+				t.Fatal("a section's size does not read")
+			}
+			b := rest[n]
+			n++
+			size |= uint64(b&0x7f) << shift
+			if b&0x80 == 0 {
+				break
+			}
+		}
+		if uint64(len(rest)-n) < size {
+			t.Fatal("a section runs past the file")
+		}
+		if id == 4 {
+			h := sha256.Sum256(rest[n : n+int(size)])
+			digests = append(digests, "sha256:"+hex.EncodeToString(h[:]))
+		}
+		rest = rest[n+int(size):]
+	}
+	return digests
+}
+
+// A reagent that embeds two libraries builds for real with plain Cargo and
+// is composed with wac: tests/wasm/embed's embedder, its own Cargo.toml and
+// lock, with indicators and stats, each its bytes and its WIT. Its
+// reagent.wasm nests each library's bytes as a component at its top
+// level, and its WIT folder is its own world, cyfr:host's and each
+// library's where the build laid it, the libraries' bytes among no output
+// (builder_test.exs).
+func TestAReagentThatEmbedsLibrariesBuildsWithCargoAndWac(t *testing.T) {
+	if !availableHere("rust") {
+		t.Skip("the rust toolchain is not here: cargo and rustc with the wasm32-wasip2 target")
+	}
+	if !composerAvailable() {
+		t.Skip("wac is not on PATH (scripts/wac.sh install _tools)")
+	}
+	embed := filepath.Join("..", "..", "..", "..", "..", "tests", "wasm", "embed")
+	read := func(path string) []byte {
+		t.Helper()
+		b, err := os.ReadFile(filepath.Join(embed, path))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	req := request("rust", "reagent", false)
+	for _, path := range []string{"src/lib.rs", "wit/embedder.wit", "Cargo.toml", "Cargo.lock"} {
+		req.Sources = append(req.Sources, builderprotocol.Source{Path: path, Bytes: read("embedder/" + path)})
+	}
+	wits := hostWIT(t)
+	wits["wit/embedder.wit"] = string(read("embedder/wit/embedder.wit"))
+	for i, name := range []string{"indicators", "stats"} {
+		wasm := read(name + ".wasm")
+		h := sha256.Sum256(wasm)
+		wit := read(name + "/wit/" + name + ".wit")
+		req.Libraries = append(req.Libraries, builderprotocol.Library{Reference: "r:local." + name + ":0.1.0",
+			Digest: "sha256:" + hex.EncodeToString(h[:]), Wasm: wasm,
+			Wit: []builderprotocol.Source{{Path: name + ".wit", Bytes: wit}}})
+		wits["wit/deps/embeds-"+strconv.Itoa(i+1)+"/"+name+".wit"] = string(wit)
+	}
+	plan, err := Prepare(context.Background(), req, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	built, err, files := directRun(t, plan, 15*time.Minute)
+	if err != nil {
+		t.Fatalf("%v", err)
+	}
+	paths := []string{}
+	for _, o := range built.Outputs {
+		paths = append(paths, o.Path)
+	}
+	want := append([]string{builderprotocol.ReagentWasm, builderprotocol.ReagentLockfile}, slices.Sorted(maps.Keys(wits))...)
+	if !slices.Equal(paths, want) {
+		t.Fatalf("built %v", paths)
+	}
+	for path, text := range wits {
+		if files[path] != text {
+			t.Errorf("%s: built %q", path, files[path])
+		}
+	}
+	nested := nestedDigests(t, []byte(files[builderprotocol.ReagentWasm]))
+	for _, l := range req.Libraries {
+		if !slices.Contains(nested, l.Digest) {
+			t.Errorf("%s (%s) is not among the reagent's nested components %v", l.Reference, l.Digest, nested)
 		}
 	}
 }

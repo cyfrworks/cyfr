@@ -282,6 +282,97 @@ defmodule Locus.BuilderTest do
     end
   end
 
+  # Two libraries as the wire reads them, each its bytes and its own
+  # package's WIT, in the order a request names them.
+  defp libraries do
+    for name <- ~w(indicators stats) do
+      wasm = "\0asm #{name}"
+
+      %{
+        reference: "r:local.#{name}:0.1.0",
+        digest: Prima.Digest.sha256(wasm),
+        wasm: wasm,
+        wit: %{"#{name}.wit" => "package test:#{name}@0.1.0;\n"}
+      }
+    end
+  end
+
+  describe "a reagent that embeds libraries" do
+    @wac_missing "wac is not installed in this image, and a reagent that embeds libraries is composed with it"
+
+    test "is built with each library's WIT in its folder and its bytes outside the crate's sources" do
+      # A stand-in cargo that prints the digest and path of every file
+      # under the build's wit/ and its libraries/ to its log and fails.
+      dir = stub_rust!(System.tmp_dir!(), ~w(cargo rustc wac))
+
+      File.write!(Path.join(dir, "cargo"), """
+      #!/bin/sh
+      find wit -type f | LC_ALL=C sort | while read -r f; do sha256sum "$f" >&2; done
+      (cd "$HOME" && sha256sum libraries/*) >&2
+      exit 3
+      """)
+
+      Prima.Test.Env.put_system_env("PATH", dir <> ":/usr/bin:/bin")
+      {on_progress, progress} = collecting()
+
+      assert {:error, {:failed, {:status, 3}}} =
+               build(rust(%{"src/lib.rs" => ""}, %{libraries: libraries()}),
+                 on_progress: on_progress
+               )
+
+      seen =
+        for {:output, line} <- progress.(), into: %{} do
+          [digest, path] = String.split(line, ~r/\s+/, parts: 2)
+          {path, digest}
+        end
+
+      sha256 = &Base.encode16(:crypto.hash(:sha256, &1), case: :lower)
+      [indicators, stats] = libraries()
+
+      expected =
+        Map.new(Prima.WIT.files(), fn {segments, content} ->
+          {Path.join(["wit" | Prima.WIT.deps_dir()] ++ segments), sha256.(content)}
+        end)
+        |> Map.merge(%{
+          "wit/deps/embeds-1/indicators.wit" => sha256.(indicators.wit["indicators.wit"]),
+          "wit/deps/embeds-2/stats.wit" => sha256.(stats.wit["stats.wit"]),
+          "libraries/1.wasm" => sha256.(indicators.wasm),
+          "libraries/2.wasm" => sha256.(stats.wasm)
+        })
+
+      assert seen == expected
+    end
+
+    test "whose sources hold a library's folder is malformed, the least such path named, and nothing runs" do
+      for {sources, path, dir} <- [
+            {%{"wit/deps/embeds-1/x.wit" => "own"}, "wit/deps/embeds-1/x.wit",
+             "wit/deps/embeds-1/"},
+            {%{"wit/deps/embeds-2" => "own", "wit//deps/embeds-2/y.wit" => "own"},
+             "wit//deps/embeds-2/y.wit", "wit/deps/embeds-2/"}
+          ] do
+        assert Builder.prepare(
+                 rust(Map.put(sources, "src/lib.rs", ""), %{libraries: libraries()})
+               ) ==
+                 {:error,
+                  {:malformed,
+                   "the sources hold #{path}, but #{dir} is where the build lays the WIT of a " <>
+                     "library the reagent embeds"}}
+      end
+    end
+
+    test "where wac is not on the PATH is unavailable, naming wac, and one that embeds none needs no wac" do
+      libdir = Path.join(System.tmp_dir!(), "stub-libdir-#{System.unique_integer([:positive])}")
+      File.mkdir_p!(libdir)
+      on_exit(fn -> File.rm_rf!(libdir) end)
+      stub_rust!(libdir)
+
+      assert Builder.prepare(rust(%{"src/lib.rs" => ""}, %{libraries: libraries()})) ==
+               {:error, {:unavailable, @wac_missing}}
+
+      assert {:ok, _plan} = Builder.prepare(rust(%{"src/lib.rs" => ""}))
+    end
+  end
+
   describe "a reagent's outputs" do
     # A stand-in cargo that writes the crate's WebAssembly file and leaves
     # a file under wit/ that is no WIT, so a build runs the shared script
@@ -757,6 +848,50 @@ defmodule Locus.BuilderTest do
 
       assert {:ok, %{outputs: resolved}} = build(rust(sources, %{resolve: true}))
       assert resolved[lock] =~ ~s(name = "smallvec")
+    end
+
+    # tests/wasm/embed's reagent and its two libraries, built as CYFR's
+    # builder builds them.
+    @embed Path.expand("../../../../tests/wasm/embed", __DIR__)
+
+    test "that embeds two libraries is composed with wac: its reagent.wasm nests both" do
+      sources =
+        Map.new(~w(src/lib.rs wit/embedder.wit Cargo.toml Cargo.lock), fn path ->
+          {path, File.read!(Path.join([@embed, "embedder", path]))}
+        end)
+
+      libraries =
+        for name <- ~w(indicators stats) do
+          wasm = File.read!(Path.join(@embed, name <> ".wasm"))
+
+          %{
+            reference: "r:local.#{name}:0.1.0",
+            digest: Prima.Digest.sha256(wasm),
+            wasm: wasm,
+            wit: %{"#{name}.wit" => File.read!(Path.join([@embed, name, "wit", name <> ".wit"]))}
+          }
+        end
+
+      assert {:ok, %{outputs: outputs}} = build(rust(sources, %{libraries: libraries}))
+
+      host_wit =
+        Map.new(Prima.WIT.files(), fn {segments, content} ->
+          {Path.join(["wit" | Prima.WIT.deps_dir()] ++ segments), content}
+        end)
+
+      [indicators, stats] = libraries
+
+      assert Map.drop(outputs, ["reagent.wasm", "Cargo.lock"]) ==
+               Map.merge(host_wit, %{
+                 "wit/embedder.wit" => sources["wit/embedder.wit"],
+                 "wit/deps/embeds-1/indicators.wit" => indicators.wit["indicators.wit"],
+                 "wit/deps/embeds-2/stats.wit" => stats.wit["stats.wit"]
+               })
+
+      assert {:ok, %{components: components}} = Prima.Wasm.validate(outputs["reagent.wasm"])
+      digests = Enum.map(components, & &1.digest)
+      assert indicators.digest in digests
+      assert stats.digest in digests
     end
 
     test "that does not compile is failed with cargo's status and its log" do

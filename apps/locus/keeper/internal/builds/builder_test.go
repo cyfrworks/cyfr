@@ -247,6 +247,117 @@ func TestARustPlanTakesItsOwnManifestLockAndWIT(t *testing.T) {
 	}
 }
 
+// withWac puts a stub wac beside the stub toolchain on the PATH.
+func withWac(t *testing.T) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(os.Getenv("PATH"), "wac"), []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// embedding is a reagent's request with two libraries, the second's WIT
+// two files, and sources of its own after src/lib.rs.
+func embedding(files ...string) builderprotocol.Request {
+	r := request("rust", "reagent", false, append([]string{"src/lib.rs", "x"}, files...)...)
+	r.Libraries = []builderprotocol.Library{
+		{Reference: "r:local.indicators:0.1.0", Wasm: []byte("\x00asm indicators"),
+			Wit: []builderprotocol.Source{{Path: "indicators.wit", Bytes: []byte("package test:indicators@0.1.0;")}}},
+		{Reference: "r:alice.stats:1.2.0", Wasm: []byte("\x00asm stats"),
+			Wit: []builderprotocol.Source{{Path: "stats.wit", Bytes: []byte("package test:stats@0.1.0;")}, {Path: "types.wit", Bytes: []byte("interface types {}")}}},
+	}
+	return r
+}
+
+// A reagent that embeds libraries is planned with the Nth library's WIT
+// and bytes at wit/deps/embeds-N/, in the request's order, beside the
+// sources, the template and cyfr:host's WIT, and its count given the
+// script; a tincture's request that names some builds without them.
+func TestARustPlanLaysEachLibraryInItsFolder(t *testing.T) {
+	withRust(t)
+	withWac(t)
+	plan, err := Prepare(context.Background(), embedding(), Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"/bin/sh", "-c", reagentScript, "locus-build", "cyfr_reagent.wasm", "", "", "2"}; !slices.Equal(plan.argv, want) {
+		t.Fatalf("argv %q", plan.argv[3:])
+	}
+	want := hostWIT(t)
+	maps.Copy(want, map[string]string{
+		"src/lib.rs": "x", "Cargo.toml": Template,
+		"wit/deps/embeds-1/indicators.wit": "package test:indicators@0.1.0;", "wit/deps/embeds-1/library.wasm": "\x00asm indicators",
+		"wit/deps/embeds-2/stats.wit": "package test:stats@0.1.0;", "wit/deps/embeds-2/types.wit": "interface types {}",
+		"wit/deps/embeds-2/library.wasm": "\x00asm stats",
+	})
+	if got := archived(t, plan); !maps.Equal(got, want) {
+		t.Fatalf("archive holds %v", slices.Sorted(maps.Keys(got)))
+	}
+	withNode(t)
+	tincture := request("javascript", "tincture", false, "package.json", "{}", "package-lock.json", "{}")
+	tincture.Libraries = embedding().Libraries
+	plan, err = Prepare(context.Background(), tincture, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := archived(t, plan); len(plan.argv) != 6 || !maps.Equal(got, map[string]string{"package.json": "{}", "package-lock.json": "{}"}) {
+		t.Fatalf("a tincture: argv %q, archive %v", plan.argv[3:], got)
+	}
+}
+
+// Sources that hold a folder the build lays a library's WIT in, in any
+// spelling PathSafety reads as it, or a file at its name, are malformed,
+// the least such path named; a folder no library of the request takes,
+// or any where it names none, is the sources' own.
+func TestSourcesThatHoldALibrarysFolderAreMalformed(t *testing.T) {
+	withRust(t)
+	withWac(t)
+	for _, c := range []struct{ paths []string }{
+		{[]string{"wit/deps/embeds-1/x.wit"}},
+		{[]string{"wit//deps/embeds-2/y.wit"}},
+		{[]string{"wit/deps/embeds-1"}},
+		{[]string{"wit/deps/embeds-2/z.wit", "wit/deps/embeds-1/library.wasm"}},
+	} {
+		files := []string{}
+		for _, p := range c.paths {
+			files = append(files, p, "own")
+		}
+		_, err := Prepare(context.Background(), embedding(files...), Options{})
+		first := slices.Min(c.paths)
+		dir := "wit/deps/embeds-1/"
+		if strings.Contains(first, "embeds-2") {
+			dir = "wit/deps/embeds-2/"
+		}
+		want := builderprotocol.Malformed("the sources hold " + first + ", but " + dir +
+			" is where the build lays the WIT of a library the reagent embeds")
+		if got := refusalOf(t, err); got != refusalLine(t, want) {
+			t.Errorf("%q: %s", c.paths, got)
+		}
+	}
+	for _, req := range []builderprotocol.Request{
+		embedding("wit/deps/embeds-3/x.wit", "own", "wit/deps/embeds-10/x.wit", "own"),
+		request("rust", "reagent", false, "src/lib.rs", "x", "wit/deps/embeds-1/x.wit", "own"),
+	} {
+		if _, err := Prepare(context.Background(), req, Options{}); err != nil {
+			t.Errorf("%d libraries, sources %v: %v", len(req.Libraries), req.Sources, err)
+		}
+	}
+}
+
+// A reagent that embeds libraries where wac is not on the PATH is
+// unavailable, naming wac, and nothing runs; one that embeds none needs
+// no wac.
+func TestAReagentThatEmbedsLibrariesWithoutWacIsUnavailable(t *testing.T) {
+	withRust(t)
+	_, err := Prepare(context.Background(), embedding(), Options{})
+	want := builderprotocol.Unavailable("wac is not installed in this image, and a reagent that embeds libraries is composed with it")
+	if got := refusalOf(t, err); got != refusalLine(t, want) {
+		t.Fatal(got)
+	}
+	if _, err := Prepare(context.Background(), request("rust", "reagent", false, "src/lib.rs", "x"), Options{}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // A tincture's plan runs the tincture script with the notices script and
 // its file's name, on its sources alone.
 func TestATincturePlanRunsTheTinctureScriptOnItsSources(t *testing.T) {
