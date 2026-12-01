@@ -510,7 +510,7 @@ def named_files(outputs, files):
 # A reagent's own sources as a person writes them: its world, which
 # includes CYFR's (`cyfr:host`, which the builder lays in
 # wit/deps/cyfr-host/ when the sources carry none), one exported function,
-# and its lib.rs. A build given these alone gets the release's Cargo.toml.
+# and its lib.rs. A build given these alone gets the builds role's Cargo.toml.
 REAGENT_WIT = """package local:smoke@0.1.0;
 
 world smoke {

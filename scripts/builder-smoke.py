@@ -7,7 +7,7 @@ Starts the image with the locus service's own settings and the builds key
 alone (docker-compose.yml, layered with tests/builder-image/compose.builds.yml
 for the image and a loopback port), then drives the build wire (`Prima.BuilderProtocol`, signed by
 tests/builder-image/stack.py) through a reagent's life: a Rust build
-of a crate with its own WIT and the release's cyfr:host that streams its
+of a crate with its own WIT and the image's cyfr:host that streams its
 progress, answers reagent.wasm with the WIT it was built against and
 resolves its Cargo.lock, a dependency added
 without re-resolving (refused by `--locked`), a re-resolve, a locked
@@ -140,7 +140,7 @@ def main(image):
                "a Rust reagent builds in the image", brief(answer))
         outputs = sorted((answer.get("files") or {}).keys())
         expect(outputs == sorted(["reagent.wasm", "Cargo.lock", *wit]) and all(output_file(answer, path) == text for path, text in wit.items()),
-               "its outputs are reagent.wasm, its Cargo.lock and the WIT it was built against: its own and the release's cyfr:host",
+               "its outputs are reagent.wasm, its Cargo.lock and the WIT it was built against: its own and the image's cyfr:host",
                outputs)
         stages = [line.get("stage") for line in progress]
         expect(all(line.get("type") == "progress" and line.get("version") == VERSION for line in progress)

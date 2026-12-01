@@ -37,10 +37,11 @@ defmodule Locus.MixProject do
   defp env(:test), do: [direct_launcher: Locus.DirectLauncher]
   defp env(_env), do: []
 
-  # Every role of the release: the shared contracts, each role's own
+  # The release's one role, the backends: the shared contracts, its
   # listener, and nothing of the control plane (`Cyfr.Boundaries` keeps it
-  # so). It reads no `.env` file: the `locus` release takes every role's
-  # settings from its process environment alone (`config/locus_runtime.exs`).
+  # so). It reads no `.env` file: the `locus` release takes the backends
+  # role's settings from its process environment alone
+  # (`config/locus_runtime.exs`).
   defp deps do
     [
       {:jason, "~> 1.4"},

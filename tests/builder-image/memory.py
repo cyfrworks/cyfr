@@ -239,7 +239,7 @@ fn main() {
 """
 
 
-# The keeper cases' client: cyfr-locus starts it as the release's user with
+# The keeper cases' client: cyfr-locus starts it as the builds role's user with
 # the channel on fd 3. It places every spawn of the scenario and sends each
 # spawn once its place is answered, attaches their relays, and prints what
 # the keeper answered for each. A spawn with `extra` members, which the
@@ -721,8 +721,8 @@ class Sampler(threading.Thread):
 def container_state(stack):
     """The container as Docker and its own cgroup report it; a container that is down reports what it can.
 
-    A container started again gives its init and its release the pids they
-    had, and Docker's own start time can lag the restart, so each is named by
+    A container started again gives its init and the builds role's process
+    the pids they had, and Docker's own start time can lag the restart, so each is named by
     its pid and the kernel's start time for it (field 22 of /proc/<pid>/stat).
     """
     inspect = json.loads(run("docker", "inspect", stack.container).stdout)[0]
