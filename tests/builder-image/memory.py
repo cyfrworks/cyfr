@@ -769,7 +769,7 @@ def print_container(limit, before, after, sampler):
     print(f"container: limit {mib(limit)}; {mib(before['current'])} before, {mib(sampler.container_peak())} at its peak "
           f"({mib(sampler.shmem_peak())} of it tmpfs), {mib(after['current'])} after")
     print(f"container: cgroup events {delta}{' since it started again' if again else ''}; Docker's OOMKilled flag "
-          f"{after['oom_killed']}; container started again {again}; release (pid:start) {before['release']} -> {after['release']}")
+          f"{after['oom_killed']}; container started again {again}; builds role (pid:start) {before['role']} -> {after['role']}")
     return again
 
 

@@ -533,9 +533,15 @@ def main():
                and " -name " not in release["cmd"],
                "the release starts no Erlang distribution", release)
 
+        # The image's environment holds another role's settings (the builds role's Cargo seed), which the keeper
+        # hands that role alone: the release started alone is given its own role's names, as the keeper gives them.
+        foreign = [kv.split("=", 1)[0] for kv in json.loads(run("docker", "image", "inspect", image).stdout)[0]["Config"]["Env"]
+                   if kv.startswith("LOCUS_") and not kv.startswith(("LOCUS_BACKENDS_", "LOCUS_LOG_"))]
+
         def start_alone(name, *env):
             return run("docker", "run", "--rm", "--name", f"{PROJECT_PREFIX}{stack.project}-alone-{name}-{os.getpid()}",
-                       "-e", f"LOCUS_BACKENDS_KEY={stack.key.hex()}", *env, "--entrypoint", RELEASE_BIN, image, "start",
+                       "-e", f"LOCUS_BACKENDS_KEY={stack.key.hex()}", *env, "--entrypoint", "env", image,
+                       *[arg for variable in foreign for arg in ("-u", variable)], RELEASE_BIN, "start",
                        check=False, timeout=120)
 
         refused = start_alone("alone")
