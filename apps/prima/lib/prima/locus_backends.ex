@@ -1251,29 +1251,13 @@ defmodule Prima.LocusBackends do
   @spec classes() :: [code()]
   def classes, do: @classes
 
-  @doc "The control message types."
-  @spec control_types() :: [control_type()]
-  def control_types, do: @control_types
-
   @doc "The session message types."
   @spec session_types() :: [session_type()]
   def session_types, do: @session_types
 
-  @doc "What a status reports a program as: `idle`, `running` or `failed`."
-  @spec program_statuses() :: [program_status()]
-  def program_statuses, do: @program_statuses
-
-  @doc "A program's home modes: `scratch`, scrubbed at retirement, and `kept`."
-  @spec homes() :: [home()]
-  def homes, do: @homes
-
   @doc "An open's modes: `run`, in lines, and `terminal`, in bytes on a pseudo-terminal."
   @spec modes() :: [mode()]
   def modes, do: @modes
-
-  @doc "The form a kept home's id takes: its program row's id."
-  @spec home_id_pattern() :: Regex.t()
-  def home_id_pattern, do: @home_id
 
   @doc "Whether `id` is a kept home's id."
   @spec home_id?(term()) :: boolean()
