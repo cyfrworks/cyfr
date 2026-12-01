@@ -16,9 +16,10 @@
 // and the missing one in the shape's order; then each member in the
 // shape's order. A request's sources are read in two passes: every
 // entry's members, path and name first, and the encoded bound, before any
-// of them is decoded; its libraries, the one member it may leave out,
-// after them, each whole before the next. A line is written only when
-// Prima's encoder would write it, and as its bytes.
+// of them is decoded; its libraries, the one member a reagent's request
+// may leave out and a tincture's never names, after them, each whole
+// before the next. A line is written only when Prima's encoder would
+// write it, and as its bytes.
 //
 // Nothing a request carries reaches an error's text but through
 // ReadError.Sentence, the sentence the wire answers with, which quotes
@@ -270,7 +271,8 @@ type Source struct {
 
 // Library is a library the reagent a request builds embeds: its pinned
 // reagent reference, the digest of its bytes, the bytes, and the WIT files
-// of its own package in the body's order, each a plain .wit file name.
+// of its own package in the body's order, each a .wit file at the top of
+// its package's folder (witName).
 type Library struct {
 	Reference string
 	Digest    string
@@ -293,8 +295,9 @@ type Request struct {
 	Libraries  []Library
 }
 
-// requestFields are a request's members but libraries, which it may
-// leave out.
+// requestFields are a request's members but libraries, which a reagent's
+// request may leave out and a tincture's has not: a tincture embeds no
+// library.
 var requestFields = []string{"version", "athanor_id", "language", "target_type", "resolve", "deadline", "sources"}
 
 // ReadRequest reads a build request's body strictly: its size, then
@@ -305,7 +308,9 @@ func ReadRequest(body []byte) (Request, *ReadError) {
 		return Request{}, err
 	}
 	members := maps.Clone(wire)
-	delete(members, "libraries")
+	if wire["target_type"] != "tincture" {
+		delete(members, "libraries")
+	}
 	if err := exact(members, requestFields, ""); err != nil {
 		return Request{}, err
 	}
@@ -560,9 +565,13 @@ func library(item any, name string, read []Library, total *int64) (Library, *Rea
 	return Library{Reference: reference, Digest: sum, Wasm: wasm, Wit: wit}, nil
 }
 
-// witName is a library's WIT file's path: a plain .wit file name, in no
-// folder.
-var witName = regexp.MustCompile(`\A[A-Za-z0-9][A-Za-z0-9_.-]{0,127}\.wit\z`)
+// witName is whether a library's WIT file's path, one safePath admits,
+// is registration's WIT file (Prima.ReagentFeatures.wit_path?/1: a safe
+// relative path ending .wit) in one segment, a file at the top of its
+// package's folder.
+func witName(path string) bool {
+	return strings.HasSuffix(path, ".wit") && !strings.Contains(path, "/")
+}
 
 // libraryWit reads a library's WIT files as the sources' shapes are read,
 // 1 to MaxLibraryWitFiles entries, every entry's members, path and name;
@@ -599,7 +608,7 @@ func libraryWit(v any, name string, total *int64) ([]Source, *ReadError) {
 		}
 	}
 	for i, item := range list {
-		if !witName.MatchString(item.(map[string]any)["path"].(string)) {
+		if !witName(item.(map[string]any)["path"].(string)) {
 			return nil, field("invalid_field", name+"["+strconv.Itoa(i)+"].path")
 		}
 	}

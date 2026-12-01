@@ -1519,6 +1519,33 @@
       "body": "{\"athanor_id\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"deadline\":1789305519602,\"language\":\"rust\",\"libraries\":[{\"digest\":\"sha256:03d332dc87bb151ac55c7af6288062d33d1621eb9b0df1b8c0f2d078f68b4551\",\"reference\":\"r:local.indicators:0.1.0\",\"wasm\":\"AGFzbQ0AAQBpbmRpY2F0b3Jz\",\"wit\":[{\"base64\":\"cGFja2FnZSB0ZXN0OmluZGljYXRvcnNAMC4xLjA7CmludGVyZmFjZSBhcGkgeyBlbWE6IGZ1bmMoc2VyaWVzOiBsaXN0PGY2ND4sIHBlcmlvZDogdTMyKSAtPiBsaXN0PGY2ND47IH0K\",\"path\":\"indicators.txt\"}]}],\"resolve\":false,\"sources\":[{\"base64\":\"W3BhY2thZ2VdCm5hbWUgPSAidmVjdG9yIgp2ZXJzaW9uID0gIjAuMS4wIgo=\",\"path\":\"Cargo.toml\"},{\"base64\":\"Ly8gdGhlIHZlY3RvciByZWFnZW50Cg==\",\"path\":\"src/lib.rs\"}],\"target_type\":\"reagent\",\"version\":4}"
     },
     {
+      "answer": "{\"class\":\"malformed\",\"reason\":\"../x.wit is not a safe relative path\",\"type\":\"refusal\",\"version\":4}",
+      "class": "malformed",
+      "error": "unsafe_path",
+      "name": "library_wit_unsafe_path",
+      "reason": "../x.wit is not a safe relative path",
+      "status": 400,
+      "body": "{\"athanor_id\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"deadline\":1789305519602,\"language\":\"rust\",\"libraries\":[{\"digest\":\"sha256:03d332dc87bb151ac55c7af6288062d33d1621eb9b0df1b8c0f2d078f68b4551\",\"reference\":\"r:local.indicators:0.1.0\",\"wasm\":\"AGFzbQ0AAQBpbmRpY2F0b3Jz\",\"wit\":[{\"base64\":\"cGFja2FnZSB0ZXN0OmluZGljYXRvcnNAMC4xLjA7CmludGVyZmFjZSBhcGkgeyBlbWE6IGZ1bmMoc2VyaWVzOiBsaXN0PGY2ND4sIHBlcmlvZDogdTMyKSAtPiBsaXN0PGY2ND47IH0K\",\"path\":\"../x.wit\"}]}],\"resolve\":false,\"sources\":[{\"base64\":\"W3BhY2thZ2VdCm5hbWUgPSAidmVjdG9yIgp2ZXJzaW9uID0gIjAuMS4wIgo=\",\"path\":\"Cargo.toml\"},{\"base64\":\"Ly8gdGhlIHZlY3RvciByZWFnZW50Cg==\",\"path\":\"src/lib.rs\"}],\"target_type\":\"reagent\",\"version\":4}"
+    },
+    {
+      "answer": "{\"class\":\"malformed\",\"reason\":\"indicators.wit is named twice\",\"type\":\"refusal\",\"version\":4}",
+      "class": "malformed",
+      "error": "duplicate_path",
+      "name": "library_wit_named_twice",
+      "reason": "indicators.wit is named twice",
+      "status": 400,
+      "body": "{\"athanor_id\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"deadline\":1789305519602,\"language\":\"rust\",\"libraries\":[{\"digest\":\"sha256:03d332dc87bb151ac55c7af6288062d33d1621eb9b0df1b8c0f2d078f68b4551\",\"reference\":\"r:local.indicators:0.1.0\",\"wasm\":\"AGFzbQ0AAQBpbmRpY2F0b3Jz\",\"wit\":[{\"base64\":\"cGFja2FnZSB0ZXN0OmluZGljYXRvcnNAMC4xLjA7CmludGVyZmFjZSBhcGkgeyBlbWE6IGZ1bmMoc2VyaWVzOiBsaXN0PGY2ND4sIHBlcmlvZDogdTMyKSAtPiBsaXN0PGY2ND47IH0K\",\"path\":\"indicators.wit\"},{\"base64\":\"cGFja2FnZSB0ZXN0OmluZGljYXRvcnNAMC4xLjA7CmludGVyZmFjZSBhcGkgeyBlbWE6IGZ1bmMoc2VyaWVzOiBsaXN0PGY2ND4sIHBlcmlvZDogdTMyKSAtPiBsaXN0PGY2ND47IH0K\",\"path\":\"indicators.wit\"}]}],\"resolve\":false,\"sources\":[{\"base64\":\"W3BhY2thZ2VdCm5hbWUgPSAidmVjdG9yIgp2ZXJzaW9uID0gIjAuMS4wIgo=\",\"path\":\"Cargo.toml\"},{\"base64\":\"Ly8gdGhlIHZlY3RvciByZWFnZW50Cg==\",\"path\":\"src/lib.rs\"}],\"target_type\":\"reagent\",\"version\":4}"
+    },
+    {
+      "answer": "{\"class\":\"malformed\",\"reason\":\"libraries is not a field of this message\",\"type\":\"refusal\",\"version\":4}",
+      "class": "malformed",
+      "error": "unknown_field",
+      "name": "tincture_with_libraries",
+      "reason": "libraries is not a field of this message",
+      "status": 400,
+      "body": "{\"athanor_id\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"deadline\":1789305519602,\"language\":\"javascript\",\"libraries\":[{\"digest\":\"sha256:03d332dc87bb151ac55c7af6288062d33d1621eb9b0df1b8c0f2d078f68b4551\",\"reference\":\"r:local.indicators:0.1.0\",\"wasm\":\"AGFzbQ0AAQBpbmRpY2F0b3Jz\",\"wit\":[{\"base64\":\"cGFja2FnZSB0ZXN0OmluZGljYXRvcnNAMC4xLjA7CmludGVyZmFjZSBhcGkgeyBlbWE6IGZ1bmMoc2VyaWVzOiBsaXN0PGY2ND4sIHBlcmlvZDogdTMyKSAtPiBsaXN0PGY2ND47IH0K\",\"path\":\"indicators.wit\"}]}],\"resolve\":false,\"sources\":[{\"base64\":\"W3BhY2thZ2VdCm5hbWUgPSAidmVjdG9yIgp2ZXJzaW9uID0gIjAuMS4wIgo=\",\"path\":\"Cargo.toml\"},{\"base64\":\"Ly8gdGhlIHZlY3RvciByZWFnZW50Cg==\",\"path\":\"src/lib.rs\"}],\"target_type\":\"tincture\",\"version\":4}"
+    },
+    {
       "answer": "{\"class\":\"malformed\",\"reason\":\"the sources and libraries total 1048577 bytes; at most 1048576 are read\",\"type\":\"refusal\",\"version\":4}",
       "class": "malformed",
       "error": "too_large",
@@ -2565,6 +2592,32 @@
         ]
       },
       "name": "two_libraries"
+    },
+    {
+      "body": "{\"athanor_id\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"deadline\":1789305519602,\"language\":\"rust\",\"libraries\":[{\"digest\":\"sha256:03d332dc87bb151ac55c7af6288062d33d1621eb9b0df1b8c0f2d078f68b4551\",\"reference\":\"r:local.indicators:0.1.0\",\"wasm\":\"AGFzbQ0AAQBpbmRpY2F0b3Jz\",\"wit\":[{\"base64\":\"cGFja2FnZSB0ZXN0OmluZGljYXRvcnNAMC4xLjA7CmludGVyZmFjZSBhcGkgeyBlbWE6IGZ1bmMoc2VyaWVzOiBsaXN0PGY2ND4sIHBlcmlvZDogdTMyKSAtPiBsaXN0PGY2ND47IH0K\",\"path\":\"indicators.wit\"},{\"base64\":\"aW50ZXJmYWNlIHR5cGVzIHsKICAgIHR5cGUgc2VyaWVzID0gbGlzdDxmNjQ+Owp9Cg==\",\"path\":\"my types.wit\"}]}],\"resolve\":false,\"sources\":[{\"base64\":\"W3BhY2thZ2VdCm5hbWUgPSAidmVjdG9yIgp2ZXJzaW9uID0gIjAuMS4wIgo=\",\"path\":\"Cargo.toml\"},{\"base64\":\"Ly8gdGhlIHZlY3RvciByZWFnZW50Cg==\",\"path\":\"src/lib.rs\"}],\"target_type\":\"reagent\",\"version\":4}",
+      "fields": {
+        "athanor_id": "ath_01a09fee-045b-770b-b745-a62792bb8798",
+        "deadline": 1789305519602,
+        "language": "rust",
+        "resolve": false,
+        "target_type": "reagent",
+        "sources": {
+          "Cargo.toml": "W3BhY2thZ2VdCm5hbWUgPSAidmVjdG9yIgp2ZXJzaW9uID0gIjAuMS4wIgo=",
+          "src/lib.rs": "Ly8gdGhlIHZlY3RvciByZWFnZW50Cg=="
+        },
+        "libraries": [
+          {
+            "reference": "r:local.indicators:0.1.0",
+            "digest": "sha256:03d332dc87bb151ac55c7af6288062d33d1621eb9b0df1b8c0f2d078f68b4551",
+            "size": 18,
+            "wit": {
+              "indicators.wit": "cGFja2FnZSB0ZXN0OmluZGljYXRvcnNAMC4xLjA7CmludGVyZmFjZSBhcGkgeyBlbWE6IGZ1bmMoc2VyaWVzOiBsaXN0PGY2ND4sIHBlcmlvZDogdTMyKSAtPiBsaXN0PGY2ND47IH0K",
+              "my types.wit": "aW50ZXJmYWNlIHR5cGVzIHsKICAgIHR5cGUgc2VyaWVzID0gbGlzdDxmNjQ+Owp9Cg=="
+            }
+          }
+        ]
+      },
+      "name": "library_wit_name_with_a_space"
     },
     {
       "fields": {

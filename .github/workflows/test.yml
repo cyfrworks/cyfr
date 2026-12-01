@@ -661,8 +661,9 @@ jobs:
       # The Go builder's tests in the test build (internal/builds, tagged
       # directlaunch): its direct launcher builds a tincture with npm, a
       # reagent with plain Cargo for wasm32-wasip2 on the toolchain
-      # just installed and one that embeds two libraries composed with wac,
-      # once, on one shard. Here the three real builds must run and pass by
+      # just installed, one that embeds two libraries composed with wac,
+      # and one whose library's WIT uses a package the reagent must supply,
+      # once, on one shard. Here the four real builds must run and pass by
       # name, where the stage table's builds-launch row may skip one for
       # want of its toolchain.
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -676,7 +677,7 @@ jobs:
         run: |
           set -o pipefail
           go test -tags directlaunch -count=1 -v ./internal/builds/... 2>&1 | tee "$RUNNER_TEMP/builds-launch.log"
-          for t in TestATinctureBuildsWithNpm TestAReagentBuildsWithCargo TestAReagentThatEmbedsLibrariesBuildsWithCargoAndWac; do
+          for t in TestATinctureBuildsWithNpm TestAReagentBuildsWithCargo TestAReagentThatEmbedsLibrariesBuildsWithCargoAndWac TestALibrarysWITUsesOnlyWhatTheEmbeddingReagentSupplies; do
             grep -q -- "--- PASS: $t " "$RUNNER_TEMP/builds-launch.log" || { echo "::error::the real build $t did not run and pass"; exit 1; }
           done
       - name: Install dependencies
