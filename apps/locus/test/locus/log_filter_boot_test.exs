@@ -75,18 +75,18 @@ defmodule Locus.LogFilterBootTest do
     assert hd(filters) == :prima_log_filter
   end
 
-  # Given a builds key in a build that knows no direct launcher, as every
+  # Given a backends key in a build that knows no direct launcher, as every
   # build but the test environment's, and no keeper's channel, the start
   # refuses to serve its roles, and has installed the filter first all the
   # same, since it reads the roles after.
   test "a start that refuses its roles has installed the filter first, ahead of Logger's translator" do
     _ = :logger.remove_primary_filter(:prima_log_filter)
     on_exit(fn -> :ok = Prima.LogFilter.install() end)
-    Prima.Test.Env.put_app_env(:locus, :request_key, String.duplicate("a", 64))
+    Prima.Test.Env.put_app_env(:locus, :backends_key, String.duplicate("a", 32))
     Prima.Test.Env.put_app_env(:locus, :direct_launcher, nil)
 
     assert_raise RuntimeError,
-                 ~r/every build and every backend only through cyfr-locus.*fd 3 is not that channel/,
+                 ~r/every backend only through cyfr-locus.*fd 3 is not that channel/,
                  fn ->
                    Locus.Application.start(:normal, [])
                  end

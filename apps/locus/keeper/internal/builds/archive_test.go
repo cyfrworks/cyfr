@@ -58,11 +58,10 @@ func readAll(t *testing.T, archive []byte, piece, maxFiles int) (files map[strin
 	return files, order, skipped, r.ended(), nil
 }
 
-// Packed sources read back to the same files, in pieces of any size
-// (archive_test.exs:66). Their names fit ustar: one that does not, past
-// its bytes or not ASCII, is written with a PAX header, which the build's
-// tar applies (the next test) and the output archive's reader, which never
-// applies one, skips.
+// Packed sources read back to the same files, in pieces of any size. Their
+// names fit ustar: one that does not, past its bytes or not ASCII, is
+// written with a PAX header, which the build's tar applies (the next test)
+// and the output archive's reader, which never applies one, skips.
 func TestPackedSourcesReadBackToTheSameFilesInPiecesOfAnySize(t *testing.T) {
 	random := make([]byte, 70_000)
 	if _, err := rand.Read(random); err != nil {
@@ -99,12 +98,10 @@ func TestPackedSourcesReadBackToTheSameFilesInPiecesOfAnySize(t *testing.T) {
 	}
 }
 
-// The build's tar extracts the packed sources to the same files: names
-// past ustar's 100 bytes among them, split into a prefix (folders that
-// join to exactly 156 bytes too, whose file :erl_tar's archive puts one
-// character short in its last folder) or with a PAX header where no split
-// fits, and one not ASCII, :erl_tar's archive of which the build's tar
-// refuses: its PAX record states a length one byte short.
+// The build's tar extracts the packed sources to the same files: names past
+// ustar's 100 bytes among them, split into a prefix (folders that join to
+// exactly 156 bytes too) or with a PAX header where no split fits, and one
+// not ASCII.
 func TestPackedSourcesExtractAsTheBuildsTarExtractsThem(t *testing.T) {
 	tarPath, err := exec.LookPath("tar")
 	if err != nil {
@@ -172,7 +169,7 @@ func TestASourceIsStampedWithTheSecondItWasPackedIn(t *testing.T) {
 }
 
 // An empty output is an archive of no file, and bytes that are not a tar
-// are refused (archive_test.exs:82).
+// are refused.
 func TestAnEmptyOutputIsAnArchiveOfNoFileAndBytesThatAreNoTarAreRefused(t *testing.T) {
 	r := newArchiveReader(500)
 	if events, err := r.read(nil); err != nil || len(events) != 0 || !r.ended() {
@@ -184,7 +181,7 @@ func TestAnEmptyOutputIsAnArchiveOfNoFileAndBytesThatAreNoTarAreRefused(t *testi
 	}
 }
 
-// An archive cut short is not whole (archive_test.exs:87).
+// An archive cut short is not whole.
 func TestAnArchiveCutShortIsNotWhole(t *testing.T) {
 	archive, err := pack(map[string][]byte{"dist/a": bytes.Repeat([]byte("a"), 2000)})
 	if err != nil {
@@ -196,7 +193,7 @@ func TestAnArchiveCutShortIsNotWhole(t *testing.T) {
 }
 
 // More regular files than the bound are refused before the next one's
-// bytes (archive_test.exs:93).
+// bytes.
 func TestMoreRegularFilesThanTheBoundAreRefused(t *testing.T) {
 	sources := map[string][]byte{}
 	for i := range 5 {
@@ -213,7 +210,7 @@ func TestMoreRegularFilesThanTheBoundAreRefused(t *testing.T) {
 }
 
 // A name that climbs out of the output is refused, and a header whose
-// checksum is not its own (archive_test.exs:98, :103).
+// checksum is not its own.
 func TestAClimbingNameAndABadChecksumAreRefused(t *testing.T) {
 	climbing := tarOf(true, hdr{name: "dist/../../etc/passwd", data: []byte("root")})
 	if _, _, _, _, refusal := readAll(t, climbing, 0, 500); refusal == nil || refusal.kind != unsafePath {
@@ -229,8 +226,7 @@ func TestAClimbingNameAndABadChecksumAreRefused(t *testing.T) {
 	}
 }
 
-// Symbolic links are not read, and are named among the skipped entries
-// (archive_test.exs:109).
+// Symbolic links are not read, and are named among the skipped entries.
 func TestSymbolicLinksAreNotReadAndAreNamedAsSkipped(t *testing.T) {
 	archive := tarOf(true, hdr{name: "dist/index.html", data: []byte("<p>hi</p>")},
 		hdr{name: "dist/link", typ: '2', link: "/etc/passwd"})
@@ -364,9 +360,9 @@ type hostile struct {
 }
 
 // Every hostile archive is refused or read exactly as Elixir's reader
-// (Locus.Archive) refuses or reads it, in every piece size: what it
-// begins, hands, ends, skips, and whether it is whole. The expected
-// summaries are Elixir's own output on the same bytes.
+// refuses or reads it, in every piece size: what it begins, hands, ends,
+// skips, and whether it is whole. The expected summaries are Elixir's own
+// output on the same bytes.
 func TestEveryHostileArchiveIsReadAsElixirsReaderReadsIt(t *testing.T) {
 	cases := hostileArchives()
 	if len(cases) != len(elixirSaid) {
@@ -536,7 +532,7 @@ func hostileArchives() []hostile {
 	}
 }
 
-// elixirSaid is what Locus.Archive made of each hostile archive, read in
+// elixirSaid is what Elixir's reader made of each hostile archive, read in
 // each of differentialPieces, as summarize prints it (a summary past 160
 // bytes as "sha256:" and its SHA-256): Elixir 1.20.4's own output, by the
 // differential run that read the same bytes with both readers. A case

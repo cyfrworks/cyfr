@@ -30,17 +30,18 @@ defmodule Locus.MixProject do
     ]
   end
 
-  # The test build runs its builds and backends without cyfr-locus
+  # The test build runs its backends without cyfr-locus
   # through `Locus.DirectLauncher`, which isolates and bounds nothing and
   # is compiled from `test/support` alone (`Locus.Executor.direct_launcher/0`).
   # Every other build names no launcher and compiles none.
   defp env(:test), do: [direct_launcher: Locus.DirectLauncher]
   defp env(_env), do: []
 
-  # Every role of the release: the shared contracts, each role's own
+  # The release's one role, the backends: the shared contracts, its
   # listener, and nothing of the control plane (`Cyfr.Boundaries` keeps it
-  # so). It reads no `.env` file: the `locus` release takes every role's
-  # settings from its process environment alone (`config/locus_runtime.exs`).
+  # so). It reads no `.env` file: the `locus` release takes the backends
+  # role's settings from its process environment alone
+  # (`config/locus_runtime.exs`).
   defp deps do
     [
       {:jason, "~> 1.4"},

@@ -24,7 +24,7 @@ type PoolOptions struct {
 	// Service is the service's name on the pool wire: runtime or builds.
 	Service string
 	// Key is the service's pool key (locuspool.HeldPoolKey of the key it
-	// holds); the zero Key, for a service holding none, verifies nothing.
+	// holds).
 	Key macenvelope.Key
 	// Ask asks the role's keeper, as its client does.
 	Ask func(context.Context, protocol.Request) (any, error)
@@ -60,12 +60,12 @@ func (p *PoolRefusal) After(w http.ResponseWriter, r *http.Request) {
 }
 
 // ServePool serves a role's report on the pool wire (Locus.PoolRoute), at
-// now, in its order: the header first, under o's pool key (a service
-// holding none verifies nothing); then a body declaring more than
-// locuspool.MaxRequestBytes, refused before any of it is read, or one that
-// runs past the bound as it is read; the body against its hash; its
-// version, then its rev; and the keeper's report after that rev, asked on
-// a goroutine of the route's own, never the handler's, within ReportWait.
+// now, in its order: the header first, under o's pool key; then a body
+// declaring more than locuspool.MaxRequestBytes, refused before any of it
+// is read, or one that runs past the bound as it is read; the body against
+// its hash; its version, then its rev; and the keeper's report after that
+// rev, asked on a goroutine of the route's own, never the handler's,
+// within ReportWait.
 // It writes the 200 answer and answers nil, or answers the refusal for its
 // service to write, Connection: close already said where it closes.
 func ServePool(w http.ResponseWriter, r *http.Request, now time.Time, o PoolOptions) *PoolRefusal {
@@ -74,9 +74,6 @@ func ServePool(w http.ResponseWriter, r *http.Request, now time.Time, o PoolOpti
 			w.Header().Set("Connection", "close")
 		}
 		return &PoolRefusal{Refusal: locuspool.Refusal{Stage: stage, Reason: reason}, closes: closes}
-	}
-	if o.Key.Zero() {
-		return refused(locuspool.Unauthorized, locuspool.ErrBadMAC, true)
 	}
 	header, ok := AuthHeader(r)
 	if !ok {

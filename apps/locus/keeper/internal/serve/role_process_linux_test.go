@@ -270,7 +270,7 @@ func TestAGoRoleThatLosesItsChannelPastItsEndsBoundEndsTheKeeper(t *testing.T) {
 // channel on fd 3 and its attach socket in the keeper's run folder, and
 // ends at its channel's loss, which may cut a build's unavailable line
 // (stated difference S2): the keeper retires every spawn it held and
-// starts it again alone (application_test.exs:52, :128; plan 17.2). Its
+// starts it again alone (plan 17.2). Its
 // health over HTTP is the role package's test.
 func TestTheBuildsRoleUnderTheKeeperEndsAtItsChannelsLossAndStartsAgainAlone(t *testing.T) {
 	br := newGoRole(t, RoleSpec{Name: "builds", UID: testRoleUID, Port: 4100, Self: true},

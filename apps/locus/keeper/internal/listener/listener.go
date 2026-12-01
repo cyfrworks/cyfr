@@ -7,7 +7,7 @@
 // the end of a body refused), and the pool wire's one route (pool.go). It
 // answers nothing of its own but the pool route's report: each service
 // answers a refusal in its own words, as Locus.Listener and
-// Locus.PoolRoute leave it to the Elixir services.
+// Locus.PoolRoute leave it to the Elixir service.
 package listener
 
 import (

@@ -3,31 +3,29 @@
 
 defmodule Locus.DirectLauncher do
   @moduledoc """
-  The launcher of the test environment, and of nothing else, for both
-  roles of this release: the executor builds run through, and the
-  launcher backends run through. Everything it starts runs as this node's
+  The launcher of the test environment, and of nothing else, for the
+  backends role of this release. Everything it starts runs as this node's
   own user, in a temporary home removed after it. It isolates nothing —
   what it starts can read and signal this node and everything else it
   started, and reach this node's environment and network — and it
   applies no memory bound: a process here may take whatever memory the
   machine gives it. It is compiled from the test support alone and named
   by the test build's configuration alone
-  (`Locus.Executor.direct_launcher/0`), so the suites can run a real
-  toolchain on a machine without cyfr-locus; no release and no
-  development node compiles it or starts anything through it, and every
-  role refuses to serve without cyfr-locus anywhere else
+  (`Locus.Executor.direct_launcher/0`), so the suites can run real
+  processes on a machine without cyfr-locus; no release and no
+  development node compiles it or starts anything through it, and the
+  backends role refuses to serve without cyfr-locus anywhere else
   (`Locus.Application`).
 
   ## arca:bypass-ok=D — entire module
 
-  Every path is under the run's own temporary directory, created and
-  removed within `run/2`.
+  Every path is a process's own temporary home, created at its start and
+  removed at its end, a kept home under the server's `kept_root`, or a
+  process's `/proc` entry.
 
   The command sees only the variables of its `env` and this launcher's
   `HOME`, `TMPDIR`, `USER`, `LOGNAME` and `PATH` (this node's search path,
   where a development machine's toolchains are); `env -i` clears the rest.
-  Its stdin is read from a file and its stdout written to one, since a
-  port carries one stream each way; its stderr is the port's output.
 
   The launcher's own tools (`sh`, `env`, `cat`, `kill`, `mkfifo`) are
   named by absolute path, never looked up through this node's PATH: a
@@ -35,17 +33,12 @@ defmodule Locus.DirectLauncher do
   looked up through it would be lost, the process left running and its
   owner waiting for a release that never comes.
 
-  A run past its deadline, or cancelled (`Locus.Executor.cancel/1`), has
-  its process group killed before `run/2` answers. A run whose caller dies
-  is ended by a janitor that outlives the caller: it kills the process
-  group and removes the run's directory.
-
   ## A long-lived process
 
-  As the test environment's `Locus.Launcher` it starts a process the same
-  way, as this node's own user with an environment built from nothing and
-  no bound, and a process of this node's own holds it for its owner: its
-  stdout is the port's output and its stderr a fifo in its home that a
+  As the test environment's `Locus.Launcher` it starts a process as this
+  node's own user with an environment built from nothing and no bound,
+  and a process of this node's own holds it for its owner: its stdout is
+  the port's output and its stderr a fifo in its home that a
   reader of its own relays, so the two streams stay apart, and each
   reaches the owner as it arrives. A release sends the process group a
   term signal and, once the grace passes, the kill. One exit policy
@@ -85,7 +78,6 @@ defmodule Locus.DirectLauncher do
   naming one runs as any other, since it makes no space to bind it in.
   """
 
-  @behaviour Locus.Executor
   @behaviour Locus.Launcher
 
   import Kernel, except: [send: 2]
@@ -93,213 +85,11 @@ defmodule Locus.DirectLauncher do
   require Logger
 
   alias Locus.DirectLauncher.Child
-  alias Locus.Executor.Log
 
   @kill "/bin/kill"
 
   # A well-formed spawn id, so a signal is checked as the codec checks one.
   @probe_spawn_id String.duplicate("0", 32)
-
-  @impl Locus.Executor
-  def place(id, whose), do: place([], id, whose, self())
-
-  @impl Locus.Executor
-  def drop(place), do: drop([], place)
-
-  @impl Locus.Executor
-  def fence(tag), do: fence([], tag)
-
-  # A run for an heir claims its tag first, as a long-lived process does,
-  # and its heir is told once nothing of it is left: at its end, or by its
-  # janitor once its caller died.
-  @impl Locus.Executor
-  def run(command, opts) do
-    heir = Keyword.get(opts, :heir)
-
-    case claim_run(heir) do
-      :ok ->
-        try do
-          run_command(command, opts, heir)
-        after
-          tell_run_heir(heir, self())
-        end
-
-      :fenced ->
-        {:error, {:spawn_failed, :fenced}}
-    end
-  end
-
-  defp claim_run(nil), do: :ok
-
-  defp claim_run({pid, tag}),
-    do: if(:ets.insert_new(heirs(), {tag, self(), pid}), do: :ok, else: :fenced)
-
-  defp tell_run_heir(nil, _caller), do: :ok
-
-  defp tell_run_heir({_pid, tag}, caller) do
-    case :ets.lookup(heirs(), tag) do
-      [{^tag, ^caller, heir}] ->
-        :ets.delete(heirs(), tag)
-        Kernel.send(heir, {__MODULE__, {:heir, tag}, :released})
-
-      _ ->
-        :ok
-    end
-  end
-
-  defp run_command(%{argv: argv, env: env, stdin: stdin}, opts, heir) do
-    root = Path.join(System.tmp_dir!(), "locus_build_#{Prima.Hex.short()}")
-    home = Path.join(root, "home")
-    input = Path.join(root, "stdin")
-    output = Path.join(root, "stdout")
-
-    with :ok <- File.mkdir_p(Path.join(home, "tmp")),
-         :ok <- File.chmod(root, 0o700),
-         :ok <- File.write(input, stdin) do
-      launch(
-        argv,
-        command_env(env, home),
-        %{root: root, home: home, input: input, output: output},
-        opts,
-        heir
-      )
-    else
-      {:error, reason} ->
-        File.rm_rf(root)
-        {:error, {:spawn_failed, reason}}
-    end
-  end
-
-  # macOS tar otherwise adds AppleDouble entries for extended attributes.
-  defp command_env(env, home),
-    do: Map.merge(env, Map.put(base_env(home), "COPYFILE_DISABLE", "1"))
-
-  defp launch(argv, env, paths, opts, heir) do
-    on_output = Keyword.get(opts, :on_output, fn _line -> :ok end)
-    deadline = Keyword.fetch!(opts, :deadline)
-
-    port =
-      Port.open({:spawn_executable, "/bin/sh"}, [
-        :binary,
-        :exit_status,
-        :use_stdio,
-        cd: paths.home,
-        args:
-          [
-            "-c",
-            ~s(exec 2>&1 >"$1" <"$2" && shift 2 && exec "$@"),
-            "locus-launch",
-            paths.output,
-            paths.input
-          ] ++
-            ["/usr/bin/env", "-i"] ++ Enum.map(env, fn {k, v} -> "#{k}=#{v}" end) ++ argv
-      ])
-
-    os_pid =
-      case Port.info(port, :os_pid) do
-        {:os_pid, pid} -> pid
-        _ -> nil
-      end
-
-    janitor = watch(self(), os_pid, paths.root, heir)
-
-    result =
-      case collect(port, Log.new(), on_output, deadline) do
-        {:exit, status} ->
-          hand_output(status, paths.output, opts)
-
-        ended ->
-          kill(os_pid)
-          close(port)
-          {:error, ended}
-      end
-
-    Kernel.send(janitor, :done)
-    File.rm_rf(paths.root)
-    result
-  end
-
-  defp collect(port, log, on_output, deadline) do
-    receive do
-      {^port, {:data, data}} ->
-        case Log.add(log, data, on_output) do
-          {:ok, log} -> collect(port, log, on_output, deadline)
-          {:error, reason} -> taker_failure(reason)
-        end
-
-      {^port, {:exit_status, status}} ->
-        _ = Log.finish(log, on_output)
-        {:exit, status}
-
-      {Locus.Executor, :cancel} ->
-        :cancelled
-    after
-      max(deadline - System.monotonic_time(:millisecond), 0) -> :timeout
-    end
-  end
-
-  # The kill ends the command, whose exit closes the port: by now it may be
-  # closed already, which `Port.close/1` raises on. What the port sent
-  # before it closed is of no use to anyone.
-  defp close(port) do
-    try do
-      Port.close(port)
-    rescue
-      ArgumentError -> :ok
-    end
-
-    drain(port)
-  end
-
-  defp drain(port) do
-    receive do
-      {^port, _message} -> drain(port)
-    after
-      0 -> :ok
-    end
-  end
-
-  defp taker_failure(reason) when reason in [:timeout, :cancelled], do: reason
-  defp taker_failure(reason), do: {:taker, reason}
-
-  # The command's stdout, read from its file a relay frame at a time, the
-  # next piece only once the last was taken, as the keeper's client reads
-  # a relay.
-  defp hand_output(status, output, opts) do
-    max_bytes = Keyword.fetch!(opts, :max_stdout_bytes)
-    on_stdout = Keyword.get(opts, :on_stdout, {nil, fn _piece, acc -> {:ok, acc} end})
-
-    case File.stat(output) do
-      {:ok, %File.Stat{size: size}} when size > max_bytes ->
-        {:error, {:output_too_large, max_bytes}}
-
-      {:ok, _} ->
-        File.open(output, [:read, :binary, :raw], fn file -> hand(file, on_stdout, status) end)
-        |> case do
-          {:ok, result} -> result
-          {:error, reason} -> {:error, {:spawn_failed, reason}}
-        end
-
-      {:error, reason} ->
-        {:error, {:spawn_failed, reason}}
-    end
-  end
-
-  defp hand(file, {acc, take}, status) do
-    case IO.binread(file, Prima.KeeperProtocol.max_frame_bytes()) do
-      :eof ->
-        {:ok, %{exit: {:status, status}, taken: acc}}
-
-      {:error, reason} ->
-        {:error, {:spawn_failed, reason}}
-
-      piece ->
-        case take.(piece, acc) do
-          {:ok, acc} -> hand(file, {acc, take}, status)
-          {:error, reason} -> {:error, taker_failure(reason)}
-        end
-    end
-  end
 
   # ————— a long-lived process —————
 
@@ -724,26 +514,6 @@ defmodule Locus.DirectLauncher do
       File.rm_rf(home)
       :ok
   end
-
-  # Kills the run's process group and removes its directory if the caller
-  # dies before the run ends.
-  defp watch(caller, os_pid, root, heir) do
-    spawn(fn ->
-      ref = Process.monitor(caller)
-
-      receive do
-        :done ->
-          :ok
-
-        {:DOWN, ^ref, :process, _pid, _reason} ->
-          kill(os_pid)
-          File.rm_rf(root)
-          tell_run_heir(heir, caller)
-      end
-    end)
-  end
-
-  defp kill(os_pid), do: signal_group(os_pid, "KILL")
 
   defp send_signal(signal, target) do
     System.cmd(@kill, ["-#{signal}" | target],

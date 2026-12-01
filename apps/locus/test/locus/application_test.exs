@@ -3,12 +3,11 @@
 
 defmodule Locus.ApplicationTest do
   @moduledoc """
-  What a Locus node starts, and when it refuses to: a node serves builds,
-  backends, builds and backends, or nothing by the keys it holds; one
-  started by cyfr-locus starts its one client before every role it
-  serves; one that serves builds or backends does so under cyfr-locus,
-  or, in a build that does not know the direct launcher (every build but
-  the test environment's), not at all.
+  What a Locus node starts, and when it refuses to: a node serves backends
+  or nothing by the key it holds; one started by cyfr-locus starts its
+  one client before every role it serves; one that serves backends does
+  so under cyfr-locus, or, in a build that does not know the direct
+  launcher (every build but the test environment's), not at all.
   """
 
   # Replaces the logger's level and default formatter for one test.
@@ -17,15 +16,11 @@ defmodule Locus.ApplicationTest do
   alias Locus.Application, as: App
 
   @release_launcher nil
-  @none %{builds: false, backends: false}
-  @builds %{builds: true, backends: false}
-  @backends %{builds: false, backends: true}
-  @both %{builds: true, backends: true}
-  # The count of the output each role it serves holds (`Locus.Output`), and
-  # no other role's, before any role's children.
-  @builds_output [{Locus.Output, :builds}]
+  @none %{backends: false}
+  @backends %{backends: true}
+  # The count of the output the role holds (`Locus.Output`), before the
+  # role's children.
   @backends_output [{Locus.Output, :backends}]
-  @both_outputs @builds_output ++ @backends_output
 
   @backends_children [
     Locus.Backends.Owners,
@@ -43,23 +38,16 @@ defmodule Locus.ApplicationTest do
     end)
   end
 
-  test "a node that holds neither key serves nothing, whoever started it" do
-    assert ids(App.children(@none, false)) == [Prima.Slots]
-    assert ids(App.children(@none, true)) == [Prima.Slots, Locus.Keeper]
-    assert ids(App.children(@none, false, @release_launcher)) == [Prima.Slots]
+  test "a node that holds no key serves nothing, whoever started it" do
+    assert ids(App.children(@none, false)) == []
+    assert ids(App.children(@none, true)) == [Locus.Keeper]
+    assert ids(App.children(@none, false, @release_launcher)) == []
   end
 
   test "a node that serves under cyfr-locus starts the keeper's client before the services that depend on it" do
     for launcher <- [Locus.Executor.direct_launcher(), @release_launcher] do
-      assert ids(App.children(@builds, true, launcher)) ==
-               [Prima.Slots, Locus.Keeper | @builds_output] ++ [Bandit]
-
       assert ids(App.children(@backends, true, launcher)) ==
-               [Prima.Slots, Locus.Keeper | @backends_output] ++ @backends_children
-
-      # Both services on one node: the backends' children after the builds'.
-      assert ids(App.children(@both, true, launcher)) ==
-               [Prima.Slots, Locus.Keeper | @both_outputs] ++ [Bandit | @backends_children]
+               [Locus.Keeper | @backends_output] ++ @backends_children
     end
   end
 
@@ -78,44 +66,28 @@ defmodule Locus.ApplicationTest do
     assert listener[:ip] == Locus.Config.backends_bind()
     assert listener[:port] == Locus.Config.backends_port()
     assert listener[:http_2_options] == [enabled: false]
-    refute listener[:port] == Locus.Config.port()
   end
 
   test "serving without cyfr-locus refuses the boot wherever the direct launcher is unknown" do
     assert_raise RuntimeError,
-                 ~r/every build and every backend only through cyfr-locus.*fd 3 is not that channel.*--role builds:… --pool build:… --/s,
-                 fn -> App.children(@builds, false, @release_launcher) end
-
-    assert_raise RuntimeError,
-                 ~r/fd 3 is not that channel.*`cyfr-locus serve --role backends:… --pool backends:… --/s,
+                 ~r/every backend only through cyfr-locus.*fd 3 is not that channel.*`cyfr-locus serve --role backends:… --pool backends:… --/s,
                  fn -> App.children(@backends, false, @release_launcher) end
-
-    assert_raise RuntimeError,
-                 ~r/--role builds:… --pool build:… --role backends:… --pool backends:… --/s,
-                 fn -> App.children(@both, false, @release_launcher) end
 
     # The test build knows the launcher, and serves through it.
     assert Locus.Executor.direct_launcher() == Locus.DirectLauncher
-    assert ids(App.children(@builds, false)) == [Prima.Slots | @builds_output] ++ [Bandit]
-
-    assert ids(App.children(@backends, false)) ==
-             [Prima.Slots | @backends_output] ++ @backends_children
-
-    assert ids(App.children(@both, false)) ==
-             [Prima.Slots | @both_outputs] ++ [Bandit | @backends_children]
+    assert ids(App.children(@backends, false)) == @backends_output ++ @backends_children
   end
 
-  test "both services' nonce tables exist before the tree, owned by the application" do
+  test "the backends service's nonce table exists before the tree, owned by the application" do
     children =
       for {_id, pid, _type, _modules} <- Supervisor.which_children(Locus.Supervisor), do: pid
 
-    for table <- [Locus.BuilderService.Nonces, Locus.Backends.Service.Nonces] do
-      assert :ets.whereis(table) != :undefined
-      # Neither a listener's restart nor the tree's forgets what it holds.
-      owner = :ets.info(table, :owner)
-      refute owner in children
-      refute owner == Process.whereis(Locus.Supervisor)
-    end
+    table = Locus.Backends.Service.Nonces
+    assert :ets.whereis(table) != :undefined
+    # Neither a listener's restart nor the tree's forgets what it holds.
+    owner = :ets.info(table, :owner)
+    refute owner in children
+    refute owner == Process.whereis(Locus.Supervisor)
   end
 
   test "the running tree restarts nothing" do
@@ -125,30 +97,28 @@ defmodule Locus.ApplicationTest do
     assert {elem(state, 2), elem(state, 5)} == {:one_for_one, 0}
   end
 
-  test "the build slots or the keeper's client ending ends the node's tree, " <>
-         "once, and nothing of it starts again" do
-    for holder <- [Locus.BuildSlots, Locus.Keeper] do
-      test = self()
+  test "the keeper's client ending ends the node's tree, once, and nothing of it starts again" do
+    holder = Locus.Keeper
+    test = self()
 
-      # A backends node's tree as it ships, under cyfr-locus: its
-      # children's specs and order and its supervisor's options, each
-      # child's start alone replaced by a stand-in that says it started.
-      tree = for spec <- App.children(@backends, true), do: stand_in(spec, test)
-      {:ok, root} = Supervisor.start_link(tree, App.tree_options())
-      Process.unlink(root)
-      down = Process.monitor(root)
-      started = started(%{})
-      assert Map.has_key?(started, holder)
+    # A backends node's tree as it ships, under cyfr-locus: its children's
+    # specs and order and its supervisor's options, each child's start
+    # alone replaced by a stand-in that says it started.
+    tree = for spec <- App.children(@backends, true), do: stand_in(spec, test)
+    {:ok, root} = Supervisor.start_link(tree, App.tree_options())
+    Process.unlink(root)
+    down = Process.monitor(root)
+    started = started(%{})
+    assert Map.has_key?(started, holder)
 
-      Process.exit(Map.fetch!(started, holder), :kill)
+    Process.exit(Map.fetch!(started, holder), :kill)
 
-      assert_receive {:DOWN, ^down, :process, ^root, _reason},
-                     5_000,
-                     "the tree to end with #{inspect(holder)}"
+    assert_receive {:DOWN, ^down, :process, ^root, _reason},
+                   5_000,
+                   "the tree to end with #{inspect(holder)}"
 
-      refute_received {:started, _id, _pid}
-      refute_received {:DOWN, ^down, :process, ^root, _again}
-    end
+    refute_received {:started, _id, _pid}
+    refute_received {:DOWN, ^down, :process, ^root, _again}
   end
 
   # A child of the shipped tree with its start replaced.
@@ -172,34 +142,6 @@ defmodule Locus.ApplicationTest do
     after
       0 -> acc
     end
-  end
-
-  test "the build slots take their one cap from the builder's settings, an athanor's alike, and refuse, never queue" do
-    assert {Prima.Slots, opts} = App.build_slots()
-    assert opts[:name] == Locus.BuildSlots
-    assert opts[:max] == Locus.Config.max_concurrent()
-    assert opts[:key_max] == Locus.Config.max_concurrent()
-    assert opts[:policy] == :reject
-    assert opts[:child_reserve] == 0
-    # A slot whose connection died is given back on the executor's word.
-    assert opts[:fence] == {Locus.Executor, :fence, []}
-
-    Application.put_env(:locus, :max_concurrent, 5)
-    on_exit(fn -> Application.delete_env(:locus, :max_concurrent) end)
-
-    assert {Prima.Slots, opts} = App.build_slots()
-    assert {opts[:max], opts[:key_max]} == {5, 5}
-  end
-
-  test "the listener serves the builds service on the configured address, over HTTP/1.1 alone" do
-    assert {Bandit, opts} = App.listener()
-    assert opts[:plug] == Locus.BuilderService
-    assert opts[:ip] == Locus.Config.bind()
-    assert opts[:port] == Locus.Config.port()
-    assert opts[:http_2_options] == [enabled: false]
-
-    assert {Bandit, opts} = App.listener(ip: {127, 0, 0, 1}, port: 0)
-    assert {opts[:ip], opts[:port]} == {{127, 0, 0, 1}, 0}
   end
 
   test "the log level and format the settings name are the logger's once applied" do

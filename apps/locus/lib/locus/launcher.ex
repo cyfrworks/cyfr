@@ -4,8 +4,7 @@
 defmodule Locus.Launcher do
   @moduledoc """
   A long-lived process started for an owner and held until the owner
-  releases it: the shape a program of the backends service runs in,
-  beside the one-round `Locus.Executor` a build runs in.
+  releases it: the shape a program of the backends service runs in.
 
   `c:spawn/2` starts `argv` with `env` as its whole environment beyond the
   launcher's own `HOME`, `TMPDIR`, `USER`, `LOGNAME` and `PATH`, in the uid

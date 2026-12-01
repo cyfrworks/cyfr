@@ -12,79 +12,52 @@ defmodule Locus.Config do
   A node's settings are read from the release's environment by
   `config/locus_runtime.exs` (`from_env/2`), which writes them as the
   `:locus` application environment and nothing else, and read back
-  through the accessors below, each with its default. The builds service
-  reads the `LOCUS_BUILDS_*` rows, the backends service (`Locus.Backends`)
-  the `LOCUS_BACKENDS_*` rows, and every role the `LOCUS_LOG_*` rows. The
-  runtime role, a Go role of cyfr-locus (`apps/locus/keeper/internal/role`),
-  is no node of this release and reads none of them.
+  through the accessors below, each with its default. The backends
+  service (`Locus.Backends`) reads the `LOCUS_BACKENDS_*` rows, and the
+  node the `LOCUS_LOG_*` rows. The builds role and the runtime role, Go
+  roles of cyfr-locus (`apps/locus/keeper/internal/role`), are no node of
+  this release and read none of them.
 
   | Variable | Setting | Accepted | Default |
   |---|---|---|---|
-  | `LOCUS_BUILDS_KEY` | `:request_key` | 64 hexadecimal digits, the builds service key | none: the node serves no builds |
-  | `LOCUS_BUILDS_BIND` | `:bind` | an IPv4 or IPv6 address | `0.0.0.0` |
-  | `LOCUS_BUILDS_PORT` | `:port` | 0..65535 | 4100 |
-  | `LOCUS_BUILDS_TIMEOUT_MS` | `:timeout_ms` | 1000..600000 | 270000 |
-  | `LOCUS_BUILDS_MAX_CONCURRENT` | `:max_concurrent` | 1..1024 | 2 |
-  | `LOCUS_BUILDS_CARGO_SEED` | `:cargo_seed` | a directory | none |
   | `LOCUS_LOG_LEVEL` | `:log_level` | a Logger level | `info` |
   | `LOCUS_LOG_FORMAT` | `:log_format` | `text` or `json` | `text` |
   | `LOCUS_BACKENDS_KEY` | `:backends_key` | 64 hexadecimal digits, the backends service key | none: the node serves no backends |
   | `LOCUS_BACKENDS_BIND` | `:backends_bind` | an IPv4 or IPv6 address | `0.0.0.0` |
   | `LOCUS_BACKENDS_PORT` | `:backends_port` | 1..65535 | 4101 |
 
-  Every role's bind is read as a pin's address is
+  The backends' bind is read as a pin's address is
   (`Prima.PinnedTarget.parse_ip/1`, through `Prima.EnvValue.bind/2`).
 
-  `tests/fixtures/locus_settings.json`'s `builds` section holds the
-  builds role's rows and the log's, their defaults, ranges, reads and
-  refusals (`Locus.ConfigTest` holds this module to it).
+  A node serves the backends service when it holds a backends key
+  (`Locus.Application`), and the release must hold one. `:backends_key`
+  is the backends service key itself, decoded: every owner's key is
+  derived from it per request (`Prima.LocusBackends.owner_key/2`). A set
+  variable that does not parse, or no backends key, refuses the boot with
+  a message naming the variable. So does the control plane's
+  configuration in the node's environment, first, on every boot
+  (`refused_environment/1`): the database URL, the keyring, the runtime's
+  root and the control plane's copies of the builds and backends keys are
+  CYFR's, and a node that can see them was given more than it holds. And
+  so does any `LOCUS_*` name the roster lacks.
 
-  A node serves the builds service when it holds a builds key and the
-  backends service when it holds a backends key (`Locus.Application`); the
-  release must hold at least one.
-  `:request_key` is the key build requests are verified with
-  (`Prima.BuilderProtocol.request_key/1`), derived once here; the
-  configured builds key itself is kept nowhere.
-  `:backends_key` is the backends service key itself, decoded: every
-  owner's key is derived from it per request
-  (`Prima.LocusBackends.owner_key/2`). A set variable that does not parse,
-  or neither key, refuses the boot with a message naming the variable. So
-  does the control plane's configuration in the node's environment, first,
-  on every boot of every role (`refused_environment/1`): the database URL,
-  the keyring, the runtime's root and the control plane's copies of the
-  builds and backends keys are CYFR's, and a node that can see them was
-  given more than it holds. And so does any `LOCUS_*` name the roster
-  lacks.
+  No setting bounds a backend session, or admits one: cyfr-locus admits
+  every spawn in its one pool and sets its memory and processors by its
+  place's kind (`Prima.LocusPool`), and no spawn names its own.
 
-  No setting bounds a build or a backend session, or admits one:
-  cyfr-locus admits every spawn in its one pool and sets its memory and
-  processors by its place's kind (`Prima.LocusPool`), and no spawn names
-  its own.
-
-  A node's logging is the release's one setting whichever role it serves:
-  `:log_level` and `:log_format` become the logger's when a release node
-  that serves a role starts (`Locus.Application`).
+  A node's logging is the release's own setting: `:log_level` and
+  `:log_format` become the logger's when a release node that serves
+  backends starts (`Locus.Application`).
 
   Where the environment was never read — a development node, the test
-  suite — every accessor answers its default and both keys are nil, so no
-  request verifies, the node serves neither service and its logger stays
+  suite — every accessor answers its default and the backends key is nil,
+  so no request verifies, the node serves nothing and its logger stays
   the one its config files set (`Locus.Application`).
   """
 
   alias Prima.EnvValue
 
-  # 30 s under the build tool's five-minute limit on a synchronous compile,
-  # so a build that exhausts its budget ends here as timed out.
-  @default_timeout_ms 270_000
-
-  # A `cargo build` or npm bundle occupies a CPU core and hundreds
-  # of MB for minutes, so a builder accepts a couple at once.
   @defaults [
-    bind: {0, 0, 0, 0},
-    port: 4100,
-    timeout_ms: @default_timeout_ms,
-    max_concurrent: 2,
-    cargo_seed: nil,
     log_level: :info,
     log_format: :text,
     backends_bind: {0, 0, 0, 0},
@@ -98,12 +71,6 @@ defmodule Locus.Config do
   # `:locus` key its role's reader answers it under. A role's rows are in
   # its reader's order, so every answer keeps its order.
   @roster [
-    {"LOCUS_BUILDS_KEY", :builds, :request_key},
-    {"LOCUS_BUILDS_BIND", :builds, :bind},
-    {"LOCUS_BUILDS_PORT", :builds, :port},
-    {"LOCUS_BUILDS_TIMEOUT_MS", :builds, :timeout_ms},
-    {"LOCUS_BUILDS_MAX_CONCURRENT", :builds, :max_concurrent},
-    {"LOCUS_BUILDS_CARGO_SEED", :builds, :cargo_seed},
     {"LOCUS_LOG_LEVEL", :release, :log_level},
     {"LOCUS_LOG_FORMAT", :release, :log_format},
     {"LOCUS_BACKENDS_KEY", :backends, :backends_key},
@@ -113,7 +80,6 @@ defmodule Locus.Config do
 
   # The one prefix every name of a role carries.
   @prefixes %{
-    builds: "LOCUS_BUILDS_",
     release: "LOCUS_LOG_",
     backends: "LOCUS_BACKENDS_"
   }
@@ -124,16 +90,10 @@ defmodule Locus.Config do
   @variable Map.new(@roster, fn {variable, role, key} -> {{role, key}, variable} end)
 
   @typedoc "A role of the release's roster: one prefix, and the rows its reader reads."
-  @type role :: :builds | :backends | :release
+  @type role :: :backends | :release
 
   @typedoc "The `:locus` application environment `from_env/2` writes."
   @type settings :: [
-          request_key: binary() | nil,
-          bind: :inet.ip_address(),
-          port: :inet.port_number(),
-          timeout_ms: pos_integer(),
-          max_concurrent: pos_integer(),
-          cargo_seed: String.t() | nil,
           log_level: Logger.level(),
           log_format: :text | :json,
           backends_key: binary() | nil,
@@ -153,12 +113,11 @@ defmodule Locus.Config do
       when is_function(getenv, 1) and is_list(names) do
     with [] <- refused_environment(getenv),
          :ok <- no_unknown(names),
-         {:ok, builds} <- builds(getenv),
          {:ok, backends} <- backends(getenv),
-         :ok <- some_key(builds, backends),
+         :ok <- key_given(backends),
          {:ok, log_level} <- log_level(getenv),
          {:ok, log_format} <- log_format(getenv) do
-      {:ok, builds ++ [log_level: log_level, log_format: log_format] ++ backends}
+      {:ok, [log_level: log_level, log_format: log_format] ++ backends}
     else
       {:error, message} ->
         {:error, message}
@@ -168,27 +127,6 @@ defmodule Locus.Config do
          "the locus release must not see #{Enum.join(refused, ", ")}: the database, " <>
            "the keyring, the runtime's root and the control plane's builds and backends " <>
            "keys are CYFR's"}
-    end
-  end
-
-  defp builds(getenv) do
-    with {:ok, key} <- EnvValue.hex_key(getenv, variable(:builds, :request_key)),
-         {:ok, bind} <- EnvValue.bind(getenv, variable(:builds, :bind)),
-         {:ok, port} <- EnvValue.port(getenv, variable(:builds, :port), 0..65_535),
-         {:ok, timeout_ms} <-
-           EnvValue.milliseconds(getenv, variable(:builds, :timeout_ms), 1_000..600_000),
-         {:ok, max} <-
-           EnvValue.whole_number(getenv, variable(:builds, :max_concurrent), 1..1024, "builds"),
-         {:ok, cargo_seed} <- EnvValue.text(getenv, variable(:builds, :cargo_seed)) do
-      {:ok,
-       [
-         request_key: key && Prima.BuilderProtocol.request_key(key),
-         bind: bind || @defaults[:bind],
-         port: port || @defaults[:port],
-         timeout_ms: timeout_ms || @defaults[:timeout_ms],
-         max_concurrent: max || @defaults[:max_concurrent],
-         cargo_seed: cargo_seed
-       ]}
     end
   end
 
@@ -205,13 +143,12 @@ defmodule Locus.Config do
     end
   end
 
-  # A release that holds neither key would serve nothing.
-  defp some_key(builds, backends) do
-    if builds[:request_key] == nil and backends[:backends_key] == nil do
+  # A release that holds no backends key would serve nothing.
+  defp key_given(backends) do
+    if backends[:backends_key] == nil do
       {:error,
-       "LOCUS_BUILDS_KEY and LOCUS_BACKENDS_KEY are both unset; a server serves builds with " <>
-         "the first and backends with the second (64 hexadecimal digits each: the same key " <>
-         "as CYFR_LOCUS_BUILDS_KEY or CYFR_LOCUS_BACKENDS_KEY on the server)."}
+       "LOCUS_BACKENDS_KEY is unset; the backends role serves with it (64 hexadecimal " <>
+         "digits: the same key as CYFR_LOCUS_BACKENDS_KEY on the server)."}
     else
       :ok
     end
@@ -306,31 +243,7 @@ defmodule Locus.Config do
 
   defp variable(role, key), do: Map.fetch!(@variable, {role, key})
 
-  @doc "The key build requests are verified with, or nil where none was configured."
-  @spec request_key() :: binary() | nil
-  def request_key, do: Application.get_env(:locus, :request_key)
-
-  @doc "The address the builder listens on."
-  @spec bind() :: :inet.ip_address()
-  def bind, do: get(:bind)
-
-  @doc "The port the builder listens on."
-  @spec port() :: :inet.port_number()
-  def port, do: get(:port)
-
-  @doc "A build's ceiling in milliseconds; a request's deadline may be sooner."
-  @spec timeout_ms() :: pos_integer()
-  def timeout_ms, do: get(:timeout_ms)
-
-  @doc "Concurrent builds this builder runs in all."
-  @spec max_concurrent() :: pos_integer()
-  def max_concurrent, do: get(:max_concurrent)
-
-  @doc "The Cargo home whose registry cache a Rust build starts from, or nil."
-  @spec cargo_seed() :: String.t() | nil
-  def cargo_seed, do: get(:cargo_seed)
-
-  @doc "The level the node logs at, whichever role it serves."
+  @doc "The level the node logs at."
   @spec log_level() :: Logger.level()
   def log_level, do: get(:log_level)
 

@@ -4,17 +4,7 @@
 defmodule Locus.KeeperTest do
   @moduledoc """
   The client side of cyfr-locus's protocol. Against a fake keeper
-  (`Locus.Test.FakeKeeper`): a run delivers stdin, answers stdout, the
-  log line by line and the exit, and returns only after the spawn is
-  reported released; the deadline, a stdout bound, a cancel and the
-  caller's death release the spawn with no grace; a relay connection
-  that arrives after the client has read the exit and release reports
-  still delivers its output, and one that arrives after a cancel is closed
-  as it attaches, the run ending at the release; a spawn refused before
-  the keeper made it and a lost channel answer at once, one refused after
-  the keeper made it once the keeper reports it released; a spawn ended
-  at its bound is the wire's `memory` refusal and a bound that cannot be
-  enforced its `unavailable`, naming the option the deployment lacks. A long-lived spawn (`Locus.Launcher`) answers
+  (`Locus.Test.FakeKeeper`): a long-lived spawn (`Locus.Launcher`) answers
   its handle, and its owner hears the relay attached, its stdout and
   stderr apart and its exit, then its release, the last; stdin goes as
   frames of the codec's bound; `signal`, `release` with a grace and
@@ -37,14 +27,14 @@ defmodule Locus.KeeperTest do
   not yet whole and every message carrying a payload show no key or
   environment value in a status or a crash report, a crash report names
   the reason the client stopped by its kind alone, and a call to a client
-  that is gone, or a run whose client crashed, answers the failure by its
-  kind alone. A program's relay that stops reading is closed once a write
-  to it waits out the 5 s bound, and its writer is refused; what the
-  connection handed the client before a write failed reaches the owner,
-  and what was still in the socket is lost with it. The spawns' vectors are `Locus.KeeperVectorsTest`'s, and the
-  cases that change the application or process environment
-  `Locus.KeeperEnvTest`'s. Whether a real spawn's space holds is the image
-  tests' to prove.
+  that is gone answers the failure by its kind alone. A program's relay
+  that stops reading is closed once a write to it waits out the 5 s
+  bound, and its writer is refused; what the connection handed the client
+  before a write failed reaches the owner, and what was still in the
+  socket is lost with it. The spawns' vectors are
+  `Locus.KeeperVectorsTest`'s, and the cases that change the application
+  or process environment `Locus.KeeperEnvTest`'s. Whether a real spawn's
+  space holds is the image tests' to prove.
   """
 
   use ExUnit.Case, async: true
@@ -75,36 +65,6 @@ defmodule Locus.KeeperTest do
     do: :ok = Keeper.taken(handle)
 
   defp took(_handle, _event), do: :ok
-
-  # A run's deadline, `ms` from now.
-  defp within(ms), do: System.monotonic_time(:millisecond) + ms
-
-  defp run(name, script, opts \\ []) do
-    lines = Agent.start_link(fn -> [] end) |> elem(1)
-
-    result =
-      Keeper.run(
-        name,
-        %{
-          argv: ["/bin/sh", "-c", script],
-          env: %{"GREETING" => "hello"},
-          stdin: Keyword.get(opts, :stdin, "")
-        },
-        place: place!(name, "build"),
-        deadline: within(Keyword.get(opts, :timeout_ms, 10_000)),
-        max_stdout_bytes: Keyword.get(opts, :max_stdout_bytes, 1_000_000),
-        on_stdout: {[], fn piece, taken -> {:ok, [taken, piece]} end},
-        on_output: fn line -> Agent.update(lines, &[line | &1]) end
-      )
-
-    {stdout(result), Agent.get(lines, &Enum.reverse/1)}
-  end
-
-  # A run's stdout as the fold above took it, whole.
-  defp stdout({:ok, %{exit: exit, taken: taken}}),
-    do: {:ok, %{exit: exit, stdout: IO.iodata_to_binary(taken)}}
-
-  defp stdout(result), do: result
 
   describe "against the fake keeper" do
     setup do
@@ -144,385 +104,6 @@ defmodule Locus.KeeperTest do
 
       assert {:error, {:spawn_failed, :fenced}} = first
       assert {:error, {:spawn_failed, :fenced}} = second
-    end
-
-    test "a bound the keeper cannot enforce is named as the memory's and the CPU's",
-         %{name: name, fake: fake} do
-      :ok = FakeKeeper.mode(fake, :memory_unavailable)
-      assert {{:error, {:unavailable, sentence}}, []} = run(name, "true")
-      assert sentence =~ "memory and CPU"
-    end
-
-    defp releases(fake, grace) do
-      fake
-      |> FakeKeeper.requests()
-      |> Enum.filter(&(&1["type"] == "release" and &1["grace_ms"] == grace))
-    end
-
-    # The releases the fake has recorded once the first reaches it: a run
-    # may answer before its release is read, when the command ended on
-    # its own first.
-    defp awaited_releases(fake, grace) do
-      wait_until(fn -> releases(fake, grace) != [] end, 5_000)
-      releases(fake, grace)
-    end
-
-    test "a run delivers stdin and answers stdout, the log by line and the exit status", %{
-      name: name,
-      fake: fake
-    } do
-      stdin = :binary.copy("x", 200_000)
-
-      {result, lines} =
-        run(name, ~s(wc -c | tr -d ' '; echo "$GREETING" >&2; printf 'partial' >&2; exit 3),
-          stdin: stdin
-        )
-
-      assert {:ok, %{exit: {:status, 3}, stdout: stdout}} = result
-      assert String.trim(stdout) == "200000"
-      assert lines == ["hello", "partial"]
-
-      [spawn] = fake |> FakeKeeper.requests() |> Enum.filter(&(&1["type"] == "spawn"))
-      assert spawn["pool"] == "build"
-      assert spawn["env"] == %{"GREETING" => "hello"}
-      assert spawn["attach"]["token"] =~ ~r/^[0-9a-f]{64}$/
-    end
-
-    test "a spawn ended at its memory bound answers the wire's memory refusal with a build's bound",
-         %{name: name, fake: fake} do
-      :ok =
-        FakeKeeper.mode(fake, {:exit, %{code: nil, signal: "SIGKILL", memory: "cap"}})
-
-      bound = Prima.LocusPool.build_cap_bytes()
-      assert {{:error, {:memory, ^bound}}, ["the command's last words"]} = run(name, "true")
-
-      # A kill for memory that is not at the bound names its cause and no bytes.
-      for {spelled, cause} <- [{"machine", :machine}, {"either", :either}] do
-        :ok = FakeKeeper.mode(fake, {:exit, %{code: nil, signal: "SIGKILL", memory: spelled}})
-        assert {{:error, {:memory, ^cause}}, _} = run(name, "true")
-      end
-
-      # The same end without the kernel's report is a signal like any other.
-      :ok = FakeKeeper.mode(fake, {:exit, %{code: nil, signal: "SIGKILL", memory: nil}})
-      assert {{:ok, %{exit: {:signal, "SIGKILL"}}}, _} = run(name, "true")
-    end
-
-    test "a keeper that cannot enforce the bound runs nothing: unavailable, naming the option",
-         %{
-           name: name,
-           fake: fake
-         } do
-      :ok = FakeKeeper.mode(fake, :memory_unavailable)
-
-      assert {{:error, {:unavailable, sentence}}, []} = run(name, "true")
-      assert sentence =~ "writable-cgroups=true"
-      assert sentence =~ "Docker Engine 28"
-      assert {:ok, _} = Prima.BuilderProtocol.encode_refusal({:unavailable, sentence})
-    end
-
-    test "a cancelled run releases the spawn with no grace and answers cancelled", %{
-      name: name,
-      fake: fake
-    } do
-      test = self()
-      runner = spawn_link(fn -> send(test, {:answer, run(name, "exec sleep 30")}) end)
-      wait_until(fn -> FakeKeeper.running(fake) != [] end, 5_000, "the command to run")
-
-      :ok = Locus.Executor.cancel(runner)
-
-      assert_receive {:answer, {{:error, :cancelled}, _lines}}, 10_000
-      assert [_] = awaited_releases(fake, 0)
-      wait_until(fn -> FakeKeeper.exits(fake) != [] end, 5_000, "the released command to end")
-    end
-
-    test "a run cancelled before its relay attaches closes the relay's connection as it attaches, and ends at the release",
-         %{name: name, fake: fake} do
-      test = self()
-      :ok = FakeKeeper.mode(fake, {:dial_after_release, test})
-      runner = spawn_link(fn -> send(test, {:answer, run(name, "exec sleep 30")}) end)
-      wait_until(fn -> requests(fake, "spawn") != [] end, 5_000, "the spawn to be asked for")
-
-      :ok = Locus.Executor.cancel(runner)
-
-      assert_receive {:fake_relay, ended, open_ms}, 10_000
-
-      assert {ended, open_ms < 1_000} == {:closed, true},
-             "the late relay's connection was #{ended} after #{open_ms} ms"
-
-      assert_receive {:answer, {{:error, :cancelled}, _lines}}, 10_000
-      assert FakeKeeper.sent(fake) == [:dial, :exited, :released]
-    end
-
-    test "a run past its deadline releases the spawn with no grace", %{name: name, fake: fake} do
-      started = System.monotonic_time(:millisecond)
-      # The fake kills the command's PID; exec avoids a shell-owned child.
-      {result, _lines} = run(name, "exec sleep 30", timeout_ms: 300)
-
-      assert result == {:error, :timeout}
-      assert System.monotonic_time(:millisecond) - started < 10_000
-      assert [_] = awaited_releases(fake, 0)
-    end
-
-    test "stdout past its bound releases the spawn", %{name: name, fake: fake} do
-      {result, _lines} = run(name, "head -c 5000 /dev/zero", max_stdout_bytes: 1_000)
-
-      assert result == {:error, {:output_too_large, 1_000}}
-
-      # The fake reports the command's output at its exit, so the exit report
-      # and the output race: a spawn the keeper already saw end has nothing
-      # to release, and one still running is released with no grace.
-      wait_until(fn -> releases(fake, 0) != [] or FakeKeeper.exits(fake) != [] end, 5_000)
-
-      if FakeKeeper.exits(fake) == [] do
-        assert [_] = releases(fake, 0)
-      end
-    end
-
-    test "a caller that dies has its spawn released", %{name: name, fake: fake} do
-      caller = spawn(fn -> run(name, "exec sleep 30") end)
-      wait_until(fn -> FakeKeeper.running(fake) != [] end, 5_000, "the command to run")
-      Process.exit(caller, :kill)
-
-      wait_until(fn -> releases(fake, 0) != [] end, 5_000)
-      wait_until(fn -> FakeKeeper.exits(fake) != [] end, 5_000, "the released command to end")
-    end
-
-    test "a run reads its next frame only once its taker took the last, so the relay waits behind it",
-         %{name: name, fake: fake} do
-      test = self()
-      bytes = :crypto.strong_rand_bytes(16 * 1_048_576)
-      :ok = FakeKeeper.mode(fake, {:stdout, bytes, test})
-
-      # The first piece is held until the test says go; every later one is
-      # taken at once.
-      take = fn piece, taken ->
-        if taken == [] do
-          send(test, {:taking, self()})
-          receive do: (:go -> :ok)
-        end
-
-        {:ok, [taken, piece]}
-      end
-
-      runner =
-        Task.async(fn ->
-          Keeper.run(name, %{argv: ["/bin/true"], env: %{}, stdin: ""},
-            place: place!(name, "build"),
-            deadline: within(60_000),
-            max_stdout_bytes: byte_size(bytes),
-            on_stdout: {[], take}
-          )
-        end)
-
-      assert_receive {:taking, taker}, 10_000
-
-      # While the taker holds the first piece the relay is held where it
-      # stands: what it could write is what the sockets hold and one read.
-      {kind, sent} = quiet()
-      assert kind == :sending, "the relay is blocked in a write"
-
-      assert sent <= 4 * 1_048_576,
-             "the relay wrote #{sent} bytes past a reader that took one frame"
-
-      send(taker, :go)
-      assert {:ok, %{exit: {:status, 0}, taken: taken}} = Task.await(runner, 30_000)
-      assert IO.iodata_to_binary(taken) == bytes
-      assert_received {:fake_relay, :ended, _sent}
-    end
-
-    test "a run whose taker is slower than its deadline closes its connection there, which cuts the relay",
-         %{name: name, fake: fake} do
-      test = self()
-      :ok = FakeKeeper.mode(fake, {:stdout, :binary.copy(<<1>>, 8 * 1_048_576), test})
-
-      take = fn piece, taken ->
-        # sleep-ok: a taker slower than the run's deadline is the case.
-        Process.sleep(1_500)
-        {:ok, [taken, piece]}
-      end
-
-      result =
-        Keeper.run(name, %{argv: ["/bin/true"], env: %{}, stdin: ""},
-          place: place!(name, "build"),
-          deadline: within(1_000),
-          max_stdout_bytes: 16 * 1_048_576,
-          on_stdout: {[], take}
-        )
-
-      # The run answers only after cyfr-locus's word, which follows the
-      # relay's end, which the reader's close made.
-      assert result == {:error, :timeout}
-      assert_received {:fake_relay, :cut, _sent}
-      assert FakeKeeper.sent(fake) |> Enum.take(-1) == [:released]
-    end
-
-    test "a reader that dies closes its connection by dying, which cuts the relay",
-         %{name: name, fake: fake} do
-      test = self()
-      :ok = FakeKeeper.mode(fake, {:stdout, :binary.copy(<<1>>, 8 * 1_048_576), test})
-
-      reader =
-        spawn(fn ->
-          Keeper.run(name, %{argv: ["/bin/true"], env: %{}, stdin: ""},
-            place: place!(name, "build"),
-            deadline: within(60_000),
-            max_stdout_bytes: 16 * 1_048_576,
-            on_stdout:
-              {[],
-               fn _piece, _taken ->
-                 send(test, :taking)
-                 receive do: (:never -> :ok)
-               end}
-          )
-        end)
-
-      assert_receive :taking, 10_000
-      Process.exit(reader, :kill)
-
-      assert_receive {:fake_relay, :cut, _sent}, 10_000
-      wait_until(fn -> releases(fake, 0) != [] end, 5_000, "the dead reader's spawn released")
-    end
-
-    test "a run's heir hears its end once, at cyfr-locus's word, after its reader died, " <>
-           "and a run naming a fenced tag starts nothing",
-         %{name: name, fake: fake} do
-      test = self()
-      tag = make_ref()
-      # The command runs until cyfr-locus retires it, so its end is the
-      # keeper's release alone, which the fake holds.
-      :ok = FakeKeeper.hold_releases(fake, test)
-
-      reader =
-        spawn(fn ->
-          Keeper.run(
-            name,
-            %{argv: ["/bin/sh", "-c", "echo running >&2; exec sleep 300"], env: %{}, stdin: ""},
-            place: place!(name, "build"),
-            deadline: within(60_000),
-            max_stdout_bytes: 1_048_576,
-            heir: {test, tag},
-            on_output: fn line -> send(test, {:run_said, line}) end
-          )
-        end)
-
-      assert_receive {:run_said, "running"}, 10_000
-      Process.exit(reader, :kill)
-
-      # The keeper asks for the spawn's end, which cyfr-locus has not given.
-      assert_receive {:release_held, _spawn_id}, 10_000
-      assert Keeper.fence(name, tag) == :pending
-      refute_received {Keeper, {:heir, ^tag}, :released}
-
-      :ok = FakeKeeper.carry_releases(fake)
-      assert_receive {Keeper, {:heir, ^tag}, :released}, 10_000
-      assert Keeper.fence(name, tag) == :none
-      refute_receive {Keeper, {:heir, ^tag}, :released}, 200
-
-      assert {:error, {:spawn_failed, :fenced}} =
-               Keeper.run(name, %{argv: ["/bin/true"], env: %{}, stdin: ""},
-                 place: place!(name, "build"),
-                 deadline: within(10_000),
-                 max_stdout_bytes: 1_048_576,
-                 heir: {test, tag}
-               )
-    end
-
-    test "a relay that dials once the client has read the exit and release reports still delivers its output",
-         %{name: name, fake: fake, client: client} do
-      test = self()
-
-      # The relay dials only once this holds: the client has taken the
-      # release report while no relay is attached to the run.
-      reported? = fn ->
-        entries = client |> :sys.get_state() |> Map.fetch!(:requests) |> Map.values()
-        seen? = Enum.any?(entries, &(&1.released and not &1.attached))
-        if seen?, do: send(test, :release_seen_unattached)
-        seen?
-      end
-
-      :ok = FakeKeeper.mode(fake, {:report_first, reported?})
-      {result, _lines} = run(name, "echo late")
-
-      assert FakeKeeper.sent(fake) == [:exited, :released, :dial]
-      assert_received :release_seen_unattached
-      assert {:ok, %{exit: {:status, 0}, stdout: "late\n"}} = result
-    end
-
-    # The channel is lost while the command runs: the relay ends before its
-    # last frames, by its client's loss in report-first mode, and leaves no
-    # command directory behind in either mode.
-    for mode <- [:normal, :report_first] do
-      @tag relay_mode: mode
-      test "a relay ended by the channel's loss mid-run removes its command directory (#{mode})",
-           %{name: name, fake: fake, client: client, relay_mode: mode} do
-        test = self()
-
-        if mode == :report_first do
-          reported? = fn ->
-            send(test, {:reporting, self()})
-
-            client
-            |> :sys.get_state()
-            |> Map.fetch!(:requests)
-            |> Map.values()
-            |> Enum.any?(&(&1.released and not &1.attached))
-          end
-
-          :ok = FakeKeeper.mode(fake, {:report_first, reported?})
-        end
-
-        task = Task.async(fn -> run(name, "sleep 0.3; echo done", timeout_ms: 2_000) end)
-        wait_until(fn -> FakeKeeper.running(fake) != [] end, 5_000, "the command to run")
-        [dir] = FakeKeeper.command_dirs(fake)
-        assert File.dir?(dir)
-
-        :ok = FakeKeeper.close(fake)
-        assert {{:error, _reason}, _lines} = Task.await(task, 5_000)
-
-        if mode == :report_first do
-          assert_receive {:reporting, relay}, 5_000
-          monitor = Process.monitor(relay)
-          assert_receive {:DOWN, ^monitor, :process, ^relay, _reason}, 5_000
-          refute File.exists?(dir)
-        else
-          wait_until(fn -> not File.exists?(dir) end, 5_000, "the command directory to go")
-        end
-      end
-    end
-
-    test "a spawn the pool cannot hold is refused as capacity", %{name: name, fake: fake} do
-      :ok = FakeKeeper.mode(fake, :capacity)
-      assert {{:error, :capacity}, []} = run(name, "true")
-    end
-
-    test "a run whose spawn the keeper refused after making it answers its refusal only once the keeper reports it released",
-         %{name: name, fake: fake, client: client} do
-      :ok = FakeKeeper.mode(fake, {:exec_failed, self()})
-      task = Task.async(fn -> run(name, "true") end)
-      assert_receive {:exec_failed, spawn_id}, 5_000
-
-      # The client has heard the refusal, and the run's caller with it.
-      wait_until(fn -> Map.has_key?(:sys.get_state(client).spawns, spawn_id) end, 5_000)
-      assert Task.yield(task, 500) == nil
-
-      :ok = FakeKeeper.released(fake, spawn_id)
-      assert {{:error, {:spawn_failed, "exec_failed"}}, []} = Task.await(task, 5_000)
-      assert requests(fake, "release") == []
-    end
-
-    test "losing the channel ends the client and answers a waiting run", %{
-      name: name,
-      fake: fake,
-      client: client
-    } do
-      ref = Process.monitor(client)
-      task = Task.async(fn -> run(name, "exec sleep 30") end)
-      wait_until(fn -> Enum.any?(FakeKeeper.requests(fake), &(&1["type"] == "spawn")) end, 5_000)
-
-      :ok = FakeKeeper.close(fake)
-
-      assert {{:error, _reason}, _lines} = Task.await(task, 10_000)
-      assert_receive {:DOWN, ^ref, :process, ^client, {:shutdown, :channel_lost}}, 5_000
     end
 
     test "a connection presenting an unknown token is closed", %{client: client} do
@@ -703,7 +284,6 @@ defmodule Locus.KeeperTest do
       for message <- [
             {:tcp, port, p.payload},
             {:stdin, ref, p.payload},
-            {:spawn, ["/bin/cat"], p.env, %{place: "pl-1"}, nil},
             {:spawn_handle, ref, ["/bin/cat"], p.env, %{pool: "backends"}}
           ] do
         status =
@@ -722,15 +302,6 @@ defmodule Locus.KeeperTest do
       p = plant()
       gone = %{ref: make_ref(), server: :no_such_keeper_client}
 
-      run =
-        Keeper.run(
-          :no_such_keeper_client,
-          %{argv: ["/bin/true"], env: p.env, stdin: p.payload},
-          place: "pl-gone",
-          deadline: within(1_000),
-          max_stdout_bytes: 1_000
-        )
-
       launched =
         Keeper.spawn(:no_such_keeper_client, %{
           argv: ["/bin/true"],
@@ -741,28 +312,15 @@ defmodule Locus.KeeperTest do
 
       sent = Keeper.send(gone, p.payload)
 
-      for answer <- [run, launched, sent],
+      for answer <- [launched, sent],
           do: assert(clean?(p, answer), "#{inspect(answer)} carries a payload")
 
-      assert run == {:error, {:spawn_failed, {:keeper_unavailable, :noproc}}}
       assert launched == {:error, {:launcher_unavailable, :noproc}}
     end
 
-    test "(b) a run whose client crashes answers the crash by its kind alone" do
+    test "(b) a client that crashes writes a crash report naming its stop by its kind alone" do
       p = plant()
       c = plain_client!()
-      placed!(c, "pl-crash")
-
-      task =
-        Task.async(fn ->
-          Keeper.run(c.name, %{argv: ["/bin/true"], env: p.env, stdin: p.payload},
-            place: "pl-crash",
-            deadline: within(10_000),
-            max_stdout_bytes: 1_000
-          )
-        end)
-
-      assert %{"type" => "spawn"} = request(c.peer)
 
       # The termination is asynchronous, and the client writes its crash
       # report before it exits, so the report is whole once it is down.
@@ -772,9 +330,6 @@ defmodule Locus.KeeperTest do
           :sys.terminate(c.client, {:crashed_holding, p.secret, p.payload})
           assert_receive {:DOWN, ^down, :process, _, _}, 5_000
         end)
-
-      assert {:error, {:spawn_failed, {:keeper_down, :crashed}}} = answer = Task.await(task)
-      assert clean?(p, answer)
 
       assert log =~ "#{inspect(c.name)} terminating"
       assert clean?(p, log), "the crash report shows its stop reason's payload:\n#{log}"
@@ -2483,16 +2038,6 @@ defmodule Locus.KeeperTest do
       # The client asks cyfr-locus, which alone knows it keeps no homes.
       assert home_requests(fake) |> Enum.map(& &1["type"]) ==
                ~w(home_make home_measure home_reset home_retire home_list)
-    end
-  end
-
-  # The fake relay's last word once it says nothing more for a while: what
-  # it was doing, and the bytes it had written.
-  defp quiet(last \\ {:none, 0}) do
-    receive do
-      {:fake_relay, kind, sent} -> quiet({kind, sent})
-    after
-      500 -> last
     end
   end
 end

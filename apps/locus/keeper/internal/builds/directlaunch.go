@@ -38,12 +38,52 @@ import (
 // has none of it.
 type DirectLauncher struct {
 	root string
-	mu   sync.Mutex
-	seq  int
+	// start starts one build: startDirect, but in a test that holds a start
+	// at its registration.
+	start func(id, root string, argv []string, env map[string]string, forget func(*directSpawn)) (*directSpawn, error)
+
+	mu    sync.Mutex
+	seq   int
+	live  map[*directSpawn]bool
+	ended bool
+	// starting counts the starts in flight: each is added under mu while the
+	// launcher has not ended, and done when its Spawn answers.
+	starting sync.WaitGroup
 }
 
 // NewDirectLauncher runs builds with their homes under root.
-func NewDirectLauncher(root string) *DirectLauncher { return &DirectLauncher{root: root} }
+func NewDirectLauncher(root string) *DirectLauncher {
+	return &DirectLauncher{root: root, start: startDirect, live: map[*directSpawn]bool{}}
+}
+
+// Close ends every build still running, killed now even when a release's
+// grace was running, as the role ends, and returns once each has been
+// reaped, what was left of its group killed by its waiter, and its home
+// removed, and once every start in flight has answered, its build refused
+// and reaped and its home removed as well: nothing of a build's group
+// writes under the role's TMPDIR after it, for the role exits on its
+// return. It waits for no build's owner: the home goes here, as its waiter
+// removes it at the release. The wait has no timer of its own, and needs
+// none: the kill goes to the build's own pid too, which no change of group
+// escapes. A build stuck in the kernel, which no kill ends, is the one case
+// left.
+func (d *DirectLauncher) Close() {
+	d.mu.Lock()
+	d.ended = true
+	live := make([]*directSpawn, 0, len(d.live))
+	for s := range d.live {
+		live = append(live, s)
+	}
+	d.mu.Unlock()
+	for _, s := range live {
+		s.child.Kill()
+	}
+	for _, s := range live {
+		<-s.child.Done()
+		os.RemoveAll(s.home)
+	}
+	d.starting.Wait()
+}
 
 // Place places every build at once, with no memory bound.
 func (d *DirectLauncher) Place(ctx context.Context, _ protocol.Request) (Placed, error) {
@@ -66,26 +106,56 @@ func (d *DirectLauncher) Ask(ctx context.Context, _ protocol.Request) (any, erro
 	return nil, &keeperclient.Refusal{Code: protocol.CodeUnavailable}
 }
 
-// Spawn starts req's build and answers its handle.
+// Spawn starts req's build and answers its handle; one whose launcher has
+// closed is refused: before it starts, or while it started, when its build
+// is ended and reaped and its home removed before the refusal, which Close
+// waits for.
 func (d *DirectLauncher) Spawn(req protocol.Request) (Spawn, error) {
 	if len(req.Argv) == 0 {
 		return nil, errors.New("builds: a spawn names no program")
 	}
 	d.mu.Lock()
+	if d.ended {
+		d.mu.Unlock()
+		return nil, errors.New("builds: the direct launcher has ended")
+	}
+	d.starting.Add(1)
+	defer d.starting.Done()
 	d.seq++
 	id := "direct-" + strconv.Itoa(d.seq)
 	d.mu.Unlock()
-	return startDirect(id, d.root, req.Argv, req.Env)
+	s, err := d.start(id, d.root, req.Argv, req.Env, d.forget)
+	if err != nil {
+		return nil, err
+	}
+	d.mu.Lock()
+	if d.ended {
+		d.mu.Unlock()
+		s.child.Kill()
+		<-s.child.Done()
+		os.RemoveAll(s.home)
+		return nil, errors.New("builds: the direct launcher has ended")
+	}
+	d.live[s] = true
+	d.mu.Unlock()
+	return s, nil
+}
+
+func (d *DirectLauncher) forget(s *directSpawn) {
+	d.mu.Lock()
+	delete(d.live, s)
+	d.mu.Unlock()
 }
 
 // directSpawn is one build the direct launcher started. Its events come in
 // the keeper client's order: spawned, attached, the streams' data, the
 // exit, the release last.
 type directSpawn struct {
-	id    string
-	child *directchild.Child
-	home  string
-	stdin *os.File
+	id     string
+	child  *directchild.Child
+	home   string
+	stdin  *os.File
+	forget func(*directSpawn)
 
 	mu       sync.Mutex
 	cond     *sync.Cond
@@ -97,7 +167,7 @@ type directSpawn struct {
 	released bool
 }
 
-func startDirect(id, root string, argv []string, env map[string]string) (*directSpawn, error) {
+func startDirect(id, root string, argv []string, env map[string]string, forget func(*directSpawn)) (*directSpawn, error) {
 	home, err := os.MkdirTemp(root, "locus-build-")
 	if err != nil {
 		return nil, err
@@ -145,7 +215,7 @@ func startDirect(id, root string, argv []string, env map[string]string) (*direct
 		os.RemoveAll(home)
 		return nil, err
 	}
-	s := &directSpawn{id: id, child: child, home: home, stdin: stdin}
+	s := &directSpawn{id: id, child: child, home: home, stdin: stdin, forget: forget}
 	s.cond = sync.NewCond(&s.mu)
 	s.push(keeperclient.Event{Kind: keeperclient.EventSpawned, SpawnID: id, PID: child.Pid()})
 	s.push(keeperclient.Event{Kind: keeperclient.EventAttached, SpawnID: id})
@@ -206,6 +276,7 @@ func (s *directSpawn) wait(readers *sync.WaitGroup) {
 	s.done = true
 	s.cond.Broadcast()
 	s.mu.Unlock()
+	s.forget(s)
 }
 
 func (s *directSpawn) push(e keeperclient.Event) {

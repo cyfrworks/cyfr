@@ -614,13 +614,19 @@ defmodule Locus.Backends.ServiceTest do
          ctx do
       v = @vectors["status"]
       at(ctx, v["ts"])
-      builds_header = Locus.Test.Wire.header(v["body"])
+      # The status's own fields and body, signed under a key not this service's.
+      fields =
+        Map.new(v["fields"], fn {name, value} -> {String.to_existing_atom(name), value} end)
+
+      {:ok, other_key_header} =
+        LB.control_header(LB.control_key(:crypto.strong_rand_bytes(32)), fields, v["body"])
+
       [_, mac] = String.split(v["header"], " mac=")
       tampered = String.replace(v["header"], mac, String.reverse(mac))
 
       for headers <- [
             [],
-            [{"x-cyfr-auth", builds_header}],
+            [{"x-cyfr-auth", other_key_header}],
             [{"x-cyfr-auth", tampered}],
             [{"x-cyfr-auth", @vectors["open"]["header"]}],
             [{"x-cyfr-auth", v["header"]}, {"x-cyfr-auth", v["header"]}]
