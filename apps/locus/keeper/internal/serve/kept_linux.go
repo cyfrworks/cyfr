@@ -296,6 +296,22 @@ func (s *server) keptHome(c *client, id, athanor string) (keptAt, string) {
 	return keptAt{athanor: a, disk: k.DiskPath(a), path: k.HomePath(a, id), work: k.WorkOf(a), uid: d.UID, image: d.Form == home.FormImage}, ""
 }
 
+// lockKept takes the kept home id's lock for a request of athanor's and
+// answers what keptHome finds under it, and the lock's release. A home
+// keptHome finds on another athanor's disk before the lock is taken is
+// refused then (CodeBadRequest), and nothing is held: that request never
+// waits on the home's own work under its lock, and nothing of the home is
+// touched before its refusal. keptHome looks again under the lock, since a
+// make, a retirement or a removal may change the index between the two.
+func (s *server) lockKept(c *client, id, athanor string) (keptAt, string, func()) {
+	if _, code := s.keptHome(c, id, athanor); code == protocol.CodeBadRequest {
+		return keptAt{}, code, func() {}
+	}
+	unlock := s.lockHome(id)
+	at, code := s.keptHome(c, id, athanor)
+	return at, code, unlock
+}
+
 // drawKept reads which uids of the range are taken (taken, home.Kept.Taken
 // in production) and holds the lowest that the reading does not hold, no
 // disk's record holds and the keeper holds for nothing (no make holds it,
@@ -343,26 +359,28 @@ func (s *server) unmakeKept(uid int) {
 // disk's uid and no uid of a pool, with the disk's work folder at /work,
 // refused as CodeHomeOverCap when the home already holds its
 // home_max_bytes, and as CodeBadRequest when its place is not the disk's
-// athanor's. Its start holds the home's lock until the spawn is held, so a
-// reset or a retirement of the home, which takes that lock, finds every
-// session of it; and it registers the spawn live under the uid's lock in
-// the same step that finds the uid not retiring, so the uid's full
-// retirement, which runs only once no spawn of the uid is live, never ends
-// a spawn of the person's other programs: one that began before it is
-// counted live and holds it off, or finds it retiring and waits for it.
-// Every session of the disk shares the uid, and each has its own space,
+// athanor's, before the home's lock is taken (lockKept): no assign reaches
+// a kept role's place (handleAssign), so the athanor read before the lock
+// is its place's under it too. Its start holds the home's lock until the
+// spawn is held, so a reset or a retirement of the home, which takes that
+// lock, finds every session of it; and it registers the spawn live under
+// the uid's lock in the same step that finds the uid not retiring, so the
+// uid's full retirement, which runs only once no spawn of the uid is live,
+// never ends a spawn of the person's other programs: one that began before
+// it is counted live and holds it off, or finds it retiring and waits for
+// it. Every session of the disk shares the uid, and each has its own space,
 // which sees its own home and the work folder and no other home, and its
 // own route, which reaches what its own start resolved. It answers as
 // startSpawn does.
 func (s *server) startKeptSpawn(c *client, req *protocol.Request, reach string, e egress, known bool, limits admission.Limits) (*spawn, string) {
-	defer s.lockHome(req.Home)()
 	s.mu.Lock()
 	var whose string
 	if p := c.places[req.Place]; p != nil {
 		whose = p.whose.Athanor
 	}
 	s.mu.Unlock()
-	at, code := s.keptHome(c, req.Home, whose)
+	at, code, unlock := s.lockKept(c, req.Home, whose)
+	defer unlock()
 	switch code {
 	case "":
 	case protocol.CodeBadRequest:
@@ -764,25 +782,24 @@ func (s *server) retireKept(sp *spawn, grace time.Duration, notify bool) {
 // athanor's disk (makeHome), `home_measure` answers the bytes allocated
 // under the home, `home_reset` ends the home's sessions and makes it again
 // empty, and `home_retire` ends them and removes the home from its disk
-// (retireHome).
+// (retireHome). A request of a home another athanor's disk holds is
+// refused before the home's lock is taken (lockKept), and nothing changes.
 func (s *server) handleHome(c *client, req *protocol.Request) {
 	if s.keepsNoHomes(c, req) {
 		return
 	}
-	defer s.lockHome(req.Home)()
-	if req.Type == protocol.TypeHomeMake {
-		s.makeHome(c, req)
-		return
-	}
-	at, code := s.keptHome(c, req.Home, req.Athanor)
+	at, code, unlock := s.lockKept(c, req.Home, req.Athanor)
+	defer unlock()
 	switch {
+	case code == protocol.CodeBadRequest:
+		s.log.Warn("%s %s refused: kept home %s is on another athanor's disk", req.Type, req.ID, req.Home)
+		s.send(c, protocol.NewError(req.ID, "", code))
+	case req.Type == protocol.TypeHomeMake:
+		s.makeHome(c, req)
 	case code == protocol.CodeHomeAbsent && req.Type == protocol.TypeHomeMeasure:
 		s.send(c, protocol.NewError(req.ID, "", protocol.CodeHomeAbsent))
 	case code == protocol.CodeHomeAbsent:
 		s.send(c, protocol.NewHomeRetired(req.ID))
-	case code == protocol.CodeBadRequest:
-		s.log.Warn("%s %s refused: kept home %s is on another athanor's disk", req.Type, req.ID, req.Home)
-		s.send(c, protocol.NewError(req.ID, "", code))
 	case code != "":
 		s.send(c, protocol.NewError(req.ID, "", code))
 	case at.image && s.wall && req.Type == protocol.TypeHomeMeasure:
@@ -834,18 +851,10 @@ func (s *server) keepsNoHomes(c *client, req *protocol.Request) bool {
 // home.MaxDiskHomes refuses another as CodeCapacity, so no record is ever
 // written that a keeper's boot would refuse. The make itself is
 // the helper's, as the disk's uid, and makes the disk and its work folder
-// too where they are not yet made. A home another athanor's disk holds is
-// refused, and nothing changes.
+// too where they are not yet made. A home another athanor's disk holds
+// never reaches it: handleHome refuses it, under the home's lock as well
+// as before it (lockKept), so no make takes another athanor's home.
 func (s *server) makeHome(c *client, req *protocol.Request) {
-	s.mu.Lock()
-	s.keptMaps()
-	whose, held := s.homeDisk[req.Home]
-	s.mu.Unlock()
-	if held && whose != req.Athanor {
-		s.log.Warn("home_make %s refused: kept home %s is on another athanor's disk", req.ID, req.Home)
-		s.send(c, protocol.NewError(req.ID, "", protocol.CodeBadRequest))
-		return
-	}
 	unlockDisk := s.lockDisk(req.Athanor)
 	d, code := s.recordDisk("home_make "+req.ID, req.Athanor, req.Home)
 	if code != "" {
