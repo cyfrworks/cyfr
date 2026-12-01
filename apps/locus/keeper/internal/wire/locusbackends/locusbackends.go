@@ -41,6 +41,7 @@ import (
 	"strings"
 
 	"github.com/cyfr/locus/keeper/internal/protocol"
+	"github.com/cyfr/locus/keeper/internal/wire/locuspool"
 	"github.com/cyfr/locus/keeper/internal/wire/macenvelope"
 )
 
@@ -187,6 +188,10 @@ func (k Keys) Control() macenvelope.Key { return k.control }
 
 // Seal is the key a sync's environment is sealed with.
 func (k Keys) Seal() macenvelope.Key { return k.seal }
+
+// PoolKey is the key the pool route's requests are signed with for this
+// service (locuspool.HeldPoolKey of the service key).
+func (k Keys) PoolKey() macenvelope.Key { return locuspool.HeldPoolKey(Service, k.root) }
 
 // Zero is whether k holds no key.
 func (k Keys) Zero() bool { return k.root.Zero() }

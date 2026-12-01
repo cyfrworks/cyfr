@@ -2,17 +2,15 @@
 // Copyright 2026 CYFR Works Inc.
 
 // Package locusroles is the rows of Prima.LocusRoles in Go for the roles
-// Go serves, the runtime and builds: the facts of each, which the core, the
-// image and the keeper's flags agree on. Prima's module is the one
-// definition, and tests/fixtures/locus_roles.json holds this package to
-// each row, every member of it. The backends role stays Elixir's, and the
-// release's facts are the compose file's and the image's: no Go role reads
-// them.
+// Go serves, the runtime, builds and backends: the facts of each, which the
+// core, the image and the keeper's flags agree on. Prima's module is the
+// one definition, and tests/fixtures/locus_roles.json holds this package to
+// each row, every member of it. The release's facts are the compose file's
+// and the image's: no Go role reads them.
 package locusroles
 
 // Role is a role's row of the role table, as locus_roles.json spells it: a
-// member the role does not have is null there and a nil pointer here. The
-// backends row is Elixir's; Role does not read it.
+// member the role does not have is null there and a nil pointer here.
 type Role struct {
 	// Name is the role's name, and Key the variable whose key starts it.
 	Name string `json:"name"`
@@ -118,3 +116,34 @@ var Builds = Role{
 	Reach:      "routed",
 	Memory:     Memory{Answering: 8388608},
 }
+
+// Backends is the backends role: the only role with kept folders and
+// people's machines, and an unread bound.
+var Backends = Role{
+	Name:         "backends",
+	Key:          "LOCUS_BACKENDS_KEY",
+	User:         "locus-backends",
+	UID:          10013,
+	Port:         4101,
+	RunDir:       "/run/locus/backends",
+	RunSize:      "16m",
+	HomeRoot:     "/var/lib/locus/homes/backends",
+	HomeSize:     "2g",
+	Pool:         "backends",
+	UserPrefix:   "locus-backend",
+	FirstUID:     20001,
+	LastUID:      20032,
+	Reach:        "routed",
+	KeptRoot:     text("/var/lib/locus/kept"),
+	KeptVolume:   text("homes"),
+	KeptFirstUID: number(40001),
+	KeptLastUID:  number(49999),
+	KeptGroup:    text("locus"),
+	KeptGID:      number(10001),
+	GuestRoot:    text("/var/lib/locus/guest"),
+	GuestVolume:  text("guest"),
+	Memory:       Memory{Unread: figure(67108864), Answering: 27262976},
+}
+
+func text(s string) *string { return &s }
+func number(n int) *int     { return &n }
