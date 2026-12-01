@@ -24,6 +24,8 @@ defmodule Arca.PolicyLog do
   Inserts a new policy log entry.
   """
   @spec record(map()) :: {:ok, map()} | {:error, term()}
+  # arca:unscoped-ok a system writer: the row's athanor is the enforcement context's
+  # (Sanctum.Policy.Enforcement), passed as data and required by the changeset.
   def record(attrs) do
     Arca.Repo.Errors.with_db_rescue("PolicyLog.record", fn ->
       attrs
