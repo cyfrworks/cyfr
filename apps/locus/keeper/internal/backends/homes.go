@@ -407,7 +407,12 @@ func (t *table) sweep() {
 	t.mu.Unlock()
 	if len(running) > 0 && t.ctx.Err() == nil {
 		for _, r := range running {
-			if !r.measure {
+			// Asked only of a home still its athanor's at the era it was
+			// listed: one retired or changed since is no more its to ask.
+			t.mu.Lock()
+			still := r.measure && t.homes[r.h.id] == r.h && r.h.era == r.era && !r.h.change
+			t.mu.Unlock()
+			if !still {
 				continue
 			}
 			if bytes, ok := t.measureHome(r.h.id); ok {

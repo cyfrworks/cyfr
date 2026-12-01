@@ -73,7 +73,6 @@ type owner struct {
 	sessions []*session // oldest first, at most lb.MaxSessions; a retired owner's until each is released
 	progs    map[string]*programState
 	crashes  map[gateKey]*crashRecord
-	lives    map[lifeKey]struct{} // the lifetimes recorded of this version
 }
 
 // programState is what a status reports of one program of an owner.
@@ -95,14 +94,13 @@ type crashRecord struct {
 // its session gone, the record is the lifetime's identity alone (its
 // lifeKey), so an open of it retried however late starts nothing.
 //
-// What bounds the records: each belongs to the owner version that signs
-// for it (owner.lives), and they go together once that version is retired
-// and its last session released. A retried open of a retired version is
-// refused at the listener (stale_epoch or unknown_owner, before its body)
-// and again by the table's owner check before any lifetime is looked up,
-// and a close of one records nothing (close), so no record of a retired
-// version is wanted. The records of the boot are those of its routed
-// versions and of the retired ones still draining.
+// A lifetime that ran or was closed stays over until the role's boot ends,
+// whatever becomes of its owner's version: a version retired may be synced
+// again, at the same version or after a higher one was released, so no
+// later state of the owner can stand for the record. What bounds the
+// records is the boot alone, and what they cost is one id for each
+// lifetime of the boot that ran or was closed: no session, owner, output
+// or secret. A refused open's lifetime, which ran nothing, is let go.
 type lifetime struct {
 	s    *session
 	over bool
@@ -334,8 +332,7 @@ func (t *table) syncLocked(h lb.Control, m *lb.Sync, fx *later) answer {
 		t.retireLocked(own, fx)
 	}
 	own = &owner{route: r, v: v, programs: m.Programs, env: env, secrets: lb.Secrets(env), idle: wireMs(m.IdleMs),
-		ceiling: m.AthanorMemoryBytes, progs: map[string]*programState{}, crashes: map[gateKey]*crashRecord{},
-		lives: map[lifeKey]struct{}{}}
+		ceiling: m.AthanorMemoryBytes, progs: map[string]*programState{}, crashes: map[gateKey]*crashRecord{}}
 	for _, p := range m.Programs {
 		own.progs[p.Name] = &programState{homes: map[string]bool{}}
 	}
@@ -405,7 +402,8 @@ func (t *table) lapseIfPassedLocked(own *owner, fx *later) {
 
 // retireLocked takes own out of routing at once; its sessions end with
 // the stop grace, and each leaves the table and the unread count once it
-// holds nothing (forgetLocked), those that hold nothing already now.
+// holds nothing (forgetLocked), those that hold nothing already now; its
+// lifetimes' records stay (lifetime).
 func (t *table) retireLocked(own *owner, fx *later) {
 	if t.owners[own.route] == own {
 		delete(t.owners, own.route)
@@ -421,7 +419,6 @@ func (t *table) retireLocked(own *owner, fx *later) {
 			t.endLocked(s, causeOwner, lb.StopGraceMs, fx)
 		}
 	}
-	t.drainedLocked(own)
 }
 
 // forgetLocked takes s, which holds nothing, out of its owner's sessions
@@ -432,18 +429,6 @@ func (t *table) forgetLocked(s *session) {
 		own.sessions = slices.Delete(own.sessions, i, i+1)
 	}
 	t.bufs.forget(s.out)
-}
-
-// drainedLocked lets go of a retired owner's lifetime records once its
-// last session is gone: nothing of it is reachable then.
-func (t *table) drainedLocked(own *owner) {
-	if !own.retired || len(own.sessions) > 0 {
-		return
-	}
-	for lk := range own.lives {
-		delete(t.lifetimes, lk)
-	}
-	own.lives = nil
 }
 
 func (t *table) renewLocked(h lb.Control, m *lb.Renew, fx *later) answer {

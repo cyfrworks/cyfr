@@ -527,10 +527,15 @@ defmodule Prima.LocusBackends do
   retired, its disk removed, or the keeper refused to make it for that
   athanor. A `home` message naming it under another athanor meanwhile is
   refused `conflict`, asking the keeper nothing and changing nothing of
-  the home or its sessions. A `home` message naming a home the service has
-  not made or found for its athanor in this boot has the keeper make it
-  for that athanor first, which the keeper refuses, and the message is
-  `conflict`, where another athanor's disk holds it.
+  the home or its sessions; an `open` naming it under another athanor is
+  refused `bad_request`, as a `home_id` its program may not use, where an
+  open meets a home over its cap ("Opening a session"), asking the keeper
+  nothing, and so is an `open` whose home the keeper will not make for its
+  athanor because another athanor's disk holds it. A `home` message
+  naming a home the service has not made or found for its athanor in this
+  boot has the keeper make it for that athanor first, which the keeper
+  refuses, and the message is `conflict`, where another athanor's disk
+  holds it.
 
   ## A lifetime
 

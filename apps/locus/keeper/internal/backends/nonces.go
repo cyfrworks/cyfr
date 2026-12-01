@@ -17,11 +17,12 @@ import (
 // close asks nothing of its owner's standing.
 //
 // One instant judges a request: admit reads the clock under the nonces'
-// lock and, at that instant, judges the header (its window, its key, its
-// boot, its owner's standing), lets go of every nonce past its end and
-// looks its nonce up. So the readings of the clock that judge headers and
-// let nonces go come in the order of the lock, and no request finds a
-// nonce gone while its own header stands within the window. A header that
+// lock and, at the highest instant read yet, judges the header (its
+// window, its key, its boot, its owner's standing), lets go of every nonce
+// past its end and looks its nonce up. So the instants that judge headers
+// and let nonces go only rise, in the order of the lock, and no request
+// finds a nonce gone while its own header stands within the window, even
+// where the machine's clock steps back. A header that
 // passes has its nonce claimed at once: a claim is the nonce's record, and
 // a request refused later (its body past its bound or not the one signed,
 // its owner no longer standing) withdraws its own, so of two requests
@@ -39,7 +40,8 @@ type nonces struct {
 	mu   sync.Mutex
 	live map[lb.Owner]map[string]*nonceRec // each version's live nonces
 	ends nonceEnds
-	n    int // live nonces, of every version
+	n    int   // live nonces, of every version
+	at   int64 // the highest instant read: a clock that steps back judges no request before it
 }
 
 // nonceRec is one nonce claimed: kept through until, unless withdrawn.
@@ -75,7 +77,8 @@ func newNonces() *nonces { return &nonces{live: map[lb.Owner]map[string]*nonceRe
 func (n *nonces) admit(now func() int64, judge func(now int64) (lb.Invoke, string)) (lb.Invoke, *nonceRec, string) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	at := now()
+	n.at = max(n.at, now())
+	at := n.at
 	inv, code := judge(at)
 	if code != "" {
 		return inv, nil, code

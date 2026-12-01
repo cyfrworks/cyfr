@@ -58,6 +58,7 @@ func TestTheNoncesFallAfterTheWindow(t *testing.T) {
 	if got := n.size(); got != 1 {
 		t.Fatalf("%d nonces live past the window, want only the one just claimed", got)
 	}
+	n = newNonces() // a version at its bound, on a clock not yet past its window
 	full := lb.Owner{Athanor: "ath_a", Server: "mcp_b", Generation: 1, Epoch: 1}
 	for i := 0; i < lb.MaxNonces; i++ {
 		if code := claim(n, lb.Invoke{Owner: full, Nonce: "f" + strconv.Itoa(i), Ts: uint64(now)}, now); code != "" {
@@ -66,6 +67,54 @@ func TestTheNoncesFallAfterTheWindow(t *testing.T) {
 	}
 	if code := claim(n, lb.Invoke{Owner: full, Nonce: "one more", Ts: uint64(now)}, now); code != "nonce_cache_full" {
 		t.Fatalf("a version at its bound answers %q", code)
+	}
+}
+
+// A forgotten session's output is never charged to the unread count again:
+// a read, a write or an end that still holds it, as one racing its forget
+// does, charges nothing.
+func TestAForgottenOutputIsNeverChargedAgain(t *testing.T) {
+	b := newBuffers(1 << 20)
+	o := b.open("ss_forgotten", false, nil)
+	b.stdout(o, []byte("one line\n"))
+	b.forget(o)
+	b.read(o, 0, lb.MaxSessionBytes)
+	b.stdout(o, []byte("another\n"))
+	b.stderr(o, []byte("err"))
+	b.end(o, protocol.Exited{Code: ptr(0)}, false)
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if len(b.outs) != 0 || b.total != 0 {
+		t.Fatalf("the count holds %d outputs, %d bytes, after the output was forgotten", len(b.outs), b.total)
+	}
+}
+
+// A clock that steps back brings no swept nonce's window back: a request is
+// judged at the highest instant yet read, so the replay of a nonce let go
+// at a later reading is refused.
+func TestAClockSteppingBackBringsNoSweptNoncesWindowBack(t *testing.T) {
+	n := newNonces()
+	const ts = int64(1_789_305_250_000)
+	window := func(inv lb.Invoke) func(int64) (lb.Invoke, string) {
+		return func(now int64) (lb.Invoke, string) {
+			if d := int64(inv.Ts) - now; d < -lb.WindowMs || d > lb.WindowMs {
+				return inv, "unauthorized"
+			}
+			return inv, ""
+		}
+	}
+	at := func(now int64) func() int64 { return func() int64 { return now } }
+	o := lb.Owner{Athanor: "ath_a", Server: "mcp_a", Generation: 1, Epoch: 1}
+	first := lb.Invoke{Owner: o, Nonce: "n1", Ts: uint64(ts)}
+	if _, _, code := n.admit(at(ts), window(first)); code != "" {
+		t.Fatalf("the first request: %s", code)
+	}
+	later := lb.Invoke{Owner: o, Nonce: "n2", Ts: uint64(ts + lb.WindowMs + 1)}
+	if _, _, code := n.admit(at(ts+lb.WindowMs+1), window(later)); code != "" {
+		t.Fatalf("a later request: %s", code)
+	}
+	if _, _, code := n.admit(at(ts+lb.WindowMs), window(first)); code == "" {
+		t.Fatal("the first request's replay, its clock stepped back into its window, was admitted")
 	}
 }
 

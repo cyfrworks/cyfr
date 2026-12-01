@@ -28,8 +28,9 @@ type openStep struct {
 }
 
 // homeElsewhere is what an open is answered that names a kept home another
-// athanor holds this boot.
-const homeElsewhere = "unavailable"
+// athanor holds this boot, or whose make the keeper refused because
+// another athanor's disk holds it: a home_id its program may not use.
+const homeElsewhere = "bad_request"
 
 // heldOpen is an open held behind its key, in the key's queue: the opens
 // held behind one key take it in the order they arrived.
@@ -221,7 +222,6 @@ func (t *table) admitLocked(own *owner, p lb.Program, gk gateKey, lk lifeKey, m 
 	t.live[s] = struct{}{}
 	t.gate[gk] = s
 	t.lifetimes[lk] = &lifetime{s: s}
-	own.lives[lk] = struct{}{}
 	return s
 }
 
@@ -331,17 +331,14 @@ func (t *table) goOnLocked(s *session, fx *later) bool {
 	return false
 }
 
-// refuseLocked refuses s's open with code: its lifetime let go and
-// nothing held. A place made that no spawn took is dropped first: until
-// the keeper's drop is done the session holds it, its key and every
-// waiter (a close, a held open, a removal, a home's change) waiting.
+// refuseLocked refuses s's open with code: its lifetime let go, unless a
+// close made it over, and nothing held. A place made that no spawn took is
+// dropped first: until the keeper's drop is done the session holds it,
+// its key and its lifetime, and every waiter (a close, even one that comes
+// meanwhile, a held open, a removal, a home's change) waits.
 func (t *table) refuseLocked(s *session, code string, held *protocol.Held, fx *later) {
 	s.refusal, s.held = code, held
 	close(s.started)
-	if lt := t.lifetimes[s.life]; lt != nil && lt.s == s && !lt.over {
-		delete(t.lifetimes, s.life)
-		delete(s.owner.lives, s.life)
-	}
 	t.bufs.stop(s.out)
 	if s.placed && s.spawn == nil {
 		s.placed = false
@@ -351,7 +348,7 @@ func (t *table) refuseLocked(s *session, code string, held *protocol.Held, fx *l
 		})
 		return
 	}
-	t.settledLocked(s, stageRefused)
+	t.refusedLocked(s)
 }
 
 // dropped is the keeper's drop of s's place done: s holds nothing more.
@@ -359,6 +356,15 @@ func (t *table) dropped(s *session) {
 	defer fatal("table.dropped")
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	t.refusedLocked(s)
+}
+
+// refusedLocked settles a refused s: its lifetime, which ran nothing, let
+// go where no close made it over.
+func (t *table) refusedLocked(s *session) {
+	if lt := t.lifetimes[s.life]; lt != nil && lt.s == s && !lt.over {
+		delete(t.lifetimes, s.life)
+	}
 	t.settledLocked(s, stageRefused)
 }
 
@@ -385,7 +391,6 @@ func (t *table) settledLocked(s *session, st stage) {
 	}
 	if s.owner.retired {
 		t.forgetLocked(s)
-		t.drainedLocked(s.owner)
 	}
 }
 
@@ -717,11 +722,10 @@ func (t *table) resize(s *session, rows, cols uint64) answer {
 
 // ————— a close (Prima's text, "A close") —————
 
-// close ends the lifetime m names, whether its open has come or not, and
-// answers closed once nothing of it is held, or unavailable at
-// lb.CloseWaitMs from its arrival with its place still held. A lifetime
-// with no record is recorded over only for a version routed: no open of
-// another is admitted again.
+// close ends the lifetime m names, whether its open has come or not and
+// whatever its version's standing, and answers closed once nothing of it
+// is held, or unavailable at lb.CloseWaitMs from its arrival with its
+// place still held. Its record stays over for the boot (lifetime).
 func (t *table) close(ctx context.Context, inv lb.Invoke, m lb.Close) answer {
 	defer fatal("table.close")
 	if !lb.LifetimeOf(m.Lifetime, t.boot) {
@@ -735,14 +739,9 @@ func (t *table) close(ctx context.Context, inv lb.Invoke, m lb.Close) answer {
 	var fx later
 	t.mu.Lock()
 	lt := t.lifetimes[lk]
-	if own := t.owners[route{inv.Athanor, inv.Server}]; lt == nil && own != nil && own.v == v {
+	if lt == nil {
 		lt = &lifetime{}
 		t.lifetimes[lk] = lt
-		own.lives[lk] = struct{}{}
-	}
-	if lt == nil {
-		t.mu.Unlock()
-		return answer{body: lb.WriteClosed()}
 	}
 	lt.over = true
 	var gone <-chan struct{}

@@ -244,13 +244,13 @@ func TestACloseWhileItsPlaceIsAskedWithdrawsTheAsk(t *testing.T) {
 	}
 }
 
-// Sessions opened and released, version after version, leave no more
-// behind than the routed version holds: a lifetime's record goes with its
-// retired version, and a retried open of that version is refused at the
-// listener, starting nothing.
-func TestTheSessionsKeptDoNotGrowWithSessionsOpenedAndReleased(t *testing.T) {
+// Sessions opened and released, version after version, leave behind only
+// each lifetime's id, that it is over: no session, output or retired owner,
+// and a retried open of a retired version is refused at the listener,
+// starting nothing.
+func TestOnlyALifetimesIDIsKeptOfSessionsOpenedAndReleased(t *testing.T) {
 	r := newOwnerRig(t, given{})
-	const versions = 100
+	const versions = 2000
 	for e := uint64(1); e <= versions; e++ {
 		o := r.c.Owner("ath_a", "mcp_a", e)
 		r.sync(t, o, 600_000, program("scratch", nil))
@@ -263,12 +263,18 @@ func TestTheSessionsKeptDoNotGrowWithSessionsOpenedAndReleased(t *testing.T) {
 	tab := r.svc.t
 	tab.mu.Lock()
 	lifetimes, owners, live := len(tab.lifetimes), len(tab.owners), len(tab.live)
+	for _, lt := range tab.lifetimes {
+		if lt.s != nil || !lt.over {
+			t.Errorf("a lifetime's record holds its session (over %v)", lt.over)
+			break
+		}
+	}
 	tab.mu.Unlock()
 	b := r.svc.bufs
 	b.mu.Lock()
 	outs, total := len(b.outs), b.total
 	b.mu.Unlock()
-	if lifetimes != 0 || owners != 1 || live != 0 || outs != 0 || total != 0 {
+	if lifetimes != versions || owners != 1 || live != 0 || outs != 0 || total != 0 {
 		t.Fatalf("after %d versions each of one session: %d lifetimes, %d owners, %d live, %d outputs holding %d bytes",
 			versions, lifetimes, owners, live, outs, total)
 	}
@@ -276,6 +282,99 @@ func TestTheSessionsKeptDoNotGrowWithSessionsOpenedAndReleased(t *testing.T) {
 	if a := r.openOf(t, r.c.Owner("ath_a", "mcp_a", 1), 1, nil); a.Code() != "stale_epoch" || r.keeper.saw()["spawns"] != spawns {
 		t.Fatalf("a retried open of a retired version answered %s", a.Raw)
 	}
+}
+
+// A lifetime that ran stays over for the boot: its version retired, by a
+// release or a disk's removal, and synced again at the same version, its
+// open again is lifetime_over and starts nothing.
+func TestALifetimeThatRanStaysOverWhenItsVersionReturns(t *testing.T) {
+	for _, retire := range []string{"release", "remove_disk"} {
+		t.Run(retire, func(t *testing.T) {
+			r := newOwnerRig(t, given{})
+			o := r.c.Owner("ath_a", "mcp_a", 1)
+			r.sync(t, o, 600_000, program("scratch", nil))
+			id := r.open(t, o, 1, nil)
+			r.process(t, "end", process{Session: id, Released: true})
+			m := map[string]any{"owners": []map[string]any{{"athanor": o.Athanor, "server": o.Server, "e": 1}}}
+			if retire == "remove_disk" {
+				m = map[string]any{"athanor": o.Athanor}
+			}
+			if a := r.c.Control(t, retire, m); a.Status != 200 {
+				t.Fatalf("%s: %s", retire, a.Raw)
+			}
+			r.sync(t, o, 600_000, program("scratch", nil))
+			if a := r.openOf(t, o, 1, nil); a.Code() != "lifetime_over" || r.keeper.saw()["spawns"] != 1 {
+				t.Fatalf("the lifetime opened again answered %s, %v spawns", a.Raw, r.keeper.saw()["spawns"])
+			}
+		})
+	}
+}
+
+// A close that arrives while a refused open's place is being dropped waits
+// for the drop: the lifetime stays with its session until then.
+func TestACloseArrivingDuringARefusedOpensDropWaitsForIt(t *testing.T) {
+	r := newOwnerRig(t, given{Keeper: keeperGiven{"home_measure": json.RawMessage(`[{"bytes":1000}]`)}})
+	o := r.c.Owner("ath_a", "mcp_a", 1)
+	r.sync(t, o, 600_000, program("kept", map[string]any{"home_max_bytes": 1000}))
+	k := holding(r.rig, "drop")
+	defer close(k.proceed)
+	r.async(func() backendstest.Answer { return r.openOf(t, o, 1, map[string]any{"home_id": "vlt_one"}) })
+	<-k.entered
+	closed := r.async(func() backendstest.Answer {
+		return r.c.Close(t, o, map[string]any{"program": "fetch", "home_id": "vlt_one", "key": "k", "mode": "run", "lifetime": r.c.Lifetime(1)})
+	})
+	noAnswer(t, closed, "the close, while the refused open's drop was not done,")
+}
+
+// The sweep asks no measure of a home retired since it listed it: before
+// each it checks the home is still its athanor's at the era it listed.
+func TestTheSweepMeasuresNoHomeRetiredSinceItListedIt(t *testing.T) {
+	r := newOwnerRig(t, given{})
+	o := r.c.Owner("ath_a", "mcp_a", 1)
+	r.sync(t, o, 600_000, program("kept", map[string]any{"home_max_bytes": 10_000}))
+	r.open(t, o, 1, map[string]any{"home_id": "home_one"})
+	id := r.open(t, o, 2, map[string]any{"home_id": "home_two", "key": "k2"})
+	k := &measuring{Keeper: r.keeper, held: "home_one", entered: make(chan struct{}), proceed: make(chan struct{})}
+	r.svc.t.keeper = k
+	swept := make(chan struct{})
+	go func() { defer close(swept); r.svc.t.sweep() }()
+	<-k.entered
+	r.process(t, "end", process{Session: id, Released: true})
+	if a := r.c.Control(t, "home", map[string]any{"op": "retire", "athanor": o.Athanor, "home_id": "home_two"}); a.Body["state"] != "absent" {
+		t.Fatal(a.Raw)
+	}
+	close(k.proceed)
+	<-swept
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	for _, h := range k.measured {
+		if h == "home_two" {
+			t.Fatal("the sweep asked a measure of a home retired since it listed it")
+		}
+	}
+}
+
+// measuring is a keeper that records each home measured and holds the
+// measure of one home until proceed.
+type measuring struct {
+	Keeper
+	held             string
+	entered, proceed chan struct{}
+	mu               sync.Mutex
+	measured         []string
+}
+
+func (k *measuring) Ask(ctx context.Context, req protocol.Request) (any, error) {
+	if req.Type == protocol.TypeHomeMeasure {
+		k.mu.Lock()
+		k.measured = append(k.measured, req.Home)
+		k.mu.Unlock()
+		if req.Home == k.held {
+			close(k.entered)
+			<-k.proceed
+		}
+	}
+	return k.Keeper.Ask(ctx, req)
 }
 
 // A removal answers at its bound while a release it asked is still being
