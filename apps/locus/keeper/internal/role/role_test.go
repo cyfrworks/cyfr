@@ -706,7 +706,7 @@ func TestARoleWhoseListenerFailsEnds(t *testing.T) {
 // A role named nowhere, one this binary does not serve, or more than one is
 // refused with the usage line and ExitUsage, the keeper's own 64.
 func TestARoleOfNoNameItServesIsRefusedItsUsage(t *testing.T) {
-	for _, args := range [][]string{nil, {"builds", "more"}, {"backends"}, {"runtime", "more"}} {
+	for _, args := range [][]string{nil, {"builds", "more"}, {"backends", "more"}, {"spare"}, {"runtime", "more"}} {
 		if code := Main(args); code != ExitUsage || ExitUsage != 64 {
 			t.Errorf("cyfr-locus role %q ended %d", args, code)
 		}

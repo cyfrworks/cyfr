@@ -95,8 +95,9 @@ HOST_API_ADDRESS = RELEASE["host_api_address"]
 # The stand-in for cyfr the overlay starts, under cyfr's name and at cyfr's
 # fixed address on the locus network, and at cyfr's fixed endpoint address.
 STAND_IN = "cyfr-stand-in"
-# The backends role's process: its user and uid, the release it runs, its
-# run folder and its spawns' homes' root.
+# The backends role's process: its user and uid, its run folder and its
+# spawns' homes' root; and the image's release, which isolation.py starts
+# alone.
 RELEASE_UID = ROLE["uid"]
 RELEASE_USER = ROLE["user"]
 RELEASE_BIN = RELEASE["bin"]

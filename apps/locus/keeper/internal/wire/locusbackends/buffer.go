@@ -307,13 +307,16 @@ func (b *Buffer) StderrBytes() uint64 { return b.stderrBytes }
 // StderrTailBytes and StderrTailSlackBytes together.
 func (b *Buffer) StderrKept() uint64 { return uint64(len(b.stderr)) }
 
-// StderrTail is a scratch program's stderr as a status reports it: what is
+// StderrTail is a scratch program's stderr as a status reports it, masked
+// with its owner's secrets through Masked, so the floor its left-out front
+// relies on holds whatever its caller passes: what is
 // kept masked whole; then, where the process wrote more than is kept, so
 // the kept bytes may begin within a credential masking cannot see whole,
 // without the masked text's first leftOut bytes; then cut to its last
 // StderrTailBytes and made text. A stream kept whole loses nothing from
 // its front, and its tail is still cut to StderrTailBytes.
-func (b *Buffer) StderrTail(values []string) string {
+func (b *Buffer) StderrTail(secrets []string) string {
+	values := Masked(secrets)
 	masked := Mask(string(b.stderr), values)
 	if b.stderrBytes > uint64(len(b.stderr)) {
 		masked = masked[min(len(masked), leftOut(values)):]
