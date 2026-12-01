@@ -23,6 +23,9 @@ holds each rule to a case, and runs this on the checkout itself.
 5. Each shipping Dockerfile sets org.opencontainers.image.licenses on at
    least one line, every such line to Apache-2.0, and one of them after the
    last line beginning with FROM.
+6. The `locus` release holds `prima` and `locus` alone and its app depends
+   in the umbrella on `prima` alone, so that image releases the contracts
+   and its own app and nothing else.
 
 What it deliberately does not do: it reads no comment or string, so a
 header below line five, or after code, is missing; it reads no Dockerfile
@@ -151,12 +154,33 @@ def check_label(root, dockerfile):
     return errors
 
 
+def check_locus(root):
+    errors = []
+    roster, in_block, in_apps = [], False, False
+    for line in open(os.path.join(root, "mix.exs")).read().splitlines():
+        if not in_block:
+            in_block = line == "      locus: ["
+        elif not in_apps:
+            in_apps = "applications: [" in line
+        elif "]" in line:
+            break
+        else:
+            roster.append(line.lstrip(" ").split(":", 1)[0])
+    if sorted(roster) != ["locus", "prima"]:
+        errors.append(("mix.exs", f"the locus release must hold prima and locus alone, found: {sorted(roster) or 'nothing'}"))
+    deps_text = open(os.path.join(root, "apps/locus/mix.exs")).read()
+    deps = sorted(set(re.findall(r"\{:([a-z_]+), in_umbrella: true", deps_text)))
+    if deps != ["prima"]:
+        errors.append(("apps/locus/mix.exs", f"locus may depend in the umbrella on prima alone, found: {deps or 'nothing'}"))
+    return errors
+
+
 def check(root, not_checked=None, examples=None):
     """Every breach in the checkout at ROOT, as (path, message)."""
     errors = check_files(root, NOT_CHECKED if not_checked is None else not_checked, EXAMPLES if examples is None else examples)
     for dockerfile in SHIPPING:
         errors += check_label(root, dockerfile)
-    return errors
+    return errors + check_locus(root)
 
 
 def main(argv):

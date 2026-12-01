@@ -40,11 +40,29 @@ EXAMPLE_STALE = "an EXAMPLES entry is no longer needed"
 LABEL_VALUE = f"sets {KEY} to other than"
 LABEL_NONE = f"no line sets {KEY};"
 LABEL_FROM = "after the last FROM line"
-REASONS = [REQUIRED, OUTSIDE, INSIDE, NOT_CHECKED_STALE, EXAMPLE_STALE, LABEL_VALUE, LABEL_NONE, LABEL_FROM]
+ROSTER = "the locus release must hold"
+DEPS = "locus may depend"
+REASONS = [REQUIRED, OUTSIDE, INSIDE, NOT_CHECKED_STALE, EXAMPLE_STALE, LABEL_VALUE, LABEL_NONE, LABEL_FROM, ROSTER, DEPS]
+
+MIX = f"""# {APACHE}
+# {COPY}
+  defp releases do
+    [
+      locus: [
+        applications: [
+          prima: :permanent,
+          locus: :permanent
+        ]
+      ]
+    ]
+  end
+"""
 
 # A checkout that passes: checked files outside the zone, one in it, both
-# images, and a prose mention.
+# images, the locus release, and a prose mention.
 BASE = {
+    "mix.exs": MIX,
+    "apps/locus/mix.exs": f"# {APACHE}\n# {COPY}\n  defp deps, do: [{{:prima, in_umbrella: true}}]\n",
     "apps/sanctum/lib/sanctum.ex": f"# {APACHE}\n# {COPY}\n\ndefmodule Sanctum do\nend\n",
     "apps/codex/a.go": f"// {APACHE}\n// {COPY}\n\npackage a\n",
     "tests/link-proof/main.go": f"// {APACHE}\n// {COPY}\n\npackage main\n",
@@ -218,6 +236,12 @@ CASES = [
     ("an EXAMPLES entry whose file shows no forbidden header",
      {}, {}, {"README.md": "stale"},
      [("README.md", EXAMPLE_STALE)]),
+    ("the locus release holding a third app",
+     {"mix.exs": MIX.replace("          locus: :permanent\n", "          locus: :permanent,\n          arca: :permanent\n")}, {}, {},
+     [("mix.exs", ROSTER)]),
+    ("the locus app depending on arca in the umbrella",
+     {"apps/locus/mix.exs": BASE["apps/locus/mix.exs"] + "  {:arca, in_umbrella: true}\n"}, {}, {},
+     [("apps/locus/mix.exs", DEPS)]),
 ]
 
 FAILED = []
