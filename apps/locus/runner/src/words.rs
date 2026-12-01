@@ -56,6 +56,36 @@ pub fn not_compiled(words: &str) -> String {
     )
 }
 
+/// A reagent whose instantiation would make `memories` core memories, more
+/// than one more than the `libraries` its assignment says CYFR verified
+/// composed into it. The rule runs one way: a reagent holding fewer
+/// memories than one more than its libraries runs (a reagent may hold no
+/// memory), so the count is a ceiling, never an exact figure.
+pub fn memories_past_libraries(reference: &str, memories: usize, libraries: usize) -> String {
+    let (noun, verb) = if libraries == 1 {
+        ("library", "allows")
+    } else {
+        ("libraries", "allow")
+    };
+    format!(
+        "The reagent {reference} holds {memories} memories, and the {libraries} {noun} CYFR \
+         verified in it {verb} at most {}.",
+        libraries + 1
+    )
+}
+
+/// A reagent that instantiates a core module it imports: how many memories
+/// that makes depends on the module it is given, so the engine cannot count
+/// them before instantiating it, and the runner refuses what it cannot
+/// count rather than guess.
+pub fn memories_uncounted(reference: &str) -> String {
+    format!(
+        "The reagent {reference} instantiates a module it imports, so the memories it would \
+         hold cannot be counted before it runs; build it with every module it instantiates \
+         inside it."
+    )
+}
+
 /// A reagent the engine did not instantiate, the store's refusals among
 /// them: its words.
 pub fn not_instantiated(words: &str) -> String {

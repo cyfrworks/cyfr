@@ -74,7 +74,7 @@ defmodule Arca.OneFenceTest do
     {"arca/security_transitions/issuance.ex", "owned/1"} =>
       "a transaction step its callers rescue around: `Arca.ApiKeyStorage.create_key/2` and `Arca.WebhookStorage.create_webhook/2` read a raised unique-index violation as `{:error, :already_exists}`, which `owned/2`'s own rescue would answer `{:error, :database_error}`",
     {"arca/storage_units.ex", "move_pointer/7"} =>
-      "a pointer move: the slot under the lease row's shared lock beside an attempt's claim row, the compare in the update's WHERE",
+      "a pointer move: the slot and an attempt's claim row verified under the transaction's write lock, the compare in the update's WHERE",
     {"arca/storage_units.ex", "stamped_retire/4"} =>
       "a retire under the slot and an attempt's claim row, as a pointer move is"
   }

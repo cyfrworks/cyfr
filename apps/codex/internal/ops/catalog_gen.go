@@ -1323,6 +1323,8 @@ func (args EntryInspectArgs) MarshalJSON() ([]byte, error) {
 type EntryListArgs struct {
 	// An entry's kind: r for a reagent, t for a tincture (required for create; a filter for search, list and discover)
 	Kind Field[string] `json:"kind,omitzero"`
+	// Only the reagents of this athanor that another reagent may embed as a library: one that asks for nothing and imports only WASI 0.2
+	Embeddable Field[bool] `json:"embeddable,omitzero"`
 	// Maximum results to return (search action)
 	Limit Field[int] `json:"limit,omitzero"`
 }
@@ -1423,6 +1425,8 @@ type EntrySearchArgs struct {
 	Query Field[string] `json:"query,omitzero"`
 	// An entry's kind: r for a reagent, t for a tincture (required for create; a filter for search, list and discover)
 	Kind Field[string] `json:"kind,omitzero"`
+	// Only the reagents of this athanor that another reagent may embed as a library: one that asks for nothing and imports only WASI 0.2
+	Embeddable Field[bool] `json:"embeddable,omitzero"`
 	// Filter by category (search action)
 	Category Field[string] `json:"category,omitzero"`
 	// Filter by tags, AND logic (search action)

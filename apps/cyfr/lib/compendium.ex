@@ -481,6 +481,10 @@ defmodule Compendium do
           | {:error, Activation.error()}
   defdelegate resolve_verified_activation(ctx, entry), to: Activation, as: :resolve_verified
 
+  @doc "Whether one row's release digest re-derives from its digest and manifest (`Compendium.Activation.integrity/1`)."
+  @spec release_integrity(map()) :: :ok | :mismatch
+  defdelegate release_integrity(entry), to: Activation, as: :integrity
+
   @doc "A reagent's raw bytes by digest (`Compendium.Entry.get_blob/2`)."
   @spec get_blob(Context.t(), String.t()) :: {:ok, binary()} | {:error, :blob_not_found | term()}
   defdelegate get_blob(ctx, digest), to: Entry

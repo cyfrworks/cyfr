@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-Apache-2.0
+# SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 defmodule Sanctum.Consent.Authz do
   @moduledoc """
@@ -683,14 +683,14 @@ defmodule Sanctum.Consent.Authz do
 
   # A paired device is held through the caller's write, in the caller's
   # transaction (`Sanctum.Issuance.device_held/1`): the person, the
-  # athanor, the paired client and its certificates locked in
-  # the standing order, before the record is, and the device's standing
-  # asked over them. So a revocation that committed after the standing
+  # athanor, the paired client and its certificates read under the
+  # transaction's write lock before the record is, and the device's
+  # standing asked over them. So a revocation that committed after the standing
   # read above refuses the change, with one of the issuance's standing
   # refusals and the caller's transaction rolled back, and one that starts
   # later waits for the change to commit. Any other context takes no hold
-  # here: a session's or a key's standing read above locks its rows in the
-  # caller's transaction (`standing/1`).
+  # here: a session's or a key's standing is read above in the caller's
+  # transaction (`standing/1`).
   defp device_held(ctx) do
     case Sanctum.Issuance.device_held(ctx) do
       :ok -> :ok

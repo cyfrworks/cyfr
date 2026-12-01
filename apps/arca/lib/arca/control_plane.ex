@@ -97,14 +97,18 @@ defmodule Arca.ControlPlane do
   One server holds a database. Ownership is acquired or revived only
   while no row under another node stands live on the database's clock:
   `take/3`, and a `renew/1` that finds its own lease run out (a
-  revival), answer `{:busy, row}` with that row, write nothing and
-  record nothing. The check and the write it admits are one transaction,
-  which holds the database's one write lock from its start
-  (`Arca.Repo.transaction_lock/1` on a key of the control plane's own
-  asserts it), and the database clock is read inside it: two first takes
-  under two node keys share no row, and the write lock makes the second
-  see the first. Every renewal is such a transaction too, so a renewal of
-  a standing lease cannot slip past a take that judged it run out.
+  revival), answer `{:busy, row}` with that row and write nothing. A
+  refused take records nothing; a refused revival records the loss, as a
+  renewal that finds its row taken does, so the server holds no slot and
+  no generation and its next act is a take. The check and the write it
+  admits are one `Arca.Repo.locking_transaction/2`, which holds the
+  database's one write lock from its start (`Arca.Repo.transaction_lock/1`
+  on a key of the control plane's own asserts only that a transaction is
+  open), and the database clock is read inside it: two
+  first takes under two node keys share no row, and the write lock makes
+  the second see the first. Every renewal is such a transaction too, so a
+  renewal of a standing lease cannot slip past a take that judged it run
+  out.
 
   ## The release on the row
 
@@ -143,9 +147,9 @@ defmodule Arca.ControlPlane do
   # rounds whoever keeps winning holds it.
   @rounds 3
 
-  # The server-wide lock a take and a renewal hold while they look for a
-  # live row under another node. Fixed at compile time, so every boot of
-  # every release computes the same key.
+  # The key a take and a renewal name to `Arca.Repo.transaction_lock/1`
+  # while they look for a live row under another node; their
+  # transaction's write lock keeps them apart.
   @owner_lock :erlang.phash2("arca:one_server")
 
   @typedoc """
@@ -298,7 +302,7 @@ defmodule Arca.ControlPlane do
       generation and fence both raised by one, so the predecessor's
       outward artifacts are refused by the holders that compare them and
       its own renew writes nothing.
-    * A slot a live peer holds answers `{:busy, row}` and writes nothing.
+    * A slot another live boot holds answers `{:busy, row}` and writes nothing.
     * While a row under another node stands live, the take answers
       `{:busy, row}` with that row and writes nothing (see "One server").
 
@@ -306,7 +310,7 @@ defmodule Arca.ControlPlane do
   names another only for a test standing in for a boot of another
   release. Every write stamps it on the row, and the slot won carries it,
   so the server's renewals stamp the same one. The takeover
-  names the fence it read, so a peer racing this take loses its
+  names the fence it read, so a take racing this one loses its
   compare-and-set rather than both replacing the same row.
 
   The row is judged on the clock read once the transaction holds the
@@ -347,17 +351,21 @@ defmodule Arca.ControlPlane do
   recorded BEFORE this function returns, so nothing is admitted between
   the discovery and the next gate.
 
-  It waits, as every write does, for the database's one write lock.
+  It waits, as every write does, for the database's one write lock: a
+  holder-only write that has verified its slot (`verify_held/1`) holds
+  that lock until it commits or rolls back, and the renewal waits for it
+  as a take-over and a release do.
 
   A lease that merely ran out is still renewed while the row reads this
   server: nobody has taken it, so it is still this server's. What the
   server believed had already lapsed on its own countdown, so it admitted
   nothing in the gap. Such a renewal is a revival, and it is admitted as a
   take is: while a row under another node stands live it answers
-  `{:busy, row}`, writes nothing and records nothing, so the server stays
-  fenced (see "One server"). A take that judged the lease run out raises
-  its fence, so a renewal written after it matches no row and answers
-  `:taken`.
+  `{:busy, row}` and writes nothing, and the loss is recorded before it
+  returns, so the server holds no slot and no generation and its next act
+  is a take (see "One server"). A take that judged the lease run out
+  raises its fence, so a renewal written after it matches no row and
+  answers `:taken`.
 
   `{:error, :database_error}` records nothing: a server that cannot reach
   the row does not know it lost it, and its countdown runs out on its own.
@@ -387,8 +395,8 @@ defmodule Arca.ControlPlane do
     end
   end
 
-  # The lock comes before the clock read, so the lease compared below is
-  # judged at an instant no take holding the lock can come after. A lease
+  # The clock is read inside the transaction's write lock, so the lease
+  # compared below is judged at an instant no take can come after. A lease
   # that has run out is a revival, refused while another node's row
   # stands live. The row is renewed while it still reads this server at
   # the fence it last wrote; a row that no longer does is the update's to
@@ -401,8 +409,15 @@ defmodule Arca.ControlPlane do
     revival? = lease != nil and DateTime.compare(lease, now) != :gt
 
     case if(revival?, do: other_live(slot.node, now), else: nil) do
-      nil -> renew_row(slot, lease_ms, now)
-      row -> {:busy, row}
+      nil ->
+        renew_row(slot, lease_ms, now)
+
+      row ->
+        # Recorded as the refusal answers, inside the transaction, as a
+        # renewal that finds its row taken records it: another server holds
+        # the database whether or not this transaction commits.
+        lost()
+        {:busy, row}
     end
   end
 
@@ -751,8 +766,8 @@ defmodule Arca.ControlPlane do
   end
 
   # The check for another live owner and the take it admits, in one
-  # transaction, after the control plane's own lock: the clock every round
-  # below reads is read after the lock was won.
+  # transaction under its write lock: the clock every round below reads is
+  # read once that lock is held.
   defp admit_and_take(node, boot, lease_ms) do
     :ok = Arca.Repo.transaction_lock(@owner_lock)
 

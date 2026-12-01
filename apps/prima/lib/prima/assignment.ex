@@ -46,8 +46,17 @@ defmodule Prima.Assignment do
       reference, `r:`, `Prima.EntryRef`), the `digest` of its
       artifact, the `declared_needs` its manifest names (at most 256, each
       a manifest need name: a lowercase letter, then up to 31 lowercase
-      letters, digits, `_` or `-`), and its `activation_digest` (nil when
-      it has none).
+      letters, digits, `_` or `-`), its `activation_digest` (nil when
+      it has none), and its `libraries`, present only when it has some:
+      how many libraries are composed
+      into its artifact, as registration proved from the artifact's bytes
+      and its row carries beside the digest
+      (`Prima.Manifest.Embeds.verify/2`), from 0 to
+      `Prima.Manifest.Embeds.max/0`. The runner holds the run to one
+      memory more than it and one total memory bound across them. None
+      is written as no member: an assignment of a reagent without
+      libraries spells as one did before the member existed, and 0
+      written is refused, as a null is.
     * `input_digest` — `Prima.Digest.sha256/1` of the input bytes, the
       call document (`Prima.Call`), which travel beside the assignment.
     * `timeout_ms` — the run's timeout; `deadline` — its subtree's deadline;
@@ -117,11 +126,13 @@ defmodule Prima.Assignment do
 
   @type step :: %{id: String.t(), generation: non_neg_integer()}
 
+  @typedoc "The reagent it runs; `libraries` only when it has some."
   @type reagent :: %{
-          ref: String.t(),
-          digest: String.t(),
-          declared_needs: [String.t()],
-          activation_digest: String.t() | nil
+          required(:ref) => String.t(),
+          required(:digest) => String.t(),
+          required(:declared_needs) => [String.t()],
+          required(:activation_digest) => String.t() | nil,
+          optional(:libraries) => pos_integer()
         }
 
   @type t :: %__MODULE__{
@@ -179,7 +190,7 @@ defmodule Prima.Assignment do
     lease_until: :time
   ]
   @wire_keys Enum.map(@fields, fn {name, _type} -> Atom.to_string(name) end)
-  @reagent_keys ~w(ref digest declared_needs activation_digest)
+  @reagent_keys ~w(ref digest declared_needs activation_digest libraries)
 
   @id ~r/\A[\x21-\x7E]{1,256}\z/
   @digest ~r/\Asha256:[0-9a-f]{64}\z/
@@ -299,6 +310,7 @@ defmodule Prima.Assignment do
   defp write(:reagent, %{ref: ref, digest: digest, declared_needs: needs} = c) do
     %{"ref" => ref, "digest" => digest, "declared_needs" => needs}
     |> without_nil_member("activation_digest", Map.get(c, :activation_digest))
+    |> without_nil_member("libraries", libraries_member(Map.get(c, :libraries, 0)))
   end
 
   defp write(_type, value), do: value
@@ -308,6 +320,11 @@ defmodule Prima.Assignment do
 
   defp without_nil(list) when is_list(list), do: Enum.map(list, &without_nil/1)
   defp without_nil(value), do: value
+
+  # No libraries is no member; any other count is written as it is, and
+  # the read refuses one past the bound.
+  defp libraries_member(0), do: nil
+  defp libraries_member(count), do: count
 
   defp without_nil_member(map, _key, nil), do: map
   defp without_nil_member(map, key, value), do: Map.put(map, key, value)
@@ -387,20 +404,34 @@ defmodule Prima.Assignment do
          {:ok, digest} <- read(:digest, Map.get(reagent, "digest")),
          true <- Enum.all?(needs, &(is_binary(&1) and Regex.match?(@need, &1))),
          {:ok, activation_digest} <-
-           read_member({:optional, :digest}, Map.fetch(reagent, "activation_digest")) do
+           read_member({:optional, :digest}, Map.fetch(reagent, "activation_digest")),
+         {:ok, libraries} <- read_libraries(Map.fetch(reagent, "libraries")) do
       {:ok,
        %{
          ref: ref,
          digest: digest,
          declared_needs: needs,
          activation_digest: activation_digest
-       }}
+       }
+       |> with_libraries(libraries)}
     else
       _ -> :error
     end
   end
 
   defp read(_type, _value), do: :error
+
+  # Absent is none; present is 1 up to the bound, never 0.
+  defp read_libraries(:error), do: {:ok, 0}
+
+  defp read_libraries({:ok, count}) when is_integer(count) do
+    if count in 1..Prima.Manifest.Embeds.max()//1, do: {:ok, count}, else: :error
+  end
+
+  defp read_libraries({:ok, _other}), do: :error
+
+  defp with_libraries(reagent, 0), do: reagent
+  defp with_libraries(reagent, count), do: Map.put(reagent, :libraries, count)
 
   defp matching(regex, value), do: if(Regex.match?(regex, value), do: {:ok, value}, else: :error)
 

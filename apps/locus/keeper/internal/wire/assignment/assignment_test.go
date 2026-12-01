@@ -110,6 +110,9 @@ func payloadOf(a Assignment) map[string]any {
 	if a.Reagent.ActivationDigest != "" {
 		reagent["activation_digest"] = a.Reagent.ActivationDigest
 	}
+	if a.Reagent.Libraries > 0 {
+		reagent["libraries"] = a.Reagent.Libraries
+	}
 	p["reagent"] = reagent
 	return p
 }

@@ -40,6 +40,8 @@ defmodule Compendium.Providers.Entry do
                    "flags per entry)."
   @kind_doc "An entry's kind: r for a reagent, t for a tincture (required for create; a " <>
               "filter for search, list and discover)"
+  @embeddable_doc "Only the reagents of this athanor that another reagent may embed as a " <>
+                    "library: one that asks for nothing and imports only WASI 0.2"
 
   @doc false
   # The tool's wire definition — schema and access annotations beside the
@@ -56,6 +58,7 @@ defmodule Compendium.Providers.Entry do
           [
             Arg.new("query", :string, description: "Search query (search action)"),
             Arg.new("kind", :string, description: @kind_doc, enum: Prima.EntryRef.kinds()),
+            Arg.new("embeddable", :boolean, description: @embeddable_doc),
             Arg.new("category", :string, description: "Filter by category (search action)"),
             Arg.new("tags", {:array, Arg.new(nil, :string)},
               description: "Filter by tags, AND logic (search action)"
@@ -206,6 +209,7 @@ defmodule Compendium.Providers.Entry do
           "List entries",
           [
             Arg.new("kind", :string, description: @kind_doc, enum: Prima.EntryRef.kinds()),
+            Arg.new("embeddable", :boolean, description: @embeddable_doc),
             Arg.new("limit", :integer,
               description: "Maximum results to return (search action)",
               default: 20
@@ -392,10 +396,13 @@ defmodule Compendium.Providers.Entry do
       category: args["category"],
       tags: args["tags"],
       license: args["license"],
+      embeddable: args["embeddable"] == true,
       limit: min(args["limit"] || 20, 1000)
     }
 
-    source = args["source"] || "all"
+    # A library is embedded only from the caller's own athanor, so an
+    # embeddable search reads no other registry.
+    source = if filters.embeddable, do: "local", else: args["source"] || "all"
 
     local_result = if source != "remote", do: Registry.search(ctx, filters), else: nil
 
@@ -600,6 +607,7 @@ defmodule Compendium.Providers.Entry do
 
     filters = %{
       kind: args["kind"],
+      embeddable: args["embeddable"] == true,
       limit: min(args["limit"] || 1000, 1000)
     }
 

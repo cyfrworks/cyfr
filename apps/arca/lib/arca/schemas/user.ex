@@ -144,7 +144,6 @@ defmodule Arca.Schemas.User do
     end)
     |> validate_inclusion(:status, @statuses)
     |> update_change(:email, &downcase/1)
-    |> unique_constraint(:id, name: :users_pkey)
     |> unique_constraint(:id, name: :users_id_index)
     |> unique_constraint(:namespace)
   end

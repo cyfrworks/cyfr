@@ -223,7 +223,7 @@ defmodule Opus.Schedules.Scheduler do
   # decides on the cell's.
   @missed_slack_ms 5_000
   # The most missed times one catch-up episode fires; the CHECK on
-  # `cron_schedules.catch_up_limit` holds the same number on each adapter.
+  # `cron_schedules.catch_up_limit` holds the same number.
   @max_catch_up 24
   # What a schedule says of a run whose end is not known.
   @unknown_end "Last run did not report its end, so whether it had its effect is not known."

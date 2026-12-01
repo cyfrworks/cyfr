@@ -40,6 +40,10 @@ const Version = 1
 // MaxList is the most declared needs an assignment carries.
 const MaxList = 256
 
+// MaxLibraries is the most libraries a reagent's artifact composes
+// (Prima.Manifest.Embeds.max/0).
+const MaxLibraries = 2
+
 var (
 	ErrMalformed      = errors.New("malformed")
 	ErrUnknownVersion = errors.New("unknown_version")
@@ -52,11 +56,15 @@ type Step struct {
 }
 
 // Reagent is what an assignment runs: its reference, which names
-// its kind, the digest of its artifact, and the needs its manifest declares.
+// its kind, the digest of its artifact, the needs its manifest declares,
+// and how many libraries registration proved composed into its artifact,
+// 0 when the member is absent and else 1 up to MaxLibraries; a 0 written
+// is refused.
 type Reagent struct {
 	Ref, Digest      string
 	DeclaredNeeds    []string
 	ActivationDigest string // empty for none
+	Libraries        uint64
 }
 
 // Assignment is an assignment as its token carries it; times are Unix
@@ -94,7 +102,9 @@ var members = map[string]bool{
 	"deadline": true, "lease_until": true,
 }
 
-var reagentMembers = map[string]bool{"ref": true, "digest": true, "declared_needs": true, "activation_digest": true}
+var reagentMembers = map[string]bool{
+	"ref": true, "digest": true, "declared_needs": true, "activation_digest": true, "libraries": true,
+}
 
 var (
 	digest = regexp.MustCompile(`\Asha256:[0-9a-f]{64}\z`)
@@ -263,6 +273,13 @@ func readReagent(v any) (Reagent, bool) {
 	}
 	if a, given := o["activation_digest"]; given {
 		c.ActivationDigest = r.digest(a)
+	}
+	if l, given := o["libraries"]; given {
+		n, inRange := wirejson.Uint(l, MaxLibraries)
+		if !inRange || n < 1 {
+			return Reagent{}, false
+		}
+		c.Libraries = n
 	}
 	return c, r.ok
 }

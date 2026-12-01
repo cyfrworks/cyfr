@@ -116,7 +116,7 @@ defmodule Arca.FirstBootTest do
     Arca.Repo.put_dynamic_repo(name)
 
     try do
-      Ecto.Migrator.run(Arca.Repo, Arca.Repo.migrations_path(), :up, all: true, log: false)
+      Ecto.Migrator.run(Arca.Repo, Arca.Test.Migrations.loaded(), :up, all: true, log: false)
     after
       Arca.Repo.put_dynamic_repo(Arca.Repo)
     end

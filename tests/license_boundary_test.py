@@ -1,0 +1,307 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 CYFR Works Inc.
+#
+# scripts/ci/license-boundary.py held to each rule its header states: a
+# small checkout that passes, then one change per case, each refused for
+# the reason named or passed, and the real checkout passing as the
+# workflow runs it. Needs git and python3.
+#   python3 -I tests/license_boundary_test.py
+import importlib.util
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+SCRIPT = os.path.join(ROOT, "scripts", "ci", "license-boundary.py")
+spec = importlib.util.spec_from_file_location("license_boundary", SCRIPT)
+lb = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(lb)
+
+GIT_ENV = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+for name in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR"):
+    GIT_ENV.pop(name, None)
+
+APACHE = "SPDX-License-Identifier: Apache-2.0"
+FSL = "SPDX-License-Identifier: FSL-1.1-Apache-2.0"
+COPY = "Copyright 2026 CYFR Works Inc."
+KEY = "org.opencontainers.image.licenses"
+LABEL = f'LABEL {KEY}="Apache-2.0"'
+OLD_LABEL = f'LABEL {KEY}="Apache-2.0 AND FSL-1.1-Apache-2.0"'
+
+# The reasons, each a phrase only its rule's message holds.
+REQUIRED = "a checked file must carry exactly one header"
+OUTSIDE = "an FSL header outside the FSL zone"
+INSIDE = "a header other than FSL-1.1-Apache-2.0 in the FSL zone"
+NOT_CHECKED_STALE = "a NOT_CHECKED entry is no longer needed"
+EXAMPLE_STALE = "an EXAMPLES entry is no longer needed"
+LABEL_VALUE = f"sets {KEY} to other than"
+LABEL_NONE = f"no line sets {KEY};"
+LABEL_FROM = "after the last FROM line"
+ROSTER = "the locus release must hold"
+DEPS = "locus may depend"
+REASONS = [REQUIRED, OUTSIDE, INSIDE, NOT_CHECKED_STALE, EXAMPLE_STALE, LABEL_VALUE, LABEL_NONE, LABEL_FROM, ROSTER, DEPS]
+
+MIX = f"""# {APACHE}
+# {COPY}
+  defp releases do
+    [
+      locus: [
+        applications: [
+          prima: :permanent,
+          locus: :permanent
+        ]
+      ]
+    ]
+  end
+"""
+
+# A checkout that passes: checked files outside the zone, one in it, both
+# images, the locus release, and a prose mention.
+BASE = {
+    "mix.exs": MIX,
+    "apps/locus/mix.exs": f"# {APACHE}\n# {COPY}\n  defp deps, do: [{{:prima, in_umbrella: true}}]\n",
+    "apps/sanctum/lib/sanctum.ex": f"# {APACHE}\n# {COPY}\n\ndefmodule Sanctum do\nend\n",
+    "apps/codex/a.go": f"// {APACHE}\n// {COPY}\n\npackage a\n",
+    "tests/link-proof/main.go": f"// {APACHE}\n// {COPY}\n\npackage main\n",
+    "tests/locus-backends-image/a.py": f"#!/usr/bin/env python3\n# {APACHE}\n",
+    "tests/browser/a.mjs": f"// {APACHE}\n",
+    "wit/a.wit": f"// {APACHE}\npackage cyfr:a;\n",
+    "apps/cyfr/assets/js/hooks/a.js": f"/* {APACHE} */\nexport default {{}};\n",
+    "apps/locus/a.css": f"/*\n * {APACHE}\n */\n",
+    "README.md": f"# CYFR\n\nA header reads `{FSL}` in the zone.\n",
+    "apps/enterprise/lib/enterprise.ex": f"# {FSL}\n# {COPY}\n\ndefmodule Enterprise do\nend\n",
+    "Dockerfile": f"FROM hexpm/elixir AS builder\nRUN true\n\nFROM debian AS runner\nLABEL org.opencontainers.image.source=\"s\"\n{LABEL}\n",
+    "Dockerfile.locus": f"FROM debian\n{LABEL}\n",
+}
+DOCKERFILE = BASE["Dockerfile"]
+VENDOR = {"apps/cyfr/assets/vendor/lib.js": "// SPDX-License-Identifier: MIT\n"}
+
+# (case, changes: path -> text, or None to remove; NOT_CHECKED; EXAMPLES;
+#  the refusals expected, as (path, reason); none means it passes)
+CASES = [
+    # The confirmation's probes (#715).
+    ("a HEEx header outside the zone",
+     {"apps/cyfr/layout.html.heex": f"<%!-- {FSL} --%>\n<div />\n"}, {}, {},
+     [("apps/cyfr/layout.html.heex", OUTSIDE)]),
+    ("a comment quoting a header in prose is no header",
+     {"apps/locus/example.css": f'/* Example: "{FSL}" */\n'}, {}, {}, []),
+    ("link-proof's main.go without its header",
+     {"tests/link-proof/main.go": "package main\nfunc main() {}\n"}, {}, {},
+     [("tests/link-proof/main.go", REQUIRED)]),
+    ("a Go file in the zone whose only SPDX text is in a sentence",
+     {"apps/enterprise/example.go": f"// Example of a license line: {FSL}\npackage enterprise\n"}, {}, {},
+     [("apps/enterprise/example.go", REQUIRED)]),
+    ("a header after package, within line five",
+     {"apps/enterprise/late.go": f"/*\n * banner\n */\npackage enterprise\n// {FSL}\n"}, {}, {},
+     [("apps/enterprise/late.go", REQUIRED)]),
+    ("a header after package, below line five",
+     {"apps/enterprise/late.go": f"package enterprise\n\n\n\n\n// {FSL}\n"}, {}, {},
+     [("apps/enterprise/late.go", REQUIRED)]),
+    ("an unlabelled last stage after a tab",
+     {"Dockerfile": f"FROM scratch AS labelled\n{LABEL}\nFROM\tscratch\n"}, {}, {},
+     [("Dockerfile", LABEL_FROM)]),
+    ("a FROM line inside a heredoc after the label",
+     {"Dockerfile": f"FROM scratch AS labelled\n{LABEL}\nFROM scratch\nCOPY <<EOF /example\nFROM labelled\nEOF\n"}, {}, {},
+     [("Dockerfile", LABEL_FROM)]),
+    # The first review's probes (#651).
+    ("an FSL header indented in a block comment, line four",
+     {"apps/locus/review.css": f"/*\n *\n *\n         * {FSL}\n */\n"}, {}, {},
+     [("apps/locus/review.css", OUTSIDE)]),
+    ("a Go file in the zone with no header",
+     {"apps/enterprise/review.go": "package enterprise\n"}, {}, {},
+     [("apps/enterprise/review.go", REQUIRED)]),
+    ("an Elixir file in the zone whose only SPDX text is a quoted @example",
+     {"apps/enterprise/review.ex": f'defmodule Review do\n  @example "{FSL}"\nend\n'}, {}, {},
+     [("apps/enterprise/review.ex", REQUIRED)]),
+    ("a shell file in the zone declaring Apache-2.0 OR MIT",
+     {"apps/enterprise/review.sh": f"# {APACHE} OR MIT\n"}, {}, {},
+     [("apps/enterprise/review.sh", INSIDE)]),
+    ("the old label appended after the right one",
+     {"Dockerfile": DOCKERFILE + "\n" + OLD_LABEL + "\n"}, {}, {},
+     [("Dockerfile", LABEL_VALUE)]),
+    ("the label replaced by the old one",
+     {"Dockerfile": DOCKERFILE.replace(LABEL, OLD_LABEL)}, {}, {},
+     [("Dockerfile", LABEL_VALUE)]),
+    ("a Sanctum file given back its FSL header",
+     {"apps/sanctum/lib/sanctum.ex": f"# {FSL}\n# {COPY}\n\ndefmodule Sanctum do\nend\n"}, {}, {},
+     [("apps/sanctum/lib/sanctum.ex", REQUIRED), ("apps/sanctum/lib/sanctum.ex", OUTSIDE)]),
+    ("an Elixir file in the zone with both headers",
+     {"apps/enterprise/both.ex": f"# {FSL}\n\n\n# {APACHE}\n"}, {}, {},
+     [("apps/enterprise/both.ex", REQUIRED), ("apps/enterprise/both.ex", INSIDE)]),
+    ("an Elixir file in the zone with no header",
+     {"apps/enterprise/missing.ex": "defmodule Missing do\nend\n"}, {}, {},
+     [("apps/enterprise/missing.ex", REQUIRED)]),
+    ("an FSL header on line four of CSS, after blank lines",
+     {"apps/locus/line4.css": f"\n\n\n/* {FSL} */\n"}, {}, {},
+     [("apps/locus/line4.css", OUTSIDE)]),
+    ("a Markdown block quotation of the FSL identifier is no header",
+     {"quoted.md": f"> {FSL}\n"}, {}, {}, []),
+    # What the rule implies besides.
+    ("an FSL header in a Markdown file's HTML comment, outside the zone",
+     {"docs.md": f"<!-- {FSL} -->\n# Guests\n"}, {}, {},
+     [("docs.md", OUTSIDE)]),
+    ("an FSL header anywhere in a file outside the zone, after code",
+     {"scripts/x.sh": f"echo hi\n# {FSL}\n"}, {}, {},
+     [("scripts/x.sh", OUTSIDE)]),
+    ("an FSL identifier in an Elixir string outside the zone is no header",
+     {"lib/s.ex": f'# {APACHE}\ndefmodule S do\n  @x "{FSL}"\nend\n'}, {}, {}, []),
+    ("another FSL licence, FSL-1.1-MIT, outside the zone",
+     {"scripts/x.sh": "# SPDX-License-Identifier: FSL-1.1-MIT\n"}, {}, {},
+     [("scripts/x.sh", OUTSIDE)]),
+    ("an FSL header after a Go build constraint, outside the zone",
+     {"apps/codex/c.go": f"//go:build linux\n\n// {FSL}\npackage c\n"}, {}, {},
+     [("apps/codex/c.go", REQUIRED), ("apps/codex/c.go", OUTSIDE)]),
+    ("an FSL header in an XML comment after the declaration",
+     {"menu.xml": f'<?xml version="1.0"?>\n<!-- {FSL} -->\n<menu/>\n'}, {}, {},
+     [("menu.xml", OUTSIDE)]),
+    ("an FSL header in a ;; comment of WebAssembly text",
+     {"tests/wasm/a.wat": f";; {FSL}\n(module)\n"}, {}, {},
+     [("tests/wasm/a.wat", OUTSIDE)]),
+    ("a file of each checked type in the zone with the FSL header",
+     {"apps/enterprise/a.go": f"// {FSL}\npackage a\n", "apps/enterprise/a.js": f"/* {FSL} */\n",
+      "apps/enterprise/a.py": f"#!/usr/bin/env python3\n# {FSL}\n", "apps/enterprise/a.mjs": f"// {FSL}\n",
+      "apps/enterprise/a.wit": f"// {FSL}\n", "apps/enterprise/a.exs": f"# {FSL}\n"}, {}, {}, []),
+    ("an unchecked type in the zone with no header, and one with the FSL header",
+     {"apps/enterprise/README.md": "# Hosting\n", "apps/enterprise/run.sh": f"#!/bin/sh\n# {FSL}\n"}, {}, {}, []),
+    ("an unchecked type in the zone with an Apache header",
+     {"apps/enterprise/README.md": f"<!-- {APACHE} -->\n# Hosting\n"}, {}, {},
+     [("apps/enterprise/README.md", INSIDE)]),
+    ("an Elixir file in the zone with the FSL header twice",
+     {"apps/enterprise/twice.ex": f"# {FSL}\n# {FSL}\n"}, {}, {},
+     [("apps/enterprise/twice.ex", REQUIRED)]),
+    ("a checked file outside the zone declaring Apache-2.0 OR MIT",
+     {"apps/codex/b.go": f"// {APACHE} OR MIT\npackage a\n"}, {}, {},
+     [("apps/codex/b.go", REQUIRED)]),
+    ("a checked file outside the zone with two Apache headers",
+     {"apps/codex/b.go": f"// {APACHE}\n// {APACHE}\npackage a\n"}, {}, {},
+     [("apps/codex/b.go", REQUIRED)]),
+    ("a checked file outside the zone whose header follows code",
+     {"lib/late.ex": f"defmodule Late do\nend\n# {APACHE}\n"}, {}, {},
+     [("lib/late.ex", REQUIRED)]),
+    ("a header on line six, after five comment lines, is missing",
+     {"lib/banner.ex": "#\n" * 5 + f"# {APACHE}\n"}, {}, {},
+     [("lib/banner.ex", REQUIRED)]),
+    ("a header after a 400-line banner is missing",
+     {"apps/enterprise/long.ex": "# license-free banner\n" * 400 + f"# {FSL}\ndefmodule M do\nend\n"}, {}, {},
+     [("apps/enterprise/long.ex", REQUIRED)]),
+    ("a bare whole-line header with no opener, outside the zone and in it",
+     {"apps/codex/b.go": f"{APACHE}\npackage a\n", "apps/enterprise/bare.ex": f"{FSL}\ndefmodule Bare do\nend\n"}, {}, {}, []),
+    ("an Apache header with CRLF line ends",
+     {"apps/codex/b.go": f"// {APACHE}\r\n// {COPY}\r\npackage a\r\n"}, {}, {}, []),
+    ("a label inherited from an earlier stage does not count",
+     {"Dockerfile": f"FROM debian AS base\n{LABEL}\n\nFROM base\nRUN true\n"}, {}, {},
+     [("Dockerfile", LABEL_FROM)]),
+    ("an earlier stage's old label, the right one on the last",
+     {"Dockerfile": f"FROM debian AS b\n{OLD_LABEL}\n\nFROM debian\n{LABEL}\n"}, {}, {},
+     [("Dockerfile", LABEL_VALUE)]),
+    ("no licence label at all",
+     {"Dockerfile": "FROM debian\nRUN true\n"}, {}, {},
+     [("Dockerfile", LABEL_NONE)]),
+    ("the old label among other pairs of a continued LABEL",
+     {"Dockerfile": DOCKERFILE + f'LABEL a="b" \\\n    {KEY}="Apache-2.0 AND FSL-1.1-Apache-2.0"\n'}, {}, {},
+     [("Dockerfile", LABEL_VALUE)]),
+    ("the right label among other pairs of a continued LABEL",
+     {"Dockerfile": f'FROM debian\nLABEL a="b" \\\n    {KEY}="Apache-2.0"\n'}, {}, {}, []),
+    ("the label in LABEL's space-separated form",
+     {"Dockerfile": f"FROM debian\nLABEL {KEY} Apache-2.0\n"}, {}, {}, []),
+    ("the label taken from a build argument",
+     {"Dockerfile": f'FROM debian\nARG LICENSES=Apache-2.0\nLABEL {KEY}="${{LICENSES}}"\n'}, {}, {},
+     [("Dockerfile", LABEL_VALUE)]),
+    ("a comment naming the label key before the right LABEL",
+     {"Dockerfile": f"FROM debian\n# {KEY} is set below\n{LABEL}\n"}, {}, {}, []),
+    ("the right LABEL followed by a comment naming the key",
+     {"Dockerfile": f"FROM debian\n{LABEL}\n  # {KEY}: see above\n"}, {}, {}, []),
+    ("FROM scratch and only a comment setting the label",
+     {"Dockerfile": f"FROM scratch\n# {LABEL}\n"}, {}, {},
+     [("Dockerfile", LABEL_NONE)]),
+    ("a longer key ending in the label key does not set it",
+     {"Dockerfile": f'FROM debian\nLABEL example.{KEY}="Apache-2.0"\n'}, {}, {},
+     [("Dockerfile", LABEL_NONE)]),
+    ("a lower-case from line after the label",
+     {"Dockerfile": f"FROM debian AS a\n{LABEL}\nfrom a\n"}, {}, {},
+     [("Dockerfile", LABEL_FROM)]),
+    ("the locus image's label replaced by the old one",
+     {"Dockerfile.locus": f"FROM debian\n{OLD_LABEL}\n"}, {}, {},
+     [("Dockerfile.locus", LABEL_VALUE)]),
+    ("a third party's checked file with its own licence, not excluded",
+     VENDOR, {}, {},
+     [("apps/cyfr/assets/vendor/lib.js", REQUIRED)]),
+    ("a third party's checked file under a NOT_CHECKED path",
+     VENDOR, {"apps/cyfr/assets/vendor/": "third parties"}, {}, []),
+    ("a NOT_CHECKED path whose files all carry their header",
+     {}, {"apps/codex/": "stale"}, {},
+     [("apps/codex/", NOT_CHECKED_STALE)]),
+    ("a NOT_CHECKED path that holds nothing",
+     {}, {"apps/gone/": "removed"}, {},
+     [("apps/gone/", NOT_CHECKED_STALE)]),
+    ("a document showing an FSL header line, not named",
+     {"GUIDE.md": f"# Guide\n\nA new file opens with:\n\n# {FSL}\n"}, {}, {},
+     [("GUIDE.md", OUTSIDE)]),
+    ("a document showing an FSL header line, named in EXAMPLES",
+     {"GUIDE.md": f"# Guide\n\nA new file opens with:\n\n# {FSL}\n"}, {}, {"GUIDE.md": "shows the zone's header"}, []),
+    ("an EXAMPLES entry whose file shows no forbidden header",
+     {}, {}, {"README.md": "stale"},
+     [("README.md", EXAMPLE_STALE)]),
+    ("the locus release holding a third app",
+     {"mix.exs": MIX.replace("          locus: :permanent\n", "          locus: :permanent,\n          arca: :permanent\n")}, {}, {},
+     [("mix.exs", ROSTER)]),
+    ("the locus app depending on arca in the umbrella",
+     {"apps/locus/mix.exs": BASE["apps/locus/mix.exs"] + "  {:arca, in_umbrella: true}\n"}, {}, {},
+     [("apps/locus/mix.exs", DEPS)]),
+]
+
+FAILED = []
+
+
+def report(what, ok, said=""):
+    print(("ok: " if ok else "FAIL: ") + what + ("" if ok else f"\n  {said}"))
+    if not ok:
+        FAILED.append(what)
+
+
+def checkout(scratch, changes):
+    root = tempfile.mkdtemp(dir=scratch)
+    for path, text in {**BASE, **changes}.items():
+        if text is None:
+            continue
+        full = os.path.join(root, path)
+        os.makedirs(os.path.dirname(full), exist_ok=True)
+        with open(full, "w", newline="") as f:
+            f.write(text)
+    subprocess.run(["git", "init", "-q", root], check=True, env=GIT_ENV)
+    subprocess.run(["git", "-C", root, "add", "-A"], check=True, env=GIT_ENV)
+    return root
+
+
+def reason(message):
+    named = [r for r in REASONS if r in message]
+    return named[0] if len(named) == 1 else f"unnamed: {message}"
+
+
+def main():
+    scratch = tempfile.mkdtemp(prefix="cyfr-license-boundary-test.")
+    try:
+        found = lb.check(checkout(scratch, {}), not_checked={}, examples={})
+        report("the small checkout passes", found == [], found)
+        for name, changes, not_checked, examples, expected in CASES:
+            root = checkout(scratch, changes)
+            found = sorted((path, reason(message)) for path, message in lb.check(root, not_checked=not_checked, examples=examples))
+            outcome = "passes" if not expected else "refused: " + "; ".join(f"{p}: {r}" for p, r in expected)
+            report(f"{name}: {outcome}", found == sorted(expected), f"found {found}")
+        root = checkout(scratch, {"apps/locus/line4.css": f"\n\n\n/* {FSL} */\n"})
+        run = subprocess.run([sys.executable, "-I", SCRIPT, root], capture_output=True, text=True)
+        report("the command exits 1 with an error line naming the file",
+               run.returncode == 1 and f"::error file=apps/locus/line4.css::{OUTSIDE}" in run.stdout, run.stdout)
+        run = subprocess.run([sys.executable, "-I", SCRIPT], capture_output=True, text=True, cwd=ROOT)
+        report("the real checkout passes, NOT_CHECKED and EXAMPLES exact", run.returncode == 0 and run.stdout == "", run.stdout)
+    finally:
+        shutil.rmtree(scratch)
+    print(f"{len(FAILED)} failed" if FAILED else "all passed")
+    return 1 if FAILED else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

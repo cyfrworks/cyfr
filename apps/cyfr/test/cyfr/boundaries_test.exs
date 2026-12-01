@@ -586,8 +586,8 @@ defmodule Cyfr.BoundariesTest do
              A surface widened. Add the namespace to its row in `Cyfr.Boundaries`
              with a line saying why, or move the shared piece to Prima
              (`Prima.`) or the host's glue (`Cyfr.`) — several of these cross
-             the licence boundary, and one of them is a domain naming a user
-             interface.
+             into the authority Sanctum holds, and one of them is a domain
+             naming a user interface.
 
              #{Enum.join(found, "\n\n")}
              """

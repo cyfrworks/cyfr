@@ -1217,6 +1217,12 @@ fn assignment_json(read: &Assignment) -> Value {
             .expect("reagent")
             .insert("activation_digest".to_owned(), digest.as_str().into());
     }
+    if read.reagent.libraries > 0 {
+        map["reagent"]
+            .as_object_mut()
+            .expect("reagent")
+            .insert("libraries".to_owned(), read.reagent.libraries.into());
+    }
     object
 }
 
@@ -1275,6 +1281,14 @@ fn auth_every_assignment_read_reads_as_its_payload_or_is_refused_with_its_reason
             == Some(assignment::MAX_LIST)
     });
     assert!(at_bound, "no valid assignment holds its needs at MAX_LIST");
+    // The library count is read at its bound too: a valid case holds it.
+    let libraries_at_bound = cases(&reads["valid"], "valid").iter().any(|case| {
+        case["payload"]["reagent"]["libraries"].as_u64() == Some(assignment::MAX_LIBRARIES as u64)
+    });
+    assert!(
+        libraries_at_bound,
+        "no valid assignment holds its libraries at MAX_LIBRARIES"
+    );
     let invalid = cases(&reads["invalid"], "invalid");
     assert!(invalid.len() >= 50, "{} invalid assignments", invalid.len());
     for case in invalid {

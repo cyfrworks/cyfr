@@ -14,6 +14,7 @@ WebAssembly text it is built from.
 | `spin.wasm` | `hostile` (`hostile/wit/`) | a reagent whose `compute`, at the world's root, never returns, so only the run's budget ends it, which the runner holds it to |
 | `probe/` | its own, `wit/probe.wit` | the runner's test reagent, built from Rust, whose functions drive the imports of `cyfr:host` as a test asks; its `build.sh` says how it is built |
 | `question_probe/` | its own, `wit/question_probe.wit` | a reagent, built from Rust, whose `api#run` asks its person before each statement it is handed (`cyfr:host/ask`) and answers what became of each; its README says how it is built |
+| `embed/` | their own | two libraries and a reagent that embeds them, built from Rust and composed with wac; its README says how |
 | `hostile/` | `hostile` (`hostile/wit/`) | reagents that push against the engine's bounds or use a refused feature, with their own `build.sh` and README |
 
 ## Rebuilding

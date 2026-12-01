@@ -1805,9 +1805,9 @@ defmodule Sanctum.ProvisioningTest do
     defp own_units({:ok, statuses}),
       do: {:ok, Map.reject(statuses, fn {_unit, status} -> status == :available end)}
 
-    # A member that holds its slot: another node's, won fresh.
-    # The successor is the boot that took the lost member's row over: one
-    # server holds the database, so no other node takes a slot beside it.
+    # A member that holds its slot: the boot that took the lost member's
+    # row over, since one server holds the database and no other node takes
+    # a slot beside it.
     defp successor_slot!(%{node: node}) do
       {:ok, slot} = Arca.ControlPlane.take(node, node <> "#boot_b", 60_000)
       slot

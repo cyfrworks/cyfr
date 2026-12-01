@@ -47,8 +47,35 @@ defmodule Compendium.Builds do
   not verify, and a caller cancelled or killed while the builder worked
   all leave the unit as it was.
 
+  A build ends when its entry is registered, before it answers: its own
+  unit and no other, under the context the build was admitted with, in
+  the caller's athanor (`Compendium.Registry.register_from_arca/3`).
+  Registered, or standing unchanged, with a row that holds the files this
+  build saved, the build succeeds with that `registration`. Refused — a
+  manifest its validator refuses, pins its bytes do not hold, anything
+  registration refuses — the build is refused in that refusal's sentence,
+  saying the files it built are kept in the unit; a row that holds another
+  build's files, saved over this one's before it was registered, refuses
+  it too, saying to build again. `compile/3` answers the refusal, a
+  started build's row is recorded failed with it (`status/2`), and the
+  build page and the command line show it as a failure.
+
   A build has 270 seconds: the deadline the builder is sent and the client
   holds, inside the five minutes a tool call may take.
+
+  ## A reagent's libraries
+
+  The libraries a reagent's manifest pins (`Prima.Manifest.Embeds`) are
+  resolved under the caller, in the caller's own athanor, and sent with
+  its sources: each one's bytes and the `.wit` files at the top of its
+  `wit/` folder, at most `Prima.BuilderProtocol.max_library_wit_files/0`
+  of them. The sources and the libraries are held to the one bound of
+  `Prima.BuilderProtocol.max_source_bytes/0` on what the libraries
+  measure, before a byte of any library is read: each one's bytes by the
+  size its registry row stores, its WIT by what its files hold in its
+  unit. A file then read holding more than it measured is refused, so
+  what the build keeps and sends of the libraries never passes what the
+  bound was checked on.
 
   ## Progress
 
@@ -95,12 +122,15 @@ defmodule Compendium.Builds do
 
   @doc """
   Build `reference` (a local entry, its version resolved when absent),
-  publish its output and start its registration.
+  publish its output and register the entry.
 
   Answers the operation's result — `status`, `reference`, `digest`,
   `size`, `files`, `exports`, `language`, `target_type` and
-  `registration: "pending"` — or a refusal `Sanctum.Refusals.render/1`
-  renders.
+  `registration`, `"registered"` or `"unchanged"` — or a refusal
+  `Sanctum.Refusals.render/1` renders. A build whose entry registration
+  refuses is refused in the registration's sentence, its built files kept
+  in the unit, and one whose entry holds another build's files by then is
+  refused too (see "A build's life").
   """
   @spec compile(Context.t(), String.t(), [option()]) :: {:ok, map()} | {:error, term()}
   def compile(%Context{} = ctx, reference, opts \\ []) when is_binary(reference) do
@@ -388,14 +418,17 @@ defmodule Compendium.Builds do
   defp build_and_publish(%{ctx: ctx, reference: reference} = build) do
     with {:ok, kind, name, version} <- parse_reference(reference),
          {:ok, version} <- resolve_version(ctx, reference, version),
-         {:ok, sources} <- read_sources(ctx, kind, name, version) do
-      unit = %{kind: kind, name: name, version: version, sources: sources}
+         {:ok, sources} <- read_sources(ctx, kind, name, version),
+         {:ok, pins} <- libraries(ctx, kind, name, version),
+         :ok <- within_inputs(sources, pins),
+         {:ok, libraries} <- read_libraries(ctx, pins) do
+      unit = %{kind: kind, name: name, version: version, sources: sources, libraries: libraries}
 
       with {:ok, built} <- build(build, unit),
-           :ok <- publish(ctx, unit, built) do
-        register(build)
+           :ok <- publish(ctx, unit, built),
+           {:ok, registration} <- register(ctx, unit, built) do
         progress(build, :complete, completed(built))
-        {:ok, result(build, built)}
+        {:ok, result(build, built, registration)}
       else
         {:error, _reason} = error ->
           progress(build, :error, "Build failed")
@@ -404,7 +437,7 @@ defmodule Compendium.Builds do
     end
   end
 
-  defp result(%{reference: reference}, built) do
+  defp result(%{reference: reference}, built, registration) do
     %{
       status: "compiled",
       reference: reference,
@@ -414,7 +447,7 @@ defmodule Compendium.Builds do
       exports: built.exports,
       language: built.language,
       target_type: built.target_type,
-      registration: "pending"
+      registration: registration
     }
   end
 
@@ -535,6 +568,236 @@ defmodule Compendium.Builds do
     end
   end
 
+  # ---------------------------------------------------------------------------
+  # The libraries a reagent embeds
+  # ---------------------------------------------------------------------------
+
+  # The libraries the unit's manifest pins (`Prima.Manifest.Embeds`), none
+  # of them the unit's own reference, each resolved under the caller, in
+  # the caller's own athanor, and measured: what the build would send of
+  # it, its bytes by the size its row stores and its own package's WIT by
+  # what its files hold, so the inputs' bound is checked before a byte of
+  # any library is read (`read_libraries/2`). A tincture embeds none, and
+  # neither does a unit without a manifest, which registration refuses
+  # later.
+  defp libraries(_ctx, "t", _name, _version), do: {:ok, []}
+
+  defp libraries(ctx, "r", name, version) do
+    path = EntryPath.manifest_path("r", publisher(), name, version)
+    own = Prima.EntryRef.build("r", publisher(), name, version)
+
+    with {:ok, text} <- Arca.get(Context.actor(ctx), path),
+         {:ok, manifest} <- Prima.Manifest.decode_strict(text) do
+      case Prima.Manifest.Embeds.validate(manifest, own) do
+        :ok -> resolve_all(ctx, Prima.Manifest.Embeds.from_manifest(manifest))
+        {:error, refused} -> {:error, {:invalid_manifest, [refused]}}
+      end
+    else
+      _no_manifest_to_read -> {:ok, []}
+    end
+  end
+
+  defp resolve_all(ctx, pins), do: each(pins, &resolve(ctx, &1))
+
+  # Each of `items` through `fun`, in order, or the first refusal.
+  defp each(items, fun) do
+    Enum.reduce_while(items, {:ok, []}, fn item, {:ok, done} ->
+      case fun.(item) do
+        {:ok, result} -> {:cont, {:ok, done ++ [result]}}
+        {:error, _} = refused -> {:halt, refused}
+      end
+    end)
+  end
+
+  # One pin, read as the caller reads the Compendium: the row of its
+  # reference in the caller's athanor, then the files of its unit the
+  # build sends, listed and measured, none of them read. A library of
+  # another athanor is never read, and the caller is told only what it is
+  # told of one that does not exist.
+  defp resolve(ctx, %{reference: reference, digest: digest}) do
+    {:ok, %Prima.EntryRef{namespace: publisher, name: name, version: version}} =
+      Prima.EntryRef.parse(reference)
+
+    with {:ok, row} <- library_row(ctx, reference, name, version, publisher),
+         :ok <- pinned(reference, digest, row.digest),
+         :ok <- embeddable(row, reference),
+         {:ok, wasm} <- measured_wasm(reference, row),
+         {:ok, wit} <- measured_wit(ctx, reference, row) do
+      {:ok, %{reference: reference, digest: digest, wasm: wasm, wit: wit}}
+    end
+  end
+
+  defp library_row(ctx, reference, name, version, publisher) do
+    case Compendium.Registry.get(ctx, name, version, publisher, "r") do
+      {:ok, row} ->
+        {:ok, row}
+
+      {:error, :not_found} ->
+        refused("embeds pins #{reference}, which is not in this athanor's Compendium")
+
+      {:error, _reason} = error ->
+        error
+    end
+  end
+
+  defp pinned(_reference, digest, digest), do: :ok
+
+  defp pinned(reference, digest, held) do
+    refused(
+      "embeds pins #{reference} at #{digest}, and this athanor's #{reference} is #{held}; " <>
+        "pin the digest it holds, or the version that has the bytes you want"
+    )
+  end
+
+  defp embeddable(row, reference) do
+    case Prima.Manifest.Embeds.why_not(row.manifest, row.imports, reference) do
+      :ok -> :ok
+      {:error, sentence} -> refused(sentence)
+    end
+  end
+
+  # The library's component in its unit, `{path, bytes}`: the size its
+  # row stores, which registration took of the bytes the row's digest
+  # names, the digest its pin was just held to (`pinned/3`).
+  defp measured_wasm(_reference, %{size: bytes} = row) when is_integer(bytes),
+    do: {:ok, {EntryPath.wasm_path(row.publisher, row.name, row.version), bytes}}
+
+  defp measured_wasm(reference, _row), do: unread_bytes(reference)
+
+  defp unread_bytes(reference),
+    do: refused("the bytes of #{reference} could not be read; register it again")
+
+  # A library's own package: the `.wit` files at the top of its version's
+  # `wit/` folder, not the packages under its `deps/`, each
+  # `{name, path, bytes it holds}`. They are counted from the folder's
+  # listing, and a library of more than a build sends is refused before
+  # any is measured.
+  defp measured_wit(ctx, reference, row) do
+    actor = Context.actor(ctx)
+    folder = EntryPath.wit_dir(row.publisher, row.name, row.version)
+    max = BuilderProtocol.max_library_wit_files()
+
+    names =
+      case Arca.list_typed(actor, folder) do
+        {:ok, entries} ->
+          for {file, :file} <- entries, Prima.ReagentFeatures.wit_path?(file), do: file
+
+        {:error, _reason} ->
+          []
+      end
+
+    cond do
+      names == [] ->
+        refused("#{reference} has no WIT of its own in its wit/ folder to build against")
+
+      length(names) > max ->
+        refused(
+          "#{reference} has #{length(names)} WIT files at the top of its wit/ folder, and a " <>
+            "build sends at most #{max} of one library; put its package in #{max} files or fewer"
+        )
+
+      true ->
+        names
+        |> Enum.sort()
+        |> each(fn file ->
+          case Arca.usage(actor, folder ++ [file]) do
+            {:ok, %{files: 1, bytes: bytes}} -> {:ok, {file, folder ++ [file], bytes}}
+            _missing_or_unreadable -> unread_wit(reference)
+          end
+        end)
+    end
+  end
+
+  defp unread_wit(reference),
+    do: refused("the WIT of #{reference} could not be read; register it again")
+
+  # What a library is charged against the inputs' bound: its bytes and its
+  # WIT, as its unit holds them.
+  defp charged(%{wasm: {_path, bytes}, wit: wit}),
+    do: bytes + Enum.sum(for {_file, _path, size} <- wit, do: size)
+
+  # The sources and the libraries are the build's inputs together, under
+  # the one bound the builder reads them within, checked on what the
+  # libraries' files measure. Sources alone past it are the build wire's
+  # refusal, as they always were.
+  defp within_inputs(_sources, []), do: :ok
+
+  defp within_inputs(sources, pins) do
+    max = BuilderProtocol.max_source_bytes()
+    from_sources = Enum.sum(for {_path, bytes} <- sources, do: byte_size(bytes))
+    total = from_sources + Enum.sum(Enum.map(pins, &charged/1))
+
+    if total <= max do
+      :ok
+    else
+      named =
+        Enum.map_join(pins, " and ", &"#{&1.reference} (#{charged(&1)} bytes of WASM and WIT)")
+
+      refused(
+        "The sources (#{from_sources} bytes) and the libraries #{named} come to #{total} " <>
+          "bytes, and a build reads at most #{max} bytes (1 MiB) of sources and libraries " <>
+          "together; embed a smaller library or fewer, or make the sources smaller"
+      )
+    end
+  end
+
+  # The libraries the bound allowed, read: each one's bytes, verified
+  # against its pin (a unit whose bytes moved since they were registered is
+  # not the library pinned), and the WIT files it was measured by, as the
+  # build sends them (`Prima.BuilderProtocol`). Each file is held to what
+  # it measured (`as_measured/4`) before anything of it is kept.
+  defp read_libraries(ctx, pins), do: each(pins, &read_library(Context.actor(ctx), &1))
+
+  defp read_library(actor, %{reference: reference, digest: digest, wasm: wasm, wit: wit}) do
+    with {:ok, bytes} <- library_bytes(actor, reference, digest, wasm),
+         {:ok, files} <- each(wit, &wit_file(actor, reference, &1)) do
+      {:ok, %{reference: reference, digest: digest, wasm: bytes, wit: Map.new(files)}}
+    end
+  end
+
+  defp library_bytes(actor, reference, digest, {path, measured}) do
+    case Arca.get(actor, path) do
+      {:ok, bytes} ->
+        with :ok <- as_measured(reference, EntryPath.wasm_name(), measured, bytes) do
+          held = Prima.Digest.sha256(bytes)
+          if held == digest, do: {:ok, bytes}, else: pinned(reference, digest, held)
+        end
+
+      {:error, _reason} ->
+        unread_bytes(reference)
+    end
+  end
+
+  defp wit_file(actor, reference, {file, path, measured}) do
+    case Arca.get(actor, path) do
+      {:ok, bytes} ->
+        with :ok <- as_measured(reference, "#{EntryPath.wit_name()}/#{file}", measured, bytes),
+             do: {:ok, {file, bytes}}
+
+      {:error, _reason} ->
+        unread_wit(reference)
+    end
+  end
+
+  # Arca reads a file whole and has no bounded read, so a file that grew
+  # after it was measured, an edit landing between the two, is refused
+  # once read, before any of it is kept or sent: what the build keeps and
+  # sends of a library never passes what the bound was checked on.
+  defp as_measured(_reference, _file, measured, bytes) when byte_size(bytes) <= measured,
+    do: :ok
+
+  defp as_measured(reference, file, measured, bytes) do
+    refused(
+      "#{reference} changed while the build was reading it: its #{file} held #{measured} " <>
+        "bytes, then #{byte_size(bytes)}; build again"
+    )
+  end
+
+  defp with_libraries(request, []), do: request
+  defp with_libraries(request, libraries), do: Map.put(request, :libraries, libraries)
+
+  defp refused(sentence), do: {:error, {:invalid_argument, sentence <> "."}}
+
   defp rust_source?(rel) do
     name = List.last(rel)
 
@@ -549,12 +812,14 @@ defmodule Compendium.Builds do
   # ---------------------------------------------------------------------------
 
   defp build(%{ctx: ctx, resolve?: resolve?, budget_ms: budget_ms} = build, unit) do
-    request = %{
-      athanor_id: ctx.athanor_id,
-      target_type: target_type(unit.kind),
-      resolve: resolve?,
-      sources: unit.sources
-    }
+    request =
+      %{
+        athanor_id: ctx.athanor_id,
+        target_type: target_type(unit.kind),
+        resolve: resolve?,
+        sources: unit.sources
+      }
+      |> with_libraries(Map.get(unit, :libraries, []))
 
     opts = [
       deadline: System.system_time(:millisecond) + budget_ms,
@@ -715,46 +980,71 @@ defmodule Compendium.Builds do
   # Registration
   # ---------------------------------------------------------------------------
 
-  # Registration goes through the catalog's dispatch, never a provider's
-  # handler, so it takes the same authorization, timeout and request-log
-  # row as any other call; a registration that fails falls back to a scan.
-  # A started build's row carries the outcome; a build with no row told
-  # its caller `"pending"` and this is a no-op.
-  defp register(%{ctx: ctx, build_id: build_id}) do
-    logger_metadata = Prima.LoggerContext.capture()
+  # The build registers its own unit and no other, under the context it
+  # was admitted with, and answers from the row that registration leaves:
+  # success only when the row holds the files this build saved. Another
+  # build of the version may save its files between this one's save and
+  # its registration, and the row is then that build's: this build is
+  # refused rather than answered with a digest its entry does not hold.
+  defp register(ctx, unit, built) do
+    dir = EntryPath.version_dir(unit.kind, publisher(), unit.name, unit.version)
 
-    started =
-      Task.Supervisor.start_child(@supervisor, fn ->
-        Prima.LoggerContext.restore(logger_metadata)
-
-        outcome =
-          case Sanctum.Gate.call_external("entry", ctx, %{"action" => "register"}) do
-            {:ok, _} ->
-              "done"
-
-            {:error, reason} ->
-              Logger.warning(
-                "[Compendium.Builds] registration after the build failed: #{inspect(reason)}"
-              )
-
-              Compendium.AutoIndexer.scan(ctx: ctx)
-              "indexed"
-          end
-
-        BuildRecords.record_registration(Context.actor(ctx), build_id, outcome)
-      end)
-
-    # A task the supervisor refused would leave the row reading
-    # `registration: "pending"` with nothing logged.
-    with {:error, reason} <- started do
-      Logger.warning(
-        "[Compendium.Builds] could not start registration for build #{build_id}: " <>
-          inspect(reason)
-      )
-
-      BuildRecords.record_registration(Context.actor(ctx), build_id, "failed")
+    with {:ok, registration} <- registration(ctx, dir),
+         {:ok, row} <- row(ctx, unit),
+         :ok <- holds(ctx, dir, row, built) do
+      {:ok, registration}
     end
+  end
 
-    :ok
+  defp registration(ctx, dir) do
+    case Compendium.Registry.register_from_arca(ctx, dir) do
+      {:ok, :unchanged} -> {:ok, "unchanged"}
+      {:ok, _row} -> {:ok, "registered"}
+      {:error, reason} -> kept(Sanctum.Refusals.render(reason))
+    end
+  end
+
+  defp row(ctx, unit) do
+    case Compendium.Registry.get(ctx, unit.name, unit.version, publisher(), unit.kind) do
+      {:ok, row} -> {:ok, row}
+      {:error, reason} -> kept(Sanctum.Refusals.render(reason))
+    end
+  end
+
+  # A reagent's row and its build are both the digest of its component. A
+  # tincture's row is the file set of its whole unit
+  # (`Compendium.TinctureValidator.validate_from_pairs/1`), its build's
+  # that of its `dist/` alone, keyed below it: the unit, read once, holds
+  # this build's files only when it is what the row was derived from and
+  # its `dist/` is what the build saved. Any other answer refuses.
+  defp holds(_ctx, _dir, %{kind: "r", digest: digest}, %{digest: digest}), do: :ok
+
+  defp holds(ctx, dir, %{kind: "t", digest: digest}, %{digest: built}) do
+    case Arca.read_subtree(Context.actor(ctx), dir) do
+      {:ok, pairs} -> if holds_tincture?(pairs, digest, built), do: :ok, else: replaced()
+      {:error, _reason} -> {:error, {:unavailable, "The build store"}}
+    end
+  end
+
+  defp holds(_ctx, _dir, _row, _built), do: replaced()
+
+  defp holds_tincture?(pairs, digest, built) do
+    dist = for {[@dist | rel], bytes} <- pairs, into: %{}, do: {Enum.join(rel, "/"), bytes}
+
+    match?({:ok, %{digest: ^digest}}, Compendium.TinctureValidator.validate_from_pairs(pairs)) and
+      match?({^built, _size}, Prima.Digest.file_set(dist))
+  end
+
+  defp replaced do
+    {:error,
+     {:conflict,
+      "The build's files were saved in the entry, but another build's files replaced them " <>
+        "before the entry was registered; build it again."}}
+  end
+
+  defp kept(why) do
+    {:error,
+     {:invalid_argument,
+      "The build's files are saved in the entry, but the entry was not registered: " <> why}}
   end
 end

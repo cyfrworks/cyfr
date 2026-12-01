@@ -1086,6 +1086,70 @@ defmodule Opus.AdmissionTest do
         assert delivered_on(root, child) == stream, "#{name} was delivered on the wrong stream"
       end
     end
+
+    # A dynamic child lies outside the static graph its root's consent
+    # verified, and its assignment is signed from its own row: the count
+    # of libraries among it.
+    @tag :capture_log
+    test "a child whose stored manifest was changed under its release digest is refused as " <>
+           "the damaged graph of reagents with the root's integrity alarm, and nothing of it " <>
+           "is admitted",
+         %{api: api} do
+      root = stream_root!(api)
+      alarm = watch_integrity_alarm()
+
+      # An intact child under the same root is admitted.
+      assert {%{"ok" => %{"assignment" => _}}, _child} =
+               child_of(root, "r:local.stream-empty:0.1.0", %{})
+
+      assert [_intact] = intact = children_of(root)
+
+      # The row altered outside the publish path: its manifest now pins two
+      # libraries, under the release digest registration computed without them.
+      pins =
+        for {name, fill} <- [{"indicators", "1"}, {"stats", "2"}],
+            do: %{
+              "reference" => "r:local.#{name}:0.1.0",
+              "digest" => "sha256:" <> String.duplicate(fill, 64)
+            }
+
+      {1, _} =
+        Arca.Repo.update_all(
+          Ecto.Query.from(e in Arca.Schemas.Entry,
+            where: e.athanor_id == ^api.athanor_id and e.name == "stream-plain"
+          ),
+          set: [
+            manifest:
+              Jason.encode!(%{"name" => "stream-plain", "version" => "0.1.0", "embeds" => pins})
+          ]
+        )
+
+      assert %{
+               "error" => "guest_error",
+               "type" => "dispatch_error",
+               "message" =>
+                 "The graph of reagents this run needs is stored damaged and cannot be used."
+             } = child_of(root, "r:local.stream-plain:0.1.0", %{})
+
+      assert children_of(root) == intact
+
+      # A child has no profile: its alarm names its executions, in its athanor.
+      assert_receive {^alarm, %{count: 1},
+                      %{
+                        nodes: ["r:local.stream-plain:0.1.0"],
+                        athanor_id: athanor_id,
+                        root_execution_id: root_execution_id,
+                        parent_execution_id: parent_execution_id
+                      } = metadata}
+
+      assert {map_size(metadata), athanor_id, root_execution_id, parent_execution_id} ==
+               {4, api.athanor_id, root.execution_id, root.execution_id}
+
+      refute_received {^alarm, _measurements, _metadata}
+
+      assert %Prima.Refusal{class: :corrupt} =
+               Sanctum.Refusals.classify({:corrupt, {:entry_graph, "r:local.stream-plain:0.1.0"}})
+    end
   end
 
   describe "inspect_entry/2" do
@@ -1447,6 +1511,23 @@ defmodule Opus.AdmissionTest do
       fn event, _measurements, metadata, _config ->
         send(test, {tag, event, metadata[:execution_id]})
       end,
+      nil
+    )
+
+    on_exit(fn -> :telemetry.detach(handler) end)
+    tag
+  end
+
+  # Each integrity alarm raised from now, as `{tag, measurements, metadata}`.
+  defp watch_integrity_alarm do
+    test = self()
+    tag = make_ref()
+    handler = "admission-integrity-alarm-#{System.unique_integer([:positive])}"
+
+    :telemetry.attach(
+      handler,
+      [:cyfr, :sanctum, :consent, :integrity_alarm],
+      fn _event, measurements, metadata, _config -> send(test, {tag, measurements, metadata}) end,
       nil
     )
 

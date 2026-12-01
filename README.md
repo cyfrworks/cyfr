@@ -20,7 +20,7 @@ CYFR is a self-hosted runtime and control plane for agents that call APIs, use d
 
 When a task comes, search the registry or create your own reusable program for super fast execution instead of asking and waiting for a model to figure it out, especially when tasks become routine. **Pay for intelligence, not repetition.**
 
-> **License:** CYFR is **Fair Source** (source available) — the Sanctum subsystem is FSL-1.1-Apache-2.0, everything else is Apache-2.0. See [License](#license).
+> **License:** the CYFR core, including authentication, policy and the vault, is open source under Apache-2.0. See [License](#license).
 
 ## How CYFR works
 
@@ -289,14 +289,14 @@ CYFR builds reagents and tinctures. The fastest path is to scaffold and iterate 
 cyfr new reagent my-api
 # Creates the scaffold inside your athanor's storage: data/athanors/<athanor>/entries/local/r/my-api/<version>
 
-# Compile (auto-registers the reagent and auto-pulls any dependencies)
+# Compile (auto-registers the reagent)
 cyfr build compile r:local.my-api:0.1.0
 
 # Run one of its functions
 cyfr run r:local.my-api api#greet --args '{"name": "world"}'
 ```
 
-The development loop is: **edit source → `cyfr build compile <ref>` → `cyfr run <ref> <function>`**. A reagent is a plain Cargo crate for `wasm32-wasip2` that imports what it uses of `cyfr:host` and exports typed functions of its own; each compile saves `reagent.wasm` with the crate's `wit/` folder, auto-registers the reagent with its functions, cleans build artifacts, and pulls any missing dependencies. A Rust build is locked to the reagent's `Cargo.lock` after its first build; compile with `--resolve` after changing a dependency.
+The development loop is: **edit source → `cyfr build compile <ref>` → `cyfr run <ref> <function>`**. A reagent is a plain Cargo crate for `wasm32-wasip2` that imports what it uses of `cyfr:host` and exports typed functions of its own; each compile saves `reagent.wasm` with the crate's `wit/` folder, auto-registers the reagent with its functions, and cleans build artifacts; `cyfr pull` or `cyfr register` pulls a published dependency it lacks. A Rust build is locked to the reagent's `Cargo.lock` after its first build; compile with `--resolve` after changing a dependency.
 
 A version's **Push** on the Compendium page pushes a local entry to the registry under your **personal namespace**, the name your account holds at cyfr.run ([identity-guide.md](identity-guide.md)) — `r:local.my-api` is pushed as `r:<your-name>.my-api`. **Sync push tokens** on the Registry page mints and stores your push tokens by a request you sign with your passkey in a new tab. A sign-in mints none: it asks the registry only for the name your account holds, while this CYFR has no name for you, and stands whatever the answer. A push whose namespace has no stored token, or whose token the registry revoked, refuses and says to sync your push tokens on the Registry page.
 
@@ -1140,11 +1140,11 @@ Commands marked with `[i]` support interactive selection when run without argume
 | Command | Description |
 |---------|-------------|
 | `cyfr new reagent\|tincture <name>` | Scaffold a new reagent or tincture project |
-| `cyfr build compile <ref>` | Compile a reagent or tincture (auto-registers and auto-pulls dependencies) |
+| `cyfr build compile <ref>` | Compile a reagent or tincture (auto-registers) |
 | `cyfr build validate <base64>` | Validate a base64-encoded WASM binary |
 | `cyfr build toolchains` | List available build toolchains |
-| `cyfr search <query>` | Search the registry, `--kind r` or `--kind t` for one kind |
-| `cyfr list` | List installed entries, `--kind r` or `--kind t` for one kind |
+| `cyfr search <query>` | Search the registry, `--kind r` or `--kind t` for one kind, `--embeddable` for this athanor's reagents another may embed as a library |
+| `cyfr list` | List installed entries, `--kind r` or `--kind t` for one kind, `--embeddable` for the reagents another may embed as a library |
 | `cyfr inspect <ref>` | Show an entry's details, a reagent's functions with their schemas, declared needs/caps, and dependency tree `[i]` |
 | `cyfr pull <ref>` | Fetch an entry and its dependencies from the registry |
 | `cyfr register` | Scan and register all local entries (auto-pulls dependencies) |
@@ -1311,45 +1311,24 @@ cosign verify-blob \
 
 ## License
 
-CYFR is **Fair Source** — mixed-licensed per file via `SPDX-License-Identifier`
-headers. The boundary is one application: everything under
-`apps/sanctum/` (Sanctum — the auth, policy, audit and tenancy layer, with
-its own tests) is licensed under the **Functional Source License 1.1** with **Apache 2.0** as the Future License
-([`FSL-1.1-Apache-2.0`](LICENSES/FSL-1.1-Apache-2.0.txt)). Everything
-else is **[Apache License 2.0](LICENSES/Apache-2.0.txt)**. See
+The CYFR core, including authentication, policy and the vault, is open
+source under the **[Apache License 2.0](LICENSES/Apache-2.0.txt)**. You may
+run, study, change, redistribute and offer it, for any purpose, keeping its
+license and notices. The source files the `license-lint` workflow checks
+carry `SPDX-License-Identifier` headers;
+third parties' code and media in the tree keep the licenses they carry. See
 [`LICENSE`](LICENSE) for the top-level pointer and
 [`FAIR_SOURCE.md`](FAIR_SOURCE.md) for the practical Q&A.
 
-### What this means in one paragraph
+The hosting application, which runs many CYFRs for others, will live in
+`apps/enterprise/` under the **Functional Source License 1.1** with
+**Apache 2.0** as the Future License
+([`FSL-1.1-Apache-2.0`](LICENSES/FSL-1.1-Apache-2.0.txt)), which permits
+"any purpose other than a Competing Use", as that text defines it, and
+grants each version an additional Apache 2.0 license two years after it is
+made available. It is not in the repository yet, and the ordinary release
+and the public images carry none of it.
 
-You can self-host CYFR for free, modify it, redistribute it, and run it
-for your own organization's internal use — that is a *Permitted Purpose*
-under FSL. The prohibited use is a *Competing Use*: making CYFR available
-to others in a commercial product or service that substitutes for CYFR,
-substitutes for a product or service CYFR Works Inc. offers, or provides
-substantially similar functionality (e.g. "Managed CYFR" as a SaaS). Each
-version of an FSL file also becomes available under plain Apache 2.0 two
-years after that version is released.
-
-### Procurement notes
-
-- FSL is **not OSI-approved**. Companies whose policy is "OSI-approved
-  only" may need an exception process. The Permitted Purpose covers
-  internal use, evaluation, and most consulting.
-- GitHub license detection shows "Other" on mixed-license repos; the
-  individual files carry their own SPDX identifiers.
-- Hex.pm: each package declares its own licence: `cyfr` as `Apache-2.0`, `sanctum` as
-  `FSL-1.1-Apache-2.0`.
-- Distros (Debian `main`, Fedora) typically exclude FSL packages from
-  default repos. CYFR ships via Docker, Homebrew, and source checkout.
-- NixOS: classify as "unfree" and allow with
-  `nixpkgs.config.allowUnfreePredicate = pkg: builtins.elem (pkg.meta.license.shortName or "") ["fsl11Apache20"];`
-
-### Precedent
-
-FSL and adjacent source-available licenses (such as BUSL and Elastic License
-2.0) are the path Sentry, HashiCorp, Sourcegraph, Convex, Elastic, and others
-have taken. The
-2-year delay to Apache is what `fsl.software` calls "Delayed Open Source
-Publication" — each released version converts to Apache 2.0 two years
-later.
+Versions published while Sanctum (`apps/sanctum/`) was FSL-1.1-Apache-2.0
+stay licensed as they were issued, each also available under Apache 2.0
+two years after it was made available.

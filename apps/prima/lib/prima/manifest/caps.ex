@@ -60,10 +60,9 @@ defmodule Prima.Manifest.Caps do
   @agent_only_tools ~w(feed.bind feed.remove layout.edit schedule.create schedule.update)
   @storage_keys ~w(paths actions)
   # String-keyed spellings of `Prima.Limits.fields/0` — the manifest is
-  # JSON and this module is Apache while Limits is FSL, so the copy stays,
-  # but a pin test (`manifest_needs_caps_test.exs`) binds the two: a new
-  # clamped limit that this roster does not admit would be refused at
-  # publish while downstream accepts it.
+  # JSON, so the copy stays, but a pin test (`manifest_needs_caps_test.exs`)
+  # binds the two: a new clamped limit that this roster does not admit
+  # would be refused at publish while downstream accepts it.
   @limit_int_keys ~w(max_memory_bytes max_request_size max_response_size max_concurrent_tasks)
   @limit_duration_keys ~w(timeout)
   # Accept unit-suffixed durations or bare integer seconds, matching

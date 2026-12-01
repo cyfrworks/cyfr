@@ -430,7 +430,9 @@ defmodule Prima.WorkerAuthTest do
         "ref" => read.reagent.ref,
         "digest" => read.reagent.digest,
         "declared_needs" => read.reagent.declared_needs,
-        "activation_digest" => read.reagent.activation_digest
+        "activation_digest" => read.reagent.activation_digest,
+        # None is no member.
+        "libraries" => Map.get(read.reagent, :libraries)
       }
 
     step = read.step && %{"id" => read.step.id, "generation" => read.step.generation}
