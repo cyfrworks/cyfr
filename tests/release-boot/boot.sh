@@ -323,8 +323,8 @@ grep -E "== (Running|Migrated)" "$CELL/boot.log"
 curl -fsS -m 10 "http://127.0.0.1:$PORT/api/health" >"$CELL/health.json"
 echo "GET /api/health -> 200 $(cat "$CELL/health.json")"
 
-step "the fresh cell serves its sign-in page at its private address, which says no one is set up yet"
-private="$(private_of "$CELL")" || fail "the cell's .env holds no tunnel key cyfr init minted, or no port"
+step "the fresh CYFR serves its sign-in page at its private address, which says no one is set up yet"
+private="$(private_of "$CELL")" || fail "the CYFR's .env holds no tunnel key cyfr init minted, or no port"
 private_host="${private#http://}"
 private_host="${private_host%%:*}"
 # Asked for under the loopback's own name, the page is sent to the
@@ -348,7 +348,7 @@ live_slots() {
   printf '%s\n' "${out#CYFR_LIVE_SLOTS=}"
 }
 
-step "live slots: the running cell's one slot, under this release"
+step "live slots: the running CYFR's one slot, under this release"
 VERSION="$(sed -n 's/^ *version: "\([^"]*\)",$/\1/p' "$ROOT/apps/prima/mix.exs")"
 running="$(live_slots "$CELL")"
 printf '%s' "$running" | python3 -c '
@@ -359,8 +359,8 @@ slots = answer["slots"]
 ok = (answer["release"] == version and len(slots) == 1
       and slots[0]["node"].startswith(node_prefix) and slots[0]["release"] == version)
 sys.exit(0 if ok else 1)' "$(cell_node "$CELL")" "$VERSION" ||
-  fail "live slots of the running cell were not its one slot under $VERSION: $running"
-echo "the running cell: $running"
+  fail "live slots of the running CYFR were not its one slot under $VERSION: $running"
+echo "the running CYFR: $running"
 
 # The schema fingerprint as `cyfr update` reads it, by the expression it
 # runs: through the running cell's node (rpc) or offline (eval). A run that
@@ -373,15 +373,15 @@ schema_read() {
   printf '%s\n' "${out#CYFR_SCHEMA=}"
 }
 
-step "schema: the running cell's fingerprint over RPC is the one its database records"
+step "schema: the running CYFR's fingerprint over RPC is the one its database records"
 recorded="$(cell_cyfr "$CELL" rpc \
   '{:ok, value} = Arca.ServerMetaStorage.get(Arca.SchemaFingerprint.key()); IO.puts("CYFR_RECORDED=" <> value)' |
   sed -n 's/^CYFR_RECORDED=//p')"
 [[ "$recorded" =~ ^[0-9a-f]{64}$ ]] || fail "the database records no schema fingerprint: $recorded"
 running_schema="$(schema_read "$CELL" rpc)"
 [ "$running_schema" = "$recorded" ] ||
-  fail "the running cell's schema over RPC is $running_schema, the database records $recorded"
-echo "the running cell's schema: $running_schema"
+  fail "the running CYFR's schema over RPC is $running_schema, the database records $recorded"
+echo "the running CYFR's schema: $running_schema"
 
 # Every application's test seams, held to this release's compiled
 # permission (tests/release-boot/test_seams.exs): the permission and every
@@ -397,19 +397,19 @@ echo "the release keeps every seam's shipped value"
 
 server_stop
 
-step "live slots: none once the cell has stopped"
+step "live slots: none once the CYFR has stopped"
 stopped="$(live_slots "$CELL")"
 printf '%s' "$stopped" | python3 -c '
 import json, sys
 sys.exit(0 if json.load(sys.stdin)["slots"] == [] else 1)' ||
-  fail "live slots of the stopped cell were not empty: $stopped"
-echo "the stopped cell: $stopped"
+  fail "live slots of the stopped CYFR were not empty: $stopped"
+echo "the stopped CYFR: $stopped"
 
-step "schema: the stopped cell's fingerprint offline is the one its database records"
+step "schema: the stopped CYFR's fingerprint offline is the one its database records"
 stopped_schema="$(schema_read "$CELL" eval)"
 [ "$stopped_schema" = "$recorded" ] ||
-  fail "the stopped cell's schema offline is $stopped_schema, the database records $recorded"
-echo "the stopped cell's schema: $stopped_schema"
+  fail "the stopped CYFR's schema offline is $stopped_schema, the database records $recorded"
+echo "the stopped CYFR's schema: $stopped_schema"
 
 after="$(cell_pending "$CELL")"
 if [ "${after:-1}" -ne 0 ]; then
@@ -418,20 +418,20 @@ if [ "${after:-1}" -ne 0 ]; then
 fi
 echo "pending migrations after the boot: $after"
 
-step "a cell given a domain address gives out the https origin that name implies, and keeps its private address"
+step "a CYFR given a domain address gives out the https origin that name implies, and keeps its private address"
 ADDRESS="$WORK/address"
 cell_new "$ADDRESS"
 cell_hostname "$ADDRESS" cyfr.example.com
 server_start "$ADDRESS"
 home="$(cell_cyfr "$ADDRESS" rpc 'IO.puts("CYFR_HOME=" <> Sanctum.shared_address())' | sed -n 's/^CYFR_HOME=//p' | tail -1)"
 [ "$home" = "https://cyfr.example.com" ] ||
-  fail "the cell given cyfr.example.com gives out '$home', not https://cyfr.example.com"
+  fail "the CYFR given cyfr.example.com gives out '$home', not https://cyfr.example.com"
 echo "Sanctum.shared_address() -> $home"
 # The private address its tunnel key names, whatever its browser address.
-private="$(private_of "$ADDRESS")" || fail "the cell's .env holds no tunnel key cyfr init minted, or no port"
+private="$(private_of "$ADDRESS")" || fail "the CYFR's .env holds no tunnel key cyfr init minted, or no port"
 loopback="$(cell_cyfr "$ADDRESS" rpc 'IO.puts("CYFR_PRIVATE=" <> Sanctum.address(:loopback))' | sed -n 's/^CYFR_PRIVATE=//p' | tail -1)"
 [ "$loopback" = "$private" ] ||
-  fail "the cell's loopback listener is at '$loopback', not its private address $private"
+  fail "the CYFR's loopback listener is at '$loopback', not its private address $private"
 echo "Sanctum.address(:loopback) -> $loopback"
 # The listener its TLS front forwards to, as a front forwards.
 proxied="$(curl -sS -m 10 -o "$ADDRESS/proxied.json" -w '%{http_code}' \
@@ -493,8 +493,8 @@ ACCESS_COUNT="$(access_vectors "$ROOT/tests/fixtures/access.json" "$ACCESS_VECTO
 # copies, whatever the umask.
 (umask 077 && access_settings "$CELL/.env" "$ACCESS_VECTORS/strip" >"$ACCESS/.env")
 chmod 0600 "$ACCESS/.env"
-grep -q '^CYFR_SECRET_KEY_BASE=.' "$ACCESS/.env" || fail "the access cell's settings lost the cell's key base"
-grep -q '^CYFR_CRYPTO_KEYRING=.' "$ACCESS/.env" || fail "the access cell's settings lost the cell's keyring"
+grep -q '^CYFR_SECRET_KEY_BASE=.' "$ACCESS/.env" || fail "the access case's settings lost the CYFR's key base"
+grep -q '^CYFR_CRYPTO_KEYRING=.' "$ACCESS/.env" || fail "the access case's settings lost the CYFR's keyring"
 
 step "access: $ACCESS_COUNT boot refusals, each the vector's FATAL sentence and a non-zero exit"
 for vector in "$ACCESS_VECTORS"/*/; do
@@ -595,7 +595,7 @@ NS_HOLDER=""
 # Case 4: a backup of the four parts, restored and booted elsewhere
 # ---------------------------------------------------------------------------
 
-step "a cell of its own, with its keyring kept apart from its deployment file"
+step "a CYFR of its own, with its keyring kept apart from its deployment file"
 ORIGIN="$WORK/origin"
 cell_new "$ORIGIN"
 # The database file in a directory of its own, so it is a part apart from
@@ -610,7 +610,7 @@ server_start "$ORIGIN"
 # The first boot of a database records its keyring's fingerprint; the
 # copy's boot must match it rather than record one.
 grep -q "Recorded the crypto keyring fingerprint" "$ORIGIN/boot.log" ||
-  fail "the cell's first boot did not record its keyring fingerprint"
+  fail "the CYFR's first boot did not record its keyring fingerprint"
 person="$(server_fixture "$ORIGIN" person release-boot-backup)"
 [ -n "$person" ] || fail "the fixture signed nobody in"
 user_id="$(field "$person" user_id)"
@@ -632,7 +632,7 @@ server_fixture "$ORIGIN" vault "$token" restore-proof api_key backup-proof-value
   fail "the fixture wrote no vault entry"
 LOG_SECRETS+=("backup-proof-value")
 athanor_id="$(field "$person" athanor_id)"
-echo "the cell holds $tincture_path, $thread_id and the vault entry restore-proof"
+echo "the CYFR holds $tincture_path, $thread_id and the vault entry restore-proof"
 
 # The tincture page as the person's session fetches it, and the thread's
 # events over /mcp, as the person's client replays them.
@@ -672,7 +672,7 @@ sys.exit(0 if not result["isError"] and events["thread"] == sys.argv[1]
     fail "$what: thread.events answered without the message: $answer"
   fi
 }
-serves "the cell"
+serves "the CYFR"
 
 step "the namespace cache keeps its shipped lifetime whatever :namespace_cache_ttl_ms says"
 # The person's namespace recorded, as a registry answer records it, then
@@ -693,7 +693,7 @@ cached="$(cell_cyfr "$ORIGIN" rpc '
   fail "the release did not cache $user_id's namespace for its shipped lifetime with the seam's key set to 0 (answered '$cached')"
 echo "the namespace cache keeps its shipped lifetime whatever :namespace_cache_ttl_ms says"
 
-step "the cell stopped, its four parts copied to a fresh location"
+step "the CYFR stopped, its four parts copied to a fresh location"
 server_stop
 COPY="$WORK/copy"
 mkdir -p "$COPY/home"
@@ -719,7 +719,7 @@ echo "the schema fingerprint verified"
 
 server_start "$COPY"
 if grep -q "Recorded the crypto keyring fingerprint\|Accepted a different crypto keyring" "$COPY/boot.log"; then
-  fail "the copy's boot recorded a keyring fingerprint anew instead of matching the one the cell recorded"
+  fail "the copy's boot recorded a keyring fingerprint anew instead of matching the one the CYFR recorded"
 fi
 echo "GET /api/health/ready -> 200 $(cat "$COPY/ready.json")"
 serves "the copy"
@@ -999,22 +999,22 @@ reserve_start() {
     env >"$RESERVE/container.env"
   docker exec -d -w "$RESERVE" --env-file "$RESERVE/container.env" "$RESERVE_HOLDER" \
     bash -c 'exec "$0" start >>"$1" 2>&1' "$REL/bin/cyfr" "$RESERVE/boot.log" ||
-    fail "the reserve case's cell could not be started in its container"
+    fail "the reserve case's CYFR could not be started in its container"
   closes=$((SECONDS + READY_TIMEOUT))
   until curl -fsS -m 5 -o "$RESERVE/ready.json" "http://127.0.0.1:$PORT/api/health/ready" 2>/dev/null; do
     if tail -n "+$((mark + 1))" "$RESERVE/boot.log" | grep -q "Kernel pid terminated\|Application cyfr exited\|application_start_failure"; then
       fail "the reserve case's server exited while booting"
     fi
-    [ "$SECONDS" -lt "$closes" ] || fail "the reserve case's cell did not answer readiness within $READY_TIMEOUT s"
+    [ "$SECONDS" -lt "$closes" ] || fail "the reserve case's CYFR did not answer readiness within $READY_TIMEOUT s"
     sleep 1
   done
 }
 
 reserve_stop() {
   local closes=$((SECONDS + 60))
-  cell_cyfr "$RESERVE" stop >/dev/null 2>&1 || fail "the reserve case's cell did not take its stop"
+  cell_cyfr "$RESERVE" stop >/dev/null 2>&1 || fail "the reserve case's CYFR did not take its stop"
   while curl -fsS -m 2 -o /dev/null "http://127.0.0.1:$PORT/api/health" 2>/dev/null; do
-    [ "$SECONDS" -lt "$closes" ] || fail "the reserve case's cell outlived its stop"
+    [ "$SECONDS" -lt "$closes" ] || fail "the reserve case's CYFR outlived its stop"
     sleep 1
   done
   cell_directory_stop "$RESERVE"
@@ -1028,9 +1028,9 @@ reserve_holder "$RESERVE"
 echo "CYFR_STORAGE_RESERVE_BYTES=$RESERVE_BYTES" >>"$RESERVE/.env"
 
 reserve_start
-[ "$(field "$(reserve state)" state)" = ok ] || fail "the cell did not boot holding its reserve"
+[ "$(field "$(reserve state)" state)" = ok ] || fail "the CYFR did not boot holding its reserve"
 [ "$(stat -c %s "$LIMITED/cyfr-storage-reserve")" = "$RESERVE_BYTES" ] ||
-  fail "the cell did not preallocate its reserve file of $RESERVE_BYTES bytes"
+  fail "the CYFR did not preallocate its reserve file of $RESERVE_BYTES bytes"
 echo "booted ok, holding a reserve file of $RESERVE_BYTES bytes"
 
 reserve_person="$(server_fixture "$RESERVE" person release-boot-reserve)"
@@ -1041,7 +1041,7 @@ client_id="$(field "$(reserve device "$reserve_token")" client_id)" ||
   fail "the person's setup paired no device"
 echo "the person's setup paired $client_id"
 
-step "the filesystem filled below the mark: the cell latches depleted and frees its reserve"
+step "the filesystem filled below the mark: the CYFR latches depleted and frees its reserve"
 free="$(free_bytes "$LIMITED")"
 fill=$((free - RESERVE_BYTES + 8 * 1024 * 1024))
 [ "$fill" -gt 0 ] || fail "the limited filesystem is already below the mark: $free bytes free"

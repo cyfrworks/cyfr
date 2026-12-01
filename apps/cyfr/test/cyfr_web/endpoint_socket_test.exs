@@ -48,6 +48,11 @@ defmodule CyfrWeb.EndpointSocketTest do
 
       assert Keyword.has_key?(connect_info, :session),
              "the /live #{transport} transport must still carry the session"
+
+      assert :uri in connect_info,
+             "the /live #{transport} transport must carry the request's :uri: its connect " <>
+               "resolves its CYFR by the host (CyfrWeb.Ingress.acquire_connect/1), and " <>
+               "without it every connect is refused"
     end
   end
 end

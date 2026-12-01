@@ -12,9 +12,12 @@ defmodule CyfrWeb.Plugs.PrivateName do
   The destination is the configured address, which the tunnel key's
   public half names, never one the request gives: the host name only
   chooses between serving the page and sending it there, and decides no
-  authority. A request at the proxy listener, and one that is not a GET
-  or a HEAD, is served as it came. It runs in the browser pipelines alone
-  (`CyfrWeb.Pipelines`), so the routes a program calls (the API, MCP,
+  authority: the loopback listener's route reaches the one CYFR whatever
+  its host (`CyfrWeb.Ingress`), and the two hosts are compared as routing
+  keys (`Cyfr.Instances.Route.routing_host/1`). A request at the proxy
+  listener, which reached this plug only by its CYFR's browser address,
+  and one that is not a GET or a HEAD, is served as it came. It runs in
+  the browser pipelines alone (`CyfrWeb.Pipelines`), so the routes a program calls (the API, MCP,
   health, files, sockets) and the OAuth return, which completes under
   `http://localhost:<port>`, are never sent anywhere.
   """
@@ -22,6 +25,8 @@ defmodule CyfrWeb.Plugs.PrivateName do
   @behaviour Plug
 
   import Plug.Conn, only: [halt: 1, put_resp_header: 3, send_resp: 3]
+
+  alias Cyfr.Instances.Route
 
   @impl Plug
   def init(opts), do: opts
@@ -31,7 +36,7 @@ defmodule CyfrWeb.Plugs.PrivateName do
     private = Sanctum.private_address()
 
     if Sanctum.ClientIp.ingress(conn) == :loopback and
-         String.downcase(conn.host) != URI.parse(private).host do
+         Route.routing_host(conn.host) != Route.routing_host(URI.parse(private).host) do
       conn
       |> put_resp_header("location", private <> conn.request_path <> query(conn))
       |> send_resp(302, "")

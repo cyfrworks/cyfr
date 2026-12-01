@@ -347,8 +347,8 @@ status=$(status_of timeout -k 5 120 bash -c 'DRIVE_SCRATCH="$1" DRIVE_CHECKOUT="
 took=$((SECONDS - started))
 [ "$status" = 1 ] || { cat "$scratch/out" >&2; fail "a listener that never answers ended server_start with $status, not 1"; }
 has "did not answer /api/health/ready on 127.0.0.1:$port within ${ready}s" "the failure names the port and the window"
-has "cell $scratch/cell" "the failure names the cell"
-has "----- boot log of cell $scratch/cell -----" "the failure prints the boot log"
+has "CYFR $scratch/cell" "the failure names the CYFR"
+has "----- boot log of CYFR $scratch/cell -----" "the failure prints the boot log"
 has "[secret]" "the boot log's secrets are masked"
 for secret in key-base-Q7w9e2r4t6y8u0i1o3p5 backends-key-5f1e9d3c7b reg-pass-8642 keyring-key-A1b2C3d4E5f6 bearer-cred-9753; do
   if grep -qF -- "$secret" "$scratch/out"; then cat "$scratch/out" >&2; fail "the failed start's boot log shows $secret"; fi
@@ -357,7 +357,7 @@ done
 [ "$took" -le $((ready + probe + 5)) ] || fail "server_start gave up after ${took}s, past ${ready}s and one ${probe}s probe"
 if accepts 127.0.0.1 "$port" 2>/dev/null; then fail "a listener outlived the failed start on $port"; fi
 if kill -0 "$(cat "$scratch/cell/stub.pid")" 2>/dev/null; then fail "the started server outlived the failed start"; fi
-pass "a listener that never answers fails server_start in ${took}s, naming the cell and port, printing its log with no secret of the cell's, and leaves no server"
+pass "a listener that never answers fails server_start in ${took}s, naming the CYFR and port, printing its log with no secret of the CYFR's, and leaves no server"
 
 # A cell as cyfr init writes it: the keyring single-quoted JSON in .env
 # and no keyring file. A process that prints that JSON bare, or one of
@@ -427,7 +427,7 @@ mkdir -p "$scratch/cells"
 : >"$scratch/calls.log"
 [ "$(status_of cell cell_new "$scratch/cells/local")" = 0 ] || { cat "$scratch/out" >&2; fail "cell_new failed on the stand-in command line"; }
 [ "$(calls args)" = "init --no-interactive --no-pull" ] || fail "cell_new ran cyfr $(calls args), not init --no-interactive --no-pull"
-[ "$(calls home)" = "$scratch/cells/local/home" ] || fail "the command line ran with HOME $(calls home), not the cell's"
+[ "$(calls home)" = "$scratch/cells/local/home" ] || fail "the command line ran with HOME $(calls home), not the CYFR's"
 [[ "$(calls dir)" == cyfr-cell-local-* ]] || fail "the command line ran in $(calls dir), not a directory of the run's own"
 [ "$(calls example)" = same ] || fail "the command line's .env.example is not the checkout's"
 [ "$(calls compose)" = same ] || fail "the command line's directory holds no docker-compose.yml, the checkout's, as a released cyfr init leaves it"
@@ -435,68 +435,68 @@ case " $(calls env) " in
   *" COMPOSE_PROFILES "* | *" CYFR_LEFTOVER "*) fail "the caller's environment reached the command line: $(calls env)" ;;
 esac
 for key in CYFR_PUBLIC_URL CYFR_BIND_ADDRESS CYFR_DATABASE CYFR_AUTO_MIGRATE; do
-  [ "$(assigned local "$key")" = 0 ] || fail "the local cell's deployment file assigns $key"
+  [ "$(assigned local "$key")" = 0 ] || fail "the local CYFR's deployment file assigns $key"
 done
 for pair in CYFR_BROWSER=none CYFR_HOST=localhost CYFR_PORT=4399 \
   CYFR_HOST_API_BIND=127.0.0.1 CYFR_HOST_API_PORT=4398 LOCUS_RUNTIME_SERVICE_ID=wrk_locus CYFR_LINK=off \
   CYFR_SECRET_KEY_BASE=stub-key-base-0123456789abcdef; do
   [ "$(assigned local "${pair%%=*}")" = 1 ] && [ "$(value local "${pair%%=*}")" = "${pair#*=}" ] ||
-    fail "the local cell's deployment file does not assign $pair once: $(grep "^${pair%%=*}=" "$scratch/cells/local/.env" | tr '\n' ' ')"
+    fail "the local CYFR's deployment file does not assign $pair once: $(grep "^${pair%%=*}=" "$scratch/cells/local/.env" | tr '\n' ' ')"
 done
 # The backends' URL as compose's cyfr service sets it, beside the builds
 # key init mints: a boot refuses the key without it.
 [ "$(assigned local CYFR_LOCUS_BACKENDS_URL)" = 1 ] &&
   [ "$(value local CYFR_LOCUS_BACKENDS_URL)" = "$(sed -n 's|^ *- CYFR_LOCUS_BACKENDS_URL=${CYFR_LOCUS_BACKENDS_URL:-\([^}]*\)}$|\1|p' "$root/docker-compose.yml")" ] ||
-  fail "the local cell's backends URL is '$(value local CYFR_LOCUS_BACKENDS_URL)', not compose's"
+  fail "the local CYFR's backends URL is '$(value local CYFR_LOCUS_BACKENDS_URL)', not compose's"
 # The cell's own directory, on loopback, a private egress target beside
 # the ones init wrote.
 [[ "$(value local CYFR_DIRECTORY_URL)" =~ ^http://127\.78\.0\.2:[0-9]+$ ]] &&
   [ "$(value local CYFR_DIRECTORY_URL)" = "$(cat "$scratch/cells/local/directory/url")" ] ||
-  fail "the local cell names no directory of its own: $(value local CYFR_DIRECTORY_URL)"
+  fail "the local CYFR names no directory of its own: $(value local CYFR_DIRECTORY_URL)"
 [ "$(value local CYFR_PRIVATE_EGRESS_TARGETS)" = "$(sed -n 's/^CYFR_PRIVATE_EGRESS_TARGETS=//p' "$root/.env.example"),127.78.0.2" ] ||
-  fail "the local cell's private egress targets are $(value local CYFR_PRIVATE_EGRESS_TARGETS)"
+  fail "the local CYFR's private egress targets are $(value local CYFR_PRIVATE_EGRESS_TARGETS)"
 # init's own lines stay where init wrote them; the test's settings
 # rewrite in place.
 [ "$(grep -n '^CYFR_PORT=' "$scratch/cells/local/.env" | cut -d: -f1)" = "$(grep -n '^CYFR_PORT=' "$root/.env.example" | cut -d: -f1)" ] ||
   fail "CYFR_PORT moved from the line init wrote it on"
-pass "a local cell is init's deployment file with the test's settings beside it, none of the caller's environment reaching the command line"
+pass "a local CYFR is init's deployment file with the test's settings beside it, none of the caller's environment reaching the command line"
 
 : >"$scratch/calls.log"
-[ "$(status_of cell cell_new "$scratch/cells/named")" = 0 ] || { cat "$scratch/out" >&2; fail "cell_new failed for a named cell"; }
+[ "$(status_of cell cell_new "$scratch/cells/named")" = 0 ] || { cat "$scratch/out" >&2; fail "cell_new failed for a named CYFR"; }
 [ "$(status_of cell cell_hostname "$scratch/cells/named" cyfr.example.com 4500 4501 4502)" = 0 ] || { cat "$scratch/out" >&2; fail "cell_hostname failed"; }
 [ "$(calls args)" = "$(printf '%s\n' "init --no-interactive --no-pull" "access browser domain --domain cyfr.example.com --yes")" ] ||
-  fail "a named cell ran cyfr $(calls args)"
+  fail "a named CYFR ran cyfr $(calls args)"
 [ "$(status_of cell cell_hostname "$scratch/cells/named" cyfr.example.com 4500 4501 4502)" = 0 ] || { cat "$scratch/out" >&2; fail "cell_hostname failed again"; }
-[ "$(grep -c '^args=' "$scratch/calls.log")" = 2 ] || fail "cell_hostname ran the command line again on a cell with a domain address at its name: $(calls args)"
+[ "$(grep -c '^args=' "$scratch/calls.log")" = 2 ] || fail "cell_hostname ran the command line again on a CYFR with a domain address at its name: $(calls args)"
 for pair in CYFR_BROWSER=domain CYFR_HOST=cyfr.example.com CYFR_PUBLIC_URL=https://cyfr.example.com CYFR_PORT=4500 CYFR_HOST_API_PORT=4501 CYFR_PROXY_PORT=4502; do
   [ "$(assigned named "${pair%%=*}")" = 1 ] && [ "$(value named "${pair%%=*}")" = "${pair#*=}" ] ||
-    fail "the named cell's deployment file does not assign $pair once"
+    fail "the named CYFR's deployment file does not assign $pair once"
 done
 [ "$(cat "$scratch/cells/named/node")" = "cyfr-cyfr-example-com-$(cat "$scratch/cells/named/node" | sed 's/.*-//')" ] ||
-  fail "the named cell's node name is not its own: $(cat "$scratch/cells/named/node")"
+  fail "the named CYFR's node name is not its own: $(cat "$scratch/cells/named/node")"
 [ "$(DRIVE_SCRATCH="$scratch" DRIVE_CHECKOUT="$root" bash "$scratch/drive.sh" cell cell_proxy_port "$scratch/cells/named")" = 4502 ] ||
-  fail "cell_proxy_port does not answer the named cell's proxy listener port"
-pass "a named cell has the domain address cyfr access browser domain makes at its name, on three ports of its own, its proxy listener's the third"
+  fail "cell_proxy_port does not answer the named CYFR's proxy listener port"
+pass "a named CYFR has the domain address cyfr access browser domain makes at its name, on three ports of its own, its proxy listener's the third"
 
 : >"$scratch/calls.log"
 : >"$scratch/cli-writes-no-url"
 cp -a "$scratch/cells/local" "$scratch/cells/moved"
 key_before="$(value moved CYFR_SECRET_KEY_BASE)"
-[ "$(status_of cell cell_hostname "$scratch/cells/moved" other.example.com 4600)" = 0 ] || { cat "$scratch/out" >&2; fail "cell_hostname failed on a local cell"; }
-[ "$(calls args)" = "access browser domain --domain other.example.com --yes" ] || fail "cell_hostname ran cyfr $(calls args) on a local cell"
-[ "$(value moved CYFR_SECRET_KEY_BASE)" = "$key_before" ] || fail "the switch lost the cell's key base"
-[ "$(value moved CYFR_BROWSER)" = domain ] && [ "$(value moved CYFR_HOST)" = other.example.com ] || fail "the switched cell has no domain address at other.example.com"
+[ "$(status_of cell cell_hostname "$scratch/cells/moved" other.example.com 4600)" = 0 ] || { cat "$scratch/out" >&2; fail "cell_hostname failed on a local CYFR"; }
+[ "$(calls args)" = "access browser domain --domain other.example.com --yes" ] || fail "cell_hostname ran cyfr $(calls args) on a local CYFR"
+[ "$(value moved CYFR_SECRET_KEY_BASE)" = "$key_before" ] || fail "the switch lost the CYFR's key base"
+[ "$(value moved CYFR_BROWSER)" = domain ] && [ "$(value moved CYFR_HOST)" = other.example.com ] || fail "the switched CYFR has no domain address at other.example.com"
 [ "$(assigned moved CYFR_PUBLIC_URL)" = 0 ] || fail "the fixture wrote a CYFR_PUBLIC_URL the command line did not"
 rm -f "$scratch/cli-writes-no-url"
-pass "a local cell gets a domain address through cyfr access browser domain, its keys kept, and the fixture writes no address of its own"
+pass "a local CYFR gets a domain address through cyfr access browser domain, its keys kept, and the fixture writes no address of its own"
 
 printf '3\n' >"$scratch/cli-fails"
 [ "$(status_of cell cell_new "$scratch/cells/failed")" = 1 ] || fail "a command line that failed did not fail cell_new"
-has "cyfr init exited 3 for cell $scratch/cells/failed" "the failure names the command and the cell"
-has "the command line's output for cell" "the failure prints the command line's output"
+has "cyfr init exited 3 for CYFR $scratch/cells/failed" "the failure names the command and the CYFR"
+has "the command line's output for CYFR" "the failure prints the command line's output"
 if grep -qF stub-key-base-0123456789abcdef "$scratch/out"; then fail "the failure printed the key base the command line wrote"; fi
 rm -f "$scratch/cli-fails"
-pass "a failed command line fails the cell, printing its output redacted"
+pass "a failed command line fails the CYFR, printing its output redacted"
 
 mkdir -p "$scratch/cells/dotenv"
 cat >"$scratch/cells/dotenv/.env" <<'ENV'
@@ -605,9 +605,9 @@ case "$1" in
       # The cell's directory serves while its server runs, and stops with it.
       directory="$(cell_value "$WORK/cell" CYFR_DIRECTORY_URL)"
       pid="$(cat "$WORK/cell/directory/pid")"
-      curl -fsS -m 5 -o /dev/null "$directory/account/config.json" || fail "the cell's directory does not answer at $directory"
+      curl -fsS -m 5 -o /dev/null "$directory/account/config.json" || fail "the CYFR's directory does not answer at $directory"
       server_stop "$WORK/cell"
-      ! kill -0 "$pid" 2>/dev/null || fail "the cell's directory outlived its server"
+      ! kill -0 "$pid" 2>/dev/null || fail "the CYFR's directory outlived its server"
       ! curl -fsS -m 5 -o /dev/null "$directory/account/config.json" 2>/dev/null || fail "something still answers at $directory"
     fi
     ;;

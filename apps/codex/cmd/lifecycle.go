@@ -9,6 +9,7 @@ import (
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
+	"encoding/base32"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -83,6 +84,22 @@ func generateKeyring() (string, error) {
 	})
 	return string(ring), err
 }
+
+// generateInstanceID returns a new CYFR_INSTANCE_ID, the CYFR's id as cyfr
+// reads it (Prima.Instance.valid_id?/1): 10 random bytes in base32,
+// lowercase and unpadded, 16 characters of [a-z2-7]. It names the CYFR
+// for good, through every opening and restore, and its database records
+// it at the first opening, refusing one under another id.
+func generateInstanceID() (string, error) {
+	b := make([]byte, 10)
+	if _, err := rand.Read(b); err != nil {
+		return "", err
+	}
+	return strings.ToLower(base32.StdEncoding.EncodeToString(b)), nil
+}
+
+// instanceIDVar is the setting naming the CYFR this installation serves.
+const instanceIDVar = "CYFR_INSTANCE_ID"
 
 // keyringLabel is the label of the key init mints: a rotation adds the
 // next under a label of its own and keeps this one until every row is
@@ -161,7 +178,8 @@ func refuseEnv(format string, args ...any) error {
 // assignment, as compose, the engine and every read of the CLI read it,
 // and the editor writes over that one.
 //
-// The keyring, CYFR_CRYPTO_KEYRING, is minted for a fresh .env alone.
+// The keyring, CYFR_CRYPTO_KEYRING, and the CYFR's id, CYFR_INSTANCE_ID,
+// are minted for a fresh .env alone.
 // The runtime root and the runtime role's key are one pair: with neither, both
 // are minted; with the root alone, the key is derived from it for
 // LOCUS_RUNTIME_SERVICE_ID (wrk_locus when .env names none). The builds
@@ -255,6 +273,15 @@ func stackKeys(values map[string]string, fresh bool) (map[string]string, []envCh
 	// refuses it, naming the setting.
 	if fresh && values[keyringVar] == "" {
 		if err := mint(keyringVar, generateKeyring); err != nil {
+			return nil, nil, err
+		}
+	}
+
+	// The CYFR's id, minted once, when the CYFR is made: with a new .env.
+	// A .env from an earlier build is not given one; the boot refuses it,
+	// naming the setting.
+	if fresh && values[instanceIDVar] == "" {
+		if err := mint(instanceIDVar, generateInstanceID); err != nil {
 			return nil, nil, err
 		}
 	}
@@ -476,7 +503,7 @@ On macOS and Windows at a terminal, while Docker does not answer, init offers to
 
 The CYFR init makes has no browser address: it is reached from this machine, at its private address, http://h-<16 letters and digits>.localhost:<CYFR_PORT>, which its tunnel key names and which it keeps whatever browser address it is given. 'cyfr access browser tailnet' reaches it from your phone and laptop too, 'cyfr access browser domain --domain <your domain>' from the internet, and 'cyfr access browser proxy --domain <your domain>' through a proxy of your own. On Ubuntu 26.04 LTS on amd64 or arm64 at a terminal, on a machine with no desktop, init asks before it writes anything whether this machine's screen shows CYFR (1, the default) or keeps its login prompt (2); the first installs what 'cyfr screen on' installs, once .env is written. With --no-interactive nothing is asked, and the screen keeps its login prompt.
 
-.env gets the stack's keys: CYFR_SECRET_KEY_BASE, CYFR_LOCUS_BACKENDS_KEY, CYFR_SETUP_TOKEN, the runtime root CYFR_LOCUS_RUNTIME_ROOT with the LOCUS_RUNTIME_KEY derived from it for LOCUS_RUNTIME_SERVICE_ID (wrk_locus unless .env names another), and CYFR_LOCUS_BUILDS_KEY, so builds are on. A new .env also gets CYFR_CRYPTO_KEYRING, the keyring CYFR seals its data at rest with, which cyfr does not start without and nothing derives, and the tunnel key, each minted once: CYFR_LINK_KEY, its private half and pre-shared key, and CYFR_LINK_PUBLIC, its public half, which names the private address; a .env from an earlier build is not given one. CYFR_SETUP_TOKEN is the key of the setup link init prints last when it writes a new .env, <CYFR address>/setup#<token>: opened once CYFR is up, it sets up CYFR's first person, who administers it, with their account, and once someone is set up it opens nothing. Without the screen, on a machine with no display, init also prints the ssh command that brings the address to another computer. It also assigns CYFR_CORS_ALLOWED_ORIGINS the empty allowlist, since cyfr serves Prism, the API, /mcp and the tinctures from its own origin and no browser client of this stack is cross-origin; an allowlist .env assigns is the one that stands.
+.env gets the stack's keys: CYFR_SECRET_KEY_BASE, CYFR_LOCUS_BACKENDS_KEY, CYFR_SETUP_TOKEN, the runtime root CYFR_LOCUS_RUNTIME_ROOT with the LOCUS_RUNTIME_KEY derived from it for LOCUS_RUNTIME_SERVICE_ID (wrk_locus unless .env names another), and CYFR_LOCUS_BUILDS_KEY, so builds are on. A new .env also gets CYFR_CRYPTO_KEYRING, the keyring CYFR seals its data at rest with, which cyfr does not start without and nothing derives, CYFR_INSTANCE_ID, the id that names this CYFR and that its database records, and the tunnel key, each minted once: CYFR_LINK_KEY, its private half and pre-shared key, and CYFR_LINK_PUBLIC, its public half, which names the private address; a .env from an earlier build is not given one. CYFR_SETUP_TOKEN is the key of the setup link init prints last when it writes a new .env, <CYFR address>/setup#<token>: opened once CYFR is up, it sets up CYFR's first person, who administers it, with their account, and once someone is set up it opens nothing. Without the screen, on a machine with no display, init also prints the ssh command that brings the address to another computer. It also assigns CYFR_CORS_ALLOWED_ORIGINS the empty allowlist, since cyfr serves Prism, the API, /mcp and the tinctures from its own origin and no browser client of this stack is cross-origin; an allowlist .env assigns is the one that stands.
 
 Re-running in an existing project is safe: docker-compose.yml, Caddyfile and .env.example are kept if they already exist, and .env gains only the keys it lacks, the devices aside (above). A key already in .env is never rewritten, but CYFR_LOCUS_APPARMOR, which names the profile built into this cyfr, and neither is how CYFR is reached, which 'cyfr access' changes; a .env that does not say CYFR's browser address (no CYFR_BROWSER) is refused, and nothing is written. A service key without the root it derives from, or one that does not derive from the root beside it, is refused with a sentence naming the fix, and nothing is written. An empty or absent CYFR_LOCUS_BUILDS_KEY in an existing .env is builds turned off, and stays off. Use --force to re-fetch docker-compose.yml, Caddyfile, keeper.seccomp.json and container.seccomp.json.`,
 	Example: `  cyfr init

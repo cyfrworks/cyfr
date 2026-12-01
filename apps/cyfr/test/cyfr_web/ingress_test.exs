@@ -73,6 +73,9 @@ defmodule CyfrWeb.IngressTest do
 
   setup do
     Process.register(self(), @observer)
+    # Every route reaches one live CYFR, whatever its host: what the
+    # listeners refuse by route is `CyfrWeb.IngressInstanceTest`'s.
+    CyfrWeb.ServedInstance.serve()
     trust = Application.fetch_env(:sanctum, :proxy_trust)
 
     on_exit(fn ->

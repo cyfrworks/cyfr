@@ -77,6 +77,9 @@ defmodule CyfrWeb.IngressTunnelTest do
 
   setup tags do
     Cyfr.Test.Sandbox.setup!(tags)
+    # Every route reaches one live CYFR: the link's own checks are this
+    # test's, the choice `CyfrWeb.IngressInstanceTest`'s.
+    CyfrWeb.ServedInstance.serve()
     Link.changed_all()
     on_exit(fn -> Link.changed_all() end)
     Process.register(self(), @observer)
