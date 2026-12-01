@@ -66,28 +66,30 @@ defmodule Prima.Manifest.Provides do
 
   def words({:invalid_provides, {:undeclared_dependency, dependency}}) when is_binary(dependency),
     do:
-      "provides names #{dependency}, which dependencies.static does not; add it there, " <>
+      "provides names #{Prima.Manifest.key(dependency)}, which dependencies.static does not; add it there, " <>
         "or remove it from provides"
 
   def words({:invalid_provides, {:no_needs, dependency}}),
-    do: "provides.#{dependency} must be an object naming at least one need it provides"
+    do:
+      "provides.#{Prima.Manifest.key(dependency)} must be an object naming at least one need it provides"
 
   def words({:invalid_provides, {:invalid_need, dependency, need}}) when is_binary(need),
     do:
-      "provides.#{dependency} names #{need}, which is no need's name: a lowercase letter, " <>
+      "provides.#{Prima.Manifest.key(dependency)} names #{Prima.Manifest.key(need)}, which is no need's name: a lowercase letter, " <>
         "then up to 31 lowercase letters, digits, _ or -"
 
   def words({:invalid_provides, {:invalid_entry, dependency, need, reason}}),
-    do: "provides.#{dependency}.#{need} #{entry_words(reason)}"
+    do:
+      "provides.#{Prima.Manifest.key(dependency)}.#{Prima.Manifest.key(need)} #{entry_words(reason)}"
 
   def words({:invalid_provides, {:undeclared, dependency, need}}),
     do:
-      "provides gives #{dependency} the need #{need}, which #{dependency} does not declare; " <>
-        "remove it, or name a need #{dependency} declares"
+      "provides gives #{Prima.Manifest.key(dependency)} the need #{Prima.Manifest.key(need)}, which #{Prima.Manifest.key(dependency)} does not declare; " <>
+        "remove it, or name a need #{Prima.Manifest.key(dependency)} declares"
 
   def words({:invalid_provides, {:no_attach, dependency, need}}),
     do:
-      "provides gives #{dependency} the need #{need}, which #{dependency} only discloses " <>
+      "provides gives #{Prima.Manifest.key(dependency)} the need #{Prima.Manifest.key(need)}, which #{Prima.Manifest.key(dependency)} only discloses " <>
         "and never attaches, so providing it does nothing; remove it"
 
   def words({:invalid_provides, _detail}), do: "its provides are not valid"
@@ -98,7 +100,9 @@ defmodule Prima.Manifest.Provides do
     do: "must have its destination and its values"
 
   defp entry_words({:unknown_keys, keys}),
-    do: "has no key #{Enum.join(keys, ", ")}; its keys are destination and values"
+    do:
+      "has no key #{Enum.map_join(keys, ", ", &Prima.Manifest.key/1)}; its keys are " <>
+        "destination and values"
 
   defp entry_words({:invalid_destination, _reason}),
     do:

@@ -4,6 +4,8 @@
 defmodule Prima.ManifestTest do
   use ExUnit.Case, async: true
 
+  doctest Prima.Manifest
+
   import ExUnit.CaptureLog
 
   alias Prima.Manifest
@@ -277,6 +279,59 @@ defmodule Prima.ManifestTest do
 
         assert message == "The manifest is refused: #{Manifest.words(failure)}.", inspect(tag)
       end
+    end
+
+    test "a refused key, path or value is named printable and bounded, never raw" do
+      short = "probe\n\e[31mred"
+      long = String.duplicate("marker-", 572)
+
+      for raw <- [short, long],
+          manifest <- [
+            %{raw => true},
+            %{"examples" => %{raw => []}},
+            %{"agent" => %{raw => 1}},
+            %{"dependencies" => %{"static" => [raw]}},
+            %{"tincture" => %{"connect" => [raw]}},
+            %{"tincture" => %{"frame" => %{raw => 1}}},
+            %{"caps" => %{"storage" => %{"paths" => [raw]}}},
+            %{"caps" => %{raw => 1}},
+            %{"needs" => %{"api" => %{"type" => "api_key:x.com", "reason" => "r", raw => 1}}},
+            %{"needs" => %{raw => %{}}},
+            %{"provides" => %{raw => %{}}}
+          ] do
+        assert {:error, {:invalid_manifest, [failure]}} = validate(manifest)
+        words = Manifest.words(failure)
+
+        refute String.contains?(words, ["\n", "\e", String.slice(long, 0, 70)]),
+               "#{inspect(manifest, limit: 3, printable_limit: 20)} reads #{words}"
+      end
+
+      assert Prima.JCS.words(
+               {:invalid_value, ["dependencies", "dynamic", short], :nil_not_permitted}
+             ) ==
+               "dependencies.dynamic.probe??[31mred is null: remove the key; a digest covers " <>
+                 "text, whole numbers, true, false, lists and objects alone"
+
+      assert Prima.JCS.words(
+               {:invalid_value, ["dependencies", "dynamic", long], :nil_not_permitted}
+             ) =~
+               "dependencies.dynamic.a key of 4004 characters is null"
+    end
+
+    test "a credential need's empty hosts or paths is told it needs at least one" do
+      need = %{"type" => "api_key:x.com", "reason" => "r", "hosts" => ["x.com"]}
+
+      assert {:error, {:invalid_manifest, [hosts]}} =
+               validate(%{"needs" => %{"api" => Map.put(need, "hosts", [])}})
+
+      assert Manifest.words(hosts) == "needs.api.hosts must be a list of at least one host name"
+
+      assert {:error, {:invalid_manifest, [paths]}} =
+               validate(%{"needs" => %{"api" => Map.put(need, "paths", [])}})
+
+      assert Manifest.words(paths) ==
+               "needs.api.paths must be a list of at least one path, each beginning with /, " <>
+                 "or left out"
     end
 
     test "provides refusals the registry makes at publish read in the block's words" do

@@ -12,6 +12,8 @@ defmodule Compendium.ManifestRefusalsTest do
 
   use ExUnit.Case, async: false
 
+  import ExUnit.CaptureLog
+
   alias Arca.Test.UnitFixtures
   alias Compendium.Provider
 
@@ -97,7 +99,7 @@ defmodule Compendium.ManifestRefusalsTest do
   test "register answers each refused manifest in its block's words", %{ctx: ctx} do
     units = [
       {"r", "bad-identity", manifest("bad-identity", %{"name" => %{"wrong" => true}}),
-       "its name is an object, and must be text: bad-identity, as its folder names it"}
+       ~s(its name is an object, and must be text: "bad-identity", as its folder names it)}
       | refused_units()
     ]
 
@@ -136,15 +138,61 @@ defmodule Compendium.ManifestRefusalsTest do
           end
 
         assert {:error, reason} = result, name
-        {name, refused(reason)}
+        refusal = Sanctum.Refusals.classify(reason)
+        {name, {refusal.class, refusal.message}}
       end
 
     expected =
       for {_kind, name, _text, sentence} <- refused_units(),
           into: %{},
-          do: {name, "The manifest is refused: #{sentence}."}
+          do: {name, {:invalid_argument, "The manifest is refused: #{sentence}."}}
 
     assert answered == expected
+  end
+
+  # A short value with a newline and a terminal escape, and a 4,004
+  # character one: what a refusal names of each is printable and bounded.
+  @short "probe\n\e[31mred"
+  @long String.duplicate("marker-", 572)
+
+  defp raw?(text),
+    do: String.contains?(text, ["probe\n", "\e[31m", String.slice(@long, 0, 70)])
+
+  test "a refused manifest's raw input reaches neither the reply nor the log", %{ctx: ctx} do
+    units =
+      for {label, raw} <- [short: @short, long: @long],
+          {where, blocks} <- [
+            name: %{"name" => raw},
+            key: %{raw => true},
+            dependency: %{"dependencies" => %{"static" => [raw]}},
+            digest: %{"dependencies" => %{"dynamic" => %{raw => nil}}},
+            caps: %{"caps" => %{"storage" => %{"paths" => [raw], "actions" => ["read"]}}}
+          ] do
+        name = "raw-#{where}-#{label}"
+        manifest = Jason.encode!(Map.merge(%{"name" => name, "version" => @version}, blocks))
+        UnitFixtures.tenant_entry!(ctx, "r", "local", name, @version, manifest: manifest)
+        {name, label}
+      end
+
+    log =
+      capture_log(fn ->
+        assert {:ok, %{entries: entries}} =
+                 Provider.handle("entry", ctx, %{"action" => "register"})
+
+        send(self(), {:entries, entries})
+      end)
+
+    assert_received {:entries, entries}
+    answered = Map.new(entries, &{&1.name, &1[:error]})
+
+    for {name, label} <- units do
+      assert "The manifest is refused: " <> _ = answer = answered[name], name
+      refute raw?(answer), "#{name} answers #{answer}"
+      if label == :short, do: assert(answer =~ "probe??[31mred", "#{name} answers #{answer}")
+    end
+
+    assert log =~ "raw-name-short"
+    refute raw?(log), log
   end
 
   test "a version registered with no manifest file reads where its manifest goes", %{ctx: ctx} do
@@ -190,6 +238,8 @@ defmodule Compendium.ManifestRefusalsPullTest do
   """
 
   use ExUnit.Case, async: false
+
+  import ExUnit.CaptureLog
 
   alias Cyfr.Test.RegistryStub
 
@@ -258,5 +308,38 @@ defmodule Compendium.ManifestRefusalsPullTest do
              Map.new(cases, fn {name, _config, sentence} ->
                {name, "The manifest is refused: #{sentence}."}
              end)
+  end
+
+  test "a pull's refused config blob reaches neither the reply nor the log raw", %{
+    a: ctx,
+    agent: agent,
+    registry: registry
+  } do
+    :ok = Arca.ensure_roots(Sanctum.Context.actor(ctx))
+    RegistryStub.allow(agent, ["Bearer tok_a"])
+    long = String.duplicate("marker-", 572)
+
+    for {name, raw} <- [{"raw-key", "probe\n\e[31mred"}, {"long-key", long}] do
+      serve(agent, name, Jason.encode!(%{"name" => name, "version" => @version, raw => true}))
+
+      log =
+        capture_log(fn ->
+          assert {:error, reason} =
+                   Compendium.Provider.handle("entry", ctx, %{
+                     "action" => "pull",
+                     "reference" => "#{registry}/alice/r/#{name}:#{@version}"
+                   })
+
+          send(self(), {:answer, Sanctum.Refusals.classify(reason).message})
+        end)
+
+      assert_received {:answer, answer}
+      assert answer =~ "The manifest is refused: "
+      assert log =~ "Pull failed"
+
+      for text <- [answer, log] do
+        refute String.contains?(text, ["probe\n", "\e[31m", String.slice(long, 0, 70)]), text
+      end
+    end
   end
 end

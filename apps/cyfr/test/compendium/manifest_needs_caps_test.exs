@@ -415,12 +415,23 @@ defmodule Compendium.ManifestNeedsCapsTest do
       good = %{"tincture" => %{"connect" => ["api.example.com", "*.example.org"]}}
       assert :ok = Manifest.validate(good)
 
-      for bad <- ["*", "https://x.com", "1.2.3.4", "x.com/path", "x.com:8080", "evil.com\n"] do
+      # Each refused entry is named in quotes, a newline as a question mark.
+      for {bad, named} <- [
+            {"*", ~s("*")},
+            {"https://x.com", ~s("https://x.com")},
+            {"1.2.3.4", ~s("1.2.3.4")},
+            {"x.com/path", ~s("x.com/path")},
+            {"x.com:8080", ~s("x.com:8080")},
+            {"evil.com\n", ~s("evil.com?")}
+          ] do
         assert {:error, {:invalid_tincture, msg}} =
                  Manifest.validate(%{"tincture" => %{"connect" => [bad]}}),
                "#{inspect(bad)} must refuse"
 
-        assert msg =~ Prima.Manifest.show(bad)
+        assert msg ==
+                 "tincture.connect names #{named}; each entry is a bare domain such as " <>
+                   "api.example.com or *.example.com, with no scheme, port, path, IP address " <>
+                   "or bare wildcard"
       end
     end
 
@@ -428,13 +439,19 @@ defmodule Compendium.ManifestNeedsCapsTest do
       assert :ok =
                Manifest.validate(%{
                  "dependencies" => %{
-                   "static" => ["x:local.files", %{"ref" => "c:local.http"}],
+                   "static" => ["r:local.files", %{"ref" => "t:local.http"}],
                    "dynamic" => %{"discovery" => "entry.search"}
                  }
                })
 
       assert {:error, {:invalid_dependencies, _}} =
                Manifest.validate(%{"dependencies" => %{"static" => [%{"nope" => true}]}})
+
+      # A ref the activation cannot name is refused at the write, in the
+      # parse's own sentence.
+      assert {:error,
+              {:invalid_dependencies, "dependencies.static entry 1 names \"x:local.files\"" <> _}} =
+               Manifest.validate(%{"dependencies" => %{"static" => ["x:local.files"]}})
 
       assert {:error, {:invalid_dependencies, _}} =
                Manifest.validate(%{"dependencies" => %{"static" => "x:local.files"}})

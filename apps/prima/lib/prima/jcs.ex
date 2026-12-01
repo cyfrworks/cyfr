@@ -94,8 +94,8 @@ defmodule Prima.JCS do
     Enum.reduce(path, "", fn
       index, "" when is_integer(index) -> "item #{index + 1}"
       index, at when is_integer(index) -> "#{at} item #{index + 1}"
-      key, "" -> to_string(key)
-      key, at -> "#{at}.#{key}"
+      key, "" -> Prima.Manifest.key(key)
+      key, at -> "#{at}.#{Prima.Manifest.key(key)}"
     end)
   end
 

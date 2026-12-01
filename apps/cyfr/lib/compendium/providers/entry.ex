@@ -478,7 +478,10 @@ defmodule Compendium.Providers.Entry do
             broadcast_entries_changed(ctx)
 
           {:error, reason} ->
-            Logger.error("[Compendium.Providers.Entry] Pull failed: #{inspect(reason)}")
+            Logger.error(
+              "[Compendium.Providers.Entry] Pull failed: #{Prima.Refusal.log_text(reason)}"
+            )
+
             broadcast_progress(ctx, progress_id, :error, "Pull failed")
         end
 

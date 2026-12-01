@@ -105,7 +105,8 @@ defmodule Prima.Manifest.Caps do
     do: "caps.tools must be a list of tool names, such as entry.list or entry.*"
 
   def words({:invalid_caps, {:invalid_string_list, path, _value}}) when is_list(path),
-    do: "#{Enum.join(path, ".")} must be a list of text, none of it empty"
+    do:
+      "#{Enum.map_join(path, ".", &Prima.Manifest.key/1)} must be a list of text, none of it empty"
 
   def words({:invalid_caps, {:invalid_storage_path, path}}),
     do:
@@ -137,11 +138,14 @@ defmodule Prima.Manifest.Caps do
   def words({:invalid_caps, {:need_host_outside_egress, name, host}})
       when is_binary(name) and is_binary(host),
       do:
-        "needs.#{name} sends its credential to #{host}, which caps.egress.domains does not " <>
+        "needs.#{Prima.Manifest.key(name)} sends its credential to #{Prima.Manifest.show(host)}, " <>
+          "which caps.egress.domains does not " <>
           "reach; add the host there, or a wildcard that covers it"
 
   def words({:invalid_caps, {:unknown_keys, block, [_ | _] = keys}}) when is_atom(block),
-    do: "#{block_name(block)} has no key #{Enum.join(keys, ", ")}#{known(block)}"
+    do:
+      "#{block_name(block)} has no key #{Enum.map_join(keys, ", ", &Prima.Manifest.key/1)}" <>
+        known(block)
 
   def words({:invalid_caps, _detail}), do: "its caps are not valid"
 
@@ -150,7 +154,7 @@ defmodule Prima.Manifest.Caps do
   defp canonical(path) do
     case Prima.EntryPath.door_path(path) do
       canonical when is_binary(canonical) and canonical != path ->
-        ", which the storage reaches as #{canonical}; write it so"
+        ", which the storage reaches as #{Prima.Manifest.show(canonical)}; write it so"
 
       _other ->
         ", which is no storage path; name a folder as data/notes/"

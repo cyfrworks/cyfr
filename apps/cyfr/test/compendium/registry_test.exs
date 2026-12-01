@@ -1335,7 +1335,7 @@ defmodule Compendium.RegistryTest do
           {"index.html", "<html></html>"}
         ])
 
-      assert {:error, {:dependency_extraction_failed, _}} =
+      assert {:error, {:invalid_manifest, [{:invalid_dependencies, _}]}} =
                Registry.publish_tincture_archive(ctx, archive, %{
                  name: "dep-broken",
                  version: "1.0.0",

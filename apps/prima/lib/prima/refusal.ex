@@ -467,6 +467,23 @@ defmodule Prima.Refusal do
   def message(reason), do: classify(reason).message
 
   @doc """
+  What a log line says of `reason`: the sentence this table gives it,
+  which names a refused manifest's input only as `Prima.Manifest.show/1`
+  and `Prima.Manifest.key/1` do, or for a reason the table does not know
+  its shape (`Prima.LoggerContext.shape/1`), never its value. A log line
+  about a refusal carries this, never the raw term.
+  """
+  @spec log_text(term()) :: String.t()
+  def log_text(%__MODULE__{message: message}), do: message
+
+  def log_text(reason) do
+    case row(reason) do
+      {_class, message} -> message
+      nil -> Prima.LoggerContext.shape(reason)
+    end
+  end
+
+  @doc """
   What the person does on the Aqua page about the crew's grant in
   `state` (`:agent_changed`, `:ungranted` or `:grant_revoked`), in the
   words its refusals end with where nothing else is offered.

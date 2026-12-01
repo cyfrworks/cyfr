@@ -37,7 +37,9 @@ defmodule Prima.Manifest.DependenciesTest do
     assert Dependencies.from_manifest(%{dependencies: %{static: [@ref]}}) == {:ok, []}
 
     manifest = %{"dependencies" => %{"static" => [%{ref: @ref}]}}
-    assert {:error, "Invalid dependency entry" <> _} = Dependencies.from_manifest(manifest)
+
+    assert {:error, "dependencies.static entry 1 is an object; each entry is a reference" <> _} =
+             Dependencies.from_manifest(manifest)
   end
 
   test "a malformed block fails whole rather than declaring nothing" do

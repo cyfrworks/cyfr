@@ -41,6 +41,9 @@ defmodule Prima.Manifest do
 
   @max_examples 16
 
+  # The longest string or key a refusal names as itself.
+  @shown_bytes 64
+
   @one_object "a manifest is one JSON object of its keys, such as name and version"
 
   # The blocks whose refusal is a term of their own, worded by their
@@ -80,20 +83,32 @@ defmodule Prima.Manifest do
   def words({tag, sentence}) when is_failure(tag, sentence), do: sentence
 
   @doc """
-  A value a refusal names, by its shape and never a term's inspection,
-  so a sentence stays a sentence: a short string as itself in quotes
-  (a control character as `?`), a longer one by its length, a number or
-  a boolean as itself, and anything else by its kind.
+  A manifest value a refusal names, by its shape and never a term's
+  inspection, so a sentence stays a sentence: a string of at most
+  #{@shown_bytes} bytes as itself in quotes, a longer one by its length,
+  a number or a boolean as itself, and anything else by its kind. Every
+  control or format character (`\\p{Cc}`, `\\p{Cf}`: a newline, a
+  terminal escape, a direction override) reads as `?`, so the sentence is
+  one line of text wherever it lands: a tool's reply, the CLI's output, a
+  log line.
+
+  It neither escapes markup, which Prism escapes where it renders a
+  sentence, nor hides secrets: a short value is shown as it is. Keys and
+  paths go through `key/1`.
 
       iex> Prima.Manifest.show("api.example.com")
       ~s("api.example.com")
+
+      iex> Prima.Manifest.show("a\\nb")
+      ~s("a?b")
 
       iex> Prima.Manifest.show(%{"a" => 1})
       "an object"
   """
   @spec show(term()) :: String.t()
-  def show(value) when is_binary(value) and byte_size(value) <= 64,
-    do: ~s("#{String.replace(value, ~r/[\x00-\x1F\x7F]/u, "?")}")
+  def show(value) when is_binary(value) and byte_size(value) <= @shown_bytes do
+    if String.valid?(value), do: ~s("#{printable(value)}"), else: printable(value)
+  end
 
   def show(value) when is_binary(value), do: "a string of #{String.length(value)} characters"
   def show(nil), do: "nothing"
@@ -101,6 +116,35 @@ defmodule Prima.Manifest do
   def show(value) when is_list(value), do: "a list"
   def show(value) when is_map(value), do: "an object"
   def show(_value), do: "a value of another kind"
+
+  @doc """
+  A manifest key, or a segment of a path into a manifest, as a refusal
+  names it: `show/1`'s rule without the quotes, since a key sits inside a
+  dotted path; one longer than #{@shown_bytes} bytes reads as its length.
+
+      iex> Prima.Manifest.key("setup")
+      "setup"
+
+      iex> Prima.Manifest.key("a\\e[0m")
+      "a?[0m"
+  """
+  @spec key(term()) :: String.t()
+  def key(key) when is_binary(key) and byte_size(key) <= @shown_bytes, do: printable(key)
+  def key(key) when is_binary(key), do: "a key of #{String.length(key)} characters"
+  def key(key) when is_integer(key), do: Integer.to_string(key)
+
+  def key(key) when is_atom(key) and not is_nil(key) and not is_boolean(key),
+    do: key(Atom.to_string(key))
+
+  def key(other), do: show(other)
+
+  # Every control and format character as `?`; text that is not UTF-8
+  # reads as its length, since no character of it can be named.
+  defp printable(text) do
+    if String.valid?(text),
+      do: String.replace(text, ~r/[\p{Cc}\p{Cf}]/u, "?"),
+      else: "text of #{byte_size(text)} bytes that is not UTF-8"
+  end
 
   @doc """
   An entry's manifest from its text, or the refusal a person reads for
@@ -288,15 +332,15 @@ defmodule Prima.Manifest do
       [] ->
         :ok
 
-      [key] ->
+      [one] ->
         {:error,
          {:unknown_manifest_keys,
-          "#{key} is no manifest key; remove it, or use one of #{Enum.join(@known_keys, ", ")}"}}
+          "#{key(one)} is no manifest key; remove it, or use one of #{Enum.join(@known_keys, ", ")}"}}
 
       keys ->
         {:error,
          {:unknown_manifest_keys,
-          "#{Enum.join(Enum.sort(keys), ", ")} are no manifest keys; remove them, or use one " <>
+          "#{Enum.map_join(Enum.sort(keys), ", ", &key/1)} are no manifest keys; remove them, or use one " <>
             "of #{Enum.join(@known_keys, ", ")}"}}
     end
   end
@@ -336,7 +380,7 @@ defmodule Prima.Manifest do
       {name, _list} ->
         {:error,
          {:invalid_examples,
-          "examples.#{name} must be a function's name keying at most #{@max_examples} " <>
+          "examples.#{key(name)} must be a function's name keying at most #{@max_examples} " <>
             "objects, each with its args as an object"}}
     end
   end
@@ -367,7 +411,7 @@ defmodule Prima.Manifest do
       extras != [] ->
         {:error,
          {:invalid_agent,
-          "agent has no key #{Enum.join(Enum.sort(extras), ", ")}; its keys are brain and model"}}
+          "agent has no key #{Enum.map_join(Enum.sort(extras), ", ", &key/1)}; its keys are brain and model"}}
 
       not valid_agent_brain?(agent["brain"]) ->
         {:error, {:invalid_agent, "agent.brain must be a reagent's reference at its name"}}
@@ -451,8 +495,8 @@ defmodule Prima.Manifest do
   # validator, not surface later as a per-caller parse error. `static` is
   # the resolvable list; `dynamic` is a free-form discovery descriptor
   # (only its presence is read), so only its container shape is held.
-  defp validate_dependencies_block(%{"dependencies" => deps}) when is_map(deps) do
-    with :ok <- validate_static_deps(deps["static"]) do
+  defp validate_dependencies_block(%{"dependencies" => deps} = manifest) when is_map(deps) do
+    with :ok <- static_deps(manifest) do
       case deps["dynamic"] do
         nil ->
           :ok
@@ -472,26 +516,13 @@ defmodule Prima.Manifest do
 
   defp validate_dependencies_block(_), do: :ok
 
-  defp validate_static_deps(nil), do: :ok
-
-  defp validate_static_deps(list) when is_list(list) do
-    case Enum.find_index(list, &(not valid_dependency_entry?(&1))) do
-      nil ->
-        :ok
-
-      index ->
-        {:error,
-         {:invalid_dependencies,
-          "dependencies.static entry #{index + 1} is #{show(Enum.at(list, index))}; each " <>
-            "entry is a reference such as r:local.helper, or an object whose ref is one"}}
+  # `static` is read by the one parse its readers share
+  # (`Prima.Manifest.Dependencies`), so a ref the activation cannot name
+  # is refused here, at the write, in that parse's sentence.
+  defp static_deps(manifest) do
+    case Prima.Manifest.Dependencies.from_manifest(manifest) do
+      {:ok, _static} -> :ok
+      {:error, sentence} -> {:error, {:invalid_dependencies, sentence}}
     end
   end
-
-  defp validate_static_deps(_other) do
-    {:error, {:invalid_dependencies, "dependencies.static must be a list"}}
-  end
-
-  defp valid_dependency_entry?(entry) when is_binary(entry), do: true
-  defp valid_dependency_entry?(%{"ref" => ref}) when is_binary(ref), do: true
-  defp valid_dependency_entry?(_), do: false
 end

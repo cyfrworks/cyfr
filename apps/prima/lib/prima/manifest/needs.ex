@@ -121,7 +121,7 @@ defmodule Prima.Manifest.Needs do
     do: "needs must be an object of need names, each to the need it declares"
 
   def words({:invalid_needs, {:need_not_a_map, name}}),
-    do: "needs.#{name} must be an object with at least its type and its reason"
+    do: "#{at(name)} must be an object with at least its type and its reason"
 
   def words({:invalid_needs, {:invalid_name, name}}),
     do:
@@ -130,59 +130,74 @@ defmodule Prima.Manifest.Needs do
 
   def words({:invalid_needs, {:unknown_keys, name, [_ | _] = keys}}) when is_binary(name),
     do:
-      "needs.#{name} has no key #{Enum.join(keys, ", ")}; its keys are " <>
+      "#{at(name)} has no key #{Enum.map_join(keys, ", ", &Prima.Manifest.key/1)}; its keys are " <>
         Enum.join(@entry_keys, ", ")
 
   def words({:invalid_needs, {:invalid_type, name, type}}) when is_binary(name),
     do:
-      "needs.#{name} has the type #{Prima.Manifest.show(type)}, which is no need type; " <>
+      "#{at(name)} has the type #{Prima.Manifest.show(type)}, which is no need type; " <>
         "a type is a kind and a provider, such as api_key:openai.com, its kind one of " <>
         Enum.join(@kinds, ", ")
 
   def words({:invalid_needs, {:reason_required, name}}),
-    do: "needs.#{name} must have a reason: the sentence a person reads when asked for it"
+    do: "#{at(name)} must have a reason: the sentence a person reads when asked for it"
+
+  # A need's hosts and paths, when given, name at least one entry; its
+  # other lists may be empty.
+  def words({:invalid_needs, {:invalid_list, name, :hosts}}),
+    do: "#{at(name)}.hosts must be a list of at least one host name"
+
+  def words({:invalid_needs, {:invalid_list, name, :paths}}),
+    do:
+      "#{at(name)}.paths must be a list of at least one path, each beginning with /, " <>
+        "or left out"
 
   def words({:invalid_needs, {:invalid_list, name, key}}),
-    do: "needs.#{name}.#{key} must be a list of text, none of it empty"
+    do: "#{at(name)}.#{key} must be a list of text, none of it empty"
 
   def words({:invalid_needs, {:scopes_on_non_oauth, name}}),
-    do: "needs.#{name} has scopes, which only an oauth need has; remove them"
+    do: "#{at(name)} has scopes, which only an oauth need has; remove them"
 
   def words({:invalid_needs, {:invalid_required, name, _value}}),
-    do: "needs.#{name}.required must be true or false"
+    do: "#{at(name)}.required must be true or false"
 
   def words({:invalid_needs, {:invalid_disclose, name, _value}}),
-    do: "needs.#{name}.disclose must be true or false"
+    do: "#{at(name)}.disclose must be true or false"
 
   def words({:invalid_needs, {:not_a_credential, name, keys}}),
     do:
-      "needs.#{name} names a reagent, which takes no #{Enum.join(keys, ", ")}; " <>
+      "#{at(name)} names a reagent, which takes no #{Enum.join(keys, ", ")}; " <>
         "remove #{if length(keys) == 1, do: "it", else: "them"}"
 
   def words({:invalid_needs, {:hosts_required, name}}),
-    do: "needs.#{name} must name its hosts: where the reagent sends this credential"
+    do: "#{at(name)} must name its hosts: where the reagent sends this credential"
 
   def words({:invalid_needs, {:invalid_host, name, host}}),
-    do: "needs.#{name}.hosts names #{Prima.Manifest.show(host)}, which is no host name"
+    do: "#{at(name)}.hosts names #{Prima.Manifest.show(host)}, which is no host name"
 
   def words({:invalid_needs, {:invalid_path, name, path}}),
     do:
-      "needs.#{name}.paths names #{Prima.Manifest.show(path)}, which is no path; " <>
+      "#{at(name)}.paths names #{Prima.Manifest.show(path)}, which is no path; " <>
         "a path begins with /"
 
   def words({:invalid_needs, {:too_many, name, key}}),
-    do: "needs.#{name}.#{key} names more than #{Prima.Destination.max_entries()} entries"
+    do: "#{at(name)}.#{key} names more than #{Prima.Destination.max_entries()} entries"
 
   def words({:invalid_needs, {:invalid_attach, name, reason}}),
-    do: "needs.#{name}.attach #{attach_words(reason)}"
+    do: "#{at(name)}.attach #{attach_words(reason)}"
 
   def words({:invalid_needs, _detail}), do: "its needs are not valid"
+
+  # A need's place in the manifest, its name as a refusal names a key.
+  defp at(name), do: "needs.#{Prima.Manifest.key(name)}"
 
   defp attach_words(:malformed_attach),
     do: "must be an object of in, name and template"
 
   defp attach_words({:unknown_keys, keys}),
-    do: "has no key #{Enum.join(keys, ", ")}; its keys are in, name and template"
+    do:
+      "has no key #{Enum.map_join(keys, ", ", &Prima.Manifest.key/1)}; its keys are in, " <>
+        "name and template"
 
   defp attach_words(:template_required),
     do:
@@ -196,7 +211,7 @@ defmodule Prima.Manifest.Needs do
 
   defp attach_words({:reserved_header, name}),
     do:
-      "names #{name}, a header that routes or frames the request and is never attached; " <>
+      "names #{Prima.Manifest.show(name)}, a header that routes or frames the request and is never attached; " <>
         "attach to another header"
 
   defp attach_words({:invalid_template, _template}),

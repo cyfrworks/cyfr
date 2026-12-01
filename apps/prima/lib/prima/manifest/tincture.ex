@@ -966,8 +966,14 @@ defmodule Prima.Manifest.Tincture do
     end
   end
 
+  # A key no block knows, as a refusal names a key (`Prima.Manifest.key/1`).
   defp extra_keys(map, known),
-    do: map |> Map.keys() |> Enum.reject(&(&1 in known)) |> Enum.map(&to_string/1) |> Enum.sort()
+    do:
+      map
+      |> Map.keys()
+      |> Enum.reject(&(&1 in known))
+      |> Enum.sort()
+      |> Enum.map(&Prima.Manifest.key/1)
 
   defp identifier?(value), do: is_binary(value) and Regex.match?(@identifier, value)
   defp name?(value), do: identifier?(value)

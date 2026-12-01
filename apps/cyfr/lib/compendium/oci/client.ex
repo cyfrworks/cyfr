@@ -136,7 +136,10 @@ defmodule Compendium.OCI.Client do
         {:error, reason}
 
       {:error, reason} ->
-        Logger.error("[Compendium.OCI.Client] Pull failed for #{oci_ref}: #{inspect(reason)}")
+        Logger.error(
+          "[Compendium.OCI.Client] Pull failed for #{oci_ref}: #{Prima.Refusal.log_text(reason)}"
+        )
+
         # A refusal of the table (a damaged stored credential) answers as
         # itself; anything else is this operation's failure, in words.
         if Prima.Refusal.reason?(reason),

@@ -639,14 +639,16 @@ defmodule Compendium.Registry do
   end
 
   # The field as the manifest gives it and as the entry's folder names it,
-  # each as text, never a term's inspection.
+  # each as a refusal names a value (`Prima.Manifest.show/1`).
   defp identity_words(field, declared, actual) when is_binary(declared),
-    do: "its #{field} is #{declared}, and its folder names #{actual}: make them the same"
+    do:
+      "its #{field} is #{Prima.Manifest.show(declared)}, and its folder names " <>
+        "#{Prima.Manifest.show(actual)}: make them the same"
 
   defp identity_words(field, declared, actual),
     do:
       "its #{field} is #{Prima.Manifest.show(declared)}, and must be text: " <>
-        "#{actual}, as its folder names it"
+        "#{Prima.Manifest.show(actual)}, as its folder names it"
 
   # An entry's manifest declares the kind it registers as: its blocks
   # (`Prima.Manifest.kind/1`) and the letter its directory or ingress gives
