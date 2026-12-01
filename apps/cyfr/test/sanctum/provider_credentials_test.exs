@@ -143,7 +143,7 @@ defmodule Sanctum.ProviderCredentialsTest do
                )
 
       # No Context argument exists on this path — the read is keyed by tenant
-      # alone, which is exactly why an executing component's context can no
+      # alone, which is exactly why an executing reagent's context can no
       # longer reach the client secret through a permission set.
       assert {:ok, _} = ProviderCredentials.fetch_for_oauth(ctx.athanor_id, "google")
       assert {:error, _} = ProviderCredentials.fetch_for_oauth("ath_other", "google")

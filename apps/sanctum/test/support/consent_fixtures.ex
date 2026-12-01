@@ -5,7 +5,7 @@ defmodule Sanctum.Test.ConsentFixtures do
   @moduledoc """
   Seeds a bindable owner profile so tests can create profile-bound
   registrations (webhooks, schedules) without walking the full consent
-  sheet, and connects a key to a component through the full walk
+  sheet, and connects a key to a reagent through the full walk
   (`bind_key!/4`).
 
   `bindable_profile/3` writes the profile and its first revision the way
@@ -33,7 +33,7 @@ defmodule Sanctum.Test.ConsentFixtures do
   spells the id and replaces whatever is there.
   """
   def bindable_profile(%Context{} = ctx, target_ref, opts \\ []) do
-    {:ok, name_ref} = Prima.ComponentRef.to_name_ref(target_ref)
+    {:ok, name_ref} = Prima.EntryRef.to_name_ref(target_ref)
     # The smallest policy a head can hold and still be read: a blob that
     # parses and grants nothing. A head whose bytes are no blob is a damaged
     # head, which the loader and the grant plan refuse as such.
@@ -105,13 +105,13 @@ defmodule Sanctum.Test.ConsentFixtures do
 
   @doc """
   Connect a key to `ref` as a person does: a new vault entry holding
-  `fields`, bound to the component's `api_key` need through the consent
+  `fields`, bound to the reagent's `api_key` need through the consent
   walk (plan, preview, commit) under the profile `opts[:label]` (default
   `"default"`).
 
-  The component reads the key itself, so the entry is created disclosed
+  The reagent reads the key itself, so the entry is created disclosed
   (`disclose: true`), to `opts[:destination]` or the hosts the
-  component's `api_key` need calls, as a consent matches an entry to a
+  reagent's `api_key` need calls, as a consent matches an entry to a
   need, and labelled with the provider that need names. Answers the
   entry.
   """
@@ -157,11 +157,11 @@ defmodule Sanctum.Test.ConsentFixtures do
     entry
   end
 
-  # `ref`'s credential need `need`, read from the component's manifest as
+  # `ref`'s credential need `need`, read from the entry's manifest as
   # a consent reads it.
   defp declared_need!(ctx, ref, need) do
-    {:ok, cref} = Prima.ComponentRef.parse(ref)
-    {:ok, row} = Sanctum.Consent.Components.get_latest(ctx, cref.name, cref.namespace, cref.kind)
+    {:ok, cref} = Prima.EntryRef.parse(ref)
+    {:ok, row} = Sanctum.Consent.Entries.get_latest(ctx, cref.name, cref.namespace, cref.kind)
     {:ok, manifest} = Prima.Manifest.decode_strict(Map.get(row, :manifest))
     Enum.find(Prima.Manifest.Needs.from_manifest(manifest), &(&1.name == need))
   end
@@ -256,7 +256,7 @@ defmodule Sanctum.Test.ConsentFixtures do
   grant and a commit the person makes revises it. Answers the profile id.
   """
   def grant_tincture!(%Context{} = ctx, ref, revision \\ 1) do
-    {:ok, %{name: name}} = Prima.ComponentRef.parse(ref)
+    {:ok, %{name: name}} = Prima.EntryRef.parse(ref)
     profile_id = "prof_" <> String.replace(name, "-", "_")
 
     :ok =

@@ -144,7 +144,7 @@ defmodule Opus.AttemptSlotWaitTest do
 
     Cyfr.Test.Sandbox.stop_work_on_exit()
 
-    {:ok, component} =
+    {:ok, entry} =
       Compendium.Registry.publish_bytes(
         ctx,
         Cyfr.Test.Guests.wasm(:reagent),
@@ -156,7 +156,7 @@ defmodule Opus.AttemptSlotWaitTest do
     # sandbox's: every run of these tests draws on them.
     ScriptedWorker.fresh_limits!(ctx, [@ref])
 
-    {:ok, ctx: ctx, component: component}
+    {:ok, ctx: ctx, entry: entry}
   end
 
   # ---------------------------------------------------------------------------
@@ -470,9 +470,9 @@ defmodule Opus.AttemptSlotWaitTest do
   # ---------------------------------------------------------------------------
 
   describe "a background root queued under its athanor's full share" do
-    setup %{ctx: ctx, component: component} do
+    setup %{ctx: ctx, entry: entry} do
       serve!([{:output, %{"ran" => true}}])
-      consent!(ctx, component)
+      consent!(ctx, entry)
       :ok
     end
 
@@ -572,7 +572,7 @@ defmodule Opus.AttemptSlotWaitTest do
   end
 
   # An owner profile whose consent admits the node at ingress.
-  defp consent!(ctx, component) do
+  defp consent!(ctx, entry) do
     profile = %{
       id: "prof-slot-wait",
       kind: :owner,
@@ -607,7 +607,7 @@ defmodule Opus.AttemptSlotWaitTest do
               }
             }
           }),
-        activation: %{@node => component.release_digest},
+        activation: %{@node => entry.release_digest},
         vault_refs: []
       })
   end

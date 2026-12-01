@@ -113,7 +113,7 @@ fn run(
     relay: Option<UnixStream>,
 ) -> u8 {
     // As many workers as the runner's processors (`available_parallelism`
-    // reads its quota), so a formula's children need not wait for each
+    // reads its quota), so a reagent's children need not wait for each
     // other; the loop over the control channel runs on this thread.
     let workers = std::thread::available_parallelism().map_or(1, std::num::NonZero::get);
     let runtime = match tokio::runtime::Builder::new_multi_thread()
@@ -136,7 +136,7 @@ fn run(
         }
     };
     // Each attempt's budget, lease and close run on this thread with the
-    // loop (`cyfr_runner::subtree::serve`); its component's work on the
+    // loop (`cyfr_runner::subtree::serve`); its reagent's work on the
     // workers.
     let status = runtime.block_on(async move {
         let relay_at = match relay {

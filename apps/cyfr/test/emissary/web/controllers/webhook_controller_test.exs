@@ -72,17 +72,22 @@ defmodule Emissary.Web.WebhookControllerTest do
   end
 
   defp create_hook!(ctx, name, opts \\ %{}) do
-    comp = "wh-target-#{System.unique_integer([:positive])}"
-    Sanctum.Test.ComponentHelpers.register_test_component(comp, "1.0.0", "r", %{})
+    target = "wh-target-#{System.unique_integer([:positive])}"
+    Sanctum.Test.EntryHelpers.register_test_entry(target, "1.0.0", "r", %{})
     # A webhook's runs are webhook runs: the grant names them.
     profile =
-      Sanctum.Test.ConsentFixtures.bindable_profile(ctx, "r:local.#{comp}")
+      Sanctum.Test.ConsentFixtures.bindable_profile(ctx, "r:local.#{target}")
 
     {:ok, result} =
       Sanctum.TestContext.create_webhook(
         ctx,
         Map.merge(
-          %{name: name, target_ref: "r:local.#{comp}", function: "api#run", profile_id: profile},
+          %{
+            name: name,
+            target_ref: "r:local.#{target}",
+            function: "api#run",
+            profile_id: profile
+          },
           opts
         )
         |> Map.put_new(:replay_protection, "none")
@@ -99,12 +104,12 @@ defmodule Emissary.Web.WebhookControllerTest do
   end
 
   # The functions document an entry's row holds, replaced as stored
-  # (`Arca.Schemas.Component`).
+  # (`Arca.Schemas.Entry`).
   defp put_functions!(name, functions) do
     import Ecto.Query, only: [where: 3]
 
     {1, _} =
-      Arca.Schemas.Component
+      Arca.Schemas.Entry
       |> where([e], e.name == ^name and e.kind == "r")
       |> Arca.Repo.update_all(set: [functions: Jason.encode!(functions)])
 
@@ -205,18 +210,18 @@ defmodule Emissary.Web.WebhookControllerTest do
       athanor = Sanctum.Test.People.athanor!(creator)
       in_athanor = %{ctx | user_id: creator.id, athanor_id: athanor.id}
 
-      comp = "wh-chan-#{n}"
+      target = "wh-chan-#{n}"
 
-      Sanctum.Test.ComponentHelpers.register_test_component(comp, "1.0.0", "r", %{}, in_athanor)
+      Sanctum.Test.EntryHelpers.register_test_entry(target, "1.0.0", "r", %{}, in_athanor)
 
       profile =
-        Sanctum.Test.ConsentFixtures.bindable_profile(in_athanor, "r:local.#{comp}")
+        Sanctum.Test.ConsentFixtures.bindable_profile(in_athanor, "r:local.#{target}")
 
       {:ok, %{slug: slug, secret: secret}} =
         Sanctum.TestContext.create_webhook(in_athanor, %{
           name: "channel",
           replay_protection: "none",
-          target_ref: "r:local.#{comp}",
+          target_ref: "r:local.#{target}",
           function: "api#run",
           profile_id: profile
         })
@@ -461,7 +466,7 @@ defmodule Emissary.Web.WebhookControllerTest do
       name = "wh-run-#{System.unique_integer([:positive])}"
       reference = "r:local.#{name}"
 
-      {:ok, component} =
+      {:ok, entry} =
         Compendium.Registry.publish_bytes(
           ctx,
           Cyfr.Test.Guests.wasm(:reagent),
@@ -501,7 +506,7 @@ defmodule Emissary.Web.WebhookControllerTest do
                   }
                 }
               }),
-            activation: %{reference => component.release_digest},
+            activation: %{reference => entry.release_digest},
             # A delivery's run is a webhook run: the grant names it.
             vault_refs: []
           }
@@ -787,7 +792,7 @@ defmodule Emissary.Web.WebhookControllerTest do
       on_exit(fn -> Application.put_env(:cyfr, :locus_runtime_workers, previous) end)
 
       Application.put_env(:cyfr, :locus_runtime_workers, [
-        Map.put(endpoint, :components, ["r:local.another-reagent"])
+        Map.put(endpoint, :reagents, ["r:local.another-reagent"])
       ])
 
       assert Opus.available?()

@@ -102,8 +102,8 @@ defmodule Sanctum.ApiKeyTest do
 
         capture_log(fn ->
           for target <- [
-                {:component, "r:local.ship:1.0.0"},
-                {:component, "r:local.other:1.0.0"},
+                {:reagent, "r:local.ship:1.0.0"},
+                {:reagent, "r:local.other:1.0.0"},
                 {:outside, "greeter:hello"}
               ] do
             assert {:error, :invalid_api_key} = ApiKey.admit_tool(key_ctx, target)
@@ -131,7 +131,7 @@ defmodule Sanctum.ApiKeyTest do
                  create_key(ctx, %{name: "narrow", tools: [tool]})
       end
 
-      # A component by its canonical name; an outside server's tool as
+      # An entry by its canonical name; an outside server's tool as
       # written.
       named = ["r:local.ship", "r:acme.io.fetch", "greeter:hello"]
 

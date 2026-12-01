@@ -180,7 +180,7 @@ defmodule Arca.ExecutionTest do
         athanor_id: @athanor,
         started_at: DateTime.utc_now(),
         status: "running",
-        kind: "component"
+        kind: "entry"
       }
 
       changeset = Row.start_changeset(attrs)
@@ -198,14 +198,14 @@ defmodule Arca.ExecutionTest do
         started_at: DateTime.utc_now(),
         status: "running",
         function: "api#run",
-        component_digest: "sha256:abc123",
+        reference_digest: "sha256:abc123",
         input_hash: "def456"
       }
 
       changeset = Row.start_changeset(attrs)
       assert changeset.valid?
       assert Ecto.Changeset.get_field(changeset, :function) == "api#run"
-      assert Ecto.Changeset.get_field(changeset, :component_digest) == "sha256:abc123"
+      assert Ecto.Changeset.get_field(changeset, :reference_digest) == "sha256:abc123"
     end
   end
 
@@ -356,12 +356,12 @@ defmodule Arca.ExecutionTest do
         completed_at: DateTime.utc_now(),
         duration_ms: 50,
         status: "failed",
-        error_message: "Component crashed"
+        error_message: "Reagent crashed"
       }
 
       changeset = Row.complete_changeset(execution, attrs)
       assert changeset.valid?
-      assert Ecto.Changeset.get_field(changeset, :error_message) == "Component crashed"
+      assert Ecto.Changeset.get_field(changeset, :error_message) == "Reagent crashed"
     end
 
     test "keeps a failed error's refusal class, one of the refusal table's alone" do

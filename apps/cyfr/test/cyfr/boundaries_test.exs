@@ -347,7 +347,7 @@ defmodule Cyfr.BoundariesTest do
   end
 
   describe "the storage doors" do
-    # The files and records doors sit below the identity and component
+    # The files and records doors sit below the identity and Compendium
     # domains: they take the actor the gate projects and name only Arca,
     # the contracts and Elixir. A reach back up (a namespace policy, the
     # context, a manifest owner above) is refused here as well as by the
@@ -368,7 +368,7 @@ defmodule Cyfr.BoundariesTest do
 
       assert reached != [], "the scan of the storage doors found no names"
       assert {"Prima.Manifest", :prima} in reached
-      assert {"Prima.ComponentNamespace", :prima} in reached
+      assert {"Prima.EntryNamespace", :prima} in reached
 
       above =
         for {module, layer} <- reached, layer not in [:arca, :prima, :outside], do: module
@@ -1022,9 +1022,9 @@ defmodule Cyfr.BoundariesTest do
     end
 
     # A canvas activation spends the validation credential its trial ran
-    # under; the component domain reaches the frame credentials for that
+    # under; the Compendium domain reaches the frame credentials for that
     # spend alone, and the shell mints them.
-    test "the component domain spends a validation credential from the canvas activation alone" do
+    test "the Compendium domain spends a validation credential from the canvas activation alone" do
       assert Boundaries.sanctum_exports()["Sanctum.TinctureAuth"][:consume_validation] == 3
 
       callers =
@@ -1080,7 +1080,7 @@ defmodule Cyfr.BoundariesTest do
       assert callers == ["Elixir.Prism.CanvasValidation"]
 
       # The frames read the grant revision a credential binds through the
-      # component domain, never through consent's own entries.
+      # Compendium domain, never through consent's own entries.
       prism =
         for path <- beams(:cyfr),
             Beams.production?(path),
@@ -1503,7 +1503,7 @@ defmodule Cyfr.BoundariesTest do
         Enum.find(
           Boundaries.surfaces(),
           &(&1.into == "Compendium" and "apps/sanctum/lib/**/*.ex" in &1.from)
-        ) || flunk("no surface row fences the identity domain out of the component domain")
+        ) || flunk("no surface row fences the identity domain out of the Compendium domain")
 
       assert row.allow == []
 
@@ -1529,8 +1529,8 @@ defmodule Cyfr.BoundariesTest do
         {"apps/arca/lib/arca/planted.ex",
          CodeLines.aliases(~S'''
          defmodule Arca.Planted do
-           alias Cyfr.Bus.Components
-           def announce(actor), do: Components.new(actor, :changed)
+           alias Cyfr.Bus.Entries
+           def announce(actor), do: Entries.new(actor, :changed)
          end
          ''')}
       ]
@@ -1724,12 +1724,12 @@ defmodule Cyfr.BoundariesTest do
       assert Boundaries.surface_violations(row, entries_only) == []
     end
 
-    test "execution naming a component-domain internal is reported" do
+    test "execution naming a Compendium-domain internal is reported" do
       row =
         Enum.find(
           Boundaries.surfaces(),
           &(&1.into == "Compendium" and "apps/cyfr/lib/opus/**/*.ex" in &1.from)
-        ) || flunk("no surface row fences execution into the component domain's root")
+        ) || flunk("no surface row fences execution into the Compendium domain's root")
 
       assert row.allow == ["Compendium"]
       assert "apps/cyfr/lib/opus.ex" in row.from
@@ -1739,22 +1739,22 @@ defmodule Cyfr.BoundariesTest do
          CodeLines.aliases(~S'''
          defmodule Opus.Planted do
            def resolve(ctx, ref), do: Compendium.resolve(ctx, ref)
-           def inspect(ctx, ref), do: Compendium.Component.inspect_component(ctx, ref)
-           def graph(ctx, component), do: Compendium.Activation.resolve(ctx, component)
+           def inspect(ctx, ref), do: Compendium.Entry.inspect_entry(ctx, ref)
+           def graph(ctx, entry), do: Compendium.Activation.resolve(ctx, entry)
          end
          ''')}
       ]
 
       assert Boundaries.surface_violations(row, planted) ==
-               ["Compendium.Activation", "Compendium.Component"]
+               ["Compendium.Activation", "Compendium.Entry"]
     end
 
-    test "the assistant naming a component-domain internal is reported" do
+    test "the assistant naming a Compendium-domain internal is reported" do
       row =
         Enum.find(
           Boundaries.surfaces(),
           &(&1.into == "Compendium" and "apps/cyfr/lib/aqua/**/*.ex" in &1.from)
-        ) || flunk("no surface row fences the assistant into the component domain's root")
+        ) || flunk("no surface row fences the assistant into the Compendium domain's root")
 
       assert row.allow == ["Compendium"]
       assert "apps/cyfr/lib/aqua.ex" in row.from
@@ -1801,12 +1801,12 @@ defmodule Cyfr.BoundariesTest do
       assert Boundaries.surface_violations(row, planted) == ["Aqua", "Aqua.Notes", "Aqua.Runner"]
     end
 
-    test "every surface names only the component domain's root, and the host names none" do
+    test "every surface names only the Compendium domain's root, and the host names none" do
       find = fn tree ->
         Enum.find(
           Boundaries.surfaces(),
           &(&1.into == "Compendium" and "apps/cyfr/lib/#{tree}/**/*.ex" in &1.from)
-        ) || flunk("no surface row fences #{tree} into the component domain's root")
+        ) || flunk("no surface row fences #{tree} into the Compendium domain's root")
       end
 
       rows = Enum.map(["emissary", "prism", "prism_web"], find)
@@ -2167,7 +2167,7 @@ defmodule Cyfr.BoundariesTest do
     test "every port row names its declaring module, its implementation and the boot" do
       assert Enum.map(Boundaries.ports(), & &1.behaviour) == [
                "Prima.Caps",
-               "Sanctum.Consent.Components",
+               "Sanctum.Consent.Entries",
                "Sanctum.Proxy",
                "Arca.Storage.UnitLocator"
              ]
@@ -2203,10 +2203,10 @@ defmodule Cyfr.BoundariesTest do
 
       assert installed == [
                {"Prima.Caps", Sanctum.Tenancy.Caps},
-               {"Sanctum.Consent.Components", Compendium.ConsentFacts},
+               {"Sanctum.Consent.Entries", Compendium.ConsentFacts},
                {"Sanctum.Proxy", Emissary.External.Proxy},
                {"Arca.Storage.UnitLocator",
-                %{"aqua" => Compendium.AquaPath, "entries" => Compendium.ComponentPath}}
+                %{"aqua" => Compendium.AquaPath, "entries" => Compendium.EntryPath}}
              ]
     end
   end

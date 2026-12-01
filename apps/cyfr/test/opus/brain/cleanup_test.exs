@@ -322,12 +322,12 @@ defmodule Opus.Brain.CleanupTest do
     {1, _} = Arca.Repo.delete_all(from(r in Arca.Schemas.McpServer, where: r.id == ^gone.id))
 
     bare = brain_row!(actor, "claude-code-bare", "npx -y @anthropic-ai/claude-code@2.1.323")
-    catalyst_era = owed!(actor, "thr_bare", bare)
+    driverless = owed!(actor, "thr_bare", bare)
 
     assert Cleanup.drain(actor.athanor_id) == {:ok, %{"superseded" => 2, "owed" => 1}}
     assert outcome(actor, successor) == {:ok, "superseded"}
     assert outcome(actor, vanished) == {:ok, "superseded"}
-    assert pending(actor) == [catalyst_era]
+    assert pending(actor) == [driverless]
     refute_received {:session, "open", _open, _fields}
 
     # The successor's session is untouched.

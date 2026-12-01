@@ -98,7 +98,7 @@ defmodule Cyfr.ResourceLimitsTest do
       assert {:error, error_msg} = Opus.Dispatch.run(ctx, ref, @call, authority: auth)
 
       assert error_msg ==
-               "Component instantiation failed: memory minimum size of 1 pages exceeds memory limits"
+               "Reagent instantiation failed: memory minimum size of 1 pages exceeds memory limits"
 
       {:ok, records} = Opus.Record.list(ctx)
       assert Enum.any?(records, &(&1.status == :failed))

@@ -409,7 +409,7 @@ defmodule Opus.Close do
       execution_id: record.id,
       duration_ms: record.duration_ms,
       function: record.function,
-      component_digest: record.component_digest,
+      reference_digest: record.reference_digest,
       user_id: close.ctx.user_id,
       reference: record.reference,
       policy_applied: record.host_policy,

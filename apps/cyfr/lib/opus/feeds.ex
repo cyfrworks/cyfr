@@ -311,7 +311,7 @@ defmodule Opus.Feeds do
   # The shape of the function's result, as the pinned version's manifest
   # declares it.
   defp result_shape(ctx, pinned, reference, function) do
-    case Compendium.inspect_component(ctx, pinned) do
+    case Compendium.inspect_entry(ctx, pinned) do
       {:ok, row} ->
         case Prima.Manifest.decode_strict(Map.get(row, "manifest")) do
           {:ok, %{"results" => %{} = results}} when is_map_key(results, function) ->

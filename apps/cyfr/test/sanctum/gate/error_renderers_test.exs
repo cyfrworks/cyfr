@@ -149,8 +149,8 @@ defmodule Sanctum.Gate.ErrorRenderersTest do
     end
 
     test "the other typed vocabularies render through their own module" do
-      assert Prima.GuestError.render({:not_found, "component", "x"}) ==
-               Refusal.message({:not_found, "component", "x"})
+      assert Prima.GuestError.render({:not_found, "entry", "x"}) ==
+               Refusal.message({:not_found, "entry", "x"})
 
       # The guest's vocabulary is contract data alone (`Prima.GuestError`): a
       # Sanctum refusal reaches a guest only once CYFR has rendered it into
@@ -265,7 +265,7 @@ defmodule Sanctum.Gate.ErrorRenderersTest do
     :held_elsewhere,
     :stale_writer,
     :invalid_api_key,
-    {:not_found, "component", "x"},
+    {:not_found, "entry", "x"},
     {:invalid_argument, "the handler refused this argument"},
     {:unavailable, "Storage"},
     {:uncertain, "The outcome is unknown"},

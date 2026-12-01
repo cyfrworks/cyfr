@@ -77,14 +77,14 @@ defmodule Cyfr.OAuthTokenCallTest do
     :ok = :telemetry.attach(id, @token_request, &__MODULE__.forward/4, self())
     on_exit(fn -> :telemetry.detach(id) end)
 
-    {dispensed, %{component_ref: dispensed_ref}} = token_fn(vault: oauth())
+    {dispensed, %{entry_ref: dispensed_ref}} = token_fn(vault: oauth())
     assert {:ok, @token} = dispensed.("google")
 
     assert_receive {:token_request, %{duration_ms: ms}, %{entry_ref: ^dispensed_ref} = metadata}
     assert is_integer(ms)
     assert metadata == %{entry_ref: dispensed_ref, provider: "google", status: :ok}
 
-    {refused, %{component_ref: refused_ref}} = token_fn([])
+    {refused, %{entry_ref: refused_ref}} = token_fn([])
     assert {:error, "no vault resource granted on this edge"} = refused.("github")
 
     assert_receive {:token_request, _measured, %{entry_ref: ^refused_ref} = metadata}

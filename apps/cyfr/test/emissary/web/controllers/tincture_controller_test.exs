@@ -33,7 +33,7 @@ defmodule Emissary.Web.TinctureControllerTest do
   # JSON, JSON that is no object, text that is not JSON, or none at all,
   # in `ctx`'s athanor.
   defp stored_version!(name, stored, files, ctx \\ Sanctum.TestContext.local()) do
-    Arca.Test.UnitFixtures.tenant_component!(ctx, "t", "local", name, "1.0.0",
+    Arca.Test.UnitFixtures.tenant_entry!(ctx, "t", "local", name, "1.0.0",
       manifest: stored || "",
       files: files
     )
@@ -41,7 +41,7 @@ defmodule Emissary.Web.TinctureControllerTest do
     now = DateTime.utc_now() |> DateTime.truncate(:microsecond)
 
     {:ok, _} =
-      Arca.ComponentStorage.put_component(Sanctum.Context.actor(ctx), %{
+      Arca.EntryStorage.put_entry(Sanctum.Context.actor(ctx), %{
         id: "test_#{name}_#{:rand.uniform(1_000_000)}",
         name: name,
         version: "1.0.0",
@@ -140,7 +140,7 @@ defmodule Emissary.Web.TinctureControllerTest do
     }
 
     private =
-      Arca.Test.UnitFixtures.tenant_component!(
+      Arca.Test.UnitFixtures.tenant_entry!(
         ctx,
         "t",
         "local",
@@ -171,7 +171,7 @@ defmodule Emissary.Web.TinctureControllerTest do
     }
 
     public =
-      Arca.Test.UnitFixtures.tenant_component!(
+      Arca.Test.UnitFixtures.tenant_entry!(
         ctx,
         "t",
         "local",
@@ -196,7 +196,7 @@ defmodule Emissary.Web.TinctureControllerTest do
       |> Map.put("name", "nl-dash")
       |> put_in(["tincture", "connect"], ["evil.com\n", "ok.example.com"])
 
-    Arca.Test.UnitFixtures.tenant_component!(ctx, "t", "local", "nl-dash", "1.0.0",
+    Arca.Test.UnitFixtures.tenant_entry!(ctx, "t", "local", "nl-dash", "1.0.0",
       manifest: nl_manifest,
       files: [{"index.html", "<html><head></head><body>NL</body></html>"}]
     )
@@ -208,7 +208,7 @@ defmodule Emissary.Web.TinctureControllerTest do
       |> put_in(["tincture", "entry"], "dist/index.html")
       |> put_in(["tincture", "build"], %{"tool" => "vite"})
 
-    Arca.Test.UnitFixtures.tenant_component!(ctx, "t", "local", "built-dash", "1.0.0",
+    Arca.Test.UnitFixtures.tenant_entry!(ctx, "t", "local", "built-dash", "1.0.0",
       manifest: built_manifest,
       files: [
         {"index.html", "<html><head></head><body>Source</body></html>"},
@@ -226,7 +226,7 @@ defmodule Emissary.Web.TinctureControllerTest do
           {"built-dash", built_manifest}
         ] do
       {:ok, _} =
-        Arca.ComponentStorage.put_component(Sanctum.Context.actor(ctx), %{
+        Arca.EntryStorage.put_entry(Sanctum.Context.actor(ctx), %{
           id: "test_#{name}_#{:rand.uniform(1_000_000)}",
           name: name,
           version: "1.0.0",
@@ -251,7 +251,7 @@ defmodule Emissary.Web.TinctureControllerTest do
     # Dedicated fixture for the fail-closed test: its policy carries a rate
     # limit from the start, so the test swaps no policy and invalidates no
     # cache mid-test.
-    Arca.Test.UnitFixtures.tenant_component!(ctx, "t", "local", "rl-dash", "1.0.0",
+    Arca.Test.UnitFixtures.tenant_entry!(ctx, "t", "local", "rl-dash", "1.0.0",
       manifest: rl_manifest,
       files: [{"index.html", "<html><head></head><body>RL</body></html>"}]
     )
@@ -377,10 +377,10 @@ defmodule Emissary.Web.TinctureControllerTest do
       [csp] = get_resp_header(conn, "content-security-policy")
       [_, nonce] = Regex.run(~r/'nonce-([A-Za-z0-9_-]+)'/, csp)
 
-      {:ok, component} =
-        Compendium.inspect_component(Sanctum.TestContext.local(), "t:local.pub-dash:1.0.0")
+      {:ok, entry} =
+        Compendium.inspect_entry(Sanctum.TestContext.local(), "t:local.pub-dash:1.0.0")
 
-      manifest = component["manifest"]
+      manifest = entry["manifest"]
 
       # The policy is the frame's rules' derivation: connect-src names the
       # endpoint's origin, its WebSocket origin (`ws` for `http`, `wss` for
@@ -715,8 +715,8 @@ defmodule Emissary.Web.TinctureControllerTest do
       # the page is never a first-party page of this origin.
       [csp] = get_resp_header(page, "content-security-policy")
       [_, nonce] = Regex.run(~r/'nonce-([A-Za-z0-9_-]+)'/, csp)
-      {:ok, component} = Compendium.inspect_component(ctx, "t:local.auth-dash:1.0.0")
-      manifest = component["manifest"]
+      {:ok, entry} = Compendium.inspect_entry(ctx, "t:local.auth-dash:1.0.0")
+      manifest = entry["manifest"]
 
       assert csp ==
                Compendium.tincture_frame_policy(manifest, %{

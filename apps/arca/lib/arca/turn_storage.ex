@@ -5614,13 +5614,13 @@ defmodule Arca.TurnStorage do
   `root_execution_id`). The one rule for which turn a call is the
   person's own (`Opus.Programs`, `Opus.Schedules.Provider`, `aqua.wait`).
   `{:error, :by_page}` for a page's call through a turn
-  (`called_by_page`), `{:error, :by_component}` for a call whose
+  (`called_by_page`), `{:error, :by_reagent}` for a call whose
   parent is not its root or that names no turn, `{:error, :not_open}`
   when no open turn of the thread is that one. Its status is the
   caller's to read: a turn's own call is made while it runs.
   """
   @spec own_turn(Prima.Actor.t(), String.t(), map()) ::
-          {:ok, map()} | {:error, :by_page | :by_component | :not_open | term()}
+          {:ok, map()} | {:error, :by_page | :by_reagent | :not_open | term()}
   def own_turn(%Prima.Actor{}, _user_id, %{"called_by_page" => true}), do: {:error, :by_page}
 
   def own_turn(%Prima.Actor{} = actor, user_id, %{
@@ -5637,7 +5637,7 @@ defmodule Arca.TurnStorage do
     end
   end
 
-  def own_turn(%Prima.Actor{}, _user_id, _lineage), do: {:error, :by_component}
+  def own_turn(%Prima.Actor{}, _user_id, _lineage), do: {:error, :by_reagent}
 
   @doc """
   Every thread holding an open root turn, across all tenants, as

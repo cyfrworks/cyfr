@@ -51,7 +51,7 @@ defmodule Sanctum.Consent.RegistrationBindingTest do
     {:ok, ctx: ctx}
   end
 
-  test "an interactive operator may bind a profile to its own component", %{ctx: ctx} do
+  test "an interactive operator may bind a profile to its own entry", %{ctx: ctx} do
     assert :ok = RegistrationBinding.authorize(ctx, "#{@target}:1.0.0", "prof-bind")
   end
 
@@ -133,7 +133,7 @@ defmodule Sanctum.Consent.RegistrationBindingTest do
                "revoke profile prof-bind and grant it again"
 
     # The same damaged row named for another reagent's registration is
-    # no profile of that component.
+    # no profile of that reagent.
     assert {:error, :profile_not_for_target} =
              RegistrationBinding.authorize(ctx, "r:local.other:1.0.0", "prof-bind")
   end
@@ -195,7 +195,7 @@ defmodule Sanctum.Consent.RegistrationBindingTest do
   end
 
   # A profile list the store cannot answer is not a profile of another
-  # component: the refusal says to try again, and the same list, answered,
+  # entry: the refusal says to try again, and the same list, answered,
   # still binds.
   @tag :capture_log
   test "a profile list the store cannot answer is refused as such, and binds once it answers",
@@ -360,7 +360,7 @@ defmodule Sanctum.Consent.RegistrationBindingTest do
 
     # As the schedule tool and the webhook surface answer the binding's
     # refusal: an outage to retry, in its own class, never another
-    # component's profile.
+    # entry's profile.
     @tag :capture_log
     test "a profile list the store cannot answer refuses a schedule and a webhook as an outage",
          %{ctx: ctx} do

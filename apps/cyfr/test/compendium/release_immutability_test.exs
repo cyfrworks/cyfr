@@ -6,7 +6,7 @@ defmodule Compendium.ReleaseImmutabilityTest do
   # exempt based on ingress, not publisher name.
   use ExUnit.Case, async: false
 
-  alias Compendium.{ComponentPath, Registry}
+  alias Compendium.{EntryPath, Registry}
 
   # Two distinct, both-valid artifacts: the test guest, and the same
   # component plus an empty "cyfr" custom section — different bytes, same
@@ -123,7 +123,7 @@ defmodule Compendium.ReleaseImmutabilityTest do
     test "a refused republish writes no bytes", %{ctx: ctx} do
       {:ok, _} = publish(ctx, name: "no-orphans")
 
-      wasm_path = ComponentPath.wasm_path("local", "no-orphans", "1.0.0")
+      wasm_path = EntryPath.wasm_path("local", "no-orphans", "1.0.0")
 
       {:ok, stored_before} = Arca.get(Sanctum.Context.actor(ctx), wasm_path)
 
@@ -135,7 +135,7 @@ defmodule Compendium.ReleaseImmutabilityTest do
       assert {:ok, ^stored_before} = Arca.get(Sanctum.Context.actor(ctx), wasm_path)
 
       {:ok, row} =
-        Arca.ComponentStorage.get_component(
+        Arca.EntryStorage.get_entry(
           Sanctum.Context.actor(ctx),
           "no-orphans",
           "1.0.0",
@@ -191,31 +191,31 @@ defmodule Compendium.ReleaseImmutabilityTest do
         "description" => "local build"
       }
 
-      segments = ComponentPath.version_dir("r", "local", "rebuilt", "1.0.0")
+      segments = EntryPath.version_dir("r", "local", "rebuilt", "1.0.0")
       wit = for {rel, bytes} <- wit_folder(), do: {Enum.join(rel, "/"), bytes}
 
-      write_component = fn bytes ->
+      write_entry = fn bytes ->
         Arca.Test.UnitFixtures.lay_unit!(
           ctx,
           segments,
           [
-            {ComponentPath.wasm_name(), bytes},
-            {ComponentPath.manifest_name(), Jason.encode!(manifest)}
+            {EntryPath.wasm_name(), bytes},
+            {EntryPath.manifest_name(), Jason.encode!(manifest)}
           ] ++ wit
         )
       end
 
-      write_component.(@wasm_a)
+      write_entry.(@wasm_a)
       assert {:ok, _} = Registry.register_from_arca(ctx, segments)
 
       # A rebuild changes bytes at the same version: the scanner path is
       # exempt by design, and the release simply takes a new identity.
-      write_component.(@wasm_b)
+      write_entry.(@wasm_b)
       assert {:ok, registered} = Registry.register_from_arca(ctx, segments)
       refute registered == :unchanged
 
       {:ok, row} =
-        Arca.ComponentStorage.get_component(
+        Arca.EntryStorage.get_entry(
           Sanctum.Context.actor(ctx),
           "rebuilt",
           "1.0.0",

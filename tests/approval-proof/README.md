@@ -300,7 +300,7 @@ in the tree.
 | Claim | Test file | Test | Owner |
 |---|---|---|---|
 | Real own/provided attached requests reach only the admitted destination | `apps/cyfr/test/integration/runtime/attached_fetch_test.exs` | "own and provided connections reach the pinned upstream without entering the runner"; "destination and egress refusals contact no upstream" | `Opus.Host.AttachedFetch`, `Sanctum.Attach` |
-| Named account reaches an actually executed child | `apps/cyfr/test/integration/runtime/formula_handler_test.exs` | "a real reagent runs two named-account children with distinct upstream credentials" | `Sanctum.Attach` |
+| Named account reaches an actually executed child | `apps/cyfr/test/integration/runtime/reagent_host_calls_test.exs` | "a real reagent runs two named-account children with distinct upstream credentials" | `Sanctum.Attach` |
 | With no line of the turn that asked to offer, the pane says the turn ended | `apps/cyfr/test/prism_web/live/thread_pane_live_test.exs` | "with no message of the turn that asked to offer, the pane cuts nothing and says so" | `PrismWeb.ThreadPaneLive` |
 | A new grant cannot widen the live turn | `apps/cyfr/test/aqua/loop/loop_test.exs` | "a named-account grant leaves the running turn pinned and only a new turn uses it" | `Aqua.Loop` |
 | Once, expiry, scheduled/webhook fire and revocation at use | `apps/cyfr/test/integration/runtime/attached_fetch_test.exs`; `apps/cyfr/test/opus/schedules/scheduler_test.exs`; `apps/cyfr/test/integration/webhook_flow_test.exs` | "once expiry and revocation refuse subsequent roots before an upstream request"; "a scheduled attached request succeeds before expiry and is refused after it"; "a webhook attached request succeeds before expiry and is refused after it" | `Sanctum.Attach` |

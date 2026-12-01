@@ -1022,7 +1022,7 @@ defmodule Cyfr.RuntimeConfigWiringTest do
           cyfr = read_prod_config!()[:cyfr]
 
           assert cyfr[:locus_runtime_workers] == [
-                   %{id: "wrk_local", url: "http://127.0.0.1:4200", components: nil}
+                   %{id: "wrk_local", url: "http://127.0.0.1:4200", reagents: nil}
                  ]
 
           assert cyfr[:host_api_bind] == {127, 0, 0, 1}
@@ -1050,8 +1050,8 @@ defmodule Cyfr.RuntimeConfigWiringTest do
           cyfr = read_prod_config!()[:cyfr]
 
           assert cyfr[:locus_runtime_workers] == [
-                   %{id: "wrk_locus", url: "http://locus:4200", components: nil},
-                   %{id: "wrk_b", url: "https://b.internal", components: nil}
+                   %{id: "wrk_locus", url: "http://locus:4200", reagents: nil},
+                   %{id: "wrk_b", url: "https://b.internal", reagents: nil}
                  ]
 
           assert cyfr[:host_api_bind] == {0, 0, 0, 0}

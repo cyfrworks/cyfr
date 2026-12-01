@@ -156,7 +156,7 @@ defmodule Compendium.Scaffold do
 
           {"t", template} ->
             [
-              {base_path ++ [Compendium.ComponentPath.manifest_name()],
+              {base_path ++ [Compendium.EntryPath.manifest_name()],
                tincture_manifest_for(name, version, template)},
               {base_path ++ ["index.html"], tincture_index_html(name)},
               {base_path ++ ["app.js"], tincture_app_js()},
@@ -167,7 +167,7 @@ defmodule Compendium.Scaffold do
 
           {"r", nil} ->
             [
-              {base_path ++ [Compendium.ComponentPath.manifest_name()],
+              {base_path ++ [Compendium.EntryPath.manifest_name()],
                reagent_manifest(name, version)},
               {base_path ++ ["src", "Cargo.toml"], Prima.CargoToml.template()},
               {base_path ++ ["src", "wit", "world.wit"], reagent_world()},
@@ -217,7 +217,7 @@ defmodule Compendium.Scaffold do
   defp validate_name(name) when is_binary(name) do
     # The entry name grammar lives in one place; a scaffold that accepted a
     # name registration refuses would strand the user one step later.
-    case Prima.ComponentRef.validate_name(name) do
+    case Prima.EntryRef.validate_name(name) do
       :ok -> :ok
       {:error, reason} -> {:error, "Invalid entry name: '#{name}'. #{reason}"}
     end
@@ -226,11 +226,11 @@ defmodule Compendium.Scaffold do
   defp validate_name(_), do: {:error, "Missing required argument: name"}
 
   defp validate_kind(nil), do: {:error, "Missing required argument: kind"}
-  defp validate_kind(kind), do: Prima.ComponentRef.validate_kind(kind)
+  defp validate_kind(kind), do: Prima.EntryRef.validate_kind(kind)
 
   # Use the shared entry version grammar.
   defp validate_version(version) when is_binary(version) do
-    case Prima.ComponentRef.validate_version(version) do
+    case Prima.EntryRef.validate_version(version) do
       :ok -> :ok
       {:error, _} -> {:error, "Invalid version: '#{version}'. Must be valid semver (e.g. 0.1.0)"}
     end
@@ -265,7 +265,7 @@ defmodule Compendium.Scaffold do
   # generic "already exists" and sending someone deleting what a release
   # ships.
   defp check_not_exists(ctx, name, kind, version) do
-    path = base_path(name, kind, version) ++ [Compendium.ComponentPath.manifest_name()]
+    path = base_path(name, kind, version) ++ [Compendium.EntryPath.manifest_name()]
 
     case Compendium.Provenance.shipped_versions(kind, name) do
       {:ok, shipped} ->
@@ -293,13 +293,12 @@ defmodule Compendium.Scaffold do
 
   # The one spelling of a local reference — never hand-interpolated.
   defp local_ref(kind, name, version),
-    do:
-      Prima.ComponentRef.build(kind, Compendium.ComponentPath.default_publisher(), name, version)
+    do: Prima.EntryRef.build(kind, Compendium.EntryPath.default_publisher(), name, version)
 
   defp base_path(name, kind, version) do
-    Compendium.ComponentPath.version_dir(
+    Compendium.EntryPath.version_dir(
       kind,
-      Compendium.ComponentPath.default_publisher(),
+      Compendium.EntryPath.default_publisher(),
       name,
       version
     )
@@ -315,7 +314,7 @@ defmodule Compendium.Scaffold do
     safe_encode_pretty(%{
       name: name,
       version: version,
-      publisher: Compendium.ComponentPath.default_publisher(),
+      publisher: Compendium.EntryPath.default_publisher(),
       description: "TODO: Describe your reagent",
       dependencies: %{
         static: []
@@ -332,7 +331,7 @@ defmodule Compendium.Scaffold do
     safe_encode_pretty(%{
       name: name,
       version: version,
-      publisher: Compendium.ComponentPath.default_publisher(),
+      publisher: Compendium.EntryPath.default_publisher(),
       description: "A tincture made in CYFR.",
       tincture: tincture,
       dependencies: %{
@@ -412,7 +411,7 @@ defmodule Compendium.Scaffold do
     [
       "Describe what the reagent exports in src/wit/world.wit — each function's doc " <>
         "comment is the description its callers read — and implement it in src/src/lib.rs",
-      "Declare the needs and caps blocks in #{Compendium.ComponentPath.manifest_name()} " <>
+      "Declare the needs and caps blocks in #{Compendium.EntryPath.manifest_name()} " <>
         "through Files — the console's Files page or the files tool; a chain's source tool " <>
         "reads the manifest but never changes it (storage grants default to none; 'data/' " <>
         "is the reagent's private scope — grant 'entries/' only when the reagent genuinely " <>
@@ -434,7 +433,7 @@ defmodule Compendium.Scaffold do
       "The build installs exactly what package-lock.json pins: change a dependency in " <>
         "package.json and regenerate package-lock.json beside it (npm install " <>
         "--package-lock-only), or the build is refused",
-      "Add the reagents it calls to dependencies.static in #{Compendium.ComponentPath.manifest_name()}",
+      "Add the reagents it calls to dependencies.static in #{Compendium.EntryPath.manifest_name()}",
       "Replace #{Path.join(Compendium.Tincture.default_icon())} and " <>
         "#{Path.join(Compendium.Tincture.default_preview())} to brand the picker card " <>
         "(add up to #{Compendium.Tincture.preview_count()} previews)",
@@ -447,7 +446,7 @@ defmodule Compendium.Scaffold do
       "Edit index.html, app.js, and style.css to build your UI",
       "The cyfr SDK (window.cyfr) is injected into the page — use " <>
         "cyfr.invoke(ref, function, args) to call the reagents the manifest declares",
-      "Add the reagents it calls to dependencies.static in #{Compendium.ComponentPath.manifest_name()}",
+      "Add the reagents it calls to dependencies.static in #{Compendium.EntryPath.manifest_name()}",
       "Replace #{Path.join(Compendium.Tincture.default_icon())} and " <>
         "#{Path.join(Compendium.Tincture.default_preview())} to brand the picker card " <>
         "(add up to #{Compendium.Tincture.preview_count()} previews)",
@@ -589,7 +588,7 @@ defmodule Compendium.Scaffold do
     own = for {path, content} <- react_template_files(name), do: {base_path ++ [path], content}
 
     [
-      {base_path ++ [Compendium.ComponentPath.manifest_name()],
+      {base_path ++ [Compendium.EntryPath.manifest_name()],
        tincture_manifest_for(name, version, template)}
     ] ++
       Enum.sort(own) ++
@@ -729,7 +728,7 @@ defmodule Compendium.Scaffold do
 
   defp vite_tincture_files(base_path, name, version, template) do
     [
-      {base_path ++ [Compendium.ComponentPath.manifest_name()],
+      {base_path ++ [Compendium.EntryPath.manifest_name()],
        tincture_manifest_for(name, version, template)},
       {base_path ++ ["package.json"], package_json(name, "vite build", @vite_packages)},
       {base_path ++ [@lockfile], lockfile(name, @vite_packages)},

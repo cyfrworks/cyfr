@@ -27,7 +27,7 @@ func TestAKillOfATakeWaitingOnARefusedPoolWithdrawsIt(t *testing.T) {
 	r := startService(t, refusing)
 	r.waitUntil("the refusal in the status", func() bool { return r.status()["refusal"] != nil })
 	r.keeper.set(func(k *poolKeeper) { k.refuseSpawn, k.holdPlaces = nil, true })
-	a := r.attempt(component(t, "echo.wasm"))
+	a := r.attempt(reagent(t, "echo.wasm"))
 	answered := make(chan [2]string, 1)
 	go func() {
 		status, answer := r.start(a)
@@ -65,7 +65,7 @@ func TestWhatThePoolTellsOfARunnerWhoseAssignIsInFlightIsReadAfterItsOutcome(t *
 	r := startService(t)
 	gate := make(chan struct{})
 	r.keeper.set(func(k *poolKeeper) { k.runGate = gate })
-	a := r.attempt(component(t, "echo.wasm"))
+	a := r.attempt(reagent(t, "echo.wasm"))
 	answered := make(chan [2]string, 1)
 	go func() {
 		status, answer := r.start(a)
@@ -127,7 +127,7 @@ func (r *serviceRig) heldStart(a runtimetest.Attempt) (answered chan [2]string, 
 // its end is reported naming its root and the child it said it started.
 func TestAKillWhileAStartsAssignIsInFlightHoldsItsRunnerAndItsEndIsReported(t *testing.T) {
 	r := startService(t)
-	a := r.attempt(component(t, "echo.wasm"))
+	a := r.attempt(reagent(t, "echo.wasm"))
 	answered, gate, h := r.heldStart(a)
 	if status, answer := r.kill(a.Assignment.ExecutionID); status != 200 || answer != okAnswer {
 		t.Fatalf("the kill was answered %d %s", status, answer)
@@ -148,7 +148,7 @@ func TestAKillWhileAStartsAssignIsInFlightHoldsItsRunnerAndItsEndIsReported(t *t
 // malformed: the execution runs once, on one runner.
 func TestASecondStartOfAnExecutionUnderWayIsMalformedAndItRunsOnce(t *testing.T) {
 	r := startService(t)
-	a := r.attempt(component(t, "echo.wasm"))
+	a := r.attempt(reagent(t, "echo.wasm"))
 	answered, gate, h := r.heldStart(a)
 	if status, answer := r.start(a); status != 200 || answer != malformedAnswer {
 		t.Fatalf("the second start was answered %d %s", status, answer)
@@ -168,7 +168,7 @@ func TestASecondStartOfAnExecutionUnderWayIsMalformedAndItRunsOnce(t *testing.T)
 func TestACompleteNamingAnotherExecutionIsReportedCleanOrNot(t *testing.T) {
 	for _, clean := range []bool{false, true} {
 		r := startService(t)
-		a := r.attempt(component(t, "echo.wasm"))
+		a := r.attempt(reagent(t, "echo.wasm"))
 		h := r.running(a)
 		r.frame(h, runnerwire.Child{ExecutionID: "exec_child", Attempt: "att_child"})
 		r.waitUntil("the child held", func() bool { return slices.Contains(r.attempts(), "att_child") })
@@ -182,7 +182,7 @@ func TestACompleteNamingAnotherExecutionIsReportedCleanOrNot(t *testing.T) {
 // cancelled before it or not: CYFR closed the subtree.
 func TestACleanCompletionOfItsRootIsNotReportedThoughAChildWasCancelled(t *testing.T) {
 	r := startService(t)
-	a := r.attempt(component(t, "echo.wasm"))
+	a := r.attempt(reagent(t, "echo.wasm"))
 	h := r.running(a)
 	r.frame(h, runnerwire.Child{ExecutionID: "exec_child", Attempt: "att_child"})
 	r.waitUntil("the child held", func() bool { return slices.Contains(r.attempts(), "att_child") })
@@ -201,7 +201,7 @@ func TestACleanCompletionOfItsRootIsNotReportedThoughAChildWasCancelled(t *testi
 // root's own attempt adds nothing to it.
 func TestAReportNamesEachAttemptOnce(t *testing.T) {
 	r := startService(t)
-	a := r.attempt(component(t, "echo.wasm"))
+	a := r.attempt(reagent(t, "echo.wasm"))
 	h := r.running(a)
 	r.frame(h, runnerwire.Child{ExecutionID: "exec_child", Attempt: a.Assignment.Attempt},
 		runnerwire.Exit{Runner: h.ID(), Open: []string{a.Assignment.Attempt}})
@@ -215,7 +215,7 @@ func TestAReportNamesEachAttemptOnce(t *testing.T) {
 // holds nothing of it.
 func TestARunnerWhoseHandleFailsOnItsOwnIsReportedOnce(t *testing.T) {
 	r := startService(t, handlePanicsAtChild("exec_panic"))
-	a := r.attempt(component(t, "echo.wasm"))
+	a := r.attempt(reagent(t, "echo.wasm"))
 	h := r.running(a)
 	r.frame(h, runnerwire.Child{ExecutionID: "exec_panic", Attempt: "att_panic"})
 	report := r.report()

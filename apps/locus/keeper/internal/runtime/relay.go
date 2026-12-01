@@ -58,7 +58,7 @@ type bound struct {
 	limits           limits.Limits
 	edge             authority.Egress
 	deadline         uint64 // the assignment's, Unix milliseconds
-	componentRef     string
+	reagentRef       string
 	pins             map[string]heldPin
 }
 
@@ -293,7 +293,7 @@ func boundOf(a assignment.Assignment, keys workerauth.AttemptKeys, hostURL strin
 	return &bound{
 		attempt: keys.Attempt, callKey: keys.Call, sealKey: keys.Seal,
 		boot: a.Boot, member: a.Member, hostURL: hostURL, limits: a.Authority.Limits,
-		edge: a.Authority.Egress, deadline: a.Deadline, componentRef: a.Component.Ref,
+		edge: a.Authority.Egress, deadline: a.Deadline, reagentRef: a.Reagent.Ref,
 		pins: map[string]heldPin{},
 	}, true
 }

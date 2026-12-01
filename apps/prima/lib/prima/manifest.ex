@@ -55,7 +55,7 @@ defmodule Prima.Manifest do
   The kind a manifest's blocks declare: `"t"`, a tincture, for one with a
   `tincture` block; `"agent"`, an agent's projected consent shape, for
   one with an `agent` block; `"r"`, a reagent, otherwise. A reference's
-  letter (`Prima.ComponentRef`) must be the kind its manifest declares,
+  letter (`Prima.EntryRef`) must be the kind its manifest declares,
   and a manifest with both blocks declares none (`validate/2` refuses
   it), answered `:error`.
 
@@ -102,7 +102,7 @@ defmodule Prima.Manifest do
   @doc """
   Validate a decoded manifest at a write boundary — the ONE manifest
   validator, called by every ingress (directory registration,
-  `publish_bytes`, tincture publish, a write to a component's manifest
+  `publish_bytes`, tincture publish, a write to an entry's manifest
   file; OCI store lands through those). `storage_path_ok?` decides
   whether a `caps.storage.paths` entry names a guest scope.
 
@@ -176,7 +176,7 @@ defmodule Prima.Manifest do
   JSON object among it, is `{:error, :malformed_manifest}`.
 
   Registration never accepts a manifest it cannot parse, since a
-  malformed manifest would register a component with no declared
+  malformed manifest would register an entry with no declared
   capabilities and skip all manifest validation; a stored manifest that
   does not decode is damage, and every reader refuses it as such rather
   than read it as declaring nothing.
@@ -289,7 +289,7 @@ defmodule Prima.Manifest do
   defp valid_agent_brain?(nil), do: true
 
   defp valid_agent_brain?(ref) when is_binary(ref) and ref != "" do
-    match?({:ok, %{kind: "r", version: nil}}, Prima.ComponentRef.normalize_flexible(ref))
+    match?({:ok, %{kind: "r", version: nil}}, Prima.EntryRef.normalize_flexible(ref))
   end
 
   defp valid_agent_brain?(_), do: false
@@ -339,7 +339,7 @@ defmodule Prima.Manifest do
 
   # The frame, streams, actions and desktop blocks are held to their shapes
   # here, at every write; the rules over the names they use are the
-  # component domain's publish check.
+  # Compendium's publish check.
   defp declaration(manifest) do
     case Tincture.from_manifest(manifest) do
       {:ok, _declaration} -> :ok

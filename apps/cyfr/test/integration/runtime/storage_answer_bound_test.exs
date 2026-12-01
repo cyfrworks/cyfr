@@ -59,7 +59,7 @@ defmodule Cyfr.StorageAnswerBoundTest do
     Cyfr.Test.Sandbox.stop_work_on_exit()
 
     files = SeedBundle.local_unit!(@seed_root, "r", "files")
-    unit = Compendium.ComponentPath.version_dir("r", "local", files.name, files.version)
+    unit = Compendium.EntryPath.version_dir("r", "local", files.name, files.version)
     :ok = Arca.Overlay.pull_shipped(Sanctum.Context.actor(ctx), unit)
     {:ok, _entry} = Compendium.Registry.register_from_arca(ctx, unit)
     {:ok, %{minted: minted}} = Bootstrap.run(ctx)

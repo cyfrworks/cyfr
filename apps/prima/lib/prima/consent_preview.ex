@@ -12,12 +12,12 @@ defmodule Prima.ConsentPreview do
   "removed": [...]}`: `removed` the bindings the profile's head holds that the revision
   removes (below). Each row
   (`Prima.ConsentPreview.Row`) is `{"kind", "node", "values", "narrowed"}`:
-  the resource kind, the consent graph node (the component) it belongs to,
+  the resource kind, the consent graph node (the entry) it belongs to,
   its values, and whether the person's decision narrowed the ask. The kinds
   and their values:
 
     * `credential` — one binding: `name`, the entry's display name;
-      `fields`, an object from each field the component reads to the
+      `fields`, an object from each field the reagent reads to the
       entry field that answers it, and `scopes`, its projection; `edge`, the consent edge it
       rides, from the row's node to the node that uses the entry:
       `"@ingress"` for the node's own key, otherwise the dependency's
@@ -28,7 +28,7 @@ defmodule Prima.ConsentPreview do
       as `Prima.Destination.to_map/1` writes it; `source`, `own` for the
       athanor's entry, `share` for a key another person shares, `provided`
       for a publisher's provided configuration; `disclosed`, whether the
-      component may read the value itself; `suggested`, whether the plan
+      reagent may read the value itself; `suggested`, whether the plan
       chose it; `choice_required`, whether the person must choose;
       `connection`, the account name, present exactly for a named
       binding; `binding_key`, the binding's own key, the row's node, its
@@ -557,7 +557,7 @@ defmodule Prima.ConsentPreview.Row do
   def edge?(_edge), do: false
 
   defp name_level?(ref),
-    do: match?({:ok, %Prima.ComponentRef{version: nil}}, Prima.ComponentRef.parse(ref))
+    do: match?({:ok, %Prima.EntryRef{version: nil}}, Prima.EntryRef.parse(ref))
 
   defp subject?("*"), do: true
   defp subject?(subject), do: Tincture.literal_subject?(subject)

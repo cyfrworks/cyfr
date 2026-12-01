@@ -29,9 +29,9 @@ defmodule Sanctum.Consent.LoaderSelectionTest do
   alias Prima.JCS
   alias Prima.Test.AuthorityFixtures, as: Fixtures
 
-  @formula "r:local.assistant"
-  @catalyst "r:local.claude"
-  @activation %{@formula => "sha256:act-f", @catalyst => "sha256:act-c"}
+  @caller "r:local.assistant"
+  @callee "r:local.claude"
+  @activation %{@caller => "sha256:act-f", @callee => "sha256:act-c"}
   @key_vault %{
     "entry_id" => "vault-anthropic",
     "binding_digest" => "sha256:anthropic",
@@ -58,11 +58,11 @@ defmodule Sanctum.Consent.LoaderSelectionTest do
     {:ok, ctx: ctx}
   end
 
-  # The catalyst's own profile: the person bound their key here.
-  defp put_catalyst!(ctx, opts \\ []) do
+  # The callee's own profile: the person bound their key here.
+  defp put_callee!(ctx, opts \\ []) do
     status = Keyword.get(opts, :status, :active)
     vault = Keyword.get(opts, :vault, @key_vault)
-    source_ref = Keyword.get(opts, :source_ref, @catalyst)
+    source_ref = Keyword.get(opts, :source_ref, @callee)
 
     profile = %{
       id: "prof-claude",
@@ -115,13 +115,13 @@ defmodule Sanctum.Consent.LoaderSelectionTest do
       })
   end
 
-  # The formula's profile: its edge to the catalyst selects the profile
+  # The caller's profile: its edge to the callee selects the profile
   # above. Its rows are the selection's own unless `refs` names others.
-  defp put_formula!(ctx, selection, refs \\ nil) do
+  defp put_caller!(ctx, selection, refs \\ nil) do
     profile = %{
       id: "prof-aqua",
       kind: :owner,
-      source_ref: @formula,
+      source_ref: @caller,
       label: "default",
       status: :active
     }
@@ -130,17 +130,17 @@ defmodule Sanctum.Consent.LoaderSelectionTest do
       Jason.encode!(%{
         "canonical" => "jcs-1",
         "nodes" => %{
-          @formula => %{
+          @caller => %{
             "limits" => Fixtures.limits_map(),
             "edges" => %{
-              "@ingress" => %{"tools" => ["component.list"]},
-              @catalyst => %{
+              "@ingress" => %{"tools" => ["entry.list"]},
+              @callee => %{
                 "vault" => selection,
                 "egress" => %{"domains" => ["api.anthropic.com"]}
               }
             }
           },
-          @catalyst => %{"limits" => Fixtures.limits_map(), "edges" => %{}}
+          @callee => %{"limits" => Fixtures.limits_map(), "edges" => %{}}
         }
       })
 
@@ -156,7 +156,7 @@ defmodule Sanctum.Consent.LoaderSelectionTest do
         blob_digest: Prima.Digest.sha256(policy),
         resolved_policy: policy,
         activation: @activation,
-        vault_refs: refs || selection_refs(@formula, @catalyst, selection)
+        vault_refs: refs || selection_refs(@caller, @callee, selection)
       })
 
     profile
@@ -196,7 +196,7 @@ defmodule Sanctum.Consent.LoaderSelectionTest do
   end
 
   defp edge_vault(authority) do
-    {:ok, edge} = Blob.lookup_edge(authority.policy, @formula, @catalyst, "")
+    {:ok, edge} = Blob.lookup_edge(authority.policy, @caller, @callee, "")
     edge.vault
   end
 
@@ -234,10 +234,10 @@ defmodule Sanctum.Consent.LoaderSelectionTest do
       )
   end
 
-  test "the selection resolves to the catalyst's bound entry, and the child carries it",
+  test "the selection resolves to the callee's bound entry, and the child carries it",
        %{ctx: ctx} do
-    put_catalyst!(ctx)
-    profile = put_formula!(ctx, %{"via" => %{"label" => "default"}})
+    put_callee!(ctx)
+    profile = put_caller!(ctx, %{"via" => %{"label" => "default"}})
 
     authority = load!(ctx, profile)
 
@@ -246,7 +246,7 @@ defmodule Sanctum.Consent.LoaderSelectionTest do
              binding_digest: "sha256:anthropic",
              scope: "athanor",
              # The borrower's binding, where the selection sits.
-             binding_key: "#{@formula}|#{@catalyst}|default",
+             binding_key: "#{@caller}|#{@callee}|default",
              destination: %Prima.Destination{hosts: ["api.anthropic.com"], scheme: "https"},
              attach: %{in: "header", name: "x-api-key", template: "{value}"},
              projection: %{
@@ -257,17 +257,17 @@ defmodule Sanctum.Consent.LoaderSelectionTest do
              lender: %{
                profile_id: "prof-claude",
                consent_id: "consent-claude",
-               binding_key: "#{@catalyst}|@ingress|default"
+               binding_key: "#{@callee}|@ingress|default"
              }
            }
 
-    # The formula's own ingress lends nothing; its consent references no entry.
+    # The caller's own ingress lends nothing; its consent references no entry.
     assert authority.resources.vault == nil
 
     # In-chain the child gets exactly the resolved edge — the same rule as
     # any bound edge, and still never the callee's whole profile.
     {:child, child} =
-      Transition.step(authority, :call, Fixtures.invoke(@catalyst, need: nil, declared_needs: []))
+      Transition.step(authority, :call, Fixtures.invoke(@callee, need: nil, declared_needs: []))
 
     assert child.profile_id == "prof-aqua"
     assert child.resources.vault.entry_id == "vault-anthropic"
@@ -275,13 +275,13 @@ defmodule Sanctum.Consent.LoaderSelectionTest do
     assert child.resources.vault.lender == %{
              profile_id: "prof-claude",
              consent_id: "consent-claude",
-             binding_key: "#{@catalyst}|@ingress|default"
+             binding_key: "#{@callee}|@ingress|default"
            }
 
     # Both identities cross the wire.
     {:ok, back} = child |> Authority.to_wire() |> Authority.from_wire()
     assert back.resources.vault.lender == child.resources.vault.lender
-    assert back.resources.vault.binding_key == "#{@formula}|#{@catalyst}|default"
+    assert back.resources.vault.binding_key == "#{@caller}|#{@callee}|default"
   end
 
   # A selection naming an entry binds the dependency's edge directly: no
@@ -290,7 +290,7 @@ defmodule Sanctum.Consent.LoaderSelectionTest do
   # used, never at load.
   test "an entry bound on the edge itself loads as it stands, whatever its row's lifetime",
        %{ctx: ctx} do
-    key = Blob.binding_key(@formula, @catalyst, nil)
+    key = Blob.binding_key(@caller, @callee, nil)
     bound = Map.put(@key_vault, "binding_key", key)
 
     for {kind, expires} <- [
@@ -298,7 +298,7 @@ defmodule Sanctum.Consent.LoaderSelectionTest do
           {"until", DateTime.add(DateTime.utc_now(), 3600, :second)}
         ] do
       profile =
-        put_formula!(ctx, bound, [
+        put_caller!(ctx, bound, [
           %{
             binding_key: key,
             vault_entry_id: "vault-anthropic",
@@ -320,11 +320,11 @@ defmodule Sanctum.Consent.LoaderSelectionTest do
       @key_vault
       |> Map.merge(%{
         "entry_id" => "vault-anthropic-work",
-        "binding_key" => Blob.binding_key(@catalyst, "@ingress", "Work")
+        "binding_key" => Blob.binding_key(@callee, "@ingress", "Work")
       })
 
-    put_catalyst!(ctx, vault: Map.put(@key_vault, "named", %{"Work" => named}))
-    profile = put_formula!(ctx, %{"via" => %{"label" => "default"}})
+    put_callee!(ctx, vault: Map.put(@key_vault, "named", %{"Work" => named}))
+    profile = put_caller!(ctx, %{"via" => %{"label" => "default"}})
 
     vault = edge_vault(load!(ctx, profile))
     assert vault.entry_id == "vault-anthropic"
@@ -332,17 +332,17 @@ defmodule Sanctum.Consent.LoaderSelectionTest do
   end
 
   test "a pinned digest resolves only while the binding stands", %{ctx: ctx} do
-    put_catalyst!(ctx)
+    put_callee!(ctx)
 
     profile =
-      put_formula!(ctx, %{
+      put_caller!(ctx, %{
         "via" => %{"label" => "default", "binding_digest" => "sha256:anthropic"}
       })
 
     assert %{entry_id: "vault-anthropic"} = edge_vault(load!(ctx, profile))
 
-    # The person rebinds the catalyst to a differently shaped credential.
-    put_catalyst!(ctx, vault: Map.put(@key_vault, "binding_digest", "sha256:other"))
+    # The person rebinds the callee to a differently shaped credential.
+    put_callee!(ctx, vault: Map.put(@key_vault, "binding_digest", "sha256:other"))
 
     assert %{via: %{label: "default", binding_digest: "sha256:anthropic"}} =
              edge_vault(load!(ctx, profile))
@@ -350,9 +350,9 @@ defmodule Sanctum.Consent.LoaderSelectionTest do
 
   test "a selection whose row names another label or another pinned digest is refused",
        %{ctx: ctx} do
-    put_catalyst!(ctx)
+    put_callee!(ctx)
     selection = %{"via" => %{"label" => "default", "binding_digest" => "sha256:anthropic"}}
-    [row] = selection_refs(@formula, @catalyst, selection)
+    [row] = selection_refs(@caller, @callee, selection)
     key = row.binding_key
 
     # The row is the borrower's binding: its label and pin are compared with
@@ -363,7 +363,7 @@ defmodule Sanctum.Consent.LoaderSelectionTest do
           %{row | binding_digest: "sha256:other"},
           %{row | binding_digest: nil}
         ] do
-      profile = put_formula!(ctx, selection, [stale])
+      profile = put_caller!(ctx, selection, [stale])
 
       assert {:error, {:blob_refs_mismatch, %{blob_only: blob_only, refs_only: refs_only}}} =
                load(ctx, profile)
@@ -373,7 +373,7 @@ defmodule Sanctum.Consent.LoaderSelectionTest do
     end
 
     # A selection with no row of its own is refused the same way.
-    profile = put_formula!(ctx, selection, [])
+    profile = put_caller!(ctx, selection, [])
 
     assert {:error, {:blob_refs_mismatch, %{blob_only: [{:via, ^key, _, _}]}}} =
              load(ctx, profile)
@@ -381,30 +381,30 @@ defmodule Sanctum.Consent.LoaderSelectionTest do
 
   test "a label selection reads under its lender's map", %{ctx: ctx} do
     lent = %{"ANTHROPIC_API_KEY" => "API key", "ANTHROPIC_ORG" => "organization"}
-    put_catalyst!(ctx)
-    profile = put_formula!(ctx, %{"via" => %{"label" => "default"}})
+    put_callee!(ctx)
+    profile = put_caller!(ctx, %{"via" => %{"label" => "default"}})
     authority = load!(ctx, profile)
 
     assert %{projection: %{fields: ^lent, scopes: []}} = edge_vault(authority)
 
-    # The child the formula calls is handed the lender's map, so it reads
+    # The child the caller calls is handed the lender's map, so it reads
     # its own field names from the lender's entry fields.
     {:child, child} =
-      Transition.step(authority, :call, Fixtures.invoke(@catalyst, need: nil, declared_needs: []))
+      Transition.step(authority, :call, Fixtures.invoke(@callee, need: nil, declared_needs: []))
 
     assert %{projection: %{fields: ^lent, scopes: []}} = child.resources.vault
 
     # A lender whose head binds with no projection is damage, refusing the
     # run: the selection names no projection of its own to fall back to.
-    put_catalyst!(ctx, vault: Map.delete(@key_vault, "projection"))
-    assert {:error, {:lender_corrupt, @catalyst, "prof-claude"}} = load(ctx, profile)
+    put_callee!(ctx, vault: Map.delete(@key_vault, "projection"))
+    assert {:error, {:lender_corrupt, @callee, "prof-claude"}} = load(ctx, profile)
 
     # A selection carrying a projection of its own does not parse, so its
     # head is damage rather than a narrower lend.
-    put_catalyst!(ctx)
+    put_callee!(ctx)
 
     narrowing =
-      put_formula!(ctx, %{
+      put_caller!(ctx, %{
         "via" => %{"label" => "default"},
         "projection" => %{"fields" => %{"ANTHROPIC_API_KEY" => "API key"}, "scopes" => []}
       })
@@ -413,12 +413,12 @@ defmodule Sanctum.Consent.LoaderSelectionTest do
   end
 
   test "a lender that re-grants under another map is followed at the next run", %{ctx: ctx} do
-    put_catalyst!(ctx)
+    put_callee!(ctx)
 
     # Pinned to the lender's binding digest: the entry is the same, and a
     # map is no part of that digest.
     profile =
-      put_formula!(ctx, %{
+      put_caller!(ctx, %{
         "via" => %{"label" => "default", "binding_digest" => "sha256:anthropic"}
       })
 
@@ -427,7 +427,7 @@ defmodule Sanctum.Consent.LoaderSelectionTest do
 
     regranted = %{"ANTHROPIC_API_KEY" => "secret key", "ANTHROPIC_ORG" => "organization"}
 
-    put_catalyst!(ctx,
+    put_callee!(ctx,
       vault: Map.put(@key_vault, "projection", %{"fields" => regranted, "scopes" => []})
     )
 
@@ -438,40 +438,40 @@ defmodule Sanctum.Consent.LoaderSelectionTest do
   test "a revoked profile, another source's profile and an unbound ingress lend nothing",
        %{ctx: ctx} do
     selection = %{"via" => %{"label" => "default"}}
-    profile = put_formula!(ctx, selection)
+    profile = put_caller!(ctx, selection)
 
-    put_catalyst!(ctx, status: :revoked)
+    put_callee!(ctx, status: :revoked)
     assert %{via: _} = edge_vault(load!(ctx, profile))
 
-    put_catalyst!(ctx, status: :needs_consent)
+    put_callee!(ctx, status: :needs_consent)
     assert %{via: _} = edge_vault(load!(ctx, profile))
 
-    # A profile of that label on another component is not the target's.
-    put_catalyst!(ctx, source_ref: "r:local.other")
+    # A profile of that label on another entry is not the target's.
+    put_callee!(ctx, source_ref: "r:local.other")
     assert %{via: _} = edge_vault(load!(ctx, profile))
 
     # A public twin is not a lender.
-    put_catalyst!(ctx, kind: :public)
+    put_callee!(ctx, kind: :public)
     assert %{via: _} = edge_vault(load!(ctx, profile))
 
     # The profile is fine but binds nothing yet.
-    put_catalyst!(ctx, vault: nil)
+    put_callee!(ctx, vault: nil)
     assert %{via: _} = edge_vault(load!(ctx, profile))
 
     # And once the profile is whole again, the same consent resolves.
-    put_catalyst!(ctx)
+    put_callee!(ctx)
     assert %{entry_id: "vault-anthropic"} = edge_vault(load!(ctx, profile))
   end
 
   test "the same entry with two binding digests is refused", %{ctx: ctx} do
     role = "agent:local.web"
 
-    # The catalyst's own profile binds the entry under a digest that is not
-    # the one the formula's bound edge carries. The conflict arrives
+    # The callee's own profile binds the entry under a digest that is not
+    # the one the caller's bound edge carries. The conflict arrives
     # through resolution rather than through the stored refs, which is the
     # only way it can arrive at all: one consent cannot hold two reference
     # rows for one entry.
-    put_catalyst!(ctx,
+    put_callee!(ctx,
       vault:
         @key_vault
         |> Map.put("binding_digest", "sha256:other")
@@ -484,7 +484,7 @@ defmodule Sanctum.Consent.LoaderSelectionTest do
     profile = %{
       id: "prof-aqua",
       kind: :owner,
-      source_ref: @formula,
+      source_ref: @caller,
       label: "default",
       status: :active
     }
@@ -493,30 +493,30 @@ defmodule Sanctum.Consent.LoaderSelectionTest do
       Jason.encode!(%{
         "canonical" => "jcs-1",
         "nodes" => %{
-          @formula => %{
+          @caller => %{
             "limits" => Fixtures.limits_map(),
             "edges" => %{
               "@ingress" => %{},
-              @catalyst => %{
+              @callee => %{
                 "vault" =>
                   @key_vault
                   |> Map.put("projection", %{
                     "fields" => %{"ANTHROPIC_API_KEY" => "API key"},
                     "scopes" => []
                   })
-                  |> Map.put("binding_key", Blob.binding_key(@formula, @catalyst, nil))
+                  |> Map.put("binding_key", Blob.binding_key(@caller, @callee, nil))
               }
             }
           },
           role => %{
             "limits" => Fixtures.limits_map(),
             "edges" => %{
-              @catalyst => %{
+              @callee => %{
                 "vault" => %{"via" => %{"label" => "default"}}
               }
             }
           },
-          @catalyst => %{"limits" => Fixtures.limits_map(), "edges" => %{}}
+          @callee => %{"limits" => Fixtures.limits_map(), "edges" => %{}}
         }
       })
 
@@ -535,11 +535,11 @@ defmodule Sanctum.Consent.LoaderSelectionTest do
         vault_refs:
           [
             %{
-              binding_key: Blob.binding_key(@formula, @catalyst, nil),
+              binding_key: Blob.binding_key(@caller, @callee, nil),
               vault_entry_id: "vault-anthropic",
               binding_digest: "sha256:anthropic"
             }
-          ] ++ selection_refs(role, @catalyst, %{"via" => %{"label" => "default"}})
+          ] ++ selection_refs(role, @callee, %{"via" => %{"label" => "default"}})
       })
 
     graph = Map.put(@activation, role, "sha256:act-r")
@@ -561,14 +561,14 @@ defmodule Sanctum.Consent.LoaderSelectionTest do
   end
 
   test "an unresolved selection is a bound child that unseals nothing", %{ctx: ctx} do
-    put_catalyst!(ctx, vault: nil)
-    profile = put_formula!(ctx, %{"via" => %{"label" => "default"}})
+    put_callee!(ctx, vault: nil)
+    profile = put_caller!(ctx, %{"via" => %{"label" => "default"}})
     authority = load!(ctx, profile)
 
     {:child, child} =
-      Transition.step(authority, :call, Fixtures.invoke(@catalyst, need: nil, declared_needs: []))
+      Transition.step(authority, :call, Fixtures.invoke(@callee, need: nil, declared_needs: []))
 
-    assert %Authority{cursor: {:bound, @catalyst}} = child
+    assert %Authority{cursor: {:bound, @callee}} = child
     assert %{via: %{label: "default"}} = child.resources.vault
     refute Blob.bound_vault?(child.resources.vault)
   end
@@ -577,8 +577,8 @@ defmodule Sanctum.Consent.LoaderSelectionTest do
     # The borrower's own head is read once, before anything is taken
     # away: each case below breaks only what the lender's side reads.
     setup %{ctx: ctx} do
-      put_catalyst!(ctx)
-      put_formula!(ctx, %{"via" => %{"label" => "default"}})
+      put_callee!(ctx)
+      put_caller!(ctx, %{"via" => %{"label" => "default"}})
       {:ok, consent} = Arca.ConsentStorage.head_consent(Context.actor(ctx), "prof-aqua")
       [row] = consent.vault_refs
 
@@ -595,18 +595,18 @@ defmodule Sanctum.Consent.LoaderSelectionTest do
       # may be the lender, so it refuses the selection by label.
       set_profile!(ctx, "prof-claude", kind: "sideways")
 
-      assert {:selection, "default", {:error, {:lender_corrupt, @catalyst, "prof-claude"}}} =
+      assert {:selection, "default", {:error, {:lender_corrupt, @callee, "prof-claude"}}} =
                Loader.row_binding(ctx, consent, row)
 
       set_profile!(ctx, "prof-claude", kind: "owner", label: "elsewhere")
 
-      assert {:selection, "default", {:error, {:no_such_profile, @catalyst, "default"}}} =
+      assert {:selection, "default", {:error, {:no_such_profile, @callee, "default"}}} =
                Loader.row_binding(ctx, consent, row)
 
       set_profile!(ctx, "prof-claude", label: "default")
       Arca.Repo.query!("ALTER TABLE profiles RENAME TO profiles_unavailable")
 
-      assert {:selection, "default", {:error, {:lender_unavailable, @catalyst}}} =
+      assert {:selection, "default", {:error, {:lender_unavailable, @callee}}} =
                Loader.row_binding(ctx, consent, row)
     end
 
@@ -623,13 +623,13 @@ defmodule Sanctum.Consent.LoaderSelectionTest do
       set_profile!(ctx, "prof-claude", head_consent_id: "consent-claude")
       :ok = ConsentFixtures.hand_edit_head!(ctx, "prof-claude", scope: "sideways")
 
-      assert {:selection, "default", {:error, {:lender_corrupt, @catalyst, "prof-claude"}}} =
+      assert {:selection, "default", {:error, {:lender_corrupt, @callee, "prof-claude"}}} =
                Loader.row_binding(ctx, consent, row)
 
       :ok = ConsentFixtures.hand_edit_head!(ctx, "prof-claude", scope: "versionless")
       Arca.Repo.query!("ALTER TABLE consents RENAME TO consents_unavailable")
 
-      assert {:selection, "default", {:error, {:lender_unavailable, @catalyst}}} =
+      assert {:selection, "default", {:error, {:lender_unavailable, @callee}}} =
                Loader.row_binding(ctx, consent, row)
     end
 
@@ -637,7 +637,7 @@ defmodule Sanctum.Consent.LoaderSelectionTest do
     # lender's damage, as a head that does not decode is.
     test "a lending head whose bytes fail their digest or do not parse is damage",
          %{ctx: ctx, consent: consent, row: row} do
-      damaged = {:selection, "default", {:error, {:lender_corrupt, @catalyst, "prof-claude"}}}
+      damaged = {:selection, "default", {:error, {:lender_corrupt, @callee, "prof-claude"}}}
 
       :ok = ConsentFixtures.hand_edit_head!(ctx, "prof-claude", blob_digest: "sha256:tampered")
       assert Loader.row_binding(ctx, consent, row) == damaged
@@ -657,7 +657,7 @@ defmodule Sanctum.Consent.LoaderSelectionTest do
         ConsentFixtures.seed_profile!(ctx, %{
           id: "prof-claude-twin",
           kind: :public,
-          source_ref: @catalyst,
+          source_ref: @callee,
           label: "default",
           status: :active
         })
@@ -667,7 +667,7 @@ defmodule Sanctum.Consent.LoaderSelectionTest do
       # through a column the table does not hold.
       set_profile!(ctx, "prof-claude-twin", kind: "sideways")
 
-      assert {:selection, "default", {:error, {:lender_corrupt, @catalyst, "prof-claude-twin"}}} =
+      assert {:selection, "default", {:error, {:lender_corrupt, @callee, "prof-claude-twin"}}} =
                Loader.row_binding(ctx, consent, row)
 
       # Revoked, the damaged row is no candidate, and the lender lends.
@@ -680,15 +680,15 @@ defmodule Sanctum.Consent.LoaderSelectionTest do
 
   describe "a run's lender, read by load_root/3" do
     setup %{ctx: ctx} do
-      put_catalyst!(ctx)
-      profile = put_formula!(ctx, %{"via" => %{"label" => "default"}})
+      put_callee!(ctx)
+      profile = put_caller!(ctx, %{"via" => %{"label" => "default"}})
       assert %{entry_id: "vault-anthropic"} = edge_vault(load!(ctx, profile))
       {:ok, profile: profile}
     end
 
     test "a lender that does not decode refuses the run, and an absent one leaves the selection",
          %{ctx: ctx, profile: profile} do
-      damaged = {:error, {:lender_corrupt, @catalyst, "prof-claude"}}
+      damaged = {:error, {:lender_corrupt, @callee, "prof-claude"}}
 
       # The lender's profile row, its kind outside the vocabulary.
       set_profile!(ctx, "prof-claude", kind: "sideways")
@@ -716,7 +716,7 @@ defmodule Sanctum.Consent.LoaderSelectionTest do
     test "a lender the store cannot answer refuses the run", %{ctx: ctx, profile: profile} do
       for table <- ~w(profiles consents) do
         away_after_head!(table, "consent-aqua")
-        assert load(ctx, profile) == {:error, {:lender_unavailable, @catalyst}}, table
+        assert load(ctx, profile) == {:error, {:lender_unavailable, @callee}}, table
         Arca.Repo.query!("ALTER TABLE #{table}_unavailable RENAME TO #{table}")
       end
 
@@ -728,9 +728,9 @@ defmodule Sanctum.Consent.LoaderSelectionTest do
     # run is refused as the other damage is.
     test "a lender whose head's bytes fail their digest or do not parse refuses the run",
          %{ctx: ctx, profile: profile} do
-      damaged = {:error, {:lender_corrupt, @catalyst, "prof-claude"}}
+      damaged = {:error, {:lender_corrupt, @callee, "prof-claude"}}
 
-      put_catalyst!(ctx, blob_digest: "sha256:tampered")
+      put_callee!(ctx, blob_digest: "sha256:tampered")
       assert load(ctx, profile) == damaged
 
       :ok =
@@ -741,7 +741,7 @@ defmodule Sanctum.Consent.LoaderSelectionTest do
 
       assert load(ctx, profile) == damaged
 
-      put_catalyst!(ctx)
+      put_callee!(ctx)
       assert %{entry_id: "vault-anthropic"} = edge_vault(load!(ctx, profile))
     end
 
@@ -778,12 +778,12 @@ defmodule Sanctum.Consent.LoaderSelectionTest do
     end
 
     # No ingress for the target in the lender's head.
-    put_catalyst!(ctx)
+    put_callee!(ctx)
 
     bare =
       Jason.encode!(%{
         "canonical" => "jcs-1",
-        "nodes" => %{@catalyst => %{"limits" => Fixtures.limits_map(), "edges" => %{}}}
+        "nodes" => %{@callee => %{"limits" => Fixtures.limits_map(), "edges" => %{}}}
       })
 
     :ok =
@@ -792,31 +792,31 @@ defmodule Sanctum.Consent.LoaderSelectionTest do
         blob_digest: Prima.Digest.sha256(bare)
       )
 
-    profile = put_formula!(ctx, selection)
+    profile = put_caller!(ctx, selection)
 
-    assert {:selection, "default", {:error, {:missing_ingress, @catalyst}}} =
+    assert {:selection, "default", {:error, {:missing_ingress, @callee}}} =
              row_binding.(profile)
 
     assert %{via: _} = edge_vault(load!(ctx, profile))
 
     # An ingress that binds nothing.
-    put_catalyst!(ctx, vault: nil)
+    put_callee!(ctx, vault: nil)
     assert {:selection, "default", {:error, :nothing_bound}} = row_binding.(profile)
     assert %{via: _} = edge_vault(load!(ctx, profile))
 
     # A digest the selection pinned that the lender no longer binds.
-    put_catalyst!(ctx)
+    put_callee!(ctx)
 
     pinned =
-      put_formula!(ctx, %{"via" => %{"label" => "default", "binding_digest" => "sha256:x"}})
+      put_caller!(ctx, %{"via" => %{"label" => "default", "binding_digest" => "sha256:x"}})
 
     assert {:selection, "default", {:error, :binding_moved}} = row_binding.(pinned)
     assert %{via: _} = edge_vault(load!(ctx, pinned))
   end
 
   test "a lender lends its key to the borrower's run whatever started it", %{ctx: ctx} do
-    put_catalyst!(ctx)
-    profile = put_formula!(ctx, %{"via" => %{"label" => "default"}})
+    put_callee!(ctx)
+    profile = put_caller!(ctx, %{"via" => %{"label" => "default"}})
 
     for origin <- [:interactive, :programmatic, :schedule, :webhook] do
       assert {:ok, authority, _} = load(%{ctx | origin: origin}, profile)

@@ -261,7 +261,7 @@ defmodule Cyfr.ExecutorMaskedOutputTest do
 
     unit =
       Cyfr.Test.Guests.lay!(
-        Path.join([seed | Compendium.ComponentPath.version_dir("r", "local", name, @version)]),
+        Path.join([seed | Compendium.EntryPath.version_dir("r", "local", name, @version)]),
         :step_stub
       )
 

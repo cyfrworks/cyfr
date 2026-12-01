@@ -443,8 +443,8 @@ fn args ->
           attach_only: true
         })
 
-      {:ok, reagent} = Sanctum.Consent.Components.get_latest(ctx, "openai", "local", "r")
-      {:ok, activation} = Sanctum.Consent.Components.resolve(ctx, reagent)
+      {:ok, reagent} = Sanctum.Consent.Entries.get_latest(ctx, "openai", "local", "r")
+      {:ok, activation} = Sanctum.Consent.Entries.resolve(ctx, reagent)
       {:ok, manifest} = Prima.Manifest.decode_strict(Map.get(reagent, :manifest))
 
       # The reagent's one attach-only credential need, as the bootstrap

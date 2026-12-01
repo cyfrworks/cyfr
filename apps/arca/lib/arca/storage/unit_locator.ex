@@ -5,7 +5,7 @@ defmodule Arca.Storage.UnitLocator do
   @moduledoc """
   How an overlaid root's shadow units are shaped — answered from the path
   grammar alone, by the domain module that owns the root's spelling
-  (`Compendium.ComponentPath` for `entries/`, `Compendium.AquaPath` for
+  (`Compendium.EntryPath` for `entries/`, `Compendium.AquaPath` for
   `aqua/`), so `Arca` never gains a compile edge on Compendium.
 
   The locators are one installed registry, a map from each overlaid root

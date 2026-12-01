@@ -16,7 +16,7 @@ defmodule Prima.Authority do
   `{:bound, node_ref}` — the execution is a node of the consented graph;
   its consumable resources are exactly the edge it was reached through.
   `:unbound` — the execution fell off the graph (dynamic dispatch to an
-  unconsented component). Unbound is structural: `policy` and `resources`
+  unconsented reagent). Unbound is structural: `policy` and `resources`
   become `:none` and the identity fields nil, so no descendant *can*
   consult a consent node. Boundness is never regained.
 
@@ -127,7 +127,7 @@ defmodule Prima.Authority do
   # ============================================================================
 
   @doc """
-  The authority of a component with no applicable profile.
+  The authority of a reagent with no applicable profile.
   """
   @spec zero() :: t()
   def zero do
@@ -317,12 +317,12 @@ defmodule Prima.Authority do
 
   @doc """
   The fields CYFR attaches to this execution's requests and never hands
-  its component: those its edge projects from the entries it binds, by
-  the names the component reads them under (each projection's field map's
+  its reagent: those its edge projects from the entries it binds, by
+  the names the reagent reads them under (each projection's field map's
   keys), the default binding's and each named account's. A vault selected
   from another profile (`via`) or a publisher's provided configuration
   projects none, and an authority without resources has none. A read of
-  one of them from the component's vault is refused as undisclosed rather
+  one of them from the reagent's vault is refused as undisclosed rather
   than as outside the projection.
 
   The runtime holds a node's edge beside its authority, so the edge, or
@@ -346,7 +346,7 @@ defmodule Prima.Authority do
   entry was disclosed by Sanctum's word when its runner attached, an OAuth
   one naming only scopes included, or a token has been dispensed to it
   since. The run's attempt keeps that word, and once true it stays true
-  for the run's life. Such a run's guest runs no component, itself
+  for the run's life. Such a run's guest runs no reagent, itself
   included, and calls no tool: every child it asks for, a call of itself
   and an edge-less one included, and every tool call it makes are refused
   `credential_holder`. An attach-only entry, a share, a publisher's

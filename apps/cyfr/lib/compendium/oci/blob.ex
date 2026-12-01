@@ -27,7 +27,7 @@ defmodule Compendium.OCI.Blob do
   # the largest blob any pull may carry (WASM is bounded lower again, by
   # Prima.Wasm, after download) — but it is its own knob:
   # an operator lowering the tincture cap for memory reasons must not
-  # silently cap the WASM components they can pull.
+  # silently cap the WASM reagents they can pull.
   defp max_blob_bytes do
     Application.get_env(
       :cyfr,

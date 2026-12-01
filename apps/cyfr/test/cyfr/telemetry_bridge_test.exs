@@ -21,7 +21,7 @@ defmodule Cyfr.TelemetryBridgeTest do
     Attention,
     Build,
     CallerInvalidated,
-    Components,
+    Entries,
     Execution,
     FeedRun,
     FileListed,
@@ -84,15 +84,14 @@ defmodule Cyfr.TelemetryBridgeTest do
        Map.merge(tenant, %{schedule_id: "s1", kind: "schedule", user_id: @user}),
        Bus.attention(@actor, @user),
        {Attention, %{kind: :removed, id: "s1", label: nil, outcome: :resolved}}},
-      {[:cyfr, :compendium, :component, :install], Map.put(tenant, :name, "c"),
-       Bus.components(@actor), {Components, %{kind: :installed, name: "c"}}},
-      {[:cyfr, :compendium, :component, :remove], Map.put(tenant, :name, "c"),
-       Bus.components(@actor), {Components, %{kind: :removed, name: "c"}}},
-      {[:cyfr, :compendium, :component, :push], tenant, Bus.components(@actor),
-       {Components, %{kind: :pushed}}},
+      {[:cyfr, :compendium, :entry, :install], Map.put(tenant, :name, "c"), Bus.entries(@actor),
+       {Entries, %{kind: :installed, name: "c"}}},
+      {[:cyfr, :compendium, :entry, :remove], Map.put(tenant, :name, "c"), Bus.entries(@actor),
+       {Entries, %{kind: :removed, name: "c"}}},
+      {[:cyfr, :compendium, :entry, :push], tenant, Bus.entries(@actor),
+       {Entries, %{kind: :pushed}}},
       {[:cyfr, :sanctum, :consent, :changed], Map.put(tenant, :source_ref, "t:local.board"),
-       Bus.components(@actor),
-       {Components, %{kind: :changed, ref: "t:local.board", name: "board"}}},
+       Bus.entries(@actor), {Entries, %{kind: :changed, ref: "t:local.board", name: "board"}}},
       {[:cyfr, :opus, :tincture, :invoke, :start], Map.put(tenant, :request_id, "r1"),
        Bus.tinctures(@actor), {Tinctures, %{kind: :invoke_started, request_id: "r1"}}},
       {[:cyfr, :opus, :tincture, :invoke, :stop], Map.put(tenant, :status, :error),
@@ -194,7 +193,7 @@ defmodule Cyfr.TelemetryBridgeTest do
     end
   end
 
-  # A component's question's life, each on its person's own topic,
+  # A reagent's question's life, each on its person's own topic,
   # carrying the ref and expiry and nothing else the emitter attached.
   defp question_cases(tenant) do
     expires_at = ~U[2026-09-30 12:05:00Z]
@@ -751,7 +750,7 @@ defmodule Cyfr.TelemetryBridgeTest do
       end
     end
 
-    test "a component's question reaches its own person alone, with no summary or operation" do
+    test "a reagent's question reaches its own person alone, with no summary or operation" do
       listen(Bus.prompts(@actor, @user))
       listen(Bus.prompts(@actor, "user_other"))
 

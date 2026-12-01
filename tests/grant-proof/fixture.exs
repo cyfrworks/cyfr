@@ -166,7 +166,7 @@ fn args ->
     when variant in ["base", "background", "reworded"] ->
       ctx = person_ctx.(user_id)
       actor = Sanctum.Context.actor(ctx)
-      unit = Prima.ComponentPath.version_dir("t", "local", name, version)
+      unit = Prima.EntryPath.version_dir("t", "local", name, version)
       manifest = dir |> Path.join("cyfr-manifest.json") |> File.read!() |> Jason.decode!()
 
       manifest =

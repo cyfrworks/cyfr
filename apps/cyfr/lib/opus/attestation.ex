@@ -6,36 +6,36 @@ defmodule Opus.Attestation do
   Reads the signature attestation recorded at pull time.
 
   No cryptography happens here: Compendium verified (or failed to
-  verify) the OCI signature when the component was pulled and the result was
+  verify) the OCI signature when the entry was pulled and the result was
   recorded on the row (`signature_verified`, `signer_identity`,
   `signer_issuer`). This module checks that recorded attestation at
   execution time — the name says what it reads, not what it proves.
 
   ## Trust Model
 
-  - **Local/filesystem components**: Trusted by ownership — always pass.
-  - **OCI components with verification**: Check that `signature_verified` is true.
+  - **Local/filesystem reagents**: Trusted by ownership — always pass.
+  - **OCI reagents with verification**: Check that `signature_verified` is true.
     A caller's `identity`/`issuer` pin is held, exactly, to the signer the row
     records. A keyed verification records the key (`key:sha256:<hex>`, issuer
     `key`); a keyless one records no signer (`Compendium.Cosign`), so a pin on
     it is refused.
-  - **OCI components without verification**: Rejected when verify opts are provided.
+  - **OCI reagents without verification**: Rejected when verify opts are provided.
 
   ## Usage
 
-      # Check a component's recorded attestation
-      :ok = Attestation.verify(component_map, nil, nil)
+      # Check a reagent's recorded attestation
+      :ok = Attestation.verify(entry_map, nil, nil)
 
       # Verify with identity/issuer requirements
-      :ok = Attestation.verify(component_map, "dev@cyfr.run", "https://accounts.google.com")
+      :ok = Attestation.verify(entry_map, "dev@cyfr.run", "https://accounts.google.com")
   """
 
   @doc """
-  Verify a component's signature against stored metadata.
+  Verify a reagent's signature against stored metadata.
 
   ## Parameters
 
-  - `component` - The string-keyed registry row (`Opus.Admission.inspect_component/2`):
+  - `entry` - The string-keyed registry row (`Opus.Admission.inspect_entry/2`):
     `"source"`, `"signature_verified"`, `"signer_identity"`, `"signer_issuer"`
   - `identity` - Expected signer identity (email or URI), or nil for any
   - `issuer` - Expected OIDC issuer URL, or nil for any
@@ -46,11 +46,11 @@ defmodule Opus.Attestation do
   - `{:error, reason}` - Verification failed
   """
   @spec verify(map(), String.t() | nil, String.t() | nil) :: :ok | {:error, String.t()}
-  def verify(component, identity, issuer) when is_map(component) do
-    stored_identity = component["signer_identity"]
-    stored_issuer = component["signer_issuer"]
+  def verify(entry, identity, issuer) when is_map(entry) do
+    stored_identity = entry["signer_identity"]
+    stored_issuer = entry["signer_issuer"]
 
-    case attestation(component) do
+    case attestation(entry) do
       :trusted ->
         :ok
 
@@ -59,43 +59,43 @@ defmodule Opus.Attestation do
 
       :unsigned ->
         {:error,
-         "Component pulled from OCI registry without signature verification. Re-pull to verify."}
+         "Reagent pulled from an OCI registry without signature verification. Re-pull it to verify."}
 
       {:unknown_source, source} ->
-        {:error, "Unknown component source #{inspect(source)} — signature policy undefined"}
+        {:error, "Unknown reagent source #{inspect(source)} — signature policy undefined"}
     end
   end
 
   @doc """
-  What the row records about this component's provenance, independent of any
+  What the row records about this entry's provenance, independent of any
   signer the caller asked to pin:
 
     * `:trusted` — filesystem; trusted by ownership.
     * `:signed` — an OCI pull whose cosign signature verified.
     * `:unsigned` — an OCI pull whose signature did not verify.
     * `{:unknown_source, s}` — anything else; a verifier fails CLOSED, so a
-      new source value must be classified here before its components run.
+      new source value must be classified here before its reagents run.
 
   `Opus.Admission` needs the three-way answer because only `:unsigned` is the
   operator's call (`CYFR_REQUIRE_SIGNED_PULLS`); a pinned-signer mismatch and
   an unclassified source refuse regardless.
   """
   @spec attestation(map()) :: :trusted | :signed | :unsigned | {:unknown_source, term()}
-  def attestation(component) when is_map(component) do
-    source = component["source"]
-    verified = component["signature_verified"]
+  def attestation(entry) when is_map(entry) do
+    source = entry["source"]
+    verified = entry["signature_verified"]
 
     cond do
       # A missing source is an unclassified value, and the closed-vocabulary
       # arm below refuses it (the column is NOT NULL with a default, so a nil
       # here is a malformed caller, not a real row).
-      source == Prima.ComponentSource.filesystem() ->
+      source == Prima.EntrySource.filesystem() ->
         :trusted
 
-      source == Prima.ComponentSource.oci() and verified == true ->
+      source == Prima.EntrySource.oci() and verified == true ->
         :signed
 
-      source == Prima.ComponentSource.oci() ->
+      source == Prima.EntrySource.oci() ->
         :unsigned
 
       true ->
@@ -132,6 +132,6 @@ defmodule Opus.Attestation do
 
   defp unrecorded(field, pinned),
     do:
-      "Signer #{field} pinned to #{pinned}, but this component's row records no signer " <>
+      "Signer #{field} pinned to #{pinned}, but this reagent's row records no signer " <>
         "#{field} (a keyless verification records none), so the pin is refused"
 end

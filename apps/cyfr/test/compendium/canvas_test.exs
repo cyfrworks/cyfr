@@ -37,7 +37,7 @@ defmodule Compendium.CanvasTest do
   alias Arca.CanvasVersions
   alias Arca.Schemas.{CellLease, FrameCredential, StorageCommit, StorageUnit}
   alias Compendium.Canvas
-  alias Compendium.ComponentPath
+  alias Compendium.EntryPath
   alias Cyfr.Test.ScriptedBuilder
   alias Sanctum.Context
   alias Sanctum.Test.ConsentFixtures
@@ -145,7 +145,7 @@ defmodule Compendium.CanvasTest do
 
       # Registered and released.
       assert {:ok, %{"release_digest" => "sha256:" <> _}} =
-               Compendium.inspect_component(ctx, reference)
+               Compendium.inspect_entry(ctx, reference)
 
       # Allocated, and nothing working: a browser validates it first.
       assert %{document: %{allocated: "0.1.0", working: nil, kept: nil}, revision: 1} =
@@ -161,7 +161,7 @@ defmodule Compendium.CanvasTest do
     end
 
     test "allocates one patch above every version allocated, installed or shipped", %{ctx: ctx} do
-      Arca.Test.UnitFixtures.seed_component!("t", "local", @name, "0.4.2",
+      Arca.Test.UnitFixtures.seed_entry!("t", "local", @name, "0.4.2",
         manifest: canvas_manifest("0.4.2"),
         files: [{"index.html", "<html><head></head><body>shipped</body></html>"}]
       )
@@ -343,7 +343,7 @@ defmodule Compendium.CanvasTest do
       assert commits!(ctx, "0.1.1") == [nil]
 
       {:ok, dirs} =
-        Arca.list_typed(actor(ctx), ComponentPath.name_dir("t", "local", @name))
+        Arca.list_typed(actor(ctx), EntryPath.name_dir("t", "local", @name))
 
       assert Enum.sort(for {version, :dir} <- dirs, do: version) == ["0.1.0", "0.1.1"]
     end
@@ -422,7 +422,7 @@ defmodule Compendium.CanvasTest do
       assert commits!(ctx, "0.1.0") == [nil]
 
       assert {:ok, %{"release_digest" => "sha256:" <> _}} =
-               Compendium.inspect_component(ctx, reference)
+               Compendium.inspect_entry(ctx, reference)
 
       assert %{document: %{allocated: "0.1.0", working: nil, kept: nil}, revision: 1} =
                versions!(ctx)
@@ -1039,7 +1039,7 @@ defmodule Compendium.CanvasTest do
                %{
                  name: "entries.changes",
                  subject: nil,
-                 shape: %{"type" => "object", "fields" => component_fields},
+                 shape: %{"type" => "object", "fields" => entry_fields},
                  filter: nil,
                  refresh: true
                },
@@ -1101,7 +1101,7 @@ defmodule Compendium.CanvasTest do
                }
              ] = streams
 
-      assert Enum.sort(Map.keys(component_fields)) ==
+      assert Enum.sort(Map.keys(entry_fields)) ==
                ~w(at grant_current icon kind name ref revision update_available version)
 
       assert Enum.sort(Map.keys(vault_fields)) == ~w(at kind name revision status type)
@@ -1142,7 +1142,7 @@ defmodule Compendium.CanvasTest do
 
   defp actor(ctx), do: Context.actor(ctx)
 
-  defp version_dir(version), do: ComponentPath.version_dir("t", "local", @name, version)
+  defp version_dir(version), do: EntryPath.version_dir("t", "local", @name, version)
 
   defp write_args(overrides \\ []) do
     Map.merge(
@@ -1161,13 +1161,13 @@ defmodule Compendium.CanvasTest do
     }
   end
 
-  # The React scaffold's page and sources, as `component.create` writes
+  # The React scaffold's page and sources, as `entry.create` writes
   # them, read back from the tincture it scaffolds.
   defp react_scaffold!(ctx) do
     {:ok, _} =
       Compendium.Scaffold.create(ctx, "scaffolded", "t", "0.1.0", template: "react")
 
-    base = ComponentPath.version_dir("t", "local", "scaffolded", "0.1.0")
+    base = EntryPath.version_dir("t", "local", "scaffolded", "0.1.0")
 
     for path <- ~w(index.html src/main.tsx src/App.tsx src/index.css), into: %{} do
       {:ok, bytes} = Arca.get(actor(ctx), base ++ String.split(path, "/"))
@@ -1243,7 +1243,7 @@ defmodule Compendium.CanvasTest do
         do: [{"index.html", "<html><head></head><body>installed</body></html>"}],
         else: [{"index.html", "<html></html>"}]
 
-    Arca.Test.UnitFixtures.tenant_component!(ctx, "t", "local", name, version,
+    Arca.Test.UnitFixtures.tenant_entry!(ctx, "t", "local", name, version,
       manifest: %{
         "name" => name,
         "version" => version,
@@ -1255,7 +1255,7 @@ defmodule Compendium.CanvasTest do
     {:ok, _} =
       Compendium.Registry.register_from_arca(
         ctx,
-        ComponentPath.version_dir("t", "local", name, version)
+        EntryPath.version_dir("t", "local", name, version)
       )
   end
 
@@ -1278,7 +1278,7 @@ defmodule Compendium.CanvasTest do
   # frame opens under.
   defp trial!(ctx, version, revision \\ nil) do
     {:ok, %{"release_digest" => digest}} =
-      Compendium.inspect_component(ctx, "#{@reference}:#{version}")
+      Compendium.inspect_entry(ctx, "#{@reference}:#{version}")
 
     revision =
       revision ||

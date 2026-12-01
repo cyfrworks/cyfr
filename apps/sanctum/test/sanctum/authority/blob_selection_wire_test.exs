@@ -15,21 +15,21 @@ defmodule Sanctum.Authority.BlobSelectionWireTest do
   alias Prima.Authority.Blob
   alias Prima.Test.AuthorityFixtures, as: Fixtures
 
-  @formula "r:local.assistant"
-  @catalyst "r:local.claude"
+  @caller "r:local.assistant"
+  @callee "r:local.claude"
 
   defp graph(vault) do
     %{
       "canonical" => "jcs-1",
       "nodes" => %{
-        @formula => %{
+        @caller => %{
           "limits" => Fixtures.limits_map(),
           "edges" => %{
             "@ingress" => %{},
-            @catalyst => %{"vault" => vault, "egress" => %{"domains" => ["api.anthropic.com"]}}
+            @callee => %{"vault" => vault, "egress" => %{"domains" => ["api.anthropic.com"]}}
           }
         },
-        @catalyst => %{"limits" => Fixtures.limits_map(), "edges" => %{}}
+        @callee => %{"limits" => Fixtures.limits_map(), "edges" => %{}}
       }
     }
   end
@@ -40,17 +40,17 @@ defmodule Sanctum.Authority.BlobSelectionWireTest do
     profile = %{
       profile_id: "prof-aqua",
       consent_id: "consent-aqua",
-      source_ref: @formula,
+      source_ref: @caller,
       kind: :owner,
       invoke_mode: :open_inert,
-      activation: %{@formula => "sha256:f", @catalyst => "sha256:c"}
+      activation: %{@caller => "sha256:f", @callee => "sha256:c"}
     }
 
     {:ok, root} =
       Authority.root(profile, blob, ceiling: Sanctum.Policy.Ceiling.platform_ceiling())
 
-    {:ok, edge} = Blob.lookup_edge(root.policy, @formula, @catalyst, "")
-    child = Authority.bound_child(root, @catalyst, edge)
+    {:ok, edge} = Blob.lookup_edge(root.policy, @caller, @callee, "")
+    child = Authority.bound_child(root, @callee, edge)
 
     assert {:ok, back} = Authority.from_wire(Authority.to_wire(child))
 
@@ -63,11 +63,11 @@ defmodule Sanctum.Authority.BlobSelectionWireTest do
     lender = %{
       "profile_id" => "prof-claude",
       "consent_id" => "consent-claude",
-      "binding_key" => Blob.binding_key(@catalyst, "@ingress", nil)
+      "binding_key" => Blob.binding_key(@callee, "@ingress", nil)
     }
 
     bound =
-      Fixtures.bound_vault(@formula, @catalyst, "vault-1", "sha256:key",
+      Fixtures.bound_vault(@caller, @callee, "vault-1", "sha256:key",
         destination: Fixtures.destination_map(["api.anthropic.com"]),
         attach: %{"in" => "header", "name" => "x-api-key", "template" => "{value}"},
         projection: %{"fields" => %{"ANTHROPIC_API_KEY" => "API key"}, "scopes" => []},
@@ -75,7 +75,7 @@ defmodule Sanctum.Authority.BlobSelectionWireTest do
       )
 
     assert {:ok, blob} = Blob.parse(graph(bound))
-    assert {:ok, edge} = Blob.lookup_edge(blob, @formula, @catalyst, "")
+    assert {:ok, edge} = Blob.lookup_edge(blob, @caller, @callee, "")
 
     assert %{
              entry_id: "vault-1",
@@ -96,17 +96,17 @@ defmodule Sanctum.Authority.BlobSelectionWireTest do
     profile = %{
       profile_id: "prof-aqua",
       consent_id: "consent-aqua",
-      source_ref: @formula,
+      source_ref: @caller,
       kind: :owner,
       invoke_mode: :open_inert,
-      activation: %{@formula => "sha256:f", @catalyst => "sha256:c"}
+      activation: %{@caller => "sha256:f", @callee => "sha256:c"}
     }
 
     {:ok, root} =
       Authority.root(profile, blob, ceiling: Sanctum.Policy.Ceiling.platform_ceiling())
 
-    {:ok, edge} = Blob.lookup_edge(root.policy, @formula, @catalyst, "")
-    child = Authority.bound_child(root, @catalyst, edge)
+    {:ok, edge} = Blob.lookup_edge(root.policy, @caller, @callee, "")
+    child = Authority.bound_child(root, @callee, edge)
     assert {:ok, back} = Authority.from_wire(Authority.to_wire(child))
 
     assert back.resources.vault.lender == %{

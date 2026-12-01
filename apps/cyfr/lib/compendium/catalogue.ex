@@ -17,13 +17,13 @@ defmodule Compendium.Catalogue do
 
   # An entry's reference from its parts:
   # `("r", "alice", "api", "1.0.0")` → `"r:alice.api:1.0.0"`,
-  # through the one constructor (`Prima.ComponentRef.build/4`). An absent
+  # through the one constructor (`Prima.EntryRef.build/4`). An absent
   # publisher normalizes to `local`, since the parser refuses a ref with
   # no namespace.
   defp build_ref(kind, publisher, name, version) do
-    Prima.ComponentRef.build(
+    Prima.EntryRef.build(
       kind,
-      Compendium.ComponentPath.normalize_publisher(presence(publisher)),
+      Compendium.EntryPath.normalize_publisher(presence(publisher)),
       name,
       version
     )
@@ -62,7 +62,7 @@ defmodule Compendium.Catalogue do
 
       %{
         name: name,
-        publisher: Compendium.ComponentPath.normalize_publisher(publisher),
+        publisher: Compendium.EntryPath.normalize_publisher(publisher),
         kind: kind,
         description: latest[:description],
         latest: latest,
@@ -82,12 +82,12 @@ defmodule Compendium.Catalogue do
   Group locally installed rows by their name ref (the versionless
   spelling): one item per entry, versions newest first.
   """
-  def group_by_component(rows) do
+  def group_by_entry(rows) do
     rows
     |> Enum.group_by(fn row ->
       ref = row[:entry_ref] || row[:id] || "-"
 
-      case Prima.ComponentRef.to_name_ref(ref) do
+      case Prima.EntryRef.to_name_ref(ref) do
         {:ok, nr} -> nr
         _ -> ref
       end

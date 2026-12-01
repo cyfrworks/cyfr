@@ -32,7 +32,7 @@ apps/cyfr/test/integration/runtime/executor_cancel_penalty_test.exs	1	pending
 apps/cyfr/test/integration/runtime/executor_masked_output_test.exs	2	pending
 apps/cyfr/test/integration/runtime/executor_rate_limit_test.exs	1	pending
 apps/cyfr/test/integration/runtime/executor_registration_test.exs	1	pending
-apps/cyfr/test/integration/runtime/formula_handler_test.exs	1	pending
+apps/cyfr/test/integration/runtime/reagent_host_calls_test.exs	1	pending
 apps/cyfr/test/integration/runtime/mcp_handler_test.exs	1	pending
 apps/cyfr/test/integration/runtime/memory_bound_test.exs	1	pending
 apps/cyfr/test/integration/runtime/model_contract_test.exs	5	pending

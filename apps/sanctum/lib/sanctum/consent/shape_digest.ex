@@ -115,7 +115,7 @@ defmodule Sanctum.Consent.ShapeDigest do
              :invalid_shape
            ),
          {:ok, scope} <- Normalize.enum(shape, :scope, [:versionless, :pinned], :invalid_shape),
-         {:ok, source_ref} <- Normalize.component_ref(shape, :source_ref, :invalid_shape),
+         {:ok, source_ref} <- Normalize.entry_ref(shape, :source_ref, :invalid_shape),
          {:ok, release_identity} <- release_identity(shape, scope),
          {:ok, needs} <- Normalize.needs(shape, :needs, :invalid_shape),
          {:ok, caps} <- Normalize.caps(shape, :caps, :invalid_shape),

@@ -165,7 +165,7 @@ func deref(s *string) string {
 // awaited; and nothing else of the service changed by it.
 func TestTheTestControlReadsRunnersRetiresTheBusyAndAwaitsReports(t *testing.T) {
 	r := startService(t)
-	a := r.attempt(component(t, "echo.wasm"))
+	a := r.attempt(reagent(t, "echo.wasm"))
 	h := r.running(a)
 	addr := strings.TrimPrefix(r.url, "http://")
 	type listedRunner struct {

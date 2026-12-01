@@ -1409,6 +1409,6 @@ defmodule Sanctum.SignIn do
   defp or_user(_, fallback), do: {:ok, fallback}
 
   defp personal_slug(slug) do
-    if Prima.ComponentRef.valid_personal_slug?(slug), do: :ok, else: {:error, :invalid_slug}
+    if Prima.EntryRef.valid_personal_slug?(slug), do: :ok, else: {:error, :invalid_slug}
   end
 end

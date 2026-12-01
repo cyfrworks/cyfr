@@ -380,7 +380,7 @@ defmodule PrismWeb.SystemLayer.Prompt do
   @spec asker?(term()) :: boolean()
   def asker?(%{name: name, ref: ref} = asker) when map_size(asker) == 2 do
     is_binary(name) and name != "" and String.length(name) <= 128 and
-      match?({:ok, %Prima.ComponentRef{kind: "t"}}, Prima.ComponentRef.parse(ref))
+      match?({:ok, %Prima.EntryRef{kind: "t"}}, Prima.EntryRef.parse(ref))
   end
 
   def asker?(_asker), do: false

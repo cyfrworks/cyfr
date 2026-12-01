@@ -113,7 +113,7 @@ defmodule Arca.Schemas.ServerAllowlistEntry do
         changeset
 
       {"identifier", label} ->
-        if Prima.ComponentRef.valid_personal_slug?(label),
+        if Prima.EntryRef.valid_personal_slug?(label),
           do: changeset,
           else: add_error(changeset, :label, "is not a handle")
 

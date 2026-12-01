@@ -159,7 +159,7 @@ defmodule PrismWeb.SystemLayer.Question do
     <em :if={@caller} class="italic" data-test="question-caller">{@caller}</em>{@verb} trying to use
     <strong
       class="font-bold"
-      data-test="question-component-name"
+      data-test="question-reagent-name"
     >{@subject.name}</strong>
     to <span
       class={@developer}
@@ -198,8 +198,8 @@ defmodule PrismWeb.SystemLayer.Question do
   # A tincture's own name, from its reference (`<publisher>.<name>`) as the
   # reference's owner reads it: a publisher may hold dots, a name none.
   defp app_name(ref) do
-    case Prima.ComponentRef.parse("t:" <> ref) do
-      {:ok, %Prima.ComponentRef{name: name}} -> name
+    case Prima.EntryRef.parse("t:" <> ref) do
+      {:ok, %Prima.EntryRef{name: name}} -> name
       {:error, _unread} -> ref
     end
   end
@@ -311,7 +311,7 @@ defmodule PrismWeb.SystemLayer.Question do
                 {caller_words(@subject.caller)}
               </dd>
               <dt class="text-gray-400">Reagent</dt>
-              <dd class="[overflow-wrap:anywhere]" data-test="question-component">
+              <dd class="[overflow-wrap:anywhere]" data-test="question-reagent">
                 {@subject.publisher}.{@subject.name}
               </dd>
               <dt class="text-gray-400">Waits until</dt>

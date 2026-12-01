@@ -29,7 +29,7 @@ defmodule Opus.Host.Question do
        set and takes one ask from the root's allowance. With no room the
        ask is answered `{retry_after_ms}`, and the runner sends it again.
     4. `Sanctum.Questions.ask/4` decides it, with the run's identity: the
-       component's reference, the release that runs, the caller read
+       reagent's reference, the release that runs, the caller read
        from the root's row (`Opus.Record.caller/1`) and the run's
        deadline.
 
@@ -130,7 +130,7 @@ defmodule Opus.Host.Question do
           execution_id: run.execution_id,
           attempt_id: run.attempt,
           root_execution_id: run.root_execution_id,
-          reagent_ref: run.component_ref,
+          reagent_ref: run.entry_ref,
           release_digest: run.release_digest,
           caller: caller,
           deadline: run.deadline

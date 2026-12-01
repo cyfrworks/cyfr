@@ -133,12 +133,12 @@ defmodule Sanctum.Newcomer do
   end
 
   @doc """
-  Whether `value` is a name a person may take: `Prima.ComponentRef`'s
+  Whether `value` is a name a person may take: `Prima.EntryRef`'s
   personal grammar, refused with the sentence a person reads.
   """
   @spec name(term()) :: :ok | {:error, {:invalid_argument, String.t()}}
   def name(value) do
-    if Prima.ComponentRef.valid_personal_slug?(value),
+    if Prima.EntryRef.valid_personal_slug?(value),
       do: :ok,
       else:
         {:error,

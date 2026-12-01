@@ -57,8 +57,8 @@ defmodule MultiTenantIsolationTest do
     # Webhook creation validates target_ref existence athanor-scoped, so the
     # target must be registered in each athanor — and binds a consented
     # profile, seeded per athanor (the consent source partitions by athanor).
-    Sanctum.Test.ComponentHelpers.register_test_component("h", "1.0.0", "r", %{}, ctx_a)
-    Sanctum.Test.ComponentHelpers.register_test_component("h", "1.0.0", "r", %{}, ctx_b)
+    Sanctum.Test.EntryHelpers.register_test_entry("h", "1.0.0", "r", %{}, ctx_a)
+    Sanctum.Test.EntryHelpers.register_test_entry("h", "1.0.0", "r", %{}, ctx_b)
     # A profile id is a primary key: each athanor's profile is its own row
     # with its own id, and a webhook names the one in its own tenant.
     prof_a = Sanctum.Test.ConsentFixtures.bindable_profile(ctx_a, "r:local.h")
@@ -317,7 +317,7 @@ defmodule MultiTenantIsolationTest do
          %{a: ctx_a, b: ctx_b} do
       # An entry lands as a committed unit, the one way a unit lands.
       unit =
-        UnitFixtures.tenant_component!(ctx_a, "r", "local", "tool", "1.0.0",
+        UnitFixtures.tenant_entry!(ctx_a, "r", "local", "tool", "1.0.0",
           files: [{"x.txt", "compiled"}]
         )
 
@@ -333,7 +333,7 @@ defmodule MultiTenantIsolationTest do
       # b's own unit at the same spelling is b's alone, and b's write
       # inside it reaches no byte of a's.
       assert ^unit =
-               UnitFixtures.tenant_component!(ctx_b, "r", "local", "tool", "1.0.0",
+               UnitFixtures.tenant_entry!(ctx_b, "r", "local", "tool", "1.0.0",
                  files: [{"x.txt", "b's first"}]
                )
 

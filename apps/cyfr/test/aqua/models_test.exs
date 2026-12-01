@@ -30,7 +30,7 @@ defmodule Aqua.ModelsTest do
 
     for brain <- Aqua.Models.brains() do
       {:ok, %{kind: "r", namespace: "local", name: name}} =
-        Prima.ComponentRef.normalize_flexible(brain)
+        Prima.EntryRef.normalize_flexible(brain)
 
       # A version ships with its manifest beside its component.
       shipped =
@@ -51,7 +51,7 @@ defmodule Aqua.ModelsTest do
     refute Aqua.Models.brain?("r:local.chat-fixture")
     refute Aqua.Models.brain?("r:alice.openai")
     refute Aqua.Models.brain?("t:local.openai")
-    refute Aqua.Models.brain?("catalyst:local.openai")
+    refute Aqua.Models.brain?("reagent:local.openai")
     refute Aqua.Models.brain?(nil)
   end
 

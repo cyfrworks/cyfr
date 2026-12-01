@@ -3,7 +3,7 @@
 ;;
 ;; `wide_arithmetic` with one `atomic.fence` before its sum: an atomic
 ;; instruction of the threads proposal, beside no shared memory. Threads
-;; is refused (`Prima.ComponentFeatures`), so this guest is refused at
+;; is refused (`Prima.ReagentFeatures`), so this guest is refused at
 ;; admission and its compile is refused by the runner's engine. A
 ;; component text, built by `build.sh` (README.md).
 (component

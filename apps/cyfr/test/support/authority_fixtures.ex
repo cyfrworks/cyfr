@@ -24,7 +24,7 @@ defmodule Sanctum.Test.AuthorityFixtures do
       Arca.Execution.admit(
         %{
           id: Prima.UUID7.execution_id(),
-          reference: "#{AuthorityFixtures.formula_ref()}:1.0.0",
+          reference: "#{AuthorityFixtures.caller_ref()}:1.0.0",
           user_id: "usr_wire",
           athanor_id: athanor_id,
           function: "api#run",

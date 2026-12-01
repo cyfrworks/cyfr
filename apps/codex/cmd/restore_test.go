@@ -303,7 +303,7 @@ func (r *restoreScenario) configAsBefore(compose, env string) {
 // left alone.
 func TestRestorePutsEveryPartBackAndDeclaresBeforeTheStart(t *testing.T) {
 	nested := t.TempDir()
-	for name, content := range map[string]string{"acme/c.wasm": "nested component", "kept": "kept bytes"} {
+	for name, content := range map[string]string{"acme/c.wasm": "nested reagent", "kept": "kept bytes"} {
 		if err := os.MkdirAll(filepath.Dir(filepath.Join(nested, name)), 0700); err != nil {
 			t.Fatal(err)
 		}
@@ -311,10 +311,10 @@ func TestRestorePutsEveryPartBackAndDeclaresBeforeTheStart(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	compose := strings.Replace(string(shippedCompose(t)), "      - ./data:/app/data\n", "      - ./data:/app/data\n      - "+nested+":/app/data/components\n", 1)
+	compose := strings.Replace(string(shippedCompose(t)), "      - ./data:/app/data\n", "      - ./data:/app/data\n      - "+nested+":/app/data/compendium\n", 1)
 	r := newRestoreScenario(t, []byte(compose), nil, func(s *updateScenario) {
-		s.addVolume(map[string]any{"type": "bind", "source": nested, "target": "/app/data/components"})
-		if err := os.WriteFile(filepath.Join(s.project, "data", "components", "covered"), []byte("covered"), 0600); err != nil {
+		s.addVolume(map[string]any{"type": "bind", "source": nested, "target": "/app/data/compendium"})
+		if err := os.WriteFile(filepath.Join(s.project, "data", "compendium", "covered"), []byte("covered"), 0600); err != nil {
 			t.Fatal(err)
 		}
 	})
@@ -327,7 +327,7 @@ func TestRestorePutsEveryPartBackAndDeclaresBeforeTheStart(t *testing.T) {
 	r.edit("data/cyfr.db-shm", "migrated shm")
 	r.edit("data/blobs/x", "rewritten")
 	r.edit("data/blobs/new", "written after the snapshot")
-	r.edit("data/components/covered", "covered, edited")
+	r.edit("data/compendium/covered", "covered, edited")
 	if err := os.Remove(filepath.Join(nested, "acme", "c.wasm")); err != nil {
 		t.Fatal(err)
 	}
@@ -403,9 +403,9 @@ func TestRestorePutsEveryPartBackAndDeclaresBeforeTheStart(t *testing.T) {
 		"data/cyfr.db-shm":            "<absent>",
 		"data/blobs/x":                "blob",
 		"data/blobs/new":              "<absent>",
-		"data/components/covered":     "covered, edited",
-		"data/components/acme/c.wasm": "component-bytes",
-		"data/components/kept":        "<absent>",
+		"data/compendium/covered":     "covered, edited",
+		"data/compendium/acme/c.wasm": "reagent-bytes",
+		"data/compendium/kept":        "<absent>",
 		// The scaffold files as they stood before the update, the keeper's
 		// seccomp profile among them; the one the update created is gone.
 		"keeper.seccomp.json":    oldScaffold["keeper.seccomp.json"],
@@ -416,10 +416,10 @@ func TestRestorePutsEveryPartBackAndDeclaresBeforeTheStart(t *testing.T) {
 			t.Errorf("%s holds %q, want %q", rel, got, content)
 		}
 	}
-	if link, err := os.Readlink(filepath.Join(r.project, "data", "current")); err != nil || link != "components/acme" {
-		t.Errorf("data/current is %q (error %v), want the link components/acme", link, err)
+	if link, err := os.Readlink(filepath.Join(r.project, "data", "current")); err != nil || link != "compendium/acme" {
+		t.Errorf("data/current is %q (error %v), want the link compendium/acme", link, err)
 	}
-	for rel, content := range map[string]string{"acme/c.wasm": "nested component", "kept": "kept bytes", "after": "<absent>"} {
+	for rel, content := range map[string]string{"acme/c.wasm": "nested reagent", "kept": "kept bytes", "after": "<absent>"} {
 		if got := read(t, filepath.Join(nested, rel)); got != content {
 			t.Errorf("the nested bind's %s holds %q, want %q", rel, got, content)
 		}
@@ -1195,7 +1195,7 @@ func TestRestoreRefusesASnapshotItCannotInvert(t *testing.T) {
 		{"not complete", manifest(func(m map[string]any) { m["complete"] = false }), "does not say complete"},
 		{"no release", manifest(func(m map[string]any) { m["version"] = "" }), "names no release"},
 		{"unknown adapter", manifest(func(m map[string]any) { m["storage_adapter"] = "gcs" }), "neither local nor s3"},
-		{"unknown field", manifest(func(m map[string]any) { m["mounts"] = []string{"components"} }), "not a snapshot's"},
+		{"unknown field", manifest(func(m map[string]any) { m["mounts"] = []string{"compendium"} }), "not a snapshot's"},
 		{"unknown part", manifest(func(m map[string]any) { m["parts"] = append(m["parts"].([]any), "caddy") }), `lists "caddy"`},
 		{"part twice", manifest(func(m map[string]any) { m["parts"] = append(m["parts"].([]any), "keyring") }), "twice"},
 		{"part unlisted", manifest(func(m map[string]any) {

@@ -3,7 +3,7 @@
 
 defmodule Prima.Question.Answer do
   @moduledoc """
-  What a person chose on a component's question: `effect` (`:allow` or
+  What a person chose on a reagent's question: `effect` (`:allow` or
   `:deny`), how long it `lasts` (`:once`, `{:until, time}` or `:always`)
   and which callers it `covers` (`:any_caller` or `:this_caller`, the
   asking run's), read only when the answer lasts. An answer given once
@@ -165,10 +165,10 @@ end
 
 defmodule Prima.Question.Preview do
   @moduledoc """
-  What a surface draws for a component's question, read from its owner
-  under the reader's own session: the component's `publisher`, `name` and
+  What a surface draws for a reagent's question, read from its owner
+  under the reader's own session: the reagent's `publisher`, `name` and
   `release_digest`; the `action`'s name and its declared `title`; the
-  component's own `summary` and `operation`; the `caller` (its text,
+  reagent's own `summary` and `operation`; the `caller` (its text,
   `Prima.Question.Caller`); the `deadline`; and whether a credential was
   `masked` in the summary or the operation. It carries no sentence: the
   words are the surface's, as `Prima.Confirmation.Preview`'s are.

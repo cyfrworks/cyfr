@@ -42,7 +42,7 @@ defmodule Prima.AgentRef do
 
   """
   @spec ref(String.t()) :: String.t()
-  def ref(name) when is_binary(name), do: Prima.ComponentRef.build(@type_name, @publisher, name)
+  def ref(name) when is_binary(name), do: Prima.EntryRef.build(@type_name, @publisher, name)
 
   @doc """
   The soul's reserved name: the one assistant an athanor has, the file at
@@ -145,7 +145,7 @@ defmodule Prima.AgentRef do
   """
   @spec agent_ref?(term()) :: boolean()
   def agent_ref?(ref) when is_binary(ref) do
-    match?({:ok, %Prima.ComponentRef{kind: @type_name}}, Prima.ComponentRef.parse(ref))
+    match?({:ok, %Prima.EntryRef{kind: @type_name}}, Prima.EntryRef.parse(ref))
   end
 
   def agent_ref?(_), do: false

@@ -26,7 +26,7 @@ defmodule Prism.Fallback do
       `canvas.restore` of the canvas, under today's grant.
 
   `choose/2` answers what a choice asks for: `:retry`, or `{:restore,
-  name}` (the canvas's component name, which `canvas.restore` takes).
+  name}` (the canvas's entry name, which `canvas.restore` takes).
   """
 
   @reasons [:not_ready, :gone, :not_validated]
@@ -89,7 +89,7 @@ defmodule Prism.Fallback do
 
   @doc """
   What choosing `offer` asks for: `:retry`, or `{:restore, name}`, the
-  canvas's component name for `canvas.restore`. An offer `offers/1` does
+  canvas's entry name for `canvas.restore`. An offer `offers/1` does
   not make is `{:error, :not_offered}`.
   """
   @spec choose(t(), term()) :: :retry | {:restore, String.t()} | {:error, :not_offered}
@@ -101,10 +101,10 @@ defmodule Prism.Fallback do
     end
   end
 
-  # A canvas is a local tincture, named by its component name.
+  # A canvas is a local tincture, named by its entry name.
   defp name(%__MODULE__{tincture: tincture}) do
-    case Prima.ComponentRef.parse(tincture) do
-      {:ok, %Prima.ComponentRef{kind: "t", namespace: "local", name: name}} -> name
+    case Prima.EntryRef.parse(tincture) do
+      {:ok, %Prima.EntryRef{kind: "t", namespace: "local", name: name}} -> name
       _other -> nil
     end
   end

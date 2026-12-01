@@ -32,7 +32,7 @@ defmodule Prima.CallTest do
           {~s(["api#x", {}]), :not_an_object},
           {~s({"function":"api#x"}), :unknown_member},
           {~s({"function":"api#x","params":{}}), :unknown_member},
-          {~s({"function":"api#x","args":{},"type":"catalyst"}), :unknown_member},
+          {~s({"function":"api#x","args":{},"type":"reagent"}), :unknown_member},
           {~s({"operation":"run","params":{}}), :unknown_member},
           {~s({"function":"run!","args":{}}), :function},
           {~s({"function":"api#x","args":"{}"}), :args}

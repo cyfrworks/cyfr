@@ -47,13 +47,13 @@ defmodule Prima.WorkerAPI do
   @typedoc """
   Where CYFR reaches one worker service: its configured service id and
   the base URL of its listener (`Prima.WorkerWire`), with the name-level
-  component references it alone runs, or `nil` when it runs any. Every
+  reagent references it alone runs, or `nil` when it runs any. Every
   entry of CYFR's static worker list is one of these.
   """
   @type endpoint :: %{
           id: String.t(),
           url: String.t(),
-          components: [String.t()] | nil
+          reagents: [String.t()] | nil
         }
 
   @typedoc """

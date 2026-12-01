@@ -1170,7 +1170,7 @@ defmodule Opus.Schedules.ProviderTest do
 
     defp tear_child! do
       Arca.Repo.update_all(
-        Ecto.Query.from(c in Arca.Schemas.Component, where: c.name == "torn-child"),
+        Ecto.Query.from(c in Arca.Schemas.Entry, where: c.name == "torn-child"),
         set: [manifest: "{not json"]
       )
     end

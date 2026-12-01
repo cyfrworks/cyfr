@@ -1,0 +1,226 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 CYFR Works Inc.
+defmodule Sanctum.Consent.EntriesTest do
+  @moduledoc """
+  The entry-facts port, and the one thing it exists to keep straight.
+
+  Consent is derived from what an entry declares, and the identity
+  domain cannot read a manifest, an activation graph or the install media
+  for itself. It asks through `Sanctum.Consent.Entries`, which the
+  Compendium domain answers (`Compendium.ConsentFacts`).
+
+  An athanor whose facts cannot be read is not an athanor that holds
+  nothing: a walk that mistook the two would skip every source as
+  unvouched and report a clean, empty mint, and a shape derived from no
+  manifest at all would grant nothing and read as an entry that asks
+  for nothing. So the port answers one word of its own, and these cases
+  hold it apart from the two it must never be confused with — the
+  entry does not exist, and the consent does not cover it.
+  """
+  use ExUnit.Case, async: false
+
+  alias Sanctum.Consent.Bootstrap
+  alias Sanctum.Consent.Entries
+  alias Sanctum.Consent.ShapeDerivation
+
+  @wasm Cyfr.Test.Guests.wasm(:reagent)
+
+  setup tags do
+    Arca.Cache.init()
+    Cyfr.Test.Sandbox.setup!(tags)
+
+    test_path = Path.join(System.tmp_dir!(), "consent_entries_#{:rand.uniform(1_000_000)}")
+    original_base_path = Application.get_env(:arca, :base_path)
+    Application.put_env(:arca, :base_path, test_path)
+    Cyfr.Test.SeedBundle.isolate!()
+
+    on_exit(fn ->
+      File.rm_rf!(test_path)
+
+      if original_base_path,
+        do: Application.put_env(:arca, :base_path, original_base_path),
+        else: Application.delete_env(:arca, :base_path)
+    end)
+
+    {:ok, ctx: Sanctum.TestContext.local()}
+  end
+
+  # The port with no implementation installed: what a deployment whose
+  # boot did not install it looks like from inside the auth domain.
+  defp without_facts(fun) do
+    previous = Entries.impl!()
+    Sanctum.TestContext.uninstall_port(Entries)
+
+    try do
+      fun.()
+    after
+      Entries.install!(previous)
+    end
+  end
+
+  defp ship!(ctx, name) do
+    {:ok, entry} =
+      Arca.Test.UnitFixtures.ship_and_register!(ctx, "r", "local", name, "1.0.0",
+        manifest: %{
+          "name" => name,
+          "version" => "1.0.0",
+          "publisher" => "local",
+          "description" => "entry facts test"
+        },
+        wasm: Cyfr.Test.Guests.wasm(:reagent)
+      )
+
+    entry
+  end
+
+  test "the one implementation is the Compendium domain's, and it answers the port" do
+    assert Entries.impl!() == Compendium.ConsentFacts
+
+    behaviours =
+      Compendium.ConsentFacts.__info__(:attributes)
+      |> Keyword.get_values(:behaviour)
+      |> List.flatten()
+
+    assert Sanctum.Consent.Entries in behaviours
+  end
+
+  test "the accessor raises when nothing is installed; the calls answer their word instead" do
+    without_facts(fn ->
+      error = assert_raise Entries.NotInstalledError, fn -> Entries.impl!() end
+      assert error.message =~ "Sanctum.Consent.Entries.install!/1"
+    end)
+  end
+
+  test "an install that does not answer every callback is refused, and changes nothing" do
+    assert_raise ArgumentError, ~r/does not implement Sanctum.Consent.Entries/, fn ->
+      Entries.install!(Sanctum.Proxy)
+    end
+
+    assert_raise ArgumentError, ~r/does not implement/, fn ->
+      Entries.install!(Sanctum.Consent.EntriesTest.NoSuchModule)
+    end
+
+    assert Entries.impl!() == Compendium.ConsentFacts
+  end
+
+  test "every call refuses in its own word when no implementation is written", %{ctx: ctx} do
+    row = ship!(ctx, "facts-shipped")
+
+    without_facts(fn ->
+      assert {:error, :entry_facts_unavailable} = Entries.resolve(ctx, row)
+      assert {:error, :entry_facts_unavailable} = Entries.resolve_verified(ctx, row)
+      assert {:error, :entry_facts_unavailable} = Entries.agent_rows(ctx)
+      assert {:error, :entry_facts_unavailable} = Entries.shipped_nodes(ctx, [row])
+
+      assert {:error, :entry_facts_unavailable} =
+               Entries.get_latest(ctx, "facts-shipped", "local", "r")
+
+      assert {:error, :entry_facts_unavailable} =
+               Entries.get_entry(ctx, "facts-shipped", "1.0.0", "local", "r")
+
+      assert {:error, :entry_facts_unavailable} = Entries.newer_shipped(ctx, row)
+    end)
+  end
+
+  test "the newer shipped version is the newest the media ships past the row's own", %{ctx: ctx} do
+    row = ship!(ctx, "facts-newer")
+
+    # The media ships only the row's own version: nothing newer.
+    assert {:ok, nil} = Entries.newer_shipped(ctx, row)
+
+    # The release ships two newer versions the athanor has not pulled:
+    # the newest of them.
+    for version <- ["1.1.0", "1.2.0"] do
+      Arca.Test.UnitFixtures.seed_entry!("r", "local", "facts-newer", version, wasm: @wasm)
+    end
+
+    assert {:ok, "1.2.0"} = Entries.newer_shipped(ctx, row)
+
+    # An entry the media does not ship has none.
+    {:ok, own} =
+      Compendium.Registry.publish_bytes(
+        ctx,
+        @wasm,
+        %{
+          name: "facts-own",
+          version: "1.0.0"
+        },
+        unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+      )
+
+    assert {:ok, nil} = Entries.newer_shipped(ctx, own)
+  end
+
+  test "unreadable facts, an absent entry and a denial are three different words", %{ctx: ctx} do
+    ship!(ctx, "facts-present")
+
+    # The athanor holds no entry by that name: `:not_found`.
+    assert {:error, :not_found} = Entries.get_latest(ctx, "facts-absent", "local", "r")
+
+    # It holds this one, at this version, and not at another.
+    assert {:ok, _} = Entries.get_entry(ctx, "facts-present", "1.0.0", "local", "r")
+
+    assert {:error, :not_found} =
+             Entries.get_entry(ctx, "facts-present", "9.9.9", "local", "r")
+
+    # The facts cannot be read at all: a third word, and not either of
+    # those. A consent decision that took this for `:not_found` would
+    # report an athanor that holds nothing.
+    without_facts(fn ->
+      assert {:error, :entry_facts_unavailable} =
+               Entries.get_latest(ctx, "facts-present", "local", "r")
+    end)
+
+    # And neither is any refusal the consent itself renders: `Authz`'s
+    # vocabulary is closed, and a word outside it falls through to the
+    # generic sentence. Both of these do, which is what says the port's
+    # word is not a denial wearing another name.
+    generic = Sanctum.Consent.Authz.message(:invalid_request)
+    assert Sanctum.Consent.Authz.message(:entry_facts_unavailable) == generic
+    assert Sanctum.Consent.Authz.message(:guest_plane) != generic
+  end
+
+  test "a shape derived while the facts are unreadable refuses rather than deriving nothing",
+       %{ctx: ctx} do
+    ship!(ctx, "facts-shape")
+
+    assert {:ok, %{needs: _, caps: _}} =
+             ShapeDerivation.shape_input(ctx, "r:local.facts-shape")
+
+    without_facts(fn ->
+      assert {:error, {:unavailable, "The Compendium"}} =
+               ShapeDerivation.shape_input(ctx, "r:local.facts-shape")
+    end)
+  end
+
+  test "a bootstrap walk over unreadable facts refuses; it does not report an empty mint",
+       %{ctx: ctx} do
+    ship!(ctx, "facts-mint")
+
+    without_facts(fn ->
+      assert {:error, {:entry_facts, :entry_facts_unavailable}} = Bootstrap.run(ctx)
+    end)
+
+    # And with the facts back, the same walk mints — so the refusal above
+    # was the port's and not an empty athanor.
+    assert {:ok, %{minted: minted}} = Bootstrap.run(ctx)
+    assert "r:local.facts-mint" in minted
+  end
+
+  # Consent reaches the transport through the ports and nowhere else: no
+  # module under `sanctum/consent` names it.
+  test "consent names no Emissary module" do
+    root = Path.expand("../../../../..", __DIR__)
+
+    reaches =
+      for file <-
+            Prima.Test.SourceTree.files!(
+              Path.join(root, "apps/sanctum/lib/sanctum/consent/**/*.ex")
+            ),
+          line <- file |> Prima.Test.SourceTree.read() |> Prima.Test.CodeLines.lines(),
+          line =~ ~r/\bEmissary\./,
+          do: "#{Path.relative_to(file, root)}: #{String.trim(line)}"
+
+    assert reaches == []
+  end
+end

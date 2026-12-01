@@ -20,7 +20,7 @@ defmodule Compendium.TinctureTest do
   # and restores it when the case ends.
   use ExUnit.Case, async: false
 
-  alias Compendium.{ComponentPath, Registry, Tincture}
+  alias Compendium.{EntryPath, Registry, Tincture}
 
   describe "the entry, through the facade" do
     test "is the manifest's tincture.entry when valid, from a row or a manifest" do
@@ -165,7 +165,7 @@ defmodule Compendium.TinctureTest do
       }
 
       unit =
-        Arca.Test.UnitFixtures.tenant_component!(ctx, "t", "local", name, "1.0.0",
+        Arca.Test.UnitFixtures.tenant_entry!(ctx, "t", "local", name, "1.0.0",
           manifest: manifest,
           files: files
         )
@@ -347,12 +347,12 @@ defmodule Compendium.TinctureTest do
         "tincture" => %{"frame" => %{"capabilities" => ["pointer_lock"]}, "streams" => streams}
       }
 
-      Arca.Test.UnitFixtures.tenant_component!(ctx, "t", "local", name, "1.0.0",
+      Arca.Test.UnitFixtures.tenant_entry!(ctx, "t", "local", name, "1.0.0",
         manifest: manifest,
         files: [{"index.html", "<!doctype html><title>#{name}</title>"}]
       )
 
-      ComponentPath.version_dir("t", "local", name, "1.0.0")
+      EntryPath.version_dir("t", "local", name, "1.0.0")
     end
 
     test "refuses an app declaring feed.results, and registers nothing", %{
@@ -433,7 +433,7 @@ defmodule Compendium.TinctureTest do
       # tincture's, and the lockfile beside its package manifest.
       pairs = fn files, manifest ->
         [
-          {[ComponentPath.manifest_name()], Jason.encode!(manifest)}
+          {[EntryPath.manifest_name()], Jason.encode!(manifest)}
           | Enum.map(files, fn {path, _bytes} -> {String.split(path, "/"), "x"} end)
         ]
       end
@@ -522,7 +522,7 @@ defmodule Compendium.TinctureTest do
     test "holds a desktop's chrome at publish, through either entry point, and installs nothing it refuses" do
       chrome = fn css ->
         [
-          {[ComponentPath.manifest_name()],
+          {[EntryPath.manifest_name()],
            Jason.encode!(canvas(%{"desktop" => %{"chrome" => "chrome.css"}}))},
           {["index.html"], "<html></html>"},
           {["chrome.css"], css}
@@ -565,7 +565,7 @@ defmodule Compendium.TinctureTest do
       css = ~s|@font-face { font-family: "Inter"; src: url("fonts/inter.woff2"); }|
 
       pairs = [
-        {[ComponentPath.manifest_name()],
+        {[EntryPath.manifest_name()],
          Jason.encode!(canvas(%{"desktop" => %{"chrome" => "chrome.css"}}))},
         {["index.html"], "<html></html>"},
         {["chrome.css"], css},

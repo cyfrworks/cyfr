@@ -32,7 +32,7 @@ defmodule Sanctum.Consent.BootstrapTest do
   end
 
   defp ship!(ctx, name, manifest \\ %{}) do
-    {:ok, component} =
+    {:ok, entry} =
       Arca.Test.UnitFixtures.ship_and_register!(ctx, "r", "local", name, "1.0.0",
         manifest:
           Map.merge(
@@ -47,7 +47,7 @@ defmodule Sanctum.Consent.BootstrapTest do
         wasm: Cyfr.Test.Guests.wasm(:reagent)
       )
 
-    component
+    entry
   end
 
   test "mints a loadable consent whose blob mirrors effective policy", %{ctx: ctx} do
@@ -70,8 +70,8 @@ defmodule Sanctum.Consent.BootstrapTest do
     # The blob round-trips the frozen grammar.
     assert {:ok, %Blob{}} = Blob.parse(consent.resolved_policy)
 
-    {:ok, component} = Compendium.Registry.get_latest(ctx, "boot-plain", "local", "r")
-    {:ok, live} = Compendium.Activation.resolve_verified(ctx, component)
+    {:ok, entry} = Compendium.Registry.get_latest(ctx, "boot-plain", "local", "r")
+    {:ok, live} = Compendium.Activation.resolve_verified(ctx, entry)
 
     assert {:ok, %Authority{} = auth, _stamp} =
              Loader.load_root(ctx, profile, live: {:ok, live})
@@ -90,9 +90,9 @@ defmodule Sanctum.Consent.BootstrapTest do
     assert {"r:local.boot-idem", :already_bootstrapped} in skipped
   end
 
-  test "every local component is considered, past the default listing page", %{ctx: ctx} do
+  test "every local entry is considered, past the default listing page", %{ctx: ctx} do
     # Use 101 rows to verify bootstrap traverses beyond one listing page,
-    # including components reported as skipped.
+    # including entries reported as skipped.
     now = DateTime.utc_now() |> DateTime.truncate(:microsecond)
 
     for i <- 1..101 do
@@ -100,7 +100,7 @@ defmodule Sanctum.Consent.BootstrapTest do
       {:ok, release_digest} = Compendium.ReleaseDigest.compute(digest, %{})
 
       {:ok, _} =
-        Arca.ComponentStorage.put_component(Sanctum.Context.actor(ctx), %{
+        Arca.EntryStorage.put_entry(Sanctum.Context.actor(ctx), %{
           id: Ecto.UUID.generate(),
           name: "bulk-#{i}",
           version: "1.0.0",
@@ -141,7 +141,7 @@ defmodule Sanctum.Consent.BootstrapTest do
     # `hosts`, api.openai.com unless a release says otherwise, which its
     # caps reach.
     defp ship_model!(ctx, version \\ "1.0.0", caps \\ %{}, hosts \\ ["api.openai.com"]) do
-      {:ok, component} =
+      {:ok, entry} =
         Arca.Test.UnitFixtures.ship_and_register!(ctx, "r", "local", "boot-model", version,
           manifest: %{
             "name" => "boot-model",
@@ -165,7 +165,7 @@ defmodule Sanctum.Consent.BootstrapTest do
           wasm: Cyfr.Test.Guests.wasm(:reagent)
         )
 
-      component
+      entry
     end
 
     # The platform administrator: a person of their own athanor holding
@@ -260,15 +260,15 @@ defmodule Sanctum.Consent.BootstrapTest do
       :ok
     end
 
-    defp set_manifest!(component, manifest) do
+    defp set_manifest!(entry, manifest) do
       import Ecto.Query, only: [from: 2]
 
       manifest = if is_map(manifest), do: Jason.encode!(manifest), else: manifest
 
       {1, _} =
         Arca.Repo.update_all(
-          from(c in Arca.Schemas.Component,
-            where: c.athanor_id == ^component.athanor_id and c.id == ^component.id
+          from(c in Arca.Schemas.Entry,
+            where: c.athanor_id == ^entry.athanor_id and c.id == ^entry.id
           ),
           set: [manifest: manifest]
         )
@@ -369,12 +369,12 @@ defmodule Sanctum.Consent.BootstrapTest do
       assert_shared!(ana, shared)
     end
 
-    test "a shipped component of any kind whose one need CYFR attaches binds the " <>
+    test "a shipped entry of any kind whose one need CYFR attaches binds the " <>
            "administrator's share",
          %{ana: ana, admin: admin} do
       flow = "r:local.boot-flow"
 
-      {:ok, _component} =
+      {:ok, _entry} =
         Arca.Test.UnitFixtures.ship_and_register!(ana, "r", "local", "boot-flow", "1.0.0",
           manifest: %{
             "name" => "boot-flow",
@@ -577,9 +577,9 @@ defmodule Sanctum.Consent.BootstrapTest do
     test "a reagent whose stored manifest does not decode is skipped as damaged, and nothing " <>
            "is minted",
          %{ana: ana, admin: admin} do
-      component = ship_model!(ana)
+      entry = ship_model!(ana)
       share!(admin)
-      set_manifest!(component, "{not json")
+      set_manifest!(entry, "{not json")
 
       assert Bootstrap.run(ana) ==
                {:ok,
@@ -597,10 +597,10 @@ defmodule Sanctum.Consent.BootstrapTest do
     test "a mint that read a damaged manifest skips even when storage is repaired before its " <>
            "later reads, and the next run mints it bound",
          %{ana: ana, admin: admin} do
-      component = ship_model!(ana)
+      entry = ship_model!(ana)
       shared = share!(admin)
-      set_manifest!(component, "{not json")
-      after_read!("entries", fn -> set_manifest!(component, component.manifest) end)
+      set_manifest!(entry, "{not json")
+      after_read!("entries", fn -> set_manifest!(entry, entry.manifest) end)
 
       assert Bootstrap.run(ana) ==
                {:ok,
@@ -1020,9 +1020,9 @@ defmodule Sanctum.Consent.BootstrapTest do
         {:ok, _} = Bootstrap.run(ana)
         held = head_rows!(ana)
 
-        component = ship_model!(ana, "1.1.0", %{"limits" => %{"timeout" => "2m"}})
-        set_manifest!(component, "{not json")
-        after_read!("entries", fn -> set_manifest!(component, component.manifest) end)
+        entry = ship_model!(ana, "1.1.0", %{"limits" => %{"timeout" => "2m"}})
+        set_manifest!(entry, "{not json")
+        after_read!("entries", fn -> set_manifest!(entry, entry.manifest) end)
         revision_ctx = if mode == :person, do: ana, else: seed(ana)
 
         assert Bootstrap.run(revision_ctx) ==
@@ -1055,7 +1055,7 @@ defmodule Sanctum.Consent.BootstrapTest do
       %{version: newest, manifest: shipped} = Cyfr.Test.SeedBundle.local_unit!("r", "openrouter")
       version = version || newest
 
-      {:ok, component} =
+      {:ok, entry} =
         Arca.Test.UnitFixtures.ship_and_register!(ctx, "r", "local", "openrouter", version,
           manifest:
             shipped
@@ -1065,7 +1065,7 @@ defmodule Sanctum.Consent.BootstrapTest do
           wasm: Cyfr.Test.Guests.wasm(:reagent)
         )
 
-      {component, shipped}
+      {entry, shipped}
     end
 
     # A key of the administrator's with no label shared with everyone,

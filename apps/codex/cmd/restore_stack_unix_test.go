@@ -261,7 +261,7 @@ func TestTheRealStackWritePutsTheStorageBack(t *testing.T) {
 	}
 	t.Cleanup(func() { sh("", "rm -rf /d/* /d/.[!.]* /outside/*") })
 	sh("", `set -e
-mkdir -p /d/blobs /d/components
+mkdir -p /d/blobs /d/compendium
 printf old > /d/blobs/x; printf old > /d/blobs/-rf; printf old > '/d/with space'; printf old > '/d/line
 break'
 printf 'SQLite format 3\000 old' > /d/cyfr.db; printf oldwal > /d/cyfr.db-wal; printf oldshm > /d/cyfr.db-shm
@@ -273,7 +273,7 @@ chown -R 999:999 /d /outside; chmod -R go-rwx /d; chmod 700 /d`)
 	for name, content := range map[string]string{
 		"database": sqliteBytes, "database-wal": "snapshot wal",
 		"storage/blobs/x": "blob", "storage/-dash": "dash", "storage/with space/inner": "space",
-		"storage/components/acme/c.wasm": "wasm", "storage/single": "new single",
+		"storage/compendium/acme/c.wasm": "wasm", "storage/single": "new single",
 	} {
 		p := filepath.Join(snapshot, filepath.FromSlash(name))
 		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
@@ -283,7 +283,7 @@ chown -R 999:999 /d /outside; chmod -R go-rwx /d; chmod 700 /d`)
 			t.Fatal(err)
 		}
 	}
-	if err := os.Symlink("components/acme", filepath.Join(snapshot, "storage", "current")); err != nil {
+	if err := os.Symlink("compendium/acme", filepath.Join(snapshot, "storage", "current")); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Symlink("/outside", filepath.Join(snapshot, "storage", "planted")); err != nil {
@@ -310,7 +310,7 @@ chown -R 999:999 /d /outside; chmod -R go-rwx /d; chmod 700 /d`)
 			t.Fatalf("the write through the stack: %v\n%s", err, out.String())
 		}
 	}
-	list := "cd /d && find . -printf '%p %y %m %U|%l\\n' | LC_ALL=C sort && for f in blobs/x ./-dash 'with space/inner' components/acme/c.wasm cyfr.db cyfr.db-wal; do printf '%s=' \"$f\"; cat -- \"$f\"; echo; done && cat /outside/precious && echo"
+	list := "cd /d && find . -printf '%p %y %m %U|%l\\n' | LC_ALL=C sort && for f in blobs/x ./-dash 'with space/inner' compendium/acme/c.wasm cyfr.db cyfr.db-wal; do printf '%s=' \"$f\"; cat -- \"$f\"; echo; done && cat /outside/precious && echo"
 	got := sh(":ro", list)
 	// The storage root and the file mount's mount point keep their owner,
 	// the image's user; every entry written is the container's root's.
@@ -318,10 +318,10 @@ chown -R 999:999 /d /outside; chmod -R go-rwx /d; chmod 700 /d`)
 ./-dash f 600 0|
 ./blobs d 700 0|
 ./blobs/x f 600 0|
-./components d 700 0|
-./components/acme d 700 0|
-./components/acme/c.wasm f 600 0|
-./current l 777 0|components/acme
+./compendium d 700 0|
+./compendium/acme d 700 0|
+./compendium/acme/c.wasm f 600 0|
+./current l 777 0|compendium/acme
 ./cyfr.db f 600 0|
 ./cyfr.db-wal f 600 0|
 ./planted l 777 0|/outside
@@ -331,7 +331,7 @@ chown -R 999:999 /d /outside; chmod -R go-rwx /d; chmod 700 /d`)
 blobs/x=blob
 ./-dash=dash
 with space/inner=space
-components/acme/c.wasm=wasm
+compendium/acme/c.wasm=wasm
 cyfr.db=` + sqliteBytes + `
 cyfr.db-wal=snapshot wal
 precious

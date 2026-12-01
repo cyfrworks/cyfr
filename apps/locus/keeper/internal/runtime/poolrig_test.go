@@ -834,7 +834,7 @@ func (p *poolRig) work(athanor string, c []byte) (Work, runtimetest.Attempt) {
 	if p.host == nil {
 		p.host = runtimetest.Start(p.t)
 	}
-	a := p.host.Attempt(runtimetest.AttemptOptions{Service: testService, Boot: testBoot, Component: c, AthanorID: athanor})
+	a := p.host.Attempt(runtimetest.AttemptOptions{Service: testService, Boot: testBoot, Reagent: c, AthanorID: athanor})
 	return Work{Assignment: a.Assignment, Input: a.Input, Keys: a.Keys, HostURL: p.host.URL, Deadline: time.Now().Add(30 * time.Second)}, a
 }
 

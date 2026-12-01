@@ -103,14 +103,14 @@ func payloadOf(a Assignment) map[string]any {
 		p["step"] = map[string]any{"id": a.Step.ID, "generation": a.Step.Generation}
 	}
 	needs := []any{}
-	for _, n := range a.Component.DeclaredNeeds {
+	for _, n := range a.Reagent.DeclaredNeeds {
 		needs = append(needs, n)
 	}
-	component := map[string]any{"ref": a.Component.Ref, "digest": a.Component.Digest, "declared_needs": needs}
-	if a.Component.ActivationDigest != "" {
-		component["activation_digest"] = a.Component.ActivationDigest
+	reagent := map[string]any{"ref": a.Reagent.Ref, "digest": a.Reagent.Digest, "declared_needs": needs}
+	if a.Reagent.ActivationDigest != "" {
+		reagent["activation_digest"] = a.Reagent.ActivationDigest
 	}
-	p["component"] = component
+	p["reagent"] = reagent
 	return p
 }
 

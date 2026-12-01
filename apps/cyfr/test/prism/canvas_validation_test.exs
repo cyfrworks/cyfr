@@ -55,7 +55,7 @@ defmodule Prism.CanvasValidationTest do
     {:ok, conn: conn, user: user, athanor: athanor, ctx: ctx}
   end
 
-  # A canvas version committed in the athanor's tree with its component row.
+  # A canvas version committed in the athanor's tree with its entry row.
   defp canvas!(ctx, name, version) do
     manifest = %{
       "name" => name,
@@ -67,7 +67,7 @@ defmodule Prism.CanvasValidationTest do
       }
     }
 
-    Arca.Test.UnitFixtures.tenant_component!(ctx, "t", "local", name, version,
+    Arca.Test.UnitFixtures.tenant_entry!(ctx, "t", "local", name, version,
       manifest: manifest,
       files: [{"index.html", "<html><head></head><body></body></html>"}]
     )
@@ -77,7 +77,7 @@ defmodule Prism.CanvasValidationTest do
     now = DateTime.utc_now() |> DateTime.truncate(:microsecond)
 
     {:ok, _} =
-      Arca.ComponentStorage.put_component(Sanctum.Context.actor(ctx), %{
+      Arca.EntryStorage.put_entry(Sanctum.Context.actor(ctx), %{
         id: "cmp_#{name}_#{System.unique_integer([:positive])}",
         name: name,
         version: version,

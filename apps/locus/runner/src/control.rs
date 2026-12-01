@@ -71,7 +71,7 @@ pub enum Message {
         attempt: String,
     },
     /// The subtree rooted at `execution_id` is closed; `clean` says every
-    /// component call returned on its own.
+    /// reagent call returned on its own.
     Complete { execution_id: String, clean: bool },
     /// The runner ends, still holding the attempts in `open`.
     Exit { runner: String, open: Vec<String> },

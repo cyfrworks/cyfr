@@ -263,13 +263,13 @@ defmodule Sanctum.Gate.RequestLogTest do
 
       assert :ok =
                Decisions.close(ctx, decision.call_id, %{
-                 result: {:error, {:not_found, "component", "c1"}},
+                 result: {:error, {:not_found, "entry", "c1"}},
                  duration_ms: 10
                })
 
       log = row(decision.call_id)
       assert log.status == "error"
-      assert log.error == Sanctum.Refusals.render({:not_found, "component", "c1"})
+      assert log.error == Sanctum.Refusals.render({:not_found, "entry", "c1"})
       assert log.duration_ms == 10
 
       assert %{completion: "failed", completion_class: "not_found"} = stored(decision.call_id)
@@ -953,17 +953,17 @@ defmodule Sanctum.Gate.RequestLogTest do
 
     defp webhook_secret!(ctx) do
       Sanctum.TestContext.ready!(ctx.athanor_id)
-      component = "shape-target-#{System.unique_integer([:positive])}"
+      name = "shape-target-#{System.unique_integer([:positive])}"
 
-      Sanctum.Test.ComponentHelpers.register_test_component(
-        component,
+      Sanctum.Test.EntryHelpers.register_test_entry(
+        name,
         "1.0.0",
         "r",
         %{},
         ctx
       )
 
-      target = "r:local.#{component}"
+      target = "r:local.#{name}"
       profile = Sanctum.Test.ConsentFixtures.bindable_profile(ctx, target)
 
       {:ok, %{secret: secret}} =

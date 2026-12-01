@@ -198,7 +198,7 @@ jobs:
       # target once per provider feature; the shipped binaries are not
       # rebuilt here.
       - name: Test the model reagents
-        run: scripts/test-catalysts.sh
+        run: scripts/test-reagents.sh
       # Every shipped reagent.wasm is the build of its source: the stamp the
       # build script writes binds the binary's digest to the source tree's
       # (another shipped version's when the stamp names one, with the
@@ -967,7 +967,7 @@ jobs:
       # holding only the lock, Prima, the fetched deps, the WIT tree
       # (`Prima.WIT` embeds it), the protocol vectors, the shipped
       # reagents the Wasm validator's suite reads, the guests
-      # component_features.json names and the pinned wasm-tools the
+      # reagent_features.json names and the pinned wasm-tools the
       # validator runs compiles it with warnings as errors and
       # runs its suite. Standalone, the application loads only its own
       # empty configuration.
@@ -981,7 +981,7 @@ jobs:
           cp -R deps wit _tools "$island/"
           cp -R tests/fixtures "$island/tests/"
           cp -R seed/entries "$island/seed/"
-          jq -r '.cases[] | .path // empty' tests/fixtures/component_features.json |
+          jq -r '.cases[] | .path // empty' tests/fixtures/reagent_features.json |
             while read -r guest; do
               mkdir -p "$island/$(dirname "$guest")"
               cp "$guest" "$island/$guest"

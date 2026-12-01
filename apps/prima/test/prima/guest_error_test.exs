@@ -35,7 +35,7 @@ defmodule Prima.GuestErrorTest do
     assert GuestError.render(:lost) =~ "check before asking again"
     assert GuestError.render({:timeout, "The call timed out"}) == "The call timed out"
     assert GuestError.render({:uncertain, "The effect may have happened"}) =~ "may have"
-    assert GuestError.render({:not_found, "component", "c:1"}) == "component not found: c:1"
+    assert GuestError.render({:not_found, "entry", "c:1"}) == "entry not found: c:1"
     assert GuestError.render({:unavailable, "The registry"}) =~ "unavailable"
     assert GuestError.render({:corrupt, {:digest, "The artifact"}}) =~ "digest"
   end

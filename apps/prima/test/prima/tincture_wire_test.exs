@@ -16,7 +16,7 @@ defmodule Prima.TinctureWireTest do
   replies are the ones the builder writes, and no refused reply is; and
   a canvas's paths are the fixture's, a value outside its grammar
   raising. Beside them, the tincture URL grammar of
-  `tests/fixtures/component_refs.json`.
+  `tests/fixtures/entry_refs.json`.
   """
 
   use ExUnit.Case, async: true
@@ -24,7 +24,7 @@ defmodule Prima.TinctureWireTest do
   alias Prima.{TinctureUrl, TinctureWire}
 
   @vectors Path.expand("../../../../tests/fixtures/tincture_wire.json", __DIR__)
-  @refs Path.expand("../../../../tests/fixtures/component_refs.json", __DIR__)
+  @refs Path.expand("../../../../tests/fixtures/entry_refs.json", __DIR__)
 
   defp vectors, do: @vectors |> File.read!() |> Jason.decode!()
 
@@ -827,7 +827,7 @@ defmodule Prima.TinctureWireTest do
     end
   end
 
-  describe "the tincture URL grammar (component_refs.json)" do
+  describe "the tincture URL grammar (entry_refs.json)" do
     defp urls, do: @refs |> File.read!() |> Jason.decode!() |> Map.fetch!("tincture_urls")
 
     test "a public path is composed as the fixture spells it" do

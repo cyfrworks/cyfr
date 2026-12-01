@@ -235,7 +235,7 @@ defmodule Cyfr.Test.SandboxTest do
       unit =
         Path.join([
           dir,
-          "seed" | Compendium.ComponentPath.version_dir("r", "local", "foo", "1.0.0")
+          "seed" | Compendium.EntryPath.version_dir("r", "local", "foo", "1.0.0")
         ])
 
       File.mkdir_p!(unit)
@@ -298,7 +298,7 @@ defmodule Cyfr.Test.SandboxTest do
           Arca.StorageProjectionChanges.event(),
           fn _event, _measurements, metadata, _config ->
             if metadata.athanor_id == athanor_id and
-                 metadata.root == Compendium.ComponentPath.root() and
+                 metadata.root == Compendium.EntryPath.root() and
                  :atomics.compare_exchange(once, 1, 0, 1) == :ok do
               Process.flag(:priority, :high)
               send(test, {:parked, self()})

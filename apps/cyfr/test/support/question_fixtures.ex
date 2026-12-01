@@ -69,7 +69,7 @@ defmodule Cyfr.Test.QuestionFixtures do
   """
   def run!(ctx, reagent, opts \\ []) do
     id = Prima.UUID7.execution_id()
-    reference = Prima.ComponentRef.build("r", "local", reagent.name, reagent.version)
+    reference = Prima.EntryRef.build("r", "local", reagent.name, reagent.version)
 
     {:ok, grant} =
       Sanctum.ExecutionStanding.capture(

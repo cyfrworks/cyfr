@@ -33,7 +33,7 @@ defmodule Compendium.ActivationCacheTest do
   defp publish!(ctx, name, opts \\ []) do
     manifest = Keyword.get(opts, :manifest)
 
-    {:ok, component} =
+    {:ok, entry} =
       Registry.publish_bytes(
         ctx,
         Cyfr.Test.Guests.wasm(:reagent),
@@ -46,7 +46,7 @@ defmodule Compendium.ActivationCacheTest do
         unit_files: Cyfr.Test.Guests.unit_files(:reagent)
       )
 
-    component
+    entry
   end
 
   defp root_with_two_deps(ctx) do

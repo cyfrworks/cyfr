@@ -88,20 +88,20 @@ defmodule Arca.Cache.Keys do
     do: Arca.QueryHelpers.no_athanor!("Arca.Cache.Keys.match_live_shape/1")
 
   @doc "An entry's row for a reference within an athanor."
-  def component_meta(%Prima.Actor{athanor_id: athanor_id}, reference)
+  def entry_meta(%Prima.Actor{athanor_id: athanor_id}, reference)
       when is_binary(athanor_id) and athanor_id != "",
-      do: {:component_meta, athanor_id, reference}
+      do: {:entry_meta, athanor_id, reference}
 
-  def component_meta(%Prima.Actor{}, _reference),
-    do: Arca.QueryHelpers.no_athanor!("Arca.Cache.Keys.component_meta/2")
+  def entry_meta(%Prima.Actor{}, _reference),
+    do: Arca.QueryHelpers.no_athanor!("Arca.Cache.Keys.entry_meta/2")
 
   @doc "Match spec shape for every entry row cached for one athanor."
-  def match_component_meta(%Prima.Actor{athanor_id: athanor_id})
+  def match_entry_meta(%Prima.Actor{athanor_id: athanor_id})
       when is_binary(athanor_id) and athanor_id != "",
-      do: {:component_meta, athanor_id, :_}
+      do: {:entry_meta, athanor_id, :_}
 
-  def match_component_meta(%Prima.Actor{}),
-    do: Arca.QueryHelpers.no_athanor!("Arca.Cache.Keys.match_component_meta/1")
+  def match_entry_meta(%Prima.Actor{}),
+    do: Arca.QueryHelpers.no_athanor!("Arca.Cache.Keys.match_entry_meta/1")
 
   @doc """
   SSE replay buffer for an execution within an athanor. The athanor is

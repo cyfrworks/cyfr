@@ -63,8 +63,8 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
-// component is a test component's bytes.
-func component(t *testing.T, name string) []byte {
+// reagent is a test reagent's bytes.
+func reagent(t *testing.T, name string) []byte {
 	t.Helper()
 	b, err := os.ReadFile(filepath.Join(checkout, "tests/wasm", name))
 	if err != nil {
@@ -136,7 +136,7 @@ func (r *rig) start(options ...func(*HandleOptions)) *Handle {
 
 // attempt mints an attempt of the rig's service and boot running c.
 func (r *rig) attempt(c []byte, options ...func(*runtimetest.AttemptOptions)) runtimetest.Attempt {
-	o := runtimetest.AttemptOptions{Service: testService, Boot: testBoot, Component: c}
+	o := runtimetest.AttemptOptions{Service: testService, Boot: testBoot, Reagent: c}
 	for _, option := range options {
 		option(&o)
 	}

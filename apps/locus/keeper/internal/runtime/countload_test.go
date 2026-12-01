@@ -185,8 +185,8 @@ func startLoad(t *testing.T, runners int, figure int64) *loadRig {
 	lr.fetch = fmt.Sprintf(`{"function":"test:probe/api@0.1.0#in-turn","args":{"ops":[{"fetch":{"method":"get","url":"http://api.test:%d/page",`+
 		`"headers":[],"body":"","fill":0,"end":true}}]}}`, ln.Addr().(*net.TCPAddr).Port)
 	lr.closes, lr.parents = map[string]chan map[string]any{}, map[string]runtimetest.Attempt{}
-	lr.probe = component(t, "probe/probe.wasm")
-	lr.questionProbe = component(t, "question_probe/question_probe.wasm")
+	lr.probe = reagent(t, "probe/probe.wasm")
+	lr.questionProbe = reagent(t, "question_probe/question_probe.wasm")
 	r.host.Pins(map[string]string{"api.test": "127.0.0.1"}, time.Hour)
 	r.host.Script("complete", func(args map[string]any, call runtimetest.Call) runtimetest.Answer {
 		attempt, _ := call.Fields["attempt"].(string)
@@ -213,7 +213,7 @@ func startLoad(t *testing.T, runners int, figure int64) *loadRig {
 		if !ok || input == nil {
 			return runtimetest.Refuse("guest_error", map[string]any{"type": "dispatch_error", "message": "no parent of the case's"})
 		}
-		child := r.host.Attempt(runtimetest.AttemptOptions{Parent: &parent, Component: lr.probe,
+		child := r.host.Attempt(runtimetest.AttemptOptions{Parent: &parent, Reagent: lr.probe,
 			Input: input, Egress: openEgress})
 		return runtimetest.Admitted(offTest{t}, parent, child)
 	})

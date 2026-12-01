@@ -7,7 +7,7 @@ defmodule Prima.Authority.TransitionToolTest do
   alias Prima.Authority.Transition
   alias Prima.Test.AuthorityFixtures, as: Fixtures
 
-  @catalyst "r:supabase.com.database"
+  @callee "r:supabase.com.database"
 
   defp tool(name, action), do: {:tool, %{tool: name, action: action}}
   defp external(digest, tool), do: {:external_tool, %{server_digest: digest, tool: tool}}
@@ -17,7 +17,7 @@ defmodule Prima.Authority.TransitionToolTest do
       Transition.step(
         Fixtures.root!(),
         :call,
-        Fixtures.invoke(@catalyst, need: "source", declared_needs: Fixtures.formula_needs())
+        Fixtures.invoke(@callee, need: "source", declared_needs: Fixtures.caller_needs())
       )
 
     child
@@ -41,7 +41,7 @@ defmodule Prima.Authority.TransitionToolTest do
       assert {:deny, :tool_not_granted} = Transition.step(auth, :call, tool("storage", "write"))
 
       assert {:deny, :tool_not_granted} =
-               Transition.step(auth, :call, tool("component", "search"))
+               Transition.step(auth, :call, tool("entry", "search"))
 
       # Exact membership — no prefix or glob semantics on tool actions.
       assert {:deny, :tool_not_granted} = Transition.step(auth, :call, tool("storage", "rea"))
@@ -109,7 +109,7 @@ defmodule Prima.Authority.TransitionToolTest do
 
       assert Transition.tool_granted?(auth, "storage", "read")
       refute Transition.tool_granted?(auth, "storage", "write")
-      refute Transition.tool_granted?(auth, "component", "search")
+      refute Transition.tool_granted?(auth, "entry", "search")
       # Exact membership — no prefix semantics.
       refute Transition.tool_granted?(auth, "storage", "rea")
 

@@ -229,7 +229,7 @@ func TestInitRefusesAnExistingEnvWithoutAccessAndWritesNothing(t *testing.T) {
 
 // A dev build fetches no scaffold, and says where its files come from: a
 // repo checkout, or the checkout's own source development stack, never a
-// bare `mix phx.server`, which runs no component.
+// bare `mix phx.server`, which runs no reagent.
 func TestInitOnADevBuildSaysWhereTheScaffoldComesFrom(t *testing.T) {
 	const notice = "⚠  dev build — docker-compose.yml, Caddyfile, .env.example and the bundled\n" +
 		"   scaffold (guides, wit/, aqua/) are only fetched for released\n" +

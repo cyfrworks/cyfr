@@ -566,7 +566,7 @@ defmodule Aqua.Providers.Browser do
   end
 
   defp page_name(name) when is_binary(name) do
-    case Prima.ComponentRef.validate_ref_parts("local", name) do
+    case Prima.EntryRef.validate_ref_parts("local", name) do
       :ok -> :ok
       {:error, sentence} -> {:error, {:invalid_argument, "name: #{sentence}"}}
     end

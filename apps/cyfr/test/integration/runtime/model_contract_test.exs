@@ -754,7 +754,7 @@ defmodule Cyfr.ModelContractTest do
     # The error is the trap, never the reagent's interface, and nothing of
     # the call's arguments, the whole request: none of it is the run's
     # error, which the rows below, the thread and the log all carry.
-    assert error =~ ~r/^Component call failed for .*wasm trap/
+    assert error =~ ~r/^Reagent call failed for .*wasm trap/
     refute error =~ "Ensure the component exports"
     assert %{status: "failed", error_message: ^error} = Arca.Repo.get!(Arca.Schemas.Execution, id)
     assert %{error: turn_error} = played.turn

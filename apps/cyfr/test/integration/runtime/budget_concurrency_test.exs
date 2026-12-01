@@ -2,7 +2,7 @@
 # Copyright 2026 CYFR Works Inc.
 
 Code.require_file("support/nested_execution_helper.exs", __DIR__)
-Code.require_file("support/formula_host_helper.exs", __DIR__)
+Code.require_file("support/caller_host_helper.exs", __DIR__)
 
 defmodule Cyfr.BudgetConcurrencyTest do
   @moduledoc """
@@ -16,7 +16,7 @@ defmodule Cyfr.BudgetConcurrencyTest do
   each admission under the authority it holds for the parent's attempt.
 
   The race is the host's: five admissions at once, each posted by the
-  test as one host call of the parent's attempt (`Cyfr.Test.FormulaHost`),
+  test as one host call of the parent's attempt (`Cyfr.Test.CallerHost`),
   and each admitted child closed by the test as the runner it was handed
   to does, its outcome sent with the keys its admission handed over.
   """
@@ -26,7 +26,7 @@ defmodule Cyfr.BudgetConcurrencyTest do
   import Prima.Test.Wait
 
   alias Prima.Authority.Budget
-  alias Cyfr.Test.{AttemptFixtures, FormulaHost, HostCaller}
+  alias Cyfr.Test.{AttemptFixtures, CallerHost, HostCaller}
   alias Cyfr.Test.NestedExecution, as: Probe
   alias Sanctum.Consent.{Bootstrap}
 
@@ -69,7 +69,7 @@ defmodule Cyfr.BudgetConcurrencyTest do
     authority = %{authority | budget: Budget.new(@cap)}
 
     parent =
-      FormulaHost.attached!(ctx: ctx, authority: authority, component_ref: Probe.probe_ref())
+      CallerHost.attached!(ctx: ctx, authority: authority, entry_ref: Probe.probe_ref())
 
     {:ok, ctx: ctx, authority: authority, parent: parent}
   end
@@ -83,7 +83,7 @@ defmodule Cyfr.BudgetConcurrencyTest do
 
     for n <- 1..@admissions do
       spawn_link(fn ->
-        admitted = FormulaHost.admit_child(parent, Probe.probe_ref(), Probe.echo(%{"n" => n}))
+        admitted = CallerHost.admit_child(parent, Probe.probe_ref(), Probe.echo(%{"n" => n}))
         send(test_pid, {:admitted, admitted})
       end)
     end
@@ -122,7 +122,7 @@ defmodule Cyfr.BudgetConcurrencyTest do
     # Each admitted child closes as the runner it was handed to closes it.
     for child <- children do
       outcome = AttemptFixtures.outcome(child, "completed", %{"output" => %{"echoed" => true}})
-      assert {:ok, _recorded} = FormulaHost.call(child, :complete, %{"outcome" => outcome})
+      assert {:ok, _recorded} = CallerHost.call(child, :complete, %{"outcome" => outcome})
 
       id = child.execution_id
 

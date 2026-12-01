@@ -1279,7 +1279,7 @@ defmodule Opus.Schedules.OwnershipFenceTest do
   # with its head consent: the reagent's node under the fixture limits.
   # The grant admits the runs a schedule starts and the person's own.
   defp consented!(ctx) do
-    {:ok, component} =
+    {:ok, entry} =
       Compendium.Registry.publish_bytes(
         ctx,
         Cyfr.Test.Guests.wasm(:reagent),
@@ -1317,7 +1317,7 @@ defmodule Opus.Schedules.OwnershipFenceTest do
               }
             }
           }),
-        activation: %{@reference => component.release_digest},
+        activation: %{@reference => entry.release_digest},
         vault_refs: []
       })
   end
@@ -1978,7 +1978,7 @@ defmodule Opus.Schedules.OwnershipFenceFeedsTest do
   # The feed fixtures: the markets reagent registered, and the profile
   # feeds name with its head consent, admitting scheduled runs.
   defp consented!(ctx) do
-    {:ok, component} =
+    {:ok, entry} =
       Compendium.Registry.publish_bytes(
         ctx,
         Cyfr.Test.Guests.wasm(:reagent),
@@ -2016,7 +2016,7 @@ defmodule Opus.Schedules.OwnershipFenceFeedsTest do
               }
             }
           }),
-        activation: %{@reference => component.release_digest},
+        activation: %{@reference => entry.release_digest},
         vault_refs: []
       })
   end

@@ -30,7 +30,7 @@ defmodule Sanctum.Consent.LoaderTest do
       %{
         id: "prof-1",
         kind: :owner,
-        source_ref: Fixtures.formula_ref(),
+        source_ref: Fixtures.caller_ref(),
         label: "default",
         status: :active
       },
@@ -38,14 +38,14 @@ defmodule Sanctum.Consent.LoaderTest do
     )
   end
 
-  # A binding row of the fixture graph: the formula's edge into the
-  # catalyst under `need`, at the entry and digest the blob names.
+  # A binding row of the fixture graph: the caller's edge into the
+  # callee under `need`, at the entry and digest the blob names.
   defp ref(need, entry_id, digest) do
     %{
       binding_key:
         Prima.Authority.Blob.binding_key(
-          Fixtures.formula_ref(),
-          "#{Fixtures.catalyst_ref()}|#{need}",
+          Fixtures.caller_ref(),
+          "#{Fixtures.callee_ref()}|#{need}",
           nil
         ),
       vault_entry_id: entry_id,
@@ -115,7 +115,7 @@ defmodule Sanctum.Consent.LoaderTest do
 
     assert auth.profile_id == "prof-1"
     assert auth.consent_id == "consent-1"
-    assert auth.cursor == {:bound, Fixtures.formula_ref()}
+    assert auth.cursor == {:bound, Fixtures.caller_ref()}
     assert auth.activation == consent.activation
     assert stamp.activation_digest == live_digest
     assert stamp.activation_graph == consent.activation
@@ -280,7 +280,7 @@ defmodule Sanctum.Consent.LoaderTest do
     profile = profile_summary()
     consent = consent()
     seed(ctx, profile, consent)
-    drifted = Map.put(consent.activation, Fixtures.formula_ref(), "sha256:act-new")
+    drifted = Map.put(consent.activation, Fixtures.caller_ref(), "sha256:act-new")
 
     assert {:error, {:consent_required, payload}} =
              Loader.load_root(ctx, profile, live: live_for(drifted))
@@ -298,7 +298,7 @@ defmodule Sanctum.Consent.LoaderTest do
     profile = profile_summary()
     consent = consent()
     seed(ctx, profile, consent)
-    drifted = Map.put(consent.activation, Fixtures.formula_ref(), "sha256:act-new")
+    drifted = Map.put(consent.activation, Fixtures.caller_ref(), "sha256:act-new")
     live = live_for(drifted)
     {:ok, %{digest: live_digest}} = live
 
@@ -321,15 +321,15 @@ defmodule Sanctum.Consent.LoaderTest do
     {:ok, %{digest: digest, graph: graph, nodes: nodes}} = live_for(consent.activation)
 
     tampered_nodes =
-      Map.put(nodes, Fixtures.catalyst_ref(), %{
-        release_digest: consent.activation[Fixtures.catalyst_ref()],
+      Map.put(nodes, Fixtures.callee_ref(), %{
+        release_digest: consent.activation[Fixtures.callee_ref()],
         integrity: :mismatch
       })
 
     live = {:ok, %{digest: digest, graph: graph, nodes: tampered_nodes}}
 
     assert {:error, {:integrity_alarm, [ref]}} = Loader.load_root(ctx, profile, live: live)
-    assert ref == Fixtures.catalyst_ref()
+    assert ref == Fixtures.callee_ref()
   end
 
   test "an unresolved live world is setup_required, not an alarm", %{ctx: ctx} do
@@ -340,7 +340,7 @@ defmodule Sanctum.Consent.LoaderTest do
              Loader.load_root(ctx, profile, live: {:error, {:incomplete, :not_resolved}})
 
     assert payload.profile_id == "prof-1"
-    assert payload.node_ref == Fixtures.formula_ref()
+    assert payload.node_ref == Fixtures.caller_ref()
     assert payload.reason == :not_resolved
   end
 
@@ -350,7 +350,7 @@ defmodule Sanctum.Consent.LoaderTest do
     profile = profile_summary()
     consent = consent(%{scope: :pinned, pinned_version: "1.0.0"})
     seed(ctx, profile, consent)
-    drifted = Map.put(consent.activation, Fixtures.formula_ref(), "sha256:act-rebuilt")
+    drifted = Map.put(consent.activation, Fixtures.caller_ref(), "sha256:act-rebuilt")
 
     assert {:error, {:consent_required, _}} =
              Loader.load_root(ctx, profile, live: live_for(drifted))
@@ -382,7 +382,7 @@ defmodule Sanctum.Consent.LoaderTest do
       graph =
         put_in(
           Fixtures.graph_map(),
-          ["nodes", Fixtures.formula_ref(), "edges", "@ingress", "storage"],
+          ["nodes", Fixtures.caller_ref(), "edges", "@ingress", "storage"],
           %{"paths" => paths, "actions" => ["read"]}
         )
 
@@ -392,7 +392,7 @@ defmodule Sanctum.Consent.LoaderTest do
 
     test "is refused at admission as a damaged blob, never rewritten", %{ctx: ctx} do
       profile = profile_summary()
-      formula = Fixtures.formula_ref()
+      caller = Fixtures.caller_ref()
 
       for path <- ["data//secrets/", "data/./secrets/", "data/../secrets/", "data/notes//"] do
         consent = with_paths(["data/ok/", path])
@@ -402,7 +402,7 @@ defmodule Sanctum.Consent.LoaderTest do
                  Loader.load_root(ctx, profile, live: live_for(consent.activation)),
                "#{path} was admitted"
 
-        assert {:invalid_blob, {:invalid_resource, ^formula, "@ingress", :storage, why}} = refusal
+        assert {:invalid_blob, {:invalid_resource, ^caller, "@ingress", :storage, why}} = refusal
         assert why =~ inspect(path)
         assert Loader.damage?(refusal)
 
@@ -457,7 +457,7 @@ defmodule Sanctum.Consent.LoaderTest do
 
       row = fn approved ->
         %{
-          binding_key: Prima.Authority.Blob.binding_key(Fixtures.formula_ref(), "@ingress", nil),
+          binding_key: Prima.Authority.Blob.binding_key(Fixtures.caller_ref(), "@ingress", nil),
           scope: "share",
           share_id: share.id,
           binding_digest: approved
@@ -490,11 +490,11 @@ defmodule Sanctum.Consent.LoaderTest do
         Jason.encode!(%{
           "canonical" => "jcs-1",
           "nodes" => %{
-            Fixtures.formula_ref() => %{
+            Fixtures.caller_ref() => %{
               "limits" => Fixtures.limits_map(),
-              "edges" => %{"@ingress" => %{}, Fixtures.catalyst_ref() => %{"vault" => provided}}
+              "edges" => %{"@ingress" => %{}, Fixtures.callee_ref() => %{"vault" => provided}}
             },
-            Fixtures.catalyst_ref() => %{"limits" => Fixtures.limits_map(), "edges" => %{}}
+            Fixtures.callee_ref() => %{"limits" => Fixtures.limits_map(), "edges" => %{}}
           }
         })
 
@@ -508,8 +508,8 @@ defmodule Sanctum.Consent.LoaderTest do
       {:ok, edge} =
         Prima.Authority.Blob.lookup_edge(
           blob,
-          Fixtures.formula_ref(),
-          Fixtures.catalyst_ref(),
+          Fixtures.caller_ref(),
+          Fixtures.callee_ref(),
           ""
         )
 
@@ -591,7 +591,7 @@ defmodule Sanctum.Consent.LoaderTest do
     @source "r:local.own:1.0.0"
 
     # Every member of the family, with what a reader of the app's own head
-    # answers for it: the damaged profile, the damaged component graph (a
+    # answers for it: the damaged profile, the damaged entry graph (a
     # release no grant repairs) and otherwise the damaged head. Several of
     # them reach no reader but the run's root (`load_root/3` alone runs the
     # profile, activation and root checks), so the reading is pinned here
@@ -599,7 +599,7 @@ defmodule Sanctum.Consent.LoaderTest do
     @damaged [
       {{:invalid_profile, :status}, {:corrupt, {:profile, @own}}},
       {{:invalid_profile, :public_requires_edge_only}, {:corrupt, {:profile, @own}}},
-      {{:integrity_alarm, ["r:local.a"]}, {:corrupt, {:component_graph, @source}}},
+      {{:integrity_alarm, ["r:local.a"]}, {:corrupt, {:entry_graph, @source}}},
       {{:invalid_consent, :scope}, {:head_corrupt, @own}},
       {{:invalid_consent, :pinned_version}, {:head_corrupt, @own}},
       {{:invalid_consent, :activation}, {:head_corrupt, @own}},
@@ -651,7 +651,7 @@ defmodule Sanctum.Consent.LoaderTest do
 
     # The stored states themselves: what the loader answers for a head
     # whose bytes fail their digest, and for a release that does not
-    # re-derive, reads as the damaged head and the damaged component graph.
+    # re-derive, reads as the damaged head and the damaged entry graph.
     @tag :capture_log
     test "the loader's own answers for a damaged head and a tampered release read so",
          %{ctx: ctx} do
@@ -666,7 +666,7 @@ defmodule Sanctum.Consent.LoaderTest do
       seed(ctx, profile, honest)
       {:ok, %{nodes: nodes} = live} = live_for(honest.activation)
 
-      tampered = put_in(nodes, [Fixtures.catalyst_ref(), :integrity], :mismatch)
+      tampered = put_in(nodes, [Fixtures.callee_ref(), :integrity], :mismatch)
 
       assert {:error, {:integrity_alarm, _} = alarm} =
                Loader.load_root(ctx, profile, live: {:ok, %{live | nodes: tampered}})
@@ -674,7 +674,7 @@ defmodule Sanctum.Consent.LoaderTest do
       assert Loader.damage?(alarm)
 
       assert Loader.damage_refusal(alarm, profile.id, @source) ==
-               {:corrupt, {:component_graph, @source}}
+               {:corrupt, {:entry_graph, @source}}
     end
   end
 end

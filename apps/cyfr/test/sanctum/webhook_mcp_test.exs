@@ -14,7 +14,7 @@ defmodule Sanctum.WebhookMCPTest do
     # Webhook create/update validates target_ref existence; register the
     # refs these tests point at.
     for name <- ["handler", "original", "updated"] do
-      Sanctum.Test.ComponentHelpers.register_test_component(name, "1.0.0", "r", %{})
+      Sanctum.Test.EntryHelpers.register_test_entry(name, "1.0.0", "r", %{})
     end
 
     # A webhook binds a consented profile at create; seed one per target.

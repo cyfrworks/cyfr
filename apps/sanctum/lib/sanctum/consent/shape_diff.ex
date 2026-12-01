@@ -22,7 +22,7 @@ defmodule Sanctum.Consent.ShapeDiff do
   Each entry names a capability with `added`, the values the live ask
   names that the head does not grant, and `removed`, the values the head
   grants that the ask no longer covers: a storage path the ask still admits
-  (`Prima.ComponentPath.path_granted?/2`), such as a sub-folder the person
+  (`Prima.EntryPath.path_granted?/2`), such as a sub-folder the person
   picked inside a folder still asked for, or a host a still-asked domain
   pattern admits (`Prima.Network.domain_allowed?/2`), is not among them.
   `added` is not only what the source newly asks for: a value the
@@ -108,8 +108,8 @@ defmodule Sanctum.Consent.ShapeDiff do
   def compute(ctx, source_ref, resolved_policy, asked) do
     with {:ok, blob} <- Blob.parse(resolved_policy),
          {:ok, edge} <- Blob.ingress(blob, source_ref),
-         {:ok, component} <- Sanctum.Consent.Plan.fetch_component(ctx, source_ref),
-         {:ok, manifest} <- manifest(component, source_ref),
+         {:ok, entry} <- Sanctum.Consent.Plan.fetch_entry(ctx, source_ref),
+         {:ok, manifest} <- manifest(entry, source_ref),
          {:ok, live} <- live_caps(source_ref, manifest) do
       own =
         Enum.map(
@@ -219,7 +219,7 @@ defmodule Sanctum.Consent.ShapeDiff do
       provides when is_map(provides) ->
         provides
         |> Enum.flat_map(fn {dep, needs} ->
-          case Prima.ComponentRef.to_name_ref(dep) do
+          case Prima.EntryRef.to_name_ref(dep) do
             {:ok, name_ref} -> [{name_ref, needs}]
             {:error, _} -> []
           end
@@ -334,7 +334,7 @@ defmodule Sanctum.Consent.ShapeDiff do
   # value's enforcement point reads the ask: a path a picker chose inside a
   # folder the ask still names, or a host inside a domain pattern it still
   # names, is no value the node stopped asking for.
-  defp covered?("storage.paths", path, live), do: Prima.ComponentPath.path_granted?(path, live)
+  defp covered?("storage.paths", path, live), do: Prima.EntryPath.path_granted?(path, live)
   defp covered?("egress.domains", host, live), do: Prima.Network.domain_allowed?(host, live)
   defp covered?(_capability, _value, _live), do: false
 

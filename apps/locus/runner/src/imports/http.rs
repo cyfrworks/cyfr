@@ -1609,7 +1609,7 @@ impl Watcher {
 }
 
 /// What a request's `http.request` event names, beside its status: its
-/// component, method and the host it asked for, and when it began.
+/// entry, method and the host it asked for, and when it began.
 #[derive(Clone)]
 pub struct EventFields {
     entry_ref: String,

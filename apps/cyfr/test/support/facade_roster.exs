@@ -39,7 +39,7 @@
     "Sanctum.Visibility",
     "Sanctum.Webhook"
   ],
-  "Compendium" => ["Compendium.Providers.Component"],
+  "Compendium" => ["Compendium.Providers.Entry"],
   "Opus" => [],
   "Aqua" => ["Aqua.Choices", "Aqua.Text"]
 }

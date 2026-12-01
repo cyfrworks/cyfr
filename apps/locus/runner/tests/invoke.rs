@@ -349,7 +349,7 @@ fn a_childs_result_answers_its_parent_ok_whatever_its_case_and_a_broken_run_answ
         .as_str()
         .expect("a sentence");
     assert!(
-        sentence.starts_with(&format!("Component call failed for {}", function("trap"))),
+        sentence.starts_with(&format!("Reagent call failed for {}", function("trap"))),
         "{sentence}"
     );
     assert_eq!(results[2], failed(words::CHILD_KIND, sentence));
@@ -733,7 +733,7 @@ fn a_tool_answer_past_the_depth_bound_ends_the_run_asked_once_and_leaves_the_run
     let mut service = Service::start();
     let job = probe(
         "in-turn",
-        json!({"ops": [tool("component", "search", &json!({}))]}),
+        json!({"ops": [tool("entry", "search", &json!({}))]}),
     );
     service.assign(
         &job,
@@ -836,11 +836,11 @@ fn a_child_or_tool_refused_for_a_setup_is_handed_the_setup_as_its_remediation() 
         .expect("setup_required")
         .clone();
     assert!(!cases.is_empty());
-    let payload = json!({"need": "api_key", "component_ref": "r:local.probe:0.1.0"});
+    let payload = json!({"need": "api_key", "entry_ref": "r:local.probe:0.1.0"});
     let mut ops: Vec<Value> = (0..cases.len())
-        .map(|n| tool("component", &format!("setup_{n}"), &json!({})))
+        .map(|n| tool("entry", &format!("setup_{n}"), &json!({})))
         .collect();
-    ops.push(tool("component", "setup", &json!({})));
+    ops.push(tool("entry", "setup", &json!({})));
     ops.push(run("echo", &json!({"text": "x"})));
     let mut service = Service::start();
     let job = probe("in-turn", json!({"ops": ops}));
@@ -900,10 +900,10 @@ fn tool_calls_answer_cyfrs_results_and_refusals_as_they_are() {
     let job = probe(
         "in-turn",
         json!({"ops": [
-            tool("component", "search", &json!({"q": 1})),
-            tool("component", "denied", &json!({})),
-            tool("component", "busy", &json!({})),
-            tool("component", "lost", &json!({})),
+            tool("entry", "search", &json!({"q": 1})),
+            tool("entry", "denied", &json!({})),
+            tool("entry", "busy", &json!({})),
+            tool("entry", "lost", &json!({})),
         ]}),
     );
     service.assign(
@@ -941,7 +941,7 @@ fn tool_calls_answer_cyfrs_results_and_refusals_as_they_are() {
     // them.
     assert_eq!(
         tools[0].args,
-        json!({"args": {"q": 1, "action": "search"}, "name": "component"})
+        json!({"args": {"q": 1, "action": "search"}, "name": "entry"})
     );
     // The lost answer leaves what the run did unknown.
     assert_eq!(last["clean"], json!(false), "{last}");
@@ -952,8 +952,8 @@ fn a_tool_call_its_guest_drops_whose_answer_comes_after_its_run_leaves_the_runne
     let mut service = Service::start();
     let job = probe(
         "dropping",
-        json!({"ops": [tool("component", "work", &json!({}))], "after": 100,
-               "then": [tool("component", "after", &json!({}))]}),
+        json!({"ops": [tool("entry", "work", &json!({}))], "after": 100,
+               "then": [tool("entry", "after", &json!({}))]}),
     );
     service.assign(
         &job,
@@ -991,8 +991,8 @@ fn each_child_and_tool_call_is_an_event_under_the_run_that_made_it_whatever_it_a
         json!({"ops": [
             run("echo", &json!({"text": "x"})),
             run("echo", &json!({"text": "x"})),
-            tool("component", "search", &json!({})),
-            tool("component", "denied", &json!({})),
+            tool("entry", "search", &json!({})),
+            tool("entry", "denied", &json!({})),
             tool("mcp:github", "list", &json!({})),
         ]}),
     );
@@ -1079,15 +1079,15 @@ fn args_that_do_not_read_or_a_child_naming_no_reagent_are_refused_and_reach_nobo
                 run_text(REFERENCE, &large),
                 run_text(REFERENCE, &integer(longest + 1)),
                 run_text("", "{}"),
-                tool_text("component", "search", "not json"),
-                tool_text("component", "search", "[1]"),
-                tool_text("component", "search", &deep),
-                tool_text("component", "search", &large),
-                tool_text("component", "search", &integer(longest + 1)),
+                tool_text("entry", "search", "not json"),
+                tool_text("entry", "search", "[1]"),
+                tool_text("entry", "search", &deep),
+                tool_text("entry", "search", &large),
+                tool_text("entry", "search", &integer(longest + 1)),
                 // CYFR reads an integer of at most `max_integer_chars`
                 // characters (`tests/fixtures/wire_json.json`): this one
                 // reaches it whole.
-                tool_text("component", "search", &integer(longest)),
+                tool_text("entry", "search", &integer(longest)),
             ]}),
         ),
     )
@@ -1139,8 +1139,8 @@ fn args_of_exactly_the_nodes_max_request_size_are_sent_and_one_byte_more_refused
         &call(
             &function("in-turn"),
             json!({"ops": [
-                tool_text("component", "search", &padded(bound)),
-                tool_text("component", "search", &padded(bound + 1)),
+                tool_text("entry", "search", &padded(bound)),
+                tool_text("entry", "search", &padded(bound + 1)),
                 run_text(REFERENCE, &padded(bound)),
                 run_text(REFERENCE, &padded(bound + 1)),
             ]}),
@@ -1204,7 +1204,7 @@ fn args_on_each_side_of_one_host_calls_room_are_sent_or_refused_at_the_import() 
     // within it are sent, one byte more refused before anything is posted.
     let tool_fits = largest_args("tool_call", |mut args| {
         args.insert("action".to_owned(), json!("search"));
-        cyfr_runner::imports::args([("args", Value::Object(args)), ("name", json!("component"))])
+        cyfr_runner::imports::args([("args", Value::Object(args)), ("name", json!("entry"))])
     });
     let child_fits = largest_args("admit_child", |args| {
         cyfr_runner::imports::args([
@@ -1224,8 +1224,8 @@ fn args_on_each_side_of_one_host_calls_room_are_sent_or_refused_at_the_import() 
     let sides: [(&str, Value, Value, Value); 2] = [
         (
             "tool_call",
-            tool_text("component", "search", &text(tool_fits)),
-            tool_text("component", "search", &text(tool_fits + 1)),
+            tool_text("entry", "search", &text(tool_fits)),
+            tool_text("entry", "search", &text(tool_fits + 1)),
             json!({"ok": {"text": "true"}}),
         ),
         (
@@ -1514,7 +1514,7 @@ fn a_cancel_naming_the_root_or_no_child_of_the_subtree_is_ignored_and_it_complet
                 let held = held.clone();
                 Reply::When(
                     Box::new(move || *held.lock().expect("go")),
-                    Value::String(cyfr_runner::wire::encode_base64(&job.component)),
+                    Value::String(cyfr_runner::wire::encode_base64(&job.reagent)),
                 )
             }
             _ => standard(call, job),
@@ -1620,7 +1620,7 @@ fn a_childs_close_cyfr_refuses_as_ended_before_any_cancel_fences_it_closed_and_t
     let job = probe(
         "together",
         json!({"ops": [run("echo", &json!({"text": "x"})),
-                       tool("component", "wait", &json!({}))]}),
+                       tool("entry", "wait", &json!({}))]}),
     );
     let child = child(&job, "echo", json!({"text": "x"}));
     let ending = child.attempt.clone();
@@ -1827,7 +1827,7 @@ fn a_child_past_the_attempts_one_exit_names_is_not_started_and_is_given_back() {
                     }
                     Some("in-turn") if level == 1 => (
                         "in-turn",
-                        json!({"ops": [tool("component", "wait", &json!({})),
+                        json!({"ops": [tool("entry", "wait", &json!({})),
                                        run("echo", &json!({"text": "x"}))]}),
                     ),
                     Some("in-turn") => ("in-turn", json!({"ops": [{"sleep": 600_000}]})),
@@ -2299,7 +2299,7 @@ fn a_childs_tool_calls_keep_their_pace_beside_a_computing_sibling_on_one_process
     const CALLS: usize = 40;
     let mut service = Service::start_held(1);
     let searches: Vec<Value> = (0..CALLS)
-        .map(|_| tool("component", "search", &json!({})))
+        .map(|_| tool("entry", "search", &json!({})))
         .collect();
     let calling = json!({"ops": searches});
     let mut job = probe(
@@ -2480,7 +2480,7 @@ fn a_second_subtree_for_the_same_athanor_reuses_the_runner_and_its_compile() {
     );
     assert_eq!(calls(&service, "attach", &second).len(), 1);
     assert_eq!(output(&service, &second), json!("2"));
-    // The compile of the first subtree's component is the second's.
+    // The compile of the first subtree's reagent is the second's.
     assert_eq!(
         service.calls_of("fetch_artifact").len(),
         1,

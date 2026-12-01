@@ -3,7 +3,7 @@
 import Config
 
 # The pinned wasm-tools every reagent is validated with
-# (`Prima.ComponentFeatures`), where the cyfr image installs it
+# (`Prima.ReagentFeatures`), where the cyfr image installs it
 # (scripts/wasm-tools.sh); the locus image validates nothing, its runner's
 # engine refusing a refused feature at compile. `CYFR_WASM_TOOLS` names
 # another for a cyfr release run outside its image.

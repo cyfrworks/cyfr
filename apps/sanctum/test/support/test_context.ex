@@ -113,10 +113,10 @@ defmodule Sanctum.TestContext do
   end
 
   @doc """
-  Leave `port` (`Sanctum.Consent.Components`, `Sanctum.Proxy`) with no
+  Leave `port` (`Sanctum.Consent.Entries`, `Sanctum.Proxy`) with no
   implementation installed, as a boot that installed none leaves it.
   """
-  def uninstall_port(port) when port in [Sanctum.Consent.Components, Sanctum.Proxy] do
+  def uninstall_port(port) when port in [Sanctum.Consent.Entries, Sanctum.Proxy] do
     :persistent_term.erase({port, :impl})
     :ok
   end

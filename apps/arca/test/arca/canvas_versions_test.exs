@@ -255,7 +255,7 @@ defmodule Arca.CanvasVersionsTest do
     end
   end
 
-  test "a name outside the component-name grammar, a term that is no document and an actor naming no athanor are refused",
+  test "a name outside the entry-name grammar, a term that is no document and an actor naming no athanor are refused",
        %{actor: actor} do
     for bad <- [nil, "", "Markets", "a/b", "../x", "-markets", String.duplicate("m", 65)] do
       assert {:error, :invalid_name} = CanvasVersions.get(actor, bad)

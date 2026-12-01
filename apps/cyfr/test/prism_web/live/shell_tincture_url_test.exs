@@ -37,7 +37,7 @@ defmodule PrismWeb.ShellTinctureUrlTest do
       "tincture" => %{"entry" => "index.html", "media" => %{"icon" => "icon.svg"}}
     }
 
-    Arca.Test.UnitFixtures.tenant_component!(ctx, "t", "local", @tincture, "1.0.0",
+    Arca.Test.UnitFixtures.tenant_entry!(ctx, "t", "local", @tincture, "1.0.0",
       manifest: manifest,
       files: [
         {"index.html", "<html><body>url</body></html>"},
@@ -64,7 +64,7 @@ defmodule PrismWeb.ShellTinctureUrlTest do
      segment: Sanctum.Tenancy.Athanors.route_slug(athanor)}
   end
 
-  # The version's component row, as registration writes it: what the
+  # The version's entry row, as registration writes it: what the
   # shell reads the release digest from.
   defp register!(ctx, manifest) do
     digest = "sha256:" <> Base.encode16(:crypto.hash(:sha256, @tincture), case: :lower)
@@ -72,7 +72,7 @@ defmodule PrismWeb.ShellTinctureUrlTest do
     now = DateTime.utc_now() |> DateTime.truncate(:microsecond)
 
     {:ok, _} =
-      Arca.ComponentStorage.put_component(Sanctum.Context.actor(ctx), %{
+      Arca.EntryStorage.put_entry(Sanctum.Context.actor(ctx), %{
         id: "cmp_#{@tincture}_#{System.unique_integer([:positive])}",
         name: @tincture,
         version: "1.0.0",

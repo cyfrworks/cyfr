@@ -118,7 +118,7 @@ defmodule Opus.Host.ChildrenTest do
       [
         ctx: ctx,
         authority: authority,
-        component_ref: "#{@caller}:1.0.0",
+        entry_ref: "#{@caller}:1.0.0",
         worker: ScriptedWorker.endpoint(),
         reservation: true
       ] ++ opts

@@ -6,8 +6,8 @@ defmodule Sanctum.AuthorityTest do
   alias Prima.Authority
   alias Prima.Authority.Blob
 
-  @formula "r:local.daily-report"
-  @catalyst "r:supabase.com.database"
+  @caller "r:local.daily-report"
+  @callee "r:supabase.com.database"
 
   defp limits_map(overrides \\ %{}) do
     Map.merge(
@@ -28,15 +28,15 @@ defmodule Sanctum.AuthorityTest do
       Blob.parse(%{
         "canonical" => "jcs-1",
         "nodes" => %{
-          @formula => %{
+          @caller => %{
             "limits" => limits_map(),
             "edges" => %{
               "@ingress" => %{},
-              "#{@catalyst}|source" => %{
+              "#{@callee}|source" => %{
                 "vault" =>
                   Prima.Test.AuthorityFixtures.bound_vault(
-                    @formula,
-                    "#{@catalyst}|source",
+                    @caller,
+                    "#{@callee}|source",
                     "vault-1",
                     "sha256:aaa",
                     projection: %{"fields" => %{"url" => "url"}, "scopes" => []}
@@ -45,7 +45,7 @@ defmodule Sanctum.AuthorityTest do
               }
             }
           },
-          @catalyst => %{"limits" => limits_map(%{"timeout" => "30s"}), "edges" => %{}}
+          @callee => %{"limits" => limits_map(%{"timeout" => "30s"}), "edges" => %{}}
         }
       })
 
@@ -56,10 +56,10 @@ defmodule Sanctum.AuthorityTest do
     %{
       profile_id: "prof-1",
       consent_id: "consent-1",
-      source_ref: @formula,
+      source_ref: @caller,
       kind: :owner,
       invoke_mode: :open_inert,
-      activation: %{@formula => "sha256:f", @catalyst => "sha256:c"}
+      activation: %{@caller => "sha256:f", @callee => "sha256:c"}
     }
   end
 
@@ -88,17 +88,17 @@ defmodule Sanctum.AuthorityTest do
       {:ok, auth} =
         Authority.root(profile(), blob(), ceiling: Sanctum.Policy.Ceiling.platform_ceiling())
 
-      {:ok, edge} = Blob.lookup_edge(auth.policy, @formula, @catalyst, "source")
+      {:ok, edge} = Blob.lookup_edge(auth.policy, @caller, @callee, "source")
       %{auth: auth, edge: edge}
     end
 
     test "bound_child carries exactly the selected edge", %{auth: auth, edge: edge} do
-      child = Authority.bound_child(auth, @catalyst, edge)
+      child = Authority.bound_child(auth, @callee, edge)
 
-      assert child.cursor == {:bound, @catalyst}
+      assert child.cursor == {:bound, @callee}
       assert child.resources == edge
       assert child.resources.vault.entry_id == "vault-1"
-      assert child.chain == [@formula, @catalyst]
+      assert child.chain == [@caller, @callee]
       assert child.depth == 1
       # Identity, blob and activation ride along unchanged.
       assert child.profile_id == auth.profile_id

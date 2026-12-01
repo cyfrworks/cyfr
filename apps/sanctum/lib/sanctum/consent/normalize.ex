@@ -12,7 +12,7 @@ defmodule Sanctum.Consent.Normalize do
   # are errors). Every function takes the error tag its caller reports
   # under, so `ShapeDigest` and `CommitDigest` keep their own taxonomies.
 
-  alias Prima.ComponentRef
+  alias Prima.EntryRef
 
   # Durations must be exact here: a number and its unit. Prima.Limits.
   # parse_duration/1 also reads bare integer seconds ("300"), which a
@@ -41,9 +41,9 @@ defmodule Sanctum.Consent.Normalize do
     end
   end
 
-  def component_ref(map, key, tag) do
+  def entry_ref(map, key, tag) do
     with {:ok, value} when is_binary(value) <- {:ok, Map.get(map, key)},
-         {:ok, parsed} <- ComponentRef.parse(value) do
+         {:ok, parsed} <- EntryRef.parse(value) do
       if parsed.version do
         {:error, {tag, key, "must be a name-level ref (no version)"}}
       else
@@ -381,7 +381,7 @@ defmodule Sanctum.Consent.Normalize do
   end
 
   defp subset_node_ref(node, key, tag) when is_binary(node) do
-    case component_ref(%{node: node}, :node, tag) do
+    case entry_ref(%{node: node}, :node, tag) do
       {:ok, node} ->
         {:ok, node}
 

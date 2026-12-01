@@ -15,17 +15,17 @@ defmodule Sanctum.Gate.VirtualToolsTest do
   test "the four families, each on its reagent" do
     assert VirtualTools.tools() == ["files", "http", "request_setup", "storage"]
 
-    assert VirtualTools.catalyst_for("files") == "r:local.files"
-    assert VirtualTools.catalyst_for("storage") == "r:local.files"
-    assert VirtualTools.catalyst_for("http") == "r:local.http"
-    assert VirtualTools.catalyst_for("request_setup") == nil
-    assert VirtualTools.catalyst_for("component") == nil
-    assert VirtualTools.catalyst_for(nil) == nil
+    assert VirtualTools.reagent_for("files") == "r:local.files"
+    assert VirtualTools.reagent_for("storage") == "r:local.files"
+    assert VirtualTools.reagent_for("http") == "r:local.http"
+    assert VirtualTools.reagent_for("request_setup") == nil
+    assert VirtualTools.reagent_for("entry") == nil
+    assert VirtualTools.reagent_for(nil) == nil
 
-    assert VirtualTools.catalysts() == ["r:local.files", "r:local.http"]
+    assert VirtualTools.reagents() == ["r:local.files", "r:local.http"]
 
     assert VirtualTools.tool?("files")
-    refute VirtualTools.tool?("component")
+    refute VirtualTools.tool?("entry")
     refute VirtualTools.tool?(:files)
   end
 
@@ -62,7 +62,7 @@ defmodule Sanctum.Gate.VirtualToolsTest do
 
     assert VirtualTools.kind_for("http", "post") == :external
     assert VirtualTools.kind_for("files", "nope") == nil
-    assert VirtualTools.kind_for("component", "read") == nil
+    assert VirtualTools.kind_for("entry", "read") == nil
     assert VirtualTools.kind_for("files", nil) == nil
   end
 
@@ -72,7 +72,7 @@ defmodule Sanctum.Gate.VirtualToolsTest do
     end
 
     assert VirtualTools.action("files", "nope") == nil
-    assert VirtualTools.actions_of("component") == []
+    assert VirtualTools.actions_of("entry") == []
 
     assert length(VirtualTools.action_pairs()) == 23
     assert VirtualTools.action_pairs() == Enum.sort(VirtualTools.action_pairs())
@@ -98,7 +98,7 @@ defmodule Sanctum.Gate.VirtualToolsTest do
 
     assert VirtualTools.recovery("http", "get") == nil
     assert VirtualTools.recovery("files", "write") == nil
-    assert VirtualTools.recovery("component", "read") == nil
+    assert VirtualTools.recovery("entry", "read") == nil
   end
 
   test "the table carries each family's display fields and its actions" do

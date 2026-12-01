@@ -2,9 +2,9 @@
 # Copyright 2026 CYFR Works Inc.
 
 defmodule Prima.SecretMaskerTest do
-  # The masker is what stands between a component that echoes its credential
+  # The masker is what stands between a reagent that echoes its credential
   # and everyone downstream of the run — the audit row, the MCP client, a
-  # parent formula, a public tincture's anonymous caller.
+  # parent reagent, a public tincture's anonymous caller.
   use ExUnit.Case, async: true
 
   alias Prima.SecretMasker

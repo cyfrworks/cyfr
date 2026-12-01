@@ -180,7 +180,7 @@ func TestValidateParsedRefs(t *testing.T) {
 		}
 	}
 
-	// Each refusal names what is wrong in the words Prima.ComponentRef uses.
+	// Each refusal names what is wrong in the words Prima.EntryRef uses.
 	bad := map[string]string{
 		"r:@alice.foo:0.1.0":        "'@' is not permitted",
 		"r:Alice.foo:0.1.0":         "personal namespace",

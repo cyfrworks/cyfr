@@ -172,13 +172,13 @@ defmodule Sanctum.Tenancy.CapsTest do
     assert :ok = Caps.check_storage(Sanctum.Context.actor(ctx), 1_000_000_000)
   end
 
-  test "athanor_storage_bytes counts the component tree on every write, not only a publish" do
+  test "athanor_storage_bytes counts the entry tree on every write, not only a publish" do
     ctx = Sanctum.TestContext.local()
 
     put_caps(athanor_storage_bytes: 1_000_000_000)
     assert :ok = Caps.check_storage(Sanctum.Context.actor(ctx), 10)
 
-    # A cap below what this athanor's components already hold refuses the
+    # A cap below what this athanor's entries already hold refuses the
     # next write of any kind — a chat attachment and a guest storage write
     # come through the same function a publish does.
     put_caps(athanor_storage_bytes: 1)

@@ -155,7 +155,7 @@ Telemetry becomes a bus message only through Host's bridge.
 | Upward need | Declared by | Implemented by |
 |---|---|---|
 | The storage and counted cap decision (`Prima.Caps`) | Prima | Sanctum |
-| Entry facts for consent and the gate's stream admission, and filling an athanor with its entries (`Sanctum.Consent.Components`) | Sanctum | Compendium |
+| Entry facts for consent and the gate's stream admission, and filling an athanor with its entries (`Sanctum.Consent.Entries`) | Sanctum | Compendium |
 | Proxied tool resolution (`Sanctum.Proxy`) | Sanctum | Emissary's external half |
 | Where a storage unit's bytes live (`Arca.Storage.UnitLocator`) | Arca | Compendium's entry and Aqua path grammars |
 

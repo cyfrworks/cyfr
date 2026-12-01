@@ -6,7 +6,7 @@ defmodule Compendium.RegistryHost do
   The canonical registry hosts for this deployment — deployment/network
   configuration, one accessor each, consumed by every module that talks
   to (or names) the remote registry: the OCI client, the REST client,
-  pull, identity, sign-in, and the MCP tools. The component index
+  pull, identity, sign-in, and the MCP tools. The entry index
   (`Compendium.Registry`) is deliberately not the home for hostnames.
   """
 

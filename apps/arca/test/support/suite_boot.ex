@@ -114,7 +114,7 @@ defmodule Arca.Test.SuiteBoot do
     File.mkdir_p!(base_path)
 
     seed_path = Application.fetch_env!(:arca, :seed_path)
-    File.mkdir_p!(Path.join(seed_path, hd(Prima.ComponentPath.base_prefix())))
+    File.mkdir_p!(Path.join(seed_path, hd(Prima.EntryPath.base_prefix())))
 
     for template <- templates do
       File.cp_r!(Path.join(repository_seed(), template), Path.join(seed_path, template))

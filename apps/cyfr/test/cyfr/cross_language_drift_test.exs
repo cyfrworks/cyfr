@@ -21,8 +21,8 @@ defmodule Cyfr.CrossLanguageDriftTest do
 
   defp fixture!(name), do: "tests/fixtures/#{name}" |> read!() |> Jason.decode!()
 
-  test "the Go ref grammar matches Prima.ComponentRef" do
-    elixir = read!("apps/prima/lib/prima/component_ref.ex")
+  test "the Go ref grammar matches Prima.EntryRef" do
+    elixir = read!("apps/prima/lib/prima/entry_ref.ex")
     go = read!("apps/codex/internal/ref/ref.go")
 
     # Grammar bodies match across languages. Whole-input anchors are
@@ -35,17 +35,17 @@ defmodule Cyfr.CrossLanguageDriftTest do
 
     for body <- shared do
       assert String.contains?(elixir, body),
-             "expression missing from component_ref.ex: #{body}"
+             "expression missing from entry_ref.ex: #{body}"
 
       assert String.contains?(go, "^" <> body <> "$"),
              "expression missing from ref.go (anchored ^..$): #{body}"
     end
 
     # And the Elixir side anchors them the strict way, everywhere — the
-    # property the bodies above cannot show. `Prima.ComponentRefTest`
+    # property the bodies above cannot show. `Prima.EntryRefTest`
     # covers the behaviour ("alice\n" is refused); this is the spelling.
     refute elixir =~ ~r/~r\/\^/,
-           "component_ref.ex anchors a grammar with `^`; PCRE's `$` also " <>
+           "entry_ref.ex anchors a grammar with `^`; PCRE's `$` also " <>
              "matches before a trailing newline — use \\A..\\z"
   end
 
@@ -107,7 +107,7 @@ defmodule Cyfr.CrossLanguageDriftTest do
   end
 
   # ==========================================================================
-  # ComponentRef: verdict-level binding + the constants the regex test skips
+  # EntryRef: verdict-level binding + the constants the regex test skips
   # ==========================================================================
 
   test "the shared ref fixture reaches the same verdicts here as in Go" do
@@ -116,7 +116,7 @@ defmodule Cyfr.CrossLanguageDriftTest do
     # same rules; this proves they REACH the same verdicts — a divergence in
     # how a rule is applied fails one side's run.
     %{"cases" => cases} =
-      "tests/fixtures/component_refs.json"
+      "tests/fixtures/entry_refs.json"
       |> (&Path.join(@root, &1)).()
       |> File.read!()
       |> Jason.decode!()
@@ -126,7 +126,7 @@ defmodule Cyfr.CrossLanguageDriftTest do
 
       # normalize_flexible/1 is the strict verdict on a reference at a
       # version or at its name; it answers the parts the fixture pins.
-      case Prima.ComponentRef.normalize_flexible(ref) do
+      case Prima.EntryRef.normalize_flexible(ref) do
         {:ok, parsed} ->
           assert case_["valid"], "#{ref} validated but the fixture says invalid"
           assert parsed.kind == case_["kind"], "#{ref}: kind #{parsed.kind}"
@@ -146,7 +146,7 @@ defmodule Cyfr.CrossLanguageDriftTest do
     # included: both sides rank the parsable side of a pair higher and
     # byte-compare only when both fail the grammar.
     %{"version_ordering" => cases} =
-      "tests/fixtures/component_refs.json"
+      "tests/fixtures/entry_refs.json"
       |> (&Path.join(@root, &1)).()
       |> File.read!()
       |> Jason.decode!()
@@ -161,33 +161,33 @@ defmodule Cyfr.CrossLanguageDriftTest do
 
   test "the entry path grammar is the ref grammar the Go side reads, through one parser" do
     # A version directory's segments are validated by the same rules a ref
-    # is (`Prima.ComponentRef`), which ref_fixture_test.go holds the Go CLI
+    # is (`Prima.EntryRef`), which ref_fixture_test.go holds the Go CLI
     # to: every valid ref of the shared fixture names a directory the one
     # parser reads back to the same parts.
     valid =
       for %{"valid" => true, "version" => version} = case_ <-
-            fixture!("component_refs.json")["cases"],
+            fixture!("entry_refs.json")["cases"],
           is_binary(version),
           do: case_
 
     assert valid != []
 
     for %{"kind" => kind, "namespace" => ns, "name" => name, "version" => version} <- valid do
-      segments = Compendium.ComponentPath.version_dir(kind, ns, name, version)
+      segments = Compendium.EntryPath.version_dir(kind, ns, name, version)
 
       assert {:ok, %{kind: ^kind, publisher: ^ns, name: ^name, version: ^version, rest: []}} =
-               Compendium.ComponentPath.parse(segments),
+               Compendium.EntryPath.parse(segments),
              "#{Enum.join(segments, "/")} does not parse back to its ref's parts"
     end
 
     # The source tool reads a path through that parser and restates no
     # shape of its own.
     source = read!("apps/cyfr/lib/compendium/providers/source.ex")
-    assert source =~ "Compendium.ComponentPath.parse("
+    assert source =~ "Compendium.EntryPath.parse("
     refute source =~ ~s(["entries", ), "source.ex matches the entry layout by hand"
   end
 
-  test "the Go ref constants match Prima.ComponentRef's" do
+  test "the Go ref constants match Prima.EntryRef's" do
     go = read!("apps/codex/internal/ref/ref.go")
 
     # The length caps the regex test cannot see: Go's named constants, and
@@ -213,16 +213,16 @@ defmodule Cyfr.CrossLanguageDriftTest do
     end
 
     personal = cap.("personalSlugMaxLen")
-    assert Prima.ComponentRef.valid_personal_slug?(slug.(personal))
-    refute Prima.ComponentRef.valid_personal_slug?(slug.(personal + 1))
+    assert Prima.EntryRef.valid_personal_slug?(slug.(personal))
+    refute Prima.EntryRef.valid_personal_slug?(slug.(personal + 1))
 
     publisher = cap.("publisherSlugMaxLen")
-    assert :ok = Prima.ComponentRef.validate("r:#{host.(publisher)}.widget:1.0.0")
-    assert {:error, _} = Prima.ComponentRef.validate("r:#{host.(publisher + 1)}.widget:1.0.0")
+    assert :ok = Prima.EntryRef.validate("r:#{host.(publisher)}.widget:1.0.0")
+    assert {:error, _} = Prima.EntryRef.validate("r:#{host.(publisher + 1)}.widget:1.0.0")
 
     name = cap.("nameMaxLen")
-    assert :ok = Prima.ComponentRef.validate("r:alice.#{slug.(name)}:1.0.0")
-    assert {:error, _} = Prima.ComponentRef.validate("r:alice.#{slug.(name + 1)}:1.0.0")
+    assert :ok = Prima.EntryRef.validate("r:alice.#{slug.(name)}:1.0.0")
+    assert {:error, _} = Prima.EntryRef.validate("r:alice.#{slug.(name + 1)}:1.0.0")
 
     # Derived, not spelled: the CLI's kind letters are Prima's entry kinds,
     # and the word it shows for each is the one the glossary's reference
@@ -231,7 +231,7 @@ defmodule Cyfr.CrossLanguageDriftTest do
     [_, words] = Regex.run(~r/var kindWords = map\[string\]string\{(.*?)\}/s, go)
     go_words = ~r/"([a-z])": "([a-z]+)"/ |> Regex.scan(words, capture: :all_but_first)
 
-    assert Enum.sort(Enum.map(go_words, &hd/1)) == Enum.sort(Prima.ComponentRef.kinds())
+    assert Enum.sort(Enum.map(go_words, &hd/1)) == Enum.sort(Prima.EntryRef.kinds())
 
     for [kind, word] <- go_words do
       assert Prima.Glossary.sentence(:reference) =~ "#{kind}: for a #{word}",
@@ -396,8 +396,8 @@ defmodule Cyfr.CrossLanguageDriftTest do
   # its text, so a reader that builds the name at runtime (from parts, or by
   # listing tests/fixtures) is out of its reach, as is one outside a test
   # path. A Rust source is a test path, since its tests sit in the file they
-  # test (a component's `src/`); its rows name the component's version
-  # directory, so a new version of a component that reads a vector is a new
+  # test (a reagent's `src/`); its rows name the reagent's version
+  # directory, so a new version of a reagent that reads a vector is a new
   # row, which the scan asks for.
   @vector_readers %{
     "access.json" => [
@@ -460,14 +460,14 @@ defmodule Cyfr.CrossLanguageDriftTest do
        ~w(types max_depth reasons shapes canonical spellings times values results)},
       {"apps/prima/test/prima/manifest/results_test.exs", ~w(values results)}
     ],
-    "component_features.json" => [
+    "reagent_features.json" => [
       {"apps/locus/runner/tests/engine.rs", ~w(refused families sentences cases)},
       {"apps/locus/runner/tests/process.rs", ~w(sentences cases)},
-      {"apps/prima/test/prima/component_features_test.exs", ~w(refused families sentences cases)}
+      {"apps/prima/test/prima/reagent_features_test.exs", ~w(refused families sentences cases)}
     ],
-    "component_refs.json" => [
+    "entry_refs.json" => [
       {"apps/codex/internal/ref/ref_fixture_test.go", ~w(cases version_ordering)},
-      {"apps/prima/test/prima/component_ref_test.exs", ~w(cases)},
+      {"apps/prima/test/prima/entry_ref_test.exs", ~w(cases)},
       {"apps/cyfr/assets/test/sdk/wire.test.mjs", ~w(tincture_urls)},
       {"apps/prima/test/prima/tincture_wire_test.exs", ~w(tincture_urls)}
     ],

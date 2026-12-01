@@ -1050,7 +1050,7 @@
       }
     },
     {
-      "why": "a grant naming an address, not a component",
+      "why": "a grant naming an address, not an entry",
       "message": {
         "v": 1,
         "verb": "grant",
@@ -1425,7 +1425,7 @@
       }
     },
     {
-      "why": "a request for a grant naming no component",
+      "why": "a request for a grant naming no entry",
       "message": {
         "v": 1,
         "verb": "request",

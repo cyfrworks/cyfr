@@ -96,7 +96,7 @@ func TestARunnersPlaceIsWarmUntilItsWorkRunForItsAthanorWarmAgainAtACleanEndRunA
 	h := p.take("ath_a", "exec_1")
 	p.spawnOf(h)
 	fresh, _ := k.placeOf(h.ID())
-	root := p.assign(h, "ath_a", component(t, "echo.wasm"))
+	root := p.assign(h, "ath_a", reagent(t, "echo.wasm"))
 	taken, _ := k.placeOf(h.ID())
 	p.complete(h, root, true)
 	atRest, _ := k.placeOf(h.ID())
@@ -104,7 +104,7 @@ func TestARunnersPlaceIsWarmUntilItsWorkRunForItsAthanorWarmAgainAtACleanEndRunA
 	if again := p.take("ath_a", "exec_2"); again != h {
 		t.Fatal("the athanor's next take got another runner")
 	}
-	p.assign(h, "ath_a", component(t, "echo.wasm"))
+	p.assign(h, "ath_a", reagent(t, "echo.wasm"))
 	reused, _ := k.placeOf(h.ID())
 	p.pool.Taint(h.ID(), 0, "exec_2")
 	p.gone(h)
@@ -121,7 +121,7 @@ func TestACleanCompletionWhosePlaceIsNotWarmAgainEndsItsRunnerAsThePoolHearsIt(t
 	k := newPoolKeeper(t)
 	p := startPool(t, k)
 	h := p.take("ath_a", "exec_1")
-	root := p.assign(h, "ath_a", component(t, "echo.wasm"))
+	root := p.assign(h, "ath_a", reagent(t, "echo.wasm"))
 	k.set(func(k *poolKeeper) { k.refuseWarm = true })
 	p.frame(h, runnerwire.Complete{ExecutionID: root, Clean: true})
 	label := p.ask("ath_a", "exec_2", soon())
@@ -144,7 +144,7 @@ func TestARefusedAssignSendsTheRunnerNoneOfItsWork(t *testing.T) {
 	p := startPool(t, k, func(o *PoolOptions) { o.Command = poolRunner(record) })
 	h := p.attached("family@example", "exec_1")
 	k.set(func(k *poolKeeper) { k.refuseRun = true })
-	w, _ := p.work("family@example", component(t, "echo.wasm"))
+	w, _ := p.work("family@example", reagent(t, "echo.wasm"))
 	var unsent *Unsent
 	if err := h.Assign(w); !errors.As(err, &unsent) || unsent.Reason != "assign: unknown_place" {
 		t.Fatalf("the assign answered %v", err)
@@ -161,7 +161,7 @@ func TestARunnersControlBytesAreTakenOnceHandledAndItsRelayBytesOnceItsRelayRead
 	k := newPoolKeeper(t)
 	p := startPool(t, k)
 	h := p.attached("ath_a", "exec_1")
-	root := p.assign(h, "ath_a", component(t, "echo.wasm"))
+	root := p.assign(h, "ath_a", reagent(t, "echo.wasm"))
 	ps := p.spawnOf(h)
 	before := ps.taken()
 	p.complete(h, root, true)
@@ -546,7 +546,7 @@ func TestAGiveWayEndsExactlyTheIdleRunnerItNames(t *testing.T) {
 	p := startPool(t, k)
 	idle := p.idle("ath_a", "exec_1")
 	busy := p.take("ath_b", "exec_2")
-	p.assign(busy, "ath_b", component(t, "echo.wasm"))
+	p.assign(busy, "ath_b", reagent(t, "echo.wasm"))
 	fresh := p.fresh()
 	p.waitCounts("fresh 1 idle 1 busy 1 tainted 0")
 

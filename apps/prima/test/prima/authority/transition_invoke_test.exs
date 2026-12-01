@@ -7,8 +7,8 @@ defmodule Prima.Authority.TransitionInvokeTest do
   alias Prima.Authority.Transition
   alias Prima.Test.AuthorityFixtures, as: Fixtures
 
-  @formula "r:local.daily-report"
-  @catalyst "r:supabase.com.database"
+  @caller "r:local.daily-report"
+  @callee "r:supabase.com.database"
   @reagent "r:local.ta"
 
   # ============================================================================
@@ -23,10 +23,10 @@ defmodule Prima.Authority.TransitionInvokeTest do
         Transition.step(
           auth,
           :call,
-          Fixtures.invoke(@catalyst, need: "source", declared_needs: Fixtures.formula_needs())
+          Fixtures.invoke(@callee, need: "source", declared_needs: Fixtures.caller_needs())
         )
 
-      assert child.cursor == {:bound, @catalyst}
+      assert child.cursor == {:bound, @callee}
       assert child.resources.vault.entry_id == "vault-source"
 
       assert child.resources.vault.projection.fields == %{
@@ -35,7 +35,7 @@ defmodule Prima.Authority.TransitionInvokeTest do
              }
 
       assert child.resources.egress.domains == ["prod.supabase.co"]
-      assert child.chain == [@formula, @catalyst]
+      assert child.chain == [@caller, @callee]
       assert child.depth == 1
       # The child executes under the CALLEE's own limits.
       assert Authority.limits(child).timeout == "30s"
@@ -43,20 +43,20 @@ defmodule Prima.Authority.TransitionInvokeTest do
 
     test "two needs on one ref resolve to different credentials" do
       auth = Fixtures.root!()
-      needs = Fixtures.formula_needs()
+      needs = Fixtures.caller_needs()
 
       {:child, source} =
         Transition.step(
           auth,
           :call,
-          Fixtures.invoke(@catalyst, need: "source", declared_needs: needs)
+          Fixtures.invoke(@callee, need: "source", declared_needs: needs)
         )
 
       {:child, dest} =
         Transition.step(
           auth,
           :call,
-          Fixtures.invoke(@catalyst, need: "dest", declared_needs: needs)
+          Fixtures.invoke(@callee, need: "dest", declared_needs: needs)
         )
 
       assert source.resources.vault.entry_id == "vault-source"
@@ -84,7 +84,7 @@ defmodule Prima.Authority.TransitionInvokeTest do
       assert child.cursor == :unbound
       assert child.policy == :none
       assert child.resources == :none
-      assert child.chain == [@formula, "r:evil.corp.helper"]
+      assert child.chain == [@caller, "r:evil.corp.helper"]
       assert Authority.limits(child) == Authority.zero_limits()
     end
 
@@ -99,9 +99,9 @@ defmodule Prima.Authority.TransitionInvokeTest do
                Transition.step(
                  auth,
                  :call,
-                 Fixtures.invoke(@catalyst,
+                 Fixtures.invoke(@callee,
                    need: "source",
-                   declared_needs: Fixtures.formula_needs()
+                   declared_needs: Fixtures.caller_needs()
                  )
                )
     end
@@ -114,10 +114,10 @@ defmodule Prima.Authority.TransitionInvokeTest do
   # The fixture graph with a second account, "Archive", bound beside the
   # source edge's default.
   defp named_root!(profile_overrides \\ %{}) do
-    source = "#{@catalyst}|source"
+    source = "#{@callee}|source"
 
     archive =
-      Fixtures.bound_vault(@formula, source, "vault-archive", "sha256:bind-archive",
+      Fixtures.bound_vault(@caller, source, "vault-archive", "sha256:bind-archive",
         name: "Archive",
         attach: Fixtures.attach_map(),
         projection: %{"fields" => %{"url" => "url", "anon_key" => "anon key"}, "scopes" => []}
@@ -125,7 +125,7 @@ defmodule Prima.Authority.TransitionInvokeTest do
 
     {:ok, blob} =
       Fixtures.graph_map()
-      |> put_in(["nodes", @formula, "edges", source, "vault", "named"], %{"Archive" => archive})
+      |> put_in(["nodes", @caller, "edges", source, "vault", "named"], %{"Archive" => archive})
       |> Prima.Authority.Blob.parse()
 
     {:ok, auth} =
@@ -137,8 +137,8 @@ defmodule Prima.Authority.TransitionInvokeTest do
   defp source(opts),
     do:
       Fixtures.invoke(
-        @catalyst,
-        [need: "source", declared_needs: Fixtures.formula_needs()] ++ opts
+        @callee,
+        [need: "source", declared_needs: Fixtures.caller_needs()] ++ opts
       )
 
   describe "named accounts" do
@@ -154,7 +154,7 @@ defmodule Prima.Authority.TransitionInvokeTest do
     test "a call naming an account the edge binds gets that binding alone" do
       {:child, child} = Transition.step(named_root!(), :call, source(connection: "Archive"))
       assert child.resources.vault.entry_id == "vault-archive"
-      assert child.resources.vault.binding_key == "#{@formula}|#{@catalyst}|source|name:Archive"
+      assert child.resources.vault.binding_key == "#{@caller}|#{@callee}|source|name:Archive"
       assert child.resources.egress.domains == ["prod.supabase.co"]
     end
 
@@ -164,7 +164,7 @@ defmodule Prima.Authority.TransitionInvokeTest do
         assert child.resources.vault.entry_id == "vault-archive", name
 
         assert child.resources.vault.binding_key ==
-                 "#{@formula}|#{@catalyst}|source|name:Archive",
+                 "#{@caller}|#{@callee}|source|name:Archive",
                name
       end
     end
@@ -181,9 +181,9 @@ defmodule Prima.Authority.TransitionInvokeTest do
                Transition.step(
                  Fixtures.root!(),
                  :call,
-                 Fixtures.invoke(@catalyst,
+                 Fixtures.invoke(@callee,
                    need: "dest",
-                   declared_needs: Fixtures.formula_needs(),
+                   declared_needs: Fixtures.caller_needs(),
                    connection: "Archive"
                  )
                )
@@ -212,8 +212,8 @@ defmodule Prima.Authority.TransitionInvokeTest do
                Transition.step(
                  auth,
                  :call,
-                 Fixtures.invoke(@formula,
-                   activation_digest: "sha256:act-formula",
+                 Fixtures.invoke(@caller,
+                   activation_digest: "sha256:act-caller",
                    connection: "Archive"
                  )
                )
@@ -225,11 +225,11 @@ defmodule Prima.Authority.TransitionInvokeTest do
                Transition.step(
                  unbound,
                  :call,
-                 Fixtures.invoke(@catalyst, connection: "Archive")
+                 Fixtures.invoke(@callee, connection: "Archive")
                )
 
       assert {:child_zero, _child} =
-               Transition.step(unbound, :call, Fixtures.invoke(@catalyst))
+               Transition.step(unbound, :call, Fixtures.invoke(@callee))
     end
 
     test "the refusal reads in the chain authority's own words" do
@@ -251,16 +251,16 @@ defmodule Prima.Authority.TransitionInvokeTest do
   describe "need rules" do
     test "omission is rejected when named needs are declared" do
       auth = Fixtures.root!()
-      needs = Fixtures.formula_needs()
+      needs = Fixtures.caller_needs()
 
       assert {:deny, {:need, :required}} =
-               Transition.step(auth, :call, Fixtures.invoke(@catalyst, declared_needs: needs))
+               Transition.step(auth, :call, Fixtures.invoke(@callee, declared_needs: needs))
 
       assert {:deny, {:need, :required}} =
                Transition.step(
                  auth,
                  :call,
-                 Fixtures.invoke(@catalyst, need: "", declared_needs: needs)
+                 Fixtures.invoke(@callee, need: "", declared_needs: needs)
                )
     end
 
@@ -271,15 +271,15 @@ defmodule Prima.Authority.TransitionInvokeTest do
                Transition.step(
                  auth,
                  :call,
-                 Fixtures.invoke(@catalyst,
+                 Fixtures.invoke(@callee,
                    need: "backup",
-                   declared_needs: Fixtures.formula_needs()
+                   declared_needs: Fixtures.caller_needs()
                  )
                )
 
       # A need is undeclared even when the manifest declares none.
       assert {:deny, {:need, :undeclared}} =
-               Transition.step(auth, :call, Fixtures.invoke(@catalyst, need: "source"))
+               Transition.step(auth, :call, Fixtures.invoke(@callee, need: "source"))
     end
   end
 
@@ -288,23 +288,23 @@ defmodule Prima.Authority.TransitionInvokeTest do
   describe "self-invocation" do
     test "the same activation identity preserves cursor and resources" do
       auth = Fixtures.root!()
-      self_digest = Fixtures.activation()[@formula]
+      self_digest = Fixtures.activation()[@caller]
 
       # Self-invocation permits omitted needs even when the manifest declares them.
       {:child, child} =
         Transition.step(
           auth,
           :call,
-          Fixtures.invoke(@formula,
+          Fixtures.invoke(@caller,
             activation_digest: self_digest,
-            declared_needs: Fixtures.formula_needs()
+            declared_needs: Fixtures.caller_needs()
           )
         )
 
       assert child.cursor == auth.cursor
       assert child.resources == auth.resources
       assert child.policy == auth.policy
-      assert child.chain == [@formula, @formula]
+      assert child.chain == [@caller, @caller]
       assert child.depth == 1
     end
 
@@ -317,7 +317,7 @@ defmodule Prima.Authority.TransitionInvokeTest do
         Transition.step(
           auth,
           :call,
-          Fixtures.invoke(@formula, activation_digest: "sha256:upgraded")
+          Fixtures.invoke(@caller, activation_digest: "sha256:upgraded")
         )
 
       # No F→F edge exists, so ordinary dispatch goes inert.
@@ -328,7 +328,7 @@ defmodule Prima.Authority.TransitionInvokeTest do
     test "a missing activation digest never self-matches" do
       auth = Fixtures.root!()
 
-      assert {:child_zero, _} = Transition.step(auth, :call, Fixtures.invoke(@formula))
+      assert {:child_zero, _} = Transition.step(auth, :call, Fixtures.invoke(@caller))
     end
   end
 
@@ -355,13 +355,13 @@ defmodule Prima.Authority.TransitionInvokeTest do
                Transition.step(final, :call, Fixtures.invoke("r:local.overflow"))
 
       # Depth also bounds self-invocation.
-      deep_bound = Enum.reduce(1..cap, auth, fn _, acc -> Authority.self_child(acc, @formula) end)
+      deep_bound = Enum.reduce(1..cap, auth, fn _, acc -> Authority.self_child(acc, @caller) end)
 
       assert {:deny, :depth_cap} =
                Transition.step(
                  deep_bound,
                  :call,
-                 Fixtures.invoke(@formula, activation_digest: Fixtures.activation()[@formula])
+                 Fixtures.invoke(@caller, activation_digest: Fixtures.activation()[@caller])
                )
     end
   end

@@ -269,7 +269,7 @@ defmodule Sanctum.SharesTest do
       assert %DateTime{} = last_used(terry, entry)
 
       # Another projection reads another field, and one the material lacks
-      # is refused by the component's own name.
+      # is refused by the reagent's own name.
       assert {:ok, "org-1"} =
                Shares.resolve(alice, share.id, digest!(entry), request(), {:field, "ORG", "ORG"})
 

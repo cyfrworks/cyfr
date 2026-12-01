@@ -526,7 +526,7 @@ defmodule Compendium.Tincture.Rules do
   """
   @spec invokes?(term(), term()) :: boolean()
   def invokes?(manifest, ref) when is_binary(ref) do
-    case Prima.ComponentRef.normalize_flexible(ref) do
+    case Prima.EntryRef.normalize_flexible(ref) do
       {:ok, wanted} ->
         manifest |> static_dependencies() |> Enum.any?(&same_entry?(&1, wanted))
 
@@ -550,7 +550,7 @@ defmodule Compendium.Tincture.Rules do
     for entry <- static,
         ref = dependency_ref(entry),
         is_binary(ref),
-        {:ok, parsed} <- [Prima.ComponentRef.normalize_flexible(ref)],
+        {:ok, parsed} <- [Prima.EntryRef.normalize_flexible(ref)],
         do: parsed
   end
 
