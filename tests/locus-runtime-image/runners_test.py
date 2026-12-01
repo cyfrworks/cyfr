@@ -124,5 +124,70 @@ class RunnerWorkers(unittest.TestCase):
         self.assertEqual(self.counted("cat() { echo runner-worker; }"), len(os.listdir(f"/proc/{os.getpid()}/task")))
 
 
+class SpinnerSettlement(unittest.TestCase):
+    """The spinner cases replayed on a stubbed plane and stack: one answered failure closes the spinning attempt, and
+    a second failure recorded for it fails the settlement, where the first was once taken and the second unread."""
+
+    FAIL = {"args": {"outcome": {"abandoned": True, "error": "Execution timeout after 2000ms"}},
+            "at": 2.0, "t": 2.0, "answered": "ok", "answered_t": 2.1}
+
+    def plane(self, records):
+        def seen(op=None, execution_id=None):
+            return [r for r in records if (op is None or r["op"] == op)
+                    and (execution_id is None or r.get("execution_id") == execution_id)]
+        return mock.Mock(seen=mock.Mock(side_effect=seen),
+                         wait_seen=mock.Mock(side_effect=lambda op, execution_id, _timeout: seen(op, execution_id)),
+                         wait_for=mock.Mock(side_effect=lambda predicate, _timeout, _what: predicate()))
+
+    def stack(self):
+        return mock.Mock(watchdog_grace_ms=100, release_grace_ms=100, start=mock.Mock(return_value=(200, {"v": 4, "ok": True})),
+                         cpu_share=mock.Mock(side_effect=[1.0, 0.0]), attempts=mock.Mock(return_value=[]),
+                         runners=mock.Mock(return_value={"busy": 0, "tainted": 0, "idle": 1}))
+
+    def replayed(self, case, plane, runners_attached):
+        with mock.patch.dict(runners.WASM, {"spin": b"", "echo": b""}), \
+                mock.patch.object(runners, "attached_runner", side_effect=runners_attached), \
+                mock.patch.object(runners, "wait_gone", return_value=2.0), \
+                mock.patch.object(runners, "uid_gone", return_value=False), \
+                mock.patch.object(runners, "os_cleanup"), \
+                mock.patch.object(runners.time, "sleep"), \
+                mock.patch("builtins.print"):
+            case(self.stack(), plane)
+
+    def spun(self, fails):
+        attempt = {"execution_id": "exe", "attempt": "att", "deadline": 2000}
+        report = {"op": "runner_exited", "attempts": ["att"], "args": {"runner": "run"}, "answered": "ok", "t": 2.2}
+        plane = self.plane([dict(self.FAIL, op="fail", execution_id="exe") for _ in range(fails)] + [report])
+        plane.mint.return_value = attempt
+        self.replayed(runners.test_spinning_guest_killed_at_bound, plane, [{"runner": "run"}])
+
+    def sibling(self, fails):
+        spinner = {"execution_id": "spin", "attempt": "att_spin", "deadline": 15000}
+        sibling = {"execution_id": "echo", "attempt": "att_echo", "deadline": 30000}
+        complete = {"op": "complete", "execution_id": "echo", "args": {"outcome": {"output": "alive"}}, "t": 1.0,
+                    "answered": "ok"}
+        report = {"op": "runner_exited", "attempts": ["att_spin"], "args": {"runner": "run_spin"}, "answered": "ok", "t": 2.2}
+        plane = self.plane([complete] + [dict(self.FAIL, op="fail", execution_id="spin") for _ in range(fails)] + [report])
+        plane.mint.side_effect = [spinner, sibling]
+        self.replayed(runners.test_sibling_survives, plane,
+                      [{"runner": "run_spin", "uid": 1}, {"runner": "run_echo", "uid": 2}])
+
+    def test_one_answered_failure_settles_the_spinner(self):
+        self.spun(1)
+
+    def test_a_second_failure_for_the_spinners_attempt_fails_the_settlement(self):
+        with self.assertRaises(SystemExit) as failed:
+            self.spun(2)
+        self.assertIn("settlement: the attempt closed failed once", str(failed.exception.code))
+
+    def test_one_answered_failure_settles_the_siblings_spinner(self):
+        self.sibling(1)
+
+    def test_a_second_failure_for_the_siblings_spinner_fails_the_settlement(self):
+        with self.assertRaises(SystemExit) as failed:
+            self.sibling(2)
+        self.assertIn("settlement: the spinner closed failed once", str(failed.exception.code))
+
+
 if __name__ == "__main__":
     unittest.main()

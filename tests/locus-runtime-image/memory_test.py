@@ -165,5 +165,18 @@ class Guests(unittest.TestCase):
         memory.prerequisites()
 
 
+class FullShare(unittest.TestCase):
+    """The peak case's posts fill their share: what the reads and the write leave takes the witness's argument and
+    not its answer, so the witness waits in the line."""
+
+    def test_the_write_leaves_the_witness_its_argument_and_not_its_answer(self):
+        share = memory.full_share(("held/1", "held/2"), "held/4", "held/3")
+        self.assertGreater(share["contents"], 0)
+        self.assertLessEqual(share["contents"], 1_048_576)
+        self.assertLess(share["witness_argument"], share["after_write"])
+        self.assertLess(share["after_write"], share["witness"])
+        self.assertEqual(share["after_reads"], 3_304_552)
+
+
 if __name__ == "__main__":
     unittest.main()

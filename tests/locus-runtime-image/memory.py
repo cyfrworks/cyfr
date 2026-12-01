@@ -112,8 +112,41 @@ with open(os.path.join(ROOT, "tests", "fixtures", "host_api.json")) as _host:
     # The most bytes a host call's answer carries: its sealed text.
     MAX_ANSWER_BYTES = json.load(_host)["max_answer_bytes"]
 # What the probe at the ceiling leaves its allocator for the two answers'
-# values, each about 2.8 MiB.
+# values, each about 2.8 MiB, and the write's contents.
 PEAK_SPARE = 16 * MIB
+# What a run's admitted posts may reserve together, and a post's rooms
+# (apps/locus/runner/src/budget.rs: RESERVE_BYTES, which its tests pin,
+# call_room and SMALL_ANSWER_BYTES; a read's answer room is a host
+# answer's bound).
+POSTS_SHARE = 13_798_912
+SMALL_ANSWER_BYTES = 64 * 1024
+
+
+def call_room(lifted, args):
+    """A host call's argument room: what was lifted, and six times the JSON text of its args."""
+    return lifted + 6 * len(json.dumps(args, separators=(",", ":"))) + 4096
+
+
+def storage_room(action, path, contents=0, answer=SMALL_ANSWER_BYTES):
+    """A storage post's whole room, its argument's and its answer's, `contents` bytes written."""
+    args = {"action": action, "path": path}
+    if contents:
+        args["content"] = base64.b64encode(bytes(contents)).decode()
+    return call_room(len(path) + contents, args) + answer
+
+
+def full_share(reads, witness, write):
+    """The posts that fill the posts' share: the large reads at `reads`, and a write at `write` whose contents leave
+    the share holding the witness's argument and not its answer, the gap's middle; and what each leaves."""
+    left = POSTS_SHARE - sum(storage_room("read", path, answer=MAX_ANSWER_BYTES) for path in reads)
+    argument = storage_room("exists", witness, answer=0)
+    target = left - (argument + SMALL_ANSWER_BYTES // 2)
+    low, high = 0, left
+    while low < high:
+        middle = (low + high + 1) // 2
+        low, high = (middle, high) if storage_room("write", write, middle) <= target else (low, middle - 1)
+    return {"contents": low, "after_reads": left, "after_write": left - storage_room("write", write, low),
+            "witness_argument": argument, "witness": argument + SMALL_ANSWER_BYTES}
 # What one child holds once every page is touched: all the linear memory
 # the engine lets one run have under the zero authority it runs under, of
 # which it leaves its allocator a little for its last emit.
@@ -510,27 +543,36 @@ def test_runner_bound(stack, plane):
 
 
 def peak_case(stack, plane, bound, fresh):
-    """The probe at the ceiling, with the two large reads its posts' share admits answered together at a host answer's
-    bound, completes within its runner's bound, which its group never reaches; prints the spare."""
+    """The probe at the ceiling with its posts' share full: the two large reads it admits, answered together at a host
+    answer's bound, and a write whose contents fill what they leave, so a witness post that follows waits in the line
+    until they are answered. The run completes within its runner's bound, which its group never reaches; prints the
+    spare."""
     content = largest_read()
     answer_text = base64.b64encode(os.urandom(content)).decode()
-    reads = ("held/1", "held/2")
+    reads, write, witness = ("held/1", "held/2"), "held/3", "held/4"
+    share = full_share(reads, witness, write)
     posted, answer = threading.Event(), threading.Event()
     seen, lock = [], threading.Lock()
+    released = {}
 
-    def read(args, caller, entry):
+    def storage(args, caller, entry):
+        if args.get("path") == witness:
+            return {"ok": {"exists": True}}
         entry["held"] = True
         with lock:
             seen.append(args.get("path"))
-            if len(seen) == len(reads):
+            if len(seen) == len(reads) + 1:
                 posted.set()
         answer.wait(60)
+        if args.get("path") == write:
+            return {"ok": {"size": share["contents"]}}
         return {"ok": {"content": answer_text}}
 
-    peak = mint(plane, stack, PROBE_REF, wasm(PROBE),
-                call("sizes", {"ops": [{"fill": PEAK_SPARE}] + [{"read": path} for path in reads]}), "ath_mem_peak",
+    ops = ([{"fill": PEAK_SPARE}] + [{"read": path} for path in reads] + [{"write-filled": [write, share["contents"]]}]
+           + [{"exists": witness}])
+    peak = mint(plane, stack, PROBE_REF, wasm(PROBE), call("sizes", {"ops": ops}), "ath_mem_peak",
                 120_000, authority=bound_authority(PROBE_REF, 1, CEILING_BYTES))
-    plane.script("storage", read, peak["execution_id"])
+    plane.script("storage", storage, peak["execution_id"])
     release_close = held(plane, "complete", peak["execution_id"])
     try:
         expect(stack.start(peak)[1] == {"v": 4, "ok": True}, "the probe's run at the ceiling starts")
@@ -539,9 +581,12 @@ def peak_case(stack, plane, bound, fresh):
         sampler = GroupSampler(stack.container, group(runner["uid"]))
         sampler.start()
         try:
-            expect(posted.wait(BOOT_S) and sorted(seen) == sorted(reads),
-                   "the probe holds its memory and both reads are posted at once, the posts' share holding both", seen)
+            expect(posted.wait(BOOT_S) and sorted(seen) == sorted(reads + (write,)),
+                   f"the probe holds its memory and its posts fill their share: both reads and a write of "
+                   f"{share['contents']} bytes are posted at once, leaving {share['after_write']} of the share's "
+                   f"{POSTS_SHARE} bytes, under the {share['witness']} the witness's post takes", seen)
             filled = read_group(stack, runner["uid"])
+            released["t"] = plane.elapsed()
             answer.set()
             plane.wait_for(lambda: [r for r in plane.seen(None, peak["execution_id"]) if r["op"] in ("complete", "fail")],
                            BOOT_S, "the probe's close")
@@ -553,17 +598,22 @@ def peak_case(stack, plane, bound, fresh):
         answer.set()
         release_close.set()
     close = terminal(plane, peak["execution_id"], BOOT_S)
+    witnessed = [r for r in plane.seen("storage", peak["execution_id"]) if r["args"].get("path") == witness]
     top = max(ended["peak"], sampler.group_peak() or 0)
     print(f"peak: runner {runner['runner']} (uid {runner['uid']}) bounded at {mib(bound)}; fresh it peaked at "
           f"{mib(before and before['peak'])}; with the probe holding {mib(CEILING_BYTES)} its group held "
-          f"{mib(filled['current'])}; with both reads of {content} bytes answered its group peaked at {mib(top)} ({top} "
-          f"bytes): {top - filled['current']} bytes above the probe at the ceiling, and a spare of {bound - top} bytes "
-          f"({(bound - top) / MIB:.1f} MiB) under the bound; it holds now {brief_stat(group_stat(stack, runner['uid']))}",
-          flush=True)
+          f"{mib(filled['current'])}; with its posts' share full and both reads of {content} bytes answered its group "
+          f"peaked at {mib(top)} ({top} bytes): {top - filled['current']} bytes above the probe at the ceiling, and a "
+          f"spare of {bound - top} bytes ({(bound - top) / MIB:.1f} MiB) under the bound; it holds now "
+          f"{brief_stat(group_stat(stack, runner['uid']))}", flush=True)
     expect(close["op"] == "complete"
-           and close["args"]["outcome"]["output"] == [{"ok": CEILING_BYTES}, {"ok": content}, {"ok": content}],
-           f"peak: the probe held all {mib(CEILING_BYTES)} the node let it have, one page more refused, and both reads "
-           f"reached it whole, {content} bytes each", close)
+           and close["args"]["outcome"]["output"] == [{"ok": CEILING_BYTES}, {"ok": content}, {"ok": content},
+                                                      {"ok": share["contents"]}, {"ok": 0}],
+           f"peak: the probe held all {mib(CEILING_BYTES)} the node let it have, one page more refused, both reads "
+           f"reached it whole, {content} bytes each, and its write and the witness were answered", close)
+    expect(len(witnessed) == 1 and witnessed[0]["t"] > released["t"],
+           "peak: the share was full: the witness's post waited in the line until the reads and the write were "
+           "answered", {"released": released, "witness": witnessed})
     expect(filled["current"] >= CEILING_BYTES,
            f"peak: the runner's group was charged the probe's whole memory ({mib(filled['current'])})", filled)
     counted = [ended["events"], sampler.last_events() or {"oom": 0, "oom_kill": 0}]
