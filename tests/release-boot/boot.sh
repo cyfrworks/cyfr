@@ -489,8 +489,12 @@ echo "copied $REL to $ACCESS_REL"
 
 ACCESS_COUNT="$(access_vectors "$ROOT/tests/fixtures/access.json" "$ACCESS_VECTORS")"
 [ "$ACCESS_COUNT" -gt 0 ] || fail "the access vectors hold no boot refusal a release can be given"
-access_settings "$CELL/.env" "$ACCESS_VECTORS/strip" >"$ACCESS/.env"
+# The copy holds the cell's keys, so it is as private as the .env it
+# copies, whatever the umask.
+(umask 077 && access_settings "$CELL/.env" "$ACCESS_VECTORS/strip" >"$ACCESS/.env")
+chmod 0600 "$ACCESS/.env"
 grep -q '^CYFR_SECRET_KEY_BASE=.' "$ACCESS/.env" || fail "the access cell's settings lost the cell's key base"
+grep -q '^CYFR_CRYPTO_KEYRING=.' "$ACCESS/.env" || fail "the access cell's settings lost the cell's keyring"
 
 step "access: $ACCESS_COUNT boot refusals, each the vector's FATAL sentence and a non-zero exit"
 for vector in "$ACCESS_VECTORS"/*/; do
@@ -597,6 +601,9 @@ cell_new "$ORIGIN"
 # The database file in a directory of its own, so it is a part apart from
 # the storage root.
 mkdir -p "$ORIGIN/db"
+# Before the cell's first boot, its keyring leaves the deployment file for
+# a file of its own, so the two are parts apart.
+sed -i 's/^CYFR_CRYPTO_KEYRING=.*/CYFR_CRYPTO_KEYRING=/' "$ORIGIN/.env"
 printf '{"primary":"k1","keys":{"k1":"%s"}}' "$(openssl rand -base64 32 | tr -d '\n')" >"$ORIGIN/keyring.json"
 
 server_start "$ORIGIN"

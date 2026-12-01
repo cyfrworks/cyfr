@@ -395,6 +395,12 @@ func (s *updateScenario) edit(rel, content string) {
 // `compose config` answer.
 func (s *updateScenario) addVolume(volume map[string]any) {
 	s.t.Helper()
+	s.editCyfr(func(cyfr map[string]any) { cyfr["volumes"] = append(cyfr["volumes"].([]any), volume) })
+}
+
+// editCyfr changes the cyfr service of the configuration compose answers.
+func (s *updateScenario) editCyfr(edit func(cyfr map[string]any)) {
+	s.t.Helper()
 	raw, err := os.ReadFile(filepath.Join(s.fake, "config.out"))
 	if err != nil {
 		s.t.Fatal(err)
@@ -403,8 +409,7 @@ func (s *updateScenario) addVolume(volume map[string]any) {
 	if err := json.Unmarshal(raw, &config); err != nil {
 		s.t.Fatal(err)
 	}
-	cyfr := config["services"].(map[string]any)["cyfr"].(map[string]any)
-	cyfr["volumes"] = append(cyfr["volumes"].([]any), volume)
+	edit(config["services"].(map[string]any)["cyfr"].(map[string]any))
 	if raw, err = json.Marshal(config); err != nil {
 		s.t.Fatal(err)
 	}
@@ -607,7 +612,7 @@ func (s *updateScenario) schemaRead(running bool) []string {
 	}
 	image := imagesFromCompose(original, nil)[0]
 	return append(reads,
-		"run --ulimit core=1:1 --rm --name "+testSchemaContainer+" --pull never --network none --read-only --user app --entrypoint /usr/bin/timeout -e CYFR_BROWSER=none -e CYFR_SECRET_KEY_BASE -e CYFR_LINK_PUBLIC "+image+" 90 /app/bin/cyfr eval "+testSchema+" {env CYFR_SECRET_KEY_BASE set} {env CYFR_LINK_PUBLIC set}",
+		"run --ulimit core=1:1 --rm --name "+testSchemaContainer+" --pull never --network none --read-only --user app --entrypoint /usr/bin/timeout -e CYFR_BROWSER=none -e CYFR_SECRET_KEY_BASE -e CYFR_CRYPTO_KEYRING -e CYFR_LINK_PUBLIC "+image+" 90 /app/bin/cyfr eval "+testSchema+" {env CYFR_SECRET_KEY_BASE set} {env CYFR_CRYPTO_KEYRING set} {env CYFR_LINK_PUBLIC set}",
 		"rm -f "+testSchemaContainer)
 }
 
@@ -758,11 +763,14 @@ func TestUpdateRunsTheCeremonyInOrder(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The keyring file holds the keyring alone: the key base is
+	// no key to the data.
 	parsed := parseEnvFile(string(keyringFile))
-	for name, want := range map[string]string{"CYFR_CRYPTO_KEYRING": keyring, "CYFR_SECRET_KEY_BASE": keyBase} {
-		if got, ok := parsed.value(name); !ok || got != want {
-			t.Errorf("the keyring file reads %s as %q, want %q", name, got, want)
-		}
+	if got, ok := parsed.value("CYFR_CRYPTO_KEYRING"); !ok || got != keyring {
+		t.Errorf("the keyring file reads CYFR_CRYPTO_KEYRING as %q, want %q", got, keyring)
+	}
+	if got, ok := parsed.value("CYFR_SECRET_KEY_BASE"); ok {
+		t.Errorf("the keyring file holds CYFR_SECRET_KEY_BASE (%q)", got)
 	}
 	var snapshot map[string]any
 	data, err := os.ReadFile(filepath.Join(dir, "snapshot.json"))
@@ -2283,6 +2291,36 @@ func TestUpdateRefusesANonBindMountUnderTheStorageRoot(t *testing.T) {
 			out, err := s.run(context.Background())
 			if err == nil || !strings.Contains(err.Error(), kind+" mount at /app/data/compendium") {
 				t.Fatalf("update answered %v\n%s", err, out)
+			}
+			s.nothingStopped()
+			s.composeUnchanged()
+			s.noBackups()
+		})
+	}
+}
+
+// A snapshot's key to its data is CYFR_CRYPTO_KEYRING alone: with it
+// unset or blank for cyfr, CYFR_SECRET_KEY_BASE set beside it, the update
+// is refused naming it before anything stops, and no secret reaches its
+// words.
+func TestUpdateRefusesASnapshotWithoutTheKeyring(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		unset func(environment map[string]any)
+	}{
+		{"unset", func(environment map[string]any) { delete(environment, "CYFR_CRYPTO_KEYRING") }},
+		{"blank", func(environment map[string]any) { environment["CYFR_CRYPTO_KEYRING"] = " " }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newUpdateScenario(t, shippedCompose(t), nil)
+			s.editCyfr(func(cyfr map[string]any) { tc.unset(cyfr["environment"].(map[string]any)) })
+			out, err := s.run(context.Background())
+			if err == nil || !strings.Contains(err.Error(), "CYFR_CRYPTO_KEYRING is not set for cyfr, so a snapshot would hold no key to its data") ||
+				!strings.HasSuffix(err.Error(), "nothing was changed. Set CYFR_CRYPTO_KEYRING to the keyring this CYFR's data was sealed with and run 'cyfr update' again: a new keyring cannot read that data") {
+				t.Fatalf("update answered %v\n%s", err, out)
+			}
+			if strings.Contains(err.Error()+out, keyBase) {
+				t.Errorf("the refusal shows the key base:\n%v\n%s", err, out)
 			}
 			s.nothingStopped()
 			s.composeUnchanged()

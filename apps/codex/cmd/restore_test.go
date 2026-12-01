@@ -40,7 +40,10 @@ import (
 // the project's link-state volume as the scenario keeps it
 // (volumes/<project>_link-state, made as compose makes a volume that is
 // not there) in the place of the container path it names, unless
-// link-write.exit fails it first, and answers from link-write.*.
+// link-write.exit fails it first, and answers from link-write.*. A
+// configuration read of docker-compose.yml answers from config-project.*
+// when config-project.out is there, as the project's compose can give what
+// the snapshot's does not.
 const restoreFakeDocker = `#!/bin/bash
 d="$FAKE_DOCKER_DIR"
 file=docker-compose.yml
@@ -68,6 +71,7 @@ answer() {
   if [ -f "$d/$1.kill" ]; then kill -KILL "$PPID"; exit 0; fi
   [ -f "$d/$1.signal" ] && kill -TERM "$PPID"
   [ -f "$d/$1.out" ] && cat "$d/$1.out"
+  [ -f "$d/$1.err" ] && cat "$d/$1.err" >&2
   exit "$(cat "$d/$1.exit" 2>/dev/null || echo 0)"
 }
 if [ "$1" = compose ]; then
@@ -83,6 +87,7 @@ if [ "$1" = compose ]; then
     exec) answer rpc ;;
     stop) answer "stop-${1:-all}" ;;
     config)
+      [ "$file" = docker-compose.yml ] && [ -f "$d/config-project.out" ] && answer config-project
       # compose merges .env (env_file) into the service's environment, so
       # the restore's bar reaches the answer as .env sets it.
       # The engine's editor writes the bar bare, or single-quoted when it
@@ -92,6 +97,7 @@ if [ "$1" = compose ]; then
         printf 'config %s\n' "$(digest < "$file")" >> "$d/state"
         if [ -f "$d/config.kill" ]; then kill -KILL "$PPID"; exit 0; fi
         sed "s|\"environment\":{|\"environment\":{\"CYFR_RESTORE_INCOMPLETE\":\"$v\",|" "$d/config.out"
+        [ -f "$d/config.err" ] && cat "$d/config.err" >&2
         exit "$(cat "$d/config.exit" 2>/dev/null || echo 0)"
       fi
       answer config ;;
@@ -1122,7 +1128,10 @@ func TestRestoreRefusesASnapshotItCannotInvert(t *testing.T) {
 		{"part missing", remove("database-wal"), "lists database-wal, which is not there"},
 		{"entry unlisted", file("notes", "mine"), "holds notes"},
 		{"database not a SQLite file", file("database", "not a database"), "the database is not a SQLite file"},
-		{"keyring with no key", file("keyring", "OTHER='x'\n"), "holds neither"},
+		{"keyring with no key", file("keyring", "OTHER='x'\n"), "its keyring file holds no CYFR_CRYPTO_KEYRING"},
+		// An earlier release's snapshot held the key base its keyring was
+		// derived from; nothing derives one now.
+		{"keyring holding the key base alone", file("keyring", "CYFR_SECRET_KEY_BASE='"+keyBase+"'\n"), "its keyring file holds no CYFR_CRYPTO_KEYRING, the one key to its data. This release cannot restore it: restore a snapshot whose keyring file holds the CYFR's CYFR_CRYPTO_KEYRING"},
 		{"no scaffold part", manifest(func(m map[string]any) {
 			m["parts"] = []any{"database", "database-wal", "storage", "keyring", ".env", "compose"}
 		}), "does not list the part scaffold"},
@@ -1181,7 +1190,7 @@ func TestRestoreRefusesAConfigurationTheSnapshotDoesNotFit(t *testing.T) {
 		}, "its CYFR_CRYPTO_KEYRING is not the one"},
 		{"a keyring setting missing", func(r *restoreScenario) {
 			r.setService("environment", map[string]any{"CYFR_SECRET_KEY_BASE": keyBase})
-		}, "its CYFR_CRYPTO_KEYRING is not the one"},
+		}, "holds; set it as that file holds it, so the restored data can be read: a new keyring cannot read it"},
 		{"another storage", func(r *restoreScenario) {
 			r.setService("environment", map[string]any{"CYFR_SECRET_KEY_BASE": keyBase, "CYFR_CRYPTO_KEYRING": keyring, "CYFR_STORAGE": "s3"})
 		}, "its storage is s3"},
@@ -1862,6 +1871,34 @@ func TestRestoreOfABuildsSnapshotSaysTheBuildsAreNotStarted(t *testing.T) {
 		if strings.Contains(line, " up ") && strings.Contains(line, "builder") {
 			t.Errorf("the restore ran %q", line)
 		}
+	}
+}
+
+// Every read of the stack's configuration holds the keys it yields before
+// anything of it is echoed: the owner-profile stack's own services are read
+// before the stop, and a Compose warning there that quotes the key base,
+// which only the project's compose file supplies, not the snapshot's, shows
+// it nowhere.
+func TestRestoreShowsNoKeyComposeSuppliesInItsWarnings(t *testing.T) {
+	const projectKeyBase = "kb-project-only-fedcba9876543210"
+	r := ownerFailedSwitchSnapshot(t)
+	r.withProfiles(ownerProfiles)
+	snapshot := read(t, filepath.Join(r.fake, "config.out"))
+	project := strings.Replace(snapshot, keyBase, projectKeyBase, 1)
+	if project == snapshot {
+		t.Fatal("the configuration answer holds no key base to replace")
+	}
+	r.answer("config-project.out", project)
+	r.answer("config-project.err", "warning: a value beside "+projectKeyBase+" is not used\n")
+	out, err := r.restore(true)
+	if err != nil {
+		t.Fatalf("restore: %v\n%s", err, out)
+	}
+	if strings.Contains(out, projectKeyBase) {
+		t.Errorf("the restore showed the key base the project's Compose supplies:\n%s", out)
+	}
+	if !strings.Contains(out, "warning: a value beside <redacted> is not used") {
+		t.Errorf("the restore did not show Compose's warning, redacted:\n%s", out)
 	}
 }
 

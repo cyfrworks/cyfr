@@ -359,6 +359,17 @@ if accepts 127.0.0.1 "$port" 2>/dev/null; then fail "a listener outlived the fai
 if kill -0 "$(cat "$scratch/cell/stub.pid")" 2>/dev/null; then fail "the started server outlived the failed start"; fi
 pass "a listener that never answers fails server_start in ${took}s, naming the cell and port, printing its log with no secret of the cell's, and leaves no server"
 
+# A cell as cyfr init writes it: the keyring single-quoted JSON in .env
+# and no keyring file. A process that prints that JSON bare, or one of
+# its keys alone, shows neither through the proofs' redaction.
+mkdir -p "$scratch/init-cell"
+printf '%s\n' "CYFR_CRYPTO_KEYRING='{\"primary\":\"k1\",\"keys\":{\"k1\":\"init-key-Z9y8X7w6V5u4T3s2=\"}}'" >"$scratch/init-cell/.env"
+redacted=$(printf '%s\n' 'ring {"primary":"k1","keys":{"k1":"init-key-Z9y8X7w6V5u4T3s2="}}' 'key init-key-Z9y8X7w6V5u4T3s2=' |
+  drive cell redact_log "$scratch/init-cell")
+if grep -qF -- init-key-Z9y8X7w6V5u4T3s2 <<<"$redacted"; then printf '%s\n' "$redacted" >&2; fail "a log shows the keyring cyfr init wrote into .env"; fi
+[ "$(grep -cF '[secret]' <<<"$redacted")" = 2 ] || { printf '%s\n' "$redacted" >&2; fail "the keyring's JSON and its key were not each masked"; }
+pass "the keyring cyfr init writes into .env, bare or one key alone, is masked in a log"
+
 # --- a cell's deployment file, from the command line --------------------------
 
 # A checkout holding what cell_new reads of one: .env.example, docker-compose.yml, a seed tree

@@ -270,6 +270,14 @@ config :arca,
 config :sanctum,
   secret_key_base: "test_dev_key_base_min_64_chars_for_aes256_key_derivation_padding!"
 
+# The suite's at-rest keyring, its own: nothing derives one from the key
+# base (config/runtime.exs, which the suite does not read, requires
+# CYFR_CRYPTO_KEYRING of a release).
+config :sanctum, :crypto_keyring, %{
+  primary: "default",
+  keys: %{"default" => :crypto.hash(:sha256, "cyfr-suite-keyring")}
+}
+
 # The runtime root every key CYFR issues derives from (`Prima.WorkerAuth`),
 # fixed for the suite. The test boot's runtime role (`wrk_local`, the test
 # build of `cyfr-locus role runtime`) is started by

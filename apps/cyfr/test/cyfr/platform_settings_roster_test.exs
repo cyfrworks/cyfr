@@ -877,6 +877,8 @@ defmodule Cyfr.PlatformSettingsRosterTest do
   defp base_env do
     %{
       "CYFR_SECRET_KEY_BASE" => Base.encode64(:crypto.strong_rand_bytes(48)),
+      "CYFR_CRYPTO_KEYRING" =>
+        ~s({"primary":"k1","keys":{"k1":"#{Base.encode64(:crypto.strong_rand_bytes(32))}"}}),
       "RELEASE_NAME" => "cyfr",
       "CYFR_BROWSER" => "none"
     }
@@ -994,6 +996,61 @@ defmodule Cyfr.PlatformSettingsRosterTest do
           assert refusal!() =~ "[Cyfr] FATAL: #{name}=#{inspect(bad)} must be"
         end)
       end
+    end
+
+    # A CYFR's keyring is its own: nothing derives one from the key base,
+    # so a boot without it is refused naming it, whether the key base is
+    # in the environment or in the .env file, and the refusal shows no
+    # secret.
+    test "a boot without CYFR_CRYPTO_KEYRING is refused naming it, the key base set or not" do
+      key_base = Base.encode64(:crypto.strong_rand_bytes(48))
+
+      with_env(%{"CYFR_CRYPTO_KEYRING" => nil, "CYFR_SECRET_KEY_BASE" => key_base}, fn ->
+        message = refusal!()
+        assert message =~ "[Cyfr] FATAL: CYFR_CRYPTO_KEYRING is not set"
+        refute message =~ key_base
+      end)
+
+      # A release's .env as an earlier build wrote it: everything but the
+      # keyring.
+      link = Jason.decode!(File.read!(Path.join(@root, "tests/fixtures/link.json")))["names"]
+      [%{"key" => link_key, "public" => public} | _] = link
+
+      with_env_file(
+        [
+          "CYFR_SECRET_KEY_BASE=#{key_base}",
+          "CYFR_LINK_KEY=" <> link_key,
+          "CYFR_LINK_PUBLIC=" <> public
+        ],
+        fn ->
+          with_env(%{"CYFR_CRYPTO_KEYRING" => nil, "CYFR_SECRET_KEY_BASE" => nil}, fn ->
+            message = refusal!()
+            assert message =~ "[Cyfr] FATAL: CYFR_CRYPTO_KEYRING is not set"
+            refute message =~ key_base
+          end)
+        end
+      )
+    end
+
+    test "the keyring CYFR_CRYPTO_KEYRING names is the one the boot seals with, and a malformed one is refused unshown" do
+      key = :crypto.strong_rand_bytes(32)
+      ring = ~s({"primary":"k1","keys":{"k1":"#{Base.encode64(key)}"}})
+
+      with_env(%{"CYFR_CRYPTO_KEYRING" => ring}, fn ->
+        assert read_prod_config!()[:sanctum][:crypto_keyring] ==
+                 %{primary: "k1", keys: %{"k1" => key}}
+      end)
+
+      short = ~s({"primary":"k1","keys":{"k1":"#{Base.encode64(binary_part(key, 0, 31))}"}})
+
+      with_env(%{"CYFR_CRYPTO_KEYRING" => short}, fn ->
+        message = refusal!()
+
+        assert message =~
+                 "[Cyfr] FATAL: every key in CYFR_CRYPTO_KEYRING's keys must be base64 of at least 32 bytes"
+
+        refute message =~ Base.encode64(binary_part(key, 0, 31))
+      end)
     end
 
     test "a CYFR_* name nothing declares stops the boot naming it" do

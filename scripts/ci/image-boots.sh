@@ -54,6 +54,7 @@ case "$kind" in
     docker run --detach --name "$name" \
       -e CYFR_BROWSER=none -e "CYFR_LINK_PUBLIC=$(openssl rand -hex 32)" \
       -e "CYFR_SECRET_KEY_BASE=$(openssl rand -hex 48)" \
+      -e "CYFR_CRYPTO_KEYRING={\"primary\":\"k1\",\"keys\":{\"k1\":\"$(openssl rand -base64 32)\"}}" \
       "$image" >/dev/null
     ;;
   cyfr-locus)

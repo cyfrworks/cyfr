@@ -189,14 +189,14 @@ defmodule Cyfr.RuntimeConfig do
 
   @doc """
   Check a key base: `CYFR_SECRET_KEY_BASE` as `config/runtime.exs` reads
-  it, and the configured `:sanctum, :secret_key_base` the at-rest keyring
-  derives from. Refused when missing, blank after trimming, or shorter
-  than #{@secret_key_base_bytes} bytes, the least Plug's cookie store
-  accepts. The length is `byte_size` of the value as given, never
-  trimmed: the keyring and the salts hash its exact bytes. The message
-  names the variable and the reason, never the value.
+  it, which signs sessions and credentials and is no key to data at rest.
+  Refused when blank
+  after trimming, or shorter than #{@secret_key_base_bytes} bytes,
+  the least Plug's cookie store accepts. The length is `byte_size` of the
+  value as given, never trimmed: the salts hash its exact bytes. The
+  message names the variable and the reason, never the value.
   """
-  @spec check_secret_key_base(term()) :: :ok | {:error, String.t()}
+  @spec check_secret_key_base(String.t()) :: :ok | {:error, String.t()}
   def check_secret_key_base(key_base) when is_binary(key_base) do
     cond do
       String.trim(key_base) == "" ->
@@ -210,10 +210,125 @@ defmodule Cyfr.RuntimeConfig do
     end
   end
 
-  def check_secret_key_base(_missing), do: {:error, secret_key_base_refusal("is missing")}
-
   defp secret_key_base_refusal(reason),
     do: "CYFR_SECRET_KEY_BASE #{reason}; generate one with `openssl rand -base64 48`"
+
+  @keyring_form ~s({"primary":"label","keys":{"label":"<base64, at least 32 bytes>"}})
+
+  @doc """
+  The at-rest keyring `CYFR_CRYPTO_KEYRING` names, as JSON
+  `{"primary": label, "keys": {label: base64 of at least 32 bytes}}`:
+  labels an envelope can carry, no two keys alike, and a primary that is
+  one of the keys. A CYFR's keyring is its own configuration and nothing
+  derives one, so unset it is refused when `required?` (a production
+  boot), and otherwise `{:ok, nil}`: a development boot keeps its config
+  file's keyring. A refusal names what is wrong by its place in the ring
+  and the rule it breaks; it shows no value, label or fragment of the
+  ring, since an operator's slip (a key where its label belongs) would
+  otherwise put the key in the boot's log.
+  """
+  @spec crypto_keyring(getenv, boolean()) ::
+          {:ok, %{primary: String.t(), keys: %{String.t() => binary()}} | nil}
+          | {:error, String.t()}
+  def crypto_keyring(getenv, required?) when is_function(getenv, 1) and is_boolean(required?) do
+    case getenv.("CYFR_CRYPTO_KEYRING") do
+      unset when unset in [nil, ""] and required? ->
+        {:error,
+         "CYFR_CRYPTO_KEYRING is not set. It is the keyring this CYFR seals its " <>
+           "secrets with, and nothing derives it: `cyfr init` writes one into each " <>
+           "new .env, and a CYFR that holds data needs the keyring that data was " <>
+           "sealed with, as JSON #{@keyring_form}."}
+
+      unset when unset in [nil, ""] ->
+        {:ok, nil}
+
+      json ->
+        parse_crypto_keyring(json)
+    end
+  end
+
+  defp parse_crypto_keyring(json) do
+    with {:ok, %{"primary" => primary, "keys" => keys}}
+         when is_binary(primary) and primary != "" and is_map(keys) and map_size(keys) > 0 <-
+           Jason.decode(json),
+         {:ok, decoded} <- decode_keys(keys),
+         :ok <- primary_among(primary, decoded),
+         :ok <- distinct_key_material(decoded) do
+      {:ok, %{primary: primary, keys: decoded}}
+    else
+      {:error, message} when is_binary(message) -> {:error, message}
+      _ -> {:error, "CYFR_CRYPTO_KEYRING must be JSON of the form #{@keyring_form}"}
+    end
+  end
+
+  defp decode_keys(keys) do
+    Enum.reduce_while(keys, {:ok, %{}}, fn {label, b64}, {:ok, acc} ->
+      with :ok <- key_label(label),
+           {:ok, bin} when byte_size(bin) >= 32 <- decode64(b64) do
+        {:cont, {:ok, Map.put(acc, label, bin)}}
+      else
+        {:error, message} when is_binary(message) ->
+          {:halt, {:error, message}}
+
+        _ ->
+          {:halt,
+           {:error, "every key in CYFR_CRYPTO_KEYRING's keys must be base64 of at least 32 bytes"}}
+      end
+    end)
+  end
+
+  defp decode64(b64) when is_binary(b64), do: Base.decode64(b64)
+  defp decode64(_other), do: :error
+
+  # The envelope stores the label as `byte_size(label)::8`, so a label of 256
+  # bytes or more writes a length byte that does not describe it and produces
+  # ciphertext nothing can ever parse back. An empty label is refused for the
+  # matching reason at the other end: `Sanctum.Cipher.envelope/1` requires
+  # `llen > 0`, so a zero-length label decrypts fine but reads as `unknown` to
+  # the rotation audit and aborts a rotation run.
+  defp key_label(""), do: {:error, "a label in CYFR_CRYPTO_KEYRING's keys is empty"}
+
+  defp key_label(label) when is_binary(label) and byte_size(label) > 255 do
+    {:error,
+     "a label in CYFR_CRYPTO_KEYRING's keys is longer than 255 bytes; the envelope " <>
+       "stores the length in one byte, so labels must be 1..255 bytes"}
+  end
+
+  defp key_label(label) when is_binary(label), do: :ok
+
+  defp primary_among(primary, decoded) do
+    if Map.has_key?(decoded, primary),
+      do: :ok,
+      else: {:error, "CYFR_CRYPTO_KEYRING's primary must name an entry in its keys"}
+  end
+
+  # Two labels over the same bytes are not two keys. The derived key is a
+  # function of the master material and the purpose — not the label (the label
+  # is bound in the AAD, which is what stops a row from being read under
+  # another label, but it does not change the key). So "rotating" by adding a
+  # new label over the same material re-encrypts every row under the key it
+  # already had, while `Sanctum.Cipher.Rotation.audit/0` — which reports label
+  # distribution — calls the run a success. Refuse the shape at boot rather
+  # than let an operator believe they rotated.
+  defp distinct_key_material(decoded) do
+    materials = Map.values(decoded)
+
+    if length(Enum.uniq(materials)) == length(materials) do
+      :ok
+    else
+      {:error,
+       """
+       CYFR_CRYPTO_KEYRING reuses the same key material under \
+       more than one label.
+
+       The derived key depends on the material and the purpose, not on the \
+       label, so these labels are one key wearing several names. Re-encrypting \
+       onto one of them would report a completed rotation while leaving every \
+       row under the key it already had. Give the new label fresh material \
+       (32+ random bytes), or drop it.
+       """}
+    end
+  end
 
   @doc """
   Resolve the filesystem roots from the environment (release runtime):

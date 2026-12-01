@@ -12,7 +12,7 @@ config :cyfr, :prometheus_metrics_enabled, true
 config :cyfr, CyfrWeb.Endpoint,
   code_reloader: true,
   debug_errors: true,
-  # Use the same development key base for endpoint signing and at-rest encryption.
+  # The development key base, which signs sessions and credentials.
   secret_key_base: "dev_secret_key_base_min_64_chars_for_aes256_key_derivation_padding!",
   watchers: [
     esbuild: {Esbuild, :install_and_run, [:prism, ~w(--sourcemap=inline --watch)]},
@@ -36,9 +36,16 @@ config :phoenix, :plug_init_mode, :runtime
 # Development connection options; runtime.exs resolves the database path.
 config :arca, Arca.Repo, show_sensitive_data_on_connection_error: true
 
-# Sanctum dev configuration
+# Sanctum dev configuration. The at-rest keyring is the development one
+# unless CYFR_CRYPTO_KEYRING sets another (config/runtime.exs); nothing
+# derives it from the key base.
 config :sanctum,
   secret_key_base: "dev_secret_key_base_min_64_chars_for_aes256_key_derivation_padding!"
+
+config :sanctum, :crypto_keyring, %{
+  primary: "dev",
+  keys: %{"dev" => :crypto.hash(:sha256, "cyfr-dev-keyring")}
+}
 
 # Omit timestamps in development logs; retain request, user and athanor metadata.
 config :logger, :default_formatter, format: "$metadata[$level] $message\n"

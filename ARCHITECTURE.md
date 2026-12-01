@@ -253,7 +253,7 @@ One baseline migration is the schema, and a database runs only under the release
 
 ### 6.8 Configuration and settings
 
-Configuration is parsed explicitly, and an invalid security-relevant value is refused. An unreadable settings store refuses the boot. Beside the private address, the browser address and the link are deployment settings the listeners, exposure and proxy trust follow (`Cyfr.RuntimeConfig`): only the machine's own `cyfr` writes them, and the boot refuses a setting that contradicts it.
+Configuration is parsed explicitly, an invalid security-relevant value refused, and each CYFR's keyring its own, never derived. An unreadable settings store refuses the boot. Beside the private address, the browser address and the link are deployment settings the listeners, exposure and proxy trust follow (`Cyfr.RuntimeConfig`): only the machine's `cyfr` writes them, and the boot refuses a setting that contradicts it.
 
 ### 6.9 Backup, runtime and budgets
 

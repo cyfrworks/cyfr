@@ -6,6 +6,7 @@ package cmd
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -160,7 +161,7 @@ func TestShippedTemplateCarriesInitsAnchors(t *testing.T) {
 			t.Errorf("the shipped template assigns %s, which none's head omits", key)
 		}
 	}
-	for _, key := range []string{secretKeyBaseVar, backendsKeyVar, setupTokenVar, workerRootVar, serviceKeyVar, buildsKeyVar, corsOriginsVar, appArmorEnv} {
+	for _, key := range []string{secretKeyBaseVar, keyringVar, backendsKeyVar, setupTokenVar, workerRootVar, serviceKeyVar, buildsKeyVar, corsOriginsVar, appArmorEnv} {
 		if v, assigned := f.value(key); !assigned || v != "" || len(f.assignments(key)) != 1 {
 			t.Errorf("the shipped template does not assign %s empty on one line (%q, assigned: %v)", key, v, assigned)
 		}
@@ -274,11 +275,20 @@ func TestRenderEnvFileShippedTemplate(t *testing.T) {
 	for _, c := range changes {
 		added = append(added, c.key)
 	}
-	// A fresh .env gets the builds key too, so a new home builds.
-	if want := []string{secretKeyBaseVar, backendsKeyVar, setupTokenVar, workerRootVar, serviceKeyVar, appArmorEnv, buildsKeyVar, link.KeyVar, link.PublicVar, link.SecretVar}; !slices.Equal(added, want) {
+	// A fresh .env gets the keyring and the builds key too, so a new home
+	// starts and builds.
+	if want := []string{secretKeyBaseVar, backendsKeyVar, setupTokenVar, workerRootVar, serviceKeyVar, appArmorEnv, keyringVar, buildsKeyVar, link.KeyVar, link.PublicVar, link.SecretVar}; !slices.Equal(added, want) {
 		t.Errorf("added %v, want %v", added, want)
 	}
 	assertStackPairs(t, got, defaultServiceID)
+	// The keyring is the CYFR's own, never the key base's: 32 random bytes
+	// under their own label, which is the primary, and another .env's is
+	// another.
+	first := assertKeyring(t, got)
+	again, _ := newEnvFromTemplate(t)
+	if second := assertKeyring(t, again); bytes.Equal(first, second) {
+		t.Errorf("two new .env files hold the same keyring key")
+	}
 	if v, _ := parseEnvFile(got).value(buildsKeyVar); !regexp.MustCompile(`^[0-9a-f]{64}$`).MatchString(v) {
 		t.Errorf("a fresh .env's %s is %q, not a minted key", buildsKeyVar, v)
 	}
@@ -336,6 +346,30 @@ func TestANewCYFRWritesThePublicURLItsAddressImplies(t *testing.T) {
 	if url, assigned := parseEnvFile(string(got)).value("CYFR_PUBLIC_URL"); !assigned || url != "https://cyfr.example.com" {
 		t.Errorf("init for cyfr.example.com writes CYFR_PUBLIC_URL %q (assigned: %v), want https://cyfr.example.com", url, assigned)
 	}
+}
+
+// assertKeyring checks the keyring a new .env holds, as cyfr reads
+// CYFR_CRYPTO_KEYRING: JSON naming its primary label and one key of 32
+// bytes, base64, under it, and answers the key.
+func assertKeyring(t *testing.T, text string) []byte {
+	t.Helper()
+	f := parseEnvFile(text)
+	raw, _ := f.value(keyringVar)
+	var ring struct {
+		Primary string            `json:"primary"`
+		Keys    map[string]string `json:"keys"`
+	}
+	if err := json.Unmarshal([]byte(raw), &ring); err != nil || ring.Primary == "" || len(ring.Keys) != 1 {
+		t.Fatalf("%s does not read as a keyring of one key (%v)", keyringVar, err)
+	}
+	key, err := base64.StdEncoding.DecodeString(ring.Keys[ring.Primary])
+	if err != nil || len(key) != 32 {
+		t.Fatalf("%s's primary %q is not 32 bytes of base64 (%d bytes, %v)", keyringVar, ring.Primary, len(key), err)
+	}
+	if secret, _ := f.value(secretKeyBaseVar); strings.Contains(raw, secret) {
+		t.Errorf("%s holds %s", keyringVar, secretKeyBaseVar)
+	}
+	return key
 }
 
 // assertStackPairs checks what init promises of a .env: every key well
@@ -498,7 +532,7 @@ func TestEnsureStackKeysOverAnExistingEnv(t *testing.T) {
 			added: []string{setupTokenVar},
 		},
 		{
-			name:  "no line for any key: each is appended, and no builds key is builds off",
+			name:  "no line for any key: each is appended, no builds key is builds off, and no keyring is minted for data sealed under another",
 			body:  "CYFR_HOST=localhost",
 			added: []string{secretKeyBaseVar, backendsKeyVar, setupTokenVar, workerRootVar, serviceKeyVar, corsOriginsVar, appArmorEnv},
 			kept:  map[string]string{"CYFR_HOST": "localhost"},
