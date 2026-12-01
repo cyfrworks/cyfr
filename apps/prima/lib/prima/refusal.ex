@@ -522,6 +522,12 @@ defmodule Prima.Refusal do
   defp row({:invalid_needs, _detail} = failure),
     do: {:invalid_argument, "The manifest is refused: #{Prima.Manifest.Needs.words(failure)}."}
 
+  # A manifest whose embeds block its grammar refuses
+  # (`Prima.Manifest.Embeds`), as a publish, a registration or a build
+  # meets it, in the block's own words.
+  defp row({:invalid_embeds, sentence}) when is_binary(sentence),
+    do: {:invalid_argument, "The manifest is refused: #{sentence}."}
+
   # An OAuth grant or refresh for a provider this athanor holds no OAuth
   # client for (`Sanctum.ProviderCredentials`): the client is set on the
   # Vault page, which shows the return address to register with it.

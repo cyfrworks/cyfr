@@ -34,6 +34,28 @@ defmodule Prima.BuilderProtocolTest do
   defp hex(bytes), do: Base.encode16(bytes, case: :lower)
   defp unhex(text), do: Base.decode16!(text, case: :lower)
   defp files(map), do: Map.new(map, fn {path, b64} -> {path, Base.decode64!(b64)} end)
+
+  # A library as a request names it, its bytes and WIT decoded.
+  defp library(wire) do
+    %{
+      reference: wire["reference"],
+      digest: wire["digest"],
+      wasm: Base.decode64!(wire["wasm"]),
+      wit: Map.new(wire["wit"], &{&1["path"], Base.decode64!(&1["base64"])})
+    }
+  end
+
+  defp library_fields(library) do
+    assert Prima.Digest.sha256(library.wasm) == library.digest
+
+    %{
+      "reference" => library.reference,
+      "digest" => library.digest,
+      "size" => byte_size(library.wasm),
+      "wit" => Map.new(library.wit, fn {path, bytes} -> {path, Base.encode64(bytes)} end)
+    }
+  end
+
   defp tag(error) when is_tuple(error), do: elem(error, 0)
   defp tag(error) when is_atom(error), do: error
   defp key, do: unhex(@vectors["key_hex"])
@@ -343,17 +365,21 @@ defmodule Prima.BuilderProtocolTest do
         # Only a body that is a request carries sources to write again.
         decoded =
           with true <- v["synthesize"] != nil and expected in [:too_many, :too_large],
-               {:ok, %{"sources" => sources}} when is_list(sources) <- Jason.decode(body(v)) do
-            Enum.map(sources, &{&1["path"], Base.decode64(&1["base64"])})
+               {:ok, %{"sources" => sources} = wire} when is_list(sources) <-
+                 Jason.decode(body(v)) do
+            {Enum.map(sources, &{&1["path"], Base.decode64(&1["base64"])}),
+             Enum.map(Map.get(wire, "libraries", []), &library/1)}
           else
             _ -> nil
           end
 
-        if decoded && Enum.all?(decoded, &match?({_path, {:ok, _bytes}}, &1)) do
+        with {decoded, libraries} <- decoded,
+             true <- Enum.all?(decoded, &match?({_path, {:ok, _bytes}}, &1)) do
           sources = Map.new(decoded, fn {path, {:ok, bytes}} -> {path, bytes} end)
+          written = %{request() | sources: sources}
+          written = if libraries == [], do: written, else: Map.put(written, :libraries, libraries)
 
-          assert {:error, err} = BuilderProtocol.encode_request(%{request() | sources: sources}),
-                 name
+          assert {:error, err} = BuilderProtocol.encode_request(written), name
 
           assert tag(err) == expected, "#{name} on write: #{inspect(err)}"
         end
@@ -381,7 +407,13 @@ defmodule Prima.BuilderProtocolTest do
                  "target_type" => Atom.to_string(r.target_type),
                  "resolve" => r.resolve,
                  "deadline" => r.deadline
-               } == Map.drop(f, ~w(sources sources_count sources_sha256)),
+               } == Map.drop(f, ~w(sources sources_count sources_sha256 libraries)),
+               name
+
+        # A library reads to its reference, its digest, which its bytes
+        # hash to, its size and its WIT by path; none is no member.
+        assert Map.get(r, :libraries, []) |> Enum.map(&library_fields/1) ==
+                 Map.get(f, "libraries", []),
                name
 
         case f do

@@ -12,7 +12,8 @@ defmodule Prima.Manifest do
   decoded manifest to the schema; the `needs`, `caps` and `provides`
   blocks are `Prima.Manifest.Needs`, `Prima.Manifest.Caps` and
   `Prima.Manifest.Provides`, a reagent's declared actions
-  `Prima.Manifest.Asks`, the tincture's frame, streams and
+  `Prima.Manifest.Asks`, the libraries built into it
+  `Prima.Manifest.Embeds`, the tincture's frame, streams and
   actions `Prima.Manifest.Tincture`, and the operations'
   result shapes `Prima.Manifest.Results`. Which storage paths a
   guest may name is the storage boundary's fact, so the validator takes
@@ -20,7 +21,7 @@ defmodule Prima.Manifest do
   every caller) and restates nothing about the layout.
   """
 
-  alias Prima.Manifest.{Asks, Caps, Needs, Provides, Results, Tincture}
+  alias Prima.Manifest.{Asks, Caps, Embeds, Needs, Provides, Results, Tincture}
 
   # The closed top-level key roster — every field a manifest may carry,
   # which is also the roster reagent-guide.md documents. Identity fields
@@ -29,7 +30,7 @@ defmodule Prima.Manifest do
   @known_keys ~w(
     name version publisher
     description license tags category
-    needs caps dependencies tincture
+    needs caps dependencies embeds tincture
     examples defaults forked_from
     agent provides
     results asks
@@ -116,6 +117,10 @@ defmodule Prima.Manifest do
       * a malformed `examples` or `agent` block;
       * a malformed `asks` block, or one on a manifest that is not a
         reagent's (`Prima.Manifest.Asks.validate/1`);
+      * a malformed `embeds` block — more than
+        `Prima.Manifest.Embeds.max/0` libraries among it — or one on a
+        manifest that is not a reagent's
+        (`Prima.Manifest.Embeds.validate/1`);
       * a malformed `dependencies` block, which feeds activation-graph and
         release-digest validation;
       * a malformed `provides` block, or one naming a dependency
@@ -138,6 +143,7 @@ defmodule Prima.Manifest do
          :ok <- validate_examples_block(manifest),
          :ok <- validate_agent_block(manifest),
          :ok <- Asks.validate(manifest),
+         :ok <- Embeds.validate(manifest),
          :ok <- validate_dependencies_block(manifest),
          :ok <- Provides.validate(manifest) do
       :ok

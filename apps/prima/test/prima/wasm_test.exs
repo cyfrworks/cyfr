@@ -92,6 +92,37 @@ defmodule Prima.WasmTest do
       assert result.exports == ["api"]
       assert result.imports == @reagent_imports
       assert result.complete == true
+
+      # Its exports' types are ascribed by a component wit-component nests
+      # in it, whose imports are that component's own names.
+      assert [%{digest: "sha256:" <> _}] = result.components
+    end
+
+    # A reagent with two libraries composed into it by wac plug
+    # (`tests/wasm/embed/`): it is admitted, and each library's bytes are
+    # one of its nested components, found by its digest.
+    test "admits a composed reagent and reads each component nested at its top level" do
+      embed = Path.expand("../../../../tests/wasm/embed", __DIR__)
+      digest = &Prima.Digest.sha256(File.read!(Path.join(embed, &1)))
+
+      {:ok, result} = Wasm.validate(File.read!(Path.join(embed, "embedder.wasm")))
+
+      assert result.exports == ["test:embedder/api@0.1.0"]
+      assert result.complete == true
+      assert Enum.all?(result.imports, &String.starts_with?(&1, "wasi:"))
+
+      nested = Map.new(result.components, &{&1.digest, &1})
+      assert map_size(nested) == 3
+      assert %{complete: true, imports: indicators} = nested[digest.("indicators.wasm")]
+      assert Enum.all?(indicators, &String.starts_with?(&1, "wasi:"))
+      assert %{complete: true, imports: []} = nested[digest.("stats.wasm")]
+
+      # The third is the embedder's own component, which imports both.
+      assert [own] =
+               Map.values(Map.drop(nested, [digest.("indicators.wasm"), digest.("stats.wasm")]))
+
+      assert "test:indicators/api@0.1.0" in own.imports
+      assert "test:stats/api@0.1.0" in own.imports
     end
 
     test "refuses a core module as one, whatever it exports, in a sentence the refusal answers" do

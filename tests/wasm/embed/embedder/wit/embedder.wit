@@ -1,0 +1,24 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+package test:embedder@0.1.0;
+
+/// A reagent that embeds the two libraries and calls each, typed.
+interface api {
+    /// The indicators library's moving average of `series`.
+    ema: func(series: list<f64>, period: u32) -> list<f64>;
+    /// The stats library's mean of `series`.
+    mean: func(series: list<f64>) -> f64;
+    /// Grows the indicators library's memory, then the stats library's,
+    /// then its own, each by up to its count of 64 KiB pages until one is
+    /// refused, and answers the three sizes in pages, in that order.
+    fill: func(indicators: u32, stats: u32, embedder: u32) -> list<u32>;
+}
+
+/// The libraries' interfaces come from their own packages, which a build
+/// finds under wit/deps/: the builder writes each library's WIT there.
+world reagent {
+    import test:indicators/api@0.1.0;
+    import test:stats/api@0.1.0;
+    export api;
+}

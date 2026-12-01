@@ -9,7 +9,8 @@
 # them byte for byte with the checked-in binaries: Locus's math, echo and
 # spin, the hostile guests, CYFR's guests, the JSON boundary's components
 # (made with the pinned wasm-tools from tests/fixtures/json_form.json), and
-# the Rust fixtures, the runner's probe among them. Every checked-in .wasm
+# the Rust fixtures, the runner's probe and the embedding fixtures among
+# them (which need _tools/wac, scripts/wac.sh). Every checked-in .wasm
 # outside seed/ is one of a recipe's, or the check fails naming it.
 # --wat-only skips building the Rust fixtures, for a host without their
 # toolchain, and names them.
@@ -36,7 +37,7 @@ cd "$root" || exit 1
 shared=tests/wasm
 cyfr=apps/cyfr/test/support/test_wasm
 wat="$shared $shared/hostile $cyfr/guests $shared/json_form"
-rust="$cyfr/chat_fixture $cyfr/step_stub $shared/probe $shared/question_probe apps/cyfr/test/integration/runtime/support/test_wasm/nested_probe"
+rust="$cyfr/chat_fixture $cyfr/step_stub $shared/probe $shared/question_probe apps/cyfr/test/integration/runtime/support/test_wasm/nested_probe $shared/embed"
 
 differs=()
 refused=()
@@ -47,7 +48,10 @@ built=""
 for dir in "$shared" "$shared/hostile" "$cyfr/guests" "$shared/json_form"; do
   for wasm in "$dir"/*.wasm; do built="$built $wasm"; done
 done
+# A Rust recipe builds the binary its directory is named for; the
+# embedding recipe builds two libraries and the reagent that embeds them.
 for dir in $rust; do built="$built $dir/$(basename "$dir").wasm"; done
+built="$built $shared/embed/indicators.wasm $shared/embed/stats.wasm $shared/embed/embedder.wasm"
 
 if ! tracked="$(git ls-files -- '*.wasm' ':!:seed/**')"; then
   echo "the checked-in binaries could not be listed (git ls-files)" >&2

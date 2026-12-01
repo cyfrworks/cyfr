@@ -1,0 +1,18 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+package test:stats@0.1.0;
+
+/// A library of plain statistics. It asks for nothing and imports nothing
+/// of CYFR's, so a reagent may embed it.
+interface api {
+    /// The arithmetic mean of `series`; 0 for none.
+    mean: func(series: list<f64>) -> f64;
+    /// Grows this library's memory by up to `pages` 64 KiB pages, a page
+    /// at a time, until one is refused, and answers its size in pages.
+    grow: func(pages: u32) -> u32;
+}
+
+world library {
+    export api;
+}

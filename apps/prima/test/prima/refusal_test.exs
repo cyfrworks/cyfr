@@ -180,6 +180,7 @@ defmodule Prima.RefusalTest do
     {{:invalid_reference, "Invalid reference format: x"}, :invalid_argument},
     {{:invalid_reference, :empty}, :invalid_argument},
     {{:invalid_needs, {:unknown_keys, "claude", ["program"]}}, :invalid_argument},
+    {{:invalid_embeds, "embeds must be a list"}, :invalid_argument},
     {{:oauth_client_required, "google"}, :setup_required},
     {{:corrupt, {:digest, "The artifact"}}, :corrupt},
     {{:corrupt, {:profile, "prof_1"}}, :corrupt},

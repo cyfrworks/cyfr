@@ -1,5 +1,5 @@
 {
-  "comment": "The vectors pinning Prima.BuilderProtocol, the wire between CYFR's build client and the builds service, and the service's side of it (Locus.BuilderService until the swap, then Go's builds role: apps/locus/keeper/internal/wire/builderprotocol and pathsafety from B1, its listener from B3). Every reader derives the request key from the service key over the label (key_text are the texts a key is read from, Prima.MacEnvelope.decode_root/1), reproduces the request's canonical string, MAC and header, refuses every header under auth_rejected with its reason at its instant and verifies every header under auth_accepted at its instant to its ts and nonce, the header first and its body after it. Each reader runs every case of the sections it reads; none is one language's alone. Requests: request_reads are bodies each read to its fields (a deadline as its integer, any size, none cut; a request of more than four sources by sources_count and the sha256 of each path, a zero byte and its bytes, in the paths' byte order, one after another); invalid_requests are bodies each refused with its error, the refusal the service answers it with (class, reason, status) and the answer's line, its sentence cut as the service cuts one (log's sentences); invalid_health_requests the same of the health operation's body. health_request is the health operation's body as CYFR writes it, and also_read bodies it reads as well: a version given twice is its first, so 4 then 3 reads and 3 then 4 (invalid_health_requests) is refused. A body is read in this order: its size; a JSON object; its version, which is only the integer 4 (a positive integer of any size is named as the mismatch's client, anything else as null); exactly its members, an unknown member (one it does not take) before a missing one (one it lacks), an unknown one named the lesser in byte order of their names, a missing one the first in the shape's order; a member given twice is its first, on this wire as Prima's reader reads it, and neither end refuses one (CYFR's strict reading of a repeated member is its web layer's body parser, not this wire's); then athanor_id (1 to 256 bytes of printable ASCII without spaces), language, target_type, their pairing, resolve, deadline, sources: a list of 1 to 512 entries, every entry's members, path (Prima.PathSafety's relative paths) and name in the list's order, then every base64's text against the encoded bound, before any is decoded, then each decoded in order against the decoded bound. Past 32 members Prima names one of them in its map's order, which no other reader spells: the case unknown_past_32_members pins the kind and the names it lacks (unknown) and Go names the lesser at every size. Lines: lines are every line and refusal read to its fields and written back to its body, and every stream under streams read to its outputs and diagnostics or to the error named, reading nothing after its first terminal line (a stream that ends in a refusal keeps nothing); no terminal line carries diagnostics, a stream's diagnostics are its progress lines, each `stage: message`. invalid_lines are lines a reader refuses with the error named. writes are what each encoder writes of its input, its line's body (or for one past 4,096 bytes its bytes and sha256) or the error it refuses it with and that error's sentence: progress (stage, message), output (path, seq, and chunk, the base64 of its bytes), result (language, target_type, outputs), refusal (class, reason as the line carries it) and health (toolchains). In an input, a text given as an object {\"base64\": b} is the bytes b holds, which are no UTF-8, and one given as {\"synthesize\": s} is the text s makes. listener are requests met over HTTP, in order on one connection, by a service holding this file's key at the request's ts, with no toolchain on its PATH (a request that reads within its budget is answered unavailable for the rust toolchain; a keyless case holds no key): each request's method and path, its header (signed: under the request key at ts plus ts_offset_ms, with the case's one nonce, over the body; none; twice, the signed header two times; text, header_text; v2, the signed header at version token v2; other_key, signed under the backends request key), its body (text, or size bytes of x) sent whole, chunked, with tamper appended after it was signed, or not at all under a declared content_length; before_body, whether the answer comes before the body is sent (the body is then sent once the answer came, on a connection that stays open); its status, its answer's line (null for a health line) and whether the answer closes the connection. A connection that stays open after a case's last request then answers a health request. A deadline's budget is the time to it from the request's ts or the service's ceiling, whichever is less, and one of no time left is timeout with nothing placed. log is a build's log as the service makes it from what the build writes (Locus.Diagnostics): each case's lines admitted to one budget, each charged as its progress line with its newline, a message whose bytes are no UTF-8 replaced (one U+FFFD for each maximal invalid subpart), a message past piece_bytes sent in pieces cut between characters, the build's own (output) lines held to the log's bound less reserve_bytes behind one line cut_message, the builder's other lines kept from the reserve; its admitted lines (or their count and the sha256 of the lines joined by newlines) and the bytes charged; sentences are texts as a refusal's sentence, cut between characters within the line bound and never empty. paths are relative paths each safe (null) or refused with Prima.PathSafety's refusal, checked in its order: absolute; then, empty segments dropped, more than 32 segments, more than 1,024 bytes; then each segment: a dot segment, a null byte, a backslash, encoded dots (the segment percent-decoded until it changes no more is a dot segment or holds .. between separators, the pattern's end also matching before a final newline), more than 240 bytes. counted is what one build is granted in the builds role's count (Locus.Builder.held_bytes/0) and its parts. A synthesize entry is a large text made by one grammar: template with each @@, in order, replaced by its fill's item written times times joined by joiner, {n} in the item replaced by its count from 1, an item itself text or a template with fills; sha256 is the SHA-256 of the text made, which every reader checks before it uses it. Under invalid_requests and request_reads it is a request's body; under invalid_lines a line; under streams the stream's lines joined by newlines. File contents under fields and outputs are base64 of the bytes. A reagent build's result names reagent_wasm, at most reagent_lockfile, and its WIT files, each a path that begins with reagent_wit and a slash and ends .wit, and nothing else: any other path, or no reagent_wasm, is outputs' invalid_field; a tincture's names any files.",
+  "comment": "The vectors pinning Prima.BuilderProtocol, the wire between CYFR's build client and the builds service, and the service's side of it (Locus.BuilderService until the swap, then Go's builds role: apps/locus/keeper/internal/wire/builderprotocol and pathsafety from B1, its listener from B3). Every reader derives the request key from the service key over the label (key_text are the texts a key is read from, Prima.MacEnvelope.decode_root/1), reproduces the request's canonical string, MAC and header, refuses every header under auth_rejected with its reason at its instant and verifies every header under auth_accepted at its instant to its ts and nonce, the header first and its body after it. Each reader runs every case of the sections it reads; none is one language's alone. Requests: a request for a reagent that embeds libraries carries libraries, 1 or 2 of them, each exactly reference (a reagent's, with its version), digest, wasm (base64 of bytes that hash to the digest) and wit (its own package's files, each a plain .wit name, 1 to max_library_wit_files of them), no reference or digest named twice, read after the sources, the libraries' bytes and WIT counted with the sources against max_source_bytes; a library's fields name its size and its WIT by path. request_reads are bodies each read to its fields (a deadline as its integer, any size, none cut; a request of more than four sources by sources_count and the sha256 of each path, a zero byte and its bytes, in the paths' byte order, one after another); invalid_requests are bodies each refused with its error, the refusal the service answers it with (class, reason, status) and the answer's line, its sentence cut as the service cuts one (log's sentences); invalid_health_requests the same of the health operation's body. health_request is the health operation's body as CYFR writes it, and also_read bodies it reads as well: a version given twice is its first, so 4 then 3 reads and 3 then 4 (invalid_health_requests) is refused. A body is read in this order: its size; a JSON object; its version, which is only the integer 4 (a positive integer of any size is named as the mismatch's client, anything else as null); exactly its members, an unknown member (one it does not take) before a missing one (one it lacks), an unknown one named the lesser in byte order of their names, a missing one the first in the shape's order; a member given twice is its first, on this wire as Prima's reader reads it, and neither end refuses one (CYFR's strict reading of a repeated member is its web layer's body parser, not this wire's); then athanor_id (1 to 256 bytes of printable ASCII without spaces), language, target_type, their pairing, resolve, deadline, sources: a list of 1 to 512 entries, every entry's members, path (Prima.PathSafety's relative paths) and name in the list's order, then every base64's text against the encoded bound, before any is decoded, then each decoded in order against the decoded bound. Past 32 members Prima names one of them in its map's order, which no other reader spells: the case unknown_past_32_members pins the kind and the names it lacks (unknown) and Go names the lesser at every size. Lines: lines are every line and refusal read to its fields and written back to its body, and every stream under streams read to its outputs and diagnostics or to the error named, reading nothing after its first terminal line (a stream that ends in a refusal keeps nothing); no terminal line carries diagnostics, a stream's diagnostics are its progress lines, each `stage: message`. invalid_lines are lines a reader refuses with the error named. writes are what each encoder writes of its input, its line's body (or for one past 4,096 bytes its bytes and sha256) or the error it refuses it with and that error's sentence: progress (stage, message), output (path, seq, and chunk, the base64 of its bytes), result (language, target_type, outputs), refusal (class, reason as the line carries it) and health (toolchains). In an input, a text given as an object {\"base64\": b} is the bytes b holds, which are no UTF-8, and one given as {\"synthesize\": s} is the text s makes. listener are requests met over HTTP, in order on one connection, by a service holding this file's key at the request's ts, with no toolchain on its PATH (a request that reads within its budget is answered unavailable for the rust toolchain; a keyless case holds no key): each request's method and path, its header (signed: under the request key at ts plus ts_offset_ms, with the case's one nonce, over the body; none; twice, the signed header two times; text, header_text; v2, the signed header at version token v2; other_key, signed under the backends request key), its body (text, or size bytes of x) sent whole, chunked, with tamper appended after it was signed, or not at all under a declared content_length; before_body, whether the answer comes before the body is sent (the body is then sent once the answer came, on a connection that stays open); its status, its answer's line (null for a health line) and whether the answer closes the connection. A connection that stays open after a case's last request then answers a health request. A deadline's budget is the time to it from the request's ts or the service's ceiling, whichever is less, and one of no time left is timeout with nothing placed. log is a build's log as the service makes it from what the build writes (Locus.Diagnostics): each case's lines admitted to one budget, each charged as its progress line with its newline, a message whose bytes are no UTF-8 replaced (one U+FFFD for each maximal invalid subpart), a message past piece_bytes sent in pieces cut between characters, the build's own (output) lines held to the log's bound less reserve_bytes behind one line cut_message, the builder's other lines kept from the reserve; its admitted lines (or their count and the sha256 of the lines joined by newlines) and the bytes charged; sentences are texts as a refusal's sentence, cut between characters within the line bound and never empty. paths are relative paths each safe (null) or refused with Prima.PathSafety's refusal, checked in its order: absolute; then, empty segments dropped, more than 32 segments, more than 1,024 bytes; then each segment: a dot segment, a null byte, a backslash, encoded dots (the segment percent-decoded until it changes no more is a dot segment or holds .. between separators, the pattern's end also matching before a final newline), more than 240 bytes. counted is what one build is granted in the builds role's count (Locus.Builder.held_bytes/0) and its parts. A synthesize entry is a large text made by one grammar: template with each @@, in order, replaced by its fill's item written times times joined by joiner, {n} in the item replaced by its count from 1, an item itself text or a template with fills; sha256 is the SHA-256 of the text made, which every reader checks before it uses it. Under invalid_requests and request_reads it is a request's body; under invalid_lines a line; under streams the stream's lines joined by newlines. File contents under fields and outputs are base64 of the bytes. A reagent build's result names reagent_wasm, at most reagent_lockfile, and its WIT files, each a path that begins with reagent_wit and a slash and ends .wit, and nothing else: any other path, or no reagent_wasm, is outputs' invalid_field; a tincture's names any files.",
   "version": 4,
   "domain": "cyfr-locus/v1",
   "service": "builds",
@@ -33,7 +33,8 @@
     "max_result_line_bytes": 1079592,
     "max_line_size": 1079592,
     "max_line_bytes": 65536,
-    "max_log_bytes": 2000000
+    "max_log_bytes": 2000000,
+    "max_library_wit_files": 64
   },
   "languages": [
     "rust",
@@ -1399,6 +1400,142 @@
         "sha256": "0e5b957ded8eb5b94bf5260f4932c43b01e42b74f50ea4df227d2b476e8a98f5",
         "template": "{\"athanor_id\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"deadline\":1789305519602,\"language\":\"rust\",\"resolve\":false,\"sources\":[{\"base64\":\"AA==\",\"path\":\"../@@\"}],\"target_type\":\"reagent\",\"version\":4}"
       }
+    },
+    {
+      "answer": "{\"class\":\"malformed\",\"reason\":\"libraries name 3; at most 2 are read\",\"type\":\"refusal\",\"version\":4}",
+      "class": "malformed",
+      "error": "too_many",
+      "name": "three_libraries",
+      "reason": "libraries name 3; at most 2 are read",
+      "status": 400,
+      "body": "{\"athanor_id\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"deadline\":1789305519602,\"language\":\"rust\",\"libraries\":[{\"digest\":\"sha256:03d332dc87bb151ac55c7af6288062d33d1621eb9b0df1b8c0f2d078f68b4551\",\"reference\":\"r:local.indicators:0.1.0\",\"wasm\":\"AGFzbQ0AAQBpbmRpY2F0b3Jz\",\"wit\":[{\"base64\":\"cGFja2FnZSB0ZXN0OmluZGljYXRvcnNAMC4xLjA7CmludGVyZmFjZSBhcGkgeyBlbWE6IGZ1bmMoc2VyaWVzOiBsaXN0PGY2ND4sIHBlcmlvZDogdTMyKSAtPiBsaXN0PGY2ND47IH0K\",\"path\":\"indicators.wit\"}]},{\"digest\":\"sha256:f467c111f4bf41272073e7bd58f72c05bc8606cc41708c5340d10fd1734f3686\",\"reference\":\"r:alice.stats:1.2.0\",\"wasm\":\"AGFzbQ0AAQBzdGF0cw==\",\"wit\":[{\"base64\":\"cGFja2FnZSB0ZXN0OnN0YXRzQDAuMS4wOwppbnRlcmZhY2UgYXBpIHsgbWVhbjogZnVuYyhzZXJpZXM6IGxpc3Q8ZjY0PikgLT4gZjY0OyB9Cg==\",\"path\":\"stats.wit\"}]},{\"digest\":\"sha256:6d82237c7e9e029a7fb752bda397205866da42833b85b550700801b91513a751\",\"reference\":\"r:local.third:0.1.0\",\"wasm\":\"AGFzbQ0AAQB0aGlyZA==\",\"wit\":[{\"base64\":\"cGFja2FnZSB0ZXN0OmluZGljYXRvcnNAMC4xLjA7CmludGVyZmFjZSBhcGkgeyBlbWE6IGZ1bmMoc2VyaWVzOiBsaXN0PGY2ND4sIHBlcmlvZDogdTMyKSAtPiBsaXN0PGY2ND47IH0K\",\"path\":\"third.wit\"}]}],\"resolve\":false,\"sources\":[{\"base64\":\"W3BhY2thZ2VdCm5hbWUgPSAidmVjdG9yIgp2ZXJzaW9uID0gIjAuMS4wIgo=\",\"path\":\"Cargo.toml\"},{\"base64\":\"Ly8gdGhlIHZlY3RvciByZWFnZW50Cg==\",\"path\":\"src/lib.rs\"}],\"target_type\":\"reagent\",\"version\":4}"
+    },
+    {
+      "answer": "{\"class\":\"malformed\",\"reason\":\"libraries is not of the form this message takes\",\"type\":\"refusal\",\"version\":4}",
+      "class": "malformed",
+      "error": "invalid_field",
+      "name": "libraries_empty",
+      "reason": "libraries is not of the form this message takes",
+      "status": 400,
+      "body": "{\"athanor_id\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"deadline\":1789305519602,\"language\":\"rust\",\"libraries\":[],\"resolve\":false,\"sources\":[{\"base64\":\"W3BhY2thZ2VdCm5hbWUgPSAidmVjdG9yIgp2ZXJzaW9uID0gIjAuMS4wIgo=\",\"path\":\"Cargo.toml\"},{\"base64\":\"Ly8gdGhlIHZlY3RvciByZWFnZW50Cg==\",\"path\":\"src/lib.rs\"}],\"target_type\":\"reagent\",\"version\":4}"
+    },
+    {
+      "answer": "{\"class\":\"malformed\",\"reason\":\"libraries is not of the form this message takes\",\"type\":\"refusal\",\"version\":4}",
+      "class": "malformed",
+      "error": "invalid_field",
+      "name": "libraries_not_a_list",
+      "reason": "libraries is not of the form this message takes",
+      "status": 400,
+      "body": "{\"athanor_id\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"deadline\":1789305519602,\"language\":\"rust\",\"libraries\":{},\"resolve\":false,\"sources\":[{\"base64\":\"W3BhY2thZ2VdCm5hbWUgPSAidmVjdG9yIgp2ZXJzaW9uID0gIjAuMS4wIgo=\",\"path\":\"Cargo.toml\"},{\"base64\":\"Ly8gdGhlIHZlY3RvciByZWFnZW50Cg==\",\"path\":\"src/lib.rs\"}],\"target_type\":\"reagent\",\"version\":4}"
+    },
+    {
+      "answer": "{\"class\":\"malformed\",\"reason\":\"libraries[0] is not of the form this message takes\",\"type\":\"refusal\",\"version\":4}",
+      "class": "malformed",
+      "error": "invalid_field",
+      "name": "library_not_an_object",
+      "reason": "libraries[0] is not of the form this message takes",
+      "status": 400,
+      "body": "{\"athanor_id\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"deadline\":1789305519602,\"language\":\"rust\",\"libraries\":[\"r:local.indicators:0.1.0\"],\"resolve\":false,\"sources\":[{\"base64\":\"W3BhY2thZ2VdCm5hbWUgPSAidmVjdG9yIgp2ZXJzaW9uID0gIjAuMS4wIgo=\",\"path\":\"Cargo.toml\"},{\"base64\":\"Ly8gdGhlIHZlY3RvciByZWFnZW50Cg==\",\"path\":\"src/lib.rs\"}],\"target_type\":\"reagent\",\"version\":4}"
+    },
+    {
+      "answer": "{\"class\":\"malformed\",\"reason\":\"libraries[0].size is not a field of this message\",\"type\":\"refusal\",\"version\":4}",
+      "class": "malformed",
+      "error": "unknown_field",
+      "name": "library_unknown_member",
+      "reason": "libraries[0].size is not a field of this message",
+      "status": 400,
+      "body": "{\"athanor_id\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"deadline\":1789305519602,\"language\":\"rust\",\"libraries\":[{\"digest\":\"sha256:03d332dc87bb151ac55c7af6288062d33d1621eb9b0df1b8c0f2d078f68b4551\",\"reference\":\"r:local.indicators:0.1.0\",\"size\":13,\"wasm\":\"AGFzbQ0AAQBpbmRpY2F0b3Jz\",\"wit\":[{\"base64\":\"cGFja2FnZSB0ZXN0OmluZGljYXRvcnNAMC4xLjA7CmludGVyZmFjZSBhcGkgeyBlbWE6IGZ1bmMoc2VyaWVzOiBsaXN0PGY2ND4sIHBlcmlvZDogdTMyKSAtPiBsaXN0PGY2ND47IH0K\",\"path\":\"indicators.wit\"}]}],\"resolve\":false,\"sources\":[{\"base64\":\"W3BhY2thZ2VdCm5hbWUgPSAidmVjdG9yIgp2ZXJzaW9uID0gIjAuMS4wIgo=\",\"path\":\"Cargo.toml\"},{\"base64\":\"Ly8gdGhlIHZlY3RvciByZWFnZW50Cg==\",\"path\":\"src/lib.rs\"}],\"target_type\":\"reagent\",\"version\":4}"
+    },
+    {
+      "answer": "{\"class\":\"malformed\",\"reason\":\"the digest of libraries[0] is not its bytes'\",\"type\":\"refusal\",\"version\":4}",
+      "class": "malformed",
+      "error": "digest_mismatch",
+      "name": "library_digest_not_its_bytes",
+      "reason": "the digest of libraries[0] is not its bytes'",
+      "status": 400,
+      "body": "{\"athanor_id\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"deadline\":1789305519602,\"language\":\"rust\",\"libraries\":[{\"digest\":\"sha256:a3ead5eedad5df82318c51685dbc1c147a36d1ff8584fc82de6b08d0bf63a795\",\"reference\":\"r:local.indicators:0.1.0\",\"wasm\":\"AGFzbQ0AAQBpbmRpY2F0b3Jz\",\"wit\":[{\"base64\":\"cGFja2FnZSB0ZXN0OmluZGljYXRvcnNAMC4xLjA7CmludGVyZmFjZSBhcGkgeyBlbWE6IGZ1bmMoc2VyaWVzOiBsaXN0PGY2ND4sIHBlcmlvZDogdTMyKSAtPiBsaXN0PGY2ND47IH0K\",\"path\":\"indicators.wit\"}]}],\"resolve\":false,\"sources\":[{\"base64\":\"W3BhY2thZ2VdCm5hbWUgPSAidmVjdG9yIgp2ZXJzaW9uID0gIjAuMS4wIgo=\",\"path\":\"Cargo.toml\"},{\"base64\":\"Ly8gdGhlIHZlY3RvciByZWFnZW50Cg==\",\"path\":\"src/lib.rs\"}],\"target_type\":\"reagent\",\"version\":4}"
+    },
+    {
+      "answer": "{\"class\":\"malformed\",\"reason\":\"libraries[0].reference is not of the form this message takes\",\"type\":\"refusal\",\"version\":4}",
+      "class": "malformed",
+      "error": "invalid_field",
+      "name": "library_reference_without_version",
+      "reason": "libraries[0].reference is not of the form this message takes",
+      "status": 400,
+      "body": "{\"athanor_id\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"deadline\":1789305519602,\"language\":\"rust\",\"libraries\":[{\"digest\":\"sha256:03d332dc87bb151ac55c7af6288062d33d1621eb9b0df1b8c0f2d078f68b4551\",\"reference\":\"r:local.indicators\",\"wasm\":\"AGFzbQ0AAQBpbmRpY2F0b3Jz\",\"wit\":[{\"base64\":\"cGFja2FnZSB0ZXN0OmluZGljYXRvcnNAMC4xLjA7CmludGVyZmFjZSBhcGkgeyBlbWE6IGZ1bmMoc2VyaWVzOiBsaXN0PGY2ND4sIHBlcmlvZDogdTMyKSAtPiBsaXN0PGY2ND47IH0K\",\"path\":\"indicators.wit\"}]}],\"resolve\":false,\"sources\":[{\"base64\":\"W3BhY2thZ2VdCm5hbWUgPSAidmVjdG9yIgp2ZXJzaW9uID0gIjAuMS4wIgo=\",\"path\":\"Cargo.toml\"},{\"base64\":\"Ly8gdGhlIHZlY3RvciByZWFnZW50Cg==\",\"path\":\"src/lib.rs\"}],\"target_type\":\"reagent\",\"version\":4}"
+    },
+    {
+      "answer": "{\"class\":\"malformed\",\"reason\":\"libraries[0].reference is not of the form this message takes\",\"type\":\"refusal\",\"version\":4}",
+      "class": "malformed",
+      "error": "invalid_field",
+      "name": "library_reference_a_tincture",
+      "reason": "libraries[0].reference is not of the form this message takes",
+      "status": 400,
+      "body": "{\"athanor_id\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"deadline\":1789305519602,\"language\":\"rust\",\"libraries\":[{\"digest\":\"sha256:03d332dc87bb151ac55c7af6288062d33d1621eb9b0df1b8c0f2d078f68b4551\",\"reference\":\"t:local.indicators:0.1.0\",\"wasm\":\"AGFzbQ0AAQBpbmRpY2F0b3Jz\",\"wit\":[{\"base64\":\"cGFja2FnZSB0ZXN0OmluZGljYXRvcnNAMC4xLjA7CmludGVyZmFjZSBhcGkgeyBlbWE6IGZ1bmMoc2VyaWVzOiBsaXN0PGY2ND4sIHBlcmlvZDogdTMyKSAtPiBsaXN0PGY2ND47IH0K\",\"path\":\"indicators.wit\"}]}],\"resolve\":false,\"sources\":[{\"base64\":\"W3BhY2thZ2VdCm5hbWUgPSAidmVjdG9yIgp2ZXJzaW9uID0gIjAuMS4wIgo=\",\"path\":\"Cargo.toml\"},{\"base64\":\"Ly8gdGhlIHZlY3RvciByZWFnZW50Cg==\",\"path\":\"src/lib.rs\"}],\"target_type\":\"reagent\",\"version\":4}"
+    },
+    {
+      "answer": "{\"class\":\"malformed\",\"reason\":\"libraries[1].reference is not of the form this message takes\",\"type\":\"refusal\",\"version\":4}",
+      "class": "malformed",
+      "error": "invalid_field",
+      "name": "library_reference_twice",
+      "reason": "libraries[1].reference is not of the form this message takes",
+      "status": 400,
+      "body": "{\"athanor_id\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"deadline\":1789305519602,\"language\":\"rust\",\"libraries\":[{\"digest\":\"sha256:03d332dc87bb151ac55c7af6288062d33d1621eb9b0df1b8c0f2d078f68b4551\",\"reference\":\"r:local.indicators:0.1.0\",\"wasm\":\"AGFzbQ0AAQBpbmRpY2F0b3Jz\",\"wit\":[{\"base64\":\"cGFja2FnZSB0ZXN0OmluZGljYXRvcnNAMC4xLjA7CmludGVyZmFjZSBhcGkgeyBlbWE6IGZ1bmMoc2VyaWVzOiBsaXN0PGY2ND4sIHBlcmlvZDogdTMyKSAtPiBsaXN0PGY2ND47IH0K\",\"path\":\"indicators.wit\"}]},{\"digest\":\"sha256:f467c111f4bf41272073e7bd58f72c05bc8606cc41708c5340d10fd1734f3686\",\"reference\":\"r:local.indicators:0.1.0\",\"wasm\":\"AGFzbQ0AAQBzdGF0cw==\",\"wit\":[{\"base64\":\"cGFja2FnZSB0ZXN0OnN0YXRzQDAuMS4wOwppbnRlcmZhY2UgYXBpIHsgbWVhbjogZnVuYyhzZXJpZXM6IGxpc3Q8ZjY0PikgLT4gZjY0OyB9Cg==\",\"path\":\"stats.wit\"}]}],\"resolve\":false,\"sources\":[{\"base64\":\"W3BhY2thZ2VdCm5hbWUgPSAidmVjdG9yIgp2ZXJzaW9uID0gIjAuMS4wIgo=\",\"path\":\"Cargo.toml\"},{\"base64\":\"Ly8gdGhlIHZlY3RvciByZWFnZW50Cg==\",\"path\":\"src/lib.rs\"}],\"target_type\":\"reagent\",\"version\":4}"
+    },
+    {
+      "answer": "{\"class\":\"malformed\",\"reason\":\"libraries[1].digest is not of the form this message takes\",\"type\":\"refusal\",\"version\":4}",
+      "class": "malformed",
+      "error": "invalid_field",
+      "name": "library_digest_twice",
+      "reason": "libraries[1].digest is not of the form this message takes",
+      "status": 400,
+      "body": "{\"athanor_id\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"deadline\":1789305519602,\"language\":\"rust\",\"libraries\":[{\"digest\":\"sha256:03d332dc87bb151ac55c7af6288062d33d1621eb9b0df1b8c0f2d078f68b4551\",\"reference\":\"r:local.indicators:0.1.0\",\"wasm\":\"AGFzbQ0AAQBpbmRpY2F0b3Jz\",\"wit\":[{\"base64\":\"cGFja2FnZSB0ZXN0OmluZGljYXRvcnNAMC4xLjA7CmludGVyZmFjZSBhcGkgeyBlbWE6IGZ1bmMoc2VyaWVzOiBsaXN0PGY2ND4sIHBlcmlvZDogdTMyKSAtPiBsaXN0PGY2ND47IH0K\",\"path\":\"indicators.wit\"}]},{\"digest\":\"sha256:03d332dc87bb151ac55c7af6288062d33d1621eb9b0df1b8c0f2d078f68b4551\",\"reference\":\"r:alice.stats:1.2.0\",\"wasm\":\"AGFzbQ0AAQBpbmRpY2F0b3Jz\",\"wit\":[{\"base64\":\"cGFja2FnZSB0ZXN0OnN0YXRzQDAuMS4wOwppbnRlcmZhY2UgYXBpIHsgbWVhbjogZnVuYyhzZXJpZXM6IGxpc3Q8ZjY0PikgLT4gZjY0OyB9Cg==\",\"path\":\"stats.wit\"}]}],\"resolve\":false,\"sources\":[{\"base64\":\"W3BhY2thZ2VdCm5hbWUgPSAidmVjdG9yIgp2ZXJzaW9uID0gIjAuMS4wIgo=\",\"path\":\"Cargo.toml\"},{\"base64\":\"Ly8gdGhlIHZlY3RvciByZWFnZW50Cg==\",\"path\":\"src/lib.rs\"}],\"target_type\":\"reagent\",\"version\":4}"
+    },
+    {
+      "answer": "{\"class\":\"malformed\",\"reason\":\"libraries[0].wit is not of the form this message takes\",\"type\":\"refusal\",\"version\":4}",
+      "class": "malformed",
+      "error": "invalid_field",
+      "name": "library_wit_none",
+      "reason": "libraries[0].wit is not of the form this message takes",
+      "status": 400,
+      "body": "{\"athanor_id\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"deadline\":1789305519602,\"language\":\"rust\",\"libraries\":[{\"digest\":\"sha256:03d332dc87bb151ac55c7af6288062d33d1621eb9b0df1b8c0f2d078f68b4551\",\"reference\":\"r:local.indicators:0.1.0\",\"wasm\":\"AGFzbQ0AAQBpbmRpY2F0b3Jz\",\"wit\":[]}],\"resolve\":false,\"sources\":[{\"base64\":\"W3BhY2thZ2VdCm5hbWUgPSAidmVjdG9yIgp2ZXJzaW9uID0gIjAuMS4wIgo=\",\"path\":\"Cargo.toml\"},{\"base64\":\"Ly8gdGhlIHZlY3RvciByZWFnZW50Cg==\",\"path\":\"src/lib.rs\"}],\"target_type\":\"reagent\",\"version\":4}"
+    },
+    {
+      "answer": "{\"class\":\"malformed\",\"reason\":\"libraries[0].wit[0].path is not of the form this message takes\",\"type\":\"refusal\",\"version\":4}",
+      "class": "malformed",
+      "error": "invalid_field",
+      "name": "library_wit_in_a_folder",
+      "reason": "libraries[0].wit[0].path is not of the form this message takes",
+      "status": 400,
+      "body": "{\"athanor_id\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"deadline\":1789305519602,\"language\":\"rust\",\"libraries\":[{\"digest\":\"sha256:03d332dc87bb151ac55c7af6288062d33d1621eb9b0df1b8c0f2d078f68b4551\",\"reference\":\"r:local.indicators:0.1.0\",\"wasm\":\"AGFzbQ0AAQBpbmRpY2F0b3Jz\",\"wit\":[{\"base64\":\"cGFja2FnZSB0ZXN0OmluZGljYXRvcnNAMC4xLjA7CmludGVyZmFjZSBhcGkgeyBlbWE6IGZ1bmMoc2VyaWVzOiBsaXN0PGY2ND4sIHBlcmlvZDogdTMyKSAtPiBsaXN0PGY2ND47IH0K\",\"path\":\"deps/indicators.wit\"}]}],\"resolve\":false,\"sources\":[{\"base64\":\"W3BhY2thZ2VdCm5hbWUgPSAidmVjdG9yIgp2ZXJzaW9uID0gIjAuMS4wIgo=\",\"path\":\"Cargo.toml\"},{\"base64\":\"Ly8gdGhlIHZlY3RvciByZWFnZW50Cg==\",\"path\":\"src/lib.rs\"}],\"target_type\":\"reagent\",\"version\":4}"
+    },
+    {
+      "answer": "{\"class\":\"malformed\",\"reason\":\"libraries[0].wit[0].path is not of the form this message takes\",\"type\":\"refusal\",\"version\":4}",
+      "class": "malformed",
+      "error": "invalid_field",
+      "name": "library_wit_not_wit",
+      "reason": "libraries[0].wit[0].path is not of the form this message takes",
+      "status": 400,
+      "body": "{\"athanor_id\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"deadline\":1789305519602,\"language\":\"rust\",\"libraries\":[{\"digest\":\"sha256:03d332dc87bb151ac55c7af6288062d33d1621eb9b0df1b8c0f2d078f68b4551\",\"reference\":\"r:local.indicators:0.1.0\",\"wasm\":\"AGFzbQ0AAQBpbmRpY2F0b3Jz\",\"wit\":[{\"base64\":\"cGFja2FnZSB0ZXN0OmluZGljYXRvcnNAMC4xLjA7CmludGVyZmFjZSBhcGkgeyBlbWE6IGZ1bmMoc2VyaWVzOiBsaXN0PGY2ND4sIHBlcmlvZDogdTMyKSAtPiBsaXN0PGY2ND47IH0K\",\"path\":\"indicators.txt\"}]}],\"resolve\":false,\"sources\":[{\"base64\":\"W3BhY2thZ2VdCm5hbWUgPSAidmVjdG9yIgp2ZXJzaW9uID0gIjAuMS4wIgo=\",\"path\":\"Cargo.toml\"},{\"base64\":\"Ly8gdGhlIHZlY3RvciByZWFnZW50Cg==\",\"path\":\"src/lib.rs\"}],\"target_type\":\"reagent\",\"version\":4}"
+    },
+    {
+      "answer": "{\"class\":\"malformed\",\"reason\":\"the sources and libraries total 1048577 bytes; at most 1048576 are read\",\"type\":\"refusal\",\"version\":4}",
+      "class": "malformed",
+      "error": "too_large",
+      "name": "inputs_past_their_bound",
+      "reason": "the sources and libraries total 1048577 bytes; at most 1048576 are read",
+      "status": 400,
+      "synthesize": {
+        "fills": [
+          {
+            "item": "AAAA",
+            "joiner": "",
+            "times": 349468
+          }
+        ],
+        "sha256": "3bcd4f511bf36eb5f6dd1e546eb21b1f2ad9e16d172bfb6c15b1c204a5af59d4",
+        "template": "{\"athanor_id\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"deadline\":1789305519602,\"language\":\"rust\",\"libraries\":[{\"digest\":\"sha256:3e0cb453c2ca0902584b54b57012e77d7d144e646210d6ab6e358b5a541fca6c\",\"reference\":\"r:local.indicators:0.1.0\",\"wasm\":\"@@AAA=\",\"wit\":[{\"base64\":\"cGFja2FnZSB0ZXN0OmluZGljYXRvcnNAMC4xLjA7CmludGVyZmFjZSBhcGkgeyBlbWE6IGZ1bmMoc2VyaWVzOiBsaXN0PGY2ND4sIHBlcmlvZDogdTMyKSAtPiBsaXN0PGY2ND47IH0K\",\"path\":\"indicators.wit\"}]}],\"resolve\":false,\"sources\":[{\"base64\":\"W3BhY2thZ2VdCm5hbWUgPSAidmVjdG9yIgp2ZXJzaW9uID0gIjAuMS4wIgo=\",\"path\":\"Cargo.toml\"},{\"base64\":\"Ly8gdGhlIHZlY3RvciByZWFnZW50Cg==\",\"path\":\"src/lib.rs\"}],\"target_type\":\"reagent\",\"version\":4}"
+      }
     }
   ],
   "invalid_lines": [
@@ -2370,6 +2507,99 @@
         "sha256": "3b1a62a010533a469407fcca65b4fe6cfe2bf94c0d3dc905f11f733c6b7735ca",
         "template": "{\"athanor_id\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"deadline\":1789305519602,\"language\":\"rust\",\"resolve\":false,\"sources\":[@@],\"target_type\":\"reagent\",\"version\":4}"
       }
+    },
+    {
+      "body": "{\"athanor_id\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"deadline\":1789305519602,\"language\":\"rust\",\"libraries\":[{\"digest\":\"sha256:03d332dc87bb151ac55c7af6288062d33d1621eb9b0df1b8c0f2d078f68b4551\",\"reference\":\"r:local.indicators:0.1.0\",\"wasm\":\"AGFzbQ0AAQBpbmRpY2F0b3Jz\",\"wit\":[{\"base64\":\"cGFja2FnZSB0ZXN0OmluZGljYXRvcnNAMC4xLjA7CmludGVyZmFjZSBhcGkgeyBlbWE6IGZ1bmMoc2VyaWVzOiBsaXN0PGY2ND4sIHBlcmlvZDogdTMyKSAtPiBsaXN0PGY2ND47IH0K\",\"path\":\"indicators.wit\"}]}],\"resolve\":false,\"sources\":[{\"base64\":\"W3BhY2thZ2VdCm5hbWUgPSAidmVjdG9yIgp2ZXJzaW9uID0gIjAuMS4wIgo=\",\"path\":\"Cargo.toml\"},{\"base64\":\"Ly8gdGhlIHZlY3RvciByZWFnZW50Cg==\",\"path\":\"src/lib.rs\"}],\"target_type\":\"reagent\",\"version\":4}",
+      "fields": {
+        "athanor_id": "ath_01a09fee-045b-770b-b745-a62792bb8798",
+        "deadline": 1789305519602,
+        "language": "rust",
+        "resolve": false,
+        "target_type": "reagent",
+        "sources": {
+          "Cargo.toml": "W3BhY2thZ2VdCm5hbWUgPSAidmVjdG9yIgp2ZXJzaW9uID0gIjAuMS4wIgo=",
+          "src/lib.rs": "Ly8gdGhlIHZlY3RvciByZWFnZW50Cg=="
+        },
+        "libraries": [
+          {
+            "reference": "r:local.indicators:0.1.0",
+            "digest": "sha256:03d332dc87bb151ac55c7af6288062d33d1621eb9b0df1b8c0f2d078f68b4551",
+            "size": 18,
+            "wit": {
+              "indicators.wit": "cGFja2FnZSB0ZXN0OmluZGljYXRvcnNAMC4xLjA7CmludGVyZmFjZSBhcGkgeyBlbWE6IGZ1bmMoc2VyaWVzOiBsaXN0PGY2ND4sIHBlcmlvZDogdTMyKSAtPiBsaXN0PGY2ND47IH0K"
+            }
+          }
+        ]
+      },
+      "name": "one_library"
+    },
+    {
+      "body": "{\"athanor_id\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"deadline\":1789305519602,\"language\":\"rust\",\"libraries\":[{\"digest\":\"sha256:03d332dc87bb151ac55c7af6288062d33d1621eb9b0df1b8c0f2d078f68b4551\",\"reference\":\"r:local.indicators:0.1.0\",\"wasm\":\"AGFzbQ0AAQBpbmRpY2F0b3Jz\",\"wit\":[{\"base64\":\"cGFja2FnZSB0ZXN0OmluZGljYXRvcnNAMC4xLjA7CmludGVyZmFjZSBhcGkgeyBlbWE6IGZ1bmMoc2VyaWVzOiBsaXN0PGY2ND4sIHBlcmlvZDogdTMyKSAtPiBsaXN0PGY2ND47IH0K\",\"path\":\"indicators.wit\"}]},{\"digest\":\"sha256:f467c111f4bf41272073e7bd58f72c05bc8606cc41708c5340d10fd1734f3686\",\"reference\":\"r:alice.stats:1.2.0\",\"wasm\":\"AGFzbQ0AAQBzdGF0cw==\",\"wit\":[{\"base64\":\"cGFja2FnZSB0ZXN0OnN0YXRzQDAuMS4wOwppbnRlcmZhY2UgYXBpIHsgbWVhbjogZnVuYyhzZXJpZXM6IGxpc3Q8ZjY0PikgLT4gZjY0OyB9Cg==\",\"path\":\"stats.wit\"}]}],\"resolve\":false,\"sources\":[{\"base64\":\"W3BhY2thZ2VdCm5hbWUgPSAidmVjdG9yIgp2ZXJzaW9uID0gIjAuMS4wIgo=\",\"path\":\"Cargo.toml\"},{\"base64\":\"Ly8gdGhlIHZlY3RvciByZWFnZW50Cg==\",\"path\":\"src/lib.rs\"}],\"target_type\":\"reagent\",\"version\":4}",
+      "fields": {
+        "athanor_id": "ath_01a09fee-045b-770b-b745-a62792bb8798",
+        "deadline": 1789305519602,
+        "language": "rust",
+        "resolve": false,
+        "target_type": "reagent",
+        "sources": {
+          "Cargo.toml": "W3BhY2thZ2VdCm5hbWUgPSAidmVjdG9yIgp2ZXJzaW9uID0gIjAuMS4wIgo=",
+          "src/lib.rs": "Ly8gdGhlIHZlY3RvciByZWFnZW50Cg=="
+        },
+        "libraries": [
+          {
+            "reference": "r:local.indicators:0.1.0",
+            "digest": "sha256:03d332dc87bb151ac55c7af6288062d33d1621eb9b0df1b8c0f2d078f68b4551",
+            "size": 18,
+            "wit": {
+              "indicators.wit": "cGFja2FnZSB0ZXN0OmluZGljYXRvcnNAMC4xLjA7CmludGVyZmFjZSBhcGkgeyBlbWE6IGZ1bmMoc2VyaWVzOiBsaXN0PGY2ND4sIHBlcmlvZDogdTMyKSAtPiBsaXN0PGY2ND47IH0K"
+            }
+          },
+          {
+            "reference": "r:alice.stats:1.2.0",
+            "digest": "sha256:f467c111f4bf41272073e7bd58f72c05bc8606cc41708c5340d10fd1734f3686",
+            "size": 13,
+            "wit": {
+              "stats.wit": "cGFja2FnZSB0ZXN0OnN0YXRzQDAuMS4wOwppbnRlcmZhY2UgYXBpIHsgbWVhbjogZnVuYyhzZXJpZXM6IGxpc3Q8ZjY0PikgLT4gZjY0OyB9Cg=="
+            }
+          }
+        ]
+      },
+      "name": "two_libraries"
+    },
+    {
+      "fields": {
+        "athanor_id": "ath_01a09fee-045b-770b-b745-a62792bb8798",
+        "deadline": 1789305519602,
+        "language": "rust",
+        "resolve": false,
+        "target_type": "reagent",
+        "sources": {
+          "Cargo.toml": "W3BhY2thZ2VdCm5hbWUgPSAidmVjdG9yIgp2ZXJzaW9uID0gIjAuMS4wIgo=",
+          "src/lib.rs": "Ly8gdGhlIHZlY3RvciByZWFnZW50Cg=="
+        },
+        "libraries": [
+          {
+            "reference": "r:local.indicators:0.1.0",
+            "digest": "sha256:3182ca8780d7145e85545c2a6b931ddf7415ca130deb3f22dae1c93b70bb2f10",
+            "size": 1048405,
+            "wit": {
+              "indicators.wit": "cGFja2FnZSB0ZXN0OmluZGljYXRvcnNAMC4xLjA7CmludGVyZmFjZSBhcGkgeyBlbWE6IGZ1bmMoc2VyaWVzOiBsaXN0PGY2ND4sIHBlcmlvZDogdTMyKSAtPiBsaXN0PGY2ND47IH0K"
+            }
+          }
+        ]
+      },
+      "name": "inputs_at_their_bound",
+      "synthesize": {
+        "fills": [
+          {
+            "item": "AAAA",
+            "joiner": "",
+            "times": 349468
+          }
+        ],
+        "sha256": "5f2e192207dd159fc11b11e5441530743220f6844b6fb874cd4b2c67f2bcd52c",
+        "template": "{\"athanor_id\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"deadline\":1789305519602,\"language\":\"rust\",\"libraries\":[{\"digest\":\"sha256:3182ca8780d7145e85545c2a6b931ddf7415ca130deb3f22dae1c93b70bb2f10\",\"reference\":\"r:local.indicators:0.1.0\",\"wasm\":\"@@AA==\",\"wit\":[{\"base64\":\"cGFja2FnZSB0ZXN0OmluZGljYXRvcnNAMC4xLjA7CmludGVyZmFjZSBhcGkgeyBlbWE6IGZ1bmMoc2VyaWVzOiBsaXN0PGY2ND4sIHBlcmlvZDogdTMyKSAtPiBsaXN0PGY2ND47IH0K\",\"path\":\"indicators.wit\"}]}],\"resolve\":false,\"sources\":[{\"base64\":\"W3BhY2thZ2VdCm5hbWUgPSAidmVjdG9yIgp2ZXJzaW9uID0gIjAuMS4wIgo=\",\"path\":\"Cargo.toml\"},{\"base64\":\"Ly8gdGhlIHZlY3RvciByZWFnZW50Cg==\",\"path\":\"src/lib.rs\"}],\"target_type\":\"reagent\",\"version\":4}"
+      }
     }
   ],
   "writes": [
@@ -2398,7 +2628,7 @@
     {
       "body": "{\"message\":\"a\\u0001\\u001F  /<>&\\\"\\\\\\t\\n\\r\\b\\f é\",\"stage\":\"output\",\"type\":\"progress\",\"version\":4}",
       "input": {
-        "message": "a\u0001\u001F  /<>&\"\\\t\n\r\b\f é",
+        "message": "a\u0001\u001f  /<>&\"\\\t\n\r\b\f é",
         "stage": "output"
       },
       "line": "progress",

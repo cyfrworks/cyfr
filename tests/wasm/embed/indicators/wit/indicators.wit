@@ -1,0 +1,19 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+package test:indicators@0.1.0;
+
+/// A library of moving averages. It asks for nothing and imports nothing
+/// of CYFR's, so a reagent may embed it.
+interface api {
+    /// The exponential moving average of `series` over `period`: each
+    /// point weighs the new value by 2 / (period + 1).
+    ema: func(series: list<f64>, period: u32) -> list<f64>;
+    /// Grows this library's memory by up to `pages` 64 KiB pages, a page
+    /// at a time, until one is refused, and answers its size in pages.
+    grow: func(pages: u32) -> u32;
+}
+
+world library {
+    export api;
+}

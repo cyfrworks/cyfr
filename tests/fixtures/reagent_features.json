@@ -56,6 +56,11 @@
       "outcome": "admitted"
     },
     {
+      "why": "a reagent with two libraries composed into it by wac plug, three components nested in one file, needing only what a plain reagent needs: admitted",
+      "path": "tests/wasm/embed/embedder.wasm",
+      "outcome": "admitted"
+    },
+    {
       "why": "an async lift without a callback, the stackful ABI, which builds on cm-async; the validator's own defaults leave cm-async-stackful off, so the check, which asks the defaults whether a refusal is a feature's, answers it as invalid WebAssembly",
       "path": "tests/wasm/hostile/stackful_lift.wasm",
       "feature": "cm-async-stackful",

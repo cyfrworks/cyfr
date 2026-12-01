@@ -48,7 +48,8 @@ defmodule Prima.BuilderProtocol do
   ## The request (`encode_request/1`, `read_request/1`)
 
   `{version, athanor_id, language, target_type, resolve, deadline,
-  sources}`. `athanor_id` is the tenant the build is for, of the grammar
+  sources}`, and for a reagent that embeds libraries, `libraries`.
+  `athanor_id` is the tenant the build is for, of the grammar
   every Locus wire gives an athanor's id
   (`Prima.RunnerControl.athanor_id_pattern/0`), which the builder keys the
   build's slot and place on and keeps nothing else about.
@@ -61,6 +62,21 @@ defmodule Prima.BuilderProtocol do
   is a list of `{path, base64}`, at most `max_source_files/0` files and
   `max_source_bytes/0` decoded bytes in all, every path relative and safe
   (`Prima.PathSafety`) and named once.
+
+  `libraries`, absent when there are none, lists the libraries a reagent
+  embeds (`Prima.Manifest.Embeds`), 1 to `Prima.Manifest.Embeds.max/0` of
+  them, each exactly `{reference, digest, wasm, wit}`: the library's
+  pinned reagent reference, the digest of its bytes, the bytes as base64,
+  which must hash to that digest, and the WIT files of its own package, a
+  list of `{path, base64}` of 1 to `max_library_wit_files/0` files whose
+  paths are plain `.wit` file names. No reference and no digest is named
+  twice. The libraries are inputs as the sources are: their bytes and
+  their WIT count with the sources against the one bound of
+  `max_source_bytes/0`, so a request is no larger for them, refused
+  `{:too_large, :inputs, total, max}` past it. The client resolved them
+  under the caller, in the caller's own athanor, and the builder
+  composes them into the reagent it builds; it reaches no registry of
+  its own.
 
   ## The outputs and the result
 
@@ -158,6 +174,7 @@ defmodule Prima.BuilderProtocol do
 
   @max_source_bytes 1_048_576
   @max_source_files 512
+  @max_library_wit_files 64
   @max_request_bytes 2_000_000
   @max_output_bytes 64 * 1_048_576
   @max_output_files 500
@@ -221,6 +238,9 @@ defmodule Prima.BuilderProtocol do
   @refusal_fields ~w(version type class reason)
   @health_fields ~w(version type toolchains)
   @source_fields ~w(path base64)
+  @library_fields ~w(reference digest wasm wit)
+  @digest_pattern ~r/\Asha256:[0-9a-f]{64}\z/
+  @wit_name ~r/\A[A-Za-z0-9][A-Za-z0-9_.-]{0,127}\.wit\z/
   @output_fields ~w(path size digest)
   @toolchain_fields ~w(available command description)
 
@@ -285,14 +305,30 @@ defmodule Prima.BuilderProtocol do
   @type stage :: :preparing | :compiling | :validating | :output
   @type operation :: :build | :health
 
-  @typedoc "A build request as the client writes it and the builder reads it."
+  @typedoc """
+  A build request as the client writes it and the builder reads it:
+  `libraries` only when it names some.
+  """
   @type request :: %{
-          athanor_id: String.t(),
-          language: language(),
-          target_type: target_type(),
-          resolve: boolean(),
-          deadline: non_neg_integer(),
-          sources: %{String.t() => binary()}
+          required(:athanor_id) => String.t(),
+          required(:language) => language(),
+          required(:target_type) => target_type(),
+          required(:resolve) => boolean(),
+          required(:deadline) => non_neg_integer(),
+          required(:sources) => %{String.t() => binary()},
+          optional(:libraries) => [library()]
+        }
+
+  @typedoc """
+  A library composed into the reagent a request builds: its pinned
+  reference, its digest, its bytes and its own package's WIT files by
+  name.
+  """
+  @type library :: %{
+          reference: String.t(),
+          digest: String.t(),
+          wasm: binary(),
+          wit: %{String.t() => binary()}
         }
 
   @typedoc "One file a result names: its path, its size and the digest of its bytes."
@@ -367,9 +403,9 @@ defmodule Prima.BuilderProtocol do
           | {:missing_field, String.t()}
           | {:invalid_field, String.t()}
           | {:unpaired, language(), target_type()}
-          | {:too_large, :request | :sources | :outputs | :chunk | :log | :line,
+          | {:too_large, :request | :sources | :inputs | :outputs | :chunk | :log | :line,
              non_neg_integer(), pos_integer()}
-          | {:too_many, :sources | :outputs, non_neg_integer(), pos_integer()}
+          | {:too_many, :sources | :outputs | :libraries | :wit, non_neg_integer(), pos_integer()}
           | {:duplicate_path, String.t()}
           | {:unsafe_path, String.t()}
           | {:empty_chunk, String.t()}
@@ -481,6 +517,10 @@ defmodule Prima.BuilderProtocol do
   @doc "The files one request may carry."
   @spec max_source_files() :: pos_integer()
   def max_source_files, do: @max_source_files
+
+  @doc "The most WIT files one library of a request carries."
+  @spec max_library_wit_files() :: pos_integer()
+  def max_library_wit_files, do: @max_library_wit_files
 
   @doc "The bytes a request body may be, checked on the declared size before anything else."
   @spec max_request_bytes() :: pos_integer()
@@ -629,24 +669,28 @@ defmodule Prima.BuilderProtocol do
 
   @doc "The body of a build request, checked as `read_request/1` will check it."
   @spec encode_request(request()) :: {:ok, binary()} | {:error, read_error()}
-  def encode_request(%{
-        athanor_id: athanor_id,
-        language: language,
-        target_type: target_type,
-        resolve: resolve,
-        deadline: deadline,
-        sources: sources
-      })
+  def encode_request(
+        %{
+          athanor_id: athanor_id,
+          language: language,
+          target_type: target_type,
+          resolve: resolve,
+          deadline: deadline,
+          sources: sources
+        } = request
+      )
       when is_atom(language) and is_atom(target_type) and is_map(sources) do
-    wire = %{
-      "version" => @version,
-      "athanor_id" => athanor_id,
-      "language" => Atom.to_string(language),
-      "target_type" => Atom.to_string(target_type),
-      "resolve" => resolve,
-      "deadline" => deadline,
-      "sources" => files(sources)
-    }
+    wire =
+      %{
+        "version" => @version,
+        "athanor_id" => athanor_id,
+        "language" => Atom.to_string(language),
+        "target_type" => Atom.to_string(target_type),
+        "resolve" => resolve,
+        "deadline" => deadline,
+        "sources" => files(sources)
+      }
+      |> put_libraries(Map.get(request, :libraries, []))
 
     with {:ok, _request} <- read_request_wire(wire),
          body = Jason.encode!(wire),
@@ -666,22 +710,24 @@ defmodule Prima.BuilderProtocol do
 
   defp read_request_wire(wire) do
     with :ok <- current_version(wire),
-         :ok <- exact(wire, @request_fields, ""),
+         :ok <- exact(Map.delete(wire, "libraries"), @request_fields, ""),
          {:ok, athanor_id} <- athanor_field(wire),
          {:ok, language, target_type} <- pairing(wire),
          {:ok, resolve} <- boolean_field(wire, "resolve"),
          {:ok, deadline} <- integer_field(wire, "deadline"),
          {:ok, sources} <-
-           files_field(wire, "sources", :sources, @max_source_files, @max_source_bytes) do
-      {:ok,
-       %{
-         athanor_id: athanor_id,
-         language: language,
-         target_type: target_type,
-         resolve: resolve,
-         deadline: deadline,
-         sources: sources
-       }}
+           files_field(wire, "sources", :sources, @max_source_files, @max_source_bytes),
+         {:ok, libraries} <- libraries_field(wire, inputs_bytes(sources)) do
+      request = %{
+        athanor_id: athanor_id,
+        language: language,
+        target_type: target_type,
+        resolve: resolve,
+        deadline: deadline,
+        sources: sources
+      }
+
+      {:ok, if(libraries == [], do: request, else: Map.put(request, :libraries, libraries))}
     end
   end
 
@@ -1114,8 +1160,14 @@ defmodule Prima.BuilderProtocol do
   def describe({:too_large, :line, bytes, max}),
     do: "a line is #{bytes} bytes; at most #{max} are read"
 
+  def describe({:too_large, :inputs, bytes, max}),
+    do: "the sources and libraries total #{bytes} bytes; at most #{max} are read"
+
   def describe({:too_large, what, bytes, max}),
     do: "#{what} total #{bytes} bytes; at most #{max} are read"
+
+  def describe({:too_many, :libraries, count, max}),
+    do: "libraries name #{count}; at most #{max} are read"
 
   def describe({:too_many, what, count, max}),
     do: "#{what} name #{count} files; at most #{max} are read"
@@ -1265,6 +1317,131 @@ defmodule Prima.BuilderProtocol do
 
       _ ->
         {:error, {:invalid_field, name}}
+    end
+  end
+
+  # ————— libraries —————
+
+  defp put_libraries(wire, []), do: wire
+
+  defp put_libraries(wire, libraries) when is_list(libraries) do
+    Map.put(
+      wire,
+      "libraries",
+      Enum.map(libraries, fn library ->
+        %{
+          "reference" => library.reference,
+          "digest" => library.digest,
+          "wasm" => Base.encode64(library.wasm),
+          "wit" => files(library.wit)
+        }
+      end)
+    )
+  end
+
+  defp inputs_bytes(files),
+    do: Enum.reduce(files, 0, fn {_path, bytes}, n -> n + byte_size(bytes) end)
+
+  # The libraries a request names, read after its sources: each held to its
+  # shape, its reference and digest named once, its bytes to their digest,
+  # and every library's bytes and WIT counted with the sources' `total`
+  # against the one input bound.
+  defp libraries_field(wire, _total) when not is_map_key(wire, "libraries"), do: {:ok, []}
+
+  defp libraries_field(%{"libraries" => list}, total) when is_list(list) and list != [] do
+    max = Prima.Manifest.Embeds.max()
+
+    if length(list) > max do
+      {:error, {:too_many, :libraries, length(list), max}}
+    else
+      list
+      |> Enum.with_index()
+      |> Enum.reduce_while({:ok, [], total}, fn {entry, index}, {:ok, read, total} ->
+        case library(entry, "libraries[#{index}]", read, total) do
+          {:ok, library, total} -> {:cont, {:ok, [library | read], total}}
+          {:error, _} = error -> {:halt, error}
+        end
+      end)
+      |> case do
+        {:ok, read, _total} -> {:ok, Enum.reverse(read)}
+        {:error, _} = error -> error
+      end
+    end
+  end
+
+  defp libraries_field(_wire, _total), do: {:error, {:invalid_field, "libraries"}}
+
+  defp library(entry, name, read, total) when is_map(entry) do
+    at = name <> "."
+
+    with :ok <- exact(entry, @library_fields, at),
+         {:ok, reference} <- library_reference(entry["reference"], at, read),
+         {:ok, digest} <- library_digest(entry["digest"], at, read),
+         true <- is_binary(entry["wasm"]) || {:error, {:invalid_field, at <> "wasm"}},
+         # The body's own bound already holds what is decoded here.
+         {:ok, wasm} <- decode64(entry["wasm"], at),
+         total = total + byte_size(wasm),
+         :ok <- inputs_room(total),
+         true <- Prima.Digest.sha256(wasm) == digest || {:error, {:digest_mismatch, name}},
+         {:ok, wit, total} <- library_wit(entry["wit"], at <> "wit", total) do
+      {:ok, %{reference: reference, digest: digest, wasm: wasm, wit: wit}, total}
+    end
+  end
+
+  defp library(_entry, name, _read, _total), do: {:error, {:invalid_field, name}}
+
+  defp inputs_room(total) do
+    if total <= @max_source_bytes,
+      do: :ok,
+      else: {:error, {:too_large, :inputs, total, @max_source_bytes}}
+  end
+
+  defp library_reference(reference, at, read) when is_binary(reference) do
+    with {:ok, %Prima.EntryRef{kind: "r", version: version} = parsed} when is_binary(version) <-
+           Prima.EntryRef.parse(reference),
+         ^reference <- Prima.EntryRef.to_string(parsed),
+         false <- Enum.any?(read, &(&1.reference == reference)) do
+      {:ok, reference}
+    else
+      _ -> {:error, {:invalid_field, at <> "reference"}}
+    end
+  end
+
+  defp library_reference(_reference, at, _read), do: {:error, {:invalid_field, at <> "reference"}}
+
+  defp library_digest(digest, at, read) when is_binary(digest) do
+    if Regex.match?(@digest_pattern, digest) and not Enum.any?(read, &(&1.digest == digest)),
+      do: {:ok, digest},
+      else: {:error, {:invalid_field, at <> "digest"}}
+  end
+
+  defp library_digest(_digest, at, _read), do: {:error, {:invalid_field, at <> "digest"}}
+
+  # A library's WIT: its own package's files, each a plain `.wit` name,
+  # read as the sources are and counted against what is left of the bound.
+  defp library_wit(list, name, total) when is_list(list) and list != [] do
+    with true <-
+           length(list) <= @max_library_wit_files ||
+             {:error, {:too_many, :wit, length(list), @max_library_wit_files}},
+         :ok <- file_shapes(list, name),
+         :ok <- wit_names(list, name),
+         {:ok, files} <- decode_files(list, name, :inputs, @max_source_bytes - total) do
+      {:ok, files, total + inputs_bytes(files)}
+    else
+      {:error, {:too_large, :inputs, bytes, _left}} ->
+        {:error, {:too_large, :inputs, total + bytes, @max_source_bytes}}
+
+      {:error, _} = error ->
+        error
+    end
+  end
+
+  defp library_wit(_list, name, _total), do: {:error, {:invalid_field, name}}
+
+  defp wit_names(list, name) do
+    case Enum.find_index(list, &(not Regex.match?(@wit_name, &1["path"]))) do
+      nil -> :ok
+      index -> {:error, {:invalid_field, "#{name}[#{index}].path"}}
     end
   end
 
