@@ -1,19 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-// Package locusroles is the runtime role's row of Prima.LocusRoles in Go:
-// the facts of the one role the Go runtime service is, which the core,
-// the image and the keeper's flags agree on. Prima's module is the one
+// Package locusroles is the rows of Prima.LocusRoles in Go for the roles
+// Go serves, the runtime and builds: the facts of each, which the core, the
+// image and the keeper's flags agree on. Prima's module is the one
 // definition, and tests/fixtures/locus_roles.json holds this package to
-// its runtime row, every member of it. The builds and backends roles stay
-// Elixir's, and the release's facts are the compose file's and the
-// image's: no Go role reads them.
+// each row, every member of it. The backends role stays Elixir's, and the
+// release's facts are the compose file's and the image's: no Go role reads
+// them.
 package locusroles
 
-// Role is the runtime role's row of the role table, as locus_roles.json
-// spells it: a member the runtime does not have is null there and a nil
-// pointer here. The other roles' rows are Elixir's; Role does not read
-// them.
+// Role is a role's row of the role table, as locus_roles.json spells it: a
+// member the role does not have is null there and a nil pointer here. The
+// backends row is Elixir's; Role does not read it.
 type Role struct {
 	// Name is the role's name, and Key the variable whose key starts it.
 	Name string `json:"name"`
@@ -21,7 +20,7 @@ type Role struct {
 	// User and UID are the account its process runs as, its gid the same.
 	User string `json:"user"`
 	UID  int    `json:"uid"`
-	// Port is its listener's port.
+	// Port is its listener's default port.
 	Port int `json:"port"`
 	// Private is whether its spawns' spaces reach private addresses and
 	// the core's host API; Floor whether its runners are the warm floor's.
@@ -58,17 +57,21 @@ type Role struct {
 
 // Memory is a role's own holdings: its counted bounds (Unread, none for a
 // role that keeps none, and Answering, the one count its answers draw on)
-// and the runtime's uncounted figures (one pinned fetch's transport read,
-// the larger read a fetch takes with its count's room, the most of a
-// fetch's head the HTTP client reads, the freed segments its VM keeps).
+// and the runtime's uncounted figures, none for another role (one pinned
+// fetch's transport read, the larger read a fetch takes with its count's
+// room, the most of a fetch's head the HTTP client reads, the freed
+// segments its VM keeps).
 type Memory struct {
 	Unread              *uint64 `json:"unread"`
 	Answering           uint64  `json:"answering"`
-	FetchReadBytes      uint64  `json:"fetch_read_bytes"`
-	FetchReadAheadBytes uint64  `json:"fetch_read_ahead_bytes"`
-	FetchHeadBytes      uint64  `json:"fetch_head_bytes"`
-	FreedSegmentsBytes  uint64  `json:"freed_segments_bytes"`
+	FetchReadBytes      *uint64 `json:"fetch_read_bytes"`
+	FetchReadAheadBytes *uint64 `json:"fetch_read_ahead_bytes"`
+	FetchHeadBytes      *uint64 `json:"fetch_head_bytes"`
+	FreedSegmentsBytes  *uint64 `json:"freed_segments_bytes"`
 }
+
+// figure is a figure a row has.
+func figure(n uint64) *uint64 { return &n }
 
 // Runtime is the runtime role.
 var Runtime = Role{
@@ -90,9 +93,28 @@ var Runtime = Role{
 	Reach:      "relay",
 	Memory: Memory{
 		Answering:           16777216,
-		FetchReadBytes:      65536,
-		FetchReadAheadBytes: 262144,
-		FetchHeadBytes:      262144,
-		FreedSegmentsBytes:  69905080,
+		FetchReadBytes:      figure(65536),
+		FetchReadAheadBytes: figure(262144),
+		FetchHeadBytes:      figure(262144),
+		FreedSegmentsBytes:  figure(69905080),
 	},
+}
+
+// Builds is the builds role.
+var Builds = Role{
+	Name:       "builds",
+	Key:        "LOCUS_BUILDS_KEY",
+	User:       "locus-builds",
+	UID:        10012,
+	Port:       4100,
+	RunDir:     "/run/locus/builds",
+	RunSize:    "16m",
+	HomeRoot:   "/var/lib/locus/homes/builds",
+	HomeSize:   "2g",
+	Pool:       "build",
+	UserPrefix: "locus-build",
+	FirstUID:   30001,
+	LastUID:    30016,
+	Reach:      "routed",
+	Memory:     Memory{Answering: 8388608},
 }

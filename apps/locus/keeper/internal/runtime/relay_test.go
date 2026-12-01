@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cyfr/locus/keeper/internal/count"
 	"github.com/cyfr/locus/keeper/internal/frame"
 	"github.com/cyfr/locus/keeper/internal/keeperclient"
 	"github.com/cyfr/locus/keeper/internal/runnerwire"
@@ -114,7 +115,7 @@ func (e *relayEnd) frames() []runnerwire.Frame {
 type relayRig struct {
 	t       *testing.T
 	host    *runtimetest.Host
-	count   *Count
+	count   *count.Count
 	log     *testLog
 	relay   *relay
 	end     *relayEnd
@@ -126,20 +127,20 @@ const relayRunner = "runner_relay_test"
 
 func newRelayRig(t *testing.T, options ...func(*runtimetest.AttemptOptions)) *relayRig {
 	t.Helper()
-	return relayOn(t, runtimetest.Start(t), NewCount(int64(locusroles.Runtime.Memory.Answering)), options...)
+	return relayOn(t, runtimetest.Start(t), count.New(int64(locusroles.Runtime.Memory.Answering)), options...)
 }
 
 // relayOn is a relay rig on host, its relay counting under count, as each
 // runner's relay of one service counts under the service's one count.
-func relayOn(t *testing.T, host *runtimetest.Host, count *Count, options ...func(*runtimetest.AttemptOptions)) *relayRig {
+func relayOn(t *testing.T, host *runtimetest.Host, answering *count.Count, options ...func(*runtimetest.AttemptOptions)) *relayRig {
 	t.Helper()
-	return relayAt(t, host, count, host.URL, options...)
+	return relayAt(t, host, answering, host.URL, options...)
 }
 
 // relayAt is relayOn's rig, its attempt minted on host and its relay bound
 // with configured as the address the service was given, where its calls go
 // when the assignment names none.
-func relayAt(t *testing.T, host *runtimetest.Host, count *Count, configured string, options ...func(*runtimetest.AttemptOptions)) *relayRig {
+func relayAt(t *testing.T, host *runtimetest.Host, answering *count.Count, configured string, options ...func(*runtimetest.AttemptOptions)) *relayRig {
 	t.Helper()
 	o := runtimetest.AttemptOptions{Service: testService, Boot: testBoot, Component: []byte("component")}
 	for _, option := range options {
@@ -151,7 +152,7 @@ func relayAt(t *testing.T, host *runtimetest.Host, count *Count, configured stri
 		t.Fatal(err)
 	}
 	end := &relayEnd{t: t, channel: channel, wake: make(chan struct{}, 1)}
-	r := &relayRig{t: t, host: host, count: count, log: &testLog{}, end: end, attempt: a}
+	r := &relayRig{t: t, host: host, count: answering, log: &testLog{}, end: end, attempt: a}
 	r.relay = startRelay(RelayParams{Options: RelayOptions{Host: NewHostClient(), Count: r.count},
 		Runner: relayRunner, Spawn: end, Log: r.log})
 	t.Cleanup(func() { r.relay.stop(); <-r.relay.done })
@@ -497,7 +498,7 @@ func TestACallWhoseAnswerIsLostIsAnsweredWithNoStatus(t *testing.T) {
 func TestARunnersCallGoesToTheMemberItsAssignmentNamesNotTheConfiguredAddress(t *testing.T) {
 	configured := runtimetest.Start(t)
 	issuer := runtimetest.Start(t)
-	r := relayAt(t, issuer, NewCount(int64(locusroles.Runtime.Memory.Answering)), configured.URL)
+	r := relayAt(t, issuer, count.New(int64(locusroles.Runtime.Memory.Answering)), configured.URL)
 	if r.attempt.Assignment.HostURL != issuer.URL {
 		t.Fatalf("the assignment names %q", r.attempt.Assignment.HostURL)
 	}
@@ -519,7 +520,7 @@ func TestARunnersCallGoesToTheMemberItsAssignmentNamesNotTheConfiguredAddress(t 
 // names, which issued the work, verifies and answers the call there.
 func TestARunnersCallGoesToTheConfiguredAddressWhenTheAssignmentNamesNone(t *testing.T) {
 	host := runtimetest.Start(t)
-	r := relayAt(t, host, NewCount(int64(locusroles.Runtime.Memory.Answering)), host.URL,
+	r := relayAt(t, host, count.New(int64(locusroles.Runtime.Memory.Answering)), host.URL,
 		func(o *runtimetest.AttemptOptions) { o.NoHostURL = true })
 	if r.attempt.Assignment.HostURL != "" {
 		t.Fatalf("the assignment names %q", r.attempt.Assignment.HostURL)

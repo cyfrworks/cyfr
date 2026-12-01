@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cyfr/locus/keeper/internal/listener"
 	"github.com/cyfr/locus/keeper/internal/protocol"
 	"github.com/cyfr/locus/keeper/internal/runtime/runtimetest"
 	"github.com/cyfr/locus/keeper/internal/wire/locuspool"
@@ -62,35 +63,20 @@ func TestAnOptionsStarIsRefusedAsAnyUnknownRequest(t *testing.T) {
 	}
 }
 
-// The server waits ReadTimeout for a request's head and for a
-// connection's next request, bounds the head at MaxHeaderBytes, and lets
-// the handler answer every request: the values the listener's server is
-// made with (no test waits out 60 s).
-func TestTheListenersServerIsMadeWithItsHeadsAndIdleWaitsAndItsHeadsBound(t *testing.T) {
-	srv := NewServer(nil, nil)
-	if srv.ReadHeaderTimeout != 60*time.Second || srv.IdleTimeout != 60*time.Second || srv.ReadTimeout != 0 ||
-		srv.WriteTimeout != 0 || srv.MaxHeaderBytes != 510_000 || !srv.DisableGeneralOptionsHandler {
-		t.Fatalf("the server is made with %+v", srv)
-	}
-	if ReadTimeout != 60*time.Second || BodyTimeout != 15*time.Second {
-		t.Fatalf("the timings are %v and %v", ReadTimeout, BodyTimeout)
-	}
-}
-
-// A head past MaxHeaderBytes (and net/http's 4,096 bytes of slack) is
+// A head past listener.MaxHeaderBytes (and net/http's 4,096 bytes of slack) is
 // refused 431 before anything of it is the handler's.
 func TestAHeadPastItsBoundIsRefused431(t *testing.T) {
 	addr, _ := doorListener(t)
-	pad := strings.Repeat("x", MaxHeaderBytes+4096+1)
+	pad := strings.Repeat("x", listener.MaxHeaderBytes+4096+1)
 	a, err := raw(t, addr, "POST /worker/v1/status HTTP/1.1\r\nHost: worker\r\nX-Pad: "+pad+"\r\nContent-Length: 0\r\n\r\n", 10*time.Second)
 	if err != nil || a.status != http.StatusRequestHeaderFieldsTooLarge {
 		t.Fatalf("a head past its bound was answered %+v, %v", a, err)
 	}
 }
 
-// A request's whole body must arrive within BodyTimeout of its head, as
+// A request's whole body must arrive within listener.BodyTimeout of its head, as
 // Bandit reads a declared body in one receive: one trickled a byte a second
-// is answered 408, empty, its connection closed, at BodyTimeout, never read
+// is answered 408, empty, its connection closed, at listener.BodyTimeout, never read
 // on for as long as its sender keeps on.
 func TestABodyThatDoesNotArriveWholeWithinItsTimeIsAnswered408(t *testing.T) {
 	addr, key := doorListener(t)
@@ -113,7 +99,7 @@ func TestABodyThatDoesNotArriveWholeWithinItsTimeIsAnswered408(t *testing.T) {
 			time.Sleep(time.Second) // sleep-ok: a sender trickling its body a byte a second
 		}
 	}()
-	_ = c.SetReadDeadline(time.Now().Add(BodyTimeout + 20*time.Second))
+	_ = c.SetReadDeadline(time.Now().Add(listener.BodyTimeout + 20*time.Second))
 	resp, err := http.ReadResponse(bufio.NewReader(c), nil)
 	took := time.Since(start)
 	if err != nil {
@@ -122,7 +108,7 @@ func TestABodyThatDoesNotArriveWholeWithinItsTimeIsAnswered408(t *testing.T) {
 	b, _ := io.ReadAll(resp.Body)
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusRequestTimeout || len(b) != 0 || !resp.Close ||
-		took < BodyTimeout-time.Second || took > BodyTimeout+5*time.Second {
+		took < listener.BodyTimeout-time.Second || took > listener.BodyTimeout+5*time.Second {
 		t.Fatalf("answered %d %q (closes %v) after %v", resp.StatusCode, b, resp.Close, took)
 	}
 }
@@ -135,7 +121,7 @@ func TestABodyThatDoesNotArriveWholeWithinItsTimeIsAnswered408(t *testing.T) {
 //     headers: Go reads the body and serves the request (here a signed pool
 //     request, answered with the keeper's report);
 //   - a request line of 10,100 bytes, a header of 10,100 and 61 headers,
-//     within MaxHeaderBytes: Go serves them;
+//     within listener.MaxHeaderBytes: Go serves them;
 //   - an Expect header other than 100-continue: net/http answers 417 before
 //     the handler sees the request, signed or not;
 //   - no Host: Go refuses it 400;
@@ -147,7 +133,7 @@ func TestTheSpellingsAndFramingsGoAnswersOtherwiseThanElixir(t *testing.T) {
 		answer: func(req protocol.Request) (any, error) { return protocol.NewReported(req.ID, report), nil }})
 	worker, _ := macenvelope.DecodeRoot(key.Hex)
 	body := `{"v":1,"after":41}`
-	signed := poolHeader(t, macenvelope.Label("runtime")+"/pool", locuspool.HeldPoolKey(worker), time.Now().UnixMilli(), []byte(body))
+	signed := poolHeader(t, macenvelope.Label("runtime")+"/pool", locuspool.HeldPoolKey("runtime", worker), time.Now().UnixMilli(), []byte(body))
 	auth := workerwire.AuthHeader + ": " + signed + "\r\n"
 	headers := strings.Repeat("X-Many: x\r\n", 61)
 	const reported = `{"v":1,"report":`

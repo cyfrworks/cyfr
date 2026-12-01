@@ -1,21 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-// Package locuspool is Prima.LocusPool's pool wire in Go, as the runtime
-// service serves it: the route the runtime answers its role's report on,
+// Package locuspool is Prima.LocusPool's pool wire in Go, as the Go
+// services serve it: the route each service answers its role's report on,
 // CYFR's signed request, the report the role's keeper gives, and the
 // answer written for CYFR. Prima's module is the one definition, and
 // tests/fixtures/locus_pool.json's wire holds this package to it. The
-// builds and backends services serve the same wire from Elixir until they
-// are rewritten, as their rows of the role table stay Elixir's.
+// backends service serves the same wire from Elixir until it is
+// rewritten, as its row of the role table stays Elixir's.
 //
 // A request is POST Route, its body {"v": 1, "after": rev} within
 // MaxRequestBytes, signed in macenvelope.AuthHeader as Prima.MacEnvelope
-// signs: the prefix cyfr-locus/v1/runtime/pool, the kind pool, the field
+// signs: the prefix cyfr-locus/v1/SERVICE/pool, the kind pool, the field
 // ts within WindowMs of the listener's clock, and the body's hash, under
-// the runtime's pool key, derived over the same label from the key the
-// runtime holds. No nonce is kept: the call reads only. The answer is
-// {"v": 1, "report": report}, plain.
+// the service's pool key, derived over the same label from the key the
+// service holds (HeldPoolKey). No nonce is kept: the call reads only. The
+// answer is {"v": 1, "report": report}, plain.
 package locuspool
 
 import (
@@ -55,30 +55,36 @@ var (
 	// ErrMalformed is a request body, a report or a counter that does
 	// not read, or a report no answer may carry.
 	ErrMalformed = errors.New("malformed")
+	// ErrDeclared is a body whose declared length is past MaxRequestBytes,
+	// refused before any of it is read.
+	ErrDeclared = errors.New("declared")
+	// ErrRead is a body that ran past MaxRequestBytes as it was read.
+	ErrRead = errors.New("read")
 )
 
-func envelope() macenvelope.Envelope {
+// envelope is service's pool envelope.
+func envelope(service string) macenvelope.Envelope {
 	return macenvelope.Envelope{
-		Prefix: macenvelope.Label("runtime") + "/pool",
+		Prefix: macenvelope.Label(service) + "/pool",
 		Kind:   "pool",
 		Fields: []macenvelope.Field{{Name: "ts", Type: macenvelope.Integer}},
 	}
 }
 
-// HeldPoolKey is the runtime's pool key, derived over its pool label from
-// the key the runtime service holds, its own worker key
-// (Prima.LocusPool.held_pool_key/2).
-func HeldPoolKey(held macenvelope.Key) macenvelope.Key {
-	return macenvelope.Derive(held, envelope().Prefix)
+// HeldPoolKey is service's pool key, derived over its pool label from the
+// key the service holds: the runtime's worker key, the builds service's
+// request key (Prima.LocusPool.held_pool_key/2).
+func HeldPoolKey(service string, held macenvelope.Key) macenvelope.Key {
+	return macenvelope.Derive(held, envelope(service).Prefix)
 }
 
 // VerifyHeader is the body hash a request's header names, once the header
-// is a v1 header of the runtime's pool envelope, its ts within WindowMs of
-// now (Unix ms) and its MAC that of poolKey; otherwise the first of
+// is a v1 header of service's pool envelope, its ts within WindowMs of now
+// (Unix ms) and its MAC that of poolKey; otherwise the first of
 // macenvelope.ErrUnknownVersion, macenvelope.ErrMalformed,
 // ErrOutsideWindow and ErrBadMAC. The zero Key verifies nothing.
-func VerifyHeader(poolKey macenvelope.Key, header string, now int64) (string, error) {
-	p, err := envelope().VerifyAt(poolKey, header, now, WindowMs)
+func VerifyHeader(service string, poolKey macenvelope.Key, header string, now int64) (string, error) {
+	p, err := envelope(service).VerifyAt(poolKey, header, now, WindowMs)
 	if err != nil {
 		return "", err
 	}
@@ -342,15 +348,29 @@ func Answer(r Report) ([]byte, error) {
 
 // Refusal is why the pool route refused a request (Locus.PoolRoute): a
 // header, Unauthorized, and its reason; a body past MaxRequestBytes,
-// TooLarge; a body that does not read, BadBody, and ErrVersion or
-// ErrMalformed; a keeper that does not answer, Unavailable.
+// TooLarge, and ErrDeclared or ErrRead; a body that does not read,
+// BadBody, and ErrVersion or ErrMalformed; a keeper that does not answer,
+// Unavailable. Its string is the vector's refusal: the stage, and its
+// reason after a space.
 type Refusal struct {
 	Stage  Stage
 	Reason error
 }
 
+// String is the refusal as the vectors name it, "unauthorized bad_mac" or
+// "unavailable".
+func (r Refusal) String() string {
+	stage := stageNames[r.Stage]
+	if r.Reason == nil {
+		return stage
+	}
+	return stage + " " + r.Reason.Error()
+}
+
 // Stage is where a pool request was refused.
 type Stage int
+
+var stageNames = map[Stage]string{Unauthorized: "unauthorized", TooLarge: "too_large", BadBody: "bad_body", Unavailable: "unavailable"}
 
 const (
 	_ Stage = iota

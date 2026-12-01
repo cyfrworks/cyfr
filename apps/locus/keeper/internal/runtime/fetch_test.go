@@ -19,6 +19,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cyfr/locus/keeper/internal/count"
 	"github.com/cyfr/locus/keeper/internal/runnerwire"
 	"github.com/cyfr/locus/keeper/internal/runtime/runtimetest"
 	"github.com/cyfr/locus/keeper/internal/wire/hostapi"
@@ -256,7 +257,7 @@ func TestEveryEgressPinOfTheVectorsCrossesTheServicesOwnAskAsItsBodyAndReadsAsIt
 		t.Fatal("the attempt's keys do not name its attempt")
 	}
 	s := &relayState{p: RelayParams{Runner: relayRunner, Log: &testLog{},
-		Options: RelayOptions{Host: NewHostClient(), Count: NewCount(int64(locusroles.Runtime.Memory.Answering))}}}
+		Options: RelayOptions{Host: NewHostClient(), Count: count.New(int64(locusroles.Runtime.Memory.Answering))}}}
 	for i, c := range append(v.Pins, v.Policy...) {
 		var body struct {
 			Args struct {
@@ -640,7 +641,7 @@ func TestAnAttachedFetchWhoseConnectionToCYFRIsCutAfterItsStatusEndsHTTPError(t 
 	chunk := append([]byte{0, 0, 0, byte(len(frame))}, frame...)
 	cyfr := rawCYFR(t, "HTTP/1.1 200 OK\r\ncontent-type: "+hostapi.FramesContentType+"\r\ntransfer-encoding: chunked\r\n\r\n"+
 		strconv.FormatInt(int64(len(chunk)), 16)+"\r\n"+string(chunk)+"\r\n", nil)
-	r := relayAt(t, runtimetest.Start(t), NewCount(int64(locusroles.Runtime.Memory.Answering)), cyfr,
+	r := relayAt(t, runtimetest.Start(t), count.New(int64(locusroles.Runtime.Memory.Answering)), cyfr,
 		func(o *runtimetest.AttemptOptions) { o.Egress, o.NoHostURL = openEgress, true })
 	got := r.read(r.attached("call_cut", "GET", "https://api.test/x", nil, nil), true)
 	if got.end != "http_error" || len(got.frames) != 1 || !bytes.Equal(got.frames[0], frame) {

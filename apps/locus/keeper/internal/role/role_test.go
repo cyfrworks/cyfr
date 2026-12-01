@@ -35,26 +35,32 @@ import (
 // runtime role (TestMain): its environment is otherwise the role's own.
 const helperEnv = "ROLE_TEST_SERVICE"
 
-// testServices are the services a helper boots: the runtime as the binary
+// testRoles are the roles a helper boots: the runtime as the binary
 // serves it (runtime_test.go plays the keeper it asks), a stand-in for it
 // that asks the keeper nothing, for what the role itself does whatever its
-// service, and one whose owner fails outside any handler.
-var testServices = map[string]Service{
-	"runtime": services["runtime"],
-	"stand-in": func(context.Context, Settings, runtime.Keeper, *Log) (http.Handler, error) {
+// service, one whose owner fails outside any handler, and the builds role
+// as the binary serves it (builds_test.go).
+var testRoles = map[string]role{
+	"runtime": roles["runtime"],
+	"stand-in": runtimeRole(func(context.Context, Settings, runtime.Keeper, *Log) (http.Handler, error) {
 		return http.NotFoundHandler(), nil
-	},
-	"failing-owner": func(context.Context, Settings, runtime.Keeper, *Log) (http.Handler, error) {
+	}),
+	"failing-owner": runtimeRole(func(context.Context, Settings, runtime.Keeper, *Log) (http.Handler, error) {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			go func() { panic("an owner of the role's state failed") }()
 			w.WriteHeader(http.StatusAccepted)
 		}), nil
-	},
+	}),
+	"builds": roles["builds"],
 }
 
 func TestMain(m *testing.M) {
 	if name := os.Getenv(helperEnv); name != "" {
-		os.Exit(run("runtime", nil, os.Environ(), os.Stdin, os.Stdout, os.Stderr, testServices[name]))
+		role := "runtime"
+		if name == "builds" {
+			role = "builds"
+		}
+		os.Exit(run(role, nil, os.Environ(), os.Stdin, os.Stdout, os.Stderr, testRoles[name]))
 	}
 	os.Exit(m.Run())
 }
@@ -700,7 +706,7 @@ func TestARoleWhoseListenerFailsEnds(t *testing.T) {
 // A role named nowhere, one this binary does not serve, or more than one is
 // refused with the usage line and ExitUsage, the keeper's own 64.
 func TestARoleOfNoNameItServesIsRefusedItsUsage(t *testing.T) {
-	for _, args := range [][]string{nil, {"builds"}, {"backends"}, {"runtime", "more"}} {
+	for _, args := range [][]string{nil, {"builds", "more"}, {"backends"}, {"runtime", "more"}} {
 		if code := Main(args); code != ExitUsage || ExitUsage != 64 {
 			t.Errorf("cyfr-locus role %q ended %d", args, code)
 		}

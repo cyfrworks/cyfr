@@ -4,9 +4,11 @@
 package builds
 
 import (
+	"context"
 	"os"
 	"os/exec"
 	"strings"
+	"time"
 
 	"github.com/cyfr/locus/keeper/internal/wire/builderprotocol"
 )
@@ -41,6 +43,11 @@ func environment(getenv func(string) string) map[string]string {
 	return env
 }
 
+// probePipeWait is how long the rustc probe's pipes are waited for once
+// the probe has ended or was ended: a child of the probe that holds its
+// standard output does not hold the answer.
+const probePipeWait = time.Second
+
 // available is whether a build of language can run here
 // (Locus.Builder.toolchain_available?/1). For Rust: cargo and rustc on
 // the role's PATH, and the wasm32-wasip2 target in the toolchain a build
@@ -51,31 +58,41 @@ func environment(getenv func(string) string) map[string]string {
 // environment less RUSTUP_TOOLCHAIN and with a build's names (environment):
 // the answer, trimmed, must be a directory. For JavaScript: node and npm
 // on the PATH. Any other language has no toolchain here.
-func available(language string) bool {
+//
+// The probe runs under ctx: once ctx ends, the probe's own process is
+// ended (its exact pid, as exec.CommandContext ends one) and its pipes
+// waited for probePipeWait at most, and the answer is ctx's error. Nothing
+// but a probe that runs asks ctx: a toolchain that is not on the PATH is
+// unavailable whatever ctx is.
+func available(ctx context.Context, language string) (bool, error) {
 	switch language {
 	case "rust":
 		if _, err := exec.LookPath("cargo"); err != nil {
-			return false
+			return false, nil
 		}
 		rustc, err := exec.LookPath("rustc")
 		if err != nil {
-			return false
+			return false, nil
 		}
-		cmd := exec.Command(rustc, "--print", "target-libdir", "--target", "wasm32-wasip2")
+		cmd := exec.CommandContext(ctx, rustc, "--print", "target-libdir", "--target", "wasm32-wasip2")
 		cmd.Dir = "/"
 		cmd.Env = probeEnvironment(os.Environ(), environment(os.Getenv))
+		cmd.WaitDelay = probePipeWait
 		out, err := cmd.Output()
 		if err != nil {
-			return false
+			if ctx.Err() != nil {
+				return false, ctx.Err()
+			}
+			return false, nil
 		}
 		info, err := os.Stat(trimElixir(string(out)))
-		return err == nil && info.IsDir()
+		return err == nil && info.IsDir(), nil
 	case "javascript":
 		_, node := exec.LookPath("node")
 		_, npm := exec.LookPath("npm")
-		return node == nil && npm == nil
+		return node == nil && npm == nil, nil
 	}
-	return false
+	return false, nil
 }
 
 // probeEnvironment is the role's environment less RUSTUP_TOOLCHAIN, with
@@ -96,10 +113,14 @@ func probeEnvironment(role []string, build map[string]string) []string {
 }
 
 // Toolchains is what each toolchain of the wire's languages reports on a
-// health answer (Locus.Builder.available_toolchains/0).
-func Toolchains() map[string]builderprotocol.Toolchain {
+// health answer (Locus.Builder.available_toolchains/0), its probe run under
+// ctx, the health request's: a probe ctx ended reports its toolchain not
+// available, to a client that is gone.
+func Toolchains(ctx context.Context) map[string]builderprotocol.Toolchain {
+	rust, _ := available(ctx, "rust")
+	javascript, _ := available(ctx, "javascript")
 	return map[string]builderprotocol.Toolchain{
-		"rust":       {Available: available("rust"), Command: "cargo", Description: "Rust -> WASM Component Model (cargo)"},
-		"javascript": {Available: available("javascript"), Command: "npm", Description: "JavaScript/React -> static bundle (npm + Vite)"},
+		"rust":       {Available: rust, Command: "cargo", Description: "Rust -> WASM Component Model (cargo)"},
+		"javascript": {Available: javascript, Command: "npm", Description: "JavaScript/React -> static bundle (npm + Vite)"},
 	}
 }

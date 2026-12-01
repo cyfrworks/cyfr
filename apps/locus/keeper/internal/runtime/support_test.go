@@ -21,6 +21,18 @@ import (
 // compile among it.
 const bounded = 60 * time.Second
 
+// waitFor waits for cond, bounded for a loaded host.
+func waitFor(t *testing.T, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(bounded)
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Fatalf("the condition did not come within %v", bounded)
+		}
+		time.Sleep(5 * time.Millisecond) // sleep-ok: a bounded poll of a condition only the code's state shows
+	}
+}
+
 // checkout is the checkout's root.
 var checkout = func() string { p, _ := filepath.Abs("../../../../.."); return p }()
 

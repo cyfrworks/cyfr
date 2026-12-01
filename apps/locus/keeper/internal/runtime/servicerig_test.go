@@ -21,8 +21,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cyfr/locus/keeper/internal/count"
 	"github.com/cyfr/locus/keeper/internal/frame"
 	"github.com/cyfr/locus/keeper/internal/keeperclient"
+	"github.com/cyfr/locus/keeper/internal/listener"
 	"github.com/cyfr/locus/keeper/internal/runnerwire"
 	"github.com/cyfr/locus/keeper/internal/runtime/runtimetest"
 	"github.com/cyfr/locus/keeper/internal/wire/locusroles"
@@ -98,7 +100,7 @@ func startService(t *testing.T, options ...func(*ServiceOptions)) *serviceRig {
 	r := &serviceRig{t: t, host: host, key: key, keeper: newPoolKeeper(t), log: &testLog{}, record: record}
 	o := ServiceOptions{
 		Credentials: creds, Boot: testBoot, Keeper: r.keeper, Host: NewHostClient(),
-		Count:   NewCount(int64(locusroles.Runtime.Memory.Answering)),
+		Count:   count.New(int64(locusroles.Runtime.Memory.Answering)),
 		IdleTTL: 15 * time.Minute, WatchdogGrace: 5 * time.Second, ReleaseGraceMs: 2000,
 		Nonces: &testNonces{until: map[string]int64{}}, Log: r.log,
 		pool: func(po *PoolOptions) { po.Command = poolRunner(r.record) },
@@ -118,7 +120,7 @@ func startService(t *testing.T, options ...func(*ServiceOptions)) *serviceRig {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := NewServer(svc.Handler(), stdlog.New(logLines{r.log}, "", 0))
+	srv := listener.NewServer(svc.Handler(), stdlog.New(logLines{r.log}, "", 0))
 	go func() { _ = srv.Serve(ln) }()
 	t.Cleanup(func() { _ = srv.Close() })
 	r.url = "http://" + ln.Addr().String()

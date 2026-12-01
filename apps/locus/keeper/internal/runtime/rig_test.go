@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cyfr/locus/keeper/internal/count"
 	"github.com/cyfr/locus/keeper/internal/keeperclient"
 	"github.com/cyfr/locus/keeper/internal/protocol"
 	"github.com/cyfr/locus/keeper/internal/runnerwire"
@@ -80,7 +81,7 @@ type rig struct {
 	host      *runtimetest.Host
 	launcher  *DirectLauncher
 	keeper    *scriptedKeeper
-	count     *Count
+	count     *count.Count
 	log       *testLog
 	heard     *mailbox[HandleEvent]
 	seen      []HandleEvent
@@ -95,7 +96,7 @@ func newRig(t *testing.T) *rig {
 	return &rig{
 		t: t, host: runtimetest.Start(t), launcher: launcher,
 		keeper: &scriptedKeeper{inner: launcher},
-		count:  NewCount(int64(locusroles.Runtime.Memory.Answering)), log: &testLog{},
+		count:  count.New(int64(locusroles.Runtime.Memory.Answering)), log: &testLog{},
 		heard: newMailbox[HandleEvent](), forwarded: newMailbox[runnerwire.Event](),
 	}
 }

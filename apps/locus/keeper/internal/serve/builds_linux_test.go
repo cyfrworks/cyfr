@@ -59,7 +59,7 @@ func largestRustPlan(t *testing.T) *builds.Plan {
 	req := builderprotocol.Request{AthanorID: "ath_builds", Language: "rust", TargetType: "reagent", Deadline: "0",
 		Sources: []builderprotocol.Source{{Path: "src/lib.rs", Bytes: []byte(lib)},
 			{Path: "src/filler.txt", Bytes: make([]byte, builderprotocol.MaxSourceBytes-len(lib))}}}
-	plan, err := builds.Prepare(req, builds.Options{})
+	plan, err := builds.Prepare(context.Background(), req, builds.Options{})
 	if err != nil {
 		t.Fatal(err)
 	}

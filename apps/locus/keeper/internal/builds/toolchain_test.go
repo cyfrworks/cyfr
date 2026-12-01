@@ -4,11 +4,14 @@
 package builds
 
 import (
+	"context"
+	"errors"
 	"maps"
 	"os"
 	"path/filepath"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/cyfr/locus/keeper/internal/wire/builderprotocol"
 )
@@ -34,25 +37,82 @@ echo "` + dir + `"
 `
 }
 
+// availableHere is whether language's toolchain is available, its probe
+// under no deadline.
+func availableHere(language string) bool {
+	ok, err := available(context.Background(), language)
+	return ok && err == nil
+}
+
+// A rustc probe that outlives the build's deadline is ended there, and a
+// child of it that holds its output does not hold the answer: Prepare
+// answers the deadline within probePipeWait of it, where the probe's child
+// would hold it four seconds more.
+func TestAProbeThatOutlivesTheDeadlineIsEndedAndAnsweredAsTheDeadline(t *testing.T) {
+	stubs(t, "/bin/sleep 4\n", "cargo", "rustc")
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	_, err := Prepare(ctx, request("rust", "reagent", false, "src/lib.rs", "x"), Options{})
+	if took := time.Since(start); !errors.Is(err, context.DeadlineExceeded) || took > 300*time.Millisecond+probePipeWait+time.Second {
+		t.Fatalf("Prepare answered %v after %v", err, took)
+	}
+}
+
+// A probe whose client leaves is ended, and Prepare answers the cancel,
+// which its owner answers no one with; a health answer's probe under an
+// ended context reports its toolchain not available.
+func TestAProbeWhoseClientLeavesIsEndedAndAnsweredAsTheCancel(t *testing.T) {
+	stubs(t, "exec /bin/sleep 30\n", "cargo", "rustc")
+	ctx, cancel := context.WithCancel(context.Background())
+	time.AfterFunc(200*time.Millisecond, cancel)
+	start := time.Now()
+	_, err := Prepare(ctx, request("rust", "reagent", false, "src/lib.rs", "x"), Options{})
+	if took := time.Since(start); !errors.Is(err, context.Canceled) || took > 5*time.Second {
+		t.Fatalf("Prepare answered %v after %v", err, took)
+	}
+	if Toolchains(ctx)["rust"].Available {
+		t.Error("a probe under an ended context reported rust available")
+	}
+}
+
+// A toolchain that is not on the PATH is unavailable whatever the deadline:
+// only a probe that ran past it is the deadline's.
+func TestAToolchainNotOnThePathIsUnavailableThoughTheDeadlinePassed(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
+	ended, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+	defer cancel()
+	for _, req := range []builderprotocol.Request{
+		request("rust", "reagent", false, "src/lib.rs", "x"),
+		request("javascript", "tincture", false, "package.json", "{}", "package-lock.json", "{}"),
+	} {
+		_, err := Prepare(ended, req, Options{})
+		var refused *Refused
+		if !errors.As(err, &refused) || refused.Refusal.Class() != "unavailable" {
+			t.Errorf("%s: %v, want unavailable", req.Language, err)
+		}
+	}
+}
+
 // Rust is available only where a build can run: cargo and rustc on the
 // PATH, and rustc's libdir for wasm32-wasip2 a directory
 // (builder_test.exs:156).
 func TestRustIsAvailableOnlyWhereABuildCanRun(t *testing.T) {
 	libdir := t.TempDir()
 	stubs(t, rustcAnswering(filepath.Join(libdir, "missing")), "cargo", "rustc")
-	if available("rust") {
+	if availableHere("rust") {
 		t.Error("available with a libdir that is not there")
 	}
 	stubs(t, rustcAnswering(libdir), "cargo", "rustc")
-	if !available("rust") {
+	if !availableHere("rust") {
 		t.Error("unavailable with cargo, rustc and the target's libdir")
 	}
 	stubs(t, rustcAnswering(libdir), "rustc")
-	if available("rust") {
+	if availableHere("rust") {
 		t.Error("available with rustc alone")
 	}
 	stubs(t, rustcAnswering(libdir), "cargo")
-	if available("rust") {
+	if availableHere("rust") {
 		t.Error("available with cargo alone")
 	}
 }
@@ -65,14 +125,14 @@ func TestRustIsAvailableOnlyWhereABuildCanRun(t *testing.T) {
 func TestARelativePathNamesNoToolchain(t *testing.T) {
 	dir := stubs(t, rustcAnswering(t.TempDir()), "cargo", "rustc", "node", "npm")
 	for _, language := range []string{"rust", "javascript"} {
-		if !available(language) {
+		if !availableHere(language) {
 			t.Fatalf("%s unavailable with its programs on an absolute PATH", language)
 		}
 	}
 	t.Chdir(filepath.Dir(dir))
 	t.Setenv("PATH", filepath.Base(dir))
 	for _, language := range []string{"rust", "javascript"} {
-		if available(language) {
+		if availableHere(language) {
 			t.Errorf("%s available on the relative PATH %s", language, filepath.Base(dir))
 		}
 	}
@@ -104,7 +164,7 @@ done
 	t.Setenv("TMPDIR", inside)
 	t.Setenv("RUSTUP_TOOLCHAIN", "nightly")
 	t.Setenv("RUSTUP_HOME", "")
-	if !available("rust") {
+	if !availableHere("rust") {
 		t.Fatal("the target was asked where a rust-toolchain.toml or RUSTUP_TOOLCHAIN chose another toolchain")
 	}
 }
@@ -114,20 +174,20 @@ done
 // (builder_test.exs:206).
 func TestJavaScriptNeedsNodeAndNpmAndOtherLanguagesHaveNone(t *testing.T) {
 	stubs(t, "exit 0\n", "node", "npm")
-	if !available("javascript") {
+	if !availableHere("javascript") {
 		t.Error("unavailable with node and npm")
 	}
 	stubs(t, "exit 0\n", "node")
-	if available("javascript") {
+	if availableHere("javascript") {
 		t.Error("available with node alone")
 	}
 	stubs(t, "exit 0\n", "npm")
-	if available("javascript") {
+	if availableHere("javascript") {
 		t.Error("available with npm alone")
 	}
 	stubs(t, "exit 0\n", "cargo", "rustc", "node", "npm", "python", "go")
 	for _, language := range []string{"python", "go", ""} {
-		if available(language) {
+		if availableHere(language) {
 			t.Errorf("%q has a toolchain", language)
 		}
 	}
@@ -138,7 +198,7 @@ func TestJavaScriptNeedsNodeAndNpmAndOtherLanguagesHaveNone(t *testing.T) {
 // (builder_test.exs:140).
 func TestEachLanguageReportsItsToolchain(t *testing.T) {
 	stubs(t, "exit 0\n", "node", "npm")
-	got := Toolchains()
+	got := Toolchains(context.Background())
 	if !slices.Equal(slices.Sorted(maps.Keys(got)), []string{"javascript", "rust"}) {
 		t.Fatalf("languages %v", slices.Sorted(maps.Keys(got)))
 	}

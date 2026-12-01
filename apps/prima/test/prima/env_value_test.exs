@@ -163,19 +163,25 @@ defmodule Prima.EnvValueTest do
     end
   end
 
-  describe "port/2" do
-    test "is a port from 1 to 65535, or nil when unset" do
-      assert {:ok, nil} = EnvValue.port(env(%{}), "K")
-      assert {:ok, 1} = EnvValue.port(env(%{"K" => "1"}), "K")
-      assert {:ok, 4100} = EnvValue.port(env(%{"K" => " 4100 "}), "K")
-      assert {:ok, 65_535} = EnvValue.port(env(%{"K" => "65535"}), "K")
+  describe "port/3" do
+    test "is a port within its range, or nil when unset" do
+      assert {:ok, nil} = EnvValue.port(env(%{}), "K", 1..65_535)
+      assert {:ok, 1} = EnvValue.port(env(%{"K" => "1"}), "K", 1..65_535)
+      assert {:ok, 4100} = EnvValue.port(env(%{"K" => " 4100 "}), "K", 1..65_535)
+      assert {:ok, 65_535} = EnvValue.port(env(%{"K" => "65535"}), "K", 1..65_535)
+      assert {:ok, 0} = EnvValue.port(env(%{"K" => "0"}), "K", 0..65_535)
 
       for bad <- ~w(0 65536 -1 4100a http 4100.0) do
         assert {:error, message} =
-                 EnvValue.port(env(%{"LOCUS_BUILDS_PORT" => bad}), "LOCUS_BUILDS_PORT")
+                 EnvValue.port(env(%{"LOCUS_BUILDS_PORT" => bad}), "LOCUS_BUILDS_PORT", 1..65_535)
 
         assert message =~ "LOCUS_BUILDS_PORT"
         assert message =~ "port from 1 to 65535"
+      end
+
+      for bad <- ~w(65536 -1) do
+        assert {:error, message} = EnvValue.port(env(%{"K" => bad}), "K", 0..65_535)
+        assert message =~ "port from 0 to 65535"
       end
     end
   end

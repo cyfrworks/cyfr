@@ -295,7 +295,7 @@ func TestWhatAServiceHoldsOfTheFramesItWritesIsTheCountedVectors(t *testing.T) {
 		t.Fatalf("%d bodies, %d pieces, %d refusals", len(v.Bodies), len(v.Pieces), len(v.Refusals))
 	}
 	if EnvelopeBytes != v.EnvelopeBytes || ChunkBytes != v.ChunkBytes || AnswerRoom != v.AnswerRoom ||
-		locusroles.Runtime.Memory.FetchReadAheadBytes != v.ReadAheadBytes || ReadAheadRoom != v.ReadAheadRoom {
+		*locusroles.Runtime.Memory.FetchReadAheadBytes != v.ReadAheadBytes || ReadAheadRoom != v.ReadAheadRoom {
 		t.Errorf("envelope %d, chunk %d, answer room %d, read-ahead room %d", EnvelopeBytes, ChunkBytes, AnswerRoom, ReadAheadRoom)
 	}
 	for _, r := range v.Bodies {

@@ -1,17 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-package runtime
+// Package count is a role's one answering count: the bytes a role's
+// service holds to answer its clients, asked for before they are made and
+// given back once they are gone. Each role makes its own from its own
+// figure (package locusroles).
+package count
 
 import (
 	"context"
 	"sync"
 )
 
-// Count is the runtime's one answering count: every byte the service holds
-// to answer or send a runner is asked for here before it is made, and given
-// back once it is gone. Its bound is the runtime role's answering figure
-// (locusroles.Runtime.Memory.Answering).
+// Count is a role's one answering count: every byte its service holds to
+// answer is asked for here before it is made, and given back once it is
+// gone. Its bound is the role's answering figure (locusroles.Runtime's or
+// locusroles.Builds' Memory.Answering).
 //
 // An ask is granted in arrival order while the count has room: an ask waits
 // while any ask before it waits, so a small ask never overtakes a large one
@@ -51,8 +55,8 @@ type countAsk struct {
 	granted chan *Grant // buffered 1: the grant, once given
 }
 
-// NewCount is a count of bound bytes.
-func NewCount(bound int64) *Count { return &Count{bound: bound} }
+// New is a count of bound bytes.
+func New(bound int64) *Count { return &Count{bound: bound} }
 
 // Held is what the count's grants hold now.
 func (c *Count) Held() int64 {
@@ -69,9 +73,10 @@ func (c *Count) Ask(ctx context.Context, bytes int64) (*Grant, bool) {
 	return c.ask(ctx, bytes, 0)
 }
 
-// AskLeaving is Ask for an ask that waits on a runner's credit or on an
-// upstream before it gives its room back: granted only while leave bytes
-// stay free beside it, behind every plain ask that waits.
+// AskLeaving is Ask for an ask that waits on something outside the count
+// (a runner's credit, an upstream) before it gives its room back: granted
+// only while leave bytes stay free beside it, behind every plain ask that
+// waits.
 func (c *Count) AskLeaving(ctx context.Context, bytes, leave int64) (*Grant, bool) {
 	return c.ask(ctx, bytes, leave)
 }

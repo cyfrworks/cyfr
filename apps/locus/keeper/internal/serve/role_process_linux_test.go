@@ -46,8 +46,9 @@ func (l *keeperLog) String() string {
 	return l.buf.String()
 }
 
-// runtimeRole is a keeper whose one role is the runtime, its command
-// cyfr-locus's own `role runtime`, its spawns' pool of reach.
+// runtimeRole is a keeper whose one role is a Go role, the runtime's by
+// default, its command cyfr-locus's own `role NAME`, its spawns' pool of
+// reach.
 type runtimeRole struct {
 	*keeper
 	r       *role
@@ -56,6 +57,17 @@ type runtimeRole struct {
 }
 
 func newRuntimeRole(t *testing.T, reach string) *runtimeRole {
+	t.Helper()
+	// The runtime role's pool is the keeper's runner pool, whose size its
+	// service asks for as it boots.
+	return newGoRole(t, RoleSpec{Name: "runtime", UID: testRoleUID, Port: 4300, Floor: true, Self: true},
+		pool.Spec{Name: runtime.RunnerPool, First: 39011, Last: 39012, Reach: reach},
+		map[string]string{"LOCUS_RUNTIME_HOST_API_URL": "http://cyfr-1:4300"})
+}
+
+// newGoRole is a keeper whose one role is rs, a self role, its spawns'
+// pool spec, its environment the role's key and env.
+func newGoRole(t *testing.T, rs RoleSpec, spec pool.Spec, env map[string]string) *runtimeRole {
 	t.Helper()
 	k := newKeeper(t)
 	boundAt(t, 64<<20)
@@ -83,17 +95,14 @@ func newRuntimeRole(t *testing.T, reach string) *runtimeRole {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The runtime role's pool is the keeper's runner pool, whose size its
-	// service asks for as it boots.
-	spec := pool.Spec{Name: runtime.RunnerPool, First: 39011, Last: 39012, Reach: reach}
 	k.s.pools[spec.Name] = pool.New(spec)
 	for uid := spec.First; uid <= spec.Last; uid++ {
 		k.s.accounts[uid] = Account{UID: uid, GID: uid, Name: strconv.Itoa(uid)}
 	}
 	k.s.cfg.Pools = append(k.s.cfg.Pools, spec)
 	// A self role, as the image's command line makes it: the keeper's own
-	// executable runs it as `role runtime`, with no command after --.
-	rs := RoleSpec{Name: "runtime", UID: testRoleUID, Port: 4300, Pool: spec.Name, Floor: true, Self: true}
+	// executable runs it as `role NAME`, with no command after --.
+	rs.Pool = spec.Name
 	r := &role{spec: rs, pool: spec, account: Account{UID: rs.UID, GID: rs.UID, Name: rs.User()},
 		runDir: filepath.Join(k.s.runRoot, rs.Name), homeRoot: k.homes}
 	if r.groups, r.leaf, err = tree.Role(rs.Name, 0, rs.Floor); err != nil {
@@ -104,12 +113,14 @@ func newRuntimeRole(t *testing.T, reach string) *runtimeRole {
 		t.Fatal(err)
 	}
 	t.Setenv(rs.KeyEnv(), strings.Repeat("ab", 32))
-	t.Setenv("LOCUS_RUNTIME_HOST_API_URL", "http://cyfr-1:4300")
+	for name, value := range env {
+		t.Setenv(name, value)
+	}
 	k.s.cfg.Command = nil
 	rr := &runtimeRole{keeper: k, r: r, log: log, running: make(chan struct{})}
 	c, err := k.s.startRole(r)
 	if err != nil {
-		t.Fatalf("the runtime role: %v", err)
+		t.Fatalf("the %s role: %v", rs.Name, err)
 	}
 	k.s.publishRole(r, c)
 	go func() {
@@ -122,7 +133,7 @@ func newRuntimeRole(t *testing.T, reach string) *runtimeRole {
 		select {
 		case <-rr.running:
 		case <-time.After(30 * time.Second):
-			t.Error("the runtime role did not end")
+			t.Errorf("the %s role did not end", rs.Name)
 		}
 		r.leaf.KillBy(time.Now())
 		_ = r.leaf.Remove()
@@ -253,4 +264,37 @@ func TestAGoRoleThatLosesItsChannelPastItsEndsBoundEndsTheKeeper(t *testing.T) {
 		t.Fatalf("the keeper ended %d; its log:\n%s", rr.s.endCode, rr.log)
 	}
 	release()
+}
+
+// The builds role runs under the keeper as its own `role builds`, its
+// channel on fd 3 and its attach socket in the keeper's run folder, and
+// ends at its channel's loss, which may cut a build's unavailable line
+// (stated difference S2): the keeper retires every spawn it held and
+// starts it again alone (application_test.exs:52, :128; plan 17.2). Its
+// health over HTTP is the role package's test.
+func TestTheBuildsRoleUnderTheKeeperEndsAtItsChannelsLossAndStartsAgainAlone(t *testing.T) {
+	br := newGoRole(t, RoleSpec{Name: "builds", UID: testRoleUID, Port: 4100, Self: true},
+		pool.Spec{Name: "build", First: 39011, Last: 39012, Reach: pool.ReachRouted},
+		map[string]string{"LOCUS_BUILDS_PORT": "0", "LOCUS_BUILDS_BIND": "127.0.0.1"})
+	var first *client
+	for deadline := time.Now().Add(30 * time.Second); first == nil; first = br.standing() {
+		if time.Now().After(deadline) {
+			t.Fatalf("the builds role did not stand; the keeper's log:\n%s", br.log)
+		}
+		time.Sleep(20 * time.Millisecond) // sleep-ok: a bounded poll for the role's channel
+	}
+	shutKeepersSide(t, first)
+	ended(t, first)
+	for deadline := time.Now().Add(30 * time.Second); ; {
+		if again := br.standing(); again != nil && again != first && !again.proc.reaped() {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the role did not start again; the keeper's log:\n%s", br.log)
+		}
+		time.Sleep(20 * time.Millisecond) // sleep-ok: a bounded poll for the role's start again
+	}
+	if !strings.Contains(br.log.String(), "role builds: ") || !strings.Contains(br.log.String(), "every spawn it held is retired, and it starts again alone") {
+		t.Fatalf("the keeper's log:\n%s", br.log)
+	}
 }

@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"syscall"
 
+	"github.com/cyfr/locus/keeper/internal/listener"
 	"github.com/cyfr/locus/keeper/internal/wire/wirejson"
 	"github.com/cyfr/locus/keeper/internal/wire/workerwire"
 )
@@ -149,7 +150,7 @@ func signalControl(s *Service, w http.ResponseWriter, r *http.Request) {
 // signalAsk is a signal route's body read: a runner's id and a signal of
 // controlSignals, its two members and no other.
 func signalAsk(w http.ResponseWriter, r *http.Request) (string, syscall.Signal, bool) {
-	body, over, err := readBounded(w, r, signalBodyBytes)
+	body, over, err := listener.ReadBody(w, r, signalBodyBytes)
 	if over || err != nil {
 		return "", 0, false
 	}

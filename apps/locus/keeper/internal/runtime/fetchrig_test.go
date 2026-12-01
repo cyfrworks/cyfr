@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cyfr/locus/keeper/internal/count"
 	"github.com/cyfr/locus/keeper/internal/runnerwire"
 	"github.com/cyfr/locus/keeper/internal/runtime/runtimetest"
 	"github.com/cyfr/locus/keeper/internal/wire/locusroles"
@@ -30,21 +31,26 @@ var openEgress = map[string]any{
 	"schemes": []any{"http", "https"}, "private_ips": []any{},
 }
 
+// answering is the runtime role's answering figure, the bound of a rig's
+// count.
+var answering = int64(locusroles.Runtime.Memory.Answering)
+
 // newFetchRig is a relay rig whose attempt's edge admits the test hosts,
-// and whose host pins api.test and its subdomains to loopback.
+// and whose host pins api.test and its subdomains to loopback, on a count
+// of answering bytes.
 func newFetchRig(t *testing.T, options ...func(*runtimetest.AttemptOptions)) *relayRig {
 	t.Helper()
-	return fetchRigOn(t, runtimetest.Start(t), NewCount(int64(locusroles.Runtime.Memory.Answering)), options...)
+	return fetchRigOn(t, runtimetest.Start(t), count.New(answering), options...)
 }
 
 // fetchRigOn is newFetchRig's rig on host and count.
-func fetchRigOn(t *testing.T, host *runtimetest.Host, count *Count, options ...func(*runtimetest.AttemptOptions)) *relayRig {
+func fetchRigOn(t *testing.T, host *runtimetest.Host, answering *count.Count, options ...func(*runtimetest.AttemptOptions)) *relayRig {
 	t.Helper()
 	all := append([]func(*runtimetest.AttemptOptions){func(o *runtimetest.AttemptOptions) {
 		o.Egress = openEgress
 	}}, options...)
 	host.Pins(map[string]string{"api.test": "127.0.0.1", "other.test": "127.0.0.1"}, time.Minute)
-	return relayOn(t, host, count, all...)
+	return relayOn(t, host, answering, all...)
 }
 
 // pin is the pin CYFR grants the runner's own egress_pin of url, through

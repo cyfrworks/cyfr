@@ -12,8 +12,8 @@ import (
 
 // Keeper is what the builder asks of the keeper that runs its builds: a
 // build's place, of kind build for its athanor (Place), the drop of a place
-// no spawn named (Drop), and its spawn in the pool build, naming the place
-// and no bound (Spawn). In the image it is the keeper itself, through the
+// no spawn named (Drop), its spawn in the pool build, naming the place and
+// no bound (Spawn), and the role's report, for the pool route (Ask). In the image it is the keeper itself, through the
 // role's client (Keepers). The test build alone also has the direct
 // launcher, which runs a build as a plain child of the role (directlaunch.go),
 // and the tests a scripted keeper for what no real keeper does.
@@ -30,6 +30,9 @@ type Keeper interface {
 	Spawn(req protocol.Request) (Spawn, error)
 	// Drop frees a place no spawn named.
 	Drop(id string)
+	// Ask sends req and answers the keeper's reply, of the reply's own
+	// type (a report's is protocol.Reported), or its refusal.
+	Ask(ctx context.Context, req protocol.Request) (any, error)
 }
 
 // Placed is a place the keeper made: the memory bound its spawn will run
@@ -74,6 +77,10 @@ func (k clientKeeper) Spawn(req protocol.Request) (Spawn, error) {
 }
 
 func (k clientKeeper) Drop(id string) { k.c.Drop(id) }
+
+func (k clientKeeper) Ask(ctx context.Context, req protocol.Request) (any, error) {
+	return k.c.Ask(ctx, req)
+}
 
 // Logger is the builder's log: its lines carry ids, sizes and reasons,
 // never a source, a line of a build's log, a key or a body.

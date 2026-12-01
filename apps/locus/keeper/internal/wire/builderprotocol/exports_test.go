@@ -31,7 +31,7 @@ var checkPackages = []string{".", "../pathsafety", "../../protocol", "../../role
 // one fails a request closed, never lets one in, as Go's own are.
 var sentinels = map[string][]string{
 	"../macenvelope": {"ErrBadMAC", "ErrMalformed", "ErrNoKey", "ErrOutsideWindow", "ErrUnknownVersion", "ErrUnsealable"},
-	"../locuspool":   {"ErrBadMAC", "ErrMalformed", "ErrOutsideWindow", "ErrVersion"},
+	"../locuspool":   {"ErrBadMAC", "ErrDeclared", "ErrMalformed", "ErrOutsideWindow", "ErrRead", "ErrVersion"},
 }
 
 // No check of these packages reads a value another package can change. A

@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/cyfr/locus/keeper/internal/admission"
+	"github.com/cyfr/locus/keeper/internal/count"
 	"github.com/cyfr/locus/keeper/internal/runtime/runtimetest"
 	"github.com/cyfr/locus/keeper/internal/wire/wirejson"
 	"github.com/cyfr/locus/keeper/internal/wire/workerwire"
@@ -68,7 +69,7 @@ const (
 // host telling each run's close to the loop waiting for it.
 type loadRig struct {
 	*serviceRig
-	count *Count
+	count *count.Count
 	// fetch is the call document of a fetch of the upstream: the probe's
 	// test:probe/api@0.1.0#in-turn with one fetch, its body read whole.
 	fetch string
@@ -172,15 +173,15 @@ func startLoad(t *testing.T, runners int, figure int64) *loadRig {
 	go func() { _ = upstream.Serve(ln) }()
 	t.Cleanup(func() { _ = upstream.Close() })
 
-	var count *Count
+	var answering *count.Count
 	r := startService(t, realRunners, func(o *ServiceOptions) {
 		// The floor is counted beside the loops' runners, or each refill of it
 		// has a kept runner give way and most runs start on a fresh runner
 		// that compiles its reagent anew.
 		o.Keeper.(*poolKeeper).uids = runners + admission.FloorRunners
-		count = o.Count
+		answering = o.Count
 	})
-	lr.serviceRig, lr.count = r, count
+	lr.serviceRig, lr.count = r, answering
 	lr.fetch = fmt.Sprintf(`{"function":"test:probe/api@0.1.0#in-turn","args":{"ops":[{"fetch":{"method":"get","url":"http://api.test:%d/page",`+
 		`"headers":[],"body":"","fill":0,"end":true}}]}}`, ln.Addr().(*net.TCPAddr).Port)
 	lr.closes, lr.parents = map[string]chan map[string]any{}, map[string]runtimetest.Attempt{}

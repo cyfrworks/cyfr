@@ -23,6 +23,7 @@ import (
 
 	"github.com/cyfr/locus/keeper/internal/runtime"
 	"github.com/cyfr/locus/keeper/internal/runtime/runtimetest"
+	"github.com/cyfr/locus/keeper/internal/wire/builderprotocol"
 	"github.com/cyfr/locus/keeper/internal/wire/workerwire"
 )
 
@@ -34,9 +35,16 @@ import (
 // build's runtime role with that runner.
 const helperRunner = "ROLE_TEST_RUNNER"
 
+// helperBuilds, set, has a re-run of this test binary boot as the test
+// build's builds role.
+const helperBuilds = "ROLE_TEST_BUILDS"
+
 func TestMain(m *testing.M) {
+	if os.Getenv(helperBuilds) != "" {
+		os.Exit(run("builds", nil, os.Environ(), os.Stdin, os.Stdout, os.Stderr, roles["builds"]))
+	}
 	if runner := os.Getenv(helperRunner); runner != "" {
-		os.Exit(run("runtime", []string{"--runner", runner}, os.Environ(), os.Stdin, os.Stdout, os.Stderr, services["runtime"]))
+		os.Exit(run("runtime", []string{"--runner", runner}, os.Environ(), os.Stdin, os.Stdout, os.Stderr, roles["runtime"]))
 	}
 	os.Exit(m.Run())
 }
@@ -290,7 +298,7 @@ func TestTheTestBuildsRoleRefusesABindThatIsNotLoopback(t *testing.T) {
 			"LOCUS_RUNTIME_PORT=0", "LOCUS_RUNTIME_BIND=" + bind, "LOCUS_RUNTIME_ATTACH_DIR=" + t.TempDir()}
 		ended := make(chan int, 1)
 		go func() {
-			ended <- run("runtime", []string{"--runner", "/nowhere/cyfr-runner"}, env, strings.NewReader(""), &stdout, &stderr, services["runtime"])
+			ended <- run("runtime", []string{"--runner", "/nowhere/cyfr-runner"}, env, strings.NewReader(""), &stdout, &stderr, roles["runtime"])
 		}()
 		var code int
 		select {
@@ -302,5 +310,64 @@ func TestTheTestBuildsRoleRefusesABindThatIsNotLoopback(t *testing.T) {
 			stderr.String() != FatalPrefix+"LOCUS_RUNTIME_BIND="+bind+" is not a loopback address: the test build's runtime role, whose test control is unsigned, binds loopback alone\n" {
 			t.Errorf("a bind of %s ended %d, printing %q", bind, code, stderr.String())
 		}
+	}
+}
+
+// The test build's builds role boots with no keeper's channel on port 0,
+// a port of the system's choosing its ready line names, as B4's helper
+// reads it, answers health there, refuses the pool's report its launcher
+// does not keep, listens on that one socket, and ends ExitLost when its
+// standard input ends; a bind that is not loopback is refused, the one
+// rule of a test build.
+func TestTheTestBuildsBuildsRoleBootsOnPortZeroAndEndsWithItsInput(t *testing.T) {
+	cmd := exec.Command(os.Args[0])
+	cmd.Env = []string{helperBuilds + "=1", "LOCUS_BUILDS_KEY=" + strings.Repeat("ab", 32), "LOCUS_BUILDS_PORT=0",
+		"LOCUS_BUILDS_BIND=127.0.0.1", "HOME=" + t.TempDir(), "GOCOVERDIR=" + t.TempDir(), "TMPDIR=" + t.TempDir()}
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stderr := &bytes.Buffer{}
+	cmd.Stderr = stderr
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = stdin.Close(); _ = cmd.Process.Kill(); _ = cmd.Wait() })
+	line, _ := bufio.NewReader(stdout).ReadString('\n')
+	addr, ok := strings.CutPrefix(strings.TrimSpace(line), "[Locus] builds ready on ")
+	if _, port, _ := strings.Cut(addr, ":"); !ok || !strings.HasPrefix(addr, "127.0.0.1:") || port == "0" {
+		t.Fatalf("the ready line is %q", line)
+	}
+	resp, err := http.Post("http://"+addr+builderprotocol.HealthRoute, "application/json", strings.NewReader(`{"version":4}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != 200 {
+		t.Fatalf("health was answered %d", resp.StatusCode)
+	}
+	equal(t, "the role's listening sockets", listening(t, cmd.Process.Pid), []string{addr})
+	_ = stdin.Close()
+	done := make(chan struct{})
+	go func() { _ = cmd.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(30 * time.Second):
+		t.Fatal("the role did not end when its input ended")
+	}
+	if code := cmd.ProcessState.ExitCode(); code != ExitLost ||
+		!strings.Contains(stderr.String(), "the keeper's channel is lost (its standard input ended); the builds role ends") {
+		t.Fatalf("the role ended %d; its standard error: %s", code, stderr.String())
+	}
+	var out, errs bytes.Buffer
+	code := run("builds", nil, []string{"LOCUS_BUILDS_KEY=" + strings.Repeat("ab", 32), "LOCUS_BUILDS_PORT=0", "LOCUS_BUILDS_BIND=0.0.0.0"},
+		strings.NewReader(""), &out, &errs, roles["builds"])
+	if code != ExitConfig || out.Len() != 0 ||
+		errs.String() != FatalPrefix+"LOCUS_BUILDS_BIND=0.0.0.0 is not a loopback address: the test build's builds role binds loopback alone\n" {
+		t.Fatalf("a bind of 0.0.0.0 ended %d, printing %q", code, errs.String())
 	}
 }

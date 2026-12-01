@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/cyfr/locus/keeper/internal/count"
 	"github.com/cyfr/locus/keeper/internal/runnerwire"
 	"github.com/cyfr/locus/keeper/internal/runtime/runtimetest"
 	"github.com/cyfr/locus/keeper/internal/wire/locusroles"
@@ -125,7 +126,7 @@ func reportsHost(t *testing.T) (*runtimetest.Host, Credentials) {
 
 func exited(t *testing.T, c Credentials, hostURL string, refusal string, memory *string) (reported, string) {
 	return NewHostClient().runnerExited(context.Background(), c, testBoot, at{member: "cyfr@m#boot_m", hostURL: hostURL},
-		"runner_1", []string{"att_1"}, refusal, memory, NewCount(int64(locusroles.Runtime.Memory.Answering)), &testLog{})
+		"runner_1", []string{"att_1"}, refusal, memory, count.New(int64(locusroles.Runtime.Memory.Answering)), &testLog{})
 }
 
 // A runner's exit is reported signed with the service's dispatch key, under

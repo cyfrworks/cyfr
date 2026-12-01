@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cyfr/locus/keeper/internal/count"
 	"github.com/cyfr/locus/keeper/internal/frame"
 	"github.com/cyfr/locus/keeper/internal/keeperclient"
 	"github.com/cyfr/locus/keeper/internal/protocol"
@@ -384,7 +385,7 @@ func ordersRun(t *testing.T, seed uint64, steps int) {
 			told = append(told, ordersTold{e: e, at: time.Now()})
 			recMu.Unlock()
 		},
-		Relay:         RelayOptions{Host: NewHostClient(), Count: NewCount(1 << 20)},
+		Relay:         RelayOptions{Host: NewHostClient(), Count: count.New(1 << 20)},
 		WatchdogGrace: time.Second, IdleTTL: time.Hour, Log: &testLog{},
 		retireBound: 150 * time.Millisecond,
 		clock:       func() time.Time { return start.Add(time.Duration(clock.Load()) * time.Millisecond) },
@@ -779,7 +780,7 @@ func TestEveryRelayDataEventIsGivenItsWordOnce(t *testing.T) {
 		id := fmt.Sprintf("runner_words_%d", i)
 		events := newMailbox[HandleEvent]()
 		h := StartHandle(HandleOptions{ID: id, ServiceID: testService, Boot: testBoot, Keeper: k, Command: []string{"x"},
-			Owner: events.Put, Relay: RelayOptions{Host: NewHostClient(), Count: NewCount(1 << 20)},
+			Owner: events.Put, Relay: RelayOptions{Host: NewHostClient(), Count: count.New(1 << 20)},
 			WatchdogGrace: time.Second, Log: &testLog{}})
 		until := func(kind HandleEventKind) {
 			deadline := time.After(bounded)
@@ -835,7 +836,7 @@ func TestEveryRelayDataEventIsGivenItsWordOnceThoughTheHandleFails(t *testing.T)
 			events.Put(e)
 		}
 		h := StartHandle(HandleOptions{ID: id, ServiceID: testService, Boot: testBoot, Keeper: k, Command: []string{"x"},
-			Owner: owner, Relay: RelayOptions{Host: NewHostClient(), Count: NewCount(1 << 20)},
+			Owner: owner, Relay: RelayOptions{Host: NewHostClient(), Count: count.New(1 << 20)},
 			WatchdogGrace: time.Second, Log: &testLog{}})
 		deadline := time.After(bounded)
 		for ready := false; !ready; {

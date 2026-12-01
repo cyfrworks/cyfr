@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/cyfr/locus/keeper/internal/admission"
+	"github.com/cyfr/locus/keeper/internal/count"
 	"github.com/cyfr/locus/keeper/internal/keeperclient"
 	"github.com/cyfr/locus/keeper/internal/pool"
 	"github.com/cyfr/locus/keeper/internal/protocol"
@@ -248,7 +249,7 @@ func runtimePool(t *testing.T, ck *clientKeeper, script string) (*runtime.Pool, 
 	p, err := runtime.StartPool(ctx, runtime.PoolOptions{
 		ServiceID: runtimeService, Boot: runtimeBoot, Keeper: keeper,
 		Command: []string{"/bin/sh", "-c", script}, Owner: heard.put,
-		Relay:         runtime.RelayOptions{Host: runtime.NewHostClient(), Count: runtime.NewCount(16 << 20)},
+		Relay:         runtime.RelayOptions{Host: runtime.NewHostClient(), Count: count.New(16 << 20)},
 		WatchdogGrace: 5 * time.Second, IdleTTL: 15 * time.Minute, Log: log,
 	})
 	if err != nil {
@@ -440,7 +441,7 @@ func TestEveryEndOfAHandleOnTheKeepersOwnServer(t *testing.T) {
 			id := "runner_" + randomHex(8)
 			h := runtime.StartHandle(runtime.HandleOptions{ID: id, ServiceID: runtimeService, Boot: runtimeBoot,
 				Keeper: runtime.Keepers(ck.client), Command: []string{"/bin/sh", "-c", c.script}, Owner: heard.put,
-				Relay: runtime.RelayOptions{Host: runtime.NewHostClient(), Count: runtime.NewCount(16 << 20)},
+				Relay: runtime.RelayOptions{Host: runtime.NewHostClient(), Count: count.New(16 << 20)},
 				Log:   &runtimeLog{}, WatchdogGrace: 5 * time.Second})
 			heard.until(t, "the attach", func(e runtime.HandleEvent) bool { return e.Kind == runtime.RunnerReady })
 			if c.end != nil {
@@ -481,7 +482,7 @@ func TestEveryEndOfAHandleOnTheKeepersOwnServer(t *testing.T) {
 		id := "runner_" + randomHex(8)
 		h := runtime.StartHandle(runtime.HandleOptions{ID: id, ServiceID: runtimeService, Boot: runtimeBoot,
 			Keeper: runtime.Keepers(ck.client), Command: []string{"/bin/sh", "-c", holdRunner}, Owner: owner,
-			Relay: runtime.RelayOptions{Host: runtime.NewHostClient(), Count: runtime.NewCount(16 << 20)},
+			Relay: runtime.RelayOptions{Host: runtime.NewHostClient(), Count: count.New(16 << 20)},
 			Log:   &runtimeLog{}, WatchdogGrace: 5 * time.Second})
 		heard.until(t, "the failure", func(e runtime.HandleEvent) bool { return e.Kind == runtime.RunnerFailed })
 		heard.until(t, "the release", func(e runtime.HandleEvent) bool { return e.Kind == runtime.RunnerReleased })
@@ -494,7 +495,7 @@ func TestEveryEndOfAHandleOnTheKeepersOwnServer(t *testing.T) {
 		id := "runner_" + randomHex(8)
 		h := runtime.StartHandle(runtime.HandleOptions{ID: id, ServiceID: runtimeService, Boot: runtimeBoot,
 			Keeper: runtime.Keepers(ck.client), Command: []string{"/bin/sh", "-c", holdRunner}, Owner: heard.put,
-			Relay: runtime.RelayOptions{Host: runtime.NewHostClient(), Count: runtime.NewCount(16 << 20)},
+			Relay: runtime.RelayOptions{Host: runtime.NewHostClient(), Count: count.New(16 << 20)},
 			Log:   &runtimeLog{}, WatchdogGrace: 5 * time.Second})
 		heard.until(t, "the attach", func(e runtime.HandleEvent) bool { return e.Kind == runtime.RunnerReady })
 		ck.client.Close()
@@ -535,7 +536,7 @@ func TestARunnerWhoseRelayEndsWhileItWritesOnItIsReleasedOnTheKeeper(t *testing.
 	script := onWord + `printf x >&4; while :; do printf yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy >&4 || exit 0; done`
 	h := runtime.StartHandle(runtime.HandleOptions{ID: id, ServiceID: runtimeService, Boot: runtimeBoot,
 		Keeper: runtime.Keepers(ck.client), Command: []string{"/bin/sh", "-c", script}, Owner: heard.put,
-		Relay: runtime.RelayOptions{Host: runtime.NewHostClient(), Count: runtime.NewCount(16 << 20)},
+		Relay: runtime.RelayOptions{Host: runtime.NewHostClient(), Count: count.New(16 << 20)},
 		Log:   &slowRelayEnd{}, WatchdogGrace: 5 * time.Second})
 	heard.until(t, "the attach", func(e runtime.HandleEvent) bool { return e.Kind == runtime.RunnerReady })
 	word(h)

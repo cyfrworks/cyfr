@@ -10,6 +10,7 @@ import (
 	"io"
 	"time"
 
+	"github.com/cyfr/locus/keeper/internal/count"
 	"github.com/cyfr/locus/keeper/internal/runnerwire"
 	"github.com/cyfr/locus/keeper/internal/wire/hostapi"
 	"github.com/cyfr/locus/keeper/internal/wire/locuspool"
@@ -51,7 +52,7 @@ func NewCredentials(serviceID, keyHex, hostURL string) (Credentials, error) {
 	return Credentials{
 		ServiceID: serviceID, HostURL: base,
 		Dispatch: workerauth.DispatchKey(worker), DispatchSeal: workerauth.DispatchSealKey(worker),
-		Pool: locuspool.HeldPoolKey(worker),
+		Pool: locuspool.HeldPoolKey("runtime", worker),
 	}, nil
 }
 
@@ -80,12 +81,12 @@ const (
 // report posts one of the service's own reports, callback's body, signed
 // with its dispatch key under its service and boot and posted to hostURL,
 // as hostapi.Report says: each try signed afresh, each within its window
-// and ctx, its answer asked of count as its reading begins, twice what it
-// declares, and held until it is read. It answers what it came to, and why
+// and ctx, its answer asked of the answering count as its reading begins,
+// twice what it declares, and held until it is read. It answers what it came to, and why
 // not where it did not come to true: no answer carries a key or a body.
-func (h *HostClient) report(ctx context.Context, c Credentials, boot, hostURL, callback string, body []byte, count *Count, log Logger) (reported, string) {
+func (h *HostClient) report(ctx context.Context, c Credentials, boot, hostURL, callback string, body []byte, answering *count.Count, log Logger) (reported, string) {
 	unsent := true
-	var grants []*Grant
+	var grants []*count.Grant
 	defer func() {
 		for _, g := range grants {
 			g.Return()
@@ -104,7 +105,7 @@ func (h *HostClient) report(ctx context.Context, c Credentials, boot, hostURL, c
 		cctx, cancel := context.WithTimeout(ctx, callWindow)
 		defer cancel()
 		posted := h.Post(cctx, hostURL, callback, header, body, func(n int64) bool {
-			g, ok := count.Ask(cctx, 2*n)
+			g, ok := answering.Ask(cctx, 2*n)
 			grants = append(grants, g)
 			return ok
 		})
@@ -144,12 +145,12 @@ func (h *HostClient) report(ctx context.Context, c Credentials, boot, hostURL, c
 // at names, at its address (Prima.HostAPI.runner_exited/2): with the
 // code of the keeper's refusal of it where CYFR has words for one
 // (workerapi.Reported), and the memory limit that ended it, if one did.
-func (h *HostClient) runnerExited(ctx context.Context, c Credentials, boot string, at at, runner string, attempts []string, refusal string, memory *string, count *Count, log Logger) (reported, string) {
+func (h *HostClient) runnerExited(ctx context.Context, c Credentials, boot string, at at, runner string, attempts []string, refusal string, memory *string, answering *count.Count, log Logger) (reported, string) {
 	body, err := exitBody(at.member, runner, attempts, refusal, memory)
 	if err != nil {
 		return reportedNot, "malformed"
 	}
-	return h.report(ctx, c, boot, at.hostURL, "runner_exited", body, count, log)
+	return h.report(ctx, c, boot, at.hostURL, "runner_exited", body, answering, log)
 }
 
 // exitBody is a runner_exited report's body.
@@ -172,12 +173,12 @@ func exitBody(member, runner string, attempts []string, refusal string, memory *
 // hostapi.MaxReportEvents, to the configured address, naming no member
 // (Prima.HostAPI.report_events_args/1): each record an event's name,
 // measurements and metadata.
-func (h *HostClient) reportEvents(ctx context.Context, c Credentials, boot string, events []runnerwire.Event, count *Count, log Logger) (reported, string) {
+func (h *HostClient) reportEvents(ctx context.Context, c Credentials, boot string, events []runnerwire.Event, answering *count.Count, log Logger) (reported, string) {
 	body, err := eventsBody(events)
 	if err != nil {
 		return reportedNot, "malformed"
 	}
-	return h.report(ctx, c, boot, c.HostURL, "report_events", body, count, log)
+	return h.report(ctx, c, boot, c.HostURL, "report_events", body, answering, log)
 }
 
 // eventsBody is a report_events batch's body.

@@ -17,6 +17,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cyfr/locus/keeper/internal/count"
+	"github.com/cyfr/locus/keeper/internal/listener"
 	"github.com/cyfr/locus/keeper/internal/runtime"
 	"github.com/cyfr/locus/keeper/internal/runtime/runtimetest"
 	"github.com/cyfr/locus/keeper/internal/wire/locusroles"
@@ -78,7 +80,7 @@ func TestAHandlersPanicFailsItsOwnRequestAloneUnderTheKeeper(t *testing.T) {
 	})
 	svc, err := runtime.StartService(ctx, runtime.ServiceOptions{
 		Credentials: creds, Boot: runtimeBoot, Keeper: keeper, Command: []string{"/bin/sh", "-c", holdRunner},
-		Host: runtime.NewHostClient(), Count: runtime.NewCount(int64(locusroles.Runtime.Memory.Answering)),
+		Host: runtime.NewHostClient(), Count: count.New(int64(locusroles.Runtime.Memory.Answering)),
 		IdleTTL: 15 * time.Minute, WatchdogGrace: 5 * time.Second, ReleaseGraceMs: 2000,
 		Nonces: everyNonce{}, Log: log,
 	})
@@ -101,7 +103,7 @@ func TestAHandlersPanicFailsItsOwnRequestAloneUnderTheKeeper(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := runtime.NewServer(wrapped, stdlog.New(logLines{log}, "", 0))
+	srv := listener.NewServer(wrapped, stdlog.New(logLines{log}, "", 0))
 	go func() { _ = srv.Serve(ln) }()
 	t.Cleanup(func() { _ = srv.Close() })
 	url := "http://" + ln.Addr().String()
