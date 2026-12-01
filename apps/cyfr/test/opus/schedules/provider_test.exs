@@ -526,7 +526,7 @@ defmodule Opus.Schedules.ProviderTest do
       # A successor takes the slot over after this member read it.
       {1, _} =
         Arca.Repo.update_all(
-          Ecto.Query.from(l in Arca.Schemas.CellLease, where: l.node == ^slot.node),
+          Ecto.Query.from(l in Arca.Schemas.Lease, where: l.node == ^slot.node),
           set: [owner: slot.node <> "#boot_b", generation: slot.generation + 1]
         )
 
