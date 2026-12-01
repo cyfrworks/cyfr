@@ -1362,6 +1362,9 @@ defmodule Prima.LocusBackendsTest do
     defp text_of(%{"repeat" => c, "bytes" => n} = t),
       do: Map.get(t, "text", "") <> String.duplicate(c, n) <> Map.get(t, "last", "")
 
+    defp text_of(%{"repeat_byte" => b, "bytes" => n} = t),
+      do: Map.get(t, "text", "") <> :binary.copy(<<b>>, n)
+
     defp text_of(%{"base64" => b}), do: Base.decode64!(b)
     defp text_of(text) when is_binary(text), do: text
 
@@ -1463,37 +1466,122 @@ defmodule Prima.LocusBackendsTest do
       end
     end
 
-    test "an answer's lines cost what the codec writes them as, and read as a recv or an output answers" do
-      for c <- @vectors["buffer"], c["kind"] == "take", t <- c["takes"] do
-        entries = t["lines"] || t["chunks"]
+    # A session's entries as the text frames and bounds them: each line as
+    # answered, or each chunk, with its number, its charge and its cost.
+    defp entries_of(c) do
+      written = Enum.map_join(c["writes"], &text_of/1)
 
-        unless entries == [] do
-          cost =
-            Enum.sum_by(entries, fn
-              %{"text" => text} -> byte_size(Jason.encode!(text)) + 32
-              %{"bytes" => bytes} -> byte_size(Base.encode64(bytes)) + 32
-            end)
-
-          assert cost == t["cost"], c["name"]
+      entries =
+        if c["mode"] == "terminal" do
+          for chunk <- chunked(written), do: {chunk, byte_size(Base.encode64(chunk)) + 32}
+        else
+          written
+          |> String.split("\n")
+          |> Enum.drop(-1)
+          |> Enum.map(&(&1 |> String.trim_trailing("\r") |> String.replace_invalid()))
+          |> Enum.map(&{&1, byte_size(Jason.encode!(&1)) + 32})
         end
 
-        type = if c["mode"] == "terminal", do: :output, else: :recv
-        member = if type == :output, do: :chunks, else: :lines
+      numbered = Enum.with_index(entries, 1)
 
-        items =
-          Enum.map(entries, fn
-            %{"seq" => seq, "text" => text} -> %{seq: seq, text: text}
-            %{"seq" => seq, "bytes" => bytes} -> %{seq: seq, bytes: bytes}
+      charges =
+        Enum.map(numbered, fn {{data, _}, _} ->
+          byte_size(data) + LocusBackends.line_charge_bytes()
+        end)
+
+      {kept, _} = within(Enum.reverse(charges), 0, 0, [])
+      {Enum.take(numbered, -length(kept)), length(numbered) + 1}
+    end
+
+    # An answer past after within bound, as the text takes it: the first
+    # whatever it costs, then each next whose cost fits with those before.
+    defp take_of({entries, next}, after_seq, bound) do
+      past = Enum.filter(entries, fn {_, seq} -> seq > after_seq end)
+
+      {taken, cost} =
+        Enum.reduce_while(past, {[], 0}, fn {{data, cost}, seq}, {taken, total} ->
+          if taken != [] and total + cost > bound,
+            do: {:halt, {taken, total}},
+            else: {:cont, {taken ++ [{data, seq}], total + cost}}
+        end)
+
+      first =
+        case past do
+          [{_, seq} | _] -> seq
+          [] -> next
+        end
+
+      {taken, cost, max(first - after_seq - 1, 0)}
+    end
+
+    test "an answer takes the first entry past its after whatever it costs, then what fits, as the text says" do
+      cases = for c <- @vectors["buffer"], c["kind"] == "take", do: c
+      assert length(cases) >= 4
+
+      for c <- cases do
+        entries = entries_of(c)
+
+        # The cases' afters never fall, so the entries an after lets go of
+        # are those at or below it.
+        for t <- c["takes"] do
+          {taken, cost, dropped} = take_of(entries, t["after"], t["bound"])
+          want = t["lines"] || t["chunks"]
+
+          assert Enum.map(want, &{text_of(&1["text"] || &1["bytes"]), &1["seq"]}) == taken,
+                 c["name"]
+
+          assert {cost, dropped} == {t["cost"], t["dropped"]}, c["name"]
+
+          type = if c["mode"] == "terminal", do: :output, else: :recv
+          member = if type == :output, do: :chunks, else: :lines
+
+          items =
+            Enum.map(taken, fn {data, seq} ->
+              if type == :output, do: %{seq: seq, bytes: data}, else: %{seq: seq, text: data}
+            end)
+
+          assert {:ok, _} =
+                   LocusBackends.encode_session_answer(type, %{
+                     member => items,
+                     dropped: dropped,
+                     running: true
+                   }),
+                 c["name"]
+        end
+      end
+    end
+
+    test "past the unread bound a buffer drops its oldest entries, then the stderr it keeps whole" do
+      cases = for c <- @vectors["buffer"], c["kind"] == "drop", do: c
+      assert length(cases) >= 2
+
+      for c <- cases do
+        charges = Enum.map(c["lines"], &(byte_size(&1) + LocusBackends.line_charge_bytes()))
+        stderr = byte_size(c["stderr"])
+
+        {left, dropped} =
+          Enum.reduce_while(charges, {charges, 0}, fn _, {left, dropped} ->
+            if Enum.sum(left) + stderr > c["drop_to"],
+              do: {:cont, {tl(left), dropped + 1}},
+              else: {:halt, {left, dropped}}
           end)
 
-        assert {:ok, _body} =
-                 LocusBackends.encode_session_answer(type, %{
-                   member => items,
-                   dropped: t["dropped"],
-                   running: true
-                 }),
+        kept = if Enum.sum(left) + stderr > c["drop_to"], do: 0, else: stderr
+        tail = if kept == 0, do: "", else: LocusBackends.mask(c["stderr"], c["secrets"])
+        want = c["expect"]
+
+        assert {length(left), dropped, Enum.sum(left) + kept, kept, tail} ==
+                 {want["count"], want["dropped"], want["held"], want["kept_bytes"],
+                  want["stderr_tail"]},
                c["name"]
       end
+    end
+
+    test "values are masked longest first by their bytes, those of equal length in the order given" do
+      assert @vectors["masking_order"] != []
+
+      for c <- @vectors["masking_order"],
+          do: assert(LocusBackends.mask(c["input"], c["secrets"]) == c["output"], c["name"])
     end
 
     test "a stderr tail is masked whole, then cut to its bound and made text" do

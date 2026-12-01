@@ -22,8 +22,14 @@
 //
 // A body is read as Prima reads it (wirejson): its bound first, then the
 // version before the type, then exactly the type's members, then each
-// member. A refusal is a code alone: nothing a body carries reaches an
-// error's text or a log through this package.
+// member. A refusal is a code alone. An error names a member by its path,
+// or a variable by its name, the names a body chose among them, and never
+// a member's value. Lines, Buffer and Masker hold a session's output or an
+// owner's credentials, and print as their names alone, as Keys does.
+//
+// A line is bounded as written and as answered (Lines), so no line a
+// program writes reaches an answer writer's refusal: the writers' own
+// bounds stay, the check of that invariant.
 package locusbackends
 
 import (

@@ -4,6 +4,7 @@
 package locusbackends
 
 import (
+	"bytes"
 	"encoding/base64"
 	"encoding/json"
 	"reflect"
@@ -67,12 +68,13 @@ func text(t *testing.T, raw json.RawMessage) []byte {
 		return []byte(s)
 	}
 	var m struct {
-		Base64 *string         `json:"base64"`
-		Repeat string          `json:"repeat"`
-		Bytes  int             `json:"bytes"`
-		Text   string          `json:"text"`
-		Then   json.RawMessage `json:"then"`
-		Last   string          `json:"last"`
+		Base64     *string         `json:"base64"`
+		RepeatByte *byte           `json:"repeat_byte"`
+		Repeat     string          `json:"repeat"`
+		Bytes      int             `json:"bytes"`
+		Text       string          `json:"text"`
+		Then       json.RawMessage `json:"then"`
+		Last       string          `json:"last"`
 	}
 	if err := json.Unmarshal(raw, &m); err != nil {
 		t.Fatalf("%s: %v", raw, err)
@@ -85,6 +87,9 @@ func text(t *testing.T, raw json.RawMessage) []byte {
 		return b
 	}
 	out := []byte(m.Text + strings.Repeat(m.Repeat, m.Bytes))
+	if m.RepeatByte != nil {
+		out = append([]byte(m.Text), bytes.Repeat([]byte{*m.RepeatByte}, m.Bytes)...)
+	}
 	if m.Then != nil {
 		out = append(out, text(t, m.Then)...)
 	}
@@ -102,6 +107,9 @@ type bufferCase struct {
 	Expect   json.RawMessage   `json:"expect"`
 	Takes    []json.RawMessage `json:"takes"`
 	Bound    uint64            `json:"bound"`
+	LinesIn  []string          `json:"lines"`
+	StderrIn string            `json:"stderr"`
+	DropTo   uint64            `json:"drop_to"`
 	PassedBy string            `json:"passed_by"`
 	Holdings []struct {
 		Holder string `json:"holder"`
@@ -164,7 +172,7 @@ func TestASessionsLinesAreFramedAndBufferedAsTheVectorsSay(t *testing.T) {
 			killed = killed || k
 		}
 		// Every line the framer buffers is one an answer carries.
-		all, _ := b.Take(0, 1<<62)
+		all, _, _ := b.Take(0, 1<<62)
 		answered := RecvAnswer{Running: true}
 		for _, e := range all {
 			answered.Lines = append(answered.Lines, Line{Seq: e.Seq, Text: string(e.Data)})
@@ -187,7 +195,7 @@ func TestASessionsLinesAreFramedAndBufferedAsTheVectorsSay(t *testing.T) {
 			t.Errorf("%s: killed %t", c.Name, killed)
 		}
 		if want.Lines != nil || want.Count == 0 {
-			got, _ := b.Take(0, 1<<62)
+			got, _, _ := b.Take(0, 1<<62)
 			if len(got) != len(want.Lines) {
 				t.Errorf("%s: %d lines, the vectors %d", c.Name, len(got), len(want.Lines))
 				continue
@@ -228,7 +236,7 @@ func TestATerminalsBytesAreMaskedAndChunkedAsTheVectorsSay(t *testing.T) {
 			Chunks []entryWant `json:"chunks"`
 		}
 		_ = json.Unmarshal(c.Expect, &want)
-		got, _ := b.Take(0, 1<<62)
+		got, _, _ := b.Take(0, 1<<62)
 		if len(got) != len(want.Chunks) {
 			t.Errorf("%s: %d chunks, the vectors %d", c.Name, len(got), len(want.Chunks))
 			continue
@@ -264,17 +272,16 @@ func TestAnAnswerCostsAndTakesWhatTheVectorsSay(t *testing.T) {
 			var want struct {
 				After   uint64      `json:"after"`
 				Bound   uint64      `json:"bound"`
-				Grant   uint64      `json:"grant"`
 				Cost    uint64      `json:"cost"`
 				Lines   []entryWant `json:"lines"`
 				Chunks  []entryWant `json:"chunks"`
 				Dropped uint64      `json:"dropped"`
 			}
 			_ = json.Unmarshal(raw, &want)
-			if cost := b.Cost(want.After, want.Bound); cost != want.Cost {
+			got, cost, dropped := b.Take(want.After, want.Bound)
+			if cost != want.Cost {
 				t.Errorf("%s take %d: cost %d, the vectors %d", c.Name, i, cost, want.Cost)
 			}
-			got, dropped := b.Take(want.After, want.Grant)
 			entries := append(want.Lines, want.Chunks...)
 			if dropped != want.Dropped || len(got) != len(entries) {
 				t.Errorf("%s take %d: %d entries, %d dropped", c.Name, i, len(got), dropped)
@@ -329,8 +336,8 @@ func TestPastTheUnreadBoundTheHolderHoldingMostDrops(t *testing.T) {
 	}
 }
 
-// DropTo drops the oldest first, counted, and cuts the stderr kept last.
-func TestDropToDropsTheOldestThenCutsTheStderrKept(t *testing.T) {
+// DropTo drops the oldest first, counted, and the stderr kept last, whole.
+func TestDropToDropsTheOldestThenTheStderrKeptWhole(t *testing.T) {
 	b := NewBuffer(false)
 	for _, l := range []string{"aaaa", "bbbb"} {
 		b.Append([]byte(l))
@@ -344,8 +351,8 @@ func TestDropToDropsTheOldestThenCutsTheStderrKept(t *testing.T) {
 		t.Fatalf("after one drop: %d from %d, %d dropped", b.Count(), b.FirstSeq(), b.Dropped())
 	}
 	b.DropTo(4)
-	if b.Count() != 0 || b.Held() != 4 || b.StderrTail(nil) != "6789" || b.StderrBytes() != 10 {
-		t.Fatalf("after the cut: %d held, tail %q", b.Held(), b.StderrTail(nil))
+	if b.Count() != 0 || b.Held() != 0 || b.StderrTail(nil) != "" || b.StderrBytes() != 10 {
+		t.Fatalf("after the drop: %d held, tail %q", b.Held(), b.StderrTail(nil))
 	}
 }
 
@@ -481,6 +488,72 @@ func TestValidTextReplacesEachMaximalSubpart(t *testing.T) {
 	} {
 		if got := ValidText([]byte(in)); got != want {
 			t.Errorf("ValidText(%q) is %q, not %q", in, got, want)
+		}
+	}
+}
+
+// Past the unread bound a holder with no entries left drops the stderr it
+// keeps whole: cut to its last bytes, a status's tail would begin within a
+// credential the cut split, which masking the cut part no longer finds.
+func TestTheUnreadBoundDropsTheKeptStderrWholeNeverItsEnd(t *testing.T) {
+	secret := "sk-canary-0123456789abcdef"
+	b := NewBuffer(false)
+	b.Stderr([]byte("error: token " + secret + " was refused\n"))
+	if tail := b.StderrTail(Masked([]string{secret})); strings.Contains(tail, "0123456789abcdef") {
+		t.Fatalf("before the drop the tail shows it: %q", tail)
+	}
+	b.DropTo(b.Held() - 23)
+	if tail := b.StderrTail(Masked([]string{secret})); tail != "" || b.StderrKept() != 0 || b.Held() != 0 {
+		t.Errorf("after the unread bound's drop the tail is %q, %d bytes kept", tail, b.StderrKept())
+	}
+	if b.StderrBytes() == 0 {
+		t.Error("the bytes written are forgotten with the bytes kept")
+	}
+}
+
+// An error names a member by its path, or a variable by its name, the
+// names a body chose among them, and never a member's value.
+func TestAnErrorNamesAMemberAndNeverAValue(t *testing.T) {
+	for body, named := range map[string]string{
+		`{"version":9,"type":"homes","whatever-the-sender-wrote":1}`: "whatever-the-sender-wrote",
+		`{"version":9,"type":"sync","owner":{"athanor":"a","server":"s"},"e":1,"lease_ms":1,"idle_ms":1,"programs":[{"name":"p","command":"c","env_names":["LOCUS_WHATEVER"],"home":"scratch"}],"sealed":"AA"}`: "LOCUS_WHATEVER",
+	} {
+		if _, err := ReadControl([]byte(body)); err == nil || !strings.Contains(err.Error(), named) {
+			t.Errorf("the error of a body naming %s is %v", named, err)
+		}
+	}
+	for body, value := range map[string]string{
+		`{"version":9,"type":"sync","owner":{"athanor":"a","server":"s"},"e":1,"lease_ms":1,"idle_ms":1,"programs":[{"name":"p","command":"run vault:secret-value-xyz","env_names":[],"home":"scratch"}],"sealed":"AA"}`: "secret-value-xyz",
+		`{"version":9,"type":"remove_disk","athanor":"ath with VALUEXYZ"}`:                   "VALUEXYZ",
+		`{"version":9,"type":"home","op":"reset","athanor":"a","home_id":"bad id VALUEXYZ"}`: "VALUEXYZ",
+		`{"version":9,"type":"renew","lease_ms":"VALUEXYZ","owners":[]}`:                     "VALUEXYZ",
+	} {
+		if _, err := ReadControl([]byte(body)); err == nil || strings.Contains(err.Error(), value) {
+			t.Errorf("the error of a body holding %s is %v", value, err)
+		}
+	}
+}
+
+// Past the unread bound a buffer drops its oldest entries, then the stderr
+// it keeps whole, as the drop cases say.
+func TestPastTheUnreadBoundABufferDropsAsTheVectorsSay(t *testing.T) {
+	for _, c := range bufferCases(t, "drop") {
+		b := NewBuffer(false)
+		for _, l := range c.LinesIn {
+			b.Append([]byte(l))
+		}
+		b.Stderr([]byte(c.StderrIn))
+		b.DropTo(c.DropTo)
+		var want struct {
+			Count   int    `json:"count"`
+			Dropped uint64 `json:"dropped"`
+			Held    uint64 `json:"held"`
+			Kept    uint64 `json:"kept_bytes"`
+			Tail    string `json:"stderr_tail"`
+		}
+		_ = json.Unmarshal(c.Expect, &want)
+		if b.Count() != want.Count || b.Dropped() != want.Dropped || b.Held() != want.Held || b.StderrKept() != want.Kept || b.StderrTail(Masked(c.Secrets)) != want.Tail {
+			t.Errorf("%s: %d entries, %d dropped, %d held, %d kept, tail %q", c.Name, b.Count(), b.Dropped(), b.Held(), b.StderrKept(), b.StderrTail(Masked(c.Secrets)))
 		}
 	}
 }

@@ -5,17 +5,18 @@ package locusbackends
 
 import (
 	"bytes"
+	"fmt"
+	"io"
 	"sort"
 	"strings"
-	"unicode/utf8"
 )
 
 // Masked are the values masking replaces, of an owner's credential values
 // (Prima's masked_values): each value and its last word after a space, so
 // a value given with its scheme ("Bearer <token>") is masked bare too, of
-// at least eight bytes, each once, the longest first. Prima orders them by
-// String.length/1, which counts graphemes; here a character is a rune,
-// which a credential's characters are.
+// at least eight bytes, each once, the longest first by bytes and those of
+// equal length in the order given, so a value that holds another is masked
+// whole.
 func Masked(secrets []string) []string {
 	var values []string
 	seen := map[string]bool{}
@@ -28,9 +29,7 @@ func Masked(secrets []string) []string {
 			}
 		}
 	}
-	sort.SliceStable(values, func(i, j int) bool {
-		return utf8.RuneCountInString(values[i]) > utf8.RuneCountInString(values[j])
-	})
+	sort.SliceStable(values, func(i, j int) bool { return len(values[i]) > len(values[j]) })
 	return values
 }
 
@@ -42,34 +41,6 @@ func Mask(text string, values []string) string {
 		text = strings.ReplaceAll(text, v, maskMarker)
 	}
 	return text
-}
-
-// MaskValue is a JSON value as wirejson reads one with every string in it
-// masked, an object's member names among them; of two names masked alike
-// the later in byte order is kept, as Prima's map is built.
-func MaskValue(v any, values []string) any {
-	switch t := v.(type) {
-	case string:
-		return Mask(t, values)
-	case []any:
-		out := make([]any, len(t))
-		for i, e := range t {
-			out[i] = MaskValue(e, values)
-		}
-		return out
-	case map[string]any:
-		names := make([]string, 0, len(t))
-		for name := range t {
-			names = append(names, name)
-		}
-		sort.Strings(names)
-		out := make(map[string]any, len(t))
-		for _, name := range names {
-			out[Mask(name, values)] = MaskValue(t[name], values)
-		}
-		return out
-	}
-	return v
 }
 
 // Masker masks a terminal's output as a stream (Prima's masker/1): a value
@@ -95,7 +66,9 @@ func NewMasker(secrets []string) *Masker {
 	return m
 }
 
-func (*Masker) String() string { return "Masker(..)" }
+func (Masker) String() string             { return "Masker(..)" }
+func (Masker) GoString() string           { return "Masker(..)" }
+func (Masker) Format(f fmt.State, _ rune) { _, _ = io.WriteString(f, "Masker(..)") }
 
 // Chunk is the next bytes of the output masked: every value they complete
 // replaced with [REDACTED], and the end of them that begins one held back.

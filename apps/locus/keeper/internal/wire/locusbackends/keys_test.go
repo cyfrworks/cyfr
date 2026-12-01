@@ -399,7 +399,7 @@ func TestMaskingIsTheVectors(t *testing.T) {
 	var in, out any
 	_ = json.Unmarshal(v.Masking.Input, &in)
 	_ = json.Unmarshal(v.Masking.Output, &out)
-	if got := MaskValue(fromJSON(in), values); !reflect.DeepEqual(got, fromJSON(out)) {
+	if got := maskTree(fromJSON(in), values); !reflect.DeepEqual(got, fromJSON(out)) {
 		t.Fatalf("masked as %v, the vectors %v", got, out)
 	}
 	m := NewMasker(v.MaskingStream.Secrets)
@@ -447,5 +447,70 @@ func TestACredentialSplitAnywhereNeverPasses(t *testing.T) {
 	}
 	if got := hex.EncodeToString(NewMasker(nil).Chunk([]byte("sk-"))); got != hex.EncodeToString([]byte("sk-")) {
 		t.Fatal("a masker of nothing held bytes")
+	}
+}
+
+// maskTree is a JSON value with every string in it masked, an object's
+// member names among them, as Prima's mask/2 masks a term: the masking
+// vector's input is a tree, which no service of this package masks.
+func maskTree(v any, values []string) any {
+	switch t := v.(type) {
+	case string:
+		return Mask(t, values)
+	case []any:
+		out := make([]any, len(t))
+		for i, e := range t {
+			out[i] = maskTree(e, values)
+		}
+		return out
+	case map[string]any:
+		out := make(map[string]any, len(t))
+		for name, e := range t {
+			out[Mask(name, values)] = maskTree(e, values)
+		}
+		return out
+	}
+	return v
+}
+
+// Values are masked longest first by their bytes, those of equal length in
+// the order given: a value that holds another and a combining mark is
+// masked whole.
+func TestMaskingTakesTheLongestValueFirstByItsBytes(t *testing.T) {
+	var v struct {
+		MaskingOrder []struct {
+			Name    string   `json:"name"`
+			Secrets []string `json:"secrets"`
+			Input   string   `json:"input"`
+			Output  string   `json:"output"`
+		} `json:"masking_order"`
+	}
+	wiretest.Load(t, "locus_backends.json", &v)
+	if len(v.MaskingOrder) == 0 {
+		t.Fatal("no masking_order cases")
+	}
+	for _, c := range v.MaskingOrder {
+		if got := Mask(c.Input, Masked(c.Secrets)); got != c.Output {
+			t.Errorf("%s: masked as %q, the vectors %q", c.Name, got, c.Output)
+		}
+	}
+}
+
+// Lines, Buffer and Masker hold a session's output or an owner's
+// credentials, and print none of it under any verb.
+func TestNoHolderOfCredentialsPrintsThem(t *testing.T) {
+	secret := "sk-canary-0123456789"
+	lines := NewLines([]string{secret})
+	lines.Write([]byte("partial " + secret))
+	buffer := NewBuffer(false)
+	buffer.Append([]byte(secret))
+	buffer.Stderr([]byte(secret))
+	for _, v := range []any{NewMasker([]string{secret}), lines, buffer, *buffer} {
+		for _, verb := range []string{"%v", "%+v", "%#v", "%s", "%q", "%x", "%T"} {
+			shown := fmt.Sprintf(verb, v)
+			if strings.Contains(shown, secret) || strings.Contains(shown, "sk-canary") || strings.Contains(shown, hex.EncodeToString([]byte("sk-canary"))) || strings.Contains(shown, "0x73, 0x6b, 0x2d") {
+				t.Errorf("%T under %s shows %s", v, verb, shown)
+			}
+		}
 	}
 }

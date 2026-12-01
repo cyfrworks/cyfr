@@ -402,6 +402,42 @@
       },
       "flush": false,
       "kind": "lines",
+      "name": "a_line_that_making_text_grows_past_its_bound_kills",
+      "secrets": [],
+      "writes": [
+        {
+          "bytes": 400000,
+          "repeat_byte": 255
+        },
+        "\n"
+      ]
+    },
+    {
+      "expect": {
+        "killed": true,
+        "lines": []
+      },
+      "flush": false,
+      "kind": "lines",
+      "name": "a_line_that_masking_grows_past_its_bound_kills",
+      "secrets": [
+        "xxxxxxxx"
+      ],
+      "writes": [
+        {
+          "bytes": 1048576,
+          "repeat": "x"
+        },
+        "\n"
+      ]
+    },
+    {
+      "expect": {
+        "killed": true,
+        "lines": []
+      },
+      "flush": false,
+      "kind": "lines",
       "name": "a_part_past_its_bound_kills_before_its_newline",
       "secrets": [],
       "writes": [
@@ -574,7 +610,6 @@
           "bound": 1000000,
           "cost": 105,
           "dropped": 0,
-          "grant": 1000000,
           "lines": [
             {
               "seq": 1,
@@ -595,7 +630,6 @@
           "bound": 1000000,
           "cost": 70,
           "dropped": 0,
-          "grant": 1000000,
           "lines": [
             {
               "seq": 2,
@@ -612,7 +646,6 @@
           "bound": 1000000,
           "cost": 70,
           "dropped": 0,
-          "grant": 1000000,
           "lines": [
             {
               "seq": 2,
@@ -629,7 +662,6 @@
           "bound": 1000000,
           "cost": 0,
           "dropped": 0,
-          "grant": 1000000,
           "lines": []
         }
       ],
@@ -648,15 +680,18 @@
           "bound": 10,
           "cost": 134,
           "dropped": 0,
-          "grant": 10,
-          "lines": []
+          "lines": [
+            {
+              "seq": 1,
+              "text": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+            }
+          ]
         },
         {
           "after": 0,
           "bound": 134,
           "cost": 134,
           "dropped": 0,
-          "grant": 134,
           "lines": [
             {
               "seq": 1,
@@ -669,7 +704,6 @@
           "bound": 79,
           "cost": 79,
           "dropped": 0,
-          "grant": 79,
           "lines": [
             {
               "seq": 2,
@@ -697,7 +731,6 @@
           "bound": 64,
           "cost": 34,
           "dropped": 2,
-          "grant": 64,
           "lines": [
             {
               "seq": 3,
@@ -729,8 +762,7 @@
             }
           ],
           "cost": 40,
-          "dropped": 0,
-          "grant": 1000
+          "dropped": 0
         }
       ],
       "writes": [
@@ -802,6 +834,44 @@
           "base64": "eP95Cg=="
         }
       ]
+    },
+    {
+      "drop_to": 30,
+      "expect": {
+        "count": 0,
+        "dropped": 1,
+        "held": 0,
+        "kept_bytes": 0,
+        "stderr_tail": ""
+      },
+      "kind": "drop",
+      "lines": [
+        "aaaa"
+      ],
+      "name": "past_the_unread_bound_the_kept_stderr_goes_whole",
+      "secrets": [
+        "sk-canary-0123456789abcdef"
+      ],
+      "stderr": "error: token sk-canary-0123456789abcdef was refused\n"
+    },
+    {
+      "drop_to": 60,
+      "expect": {
+        "count": 0,
+        "dropped": 1,
+        "held": 52,
+        "kept_bytes": 52,
+        "stderr_tail": "error: token [REDACTED] was refused\n"
+      },
+      "kind": "drop",
+      "lines": [
+        "aaaa"
+      ],
+      "name": "the_oldest_lines_go_before_the_kept_stderr",
+      "secrets": [
+        "sk-canary-0123456789abcdef"
+      ],
+      "stderr": "error: token sk-canary-0123456789abcdef was refused\n"
     },
     {
       "bound": 64,
@@ -931,7 +1001,7 @@
     "header": "v1 kind=invoke athanor=ath_01a09fee-045b-770b-b745-a62792bb8798 server=mcp_01a09fee-07cc-791f-a598-e7f90608c9e2 gen=3 epoch=7 boot=bb_4f3c2a1e9d8b7c6a5f4e3d2c1b0a9f8e ts=1789305249605 nonce=n_close_7d3e9a body=5c0e9b0dcf5c24316d78a0d1f3aca813f802db6a7419dee232f9d2eda4924077 mac=svnethe92bCFaHMBVYAUQTldqIk3tBz6TIiSI_oy4Vc",
     "mac": "svnethe92bCFaHMBVYAUQTldqIk3tBz6TIiSI_oy4Vc"
   },
-  "comment": "The vectors pinning Prima.LocusBackends, the backends wire between CYFR's programs controller and the backends service Locus serves; apps/prima/test/prima/locus_backends_test.exs consumes every section, Go's reader (apps/locus/keeper/internal/wire/locusbackends) every section it reads or writes, and the Locus service and the image probe the sections they name. Every consumer derives the control, seal and owner keys from the service key over the label, reproduces each control message's, each session message's and the close's canonical string, MAC and header, reads each control and session body and its answer to its members and writes them back to the same bytes, opens the sealed environment for its owner and lifetime only, parses every accepted header, refuses every malformed one as its kind and every one at another version token (v2) as unknown_version, refuses every invalid message with the error named and answers it with the refusal named, refuses every header under auth_rejected at its instant with its reason, and masks the input to the output. Integers are decimal in canonical strings and headers, and a header names its body's hex SHA-256 as body=, which an accepted header parses to as its body_hash. reserved_env_prefixes is Prima.KeeperProtocol's list, which the wire reserves. The fences are the service's, against state the wire does not hold: every fence_rejected vector runs against a fresh service at the boot the control vectors name, under the service key, each message presented at its now, with its headers beside its signature, and answered at its status until the refused one, which is the held message if one is held (its head sent and its body sent only once every later message is answered), else the last; it is refused with the code named, its body unread where read_body is false. advance_ms moves the service's lease clock; given names the pool its launcher answers (\"unavailable\" for none, 64 free uids otherwise), the live nonces the owner's cache already holds, and the stderr each program's process writes as it starts, which an open starts. The auth_rejected vectors are the envelope's alone: their bodies are bytes a signature covers, read as no message. The accepted sync's program names `hosts`, which every consumer reads back. A program may name `hosts`, the only hosts its processes reach beside the resolver and the deployment's private hosts, under Prima.KeeperProtocol's rule (1 to max_hosts distinct exact hostnames: the hosts_ vectors are refused); an open whose hosts resolve to no address is refused hosts_unresolved, and one the island's guard does not hold to them guard_unavailable. A hello and a status answer carry no memory: a session is admitted by the machine's one pool (Prima.LocusPool) alone. A sync may carry athanor_memory_bytes, a positive count of bytes (the *_athanor_memory vectors are refused): the ceiling of the owner's athanor in that pool, which the service names on each session's place. A sync's program names no memory bound: the keeper bounds every session alike, and a program naming memory_bytes is refused unknown_field (program_memory_bound). given's room is what holds the pool when it refuses every session's place for room (absent, the pool has room for every session the vector opens), under which the capacity_room vector's second open is refused capacity carrying that held, as capacity_held's body, while the uid pool has room. capacity_held is that refusal: its held read and written back to the same bytes; held on another code is refused unknown_field, and a held not of Prima.LocusPool's form invalid_field. A session is opened in mode run, whose lines the run vectors (open, send, recv) carry, or in mode terminal (open_terminal, naming rows and cols, each 1 to bounds.max_pty_size; input, output and resize), whose bytes travel as standard base64 with padding both ways, an input of 1 to bounds.max_chunk_bytes bytes, and whose output is buffered in chunks of at most that many: every consumer signs, reads and writes the terminal vectors back as the run's, and a message of one mode to a session of the other is refused bad_request. A run's lines are masked one by one (masking); a terminal's output is masked as a stream (masking_stream): each chunk in turn releases what released names, the end of a chunk that begins a secret held until later bytes settle it, and what is held when the output ends is end. A close is posted on routes.close with a body naming one lifetime (owner, e, program, home_id where the program's home is kept, key, mode and lifetime), signed as an invoke under the owner version that opened it: it needs no owner the service runs, so replay_close's first close, of a lifetime the service never held, is answered closed, and one that waits for its place back is answered within bounds.close_wait_ms. `packs_hold` and `packs_put` are the two packs session messages (a hold answered `missing`, a put's only part, `hello`, answered `held`) and `open_packs` an open naming its pack generation by `packs`, each signed as `open` is; a put's first part while another put of the person's is under way is refused `packs_busy` (409), which its holder meets by holding again, apart from `unavailable`. The sections listener, control_sequences and session_sequences are cases of a service run from outside, each a list of steps: a request (its method, route or path, now, headers, body, and the status, answer and whether the connection closes; a body given as {repeat, bytes} is that character that many times, sent chunked where chunked is true, and declared is a Content-Length that differs from its bytes), {advance_ms} on the service's clock, which reads each request's now, {process} for what the keeper reports of a session's spawn (stdout, stderr, its exit with code or signal and memory, its release, its relay lost or not_attached), {keeper_answers, answer} for an ask the keeper held, answered then with that answer (placed, made, or a disk's removed or removing), {answer_room} for the room the answering count has from then on, {answer_of} for the answer of a request sent earlier under its id, which has arrived by that step with the clock where the steps before left it, and {keeper_saw} for the keeper's account at that step (spawns asked, places held, releases asked, signals, resizes, packs and disk asks). A case's given names the boot (the vectors' unless named), the session ids the service mints in order, a service holding no key (keyless), the nonces its owner already holds, the answering count's room (answer_room; the role's bound by default), and what the keeper answers: pool, places and spawns in order (placed or spawned by default), home_measure, home_reset, home_list's pages, disk_remove, packs_hold and packs_put, each in order and held where it says held until a keeper_answers step, and homes false for a keeper keeping none. Prima's test and Go's hold every header to its signature, every body to its reader, every answer to its codec and every refusal the codec alone decides (a route, the one header, a bound, the body's hash, a body that does not read), and each owner a session message reaches past its owner's check to its lease; the backends role's listener test in K2 runs the steps, the answers an owner or the keeper decides among them. buffer, keeper_refusals, spawns and environments are function cases: a session's lines, chunks, answers taken and their cost, its stderr tail and the holder that drops past the unread bound (over); the backends code of each keeper code refusing a spawn or a place; an open's keeper spawn request (without its id and attach, which the keeper's client adds); and an opened environment against the sync's programs, with the secrets it masks. invalid_closes are close bodies refused as invalid_messages are. Every signed case is made with Prima.LocusBackends itself: a control header by control_header/3 under control_key/1 of key_hex, a session message's or a close's by invoke_header/3 under owner_key/2 of its owner version, each at its step's now from 1789305250000 and with the boot of sync.fields unless the case names another; bodies by encode_control/1, encode_session/1 and encode_close/1, answers by encode_answer/2, encode_session_answer/2, encode_close_answer/1 and encode_refusal/1, and each sync's environment sealed by seal/5 with seal.iv_hex.",
+  "comment": "The vectors pinning Prima.LocusBackends, the backends wire between CYFR's programs controller and the backends service Locus serves; apps/prima/test/prima/locus_backends_test.exs consumes every section, Go's reader (apps/locus/keeper/internal/wire/locusbackends) every section it reads or writes, and the Locus service and the image probe the sections they name. Every consumer derives the control, seal and owner keys from the service key over the label, reproduces each control message's, each session message's and the close's canonical string, MAC and header, reads each control and session body and its answer to its members and writes them back to the same bytes, opens the sealed environment for its owner and lifetime only, parses every accepted header, refuses every malformed one as its kind and every one at another version token (v2) as unknown_version, refuses every invalid message with the error named and answers it with the refusal named, refuses every header under auth_rejected at its instant with its reason, and masks the input to the output. Integers are decimal in canonical strings and headers, and a header names its body's hex SHA-256 as body=, which an accepted header parses to as its body_hash. reserved_env_prefixes is Prima.KeeperProtocol's list, which the wire reserves. The fences are the service's, against state the wire does not hold: every fence_rejected vector runs against a fresh service at the boot the control vectors name, under the service key, each message presented at its now, with its headers beside its signature, and answered at its status until the refused one, which is the held message if one is held (its head sent and its body sent only once every later message is answered), else the last; it is refused with the code named, its body unread where read_body is false. advance_ms moves the service's lease clock; given names the pool its launcher answers (\"unavailable\" for none, 64 free uids otherwise), the live nonces the owner's cache already holds, and the stderr each program's process writes as it starts, which an open starts. The auth_rejected vectors are the envelope's alone: their bodies are bytes a signature covers, read as no message. The accepted sync's program names `hosts`, which every consumer reads back. A program may name `hosts`, the only hosts its processes reach beside the resolver and the deployment's private hosts, under Prima.KeeperProtocol's rule (1 to max_hosts distinct exact hostnames: the hosts_ vectors are refused); an open whose hosts resolve to no address is refused hosts_unresolved, and one the island's guard does not hold to them guard_unavailable. A hello and a status answer carry no memory: a session is admitted by the machine's one pool (Prima.LocusPool) alone. A sync may carry athanor_memory_bytes, a positive count of bytes (the *_athanor_memory vectors are refused): the ceiling of the owner's athanor in that pool, which the service names on each session's place. A sync's program names no memory bound: the keeper bounds every session alike, and a program naming memory_bytes is refused unknown_field (program_memory_bound). given's room is what holds the pool when it refuses every session's place for room (absent, the pool has room for every session the vector opens), under which the capacity_room vector's second open is refused capacity carrying that held, as capacity_held's body, while the uid pool has room. capacity_held is that refusal: its held read and written back to the same bytes; held on another code is refused unknown_field, and a held not of Prima.LocusPool's form invalid_field. A session is opened in mode run, whose lines the run vectors (open, send, recv) carry, or in mode terminal (open_terminal, naming rows and cols, each 1 to bounds.max_pty_size; input, output and resize), whose bytes travel as standard base64 with padding both ways, an input of 1 to bounds.max_chunk_bytes bytes, and whose output is buffered in chunks of at most that many: every consumer signs, reads and writes the terminal vectors back as the run's, and a message of one mode to a session of the other is refused bad_request. A run's lines are masked one by one (masking); a terminal's output is masked as a stream (masking_stream): each chunk in turn releases what released names, the end of a chunk that begins a secret held until later bytes settle it, and what is held when the output ends is end. A close is posted on routes.close with a body naming one lifetime (owner, e, program, home_id where the program's home is kept, key, mode and lifetime), signed as an invoke under the owner version that opened it: it needs no owner the service runs, so replay_close's first close, of a lifetime the service never held, is answered closed, and one that waits for its place back is answered within bounds.close_wait_ms. `packs_hold` and `packs_put` are the two packs session messages (a hold answered `missing`, a put's only part, `hello`, answered `held`) and `open_packs` an open naming its pack generation by `packs`, each signed as `open` is; a put's first part while another put of the person's is under way is refused `packs_busy` (409), which its holder meets by holding again, apart from `unavailable`. The sections listener, control_sequences and session_sequences are cases of a service run from outside, each a list of steps: a request (its method, route or path, now, headers, body, and the status, answer and whether the connection closes; a body given as {repeat, bytes} is that character that many times, sent chunked where chunked is true, and declared is a Content-Length that differs from its bytes), {advance_ms} on the service's clock, which reads each request's now, {process} for what the keeper reports of a session's spawn (stdout, stderr, its exit with code or signal and memory, its release, its relay lost or not_attached), {keeper_answers, answer} for an ask the keeper held, answered then with that answer (placed, made, or a disk's removed or removing), {answer_room} for the room the answering count has from then on, {answer_of} for the answer of a request sent earlier under its id, which has arrived by that step with the clock where the steps before left it, and {keeper_saw} for the keeper's account at that step (spawns asked, places held, releases asked, signals, resizes, packs and disk asks). A case's given names the boot (the vectors' unless named), the session ids the service mints in order, a service holding no key (keyless), the nonces its owner already holds, the answering count's room (answer_room; the role's bound by default), and what the keeper answers: pool, places and spawns in order (placed or spawned by default), home_measure, home_reset, home_list's pages, disk_remove, packs_hold and packs_put, each in order and held where it says held until a keeper_answers step, and homes false for a keeper keeping none. Prima's test and Go's hold every header to its signature, every body to its reader, every answer to its codec and every refusal the codec alone decides (a route, the one header, a bound, the body's hash, a body that does not read), and each owner a session message reaches past its owner's check to its lease; the backends role's listener test in K2 runs the steps, the answers an owner or the keeper decides among them. buffer, keeper_refusals, spawns and environments are function cases: a session's lines, chunks, answers taken within a bound with their cost (the first entry past after whatever it costs, then each that fits), its stderr tail, the holder that drops past the unread bound (over) and what a buffer drops to (drop: its oldest entries, then its kept stderr whole); a write given as {repeat_byte, bytes} is that byte that many times; the backends code of each keeper code refusing a spawn or a place; an open's keeper spawn request (without its id and attach, which the keeper's client adds); and an opened environment against the sync's programs, with the secrets it masks. invalid_closes are close bodies refused as invalid_messages are. masking_order holds the order values are masked in: longest first by their bytes, those of equal length in the order given. Every signed case is made with Prima.LocusBackends itself: a control header by control_header/3 under control_key/1 of key_hex, a session message's or a close's by invoke_header/3 under owner_key/2 of its owner version, each at its step's now from 1789305250000 and with the boot of sync.fields unless the case names another; bodies by encode_control/1, encode_session/1 and encode_close/1, answers by encode_answer/2, encode_session_answer/2, encode_close_answer/1 and encode_refusal/1, and each sync's environment sealed by seal/5 with seal.iv_hex.",
   "control_key_hex": "466b3f00f5014372ba873d401976202e19b4ff8c3b403f0baf73bdb048f423fc",
   "control_sequences": [
     {
@@ -5367,6 +5437,35 @@
       "Basic x"
     ]
   },
+  "masking_order": [
+    {
+      "input": "x aaaaaaaae\u0301 y",
+      "name": "a_value_holding_another_and_a_combining_mark_is_masked_whole",
+      "output": "x [REDACTED] y",
+      "secrets": [
+        "aaaaaaaae",
+        "aaaaaaaae\u0301"
+      ]
+    },
+    {
+      "input": "\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9abcdXXXXXXX",
+      "name": "a_value_longer_in_bytes_and_shorter_in_characters_is_masked_first",
+      "output": "[REDACTED]XXXXXXX",
+      "secrets": [
+        "abcdXXXXXXX",
+        "\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9abcd"
+      ]
+    },
+    {
+      "input": "abcdefgh1234",
+      "name": "values_of_equal_length_are_masked_in_the_order_given",
+      "output": "[REDACTED]34",
+      "secrets": [
+        "abcdefgh12",
+        "cdefgh1234"
+      ]
+    }
+  ],
   "masking_stream": {
     "chunks": [
       "token: sk-ca",

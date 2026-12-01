@@ -446,19 +446,19 @@ defmodule Prima.LocusBackends do
   Each line or chunk is numbered from 1 and charged its bytes and
   `line_charge_bytes/0`. What it costs an answer is its text as JSON
   writes it, quotes included, or its bytes in base64, and 32 bytes more.
-  An answer's cost, within its bound, is the first entry past its `after`
-  whatever it costs, then each next one that fits; it asks the answering
-  count for that cost, and answers, of the entries past its `after`, those
-  whose costs fit what it was granted, none past them, so a grant less
-  than the first entry's cost answers none.
+  An answer takes, of the entries past its `after`, the first whatever it
+  costs, so a reader always goes on, then each next one whose cost fits
+  the answer's bound with those before it; it asks the answering count
+  for their whole cost, and answers them once it is granted, or none
+  where no room comes within its wait (the same `after` reads them later).
 
   What every session buffers, and the stderr each keeps, is held in the
   backends role's one count of unread output, bounded
   (`Prima.LocusRoles`, the role's `unread`): past it, the session holding
   most, among equals the one whose write passed the bound, drops its
   oldest lines or chunks, counted in `dropped`, until it holds its holding
-  less the excess, and with none left cuts the stderr it keeps to its last
-  bytes that fit.
+  less the excess, and with none left drops the stderr it keeps whole,
+  never cutting it to an end a credential could be split at.
 
   A session keeps the last `stderr_tail_bytes/0` bytes of its process's
   stderr and `stderr_tail_slack_bytes/0` more. A status's `stderr_tail` is
@@ -578,7 +578,9 @@ defmodule Prima.LocusBackends do
   Everything an owner's programs produce that leaves the service is
   masked: each of the owner's credential values of at least eight bytes,
   whole and after a scheme prefix (`Bearer <token>`), is replaced with
-  `[REDACTED]`. A `run` session's lines and a status's stderr tail pass
+  `[REDACTED]`, the values taken longest first by their bytes, those of
+  equal length in the order given, so a value that holds another is
+  masked whole. A `run` session's lines and a status's stderr tail pass
   through `mask/2`, line by line. A `terminal` session's bytes pass
   through one `masker/1` for the session's life (`mask_chunk/2`, then
   `mask_end/1`), which holds back the end of a chunk that begins a
@@ -2700,7 +2702,7 @@ defmodule Prima.LocusBackends do
     end)
     |> Enum.filter(&(byte_size(&1) >= @min_masked_bytes))
     |> Enum.uniq()
-    |> Enum.sort_by(&String.length/1, :desc)
+    |> Enum.sort_by(&byte_size/1, :desc)
   end
 
   defp replace(value, []), do: value

@@ -6,6 +6,8 @@ package locusbackends
 import (
 	"bytes"
 	"encoding/base64"
+	"fmt"
+	"io"
 	"unicode/utf8"
 )
 
@@ -87,6 +89,10 @@ func NewLines(secrets []string) *Lines { return &Lines{values: Masked(secrets)} 
 
 // Write is the lines data completes, in order, and whether a line past its
 // bound kills the process; after a kill it frames nothing more.
+func (Lines) String() string             { return "Lines(..)" }
+func (Lines) GoString() string           { return "Lines(..)" }
+func (Lines) Format(f fmt.State, _ rune) { _, _ = io.WriteString(f, "Lines(..)") }
+
 func (l *Lines) Write(data []byte) (lines []string, killed bool) {
 	if l.killed {
 		return nil, true
@@ -164,6 +170,10 @@ type Buffer struct {
 	stderrBytes uint64
 }
 
+func (Buffer) String() string             { return "Buffer(..)" }
+func (Buffer) GoString() string           { return "Buffer(..)" }
+func (Buffer) Format(f fmt.State, _ rune) { _, _ = io.WriteString(f, "Buffer(..)") }
+
 // NewBuffer is an empty buffer of a run session, or of a terminal's.
 func NewBuffer(terminal bool) *Buffer { return &Buffer{terminal: terminal, nextSeq: 1} }
 
@@ -221,28 +231,13 @@ func (b *Buffer) costOf(data []byte) uint64 {
 	return n + lineOverhead
 }
 
-// Cost is what an answer of the entries past after costs within budget:
-// the first counted whatever it costs, then each that fits; 0 with none
-// past after.
-func (b *Buffer) Cost(after, budget uint64) uint64 {
-	var total uint64
-	for _, e := range b.entries {
-		if e.Seq <= after {
-			continue
-		}
-		if total > 0 && total+e.cost > budget {
-			break
-		}
-		total += e.cost
-	}
-	return total
-}
-
-// Take lets go of every entry at or below after and answers those past it
-// whose costs together fit budget, none past it, and how many between
-// after and the first past it were dropped. Asked again with the same
-// after, it answers the same entries.
-func (b *Buffer) Take(after, budget uint64) ([]Entry, uint64) {
+// Take lets go of every entry at or below after, then answers, of those
+// past it, the first whatever it costs, so a reader always goes on, and
+// each next one whose cost fits bound with those before it; their whole
+// cost, which the answer asks the answering count for; and how many
+// between after and the first past it were dropped. Asked again with the
+// same after, it answers the same entries.
+func (b *Buffer) Take(after, bound uint64) (taken []Entry, cost, dropped uint64) {
 	for len(b.entries) > 0 && b.entries[0].Seq <= after {
 		b.bytes -= charge(b.entries[0].Data)
 		b.entries = b.entries[1:]
@@ -251,19 +246,17 @@ func (b *Buffer) Take(after, budget uint64) ([]Entry, uint64) {
 	if len(b.entries) > 0 {
 		first = b.entries[0].Seq
 	}
-	var dropped uint64
 	if first > after+1 {
 		dropped = first - after - 1
 	}
-	var taken []Entry
 	for _, e := range b.entries {
-		if e.cost > budget {
+		if len(taken) > 0 && cost+e.cost > bound {
 			break
 		}
-		budget -= e.cost
+		cost += e.cost
 		taken = append(taken, e)
 	}
-	return taken, dropped
+	return taken, cost, dropped
 }
 
 // Past is whether an entry past after is buffered.
@@ -287,18 +280,15 @@ func (b *Buffer) Dropped() uint64 { return b.dropped }
 func (b *Buffer) Held() uint64 { return b.bytes + uint64(len(b.stderr)) }
 
 // DropTo drops the oldest entries, counted as the bounds count them, until
-// the buffer holds at most bytes, and with none left cuts the stderr kept
-// to its last bytes that fit.
+// the buffer holds at most bytes, and with none left drops the stderr kept
+// whole: cut to its end, it could begin within a credential, which only
+// masking the whole of it hides.
 func (b *Buffer) DropTo(bytes uint64) {
 	for b.Held() > bytes && len(b.entries) > 0 {
 		b.dropOldest()
 	}
 	if b.Held() > bytes {
-		keep := uint64(0)
-		if bytes > b.bytes {
-			keep = bytes - b.bytes
-		}
-		b.stderr = append([]byte(nil), b.stderr[uint64(len(b.stderr))-keep:]...)
+		b.stderr = nil
 	}
 }
 

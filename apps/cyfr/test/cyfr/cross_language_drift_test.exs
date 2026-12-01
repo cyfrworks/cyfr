@@ -650,7 +650,7 @@ defmodule Cyfr.CrossLanguageDriftTest do
       {"apps/locus/keeper/internal/wire/locusbackends/functions_test.go",
        ~w(buffer keeper_refusals spawns environments)},
       {"apps/locus/keeper/internal/wire/locusbackends/keys_test.go",
-       ~w(version domain service label auth_header boot_header window_ms routes bounds terminal_type literal_env_names key_hex control_key_hex seal_key_hex owner_key_hex builds_key_hex owner seal lifetime header_parse auth_rejected masking masking_stream hello reconcile sync renew release status home homes remove_disk open open_terminal open_packs send recv input output resize packs_hold packs_put close)},
+       ~w(version domain service label auth_header boot_header window_ms routes bounds terminal_type literal_env_names key_hex control_key_hex seal_key_hex owner_key_hex builds_key_hex owner seal lifetime header_parse auth_rejected masking masking_stream masking_order hello reconcile sync renew release status home homes remove_disk open open_terminal open_packs send recv input output resize packs_hold packs_put close)},
       {"apps/locus/keeper/internal/wire/locusbackends/messages_test.go",
        ~w(version owner hello reconcile sync renew release status home homes remove_disk open open_terminal open_packs send recv input output resize packs_hold packs_put close statuses invalid_messages invalid_closes refusals capacity_held ended_by)},
       {"apps/locus/keeper/internal/wire/locusbackends/sequences_test.go",
@@ -661,7 +661,7 @@ defmodule Cyfr.CrossLanguageDriftTest do
        ~w(version routes key_hex owner hello sync release status open invalid_messages fence_rejected refusals capacity_held)},
       {"apps/locus/test/locus/listener_test.exs", ~w(key_hex owner hello sync)},
       {"apps/prima/test/prima/locus_backends_test.exs",
-       ~w(version domain service label auth_header boot_header window_ms routes statuses bounds reserved_env_prefixes literal_env_names key_hex control_key_hex seal_key_hex owner owner_key_hex builds_key_hex key_text hello sync release status open recv open_terminal input output resize open_packs packs_hold packs_put seal header_parse valid_fields invalid_fields invalid_messages auth_rejected fence_rejected refusals capacity_held masking masking_stream terminal_type listener control_sequences session_sequences buffer keeper_refusals spawns environments invalid_closes)},
+       ~w(version domain service label auth_header boot_header window_ms routes statuses bounds reserved_env_prefixes literal_env_names key_hex control_key_hex seal_key_hex owner owner_key_hex builds_key_hex key_text hello sync release status open recv open_terminal input output resize open_packs packs_hold packs_put seal header_parse valid_fields invalid_fields invalid_messages auth_rejected fence_rejected refusals capacity_held masking masking_stream terminal_type listener control_sequences session_sequences buffer keeper_refusals spawns environments invalid_closes masking_order)},
       {"tests/locus-backends-image/harness.py",
        ~w(version service label auth_header boot_header window_ms routes statuses bounds key_hex control_key_hex seal_key_hex owner owner_key_hex release status home seal refusals open_terminal input output resize open_packs packs_hold packs_put)}
     ],
