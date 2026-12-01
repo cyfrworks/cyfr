@@ -1399,19 +1399,21 @@ cosign verify-blob \
 The CYFR core, including authentication, policy and the vault, is open
 source under the **[Apache License 2.0](LICENSES/Apache-2.0.txt)**. You may
 run, study, change, redistribute and offer it, for any purpose, keeping its
-license and notices. Source files carry `SPDX-License-Identifier` headers;
-third-party code and media keep their own licenses and notices. See
+license and notices. CYFR's own source files of the types the
+`license-lint` workflow checks carry `SPDX-License-Identifier` headers;
+third parties' code and media in the tree keep the licenses they carry. See
 [`LICENSE`](LICENSE) for the top-level pointer and
 [`FAIR_SOURCE.md`](FAIR_SOURCE.md) for the practical Q&A.
 
 The hosting application, which runs many CYFRs for others, will live in
 `apps/enterprise/` under the **Functional Source License 1.1** with
 **Apache 2.0** as the Future License
-([`FSL-1.1-Apache-2.0`](LICENSES/FSL-1.1-Apache-2.0.txt)): free for any
-purpose but a competing commercial service, and each version Apache-2.0
-two years after its release. It is not in the repository yet, and the
-ordinary release and the public images carry none of it.
+([`FSL-1.1-Apache-2.0`](LICENSES/FSL-1.1-Apache-2.0.txt)), which permits
+"any purpose other than a Competing Use", as that text defines it, and
+grants each version an additional Apache 2.0 license two years after it is
+made available. It is not in the repository yet, and the ordinary release
+and the public images carry none of it.
 
 Versions published while Sanctum (`apps/sanctum/`) was FSL-1.1-Apache-2.0
-stay licensed as they were issued, each becoming Apache-2.0 two years
-after its own release.
+stay licensed as they were issued, each also available under Apache 2.0
+two years after it was made available.

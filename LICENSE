@@ -1,21 +1,24 @@
 CYFR Licensing
 ==============
 
-CYFR is licensed under the **Apache License 2.0**, its authentication,
-policy and vault (`apps/sanctum/`) included.
+CYFR's own code and documentation are licensed under the **Apache License
+2.0**, its authentication, policy and vault (`apps/sanctum/`) included.
+Third parties' code and media in the tree, such as vendored libraries and
+fonts, keep the licenses they carry.
 
 The repository has one zone reserved for the **Functional Source License,
 Version 1.1, Apache 2.0 Future License** (FSL-1.1-Apache-2.0):
 `apps/enterprise/`, which will hold the hosting application, the software
-that runs many CYFRs for others. That directory does not exist yet, so
-every file in the repository is Apache-2.0 today.
+that runs many CYFRs for others. That directory does not exist yet, so all
+of CYFR's own code and documentation is Apache-2.0 today.
 
-The boundary is the application directory: everything under
-`apps/enterprise/` will be FSL-1.1-Apache-2.0, and everything else is
-Apache-2.0. Source files carry an in-band `SPDX-License-Identifier` header
-(there is no `REUSE.toml`). The canonical license texts live in the
-`LICENSES/` directory, and the boundary is enforced mechanically by
-`.github/workflows/license-lint.yml`.
+The boundary is the application directory: CYFR's own code and
+documentation under `apps/enterprise/` will be FSL-1.1-Apache-2.0, and
+everywhere else they are Apache-2.0. CYFR's own source files of the types
+`.github/workflows/license-lint.yml` checks carry an in-band
+`SPDX-License-Identifier` header (there is no `REUSE.toml`), and that
+workflow enforces the boundary mechanically. The canonical license texts
+live in the `LICENSES/` directory.
 
 * `LICENSES/Apache-2.0.txt` — Apache License 2.0 (OSI-approved).
 * `LICENSES/FSL-1.1-Apache-2.0.txt` — the canonical, unmodified

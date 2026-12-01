@@ -15,22 +15,24 @@ differs from the license texts, the license texts control.
 
 | Where | License | What it holds |
 |-------|---------|---------------|
-| `apps/enterprise/**` (not in the repository yet) | FSL-1.1-Apache-2.0 | The hosting application: the index of the CYFRs one machine serves, opening one on its first request or its next due time, closing it when idle, and the operator's functions (create, back up, restore, remove). |
-| Everything else | Apache-2.0 | The CYFR core and everything around it: `apps/prima`, `apps/arca`, `apps/sanctum` (authentication, tenancy, policy, the vault, audit and the gate), `apps/cyfr`, `apps/locus`, `apps/codex`, the web UIs, the seed entries CYFR writes, scripts and docs. |
+| `apps/enterprise/**` (not in the repository yet) | FSL-1.1-Apache-2.0 | The hosting application: the index of the CYFRs one machine serves, opening one on its first request or its next due time, closing it when idle, and the operator's functions for creating and removing a CYFR. |
+| CYFR's own code and documentation everywhere else | Apache-2.0 | The CYFR core and everything around it: `apps/prima`, `apps/arca`, `apps/sanctum` (authentication, tenancy, policy, the vault, audit and the gate), `apps/cyfr`, `apps/locus`, `apps/codex`, the web UIs, the seed entries, scripts and docs. |
 
-The rule is the application directory: everything under `apps/enterprise/`
-will be FSL-1.1-Apache-2.0, and everything else in the repository is
-Apache-2.0. Until `apps/enterprise/` exists, every file in the repository
-is Apache-2.0. The ordinary CYFR release and the public images are built
-from the core and carry none of the hosting application. Source files
-carry an in-band `SPDX-License-Identifier` header (there is no
-`REUSE.toml`), and the [license-lint CI](.github/workflows/license-lint.yml)
-enforces the boundary mechanically.
+The rule is the application directory: CYFR's own code and documentation
+under `apps/enterprise/` will be FSL-1.1-Apache-2.0, and everywhere else
+they are Apache-2.0. Until `apps/enterprise/` exists, all of CYFR's own
+code and documentation is Apache-2.0. The ordinary CYFR release and the
+public images are built from the core and carry none of the hosting
+application. CYFR's own source files of the types the
+[license-lint CI](.github/workflows/license-lint.yml) checks carry an
+in-band `SPDX-License-Identifier` header (there is no `REUSE.toml`), and
+that workflow enforces the boundary mechanically.
 
-What this does not claim: third-party code and media keep their own
-licenses and notices (vendored browser libraries, fonts, the system
-packages in the images, SQLite in the public domain), so "open source"
-describes CYFR's own core, not every byte of every image or installer.
+Third parties' code and media in the tree, such as the vendored browser
+libraries and the fonts, keep the licences they carry, as do the system
+packages in the images and SQLite, which is in the public domain. So "open
+source" describes CYFR's own core, not every file in the repository or
+every byte of every image or installer.
 
 ## The core: Apache-2.0
 
@@ -41,33 +43,43 @@ software that hosts many CYFRs on the core's interfaces.
 
 ## The hosting application: Fair Source
 
-Once it exists, the hosting application is licensed under the FSL, which
-prohibits exactly one thing: a **Competing Use**, making the software
-available to others in a commercial product or service that
+Once it exists, the hosting application is licensed under the FSL. What it
+permits is defined in
+[`LICENSES/FSL-1.1-Apache-2.0.txt`](LICENSES/FSL-1.1-Apache-2.0.txt),
+whose "Permitted Purpose" section reads:
 
-1. substitutes for the software;
-2. substitutes for any other product or service CYFR Works Inc. offers using
-   the software; or
-3. offers the same or substantially similar functionality as the software.
+> A Permitted Purpose is any purpose other than a Competing Use. A
+> Competing Use means making the Software available to others in a
+> commercial product or service that:
+>
+> 1. substitutes for the Software;
+>
+> 2. substitutes for any other product or service we offer using the
+>    Software that exists as of the date we make the Software available; or
+>
+> 3. offers the same or substantially similar functionality as the
+>    Software.
+>
+> Permitted Purposes specifically include using the Software:
+>
+> 1. for your internal use and access;
+>
+> 2. for non-commercial education;
+>
+> 3. for non-commercial research; and
+>
+> 4. in connection with professional services that you provide to a
+>    licensee using the Software in accordance with these Terms and
+>    Conditions.
 
-A **Permitted Purpose** is any purpose other than a Competing Use. The
-license calls out specifically:
-
-- **Internal use and access**: running it for yourself or your own
-  organization.
-- **Non-commercial education.**
-- **Non-commercial research.**
-- **Professional services** you provide to a licensee who is using it
-  under these terms.
-
-You may also copy, modify, create derivative works of, and redistribute it
-for any Permitted Purpose, provided you keep the license and copyright
-notices intact.
+What you may do for a Permitted Purpose, and on what conditions, is the
+text's "License Grant", "Patents", "Redistribution" and "Trademark"
+sections.
 
 The FSL **irrevocably** grants an additional Apache 2.0 license to each
 version of an FSL file, effective on the **second anniversary of the date
 that version was made available**. Each release of the hosting application
-becomes Apache-2.0 two years later.
+is also available under Apache 2.0 two years later.
 
 ## Earlier versions
 
@@ -79,13 +91,13 @@ throughout their core.
 
 ## Common questions
 
-**Can I deploy CYFR for my team, my company or its departments?** Yes,
-under Apache-2.0, and with the hosting application too, once it exists:
-that is internal use.
+**Can I deploy CYFR for my team or my company?** The core, yes, under
+Apache-2.0. The hosting application, once it exists, for a Permitted
+Purpose, which includes "your internal use and access".
 
 **Can I run CYFR for my paying customers?** The core, yes: Apache-2.0
 permits it. The hosting application, only where that is not a Competing
-Use.
+Use as its license text defines it.
 
 **Can I contribute to CYFR?** Yes. Every contribution is made under
 Apache-2.0; [`CONTRIBUTING.md`](CONTRIBUTING.md) holds the rule.

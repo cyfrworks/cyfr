@@ -16,7 +16,8 @@ CYFR Works Inc. distributes the repository per directory (see
   **FSL-1.1-Apache-2.0**. A contribution merged into one of them is
   distributed as part of that file under FSL-1.1-Apache-2.0, as section 4
   of Apache-2.0 permits. The directory does not exist yet.
-- Every other file ships as **Apache-2.0**.
+- CYFR's own files everywhere else ship as **Apache-2.0**. Third parties'
+  code and media in the tree keep the licenses they carry.
 
 ## New files
 
@@ -31,11 +32,13 @@ syntax:
 
 (use `FSL-1.1-Apache-2.0` only for files inside `apps/enterprise/`).
 
-The `license-lint` workflow enforces this boundary on every pull request:
-a missing or wrong header fails CI for Elixir, Go, WIT, the console's
-JavaScript and the backends image suite, and an FSL header outside
-`apps/enterprise/`, or an Apache header inside it, fails in any tracked
-file.
+The `license-lint` workflow enforces this boundary on every pull request,
+through [`scripts/ci/license-boundary.py`](scripts/ci/license-boundary.py),
+whose header states the rules: a source file of a checked type (Elixir, Go,
+WIT, the console's JavaScript and the backends image suite, and those types
+anywhere under `apps/enterprise/`) without exactly its directory's header
+fails CI, and so does an FSL header in any file outside `apps/enterprise/`
+or another license's header in any file inside it.
 
 ## Running from source
 
