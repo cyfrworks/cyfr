@@ -343,11 +343,10 @@ func environment(environ []string, vars []Variable) (map[string]string, error) {
 	}
 	if len(unknown) > 0 {
 		slices.Sort(unknown)
-		verb := "are"
 		if len(unknown) == 1 {
-			verb = "is"
+			return nil, fmt.Errorf("%s is not a variable Locus reads: remove it, or use the name .env.locus.example gives", unknown[0])
 		}
-		return nil, fmt.Errorf("%s %s not a variable Locus reads: remove it, or use the name .env.locus.example gives", strings.Join(unknown, ", "), verb)
+		return nil, fmt.Errorf("%s are not variables Locus reads: remove them, or use the names .env.locus.example gives", strings.Join(unknown, ", "))
 	}
 	return env, nil
 }

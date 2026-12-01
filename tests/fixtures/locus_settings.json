@@ -2407,7 +2407,7 @@
           "LOCUS_BUILDS_SEED": "/opt",
           "LOCUS_LOG_COLOR": "on"
         },
-        "message": "LOCUS_BUILDS_SEED, LOCUS_LOG_COLOR are not a variable Locus reads: remove it, or use the name .env.locus.example gives",
+        "message": "LOCUS_BUILDS_SEED, LOCUS_LOG_COLOR are not variables Locus reads: remove them, or use the names .env.locus.example gives",
         "why": "two unknown names, sorted"
       },
       {
@@ -3010,7 +3010,7 @@
           "LOCUS_BUILDS_BIND": "0.0.0.0",
           "LOCUS_RUNTIME_PORT": "4200"
         },
-        "message": "LOCUS_BUILDS_BIND, LOCUS_RUNTIME_PORT are not a variable Locus reads: remove it, or use the name .env.locus.example gives",
+        "message": "LOCUS_BUILDS_BIND, LOCUS_RUNTIME_PORT are not variables Locus reads: remove them, or use the names .env.locus.example gives",
         "why": "two names this role does not read, sorted"
       },
       {
