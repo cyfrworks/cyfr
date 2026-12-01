@@ -162,7 +162,7 @@ var inspectCmd = &cobra.Command{
 	Short:   "Show an entry's details [interactive]",
 	GroupID: "entries",
 	Long:    "Show an entry's manifest, what it declares it needs and reaches, its dependencies and, for a reagent, its functions with their schemas. Run without arguments for interactive selection.",
-	Example: `  cyfr inspect r:local.http:2.0.0
+	Example: `  cyfr inspect r:local.http:2.0.1
   cyfr inspect t:local.weather-lookup`,
 	Args: cobra.RangeArgs(0, 1),
 	RunE: func(cmd *cobra.Command, args []string) error {
