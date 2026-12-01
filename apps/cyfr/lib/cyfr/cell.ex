@@ -27,11 +27,13 @@ defmodule Cyfr.Cell do
 
   ## One server per database
 
-  A server takes the slot named by its node and then refuses to boot
-  while a live slot under any other name holds this database, giving its
-  own back first. A slot under its own name held by another boot is
-  waited out once, since only time tells a dead predecessor from a live
-  twin; a live one is refused.
+  A server takes the slot named by its node, and `Arca.ControlPlane`
+  refuses the take, writing nothing, while a live slot under any other
+  name, or one under its own name held by another boot, holds this
+  database. Such a slot is waited out once, since only time tells a dead
+  predecessor from a live server; a live one is refused. A server
+  connected to another Erlang node refuses to start: it is never
+  distributed.
   """
 
   use GenServer
@@ -55,8 +57,9 @@ defmodule Cyfr.Cell do
   Start this member's claimant of its cell slot. Every option defaults to
   this member's own: `:name` (this module), `:lease_ms` and `:renew_ms`
   (the slot lease and its renewal), `:node_name` (the slot this member
-  claims, its node's name) and `:release` (the release this boot runs,
-  `Prima.Version.current/0`, stamped on the row).
+  claims, its node's name), `:release` (the release this boot runs,
+  `Prima.Version.current/0`, stamped on the row) and `:nodes` (the
+  connected nodes, `Node.list/0`).
   """
   @spec start_link(keyword()) :: GenServer.on_start()
   def start_link(opts \\ []) do
@@ -69,6 +72,8 @@ defmodule Cyfr.Cell do
     # (`terminate/2`), so a successor takes it at once instead of waiting
     # out a row nobody renews.
     Process.flag(:trap_exit, true)
+
+    refuse_connected_nodes!(Keyword.get(opts, :nodes, &Node.list/0))
 
     lease_ms = Keyword.get(opts, :lease_ms, @lease_ms)
     renew_ms = Keyword.get(opts, :renew_ms, @renew_ms)
@@ -86,16 +91,15 @@ defmodule Cyfr.Cell do
 
     case take_or_wait(state) do
       {:ok, won} ->
-        refuse_live_peers!(state)
         pins!(won)
         Process.send_after(self(), :renew, renew_ms)
         {:ok, state}
 
       {:busy, row} ->
-        raise "[Cyfr] FATAL: another control plane (#{row.owner}) holds the server slot named " <>
-                "#{slot} until #{DateTime.to_iso8601(row.lease_until)} and is renewing it. " <>
-                "Two servers on one database each run every sweep and accept every turn. " <>
-                "Stop the other one."
+        raise "[Cyfr] FATAL: another control plane (#{row.owner} on #{row.node}) holds " <>
+                "this database until #{DateTime.to_iso8601(row.lease_until)} and is " <>
+                "renewing it. Two servers on one database each run every sweep and accept " <>
+                "every turn. Stop the other one."
 
       {:error, reason} ->
         raise "[Cyfr] FATAL: this server's slot could not be read or written " <>
@@ -121,6 +125,14 @@ defmodule Cyfr.Cell do
 
       :unclaimed ->
         reclaim(state)
+
+      {:busy, row} ->
+        # This member's lease ran out and another server holds the
+        # database: the revival was refused, and this member stays fenced.
+        Logger.error(
+          "[Cyfr.Cell] #{row.owner} on #{row.node} holds this database; this server " <>
+            "admits nothing while it does"
+        )
 
       {:error, reason} ->
         # The row could not be reached. What this member believes runs out
@@ -157,11 +169,12 @@ defmodule Cyfr.Cell do
     :ok
   end
 
-  # A slot this member's node already holds belongs to a live boot or a
-  # dead one, and only time tells: a live holder renews before its
-  # deadline, a dead one never will. Wait for that deadline once — never
-  # longer than a lease of our own — and take it again; a row renewed
-  # meanwhile is a live boot's and is refused.
+  # A live slot of another boot, under this member's node or another,
+  # belongs to a live server or a dead one, and only time tells: a live
+  # holder renews before its deadline, a dead one never will — a host that
+  # came back on a new address leaves its old name's row behind. Wait for
+  # that deadline once — never longer than a lease of our own — and take it
+  # again; a row renewed meanwhile is a live server's and is refused.
   defp take_or_wait(state) do
     case take(state) do
       {:busy, row} = busy ->
@@ -169,7 +182,7 @@ defmodule Cyfr.Cell do
 
         if wait_ms > 0 and wait_ms <= state.lease_ms + @wait_slack_ms do
           Logger.warning(
-            "[Cyfr.Cell] #{row.owner} holds this node's slot until " <>
+            "[Cyfr.Cell] #{row.owner} on #{row.node} holds this database until " <>
               "#{DateTime.to_iso8601(row.lease_until)}; waiting #{wait_ms} ms for it to " <>
               "renew or lapse"
           )
@@ -231,55 +244,20 @@ defmodule Cyfr.Cell do
     end
   end
 
-  # One control plane per database: a live peer under any other node name
-  # is refused, whatever this member's own slot says. Its own slot is given
-  # back first, so a refused boot leaves the row as it found it.
-  defp refuse_live_peers!(state), do: refuse_live_peers!(state, :wait)
-
-  defp refuse_live_peers!(state, wait) do
-    case peers(state) do
+  # A server is never distributed: an Erlang node already connected at
+  # its start would receive what the bus broadcasts, whatever database it
+  # serves. A remote console is a hidden node, which `Node.list/0` leaves
+  # out.
+  defp refuse_connected_nodes!(nodes) do
+    case nodes.() do
       [] ->
         :ok
 
-      [peer | _] when wait == :wait ->
-        # A peer's slot under another node name is a live server or a
-        # predecessor whose name changed under it — a host that came back
-        # on a new address, a deployment that turned distribution on — and
-        # only time tells. Wait its lease out once, never longer than a
-        # lease of our own, and look again.
-        wait_ms = DateTime.diff(peer.lease_until, Arca.ServerMetaStorage.now!(), :millisecond)
-
-        if wait_ms > 0 and wait_ms <= state.lease_ms + @wait_slack_ms do
-          Logger.warning(
-            "[Cyfr.Cell] #{peer.owner} on #{peer.node} holds this database until " <>
-              "#{DateTime.to_iso8601(peer.lease_until)}; waiting #{wait_ms} ms for it to " <>
-              "renew or lapse"
-          )
-
-          Process.sleep(wait_ms + @wait_slack_ms)
-        end
-
-        refuse_live_peers!(state, :refuse)
-
-      [peer | _] ->
-        _ = Arca.ControlPlane.release()
-
-        raise "[Cyfr] FATAL: another control plane (#{peer.owner} on #{peer.node}) holds " <>
-                "this database until #{DateTime.to_iso8601(peer.lease_until)} and is " <>
-                "renewing it. Two servers on one database each run every sweep and accept " <>
-                "every turn. Stop the other one."
-    end
-  end
-
-  defp peers(state) do
-    case Arca.ControlPlane.roster() do
-      {:ok, members} ->
-        Enum.reject(members, &(&1.node == state.slot))
-
-      {:error, reason} ->
-        _ = Arca.ControlPlane.release()
-
-        raise "[Cyfr] FATAL: the database's live slots could not be read (#{Prima.LoggerContext.shape(reason)})."
+      others ->
+        raise "[Cyfr] FATAL: this server is connected to other Erlang nodes " <>
+                "(#{length(others)} in total). A CYFR server runs alone and is never " <>
+                "distributed: a connected node would receive every event this server " <>
+                "broadcasts. Start it without connecting it to another node."
     end
   end
 

@@ -246,18 +246,17 @@ defmodule Arca.ControlPlaneTest do
       assert second.generation == first.generation + 1
     end
 
-    test "a peer joining and rejoining on its own slot leaves a held slot as it stood", %{
+    test "a second server's take beside a held slot is refused and leaves it as it stood", %{
       node: node
     } do
       peer = node <> "-peer"
       assert {:ok, held} = ControlPlane.take(node, "boot_a", 60_000)
       assert {:ok, row} = ControlPlane.slot(node)
 
-      # A join opens the peer's own row; a rejoin takes it over once its
-      # lease ran out. Neither writes any row but the peer's.
-      assert {:ok, %{generation: 1, fence: 1}} = ControlPlane.take(peer, "boot_p1", 60_000)
-      expire(peer)
-      assert {:ok, %{generation: 2}} = ControlPlane.take(peer, "boot_p2", 60_000)
+      # One server holds a database: the second's take names the live row
+      # and writes nothing, its own included.
+      assert {:busy, %{node: ^node, owner: "boot_a"}} = ControlPlane.take(peer, "boot_p1", 60_000)
+      assert ControlPlane.slot(peer) == {:error, :not_found}
 
       assert ControlPlane.slot(node) == {:ok, row}
       assert {row.owner, row.generation, row.fence} == {"boot_a", held.generation, held.fence}
@@ -314,16 +313,95 @@ defmodule Arca.ControlPlaneTest do
     end
   end
 
-  describe "the release on the row" do
-    test "a live slot under another node is no bar to a take, whatever its release", %{
+  describe "one server" do
+    test "a take beside a live slot under another node is refused, whatever its release, " <>
+           "and writes nothing",
+         %{node: node} do
+      for release <- [Prima.Version.current(), "0.0.0-other"] do
+        peer = node <> "-peer-" <> release
+        peer!(peer, release, 60_000)
+        before = standing()
+
+        assert {:busy, %{node: ^peer, release: ^release}} =
+                 ControlPlane.take(node, "boot_a", 60_000)
+
+        assert ControlPlane.slot(node) == {:error, :not_found}
+        assert standing() == before
+        expire(peer)
+      end
+    end
+
+    test "an expired slot under another node is no bar, and the take stamps this release", %{
       node: node
     } do
-      peer!(node <> "-peer", "0.0.0-other", 60_000)
+      peer!(node <> "-peer", "0.0.0-other", -1_000)
 
       assert {:ok, slot} = ControlPlane.take(node, "boot_a", 60_000)
       assert slot.release == Prima.Version.current()
     end
 
+    test "a reclaim after a loss beside a live slot under another node is refused", %{
+      node: node
+    } do
+      assert {:ok, _} = ControlPlane.take(node, "boot_a", 60_000)
+
+      # A successor took this slot over and has since lapsed: the renewal
+      # finds the row no longer this member's, and the member holds nothing.
+      past = DateTime.add(Arca.ServerMetaStorage.now!(), -1_000, :millisecond)
+
+      Arca.Repo.update_all(from(l in CellLease, where: l.node == ^node),
+        set: [owner: "boot_b", generation: 2, fence: 2, lease_until: past]
+      )
+
+      assert ControlPlane.renew(60_000) == :taken
+
+      # Another server took the database while this one held nothing.
+      peer!(node <> "-peer", Prima.Version.current(), 60_000)
+
+      assert {:busy, %{node: peer}} = ControlPlane.take(node, "boot_a", 60_000)
+      assert peer == node <> "-peer"
+      refute ControlPlane.held?()
+      assert ControlPlane.held() == :none
+      assert {:ok, %{owner: "boot_b"}} = ControlPlane.slot(node)
+    end
+
+    test "a renewal of a lapsed lease is a revival: refused beside a live slot under another " <>
+           "node, whatever its release, recording nothing and staying fenced",
+         %{node: node} do
+      for release <- [Prima.Version.current(), "0.0.0-other"] do
+        assert {:ok, mine} = ControlPlane.take(node, "boot_a", 60_000)
+        expire(node)
+        :ok = ControlPlane.record(:lost)
+        {:ok, row} = ControlPlane.slot(node)
+
+        # Another server took the database while this one's lease stood
+        # run out.
+        peer = node <> "-peer-" <> release
+        peer!(peer, release, 60_000)
+        before = standing()
+
+        assert {:busy, %{node: ^peer}} = ControlPlane.renew(60_000)
+        assert ControlPlane.slot(node) == {:ok, row}
+        assert standing() == before
+        refute ControlPlane.held?()
+        assert ControlPlane.held() == {:ok, mine}
+
+        assert Arca.Repo.locking_transaction(fn -> ControlPlane.verify_held(mine) end) ==
+                 {:ok, :lost}
+
+        expire(peer)
+      end
+    end
+
+    test "a renewal of a standing lease is not a revival and keeps its own path", %{node: node} do
+      assert {:ok, _} = ControlPlane.take(node, "boot_a", 60_000)
+      peer!(node <> "-peer", "0.0.0-other", 60_000)
+
+      assert {:ok, %{fence: 2}} = ControlPlane.renew(60_000)
+    end
+  end
+
+  describe "the release on the row" do
     test "the insert, the same boot's take and a takeover each stamp the release", %{node: node} do
       assert {:ok, %{release: "1.0.0"}} =
                ControlPlane.take(node, "boot_a", 60_000, release: "1.0.0")
@@ -397,7 +475,7 @@ defmodule Arca.ControlPlaneTest do
     test "the roster is the live slots, and a lapsed member is not on it", %{node: node} do
       peer = node <> "-peer"
       assert {:ok, _} = ControlPlane.take(node, "boot_a", 60_000)
-      assert {:ok, _} = ControlPlane.take(peer, "boot_b", 60_000)
+      peer!(peer, Prima.Version.current(), 60_000)
 
       assert {:ok, members} = ControlPlane.roster()
       nodes = Enum.map(members, & &1.node)
@@ -565,6 +643,9 @@ defmodule Arca.ControlPlaneTest do
 
     :ok
   end
+
+  defp standing,
+    do: Enum.map([@standing_key, @generation_key, @slot_key], &:persistent_term.get(&1, :absent))
 
   defp claimed_here(enabled),
     do: Application.put_env(:arca, :control_plane_claim_enabled, enabled)
@@ -977,6 +1058,86 @@ defmodule Arca.ControlPlaneLockTest do
     unboxed(fn ->
       Arca.Repo.exists?(from(l in CellLease, where: l.node == ^(node <> "-mark")))
     end)
+  end
+end
+
+defmodule Arca.ControlPlaneOneServerTest do
+  @moduledoc """
+  One server under two real connections, outside the sandbox: two first
+  takes on fresh node keys share no row, so only the control plane's own
+  lock makes the second wait for the first and read its slot. Both
+  adapters: on PostgreSQL the advisory lock, on SQLite the write lock the
+  locking transaction holds from its start.
+  """
+
+  use ExUnit.Case, async: false
+
+  import Ecto.Query, only: [from: 2]
+
+  alias Arca.ControlPlane
+  alias Arca.Schemas.CellLease
+  alias Ecto.Adapters.SQL.Sandbox
+
+  @keys [
+    {Arca.ControlPlane, :standing},
+    {Arca.ControlPlane, :generation},
+    {Arca.ControlPlane, :slot}
+  ]
+
+  defp unboxed(fun), do: Sandbox.unboxed_run(Arca.Repo, fun)
+
+  setup do
+    saved = Map.new(@keys, &{&1, :persistent_term.get(&1, :absent)})
+    prefix = "node-one-#{System.unique_integer([:positive])}"
+
+    on_exit(fn ->
+      unboxed(fn ->
+        Arca.Repo.delete_all(from(l in CellLease, where: like(l.node, ^"#{prefix}%")))
+      end)
+
+      for {key, value} <- saved do
+        if value == :absent,
+          do: :persistent_term.erase(key),
+          else: :persistent_term.put(key, value)
+      end
+    end)
+
+    {:ok, first: prefix <> "-a", second: prefix <> "-b"}
+  end
+
+  test "two first takes at once end with the second refused", %{
+    first: first,
+    second: second
+  } do
+    test = self()
+
+    # The first take has written its row and holds its transaction open:
+    # the write is made and not yet committed.
+    taking =
+      Task.async(fn ->
+        unboxed(fn ->
+          Arca.Repo.locking_transaction(fn ->
+            {:ok, _slot} = ControlPlane.take(first, "boot_a", 60_000)
+            send(test, :written)
+
+            receive do
+              :commit -> :ok
+            end
+          end)
+        end)
+      end)
+
+    assert_receive :written, 5_000
+
+    second_take =
+      Task.async(fn -> unboxed(fn -> ControlPlane.take(second, "boot_b", 60_000) end) end)
+
+    refute Task.yield(second_take, 300), "the second take answered while the first held its lock"
+    send(taking.pid, :commit)
+    assert {:ok, :ok} = Task.await(taking, 25_000)
+
+    assert {:busy, %{node: ^first}} = Task.await(second_take, 25_000)
+    assert unboxed(fn -> ControlPlane.slot(second) end) == {:error, :not_found}
   end
 end
 

@@ -225,7 +225,7 @@ Resource limits, platform ceilings, capacity ceilings, depth caps and invocation
 
 ### 6.1 The lease
 
-One control-plane server runs on a database, and a second is refused at its boot while the first's lease stands. The server owns its slot through a database lease with a generation of its own, a restarted server takes its slot over once the old lease runs out, and host calls bind to the boot that issued them. **A stale owner admits no work, dispenses no credential, emits no result and overwrites no successor's state**, which is verified live in the transaction that writes: a take-over or a release waits for a write that has verified its slot to commit, and the server's own renewal does not.
+One control-plane server runs on a database, and a second is refused ownership, taken or revived, while the first's lease stands. The server owns its slot through a database lease with a generation of its own, a restarted server takes its slot over once the old lease runs out, and host calls bind to the boot that issued them. **A stale owner admits no work, dispenses no credential, emits no result and overwrites no successor's state**, which is verified live in the transaction that writes: a take-over or a release waits for a write that has verified its slot to commit, and the server's own renewal does not.
 
 ### 6.2 Boot and standing transitions
 
